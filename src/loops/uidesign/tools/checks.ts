@@ -3,7 +3,7 @@ import { z } from "zod";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { space, canRead, runThread } from "../../../kernel/tools/scope.ts";
-import { getRun, addRunEvent } from "../../../agents/runs.ts";
+import { getRun, addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { pickSpaceSpec, specNameFor, spaceSpecs } from "../spec.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 
@@ -42,13 +42,13 @@ def({
   }),
   handler: async (ctx, a) => {
     if (!ctx.runId) throw new HttpError(400, "uidesign_lint 只能在运行里用");
-    const art = await import("../../../agents/artifacts.ts");
+    const art = await import("../../../kernel/agent/run/artifacts.ts");
     const me = getRun(ctx.app, ctx.runId);
-    const own = me.kind === "agent" ? (me.output.worktrees as import("../../../agents/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
+    const own = me.kind === "agent" ? (me.output.worktrees as import("../../coding/branch/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
     const workId = own ? null : await art.workOf(ctx.app, ctx.runId);
-    const { worktreesOf } = await import("../../../agents/code.ts");
-    const { workDirOf } = await import("../../../agents/workspaces.ts");
-    const { changeBase } = await import("../../../agents/code-branch.ts");
+    const { worktreesOf } = await import("../../coding/code.ts");
+    const { workDirOf } = await import("../../coding/branch/workspaces.ts");
+    const { changeBase } = await import("../../coding/branch/code-branch.ts");
     const wts = own ?? (workId ? worktreesOf(ctx.app, workId) : []);
     const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
     const roots = wts.filter((w) => !readable || readable.includes(w.space)).map((w) => {
@@ -83,7 +83,7 @@ def({
   },
 });
 
-// Checks kept as records (docs/v2/ui-design.md §8.5, loops/uidesign/checks.ts): a page check of a probe, and the findings people work through.
+// Checks kept as records (docs/v2/loops/ui-design.md §8.5, loops/uidesign/checks.ts): a page check of a probe, and the findings people work through.
 def({
   name: "uidesign_check",
   description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。给了 baseline 时再和基准逐层对照（组件、样式、布局关系、尺寸，不比像素），另存一次对照检查。基准可以是页面快照句柄、Figma 节点（figma:<文件 key>:<节点 id>，以你的 Figma 连接读）或确认过的原型版本的场景（proto:<原型 id>[:<版本>]:<场景>）。同一个对象再查时，忽略过的问题仍是忽略。空间按页面用几份规范（uidesign.specs，比如移动端 H5 单独一份）时按快照的页面地址和视口宽度选，结果第一行写用的是哪份；spec 可以指定其中一份。",
@@ -111,7 +111,7 @@ def({
     const { loadSpecNamed, SpecError } = await import("../spec.ts");
     const { pageWhere } = await import("../spec-scope.ts");
     const target = a.target?.trim() || (probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url);
-    const workId = ctx.runId ? await (await import("../../../agents/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
+    const workId = ctx.runId ? await (await import("../../../kernel/agent/run/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
     // The spec by the page's address and viewport (uidesign.specs), or the one asked for.
     const chosen = a.spec?.trim() ? { name: pickSpaceSpec(ctx.app, id, a.spec).name, how: "指定的" } : (() => {
       const c = specNameFor(ctx.app, id, pageWhere(probe.url, probe.viewport?.[0]));
@@ -172,13 +172,13 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   if (!scene) throw new HttpError(404, `原型 ${p.id} 第 ${seq} 版没有场景 ${sceneName}；有 ${v.scenes.map((s) => s.name).join("、") || "（没有）"}`);
   if (!p.previewId) throw new HttpError(409, `原型 ${p.id} 还没有预览`);
   const cfg = await protoConventions(ctx.app, p);
-  const { previewBasePath } = await import("../../../agents/previews.ts");
+  const { previewBasePath } = await import("../../../kernel/preview/previews.ts");
   const { sceneAddress, sceneValue } = await import("../protos/repo-proto.ts");
   const note = seq !== p.version ? `（注意：预览跑的是最新的第 ${p.version} 版代码，不是第 ${seq} 版）` : "";
   return { url: sceneAddress(previewBasePath(p.previewId), scene.path, sceneValue(scene), cfg?.sceneParam), scene: scene.name, note: `原型「${p.title}」第 ${seq} 版 · ${scene.title ?? scene.name}${note}：` };
 }
 
-// Page snapshots (docs/v2/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
+// Page snapshots (docs/v2/loops/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
 def({
   name: "uidesign_probe",
   description: "把一个页面读成带计算样式的节点树（页面快照）并截一张可见区域的图，存下来交给 uidesign_check 做页面检查。via=browser：在本人自己的 Chrome 里（扩展，登录态和真实数据都在，页面要开着、站点在扩展名单里）；via=server：宿主用无界面浏览器打开（只能开 omem 的预览地址 /pv/<预览>/… 和本机开发服务）。不给 via 时，本人在场且扩展连着用 browser，否则 server。返回节点数、认出的组件、截图和快照句柄。",
@@ -258,7 +258,7 @@ def({
     const handle = saveProbe(ctx.app, ctx.runId, probe!, id!);
     let shotLine = "没有截图";
     if (shot && ctx.runId) {
-      const { attachBytes } = await import("../../../agents/artifacts.ts");
+      const { attachBytes } = await import("../../../kernel/agent/run/artifacts.ts");
       const art = await attachBytes(ctx.app, ctx.runId, shot, `probe-${handle}.png`, { source: "check", by: "host", caption: `页面快照 ${probe!.url}` });
       shotLine = `截图 ${art.url}`;
     } else if (shot) shotLine = "截了图，但不在运行里，没有存";
@@ -310,7 +310,7 @@ def({
       const c = checks.readCheck(ctx.app, scope, a.check);
       return checks.checkText(c, checks.checkFindings(ctx.app, c.id, a.status ?? "open"));
     }
-    const workId = !a.space && ctx.runId ? await (await import("../../../agents/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
+    const workId = !a.space && ctx.runId ? await (await import("../../../kernel/agent/run/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
     const list = workId ? checks.listChecks(ctx.app, scope, { work: workId, limit: 20 }) : checks.listChecks(ctx.app, scope, { space: space(ctx, a.space), limit: 20 });
     if (!list.length) return workId ? "这次交办还没有界面检查。" : "这个空间还没有界面检查。";
     return list.map((c) => `- ${c.id} ${c.createdAt.slice(0, 16)} ${c.kind === "source" ? "源码" : c.kind === "page" ? "页面" : "对照"} ${truncate(c.target, 100)}${c.taskSeq ? `（T${c.taskSeq}）` : ""}：${c.outcome}，错误 ${c.summary.error}，提醒 ${c.summary.warn}${c.summary.ignored ? `，忽略 ${c.summary.ignored}` : ""}`).join("\n");

@@ -5,16 +5,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** Only these modules operate on SQLite files; ordinary application stores are excluded. */
 export const SQLITE_FILE_MODULES: ReadonlyArray<{ file: string; reason: string }> = [
-  { file: "src/core/pull.ts", reason: "将设备快照附加到本机文件并合并、覆盖" },
-  { file: "src/core/pull-data.ts", reason: "准备设备 SQLite 副本，按目录与行号换算标识" },
-  { file: "src/core/pull-snapshot.ts", reason: "独立子进程生成可传输的 SQLite 文件快照" },
-  { file: "src/core/pull-repos.ts", reason: "恢复随快照传输的 Git 仓库并登记文件副本" },
-  { file: "src/core/storage-scan.ts", reason: "只读扫描 SQLite 文件页、dbstat 与附件占用" },
-  { file: "src/core/file-refs-worker.ts", reason: "直接打开本机库文件执行引用索引回填" },
-  { file: "src/search/read-worker.ts", reason: "独立进程打开本机只读文件，执行检索任务" },
-  { file: "src/migrate-v1.ts", reason: "只读打开 v1 文件进行一次性导入" },
-  { file: "src/auth/vault.ts", reason: "独立密钥库文件，有自己的表结构与连接生命周期" },
-  { file: "src/core/sqlite-file.ts", reason: "按文件只读查询、空闲页统计与 vacuum 压缩" },
+  { file: "src/kernel/peers/pull.ts", reason: "将设备快照附加到本机文件并合并、覆盖" },
+  { file: "src/kernel/peers/pull-data.ts", reason: "准备设备 SQLite 副本，按目录与行号换算标识" },
+  { file: "src/kernel/peers/pull-snapshot.ts", reason: "独立子进程生成可传输的 SQLite 文件快照" },
+  { file: "src/kernel/peers/pull-repos.ts", reason: "恢复随快照传输的 Git 仓库并登记文件副本" },
+  { file: "src/kernel/db/storage-scan.ts", reason: "只读扫描 SQLite 文件页、dbstat 与附件占用" },
+  { file: "src/kernel/db/file-refs-worker.ts", reason: "直接打开本机库文件执行引用索引回填" },
+  { file: "src/context/search/read-worker.ts", reason: "独立进程打开本机只读文件，执行检索任务" },
+  { file: "src/app/migrate-v1.ts", reason: "只读打开 v1 文件进行一次性导入" },
+  { file: "src/kernel/identity/vault.ts", reason: "独立密钥库文件，有自己的表结构与连接生命周期" },
+  { file: "src/kernel/db/sqlite-file.ts", reason: "按文件只读查询、空闲页统计与 vacuum 压缩" },
 ];
 export type DirectKind = "prepare" | "exec" | "connection" | "isTransaction" | "driver";
 /** An exception must name a function or an inline marker and explain the preserved behavior. */
@@ -340,7 +340,26 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       }
       return [];
     }
-    const location = (node: ts.Node): Location => ({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 + baseLine, function: enclosingFunction(node), ...embedded ? { embedded: true } : {} });
+    // Historical migrations are spread into one version sequence. Follow named imports without
+    // executing the module. Keep each unresolved spread as a visible entry, as for dynamic SQL.
+    function migrationItems(node: ts.Expression, seen = new Set<ts.Node>()): ts.Expression[] | undefined {
+      if (seen.has(node)) return;
+      const next = new Set(seen).add(node);
+      if (ts.isIdentifier(node)) {
+        const value = initializer(node);
+        return value && migrationItems(value, next);
+      }
+      if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node))
+        return migrationItems(node.expression, next);
+      if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(element =>
+        ts.isSpreadElement(element) ? migrationItems(element.expression, next) ?? [element] : [element]);
+    }
+    const location = (node: ts.Node): Location => {
+      const origin = node.getSourceFile();
+      const line = origin.getLineAndCharacterOfPosition(node.getStart(origin)).line + 1;
+      if (origin !== source) return { file: slash(relative(root, origin.fileName)), line, function: enclosingFunction(node) };
+      return { file, line: line + baseLine, function: enclosingFunction(node), ...embedded ? { embedded: true } : {} };
+    };
     function direct(node: ts.Node, kind: DirectKind, replacement: string) {
       if (file === "src/core/db.ts") return;
       const at = location(node);
@@ -383,7 +402,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         }
       }
       if (ts.isVariableDeclaration(node) && node.name.getText(source) === "migrations" && node.initializer && ts.isArrayLiteralExpression(node.initializer)) {
-        node.initializer.elements.forEach((element, i) => add(element, "migration", element, i + 1));
+        migrationItems(node.initializer)!.forEach((element, i) => add(element, "migration", element, i + 1));
       }
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
@@ -434,7 +453,8 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     visit(source);
   }
   for (const file of files) scan(program.getSourceFile(file)!, slash(relative(root, file)));
-  result.statements.sort((a, b) => a.file.localeCompare(b.file, "en") || a.line - b.line);
+  // A migration may now come from a different file than its predecessor. Keep version order.
+  result.statements.sort((a, b) => (a.migration ?? 0) - (b.migration ?? 0) || a.file.localeCompare(b.file, "en") || a.line - b.line);
   result.literals.sort((a, b) => a.file.localeCompare(b.file, "en") || a.line - b.line || a.column - b.column);
   return result;
 }
@@ -548,7 +568,7 @@ function main(args: string[]) {
     for (const note of comparison.decreases) console.warn(note);
     for (const error of comparison.errors) console.error(error);
     if (comparison.errors.length) process.exitCode = 1;
-  } else if (!args.includes("--update-baseline")) writeFileSync(join(root, "docs/v2/sql-inventory.md"), renderMarkdown(inventory));
+  } else if (!args.includes("--update-baseline")) writeFileSync(join(root, "docs/v2/kernel/db/sql-inventory.md"), renderMarkdown(inventory));
   if (jsonPath) writeFileSync(resolve(jsonPath), JSON.stringify(inventory, null, 2) + "\n");
   console.log(`SQL ${inventory.statements.length}；静态 ${inventory.statements.filter(e => e.static).length}；动态 ${inventory.statements.filter(e => !e.static).length}；连接 ${inventory.connections.length}`);
 }

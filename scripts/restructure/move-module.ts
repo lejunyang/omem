@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { batches } from "./batches.ts";
-import { rewriteImports } from "./rewrite-imports.ts";
+import { rebasePath, rewriteImports } from "./rewrite-imports.ts";
 
 type Rule = [string, string];
 
@@ -22,7 +22,11 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
     destinations.add(to);
   }
   for (const [from, to] of rules) {
-    if ([from, to].some(path => !/^(src|test|web\/src)\//.test(path) || posix.normalize(path) !== path || path.includes("\\"))
+    const role = /^roles\/[a-z0-9_-]+\.md$/.test(from) && /^src\/.+\/roles\/[a-z0-9_-]+\.md$/.test(to);
+    const doc = [from, to].every(path => /^docs\/v2\/.+\.md$/.test(path));
+    const id = /^plugins\/([a-z][a-z0-9-]*)\/$/.exec(from)?.[1];
+    const plugin = id && to === `src/loops/${id}/plugin/`;
+    if ([from, to].some(path => (!role && !doc && !plugin && !/^(src|test|web\/src|chrome\/src)\//.test(path)) || posix.normalize(path) !== path || path.includes("\\"))
         || from.endsWith("/") !== to.endsWith("/") || to.startsWith(from)) throw new Error(`无效路径 ${from} → ${to}`);
     if (!from.endsWith("/")) {
       if (files.has(from) || files.has(to)) add(from, to);
@@ -45,17 +49,39 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
 // These inventories and native entry tests use repository paths as data, not imports.
 const inventories = new Set([
   "scripts/owner-inventory.ts", "scripts/sql-pg-diff-batches.ts", "scripts/sql-baseline.json",
+  "scripts/sql-inventory.ts", "scripts/sql-pg-check.ts", "scripts/sql-pg-known.json",
+  "scripts/sql-write-contracts.ts", "scripts/sql-pg-schema.ts", "src/core/sql-record.ts",
+  "test/sql-driver.test.ts", "test/sql-driver-dependencies.test.ts", "test/sql-shape.test.ts", "test/sql-pg-check.test.ts",
+  "test/sql-pg-diff-write.test.ts", "test/sql-pg-diff.test.ts", "test/sql-pg-round5.test.ts",
   "scripts/structure-baseline.json", "schema/postgres/deferred.json",
+  "test/kernel/module-routes.test.ts", "test/omem-cli.test.ts", "test/agent-host.test.ts",
+  "test/acp-cleanup.test.ts", "test/incidents.test.ts", "test/plugin-fresh-import.test.ts",
   "test/esm.test.ts", "test/pg-json-indexes.test.ts", "test/sql-source-equivalence.test.ts",
 ]);
+// Keep recognizing an inventory after it has itself moved in an earlier batch.
+for (const [from, to] of Object.values(batches).flat()) if (inventories.has(from)) inventories.add(to);
+
+/** Rebase local Markdown links, including links from a moved page to an unmoved file. */
+function rewriteLinks(file: string, source: string, moved: Map<string, string>, files: Set<string>) {
+  const before = posix.dirname(file), after = posix.dirname(moved.get(file) ?? file);
+  return source.replace(/(\]\(\s*<?|^ {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s)<>?#]+)(?=[?#\s)>]|$)/gm, (all, open, link) => {
+    if (/^(?:[a-z][\w+.-]*:|\/)/i.test(link)) return all;
+    const path = posix.join(before, link);
+    if (!moved.has(path) && (before === after || !files.has(path))) return all;
+    const target = moved.get(path) ?? path;
+    return posix.join(after, link) === target ? all : open + posix.relative(after, target);
+  });
+}
 
 function updateFile(file: string, source: string, moved: Map<string, string>) {
   if (inventories.has(file)) {
-    source = source.replace(/(["'])(\.\/)?((?:src|test)\/[^"'\r\n]+\.ts)\1/g,
-      (text, quote, dot, path) => moved.has(path) ? quote + (dot ?? "") + moved.get(path) + quote : text);
+    source = source.replace(/(["'])(\.\/)?((?:src|test)\/[^"'\r\n]+\.(?:ts|sql))((?::\d+){0,2})\1/g,
+      (text, quote, dot, path, at) => moved.has(path) ? quote + (dot ?? "") + moved.get(path) + at + quote : text);
   }
   if (file.endsWith(".json")) return source;
   if (file.endsWith(".vue")) {
+    source = source.replace(/(<style\b[^>]*?\s+src\s*=\s*)(["'])([^"']+)\2/g,
+      (_, tag, quote, path) => tag + quote + (rebasePath(file, path, moved) ?? path) + quote);
     return source.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/g,
       (_, open, body, close) => open + rewriteImports(file, body, moved) + close);
   }
@@ -74,11 +100,13 @@ export function moveModule(root: string, rules: Rule[], dry: boolean) {
 
   // Compute every edit before the first git mv. No checkout, reset or staging of callers.
   const edits = new Map<string, string>();
+  const docs = rules.some(([from]) => from.startsWith("docs/v2/"));
   for (const file of files) {
-    if (!inventories.has(file) && !/\.(?:[cm]?[jt]sx?|vue)$/.test(file)) continue;
+    const markdown = docs && file.endsWith(".md");
+    if (!markdown && !inventories.has(file) && !/\.(?:[cm]?[jt]sx?|vue)$/.test(file)) continue;
     if (file.startsWith("scripts/restructure/") || file.startsWith("test/structure/")) continue;
     const source = readFileSync(join(root, file), "utf8");
-    const next = updateFile(file, source, moved);
+    const next = markdown ? rewriteLinks(file, source, moved, files) : updateFile(file, source, moved);
     if (next !== source) edits.set(moved.get(file) ?? file, next);
   }
   if (!dry) {

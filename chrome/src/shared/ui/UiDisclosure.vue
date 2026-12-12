@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import UiIcon from "./UiIcon.vue";
+import UiIcon from "./icons/UiIcon.vue";
 
 /**
  * 可折叠的明细（不用原生 details：样式和键盘行为要和别的组件一致）：一个带箭头的按钮，点开在下面展开内容。

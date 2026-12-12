@@ -5,15 +5,23 @@ kind: reference
 updated: 2026-12-12
 ---
 
+## 2026-12-12：Windows 上成员的 API key 后端配置存在哪里？
+
+Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHome` 现在按系统路径分隔符识别这个目录，避免在 Windows 上误用本人的 `agents/keyed/`。
+
 ## 2026-12-12：重构方案和结构守卫
 
-**第二期搬了哪些文件**？记忆、技能和 Agent 档案在 `src/context/`。研究、技术方案、学习、洞察、Mock、界面设计和流程在 `src/loops/`，Pair 在 `src/loops/chat/pair/`。对应测试在 `test/` 下按同样的目录找。
+**第二期搬了哪些文件**？29 批已经归组。运行时在 `src/kernel/agent/`，材料、检索、Wiki、记忆和事项在 `src/context/`，业务环节在 `src/loops/`，渠道在 `src/adapters/channels/`。测试按同样的层和模块找。目录和文件都已达标，25 个文件、800 行的上限不变。
 
-**网页从哪里看**？在 `web/src/modules/` 下找界面设计的 `uidesign/`、流程的 `flows/` 和 Pair 的 `chat/`。各自的组件在 `components/`，前端库在 `lib/`。页面地址和模块开关没有变化。
+**网页从哪里看**？各模块的页面、组件和前端库在 `web/src/modules/`，公共控件在 `web/src/ui/`。页面地址和模块开关不变。代码索引设置里的基线分支标签在窄屏上也能完整显示。
 
-**工具在哪里登记**？工具上下文和来源参数在 `src/kernel/tools/`，原路径仍导出上下文类型。学习和进化提议的工具定义分别在 `src/loops/learn/tools/` 和 `src/loops/improve/tools/`。总表按原顺序调用登记函数。
+**工具和角色从哪里加载**？`src/app/agent-tools.ts` 依次登记常驻工具，`src/app/module-code.ts` 加载随开关启停的模块。调用和权限检查仍经 `src/agents/tools.ts`。角色目录由 `src/kernel/agent/role-catalog.ts` 登记，共用说明在内核的 `roles/` 下。
+
+**发布包带了哪些文件**？构建后用 `npm pack --dry-run --json | node scripts/restructure/check-package.ts` 核对。设计插件的清单、3 份档案和 5 个技能都在模块的 `plugin/` 下。构建版从 `dist/plugins/` 载入独立插件的代码，英语插件带上默认关闭的每日学习规则。升级脚本从 `dist/src/kernel/db/sql-driver/` 加载 PostgreSQL 驱动。
 
 **在途分支怎么合**？先按 `docs/v2/restructure/move.md` 预览并重跑搬迁脚本，再用 `node scripts/restructure/move-module.ts --all --check` 检查有无遗漏。SQL 覆盖率脚本会递归查找各模块的测试。
+
+**迁移后怎么复验**？按 `docs/v2/acceptance.md` 的“模块搬迁”检查工具表、路由和打包内容。Figma 测试入口会检查有没有选中测试，全文检索评测会检查排序参数是否接入，安装包从根目录读取 StartLux 工程。
 
 - **关闭内置模块后发生什么**：重启后，网页按模块隐藏入口和设置，随带插件和改过的档案暂停使用。工作进程取消排队的原型和修复任务，旧卡失效。重新打开保留数据和档案。Mock 的接口、拉取条目和预览钩子归自己的清单管理。验收从 `test/kernel/module-off.test.ts` 和 `module-roles.test.ts` 开始。
 
@@ -40,7 +48,7 @@ updated: 2026-12-12
 - **谁能决定是否继续评审或应用？** 交办用户要有编码权限，仍能访问相关空间。原任务和新任务分属两个人时，编码报告留在交办用户的会话。筛选决定人的顺序和撤权检查见 `test/kernel/decisions.test.ts` 和 `test/kernel/code-identities.test.ts`。
 - **谁能批准这次交办？** 规则替成员交办，成员在本次授权期间能批准。换过身份再换回来，旧卡也已失效。多人提问保存发卡时的名单，网页答卡和延迟执行时再查权限。多位管理者共用一条提问，其他收件人从第 281 版起按用户建索引（`src/kernel/asks/recipients.ts`）。
 - **成员发起的运行归谁？** 单页写作、手动巡检、整理记忆和同步目录按请求人归属。切分支和换目录会先检查能否编辑材料，同步后的巡检另查 Wiki 写入权（`test/kernel/space-sync-identities.test.ts`）。`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
-- **另一台设备拉到多人提问后还能答吗？** 只带回提问历史和收件人索引。待处理的副本仍会取消，原设备答完后再拉能看到结果，撤权后不再列出。见 `test/pull-complete.test.ts`。
+- **另一台设备拉到多人提问后还能答吗？** 只带回提问历史和收件人索引。待处理的副本仍会取消，原设备答完后再拉能看到结果，撤权后不再列出。见 `test/kernel/peers/pull-complete.test.ts`。
 - **本机命令和另一台设备派来的试验归谁？** 本机直接操作数据目录的命令明确记录本人。试验只接受本人的认证，启动、取结果、取消都要核对归属。令牌客户端仍按登录者处理。
 - **管理员离线，谁能采纳成员的技能？** 空间管理者从通知或待办打开提议，按成员确认的团队版决定。全库交给有 Agent 管理权的人。采纳时复查权限、引用和个人副本的版本。见 `test/kernel/skill-share-review.test.ts`。
 - **谁能点选复盘题？** 有 Agent 管理权的人可以启动常规批次，点选问题和处理建议只给本人。收题、重答和采纳都检查归属，混合会话遇到成员的轮次就停。见 `test/kernel/study-identities.test.ts`。
@@ -48,7 +56,7 @@ updated: 2026-12-12
 - **谁能把角色和档案交给模型？** 合并内置角色和复盘档案都会读到私有内容。只有本人能发起，执行前还要核对运行归属。命令行和网页共用合并任务，通知带运行 ID。验收见 `test/context/profiles/private-jobs.test.ts`。
 - **共享会话里的唤醒归谁？** 只借登录时归本人，为成员做时归设定当时的成员。名额和去重分人算，只有同一用户在同一空间的普通轮次能接收补充消息。换档案不借之前的会话或渠道权限，回传前再查发言权限。验收见 `test/kernel/wake-identities.test.ts`。
 - **谁可以接着原来的工作重试？** 网页重试和编码卡片都以原运行为准。本人代成员点重试，下一轮仍归成员。编码续轮核对原交办和长任务的用户，停用后不能重试。验收见 `test/kernel/retry-identities.test.ts`。
-- **拆批后还归原来的人吗？** 整理按用户和空间合并，超过 40 份后续批和对比任务都保留原用户。事项收尾的进展和到期检查按事项主人排队。验收见 `test/ingest-queue.test.ts` 和 `test/item-expiry.test.ts`。
+- **拆批后还归原来的人吗？** 整理按用户和空间合并，超过 40 份后续批和对比任务都保留原用户。事项收尾的进展和到期检查按事项主人排队。验收见 `test/context/sources/import/ingest-queue.test.ts` 和 `test/context/items/item-expiry.test.ts`。
 - **“本人”的盘点** 见 `docs/v2/restructure/owner.md`，包括显式 `OWNER` 的分类和只给本人的 262 条接口规则。搬迁后用 `node scripts/restructure/identity-inventory.ts` 按语句匹配原复核记录，同时查找 SQL、权限函数、个人空间和运行参数里的隐式身份。结果和待复核项见 `docs/v2/restructure/identity.md`。 用 `node scripts/restructure/run-identity-guard.ts` 检查有没有漏传用户的新调用，修复后用 `--update-baseline` 收紧清单。
 - **工具可以写在模块里了**：登记表在 `src/kernel/tools/registry.ts`（`def`、`tools`、`Tool`），空间范围函数在 `src/kernel/tools/scope.ts`；设计模块的 `uidesign_*`、`figma_canvas_*` 共 20 个工具搬到 `src/uidesign/tools/`，行为不变。新工具写在所属模块的 `tools/` 下；旧工具用 `scripts/restructure/move-tools.ts` 搬。`OWNER` 的守卫改成只数使用处，拆文件不影响它。
 - **内置模块能关**：设置 `modules.disabled`（如 `["uidesign"]`）关掉一个内置模块，重启后它的工具不在登记表里（打开数据目录时按启用集合同步，命令行入口也一样），依赖它的模块一起关。模块清单的类型在 `src/kernel/modules/manifest.ts`，全部模块列在 `src/app/module-list.ts`，宿主在 `src/kernel/modules/host.ts`（排序、成环检查、`syncModules`、`extensions`）；工具文件用 `moduleDef("<模块>")`（`src/kernel/tools/registry.ts`）。模块的工具分组和标记写在清单的 `toolGroups`、`toolMarks` 里（`src/uidesign/module.ts`），`src/agents/tool-help.ts` 里不再有设计模块的条目。现在接了设计（`uidesign`）和 Mock（`mocks`，`src/mocks/module.ts`、`src/mocks/tools/`）两个模块，撤的是工具、分组和标记；命令行 `omem modules`、`omem modules disable <id>` / `enable <id>`（`src/app/cli-modules.ts`）；`GET /api/me` 带 `modulesOff`，网页据此隐藏关着的模块的导航项和页面（`web/src/lib/caps.ts` 的 `moduleOn`），没有设置界面。

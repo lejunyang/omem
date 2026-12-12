@@ -1,5 +1,5 @@
 /**
- * Login methods for members' own AI accounts (docs/v2/agent-accounts.md §6): a plugin lets people log
+ * Login methods for members' own AI accounts (docs/v2/kernel/agent-accounts.md §6): a plugin lets people log
  * in to a backend (TraeX, Codex…) through its own sign-in, then writes the backend's credentials into
  * that person's account folder. Declared in `register(api)`:
  *
@@ -21,7 +21,7 @@
  *
  * The manifest declares the backend (`permissions.agentLogin: [traex]`); omem calls it only once the
  * owner trusts the plugin and runs it inside omem. No imports here, so omem's own type checks can
- * compare these with the host's (src/agents/agent-logins.ts).
+ * compare these with the host's (src/kernel/agent/accounts/agent-logins.ts).
  */
 export type AgentLoginContext = {
   userId: string;

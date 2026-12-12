@@ -1,0 +1,159 @@
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { one, all } from "../../../core/db.ts";
+import { HttpError } from "../../../core/util.ts";
+import { recordReadMessages } from "../../../kernel/base/message-origins.ts";
+import { citeText, anchorsOf, citedPassage } from "../links/cite-anchors.ts";
+import { scopeFor, OWNER } from "../../../core/users.ts";
+import { canRead, space, runThread } from "../../../kernel/tools/scope.ts";
+import { requireReadable, sourceReadable } from "../../../kernel/identity/visibility.ts";
+import { readerAccess, readerSeesLines } from "../../../kernel/identity/chat-readers.ts";
+import { readerOf } from "../../../kernel/tools/turn.ts";
+import { inAnsweredChat } from "../../items/work/evidence.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { canonicalSourceId } from "../links/duplicates.ts";
+import { readProcess } from "../../search/read-process.ts";
+import { type ReadRange, noteLocalRead } from "../findings.ts";
+import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
+
+export function renderMessageSource(ctx: ToolContext, id: string): string {
+  const m = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string; meta: string; space_id: string }>(ctx.app.db,
+    "select m.*, c.space_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", id);
+  if (!m) throw new HttpError(404, `找不到消息 ${id}`);
+  recordReadMessages(ctx.app, ctx.runId, m.space_id, [{ meta: JSON.parse(m.meta) }]);
+  return `消息 ${m.id} · ${m.role === "user" ? "本人" : "助理"} · ${m.created_at} · 会话 ${m.conversation_id}\n引用格式：[文字](msg:${m.id})\n\n${m.role === "assistant" ? citeText(ctx.app, `msg:${m.id}`, m.text) : m.text}`;
+}
+
+export function renderMemorySource(ctx: ToolContext, id: string): string {
+  const r = one<{ id: string; space_id: string; kind: string; subject: string | null; content: string; status: string; source_refs: string | null; created_at: string }>(
+    ctx.app.db,
+    "select id, space_id, kind, subject, content, status, source_refs, created_at from memories where id = ?",
+    id,
+  );
+  if (!r) throw new HttpError(404, `记忆不存在：${id}`);
+  const refs = r.source_refs ? (JSON.parse(r.source_refs) as string[]) : [];
+  return citeText(ctx.app, `mem:${r.id}`, `记忆 ${r.id} · ${r.space_id}:${r.kind}${r.subject ? ` · ${r.subject}` : ""} · ${r.status} · ${r.created_at.slice(0, 10)}\n来源：${refs.join("、") || "（无）"}\n引用格式：[文字](mem:${r.id})\n\n${r.content}`);
+}
+
+/** read_source `as_cited`: the passage a material cited, as it was then (sources/cite-anchors.ts), even when the source is gone. */
+export async function asCitedText(ctx: ToolContext, holder: string, source: string, from?: number, to?: number) {
+  const rows = anchorsOf(ctx.app, holder.trim(), source, from, to);
+  if (!rows.length) throw new HttpError(404, `${holder} 引用 ${source}${from ? ` 第 ${from}${to && to !== from ? `-${to}` : ""} 行` : ""} 的地方没有记录（聊天类材料和不带行号的引用不记；早于引用锚的材料也没有）`);
+  const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+  const out: string[] = [];
+  for (const r of rows) {
+    const live = one<{ space_id: string }>(ctx.app.db, "select space_id from sources where id = ?", r.source_id);
+    const sp = live?.space_id ?? r.space_id;
+    if (!sp || !canRead(ctx, sp) || (readable && !readable.includes(sp))) throw new HttpError(404, `材料不存在：${source}`);
+    if (live) await requireReadable(ctx.app, ctx.userId ?? OWNER, r.source_id);
+    const passage = citedPassage(ctx.app, r);
+    const state = r.state === "same" ? "没变" : r.state === "moved" ? `这一段挪到了第 ${r.cur_start}-${r.cur_end} 行` : r.state === "changed" ? "材料已改，现在找不到这一段" : "材料已删";
+    const from_ = r.version ? `来自 ${r.version}` : passage !== null ? "存下的原文" : "";
+    const body = passage === null ? "（没有存下引用时的内容：这类材料只记了段落的哈希。看现在的内容用 read_source，不带 as_cited）"
+      : passage.split("\n").map((l, i) => `${String(r.line_start + i).padStart(5)}│${l}`).join("\n");
+    out.push(`材料 ${r.source_id} 第 ${r.line_start}-${r.line_end} 行，${holder} 引用时的内容${from_ ? `（${from_}${r.truncated ? "，只存了开头 8 KB" : ""}）` : ""}\n现在：${state}\n\n${body}`);
+  }
+  return out.join("\n\n---\n\n");
+}
+
+export async function larkMessageSource(ctx: ToolContext, messageId: string, requested?: string) {
+  const target = requested ? space(ctx, requested) : null;
+  const scope = ctx.spaces && JSON.stringify(ctx.spaces);
+  const rows = all<{ id: string; line: number }>(ctx.app.db, `
+    with copies as (
+      select source_id, line from lark_message_lines where message_id=?
+      union all select m.source_id, m.line from lark_messages m where m.message_id=? and m.source_id is not null and m.line is not null
+        and not exists(select 1 from lark_message_lines l where l.source_id=m.source_id and l.message_id=m.message_id)
+    )
+    select s.id, c.line from copies c join sources s on s.id=c.source_id
+    where s.kind='chat' and s.deleted_at is null and c.line > 0
+      and (? is null or s.space_id=?) and (? is null or s.space_id in (select value from json_each(?)))
+    order by s.space_id=? desc, s.updated_at desc, s.id limit 32`, messageId, messageId, target, target, scope, scope, ctx.spaceId);
+  for (const row of rows) if (await sourceReadable(ctx.app, ctx.userId ?? OWNER, row.id)) return row;
+  // A group of theirs filed where they cannot read (auth/chat-readers.ts): the line, if it is one they may see.
+  const reader = !target ? readerOf(ctx) : null;
+  if (reader) {
+    const theirs = all<{ id: string; line: number }>(ctx.app.db, `
+      select source_id id, line from lark_message_lines where message_id=? and line > 0
+      union select source_id, line from lark_messages where message_id=? and source_id is not null and line > 0`, messageId, messageId);
+    for (const row of theirs) {
+      const access = readerAccess(ctx.app, reader, row.id);
+      if (access && readerSeesLines(access, row.line)) return row;
+    }
+  }
+  throw new HttpError(404, "没找到这条飞书消息的可读聊天材料。确认消息已采集，或用 search 搜已采集的聊天正文。");
+}
+
+const studyIds: Record<string, string> = { t: "试验", d: "方向", f: "发现" };
+
+export const studyIdLabel = (ref: string) => studyIds[/^s([tdf])[a-z0-9]{9}[0-9a-f]{10}$/.exec(ref)?.[1] ?? ""];
+
+export function evidencePath(value: string) {
+  return !/[:\r\n]/.test(value.replace(/^[A-Za-z]:[\\/]/, "")) &&
+    (/^(?:[.~]?[\\/]|\$OMEM_ARTIFACTS\b|[A-Za-z]:[\\/])/.test(value) || /^[^\s]+[\\/][^\s]+$/.test(value) || /^[^\s]+\.[a-z0-9]{1,8}$/i.test(value));
+}
+
+export const cloudPathHint = "这是你那边沙箱里的文件，宿主读不到。把要交的正文放进对应交结果工具的 evidence_text 参数。";
+
+export function checkEvidencePaths(ctx: ToolContext, refs: string[]) {
+  if (ctx.via === "cloud-http" && refs.some(evidencePath)) throw new HttpError(400, cloudPathHint);
+}
+
+export async function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
+  const clean = ref.replace(/^src:/, "").replace(/#.*$/, "");
+  const scope = ctx.spaces;
+  // Conversation messages and memories are first-class sources for the agent (refs msg:/mem:).
+  if (/^msg:?/.test(clean)) {
+    const id = clean.replace(/^msg:/, "");
+    const row = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string }>(ctx.app.db, "select * from messages where id = ?", id);
+    if (!row) throw new HttpError(404, `找不到消息 ${id}；它可能还没被采集。用 read_conversation 读它所在的会话，或检查 id 是否写对`);
+    const c = one<{ space_id: string; user_id: string }>(ctx.app.db, "select space_id,user_id from conversations where id = ?", row.conversation_id);
+    const answering = inAnsweredChat(ctx.app, runThread(ctx), row.conversation_id);
+    if (!answering && ctx.userId && ctx.userId !== OWNER && (c?.user_id !== ctx.userId || !can(ctx.app, ctx.userId, "conversations.view"))) throw new HttpError(404, "消息不存在");
+    if (!answering && scope && c && !scope.includes(c.space_id)) throw new HttpError(403, `本次运行不能访问该消息所在空间 ${c.space_id}`);
+    return `__msg__:${id}`;
+  }
+  if (/^mem:?/.test(clean)) {
+    const id = clean.replace(/^mem:/, "");
+    const row = one<{ id: string; space_id: string; status: string }>(ctx.app.db, "select id, space_id, status from memories where id = ?", id);
+    if (!row) throw new HttpError(404, `记忆不存在：${id}`);
+    if ((scope && !scope.includes(row.space_id)) || !can(ctx.app, ctx.userId ?? OWNER, "memories.view", row.space_id)) throw new HttpError(403, `本次运行不能访问空间 ${row.space_id} 的记忆`);
+    return `__mem__:${id}`;
+  }
+  const byId = one<{ id: string; space_id: string }>(ctx.app.db, "select id, space_id from sources where id = ?", canonicalSourceId(ctx.app, clean));
+  if (byId && canRead(ctx, byId.space_id)) return byId.id;
+  const reader = readerOf(ctx);
+  if (byId && reader && readerAccess(ctx.app, reader, byId.id)) return byId.id;
+  const sid = spaceId ? space(ctx, spaceId) : null;
+  type Candidate = { id: string; space_id: string; uri: string };
+  // Exact addresses use sources_uri; only the unindexed suffix lookup needs a separate process.
+  const exact = all<Candidate>(
+    ctx.app.db,
+    `select id, space_id, uri from sources where uri = ? ${sid ? "and space_id = ?" : ""} and deleted_at is null order by length(uri) limit 5`,
+    clean,
+    ...(sid ? [sid] : []),
+  ).filter((r) => !scope || scope.includes(r.space_id));
+  if (exact.length) return exact[0].id;
+  const rows = (await readProcess(ctx.app).request<Candidate[]>({
+    op: "sql", stage: "resolve-source",
+    sql: `select id, space_id, uri from sources where uri like ? ${sid ? "and space_id = ?" : ""} and deleted_at is null order by length(uri) limit 5`,
+    params: [`%${clean}`, ...(sid ? [sid] : [])],
+  }, 60_000)).filter((r) => !scope || scope.includes(r.space_id));
+  if (rows.length === 1 || (rows.length && rows[0].uri === clean)) return rows[0].id;
+  if (rows.length > 1) throw new HttpError(400, `“${ref}”对应多个材料：${rows.map((r) => `${r.id} (${r.space_id}:${r.uri})`).join("; ")}`);
+  throw new HttpError(404, `找不到材料 ${ref}`);
+}
+
+export const fmtLines = (text: string, start: number) =>
+  text
+    .split("\n")
+    .map((l, i) => `${String(start + i).padStart(5)}│${l}`)
+    .join("\n");
+
+/** What this run read, so a correction can be checked against it (sources/findings.ts requireReadBefore). */
+export function noteRead(ctx: ToolContext, r: ReadRange) {
+  if (ctx.view || ctx.shadow) return;
+  try {
+    if (!ctx.runId) noteLocalRead(ctx.userId ?? OWNER, r);
+    else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to });
+  } catch (e) { console.warn(`[omem] 没记下读过的材料：${(e as Error).message}`); }
+}

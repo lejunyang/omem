@@ -1,0 +1,353 @@
+.remote {
+  display: flex;
+  gap: 16px;
+  padding: 16px;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+}
+.empty {
+  max-width: 640px;
+  margin: 10vh auto 0;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.empty h1 {
+  font-family: var(--serif);
+  font-size: 28px;
+}
+.stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+/* Centred on the tabs' height, whether or not there are tabs. */
+.bar > .tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 35px;
+  flex: none;
+}
+/* Sessions as tabs, joined to the frame below like a browser's. */
+.stabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.stab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  max-width: 220px;
+  min-width: 0;
+  padding: 0 6px 0 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  flex: none;
+}
+.stab:hover:not(.on) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.stab.on {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 550;
+  position: relative;
+  /* Covers the frame's top border under the tab. */
+  margin-bottom: -1px;
+  height: 35px;
+}
+.stab.add {
+  padding: 0 12px;
+}
+.stab .x {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.55;
+  flex: none;
+}
+.stab .x:hover {
+  background: var(--hover);
+  opacity: 1;
+}
+.stab .dot {
+  width: 7px;
+  height: 7px;
+}
+/* In the middle of what is left below the bar. */
+.opener {
+  max-width: 600px;
+  width: 100%;
+  margin: auto;
+  box-sizing: border-box;
+}
+.opener .manage { align-self: flex-start; }
+.opener h2 {
+  font-family: var(--serif);
+  font-size: 22px;
+}
+.settings {
+  display: grid;
+  gap: 12px;
+}
+.settings .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px 14px;
+}
+.settings .checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.settings .foot {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* On a narrow screen the note takes its own line above the buttons. */
+.settings .foot > .grow {
+  flex: 1 1 240px;
+}
+.nowrap {
+  white-space: nowrap;
+}
+/* The open session: address bar, picture and recording controls in one box under its tab. */
+.frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0 var(--radius) var(--radius) var(--radius);
+  overflow: hidden;
+}
+/* Full screen, or the session on a page of its own: the picture takes everything. */
+.frame.full,
+.solo .frame {
+  border: 0;
+  border-radius: 0;
+}
+.remote.solo {
+  padding: 0;
+  height: 100vh;
+}
+.solo .empty {
+  padding: 0 16px;
+}
+.address {
+  gap: 8px;
+  padding: 8px 10px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.viewer {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  background: var(--sunken);
+}
+.reconnect {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+.viewer iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+.controls {
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--danger);
+}
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: blink 1.2s infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+.side {
+  width: 360px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.side-head {
+  gap: 8px;
+}
+.chat {
+  flex: 1;
+  min-height: 0;
+}
+.recs {
+  max-height: 34%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* A long title must not widen the column past the panel. */
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.rec-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.rec-row .muted,
+.rec-row .small {
+  overflow-wrap: anywhere;
+}
+.acts {
+  gap: 4px;
+  flex: none;
+}
+.ok {
+  color: var(--ok);
+}
+.bad {
+  color: var(--danger);
+}
+@media (max-width: 960px) {
+  .remote:not(.solo) {
+    flex-direction: column;
+    height: auto;
+  }
+  .remote:not(.solo) .frame:not(.full) .viewer {
+    height: 62vh;
+    flex: none;
+  }
+  .side {
+    width: 100%;
+  }
+  .chat {
+    height: 60vh;
+    flex: none;
+  }
+  .controls > .grow {
+    flex-basis: 100%;
+  }
+  .recs {
+    max-height: none;
+  }
+}
+/* Handing a session to members: small marks on the tab, a line above the picture for the member. */
+.stab-tag {
+  flex: none;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.stab-tag.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.stab:has(.stab-tag) {
+  max-width: 300px;
+}
+.handed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  min-width: 0;
+}
+.handed.view {
+  background: var(--sunken);
+}
+.handed > .ellipsis {
+  min-width: 0;
+}
+.handed-empty {
+  max-width: 600px;
+  width: 100%;
+  margin: auto;
+  box-sizing: border-box;
+  display: grid;
+  gap: 8px;
+}
+.handed-empty h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.handed-empty p,
+.opener .lost {
+  margin: 0;
+}
+.opener .lost {
+  color: var(--ink-2);
+}

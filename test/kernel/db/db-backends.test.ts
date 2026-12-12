@@ -1,0 +1,49 @@
+import { afterEach, expect, it } from "vitest";
+import { rmSync } from "node:fs";
+import { all, run, tx } from "../../../src/core/db.ts";
+import { pgMode, sqliteTestApp, testApp } from "../../helpers.ts";
+import { dropFailure, failWrites, postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+
+const apps: ReturnType<typeof testApp>[] = [];
+afterEach(() => { for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
+// On a PostgreSQL run both backends are checked; otherwise SQLite only.
+const backends = pgMode ? [["sqlite", sqliteTestApp], ["postgres", testApp]] as const : [["sqlite", testApp]] as const;
+
+for (const [backend, open] of backends) {
+  it(`${backend}: failWrites fails matching writes with its message and leaves the rest alone`, () => {
+    const app = open(); apps.push(app);
+    const failure = failWrites(app.db, "kv", "insert", "示例写入失败", "new.key like 'fail:%' and json_extract(new.value, '$.n') is not null");
+    run(app.db, "insert into kv(key,value) values('ok:1','{\"n\":1}'), ('fail:plain','{}')");
+    expect(() => run(app.db, "insert into kv(key,value) values('fail:1','{\"n\":1}')")).toThrow(failure.error);
+    expect(() => tx(app.db, () => { run(app.db, "insert into kv(key,value) values('ok:2','1')"); run(app.db, "insert into kv(key,value) values('fail:2','{\"n\":2}')"); })).toThrow(failure.error);
+    expect(all(app.db, "select key from kv where key like 'ok:%' or key like 'fail:%' order by key")).toEqual([{ key: "fail:plain" }, { key: "ok:1" }]);
+    const update = failWrites(app.db, "kv", "update of value", "示例更新失败");
+    expect(() => run(app.db, "update kv set value='2' where key='ok:1'")).toThrow(update.error);
+    dropFailure(app.db, "kv", update);
+    run(app.db, "update kv set value='2' where key='ok:1'");
+    expect(all(app.db, "select value from kv where key='ok:1'")).toEqual([{ value: "2" }]);
+  });
+
+  it(`${backend}: the plan helpers answer on their own backend only`, () => {
+    const app = open(); apps.push(app);
+    const indexed = "select key from kv where key = ?", unindexed = "select key from kv where value = ?";
+    if (backend === "sqlite") {
+      expect(sqlitePlan(app.db, indexed, "a")!.join("\n")).toMatch(/SEARCH kv USING/);
+      expect(sqlitePlan(app.db, unindexed, "a")!.join("\n")).toMatch(/SCAN kv/);
+      expect(postgresPlan(app.db, indexed, ["a"])).toBeNull();
+    } else {
+      expect(sqlitePlan(app.db, indexed, "a")).toBeNull();
+      const key = postgresPlan(app.db, indexed, ["a"], ["kv_pkey"])!;
+      expect(usesIndex(key, "kv_pkey"), key).toBe(true);
+      // No index on value: the kept primary key is at most walked whole, never read with a condition.
+      const value = postgresPlan(app.db, unindexed, ["a"], ["kv_pkey"])!;
+      expect(usesIndex(value, "kv_pkey"), value).toBe(false);
+      // The indexes postgresPlan dropped for the statement are back.
+      const indexes = () => all<{ indexname: string }>(app.db, "select indexname from pg_indexes where tablename = 'runs' order by indexname");
+      const before = indexes();
+      expect(before.length).toBeGreaterThan(3);
+      expect(usesIndex(postgresPlan(app.db, "select id from runs where parent_id = ?", ["r1"], ["runs_parent"])!, "runs_parent")).toBe(true);
+      expect(indexes()).toEqual(before);
+    }
+  });
+}

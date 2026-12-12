@@ -1,0 +1,113 @@
+import { z } from "zod";
+import { def } from "../../../kernel/tools/registry.ts";
+import { HttpError } from "../../../core/util.ts";
+import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
+import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
+import { LEVELS } from "../../sources/intake/attention.ts";
+import { inScope } from "../../../kernel/tools/scope.ts";
+
+export function registerWikiPlanTools() {
+  def({
+    name: "submit_plan",
+    description: "提交 Wiki 目录计划（只在规划任务中使用）。每页写清用户问题和调查入口，宿主随后按计划逐页安排写作。",
+    write: true,
+    schema: z.object({
+      pages: z
+        .array(
+          z.object({
+            slug: z.string(),
+            title: z.string(),
+            kind: z.string().min(1).describe("和 write_page 的 kind 相同；目录说明页用 index，解决过的问题用 case"),
+            asks: z.array(z.string()).optional().describe("这页的 3–6 条用户问法，交给写作者核对后写入"),
+            question: z.string().describe("这页要回答的用户问题"),
+            outline: z.string().describe("计划的讲解路线：用哪个真实例子、按什么顺序讲"),
+            entry_points: z.array(z.string()).describe("调查入口：文件路径、符号或文档"),
+            section: z.string().optional().describe("目录中的分组名"),
+            overlap: z
+              .object({
+                pages: z.array(z.string()).min(1).describe("相关空间里同主题的页面，写成 空间:路径"),
+                decision: z.literal("write-here").describe("仍在本空间写这一页（链接过去的主题不放进 pages，写进 reuse）"),
+                reason: z.string().describe("为什么本空间还要一页：讲的是本空间特有的哪一部分，和那边怎么分工"),
+              })
+              .optional()
+              .describe("相关空间已有同主题页面时必填"),
+          }),
+        )
+        .describe("要新写或重写的页面；现有页面已经够用、这次只移动或不用动时传空数组"),
+      reuse: z
+        .array(z.object({ topic: z.string(), page: z.string().describe("相关空间的页面，空间:路径"), reason: z.string() }))
+        .optional()
+        .describe("相关空间已经写过、本空间不再写而是链接过去的主题；index 里用 [[空间:路径|标题]] 链接"),
+    }),
+    handler: async (ctx, a) => {
+      if (!ctx.runId) throw new HttpError(400, "只能在规划运行中提交");
+      // The same topic already written in a related space: the plan says whether to link there or why to write here (wiki/checks.ts).
+      const { sameTopicElsewhere } = await import("../checks.ts");
+      const target = getRun(ctx.app, ctx.runId).spaceId ?? ctx.spaceId;
+      for (const page of a.pages) if (!knownKind(target, page.kind)) throw new HttpError(400, "未注册的页面类型：" + page.kind);
+      const unexplained = a.pages
+        .filter((p) => !p.overlap && p.kind !== "index")
+        .map((p) => ({ p, same: sameTopicElsewhere(ctx.app, target, p.title, ctx.spaces) }))
+        .filter((x) => x.same.length);
+      if (unexplained.length)
+        throw new HttpError(
+          400,
+          `计划没有收下：这些页面在相关空间已有同主题的页面，先读那边的页面再决定——同一件事就从 pages 里去掉、写进 reuse 链接过去；本空间确实要另写（讲本空间特有的部分）就在这一页的 overlap 里写明理由：\n${unexplained.map((x) => `- ${x.p.slug}「${x.p.title}」：${x.same.map((s) => `${s.space}:${s.slug}「${s.title}」`).join("、")}`).join("\n")}`,
+        );
+      setRunOutput(ctx.app, ctx.runId, { plan: a.pages, ...(a.reuse?.length ? { reuse: a.reuse } : {}) });
+      return `${a.pages.length ? `已收到 ${a.pages.length} 页的计划` : "已收到：这次没有要写的页面"}${a.reuse?.length ? `；${a.reuse.length} 个主题链接到相关空间` : ""}`;
+    },
+  });
+
+  def({
+    name: "submit_level_check",
+    description: "夜间定级抽检交结论：对 / 不对（给出建议级别和理由）/ 看不出来。只记录，不改级别。",
+    write: true,
+    schema: z.object({
+      verdict: z.enum(["ok", "wrong", "unchecked"]),
+      suggestedLevel: z.enum(LEVELS).optional(),
+      reason: z.string().trim().min(1).max(2000),
+    }),
+    handler: (ctx, a) => {
+      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const target = me?.output.levelTarget as { spaceId: string; target: string } | null;
+      if (!me || me.kind !== "quality-audit" || me.status !== "running" || ctx.role !== "wiki-checker" || !target)
+        throw new HttpError(400, "只能在夜间定级核对步骤中提交");
+      inScope(ctx, target.spaceId, "定级抽检");
+      if (a.verdict === "wrong" && !a.suggestedLevel) throw new HttpError(400, "不对时要给出建议级别");
+      setRunOutput(ctx.app, me.id, { levelCheck: a });
+      return "已记录定级核对结论；建议由本人复核。";
+    },
+  });
+
+  def({
+    name: "submit_page_check",
+    description:
+      "交核对结论（只在核对 Wiki 页面草稿时用）：逐条列出草稿里站不住的地方，每条写原句、问题、依据。没有问题就传空的 findings。再调用会整份替换。",
+    write: true,
+    schema: z.object({
+      findings: z
+        .array(
+          z.object({
+            quote: z.string().describe("草稿里有问题的那一句（原文摘录，够定位即可）"),
+            kind: z
+              .enum(["cite", "code", "negative", "duplicate", "conflict", "wording", "hedge", "unsure", "log", "length", "other"])
+              .describe("cite 论断和它贴的引用对不上；code 流程、步骤、字段和代码不符；negative “没有/未取得/找不到”这类说法不属实；duplicate 相关空间已有同主题页面，应链接过去；conflict 和本空间或相关空间已有页面说法冲突；wording 写了整理过程或写给审稿人的话；hedge 结论上堆“可能”“以实际为准”“建议进一步确认”这类退路；unsure 没查清、拿不准的内容写进了页面（含“待确认”小节），应从页面拿掉、变成问本人的问题；log 某天谁说了什么、沟通流水、临时安排、个人待办这类记录，应提炼成结论或移出 Wiki；length 太长或一页不止回答一个问题，要拆；other"),
+            problem: z.string().describe("一句话：哪里不对"),
+            basis: z.string().describe("依据：材料行（src:<id>#L起-L止）、代码位置、页面路径（空间:路径），或你查过的地方"),
+            fix: z.string().optional().describe("怎么改（wording / hedge 给出改后的句子）"),
+            question: z.string().max(500).optional().describe("kind=unsure 时：要问本人的那个问题，一句话，本人答了就能补进页面"),
+          }),
+        )
+        .describe("没有问题传 []"),
+      summary: z.string().optional().describe("一两句总评"),
+    }),
+    handler: (ctx, a) => {
+      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      // A page being written (wiki/verify.ts), or a published one the nightly audit picked (quality/audit.ts).
+      if (!me || !["wiki-write", "quality-audit", "wiki-sweep"].includes(me.kind) || me.status !== "running") throw new HttpError(400, "submit_page_check 只在核对 Wiki 页面时用");
+      setRunOutput(ctx.app, me.id, { pageCheck: { findings: a.findings, summary: a.summary } });
+      return a.findings.length ? `已交 ${a.findings.length} 个问题，会交回写作者修改。` : "已记下：这一版没有问题。";
+    },
+  });
+}

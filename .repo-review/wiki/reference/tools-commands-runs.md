@@ -11,7 +11,7 @@ updated: 2026-10-13
 
 1. **能不能调用只由“工具白名单”和“空间范围”决定。** `callTool` 在工具不在 `ctx.tools` 里时直接返回“不可用”，随后校验参数，调用处理器 [tools.ts:792-805](../../../src/agents/tools.ts#L792-L805)。空间范围由各处理器里的 `space()` / `inScope()` 检查，越界返回 403 [tools.ts:45-54](../../../src/agents/tools.ts#L45-L54)。
 2. **工具定义里的 `write: true` 只是标记，不是闸门。** 它唯一的用途是在 Run 里发一个 `tool-write` 事件，方便界面显示“这次改了什么” [tools.ts:799](../../../src/agents/tools.ts#L799)。因此下面“写库”的判断是我根据处理器内容标的，不能只看这个标记：`save_agent`、`save_skill`、`run_agent` 会落盘或建 Run，却没有 `write: true`（[tools.ts:328](../../../src/agents/tools.ts#L328)、[tools.ts:356](../../../src/agents/tools.ts#L356)、[tools.ts:394](../../../src/agents/tools.ts#L394)）。
-3. **角色文件 frontmatter 里的 `writes` 说的是后端 Agent 能不能改工作目录里的文件，和 omem 工具无关。** 13 个角色里只有 `coder` 是 `writes: true`，其余都是 false；`dreamer`、`ingest` 能写记忆和页面，是因为白名单里有那些工具，不是因为 `writes`。`runner.ts` 把 `role.writes` 传给 `allowWrites` [runner.ts:176-177](../../../src/agents/runner.ts#L176-L177)。
+3. **角色文件 frontmatter 里的 `writes` 说的是后端 Agent 能不能改工作目录里的文件，和 omem 工具无关。** 13 个角色里只有 `coder` 是 `writes: true`，其余都是 false；`dreamer`、`ingest` 能写记忆和页面，是因为白名单里有那些工具，不是因为 `writes`。`runner.ts` 把 `role.writes` 传给 `allowWrites` [runner.ts:176-177](../../../src/kernel/agent/run/runner.ts#L176-L177)。
 
 ```mermaid
 flowchart LR
@@ -72,29 +72,29 @@ flowchart LR
 
 ### 谁能用：按角色
 
-角色白名单来自各 `roles/*.md` 的 frontmatter `tools:`。`runner.ts` 在此基础上给所有角色再加 `list_skills`、`read_skill` [runner.ts:150-153](../../../src/agents/runner.ts#L150-L153)，所以下表不再列这两个。表里“读”一栏只列有区别的读工具；除 `coder`、`reviewer`、`summarizer` 外，其余角色都有 `search`、`scan`、`read_source`（`reviewer` 和 `coder` 也有，`summarizer` 没有任何检索）。
+角色白名单来自各 `roles/*.md` 的 frontmatter `tools:`。`runner.ts` 在此基础上给所有角色再加 `list_skills`、`read_skill` [runner.ts:150-153](../../../src/kernel/agent/run/runner.ts#L150-L153)，所以下表不再列这两个。表里“读”一栏只列有区别的读工具；除 `coder`、`reviewer`、`summarizer` 外，其余角色都有 `search`、`scan`、`read_source`（`reviewer` 和 `coder` 也有，`summarizer` 没有任何检索）。
 
 | 角色 | 读（除通用检索外） | 写/副作用工具 |
 |---|---|---|
-| `assistant` | `list_spaces`、`source_outline`、`list_sources`、`find_symbol`、`list_pages`、`read_page`、`recall`、`list_items`、`list_runs`、`read_run`、`list_conversations`、`read_conversation`、`list_agents`、`list_lark_chats` | `remember`、`supersede`、`forget`、`upsert_item`、`create_card`、`save_note`、`import_url`、`delegate_code`、`apply_code_run`、`set_lark_subscription`、`save_agent`、`run_agent`、`save_skill` [assistant.md:3](../../../roles/assistant.md#L3) |
-| `ingest` | `source_outline`、`list_sources`、`list_pages`、`read_page`、`recall`、`list_items`（无 `find_symbol`、无会话类） | `describe_source`、`remember`、`supersede`、`forget`、`upsert_item`、`write_page`、`notify` [ingest.md:3](../../../roles/ingest.md#L3) |
-| `dreamer` | `list_pages`、`read_page`、`recall`、`list_items`、`list_conversations`、`read_conversation` | `remember`、`supersede`、`forget`、`upsert_item`、`write_page`、`notify`、`save_skill`、`save_agent` [dreamer.md:3](../../../roles/dreamer.md#L3) |
-| `heartbeat` | `list_sources`、`read_page`、`recall`、`list_items` | `upsert_item`、`notify` [heartbeat.md:3](../../../roles/heartbeat.md#L3) |
-| `brief` | 同 heartbeat，另有 `list_runs`、`read_run` | `upsert_item`、`notify` [brief.md:3](../../../roles/brief.md#L3) |
-| `curator` | `list_spaces`、`list_lark_chats`、`recall`、`list_items` | `set_lark_subscription`、`notify` [curator.md:3](../../../roles/curator.md#L3) |
-| `tutor` | `source_outline`、`list_sources`、`read_page`、`recall` | `create_card` [tutor.md:3](../../../roles/tutor.md#L3) |
-| `wiki-planner` | `source_outline`、`list_sources`、`find_symbol`、`list_pages`、`read_page` | `submit_plan`、`write_page` [wiki-planner.md:3](../../../roles/wiki-planner.md#L3) |
-| `wiki-writer` | 同上 | `write_page` [wiki-writer.md:3](../../../roles/wiki-writer.md#L3) |
-| `wiki-linter` | `source_outline`、`find_symbol`、`list_pages`、`read_page` | `write_page` [wiki-linter.md:3](../../../roles/wiki-linter.md#L3) |
-| `coder` | `find_symbol`、`list_pages`、`read_page`、`recall` | 无（但可改 worktree 里的文件）[coder.md:3-4](../../../roles/coder.md#L3-L4) |
-| `reviewer` | `find_symbol`、`read_page` | 无 [reviewer.md:3](../../../roles/reviewer.md#L3) |
-| `summarizer` | 无（`tools: []`，只剩技能两个）| 无 [summarizer.md:3](../../../roles/summarizer.md#L3) |
+| `assistant` | `list_spaces`、`source_outline`、`list_sources`、`find_symbol`、`list_pages`、`read_page`、`recall`、`list_items`、`list_runs`、`read_run`、`list_conversations`、`read_conversation`、`list_agents`、`list_lark_chats` | `remember`、`supersede`、`forget`、`upsert_item`、`create_card`、`save_note`、`import_url`、`delegate_code`、`apply_code_run`、`set_lark_subscription`、`save_agent`、`run_agent`、`save_skill` [assistant.md:3](../../../src/loops/chat/roles/assistant.md#L3) |
+| `ingest` | `source_outline`、`list_sources`、`list_pages`、`read_page`、`recall`、`list_items`（无 `find_symbol`、无会话类） | `describe_source`、`remember`、`supersede`、`forget`、`upsert_item`、`write_page`、`notify` [ingest.md:3](../../../src/context/sources/roles/ingest.md#L3) |
+| `dreamer` | `list_pages`、`read_page`、`recall`、`list_items`、`list_conversations`、`read_conversation` | `remember`、`supersede`、`forget`、`upsert_item`、`write_page`、`notify`、`save_skill`、`save_agent` [dreamer.md:3](../../../src/context/memory/roles/dreamer.md#L3) |
+| `heartbeat` | `list_sources`、`read_page`、`recall`、`list_items` | `upsert_item`、`notify` [heartbeat.md:3](../../../src/loops/supervise/roles/heartbeat.md#L3) |
+| `brief` | 同 heartbeat，另有 `list_runs`、`read_run` | `upsert_item`、`notify` [brief.md:3](../../../src/loops/supervise/roles/brief.md#L3) |
+| `curator` | `list_spaces`、`list_lark_chats`、`recall`、`list_items` | `set_lark_subscription`、`notify` [curator.md:3](../../../src/loops/intake/roles/curator.md#L3) |
+| `tutor` | `source_outline`、`list_sources`、`read_page`、`recall` | `create_card` [tutor.md:3](../../../src/loops/learn/roles/tutor.md#L3) |
+| `wiki-planner` | `source_outline`、`list_sources`、`find_symbol`、`list_pages`、`read_page` | `submit_plan`、`write_page` [wiki-planner.md:3](../../../src/context/wiki/roles/wiki-planner.md#L3) |
+| `wiki-writer` | 同上 | `write_page` [wiki-writer.md:3](../../../src/context/wiki/roles/wiki-writer.md#L3) |
+| `wiki-linter` | `source_outline`、`find_symbol`、`list_pages`、`read_page` | `write_page` [wiki-linter.md:3](../../../src/context/wiki/roles/wiki-linter.md#L3) |
+| `coder` | `find_symbol`、`list_pages`、`read_page`、`recall` | 无（但可改 worktree 里的文件）[coder.md:3-4](../../../src/loops/coding/roles/coder.md#L3-L4) |
+| `reviewer` | `find_symbol`、`read_page` | 无 [reviewer.md:3](../../../src/loops/coding/roles/reviewer.md#L3) |
+| `summarizer` | 无（`tools: []`，只剩技能两个）| 无 [summarizer.md:3](../../../src/loops/chat/roles/summarizer.md#L3) |
 
 几个容易误会的点：
 
 - `notify` 助理自己没有，只有整理类和定时类角色有；`delegate_code`、`apply_code_run` 只有助理有。
-- Agent 档案（`save_agent` 建的）不走这张表。没填 `tools` 时用 `DEFAULT_SPEC_TOOLS`，是 15 个只读工具 [specs.ts:55](../../../src/agents/specs.ts#L55)。
-- 空间范围：助理是 `null`（所有空间），档案按自己的 `spaces` 配置，其他角色默认只有当前 Run 的空间 [runner.ts:154-156](../../../src/agents/runner.ts#L154-L156)。`heartbeat`、`dream`、`brief`、`curate` 调用时显式传了 `null`，所以能跨空间（[jobs.ts:264](../../../src/agents/jobs.ts#L264)、[jobs.ts:303](../../../src/agents/jobs.ts#L303)、[jobs.ts:332](../../../src/agents/jobs.ts#L332)、[jobs.ts:348](../../../src/agents/jobs.ts#L348)）。
+- Agent 档案（`save_agent` 建的）不走这张表。没填 `tools` 时用 `DEFAULT_SPEC_TOOLS`，是 15 个只读工具 [specs.ts:55](../../../src/kernel/agent/prompt/specs.ts#L55)。
+- 空间范围：助理是 `null`（所有空间），档案按自己的 `spaces` 配置，其他角色默认只有当前 Run 的空间 [runner.ts:154-156](../../../src/kernel/agent/run/runner.ts#L154-L156)。`heartbeat`、`dream`、`brief`、`curate` 调用时显式传了 `null`，所以能跨空间（[jobs.ts:264](../../../src/kernel/agent/jobs.ts#L264)、[jobs.ts:303](../../../src/kernel/agent/jobs.ts#L303)、[jobs.ts:332](../../../src/kernel/agent/jobs.ts#L332)、[jobs.ts:348](../../../src/kernel/agent/jobs.ts#L348)）。
 
 ### 外部入口的权限
 
@@ -104,32 +104,32 @@ flowchart LR
 
 ## 二、斜杠命令（commands.ts）
 
-斜杠命令不经过模型，由 `inbox.ts` 在收到以 `/` 开头的文字时先尝试 `runCommand`，成功则把命令和回复都存为带 `meta.command` 的消息，不建 `ask` Run [inbox.ts:47-54](../../../src/agents/inbox.ts#L47-L54)。未知的 `/词` 返回 `null`，当普通文字交给助理 [commands.ts:301-310](../../../src/agents/commands.ts#L301-L310)。带 `meta.command` 的消息不进摘要 [jobs.ts:92](../../../src/agents/jobs.ts#L92)。
+斜杠命令不经过模型，由 `inbox.ts` 在收到以 `/` 开头的文字时先尝试 `runCommand`，成功则把命令和回复都存为带 `meta.command` 的消息，不建 `ask` Run [inbox.ts:47-54](../../../src/kernel/agent/session/inbox.ts#L47-L54)。未知的 `/词` 返回 `null`，当普通文字交给助理 [commands.ts:301-310](../../../src/loops/chat/commands.ts#L301-L310)。带 `meta.command` 的消息不进摘要 [jobs.ts:92](../../../src/kernel/agent/jobs.ts#L92)。
 
 命令里没有按人区分的权限判断：谁能给这个会话发消息，谁就能用。
 
 | 命令 | 做什么 | 写什么 |
 |---|---|---|
-| `/help` | 按“会话/路由/快捷”分组列出命令 [commands.ts:39-55](../../../src/agents/commands.ts#L39-L55) | 无 |
-| `/new [标题]` | 归档当前会话，在同一渠道、同一 key 上建新会话，沿用档案和后端设置；对旧会话排一次摘要 [commands.ts:56-66](../../../src/agents/commands.ts#L56-L66) | `conversations`；可能建 `thread-summary` Run |
-| `/status` | 空间、回答者、Agent 会话在线/可恢复、本会话队列、群设置 [commands.ts:67-89](../../../src/agents/commands.ts#L67-L89) | 无 |
-| `/stop` | 取消本会话 lane 里排队和运行中的 Run [commands.ts:90-98](../../../src/agents/commands.ts#L90-L98) | `runs.status` |
-| `/sessions [关键词]` | 最近会话；带关键词时包含已归档 [commands.ts:99-106](../../../src/agents/commands.ts#L99-L106) | 无 |
-| `/resume <id>` | 把这个聊天重新指向旧会话 [commands.ts:107-118](../../../src/agents/commands.ts#L107-L118) | 会话与渠道 key 的绑定 |
-| `/link <id>` / `/link -<id>` | 把另一个会话的摘要作为本会话背景 / 取消；下一条起生效 [commands.ts:119-134](../../../src/agents/commands.ts#L119-L134) | `conversations.settings`，重置 Agent 会话 |
-| `/summary [refresh]` | 看摘要；`refresh` 排一次摘要 [commands.ts:135-145](../../../src/agents/commands.ts#L135-L145) | 可能建 `thread-summary` Run |
-| `/compact` | 换用新的 Agent 会话并排摘要 [commands.ts:146-155](../../../src/agents/commands.ts#L146-L155) | 重置 Agent 会话 |
-| `/space [id]` | 查看/切换空间；群里同时设为群默认 [commands.ts:156-169](../../../src/agents/commands.ts#L156-L169) | `conversations`、`chat_settings` |
-| `/agent [后端id\|default]` | 本会话用哪个后端（codex、claude…）[commands.ts:170-182](../../../src/agents/commands.ts#L170-L182) | `conversations.settings` |
-| `/as <档案\|off> [任务]` | 不带任务：让档案接管本会话；带任务：建一个 `agent` Run 只做这一件事；草稿档案拒绝 [commands.ts:183-207](../../../src/agents/commands.ts#L183-L207) | `conversations.settings` / `runs` |
-| `/agents`、`/skills` | 列出档案/技能（含草稿）[commands.ts:208-223](../../../src/agents/commands.ts#L208-L223) | 无 |
-| `/approve agent\|skill <名称>` | 把草稿启用 [commands.ts:224-233](../../../src/agents/commands.ts#L224-L233) | 档案/技能的 `status` |
-| `/mode chat\|topic` | 群里整个群一个会话，还是每个话题一个 [commands.ts:234-244](../../../src/agents/commands.ts#L234-L244) | `chat_settings` |
-| `/idle <小时>` | 聊天空闲多久后自动开新会话，0 为不自动 [commands.ts:245-255](../../../src/agents/commands.ts#L245-L255) | `chat_settings` |
-| `/remember <内容>` | 直接记一条 `fact` 记忆，`createdBy: "user"`，来源 `conv:<会话id>` [commands.ts:256-264](../../../src/agents/commands.ts#L256-L264) | `memories` |
-| `/todo <事项>` | 直接记一条 `todo` 事项 [commands.ts:265-273](../../../src/agents/commands.ts#L265-L273) | `items` |
-| `/search <关键词>` | 在当前空间和 `personal` 里检索，最多 8 条 [commands.ts:274-284](../../../src/agents/commands.ts#L274-L284) | 无 |
-| `/runs` | 最近 10 个 Run，不按空间过滤 [commands.ts:285-292](../../../src/agents/commands.ts#L285-L292) | 无 |
+| `/help` | 按“会话/路由/快捷”分组列出命令 [commands.ts:39-55](../../../src/loops/chat/commands.ts#L39-L55) | 无 |
+| `/new [标题]` | 归档当前会话，在同一渠道、同一 key 上建新会话，沿用档案和后端设置；对旧会话排一次摘要 [commands.ts:56-66](../../../src/loops/chat/commands.ts#L56-L66) | `conversations`；可能建 `thread-summary` Run |
+| `/status` | 空间、回答者、Agent 会话在线/可恢复、本会话队列、群设置 [commands.ts:67-89](../../../src/loops/chat/commands.ts#L67-L89) | 无 |
+| `/stop` | 取消本会话 lane 里排队和运行中的 Run [commands.ts:90-98](../../../src/loops/chat/commands.ts#L90-L98) | `runs.status` |
+| `/sessions [关键词]` | 最近会话；带关键词时包含已归档 [commands.ts:99-106](../../../src/loops/chat/commands.ts#L99-L106) | 无 |
+| `/resume <id>` | 把这个聊天重新指向旧会话 [commands.ts:107-118](../../../src/loops/chat/commands.ts#L107-L118) | 会话与渠道 key 的绑定 |
+| `/link <id>` / `/link -<id>` | 把另一个会话的摘要作为本会话背景 / 取消；下一条起生效 [commands.ts:119-134](../../../src/loops/chat/commands.ts#L119-L134) | `conversations.settings`，重置 Agent 会话 |
+| `/summary [refresh]` | 看摘要；`refresh` 排一次摘要 [commands.ts:135-145](../../../src/loops/chat/commands.ts#L135-L145) | 可能建 `thread-summary` Run |
+| `/compact` | 换用新的 Agent 会话并排摘要 [commands.ts:146-155](../../../src/loops/chat/commands.ts#L146-L155) | 重置 Agent 会话 |
+| `/space [id]` | 查看/切换空间；群里同时设为群默认 [commands.ts:156-169](../../../src/loops/chat/commands.ts#L156-L169) | `conversations`、`chat_settings` |
+| `/agent [后端id\|default]` | 本会话用哪个后端（codex、claude…）[commands.ts:170-182](../../../src/loops/chat/commands.ts#L170-L182) | `conversations.settings` |
+| `/as <档案\|off> [任务]` | 不带任务：让档案接管本会话；带任务：建一个 `agent` Run 只做这一件事；草稿档案拒绝 [commands.ts:183-207](../../../src/loops/chat/commands.ts#L183-L207) | `conversations.settings` / `runs` |
+| `/agents`、`/skills` | 列出档案/技能（含草稿）[commands.ts:208-223](../../../src/loops/chat/commands.ts#L208-L223) | 无 |
+| `/approve agent\|skill <名称>` | 把草稿启用 [commands.ts:224-233](../../../src/loops/chat/commands.ts#L224-L233) | 档案/技能的 `status` |
+| `/mode chat\|topic` | 群里整个群一个会话，还是每个话题一个 [commands.ts:234-244](../../../src/loops/chat/commands.ts#L234-L244) | `chat_settings` |
+| `/idle <小时>` | 聊天空闲多久后自动开新会话，0 为不自动 [commands.ts:245-255](../../../src/loops/chat/commands.ts#L245-L255) | `chat_settings` |
+| `/remember <内容>` | 直接记一条 `fact` 记忆，`createdBy: "user"`，来源 `conv:<会话id>` [commands.ts:256-264](../../../src/loops/chat/commands.ts#L256-L264) | `memories` |
+| `/todo <事项>` | 直接记一条 `todo` 事项 [commands.ts:265-273](../../../src/loops/chat/commands.ts#L265-L273) | `items` |
+| `/search <关键词>` | 在当前空间和 `personal` 里检索，最多 8 条 [commands.ts:274-284](../../../src/loops/chat/commands.ts#L274-L284) | 无 |
+| `/runs` | 最近 10 个 Run，不按空间过滤 [commands.ts:285-292](../../../src/loops/chat/commands.ts#L285-L292) | 无 |
 
 `/as` 带任务和 `run_agent` 工具效果相近，都建 `agent` Run。区别在发起者：前者是本人直接下命令，后者是助理在对话中自己决定交办。
 
@@ -156,7 +156,7 @@ flowchart LR
 | `agents` | 列出可用后端配置及是否已安装 [cli-main.ts:314-322](../../../src/cli-main.ts#L314-L322) | 否 | 无 |
 | `mcp [--read-only]` | 以 stdio 暴露 omem 工具，见上文 [cli-main.ts:323-336](../../../src/cli-main.ts#L323-L336) | — | 取决于调用的工具 |
 | `sync` | 同步所有关联了目录的空间（直接调用，不建 Run）[cli-main.ts:337-348](../../../src/cli-main.ts#L337-L348) | 否 | `sources` |
-| `hook <claude\|codex> [payload]` | 把编码 Agent 的会话记成聊天材料；出错只打印，不让调用它的 Agent 失败 [cli-main.ts:349-364](../../../src/cli-main.ts#L349-L364)、[hooks.ts:57-90](../../../src/hooks.ts#L57-L90) | 否 | `sources`（`kind: "chat"`）|
+| `hook <claude\|codex> [payload]` | 把编码 Agent 的会话记成聊天材料；出错只打印，不让调用它的 Agent 失败 [cli-main.ts:349-364](../../../src/cli-main.ts#L349-L364)、[hooks.ts:57-90](../../../src/app/hooks.ts#L57-L90) | 否 | `sources`（`kind: "chat"`）|
 | `setup [component]` | 交互向导（Agent、向量、文档解析、渠道、注入标记、会话、定时任务七个分区）；`embeddings`、`documents` 可直接指定，`embeddings` 带 `--model`、`--no-osdk` [cli-main.ts:365-408](../../../src/cli-main.ts#L365-L408) | 否 | 配置文件、`schedules` 开关、向量 |
 | `import-v1 <db>` | 从 v1 库导入材料、有效记忆和未完成事项，`--dry-run` 只统计 [cli-main.ts:409-418](../../../src/cli-main.ts#L409-L418) | 否 | `sources`、`memories`、`items` |
 | `run <runId>` | 把一次运行的完整记录打印成 JSON [cli-main.ts:419-426](../../../src/cli-main.ts#L419-L426) | 否 | 无 |
@@ -165,24 +165,24 @@ flowchart LR
 
 ## 四、Run 类型
 
-`RunKind` 有 17 个值 [runs.ts:5](../../../src/agents/runs.ts#L5)。`registerHandler(kind, fn)` 把类型和处理器挂上；队列取到没有处理器的 Run 会直接置为 `failed`，错误是“没有处理器：<kind>” [runs.ts:254-258](../../../src/agents/runs.ts#L254-L258)。
+`RunKind` 有 17 个值 [runs.ts:5](../../../src/kernel/agent/run/runs.ts#L5)。`registerHandler(kind, fn)` 把类型和处理器挂上；队列取到没有处理器的 Run 会直接置为 `failed`，错误是“没有处理器：<kind>” [runs.ts:254-258](../../../src/kernel/agent/run/runs.ts#L254-L258)。
 
 | kind | 处理器 | 角色 | 队列类别 | 谁创建 |
 |---|---|---|---|---|
-| `ask` | [jobs.ts:56](../../../src/agents/jobs.ts#L56)，经 `threadTurn` | 助理（或会话指定的档案，见 `actorFor`）[sessions.ts:85-91](../../../src/agents/sessions.ts#L85-L91) | 交互 | `inbox.ts` 每条（合并后的）消息；`lane` 为会话 id，可带 `notBefore` 合并连发消息 [inbox.ts:78-87](../../../src/agents/inbox.ts#L78-L87) |
-| `agent` | [jobs.ts:71](../../../src/agents/jobs.ts#L71) | 档案（`runRole` 传 `role: "assistant"` 加 `spec`；工具以档案为准）| 交互 | `/as 档案 任务`、`run_agent` |
-| `thread-summary` | [jobs.ts:89](../../../src/agents/jobs.ts#L89) | `summarizer` | 后台 | `maybeSummarize`，`lane` 为 `summary:<会话id>` [sessions.ts:74-83](../../../src/agents/sessions.ts#L74-L83) |
-| `ingest` | [jobs.ts:111](../../../src/agents/jobs.ts#L111)（开启注入标记时先对材料打分并在任务里附警告）| `ingest` | 后台 | `scheduleIngest`：`omem add`、网页导入、飞书/OneBot 采集 |
-| `wiki-plan` | [jobs.ts:158](../../../src/agents/jobs.ts#L158) | `wiki-planner` | 后台 | `omem wiki plan`、网页接口 |
-| `wiki-write` | [jobs.ts:182](../../../src/agents/jobs.ts#L182) | `wiki-writer` | 后台 | `wiki-plan` 对计划中每页各建一个（`parentId` 指向它）；`omem wiki write` |
-| `wiki-lint` | [jobs.ts:212](../../../src/agents/jobs.ts#L212) | `wiki-linter` | 后台 | `omem wiki lint`；`sync` 发现页面过期时 |
-| `sync` | [jobs.ts:224](../../../src/agents/jobs.ts#L224) | 无（纯代码，不调 Agent）| 后台 | `scheduleSpaceSync`；定时 `repo-sync` |
-| `heartbeat` | [jobs.ts:236](../../../src/agents/jobs.ts#L236) | `heartbeat` | 后台 | 定时，每 15 分钟；已有排队或运行中的就不重复建 [main.ts:11-16](../../../src/main.ts#L11-L16) |
-| `dream` | [jobs.ts:270](../../../src/agents/jobs.ts#L270) | `dreamer` | 后台 | 定时 |
-| `brief` | [jobs.ts:309](../../../src/agents/jobs.ts#L309) | `brief` | 后台 | 定时 |
-| `curate` | [jobs.ts:338](../../../src/agents/jobs.ts#L338) | `curator` | 后台 | 定时 `lark-curate`，输入带筛选方向 |
-| `tutor` | [jobs.ts:354](../../../src/agents/jobs.ts#L354) | `tutor` | 后台 | 网页接口生成复习卡片 |
-| `code` | `runCodeTask`，[jobs.ts:364](../../../src/agents/jobs.ts#L364) | 先 `coder`，再 `reviewer`（[code.ts:57-103](../../../src/agents/code.ts#L57-L103)）| 后台 | `delegate_code`、`omem delegate`、网页接口 |
+| `ask` | [jobs.ts:56](../../../src/kernel/agent/jobs.ts#L56)，经 `threadTurn` | 助理（或会话指定的档案，见 `actorFor`）[sessions.ts:85-91](../../../src/kernel/agent/session/sessions.ts#L85-L91) | 交互 | `inbox.ts` 每条（合并后的）消息；`lane` 为会话 id，可带 `notBefore` 合并连发消息 [inbox.ts:78-87](../../../src/kernel/agent/session/inbox.ts#L78-L87) |
+| `agent` | [jobs.ts:71](../../../src/kernel/agent/jobs.ts#L71) | 档案（`runRole` 传 `role: "assistant"` 加 `spec`；工具以档案为准）| 交互 | `/as 档案 任务`、`run_agent` |
+| `thread-summary` | [jobs.ts:89](../../../src/kernel/agent/jobs.ts#L89) | `summarizer` | 后台 | `maybeSummarize`，`lane` 为 `summary:<会话id>` [sessions.ts:74-83](../../../src/kernel/agent/session/sessions.ts#L74-L83) |
+| `ingest` | [jobs.ts:111](../../../src/kernel/agent/jobs.ts#L111)（开启注入标记时先对材料打分并在任务里附警告）| `ingest` | 后台 | `scheduleIngest`：`omem add`、网页导入、飞书/OneBot 采集 |
+| `wiki-plan` | [jobs.ts:158](../../../src/kernel/agent/jobs.ts#L158) | `wiki-planner` | 后台 | `omem wiki plan`、网页接口 |
+| `wiki-write` | [jobs.ts:182](../../../src/kernel/agent/jobs.ts#L182) | `wiki-writer` | 后台 | `wiki-plan` 对计划中每页各建一个（`parentId` 指向它）；`omem wiki write` |
+| `wiki-lint` | [jobs.ts:212](../../../src/kernel/agent/jobs.ts#L212) | `wiki-linter` | 后台 | `omem wiki lint`；`sync` 发现页面过期时 |
+| `sync` | [jobs.ts:224](../../../src/kernel/agent/jobs.ts#L224) | 无（纯代码，不调 Agent）| 后台 | `scheduleSpaceSync`；定时 `repo-sync` |
+| `heartbeat` | [jobs.ts:236](../../../src/kernel/agent/jobs.ts#L236) | `heartbeat` | 后台 | 定时，每 15 分钟；已有排队或运行中的就不重复建 [main.ts:11-16](../../../src/main.ts#L11-L16) |
+| `dream` | [jobs.ts:270](../../../src/kernel/agent/jobs.ts#L270) | `dreamer` | 后台 | 定时 |
+| `brief` | [jobs.ts:309](../../../src/kernel/agent/jobs.ts#L309) | `brief` | 后台 | 定时 |
+| `curate` | [jobs.ts:338](../../../src/kernel/agent/jobs.ts#L338) | `curator` | 后台 | 定时 `lark-curate`，输入带筛选方向 |
+| `tutor` | [jobs.ts:354](../../../src/kernel/agent/jobs.ts#L354) | `tutor` | 后台 | 网页接口生成复习卡片 |
+| `code` | `runCodeTask`，[jobs.ts:364](../../../src/kernel/agent/jobs.ts#L364) | 先 `coder`，再 `reviewer`（[code.ts:57-103](../../../src/loops/coding/code.ts#L57-L103)）| 后台 | `delegate_code`、`omem delegate`、网页接口 |
 | `ingest-shadow` | `jobs.ts` 的 `ingest-shadow` 处理器 | `ingest`（工具令牌带 `shadow`，写入只记录到 `shadow_writes`）| 后台 | `ingest` 按 `memory.compare` 每项建一个子运行（`parentId` 指向正式运行），结果默认静默 |
 | `memory-review` | `jobs.ts` 的 `memory-review` 处理器 | `memory-reviewer`（后端/模型可由 `memory.review` 单独指定）| 后台 | 定时 `memory-review`（每小时，默认开），每个有未复核记忆或对比提案的空间一个 |
 | `review` | **无** | — | — | 无 |
@@ -190,11 +190,11 @@ flowchart LR
 两点需要说明：
 
 - **`review` 是占位值。** 类型里有，但没有处理器，代码里也没有哪处创建它；评审是 `code` 处理器内部再调一次 `reviewer` 角色完成的（从实现看，是为了让评审和编码共用同一个 worktree 与 Run）。
-- **队列类别只有两种。** `ask`、`agent` 算交互，其余都是后台；两类各有一个并发上限：`interactiveConcurrency`（默认 4）和 `concurrency`（默认 2）[runs.ts:206-208](../../../src/agents/runs.ts#L206-L208)、[config.ts:46-48](../../../src/core/config.ts#L46-L48)。设计意图写在注释里：长后台任务不该拖慢回复。同一个 `lane` 内严格按创建顺序一次只跑一个 [runs.ts:224-246](../../../src/agents/runs.ts#L224-L246)。
+- **队列类别只有两种。** `ask`、`agent` 算交互，其余都是后台；两类各有一个并发上限：`interactiveConcurrency`（默认 4）和 `concurrency`（默认 2）[runs.ts:206-208](../../../src/kernel/agent/run/runs.ts#L206-L208)、[config.ts:46-48](../../../src/core/config.ts#L46-L48)。设计意图写在注释里：长后台任务不该拖慢回复。同一个 `lane` 内严格按创建顺序一次只跑一个 [runs.ts:224-246](../../../src/kernel/agent/run/runs.ts#L224-L246)。
 
-定时类 Run 来自 `schedules` 表。2026-10-17 起另有 `memory-review`（每小时第 20 分，默认开）。原有六项：`heartbeat`（每 15 分钟，默认启用）、`brief`（工作日 08:45）、`dream`（每晚 03:30）、`repo-sync`（每小时）、`lark-curate`（每周一 09:15）、`lark-poll`（每 10 分钟，直接采集，不建 Run），除 `heartbeat` 外默认都关着 [scheduler.ts:13-20](../../../src/core/scheduler.ts#L13-L20)。
+定时类 Run 来自 `schedules` 表。2026-10-17 起另有 `memory-review`（每小时第 20 分，默认开）。原有六项：`heartbeat`（每 15 分钟，默认启用）、`brief`（工作日 08:45）、`dream`（每晚 03:30）、`repo-sync`（每小时）、`lark-curate`（每周一 09:15）、`lark-poll`（每 10 分钟，直接采集，不建 Run），除 `heartbeat` 外默认都关着 [scheduler.ts:13-20](../../../src/kernel/runs/scheduler.ts#L13-L20)。
 
-Run 的状态是 `queued → running → done | failed | cancelled`。服务启动时把残留的 `running` 全部放回 `queued`，所以所有处理器都要能重复执行 [runs.ts:215-222](../../../src/agents/runs.ts#L215-L222)。网页上的“重试”是按原 `kind`、`input` 另建一个新 Run，而不是复活旧的 [http.ts:389-392](../../../src/server/http.ts#L389-L392)。
+Run 的状态是 `queued → running → done | failed | cancelled`。服务启动时把残留的 `running` 全部放回 `queued`，所以所有处理器都要能重复执行 [runs.ts:215-222](../../../src/kernel/agent/run/runs.ts#L215-L222)。网页上的“重试”是按原 `kind`、`input` 另建一个新 Run，而不是复活旧的 [http.ts:389-392](../../../src/app/http/server.ts#L389-L392)。
 
 ## 五、主要数据库表
 
@@ -226,7 +226,7 @@ Run 的状态是 `queued → running → done | failed | cancelled`。服务启�
 ## 要改这里从哪下手
 
 - **加/改一个 MCP 工具**：在 `tools.ts` 用 `def({...})` 定义，写入类别忘了 `write: true`（它决定界面上有没有 `tool-write` 事件，参考上面 `save_*` 的反例）；然后决定哪些角色该有它，改对应 `roles/*.md` 的 `tools:`，并在角色正文里讲清什么时候用。要不要出现在 `omem mcp --read-only` 里，改 [cli-main.ts:330](../../../src/cli-main.ts#L330) 的集合。写入类处理器必须自己调 `space()`/`inScope()`，因为空间校验不是框架统一做的。
-- **加斜杠命令**：在 `commands.ts` 的 `commands` 对象里加一项，再把名字加进 `/help` 的分组数组，否则帮助里看不到 [commands.ts:39-55](../../../src/agents/commands.ts#L39-L55)。
+- **加斜杠命令**：在 `commands.ts` 的 `commands` 对象里加一项，再把名字加进 `/help` 的分组数组，否则帮助里看不到 [commands.ts:39-55](../../../src/loops/chat/commands.ts#L39-L55)。
 - **加 CLI 子命令**：`cli-main.ts`；要调 Agent 就用 `runJob` 包一层，别自己 `createRun` 后不等待。
 - **加 Run 类型**：改 `RunKind`，在 `jobs.ts` 里 `registerHandler`，需要的话新增 `roles/<名>.md` 并扩 `RoleName`（`core/config.ts`）。要决定它算交互还是后台（`INTERACTIVE` 集合）。别忘了处理器必须可重复执行。
 - **加表或字段**：只能在 `migrations` 数组末尾追加，不要改已发布的条目。

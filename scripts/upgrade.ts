@@ -14,13 +14,13 @@
  *                                 a failure here, e.g. no permission, is reported and skipped)
  * 5. omem service restart        (only with --restart; --home picks the data directory)
  *
- * The remote `update` command (src/core/peer-exec.ts) runs this with --no-global and
+ * The remote `update` command (src/kernel/peers/peer-exec.ts) runs this with --no-global and
  * restarts the service itself.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { httpsOf } from "./git-url.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -100,8 +100,11 @@ if (!has("--no-global")) {
 // SQLite migrations. Loaded from the fresh build: this script itself must start on a checkout that has no
 // node_modules yet, and its own imports predate the pull.
 try {
-  const built = (file: string) => import(pathToFileURL(join(root, "dist", "src", "core", file)).href);
-  const [{ loadConfig }, { omemHome }, { driverStatus, upgradeDriver, migratePostgres }] = await Promise.all([built("config.js"), built("home.js"), built("sql-driver/setup.js")]);
+  const [{ loadConfig }, { omemHome }, { driverStatus, upgradeDriver, migratePostgres }] = await Promise.all([
+    import(new URL("../dist/src/core/config.js", import.meta.url).href),
+    import(new URL("../dist/src/core/home.js", import.meta.url).href),
+    import(new URL("../dist/src/kernel/db/sql-driver/setup.js", import.meta.url).href),
+  ]);
   const dataHome = home ?? omemHome(), databaseConfig = loadConfig(dataHome);
   if (driverStatus(databaseConfig, dataHome)) {
     console.log("\n▶ PostgreSQL：驱动依赖和表结构");

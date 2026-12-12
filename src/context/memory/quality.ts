@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
-import { queryTerms } from "../../search/tokenize.ts";
-import { textIndex } from "../../search/text-index.ts";
+import { queryTerms } from "../search/tokenize.ts";
+import { textIndex } from "../search/text-index.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
 
 /**
@@ -18,7 +18,7 @@ import { getMemory, type Memory, type MemoryKind } from "./store.ts";
  *    with the model that produced it.
  *    Retrieval questions are optional metadata: store.ts silently normalizes them
  *    with cleanAsks; missing, repeated or oversized questions never reject the content.
- * 2. Review (`memory-review` runs, roles/memory-reviewer.md): a batch of new
+ * 2. Review (`memory-review` runs, src/context/memory/roles/memory-reviewer.md): a batch of new
  *    agent memories is read by a reviewer — configurable to a different backend
  *    or model than the writer, so one model's habits are not graded by itself —
  *    which keeps, rewrites (supersede) or retracts each one against its source.

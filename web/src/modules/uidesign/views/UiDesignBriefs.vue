@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { authUrl, get, onServerEvent } from "../../../api";
-import Icon from "../../../components/Icon.vue";
-import Markdown from "../../../components/Markdown.vue";
-import RichText from "../../../components/RichText.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Markdown from "../../../ui/Markdown.vue";
+import RichText from "../../../ui/RichText.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
-import VirtualList from "../../../components/VirtualList.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 import { plainLine } from "../../../lib/plain";
 import { pageParam } from "../../../lib/route";
 import { BRIEF_STATUS, COVERED, durationText, udPath, udSpaces, type BriefStatus, type UiBrief } from "../lib/uidesign";
 import { relTime, state } from "../../../store";
 
 /**
- * 设计 → 简报 (docs/v2/ui-design.md §5): what the design assistant handed the designer — the background,
+ * 设计 → 简报 (docs/v2/loops/ui-design.md §5): what the design assistant handed the designer — the background,
  * the flow, the states, whether the spec covers it — and what the designer decided. The current space's
  * briefs (with its repositories'), newest first; one opened beside the list (`/uidesign/briefs/<id>`).
  */

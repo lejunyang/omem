@@ -1,4 +1,4 @@
-import type { PluginApi } from "../../../../src/plugins/types.ts";
+import type { PluginApi } from "../../../../src/kernel/modules/plugins/types.ts";
 
 export default function register(api: PluginApi) {
   api.authenticator({

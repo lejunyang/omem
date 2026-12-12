@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { normalizePageContext, type PageContextState } from "../shared/page-context";
+import { normalizePageContext, type PageContextState } from "../shared/here/page-context";
 import {
   confirmDialog,
   promptDialog,
@@ -26,10 +26,10 @@ import {
   UiTabs,
   UiTextarea
 } from "../shared/ui";
-import UiIcon from "../shared/ui/UiIcon.vue";
-import HereConsent from "../sidepanel/HereConsent.vue";
-import HereRow from "../sidepanel/HereRow.vue";
-import HereSheet from "../sidepanel/HereSheet.vue";
+import UiIcon from "../shared/ui/icons/UiIcon.vue";
+import HereConsent from "../sidepanel/here/HereConsent.vue";
+import HereRow from "../sidepanel/here/HereRow.vue";
+import HereSheet from "../sidepanel/here/HereSheet.vue";
 import type { PageStatus } from "../sidepanel/pages";
 import SideNav from "../sidepanel/SideNav.vue";
 

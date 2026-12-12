@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { restartPostgres, withPostgres, type PgInstance } from "./sql-pg-check.ts";
-import { PostgresDriver } from "../src/core/sql-driver/index.ts";
+import { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
 import { sqlDriverDb, exec, type Db } from "../src/core/db.ts";
 
 

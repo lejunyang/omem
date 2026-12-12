@@ -1,14 +1,14 @@
-import { telemetryRunStatus } from "../plugins/telemetry-runs.ts";
+import { telemetryRunStatus } from "../kernel/modules/plugins/telemetry/telemetry-runs.ts";
 import { EventEmitter } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig, omemHome, type Config } from "./config.ts";
 import { dbBackend, type Db } from "./db.ts";
-import { openDatabase } from "./database.ts";
+import { openDatabase } from "../kernel/db/database.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
-import { registerCommandHost } from "./protected-commands.ts";
-import { useKeyHome } from "./ai-keys.ts";
-import { recordIncident } from "./incidents.ts";
+import { registerCommandHost } from "../kernel/base/protected-commands.ts";
+import { useKeyHome } from "../kernel/agent/ai/ai-keys.ts";
+import { recordIncident } from "../kernel/base/diagnostics/incidents.ts";
 import { syncModules } from "../kernel/modules/host.ts";
 import "../app/module-code.ts";
 
@@ -28,7 +28,7 @@ export type AppEvent =
   | { type: "ui"; id: string; conversationId: string }
   | { type: "plugin"; plugin: string; conversationId: string; blockId?: string; settings?: boolean }
   /** Something inside omem a rule may be about (rules/omem-events.ts); not sent to pages. */
-  | { type: "omem"; event: import("../rules/types.ts").OmemFacts; at?: string; eventId?: string };
+  | { type: "omem"; event: import("../loops/rules/types.ts").OmemFacts; at?: string; eventId?: string };
 
 /** Shared process context. Services take it instead of importing globals. */
 export class App {
@@ -81,7 +81,7 @@ export class App {
     const app = new App(home, config, openDatabase(home, config));
     if (dbBackend(app.db) === "postgres") {
       // Selects the full-text ranking (rebuilding beside the active index when it changed); queries go on meanwhile.
-      void import("../search/postgres-text.ts").then(({ preparePostgresTextIndex }) => preparePostgresTextIndex(app)).then(({ ready }) => ready)
+      void import("../context/search/postgres/postgres-text.ts").then(({ preparePostgresTextIndex }) => preparePostgresTextIndex(app)).then(({ ready }) => ready)
         .catch((error: unknown) => {
           if (!app.db.isOpen) return;
           recordIncident(app, { area: "search", code: "postgres-text-start", severity: "error", message: `PostgreSQL 全文检索启动失败：${String(error)}`, fingerprint: "postgres-text-start" });

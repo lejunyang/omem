@@ -1,5 +1,5 @@
 /**
- * Turning a confirmed prototype into production code (docs/v2/ui-design.md §6.5): an ordinary
+ * Turning a confirmed prototype into production code (docs/v2/loops/ui-design.md §6.5): an ordinary
  * delegation (checks and review in full) whose task the host writes from the delivery package, and
  * the prototype's completion in four stages, each with who, when and on what grounds:
  *
@@ -22,7 +22,7 @@ import { defaultBaseRef, resolveRef } from "../../../core/git.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import type { AppEvent } from "../../../core/app.ts";
 import { deliveryPackage, getProto, protoVersions, say, type ProtoPromote, type ProtoStage, type ProtoStageRecord, type ProtoVersion, type UiProto } from "./index.ts";
 import { repoProtoOf } from "./repo-proto.ts";
@@ -104,7 +104,7 @@ function writeStage(app: App, p: UiProto, stage: ProtoStage, by: string, via: Pr
 }
 
 async function timeline(app: App, p: UiProto, r: ProtoStageRecord) {
-  const { addItemEvent, findItem } = await import("../../../items/store.ts");
+  const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
   if (!findItem(app, p.itemId!)) return;
   addItemEvent(app, p.itemId!, "note", `原型「${p.title}」完成度：${recordText(app, r)}`, r.via === "person" ? "user" : "agent", [], r.runId);
 }
@@ -174,7 +174,7 @@ export function stagesText(app: App, p: UiProto): string {
 
 /** A skill's text from the library (built-in plugins seed theirs there); null when it is not there. */
 async function skillText(app: App, name: string): Promise<string | null> {
-  const { findSkill } = await import("../../../agents/specs.ts");
+  const { findSkill } = await import("../../../kernel/agent/prompt/specs.ts");
   try {
     return findSkill(app, name)?.body ?? null;
   } catch {
@@ -183,10 +183,10 @@ async function skillText(app: App, name: string): Promise<string | null> {
 }
 /** The checklist: from the library, else from the built-in plugin's own folder. */
 async function checklistText(app: App): Promise<string | null> {
-  return (await skillText(app, PROMOTE_SKILL)) ?? PLUGIN_SKILL.map((u) => (existsSync(u) ? readFileSync(u, "utf8").replace(/^---[\s\S]*?---\s*/, "") : null)).find(Boolean) ?? null;
+  return (await skillText(app, PROMOTE_SKILL)) ?? (existsSync(PLUGIN_SKILL) ? readFileSync(PLUGIN_SKILL, "utf8").replace(/^---[\s\S]*?---\s*/, "") : null);
 }
 
-const PLUGIN_SKILL = [new URL(`../../../../plugins/uidesign/skills/${PROMOTE_SKILL}/SKILL.md`, import.meta.url), new URL(`../../../../../plugins/uidesign/skills/${PROMOTE_SKILL}/SKILL.md`, import.meta.url)];
+const PLUGIN_SKILL = new URL(`../plugin/skills/${PROMOTE_SKILL}/SKILL.md`, import.meta.url);
 
 export type PromoteInput = {
   userId: string;
@@ -216,7 +216,7 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   const v = protoVersions(app, p.id).find((x) => x.seq === p.confirmedVersion);
   if (!v) throw new HttpError(409, `找不到确认的第 ${p.confirmedVersion} 版`);
   if (p.promote) {
-    const { codeWork } = await import("../../../agents/code-works.ts");
+    const { codeWork } = await import("../../coding/tasks/code-works.ts");
     const w = codeWork(app, p.promote.runId);
     if (w && w.stage.group !== "ended" && at(p.stage) < at("migrated")) throw new HttpError(409, `已经有一个转正交办在做：${p.promote.runId}（${w.stage.text}）。接着改用 continue_code_run`);
   }
@@ -224,7 +224,7 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   if (!repo.rootPath) throw new HttpError(400, `仓库空间 ${repo.id} 没有关联目录`);
   const branch = a.branch?.trim() || undefined;
   if (branch) {
-    const { openDelegationOn } = await import("../../../agents/review-fix.ts");
+    const { openDelegationOn } = await import("../../coding/review/review-fix.ts");
     const open = openDelegationOn(app, [repo.id], branch, a.userId);
     if (open) throw new HttpError(409, `分支 ${branch} 上已有没确认的交办 ${open.id}（${open.title}）`);
   }
@@ -237,19 +237,19 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   let itemId: string | undefined;
   let contextItemId: string | undefined;
   if (p.itemId) {
-    const { findItem } = await import("../../../items/store.ts");
-    const { itemAccess } = await import("../../../items/access.ts");
+    const { findItem } = await import("../../../context/items/store.ts");
+    const { itemAccess } = await import("../../../context/items/access.ts");
     const item = findItem(app, p.itemId);
     if (item && itemAccess(app, a.userId, item, "write")) {
-      const { workItem } = await import("../../../items/materials.ts");
+      const { workItem } = await import("../../../context/items/work/materials.ts");
       ({ itemId, contextItemId } = workItem(app, p.itemId, [repo.id]));
     }
   }
   const checklist = await checklistText(app);
   const repoSkill = conv?.skill ? await skillText(app, conv.skill) : null;
   const task = promoteTask(app, { p, v, mainLine, start: start?.commit, checkCommand, promoteCheck: conv?.check, repoSkill: conv?.skill ? { name: conv.skill, body: repoSkill } : null, checklist, note: a.note });
-  const { homeSpace } = await import("../../../agents/code.ts");
-  const { queueCodeWork } = await import("../../../agents/code-delegate.ts");
+  const { homeSpace } = await import("../../coding/code.ts");
+  const { queueCodeWork } = await import("../../coding/code-delegate.ts");
   const r = queueCodeWork(app, {
     spaceId: homeSpace(app, undefined, itemId, [repo.id]),
     title: truncate(`转正：${p.title}`, 80),
@@ -269,7 +269,7 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   run(app.db, "update uidesign_protos set promote = ?, promote_run_id = ?, updated_at = ? where id = ?", JSON.stringify(promote), r.id, now(), p.id);
   const fresh = getProto(app, p.id);
   if (fresh.itemId) {
-    const { addItemEvent, findItem } = await import("../../../items/store.ts");
+    const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
     if (findItem(app, fresh.itemId)) addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${v.seq} 版开始转成正式代码：交办 ${r.id}，由${who(app, a.userId)}发起。`, "agent", [], r.id);
   }
   return { proto: fresh, runId: r.id, task };
@@ -318,7 +318,7 @@ export function promoteTask(app: App, o: { p: UiProto; v: ProtoVersion; mainLine
 export async function settleProtoPromotion(app: App, id: string): Promise<UiProto> {
   const p = getProto(app, id);
   if (!p.promote || at(p.stage) >= at("migrated") || !p.confirmedVersion || p.status === "dropped") return p;
-  const { codeWork } = await import("../../../agents/code-works.ts");
+  const { codeWork } = await import("../../coding/tasks/code-works.ts");
   const w = codeWork(app, p.promote.runId);
   if (!w) return p;
   const last = w.roundList.at(-1);
@@ -327,12 +327,12 @@ export async function settleProtoPromotion(app: App, id: string): Promise<UiProt
   if (!approved && !shipped) return p;
   let gate: ProtoPromote["gateCheck"];
   if (p.promote.promoteCheck && p.promote.checkCommand) {
-    const { checkHistoryOf } = await import("../../../agents/code-check-state.ts");
+    const { checkHistoryOf } = await import("../../coding/checks/code-check-state.ts");
     // A delegation by tasks keeps check evidence per commit; one by rounds keeps each round's check with its repositories.
     const ev = checkHistoryOf(app, w.rootId).find((e) => e.space === p.repoSpaceId && e.full === p.promote!.checkCommand && e.mode !== "skip");
     if (ev) gate = { command: p.promote.promoteCheck, ok: ev.passed, commit: ev.head, runId: w.latestId, at: now() };
     else {
-      const { getRun } = await import("../../../agents/runs.ts");
+      const { getRun } = await import("../../../kernel/agent/run/runs.ts");
       for (const round of [...w.roundList].reverse()) {
         const c = ((getRun(app, round.id).output.repos ?? []) as { space: string; check?: { command: string; code: number; commit?: string } | null }[])
           .find((x) => x.space === p.repoSpaceId)?.check;
@@ -366,7 +366,7 @@ export function watchPromotions(app: App) {
     const r = one<{ kind: string }>(app.db, "select kind from runs where id = ?", e.runId);
     if (r?.kind !== "code" && r?.kind !== "review") return;
     void (async () => {
-      const { workRootOf } = await import("../../../agents/code-tasks.ts");
+      const { workRootOf } = await import("../../coding/tasks/code-tasks.ts");
       const root = workRootOf(app, e.runId);
       for (const row of all<{ id: string }>(app.db, "select id from uidesign_protos where promote_run_id = ? limit 5", root)) await settleProtoPromotion(app, row.id);
     })().catch((err: Error) => console.warn(`[omem] 原型转正的交办收尾失败：${err.message}`));

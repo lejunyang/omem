@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, type Ref } from "vue";
-import type { DiagnosticResponse } from "../shared/diagnostic-messages";
+import type { DiagnosticResponse } from "../shared/diagnostics/diagnostic-messages";
 import { getStorageItems } from "../shared/extension-storage";
 import {
   cachedPageContext,
@@ -8,11 +8,11 @@ import {
   PAGE_CONTEXT_CACHE_KEY,
   pageContextCacheKey,
   pageContextUrl
-} from "../shared/page-context";
-import type { RecordingSession } from "../shared/recording";
-import { RECORD_CHANGED_MESSAGE, type RecordStateResponse } from "../shared/recording-messages";
-import type { WatchResponse } from "../shared/watch-messages";
-import { hereWatchCount } from "../shared/watch-view";
+} from "../shared/here/page-context";
+import type { RecordingSession } from "../shared/recording/recording";
+import { RECORD_CHANGED_MESSAGE, type RecordStateResponse } from "../shared/recording/recording-messages";
+import type { WatchResponse } from "../shared/watch/watch-messages";
+import { hereWatchCount } from "../shared/watch/watch-view";
 
 // popup 里“这一页”那一块要的几样东西：当前标签页、报错数、omem 里有几项、是不是正在录制。
 // popup 一失焦就关，这里只读一次（录制状态跟着后台的变化消息刷新），不触发任何查询：

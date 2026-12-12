@@ -3,13 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import "../../../src/agents/jobs.ts";
-import { answerAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
-import { codeChainFor, trySettleCodeChain } from "../../../src/agents/code-chain.ts";
-import { listTasks } from "../../../src/agents/code-tasks.ts";
-import { codeWork } from "../../../src/agents/code-works.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/agents/runs.ts";
-import { createThread } from "../../../src/agents/threads.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
+import { listTasks } from "../../../src/loops/coding/tasks/code-tasks.ts";
+import { codeWork } from "../../../src/loops/coding/tasks/code-works.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { App } from "../../../src/core/app.ts";
 import { all, run } from "../../../src/core/db.ts";
@@ -18,7 +18,7 @@ import { OWNER } from "../../../src/core/users.ts";
 import { designChanges, designDiff } from "../../../src/loops/designs/changes.ts";
 import { createDesign, decideDesign, designForWork, getDesign, setDesignWork, submitRevision } from "../../../src/loops/designs/store.ts";
 import { designDigest, designStage } from "../../../src/loops/designs/work.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -343,8 +343,8 @@ describe("a branch review against a design", () => {
       expect(diff.patches[0].patch).toContain("shippedOnly");
       expect(diff.patches[0].patch).not.toContain("legacy.ts");
       // Both ends of the review's diff come along, so an editor can show the two sides of each file.
-      const { fileAt, workPatches } = await import("../../../src/agents/code-tasks.ts");
-      const { worktreesOf } = await import("../../../src/agents/code.ts");
+      const { fileAt, workPatches } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
+      const { worktreesOf } = await import("../../../src/loops/coding/code.ts");
       expect(diff.patches[0].from).toMatch(/^[0-9a-f]{40}$/);
       expect(diff.patches[0].to).toMatch(/^[0-9a-f]{40}$/);
       expect(fileAt(app, worktreesOf(app, r.id), "shop-api", "refund.ts", diff.patches[0].to!)!.toString()).toContain("shippedOnly");

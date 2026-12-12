@@ -1,7 +1,7 @@
-import type { PlatformDoc, PluginApi, PluginConnection } from "../../src/plugins/types.ts";
+import type { PlatformDoc, PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
- * Google (docs/v2/connectors.md): Drive documents exported as text (Docs as Markdown, Sheets as CSV,
+ * Google (docs/v2/adapters/connectors.md): Drive documents exported as text (Docs as Markdown, Sheets as CSV,
  * Slides as text), Gmail threads, Calendar events. Each product is its own connection (Google Drive,
  * Gmail, Google Calendar in the catalog), so each gets its own pack entry here.
  */

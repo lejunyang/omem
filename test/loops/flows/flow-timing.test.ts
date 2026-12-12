@@ -6,7 +6,7 @@ import type { App } from "../../../src/core/app.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowReminders, startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 const d = (s: string) => new Date(s);
 const apps: App[] = [];
 afterEach(async () => { vi.useRealTimers(); await new Promise((r) => setImmediate(r)); for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });

@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { nextId } from "../../../shared/mock-view";
+import { nextId } from "../../../shared/mock/panel/mock-view";
 import { getStorageItems } from "../../../shared/extension-storage";
-import { normalizeUserStateProfiles, USER_STATE_PROFILE_STORAGE_KEY } from "../../../shared/user-state-profiles";
+import { normalizeUserStateProfiles, USER_STATE_PROFILE_STORAGE_KEY } from "../../../shared/user-state/user-state-profiles";
 import { confirmDialog, promptDialog } from "../../../shared/ui/dialog";
-import UiButton from "../../../shared/ui/UiButton.vue";
-import UiChips from "../../../shared/ui/UiChips.vue";
-import UiEmpty from "../../../shared/ui/UiEmpty.vue";
-import UiInput from "../../../shared/ui/UiInput.vue";
-import UiSelect from "../../../shared/ui/UiSelect.vue";
-import UiTextarea from "../../../shared/ui/UiTextarea.vue";
+import UiButton from "../../../shared/ui/controls/UiButton.vue";
+import UiChips from "../../../shared/ui/controls/UiChips.vue";
+import UiEmpty from "../../../shared/ui/feedback/UiEmpty.vue";
+import UiInput from "../../../shared/ui/controls/UiInput.vue";
+import UiSelect from "../../../shared/ui/controls/UiSelect.vue";
+import UiTextarea from "../../../shared/ui/controls/UiTextarea.vue";
 import type { MockEditor } from "../../use-mock-editor";
 
 // 「场景」页签：左边场景列表，右边编辑——名字、每根维度选哪个取值、开哪些开关、入口地址、一句说明、要用的登录态档案名。

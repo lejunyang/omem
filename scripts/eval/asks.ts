@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { App } from "../../src/core/app.ts";
-import { upsertSource } from "../../src/sources/store.ts";
-import { writePage, addPageAsks } from "../../src/wiki/store.ts";
+import { upsertSource } from "../../src/context/sources/store.ts";
+import { writePage, addPageAsks } from "../../src/context/wiki/store.ts";
 import { remember, addMemoryAsks } from "../../src/context/memory/store.ts";
-import { search } from "../../src/search/search.ts";
+import { search } from "../../src/context/search/search.ts";
 
 type Fixture = { id: string; type: "page" | "memory"; title: string; text: string; asks: string[]; queries: string[] };
 const fixtures: Fixture[] = JSON.parse(readFileSync(new URL("./asks.json", import.meta.url), "utf8"));

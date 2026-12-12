@@ -5,21 +5,21 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, it } from "vitest";
 import { boot } from "../../src/main.ts";
 import { testApp, testHome } from "../helpers.ts";
-import { listRoleStates, roleTools } from "../../src/agents/builtin-roles.ts";
-import { loadRole } from "../../src/agents/runner.ts";
-import { answerAsk, createAsk, getAsk } from "../../src/agents/asks.ts";
-import { createRun, stopWorker, waitForRun } from "../../src/agents/runs.ts";
-import { listAgentSpecs, readAgentSpec, readRaw, findAgentSpec, saveAgentSpec, deleteAgentSpec, saveRaw } from "../../src/agents/specs.ts";
+import { listRoleStates, roleTools } from "../../src/kernel/agent/prompt/builtin-roles.ts";
+import { loadRole } from "../../src/kernel/agent/run/runner.ts";
+import { answerAsk, createAsk, getAsk } from "../../src/kernel/asks/asks.ts";
+import { createRun, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
+import { listAgentSpecs, readAgentSpec, readRaw, findAgentSpec, saveAgentSpec, deleteAgentSpec, saveRaw } from "../../src/kernel/agent/prompt/specs.ts";
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS } from "../../src/agents/tool-help.ts";
 import { toolList } from "../../src/agents/tools.ts";
-import { REVIEW_TOOLS } from "../../src/agents/review.ts";
-import { capabilityCatalog } from "../../src/auth/capabilities.ts";
-import { ROUTE_RULES } from "../../src/auth/routes.ts";
+import { REVIEW_TOOLS } from "../../src/loops/coding/review/review.ts";
+import { capabilityCatalog } from "../../src/kernel/identity/capabilities.ts";
+import { ROUTE_RULES } from "../../src/kernel/identity/routes.ts";
 import { all, one } from "../../src/core/db.ts";
-import { pullTables } from "../../src/core/pull-data.ts";
+import { pullTables } from "../../src/kernel/peers/pull-data.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
-import { findPlugin, loadPlugins, setPluginEnabled } from "../../src/plugins/registry.ts";
-import { registeredRoutes, startServer } from "../../src/server/http.ts";
+import { findPlugin, isBuiltinPlugin, loadPlugins, readPluginManifests, setPluginEnabled } from "../../src/kernel/modules/plugins/registry.ts";
+import { registeredRoutes, startServer } from "../../src/app/http/server.ts";
 
 const closed = { modules: { disabled: ["uidesign", "mocks"] } };
 const design = /^(uidesign_|figma_canvas_)/;
@@ -36,6 +36,8 @@ it("先交简报和原型，再关着启动，旧卡和排队任务不能唤起�
   const { app, server } = await boot(home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
   try {
     expect(findPlugin("uidesign")).toBeNull();
+    expect(isBuiltinPlugin("uidesign")).toBe(true);
+    expect(readPluginManifests(app).filter(m => m.id === "uidesign")).toHaveLength(1);
     expect(listAgentSpecs(app, { includeDrafts: true }).some(s => s.plugin === "uidesign")).toBe(false);
     expect(findAgentSpec(app, name)).toBeNull();
     expect(() => readAgentSpec(app, name)).toThrow(/模块 uidesign 已关闭/);

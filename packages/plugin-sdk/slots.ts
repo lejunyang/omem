@@ -1,5 +1,5 @@
 /**
- * Slots (docs/v2/flows.md §8, “界面插槽”): a plugin's display block shown on omem's own pages — the item
+ * Slots (docs/v2/loops/flows.md §8, “界面插槽”): a plugin's display block shown on omem's own pages — the item
  * panel, under a flow stage, the today page. Declared in `register(api)`, after the block (and the object
  * kinds a condition names):
  *

@@ -1,5 +1,5 @@
-import type { CopyAction } from "../shared/network-copy";
-import type { AdvancedFilterField } from "../shared/network-filters";
+import type { CopyAction } from "../shared/network/network-copy";
+import type { AdvancedFilterField } from "../shared/network/network-filters";
 import type { DetailTab } from "./panel-types";
 
 export const COPY_ACTIONS: Array<{ label: string; value: CopyAction }> = [

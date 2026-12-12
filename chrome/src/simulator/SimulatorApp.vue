@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { DEFAULT_DEVICE_PROFILES, getOrientedDeviceSize, type DeviceOrientation } from "../shared/device-emulation";
-import { normalizeSimulatorUrl, simulatorFrameName } from "../shared/device-simulator";
+import { DEFAULT_DEVICE_PROFILES, getOrientedDeviceSize, type DeviceOrientation } from "../shared/device/device-emulation";
+import { normalizeSimulatorUrl, simulatorFrameName } from "../shared/device/device-simulator";
 import { loadDeviceProfilesFromStorage } from "../panel/persistent-state";
-import UiBrand from "../shared/ui/UiBrand.vue";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiCheckbox from "../shared/ui/UiCheckbox.vue";
-import UiInput from "../shared/ui/UiInput.vue";
-import UiNotice from "../shared/ui/UiNotice.vue";
-import UiSegmented from "../shared/ui/UiSegmented.vue";
-import UiSelect from "../shared/ui/UiSelect.vue";
-import UiTextarea from "../shared/ui/UiTextarea.vue";
+import UiBrand from "../shared/ui/icons/UiBrand.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../shared/ui/controls/UiCheckbox.vue";
+import UiInput from "../shared/ui/controls/UiInput.vue";
+import UiNotice from "../shared/ui/feedback/UiNotice.vue";
+import UiSegmented from "../shared/ui/controls/UiSegmented.vue";
+import UiSelect from "../shared/ui/controls/UiSelect.vue";
+import UiTextarea from "../shared/ui/controls/UiTextarea.vue";
 
 // 居中模拟器：一个独立标签页，真实 iframe 放在缩放的设备外框里。控件都用 shared/ui 的组件（设计说明第 11 节）。
 

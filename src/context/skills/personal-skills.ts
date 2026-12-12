@@ -1,16 +1,16 @@
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import YAML from "yaml";
-import { capabilityAccess, SKILLS_OWN } from "../../auth/capabilities.ts";
+import { capabilityAccess, SKILLS_OWN } from "../../kernel/identity/capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { commitLibrary, fileHistory } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, json, sha256 } from "../../core/util.ts";
-import { BROWSER_STEPS_FILE } from "../../remote/browser-steps.ts";
-import { applyOverlay, listRoleStates, parseRoleText, roleOverrideText, roleSourceText } from "../../agents/builtin-roles.ts";
+import { BROWSER_STEPS_FILE } from "../../adapters/remote/browser/browser-steps.ts";
+import { applyOverlay, listRoleStates, parseRoleText, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { GROUP_ID, loadSkillGroups, saveSkillGroups } from "./skill-groups.ts";
-import { findSkill, forgetSkillCache, listAgentSpecs, spaceSkillNames, splitFrontmatter } from "../../agents/specs.ts";
+import { findSkill, forgetSkillCache, listAgentSpecs, spaceSkillNames, splitFrontmatter } from "../../kernel/agent/prompt/specs.ts";
 
 export type PersonalSkill = {
   name: string;

@@ -1,18 +1,18 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
-import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../agents/asks.ts";
-import { CODE_HANDOFF_DENY, reportConversation, type CodeChain } from "../../agents/code-chain.ts";
-import { listTasks, taskLabel, type CodeTask } from "../../agents/code-tasks.ts";
-import type { PreCheck } from "../../agents/pre-check.ts";
-import { addRunEvent, createRun, getRun, requeueRun, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
-import { getThread } from "../../agents/threads.ts";
-import type { AskUi, UiField } from "../../agents/ui-blocks.ts";
+import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { CODE_HANDOFF_DENY, reportConversation, type CodeChain } from "../coding/tasks/code-chain.ts";
+import { listTasks, taskLabel, type CodeTask } from "../coding/tasks/code-tasks.ts";
+import type { PreCheck } from "../coding/checks/pre-check.ts";
+import { addRunEvent, createRun, getRun, requeueRun, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
+import type { AskUi, UiField } from "../../kernel/asks/ui-blocks.ts";
 import { designLine, designMarkdown } from "./render.ts";
-import { anchorAnswer } from "../../sources/cite-anchors.ts";
+import { anchorAnswer } from "../../context/sources/links/cite-anchors.ts";
 import {
   createDesign, decideDesign, designCounts, designFeedback, designForWork, designSettings, findDesign, getDesign, onDesignDecided, setDesignStatus, setDesignWork,
   type Design, type DesignAction,
@@ -20,7 +20,7 @@ import {
 import { KIND_LABELS } from "./types.ts";
 
 /**
- * A delegation and its design (docs/v2/coding-plan.md §3): whether the delegation writes one first,
+ * A delegation and its design (docs/v2/loops/coding/coding-plan.md §3): whether the delegation writes one first,
  * the design stage between the check before coding and the coder, waiting for the owner (or the
  * assistant) to confirm it, coding from it, and the change description a delegation without one
  * hands in at the end. The state lives in the database — the design's status, the first run's
@@ -218,8 +218,8 @@ function askOwner(app: App, root: Run, d: Design, chain: CodeChain | null, note:
 /** A follow-up cannot confirm a plan: its progress card lists the plans waiting on the owner (supervisor-report.ts). */
 function refreshFollowCard(app: App, rootId: string) {
   void (async () => {
-    const task = (await import("../../agents/supervisor-code.ts")).longTaskForRun(app, rootId);
-    if (task?.status === "active") await (await import("../../agents/supervisor-report.ts")).refreshSupervisorCard(app, task.id);
+    const task = (await import("../supervise/supervisor-code.ts")).longTaskForRun(app, rootId);
+    if (task?.status === "active") await (await import("../supervise/supervisor-report.ts")).refreshSupervisorCard(app, task.id);
   })().catch((error) => addRunEvent(app, rootId, "warning", { message: `更新跟进的进度卡失败：${String(error)}` }));
 }
 

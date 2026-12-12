@@ -1,0 +1,506 @@
+import { restrictedSourceFilter } from "../../kernel/identity/visibility.ts";
+import { prepareArchive, finishArchive, moveSource } from "./intake/archive.ts";
+import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
+import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
+import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
+import { aliasTarget } from "./links/duplicates.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run, tx, stmt } from "../../core/db.ts";
+import { HttpError, json, newId, now, sameJson, sha256, sliceLines } from "../../core/util.ts";
+import { terms } from "../search/tokenize.ts";
+import { textIndex, type TextRecord } from "../search/text-index.ts";
+import { readProcess } from "../search/read-process.ts";
+import { vectorIndex } from "../search/vectors/vectors.ts";
+import { sourceDisplaySchema } from "../../kernel/modules/plugins/catalog/formats.ts";
+import { chatWindows, chunkSource } from "./chunk.ts";
+
+export type SourceKind = "doc" | "code" | "chat" | "note" | "web" | "image" | "conversation" | "event" | "meeting" | "activity" | "work";
+export type Source = {
+  id: string;
+  spaceId: string;
+  kind: SourceKind;
+  uri: string;
+  title: string;
+  mime: string | null;
+  hash: string;
+  meta: Record<string, unknown>;
+  capturedAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+  lines?: number;
+  /** focus / reference / ignore (null = normal), and who set it (sources/attention.ts). */
+  attention?: string | null;
+  attentionBy?: string | null;
+  /** The level of the nearest folder above it (catalog node), and the level that counts. */
+  nodeLevel?: string | null;
+  nodeLevelBy?: string | null;
+  level?: { level: string; by: string | null; inherited: boolean };
+  /** restricted: only its viewers and the space's managers; lark-access: a Feishu document read in full only by those Feishu lets view it (src/kernel/identity/visibility.ts). */
+  visibility?: "space" | "restricted" | "lark-access";
+};
+type Row = {
+  visibility?: string | null;
+  attention?: string | null;
+  attention_by?: string | null;
+  node_level?: string | null;
+  node_level_by?: string | null;
+  id: string;
+  space_id: string;
+  kind: string;
+  uri: string;
+  title: string;
+  mime: string | null;
+  hash: string;
+  text?: string;
+  meta: string;
+  captured_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+};
+const toSource = (r: Row): Source => ({
+  id: r.id,
+  spaceId: r.space_id,
+  kind: r.kind as SourceKind,
+  uri: r.uri,
+  title: r.title,
+  mime: r.mime,
+  hash: r.hash,
+  meta: json(r.meta, {}),
+  capturedAt: r.captured_at,
+  updatedAt: r.updated_at,
+  deletedAt: r.deleted_at,
+  lines: r.text === undefined ? undefined : r.text.split("\n").length,
+  attention: r.attention ?? null,
+  attentionBy: r.attention_by ?? null,
+  nodeLevel: r.node_level ?? null,
+  nodeLevelBy: r.node_level_by ?? null,
+  level: effectiveLevel(r),
+  visibility: r.visibility === "restricted" || r.visibility === "lark-access" ? r.visibility : "space",
+});
+const COLS = "id,space_id,kind,uri,title,mime,hash,meta,captured_at,updated_at,deleted_at,attention,attention_by,node_level,node_level_by,visibility";
+
+export type UpsertInput = {
+  /** Automatic collection; explicit imports leave this unset. */
+  archive?: boolean;
+  spaceId: string;
+  kind: SourceKind;
+  uri: string;
+  title: string;
+  text: string;
+  mime?: string | null;
+  meta?: Record<string, unknown>;
+  /**
+   * The stored text this one was made from, when the caller read it anyway (a chat it appended to):
+   * spares reading it again for the partial reindex. Used only when its hash is the stored one.
+   */
+  previousText?: string;
+};
+export type UpsertResult = { id: string; status: "created" | "updated" | "unchanged" };
+
+/**
+ * What a source is on its platform, whoever captured it into whichever space (docs/v2/kernel/multi-user.md,
+ * “多用户采集与去重”): a Feishu chat, document, meeting, minutes or event by its own id, a web page by
+ * its address. Null for what has no such identity (notes, uploads, code).
+ */
+export function originKeyOf(input: { kind: string; uri: string; meta?: Record<string, unknown> }): string | null {
+  // A month put aside: `@2026-11`, or `@2026-11~2` when that month already had one (lark-chat-roll.ts).
+  const chat = /^lark:(oc_[\w-]+(?:@\d{4}-\d{2}(?:~\d+)?)?)$/.exec(input.uri);
+  if (chat) return `lark:chat:${chat[1]}`;
+  if (/^lark:(meeting|minutes):/.test(input.uri)) return input.uri;
+  if (input.uri.startsWith("lark:calendar:")) return `lark:event:${input.uri.slice(14)}`;
+  // A document carrying other files' content (sheet tables, synced blocks) as its reader saw them:
+  // that reader's copy, never handed to someone else as theirs. (Bitables stay links, lark-docs.ts.)
+  const reader = input.meta?.perReader ? `#${String(input.meta?.capturedBy ?? "owner")}` : "";
+  const doc = input.meta?.documentId;
+  if (input.kind === "doc" && typeof doc === "string" && doc) return `lark:doc:${doc}${reader}`;
+  if (input.kind === "web" && /^https?:\/\//.test(input.uri)) return `url:${input.uri.replace(/#.*$/, "").replace(/\/+$/, "")}`;
+  // Captured from a connected platform by a plugin (agents/tools.ts saveSourceFor): its address there.
+  if (typeof input.meta?.originKey === "string" && input.meta.originKey) return input.meta.originKey;
+  return null;
+}
+
+/**
+ * Store the latest version of a source and rebuild its chunks/index. Code and
+ * documents keep only the newest original; conversation sources append.
+ */
+export function upsertSource(app: App, input: UpsertInput): UpsertResult {
+  watchCatalog(app);
+  const prepared = prepareArchive(app, input);
+  if (prepared) {
+    if (prepared.sourceId && getSource(app, prepared.sourceId).spaceId !== prepared.input.spaceId)
+      moveSource(app, prepared.sourceId, prepared.input.spaceId, prepared.reason, prepared.mode, prepared.ruleId);
+    input = prepared.input;
+  }
+  const text = input.text.replace(/\r\n?/g, "\n");
+  const hash = sha256(text);
+  const existing = one<{ id: string; kind: string; hash: string; meta: string; title: string; mime: string | null; deleted_at: string | null }>(
+    app.db,
+    "select id, kind, hash, meta, title, mime, deleted_at from sources where space_id = ? and uri = ?",
+    input.spaceId,
+    input.uri,
+  );
+  const parsed = input.meta?.parser || (existing && JSON.parse(existing.meta || "{}").parser);
+  const sameFormat = !parsed || (!!existing && sameJson(json(existing.meta, {}), input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
+  if (existing && existing.hash === hash && !existing.deleted_at && sameFormat) {
+    if (prepared) finishArchive(app, existing.id, prepared);
+    return { id: existing.id, status: "unchanged" };
+  }
+  const id = existing?.id ?? newId("s");
+  const at = now();
+  // Notes follow their passage when a document changed (chats only grow, their lines stay).
+  const before = existing && !existing.deleted_at && !["chat", "conversation", "activity"].includes(input.kind) && one(app.db, "select 1 from source_notes where source_id = ? and line_start is not null limit 1", id)
+    ? sourceText(app, id)
+    : null;
+  // A chat that grew (or had a few lines rewritten) keeps the chunks none of whose lines changed.
+  const chatBefore = existing && !existing.deleted_at && existing.kind === "chat" && input.kind === "chat" && !parsed
+    ? (input.previousText !== undefined && sha256(input.previousText.replace(/\r\n?/g, "\n")) === existing.hash ? input.previousText.replace(/\r\n?/g, "\n") : sourceText(app, id))
+    : null;
+  tx(app.db, () => {
+    const patched = chatBefore !== null && patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
+    if (existing) {
+      if (!patched) clearIndex(app, id);
+      run(
+        app.db,
+        "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key) where id=?",
+        input.kind,
+        input.title,
+        input.mime ?? null,
+        hash,
+        text,
+        JSON.stringify(input.meta ?? {}),
+        at,
+        originKeyOf(input),
+        id,
+      );
+    } else {
+      run(
+        app.db,
+        "insert into sources(id,space_id,kind,uri,title,mime,hash,text,meta,captured_at,updated_at,origin_key) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+        id,
+        input.spaceId,
+        input.kind,
+        input.uri,
+        input.title,
+        input.mime ?? null,
+        hash,
+        text,
+        JSON.stringify(input.meta ?? {}),
+        at,
+        at,
+        originKeyOf(input),
+      );
+    }
+    if (!patched) writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
+    if (before !== null) relocateNotes(app, id, before, text);
+    if (existing) relocateAnchors(app, id, text);
+  });
+  if (!["code", "conversation", "activity", "work"].includes(input.kind)) applyAttentionRules(app, id, { ...input, text });
+  if (prepared) finishArchive(app, id, prepared);
+  else if (!existing &&!["code", "conversation", "activity", "work", "chat"].includes(input.kind)) {
+    run(app.db, "insert or ignore into source_routes(source_id,origin_space,mode,reason,decision_hash) values(?,?,'manual','导入时指定空间',?)", id, input.spaceId, hash);
+  }
+  app.emit({ type: "changed", entity: "source", id, spaceId: input.spaceId });
+  return { id, status: existing ? "updated" : "created" };
+}
+
+/** Chunks, full-text rows, symbols and references for one source (caller holds the transaction). */
+function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri: string, title: string, text: string, meta?: Record<string, unknown>) {
+  const display = meta?.parser && meta.display ? sourceDisplaySchema.safeParse(meta.display).data : undefined;
+  const { chunks, outline } = chunkSource(kind, uri, title, text, display);
+  const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
+  const records: TextRecord[] = [];
+  chunks.forEach((c, i) => {
+    const r = insChunk.run(id, spaceId, i, c.kind, c.title, c.path, c.lineStart, c.lineEnd, c.text);
+    records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${c.title} ${c.path} ${uri}`), bodyTerms: terms(c.text) });
+  });
+  textIndex(app).put("chunk", records);
+  if (outline) {
+    const insSym = stmt(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,signature,exported) values(?,?,?,?,?,?,?,?,?)");
+    for (const s of outline.symbols) insSym.run(id, spaceId, s.name, s.qname, s.kind, s.lineStart, s.lineEnd, s.signature, s.exported ? 1 : 0);
+    const insRef = stmt(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
+    for (const r of outline.refs) insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
+  }
+}
+
+/**
+ * Reindex a chat whose text went from `before` to `text` without clearing it: chat windows (chunk.ts
+ * chatWindows) depend only on the line count, so a window whose place and lines are unchanged keeps its
+ * row, its vector and its full-text entry; only the others are deleted and written again. The result
+ * is the rows writeIndex would write. A big chat grows by a line per message, and clearing it cost a
+ * delete of thousands of rows and a full re-embedding each time. False (nothing done) when the stored
+ * chunks are not what chunkChat made of `before`, the chat shrank, or nothing would be kept: the
+ * caller rebuilds it whole then. Inside the caller's transaction.
+ */
+function patchChatIndex(app: App, id: string, spaceId: string, uri: string, title: string, before: string, text: string): boolean {
+  const old = before.split("\n");
+  const lines = text.split("\n");
+  if (lines.length < old.length) return false;
+  const rows = all<{ id: number; space_id: string; ord: number; kind: string; title: string; path: string; line_start: number; line_end: number }>(
+    app.db, "select id, space_id, ord, kind, title, path, line_start, line_end from chunks where source_id = ? order by ord", id);
+  const was = chatWindows(old);
+  if (rows.length !== was.length || rows.some((r, i) => r.ord !== i || r.space_id !== spaceId || r.kind !== "message" || r.title !== title || r.path !== "" || r.line_start !== was[i][0] || r.line_end !== was[i][1])) return false;
+  // changedUpTo[k]: how many of the first k old lines differ in the new text.
+  const changedUpTo = new Int32Array(old.length + 1);
+  for (let k = 0; k < old.length; k++) changedUpTo[k + 1] = changedUpTo[k] + (old[k] === lines[k] ? 0 : 1);
+  const now = chatWindows(lines);
+  const keep = now.map(([a, b], i) => i < rows.length && rows[i].line_start === a && rows[i].line_end === b && b <= old.length && changedUpTo[b] === changedUpTo[a - 1]);
+  if (!keep.some(Boolean)) return false;
+  const gone = rows.filter((r) => !keep[r.ord]).map((r) => r.id);
+  if (gone.length) {
+    vectorIndex().forget(gone);
+    textIndex(app).remove("chunk", gone.map(String));
+    const del = stmt(app.db, "delete from chunks where id = ?");
+    for (const g of gone) del.run(g);
+  }
+  const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
+  const records: TextRecord[] = [];
+  now.forEach(([a, b], i) => {
+    if (keep[i]) return;
+    const body = lines.slice(a - 1, b).join("\n");
+    const r = insChunk.run(id, spaceId, i, "message", title, "", a, b, body);
+    records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${title}  ${uri}`), bodyTerms: terms(body) });
+  });
+  textIndex(app).put("chunk", records);
+  return true;
+}
+
+/** Rebuild one stored source's index from its text, inside the caller's transaction (merging libraries). */
+export function reindexSource(app: App, id: string) {
+  const s = one<{ space_id: string; kind: string; uri: string; title: string; text: string; meta: string; deleted_at: string | null }>(app.db, "select space_id, kind, uri, title, text, meta, deleted_at from sources where id = ?", id);
+  clearIndex(app, id);
+  if (s && !s.deleted_at) writeIndex(app, id, s.space_id, s.kind as SourceKind, s.uri, s.title, s.text, json(s.meta, {}));
+}
+
+function clearIndex(app: App, id: string) {
+  const rows = all<{ id: number }>(app.db, "select id from chunks where source_id = ?", id);
+  vectorIndex().forget(rows.map((r) => r.id));
+  textIndex(app).remove("chunk", rows.map(r => String(r.id)));
+  run(app.db, "delete from chunks where source_id = ?", id);
+  run(app.db, "delete from symbols where source_id = ?", id);
+  run(app.db, "delete from code_refs where source_id = ?", id);
+}
+
+/** Removing an original keeps a small tombstone so old citations explain themselves. */
+export function deleteSource(app: App, id: string) {
+  const s = getSource(app, id);
+  tx(app.db, () => {
+    clearIndex(app, id);
+    run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
+    goneAnchors(app, id);
+  });
+  app.emit({ type: "changed", entity: "source", id, spaceId: s.spaceId });
+}
+
+/** Remove an original and its index without a tombstone (temporary copies nothing cites for long). */
+export function purgeSource(app: App, id: string) {
+  tx(app.db, () => {
+    clearIndex(app, id);
+    run(app.db, "delete from sources where id = ?", id);
+    goneAnchors(app, id);
+  });
+  catalogSourceChanged(app, id, { gone: true });
+}
+
+/**
+ * Purge several, in one transaction, until `budgetMs` is spent: how many went (at least one). On a
+ * large library with vectors whose pages are not cached, one source's rows take a few hundred ms to
+ * delete, so the caller purges thousands a batch at a time and lets the event loop run between.
+ */
+export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
+  const start = performance.now();
+  let n = 0;
+  tx(app.db, () => {
+    for (const id of ids) {
+      clearIndex(app, id);
+      run(app.db, "delete from sources where id = ?", id);
+      goneAnchors(app, id);
+      n++;
+      if (performance.now() - start >= budgetMs) break;
+    }
+  });
+  for (const id of ids.slice(0, n)) catalogSourceChanged(app, id, { gone: true });
+  return n;
+}
+
+/** A source by id; an id merged into another source (sources/duplicates.ts) gives that source. */
+export function getSource(app: App, id: string): Source {
+  const r = one<Row>(app.db, `select ${COLS} from sources where id = ?`, aliasTarget(app, id) ?? id);
+  if (!r) throw new HttpError(404, `材料不存在：${id}`);
+  return toSource(r);
+}
+
+export function findSourceByUri(app: App, spaceId: string, uri: string): Source | null {
+  const r = one<Row>(app.db, `select ${COLS} from sources where space_id = ? and uri = ?`, spaceId, uri);
+  return r ? toSource(r) : null;
+}
+
+export type SourceUriLookup = { uri: string; space?: string };
+
+/** Exact URI first, then shortest matching suffix. Suffixes may scan the library, so resolve
+ * the batch in the shared read-only process. The returned IDs correspond to the input order. */
+export async function resolveSourceUris(app: App, lookups: SourceUriLookup[]) {
+  const keys = lookups.map(q => ({ uri: q.uri.replace(/^\.\//, ""), space: q.space || null }));
+  const rows = await readProcess(app).request<{ id: string | null }[]>({ op: "sql", params: [JSON.stringify(keys)],
+    sql: `with requested as (select key, json_extract(value,'$.uri') uri, json_extract(value,'$.space') space from json_each(?))
+      select coalesce(
+        (select s.id from sources s where s.uri=q.uri and (q.space is null or s.space_id=q.space)
+          and s.deleted_at is null order by s.updated_at desc limit 1),
+        (select s.id from sources s where s.uri like '%/' || q.uri and (q.space is null or s.space_id=q.space)
+          and s.deleted_at is null order by length(s.uri) limit 1)
+      ) id from requested q order by q.key` });
+  return rows.map(row => row.id);
+}
+
+export function sourceText(app: App, id: string): string {
+  return one<{ text: string }>(app.db, "select text from sources where id = ?", id)?.text ?? "";
+}
+
+/** Lines `from`–`to` (default: all); `last` takes the last that many lines instead (a chat's latest). */
+export function readSource(app: App, id: string, from?: number, to?: number, last?: number) {
+  const source = getSource(app, id);
+  const text = sourceText(app, source.id);
+  const total = text ? text.split("\n").length : 0;
+  const start = Math.max(1, last ? total - last + 1 : (from ?? 1));
+  const end = Math.min(total, to ?? total);
+  return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
+}
+
+export function listSources(app: App, opts: { userId?: string; spaceId?: string; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string }) {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (opts.userId) {
+    const filter = restrictedSourceFilter(app, opts.userId);
+    where.push(filter.sql);
+    params.push(...filter.params);
+  }
+  if (opts.spaceId) {
+    where.push("space_id = ?");
+    params.push(opts.spaceId);
+  }
+  if (opts.level) {
+    where.push(opts.level === "normal" ? `${levelSql("sources")} is null` : `${levelSql("sources")} = ?`);
+    if (opts.level !== "normal") params.push(opts.level);
+  }
+  if (opts.kind) {
+    where.push("kind = ?");
+    params.push(opts.kind);
+  }
+  if (opts.updatedSince) {
+    where.push("updated_at >= ?");
+    params.push(opts.updatedSince);
+  }
+  if (!opts.includeDeleted) where.push("deleted_at is null");
+  if (opts.q) {
+    where.push("(title like ? or uri like ?)");
+    params.push(`%${opts.q}%`, `%${opts.q}%`);
+  }
+  const sql = `select ${COLS}, length(text) - length(replace(text, char(10), '')) + 1 as line_count
+    from sources ${where.length ? "where " + where.join(" and ") : ""} order by ${opts.updatedSince ? "updated_at desc" : "uri"} limit ? offset ?`;
+  const lim = Math.min(opts.limit ?? 500, 5000);
+  const rows = all<Row & { line_count: number }>(app.db, sql, ...params, lim, opts.offset ?? 0);
+  const total = one<{ n: number }>(app.db, `select count(*) n from sources ${where.length ? "where " + where.join(" and ") : ""}`, ...params)?.n ?? 0;
+  return { total, sources: rows.map((r) => ({ ...toSource(r), lines: r.line_count })) };
+}
+
+/**
+ * Every path of a space at once, for the directory tree of a repository: a tree built from one
+ * page is wrong (folder counts, missing folders), and paging a collapsed tree never scrolls.
+ * Only what the tree shows, no line counts (those scan every text).
+ */
+export function listSourcePaths(app: App, opts: { userId?: string; spaceId: string; kind?: string; q?: string }) {
+  const where = ["space_id = ?", "deleted_at is null"];
+  const params: string[] = [opts.spaceId];
+  if (opts.userId) {
+    const filter = restrictedSourceFilter(app, opts.userId);
+    where.push(filter.sql);
+    params.push(...filter.params);
+  }
+  if (opts.kind) where.push("kind = ?"), params.push(opts.kind);
+  if (opts.q) where.push("(title like ? or uri like ?)"), params.push(`%${opts.q}%`, `%${opts.q}%`);
+  return all<{ id: string; kind: string; uri: string; title: string; updatedAt: string }>(
+    app.db,
+    `select id, kind, uri, title, updated_at as updatedAt from sources where ${where.join(" and ")} order by uri limit 200000`,
+    ...params,
+  );
+}
+
+export function sourceOutline(app: App, id: string) {
+  const symbols = all<{ name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; exported: number }>(
+    app.db,
+    "select name,qname,kind,line_start,line_end,signature,exported from symbols where source_id = ? order by line_start",
+    id,
+  );
+  const sections = all<{ title: string; path: string; line_start: number; line_end: number; kind: string }>(
+    app.db,
+    "select title,path,line_start,line_end,kind from chunks where source_id = ? order by ord",
+    id,
+  );
+  return { symbols, sections };
+}
+
+/**
+ * How far an appended source (a chat) has been handed to the ingest role: the line count when a run
+ * last started reading it. Two capture paths see the same message (the bot as it arrives, the
+ * owner's poll minutes later) and each asks for the chat to be digested; without this the second
+ * run reads the lines the first one already did.
+ */
+export const ingestedTo = (app: App, id: string) => Number(one<{ value: string }>(app.db, "select value from kv where key = ?", `ingest_to:${id}`)?.value ?? 0);
+export const sourceLineCount = (app: App, id: string) => one<{ n: number }>(app.db, "select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ?", id)?.n ?? 0;
+export function markIngestedTo(app: App, id: string) {
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(sourceLineCount(app, id)));
+}
+/**
+ * What finished ingest runs read of a source, per person (kv `ingest_read:<user>:<id>`): merged line
+ * ranges (a chat from where its new lines began, a document whole) and the version last read. Unlike
+ * `ingestedTo`, a failed run, a skipped one (“only searchable”, “ignore”, auto-ingest off) or one still
+ * waiting adds nothing: later runs take what 整理 read from its findings and read the rest as it is
+ * (loops/flows/follow/findings.ts, items/expiry.ts, sources/chat-brief.ts).
+ */
+export type IngestReads = { r: [number, number][]; v: string | null };
+const ingestReadKey = (userId: string, id: string) => `ingest_read:${userId}:${id}`;
+export function ingestRead(app: App, userId: string, id: string): IngestReads {
+  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", ingestReadKey(userId, id))?.value;
+  try {
+    const o = v ? (JSON.parse(v) as IngestReads) : null;
+    return { r: (o?.r ?? []).filter((x) => Array.isArray(x) && x.length === 2), v: o?.v ?? null };
+  } catch { return { r: [], v: null }; }
+}
+export function noteIngestRead(app: App, userId: string, reads: { sourceId: string; from: number; to: number; version: string }[]) {
+  for (const x of reads) {
+    if (!(x.to >= x.from && x.from >= 1)) continue;
+    const merged: [number, number][] = [];
+    for (const [a, b] of [...ingestRead(app, userId, x.sourceId).r, [x.from, x.to] as [number, number]].sort((m, n) => m[0] - n[0])) {
+      const last = merged.at(-1);
+      if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+      else merged.push([a, b]);
+    }
+    // A chat read in order is one range; gaps are batches that failed. The newest ranges are kept.
+    run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", ingestReadKey(userId, x.sourceId),
+      JSON.stringify({ r: merged.slice(-50), v: x.version } satisfies IngestReads));
+  }
+}
+export const ingestReadRanges = (app: App, id: string, userId = "owner") => ingestRead(app, userId, id).r;
+export function markIngestRead(app: App, id: string, from: number, to: number, userId = "owner") {
+  const version = one<{ updated_at: string }>(app.db, "select updated_at from sources where id = ?", id)?.updated_at ?? "";
+  noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
+}
+/**
+ * `meta.appendedFrom` of a source that just got lines from `firstNew` on: the first line no ingest
+ * run was handed yet. Lines appended earlier and still unread (several messages before the first
+ * request to digest them) keep their earlier start, so the run does not begin at the last message.
+ */
+export function appendedStart(app: App, existing: { id: string; meta: Record<string, unknown> } | null | undefined, firstNew: number) {
+  const before = existing?.meta.appendedFrom;
+  return existing && typeof before === "number" && before < firstNew && ingestedTo(app, existing.id) < before ? before : firstNew;
+}
+
+/** Append lines to a conversation-like source (chat transcripts). */
+export function appendToSource(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
+  const existing = findSourceByUri(app, input.spaceId, input.uri);
+  const prev = existing && !existing.deletedAt ? sourceText(app, existing.id) : "";
+  const text = (prev ? prev + "\n" : "") + input.lines.join("\n");
+  // Returned: where these lines begin. Kept in meta: where the lines no ingest run has read begin.
+  const appendedFrom = prev ? prev.split("\n").length + 1 : 1;
+  const unread = appendedStart(app, existing && !existing.deletedAt ? existing : null, appendedFrom);
+  return { ...upsertSource(app, { ...input, text, previousText: prev, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), appendedFrom: unread } }), appendedFrom };
+}

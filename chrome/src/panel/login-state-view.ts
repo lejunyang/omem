@@ -1,4 +1,4 @@
-import { normalizeMatchPatterns, type UserStateProfile } from "../shared/user-state-profiles";
+import { normalizeMatchPatterns, type UserStateProfile } from "../shared/user-state/user-state-profiles";
 
 // DevTools「登录态」页用到的纯函数：档案按站点分组、“存了什么”的清单（值只给长度）、从被检查页面的地址推一个站点规则。
 

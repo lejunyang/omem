@@ -14,7 +14,7 @@ export class ApiError extends Error {
 import { promptDialog } from "./lib/dialog";
 import { browserPage, createLive, type LiveSource } from "./lib/live";
 import type { Tone, UiField, ViewComponent } from "@omem-ai/plugin-sdk/blocks";
-import { modelLabel } from "./lib/model-names";
+import { modelLabel } from "./modules/agent/lib/model-names";
 export type { Report as InsightsReport, Metric as InsightMetric, RecordRef as InsightRecord, Breakdown as InsightBreakdown, BreakdownRecord as InsightBreakdownRecord } from "../../src/loops/insights/types";
 export type { UiField, ViewComponent };
 
@@ -165,9 +165,9 @@ export type ServerEvent =
   | { type: "conversation"; conversationId: string }
   | { type: "ui"; id: string; conversationId: string }
   | { type: "plugin"; plugin: string; conversationId: string; blockId?: string; settings?: boolean }
-  /** A work board's tasks changed (src/agents/work-board.ts). */
+  /** A work board's tasks changed (src/context/work/work-board.ts). */
   | { type: "work"; workId: string }
-  /** A remote session handed to this person stopped being theirs (src/remote/grants.ts): only they hear it. */
+  /** A remote session handed to this person stopped being theirs (src/adapters/remote/grants.ts): only they hear it. */
   | { type: "remote-grant-ended"; sessionId: string; grantId: string; userId: string; ended: "revoked" | "expired" | "closed" };
 
 /** A question, suggested next steps or an approval from an agent (server: agents/asks.ts). */
@@ -188,7 +188,7 @@ export type Ask = {
   result: string | null;
   shownAt: string | null;
   createdAt: string;
-  /** A form and what to look at (docs/v2/interactive-ui.md). */
+  /** A form and what to look at (docs/v2/kernel/interactive-ui.md). */
   ui?: {
     fields?: UiField[];
     view?: ViewComponent[];
@@ -229,7 +229,7 @@ export const setLiveEvents = (on: boolean) => live.enable(on);
 /** `via`: the repository's business space (`parent`) or one of its repositories (`child`), not a relation of its own. */
 export type SpaceRelation = { space: string; name: string; kind: string; note: string; origin: "owner" | "agent"; evidence: string; updatedAt: string; via?: "parent" | "child" };
 export type Space = { id: string; name: string; kind: string; description: string; rootPath: string | null; parentId?: string | null; settings: Record<string, any>; sources?: number; pages?: number; related?: SpaceRelation[] };
-/** How a hit is shown (src/search/present.ts): clean text around the match and the matched ranges. */
+/** How a hit is shown (src/context/search/present.ts): clean text around the match and the matched ranges. */
 export type HitDisplay = { title: string; titleMarks: [number, number][]; text: string; marks: [number, number][]; place: string; link: string };
 export type Hit = { type: "chunk" | "page" | "memory" | "symbol"; id: string; spaceId: string; title: string; path: string; sourceId?: string; uri?: string; sourceKind?: string; lineStart?: number; lineEnd?: number; snippet: string; score: number; via: string[]; status?: string; notes?: string[]; display?: HitDisplay; sameAs?: { sourceId: string; uri: string; title: string; spaceId: string }[]; elsewhere?: { sourceId: string; title: string; spaceId: string }[]; /** The page's or memory's 问法 that matched the query. */ matchedAsk?: string };
 /** What an id names (`GET /api/lookup`). */
@@ -255,7 +255,7 @@ export type Memory = {
   runId?: string | null;
   agent?: string | null;
   tags?: string[];
-  /** 问法: how someone would ask what this memory answers (docs/v2/asks.md), at most 5. */
+  /** 问法: how someone would ask what this memory answers (docs/v2/context/asks.md), at most 5. */
   asks?: string[];
   reviewedAt?: string | null;
   reviewVerdict?: string | null;
@@ -281,7 +281,7 @@ export type MemoryQuality = {
 export type Item = { id: string; userId?: string; spaceId: string; /** The line or work item it hangs under (src/items/tree.ts). */ parentId?: string | null; kind: string; title: string; detail: string; status: string; priority: number; dueAt: string | null; remindAt: string | null; waitingOn: string | null; watch: any; sourceRefs: string[]; createdAt: string; updatedAt: string; closedAt: string | null; flow?: { stage: string; name: string; waiting: boolean } | null; /** When it closes by itself, and why then (open items). */ expiresAt?: string; expiryText?: string; /** Made by the assistant on its own (a candidate): why, and by which run kind. */ auto?: { why: string; by: string; follow?: string } };
 export type ItemEvent = { id: number; itemId: string; at: string; kind: string; text: string; sourceRefs: string[]; actor: string; /** holder of its citations: `item-event:<syncKey>` */ syncKey?: string };
 export type Run = { id: string; kind: string; spaceId: string | null; status: string; title: string; input: any; output: any; profileId: string | null; ai?: { profile: string; model?: string; modelName?: string; effort?: string; account?: RunAccount } | null; waiting?: string | null; parentId: string | null; error: string | null; createdAt: string; startedAt: string | null; finishedAt: string | null; quiet?: boolean; trigger?: RunTrigger | null };
-/** How a run came about and who was behind it (src/core/run-trigger.ts). */
+/** How a run came about and who was behind it (src/kernel/runs/run-trigger.ts). */
 export type RunTrigger = { via: "chat" | "guest" | "mention" | "rule" | "schedule" | "peer" | "member" | "flow"; by?: { key: string; name: string }; where?: string; source?: { kind: string; id: string; name: string }; followUp?: "wake" | "child" };
 const VIA: Record<RunTrigger["via"], string> = { chat: "对话", guest: "访客提问", mention: "有人找你", rule: "规则", schedule: "定时", peer: "同伴设备", member: "成员操作", flow: "流程" };
 /** "小王 · 访客提问": the person first, then how; a rule or schedule by its name. `full` adds where it happened. */
@@ -293,7 +293,7 @@ export function triggerLabel(t: RunTrigger | null | undefined, full = false) {
   return [t.by?.name, how, full || t.via === "peer" ? t.where : ""].filter(Boolean).join(" · ");
 }
 /** "codex · gpt-6.1-sol · low": what a run ran on, or its backend alone for runs recorded before models were. */
-/** Whose AI account a run used (src/agents/run-account.ts). */
+/** Whose AI account a run used (src/kernel/agent/accounts/run-account.ts). */
 export type RunAccount = { holder: string; name?: string; login?: string; borrowed?: boolean; reason?: string; key?: true };
 /** The account a run used, as the viewer reads it: "" for the owner's own run on a login no check named. */
 export function accountLabel(r: Pick<Run, "ai">, me: { id: string; ownerName?: string } | null | undefined) {

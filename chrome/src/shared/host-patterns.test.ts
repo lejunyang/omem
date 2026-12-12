@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { addAssistantSite, ASSISTANT_SITES_STORAGE_KEY, loadAssistantSites, normalizeAssistantSites, saveAssistantSites } from "./assistant-sites";
+import { addAssistantSite, ASSISTANT_SITES_STORAGE_KEY, loadAssistantSites, normalizeAssistantSites, saveAssistantSites } from "./bridge/assistant-sites";
 import type { StorageAreaLike } from "./extension-storage";
-import { DEFAULT_HERE_SETTINGS, HERE_SETTINGS_STORAGE_KEY, loadHereSettings, normalizeHereSettings, saveHereSettings } from "./here-settings";
+import { DEFAULT_HERE_SETTINGS, HERE_SETTINGS_STORAGE_KEY, loadHereSettings, normalizeHereSettings, saveHereSettings } from "./here/here-settings";
 import { checkHostPattern, hostMatches, normalizeHostPatterns } from "./host-patterns";
 
 function memoryArea(initial: Record<string, unknown> = {}): StorageAreaLike & { data: Record<string, unknown> } {

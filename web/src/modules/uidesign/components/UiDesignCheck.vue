@@ -8,16 +8,16 @@ import {
   type CheckDetail, type CompareSection, type CompareView, type FindingFilter, type FindingGroup, type FixView, type NodePair, type StoredFinding, type UiCheck,
 } from "../lib/uidesign";
 import { state, toast } from "../../../store";
-import Icon from "../../../components/Icon.vue";
-import MonoLine from "../../../components/MonoLine.vue";
-import RichText from "../../../components/RichText.vue";
-import Skeleton from "../../../components/Skeleton.vue";
-import UiCheckbox from "../../../components/UiCheckbox.vue";
-import UiSelect from "../../../components/UiSelect.vue";
-import VirtualList from "../../../components/VirtualList.vue";
+import Icon from "../../../ui/Icon.vue";
+import MonoLine from "../../../ui/MonoLine.vue";
+import RichText from "../../../ui/RichText.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
+import UiCheckbox from "../../../ui/UiCheckbox.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 
 /**
- * One interface check (docs/v2/ui-design.md §8.5): its findings grouped by rule, errors first, each with
+ * One interface check (docs/v2/loops/ui-design.md §8.5): its findings grouped by rule, errors first, each with
  * where it is (`文件:行` to copy, or the element's selector), what was expected and found, the suggested
  * fix. Several can be picked and marked fixed, ignored (optionally written down as a spec exception,
  * which proposes one on the spec), opened again, or handed to a style-only delegation (交给修复,

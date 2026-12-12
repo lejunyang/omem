@@ -9,7 +9,7 @@ export interface InsertConsumer { file:string; line:number; statementLine?:numbe
  * separately. This audit reads source only; it never opens application data. */
 export function insertConsumers(root=process.cwd()):InsertConsumer[] {
   const inventory=collectInventory(root);
-  const files=[...new Set(inventory.entryCalls.map(x=>x.file))].filter(f=>f.startsWith('src/')&&!['src/core/db.ts','src/core/sql-record.ts'].includes(f));
+  const files=[...new Set(inventory.entryCalls.map(x=>x.file))].filter(f=>f.startsWith('src/')&&!['src/core/db.ts','src/kernel/db/sql-record.ts'].includes(f));
   const sources=files.map(file=>({file,source:ts.createSourceFile(file,readFileSync(resolve(root,file),'utf8'),ts.ScriptTarget.Latest,true)}));
   const callers=new Map<string,boolean[]>();
   const walk=(node:ts.Node,fn:(n:ts.Node)=>void)=>{fn(node);ts.forEachChild(node,n=>walk(n,fn));};

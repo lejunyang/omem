@@ -2,10 +2,10 @@ import { afterEach, expect, it } from "vitest";
 import { bindPairReader, closePairRecord, openPairRecord, pairToolRecord, prunePairNotes } from "../../../../src/loops/chat/pair/pair-notes.ts";
 import { pairChecks, pairVerdictSchema, addPairVerdict, checkSummary } from "../../../../src/loops/chat/pair/pair-checks.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
-import { createRun } from "../../../../src/agents/runs.ts";
-import { loadRole } from "../../../../src/agents/runner.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { roleGroups, upkeepRoles } from "../../../../src/core/config.ts";
-import { runClass } from "../../../../src/agents/run-classes.ts";
+import { runClass } from "../../../../src/kernel/agent/run/run-classes.ts";
 import { expandTools } from "../../../../src/agents/tool-help.ts";
 import { testApp } from "../../../helpers.ts";
 

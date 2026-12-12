@@ -2,7 +2,7 @@
 import { onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { get, post } from "../api";
-import Skeleton from "../components/Skeleton.vue";
+import Skeleton from "../ui/Skeleton.vue";
 import { state } from "../store";
 
 /**

@@ -1,25 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { loadPendingView, loadSidepanelView, normalizePendingView, saveSidepanelView, SIDEPANEL_PENDING_VIEW_KEY } from "../shared/sidepanel";
-import UiBrand from "../shared/ui/UiBrand.vue";
-import UiButton from "../shared/ui/UiButton.vue";
+import UiBrand from "../shared/ui/icons/UiBrand.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
 import UiDialogHost from "../shared/ui/UiDialogHost.vue";
-import UiDot from "../shared/ui/UiDot.vue";
-import UiSelect from "../shared/ui/UiSelect.vue";
-import ActBanner from "./ActBanner.vue";
+import UiDot from "../shared/ui/feedback/UiDot.vue";
+import UiSelect from "../shared/ui/controls/UiSelect.vue";
+import ActBanner from "./act/ActBanner.vue";
 import DemoBar from "./DemoBar.vue";
-import HereConsent from "./HereConsent.vue";
-import HereRow from "./HereRow.vue";
-import HereSheet from "./HereSheet.vue";
+import HereConsent from "./here/HereConsent.vue";
+import HereRow from "./here/HereRow.vue";
+import HereSheet from "./here/HereSheet.vue";
 import ConnectionMenu from "./ConnectionMenu.vue";
-import LoginPending from "./LoginPending.vue";
+import LoginPending from "./act/LoginPending.vue";
 import { type PageStatus, SIDEPANEL_PAGE_IDS, SIDEPANEL_PAGES, type SidepanelPage } from "./pages";
 import SideNav from "./SideNav.vue";
-import { provideBridge } from "./use-bridge";
+import { provideBridge } from "./act/use-bridge";
 import { useDemo } from "./use-demo";
 import { useOmem } from "./use-omem";
-import { useHereWatches } from "./use-here-watches";
-import { usePageContext } from "./use-page-context";
+import { useHereWatches } from "./here/use-here-watches";
+import { usePageContext } from "./here/use-page-context";
 
 // omem 的侧边栏：这里只是壳（设计说明 chrome/docs/changes/surfaces/design.md 3.1）。从上到下：
 // 连接行（连哪个 omem、发到哪个空间、演示、管理页）→ 横幅（演示中、助手等你批准）→「这一页」→ 六格导航 → 当前页。

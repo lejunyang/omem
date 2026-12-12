@@ -1,13 +1,13 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
-import { negativeReactions, positiveReactionCount } from "../../channels/lark-feedback.ts";
+import { negativeReactions, positiveReactionCount } from "../../adapters/channels/lark/cards/lark-feedback.ts";
 
 /**
  * Shortcomings visible in daily use, collected without a model: runs that failed, answers that
  * found nothing, the owner correcting an answer, memory writes the checks or the reviewer threw
  * out, memories passive recall offered but nobody used, and negative emoji reactions on what the
- * bots sent in Feishu (src/channels/lark-feedback.ts). The dreamer reads them each night and
+ * bots sent in Feishu (src/adapters/channels/lark/cards/lark-feedback.ts). The dreamer reads them each night and
  * fills what it can (a missing fact, an experience, a case page); the Memory page lists them.
  * Signals are hints, not verdicts: "没找到" can be a correct answer.
  */

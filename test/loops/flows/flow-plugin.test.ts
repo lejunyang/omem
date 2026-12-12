@@ -1,25 +1,25 @@
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { stagePlugin } from "./flow-plugin-fixture.ts";
 import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
-import { forgetPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../../../src/plugins/registry.ts";
+import { forgetPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 import { parseFlow, parseFlowForSave, summarizeStage, runnerApproved, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowView, ownerAction, startFlow, reportStage, updateStageBudget, recordStage } from "../../../src/loops/flows/engine.ts";
 import { checkPluginSignals } from "../../../src/loops/flows/plugins/signals.ts";
 import { checkGitSignals } from "../../../src/loops/flows/signals.ts";
 import { proposeFlow } from "../../../src/loops/flows/engine.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
-import { getRun, setRunOutput } from "../../../src/agents/runs.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { runPluginStage } from "../../../src/loops/flows/plugins/runner.ts";
 import { all, run } from "../../../src/core/db.ts";
-import { upsertSource } from "../../../src/sources/store.ts";
-import { mergeSources } from "../../../src/sources/duplicates.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { gateSettingsForFlow, saveGateChecks } from "../../../src/loops/flows/plugins/gates.ts";
 
 describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
@@ -194,7 +194,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     const member = createUser(app, { id: id + "-member", name: "普通成员" }).id;
     const headers = (user: string) => ({ authorization: "Bearer " + createApiToken(app, user, "流程验证") });
     const memberHeaders = headers(member), ownerHeaders = headers("owner");
-    const server = await (await import("../../../src/server/http.ts")).startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
+    const server = await (await import("../../../src/app/http/server.ts")).startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
     const catalog = async () => (await server.inject({ url: "/api/flows", headers: ownerHeaders })).json();
     const put = (headers: typeof ownerHeaders) => server.inject({ method: "PUT", url: "/api/flows/" + id, headers, payload: { yaml } });
     const tool = (userId: string) => callTool({ app, userId, actor: "agent", tools: new Set(["save_flow"]),
@@ -405,7 +405,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     const [local,other] = ["personal","proofs"].map(spaceId =>
       upsertSource(app,{spaceId,kind:"note",title:"核对材料",uri:"note:link",text:"依据"}).id);
     const encoded = (id:string) => "%73" + id.slice(1,3) + "%" + id.charCodeAt(3).toString(16) + id.slice(4);
-    const { startServer } = await import("../../../src/server/http.ts");
+    const { startServer } = await import("../../../src/app/http/server.ts");
     const server = await startServer(app,{port:0,quiet:true});
     const sourceUrl = (id:string) => app.baseUrl + "/api/sources/" + encoded(id) + "?from=1&to=1";
     try {
@@ -445,7 +445,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     const localAlias = source("personal", "note:local-copy"), otherAlias = source("personal", "note:moved-copy");
     mergeSources(app, localAlias, local, "合并副本");
     mergeSources(app, otherAlias, other, "移入归档空间");
-    const server = await (await import("../../../src/server/http.ts")).startServer(app, { port: 0, quiet: true });
+    const server = await (await import("../../../src/app/http/server.ts")).startServer(app, { port: 0, quiet: true });
     try {
       const refs = [
         { path: "/api/sources/" + localAlias, target: local },

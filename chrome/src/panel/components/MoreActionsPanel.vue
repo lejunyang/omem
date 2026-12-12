@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { ThrottlingProfileId } from "../../shared/network-controls";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiSelect from "../../shared/ui/UiSelect.vue";
+import type { ThrottlingProfileId } from "../../shared/network/network-controls";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiSelect from "../../shared/ui/controls/UiSelect.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
 // 工具条“更多”展开的一块：低频的读取响应、禁用缓存、限速、HAR、筛选语法。

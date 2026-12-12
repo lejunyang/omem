@@ -10,7 +10,7 @@ import {
 import type { ComponentEntry } from "./types.ts";
 
 /**
- * Proposed changes to a design spec (docs/v2/ui-design.md §4 “怎么改”). An agent never edits a spec:
+ * Proposed changes to a design spec (docs/v2/loops/ui-design.md §4 “怎么改”). An agent never edits a spec:
  * it proposes one change (a component, a custom block, an allowed override, an exception, a page
  * pattern, a rule, a token) with its reason and the materials it rests on; a person with
  * `uidesign.spec.edit` accepts it (written into the file, the library committed) or rejects it.

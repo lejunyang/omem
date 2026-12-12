@@ -1,0 +1,588 @@
+import WebSocket from "ws";
+import type { DesktopViewer } from "../../kernel/agent/commands/desktop-executor.ts";
+import type { ChildProcess } from "node:child_process";
+import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { App } from "../../core/app.ts";
+import { HttpError, newId, now } from "../../core/util.ts";
+import { all } from "../../core/db.ts";
+import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
+import { OWNER, activeUser, findUser, nameForOthers } from "../../core/users.ts";
+import { canonical } from "../../kernel/agent/sandbox/own-sandbox.ts";
+import { AadMcp, aadJson, finalJson, firstJsonLine, spawnAad } from "./browser/aad.ts";
+import { checkGuardedUrl, guardedBrowserEnv } from "./bridge/browser-guard.ts";
+import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recording/recordings.ts";
+import { cachedProbe, probeRunning, probeVideo, readSettings, viewerArgs } from "./settings.ts";
+import { alivePort, checkName, clearStaleLock, closeBrowserAt, markNew, profilesRoot, resolveName } from "./profiles.ts";
+
+/**
+ * Remote sessions (docs/v2/adapters/remote.md): a browser page or the desktop of this machine, shown and driven
+ * through `aad assist`, which omem forwards under /remote/<id>/ (http.ts). They live in memory and end
+ * with omem, when closed, or after IDLE without anyone looking. Recordings are kept (recordings.ts).
+ */
+
+export type RemoteKind = "browser" | "desktop";
+
+type Live = {
+  id: string;
+  kind: RemoteKind;
+  title: string;
+  userId: string;
+  createdAt: string;
+  /** `aad assist`: where it listens on loopback, and the token every request to it carries. */
+  assist: Awaited<ReturnType<typeof startAssist>>;
+  /** What assist shows (its arguments without the picture settings), to start it again with others. */
+  source: string[];
+  /** Browser sessions: the `aad mcp` that opened the browser, and records and replays on it. */
+  mcp?: AadMcp;
+  browser?: { name: string; port: number; pageId: string; url: string | null; profile: string | null };
+  /** Browser sessions others work in: everything it fetches goes through browser-guard.ts, never to this machine. */
+  guarded?: boolean;
+  /** Desktop sessions: the one window shared, when not the whole screen; a recording watches it. */
+  window?: string;
+  /** An agent's page. `ended`: its run is over; the page stays only while someone watches it. */
+  origin?: { runId: string; spaceId: string; detach: () => void; ended?: boolean };
+  /** A browser on someone else's profile lent to the run (lending.ts): its owner sees it and may take it back. */
+  lend?: { id: string; lender: string; mode: string };
+  /** Closes the browser when the session ends: one taken over or left by a finished run (not opened by `mcp`). */
+  release?: () => Promise<void>;
+  recording?: { id: string; done?: Promise<any>; proc?: ChildProcess };
+  connections: Set<{ userId: string; mode: Mode }>;
+  idleSince: number;
+};
+
+const IDLE_MS = 30 * 60_000;
+/** A finished run's page someone was watching: closed this long after the last viewer leaves. */
+const ENDED_IDLE_MS = 5 * 60_000;
+const live = new Map<string, Live>();
+let sweeper: NodeJS.Timeout | null = null;
+
+export const sessionView = (s: Live) => ({
+  id: s.id,
+  kind: s.kind,
+  title: s.title,
+  createdAt: s.createdAt,
+  browser: s.browser ? { name: s.browser.name, url: s.browser.url, profile: s.browser.profile } : null,
+  window: s.window ?? null,
+  recording: s.recording?.id ?? null,
+  viewers: s.connections.size,
+  guarded: !!s.guarded,
+  lend: s.lend ? { lender: s.lend.lender, mode: s.lend.mode } : null,
+});
+
+export function viewerAccess(app: App, s: Live, user: string) {
+  const managesBrowser = user === OWNER && s.kind === "browser";
+  if (managesBrowser || (s.userId === user && (s.origin ? activeUser(findUser(app, user)) : user === OWNER || (s.kind === "browser" && mayBrowse(app, user)))))
+    return { mode: "operate" as Mode, grantId: null, expiresAt: null };
+  // The owner of a lent profile watches what the borrowing run does with it; the run keeps the controls.
+  if (lentBy(app, s, user)) return { mode: "view" as Mode, grantId: null, expiresAt: null };
+  const grant = effectiveGrant(app, s, user);
+  if (!grant) throw new HttpError(403, "没有这个会话的有效授权");
+  // A browser that can reach this machine is only shown to someone else, never handed over (browser-guard.ts).
+  const mode: Mode = grant.mode === "operate" && !s.guarded && user !== OWNER ? "view" : grant.mode;
+  return { mode, grantId: grant.id, expiresAt: grant.expiresAt };
+}
+
+/**
+ * Who may open browser sessions of their own: the owner, and someone given `remote.browser` (or the
+ * older `desktop.control`). Desktop sessions stay the owner's alone; others only ever get a browser.
+ */
+export function mayBrowse(app: App, user: string) {
+  return user === OWNER || can(app, user, "remote.browser") || can(app, user, "desktop.control");
+}
+
+export function ownsAgentBrowser(user: string) {
+  return [...live.values()].some(s => s.origin && s.userId === user);
+}
+
+/** This person lent the profile this session's browser runs on (and is still an active user). */
+const lentBy = (app: App, s: Live, user: string) => !!s.lend && s.lend.lender === user && s.userId !== user && !s.origin?.ended &&
+  (user === OWNER || activeUser(findUser(app, user)));
+
+/** The pages a lend's browser has on the 远程 page (lending.ts closes them when it ends). */
+export const lentSessions = (lendId: string) => [...live.values()].filter(s => s.lend?.id === lendId).map(s => s.id);
+
+export function listSessions(app: App, user: string) {
+  const desktop = mayBrowse(app, user);
+  const access = capabilityAccess(app, user, null);
+  const sessions = [...live.values()];
+  const manages = (s: Live) => s.userId === user || (user === OWNER && s.kind === "browser");
+  const ownsAgentPage = access.active && ownsAgentBrowser(user);
+  const lends = sessions.some(s => lentBy(app, s, user));
+  if (!ownsAgentPage && !lends && !desktop && !access.source("remote.view") && !access.source("remote.operate")) throw new HttpError(403, "没有远程会话权限");
+  const grants = grantsFor(app, [...live.keys()], sessions.filter(manages).map(s => s.id), user);
+  const bySession = new Map<string, typeof grants>();
+  for (const grant of grants) {
+    const group = bySession.get(grant.sessionId);
+    if (group) group.push(grant);
+    else bySession.set(grant.sessionId, [grant]);
+  }
+  const owners = new Map(all<{id: string; name: string}>(app.db,
+    "select id,name from users where id in (select value from json_each(?))",
+    JSON.stringify([...new Set(sessions.map(s => s.userId))])).map(u => [u.id, u.name]));
+  const active = sessions.flatMap(s => {
+    const mine = s.userId === user;
+    const manager = manages(s);
+    const assigned = bySession.get(s.id) ?? [];
+    const grant = assigned.find(g => g.userId === user && access.source(`remote.${g.mode}`));
+    const lent = lentBy(app, s, user);
+    if (!(manager && desktop) && !(mine && s.origin && access.active) && !grant && !lent) return [];
+    const connections = [...s.connections];
+    const connected = new Set(connections.map(c => c.userId));
+    return [{
+      ...sessionView(s), ownerId: s.userId, ownerName: owners.get(s.userId), mine, grant: grant ?? null,
+      runId: s.origin?.runId ?? null, spaceId: s.origin?.spaceId ?? null, lentOut: lent ? s.lend!.id : null,
+      ...(manager ? { connections, grants: assigned.map(g => ({ ...g, connected: connected.has(g.userId) })) } : {}),
+    }];
+  });
+  const shown = new Set(active.map(s => s.id));
+  const ended = recentlyEnded(app, user).filter(g => {
+    if (shown.has(g.id)) return false;
+    shown.add(g.id);
+    return true;
+  });
+  return [...active, ...ended];
+}
+
+export function getSession(id: string, userId?: string): Live {
+  const s = live.get(id);
+  if (!s || (userId && s.userId !== userId)) throw new HttpError(404, "远程会话已经结束");
+  return s;
+}
+
+/** The address the page should load: the viewer with its token. */
+export const viewerPath = (s: Live) => `/remote/${s.id}/?token=${s.assist.token}&lang=zh`;
+
+export async function startAssist(args: string[], viewer?: DesktopViewer) {
+  const proc = viewer ? viewer.assist(args) : spawnAad(["assist", ...args]);
+  const announced = await firstJsonLine(proc, 30_000).catch((e) => {
+    proc.kill();
+    throw e;
+  });
+  const port = Number(new URL(String(announced.websocket)).port);
+  if (!port || !announced.token) {
+    proc.kill();
+    throw new HttpError(502, "aad assist 没有说明在哪里监听");
+  }
+  try { return { proc, port, token: String(announced.token), args, viewer, socketPath: await viewer?.endpoint(port) }; }
+  catch (e) { proc.kill(); throw e; }
+}
+
+/** The screen going away (the browser closed, the desktop locked) ends the session; a replaced viewer does not. */
+function watchAssist(app: App, s: Live) {
+  const proc = s.assist.proc;
+  proc.on("exit", () => {
+    if (s.assist.proc === proc) void closeSession(app, s.id);
+  });
+}
+
+function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" | "id">) {
+  const session: Live = { ...s, id: newId("rs"), createdAt: now(), connections: new Set(), idleSince: Date.now() };
+  live.set(session.id, session);
+  watchAssist(app, session);
+  sweeper ??= setInterval(() => {
+    for (const x of live.values()) {
+      if (x.connections.size) continue;
+      const idle = Date.now() - x.idleSince;
+      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) void closeSession(app, x.id);
+    }
+  }, 60_000);
+  sweeper.unref();
+  return session;
+}
+
+/**
+ * Long-lived browser profiles under the data directory: a login made once stays. Each person has their
+ * own (the owner's at the top, as before; anyone else's under `@<user>`), so no one opens another's logins.
+ */
+export function profileDir(app: App, name: string, userId: string = OWNER) {
+  checkName(name);
+  return join(profilesRoot(app, userId), name);
+}
+
+/** The profile names this person has open on the 远程 page (an agent's page included, until its run ends). */
+export function openProfiles(userId: string) {
+  return new Set([...live.values()].filter(s => s.userId === userId && s.browser?.profile && !s.origin?.ended).map(s => s.browser!.profile!));
+}
+
+/**
+ * The run that opened an agent's page is over: close its browser, unless someone is watching the page;
+ * then the page stays until they leave (the sweeper). `close` closes that browser.
+ */
+export function releaseAgentBrowser(app: App, id: string, close: () => Promise<void>) {
+  const s = live.get(id);
+  // Gone already (the browser closed, or someone closed the page): its port may be another browser now.
+  if (!s) return;
+  s.release = close;
+  if (s.origin) s.origin.ended = true;
+  s.idleSince = Date.now();
+  if (!s.connections.size) void closeSession(app, id);
+}
+
+export const browserWindowAvailable = () => process.platform !== "linux" || !!process.env.DISPLAY;
+
+const BROWSERS = ["chrome", "edge", "brave"] as const;
+const BROWSER_NAMES: Record<string, string> = { chrome: "Chrome", edge: "Edge", brave: "Brave" };
+
+/** The profiles of the browsers installed here (their own user data), whose logins a session can start from. */
+export async function browserProfiles() {
+  const mcp = await new AadMcp([]).start();
+  try {
+    const found: { browser: string; id: string; name: string }[] = [];
+    for (const browser of BROWSERS) {
+      const r = await mcp.call("browser_profiles", { browser }, 15_000).catch(() => null);
+      for (const p of r?.profiles ?? []) found.push({ browser, id: String(p.id), name: String(p.name ?? p.id) });
+    }
+    return found;
+  } finally {
+    await mcp.close();
+  }
+}
+
+/**
+ * A browser for remote use, without a window on this machine unless asked: it is seen through the viewer.
+ * `copyFrom` starts it from a copy of one of this machine's own browser profiles, so its logins come along;
+ * the browser using that profile must be closed first (`closeRunning` closes it).
+ */
+export async function openBrowser(app: App, opts: { url?: string; browser?: string; profile?: string; temporaryDays?: number; copyFrom?: { browser: string; id: string }; closeRunning?: boolean; visible?: boolean; viewer?: string[]; userId: string; forMembers?: boolean }) {
+  // Someone else's browser, or one the owner opens to hand over: kept off this machine's addresses,
+  // without a window on its screen and without a copy of the owner's own browser logins.
+  const guarded = opts.userId !== OWNER || !!opts.forMembers;
+  if (guarded && (opts.visible || opts.copyFrom)) throw new HttpError(403, "给成员用的浏览器不在这台电脑上显示窗口，也不复制本机浏览器的登录");
+  if (opts.visible && !browserWindowAvailable()) throw new HttpError(409, "后台服务没有连接到 X11 桌面。请取消显示电脑窗口，或从桌面终端重启 omem 服务。");
+  if (opts.url && !/^https?:\/\//.test(opts.url)) throw new HttpError(400, "网址要以 http:// 或 https:// 开头");
+  if (guarded && opts.url) await checkGuardedUrl(opts.url);
+  if (opts.profile) {
+    checkName(opts.profile);
+    opts = { ...opts, profile: resolveName(profilesRoot(app, opts.userId), opts.profile) };
+    // Lent to someone's run for now (lending.ts): one browser at a time on a profile.
+    const lent = (await import("./lending.ts")).lendOfDir(canonical(profileDir(app, opts.profile!, opts.userId)));
+    if (lent) throw new HttpError(409, `这份资料正借给${nameForOthers(app, lent.borrower)}的一次运行，那次运行结束后才能打开；也可以在远程页收回`);
+  }
+  if (opts.profile && !opts.closeRunning) {
+    // Already open here (an agent's page too): join it rather than start a second browser on it.
+    const same = [...live.values()].find(s => s.userId === opts.userId && s.kind === "browser" && s.browser?.profile === opts.profile && !s.origin?.ended);
+    if (same) return same;
+    const dir = profileDir(app, opts.profile, opts.userId);
+    if (existsSync(dir)) {
+      await clearStaleLock(dir);
+      // A browser left running on it (by an earlier run, or before omem restarted): take it over.
+      const port = !guarded && !opts.visible ? await alivePort(dir) : null;
+      if (port) return adoptBrowser(app, { port, profile: opts.profile, url: opts.url, userId: opts.userId, viewer: opts.viewer });
+    }
+  }
+  if (opts.profile && opts.closeRunning) {
+    for (const session of [...live.values()]) {
+      if (session.userId === opts.userId && session.browser?.profile === opts.profile) await closeSession(app, session.id);
+    }
+  }
+  const mcp = await new AadMcp(["--allow-input", ...(opts.copyFrom ? ["--allow-profile-copy"] : [])], guarded ? await guardedBrowserEnv() : undefined).start();
+  try {
+    const args: Record<string, unknown> = { headless: !opts.visible, ...(opts.url ? { url: opts.url } : {}) };
+    if (opts.profile) {
+      const dir = profileDir(app, opts.profile, opts.userId);
+      if (!existsSync(dir)) {
+        mkdirSync(dir, { recursive: true });
+        markNew(dir, opts.temporaryDays);
+      }
+      args.profile_dir = dir;
+    }
+    if (opts.copyFrom) {
+      args.copy_profile = opts.copyFrom.id;
+    }
+    if (opts.closeRunning) args.close_running = true;
+    // The browser asked for (the copied profile's), else the first one this machine has.
+    let opened: any = null;
+    let failure: Error | null = null;
+    for (const browser of opts.copyFrom ? [opts.copyFrom.browser] : opts.browser ? [opts.browser] : BROWSERS) {
+      try {
+        opened = { browser, ...(await mcp.call("browser_open", { ...args, browser }, 90_000)) };
+        break;
+      } catch (e) {
+        failure = e as Error;
+        // Trying another browser with the same directory after a startup error
+        // can both hide the actual error and leave a second stale lock.
+        if (!/executable not found|not installed|no .+ executable/i.test(failure.message)) break;
+      }
+    }
+    if (!opened && opts.copyFrom && !opts.closeRunning && /occupied by browser PID|profile is in use by a running browser/i.test(failure?.message ?? "")) {
+      const pids = /PID(?:\(s\))?\s+([\d, ]+)/.exec(failure?.message ?? "")?.[1]?.trim();
+      throw new HttpError(409, `${BROWSER_NAMES[opts.copyFrom.browser]} 正开着这份资料${pids ? `（PID ${pids}）` : ""}，复制不了登录。关掉它再试，或勾选“先关闭占用这份资料的浏览器”。`);
+    }
+    if (!opened) throw failure ?? new HttpError(502, "没能打开浏览器");
+    const source = ["--browser-port", String(opened.port), "--page", String(opened.page_id)];
+    const assist = await startAssist([...source, ...(opts.viewer ?? [])]);
+    const s = add(app, {
+      kind: "browser",
+      title: opts.url ? new URL(opts.url).host : "浏览器",
+      userId: opts.userId,
+      assist,
+      source,
+      mcp,
+      browser: { name: opened.browser, port: Number(opened.port), pageId: String(opened.page_id), url: opts.url ?? null, profile: opts.profile ?? (opts.copyFrom ? `${BROWSER_NAMES[opts.copyFrom.browser]} · ${opts.copyFrom.id}` : null) },
+      guarded,
+    });
+    mcp.proc.on("exit", () => void closeSession(app, s.id));
+    return s;
+  } catch (e) {
+    await mcp.close();
+    throw e;
+  }
+}
+
+/** Attach only the viewer. The process that opened the browser retains its lifetime. */
+export async function attachAgentPage(app: App, opts: {
+  userId: string; runId: string; spaceId: string; profile: string; pageId: string; port: number; detach: () => void; guarded?: boolean; viewer?: DesktopViewer;
+  lend?: Live["lend"];
+}) {
+  const existing = () => [...live.values()].find(s => s.origin?.runId === opts.runId && s.userId === opts.userId &&
+    s.browser?.port === opts.port && s.browser.pageId === opts.pageId);
+  const reuse = (session: Live) => {
+    opts.detach();
+    return { session, added: false };
+  };
+  const registered = existing();
+  if (registered) return reuse(registered);
+  const source = ["--browser-port", String(opts.port), "--page", opts.pageId];
+  // assist holds the page's request gate, so it starts now even with nobody watching. Started with "auto" it
+  // tries every video encoder again (one that never emits a frame waits 15 s), which outlasts the wait here:
+  // name the encoders the cached check found, and with no check yet offer pictures only and check once now.
+  const probe = cachedProbe(app);
+  if (!probe && !probeRunning()) void probeVideo(app).catch(e => console.warn(`[omem] 视频编码检查失败：${(e as Error).message}`));
+  const settings = readSettings(app, opts.userId);
+  const assist = await startAssist([...source, ...viewerArgs(probe ? settings : { ...settings, format: "tiles" }, "browser", probe)], opts.viewer);
+  const concurrent = existing();
+  if (concurrent) {
+    assist.proc.kill();
+    return reuse(concurrent);
+  }
+  const session = add(app, { userId: opts.userId, kind: "browser", source, assist, title: opts.profile,
+    origin: { runId: opts.runId, spaceId: opts.spaceId, detach: opts.detach },
+    browser: { name: "chrome", profile: opts.profile, port: opts.port, pageId: opts.pageId, url: null }, guarded: !!opts.guarded,
+    ...(opts.lend ? { lend: opts.lend } : {}) });
+  return { session, added: true };
+}
+
+export async function openDesktop(app: App, opts: { monitor?: number; window?: string; title?: string; viewer?: string[]; userId: string }) {
+  const source = ["--desktop", ...(opts.monitor !== undefined ? ["--monitor", String(opts.monitor)] : []), ...(opts.window ? ["--window", opts.window] : [])];
+  const assist = await startAssist([...source, ...(opts.viewer ?? [])]);
+  return add(app, { kind: "desktop", title: opts.title || (opts.window ? "窗口" : opts.monitor !== undefined ? `显示器 ${opts.monitor + 1}` : "桌面"), userId: opts.userId, assist, source, window: opts.window });
+}
+
+/**
+ * Show a session with other picture settings: a new `aad assist` on the same browser page or screen,
+ * then the old one stops. The browser, a recording in progress and the session itself carry on; the
+ * page loads the new viewer address.
+ */
+export async function restartViewer(app: App, id: string, userId: string, viewer: string[]) {
+  const s = getSession(id, userId);
+  const next = await startAssist([...s.source, ...viewer], s.assist.viewer);
+  if (live.get(id) !== s) {
+    // The session ended while the new viewer started.
+    next.proc.kill();
+    throw new HttpError(404, "远程会话已经结束");
+  }
+  const old = s.assist.proc;
+  s.assist = next;
+  watchAssist(app, s);
+  old.kill();
+  return s;
+}
+
+export async function closeSession(app: App, id: string) {
+  const s = live.get(id);
+  if (!s) return;
+  live.delete(id);
+  s.origin?.detach();
+  endSessionGrants(app, id);
+  app.events.emit("remote-access", id);
+  if (s.recording) await stopRecording(app, s, { quiet: true }).catch(() => {});
+  s.assist.proc.kill();
+  // Wait for browser_close: only then is its persistent profile available to the next session.
+  await s.mcp?.close();
+  const port = s.browser?.port;
+  if (s.release && !(port && [...live.values()].some(x => x.browser?.port === port && !x.origin?.ended))) await s.release();
+}
+
+/** A session on a browser already running on one of this person's profiles: a new tab, closed with the session. */
+async function adoptBrowser(app: App, opts: { port: number; profile: string; url?: string; userId: string; viewer?: string[] }) {
+  const page = await (await fetch(`http://127.0.0.1:${opts.port}/json/new?${encodeURIComponent(opts.url ?? "about:blank")}`, { method: "PUT", signal: AbortSignal.timeout(5000) })).json() as { id: string };
+  const source = ["--browser-port", String(opts.port), "--page", page.id];
+  const assist = await startAssist([...source, ...(opts.viewer ?? [])]);
+  return add(app, {
+    kind: "browser", title: opts.url ? new URL(opts.url).host : opts.profile, userId: opts.userId, assist, source,
+    browser: { name: "chrome", port: opts.port, pageId: page.id, url: opts.url ?? null, profile: opts.profile },
+    release: () => closeBrowserAt(opts.port),
+  });
+}
+
+export async function closeAll(app: App) {
+  await Promise.all([...live.keys()].map((id) => closeSession(app, id)));
+  if (sweeper) clearInterval(sweeper);
+  sweeper = null;
+}
+
+type Recordable = { resourceId: string; name: string; process: string | null; windowId: string | null; pid: number | null; title: string | null };
+
+/** What `aad record` can watch: windows and applications the accessibility tree lists. */
+function recordable(): Recordable[] {
+  const apps = aadJson(["apps"]);
+  const resources: any[] = apps?.apps ?? apps?.resources ?? [];
+  return resources
+    .filter((r) => String(r.provider).startsWith("desktop."))
+    .map((r) => ({ resourceId: r.resource_id, name: r.name, process: r.metadata?.process_name ?? null, windowId: r.metadata?.window_id ?? null, pid: r.metadata?.process_id ?? null, title: r.metadata?.title ?? null }));
+}
+
+/** A number in a window id, whichever way it is written (`0x1b064e`, `hwnd:1769038`, `12345`). */
+const windowNumber = (id: string) => {
+  const m = /0x[0-9a-f]+|\d+/i.exec(id);
+  return m ? Number(m[0]) : NaN;
+};
+
+/** The recordable window that is the shared window `assist --list-screens` named. */
+function recordableFor(window: { window: string; title?: string; process_id?: number }, all: Recordable[]) {
+  const n = windowNumber(window.window);
+  return all.find((r) => r.windowId && windowNumber(r.windowId) === n) ?? all.find((r) => r.pid === window.process_id && r.title === window.title) ?? null;
+}
+
+/** Displays and windows the desktop can be shared by, and windows a recording can watch. */
+export function screens() {
+  const listed = aadJson(["assist", "--list-screens"]);
+  const all = recordable();
+  return {
+    monitors: listed.monitors ?? [],
+    windows: (listed.windows ?? []).filter((w: { minimized?: boolean }) => !w.minimized),
+    recordable: all.map(({ resourceId, name, process }) => ({ resourceId, name, process })),
+  };
+}
+
+// ------------------------------------------------------------------------------------- recording
+
+const workflowName = (id: string) => `omem-${id}`;
+
+export async function startRecording(app: App, sessionId: string, opts: { goal: string; window?: string; conversationId?: string | null; userId: string }): Promise<Recording> {
+  const s = getSession(sessionId, opts.userId);
+  if (s.recording) throw new HttpError(409, "这个会话正在录制");
+  const id = newId("rec");
+  const dir = recordingDir(app, id);
+  mkdirSync(dir, { recursive: true });
+  let target = "";
+  if (s.kind === "browser") {
+    if (!s.mcp) throw new HttpError(409, "这个浏览器由运行管理，请在运行中录制");
+    // Requests are kept with cookies, tokens and passwords replaced: the recording is read by an agent.
+    await s.mcp!.call("browser_record_start", { page_id: s.browser!.pageId, record: { redact_network: true, screenshots: true } });
+    target = s.browser!.url ?? "";
+    s.recording = { id };
+  } else {
+    // Sharing one window, the recording watches that window; sharing a whole screen, the program chosen.
+    let window = opts.window;
+    if (!window && s.window) {
+      const shared = (aadJson(["assist", "--list-screens"]).windows ?? []).find((w: any) => w.window === s.window);
+      window = (shared && recordableFor(shared, recordable())?.resourceId) || undefined;
+      if (!window) throw new HttpError(400, "共享的窗口已经关了，或者录制看不到它");
+    }
+    if (!window) throw new HttpError(400, "共享整个屏幕时要选录哪个程序：录制按程序窗口记下点了哪个元素");
+    const proc = spawnAad(["record", window, "--until-stdin-closes", "--save", workflowName(id), "--overwrite"]);
+    const done = finalJson(proc, 3_700_000);
+    // A recording that cannot start (the window closed) says so at once.
+    const early = await Promise.race([done.then((v) => ({ v }), (e: Error) => ({ e })), new Promise<null>((r) => setTimeout(() => r(null), 1_500))]);
+    if (early && "e" in early) throw early.e;
+    target = window;
+    s.recording = { id, proc, done };
+  }
+  return createRecording(app, { id, kind: s.kind, goal: opts.goal, target, dir, conversationId: opts.conversationId ?? null, userId: opts.userId });
+}
+
+/** Stop the session's recording and gather it into its directory; the organizing message is the caller's. */
+export async function stopRecording(app: App, s: Live, opts: { quiet?: boolean } = {}): Promise<Recording> {
+  const rec = s.recording;
+  if (!rec) throw new HttpError(409, "这个会话没有在录制");
+  s.recording = undefined;
+  const dir = recordingDir(app, rec.id);
+  try {
+    if (s.kind === "browser") {
+      const stopped = await s.mcp!.call("browser_record_stop", {}, 120_000);
+      if (stopped?.out && existsSync(stopped.out)) cpSync(stopped.out, dir, { recursive: true });
+      const converted = aadJson(["browser-record", "steps", "--out", dir, "--save", workflowName(rec.id), "--overwrite"], 120_000);
+      keepReplay(dir, converted);
+    } else {
+      rec.proc!.stdin!.end();
+      const recorded = await rec.done!;
+      keepReplay(dir, recorded);
+    }
+    return updateRecording(app, rec.id, { status: "done", summary: recordingSummary(dir), finishedAt: now() });
+  } catch (e) {
+    if (opts.quiet) rec.proc?.kill();
+    return updateRecording(app, rec.id, { status: "failed", summary: { error: (e as Error).message }, finishedAt: now() });
+  }
+}
+
+/** The replayable steps next to the recording: record.json, and workflow.yaml when any were saved. */
+function keepReplay(dir: string, answer: any) {
+  writeFileSync(join(dir, "record.json"), JSON.stringify({ steps: answer?.steps ?? [], skipped: answer?.skipped ?? [], count: answer?.count ?? 0 }, null, 2));
+  const workflow = answer?.saved?.workflow_path;
+  if (workflow && existsSync(workflow)) copyFileSync(workflow, join(dir, "workflow.yaml"));
+}
+
+/** The address bar the viewer does not have: take a browser session's page somewhere. */
+export async function navigate(app: App, sessionId: string, url: string, userId: string) {
+  const s = getSession(sessionId);
+  if (viewerAccess(app, s, userId).mode !== "operate") throw new HttpError(403, "需要这个会话的操作授权");
+  if (s.kind !== "browser") throw new HttpError(400, "只有浏览器会话有地址");
+  if (!/^https?:\/\//.test(url)) throw new HttpError(400, "网址要以 http:// 或 https:// 开头");
+  if (s.guarded) await checkGuardedUrl(url);
+  await goTo(s, url);
+  s.browser!.url = url;
+  s.title = new URL(url).host;
+  return sessionView(s);
+}
+
+/**
+ * Take the session's page to `url` and wait until it has loaded. aad acts only on a complete
+ * observation, and a real page has more nodes than the few this needs, so when the capture comes back
+ * truncated the page goes there through the browser's own DevTools port (the one aad opened it on).
+ */
+async function goTo(s: Live, url: string) {
+  const mcp = s.mcp;
+  if (!mcp) return devtoolsNavigate(s.browser!.port, s.browser!.pageId, url, 60_000, await s.assist.viewer?.endpoint(s.browser!.port));
+  const targets = await mcp.call("control_targets", {});
+  const page = (targets.resources ?? []).find((r: any) => r.metadata?.page_id === s.browser!.pageId && r.metadata?.main_frame === true);
+  if (!page) throw new HttpError(409, "找不到会话里的页面");
+  const observed = await mcp.call("control_observe", { resource_id: page.resource_id, max_nodes: 20 });
+  const doc = (observed.nodes ?? []).find((n: any) => n.role === "document");
+  if (observed.truncated !== true && doc) return void (await mcp.call("control_act", { target: doc.target, action: { type: "navigate", url } }, 60_000));
+  await devtoolsNavigate(s.browser!.port, s.browser!.pageId, url);
+}
+
+/** `Page.navigate` on one page over the browser's DevTools protocol, waiting for its load event. */
+export async function devtoolsNavigate(port: number, pageId: string, url: string, timeoutMs = 60_000, socketPath?: string) {
+  const list = socketPath ? [] : await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10_000) })
+    .then((r) => r.json() as Promise<{ id: string; webSocketDebuggerUrl?: string }[]>)
+    .catch((e) => {
+      throw new HttpError(502, `连不上浏览器的调试端口：${(e as Error).message}`);
+    });
+  const target = socketPath ? `ws+unix://${socketPath}:/devtools/page/${pageId}` : list.find((t) => t.id === pageId)?.webSocketDebuggerUrl;
+  if (!target) throw new HttpError(409, "找不到会话里的页面");
+  const socket = new WebSocket(target);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new HttpError(504, "页面加载超时")), timeoutMs);
+      const done = (e?: Error) => (clearTimeout(timer), e ? reject(e) : resolve());
+      socket.addEventListener("error", () => done(new HttpError(502, "浏览器的调试连接出错")));
+      socket.addEventListener("close", () => done(new HttpError(502, "浏览器的调试连接断开了")));
+      socket.addEventListener("open", () => {
+        socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
+        socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
+      });
+      socket.addEventListener("message", (e) => {
+        const m = JSON.parse(String(e.data));
+        if (m.id === 2 && (m.error || m.result?.errorText)) done(new HttpError(502, `打不开这个网址：${m.error?.message ?? m.result.errorText}`));
+        else if (m.method === "Page.loadEventFired") done();
+      });
+    });
+  } finally {
+    socket.close();
+  }
+}

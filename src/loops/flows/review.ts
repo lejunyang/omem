@@ -3,10 +3,10 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
-import { flowReviewOn } from "../../core/member-assist.ts";
-import { createRun, registerHandler, runsInLane, runUser } from "../../agents/runs.ts";
-import { quietReason } from "../../agents/quiet.ts";
-import { getItem } from "../../items/store.ts";
+import { flowReviewOn } from "../../kernel/identity/member-assist.ts";
+import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
+import { quietReason } from "../chat/quiet.ts";
+import { getItem } from "../../context/items/store.ts";
 import { listFlows } from "./definitions.ts";
 import { gateGrants, gateStreak } from "./gates.ts";
 import type { StageState } from "./store.ts";
@@ -238,7 +238,7 @@ export function saveReview(app: App, itemId: string, how: FlowEnd) {
  * Only the owner's items get a coach run on the definition (coachIfDue): a member cannot change a shared one.
  */
 async function tellMember(app: App, userId: string, r: FlowReview) {
-  const { notify } = await import("../../core/notify.ts");
+  const { notify } = await import("../../kernel/asks/notify.ts");
   const lines = reviewText(r, app.config.timezone).split("\n");
   notify(app, {
     userId, title: `「${truncate(r.title, 30)}」的流程「${truncate(r.flowName, 20)}」${HOW[r.how]}`,
@@ -320,7 +320,7 @@ registerHandler("flow-review", async (ctx) => {
     `更早的回顾用 read_flow_reviews(flow="${flowId}") 读；某一段具体怎么走的，用 read_item 看那件事的流程经过。`,
     `## 要交的\n\n只有在几件事里反复出现、能指出是哪几件的问题，才用 save_flow 交一份改过的完整 YAML（id 保持 ${flowId}，其余没问题的地方原样保留），它会变成等本人点“启用”的草稿，不直接生效。没有站得住的修改就调用 stay_quiet 写一句原因。结尾两三行写：提了什么、依据是哪几件事的哪几项。`,
   ].filter(Boolean).join("\n\n");
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const result = await runRole(ctx.app, { role: "coach", spaceId: ctx.run.spaceId ?? spaces[0] ?? "personal", spaces, task, runId: ctx.run.id, userId, signal: ctx.signal,
     denyTools: ["remember", "supersede", "forget", "propose_profile_change", "propose_repo_lesson", "revise_reply_outcome"], onEvent: (e) => ctx.event(e.type, e) });
   run(ctx.app.db, "update runs set profile_id=? where id=?", result.profileId, ctx.run.id);

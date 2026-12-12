@@ -1,5 +1,5 @@
 /**
- * Why GitHub said no, from its answer and the scopes the connection carries (docs/v2/connectors.md,
+ * Why GitHub said no, from its answer and the scopes the connection carries (docs/v2/adapters/connectors.md,
  * “权限不够”). Some of it the person fixes by authorizing omem again (a scope); some only on GitHub
  * (an organization that restricts OAuth apps, SAML single sign-on); some not at all from here (their
  * account may not write to that repository: the repository's admins decide). A rate limit is not a

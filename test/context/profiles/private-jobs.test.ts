@@ -1,14 +1,14 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { roleOverrideText, roleSourceText, saveRoleOverride } from "../../../src/agents/builtin-roles.ts";
-import * as oneshot from "../../../src/agents/oneshot.ts";
-import { __testHandlers, createRun, getRun, listRuns, type Run } from "../../../src/agents/runs.ts";
+import { roleOverrideText, roleSourceText, saveRoleOverride } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
+import * as oneshot from "../../../src/kernel/agent/backends/oneshot.ts";
+import { __testHandlers, createRun, getRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
 import "../../../src/context/profiles/profile-jobs.ts";
-import { saveRole } from "../../../src/auth/permissions.ts";
+import { saveRole } from "../../../src/kernel/identity/permissions.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 type Fixture = ReturnType<typeof testApp>;

@@ -1,9 +1,9 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
-import { ASSISTANT_SITES_STORAGE_KEY, loadAssistantSites, normalizeAssistantSites, saveAssistantSites } from "../shared/assistant-sites";
-import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole, saveDiagnosticConsole } from "../shared/diagnostic-console";
-import { DEFAULT_HERE_SETTINGS, HERE_SETTINGS_STORAGE_KEY, type HereSettings, loadHereSettings, normalizeHereSettings, saveHereSettings } from "../shared/here-settings";
-import { DEFAULT_WATCH_OVERLAY, loadWatchOverlay, normalizeWatchOverlay, saveWatchOverlay, WATCH_OVERLAY_STORAGE_KEY, type WatchOverlaySettings } from "../shared/watch-overlay";
-import { DEFAULT_RECORD_OVERLAY, loadRecordOverlay, normalizeRecordOverlay, RECORD_OVERLAY_STORAGE_KEY, type RecordOverlaySettings, saveRecordOverlay } from "../shared/record-overlay";
+import { ASSISTANT_SITES_STORAGE_KEY, loadAssistantSites, normalizeAssistantSites, saveAssistantSites } from "../shared/bridge/assistant-sites";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole, saveDiagnosticConsole } from "../shared/diagnostics/diagnostic-console";
+import { DEFAULT_HERE_SETTINGS, HERE_SETTINGS_STORAGE_KEY, type HereSettings, loadHereSettings, normalizeHereSettings, saveHereSettings } from "../shared/here/here-settings";
+import { DEFAULT_WATCH_OVERLAY, loadWatchOverlay, normalizeWatchOverlay, saveWatchOverlay, WATCH_OVERLAY_STORAGE_KEY, type WatchOverlaySettings } from "../shared/watch/watch-overlay";
+import { DEFAULT_RECORD_OVERLAY, loadRecordOverlay, normalizeRecordOverlay, RECORD_OVERLAY_STORAGE_KEY, type RecordOverlaySettings, saveRecordOverlay } from "../shared/recording/record-overlay";
 
 // 管理页上存在 chrome.storage.local 里的几项设置：允许助手使用的站点、「这一页」的三项、console 要不要记、
 // 录制时页面上的控制条和红框、观察的标记什么时候显示。

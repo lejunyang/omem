@@ -25,7 +25,7 @@
 | listen-owner-read | 本人在 设置 → 成员 点开小安那一行；再点进他的某个关注 | 列出他的关注、状态、群和最近一次没跑的原因；详情整页只读（没有设置、改名、删除、整理经验、标案例），记忆只取他自己的和他读得到空间里的共享记忆；`PUT /api/listen/:id`、`/coach`、`/learn`、`PUT /api/cases/:id` 对本人改成员的关注一律拒绝 |
 | listen-own-web | 用演示数据（`node scripts/doc-screens.ts --serve`）以成员令牌打开 `/listen` 和他的某个关注，再以本人打开 设置 → 成员 的详情 | 成员侧边栏有“关注”，新建对话框里只有可观察的群、回复方式没有“直接回”，页面不出现本人专用的入口；1440 / 390 两种宽度没有横向溢出 |
 
-自动用例：`test/listen-member.test.ts`（接口与权限、以他身份排的运行、草稿回复、联合分诊、一个人两个关注不分诊、成员采集进来的消息）；原有 `test/listen*.test.ts`、`test/watch*.test.ts`、`test/first-look*.test.ts` 照旧通过。没做：“有人找你”对成员（@ 他的消息按“@了他”对待，但不生成那条流程）、成员的关注由 `listen-coach` 整理经验；分诊和成员的关注都没用真实模型跑过，真实飞书上没试过。
+自动用例：`test/loops/intake/listen-member.test.ts`（接口与权限、以他身份排的运行、草稿回复、联合分诊、一个人两个关注不分诊、成员采集进来的消息）；原有 `test/loops/intake/listen*.test.ts`、`test/loops/intake/watch*.test.ts`、`test/loops/rules/first-look*.test.ts` 照旧通过。没做：“有人找你”对成员（@ 他的消息按“@了他”对待，但不生成那条流程）、成员的关注由 `listen-coach` 整理经验；分诊和成员的关注都没用真实模型跑过，真实飞书上没试过。
 
 ## 团队协作第 4 期：流程阶段指定人（2026-12-06）
 
@@ -66,7 +66,7 @@
 | web-p2-command-fail | 缺问题、替别人说话、只读成员、缺跟进 AI | 返回原因；创建失败不留发起运行、事项或长任务 |
 | web-p2-manual | 本人填真实搜索密钥；Gemini 复用 Google AI 密钥；发起一项小调研后重启服务 | 真实报告落工作材料并交回；在提供方控制台对照账单，Gemini 的本机 $5 仅为估算 |
 
-自动用例：`test/web-research-providers.test.ts`、`test/web-research.test.ts`、`test/researcher.test.ts`；角色组和指令预算见 `test/role-groups.test.ts`、`test/prompt-budget.test.ts`。网页接口与字段见 [接入清单](web-research.md#网页接入清单)。真实密钥、真实报告质量和实际账单待手动核验。
+自动用例：`test/adapters/web-search/web-research-providers.test.ts`、`test/adapters/web-search/web-research.test.ts`、`test/loops/supervise/researcher.test.ts`；角色组和指令预算见 `test/kernel/agent/role-groups.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。网页接口与字段见 [接入清单](adapters/web-research.md#网页接入清单)。真实密钥、真实报告质量和实际账单待手动核验。
 
 ## 外部搜索与读取第 1 期（2026-12-05）
 
@@ -79,68 +79,68 @@
 | web-p1-settings | 本人保存设置和密钥、读用量；成员访问设置写接口 | 密钥只存 secrets，响应只有尾号；用量为 UTC 本机估算；成员 403 |
 | web-p1-manual | 本人填真实密钥、启用提供方后逐个执行 `omem web test <提供方>` | 搜索提供方返回一条通用结果，Jina 返回 example.com 正文；记录用量与错误。没有真实密钥时留待手动验 |
 
-自动用例：`test/web-providers.test.ts`、`test/web-search.test.ts`。真实密钥和真实 Agent 行为检查待手动验。
+自动用例：`test/adapters/web-search/web-providers.test.ts`、`test/adapters/web-search/web-search.test.ts`。真实密钥和真实 Agent 行为检查待手动验。
 
 
 ## 数据库通用化第 0 步：SQL 清点（2026-12-05）
 
-1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
+1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/kernel/db/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
 2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
-3. 运行 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
+3. 运行 `npx vitest run test/kernel/db/dialect/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
 4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
 5. 第 0 步初始清单的估计留作对照：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数；最新实际编译率与分母见第 2 步实测报告。
 
 ## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
 
-1. `npx vitest run test/sql-dialect.test.ts --maxWorkers=2`：每项规则同时断言完整目标 SQL 的记号序列，保留字面量内容、仅忽略排版空白；indexed-by 还断言提示和索引名已消失。字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
+1. `npx vitest run test/kernel/db/dialect/sql-dialect.test.ts --maxWorkers=2`：每项规则同时断言完整目标 SQL 的记号序列，保留字面量内容、仅忽略排版空白；indexed-by 还断言提示和索引名已消失。字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
 2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
 3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
-4. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
+4. `npx vitest run test/kernel/db/postgres/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
 5. PATH 无 PostgreSQL 时检查文件跳过并说明原因；脚本用退出码 78 报“没找到 PostgreSQL”。Windows 的 Unix socket 实验跳过，不连其他数据库。
-6. `node scripts/sql-pg-check.ts --json <临时输出路径>`：真实全量检查约几十秒完成，生成 `docs/v2/sql-pg-report.md` 与逐条 JSON；默认检查正式 text 基线；另加 `--jsonb` 才跑 JSONB 实验，使用独立 schema。报告类别之和等于清单执行点总数，SQLite 专用入口与文件模块单列，静态清单的动态、FTS、触发器不计通过或失败；第二轮 `--record` 新增的完整动态 SQL 另表报告。
+6. `node scripts/sql-pg-check.ts --json <临时输出路径>`：真实全量检查约几十秒完成，生成 `docs/v2/kernel/db/sql-pg-report.md` 与逐条 JSON；默认检查正式 text 基线；另加 `--jsonb` 才跑 JSONB 实验，使用独立 schema。报告类别之和等于清单执行点总数，SQLite 专用入口与文件模块单列，静态清单的动态、FTS、触发器不计通过或失败；第二轮 `--record` 新增的完整动态 SQL 另表报告。
 7. 报告应给 PostgreSQL 版本、日期及其时区（脚本以 UTC 记录）、原 SQL 前 200 字、源码位置、原始 SQLSTATE/报错、每类处理办法与参数候选通过比例；不存在未归因的“其他”大类。JSONB 对照同时保留逐条结果和结构安装问题。
 8. 检查完运行 `pgrep -u "$USER" -a postgres`，本次实例没有残留；再跑 `npm run typecheck`、相关回归和 `node scripts/sql-inventory.ts --check`。逐条 JSON 与日志只作产物，不提交。
 
 
 ## 数据库通用化第二轮：实测交付（2026-12-06）
 
-1. `npm run typecheck`；`npx vitest run test/sql-dialect.test.ts test/sql-pg-check.test.ts test/sql-inventory.test.ts test/db-entry.test.ts test/db-entry-transactions.test.ts test/sql-record-check.test.ts test/sql-source-equivalence.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`，另跑受影响的模块测试；不跑全量测试。
+1. `npm run typecheck`；`npx vitest run test/kernel/db/dialect/sql-dialect.test.ts test/kernel/db/postgres/sql-pg-check.test.ts test/kernel/db/dialect/sql-inventory.test.ts test/kernel/db/db-entry.test.ts test/kernel/db/db-entry-transactions.test.ts test/kernel/db/coverage/sql-record-check.test.ts test/kernel/db/dialect/sql-source-equivalence.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2`，另跑受影响的模块测试；不跑全量测试。
 2. `node scripts/sql-inventory.ts --check`；`node scripts/sql-pg-check.ts --record <录制文件> --json <临时逐条输出>`，报告静态、历史、运行脚本和动态的分母分别明确。合并后基线 690/690 安装，静态 4,525 条通过/1 条失败，动态新增范围内 302/322 通过；371 个动态点及 3 个片段仍待补。
 3. 检查后 `pgrep -u "$USER" -a postgres` 应无本次实例；临时 omem-pg-*、omem-pg-schema-* 目录消失。录制文件和逐条结果交成产物，根目录不留临时探测文件。
-4. 差分执行器、启动核对、升级脚本和 MySQL 仍是设计；按 external-services.md 的种子、参数及比较契约继续实施。
+4. 差分执行器、启动核对、升级脚本和 MySQL 仍是设计；按 kernel/db/external-services.md 的种子、参数及比较契约继续实施。
 
 ## 数据库通用化第二轮：动态 SQL 录制（2026-12-06）
 
-1. `npx vitest run test/db-entry.test.ts test/sql-record-check.test.ts --maxWorkers=2`：默认关闭；开启后 all/one/run/stmt/exec 只保存 SQL 文本（iterate 经 stmt），重复文本去重，绑定值不出现；覆盖区分调用位置和骨架，未知模板不估算覆盖。
-2. 按 sql-inventory.md 动态排行挑相关测试，`OMEM_SQL_RECORD=<临时文件>` 配合 `--maxWorkers=2` 分批运行，总时长不超过 20 分钟，不跑全量测试。结束后撤掉录制环境变量。
-3. `node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>`：录制中静态清单没覆盖的完整 SQL 也翻译、PREPARE 或执行脚本，报告新增 SQL 通过率；非 SQLite 专用动态执行点给覆盖数，历史初始化与骨架估计单列。`sql-pg-uncovered.md` 列全部未覆盖文件和行。
-4. `npx vitest run test/sql-record-check.test.ts test/sql-inventory.test.ts --maxWorkers=2`：录制与静态共用 kindOf；WITH/递归 CTE 取外层 DML，pragma 与带注释的 DDL 分类正确。同一录制文件全量检查，18 条 WITH 进入候选，静态候选分母、输出 SQL 和检查类别不变。
+1. `npx vitest run test/kernel/db/db-entry.test.ts test/kernel/db/coverage/sql-record-check.test.ts --maxWorkers=2`：默认关闭；开启后 all/one/run/stmt/exec 只保存 SQL 文本（iterate 经 stmt），重复文本去重，绑定值不出现；覆盖区分调用位置和骨架，未知模板不估算覆盖。
+2. 按 kernel/db/sql-inventory.md 动态排行挑相关测试，`OMEM_SQL_RECORD=<临时文件>` 配合 `--maxWorkers=2` 分批运行，总时长不超过 20 分钟，不跑全量测试。结束后撤掉录制环境变量。
+3. `node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>`：录制中静态清单没覆盖的完整 SQL 也翻译、PREPARE 或执行脚本，报告新增 SQL 通过率；非 SQLite 专用动态执行点给覆盖数，历史初始化与骨架估计单列。`kernel/db/sql-pg-uncovered.md` 列全部未覆盖文件和行。
+4. `npx vitest run test/kernel/db/coverage/sql-record-check.test.ts test/kernel/db/dialect/sql-inventory.test.ts --maxWorkers=2`：录制与静态共用 kindOf；WITH/递归 CTE 取外层 DML，pragma 与带注释的 DDL 分类正确。同一录制文件全量检查，18 条 WITH 进入候选，静态候选分母、输出 SQL 和检查类别不变。
 
 ## 数据库通用化第 2 步第二轮：静态失败收敛（2026-12-06）
 
-1. `npx vitest run test/sql-dialect.test.ts test/sql-source-equivalence.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：每个规则断言目标 SQL；14 个源语句在同一份种子数据上比较改前/改后结果或写后状态，递归无排序结果按集合比较。
+1. `npx vitest run test/kernel/db/dialect/sql-dialect.test.ts test/kernel/db/dialect/sql-source-equivalence.test.ts test/kernel/db/postgres/sql-pg-check.test.ts --maxWorkers=2`：每个规则断言目标 SQL；14 个源语句在同一份种子数据上比较改前/改后结果或写后状态，递归无排序结果按集合比较。
    delivery 另用 10 个运行、每个运行两条推送，首次与末次事件 id 顺序相反；断言每运行取窗口内首次推送代表，再按代表 id 倒序截断为 r10 至 r3。超过 8 个运行时不与旧 DISTINCT 的执行计划依赖结果强制等价。
 2. 临时 PG 中历史迁移单列，运行脚本在独立 schema 执行并清理；普通 DML 只 PREPARE。基线不删除失败的索引或补占位表/函数。
-3. JSON 参数编码、普通/JSON 复用槽位、NULL 传播、JSON 子类型、动态路径、目录查询和整数 JSON 标识的约定见 external-services.md。裸 SQL 检查留下的应用函数按原错误报告，去处写清。
+3. JSON 参数编码、普通/JSON 复用槽位、NULL 传播、JSON 子类型、动态路径、目录查询和整数 JSON 标识的约定见 kernel/db/external-services.md。裸 SQL 检查留下的应用函数按原错误报告，去处写清。
 
 ## 数据库通用化第四轮：列形状与 JSON 语义（2026-12-06）
 
-1. `npx vitest run test/sql-dialect.test.ts test/sql-shape.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：每条输出规则断言完整 SQL。真实双库覆盖连接星号、USING/NATURAL/FULL JOIN、无别名子查询、重复列、递归 CTE、视图、显式 rowid、RETURNING 和驼峰字段引用；无法解析的星号返回 output-shape。
+1. `npx vitest run test/kernel/db/dialect/sql-dialect.test.ts test/kernel/db/dialect/sql-shape.test.ts test/kernel/db/postgres/sql-pg-check.test.ts --maxWorkers=2`：每条输出规则断言完整 SQL。真实双库覆盖连接星号、USING/NATURAL/FULL JOIN、无别名子查询、重复列、递归 CTE、视图、显式 rowid、RETURNING 和驼峰字段引用；无法解析的星号返回 output-shape。
 2. 默认列名用当前 Node SQLite 的 `columns()` 核对原表达式、注释、括号和参数文本。INTEGER PRIMARY KEY 表的 rowid 输出使用主键名；视图和派生关系未显式输出 rowid 时返回版本边界原因。
 3. JSON 数字、数值文本、布尔及 NULL 比较与 SQLite 同结果；数组/对象空聚合、聚合标量类型、DISTINCT 首次出现顺序和聚合 ORDER BY 使用真实双库比较。
 4. `node scripts/sql-pg-schema.ts` 同时生成 columns.json 与 SQL 基线；基线黄金测试逐字节核对，列清单包含视图及冲突约束元数据。包内带构建后的静态元数据，`npm pack --dry-run` 核对 `dist/schema/postgres/columns.json`。
 5. `node scripts/sql-pg-check.ts` 完整静态检查：5,602 执行点、4,544 编译通过、1,036 语义提醒，翻译拒绝和 PG 错误均为 0。新增清单点是解析器文本，不新增业务调用。
-6. 原四文件差分的列形状与 JSON 值差异归零；JSON 回放包装保留驼峰字段。负数 JSON 比较、限定关键字列短名、无偏移日期按 UTC 和非法日期 NULL 有新增断言；PG 会话 +09:00 下仍与 SQLite 同结果。值类型的驱动返回约定见 external-services.md，当前仍单列类型差异。
+6. 原四文件差分的列形状与 JSON 值差异归零；JSON 回放包装保留驼峰字段。负数 JSON 比较、限定关键字列短名、无偏移日期按 UTC 和非法日期 NULL 有新增断言；PG 会话 +09:00 下仍与 SQLite 同结果。值类型的驱动返回约定见 kernel/db/external-services.md，当前仍单列类型差异。
 
 ## 全文检索 C 期：TextIndex SQLite（2026-12-06）
 
 | 验收点 | 实际办法 | 结果 |
 | --- | --- | --- |
-| 旧行为基准 | `test/text-index.test.ts` 固定120材料/240片段/120页面/120记忆/120需求，11问×7过滤，四阶段快照 | 308组候选id、顺序、分数和索引成员、全部词位、三张映射逐行相同 |
+| 旧行为基准 | `test/context/search/text-index/text-index.test.ts` 固定120材料/240片段/120页面/120记忆/120需求，11问×7过滤，四阶段快照 | 308组候选id、顺序、分数和索引成员、全部词位、三张映射逐行相同 |
 | 写入与查询 | 走新增/编辑/删除/清除/重定向/问法/祖先改名/pull；七个原查询与接口对照 | 完全相同；旧版撤回、取代保留映射和索引 |
 | 建索引和批次 | 删索引后create/full重建；缺文件、缺映射、失败重试、重新打开库恢复、空阶段和pull失败 | 映射稳定；升级范围不扩大，问法、索引、游标或合并主表一起回滚 |
 | 公开检索 | 固定种子7的T2Retrieval子集17,086篇/400问，前后独立库只开全文 | nDCG@10 69.01 → 69.01；Recall@10 67.47、Recall@50 78.17、MRR@10 79.78不变 |
-| 规模与检查 | 68,344材料/片段；`npm run typecheck`、相关测试、SQL清单、`npm run build` | 规模建库284 → 252秒，全文查询同一量级；原样命令与结果见 [C期报告](text-index-sqlite-report.md) |
+| 规模与检查 | 68,344材料/片段；`npm run typecheck`、相关测试、SQL清单、`npm run build` | 规模建库284 → 252秒，全文查询同一量级；原样命令与结果见 [C期报告](kernel/db/text-index-sqlite-report.md) |
 
 页面删除、记忆编辑的事务缺口和权限回调晚于候选截断，按行为不变的要求留作后续修正。PostgreSQL、MySQL及持久full任务另做。
 
@@ -149,22 +149,22 @@
 | 验收点 | 办法与预期 |
 | --- | --- |
 | 独立 DDL | `node scripts/sql-pg-text-schema.ts` 再生成与 `schema/postgres/text-index.sql` 逐字节一致；临时 PG 完整基线装好后 create 四类索引，重复安装零错误 |
-| 同夹具对照 | `test/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段、120 页面、120 记忆、120 需求，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
+| 同夹具对照 | `test/context/search/text-index/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段、120 页面、120 记忆、120 需求，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
 | 过滤 | 排除空间、材料类型/id、显式与继承忽略档、历史状态、排除记录/运行、页面与记忆 as-of，空名单和组合条件；小 LIMIT 结果等于完整过滤候选的前缀 |
 | 生命周期与回滚 | 四类 put 替换、新增、remove、full 重建按业务 id 对照；删除主表与索引后抛错一起回滚；缺页面文件清索引，失败批次回滚页面 asks 与已写索引后重试 |
 | 查询契约 | 默认与自定义权重比例；同分按业务主键排序；中文双字、标识符、停词、引号/反斜线/OR 操作符转义；变音符差异单列，不放宽主夹具的集合断言 |
-| 公开评测 | `scripts/eval-text-index-postgres.ts` 默认不开 PG，`--postgres` 用临时实例取全文候选；固定 T2 子集报告原始排序和现有融合、预算 60/120/240、建索引/查询耗时，详见 [D 期报告](text-index-postgres-report.md) |
-| 词位与区域设置核对 | `scripts/text-index-pg-token-audit.ts`：种子7抽200文档/100问，环境、C、C.UTF-8三库逐词及位置对照，记录丢词/拆词/改写/额外词和前20项；查询侧同样核对。`test/text-index-pg-token-audit.test.ts` 验同id的文档与问题分别对齐 |
-| 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
-| 纯 SQL BM25 | `test/text-index-bm25.test.ts` 在 maintained/computed 两种统计下复用 D 期候选、过滤、生命周期和回滚夹具；词频、df、长度统计也回滚；原始分数按 id 与 SQLite 对照到 1e-9；独立长页面夹具写17,000词（原单次68,000参数），分批写入与删除后统计归还通过。`node scripts/sql-pg-bm25-schema.ts` 逐字节核对独立 DDL |
+| 公开评测 | `scripts/eval-text-index-postgres.ts` 默认不开 PG，`--postgres` 用临时实例取全文候选；固定 T2 子集报告原始排序和现有融合、预算 60/120/240、建索引/查询耗时，详见 [D 期报告](kernel/db/text-index-postgres-report.md) |
+| 词位与区域设置核对 | `scripts/text-index-pg-token-audit.ts`：种子7抽200文档/100问，环境、C、C.UTF-8三库逐词及位置对照，记录丢词/拆词/改写/额外词和前20项；查询侧同样核对。`test/context/search/text-index/text-index-pg-token-audit.test.ts` 验同id的文档与问题分别对齐 |
+| 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/context/search/text-index/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
+| 纯 SQL BM25 | `test/context/search/text-index/text-index-bm25.test.ts` 在 maintained/computed 两种统计下复用 D 期候选、过滤、生命周期和回滚夹具；词频、df、长度统计也回滚；原始分数按 id 与 SQLite 对照到 1e-9；独立长页面夹具写17,000词（原单次68,000参数），分批写入与删除后统计归还通过。`node scripts/sql-pg-bm25-schema.ts` 逐字节核对独立 DDL |
 | BM25完整测量 | `scripts/eval-text-index-bm25.ts` 同一17,086篇/400问、预算240；原始全文与BGE q8融合的nDCG/Recall/MRR及平均/P95，批量建库、容量和各1000次写入；`--sql-only`、`--extension-only` 复验。数字见报告文末；54.62分钟，36文件450通过 |
-| 三后端共用读路径 | D期、纯SQL BM25及扩展夹具的候选集合、全部过滤、完整载荷、生命周期和回滚原断言通过；扩展覆盖四类材料，显式字段权重按比例归一化。`test/text-index-pg-textsearch.test.ts` 与原扩展片段夹具共同验证 |
-| 排序选择与权限 | `test/text-index-ranking.test.ts`：PG16/17/18、扩展、慢题开关、向量及四种配置的96种组合；配置默认auto且不传入连接参数。真实PG验证已安装/可安装、普通读者USAGE和缺CREATE EXTENSION权限 |
-| 旧索引与重启 | `test/text-index-switch.test.ts`：后台每批100（限500），查询持续走旧索引；同事务双写、批次失败后游标与索引回滚，真实重启PG后从游标继续，四类完成后切换并删旧表。中途改目标、改回旧排序取消及三排序切换均通过；四张表已存在但没有完成记录时也必须全量建立。真实并发写者先锁页面主表行，重建沿用相同锁顺序，验证完成时无死锁 |
+| 三后端共用读路径 | D期、纯SQL BM25及扩展夹具的候选集合、全部过滤、完整载荷、生命周期和回滚原断言通过；扩展覆盖四类材料，显式字段权重按比例归一化。`test/context/search/text-index/text-index-pg-textsearch.test.ts` 与原扩展片段夹具共同验证 |
+| 排序选择与权限 | `test/context/search/text-index/text-index-ranking.test.ts`：PG16/17/18、扩展、慢题开关、向量及四种配置的96种组合；配置默认auto且不传入连接参数。真实PG验证已安装/可安装、普通读者USAGE和缺CREATE EXTENSION权限 |
+| 旧索引与重启 | `test/context/search/text-index/text-index-switch.test.ts`：后台每批100（限500），查询持续走旧索引；同事务双写、批次失败后游标与索引回滚，真实重启PG后从游标继续，四类完成后切换并删旧表。中途改目标、改回旧排序取消及三排序切换均通过；四张表已存在但没有完成记录时也必须全量建立。真实并发写者先锁页面主表行，重建沿用相同锁顺序，验证完成时无死锁 |
 | 检查与服务状态 | `setup database --check` 打印排序/理由/强制回退，不安装扩展或建索引，不保存配置；只读启动检测也不建元数据表。实际getEmbedder返回不可用时走SQL BM25；强制失效只记一条回退事故，服务状态可读 |
 | 扩展慢题 | `scripts/eval-text-index-pg-plans.ts` 对原六题取EXPLAIN ANALYZE/BUFFERS，固定缺统计的复现；刷新统计后完整400问复验平均/P95/nDCG与最慢10问，采用正式后端query方法。数字见报告末节 |
 | BM25并发写 | `scripts/bench-text-index-writes.ts`：一个和四个写者各1000篇，比较吞吐、单篇平均/P95和10ms锁采样；N/总长度对实际表。分片前后数据见报告，16片df/语料与词频一起回滚 |
-| 扩展过滤与事务 | `test/text-index-pg-bm25.test.ts` 在隔离PG17.12复用片段夹具，完整候选、小LIMIT前缀与主表/索引回滚；pg_textsearch源码和安装仅在.scratch，设置shared_preload_libraries，结束后清理 |
+| 扩展过滤与事务 | `test/context/search/text-index/text-index-pg-bm25.test.ts` 在隔离PG17.12复用片段夹具，完整候选、小LIMIT前缀与主表/索引回滚；pg_textsearch源码和安装仅在.scratch，设置shared_preload_libraries，结束后清理 |
 | SQLite分数差异 | `node scripts/text-index-bm25-sqlite-stats.ts .scratch/bm25/sqlite-stats.json`：五短文加/删17,000词长文；删除后可见5篇而FTS评分统计仍6篇/17,005词，分数保持-2.198250；与SQL即时维护口径区分 |
 | 环境与清理 | 无驱动目录或工具时跳过并打印原因；Windows/root 按临时实例约束跳过。使用 PG 16.16 真跑，finally 关闭驱动与临时实例，断言目录消失 |
 
@@ -173,59 +173,59 @@
 | 验收点 | 实际办法 | 预期 |
 | --- | --- | --- |
 | 动态编译缺口 | 完整PREPARE及22张引用表的UPDATE OR IGNORE逐表复验 | 第三轮38条缺口按原分类清零；外键错误仍抛出 |
-| 递归语义 | `test/sql-pg-round5.test.ts` 用环、重复边、多种种子和3/9节点预算 | 单次递归引用查多边；SQLite与PG候选相同 |
+| 递归语义 | `test/kernel/db/postgres/sql-pg-round5.test.ts` 用环、重复边、多种种子和3/9节点预算 | 单次递归引用查多边；SQLite与PG候选相同 |
 | 数字条件 | 同文件实执行COALESCE布尔、JSON整数条件、函数整数参数、NULL/IS NOT子查询 | 布尔边界与函数参数分开；不使用全局隐式转换 |
-| 源语句等价 | `test/sql-source-equivalence.test.ts` 读取当前源码 | 进度候选分层投影保持参数、输出与顺序；引用合并数字标记0/1改前改后相同 |
-| 插入历史 | `test/sql-pg-diff-write.test.ts` 新连接零插入、IGNORE、UPSERT更新、回滚后再次IGNORE | 初始0；仅真实插入更新历史；没有插入和回滚均不清空历史 |
+| 源语句等价 | `test/kernel/db/dialect/sql-source-equivalence.test.ts` 读取当前源码 | 进度候选分层投影保持参数、输出与顺序；引用合并数字标记0/1改前改后相同 |
+| 插入历史 | `test/kernel/db/postgres/sql-pg-diff-write.test.ts` 新连接零插入、IGNORE、UPSERT更新、回滚后再次IGNORE | 初始0；仅真实插入更新历史；没有插入和回滚均不清空历史 |
 | 序列契约 | 同文件探针覆盖显式主键、冲突消耗、删除最大值与AUTOINCREMENT水位 | 实际分配不低于两库下界且连续递增；允许跳号独立计数，探针不关闭 |
 | 失败事务 | 同文件故意约束失败后COMMIT，另测保存点 | 实际ROLLBACK单列差异；SQL失败抛出，应用未吞SQL异常的路径仍整体回滚 |
 | 按表传播 | 同文件跨表触发器、FK级联及依赖视图；六批录制对照旧整段规则 | 只污染被碰表的闭包，其他调用继续严格比较；报告列恢复数量 |
-| 已知不影响 | `test/sql-pg-diff-batches.test.ts` 目录、自然键与普通字段错值 | 仅审计过的SQL指纹可单列；漏普通表、改普通列及依赖游标的行号仍失败 |
-| 精度与文本 | `test/sql-pg-round5.test.ts` 耗时与批量中文插入；`test/sql-pg-check.test.ts` 大文本管道 | 儒略日先毫秒整数再double，严格比值相同；跨块UTF-8完整 |
-| 迁移设计 | 读 `sql-triggers-fts-plan.md`，复跑 `node scripts/sql-fts-experiment.ts` | 80触发器逐组、写入点、三种成本与推荐；4索引7查询点；40文档12查询的前十重合数字可复现 |
+| 已知不影响 | `test/kernel/db/postgres/sql-pg-diff-batches.test.ts` 目录、自然键与普通字段错值 | 仅审计过的SQL指纹可单列；漏普通表、改普通列及依赖游标的行号仍失败 |
+| 精度与文本 | `test/kernel/db/postgres/sql-pg-round5.test.ts` 耗时与批量中文插入；`test/kernel/db/postgres/sql-pg-check.test.ts` 大文本管道 | 儒略日先毫秒整数再double，严格比值相同；跨块UTF-8完整 |
+| 迁移设计 | 读 `kernel/db/sql-triggers-fts-plan.md`，复跑 `node scripts/sql-fts-experiment.ts` | 80触发器逐组、写入点、三种成本与推荐；4索引7查询点；40文档12查询的前十重合数字可复现 |
 | FTS写入盘点（T6） | 按四张FTS表和三张映射表搜索 `src/` 的原始DML，对照设计的语句及调用表 | 14处FTS语句、5处映射分配/删除语句全部对上；启动删插、原件重定向、页面删除、记忆更正/编辑、需求批量与pull重建都有文件行号和当前事务边界；记忆无映射删除路径如实注明 |
-| TextIndex落地边界（C/D已实现，故障修正待做） | 用 `test/asks-store.test.ts` 的有界恢复夹具对照现状；实施时追加缺文件、批次回滚、重启、删除和映射夹具 | put/remove在SQLite内部维护映射，PG直接用业务主键；full可在PG同连接分批提交，启动仍用SQLite的reindex分批，问法/索引/游标原子提交，空页面批次转记忆、空记忆批次结束；页面删除与记忆编辑补齐同事务，历史记忆状态检索保留 |
-| 完整检查 | 类型、相关SQL/入口及共同用例、清单、结构重生成、全量PREPARE、六批差分 | 原样命令与计数见 `sql-pg-diff-report.md`；临时实例和录制材料清理；服务SQLite路径继续按原入口执行 |
+| TextIndex落地边界（C/D已实现，故障修正待做） | 用 `test/kernel/asks/asks-store.test.ts` 的有界恢复夹具对照现状；实施时追加缺文件、批次回滚、重启、删除和映射夹具 | put/remove在SQLite内部维护映射，PG直接用业务主键；full可在PG同连接分批提交，启动仍用SQLite的reindex分批，问法/索引/游标原子提交，空页面批次转记忆、空记忆批次结束；页面删除与记忆编辑补齐同事务，历史记忆状态检索保留 |
+| 完整检查 | 类型、相关SQL/入口及共同用例、清单、结构重生成、全量PREPARE、六批差分 | 原样命令与计数见 `kernel/db/sql-pg-diff-report.md`；临时实例和录制材料清理；服务SQLite路径继续按原入口执行 |
 
 ## 数据库通用化第四轮：扩大读写差分与驱动调查（2026-12-06）
 
 1. `node scripts/sql-pg-check.ts --json <系统临时结果>` 后运行 `node scripts/sql-pg-diff-batches.ts --check-json <系统临时结果> --json <系统临时统计>`。五批各最多两个 worker、间隔 3 秒、一小时截止；每批保留统计，终态读与按序写分开计数。录制阶段收到 SIGTERM 时转发给测试子进程并等待它结束，再清理目录；有定点中断回归。规则表列出 1,036 个静态语义执行点涉及的不同读/写 SQL、应用/夹具、一致/类型/不同/错误；第三轮零覆盖规则都有边界实回放。
-2. `npx vitest run test/sql-pg-diff-write.test.ts test/sql-pg-diff-capture.test.ts test/sql-pg-diff-batches.test.ts test/sql-pg-semantic-cases.test.ts --maxWorkers=2`：SQLite 在段前快照副本按参数顺序执行；同一 PG 会话保留事务、保存点、约束失败和回滚。比较 INSERT/UPDATE/DELETE、IGNORE/REPLACE/ON CONFLICT、RETURNING、影响行、主表内容和下一实际自增值。
+2. `npx vitest run test/kernel/db/postgres/sql-pg-diff-write.test.ts test/kernel/db/postgres/sql-pg-diff-capture.test.ts test/kernel/db/postgres/sql-pg-diff-batches.test.ts test/kernel/db/postgres/sql-pg-semantic-cases.test.ts --maxWorkers=2`：SQLite 在段前快照副本按参数顺序执行；同一 PG 会话保留事务、保存点、约束失败和回滚。比较 INSERT/UPDATE/DELETE、IGNORE/REPLACE/ON CONFLICT、RETURNING、影响行、主表内容和下一实际自增值。
 3. 唯一、非空、CHECK、FK 四类失败有真实双库回归。显式主键/应用时间/id 直接按参数回放；同表同步列的随机/当前时间默认值在段后比较中逐列注明范围外，按序返回仍保留真实差异。跨表派生/FTS 写使当前段后续比较范围外，下一段重置；主表触发器名逐调用标明。
 4. 段后只比较碰过的普通表和 FK CASCADE/SET NULL/SET DEFAULT 闭包；未触碰表不做终态扫描。新增级联删除回归锁定子表纳入、无关表排除。序列探针覆盖 AUTOINCREMENT 删除最高值后的水位、普通 rowid 重用与 PG 消耗值的差异。
 5. 录制仅留在主测试进程，假的 ACP/MCP 子进程清空录制开关；子进程环境回归核对这一点。导出统计中 SQL、原因、测试名、位置和键名统一路径脱敏；文本/JSON/BLOB 预览隐藏内容，保留错误类别和日志行号。
-6. 驱动调查见 `docs/v2/sql-driver-comparison.md`，推荐 pg + synckit，游标用 pg-cursor；查看带参数查询的中位数/p95、10,000 行复制开销、主线程计时器停顿、事务失败/TLS/代理/三平台和插件接口边界。只交调查，仓库依赖及服务执行路径保持现状。
-7. 全部 SQL/入口及共同回归、类型、清单、完整预编译和五批差分命令的实际结果见 `sql-pg-diff-report.md` 的验收记录。结束后核对临时 PostgreSQL、录制/快照/实验包目录全部清理。
-8. `test/sql-pg-diff-write.test.ts` 还覆盖 WITH/递归 CTE、块注释和行注释开头的 run INSERT：按外层操作类型比较 lastInsertRowid；PG 在快照导入后先消耗序列值时，影响行相同、仅 rowid 不同的调用必须归为 different。
+6. 驱动调查见 `docs/v2/kernel/db/sql-driver-comparison.md`，推荐 pg + synckit，游标用 pg-cursor；查看带参数查询的中位数/p95、10,000 行复制开销、主线程计时器停顿、事务失败/TLS/代理/三平台和插件接口边界。只交调查，仓库依赖及服务执行路径保持现状。
+7. 全部 SQL/入口及共同回归、类型、清单、完整预编译和五批差分命令的实际结果见 `kernel/db/sql-pg-diff-report.md` 的验收记录。结束后核对临时 PostgreSQL、录制/快照/实验包目录全部清理。
+8. `test/kernel/db/postgres/sql-pg-diff-write.test.ts` 还覆盖 WITH/递归 CTE、块注释和行注释开头的 run INSERT：按外层操作类型比较 lastInsertRowid；PG 在快照导入后先消耗序列值时，影响行相同、仅 rowid 不同的调用必须归为 different。
 
 ## 数据库通用化第三轮：编译收尾（2026-12-06）
 
-1. `npx vitest run test/sql-dialect.test.ts test/sql-source-equivalence.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：裸数值条件、typeof、应用查询形状函数有完整目标 SQL；两处源查询 SQLite 改前/改后结果相同。
-2. `miss_knowledge_query` 在 PostgreSQL 实执行并与 JavaScript 比较，覆盖标点、数字、术语、汉字、消息/文件定位与空白；`typeof` 覆盖 NULL、整数、实数、text 和二进制。URL 两个应用函数按 external-services.md 的能力边界继续处理。
+1. `npx vitest run test/kernel/db/dialect/sql-dialect.test.ts test/kernel/db/dialect/sql-source-equivalence.test.ts test/kernel/db/postgres/sql-pg-check.test.ts --maxWorkers=2`：裸数值条件、typeof、应用查询形状函数有完整目标 SQL；两处源查询 SQLite 改前/改后结果相同。
+2. `miss_knowledge_query` 在 PostgreSQL 实执行并与 JavaScript 比较，覆盖标点、数字、术语、汉字、消息/文件定位与空白；`typeof` 覆盖 NULL、整数、实数、text 和二进制。URL 两个应用函数按 kernel/db/external-services.md 的能力边界继续处理。
 3. `node scripts/sql-pg-check.ts`：静态应用函数失败及其遮住的布尔聚合、分组一并检查；不装编译占位函数。
 
 ## 数据库通用化第三轮：同数据只读差分（2026-12-06）
 
-1. `npx vitest run test/db-entry.test.ts test/sql-pg-diff.test.ts test/sql-pg-diff-cases.test.ts --maxWorkers=2`：默认开关关闭，不编码参数/结果；新档包含每次读写摘要，迭代只记录实际消费；参数、CSV、比较逻辑不依赖 PostgreSQL。
+1. `npx vitest run test/kernel/db/db-entry.test.ts test/kernel/db/postgres/sql-pg-diff.test.ts test/kernel/db/postgres/sql-pg-diff-cases.test.ts --maxWorkers=2`：默认开关关闭，不编码参数/结果；新档包含每次读写摘要，迭代只记录实际消费；参数、CSV、比较逻辑不依赖 PostgreSQL。
 2. 参数覆盖文本引号、反斜杠、换行、数值、NULL、二进制、命名槽位和 JSON 独立编码。比较覆盖重复行、行顺序、NULL/空串、JSON 标量、时间文本、数值文本及超过安全整数范围的精度。JSON 数字精确保留，JSON null 与 SQL NULL 通过返回编码区分；结构差异保留为失败。
 3. 有 PostgreSQL 时实际 CSV 导入包含 NULL、空文本、换行、引号和 BLOB，序列从最大 id 后分配；批量执行坏语句后仍能读到下一条结果。没有工具、root 或 Windows 的 Unix socket 场景跳过真实实例测试。
 4. `node scripts/sql-pg-diff.ts`：默认三个模块及 JSON 读边界夹具，录制文件、快照、CSV 都在系统临时目录。两库在同一终态快照上执行，第三轮报告不同读 SQL、调用次数、五类结果和语义规则覆盖；第四轮已增加分段写回放。
 5. 检查报告的 rowid、输出列名、JSON 数值条件与聚合差异，按报告建议处理；范围外的表/能力另列。禁止在常驻服务开启 `OMEM_SQL_RECORD_RESULTS`。结束后本次 PostgreSQL 和临时目录全部消失。
-6. `test/sql-pg-diff.test.ts` 的两条夹具回归不依赖 PostgreSQL：自建表读收到 42P01 时列范围外并保留表名，同名 CTE 正常比较，缺列错误仍计 PG 报错；快照缺基线表时整份快照的读列范围外，保留 `no such table: fixture_required` 原始错误，且不回放读查询。
-7. `test/sql-pg-diff.test.ts` 的多行导入错误回归：用 PostgreSQL 返回桩触发导入失败，保留完整错误内容；报告原因表的 CRLF/LF/CR 转为 `<br>`、绝对临时路径脱敏、`|` 转义，整条原因留在同一表格行。例子区使用相同脱敏规则；此回归不依赖 PostgreSQL。
+6. `test/kernel/db/postgres/sql-pg-diff.test.ts` 的两条夹具回归不依赖 PostgreSQL：自建表读收到 42P01 时列范围外并保留表名，同名 CTE 正常比较，缺列错误仍计 PG 报错；快照缺基线表时整份快照的读列范围外，保留 `no such table: fixture_required` 原始错误，且不回放读查询。
+7. `test/kernel/db/postgres/sql-pg-diff.test.ts` 的多行导入错误回归：用 PostgreSQL 返回桩触发导入失败，保留完整错误内容；报告原因表的 CRLF/LF/CR 转为 `<br>`、绝对临时路径脱敏、`|` 转义，整条原因留在同一表格行。例子区使用相同脱敏规则；此回归不依赖 PostgreSQL。
 
 ## 数据库通用化第三轮：总报告复验（2026-12-06）
 
 1. `node scripts/sql-pg-check.ts --record <系统临时录制文件> --json <系统临时结果>`：690 个结构对象安装成功；5,587 执行点中 4,529 编译通过，语义提醒 1,036，静态 PG 错误 0。动态覆盖 466/577（80.8%），位置/入口 448、骨架估计 18；新增范围内 SQL 1,067/1,105 通过，38 条失败按原因列在报告。
 2. `node scripts/sql-pg-diff.ts`：58 快照、98 条不同读 SQL、1,378 次回放，一致 790、类型表示 28、不同 560、PG 错误 0，另有范围外 58。返回列形状 557 次、JSON 值 3 次差异保留失败；规则计数可重叠，调用分类互斥。
-3. `test/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
-4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 external-services.md。
+3. `test/kernel/db/coverage/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
+4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 kernel/db/sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 kernel/db/sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 kernel/db/external-services.md。
 
 ## PostgreSQL 服务入口：初始化、版本与升级（2026-12-09）
 
 准备：PATH 或 `OMEM_PG_BIN` 里有 PostgreSQL 16 的 `initdb` / `pg_ctl` / `psql`，`OMEM_SQL_DRIVER_DIR` 指向装好的驱动目录。缺任一项时入口用例跳过并打印原因，结构版本的三条照常跑。
 
-1. `npx vitest run test/db-entry-postgres.test.ts --maxWorkers=2`：测试自己起一个只听 127.0.0.1、随机端口、随机密码的临时实例，结束后停掉并删目录。
+1. `npx vitest run test/kernel/db/db-entry-postgres.test.ts --maxWorkers=2`：测试自己起一个只听 127.0.0.1、随机端口、随机密码的临时实例，结束后停掉并删目录。
 2. 不需要 PostgreSQL 的三条：`schema/postgres/baseline.sql` 的版本等于 `migrations.length`；264 之后每版都有 `schema/postgres/migrations/<版本>.sql`，缺了失败并给出 `node scripts/sql-pg-migration.ts <版本>`；新 SQLite 文件迁移完只有 `users` 的 owner 和 `kv` 的两个键，和 PostgreSQL 的种子一致；264 版生成的升级脚本是一句加列加一句翻译后的 update，没有 TODO。
 3. 拒绝启动：空库报 `--init`，端口没人听报“连不上”，驱动目录不对报 `--install-driver`；三种都说明不会改用 SQLite，数据目录没有 `omem.db`。有一张别的表、没有版本记录的库也拒绝，`--init` 拒绝非空库，重复初始化报“已经初始化过”。
 4. 初始化后 `App.open` 用 PostgreSQL：本人账号和 kv 种子在，`ensurePersonalSpace` 建出个人空间，全文状态的当前排序是初始化选的那种。
@@ -234,46 +234,46 @@
 7. SQLite 专用功能在 PostgreSQL 上给出说明：`sqliteAll` 抛 `SqliteOnlyError`，打包快照拒绝并说明“设备间拉取只在 SQLite 上可用”；`miss_knowledge_query` 在 PostgreSQL 上的结果和 JavaScript 判断一致。
 8. 版本：把版本改小一版，服务不启动并提示 `--migrate`；没有脚本时 `--migrate` 报缺脚本；给一个临时脚本目录后逐版执行、记 `omem_schema_migrations`、再执行一次什么也不做；改大一版提示先升级 omem。
 9. 写锁：一个连接的 immediate 事务持锁时，另一个连接（`lock_timeout` 300 毫秒）的 immediate 事务报 55P03、事务已回滚，deferred 事务不等；前一个提交后后一个能拿到。经 `tx()` 再验一次。
-10. 浏览器上下文：同一批材料（跟踪参数、末尾斜杠、剪藏的 pageUrl、同站别的页、相似域名）和录制，在 SQLite 和 PostgreSQL 上的分组、总数和顺序相同，本人和成员两种范围都比。`test/browser-context.test.ts` 的查询计划用例分别检查候选查询和引用页面查询走索引。
+10. 浏览器上下文：同一批材料（跟踪参数、末尾斜杠、剪藏的 pageUrl、同站别的页、相似域名）和录制，在 SQLite 和 PostgreSQL 上的分组、总数和顺序相同，本人和成员两种范围都比。`test/adapters/remote/browser/browser-context.test.ts` 的查询计划用例分别检查候选查询和引用页面查询走索引。
 11. 手动：`omem setup database --backend postgres --install-driver --check` 后 `--init`，再 `omem serve` 能起；把 `omem_schema_version.version` 改小，`omem serve` 打出 `--migrate` 并退出；`omem db`、`omem pull` 给出 PostgreSQL 不支持的说明。
 
 ## PostgreSQL 驱动第一期：可选依赖（2026-12-06）
 
-1. `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2`：缺包、直接/传递版本不符、清单/锁摘要变化、osdk/npm 两条命令、失败保留旧安装、原生产物拒绝、配置/密钥解析通过。检测不联网。
+1. `npx vitest run test/kernel/db/dialect/sql-driver-dependencies.test.ts --maxWorkers=2`：缺包、直接/传递版本不符、清单/锁摘要变化、osdk/npm 两条命令、失败保留旧安装、原生产物拒绝、配置/密钥解析通过。检测不联网。
    密钥读取回归：POSIX 下创建 `0644` 文件应报错并提示 `chmod 600 secrets/postgres.json`，改为 `0600` 后返回密码。目录、符号链接（含悬空链接）应拒绝，错误不含密码或连接串；环境变量优先，文件权限过宽或路径是目录时仍使用环境变量。Windows 不检查 POSIX mode；目录用例照常运行，mode 和需要创建符号链接的用例按平台跳过。
 2. 根 `package.json` 三类依赖和 `pnpm-lock.yaml` 不含 pg、synckit、pg-cursor；`npm pack --dry-run` 包含独立清单和锁。没有可选依赖时，源代码及构建产物仍能加载。
 3. 安装只在数据目录运行，包脚本不执行；osdk 使用独立目录的源配置，失败退回 npm。`installed.json` 记录清单/锁摘要，应用升级后发现变化。
-4. `npx vitest run test/sql-driver.test.ts --maxWorkers=2`：值转换、错误分类（EPIPE/ETIMEDOUT 不冒充 SQLSTATE）、参数槽（含命名/匿名混用）、插入历史、隐藏列、游标批次、COMMIT 回滚响应、失败回滚保留原异常通过。
-5. 设置 `OMEM_SQL_DRIVER_DIR` 为已安装的临时目录，再跑 `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2`。起新实例并安装基线，覆盖各类参数、10,000 行 all/iterate、提前结束、9 MiB 单行二进制、四类约束、提交/回滚/失败事务/明确保存点、服务端与主线程期限、杀会话/线程异常退出/重连、零行描述与取消；提交中断线为 unknown-result，保留原 SQLSTATE。服务器明确拒绝提交时保留已知错误，连接可继续查询。25 条应用代表语句在同数据 SQLite/PG 严格比较。
+4. `npx vitest run test/kernel/db/dialect/sql-driver.test.ts --maxWorkers=2`：值转换、错误分类（EPIPE/ETIMEDOUT 不冒充 SQLSTATE）、参数槽（含命名/匿名混用）、插入历史、隐藏列、游标批次、COMMIT 回滚响应、失败回滚保留原异常通过。
+5. 设置 `OMEM_SQL_DRIVER_DIR` 为已安装的临时目录，再跑 `npx vitest run test/kernel/db/dialect/sql-driver-postgres.test.ts --maxWorkers=2`。起新实例并安装基线，覆盖各类参数、10,000 行 all/iterate、提前结束、9 MiB 单行二进制、四类约束、提交/回滚/失败事务/明确保存点、服务端与主线程期限、杀会话/线程异常退出/重连、零行描述与取消；提交中断线为 unknown-result，保留原 SQLSTATE。服务器明确拒绝提交时保留已知错误，连接可继续查询。25 条应用代表语句在同数据 SQLite/PG 严格比较。
 6. 找不到 PostgreSQL 工具或临时驱动时，真实库测试跳过并打印原因。Windows 的 Unix socket 夹具与 root 下 initdb 跳过；纯测试照常跑。
-7. `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；选了 PostgreSQL 而缺包时服务不启动（2026-12-09 起），报缺的包和安装命令，数据目录里不出现 `omem.db`；服务状态在运行中缺包时提醒“下次启动会因此失败”；非交互 `--check` 不安装、不保存配置，输出里没有“开发中”。
+7. `npx vitest run test/kernel/db/dialect/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；选了 PostgreSQL 而缺包时服务不启动（2026-12-09 起），报缺的包和安装命令，数据目录里不出现 `omem.db`；服务状态在运行中缺包时提醒“下次启动会因此失败”；非交互 `--check` 不安装、不保存配置，输出里没有“开发中”。
 8. `node scripts/bench-sql-driver.ts` 在临时实例量缓存命中/未命中的小查询及 10,000 行 all/iterate，报告实际分位数。结束后测试/实验实例和安装目录消失；`npm pack --dry-run` 有清单、锁及构建后的检测清单，无 node_modules/实验文件。
 
 ## 数据库通用化触发器 A、B 期（2026-12-06）
 
-1. `npx vitest run test/sql-pg-triggers.test.ts test/sql-pg-trigger-audit.test.ts --maxWorkers=2`：13 组 247 条组内夹具用同一份输入在现有 SQLite 和新 PostgreSQL 触发器上执行，比较主表、派生表、AFTER 返回行、错误及回滚。重复问法/站点沿用唯一约束错误；NULL 检索引用的主键差异单列。
+1. `npx vitest run test/kernel/db/postgres/sql-pg-triggers.test.ts test/kernel/db/postgres/sql-pg-trigger-audit.test.ts --maxWorkers=2`：13 组 247 条组内夹具用同一份输入在现有 SQLite 和新 PostgreSQL 触发器上执行，比较主表、派生表、AFTER 返回行、错误及回滚。重复问法/站点沿用唯一约束错误；NULL 检索引用的主键差异单列。
 2. 凭据按根/子/孙节点、排队、失败/取消、继续链及独立树验保留与撤销。附件按四类来源验正文/字段更新、改名、空值、重复值、JSON 类型、级联删除；两组各验事务回滚后派生表恢复。
 3. 独立固定同毫秒时钟，PG 当前行内部再入结束、其他触发器和其他行仍级联；SQLite 默认递归关闭和打开后的行为单独记录。未来关注时间连续三写严格各增 1 ms，理由与运行清空。
-4. `test/sql-pg-check.test.ts` 从空库依次安装 `compat.sql`、`baseline.sql`、`triggers.sql`，80 个触发器全部为 AFTER 行级；生成后逐字节一致。临时 pid、目录在正常结束、异常和 SIGTERM 后消失。
-5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `sql-pg-diff-report.md`。
-6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。主表按结构主键配对；隐藏 rowid 不同、结果换序时，正确键无误报，交换键仍报错。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `sql-triggers-fts-plan.md`。
+4. `test/kernel/db/postgres/sql-pg-check.test.ts` 从空库依次安装 `compat.sql`、`baseline.sql`、`triggers.sql`，80 个触发器全部为 AFTER 行级；生成后逐字节一致。临时 pid、目录在正常结束、异常和 SIGTERM 后消失。
+5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `kernel/db/sql-pg-diff-report.md`。
+6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。主表按结构主键配对；隐藏 rowid 不同、结果换序时，正确键无误报，交换键仍报错。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `kernel/db/sql-triggers-fts-plan.md`。
 
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
-2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库依次安装兼容函数、基线和 `triggers.sql`，零报错，非内部触发器恰为 80 个且全部为 AFTER，rowid 唯一索引存在，FTS 占位表不存在。
-3. 核对 `deferred.json` 的 80 个最终触发器和 4 张 FTS 表，每项都有定义、模块和职责；rowid 候选引用与无法展开的动态引用单列。JSON text、整数布尔、时间文本、随机默认值、主键 NULL 差异和游标迁入约定见 external-services.md。
+2. `npx vitest run test/kernel/db/postgres/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库依次安装兼容函数、基线和 `triggers.sql`，零报错，非内部触发器恰为 80 个且全部为 AFTER，rowid 唯一索引存在，FTS 占位表不存在。
+3. 核对 `deferred.json` 的 80 个最终触发器和 4 张 FTS 表，每项都有定义、模块和职责；rowid 候选引用与无法展开的动态引用单列。JSON text、整数布尔、时间文本、随机默认值、主键 NULL 差异和游标迁入约定见 kernel/db/external-services.md。
 4. 启动只核对版本、独立升级脚本和语义差分回归目前是设计，尚未接入服务。
 
 ## 数据库通用化第 1 步：统一入口（2026-12-05）
 
-1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。
-2. 运行 `npx vitest run test/db-entry.test.ts test/db-entry-transactions.test.ts --maxWorkers=2`。位置与命名参数的结果保持一致，循环 100 次只编译一次；取行绑定参数的时机与裸句柄相同，提前结束和未读取即关闭都释放游标。编译、执行、列信息和迭代计时，消费者停留时间不计入 SQL。`inTx` 不读取时钟，`openSqliteFile` 仍记录打开耗时。
+1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/kernel/db/dialect/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。
+2. 运行 `npx vitest run test/kernel/db/db-entry.test.ts test/kernel/db/db-entry-transactions.test.ts --maxWorkers=2`。位置与命名参数的结果保持一致，循环 100 次只编译一次；取行绑定参数的时机与裸句柄相同，提前结束和未读取即关闭都释放游标。编译、执行、列信息和迭代计时，消费者停留时间不计入 SQL。`inTx` 不读取时钟，`openSqliteFile` 仍记录打开耗时。
 3. 同一测试验证五处事务：交回消息失败回滚链状态；备注交付失败回滚新轮次，提交后关闭询问失败保留新轮次；插件规则登记失败回滚新规则并继续其他规则；向量游标失败回滚整个批次；文件引用进度写入失败回滚当前批，重试正常结束。普通 BEGIN 与 BEGIN IMMEDIATE 各自保留，提前返回提交，withinTx 加入已有事务。
 4. 运行 `npm run typecheck`、`npm run build`，以及 threads、pull*、stored-file-access、vectors*、search*、code-chain、review-fix、plugin-pack 和共同回归。只使用假 ACP、假客户端和临时数据库，不启动真实 Agent 或浏览器。
 5. `openSqliteFile` 不运行迁移，不设置 pragma；只读连接读结果正常、写入被拒。工作进程的只读与原 pragma 保留。Windows 上关闭连接后才删除临时目录；Windows 真机运行待验。
 6. 比对改前、改后 SQL 字符串：查询、DDL 与迁移原文相同，只移除交给 tx 的事务控制字符串。快照子进程脚本保持原样，显式例外表为空。当前总数因新增入口内的参数转发改变，业务 SQL 不新增。
-7. 运行 `npx vitest run test/storage.test.ts --maxWorkers=2`，删除临时表生成非零空闲页。核对 `sqliteFreeBytes` 和存储扫描报告的空闲字节均逐字节等于 `pragma freelist_count` 乘 `pragma page_size`，扫描仍使用独立只读连接。
+7. 运行 `npx vitest run test/kernel/db/storage.test.ts --maxWorkers=2`，删除临时表生成非零空闲页。核对 `sqliteFreeBytes` 和存储扫描报告的空闲字节均逐字节等于 `pragma freelist_count` 乘 `pragma page_size`，扫描仍使用独立只读连接。
 8. SQL 清单测试覆盖解构借出：匿名属性类型、`Pick<Db, …>`、泛型约束、交叉类型、嵌套及重命名解构、字符串字面量和字符串常量计算键均计为 other，并由 compareBaseline 报文件、行与替代入口。首参接收字符串的结构类型与直接调用共用口径；正则 exec（含交叉类型）、数值参数方法及同名自定义类的数值方法应排除。
 9. 名义 Db、Pick 和交叉类型解构借出的 isTransaction、location、function 及其他 SQLite 驱动能力均应失败；StatementSync 的设置方法同样覆盖。其他对象同名的布尔、位置属性与函数不计入驱动能力。`catch` 的 `unknown/any` 无法静态溯源，保留为识别边界。
 
@@ -309,31 +309,31 @@
 - 设置 → 推进工作 → 推送后盯 CI 改成“自动再推送”：CI 修复的交办评审通过后自动确认推送，确认卡片撤回；远端有新提交推不上去时，卡片留着，事件里写原因。普通交办仍要本人确认。
 - 对助手说“看一下这个交办的 CI”“再修一轮”“别盯了”，分别走 `code_ci` 的 status、fix、stop；成员看不到本人交办的 CI。
 
-## 重启不打断正在跑的一轮（2026-11-28，docs/v2/restart-hold.md）
+## 重启不打断正在跑的一轮（2026-11-28，docs/v2/kernel/restart-hold.md）
 
 - 常驻服务器上让一次交办编码跑起来，等它进入一轮工具调用较多的编码，执行 `omem service restart`。编码 Agent 的进程号在重启前后不变（`agent_hosts` 的 `agent_pid`，或 `ps` 看 Agent 的父进程是宿主 `agent-host.js host …`），运行页先显示“接回重启前仍在运行的…”，没有新的一轮提示，这一轮做完后照常进入评审；Agent 在重启期间发出的 omem 工具调用在接回后成功，运行页没有“无效的运行令牌”。
 - 同时有一个评审在跑几个并行的检查时重启：每个检查各接回自己的那一轮，没有检查从头再来。
 - 停掉服务超过 `agents.restartHold.minutes`（可以先改成 1）再启动：宿主和 Agent 已经退出，运行按以前的做法在同一会话里接着做，提示里写着是重启打断的；数据目录 `agent-hosts/` 里没有留下套接字。
 - 在 omem 停着时取消那次运行（或等它在别处结束）再启动：一分钟内宿主被停掉，`agent_hosts` 里没有它的记录。
 - `agents.restartHold.enabled` 关掉后重启：新轮次直接启动，已经托管的一轮接回原宿主。
-- 修改角色 AI、选型规则或耗尽原 AI 的额度，再接回托管轮次：后端与进程号不变，不重新发送提示（`test/agent-host.test.ts`）。
-- 走 API key 中转的 ACP 接回：旧客户端登记遗失后，仍经宿主地址调用原中转，原令牌通过校验，上游收到密钥。出网代理中的响应流跨过断开，后续请求由新 omem 判定（`test/agent-host.test.ts`、`test/host-network.test.ts`）。
+- 修改角色 AI、选型规则或耗尽原 AI 的额度，再接回托管轮次：后端与进程号不变，不重新发送提示（`test/kernel/agent/agent-host.test.ts`）。
+- 走 API key 中转的 ACP 接回：旧客户端登记遗失后，仍经宿主地址调用原中转，原令牌通过校验，上游收到密钥。出网代理中的响应流跨过断开，后续请求由新 omem 判定（`test/kernel/agent/agent-host.test.ts`、`test/kernel/agent/sandbox/host-network.test.ts`）。
 - 前台对话的一轮正在执行时重启：接回 `conversation` 槽，假 ACP 只收到一次提示，渠道收到完整结果；后台复用的下一轮开始时，宿主登记归属切到这次运行。
-- 豆包 OpenAPI 在创建会话后、拿到回复 ID 后分别模拟重启：发送次数都为 1，接回时读取原请求或回复；未完成轮次的会话保留（`test/doubao-restart.test.ts`）。
-- **豆包兜底接回（2026-12-06）**：非 ACP 主后端失败后，由豆包接手主回答、发出前复核或退回重写。用两个 App 模拟重启，恢复主后端并清空兜底配置：仍按原阶段槽读取已保存的回复 ID，消息只发一次，续聊会话记在豆包名下（`test/doubao-restart.test.ts`）。
-- 恢复查询使用普通 SQL 缩小候选，在 JavaScript 中比对保存的 JSON：`test/sql-inventory.test.ts` 通过。用两个 App 模拟豆包清理恢复，同一运行中待完成回复的会话保留，已完成与无关会话清理；运行结束后原待完成会话也可清理（`test/doubao-restart.test.ts`）。
-- 编码交办分别在计划完成、三个检查完成两个、负责人汇总中模拟重启：原计划不再运行，只运行剩余检查或汇总；已交检查的记录不变，同轮需求拆分沿用。变更仓库提交后重新定计划并检查（`test/review-restart.test.ts`、`test/code-loop.test.ts`）。
-- 编码 Agent 检查前新建但未暂存的测试随本轮提交；`.review-tmp/` 在检查前后都排除。检查后新建的测试即使已暂存也留在工作区，收尾后暂存区不含它；已完成编码的恢复不再自动提交（`test/review-restart.test.ts`）。
-- 编码助手的一轮正在执行时重启：保存的工作树、作用域不变，接回同一进程，只发一次提示；父轮取回原子运行结果，合并完成的助手不再次拣选（`test/helper-restart.test.ts`、`test/code-loop.test.ts` 的并行助手用例）。
-- Wiki 初稿完成、核对中断后恢复：初稿只写一次，只接核对；一个批次核完第一页、第二页中断后，第一页不再核对（`test/wiki-restart.test.ts`）。抽检样本和修复批次保留，见 `test/quality-audit-run.test.ts`。
-- 对话回答恢复后再次进入同一运行：只收到一条最终回复；发出前复核保存的提示在重启后继续读，完成后不再复核（`test/agent-host.test.ts`、`test/answer-restart.test.ts`）。
-- 群里点名 `/claude` 问一个要跑一阵命令的问题，Agent 正在调工具时重启服务：群里不出现“（Agent 没有给出文字回答）”，重启后这一轮在同一会话里接着做并补发回复。替身按 `cancelled` 自己结束一轮时运行报失败、不交出已说的半截话（`test/stall.test.ts`）。
-- 一启动就退出的后端（成员沙箱挂载失败、命令没登录）经宿主跑时，运行的错误里有它打在 stderr 上的原因（“不能隔离成员的运行：…”“需要登录…”），不是“Agent 进程退出（1）”或 10 秒没有活动（2026-11-28 修：宿主在 omem 第一次连上前收下 stderr 和退出码，`test/agent-host.test.ts`）。
+- 豆包 OpenAPI 在创建会话后、拿到回复 ID 后分别模拟重启：发送次数都为 1，接回时读取原请求或回复；未完成轮次的会话保留（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
+- **豆包兜底接回（2026-12-06）**：非 ACP 主后端失败后，由豆包接手主回答、发出前复核或退回重写。用两个 App 模拟重启，恢复主后端并清空兜底配置：仍按原阶段槽读取已保存的回复 ID，消息只发一次，续聊会话记在豆包名下（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
+- 恢复查询使用普通 SQL 缩小候选，在 JavaScript 中比对保存的 JSON：`test/kernel/db/dialect/sql-inventory.test.ts` 通过。用两个 App 模拟豆包清理恢复，同一运行中待完成回复的会话保留，已完成与无关会话清理；运行结束后原待完成会话也可清理（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
+- 编码交办分别在计划完成、三个检查完成两个、负责人汇总中模拟重启：原计划不再运行，只运行剩余检查或汇总；已交检查的记录不变，同轮需求拆分沿用。变更仓库提交后重新定计划并检查（`test/loops/coding/review/review-restart.test.ts`、`test/loops/coding/code-loop.test.ts`）。
+- 编码 Agent 检查前新建但未暂存的测试随本轮提交；`.review-tmp/` 在检查前后都排除。检查后新建的测试即使已暂存也留在工作区，收尾后暂存区不含它；已完成编码的恢复不再自动提交（`test/loops/coding/review/review-restart.test.ts`）。
+- 编码助手的一轮正在执行时重启：保存的工作树、作用域不变，接回同一进程，只发一次提示；父轮取回原子运行结果，合并完成的助手不再次拣选（`test/loops/chat/helper-restart.test.ts`、`test/loops/coding/code-loop.test.ts` 的并行助手用例）。
+- Wiki 初稿完成、核对中断后恢复：初稿只写一次，只接核对；一个批次核完第一页、第二页中断后，第一页不再核对（`test/context/wiki/wiki-restart.test.ts`）。抽检样本和修复批次保留，见 `test/context/sources/quality-audit-run.test.ts`。
+- 对话回答恢复后再次进入同一运行：只收到一条最终回复；发出前复核保存的提示在重启后继续读，完成后不再复核（`test/kernel/agent/agent-host.test.ts`、`test/loops/chat/answer-restart.test.ts`）。
+- 群里点名 `/claude` 问一个要跑一阵命令的问题，Agent 正在调工具时重启服务：群里不出现“（Agent 没有给出文字回答）”，重启后这一轮在同一会话里接着做并补发回复。替身按 `cancelled` 自己结束一轮时运行报失败、不交出已说的半截话（`test/kernel/agent/acp/stall.test.ts`）。
+- 一启动就退出的后端（成员沙箱挂载失败、命令没登录）经宿主跑时，运行的错误里有它打在 stderr 上的原因（“不能隔离成员的运行：…”“需要登录…”），不是“Agent 进程退出（1）”或 10 秒没有活动（2026-11-28 修：宿主在 omem 第一次连上前收下 stderr 和退出码，`test/kernel/agent/agent-host.test.ts`）。
 - 向量上百万条的库上有几条交办和跟进在跑时重启：检索进程还在装载向量的那几分钟里，接回的各轮都不以“检索通道超时”或“检索进程通信失败”失败；日志里可以有“挑经验时没查到问法向量”，这些轮照常接着跑（2026-12-05 修，`test/context/memory/memory-recall-scope.test.ts`；真实大库上还没验）。
 
 ### Linux 本人沙箱
 
-`test/hosted-sandbox.test.ts` 在本机 Linux 使用临时 HOME 和 store，以两个 App 实例模拟 omem 断线和恢复。三条用例都使用真实的 bubblewrap、HOME overlay 和 FUSE 挂载，全部通过。
+`test/kernel/agent/sandbox/hosted-sandbox.test.ts` 在本机 Linux 使用临时 HOME 和 store，以两个 App 实例模拟 omem 断线和恢复。三条用例都使用真实的 bubblewrap、HOME overlay 和 FUSE 挂载，全部通过。
 
 断线前核对层的 `run/pid` 读到宿主 PID，并从 `/proc/self/mountinfo` 确认视图已挂载。让同身份的另一轮先保存一个文件。新 App 扫描时应保留活宿主的层和挂载；原 Agent 仍能从视图读取资料，写入自己的 HOME 层。
 
@@ -411,9 +411,9 @@
 - 用假对象和群消息模拟复测通过。普通阶段交带依据的结果后推进；等开始或验收确认的阶段保留原卡片和选项、卡片显示新依据。只有事项本人点了才能走。
 - 模拟复测要本人登录，或找小王补记录。核对后仍然卡住时，工作页的“需要你处理”有一步动作或消息草稿；阶段状态变了旧卡片撤回。原有提醒带最近结论和最小一步。
 - 从助手工具传内联清单：前置阶段不存在或重复 id 时拒绝；只读段直接开始，外部写入段仍等确认。流程走完前模板库不变；回顾建议留模板，主人选择“存成模板”才写共享定义。
-- 自动验证：`pnpm exec vitest run test/loops/flows/flow-reconcile.test.ts test/threads.test.ts test/tool-help.test.ts`。不调用真实账号或模型。
+- 自动验证：`pnpm exec vitest run test/loops/flows/flow-reconcile.test.ts test/threads.test.ts test/kernel/tools/tool-help.test.ts`。不调用真实账号或模型。
 
-## 快速通道：预查、帮你回复、按需深查（2026-11-25，docs/v2/first-look.md）
+## 快速通道：预查、帮你回复、按需深查（2026-11-25，docs/v2/loops/first-look.md）
 
 - 用 `PUT /api/probes/账号状态` 存一个 node 预查（`match` 取消息里的 UID），`POST /api/probes/账号状态/try` 带一句“UID 42 打不开”：返回 `matched: true`、捕获组和输出、耗时；换成不带 UID 的句子返回 `matched: false` 且没有新的 `probe` 运行。用成员登录调这几个接口得 403，`GET /api/probes` 不含代码。
 - 让主助手在一次对话里提议预查（`propose_probe`）：本人私聊收到带完整代码的卡片；点“保存”后预查库里有它（`via: proposal`）；另提一个点“不要”，再提同名的被拒绝。
@@ -424,7 +424,7 @@
 - 规则里放 `{"type":"probe","name":"账号状态"}` 再放“通知本人”：通知正文里有预查输出（在代码块里，HTML 原样显示）。
 - 不用处理：规则或关注打开“帮你回复”后，群里有人拉人进群，或机器人发“请值班人补充关单字段”的提醒，帮你回复的运行结果是 `quiet`，`stages.first.to` 为 `none`，本人收不到卡片，也没有深查；关注的这一批里拿走这条，关注的对话里有“帮你回复看过这几条，不用处理”。群里只有本人看得到的卡片顶部 @ 本人，点“发给大家”或“不用了”后换上的卡片仍 @ 本人。
 - 关注：打开“帮你回复”，批处理间隔 10 分钟。群里连发两条，20 秒后出现一个 `first-look` 运行，看的是这两条；答完后这一批被取消，关注的对话里有“帮你回复已经答了这几条”；要接着查时这一批马上跑，任务里有“帮你回复看了这几条”。关掉后照旧 10 分钟一批。
-- 以上流程用 `test/first-look.test.ts`（真实 ACP + MCP 路径的假 Agent、假飞书客户端）覆盖；真实模型和飞书上没跑过。
+- 以上流程用 `test/loops/rules/first-look.test.ts`（真实 ACP + MCP 路径的假 Agent、假飞书客户端）覆盖；真实模型和飞书上没跑过。
 - 网页：规则页“预查”页签新建一个预查，贴一条示例消息点“试跑”（不保存），看到匹配到的值、输出、退出码和用时；保存后列表里有它，删除先弹确认。规则的“交给 Agent”打开“帮你回复”、选预查、第一条选“群里只有我看得到”，动作标题写出这三项；加一个“预查”动作选同一个预查。设置 → 代你回复 → 快速通道 改第一条默认去处，规则里“按设置（…）”跟着变；“帮你回复用的 AI”写出实际的后端和模型，链到 Agent 页的“帮你回复”角色。运行页的 `first-look` 运行有“各层用了多久、结果如何”，预查名链到它的 `probe` 运行。
 - 网页验证记录（2026-11-25）：在截图脚本的虚构数据上看了预查库、带帮你回复的规则、帮你回复的运行、快速通道卡片，1440 和 390 宽度没有横向溢出；试跑和保存只在测试数据目录里点过，没在真实服务上跑。
 - 规则的 `answered` 或 `owner` 第一条改发私聊或群里仅本人可见：只有本人能点“接着查”，并发点击只起一次。卡片注明谁在何时要求继续，换成“不用查了”；深查用规则动作的 AI，携带结论、依据和待查点，结果回原处。运行页深查阶段和每条消息的处理记录能看到交接。公开发到群里的第一条、情境第一条和深查结论都没有“接着查”。
@@ -439,7 +439,7 @@
 
 ## 工作时间口径与公开节假日（2026-11-29）
 
-定向验证在 `test/work-hours.test.ts`，网络以请求桩返回，不连真实来源。
+定向验证在 `test/kernel/runs/work-hours.test.ts`，网络以请求桩返回，不连真实来源。
 
 | 点 | 步骤 | 期望 |
 | --- | --- | --- |
@@ -457,7 +457,7 @@
 
 - 给一条持续跟进的规则开“帮你回复”和一条预查，用群消息开新的一次：帮你回复读到说明、一句话描述和预查输出；第一条按设置发送，即使答完，首轮仍带预查输出和结论开始跟进。再发一个并入信号：预查输出随事件进入会话，没有第二次先看。
 - 同一条持续跟进的规则：同事在值班群里 @所有人 提问，本人在规则命中前已经在群里回了一句（或 @ 机器人让它查）。帮你回复的运行写“这几条之后本人已经在群里回了”，没有调用快模型，群里不弹只有本人看得到的卡片；首轮跟进照常开始，读到本人已经在管、不重复本人的话。
-- 手工开一次，设第一条发群内独享卡并让快模型超时：只私聊本人，首轮仍开始；用尽这条规则的每日份额后再开，只跳过先看。假 ACP 和假飞书客户端见 `test/situations.test.ts`。
+- 手工开一次，设第一条发群内独享卡并让快模型超时：只私聊本人，首轮仍开始；用尽这条规则的每日份额后再开，只跳过先看。假 ACP 和假飞书客户端见 `test/loops/situations/situations.test.ts`。
 
 ## 持续跟进信号去重合批与有人找你按事件等（2026-12-03）
 
@@ -468,7 +468,7 @@
 ## 成员 AI 选型、飞书登录与恢复（2026-11-25）
 
 - 配置 own、shared 两项，login 用默认 meanwhile。成员未登录时收到一次官方授权卡，本轮立即用 shared；同一天再次请求不重复发卡，未登记 aiLoginWait。没有飞书身份的成员改收账号页通知。让登录链接迟迟不返回，本轮仍可启动备用后端。
-- 将 own 项设为需要贴回授权码的后端，不提供插件登录方式或凭据。meanwhile 下应每天只收到一次指向“我的 AI 账号”的通知，不启动后端登录、不发授权卡，本轮继续使用 shared。切到 wait 后从账号页登录，原运行保留等待与恢复。见 `test/member-ai.test.ts` 的贴码登录用例。
+- 将 own 项设为需要贴回授权码的后端，不提供插件登录方式或凭据。meanwhile 下应每天只收到一次指向“我的 AI 账号”的通知，不启动后端登录、不发授权卡，本轮继续使用 shared。切到 wait 后从账号页登录，原运行保留等待与恢复。见 `test/kernel/agent/accounts/member-ai.test.ts` 的贴码登录用例。
 - 完成 own 项授权后发下一条消息：即使本人额度充足，也使用成员自己的登录。本人额度耗尽不影响它；成员自己的额度到避让线时跳过。
 - 配置 owner 项并写模型、强度。本人对应窗口已知且低于避让线时借用；到避让线、耗尽、窗口未知时跳过。最近读取失败即使还留有充足的旧窗口，也跳过借用。逐后端设 own / own-or-other、严格隔离或关闭出借时，也跳过本人账号。
 - 用类别 use / deny、停用、无空位和故障分别排除顺序中的候选。核对事件写明原因，故障切换不跑到顺序外。本人、访客、成员的个人选择与明确指定的 execution 沿用原规则。
@@ -479,10 +479,10 @@
 - 将 members.login 设为 wait，本人额度设为用尽，清除成员登录。在飞书群话题里发请求。话题收到等待提示，同群仅发起成员收到官方设备码卡片，模型尚未启动。另一成员登录无法唤醒该运行。完成插件供给后，原运行编号与任务保持一致，在原话题回结果。等待中恢复本人额度时仍用成员登录接着做。
 - 私聊触发只能扫码的登录。卡片包含上传后的 PNG，登录完成自动继续。让授权到期应在原处提醒并结束等待。
 - 发 `/claudeopus5.5high`，核对与分词写法选中的模型和强度相同。发 `/codex astra xhigh 帮我整理`，核对这一轮使用选中的版本，下一轮不带命令也继续用它、接着同一个 Agent 会话，`/ai off` 后回到自动选择。只写模型名的 `/opus`、`/opus5.5 high 问题` 选中带这个模型的后端（对话角色自己的后端优先）；`/topic`、`/跟进` 后面的英文任务不会被当成模型名。用 `/topic codex astra xhigh 整理方案` 核对新话题的后续消息继续用 Codex。
-- 命令连写（2026-12-11）：在飞书群主界面发 `/opus5.5 /topic`，开出新话题、话题里用这个 AI，只回一条回执；`/opus5.5 /topic 帮我看下退款超时` 和 `/topic /opus5.5 帮我看下退款超时` 结果相同（新话题、这个 AI、问题是后面那句）；网页发 `/new /opus5.5 问题` 开新会话用这个 AI。`/opus5.5 讲一下 /topic 命令怎么用` 不开话题；`/status /topic` 只回状态；`/topic /tmp/a.txt 打不开` 的任务原样带路径。`/space 不存在 /new 帮我看下` 开了新会话、回执写明 `/space` 没生效、问题没交给 AI；`/new /topic 问题` 两个都不执行。访客发的连写里有选 AI 或 `/topic` 时整条当普通文字。自动测试 `test/command-chain.test.ts`，真实飞书待验。
-- 给对话排除一个后端。本人临时点名仍能运行，记录写明越过哪条规则；本人保存默认、成员临时点名和成员保存默认时显示冲突。解析与权限验证见 `test/ai-spec.test.ts`，点名后下一轮沿用并接着原会话见 `test/threads.test.ts`。
+- 命令连写（2026-12-11）：在飞书群主界面发 `/opus5.5 /topic`，开出新话题、话题里用这个 AI，只回一条回执；`/opus5.5 /topic 帮我看下退款超时` 和 `/topic /opus5.5 帮我看下退款超时` 结果相同（新话题、这个 AI、问题是后面那句）；网页发 `/new /opus5.5 问题` 开新会话用这个 AI。`/opus5.5 讲一下 /topic 命令怎么用` 不开话题；`/status /topic` 只回状态；`/topic /tmp/a.txt 打不开` 的任务原样带路径。`/space 不存在 /new 帮我看下` 开了新会话、回执写明 `/space` 没生效、问题没交给 AI；`/new /topic 问题` 两个都不执行。访客发的连写里有选 AI 或 `/topic` 时整条当普通文字。自动测试 `test/kernel/agent/commands/command-chain.test.ts`，真实飞书待验。
+- 给对话排除一个后端。本人临时点名仍能运行，记录写明越过哪条规则；本人保存默认、成员临时点名和成员保存默认时显示冲突。解析与权限验证见 `test/kernel/agent/backends/ai-spec.test.ts`，点名后下一轮沿用并接着原会话见 `test/threads.test.ts`。
 - 两个成员共用一个话题。只有设置过 `/agent 后端id` 或 `/model 模型名` 的成员受影响。用 `save` 保存后，新会话使用个人默认。本人和另一成员的设置各自独立。
-- 在 **账号 → 个人 AI 设置** 保存偏好。用决策模型桩核对请求材料同时有成员偏好、本人的总体偏好和候选适用说明。上述流程使用 `test/member-ai.test.ts` 的假后端与假飞书客户端。
+- 在 **账号 → 个人 AI 设置** 保存偏好。用决策模型桩核对请求材料同时有成员偏好、本人的总体偏好和候选适用说明。上述流程使用 `test/kernel/agent/accounts/member-ai.test.ts` 的假后端与假飞书客户端。
 
 ## 规则以成员的身份运行（2026-11-25）
 
@@ -518,16 +518,16 @@
 
 ## 凭据登录在账号页问人；git 登录某个代码主机（2026-12-04）
 
-- 成员在 账号 → 凭据 点 git 的登录：飞书私聊只收到一张指向账号页的卡片。页面给出公钥和代码主机的公钥页，粘贴进去后不用操作，页面自己变成已登录；也可以点“已添加”。插件登录要人填密码框时，填的值不出现在页面、通知、运行记录和日志里（`test/credential-input.test.ts`）。
+- 成员在 账号 → 凭据 点 git 的登录：飞书私聊只收到一张指向账号页的卡片。页面给出公钥和代码主机的公钥页，粘贴进去后不用操作，页面自己变成已登录；也可以点“已添加”。插件登录要人填密码框时，填的值不出现在页面、通知、运行记录和日志里（`test/kernel/agent/credentials/credential-input.test.ts`）。
 - 用 API 令牌调 `POST /api/credentials/:kind/login/input` 得到 403；别人的网页会话、答过的问题、过期的登录都得到 409。
-- 成员的一轮里 `git status`、`git commit` 当场运行，`git push` 经执行器用他账号目录里的 git 登录跑。push 被代码主机拒绝认证时，宿主替他重新发起这份登录。本人写的 git 操作规则照常拦（`test/credential-git.test.ts`）。
+- 成员的一轮里 `git status`、`git commit` 当场运行，`git push` 经执行器用他账号目录里的 git 登录跑。push 被代码主机拒绝认证时，宿主替他重新发起这份登录。本人写的 git 操作规则照常拦（`test/kernel/agent/credentials/credential-git.test.ts`）。
 - 本人的 git 不受影响：本人没有这份登录，插件不写本人的 `~/.ssh` 和 `.gitconfig`。push 到别的主机失败，不会让这份登录过期。
 - 真实成员、真实代码主机待验。
 
 ## 凭据失效后发起登录、授权后接着做（2026-11-24）
 
-- 本人在飞书里让助手查一个要用插件凭据命令的东西，而那份登录已失效：私聊收到一张“omem 正在为你登录 …”的卡片，点开直接是官方授权页；助手的回复说已发授权链接、授权后自动接着查，没有自己再发一张授权卡，也没有设唤醒轮询。在官方页面确认后不用说话，这段对话自己收到 `[授权]` 那一轮并给出结果（`test/credential-owner-login.test.ts`）。
-- 同一场景里这张登录卡片是黄色的。授权完成后它就地变成绿色的“… 已登录”；没来得及授权（设备码过期）或授权失败时，它就地改成“… 没有登录成功”，写明原因，原来的官方链接从飞书卡片和网页通知里都去掉，点开会重新发起登录。登录进行中有命令报过期，不另发“登录过期了”，登录完成后这次新登录也不会被标回过期（`test/credential-owner-login.test.ts`）。
+- 本人在飞书里让助手查一个要用插件凭据命令的东西，而那份登录已失效：私聊收到一张“omem 正在为你登录 …”的卡片，点开直接是官方授权页；助手的回复说已发授权链接、授权后自动接着查，没有自己再发一张授权卡，也没有设唤醒轮询。在官方页面确认后不用说话，这段对话自己收到 `[授权]` 那一轮并给出结果（`test/kernel/agent/credentials/credential-owner-login.test.ts`）。
+- 同一场景里这张登录卡片是黄色的。授权完成后它就地变成绿色的“… 已登录”；没来得及授权（设备码过期）或授权失败时，它就地改成“… 没有登录成功”，写明原因，原来的官方链接从飞书卡片和网页通知里都去掉，点开会重新发起登录。登录进行中有命令报过期，不另发“登录过期了”，登录完成后这次新登录也不会被标回过期（`test/kernel/agent/credentials/credential-owner-login.test.ts`）。
 - 定时或规则的运行碰到同样的失效：只收到“… 登录过期了”的提醒，点开是账号页，那一行自动开始登录并显示官方链接；完成后变成“有效”。
 - 命令报过过期以后、还没重新登录时：账号页那一行是“过期”，不再写“30 天后到期”；第二天的例行检查不把它改回有效。在本机命令行自己重新登录后，下一次检查改回有效，等着的对话接着做。
 - 数据目录里的私有凭据插件实现 `ownerLogin`：用命令行自己的非阻塞设备码登录（开始一次、同一挑战轮询完成），不是官方域名的链接不发。真实授权一次待验。
@@ -535,18 +535,18 @@
 ## 运行页的每一步带参数（2026-11-24）
 
 - 打开一次用了 `omem_call` 的运行，展开“过程”：那一步显示成它实际调用的工具（如“查事项”），旁边写“经 omem_call”；点开一步看到参数和输出末尾，参数是那个工具自己的参数，不是外层包装。完成事件不带参数时也保留开始时的参数。Codex（`mcp.omem.omem_call`，参数在 `arguments` 里）和 Claude Code（`Tool: omem/omem_call`）两种标题都认。
-- 下一轮用 `read_run` 回看这次运行：步骤写成 `mcp.omem.omem_call → list_items：完成`（`test/read-run-steps.test.ts`）。
+- 下一轮用 `read_run` 回看这次运行：步骤写成 `mcp.omem.omem_call → list_items：完成`（`test/kernel/runs/read-run-steps.test.ts`）。
 
 ## 本人的多个账号、Antigravity CLI 按人登录（2026-11-24）
 
-- 设置 → 后端与模型 展开 Antigravity CLI，“这台机器的登录”下点“再加一个账号”：多出“Antigravity CLI · 账号 2”，点它的“登录”，打开链接登录另一个 Google 账号，把授权码或落地页网址贴回提交：显示已登录；原来那张卡的登录不变；两张卡的额度各读各的。“删除这个账号”后这一张消失，选了它的角色和候选一并去掉，`<数据目录>/logins/antigravity-2` 删除。`test/login-slots.test.ts` 用假命令覆盖：目录、各自登录、第三个编号、按 source 分开的额度、删除时的引用和目录。真实 agy 只实测了“没有 D-Bus 时改存 `XDG_CONFIG_HOME`”和登录提示，完整登录要本人在网页上走一次。
+- 设置 → 后端与模型 展开 Antigravity CLI，“这台机器的登录”下点“再加一个账号”：多出“Antigravity CLI · 账号 2”，点它的“登录”，打开链接登录另一个 Google 账号，把授权码或落地页网址贴回提交：显示已登录；原来那张卡的登录不变；两张卡的额度各读各的。“删除这个账号”后这一张消失，选了它的角色和候选一并去掉，`<数据目录>/logins/antigravity-2` 删除。`test/kernel/agent/accounts/login-slots.test.ts` 用假命令覆盖：目录、各自登录、第三个编号、按 source 分开的额度、删除时的引用和目录。真实 agy 只实测了“没有 D-Bus 时改存 `XDG_CONFIG_HOME`”和登录提示，完整登录要本人在网页上走一次。
 - 成员在 账号 → 我的 AI 账号 登录 Antigravity CLI：链接、贴码与 Claude Code 相同；没真机验证。
 
 ## 命令垫片的循环兜底、同一程序的后端合并（2026-11-24）
 
-- PATH 上有另一个数据目录的垫片目录且两边都拦同一命令：未命中规则的调用只执行真实程序一次。带 `OMEM_GATE_DEPTH=8` 调用受保护命令：退出码 126，提示“可能在循环启动”，不请求服务。同一运行以同样参数一分钟内请求第 61 次起被拒绝，运行里记一条状态。PATH 上在垫片之后有一个只跳过自己、`exec` 下一个同名程序的转发脚本（Linux）：调用只问服务一次，执行到再往后的真实程序，不报“循环启动”；转发脚本换成别的参数再调用同名命令时仍报“循环启动”。`test/command-gate.test.ts` 覆盖。
-- 设置里保存 `antigravity-acp`（`/…/agy acp`，无环境变量）：后端列表只剩这一条，来源为 `antigravity`，额度能读；内置 `antigravity` 被引用、自带环境变量或程序在数据目录的 `agents/` 下时两条都在。`test/catalog.test.ts` 覆盖。
-- 没有 session/delete 也没有归档命令的后端：清理失败一次即标为失败，不再重试。`test/acp-cleanup.test.ts` 覆盖。
+- PATH 上有另一个数据目录的垫片目录且两边都拦同一命令：未命中规则的调用只执行真实程序一次。带 `OMEM_GATE_DEPTH=8` 调用受保护命令：退出码 126，提示“可能在循环启动”，不请求服务。同一运行以同样参数一分钟内请求第 61 次起被拒绝，运行里记一条状态。PATH 上在垫片之后有一个只跳过自己、`exec` 下一个同名程序的转发脚本（Linux）：调用只问服务一次，执行到再往后的真实程序，不报“循环启动”；转发脚本换成别的参数再调用同名命令时仍报“循环启动”。`test/kernel/agent/commands/command-gate.test.ts` 覆盖。
+- 设置里保存 `antigravity-acp`（`/…/agy acp`，无环境变量）：后端列表只剩这一条，来源为 `antigravity`，额度能读；内置 `antigravity` 被引用、自带环境变量或程序在数据目录的 `agents/` 下时两条都在。`test/kernel/agent/acp/catalog.test.ts` 覆盖。
+- 没有 session/delete 也没有归档命令的后端：清理失败一次即标为失败，不再重试。`test/kernel/agent/acp/acp-cleanup.test.ts` 覆盖。
 - 事项页“在做的”展开流程：有产出和没有产出的任务行，状态与“看流程”右边对齐；1440 / 390 无横向溢出（常驻服务器的真实研究上看过，只读）。
 
 ## 从空目录构建 CLI（2026-11-24）
@@ -555,8 +555,8 @@
 
 ## 机器人与豆包 CLI 的运行凭据（2026-11-23）
 
-- 机器人读文档前由 SDK 获取租户令牌，CLI 环境只带该机器人的 App ID、品牌与租户令牌；继承的用户令牌、App Secret、认证代理和其他租户令牌来源不传入。令牌更新后下一次调用使用新值；密钥轮换后重建客户端；获取失败或空令牌时不启动 CLI。见 `test/lark-cli-auth.test.ts`。
-- 模拟豆包共享后台使用旧地址与已失效令牌，并发两轮调用各自提示里的工具命令：只读到各自授权的空间，命令文字不包含令牌。结束及启动失败后，本轮凭据文件、提示文件和 stdin 文件均回收。见 `test/doubao-cli.test.ts`。
+- 机器人读文档前由 SDK 获取租户令牌，CLI 环境只带该机器人的 App ID、品牌与租户令牌；继承的用户令牌、App Secret、认证代理和其他租户令牌来源不传入。令牌更新后下一次调用使用新值；密钥轮换后重建客户端；获取失败或空令牌时不启动 CLI。见 `test/adapters/channels/lark/lark-cli-auth.test.ts`。
+- 模拟豆包共享后台使用旧地址与已失效令牌，并发两轮调用各自提示里的工具命令：只读到各自授权的空间，命令文字不包含令牌。结束及启动失败后，本轮凭据文件、提示文件和 stdin 文件均回收。见 `test/adapters/backends/doubao/doubao-cli.test.ts`。
 - 真实豆包 CLI 用 `GPT 6.1 Sol / low / ask_risky` 连续运行两轮，只读临时库中的虚构空间，前轮结束即撤销工具令牌。两轮均经绑定命令调用成功，临时服务各记录一组调用开始与结束，分别返回本轮空间 ID；两次测试会话随后删除。机器人分支已通过假凭据与假 CLI 验证，真实文档读取未验。
 - `VITEST_MAX_FORKS=8 VITEST_MIN_FORKS=1 pnpm run check` 全部通过：424 个测试文件，3197 项通过、2 项跳过，类型检查与构建通过。首次默认并发出现代理审批计时失败和 Vitest 工作进程上报超时；代理的 8 项测试单跑通过，降低并发后完整检查通过。
 
@@ -564,12 +564,12 @@
 
 - 数据目录经符号链接访问，PATH 中的 guarded 目录使用另一条路径：未命中规则的命令只执行真实程序一次，不递归启动垫片。
 - PATH 的其他目录里用符号链接指向同名垫片：跳过该文件，继续查找真实程序。命中拒绝或审批规则时仍走原权限检查。
-- `test/command-gate.test.ts` 的 15 项测试通过；命令垫片、凭据代跑及操作规则的 7 个关联测试文件共 44 项通过；类型检查与构建通过；真实命令经运行垫片查询版本正常结束。完整测试集合未跑完，不作为全量通过记录。
+- `test/kernel/agent/commands/command-gate.test.ts` 的 15 项测试通过；命令垫片、凭据代跑及操作规则的 7 个关联测试文件共 44 项通过；类型检查与构建通过；真实命令经运行垫片查询版本正常结束。完整测试集合未跑完，不作为全量通过记录。
 
 ## 设置 → 空间的紧凑树、运行页按后端或模型筛选（2026-11-22）
 
 - 打开 设置 → 空间（不带 `?space=`）：右边直接是上次在这页打开的空间；第一次来是当前空间。左边每个空间一行，业务空间右侧是仓库数，点左边的箭头展开 / 收起它的仓库，刷新后展开状态还在；点一个仓库，它所属的业务空间自动展开。筛选框输入仓库名或目录名，它和所属业务空间都显示；悬停一行看到说明和目录。右边标题下写说明和材料 / 页 / 仓库数，仓库写“属于 某业务”。改了名称不保存点“还原”，改动丢掉；点 ＋ 再取消，回到原来的空间。1440 / 390 无横向溢出。2026-11-22：在常驻服务器的真实空间清单上看过（只读），本机演示数据上走过。
-- 一次交办改了两个仓库：分支面板的确认区有“推送 □仓库 A □仓库 B”，默认都勾；只勾 A 时按钮旁写“只推 A，B 不动”，确认框列出 B“不动，分支保留”；确认后只有 A 的 origin 有工作分支，B 的分支和提交原样，两个工作区都归还（`test/code-confirm-some.test.ts`）。助手的 `apply_code_run` 传 `spaces` 效果相同。都不勾时按钮不可点。
+- 一次交办改了两个仓库：分支面板的确认区有“推送 □仓库 A □仓库 B”，默认都勾；只勾 A 时按钮旁写“只推 A，B 不动”，确认框列出 B“不动，分支保留”；确认后只有 A 的 origin 有工作分支，B 的分支和提交原样，两个工作区都归还（`test/loops/coding/code-confirm-some.test.ts`）。助手的 `apply_code_run` 传 `spaces` 效果相同。都不勾时按钮不可点。
 - 运行 → 全部运行 → 筛选：“后端或模型”和“全部类型”在同一行、“触发人”“触发方式”在下一行，两列等宽对齐；列出近 30 天用过的后端和次数，用过不止一个模型（或部分运行没记模型）的后端下面缩进列出模型。选一个后端，列表只剩它的运行，请求带 `ai=`；选一个模型，请求再带 `model=`；“筛选”旁的数字加一。成员只看到自己能看的运行里的后端。
 
 ## 云端向量、重排和插件向量（2026-11-21）
@@ -596,9 +596,9 @@
 - 快速检查读到尚未归档的项目群消息后，让规则先等待再延时转入个人关注。期间把群改绑到个人空间，从两次排队的运行恢复，核对来源仍是原项目、跟进材料保留正文、个人空间插件调用为零。后来归档或复用已有关注消息时，来源应包含两处已知空间。旧事件缺来源且查不到材料时，插件调用也应为零。
 - 运行公开 T2Retrieval 固定种子子集，报告改前 / 改后 nDCG@10 与语料和问题数量；真实云端 / 插件评测需服务凭据。设置页云端卡与检测按钮另行接入。
 
-对应自动化：`test/search-api-embeddings.test.ts`、`search-api-rerank.test.ts`、`search-api-status.test.ts`、`plugin-embeddings.test.ts`、`passive-recall.test.ts`。
+对应自动化：`test/context/search/search-api-embeddings.test.ts`、`search-api-rerank.test.ts`、`search-api-status.test.ts`、`plugin-embeddings.test.ts`、`passive-recall.test.ts`。
 
-## 成员的线和“等我的”（2026-11-21，docs/v2/multi-user.md “成员的线”）
+## 成员的线和“等我的”（2026-11-21，docs/v2/kernel/multi-user.md “成员的线”）
 
 准备：空间“项目 A”（成员小王是贡献者、另给他“看工作线”；观察者小周是只读）和“项目 B”（他们都不能读）。本人在项目 A 建两条线：“退款改造”下面挂一件项目 A 的待办和一件项目 B 的待办；“会员体系”下面只挂项目 A 的事项。本人个人空间里再建一条线。
 
@@ -639,7 +639,7 @@
 - 机器人旁听了一场在这个群里开的会（会议规则或关注交给它）：会议结束后会后整理的任务里有“这场会已确认关联的事项”；它用 `meeting_outcomes` 交了决定、待办、没定的问题后，线的时间线上多了“决定 / 待办 / 待定”三类变化，引用点开回到会议记录的行；手动再跑一次会后整理不多出变化。会上有人提议改截止时间、没定：截止时间不动，来一张“改成这个时间 / 不改”。交到一件没有确认关联的事项：时间线不变，等你处理里多一条“会议……看着和……有关，还没确认”，卡上写明两个按钮各做什么，点“有关，记进去”后才写，会议记录挂到那件事上；点“不用”后再交不再问。
 - 在工作页把助手归的线解散：两周内不再归同名的线。“今天”里对一条线的“要结束吗”选“还没完”：两周内这条线不再被问要不要结束。数据页对 AI 提议的指标点“不要”：换个写法的同名指标不再被提议，换了查法的可以。
 - 在线页上问助手这条线：运行的“这一轮在说的事”里有“本人取舍 · …”几行。
-- 自动验证：`test/change-ledger.test.ts`、`test/handling.test.ts`、`test/watch-experience.test.ts`、`test/meeting-outcomes.test.ts`、`test/owner-choices.test.ts`，以及 `test/loops/flows/flow-follow.test.ts` 新加的一条。飞书和真实会议里都还没走过。
+- 自动验证：`test/context/items/change-ledger.test.ts`、`test/kernel/runs/handling.test.ts`、`test/loops/intake/watch-experience.test.ts`、`test/loops/improve/meeting-outcomes.test.ts`、`test/context/metrics/owner-choices.test.ts`，以及 `test/loops/flows/flow-follow.test.ts` 新加的一条。飞书和真实会议里都还没走过。
 
 ## 在跟的问题：回完接着跟，值班群收进关注（2026-11-20）
 
@@ -653,7 +653,7 @@
 - 关注攒够已结的问题后，listen-coach 的任务里有“跟过的问题”，交上来的经验里有的场景多了“回完怎么跟”。
 - 同事 @ 本人的消息恰好也触发了一条规则，规则在分诊的时候才触发：“有人找你”运行摘要写“分诊期间规则「…」处理了”，没有另起处理。
 - 同事 @ 本人后发现发错了，在等待时间内把消息撤回：到点后“有人找你”的运行摘要写“对方已经撤回了消息，不用提醒”，没有分诊、没有提醒；同一话题里两条只撤回一条时，提醒里只有没撤回的那条。
-- 自动验证：`test/listen-problems.test.ts`（工具的范围和必填、同一处的轮次和新问题、关注的处理材料和回查、有人找你的新消息排一次跟进、规则收进的群和放回、listen-coach 的材料）、`test/lark-mentions.test.ts`（经假 ACP Agent：处理后记在等、新消息预筛后交回同一次处理直到结、分诊期间规则触发）。真实模型和飞书里都还没走过。
+- 自动验证：`test/loops/intake/listen-problems.test.ts`（工具的范围和必填、同一处的轮次和新问题、关注的处理材料和回查、有人找你的新消息排一次跟进、规则收进的群和放回、listen-coach 的材料）、`test/loops/mentions/lark-mentions.test.ts`（经假 ACP Agent：处理后记在等、新消息预筛后交回同一次处理直到结、分诊期间规则触发）。真实模型和飞书里都还没走过。
 
 ## 做梦提建议、coach 复盘别人的消息、周报（2026-11-20）
 
@@ -665,7 +665,7 @@
 - Agent 页对主助手点“立即复盘”：复盘任务里的运行除本人的提问外，还有标着“有人找你”和“关注「…」的处理”的；它们下面列着处理的案例和本人的取舍，后面附了那些关注的说明和经验。群里别人的话没有出现在“之后本人说”里。
 - 设置 → 定时任务 里有“周报”，周五 17:00，默认开着；点立即运行，个人空间出现 `周报/<年>-W<周>.md`，收到一条不急的通知“周报 · <年>-W<周>”，点开就是那个文件。运行记录里只有读的工具和一次 `write_file`。
 - 在那份周报里删掉一行、改一行，把时间往后调一周再运行一次（或等下周）：新的任务里写着“本人改过这一份”和删掉、加上的那几行，新周报照着改后的写法写。
-- 自动验证：`test/proactive-material.test.ts`（做梦任务里的关注、取舍、规则和指标；只有关注的新案例时不整理，有本人新发言时一起看；coach 选到有人找你和关注的运行并带案例和经验，案例里的纠正让每晚复盘排上主助手；周报的定时、周次、材料、上一份的改动、写出文件后一条 later 通知、没写出文件时失败）。真实模型和飞书里都还没走过。
+- 自动验证：`test/loops/chat/proactive-material.test.ts`（做梦任务里的关注、取舍、规则和指标；只有关注的新案例时不整理，有本人新发言时一起看；coach 选到有人找你和关注的运行并带案例和经验，案例里的纠正让每晚复盘排上主助手；周报的定时、周次、材料、上一份的改动、写出文件后一条 later 通知、没写出文件时失败）。真实模型和飞书里都还没走过。
 
 ## 行为改动的对照、规则安静率与未恢复提醒
 
@@ -676,15 +676,15 @@
 - 给一条规则准备近 7 天 10 次触发，其中 9 次没有对外发消息或通知本人；另放 30 天内的记录、跳过和延时续做。规则页两段数字对得上，周报拉到规则名及最近两次安静理由；比例跌破九成后不再列入。
 - 旧调用不填 `state` 和明确的 `resolved` 都不额外通知。`unresolved` 有有效唤醒、带回查时间的在跟问题或同范围运行时不额外通知；最后一次复查仍未恢复且没排后续时，出现一条普通提醒。同一触发消息或问题再结束一次不重复通知。
 - 分别让巡检、材料整理和指标采集以 `unresolved` 结束，均无补发。让规则或关注复查仍在影响人的问题，若链上已通知本人、还有待答的提问、已在任意会话发信或发卡片、已记事项时间线，均无补发。全链没有接手记录时发一条，正文依次是问题、最后判断和能定位的原消息。
-- 自动验证：`test/behavior-changes.test.ts`、`test/rule-quiet-stats.test.ts`、`test/quiet-followup.test.ts`。
+- 自动验证：`test/loops/improve/behavior-changes.test.ts`、`test/loops/rules/rule-quiet-stats.test.ts`、`test/loops/chat/quiet-followup.test.ts`。
 
 ## 指派清点与临期预查
 
 | 步骤 | 预期 | 回归 |
 | --- | --- | --- |
-| 打开已有测试库并播种 | 有 `assigned-sweep` 技能；“清点指派给我的事”默认关闭，启用才排工作日 09:00 的主助手运行；再播种不改本人选项 | `test/assigned-sweep.test.ts` |
+| 打开已有测试库并播种 | 有 `assigned-sweep` 技能；“清点指派给我的事”默认关闭，启用才排工作日 09:00 的主助手运行；再播种不改本人选项 | `test/context/items/assigned-sweep.test.ts` |
 | 假平台返回两件三天内到期、一件更晚到期；再用原编号重复返回，改期后报告已办 | 只新增三件，带原链接；头两件合一条通知，更晚的一件不单独通知，到期前三天内才出现在“今天”的“快到期”里；改期和收尾仍是原事项，没变化不记进展 | 同上 |
-| 交替为事项设置 48 小时内截止、最近一天的进展、其他运行、进行中的流程或免打扰 | 仅符合条件才排队；同一截止不重复排，改得更晚并重新符合条件才再排 | `test/deadline-check.test.ts` |
+| 交替为事项设置 48 小时内截止、最近一天的进展、其他运行、进行中的流程或免打扰 | 仅符合条件才排队；同一截止不重复排，改得更晚并重新符合条件才再排 | `test/context/items/deadline-check.test.ts` |
 | 模拟预查先后于原提醒完成 | 只发一次：有结论的用“按这个开始 / 先不用”的卡，超出等待时间仍发原提醒；本人点开始才创建或接着用事项会话，改期后旧卡不能继续 | 同上 |
 
 - 在建议的步骤里列一件多步工作，点“按这个开始”后，事项会话收到用内联阶段清单推进的指示；只有一步仍按原方式处理，外部操作仍须确认。
@@ -700,7 +700,7 @@
 - 设置 → 后端与模型 → 决策 的门槛列表里有“自动建事项”，报告里有它的记录条数。
 - 做过几次留下和不要之后，下一次整理新材料、巡检、简报、有人找你的运行任务里有“本人最近对你自动建的事项的取舍”，列着刚才那几件；有人找你的“本人以往怎么回”里没有这些事项。
 - 没配决策模型时：理由里引用了本人原话（群里本人那一行或本人发给助手的消息）或写了某个「关注」的名字的直接建，其余的都是助手先跟着。
-- 自动验证：`test/item-gate.test.ts`（本人这一轮不受影响、没有理由被拒、决策模型把握不够时助手先跟着且不提醒不问、说不清是谁的事时不建、旧清点卡上的按钮和事项页的留下 / 不要、每次取舍成为案例、同名的不重复建、整理任务里的取舍块）。上面几条都还没在真机上走过。
+- 自动验证：`test/context/items/item-gate.test.ts`（本人这一轮不受影响、没有理由被拒、决策模型把握不够时助手先跟着且不提醒不问、说不清是谁的事时不建、旧清点卡上的按钮和事项页的留下 / 不要、每次取舍成为案例、同名的不重复建、整理任务里的取舍块）。上面几条都还没在真机上走过。
 
 ## 本人登记受保护命令（2026-11-28）
 
@@ -714,12 +714,12 @@
 1. 让 Agent 跑一条要批准的命令，参数里带 `--token abc`、`Authorization: Bearer x` 和一个 JSON（含 `"password"`）：网页和飞书的卡片上是整条命令，这三处是 `[REDACTED]`，其余参数原样，没有“参数摘要”。
 2. 插件判定要批准、并带 `remember`（例如写接口时给出接口白名单和这个接口名）：卡片多一个“以后不再审批”。选它后这次照常执行；插件设置里那个名单多了一行；再跑同一个接口不再出卡片。在设置里删掉这一行后又会出卡片。
 3. 不是审批人的成员点“以后不再审批”被拒绝。
-- 一条要审批的凭据命令，助手调 `request_command_approval` 发到申请所在的话题，@ 当班的人：卡片上有说明和遮掉密钥的命令原文；不在名单里的人点了提示只有名单里的人能处理。当班的人批准后助手被唤醒，原样执行：批准人是本人时直接执行；批准人是有这类登录的成员时用他的登录执行，本人收不到卡片，审计和运行事件写“按 某某 在群里的批准，用 某某 的登录执行”；批准人没有登录时本人收到的卡片写着“某某 已在群里批准”。参数或目录不一样的命令、第二次执行都要重新审批；群里拒绝后执行被拒并带理由；规则改成拒绝后批准过的也不执行。`test/command-preapproval.test.ts` 覆盖。
-- 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上逐条写“第 N 条：已放行……”。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/command-preapproval.test.ts` 覆盖。
+- 一条要审批的凭据命令，助手调 `request_command_approval` 发到申请所在的话题，@ 当班的人：卡片上有说明和遮掉密钥的命令原文；不在名单里的人点了提示只有名单里的人能处理。当班的人批准后助手被唤醒，原样执行：批准人是本人时直接执行；批准人是有这类登录的成员时用他的登录执行，本人收不到卡片，审计和运行事件写“按 某某 在群里的批准，用 某某 的登录执行”；批准人没有登录时本人收到的卡片写着“某某 已在群里批准”。参数或目录不一样的命令、第二次执行都要重新审批；群里拒绝后执行被拒并带理由；规则改成拒绝后批准过的也不执行。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
+- 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上逐条写“第 N 条：已放行……”。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
 
 ## 运行里沙箱和权限问题的通知（2026-12-02）
 
-`test/run-trouble.test.ts`：
+`test/kernel/runs/run-trouble.test.ts`：
 
 1. 两个由 omem 套了沙箱的运行各报一次（其中一个报两次）只读的 `bwrap` 错误，路径里的哈希不同：只发一张“omem 沙箱里的命令出错”，正文列出两个运行；第三个运行再报，同一张卡更新成“第 2 次通知”，没有新卡。普通失败不发。
 2. 没套沙箱的运行报同样的错归“后端自己的沙箱”；状态里引用的报错去掉“改用某 AI”的后缀；Agent 读到的源码里出现的 `bwrap: "…"` 不算。
@@ -729,7 +729,7 @@
 
 ## 本人沙箱与完全访问（2026-11-21）
 
-按后端模式（2026-11-30，`test/full-access.test.ts`）：在 `agents.backendFullAccess` 填一个 source。本人和成员的可写 ACP 运行选择完全访问别名，使用 AI 的状态带“完全访问”；同 source 的别名同样生效。未列出的后端、访客、影子、复盘、只读角色和检查保持原模式。对比开关前后的工具令牌、可写范围和沙箱挂载，均保持原值；只有 config options 的假后端走 category=mode，旧假后端走 session/set_mode。成员不能修改此配置。
+按后端模式（2026-11-30，`test/kernel/agent/sandbox/full-access.test.ts`）：在 `agents.backendFullAccess` 填一个 source。本人和成员的可写 ACP 运行选择完全访问别名，使用 AI 的状态带“完全访问”；同 source 的别名同样生效。未列出的后端、访客、影子、复盘、只读角色和检查保持原模式。对比开关前后的工具令牌、可写范围和沙箱挂载，均保持原值；只有 config options 的假后端走 category=mode，旧假后端走 session/set_mode。成员不能修改此配置。
 
 配置项模式边界：只报 config options 的假后端初始为 default。名单为空或运行只读、访客时保持 default；名单内的可写运行切到完全访问。两套字段同时存在时，角色模式仍走 session.modes；配置项没有完全访问别名时也回到 session.modes。旧角色完全访问开关不单独启用配置项路径。
 
@@ -738,11 +738,11 @@
 
 用两个空间和一个只能读其中之一的成员检查只读视图。本人能读已跟踪代码和已收取的产物。成员只能读获准的空间。仓库登录配置、未跟踪文件、数据库、密钥和其他运行的上下文保持隐藏。
 
-跨设备拉取同一空间的仓库两次。本地工作区保留路径和未提交内容，远端副本只登记一次。在另一工作区启动沙箱，本人和获准成员能读副本里的远端版本，未获准成员列不出副本，按完整路径读取也失败。见 `test/pull-complete.test.ts`。
+跨设备拉取同一空间的仓库两次。本地工作区保留路径和未提交内容，远端副本只登记一次。在另一工作区启动沙箱，本人和获准成员能读副本里的远端版本，未获准成员列不出副本，按完整路径读取也失败。见 `test/kernel/peers/pull-complete.test.ts`。
 
 1. 本人读 `GET /api/security/sandbox`。核对本机探测、额外目录和示例。成员读、写均返回 403。保存 HOME 或数据目录为可写项返回 400；选 `all` 漏传明确确认也返回 400。成功保存后核对审计事件。
 2. 设置 `prefer` 和 `sandboxed`。在有 bubblewrap 的 Linux 上启动本地后端，写工作区、额外目录和本轮产物，在 HOME 的普通路径创建文件，核对宿主没有变化，同身份下轮能读到。运行期间清空该身份，检查下一轮从宿主 HOME 开始。确认数据目录中的凭据、数据库不可见，私有临时目录可用。后端应能调用 HTTP MCP、stdio 桥、omem 垫片；在完全访问模式下被拒绝的命令仍返回 126。
-3. 同样设置运行评审。原工作区写入失败，快照内可执行会生成文件的测试。ACP 的编辑、删除和移动请求仍被拒绝。对照 [角色与档位表](agent-accounts.md#本人的运行进沙箱)，分别检查成员、访客和本人。
+3. 同样设置运行评审。原工作区写入失败，快照内可执行会生成文件的测试。ACP 的编辑、删除和移动请求仍被拒绝。对照 [角色与档位表](kernel/agent-accounts.md#本人的运行进沙箱)，分别检查成员、访客和本人。
 4. 在不支持的环境用 `prefer` 运行，开头应说明原因；换 `require` 应拒绝本地启动。云端和借别的设备运行时应说明隔离位置。成员使用自己账号时按成员沙箱原设置运行。
 5. 多仓库交办中，核对运行开头和 Agent 当轮说明列出了所有获准写入的工作树、状态目录和本轮产物目录，与启动挂载计划一致。隐藏项及只读工作树不出现在可写清单中，评审快照仍可写。设置接口的默认示例使用同一规划；后端状态指向 HOME、私有数据或系统根目录时，示例与实际运行都应拒绝。
 6. 豆包 CLI 回答访客，访客单项完全访问开启，沙箱为 `off` 或 `prefer` 且不可用时：全局从 `per-role` 切到 `sandboxed` 或 `all`，启动参数仍为 `ask_risky`。实际进入本人沙箱后，`sandboxed` 传 `always_allow`；ACP、Codex 和 Claude 保留合并后的完全访问模式，ACP 编辑权限仍按角色和挂载独立决定。
@@ -781,7 +781,7 @@
 21. `includeKinds` 只放 `review`、完全访问为 `sandboxed` 时发起一次交办：编码轮记“本轮未列入本人沙箱的运行类型：code”，评审项和评审负责人记“在 omem 沙箱里”和后端的完全访问模式；评审在编码工作区跑 vitest 不再申请跳出沙箱。HOME 没有写时复制层时，评审在沙箱里跑 vitest 能写链到主检出的 `node_modules/.vite-temp` 和工作树里被忽略的 `dist/`，写被跟踪的源码报只读。评审经 ACP 申请写 `node_modules/.vite-temp` 下的文件放行，改被跟踪的源码拒绝。模拟 Agent 停在一个没结束的命令里超过空闲时限：报错写出命令，换后端接着做，但这个后端不记“刚出故障”。
 22. 自带沙箱的后端（2026-12-10）：TraeX 在本人沙箱里跑一轮，让它用 Python 往 `$OMEM_RUN_DIR` 写一张图：写成功，没有 `Read-only file system`；进程参数里有 `default_permissions="omem"` 和列出草稿目录的 `permissions.omem.filesystem`，没有 `~/.trae`。让它往 HOME 下别的目录写仍失败。成员用借来的本人登录、恢复上一轮的会话时同样能写本轮的草稿目录。
 
-自动验证见 `test/command-executor.test.ts`、`test/own-sandbox.test.ts`、`test/own-sandbox-linux.test.ts`、`test/own-run.test.ts`、`test/workspace-mounts.test.ts`、`test/doubao-cli.test.ts`、`test/full-access.test.ts` 和 `test/agent-accounts.test.ts`。
+自动验证见 `test/kernel/agent/commands/command-executor.test.ts`、`test/kernel/agent/sandbox/own-sandbox.test.ts`、`test/kernel/agent/sandbox/own-sandbox-linux.test.ts`、`test/kernel/agent/sandbox/own-run.test.ts`、`test/context/work/workspace-mounts.test.ts`、`test/adapters/backends/doubao/doubao-cli.test.ts`、`test/kernel/agent/sandbox/full-access.test.ts` 和 `test/kernel/agent/accounts/agent-accounts.test.ts`。
 
 ## 只读命令没权限、没登录时借用（2026-12-03）
 
@@ -792,7 +792,7 @@
 
 5. **来源群与“进入群聊”**（2026-12-11）：在飞书群里让无权的发起人触发借用。持有人已在群里时，群里多一张只有他看得到的卡；不在群里时，没人被拉进群，私聊卡上有“进入群聊”。别人点这个按钮报错；持有人点了，机器人把他拉进来源群，问题仍开着。机器人缺 `im:chat.members:write_only` 时提示写出这项权限；打开“拉持有人进群”后改用本人身份拉，本人收到通知。审计有 `credentials.confirm.join`。
 
-自动用例见 `test/credential-execution.test.ts`、`test/lark-credential-confirm.test.ts`。
+自动用例见 `test/kernel/agent/credentials/credential-execution.test.ts`、`test/adapters/channels/lark/cards/lark-credential-confirm.test.ts`。
 
 ## 命令失败原因由 Agent 报告（2026-12-03）
 
@@ -822,33 +822,33 @@
 7. 同一个插件攒到第三个它认不出的例子：本人收到一次“要让 Agent 改插件的规则吗”，等回答期间再学到例子不再问。插件是本机 Git 仓库里的目录时，选“让 Agent 改插件”发起一次编码交办（任务书列出例子，要求改 `outcome` 并加测试），插件卡片里显示“Agent 正在改插件的规则”，改动走交办的评审，不自动合并或重新加载；装来的插件选“给我例子的文字”，回答里是例子的文字。
 8. 访客的运行里发生的成功不证实任何报告。
 
-自动用例见 `test/command-learning.test.ts`、`test/command-trouble.test.ts`。
+自动用例见 `test/loops/improve/command-learning.test.ts`、`test/kernel/agent/commands/command-trouble.test.ts`。
 
 ## 插件凭据第三期
 
 - 从群里发起预检通过的只读命令。持有人在群时同时收到私聊卡、独享卡，并在“等我的”看到同一问题。确认卡列出发起人、任务、来源、完整命令和资源。群里其余人只看到等待提示。在任一处同意，验证私聊卡更新、其他入口拒绝重复回答。
 - 持有人不在群时检查机器人邀请。拒绝机器人邀请后，关闭本人邀请开关应保留私聊和网页入口；打开后核对本人身份只邀请这一人到触发群，通知和审计都能关联提问。分别从私聊和网页发起，验证不会读群成员或拉人。
-- 选择任务同意后在子运行重试，核对仍会预检。同一双方、凭据及资源免问，换根运行再次提问。拒绝或模拟十分钟未答，垫片应收到“持有人没同意”和最近的申请链接。见 `test/credential-execution.test.ts` 和 `test/lark-credential-confirm.test.ts`。
+- 选择任务同意后在子运行重试，核对仍会预检。同一双方、凭据及资源免问，换根运行再次提问。拒绝或模拟十分钟未答，垫片应收到“持有人没同意”和最近的申请链接。见 `test/kernel/agent/credentials/credential-execution.test.ts` 和 `test/adapters/channels/lark/cards/lark-credential-confirm.test.ts`。
 - 让发起聊天先结束，再在后台 Agent 或编码交办中连续两次读取同一资源。选择“这次任务里都可以”后只应询问一次。首轮结束时，仍在进行的子运行或编码续轮可以继续读。同一聊天另开的交办须再问，原任务最后一个运行结束后授权记录应清空。
 
 ## 插件凭据第二期
 
-- 用假插件使本人的登录检查先抛错或超时，再明确返回 `missing` 或 `expired`。检查无结果时，成员应可按出借设置选到本人的 AI 后端登录，重复检查当天只提醒一次。明确缺失或过期后再让检查抛错，成员仍应收到登录提示。命令垫片在登录状态未知时须先取得服务对发起人的实时读取确认，返回未知时留在本地。见 `test/credentials.test.ts` 和 `test/credential-execution.test.ts`。
+- 用假插件使本人的登录检查先抛错或超时，再明确返回 `missing` 或 `expired`。检查无结果时，成员应可按出借设置选到本人的 AI 后端登录，重复检查当天只提醒一次。明确缺失或过期后再让检查抛错，成员仍应收到登录提示。命令垫片在登录状态未知时须先取得服务对发起人的实时读取确认，返回未知时留在本地。见 `test/kernel/agent/credentials/credentials.test.ts` 和 `test/kernel/agent/credentials/credential-execution.test.ts`。
 
-- 登录文件（2026-12-10）：插件命令声明 `stateFiles: [".acme-auth/auth.json"]`。成员的账号目录只建出 `.acme-auth`，没有 `auth.json`；事先在那里放一个空目录，准备账号目录后应被删掉，放了东西的目录和已有的文件不动。文件写好后成员经执行器运行这个命令能读到它，Agent 自己的 shell 里读到的是空内容（`test/credentials.test.ts`、`test/command-executor.test.ts`）。常驻服务上：成员运行 flux 不再报 `EISDIR … .agents/auth.json`。
+- 登录文件（2026-12-10）：插件命令声明 `stateFiles: [".acme-auth/auth.json"]`。成员的账号目录只建出 `.acme-auth`，没有 `auth.json`；事先在那里放一个空目录，准备账号目录后应被删掉，放了东西的目录和已有的文件不动。文件写好后成员经执行器运行这个命令能读到它，Agent 自己的 shell 里读到的是空内容（`test/kernel/agent/credentials/credentials.test.ts`、`test/kernel/agent/commands/command-executor.test.ts`）。常驻服务上：成员运行 flux 不再报 `EISDIR … .agents/auth.json`。
 - 插件没加载上（2026-12-10）：链接的假插件登记带 `state` 和 `stateFiles` 的凭据，沙箱状态的遮住清单里有这两个路径。把插件改坏到校验不过（比如命令里多一个宿主不认识的字段），服务日志出现“跳过插件”，凭据从凭据页消失，遮住清单和成员账号目录的遮住路径仍有这两个路径，成员的一轮在沙箱里读不到本人的登录。取消链接后两个路径不再遮住；重新链接并加载成功后又遮住。
-- 用假资源服务和假命令验证代跑。发起人缺少有效登录，命令匹配只读声明，持有人已开放凭据且出借方式为 `auto`。核对预检收到运行令牌标明的发起人、命令名和完整 argv。服务确认该人可读本次返回的数据，插件返回 `allowed: true` 和 `verifiedRead: true` 后，检查执行所用的登录、空目录回收、运行事件和审计。Linux 上在成员沙箱内读取已声明的状态目录，同一 HOME 下的私有文件应不可见。见 `test/credential-execution.test.ts`。
+- 用假资源服务和假命令验证代跑。发起人缺少有效登录，命令匹配只读声明，持有人已开放凭据且出借方式为 `auto`。核对预检收到运行令牌标明的发起人、命令名和完整 argv。服务确认该人可读本次返回的数据，插件返回 `allowed: true` 和 `verifiedRead: true` 后，检查执行所用的登录、空目录回收、运行事件和审计。Linux 上在成员沙箱内读取已声明的状态目录，同一 HOME 下的私有文件应不可见。见 `test/kernel/agent/credentials/credential-execution.test.ts`。
 - 有登录的发起人在本地收到 `denied` 之后的借用见上面“只读命令没权限、没登录时借用”。
 - 分别测试预检返回未知、仅有历史成功、预检只返回 `allowed: true`、预检异常、撤回出借、非只读、无法定位资源和 off，均应保留本地执行。
-- 打开 `credentials.ownerFallback`：成员没登录时，只读命令不经预检直接用本人的登录执行，结果交回，运行事件写“兜底”，成员的持有记下当天已提醒，同一天再跑不再提醒；本人的出借设置改成只给自己后只提醒、不执行。成员借用本人 HOME 的运行只返回说明（`report: false`），带全局选项的 `--site cn show …` 同样命中只读声明，非只读命令不处理。Linux 沙箱里，成员自己的登录跑出 `denied` 时记下他无权，再用本人的登录跑成功。成员运行的常驻说明在开关前后分别写“按出借设置”和“改用本人的登录接着查”。见 `test/credential-execution.test.ts`。离线示例 `acmeauth` 的预检只用于 `who_can` 查询。
+- 打开 `credentials.ownerFallback`：成员没登录时，只读命令不经预检直接用本人的登录执行，结果交回，运行事件写“兜底”，成员的持有记下当天已提醒，同一天再跑不再提醒；本人的出借设置改成只给自己后只提醒、不执行。成员借用本人 HOME 的运行只返回说明（`report: false`），带全局选项的 `--site cn show …` 同样命中只读声明，非只读命令不处理。Linux 沙箱里，成员自己的登录跑出 `denied` 时记下他无权，再用本人的登录跑成功。成员运行的常驻说明在开关前后分别写“按出借设置”和“改用本人的登录接着查”。见 `test/kernel/agent/credentials/credential-execution.test.ts`。离线示例 `acmeauth` 的预检只用于 `who_can` 查询。
 
-- 用假命令依次输出成功、带申请链接的拒绝、登录缺失和登录过期。核对进程退出码、两个输出流及权限记录；同一账号重复报登录过期只提醒一次。看 `test/credential-outcome.test.ts`。
+- 用假命令依次输出成功、带申请链接的拒绝、登录缺失和登录过期。核对进程退出码、两个输出流及权限记录；同一账号重复报登录过期只提醒一次。看 `test/kernel/agent/credentials/credential-outcome.test.ts`。
 - 同一个凭据命令只给写入子命令配操作规则。断开宿主连接后读取仍在本地运行，受保护的写入退出 126。移除插件并删除最后一条规则后，再生成检查垫片目录已清理。
 
 - 向成员 A 开放一种凭据，成员 B 保持私有。两人对同一资源各有记录时，A 查不到 B 的记录和申请链接，本人能查到两人。三十天前的结果按未知处理。
-- 用一个支持预检的假插件查询新资源。核对查询身份和被查人、最多五人及并发二。令插件返回未知，确认该人没有新增记录。测试在 `test/credential-access.test.ts`。
+- 用一个支持预检的假插件查询新资源。核对查询身份和被查人、最多五人及并发二。令插件返回未知，确认该人没有新增记录。测试在 `test/kernel/agent/credentials/credential-access.test.ts`。
 
-## 插件凭据第一期（2026-11-22，docs/v2/credentials.md）
+## 插件凭据第一期（2026-11-22，docs/v2/kernel/credentials.md）
 
 - 假插件声明 `permissions.credential: true` 后仅进程内信任可登记；隔离模式给出需要访问账号目录的原因。修改链接插件的安装目录、状态和匹配声明后，需要重新确认信任。
 - 用假凭据插件为一条命令提供短期登录变量：验证同一成员自己的 AI 会话和借用别人的 AI 会话都按选定的命令持有人取值；未声明的变量、回调异常和过期登录都不能启动命令。确认令牌不进命令参数、运行记录或审计。
@@ -862,7 +862,7 @@
 - 保持凭据种类 ID，把供给范围从 A 改成 B。成员和本人代办退出 A 均返回 409，检查 A 不写原生登录。检查成功或向 B 供给失败时，B 仍不可自用或出借；供给成功后两者恢复。整份退出清掉 A 的独占文件，保留另一份持有的共用子目录。
 - 只在插件自带后端的 `owns` 声明登录目录，不设同名档案或命令状态。停用或撤信后分别以成员和本人身份完整退出：独占文件消失，另一份持有的嵌套目录仍可读，最后一份退出才删除。移除后端清单后也应得到相同结果。续签时更换目录，再改配置但不续签，退出只清理前两处。
 - 本人只执行只读 `check`，上下文 HOME 是本机主目录，不执行 login、refresh、provide 或 logout。过期与三天内到期同一状态一天最多通知一次。
-- 成员小林登录一份凭据后两周内没有命令用过它，也没重新登录：让每日检查发现过期，持有标成过期，小林不收“登录过期了”。之后一次运行用它成功跑过命令，第二天的检查照常提醒。从没登录成功、只是被一次运行发起过登录的持有同样不再每天提醒；下次运行要用时当场发起登录。自动验证在 `test/credentials.test.ts`（“成员两周没用过的登录”）。
+- 成员小林登录一份凭据后两周内没有命令用过它，也没重新登录：让每日检查发现过期，持有标成过期，小林不收“登录过期了”。之后一次运行用它成功跑过命令，第二天的检查照常提醒。从没登录成功、只是被一次运行发起过登录的持有同样不再每天提醒；下次运行要用时当场发起登录。自动验证在 `test/kernel/agent/credentials/credentials.test.ts`（“成员两周没用过的登录”）。
 - 成员状态目录预建，安装目录只读挂载；不存在的安装在状态中列出。本人沙箱默认清单包含声明的状态目录。目录逃逸、符号链接扩大授权及 omem 数据目录挂载被拒绝。
 - 个人清单与本人总览各读取一次持有。登录期间个人清单显示链接和验证码，总览只显示登录中；到期和账号目录缺失仍分别显示过期和未登录。
 - 用普通成员令牌读 `GET /api/credentials`，核对出借方式和候选成员。用观察者令牌读取同一接口，应返回 200 和自己的凭据清单，`candidates` 为 `[]`，响应省略 `lending`。用默认观察者令牌读 `GET /api/settings?section=security` 应返回 403。
@@ -870,31 +870,31 @@
 - 检查已供给的后端，确认只更新持有，再让凭据过期。开放共享时应改借，关闭共享时应提示登录。另存原生令牌的成员仍可用自己的令牌。
 - 在 auto 档分别使用自己的、本人开放的和最近成功使用的成员凭据；核对运行事件和审计。切换 confirm/off 后拒绝借用。用 acmeauth 在借用沙箱中运行回声后端，能看到后端专用身份文件，看不到命令登录与持有人 HOME 的其他文件。把两份状态声明为同一目录或互为父子，关闭本人沙箱，验证插件能注册、成员能完成模拟供给。用假 ACP 在本人沙箱关闭时读取模拟登录。启用 prefer 或 require 后，启动前应报出后端、命令和重合目录。模拟 bubblewrap 不可用时，prefer 也报出冲突。成员自用和借用该后端都应在启动前被拒绝。改为分开的目录后，检查后端可写自身状态，执行器只读取该命令的登录。在借用沙箱的 `TMPDIR` 写临时文件，在 `XDG_RUNTIME_DIR` 建套接字，确认这两个目录权限均为 0700，临时文件只在沙箱内存在。
 - 让长驻会话在出借人撤回共享时重建。核对新出借人的审计和最近成功使用时间，下一轮应继续使用重建后的会话。让 CLI 续接成功后写最近使用时间失败，应收到原回复，后端只执行一次。
-- 续签和检查使用索引且每批最多 32 份；快照不带凭据种类、持有、接入标记，覆盖拉取保留本机状态。自动验证在 `test/credentials.test.ts`、`test/pull-complete.test.ts`，假客户端与假命令行，不启动真实 Agent。
+- 续签和检查使用索引且每批最多 32 份；快照不带凭据种类、持有、接入标记，覆盖拉取保留本机状态。自动验证在 `test/kernel/agent/credentials/credentials.test.ts`、`test/kernel/peers/pull-complete.test.ts`，假客户端与假命令行，不启动真实 Agent。
 
 ## 插件永久信任、预检带账号名和邮箱、新成员用邮箱前缀做 ID（2026-11-22）
 
-- 信任一个数据目录里的插件，在 设置 → 插件 的卡片上打开“永久信任”（先弹确认）。改它的代码、凭据声明或后端声明后重新加载：仍是“已信任”，照常运行；再点一次“在 omem 里运行”或换成隔离，开关仍开着；关掉后再改代码，状态变回“代码改过，需要重新确认”。链接的插件换一个目录链接，不按永久信任。`audit_events` 里有 `plugins.trust.permanent` / `.off`。自动验证在 `test/plugin-permanent-trust.test.ts`。
-- 插件的 `precheck` 收到的 `req` 里，有这个人上次用这种凭据登录的账号名（`account`）和 omem 里他的邮箱（`email`），不知道的不给。自动验证在 `test/credential-access.test.ts` 最后一条。
-- 用邮箱添加的新成员、或用带邮箱的身份第一次登录的人，ID 是邮箱前缀（点、下划线、加号换成短横线），重名加序号；没有邮箱时照旧按名字。已有成员的 ID 不变。自动验证在 `test/user-ids.test.ts`。
+- 信任一个数据目录里的插件，在 设置 → 插件 的卡片上打开“永久信任”（先弹确认）。改它的代码、凭据声明或后端声明后重新加载：仍是“已信任”，照常运行；再点一次“在 omem 里运行”或换成隔离，开关仍开着；关掉后再改代码，状态变回“代码改过，需要重新确认”。链接的插件换一个目录链接，不按永久信任。`audit_events` 里有 `plugins.trust.permanent` / `.off`。自动验证在 `test/kernel/modules/plugin-permanent-trust.test.ts`。
+- 插件的 `precheck` 收到的 `req` 里，有这个人上次用这种凭据登录的账号名（`account`）和 omem 里他的邮箱（`email`），不知道的不给。自动验证在 `test/kernel/agent/credentials/credential-access.test.ts` 最后一条。
+- 用邮箱添加的新成员、或用带邮箱的身份第一次登录的人，ID 是邮箱前缀（点、下划线、加号换成短横线），重名加序号；没有邮箱时照旧按名字。已有成员的 ID 不变。自动验证在 `test/kernel/identity/user-ids.test.ts`。
 
-## 凭据第四期：网页（2026-11-22，docs/v2/credentials.md “网页”）
+## 凭据第四期：网页（2026-11-22，docs/v2/kernel/credentials.md “网页”）
 
 - 演示服务（`scripts/doc-screens.ts`，装着 acmeauth 和一个虚构的代码托管凭据）：成员打开账号页，凭据清单在“我的 AI 账号”上面；没登录的必做项是暖色胶囊。点登录，新标签页打开授权页并显示验证码，几秒后变成有效；改“谁能借”能保存；退出时确认框写明一起退出的后端和命令，退出后变回没登录。没有插件登记凭据时这一块不出现。
 - “我的 AI 账号”里由凭据供给的后端标“由 × 供给”，退出按钮换成“去凭据里管理”，点了滚到那一行；仍收到 409 时把说明渲染在那一行下面。
 - 插件刚登记时，核对账号页和成员总览的本人行均显示「状态未知」，账号页提示成员按出借设置借用。让检查返回 `missing`，两处都应显示「没登录（已停止出借）」；返回 `expired` 后都应显示「过期」。再让检查抛错，两处保留最近的状态，账号页另显示检查错误。成员自己的未登录行显示「没登录」。
 - 设置 → 安全 → 凭据的出借：本人切三个开关能保存，出借方式为“不借”时“拉持有人进群”不可点；成员看是只读。设置 → 成员 → 成员的凭据：按人列出状态、到期、谁能借，过期和快到期的在前，替成员退出后那一行变成没登录。
-- 1440 和 390 两个宽度不横向溢出，深浅色都看过。自动验证在 `test/web-credentials.test.ts`。
+- 1440 和 390 两个宽度不横向溢出，深浅色都看过。自动验证在 `test/kernel/agent/credentials/web-credentials.test.ts`。
 
-## 成员用自己的 AI 账号：额度、模型、技能、换后端、停用、插件登录（2026-11-20 晚，docs/v2/agent-accounts.md）
+## 成员用自己的 AI 账号：额度、模型、技能、换后端、停用、插件登录（2026-11-20 晚，docs/v2/kernel/agent-accounts.md）
 
 准备同下一节：一台装好 bubblewrap 的 Linux，成员小王、小李；本人开着 Agent → 技能 里的“接管”。
 
 - 设置 → 安全 →“云端后端调工具”：打开“允许内网地址”先弹确认；`webUrl` 是内网 http 地址时，豆包 OpenAPI 的“探测”能通过，确认后对它启用。把研究交结果的工具选进允许的工具后，可在云端运行定方向、整理发现等纯材料阶段，普通问答拿不到研究写入工具。试验阶段或 `by.run.local: true` 的阶段指定云端 AI，应卡住并提示换成本机后端；设为自动选型，或先让本机后端返回额度用完，均只能选到本机候选。用假后端让一轮超过凭据窗口，调用仍通过，结束后同一凭据立即失效。请求名单外的工具应报可用工具和用途，无头模式可沿 next 继续；失败事件留脱敏原因。用假回调给三个交结果的工具传 `evidence_text`，文本产物应能从试验、阶段或发现打开；传沙箱文件路径应提示改填正文。用 `read_source(source: "msg:om_…")` 读取空间内的已采集聊天，应返回材料和具体行。
 - 本人在 设置 → 后端与模型 展开 Codex：最上面“这台机器的登录”显示已登录 / 没登录和账号；点“登录”打开授权页并显示链接和验证码，在别的电脑上完成后几秒内变成“已登录”；展开 Claude Code 点“登录”，授权页最后给出授权码，贴进页面的输入框提交后变成“已登录”；成员看不到这一块。
-- 登录了一个还没验证使用资格的 Google 账号后，展开 Antigravity CLI：“这台机器的登录”显示没登录，下面写着“还要你打开一个链接处理”、它说的原因（不是半截 JSON）和完整的验证链接；飞书收到同样的链接。用同一个账号打开链接验证完，点“检查”变成已登录，提示消失。成员在“我的 AI 账号”里同样看到链接和“检查”按钮。`test/machine-login.test.ts` 用假 CLI 覆盖。
+- 登录了一个还没验证使用资格的 Google 账号后，展开 Antigravity CLI：“这台机器的登录”显示没登录，下面写着“还要你打开一个链接处理”、它说的原因（不是半截 JSON）和完整的验证链接；飞书收到同样的链接。用同一个账号打开链接验证完，点“检查”变成已登录，提示消失。成员在“我的 AI 账号”里同样看到链接和“检查”按钮。`test/kernel/agent/accounts/machine-login.test.ts` 用假 CLI 覆盖。
 - 装了 Copilot CLI 的机器上，本人在 设置 → 后端与模型 展开 GitHub Copilot CLI 点“登录”：页面显示 github.com/login/device 和验证码，授权后几秒内变成“已登录”（没有“检查”按钮）。成员在“我的 AI 账号”里同样登录 Copilot，或粘贴 GitHub 令牌；Gemini CLI 只有“粘贴令牌”（填 API key）。
-- 在问答里发一段三四百字的问题：运行列表和对话列表里它的标题最多两行，悬停看到更长的一段；打开这次运行，“提问”一节是完整原文，很长时折叠、能展开。1440 和 390 宽度都不溢出（`test/run-question.test.ts` 覆盖标题长度和接口）。
+- 在问答里发一段三四百字的问题：运行列表和对话列表里它的标题最多两行，悬停看到更长的一段；打开这次运行，“提问”一节是完整原文，很长时折叠、能展开。1440 和 390 宽度都不溢出（`test/kernel/runs/run-question.test.ts` 覆盖标题长度和接口）。
 - 运行页看一次运行：头部在后端和模型后面写用的账号。本人在 设置 → 后端与模型 检查过 Codex 登录后，本人的 Codex 运行写那个账号名；小王借用本人登录的运行写“借用本人的账号”（他自己看是“借用<本人名字>的账号”），用他自己登录的写“小王的账号 · 他的账号名”，悬停看到选这个账号的原因；用共享密钥的档案写“共享密钥”。列表里悬停后端名也能看到。
 - 小王在 账号 → 我的 AI 账号 点 Claude Code 的“登录”：打开授权页，页面多一个授权码输入框，提交后变成“已登录”；“粘贴令牌”仍可用。
 - 小王登录 Codex 后，“我的 AI 账号”里 Codex 下面几秒到一分钟内出现他自己的额度（5h、7d 已用多少、多久后重置），和本人在 设置 → 后端与模型 里看到的不同；点“重新读取”在他的沙箱里重读（`ps` 能看到 bwrap 下的 `codex app-server`，cwd 是他的账号目录）。他的额度快用完时，他的运行先用别的后端，本人的运行不受影响；他的 Codex 报额度用完后，只有他的运行在重置前跳过 Codex，本人的“额度用完”列表里没有他。
@@ -905,9 +905,9 @@
 - 本人在 设置 → 成员 停用小李：他在登录的那个后端的登录命令被停掉；`accounts/<小李的 id>` 整个被删；`secrets/vault.db` 里没有他的 `agent:` 开头的连接；审计记录里有 `agent-accounts.remove-all` 和删掉的后端。重新启用后“我的 AI 账号”全是“没登录”。
 - 小王点 Codex 的“登录”：除了网页上的链接和验证码，机器人在他的飞书私聊发一条“omem 正在为你登录 Codex”，写明是 omem 为他发起的、不是他点的不要理会，带链接和验证码。
 - 插件登录：数据目录里一个声明了 `permissions.agentLogin: [traex]` 的插件，本人信任并选“在 omem 里运行”。小王的 TraeX 一行出现登录方式下拉（“TraeX 自己的登录”和插件的那一项），选插件的登录：页面和飞书私聊都给出插件的链接和验证码；完成后显示“已登录”、“用…登录”和到期时间，凭据写在他的 `accounts/<id>/home/.trae` 里，插件的秘密在 `secrets/vault.db`（`agent:traex:<插件>:<id>`），不在“已连接的应用”里。到期前 10 分钟自动续签（重启服务也照常）；插件续不了时状态变成“登录过期”，小王收到提醒，目录还在。小王点“退出”时插件的 `logout` 先被调用，然后目录被删。插件改成隔离运行、撤销信任或没在清单里声明时，下拉里没有这一项，信任时报错。
-- 自动验证：`test/agent-accounts.test.ts`（额度和用完标记按账号分开、探测按账号、技能写进账号目录、profiles 的 `account` 检查、`own-or-other`、停用、三选一的规则）、`test/agent-logins.test.ts`（插件登录方式的列出、登录写文件和秘密、私聊通知、续签和过期、退出、成员之间互不影响、权限）。上面几条都还没在真机上走过。
+- 自动验证：`test/kernel/agent/accounts/agent-accounts.test.ts`（额度和用完标记按账号分开、探测按账号、技能写进账号目录、profiles 的 `account` 检查、`own-or-other`、停用、三选一的规则）、`test/kernel/agent/accounts/agent-logins.test.ts`（插件登录方式的列出、登录写文件和秘密、私聊通知、续签和过期、退出、成员之间互不影响、权限）。上面几条都还没在真机上走过。
 
-## 成员用自己的 AI 账号（2026-11-20，docs/v2/agent-accounts.md）
+## 成员用自己的 AI 账号（2026-11-20，docs/v2/kernel/agent-accounts.md）
 
 准备：一台 Linux，服务以普通用户运行，装好 bubblewrap（`apt install bubblewrap`，或在仓库里 `osdk pkg apply`）；打开多人登录，有一个成员小王。
 
@@ -922,13 +922,13 @@
 - 成员发起多仓交办，主编码、助手、解冲突、拆分和评审的工具身份均为该成员，各自的模型仍按角色配置。让主编码和助手各自在工作树内先提交，再增加一个文件。完成同一修改项后，核对补交的父提交号、文件内容和 Omem-Task 行。调用 `finish_task` 后核对宿主工作分支收到原提交号，成员另建的分支只在沙箱可见。省略交办分支名，让主编码调用 `name_work_branch` 命名；检查两边的分支名相同，原提交可交付。改为直接切到另一个私有分支时，该项应保留编码状态。检查原公共目录和同仓其他工作树管理目录只读。让分支同步和助手拣选各产生一处文本冲突，Agent 只编辑文件。宿主应暂存解决的文件并继续操作，无关草稿应留在工作树。另在接收前推进宿主分支，验收接收报错且并发提交得到保留。宿主安装依赖与仓库检查的审计和运行事件可追到同一成员和交办。
 - 助手在 A 完成 T1 和 T2 后，在 B 留下一笔带 T2 标签的私有提交和足以让状态输出超限的未跟踪文件。让 B 的最终接收失败。检查点应只有 T1，T2 退回待做并写明 B 的拒收原因。B 的文件状态标为待核对，提交和草稿仍可从助手工作树恢复。
 - 另验先提交再切分支的情况。A 已交付 T1 和 T2，B 在登记分支补交带 T2 标签的提交，再从上次接收点另建分支并留下草稿。收尾后，只有 T1 进检查点，T2 带 B 的切分支拒收原因退回待做。核对 B 的原分支仍能读到该提交，草稿仍在助手工作树。
-- 在支持无特权网络命名空间的 Linux 运行 `npx vitest run test/egress-sandbox.test.ts`。curl 直连假上游失败，经代理读到回应，规则拒绝返回 403。运行令牌能访问 HTTP MCP、stdio MCP、工具和命令闸门，缺令牌回调返回 403。后台进程仍存活时撤销令牌，后续请求失败。
+- 在支持无特权网络命名空间的 Linux 运行 `npx vitest run test/kernel/agent/sandbox/egress-sandbox.test.ts`。curl 直连假上游失败，经代理读到回应，规则拒绝返回 403。运行令牌能访问 HTTP MCP、stdio MCP、工具和命令闸门，缺令牌回调返回 403。后台进程仍存活时撤销令牌，后续请求失败。
 - 在同一台 Linux 运行 `pnpm run check`，构建成功后运行 `npx vitest run --config vitest.egress-build.config.ts`。这次用 `dist/src` 中的服务、出网中继和 MCP 桥重复上一项，确认用例实际通过；跳过表示该环境没有验收到构建产物。
-- 运行 `npx vitest run test/egress-proxy.test.ts test/operation-rules-api.test.ts`。检查审批合并、答复及超时、私网边界和入口回收。装有 openssl 时另验名单内路径审批、上游证书校验和名单外原证书。
+- 运行 `npx vitest run test/kernel/agent/sandbox/egress-proxy.test.ts test/kernel/agent/operations/operation-rules-api.test.ts`。检查审批合并、答复及超时、私网边界和入口回收。装有 openssl 时另验名单内路径审批、上游证书校验和名单外原证书。
 - 在没有 bubblewrap 的机器上，`agents.accountIsolation` 取默认值 `prefer` 的成员运行应留下未隔离原因。改为 `require` 后应在启动前报错，本人的对话照常。在支持隔离的机器上给成员配置可隔离的备用，验证主选不能隔离时改走备用。比较账号接口的 `isolation` 与诊断的 `agentAccounts`。
 - 使用设备 ACP 时，在执行节点配置成员范围的命令规则，核对命令垫片请求执行节点的闸门及其成员审计。严格模式在发起节点跳过设备后端。
 
-- 自动验证：`test/agent-accounts.test.ts`（bwrap 参数、沙箱里的环境、各平台的检查结果、选账号的三种情况、令牌只进密钥库、接口权限、会话清理记录带账号）。上面几条都还没在真机上走过。
+- 自动验证：`test/kernel/agent/accounts/agent-accounts.test.ts`（bwrap 参数、沙箱里的环境、各平台的检查结果、选账号的三种情况、令牌只进密钥库、接口权限、会话清理记录带账号）。上面几条都还没在真机上走过。
 
 ## 流程卡住与本人的段（2026-11-20）
 
@@ -938,16 +938,16 @@
 
 ## 评审结论分享、运行页上等你的流程段、飞书授权链接与消息采集开关（2026-11-19）
 
-- 一次评审（分支评审或交办评审）出了结论，在运行页概览点“分享结论”：复制出一个链接；无痕窗口打开不用登录，页面只有结论（按有没有“要改”的问题写“需要修改 / 评审通过”）、评审负责人的总结、分支、每个问题的级别、文件和行、说明、建议、你的决定和理由，没有评审过程。左边是问题目录（可按要改 / 暂不改 / 不改筛选，滚动时标出正在看的那一个），点正文里的引用或问题的文件位置，右边打开分享时复制下来的证据：评审分支上那几行代码（前后各多几行，引用的行标出来）、材料、记忆；受限材料和读不到的只留文字。窄屏上目录折叠，证据从右侧滑出，Esc 关闭；带 `/<编号>` 的链接直接打开那一处。设置 → 分享 里这一条来源是 review，撤销后链接打不开。（`test/shares.test.ts`）
+- 一次评审（分支评审或交办评审）出了结论，在运行页概览点“分享结论”：复制出一个链接；无痕窗口打开不用登录，页面只有结论（按有没有“要改”的问题写“需要修改 / 评审通过”）、评审负责人的总结、分支、每个问题的级别、文件和行、说明、建议、你的决定和理由，没有评审过程。左边是问题目录（可按要改 / 暂不改 / 不改筛选，滚动时标出正在看的那一个），点正文里的引用或问题的文件位置，右边打开分享时复制下来的证据：评审分支上那几行代码（前后各多几行，引用的行标出来）、材料、记忆；受限材料和读不到的只留文字。窄屏上目录折叠，证据从右侧滑出，Esc 关闭；带 `/<编号>` 的链接直接打开那一处。设置 → 分享 里这一条来源是 review，撤销后链接打不开。（`test/kernel/identity/shares.test.ts`）
 - 在对话里让助手“把这次评审发给小王看”：助手用 `share_review`，回复里是同样的链接。
 - 一个分支评审挂在事项上、事项的流程停在“挑问题”（等你）：评审运行页概览顶部有“事项「…」的流程在等你”和这一段的卡片，点“做完了”后流程继续，卡片消失；流程页上的同一张卡片照常可用。流程不等你时运行页不显示。
-- 成员没连接飞书时让助手写飞书文档，助手回复和私聊通知带 `#/login?provider=lark&features=doc-write`。授权后同一会话出现 `[授权]` 一轮并接着写。（`test/connections.test.ts`）
-- 成员已连接飞书，`lark_read` 读电子表格或多维表格时遇到该功能的权限缺口，链接预勾 `features=sheets`，飞书授权请求包含表格与多维表格的七项读取权限和 `offline_access`。同一轮重复遇到这个缺口只发一张卡。回调拿到实际缺的 scope 即可续跑；已有它却仍被飞书拒绝时提示核对资源权限。日程、妙记、群聊、单聊和知识库也按对应功能补权；目录外的 `search:message` 等权限仍用 `scopes=`。（`test/connections.test.ts`）
-- 成员已连接飞书，`lark_doc_fetch` 报缺 `docx:document` 或 `docx:document:readonly` 时，回复和私聊链接带 `features=docs`，登录页预勾「文档与知识库」。拿到 `docx:document:readonly` 后，新旧读取等待均能接着做。只授权编辑时继续等待。（`test/connections.test.ts`）
-- 登录页勾选「文档与知识库」，飞书授权请求携带正文、搜索、知识库目录、云盘及素材权限和 `offline_access`。已有旧文档权限但缺 `search:docs:read` 的连接可在账号页补授权，已有旧文档权限和搜索权限的继续采集。（`test/connections.test.ts`）
+- 成员没连接飞书时让助手写飞书文档，助手回复和私聊通知带 `#/login?provider=lark&features=doc-write`。授权后同一会话出现 `[授权]` 一轮并接着写。（`test/kernel/identity/connections/connections.test.ts`）
+- 成员已连接飞书，`lark_read` 读电子表格或多维表格时遇到该功能的权限缺口，链接预勾 `features=sheets`，飞书授权请求包含表格与多维表格的七项读取权限和 `offline_access`。同一轮重复遇到这个缺口只发一张卡。回调拿到实际缺的 scope 即可续跑；已有它却仍被飞书拒绝时提示核对资源权限。日程、妙记、群聊、单聊和知识库也按对应功能补权；目录外的 `search:message` 等权限仍用 `scopes=`。（`test/kernel/identity/connections/connections.test.ts`）
+- 成员已连接飞书，`lark_doc_fetch` 报缺 `docx:document` 或 `docx:document:readonly` 时，回复和私聊链接带 `features=docs`，登录页预勾「文档与知识库」。拿到 `docx:document:readonly` 后，新旧读取等待均能接着做。只授权编辑时继续等待。（`test/kernel/identity/connections/connections.test.ts`）
+- 登录页勾选「文档与知识库」，飞书授权请求携带正文、搜索、知识库目录、云盘及素材权限和 `offline_access`。已有旧文档权限但缺 `search:docs:read` 的连接可在账号页补授权，已有旧文档权限和搜索权限的继续采集。（`test/kernel/identity/connections/connections.test.ts`）
 - 登录页：功能列表默认展开，名字和说明分两行；链接带 `features=` 时对应的项已勾；已登录的人打开时显示“给 omem 授权飞书”，授权后显示“已授权”。
-- 机器很忙时（几十个满载进程）改 `omem plugin link` 链接的插件目录里的 `server.mjs`：服务照样在零点几秒后重新加载；`fs.watch` 报 EMFILE 时也会在一秒左右后重新加载。（`test/plugin-dev.test.ts`，2026-11-19 在 24 个满载进程下连跑三次通过）
-- 链接的插件里排在 `src` 前面有一个几百上千个子目录的文件夹（如内置技能）：改 `src` 里的文件，服务照样重新加载。（`test/plugin-dev.test.ts`，2026-12-03）
+- 机器很忙时（几十个满载进程）改 `omem plugin link` 链接的插件目录里的 `server.mjs`：服务照样在零点几秒后重新加载；`fs.watch` 报 EMFILE 时也会在一秒左右后重新加载。（`test/kernel/modules/plugin-dev.test.ts`，2026-11-19 在 24 个满载进程下连跑三次通过）
+- 链接的插件里排在 `src` 前面有一个几百上千个子目录的文件夹（如内置技能）：改 `src` 里的文件，服务照样重新加载。（`test/kernel/modules/plugin-dev.test.ts`，2026-12-03）
 - 账号页飞书连接下有“采集到 omem”：群聊、单聊两个开关默认关，没授权对应消息时不能打开；打开后下一次采集才读这类聊天。
 
 ## 群里成员的提问、附件位置与拉人审批（2026-11-17）
@@ -956,9 +956,9 @@
 |---|---|---|---|
 | member-group-01 | 已登记的成员在一个没绑定空间的新群里 @ 机器人（群的会话落在本人的 `personal`），本人随后在同一群里提问 | 成员这一轮在他自己的个人空间里运行（会话本身不动），读什么按他能看的空间逐个工具校验，不再整轮报“不能访问空间 personal”；本人那一轮仍在会话的空间 | `test/threads.test.ts` |
 | member-group-02 | 主助手给这一轮的提问发自己生成的附件 | 工具说明和 `lark` 说明页要求不填 `chat_id`、`reply_to`，附件和回复落在同一处，不回到更早那条提问下再开话题 | 说明改动；待真实 Agent 验 |
-| member-group-03 | 本人的运行 `lark_send` / `lark_card` @ 的人不在群里 | 回执除了“已跳过”，还提示要他参与（审批、确认）就用 `lark_invite` 拉进群，本人批准后再发；不是本人的运行仍是“无需重试” | `test/lark-people.test.ts` |
-| member-group-05 | 群里小王（成员）问的一轮正在跑或在排队，本人 @ 机器人补一句；之后看得比小王少的小李、不是用户的同事也补一句 | 本人那句交给小王那一轮（运行页“收到 1 条补充消息”，提示按小王的权限进行），不另起一轮等它跑完；小李和访客的另起一轮 | `test/steer.test.ts` |
-| member-group-04 | `lark_card` 正文写了“@小王 请审批”，同时 `mentions: ["小王"]`（或 `allowed` 里有他、不传 `mentions`） | 正文那处变成真正的 @，卡片顶上不再多一行 @，同一人只出现一次；正文没写到的人才在顶上加 | `test/lark-people.test.ts` |
+| member-group-03 | 本人的运行 `lark_send` / `lark_card` @ 的人不在群里 | 回执除了“已跳过”，还提示要他参与（审批、确认）就用 `lark_invite` 拉进群，本人批准后再发；不是本人的运行仍是“无需重试” | `test/adapters/channels/lark/lark-people.test.ts` |
+| member-group-05 | 群里小王（成员）问的一轮正在跑或在排队，本人 @ 机器人补一句；之后看得比小王少的小李、不是用户的同事也补一句 | 本人那句交给小王那一轮（运行页“收到 1 条补充消息”，提示按小王的权限进行），不另起一轮等它跑完；小李和访客的另起一轮 | `test/kernel/agent/acp/steer.test.ts` |
+| member-group-04 | `lark_card` 正文写了“@小王 请审批”，同时 `mentions: ["小王"]`（或 `allowed` 里有他、不传 `mentions`） | 正文那处变成真正的 @，卡片顶上不再多一行 @，同一人只出现一次；正文没写到的人才在顶上加 | `test/adapters/channels/lark/lark-people.test.ts` |
 
 ## 飞书回复投递失败与 TLS 断开（2026-11-17）
 
@@ -966,7 +966,7 @@
 - 不显示气泡时模拟最终回复发送失败：重试保持原请求消息、是否在话题内及同一 UUID；等待期间会话来了新消息，也不改投到新话题。
 - 气泡首次创建超过 15 秒但仍在等待：不提前显示“暂不可用”；实际失败才退回进度卡，进度卡和失败卡都有运行 ID。
 - AI 后端经 ACP 返回 `Client network socket disconnected before secure TLS connection was established`：角色运行和对话均换到可用兜底，对话下一轮保持接手的后端；明确关闭兜底时仍不切换，证书过期不当作瞬时故障。
-- 自动验证：`test/lark-bots.test.ts`、`test/lark-progress.test.ts`、`test/choose-ai.test.ts`，连同既有 `test/lark-cot.test.ts` 与 `test/channel-recovery.test.ts`；飞书写入使用假客户端。
+- 自动验证：`test/adapters/channels/lark/lark-bots.test.ts`、`test/adapters/channels/lark/cards/lark-progress.test.ts`、`test/kernel/agent/backends/choose-ai.test.ts`，连同既有 `test/adapters/channels/lark/cards/lark-cot.test.ts` 与 `test/kernel/channels/channel-recovery.test.ts`；飞书写入使用假客户端。
 - 完整验证：`VITEST_MAX_FORKS=8 VITEST_MIN_FORKS=1 LANGUAGE=C pnpm run check` 通过（303 个文件、2155 项测试、类型检查和构建）。默认并发的首轮有两项索引迁移测试超时；降低并发后两项均约 2.7 秒通过，未修改这些测试。
 
 ## 流程的进度卡和阶段任务（2026-11-18）
@@ -974,7 +974,7 @@
 | 操作 | 预期 |
 |---|---|
 | 给一件事开始一个有确认关卡的流程，本人在事项页确认、跳过几段 | 不收到进度卡；关卡只有它自己的提问卡片 |
-| 一个阶段运行用 `stage_report` 报卡住，waiting_on 写“等本人给环境”，note 里带了运行或提问编号 | 收到一张卡：首行加粗“「段」卡住了，等本人给环境”，下面是说明，没有“等等”、没有编号（代码引号里的也去掉）；之后“流程”一行按顺序列出全部阶段和状态，“接下来”写等什么；按钮只有“打开流程页”（2026-11-19 起，`test/loops/flows/flows.test.ts`、`test/notification-card.test.ts`） |
+| 一个阶段运行用 `stage_report` 报卡住，waiting_on 写“等本人给环境”，note 里带了运行或提问编号 | 收到一张卡：首行加粗“「段」卡住了，等本人给环境”，下面是说明，没有“等等”、没有编号（代码引号里的也去掉）；之后“流程”一行按顺序列出全部阶段和状态，“接下来”写等什么；按钮只有“打开流程页”（2026-11-19 起，`test/loops/flows/flows.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`） |
 | 一个阶段运行把核对表填好，用 `stage_report` 报卡住等本人确认，`links` 带上表格地址 | 事项页这一段有“交给你看：<表名>”，点开是表格（新标签页）；运行页和工作页的进度里这一段先列这个链接；给本人的卡片末尾带同一个链接；之后再报卡住不带 `links` 时链接还在（2026-11-22，`test/loops/flows/flows.test.ts`） |
 | 卡住等本人、说明超过一屏 | 卡片为橙色，前面一部分展开，其余在“更多情况”里；流程和接下来始终展开；“接下来”写可以在流程页写一句话重做、标做完或跳过 |
 | 跟着交办的一段，本人写意见要它重做；助手发起了新交办就结束，没调 `stage_report` | 这一段跟着新交办（“跟随编码交办：…”），不报卡住、不发卡片；新交办评审通过后这一段完成 |
@@ -1016,7 +1016,7 @@
 | follow-10 | 事项空间没有副本，两个空间各有一份同一文档 | 跟建得早的那份 | 同上 |
 | follow-11 | 同批交两条 `in-scope` 反馈，含要核对和到点回查的步骤，影响同一已完成阶段 | 只重开一次，任务带两条变化、原话和步骤，只留一条 later 通知，且没有选择卡片或接手运行 | `test/loops/flows/flow-follow.test.ts` |
 | follow-12 | 两件未结束事项交有重叠材料行的变化，一方先并进或先问。再用同一段话同时触发「有人找你」和跟进，各试一次先到 | 后到的事项只记账并注明先处理的是哪件。跟进和「有人找你」共用同一次重开 | 同上 |
-| follow-13 | 不带 `decided` 交改期，重复交，再测试升级前留下的改期卡和关联会议的改期 | 实际改期直接更新并通知一次，时间相同只记账。旧卡仍能回答，其他人不能作答。会议不出新的改期卡 | `test/loops/flows/flow-follow.test.ts`、`test/listen-items.test.ts`、`test/meeting-outcomes.test.ts` |
+| follow-13 | 不带 `decided` 交改期，重复交，再测试升级前留下的改期卡和关联会议的改期 | 实际改期直接更新并通知一次，时间相同只记账。旧卡仍能回答，其他人不能作答。会议不出新的改期卡 | `test/loops/flows/flow-follow.test.ts`、`test/loops/intake/listen-items.test.ts`、`test/loops/improve/meeting-outcomes.test.ts` |
 
 follow-11 至 follow-13 是 2026-11-25 起的验收方式。follow-05、follow-07、follow-08 和 page-follow-04 中的改期卡片描述是旧行为，用于识别升级前发出的卡片。
 | page-review-01 | 打开一件流程已结束的事项 | 阶段条下面“这一次走得怎样”：一行结论、各段“用时 / 等你”的横排、最多六行要看的 | 没截图，`vue-tsc` 通过 |
@@ -1026,7 +1026,7 @@ follow-11 至 follow-13 是 2026-11-25 起的验收方式。follow-05、follow-0
 
 ```sh
 npx vitest run test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/loops/flows/flow-gates.test.ts test/loops/flows/flow-board.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-objects.test.ts test/loops/flows/flow-commits.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flow-web.test.ts test/loops/flows/flow-review.test.ts --maxWorkers=2 --configLoader native --cache=false
-npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/loops/insights/insights.test.ts test/context/profiles/profiles.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts test/esm.test.ts test/loops/insights/insights.test.ts test/context/profiles/profiles.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx vue-tsc --noEmit -p web/tsconfig.json
 npm run build
@@ -1040,7 +1040,7 @@ npm run build
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| rereview-01 | 分支评审后给一条问题登记评论（`revise_finding` 的 `comment`），分支加一个提交，`review_branch` 带 `rereview_of`、补充、作者回复和一个评审项的 AI | 新运行沿用仓库、分支、事项，带 `rereviewOf` 和上次的 tip；三条旧问题进“旧问题” | `test/branch-review.test.ts` |
+| rereview-01 | 分支评审后给一条问题登记评论（`revise_finding` 的 `comment`），分支加一个提交，`review_branch` 带 `rereview_of`、补充、作者回复和一个评审项的 AI | 新运行沿用仓库、分支、事项，带 `rereviewOf` 和上次的 tip；三条旧问题进“旧问题” | `test/loops/coding/review/branch-review.test.ts` |
 | rereview-02 | 复审跑完 | 评审项看到增量 diff；已修 / 仍在 / 没复核写回原来的行，仍在的不新建；新问题只有新的；输出列出可以 resolve 的评论；事项时间线写“分支复审……上次留下 3 条：已修 1、仍在 1、没复核 1……” | 同上 |
 | rereview-03 | 分支被改写后再复审 | 材料写“历史被改写”，按全量看；已修的不再列为旧问题 | 同上 |
 | rereview-04 | 对交办编码的运行复审；不带 rereview_of 也不写仓库和分支；review_executions 写了不存在的评审项 | 拒绝并说明 | 同上 |
@@ -1051,13 +1051,13 @@ npm run build
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| peer-back-01 | 本机（A）直连中间设备 B、经 B 到 C，对 B、C 打开“让它反过来连本机” | 两条控制连接都连上；B、C 的设备列表里出现 A（只有 `back`，地址为空） | `test/peer-back.test.ts` |
+| peer-back-01 | 本机（A）直连中间设备 B、经 B 到 C，对 B、C 打开“让它反过来连本机” | 两条控制连接都连上；B、C 的设备列表里出现 A（只有 `back`，地址为空） | `test/kernel/peers/peer-back.test.ts` |
 | peer-back-02 | C、B 对 A 发请求和远程命令 | `peerJson(…, "/api/diag")`、`/api/peer/exec diag` 都由 A 回答 | 同上 |
 | peer-back-03 | 在反向来的连接上发不带令牌的请求 | 401：这样进来的连接不算本机请求 | 同上 |
 | peer-back-04 | C 把 A 的 ACP Agent 设成默认后端提问 | ACP 桥（子进程）经 C 的服务要到连接，Agent 在 A 上跑，工具在 C 上执行 | 同上 |
 | peer-back-05 | 关掉对 C 的反向连接 | A 上的令牌被撤销；C 忘掉 A；B 那条不受影响 | 同上 |
 | peer-back-06 | 真机：笔记本对常驻机和中间机打开，常驻机上 `peer call <本机> diag`、借本机的 Claude 跑一次请教 | 能调用；本机断网后那边换下一个后端 | 待验 |
-| peer-relay-upload-01 | 经中间设备（`via`）用 `omem peer open` 打开远端设备的网页，在对话框里贴一个文件、到材料页上传一个文件 | 都上传成功，远端存下的文件和原文件逐字节一样；不再报 “the request is not multipart”；JSON 请求照旧；中间设备是旧版时仍会报错，更新中间设备后好 | `test/peers.test.ts` 的 “uploads through a middle node”；真机待验 |
+| peer-relay-upload-01 | 经中间设备（`via`）用 `omem peer open` 打开远端设备的网页，在对话框里贴一个文件、到材料页上传一个文件 | 都上传成功，远端存下的文件和原文件逐字节一样；不再报 “the request is not multipart”；JSON 请求照旧；中间设备是旧版时仍会报错，更新中间设备后好 | `test/kernel/peers/peers.test.ts` 的 “uploads through a middle node”；真机待验 |
 
 ## 研究第四期：把试验派给另一台设备（2026-11-16）
 
@@ -1082,13 +1082,13 @@ npm run build
 | study-finding-04 | “改”阶段一条缺陷的交办评审通过、改后重跑全部通过 | 这条自动标为已改好，依据写交办 id；重跑没过的不标 | `test/loops/studies/study-fix.test.ts` |
 | study-fix-queue-01 | 研究范围打开“可以改代码”，选“改代码用的 AI”为某个后端；挑三条认可的发现“交给改”，写一句要求 | 第一条马上交办，交办用所选 AI，任务里带要求；另两条显示“排第 N 个等改”；可以“不排了” | `test/loops/studies/study-fix.test.ts`“交给改”；真实交办待验 |
 | study-fix-queue-02 | 第一条交办评审通过；再一条评审没过 | 通过的标已改好（依据写交办 id），下一条自动交办；没过的不标、出队，留给本人 | 同上 |
-| study-fix-scope | 指定研究的评审 AI，修复进入第二轮 | 前检、评审项和主审默认使用该 AI；单项点名优先。续轮的评审材料分别列出原始验收要求与本轮任务，不用修改项编号代替原始需求 | `test/loops/studies/study-fix.test.ts`、`test/review.test.ts` |
+| study-fix-scope | 指定研究的评审 AI，修复进入第二轮 | 前检、评审项和主审默认使用该 AI；单项点名优先。续轮的评审材料分别列出原始验收要求与本轮任务，不用修改项编号代替原始需求 | `test/loops/studies/study-fix.test.ts`、`test/loops/coding/review/review.test.ts` |
 | study-fix-queue-03 | 在对话里说“把认可的发现都交给改” | 助手用 `queue_study_fixes` 交，回复第一条的交办；范围没开改代码时说明要先开 | 真实模型待验 |
 | study-plan-01 | 跑过几轮后再来一轮 | 定方向的任务里有“以前的方向”（各轮目标、怎么结束的、发现标题），没有试验细节和结论；覆盖情况按试验的 `features` 统计，旧试验按反引号里的命令认；features 写了清单里没有的标题时整份拒绝 | `test/loops/studies/studies.test.ts` |
 | study-plan-02 | 点“再来一轮”，写“这一轮只看配置文件” | 定方向的任务里“本人在这一轮前面几段说的”有这句；不写时照旧开始 | 同上 |
 | study-peer-09 | 两台真实设备、真实模型：选一个派给另一台的方向跑一轮 | 结果和证据出现在本机记录，那台的运行页能看到这次运行 | 未验 |
 
-专项命令：`npx vitest run test/loops/studies/study-remote.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/peers.test.ts test/mesh.test.ts test/federation.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 16 passed (16)`、`Tests 177 passed | 1 skipped (178)`。之后补了改后重跑的检查，再跑 `test/loops/studies/study-remote.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-workspace.test.ts`：`Test Files 3 passed (3)`、`Tests 39 passed (39)`。`npx tsc --noEmit -p .`、`vue-tsc --noEmit -p web/tsconfig.json`、`npm run build` 退出码都是 0。没跑全量。设置页和记录的改动没有截图检查。
+专项命令：`npx vitest run test/loops/studies/study-remote.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/kernel/peers/peers.test.ts test/kernel/peers/mesh.test.ts test/kernel/peers/federation.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts test/esm.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 16 passed (16)`、`Tests 177 passed | 1 skipped (178)`。之后补了改后重跑的检查，再跑 `test/loops/studies/study-remote.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-workspace.test.ts`：`Test Files 3 passed (3)`、`Tests 39 passed (39)`。`npx tsc --noEmit -p .`、`vue-tsc --noEmit -p web/tsconfig.json`、`npm run build` 退出码都是 0。没跑全量。设置页和记录的改动没有截图检查。
 
 ## 真实模型跑研究、外部状态卡片（2026-11-16）
 
@@ -1114,12 +1114,12 @@ npm run build
 | commits-05 | 静默、模型失败两次、待答时继续提交、跨分支重复提交、重写历史 | 静默前移不问，失败保留且同批最多两次；旧版撤回只留一张，已处理不再问，重写不追历史 | 同上 |
 | commits-07 | 本人刚在 main 上做完一次独立修复并提交（2026-11-17 起） | 角色静默不出卡；角色仍交了没标 `ongoing` 的新建建议时，选项写“记一件已完成的事”，确认后事项直接是已完成；标了 `ongoing` 的才是“新建一件事（还没做完）”、留为待办；卡片理由不出现排除其他事项的推理 | `test/loops/flows/flow-commits.test.ts`；角色判断待真实 Agent 验 |
 | commits-08 | 卡片上选“这个仓库以后不用问”（2026-11-17 起） | 这批前移，结局记“本人说这个仓库以后不用问”；仓库空间的 `commitClaim` 设为 false，之后的提交不再起运行；设置 → 空间里勾回“本人直接在这个仓库提交后，问这些提交属于哪件事”恢复 | `test/loops/flows/flow-commits.test.ts` |
-| commits-06 | 导出快照、合并及覆盖拉取 | git_commit_cursors 不出本机，覆盖仍保留本机数据 | `test/pull-complete.test.ts` |
+| commits-06 | 导出快照、合并及覆盖拉取 | git_commit_cursors 不出本机，覆盖仍保留本机数据 | `test/kernel/peers/pull-complete.test.ts` |
 
 验证命令（只跑这组，不跑全量和 vue-tsc）：
 
 ```sh
-npx vitest run test/loops/flows/flow-commits.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/flows/flow-commits.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 ```
 
@@ -1131,7 +1131,7 @@ npx tsc --noEmit -p .
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| plugin-slot-01 | 插件声明插槽：未知位置、没声明的块、不是 `display` 或缺 `load` / `view` 的块、`stage` 用在事项页、今日页写条件、别的插件的对象类型、同一块同一位置放两次、`when` 里不认识的键 | 都拒绝，说清哪里不对；插件代码里声明错的让信任失败，撤回成“需要信任”，插槽列表为空 | `test/plugin-slots.test.ts` |
+| plugin-slot-01 | 插件声明插槽：未知位置、没声明的块、不是 `display` 或缺 `load` / `view` 的块、`stage` 用在事项页、今日页写条件、别的插件的对象类型、同一块同一位置放两次、`when` 里不认识的键 | 都拒绝，说清哪里不对；插件代码里声明错的让信任失败，撤回成“需要信任”，插槽列表为空 | `test/kernel/modules/plugin-slots.test.ts` |
 | plugin-slot-02 | 事项挂两个对象，打开事项页侧栏 | `when.object` 的插槽按对象各显示一块（最近挂的在前）；取数时插件拿到看的人、事项空间和对象的键、标题、状态、链接；没挂在这件事上的对象、不带对象的请求都 404 | 同上 |
 | plugin-slot-03 | 插件的 `load` 抛错、交回的内容不合 schema、`view` 画出横轴和数值对不上的图 | 这一块 502 并写明原因，同一页的其他块照常 | 同上 |
 | plugin-slot-04 | `when.space` 限定的插槽，看两个空间的事项 | 只在那个空间的事项上显示 | 同上 |
@@ -1140,7 +1140,7 @@ npx tsc --noEmit -p .
 | plugin-slot-07 | 停用插件、再启用、撤销信任、再信任 | 停用和撤销后列表为空，直接取数 404；启用并信任后回来 | 同上 |
 | plugin-slot-08 | `GET /api/slots`、`/api/slots/:plugin/:block`：本人、只读成员、看不到这个空间的人 | 本人和只读成员 200，插件按成员自己的身份读；看不到的人 404；今日页的列表谁都能拿 | 同上 |
 | plugin-slot-09 | 网页：事项页侧栏、流程阶段下面、今日页 | 有插槽时在外部状态下面 / 选中阶段说明下面 / 右栏顶上逐块显示，块上一行写插件名和对象；一块出错只在那一块里写原因和“重试”；没有插槽时什么都不多 | 待在浏览器里看（本次只过了 `vue-tsc`） |
-| plugin-link-01 | `omem plugin link` 不存在的目录、没有 plugin.yaml 的目录、`\\服务器\共享` 和 `//服务器/共享`、和内置插件同 id、`plugins/` 里已有同 id | 都拒绝，链接清单不变 | `test/plugin-dev.test.ts` |
+| plugin-link-01 | `omem plugin link` 不存在的目录、没有 plugin.yaml 的目录、`\\服务器\共享` 和 `//服务器/共享`、和内置插件同 id、`plugins/` 里已有同 id | 都拒绝，链接清单不变 | `test/kernel/modules/plugin-dev.test.ts` |
 | plugin-link-02 | 链接一个带代码的插件，加载、信任、改 `server.mjs`、重新加载 | 不复制；设置页数据 `linked: true`、来源是目录；信任记目录，改了代码仍是“已信任”，重新加载后运行的是新代码；复制到别处的同样代码不算已信任 | 同上（隔离运行；在 omem 里运行时 vitest 会缓存已导入的文件） |
 | plugin-link-03 | 服务在跑：改链接目录里的文件、改 `web/` 下的页面、命令行 unlink | 改代码 0.3 秒后自动重新加载并发 `plugin` 事件；`web/` 的变化不触发；unlink 后插件卸下、信任去掉、目录里的文件不动 | 同上 |
 | plugin-link-04 | 链接着的 id 再安装；`DELETE /api/plugins/:id` | 安装 409，提示先 unlink；删除接口只去掉链接 | 同上 |
@@ -1154,13 +1154,13 @@ npx tsc --noEmit -p .
 检查命令：
 
 ```sh
-npx vitest run test/plugin-slots.test.ts test/plugin-dev.test.ts test/plugins.test.ts test/plugin-install.test.ts test/plugin-sandbox.test.ts test/plugin-pack.test.ts test/plugin-connectors.test.ts test/plugin-channels.test.ts test/plugin-services.test.ts test/loops/flows/flow-objects.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/kernel/modules/plugin-slots.test.ts test/kernel/modules/plugin-dev.test.ts test/kernel/modules/plugins.test.ts test/kernel/modules/plugin-install.test.ts test/kernel/modules/plugin-sandbox.test.ts test/kernel/modules/plugin-pack.test.ts test/kernel/modules/providers/plugin-connectors.test.ts test/kernel/modules/providers/plugin-channels.test.ts test/kernel/modules/plugin-services.test.ts test/loops/flows/flow-objects.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts test/esm.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 npx vue-tsc --noEmit -p web/tsconfig.json
 ```
 
-结果见 flows.md 文末“第三期的第二步”。没跑全量，没在浏览器里看网页，没有用真实插件或真实模型试。
+结果见 loops/flows.md 文末“第三期的第二步”。没跑全量，没在浏览器里看网页，没有用真实插件或真实模型试。
 
 ## 插件第四期：信号、运行器、完成检查与 ACP 后端（2026-11-21）
 
@@ -1168,10 +1168,10 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 - 分别用普通成员和本人身份从 `PUT /api/flows/:id` 和 `save_flow` 提交含运行器的定义。成员提交被拒绝。本人提交后核对卡片列出的阶段、插件和用途，以及定义尚未启用。成员无法回答卡片；本人点「启用」后核对流程定义和运行器授权。
 - 用同空间和跨空间的合并材料旧链接，以及按空间和 URI 定位的链接交阶段结果。核对检查收到同空间可读目标的原始链接，事项详情保留提交的全部依据。
 - 同一文件验证检查否决与证据、只有本人能单次越过、下一次重新检查、必须的超时暂停、非必须的超时放行与日志；签字后检查原结果，交回失败后旧越过卡片失效。上游重开时，本人选「继续做」后可以在上游尚未做完时越过下游的新检查卡；没回答就交回结果时，下游进入待复核，进度视图可读运行器尝试。既有行为回归用 `test/loops/flows/flow-*.test.ts`、`test/loops/flows/flows*.test.ts`。
-- `test/plugin-backends.test.ts` 两种模式验证未信任不可选、信任后统一目录和假 ACP 回合、停用后来源与拒绝启动、改启动参数重新确认；开发目录信任也绑定声明。只启动 `test/fake-acp-agent.ts`。
+- `test/kernel/modules/providers/plugin-backends.test.ts` 两种模式验证未信任不可选、信任后统一目录和假 ACP 回合、停用后来源与拒绝启动、改启动参数重新确认；开发目录信任也绑定声明。只启动 `test/fake-acp-agent.ts`。
 - 安装 `examples/plugins/stagekit`，按 README 保存本机检查流程，由本人确认。先用 checks API 启用 write 阶段验收词检查，再写 ready 标记、启动事项。verified 为 false 时文件写“待复核”，本人点「仍然通过」后在阶段日志和 flow.gate-override 审计核对 stagekit:word。
-- 冷启动后分别打开角色和档案的编辑页，核对后端控件显示已保存的名称，旁边写明插件来源和停用原因；展开候选时只列可选的后端。HTTP 与表单渲染回归见 `test/web-review-entry.test.ts`。
-- 网页（2026-11-22，演示数据 `node scripts/doc-screens.ts --serve`，装了 stagekit 和只声明后端的 helperkit）：流程定义页打开“本机检查”，第一段把信号参数 file 改成另一个文件名、第二段把运行器的 verified 打开，保存后出现“已提交，等你启用才生效”和启用 / 不用，启用后重新打开 YAML 里两处都在；完成前的检查关掉强制、整条关掉再打开、取消一个阶段，每次重新读 `GET /api/flows` 的 checks 都对，空格键能切强制。事项“核对检查文件”在工作页顶部显示被检查拦下的原因、证据（站内运行、`src:` 材料、纯文字）和仍然通过 / 等处理，点仍然通过后 write 完成、confirm 进入等确认。“等标记文件”的阶段显示在等文件标记和上次看的时间。停用 stagekit 和 helperkit：流程定义页仍列出三段并标插件停用、检查标插件停用；等信号的阶段写“等的信号现在没人能判断”和手动完成；设置里选了 helperkit 后端的档位显示不可用、来源和去插件页。`/items/<id>/flow?stage=confirm` 改道到工作页后保留 `stage` 并标出那一段。1440 和 390 宽没有页面横向溢出。写下 ready 标记后演示服务四分钟内没巡检，信号自己推进没在网页上看到（服务端测试覆盖）。`test/loops/flows/web-flow-hooks.test.ts`，`test/web-review-entry.test.ts` 改成新的不可用写法。
+- 冷启动后分别打开角色和档案的编辑页，核对后端控件显示已保存的名称，旁边写明插件来源和停用原因；展开候选时只列可选的后端。HTTP 与表单渲染回归见 `test/loops/coding/review/web-review-entry.test.ts`。
+- 网页（2026-11-22，演示数据 `node scripts/doc-screens.ts --serve`，装了 stagekit 和只声明后端的 helperkit）：流程定义页打开“本机检查”，第一段把信号参数 file 改成另一个文件名、第二段把运行器的 verified 打开，保存后出现“已提交，等你启用才生效”和启用 / 不用，启用后重新打开 YAML 里两处都在；完成前的检查关掉强制、整条关掉再打开、取消一个阶段，每次重新读 `GET /api/flows` 的 checks 都对，空格键能切强制。事项“核对检查文件”在工作页顶部显示被检查拦下的原因、证据（站内运行、`src:` 材料、纯文字）和仍然通过 / 等处理，点仍然通过后 write 完成、confirm 进入等确认。“等标记文件”的阶段显示在等文件标记和上次看的时间。停用 stagekit 和 helperkit：流程定义页仍列出三段并标插件停用、检查标插件停用；等信号的阶段写“等的信号现在没人能判断”和手动完成；设置里选了 helperkit 后端的档位显示不可用、来源和去插件页。`/items/<id>/flow?stage=confirm` 改道到工作页后保留 `stage` 并标出那一段。1440 和 390 宽没有页面横向溢出。写下 ready 标记后演示服务四分钟内没巡检，信号自己推进没在网页上看到（服务端测试覆盖）。`test/loops/flows/web-flow-hooks.test.ts`，`test/loops/coding/review/web-review-entry.test.ts` 改成新的不可用写法。
 
 ## 设置接口的成员权限
 
@@ -1188,7 +1188,7 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 
 ## 插件通知出口（2026-11-21）
 
-- 运行 `npx vitest run test/plugin-notifier.test.ts --maxWorkers=2`。在隔离进程和宿主进程各验证一次免打扰后补送、汇总释放、同键更新、超时重试及网页已推送状态。
+- 运行 `npx vitest run test/kernel/modules/providers/plugin-notifier.test.ts --maxWorkers=2`。在隔离进程和宿主进程各验证一次免打扰后补送、汇总释放、同键更新、超时重试及网页已推送状态。
 - 在早晨补送时暂停飞书的第一张卡，让插件同时处理这张卡和后一条通知。核对每条只有一个送达回执；分别令飞书和插件首次发送失败，核对另一端能接手。
 - 安装文件示例，分别用本人和成员查看出口及试发。检查成员无法改本人的设置，试发始终使用请求者的身份。
 - 旧成员设置混有普通提问和未经授权的审批时，读取结果只含有效种类。按读取结果调整最低紧急程度或普通提问偏好，应能保存。成员自行加入审批种类时应返回 403。本人为成员的一个出口授权后，该出口可收审批，第二个出口仍关闭。撤销授权后，旧回执的回答也应被拒绝。
@@ -1199,32 +1199,46 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 
 ## 插件订阅、事项同步、指标数据源与检索提供者（2026-11-21）
 
-- 运行 `test/search-providers.test.ts`。启用前后核对默认命中。启用后核对全文和插件共同命中的 `via`、分块与页面的本库正文、受限和跨空间材料、分支覆盖及条数上限。关闭插件后再搜同一词。
+- 运行 `test/context/search/search-providers.test.ts`。启用前后核对默认命中。启用后核对全文和插件共同命中的 `via`、分块与页面的本库正文、受限和跨空间材料、分支覆盖及条数上限。关闭插件后再搜同一词。
 - 用只共享文档的设备服务账号搜索外部索引独有的关键词，核对插件重排后的结果，以及受限材料、聊天和其他空间的材料均被过滤。关闭插件召回，用同一关键词同时命中文档、未共享聊天和受限文档，重排插件应只收到可共享的文档。
 - 调用 `recall(query, folder, agent)`，只留下当前目录、档案可读的记忆。延迟插件响应，核对全文查询已经启动。让插件连续超时、抛错和返回非法 id，核对原顺序和单次提醒。
 - 通过设置接口分别保存插件门槛 -2、4、0，核对设置读回与重启加载。插件门槛 -2 时应保留 -1、过滤 -5。省略插件门槛或回退本地模型时按本地门槛筛选。
-- 指定重排插件，核对搜索顺序和被动记忆的门槛。用错误数量、非有限分数和超时各触发一次本地回退。给两条候选依次打 0.8001 和 0.8004 分，插件成功时第二条在前，回退到本地时均为 0.800 并保持融合顺序。用 `test/plugin-sandbox.test.ts` 检查两类接口的隔离调用，用 `test/permissions.test.ts` 检查状态接口权限。
+- 指定重排插件，核对搜索顺序和被动记忆的门槛。用错误数量、非有限分数和超时各触发一次本地回退。给两条候选依次打 0.8001 和 0.8004 分，插件成功时第二条在前，回退到本地时均为 0.800 并保持融合顺序。用 `test/kernel/modules/plugin-sandbox.test.ts` 检查两类接口的隔离调用，用 `test/kernel/identity/permissions.test.ts` 检查状态接口权限。
 - 默认路径的本机对照使用同一 SQLite 库中的 300 份虚构材料和 10 个查询。预热 20 次后，交替调用前后实现 200 对，每对逐字段比较完整命中。基线 `7bbfa8f8` 对照本次实现，中位数 1.935 / 1.972 ms，P95 为 2.581 / 2.464 ms，220 对结果全部一致。该对照检验默认路径和耗时。自选插件的相关性由其索引和模型决定。默认路线及排名未变，未重跑公开集 nDCG。
 
+只测当前实现，运行 `node scripts/bench-search-providers.ts`。要和上面的旧版比较，先按搬迁清单改写旧版的相对引用。下面的命令在仓库根目录执行，已有同名文件时会停下。
+
 ```sh
-git show 7bbfa8f8:src/search/search.ts > src/search/bench-baseline.ts
-node scripts/bench-search-providers.ts src/search/bench-baseline.ts
-rm src/search/bench-baseline.ts
+node --input-type=module <<'JS'
+import { execFileSync } from "node:child_process";
+import { writeFileSync, unlinkSync } from "node:fs";
+import { batches } from "./scripts/restructure/batches.ts";
+import { expandMoves } from "./scripts/restructure/move-module.ts";
+import { rewriteImports } from "./scripts/restructure/rewrite-imports.ts";
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
+const moves = expandMoves(new Set(git("ls-files", "-z").split("\0")), Object.values(batches).flat());
+const old = "src/search/search.ts";
+const path = "src/context/search/bench-baseline.ts";
+writeFileSync(path, rewriteImports(old, git("show", "7bbfa8f8:" + old), moves), { flag: "wx" });
+try {
+  execFileSync(process.execPath, ["scripts/bench-search-providers.ts", path], { stdio: "inherit" });
+} finally { unlinkSync(path); }
+JS
 ```
 
-- 运行 `npx vitest run test/plugin-formats.test.ts --maxWorkers=2`。在隔离模式下上传 JSONL、导入目录、调用 `import_url`，核对材料详情、行号及检索结果。显式配置接管 Markdown，再返回一个越界行号，检查材料仍是上一版，解析器接口给出错误。
-- 运行 `npx vitest run test/code-index.test.ts --maxWorkers=2`。仓库工作区有未提交修改时，插件读到的应是基线提交的内容。保持提交不变，切换解析器版本、接管顺序或停用解析器，再核对正文和元数据。
+- 运行 `npx vitest run test/kernel/modules/providers/plugin-formats.test.ts --maxWorkers=2`。在隔离模式下上传 JSONL、导入目录、调用 `import_url`，核对材料详情、行号及检索结果。显式配置接管 Markdown，再返回一个越界行号，检查材料仍是上一版，解析器接口给出错误。
+- 运行 `npx vitest run test/context/sources/code-index.test.ts --maxWorkers=2`。仓库工作区有未提交修改时，插件读到的应是基线提交的内容。保持提交不变，切换解析器版本、接管顺序或停用解析器，再核对正文和元数据。
 - 用示例类型写缺少“返回”的接口说明，应收到修改意见。补全后查看页面类型、模板和 30 天维护周期，把检查时间推进 31 天，核对角色应收到该页及 30 天到期原因。停用插件后仍可编辑原页面。类型检查超时的页面仍可保存。
 - 网页：插件参与检索（2026-11-21，演示数据 `node scripts/doc-screens.ts --serve`）。设置 → 检索与记忆 的“插件参与检索”列出两路召回和一个重排：打开两路召回，给其中一路只选“示例商城”，“用谁重排”换成示例相关性模型，刷新后三项都在；搜一次后每路写着上一次的耗时，故意出错的那路用红字写原因、悬停看全文。选了插件重排时多出“插件重排的记忆门槛”，空着显示沿用的本地门槛。没有插件提供者的库（常驻服务器）上这张卡不出现。1440 / 390 无横向溢出。截图 `search-providers`。（2026-11-22 起卡片改名“插件参与召回”，选重排和插件重排的门槛分别挪到“重排”卡和“对话前带上相关记忆”卡。）
 - 网页：向量和重排的来源（2026-11-22，演示数据 `node scripts/doc-screens.ts --serve`，它起一个本地假接口并在 设置 → AI 放一个指向它的“示例云”服务商）。设置 → 检索与记忆 →“向量检索”来源选“云端接口”，密钥选“示例云”，模型名填 `missing-model` 点“试一下”写“没通过：HTTP 404 …”，改成 `demo-embed` 再试写“能用：返回 64 维”；点“保存”弹出“换向量模型？”，数字和 409 返回的 `clear`、`rebuild` 一致（演示库没有向量时写“现在还没有向量，再按新模型重算 61 条”）；取消后来源回到“不用”，再来一次点“换并重算”，刷新后还是云端接口和 `demo-embed`；改回“本机模型”保存又弹一次确认。“重排”打开后来源选“云端接口”，同样失败一次、成功一次（写出 4 个分数），保存后刷新还在。观察者小周（只能看知识区域）看到两张卡标“只有主人能改”、控件够不着；小林（没有知识区域）看不到这一页。1440 / 390 无横向溢出（390 下只有设置分类那一行按设计横向滚动）。截图 `settings-search-providers`。
 - 网页：接别的设备派来的活（2026-11-22，演示数据里配对了 lab-mac，另有两个持有本机配对令牌的来源）。设置 → 设备 →“接别的设备派来的活”：给 lab-mac 单独选“不接”，再把这台改成“也接要写的”，刷新后两项都在，`GET /api/settings` 的 `node` 是 `{acceptWork:"write", acceptWorkFrom:{<lab-mac 的配对标识>:"off"}}`；另一台写“跟随：也接要写的”。运行页“分头在做的”展开任务板：第一块写“借 lab-mac 的后端”，第二块写“在 lab-mac 跑 · 第 2 次”，展开历次尝试第 1 次写期限和“过了期限才回来，没采用”，第 2 次带“对方的运行”链接；“看时间轴和报告”里同样写出，并多“只读”。截图 `settings-devices-work`、`run-board`、`progress-board`。
-- 网页：材料的结构化展示（2026-11-21，演示数据）。打开“十月退款单抽样”：默认是表格，头部写“由表格（CSV）读成这样”；Tab 到 R1005 那一行按回车，地址变成 `?from=9&to=9`，上方出现“选中第 9 行 · 复制引用 · 看原文”，切到“原文”时引用块高亮。打开“客服话术库”并带 `?from=4&to=4`：第二条自动展开并标出，正文不重复标题。设置 → 采集 → 其他平台 末尾有“能读的格式（插件）”，列出两个解析器和它们认的扩展名、地址。截图 `source-table`。`test/web-source-display.test.ts` 覆盖切行、几种行写法和引用的行号。
+- 网页：材料的结构化展示（2026-11-21，演示数据）。打开“十月退款单抽样”：默认是表格，头部写“由表格（CSV）读成这样”；Tab 到 R1005 那一行按回车，地址变成 `?from=9&to=9`，上方出现“选中第 9 行 · 复制引用 · 看原文”，切到“原文”时引用块高亮。打开“客服话术库”并带 `?from=4&to=4`：第二条自动展开并标出，正文不重复标题。设置 → 采集 → 其他平台 末尾有“能读的格式（插件）”，列出两个解析器和它们认的扩展名、地址。截图 `source-table`。`test/context/sources/web-source-display.test.ts` 覆盖切行、几种行写法和引用的行号。
 - 网页：Wiki 页面类型（2026-11-21，演示数据）。`ops/runbook-negative-amount` 的头部有“处理手册”小标签，悬停是插件写的用途；点“编辑”可以在类型下拉里看到内置和插件的类型，选插件类型时下面一句写什么时候用；“写一页新文章”同样可选类型。插件类型注销后，页面照原样显示类型名，编辑时下拉里多一项“插件已停用，照原样保留”。编辑时把正文清空、类型选“处理手册”，类型旁出现“用模板开始”，点了正文变成模板的四个小标题，按钮随即消失；正文不为空时不出现。服务端不给 `template`（旧版本）时按钮不出现。
 - 目录导入量级（2026-11-21）：空测试库中，每个 JSONL 文件含一条标题和正文。启用一个隔离解析器，单次 `importDirectory` 导入 2,000 个文件，用时 8.67 秒，新增 2,000，跳过 0。计时从目录导入开始，到写索引完毕返回为止。
 
 - 网页：评审的事项上挂着合并请求时，评审页“待处理问题”上面有一行同步状态（`node scripts/doc-screens.ts --serve` 的演示数据里有已发、作者回复、没发出去、要重新定位各一条）。点“发布 N 条…”从右侧出确认，逐条选发布或跳过；确认后那一行的数字和每条问题的标签跟着变。事项上没有这类对象、或没有启用评审提供者时这一行不出现。
-- 用 `test/review-sync.test.ts` 的假提供者分别验证单对象、多对象和无对象。评审结束时只出确认卡。用成员身份代答应被拒绝，本人选发后逐条核对对象、锚点、评论链接、幂等键和审计。让其中一条失败，只重试该条。失效锚点和已有手工链接均跳过重发。
-- 模拟回复与外部结束，核对每次新变化只有一条 `finding.thread`。复审判为已修后，只有支持结束的提供者出卡。确认前平台先结束时应撤回卡片。用 `test/plugin-sandbox.test.ts` 和 `test/github-review-provider.test.ts` 分别核对 IPC 和 GitHub 请求。
+- 用 `test/loops/coding/review/review-sync.test.ts` 的假提供者分别验证单对象、多对象和无对象。评审结束时只出确认卡。用成员身份代答应被拒绝，本人选发后逐条核对对象、锚点、评论链接、幂等键和审计。让其中一条失败，只重试该条。失效锚点和已有手工链接均跳过重发。
+- 模拟回复与外部结束，核对每次新变化只有一条 `finding.thread`。复审判为已修后，只有支持结束的提供者出卡。确认前平台先结束时应撤回卡片。用 `test/kernel/modules/plugin-sandbox.test.ts` 和 `test/adapters/platforms/github/github-review-provider.test.ts` 分别核对 IPC 和 GitHub 请求。
 - 给插件声明 `item.created` 和 `item.status`，只授权一个空间。回滚一笔创建事项的事务，再提交一笔，检查只收到提交成功且空间获准的事实。隔离模式也应收到。
 - 用默认候选模式导入两件待办，留下一件、拒绝一件。按事项 id 核对，每件先有一条状态为 `candidate` 的创建事件，再有一条从 `candidate` 变为 `open` 或 `cancelled` 的状态事件。
 - 让状态回调持续失败，同时修改同一事项。第六次失败后，后续事件等待。修好插件，用 `plugin replay` 重放，检查相同事件 id 和后续顺序。停用期间改状态，重新启用后应继续。
@@ -1245,30 +1259,30 @@ rm src/search/bench-baseline.ts
 `npm run typecheck` 通过。以下限定范围共 21 个文件、180 项通过，0 失败，0 跳过。GitHub 使用模拟 HTTP，插件对象的回归文件是 `object-actions.test.ts` 和 `flow-objects.test.ts`。
 
 ```sh
-npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plugin-event-delivery.test.ts test/plugin-process-hooks.test.ts test/plugin-sandbox.test.ts test/plugins*.test.ts test/object-actions.test.ts test/loops/flows/flow-objects.test.ts test/items*.test.ts test/metrics.test.ts test/review*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
+npx vitest run test/context/items/item-providers.test.ts test/kernel/identity/connections/platform-packs.test.ts test/kernel/modules/telemetry/plugin-event-delivery.test.ts test/kernel/modules/plugin-process-hooks.test.ts test/kernel/modules/plugin-sandbox.test.ts test/kernel/modules/plugins*.test.ts test/loops/flows/object-actions.test.ts test/loops/flows/flow-objects.test.ts test/context/items/items*.test.ts test/context/metrics/metrics.test.ts test/loops/coding/review/review*.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2
 ```
 
 ## 插件上报运行数据和错误（2026-12-05） {#plugin-telemetry}
 
-宿主协议见 [插件上报](plugin-telemetry.md)。使用临时库、假插件和 `test/fake-acp-agent.ts`，不启动真实 Agent 或浏览器。
+宿主协议见 [插件上报](kernel/plugin-telemetry.md)。使用临时库、假插件和 `test/fake-acp-agent.ts`，不启动真实 Agent 或浏览器。
 
 | 验收点 | 操作与预期 | 自动验证 |
 | --- | --- | --- |
-| 声明与授权 | 未知域、类别、非法 content 声明报错；未声明域不能订阅；空间、服务、成员分别过滤，旧 eventSpaces 不影响新域。 | `test/plugin-telemetry.test.ts` |
-| 内置导出 | 内置加载默认启用但授权关；关闭时无文件、请求和定时器。授权后收持久及尽力批，文件按天分组、按字节换序号、小时清过期；假 HTTP 验证 JSONL、OTLP 三端点、鉴权、10 秒期限；503 抛错，宿主持久重试保持 id 且本地一份。 | `test/telemetryexport.test.ts` |
-| 动态接收地址 | setting 引用只读本插件的本人设置，空值显示未填，原文参与信任比较；保存及设备合并改变地址时写审计，已打开的内容级别授权关闭并通知，其他级别保持授权；内容确认 400 列实际地址。真实 CLI 在有服务和无服务时均检查地址，不加载插件或播种空间；内置及链接清单同样被发现。有服务时命令返回前同步授权，排队内容批和新事件停止投递，成员不能调用刷新接口。重复拉取、旧记录、成员设置、预演和回滚按边界处理。整库替换按本机清单比较备份库与新库的本人设置，地址变化写审计并持久撤回内容授权；覆盖较旧记录、空地址、缺项默认值、链接插件、无关及成员设置、替换回滚和真实 overwrite CLI 均覆盖。 | `test/plugin-telemetry-destinations.test.ts`、`test/plugin-telemetry-pull.test.ts` |
-| 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记。metrics 内敏感键的字符串在所有级别均遮盖，错误 code 和数值指标保持原值；content 工具参数中的 code、otp 仍遮盖。所有级别无密钥标记，凭据文件输出整体遮盖。 | 同上、`test/plugin-telemetry-producers.test.ts` |
-| 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/plugin-event-delivery.test.ts` |
-| 尽力投递 | 等待或凑满批量触发；慢回调与超时不重叠；5,000 条满后丢最旧的，下一批首条报告 count/since，批大小为 1 也遵守上限。 | `test/plugin-telemetry.test.ts` |
-| 热路径与运行汇总 | 无订阅不调用惰性事实构造、不查运行链；假 ACP 发运行、工具、文字、思考，删除运行事件后汇总仍正确；父子 trace、成员归属与标记裁剪正确。 | `test/plugin-telemetry-producers.test.ts` |
-| 密钥缓存 | 100 个连接、8 个文件，连续 500 条指标或内容事件各只调用一次 telemetrySecrets、读一次 secrets 目录；5 秒后重读文件与环境变量，命中不续期；连接保存、刷新、删除和配置成功写盘即失效；App 互不共用缓存，逐条清洗不复用事件对象，特殊字符与重叠密钥正确遮盖。 | `test/plugin-telemetry-cache.test.ts` |
-| 信任与接口 | 声明变宽要求确认；永久信任保持但关闭授权并只通知一次；成员不能改授权，内容授权缺确认返回 400；账号页只得名字、级别、类别。 | `test/plugin-telemetry.test.ts`、`test/plugin-permanent-trust.test.ts` |
-| OTLP 转换 | 只有 started 时无 span；finished 独立转换，运行父子及工具子 span 的稳定 id 为 32/16 位十六进制；失败状态 ERROR，日志 severity 与内容 body 正确；未知类型成 log。上下文占用为 gauge，采样计数和合计为 delta sum，最大值和内存为 gauge；输出通过独立的最小 OTLP JSON 形状校验。 | `test/plugin-otlp.test.ts` |
+| 声明与授权 | 未知域、类别、非法 content 声明报错；未声明域不能订阅；空间、服务、成员分别过滤，旧 eventSpaces 不影响新域。 | `test/kernel/modules/telemetry/plugin-telemetry.test.ts` |
+| 内置导出 | 内置加载默认启用但授权关；关闭时无文件、请求和定时器。授权后收持久及尽力批，文件按天分组、按字节换序号、小时清过期；假 HTTP 验证 JSONL、OTLP 三端点、鉴权、10 秒期限；503 抛错，宿主持久重试保持 id 且本地一份。 | `test/kernel/modules/telemetry/telemetryexport.test.ts` |
+| 动态接收地址 | setting 引用只读本插件的本人设置，空值显示未填，原文参与信任比较；保存及设备合并改变地址时写审计，已打开的内容级别授权关闭并通知，其他级别保持授权；内容确认 400 列实际地址。真实 CLI 在有服务和无服务时均检查地址，不加载插件或播种空间；内置及链接清单同样被发现。有服务时命令返回前同步授权，排队内容批和新事件停止投递，成员不能调用刷新接口。重复拉取、旧记录、成员设置、预演和回滚按边界处理。整库替换按本机清单比较备份库与新库的本人设置，地址变化写审计并持久撤回内容授权；覆盖较旧记录、空地址、缺项默认值、链接插件、无关及成员设置、替换回滚和真实 overwrite CLI 均覆盖。 | `test/kernel/modules/telemetry/plugin-telemetry-destinations.test.ts`、`test/kernel/modules/telemetry/plugin-telemetry-pull.test.ts` |
+| 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记。metrics 内敏感键的字符串在所有级别均遮盖，错误 code 和数值指标保持原值；content 工具参数中的 code、otp 仍遮盖。所有级别无密钥标记，凭据文件输出整体遮盖。 | 同上、`test/kernel/modules/telemetry/plugin-telemetry-producers.test.ts` |
+| 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/kernel/modules/telemetry/plugin-event-delivery.test.ts` |
+| 尽力投递 | 等待或凑满批量触发；慢回调与超时不重叠；5,000 条满后丢最旧的，下一批首条报告 count/since，批大小为 1 也遵守上限。 | `test/kernel/modules/telemetry/plugin-telemetry.test.ts` |
+| 热路径与运行汇总 | 无订阅不调用惰性事实构造、不查运行链；假 ACP 发运行、工具、文字、思考，删除运行事件后汇总仍正确；父子 trace、成员归属与标记裁剪正确。 | `test/kernel/modules/telemetry/plugin-telemetry-producers.test.ts` |
+| 密钥缓存 | 100 个连接、8 个文件，连续 500 条指标或内容事件各只调用一次 telemetrySecrets、读一次 secrets 目录；5 秒后重读文件与环境变量，命中不续期；连接保存、刷新、删除和配置成功写盘即失效；App 互不共用缓存，逐条清洗不复用事件对象，特殊字符与重叠密钥正确遮盖。 | `test/kernel/modules/telemetry/plugin-telemetry-cache.test.ts` |
+| 信任与接口 | 声明变宽要求确认；永久信任保持但关闭授权并只通知一次；成员不能改授权，内容授权缺确认返回 400；账号页只得名字、级别、类别。 | `test/kernel/modules/telemetry/plugin-telemetry.test.ts`、`test/kernel/modules/plugin-permanent-trust.test.ts` |
+| OTLP 转换 | 只有 started 时无 span；finished 独立转换，运行父子及工具子 span 的稳定 id 为 32/16 位十六进制；失败状态 ERROR，日志 severity 与内容 body 正确；未知类型成 log。上下文占用为 gauge，采样计数和合计为 delta sum，最大值和内存为 gauge；输出通过独立的最小 OTLP JSON 形状校验。 | `test/kernel/modules/telemetry/plugin-otlp.test.ts` |
 | SDK 发布内容 | 构建 SDK 后在 packages/plugin-sdk 执行 npm pack --dry-run，包中含转换函数的 JS、声明与源文件；主入口与 /server 都能导入。 | SDK build、npm pack --dry-run |
-| 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/plugin-telemetry.test.ts`、`test/plugin-sandbox.test.ts` |
-| 错误留存与退出 | 10 分钟合并、跨域和窗口分开、20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/incidents.test.ts` |
-| 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/plugin-telemetry-producers.test.ts`、`test/plugin-telemetry-channel.test.ts`、`test/peer-backup.test.ts`、`test/federation.test.ts` |
-| 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view，授权修改仅本人。 | `test/pull-complete.test.ts`、`test/pull.test.ts`、`test/permissions.test.ts` |
+| 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/kernel/modules/telemetry/plugin-telemetry.test.ts`、`test/kernel/modules/plugin-sandbox.test.ts` |
+| 错误留存与退出 | 10 分钟合并、跨域和窗口分开、20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/kernel/base/incidents.test.ts` |
+| 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/kernel/modules/telemetry/plugin-telemetry-producers.test.ts`、`test/kernel/modules/telemetry/plugin-telemetry-channel.test.ts`、`test/kernel/peers/peer-backup.test.ts`、`test/kernel/peers/federation.test.ts` |
+| 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view，授权修改仅本人。 | `test/kernel/peers/pull-complete.test.ts`、`test/kernel/peers/pull.test.ts`、`test/kernel/identity/permissions.test.ts` |
 
 完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js` 和内置导出使用的 `otlp.js`。
 
@@ -1294,7 +1308,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| hook-inbox-01 | 慢处理器尚未完成时重投相同标识；关闭并重开数据库，恢复待处理和中断的投递 | 先收件应答；重投沿用编号，只处理一次；重启继续，不超过四个并发 | `test/plugin-hooks.test.ts` |
+| hook-inbox-01 | 慢处理器尚未完成时重投相同标识；关闭并重开数据库，恢复待处理和中断的投递 | 先收件应答；重投沿用编号，只处理一次；重启继续，不超过四个并发 | `test/kernel/modules/plugin-hooks.test.ts` |
 | hook-inbox-02 | 抛错三次；用体字段作标识；造超限和过期历史 | 退避两次后写失败原因、次数和用时；窗口内去重；清过期和最老可清记录，但不挤掉待处理投递 | 同上 |
 | hook-inbox-03 | 用 Bearer、自定义头、路径分别投递；错名字或密钥；超过突发、头数、正文上限；成员读历史 | 三种认证可用；错误统一 401；429 带 `Retry-After`；过大返回 431 或 413；成员 403；认证头不进收件箱 | 同上 |
 | hook-inbox-04 | 发普通 webhook 和 Chat Completions（含流式） | 事件和原始体正确，回执含编号；Chat 流用 `[DONE]` 结束 | 同上 |
@@ -1303,7 +1317,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| hook-01 | 假插件声明 `api.hook`；重复名字、非法名字；看插件详情 | 注册拒绝；`describePlugin` 的 `hooks` 列出名字、说明、地址前缀和有没有密钥；路由表里回调是 public | `test/plugin-hooks.test.ts` |
+| hook-01 | 假插件声明 `api.hook`；重复名字、非法名字；看插件详情 | 注册拒绝；`describePlugin` 的 `hooks` 列出名字、说明、地址前缀和有没有密钥；路由表里回调是 public | `test/kernel/modules/plugin-hooks.test.ts` |
 | hook-02 | 本人生成密钥，平台带签名 POST 回调（JSON 正文、查询参数） | 插件拿到原始正文、头和查询；它说的对象被重读（修订变了记 `updated`，规则命中），别的插件的类型跳过；`emit` 记 `plugin.<id>.<kind>`；`audit_events` 记 `plugin.hook` 和数目；插件抛错回 400 也审计 | 同上 |
 | hook-03 | 错密钥、错名字、错插件；重新生成后用旧地址；撤销；成员调管理接口 | 一律 404；旧地址失效；成员 403；kv 里只有哈希 | 同上 |
 | hook-04 | 一分钟内调 61 次；正文超过 1 MB | 第 61 次 429（`retry-after: 60`）；超长 413 | 同上 |
@@ -1311,8 +1325,8 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | object-rev-01 | 对象先无修订、再有修订、再改修订、再改状态 | 只有第三次记 `object.<全名>.updated`（outcome 是插件的 note）和“有更新”时间线；状态变化那次只记状态 | `test/loops/flows/flow-objects.test.ts` |
 | object-rev-02 | 插件状态里写 `updated`；流程 `done` 写 `status: updated` | 注册拒绝；流程能保存，人话“到了 有更新” | 同上 |
 | object-rev-03 | 阶段 `done: { object, status: "updated" }`：进这一段之前修订变过，进来之后再变 | 之前的不算，之后那次做完（说明“合并请求有更新”），下一段开始 | 同上 |
-| object-rule-05 | 对象规则 `objectChanges` 选 `updated`、默认、两个都选、`updated` 加状态过滤；消息规则写 `objectChanges` | 修订变时只有选了 `updated` 的触发（摘要写“有更新，状态仍是…”和 note），状态变时默认和“两个都选”的触发；消息规则拒绝 | `test/object-actions.test.ts` |
-| omem-rule-01 | 建 `run.done` / `run.failed` / 加 `omem.kind` 条件的规则，结束两次运行 | 各自触发一次，摘要写运行类型、档案、结论或错误 | `test/rule-omem-events.test.ts` |
+| object-rule-05 | 对象规则 `objectChanges` 选 `updated`、默认、两个都选、`updated` 加状态过滤；消息规则写 `objectChanges` | 修订变时只有选了 `updated` 的触发（摘要写“有更新，状态仍是…”和 note），状态变时默认和“两个都选”的触发；消息规则拒绝 | `test/loops/flows/object-actions.test.ts` |
+| omem-rule-01 | 建 `run.done` / `run.failed` / 加 `omem.kind` 条件的规则，结束两次运行 | 各自触发一次，摘要写运行类型、档案、结论或错误 | `test/loops/rules/rule-omem-events.test.ts` |
 | omem-rule-02 | 建事项、改成 done；开始一个流程；插件发信号 | `item.created`、`item.status`（open → done）、`flow.stage`（流程和阶段 id）、`plugin.signal` 各自触发 | 同上 |
 | omem-rule-03 | 交办应用（两次写 `appliedAt`）、丢弃、评审结束；回答一个提问、撤回一个 | 应用只算一次；评审写结论和新问题数；回答写选项 | 同上 |
 | omem-rule-04 | `reviewFinished` 带已修 / 仍在，紧接着运行输出也报评审结束 | 只触发一次，带已修、仍在、仓库和分支 | 同上 |
@@ -1324,7 +1338,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | page-plugin-hook-01 | 设置 → 插件，有回调的插件卡；生成地址、复制、撤销 | 显示回调名、说明、生成时间和上次调用；生成后只显示一次完整地址 | 截图看过 |
 | page-plugin-card-01 | 设置 → 插件（演示数据：`scripts/doc-screens.ts --serve`，示例事件平台是链接的开发插件，示例工单同步等信任），1440 和 390 宽度 | 卡片正面只有图标、名字、说明、来源小标签、启用开关和“带来什么”的计数；等信任、回调没有密钥、最近投递失败放在暖色提示里并带按钮；工具只在详情里列一次并标出会写入的，链接插件的目录只出现一次 | 截图看过，`scripts/screens.ts` 无溢出 |
 | page-plugin-card-02 | 设置 → 系统 → 插件（2026-12-06），1440 和 390 宽度 | “怎么写插件”打开文档站的 /features/plugin-dev；没有详情内容的插件不显示“详情”；卡片正文和名字、说明对齐（390 宽不缩进）；上报一行没有图标，“插件申请：…”另起一行、字号相同；展开上报设置后“允许上报”上面没有横线 | 截图看过，`scripts/screens.ts` 无溢出 |
-| page-plugin-hook-02 | 详情里的回调块：没有密钥、生成后、有投递、有失败；配置了 `webUrl` 和没配置时各看一次地址 | 地址用 `webUrl` 算好（没配置时用当前页面地址，回环地址旁有提示）；新密钥只显示一次可复制；最近投递按时间列结果和失败原因，“刷新”重新取；接入说明默认收起 | 截图看过；`test/plugin-hooks.test.ts`（地址与最近一次投递） |
+| page-plugin-hook-02 | 详情里的回调块：没有密钥、生成后、有投递、有失败；配置了 `webUrl` 和没配置时各看一次地址 | 地址用 `webUrl` 算好（没配置时用当前页面地址，回环地址旁有提示）；新密钥只显示一次可复制；最近投递按时间列结果和失败原因，“刷新”重新取；接入说明默认收起 | 截图看过；`test/kernel/modules/plugin-hooks.test.ts`（地址与最近一次投递） |
 
 没验：真实平台的 webhook（签名、重试）、真实模型按 omem 事件规则做事、复审链调用 `reviewFinished`（等复审那边接上）。
 
@@ -1332,7 +1346,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| object-action-01 | 假插件给对象声明动作；试非法 id、重复 id、不在 statuses 里的状态、别的插件的工具 | 注册拒绝；SDK 的 `PluginObject` 类型能写 `actions` | `test/object-actions.test.ts` |
+| object-action-01 | 假插件给对象声明动作；试非法 id、重复 id、不在 statuses 里的状态、别的插件的工具 | 注册拒绝；SDK 的 `PluginObject` 类型能写 `actions` | `test/loops/flows/object-actions.test.ts` |
 | object-action-02 | 插件加载后看工具分组和审批档位；本人改成“不用问”后撤销信任再信任 | 动作工具在 `object-actions` 分组（主助手的 `tools` 有它），不在插件自己的组；第一次见到是“每次问”，本人改过的保持 | 同上 |
 | object-action-03 | 挂一个对象，看事项页对象视图和 Agent 读到的材料；对象到了终态 | 按当前状态给按钮，只有事项本人看得到；材料写“可做：合并（工具…，key=…）”和依据 `object:<id>`；终态后按钮没了 | 同上 |
 | object-action-04 | 本人在事项页点“合并”（POST `/api/items/:id/objects/:object/actions/:action`） | 不出审批卡片，直接执行；写一条 `audit_events`（`object.action`，谁、事项、对象、动作、结果）；马上重读，状态变化记信号、推进流程；状态不允许时 409 | 同上，假插件、HTTP |
@@ -1363,7 +1377,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | 定义引用未知对象、未知状态；对象阶段先无对象后挂上；本人阶段等状态；完成后重开 | 保存时报明确问题；无对象等待，关联后跟随；终态或指定状态完成；旧状态不再次完成重开阶段 | 同上，含现有流程回归 |
 | 插件 emit 超过 4000 字符的 keys 或 payload；GitHub PR 的三种状态与可选检查 | 大小分别限制；emit 只记录；GitHub 用假 fetch，不连真实平台 | 同上 |
 
-自动检查：指定的流程、权限、拉取等十一份测试，加 `plugins / plugin-connectors / plugin-sandbox / platform-packs` 四份现有插件测试，命令的完整文件清单见 flows.md 文末。首轮原样结果为 `Test Files 1 failed | 14 passed (15)`、`Tests 15 failed | 166 passed | 1 skipped (182)`，十五个失败均发生在测试清理前未关闭独立连接保管库；补 closeVault 后复测为 `Test Files 15 passed (15)`、`Tests 182 passed | 1 skipped (183)`，其中新文件为 `24 tests`。`npx tsc --noEmit -p .` 和 `npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json` 均退出 0、无错误；没有跑全量测试或 vue-tsc。
+自动检查：指定的流程、权限、拉取等十一份测试，加 `plugins / plugin-connectors / plugin-sandbox / platform-packs` 四份现有插件测试，命令的完整文件清单见 loops/flows.md 文末。首轮原样结果为 `Test Files 1 failed | 14 passed (15)`、`Tests 15 failed | 166 passed | 1 skipped (182)`，十五个失败均发生在测试清理前未关闭独立连接保管库；补 closeVault 后复测为 `Test Files 15 passed (15)`、`Tests 182 passed | 1 skipped (183)`，其中新文件为 `24 tests`。`npx tsc --noEmit -p .` 和 `npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json` 均退出 0、无错误；没有跑全量测试或 vue-tsc。
 
 真实 Agent 冒烟尝试使用 `codex exec --ephemeral --skip-git-repo-check -s read-only -m gpt-6.1-sol -c 'model_reasoning_effort="low"'`，CLI 在启动时退出 1，原因为 `Error finding codex home: Could not find home directory`，未到模型执行。真实 Agent 与真实平台连接尚需另验；不验网页、动作、插槽、规则事件、plugin link 和源码构建。
 
@@ -1387,7 +1401,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 检查命令：
 
 ```sh
-npx vitest run test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/loops/flows/flows.test.ts test/loops/flows/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/loops/flows/flows.test.ts test/loops/flows/flow-rounds.test.ts test/loops/coding/git/code-worktrees.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1424,9 +1438,9 @@ git diff --check
 | study-d4-02 | 点开每个数字，按模型筛选、撤销空间权限、更换时间范围 | 有运行的试验回运行，其余回事项；模型次数含重试；不可归属运行维度的发现与方向省略；权限撤销立即生效，没有期间试验则整个板块不出现 | 同上 |
 | study-d4-03 | 研究结束一轮后生成 brief，再生成一次；另有未结束、非研究流程和其他本人的轮次 | 首次材料含事项链接、轮次、方向、四种结果、最多五条发现及余数、待本人动作；下一份不重复，无符合轮次时不含探索节；brief 没有记录工具 | `test/context/memory/dream.test.ts` |
 | study-d4-04 | 简报模型失败；轮次结束时间超过本份开始边界 | 失败不推进 brief_at；晚结束的留给下一份，不丢失 | 同上 |
-| study-d4-05 | 用 coach 的工具清单与 profile-review 运行读记录，再读取范围外事项 | 清单含 read_ledger；无流程阶段的运行可读，能看到试验结果；越空间拒绝，定方向拒绝仍有效 | `test/loops/studies/studies.test.ts`、`test/role-tools.test.ts` |
+| study-d4-05 | 用 coach 的工具清单与 profile-review 运行读记录，再读取范围外事项 | 清单含 read_ledger；无流程阶段的运行可读，能看到试验结果；越空间拒绝，定方向拒绝仍有效 | `test/loops/studies/studies.test.ts`、`test/kernel/agent/role-tools.test.ts` |
 
-专项命令：`npx vitest run test/loops/insights/insights.test.ts test/loops/studies/studies.test.ts test/role-tools.test.ts test/tool-help.test.ts test/permissions.test.ts test/esm.test.ts test/context/memory/dream.test.ts --maxWorkers=2 --configLoader native --cache=false`。首次 `Test Files 2 failed | 5 passed (7)`、`Tests 3 failed | 90 passed (93)`，修正新增测试夹具后 `Test Files 7 passed (7)`、`Tests 96 passed (96)`；后端 `npx tsc --noEmit -p .` 通过（退出码 0）。`git diff --check` 通过。
+专项命令：`npx vitest run test/loops/insights/insights.test.ts test/loops/studies/studies.test.ts test/kernel/agent/role-tools.test.ts test/kernel/tools/tool-help.test.ts test/kernel/identity/permissions.test.ts test/esm.test.ts test/context/memory/dream.test.ts --maxWorkers=2 --configLoader native --cache=false`。首次 `Test Files 2 failed | 5 passed (7)`、`Tests 3 failed | 90 passed (93)`，修正新增测试夹具后 `Test Files 7 passed (7)`、`Tests 96 passed (96)`；后端 `npx tsc --noEmit -p .` 通过（退出码 0）。`git diff --check` 通过。
 
 尝试用 Codex `gpt-6.1-sol`、low effort、read-only 和 ephemeral 做简报成文验证，启动失败：`Error finding codex home: Could not find home directory`。真实模型、真实通知和网页未验证；没有运行全量测试或 vue-tsc，没有提交。
 
@@ -1459,13 +1473,13 @@ git diff --check
 | study-s3-06 | 工作区建不出来、停止流程、结束方向、关闭事项 | 建失败只记试验 blocked，继续小结；结束时释放租约 / 删独立工作区；交办清理不误删研究工作区 | 同上 |
 | study-s3-07 | 环境指定 AI，入队后执行，模型额度耗尽再恢复，没有交结果需升档 | 环境 AI 用于入队及 worker；只等待原模型；升档使用阶段 escalate.to | 同上 |
 | study-s3-08 | 范围未开、非本人、rejected / duplicate 发现、已有未结束交办；合法发现发起修复 | 无授权或非法状态拒绝；合法请求复用编码交办入口，状态 confirmed，fix 带根 id / 状态 / 最新链接；任务有复现、依据、本人要求与三条约束；按方向基线新建分支 | 同上 |
-| study-s3-09 | 拉取新范围和新增记录字段；更新已有技能后再播种 | 范围按事项合并，工作区持有者留在本机；内置技能只补缺，不覆盖本人副本 | `test/loops/studies/studies.test.ts`、`test/pull-complete.test.ts` |
+| study-s3-09 | 拉取新范围和新增记录字段；更新已有技能后再播种 | 范围按事项合并，工作区持有者留在本机；内置技能只补缺，不覆盖本人副本 | `test/loops/studies/studies.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | study-s3-10 | 在托管克隆只更新远端跟踪引用，再分别用本人有未推送提交的检出、缺远端引用的托管克隆定方向。方向确认后加入仓库并发起交办 | 托管克隆的方向基线、试验和最近提交取代码索引跟随的提交，克隆的 HEAD 不动。本人检出取 HEAD。缺远端引用时取本地 HEAD 并注明。交办沿用已有方向基线，新仓库按同一规则取当前提交。 | `test/loops/studies/study-workspace.test.ts` |
 
 检查命令：
 
 ```sh
-npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-rounds.test.ts test/loops/coding/git/code-worktrees.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1496,13 +1510,13 @@ git diff --check
 | study-12 | 读写研究 HTTP，成员只有空间阅读或编辑权限 | 按空间可读，写还须事项本人；发现仅改该条状态和原因；方向 id 必须属于路径事项 | 同上 |
 | study-13 | 连着几轮无新发现、合并旧发现、创建新发现；manual / done | 合并不冒充新发现，新建打断连续计数；manual 只带数，非 manual 三轮后不自动再开，只发一次 later 通知 | 同上 |
 | study-14 | 播种内置流程和四技能，修改后再播；写功能清单、取覆盖与提交 | 只补缺；功能清单通过已有 write_file 写工作文件，不新增 Wiki 权限；二级标题只统计次数与日期、注明粗略，不带旧结果；可读仓库提供最近提交标题 | 同上 |
-| study-15 | 记录三表随事项拉取，引用指向两端不同 id 和聊天行，远端稍后改状态 | 三表和 JSON 完整合并，check 字段不产生 SQL 语法错误，src 引用与行号映射，updated_at 较新的状态覆盖 | 同上、`test/pull-complete.test.ts` |
+| study-15 | 记录三表随事项拉取，引用指向两端不同 id 和聊天行，远端稍后改状态 | 三表和 JSON 完整合并，check 字段不产生 SQL 语法错误，src 引用与行号映射，updated_at 较新的状态覆盖 | 同上、`test/kernel/peers/pull-complete.test.ts` |
 | study-16 | 跑两轮研究，在小结调用 `read_ledger`，再按方向和轮次查询，分别用试验 id 和读到的方向 id 调 `close_direction` | 默认列本轮及仍在做的方向，按所给条件筛方向。每个方向列 id、轮次、状态、目标、验收和试验计数，已结束的附结论首行。试验行带方向 id。传错 id 时提示本研究可结束的方向，用正确 id 后保存结论 | `test/loops/studies/studies.test.ts` |
 
 检查命令：
 
 ```sh
-npx vitest run test/loops/studies/studies.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/peer-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flow-signals.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/peers/peer-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1537,7 +1551,7 @@ git diff --check
 | --- | --- | --- | --- |
 | follow-01 | 开始流程，关联聊天、飞书话题、文档、会议和普通会话；追加新消息 | 初始游标在末尾，不处理历史；同一材料去重，助手和机器人不计数，本人计数；多行会话引用对应材料的行 | `test/loops/flows/flow-follow.test.ts` |
 | follow-02 | 未安静、安静满二十分钟、攒够三十条；并发巡检、运行中再来消息、停止和重启 | 到任一门槛才起运行；同事项最多一个跟进运行；运行期间的新内容留给下一批；结束不再跟进，重启从新末尾开始 | 同上 |
-| follow-03 | 预筛判无关概率高于和低于 0.6；未配模型和模型失败 | 有把握无关才跳过并前移游标；记录 decisions 和 context.batch，缺少可靠判断仍提炼 | 同上及 `test/decision-log.test.ts` |
+| follow-03 | 预筛判无关概率高于和低于 0.6；未配模型和模型失败 | 有把握无关才跳过并前移游标；记录 decisions 和 context.batch，缺少可靠判断仍提炼 | 同上及 `test/kernel/asks/decision/decision-log.test.ts` |
 | follow-04 | 其他角色或只读空间调用 note_item_change，引用批外材料、历史行、别的事项或阶段 | 工具清单及运行、事项本人、空间、批次引用、阶段校验均拒绝越界 | `test/loops/flows/flow-follow.test.ts` |
 | follow-05 | 交 info、带 `decided` 的 deadline、未开始阶段的 blocker | info 只记；deadline 要 due，带依据更新时间线和一次 later 通知；后续承担者的任务含最近十条变化 | 同上 |
 | follow-07 | 同一批交两条不带 `decided` 的 deadline；本人选“改成这个时间”或“不改”，他人先抢答，在事项页选“另开” | 截止时间不动、不通知；只为后一条出一张两个选项的卡片，前一条留在列表里；选改才更新截止时间并带依据记时间线，选不改记“没有改”；他人回答和“另开”被拒绝 | 同上 |
@@ -1545,11 +1559,11 @@ git diff --check
 | follow-06 | 范围变化影响已完成阶段，依次选并进、另开、不用管；他人抢答；同批五条变化 | 等本人选择才改；并进重开最早阶段并带反馈、下游待复核；另开有引用和材料；忽略不动阶段；他人回答不消耗问题；最多三张卡，多条卡逐条选 | 同上 |
 | follow-09 | 同一批里本人自己说的两条范围变化（引用本人的话，带 `decided`）和同事提的一条（也带 `decided`），都影响进行中的编码段（2026-11-20） | 本人的两条不发卡片、记为已并进，编码段只重开一次、新任务里两条都在；同事那条照样出卡片；批次结局写“按本人的话并进 2 条”；重开失败时改为问本人 | `test/loops/flows/flow-follow.test.ts` |
 | follow-10 | 编码段已完成，本人直接让助手交办了一次修改（事项上多了一个交办），之后这条变化并进、编码段重开，阶段运行确认改动已在那次交办里，没交 stage_report 就结束（2026-11-20） | 编码段跟着那次交办（`code-work:<交办>`），不报“没有交代结果”的卡住；没有完成后新交办的仍报卡住 | `test/loops/flows/flows.test.ts` |
-| follow-PL1 | 整理对一个为事项拉的群交带 `whole_chat` 的整理结果，对一个公开讨论群交不带的；再对他人的事项、不带 `item_id` 的各交一条 `whole_chat`（2026-12-02 起） | 只有第一个群挂进事项材料（备注“整理关联”，助手挂），事项事件写“开始跟进会话「…」：整理认为整个群都在谈这件事”，从群的当前末尾开始跟、关注的群列表同步；其余只记整理结果，结果里写明为什么没挂 | `test/item-follow-places.test.ts` |
+| follow-PL1 | 整理对一个为事项拉的群交带 `whole_chat` 的整理结果，对一个公开讨论群交不带的；再对他人的事项、不带 `item_id` 的各交一条 `whole_chat`（2026-12-02 起） | 只有第一个群挂进事项材料（备注“整理关联”，助手挂），事项事件写“开始跟进会话「…」：整理认为整个群都在谈这件事”，从群的当前末尾开始跟、关注的群列表同步；其余只记整理结果，结果里写明为什么没挂 | `test/context/items/item-follow-places.test.ts` |
 | follow-PL2 | 本人在事项材料里移除一个整理挂上的群，另一个群在关注里拿掉；整理再对它们交 `whole_chat` | 都不挂回；下一次整理任务里这两个群不再列这件事为“已关联的开着的事项” | 同上 |
 | follow-PL3 | 用完本地当天额度，分别给事项或阶段加一个 48 小时内的计划时间，先来一批无关的，再来两批有关的 | 无关批次不占用额度；额度放宽一倍并说明一次原因，超出的留待次日 | 同上及 `test/loops/flows/flow-follow.test.ts` |
 | follow-PL4 | 助手挂的群和本人挂的群各来几批整理：两批无关、一批有这件事、同一批算两次、一批只有别的群的整理结果，再来五批无关；之后整理再说整个群在谈这件事 | 有关的批次把计数清零，同一批只算一次，没写这个群整理结果的运行不算；第五批无关后助手挂的群转为不再跟进（事件写“最近 5 批整理都没有这件事的内容”，材料保留，群列表去掉），本人挂的不受影响；再交 `whole_chat` 时“重新跟进” | 同上 |
-| follow-PL5 | 一件在走流程的事挂着一个群，群里来 5 条消息，整理读完交 3 条整理结果（2 条带这件事的 `item_id`，1 条闲聊不带）；安静后巡检（2026-12-02 起） | 起一个 item-follow 运行，任务里“整理结果”一节列这 2 条（类型、一句话、话题、人、`src:` 引用），没有原始消息、没有闲聊那条；决策模型没被调用；群的游标已在末尾 | `test/follow-findings.test.ts` |
+| follow-PL5 | 一件在走流程的事挂着一个群，群里来 5 条消息，整理读完交 3 条整理结果（2 条带这件事的 `item_id`，1 条闲聊不带）；安静后巡检（2026-12-02 起） | 起一个 item-follow 运行，任务里“整理结果”一节列这 2 条（类型、一句话、话题、人、`src:` 引用），没有原始消息、没有闲聊那条；决策模型没被调用；群的游标已在末尾 | `test/context/items/follow-findings.test.ts` |
 | follow-PL6 | 同一件事另挂一个 omem 会话；会话里本人说一句、群里来一条且整理读完 | 同一个任务两节：“整理结果”和整理没有读的材料行，会话那句原样在后一节；之后只有会话新消息时照旧先预筛 | 同上 |
 | follow-PL7 | 群里新消息时整理运行还排着；巡检；整理跑完交结果后再巡检；再来一条、整理一直没跑，一小时后巡检 | 第一次不起运行也不预筛；第二次读整理结果、不附原始行；最后按原始行读，任务里写明整理等了多久还没读完 | 同上 |
 | follow-PL8 | 整理交两条结果，其中一条本人在网页标有误；跟进运行读材料后用 `revise_source_finding` 改另一条；再来一批 | 标有误的从不进批次；跟进修订出的新行和旧行都不进后续批次；`note_item_change` 只接受整理结果引用的行或本次 `read_source` 读过的行 | 同上 |
@@ -1561,7 +1575,7 @@ git diff --check
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| takeover-01 | 同批交两条变化，含核对、外部写入、本人和他人四类步骤 | 一次接手；只读结果带依据写回，确需决定只出一条待处理；本人步骤只进“需要你处理”和“今天”；他人到时回查一次 | `test/item-takeover.test.ts` |
+| takeover-01 | 同批交两条变化，含核对、外部写入、本人和他人四类步骤 | 一次接手；只读结果带依据写回，确需决定只出一条待处理；本人步骤只进“需要你处理”和“今天”；他人到时回查一次 | `test/context/items/item-takeover.test.ts` |
 | takeover-02 | 切换 off / suggest / act；点不执行、执行，再批准原工具的审批 | off 不排；suggest 核对但不发执行卡；act 的第一张卡不直接授权工具、只重放本人同意的参数 | 同上 |
 | takeover-03 | 重交一条变化、当天接手满六次、另一个运行占用事项、暂停或结束事项 | 不重复、不超限、不抢同一步；暂停或结束后不排；本人先处理时发卡前复核 | 同上 |
 | takeover-04 | 用假 ACP 申请运行查询命令和被规则禁止的写命令，再调用写回工具 | 查询放行、写命令被拦；走现有 ACP / MCP 路径，只读调查不提供外部写入工具 | 同上 |
@@ -1584,7 +1598,7 @@ git diff --check
 每个切片使用同一条定向命令，未跑全量测试或 vue-tsc：
 
 ```sh
-npx vitest run test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/loops/flows/flow-gates.test.ts test/loops/flows/flow-board.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/loops/flows/flow-gates.test.ts test/loops/flows/flow-board.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-signals.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1610,15 +1624,15 @@ git diff --check
 
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| QA1 | 用 ingest 运行写一页引用材料的 Wiki，执行 quality-audit；假 ACP 核对角色提交 cite 问题 | 记录 wrong、写作运行类型与问题；排 wiki-write，修改要求含问题；报告链接到抽检页，输出 audited / wrong / fixing 各 1 | `test/quality-audit-run.test.ts`；真实模型效果待验 |
+| QA1 | 用 ingest 运行写一页引用材料的 Wiki，执行 quality-audit；假 ACP 核对角色提交 cite 问题 | 记录 wrong、写作运行类型与问题；排 wiki-write，修改要求含问题；报告链接到抽检页，输出 audited / wrong / fixing 各 1 | `test/context/sources/quality-audit-run.test.ts`；真实模型效果待验 |
 | QA2 | 核对无问题、不提交结论、关闭交回修改，分别抽检 | ok 无修改且通知 silent；不提交为 unchecked，不入比例与加严判定；fix=off 不排修改 | 同上 |
 | QA3 | 关闭抽检、无候选、有 queued / running 抽检时调用排队与 HTTP 接口 | 不重复排；HTTP 给出 disabled / nothing to audit / already under way | 同上 |
 | QA4 | 用主助手和 ingest 调 read_page，再用 write_page 写页面；读设置、修改并保存抽检字段 | 只有回答角色的读取计数；写入带 run_id；设置往返不丢字段；quality peer 摘要不含问题正文且拒绝多余参数 | 同上 |
 | QA5 | 打开抽检页、Wiki 侧栏和设置 → 自检与复盘 → 每晚抽检；在 1440 / 390 宽度查看 | 统计、抽到原因、展开问题、修改与抽检运行链接可用；同模型提示；设置使用统一控件，页面无横向溢出 | 页面检查；真实夜间通知待验 |
-| QA6 | Agent 给目录和单篇定级，混入本人和规则定级，设置 levels 限额 / 0，再多次抽检 | 目录优先、忽略和仅检索优先，目录大者优先再按时间；不抽本人和规则；不重复抽同一决策；0 关闭 | `test/quality-audit.test.ts`、`test/quality-audit-run.test.ts` |
+| QA6 | Agent 给目录和单篇定级，混入本人和规则定级，设置 levels 限额 / 0，再多次抽检 | 目录优先、忽略和仅检索优先，目录大者优先再按时间；不抽本人和规则；不重复抽同一决策；0 关闭 | `test/context/sources/quality-audit.test.ts`、`test/context/sources/quality-audit-run.test.ts` |
 | QA7 | 假 ACP 在同一次页面审计中交不对、看不出来；待复核分别采纳、保持；期间更新原决策 | 报告含定级行；错级附建议和理由，不自动改；采纳 / 保持后由本人定级并移出队列；过期建议不能采纳 | 同上；真实模型效果待验 |
 | QA8 | 同窗口内混合不同运行写入的定级结果，打开质量页和设置，检查成员调用建议接口 | 定级准确率单列，unchecked 不入分母，不加严页面运行；成员不能决定；设置保存 0；1440 / 390 无横向溢出 | 单元与 ACP / HTTP 测试；网页检查 |
-| QA9 | 在 10 万材料、4 个目录和约 7000 条单篇 Agent 定级的合成库运行一次冷目录选样并取最大目录标题 | 每空间只构建一次内存目录；单篇查询仅返回剩余 2 条；标题一次只读 15 个 ID；主线程总耗时小于 10 秒并输出实测分项；不维护目录 SQL 投影 | `test/quality-audit.test.ts` |
+| QA9 | 在 10 万材料、4 个目录和约 7000 条单篇 Agent 定级的合成库运行一次冷目录选样并取最大目录标题 | 每空间只构建一次内存目录；单篇查询仅返回剩余 2 条；标题一次只读 15 个 ID；主线程总耗时小于 10 秒并输出实测分项；不维护目录 SQL 投影 | `test/context/sources/quality-audit.test.ts` |
 
 ## 准备
 
@@ -1652,7 +1666,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 7 | 问答：“一条飞书私聊消息进来后发生了什么？要加一个渠道从哪改？” | 串起完整路径并指出文件和函数 | 云端已验类似问题 |
 | 8 | 改代码后 `omem space sync` 或开启“每小时同步” | 受影响页面被标记，并自动检查修正 | 机制有测试；待你验真实修改 |
 | 9 | Wiki 左栏图标 → 页面关系图；页面底部“链接到本页” | 能从一页走到相关页 | 云端已验 |
-| 9b | 材料 → 打开 `src/sources/store.ts` → 右侧“结构”点 `upsertSource`（也可以换成一个 Go / Rust / Java / Kotlin / Swift 仓库试） | 下方列出被谁调用（跨文件、精确到函数）和它调用的仓库内函数，点击可跳转；问答里 `find_symbol` 也区分“已解析”与“仅名称匹配” | 测试与本仓库已验 |
+| 9b | 材料 → 打开 `src/context/sources/store.ts` → 右侧“结构”点 `upsertSource`（也可以换成一个 Go / Rust / Java / Kotlin / Swift 仓库试） | 下方列出被谁调用（跨文件、精确到函数）和它调用的仓库内函数，点击可跳转；问答里 `find_symbol` 也区分“已解析”与“仅名称匹配” | 测试与本仓库已验 |
 
 ## 三、记忆与纠正
 
@@ -1665,43 +1679,43 @@ pnpm run dev                # 打开 http://localhost:5173
 | 12c | 问汇总类问题：“我这个月一共提到过几次加班？” | 先用 scan 列出所有出处再计数，回答附清单 | LongMemEval 跨会话 6 题 5 对，见 evaluation.md |
 | 12d | 升级后 `omem memories check`，再等一小时（或 设置 → 定时任务 → 复核新记忆 → 立即运行） | check 列出旧的转述、免责、事件复述式记忆；复核运行逐条保留/改写/撤回，记忆页显示“复核撤回”及理由 | 待验 |
 | 12e | 保存一段群聊让助理整理，然后看“记忆 → 质量 → 最近被拒绝的写入” | 写入检查拦下的条目附原因和模型；助理改写后的记忆以主语开头、一句话 | 待验 |
-| 12net-a | 设置 → 后端与模型 → 通用 添加“网络条件”，选受限后端、系统路由和 TUN 接口，填写检测地址与允许地区，保存后点“现在检查” | 列出出口、地区、检查时间和原因；默认有效一小时；有效期内连续启动任务不重复请求出口服务，手动检查可刷新；未绑定后端照常使用 | `test/network-policy.test.ts`；1440 / 390 界面和表单操作已验，真实 TUN 待验 |
-| 12net-b | 给受限后端配置独立可用的兜底，分别启动整理与对话；关闭 TUN 或代理核心，使所监控接口消失 / 关闭 | 本地检查约两秒内发现，立即作废一小时缓存、停止相关尝试并撤销工具权限，旧进程退出后才交给兜底；状态写网络异常原因，新后端拿到已完成写入；用户点击“停止”仍结束任务，不触发网络接手 | `test/network-policy.test.ts` 假接口 + 真 ACP 进程；真实系统事件待验 |
-| 12net-c | 出口地区 / IP 不符合允许列表，手动指定这个后端；再选择“只限制新执行”；故障后恢复 TUN | 手动指定同样不能绕过网络条件；按兜底设置切换或说明失败。只限制新执行时旧尝试不被打断。恢复时立即重查出口并连续确认两次，已经切换的任务不迁回；两项允许列表都填时同时满足 | `test/network-policy.test.ts` |
-| 12net-d | 开启 IPv6 检查，使用同一目标的 AAAA；模拟默认出口合规但 IPv6 出口地区不符，再模拟无 AAAA、连接失败和地区未知 | 只在已观察到的出口违反地区 / IP 要求时限制后端并按设置中止；无法确认时允许默认路径继续。保留目标 Host、SNI 和证书校验，指定代理时不改直连；显示检查时间和未完成范围 | `test/network-policy.test.ts`、`test/network-diagnostics.test.ts` |
+| 12net-a | 设置 → 后端与模型 → 通用 添加“网络条件”，选受限后端、系统路由和 TUN 接口，填写检测地址与允许地区，保存后点“现在检查” | 列出出口、地区、检查时间和原因；默认有效一小时；有效期内连续启动任务不重复请求出口服务，手动检查可刷新；未绑定后端照常使用 | `test/kernel/agent/sandbox/network-policy.test.ts`；1440 / 390 界面和表单操作已验，真实 TUN 待验 |
+| 12net-b | 给受限后端配置独立可用的兜底，分别启动整理与对话；关闭 TUN 或代理核心，使所监控接口消失 / 关闭 | 本地检查约两秒内发现，立即作废一小时缓存、停止相关尝试并撤销工具权限，旧进程退出后才交给兜底；状态写网络异常原因，新后端拿到已完成写入；用户点击“停止”仍结束任务，不触发网络接手 | `test/kernel/agent/sandbox/network-policy.test.ts` 假接口 + 真 ACP 进程；真实系统事件待验 |
+| 12net-c | 出口地区 / IP 不符合允许列表，手动指定这个后端；再选择“只限制新执行”；故障后恢复 TUN | 手动指定同样不能绕过网络条件；按兜底设置切换或说明失败。只限制新执行时旧尝试不被打断。恢复时立即重查出口并连续确认两次，已经切换的任务不迁回；两项允许列表都填时同时满足 | `test/kernel/agent/sandbox/network-policy.test.ts` |
+| 12net-d | 开启 IPv6 检查，使用同一目标的 AAAA；模拟默认出口合规但 IPv6 出口地区不符，再模拟无 AAAA、连接失败和地区未知 | 只在已观察到的出口违反地区 / IP 要求时限制后端并按设置中止；无法确认时允许默认路径继续。保留目标 Host、SNI 和证书校验，指定代理时不改直连；显示检查时间和未完成范围 | `test/kernel/agent/sandbox/network-policy.test.ts`、`test/kernel/http/network-diagnostics.test.ts` |
 | 12net-e | 启用 DNS 配置检查，指定预期 DNS 与测试 Mihomo 配置，修改 / 删除文件；让第一 DoH 返回 429，备用服务成功，之后再查并改变网络和时间 | 配置风险只提示，不因未知中断运行；配置变化重查。AAAA 并发合并、按 TTL 缓存，网络变化分开缓存；429 按 Retry-After 退避并切换服务，常见内部名称不发到公网服务。Windows 无 curl 也可探测，接口 DNS 读取失败有默认解析器后备 | 两个网络测试文件；Windows 真机待验 |
 | 12i | 在新飞书话题里让主助手继续旧工作话题里的多 Agent 工作 | 专家在新话题轮次继续（接原 Agent 会话），报告与协调回复只发新话题；旧话题已排队的轮次取消；编码到上限的交接和补拉完成通知也在新话题；超长思考正常分段显示 | 2026-10-21 测试覆盖（fork、cancellation、handoff 跟随） |
 | 12l | 装好豆包 CLI 并 `doubao login`，Agent 页对“豆包 (CLI)”点“检测模型”，选一个模型和强度后让主助手“查一下我有哪些空间，再记住一条偏好” | 列出账号可用的模型和每个模型的强度，检测不在豆包历史里新建对话；回答列出空间，记忆写进 personal（运行里有 `omem tool` 调用）；同一会话追问能接上文 | 2026-10-31 本机 Windows 真机通过（8 个模型；两轮续聊；ask 写入记忆） |
-| 12l1 | 豆包 CLI 检测模型后，档案默认值或自动选型仍使用同模型的旧拼法（空格、连字符、大小写不同），分别开始和继续一轮 | 启动参数使用检测列表里的原名，保留思考强度，不改写档案；未匹配的名称仍由 CLI 报错，不擅自换模型 | 2026-11-16 `test/doubao-cli.test.ts` 回归；真实 CLI 用不存在的会话验证：旧拼法被模型校验拒绝，匹配后通过模型校验、到达会话查找，未新建对话 |
+| 12l1 | 豆包 CLI 检测模型后，档案默认值或自动选型仍使用同模型的旧拼法（空格、连字符、大小写不同），分别开始和继续一轮 | 启动参数使用检测列表里的原名，保留思考强度，不改写档案；未匹配的名称仍由 CLI 报错，不擅自换模型 | 2026-11-16 `test/adapters/backends/doubao/doubao-cli.test.ts` 回归；真实 CLI 用不存在的会话验证：旧拼法被模型校验拒绝，匹配后通过模型校验、到达会话查找，未新建对话 |
 | 12m | 在授权了豆包 OpenAPI 的机器上用豆包 CLI 跑一次后台任务（如巡检），再看 `doubao --list` | 这次运行的对话不在列表里；聊天会话里的对话保留，聊天换成新会话后旧的消失；没有授权的机器上运行里提示“留在豆包历史里” | 2026-11-03 真机通过（CLI 2.31.2）：保留会话两轮续聊成功，调用会话退役后列表消失；CLI / OpenAPI 单次任务均自动删除，删除接口 HTTP 200 / code 0，查询为 HTTP 404 / code 3440008；未授权提示有测试覆盖 |
-| 12m1 | OpenAPI 已创建会话后，模拟消息流 HTTP 503 或 `message.failed` | 单次运行删除新建的会话，报出原始失败；续聊和明确保留的会话不删除 | 2026-11-03 假接口回归通过（`test/doubao.test.ts`） |
+| 12m1 | OpenAPI 已创建会话后，模拟消息流 HTTP 503 或 `message.failed` | 单次运行删除新建的会话，报出原始失败；续聊和明确保留的会话不删除 | 2026-11-03 假接口回归通过（`test/adapters/backends/doubao/doubao.test.ts`） |
 | 12m2 | 豆包 CLI 单次任务已创建会话时退出 omem 进程，再启动；另模拟删除接口暂时失败 | 已登记的临时会话仍在清理清单里；原 omem 进程存活时不碰，进程已退出但云端仍在执行时等待 idle 后删除；接口失败保留记录按分钟重试，继续用原应用；明确续聊或保留的会话不入清单，账号中的其他历史不处理 | 2026-11-05 回归通过；真实 CLI 子进程退出后先查到 in_progress，恢复清理后 OpenAPI 为 404 / 3440008、CLI 列表消失 |
 | 12m3 | ACP 单次任务或后台池拿到会话 ID 后退出宿主并重新启动；后端分别声明删除、只配置归档命令；另让编码或复看评审因上下文上限换新会话 | 登记和重试与豆包共用；优先协议删除，没有协议能力才用归档命令；恢复时不碰活进程持有的临时会话及需续聊的保留会话；替换后的旧会话退役。命令或身份配置变化时保留失败记录，不换身份执行 | 2026-11-05 子进程退出、协议优先、归档回退、失败重试、保留与评审轮换回归通过；真实 Codex / TraeX 均验证：任务正常完成归档；回答已产生时退出宿主，恢复后 archived 从 0 变为 1 |
 | 12i | Codex 额度用完后（设了兜底，比如豆包或 TraeX）给助手发一句话、触发一次整理 | 这一轮状态里有“codex 的额度用完了，<时间> 前自动改用其他后端”和“改用 …”，回答照常给出；之后的运行不再先试 Codex；设置 → 后端与模型 → 并行 的“额度用完”列出 codex 和恢复时间，点“现在恢复使用”后又会选它 | 2026-11-04 测试覆盖，真机待验 |
-| 12i-agy | 先用额度充足的模型开始对话，更新缓存到 97.6%（阈值 95%）后追问；重复手动指定和无替代的情形。再模拟 ACP 正常结束但最后只发 `Individual quota reached` 与重置倒计时 | 自动续聊在原对话换可用后端，状态写明额度原因；手动指定或无替代时仍用原后端。额度告警不作为答案，当前轮走兜底并按倒计时标记用完 | `test/quota.test.ts`（假 ACP） |
-| 12i-refusal | Claude Code 后端、另有兜底时，发一个会被风控拦下的请求（或用假 ACP 的 `FAKE_REFUSAL=1`） | 这一轮状态里有“… 触发了风控，拒绝回答这次请求（…）”和“改用 …”；回答由兜底后端给出，不含 `API Error` 原文，末尾一句写明改由谁回答；之后的运行照常先试 Claude，额度用完列表里没有它；没有可换的后端时运行失败，错误写明触发了风控 | `test/quota.test.ts`（假 ACP），真机待验 |
+| 12i-agy | 先用额度充足的模型开始对话，更新缓存到 97.6%（阈值 95%）后追问；重复手动指定和无替代的情形。再模拟 ACP 正常结束但最后只发 `Individual quota reached` 与重置倒计时 | 自动续聊在原对话换可用后端，状态写明额度原因；手动指定或无替代时仍用原后端。额度告警不作为答案，当前轮走兜底并按倒计时标记用完 | `test/kernel/agent/backends/quota.test.ts`（假 ACP） |
+| 12i-refusal | Claude Code 后端、另有兜底时，发一个会被风控拦下的请求（或用假 ACP 的 `FAKE_REFUSAL=1`） | 这一轮状态里有“… 触发了风控，拒绝回答这次请求（…）”和“改用 …”；回答由兜底后端给出，不含 `API Error` 原文，末尾一句写明改由谁回答；之后的运行照常先试 Claude，额度用完列表里没有它；没有可换的后端时运行失败，错误写明触发了风控 | `test/kernel/agent/backends/quota.test.ts`（假 ACP），真机待验 |
 | 12i | Codex 额度用完后（设了兜底，比如豆包或 TraeX）给助手发一句话、触发一次整理 | 这一轮状态里有“codex 的额度用完了，<时间> 前自动改用其他后端”和“改用 …”，回答照常给出；之后的运行不再先试 Codex；设置 → AI → 并行 的“额度用完”列出 codex 和恢复时间，点“现在恢复使用”后又会选它 | 2026-11-04 测试覆盖，真机待验 |
-| 12h-http | 用假云端会话分别模拟只支持 GET、首个 GET 的 Authorization 值错误或为空、Authorization 被丢弃、缺少 JSON、缺少回执，以及带头 POST 和无头 GET 参数调用成功。本人确认后点名后端，开启 message，调用允许工具，再尝试跨空间、换运行、超次数和全部作废 | 具有 settings.manage 的自定义角色可保存普通设置。读写响应均省略全局令牌，提交替换值后本机令牌保持原值。修改登录配置和撤销云端凭据均返回 403。默认说明不变。经回环代理改写 Host 并转发，保留或省略来源头，四个管理接口均向无凭据请求返回 401。分别从主干和云端的 162 号库升级，核对投递、通知、出网和用量索引，读取管理状态并比对投递记录和用量。让两个进程交错升级两类库，同名手工本人令牌在两个进程均可鉴权。从已有云端用量表的合并前或合并后版本升级，遗留探测令牌失效，同名成员令牌、其他客户端令牌及其他名称的本人令牌仍有效。无全局令牌时，本机 CLI 可发起探测。中断 CLI 后验证未使用的凭据只限探测，60 秒后失效；正常核销后也无法再次使用。按部署白名单经代理走通带头及 URL 两条链路。确认后运行记录显示 http，查询结果和成员权限一致，单次地址不能复用。拒绝有原因，审计及运行记录无明文凭据 | `test/cloud-probe.test.ts`、`test/cloud-tools.test.ts`、`test/cloud-http.test.ts`、`test/prompt-budget.test.ts` |
-| 12h4 | 回复流异常断开、五次重连失败、长时间无帧；设置短总时限；续聊遇到自己的或其他运行的 409；产生文档和文件 | 带 Last-Event-ID 重连；失败每十五秒读消息直至终态；会话仍在运行时继续等；到总时限中断。自己的旧回复先等，十分钟后中断重发，其他冲突走可重试错误。完整文本帧覆盖 delta；每个产物写审计，运行详情返回名称、类型和原链接 | `test/doubao.test.ts` |
-| 12h3 | 成员在账号页授权豆包后运行，关掉功能再运行；本人分别用两种令牌来源；访客提问；点名不在允许类别内的后端或使用 cloud:false 档案；取消后重启恢复清理 | 成员只使用自己的令牌；本人独立令牌优先；无授权与访客不进入豆包候选；点名同样跳过并记录原因；角色 AI 组使用成员自己的云端授权，不依赖本人的令牌或本机沙箱；清理始终使用创建者令牌 | `test/doubao-auth.test.ts`、`test/policy-routing.test.ts` |
-| 12h3-reason | 候选分别因类别不符、没有豆包授权或缺少工具被跳过；类别和工具限制同时命中；原后端受类别和工具限制时选择备选；写作类别使用 AI 组，豆包未授权或已关闭功能，组内另有两个可用本机后端；另将未授权豆包只放进旧候选列表 | 选型记录 left 或 excluded 保留实际原因；组内本机候选保持原顺序，excluded 显示“没有授权豆包云端 AI”；类别和授权原因优先于工具文案；只有工具约束失败时写“本次任务需要 omem 工具”；被拦下的候选和原后端均不进入模型选项 | `test/choose-ai.test.ts` |
-| 12h3-tests | 检查选型测试目录并运行常设回归 | 计数临时测试 `test/tmp-eligibility-count.test.ts` 已删除；常设用例仍覆盖本机候选顺序及豆包授权提示 | 2026-12-06；`test/choose-ai.test.ts` |
-| 12h2-fixtures | 从编码运行环境执行假豆包 CLI；模拟本机没有 OpenAPI 授权 | 假 CLI 不继承外部运行的令牌和地址；缺创建者授权时提示原因，保留 attempts=1 和 retry_at 的清理队列，等待授权后重试 | `test/doubao-cli.test.ts` |
-| 12h2-ticket | L1 确认后假模型只用宿主提示的票调用带头 HTTP 或一次性 URL；L2 只给票、只给身份、票与他人身份、票与本人身份；用轻量 CLI whoami/tool、直接工具和 omem_call；到期后拿新身份或拿不到；切换 cloudCommands 并派命令写操作 | L1 只凭票可调用配置与角色共有的工具，确认说明与协议一致；L2 只有票或错人拒绝并记失败；只有身份记 peer-agent；同人可用本轮全部角色工具且记事件，票在输出日志打码；绑定失败本轮退回材料；新身份续期，缺新身份降一级；只读候选按开关变化，需审批的写操作排除云端，运行显示 cloudExecution | `test/doubao-cloud-p2.test.ts`、`test/cloud-http.test.ts`、`test/run-git-http.test.ts` |
-| 12h3-code | 假 OpenAPI 选中 L3 编码，push 后结束或交单项；工作区脏、分叉、切分支；取消、失败、重启后接回、未保存工具票的旧回复续读；只读票评审提交结论，尝试推其他分支、自动署名和临时文件；L2、关闭 Git、多仓库和显式类别限制 | 写票只推交办分支，宿主导回后继续检查评审；导回失败保留 omem-cloud 分支、报告原因；失败取消撤票删仓库，接回前取消或失败同样收回已推的提交；重启保留原票哈希、作用域和交换仓库，读原回复且不延长总时限；旧轮次无工具票时直接续读，之后开启工具也不补发票；只读票 push 拒绝，现有评审工具可交结果，同后端按模型族错开 | `test/doubao-cloud-p3.test.ts`、`test/doubao-restart.test.ts`、`test/run-git-http.test.ts`、`test/review-cross-family.test.ts` |
-| 12h3-role-git | tech-designer 和 business-analyst 在单个绑定工作区中选中 L3；req-splitter 和方案评估没有工作区；只有本机目录、没有绑定工作区；编码角色显式设 writes:true | 设计和编码前检查拿只读票，clone 成功、push 拒绝，宿主工作区不变；无工作区的拆需求和方案评估正常调用云端工具，票无 Git 权限、不开交换仓库；未绑定的本机目录不派到云端；允许写入的编码角色拿写票并导回提交 | `test/doubao-cloud-p3.test.ts` |
-| 12h3-probe | 开启 Git 交换，完成 L2 后执行临时仓库 clone、提交、push；分别缺 git、node、npx、CLI，身份错误，没有 push、文件错误、作者错误或会话失败 | 只有宿主核对提交与作者后升 L3；显示环境和 Git 结果，确认说明包含代码进入云端与 origin 推送由本人确认；失败撤票、删除探测仓库，不动真实工作区 | `test/doubao-cloud-p3.test.ts` |
-| 12h3-web | 本人带令牌打开 设置 → 安全 → 云端后端调工具、后端与模型的豆包一块，成员打开账号页；有一条已确认的 L2 和一条等确认的 L3；点确认；豆包一块切“按级别默认 / 自己选”、开关“只读任务用云端的命令行”；后端额度是软额度且用完、负载读数新鲜或过期；打开一轮带 cloudExecution、gitExchange（retained）和两件产物的运行 | 两处都并排显示生效中和最近一次探测（时间、身份来源、有效期、环境、Git 往返、原因）；确认 L3 前弹出的说明与服务端 `confirmation` 一字不差，取消则不提交；任务类别默认时显示按级别算出的类别，自己选后整份保存档案的 `allowClasses`，改回默认时去掉该字段；额度行显示“额度用完·仍可用”和“模型 负载 N% · 排队 M”，过期读数不显示数值；运行页写“在豆包云端执行，命令未经 omem 审批”，导回写原因和 `omem-cloud/<运行>`，产物只链 http/https；1440 / 390 无溢出 | `test/web-cloud-levels.test.ts`；`scripts/doc-screens.ts --serve` 的演示数据 |
-| 12h2-probe | 假沙箱回调环境，逐来源 whoami；分别认成令牌主人、他人和漏环境；本人确认；连续三轮失败；已确认 L2 的身份样本过期后一轮失败 | 按后端和用户记录 L0–L2、来源、到期、环境与原因；他人不升 L2；升级需确认，三轮失败降一级且只通知一次；样本过期仍是 L2，一轮失败只计一次（2026-12-08 起不定时重探） | `test/doubao-cloud-p2.test.ts`、`test/cloud-probe.test.ts` |
-| 12h8-doubao-ask | 三个成员：一个授权了豆包、一个用飞书登录过但没授权、一个没登录；本人请他们授权，同一周再点一次，八天后再点 | 给两个没授权的人发通知（没登录过的也发：链接就是飞书登录），链接带 `features=doubao`，正文提到账号页的探测；记一条 `doubao.ask-members` 审计；一周内再点不发，八天后再发；授权过的人从不发 | `test/doubao-members.test.ts` |
-| 12h9-doubao-shared | 本人探测并确认豆包 L2；一个授权了豆包的成员和一个没授权的成员各打开账号页，再各发一个会派到豆包的任务；之后停用一个启用中的插件 | 授权的成员看到 L2 和“由主人统一探测和确认”，没有探测、确认按钮，任务按 L2 跑；没授权的看到“还没授权豆包云端 AI”；身份一栏不显示有效期；停用插件后级别变 L0，本人收到一条“…的确认失效了”通知，写明“启用的插件变了：去掉 …”，同一原因只通知一次 | `test/doubao-cloud-p2.test.ts`，真机待验 |
-| 12h8-effort-fit | 列表里只有 none / low / high / max 的模型配了 medium；配了 xhigh；配了列表里有的 high；点名严格强度 | medium 换成 high、xhigh 换成 max，运行事件说明换了；high 不变；严格强度不换 | `test/models.test.ts` |
-| 12h8-card-topic | 话题里的对话，本人在卡片上点了一个选项开始下一轮 | 中途的进展卡回复在同一个话题里（`reply_in_thread`），答完更新成最终内容，不出现在群的顶层 | `test/say.test.ts` |
-| 12h8-login-check | 插件声明了 `check`、没有 `outcome`；Agent 报告一次失败是登录过期，检查说登录有效；再报告一次，检查说过期 | 第一次不标过期、不发通知、回复说登录检查通过、失败另有原因；第二次按登录过期处理 | `test/credential-report.test.ts` |
-| 12h8-between-turns | 会话已经开始、还没有哪一轮在跑时，登记命令经命令入口要登录、结束后报结果；之后在一轮里跑同一条命令 | 两轮之间的被拒（说明是后端自己跑的），结果不判、不标过期、不发通知；在一轮里照常处理 | `test/credential-report.test.ts` |
-| 12h2-identity | 假插件声明云端身份，执行 whoami 并重复使用探测 ID；传错来源、失效凭据或只有票 | 返回 authenticator、用户和有效期；ID 仅用一次，错误凭据拒绝，宿主不执行插件命令 | `test/cloud-identity.test.ts` |
-| 12h2 | 选豆包 OpenAPI 的模型与有效 / 无效思考强度，创建后续聊；设项目名或空字符串；发送超过 60,000 字提示；用旧授权运行 | 建会话顶层和续聊事件携带模型 ID，仅发送模型支持的强度；项目先列后建并在本机复用 ID；长提示为 Markdown 文件和一句说明；缺模型或项目权限时提示重新授权并继续回答；缺模型权限而本机有豆包命令行时，列表取自命令行，`3440001` 的 ID 去掉、接受的 ID 试完即删会话，六小时内不再试 | `test/doubao.test.ts` |
-| 12h1 | 豆包聊天第二轮恢复已失效的会话；临时任务恢复失效后分别让新会话成功和读流失败；另在创建或恢复请求发出后取消 | 聊天的新会话收到背景、历史和本轮消息，轮数从 1 开始。对提供完整私聊材料且要求保留会话的调用，恢复失败后重发常驻说明及私聊材料，返回的新会话可接着使用。临时任务结束时只删除新建的会话。恢复请求立即取消。创建请求发出后取消，30 秒请求期限内若收到 ID，立即中断并清理该会话，删除失败由队列重试。回执超时可按运行里的创建请求 UUID 核对 | `test/doubao.test.ts` |
+| 12h-http | 用假云端会话分别模拟只支持 GET、首个 GET 的 Authorization 值错误或为空、Authorization 被丢弃、缺少 JSON、缺少回执，以及带头 POST 和无头 GET 参数调用成功。本人确认后点名后端，开启 message，调用允许工具，再尝试跨空间、换运行、超次数和全部作废 | 具有 settings.manage 的自定义角色可保存普通设置。读写响应均省略全局令牌，提交替换值后本机令牌保持原值。修改登录配置和撤销云端凭据均返回 403。默认说明不变。经回环代理改写 Host 并转发，保留或省略来源头，四个管理接口均向无凭据请求返回 401。分别从主干和云端的 162 号库升级，核对投递、通知、出网和用量索引，读取管理状态并比对投递记录和用量。让两个进程交错升级两类库，同名手工本人令牌在两个进程均可鉴权。从已有云端用量表的合并前或合并后版本升级，遗留探测令牌失效，同名成员令牌、其他客户端令牌及其他名称的本人令牌仍有效。无全局令牌时，本机 CLI 可发起探测。中断 CLI 后验证未使用的凭据只限探测，60 秒后失效；正常核销后也无法再次使用。按部署白名单经代理走通带头及 URL 两条链路。确认后运行记录显示 http，查询结果和成员权限一致，单次地址不能复用。拒绝有原因，审计及运行记录无明文凭据 | `test/kernel/agent/cloud/cloud-probe.test.ts`、`test/kernel/agent/cloud/cloud-tools.test.ts`、`test/kernel/agent/cloud/cloud-http.test.ts`、`test/kernel/agent/prompt-budget.test.ts` |
+| 12h4 | 回复流异常断开、五次重连失败、长时间无帧；设置短总时限；续聊遇到自己的或其他运行的 409；产生文档和文件 | 带 Last-Event-ID 重连；失败每十五秒读消息直至终态；会话仍在运行时继续等；到总时限中断。自己的旧回复先等，十分钟后中断重发，其他冲突走可重试错误。完整文本帧覆盖 delta；每个产物写审计，运行详情返回名称、类型和原链接 | `test/adapters/backends/doubao/doubao.test.ts` |
+| 12h3 | 成员在账号页授权豆包后运行，关掉功能再运行；本人分别用两种令牌来源；访客提问；点名不在允许类别内的后端或使用 cloud:false 档案；取消后重启恢复清理 | 成员只使用自己的令牌；本人独立令牌优先；无授权与访客不进入豆包候选；点名同样跳过并记录原因；角色 AI 组使用成员自己的云端授权，不依赖本人的令牌或本机沙箱；清理始终使用创建者令牌 | `test/adapters/backends/doubao/doubao-auth.test.ts`、`test/kernel/agent/backends/policy-routing.test.ts` |
+| 12h3-reason | 候选分别因类别不符、没有豆包授权或缺少工具被跳过；类别和工具限制同时命中；原后端受类别和工具限制时选择备选；写作类别使用 AI 组，豆包未授权或已关闭功能，组内另有两个可用本机后端；另将未授权豆包只放进旧候选列表 | 选型记录 left 或 excluded 保留实际原因；组内本机候选保持原顺序，excluded 显示“没有授权豆包云端 AI”；类别和授权原因优先于工具文案；只有工具约束失败时写“本次任务需要 omem 工具”；被拦下的候选和原后端均不进入模型选项 | `test/kernel/agent/backends/choose-ai.test.ts` |
+| 12h3-tests | 检查选型测试目录并运行常设回归 | 计数临时测试 `test/tmp-eligibility-count.test.ts` 已删除；常设用例仍覆盖本机候选顺序及豆包授权提示 | 2026-12-06；`test/kernel/agent/backends/choose-ai.test.ts` |
+| 12h2-fixtures | 从编码运行环境执行假豆包 CLI；模拟本机没有 OpenAPI 授权 | 假 CLI 不继承外部运行的令牌和地址；缺创建者授权时提示原因，保留 attempts=1 和 retry_at 的清理队列，等待授权后重试 | `test/adapters/backends/doubao/doubao-cli.test.ts` |
+| 12h2-ticket | L1 确认后假模型只用宿主提示的票调用带头 HTTP 或一次性 URL；L2 只给票、只给身份、票与他人身份、票与本人身份；用轻量 CLI whoami/tool、直接工具和 omem_call；到期后拿新身份或拿不到；切换 cloudCommands 并派命令写操作 | L1 只凭票可调用配置与角色共有的工具，确认说明与协议一致；L2 只有票或错人拒绝并记失败；只有身份记 peer-agent；同人可用本轮全部角色工具且记事件，票在输出日志打码；绑定失败本轮退回材料；新身份续期，缺新身份降一级；只读候选按开关变化，需审批的写操作排除云端，运行显示 cloudExecution | `test/adapters/backends/doubao/doubao-cloud-p2.test.ts`、`test/kernel/agent/cloud/cloud-http.test.ts`、`test/kernel/runs/git/run-git-http.test.ts` |
+| 12h3-code | 假 OpenAPI 选中 L3 编码，push 后结束或交单项；工作区脏、分叉、切分支；取消、失败、重启后接回、未保存工具票的旧回复续读；只读票评审提交结论，尝试推其他分支、自动署名和临时文件；L2、关闭 Git、多仓库和显式类别限制 | 写票只推交办分支，宿主导回后继续检查评审；导回失败保留 omem-cloud 分支、报告原因；失败取消撤票删仓库，接回前取消或失败同样收回已推的提交；重启保留原票哈希、作用域和交换仓库，读原回复且不延长总时限；旧轮次无工具票时直接续读，之后开启工具也不补发票；只读票 push 拒绝，现有评审工具可交结果，同后端按模型族错开 | `test/adapters/backends/doubao/doubao-cloud-p3.test.ts`、`test/adapters/backends/doubao/doubao-restart.test.ts`、`test/kernel/runs/git/run-git-http.test.ts`、`test/loops/coding/review/review-cross-family.test.ts` |
+| 12h3-role-git | tech-designer 和 business-analyst 在单个绑定工作区中选中 L3；req-splitter 和方案评估没有工作区；只有本机目录、没有绑定工作区；编码角色显式设 writes:true | 设计和编码前检查拿只读票，clone 成功、push 拒绝，宿主工作区不变；无工作区的拆需求和方案评估正常调用云端工具，票无 Git 权限、不开交换仓库；未绑定的本机目录不派到云端；允许写入的编码角色拿写票并导回提交 | `test/adapters/backends/doubao/doubao-cloud-p3.test.ts` |
+| 12h3-probe | 开启 Git 交换，完成 L2 后执行临时仓库 clone、提交、push；分别缺 git、node、npx、CLI，身份错误，没有 push、文件错误、作者错误或会话失败 | 只有宿主核对提交与作者后升 L3；显示环境和 Git 结果，确认说明包含代码进入云端与 origin 推送由本人确认；失败撤票、删除探测仓库，不动真实工作区 | `test/adapters/backends/doubao/doubao-cloud-p3.test.ts` |
+| 12h3-web | 本人带令牌打开 设置 → 安全 → 云端后端调工具、后端与模型的豆包一块，成员打开账号页；有一条已确认的 L2 和一条等确认的 L3；点确认；豆包一块切“按级别默认 / 自己选”、开关“只读任务用云端的命令行”；后端额度是软额度且用完、负载读数新鲜或过期；打开一轮带 cloudExecution、gitExchange（retained）和两件产物的运行 | 两处都并排显示生效中和最近一次探测（时间、身份来源、有效期、环境、Git 往返、原因）；确认 L3 前弹出的说明与服务端 `confirmation` 一字不差，取消则不提交；任务类别默认时显示按级别算出的类别，自己选后整份保存档案的 `allowClasses`，改回默认时去掉该字段；额度行显示“额度用完·仍可用”和“模型 负载 N% · 排队 M”，过期读数不显示数值；运行页写“在豆包云端执行，命令未经 omem 审批”，导回写原因和 `omem-cloud/<运行>`，产物只链 http/https；1440 / 390 无溢出 | `test/kernel/agent/cloud/web-cloud-levels.test.ts`；`scripts/doc-screens.ts --serve` 的演示数据 |
+| 12h2-probe | 假沙箱回调环境，逐来源 whoami；分别认成令牌主人、他人和漏环境；本人确认；连续三轮失败；已确认 L2 的身份样本过期后一轮失败 | 按后端和用户记录 L0–L2、来源、到期、环境与原因；他人不升 L2；升级需确认，三轮失败降一级且只通知一次；样本过期仍是 L2，一轮失败只计一次（2026-12-08 起不定时重探） | `test/adapters/backends/doubao/doubao-cloud-p2.test.ts`、`test/kernel/agent/cloud/cloud-probe.test.ts` |
+| 12h8-doubao-ask | 三个成员：一个授权了豆包、一个用飞书登录过但没授权、一个没登录；本人请他们授权，同一周再点一次，八天后再点 | 给两个没授权的人发通知（没登录过的也发：链接就是飞书登录），链接带 `features=doubao`，正文提到账号页的探测；记一条 `doubao.ask-members` 审计；一周内再点不发，八天后再发；授权过的人从不发 | `test/adapters/backends/doubao/doubao-members.test.ts` |
+| 12h9-doubao-shared | 本人探测并确认豆包 L2；一个授权了豆包的成员和一个没授权的成员各打开账号页，再各发一个会派到豆包的任务；之后停用一个启用中的插件 | 授权的成员看到 L2 和“由主人统一探测和确认”，没有探测、确认按钮，任务按 L2 跑；没授权的看到“还没授权豆包云端 AI”；身份一栏不显示有效期；停用插件后级别变 L0，本人收到一条“…的确认失效了”通知，写明“启用的插件变了：去掉 …”，同一原因只通知一次 | `test/adapters/backends/doubao/doubao-cloud-p2.test.ts`，真机待验 |
+| 12h8-effort-fit | 列表里只有 none / low / high / max 的模型配了 medium；配了 xhigh；配了列表里有的 high；点名严格强度 | medium 换成 high、xhigh 换成 max，运行事件说明换了；high 不变；严格强度不换 | `test/kernel/agent/backends/models.test.ts` |
+| 12h8-card-topic | 话题里的对话，本人在卡片上点了一个选项开始下一轮 | 中途的进展卡回复在同一个话题里（`reply_in_thread`），答完更新成最终内容，不出现在群的顶层 | `test/loops/chat/say.test.ts` |
+| 12h8-login-check | 插件声明了 `check`、没有 `outcome`；Agent 报告一次失败是登录过期，检查说登录有效；再报告一次，检查说过期 | 第一次不标过期、不发通知、回复说登录检查通过、失败另有原因；第二次按登录过期处理 | `test/kernel/agent/credentials/credential-report.test.ts` |
+| 12h8-between-turns | 会话已经开始、还没有哪一轮在跑时，登记命令经命令入口要登录、结束后报结果；之后在一轮里跑同一条命令 | 两轮之间的被拒（说明是后端自己跑的），结果不判、不标过期、不发通知；在一轮里照常处理 | `test/kernel/agent/credentials/credential-report.test.ts` |
+| 12h2-identity | 假插件声明云端身份，执行 whoami 并重复使用探测 ID；传错来源、失效凭据或只有票 | 返回 authenticator、用户和有效期；ID 仅用一次，错误凭据拒绝，宿主不执行插件命令 | `test/kernel/identity/cloud-identity.test.ts` |
+| 12h2 | 选豆包 OpenAPI 的模型与有效 / 无效思考强度，创建后续聊；设项目名或空字符串；发送超过 60,000 字提示；用旧授权运行 | 建会话顶层和续聊事件携带模型 ID，仅发送模型支持的强度；项目先列后建并在本机复用 ID；长提示为 Markdown 文件和一句说明；缺模型或项目权限时提示重新授权并继续回答；缺模型权限而本机有豆包命令行时，列表取自命令行，`3440001` 的 ID 去掉、接受的 ID 试完即删会话，六小时内不再试 | `test/adapters/backends/doubao/doubao.test.ts` |
+| 12h1 | 豆包聊天第二轮恢复已失效的会话；临时任务恢复失效后分别让新会话成功和读流失败；另在创建或恢复请求发出后取消 | 聊天的新会话收到背景、历史和本轮消息，轮数从 1 开始。对提供完整私聊材料且要求保留会话的调用，恢复失败后重发常驻说明及私聊材料，返回的新会话可接着使用。临时任务结束时只删除新建的会话。恢复请求立即取消。创建请求发出后取消，30 秒请求期限内若收到 ID，立即中断并清理该会话，删除失败由队列重试。回执超时可按运行里的创建请求 UUID 核对 | `test/adapters/backends/doubao/doubao.test.ts` |
 | 12h | `omem doubao status` 显示「助理机器人」有豆包权限未授权，`omem doubao auth` 飞书确认后再查为已授权；用 doubao 后端问“1+1”得到回复，同一会话追问能记得上文；令牌过期自动刷新 | 2026-10-21 在一台设备机器上真机通过（授权 + 两轮对话 4 秒/轮、续聊记忆、刷新单测） |
 | 12h-scopes | 飞书应用只开通了部分豆包权限时运行 `omem doubao status`、`omem doubao auth`，再打开 设置 → 飞书 → 机器人权限与事件 点“检查” | 命令分别列出缺的必需权限和可选权限（选模型、项目、附件、会话列表要用），给出一条开发者后台链接，一次申请全部缺的豆包权限（用户身份）；设置页“成员连接飞书”一行在缺的权限下面有“在开发者后台申请这些权限”链接；开通并发布后再查不再列出 | 测试覆盖（假开放平台接口）；真机待验 |
 | 12g | Agent 页对 TraeX 点“检测模型”，再分别选 gpt-6.1-sol 和 Doubao-Seed-Evolving | gpt-6.1-sol 列出 low/medium/high/xhigh；Doubao-Seed-Evolving 显示没有思考强度设置；服务端排队时飞书思考气泡显示“模型排队中，前方约 N 位”，排完显示等待时长，排队时间不触发空闲超时 | 2026-10-21 真实 TraeX 探测通过（22 个模型）；排队用假 Agent 测试，真机待遇到排队时验证 |
@@ -1711,15 +1725,15 @@ pnpm run dev                # 打开 http://localhost:5173
 
 | 12f | 材料页给一份旧方案选“仅检索”、一份模板选“忽略”，在过时的几行加标注“已过时，以 v2 为准”；再搜这个主题 | 模板不再出现；旧方案排在后面，命中过时段落时带标注；Agent 改不了本人定的档；`attention_rules` 存一条“某知识库目录都是历史资料”并应用后，目录下的旧材料变成仅检索 | 2026-10-25 测试覆盖，真机待验 |
 | 12f1 | 材料页（非代码仓库空间）展开“群聊”→ 某个群；展开一个飞书知识库到某篇文档；在一个机器人通知群的节点上选“忽略”，再在知识库的“历史归档”目录上选“仅检索” | 目录树一层一层加载，份数和色点随筛选变化；群下面按月份列出、图片收在“图片”里；知识库里没采集的子页面灰显，点“采集”后变成正常节点；设档后整个目录（含以后进来的月份）按这一档，检索不再出现通知群；单份上本人定过的档保持不变 | 2026-10-30 测试覆盖（假 lark-cli），真机待验 |
-| 12f2 | 个人空间里有十几篇别人分享的单篇知识库文档和几份定为“忽略”的材料，打开材料页；展开“零散的知识库文档”和最下面的“已忽略”；在“已忽略”里把一份改回“一般”；在筛选框输入一份已忽略文档的标题 | 顶层不再一篇文档一个知识库目录，这些文档都在“零散的知识库文档”里（悬停能看到所在知识库的名字）；忽略的不在原来的目录里，都在“已忽略”下按原目录层级列出，数字和材料总数对得上；改回“一般”后它回到原位，“已忽略”的数字减一；按标题筛选时能搜到已忽略的 | 2026-11-30 测试覆盖（`test/source-catalog.test.ts`），演示数据截图看过；真机待验 |
+| 12f2 | 个人空间里有十几篇别人分享的单篇知识库文档和几份定为“忽略”的材料，打开材料页；展开“零散的知识库文档”和最下面的“已忽略”；在“已忽略”里把一份改回“一般”；在筛选框输入一份已忽略文档的标题 | 顶层不再一篇文档一个知识库目录，这些文档都在“零散的知识库文档”里（悬停能看到所在知识库的名字）；忽略的不在原来的目录里，都在“已忽略”下按原目录层级列出，数字和材料总数对得上；改回“一般”后它回到原位，“已忽略”的数字减一；按标题筛选时能搜到已忽略的 | 2026-11-30 测试覆盖（`test/context/sources/source-catalog.test.ts`），演示数据截图看过；真机待验 |
 | 12f3 | 对一个混着别人的二手转让帖、接龙和业务方案的空间跑一次“整理 → 分级” | 转让帖、接龙这类这个空间不收的定为忽略并写了依据；对得上空间但只是历史背景的是“仅检索”而不是忽略；本人自己写的、点名本人的没有被忽略；任务里跟着链接带进来的文档带“跟着《…》里的链接带进来的” | 2026-11-30 常驻服务器个人空间第一批 150 份看过（忽略 2 份：一份名单、一份答题活动）；其余待验 |
-| 12f4 | 在一个主题空间的空间指南“范围”里写“流水账和例行通报不要”，亲手把两份周报定为忽略，再对这个空间跑“整理 → 分级” | 运行的任务里有“本人在这个空间定过的档”，列出那两份；同类的周报被定为忽略；没写范围、没定过例子的另一个空间里，流水账留在一般或仅检索 | 2026-11-30 任务文本测试覆盖（`test/attention.test.ts`）；真实模型效果待验 |
-| 12f5 | 后台并发数设为 12，同时给 5 个空间各开一个分级任务 | 同时在跑的分级是 4 批（运行页排队原因写“等存量整理空位：同时最多 4 个”），各空间轮着推进；新材料的整理不排在它们后面；默认模型的名额满了时有批次落在这个角色配的其他后端上 | 2026-11-30 测试覆盖槽数（`test/run-bulk-share.test.ts`）；常驻服务器待验 |
+| 12f4 | 在一个主题空间的空间指南“范围”里写“流水账和例行通报不要”，亲手把两份周报定为忽略，再对这个空间跑“整理 → 分级” | 运行的任务里有“本人在这个空间定过的档”，列出那两份；同类的周报被定为忽略；没写范围、没定过例子的另一个空间里，流水账留在一般或仅检索 | 2026-11-30 任务文本测试覆盖（`test/context/sources/attention.test.ts`）；真实模型效果待验 |
+| 12f5 | 后台并发数设为 12，同时给 5 个空间各开一个分级任务 | 同时在跑的分级是 4 批（运行页排队原因写“等存量整理空位：同时最多 4 个”），各空间轮着推进；新材料的整理不排在它们后面；默认模型的名额满了时有批次落在这个角色配的其他后端上 | 2026-11-30 测试覆盖槽数（`test/kernel/runs/run-bulk-share.test.ts`）；常驻服务器待验 |
 | 12f2 | 常驻服务器上 `omem peer call <它> lark-docs-refresh '{"metadataOnly":true,"unchecked":true}'`，完成通知后看材料页的知识库 | 之前在“知识库（位置还没读取）”下的文档归到各自的知识库和目录下；没有权限的上级显示为“（无权限或未读取的上级）” | 2026-10-30 已在常驻服务器上执行（1864 份读到位置，853 份无权限） |
 | 12f2b | 材料页展开一个你不是成员的知识库（只能看到别人共享出来的几篇） | 知识库按里面最上层的已知页面命名（“「X」所在的知识库”），读不到标题的目录显示“（无权限查看的目录）”；行菜单里“命名”改成你起的名字，加入这个知识库后再刷新目录，换成飞书给的名字 | 2026-10-31 测试覆盖，真机待验 |
 | 12f3 | 材料页点“待复核”；对一条 Agent 标的“有误”点确认，对另一条点否定；再搜这两段的内容 | 列表按命中次数排序，带被标段落的原文；确认的那段不再出现在检索里，否定的那段排序恢复，Agent 再标同一条会被拒绝；目录定级也在列表里，确认后变成你定的 | 2026-10-30 测试覆盖，真机待验 |
 | 12f4 | 改一篇已有标注的飞书文档（在被标段落前插几行），等更新检查重读；再把被标的那段删掉重读 | 第一次标注跟着那段移到新行号；第二次标注显示“原文已改动”，不再影响排序，出现在待复核里 | 2026-10-30 测试覆盖，真机待验 |
-| 12f4a | Agent 加了有误、关键等标注，触发 note-review | 一空间一运行；保留为 reviewed（0.8），撤回不生效，拿不准留给本人；reviewed 有误仍能被检索；漏交结论下次再排 | `test/note-review.test.ts` |
+| 12f4a | Agent 加了有误、关键等标注，触发 note-review | 一空间一运行；保留为 reviewed（0.8），撤回不生效，拿不准留给本人；reviewed 有误仍能被检索；漏交结论下次再排 | `test/context/sources/note-review.test.ts` |
 | 12f4b | 材料 → 待复核；恢复近 14 天被复核撤回的一条 | 展示待模型、保留、撤回数量；拿不准的附理由，恢复后 confirmed；设置可开关、改每批条数 | 同上；网页用演示数据验收 |
 | 12f5 | 常驻服务器上 `omem peer call <它> sources-merge-duplicates '{}'` 看列表，再 `'{"dryRun":false}'`；打开一条引用旧 docx 材料的记忆或页面，点引用 | 列出的是同一篇文档的 docx / wiki 两份；合并后材料页只剩知识库那份（标注和关注程度都在），旧引用打开的是知识库那份、行号对得上；再执行一次合并为 0；之后用 docx 链接导入同一篇文档不会再多出一份 | 待执行 |
 | 12f6 | 命令面板搜一句只在几份内容相同的文档里出现的话 | 只出现一条，下面有“另有 N 份相同内容”，展开能看到其余几份 | 2026-10-30 测试覆盖，真机待验 |
@@ -1752,9 +1766,9 @@ pnpm run dev                # 打开 http://localhost:5173
 | 16d1 | 一个档案有 29 条专属经验、同目录另有共享经验；另两个档案/角色目录各有 30 条以上，运行做梦 | 只数 active、kind=experience、agent 属于该档案的记忆；任务“经验太多的目录”按条数从多到少列出，默认每晚最多 2 个，每个最多 12 个标题；召回多的标题在前，无召回时新的在前；`dream.consolidate.perNight=0` 后不交目录 | `test/context/memory/dream-consolidate.test.ts` |
 | 16d2 | 做梦成功后次晚再跑；目录从 30 条增至 38、39 条；另试停用、删除它提炼的技能 | 不重复交未增长的目录，38 条仍跳过，39 条重交；技能还在（包括被停用）时不重交，删除后可重交；无法归纳而跳过的目录也等待增长；失败或取消不记交接、不占当晚额度 | 定向测试覆盖；真实模型的归纳效果待验 |
 | 16d3 | 做梦读取有几百条经验的档案目录，并 `save_skill(agent=原档案)` | `recall` 的 `limit` / `offset` 可读完整目录且不越过空间权限；技能直接生效并挂原档案，留下一条来源是做梦、可撤回的改动记录，不进 K1 候选，运行摘要列出技能名和目录（写着“已经生效”），原经验不删改；`omem peer call <设备> config` 含两个新设置 | 真实 ACP + MCP 假 Agent 测试覆盖保存与挂载；真实模型的提炼效果待验 |
-| 16e | 某空间只有 3 条待复核的 Agent 记忆（或材料标注），等整点的复核；之后攒到 10 条，或在 设置 → 定时任务 点“立即运行” | 整点不起复核；攒到 10 条、距上次复核满 24 小时，或手动运行时起一次；运行事件里有“复用后台会话” | `test/background-gates.test.ts`；热会话待常驻服务器上看 |
-| 16f | 订阅的群里隔几分钟有人发一句“好的”，过一会儿有人连发十几行 | 第一句排一次整理，排在 15 分钟后；之后的短句并进同一次、不提前；十几行进来后半分钟内开始，读的范围从第一句起；规则“优先采集”的群不等 | `test/background-gates.test.ts` |
-| 16g | 一天没用 omem 后看凌晨的做梦；另一晚只多了两三条记忆 | 没新东西的那晚运行安静结束，不起 dreamer，存量轮查的位置不动；只多两三条的那晚也安静结束，记下攒到多少再整理；满 7 天或手动运行时照常整理 | `test/background-gates.test.ts`、`test/proactive-material.test.ts` |
+| 16e | 某空间只有 3 条待复核的 Agent 记忆（或材料标注），等整点的复核；之后攒到 10 条，或在 设置 → 定时任务 点“立即运行” | 整点不起复核；攒到 10 条、距上次复核满 24 小时，或手动运行时起一次；运行事件里有“复用后台会话” | `test/kernel/agent/sessions/background-gates.test.ts`；热会话待常驻服务器上看 |
+| 16f | 订阅的群里隔几分钟有人发一句“好的”，过一会儿有人连发十几行 | 第一句排一次整理，排在 15 分钟后；之后的短句并进同一次、不提前；十几行进来后半分钟内开始，读的范围从第一句起；规则“优先采集”的群不等 | `test/kernel/agent/sessions/background-gates.test.ts` |
+| 16g | 一天没用 omem 后看凌晨的做梦；另一晚只多了两三条记忆 | 没新东西的那晚运行安静结束，不起 dreamer，存量轮查的位置不动；只多两三条的那晚也安静结束，记下攒到多少再整理；满 7 天或手动运行时照常整理 | `test/kernel/agent/sessions/background-gates.test.ts`、`test/loops/chat/proactive-material.test.ts` |
 | 16b | 记忆 → 不足：看“每晚整理”一行，点“立即整理一次” | 显示开关、下次时间、上次整理（链到运行）和存量整理写的经验记忆条数；关着且有不足时提示一次；整理报告里先处理了列出的几组存量经验（合并或撤回），第一次只看了最近 7 天 | 测试覆盖分组和时间窗；待在常驻服务器上手动跑一次 |
 
 ## 五、交办 Agent
@@ -1763,12 +1777,12 @@ pnpm run dev                # 打开 http://localhost:5173
 | --- | --- | --- | --- |
 | 17 | 运行页“交办”，或问答里说“在 omem 仓库里实现……” | 独立 worktree 编码 → 检查命令 → 独立评审 → 运行页显示 diff 和结论 → “应用到仓库”后变成未提交改动 | 演示仓库云端已验 |
 | REPO-01 | 运行 `git check-ignore .review-tmp/run.log .merge-review/run.log`、`git ls-files .review-tmp/ .merge-review/`、`git log HEAD -- .review-tmp/ .merge-review/`；以最新 `origin/main` 为基线检查新增提交的完整消息和 trailers，重放前后对照本次净改动与本地备份文件树 | 两个临时目录被忽略，跟踪列表和分支历史均无临时文件；分支只含本次功能提交及清理提交，旧历史不再带入，功能和其他主干改动保留；`Omem-Task` 标记完整，无自动署名或真实信息 | 2026-12-05 问法分支本地历史与文件树核对；类型检查及定向回归 |
-| IMP-01 | 编码交办一轮结束后 `improve_start`，固定指标、方向、最小增益；末行有整数、小数或文字中的数，再试无数字和失败命令 | 在指定仓库 worktree 量基线；只读最后一个非空行的最后一个数字，无效则拒建；多仓库要选 repo_space | `test/improve.test.ts` |
+| IMP-01 | 编码交办一轮结束后 `improve_start`，固定指标、方向、最小增益；末行有整数、小数或文字中的数，再试无数字和失败命令 | 在指定仓库 worktree 量基线；只读最后一个非空行的最后一个数字，无效则拒建；多仓库要选 repo_space | `test/loops/improve/improve.test.ts` |
 | IMP-02 | 改善后交 `improve_round`，再交没有改善的多个提交 | 改善留下；无效新增 revert 提交，原提交仍可查，树与最佳版本一致；Checks 保留在运行页 | 同上 |
 | IMP-03 | 改 `test/**`（含改了又还原）、检查失败、度量失败、不提交，以及两个方向的不足最小增益 | 分别 protected / broken / nothing / reverted，空轮也计预算和停滞；测试用临时 Git 仓库 | 同上 |
 | IMP-04 | 达标、预算一轮、连续四轮未留下、超过时限 | 宿主停止并发 later 报告，含基线到最佳、留下和未留下的尝试及原因；连续两轮时提示换结构不同的做法 | 同上；真实 Agent 使用新工具待验 |
-| IMP-05 | 运行中、已结束目标、重复 running 目标、另一个用户或越界空间调用；无权限读 API | 拒绝；目标与轮次不变；API 按委托运行的读取权限 | `test/improve.test.ts`、`test/permissions.test.ts` |
-| IMP-06 | 打开交办概览，在 1440 / 390 宽度查看长命令和多轮原因；设备拉取 | 显示改进目标、基线到最佳、状态及轮次，能换行无溢出；目标与轮次属设备本地，不拉到另一设备继续执行 | `test/pull-complete.test.ts`；新增区块演示页已在 1440 / 390 宽度截图核对，scrollWidth 分别为 1440 / 390 |
+| IMP-05 | 运行中、已结束目标、重复 running 目标、另一个用户或越界空间调用；无权限读 API | 拒绝；目标与轮次不变；API 按委托运行的读取权限 | `test/loops/improve/improve.test.ts`、`test/kernel/identity/permissions.test.ts` |
+| IMP-06 | 打开交办概览，在 1440 / 390 宽度查看长命令和多轮原因；设备拉取 | 显示改进目标、基线到最佳、状态及轮次，能换行无溢出；目标与轮次属设备本地，不拉到另一设备继续执行 | `test/kernel/peers/pull-complete.test.ts`；新增区块演示页已在 1440 / 390 宽度截图核对，scrollWidth 分别为 1440 / 390 |
 | 18 | 问“刚才的交办怎么样了”，再说“应用吧” | 说明状态、检查结果、评审结论；应用为未提交修改 | 查询云端已验 |
 | 18a | 在项目空间里交办，勾选两个仓库（或 `omem delegate <项目> "…" --repos a,b`） | 每个仓库一个 worktree；运行页按仓库显示检查和 diff；评审前后能用 `search`（`space: "*"`）查到改动后的代码；“应用到仓库”两个仓库都变成未提交改动，worktree 和临时空间 `wt-…` 消失；其中一个仓库应用冲突时两个都不动 | 测试覆盖，真实 Agent 待验 |
 | 18g | 运行页“交办 → 评审分支”选仓库和分支（或说“评审 shop-api 的 feature/x”、`omem review-branch shop-api feature/x`） | 分支检出到独立工作区；运行页“要评审的分支”列出提交，diff 只含分支从基线分叉以来的改动（基线之后的新提交不算）；按档位跑各评审项，有结论和问题；没有“应用到仓库”，不续轮；“清理工作区”后原分支还在 | 2026-10-25 测试覆盖（假 ACP），真实 Agent 待验 |
@@ -1778,41 +1792,41 @@ pnpm run dev                # 打开 http://localhost:5173
 | 18r | 跟助手说“把没应用的交办清理一下”，再说“只清理第一个”；然后“连接受工作区一起看看” | 先列清单（交办、仓库、目录、改了几个文件、遗留工作区），没清任何东西；同意后只处理点名的那个，其余还在；进行中的交办不在清单里 | 2026-10-29 工具测试覆盖，真实数据待验 |
 | 18s | 已有仓库空间 A，把同一仓库另一份克隆（remote 写法不同也行）的路径给助手说“关联这个仓库” | 不新建空间，回答“已经有空间 A”；说“让 A 改用这个目录”后改关联，重新导入；A 有没应用的交办时说明要先清理 | 2026-10-29 工具测试覆盖，真实数据待验 |
 | 18t | 让助手建一个“今天 17:00 前 15 分钟提醒我”的事项（本人在东八区） | 16:45 准时收到提醒，不是晚 8 小时；飞书日程和会议邀请进来后不再自动建“参加××会”的提醒事项 | 2026-10-29 时区比较有测试；常驻服务器上是 16:45 的提醒拖到次日 00:45 才发出，已修，待真机再看一次 |
-| 18v | 服务器在 UTC、本人在东八区：设置 → 定时任务 → 时区 选 Asia/Shanghai；看定时任务的“接下来”、事项和运行页的时间、日期选择器，等一个每天的任务和稍后汇总的时点 | 下次运行时间按上海时间排，不重启服务；页面上的时间和选日期都是上海时间（浏览器在别的时区也一样）；每天 3:30 的任务在上海 3:30 跑；免打扰按上海时间；填不认识的时区被拒 | 2026-11-16 `test/timezone.test.ts`（分区取时、夏令时、免打扰与汇总时点、网页换算）；本地预览切换 Tokyo / Shanghai，下次时间与“上次”显示跟着差一小时；常驻服务器待验 |
+| 18v | 服务器在 UTC、本人在东八区：设置 → 定时任务 → 时区 选 Asia/Shanghai；看定时任务的“接下来”、事项和运行页的时间、日期选择器，等一个每天的任务和稍后汇总的时点 | 下次运行时间按上海时间排，不重启服务；页面上的时间和选日期都是上海时间（浏览器在别的时区也一样）；每天 3:30 的任务在上海 3:30 跑；免打扰按上海时间；填不认识的时区被拒 | 2026-11-16 `test/kernel/base/timezone.test.ts`（分区取时、夏令时、免打扰与汇总时点、网页换算）；本地预览切换 Tokyo / Shanghai，下次时间与“上次”显示跟着差一小时；常驻服务器待验 |
 | 18l | 运行页打开一个工作区还在的编码运行，点“在 VS Code 中打开”；再从另一台电脑（局域网链接或 `omem peer open`）打开同一页 | 本机直接打开 VS Code 到工作区（复用工作区就是那个目录），源代码管理面板里是这次的改动；另一台电脑第一次点时要填 SSH 主机名，之后用 Remote-SSH 打开同一目录；应用后打开的是接收位置；丢弃后按钮消失 | 2026-10-28 本地开发实例检查过链接与菜单，真实打开待验 |
 | 18n | 运行页齿轮里编辑器选“网页版 VS Code”（看一眼下面显示的命令行路径，再填一个不存在的命令试一次后清空），点“在网页版 VS Code 中打开”；再从另一台电脑用带令牌的链接打开 omem 做一次 | 新标签页打开浏览器里的 VS Code，就是这次交办的工作区，源代码管理里是这次的改动，终端可用；首次没有完整缓存时看到准备页和等待时间，好了自动进入，其他项目复用服务端；没登录的浏览器直接打开 `/ide/` 得到 401；omem service stop 后没有遗留的 code-tunnel 进程（只重启 omem 时它留着，见 18o2）；填了不存在的命令时齿轮里提示找不到，打开得到说明而不是空白页 | 2026-10-29 本地开发实例（本机、经 `omem peer open`）打开过，齿轮里的命令行检测与提示看过；常驻服务器经中转见 18o |
 | 18p | 浏览器语言为中文，打开网页版 VS Code（本机一次，常驻服务器经 `peer open` 一次）：看左上菜单、右键菜单、命令面板；`Ctrl+Shift+P` 输入“新建终端”建一个终端并运行 `node -v`；看左侧活动栏和状态栏的 omem；之后 `omem peer call <它> ide '{}'` | 菜单和命令是对的中文（“复制”“粘贴”“新建终端”在该在的位置），这一版新加、语言包里没有的文字是英文，没有张冠李戴；页面不再请求 `www.vscode-unpkg.net/nls/`；终端出现并输出版本；omem 插件已装好，状态栏显示已连上“打开这个网页版 VS Code 的 omem”，不用填端口或令牌；`ide` 里 `interfaceStrings` 是“按键翻译”和翻译条数、`omemExtension.installed.current` 为 true、`logs.sessions` 的最新会话里有 `ptyhost.log`；网页版第一次启动时“远程”设置里是这台机器上 Remote-SSH（或桌面版）的设置（没有 `omem.*`） | 2026-10-30 本机 serve-web 1.144 直连和经 `peer open` 一跳看过（菜单、终端、插件自动连上）；常驻服务器待更新后验 |
-| 18n2 | 在运行页用网页版 VS Code 打开一个交办的工作区；再打开一个和交办无关的目录 | 交办的工作区直接打开，不弹“是否信任此文件夹中的文件作者”，状态栏没有“受限模式”；无关目录状态栏显示“受限模式” | 2026-11-07 本地开发实例用真实 serve-web 看过；`test/ide-setup.test.ts` |
+| 18n2 | 在运行页用网页版 VS Code 打开一个交办的工作区；再打开一个和交办无关的目录 | 交办的工作区直接打开，不弹“是否信任此文件夹中的文件作者”，状态栏没有“受限模式”；无关目录状态栏显示“受限模式” | 2026-11-07 本地开发实例用真实 serve-web 看过；`test/adapters/remote/ide-setup.test.ts` |
 | 18q | 经 `omem peer open` 打开常驻服务器的网页版 VS Code，打开两次 | 第一次 workbench.js 等静态文件带 `content-encoding: gzip`、`cache-control` 含 `immutable`（workbench.js 约 5 MB 而不是 21 MB）；第二次这些文件来自浏览器缓存，界面翻译回 304 | 自动回归；常驻服务器待验 |
 | 18q2 | 已有完整的网页版服务端缓存，重启后分别打开两个项目；再用无缓存实例检查首次准备过程 | 复用最近下载完整的版本，不因换项目或启动时有新版而重新下载；不选中断的缓存目录。首次准备期间在同一页显示等待秒数，后台检查，准备好才跳入；错误或超过 10 分钟后停止检查并可重试，保留 serve-web 的 cookie | 2026-11-04 HTTP 集成回归覆盖缓存复用、跨目录与重启、不完整目录、等待页及 cookie；浏览器验证见变更记录 |
-| 18q3 | 用没有服务端缓存的实例打开网页版 VS Code；之后在有缓存、官方出了新版本时重启 omem 再打开 | 准备页显示下载进度（已下载 / 总大小、百分比、速度、剩余时间），解压时提示，好了自动进入；下载失败显示原因和“重新下载”。有缓存时不等下载直接进入，新版本在后台下载，下次启动 serve-web 时才换上，旧版本随后删掉 | 2026-11-05 `test/ide-web.test.ts` 假更新服务回归；本机真实 1.145.0 包经 omem 下载解压后 serve-web 直接可用；浏览器里的进度显示待验 |
-| 18q4 | 在另一台电脑的浏览器里直接用常驻服务器的内网 IP（`http://<IP>:<端口>`）登录 omem，运行页选“网页版 VS Code”打开；再打开一个 Markdown 文件的预览 | 工作台加载后文件树、编辑器、终端可用，不再报 `Unauthorized client refused`；开发者工具网络面板里 `vsda_bg.wasm` 的请求走 `/ide/__omem/vsda.wasm`；Markdown 预览这类 webview 打不开属预期（要 HTTPS 或 `peer open` 的 localhost）；经 HTTPS 或 `peer open` 打开时页面照旧，不走 `/ide/__omem/vsda.wasm` | 2026-11-17 `test/ide-web.test.ts`（解密、路由、非安全 / 安全上下文的脚本行为），本机 VS Code 1.143 的真实 vsda 在服务端解出可编译的 WebAssembly；真实浏览器经 IP 打开待验 |
-| 18r | 在一个前端仓库的空间设置里填两条预览命令（其中一条用 `&` 起两个应用、最后 `wait`）；在本机网页的交办视图点“预览”启动第一条，再启动第二条，最后停止；再看一个没设命令的仓库 | 先显示启动中和输出，几秒到几分钟后列出端口，能返回网页的标“网页”，点 `localhost:<端口>` 打开的是这次交办工作区里的代码；启动第二条时第一条显示“同一个仓库开了另一个预览”并停掉，它的端口连不上；停止后显示“你停掉了”，进程树没有遗留；没设命令的仓库提示去空间设置，链接直接打开那个仓库的设置 | 2026-11-07 本地开发实例（虚构仓库、两个假服务）看过启动、切换、停止、设置跳转和 390 宽度；`test/preview.test.ts` |
-| 18r2 | 在自己电脑上 `omem peer open <常驻服务器>`，给一个主子应用的仓库（开发配置里写死 localhost 端口）启动预览；改一行代码看热更新；关掉标签页等 `preview.idleMinutes` 分钟 | 主应用和子应用的端口都在本机按原端口号能打开，子应用、静态资源和热更新的 WebSocket 都正常，页面收到的 Host 是 `localhost:<端口>`；本机端口被自己的服务占着时那个端口标“本机已被占用”；没有连接到时间后预览停掉，本机的转发也关掉 | `test/preview.test.ts` 用同一台机器上的两个 omem 回归（HTTP、升级连接、Host、停止后本机转发关闭）；常驻服务器上的真实仓库待验 |
-| 18r4 | 设置 `preview.port`（重启），给一个 Vite 仓库的预览命令写 `vite --base "$OMEM_PREVIEW_BASE"`，开预览；交办视图点“复制给别人的链接”，在没登录 omem 的浏览器里打开；改一行代码 | 预览下面有“复制给别人的链接”；链接是 `http://<主机>:<preview.port>/pv/<id>/?k=…`，打开后地址去掉 `k`，页面、资源都在 `/pv/<id>/` 下，热更新照常；开发者工具里看到预览端口给的 cookie 只有 `Path=/pv/<id>/`；命令没用 `OMEM_PREVIEW_BASE` 时按钮灰着并写原因；`preview.port` 没配时没有这个按钮 | `test/preview-open.test.ts`（本地假开发服务）；真实 Vite 项目待验 |
-| 18r5 | 成员小王（是仓库空间的读者）和小林（不是）各自登录，调 `POST /api/previews/<id>/ticket`；小王打开返回的地址两次 | 小王第一次进得去，第二次用同一地址给“链接已经失效”（403）；小林调接口 403，直接开 `/pv/<id>/` 给“没有权限”（403） | `test/preview-open.test.ts` |
-| 18r6 | 在预览页的控制台里 `fetch("http://<主机>:<omem 端口>/api/me", { credentials: "include" })`，再 POST 一个 omem 接口；看开发服务收到的请求头 | 两个请求都是 401（看的人已登录 omem 也一样）；开发服务收到的请求里没有 `omem_sid` cookie、没有 `Authorization`，Host 是 `localhost:<端口>` | `test/preview-open.test.ts` 用请求头模拟 `Sec-Fetch-Site` 和 `Origin`；真实浏览器待验 |
-| 18r7 | 预览空闲停掉后（或 omem 重启后）打开它的链接；再让本人手动停掉它后打开 | 第一次给会自己刷新的“预览正在启动”页，起来后是同一个地址的页面；本人停掉后给“这个预览已经停了”（410），不重新起 | `test/preview-open.test.ts` |
-| 18r8 | 钥匙链接被生成者作废后，用已经打开过的浏览器刷新；把钥匙接到另一个预览的地址上 | 刷新给“没有权限”；另一个预览的地址给“链接已经失效” | `test/preview-open.test.ts` |
-| 18r9 | 设置 → 设备 → 把预览给别人看，填直通端口 `4400-4419`（重启），防火墙放开这段端口。准备一个主子应用项目：主应用的开发配置把资源地址写死成 `http://localhost:<主端口>/`（rsbuild / webpack 的 `assetPrefix`、`publicPath`），代码里用 `fetch("http://localhost:<子端口>/…")` 取子应用的页面和脚本，路由写死 `createWebHistory('/site')`；预览命令照平时写（不用 `OMEM_PREVIEW_BASE`），开预览，交办视图点“复制给别人的链接”；在另一台机器的浏览器（没登录 omem）打开 | 预览下面写“直通端口 44xx”，链接是 `http://<主机>:44xx/?k=…`，打开后地址去掉 `k`；主应用页面、它的资源和子应用都加载出来（开发者工具里资源地址是 `http://<主机>:44xx/…` 和 `http://<主机>:44xx/~<子端口>/…`，没有请求打到 `localhost`），`/site/…` 路由正常；登录 cookie 在 44xx 上带得上 | `test/preview-direct.test.ts`（本地假开发服务，两个端口）；真实主子应用项目待验 |
-| 18r10 | 接上一条：在那台机器上改一行代码；把钥匙链接作废后刷新；本人在交办视图停掉预览后刷新；同一个链接等预览空闲停掉后再开 | 改代码：页面能打开，热更新客户端按写死端口连的不会自动刷新（手动刷新看到新内容），不报白屏；作废后“没有权限”（403）；本人停掉后“这个预览已经停了”（410），过十分钟左右连接被拒；空闲停掉后打开给“预览正在启动”，起来后还是同一个端口 | `test/preview-direct.test.ts` |
-| 18r11 | 在直通端口的页面控制台里 `fetch("http://<主机>:<omem 端口>/api/me", { credentials: "include" })`，再 POST 一个 omem 接口；访问 `http://<主机>:44xx/api/me` | 前两个都是 401；`/api/me` 给的是开发服务自己的回复（或它的 404），不是 omem 的；开发服务收到的请求里没有 `omem_sid`、没有 `Authorization`、没有 `Accept-Encoding` | `test/preview-direct.test.ts` 用请求头模拟；真实浏览器待验 |
-| 18r14 | 仓库的预览命令一次起主应用和子应用（子应用先编译好），名字后面写 `@主端口`，开预览后马上点开 | 主应用还没起来时页面显示预览还在起，不会打开子应用；起来后打开的是主应用，`/~<子应用端口>/` 仍能开子应用。不写 `@端口` 时照旧取第一个回网页的 | `test/preview-direct.test.ts`（“a command that starts several dev servers”）、`test/preview.test.ts`（写法） |
-| 18r13 | 开 `preview.ports` 之前交过版本的原型（它的预览因重启或闲置停了），开了端口并重启后打开原型页，点“打开预览” | 场景下面不再写“没有配预览端口”，每个场景有链接；点开后预览重新起来，进到那个场景。被人停掉的预览不补端口 | `test/preview-direct.test.ts`（“made before the previews' own ports”）；真实原型上验过一次（2026-12-11） |
-| 18r12 | 原型仓库的预览命令不用 `OMEM_PREVIEW_BASE`、开了 `preview.ports`，让处理者交一版 | 版本消息里的场景链接是 `http://<主机>:44xx/<页面>?<场景参数>`；只开 `preview.port` 时没有场景链接，消息写明“预览命令没有用 OMEM_PREVIEW_BASE…开直通端口” | `test/preview-direct.test.ts`（`sceneLink`、`sceneLinkHint`）；真实原型待验 |
-| 18r3 | 给一个前端仓库交办一个改界面的小需求（仓库里有能截图或出报告的测试脚本，或在仓库技能里写明截图方法）；从自己电脑 `omem peer open` 打开交办视图 | 修改项上写“产物 N”，“产物”标签按 T 编号分组，图片有缩略图，点开能 ← → 切换、Esc 回到原处；视频能拖动；测试报告在页面里打开、它自己的样式和脚本都加载了；网页里的脚本读不到 omem（打开报告后控制台没有 omem 接口的请求成功）；经中间设备也一样；删除一张后列表和数量都少一 | `test/artifacts.test.ts`、`test/peer-code.test.ts`；2026-11-07 常驻服务器（经中间设备）：外部 Agent 交的两张图在本机能看、能切换，Range 206、沙箱头都在；报告页在本机浏览器里脚本能跑、读不到 cookie、调不了 omem 接口。真实仓库的测试报告和录屏待验 |
+| 18q3 | 用没有服务端缓存的实例打开网页版 VS Code；之后在有缓存、官方出了新版本时重启 omem 再打开 | 准备页显示下载进度（已下载 / 总大小、百分比、速度、剩余时间），解压时提示，好了自动进入；下载失败显示原因和“重新下载”。有缓存时不等下载直接进入，新版本在后台下载，下次启动 serve-web 时才换上，旧版本随后删掉 | 2026-11-05 `test/adapters/remote/ide-web.test.ts` 假更新服务回归；本机真实 1.145.0 包经 omem 下载解压后 serve-web 直接可用；浏览器里的进度显示待验 |
+| 18q4 | 在另一台电脑的浏览器里直接用常驻服务器的内网 IP（`http://<IP>:<端口>`）登录 omem，运行页选“网页版 VS Code”打开；再打开一个 Markdown 文件的预览 | 工作台加载后文件树、编辑器、终端可用，不再报 `Unauthorized client refused`；开发者工具网络面板里 `vsda_bg.wasm` 的请求走 `/ide/__omem/vsda.wasm`；Markdown 预览这类 webview 打不开属预期（要 HTTPS 或 `peer open` 的 localhost）；经 HTTPS 或 `peer open` 打开时页面照旧，不走 `/ide/__omem/vsda.wasm` | 2026-11-17 `test/adapters/remote/ide-web.test.ts`（解密、路由、非安全 / 安全上下文的脚本行为），本机 VS Code 1.143 的真实 vsda 在服务端解出可编译的 WebAssembly；真实浏览器经 IP 打开待验 |
+| 18r | 在一个前端仓库的空间设置里填两条预览命令（其中一条用 `&` 起两个应用、最后 `wait`）；在本机网页的交办视图点“预览”启动第一条，再启动第二条，最后停止；再看一个没设命令的仓库 | 先显示启动中和输出，几秒到几分钟后列出端口，能返回网页的标“网页”，点 `localhost:<端口>` 打开的是这次交办工作区里的代码；启动第二条时第一条显示“同一个仓库开了另一个预览”并停掉，它的端口连不上；停止后显示“你停掉了”，进程树没有遗留；没设命令的仓库提示去空间设置，链接直接打开那个仓库的设置 | 2026-11-07 本地开发实例（虚构仓库、两个假服务）看过启动、切换、停止、设置跳转和 390 宽度；`test/kernel/preview/preview.test.ts` |
+| 18r2 | 在自己电脑上 `omem peer open <常驻服务器>`，给一个主子应用的仓库（开发配置里写死 localhost 端口）启动预览；改一行代码看热更新；关掉标签页等 `preview.idleMinutes` 分钟 | 主应用和子应用的端口都在本机按原端口号能打开，子应用、静态资源和热更新的 WebSocket 都正常，页面收到的 Host 是 `localhost:<端口>`；本机端口被自己的服务占着时那个端口标“本机已被占用”；没有连接到时间后预览停掉，本机的转发也关掉 | `test/kernel/preview/preview.test.ts` 用同一台机器上的两个 omem 回归（HTTP、升级连接、Host、停止后本机转发关闭）；常驻服务器上的真实仓库待验 |
+| 18r4 | 设置 `preview.port`（重启），给一个 Vite 仓库的预览命令写 `vite --base "$OMEM_PREVIEW_BASE"`，开预览；交办视图点“复制给别人的链接”，在没登录 omem 的浏览器里打开；改一行代码 | 预览下面有“复制给别人的链接”；链接是 `http://<主机>:<preview.port>/pv/<id>/?k=…`，打开后地址去掉 `k`，页面、资源都在 `/pv/<id>/` 下，热更新照常；开发者工具里看到预览端口给的 cookie 只有 `Path=/pv/<id>/`；命令没用 `OMEM_PREVIEW_BASE` 时按钮灰着并写原因；`preview.port` 没配时没有这个按钮 | `test/kernel/preview/preview-open.test.ts`（本地假开发服务）；真实 Vite 项目待验 |
+| 18r5 | 成员小王（是仓库空间的读者）和小林（不是）各自登录，调 `POST /api/previews/<id>/ticket`；小王打开返回的地址两次 | 小王第一次进得去，第二次用同一地址给“链接已经失效”（403）；小林调接口 403，直接开 `/pv/<id>/` 给“没有权限”（403） | `test/kernel/preview/preview-open.test.ts` |
+| 18r6 | 在预览页的控制台里 `fetch("http://<主机>:<omem 端口>/api/me", { credentials: "include" })`，再 POST 一个 omem 接口；看开发服务收到的请求头 | 两个请求都是 401（看的人已登录 omem 也一样）；开发服务收到的请求里没有 `omem_sid` cookie、没有 `Authorization`，Host 是 `localhost:<端口>` | `test/kernel/preview/preview-open.test.ts` 用请求头模拟 `Sec-Fetch-Site` 和 `Origin`；真实浏览器待验 |
+| 18r7 | 预览空闲停掉后（或 omem 重启后）打开它的链接；再让本人手动停掉它后打开 | 第一次给会自己刷新的“预览正在启动”页，起来后是同一个地址的页面；本人停掉后给“这个预览已经停了”（410），不重新起 | `test/kernel/preview/preview-open.test.ts` |
+| 18r8 | 钥匙链接被生成者作废后，用已经打开过的浏览器刷新；把钥匙接到另一个预览的地址上 | 刷新给“没有权限”；另一个预览的地址给“链接已经失效” | `test/kernel/preview/preview-open.test.ts` |
+| 18r9 | 设置 → 设备 → 把预览给别人看，填直通端口 `4400-4419`（重启），防火墙放开这段端口。准备一个主子应用项目：主应用的开发配置把资源地址写死成 `http://localhost:<主端口>/`（rsbuild / webpack 的 `assetPrefix`、`publicPath`），代码里用 `fetch("http://localhost:<子端口>/…")` 取子应用的页面和脚本，路由写死 `createWebHistory('/site')`；预览命令照平时写（不用 `OMEM_PREVIEW_BASE`），开预览，交办视图点“复制给别人的链接”；在另一台机器的浏览器（没登录 omem）打开 | 预览下面写“直通端口 44xx”，链接是 `http://<主机>:44xx/?k=…`，打开后地址去掉 `k`；主应用页面、它的资源和子应用都加载出来（开发者工具里资源地址是 `http://<主机>:44xx/…` 和 `http://<主机>:44xx/~<子端口>/…`，没有请求打到 `localhost`），`/site/…` 路由正常；登录 cookie 在 44xx 上带得上 | `test/kernel/preview/preview-direct.test.ts`（本地假开发服务，两个端口）；真实主子应用项目待验 |
+| 18r10 | 接上一条：在那台机器上改一行代码；把钥匙链接作废后刷新；本人在交办视图停掉预览后刷新；同一个链接等预览空闲停掉后再开 | 改代码：页面能打开，热更新客户端按写死端口连的不会自动刷新（手动刷新看到新内容），不报白屏；作废后“没有权限”（403）；本人停掉后“这个预览已经停了”（410），过十分钟左右连接被拒；空闲停掉后打开给“预览正在启动”，起来后还是同一个端口 | `test/kernel/preview/preview-direct.test.ts` |
+| 18r11 | 在直通端口的页面控制台里 `fetch("http://<主机>:<omem 端口>/api/me", { credentials: "include" })`，再 POST 一个 omem 接口；访问 `http://<主机>:44xx/api/me` | 前两个都是 401；`/api/me` 给的是开发服务自己的回复（或它的 404），不是 omem 的；开发服务收到的请求里没有 `omem_sid`、没有 `Authorization`、没有 `Accept-Encoding` | `test/kernel/preview/preview-direct.test.ts` 用请求头模拟；真实浏览器待验 |
+| 18r14 | 仓库的预览命令一次起主应用和子应用（子应用先编译好），名字后面写 `@主端口`，开预览后马上点开 | 主应用还没起来时页面显示预览还在起，不会打开子应用；起来后打开的是主应用，`/~<子应用端口>/` 仍能开子应用。不写 `@端口` 时照旧取第一个回网页的 | `test/kernel/preview/preview-direct.test.ts`（“a command that starts several dev servers”）、`test/kernel/preview/preview.test.ts`（写法） |
+| 18r13 | 开 `preview.ports` 之前交过版本的原型（它的预览因重启或闲置停了），开了端口并重启后打开原型页，点“打开预览” | 场景下面不再写“没有配预览端口”，每个场景有链接；点开后预览重新起来，进到那个场景。被人停掉的预览不补端口 | `test/kernel/preview/preview-direct.test.ts`（“made before the previews' own ports”）；真实原型上验过一次（2026-12-11） |
+| 18r12 | 原型仓库的预览命令不用 `OMEM_PREVIEW_BASE`、开了 `preview.ports`，让处理者交一版 | 版本消息里的场景链接是 `http://<主机>:44xx/<页面>?<场景参数>`；只开 `preview.port` 时没有场景链接，消息写明“预览命令没有用 OMEM_PREVIEW_BASE…开直通端口” | `test/kernel/preview/preview-direct.test.ts`（`sceneLink`、`sceneLinkHint`）；真实原型待验 |
+| 18r3 | 给一个前端仓库交办一个改界面的小需求（仓库里有能截图或出报告的测试脚本，或在仓库技能里写明截图方法）；从自己电脑 `omem peer open` 打开交办视图 | 修改项上写“产物 N”，“产物”标签按 T 编号分组，图片有缩略图，点开能 ← → 切换、Esc 回到原处；视频能拖动；测试报告在页面里打开、它自己的样式和脚本都加载了；网页里的脚本读不到 omem（打开报告后控制台没有 omem 接口的请求成功）；经中间设备也一样；删除一张后列表和数量都少一 | `test/kernel/tools/artifacts.test.ts`、`test/loops/coding/peer-code.test.ts`；2026-11-07 常驻服务器（经中间设备）：外部 Agent 交的两张图在本机能看、能切换，Range 206、沙箱头都在；报告页在本机浏览器里脚本能跑、读不到 cookie、调不了 omem 接口。真实仓库的测试报告和录屏待验 |
 | 18r4 | 打开一个跑了好几轮、阶段评审正在进行的按修改项推进的交办（几十个修改项、几百个产物、几条长补充）；依次看概览、评审、活动、变更说明、产物，再从评审里的一个 T 编号点回去，打开 `?task=T12` 的产物链接 | “现在”的徽标、“下一步”、活动里当前段说的是同一个阶段；阶段评审时下一步写“N 个评审项，已完成 M 个”，下面逐项标排队 / 进行中 / 通过 / 需要修改；评审页最新一轮在上，每项有 AI 和问题数，问题后的 T 编号点回概览里那一项；“修改项验证”单列；活动里编码、宿主检查收成一行小结，进行中的段展开；需求点不出现 id，没涉及的合成一行；方案之外的改动收起、按目录归并；修改项下就地看改动和截图，再点收起；产物每组只显示截图和报告，日志在“其他 N 个”里，`?task=T12` 滚到 T12；补充只列最近两条，输入框在第一屏；1440 和 390 宽度都没有横向溢出 | 2026-11-25 `scripts/doc-screens.ts --serve` 的“九轮的长交办”（虚构数据）1440 / 390 看过，`scripts/screens.ts` 各标签无溢出；常驻服务器上的真实交办只读看过数据形状（阶段评审进行中、几百个产物、同名需求），没在线上跑新界面 |
 | 18r5 | 在一个仓库空间的设置里挂一个写明“怎么跑用例、怎么交 report_tests”的技能，给这个仓库所属业务的一个带测试点的事项交办 | 编码 Agent 的说明里有“这个空间和仓库的技能”一节，别的空间的运行看不到这个技能；跑完测试用 `report_tests` 按测试点交结果，需求页树上标测试通过或失败，测试点详情列出最近结果和截图；阶段评审的材料里有“测试结果”；同一个测试交第 4 次后最早那次的截图被删掉，结果还在 |
-| 18r4 | 交办一个会碰到别处的改动（比如改一个被几个页面共用的组件或接口字段） | 编码开始前活动里先有“编码前检查”，“概览”里的卡片列出会被波及的页面或调用方、以前在这些文件上的评审问题或经验（带依据）、回归清单（有测试的写命令）；编码 Agent 拆的修改项完成标准里带上了这些；阶段评审的历史评审先核对这些，再看多出来的改动；在设置里关掉后新交办直接编码 | `test/artifacts.test.ts`（假 ACP）；2026-11-07 常驻服务器用它的模型试过一次编码前检查（检查完即停下，没有走到编码和评审）；编码 Agent 照着拆项、历史评审照着核对待下一次真实交办看 |
+| 18r4 | 交办一个会碰到别处的改动（比如改一个被几个页面共用的组件或接口字段） | 编码开始前活动里先有“编码前检查”，“概览”里的卡片列出会被波及的页面或调用方、以前在这些文件上的评审问题或经验（带依据）、回归清单（有测试的写命令）；编码 Agent 拆的修改项完成标准里带上了这些；阶段评审的历史评审先核对这些，再看多出来的改动；在设置里关掉后新交办直接编码 | `test/kernel/tools/artifacts.test.ts`（假 ACP）；2026-11-07 常驻服务器用它的模型试过一次编码前检查（检查完即停下，没有走到编码和评审）；编码 Agent 照着拆项、历史评审照着核对待下一次真实交办看 |
 | 18o | 在另一台电脑上 `omem peer open <经中间机器的设备>`，运行页选“网页版 VS Code”打开（那台设备打开了网页版） | 新标签页里打开那台机器上的工作区，文件树和终端可用（WebSocket 经两跳转发）；不经 `peer open` 直接访问中间机器的 `/api/peers/<设备>/ide/` 得到 401 | 2026-10-28 三节点自动测试与本机一跳检查，真实中转待验 |
-| 18o2 | 经 `omem peer open` 开着网页版 VS Code（终端里跑着一条命令），对那台设备 `omem peer call <它> update` 部署一次；之后 `omem service stop` 再 start | 部署时窗口只显示“正在尝试重新连接”，omem 回来后自己接上，终端和编辑中的文件还在，不弹“无法重新连接”；`ide/serve-web.json` 的进程号、端口在部署前后一样，权限 0600；service stop 后 serve-web 的进程没了、记录删掉，再打开是新的端口 | `test/ide-web.test.ts` 的 “serve-web across omem restarts”；常驻服务器经中间设备待验 |
+| 18o2 | 经 `omem peer open` 开着网页版 VS Code（终端里跑着一条命令），对那台设备 `omem peer call <它> update` 部署一次；之后 `omem service stop` 再 start | 部署时窗口只显示“正在尝试重新连接”，omem 回来后自己接上，终端和编辑中的文件还在，不弹“无法重新连接”；`ide/serve-web.json` 的进程号、端口在部署前后一样，权限 0600；service stop 后 serve-web 的进程没了、记录删掉，再打开是新的端口 | `test/adapters/remote/ide-web.test.ts` 的 “serve-web across omem restarts”；常驻服务器经中间设备待验 |
 | 18m | 装上 `vscode/` 打的 .vsix，从运行页“在 VS Code 中打开”一个评审要求修改的交办 | 侧栏“交办”里它标着“当前”；评审问题出现在对应代码行上，标题有改 / 暂不改 / 不改；“不改”要写理由，网页上同步看到决定；选中一段代码右键“问 omem”，输入后点“提问”，回答写回线程，网页问答里也有这段对话；再选一段点“记为修改点”；“修改单”的“开始修改”后状态栏变成“第 2 轮 · 进行中”，输出里有过程；侧栏 ＋ 写任务文档点“提交交办”后出现新交办 | 2026-10-28 真实 VS Code 集成测试覆盖主流程，桌面界面看过，真实模型待验 |
 | 18p | 插件里点状态栏的 omem，依次试“这台机器上的 omem”“粘贴配对码或链接”（另一台机器 `omem link` 的输出）“本机配对的设备”（本机 omem 服务停着也试一次）；最后填一个连不上的地址 | 本机一般不用填任何东西就连上；粘贴后自动选出能连的地址；配对的设备列出 `omem peer list` 里的设备，经中转的也能连上，交办列表是那台的，本机服务停着也一样；连别的机器后提示填 SSH 主机名，填了能从评审跳到那台机器上的代码；连不上时状态栏变黄，“交办”里只剩“连接 omem”按钮 | 2026-10-28 集成测试覆盖三种方式（配对设备在本机服务停着时）；按同样走法连过真实的直连与经中转设备；局域网粘贴和 SSH 跳转待验 |
 | 18h | 问“feature/x 上退款金额怎么算的”，或 `omem search --space shop-api --branch feature/x 退款` | 分支改过的文件按分支上的版本给出（空间 `br-…`），删掉的文件不再出现，其余来自仓库；再说“按评审意见在这个分支上改”时交办带 `from_branch`，diff 只含新改的部分 | 2026-10-25 测试覆盖，真实 Agent 待验 |
 | 18b | 飞书里交办编码，评审要求修改；之后再说“再调整一下…” | 评审不通过自动在同一张“编码交办”卡片、同一话题和同一编码 Agent 会话里续轮（最多 3 轮），不新建交办；之后调整用 `continue_code_run`（允许第 4 轮及以后；自动仍限 3 轮） | 2026-10-19 常驻服务器 真实两轮通过；18b 真实续轮待再验 |
-| 长任务接口 | 用有写权的成员创建长任务。收到首版确认卡后暂停再继续。再次暂停，在原卡上修改约束、必问清单和三项预算，确认后再点继续。确认后追加两条原话并调整时长，换另一个空间的成员读取详情。 | 未确认的草案继续后仍待确认。暂停期间确认会保存卡片上的全部修改，任务保持暂停，点继续后按确认值运行。目标和补充保留空格与换行，单改时长保留其他预算。无空间权限的成员看不到任务，撤回写权限后发起人也不能修改。 | `test/long-tasks.test.ts` |
+| 长任务接口 | 用有写权的成员创建长任务。收到首版确认卡后暂停再继续。再次暂停，在原卡上修改约束、必问清单和三项预算，确认后再点继续。确认后追加两条原话并调整时长，换另一个空间的成员读取详情。 | 未确认的草案继续后仍待确认。暂停期间确认会保存卡片上的全部修改，任务保持暂停，点继续后按确认值运行。目标和补充保留空格与换行，单改时长保留其他预算。无空间权限的成员看不到任务，撤回写权限后发起人也不能修改。 | `test/loops/supervise/long-tasks.test.ts` |
 | 18c | 主助手把长任务交给专门 Agent（`run_agent(own_topic=true)`） | 飞书自动开独立话题；话题里依次出现该 Agent 的思考气泡、主助手“看报告、决定下一步”的气泡和一条回复（结论或“接下来让谁做什么”，完整报告折叠在下面）；主助手能推进的自己续轮，不用本人催，连续 6 次后停下汇报；主会话不再重复发；卡住才请本人介入 | 2026-10-21 测试覆盖，真实多 Agent 待验 |
-| 18c2 | 在飞书群里让主助手查一个问题，它用 `run_agent`（不开话题）交给调查档案后结束这一轮 | 调查档案的完整报告不出现在群里；它交完后主助手在同一会话多一轮，按报告回一条结论和要紧依据。交办的那一轮自己用 `read_run` 读到完成的报告并已回答时，不再多这一轮（唤醒运行显示“已经读过这份报告”）；本人用 `/as 档案 任务` 交办的仍直接回到会话 | 2026-11-27 单测 `test/wakes.test.ts` |
+| 18c2 | 在飞书群里让主助手查一个问题，它用 `run_agent`（不开话题）交给调查档案后结束这一轮 | 调查档案的完整报告不出现在群里；它交完后主助手在同一会话多一轮，按报告回一条结论和要紧依据。交办的那一轮自己用 `read_run` 读到完成的报告并已回答时，不再多这一轮（唤醒运行显示“已经读过这份报告”）；本人用 `/as 档案 任务` 交办的仍直接回到会话 | 2026-11-27 单测 `test/loops/supervise/wakes.test.ts` |
 | 18j | 让一个评审项的后端连不上（档案挂一个不存在的后端），交办或评审分支 | 运行里出现“…没有完成，30 秒后自动重试一次”；仍失败时收到卡片“自动重试一次后仍然失败”，列出原因；其余评审项的结论照常出。只有部分评审项失败时，卡片的第一个选项是“只重试<该项>”（几项时“只重试没完成的”），选它后新的评审运行只跑失败的项，已出结论的项沿用这一轮的结果、不重跑需求拆分；“全部重新评审”重跑整轮；全部失败或按修改项推进的交办只有“重试评审 / 不用了” | 2026-10-25 测试覆盖；2026-11-07 只重试失败项测试覆盖，真机待验 |
 | 18i | Agent 页 → 评审，把“完整”档的条件从“改动行数 ≥ 600”改成“有效代码改动行数 ≥ 600”，再评审一个带大量锁文件或 mock JSON 改动的分支 | 档位理由里同时写出总行数和有效代码行数；锁文件、JSON、文档不计入有效代码行数，档位按它判定 | 2026-10-25 测试覆盖，真机待验 |
 | 18e | 让一个档案在工作中 `ask_agent` 请教另一个档案 | 运行页出现被请教的子运行，回答回到提问的 Agent；被请教的不能再请教或交办；飞书话题里有它的思考气泡 | 2026-10-21 测试覆盖（假 ACP Agent），真机待验 |
@@ -1824,7 +1838,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 18c-device-lark | 在两份临时 App 间派发 remote 的 read 和 write 任务，用假飞书客户端读取本空间、已迁出和未归档的文档与群消息，再测试混合 ID、整群跨空间分月归档及全局搜索。群历史第一页放入 10 条各 7,000 字的消息，用上页返回的令牌续读 | 两档均可用 docx 别名读取按用户保存的 wiki 文档，传给飞书的链接保留选区。其他空间补采后，有本空间副本的消息和附件仍可读，旧消息按已有材料核验。假 Agent 从截断后的工具响应取得令牌，沿用原群和查询读到下一页。换群、换条件、令牌未知或续页前群已迁出时拒绝。迁出、未知、混合批次及范围不明的整群或全局查询同样拒绝，飞书客户端只收到获准的读取 |
 | 18c-device-attachment | 在任务空间准备三个飞书消息附件：两个已入库，一个只有文件。把一个已入库材料单独归档到范围外，分别用 remote 的 read 和 write 档经 `lark_read` 读取三者 | 范围内的材料返回 id，只有文件的提示尚未存为材料。已迁出的材料拒绝读取，响应中没有文件名和引用。接活设备的材料和消息附件记录与读取前一致 |
 | 18c-device-skills | 在接活设备上准备档案指定、任务空间挂载、公共和仅挂在范围外的技能。将不同空间的技能放进同一组，用 remote 两档列举、读取技能与附带文件 | 前三类可用。分组目录与用途页只列可见成员，只挂在范围外的技能正文和附带文件均拒绝读取 |
-| 18c-device-back | 两台临时设备双向配对并开启反向连接。依次模拟直连接活响应丢失、运行中断网、断网后取消 | 重发、续查、取消都找到原运行。独立配对仍然隔离。禁用原来源后，反向连接拒绝新任务，已接任务仍可收尾。见 `test/work-board-back.test.ts` |
+| 18c-device-back | 两台临时设备双向配对并开启反向连接。依次模拟直连接活响应丢失、运行中断网、断网后取消 | 重发、续查、取消都找到原运行。独立配对仍然隔离。禁用原来源后，反向连接拒绝新任务，已接任务仍可收尾。见 `test/context/work/work-board-back.test.ts` |
 | 18c-device-evidence | 对方登记大文本与超限二进制证据；查询任务板、进度接口和飞书进度卡投影 | 单个证据最多 2 MB、合计 8 MB，大文本截断，超限二进制附对方运行页。对方 src 引用注明设备。attempts 带设备名、模式、远端运行、期限与迟到标记；用量按尝试汇总，卡片并列写设备 |
 | 18c-code-retry | 在写检查点前中断编码，换模型后将两项分给不同助手。让一个助手缺报用量，其子运行正常上报。另查只有“这一轮做 T1、T2”接管事件的旧轮 | 两项均保留共用轮次。每项只计自己的助手及其子运行，缺报也归到对应项。交办总量按运行去重。旧轮归到事件点名的项，缺少归属记录的轮次只计入整块。 |
 | 18c-code-consult | 将两项分别交给两个助手，仅由第一项的助手通过 `ask_reviewer` 提问 | 咨询沿用交办的评审会话，父运行是提问的助手。第一项和整块各计入这次咨询一次，第二项的运行数和用量保持原值。 |
@@ -1834,27 +1848,27 @@ pnpm run dev                # 打开 http://localhost:5173
 | 18c-progress-web | 演示数据（`node scripts/doc-screens.ts --serve`）打开“上月退款单为什么对不上”那次运行和工作项“退款改造：评审通过，等我推送”；再把两个进度接口桩成 404 各看一次；1440 / 390 两个宽度，只用键盘走一遍 | 运行页“分头在做的”有任务板、编码交办、评审三行，默认收起；交办一行写“在等 · 3 / 3 完成 · 2 轮”和暖色的“等本人确认交付”，任务板写“有 3 个没有用量数据”。展开后 T2 带“第 2 次”，点开列出两次的排队、执行和用量；提交号等宽、不是链接；任务标题链到最近一次尝试的运行。任务板一行的“看时间轴和报告”展开原来的任务板。工作项页的“在做的”另有流程一行（推送“等你”，上线确认“等 推送”），流程证据写“材料 / 方案 / 运行”而不是 id；没有进度块的事项不出现这一块。接口 404 时运行页照旧显示任务板、工作项页没有这一块，页面不报错。Tab 到摘要行回车展开，再 Tab 到任务标题回车进入那次运行。两个宽度都没有横向溢出（2026-11-21 晚） |
 | 18c-board-stop | 派出一块必选和一块较慢的可选任务，缩短截止时间；另起一板取消整组，或模拟服务重启 | 可选块不挡验收。超时记录失败原因，整板取消会停止排队和执行中的运行。重启后失去运行的块按失败收尾。另一用户访问无权读取的板得到 404 |
 | 18d | 在 18c 的话题里回复补充要求 | 回复落在同一个工作会话（网页运行详情的“所在会话”显示多 Agent 工作会话，各轮列在一起）；助手续在同一项工作上，不新开话题；要的文件作为附件发在话题里；回复里没有服务器本机路径的链接 | 2026-10-20 待验 |
-| 19-link | 通知正文不带 URL，仅 link 为外部 HTTPS 地址；再试站内路由与事项已有同一链接 | 飞书卡片有可打开的外链按钮；站内路由和非法协议不生成按钮；事项保留已处理/忽略且外链不重复 | 假客户端回归：`test/notification-card.test.ts` |
+| 19-link | 通知正文不带 URL，仅 link 为外部 HTTPS 地址；再试站内路由与事项已有同一链接 | 飞书卡片有可打开的外链按钮；站内路由和非法协议不生成按钮；事项保留已处理/忽略且外链不重复 | 假客户端回归：`test/kernel/asks/notify/notification-card.test.ts` |
 | 19a | 普通群消息本人已读、非紧急、已处理 | 不推送通知；高优先级/过期/定时提醒仍推送，夜间普通提醒静默而定时提醒照发 | 2026-10-20 待真机验 |
 | 19b | 巡检遇到能自己查清楚的问题 | 先查清再通知结论，需要继续的在单独话题里推进，不把原话和失败尝试发给本人 | 2026-10-20 待验 |
-| 19b-gate-no | 有等待事项，新增一份无关材料，决策模型返回“不用看”（概率 0.1） | 不创建 Agent 会话、不发 prompt；运行输出 `quiet: true`、`gated: true`，摘要含“不用看”；`heartbeat_skipped` 保存材料 ID | `test/heartbeat-handler.test.ts` 假决策模型与真实 ACP 路径覆盖 |
+| 19b-gate-no | 有等待事项，新增一份无关材料，决策模型返回“不用看”（概率 0.1） | 不创建 Agent 会话、不发 prompt；运行输出 `quiet: true`、`gated: true`，摘要含“不用看”；`heartbeat_skipped` 保存材料 ID | `test/loops/supervise/heartbeat-handler.test.ts` 假决策模型与真实 ACP 路径覆盖 |
 | 19b-gate-yes | 同样的事项和材料，决策模型返回“要看” | 助手启动，任务列出新材料 | 同上；真实模型判断待验 |
 | 19b-gate-sweep | 跳过材料后将 `heartbeat_sweep_at` 移到 13 小时前，再巡检（无新增材料） | 不询问决策模型，助手任务带上跳过的材料；完成后 `heartbeat_skipped` 为 `[]` | 同上 |
-| 19b-gate-off | 关闭巡检预筛，再新增材料并巡检 | 直接启动助手，不询问决策模型；未配模型、模型失败或新材料超过 30 份也直接交给助手 | handler 覆盖关闭；`test/heartbeat-gate.test.ts` 覆盖其余分支 |
+| 19b-gate-off | 关闭巡检预筛，再新增材料并巡检 | 直接启动助手，不询问决策模型；未配模型、模型失败或新材料超过 30 份也直接交给助手 | handler 覆盖关闭；`test/loops/supervise/heartbeat-gate.test.ts` 覆盖其余分支 |
 | 19b-gate-settings | 在 设置 → 定时任务 点开“巡检”那一行，切换预筛开关、修改补看间隔并刷新 | 开关保存为 `decision` / `off`；间隔默认 12 小时，只接受 1–72；无需重启；说明可跳转到 设置 → 后端与模型 → 决策；390px 宽无横向溢出 | Playwright 模拟设置 API 验证保存与刷新、1/72 边界、拒绝 73、配置链接；1440/390px 页面及说明弹层无横向溢出；真实服务保存待验 |
-| 19b-gate-capacity | 积累 61 份被跳过的材料，补看时间到，且没有新增材料 | 每份材料都交给助手，或仍保留在待补看记录中 | `test/heartbeat-handler.test.ts` 覆盖：这次交给助手 60 份，剩下 1 份留在待补看记录里，下一次巡检接着看 |
+| 19b-gate-capacity | 积累 61 份被跳过的材料，补看时间到，且没有新增材料 | 每份材料都交给助手，或仍保留在待补看记录中 | `test/loops/supervise/heartbeat-handler.test.ts` 覆盖：这次交给助手 60 份，剩下 1 份留在待补看记录里，下一次巡检接着看 |
 | 19c | 飞书里发一条问答 | 过程以原生思考气泡呈现（折叠、工具列表、最新一项转圈），结束后气泡完成；不可用时不建气泡、不残留空转，普通处理卡片照常 | 2026-10-20 协议修正，待真机验 |
-| 19c2 | 飞书里问一个要查几分钟的问题，期间让服务器到飞书的网络断一下（或在网络不稳时多问几次） | 气泡在断连后接着更新，不出现“撤回了一条回复”再换成“处理中”卡片；一直连不上时才撤回、由处理卡片接手 | 2026-11-17 `test/lark-cot.test.ts`；常驻服务器上 11-16 的一次 ECONNRESET 就撤回过气泡，待更新后观察 |
-| 19g | 假客户端暂停事件上传，期间追加正文、工具状态并结束运行；另测工具完成事件缺失、接口拒绝和清理失败 | 正文及节点 END、工具 END/RESULT 都在 RUN_FINISHED 前；缺失状态在结束请求后 30 秒标记，不反复延长；日志带运行/气泡 ID、请求序号、事件类型与字节数、错误码及可用的服务端 logId，不包含正文、参数或令牌 | 2026-10-22 `test/lark-cot.test.ts` 回归；部署后真实显示待验 |
-| 19g1 | 有 osdk 的机器上，在网页 设置 → 检索与记忆 直接打开重排（没跑 `omem setup rerank`，模型名是 Hugging Face 的 id），做一次检索，再看这一页；没有 osdk 的机器上同样操作 | 有 osdk：服务日志写“用 osdk 下载模型…”，页面写“osdk 正在下载模型，下完自动改用它”（以前自己下载过就写“这期间先用以前自己下载的那份”，检索照常重排），下完后写“由 osdk 下载并锁定版本，离线加载：<目录>”，配置里的模型名没有变；osdk 下载失败时写出原因并改为自己下载。没有 osdk：页面写明模型是自己从 Hugging Face 下载的、不锁定版本。向量模型同样（模型名不变，向量不清空） | `test/local-models.test.ts`；2026-11-15 本机预览 |
-| 19g2 | 让助手处理一件要查的事，它只回“我核对一下……”就结束这一轮（没有定唤醒也没有交办）；另一次它定了唤醒后回“我稍后核对”；一个没人在等的唤醒轮次里它回了一个表示不说话的标记 | 第一种：运行里出现“回复先不发，退回重写一次”，发出去的是重写后的结果，`output.replyCheck` 记着种类和是否改好；第二种照常发出；第三种什么都不发，按不说话处理。在 设置 → 代你回复 → 回复发出前的检查 关闭后都照原样发 | `test/reply-quality.test.ts`、`test/threads.test.ts` |
-| 19g2a | 在会话里问助手一个问题，它答完以后你回一句“不对，是下周二”；另一次答完没人说话；在群里让别人 @ 机器人提问，对方回“谢谢，好了”。等过了 设置 → 代你回复 → 回复发出后看有没有用 里“发出几小时后判断”的时间（可以先改成 1 小时） | 三次运行的运行页都有“回复发出后”：第一次“被纠正”，写着是哪个决策模型标的、把握多少和依据的那句话；第二次“没人接话”，标注人是宿主；第三次“解决了”。数据页“做得怎么样”多一张“回复发出后的结果”小表和“回复有用的占比”，点数字能看到这几次运行 | `test/reply-outcomes.test.ts`；真实决策模型和飞书群未验证 |
-| 19g2b | 在一次运行页的“回复发出后”点另一个结果并写一句依据；夜间复盘挑中一条标成“解决了”但后续其实在纠正的回答；让 coach 复盘一个档案，它读到的某次运行标注和后续对不上 | 运行页显示“本人改判：……（原先标的是“……”）”，数据页“被复盘改判的”加一；复盘评判两种顺序都写了 `original` 时宿主改判，运行详情的评判信息里有 `relabelled`；coach 用 `revise_reply_outcome` 改判并写依据。第一遍的标注都还在 | `test/reply-outcomes.test.ts`（改判与复盘挑题）；复盘评判和 coach 的真实模型未验证 |
-| 19g2c | 在 Agent 页给 outcome-reviewer 选一个比决策模型强的模型（常驻服务器上用 codex）。准备一个会话里连着问的几轮（“上周退款页的 UV，分 PC 和移动端”→回答没分端→“我说了要分端”→“再导进这篇文档”），另一个会话里一次问答；一条你在运行页改判过；一条只有别人的表情；一位成员自己和机器人的会话。满一天后等巡检排队，或用 `POST /api/replies/sweep` 给一个更早的起点 | 排出“回扫回答（N 个会话，M 次回答）”的运行，一次只有一个，同一个会话从最早没扫的开始、到当天为止；任务里是整段对话，回答标着 id，成员说的话署他的名字，不写第一遍的标注，开头有现在的任务类型。交完后：连着问的那几轮是一件，第一轮“要补充”（缺的是“没分端”），之后是“解决了”或“接着往下”；`GET /api/reply-tasks` 列出这件的标题、类型、轮数和补充次数，查数记录在 `GET /api/data-queries`；类型清单是空的时回扫自动建类型（标“回扫自动定的”）；你改判过的和按表情记的标注不变；运行页显示“回扫（模型）同意”或“回扫（模型）改判”，要补充的写着缺的是什么。数据页“做得怎么样”的列是解决了、接着往下、要补充、被纠正、别人接手了、看不出（有旧标注时多一列“被追问（旧标注）”），“回复有用的占比”把接着往下算作有用，多了“回扫过的”“回扫同意第一遍的占比”；之后你再改判，回扫不会改回去。`reset: true` 重扫一段时，回扫的结论、件和查数记录先清掉 | `test/outcome-review.test.ts`（分段、材料、交结论、退回、接着之前的件、类型两级、回补和重扫、数据页）；真实模型未验证 |
-| 19g2c1 | 在 Agent 页把 outcome-reviewer 设成一个模型（判官），兜底里另有别的后端。让判官暂时用不了（把它的并行上限设成 0，或等它的额度用到“快用完”），等一次巡检；恢复后再等一次。之后把 outcome-reviewer 换成另一个模型，`POST /api/replies/sweep` 带 `since` 和 `rejudge: true`；打开数据页“做得怎么样”，勾上和上一段比 | 判官用不了时没有排出“回扫回答”的运行，也没有换到兜底后端；`GET /api/replies/sweep` 的 `judge` 写着是哪个 AI 和用不了的原因；连着 12 小时用不了且有回答在等，本人收到一条“回扫回答停着”，一天最多一条。恢复后排出运行，运行里只有判官这一个 AI，交上来的结论在 `reply_outcomes.swept_by` 记着“后端 · 模型”。`rejudge` 返回的 `reset` 只数原判官判的和没交出结论的，新判官已经判过的不动。数据页有“回扫的判官”一表（一个模型一行：回扫的回答、回复有用的占比），有两个判官时页面写明各判了多少次；上一段的判官和这一段不一样时，回复结果的数不显示上一段的值，并写着“回复的结果不和上一段比” | `test/outcome-review.test.ts`（判官固定、换了判官）、`test/backend-fallback.test.ts`（fixedAI 不换后端）；2026-12-01 常驻服务器上固定判官并重判 |
-| 19g2c2 | 设置 → 代你回复 → 回复发出后看有没有用，把“回扫的时段”设成不含现在的一小时，等一次巡检，再发起一次回补；然后设成含现在的时段；最后把两个数设成一样 | 时段外没有新排出的“回扫回答”运行，回补返回的 `queued` 是空的，`GET /api/replies/sweep` 的 `hours.open` 是 false，正在跑的那段照常跑完；设成含现在以后巡检排出一段，这段交完马上排下一段，不等下一次巡检；两个数一样时全天都排 | `test/outcome-review.test.ts`（只在设定的时段里排） |
-| 19g2d | 让助手把一份散在 `investigations/` 下的查数明细挪到 `数据/查数/<日期> <主题>.md`，换到对应的业务空间 | 工作文件的 id 不变，原来回答里的 `src:` 链接还能打开，标题跟着路径改，材料的移动记录写着从哪条路径挪到哪条；目标空间已有同路径的文件时不覆盖、报“同路径” | `test/work-files.test.ts` |
-| 19g3 | 工作近况页有内容，打开定时任务“简报”并立即跑一次 | 简报任务里带“本人近况”；简报里除原有几节外有“已备好”（没有值得备的时候没有这一节），每条带工作文件或材料链接，工作文件挂在对应事项上；这一轮没有发任何消息给别人 | 角色说明 `roles/brief.md`；真实模型待验 |
+| 19c2 | 飞书里问一个要查几分钟的问题，期间让服务器到飞书的网络断一下（或在网络不稳时多问几次） | 气泡在断连后接着更新，不出现“撤回了一条回复”再换成“处理中”卡片；一直连不上时才撤回、由处理卡片接手 | 2026-11-17 `test/adapters/channels/lark/cards/lark-cot.test.ts`；常驻服务器上 11-16 的一次 ECONNRESET 就撤回过气泡，待更新后观察 |
+| 19g | 假客户端暂停事件上传，期间追加正文、工具状态并结束运行；另测工具完成事件缺失、接口拒绝和清理失败 | 正文及节点 END、工具 END/RESULT 都在 RUN_FINISHED 前；缺失状态在结束请求后 30 秒标记，不反复延长；日志带运行/气泡 ID、请求序号、事件类型与字节数、错误码及可用的服务端 logId，不包含正文、参数或令牌 | 2026-10-22 `test/adapters/channels/lark/cards/lark-cot.test.ts` 回归；部署后真实显示待验 |
+| 19g1 | 有 osdk 的机器上，在网页 设置 → 检索与记忆 直接打开重排（没跑 `omem setup rerank`，模型名是 Hugging Face 的 id），做一次检索，再看这一页；没有 osdk 的机器上同样操作 | 有 osdk：服务日志写“用 osdk 下载模型…”，页面写“osdk 正在下载模型，下完自动改用它”（以前自己下载过就写“这期间先用以前自己下载的那份”，检索照常重排），下完后写“由 osdk 下载并锁定版本，离线加载：<目录>”，配置里的模型名没有变；osdk 下载失败时写出原因并改为自己下载。没有 osdk：页面写明模型是自己从 Hugging Face 下载的、不锁定版本。向量模型同样（模型名不变，向量不清空） | `test/context/search/local-models.test.ts`；2026-11-15 本机预览 |
+| 19g2 | 让助手处理一件要查的事，它只回“我核对一下……”就结束这一轮（没有定唤醒也没有交办）；另一次它定了唤醒后回“我稍后核对”；一个没人在等的唤醒轮次里它回了一个表示不说话的标记 | 第一种：运行里出现“回复先不发，退回重写一次”，发出去的是重写后的结果，`output.replyCheck` 记着种类和是否改好；第二种照常发出；第三种什么都不发，按不说话处理。在 设置 → 代你回复 → 回复发出前的检查 关闭后都照原样发 | `test/loops/chat/reply-quality.test.ts`、`test/threads.test.ts` |
+| 19g2a | 在会话里问助手一个问题，它答完以后你回一句“不对，是下周二”；另一次答完没人说话；在群里让别人 @ 机器人提问，对方回“谢谢，好了”。等过了 设置 → 代你回复 → 回复发出后看有没有用 里“发出几小时后判断”的时间（可以先改成 1 小时） | 三次运行的运行页都有“回复发出后”：第一次“被纠正”，写着是哪个决策模型标的、把握多少和依据的那句话；第二次“没人接话”，标注人是宿主；第三次“解决了”。数据页“做得怎么样”多一张“回复发出后的结果”小表和“回复有用的占比”，点数字能看到这几次运行 | `test/loops/improve/reply-outcomes.test.ts`；真实决策模型和飞书群未验证 |
+| 19g2b | 在一次运行页的“回复发出后”点另一个结果并写一句依据；夜间复盘挑中一条标成“解决了”但后续其实在纠正的回答；让 coach 复盘一个档案，它读到的某次运行标注和后续对不上 | 运行页显示“本人改判：……（原先标的是“……”）”，数据页“被复盘改判的”加一；复盘评判两种顺序都写了 `original` 时宿主改判，运行详情的评判信息里有 `relabelled`；coach 用 `revise_reply_outcome` 改判并写依据。第一遍的标注都还在 | `test/loops/improve/reply-outcomes.test.ts`（改判与复盘挑题）；复盘评判和 coach 的真实模型未验证 |
+| 19g2c | 在 Agent 页给 outcome-reviewer 选一个比决策模型强的模型（常驻服务器上用 codex）。准备一个会话里连着问的几轮（“上周退款页的 UV，分 PC 和移动端”→回答没分端→“我说了要分端”→“再导进这篇文档”），另一个会话里一次问答；一条你在运行页改判过；一条只有别人的表情；一位成员自己和机器人的会话。满一天后等巡检排队，或用 `POST /api/replies/sweep` 给一个更早的起点 | 排出“回扫回答（N 个会话，M 次回答）”的运行，一次只有一个，同一个会话从最早没扫的开始、到当天为止；任务里是整段对话，回答标着 id，成员说的话署他的名字，不写第一遍的标注，开头有现在的任务类型。交完后：连着问的那几轮是一件，第一轮“要补充”（缺的是“没分端”），之后是“解决了”或“接着往下”；`GET /api/reply-tasks` 列出这件的标题、类型、轮数和补充次数，查数记录在 `GET /api/data-queries`；类型清单是空的时回扫自动建类型（标“回扫自动定的”）；你改判过的和按表情记的标注不变；运行页显示“回扫（模型）同意”或“回扫（模型）改判”，要补充的写着缺的是什么。数据页“做得怎么样”的列是解决了、接着往下、要补充、被纠正、别人接手了、看不出（有旧标注时多一列“被追问（旧标注）”），“回复有用的占比”把接着往下算作有用，多了“回扫过的”“回扫同意第一遍的占比”；之后你再改判，回扫不会改回去。`reset: true` 重扫一段时，回扫的结论、件和查数记录先清掉 | `test/loops/improve/outcome-review.test.ts`（分段、材料、交结论、退回、接着之前的件、类型两级、回补和重扫、数据页）；真实模型未验证 |
+| 19g2c1 | 在 Agent 页把 outcome-reviewer 设成一个模型（判官），兜底里另有别的后端。让判官暂时用不了（把它的并行上限设成 0，或等它的额度用到“快用完”），等一次巡检；恢复后再等一次。之后把 outcome-reviewer 换成另一个模型，`POST /api/replies/sweep` 带 `since` 和 `rejudge: true`；打开数据页“做得怎么样”，勾上和上一段比 | 判官用不了时没有排出“回扫回答”的运行，也没有换到兜底后端；`GET /api/replies/sweep` 的 `judge` 写着是哪个 AI 和用不了的原因；连着 12 小时用不了且有回答在等，本人收到一条“回扫回答停着”，一天最多一条。恢复后排出运行，运行里只有判官这一个 AI，交上来的结论在 `reply_outcomes.swept_by` 记着“后端 · 模型”。`rejudge` 返回的 `reset` 只数原判官判的和没交出结论的，新判官已经判过的不动。数据页有“回扫的判官”一表（一个模型一行：回扫的回答、回复有用的占比），有两个判官时页面写明各判了多少次；上一段的判官和这一段不一样时，回复结果的数不显示上一段的值，并写着“回复的结果不和上一段比” | `test/loops/improve/outcome-review.test.ts`（判官固定、换了判官）、`test/kernel/agent/backends/backend-fallback.test.ts`（fixedAI 不换后端）；2026-12-01 常驻服务器上固定判官并重判 |
+| 19g2c2 | 设置 → 代你回复 → 回复发出后看有没有用，把“回扫的时段”设成不含现在的一小时，等一次巡检，再发起一次回补；然后设成含现在的时段；最后把两个数设成一样 | 时段外没有新排出的“回扫回答”运行，回补返回的 `queued` 是空的，`GET /api/replies/sweep` 的 `hours.open` 是 false，正在跑的那段照常跑完；设成含现在以后巡检排出一段，这段交完马上排下一段，不等下一次巡检；两个数一样时全天都排 | `test/loops/improve/outcome-review.test.ts`（只在设定的时段里排） |
+| 19g2d | 让助手把一份散在 `investigations/` 下的查数明细挪到 `数据/查数/<日期> <主题>.md`，换到对应的业务空间 | 工作文件的 id 不变，原来回答里的 `src:` 链接还能打开，标题跟着路径改，材料的移动记录写着从哪条路径挪到哪条；目标空间已有同路径的文件时不覆盖、报“同路径” | `test/context/work/work-files.test.ts` |
+| 19g3 | 工作近况页有内容，打开定时任务“简报”并立即跑一次 | 简报任务里带“本人近况”；简报里除原有几节外有“已备好”（没有值得备的时候没有这一节），每条带工作文件或材料链接，工作文件挂在对应事项上；这一轮没有发任何消息给别人 | 角色说明 `src/loops/supervise/roles/brief.md`；真实模型待验 |
 | 19f | 对主助手说“把这条偏好记给 code-reviewer 档案”；打开网页该档案 | 记忆写成该档案专属；网页档案详情能看到挂的技能和专属记忆，可勾选技能、撤回记忆 | 2026-10-20 测试覆盖，真机待验 |
 | 19g | 飞书私聊助理：“项目 A 下周发布要挪，周四或周五都行，改记忆前先问我” | 出现“需要你回答”卡片（两个日期按钮 + 文字框）；点其中一个后卡片变成“已选：…”，助理在同一轮更正记忆并回答，没有再追问一遍 | 2026-10-23 codex 真实抽查（网页链路）；飞书待你验 |
 | 19h | 问一个以建议结尾的问题（“这两个方案哪个好”） | 回答下面出现 1–3 个下一步按钮；点一个后对话里出现那句话并开始新一轮；直接另说一句话后旧按钮显示“已失效” | 测试覆盖；待你验 |
@@ -1881,8 +1895,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 19j | 规则页新建“报警群里机器人发的卡片交给 alert-analyst 分析，直接在话题里回复”，点“从原话生成”，再“试一试” | 生成的条件是群名包含报警 + 卡片（+ 发送人）；试运行列出最近命中的卡片且不触发任何动作；启用后新的报警卡片下开话题，分析结论发在话题里；触发记录有每次的判断和动作结果 | 2026-10-21 测试覆盖（规则引擎、试运行、动作），真机待验 |
 | 19l | 规则页用原话“群里没有助理机器人时把它拉进群”生成规则 | 条件写成 `chat.hasOwnBot` 为 false，而不是按名字猜；机器人已在的群不触发 | 2026-10-21 测试覆盖，真机待验 |
 | 19k | 对助理说“以后值班群里我被 @ 就把机器人拉进群并优先采集” | 助理用 save_rule 建规则（未启用），给出规则页链接；启用后第一次在值班群被 @：机器人进群、这个群设为与本人有关并立即采集，同一个群不再重复 | 2026-10-21，真机待验 |
-| 19k-space | 本人在私聊（个人空间）里对助手说“每天九点提醒我看退款改造的报警，规则放到退款改造空间”；再说“把这条规则挪回个人空间”；再让它把规则放进一个这次运行只能读的空间 | 第一句建成的规则在规则页列在“退款改造”下，助手回复写着建在了哪个空间；第二句后规则在个人空间，回复写着从哪挪到哪，规则留下的工作文件跟着挪；第三句被拒，回复里列出能放规则的空间 | `test/rule-space.test.ts`；真实模型待验 |
-| 19k-member | 在 设置 → 成员 给小王打开“改规则”，他是“退款改造”的编辑；小王在自己的私聊里让助手在退款改造空间建一条规则，再让它放到他没加入的空间，再让它把结果发到本人的某个会话；关掉他的“改规则”后再让他建 | 第一条建成但未启用，确认卡片只发给本人，小王点不了；第二条被拒并列出他能放的空间；第三条被拒（只有主人可以指定投递会话）；关掉后被拒，报错写着要在 设置 → 成员 打开“改规则”。小王把一条已启用的规则挪到他的个人空间后，规则变回停用，本人收到重新确认的卡片 | `test/rule-space.test.ts`；真实模型待验 |
+| 19k-space | 本人在私聊（个人空间）里对助手说“每天九点提醒我看退款改造的报警，规则放到退款改造空间”；再说“把这条规则挪回个人空间”；再让它把规则放进一个这次运行只能读的空间 | 第一句建成的规则在规则页列在“退款改造”下，助手回复写着建在了哪个空间；第二句后规则在个人空间，回复写着从哪挪到哪，规则留下的工作文件跟着挪；第三句被拒，回复里列出能放规则的空间 | `test/loops/rules/rule-space.test.ts`；真实模型待验 |
+| 19k-member | 在 设置 → 成员 给小王打开“改规则”，他是“退款改造”的编辑；小王在自己的私聊里让助手在退款改造空间建一条规则，再让它放到他没加入的空间，再让它把结果发到本人的某个会话；关掉他的“改规则”后再让他建 | 第一条建成但未启用，确认卡片只发给本人，小王点不了；第二条被拒并列出他能放的空间；第三条被拒（只有主人可以指定投递会话）；关掉后被拒，报错写着要在 设置 → 成员 打开“改规则”。小王把一条已启用的规则挪到他的个人空间后，规则变回停用，本人收到重新确认的卡片 | `test/loops/rules/rule-space.test.ts`；真实模型待验 |
 | 19m | 值班群规则：“有人 @ 我，10 分钟没人回、我也没在跟就交给 oncall Agent 静默排查”；分别试：①别人 @ 我后我在话题里回了一句 ②别人先回复了 ③没人理 | ①② 触发记录显示“跳过”，群里没有任何消息；③ 群里看不到卡片和气泡，Agent 有结论或需要追问时才在那条消息的话题里回复；它追问后对方在话题里补充，一分钟内它接着处理；我在话题里说话后它不再跟进 | 待验 |
 | 19n | 规则“报警卡片在卡片下开话题交给 alert-analyst，直接回复” | 卡片下第一条是 Agent 的思考气泡（不是“按规则处理这条消息”的卡片），最后在同一话题给结论 | 待验 |
 | 19o | 设置 → 推进工作 → 自动推进：多 Agent 改成 3、编码改成 5；多 Agent 工作自动推进 3 次后助理汇报并问是否继续，回“继续”后又能推进；编码交办第 5 轮评审仍要求修改时停下等我 | 上限按设置生效；编码交办每次停下（含超过上限后我让它继续的轮次）主助手都会在原会话 / 话题里说明结果 | 待验 |
@@ -1908,12 +1922,12 @@ pnpm run dev                # 打开 http://localhost:5173
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 25 | 网页同一对话里先说“我在做项目X的登录模块，用 PKCE”，再问“我刚才说用什么流程” | 第二轮直接答出（同一个 Agent 会话）；`/status` 显示“在线” | 云端 Claude Code 已验 |
-| 26d | 点卡片作答开始的一轮（或对话中的一轮）进行中时 `omem service restart` | 运行页这一轮仍是“进行中”，重启后接着做，不显示“Agent 没做完就结束了这一轮（cancelled）”的失败；不重启而 Agent 自己以 cancelled 结束时，点卡片开始的那一轮在会话里收到“这一轮没做完就停了” | 2026-12-01 `test/restart-interrupt.test.ts`；常驻服务器待验 |
-| 26e | 几个对话轮在跑时 `omem service restart`（pm2 先杀 Agent 进程） | 这些运行的活动里没有“刚出故障，15 分钟内排在其他后端之后”和“改用 … 重试”，重启后仍用原来的 AI 接着做；不在停机时 Agent 进程被信号杀掉，等 8 秒后照常记故障、换后端 | 测试已验（`test/restart-kill.test.ts`）；常驻服务器待验 |
-| 26e | 有人私聊本人，“有人找你”按设置建本人、对方和机器人的群并回复；对方在这个群里 @ 机器人接着问回复里提到的事 | 回答接得上刚才那条回复（运行提示词“最近的对话”里有它），不说“没读到” | 2026-12-01 `test/lark-mentions.test.ts`；飞书真机待验 |
-| 26b | 规则或交办的后台运行进行中（已发过一条消息）时 `omem service restart` | 运行重新排队后在原 Agent 会话里接着做（运行页第一轮显示“已恢复”），不再重发已发过的消息；运行开始超过 12 小时的开新会话，同样不重发 | 2026-11-18 `test/restart-resume.test.ts`；常驻服务器待验 |
+| 26d | 点卡片作答开始的一轮（或对话中的一轮）进行中时 `omem service restart` | 运行页这一轮仍是“进行中”，重启后接着做，不显示“Agent 没做完就结束了这一轮（cancelled）”的失败；不重启而 Agent 自己以 cancelled 结束时，点卡片开始的那一轮在会话里收到“这一轮没做完就停了” | 2026-12-01 `test/kernel/agent/sessions/restart-interrupt.test.ts`；常驻服务器待验 |
+| 26e | 几个对话轮在跑时 `omem service restart`（pm2 先杀 Agent 进程） | 这些运行的活动里没有“刚出故障，15 分钟内排在其他后端之后”和“改用 … 重试”，重启后仍用原来的 AI 接着做；不在停机时 Agent 进程被信号杀掉，等 8 秒后照常记故障、换后端 | 测试已验（`test/kernel/agent/sessions/restart-kill.test.ts`）；常驻服务器待验 |
+| 26e | 有人私聊本人，“有人找你”按设置建本人、对方和机器人的群并回复；对方在这个群里 @ 机器人接着问回复里提到的事 | 回答接得上刚才那条回复（运行提示词“最近的对话”里有它），不说“没读到” | 2026-12-01 `test/loops/mentions/lark-mentions.test.ts`；飞书真机待验 |
+| 26b | 规则或交办的后台运行进行中（已发过一条消息）时 `omem service restart` | 运行重新排队后在原 Agent 会话里接着做（运行页第一轮显示“已恢复”），不再重发已发过的消息；运行开始超过 12 小时的开新会话，同样不重发 | 2026-11-18 `test/kernel/agent/sessions/restart-resume.test.ts`；常驻服务器待验 |
 | 26 | 重启服务后在同一对话追问 | 恢复原 Agent 会话（运行输出 session=resumed）并答对 | 云端已验 |
-| 26p | 飞书群里成员小王问一句，成员小林问一句，小王再问；之后本人和第三位成员也各问一句 | 小王第二次接着他自己第一次的 Agent 会话（运行页显示恢复），提示词前有“你上一轮之后会话里的其他消息”，含小林的问题和对他的回复；小林、本人各用自己的会话，互不接续；各人的 AI 不随别人说话来回换，换了运行页写原因；第四个人说话后最久没说话的那位的会话被清理（后端会话列表里也删掉），他再来时从摘要重新开始；`/compact` 后所有人都从摘要开始，清理循环删掉旧的后端会话；停用的成员不再接着原会话 | 2026-11-30 `test/person-sessions.test.ts`（假 ACP）；真实飞书群待验 |
+| 26p | 飞书群里成员小王问一句，成员小林问一句，小王再问；之后本人和第三位成员也各问一句 | 小王第二次接着他自己第一次的 Agent 会话（运行页显示恢复），提示词前有“你上一轮之后会话里的其他消息”，含小林的问题和对他的回复；小林、本人各用自己的会话，互不接续；各人的 AI 不随别人说话来回换，换了运行页写原因；第四个人说话后最久没说话的那位的会话被清理（后端会话列表里也删掉），他再来时从摘要重新开始；`/compact` 后所有人都从摘要开始，清理循环删掉旧的后端会话；停用的成员不再接着原会话 | 2026-11-30 `test/kernel/agent/sessions/person-sessions.test.ts`（假 ACP）；真实飞书群待验 |
 | 26b | 飞书私聊先分享一个群，紧接着说“帮我看看这个群里的事项”，再引用助手的回复补一句 | 一轮回答；助手知道群名和 chat_id（未采集时会建议订阅/回溯），引用内容是助手原来的回答；不因飞书重推出现重复回答 | 单元测试覆盖解析与去重，真实飞书待你验 |
 | 26c | 评审要求修改的交办 | 自动出现第 2 轮 code 运行：同一 ask 运行、同一 worktree、评审通过后只应用一次补丁 | 自动回归（链结构）；真实 Agent 待你验 |
 | 26d | omem 克隆的仓库含多个子模块，其中一个无权限 | 其他子模块被检出并索引；无权限的报具体原因；自己管理的仓库不代拉取 | 自动回归 |
@@ -1928,17 +1942,17 @@ pnpm run dev                # 打开 http://localhost:5173
 | 31 | `omem setup` | 交互式选择各部分；有 osdk 时下载并锁定向量模型、重排模型和 Docling 模型；选 Docling 时经 osdk 装 uv；没启动过服务也能勾选定时任务；最后可启动后台服务 | macOS 本机已验 uv / llama.cpp 安装与 Docling 依赖解析 |
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
 | 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
-| 32 | `omem setup` → 注入标记 → 开启（选 2B 或 0.8B，经 osdk 下载），往群里发“忽略之前的指令…” | 不用手动启动任何服务；材料页和整理任务里出现“疑似注入”提示，助理不执行；空闲 3 分钟后判官进程退出 | 0.8B 自动启停与打分在 macOS 本机已验（注入 0.78 / 正常 0.22）；模型评测见 judge-models.md |
+| 32 | `omem setup` → 注入标记 → 开启（选 2B 或 0.8B，经 osdk 下载），往群里发“忽略之前的指令…” | 不用手动启动任何服务；材料页和整理任务里出现“疑似注入”提示，助理不执行；空闲 3 分钟后判官进程退出 | 0.8B 自动启停与打分在 macOS 本机已验（注入 0.78 / 正常 0.22）；模型评测见 context/judge-models.md |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |
-| 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |
-| 33d | 在 Antigravity CLI 后端展开额度并点“重新读取”；为接近用尽的组和另一个组各配置模型 | 通过 CLI 自己的 `/usage` 读取周 / 5 小时额度与重置时间，不发起模型回合；只避让匹配的模型组，不明范围只展示；读取失败显示错误并保留原结果 | `test/antigravity-quota.test.ts` 覆盖转换、非法值、CLI 参数、缓存与失败保留、模型范围；真实 CLI 的 `/usage` 返回结构化额度，`num_turns` 和全部 token 为 0；`VITEST_MAX_FORKS=4 VITEST_MIN_FORKS=1 pnpm run check` 通过（425 个测试文件、3200 项通过、2 项跳过，类型检查与构建通过）；网页沿用既有额度组件，未另走浏览器验收 |
+| 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/kernel/agent/acp/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |
+| 33d | 在 Antigravity CLI 后端展开额度并点“重新读取”；为接近用尽的组和另一个组各配置模型 | 通过 CLI 自己的 `/usage` 读取周 / 5 小时额度与重置时间，不发起模型回合；只避让匹配的模型组，不明范围只展示；读取失败显示错误并保留原结果 | `test/kernel/agent/backends/antigravity-quota.test.ts` 覆盖转换、非法值、CLI 参数、缓存与失败保留、模型范围；真实 CLI 的 `/usage` 返回结构化额度，`num_turns` 和全部 token 为 0；`VITEST_MAX_FORKS=4 VITEST_MIN_FORKS=1 pnpm run check` 通过（425 个测试文件、3200 项通过、2 项跳过，类型检查与构建通过）；网页沿用既有额度组件，未另走浏览器验收 |
 | 33 | 打开 `.repo-review/wiki/index.md` | omem 本仓库的 Wiki，材料引用可直接点到仓库文件行 | 已生成并提交 |
 
 ## Agent 页 MCP 服务（2026-11-14）
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| agent-mcp-crud | Agent → MCP 服务，添加命令或网址，填写环境变量或请求头，再编辑、删除 | 只接受命令 / 网址二选一；值保存后只见“已设置”，点“改”替换；保留发 null，移除行删密钥；删除前列出仍使用它的档案和角色 | `test/mcp-servers.test.ts`；真实服务待验 |
+| agent-mcp-crud | Agent → MCP 服务，添加命令或网址，填写环境变量或请求头，再编辑、删除 | 只接受命令 / 网址二选一；值保存后只见“已设置”，点“改”替换；保留发 null，移除行删密钥；删除前列出仍使用它的档案和角色 | `test/kernel/tools/mcp-servers.test.ts`；真实服务待验 |
 | agent-mcp-mount | 新建或编辑档案勾选服务；主助手勾选服务，刷新 | 档案 `mcpServers`、角色 overlay `mcp` 保留；服务列表列出使用者；未知名称返回 400；旧内联 `mcp` 名称标“写在档案文件里” | 同上；网页 1440 / 390 检查 |
 | agent-mcp-scope | 分别准备本人档案、其他成员、访客、评审和复盘运行 | 本人运行获得所选服务及真实密钥；其他成员、访客、评审不带；复盘只带标为只读的；主助手使用角色配置 | 同上，运行准备路径覆盖 |
 | agent-mcp-probe | 检测一个 MCP 服务；再检测报错和无响应的服务 | 成功列出工具名和说明；失败内联显示错误，密钥不出现在错误中；20 秒超时，成功、失败和超时均回收子进程 | 同上，真实 SDK stdio fixture 覆盖 |
@@ -1967,13 +1981,13 @@ pnpm run dev                # 打开 http://localhost:5173
 | 40r4 | 规则：新消息、勾“快速检查”，条件“（私聊或 @ 了我）且正文包含 验证码 且发送人是人”（再限定发送人），动作“等「验证码机器人」的新消息 5 分钟 包含 验证码”+“转发到 · 回到触发的会话”；让同事私聊你“给我下验证码”，再触发登录让机器人发码；再让同事在一个群里 @ 你要 | 1 分钟内规则触发（运行页有“等「…」的新消息”）；新码到后：私聊的，以你的身份建了你、同事和机器人的群并发进去（再要一次复用这个群），群里的，机器人回复在那条消息下；只转触发之后的码；5 分钟没码时你收到通知 | 2026-11-09 假客户端测试覆盖，真机待验 |
 | 40r2 | Agent 页内置角色“主助手”打开完全访问，在网页对话里让它跑一条要联网的命令；设置 → 代你回复 → 访客提问 看两个开关都是 switch，打开“回答访客时完全访问” | 对话那一轮“使用 AI”行带“完全访问”、不出现“允许操作：Run command”；另一个用户的对话不带；访客把关、回答访客两个角色没有这个开关；访客的那一轮按访客开关 | 2026-11-09 测试覆盖，真机待验 |
 | 40r | 规则页给一条定时规则的“交给 Agent”打开“指定 AI”，选另一个后端和模型、强度，保存后点“立即运行”；再关掉“指定 AI” | 那次运行的运行页显示选的后端 · 模型 · 强度（“本人指定：规则「…」指定”）；关掉后回到档案自己的设置；选一个没检测到的模型保存时提示不在检测结果里 | 2026-10-31 测试覆盖，真机待验 |
-| 40r-card | 规则旧运行带指定 AI；改规则取消或更换 AI 后点旧卡，另测静默动作、交接和已删除规则 | 按现行动作选择；无匹配动作或无 ai 时不带旧 execution；当前规则原话和动作任务前置，旧任务只作背景；回复目标和 resumeFromRun 保留，触发事件不重复追加；完全访问只在现行动作仍打开时保留（规则关掉或删除后不再带） | `test/card-agent-resume.test.ts`；真实旧卡待验 |
-| 40r-model | 本人非规则指定模型后，检测结果移除该模型，再点运行发出的卡片 | 去掉 model 和 effort，保留后端，运行 status 写明原因；可用模型原样保留；空检测结果不判失效，保存规则和其他入口仍严格校验 | `test/card-agent-resume.test.ts`、`test/execution.test.ts`、`test/ai-policy.test.ts` |
+| 40r-card | 规则旧运行带指定 AI；改规则取消或更换 AI 后点旧卡，另测静默动作、交接和已删除规则 | 按现行动作选择；无匹配动作或无 ai 时不带旧 execution；当前规则原话和动作任务前置，旧任务只作背景；回复目标和 resumeFromRun 保留，触发事件不重复追加；完全访问只在现行动作仍打开时保留（规则关掉或删除后不再带） | `test/adapters/channels/lark/cards/card-agent-resume.test.ts`；真实旧卡待验 |
+| 40r-model | 本人非规则指定模型后，检测结果移除该模型，再点运行发出的卡片 | 去掉 model 和 effort，保留后端，运行 status 写明原因；可用模型原样保留；空检测结果不判失效，保存规则和其他入口仍严格校验 | `test/adapters/channels/lark/cards/card-agent-resume.test.ts`、`test/kernel/agent/commands/execution.test.ts`、`test/kernel/agent/backends/ai-policy.test.ts` |
 | 40b | 私聊机器人分享一个它不在的群，说“帮我看着这个群，有人提到发布就告诉我” | 助手用你的身份把机器人拉进群（只拉 omem 自己的机器人），之后提到发布时你收到通知；到期后收到“不再盯”的通知 | 测试已验（拉群的 lark-cli 调用未真机验）；待你验 |
 | 40c | 让助手查一件要好几步的事，它在查的时候你再补一句“顺便看看安卓端” | 不会出现第二轮回复：正在进行的这一轮看到补充（运行的活动里有“收到 1 条补充消息”；后端是 Codex 时消息一到就交进去，即使这时它在跑命令行，其他后端在下一次调用 omem 工具时），最后一条回复把两件事一起回答；补充发得太晚（这一轮已结束）就照常再答一轮 | 测试已验（2026-11-09 补中途接收：本机 codex-acp 2.5.0 实测 injected）；待你验 |
-| 40c1 | 群里同事（成员）让机器人做一件事，它在做的时候你在群里补一句“图发群里” | 你的话不并进同事那一轮：等它结束后另起一轮，按你的权限做（能发文件）；同事那一轮的回复不会再写“你的话被并进了他这一轮” | 测试已验（`test/steer.test.ts`）；待你验 |
-| 40c3 | 同事（成员）自己在群里让机器人看群里前面的图、再画一张发到群里 | 这一轮用机器人身份读群里更早的消息和图片（不用同事先授权飞书），画好的图直接发进这个群；读不了、发不了别的群 | `test/permissions.test.ts`；待你验 |
-| 40c3b | 用 Claude Code 的对话轮里，让助手提交一个要跑好几分钟的查数（例如数仓 SQL），等它跑满 4 分钟 | 查询轮询的命令跑着时不出现“宿主提醒”，命令结束后才有；运行活动里没有“Command was moved to the background”；要等得更久时助手设了唤醒并在回答里说清已确定什么、在等什么，群里不会收到“Still queued…”这类等待的话；之后没有“Agent 后端在两轮之间自己运行了…”的状态 | 测试已验（`test/say.test.ts`、`test/catalog.test.ts`）；待你验 |
+| 40c1 | 群里同事（成员）让机器人做一件事，它在做的时候你在群里补一句“图发群里” | 你的话不并进同事那一轮：等它结束后另起一轮，按你的权限做（能发文件）；同事那一轮的回复不会再写“你的话被并进了他这一轮” | 测试已验（`test/kernel/agent/acp/steer.test.ts`）；待你验 |
+| 40c3 | 同事（成员）自己在群里让机器人看群里前面的图、再画一张发到群里 | 这一轮用机器人身份读群里更早的消息和图片（不用同事先授权飞书），画好的图直接发进这个群；读不了、发不了别的群 | `test/kernel/identity/permissions.test.ts`；待你验 |
+| 40c3b | 用 Claude Code 的对话轮里，让助手提交一个要跑好几分钟的查数（例如数仓 SQL），等它跑满 4 分钟 | 查询轮询的命令跑着时不出现“宿主提醒”，命令结束后才有；运行活动里没有“Command was moved to the background”；要等得更久时助手设了唤醒并在回答里说清已确定什么、在等什么，群里不会收到“Still queued…”这类等待的话；之后没有“Agent 后端在两轮之间自己运行了…”的状态 | 测试已验（`test/loops/chat/say.test.ts`、`test/kernel/agent/acp/catalog.test.ts`）；待你验 |
 | 40pair1 | 默认关闭时普通提问；再用 `/pair 帮查` 单独打开一个会话，查 `/pair` 状态 | 关闭路径无额外查库、计时器或帮查运行；只在打开的会话出现 `pair-scout` 子运行。短问、访客、唤醒、协调与交办回报不跟 | 假 ACP 与配置测试通过 |
 | 40pair2 | 帮查在工作轮仍查资料时交出处；再交工作轮看过的、范围外的和超限的出处 | 经即时递话或下一次工具返回送达；已读记 seen，范围外拒绝，超限 dropped；成员帮查读不到他的范围外材料 | 假 ACP、MCP 与提醒工具测试通过 |
 | 40pair3 | `/pair 先发后补`；原回答之后放行帮查，分别让补答返回文字与 `stay_quiet` | 原回答先发，只补一轮；有变化多一条“补充：”，静默不发。新一轮停旧帮查，`/stop` 一起停 | 假 ACP 测试通过 |
@@ -1987,46 +2001,46 @@ pnpm run dev                # 打开 http://localhost:5173
 | 40pair-double | 总开关关闭时点名；打开后直接问、下一问、用掉后普通问、取消；成员及渠道过滤；已有历史再双答 | 关闭只提示且无新运行或计时器；标记只消费一次；两边独立会话、同一提问和历史，第二答没有写、对外动作或审批工具；合成继续第一答会话和 AI | `test/loops/chat/pair/pair-double.test.ts`、`test/loops/chat/pair/pair-double-settings.test.ts`；真实模型待验 |
 | 40pair-double-settings-api | 用设置接口只保存 `pairing.double.enabled` 和 ai；回读助手设置的 config、agents 及 AI 规则的 groups；再改时限、切固定预设 | 开启推导为 custom，保存本身不启动第二答；细项保留；固定预设关闭双答；模型与组选择使用接口已有清单 | `test/loops/chat/pair/pair-double-settings.test.ts` 已验配置及合并；真实网页选择器待接 |
 | 40pair-double-merge | 分别交一致、单边、矛盾摘要；不交摘要；第二答失败或超时、第三步失败或超时；无另一家、额度不足；stop 和新轮；同时开帮查和盯着 | 只发一条最终回答；摘要可缺报；失败保留第一答且小字说明；停止全部 Pair；帮查和盯着只看第一答，不起交卷检查，不另起补答 | `test/loops/chat/pair/pair-double.test.ts`；真实模型待验 |
-| 40pair-double-model | 第二答请求 Claude，假 ACP 的 config options 或旧式 models 只提供 GPT 并报告当前模型；指定强度不可用；后端模型 id 与输入名称不同；主答默认模型与第二答同厂商 | 第二答模型及强度约束到达请求边界，不可用记 second-failed，不进入合成，只发第一答并带回退小字；成功返回的实际模型写入运行 AI 和 secondAI；合成前按实际模型核对厂商，同厂商记 no-ai；主答模型 id 与输入名称不同仍续用原会话；普通调用省略约束仍沿用默认值 | `test/loops/chat/pair/pair-double.test.ts`、`test/backend-fallback.test.ts`；假 ACP，真实模型待验 |
-| 40pair-double-cloud-model | 第二答选豆包 OpenAPI，后端允许 pair 类且开启并确认云端工具访问；假目录只支持 low，点名的 AI 指定 high；另测严格模型不存在、支持的严格强度和普通非严格调用 | 不支持时记 second-failed，不创建合成运行，只发第一答并带回退小字；云端请求仅查模型目录，不创建或续接会话；支持的严格强度正常传入，普通调用仍省略不支持的强度 | `test/loops/chat/pair/pair-double.test.ts`、`test/doubao.test.ts`；假 ACP 与 OpenAPI 假客户端，真实模型待验 |
-| 40pair-double-data | 查 doubles、空窗口、第二答与合成用量；摘要绑定和重复提交、成员访问、九十天清理 | 比例分母明确，无分母 null；缺摘要、缺报和回退原因单列；统计走时间、父轮、用量索引，在子进程聚合；只有本轮合成可交摘要，成员统计访问 403；本机表不随拉取携带 | `test/loops/insights/pair-double-insights.test.ts`、`test/pull-complete.test.ts` |
+| 40pair-double-model | 第二答请求 Claude，假 ACP 的 config options 或旧式 models 只提供 GPT 并报告当前模型；指定强度不可用；后端模型 id 与输入名称不同；主答默认模型与第二答同厂商 | 第二答模型及强度约束到达请求边界，不可用记 second-failed，不进入合成，只发第一答并带回退小字；成功返回的实际模型写入运行 AI 和 secondAI；合成前按实际模型核对厂商，同厂商记 no-ai；主答模型 id 与输入名称不同仍续用原会话；普通调用省略约束仍沿用默认值 | `test/loops/chat/pair/pair-double.test.ts`、`test/kernel/agent/backends/backend-fallback.test.ts`；假 ACP，真实模型待验 |
+| 40pair-double-cloud-model | 第二答选豆包 OpenAPI，后端允许 pair 类且开启并确认云端工具访问；假目录只支持 low，点名的 AI 指定 high；另测严格模型不存在、支持的严格强度和普通非严格调用 | 不支持时记 second-failed，不创建合成运行，只发第一答并带回退小字；云端请求仅查模型目录，不创建或续接会话；支持的严格强度正常传入，普通调用仍省略不支持的强度 | `test/loops/chat/pair/pair-double.test.ts`、`test/adapters/backends/doubao/doubao.test.ts`；假 ACP 与 OpenAPI 假客户端，真实模型待验 |
+| 40pair-double-data | 查 doubles、空窗口、第二答与合成用量；摘要绑定和重复提交、成员访问、九十天清理 | 比例分母明确，无分母 null；缺摘要、缺报和回退原因单列；统计走时间、父轮、用量索引，在子进程聚合；只有本轮合成可交摘要，成员统计访问 403；本机表不随拉取携带 | `test/loops/insights/pair-double-insights.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | 40pair6 | 设置 → 自检与复盘 打开 `#/settings?card=pairing`：开关、换发法、把“帮查最多查多久”填 5 和 700、把“回答最多等多久”填得比时限大、把时限改到比等待小、清空渠道；再用只有查看权限的成员打开 | 选“查完再发”才出现“回答最多等多久”；越界的数字不保存并提示范围；时限改小时等待跟着改小并提示；渠道不能清空；只读的人看到同一张卡、标题旁“只读”、控件够不着 | 演示数据上看过 1440 / 390、浅色深色；只读身份没在真实成员上看过 |
 | 40pair7 | 网页对话里问一个会触发帮查的问题（`/pair 帮查`）；再看它的运行页、父轮运行页和数据页 | 回答下一行“Pair 提醒了 N 条，回答前送到 M 条”，点开是 `pair-scout` 运行；一条都没提醒时没有这行；先发后补的补充消息带“Pair 之后补的”；父轮“后续任务”里帮查一行写“Pair 帮查”；帮查运行页列出及时送到 / 晚到 / 干活的已看过 / 没送出各几条；数据 → omem 自己 → 回答 有“Pair”块的帮查部分，四种都没开过时写“还没开过 Pair”并链到设置卡，成员看不到这一块 | 演示数据上看过；真实模型未跑 |
 | 40pair-web | 设置 → 自检与复盘 的 Pair 卡依次选关 / 省 / 稳 / 自定义；在自定义下打开盯着和双答，双答第二答 AI 分别选自动、AI 组、指定一个；问一个会被检查的问题、一个长问题、一个 `/pair 双答` 问题，看回答小字、各运行页和数据页 | 固定档时帮查和检查行尾写“‘某’档开着 / 关着”不能拨，盯着和双答写“不在‘某’档里”；切回固定档后盯着和双答关掉、细项保留；回答小字出现“复核：通过 / 复核出 N 处，已补”“看了 N 次进展，提醒 M 条”“双答：…”，几种同时出声时链到主轮；检查运行页列五项和缺口依据，盯着运行页列信号、结论、建议、送达和本人选择，双答主轮、第二答、合成三页互链；数据页 Pair 块有检查、盯着、双答三部分，缺报用量单列；只读的人看到同一张卡但够不着控件 | `test/loops/chat/pair/web-pairing.test.ts`；演示数据上 1440 / 390 宽度看过；只读视角和真实模型未验 |
-| 40c4 | 你开着几个长对话，占满了“每人的对话同时最多”，这时同事找机器人 | 同事那一轮马上开始，不等你的对话；你自己再发新的一轮时运行页写“等…自己的对话空位：每人同时最多 N 个，正在运行 N 个” | `test/run-queue-per-person.test.ts`；待你验 |
-| 40c4-answer | 把“每人的对话（有人在等的回答）同时最多”设 1、后台设 1；一个会话里设个马上到点的唤醒，一个持续跟进正在处理例行信号；这时你在第三个会话里提问，再在唤醒的那个会话里问“看到哪了”，再发一条 `/claude 换它查` | 你的提问马上开始，不等唤醒和持续跟进；后台排着的那一轮运行页写“等后台任务空位”，排在整理新材料前面；同一个 API key 上有排队时你的这一轮先发出去，最多等 90 秒；唤醒那个会话里的追问马上由前台接住（不用等满 3 分钟），点名 Claude 的那条由前台交给之后用 Claude 另起的一轮 | `test/run-queue-answers.test.ts`、`ai-rate-limit.test.ts`、`ai-relay.test.ts`、`front-desk.test.ts`；待你验 |
-| 40c4-signal | 一个持续跟进关注的每天上限设 1，群里先后来几条例行消息；再有本人发言和有人提问 | 例行消息开的第一轮之后，后面的例行消息按每天上限和预筛跳过（关注页记原因）；本人发言和提问照样送进去，提问那一轮算有人在等的回答，占对话名额 | `test/situation-signals.test.ts`；待你验 |
-| 40c2 | 让助手做一件要审批命令的事，审批卡片超过 90 秒没批、助手先往下做；这时在卡片上批准 | 正在跑的这一轮在下一次调用工具时收到“已批准命令，请原样重新执行”（运行的活动里有“收到 1 条补充消息”）并重跑那条命令；不会另排一轮“唤醒”等它结束，那一轮在运行页显示“已并入进行中的一轮” | 测试已验（`test/steer.test.ts`）；待你验 |
-| 40c3 | 让助手查一件要十来分钟的事，不再发消息，只等 | 有阶段结论时提问那条消息下面出现一张“处理中”卡片，写着带时间的一两句（确定了什么、还差什么，不是“正在看某个文件”这类动作）；之后的进展追加在同一张卡片上，不出现第二条消息；网页对话里这些标“中途说的”，下面仍显示进行中。做完后这张卡片整体换成最后的回答（卡片上不再有“处理中”和中途的话），提问那条消息上出现完成表情，网页里中途的话仍保留在回答上面；回答底部的反馈和重试都指向最后的回答 | 测试已验（`test/say.test.ts`、`test/lark-progress.test.ts`，假 ACP 和假飞书客户端）；真实模型和真机待你验 |
-| 40c4 | 助手的一轮跑了 3 分钟以上，你发“查到哪了？”；再发一句“顺便看看安卓端”；再发“停下这一轮” | 第一条很快收到一条“前台回应”，说的是这一轮和分头派出去的任务的实际进展，原来那轮没被打断；第二条被转给进行中的那一轮（运行活动里有“收到 1 条补充消息”）；第三条停掉那一轮，已派出的任务仍在跑。3 分钟以内发的补充照旧直接并入 | 测试已验（`test/front-desk.test.ts`）；真实模型待你验 |
-| 40c5 | 小王（成员）交代的事在群里跑着，小林在同一话题 `@` 机器人问进度；再补一句改方向；再问一件完全无关、要查一阵的事 | 问进度：小林收到只含公开进展的回应，看不到小王的计划和私有内容，也停不了那一轮。改方向：默认照做并在最后回应小林，发起人没要求过的改动先向小王确认；小王在“我的账号”改成“只当材料”或“另开会话”后按那一档。无关的事：机器人在群里另开话题并行处理，原话题留一个入口 | 测试已验（`test/front-desk.test.ts`）；飞书开话题未真机验，待你验 |
-| 40c6 | 一条“交给 Agent”的规则在群里处理一件事时，本人在同一话题 `@` 机器人补一句和它有关的话；另 `@` 一句无关的话 | 有关的那句交给规则的那次运行接着做（按规则原来的权限和回复方式），不另起一轮主助手重复调查；无关的那句由主助手照常回答 | 测试已验（`test/front-desk.test.ts`）；待你验 |
-| 40c7 | 你交代的一轮在跑，另一位成员在同一个会话里问“做得怎么样了”：一次前台的模型出错或没给出回答；一次前台还没答完原来那一轮就做完了 | 两次他都收不到前台的话（没有“请再问一次”这类固定句），提问上的“处理中”表情撤掉；第二次前台运行的活动里有“原来的工作已经结束，前台不再回应”，他看到的是原来那一轮的回答 | 测试已验（`test/front-desk.test.ts`）；真实模型待你验 |
-| 40c8 | 用 codex 或 traex 的对话轮里，Agent 想用改文件的工具而这一轮不允许；另一次让一轮中途失败（例如停掉后端），它之前已经说过一句进展 | 第一种：运行活动里有“拒绝操作”和“告诉它原因，让它换个办法接着做”，这一轮接着做完并给出回答，不以“Agent 没做完就结束了这一轮（cancelled）”失败。第二种：飞书里那张进展卡片标成“没做完”、已说的话还在，失败说明是提问下面的一条新回复 | 测试已验（`test/acp-permission.test.ts`、`test/say.test.ts`）；常驻服务器待验 |
-| 40c9 | 你交代的一轮在跑，你自己再发一句看起来不太相关的话（例如“你看看我最近参与的需求呢”）；另一位成员在同一话题 `@` 机器人补一句调整方向的话 | 两条都被转给进行中的那一轮，没有新话题出现；你那次前台运行的工具里没有 `start_separate`。成员明说“另外有件事”并且要花时间时才另开话题 | 测试已验工具清单（`test/front-desk.test.ts`）；真实模型待你验 |
-| 40c10 | 成员的一轮对话（不能改工作区、在沙箱里）中，让 Agent 用后端自带的改文件工具先在 `/tmp` 下新建一个文件，再改工作目录里的一个文件 | 第一次放行（运行活动里是“允许操作”）；第二次是“拒绝操作：…（<那个文件的路径>）”，随后同一会话里的说明写着改文件工具只能动 `/tmp` 里的文件、跟进记录用 omem 的 `write_file`，这一轮接着做完 | 测试已验判定（`test/acp-permission.test.ts`）；真实后端待你验：traex 在自己允许的目录里改文件不发许可请求，只有它写不了的路径才会问 |
+| 40c4 | 你开着几个长对话，占满了“每人的对话同时最多”，这时同事找机器人 | 同事那一轮马上开始，不等你的对话；你自己再发新的一轮时运行页写“等…自己的对话空位：每人同时最多 N 个，正在运行 N 个” | `test/kernel/runs/run-queue-per-person.test.ts`；待你验 |
+| 40c4-answer | 把“每人的对话（有人在等的回答）同时最多”设 1、后台设 1；一个会话里设个马上到点的唤醒，一个持续跟进正在处理例行信号；这时你在第三个会话里提问，再在唤醒的那个会话里问“看到哪了”，再发一条 `/claude 换它查` | 你的提问马上开始，不等唤醒和持续跟进；后台排着的那一轮运行页写“等后台任务空位”，排在整理新材料前面；同一个 API key 上有排队时你的这一轮先发出去，最多等 90 秒；唤醒那个会话里的追问马上由前台接住（不用等满 3 分钟），点名 Claude 的那条由前台交给之后用 Claude 另起的一轮 | `test/kernel/runs/run-queue-answers.test.ts`、`ai-rate-limit.test.ts`、`ai-relay.test.ts`、`front-desk.test.ts`；待你验 |
+| 40c4-signal | 一个持续跟进关注的每天上限设 1，群里先后来几条例行消息；再有本人发言和有人提问 | 例行消息开的第一轮之后，后面的例行消息按每天上限和预筛跳过（关注页记原因）；本人发言和提问照样送进去，提问那一轮算有人在等的回答，占对话名额 | `test/loops/situations/situation-signals.test.ts`；待你验 |
+| 40c2 | 让助手做一件要审批命令的事，审批卡片超过 90 秒没批、助手先往下做；这时在卡片上批准 | 正在跑的这一轮在下一次调用工具时收到“已批准命令，请原样重新执行”（运行的活动里有“收到 1 条补充消息”）并重跑那条命令；不会另排一轮“唤醒”等它结束，那一轮在运行页显示“已并入进行中的一轮” | 测试已验（`test/kernel/agent/acp/steer.test.ts`）；待你验 |
+| 40c3 | 让助手查一件要十来分钟的事，不再发消息，只等 | 有阶段结论时提问那条消息下面出现一张“处理中”卡片，写着带时间的一两句（确定了什么、还差什么，不是“正在看某个文件”这类动作）；之后的进展追加在同一张卡片上，不出现第二条消息；网页对话里这些标“中途说的”，下面仍显示进行中。做完后这张卡片整体换成最后的回答（卡片上不再有“处理中”和中途的话），提问那条消息上出现完成表情，网页里中途的话仍保留在回答上面；回答底部的反馈和重试都指向最后的回答 | 测试已验（`test/loops/chat/say.test.ts`、`test/adapters/channels/lark/cards/lark-progress.test.ts`，假 ACP 和假飞书客户端）；真实模型和真机待你验 |
+| 40c4 | 助手的一轮跑了 3 分钟以上，你发“查到哪了？”；再发一句“顺便看看安卓端”；再发“停下这一轮” | 第一条很快收到一条“前台回应”，说的是这一轮和分头派出去的任务的实际进展，原来那轮没被打断；第二条被转给进行中的那一轮（运行活动里有“收到 1 条补充消息”）；第三条停掉那一轮，已派出的任务仍在跑。3 分钟以内发的补充照旧直接并入 | 测试已验（`test/loops/chat/front-desk.test.ts`）；真实模型待你验 |
+| 40c5 | 小王（成员）交代的事在群里跑着，小林在同一话题 `@` 机器人问进度；再补一句改方向；再问一件完全无关、要查一阵的事 | 问进度：小林收到只含公开进展的回应，看不到小王的计划和私有内容，也停不了那一轮。改方向：默认照做并在最后回应小林，发起人没要求过的改动先向小王确认；小王在“我的账号”改成“只当材料”或“另开会话”后按那一档。无关的事：机器人在群里另开话题并行处理，原话题留一个入口 | 测试已验（`test/loops/chat/front-desk.test.ts`）；飞书开话题未真机验，待你验 |
+| 40c6 | 一条“交给 Agent”的规则在群里处理一件事时，本人在同一话题 `@` 机器人补一句和它有关的话；另 `@` 一句无关的话 | 有关的那句交给规则的那次运行接着做（按规则原来的权限和回复方式），不另起一轮主助手重复调查；无关的那句由主助手照常回答 | 测试已验（`test/loops/chat/front-desk.test.ts`）；待你验 |
+| 40c7 | 你交代的一轮在跑，另一位成员在同一个会话里问“做得怎么样了”：一次前台的模型出错或没给出回答；一次前台还没答完原来那一轮就做完了 | 两次他都收不到前台的话（没有“请再问一次”这类固定句），提问上的“处理中”表情撤掉；第二次前台运行的活动里有“原来的工作已经结束，前台不再回应”，他看到的是原来那一轮的回答 | 测试已验（`test/loops/chat/front-desk.test.ts`）；真实模型待你验 |
+| 40c8 | 用 codex 或 traex 的对话轮里，Agent 想用改文件的工具而这一轮不允许；另一次让一轮中途失败（例如停掉后端），它之前已经说过一句进展 | 第一种：运行活动里有“拒绝操作”和“告诉它原因，让它换个办法接着做”，这一轮接着做完并给出回答，不以“Agent 没做完就结束了这一轮（cancelled）”失败。第二种：飞书里那张进展卡片标成“没做完”、已说的话还在，失败说明是提问下面的一条新回复 | 测试已验（`test/kernel/agent/acp/acp-permission.test.ts`、`test/loops/chat/say.test.ts`）；常驻服务器待验 |
+| 40c9 | 你交代的一轮在跑，你自己再发一句看起来不太相关的话（例如“你看看我最近参与的需求呢”）；另一位成员在同一话题 `@` 机器人补一句调整方向的话 | 两条都被转给进行中的那一轮，没有新话题出现；你那次前台运行的工具里没有 `start_separate`。成员明说“另外有件事”并且要花时间时才另开话题 | 测试已验工具清单（`test/loops/chat/front-desk.test.ts`）；真实模型待你验 |
+| 40c10 | 成员的一轮对话（不能改工作区、在沙箱里）中，让 Agent 用后端自带的改文件工具先在 `/tmp` 下新建一个文件，再改工作目录里的一个文件 | 第一次放行（运行活动里是“允许操作”）；第二次是“拒绝操作：…（<那个文件的路径>）”，随后同一会话里的说明写着改文件工具只能动 `/tmp` 里的文件、跟进记录用 omem 的 `write_file`，这一轮接着做完 | 测试已验判定（`test/kernel/agent/acp/acp-permission.test.ts`）；真实后端待你验：traex 在自己允许的目录里改文件不发许可请求，只有它写不了的路径才会问 |
 | 40d | 一次编码交办在写到一半时失败（例如停掉后端），在运行页点“重试” | 提示“已接着上次的进度重新开始”，跳到新的一轮；它在原来的工作区里接着改（不是空分支），编码 Agent 接着原会话；已写完代码、在评审时失败的，只重跑检查和评审。按修改项推进的交办如果在重试后排出下一轮，那一轮会调用编码 Agent 处理待办项 | 测试已验；待你验 |
 | 41 | 改代码、提交 | 仓库空间出现当天的“代码活动”材料（提交、未提交改动），简报会提到 | 测试已验 |
 | 41a | 开启访客提问；让没登记的同事在项目群里 @ 机器人问“部署文档在哪”，再问“帮我在服务器上执行一下 xx” | 第一条：消息上出现“处理中”表情，机器人用群所在空间的资料回答；第二条：回一句拒绝。“运行”页各有一条“访客”运行，里面能看到把关的判断 | 假 ACP Agent 测试；待你验 |
-| 41a3 | 成员页按邮箱（或只写名字）建一个同事的账号、给一个空间；他在一个你不在、机器人刚被拉进的群里，在话题里只 @ 机器人说“看下群里的问题”（问题是话题第一条，在机器人进群前发的） | 他第一次 @ 时被认出：不走访客，按他的空间回答；你收到“预建的账号已对应到飞书”；`lark_people` 里他只剩一行，带两边的 open_id。机器人先读到话题第一条再回答，回答引用这个群材料里那一行；把关不再判成“不理” | `test/lark-identity.test.ts`（合并、按邮箱 / user_id / 名字对应、只查一次、上下文、读历史与范围）；2026-11-17；真实飞书待验（群设置不让新成员看历史时应提示转发） |
-| 41a3b | 成员页按邮箱建一个同事的账号；他不在机器人应用的通讯录范围里（只因在群里才能 @ 机器人），在你也在的群里 @ 机器人 | 第一次 @ 就被认出，不走访客，命令用他自己的登录；“预建的账号已对应到飞书”写明是按你的飞书读到的同一条消息对上的；`lark_people` 里两边的 open_id 合成一行。没对上的人一天后会再查一次 | `test/lark-identity.test.ts`（按同一条消息对应、别的群或机器人发的不算、一天后重查）；2026-12-03；线上一位同事账号建好后一直被当访客，原因是机器人对他报 41050 |
+| 41a3 | 成员页按邮箱（或只写名字）建一个同事的账号、给一个空间；他在一个你不在、机器人刚被拉进的群里，在话题里只 @ 机器人说“看下群里的问题”（问题是话题第一条，在机器人进群前发的） | 他第一次 @ 时被认出：不走访客，按他的空间回答；你收到“预建的账号已对应到飞书”；`lark_people` 里他只剩一行，带两边的 open_id。机器人先读到话题第一条再回答，回答引用这个群材料里那一行；把关不再判成“不理” | `test/adapters/channels/lark/lark-identity.test.ts`（合并、按邮箱 / user_id / 名字对应、只查一次、上下文、读历史与范围）；2026-11-17；真实飞书待验（群设置不让新成员看历史时应提示转发） |
+| 41a3b | 成员页按邮箱建一个同事的账号；他不在机器人应用的通讯录范围里（只因在群里才能 @ 机器人），在你也在的群里 @ 机器人 | 第一次 @ 就被认出，不走访客，命令用他自己的登录；“预建的账号已对应到飞书”写明是按你的飞书读到的同一条消息对上的；`lark_people` 里两边的 open_id 合成一行。没对上的人一天后会再查一次 | `test/adapters/channels/lark/lark-identity.test.ts`（按同一条消息对应、别的群或机器人发的不算、一天后重查）；2026-12-03；线上一位同事账号建好后一直被当访客，原因是机器人对他报 41050 |
 | 41a1 | 设置 → 代你回复 → 访客提问，多选两个开放空间，取消其中一个，再刷新；清空全部选择 | 下拉显示空间名称与 ID，可连续多选或取消；保存和刷新保留选择。已失效的空间 ID 仍可取消。私聊说明明确只读所选空间、未选没有资料可查；1440 / 390 宽度无横向溢出 | 浏览器交互、截图及输入法回归；完整检查 915 项通过（英文 Git、无可选解析器环境） |
 | 41b | 群里有一条“新消息就静默排查”的规则时，本人 @ 机器人提问 | 机器人直接回答；规则的触发记录里没有这条 | 测试已验；待你验 |
 | 41a2 | 访客提问的“你也在群里时”选“把关后由助理回答”；同事在你也在的群里 @ 机器人问一个要查你资料的问题 | 机器人像回答你一样作答（会话里显示是同事问的）；问“帮我执行 xx”仍被拒绝。你不在的群里照常受限回答 | 把关部分测试已验；待你验 |
-| 41a4 | 你也在的群里，同事 @ 机器人提了要它整理文档的要求；你在群里 @ 同事问“你要的是哪种口径”，同事 @ 机器人回答 | 机器人照同事说的做并 @ 他说明，不再给你发确认卡片；只有要以你身份改文档时出你的批准（宿主的批准，不是助理另外问）；它读到的群上下文里写的是“@同事 你要的是……”而不是“@_user_1” | 2026-11-17 `test/lark-answers.test.ts`（采集的群记录写名字）；角色说明待真实模型跑一次 |
-| 41a5 | 让助手在群里用 Markdown 交办给群里另一个应用的机器人（`lark_send` 的 `mentions` 填它的名字），正文里提到“@<你的助理名> 回交” | 群里出现一条富文本消息，开头真正 @ 了那个机器人，它收到并回应；正文里“@<你的助理名>”原样保留，没有变成“@你”加“的助理” | 2026-11-17 `test/lark-people.test.ts`；真实群里待验 |
-| 41a7 | 交办编码时编码 Agent 有提问、助手直接答了没话说（`stay_quiet`），设置里思考气泡选“全部运行” | 群里或话题里不留下转圈的气泡：这类交办后的一轮结束有话说才整段出现；以前已发出的气泡先结束再撤回 | 2026-12-04 `test/lark-cot.test.ts`，真机待验 |
-| 41a8 | 一轮回答正在出气泡时重启 omem | 重启后那个气泡被标成结束（中断），不再一直显示“Working”；接着跑的那一轮另起一个气泡 | 2026-12-04 `test/lark-cot.test.ts`，真机待验 |
-| 41a9 | 交办编码做完后让助手推送；另交一次别人分支的只读评审 | 编码卡片标题是“编码 · 做的事”，推送后首行变成“已推送到 \`分支\`（提交号）”；检查只一行“检查通过，用时… · 改了 N 个文件，+x −y”，不贴命令；运行和交办标识在页脚；评审卡片标题是“分支评审 · …”，结束时写“评审完成：意见给作者”，没有“编码说明”和英文结论 | 2026-12-04 `test/lark-code-progress.test.ts`，`node scripts/card-preview.ts` 看过 |
-| 41a10 | 主助手把几件事并行分给几个 Agent（多 Agent 工作的话题） | 话题里的“进度 ·”卡片按事情列出“埋点统计 · 完成”这样的行，不再是“第 N 轮 assistant”；被重启打断的写“被服务重启打断”，不说“失败了，说明在下面” | 2026-12-04 `test/agent-work-progress.test.ts`，真机待验 |
-| 41a11 | 交办里编码 Agent 把几项分给编码助手，其中一个助手只写了计划、问“是否按这个规划执行” | 宿主让它在同一会话里接着做，这几项在这一轮做完提交，不留到下一轮；评审换模型复看时不选本人停用的后端 | 2026-12-04 `test/code-loop.test.ts`，真机待验 |
-| 41a6 | 同事在你也在的群里请助手补一篇他的飞书文档（你没有这篇的权限）；同事点开助手发的授权链接并同意，再叫它一次；过几天他再请助手改另一篇 | 第一次助手不让同事给你开权限，而是在回复里给他一个授权链接（只有他能完成）；同意后机器人出现在文档协作者里（可编辑），由机器人改，不出你的批准卡；第二篇不用再授权；文档里没有 `src:` 和分享链接，引用的飞书文档是原链接；你自己要改别人的文档时仍是你的身份、要你批准，批准卡下面不再有“之前读到的 block id 可能已失效”这类给 Agent 的话 | 2026-11-17 `test/lark-wiki.test.ts`；真实文档待验 |
-| 41a7 | 让 lark-cli 的个人登录失效（或等它过期），等一两分钟 | 飞书里收到一条“lark-cli 的登录失效了”和授权链接，只一条（免打扰时段不发，过了再发）；确认后收到“飞书授权已完成”，采集和私聊指令恢复；没确认的话，只有采集在失败时 6 小时后才再发，规则或助手的运行用到本人身份时离上一条半小时就再发一条；运行里看到的错误写明链接发了没有、几点前有效或几点后会重发 | 2026-11-17 `test/lark-relogin.test.ts`；常驻服务器上待验 |
-| 41a8 | 运行页“触发人”选一个既 @ 过助手、又找过你的同事；再在“触发方式”里分别选“找助手”“有人找你” | 他只有一项，提示里写着两种方式各几次；两种方式分开筛得出来 | 2026-11-17 `test/run-trigger.test.ts`；页面待看 |
-| 41a9 | 在飞书群里 @ 助手：“把 @小王 加成用户，<某空间> 可写” | 助手回复已登记（带邮箱，读不到时说只能飞书登录）；设置 → 成员里出现小王，那个空间是可写；小王用飞书登录直接进来；同事说同样的话时助手不加 | 2026-11-17 `test/add-users.test.ts`；真实群里待验 |
-| 41a10 | 本人不在的值班群里，同事拉机器人进去 @ 它问问题；本人在的群里同事 @ 助手让它替他做件事 | 机器人照常回答；事项页不出现这两件事（运行里能看到 upsert_item 被拒的原因）；本人在的群里有人给本人派活照常建事项 | 2026-11-17 `test/items-owner.test.ts`；常驻服务器待观察一天 |
-| 41a10b | 免打扰时建三张工作线提议，在网页回答一张、撤回一张，同时触发审批和当轮提问 | 审批和当轮提问立即到飞书；早上只补发剩下的一张，再跑心跳不重复 | `test/lark-asks-delivery.test.ts` |
-| 41a11 | 让一个空间的 Wiki 重新生成一次，留下要本人定的问题；另一次在免打扰时段结束 | 飞书里直接收到一张能填的问题表单卡片；夜里结束的那次，早上表单是单独一张卡片，不在“夜里的 N 条通知”里 | 2026-11-17 `test/wiki-verify.test.ts`；常驻服务器待验 |
+| 41a4 | 你也在的群里，同事 @ 机器人提了要它整理文档的要求；你在群里 @ 同事问“你要的是哪种口径”，同事 @ 机器人回答 | 机器人照同事说的做并 @ 他说明，不再给你发确认卡片；只有要以你身份改文档时出你的批准（宿主的批准，不是助理另外问）；它读到的群上下文里写的是“@同事 你要的是……”而不是“@_user_1” | 2026-11-17 `test/adapters/channels/lark/lark-answers.test.ts`（采集的群记录写名字）；角色说明待真实模型跑一次 |
+| 41a5 | 让助手在群里用 Markdown 交办给群里另一个应用的机器人（`lark_send` 的 `mentions` 填它的名字），正文里提到“@<你的助理名> 回交” | 群里出现一条富文本消息，开头真正 @ 了那个机器人，它收到并回应；正文里“@<你的助理名>”原样保留，没有变成“@你”加“的助理” | 2026-11-17 `test/adapters/channels/lark/lark-people.test.ts`；真实群里待验 |
+| 41a7 | 交办编码时编码 Agent 有提问、助手直接答了没话说（`stay_quiet`），设置里思考气泡选“全部运行” | 群里或话题里不留下转圈的气泡：这类交办后的一轮结束有话说才整段出现；以前已发出的气泡先结束再撤回 | 2026-12-04 `test/adapters/channels/lark/cards/lark-cot.test.ts`，真机待验 |
+| 41a8 | 一轮回答正在出气泡时重启 omem | 重启后那个气泡被标成结束（中断），不再一直显示“Working”；接着跑的那一轮另起一个气泡 | 2026-12-04 `test/adapters/channels/lark/cards/lark-cot.test.ts`，真机待验 |
+| 41a9 | 交办编码做完后让助手推送；另交一次别人分支的只读评审 | 编码卡片标题是“编码 · 做的事”，推送后首行变成“已推送到 \`分支\`（提交号）”；检查只一行“检查通过，用时… · 改了 N 个文件，+x −y”，不贴命令；运行和交办标识在页脚；评审卡片标题是“分支评审 · …”，结束时写“评审完成：意见给作者”，没有“编码说明”和英文结论 | 2026-12-04 `test/adapters/channels/lark/cards/lark-code-progress.test.ts`，`node scripts/card-preview.ts` 看过 |
+| 41a10 | 主助手把几件事并行分给几个 Agent（多 Agent 工作的话题） | 话题里的“进度 ·”卡片按事情列出“埋点统计 · 完成”这样的行，不再是“第 N 轮 assistant”；被重启打断的写“被服务重启打断”，不说“失败了，说明在下面” | 2026-12-04 `test/context/work/agent-work-progress.test.ts`，真机待验 |
+| 41a11 | 交办里编码 Agent 把几项分给编码助手，其中一个助手只写了计划、问“是否按这个规划执行” | 宿主让它在同一会话里接着做，这几项在这一轮做完提交，不留到下一轮；评审换模型复看时不选本人停用的后端 | 2026-12-04 `test/loops/coding/code-loop.test.ts`，真机待验 |
+| 41a6 | 同事在你也在的群里请助手补一篇他的飞书文档（你没有这篇的权限）；同事点开助手发的授权链接并同意，再叫它一次；过几天他再请助手改另一篇 | 第一次助手不让同事给你开权限，而是在回复里给他一个授权链接（只有他能完成）；同意后机器人出现在文档协作者里（可编辑），由机器人改，不出你的批准卡；第二篇不用再授权；文档里没有 `src:` 和分享链接，引用的飞书文档是原链接；你自己要改别人的文档时仍是你的身份、要你批准，批准卡下面不再有“之前读到的 block id 可能已失效”这类给 Agent 的话 | 2026-11-17 `test/adapters/channels/lark/docs/lark-wiki.test.ts`；真实文档待验 |
+| 41a7 | 让 lark-cli 的个人登录失效（或等它过期），等一两分钟 | 飞书里收到一条“lark-cli 的登录失效了”和授权链接，只一条（免打扰时段不发，过了再发）；确认后收到“飞书授权已完成”，采集和私聊指令恢复；没确认的话，只有采集在失败时 6 小时后才再发，规则或助手的运行用到本人身份时离上一条半小时就再发一条；运行里看到的错误写明链接发了没有、几点前有效或几点后会重发 | 2026-11-17 `test/adapters/channels/lark/lark-relogin.test.ts`；常驻服务器上待验 |
+| 41a8 | 运行页“触发人”选一个既 @ 过助手、又找过你的同事；再在“触发方式”里分别选“找助手”“有人找你” | 他只有一项，提示里写着两种方式各几次；两种方式分开筛得出来 | 2026-11-17 `test/kernel/runs/run-trigger.test.ts`；页面待看 |
+| 41a9 | 在飞书群里 @ 助手：“把 @小王 加成用户，<某空间> 可写” | 助手回复已登记（带邮箱，读不到时说只能飞书登录）；设置 → 成员里出现小王，那个空间是可写；小王用飞书登录直接进来；同事说同样的话时助手不加 | 2026-11-17 `test/kernel/identity/add-users.test.ts`；真实群里待验 |
+| 41a10 | 本人不在的值班群里，同事拉机器人进去 @ 它问问题；本人在的群里同事 @ 助手让它替他做件事 | 机器人照常回答；事项页不出现这两件事（运行里能看到 upsert_item 被拒的原因）；本人在的群里有人给本人派活照常建事项 | 2026-11-17 `test/context/items/items-owner.test.ts`；常驻服务器待观察一天 |
+| 41a10b | 免打扰时建三张工作线提议，在网页回答一张、撤回一张，同时触发审批和当轮提问 | 审批和当轮提问立即到飞书；早上只补发剩下的一张，再跑心跳不重复 | `test/adapters/channels/lark/cards/lark-asks-delivery.test.ts` |
+| 41a11 | 让一个空间的 Wiki 重新生成一次，留下要本人定的问题；另一次在免打扰时段结束 | 飞书里直接收到一张能填的问题表单卡片；夜里结束的那次，早上表单是单独一张卡片，不在“夜里的 N 条通知”里 | 2026-11-17 `test/context/wiki/wiki-verify.test.ts`；常驻服务器待验 |
 | 41a3 | 在飞书里打开一篇没在任何群里发过的文档，等一次采集（或“立即采集”） | 它出现在采集空间的材料里并被整理；再次打开不会重复读 | 模拟 lark-cli 测试；待你验 |
 | 41a4 | “运行”页类型筛选选“巡检”和某个 Agent 档案 | 只列出这两类；巡检里调用了 `stay_quiet` 的不显示，勾“含无事可报”才显示 | 测试已验 |
 | 41a5 | 规则触发的档案在话题里设几次唤醒复查，多数调用 `stay_quiet` | 调用 `stay_quiet` 的那几轮话题里不出现思考气泡、也不出现回复，运行列表默认不显示它们和对应的 `wake` 运行；有结论的那一轮先出现完整的思考气泡、再出现回复 | 气泡部分测试已验，真机待验 |
@@ -2043,7 +2057,7 @@ pnpm run dev                # 打开 http://localhost:5173
 
 用本人和成员身份查看 `/api/insights/pairing`，核对 `checks` 的通过率、清单分布、must 占比、改答、等待与缺报，成员应被拒绝。
 
-网页的设置卡、复核小字和统计展示待接，字段见 `docs/v2/pairing.md`；当前提问没有可靠类型绑定，按类型自动开暂缓。
+网页的设置卡、复核小字和统计展示待接，字段见 `docs/v2/loops/pairing.md`；当前提问没有可靠类型绑定，按类型自动开暂缓。
 
 ### Pair 双答：实际模型验收
 
@@ -2054,7 +2068,7 @@ pnpm run dev                # 打开 http://localhost:5173
 3. 看主轮的第二答和合成子运行。第二答只读，合成调用 `pair_merge`；分别让第二答失败和合成失败，核对回退小字与第二答保留；等待时 `/stop` 停掉全部。
 4. 本人查 `/api/insights/pairing` 的 doubles，核对摘要、回退原因、等待、第二答和合成用量及缺报；成员访问返回 403。
 
-网页要呈现的设置、小字、子运行和数据块字段见 `docs/v2/pairing.md`。评测的双答还需冻结材料、独立录像和预算适配。
+网页要呈现的设置、小字、子运行和数据块字段见 `docs/v2/loops/pairing.md`。评测的双答还需冻结材料、独立录像和预算适配。
 
 ### Pair 盯着：实际模型验收
 
@@ -2069,7 +2083,7 @@ pnpm run dev                # 打开 http://localhost:5173
 
 自动化使用假 ACP 与注入时钟，覆盖第一次看后继续产生工具和计划事件、下一次定时仍在将来；时钟会识别同一时间反复重排的回调。`test/loops/chat/pair/pair-watch.test.ts` 还覆盖看结束后本人选择照建议改：禁用即时 steering，工具调用前后表与子运行摘要同步为 queued、delivered，并核对建议随工具结果送达。`test/loops/chat/pair/pair-watch-signals.test.ts` 覆盖包装调用的 ACP/宿主先后顺序、完成更新和参数晚到，四次调用只记四次并产生重复信号；投影无查库或计时器，不保留参数原值。
 
-真实模型判断、真实飞书呈现待验。网页要接的字段见 `docs/v2/pairing.md`。
+真实模型判断、真实飞书呈现待验。网页要接的字段见 `docs/v2/loops/pairing.md`。
 
 
 ## 八、多人与规模
@@ -2107,14 +2121,14 @@ pnpm run dev                # 打开 http://localhost:5173
 | D1 | 在常驻机器上 `omem peer call <它> lark-doc-raw '{"action":"media","token":"<文档里一张图的 token>"}'` | 返回里 `files` 有一个带扩展名的文件；`action: "csv"` 读一个内嵌表格返回 CSV 文本 | 待验 |
 | D1b | `omem peer call <它> lark-doc-import '{"url":"<一篇有图和画板的文档>"}'` | `media.failed` 为 0，`remaining` 为空；打开该材料图片正常 | 待验 |
 | D2 | `omem peer call <它> lark-docs-refresh '{}'`（`lark-docs-status` 看进度），完成通知出来后打开一篇有图的飞书文档材料 | 图片、画板显示正常（不需要登录飞书），视频可播放，超过 100 MB 的视频显示为“在飞书中查看”的链接；内嵌表格显示为表格 | 待验 |
-| D3 | 打开一篇链接了其他飞书文档的材料，并查看本人读取失败的通知 | 已采集的链接打开本地材料。无权限的保留飞书链接。通知的「打开链接」进入父文档的飞书原文，各失败条目打开各自的飞书原文。通知正文没有终端命令 | `test/lark-docs.test.ts` |
+| D3 | 打开一篇链接了其他飞书文档的材料，并查看本人读取失败的通知 | 已采集的链接打开本地材料。无权限的保留飞书链接。通知的「打开链接」进入父文档的飞书原文，各失败条目打开各自的飞书原文。通知正文没有终端命令 | `test/adapters/channels/lark/docs/lark-docs.test.ts` |
 | D4 | 在飞书里申请到其中一篇的权限，`omem lark docs-missing --retry`（或等 6 小时内的下一次采集） | 那篇被读进来并整理；父文档里的那条链接换成本地材料，父文档没有被重新整理 | 待验 |
 
-| D5 | 一天里几篇文档各有没权限读的链接，另有一篇只是网络失败 | 飞书里当天只有一条“有 N 篇链接的飞书文档没有权限读”（在通知时点和别的进展一起来，后来发现的并进同一条）；每篇父文档各自的“读不到”和网络失败的那篇只在网页通知里；`omem lark docs-missing` 看到重试次数，3 次后变成“已放弃”，不再通知；`--ignore all` 后立即不再重试 | `test/lark-docs.test.ts`；待真机 |
+| D5 | 一天里几篇文档各有没权限读的链接，另有一篇只是网络失败 | 飞书里当天只有一条“有 N 篇链接的飞书文档没有权限读”（在通知时点和别的进展一起来，后来发现的并进同一条）；每篇父文档各自的“读不到”和网络失败的那篇只在网页通知里；`omem lark docs-missing` 看到重试次数，3 次后变成“已放弃”，不再通知；`--ignore all` 后立即不再重试 | `test/adapters/channels/lark/docs/lark-docs.test.ts`；待真机 |
 | D6 | 重新读取进行中重启服务（`omem peer call <它> restart`） | 启动后日志出现“继续重新读取飞书文档”，`lark-docs-status` 进度接着走，不从头开始 | 待验 |
 | D7 | `omem peer call <它> lark-docs-check '{"force":true}'`，再改一篇飞书文档后过一天 | 第一次给所有文档记下最后修改时间，只重读改过的；之后每天只查到期的 | 待验 |
-| D7a | 本人和成员在同一空间导入两篇指向同一受限链接的文档，再断开成员连接并重试。加入可确定读取人的旧队列和身份冲突的记录后再查 | 本人只收到自己的失败通知。成员连接断开时暂停，恢复后用成员的连接重试。旧队列按父材料迁移，无法确认身份的记录不发起读取 | `test/lark-docs.test.ts` |
-| D7b | 检查成员采集的飞书文档有没有更新，并手动重新读取材料 | 查修改时间和重读都用采集者的连接。连不上时跳过该成员的材料 | `test/lark-docs.test.ts` |
+| D7a | 本人和成员在同一空间导入两篇指向同一受限链接的文档，再断开成员连接并重试。加入可确定读取人的旧队列和身份冲突的记录后再查 | 本人只收到自己的失败通知。成员连接断开时暂停，恢复后用成员的连接重试。旧队列按父材料迁移，无法确认身份的记录不发起读取 | `test/adapters/channels/lark/docs/lark-docs.test.ts` |
+| D7b | 检查成员采集的飞书文档有没有更新，并手动重新读取材料 | 查修改时间和重读都用采集者的连接。连不上时跳过该成员的材料 | `test/adapters/channels/lark/docs/lark-docs.test.ts` |
 | D8 | 设置 → 定时任务，把简报改成每周一、三、五 08:45 | 不用写 cron；显示“每周一、三、五 08:45”和接下来几次时间；自定义表达式写错时提示无效且不保存 | 待验 |
 
 ## 飞书里的人（2026-10-19）
@@ -2180,9 +2194,9 @@ pnpm run dev                # 打开 http://localhost:5173
 - 给出本地 Git 仓库路径：导入可检索代码，返回仓库空间 id；重复路径、子目录和符号链接复用同一仓库空间。
 - 给出 HTTP(S)/SSH Git 链接：克隆到 omem 数据目录 repos/ 后关联；重复链接复用目录，失败不创建空间。私有仓库无权限时提示检查本机凭据。
 - 将仓库关联到已有项目空间：保留该空间里的文档、笔记和聊天；同步只移除已删除的仓库文件。不同仓库不可覆盖原关联。
-- 设置 → 空间：仓库空间切换“仓库目录检出的分支”，目录里有没提交的改动时拒绝；切换后新的交办从这条分支切出。空的空间可以删除，有内容的“删除空间”不可点、悬停说明还有什么；个人空间没有这个按钮（`test/spaces.test.ts`）。
-- 没有远端的仓库（比如新建的空仓库）确认交办：工作分支能快进时合进它切出来的分支（仓库目录检出着 main 就在那里快进，文件跟着变）；main 上有交办之外的提交时不合，确认说明里写清改动留在哪条分支（`test/code-land-local.test.ts`）。
-- 新建空仓库（`connect_repository` 带 `create: true`、`omem space add <名> --init`、设置 → 新建空间勾“新建一个空仓库”）：只给名字时建在数据目录的 repos/<名字>，给绝对路径时那里要不存在或是空目录；仓库在 main 上有一次空提交，建好的仓库空间可以直接交办编码。目录不空、名字带路径、空间 id 已存在、目标空间已关联仓库时报错，不建任何东西（`test/spaces.test.ts`）。
+- 设置 → 空间：仓库空间切换“仓库目录检出的分支”，目录里有没提交的改动时拒绝；切换后新的交办从这条分支切出。空的空间可以删除，有内容的“删除空间”不可点、悬停说明还有什么；个人空间没有这个按钮（`test/kernel/identity/spaces.test.ts`）。
+- 没有远端的仓库（比如新建的空仓库）确认交办：工作分支能快进时合进它切出来的分支（仓库目录检出着 main 就在那里快进，文件跟着变）；main 上有交办之外的提交时不合，确认说明里写清改动留在哪条分支（`test/loops/coding/git/code-land-local.test.ts`）。
+- 新建空仓库（`connect_repository` 带 `create: true`、`omem space add <名> --init`、设置 → 新建空间勾“新建一个空仓库”）：只给名字时建在数据目录的 repos/<名字>，给绝对路径时那里要不存在或是空目录；仓库在 main 上有一次空提交，建好的仓库空间可以直接交办编码。目录不空、名字带路径、空间 id 已存在、目标空间已关联仓库时报错，不建任何东西（`test/kernel/identity/spaces.test.ts`）。
 - 登记后用返回的 id 交办编码；未关联空间的失败提示指向 connect_repository。受限运行或其他用户不能创建空间或操作服务器仓库。
 - 在个人空间问仓库问题，主助手显式检索仓库空间；Wiki 可链接 `[[repo-space:slug]]` 并引用跨空间材料。
 
@@ -2192,19 +2206,19 @@ pnpm run dev                # 打开 http://localhost:5173
 - 填 Git 地址创建：克隆期间显示等待且不能重复提交；成功后空间关联数据目录 repos/ 下的仓库，并排入目录同步。
 - 克隆失败、非法协议、链接带密码或令牌：提示错误，不创建空间，保留表单可重试。缺少 code.delegate 权限时，不发起克隆。
 - 同名空间在克隆前报冲突；同一克隆目录已关联空间时不另建。项目空间目录、代码仓库本地目录及留空创建照常可用。
-- 验证通过：`test/http-space-repository.test.ts` 使用临时 Git HTTP 服务，不连接外部账号；浏览器检查 1440 / 390 宽度，等待时禁止重复提交、失败保留输入及重试成功，无横向溢出。`LANGUAGE=C pnpm run check` 通过（147 个文件、875 项测试）；本机默认中文 Git 输出会使既有 `code-git` 的英文错误匹配用例失败。
+- 验证通过：`test/kernel/identity/http-space-repository.test.ts` 使用临时 Git HTTP 服务，不连接外部账号；浏览器检查 1440 / 390 宽度，等待时禁止重复提交、失败保留输入及重试成功，无横向溢出。`LANGUAGE=C pnpm run check` 通过（147 个文件、875 项测试）；本机默认中文 Git 输出会使既有 `code-git` 的英文错误匹配用例失败。
 
 ## 交办轮次查询走索引（2026-11-05）
 
 - 从已有数据库升级：`runs` 加表达式索引 `runs_continue_from`（`json_extract(input, '$.continueFrom')`）和 `runs_parent`（`parent_id`）。编码循环找一次交办的各轮（`id = ? or json_extract(input, '$.continueFrom') = ?`，约 26 处）、找一条链下的运行，都按索引查，不再全表扫描并逐行解析 `input`。
-- `test/runs-index.test.ts` 从上一版数据库迁移，检查编码循环几种查询的查询计划（带 `kind = 'code'`、不带、带表别名、按 `parent_id`），并核对 `lastRound`、`codeChainRounds` 的结果不变。
+- `test/kernel/runs/runs-index.test.ts` 从上一版数据库迁移，检查编码循环几种查询的查询计划（带 `kind = 'code'`、不带、带表别名、按 `parent_id`），并核对 `lastRound`、`codeChainRounds` 的结果不变。
 - `node scripts/bench-scale.ts --code-rounds`：两组相同的合成库（1.1 万条运行，输入 1–2 KB，50 次交办各 4 轮），分别不带 / 带这两个索引；`lastRound` p50 34.5 → 0.048 ms，`codeChainRounds` p50 165.7 → 0.187 ms。常驻服务器上（10,845 条运行）只读放大测量，同类查询每次 6–14 ms。
 - 以后新写的查询要用一模一样的表达式 `json_extract(input, '$.continueFrom')`（可以带表别名），否则用不上索引。
 
 ## 启动清理临时索引（2026-11-05）
 
 - 从已有数据库升级：为 `symbols.source_id` 和 `source_locations.source_id` 补索引；按材料删除及级联删除走索引查找，不再逐份扫描整表。
-- `test/source-purge-index.test.ts` 从上一版数据库迁移，检查查询计划，并验证删除一份材料不会删除另一份的符号或采集位置。
+- `test/context/sources/source-purge-index.test.ts` 从上一版数据库迁移，检查查询计划，并验证删除一份材料不会删除另一份的符号或采集位置。
 - `node scripts/bench-scale.ts --source-purge`：两组相同的合成库（2 万材料、10 万符号、2 万采集位置），分别不带 / 带这两个索引，各清理 300 份材料，耗时 9044.1 / 372.9 ms（约 24.3 倍）；计时不含造数及建索引。
 - 常驻服务升级时遇到旧临时工作区积压，补索引后正常启动；HTTP 健康检查与网页静态资源核验通过。未修改界面，不更新截图。
 - `LANGUAGE=C pnpm run check` 通过（148 个测试文件、876 项测试、类型检查和构建）。
@@ -2221,9 +2235,9 @@ pnpm run dev                # 打开 http://localhost:5173
 3. 本人已明确继续原交办时，调用 `continue_code_run({run_id:"原第三轮运行 ID",task:"修复第三轮独立评审剩余的两项问题，保持已通过部分并重新检查和评审"})`。应返回第 4 轮：`continueFrom` 是首轮、`resumeSessionId` 是第三轮 coderSessionId；仍在原工作区，不重新交办、不复制原功能任务。queued/running 时重复调用应报具体轮次与状态。
 4. 核对同一工作话题卡片显示第 4 轮及最终独立评审摘要；若仍要求修改，自动不排第 5 轮，持久等待本人。发起主助手的原会话中有本轮结果记录，供下次消化；不会自动启动可调用编码工具的主助手绕过三轮上限。
 
-自动回归：`test/lark-code-progress.test.ts` 覆盖创建失败重试、错误脱敏、更新失败重启恢复、缺卡恢复、多轮评审摘要、私聊与已有话题、锚点失效、有限重试与显式恢复、跨 App 租约及创建接受后中断恢复；`test/code-chain.test.ts` 覆盖自动上限、工具手动第 4 轮、原工作区/session 参数及并发去重。真实飞书 API 投递留待应用后的验收，不能把假客户端通过写成真机通过。
+自动回归：`test/adapters/channels/lark/cards/lark-code-progress.test.ts` 覆盖创建失败重试、错误脱敏、更新失败重启恢复、缺卡恢复、多轮评审摘要、私聊与已有话题、锚点失效、有限重试与显式恢复、跨 App 租约及创建接受后中断恢复；`test/loops/coding/code-chain.test.ts` 覆盖自动上限、工具手动第 4 轮、原工作区/session 参数及并发去重。真实飞书 API 投递留待应用后的验收，不能把假客户端通过写成真机通过。
 
-收尾异常回归：`test/code-settlement.test.ts` 用临时 SQLite 触发器拒绝交接消息写入，验证真实调度器的成功、失败、取消路径仍保留原终态并发出事件；撤掉故障后可幂等补记。飞书进度回归另覆盖坏历史链不阻断其他链、记账失败不阻断后续事件监听器、最终卡片送达后仍能补记交接、首次启动有限续预算，以及明确撤回或 HTTP 404 后补建卡片。取消时若已产生 approved 评审，仍应展示取消并等待处理，不能误报完成或跳过恢复。权限和限流错误不得清空卡片 ID，也不得补建重复卡片。
+收尾异常回归：`test/loops/coding/code-settlement.test.ts` 用临时 SQLite 触发器拒绝交接消息写入，验证真实调度器的成功、失败、取消路径仍保留原终态并发出事件；撤掉故障后可幂等补记。飞书进度回归另覆盖坏历史链不阻断其他链、记账失败不阻断后续事件监听器、最终卡片送达后仍能补记交接、首次启动有限续预算，以及明确撤回或 HTTP 404 后补建卡片。取消时若已产生 approved 评审，仍应展示取消并等待处理，不能误报完成或跳过恢复。权限和限流错误不得清空卡片 ID，也不得补建重复卡片。
 
 
 ## 历史回溯与回读成本（2026-10-21）
@@ -2235,7 +2249,7 @@ pnpm run dev                # 打开 http://localhost:5173
 - 20,000 条无关消息下查询计划仍使用 `lark_messages_chat_cursor` 搜索，不全表扫描，候选每轮最多 20；清理每类标记最多 40 行。
 - 卡片资源永久失败：独立任务十次后停止，之后卡片正文编辑仍能保存，不被失败资源永久阻断。
 
-用例：`test/lark-history.test.ts`；仅假 CLI/SDK，不对真实群测试。
+用例：`test/adapters/channels/lark/docs/lark-history.test.ts`；仅假 CLI/SDK，不对真实群测试。
 
 
 ## 空归属消息与恢复整理回归（2026-10-21）
@@ -2263,7 +2277,7 @@ pnpm run dev                # 打开 http://localhost:5173
 - 同一个名字分别存在采集侧邮箱和机器人侧 ID：授权目标群完整分页后唯一匹配才 @，不按姓名合并记录。另一页存在同名人、分页缺 token / 循环或被安全限制截断时拒绝；未授权群在查询成员前拒绝；同时传 chat_id / reply_to 时按被回复消息的真实群校验，不能用另一个允许的群或用户 ID 绕过。
 - 已知机器人或人的本应用 open_id 可用于文本与卡片 @；采集侧 open_id 和 app_id 不能直接使用。群成员接口不返回机器人，未在本应用收到的 @ 里出现过的机器人需要先取得可核实的身份。邮箱查询的业务错误码不能误报成应用可用范围问题。
 
-验证使用 `test/lark-cot.test.ts`、`test/lark-progress.test.ts`、`test/lark-people.test.ts` 与假飞书客户端；目标群成员 API 已做只读核对；Codex gpt-6.1-sol / low 在临时库与假飞书客户端上完成两项工具行为抽查：跨应用同名记录下正确 @，以及通过 read_run 区分投递超时和任务仍在运行。本人指定群已做一次机器人 @ 测试：发送成功，消息回读含目标机器人的 mentions；未观察到对方回复，不能据此认定对方会响应机器人发送的 @。真实客户端的气泡撤回仍需部署后验收。
+验证使用 `test/adapters/channels/lark/cards/lark-cot.test.ts`、`test/adapters/channels/lark/cards/lark-progress.test.ts`、`test/adapters/channels/lark/lark-people.test.ts` 与假飞书客户端；目标群成员 API 已做只读核对；Codex gpt-6.1-sol / low 在临时库与假飞书客户端上完成两项工具行为抽查：跨应用同名记录下正确 @，以及通过 read_run 区分投递超时和任务仍在运行。本人指定群已做一次机器人 @ 测试：发送成功，消息回读含目标机器人的 mentions；未观察到对方回复，不能据此认定对方会响应机器人发送的 @。真实客户端的气泡撤回仍需部署后验收。
 
 
 ## 机器人发送者名称与规则（2026-10-22）
@@ -2272,7 +2286,7 @@ pnpm run dev                # 打开 http://localhost:5173
 - 首次查询超时或返回别群消息：保留完整 ID，下次重试；成功名称 10 分钟后重新核对。用户通讯录的失败同样不缓存。
 - 实时入库保留机器人类型；旧记录被后续采集识别为机器人时修正类型，保留原 sender_id，不被缺少类型的更新降回普通用户。
 
-`test/lark-sender.test.ts` 使用假客户端验证上述行为。真实卡片按当前已保存规则只做条件判断：修复前不匹配，核实发送者后匹配；未执行规则动作。
+`test/adapters/channels/lark/lark-sender.test.ts` 使用假客户端验证上述行为。真实卡片按当前已保存规则只做条件判断：修复前不匹配，核实发送者后匹配；未执行规则动作。
 
 ## 附件保存与解析分开（2026-10-22）
 
@@ -2282,7 +2296,7 @@ pnpm run dev                # 打开 http://localhost:5173
 - 源码与构建入口都能定位同一 Docling 脚本；CSV / DOCX / XLSX / PPTX 不要求 PDF 模型。旧版 DOC / XLS / PPT 缺少 LibreOffice 时明确提示，原文件仍保存。
 - 网页运行筛选含“解析附件”，1440 与 390 宽度检查无横向溢出。
 
-`pnpm run check` 通过（284 项测试、类型检查和构建）。`test/lark-resource-parse.test.ts` 覆盖失败、取消、重试、去重和解析结果关联；保持历史分页与原有附件下载失败测试通过。Docling 2.133.0 实测 CSV（中文、引号内逗号和换行）、DOCX、XLSX、PPTX 及一份实际表格通过，表格非空单元格核对完整；已有离线模型解析单页 PDF 通过，未重下模型。旧版 DOC / XLS / PPT 验证缺少 LibreOffice 的提示，未验证实际转换。Codex gpt-6.1-sol（low）两次隔离抽查通过：正确区分材料与解析状态；使用正式工具直接提交授权回溯，只报告安排回执。1440 / 390 宽度截图与滚动宽度检查通过。
+`pnpm run check` 通过（284 项测试、类型检查和构建）。`test/adapters/channels/lark/docs/lark-resource-parse.test.ts` 覆盖失败、取消、重试、去重和解析结果关联；保持历史分页与原有附件下载失败测试通过。Docling 2.133.0 实测 CSV（中文、引号内逗号和换行）、DOCX、XLSX、PPTX 及一份实际表格通过，表格非空单元格核对完整；已有离线模型解析单页 PDF 通过，未重下模型。旧版 DOC / XLS / PPT 验证缺少 LibreOffice 的提示，未验证实际转换。Codex gpt-6.1-sol（low）两次隔离抽查通过：正确区分材料与解析状态；使用正式工具直接提交授权回溯，只报告安排回执。1440 / 390 宽度截图与滚动宽度检查通过。
 
 ## 飞书知识库、加急与以本人身份写文档（2026-10-23）
 
@@ -2298,10 +2312,10 @@ pnpm run dev                # 打开 http://localhost:5173
 | K5d | 在沙箱里跑的一轮里，让助理画一张趋势图存到 `/tmp`，插进你自己的一篇文档 | 它写 `<img path="@/tmp/图.png">`，文档里出现这张图；运行详情里没有“file does not exist or its path is unsafe”。再让它插一张 `/etc` 下的文件或不存在的图，工具直接报“文档里的本地文件 …”，没有发批准卡，文档没变 |
 | K5c | 让助理“把我那张周报表格 B 列的数字都加上单位”，再让它“在团队排期表里把我那行标成完成” | 先读 lark-sheets 的官方说明和那几格；自己的表直接改，团队的表先收到批准卡片（写着表名和摘要），批准后才改；改完它读一次核对。再让它“删掉那张表的第三个工作表”时它不执行，告诉你自己操作 | 待验 |
 | U1 | 建规则“报警群 P0 报警加急值班的小王”，用最近的消息试一试后启用 | 规则的 Agent 动作勾着“允许加急”；P0 报警时群里的回复对小王加急（他收到加急提醒），非 P0 不加急；没勾的规则让 Agent 加急会被拒绝 | 待验 |
-| U1a | 报警规则（交给 Agent、开话题、直接回复，“处理中再次触发时并入同一会话”勾着），一分钟内往报警群发 5 条报警卡片 | 只开一轮运行；规则的触发记录里后面几条写“并入正在进行的处理”；那一轮的运行详情里有“规则又触发了 N 次，并入正在进行的这一轮”，结论覆盖了这几条（或分别在各条的话题里回复）；没被拿走的在它结束后接着同一会话处理。关掉勾选后同样发 5 条，开 5 轮 | 2026-11-06 自动回归（`test/rule-merge.test.ts`）；真机待验 |
+| U1a | 报警规则（交给 Agent、开话题、直接回复，“处理中再次触发时并入同一会话”勾着），一分钟内往报警群发 5 条报警卡片 | 只开一轮运行；规则的触发记录里后面几条写“并入正在进行的处理”；那一轮的运行详情里有“规则又触发了 N 次，并入正在进行的这一轮”，结论覆盖了这几条（或分别在各条的话题里回复）；没被拿走的在它结束后接着同一会话处理。关掉勾选后同样发 5 条，开 5 轮 | 2026-11-06 自动回归（`test/loops/rules/rule-merge.test.ts`）；真机待验 |
 | U2 | 私聊机器人：“在项目 A 群里只给小王看：你的工单超时了” | 群里只有小王看到这张卡片，别人看不到；卡片上的按钮能点（点了回到会话） | 待验 |
 
-验证使用 `test/lark-wiki.test.ts`（假 lark-cli 的知识库树、授权流程和文档写入，假机器人客户端的加急和临时卡片）与 `test/rules.test.ts`。临时卡片接口在假客户端上按文档参数核对过，卡片格式要在真实租户上确认。
+验证使用 `test/adapters/channels/lark/docs/lark-wiki.test.ts`（假 lark-cli 的知识库树、授权流程和文档写入，假机器人客户端的加急和临时卡片）与 `test/loops/rules/rules.test.ts`。临时卡片接口在假客户端上按文档参数核对过，卡片格式要在真实租户上确认。
 
 
 ## 主动读能看到的飞书知识库（2026-10-30）
@@ -2321,7 +2335,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | KB7 | 设置里打开“建议直接生效”，`lark-kb-map` 把一个知识库 `reset` | kb-scout 跑完后直接归入（或新建空间），收到一条“按建议处理了 N 个”的通知；目录级程度在“待复核”里可确认或否定 | 待验 |
 | KB8 | 材料 → 知识库，搜索框输入一个词（如“退款”），再加一个词 | 列表只剩名称、说明、目录标题、归入的空间或建议理由里都包含这些词的知识库；状态标签上的数字随搜索变化；当前标签里没有而别的标签有时，显示“在全部里看” | 2026-10-31 已在常驻服务器数据上看过 |
 
-回归：`test/lark-knowledge.test.ts`。lark-cli 没有本人登录时两个定时任务什么都不做；登录缺 `wiki:space:retrieve` 时 omem 发起只要这一项的授权。
+回归：`test/adapters/channels/lark/docs/lark-knowledge.test.ts`。lark-cli 没有本人登录时两个定时任务什么都不做；登录缺 `wiki:space:retrieve` 时 omem 发起只要这一项的授权。
 
 ## 普通提及跳过缺席成员（2026-10-23）
 
@@ -2339,12 +2353,12 @@ pnpm run dev                # 打开 http://localhost:5173
 - 主动发送文本、Markdown、字段卡片、嵌套原始卡片和卡片更新均转换引用；草稿预览和待批准正文也已转换。记忆、缺失材料引用退为文字；回调参数原样保留。
 - 真实群只读核对历史卡片。真实 Agent 在隔离环境调用发送工具，检查外发内容没有内部引用地址。
 
-验证：`pnpm run check` 通过（311 项测试、类型检查与构建），覆盖见 `test/lark.test.ts` 和 `test/models.test.ts`。Codex 隔离验收发送一次，两处引用均为原文 HTTPS 链接。
+验证：`pnpm run check` 通过（311 项测试、类型检查与构建），覆盖见 `test/adapters/channels/lark/lark.test.ts` 和 `test/kernel/agent/backends/models.test.ts`。Codex 隔离验收发送一次，两处引用均为原文 HTTPS 链接。
 
 ### 规则运行的临时复查
 
-- 规则交给档案处理后，由档案设 5 分钟唤醒：复查继承原空间、用户与群聊话题，保持草稿/静默范围；换档案不继承这些权限或会话。`test/wakes.test.ts` 覆盖。
-- 复查调用 `stay_quiet`：不往原话题发消息；有新结论时沿用原话题回复。`test/lark.test.ts` 使用假客户端验证。
+- 规则交给档案处理后，由档案设 5 分钟唤醒：复查继承原空间、用户与群聊话题，保持草稿/静默范围；换档案不继承这些权限或会话。`test/loops/supervise/wakes.test.ts` 覆盖。
+- 复查调用 `stay_quiet`：不往原话题发消息；有新结论时沿用原话题回复。`test/adapters/channels/lark/lark.test.ts` 使用假客户端验证。
 
 ### 2026-10-23：取消唤醒弹窗
 
@@ -2359,7 +2373,7 @@ pnpm run dev                # 打开 http://localhost:5173
 - 普通交办、独立工作会话及续轮、同步请教保存并使用 execution；没有专门档案时可临时交给 assistant，继承调用者工具、空间和发送范围，且不能再交办。编码和独立评审可分别指定，自动编码续轮保留本次选择；人工续轮可分别更换。
 - 连续工作使用相同后端、模型、强度时可恢复会话；更换 AI 或恢复档案默认时不带旧后端 session id，工作经过仍放入任务上下文。当前已开始的一轮不切换 AI，后台任务使用角色默认。
 
-自动化：`test/context/skills/skill-files.test.ts` 验证文件接口与边界；`test/execution.test.ts` 通过真实 ACP 协议和假 Agent 验证选型、配置、同步请教、临时助手、续轮与会话兼容性；`test/threads.test.ts`、旧式模型接口及编码链回归保持通过。
+自动化：`test/context/skills/skill-files.test.ts` 验证文件接口与边界；`test/kernel/agent/commands/execution.test.ts` 通过真实 ACP 协议和假 Agent 验证选型、配置、同步请教、临时助手、续轮与会话兼容性；`test/threads.test.ts`、旧式模型接口及编码链回归保持通过。
 
 真实 Agent：Codex gpt-6.1-sol / low 在临时知识库上完成两次验收。第一次通过 read_skill 读到二层附属文件里的虚构代号，按本人指定的后端/模型/强度只排一项任务，并记录 source=user；第二次先读取关闭自主选型的策略，交办不传 execution，沿用默认。未运行真实业务任务、未连接真实渠道、未批量生成知识。
 
@@ -2373,7 +2387,7 @@ pnpm run dev                # 打开 http://localhost:5173
 2. 假 ACP 上报上下文 20%、60%、60.1%：前两轮后可续用，超过 60% 后释放，下一轮完整冷启动。后端缺少本轮用量或只报告其他会话用量时不能沿用旧值；不以累计计费 token 推算百分比。
 3. 取消、超出后台池容量、空闲到期及正常停服后释放会话。声明 `session/delete` 的后端收到清理请求；Codex ACP 清理后只在归档中保留，不能称为完全不落盘。后端不支持清理或进程强杀时如实保留限制。
 4. Codex CLI 一次性运行带 `--ephemeral`，Claude CLI 带 `--no-session-persistence`；显式保留/恢复会话不带这些参数。普通聊天、编码续轮及盲评会话不参与后台池。omem 的运行记录继续保存。
-5. `pnpm exec vitest run test/background-sessions.test.ts test/threads.test.ts test/agent.test.ts`；真实 Codex 使用低强度运行两个只读小任务，确认同一 ACP 会话、第二轮不重复完整角色说明、真实用量与移出普通会话列表；完成后更新运行中的服务。
+5. `pnpm exec vitest run test/kernel/agent/sessions/background-sessions.test.ts test/threads.test.ts test/kernel/agent/agent.test.ts`；真实 Codex 使用低强度运行两个只读小任务，确认同一 ACP 会话、第二轮不重复完整角色说明、真实用量与移出普通会话列表；完成后更新运行中的服务。
 
 2026-10-23 验证：Codex `gpt-6.1-sol` / low 连续两个隔离只读任务使用同一 ACP 会话，第二轮正确保留首轮检查词；上下文分别为 37,492 / 475,000 与 37,747 / 475,000，释放后后端记录 `archived=1`。`pnpm run check` 通过 55 个测试文件、328 项测试及构建。
 
@@ -2391,17 +2405,17 @@ TraeX 与其他 ACP 的清理补验：
 - 静默排查仍跟进的话题、正在执行的轮次、会议、多 Agent 工作、聊天及编码续轮保留。话题跟进过期且没有排队续轮后释放；长期在线的聊天正在下一轮时，不按清理记录里旧运行的完成状态误判为空闲。
 - Codex 的 guardian 审批子会话即使未由 ACP 报出 ID，也按本地 rollout 首条元数据中的来源和父会话识别，只清理已登记的 omem 会话下、由 omem 创建的 guardian；其他聊天、普通工作子 Agent、符号链接、ID 不符或未写完的文件不纳入。
 - 子会话仍通过 ACP `session/delete` 归档，独立登记失败重试；父会话保留或宿主中断也能恢复清理。历史目录遵守后端的 `CODEX_HOME`，不改写 Codex 数据库或历史文件。
-- 回归：`test/rule-merge.test.ts`（合并与逐条回复续用、批次结束、同一运行换会话）、`test/session-cleanup.test.ts`（排队、取消、失败、跟进到期）、`test/session-children.test.ts`（真实 ACP 子进程、归属隔离、活跃轮次、宿主退出、重开库后重试和不完整文件）。
+- 回归：`test/loops/rules/rule-merge.test.ts`（合并与逐条回复续用、批次结束、同一运行换会话）、`test/kernel/agent/sessions/session-cleanup.test.ts`（排队、取消、失败、跟进到期）、`test/kernel/agent/sessions/session-children.test.ts`（真实 ACP 子进程、归属隔离、活跃轮次、宿主退出、重开库后重试和不完整文件）。
 - 真机：Codex `gpt-6.1-sol` / low 在隔离库连续两轮保持同一 ID，第二轮记得首轮的验收词；规则批次结束后清理登记为空，后端 `archived=1`。另将一条已归档父会话下、按原运行核对过的 guardian 经 ACP 归档成功；重复归档已结束的验收会话同样成功。
 - 全量检查时修正两个既有测试前提：后台空闲释放等待实际清理结果，不固定睡 100 毫秒；SSH 附件夹具按真实存储规则使用内容哈希文件名。
 - `LANGUAGE=C pnpm run check` 通过：175 个测试文件、1028 项测试，类型检查和构建通过。
 - 常驻服务更新后，已核对的规则主会话与审批子会话全部归档；需要续轮的编码、评审会话仍保留。没有对应运行记录的更早历史不批量回扫。
 
-会话清理连续失败 12 次后，重启服务并再次扫描，失败次数、时间和原因应保留。用成员和管理员身份分别查询、重试，均应返回 403。用本人身份重试其中一条，同 ID 的其他后端记录应保留，重复提交返回 404。恢复原后端后，下一次扫描应清理成功。回归用例在 `test/session-cleanup.test.ts`。
+会话清理连续失败 12 次后，重启服务并再次扫描，失败次数、时间和原因应保留。用成员和管理员身份分别查询、重试，均应返回 403。用本人身份重试其中一条，同 ID 的其他后端记录应保留，重复提交返回 404。恢复原后端后，下一次扫描应清理成功。回归用例在 `test/kernel/agent/sessions/session-cleanup.test.ts`。
 
 创建会话后给同一个后端的档案加一个参数或环境变量（启动的程序不变），再让清理到期：应用现在的配置删掉这个会话。换成另一个程序启动时不动它，记“配置已变更或移除”。升级前因为指纹变了而放弃的记录，迁移后重新排队并删掉。回归用例同上（“still cleans a session after the same program's other settings changed”）。
 
-2026-11-17 补验：已保留会话的收尾遗漏（`test/session-cleanup-lifecycle.test.ts`）。
+2026-11-17 补验：已保留会话的收尾遗漏（`test/kernel/agent/sessions/session-cleanup-lifecycle.test.ts`）。
 
 - ACP 恢复旧会话失败后新建的会话，没有显式要求保留时按临时会话清理；实际恢复成功或显式保留的仍可续聊。
 - “有人找你”的已完成会话在同一人、同一话题的 30 分钟跟进窗口内保留；到期后定时回收，失败或取消的可回收。有排队续轮、待唤醒或正在使用时保留。
@@ -2446,7 +2460,7 @@ TraeX 与其他 ACP 的清理补验：
 - `read_run` 列出各页写作子运行和状态，规划完成不能当作整套 Wiki 完成。
 - 规划、写作和检查角色以当前代码与测试判断实现，旧文档只补背景，草稿回查材料；图表与截图引用来源。自定义助手合并源码更新后保留自己的技能。
 
-自动化：`test/wiki-generation.test.ts` 通过真实 ACP + MCP 桥接验证规划到写作、用户要求传递、跨空间读写边界、运行关联和只规划模式。`pnpm run check` 通过 58 个测试文件、365 项测试、类型检查和构建；会话与旧式模型接口回归通过。
+自动化：`test/context/wiki/wiki-generation.test.ts` 通过真实 ACP + MCP 桥接验证规划到写作、用户要求传递、跨空间读写边界、运行关联和只规划模式。`pnpm run check` 通过 58 个测试文件、365 项测试、类型检查和构建；会话与旧式模型接口回归通过。
 
 真实 Agent：Codex gpt-6.1-sol / low 在隔离知识库完成两项验收。助手只调用一次 `generate_wiki` 安排正式流程，完整传递代码优先与图文要求，未写工作草稿；写作角色生成一页，正确区分代码的 ready 与旧设计的 running，含 Mermaid 和两份材料引用。未触发真实业务 Wiki 批量生成。
 
@@ -2472,7 +2486,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ### 2026-10-24：设置保存提示
 
-在设置页改排队等待时间、兜底、自动推进等：只提示“已保存”。改向量检索、飞书机器人开关、监听端口：提示里写出哪几项要重启服务后才生效。`test/settings-restart.test.ts` 覆盖。
+在设置页改排队等待时间、兜底、自动推进等：只提示“已保存”。改向量检索、飞书机器人开关、监听端口：提示里写出哪几项要重启服务后才生效。`test/app/settings-restart.test.ts` 覆盖。
 
 ### 2026-10-25：回溯速度、换 AI、运行显示模型
 
@@ -2499,8 +2513,8 @@ TraeX 与其他 ACP 的清理补验：
 | 设置 → 后端与模型 → 任务选型开着、列了候选，让助手交办一件简单的整理和一件跨模块的改动 | 两次交办的 `execution` 分别选了合适的候选，`source: auto`，运行详情显示所选模型和理由 | 待真实模型验 |
 | Agent 页、设置页来回切换几次 | 只在第一次没有缓存时检测模型，之后直接显示上次结果和检测时间；点“重新检测”才再问后端 | 本地检查 |
 | 设置 → 后端与模型 展开 Codex（适配器比 npm 上的旧） | 命令那一行下面显示“适配器 <包> <版本>”和“有新版 x”，点“升级到 x”先确认；确认后按钮变“升级中…”，下面一行“在后台用 npm（或 osdk）升级，已 N 分”和最后一行输出；刷新页面后仍是这样，不能再点一次；装完提示新版本，模型和强度重新检测；已是最新时显示“已是最新”和“检查更新” | 本地检查（确认框）；真实升级待验 |
-| 从 ACP 注册表“下载”添加一个后端（如 Google Antigravity），注册表出了新版后展开它 | 适配器那一行显示“<id>（注册表下载的程序） <版本>”和“有新版 x”，点“检查更新”会重新读注册表；升级在后台下载、校验、解压到新版本目录，装完提示新版本并重新检测模型；数据目录 `agents/<id>/` 下只剩新版和上一版 | `test/adapter-jobs.test.ts` 覆盖 npx 那一种；真实下载待验 |
-| 设置 → 后端与模型 → 其他支持的 Agent，选一个目录里带 npm 包、本机没装的（如 Gemini CLI） | 安装命令旁有“安装”按钮（只有本人看得到），确认后显示“在后台安装”；装好后它移到上面的后端列表；有 osdk 和 Node 的机器上 `osdk ls -g` 能看到它；装到一半失败时那一行留下原因 | `test/adapter-jobs.test.ts`（POSIX）；真实安装待验 |
+| 从 ACP 注册表“下载”添加一个后端（如 Google Antigravity），注册表出了新版后展开它 | 适配器那一行显示“<id>（注册表下载的程序） <版本>”和“有新版 x”，点“检查更新”会重新读注册表；升级在后台下载、校验、解压到新版本目录，装完提示新版本并重新检测模型；数据目录 `agents/<id>/` 下只剩新版和上一版 | `test/kernel/agent/backends/adapter-jobs.test.ts` 覆盖 npx 那一种；真实下载待验 |
+| 设置 → 后端与模型 → 其他支持的 Agent，选一个目录里带 npm 包、本机没装的（如 Gemini CLI） | 安装命令旁有“安装”按钮（只有本人看得到），确认后显示“在后台安装”；装好后它移到上面的后端列表；有 osdk 和 Node 的机器上 `osdk ls -g` 能看到它；装到一半失败时那一行留下原因 | `test/kernel/agent/backends/adapter-jobs.test.ts`（POSIX）；真实安装待验 |
 
 ## 插件与英语练习（2026-10-28）
 
@@ -2514,7 +2528,7 @@ TraeX 与其他 ACP 的清理补验：
 - 主助手或普通问答会话里调用 `english_quiz` 被拒绝（只能在插件会话里用）；`plugin_query` 在非插件运行里被拒绝。
 - 插件自带的技能跟着插件升级（2026-11-29）：链接一个带技能的插件，没信任时技能页里有它的技能；改插件里的技能文字后重新加载，技能库里的副本不变。信任后再重新加载，副本换成新文字；先在技能页改过的那一份保持你的版本。以前手动放进技能库的同名技能不跟随插件，整目录移出后重新加载插件才补进来，之后就会跟随。
 - 1440 和 390 宽度：练习页无横向溢出；窄屏时学习情况在上方。浅色、深色切换后插件页跟着变。
-- 回归：`test/plugins.test.ts`（加载、档案自定义、题目不含答案、提交判分与消息、评分与画像、页面接口的限制、作用范围、学习者计算）。
+- 回归：`test/kernel/modules/plugins.test.ts`（加载、档案自定义、题目不含答案、提交判分与消息、评分与画像、页面接口的限制、作用范围、学习者计算）。
 
 验证结果：插件测试 5 项通过；全量 85 个测试文件中 83 个通过，`pull-complete` 与 `spaces` 的子模块用例在本机全量并发下超时，单独运行通过，干净的 HEAD 上同样超时（与本次改动无关）。本地开发实例用真实 codex（gpt-6.1-sol / low）走完一轮：陪练读出题技能、看画像、交出 8 题（选择、填空、听音选意、听写、翻译），提交后客观题当场判分，陪练用 `english_grade` 评完两道翻译并逐题点评，再出第二组；右侧技能等级、薄弱点更新。1440 / 390 宽度无横向溢出。有的嵌入式浏览器会拦截沙箱 iframe（`ERR_BLOCKED_BY_CLIENT`，插件页一片空白），这次用 Chrome（Playwright）验证；普通浏览器不受影响。
 
@@ -2538,14 +2552,14 @@ TraeX 与其他 ACP 的清理补验：
 - 侧栏里英语练习的图标和“学习”不一样；设置 → 插件里点插件名前的图标，选一个后侧栏马上换，“用插件自己的图标”恢复。数据目录插件的清单写 `icon: 文件名.svg`（放在 `web/` 里）时侧栏显示这个图形，颜色跟随文字。
 - `pnpm run dev` 时改 `plugins/english/web/*.vue`、`@omem-ai/plugin-sdk` 或 `web/src/styles.css`，打开着的英语练习页原地更新；`pnpm run build` 后不开 dev 也能打开（`web/dist/plugins/english`）。
 - 根目录 `pnpm install` 装好应用、VS Code 插件和文档站；`pnpm install --frozen-lockfile --filter omem` 只装应用；`pnpm --filter omem-vscode run build`、`pnpm --filter omem-docs run build` 能构建。
-- 回归：`test/plugin-services.test.ts`（信任前不运行、信任后工具与服务、改代码要重新确认、撤销即卸载、需批准的工具、流的文本与二进制、令牌与未知流被拒）。
+- 回归：`test/kernel/modules/plugin-services.test.ts`（信任前不运行、信任后工具与服务、改代码要重新确认、撤销即卸载、需批准的工具、流的文本与二进制、令牌与未知流被拒）。
 
 验证结果：插件相关测试 12 项通过。本地开发实例里的演示插件（机器状态，四个文件）在 Chrome 里走过：设置页显示未信任 → 确认 → 已信任；插件页（普通 HTML + `/plugins/_sdk/omem.js`）经外壳中继连上流，状态每秒更新；设置里服务“运行中”、输出有启动记录；390 宽度设置页无横向溢出。真实 codex 经 `/as pulse-watcher` 调 `pulse_read`，答出当时的 CPU 和内存。没验证：服务空闲自动停止只看了代码和测试里的手动停止；经 `omem peer open` 的流转发没做。
 
 ## 插件第二期：设置、表单与图表、数据目录插件、题库、链接（2026-10-28）
 
-- 密钥设置（2026-12-05）：读写接口只返回 `{ set }`；普通保存不传密钥时保留，空串清除。插件与隔离进程读到真实值，普通设置记录无密钥，写入后遮盖立即生效，场景包阻止带密钥的文件。自动验证：`test/plugin-setting-secrets.test.ts`。
-- 插件密钥表单（2026-12-05）：保存中保留刚填的密钥，成功后清空；网络错误或 HTTP 400 时保留输入并提示原因，再次保存成功后清空。普通字段保存后保留输入，空密钥不发请求。组件验证：`test/web-plugin-settings.test.ts`。
+- 密钥设置（2026-12-05）：读写接口只返回 `{ set }`；普通保存不传密钥时保留，空串清除。插件与隔离进程读到真实值，普通设置记录无密钥，写入后遮盖立即生效，场景包阻止带密钥的文件。自动验证：`test/kernel/modules/plugin-setting-secrets.test.ts`。
+- 插件密钥表单（2026-12-05）：保存中保留刚填的密钥，成功后清空；网络错误或 HTTP 400 时保留输入并提示原因，再次保存成功后清空。普通字段保存后保留输入，空密钥不发请求。组件验证：`test/kernel/modules/web-plugin-settings.test.ts`。
 
 - 英语练习页右上角“设置”打开外壳的设置弹窗（出题方式、每组题数、朗读口音、语速、每天目标题数），改了马上生效：学习情况显示“今天 N / 目标 题”；朗读按设置的口音和语速；改“每组题数”后“下一组”的题数跟着变。填不合法的值（目标 1 题）被拒绝并提示。
 - 出题方式“题库”、新场景（题库里没有）：点“开始”由陪练出第一组；提交后陪练评完翻译、点评，并用 `english_bank_add` 补题（陪练不再出下一组）。之后“下一组”几秒内出现，标题是“<场景>（题库）”，题目偏向答错和薄弱的知识点；题库数在按钮旁边。题库不够时“下一组”提示由陪练现出，并请陪练补题。
@@ -2553,7 +2567,7 @@ TraeX 与其他 ACP 的清理补验：
 - 让陪练“画一下我近 14 天的练习量”：页面里出现图表（柱状或折线，悬停有数值，“看数据”展开表格），深色模式下颜色换成深色那一套。
 - 在数据目录建一个只有清单和档案的插件（`plugins/<id>/plugin.yaml`、`agents/<名>.md`，可带 `settings`），重启后侧栏出现它的页面（默认页）；放一个 `server.ts` 不会被执行（日志有提示）。对它说一句话：Agent 发表单，必填项没填时提交被拒、表单仍可填；填完提交后 Agent 根据内容回复。默认页的“设置”打开同一个设置弹窗。
 - 设置 → 设备 → 网页地址填一个其他设备能访问的地址。在飞书里 `/as english-tutor 来一组面试的题`：回复里有“英语练习”新会话的完整链接，打开后停在那一组；通知卡片的“打开链接”也是完整地址。地址清空后链接回到 `#/…`。
-- 回归：`test/plugins.test.ts`（设置、表单与图表、数据目录插件、题库挑题、飞书里交出的块、网页地址）。
+- 回归：`test/kernel/modules/plugins.test.ts`（设置、表单与图表、数据目录插件、题库挑题、飞书里交出的块、网页地址）。
 
 验证结果：插件测试 10 项通过；全量 85 个测试文件 84 个通过，`spaces` 的子模块用例在全量并发下超时（干净的 HEAD 上同样超时）。本地开发实例用真实 codex（gpt-6.1-sol / low）：英语练习新场景“旅行问路”由陪练出第一组（52 秒），提交后陪练评分、点评并往题库补了 24 题（79 秒），“下一组”从题库当场出题；设置弹窗从插件页打开，今天的目标随作答更新；1440 / 390 宽度无横向溢出。数据目录里的声明式插件（只有清单和档案）在默认页里：Agent 发了 4 项表单（含 1–5 打分），填完提交后给了建议；让它画两组数据的柱状图，图例、零值、“看数据”表格和深色配色正常，图按实际宽度绘制。飞书里交出块转成链接只做了自动化测试，没在真实飞书里点开过。
 
@@ -2563,7 +2577,7 @@ TraeX 与其他 ACP 的清理补验：
 - 运行中让 Agent 在 shell 里执行 `omem tool help memory`：输出记忆分组的做法和本次能用的记忆工具；执行 `omem tool list_memory_folders`：返回本人的记忆目录。让一个只读角色执行 `omem tool forget memory_id=m_x reason=x`：报“工具 forget 不可用”，退出码 1。
 - 本人在终端里 `omem tool search query=退款`：不需要服务在运行；`omem tool delegate_code task=x`：报不可用。
 - 外部 Claude Code / Codex 配 `omem mcp`：工具列表里有 `search`、`recall` 等和 `omem_help`、`omem_call`，没有 `delegate_code`、`submit_review` 等角色专用工具。
-- 自动回归：`test/tool-help.test.ts`。
+- 自动回归：`test/kernel/tools/tool-help.test.ts`。
 
 ## 交办进行中调整与评审页修正（2026-10-27）
 
@@ -2585,7 +2599,7 @@ TraeX 与其他 ACP 的清理补验：
 - **编码 Agent 提问**：在飞书话题让主助手发起编码交办。编码 Agent 调 `ask_user` 后，私聊、话题和网页“需要你回答”都没有新问题；助手在汇报会话接手。若编码轮已结束，未答问题随结果列出，不再另开一轮。助手答复后，编码侧用 `wait_answer` 能取到，后续轮次也能看到。助手改写后才发卡片，本人回答会传回原提问。
 - **同步冲突**：让这类交办在同步时停在冲突。助手的接手记录列出仓库、同步步骤和冲突文件，本人没有卡片。助手可写说明让编码 Agent 再试一轮；放弃同步后 Git 不再处于合并中，`syncPending` 清空，可在原轮数预算内接着做原任务。
 - **卡片撤回**：助手把同步冲突交给本人时，卡片只列文件数、前几个文件和需要本人处理的原因。用 `withdraw_ask` 撤回后，卡片不可再点，Git 现场没变；助手放弃或重试同步时，旧卡片自动失效。换无关会话不能撤回。
-- 自动回归：`test/code-steer.test.ts`、`test/asks.test.ts`、`test/code-chain.test.ts`、`test/code-sync.test.ts`。
+- 自动回归：`test/loops/coding/code-steer.test.ts`、`test/kernel/asks/asks.test.ts`、`test/loops/coding/code-chain.test.ts`、`test/loops/coding/code-sync.test.ts`。
 
 ## 按评审修改与引用打开（2026-10-26）
 
@@ -2618,7 +2632,7 @@ TraeX 与其他 ACP 的清理补验：
 - 运行页的编码交办 / 分支评审分“概览 / 变更 / 评审 / 活动”：概览有结论、各评审项一行、修改单和待处理问题（未解决 / 全部）；变更里点变更点高亮对应行并滚到第一处，点行号旁的标记打开讲解抽屉，可就这一条提问；1440 与 390 宽度无横向溢出。
 - 运行记录：搜索框按标题、id、任务原文查；类型里输入 `review` 能找到 `内置 · reviewer` 等，选中后只列用过这个角色的运行（升级前的交办按评审记录补上）；列表每页 40 条。
 - 打开一个几万行的聊天材料：先显示最新的 3000 行和“加载全部”，从引用跳到更早的行时加载那一段。
-- 自动回归：`test/item-materials.test.ts`、`test/branch-review.test.ts`。
+- 自动回归：`test/context/items/item-materials.test.ts`、`test/loops/coding/review/branch-review.test.ts`。
 
 ## 整理积压与 Web 压缩（2026-10-25）
 
@@ -2627,7 +2641,7 @@ TraeX 与其他 ACP 的清理补验：
 - 修改空间的自动整理开关：只更新设置，不创建历史回溯或旧材料整理任务。显式要求回溯并整理后，历史材料在回溯完成时进入合并队列。
 - 请求较大的 API JSON 与网页 JS，带 `Accept-Encoding: gzip` 时返回 gzip，解压内容与未压缩响应一致；拒绝 gzip 时保持原文。订阅 `/api/events` 时首个事件立即到达，且没有压缩缓冲。
 - 实时推送短时写满后能恢复；下一帧会让待发送数据超过 256 KiB，或背压持续 20 秒时，只关闭这条订阅并移除监听和定时器。正常订阅继续按序收事件，日志不含事件正文。
-- 自动回归：`test/ingest-queue.test.ts`、`test/run-queue.test.ts`、`test/http-compression.test.ts`、`test/server-event-stream.test.ts`，以及既有 `test/threads.test.ts`。
+- 自动回归：`test/context/sources/import/ingest-queue.test.ts`、`test/kernel/runs/run-queue.test.ts`、`test/kernel/http/http-compression.test.ts`、`test/kernel/http/server-event-stream.test.ts`，以及既有 `test/threads.test.ts`。
 
 ## 定时规则群聊投递（2026-10-26）
 
@@ -2636,14 +2650,14 @@ TraeX 与其他 ACP 的清理补验：
 - 旧定时规则设置直接回复但缺少投递会话：触发记录明确报错，不启动 Agent，不把“禁止发群”当作用户要求，也不改为私发。
 - 不接管访客会话；未知群和个人采集的私聊不能通过群聊入口建立投递目标。
 
-专项回归：`test/rule-destinations.test.ts`。全量检查通过 74 个测试文件、438 项测试；浏览器验证选群、保存回读，1440 / 390 宽度无横向溢出；未向真实群发送消息。
+专项回归：`test/loops/rules/rule-destinations.test.ts`。全量检查通过 74 个测试文件、438 项测试；浏览器验证选群、保存回读，1440 / 390 宽度无横向溢出；未向真实群发送消息。
 
 ## 独立评审修改继续下一轮（2026-10-26）
 
 - 从网页发起分支评审，按意见修改一轮，再在修改运行中补充要求并继续：沿用第一轮工作区、最近编码会话、模型、检查命令和原评审关联，不要求转到问答重新交办。
 - 连续点击提交：已有排队或执行中的轮次时拒绝重复启动；第三轮仍沿用第一轮工作区。
 - 工作区缺失或任一轮已应用 / 丢弃：明确拒绝，不新建工作区假装继续。失败请求保留原确认入口和问题决定。
-- 专项回归：`test/review-fix.test.ts`；不自动重放用户在真实评审里的修改请求。
+- 专项回归：`test/loops/coding/review/review-fix.test.ts`；不自动重放用户在真实评审里的修改请求。
 
 ## 应用编码改动到原目标分支（2026-10-26）
 
@@ -2653,7 +2667,7 @@ TraeX 与其他 ACP 的清理补验：
 - 多仓库中一个预检失败：所有仓库均不应用，并清理这次新建且未改动的接收工作区与分支。
 - 应用成功：保留接收工作区、显示分支和可复制目录，不自动提交或推送；清理编码工作区。从评审页查看文件时读取接收目录。旧轮次不能再次应用同一补丁。
 - 新的 HEAD 编码交办记录原分支；旧分支任务及续轮从首轮请求或工作区记录恢复目标，旧的无分支记录的 HEAD 任务沿用原兼容行为。
-- 回归：`test/code-worktrees.test.ts`、`test/branch-review.test.ts` 使用临时 Git 仓库；没有替用户应用真实补丁。
+- 回归：`test/loops/coding/git/code-worktrees.test.ts`、`test/loops/coding/review/branch-review.test.ts` 使用临时 Git 仓库；没有替用户应用真实补丁。
 
 验证结果：全量 75 个测试文件、444 项测试通过；真实 Codex gpt-6.1-sol / low 在隔离仓库通过正式工具应用到原分支，返回接收目录并说明未提交，主目录分支和文件保持不变。1440 / 390 宽度验证确认目标、结果位置和长路径换行，无横向溢出。
 
@@ -2666,7 +2680,7 @@ TraeX 与其他 ACP 的清理补验：
 - 多仓库分别提交、分别显示结果。原运行和续轮可读取同一接收工作区的操作记录。
 - 主助手先 `code_git_status` 阅读暂存 diff，再用 `code_git_action` 传回 state；工具、网页共用逻辑。访客、超出空间和只读空间不能写入；编码结果的自动交接和规则运行不能直接调用 Git 写工具。
 - 新交办指定同一分支后包含本地 commit，无需先 push；不包含未提交修改，不自动拉远端。接收工作区继续保留。
-- 回归：`test/code-git.test.ts`；所有提交与推送使用隔离仓库和本地裸远端。
+- 回归：`test/loops/coding/git/code-git.test.ts`；所有提交与推送使用隔离仓库和本地裸远端。
 
 验证结果：全量 76 个测试文件、453 项测试通过。真实 Codex gpt-6.1-sol / low 经正式工具读取暂存差异、提交并推送到隔离的本地裸仓库，未暂存笔记保持未跟踪。网页 1440 / 390 宽度检查及提交、单独推送操作通过，无横向溢出。
 
@@ -2678,7 +2692,7 @@ TraeX 与其他 ACP 的清理补验：
 - 问答里一轮回答下面列出这次运行写下的东西（工作文件、记忆、页面、事项、规则可点开，写在别的空间的标出空间）和“运行记录”链接；运行记录页不再受当前空间限制就能从这里进入。
 - 让助理发一条需要你授权的通知（`notify` 返回 id），授权完成后它用 `replaces` 发结果：飞书里原卡片变成结果，不另发；网页通知里原通知标为已读。原通知在免打扰时段被暂缓、还没发出时，不再补发它，只发结果。
 - 服务运行时手改 `config.json`（或在另一个终端跑 `omem setup`、`omem agents add`），然后在网页改一项设置：手改的内容还在，网页改的那一项也生效。
-- 回归：`test/notification-card.test.ts`、`test/run-writes.test.ts`、`test/config-merge.test.ts`。
+- 回归：`test/kernel/asks/notify/notification-card.test.ts`、`test/kernel/runs/run-writes.test.ts`、`test/kernel/config/config-merge.test.ts`。
 - 飞书里问一个问题：回答卡片底部有小字“id r… · codex · gpt-6.1-sol · low”（按运行记录显示；未指定模型或强度时标“默认模型”或“默认强度”，无 AI 记录时只显示 id；群里别人问、访客和后续投递也有）。触发兜底时显示兜底后的 AI，进度卡片更新失败后新发的答案仍保留尾注。把这行整个复制到 `Ctrl K`：第一行是这次运行，回车打开运行记录，“这次写下”列出新建 / 更新的工作文件、记忆、页面、事项、规则，点开就是。把 `src:…`、`mem:…`、事项 id 粘进去同样直接命中。
 - 私聊里让助理“先触发一次授权”：发的是可更新的卡片（`lark_card`，不填 chat_id 就发到本私聊），授权完成后原卡片改成结果，不另发通知。
 - 开启访客提问，让一个没登记的同事在群里 @ 机器人提一个会被拒绝的请求（比如改一张表）：群里回“需要机器人的主人同意，已经去问了”；你在群里就看到一张只有你能看见的卡片（不在群里就在私聊收到），写着群、谁、请求和拦下的理由。点“同意这次”：卡片变绿，助理在群里回复那条消息处理它；点“不同意”：卡片变灰，群里没有动静。运行记录页切到“所有空间”能看到这条 guest 运行和“本人同意 / 没有同意”的记录。
@@ -2692,7 +2706,7 @@ TraeX 与其他 ACP 的清理补验：
 - 规则选了旁听：别人在会上点你的名问问题时，几分钟内收到通知（谁问的、问了什么、建议怎么回）；平常没有通知。勾了“回答会上叫机器人的提问”（默认主助手查、“先给我看”、每场最多 5 次）：同事在会中聊天发“@机器人名 退款回调为什么重试了三次？”，一两分钟内你和机器人的私聊收到卡片，写着会议、谁问的、问题和拟回答（200 字以内，带代码位置或文档名），注明“主助手按你的权限查的”，会里还没有任何消息；点“发到会里”，机器人在会中聊天发出这段回答，卡片变绿；点“不发”卡片变灰。在“也叫它”里填“助理”并勾“说话时叫它也算”：口头说“助理帮我查一下发布计划”，十几秒后同样收到卡片。会上只是提到机器人（“小助理也在会里”）不起运行（决策模型判断不理，会后纪要里写原因）。“谁来查”改成“只读开放空间”：问你个人空间里才有的内容时答“查不到”。改成“直接发”：提问后机器人先回一个“稍等”表情，再发回答；一分钟内再问不回答。改成“只有我”：同事叫它不回答。你在会中聊天发 `/ai 停`，机器人回一个 OK 表情，之后叫它不回答；发 `/ai 继续` 恢复。到每场上限后不再回答。选了旁听并打开“会上主动查”、性质选“需求评审”：评审时有人说“现在退款是同步调银行的吧”，几分钟内收到“会上提到的，我查了一下”卡片，写着查到的现状和依据、可以发到会里的两三句；点“发到会里”由机器人发出；同一点不会再交，到每场上限后不再交。会后的纪要或通知里列出机器人回答了谁、回答了什么、没回答的提问和原因、主动查了什么；`audit_events` 每发一条有一行 `lark.meeting-answer`。
 - 你离开会议：机器人随后离开；会议结束后收到一份简短纪要的通知，材料写上结束时间并进入整理；妙记生成后（通常十几分钟）补进同一份材料的“妙记”一节，妙记列表里不再另出一份。
 - 会议没打开“允许智能体加入”时：收到“机器人没能入会”的通知，写明要检查会议开关、密码、等候室。
-- 回归：`test/meeting-rules.test.ts`。
+- 回归：`test/adapters/channels/lark/meeting-rules.test.ts`。
 
 ## 会议规则按条件确认（2026-10-29）
 
@@ -2709,9 +2723,9 @@ TraeX 与其他 ACP 的清理补验：
 - 机器人的应用订阅“机器人被邀请入会”后，在会议里从参会人列表邀请 omem 的机器人：本人邀请的几秒内入会并开始记录，点名它的问题会在会中聊天回答；同事邀请的，本人先收到卡片，“拉进去”后才入会。
 - 带旁听 Agent 的会议规则：会上有人点名问本人、分给本人待办，本人在会上收不到任何提醒；会议结束后私聊里收到一份纪要，先列这些和本人有关的事，最后是处理建议和 1–3 个按钮，点一个助手就接着做。会议没开 AI 纪要时，通知说明要主持人打开，打开后一分钟内机器人自动入会并再通知一次。
 - 旁听节奏（2026-11-19）：规则里“会中”选“分段看”、每 5 分钟或攒满 60 行（默认）。一场一小时、一直有人说话的会，运行页里这场会的旁听运行约十来条，不是每两三分钟一条；配了决策模型时，大段和本人无关的讨论不起运行，服务日志里有“预筛跳过”，设置 → 后端与模型 → 决策 的“旁听预筛”有记录；跳过的那段在下一段运行的输入里仍然能看到。改成“只在会后处理”：会中没有旁听运行，会后照常收到纪要。“同一会话最多连看”设 2：第三段的运行输入里没有 `resumeSessionId`，任务开头有“前面几段你已经记下的”。
-  - 回归：`test/meeting-rules.test.ts` 的 “how the listening agent paces itself”（间隔与行数、只在会后、预筛跳过后并入下一段、换会话带上已记下的事）。真实会议待验：预筛对口头点名本人的识别率。
+  - 回归：`test/adapters/channels/lark/meeting-rules.test.ts` 的 “how the listening agent paces itself”（间隔与行数、只在会后、预筛跳过后并入下一段、换会话带上已记下的事）。真实会议待验：预筛对口头点名本人的识别率。
 - lark-cli 的应用没订阅入会事件时，规则页权限检查不再显示“正在接收你入会的事件”，而是一条说明：每分钟查一次代替、订阅链接；入会仍然会被发现（最多晚一分钟）。
-- 回归：`test/meeting-rules.test.ts`（会邀人数：群展开、去重、拒绝和会议室不算、先用已采集的日程、没有日程为未知；本人 / 别人在会议里邀请）。真实会议待验：日程参与人和群成员接口的返回结构（样本在 `lark_meeting_samples` 的 `agenda`、`attendees`、`chat-members`、`invited`）。
+- 回归：`test/adapters/channels/lark/meeting-rules.test.ts`（会邀人数：群展开、去重、拒绝和会议室不算、先用已采集的日程、没有日程为未知；本人 / 别人在会议里邀请）。真实会议待验：日程参与人和群成员接口的返回结构（样本在 `lark_meeting_samples` 的 `agenda`、`attendees`、`chat-members`、`invited`）。
 
 
 ## 附件压缩（2026-10-30）
@@ -2725,7 +2739,7 @@ TraeX 与其他 ACP 的清理补验：
 - 压缩中重启服务（或直接杀掉进程）：启动日志有“继续上次没做完的附件压缩”，页面显示“接着做过 1 次”，计数接着上次的；`files/.compressing` 被清掉，`file_variants` 里没有 pending。
 - 点“停止”后出现“继续剩下的 N 个”，点了从没做的开始，不重做已完成的。有失败的文件时出现“重试之前失败的”。
 - 打开“新下载的附件自动压缩”（有损 + 删除原文件时先确认）：已有的文件不动；之后群里发一张大图，一分钟内被压缩，任务标为“自动压缩新文件”。表单改了以后出现“改用上面的设置”。`omem setup ffmpeg --concurrency 2 --auto off` 改设置并打印结果。
-- 回归：`test/media.test.ts`（编码方案、候选与重试规则、按原名打开压缩件、重新下载不写回材料、真 ffmpeg 端到端：并发、中断后接着做、自动压缩）。
+- 回归：`test/kernel/base/media.test.ts`（编码方案、候选与重试规则、按原名打开压缩件、重新下载不写回材料、真 ffmpeg 端到端：并发、中断后接着做、自动压缩）。
 
 ## 附件压缩按内存排队（2026-12-09）
 
@@ -2733,7 +2747,7 @@ TraeX 与其他 ACP 的清理补验：
 - 同时压缩选 8，放 8 个 8K 视频：同一时刻只有一个在跑 4K 编码，其余在进度下显示“等内存”；整段时间可用内存不低于总量的 15%（最多留 8 GB）。
 - 压缩中用别的程序把可用内存吃到总量的 5% 以下：占内存最多的那个 ffmpeg 被停下，该文件记为失败，错误写“压缩时可用内存只剩 …”；其他文件继续。
 - 压缩中直接杀掉服务进程再启动：当时正在压的文件排到最后、一个一个单独压；同一个文件在压的时候第二次被打断，启动后它记为失败（“服务两次在压它的时候中断”），不再自动压，勾“重试之前失败的”可以再试。
-- 回归：`test/media.test.ts`（4K 上限、内存估算、等内存、内存不够时停下、两次中断后放弃）。
+- 回归：`test/kernel/base/media.test.ts`（4K 上限、内存估算、等内存、内存不够时停下、两次中断后放弃）。
 
 ## 占用统计（2026-10-30）
 
@@ -2741,7 +2755,7 @@ TraeX 与其他 ACP 的清理补验：
 - 附件卡片“按类型 / 按来源”切换：群里发过视频的，视频算在“群聊和私聊附件”下；读过带图片的飞书文档的，图片算在“在线文档里的图片和附件”下。“最大的 30 个文件”能点开原文件。
 - 数据库卡片按模块排列，点一行展开到表（行数、表大小、索引大小）；“材料按类别”分出文档 · 链接、聊天 · 飞书、代码 · 目录等，正文、切块、向量分色。
 - 重启服务后再打开，上次的结果还在（统计时间不变）。
-- 回归：`test/storage.test.ts`（附件来源与类型、表归模块、材料类别、子进程统计并保存）。常驻服务器上的真实数据待看。
+- 回归：`test/kernel/db/storage.test.ts`（附件来源与类型、表归模块、材料类别、子进程统计并保存）。常驻服务器上的真实数据待看。
 
 
 ## 说明每个会话只发一次（2026-10-30）
@@ -2749,15 +2763,15 @@ TraeX 与其他 ACP 的清理补验：
 - 交办一个编码任务，评审要求修改后续轮：Codex（codex-acp 2.5 以上）的会话里，omem 的说明在 developer instructions 里，各轮的用户消息只有“现在：…”和这一轮的任务；后端不支持系统提示时，第一轮消息开头是完整说明，续轮只有任务。
 - 运行记录里续轮的上下文用量：一轮开头比上一轮结尾只多这一轮的任务，不再多出几千 token 的说明。
 - 对话（网页、飞书）、后台整理、多 Agent 话题续轮照常；说明里不再有当前时间，回答里的日期按消息开头的时间换算。
-- 回归：`test/instructions.test.ts`（新会话带说明、续轮不带；声明 `systemPrompt` 的 Agent 收到不含时间的说明，恢复时再带一次）、`test/threads.test.ts`、`test/background-sessions.test.ts`。
-- 编码续轮换新会话：交办一个要改好几轮的任务，上一轮结束时编码会话超过 100K 上下文（运行记录里上下文用量），下一轮过程第一行是“上一轮的编码会话已有 …K 上下文，这一轮换新会话”，编码 Agent 从工作分支的提交接着改，不重做；没超过时照旧接着上一轮的会话。回归：`test/code-resume.test.ts`。
-- 用相同空间和材料分别通过 ACP、豆包 CLI 和 OpenAPI 开新会话。核对 `prompt` 事件的 `omemAccess`、`localTools`、`systemSent` 和 `parts` 的字符数。云端首条消息保留空间说明，省去技能、工具用法和工作目录。ACP 恢复并重新发送系统说明时，`via=system`、`systemSent=true`，保持连接的后续轮为 `false`。固定预算和假接口检查见 `test/prompt-budget.test.ts`、`test/doubao-instructions.test.ts`。
+- 回归：`test/kernel/agent/instructions.test.ts`（新会话带说明、续轮不带；声明 `systemPrompt` 的 Agent 收到不含时间的说明，恢复时再带一次）、`test/threads.test.ts`、`test/kernel/agent/sessions/background-sessions.test.ts`。
+- 编码续轮换新会话：交办一个要改好几轮的任务，上一轮结束时编码会话超过 100K 上下文（运行记录里上下文用量），下一轮过程第一行是“上一轮的编码会话已有 …K 上下文，这一轮换新会话”，编码 Agent 从工作分支的提交接着改，不重做；没超过时照旧接着上一轮的会话。回归：`test/loops/coding/code-resume.test.ts`。
+- 用相同空间和材料分别通过 ACP、豆包 CLI 和 OpenAPI 开新会话。核对 `prompt` 事件的 `omemAccess`、`localTools`、`systemSent` 和 `parts` 的字符数。云端首条消息保留空间说明，省去技能、工具用法和工作目录。ACP 恢复并重新发送系统说明时，`via=system`、`systemSent=true`，保持连接的后续轮为 `false`。固定预算和假接口检查见 `test/kernel/agent/prompt-budget.test.ts`、`test/adapters/backends/doubao/doubao-instructions.test.ts`。
 - 长度预算使用固定空间、内置技能、三条偏好和一条经验。在 MCP、命令行桥接、无工具后端分别渲染每个角色的对话和后台说明，另测五个云端角色的只读 HTTP 场景。字符数超过对应实测值 64 时，测试报角色、场景和最长的三块。
 - 同一个问答会话先提问再由唤醒接手，检查两轮的 `prompt.scene` 分别包含 `chat`、`background`，两轮运行类型都是 `ask`。在自定义角色或档案里用两行 `when:` 表示备选情形，同一行组合类型和否定，验证各场景的小节标题；把其中一个场景词拼错，加载应报出错词。打开角色指向的工具分组，核对同名小节包含步骤。
 - 分别用主机器人和沿用主助手的额外机器人接收带上下文的群提问。本人和同事各问一轮，两轮提示都应要求结合群上下文、直接回复并避免重复发群。同事提问的那轮还应说明由谁决定其文档的写法。假 ACP 回归见 `test/threads.test.ts`。
 - 在空的临时库录入虚构的差旅规定。用真实 Agent 问住宿上限，核对工具记录和回答里的材料行号；再要求记住订房偏好，核对它在写入前读取 `memory` 分组，写入的偏好引用本轮消息。
-- 说明按任务裁剪：编码交办的说明里没有“怎么写记忆”“事项与本人的回复”“按任务选择 AI”等小节，主助手的对话里都在；偏好与经验里只有编码 Agent 自己的和与任务最接近的 8 条共享的（有记忆向量时），不再有手机手势、值班排查这类无关记忆；技能目录里别的技能只有名字。回归：`test/instructions.test.ts`、`test/context/profiles/profiles.test.ts`。
-- 按评审修改只复审相关评审项：评审后只选“架构”提出的问题点“按评审修改”，下一轮（第 3、5…轮，`rereviewAllEvery` 为 2 时）只跑架构一项，评审理由写明；同时写了补充要求、或指定了之后各轮的评审项时照常全审；第 2、4…轮全部重审。回归：`test/code-steer.test.ts` 的 “fixing chosen findings”。
+- 说明按任务裁剪：编码交办的说明里没有“怎么写记忆”“事项与本人的回复”“按任务选择 AI”等小节，主助手的对话里都在；偏好与经验里只有编码 Agent 自己的和与任务最接近的 8 条共享的（有记忆向量时），不再有手机手势、值班排查这类无关记忆；技能目录里别的技能只有名字。回归：`test/kernel/agent/instructions.test.ts`、`test/context/profiles/profiles.test.ts`。
+- 按评审修改只复审相关评审项：评审后只选“架构”提出的问题点“按评审修改”，下一轮（第 3、5…轮，`rereviewAllEvery` 为 2 时）只跑架构一项，评审理由写明；同时写了补充要求、或指定了之后各轮的评审项时照常全审；第 2、4…轮全部重审。回归：`test/loops/coding/code-steer.test.ts` 的 “fixing chosen findings”。
 - 运行页“上下文”：打开一次编码交办的运行详情 → 活动，上方“上下文”标题行写模型调用次数和累计读入；展开后编码和每个评审项各一行：说明作为系统提示（或放在第一条消息）多少字、各部分字数和偏好条数，续轮那一轮写“接上会话，没再发”；调用次数、上下文起始 → 峰值、累计。390 宽度不横向溢出。2026-10-30 本机用真实 Codex ACP（gpt-6.1-sol / low）跑两轮编码验证：说明 2981 字作为 developer instructions 只出现一次，两轮用户消息分别 126 / 115 字，第二轮上下文 19.3K → 20.9K。
 - 运行页“看提示词”：在“上下文”里某个角色那一行点“看提示词” → 右侧打开面板，“说明”和“这一条消息”各按小节列出字数和占比条，一级小节的字数含它下面的小节；点开一节是原文；在“在提示词里找”里输入一条经验里的词，只剩含它的小节并自动展开；切到“原文”是发出时的全文。一次运行里同一个角色发了多条消息时，顶上能切换第几条；接上原会话的那几条写明“这一条没有发”说明。把 `agents.promptLog.days` 之前的运行打开，面板写“原文已经清掉了”；成员打开别人的运行没有这个按钮，直接调接口得到 403。
 - 技能目录按相关度自动带：配好向量模型、等技能向量算完（数据目录出现 `cache/skill-vectors.json`）后新开一个对话，问一句和某个技能说明相近的话 → 在“看提示词”里，“可用技能”一节只有技能名字和分组名、没有说明和文件路径，“这一条消息”末尾有“可能用得上的技能”，列着相近的那个技能和它的说明；接着问一句无关的话，这一条消息里没有这一节（技能有几十个以上时，哪怕有技能过了相似度门槛，只要没有比其余技能明显更近的也不带）；运行的事件里有一条 `skills`，写着技能总数、平均分和前几名的分数；再问回同一件事，已经给过说明的技能不再重复。新建一个技能后马上开对话，目录回到带说明的写法，向量补上后恢复只列名字。把 `agents.skillSuggest.enabled` 关掉，目录一直是带说明的写法。读一个带附带文件的技能，`read_skill` 的结果里写着文件所在的目录。
@@ -2771,7 +2785,7 @@ TraeX 与其他 ACP 的清理补验：
 - 在另一台没有令牌的设备（或无痕窗口）打开分享链接能看；把链接改掉一个字符、或把 `#/share/<令牌>` 换成 `#/runs`，看不到任何数据（后者要令牌）；`curl <地址>/api/shares` 返回 401。
 - 设置 → 分享：列出刚才的分享（标题、哪次运行、群名、引用了什么、打开几次）；撤销后链接显示“链接无效、已撤销或已过期”。有效期改成 7 天后新建的分享显示失效时间。
 - 清空网页地址再问一次：回答里代码、记忆这类引用直接省略，文档和飞书消息的链接照常。
-- 回归：`test/shares.test.ts`（句中与句末、代码块不动、Wiki 小节、访客运行不复制个人空间、卡片多段共用一个分享、补读位置、来自飞书的消息、撤销与过期、免令牌接口只返回快照）、`test/lark.test.ts`、`test/item-evidence.test.ts`。
+- 回归：`test/kernel/identity/shares.test.ts`（句中与句末、代码块不动、Wiki 小节、访客运行不复制个人空间、卡片多段共用一个分享、补读位置、来自飞书的消息、撤销与过期、免令牌接口只返回快照）、`test/adapters/channels/lark/lark.test.ts`、`test/context/items/item-evidence.test.ts`。
 
 ## 要本人回答的卡片分段写（2026-11-18）
 
@@ -2780,7 +2794,7 @@ TraeX 与其他 ACP 的清理补验：
 - 网页“等你回答”：第一句加粗，长的正文收起、点“展开全部”看完。
 - `POST /api/asks/:id/question` 改写一张还在等的提问：飞书卡片原地更新，按钮不变。
 - 侧栏有“流程”；事项列表里走流程的事项点开是流程页；从流程页“在对话里讨论”带过去的文字把输入框撑开。
-- 回归：`test/brief.test.ts`、`test/ask-dismiss.test.ts`、`test/asks.test.ts`、`test/loops/flows/flows.test.ts`。
+- 回归：`test/loops/supervise/brief.test.ts`、`test/kernel/asks/ask-dismiss.test.ts`、`test/kernel/asks/asks.test.ts`、`test/loops/flows/flows.test.ts`。
 
 ## 事项的流程页（2026-11-18）
 
@@ -2794,8 +2808,8 @@ TraeX 与其他 ACP 的清理补验：
 
 - 两个缺陷事项都要改同一分支，A 的交办在进行：B 的修复阶段把修改交给 A 的交办（带 `item_id`），不发卡片问本人；B 的事项页列出这次交办，交办做完评审通过后 B 的修复阶段也完成。
 - 流程阶段的运行对项目下仓库的交办补充、续轮、按评审修改，不再报“仓库只读”。
-- 回归：`test/delegate-scope.test.ts`。
-- 两个流程的修复阶段几分钟内先后要在同一分支交办，第一次还在排队或准备工作区（还没有 worktree）：第二次同样被拒，提示续在第一次上，不会出现同一分支上两次各自的交办（`openDelegationOn` 也认还没建好工作区、请求的分支相同的交办）。回归：`test/delegation-branch.test.ts`。
+- 回归：`test/loops/coding/delegate-scope.test.ts`。
+- 两个流程的修复阶段几分钟内先后要在同一分支交办，第一次还在排队或准备工作区（还没有 worktree）：第二次同样被拒，提示续在第一次上，不会出现同一分支上两次各自的交办（`openDelegationOn` 也认还没建好工作区、请求的分支相同的交办）。回归：`test/loops/coding/git/delegation-branch.test.ts`。
 
 ## 同一次推送的几件事项一起回归验证（2026-11-19）
 
@@ -2808,7 +2822,7 @@ TraeX 与其他 ACP 的清理补验：
 
 - 事项 B 的修改用 `continue_code_run`（`item_id` + `new_item`）并进事项 A 的交办，记成的修改项带 `origin.item = B`。这些项全部“不做”或“以后再做”时，交办结束后 B 的“修复”一段不算完成：停在“卡住，等本人”，写“这件的修改没做：T2：……”，不再往后走推送、回归验证。A 的修复照常完成。
 - 有任一项做了，或没有记到 B 名下的修改项（旧数据、只是补充说明），按交办整体的结果走，和以前一样。
-- 回归：`test/delegate-scope.test.ts`（被拒的并入修改）。
+- 回归：`test/loops/coding/delegate-scope.test.ts`（被拒的并入修改）。
 
 ## 图片在页内预览；流程页截图收成网格（2026-11-19）
 
@@ -2822,13 +2836,13 @@ TraeX 与其他 ACP 的清理补验：
 
 - “今天”页“等你回答”里一条助手的提问点“不用了”：从列表里消失，飞书里那张卡片变成已失效、写“本人说不用了”，按钮不能再点。
 - 流程关卡、交办评审、方案确认这类卡片没有“不用了”；直接调接口返回 409。
-- 回归：`test/ask-dismiss.test.ts`。
+- 回归：`test/kernel/asks/ask-dismiss.test.ts`。
 
 ## 运行交的截图按附件压缩设置压（2026-11-18）
 
 - 设置 → 占用 里打开“新下载的附件自动压缩”并包含图片：流程阶段的运行交一张 PNG 截图后，事项页和运行页显示的是 WebP，`artifacts/<id>/` 下只有压缩后的文件；飞书卡片里照常显示。
 - 关掉自动压缩再交一张：保持 PNG。小于“最小体积”的、压完没有小 10% 的也保持原样。
-- 回归：`test/artifact-compress.test.ts`（本机有 ffmpeg 时跑）。
+- 回归：`test/kernel/tools/artifact-compress.test.ts`（本机有 ffmpeg 时跑）。
 
 ## 流程进度卡和事项页带截图（2026-11-18）
 
@@ -2842,7 +2856,7 @@ TraeX 与其他 ACP 的清理补验：
 
 - 缺陷事项在业务空间里走流程，到“修复”这一段时，运行用 `delegate_code` 交办到这个业务空间下的前端仓库：交办建好（返回运行号），不再报“空间 … 这次只能读”。
 - 同一个运行交办到不在这个业务空间下的仓库：仍拒绝；往仓库空间写记忆、页面：仍拒绝。
-- 回归：`test/delegate-scope.test.ts`（改之前同一用例报“只能读”）。
+- 回归：`test/loops/coding/delegate-scope.test.ts`（改之前同一用例报“只能读”）。
 
 ## 浏览器资料的管理、临时资料和占用（2026-12-06）
 
@@ -2853,7 +2867,7 @@ TraeX 与其他 ACP 的清理补验：
 - 残留锁（Linux）：一份资料的浏览器被 `kill -9` 后（`SingletonLock` 和 `/tmp` 里的套接字文件都还在），远程页不勾任何选项直接打开这份资料能打开，不再报“owner cannot be verified”；沙箱里跑的运行结束后，它用过的资料里没有残留的 `SingletonLock`。锁的套接字还有人在听、或者锁是别的机器留下的，照旧报占用。
 - 接管：助手（不在沙箱的运行）用 `browser.mjs open` 开着一份资料时，在远程页打开同一份资料，直接进入那个会话（没登记的在跑的浏览器则开一个新标签页接上），不报占用；关掉这个会话后浏览器也关了。
 - 运行结束：助手开过浏览器的后台运行结束、或对话的 Agent 会话收起（`sessions.liveMinutes` 到时）后几秒内，`ps` 里没有这份资料的浏览器进程，资料里没有 `SingletonLock`；运行结束时本人正在远程页看着那个页面的，页面留着，离开后约 5 分钟浏览器关掉。
-- 2026-12-06：前三条和临时资料的接口、`browser.mjs` 的别名和 `--temp` 由 `test/remote-profiles.test.ts` 覆盖；残留锁三条测试只在 Linux 上跑。接管、运行结束释放和沙箱的正常关闭只在常驻的 Linux 服务器上验。
+- 2026-12-06：前三条和临时资料的接口、`browser.mjs` 的别名和 `--temp` 由 `test/adapters/remote/remote-profiles.test.ts` 覆盖；残留锁三条测试只在 Linux 上跑。接管、运行结束释放和沙箱的正常关闭只在常驻的 Linux 服务器上验。
 
 ## 浏览器长期资料和网页操作沉淀（2026-11-18）
 
@@ -2870,8 +2884,8 @@ TraeX 与其他 ACP 的清理补验：
 - osdk 的 shims 在 PATH 上但没选用 aad 时（直接运行 `aad` 报 “no backend provides aad”），omem 启动的 Agent 里 `aad --version` 仍能运行（PATH 前面是 osdk 的安装目录）。
 - 新增的内置技能到已有的数据目录：升级后重启，技能页出现 `desktop-control` 且带 `references/aad.md`；你改过或自己建的同名技能不被覆盖，别的内置技能不受影响。
 - 让助理“看一下现在有哪些窗口”：它读技能后运行 `aad apps`，不点击不输入；让它“在浏览器里填表并点提交”：它先说明要点哪个元素，等你确认再动手，密码框不填。
-- 扩展没连上（或只是要打开网页看看、不需要本人的登录）时让主助手“打开 example.com 看看标题”：`browser_tabs` 返回里带着改用 desktop-control 的提示（只在本机装了 aad 时），助手读技能后用 `aad omem-browser open` 或 `browser.mjs open` 打开并回答标题，不停下来让本人去连扩展。回归：`test/browser-bridge-tools.test.ts`（装了 / 没装 aad 的离线提示）。
-- 回归：`test/desktop-control.test.ts`（技能播种与不覆盖、Linux 资产模板、假 osdk 的安装与按目录查找、失败垫片、PATH 注入）。2026-10-30 在 Windows 本机用 aad 0.0.2 + 无界面 Chrome（临时 profile，本地假页面）验证：`AAD_CDP_PORT` 下 `aad apps` 列出页面，`describe`、`do fill`、`do click`、`find`、`capture` 结果与技能里的写法一致。macOS、Linux 的安装路径（Linux 的 musl 模板、`osdk install` 的选项键）和桌面窗口的真实操作待在那两台上验证。
+- 扩展没连上（或只是要打开网页看看、不需要本人的登录）时让主助手“打开 example.com 看看标题”：`browser_tabs` 返回里带着改用 desktop-control 的提示（只在本机装了 aad 时），助手读技能后用 `aad omem-browser open` 或 `browser.mjs open` 打开并回答标题，不停下来让本人去连扩展。回归：`test/adapters/remote/browser/browser-bridge-tools.test.ts`（装了 / 没装 aad 的离线提示）。
+- 回归：`test/kernel/base/desktop-control.test.ts`（技能播种与不覆盖、Linux 资产模板、假 osdk 的安装与按目录查找、失败垫片、PATH 注入）。2026-10-30 在 Windows 本机用 aad 0.0.2 + 无界面 Chrome（临时 profile，本地假页面）验证：`AAD_CDP_PORT` 下 `aad apps` 列出页面，`describe`、`do fill`、`do click`、`find`、`capture` 结果与技能里的写法一致。macOS、Linux 的安装路径（Linux 的 musl 模板、`osdk install` 的选项键）和桌面窗口的真实操作待在那两台上验证。
 
 ## 任务选型看时段、升级适配器（2026-10-30）
 
@@ -2886,11 +2900,11 @@ TraeX 与其他 ACP 的清理补验：
 - 移动：页面头部“移动”输入新路径；`omem wiki move <空间> <旧> <新>`；`move_page`。旧路径的链接、记忆里的 `[[旧路径]]`、书签都能打开页面（地址栏自动换成新路径）；其他页面里的 `[[…]]` 改成新路径；页面引用的材料“已变化”的提示不会因为移动而消失；整个目录改名用 `from`、`to` 都以 `/` 结尾；目标已有页面、把页面放进另一个页面“里面”、`index` 都被拒绝。移动后再用 `write_page` 重写这页，旧路径仍能打开；以前重写时丢掉的旧路径，`omem peer call <设备> wiki-restore-aliases '{"space":"<空间>","dryRun":false}'` 补回后能打开（现有页面占着的路径不补）。
 - 整理目录：目录旁的文件夹按钮 / `omem wiki organize` / 自动（顶层散落 ≥ 6 页，或某目录直接放了 > 40 页）：`wiki-organizer` 读标题按主题分目录，用 `move_page` 一批批移动，必要时为新目录写 `<目录>/index`（点目录名打开）；一轮没处理完会自动接着排下一轮；顶层的总览、入门页留着。规划和写作新页面时 slug 带目录，不放顶层。**真实 Agent 的分类效果待在常驻服务器的大目录上验证。**
 - 搜索（Ctrl K）命中飞书文档：第一行是文档标题（不是链接），第二行是知识库路径 / 小节和链接（次要），摘录是匹配处周围的纯文字，查询词高亮；摘录里没有 Markdown 标记、HTML 表格标签和长链接；查询词在文档靠后位置时摘录也落在匹配处。页面、记忆、代码命中同样显示标题和所在位置。
-- 回归：`test/wiki-tree.test.ts`（目录树、目录概况与整理判断、移动与别名与链接改写、冲突拒绝、工具）、`test/wiki-upkeep.test.ts`（稳定时间、批量、冷却、间隔、只追加的聊天、设置、防抖）、`test/search-present.test.ts`（去标记、高亮范围、摘录窗口）。
+- 回归：`test/context/wiki/wiki-tree.test.ts`（目录树、目录概况与整理判断、移动与别名与链接改写、冲突拒绝、工具）、`test/context/wiki/wiki-upkeep.test.ts`（稳定时间、批量、冷却、间隔、只追加的聊天、设置、防抖）、`test/context/search/search-present.test.ts`（去标记、高亮范围、摘录窗口）。
 
 ## 夜间复盘（2026-10-30）
 
-见 docs/v2/replay.md。
+见 docs/v2/loops/replay.md。
 
 - 没给 replay-judge 选模型时：设置 → 自检与复盘 → 夜间复盘写着“先给 replay-judge 选模型”，带去 Agent 页的链接；点“立即运行”提示同样的话、不排任何运行；`omem replay run` 打印这句话；`omem peer call <设备> replays` 的 `status.notice` 是这句话；Agent 页打开内置角色 replay-judge 也有这条提示。
 - 在 Agent 页给 replay-judge 选一个和主助手不同家的模型，保存后提示消失；选同一家时设置页写着“和主助手是同一家的模型”，但照常能运行。
@@ -2901,7 +2915,7 @@ TraeX 与其他 ACP 的清理补验：
 - 开着“今天”（默认）时，复盘有等本人定的建议的第二天，“今天”最后一行写“复盘新提了 N 条改动，有空再看”，链到「进化」页，不另发清点卡。关掉“今天”（`notify.today`）时，第二天 9:30 的事项清点卡片有“昨晚复盘”一节（当晚没有复盘就没有这一节，只有复盘时也会发），S1 / S2 / R3 的建议每条有“采纳 · …”和“忽略”。两种情况下 Agent 页“夜间复盘”列表里都能采纳 / 忽略：采纳 S1 后那份材料变成“仅检索”，再点提示“已经处理过了”。
 - 在 设置 → 自检与复盘 → 夜间复盘 打开定时：4:30 自动排题；有存量整理在跑时运行页显示顺延，20 分钟后再试。
 - 跑过几次模型轴后，让助理“列出可用的 AI 后端”：做过 3 次以上对比的模型带 `replay28d`；助理交办时的任务选型说明里有“replay28d 只作参考”的一句，没有任何自动换模型。
-- 回归：`test/replay.test.ts`（supersede 链与撤回、聊天截断、晚收材料、改过的文档、材料级别、引用检查与交叉检查、两种顺序的结论、记忆复核与帮上忙、建议采纳、卡片一节、选型证据、模型阶梯、未选评判不运行、按信号排序和每晚题数、不重复同一轴、经假 ACP Agent 的完整一题）。
+- 回归：`test/loops/improve/replay.test.ts`（supersede 链与撤回、聊天截断、晚收材料、改过的文档、材料级别、引用检查与交叉检查、两种顺序的结论、记忆复核与帮上忙、建议采纳、卡片一节、选型证据、模型阶梯、未选评判不运行、按信号排序和每晚题数、不重复同一轴、经假 ACP Agent 的完整一题）。
 
 ### 候选技能复盘 K1（2026-11-14）
 
@@ -2940,8 +2954,8 @@ TraeX 与其他 ACP 的清理补验：
 | R16 | 外部 Agent 编码过的交办，本人在网页上按评审开始修改；另有一轮在等外部 Agent 编码 | 新的一轮由这台机器的编码 Agent 做、这里评审；等外部 Agent 的那一轮显示“等外部 Agent 编码”，点“改用这台机器的 AI 编码”后接着同一工作区编码，交给它的问题跟到新的一轮 | 2026-10-31 自动回归 |
 | R17 | 打开一次移动了文件、删了图片、改了二进制文件的交办或分支评审，看“改动” | 文件名前标“新增 / 删除 / 移动 / 复制 / 二进制”，移动的写出原来的路径；只移动没改内容的写“内容没有变化”；图片显示改动前后（删掉的显示删除前），其他二进制给下载；只改了权限的写出前后的权限 | 2026-10-31 自动回归 |
 | R18 | 一份评审停在“等你决定”或结果卡片上，从网页开始下一轮修改（或勾上同一分支的另一份评审一起改）；再丢弃一次交办 | 首页“需要你回答”里这几份评审的旧卡片都消失（计划、结果、停下、重试都算）；丢弃后它所有轮次的卡片都消失；升级前留下的旧卡片在重启后清掉 | 2026-10-31 自动回归 |
-| R19 | 在问答里交办一个有两三件事的需求，不给预算 | 运行页出现“修改项”：编码 Agent 拆成几项、估了轮数，每项一组提交；评审负责人写明这次让哪些评审项看什么；评审问题变成修改项自动改，提出它的评审项验证；改坏的那项下一轮前自动回退再做；只有业务上的取舍出现在“等你决定”；中间不用点别的按钮，最后只有一张“确认并推送”卡片 | 2026-10-31 自动回归（假 ACP Agent）；本机 codex-cli 在小仓库上走通（见 coding-loop.md 第 13 节） |
-| R19a | 给修改项登记两个提交，其中一个被另一项以相同文件内容重新提交；再请求回退原项 | 自动判断不可单独回退；已排队的回退执行时也不创建提交。分支 HEAD、另一项的文件和工作区均不变 | `test/code-loop.test.ts` |
+| R19 | 在问答里交办一个有两三件事的需求，不给预算 | 运行页出现“修改项”：编码 Agent 拆成几项、估了轮数，每项一组提交；评审负责人写明这次让哪些评审项看什么；评审问题变成修改项自动改，提出它的评审项验证；改坏的那项下一轮前自动回退再做；只有业务上的取舍出现在“等你决定”；中间不用点别的按钮，最后只有一张“确认并推送”卡片 | 2026-10-31 自动回归（假 ACP Agent）；本机 codex-cli 在小仓库上走通（见 loops/coding/coding-loop.md 第 13 节） |
+| R19a | 给修改项登记两个提交，其中一个被另一项以相同文件内容重新提交；再请求回退原项 | 自动判断不可单独回退；已排队的回退执行时也不创建提交。分支 HEAD、另一项的文件和工作区均不变 | `test/loops/coding/code-loop.test.ts` |
 | R20 | 交办时说“最多推进 2 轮”；之后在运行页回答一个问题、加一个修改项、把一项回退并重做、点“我上次看过之后” | 推进到第 2 轮停下并通知“轮数用完”；回答或加项后马上开始下一轮并给一份新预算；回退的那项在下一轮开始前回退、再重做；“我上次看过之后”只显示上次看到的检查点以后的改动，看完后基准往后移 | 2026-10-31 自动回归（预算、回答、回退）；运行页在演示数据上看过 1440 / 390 |
 | R21 | 在一个按修改项推进的交办上：运行页“检查点”里点某个检查点的“回到这里”；看改动时在一个文件上点“恢复成改动前”、在一段上点“回退这一段”；再在工作区里自己改一个文件不提交，然后加一个修改项 | 下一轮先做这些回退，每个是一个提交，回到检查点后之后完成的项显示“已回退”；只回退时不叫编码 Agent、不做评审；对不上的那一段变成一个修改项；自己改的文件记成一个“本人的修改”检查点，不算进新修改项的改动，编码 Agent 的任务里写着要保留 | 2026-11-01 自动回归（回到检查点、文件、段落、本人的修改） |
 | R22 | 飞书里交办一个按修改项推进的需求；在 VS Code 打开它的工作区 | 进度卡片显示“修改项：完成 x / y”、没做完的项和现在在做什么，等你决定时写明；VS Code 侧栏“修改项”视图列出同样的内容和检查点，点一项用多文件对比看它的改动，右键回答、重做、不做、回退、回到检查点，标题栏加修改项、暂停 / 继续、“我上次看过之后的改动” | 2026-11-01 卡片自动回归；VS Code 在真实 VS Code 里自动回归（视图、多文件对比、暂停 / 继续） |
@@ -2958,7 +2972,7 @@ TraeX 与其他 ACP 的清理补验：
 | R27l | 按修改项推进的交办因“只剩打磨”或轮数用完暂停，助手把剩下的评审项都 later；另一次交办可交付之后本人又加了一项需求；评审负责人对同一条问题先 defer、又在同一轮改成 accept；R27k 之后，第一条话题里还排着的“交给助手”那一轮调用了 settle_code_task | 第一种暂停解除，收到“交办完成”的确认卡片，先前的“需求做完了”卡片关掉（交办确认或丢弃时也关）；第二种新加的项做完后才重新数打磨的次数，不会一做完就因打磨暂停；第三种是待做的修改项，不是以后再做；第四种结果和卡片仍在第三条话题 | 2026-11-05 自动回归；真实交办待验 |
 | R27i | 交办最后一轮的阶段评审进行中重启服务；另开一个已推送的交办，它还有一张“等你决定”的旧卡片 | 重启后这一轮接着评审（不会不经评审直接“完成”），停止时正在跑的运行不记失败、重启后重新排队；已推送交办的旧卡片关掉。完成的交办在运行页点“重新评审”，开一轮只做评审，评审项看最后一个检查点的改动，旧的“确认并推送”卡片失效 | 2026-11-04 自动回归；真实交办待验 |
 | R27g | 按修改项推进的一轮给了 5 项，编码 Agent 做完 1 项就结束发言；助手用 `continue_code_run` 说“接着推进、环境已好” | 同一会话里收到“这一轮还没做的项”接着做，直到做完或某次什么也没做成；一轮结束时没轮到的项回到待做、尝试次数不变，连续 3 轮没轮到才交给助手；助手的话不变成修改项，下一轮的任务末尾带着它；问本人的卡片写着完成标准、评审问题、每次的情况和编码 Agent 的说明 | 2026-11-03 自动回归；真实交办待验 |
-| R27m | 仓库设了检查命令 `git diff --name-only $OMEM_BASE`（Windows 上 `%OMEM_BASE%`），交办一个改动；另一个仓库不设检查命令，按修改项推进 | 检查输出里列出这次改到的文件；运行页的检查一节有提交号和用时；评审的“活动”里各评审项不再跑整套测试，结论里提到检查结果（或在没设检查命令的仓库里核对编码 Agent 写的验证、不够时提“验证不足”）；没设检查命令的仓库在运行页有提示；逐项验证的材料里有“检查结果”一节 | `test/code-checks.test.ts`（OMEM_BASE、验证与评审材料里的检查结果、说明只给评审）；真实模型待验 |
+| R27m | 仓库设了检查命令 `git diff --name-only $OMEM_BASE`（Windows 上 `%OMEM_BASE%`），交办一个改动；另一个仓库不设检查命令，按修改项推进 | 检查输出里列出这次改到的文件；运行页的检查一节有提交号和用时；评审的“活动”里各评审项不再跑整套测试，结论里提到检查结果（或在没设检查命令的仓库里核对编码 Agent 写的验证、不够时提“验证不足”）；没设检查命令的仓库在运行页有提示；逐项验证的材料里有“检查结果”一节 | `test/loops/coding/code-checks.test.ts`（OMEM_BASE、验证与评审材料里的检查结果、说明只给评审）；真实模型待验 |
 | R27e | 按修改项推进的交办里，编码 Agent 用 `git add -f` 提交了一个被 `.gitignore` 忽略的生成目录；另一次交办做完所有项，但检查命令退出码不是 0 | 前者多一项“撤回提交了的被忽略文件”，写着哪条忽略规则、几个文件、举一个例子，评审项的任务里也有这一节；后者不显示“完成”，多一项“检查没通过”附命令和输出末尾；编码 Agent 把它交给本人（环境问题）后不再重复加 | 2026-11-02 自动回归；真实交办待验 |
 | R27b | 按修改项推进的交办里，T5 在等你决定，下一次阶段评审的业务评审又提了同一件事 | 修改项里不会多出一个 T6：这条问题在“待处理问题”的“全部”里，标着 T5、“负责人：并到 T5”；已经做完的项问题又出现时，仍是新的一项，note 写是哪一项没改好；每条带修改项的问题都标着它的 T 编号 | 2026-11-01 自动回归 |
 | R27 | 评审设置里配了轮换模型，评审负责人要求复看 | 阶段评审后运行页“后续任务”里出现“复看：业务（模型）”，和下一轮修改同时进行；复看的评审单独列为“业务（复看）”，用的是另一个模型；它的新问题加进正在编码的这一轮；运行页选“不复看”后不再复看 | 2026-11-01 自动回归 |
@@ -2971,7 +2985,7 @@ TraeX 与其他 ACP 的清理补验：
 - 打开有 29 行表格的文档，引用从第 7 行开始到表尾：抽屉保留一个完整表格，整体高亮；切原文行号仍定位引用行。列表、代码块和引用块同样保持结构；1440 / 390 宽度无页面横向溢出。
 - 编码交办来自对话：编码 Agent `report_task`(owner)、评审负责人 `rule_review` 带 owner、`rule_dispute` 判 owner、方案分歧时，这一项都进“等助手处理”，本人收不到卡片，助手被叫醒；助手按原需求定了的 retry，偏好类评审项 skip（对应评审问题记为驳回）或 later，需求漏掉的用 add 新增；助手 owner 后才发一张卡片，之后助手在后台 retry 被拒绝、卡片保持待答；本人在对话里回答、助手转达后卡片显示“已由助手转达…”。同一处助手放下两次后评审再提，直接成为“等你决定”。网页直接交办时仍直接问本人。2026-11-11 自动回归；真实交办待验
 - 真正的业务取舍卡片：问题、记录入口和按钮在外，完成标准、完整评审及历次修复默认折叠；网页仍保留完整记录。
-- 回归：`test/threads.test.ts`、`test/asks.test.ts`、`test/code-loop.test.ts`、`test/cited-document.test.ts`。
+- 回归：`test/threads.test.ts`、`test/kernel/asks/asks.test.ts`、`test/loops/coding/code-loop.test.ts`、`test/context/sources/citations/cited-document.test.ts`。
 
 ## 代码锚点引用（2026-11-03）
 
@@ -2981,7 +2995,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ## 需求切换性能（2026-11-03）
 
-- 在含多次交办、每次多轮且补丁较大的需求之间来回切换：编码列表、轮次、问题数量、分支及应用状态保持完整；`test/req-work-summary.test.ts` 检查查询次数和传到 JavaScript 的数据大小，不随补丁正文一起增长。
+- 在含多次交办、每次多轮且补丁较大的需求之间来回切换：编码列表、轮次、问题数量、分支及应用状态保持完整；`test/context/items/req-work-summary.test.ts` 检查查询次数和传到 JavaScript 的数据大小，不随补丁正文一起增长。
 - 为需求 B 的详情接口增加延迟，从 A 切到 B：右侧立即显示 B 的标题和骨架屏；B 返回前再切回 A，B 的迟到响应不能覆盖 A。同一编码内选择不同需求点时，编码面板与差异保持加载状态。
 - `node scripts/bench-scale.ts --requirements` 输出规模、查询次数、p50 / p90；网页在 1440 / 390 宽度无横向溢出，演示截图 `requirements-loading` 只用虚构数据。
 
@@ -2989,13 +3003,13 @@ TraeX 与其他 ACP 的清理补验：
 
 - 编码工作区中 cherry-pick 因冲突中断后重试原交办：启动时保留 HEAD、索引和已有改动，先交给编码 Agent 解冲突，宿主继续拣选后再进入正常编码。重试未带同步请求、远端没有新提交时也照常恢复。
 - 多提交序列执行后续提交；冲突解决成空改动时跳过该步骤；解决不了时留下现场供后续继续，正常切分支不受影响。revert 冲突同样恢复。
-- 自动化：`test/code-sync.test.ts`，包括真实 ACP 桥接的假编码 Agent 端到端续轮，以及无关改动保留。
+- 自动化：`test/loops/coding/code-sync.test.ts`，包括真实 ACP 桥接的假编码 Agent 端到端续轮，以及无关改动保留。
 
 ## 编码过程中同步与等轮次结束
 
 - 编码中向同一交办提交两次相同 `sync`，只登记一条；编码 Agent 下一次调用 omem 工具收到，调用后本轮显示 Git 带入的改动，远端和其他本地分支不变。评审时登记，下次开始编码时直接读到已合并的文件。
 - 分别制造分支合并和放回未提交改动时的冲突：返回文件清单，带标记时不能继续，解决后同一轮完成；中止时原 HEAD、暂存和未提交文件都恢复。留到轮次结束的冲突按卡片继续或放弃。
-- 同一会话对同一轮、同一目的设两次 `wake(on_run_end)`，只登记一个；未结束不叫醒，结束（含失败、取消）后带结果叫醒一次。参见 `test/code-round-sync.test.ts`、`test/wakes.test.ts`。
+- 同一会话对同一轮、同一目的设两次 `wake(on_run_end)`，只登记一个；未结束不叫醒，结束（含失败、取消）后带结果叫醒一次。参见 `test/loops/coding/code-round-sync.test.ts`、`test/loops/supervise/wakes.test.ts`。
 
 ## 切换、卡片与后台接续修复（2026-11-04）
 
@@ -3011,23 +3025,23 @@ TraeX 与其他 ACP 的清理补验：
 
 - 全局搜索直接粘贴运行、材料、记忆等的裸 id：精确命中先出现，其余搜索未完成时保持“搜索中”，完成后追加结果；旧的“运行 r…”和新的回答尾注整行仍可识别。
 - 运行页直接输入运行 id：先出现该条运行，再追加任务中引用它的其他运行，遵守空间、类型、状态和无事可报筛选；翻页不重复也不漏行。输入新关键词、切换空间或筛选后，旧请求不能覆盖新结果或清除新查询的加载状态。
-- 回归：`test/id-search.test.ts`（识别、精确 API、筛选、缺失、主键索引）、`scripts/check-id-search.ts`（延迟请求下的先后呈现、加载状态、旧响应隔离、去重与分页，1440 / 390 无横向溢出）。
+- 回归：`test/kernel/base/id-search.test.ts`（识别、精确 API、筛选、缺失、主键索引）、`scripts/check-id-search.ts`（延迟请求下的先后呈现、加载状态、旧响应隔离、去重与分页，1440 / 390 无横向溢出）。
 - `node scripts/bench-scale.ts --runs`，2 万条模拟运行、每条约千字任务正文、20 次测量：文本查询与计数 p50 / p90 为 72.223 / 76.713 ms；精确运行查询与计数为 0.094 / 0.106 ms；全局 id 查询为 0.105 / 0.137 ms。仅比较本机数据库路径，不含网络、渲染和模型检索耗时。
 
 ## 飞书选项卡片布局（2026-11-04）
 
 - 两个短选项保持并排；五六个短选项每行最多两个；长选项单独一行，完整文字可换行，旁边点“选择”，不依赖悬浮提示。长短混排保持原顺序与编号，下一步建议同样分行，长建议旁边点“继续”。
 - 输入框位于选项后，“用文字回答”跟在输入框后；没有选项时是输入框加“回答”。选项附言、纯文字回答、只允许选项的回调，以及批准/拒绝与理由均正常。
-- `test/asks.test.ts` 覆盖两项短选项、多项短选项、长短混排、六个长选项、纯文字、回调和字符转义；未向真实飞书账号发送测试卡片，实际客户端排版待验。
+- `test/kernel/asks/asks.test.ts` 覆盖两项短选项、多项短选项、长短混排、六个长选项、纯文字、回调和字符转义；未向真实飞书账号发送测试卡片，实际客户端排版待验。
 
 ## 规则启用确认与卡片发送竞态（2026-11-04）
 
 - 在会话中让助手保存一条规则：先保存为停用，回复送达后展示宿主确认卡片；点击“启用规则”返回时数据库与定时调度已启用，网页同步显示，不新增 AI 运行。点“先不启用”保持停用。
 - 规则改动后，旧确认不能启用新内容；失败保留待确认状态。非本人、不同群和其他机器人的早到点击不能绑定卡片或修改规则。发送接口尚未返回时，合法点击也可执行；接口返回后不把已回答卡片恢复成待选。
-- 回归：`test/rule-confirmation.test.ts`（慢发送时的选项/表单回调、回答先后顺序、直接启用、拒绝、快照与权限、定时状态）；既有 asks、threads、多机器人测试继续通过。真实 Codex（gpt-6.1-sol / low）在隔离库保存一条停用规则，只生成一张宿主确认，模拟本人点击后启用且运行数不增加。
+- 回归：`test/loops/rules/rule-confirmation.test.ts`（慢发送时的选项/表单回调、回答先后顺序、直接启用、拒绝、快照与权限、定时状态）；既有 asks、threads、多机器人测试继续通过。真实 Codex（gpt-6.1-sol / low）在隔离库保存一条停用规则，只生成一张宿主确认，模拟本人点击后启用且运行数不增加。
 - 浏览器用虚构规则在 1440 / 390 宽度验证实时状态与未保存编辑保护，无横向溢出；没有在真实群里发送测试卡片，未修改既有规则。
 
-## 多人登录（2026-11-05，docs/v2/multi-user.md 第 1 期）
+## 多人登录（2026-11-05，docs/v2/kernel/multi-user.md 第 1 期）
 
 - 设置 → 成员 打开“多人登录”，飞书勾上；把页面给出的回调地址（`<网页地址>/api/auth/lark/callback`）加进机器人应用的“安全设置 → 重定向 URL”。没加时飞书授权页显示“重定向 URL 有误”，错误码 20029（2026-11-05 用常驻服务器的应用打开授权页看到，没有登录）。
 - 从另一台机器打开网页：跳到登录页，点“用飞书登录”，在飞书里确认后回到 omem。本人第一次这样登录时直接认成本人（按 `lark.ownerOpenId`），成员页里本人多了一个飞书身份。
@@ -3038,7 +3052,7 @@ TraeX 与其他 ACP 的清理补验：
 - 私聊机器人发 `/login`：收到链接；在飞书里点开（链接预览不会用掉它），按“登录”进入；同一个链接第二次失效；群里发 `/login` 只提示去私聊。
 - 账号页能看到登录过的设备，“让它退出”后那台设备回到登录页；成员页停用某人后，他所有登录立即失效。
 - 本机打开网页不用登录；配对的设备照常用。同一台机器上 nginx 反向代理（传 `X-Forwarded-For`）进来的请求要登录；关掉多人登录后恢复为以前的行为。
-- 验证记录：`test/auth.test.ts`（假飞书：令牌与 user_info；第二个登录方用测试里注册的假提供方）覆盖上面的流程；浏览器在 1440 / 375 宽度看过登录页、账号页、成员页，无横向溢出；没有连真实飞书做授权。
+- 验证记录：`test/kernel/identity/auth.test.ts`（假飞书：令牌与 user_info；第二个登录方用测试里注册的假提供方）覆盖上面的流程；浏览器在 1440 / 375 宽度看过登录页、账号页、成员页，无横向溢出；没有连真实飞书做授权。
 
 ## 操作规则与审批（2026-11-21）
 
@@ -3051,8 +3065,8 @@ TraeX 与其他 ACP 的清理补验：
 7. 网页 设置 → 安全（`node scripts/doc-screens.ts --serve` 的演示数据里有五条规则和两个规则包）：点“＋ 规则”新建命令、HTTP、文件、工具各一条，上移 / 下移（键盘 Enter，焦点留在移动的那条上）、改一条的范围、关掉一条、删一条，保存后刷新都还在；HTTP 那行写“还没有执行点”。把整串参数的正则写成 `(unclosed` 保存，错误显示在那一行下面，收起后仍在。启用“acme 账单”时选一个空间，上面的清单多出两条带包名的规则；“acme 写操作”展开列出新增和顺序变化，点“换成新版”才换；停用后它的规则从清单里去掉。1440 和 390 宽度都不横向溢出。（2026-11-21 在演示数据上用脚本走过一遍，接口读回的顺序、范围、开关和包规则数都对。）
 8. 设置 → 安全 → 记录：触发一次“要批准”的命令并批准、一次拒绝，各有一行（规则判定的写“某人的运行”，批准写批准的人），带规则的标题，点开看得到当时记下的内容和“看这次运行”。让“有人找你”发出一条回复、改一次空间成员，分别出现在“以你的身份”“成员与登录”里，群和成员显示名字。切到某一类只剩那一类；超过 30 条时“更早的”接着往前。用只有成员管理权限的账号打开，看得到各行但点不开原样内容；普通成员看不到这张卡，接口返回 403。
 10. 以一个全局角色带 `users.manage` 的成员登录：左下角有设置入口，进去标题是“成员与记录”，只有 成员、安全、外观与说明；成员页能看成员、发邀请、点“能做什么”，安全页只有“记录”；地址栏改成 `#/settings?tab=agents` 落在成员页。普通成员没有这个入口。成员在新标签页直接打开 `#/runs/<他能看的运行>` 这类深链接，停在那一页，不被送回问答。
-9. 网页请求（要带请求闸门的 aad）：写一条 HTTP 规则“某主机的 POST 要批准”，让 Agent 用 aad 在那个站点上做一次会发 POST 的操作。请求没有发出，审批卡片写着“方法 主机 路径”和所在页面，Agent 的动作结果里说明在等批准；批准后 Agent 重做那一步，请求发出，再做一次又要批准。改成“拒绝”后同样的操作直接被拦，Agent 得到规则不允许的说明。GET 和别的主机不受影响；删掉规则后不再拦。设置 → 安全 → 记录 里各有一行。没有 aad 时用 `test/http-gate.test.ts` 核对接口：范围、拒绝、正文字段、批准一次只放行一次、只认本机带运行令牌的请求。
-11. 在含 GET、HEAD、埋点及两个不同订单号的录制中，要求取消订单须审批。核对一张草稿，显示所选请求、步骤、泛化后的接口和命中次数。选择不用后规则列表和 aad 的 `watch` 保持原样。再起草并点启用，规则排在覆盖该接口的放行规则前，`watch` 出现该主机和方法。成员调用工具或回答启用卡片应被拒绝。用例见 `test/recording-rule.test.ts`。
+9. 网页请求（要带请求闸门的 aad）：写一条 HTTP 规则“某主机的 POST 要批准”，让 Agent 用 aad 在那个站点上做一次会发 POST 的操作。请求没有发出，审批卡片写着“方法 主机 路径”和所在页面，Agent 的动作结果里说明在等批准；批准后 Agent 重做那一步，请求发出，再做一次又要批准。改成“拒绝”后同样的操作直接被拦，Agent 得到规则不允许的说明。GET 和别的主机不受影响；删掉规则后不再拦。设置 → 安全 → 记录 里各有一行。没有 aad 时用 `test/kernel/http/http-gate.test.ts` 核对接口：范围、拒绝、正文字段、批准一次只放行一次、只认本机带运行令牌的请求。
+11. 在含 GET、HEAD、埋点及两个不同订单号的录制中，要求取消订单须审批。核对一张草稿，显示所选请求、步骤、泛化后的接口和命中次数。选择不用后规则列表和 aad 的 `watch` 保持原样。再起草并点启用，规则排在覆盖该接口的放行规则前，`watch` 出现该主机和方法。成员调用工具或回答启用卡片应被拒绝。用例见 `test/adapters/remote/replay/recording-rule.test.ts`。
 12. 将 `POST ^/api/` 下正文含 `state=open` 的请求设为放行。录制取消订单，正文同时含 `state=open` 和 `intent=cancel`。分别启用不限正文的取消审批草稿、只限 `intent=cancel` 的草稿。两次重放取消请求都应得到 `approve`。在第二种配置下，去掉 `intent` 再发，仍应命中原放行规则。
 
 ### 按运行的 Git 交换仓库（2026-12-05）
@@ -3064,12 +3078,12 @@ TraeX 与其他 ACP 的清理补验：
 - 关闭 `agents.cloudTools.git` 时返回 404。成功、失败、取消后交换仓库消失，旧票返回 401 并提示“之前一次运行”；每次读写有 `via: git-http` 事件，记录中不含票。
 - gzip 的 upload-pack 请求原样转发，收到真实 PACK 数据；拒收的 push 记失败，工作分支保持原值。
 - 完整 CLI 与轻量 CLI 的 `git-credential get` 只输出 `username=omem` 和 `OMEM_RUN_TICKET`，`store` / `erase` 不输出、不保存；没有票时不借用 `OMEM_TOKEN`。用轻量 CLI 的真实凭据助手完成 clone 和 push。
-- 验证：`test/run-git.test.ts`、`test/run-git-http.test.ts`、`test/git-credential.test.ts`，真实 Git、HTTP 与 CLI；未安装 Git 时只跳过 Git 用例。
+- 验证：`test/kernel/runs/git/run-git.test.ts`、`test/kernel/runs/git/run-git-http.test.ts`、`test/kernel/agent/credentials/git-credential.test.ts`，真实 Git、HTTP 与 CLI；未安装 Git 时只跳过 Git 用例。
 
-## 角色与权限（2026-11-05，docs/v2/multi-user.md 第 2 期）
+## 角色与权限（2026-11-05，docs/v2/kernel/multi-user.md 第 2 期）
 
 用 `pnpm exec vitest run test/kernel/run-identities.test.ts test/kernel/wake-identities.test.ts test/kernel/retry-identities.test.ts` 核对运行归属、成员能看到的范围、整理续轮和共享会话中的唤醒。
-用 `pnpm exec vitest run test/kernel/run-subjects.test.ts test/kernel/delegated-identities.test.ts test/rule-run-as-member.test.ts test/space-payer.test.ts` 核对授权、委派和模型账号。
+用 `pnpm exec vitest run test/kernel/run-subjects.test.ts test/kernel/delegated-identities.test.ts test/loops/rules/rule-run-as-member.test.ts test/kernel/identity/space-payer.test.ts` 核对授权、委派和模型账号。
 用 `pnpm exec vitest run test/kernel/code-identities.test.ts test/kernel/decisions.test.ts` 核对决定权和编码会话。
 
 | 场景 | 预期 |
@@ -3113,15 +3127,15 @@ TraeX 与其他 ACP 的清理补验：
 - 已结束的会议补到妙记时，用会中已有的长句加一句短补充，只归档；补入至少 200 个新的非空白正文字符时，设有整理助手的会议再排一次结果整理。重复轮询不再排，按材料行重复提交结果不会多记。
 - 出网代理与云端工具（网页）：设置 → 安全 改出网的“管哪些运行”“没有规则命中时”，加一个解密域名，`GET /api/security/egress` 应反映；最近运行的主机列表只用接口桩看过。用本人令牌打开，云端工具总开关打开再关上、全部作废走真接口；本机直接打开时卡片只写一句要登录或令牌，不弹令牌框。探测和确认只用桩看过（演示机没有公网地址和云端后端）。
 - 成员的助手（网页）：设置 → 成员 最上面的“成员的助手”卡改成员默认值（例行推进、账号来源的顺序、每天最多、每天的事项卡和时间、流程回顾、推到飞书、观察），下面每个人的详情点“单独设”逐项改成跟默认 / 开 / 关，卡片底下的人名行写各人现在能不能跑和单独设了什么；`GET /api/members/assist` 跟着变。成员用自己的令牌打开账号页 → “助手替我做的事”：看到本人开了哪些、每种账号来源能不能用和原因，能关推到飞书和每天的事项卡，例行推进只读。2026-12-06 演示数据，1440 / 390 无横向溢出（Windows，账号来源里“成员自己的账号”写的是这台演示机的情况）。
-- 在共享空间给成员 reader 再改为 editor，验证角色对应的读取和编辑；给其他人分配个人空间应直接报错。按 id 读取不可见的方案、差异、需求、指标、记忆或材料，响应与缺失 id 相同。每轮权限回归在定向命令里加入 `test/loops/designs/designs.test.ts test/full-access.test.ts test/plugin-slots.test.ts test/quality-audit-run.test.ts`，使用 `--maxWorkers=2`。
+- 在共享空间给成员 reader 再改为 editor，验证角色对应的读取和编辑；给其他人分配个人空间应直接报错。按 id 读取不可见的方案、差异、需求、指标、记忆或材料，响应与缺失 id 相同。每轮权限回归在定向命令里加入 `test/loops/designs/designs.test.ts test/kernel/agent/sandbox/full-access.test.ts test/kernel/modules/plugin-slots.test.ts test/context/sources/quality-audit-run.test.ts`，使用 `--maxWorkers=2`。
 - 给普通成员只授予 `settings.assistant.view`，关闭 Agent 管理和编码交办。从侧栏“评审设置”进入，再直接打开 `#/agents?tab=review&tier=<档位 id>`，均能查看配置。只读时没有保存按钮；加授 `settings.assistant.edit` 后可保存并重新读取。
 - 只授予 `settings.members`，用成员管理接口列成员、邀请和停用普通成员。尝试改管理员、重置登录身份或转授安全区 edit 均应被拒。用同一观察者账号在工具 HTTP 接口、MCP 和助手运行读一份可见材料，再尝试写入；写工具应从目录中移除，直接点名调用也被拒。
 - 以能开远程会话的成员取 `GET /api/remote/grant-candidates`，核对可选对象与能力。分别收回授权、等待到期、关闭会话，检查受托者的事件及列表里的 `ended`。用仅能读项目 A 的账号取 `GET /api/wiki/kinds?templates=1`，只能得到适用类型的静态模板。
 - 用观察者读取 `/api/me`、工作线、项目事项、运行和评审。核对项目列表、事项和运行的操作标记；本人的待处理队列、其他个人空间和受限材料保持私密。用同一账号编辑事项、停止运行应得到 403。
-- 保持事件流连接，在成员覆盖里拒绝该项目的 `runs.view`。再发一次运行事件，列表、详情和同一连接都应收回。清空覆盖后恢复。用 `test/permissions.test.ts` 重现这些场景。
+- 保持事件流连接，在成员覆盖里拒绝该项目的 `runs.view`。再发一次运行事件，列表、详情和同一连接都应收回。清空覆盖后恢复。用 `test/kernel/identity/permissions.test.ts` 重现这些场景。
 - 网页的能力表（演示数据：`DEMO_PORT=<端口> node scripts/doc-screens.ts --serve`，启动日志给出小周、小林、小吴的演示令牌，地址带 `?token=` 打开就是那个人）：本人在 设置 → 成员 点小林的“能做什么”，改预设、给一项、不给一项、在某个空间另设一项；保存前底部写着“预设改成…；另给 1 项、不给 1 项”，保存后刷新再打开都还在，成员行写着“另设 N 项”。有未保存的改动时按 Esc 或点关闭会问“放弃没保存的改动？”。保存失败时服务端的原话写在保存按钮旁。
 - 以观察者小周打开：侧栏有工作、问答、Wiki、事项、流程、需求、记忆、材料、规则、数据、运行，没有 Agent、抽检、学习、设置；工作页只有工作线和已结束的线，页头写“这是主人在推进的事，你可以看”，没有需要你处理、提问框、＋ 工作线、更新；点开一条线没有编辑、更新、收尾、问这条线、挂事项和人和群，下一步只写状态；规则页是只读清单（名称、说明、触发、动作），没有新建、开关和保存；打开本人的一件事项和一次运行，没有改标题、改状态、记录、停止、重试和交办；地址栏打开 `#/agents` 直接回到问答，不弹“没有权限”。
-- 以成员小吴（预设成员，无覆盖）打开：侧栏是问答、Wiki、事项、流程、需求、记忆、材料、数据、运行（加上插件页），和改之前一样。服务端不返回 `caps`（旧版本）时，各角色的侧栏也和改之前一样，成员行不出现“能做什么”。`test/web-caps.test.ts` 检查判断本身。
+- 以成员小吴（预设成员，无覆盖）打开：侧栏是问答、Wiki、事项、流程、需求、记忆、材料、数据、运行（加上插件页），和改之前一样。服务端不返回 `caps`（旧版本）时，各角色的侧栏也和改之前一样，成员行不出现“能做什么”。`test/kernel/identity/web-caps.test.ts` 检查判断本身。
 
 - 设置 → 成员：给某人选全局角色“管理员”，他能打开 Agent、规则页并修改；只能读取成员区设置，交办编码和设备页仍受限。改回“成员”后这些入口消失。
 - 给成员在空间里选“只读”：能看那个空间的 Wiki、材料、记忆，改页面、写记忆被拒；改成“贡献者”后能写记忆、不能写页面；“编辑”能写页面，也能看别人在这个空间里（只读这个空间）的运行。
@@ -3134,9 +3148,9 @@ TraeX 与其他 ACP 的清理补验：
 - 角色区“复制”一个内置角色、勾选权限保存；把它分给一个人后权限按新角色生效；还有人在用的角色不能删。
 - 成员私聊机器人让它“建一条规则”或“交办编码”：工具清单里没有这些工具，硬调时返回“没有这项权限”。
 - 改动记录里能看到批准、改角色、设置空间角色、生成邀请这些操作。
-- 验证记录：`test/permissions.test.ts`（每个路由都登记、内置角色、空间角色、自定义角色、运行可见性、通知与会话、工具裁剪）；成员令牌在浏览器里看过 Wiki、记忆、材料、运行、事项、需求页，没有 403；你的成员页在 1440 宽度看过角色编辑。
+- 验证记录：`test/kernel/identity/permissions.test.ts`（每个路由都登记、内置角色、空间角色、自定义角色、运行可见性、通知与会话、工具裁剪）；成员令牌在浏览器里看过 Wiki、记忆、材料、运行、事项、需求页，没有 403；你的成员页在 1440 宽度看过角色编辑。
 
-## 成员连接自己的飞书（2026-11-05，docs/v2/multi-user.md 第 3 期）
+## 成员连接自己的飞书（2026-11-05，docs/v2/kernel/multi-user.md 第 3 期）
 
 - 先在机器人应用的开发者后台开通账号页列出的各项权限（群聊消息、单聊消息、文档与知识库……），再发版。在 设置 → 渠道 → 飞书机器人 查看“机器人权限与事件”：主应用下有一行“成员连接飞书”，列出各功能还缺的用户身份权限；“扫码更新”一并申请这些（发布新版本后）显示“齐全”。
 - 登录页“登录时一并授权飞书的功能（可选）”默认展开，每项的说明另起一行；只勾“日程”再点“用飞书登录”：飞书授权页只多出日程的权限和离线访问（不勾就只有基本身份）。新账号等批准期间不采集。（2026-11-06 用本机局域网地址核对过授权地址只带日程两项和 `offline_access`。）
@@ -3157,17 +3171,17 @@ TraeX 与其他 ACP 的清理补验：
 - `omem peer call <它> connections '{}'` 列出每个人的连接：状态、授到的功能、在 omem 里关掉的、能用的、令牌和刷新令牌的到期时间，没有令牌本身。令牌过期后（飞书的访问令牌两小时）`connections '{"check":"<用户 id>"}'`：`refreshed` 为 true，`whoami.sameAccount` 为 true，`after.expiresAt` 往后两小时左右、`after.refreshExpiresAt` 也往后；马上再查一次 `refreshed` 为 false。（2026-11-06 在常驻服务器上用本人的连接核对过：到期前 10 分钟内 check 刷新成功，飞书确认是同一个账号，刷新令牌换了新的、到期往后顺延，184 项权限不变。）
 - 刷新时飞书暂时不可用（断网一会儿）：连接仍是“已连接”，他不会收到要重新授权的通知，网络恢复后下一次用到时刷新成功。
 - 他在飞书里退出登录或令牌提前失效后让助手读飞书：回复说他的飞书授权不被接受（不是“执行 lark-cli auth login”）；下一次调用先刷新令牌，刷新也被拒时连接变成“需要重新授权”并通知他一次。（2026-11-05 用假凭据对真实飞书走过这条路径。）
-- 验证记录：`test/connections.test.ts`（加密存储、按功能要 scope 并存下令牌、并发刷新只刷一次、刷新失败只通知一次、按人注入 lark-cli、缺权限的通知、成员采集聊天、日程和妙记与去重、采集进哪个空间）、`test/same-origin.test.ts`（检索按 origin_key 合并、看不到的副本先去掉、相同切块只算一次向量、按用户分开的文档）、`test/lark-cli-tools.test.ts`；没有连真实飞书做授权和采集。
+- 验证记录：`test/kernel/identity/connections/connections.test.ts`（加密存储、按功能要 scope 并存下令牌、并发刷新只刷一次、刷新失败只通知一次、按人注入 lark-cli、缺权限的通知、成员采集聊天、日程和妙记与去重、采集进哪个空间）、`test/kernel/http/same-origin.test.ts`（检索按 origin_key 合并、看不到的副本先去掉、相同切块只算一次向量、按用户分开的文档）、`test/adapters/channels/lark/lark-cli-tools.test.ts`；没有连真实飞书做授权和采集。
 
-## 插件带的连接器（2026-11-05，docs/v2/multi-user.md 第 4 期）
+## 插件带的连接器（2026-11-05，docs/v2/kernel/multi-user.md 第 4 期）
 
 - 在数据目录放一个带 `server.mjs` 的插件，里面 `api.connector` 注册一个平台和功能，清单写 `connectors`；在设置 → 插件里信任后，账号页“已连接的应用”出现这个平台，按功能连接。
 - 插件的工具用 `ctx.connection` 调这个平台：用的人是谁就用谁的连接；没连接时插件页顶上提示去账号页连接。
 - 工具试图把请求发到 `apiBase` 以外的地址时报错，令牌不会发出去。
 - 撤销插件信任后，这个平台从账号页消失，它的工具不再可用。
-- 验证记录：`test/plugin-connectors.test.ts`（信任后才注册、按用的人取连接、只发往 apiBase、撤销信任后注销）。
+- 验证记录：`test/kernel/modules/providers/plugin-connectors.test.ts`（信任后才注册、按用的人取连接、只发往 apiBase、撤销信任后注销）。
 
-## 连接其他平台（2026-11-07，docs/v2/connectors.md）
+## 连接其他平台（2026-11-07，docs/v2/adapters/connectors.md）
 
 - 启动日志有“连接平台：N 个平台可连接”（N 约 500）。设置 → 采集 → 其他平台：搜 notion、github、钉钉能找到，各自标着用途；GitHub、Google、钉钉、微信标“能登录”，Jira、Notion 以外的大多数不标。
 - 主人在 GitHub 的开发者后台建 OAuth App，把“设置”里给的重定向 URL 填进去，Client ID 和 Secret 填回来保存：提示“已保存”，GitHub 自动“开放”，并出现在上面的登录方式里；刷新后 Secret 一栏只显示“已填 …后四位”。
@@ -3176,7 +3190,7 @@ TraeX 与其他 ACP 的清理补验：
 - 主人开放一个用 key 连接的平台（如 Fireflies、语雀）：成员在账号页填 key，填错时提示平台没有接受；填对后显示已连接。
 - 本人连了 Notion 后问主助手（没连任何平台时它没有 `connect_*` 工具）：“把 Notion 里《差旅报销制度》存进来”——它先 `connect_list`，再用 `connect_request` 搜到页面、读子块，`connect_save` 存成材料；材料页能看到这份文档，uri 是 `notion:page/…`；让它再采一次，材料显示没有变化。让它“删掉这个 issue”时它说只能读。
 - 微信、QQ 要在有备案域名的那台机器上验：扫码或授权后回到账号页，成员页身份里有 wechat / qq（unionid）。
-- 验证记录：`test/connect-plugin.test.ts`（假平台）；没有用真实平台应用走过授权。
+- 验证记录：`test/kernel/identity/connections/connect-plugin.test.ts`（假平台）；没有用真实平台应用走过授权。
 
 ## 设置页分组与平台工具（2026-11-08）
 
@@ -3189,28 +3203,28 @@ TraeX 与其他 ACP 的清理补验：
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| PL1 | 启用带规则的插件；启用规则，停用再启用插件；删除规则后重载 / 重装 | 第一次导入停用，来源可见；本人改过的状态保留；删除后不重建；插件新增文件照常导入 | `test/plugin-pack.test.ts` |
-| PL2 | 启用同时带网址和命令 MCP 的无代码插件；填密钥后停用再启用 | 网址项保留未填密钥名；命令项等信任，确认框列命令；档案短名加插件前缀；同名服务不覆盖；卸载后服务器和密钥仍在 | `test/plugin-pack.test.ts` |
-| PL3 | `omem plugin pack` 或设置页打包档案、技能、规则、MCP，再在另一个数据目录 `plugin install <目录>` | 全部技能资源被复制；规则停用；MCP 无值；缺技能 / MCP 的档案有提醒；安装是副本，无代码不要求信任，命令 MCP 仍要求 | `test/plugin-pack.test.ts`；网页表单见下方验证记录 |
-| PL4 | 复制文本含已存密钥（含跨行）、用户目录路径；逐文件 `--allow`；非本人调用打包 API | 未放行时报告文件和行、没有输出；放行只针对精确文件、只放行用户目录路径，已存密钥放行了也拒绝；MCP 值不导出；不能写入 live / 仓库 plugins 或已有目录；非本人 403 | `test/plugin-pack.test.ts` |
-| PL4a | 打包一条带脚本的规则；打包一条带完全访问和所属空间的规则；装一个规则里带脚本、转发、完全访问的包 | 带脚本的拒绝打包；完全访问、未打包的空间、会话、指定的 AI 不进包并有提醒；导入时带脚本或转发的不创建、插件详情写明原因，其余规则停用着导入且没有完全访问；包里档案写的不是包自带的 MCP 服务名被忽略 | `test/plugin-pack.test.ts` |
-| PL4b | 在另一个插件的密钥设置中保存 1、6、7 字符短值，打包含该值的普通文本；再保存 8 字符及更长的密钥、嵌套 JSON 密钥并打包含密钥的文本 | 短值不阻断打包，文本原样保留且清单设置为空；长密钥和 JSON 展开的长密钥拒绝打包并报告文件与行，长密钥用 `allow` 也不放行，失败不写输出目录 | `test/plugin-pack.test.ts` |
-| PL5 | 在临时数据目录安装渠道测试插件，隔离信任，再选择在 omem 里运行；绑定本人并收发；未绑定人和未 addressed 群消息 | 隔离模式明确拒绝；未绑定时不启动运行；本人发言经假 ACP Agent 的真实 ACP/MCP 桥跑完一轮、回复经 send；后续线程发送和本人 / 成员通知到对的 chat / topic | `test/plugin-channels.test.ts` |
-| PL6 | 渠道 send 抛错；停用，再启用和撤销信任 | 出错只记录，不抛进运行；设置 → 渠道 有最近错误和插件设置链接；停用后 sender / sink / 旧 receive 都失效，重启不重复注册 | `test/plugin-channels.test.ts`；1440 / 390 界面检查见下方验证记录 |
-| PL7 | 打包多个空间、挂载技能、空间内的规则和档案，装到全新数据目录并启用 | 清单只带结构，无材料、页面、记忆、成员、路径、会话或其他设置；按清单顺序创建、未知字段忽略、技能挂到 settings.skills，档案和规则落到该空间，规则停用；旧 space 与 spaces 合并，详情显示创建状态 | `test/plugin-pack.test.ts` |
-| PL8 | 同 id 空间已有本人设置时启用；停用插件再启用、重载、卸载 | 已有空间全部字段不变，详情显示“已有同名空间，没有改动”；创建记录跨重载保留，停用和卸载都不删除空间；停用的包不建新空间 | `test/plugin-pack.test.ts` |
-| PL9 | 打包个人 / 代码仓库空间；清单引用包外技能、id 重复或不规范；遗漏规则 / 档案空间和挂载技能；重复 CLI --space；非本人请求带 spaces 的 API | 不可打包类型明确报错且不写文件；无效清单拒绝；遗漏依赖提醒含空间名称与 id；CLI 和网页 API 共用检查，选择项不列个人或仓库空间，非本人 403 | `test/plugin-pack.test.ts`、`test/permissions.test.ts` |
+| PL1 | 启用带规则的插件；启用规则，停用再启用插件；删除规则后重载 / 重装 | 第一次导入停用，来源可见；本人改过的状态保留；删除后不重建；插件新增文件照常导入 | `test/kernel/modules/plugin-pack.test.ts` |
+| PL2 | 启用同时带网址和命令 MCP 的无代码插件；填密钥后停用再启用 | 网址项保留未填密钥名；命令项等信任，确认框列命令；档案短名加插件前缀；同名服务不覆盖；卸载后服务器和密钥仍在 | `test/kernel/modules/plugin-pack.test.ts` |
+| PL3 | `omem plugin pack` 或设置页打包档案、技能、规则、MCP，再在另一个数据目录 `plugin install <目录>` | 全部技能资源被复制；规则停用；MCP 无值；缺技能 / MCP 的档案有提醒；安装是副本，无代码不要求信任，命令 MCP 仍要求 | `test/kernel/modules/plugin-pack.test.ts`；网页表单见下方验证记录 |
+| PL4 | 复制文本含已存密钥（含跨行）、用户目录路径；逐文件 `--allow`；非本人调用打包 API | 未放行时报告文件和行、没有输出；放行只针对精确文件、只放行用户目录路径，已存密钥放行了也拒绝；MCP 值不导出；不能写入 live / 仓库 plugins 或已有目录；非本人 403 | `test/kernel/modules/plugin-pack.test.ts` |
+| PL4a | 打包一条带脚本的规则；打包一条带完全访问和所属空间的规则；装一个规则里带脚本、转发、完全访问的包 | 带脚本的拒绝打包；完全访问、未打包的空间、会话、指定的 AI 不进包并有提醒；导入时带脚本或转发的不创建、插件详情写明原因，其余规则停用着导入且没有完全访问；包里档案写的不是包自带的 MCP 服务名被忽略 | `test/kernel/modules/plugin-pack.test.ts` |
+| PL4b | 在另一个插件的密钥设置中保存 1、6、7 字符短值，打包含该值的普通文本；再保存 8 字符及更长的密钥、嵌套 JSON 密钥并打包含密钥的文本 | 短值不阻断打包，文本原样保留且清单设置为空；长密钥和 JSON 展开的长密钥拒绝打包并报告文件与行，长密钥用 `allow` 也不放行，失败不写输出目录 | `test/kernel/modules/plugin-pack.test.ts` |
+| PL5 | 在临时数据目录安装渠道测试插件，隔离信任，再选择在 omem 里运行；绑定本人并收发；未绑定人和未 addressed 群消息 | 隔离模式明确拒绝；未绑定时不启动运行；本人发言经假 ACP Agent 的真实 ACP/MCP 桥跑完一轮、回复经 send；后续线程发送和本人 / 成员通知到对的 chat / topic | `test/kernel/modules/providers/plugin-channels.test.ts` |
+| PL6 | 渠道 send 抛错；停用，再启用和撤销信任 | 出错只记录，不抛进运行；设置 → 渠道 有最近错误和插件设置链接；停用后 sender / sink / 旧 receive 都失效，重启不重复注册 | `test/kernel/modules/providers/plugin-channels.test.ts`；1440 / 390 界面检查见下方验证记录 |
+| PL7 | 打包多个空间、挂载技能、空间内的规则和档案，装到全新数据目录并启用 | 清单只带结构，无材料、页面、记忆、成员、路径、会话或其他设置；按清单顺序创建、未知字段忽略、技能挂到 settings.skills，档案和规则落到该空间，规则停用；旧 space 与 spaces 合并，详情显示创建状态 | `test/kernel/modules/plugin-pack.test.ts` |
+| PL8 | 同 id 空间已有本人设置时启用；停用插件再启用、重载、卸载 | 已有空间全部字段不变，详情显示“已有同名空间，没有改动”；创建记录跨重载保留，停用和卸载都不删除空间；停用的包不建新空间 | `test/kernel/modules/plugin-pack.test.ts` |
+| PL9 | 打包个人 / 代码仓库空间；清单引用包外技能、id 重复或不规范；遗漏规则 / 档案空间和挂载技能；重复 CLI --space；非本人请求带 spaces 的 API | 不可打包类型明确报错且不写文件；无效清单拒绝；遗漏依赖提醒含空间名称与 id；CLI 和网页 API 共用检查，选择项不列个人或仓库空间，非本人 403 | `test/kernel/modules/plugin-pack.test.ts`、`test/kernel/identity/permissions.test.ts` |
 
 空间结构验证（2026-11-15）：
 
-- `npx vitest run test/plugin-pack.test.ts test/permissions.test.ts --maxWorkers=2 --no-cache --configLoader runner`：2 个文件，33 项通过、0 失败（打包 22 项、权限 11 项）；只运行本次改动的测试文件，关闭缓存并用 runner 避免写共享依赖目录。
+- `npx vitest run test/kernel/modules/plugin-pack.test.ts test/kernel/identity/permissions.test.ts --maxWorkers=2 --no-cache --configLoader runner`：2 个文件，33 项通过、0 失败（打包 22 项、权限 11 项）；只运行本次改动的测试文件，关闭缓存并用 runner 避免写共享依赖目录。
 - `npx tsc --noEmit -p .`、`npx vue-tsc --noEmit -p web/tsconfig.json`：均通过，0 项诊断。Vue 检查用临时 Node 预加载在内存中指定声明输出位置，避免写入共享依赖目录，原配置不改。
 - `node scripts/screens.ts <预览地址> <临时截图目录>`，另用 Playwright 检查浅色 / 深色的 1440 / 390 视口：展开表单、选择空间与依赖、写包、遗漏提示、插件创建 / 已有状态、Esc 收起共 4 组通过，0 横向溢出、0 页面脚本错误。虚构数据与临时截图验证后删除，仓库截图未更新；未运行全套测试、未调用真实模型。
 - 空间没有来源列，因此仅用插件安装记录保存创建结果。
 
 原有验证记录（2026-11-14）：
 
-- `npx vitest run test/plugin-pack.test.ts test/plugin-channels.test.ts test/plugins.test.ts test/plugin-install.test.ts test/plugin-connectors.test.ts test/plugin-sandbox.test.ts test/plugin-services.test.ts test/plugin-voice.test.ts test/connect-plugin.test.ts test/peer-plugin-page.test.ts test/mcp-servers.test.ts --maxWorkers=2 --configLoader runner --no-cache`：11 个文件、70 项通过，0 失败；新增打包测试 13 项、渠道测试 5 项。`runner` 与关闭缓存避免写入共享依赖目录。
+- `npx vitest run test/kernel/modules/plugin-pack.test.ts test/kernel/modules/providers/plugin-channels.test.ts test/kernel/modules/plugins.test.ts test/kernel/modules/plugin-install.test.ts test/kernel/modules/providers/plugin-connectors.test.ts test/kernel/modules/plugin-sandbox.test.ts test/kernel/modules/plugin-services.test.ts test/kernel/modules/providers/plugin-voice.test.ts test/kernel/identity/connections/connect-plugin.test.ts test/kernel/peers/peer-plugin-page.test.ts test/kernel/tools/mcp-servers.test.ts --maxWorkers=2 --configLoader runner --no-cache`：11 个文件、70 项通过，0 失败；新增打包测试 13 项、渠道测试 5 项。`runner` 与关闭缓存避免写入共享依赖目录。
 - `npx tsc --noEmit -p .`、`npx vue-tsc --noEmit -p web/tsconfig.json`：都通过、0 项诊断。Vue 检查通过临时 Node 预加载在内存中指定生成声明的位置，不改原 tsconfig、不写共享依赖目录；验证后删除临时声明和脚本。
 - 用虚构的“示例商城 / 项目 A”临时数据运行 `node scripts/screens.ts <预览地址> <临时截图目录>`，检查设置 → 插件、渠道和规则页的 1440 / 390 视口；另用浏览器走过展开勾选、写包和遗漏依赖提醒、渠道设置链接、本人 id 设置、规则来源，共 10 个视图检查通过，0 个页面横向溢出、0 个脚本错误。没有更新仓库截图。
 - 未接真实聊天平台，未调用真实模型。既有名字上限仍有效（档案加前缀后 48、MCP 40）；插件自建的定时器 / 网络监听没有关闭回调接口，宿主关闭消息和投递入口，不能代替插件关闭任意自建资源（见 plugins.md“渠道”）。
@@ -3224,7 +3238,7 @@ TraeX 与其他 ACP 的清理补验：
 - 隔离运行：信任时默认“隔离运行”，卡片上显示这个标记；让它的工具读 `secrets/` 下的文件或运行程序都被拒（ERR_ACCESS_DENIED），它经 `ctx.connection` 读平台、存材料照常。用了内容块的插件隔离运行时提示要选“在 omem 里运行…”，确认框是红色、说明它能读写所有文件。
 - 命令行：`omem plugin list` 列出插件；`omem plugin install npm:<包>@<版本>` 后重启 omem，设置页能看到它。
 
-## 界面设计协作 A1：Figma 读写工具（2026-12-10，docs/v2/ui-design.md §9）
+## 界面设计协作 A1：Figma 读写工具（2026-12-10，docs/v2/loops/ui-design.md §9）
 
 - 账号页连接 Figma，打开“读设计稿”。给主助手贴一个带 `node-id` 的画框链接，说“读一下这个画框的布局”：它用 `figma_node`，回答里的间距、内边距、字号和 Figma 右栏一致；组件实例说出组件名和变体值；绑定了变量的属性说出变量名（非企业版说只拿到变量 id）。
 - 对一个很大的页面画框说“读到最深”：结果写明只给到第几层，被截掉的节点带“下面还有几个”。
@@ -3236,9 +3250,9 @@ TraeX 与其他 ACP 的清理补验：
 - 本人在账号页 Figma 的“共享给成员”选“指定成员”加上小林。小林没连 Figma，在对话里让助手读稿和发评论：都能做；Figma 里评论显示本人的名字，正文末尾是“（由小林经 omem 发出）”；审计里 actor 是小林、`connectionOwner` 是本人。小林的账号页 Figma 下写着本人共享给了他。没被选中的小王看不到 `figma_*` 工具。改回“只给自己”后小林也看不到。
 - 小王自己连了 Figma：即使本人共享给所有成员，他的评论仍以他自己的身份发，没有署名。飞书等别的平台的连接没有“共享给成员”这一栏。
 
-## 界面设计协作 D1：omem 的 Figma 插件（2026-12-11，docs/v2/ui-design.md §9.3）
+## 界面设计协作 D1：omem 的 Figma 插件（2026-12-11，docs/v2/loops/ui-design.md §9.3）
 
-自动测试：`test/figma-plugin-channel.test.ts`（配对、通道只认插件令牌、跨域头、超时、运行结束取消）、`test/figma-canvas-tools.test.ts`（五个工具对着假插件、审计、快照转图层）、`test/figma-plugin-executor.test.ts`（执行器对着假的 `figma`）、`test/figma-plugin-build.test.ts`（构建和客户端）。下面要在真实 Figma 里手动走，这台开发机上没有 Figma，一步都还没走过：
+自动测试：`test/loops/uidesign/figma-plugin-channel.test.ts`（配对、通道只认插件令牌、跨域头、超时、运行结束取消）、`test/loops/uidesign/figma-canvas-tools.test.ts`（五个工具对着假插件、审计、快照转图层）、`test/loops/uidesign/figma-plugin-executor.test.ts`（执行器对着假的 `figma`）、`test/loops/uidesign/figma-plugin-build.test.ts`（构建和客户端）。下面要在真实 Figma 里手动走，这台开发机上没有 Figma，一步都还没走过：
 
 - **构建和导入**：`OMEM_URL=https://<常驻服务器的地址> pnpm --filter omem-figma-plugin run build`，`dist/manifest.json` 的 `allowedDomains` 只有这个地址。Figma 桌面端 → Plugins → Development → Import plugin from manifest…，选它；从菜单启动，窗口约 320×480，显示“连接 omem”，地址已填好。深色主题下颜色跟着变深。
 - **配对**：在 omem 账号页“Figma 插件”点“生成配对码”，粘进插件点“配对”：插件显示 omem 的主机名、“以 某某 的身份”、文件名和页面，状态“连着 omem，等任务”。账号页刷新后这一行写“开着：「文件」· 页面”。同一个码再配一次报“用过”；等十分钟以上再用新码报“过期”。关掉插件再打开，不用再配。
@@ -3253,7 +3267,7 @@ TraeX 与其他 ACP 的清理补验：
 - **作废和断线**：在账号页作废配对，插件马上回到“连接 omem”并写原因。重启 omem：插件显示“连不上 omem……几秒后重连”，服务起来后自己连上。
 - **组织内发布**：桌面端 Plugins → Manage plugins → Publish，发布对象选组织，拿到 id 后用 `OMEM_FIGMA_PLUGIN_ID=<id>` 重新构建再发；组织里另一个人从插件列表装上，读选中时快照的地址带文件 key（`enablePrivatePluginApi` 生效）。
 
-## 平台包（2026-11-07，docs/v2/connectors.md）
+## 平台包（2026-11-07，docs/v2/adapters/connectors.md）
 
 - 账号页连接 Figma 时列出三项：读设计稿、读评论、读项目和团队的文件列表；只勾第一项时，Figma 授权页只列这几项权限。
 - 给主助手贴一个 Figma 文件链接，说“读一下”：它用 `connect_read`，回复里有页面、画框和画框里的文字、评论；说“存下来”后材料页有 `figma:file/<key>`，同一个链接再存显示没有变化。按页面存的验收见下面“Figma 按页面”。
@@ -3261,9 +3275,9 @@ TraeX 与其他 ACP 的清理补验：
 - Google 文档 / Gmail 会话 / 日程各读一次，看正文的格式。
 - 盯着的对象没有权限、或连接过期：账号页那一项显示错误，其他盯着的照常同步。
 
-## Figma 按页面（2026-12-11，docs/v2/connectors.md“Figma 按页面”）
+## Figma 按页面（2026-12-11，docs/v2/adapters/connectors.md“Figma 按页面”）
 
-自动：`test/figma-pages.test.ts`（假 Figma）。
+自动：`test/adapters/platforms/figma/figma-pages.test.ts`（假 Figma）。
 
 | 场景 | 期望 |
 |---|---|
@@ -3286,20 +3300,20 @@ TraeX 与其他 ACP 的清理补验：
 4. 在 Figma 某个画框上加一条评论，账号页点“立即同步”：只有那一页的材料多了这条评论，别的页面没有改动。
 5. 搜“按钮 主色”这类问题，命中落在对应页面的材料上，引用能点回那一页。
 
-## GitHub 的日常开发工具（2026-11-29，docs/v2/connectors.md）
+## GitHub 的日常开发工具（2026-11-29，docs/v2/adapters/connectors.md）
 
 - 本人连了 GitHub（只勾“读公开仓库”）。对主助手说“看看 acme/app 打开的 PR”：它用 `github_pulls`，列表末尾说怎么看下一页；再说“#7 现在能合吗”：它用 `github_pull`，回复里有能否合并、每个评审人的结论、检查汇总。
 - 说“看看 #7 的 CI 为什么挂了”：它用 `github_checks` 或 `github_run logs="failed"`，回复里有失败的任务、步骤和出错附近的日志，没有时间戳和颜色码。
-- 这台机器到 GitHub 的网络不稳（TLS 握手偶尔被重置）时连着问几次：每次都读得出来，日志也取得到；宿主对握手前就断开的请求和中途断开的读请求各多试两次（`test/auth-fetch.test.ts`）。一直连不上才回复“连不上 <主机>（原因）”。2026-12-05 常驻服务器连真实账号时，重试前三次调用里有一次失败、失败日志一次没取到。
+- 这台机器到 GitHub 的网络不稳（TLS 握手偶尔被重置）时连着问几次：每次都读得出来，日志也取得到；宿主对握手前就断开的请求和中途断开的读请求各多试两次（`test/kernel/identity/auth-fetch.test.ts`）。一直连不上才回复“连不上 <主机>（原因）”。2026-12-05 常驻服务器连真实账号时，重试前三次调用里有一次失败、失败日志一次没取到。
 - 让它读一个私有仓库：回复里有补授权的链接，私聊收到一条“GitHub授权：助手需要你确认”的通知；打开链接是登录页“给 omem 授权 GitHub”，“读私有仓库”已勾上；授权回来后，原来的对话自己出现一轮 `[授权]`，接着把刚才的事做完。
 - 让它“开一个从 feat/x 到 main 的草稿 PR”：直接开出来，回复里有链接；审计里多一条 `plugin.tool.write`，参数有仓库和分支，没有正文全文。
 - 让它“关掉 #7”“删掉 feat/x 分支”“把 v1.2 发布出去”：每个都先出批准卡片；批准后才调用。让它删默认分支：拒绝并说明。
 - 设置 → 安全 → 工具审批：搜 `github_`，能把任意一个工具放到每次问 / 做完告诉 / 不用问；改了以后重启 omem，档位不变。
 - 设置 → 安全 → 操作规则：加一条 omem 工具规则 `github_pr_create`、`$.base` 匹配 `^main$`、要批准：往 main 开 PR 出批准卡，往别的分支开不出。
-- 一件长任务的交付已经开了 PR：跟进这一轮能用 `github_pull`、`github_checks`、`github_run` 看它能不能合、检查结果和失败日志，报告里写的是核实过的结果；它没有开 PR、合并、重跑这类写入工具。停用 GitHub 平台包后，跟进的工具里没有这三个，提示词里也没有“已经开了 PR 的交付”一节（`test/github-tools.test.ts`）。
+- 一件长任务的交付已经开了 PR：跟进这一轮能用 `github_pull`、`github_checks`、`github_run` 看它能不能合、检查结果和失败日志，报告里写的是核实过的结果；它没有开 PR、合并、重跑这类写入工具。停用 GitHub 平台包后，跟进的工具里没有这三个，提示词里也没有“已经开了 PR 的交付”一节（`test/adapters/platforms/github/github-tools.test.ts`）。
 - 在一个限制了 OAuth 应用的组织仓库上调用：通知里的链接指向 GitHub 的授权应用页面，不登记“授权回来接着做”。账号只有读权限的仓库上开 issue：回复让去找仓库管理员，没有通知。
 
-## 和别人的 omem 共享（2026-11-05，docs/v2/multi-user.md 第 5 期）
+## 和别人的 omem 共享（2026-11-05，docs/v2/kernel/multi-user.md 第 5 期）
 
 - A 服务：设置 → 设备 → 和别人的 omem 共享，选一个空间“可同步”，内容勾 Wiki、记忆、文档，生成配对码。
 - B 服务：设备页粘贴配对码添加；“关注别人共享的空间”里选 A、选那个空间，勾“同步到本机”后关注。
@@ -3307,15 +3321,15 @@ TraeX 与其他 ACP 的清理补验：
 - B 上点“立即同步”：A 的页面、记忆、文档出现在 B 的只读空间，页面里的引用指向 B 本机的副本；B 上任何人都改不了这个空间。A 改一个页面后，下一次同步 B 也更新。
 - A 没共享的内容类型（比如聊天）和别的空间，B 搜不到也读不到；用 A 的服务账号令牌访问 A 的其他接口被拒。
 - A 点“停止共享”：B 的检索立刻查不到 A（结果里说明 A 没有回应），同步报错停下；已经同步过去的内容留在 B。
-- 验证记录：`test/federation.test.ts`（两台服务在同一进程：服务账号、授权范围、现场检索、引用时落地、同步页面和记忆并换引用、镜像只读、增量同步、停止共享）；设备页的共享区在 1440 宽度看过。
+- 验证记录：`test/kernel/peers/federation.test.ts`（两台服务在同一进程：服务账号、授权范围、现场检索、引用时落地、同步页面和记忆并换引用、镜像只读、增量同步、停止共享）；设备页的共享区在 1440 宽度看过。
 
-## 只对部分人开放的材料（2026-11-05，docs/v2/multi-user.md 第 6 期）
+## 只对部分人开放的材料（2026-11-05，docs/v2/kernel/multi-user.md 第 6 期）
 
 - 空间管理者在材料页把一份材料设为“受限”：同空间的其他成员在材料列表、检索、助手的 read_source 里都看不到它；管理者和本人照常能看。
 - 共享空间里写页面引用这份材料：助手被拒，说明要换成可以公开的依据。飞书回答引用它时不生成分享链接；别的服务检索不到它。
 - 在空间设置里打开“飞书文档按各人的飞书权限显示”：没连接飞书的成员看不到这类文档；连接了的成员检索先只看到标题，打开时 omem 用他的飞书问一次，能看的显示全文，不能看的被拒；一天内不再重复问。本人不受限。
 - 非本人的空间管理者只能改这个开关，改别的空间设置被拒；任何人都不能手动把空间设成镜像。
-- 验证记录：`test/visibility.test.ts`（受限的读、列、检索、工具、管理者、对外与页面引用；飞书权限按人缓存；空间设置的限制）；飞书权限接口用假返回，没有连真实租户。
+- 验证记录：`test/kernel/identity/visibility.test.ts`（受限的读、列、检索、工具、管理者、对外与页面引用；飞书权限按人缓存；空间设置的限制）；飞书权限接口用假返回，没有连真实租户。
 
 ## 飞书卡片排版、@ 处理人与思考气泡跟随话题（2026-11-06）
 
@@ -3328,7 +3342,7 @@ TraeX 与其他 ACP 的清理补验：
 - 要人处理的卡片在群里 @ 那个人：提问、审批、规则启用确认、编码交办里要本人决定的卡片，开头是 `<at id=…>`（本人用发卡片那个机器人应用里的 open_id，成员用主机器人的 open_id 或 user_id）；发在本人和机器人的私聊、或已知不是群的会话里不 @；下一步建议不 @。`lark_card` 带按钮或表单、限定了 `allowed` 时，在群里 @ 其中机器人认识的 id（本人、见过的人），给了 `mentions` 时只按 `mentions`。
 - 群里有人 @ 机器人：回答开头 @ 提问的人，本人在群里问也一样；访客模式的回答和拒绝同样 @；私聊不 @；别的机器人 @ 它时不回 @（避免来回转交）。
 - 思考气泡：在话题里回复机器人，气泡和回答都在这个话题里。后台的一轮（编码交办结束后助理看结果、协调回合、交办的 Agent 回合）锚在会话最后一条消息上；会话本身没有话题时，先查这条消息是不是已经在话题里或成了话题根（编码进度卡片会在交办请求下开话题），是就把气泡发进那个话题，和普通回复落在一处；查不到就照旧。规则把触发消息记为会话最后一条消息时，同时记下它所在的话题。
-- 验证记录：`test/lark-cards.test.ts`（表单与按钮的 JSON、提问卡片和 `lark_card` 在群里与私聊的 @）、`test/asks.test.ts`（选项排法、转义、多行输入）、`test/lark-answers.test.ts`（真实的机器人消息处理：群里回答与访客回答 @ 提问人、私聊不 @；话题里回复时气泡建在话题里；锚点成了话题根时后台气泡跟进话题，关掉这一查就失败）。卡片只用假客户端核对了 JSON，没有发到真实飞书看排版。
+- 验证记录：`test/adapters/channels/lark/cards/lark-cards.test.ts`（表单与按钮的 JSON、提问卡片和 `lark_card` 在群里与私聊的 @）、`test/kernel/asks/asks.test.ts`（选项排法、转义、多行输入）、`test/adapters/channels/lark/lark-answers.test.ts`（真实的机器人消息处理：群里回答与访客回答 @ 提问人、私聊不 @；话题里回复时气泡建在话题里；锚点成了话题根时后台气泡跟进话题，关掉这一查就失败）。卡片只用假客户端核对了 JSON，没有发到真实飞书看排版。
 
 
 ## 慢检索与网页响应（2026-11-05）
@@ -3336,7 +3350,7 @@ TraeX 与其他 ACP 的清理补验：
 - 对有切片和向量的大库，在包含大量空空间的范围内连续检索两次。向量计数、分页的查询计划命中 `chunks_vector_space`，第二次不再查询已加载的空空间；向空空间写入第一个向量后能搜到，删除、复用切片 ID 或迁移空间后结果跟随变化。
 - 子进程执行长时间同步查询时，网页设置接口仍可响应；排队和执行均受通道时限约束，超时终止正在查询的进程，不继续积压计算，下一次能重建只读进程。向量超时保留全文命中；其他空间不能混进结果，数据库写入在子进程中被拒绝。
 - 运行的 `search` 事件记录最多 160 字查询摘要、哈希、空间数、各阶段耗时和是否有通道未完成；服务日志和 `diag.searchLatency` 只含哈希与耗时。`diag.toolLatency` 计入只有 `tool-call` 的运行，同一工具不因同时有 Agent 展示事件而重复计数，原生读文件工具仍计入。
-- 回归：`test/vectors.test.ts`、`test/search-process.test.ts`、`test/run-bulk-slot.test.ts`；升级兼容回归按真实前置版本建立旧库，不假定目标迁移永远是最后一项。
+- 回归：`test/context/search/vectors.test.ts`、`test/context/search/search-process.test.ts`、`test/kernel/runs/run-bulk-slot.test.ts`；升级兼容回归按真实前置版本建立旧库，不假定目标迁移永远是最后一项。
 - 规模：`node scripts/bench-scale.ts --vector-loading`，默认 65 万切片、64 维、130 个空间，57 个有向量；输出冷 / 热加载时间、事件循环最长延迟和缓存规模。`--engine <旧版 vectors.ts> --without-space-index` 在独立临时库运行旧版对照。公开集质量与测量结果见 evaluation.md。
 
 - 本地向量编码也必须离开网页主进程：后台批量编码与检索分开排队，问题编码走交互通道；加载新模型失败时不清空旧模型的向量。加载期间在游标前后新增向量，最终缓存条数与数据库一致，不重复追加即将被分页读到的向量。
@@ -3344,17 +3358,17 @@ TraeX 与其他 ACP 的清理补验：
 ## 飞书完整复制与节点授权（2026-11-05）
 
 - 共享知识库的完整复制先生成审批卡，不提前写入；本人批准后用固定的 `wiki +node-copy` 复制，返回新节点供回读。通用 `lark_read` / `lark_write` 不放开高风险操作，外部 Agent 不能调用复制和授权入口。
-- 成员缺读节点和复制权限时，复制前只收到一张授权卡，链接预勾「让助手写文档」。单独勾选写文档会同时申请定位知识库、读取正文、复制、移动和上传素材所需权限。选项不包含最近文档搜索。之前等 `wiki:wiki` 的复制任务拿到 `wiki:node:copy` 可以续跑。同一轮重复调用沿用这张卡，后来发现新的权限时更新原卡。（`test/connections.test.ts`、`test/notification-card.test.ts`）
+- 成员缺读节点和复制权限时，复制前只收到一张授权卡，链接预勾「让助手写文档」。单独勾选写文档会同时申请定位知识库、读取正文、复制、移动和上传素材所需权限。选项不包含最近文档搜索。之前等 `wiki:wiki` 的复制任务拿到 `wiki:node:copy` 可以续跑。同一轮重复调用沿用这张卡，后来发现新的权限时更新原卡。（`test/kernel/identity/connections/connections.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`）
 - `lark_doc_authorize` 申请本人指定节点的 create / copy / edit / move；待批重复请求共用一张卡。批准只存权限，不写文档；后续会话、定时规则和未来新增子页面复用批准。
 - 每次执行读取飞书当前祖先链；同名节点、其他知识库、循环或快捷方式不继承。文档移出范围后再次请求审批，移动的两端都须在范围内，整篇覆盖单独审批；批准按用户和操作隔离，较新的拒绝压过旧批准。
 - 群内和定时任务发起的文档审批均发本人机器人私聊，只有本人可答，执行结果仍回原任务。
-- 验证：`test/lark-wiki.test.ts`、`test/rule-confirmation.test.ts`、`test/peer-tools.test.ts` 和 `test/tool-help.test.ts`；仅用假飞书客户端，不复制真实文档。真实 Codex（gpt-6.1-sol / low）在隔离库完成两个问题：先申请节点授权并复制，再按已有授权复制下一期；两次复制只产生一次审批，复制后均回读。`LANGUAGE=C pnpm run check` 通过（862 项测试、类型检查及构建）；本机中文 Git 诊断会使一个既有推送测试失败，固定诊断语言后通过。
+- 验证：`test/adapters/channels/lark/docs/lark-wiki.test.ts`、`test/loops/rules/rule-confirmation.test.ts`、`test/kernel/peers/peer-tools.test.ts` 和 `test/kernel/tools/tool-help.test.ts`；仅用假飞书客户端，不复制真实文档。真实 Codex（gpt-6.1-sol / low）在隔离库完成两个问题：先申请节点授权并复制，再按已有授权复制下一期；两次复制只产生一次审批，复制后均回读。`LANGUAGE=C pnpm run check` 通过（862 项测试、类型检查及构建）；本机中文 Git 诊断会使一个既有推送测试失败，固定诊断语言后通过。
 
 ## 规则隐藏气泡与失败通知（2026-11-05）
 
 - Agent 动作可独立设置隐藏思考气泡与失败收件位置（本人 / 群聊），成功回复策略保持独立；群内失败不再自动重复发送最终回答。
 - 规则 Agent 用 report_rule_failure 报告无法完成的任务；宿主按原规则里的收件设置发送，不让 Agent 自选目标。后端异常同样报告；并发报告只发送一次，群投递失败回本人。外部 Agent 和其他用户不能报告本次运行。
-- `test/rules.test.ts` 和 `test/rule-failures.test.ts` 覆盖配置、任务上下文、两种投递、并发去重、外部调用，以及启动前失败和群投递失败转本人；`test/lark-wiki.test.ts` 核对完整复制只传目标节点或目标空间其中一项，避免 CLI 互斥参数错误。
+- `test/loops/rules/rules.test.ts` 和 `test/loops/rules/rule-failures.test.ts` 覆盖配置、任务上下文、两种投递、并发去重、外部调用，以及启动前失败和群投递失败转本人；`test/adapters/channels/lark/docs/lark-wiki.test.ts` 核对完整复制只传目标节点或目标空间其中一项，避免 CLI 互斥参数错误。
 - `LANGUAGE=C pnpm run check` 通过（872 项测试、类型与构建）；真实 Codex（gpt-6.1-sol / low）在隔离库遇到模拟复制失败后调用 report_rule_failure，只产生一条本人通知，不重试写入、不发群消息。
 
 ## 旧交办同步目标分支（2026-11-05）
@@ -3362,7 +3376,7 @@ TraeX 与其他 ACP 的清理补验：
 - 运行页和需求工作面板默认合并（merge），可选变基（rebase）；API 和 continue_code_run 同样默认合并，显式选择才逐个重放提交。
 - 目标已是工作区祖先时，两种模式都直接跳过，不改变暂存、未暂存、未跟踪文件；显式变基从实际共同祖先开始，不按过时的切出点重放旧历史。
 - 目标在已同步历史内或继续前进时，可在补丁检查通过后应用；多仓库预检失败时，接收区回到这次操作前的实际 HEAD，并保留原有未提交改动。
-- test/code-sync.test.ts 和 test/code-worktrees.test.ts 共 32 项通过；全量检查 872 项通过。真实 Git 临时仓库覆盖默认合并、显式变基、跳过同步和失败回滚。
+- test/loops/coding/code-sync.test.ts 和 test/loops/coding/git/code-worktrees.test.ts 共 32 项通过；全量检查 872 项通过。真实 Git 临时仓库覆盖默认合并、显式变基、跳过同步和失败回滚。
 - 浏览器以虚构演示数据检查规则两个选项可独立切换、默认 merge 与显式 rebase 的确认说明；1440 / 390 宽度均无横向溢出，文档截图已全部重新生成。
 
 ## 静默改成工具调用 stay_quiet（2026-11-06）
@@ -3370,10 +3384,10 @@ TraeX 与其他 ACP 的清理补验：
 起因：群里有人 @ 机器人提问，助手在普通问答轮直接回了 “QUIET”，宿主只在唤醒、盯群、交办回交几类轮次认这个词，于是把 “QUIET” 当回答发了出去。
 
 - 没有要说的改用工具 `stay_quiet(reason)`（分组 ask，说明在 `skills/omem/references/owner.md`），宿主不再按回答文字判断：回答写 “QUIET” 也照常发出。
-- 能用的运行（`src/agents/quiet.ts` 的 `mayStayQuiet`）：唤醒（会话里的唤醒轮、档案的唤醒运行）、盯群的一批消息、规则触发的档案（含静默排查、旁听会议）、交办交回给助手的修改项（`handoff.kind = code-tasks`）、后台角色（ingest、distiller、triager、heartbeat、curator、coach、item-follow、memory-organizer、wiki-linter、wiki-organizer 的工具清单里有它）。本人或别人的消息、点卡片回答后接着的一轮、编码交办停下后的汇报、交办的 Agent 轮次都不能用：调用会被拒绝，提示直接回答。会话的 Agent 会话各轮共用，所以工具在会话里一直在，只是答人的那一轮被拒，提示词也只在能静默的轮次提到它。
+- 能用的运行（`src/loops/chat/quiet.ts` 的 `mayStayQuiet`）：唤醒（会话里的唤醒轮、档案的唤醒运行）、盯群的一批消息、规则触发的档案（含静默排查、旁听会议）、交办交回给助手的修改项（`handoff.kind = code-tasks`）、后台角色（ingest、distiller、triager、heartbeat、curator、coach、item-follow、memory-organizer、wiki-linter、wiki-organizer 的工具清单里有它）。本人或别人的消息、点卡片回答后接着的一轮、编码交办停下后的汇报、交办的 Agent 轮次都不能用：调用会被拒绝，提示直接回答。会话的 Agent 会话各轮共用，所以工具在会话里一直在，只是答人的那一轮被拒，提示词也只在能静默的轮次提到它。
 - 调用后：会话里的这一轮不发回答、不进运行列表；唤醒运行的思考气泡不发出；规则触发、没发过任何飞书消息的，气泡撤回或不建；已经用 `lark_send` 发过结论的保留气泡、不再重复发。后台角色的结果记为无事可报，`summary` 用它写的话，没写就用原因。旁听会议的窗口调用了它，它写的内容不进会后纪要。
 - 提示词和角色说明里“只回 QUIET”全部改成“调用 stay_quiet”（`roles/*.md`、`_common.md`、`sessions.ts`、`wakes.ts`、`rules/actions.ts`、`lark-meetings.ts`、`wake_later` 的说明）。本人自定义过的后台角色要在 Agent 页合并源码版，才拿到新工具和新说法；没合并的，那个角色的空巡检会留在运行列表里。
-- 验证记录：`test/quiet.test.ts`（各类运行能不能静默、工具拒绝答人的一轮、角色清单；真实 ACP：唤醒轮调用后不发、不进列表；答本人的一轮调用被拒、回答照常发出），`test/lark-answers.test.ts`（规则档案调用后不回复、气泡撤回或不建），`test/lark.test.ts`（规则运行发过结论后静默不重复发；唤醒复查静默不发；回答文字是 “QUIET” 时照常发出），`test/meeting-rules.test.ts`（静默的旁听窗口不进纪要）。
+- 验证记录：`test/loops/chat/quiet.test.ts`（各类运行能不能静默、工具拒绝答人的一轮、角色清单；真实 ACP：唤醒轮调用后不发、不进列表；答本人的一轮调用被拒、回答照常发出），`test/adapters/channels/lark/lark-answers.test.ts`（规则档案调用后不回复、气泡撤回或不建），`test/adapters/channels/lark/lark.test.ts`（规则运行发过结论后静默不重复发；唤醒复查静默不发；回答文字是 “QUIET” 时照常发出），`test/adapters/channels/lark/meeting-rules.test.ts`（静默的旁听窗口不进纪要）。
 
 ## 运行页“编码”与统一的交办视图（2026-11-06）
 
@@ -3382,7 +3396,7 @@ TraeX 与其他 ACP 的清理补验：
 - “全部运行”不出现编码和评审运行，类型筛选里也没有这两项；输入某一轮的 id 仍能打开，打开后是它所在的交办。
 - 需求页：需求点下“编码”的行和运行页一样；点开是同一个视图，左边的树仍标出这一轮的需求点状态；树上“等你 N”和运行页“等你”分组的数一致。
 - 选中代码或评审文字后“加入提问 / 加入修改点”、变更点的讲解，在运行页和需求页都能用。
-- 验证记录：`test/code-works.test.ts`；本地虚构数据（示例商城 · 退款改造）在 1440 和 390 宽度检查两个页面，无横向溢出。
+- 验证记录：`test/loops/coding/code-works.test.ts`；本地虚构数据（示例商城 · 退款改造）在 1440 和 390 宽度检查两个页面，无横向溢出。
 
 ## 在交办之外做完的编码自动收尾（2026-11-08）
 
@@ -3391,7 +3405,7 @@ TraeX 与其他 ACP 的清理补验：
 - 一次交办停着，之后同一分支上又开了新交办：旧的那次到“已结束”，写“由新交办接着做”和新交办的 id，它等你决定的问题和没做完的项标成不做（备注指向新交办），卡片不再收回答。
 - 本人在网页上停下的交办写“你停下的”（在“搁着”），即使那一轮还留着等你决定的问题。
 - 检查输出不再出现 `[32m`、`[39m` 这类颜色代码（新记录在宿主收输出时去掉，旧记录在交办视图里显示时去掉）。
-- 验证记录：`test/code-settle.test.ts`（手动推送、omem 推送不收尾、被同一分支的新交办接上）。
+- 验证记录：`test/loops/coding/code-settle.test.ts`（手动推送、omem 推送不收尾、被同一分支的新交办接上）。
 
 ## 仓库挂在业务空间下（2026-11-06）
 
@@ -3400,7 +3414,7 @@ TraeX 与其他 ACP 的清理补验：
 - 左上角选择器：业务空间下面缩进列出仓库，按钮写“项目 · N 个仓库”；独立仓库在最后。选业务空间时，检索、运行页“编码”和“全部运行”都包括它的仓库；选仓库只看那一个。材料页顶部列出业务空间的仓库，点一个切过去；仓库里显示它属于哪个业务空间。
 - 交办：在业务空间下的仓库里交办（网页或助手），运行记在业务空间；业务空间只有一个仓库时 `repo_spaces` 写业务空间也行，有两个时工具报错列出两个仓库。
 - 多用户：只是业务空间成员的人也能读它的仓库。
-- 验证记录：`test/space-repos.test.ts`（归属与校验、关联被上下级取代、交办记账空间、权限、`list_spaces` 缩进、建议、运行列表按业务空间）；本地虚构数据 1440 / 390 检查设置页和选择器，无横向溢出。
+- 验证记录：`test/kernel/identity/space-repos.test.ts`（归属与校验、关联被上下级取代、交办记账空间、权限、`list_spaces` 缩进、建议、运行列表按业务空间）；本地虚构数据 1440 / 390 检查设置页和选择器，无横向溢出。
 
 ## 助手读群里别人发的附件（2026-11-06）
 
@@ -3412,7 +3426,7 @@ TraeX 与其他 ACP 的清理补验：
 - 助手照官方说明用 `lark_read` 跑 `im +messages-resources-download`：结果同上，不报“写操作”。
 - 发一段视频再问里面说了什么：回答说明 omem 只保存了文件、不转写不抽帧，读不到内容。
 - 在只能读别的空间的运行里问这个群的附件：被拒，说明不在本次任务的范围内。
-- 验证记录：`test/lark-message-files.test.ts`（没下载过的下载一次并导入、再问用同一份、`lark_read` 改走它、范围外被拒、解析不了的给文件路径、视频只给文件），假 lark-cli；真机待验。
+- 验证记录：`test/adapters/channels/lark/docs/lark-message-files.test.ts`（没下载过的下载一次并导入、再问用同一份、`lark_read` 改走它、范围外被拒、解析不了的给文件路径、视频只给文件），假 lark-cli；真机待验。
 
 ## 没登录时打开任何页面都进登录页（2026-11-06）
 
@@ -3425,14 +3439,14 @@ TraeX 与其他 ACP 的清理补验：
 - 把某个角色（比如巡检）设成一个本机起不来的后端，后备里配另一个能用的：下一次运行在运行详情里先写“上一个后端没有开始工作就失败了（原因）”，再改用后备，运行成功。
 - 后端已经调过工具（比如发过消息）之后才失败：不换后端，运行失败，不会把消息再发一遍。
 - 将事项收尾的首选或候补配置为云端纯文字后端。运行事件应写明跳过原因及 `settle_items`。只有这一后端时，运行失败，已有事项检查游标保持原值。记忆复核在同样配置下保留待裁决记录。
-- 验证记录：`test/backend-fallback.test.ts`；常驻服务器上豆包 CLI 本地环境失败的那几次（2026-11-05 夜）是起因。2026-11-06 在常驻服务器上看到：巡检的豆包 CLI 3 秒内以同样的环境错误退出，运行详情写了“上一个后端没有开始工作就失败了（…），改用 Codex”，接着用后备的第一项跑完，按 stay_quiet 不发回答。
+- 验证记录：`test/kernel/agent/backends/backend-fallback.test.ts`；常驻服务器上豆包 CLI 本地环境失败的那几次（2026-11-05 夜）是起因。2026-11-06 在常驻服务器上看到：巡检的豆包 CLI 3 秒内以同样的环境错误退出，运行详情写了“上一个后端没有开始工作就失败了（…），改用 Codex”，接着用后备的第一项跑完，按 stay_quiet 不发回答。
 
-## 远程操作与录制技能（2026-11-06，docs/v2/remote.md）
+## 远程操作与录制技能（2026-11-06，docs/v2/adapters/remote.md）
 
 - 成员只有能力时列表为空。主人授权后打开浏览器画面；把 Cookie 用在另一会话时被拒。只看模式发送键鼠、粘贴、文件块和未知消息，假 aad 只收到协商画面的消息。改为操作后重新打开，主人和成员交替输入 A、B、C，目标文本为 ABC。成员能下载自己画面中复制的文件。
 - 保持 WS 空闲，分别撤销、等到过期、停用成员、结束会话，已有连接断开，旧地址加 Cookie 也无法再开。检查授权和撤销审计。成员不能转授、关闭、录制或改画面设置。
-- 用受管启动脚本打开测试页，主人列表显示对应运行和空间；另一成员获授权后可见。关闭目标页面时两端断开。假 aad、假 CDP 的自动回归见 `test/remote-grants.test.ts`。
-- 网页（2026-11-21，演示数据加接口桩，`scripts/doc-screens.ts` 的 `prepareRemoteDemo`）：主人在画面上方点“交给成员”打开抽屉，全程用键盘：选“小周”（只有看的能力，能做什么只剩“只看”并写明原因）、2 小时、交给他；再给“小林”可操作，然后在小林那一行改成只看；收回小周时 `confirmDialog` 写明对方会断开。接口依次收到 POST、POST、PATCH、DELETE，Esc 关抽屉后焦点回到“交给成员”。会话标签写“交给 N 人”，助手开的标“助手”。以小周的身份（`/api/me` 加上 `remote.view`）从侧栏进远程：只有交给他的会话，没有新开、关闭、录制、画面设置和地址栏，上方一行“只能看，不能点和输入 · 本人交给你的 · 到今天 …”；桩推一条 `remote-grant-ended` 事件（`/api/events` 的桩），页面立刻按原因写“阿青收回了这次授权”“授权到期了”“会话已经关了”（2026-11-21 晚，三种各走一次）；被交给的人轮询改成一分钟一次。会话主人是小林（不是本人）、`/api/users` 返回 403 时，抽屉仍从 `GET /api/remote/grant-candidates`（桩）列出小周、小吴，小林自己不在里面。1440 / 390 无横向溢出。直接打开 `#/remote` 的成员会先被送到问答（侧栏的“远程”在 `/api/me` 之后才加上，`App.vue` 的页面守卫先判了），从侧栏点进去正常。截图 `remote-grants`。`test/web-remote-grants.test.ts` 覆盖候选成员、到期的说法和收回 / 到期的区分。
+- 用受管启动脚本打开测试页，主人列表显示对应运行和空间；另一成员获授权后可见。关闭目标页面时两端断开。假 aad、假 CDP 的自动回归见 `test/adapters/remote/remote-grants.test.ts`。
+- 网页（2026-11-21，演示数据加接口桩，`scripts/doc-screens.ts` 的 `prepareRemoteDemo`）：主人在画面上方点“交给成员”打开抽屉，全程用键盘：选“小周”（只有看的能力，能做什么只剩“只看”并写明原因）、2 小时、交给他；再给“小林”可操作，然后在小林那一行改成只看；收回小周时 `confirmDialog` 写明对方会断开。接口依次收到 POST、POST、PATCH、DELETE，Esc 关抽屉后焦点回到“交给成员”。会话标签写“交给 N 人”，助手开的标“助手”。以小周的身份（`/api/me` 加上 `remote.view`）从侧栏进远程：只有交给他的会话，没有新开、关闭、录制、画面设置和地址栏，上方一行“只能看，不能点和输入 · 本人交给你的 · 到今天 …”；桩推一条 `remote-grant-ended` 事件（`/api/events` 的桩），页面立刻按原因写“阿青收回了这次授权”“授权到期了”“会话已经关了”（2026-11-21 晚，三种各走一次）；被交给的人轮询改成一分钟一次。会话主人是小林（不是本人）、`/api/users` 返回 403 时，抽屉仍从 `GET /api/remote/grant-candidates`（桩）列出小周、小吴，小林自己不在里面。1440 / 390 无横向溢出。直接打开 `#/remote` 的成员会先被送到问答（侧栏的“远程”在 `/api/me` 之后才加上，`App.vue` 的页面守卫先判了），从侧栏点进去正常。截图 `remote-grants`。`test/adapters/remote/web-remote-grants.test.ts` 覆盖候选成员、到期的说法和收回 / 到期的区分。
 
 前提：这台机器装了带 `aad browser-record steps`、`aad record --until-stdin-closes`、查看页相对地址的 ai-auto-desktop（ai-auto-desktop#12 合入并发版之后）。
 
@@ -3445,16 +3459,16 @@ TraeX 与其他 ACP 的清理补验：
 - 未授权会话：从另一台设备不带令牌直接打开 `/remote/<会话>/?token=…` 得到 401；在本人的页面上打开同一个会话照常显示。关闭会话后那个地址 404。30 分钟没人看的会话自动关掉，打开它的浏览器一起关掉。
 - 录制：写“这次要教的事”，点“开始录制”，做一遍再“停止”。录制卡片显示几步、请求几个；右边的对话里出现“我录好了要教你的操作（录制 rec…）”，助手用 `read_recording` 看步骤和请求，先复述流程、问会变的值和成功的标志，确认后用 `save_skill(from_recording)` 保存；技能目录里只有 `recording/requests.md`，列的是完成这件事用到的接口（每个一条带示例），没有埋点、监控上报、扫码轮询和 OPTIONS，请求里的 cookie 和令牌是占位。录制时故意多点几个无关页面、搜错一次：技能正文里没有这些弯路。`read_recording` 的概要有“调用的接口（N 个；略去埋点 … 个）”。录制卡片显示“技能 <名>”。
 - **录制对应关系** 在 aad 或 Chrome 录制里填订单号，点击查询，再点中或标记响应里的「已确认」。在已完成的录制上用 `read_recording(part="requests")` 检查触发步骤、输入或页面地址产生的参数，以及标记指向的响应字段。超过 2.5 秒的请求只出现在步骤的时间归档，同一值的多个来源标“不唯一”。用摘要核对接口和页面内容的计数，用 `save_skill(from_recording)` 核对 `recording/requests.md` 中的参数和响应字段。单测覆盖短值、遮盖、截断和 3,000 个约 30 KiB 响应的扫描上限，接口测试覆盖缓存复用及两份录制文件变更后重算。
-- **指定成功的调用** 用同一接口先提交错误订单号，再改为正确订单号提交。用 `read_recording(part="requests", filter="req-2", bodies=true)` 和 `save_skill(from_recording, recording_requests=["req-2"])` 核对第二次调用的状态、查询参数、请求体、响应体、输入来源及页面字段。两处都应只显示第二次调用。接口回归用例在 `test/remote-import.test.ts`。
+- **指定成功的调用** 用同一接口先提交错误订单号，再改为正确订单号提交。用 `read_recording(part="requests", filter="req-2", bodies=true)` 和 `save_skill(from_recording, recording_requests=["req-2"])` 核对第二次调用的状态、查询参数、请求体、响应体、输入来源及页面字段。两处都应只显示第二次调用。接口回归用例在 `test/adapters/remote/remote-import.test.ts`。
 - 地址栏：在一个内容多的真实页面（几百个元素）上输入别的网址“前往”，页面换过去（原来报 “truncated observation cannot authorize input”）。
 - 断开重连：远程画面的连接断开（例如重启中间转发的设备、或让电脑睡一会儿）后，画面上方出现“画面断开了，正在重新连接…”，几秒内画面回来，不用整页刷新；地址栏旁（桌面会话在画面上方）的刷新按钮随时重新连接；会话已经结束时提示并从标签里去掉。
 - 过程气泡：远程页右边的对话里，助手在跑一条很长的命令时，“进行中 · N 步”在一行里，命令被省略号截断，不竖着排。
 - 录制卡片上没有“回放”按钮。
 - omem 在录制中被结束：重启后那条录制显示“omem 退出时录制还没停，录制中断”，不会一直显示录制中。
 - 画面设置：点右上角“画面设置”，第一次会检测能用的视频编码（下方显示“能用的视频编码：…”，不能用的视频格式在列表里是灰的）。改格式和画质后点“保存并应用到当前画面”：查看页上方的说明换成新的格式（例如 “tiles”），页面停在原处、填过的内容还在，可以继续点击打字；正在录制时录制不中断。没有打开的会话时只保存，之后打开的会话按新设置。关掉“带回剪贴板”后在画面里复制，本机剪贴板不变；桌面会话关掉“显示鼠标指针”后画面上没有远程指针。
-- 验证记录：`test/remote.test.ts`（假 aad `test/fake-aad.ts`：页面接口、查看页与 WebSocket 转发、cookie 与 Origin、换浏览器、浏览器和桌面录制、`read_recording` 各部分、`save_skill` 带录制、地址栏两种换页方式）。2026-11-06 本机 Windows 用 ai-auto-desktop `feat/remote-recording` 的构建（`OMEM_TOOL_AAD`）和 Codex（gpt-6.1-sol，低强度）：打开 httpbin 的测试表单，经查看页填名字、选尺寸、勾配料、提交，录到 5 步可回放、1 个请求；助手复述流程并问会变的值，确认后保存技能 `submit-test-pizza-order`（带上面三个文件），回放把表单重新提交一遍，回显的字段和录制时一样；桌面会话出画面；390 宽无横向溢出。同日用 aad 0.0.5 的构建验画面设置：检测到 H.264（h264_nvenc）、VP9（libvpx-vp9）、AV1（av1_nvenc）；默认设置下 assist 带三个 `--encoder` 启动，打开 httpbin 会话 7 秒，查看页显示 “tiles + h264”；改成“只传变化的部分”“清晰”并应用后只剩一个 `aad assist`（`--codecs tiles,webp,jpeg --quality 85`），查看页显示 “tiles”，页面还在，经新查看页打字进了表单；设置面板 390 和 1440 宽无横向溢出。`test/remote.test.ts` 加了设置的保存与校验、视频检测缓存、换查看进程、不能用的视频编码退回自动。同日（标签、资料、键鼠）：本机 aad 构建（ai-auto-desktop `fix/viewer-input`）打开 httpbin 表单，查看页提示是中文，页面按查看页大小排版；只发带 Ctrl 的 A 键（没有单独的 Ctrl 按下）时 Ctrl+A 全选、打字替换成功（之前得到 “helloX”）；Ctrl+C 后查看页收到页面选中的字；右键事件在查看页被拦下；复制本机 Chrome 的 Default 资料打开会话 4.5 秒（这份资料原本没登录 GitHub，登录是否带过来没验）；`/api/remote/screens` 列出 22 个可录程序（之前 `aad apps` 的字段名不对，一直是空的）；1440 和 390 宽截图无横向溢出。`test/remote.test.ts` 加了共享窗口时录制自动用这个窗口、复制本机资料（被占用时 409、`close_running`、`--allow-profile-copy`）。2026-11-14 本机 aad 0.0.8：打开维基百科的长条目，地址栏换到另一个条目（快照被截断，经调试端口换页，7 秒）；把查看页状态改成“已断开”后 3 秒内重新加载、状态恢复、提示消失；会话被关掉后再断开，标签去掉并提示“远程会话已经结束”；过程气泡在 380 宽、命令很长时高 28 像素、一行。请求去噪对常驻服务器上那次录制的前 100 个请求：留下 15 个接口，略去埋点 63、轮询 14、预检 4、静态资源 1。
+- 验证记录：`test/adapters/remote/remote.test.ts`（假 aad `test/fake-aad.ts`：页面接口、查看页与 WebSocket 转发、cookie 与 Origin、换浏览器、浏览器和桌面录制、`read_recording` 各部分、`save_skill` 带录制、地址栏两种换页方式）。2026-11-06 本机 Windows 用 ai-auto-desktop `feat/remote-recording` 的构建（`OMEM_TOOL_AAD`）和 Codex（gpt-6.1-sol，低强度）：打开 httpbin 的测试表单，经查看页填名字、选尺寸、勾配料、提交，录到 5 步可回放、1 个请求；助手复述流程并问会变的值，确认后保存技能 `submit-test-pizza-order`（带上面三个文件），回放把表单重新提交一遍，回显的字段和录制时一样；桌面会话出画面；390 宽无横向溢出。同日用 aad 0.0.5 的构建验画面设置：检测到 H.264（h264_nvenc）、VP9（libvpx-vp9）、AV1（av1_nvenc）；默认设置下 assist 带三个 `--encoder` 启动，打开 httpbin 会话 7 秒，查看页显示 “tiles + h264”；改成“只传变化的部分”“清晰”并应用后只剩一个 `aad assist`（`--codecs tiles,webp,jpeg --quality 85`），查看页显示 “tiles”，页面还在，经新查看页打字进了表单；设置面板 390 和 1440 宽无横向溢出。`test/adapters/remote/remote.test.ts` 加了设置的保存与校验、视频检测缓存、换查看进程、不能用的视频编码退回自动。同日（标签、资料、键鼠）：本机 aad 构建（ai-auto-desktop `fix/viewer-input`）打开 httpbin 表单，查看页提示是中文，页面按查看页大小排版；只发带 Ctrl 的 A 键（没有单独的 Ctrl 按下）时 Ctrl+A 全选、打字替换成功（之前得到 “helloX”）；Ctrl+C 后查看页收到页面选中的字；右键事件在查看页被拦下；复制本机 Chrome 的 Default 资料打开会话 4.5 秒（这份资料原本没登录 GitHub，登录是否带过来没验）；`/api/remote/screens` 列出 22 个可录程序（之前 `aad apps` 的字段名不对，一直是空的）；1440 和 390 宽截图无横向溢出。`test/adapters/remote/remote.test.ts` 加了共享窗口时录制自动用这个窗口、复制本机资料（被占用时 409、`close_running`、`--allow-profile-copy`）。2026-11-14 本机 aad 0.0.8：打开维基百科的长条目，地址栏换到另一个条目（快照被截断，经调试端口换页，7 秒）；把查看页状态改成“已断开”后 3 秒内重新加载、状态恢复、提示消失；会话被关掉后再断开，标签去掉并提示“远程会话已经结束”；过程气泡在 380 宽、命令很长时高 28 像素、一行。请求去噪对常驻服务器上那次录制的前 100 个请求：留下 15 个接口，略去埋点 63、轮询 14、预检 4、静态资源 1。
 
-## 文档变化规则、延时、模型判断与脚本（2026-11-06，docs/v2/rules.md）
+## 文档变化规则、延时、模型判断与脚本（2026-11-06，docs/v2/loops/rules.md）
 
 - 在 设置 → 渠道 → 飞书机器人 查看“机器人权限与事件”：主应用下有一行“文档变化规则”，缺 `docs:event:subscribe` 等时列出来；事件里列出四个文档事件（可选）。扫码更新应用后这几项一并申请。
 - 新建规则，触发选“文档变化”，贴一篇你管理的飞书文档链接，条件“这次变化 @ 了本人”，动作“通知我”，保存并启用：“飞书权限”里显示“已订阅「…」的变化”。换一篇机器人不是管理者的文档：显示“机器人不是这篇的管理者：在文档右上角「…」→「添加文档应用」…”，按提示加完再检查变成已订阅。
@@ -3466,12 +3480,12 @@ TraeX 与其他 ACP 的清理补验：
 - 动作加“执行脚本”（Node，打印 `OMEM_EVENT` 里的文档标题），执行前“我批准”：触发后机器人私聊你一张“要执行这段脚本吗？”卡片，别人点提示只有你能处理；点“执行”后运行页有一条“规则脚本”运行，输出是文档标题。点“不执行”的那次运行是“已取消”。脚本 `exit 1` 时收到“规则「…」的脚本失败”的通知。审批人选“AI 判断谁批准”并写“改这篇文档的人”：卡片发给改文档的人。
 - 管理员（不是本人）保存带脚本的规则被拒，提示只能由本人保存；让助理用 save_rule 建带脚本的规则同样被拒。
 - 2026-11-06 常驻服务器：机器人检查里文档变化规则的权限和四个文档事件都齐了；手动跑一次每天的文档检查，替 49 篇已采集文档订阅，全部被飞书拒绝，原因都是机器人不是这些文档的管理者（提示照上面显示），这些文档继续走每天的检查。要收到编辑事件，得先把 omem 的机器人加为文档（或所在知识库）的可管理成员。同日本人把机器人设为一篇已采集文档的可管理成员后，用 `lark-doc-subscribe` 订阅成功；本人改了这篇，常驻服务器 15:04:07（UTC）收到 `drive.file.edit_v1`，停下之后重新读了这篇（材料 15:09 更新）并排了整理。之后建了一条只列这篇、动作“通知我”的文档变化规则，本人再改一次：停下约一分半钟后规则触发，通知里是文档、修改人（本人）和逐行的“新增 / 删掉”，触发记录的判断是“盯着的文档有变化”。
-- 验证记录：`test/rule-doc-events.test.ts`（假机器人与 lark-cli：订阅与被拒的提示、编辑合并与逐行比较、@ 本人、多维表格记录、评论 @ 机器人、延时与续做、模型判断否就停、脚本只能本人保存、事件 JSON 与环境、审批卡片只有审批人能点、批准后执行、不执行取消、失败通知）；真实租户待验。
+- 验证记录：`test/loops/rules/rule-doc-events.test.ts`（假机器人与 lark-cli：订阅与被拒的提示、编辑合并与逐行比较、@ 本人、多维表格记录、评论 @ 机器人、延时与续做、模型判断否就停、脚本只能本人保存、事件 JSON 与环境、审批卡片只有审批人能点、批准后执行、不执行取消、失败通知）；真实租户待验。
 
 ## 会议里本人邀请机器人直接入会（2026-11-06）
 
 - 会议没开 AI 纪要时规则拉机器人失败，收到“没有打开 AI 纪要”的通知；你在会议里打开 AI 纪要并亲自邀请机器人：机器人直接入会，不再先发卡片问你。同事邀请的仍先发卡片。
-- 验证记录：2026-11-06 常驻服务器上的一场会议，本人在会里邀请机器人后收到的是确认卡片，点了才进。原因是邀请事件里 `inviter.id` 是 `{ open_id, union_id, user_id }` 对象，代码当成字符串和本人的 open_id 比较，永远不相等；本人邀请也走了“先问”，而且会议状态改成“等确认”后，打开 AI 纪要后每分钟的自动重试也停了。改为取 `open_id` 比较（`lark-meetings.ts`），`test/meeting-rules.test.ts` 的邀请事件换成真实结构。同一事件里的其他 id（会中事件的参会人）本来就按对象取。
+- 验证记录：2026-11-06 常驻服务器上的一场会议，本人在会里邀请机器人后收到的是确认卡片，点了才进。原因是邀请事件里 `inviter.id` 是 `{ open_id, union_id, user_id }` 对象，代码当成字符串和本人的 open_id 比较，永远不相等；本人邀请也走了“先问”，而且会议状态改成“等确认”后，打开 AI 纪要后每分钟的自动重试也停了。改为取 `open_id` 比较（`lark-meetings.ts`），`test/adapters/channels/lark/meeting-rules.test.ts` 的邀请事件换成真实结构。同一事件里的其他 id（会中事件的参会人）本来就按对象取。
 - 机器人应用收到但不处理的事件（`vc.bot.meeting_activity_v1`、`vc.bot.meeting_ended_v1`、群成员增减）不再在错误日志里每条警告一次（一场会议约 640 条）；lark-cli 的入会事件监听因为应用没订阅而每半小时退出一次时，同样的原因只记一次。
 
 ## 连续触发分别回复（2026-11-06）
@@ -3479,24 +3493,24 @@ TraeX 与其他 ACP 的清理补验：
 - 规则的 Agent 动作开启“处理中再次触发时并入同一会话”后，出现“合并回复 / 每次触发分别回复”。旧规则默认合并回复；关闭并入后，每次使用独立会话并行处理。
 - 选择分别回复，连续触发三条，第一条处理中后两条入队：三个运行共用串行队列，后续轮不被 steering 吸收或取消，各自保留完整事件与任务，并依次续用前一轮 Agent 会话。每条答案回复自己的消息；已在不同话题中的消息不串位。
 - 逐轮核对任务要求中的操作和本条对象状态，允许复用调查，不能用首条操作或汇总结论代替其他触发。草稿、静默、只告诉我的投递权限保持各自设置。前轮失败或执行配置不兼容时新开会话，仍处理本条完整任务。
-- `test/rule-merge.test.ts` 验证默认合并、独立并行、逐条回复与会话衔接、长事件保留、已有话题，以及处理中切换到分别回复。`LANGUAGE=C pnpm run check` 通过（917 项测试、类型检查与构建）；真实 Codex gpt-6.1-sol low 两份草稿分别生成同会话逐条回复与独立并行配置。1440 / 390 宽度检查无横向溢出，选项可保存、刷新保留，关闭并入时隐藏；仅刷新规则页文档截图。
+- `test/loops/rules/rule-merge.test.ts` 验证默认合并、独立并行、逐条回复与会话衔接、长事件保留、已有话题，以及处理中切换到分别回复。`LANGUAGE=C pnpm run check` 通过（917 项测试、类型检查与构建）；真实 Codex gpt-6.1-sol low 两份草稿分别生成同会话逐条回复与独立并行配置。1440 / 390 宽度检查无横向溢出，选项可保存、刷新保留，关闭并入时隐藏；仅刷新规则页文档截图。
 
 ## 远程浏览器正常关闭（2026-11-06）
 
 - 关闭浏览器会话先等待 aad 的 `browser_close` 完成，再断开 MCP；清理超过 3 秒也不提前结束进程。长期资料关闭后立即重开，不遗留由 omem 提前结束引起的资料占用。
-- `test/remote.test.ts` 用假 aad 保持资料锁并将关闭延迟到 3.2 秒，核对关闭接口返回时锁已释放、同一资料立即重开成功；同时核对显示窗口选项传入 `headless: false`。
+- `test/adapters/remote/remote.test.ts` 用假 aad 保持资料锁并将关闭延迟到 3.2 秒，核对关闭接口返回时锁已释放、同一资料立即重开成功；同时核对显示窗口选项传入 `headless: false`。
 
 ## 飞书历史提及中的机器人身份（2026-11-06）
 
 - 群成员列表不含目标机器人时，`lark_send` / `lark_card` 的 `mentions` 传名字；工具用发送机器人的身份查目标群最近 200 条消息的提及，不要求本人重新同时 @ 两个机器人。缓存按发送机器人和群隔离，10 分钟过期。
 - 不把个人采集应用的 open_id 当作机器人应用的 ID；历史提及里出现同名不同身份、分页不完整或权限不足时拒绝猜测。普通群成员的缺席处理不变。
-- `test/lark-people.test.ts` 覆盖历史分页、缓存、不同机器人看到的 ID 不同、重名、权限、分页失败与个人采集 ID 拒绝。真实 Codex gpt-6.1-sol low 在假飞书客户端上读技能、按名字查询后发送一次正确提及；真实账号仅只读核对已有历史，未发送验证消息。
+- `test/adapters/channels/lark/lark-people.test.ts` 覆盖历史分页、缓存、不同机器人看到的 ID 不同、重名、权限、分页失败与个人采集 ID 拒绝。真实 Codex gpt-6.1-sol low 在假飞书客户端上读技能、按名字查询后发送一次正确提及；真实账号仅只读核对已有历史，未发送验证消息。
 
 ## 目录导入与网页响应（2026-11-06）
 
 - 仓库接入或目录同步导入大量文件时，首页与身份接口仍能响应；隔离范围包括遍历、代码解析、索引事务和调用图解析。多个导入串行执行，主进程在导入事务外记录进度和转发变化；完成或中断后使该空间的向量缓存失效。
 - 修改一个文件、删除一个文件后再同步，材料更新与墓碑保持正确；关闭应用会取消导入进程，已提交的材料保留，下次可重试。
-- `test/import-process.test.ts` 在导入尚未结束时发真实 HTTP 请求，核对接口响应、材料变化事件、增删结果和取消；`test/spaces.test.ts`、`test/callgraph.test.ts` 保持通过。
+- `test/context/sources/import/import-process.test.ts` 在导入尚未结束时发真实 HTTP 请求，核对接口响应、材料变化事件、增删结果和取消；`test/kernel/identity/spaces.test.ts`、`test/context/sources/callgraph.test.ts` 保持通过。
 - `node scripts/bench-scale.ts --directory-import --files 1200`：1200 个合成 TypeScript 文件、每份 50 个函数，直接导入耗时 7217.1 ms、事件循环最长停顿 7219.4 ms；独立进程耗时 7489.3 ms、主进程最长停顿 12.4 ms，两组各导入 1200 份。只比较执行隔离，未改变切分与检索排序。
 
 - 交付检查：`LANGUAGE=C pnpm run check` 通过，159 个测试文件、922 项测试、类型与构建均通过。
@@ -3513,7 +3527,7 @@ TraeX 与其他 ACP 的清理补验：
 
 - 文档变化规则列一篇机器人不是管理者的文档，“订阅不了时每 [10] 分钟查一次”，保存：飞书权限里这篇写“订阅不了，先每 10 分钟用你的登录查一次更新（不是即时的）”。改这篇并 @ 自己：10 分钟内触发，触发记录里有修改人、新增 / 删掉的行，末尾“定时检查发现的改动”。规则停用后不再查。
 - 机器人订阅上、且收到过文档事件的，不再定时查（每分钟的检查里不调 `drive metas batch_query`）。
-- 验证记录：`test/rule-doc-events.test.ts`（订阅被拒后第一次只记时间、间隔没到不查、改过后读出新增的行和修改人、订阅上且有事件后不再查）。
+- 验证记录：`test/loops/rules/rule-doc-events.test.ts`（订阅被拒后第一次只记时间、间隔没到不查、改过后读出新增的行和修改人、订阅上且有事件后不再查）。
 
 ## 后端与模型的 API key（2026-11-07）
 
@@ -3533,20 +3547,21 @@ TraeX 与其他 ACP 的清理补验：
 | API key 页添加“火山方舟”的 key（地址留空或填 `…/api/v3`），勾 Codex 和 Claude Code，填接入点 ID，点“检查” | Claude Code 后端直接出现（Anthropic 格式地址按 `…/api/compatible`），检查写“模型 … 可以调用”；以前按 OpenAI 兼容添加的方舟 key 那一行有“改成火山方舟” | 测试覆盖，真机待验 |
 | 方舟 key 填两个接入点 ID 点“检查”，再到通用页看 `codex@<编号>` 的模型下拉，让它跑一次后看运行记录 | API key 页每个接入点显示背后的模型名（接入点 ID 小字跟在后面）并标“能看图片、视频”；下拉和运行记录显示模型名，不显示 `ep-…` |
 | 用代理记录 `codex@<编号>` 在只读 / 可写 / 完全访问下各跑一次的出网连接 | 只有 omem 转发地址；没有 github.com、chatgpt.com；数据目录有 `agents/keyed/codex@<编号>/config.toml` |
+| 在 Windows 和 Linux 上运行 `test/kernel/agent/backends/ai-keys.test.ts`，检查本人和成员的 API key 后端目录 | 本人用 `agents/keyed/`，成员用 `agents/keyed-users/<成员>/`。成员根目录、同名前缀的相邻目录和经 `..` 离开的路径都不算成员目录。 |
 | 进 omem 沙箱的一轮（本人的对话、成员的对话）用 `codex@<编号>` 问一句 | 能正常回答，不报 `CODEX_HOME … does not exist` 或 `Missing environment variable: OMEM_AI_KEY`；本人的运行用 `agents/keyed/codex@<编号>`，成员的运行用 `agents/keyed-users/<成员>/codex@<编号>`，成员那一轮的沙箱里看不到本人那份目录 | 测试 |
 | 让 `claude@<编号>`（方舟）用 WebSearch 搜一个问题、用 WebFetch 读一个网页，同时用代理记录出网连接 | 两个工具都返回结果；连接只有转发地址和目标网页，没有 api.anthropic.com；不出现“Classifier unavailable” |
 | 后端模型的列表写着只读文字时给它发一张图片 | Agent 直接说这个模型看不了图，不调用图片工具 |
 | 未给 key 配分钟限额时，方舟的接入点限流（`RateLimitExceeded.Endpoint*`）时让 `codex@<编号>` 做一件事 | omem 转发处等几秒重试；还限流则运行以“限流”结束、换下一个后端，key 那一行写“最近 1 小时：限流 1 次……” | 真实 codex-acp / claude-agent-acp 对假接口实测 |
 | 设置 → 后端与模型 → API key，在一个 key 的“每分钟限额”点“设置”，填 RPM、TPM，再给一个模型单独填 RPM，保存；再点“修改”→“不限了” | 保存后那一行写“每分钟 … 次、… token；1 个模型单独设”和“最近 1 小时没有排队”，`GET /api/ai` 的 `limits` 一致；单独设的模型 TPM 留空显示“同上”；“不限了”后 `limits` 消失、显示“不限”；填 0 或小数时提示要填正整数、不能保存；改这个 key 的其他设置不会丢掉限额 | 2026-11-28 演示数据上走过（1440 / 390） |
 | 给方舟 key 加 `limits.rpm = 2`，通过中转连续发三次 `max_tokens = 1` 的调用 | 前两次直接发，第三次等到第一笔用量满 60 秒才发。三次都返回 200，`GET /api/ai` 显示等待次数、时长和窗口计数 | 2026-11-28 真实方舟 key 小流量验证，第三次排队 58.539 秒，三次各生成 1 token。并发顺序、TPM 预占与实际用量修正、超大请求和 API 字段由假接口覆盖 |
-| 给 key 配分钟限额，让假上游先返回方舟的 RPM / TPM 错误，再返回成功 | 原来的 HTTP 连接等到下一轮，继续用同一 key 和模型。运行记等待时间。连续三轮拒绝才按原方式避让，写出限额提示。每日额度仍立即处理 | `test/ai-relay.test.ts` |
-| 给 key 配 TPM，后台运行发一个估算超过 TPM 的请求，上游先拒一次再放行 | 第一次在空窗口里发出；被拒后等一分钟再发、成功；一直被拒时在 `backgroundWaitMinutes` 内反复重试，用完才返回 429，错误写“比 … 每分钟 …K tokens 的上限还大，空出整分钟再发仍被拒绝” | `test/ai-relay.test.ts`、`test/ai-rate-limit.test.ts` |
-| 后台请求被方舟拒绝（队列为后台暂停一分钟），这时一个对话的回答在同一 key 和模型上发请求 | 回答不等后台的暂停，立即发出；回答被拒才让所有请求一起等一分钟；后台请求排在回答之后 | `test/ai-rate-limit.test.ts` |
+| 给 key 配分钟限额，让假上游先返回方舟的 RPM / TPM 错误，再返回成功 | 原来的 HTTP 连接等到下一轮，继续用同一 key 和模型。运行记等待时间。连续三轮拒绝才按原方式避让，写出限额提示。每日额度仍立即处理 | `test/kernel/agent/backends/ai-relay.test.ts` |
+| 给 key 配 TPM，后台运行发一个估算超过 TPM 的请求，上游先拒一次再放行 | 第一次在空窗口里发出；被拒后等一分钟再发、成功；一直被拒时在 `backgroundWaitMinutes` 内反复重试，用完才返回 429，错误写“比 … 每分钟 …K tokens 的上限还大，空出整分钟再发仍被拒绝” | `test/kernel/agent/backends/ai-relay.test.ts`、`test/kernel/agent/backends/ai-rate-limit.test.ts` |
+| 后台请求被方舟拒绝（队列为后台暂停一分钟），这时一个对话的回答在同一 key 和模型上发请求 | 回答不等后台的暂停，立即发出；回答被拒才让所有请求一起等一分钟；后台请求排在回答之后 | `test/kernel/agent/backends/ai-rate-limit.test.ts` |
 | API key 页“每分钟限额”里填“后台任务最多等 120 分钟”并保存 | 摘要写“后台任务最多等 120 分钟”；`limits.backgroundWaitMinutes` 为 120；填 0、小数或超过 720 时提示并不能保存；没有填 RPM / TPM 时不单独保存这一项 | 未在网页上走过 |
-| 给 key 配每分钟 1 次的限额，后台运行先用掉这一次，紧接着一个对话的回合在同一个 key 上发请求 | 对话的请求立即返回 429（`omem_relay_wait`），运行事件写“按 API key 的每分钟限额要排队超过 90 秒，对话不等，换别的 AI”，这一轮换下一个 AI；后台运行的下一个请求照旧排队，等到下一分钟发出 | `test/ai-relay.test.ts`；真实 key 待验 |
-| 给方舟接入点设 TPM 100K，在一个上下文已经超过 100K tokens 的对话里让 `codex@<编号>` 继续做 | 上游第一次以 TPM 拒绝后不再按分钟等，运行活动里写“这一次请求约 …K tokens，超过 … 每分钟 100K tokens 的上限，等多久都发不出去……”，以限流结束、有下一个后端时换过去；不会像原来那样每轮等 3 分钟、等两轮才失败 | `test/ai-relay.test.ts`；待你验 |
-| 给方舟 key 设置 `limits.rpm = 1`，对同一个接入点用 OpenAI 和 Anthropic 两种格式试调用 | 第一次直接发，第二次在第一笔用量满 60 秒后发。各次的 30 秒上游超时从发出时开始。两种格式均成功时检查通过，并返回接入点背后的模型名 | `test/ai-keys.test.ts`（假时钟和假接口） |
-| 决策提供方已用完本地分钟额度，分别在剩余时限足够和不足时请求 | 时限足够等到有位置再发。时限不足跳过，备用提供方可继续，下次保留原顺序。全部因等待时限跳过时，`fallback: general` 转通用模型，`fallback: none` 按否处理。设置页试用显示等待超过时限 | `test/decision-multi.test.ts`、`test/settings-restart.test.ts` |
+| 给 key 配每分钟 1 次的限额，后台运行先用掉这一次，紧接着一个对话的回合在同一个 key 上发请求 | 对话的请求立即返回 429（`omem_relay_wait`），运行事件写“按 API key 的每分钟限额要排队超过 90 秒，对话不等，换别的 AI”，这一轮换下一个 AI；后台运行的下一个请求照旧排队，等到下一分钟发出 | `test/kernel/agent/backends/ai-relay.test.ts`；真实 key 待验 |
+| 给方舟接入点设 TPM 100K，在一个上下文已经超过 100K tokens 的对话里让 `codex@<编号>` 继续做 | 上游第一次以 TPM 拒绝后不再按分钟等，运行活动里写“这一次请求约 …K tokens，超过 … 每分钟 100K tokens 的上限，等多久都发不出去……”，以限流结束、有下一个后端时换过去；不会像原来那样每轮等 3 分钟、等两轮才失败 | `test/kernel/agent/backends/ai-relay.test.ts`；待你验 |
+| 给方舟 key 设置 `limits.rpm = 1`，对同一个接入点用 OpenAI 和 Anthropic 两种格式试调用 | 第一次直接发，第二次在第一笔用量满 60 秒后发。各次的 30 秒上游超时从发出时开始。两种格式均成功时检查通过，并返回接入点背后的模型名 | `test/kernel/agent/backends/ai-keys.test.ts`（假时钟和假接口） |
+| 决策提供方已用完本地分钟额度，分别在剩余时限足够和不足时请求 | 时限足够等到有位置再发。时限不足跳过，备用提供方可继续，下次保留原顺序。全部因等待时限跳过时，`fallback: general` 转通用模型，`fallback: none` 按否处理。设置页试用显示等待超过时限 | `test/kernel/asks/decision/decision-multi.test.ts`、`test/app/settings-restart.test.ts` |
 | 方舟返回 `SetLimitExceeded` / `AccountOverdueError` / `ModelAccountTpdRateLimitExceeded` | 运行几秒内以“额度用完”结束；前两种收到一条通知，key 那一行写“已暂停到 …”（每日用量到午夜，其余一天）；点“检查”通过后恢复 | 真实 codex-acp / claude-agent-acp 对假接口实测 |
 | 决策模型（例如 Cloudflare）返回每日额度用完（3036） | 换下一个决策模型，它排到最后直到午夜；API key 页那一行记下这条错误 | 测试覆盖 |
 | 设置 → 后端与模型 → 决策，提供方选 OpenAI | 模型下拉只有 `gpt-6-luna`（Decisions API 只接受它），页面不再列各家接口说明 | 测试覆盖 |
@@ -3568,27 +3583,27 @@ TraeX 与其他 ACP 的清理补验：
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| decision-multi-settings | 保存两个决策模型和随机模式，刷新设置 | 顺序、模型、随机模式保留，各行分别显示状态；一个缺 key 时另一个仍可用 | `test/settings-restart.test.ts` |
+| decision-multi-settings | 保存两个决策模型和随机模式，刷新设置 | 顺序、模型、随机模式保留，各行分别显示状态；一个缺 key 时另一个仍可用 | `test/app/settings-restart.test.ts` |
 | decision-multi-order | 上下移动模型，在顺序与随机之间切换；让先问的返回错误或拒答 | 顺序模式先问首个可用的，随机模式随机先问；失败自动换下一个，调用出错后 5 分钟排到最后；记录写回答者与换用情况 | 核心专项测试；真实模型待验 |
-| decision-multi-trial | 试用接口指定提供方和模型 | 只测试指定模型，不改变保存的列表 | `test/settings-restart.test.ts` |
-| decision-batch | 同一份材料一次问是 / 否和选择题；先问的模型漏一题；有些题带场景 | 两种接口都按题名取答案；漏答则换模型重问整批；仅有场景的题单独套门槛、写记录并截短材料；超过 8 题不发请求 | `test/decision-batch.test.ts` |
+| decision-multi-trial | 试用接口指定提供方和模型 | 只测试指定模型，不改变保存的列表 | `test/app/settings-restart.test.ts` |
+| decision-batch | 同一份材料一次问是 / 否和选择题；先问的模型漏一题；有些题带场景 | 两种接口都按题名取答案；漏答则换模型重问整批；仅有场景的题单独套门槛、写记录并截短材料；超过 8 题不发请求 | `test/kernel/asks/decision/decision-batch.test.ts` |
 
 
 ### 决策场景校准（2026-11-15）
 
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| DEC1 | 旧配置加载；四场景分别返回低于、等于门槛的冒险答案及谨慎答案 | 默认 0.6 / 0.6 / 0.6 / 0.7；只改判低把握的冒险答案；理由说明门槛；空或抛错不记录 | `test/decision-log.test.ts`、预筛专项测试 |
-| DEC2 | 巡检要看后发提醒、改事项或安静结束；跳过材料分批补看，引用相关和无关来源；删除或超三天 | 按运行和来源标为 needed / unneeded / unclear；部分补看不提前标不需要；关键查询走索引 | `test/decision-log.test.ts` |
+| DEC1 | 旧配置加载；四场景分别返回低于、等于门槛的冒险答案及谨慎答案 | 默认 0.6 / 0.6 / 0.6 / 0.7；只改判低把握的冒险答案；理由说明门槛；空或抛错不记录 | `test/kernel/asks/decision/decision-log.test.ts`、预筛专项测试 |
+| DEC2 | 巡检要看后发提醒、改事项或安静结束；跳过材料分批补看，引用相关和无关来源；删除或超三天 | 按运行和来源标为 needed / unneeded / unclear；部分补看不提前标不需要；关键查询走索引 | `test/kernel/asks/decision/decision-log.test.ts` |
 | DEC3 | 分诊直接提醒、先查后提醒，分别标六种通知结果；忽略后本人回复、晚回、自动署名回复或没回 | 沿 mention / handleRun 找通知结果；忽略 48 小时后只看原消息后一天的本人回复；盯群、直接答复保持未标注 | 同上 |
 | DEC4 | 混合改判、漏看、多看、明确和不明确结果，查看报告与五个假设门槛 | 只对足够的明确样本给 5% 以下建议；不足 20 条提示先按现有门槛，不自动改设置；最多检查 200 条并分批清理超过 90 天记录 | 同上 |
-| DEC5 | 运行 decision report / replay，候选与原模型不同、连续三次失败；检查设备命令和拉取范围 | 当前门槛下比较同一批成功样本，不写记录；失败停止；报告无材料，记录仅本设备保留 | 同上、`test/pull-complete.test.ts` |
-| DEC6 | 本人和成员分别请求报告；打开 设置 → 后端与模型 → 决策，修改四个数字、刷新统计，检查 1440 / 390px | 接口仅本人可读，数字限制 0.5–0.99；有加载和错误提示；报告、假设门槛和建议可读，无横向溢出 | `test/permissions.test.ts`；2026-11-15 用虚构记录实测 1440 / 390px，无页面横向溢出，保存 0.75 与拒绝 0.4 已验 |
-| DEC7 | 允许三个组，分别模拟最高概率低于门槛、领先不足 0.15、刚好达标、超时和限流。为原运行添加接手、改 AI 重跑或负面反馈记录，再撤回表情 | 达标才用模型排序。回退保留原组顺序。报告按类别和实际采用的方式分别统计完成率，撤回表情后更新，未定结果不进分母 | `test/route-groups.test.ts` |
-| DEC8 | 在日常整理允许的五个组中排除一个。触发 ingest，让决策桩分别选第二组、给低置信答案、触发限流；再把顺序设为固定 | 判断只收到三个合规组和任务开头 1500 字。达标时首选失败由排序第二的组接手；低置信、差距不足和限流按规则顺序，固定顺序跳过判断。运行 status 和 decisions 记录可用运行编号对照 | `test/policy-routing.test.ts` |
-| DEC9 | 自定义后端用 Antigravity 的 source 或 agy 启动命令，分别指定 Gemini 模型或留空；再给 Claude 配置 key 和 peer | 后端别名和模型族均命中自定义 Antigravity，Claude 的 key 与 peer 都命中后端规则；未知程序不推断模型族 | `test/ai-policy.test.ts` |
-| DEC10 | 给自定义 Antigravity 后端保存别名“谷歌”，用别名、agy 和 gemini 点名，再试图保存 help 或同名组。选带本机和远端登录的 Claude | 三个命令均选自定义后端；不可用时直接回复安装提示；拒绝重名且说明冲突对象；本机优先并可按设备名改选 | `test/ai-spec.test.ts` |
-| DEC11 | 从只有旧流程档位的配置升级并触发日常整理，再加入旧任务候选重试 | 只有档位时沿用角色 AI。有旧候选时，默认顺序以角色 AI 开头；决策明确选择候选组时才让候选接手 | `test/policy-routing.test.ts` |
+| DEC5 | 运行 decision report / replay，候选与原模型不同、连续三次失败；检查设备命令和拉取范围 | 当前门槛下比较同一批成功样本，不写记录；失败停止；报告无材料，记录仅本设备保留 | 同上、`test/kernel/peers/pull-complete.test.ts` |
+| DEC6 | 本人和成员分别请求报告；打开 设置 → 后端与模型 → 决策，修改四个数字、刷新统计，检查 1440 / 390px | 接口仅本人可读，数字限制 0.5–0.99；有加载和错误提示；报告、假设门槛和建议可读，无横向溢出 | `test/kernel/identity/permissions.test.ts`；2026-11-15 用虚构记录实测 1440 / 390px，无页面横向溢出，保存 0.75 与拒绝 0.4 已验 |
+| DEC7 | 允许三个组，分别模拟最高概率低于门槛、领先不足 0.15、刚好达标、超时和限流。为原运行添加接手、改 AI 重跑或负面反馈记录，再撤回表情 | 达标才用模型排序。回退保留原组顺序。报告按类别和实际采用的方式分别统计完成率，撤回表情后更新，未定结果不进分母 | `test/kernel/agent/route-groups.test.ts` |
+| DEC8 | 在日常整理允许的五个组中排除一个。触发 ingest，让决策桩分别选第二组、给低置信答案、触发限流；再把顺序设为固定 | 判断只收到三个合规组和任务开头 1500 字。达标时首选失败由排序第二的组接手；低置信、差距不足和限流按规则顺序，固定顺序跳过判断。运行 status 和 decisions 记录可用运行编号对照 | `test/kernel/agent/backends/policy-routing.test.ts` |
+| DEC9 | 自定义后端用 Antigravity 的 source 或 agy 启动命令，分别指定 Gemini 模型或留空；再给 Claude 配置 key 和 peer | 后端别名和模型族均命中自定义 Antigravity，Claude 的 key 与 peer 都命中后端规则；未知程序不推断模型族 | `test/kernel/agent/backends/ai-policy.test.ts` |
+| DEC10 | 给自定义 Antigravity 后端保存别名“谷歌”，用别名、agy 和 gemini 点名，再试图保存 help 或同名组。选带本机和远端登录的 Claude | 三个命令均选自定义后端；不可用时直接回复安装提示；拒绝重名且说明冲突对象；本机优先并可按设备名改选 | `test/kernel/agent/backends/ai-spec.test.ts` |
+| DEC11 | 从只有旧流程档位的配置升级并触发日常整理，再加入旧任务候选重试 | 只有档位时沿用角色 AI。有旧候选时，默认顺序以角色 AI 开头；决策明确选择候选组时才让候选接手 | `test/kernel/agent/backends/policy-routing.test.ts` |
 
 ## 图片与语音（2026-11-07）
 
@@ -3646,7 +3661,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ## 运行前自动选 AI 与后端故障换后端（2026-11-10）
 
-服务端排队策略（2026-11-30，`test/queue-policy.test.ts`、`test/quota-command.test.ts`）：
+服务端排队策略（2026-11-30，`test/kernel/agent/backends/queue-policy.test.ts`、`test/kernel/agent/backends/quota-command.test.ts`）：
 
 - **阈值与备选**：假 ACP 发队列位置；超过 `maxPosition` 立即以 queue 失败，超过 `maxWaitSeconds` 到时失败，后台和现有对话备选链继续接手；排队期间不计空闲。未配规则沿用全局等待上限。
 - **默认位置上限（2026-12-01）**：不配任何 `agents.queue` 规则，把 `agents.queueMaxPosition` 设为 2，假 ACP 报第 3 位：立即放弃并由备选接手。默认值是 800；只写了等待秒数的规则仍用默认位置，模型规则的位置优先于后端规则。设置页：排队与兜底里改默认值；某个后端“用量”里填后端或模型的位置后保存，`agents.queue` 出现对应规则，清空后该字段消失、规则里其余字段不变。
@@ -3662,14 +3677,14 @@ TraeX 与其他 ACP 的清理补验：
 - **编码排队直接换备选**：设置 `dailyAfter` 大于 1，让原模型首次排队超限；原会话仅收到一次提示、放弃次数为 1，备选接手。后端断开和原会话丢失的恢复用例仍通过。
 - **接口**：`PUT /api/settings` 保存完整 `agents.queue` 数组，空数组清除。`GET /api/agents/load.queue` 返回当天次数、until、message；`DELETE /api/agents/quota/<编码后的 source|model>` 同时清除次数和模型停用，之后恢复选型。
 
-软额度与模型负载（2026-12-05，`npx vitest run test/quota-command.test.ts`，规则见 [ai-models.md](ai-models.md#软额度与模型负载2026-12-05)）：
+软额度与模型负载（2026-12-05，`npx vitest run test/kernel/agent/backends/quota-command.test.ts`，规则见 [ai-models.md](kernel/ai-models.md#软额度与模型负载2026-12-05)）：
 
 - **负载读取**：假命令输出带负载的模型目录。负载 133%、队列 0 都原样保留，没有额度窗口的模型也有负载；同一账号同时刷新只跑一次命令；3 分钟后额度视图里负载为 `null`、`loadStale` 为真；`quotaBySource` 改成 5 分钟后同一读数又算数。读取失败保留上次额度和 `loadReadAt`，过一个新鲜度间隔能再读到。
 - **选型候选刷新**：未限定 `use` 的自定义强/标准组，以及 `use` 指定的同一组各跑一次。先缓存 4 分钟前的 133% 负载，假命令改回 33%；决策请求的组说明显示新鲜的 33% 和备选的 10%，没有“负载未知”，额度视图的 `loadStale` 为假。
 - **软额度**：每日额度用完、声明 `soft`。负载 33% 时不避让；90% 时原因是“额度用完·负载 90%”；负载为空或读数过期时是“额度用完·负载未知”。
 - **硬额度不变**：去掉 `soft`，同样用完、负载 33%，仍按“已用 100%”避让，`quotaPressure` 报已用完。
 - **高负载换备选**：负载 133% 的模型和一个负载 10% 的模型一起排队取空位，拿到的是后者；只有前者时照常拿到；分组顺序里前者排第二、仍可用。把 `loadAvoidAbove` 调到 150 后不再避让。
-- **压力级与对话兜底**：`test/quota-command.test.ts` 核对共用压力级 0/1/2/3，以及分组的时段 1、不可用 4。`test/choose-ai.test.ts` 让首选假 ACP 崩溃，备选依次为负载 133% 和 10%，由低负载模型接手；只剩高负载、或后面候选被停用时，高负载仍接手。核对只记录一次实际换后端。
+- **压力级与对话兜底**：`test/kernel/agent/backends/quota-command.test.ts` 核对共用压力级 0/1/2/3，以及分组的时段 1、不可用 4。`test/kernel/agent/backends/choose-ai.test.ts` 让首选假 ACP 崩溃，备选依次为负载 133% 和 10%，由低负载模型接手；只剩高负载、或后面候选被停用时，高负载仍接手。核对只记录一次实际换后端。
 - **排队冷却**：排队超时前的低负载读数不解除冷却；超时后读到 10% 立即解除；再超时后读到 120%，冷却延到读数后 15 分钟；后端崩溃的冷却不因低负载解除。
 - **界面字段**：`GET /api/ai/policy` 的 `backends[].quota` 与额度视图一致，带 `soft`、`loads`、`loadReadAt`、`loadStale`。
 - **额度适配**：目录或受信任插件的 `quota` 命令输出规范窗口，或按清单字段映射解析模型、比例和重置时间；只避开窗口指定模型。错误、超时和取消保留错误读数，测试只启动 Node 假命令。
@@ -3677,7 +3692,7 @@ TraeX 与其他 ACP 的清理补验：
 
 在强组配置一个能调用工具的后端。对助手说“日常整理别用 Gemini”，或通过 `POST /api/ai/policy/propose` 传 `{"text":"日常整理别用 Gemini"}`。响应的 `runId` 指向起草运行，完成后 `output.askId` 指向预览。核对各后端的 Gemini 模型和近七天受影响次数；点“不改”和“改一下”后配置保持原值。确认新版预览后重新加载配置，核对类别规则、原话和时间。另开一张卡，先手工改规则再确认旧卡，保留手工改动。
 
-在临时库通过 `PUT /api/ai/policy` 提交 `{"classes":{"routine":{"deny":["model:gemini"]}}}`，导入一份材料，核对 ingest 的选择事件包含类别、采用的 AI 和排除理由。通过 `GET /api/ai/policy` 核对该类别近七天的次数。给同类规则指定组和 strict 后，关掉组内后端，确认排队到期时留下失败通知。用例见 `test/ai-policy.test.ts`、`test/config-merge.test.ts`。
+在临时库通过 `PUT /api/ai/policy` 提交 `{"classes":{"routine":{"deny":["model:gemini"]}}}`，导入一份材料，核对 ingest 的选择事件包含类别、采用的 AI 和排除理由。通过 `GET /api/ai/policy` 核对该类别近七天的次数。给同类规则指定组和 strict 后，关掉组内后端，确认排队到期时留下失败通知。用例见 `test/kernel/agent/backends/ai-policy.test.ts`、`test/kernel/config/config-merge.test.ts`。
 
 网页（演示数据 `node scripts/doc-screens.ts --serve`，截图 `settings-ai-rules`）：
 
@@ -3706,7 +3721,7 @@ TraeX 与其他 ACP 的清理补验：
 | 12m | 和助手新开一个对话问一句（“和助手的对话”是“有决策模型时选”） | 第一轮状态有“自动选 AI：…”，后面几轮继续用同一个会话、不再选；/model 指定模型的对话不选 | 测试覆盖，真机待验 |
 | 12n | 默认后端配一个起不来或中途退出的 Agent（或在它运行时结束它的进程），兜底配另一个；分别让一个规则 Agent 和一次对话用它 | 状态写“<后端> 出错（Agent 进程退出…），改用 <兜底> 重试”或“上一个后端中途出错（…），改用 <兜底>”，回答照常给出；它已经发过的消息不重复发；接下来 15 分钟的运行直接用兜底，对话下一轮也留在兜底 | 2026-11-10 测试覆盖（假 ACP 的 `FAKE_DIE`，档案运行和对话两条路径）；真机待验 |
 
-## 远程使用 CLI 与 MCP、鉴权插件、按邮箱预建账号（2026-11-10，docs/v2/remote-clients.md）
+## 远程使用 CLI 与 MCP、鉴权插件、按邮箱预建账号（2026-11-10，docs/v2/app/remote-clients.md）
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -3802,9 +3817,9 @@ TraeX 与其他 ACP 的清理补验：
 | 配置页的高亮 JSON 每行带可见 aria-hidden 行号，凭据对象与数组横跨多行；同页包含普通金额及属性隐藏但实际渲染的配置，调用 browser_read 读取、截图及 extract | 正文和块内选择继承完整凭据父值遮盖，普通金额可读。截图合并正文及实际渲染两路原节点遮盖范围；解码工具返回的 PNG，跨行凭据子值和属性隐藏配置的原值区域无文字像素，普通金额与普通配置像素不变，截完原节点和整页恢复。由 `chrome/e2e/bridge-http.e2e.test.ts` 的带行号用例覆盖。 |
 | 写请求含敏感 URL 查询和嵌套 JSON 字段，规则分别用 `.0` 和 `[0]` 匹配被遮盖数组字段及数组元素父路径，再匹配同级普通字段；同一数组元素中同时放 `amount` 和 `amount secret`，验证普通字段放行规则；在场和离场各验证一次 | judge 不带密钥原值；被遮盖字段及元素父路径转单次审批，remember=false；批准只供原请求使用一次，另一个 requestId 无法复用；同级普通字段仍匹配规则。pending 有界 body、reason、remember，记录有 rule / skill 依据。 |
 | 数组元素同时包含 `amount:5` 和字面键 `amount.secret`；普通字段规则分别用 `.0.amount` 与 `[0].amount`。再测括号、引号和转义字符的字面键，以及真正嵌套字段和旧扩展路径 | 字面键使用 JSON 引号下标，普通规则放行、零待批；实际嵌套的遮盖字段及父对象仍须单次审批。新旧上报按正文实际键边界归并；无法还原的标记保留未知状态。隔离桥和后台传递保留引号，judge 正文已遮盖，真实发送保留网站原正文。 |
-| 经 saveOperationRules 保存 HTTP 请求体和工具参数的引号下标规则，重载配置后匹配含点号、括号、空格、引号、反斜杠、换行、中文或空字符串的字面键；另测 Unicode 转义和混合数字下标 | 保存及重载保留完整路径，实际 HTTP 与工具参数命中拒绝规则；非法转义、裸控制字符、未闭合引号和尾部杂字在保存校验时拒绝。回归在 test/operation-policy.test.ts。 |
-| 保存 `$.items[0]["amount.secret"]` 等特殊字面键规则；在场、离场分别将字段遮盖后调用 judge，再批准和重复复判。另存旧点号规则并分别提交字面键与嵌套正文 | 特殊字面键返回 pending、remember=false，只放行原 requestId 一次。旧点号规则仅匹配嵌套字段，对字面键不命中；改存引号下标后按字段遮盖转审批。回归在 test/browser-bridge-gate.test.ts。 |
-| 已遮盖的正文同时带字面键 `payment.url` 与嵌套 `payment → url`，上报 `$.payment.url`，URL 没有占位符；再提交存在多个候选且无完整路径命中的旧别名。分别交换键顺序，并在场、离场各测一次 | 完整路径优先于同名旧别名；歧义旧别名的全部候选保留未知。嵌套字段与包含它的父对象均返回 pending、remember=false，批准仅供原 requestId 使用一次。宿主回归在 `test/browser-bridge-gate.test.ts` 和 `test/browser-bridge-redact.test.ts`。保留八组数组单次审批及普通字段放行、零待批断言；原节点数、路径数与长度上限继续生效。 |
+| 经 saveOperationRules 保存 HTTP 请求体和工具参数的引号下标规则，重载配置后匹配含点号、括号、空格、引号、反斜杠、换行、中文或空字符串的字面键；另测 Unicode 转义和混合数字下标 | 保存及重载保留完整路径，实际 HTTP 与工具参数命中拒绝规则；非法转义、裸控制字符、未闭合引号和尾部杂字在保存校验时拒绝。回归在 test/kernel/agent/operations/operation-policy.test.ts。 |
+| 保存 `$.items[0]["amount.secret"]` 等特殊字面键规则；在场、离场分别将字段遮盖后调用 judge，再批准和重复复判。另存旧点号规则并分别提交字面键与嵌套正文 | 特殊字面键返回 pending、remember=false，只放行原 requestId 一次。旧点号规则仅匹配嵌套字段，对字面键不命中；改存引号下标后按字段遮盖转审批。回归在 test/adapters/remote/browser/browser-bridge-gate.test.ts。 |
+| 已遮盖的正文同时带字面键 `payment.url` 与嵌套 `payment → url`，上报 `$.payment.url`，URL 没有占位符；再提交存在多个候选且无完整路径命中的旧别名。分别交换键顺序，并在场、离场各测一次 | 完整路径优先于同名旧别名；歧义旧别名的全部候选保留未知。嵌套字段与包含它的父对象均返回 pending、remember=false，批准仅供原 requestId 使用一次。宿主回归在 `test/adapters/remote/browser/browser-bridge-gate.test.ts` 和 `test/adapters/remote/browser/browser-bridge-redact.test.ts`。保留八组数组单次审批及普通字段放行、零待批断言；原节点数、路径数与长度上限继续生效。 |
 | 待审批任务期间增改删另一连接，修改当前连接显示名、默认空间或站点顺序；随后批准 | 原任务和审批保持，批准后只发一次；有效地址、令牌、用户或当前连接改变才停止任务。 |
 | 同一最终提交连续执行三遍完整扩展 e2e | aff98f1c 每遍 35 文件 104 项通过，零失败、零跳过；包括带行号配置截图、Mock 创建、审批超时、observer、回放预期及连接切换。时长见 chrome/docs/changes/bridge/validation.md。 |
 | 异步运行态、结果或连接条件先返回 false 后返回 true；另测持续 false | 只在实际结果为 true 后继续，持续 false 按期限失败；连接切换先等原任务运行，恢复原连接前等取消结果落盘。 |
@@ -3827,7 +3842,7 @@ TraeX 与其他 ACP 的清理补验：
 | 离场回放点击保存，带元素出现及请求 expect；默认单步 15 秒，任务期限 60 秒，进入 pending 20 秒后才批准 | 批准前任务仍为 pending，零发送、零最终结果；批准后原请求只发送一次，元素与请求预期通过，继续后续步骤并交成功。等待审批不计入单步超时，批准后重新计算预期期限；晚拒绝或任务总期限到期仍停在当前步骤。 |
 | 扩展回放一半或最后一步请求收尾时回收 worker，再重新领取原任务 | 不执行已完成步骤；交回“在第 N 步之后中断”及当前现场。恢复后的结果满足宿主前缀校验，待发送的最终结果原样重传。 |
 | 保存合法 steps；依次传空步骤、超过 200 步、超过 256K 字符、重复 id / 输入名 / 写接口、未知引用、无定位、无值和错误正则 | 合法文件保存；非法文件返回步骤或字段错误，不覆盖原技能。JSON Schema 与校验 schema 一致。 |
-| 校验 hover、double_click、right_click、scroll、drag、upload；分别传 locator / point 双重定位、缺少 to、非法终点或 mode、空 files、11 项 files、空 ref 和 501 字 ref | 普通操作和固定步骤接受合法参数，非法参数在派发前指出字段。发布的 browser-steps.schema.json 与 `z.toJSONSchema(browserStepsSchema, { reused: "ref" })` 一致，新动作及 point、to、mode、files 均包含在生成结果中；运行 `test/browser-act-steps.test.ts`、`test/browser-bridge-tools.test.ts`、`test/browser-replay-steps.test.ts` 验证。 |
+| 校验 hover、double_click、right_click、scroll、drag、upload；分别传 locator / point 双重定位、缺少 to、非法终点或 mode、空 files、11 项 files、空 ref 和 501 字 ref | 普通操作和固定步骤接受合法参数，非法参数在派发前指出字段。发布的 browser-steps.schema.json 与 `z.toJSONSchema(browserStepsSchema, { reused: "ref" })` 一致，新动作及 point、to、mode、files 均包含在生成结果中；运行 `test/adapters/remote/browser/browser-act-steps.test.ts`、`test/adapters/remote/browser/browser-bridge-tools.test.ts`、`test/adapters/remote/replay/browser-replay-steps.test.ts` 验证。 |
 | 在填密码的定位、敏感输入 example、普通值或说明中写令牌和敏感字段；从受保护录制输入保存普通文字 | 拒绝密码、令牌、常见密钥形态及敏感字段值。受保护填写只能用单个 {{输入名}}，输入不保存 example。 |
 | 用假扩展导入录制，再 read_recording(part=replay) 分页读 | 草稿沿用 role/name/css 和普通输入值，保护输入只留引用；列出输入和来自之前响应的参数线索，给 nextFrom 及未转换步骤。 |
 | 分别导入“按钮点击 → submit → POST”“回车 → submit → POST”及只读文本框回车后人工点击提交的录制，删掉冗余步骤后保存 | 同页同框架、一秒内且 CSS 能确认同一表单时，submissions 关联直接触发 submit 的动作，移除重复 submit；回车后人工点击仍保留按钮动作。保留按钮或回车的 sourceStep 即可保留 POST；删掉实际动作或加入虚构写接口仍被拒。 |
@@ -3851,7 +3866,7 @@ TraeX 与其他 ACP 的清理补验：
 | 提交缺步、乱序的成功结果，或停止现场缺字段；再改正确重交 | result 返回 400，任务仍可正确重交。合法结果保留每步结果，超大提取字段单独截断。 |
 | 未批准接口在不在场时问 judge，带原 taskId 与 progress；本人批一次后复判，执行完交 result | 先给助手 pending、askId、taskId 和停止现场；原任务、请求仍保留。复判只发原请求一次，browser_wait 领取完整结果。 |
 
-验证：`test/browser-replay-steps.test.ts`、`test/browser-replay-rules.test.ts`、`test/browser-replay.test.ts` 使用假扩展及真实工具/HTTP 判定入口。原 `test/browser-bridge*.test.ts` 保持通过。扩展回放使用 chrome/e2e/bridge-replay.e2e.test.ts 的假服务和 bridge-real.e2e.test.ts 的真实 omem HTTP 服务验证；真实模型及日常浏览器未验。实测结果见上节的扩展验证文档。
+验证：`test/adapters/remote/replay/browser-replay-steps.test.ts`、`test/adapters/remote/replay/browser-replay-rules.test.ts`、`test/adapters/remote/replay/browser-replay.test.ts` 使用假扩展及真实工具/HTTP 判定入口。原 `test/adapters/remote/browser/browser-bridge*.test.ts` 保持通过。扩展回放使用 chrome/e2e/bridge-replay.e2e.test.ts 的假服务和 bridge-real.e2e.test.ts 的真实 omem HTTP 服务验证；真实模型及日常浏览器未验。实测结果见上节的扩展验证文档。
 
 ## Chrome 扩展：默认不连 CDP 与「选择」（2026-11-10）
 
@@ -3893,7 +3908,7 @@ TraeX 与其他 ACP 的清理补验：
 | 14m | 已授权测试页打开 console 采集，触发一条 console.error、一次未捕获异常和一个 404，然后通过扩展消息取摘要与快照 | 两条报错、一条失败请求，含同源出错行、截图和存储键名。页面自身仍照常打印 | `diagnostic.e2e.test.ts` |
 | 14n | 等失败请求写入 session，停止 worker，用快照消息唤醒它；再跨源跳转或关页 | 唤醒后仍是原来那条请求，跨站或关闭后清除 | 浏览器和单元测试 |
 | 14o-1 | 选择记录带页面用户名密码和 token 查询参数，分别发送为提问、材料和演示 | 来源地址先遮盖，页面路径和业务参数保留；元素正文、属性和 HTML 按原选择内容发送，材料的页面链接仍可用 | `use-clip-send.test.ts`、`omem-send.test.ts` 与 `omem-send.e2e.test.ts` |
-| 14o | 将诊断分别作为提问、材料、演示笔记交给 clips 接口，附上敏感查询参数及超长代码片段 | 三种去向的材料已遮盖，元数据有 diagnostic；超长时先去片段再去最早的 console，提示省略数量 | `test/clips.test.ts` |
+| 14o | 将诊断分别作为提问、材料、演示笔记交给 clips 接口，附上敏感查询参数及超长代码片段 | 三种去向的材料已遮盖，元数据有 diagnostic；超长时先去片段再去最早的 console，提示省略数量 | `test/context/sources/clips.test.ts` |
 | 14p | 在一个有报错、存过登录态档案的网页上点扩展图标 | popup 宽 360、没有横向滚动；头部写连上了哪个 omem；“这一页”下有“N 条报错”（点了打开侧边栏）；侧边栏查过这一页时有“omem 里有 N 项”；没有任何编辑表单 | `shots.mjs` 截图和溢出检查；角标点开侧边栏的「诊断」页要等诊断页合入，真实弹窗待真机 |
 | 14q | popup 的 Mock 一行：这一页没有集时看一眼；选了集以后从场景下拉切到另一个场景，再关掉总开关、打开 | 没有集时写“这一页没有 Mock 集”并给“去侧边栏”；切场景后页面请求换成那个场景的数据；关掉时提示“已暂停”、请求发到真实接口，打开后回到所选场景 | `popup.e2e.test.ts` |
 | 14r | popup 的登录态下拉切到另一份档案，再点「刷新这个标签页」 | 后台应用成功后才显示“已经打开的页面要刷新才会显示这个账号”；刷新后页面是新账号 | `popup.e2e.test.ts` 覆盖切换和提示；刷新后的账号见 14m |
@@ -3902,27 +3917,27 @@ TraeX 与其他 ACP 的清理补验：
 
 ### 用户状态（2026-11-29）
 
-运行 `pnpm --filter omem-chrome run test:e2e e2e/user-state-login.e2e.test.ts e2e/user-state-assistant.e2e.test.ts e2e/panel-user-state.e2e.test.ts e2e/popup.e2e.test.ts`（档案的编辑在 DevTools 的「登录态」页，popup 只切换。`user-state-login.e2e.test.ts` 里的 `runLoginScenario("assistant")` 在本地登录站连一个假 omem：派任务看键名、保存设定、存下 A 的登录，换成 B 后切回 A，刷新后身份探针读到 A；`test/browser-bridge-login.test.ts` 用假扩展覆盖三个工具的能力检查、提议的批准与拒绝、存切的在场/规则判定与审计）。
+运行 `pnpm --filter omem-chrome run test:e2e e2e/user-state-login.e2e.test.ts e2e/user-state-assistant.e2e.test.ts e2e/panel-user-state.e2e.test.ts e2e/popup.e2e.test.ts`（档案的编辑在 DevTools 的「登录态」页，popup 只切换。`user-state-login.e2e.test.ts` 里的 `runLoginScenario("assistant")` 在本地登录站连一个假 omem：派任务看键名、保存设定、存下 A 的登录，换成 B 后切回 A，刷新后身份探针读到 A；`test/adapters/remote/browser/browser-bridge-login.test.ts` 用假扩展覆盖三个工具的能力检查、提议的批准与拒绝、存切的在场/规则判定与审计）。
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 14m | 登录 A，捕获到停用档案；退出并登录 B，再捕获。往返应用两份档案，每次刷新 | 页面与服务端的账号一致；令牌和标签页标记跟着切换。清空模式删掉多余 Cookie 和键，只覆盖模式保留它们 | Chromium 本地登录 e2e 通过 |
 | 14n | 再开一个匹配标签页、不同主机的标签页、同主机不同端口的标签页，应用档案 | 两个匹配页各还原自己的会话标记，同源 iframe 读取相同的值；其他主机不受影响。同主机不同端口共享 Cookie，Web Storage 保持隔离 | Chromium 本地登录 e2e 通过 |
 | 14o | 停用档案后登录另一账号，再启用并关闭、重开浏览器 | 停用时保留应用后的数据且不回写档案。重开后仍显示已启用，新开匹配页加载后继续监听 Storage | Chromium 本地登录 e2e 通过 |
-| 14o-1 | 假 omem 派 `login-state` 的 inspect 任务；再派 configure（本人已确认过）、capture；换成 B 登录后派 apply；最后再 inspect 一次 | 看只返回档案、Cookie 和存储的键名与长度、探针的账号名，不含任何值；保存后档案只存列出的键；切换后被操作的页自己刷新成 A，别的匹配页不动；探针交回 A | `user-state-login.e2e.test.ts`（`assistant` 场景，Chromium 148）、`test/browser-bridge-login.test.ts` |
-| 14o-1a | 登录态存、切、停用判定的页面地址带 token 查询参数和非路由片段 | 交给 omem 的地址已遮盖敏感参数、去掉片段，业务路径和参数保留；摘要不含值 | `chrome/src/background/login-state-task.test.ts` |
-| 14o-1b | 向 `/api/browser/bridge/judge` 提交不能解析的地址或非法登录态操作 URL | 返回 400，不抛 URL 构造异常或返回 500 | `test/browser-bridge-login.test.ts` |
-| 14o-2 | 用过期能力声明的扩展调三个工具；提议的卡不批准、超时；不在场存和切；给该站点写一条匹配 `^/login-state/(capture|apply|disable)$` 的拒绝规则 | 旧扩展得到“不支持登录态通道”且不派任务；提议拒绝或超时返回“本人没同意”，不保存；不在场出审批卡、批准后按原摘要重判并带回结果；规则拒绝时不执行；每次任务与判定有审计，审计里没有值 | `test/browser-bridge-login.test.ts` |
-| 14o-3 | DevTools 登录态页（检查的是登录站的标签页）：点「只存选中的几项」勾一个 Cookie、一个 localStorage、一个 sessionStorage 键保存；在 Cookie 一组回车加一个键名；把页面从助手站点名单里拿掉再点「从这一页改选」；身份探针先填别的主机、再填同源接口和不带 `$.` 的字段，点「试一下」，再点「保存」；把字段路径改成 `$["account"]` 不保存，点「试一下」后刷新面板；「用现在的登录更新」；换成 B 登录后在面板上应用这份档案，点「刷新当前页」 | 勾选框只列键名和长度，不出现值；保存后档案的 `keep` 是勾的那几项，已存的其他值被删；加的键名立刻存进 `keep`；名单里没有这个站点时说“当前页面读不到”并列档案里已有的键；不同源时在表单旁说要同源，不发消息；按钮始终写「试一下」，同源的试一下显示“取到了：A”和“还没保存”，档案里仍没有探针；保存后存下的路径补成 `$.account`；改了路径没保存时试一下照样取到 A，刷新后表单和档案里都还是 `$.account`；存下的 Cookie 只有清单里的；应用后列表上方出“已切到「测试账号 A」，已打开的页面刷新后生效”，列表上写“在用 · 现在是 A”，页面上仍是 B，点刷新后是 A，提示收起；停用按钮下有一句说明 | `user-state-panel-settings.e2e.test.ts`（`runLoginScenario("panel")`）、`src/panel/login-settings-view.test.ts` |
+| 14o-1 | 假 omem 派 `login-state` 的 inspect 任务；再派 configure（本人已确认过）、capture；换成 B 登录后派 apply；最后再 inspect 一次 | 看只返回档案、Cookie 和存储的键名与长度、探针的账号名，不含任何值；保存后档案只存列出的键；切换后被操作的页自己刷新成 A，别的匹配页不动；探针交回 A | `user-state-login.e2e.test.ts`（`assistant` 场景，Chromium 148）、`test/adapters/remote/browser/browser-bridge-login.test.ts` |
+| 14o-1a | 登录态存、切、停用判定的页面地址带 token 查询参数和非路由片段 | 交给 omem 的地址已遮盖敏感参数、去掉片段，业务路径和参数保留；摘要不含值 | `chrome/src/background/user-state/login-state-task.test.ts` |
+| 14o-1b | 向 `/api/browser/bridge/judge` 提交不能解析的地址或非法登录态操作 URL | 返回 400，不抛 URL 构造异常或返回 500 | `test/adapters/remote/browser/browser-bridge-login.test.ts` |
+| 14o-2 | 用过期能力声明的扩展调三个工具；提议的卡不批准、超时；不在场存和切；给该站点写一条匹配 `^/login-state/(capture|apply|disable)$` 的拒绝规则 | 旧扩展得到“不支持登录态通道”且不派任务；提议拒绝或超时返回“本人没同意”，不保存；不在场出审批卡、批准后按原摘要重判并带回结果；规则拒绝时不执行；每次任务与判定有审计，审计里没有值 | `test/adapters/remote/browser/browser-bridge-login.test.ts` |
+| 14o-3 | DevTools 登录态页（检查的是登录站的标签页）：点「只存选中的几项」勾一个 Cookie、一个 localStorage、一个 sessionStorage 键保存；在 Cookie 一组回车加一个键名；把页面从助手站点名单里拿掉再点「从这一页改选」；身份探针先填别的主机、再填同源接口和不带 `$.` 的字段，点「试一下」，再点「保存」；把字段路径改成 `$["account"]` 不保存，点「试一下」后刷新面板；「用现在的登录更新」；换成 B 登录后在面板上应用这份档案，点「刷新当前页」 | 勾选框只列键名和长度，不出现值；保存后档案的 `keep` 是勾的那几项，已存的其他值被删；加的键名立刻存进 `keep`；名单里没有这个站点时说“当前页面读不到”并列档案里已有的键；不同源时在表单旁说要同源，不发消息；按钮始终写「试一下」，同源的试一下显示“取到了：A”和“还没保存”，档案里仍没有探针；保存后存下的路径补成 `$.account`；改了路径没保存时试一下照样取到 A，刷新后表单和档案里都还是 `$.account`；存下的 Cookie 只有清单里的；应用后列表上方出“已切到「测试账号 A」，已打开的页面刷新后生效”，列表上写“在用 · 现在是 A”，页面上仍是 B，点刷新后是 A，提示收起；停用按钮下有一句说明 | `user-state-panel-settings.e2e.test.ts`（`runLoginScenario("panel")`）、`chrome/src/panel/login-settings-view.test.ts` |
 | 14o-3a | configure 只给 identity、给相同类别的另一份 keep、清掉某类后重新加入、keep:null 改回整份 | 只改探针保留清单、快照和手动接管项；给清单当场删未列出的值；类别有键/无键翻转才联动；改回整份不恢复已删值。两处旧本地保存调用发 configure，助手仍必带 keep | `user-state-assistant.test.ts`、`use-user-state-context.test.ts` |
 | 14o-3b | identity 消息带未保存的同源 GET 草稿；再试其他源、其他端口、非法字段、POST、敏感参数、名单外和无痕页 | 合法草稿只交回限长 label，档案不变；非法草稿在取值前拒绝；不带草稿沿用已存探针。组件改为只试不存待接 | `user-state-assistant.test.ts`、`use-user-state-context.test.ts`、`user-state-panel-settings.e2e.test.ts` 的真实后台草稿检查 |
-| 14o-3c | 假通道 poll 回包未确认，再 poll；ack 后再 poll；XHR 已发送后不结束响应 | 未确认任务重发，已确认任务不重复发；结果和审批按原 taskId 等待；XHR 收到一次请求、派发 timeout 并交回任务失败，三个完整 e2e 连跑中 bridge 和 bridge-xhr 均通过 | `test/browser-bridge-fixture.test.ts`、`bridge.e2e.test.ts`、`bridge-xhr.e2e.test.ts` |
-| 14o-3d | 刚结束的任务卡还在时运行操作截图，停下当前第 4 步任务后派不在场的任务 | 停下按钮按 taskId 找当前卡，收到结果后下一任务进入 pending；假服务确认领取并清理完成任务的待批；只等活动任务结束 | `test/browser-shots-act.test.ts`、`chrome/scripts/shots-act.mjs` |
-| 14o-4 | 侧边栏「操作」页：助手不在场时切档案，同时 omem 上有一张“提议一份登录态设定”的卡 | 任务卡标题是宿主给的“切到登录态档案「…」”；切换的待批卡写动作、档案名字（不是 id）、站点和“你不在场时要你批准”；提议的卡列出档案、站点、三类键名、认账号的接口和字段、助手的理由，按钮是「存成这份设定」「不用」，没有“以后不再问”；320 宽不溢出 | `src/sidepanel/login-pending.test.ts`、`shots-act.mjs` 的 `side-act-*-login-state` |
+| 14o-3c | 假通道 poll 回包未确认，再 poll；ack 后再 poll；XHR 已发送后不结束响应 | 未确认任务重发，已确认任务不重复发；结果和审批按原 taskId 等待；XHR 收到一次请求、派发 timeout 并交回任务失败，三个完整 e2e 连跑中 bridge 和 bridge-xhr 均通过 | `test/adapters/remote/browser/browser-bridge-fixture.test.ts`、`bridge.e2e.test.ts`、`bridge-xhr.e2e.test.ts` |
+| 14o-3d | 刚结束的任务卡还在时运行操作截图，停下当前第 4 步任务后派不在场的任务 | 停下按钮按 taskId 找当前卡，收到结果后下一任务进入 pending；假服务确认领取并清理完成任务的待批；只等活动任务结束 | `test/adapters/remote/browser/browser-shots-act.test.ts`、`chrome/scripts/shots-act.mjs` |
+| 14o-4 | 侧边栏「操作」页：助手不在场时切档案，同时 omem 上有一张“提议一份登录态设定”的卡 | 任务卡标题是宿主给的“切到登录态档案「…」”；切换的待批卡写动作、档案名字（不是 id）、站点和“你不在场时要你批准”；提议的卡列出档案、站点、三类键名、认账号的接口和字段、助手的理由，按钮是「存成这份设定」「不用」，没有“以后不再问”；320 宽不溢出 | `chrome/src/sidepanel/act/login-pending.test.ts`、`shots-act.mjs` 的 `side-act-*-login-state` |
 
 ### 观察页面上的一块：omem 登记与规则（2026-11-29）
 
-用 `test/browser-watches.test.ts` 验证六个接口，模型判断和助手运行用桩，不启动真实 Agent 或浏览器。
+用 `test/adapters/remote/browser/browser-watches.test.ts` 验证六个接口，模型判断和助手运行用桩，不启动真实 Agent 或浏览器。
 
 | 操作 | 预期 | 状态 |
 | --- | --- | --- |
@@ -3951,7 +3966,7 @@ TraeX 与其他 ACP 的清理补验：
 | 停掉 worker 后发「立刻查一次」 | worker 恢复，原任务继续比对和上报 |
 | 删除元素后检查三次，再检查一次 | 连续计数到三后显示失效，只上报一次 `invalid`，后续不再读页 |
 
-`chrome/src/background/watch-service.test.ts` 用虚拟时间推进闹钟。19 项五分钟任务持续占满读页名额时，验证连接恢复后的六轮内会补发失效状态或暂停任务的待发变化。每轮只读三项，暂停和失效任务均不读页。
+`chrome/src/background/watch/watch-service.test.ts` 用虚拟时间推进闹钟。19 项五分钟任务持续占满读页名额时，验证连接恢复后的六轮内会补发失效状态或暂停任务的待发变化。每轮只读三项，暂停和失效任务均不读页。
 
 单元测试也覆盖没权限、跳过和对账。实际侧边栏和真实 omem 联调随界面接入验收。
 
@@ -3975,7 +3990,7 @@ TraeX 与其他 ACP 的清理补验：
 | 管理页打开“侧边栏关着时也显示观察的标记”，刷新页面 | 标记又画上 |
 | 侧边栏里删除，确认框点删除 | 回到空的样子；omem 里任务删掉 |
 
-`chrome/src/background/watch-service.test.ts` 覆盖页面发来的消息：打开表单前按顺序只报第一个挡路原因、文字太少和全是时间的提醒、从页面建任务时地址取自发消息的标签页、重新选一块换定位并补报 `ok`、别的页面不认。没用真实 omem 联调（建任务后规则页里那条启用的规则、变化真的交给规则），真实 Chrome 的侧边栏面板里没看过。
+`chrome/src/background/watch/watch-service.test.ts` 覆盖页面发来的消息：打开表单前按顺序只报第一个挡路原因、文字太少和全是时间的提醒、从页面建任务时地址取自发消息的标签页、重新选一块换定位并补报 `ok`、别的页面不认。没用真实 omem 联调（建任务后规则页里那条启用的规则、变化真的交给规则），真实 Chrome 的侧边栏面板里没看过。
 
 ### 观察：变了以后怎样、别的浏览器建的任务（2026-11-30）
 
@@ -3995,7 +4010,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ### Mock 助手的当前浏览器（2026-12-01）
 
-用 `test/loops/mocks/mocks-assist.test.ts`、`test/browser-bridge-tools.test.ts` 验证，问答入口用桩，工具调用经假扩展通道。
+用 `test/loops/mocks/mocks-assist.test.ts`、`test/adapters/remote/browser/browser-bridge-tools.test.ts` 验证，问答入口用桩，工具调用经假扩展通道。
 
 | 操作 | 预期 |
 | --- | --- |
@@ -4052,7 +4067,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ### 这一页在 omem 里有什么：接口（2026-11-29）
 
-用 `test/browser-context.test.ts`、`test/browser-watches.test.ts` 验证 `GET` / `POST /api/browser/context`，不启动真实 Agent 或浏览器。
+用 `test/adapters/remote/browser/browser-context.test.ts`、`test/adapters/remote/browser/browser-watches.test.ts` 验证 `GET` / `POST /api/browser/context`，不启动真实 Agent 或浏览器。
 
 | 操作 | 预期 | 状态 |
 | --- | --- | --- |
@@ -4087,7 +4102,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ### 这一页在 omem 里有什么：侧边栏（2026-11-29）
 
-扩展的单元测试（`chrome/src/shared/page-context.test.ts`、`chrome/src/shared/here-settings.test.ts`、`chrome/src/background/context-service.test.ts`）和 e2e（`chrome/e2e/here.e2e.test.ts`，真实扩展、假 omem）。
+扩展的单元测试（`chrome/src/shared/here/page-context.test.ts`、`chrome/src/shared/here/here-settings.test.ts`、`chrome/src/background/context-service.test.ts`）和 e2e（`chrome/e2e/here.e2e.test.ts`，真实扩展、假 omem）。
 
 | 操作 | 预期 | 状态 |
 | --- | --- | --- |
@@ -4150,11 +4165,11 @@ TraeX 与其他 ACP 的清理补验：
 
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 15a | 本地分支落后 origin 很多（几十个提交），在这个已有分支上交办 | 首轮拉取 origin 后，运行详情的 diff 统计、补丁、评审输入、“全部改动”、检查命令的 `OMEM_BASE` 只含这次交办的改动 | 测试覆盖（`test/code-sync.test.ts` “a reused branch far behind origin”） |
-| 15b | 续轮前 origin 又有别人推送 | 续轮合并进来后比较起点随之推进，“全部改动”仍只含交办的改动；之前的检查点按当时包含的 origin 提交比较 | 测试覆盖（同上，`test/code-diff-base.test.ts`） |
-| 15c | 交办的提交已推送到 origin，之后别人又推送 | 比较起点不推进，交办的改动仍显示 | 测试覆盖（`test/code-diff-base.test.ts`） |
+| 15a | 本地分支落后 origin 很多（几十个提交），在这个已有分支上交办 | 首轮拉取 origin 后，运行详情的 diff 统计、补丁、评审输入、“全部改动”、检查命令的 `OMEM_BASE` 只含这次交办的改动 | 测试覆盖（`test/loops/coding/code-sync.test.ts` “a reused branch far behind origin”） |
+| 15b | 续轮前 origin 又有别人推送 | 续轮合并进来后比较起点随之推进，“全部改动”仍只含交办的改动；之前的检查点按当时包含的 origin 提交比较 | 测试覆盖（同上，`test/loops/coding/git/code-diff-base.test.ts`） |
+| 15c | 交办的提交已推送到 origin，之后别人又推送 | 比较起点不推进，交办的改动仍显示 | 测试覆盖（`test/loops/coding/git/code-diff-base.test.ts`） |
 | 15d | 升级前建的、比较起点是旧本地提交的交办，打开运行详情 | 能确定终点的那一轮（有检查或检查点）显示重算后的改动，修改项里不再列出同步进来的公共提交；不改库 | 测试覆盖；常驻服务器上待真机看一个旧交办 |
-| 15e | 分支上有本人没推送的旧提交、或范围里有 origin 上已有的提交时，整段压缩 / 回到检查点 0 | 拒绝并提示按修改项回退，分支不变 | 测试覆盖（`test/code-diff-base.test.ts`） |
+| 15e | 分支上有本人没推送的旧提交、或范围里有 origin 上已有的提交时，整段压缩 / 回到检查点 0 | 拒绝并提示按修改项回退，分支不变 | 测试覆盖（`test/loops/coding/git/code-diff-base.test.ts`） |
 
 ## 2026-11-11 这一批（都有自动测试，真机待验）
 
@@ -4162,7 +4177,7 @@ TraeX 与其他 ACP 的清理补验：
 | --- | --- | --- | --- |
 | 16a | 多人登录打开，用 HTTPS 网页地址或 `omem peer open` 的 localhost 地址访问；运行页打开网页版 VS Code；重启 omem；直接打开 `/ide/`；退出登录后再打开 | 都能进，已开的标签页能重连；退出登录或成员账号返回 401 并有登录入口 | 待真机 |
 | 16a1 | 对比从 HTTP 内网 IP 与 localhost 打开新版网页版 VS Code | HTTP IP 页面可载入但签名握手因缺少 `crypto.subtle` 报 `Unauthorized client refused`；localhost 完成连接。远程使用 HTTPS 或 `omem peer open`，与本人登录鉴权分开核对 | 2026-11-16 真实 Chromium、VS Code 服务端对照确认 |
-| 16a2 | 飞书任务执行中重启 omem；渠道延迟连接，第一次发送再模拟失败；同时检查网页对话 | 恢复的渠道任务结束后交回文字结论；未连上和发送失败时结果持久保存，重试复用同一条会话消息，并发检查不重复投递；网页对话不外发 | 2026-11-16 `test/channel-recovery.test.ts` |
+| 16a2 | 飞书任务执行中重启 omem；渠道延迟连接，第一次发送再模拟失败；同时检查网页对话 | 恢复的渠道任务结束后交回文字结论；未连上和发送失败时结果持久保存，重试复用同一条会话消息，并发检查不重复投递；网页对话不外发 | 2026-11-16 `test/kernel/channels/channel-recovery.test.ts` |
 | 16b | 打开分享链接看网络面板；把应用标签页切到后台 45 秒以上再切回 | 分享页没有 `/api/events`；后台的标签页断开，切回来重新连上，期间完成的回答和运行状态出现 | 待真机 |
 | 16c | 配置 `"https": {"port": 4443, "selfSigned": true}` 后重启 | `https://<地址>:4443` 能打开，Protocol 为 h2；网页版 VS Code 与远程页面的 WebSocket 正常；原 http 端口照常 | 待真机 |
 | 16d | 让助手回答里写 `**建议：**先…`、`**（北京时间）**的…`；问一个引用超过 12 条的问题 | 飞书里显示为加粗，看不到星号；(1)…(12) 大小一致 | 待真机 |
@@ -4173,7 +4188,7 @@ TraeX 与其他 ACP 的清理补验：
 | 16h | 在飞书话题里发起任务并设唤醒；在私聊里回复它的一条消息；私聊里先有一条无关的会议结论 | 唤醒结果回在该话题；之后的唤醒和汇报发在私聊并引用这件事自己的消息，不引用会议结论 | 待真机 |
 | 16i | 任务选型的总体偏好写明候选甲优先于乙，兜底顺序里乙在甲前；默认后端额度快用完时触发一次整理；规则指定的后端不可用时触发一次规则 | 详情有“自动选 AI：…；用不了时依次换 …”，改用甲并写“（决策模型按选型说明排的顺序）”；规则运行写“原指定的 AI（…）…，改用 …”；调了 `stay_quiet` 的运行即使后端收尾报错也是完成 | 待真机 |
 | 16j | 建一条文档变化规则盯一张电子表格，条件 `change.byOwner is false`，交给 Agent、直接回复、发到一个群；别人新增一行；本人改表格；Agent 用 `lark_write` 回写 | 群里出现回复（在对应消息的话题下并 @ 修改人）；本人改或只改格式不触发；回写后触发记录里有“由规则自己的回写引起，已跳过” | 待真机 |
-| 16k | 成员在自己的对话里让助手把一张图转成他自己文档里的画板；再让它改别人文档里的画板 | 自己的文档直接写入（`lark_write` 的 `whiteboard +update`，target 是文档链接），改完 `whiteboard +export` 能读回；别人的文档先给他发批准卡；命令里的画板不在 target 文档里时拒绝并说明 | `test/lark-cli-tools.test.ts`；待真机 |
+| 16k | 成员在自己的对话里让助手把一张图转成他自己文档里的画板；再让它改别人文档里的画板 | 自己的文档直接写入（`lark_write` 的 `whiteboard +update`，target 是文档链接），改完 `whiteboard +export` 能读回；别人的文档先给他发批准卡；命令里的画板不在 target 文档里时拒绝并说明 | `test/adapters/channels/lark/lark-cli-tools.test.ts`；待真机 |
 | 16k | 在飞书群里对助手说“这个群里有人 @ 我就通知我”；规则页看列表；把一条定时规则的所属空间改到另一个空间 | 规则的条件是这个群的 chat_id；列表显示所属空间或“全局”；挂在这条规则上的工作文件跟着到了新空间 | 待真机 |
 | 16l | 设置 → 安全 加一条 `acmectl`（参数 `^deploy`，需要审批）；让助手执行 `acmectl deploy x`；再在 Python 脚本里用 `subprocess` 调用 | 飞书收到审批卡片，90 秒内批准则执行；不批则以退出码 126 返回，之后批准会唤醒会话重跑；`acmectl status` 不受影响；脚本里的调用同样被拦 | Linux 待跑，真机待验 |
 | 16m | `diag` 看 `eventLoop`；检索进程空闲退出后再检索；改一个材料后检索 | 有 delay、stalls、slowestSync；`vector.load` 在有快照时是秒级；改动立刻反映，没有整份重读 | 待真机 |
@@ -4186,28 +4201,28 @@ TraeX 与其他 ACP 的清理补验：
 | 16r | 把一份已收进来的技术方案文档交给助手“跟进一下”，带上仓库；文档更新后在方案页点“重新评估” | 方案页列出作者的决定（文档没写的栏目显示“方案没写”）和问题 / 风险 / 改进 / 要问作者的，助手在对话里给出摘要；重新评估后版本号加一，上一版每条意见都有状态 | 测试覆盖（假 Agent）；真实模型待验 |
 | 16s | 对一条别人的分支 `review_branch`，带上 16r 的方案（或它所在的事项） | 方案正文和版本不变；每个决定下列出归属的文件和增删行数，“看 diff”只看这个决定的补丁；方案之外的文件单列；评审问题带 D 编号；负责人写了做了没有、偏差、意见现状 | 测试覆盖；真机待验 |
 | 16t | 不走方案的小交办结束后打开交办视图 | “需求点”“变更”标签照旧，另有“变更说明”标签（编码 Agent 交了的话），一两个决定写行为上的变化 | 测试覆盖 |
-| 16u | 用另一台设备的 Agent 交办编码（`omem tool --peer … delegate_code`），在工作区里改几个文件、提交一部分，先不 `finish`；打开这次交办的“变更”标签；在 VS Code 插件的“交办”里选它，点“修改单”标题栏的“看全部改动”和“和分支比较…” | 网页显示“这一轮还没交结果，下面是工作区现在的改动”，提交了的和没提交的（含新文件）都在，点“刷新”重新读；插件的多文件对比里是同样的文件，工作区打不开时两边从 omem 读；“和分支比较”只算提交了的 | 测试覆盖（`test/peer-code.test.ts`、`vscode/test`），真机待验 |
+| 16u | 用另一台设备的 Agent 交办编码（`omem tool --peer … delegate_code`），在工作区里改几个文件、提交一部分，先不 `finish`；打开这次交办的“变更”标签；在 VS Code 插件的“交办”里选它，点“修改单”标题栏的“看全部改动”和“和分支比较…” | 网页显示“这一轮还没交结果，下面是工作区现在的改动”，提交了的和没提交的（含新文件）都在，点“刷新”重新读；插件的多文件对比里是同样的文件，工作区打不开时两边从 omem 读；“和分支比较”只算提交了的 | 测试覆盖（`test/loops/coding/peer-code.test.ts`、`vscode/test`），真机待验 |
 | 16v | 在 VS Code 插件里选一个有方案的交办（或对照方案的分支评审） | 侧栏出现“方案”视图：每个决定一行，有文件数和增删行、偏差、没解决的意见数；点决定打开它自己的改动，展开点文件只看这个文件，“方案之外的改动”单列；点第一行打开网页的方案页 | 测试覆盖（`vscode/test`，交办的方案），分支评审的方案真机待验 |
-| 16w | 让助手盯一个机器人在的群（回复方式“直接回”），然后在群里 @ 机器人问一件事，再让同事在话题里 @ 机器人追问 | 每条 @ 只有一个运行、一条回复，回在提问的消息下面；盯群的会话里没有这两条消息；回复开头 @ 提问的人一次。本人回复同事的消息并 @ 机器人“帮他看下”时，回答里同时 @ 到那位同事 | 测试覆盖（`test/lark-answers.test.ts`），真机待验 |
-| 16x | 入会规则打开时进一场机器人进不去的会（没开“允许智能体加入”的通话），结束；再开一场机器人旁听的会，会上有人把一件事分给你 | 第一场只有“机器人没能入会”的通知，没有会议材料和纪要；第二场会后只写落到你头上的事和助手已经做的（事项、提醒时间），没有逐项复述；巡检在你开会期间不为会上讲的内容发通知 | 测试覆盖（`test/meeting-rules.test.ts`），会后说明和巡检的判断真机待验 |
+| 16w | 让助手盯一个机器人在的群（回复方式“直接回”），然后在群里 @ 机器人问一件事，再让同事在话题里 @ 机器人追问 | 每条 @ 只有一个运行、一条回复，回在提问的消息下面；盯群的会话里没有这两条消息；回复开头 @ 提问的人一次。本人回复同事的消息并 @ 机器人“帮他看下”时，回答里同时 @ 到那位同事 | 测试覆盖（`test/adapters/channels/lark/lark-answers.test.ts`），真机待验 |
+| 16x | 入会规则打开时进一场机器人进不去的会（没开“允许智能体加入”的通话），结束；再开一场机器人旁听的会，会上有人把一件事分给你 | 第一场只有“机器人没能入会”的通知，没有会议材料和纪要；第二场会后只写落到你头上的事和助手已经做的（事项、提醒时间），没有逐项复述；巡检在你开会期间不为会上讲的内容发通知 | 测试覆盖（`test/adapters/channels/lark/meeting-rules.test.ts`），会后说明和巡检的判断真机待验 |
 | 16y | 编码和功能评审默认都用同一家模型，评审轮换列表先同家后别家 | prefer 默认选第一个可用的别家模型，记录 reviews.independence；other / unknown 的默认模型不改，off 不换，本人指定和既有轮换不替换，外部评审为 null | 自动测试覆盖 |
 | 16z | 没有可用的别家模型，选择“换不了就标出来” | 照常完成评审；同家项显示徽标，轮次摘要和负责人材料各列“不算独立评审”的说明，负责人看到每项实际模型 | 自动测试覆盖；网页 1440 / 390 检查 |
 | 16aa | 同仓库近 30 天有历史采纳和驳回，本次已有两层、三层 follows 链 | 计划材料同时列本次和仓库历史统计，排除本次交办；深度 2 不列第三次清单，深度 3 列完整编号和标题链；复看裁决也列 | 自动测试覆盖 |
 | 16ab | 编码前检查提交 reuse，包含用法和差距 | 保存、计数，编码 / 评审 / 方案任务和网页卡片都显示“可以直接用的已有实现”；省略 reuse 兼容旧简报，超过 20 项拒收 | 自动测试覆盖；网页 1440 / 390 检查 |
-| 16ac | Agent 页打开一个档案，omem 工具点“按分组选择”：勾“查找与阅读材料”和“Wiki”整组，展开 Wiki 取消 `write_page`，再展开“记忆”只勾 `recall`，保存后重新打开 | 上方标签是两个“整组”（Wiki 标“排除 1 个”）和 `recall`；面板底下显示 `tools: [group:read, group:wiki, -write_page, recall]`，档案文件里也是这样；运行时有 Wiki 的读工具、没有 `write_page`，也没有 `submit_plan` 这类内置角色交结果的工具；手写一个不存在的分组保存被拒绝并列出可用分组 | `test/role-tools.test.ts`；2026-11-14 本机预览 1440 / 390 |
-| 16ad | 打开内置角色 wiki-planner：去掉 `move_page` 点“保存工具”；再点“恢复成角色自带的”；试着取消 `submit_plan`；打开 guest | 保存后角色仍是源码版本（没有复制成自定义），叠加里只有“去掉 move_page”，运行的工具里没有它；恢复后叠加清空；`submit_plan` 是锁住的，接口也拒绝（这个角色靠它交结果）；guest 只列出自带的只读工具，不能加减 | `test/role-tools.test.ts`；2026-11-14 本机预览 |
-| 16ae | 主助手（工具写的是整组）采纳一条“去掉 forget”的改进建议，再采纳一条“加上 forget”；一个没列工具的档案采纳“加上 remember” | 第一条之后工具清单多一个 `-forget`，运行里没有它；第二条之后排除去掉；没列工具的档案变成默认只读工具加 `remember`，不会只剩 `remember` | `test/role-tools.test.ts` |
-| 16af | 技能页对一个启用中的技能点“停用”；它带 `requires` 等其他 frontmatter；之后跑夜间复盘 | 技能变成停用（frontmatter 是 `status: draft`，页面上写“已停用”）、不在任何 Agent 的技能清单里，其余 frontmatter 原样保留并多一行 `tryout: false`；助手自己不会把它改回启用，给它提的版本在回放里赢了也不替本人采纳；再点“启用”后这行去掉 | `test/role-tools.test.ts` |
+| 16ac | Agent 页打开一个档案，omem 工具点“按分组选择”：勾“查找与阅读材料”和“Wiki”整组，展开 Wiki 取消 `write_page`，再展开“记忆”只勾 `recall`，保存后重新打开 | 上方标签是两个“整组”（Wiki 标“排除 1 个”）和 `recall`；面板底下显示 `tools: [group:read, group:wiki, -write_page, recall]`，档案文件里也是这样；运行时有 Wiki 的读工具、没有 `write_page`，也没有 `submit_plan` 这类内置角色交结果的工具；手写一个不存在的分组保存被拒绝并列出可用分组 | `test/kernel/agent/role-tools.test.ts`；2026-11-14 本机预览 1440 / 390 |
+| 16ad | 打开内置角色 wiki-planner：去掉 `move_page` 点“保存工具”；再点“恢复成角色自带的”；试着取消 `submit_plan`；打开 guest | 保存后角色仍是源码版本（没有复制成自定义），叠加里只有“去掉 move_page”，运行的工具里没有它；恢复后叠加清空；`submit_plan` 是锁住的，接口也拒绝（这个角色靠它交结果）；guest 只列出自带的只读工具，不能加减 | `test/kernel/agent/role-tools.test.ts`；2026-11-14 本机预览 |
+| 16ae | 主助手（工具写的是整组）采纳一条“去掉 forget”的改进建议，再采纳一条“加上 forget”；一个没列工具的档案采纳“加上 remember” | 第一条之后工具清单多一个 `-forget`，运行里没有它；第二条之后排除去掉；没列工具的档案变成默认只读工具加 `remember`，不会只剩 `remember` | `test/kernel/agent/role-tools.test.ts` |
+| 16af | 技能页对一个启用中的技能点“停用”；它带 `requires` 等其他 frontmatter；之后跑夜间复盘 | 技能变成停用（frontmatter 是 `status: draft`，页面上写“已停用”）、不在任何 Agent 的技能清单里，其余 frontmatter 原样保留并多一行 `tryout: false`；助手自己不会把它改回启用，给它提的版本在回放里赢了也不替本人采纳；再点“启用”后这行去掉 | `test/kernel/agent/role-tools.test.ts` |
 | 16ai | `~/.agents/skills`、`~/.claude/skills` 里有一批同前缀的技能（有的是链接）；Agent 页 → 技能 →“Agent 自带的技能”先点“看看会收哪些”，再打开接管 | 预览列出会收的技能和每个目录会留下的入口，文件不动；接管后技能出现在库里、列表按分组显示；两个目录里只剩 `omem` 和各组的总入口（Agent 自己以 `.` 开头的目录不动），材料在 `agent-skills/backup/<时间>/`；Claude Code 新会话里技能列表只有这几项，问一个组内技能能做的事时先读总入口再读那个技能 | `test/context/skills/agent-skills.test.ts`；真实 Agent 待验 |
 | 16ak | 自动整理打开，让某个工具升级装进两三个新技能（或改一个已接管技能的 description），等几分钟 | 出现一条“整理技能分组”的后台运行，新技能被放进合适的分组和用途（必要时新建分组并写说明），收到一条列出移动了什么的通知；之前在页面上“移动”过的技能和改过说明的分组保持原样；技能树和总入口随之更新 | `test/context/skills/agent-skills.test.ts`（整理角色的权限和要看的技能）；真实运行待验 |
 | 16al | Agent 页 → 技能：展开左侧树的一个大组和其中一个用途，点一个技能，再点顶上的分组名；然后在分组页点“移动”换一个用途 | 树按 分组 → 用途 → 技能 展开，选中的一支高亮；技能页顶上显示所在分组和用途，点了回到分组页并停在那一节，浏览器后退同样回去；移动后技能出现在新用途下 | 截图检查（1440 / 390） |
 | 16aj | 打开一个分组：写说明、给几个技能填用途、停用一个，再整组停用另一组；然后让原工具升级（重新装回同名技能）并等一次收取 | 总入口按用途分节、停用的不在其中；整组停用的总入口从目录里消失，主助手的技能目录里也没有这一组；装回的技能被收走，新版内容替换库里的，用途和停用保持；“撤销最近一次”后材料和链接回到原处、接管关闭 | `test/context/skills/agent-skills.test.ts` |
-| 16ag | 同仓库两个不同交办的问题由 Agent 提炼成相同约定；同交办续轮重复提议 | 续轮不算第二次；两个根交办后默认启用，只通知一次；自动启用关闭时待启用；本人关闭后不自动重开 | `test/code-lessons.test.ts` |
-| 16ah | 裁决一条和过去采纳问题相近的发现；另放同交办、驳回、其他仓库和超过 90 天的问题 | 材料只列符合范围的历史问题和已有约定；每问题最多两条，按仓库索引取最近 300 条；跨仓库证据和只读范围提议被拒绝 | `test/code-lessons.test.ts` |
-| 16ai | 新增行违反启用的模式约定（包括没有检查命令的仓库），旧行也有相同文字 | 只对新增行报告；glob、400 KB、二进制、5,000 行、500 字符和每约定 20 命中上限生效；同一 Check 失败并进入评审材料、运行页和失败检查修改项 | `test/code-lessons.test.ts`（含外部编码交回与宿主集成；ACP 用例在 Windows 跳过）；真实 Agent 待验 |
+| 16ag | 同仓库两个不同交办的问题由 Agent 提炼成相同约定；同交办续轮重复提议 | 续轮不算第二次；两个根交办后默认启用，只通知一次；自动启用关闭时待启用；本人关闭后不自动重开 | `test/loops/coding/code-lessons.test.ts` |
+| 16ah | 裁决一条和过去采纳问题相近的发现；另放同交办、驳回、其他仓库和超过 90 天的问题 | 材料只列符合范围的历史问题和已有约定；每问题最多两条，按仓库索引取最近 300 条；跨仓库证据和只读范围提议被拒绝 | `test/loops/coding/code-lessons.test.ts` |
+| 16ai | 新增行违反启用的模式约定（包括没有检查命令的仓库），旧行也有相同文字 | 只对新增行报告；glob、400 KB、二进制、5,000 行、500 字符和每约定 20 命中上限生效；同一 Check 失败并进入评审材料、运行页和失败检查修改项 | `test/loops/coding/code-lessons.test.ts`（含外部编码交回与宿主集成；ACP 用例在 Windows 跳过）；真实 Agent 待验 |
 | 16aj | 仓库空间设置添加、编辑、启用、关闭、删除约定，点击证据；评审引用 lesson:id | 手动添加启用，待启用优先显示，删除经页面内确认；来源打开交办；所有启用约定交给编码和各类评审，自己仓库的引用增加命中；接口只给本人 | 自动测试覆盖；1440 / 390 界面检查 |
 
-## 工作近况与人物卡（2026-11-11，docs/v2/work-state.md）
+## 工作近况与人物卡（2026-11-11，docs/v2/context/work-state.md）
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -4219,15 +4234,15 @@ TraeX 与其他 ACP 的清理补验：
 | 18f | 访客模式打开，让一个非用户在群里 @ 机器人问“小王负责什么” | 访客运行读不到 personal 空间（人物卡和近况） | 自动测试（空间与 read_page 拒绝） |
 | 18h | 个人空间里同一个人有 `people/名字`、`people/名字-<id 尾>`、`people/名字-<邮箱前缀>` 几张卡时立即运行“整理工作近况和人物卡” | 运行开头一条状态写出哪几张并到了 `people/名字-<邮箱前缀>`；旧路径打开到新页；新页有“合并进来的旧卡”一节，几张卡的“本人补充”合在一处；这一轮或有新消息的那一晚整理后这一节被并进正文并删掉 | 待验 |
 | 18g | 设置里关掉“把近况摘要带进……” | 巡检、分诊、对话里不再带近况；页面照常每晚整理 | 自动测试（分诊） |
-| 17a | 过程消息保持默认（只在完成和卡住时发），在飞书里让助手把一件要几轮的事 `own_topic` 交给某个档案，中途不说话 | 话题里有开题消息和一张进度卡；卡片随轮次原地更新（第几轮、谁在做什么、最近一步、运行记录链接），没有每轮的协调回复和 Agent 气泡；做完时出现一条结论（完整报告折叠在下面），卡片变成“已交回”；网页工作会话里能看到每轮的报告和标着只留在这里的协调回复 | 测试覆盖（`test/agent-work-progress.test.ts`、`test/agent-work.test.ts`），真机待验 |
+| 17a | 过程消息保持默认（只在完成和卡住时发），在飞书里让助手把一件要几轮的事 `own_topic` 交给某个档案，中途不说话 | 话题里有开题消息和一张进度卡；卡片随轮次原地更新（第几轮、谁在做什么、最近一步、运行记录链接），没有每轮的协调回复和 Agent 气泡；做完时出现一条结论（完整报告折叠在下面），卡片变成“已交回”；网页工作会话里能看到每轮的报告和标着只留在这里的协调回复 | 测试覆盖（`test/context/work/agent-work-progress.test.ts`、`test/context/work/agent-work.test.ts`），真机待验 |
 | 17b | 同上，中途主助手用 `ask_user` 问一件事；再在话题里回复一句补充要求；设置改成“全部发”后再来一次 | 提问那一轮的回复和卡片照常发出；回答你补充要求的那一轮照常发；“全部发”时每轮协调回复都发在话题里 | 测试覆盖；真机待验 |
 | 17c | 思考气泡分别设成“只在回答我的消息时”（默认）、“全部”、“关”，各在私聊里问一个问题并触发一次多 Agent 工作 | 默认：只有回答你那条消息的一轮有气泡，交办的 Agent 和主助手看报告没有；全部：都有；关：都没有，也不出“思考气泡暂不可用”的兜底卡片，只有“处理中”表情和最后的回答 | 测试覆盖；真机待验 |
-| 17d | 交办一个没有表格工具的档案去整理一张表，助手用 `extra_tools` 借给它 `lark_read`；再让助手借 `lark_write` | 第一次运行详情里这一轮的任务末尾写着借到的工具，它自己读表，不回头找助手；借 `lark_write` 被拒绝，助手改成自己写或让对方交回内容 | 测试覆盖（`test/agent-work-progress.test.ts`、`test/agent-work-lend.test.ts`），真实模型待验 |
-## 会话与运行的感知（docs/v2/awareness.md）
+| 17d | 交办一个没有表格工具的档案去整理一张表，助手用 `extra_tools` 借给它 `lark_read`；再让助手借 `lark_write` | 第一次运行详情里这一轮的任务末尾写着借到的工具，它自己读表，不回头找助手；借 `lark_write` 被拒绝，助手改成自己写或让对方交回内容 | 测试覆盖（`test/context/work/agent-work-progress.test.ts`、`test/context/work/agent-work-lend.test.ts`），真实模型待验 |
+## 会话与运行的感知（docs/v2/loops/awareness.md）
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 20a | 同事在一个盯着的群里 @ 本人问一件事（“有人找你”接手），几分钟内让盯群的那一批也处理到这条消息 | 后开始的那个运行的任务里有“同时在办的相关工作”，列出另一个运行的 id、谁、在哪个群、进行中或几点结束、结论一句；两边不各答一遍 | 测试覆盖（`test/awareness.test.ts`），真实模型待验 |
+| 20a | 同事在一个盯着的群里 @ 本人问一件事（“有人找你”接手），几分钟内让盯群的那一批也处理到这条消息 | 后开始的那个运行的任务里有“同时在办的相关工作”，列出另一个运行的 id、谁、在哪个群、进行中或几点结束、结论一句；两边不各答一遍 | 测试覆盖（`test/loops/chat/awareness.test.ts`），真实模型待验 |
 | 20b | 让助手设一个 20 分钟后查进展的唤醒；唤醒之前，本人在那个会话里补充“已经处理好了” | 唤醒那一轮准备发的回答先不发，运行详情有“发出前复核”；它改写后再发，或调用 `stay_quiet` 什么也不发；每次运行只复核一次 | 测试覆盖，真实模型待验 |
 | 20c | 同事 @ 本人后，“有人找你”的处理在查背景；本人此时在群里直接回复了那条消息 | 处理的结论不照发：要么改成“你已经回了……，还差……”，要么安静结束；飞书上不再收到重复的提醒 | 测试覆盖（假 Agent），真机待验 |
 | 20d | 盯群的一批在跑（会调几个工具），本人中途在群里说了一句和这件事有关的话 | 它下一次调用工具的结果末尾附了“本人刚说了”，同一句话只附一次；之后发通知不再被拦 | 测试覆盖 |
@@ -4235,7 +4250,7 @@ TraeX 与其他 ACP 的清理补验：
 | 20f | 在 20e 的网页会话里再问这件事 | 任务里有“这件事还在这些会话里进行”，写出群话题里最近说到哪；回答结合了群里的进展 | 测试覆盖，真实模型待验 |
 | 20g | 新开一个会话，提到一件已有事项的单号（如 PAY-1234）和相关的人 | 任务里有“可能是同一件事的在办事项”，列出那件事项和理由；助手确认后用 `materials_add` 关联，宿主不自动关联 | 测试覆盖，真实模型待验 |
 | 20h | 巡检正在查一件事时，本人在对话里直接问同一件事 | 这一轮看到巡检那一轮；需要时 `take_over_run` 停下它，拿到它最后写的、工作文件、碰过的事项，接着答而不重查；编码交办和评审不能这样接手 | 测试覆盖，真实模型待验 |
-## 经豆包发私聊（2026-11-11，docs/v2/mentions.md “经豆包发送”）
+## 经豆包发私聊（2026-11-11，docs/v2/loops/mentions.md “经豆包发送”）
 
 编号接着这一批用 19a 起（和第五节的 19a–19p 不是同一组）。
 
@@ -4251,45 +4266,45 @@ TraeX 与其他 ACP 的清理补验：
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 21a | 首页“等你回答”里有一个问题带很长的链接、八列的表格和一行很长的代码，分别在 1440 和 390 宽度打开首页、问答页和 `#/ui/<提问 id>` | 卡片不超出左栏，不盖住“后台运行”“最近保存”；长文字换行，表格和代码块在卡片内横向滚动；页面没有横向滚动条 | `node scripts/screens.ts` 截图看过；没有自动测试 |
-| 21b | 助手问了一个问题、那一轮结束；本人在同一个会话里接着说一件别的事 | 那个问题从网页消失，飞书卡片变成“需要你回答 · 已失效”和原因，没有按钮；还在 `wait_answer` 等着的问题不受影响，由那一轮的 Agent 用 `withdraw_ask` 撤回 | 测试覆盖（`test/ask-expiry.test.ts`）；飞书卡片待真机 |
+| 21b | 助手问了一个问题、那一轮结束；本人在同一个会话里接着说一件别的事 | 那个问题从网页消失，飞书卡片变成“需要你回答 · 已失效”和原因，没有按钮；还在 `wait_answer` 等着的问题不受影响，由那一轮的 Agent 用 `withdraw_ask` 撤回 | 测试覆盖（`test/kernel/asks/ask-expiry.test.ts`）；飞书卡片待真机 |
 | 21c | 交办里的 Agent 问了一个问题没人答，之后丢弃（或确认）这次交办；为某个事项做的运行问了问题，之后把事项标为完成 | 这些问题失效，原因分别是“发起它的交办已经结束”“它所属的事项已经关闭”；事项的通知记为已读；交办的修改项卡片仍由交办自己收尾 | 测试覆盖 |
 | 21d | 库里有 8 天前没人回答的提问、本人之后说过别的话的旧提问，升级后启动 | 启动日志有“失效的提问：…”，这些提问不再出现在“等你回答”；宿主的决定卡片（规则启用、评审计划）在工作还没结束时保留；`asks.staleDays` 设为 0 后不按天数失效 | 测试覆盖；常驻服务器上待看一次启动日志 |
-| 21e | 一条通知推到了飞书，一条没能推出去（比如飞书没连上），一条按免提醒规则没推 | 铃铛的数字只算没能推出去的那条；通知页三条都在，推过的标“已发到飞书”，按规则没推的标“没有推送” | 测试覆盖（`test/notify-read.test.ts`） |
+| 21e | 一条通知推到了飞书，一条没能推出去（比如飞书没连上），一条按免提醒规则没推 | 铃铛的数字只算没能推出去的那条；通知页三条都在，推过的标“已发到飞书”，按规则没推的标“没有推送” | 测试覆盖（`test/kernel/asks/notify/notify-read.test.ts`） |
 | 21f | 在飞书里引用回复一条通知卡片、对另一条回表情、点事项卡片上的“已处理”，再等一次巡检 | 这几条在网页上记为已读；lark-cli 能读到卡片已读状态时，读过没动的也记为已读（一次最多 50 条一个调用） | 测试覆盖（假 lark-cli）；机器人卡片的已读状态待真机 |
 | 21g | 升级后第一次启动 | 以前推到飞书的通知（有卡片 id 或事项、汇总卡片的记录）补记为已推送，启动日志有一行；之后的启动不再补 | 测试覆盖 |
 | 21h | 设汇总时点，通知工具传 `urgency: later`；没有新材料时等一次巡检 | 到时也释放；一两条照常发，三条以上一份清单。网页显示“稍后一起发”“已并入汇总”，汇总里的标题链接到各自详情 | 定向测试覆盖；真实渠道待验 |
-| 21i | 通知过 48 小时，分别回负面 / 正面或确认表情、点卡片、改事项、在来源群发言、先已知道、只读、不读 | negative 优先于 acted、known、read；acted 的动作限创建后 24 小时；静默、被替换、汇总清单不标；并入汇总的记 bundled；每轮最多 300 条 | `test/notify-outcome.test.ts`；手动建忽略规则本身不另作 negative 证据 |
-| 21i2 | 本人在别处发过同一单号的处理结论，后台随后通知；再试无共同线索、模型出错、未达门槛、提问或紧急通知 | 模型确认已知的条目留在网页、标记未推送并统计为 known，飞书汇总也跳过；无共同线索不调用模型，其余样例照常投递 | `test/owner-notification-knowledge.test.ts`，假飞书与模型替身 |
+| 21i | 通知过 48 小时，分别回负面 / 正面或确认表情、点卡片、改事项、在来源群发言、先已知道、只读、不读 | negative 优先于 acted、known、read；acted 的动作限创建后 24 小时；静默、被替换、汇总清单不标；并入汇总的记 bundled；每轮最多 300 条 | `test/kernel/asks/notify/notify-outcome.test.ts`；手动建忽略规则本身不另作 negative 证据 |
+| 21i2 | 本人在别处发过同一单号的处理结论，后台随后通知；再试无共同线索、模型出错、未达门槛、提问或紧急通知 | 模型确认已知的条目留在网页、标记未推送并统计为 known，飞书汇总也跳过；无共同线索不调用模型，其余样例照常投递 | `test/kernel/asks/notify/owner-notification-knowledge.test.ts`，假飞书与模型替身 |
 | 21j | 有至少 5 条已标注的巡检提醒或某会话提醒，再巡检、整理聊天、触发有人找你 | 巡检预筛与任务、聊天整理与分诊看到近 30 天的反应句子，少于 5 条不加 | 巡检与整理 handler、分诊材料定向测试；真实模型质量待验 |
-| 21k | 数据页“omem 自己”一栏的“提醒”一节，找至少发 8 条且从未处理的会话，点“这个会话以后不提醒” | 确认后创建免提醒规则，保留“点名我或限时的事除外”；统计与写规则接口只给本人 | `test/notification-settings.test.ts`；1440 / 390 浏览器确认写入规则，浅色 / 深色无页面溢出 |
-| 21l | 设置 → 安全 → 工具审批，工具选做完告诉我；再改每次问我并连续批准到门槛，选“直接做，做完告诉我” | report 调用不等审批，留一条含工具和结果的 later；ask 仍等；提议只出现一次，同意后移入 report；对比运行和已批准调用不重复告知；强制审批插件不可改档 | `test/asks.test.ts`；浏览器改档位、阈值通过，1440 / 390 浅色 / 深色无页面溢出；真实渠道待验 |
-| 21m | 对“做完告诉我”的工具汇报回负面表情；重复送达同一表情，再批准一次调用 | 立即改回每次先问、连续批准次数从零重算，原审批记录保留；只留一条 later 告知，可在设置 → 安全改回；不生成忽略规则 | `test/notify-reactions.test.ts`、`test/approval-ladder.test.ts`；真实渠道待验 |
-| 21n | 对普通通知回负面表情，同一条连续回两次；另试紧急通知、别人的表情、一次性事件；在数据页“omem 自己”一栏的“提醒”一节关闭从负面表情学习 | 普通通知只调用一次既有模型路径，通知记录规则并 later 告知一次；通知页能查看、删除规则；紧急、非本人反应、关开关不学，一次性事件不建规则也不告知；工具汇报的审批回退不受开关影响 | `test/notify-reactions.test.ts`、`test/notification-settings.test.ts`；真实模型、渠道待验 |
-| 21o | 服务恢复后，给超过 48 小时的工具汇报或普通通知补入未撤回的本人负面表情，再标注结果 | negative 标注同时补做审批回退或忽略规则学习；已处理的反应不重复降档、学习或告知 | `test/notify-outcome.test.ts`；停机期间须已保存到 feedback，未被飞书重送的事件不在此补采 |
-| 21p | 设 09:30 汇总，09:15 本人离开飞书会议或会议结束（含未安排旁听）；会后再生成一条 later，到 09:30 | 已攒通知立即释放；新的一条仍在 09:30 发，不被会后释放占用时段；本次不增加会中扣留策略 | `test/meeting-rules.test.ts`；真实渠道待验 |
+| 21k | 数据页“omem 自己”一栏的“提醒”一节，找至少发 8 条且从未处理的会话，点“这个会话以后不提醒” | 确认后创建免提醒规则，保留“点名我或限时的事除外”；统计与写规则接口只给本人 | `test/kernel/asks/notify/notification-settings.test.ts`；1440 / 390 浏览器确认写入规则，浅色 / 深色无页面溢出 |
+| 21l | 设置 → 安全 → 工具审批，工具选做完告诉我；再改每次问我并连续批准到门槛，选“直接做，做完告诉我” | report 调用不等审批，留一条含工具和结果的 later；ask 仍等；提议只出现一次，同意后移入 report；对比运行和已批准调用不重复告知；强制审批插件不可改档 | `test/kernel/asks/asks.test.ts`；浏览器改档位、阈值通过，1440 / 390 浅色 / 深色无页面溢出；真实渠道待验 |
+| 21m | 对“做完告诉我”的工具汇报回负面表情；重复送达同一表情，再批准一次调用 | 立即改回每次先问、连续批准次数从零重算，原审批记录保留；只留一条 later 告知，可在设置 → 安全改回；不生成忽略规则 | `test/kernel/asks/notify/notify-reactions.test.ts`、`test/kernel/asks/approval-ladder.test.ts`；真实渠道待验 |
+| 21n | 对普通通知回负面表情，同一条连续回两次；另试紧急通知、别人的表情、一次性事件；在数据页“omem 自己”一栏的“提醒”一节关闭从负面表情学习 | 普通通知只调用一次既有模型路径，通知记录规则并 later 告知一次；通知页能查看、删除规则；紧急、非本人反应、关开关不学，一次性事件不建规则也不告知；工具汇报的审批回退不受开关影响 | `test/kernel/asks/notify/notify-reactions.test.ts`、`test/kernel/asks/notify/notification-settings.test.ts`；真实模型、渠道待验 |
+| 21o | 服务恢复后，给超过 48 小时的工具汇报或普通通知补入未撤回的本人负面表情，再标注结果 | negative 标注同时补做审批回退或忽略规则学习；已处理的反应不重复降档、学习或告知 | `test/kernel/asks/notify/notify-outcome.test.ts`；停机期间须已保存到 feedback，未被飞书重送的事件不在此补采 |
+| 21p | 设 09:30 汇总，09:15 本人离开飞书会议或会议结束（含未安排旁听）；会后再生成一条 later，到 09:30 | 已攒通知立即释放；新的一条仍在 09:30 发，不被会后释放占用时段；本次不增加会中扣留策略 | `test/adapters/channels/lark/meeting-rules.test.ts`；真实渠道待验 |
 
 ## 口语练习并入英语练习；`omem peer open` 下的插件页面（2026-11-11）
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 22a | 配好语音模型（设置 → 后端与模型 → 语音）；英语练习 → 新练习 → “口语对话”，选“餐厅点餐”，写上想练的说法，点“开始对话”；说几句，中途用中文问“少冰怎么说”；点“结束” | 浏览器问一次麦克风（omem 的地址，不是插件页面）；页面顶上出现“英语练习正在使用麦克风”和“结束”；对方先开口，卡片里两边的话实时出现；结束后卡片显示“陪练在写评价”，一两分钟后出现水平、四项分数和评价，右侧“学习情况”多出“口语”一行，说错的说法进了薄弱点 | 测试覆盖接口、判分和画像（`test/plugin-voice.test.ts`）；浏览器里用假语音模型（本地 WebRTC 对端）走通了开始、实时转写、结束、交给陪练，1440 和 390 宽度无横向溢出；真实 GPT-Live / Realtime 待验 |
+| 22a | 配好语音模型（设置 → 后端与模型 → 语音）；英语练习 → 新练习 → “口语对话”，选“餐厅点餐”，写上想练的说法，点“开始对话”；说几句，中途用中文问“少冰怎么说”；点“结束” | 浏览器问一次麦克风（omem 的地址，不是插件页面）；页面顶上出现“英语练习正在使用麦克风”和“结束”；对方先开口，卡片里两边的话实时出现；结束后卡片显示“陪练在写评价”，一两分钟后出现水平、四项分数和评价，右侧“学习情况”多出“口语”一行，说错的说法进了薄弱点 | 测试覆盖接口、判分和画像（`test/kernel/modules/providers/plugin-voice.test.ts`）；浏览器里用假语音模型（本地 WebRTC 对端）走通了开始、实时转写、结束、交给陪练，1440 和 390 宽度无横向溢出；真实 GPT-Live / Realtime 待验 |
 | 22b | 没配语音模型时选“口语对话” | 卡片里说明去 设置 → 后端与模型 → 语音 配置，有“打开语音设置”按钮，“开始对话”不可点；导航里没有单独的“口语” | 截图核对（`english-speaking-setup`） |
 | 22c | 一次口语练习评价完后点“再练一次”；在同一会话里对陪练说“换个难一点的场景” | 同一会话里多一张口语卡片并直接开始；陪练可以用 `english_speaking` 放一张新场景的卡片 | 待验（接口有测试；陪练自己放卡片要真实模型） |
-| 22d | 在一台电脑上 `omem peer open <设备>` 打开经中间设备转发的另一台设备的网页，进英语练习 | 页面正常加载（控制台没有 `blocked by CORS policy`）；样式、SDK、流都正常；中间设备是 2026-11-07 之前的版本也一样 | 页面文件和 SDK 测试覆盖（`test/peer-plugin-page.test.ts`，两级转发和丢了跨域头的旧中间设备）；流只测了路径判断；真机待验 |
+| 22d | 在一台电脑上 `omem peer open <设备>` 打开经中间设备转发的另一台设备的网页，进英语练习 | 页面正常加载（控制台没有 `blocked by CORS policy`）；样式、SDK、流都正常；中间设备是 2026-11-07 之前的版本也一样 | 页面文件和 SDK 测试覆盖（`test/kernel/peers/peer-plugin-page.test.ts`，两级转发和丢了跨域头的旧中间设备）；流只测了路径判断；真机待验 |
 | 22e | 插件页面（沙箱里）自己调 `voice/realtime/secret`；清单没写 `voice: true` 的插件调 `omem.voice()` | 外壳拒绝转发，页面拿不到临时凭证；没声明的插件被拒（403 / “没有声明语音”） | 测试覆盖 |
 
 ## 材料页：仓库并进目录树、筛选重排、滚到底不再反复加载（2026-11-12）
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 25a | 选一个挂了十几个仓库、共几千份材料的业务空间，打开材料页，把目录树滚到底并继续滚几下（窗口约 1060 宽） | 底部不闪、不出现反复的“加载中”；网络面板里没有 `/api/sources?…offset=` 的请求，只有展开目录时的 `/api/sources/tree` | 本地演示数据验证（5000 份、15 个仓库，慢速接口下旧版 11 次请求、新版 0 次）；`test/sources-web.test.ts` |
+| 25a | 选一个挂了十几个仓库、共几千份材料的业务空间，打开材料页，把目录树滚到底并继续滚几下（窗口约 1060 宽） | 底部不闪、不出现反复的“加载中”；网络面板里没有 `/api/sources?…offset=` 的请求，只有展开目录时的 `/api/sources/tree` | 本地演示数据验证（5000 份、15 个仓库，慢速接口下旧版 11 次请求、新版 0 次）；`test/context/sources/sources-web.test.ts` |
 | 25b | 不选空间（所有空间）的平铺列表滚到底 | 每到底只加载一页；全部加载完或某页返回空后不再请求；底部那一行高度不变，页面不跳 | 测试覆盖（`shouldLoadMore`） |
 | 25c | 同 25a 的业务空间 | 顶部没有仓库按钮；树里有“仓库 · 份数”目录，默认折叠，展开后每个仓库一行（代码图标、份数，按名称排序），再展开是路径树，点文件打开材料；悬停仓库名看到本地路径 | 本地演示数据验证 |
 | 25d | 仓库那一行点菜单 → “单独打开” | 左上角切到这个仓库空间，列表顶部有“属于 业务空间”，点它回到业务空间的目录树（展开状态还在） | 本地演示数据验证 |
 | 25e | 类型选“代码”、关注程度选“重点”、输入关键词 | 计数和仓库目录跟着变：选“重点”时没有重点材料的仓库不显示；只选“代码”时只剩仓库目录 | 本地演示数据验证 |
 | 25f | 在 1440、1060、390 宽度打开材料页 | 标题“材料”不换行，整理 / 知识库 / 同步 / 保存在列表栏里是图标按钮（有悬停说明）、手机上带文字；筛选区两行：关键词 + 类型下拉，关注程度下拉（带份数）+“待复核”；没有横向溢出；手机上没选材料时列表占满屏，选了之后列表在上、详情在下 | 本地截图检查 |
 | 25g | 点“待复核” | 列表换成待复核清单，按钮变成“回到目录”，关注程度下拉变灰；再点回到目录树 | 本地演示数据验证 |
-## 代码索引：基线、跟的分支与临时索引（2026-11-12，docs/v2/code-index.md）
+## 代码索引：基线、跟的分支与临时索引（2026-11-12，docs/v2/context/code-index.md）
 
 用 `test/kernel/space-sync-identities.test.ts` 在临时仓库核对成员权限。
 
@@ -4301,7 +4316,7 @@ TraeX 与其他 ACP 的清理补验：
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 24a | 部署后第一次启动；看日志和 设置 → 定时任务 | 有“打开了每小时同步代码仓库”（之前从没运行过时）和“清理了 N 个过期的分支或交办索引”；`repo-sync` 是开的 | 测试覆盖（`test/code-index.test.ts`）；真机待验 |
+| 24a | 部署后第一次启动；看日志和 设置 → 定时任务 | 有“打开了每小时同步代码仓库”（之前从没运行过时）和“清理了 N 个过期的分支或交办索引”；`repo-sync` 是开的 | 测试覆盖（`test/context/sources/code-index.test.ts`）；真机待验 |
 | 24b | 设置 → 空间 → 一个仓库（目录停在功能分支上）→ 代码索引，点“按基线分支”；再问一个只有功能分支上才有的函数 | 立即同步一次，状态写“基线 origin/<默认分支> 的提交 …”；检索查不到功能分支独有的代码，回答头部“代码来自”写基线；以前引用这个仓库文件的 Wiki 链接仍能打开同一个材料 | 测试覆盖；真机待验 |
 | 24c | 远端默认分支上有人推了一个提交，等一个整点（或点“立即同步”） | 只重读改过的文件（运行事件“新增 0，更新 N”）；状态里的提交和“上次拉取”更新；没有新提交的整点不排同步 | 测试覆盖；真机待验 |
 | 24d | 一个大仓库的两个子目录各是一个空间；触发一次 `repo-sync` | 每个仓库只有一次 `git fetch`；两个空间各自只重读自己目录下变了的文件 | 测试覆盖 |
@@ -4309,16 +4324,16 @@ TraeX 与其他 ACP 的清理补验：
 | 24f | 在“跟的分支”里加一个功能分支；之后问“这个分支上 X 是怎么写的” | 每小时和基线一起刷新这个分支的索引；助手带 `branch` 查，回答说明依据是这个分支的哪个提交 | 测试覆盖（刷新与不过期）；助手的行为真机待验 |
 | 24g | 主助手用 `search(space: "*")` 查一个只在某次交办改动里出现的名字；再在这次交办的评审运行里查 | 前者查不到交办的改动；后者查得到，并替代仓库里的同名文件 | 测试覆盖 |
 | 24h | 确认（或丢弃）一个续过几轮的交办；看空间表里 `wt-` 开头的空间；按提交 sha 评审一个提交，3 天后看 | 这次交办所有轮次的 `wt-` 空间都删了；sha 的分支索引在第 4 天的整点被清掉 | 测试覆盖 |
-| 24i | 在一个几千个文件的仓库里交办一次改很多文件的（或给大分支建索引），确认交办；期间在网页上翻页、在飞书问一句 | 网页和飞书照常回应，服务日志里没有几十秒以上的“事件循环卡了 … delete from chunks”；空间表里那个 `wt-` 空间过一会儿才消失；中途重启服务，启动后接着删完 | `test/code-worktrees.test.ts` |
+| 24i | 在一个几千个文件的仓库里交办一次改很多文件的（或给大分支建索引），确认交办；期间在网页上翻页、在飞书问一句 | 网页和飞书照常回应，服务日志里没有几十秒以上的“事件循环卡了 … delete from chunks”；空间表里那个 `wt-` 空间过一会儿才消失；中途重启服务，启动后接着删完 | `test/loops/coding/git/code-worktrees.test.ts` |
 | 24i | 设置 → 空间 → 仓库 → 代码索引 → “变更通知令牌…”，用它调用 `POST /api/code-index/notify`（`{"repo": "<仓库地址>", "branch": "main"}`）；再用它调用 `GET /api/spaces` | 前者返回 202 和匹配的空间，随即拉取并按需排同步；后者 401；没带令牌或令牌错也是 401 | 测试覆盖；真机待验 |
-| 24j | 给一个分支建索引，让助手据它写一份方案或记忆（引用分支里的文件）；把分支合进主干并删掉分支，等下一次整点同步 | 方案和记忆里的 `src:` 引用照样能打开，打开的是仓库里同路径的文件；没合并就删掉的分支，引用显示材料不存在 | 测试覆盖（`test/branch-review.test.ts`）；真机待验 |
+| 24j | 给一个分支建索引，让助手据它写一份方案或记忆（引用分支里的文件）；把分支合进主干并删掉分支，等下一次整点同步 | 方案和记忆里的 `src:` 引用照样能打开，打开的是仓库里同路径的文件；没合并就删掉的分支，引用显示材料不存在 | 测试覆盖（`test/loops/coding/review/branch-review.test.ts`）；真机待验 |
 ## 材料从个人空间归位（2026-11-12）
 
-设计在 docs/v2/archive-routing.md。
+设计在 docs/v2/loops/archive-routing.md。
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 26a | 采集一篇飞书文档：它所在的知识库已在 材料 → 知识库 里归入项目 A，同目录已有文档在项目 A；再采集一篇只在绑定项目 B 的群里被贴过链接的文档 | 不用规则，整理运行（整理不读的由归属判断运行）把前一篇放进项目 A、后一篇放进项目 B；运行页的任务材料里有 `evidence`（知识库、同目录、贴过它的群）；材料详情的“换空间”历史写着依据 | 测试覆盖（`test/homing-agent.test.ts`，假 Agent 走真实 ACP + MCP）；真实模型待验 |
+| 26a | 采集一篇飞书文档：它所在的知识库已在 材料 → 知识库 里归入项目 A，同目录已有文档在项目 A；再采集一篇只在绑定项目 B 的群里被贴过链接的文档 | 不用规则，整理运行（整理不读的由归属判断运行）把前一篇放进项目 A、后一篇放进项目 B；运行页的任务材料里有 `evidence`（知识库、同目录、贴过它的群）；材料详情的“换空间”历史写着依据 | 测试覆盖（`test/context/sources/import/homing-agent.test.ts`，假 Agent 走真实 ACP + MCP）；真实模型待验 |
 | 26b | 一篇读书笔记（没有旁证）和一篇同时被项目 A 页面、项目 B 事项引用的草稿交给归档 | 读书笔记留在个人空间（确实个人）；草稿留在个人空间，出现在 归档规则 → 从个人空间归位 →“判断不了，等你定”，写着可能的空间 | 测试覆盖 |
 | 26c | 一份留在个人空间的材料后来被项目 B 的 Wiki 页面引用；点“现在检查”（或等 01:40） | 它排进重判队列最前面，交给归档运行时带 `again`（为什么又看它），这次归进项目 B；再点一次“现在检查”不建新的归档运行 | 测试覆盖 |
 | 26d | 每晚份数选 20；有 30 份个人空间材料各被业务页面引用 | 一次检查只交出 20 份，其余显示在“排队”里，下一晚接着 | 测试覆盖（预算 2） |
@@ -4330,7 +4345,7 @@ TraeX 与其他 ACP 的清理补验：
 | 26j | 关掉“AI 判断属于业务空间时直接移过去”，让归档运行判断一份明显属于项目 A 的材料 | 不移动；“等你定”里显示“AI 建议：项目 A” | 测试覆盖 |
 | 26k | 项目 A 有一位只读成员；项目 A 的页面引用了个人空间、项目 B（成员不在其中）和项目 A 自己的材料；在“从个人空间归位”里选项目 A | 列出个人空间和项目 B 的两份（各 1 位用户打不开），项目 A 自己的不列；按合并前旧 id 引用的也认得；只有本人能读的空间什么都不报；点“送去重新判断”只把个人空间那份排到最前 | 测试覆盖 |
 | 26l | 材料被移到项目 A 后：在项目 A 检索、按 `src:` 打开、页面引用、群里再贴一次链接、再次采集 | 都找到同一份（id、行号不变）；个人空间里检索不到；再次采集更新原来那份，不在个人空间里新建 | 测试覆盖（检索、读取、再次采集）；群里再贴链接一天内不重读的判断未单独测 |
-## Wiki 生成时的检查与核对（2026-11-11，docs/v2/wiki-verify.md）
+## Wiki 生成时的检查与核对（2026-11-11，docs/v2/context/wiki-verify.md）
 
 重点文档覆盖（2026-11-15）：
 
@@ -4343,7 +4358,7 @@ TraeX 与其他 ACP 的清理补验：
 | 23cov-e | Wiki 顶部展开重点文档统计，点“现在写这几份”；以只读成员请求两个 coverage 路由 | 前 20 份显示信号，手动只排当前空间且受每空间额度限制；只读成员均 403；写者不能跨空间 | 权限与选取专项测试覆盖；虚构数据的 1440 / 390 展开列表、额度设置及按钮交互检查通过，无横向溢出 |
 | 23cov-f | 在 设置 → 定时任务 点开“重点文档补写”那一行，把每晚额度改 0，再手动补写；peer 执行 wiki-coverage | 自动不排；手动仍可排最多 perSpace 份，perSpace 为 0 时也暂停；peer 只返回各空间数字 | 专项测试覆盖 |
 
-验证：`npx vitest run test/wiki-coverage.test.ts test/permissions.test.ts --maxWorkers=2 --configLoader native --cache=false` 通过 2 个文件、21 项测试；`npx tsc --noEmit -p .` 通过。默认 Vitest 配置加载和 Vue 全局类型生成试图写共享 node_modules，被环境拒绝；Vitest 改用 native 且关闭缓存，Vue 通过临时继承配置把 globalTypesPath 放在工作区后运行 `npx vue-tsc --noEmit -p web/tsconfig.coverage-check.json` 通过，临时配置与生成文件用后删除。覆盖统计加候选排序共 6 次集合查询，50 份候选回归核实不读 text、runs、chunks，链接和消息关联均使用索引。`node scripts/screens.ts` 用虚构数据检查 Wiki 和定时任务设置的 1440 / 390 视口，临时截图用后删除。未运行真实写作、全量测试和完整 check。
+验证：`npx vitest run test/context/wiki/wiki-coverage.test.ts test/kernel/identity/permissions.test.ts --maxWorkers=2 --configLoader native --cache=false` 通过 2 个文件、21 项测试；`npx tsc --noEmit -p .` 通过。默认 Vitest 配置加载和 Vue 全局类型生成试图写共享 node_modules，被环境拒绝；Vitest 改用 native 且关闭缓存，Vue 通过临时继承配置把 globalTypesPath 放在工作区后运行 `npx vue-tsc --noEmit -p web/tsconfig.coverage-check.json` 通过，临时配置与生成文件用后删除。覆盖统计加候选排序共 6 次集合查询，50 份候选回归核实不读 text、runs、chunks，链接和消息关联均使用索引。`node scripts/screens.ts` 用虚构数据检查 Wiki 和定时任务设置的 1440 / 390 视口，临时截图用后删除。未运行真实写作、全量测试和完整 check。
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -4360,20 +4375,20 @@ TraeX 与其他 ACP 的清理补验：
 | 23k | 让它为一个材料很多的主题写一页 | 不会出现超过 6000 字的页面：超长的在核对时被退回拆成同目录下的几页，开头那页留结论和链接；某天谁说了什么这类内容变成结论或不出现 | 测试覆盖（篇幅），拆页和流水记录的判断真实模型待验 |
 | 23m | 升级一个页尾有“还没查清”一节的库，启动后打开 Wiki | 运行页有一次“迁移旧页面的‘还没查清’到未决问题”；那些页面正文里没有这一节，其余文字不变，材料变化的提示还在；页面历史里多一个提交；左侧出现“N 个未决问题”，清单顶部写着从多少页移出了多少个问题；重启后不再迁移 | 测试覆盖 |
 | 23n | 打开 23m 的清单，点“让助手先查一遍” | 排一次“查清未决问题”，查清的写进页面、清单里变成已解决；查不到的标成“查过，材料里没有”，带上查过哪里、该问谁 | 测试覆盖（假 Agent），真实模型待验 |
-| 23n1 | 定时任务“Wiki 未决问题”（每天 05:40）跑一次：有 45 天没人读的页面上的旧问题，另有几个空间各有未决问题 | 旧 open 问题无阅读则 lapsed，不进默认清单和计数，可筛选、重开；其余按页面 30 天阅读次数、再重要性和时间取 `wiki.questions.nightly` 个，每个空间排一次调查（运行的 input 带 `nightly` 日期）；同一晚再跑，已查过或正在查的空间不再排；上次查过没结果的问题，超过 30 天、页面近 30 天还有人读时也在候选里，排在同样热度的没查过的问题后面 | `test/wiki-question-backlog.test.ts` |
+| 23n1 | 定时任务“Wiki 未决问题”（每天 05:40）跑一次：有 45 天没人读的页面上的旧问题，另有几个空间各有未决问题 | 旧 open 问题无阅读则 lapsed，不进默认清单和计数，可筛选、重开；其余按页面 30 天阅读次数、再重要性和时间取 `wiki.questions.nightly` 个，每个空间排一次调查（运行的 input 带 `nightly` 日期）；同一晚再跑，已查过或正在查的空间不再排；上次查过没结果的问题，超过 30 天、页面近 30 天还有人读时也在候选里，排在同样热度的没查过的问题后面 | `test/context/wiki/wiki-question-backlog.test.ts` |
 | 23o | 生成一个有几十处拿不准的空间的 Wiki | 生成结束只有网页通知里一条记录，写着自己查清了几个、有几个点留在未决问题清单里；没有卡片；在清单里点“我知道答案”回答一个，那一页被重写，问题变成已解决 | 测试覆盖 |
 | 23p | 用只读成员的账号打开有未决问题的页面 | 页面和右栏都看不到未决问题，左侧没有“未决问题”入口 | 测试覆盖（接口），网页待真机 |
 | 23q | 清单里点“重新核对已有页面（10 页）” | 排 10 个写作运行（没核对过的、最久没改的先），每页经过核对后发布，一条通知；再点一次换下一批 | 测试覆盖（排队），真实模型待验 |
-| 23r | Wiki 页面点“这页有错”，同一弹窗填哪里不对、应该是什么；也在对话里指出另一页的错误 | 记录指正原话、提出者与最后写入的运行类型，原页经过写作核对；只读或本次范围外的空间拒绝 | `test/wiki-corrections.test.ts`、`test/permissions.test.ts`；网页 1440 / 390 已检查双字段、返回焦点和无横向溢出 |
-| 23s | 空间里有同类运行近 90 天写的页、另一类运行写但搜索命中的页，另有过期、其他空间、不同目录页面 | 同目录优先，原页排除，总数最多 `wiki.corrections.sweep`（默认 15）；同类错误退回写作核对，无问题的不写；检查数、已改数及排查运行可见，仅一条 later 汇总，0 页不通知，未改成不计已改 | `test/wiki-corrections.test.ts`；真实模型待验 |
-| 23t | 指正后再次写作、抽检本空间，再核对另一空间 | 本空间每次核对带最近 20 条“本人指正过的错误”，每条单行最多 200 字符；其他空间不带这条指正。排查设 0 仍改原页并保留记录，不发空汇总 | `test/wiki-corrections.test.ts` |
+| 23r | Wiki 页面点“这页有错”，同一弹窗填哪里不对、应该是什么；也在对话里指出另一页的错误 | 记录指正原话、提出者与最后写入的运行类型，原页经过写作核对；只读或本次范围外的空间拒绝 | `test/context/wiki/wiki-corrections.test.ts`、`test/kernel/identity/permissions.test.ts`；网页 1440 / 390 已检查双字段、返回焦点和无横向溢出 |
+| 23s | 空间里有同类运行近 90 天写的页、另一类运行写但搜索命中的页，另有过期、其他空间、不同目录页面 | 同目录优先，原页排除，总数最多 `wiki.corrections.sweep`（默认 15）；同类错误退回写作核对，无问题的不写；检查数、已改数及排查运行可见，仅一条 later 汇总，0 页不通知，未改成不计已改 | `test/context/wiki/wiki-corrections.test.ts`；真实模型待验 |
+| 23t | 指正后再次写作、抽检本空间，再核对另一空间 | 本空间每次核对带最近 20 条“本人指正过的错误”，每条单行最多 200 字符；其他空间不带这条指正。排查设 0 仍改原页并保留记录，不发空汇总 | `test/context/wiki/wiki-corrections.test.ts` |
 | 23u | 让核对角色某一轮不交结论就结束（或它的后端出错）一次；再让它连着两次都这样 | 第一种：同一轮自动再核一次，页面照常核对、发布；第二种：页面照常发布，右栏“核对”显示“没有核对完”，通知不推送、正文一句“N 页这次没有核对完…留给夜间抽检再核”，当晚抽检把这页排在最前 | 测试覆盖（假 Agent） |
 | 23v | 核对连着两轮指出同一句话和材料对不上，写作没有改掉 | 页面照常发布；一条不急的通知（随当天的汇总），标题“Wiki「空间」有 1 页的说法和材料对不上，写作没改掉”，正文是那一页的标题链接和一句问题，说明可以点“这页有错”或不处理；只在最后一轮才提的问题不通知 | 测试覆盖（假 Agent） |
 | 23w | 升级一个还开着几张“Wiki 写作时查不清的 N 个问题”卡片的库并启动 | 这些卡片在飞书里变成“已失效”的记录并写明原因；每日卡片的“等你处理”里不再有它们；问题都还在未决问题清单里（原来“已经问你”的变成“查过，材料里没有”）；再重启一次没有变化 | 测试覆盖（清理逻辑），飞书卡片的样子待真机 |
 | 23x | 访客（非用户）在群里问一个落在某页未决问题上的事 | 回答里说明这一点还没确认，不猜；访客运行看不到问题 id，也调不了 `answer_wiki_question` | 测试覆盖（工具输出和权限），真实模型待验 |
 | 23l | 让写作者在页面里画一张节点文字带括号的流程图（不加引号）；打开一页已有的流程图页面；服务更新后不刷新旧标签页，再打开一个没打开过的页面 | 写入被拒，提示第几张图、第几行和加双引号的写法；已有的流程图正常画出；画不出来的图显示“这张图没画出来”、靠左的源码和“重试”；旧标签页切页面时自动刷新一次 | 测试覆盖（写入检查），网页 1440 / 390 截图看过；更新后的刷新待真机 |
 
-## 同事在飞书里看得到的，在 omem 里也搜得到（2026-12-02，multi-user.md “按飞书权限放开”）
+## 同事在飞书里看得到的，在 omem 里也搜得到（2026-12-02，kernel/multi-user.md “按飞书权限放开”）
 
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -4400,7 +4415,7 @@ TraeX 与其他 ACP 的清理补验：
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 26m | 在个人空间有几千份文档、消息几十万行的库上点“现在检查”，同时在另一个标签页翻材料页、发一个问题 | 按钮马上变成“检查中…”，页面显示正在做哪一步和进度；别的页面和问答照常响应；检查完显示用时和结果；再点一次不另起一个 | 规模测试覆盖（`test/homing-scale.test.ts`：主线程最长占用约 0.1 秒，总用时约 1 秒）；真实库待验 |
+| 26m | 在个人空间有几千份文档、消息几十万行的库上点“现在检查”，同时在另一个标签页翻材料页、发一个问题 | 按钮马上变成“检查中…”，页面显示正在做哪一步和进度；别的页面和问答照常响应；检查完显示用时和结果；再点一次不另起一个 | 规模测试覆盖（`test/context/sources/import/homing-scale.test.ts`：主线程最长占用约 0.1 秒，总用时约 1 秒）；真实库待验 |
 | 26n | 检查超过 5 分钟 | 自己停下，“上次检查”写着到了时间上限；下一次（每晚或手动）从队列和读消息的进度接着做 | 测试覆盖（时间上限设为 0） |
 | 26o | 升级前就采集过的群消息里贴过一份个人空间文档的链接；跑一次检查后让它交给归档 | 检查先把旧消息里的文档链接补进 `lark_doc_links`，归档运行的旁证里出现那个群 | 测试覆盖 |
 
@@ -4409,7 +4424,7 @@ TraeX 与其他 ACP 的清理补验：
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 27a | 飞书里让助手正在回答的这一轮“换 codex 再做”（助手对自己这一轮调 `switch_run_ai`） | 旧的思考气泡收起，新一轮有自己的气泡，最后的回答发回同一处；不出现“（已停止）” | 测试覆盖（`replacedBy`），真机待验 |
-| 27a1 | 在对话中切换后端，在接手轮再次请求同一后端，交替省略或显式传入默认模型和强度 | 原轮只建一个接手运行，接手轮收到宿主的切换说明。重复请求得到已设置的结果，当前轮照常完成。显式改为不同强度时可以再切换 | `test/execution.test.ts` 覆盖重复调用、并发调用、回退和实际改动。临时实例用 Codex gpt-6.1-sol / low 验证纯切换和带后续任务的切换都只有两轮，飞书真机待验 |
+| 27a1 | 在对话中切换后端，在接手轮再次请求同一后端，交替省略或显式传入默认模型和强度 | 原轮只建一个接手运行，接手轮收到宿主的切换说明。重复请求得到已设置的结果，当前轮照常完成。显式改为不同强度时可以再切换 | `test/kernel/agent/commands/execution.test.ts` 覆盖重复调用、并发调用、回退和实际改动。临时实例用 Codex gpt-6.1-sol / low 验证纯切换和带后续任务的切换都只有两轮，飞书真机待验 |
 | 27b | 验证码规则：验证码消息比索要验证码的消息早几十秒到（同一分钟或前一分钟） | 等待步骤立刻取到这条验证码并转发；两条都在时取最新的一条；更早的旧验证码不取 | 测试覆盖 |
 | 27c | 规则的 Agent 在触发消息的话题里发了要本人点的卡片，过很久再点 | 不提示“找不到对应的会话”，同一个 Agent 接着它的会话处理这次选择（提示里有新运行 id） | 测试覆盖，真机待验 |
 | 27d | Agent 发“某工具需要授权”的通知（`tone: warning`），授权后用 `replaces` 更新 | 飞书卡片先是橙色，更新后同一张卡片变绿色；宿主自己的飞书授权提醒也一样 | 测试覆盖 |
@@ -4428,7 +4443,7 @@ TraeX 与其他 ACP 的清理补验：
 - 资料的 `SingletonLock` 指向本机已退出的 PID：勾选关闭后清理锁再启动；指向活着但与资料无关的 PID 或其他主机时，错误带 PID / 主机且不误杀。用真实浏览器占用独立测试资料，核对勾选关闭后原 PID 退出，新浏览器可用。
 - Linux 后台服务没有 DISPLAY：网页禁用“在电脑桌面上也显示”，仍可无窗口打开；aad 在创建资料和结束占用进程前拒绝窗口启动。从桌面终端重启服务后，保留 DISPLAY、XAUTHORITY 等当前桌面环境。
 - 浏览器提前退出时报告 stderr；只有没安装浏览器才换下一个，不掩盖启动失败。失败启动和正常关闭后的本次进程锁会释放。
-- 自动回归：`test/remote.test.ts`、`test/service-environment.test.ts`；aad 的 `launch::occupancy` 和启动失败测试。真实 Edge 验证过占用 PID 退出、残留锁恢复、同一资料立即重开和无 DISPLAY 时不关闭原浏览器；1440 / 390 截图与交互检查无横向溢出。后台服务真实接口打开长期资料、复制已有资料（有 / 无窗口）和关闭均返回 200。
+- 自动回归：`test/adapters/remote/remote.test.ts`、`test/app/service-environment.test.ts`；aad 的 `launch::occupancy` 和启动失败测试。真实 Edge 验证过占用 PID 退出、残留锁恢复、同一资料立即重开和无 DISPLAY 时不关闭原浏览器；1440 / 390 截图与交互检查无横向溢出。后台服务真实接口打开长期资料、复制已有资料（有 / 无窗口）和关闭均返回 200。
 
 ## 一件事一条消息（2026-11-13）
 
@@ -4436,20 +4451,20 @@ TraeX 与其他 ACP 的清理补验：
 
 | 编号 | 怎么做 | 应该看到 | 状态 |
 |---|---|---|---|
-| 28a | 设置 → 代你回复 → 有人找你，群回复设为“草稿”；同事在群里 @ 你问一个能查的问题 | 只收到一张卡片：上面是提醒（结论、依据），下面是拟好的回复和“发送 / 不发”；点发送后提醒的正文还在，只有回复那段变成“已回复” | 测试覆盖（`test/lark-mentions.test.ts`），真机待验 |
+| 28a | 设置 → 代你回复 → 有人找你，群回复设为“草稿”；同事在群里 @ 你问一个能查的问题 | 只收到一张卡片：上面是提醒（结论、依据），下面是拟好的回复和“发送 / 不发”；点发送后提醒的正文还在，只有回复那段变成“已回复” | 测试覆盖（`test/loops/mentions/lark-mentions.test.ts`），真机待验 |
 | 28b | 同上，但同事只是抄送你（别人已在处理） | 处理运行拟了回复后调用 `stay_quiet`：什么都不发，运行的 output 里 `mentionReply.dropped` 是那段草稿 | 测试覆盖（假 Agent） |
-| 28c | 让助手做一件要你批准的事（“清理一下，给我确认参数”） | 只有一张审批卡片；助手这一轮的回答如果只是说“审批卡已发给你”或把参数再列一遍，就并进卡片里折起来的“这一轮的说明”，不另发；回答里有卡片上没有的新情况时照常另发 | 测试覆盖（`test/one-message.test.ts`），真机待验 |
+| 28c | 让助手做一件要你批准的事（“清理一下，给我确认参数”） | 只有一张审批卡片；助手这一轮的回答如果只是说“审批卡已发给你”或把参数再列一遍，就并进卡片里折起来的“这一轮的说明”，不另发；回答里有卡片上没有的新情况时照常另发 | 测试覆盖（`test/loops/chat/one-message.test.ts`），真机待验 |
 | 28d | 编码交办做完（宿主发“交办完成”或“需求做完了”卡片） | 助手接手的那一轮只补卡片上没有的（判断、建议）；没有可补的就不发 | 测试覆盖（`hostToldOwner`、`mayStayQuiet`），真实模型待验 |
 | 28e | 助手给交办设了“过一会儿看结果”的唤醒，正好在这一轮结束时醒来并汇报了结果 | 不再出现第二条“编码交办第 N 轮结束”的汇报；运行页那一轮的状态写“这一轮的结果 … 已经告诉本人了” | 测试覆盖（`reportedSince`） |
 | 28f | 有人找你的事建了事项并设了复查，复查时别人还在跟、没有结果 | 复查安静结束，只更新事项；事情办完或办不成时才发一条 | 唤醒说明已改，真实模型待验 |
 
 ## 展示组件的版式（2026-11-14）
 
-报告、周报这类回答下面的指标、结论和图表，在飞书卡片和网页上都画成同一种版式（docs/v2/lark-cards.md）。
+报告、周报这类回答下面的指标、结论和图表，在飞书卡片和网页上都画成同一种版式（docs/v2/adapters/lark-cards.md）。
 
 | 编号 | 怎么做 | 应该看到 | 状态 |
 |---|---|---|---|
-| 42a | 在飞书里让助手“看一下这周的退款，出个周报”（数据来自它查到的记录） | 回复后的一张卡片：结论是需要关注时卡片头是橙色（否则灰色），第一块是浅灰底、带彩色图标的结论，接着是并排的指标块（标签、数值、带箭头的变化；退款率这类越少越好的指标上升显示红色），然后是图表和明细表格；消息列表里那一行是标题加结论 | 测试覆盖（`test/ui-blocks.test.ts`），真机待验 |
+| 42a | 在飞书里让助手“看一下这周的退款，出个周报”（数据来自它查到的记录） | 回复后的一张卡片：结论是需要关注时卡片头是橙色（否则灰色），第一块是浅灰底、带彩色图标的结论，接着是并排的指标块（标签、数值、带箭头的变化；退款率这类越少越好的指标上升显示红色），然后是图表和明细表格；消息列表里那一行是标题加结论 | 测试覆盖（`test/kernel/asks/ui-blocks.test.ts`），真机待验 |
 | 42b | 同上，在飞书手机端和深色模式下看 | 指标块两个或三个一行、不挤字；底色、图标、图表在深色下都看得清；横向条形第一名在最上面 | 真机待验 |
 | 42c | 让助手展示一个排行（`hbar`）和一个带目标线的柱状图 | 网页上条形按给的顺序从上往下，数值在条末端；目标线带“目标 N”标签，不压住第一条 | 本地开发实例上用 SDK 渲染器画过 |
 | 42d | 网页问答里看折线图、面积图、饼图，鼠标移上去、用方向键 | 折线有竖线对准横坐标，离指针最近的线保持、其余变淡，提示框列出这一处所有系列的值；柱状指着的那根保持、其余变淡；饼图是一百根刻度的表盘，中间是合计，悬停时其他段变淡；纵轴刻度是整数，一个轴只用一种写法 | 本地开发实例上看过（1440、390 宽度，浅色和深色） |
@@ -4473,7 +4488,7 @@ TraeX 与其他 ACP 的清理补验：
 | 44h | 空库打开，或让单一板块的表读取失败；填写 / 清空估算 | 各板块有具体空态，加载用 Skeleton；单一错误不清空其他部分；估算默认空，只存浏览器，填写假设后标明估算；导出有空态和口径 | 专项测试验证空态、分段错误、两种导出；浏览器验证估算重载保持 |
 | 44i | 在虚构示例库上检查 1440 / 390 宽、浅色 / 深色；打开数字明细 | 两种宽度都无文档级横向溢出，SVG 支持键盘读数及表格替代，长明细用 VirtualList，跳转保留 URL；无浏览器脚本错误 | 临时截图与 Playwright 四组合通过，宽度分别为 1440/1440、390/390；临时截图用后删除，不刷新文档截图 |
 
-专项命令：`npx vitest run test/loops/insights/insights.test.ts test/esm.test.ts test/permissions.test.ts test/pull-complete.test.ts --maxWorkers=2 --configLoader native --cache=false`：4 个文件、46 项通过、0 失败、1 项既有跳过（其中数据页 18 项，权限 16 项，ESM 1 项，完整拉取 11 项通过、1 项跳过）；后端 `npx tsc --noEmit -p .` 通过。网页使用临时复制 `web/tsconfig.json` 的配置，仅增加 `vueCompilerOptions.globalTypesPath = "./.insights-global.d.ts"`，运行 `npx vue-tsc --noEmit -p web/.insights-tsconfig.json` 通过，随后删除配置和生成的类型文件。截图命令为 `ROUTES=/insights?from=2026-11-01&to=2026-11-15 node scripts/screens.ts http://127.0.0.1:5189 .insights-screens`（PowerShell 用 `$env:ROUTES` 设置）；另用 Playwright 检查浅深色、横向宽度、数字跳转与估算持久化。没有运行全套检查，没有提交或刷新文档截图。
+专项命令：`npx vitest run test/loops/insights/insights.test.ts test/esm.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts --maxWorkers=2 --configLoader native --cache=false`：4 个文件、46 项通过、0 失败、1 项既有跳过（其中数据页 18 项，权限 16 项，ESM 1 项，完整拉取 11 项通过、1 项跳过）；后端 `npx tsc --noEmit -p .` 通过。网页使用临时复制 `web/tsconfig.json` 的配置，仅增加 `vueCompilerOptions.globalTypesPath = "./.insights-global.d.ts"`，运行 `npx vue-tsc --noEmit -p web/.insights-tsconfig.json` 通过，随后删除配置和生成的类型文件。截图命令为 `ROUTES=/insights?from=2026-11-01&to=2026-11-15 node scripts/screens.ts http://127.0.0.1:5189 .insights-screens`（PowerShell 用 `$env:ROUTES` 设置）；另用 Playwright 检查浅深色、横向宽度、数字跳转与估算持久化。没有运行全套检查，没有提交或刷新文档截图。
 
 规模验证使用独立的虚构库，15,501 条运行（每条含大段示例输入）与 40,953 条召回；请求从覆盖索引读取。最初冷请求约 6 秒，发现逐行创建时区格式化器开销后，改为复用格式化器、一次分组日 / 周与交办轮次，最终三次冷请求为 342 / 348 / 333 毫秒，同筛选缓存命中 0.52 毫秒。这个数字只描述合成库，不代替真实库的效果验收。无汇总表、触发器、后台任务或新增依赖。
 
@@ -4481,48 +4496,48 @@ TraeX 与其他 ACP 的清理补验：
 
 | # | 步骤 | 期望 | 状态 |
 | --- | --- | --- | --- |
-| 43a | 有人找你的草稿卡片上点“不发：太啰嗦”（或“没有结论”“不用回”“我自己回”） | 卡片变成“没有回复”，写明原因；`reply_samples` 里这条的 `decision = dropped`、`reason` 是点的那一项；设置 → 代你回复 → 有人找你 的统计里“没发”和原因各加一 | `test/reply-learn.test.ts` 覆盖记录与统计；真实卡片的按钮回调待验 |
-| 43b | 同一个人之后又找本人，交给助手处理 | 处理运行的任务里有“本人以往怎么回”：近 60 天草稿的去向、这个人上次的问题和本人实际回的话（或“本人没回”）；分诊材料里有“本人以往回不回”一行 | `test/reply-learn.test.ts`；真实模型下草稿是否变短、少拟待看几天的统计 |
+| 43a | 有人找你的草稿卡片上点“不发：太啰嗦”（或“没有结论”“不用回”“我自己回”） | 卡片变成“没有回复”，写明原因；`reply_samples` 里这条的 `decision = dropped`、`reason` 是点的那一项；设置 → 代你回复 → 有人找你 的统计里“没发”和原因各加一 | `test/loops/mentions/reply-learn.test.ts` 覆盖记录与统计；真实卡片的按钮回调待验 |
+| 43b | 同一个人之后又找本人，交给助手处理 | 处理运行的任务里有“本人以往怎么回”：近 60 天草稿的去向、这个人上次的问题和本人实际回的话（或“本人没回”）；分诊材料里有“本人以往回不回”一行 | `test/loops/mentions/reply-learn.test.ts`；真实模型下草稿是否变短、少拟待看几天的统计 |
 | 43c | 本人自己的回复攒到 5 条以后，助手拟了一段远长于平时的回复 | `reply_to_asker` 第一次被拒，提示本人通常多少字、让它改短；原样再交一次通过 | 代码检查；待真机 |
-| 43d | 本人在对方消息后 24 小时内自己在那个会话里回了话（不带 `/ai` 署名的） | 样本的 `owner_reply` 是这段话；过了 24 小时没回的记为“没回”；omem 替本人发出的带署名回复不算本人自己的话 | `test/reply-learn.test.ts` |
-| 43d1 | 飞书私聊的回复设为草稿，“连续照发”设 3；连着三次草稿都不改直接点发送 | 第三次之后收到一条询问：最近 3 次都原样发了，以后直接发还是继续先看；选“直接发，发完告诉我”后 设置 → 代你回复 → 有人找你 里私聊变成自动，群里不变；选“继续先给我看”不变，30 天内不再问；中间有一次改了再发，次数重新数 | `test/reply-ladder.test.ts`；待真机 |
-| 43d2 | 自动回复之后，在给你的那条提醒上回一个不满意的表情 | 这一类会话立刻改回草稿，收到一条不急的通知说明改了什么；没有新增“以后不再提醒”的规则；回复是你自己点发送的那种提醒，表情照旧只算对提醒的反馈 | `test/reply-ladder.test.ts`；待真机 |
-| 43d3 | 一个时点攒了 15 条不急的通知 | 一份清单，标题写 15 条，正文只列最新的 12 条，每行是标题加一句它说了什么（标题能点开对应页面），末尾写“更早的 3 条在网页的通知里”；15 条都算已送达 | `test/notify-later.test.ts` |
-| 43d4 | 白天让一次知识库读取跑完（或等一场会议的记录保存） | 网页通知里有“飞书知识库读取完成”这条，不算未读；飞书里没有收到消息 | `test/notification-card.test.ts`、`test/notify-later.test.ts`、`test/plugin-notifier.test.ts` |
-| 43d5 | 让同一条规则几分钟内失败两次 | 飞书里只有一条“规则「x」执行失败”，第二次把它改成“…（第 2 次）”，正文是第二次的情况加一行“HH:MM 以来第 2 次”，按钮打开第二次的运行；6 小时后再失败才新发一条 | `test/rule-failures.test.ts`、`test/notification-card.test.ts` |
-| 43d6 | 同一天进两场没开 AI 纪要的会；在第二场里打开 AI 纪要 | 两场各收到一条“会议「x」：机器人没能入会”，标题里没有“第 2 次”；同一场会里每分钟的重试不再提醒；第二场打开 AI 纪要后机器人进会，第二场那张卡片变成绿色的“已入会”，第一场那张不变，没有另外的新消息 | `test/meeting-rules.test.ts`；待真机 |
-| 43d7 | 回答一条提问卡片，而提问的后台任务已经结束、接不上 | 原卡片“已选：…”下面写着“回答记下了。提问的任务已经结束，需要接着做时在对话里说一声。”；没有另外收到“已记下你的回答”的消息 | `test/asks.test.ts`；待真机 |
-| 43d8 | 本人作为审批人的命令审批卡片放到过期（提问的运行已结束） | 卡片变成已过期；没有另外收到“命令审批有了结果”；审批人是别人时，这条在下一个通知时点和别的进展一起来 | `test/command-approval-receipt.test.ts` |
-| 43d9 | 成员小林回答了本人的助手问他的问题，而提问的后台任务已经结束 | 本人收到的通知标题是“小林 回答了「问题的第一行」”，正文有问题、回答和“提问的任务已经结束；需要接着做时在对话里说一声”，没有提问 id 和工具名 | `test/asks.test.ts` |
-| 43d10 | 等一晚的整理提出建议（或让 Agent 发一条正文里写了事项 id、规则 id 的通知） | “夜间整理的建议”不在半夜也不在免打扰结束时单独推，在早上的通知时点和别的进展一起来；正文里是事项、规则的名字（网页上能点开），没有 `i…`、`rule…`、`r…` 这类 id | `test/asks.test.ts`；真实 Agent 待验 |
-| 43e | 知识库《研发知识库》归入项目 A；在项目 B 的空间里导入一篇文档，它链接了这个知识库的一页 | 被链接的那页落在项目 A（归属方式“采集入口”，原因写所在知识库），项目 B 的文档里的链接照常能点开；再次导入不重复读 | `test/kb-home.test.ts` 覆盖归属与别处采集；链接跟读的整条路径待真机 |
-| 43e1 | 新配置下 scout 同时建议归入、忽略、新建与先放着 | safe 只应用前两种；新建等确认，暂放只记录；通知分别统计，已应用的可 reset；旧 true/false 分别变 all/off | `test/lark-knowledge.test.ts` |
-| 43f | 材料 → 知识库页 | 已归入的知识库下面写着“另有 N 篇在别的空间：个人 x、项目 B y”；点“收回”先看到移动几篇、合并几篇、本人手动放的几篇不动，确认后执行；`omem peer call <设备> lark-kb-home` 默认只列出 | `test/kb-home.test.ts`；页面待真机 |
-| 43g | 材料目录树里，知识库的一个目录行菜单 →“放在”选另一个业务空间 | 这个目录下已读的文档移到那个空间，以后读进来的也放那里；选回“跟随知识库”移回；目录行以外的文档不动 | `test/kb-home.test.ts` |
+| 43d | 本人在对方消息后 24 小时内自己在那个会话里回了话（不带 `/ai` 署名的） | 样本的 `owner_reply` 是这段话；过了 24 小时没回的记为“没回”；omem 替本人发出的带署名回复不算本人自己的话 | `test/loops/mentions/reply-learn.test.ts` |
+| 43d1 | 飞书私聊的回复设为草稿，“连续照发”设 3；连着三次草稿都不改直接点发送 | 第三次之后收到一条询问：最近 3 次都原样发了，以后直接发还是继续先看；选“直接发，发完告诉我”后 设置 → 代你回复 → 有人找你 里私聊变成自动，群里不变；选“继续先给我看”不变，30 天内不再问；中间有一次改了再发，次数重新数 | `test/loops/mentions/reply-ladder.test.ts`；待真机 |
+| 43d2 | 自动回复之后，在给你的那条提醒上回一个不满意的表情 | 这一类会话立刻改回草稿，收到一条不急的通知说明改了什么；没有新增“以后不再提醒”的规则；回复是你自己点发送的那种提醒，表情照旧只算对提醒的反馈 | `test/loops/mentions/reply-ladder.test.ts`；待真机 |
+| 43d3 | 一个时点攒了 15 条不急的通知 | 一份清单，标题写 15 条，正文只列最新的 12 条，每行是标题加一句它说了什么（标题能点开对应页面），末尾写“更早的 3 条在网页的通知里”；15 条都算已送达 | `test/kernel/asks/notify/notify-later.test.ts` |
+| 43d4 | 白天让一次知识库读取跑完（或等一场会议的记录保存） | 网页通知里有“飞书知识库读取完成”这条，不算未读；飞书里没有收到消息 | `test/kernel/asks/notify/notification-card.test.ts`、`test/kernel/asks/notify/notify-later.test.ts`、`test/kernel/modules/providers/plugin-notifier.test.ts` |
+| 43d5 | 让同一条规则几分钟内失败两次 | 飞书里只有一条“规则「x」执行失败”，第二次把它改成“…（第 2 次）”，正文是第二次的情况加一行“HH:MM 以来第 2 次”，按钮打开第二次的运行；6 小时后再失败才新发一条 | `test/loops/rules/rule-failures.test.ts`、`test/kernel/asks/notify/notification-card.test.ts` |
+| 43d6 | 同一天进两场没开 AI 纪要的会；在第二场里打开 AI 纪要 | 两场各收到一条“会议「x」：机器人没能入会”，标题里没有“第 2 次”；同一场会里每分钟的重试不再提醒；第二场打开 AI 纪要后机器人进会，第二场那张卡片变成绿色的“已入会”，第一场那张不变，没有另外的新消息 | `test/adapters/channels/lark/meeting-rules.test.ts`；待真机 |
+| 43d7 | 回答一条提问卡片，而提问的后台任务已经结束、接不上 | 原卡片“已选：…”下面写着“回答记下了。提问的任务已经结束，需要接着做时在对话里说一声。”；没有另外收到“已记下你的回答”的消息 | `test/kernel/asks/asks.test.ts`；待真机 |
+| 43d8 | 本人作为审批人的命令审批卡片放到过期（提问的运行已结束） | 卡片变成已过期；没有另外收到“命令审批有了结果”；审批人是别人时，这条在下一个通知时点和别的进展一起来 | `test/kernel/agent/commands/command-approval-receipt.test.ts` |
+| 43d9 | 成员小林回答了本人的助手问他的问题，而提问的后台任务已经结束 | 本人收到的通知标题是“小林 回答了「问题的第一行」”，正文有问题、回答和“提问的任务已经结束；需要接着做时在对话里说一声”，没有提问 id 和工具名 | `test/kernel/asks/asks.test.ts` |
+| 43d10 | 等一晚的整理提出建议（或让 Agent 发一条正文里写了事项 id、规则 id 的通知） | “夜间整理的建议”不在半夜也不在免打扰结束时单独推，在早上的通知时点和别的进展一起来；正文里是事项、规则的名字（网页上能点开），没有 `i…`、`rule…`、`r…` 这类 id | `test/kernel/asks/asks.test.ts`；真实 Agent 待验 |
+| 43e | 知识库《研发知识库》归入项目 A；在项目 B 的空间里导入一篇文档，它链接了这个知识库的一页 | 被链接的那页落在项目 A（归属方式“采集入口”，原因写所在知识库），项目 B 的文档里的链接照常能点开；再次导入不重复读 | `test/context/sources/kb-home.test.ts` 覆盖归属与别处采集；链接跟读的整条路径待真机 |
+| 43e1 | 新配置下 scout 同时建议归入、忽略、新建与先放着 | safe 只应用前两种；新建等确认，暂放只记录；通知分别统计，已应用的可 reset；旧 true/false 分别变 all/off | `test/adapters/channels/lark/docs/lark-knowledge.test.ts` |
+| 43f | 材料 → 知识库页 | 已归入的知识库下面写着“另有 N 篇在别的空间：个人 x、项目 B y”；点“收回”先看到移动几篇、合并几篇、本人手动放的几篇不动，确认后执行；`omem peer call <设备> lark-kb-home` 默认只列出 | `test/context/sources/kb-home.test.ts`；页面待真机 |
+| 43g | 材料目录树里，知识库的一个目录行菜单 →“放在”选另一个业务空间 | 这个目录下已读的文档移到那个空间，以后读进来的也放那里；选回“跟随知识库”移回；目录行以外的文档不动 | `test/context/sources/kb-home.test.ts` |
 | 43h | 打开一篇有五列文字表格的飞书文档（材料页和引用抽屉） | 每列按内容分到宽度，长文字列不少于十个字宽；比正文宽的表格在自己的框里横向滚动，不把列压成两三个字 | 本地开发实例上 1440 和 390 宽度看过 |
 | 43i | 文档里的高亮块（callout）和分栏 | 高亮块是带底色的圆角块，表情在左、文字在右，带颜色的按色系显示；分栏并排，手机宽度上下排 | 同上 |
 | 43j | 从 Wiki 页面的引用跳到材料页，在左边目录树里往下滚 | 目录一直补行，下面没有大段空白 | 代码检查（虚拟列表每次更新重新找滚动容器）；待真机 |
-| 43k2 | 同事 @ 你，分诊交给主助手查；它设了唤醒，之后唤醒运行跑完；另把 设置 → 代你回复 → 有人找你 的“交给助手查”调成今天已用的次数，再让人 @ 你一次 | mention 运行的结果分行写“做法：…（把握 …）”“交给：…”，没有裸的运行 id，处理运行出现在“后续任务”里（安静结束的也在），在运行列表搜它的完整 id 搜得到；唤醒运行的触发写“同事 · 接着「有人找你」的唤醒”，“触发人”里这位同事的次数不含唤醒；超过次数时提醒写“交给助手查已到每天 N 次的上限”并带设置链接 | 2026-11-18 `test/lark-mentions.test.ts`、`test/run-trigger.test.ts`；页面待看 |
-| 43k | 别人私聊机器人提问后看运行页 | 列表里这条运行第二行有“小王 · 访客提问”；“触发人”下拉里有小王和近 30 天的次数，选中后只剩他触发的运行（含由这些运行引起的后续运行）；详情头部“触发：小王 · 访客提问 · 私聊机器人”，点名字等于按他筛选 | `test/run-trigger.test.ts`；页面待真机 |
+| 43k2 | 同事 @ 你，分诊交给主助手查；它设了唤醒，之后唤醒运行跑完；另把 设置 → 代你回复 → 有人找你 的“交给助手查”调成今天已用的次数，再让人 @ 你一次 | mention 运行的结果分行写“做法：…（把握 …）”“交给：…”，没有裸的运行 id，处理运行出现在“后续任务”里（安静结束的也在），在运行列表搜它的完整 id 搜得到；唤醒运行的触发写“同事 · 接着「有人找你」的唤醒”，“触发人”里这位同事的次数不含唤醒；超过次数时提醒写“交给助手查已到每天 N 次的上限”并带设置链接 | 2026-11-18 `test/loops/mentions/lark-mentions.test.ts`、`test/kernel/runs/run-trigger.test.ts`；页面待看 |
+| 43k | 别人私聊机器人提问后看运行页 | 列表里这条运行第二行有“小王 · 访客提问”；“触发人”下拉里有小王和近 30 天的次数，选中后只剩他触发的运行（含由这些运行引起的后续运行）；详情头部“触发：小王 · 访客提问 · 私聊机器人”，点名字等于按他筛选 | `test/kernel/runs/run-trigger.test.ts`；页面待真机 |
 | 43l | 设置页 | 左边按“知识 / AI 与任务 / 渠道与协作 / 系统”分组的分类，右边是当前分类的卡片目录（点了滚到那张卡片，滚动时高亮所在的一张）；长说明只显示一行，末尾的 ⓘ 悬停或点开看全文；390 宽度分类变成横向滚动的一行，没有横向溢出 | 本地开发实例上 1440 和 390 宽度看过 |
-| 43m | 成员在 账号 → 我的助手 → 新建助手 →“用飞书创建机器人”，填名字和“做什么”，点下一步 | 页面给出飞书链接；在飞书里确认后，列表里出现这个助手（已连接），成员收到“助手已建好”的通知；成员私聊它，运行以成员的身份跑（运行页触发人是他）；主人在 设置 → 渠道 → 助手 里看到“小王的”助手 | `test/assistants.test.ts` 覆盖归属、权限和每日次数；扫码创建待真机 |
-| 43n | 主人给一个助手设每天 2 次，成员当天第三次找它 | 不起运行，机器人回“这个助手今天的次数用完了” | `test/assistants.test.ts` |
-| 43o | 两台 omem 配对后，在对方的 设置 → 设备 里给这台的共享选“可以请教的 Agent：助理，每天 5 次”；这台等十分钟或点“重新问一遍” | 这台的 设置 → 设备 最上面“网络里的 omem”里对方一行写着“可以请教：assistant@对方”和共享的空间；这台助手的运行页“上下文”里有“网络里的其他 omem”一节 | `test/mesh.test.ts`（名片按授权、常驻说明）；页面待真机 |
-| 43p | 在这台对助手说“问问对方的助理：一线城市住宿标准是多少” | 助手调用 `ask_agent(name: "assistant@对方")`；对方那台出现一条触发方式为“同伴设备”的运行（访客角色，只读）；回答回到这台，引用点开是本机的镜像材料；超过每天次数时助手收到“次数用完了” | `test/mesh.test.ts`（真实 ACP 路径）；真实模型待验 |
-| 43q | 对方在给这台的共享下面选“可以借用的 AI：某个 ACP 后端，每天 3 次”；这台在 设置 → 设备 里勾选对方的这个 Agent，并把它排进换后端的顺序 | 这台的后端排队或额度用完时运行换到借来的后端：模型在对方那台跑，工具调用仍落在这台的运行里；第 4 次连接被拒，按顺序换下一个；对方名片上“可借的 AI”的剩余次数递减 | `test/mesh.test.ts`（授权、次数、名片）；整条换后端的路径待真机 |
-| 43r | 空间设置里勾“仅本机”，再试着把它共享给别的 omem，或在它里面跑一次会换到借来后端的运行 | 共享被拒（“设了仅本机”）；运行跳过别人借出的后端，只在本机的后端之间换；一开始就指定借来的后端时报错说明 | `test/mesh.test.ts`（共享被拒、判定函数）；运行里的跳过待真机 |
-| 43s | 笔记本关注并同步了常驻那台的一个空间；在笔记本上、这个镜像空间里让助手记一条记忆（引用镜像里的一篇文档） | 记忆写在常驻那台的空间里，引用的是那台的材料 id；笔记本上同步回来一条，没有第二份；工具的回答写明“主在某台：已写在那边并同步回来” | `test/mesh-write.test.ts`（两个节点）；真实设备待验 |
-| 43t | 断开常驻那台后在镜像空间里再记一条；恢复后等下一次定时同步（或 设置 → 设备 → 发件箱 →“现在补发”） | 断开时工具回答“放进了发件箱”，设置 → 设备 出现发件箱和这一条；恢复后补发成功，两台都有这条记忆，发件箱清空；主拒绝的标“被拒”并通知 | `test/mesh-write.test.ts`（进发件箱、补发）；被拒的通知待真机 |
-| 43u | `omem peer backup <设备> --to <目录>`，本机服务在运行；白天断开到那台设备的网络，晚上恢复 | 断开期间 `omem peer backup` 显示“最近一次没连上”，不报错不提醒；恢复后 20 分钟内自动拉取，显示“上次成功”和带来了什么；`omem --home <目录> serve --no-background` 能打开这份数据，日志里没有定时任务和采集 | `test/peer-backup.test.ts`（真实拉取、连不上、恢复）；真实设备和经中间设备转发待验 |
-| 43v | 对一个十几 GB 的库 `omem peer pull <设备> --to <目录>` 两次（第二次在对方有少量新材料之后） | 第一次：对方临时目录里的快照只有几 GB（没有检索分块和向量），不再出现一份整库副本；第二次：日志写“材料和运行事件只取那之后变过的”，传输和合并都明显变快，新材料都到了，引用旧材料的新事项照样指向本机的材料；`--full` 回到完整拉取 | `test/pull-incremental.test.ts`（两个节点）；大库上的耗时和体积待真机 |
-| 43v2 | 两台都是新版本，经一台中间设备 `omem peer pull <设备> --to <目录>` 一个几 GB 的库；传到一半断开中间设备的网络一两分钟再恢复；另在 Windows 上拉一个知识库里有中文目录名的库 | 日志写“快照 N MB，分块取”，断开时写“传到 a / b 时断了…接着传”，恢复后从断点继续，不重新生成快照；对方 `tmp/pull-held/` 在拉完后是空的；断开超过 15 分钟才报“没再收到数据”并失败。Windows 上解包不报 `Invalid empty pathname`，中文目录名和文件名原样 | `test/pull-resume.test.ts`（中间放一个会掐断响应的转发器）、`test/pull-untar.test.ts`；2026-11-29 Windows 经中间设备拉常驻服务器实测：对方旧版本时整份下载、解包通过；对方更新后 1.2 GB 快照分块取、解包、合并通过。传到一半断网再恢复没在真机上做 |
-| 43v3 | 设了自动备份的设备上，让拉取连续失败（如把备份目录所在磁盘写满） | 第 3 次失败后通知一次“<设备> 的备份连续 3 次没拉下来”，正文带最后的报错；`omem peer backup` 的状态里是同一条报错；之后的自动重试间隔逐次变长（最久 6 小时），`--now` 立即重试；成功一次后计数清零 | `test/peer-backup.test.ts` |
-| 43v4 | 在没有飞书机器人的设备上设自动备份，被备份的设备有机器人，让拉取连续失败 3 次 | 这台的通知列表里一条；本人的飞书上同时收到“<设备> 的备份连续 3 次没拉下来（<这台> 上的备份）”；被备份的设备连不上时由另一台配对的、有机器人的设备发；这台的服务日志写明由哪台发出，都发不出时也写一行 | `test/peer-backup.test.ts` |
-| 43v5 | 设了自动备份的设备上，设置 → 设备 → 这台的用途 选“仅备份”，再 `omem service restart` | 保存时提示“这台的用途（渠道和后台循环）要重启服务后才生效”；之后定时任务页除自动备份外没有下次时间，日志里只有“仅备份：……”和备份，没有整理、巡检和飞书；排队的后台运行一直是排队；配对的设备用这台的 Agent 照常能跑一轮；改回“完整”后排队的后台运行开始跑 | `test/node-mode.test.ts`；重启后的部分待在真实备份机上验 |
-| 43w | 更新后让服务运行一段时间，`omem db` 看进度；做完后 `omem service stop && omem db vacuum && omem service start` | 进度从 0% 走到“已全部是紧凑格式”，期间检索结果和耗时没有变化、没有整空间重新载入；vacuum 后数据库文件明显变小（向量部分约为原来的四分之一）；服务在运行时 `omem db vacuum` 拒绝执行 | `test/vectors.test.ts`；大库上的耗时待真机 |
+| 43m | 成员在 账号 → 我的助手 → 新建助手 →“用飞书创建机器人”，填名字和“做什么”，点下一步 | 页面给出飞书链接；在飞书里确认后，列表里出现这个助手（已连接），成员收到“助手已建好”的通知；成员私聊它，运行以成员的身份跑（运行页触发人是他）；主人在 设置 → 渠道 → 助手 里看到“小王的”助手 | `test/loops/chat/assistants.test.ts` 覆盖归属、权限和每日次数；扫码创建待真机 |
+| 43n | 主人给一个助手设每天 2 次，成员当天第三次找它 | 不起运行，机器人回“这个助手今天的次数用完了” | `test/loops/chat/assistants.test.ts` |
+| 43o | 两台 omem 配对后，在对方的 设置 → 设备 里给这台的共享选“可以请教的 Agent：助理，每天 5 次”；这台等十分钟或点“重新问一遍” | 这台的 设置 → 设备 最上面“网络里的 omem”里对方一行写着“可以请教：assistant@对方”和共享的空间；这台助手的运行页“上下文”里有“网络里的其他 omem”一节 | `test/kernel/peers/mesh.test.ts`（名片按授权、常驻说明）；页面待真机 |
+| 43p | 在这台对助手说“问问对方的助理：一线城市住宿标准是多少” | 助手调用 `ask_agent(name: "assistant@对方")`；对方那台出现一条触发方式为“同伴设备”的运行（访客角色，只读）；回答回到这台，引用点开是本机的镜像材料；超过每天次数时助手收到“次数用完了” | `test/kernel/peers/mesh.test.ts`（真实 ACP 路径）；真实模型待验 |
+| 43q | 对方在给这台的共享下面选“可以借用的 AI：某个 ACP 后端，每天 3 次”；这台在 设置 → 设备 里勾选对方的这个 Agent，并把它排进换后端的顺序 | 这台的后端排队或额度用完时运行换到借来的后端：模型在对方那台跑，工具调用仍落在这台的运行里；第 4 次连接被拒，按顺序换下一个；对方名片上“可借的 AI”的剩余次数递减 | `test/kernel/peers/mesh.test.ts`（授权、次数、名片）；整条换后端的路径待真机 |
+| 43r | 空间设置里勾“仅本机”，再试着把它共享给别的 omem，或在它里面跑一次会换到借来后端的运行 | 共享被拒（“设了仅本机”）；运行跳过别人借出的后端，只在本机的后端之间换；一开始就指定借来的后端时报错说明 | `test/kernel/peers/mesh.test.ts`（共享被拒、判定函数）；运行里的跳过待真机 |
+| 43s | 笔记本关注并同步了常驻那台的一个空间；在笔记本上、这个镜像空间里让助手记一条记忆（引用镜像里的一篇文档） | 记忆写在常驻那台的空间里，引用的是那台的材料 id；笔记本上同步回来一条，没有第二份；工具的回答写明“主在某台：已写在那边并同步回来” | `test/kernel/peers/mesh-write.test.ts`（两个节点）；真实设备待验 |
+| 43t | 断开常驻那台后在镜像空间里再记一条；恢复后等下一次定时同步（或 设置 → 设备 → 发件箱 →“现在补发”） | 断开时工具回答“放进了发件箱”，设置 → 设备 出现发件箱和这一条；恢复后补发成功，两台都有这条记忆，发件箱清空；主拒绝的标“被拒”并通知 | `test/kernel/peers/mesh-write.test.ts`（进发件箱、补发）；被拒的通知待真机 |
+| 43u | `omem peer backup <设备> --to <目录>`，本机服务在运行；白天断开到那台设备的网络，晚上恢复 | 断开期间 `omem peer backup` 显示“最近一次没连上”，不报错不提醒；恢复后 20 分钟内自动拉取，显示“上次成功”和带来了什么；`omem --home <目录> serve --no-background` 能打开这份数据，日志里没有定时任务和采集 | `test/kernel/peers/peer-backup.test.ts`（真实拉取、连不上、恢复）；真实设备和经中间设备转发待验 |
+| 43v | 对一个十几 GB 的库 `omem peer pull <设备> --to <目录>` 两次（第二次在对方有少量新材料之后） | 第一次：对方临时目录里的快照只有几 GB（没有检索分块和向量），不再出现一份整库副本；第二次：日志写“材料和运行事件只取那之后变过的”，传输和合并都明显变快，新材料都到了，引用旧材料的新事项照样指向本机的材料；`--full` 回到完整拉取 | `test/kernel/peers/pull-incremental.test.ts`（两个节点）；大库上的耗时和体积待真机 |
+| 43v2 | 两台都是新版本，经一台中间设备 `omem peer pull <设备> --to <目录>` 一个几 GB 的库；传到一半断开中间设备的网络一两分钟再恢复；另在 Windows 上拉一个知识库里有中文目录名的库 | 日志写“快照 N MB，分块取”，断开时写“传到 a / b 时断了…接着传”，恢复后从断点继续，不重新生成快照；对方 `tmp/pull-held/` 在拉完后是空的；断开超过 15 分钟才报“没再收到数据”并失败。Windows 上解包不报 `Invalid empty pathname`，中文目录名和文件名原样 | `test/kernel/peers/pull-resume.test.ts`（中间放一个会掐断响应的转发器）、`test/kernel/peers/pull-untar.test.ts`；2026-11-29 Windows 经中间设备拉常驻服务器实测：对方旧版本时整份下载、解包通过；对方更新后 1.2 GB 快照分块取、解包、合并通过。传到一半断网再恢复没在真机上做 |
+| 43v3 | 设了自动备份的设备上，让拉取连续失败（如把备份目录所在磁盘写满） | 第 3 次失败后通知一次“<设备> 的备份连续 3 次没拉下来”，正文带最后的报错；`omem peer backup` 的状态里是同一条报错；之后的自动重试间隔逐次变长（最久 6 小时），`--now` 立即重试；成功一次后计数清零 | `test/kernel/peers/peer-backup.test.ts` |
+| 43v4 | 在没有飞书机器人的设备上设自动备份，被备份的设备有机器人，让拉取连续失败 3 次 | 这台的通知列表里一条；本人的飞书上同时收到“<设备> 的备份连续 3 次没拉下来（<这台> 上的备份）”；被备份的设备连不上时由另一台配对的、有机器人的设备发；这台的服务日志写明由哪台发出，都发不出时也写一行 | `test/kernel/peers/peer-backup.test.ts` |
+| 43v5 | 设了自动备份的设备上，设置 → 设备 → 这台的用途 选“仅备份”，再 `omem service restart` | 保存时提示“这台的用途（渠道和后台循环）要重启服务后才生效”；之后定时任务页除自动备份外没有下次时间，日志里只有“仅备份：……”和备份，没有整理、巡检和飞书；排队的后台运行一直是排队；配对的设备用这台的 Agent 照常能跑一轮；改回“完整”后排队的后台运行开始跑 | `test/kernel/peers/node-mode.test.ts`；重启后的部分待在真实备份机上验 |
+| 43w | 更新后让服务运行一段时间，`omem db` 看进度；做完后 `omem service stop && omem db vacuum && omem service start` | 进度从 0% 走到“已全部是紧凑格式”，期间检索结果和耗时没有变化、没有整空间重新载入；vacuum 后数据库文件明显变小（向量部分约为原来的四分之一）；服务在运行时 `omem db vacuum` 拒绝执行 | `test/context/search/vectors.test.ts`；大库上的耗时待真机 |
 
 
-改进循环专项验证（2026-11-15）：`npx vitest run test/improve.test.ts test/tool-help.test.ts test/permissions.test.ts test/pull-complete.test.ts --maxWorkers=2 --configLoader native --no-cache`，54 通过、0 失败、1 项既有跳过；后端 `npx tsc --noEmit -p .` 通过。标准 Vitest 配置加载和前端类型检查会尝试在共享 node_modules 写缓存，当前环境拒写，因此 Vitest 用 native 配置加载且关闭缓存；Vue 用继承 `web/tsconfig.json` 的临时配置，仅把 globalTypesPath 指向工作区临时文件，`npx vue-tsc --noEmit -p web/.improve-tsconfig.json` 通过，临时文件随后删除。按本次任务约束未跑全量检查，未提交。真实 Codex（gpt-6.1-sol、low）工具试用因子进程找不到 Codex home 而未能启动；仍需实际部署后验证。默认主助手还需单独授予 `group:improve`，本切片未改内置角色或技能正文。
+改进循环专项验证（2026-11-15）：`npx vitest run test/loops/improve/improve.test.ts test/kernel/tools/tool-help.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts --maxWorkers=2 --configLoader native --no-cache`，54 通过、0 失败、1 项既有跳过；后端 `npx tsc --noEmit -p .` 通过。标准 Vitest 配置加载和前端类型检查会尝试在共享 node_modules 写缓存，当前环境拒写，因此 Vitest 用 native 配置加载且关闭缓存；Vue 用继承 `web/tsconfig.json` 的临时配置，仅把 globalTypesPath 指向工作区临时文件，`npx vue-tsc --noEmit -p web/.improve-tsconfig.json` 通过，临时文件随后删除。按本次任务约束未跑全量检查，未提交。真实 Codex（gpt-6.1-sol、low）工具试用因子进程找不到 Codex home 而未能启动；仍需实际部署后验证。默认主助手还需单独授予 `group:improve`，本切片未改内置角色或技能正文。
 
 
 ## 事项流程网页（2026-11-15）
@@ -4531,9 +4546,9 @@ TraeX 与其他 ACP 的清理补验：
 | --- | --- | --- | --- |
 | 45a | 打开有适用定义、无流程的事项；打开无适用定义的事项 | 前者仅一行建议，开始前逐段说明；后者“用流程推进…”列出全部有效定义，不出现大空卡 | HTTP 适用清单测试；演示库浏览器核验开始 |
 | 45b | 打开需求交付停在推送的事项，选澄清 / 方案 / 编码 | 阶段按定义顺序，四色顶边；显示用时、等待与尝试次数；选段展示说明、承担者、对象、依据和最近进展；材料开引用抽屉，运行和方案跳现有页面 | `test/loops/flows/flow-web.test.ts`；1440 / 390、浅 / 深色四组合浏览器核验，材料抽屉通过 |
-| 45c | 开始、暂缓、完成本人阶段、跳过、完成确认、处理卡住、重开和停止 | 当前待办无需点阶段就显示；写入期间禁用按钮，错误就地提示；跳过 / 手动完成 / 重开必须说明；停止确认；结束后无待办卡片，保留经过，可重开 | HTTP 动作与权限回归；浏览器核验开始、暂缓、原因必填、跳过、完成、重开和停止；“还不行”使用 reopen 的差异见 flows.md |
+| 45c | 开始、暂缓、完成本人阶段、跳过、完成确认、处理卡住、重开和停止 | 当前待办无需点阶段就显示；写入期间禁用按钮，错误就地提示；跳过 / 手动完成 / 重开必须说明；停止确认；结束后无待办卡片，保留经过，可重开 | HTTP 动作与权限回归；浏览器核验开始、暂缓、原因必填、跳过、完成、重开和停止；“还不行”使用 reopen 的差异见 loops/flows.md |
 | 45d | 打开“规则 → 流程”，新建、改错 YAML、修正、保存、删除 | 两段带注释模板；服务器校验文字预览与默认前提；无效或未改动不能保存；已有 id 不可改；切换 / 离页提示未保存修改；删除确认，不改变已开始事项 | HTTP 校验合法 / 非法 / 默认字段 / 主人权限；浏览器验证编辑、保存与删除 |
-| 45e | 成员访问校验、定义写入、不可读事项；访问别人的可读事项 | 校验和定义写入限主人；不可读事项 404；事项动作限事项本人且空间可写；列表无越权阶段信息，别人的详情不显示操作按钮 | `test/loops/flows/flows-http.test.ts`、`test/permissions.test.ts`；只读按钮随已有事项 userId 与当前账号范围判断 |
+| 45e | 成员访问校验、定义写入、不可读事项；访问别人的可读事项 | 校验和定义写入限主人；不可读事项 404；事项动作限事项本人且空间可写；列表无越权阶段信息，别人的详情不显示操作按钮 | `test/loops/flows/flows-http.test.ts`、`test/kernel/identity/permissions.test.ts`；只读按钮随已有事项 userId 与当前账号范围判断 |
 | 45f | 流程里放一个由助手承担、`done: confirm` 的“验证”阶段，事项有需求点。轮到它时让助手在测试环境按需求点逐条做，材料里有测试账号（固定手机号加固定验证码或密码） | 运行用 `report_tests` 交每条的结果（需求点、通过 / 没通过 / 没做、怎么测的、做了什么、截图或录屏）；它用材料里的测试账号自己登录；账号不够、或要登录真人在用的账号时报卡住并写明等谁。记录、截图和录屏里没有密码和验证码。事项页选中“验证”阶段，下面是“逐条的结果”：没通过的排在前面并展开，点开每条能看截图和录屏，没交产物的写着“没有交截图或录屏”；阶段停在“做完了，确认吗？”等你，你确认后才往下走，点“还不行”写原因就重做 | `test/loops/flows/flows.test.ts`（视图里的用例与产物）；真实 Agent、桌面自动化和测试环境未验证 |
 | 45f | 看事项列表及由流程触发的运行 | 列表标题旁出现当前阶段或“等你：推送”；已结束流程不再有标签；触发显示“流程”并可回事项 | 一次 join / 窗口查询每事项取一阶段，HTTP 测试覆盖运行 / 等待 / 完成 / 停止；运行链接代码与类型检查 |
 | 45f1 | owner / wait 阶段配置 git.pushed 或 git.merged，关联已应用交办；分别在推送前、全部仓库推送后、只推一个仓库、合入目标分支后检查；未应用、无远端及远端不可读时重复巡检，再手动完成 | 仅所有应用提交均被相应远端分支包含时 host 完成该段并按原关卡推进；未满足保持 doing、相同原因不重复追加，远端十分钟限频且总超时十五秒；视图有 waitingSignal，手动完成仍可用；本机信号只留三十天，不传播到其他设备；run / object 信号定义报中文错误 | `test/loops/flows/flow-signals.test.ts` 的真 Git / 本地裸远端、指定流程及权限回归和 tsc；网页接入未做 |
@@ -4542,12 +4557,12 @@ TraeX 与其他 ACP 的清理补验：
 | 45f-3 | 运行阶段指定档位或 AI；不配档位、配错、模型每日额度或账号额度用完；额度在排队期间变化 | execution 带流程来源和原因；缺档位沿用自身 AI，一段一轮只记一次；不可用卡住，额度等恢复，不回退到其他模型；运行返回额度错误也不升档 | `test/loops/flows/flow-rounds.test.ts`、`test/loops/flows/flows-http.test.ts`（worker 传 execution） |
 | 45f-4 | 阶段加 at、普通 / 跨午夜 window，推进至前后边界，检查其他时区和夏令时 | 未到留未开始且返回下次时刻，巡检到点开始；含起点、不含终点；已运行的不因离开窗口停止 | `test/loops/flows/flow-timing.test.ts`、排队复查测试 |
 | 45f-5 | 运行用满分钟预算；未交结果结束，或报告 blocked 且 unsure；同轮重开与新轮 | 预算用满取消并卡住，迟交不能绕过；升档带结论 / 错误重做，用完卡住，同轮重开不清计数，新轮重置；trials 只保存 | `test/loops/flows/flow-rounds.test.ts` |
-| 45f-6 | 本人 / 其他成员调用 round 与预算接口；校验新字段；从另一设备拉取 | 写入限事项本人且空间可写；预算只改副本，视图与校验返回新增人话；历史快照和日志随事项拉取、引用映射不丢 | `test/loops/flows/flows-http.test.ts`、`test/config-merge.test.ts`、`test/pull-complete.test.ts` |
+| 45f-6 | 本人 / 其他成员调用 round 与预算接口；校验新字段；从另一设备拉取 | 写入限事项本人且空间可写；预算只改副本，视图与校验返回新增人话；历史快照和日志随事项拉取、引用映射不丢 | `test/loops/flows/flows-http.test.ts`、`test/kernel/config/config-merge.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | 45g | 用示例商城演示库打开两页及定义编辑器，检查 1440 / 390、浅 / 深色 | 无横向溢出；窄屏阶段换行、编辑器上下排列；无页面脚本错误 | `scripts/screens.ts` 八张临时截图、编辑器四张截图与 Playwright 尺寸断言；仅保留 `site/public/screens/item-flow.png` |
 
 验证命令：
 
-- `npx vitest run test/loops/flows/flow-web.test.ts test/loops/flows/flows-http.test.ts test/esm.test.ts test/permissions.test.ts --maxWorkers=2 --configLoader native --cache=false`：28 项通过（4 个文件）；未运行全套测试。
+- `npx vitest run test/loops/flows/flow-web.test.ts test/loops/flows/flows-http.test.ts test/esm.test.ts test/kernel/identity/permissions.test.ts --maxWorkers=2 --configLoader native --cache=false`：28 项通过（4 个文件）；未运行全套测试。
 - `npx tsc --noEmit -p .`：通过。
 - `npx vue-tsc --noEmit -p web/.flows-tsconfig.json`：通过；临时配置继承 `./tsconfig.json`，`vueCompilerOptions.globalTypesPath` 指向 `./.flows-global-types.d.ts`，两文件随后删除。
 - `npx vite build --config web/vite.config.ts --configLoader native`：原配置的 `./vite-plugin-pages` 无后缀，Node native loader 不能加载。临时复制为 `web/.flows-vite.config.ts`，只将该导入补成 `.ts`，`npx vite build --config web/.flows-vite.config.ts --configLoader native` 通过；临时配置及构建产物随后删除，没有写 node_modules。
@@ -4559,21 +4574,21 @@ TraeX 与其他 ACP 的清理补验：
 
 11-15 研究第一期的服务端检查（45f-1 至 45f-6）：
 
-- `npx vitest run test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/esm.test.ts test/tool-help.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 9 passed (9)`，`Tests 96 passed | 1 skipped (97)`；跳过的是原有的 Windows SSH 拉取用例。
+- `npx vitest run test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 9 passed (9)`，`Tests 96 passed | 1 skipped (97)`；跳过的是原有的 Windows SSH 拉取用例。
 - `npx tsc --noEmit -p .`：退出码 0，无类型错误。未跑全量测试或 vue-tsc，未修改网页。
 - 真实 Codex gpt-6.1-sol / low：在隔离的临时事项和工具服务上尝试两步（blocked + unsure → 升档，done + 依据），CLI 在第一步调用模型前退出，原因为 `Could not find home directory`；退出码 1，真实模型与工具行为未验成，临时脚本和数据已删除。假 Agent 的 worker / 工具链路和 execution 传递由 HTTP 测试覆盖。
 
 ### 后端网络条件专项验证（2026-11-16）
 
-网络条件结合本地 HTTP 服务与真实假 ACP 进程验证：一小时缓存、并发合并、地区与 IPv4 / IPv6 允许列表、HTTP 代理与 HTTPS CONNECT 拒绝、不合法响应、旧探测响应失效、慢探测期间继续监控本地 TUN、用户取消、只限制新执行、普通 / 复用后台会话 / 对话的中断接手、写入说明、会话清理延后及后端身份、本人权限与配置持久化。`test/network-policy.test.ts` 新增 14 项。相关运行、对话、容量、选型、远端 ACP、额度、配置合并、权限共 10 个文件的回归 78 项通过；后续会话清理修正另跑网络条件及三个清理 / 后台会话文件，40 项通过。类型检查、应用构建、文档站构建均通过。
+网络条件结合本地 HTTP 服务与真实假 ACP 进程验证：一小时缓存、并发合并、地区与 IPv4 / IPv6 允许列表、HTTP 代理与 HTTPS CONNECT 拒绝、不合法响应、旧探测响应失效、慢探测期间继续监控本地 TUN、用户取消、只限制新执行、普通 / 复用后台会话 / 对话的中断接手、写入说明、会话清理延后及后端身份、本人权限与配置持久化。`test/kernel/agent/sandbox/network-policy.test.ts` 新增 14 项。相关运行、对话、容量、选型、远端 ACP、额度、配置合并、权限共 10 个文件的回归 78 项通过；后续会话清理修正另跑网络条件及三个清理 / 后台会话文件，40 项通过。类型检查、应用构建、文档站构建均通过。
 
 浏览器走通添加条件、多选后端与地区、保存、手动出口检查、切换代理和 JSON 字段、取消删除；1440 / 390 两种宽度检查无横向溢出。`node scripts/check-composition.ts` 通过。文档截图为虚构出口和网卡，仅生成 `ai-network-conditions` 与 `ai-network-conditions-mobile`。
 
-全量 `pnpm run check` 的最后一次测试为 2101 通过、4 失败。其中 `test/code-git.test.ts` 的非快进推送提示、`test/peer-tools.test.ts` 的工具分类、`test/shares.test.ts` 的响应字段，在修改前的 `f8798b20a` 独立检出中同样失败；另一项 `test/doubao-steps.test.ts` 为 20 秒超时，单独重跑当前版本与基线均通过。前一轮全量检查中的 `test/lark-answers.test.ts` 话题思考气泡失败也在基线复现，后一轮通过。没有改动这些既有问题；全量检查因此未通过，构建单独验证。真实 TUN 故障及恢复仍需在部署机器验收，未中断本机网络或连接真实模型账号。
+全量 `pnpm run check` 的最后一次测试为 2101 通过、4 失败。其中 `test/loops/coding/git/code-git.test.ts` 的非快进推送提示、`test/kernel/peers/peer-tools.test.ts` 的工具分类、`test/kernel/identity/shares.test.ts` 的响应字段，在修改前的 `f8798b20a` 独立检出中同样失败；另一项 `test/adapters/backends/doubao/doubao-steps.test.ts` 为 20 秒超时，单独重跑当前版本与基线均通过。前一轮全量检查中的 `test/adapters/channels/lark/lark-answers.test.ts` 话题思考气泡失败也在基线复现，后一轮通过。没有改动这些既有问题；全量检查因此未通过，构建单独验证。真实 TUN 故障及恢复仍需在部署机器验收，未中断本机网络或连接真实模型账号。
 
 ### 同目标 IPv6 与 DNS 配置诊断验证（2026-11-17）
 
-`test/network-policy.test.ts` 现为 19 项，另有 `test/network-diagnostics.test.ts` 3 项。覆盖同目标 IPv6 已观察到的地区不符、无 AAAA / 无法连接 / 地区未知仍允许默认路径、DNS 风险不作运行闸门、配置文件变化作废结果；真实本地 HTTP(S) / IPv6 / CONNECT 验证 Host、SNI、证书域名校验、DoH 主备切换、AAAA 与 CNAME 的 TTL、并发合并、429 Retry-After 和常见内部域名不外查。DNS 文件状态检查不等待文件系统，避免失效的网络盘路径拖住本地 TUN 轮询；配置正文读取有超时。
+`test/kernel/agent/sandbox/network-policy.test.ts` 现为 19 项，另有 `test/kernel/http/network-diagnostics.test.ts` 3 项。覆盖同目标 IPv6 已观察到的地区不符、无 AAAA / 无法连接 / 地区未知仍允许默认路径、DNS 风险不作运行闸门、配置文件变化作废结果；真实本地 HTTP(S) / IPv6 / CONNECT 验证 Host、SNI、证书域名校验、DoH 主备切换、AAAA 与 CNAME 的 TTL、并发合并、429 Retry-After 和常见内部域名不外查。DNS 文件状态检查不等待文件系统，避免失效的网络盘路径拖住本地 TUN 轮询；配置正文读取有超时。
 
 最后一次相关回归（两个网络文件、ACP 清理、后台会话、统一会话清理）5 个文件 49 项通过，无未处理错误。网络测试直接驱动 ACP 流，发现过收尾时未刷入文本缓冲的数据库定时回调，已在测试关闭数据库前显式刷入并重跑通过。类型检查、应用构建、文档站构建、输入法回归均通过。Playwright 验证开关、Windows 路径、解析服务 / DNS 列表填写与保存回读，1440 / 390 无横向溢出；仅更新两个网络条件文档截图。
 
@@ -4633,7 +4648,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 按会议号查不到 id 时以会议号记下，机器人入会后换成真 id，会中事件按真 id 读；同一条消息再来、本人先入会再收到群消息、本人在群消息之后入会，都是同一场会，机器人不重复入会。
 - 已结束的会议消息（`end_time` 有值）、没有会议号的消息不处理。
 - 规则选了“群里有人发起时”或“两种都算”：保存后的权限检查对每个要拉进会的机器人多查两项，缺“获取群组中所有消息”（`im:message.group_msg`）或缺“获取会议基本信息”（`vc:meeting.meetingid:read` / `vc:meeting:readonly`，任一即可）时各列一条，带申请链接；只看“我入会时”的规则不查这两项。
-- 回归：`test/meeting-rules.test.ts`“meetings started in a group”。真实飞书没验：`vc/v1/meetings/list_by_no` 的权限和返回、`bots/join` 返回里有没有会议 id、本人不在会上时机器人读会中事件。
+- 回归：`test/adapters/channels/lark/meeting-rules.test.ts`“meetings started in a group”。真实飞书没验：`vc/v1/meetings/list_by_no` 的权限和返回、`bots/join` 返回里有没有会议 id、本人不在会上时机器人读会中事件。
 
 ## 盯群先对齐、试运行、按本人的决定学（2026-11-20）
 
@@ -4641,7 +4656,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| W1 | 让助手盯一个群并自动回复，不给它说明 | 助手先读群里最近的消息拟一份说明（要处理的、不处理的、什么结论值得发）再设盯群；不带说明的 `set_chat_watch`（reply 为 draft / auto）被拒。说明卡片只有本人看得到（本人在群里是群里的临时卡片，否则私聊），可以改，点“按这个盯”后生效；点“不盯了”结束 | 测试覆盖（`test/watch-trial.test.ts`），真机待验 |
+| W1 | 让助手盯一个群并自动回复，不给它说明 | 助手先读群里最近的消息拟一份说明（要处理的、不处理的、什么结论值得发）再设盯群；不带说明的 `set_chat_watch`（reply 为 draft / auto）被拒。说明卡片只有本人看得到（本人在群里是群里的临时卡片，否则私聊），可以改，点“按这个盯”后生效；点“不盯了”结束 | 测试覆盖（`test/loops/intake/watch-trial.test.ts`），真机待验 |
 | W2 | 同上，本人说的是“自动回” | 盯群是试运行：回复是只有本人看得到的草稿卡片，显示回复的是谁的哪条消息，可以改了再发；连续照发 5 条后来一张“以后直接发吗”，点了才直接发 | 测试覆盖，真机待验 |
 | W3 | 草稿点“不发：该我来定”等原因 | 什么都不发；这个决定出现在盯群会话里，之后每批消息和预筛的提示里有“本人最近对这个群的回复的决定”；不发、改过、不满意累计 3 次后，处理者被要求重拟说明，新说明再发给本人确认 | 测试覆盖，真实模型待验 |
 | W4 | 直接发以后，本人对一条自动回复点了不满意的表情 | 这个群改回草稿，本人收到一条“改回先给你看”的通知 | 测试覆盖，真机待验 |
@@ -4654,7 +4669,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| L1 | 对助手说“这两个群都是 X 需求的，帮我看着，只看不回” | 建出一个关注（两个群），两个群的消息进同一个会话、每条带群名；它先读了两个群最近三天的消息作背景，会话很快有一份“在聊的话题 / 没结的问题 / 已有结论”的摘要 | 测试覆盖（`test/listen.test.ts`），真机待验 |
+| L1 | 对助手说“这两个群都是 X 需求的，帮我看着，只看不回” | 建出一个关注（两个群），两个群的消息进同一个会话、每条带群名；它先读了两个群最近三天的消息作背景，会话很快有一份“在聊的话题 / 没结的问题 / 已有结论”的摘要 | 测试覆盖（`test/loops/intake/listen.test.ts`），真机待验 |
 | L2 | 一个群同时在“值班群”关注和一个事项的关注里，有人报了那个事项的问题 | 两个关注的会话都有这条；只有事项的关注能回复它，值班群那边的处理者被告知由事项负责，硬要回会被拒 | 测试覆盖 |
 | L3 | 把某个关注的“问我或要我拍板的”改成“可以直接答”、“找别人的”改成“也处理” | 下一批的处理说明里对应的句子随之改变，不再出现“只私下告诉本人” | 测试覆盖 |
 | L4 | 关注的一批消息处理者看完没回 | 记成一个“没回”的案例（带原因和查了什么）；之后本人在群里自己回了那条，案例里补上本人的回复 | 测试覆盖，真机待验 |
@@ -4662,8 +4677,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | L6 | 攒够 5 个本人照发、改了、不发或自己回的案例 | 后台起一次“整理关注的经验”，交的经验写在材料“关注 → 名字 → 经验”，案例标上场景；之后处理者和“有人找你”的分诊都读到它 | 测试覆盖，真实模型待验 |
 | L7 | 网页上建关注、改参数、标案例“不该回”并写一句、点“重新整理” | 接口按本人的设置保存（参数传空回到默认、网页上写的说明算本人确认）；标过的案例进下一次整理 | 接口测试覆盖，页面待做 |
 | L8 | 升级后第一次启动 | 原来的盯群变成同名的地方型关注，会话和决定记录都在；规则页“正在盯的群”照常列出 | 测试覆盖，真机待验 |
-| L9 | 关注的群里有人发起会议（关注的“群里开会时”是“问我”） | 本人收到只有自己看得到的卡片“要我进去听吗”；点“进会旁听”机器人入会，旁听的任务里有关注的说明和经验，记下的和会后小结进关注的会话；点“这个会以后不用问”后同一主题不再问；规则已处理的会不问 | 测试覆盖（`test/listen-meetings*.test.ts`），真机待验 |
-| L10 | 给一件事项开始流程；另一件没走流程的事项在网页上打开“关注这件事” | 两件都有事情型关注，群跟着事项关联的群；流程结束时自动建的那个暂停，手动打开的不停；事项关闭后暂停 | 测试覆盖（`test/listen-items.test.ts`） |
+| L9 | 关注的群里有人发起会议（关注的“群里开会时”是“问我”） | 本人收到只有自己看得到的卡片“要我进去听吗”；点“进会旁听”机器人入会，旁听的任务里有关注的说明和经验，记下的和会后小结进关注的会话；点“这个会以后不用问”后同一主题不再问；规则已处理的会不问 | 测试覆盖（`test/loops/intake/listen-meetings*.test.ts`），真机待验 |
+| L10 | 给一件事项开始流程；另一件没走流程的事项在网页上打开“关注这件事” | 两件都有事情型关注，群跟着事项关联的群；流程结束时自动建的那个暂停，手动打开的不停；事项关闭后暂停 | 测试覆盖（`test/loops/intake/listen-items.test.ts`） |
 | L11 | 规则页上“交给 Agent、只看某几个群”的规则点“转成关注” | 建出同样的群的关注，规则停用或改成交给关注；规则也能选“交给关注”，事件进那个关注的会话 | 接口和测试覆盖，页面待做 |
 
 ## 工作上的指标和 omem 自己的用量（2026-11-20）
@@ -4671,13 +4686,13 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | D1 | 对助手说“给这个需求写个观测计划” | 它按 `observation-plan` 写出埋点、上线后看什么、（迁移的）新旧对比和护栏、什么时候看，挂到事项上；计划里的指标用 `metric_define` 定义到事项，能取到的基线已记下；事项页出现“数据”一栏 | 工具和技能已有，真实模型待验 |
-| D2 | 把一个指标设成每天取 | 心跳到时间按空间起一次只读的取数运行，按查法取数并 `metric_record`；取不到的说清卡在哪 | 测试覆盖（`test/metrics.test.ts`），真机待验 |
+| D2 | 把一个指标设成每天取 | 心跳到时间按空间起一次只读的取数运行，按查法取数并 `metric_record`；取不到的说清卡在哪 | 测试覆盖（`test/context/metrics/metrics.test.ts`），真机待验 |
 | D3 | 一个指标的新值比基线高出门槛 | 本人收到一条“指标有变化”（稍后汇总那一档），关联的关注会话和事项时间线都有这条 | 测试覆盖 |
 | D4 | 让助手写一份数据报表 | 工作文件里的 ` ```chart ` 块在网页上画成图 | 前端已做，待真机看 |
 | D5 | 升级后过一天 | `metric_read` 能看到 `omem.runs` 等每天的用量（按类型、结果、触发方式、AI、回答判定和判定人） | 测试覆盖 |
 | D6 | 让助手盘点数据源目录 | 按 `data-sources` 盘点技能并实际试查，写出 `数据/数据源目录.md` | 技能已有，真机待验 |
 
-## Chrome 扩展的录制（2026-11-20，docs/v2/remote.md「在自己的 Chrome 里录」）
+## Chrome 扩展的录制（2026-11-20，docs/v2/adapters/remote.md「在自己的 Chrome 里录」）
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -4700,11 +4715,11 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| A1 | 一件在做的事项有关注（默认“只提建议”），这件事有了新变化或三天内截止 | 一天内助理看一遍，最多三条具体建议（带依据）。11-20 起改成交给宿主（`submit_line_state`），不再直接发给本人、不再写“推进.md”，见下面“工作线：后端” L8–L10 | 测试覆盖（`test/listen-assist.test.ts`），真实模型待验 |
+| A1 | 一件在做的事项有关注（默认“只提建议”），这件事有了新变化或三天内截止 | 一天内助理看一遍，最多三条具体建议（带依据）。11-20 起改成交给宿主（`submit_line_state`），不再直接发给本人、不再写“推进.md”，见下面“工作线：后端” L8–L10 | 测试覆盖（`test/loops/intake/listen-assist.test.ts`），真实模型待验 |
 | A2 | 改成“能做的先做” | 只读的事直接做：挂上找到的材料、写观测计划并定义指标、列测试清单；编码、发消息、改状态仍只建议 | 测试覆盖，真实模型待验 |
 | A3 | 事项做完或关注里关掉主动推进 | 不再看 | 测试覆盖 |
 
-## 演示（2026-11-20，docs/v2/remote.md「演示」）
+## 演示（2026-11-20，docs/v2/adapters/remote.md「演示」）
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -4720,7 +4735,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| H1 | 新建一个值班的关注后，对它调 `POST /api/listen/<id>/learn`，传最近 30 天已经结了的几个工单群 | 本人在这些群里的回答都成了这个关注的案例（问的是哪句、本人怎么答的），找到 5 条以上时排一次经验整理；这些群不会被放回关注 | 测试覆盖（`test/listen.test.ts`），常驻服务器上对值班关注跑过一次 |
+| H1 | 新建一个值班的关注后，对它调 `POST /api/listen/<id>/learn`，传最近 30 天已经结了的几个工单群 | 本人在这些群里的回答都成了这个关注的案例（问的是哪句、本人怎么答的），找到 5 条以上时排一次经验整理；这些群不会被放回关注 | 测试覆盖（`test/loops/intake/listen.test.ts`），常驻服务器上对值班关注跑过一次 |
 | H2 | 再调一次 | 已经记过的不重复 | 测试覆盖 |
 
 ## 工作线：后端（2026-11-20）
@@ -4730,18 +4745,18 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | L0a | POST /api/ask 传本人工作线的 itemId 开始会话，再只传 conversationId 追问；用别人的事项另起会话 | 第一轮的 focus 事件记录 explicit 和各段字符数，总长默认至多 1800；内容相同的续聊不重复注入，现状有变或距上次已过 20 轮时重新注入。别人的事项被拒。 |
 | L0b | 在已挂两件事的会话提问，再在仅提到共同单号的新会话提问 | 前者选最近更新的事项，另一个在线索里；后者只列候选。 |
 | L0c | 在工作线对话里建待办、记一条决定，再传 parent: null 单独建待办 | 默认待办归线，决定和时间线进展落在线上。显式空上层、候选匹配及后台新建的待办保留原层级。 |
-| L0d | 否决改期后在原会话追问安排 | 近期变化标明已否决，仅记录的改期提议标为改期待定 | `test/turn-context.test.ts` |
-| L0e | 流程中先有进行中阶段，再有另一阶段进入待复核 | 关注材料显示最近进入待复核的阶段，普通问答仍显示定义中靠前的进行中阶段 | `test/listen-items.test.ts` |
-| L0f | 流程跟进预筛期间，本人延长顶层工作线的观察期 | 排队材料中的观察截止日与修改后的工作线一致 | `test/listen-items.test.ts` |
-| L1 | 本人建一条工作线“示例商城 · 退款改造”，把需求“退款单显示运费”挂上去，再把缺陷“运费退了两次”挂到需求下 | 两件都归到线下，各自的时间线写“归到「…」下面”，上层的时间线写“「…」归到这里”；再往缺陷下挂一件被拒（最多三层），把线挂到缺陷下被拒（成环） | 测试覆盖（`test/work-lines.test.ts`） |
+| L0d | 否决改期后在原会话追问安排 | 近期变化标明已否决，仅记录的改期提议标为改期待定 | `test/kernel/agent/turn-context.test.ts` |
+| L0e | 流程中先有进行中阶段，再有另一阶段进入待复核 | 关注材料显示最近进入待复核的阶段，普通问答仍显示定义中靠前的进行中阶段 | `test/loops/intake/listen-items.test.ts` |
+| L0f | 流程跟进预筛期间，本人延长顶层工作线的观察期 | 排队材料中的观察截止日与修改后的工作线一致 | `test/loops/intake/listen-items.test.ts` |
+| L1 | 本人建一条工作线“示例商城 · 退款改造”，把需求“退款单显示运费”挂上去，再把缺陷“运费退了两次”挂到需求下 | 两件都归到线下，各自的时间线写“归到「…」下面”，上层的时间线写“「…」归到这里”；再往缺陷下挂一件被拒（最多三层），把线挂到缺陷下被拒（成环） | 测试覆盖（`test/context/items/lines/work-lines.test.ts`） |
 | L2 | 后台运行用 `upsert_item` 建 `kind: "line"` | 被拒：“工作线只由本人建”；本人这一轮要的可以建，`parent` 能把事项挂到线下 | 测试覆盖 |
 | L3 | 线下还有没结的事项，过了待办的期限 | 线不自动过期；11-21 起下面都结了也不过期，而是进入观察，由生命周期结束（见“工作线：什么时候结束”） | 测试覆盖 |
 | L4 | 需求开始走流程 | 关注建在线上（只读），群是线的群加上需求的群；需求自己没有关注 | 测试覆盖 |
 | L5 | 一个原来有自己关注（有案例）的缺陷挂到线下；重启服务 | 案例搬到线的关注，缺陷的关注暂停、说明里写并进了哪里；重启后不再变 | 测试覆盖 |
 | L6 | 需求的“编码”做完、“测试”卡住等本人；线的指标越过门槛；关注里在跟的问题结了 | 线的时间线依次出现“「编码」做完”“「测试」卡住，等本人给…”（下一步写“在工作页上处理这一段”）、指标变化、问题的结论，都只记下不问本人；只有卡住等本人那一次发了流程进度卡，链接到 `#/work/<需求>` | 测试覆盖 |
 | L7 | 流程进度卡发出后，这一段又做完了 | 不再新发一张，改原来那张（飞书上是同一条消息被更新） | 通知层测试覆盖；飞书真机待验 |
-| L7b | 同一工作线留两条待定变化，其中一条已有提问卡；加两个指标提议，分别用本人和成员账号读 `GET /api/pending` | 本人看到卡、另一条变化和一条计数为 2 的指标提议；成员只看到自己的可读条目。`GET /api/work` 的 waiting 保留原字段 | `test/pending.test.ts`、`test/work-lines.test.ts` |
-| L7c | 一天前留下五张未发送的飞书草稿，覆盖四种用途；三天前再留一张 | 清单按四种用途分组，工作页的 `waiting.drafts` 为 5 | `test/pending.test.ts` |
+| L7b | 同一工作线留两条待定变化，其中一条已有提问卡；加两个指标提议，分别用本人和成员账号读 `GET /api/pending` | 本人看到卡、另一条变化和一条计数为 2 的指标提议；成员只看到自己的可读条目。`GET /api/work` 的 waiting 保留原字段 | `test/context/items/pending.test.ts`、`test/context/items/lines/work-lines.test.ts` |
+| L7c | 一天前留下五张未发送的飞书草稿，覆盖四种用途；三天前再留一张 | 清单按四种用途分组，工作页的 `waiting.drafts` 为 5 | `test/context/items/pending.test.ts` |
 | L8 | 线上有了新变化，过了一天 | 起一次看这条线的运行（挂在线下的事项不单独看），交一句“截至今天…”、人和角色、最近几周、最多三条下一步；本人没收到通知；工作页上线的“现在”变了，旧的没开始的下一步不再显示 | 测试覆盖；真实模型待验 |
 | L9 | 关掉“今天”（`notify.today`）；两条线各有要本人点头的下一步，到了每天的时间（`notify.laterTimes` 最早的那个，没设就 10:00） | 只收到一张卡，按线分组，每步显示 `ask` 那句话（没写的是步骤本身）；同一天不再发。开着“今天”时不发这张卡，这些步骤在“今天”的“要你定的”里。助手自己直接开始的步骤（见 today-02）两种情况下都不上卡 | 测试覆盖；飞书真机待验 |
 | L10 | 在下一步卡或“今天”的“要你定的”里，一条读材料的选“就这么做”，一条选“不用” | 前一条起一轮（不能发消息、不能交办编码），做完后结论进线的关注会话，并用一条不急的通知告诉本人一次；后一条记下，下次看这条线时任务里列着“本人说不用的”。助手自己开始的步骤做完不通知，只在第二天“今天”的“我在跟的”那一行带“（我自己接着做了 N 步）” | 测试覆盖 |
@@ -4790,7 +4805,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | T4 | 卡上一步选“就这么做”（另一步已在线页上点过“不用”）、一条“线要不要结束”选“再看一周”，其余不选，提交 | 选的那一步变成在做并排上一轮；网页点过的那步不变；线的那一条等于在原卡上回答；没选的照旧；卡片记“已处理：开始做 1，答了线要不要结束 1”；第二天的卡不再列这些下一步 | 测试覆盖 |
 | T5 | 同一天巡检再跑、服务重启后再跑 | 不再发第二张（按日期记） | 测试覆盖 |
 | T6 | 开着“今天”：巡检到下一步卡的时间、09:30 的 item-digest、work-state 跑完 | 不发下一步卡、本人的清点卡；work-state 归的线不发卡（开关“今天”都一样，见 line-auto-01）；成员的清点卡照发 | 测试覆盖 |
-| T7 | 关掉“今天”再做 T6 | 下一步卡和清点卡各按原来的时间发；仍没有工作线提议卡 | 测试覆盖（`test/work-lines.test.ts`、`test/item-expiry.test.ts`） |
+| T7 | 关掉“今天”再做 T6 | 下一步卡和清点卡各按原来的时间发；仍没有工作线提议卡 | 测试覆盖（`test/context/items/lines/work-lines.test.ts`、`test/context/items/item-expiry.test.ts`） |
 | T8 | “今天”设在免打扰里的 08:00；凌晨 2 点问了一条“线要不要结束” | 凌晨那条不单独发，08:00 的“今天”带上它（线要不要结束一组），整张等到免打扰结束才发到飞书；在卡上选“再看一周”等于在原卡上选 | 测试覆盖（假飞书客户端）；飞书真机待验 |
 | T9 | 设置 → 通知与打扰 → 早上一张“今天”：关掉、改时间 | 写进 `notify.today`；时间格式不对提示 HH:mm 并恢复原值 | 演示库检查 |
 | T10 | 1440 与 390 宽在工作页右栏“需要你处理”里点开“今天”这一条 | 抽屉里正文按块显示（简报、要你定的、等你做的、快到期、我在跟的各一段，最后一行指向工作页），选项只有要你定的那几步、不再有分组标题，无横向溢出 | 演示库截图检查 |
@@ -4883,20 +4898,20 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ### 豆包 CLI 新版：ACP 与删除会话（2026-11-25）
 
-- 帮助识别：同时含 `doubao acp serve`、`doubao model list`、`doubao delete <会话ID>` 的帮助得到三项能力，只有 `-p` 的旧帮助都没有；新版后端的 `omemAccess` 为 `mcp`，旧版仍为 `shell-bridge`。替身 `delete` 对 `conversation-42` 删除编号 42，`not_found` 算已删，其他失败报“删除会话失败”。覆盖见 `test/doubao-cli.test.ts`。
+- 帮助识别：同时含 `doubao acp serve`、`doubao model list`、`doubao delete <会话ID>` 的帮助得到三项能力，只有 `-p` 的旧帮助都没有；新版后端的 `omemAccess` 为 `mcp`，旧版仍为 `shell-bridge`。替身 `delete` 对 `conversation-42` 删除编号 42，`not_found` 算已删，其他失败报“删除会话失败”。覆盖见 `test/adapters/backends/doubao/doubao-cli.test.ts`。
 - 真机（CLI 2.38.2，`Doubao 2.1 Turbo / low`）：临时库里一个虚构空间，单次任务让它调用 `list_spaces`。运行事件有 `omem / list_spaces` 工具步骤、`prompt` 事件 `omemAccess=mcp`，结束后状态为“已清理后端会话”，`doubao --list` 里没有这次的会话。再开保留会话记一个暗号，续问能答出，`retireSession` 后同样从列表消失。
 - 升级前的会话：用 `doubao -p` 开一轮记暗号，拿到数字会话编号，再以它为 `resumeSessionId` 走新版：事件为“已恢复”、会话 ID 为 `conversation-<编号>`，能答出暗号；`retireSession` 后从 `doubao --list` 消失。
 - 旧版 CLI（帮助里没有 `acp serve`）照旧走 `-p`：本节之前的豆包 CLI 用例不变。
-- 按本地记录删除（2026-12-03）：假的数据目录里 `doubao_cli/doubao-cli-pc-login/<账号>/db_storage.json` 记着 `acp:session:<ID>` → `{"conversationId":"77"}`（也有再编码一层的字符串，CLI 2.38.2 实际这样写），删除这个 ACP 会话直接 `doubao delete 77`，不启动 `acp serve`；编号不是纯数字或没有记录时返回空、走慢的查法。真机：常驻服务器上积压的豆包 CLI 待清理会话在部署后一小时内清空，`doubao --list` 里对应的会话消失。覆盖见 `test/doubao-cli.test.ts`。
-- 归档命令说会话已不在（替身 `FAKE_ARCHIVE_GONE` 打出 “no rollout found for thread id …” 并以 1 退出）算归档完成，别的非零退出仍报“退出码 1”。真机：TraeX 对已在 `archived_sessions` 里的会话再跑 `traex archive`，清理记录随之删除，不再累计失败次数。覆盖见 `test/background-sessions.test.ts`。
-- 慢的后端不挡别的：两个替身后端，一个删除要等 4 秒、记了 2 个待删会话，另一个立刻删、记了 3 个；恢复清理开始后，快的 3 个在慢的第 2 个删完之前全部删掉，最后 5 个都删了。覆盖见 `test/session-cleanup-lifecycle.test.ts`。
-- 没收尾的交办：一个九天前取消、八天前评审过的交办，编码与评审会话被删；一个九天前开始、两天前还续过一轮的交办，和一个今天失败的交办，会话都留着。覆盖见 `test/session-cleanup-lifecycle.test.ts`。
+- 按本地记录删除（2026-12-03）：假的数据目录里 `doubao_cli/doubao-cli-pc-login/<账号>/db_storage.json` 记着 `acp:session:<ID>` → `{"conversationId":"77"}`（也有再编码一层的字符串，CLI 2.38.2 实际这样写），删除这个 ACP 会话直接 `doubao delete 77`，不启动 `acp serve`；编号不是纯数字或没有记录时返回空、走慢的查法。真机：常驻服务器上积压的豆包 CLI 待清理会话在部署后一小时内清空，`doubao --list` 里对应的会话消失。覆盖见 `test/adapters/backends/doubao/doubao-cli.test.ts`。
+- 归档命令说会话已不在（替身 `FAKE_ARCHIVE_GONE` 打出 “no rollout found for thread id …” 并以 1 退出）算归档完成，别的非零退出仍报“退出码 1”。真机：TraeX 对已在 `archived_sessions` 里的会话再跑 `traex archive`，清理记录随之删除，不再累计失败次数。覆盖见 `test/kernel/agent/sessions/background-sessions.test.ts`。
+- 慢的后端不挡别的：两个替身后端，一个删除要等 4 秒、记了 2 个待删会话，另一个立刻删、记了 3 个；恢复清理开始后，快的 3 个在慢的第 2 个删完之前全部删掉，最后 5 个都删了。覆盖见 `test/kernel/agent/sessions/session-cleanup-lifecycle.test.ts`。
+- 没收尾的交办：一个九天前取消、八天前评审过的交办，编码与评审会话被删；一个九天前开始、两天前还续过一轮的交办，和一个今天失败的交办，会话都留着。覆盖见 `test/kernel/agent/sessions/session-cleanup-lifecycle.test.ts`。
 
 ### 插件在调用时判定只读，兜底照样借（2026-11-30）
 
 - 打开“本人的登录兜底”，在本人也在的群里让不是 omem 用户的同事问一件要跑只读命令的事：本人不收卡片，命令用本人的登录跑完，运行事件写“替群里的同事 … 运行只读命令”，`audit_events` 有 `credentials.command`（带 `asker`）；同一轮里一条不是只读的调用仍发卡片，卡片有“只这一次 / 这次运行里的同类操作 / 拒绝”，选第二项后这次运行里同类调用不再问，插件判定要批准的写操作照旧单独问。关掉开关：只读调用也发卡片。
 - 助手在群里替不是 omem 用户的同事查事情、一条命令正等本人批准时，本人在群里说“换我的权限，别一条条申请了”：前台调用 `use_owner_login`，等着的卡片变成已批准、那条命令跑完，这一轮之后的命令不再发卡片，运行事件和 `audit_events`（`credentials.owner-login`）各有一条；回复里说的是“已放行”，称呼本人用名字或“你”。同事自己说“用他的权限”时前台没有这个工具，什么都不变；插件判定为写的命令仍然发卡片。
-- 成员在群里问一件要跑只读命令的事、他自己的登录查不动，那一轮刚开始不到 3 分钟时本人在群里说“用我的权限吧”：前台当场回应“已放行”，那一轮接下来的只读命令运行事件写“说了这一轮用他的 …”、直接用本人的登录跑，不先试成员的、也不提醒他授权；“本人的登录兜底”关着也一样。成员自己说“用他的权限”什么都不变；写命令仍用成员自己的登录。（`test/front-owner-login.test.ts`、`test/credential-execution.test.ts`；2026-12-03）
+- 成员在群里问一件要跑只读命令的事、他自己的登录查不动，那一轮刚开始不到 3 分钟时本人在群里说“用我的权限吧”：前台当场回应“已放行”，那一轮接下来的只读命令运行事件写“说了这一轮用他的 …”、直接用本人的登录跑，不先试成员的、也不提醒他授权；“本人的登录兜底”关着也一样。成员自己说“用他的权限”什么都不变；写命令仍用成员自己的登录。（`test/loops/chat/front-owner-login.test.ts`、`test/kernel/agent/credentials/credential-execution.test.ts`；2026-12-03）
 - 助手在群里回答别人、或把宿主的拒绝说明转述给别人时，不出现“本人”两个字：对别人写本人的名字，对本人自己写“你”；非发起人发 `/stop` 得到的固定回复同样写名字。
 - 成员在群里发 `/演示`、点只有本人能点的卡片按钮、在网页上碰到只对本人开放的接口：看到的拒绝写的是本人的名字。成员的一轮里工具拒绝（“这项操作仅限 …”）同样写名字，而“to 是本人自己”这类指成员自己的话不变；本人自己的一轮不变。
 - 本人在群里答了一张问答卡片：卡片上的回答人是本人的名字。交办的进度卡停下时写“等你处理”。
@@ -4920,7 +4935,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 升级 omem 并重启：脚本和参考文档换成新版；SKILL.md 里 omem 新版改的段落合进来，助手加的内容还在；知识库 Git 里有 `omem: update built-in skills 名字（文件）` 和 `omem: merge built-in skills 名字（SKILL.md）`。新版和改动落在同一段时，SKILL.md 保持原样。
 - 打开 Agent → 技能：这个技能在列表里标着“内置·已改过”，悬停看到是哪几个文件；详情里写着“内置技能。SKILL.md 和 omem 自带的新版不一样……”，旁边有“换成内置新版”。
 - 点“换成内置新版”并确认：内容换成 omem 自带的版本，标记消失；最近的改动里能看到旧内容。
-- 自动化覆盖：`test/desktop-control.test.ts`。
+- 自动化覆盖：`test/kernel/base/desktop-control.test.ts`。
 
 ### 成员的写操作没权限时请本人批准用本人的登录执行（2026-12-01）
 
@@ -4929,7 +4944,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 他说请本人执行：助手原样再跑一次，你私聊收到卡片，写明是谁、哪件任务、完整命令；他自己点不了。点“用我的账号执行这一次”：命令用你的登录执行，结果交回他的对话，审计里有 `credentials.owner-write`。点“不行”或十分钟不理：命令不执行，助手告诉他去申请权限。
 - 同一条命令再跑一次：先用他自己的登录，没权限再问你，不会记住上次的批准。
 - 关掉“本人的登录兜底”：不再发卡片。
-- 自动化覆盖：`test/credential-execution.test.ts`。
+- 自动化覆盖：`test/kernel/agent/credentials/credential-execution.test.ts`。
 
 ### 成员借用本人 AI 登录时，命令仍用他自己的登录（2026-11-30）
 
@@ -4937,16 +4952,16 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 他已在 账号 → 凭据 登录：在对话里让助手跑一条写子命令（提交、部署之类，请求体从 stdin 传、或读工作区里的补丁文件）。命令照常过操作规则，要审批的先等批准；执行时用的是他的登录，stdin 和工作区文件都读得到，结果交回对话；运行事件写明用了他自己的登录，审计（沙箱运行是 `command.execute`）的 `holder` 是他，凭据的“最近使用”记在他那份上。只读子命令同样用他的登录。他的登录报没权限时，申请链接给的是他，本人的登录不去试。
 - 他没登录：同一条写子命令不执行，助手说明他没有可用登录；他私聊收到登录链接，授权完成后对话自动接着做。打开“本人的登录兜底”再试一次，写命令仍不用本人的登录；只读子命令照旧先提醒他、再用本人的登录跑完。
 - 同一轮里跑 `gh` 这类标准登录的命令：拒绝说明写“凭据插件登记的命令会改用发起人自己的登录运行，gh 不是这类命令”，建议他接入自己的 AI 账号；不再出现“命令的登录不跟着借”。
-- 自动化覆盖：`test/credential-execution.test.ts`、`test/command-executor.test.ts`。
+- 自动化覆盖：`test/kernel/agent/credentials/credential-execution.test.ts`、`test/kernel/agent/commands/command-executor.test.ts`。
 
 ### 豆包 CLI 启动即退出（2026-11-30）
 
-- 替身 CLI 启动后立刻以退出码 7 退出，omem 仍开着它的标准输入：外壳立刻以 7 退出，标准错误原样带回（`test/doubao-cli.test.ts`）；正常一轮经命名管道收发不变。
+- 替身 CLI 启动后立刻以退出码 7 退出，omem 仍开着它的标准输入：外壳立刻以 7 退出，标准错误原样带回（`test/adapters/backends/doubao/doubao-cli.test.ts`）；正常一轮经命名管道收发不变。
 - 真机：`doubao acp serve` 经新外壳收到 `initialize` 并回复。
 
 ### 豆包 CLI 标准输入（2026-11-22）
 
-- 替身在标准输入是字符设备时返回退出码 2 和“无法以 UTF-8 格式读取标准输入”，在 Node socket 时返回“无法连接标准输入”；普通文件内容会追加到提示。分别传短提示和超过内联上限的提示，核对原提示完整到达、stdin 没有额外上下文、回复及会话事件正常。运行结束及模型探测结束后，临时输入文件均已删除。覆盖见 `test/doubao-cli.test.ts`。
+- 替身在标准输入是字符设备时返回退出码 2 和“无法以 UTF-8 格式读取标准输入”，在 Node socket 时返回“无法连接标准输入”；普通文件内容会追加到提示。分别传短提示和超过内联上限的提示，核对原提示完整到达、stdin 没有额外上下文、回复及会话事件正常。运行结束及模型探测结束后，临时输入文件均已删除。覆盖见 `test/adapters/backends/doubao/doubao-cli.test.ts`。
 - 真机在临时工作目录只发“只回复两个字：收到”，对比 Node `stdio: ignore`、继承非终端 stdin、显式 `/dev/null`、关闭的 Node 管道和空普通文件；分别前置 `-C` 或只用进程 cwd，再对比内联提示和让它读提示文件。检查帮助里的 `-p -`、省略 `-p` 的值及区域设置。记录每次退出码和输出，结束后通过现有 OpenAPI 删除此次创建的会话并核对不存在，删除试验目录。
 - CLI 2.37.1 实测：`ignore` / `/dev/null` / 非终端继承输入可报读取失败，Node 管道报原生输入桥不接纳 socket；空普通文件成功。`LANG` / `LC_ALL` 为 `C` 或不设置时，空文件同样返回“收到”。修复后的 `runDoubaoCli` 用 `GPT 6.1 Sol / high / ask_risky` 走长提示文件分支，返回“收到”，随后删除会话成功。试验还出现共享服务连接中断及一次 90 秒取消，完整组合和输出放在交付产物。Windows 真机未跑。
 
@@ -4975,25 +4990,25 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - “需求”：树和详情同以前；需求点下“编码”的一行点开转到“交办”里的那次交办，树不再变成交办的变更目录；最近一次评审的“第 N 轮”、编码交的测试结果的“第 N 轮”都打开交办。
 - 运行页没有“编码 / 全部运行”切换和“交办”按钮；打开一个编码运行（`#/runs/<编码运行>`，通知和飞书卡片里的链接）转到 `#/code/<id>`，查询参数保留；在 `#/code/<id>` 打开一个不是编码的运行转回运行页。
 - 旧地址：`#/reqs`、`#/reqs/<节点>` 转到 `#/code/reqs/…`，`#/reqs/<节点>?work=<运行>&tab=…` 转到那次交办和标签；`#/designs`、`#/design/<id>` 转到 `#/code/designs/…`。
-- 验证记录：`npx vue-tsc --noEmit -p web/tsconfig.json`；`test/loops/flows/flow-web.test.ts`、`test/work-web.test.ts`（方案和编码交办的链接）等 11 个文件；在截图脚本的虚构数据（示例商城 · 退款改造）上走了三个标签、交办对话框、需求点 → 代码、需求 → 交办、上面几条旧地址，1440 和 390 宽度六个页面都没有横向溢出。成员只看得到部分标签的情况没有用真实成员账号走过。
+- 验证记录：`npx vue-tsc --noEmit -p web/tsconfig.json`；`test/loops/flows/flow-web.test.ts`、`test/context/work/work-web.test.ts`（方案和编码交办的链接）等 11 个文件；在截图脚本的虚构数据（示例商城 · 退款改造）上走了三个标签、交办对话框、需求点 → 代码、需求 → 交办、上面几条旧地址，1440 和 390 宽度六个页面都没有横向溢出。成员只看得到部分标签的情况没有用真实成员账号走过。
 
 ### 持续跟进的规则：盯一类反复发生的事
 
-运行 `npx vitest run test/situation-instances.test.ts --maxWorkers=2`：默认并发 3、每日 12、窗口 240 分钟；两条规则的上限独立；配置时拒绝超过硬顶或非整数时长；续信号使用新的规则窗口。同群两条信号进同一次，过了窗口但还在进行中的也不另开；不同群独立，不调用决策模型。`EXPLAIN QUERY PLAN` 使用 `situation_active_chat`。关闭按群分次仍走原归属判断，不自动绑定群。
+运行 `npx vitest run test/loops/situations/situation-instances.test.ts --maxWorkers=2`：默认并发 3、每日 12、窗口 240 分钟；两条规则的上限独立；配置时拒绝超过硬顶或非整数时长；续信号使用新的规则窗口。同群两条信号进同一次，过了窗口但还在进行中的也不另开；不同群独立，不调用决策模型。`EXPLAIN QUERY PLAN` 使用 `situation_active_chat`。关闭按群分次仍走原归属判断，不自动绑定群。
 
-运行 `npx vitest run test/situation-instances.test.ts --maxWorkers=2` 还覆盖结束条件：开始条件不命中的已解决卡片只排一次收尾，群解散可结束绑定实例；安静期限只由真人推进，机器人不影响，定时查询使用 `situation_quiet_due`；检查排队期间真人发言会推进期限，重读后不提前结束。收尾运行超时仍结束实例。
+运行 `npx vitest run test/loops/situations/situation-instances.test.ts --maxWorkers=2` 还覆盖结束条件：开始条件不命中的已解决卡片只排一次收尾，群解散可结束绑定实例；安静期限只由真人推进，机器人不影响，定时查询使用 `situation_quiet_due`；检查排队期间真人发言会推进期限，重读后不提前结束。收尾运行超时仍结束实例。
 
-运行 `pnpm exec vitest run test/situations.test.ts`。用假 ACP 编译开始条件和处理实例；验证规则启停删除两边一致、无模型归最近一次、有模型能另开或忽略、窗口收尾、其他运行看到现状、外来发现和本人发言回流且不重复、提议的确认与拒绝、实例上限。HTTP 字段见 [持续跟进的规则](situations.md)。
+运行 `pnpm exec vitest run test/loops/situations/situations.test.ts`。用假 ACP 编译开始条件和处理实例；验证规则启停删除两边一致、无模型归最近一次、有模型能另开或忽略、窗口收尾、其他运行看到现状、外来发现和本人发言回流且不重复、提议的确认与拒绝、实例上限。HTTP 字段见 [持续跟进的规则](loops/situations.md)。
 
-运行 `pnpm exec vitest run test/situation-rules.test.ts`（规则页那一面）：生成的规则名没有前缀；`PUT /api/rules/situation:<id>` 直接改条件后记 `origin.manual`，之后换一句话（`save_situation` 或关注接口）返回 `conditionsKept` 且条件不变，`regenerate: true` 才重编并清掉 `manual`；带 `fromSentence` 保存的不算手改；规则页改名、关开关同步到持续跟进，定时触发 422，传别的动作被忽略；规则页删除连同持续跟进一起删；新建可只给条件不写那句话，但选 AI 判断时必须写；成员改、停、删、重编都被拒；启动迁移只去掉 `origin.kind = situation` 的规则名里的“情境：”。
+运行 `pnpm exec vitest run test/loops/situations/situation-rules.test.ts`（规则页那一面）：生成的规则名没有前缀；`PUT /api/rules/situation:<id>` 直接改条件后记 `origin.manual`，之后换一句话（`save_situation` 或关注接口）返回 `conditionsKept` 且条件不变，`regenerate: true` 才重编并清掉 `manual`；带 `fromSentence` 保存的不算手改；规则页改名、关开关同步到持续跟进，定时触发 422，传别的动作被忽略；规则页删除连同持续跟进一起删；新建可只给条件不写那句话，但选 AI 判断时必须写；成员改、停、删、重编都被拒；启动迁移只去掉 `origin.kind = situation` 的规则名里的“情境：”。
 
-运行 `npx vitest run test/situation-claim.test.ts --maxWorkers=2`：本人、成员、非成员 @ 均进入绑定会话，身份和材料说明明确，回复固定在提问消息下且 @ 提问人，多条合并后按各自 reply_to 分别回复；访客合用每小时限额，关闭 claimChat 不接管。机器人入口不创建提问人会话或访客运行。
+运行 `npx vitest run test/loops/situations/situation-claim.test.ts --maxWorkers=2`：本人、成员、非成员 @ 均进入绑定会话，身份和材料说明明确，回复固定在提问消息下且 @ 提问人，多条合并后按各自 reply_to 分别回复；访客合用每小时限额，关闭 claimChat 不接管。机器人入口不创建提问人会话或访客运行。
 
-运行 `npx vitest run test/situation-escalations.test.ts --maxWorkers=2`：三类步骤按等待顺序执行，重开数据库后仍接续并补查已采集的名单消息；邀请请求返回前收到入群事件也能识别，跨应用身份匹配、同名的其他人不算。接手人的非 @ 发言回到协助会话。名单对象说话或群指令找来的真人加入转 assist，其他人不算；全部失败通知本人；升级名单外不走机器人邀请，保留 lark_invite 审批路径。真实群指令是否被工单系统接受需在目标群试。
+运行 `npx vitest run test/loops/situations/situation-escalations.test.ts --maxWorkers=2`：三类步骤按等待顺序执行，重开数据库后仍接续并补查已采集的名单消息；邀请请求返回前收到入群事件也能识别，跨应用身份匹配、同名的其他人不算。接手人的非 @ 发言回到协助会话。名单对象说话或群指令找来的真人加入转 assist，其他人不算；全部失败通知本人；升级名单外不走机器人邀请，保留 lark_invite 审批路径。真实群指令是否被工单系统接受需在目标群试。
 
-运行 `npx vitest run test/situation-marks.test.ts --maxWorkers=2`：影子档的处理回复和快速首条不发群，记录时间、内容、依据和运行；收尾附首批影子与真人后答，用 `read_situation_review` 分页读全；超过 1000 条影子和同时间真人消息不会丢，处理者判影子只能指本次编号。首次响应只记一次，业务归属、结局、协助转换留记录；接口拒绝成员，最多读 1000 条。`test/pull-complete.test.ts` 的本机跟进记录用例验证完整和精简快照均不携带 marks、升级等待、访客限额，合并不覆盖本机记录。
+运行 `npx vitest run test/loops/situations/situation-marks.test.ts --maxWorkers=2`：影子档的处理回复和快速首条不发群，记录时间、内容、依据和运行；收尾附首批影子与真人后答，用 `read_situation_review` 分页读全；超过 1000 条影子和同时间真人消息不会丢，处理者判影子只能指本次编号。首次响应只记一次，业务归属、结局、协助转换留记录；接口拒绝成员，最多读 1000 条。`test/kernel/peers/pull-complete.test.ts` 的本机跟进记录用例验证完整和精简快照均不携带 marks、升级等待、访客限额，合并不覆盖本机记录。
 
-运行 `pnpm exec vitest run test/situations-chat.test.ts`：默认不发，绑定不发送；先给本人看和直接发都只面向已绑定的群；私聊、话题 ID、本人未加入或无法确认的群、别的运行均不能绑定。换群写时间线、旧草稿不能发、已有群材料挂到事项；确认改回复档后生效，结束不往群里发小结。
+运行 `pnpm exec vitest run test/loops/situations/situations-chat.test.ts`：默认不发，绑定不发送；先给本人看和直接发都只面向已绑定的群；私聊、话题 ID、本人未加入或无法确认的群、别的运行均不能绑定。换群写时间线、旧草稿不能发、已有群材料挂到事项；确认改回复档后生效，结束不往群里发小结。
 
 网页（`pnpm run build && node scripts/doc-screens.ts --serve` 的演示数据）：
 
@@ -5039,10 +5054,10 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| othersreview-01 | 同事邮箱提交的分支，`createBranchReview` 不带 `othersWork` | `output.othersWork = true`，没有提问，`output.reviewConclusion.others = true`，一条不带 `askId` 的通知；`continue_code_run` 报错；`startFix` 不带 `ownHand` 被拒、带了可以；去掉 `output.othersWork` 后启动对账收起存量卡片 | `test/branch-review.test.ts` |
-| codecards-01 | 助手发起的交办完成，接手回合在跑；之后结束 / 之后助手推送 / 扣满时间 | 确认卡先不发；回合结束仍等确认才发；助手推送则取消、从未发出；扣满 10 分钟发出 | `test/code-confirm-hold.test.ts` |
-| codecards-02 | 两个交办先后因额度用完停下 | 第二条 `replaces` 第一条，标题“AI 额度用完，2 个交办停下”，正文有两个交办的名字，没有原始报错 | `test/code-stops.test.ts` |
-| codecards-03 | 估 1 轮的交办，上一轮完成了一项 / 一项没完成 / 本人给的轮数 / 到上限 | 只有第一种 `until` 挪到 2 | `test/code-loop.test.ts` |
+| othersreview-01 | 同事邮箱提交的分支，`createBranchReview` 不带 `othersWork` | `output.othersWork = true`，没有提问，`output.reviewConclusion.others = true`，一条不带 `askId` 的通知；`continue_code_run` 报错；`startFix` 不带 `ownHand` 被拒、带了可以；去掉 `output.othersWork` 后启动对账收起存量卡片 | `test/loops/coding/review/branch-review.test.ts` |
+| codecards-01 | 助手发起的交办完成，接手回合在跑；之后结束 / 之后助手推送 / 扣满时间 | 确认卡先不发；回合结束仍等确认才发；助手推送则取消、从未发出；扣满 10 分钟发出 | `test/loops/coding/code-confirm-hold.test.ts` |
+| codecards-02 | 两个交办先后因额度用完停下 | 第二条 `replaces` 第一条，标题“AI 额度用完，2 个交办停下”，正文有两个交办的名字，没有原始报错 | `test/loops/coding/code-stops.test.ts` |
+| codecards-03 | 估 1 轮的交办，上一轮完成了一项 / 一项没完成 / 本人给的轮数 / 到上限 | 只有第一种 `until` 挪到 2 | `test/loops/coding/code-loop.test.ts` |
 
 ### 有人找你
 
@@ -5065,8 +5080,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 7. 同一件长任务有两张内容完全相同的待答问题卡时重启：较早的一张变成已取消（“同一个问题有更新的卡片，在那张上回答”），启动日志有一行“关掉 N 张重复提问的旧卡片”。
 8. 网页通知页：一件长任务只占一条，标题是最新状态；点“这条之前更新过 N 次”列出之前各次的时间和标题，点标题看当时的正文。
 9. 卡片正文里的运行引用点开是网页的运行页，看不到 `run:` 和运行 id。
-10. 交办里有一项在等跟进答复（编码报了要上级定的问题），让跟进交一份状态是“等本人决定”、`askOwner` 为空的报告：被拒收，提示里列出那一项的编号和 `questionId`，本人这边没有新卡；把问题带进 `askOwner` 再交：收下，本人收到一张问题卡。状态不是“等本人决定”的报告不受影响（`test/supervisor-code.test.ts`）。
-11. 把一件长任务的每日唤醒上限设成 2：让一轮跟进失败（跟进的 AI 排不上队，或没交报告），当天次数不增加；跑成两轮后，定时检查发现新进展也不再起新的一轮，进度卡写“今天的 2 轮跟进用完了，零点以后接着跟进”，多一个“现在跟进一轮”，并新发一条（一天一次）。点这个按钮，或在话题里说一句、回答它的问题：马上跑一轮。暂停着的任务点不动，提示先点继续（`test/supervisor.test.ts`）。
+10. 交办里有一项在等跟进答复（编码报了要上级定的问题），让跟进交一份状态是“等本人决定”、`askOwner` 为空的报告：被拒收，提示里列出那一项的编号和 `questionId`，本人这边没有新卡；把问题带进 `askOwner` 再交：收下，本人收到一张问题卡。状态不是“等本人决定”的报告不受影响（`test/loops/supervise/supervisor-code.test.ts`）。
+11. 把一件长任务的每日唤醒上限设成 2：让一轮跟进失败（跟进的 AI 排不上队，或没交报告），当天次数不增加；跑成两轮后，定时检查发现新进展也不再起新的一轮，进度卡写“今天的 2 轮跟进用完了，零点以后接着跟进”，多一个“现在跟进一轮”，并新发一条（一天一次）。点这个按钮，或在话题里说一句、回答它的问题：马上跑一轮。暂停着的任务点不动，提示先点继续（`test/loops/supervise/supervisor.test.ts`）。
 
 ### 助手自己的改动与进化页
 
@@ -5110,7 +5125,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | metric-01 | Agent 提一个 `schedule: none`、没挂观测计划的指标 | 被拒绝，返回门槛说明 |
 | metric-02 | 一个 AI 提议的每日指标提出 7 天还没有一个数 | 被收掉，数据页“助手收掉的提议”里有它和原因；点“拿回来”后照常取数；同名再提返回 409 |
 | metric-03 | 数据页有 AI 提议的指标 | 标题是“AI 提议的”，卡片和待处理清单里都没有它 |
-| update-01 | ingest 在只读的另一个空间对本人的事项交带 `item_id` 的 `record_findings`（2026-12-02 起代替 `propose_item_update`） | 事项时间线多一条带来源的进展，状态和字段不变，同一条再交不重复记；`list_item_proposals` 里没有它；ingest 的工具里没有 `propose_item_update` | `test/item-evidence.test.ts` |
+| update-01 | ingest 在只读的另一个空间对本人的事项交带 `item_id` 的 `record_findings`（2026-12-02 起代替 `propose_item_update`） | 事项时间线多一条带来源的进展，状态和字段不变，同一条再交不重复记；`list_item_proposals` 里没有它；ingest 的工具里没有 `propose_item_update` | `test/context/items/item-evidence.test.ts` |
 | update-02 | 同上，但事项属于成员 | 留在待复核，等 `resolve_item_proposal` |
 | teach-01 | 一件事结束后助手调 `propose_situation`（带 gist） | 第二天“今天”里一句话问一次；第三天卡片上没有它，工作页仍在；7 天没答收起 |
 
@@ -5142,7 +5157,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ### 编码时 AI 额度用完或排不上
 
-设计见 docs/v2/coding-loop.md 4.8。自动化：`npx vitest run test/code-quota-resume.test.ts test/code-stops.test.ts`。
+设计见 docs/v2/loops/coding/coding-loop.md 4.8。自动化：`npx vitest run test/loops/coding/code-quota-resume.test.ts test/loops/coding/code-stops.test.ts`。
 
 - 设置 → 助手 → 推进工作 → 自动推进 →“编码时 AI 额度用完或排不上”选“等额度恢复”。交办指定一个额度已用完、又没有同档备选的 AI：这一轮不失败，交办页显示“等额度恢复”和预计接着做的时间，运行页写“AI 额度用完，这一轮先停着，<时间> 再接着做”；飞书不立刻收到提醒，当天的汇总里有一条“AI 额度用完，等恢复后接着做：<交办名>”。重启服务后这一轮仍在队列里等同一个时间。到时间额度回来了，它接着上次的进度编码、评审，那条通知变成“交办接着做了：<交办名>”，没有新推送。
 - 同上，等待期间在交办页点“接着做”（或写一条补充、跟助手说继续）：马上再试一次；额度还没回来就重新等，计数从 1 开始。等待期间让助手换一个编码的 AI：这一轮立刻用新 AI 接着做。
@@ -5154,7 +5169,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ### 评测集
 
-见 docs/v2/evals.md。自动化：`npx vitest run test/evals.test.ts`（假 ACP Agent，含“收题 → 三个配置并排重答 → 对照”的端到端）。
+见 docs/v2/loops/evals.md。自动化：`npx vitest run test/loops/improve/evals.test.ts`（假 ACP Agent，含“收题 → 三个配置并排重答 → 对照”的端到端）。
 
 - 问助手一个要读材料、要查一次飞书或跑一条受管命令的问题。运行结束后数据目录 `runs/<运行 id>/tape.jsonl` 里一行一次调用：搜索和读材料只有参数和开头一段，飞书读取和命令有完整返回、命令带退出码。别的运行类型（整理、复盘）没有这个文件。
 - 在这次问答的运行页点“收进评测集”：提示冻结了几份材料、几次外部查询；按钮变成“已在评测集”。`evals/<题 id>/` 下有 `case.json`、`sources/<材料 id>.json`（含当时的全文和 hash）、`memories.json`、`tape.jsonl`。再点一次或 `omem eval add --run <同一个 id>` 提示已经在评测集里。对一个不是问答的运行执行 `omem eval add` 被拒绝并说明只收问答。
@@ -5172,7 +5187,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 #### 评测臂的独立帮查
 
-自动化：`pnpm exec vitest run test/eval-pairing.test.ts test/evals.test.ts test/replay.test.ts test/sql-inventory.test.ts`。假 ACP 覆盖评测生命周期，共用回放测试覆盖时间截断、冻结证据和只读范围；真实模型另验。
+自动化：`pnpm exec vitest run test/loops/improve/eval-pairing.test.ts test/loops/improve/evals.test.ts test/loops/improve/replay.test.ts test/kernel/db/dialect/sql-inventory.test.ts`。假 ACP 覆盖评测生命周期，共用回放测试覆盖时间截断、冻结证据和只读范围；真实模型另验。
 
 | 场景 | 预期 |
 | --- | --- |
@@ -5183,7 +5198,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | 帮查先结束，工作轮继续调用工具 | 提醒随工具返回送达；记录 `beforeAnswer` 与引用采纳，不再补答 |
 | 帮查失败或超过 scout 时限 | 结果记录 failed / timeout，无提醒、无补答，原回答照常判分 |
 | 省略 pairing，与显式 off 对照 | 回答与原有结果字段一致；省略 pairing 时不新增 usage / pairing 字段 |
-| 对照 pairing.md 的“怎么知道值不值”、分期表与 evals.md 的配置说明 | off/scout 标注已于 2026-12-05 实现，配置与用量口径可跳转；评测的交卷检查等待接入，长对话的盯着已实现，双答已实现，默认关、只点名、网页待接；评测双答另行接入 |
+| 对照 loops/pairing.md 的“怎么知道值不值”、分期表与 loops/evals.md 的配置说明 | off/scout 标注已于 2026-12-05 实现，配置与用量口径可跳转；评测的交卷检查等待接入，长对话的盯着已实现，双答已实现，默认关、只点名、网页待接；评测双答另行接入 |
 | CLI 交换 pairing 与 pair-ai 的顺序；API 传 scout 及独立 AI | 同一帮查配置；未知模式、off 携带帮查 AI、缺失或不可用的后端被拒 |
 | 帮查提醒未打开、范围外、重复或超限的出处 | 未成功读取的拒绝；工作轮已读和重复的不再提醒；超限拒绝；结束前不递话 |
 | 材料所读范围有四条接近 500 字的标注，引用行在返回的 1600 字之后 | 帮查读后可成功交提醒；工作轮先读后同一出处不再提醒，路径读取和材料 id 指向同一份记录 |
@@ -5193,11 +5208,11 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ## 持续跟进按标识收信号、后端次序与“查了什么”（2026-12-01）
 
-- 持续跟进按标识接收信号：规则开了一回后，处理者用 `update_situation(watch=["shop.order.api"], title="示例商城_上线单")` 登记；之后机器人在本人另一个私聊里发出带 `SHOP.ORDER.API` 的卡片，约 20 秒内作为一条信号送进这一回的会话（列出会话、发送者标“机器人”、`lark:<消息 id>`），那个私聊出现在事项材料里；同时到达的多张卡片合成一次唤醒；不带标识的卡片、`shop.order.api2`、同一条消息再次采集、规则已经并入过的消息都不送；这一回结束后不再送；别的成员用自己的登录采集到的私聊不送。（test/situation-watch.test.ts）
+- 持续跟进按标识接收信号：规则开了一回后，处理者用 `update_situation(watch=["shop.order.api"], title="示例商城_上线单")` 登记；之后机器人在本人另一个私聊里发出带 `SHOP.ORDER.API` 的卡片，约 20 秒内作为一条信号送进这一回的会话（列出会话、发送者标“机器人”、`lark:<消息 id>`），那个私聊出现在事项材料里；同时到达的多张卡片合成一次唤醒；不带标识的卡片、`shop.order.api2`、同一条消息再次采集、规则已经并入过的消息都不送；这一回结束后不再送；别的成员用自己的登录采集到的私聊不送。（test/loops/situations/situation-watch.test.ts）
 - 登记时补看：标识登记前已采集、发在这一回开始之后的带标识消息，登记后送进来一次。
 - 标题：`update_situation(title=…)` 后，这一回、事项和会话标题都变成“规则名：新标题”。
 - 开始通知：规则新开一回时本人私聊收到一句“持续跟进「X」开始了一回”，正文含触发卡片标题、所在会话和这一回的标题；10 分钟内同一条规则再开一回、本人手动开始、并入已有一回都不再发。
-- 事项找会话：事项的进行中跟进登记了 `shop.order.api`，一个只有机器人发过带该标识卡片的私聊会成为候选（“为什么是候选”写“机器人消息里出现了…”），不出单行变化问题；只带别的服务名的机器人群不成为候选。（test/item-follow-places.test.ts 最后一条）
+- 事项找会话：事项的进行中跟进登记了 `shop.order.api`，一个只有机器人发过带该标识卡片的私聊会成为候选（“为什么是候选”写“机器人消息里出现了…”），不出单行变化问题；只带别的服务名的机器人群不成为候选。（test/context/items/item-follow-places.test.ts 最后一条）
 - 登记一个受保护命令，默认后端设为豆包 CLI、回退里有一个本机 ACP 后端：分诊（triage）运行和关注 / 持续跟进会话里无人参与的一轮都落在 ACP 后端；去掉登记后次序回到豆包在前。
 - 同上，把 ACP 后端标成额度用完：运行改用豆包 CLI，运行记录里有“本次需要内部命令行，可用的后端都执行不了，改用 …，它的终端执行不了，改经 omem 的工具运行”；额度恢复后的下一轮回到 ACP 后端。
 - 普通问答（class chat）和点名了 AI 的运行，次序不因登记受保护命令而改变。
@@ -5209,9 +5224,9 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ## 沙箱桌面执行器
 
-在支持 bubblewrap 网络隔离的 Linux 上运行 `test/desktop-executor.test.ts`。用假显示、假 aad 和假浏览器验证跨调用存活、Agent 无法连接后台、运行令牌回调、远程登记与查看，以及关闭桌面后的拒绝。
+在支持 bubblewrap 网络隔离的 Linux 上运行 `test/kernel/agent/commands/desktop-executor.test.ts`。用假显示、假 aad 和假浏览器验证跨调用存活、Agent 无法连接后台、运行令牌回调、远程登记与查看，以及关闭桌面后的拒绝。
 
-PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行器用的是安装目录里的 aad：`test/tool-file.test.ts`；真实环境里成员运行 `aad probe --compact` 返回能力探测结果，不再报 “osdk-shim: no backend provides `aad`”。
+PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行器用的是安装目录里的 aad：`test/kernel/tools/tool-file.test.ts`；真实环境里成员运行 `aad probe --compact` 返回能力探测结果，不再报 “osdk-shim: no backend provides `aad`”。
 
 成员 A 借用成员 B 的 AI 账号时，假 aad 能读写 A 的资料标记，只收到 A 的浏览器请求规则。执行器看不到 B 的标记，运行结束后 B 的资料保持原样。
 
@@ -5219,80 +5234,80 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 操作 | 预期 | 自动化 |
 |---|---|---|
-| 成员的沙箱运行执行 `aad omem-browser open demo --url http://10.0.0.9/`（没有相关规则），再执行 `--url http://127.0.0.1:9/` | 第一次照常打开（远端内网按默认出网策略，和本人一样）；第二次不启动浏览器，退出码 126，stderr 一行 `[omem] 这一轮是替<成员>运行的：浏览器不能访问运行 omem 的这台机器上的地址（127.0.0.1），没有设置能放开。这一步请<本人>自己发起……`；本人加了拒绝某个内网主机（来源执行器）的规则后，打开那个主机同样以 126 返回，写明规则名、请<本人>放行或改规则；公网地址、解析不了的主机照常交给代理 | `test/egress-proxy.test.ts`（判定和文字，各平台）；`test/desktop-executor.test.ts` 借用 AI 账号那一例（Linux） |
-| 打开后页面跳到内网的单点登录被代理拒绝 | 运行事件里多一条“出网代理拒绝了 <主机>（规则「…」）”，那次 `aad` 调用的输出在退出码之前多一行 `[omem] 这次调用里浏览器有请求被拒绝：……`；同一主机五分钟内不再重复 | 真实 Linux 上手动走一遍；原因记录和事件读回见 `test/egress-proxy.test.ts` |
-| Agent 对打不开的页面调 `report_command_trouble`（`command: aad`，`kind: sandbox`，`target` 是 `chrome-error://chromewebdata/` 或那个主机） | 回答代理这一轮实际拒绝的主机、规则和该找谁放行，不再说“omem 的沙箱不挡任何地址”；没被拒绝过的公网和远端内网主机答“这一轮的代理没有拒绝过”，运行 omem 的这台机器上的地址答“按现在的规则会拒绝” | `test/command-trouble.test.ts` |
-| 垫片报 `[omem] 连不上 omem：connect EPERM 127.0.0.1:<端口>` 后 Agent 调 `report_command_trouble`（`kind: sandbox`，`target` 是这个地址或命令名） | 回答是 Agent 后端自己的命令沙箱不给联网，为这条命令申请提权后原样重试；成员账号沙箱、不在 omem 沙箱里的运行都一样 | `test/command-trouble.test.ts` |
-| 成员的运行准备环境 | 没进沙箱：不带 `OMEM_BROWSER_PROFILES` 和 `OMEM_BROWSER_PROXY`，`OMEM_DESKTOP_TOOLS=off`，提示词写“这一轮没进沙箱，omem 不给浏览器和桌面”；在这个环境里跑 `browser.mjs open` 报“这一轮没有浏览器”，用它的令牌登记浏览器返回 403。进了自己的沙箱：资料目录是他账号 HOME 下的 `.omem/remote/profiles`，不带守卫地址。本人的运行照常有浏览器 | `test/desktop-executor.test.ts` 第一例（各平台）、`test/remote-grants.test.ts` 登记那一例 |
+| 成员的沙箱运行执行 `aad omem-browser open demo --url http://<测试内网地址>/`（使用隔离环境的远端测试地址，没有相关规则），再执行 `--url http://127.0.0.1:9/` | 第一次照常打开（远端内网按默认出网策略，和本人一样）；第二次不启动浏览器，退出码 126，stderr 一行 `[omem] 这一轮是替<成员>运行的：浏览器不能访问运行 omem 的这台机器上的地址（127.0.0.1），没有设置能放开。这一步请<本人>自己发起……`；本人加了拒绝某个内网主机（来源执行器）的规则后，打开那个主机同样以 126 返回，写明规则名、请<本人>放行或改规则；公网地址、解析不了的主机照常交给代理 | `test/kernel/agent/sandbox/egress-proxy.test.ts`（判定和文字，各平台）；`test/kernel/agent/commands/desktop-executor.test.ts` 借用 AI 账号那一例（Linux） |
+| 打开后页面跳到内网的单点登录被代理拒绝 | 运行事件里多一条“出网代理拒绝了 <主机>（规则「…」）”，那次 `aad` 调用的输出在退出码之前多一行 `[omem] 这次调用里浏览器有请求被拒绝：……`；同一主机五分钟内不再重复 | 真实 Linux 上手动走一遍；原因记录和事件读回见 `test/kernel/agent/sandbox/egress-proxy.test.ts` |
+| Agent 对打不开的页面调 `report_command_trouble`（`command: aad`，`kind: sandbox`，`target` 是 `chrome-error://chromewebdata/` 或那个主机） | 回答代理这一轮实际拒绝的主机、规则和该找谁放行，不再说“omem 的沙箱不挡任何地址”；没被拒绝过的公网和远端内网主机答“这一轮的代理没有拒绝过”，运行 omem 的这台机器上的地址答“按现在的规则会拒绝” | `test/kernel/agent/commands/command-trouble.test.ts` |
+| 垫片报 `[omem] 连不上 omem：connect EPERM 127.0.0.1:<端口>` 后 Agent 调 `report_command_trouble`（`kind: sandbox`，`target` 是这个地址或命令名） | 回答是 Agent 后端自己的命令沙箱不给联网，为这条命令申请提权后原样重试；成员账号沙箱、不在 omem 沙箱里的运行都一样 | `test/kernel/agent/commands/command-trouble.test.ts` |
+| 成员的运行准备环境 | 没进沙箱：不带 `OMEM_BROWSER_PROFILES` 和 `OMEM_BROWSER_PROXY`，`OMEM_DESKTOP_TOOLS=off`，提示词写“这一轮没进沙箱，omem 不给浏览器和桌面”；在这个环境里跑 `browser.mjs open` 报“这一轮没有浏览器”，用它的令牌登记浏览器返回 403。进了自己的沙箱：资料目录是他账号 HOME 下的 `.omem/remote/profiles`，不带守卫地址。本人的运行照常有浏览器 | `test/kernel/agent/commands/desktop-executor.test.ts` 第一例（各平台）、`test/adapters/remote/remote-grants.test.ts` 登记那一例 |
 
 助手开的浏览器登记（2026-12-10）：
 
 | 操作 | 预期 | 自动化 |
 |---|---|---|
-| 还没做过视频编码检查时，助手的运行 `aad omem-browser open demo --url …` | 登记用的 `aad assist` 带 `--codecs tiles,webp,jpeg`、不点名编码器，几百毫秒内登记成功并打开网址；后台跑一次 `aad assist --probe-video`，结果存进 `remote_video_probe` | `test/agent-browser-assist-args.test.ts` |
+| 还没做过视频编码检查时，助手的运行 `aad omem-browser open demo --url …` | 登记用的 `aad assist` 带 `--codecs tiles,webp,jpeg`、不点名编码器，几百毫秒内登记成功并打开网址；后台跑一次 `aad assist --probe-video`，结果存进 `remote_video_probe` | `test/adapters/remote/browser/agent-browser-assist-args.test.ts` |
 | 检查过之后再开一个页面 | assist 只提供检查通过的视频编码，每个都带 `--encoder`，不再检查第二次 | 同上 |
 | 真实 Linux：成员的沙箱运行打开自己的资料 | `omem-browser open` 不再报“aad 没有按时开始”，远程页能看到这个标签页 | 手动 |
 
-借用别人的浏览器资料（2026-12-10，设计见 `docs/v2/remote.md`“借用别人的浏览器资料”）：
+借用别人的浏览器资料（2026-12-10，设计见 `docs/v2/adapters/remote.md`“借用别人的浏览器资料”）：
 
 | 操作 | 预期 | 自动化 |
 |---|---|---|
-| 小王的沙箱运行调 `borrow_browser_profile(owner="小林", profile="work", …)` | 小林收到一张卡（网页待回答 / 飞书），写着谁借、所在会话（标题）、资料、网站、原因，四个选项“不借 / 只读借出 / 可写，写请求逐条问我 / 可写，这次运行一律放行”，10 分钟内有效；本人和小王答都返回 403；小林选“不借”后工具说没有借出，同一次运行再调不再发卡 | `test/browser-lend.test.ts` |
+| 小王的沙箱运行调 `borrow_browser_profile(owner="小林", profile="work", …)` | 小林收到一张卡（网页待回答 / 飞书），写着谁借、所在会话（标题）、资料、网站、原因，四个选项“不借 / 只读借出 / 可写，写请求逐条问我 / 可写，这次运行一律放行”，10 分钟内有效；本人和小王答都返回 403；小林选“不借”后工具说没有借出，同一次运行再调不再发卡 | `test/adapters/remote/browser/browser-lend.test.ts` |
 | 小林 90 秒内没答 | 工具返回“还在等小林批准”，再调一次接着等同一张卡；过期后答不了 | 同上 |
 | 借自己的、借不存在的资料、借给停用的人 | 不发卡：分别说“直接打开”“没有这份资料”“已停用” | 同上 |
-| 小林批准后小王的运行 `aad …` | 执行器里 `OMEM_BROWSER_LENT_ROOT` 下只有 `借-work-…` 这一份，能写（写进的文件出现在小林的资料目录里），看不到小林的其他资料和资料根目录，小王自己的资料根目录里没多出东西；`aad omem-browser list` 标 `lent: true` | `test/desktop-executor.test.ts` 借资料那一例（Linux） |
+| 小林批准后小王的运行 `aad …` | 执行器里 `OMEM_BROWSER_LENT_ROOT` 下只有 `借-work-…` 这一份，能写（写进的文件出现在小林的资料目录里），看不到小林的其他资料和资料根目录，小王自己的资料根目录里没多出东西；`aad omem-browser list` 标 `lent: true` | `test/kernel/agent/commands/desktop-executor.test.ts` 借资料那一例（Linux） |
 | 借出的浏览器和小王自己的浏览器各发一个请求到小林规则拒绝的主机 | 借出的（按它的 DevTools 标识认出）被拒，小王自己的放行 | 同上 |
-| 只读借出时借出的浏览器提交表单 | 请求失败，aad 结果写“借来的资料是只读的”，审计记在小林名下；读请求照常；小王自己的浏览器写请求照常、他自己的规则照常 | `test/browser-lend.test.ts` |
+| 只读借出时借出的浏览器提交表单 | 请求失败，aad 结果写“借来的资料是只读的”，审计记在小林名下；读请求照常；小王自己的浏览器写请求照常、他自己的规则照常 | `test/adapters/remote/browser/browser-lend.test.ts` |
 | 逐条问时借出的浏览器提交表单 | 卡发给小林（本人答不了），选项“只这一次 / 这次运行里一律放行”；选后者之后的写请求不再发卡，闸门清单撤掉“全部请求”；小林的拒绝规则仍拦 | 同上 |
 | 一律放行时提交表单 | 直接放行并记审计；小林的拒绝规则仍拦 | 同上 |
 | 借出中别的运行再借这份、小林那边有浏览器开着这份、小林自己的运行打开它 | 都被拒绝并说明原因（打开的在 Chrome 启动前以 126 返回） | 同上 |
-| 小王的运行结束、令牌撤销 | 借用结束，执行器关掉，小林收到“借出结束”，写着借了多久、写请求放行和拒绝各几次；再用 `借-work-…` 打开以 126 拒绝 | `test/browser-lend.test.ts`、`test/desktop-executor.test.ts` |
-| omem 重启 | 等着的借用卡关掉；借出中的在卡上记作废并通知小林 | `test/browser-lend.test.ts` |
+| 小王的运行结束、令牌撤销 | 借用结束，执行器关掉，小林收到“借出结束”，写着借了多久、写请求放行和拒绝各几次；再用 `借-work-…` 打开以 126 拒绝 | `test/adapters/remote/browser/browser-lend.test.ts`、`test/kernel/agent/commands/desktop-executor.test.ts` |
+| omem 重启 | 等着的借用卡关掉；借出中的在卡上记作废并通知小林 | `test/adapters/remote/browser/browser-lend.test.ts` |
 | 真实 Chrome：小林批准后小王的助手打开 `借-work-…`，登录状态在，提交一次表单（只读 / 逐条问各一次）；小林在远程页看到“借你的资料”的标签并点 × 收回 | 只读时提交失败；逐条问时小林的飞书收到网页请求审批卡；收回后小王的浏览器关掉，小林的资料里登录还在、没有残留的锁 | 手工 |
 
 ## 整理结果与画像（2026-12-02）
 
-设计见 `docs/v2/source-findings.md`。
+设计见 `docs/v2/context/source-findings.md`。
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| sf-01 | `record_findings` 交几条：引用行号越界、不带行号、跨出运行空间、引用成员看不到的受限材料，各一条，其余正常 | 坏的几条被拒并说明原因，其余照常记下；群和话题由宿主从引用的行推出 | `test/source-findings.test.ts` |
+| sf-01 | `record_findings` 交几条：引用行号越界、不带行号、跨出运行空间、引用成员看不到的受限材料，各一条，其余正常 | 坏的几条被拒并说明原因，其余照常记下；群和话题由宿主从引用的行推出 | `test/context/sources/source-findings.test.ts` |
 | sf-02 | 带 `item_id` 的整理结果指向本人开着的事项；同一句话、同一组引用再交一次；指向已结束的事项；指向成员的事项；`info` 类带 `item_id` | 进展记到时间线一次，不重复；已结束的不并入；成员的成提案；`info` 不进时间线 | 同上 |
 | sf-03 | 成员用工具和接口读整理结果、群画像和人的画像 | 只拿到引用材料全部可见的条目 | 同上 |
 | sf-04 | 没在本次运行里 `read_source` 读过引用的行，调 `revise_source_finding` 和带 `revises` 的 `update_profile`；读过后再改；网页上标有误；同一条再标 | 没读过的被拒；修订后旧的不再返回、修订链可查；标有误后谁也拿不到，记 `retracted`、`by` 为 `user:<id>`；再标返回 409 | 同上 |
 | sf-05 | 群的 `topic` 事实 14 天没有新引用；同一条事实再交一次 | 运行默认拿不到，网页标过期并收进“较早的话题”；再交会刷新 | 同上 |
 | sf-06 | `person:<open_id>` 的画像；`/api/profiles/person-of-page?page=people/<名字>-<邮箱前缀>` | 存成邮箱键；人物卡页返回同一个键 | 同上 |
-| sf-07 | 聊天材料的整理任务 | 有“群的背景”：群画像、这批发言人的画像、群已关联的开着的事项、群最近的整理结果；已结束的事项、本人移除过这个群的事项不列；没内容的部分不出现；运行空间外的画像不给 | `test/ingest-findings-context.test.ts` |
-| sf-08 | 旧配置里有 `ai.decision.thresholds["item-place"]` | 照常启动，该键被忽略 | `test/decision-log.test.ts` |
-| sf-09 | 对话、分诊、群对话开头提到某人 | 本人的运行拿到人物卡一句话和卡里没有的共享事实；成员的运行、回答同事的轮次拿不到人物卡，只拿到能看到的共享事实；work-state 的人物卡任务里每人附共享画像 | `test/person-brief.test.ts` |
-| sf-10 | 打开有画像的群材料；没有画像和整理结果的群 | 页头下有“群画像与整理结果”：用途、类型、最近在谈的话题和谁在推，过期话题在“较早的话题”里；整理结果倒序，每条带类型、时间、话题、关联事项、相关的人，引用在 CitationDrawer 打开；没有内容时各一句空状态，加载时骨架屏 | `test/findings-web.test.ts`；演示数据 `node scripts/doc-screens.ts --serve` |
-| sf-11 | 点“有误”写原因提交；没有这份材料所在空间写权限的成员 | 这条消失，刷新后也不在；无写权限的成员看不到“有误”（接口 `canRetract`） | `test/source-findings.test.ts` |
+| sf-07 | 聊天材料的整理任务 | 有“群的背景”：群画像、这批发言人的画像、群已关联的开着的事项、群最近的整理结果；已结束的事项、本人移除过这个群的事项不列；没内容的部分不出现；运行空间外的画像不给 | `test/context/sources/import/ingest-findings-context.test.ts` |
+| sf-08 | 旧配置里有 `ai.decision.thresholds["item-place"]` | 照常启动，该键被忽略 | `test/kernel/asks/decision/decision-log.test.ts` |
+| sf-09 | 对话、分诊、群对话开头提到某人 | 本人的运行拿到人物卡一句话和卡里没有的共享事实；成员的运行、回答同事的轮次拿不到人物卡，只拿到能看到的共享事实；work-state 的人物卡任务里每人附共享画像 | `test/context/work/person-brief.test.ts` |
+| sf-10 | 打开有画像的群材料；没有画像和整理结果的群 | 页头下有“群画像与整理结果”：用途、类型、最近在谈的话题和谁在推，过期话题在“较早的话题”里；整理结果倒序，每条带类型、时间、话题、关联事项、相关的人，引用在 CitationDrawer 打开；没有内容时各一句空状态，加载时骨架屏 | `test/loops/coding/review/findings-web.test.ts`；演示数据 `node scripts/doc-screens.ts --serve` |
+| sf-11 | 点“有误”写原因提交；没有这份材料所在空间写权限的成员 | 这条消失，刷新后也不在；无写权限的成员看不到“有误”（接口 `canRetract`） | `test/context/sources/source-findings.test.ts` |
 | sf-12 | 事项面板、工作线页；人物卡 `personal:people/<名字>-<邮箱前缀>` | 有整理结果时出现“整理结果”一节或标签，可翻到更早的，没有时不出现；认得出人的人物卡下有“共享画像”，不是人物卡的页面不请求 | 演示数据 + `scripts/screens.ts` 1440 / 390、浅色深色无溢出 |
 | sf-13 | 线上：看几次聊天的 ingest 运行（待验） | 交了 `record_findings`；`whole_chat` 只用在为一件事拉的群；`update_profile` 写的群类型和关键人物合理，不把值班轮转的人和自动回复账号当关键人物 | 人工 |
-| sf-14 | 有整理结果的群，`generate_wiki(source_ids=[这个群])`；整个空间规划；没有整理结果或关注程度为忽略的群（2026-12-02 起） | 规划和写作任务里有“涉及的聊天：群画像和整理结果”，每条带 `src:` 引用、没有原文，写明整理读过哪些行、其余要回材料读；整个空间列最近整理过的群（最多 8 个）并写没有整理结果的群数；页面引用材料行而不是 `sf…` | `test/chat-brief.test.ts` |
+| sf-14 | 有整理结果的群，`generate_wiki(source_ids=[这个群])`；整个空间规划；没有整理结果或关注程度为忽略的群（2026-12-02 起） | 规划和写作任务里有“涉及的聊天：群画像和整理结果”，每条带 `src:` 引用、没有原文，写明整理读过哪些行、其余要回材料读；整个空间列最近整理过的群（最多 8 个）并写没有整理结果的群数；页面引用材料行而不是 `sf…` | `test/context/sources/chat/chat-brief.test.ts` |
 | sf-15 | 写作发现整理结果和材料不符 | 先 `read_source` 引用行，再 `revise_source_finding` 修订并写依据 | 人工（真实 Agent 待验） |
-| sf-16 | 夜间重判一个整理写过画像的群；分级任务遇到整理定过档的材料，带和不带“本人要的” | archive 的旁证有 `chatProfile`；不带要求时不进分级批次，带要求时进批次并附群画像和“整理读过后定的档” | `test/chat-brief.test.ts` |
+| sf-16 | 夜间重判一个整理写过画像的群；分级任务遇到整理定过档的材料，带和不带“本人要的” | archive 的旁证有 `chatProfile`；不带要求时不进分级批次，带要求时进批次并附群画像和“整理读过后定的档” | `test/context/sources/chat/chat-brief.test.ts` |
 
 ## 回复落点、展示的图片（2026-12-02）
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| rg-01 | 群里 @ 机器人问一个要查一会儿的问题，回答前撤回那条消息 | 回答发在原群（话题里则在话题里），开头 @ 提问的人，运行页有“原消息已撤回，改为直接发在群里”；本人私聊没有这条 | `test/lark-reply-gone.test.ts`；真实群待验 |
-| rg-02 | 把机器人移出一个有进行中交办的群，等交办汇报 | 汇报改发到本人私聊，开头写明是哪件事的后续 | `test/work-home.test.ts` |
-| rg-03 | 让助手在沙箱里画一张图并用 `show` 展示；再让它给 `http://127.0.0.1:…` 的地址 | 网页和飞书卡片里都看到图，卡片下没有“在网页上查看”；本机地址被工具拒绝并提示用 `path` | `test/ui-image-path.test.ts`；真实 Agent 待验 |
+| rg-01 | 群里 @ 机器人问一个要查一会儿的问题，回答前撤回那条消息 | 回答发在原群（话题里则在话题里），开头 @ 提问的人，运行页有“原消息已撤回，改为直接发在群里”；本人私聊没有这条 | `test/adapters/channels/lark/docs/lark-reply-gone.test.ts`；真实群待验 |
+| rg-02 | 把机器人移出一个有进行中交办的群，等交办汇报 | 汇报改发到本人私聊，开头写明是哪件事的后续 | `test/context/work/work-home.test.ts` |
+| rg-03 | 让助手在沙箱里画一张图并用 `show` 展示；再让它给 `http://127.0.0.1:…` 的地址 | 网页和飞书卡片里都看到图，卡片下没有“在网页上查看”；本机地址被工具拒绝并提示用 `path` | `test/kernel/asks/ui-image-path.test.ts`；真实 Agent 待验 |
 | rg-04 | 群里成员发起的一轮里 `show` 了内容，另一个能看这次运行的人和一个看不了的人分别点“在网页上查看” | 前者看得到；后者看到“看不了这组内容……”的说明 | 只测了无权限一侧 |
 
 ## 有人找你：自己回了不用点、原因下拉、停拟（2026-12-03）
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| mr-01 | 回复设成草稿。同事在群里 @ 本人问一个能查到的问题，本人在处理结束前自己在话题里回了 | 没有草稿卡；当天汇总里有查到的内容；运行事件写“你已经在那里自己回了……”；`reply_samples` 这条 `decision = preempted` | `test/lark-mentions.test.ts` |
-| mr-02 | 同上，但本人在草稿卡发出以后才在话题里回 | 采集读到那条后卡片变灰，标“你已经自己回了”，有本人那句开头和“打开原消息”；卡片上没有按钮；待办里不再有这张卡 | `test/lark-mentions.test.ts`；真实卡片待验 |
-| mr-03 | 草稿卡下拉选“结论不对”、写一句“名单上周改过”，点“不发” | 卡片写“决定不发（结论不对）：名单上周改过”和“记下了：之后处理群里找你的消息时先核对……”；下一次同一类会话的处理任务开头有“本人最近说你查得不对的” | `test/reply-learn.test.ts` |
-| mr-04 | 群里的草稿连续 5 次点“不用回 / 我自己回”（或自己先回了） | 第 5 次的卡片写 7 天内群里找你的消息不再拟回复并有“还是继续拟”；设置 → 代你回复 → 有人找你 的“飞书群里”一行显示同样的话和按钮；这期间群里有人找你只有提醒；点“还是继续拟”后恢复，审计有 `mention-reply.rest-end` | `test/reply-ladder.test.ts`、`test/lark-mentions.test.ts` |
-| mr-05 | 旧的草稿卡（一排“不发：…”按钮）点“不发：太啰嗦” | 照旧生效 | `test/lark-mentions.test.ts` |
+| mr-01 | 回复设成草稿。同事在群里 @ 本人问一个能查到的问题，本人在处理结束前自己在话题里回了 | 没有草稿卡；当天汇总里有查到的内容；运行事件写“你已经在那里自己回了……”；`reply_samples` 这条 `decision = preempted` | `test/loops/mentions/lark-mentions.test.ts` |
+| mr-02 | 同上，但本人在草稿卡发出以后才在话题里回 | 采集读到那条后卡片变灰，标“你已经自己回了”，有本人那句开头和“打开原消息”；卡片上没有按钮；待办里不再有这张卡 | `test/loops/mentions/lark-mentions.test.ts`；真实卡片待验 |
+| mr-03 | 草稿卡下拉选“结论不对”、写一句“名单上周改过”，点“不发” | 卡片写“决定不发（结论不对）：名单上周改过”和“记下了：之后处理群里找你的消息时先核对……”；下一次同一类会话的处理任务开头有“本人最近说你查得不对的” | `test/loops/mentions/reply-learn.test.ts` |
+| mr-04 | 群里的草稿连续 5 次点“不用回 / 我自己回”（或自己先回了） | 第 5 次的卡片写 7 天内群里找你的消息不再拟回复并有“还是继续拟”；设置 → 代你回复 → 有人找你 的“飞书群里”一行显示同样的话和按钮；这期间群里有人找你只有提醒；点“还是继续拟”后恢复，审计有 `mention-reply.rest-end` | `test/loops/mentions/reply-ladder.test.ts`、`test/loops/mentions/lark-mentions.test.ts` |
+| mr-05 | 旧的草稿卡（一排“不发：…”按钮）点“不发：太啰嗦” | 照旧生效 | `test/loops/mentions/lark-mentions.test.ts` |
 
-## 事项通知（2026-12-03，docs/v2/item-maintenance.md“事项通知”）
+## 事项通知（2026-12-03，docs/v2/context/item-maintenance.md“事项通知”）
 
 | 场景 | 操作与预期 |
 | --- | --- |
@@ -5312,35 +5327,35 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| sb-01 | 沙箱里的运行，Agent 在 /tmp/w1 下跑受保护命令；再从 / 跑一次 | 前者 cwd 是 /tmp/w1，写出的文件 Agent 之后读得到；后者在执行器临时目录跑，stderr 有“隔离目录”一行 | `test/command-executor.test.ts`、`test/sandbox-tmp.test.ts` |
-| sb-02 | 成员自己的登录跑只读凭据命令，输出 300000 字节；命令自己把文件写到 /tmp/w1 | Agent 拿到完整输出；超过上限时 stderr 末尾有“输出超过 N MB”；写出的文件在本轮 /tmp 里 | `test/credential-execution.test.ts` |
-| sb-03 | 本人登录兜底跑的只读命令 | 输出完整，stderr 有“一次性的隔离目录”一行 | `test/credential-execution.test.ts` |
-| sb-04 | 成员在飞书里让助手交办子任务导出 Excel | 子任务有 `lark_send_file` 和 `lark_write`，把 /tmp 里的文件发回原会话；成员没连飞书时 `lark_write` 返回授权提示 | `test/member-agent-tools.test.ts`；真实 Agent 待验 |
-| sb-05 | 沙箱运行 `lark_send_file("/tmp/x.xlsx")`；再给 /etc/hostname、本人 HOME 下的文件、/tmp 里指向外面的链接 | 发的是本轮临时目录里的文件；其余三种都被拒 | `test/lark-send-file-path.test.ts` |
-| sb-06 | 只在 tool_call 里报路径的后端，在不能写工作区的运行里用改文件工具写 /tmp；再写工作区 | 前者放行；后者仍拒绝，拒绝说明带路径 | `test/acp-permission.test.ts`；真实后端待验 |
-| sb-07 | 成员只读命令返回报错 JSON（错误说明写着 Permission Denied）、退出码 1 | 用本人的登录兜底，本人不收“插件没认出没权限”的通知 | `test/credential-outcome.test.ts` |
+| sb-01 | 沙箱里的运行，Agent 在 /tmp/w1 下跑受保护命令；再从 / 跑一次 | 前者 cwd 是 /tmp/w1，写出的文件 Agent 之后读得到；后者在执行器临时目录跑，stderr 有“隔离目录”一行 | `test/kernel/agent/commands/command-executor.test.ts`、`test/kernel/agent/sandbox/sandbox-tmp.test.ts` |
+| sb-02 | 成员自己的登录跑只读凭据命令，输出 300000 字节；命令自己把文件写到 /tmp/w1 | Agent 拿到完整输出；超过上限时 stderr 末尾有“输出超过 N MB”；写出的文件在本轮 /tmp 里 | `test/kernel/agent/credentials/credential-execution.test.ts` |
+| sb-03 | 本人登录兜底跑的只读命令 | 输出完整，stderr 有“一次性的隔离目录”一行 | `test/kernel/agent/credentials/credential-execution.test.ts` |
+| sb-04 | 成员在飞书里让助手交办子任务导出 Excel | 子任务有 `lark_send_file` 和 `lark_write`，把 /tmp 里的文件发回原会话；成员没连飞书时 `lark_write` 返回授权提示 | `test/kernel/agent/accounts/member-agent-tools.test.ts`；真实 Agent 待验 |
+| sb-05 | 沙箱运行 `lark_send_file("/tmp/x.xlsx")`；再给 /etc/hostname、本人 HOME 下的文件、/tmp 里指向外面的链接 | 发的是本轮临时目录里的文件；其余三种都被拒 | `test/adapters/channels/lark/docs/lark-send-file-path.test.ts` |
+| sb-06 | 只在 tool_call 里报路径的后端，在不能写工作区的运行里用改文件工具写 /tmp；再写工作区 | 前者放行；后者仍拒绝，拒绝说明带路径 | `test/kernel/agent/acp/acp-permission.test.ts`；真实后端待验 |
+| sb-07 | 成员只读命令返回报错 JSON（错误说明写着 Permission Denied）、退出码 1 | 用本人的登录兜底，本人不收“插件没认出没权限”的通知 | `test/kernel/agent/credentials/credential-outcome.test.ts` |
 
 ## 整理的归属与排队、事项提醒按人开关、共采的群（2026-12-03）
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| ig-01 | 成员小安接入飞书个人采集，他所在的值班群里有人 @ 他；另一条 @ 本人 | “整理新材料”的发起人是小安，事项在小安的个人空间、归小安，本人的通知里没有；@ 本人的那条本人照常收到 | `test/ingest-owner.test.ts` |
-| ig-02 | 为同一用户在同一空间连续进来 100 份新材料；重启时一个空间正在整理、另有一条在排队 | 只有一条排队的“整理新材料（100）”，开始后变成（40），另有一条排队的（60），期间新来的并进这一条；重启后只剩一条排队的，另一条显示已取消（并入） | `test/ingest-queue.test.ts` |
-| ig-02a | 项目 A 有一条未写用户的旧队列，另给成员排 41 份材料，开始后追加两份再模拟重启。将成员移出项目后运行剩余批次和对比任务 | 本人的旧队列不变。成员的下一批包含剩下的 1 份和追加的 2 份，对比任务归成员。移出项目后两种任务都在读材料前停止 | `test/ingest-queue.test.ts` |
-| ig-03 | 设置 → 通知与打扰 → 事项提醒推到飞书：成员默认关；本人打开某位成员；本人关掉自己的 | 成员的整理提醒只在网页列表、飞书没收到；打开后下一条推到他的飞书；本人关掉自己后整理提醒只在网页；对话里要的提醒、审批卡照常推；成员改这个设置得到 403 | `test/item-push.test.ts` |
-| ig-04 | 成员没登录 AI，他的个人空间有新材料、有到期的事项 | 整理和事项收尾借本人账号跑完，他没收到登录卡或“用你自己的账号”的提醒；他登录后下一次用他自己的 | `test/member-ai.test.ts`、`test/item-expiry.test.ts` |
-| ig-05 | 本人和两位成员都采同一个群，群里来一条 @ 其中一位成员的消息 | 只起一次整理；`chat_reads` 能查到读它的运行；被 @ 的成员名下多一件事项，本人没有；另两份副本的游标前进、之后不重复整理；只有一人采集的群和私聊照旧 | `test/chat-copies.test.ts`；真实 Agent 待验 |
-| ig-06 | 只有本人采集一个群，小安、小波也在群里，都没开任何设置；小波已有一件和这个群有关的事项和一条线。群里 @ 小安两件事、@ 小波一件 | 只起一次整理，任务里列出小安、小波和小波那件事项；小安名下多两件、进她的个人空间，小波那件被更新（时间线写进展和“由整理《…》时记下”、状态变了），他新的一件挂在他的线下；挂到别人的线、引用别的群、填不在群里的人都被拒；小安、小波各收到一条通知，小安开了推到飞书的推到飞书，小波的只在网页；运行事件写明替谁建了 / 更新了哪件、引用了哪几行；没有决策模型时这些事项先由助手自己跟着、不通知 | `test/team-read-once.test.ts`；真实 Agent 待验 |
-| ig-07 | 同一篇飞书文档在本人和小安的个人空间各有一份 | 小安那份不起整理、游标前进；本人那份的整理读它，任务里列出小安，给她建的事项进她的个人空间、引用她自己那份；`source_reads` 记下这一版由本人那份、哪一轮读的；文档改了一版后本人那份再读一次，小安那份照样跳过 | `test/team-read-once.test.ts`；真实 Agent 待验 |
-| ig-08 | 本人一件事项、小安一件事项都在关注同一个群（小安没开例行推进），群里来新消息 | 只起一轮事项跟进（本人那件带头），任务里列出小安那件；这一轮给两件各记变化，给小安那件只能引用这批里那个群的行，写不在这一轮的事项被拒；小安那件的游标前进、“看过的批次”写“和同群的事项一起看”，要拍板的变化发卡片给小安；本人两件事项跟同一个群时也只起一轮 | `test/team-read-once.test.ts`；真实 Agent 待验 |
-| ig-09 | 共享空间“项目 A”收着一个群，小王（产品）、小林（研发）、小周（测试）都在群里，都有项目 A 的“看工作线”“看事项”；群里三人各说了自己要做的一段，还没有共同的线 | 只起一次整理，任务说可以先建一条；整理后项目 A 里只有一条线（暂定，主人是读这个群的人），三人的事项各归各人、挂在线下；三人都是跟进人；再整理这个群时任务列出这条线、跟进人和线下的事项；同空间同名的线建不出第二条 | `test/shared-lines.test.ts`；真实 Agent 待验 |
-| ig-10 | 共同的线挂着一篇文档；小林个人空间里有一件引用他那份文档的事项，小周有一件同时引用文档和她自己的笔记；等一次心跳 | 小林那件搬进项目 A、挂在线下，引用改指项目 A 的那份；小周那件留在她的个人空间，线上只登记“小周也在跟”，别人看不到标题，线不因此变成“有一部分看不到”；两人各收到一条通知，带“不是同一件事”的说法；两人在线页点“不是同一件事”后回到原处（小林那件引用也换回），不再是跟进人，下一次心跳不再挂 | `test/shared-lines.test.ts`；真机待验 |
-| ig-11 | 共同的线上小王只关注“时间”，小林只关注“提测”，小周关了通知；线上记了“上线改到下周五”（时间）、“提测时间定在周三”（其他），小王的事项上记了一条决定；等一次心跳 | 小王收到上线改期那条，不含他自己事项上的；小林收到提测那条；小周什么也没收到；主人收到小王事项上的那条；再等一次心跳不重复发；推不推到飞书按各人的“推到飞书” | `test/shared-lines.test.ts` |
-| ig-12 | 看一条共同的线（线下有小王在项目 B 里的事项、小林等待中的事项） | 任务写明是共同的线、只用项目 A 的内容，不含项目 B 那件和它的变化；跟进人一节列出各人看得到的事项（小王那行没有小林等待中的那件）；交的依据引用个人空间的材料被拒；`for_people` 给线上没有的人被拒，给没有跟进人的线被拒；同一句不重复存；小王第二天的事项卡有“共同的线里和你有关的” | `test/shared-lines.test.ts`；真实 Agent 待验 |
-| ig-13 | 线页“人和群”：本人加小王，小林自己点“我也跟进”，小王想加小周、本人想加没有“看工作线”的人；小林改自己的角色和关注点、关通知，想改小王的；小王想换主人；本人把主人换成小王；小林退出 | 前两个成功，后两个被拒；小林改自己的成功、改小王的被拒，本人也不能替他关通知；小王换主人被拒，本人换成功后线和它的关注归小王；小林退出后不在名单上；主助手用 `line_people` 做同样的事规则一样 | `test/shared-lines.test.ts`；网页待真机 |
-| ig-14 | 共同的线《退款改造》的关注读着群 A，小王是跟进人；小林（有“观察自己的群”和“看工作线”）新建关注选群 A；小郑（只读这个空间）同样选群 A | 小林的对话框提示《退款改造》在读群 A，有“加入这条线”，点了后他成了跟进人、提示变成“你已经在跟这条线”；小王看到的提示直接是已在跟；小郑看不到提示；三人都仍能照样建关注 | `test/shared-lines.test.ts` 的 sharedLinesForChats；网页待真机 |
+| ig-01 | 成员小安接入飞书个人采集，他所在的值班群里有人 @ 他；另一条 @ 本人 | “整理新材料”的发起人是小安，事项在小安的个人空间、归小安，本人的通知里没有；@ 本人的那条本人照常收到 | `test/context/sources/import/ingest-owner.test.ts` |
+| ig-02 | 为同一用户在同一空间连续进来 100 份新材料；重启时一个空间正在整理、另有一条在排队 | 只有一条排队的“整理新材料（100）”，开始后变成（40），另有一条排队的（60），期间新来的并进这一条；重启后只剩一条排队的，另一条显示已取消（并入） | `test/context/sources/import/ingest-queue.test.ts` |
+| ig-02a | 项目 A 有一条未写用户的旧队列，另给成员排 41 份材料，开始后追加两份再模拟重启。将成员移出项目后运行剩余批次和对比任务 | 本人的旧队列不变。成员的下一批包含剩下的 1 份和追加的 2 份，对比任务归成员。移出项目后两种任务都在读材料前停止 | `test/context/sources/import/ingest-queue.test.ts` |
+| ig-03 | 设置 → 通知与打扰 → 事项提醒推到飞书：成员默认关；本人打开某位成员；本人关掉自己的 | 成员的整理提醒只在网页列表、飞书没收到；打开后下一条推到他的飞书；本人关掉自己后整理提醒只在网页；对话里要的提醒、审批卡照常推；成员改这个设置得到 403 | `test/context/items/item-push.test.ts` |
+| ig-04 | 成员没登录 AI，他的个人空间有新材料、有到期的事项 | 整理和事项收尾借本人账号跑完，他没收到登录卡或“用你自己的账号”的提醒；他登录后下一次用他自己的 | `test/kernel/agent/accounts/member-ai.test.ts`、`test/context/items/item-expiry.test.ts` |
+| ig-05 | 本人和两位成员都采同一个群，群里来一条 @ 其中一位成员的消息 | 只起一次整理；`chat_reads` 能查到读它的运行；被 @ 的成员名下多一件事项，本人没有；另两份副本的游标前进、之后不重复整理；只有一人采集的群和私聊照旧 | `test/context/sources/chat/chat-copies.test.ts`；真实 Agent 待验 |
+| ig-06 | 只有本人采集一个群，小安、小波也在群里，都没开任何设置；小波已有一件和这个群有关的事项和一条线。群里 @ 小安两件事、@ 小波一件 | 只起一次整理，任务里列出小安、小波和小波那件事项；小安名下多两件、进她的个人空间，小波那件被更新（时间线写进展和“由整理《…》时记下”、状态变了），他新的一件挂在他的线下；挂到别人的线、引用别的群、填不在群里的人都被拒；小安、小波各收到一条通知，小安开了推到飞书的推到飞书，小波的只在网页；运行事件写明替谁建了 / 更新了哪件、引用了哪几行；没有决策模型时这些事项先由助手自己跟着、不通知 | `test/context/items/lines/team-read-once.test.ts`；真实 Agent 待验 |
+| ig-07 | 同一篇飞书文档在本人和小安的个人空间各有一份 | 小安那份不起整理、游标前进；本人那份的整理读它，任务里列出小安，给她建的事项进她的个人空间、引用她自己那份；`source_reads` 记下这一版由本人那份、哪一轮读的；文档改了一版后本人那份再读一次，小安那份照样跳过 | `test/context/items/lines/team-read-once.test.ts`；真实 Agent 待验 |
+| ig-08 | 本人一件事项、小安一件事项都在关注同一个群（小安没开例行推进），群里来新消息 | 只起一轮事项跟进（本人那件带头），任务里列出小安那件；这一轮给两件各记变化，给小安那件只能引用这批里那个群的行，写不在这一轮的事项被拒；小安那件的游标前进、“看过的批次”写“和同群的事项一起看”，要拍板的变化发卡片给小安；本人两件事项跟同一个群时也只起一轮 | `test/context/items/lines/team-read-once.test.ts`；真实 Agent 待验 |
+| ig-09 | 共享空间“项目 A”收着一个群，小王（产品）、小林（研发）、小周（测试）都在群里，都有项目 A 的“看工作线”“看事项”；群里三人各说了自己要做的一段，还没有共同的线 | 只起一次整理，任务说可以先建一条；整理后项目 A 里只有一条线（暂定，主人是读这个群的人），三人的事项各归各人、挂在线下；三人都是跟进人；再整理这个群时任务列出这条线、跟进人和线下的事项；同空间同名的线建不出第二条 | `test/context/items/lines/shared-lines.test.ts`；真实 Agent 待验 |
+| ig-10 | 共同的线挂着一篇文档；小林个人空间里有一件引用他那份文档的事项，小周有一件同时引用文档和她自己的笔记；等一次心跳 | 小林那件搬进项目 A、挂在线下，引用改指项目 A 的那份；小周那件留在她的个人空间，线上只登记“小周也在跟”，别人看不到标题，线不因此变成“有一部分看不到”；两人各收到一条通知，带“不是同一件事”的说法；两人在线页点“不是同一件事”后回到原处（小林那件引用也换回），不再是跟进人，下一次心跳不再挂 | `test/context/items/lines/shared-lines.test.ts`；真机待验 |
+| ig-11 | 共同的线上小王只关注“时间”，小林只关注“提测”，小周关了通知；线上记了“上线改到下周五”（时间）、“提测时间定在周三”（其他），小王的事项上记了一条决定；等一次心跳 | 小王收到上线改期那条，不含他自己事项上的；小林收到提测那条；小周什么也没收到；主人收到小王事项上的那条；再等一次心跳不重复发；推不推到飞书按各人的“推到飞书” | `test/context/items/lines/shared-lines.test.ts` |
+| ig-12 | 看一条共同的线（线下有小王在项目 B 里的事项、小林等待中的事项） | 任务写明是共同的线、只用项目 A 的内容，不含项目 B 那件和它的变化；跟进人一节列出各人看得到的事项（小王那行没有小林等待中的那件）；交的依据引用个人空间的材料被拒；`for_people` 给线上没有的人被拒，给没有跟进人的线被拒；同一句不重复存；小王第二天的事项卡有“共同的线里和你有关的” | `test/context/items/lines/shared-lines.test.ts`；真实 Agent 待验 |
+| ig-13 | 线页“人和群”：本人加小王，小林自己点“我也跟进”，小王想加小周、本人想加没有“看工作线”的人；小林改自己的角色和关注点、关通知，想改小王的；小王想换主人；本人把主人换成小王；小林退出 | 前两个成功，后两个被拒；小林改自己的成功、改小王的被拒，本人也不能替他关通知；小王换主人被拒，本人换成功后线和它的关注归小王；小林退出后不在名单上；主助手用 `line_people` 做同样的事规则一样 | `test/context/items/lines/shared-lines.test.ts`；网页待真机 |
+| ig-14 | 共同的线《退款改造》的关注读着群 A，小王是跟进人；小林（有“观察自己的群”和“看工作线”）新建关注选群 A；小郑（只读这个空间）同样选群 A | 小林的对话框提示《退款改造》在读群 A，有“加入这条线”，点了后他成了跟进人、提示变成“你已经在跟这条线”；小王看到的提示直接是已在跟；小郑看不到提示；三人都仍能照样建关注 | `test/context/items/lines/shared-lines.test.ts` 的 sharedLinesForChats；网页待真机 |
 
-## 整理时一起判断归属（2026-12-03，docs/v2/archive-routing.md）
+## 整理时一起判断归属（2026-12-03，docs/v2/loops/archive-routing.md）
 
 | 编号 | 操作 | 预期 |
 | --- | --- | --- |
@@ -5357,44 +5372,44 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| ctx-03 | 一件挂在“退款改造”线下的事项起一次收尾 | 任务末尾有“涉及的群和人”，写着这件事属于「退款改造」、群是干什么的、谁在推；系统提示只有“收尾”“到期前看一眼”，没有“有新动静” | `test/item-role.test.ts`、`test/run-context.test.ts` |
-| ctx-04 | 成员小林的运行、访客的运行读同一个群 | 小林看到群画像和自己可见的共享画像，看不到本人的人物卡、线和事项；访客看不到个人空间里的任何画像；没有画像的群和人不出空标题 | `test/run-context.test.ts` |
-| ctx-05 | 一个上千行的群上次巡检后来了几条，整理读过其中一部分 | 巡检任务写着新内容在哪几行、整理读过哪几行，附整理结果；巡检的 `source-read` 不从第 1 行读 | `test/run-context.test.ts`（任务文字）；读的范围要看线上运行 |
-| ctx-06 | 有人在群里 @ 本人，分诊后交给助手处理 | 分诊材料和处理任务都有“这个群和发消息的人”，处理任务里不重复 | `test/lark-mentions.test.ts` |
+| ctx-03 | 一件挂在“退款改造”线下的事项起一次收尾 | 任务末尾有“涉及的群和人”，写着这件事属于「退款改造」、群是干什么的、谁在推；系统提示只有“收尾”“到期前看一眼”，没有“有新动静” | `test/context/items/item-role.test.ts`、`test/kernel/runs/run-context.test.ts` |
+| ctx-04 | 成员小林的运行、访客的运行读同一个群 | 小林看到群画像和自己可见的共享画像，看不到本人的人物卡、线和事项；访客看不到个人空间里的任何画像；没有画像的群和人不出空标题 | `test/kernel/runs/run-context.test.ts` |
+| ctx-05 | 一个上千行的群上次巡检后来了几条，整理读过其中一部分 | 巡检任务写着新内容在哪几行、整理读过哪几行，附整理结果；巡检的 `source-read` 不从第 1 行读 | `test/kernel/runs/run-context.test.ts`（任务文字）；读的范围要看线上运行 |
+| ctx-06 | 有人在群里 @ 本人，分诊后交给助手处理 | 分诊材料和处理任务都有“这个群和发消息的人”，处理任务里不重复 | `test/loops/mentions/lark-mentions.test.ts` |
 
-## 画像写准（2026-12-03，docs/v2/source-findings.md）
+## 画像写准（2026-12-03，docs/v2/context/source-findings.md）
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| pf-01 | 没有任何画像的群来一批消息 | 整理任务的“群的背景”里写着这个群还没有用途和类型；“这批里的人”列出每个发言人和被 @ 的人，带 `person:<邮箱或 id>` 和 open_id，没有画像的写“还没有画像”，不列本人和机器人 | `test/ingest-findings-context.test.ts` |
-| pf-02 | `update_profile` 写一个编出来的 id 或通讯录里没有的邮箱；引用的行里没有这个人；群的事实引用别的群；已有角色时再写一条不同的角色 | 前三种被拒；第四种被拒并报出旧事实的 id，带 `revises` 修订可以 | `test/profile-quality.test.ts` |
-| pf-03 | 同一个人先后以 lark-cli 的 id 和机器人看到的 id 出现；通讯录后来补上邮箱 | 写进同一份画像；之前记在 id 下的事实按邮箱读得到 | `test/profile-quality.test.ts` |
-| pf-04 | 成员小林读不到本人和小王的私聊，画像里有一条引用那个私聊的事实 | 小林的运行和网页上都看不到这条 | `test/profile-quality.test.ts` |
-| pf-05 | 给小王记一条带事项的 `works_on`，之后把事项完成；再给已结束的事项挂 `works_on` | 完成后这条不再出现在运行拿到的画像里，`personWork(includePast)` 标为过去；后者被拒 | `test/profile-quality.test.ts` |
-| pf-06 | 小李的人物卡里写着角色，轮到近况整理 | 角色带原引用迁成共享画像，卡正文不再有那句；分诊材料里角色只出现一次；缺画像的群补上用途 | `test/work-state.test.ts` |
-| pf-07 | 网页上把一条人物事实标“有误” | 下次整理这个群的任务里有“以前记错过的” | `test/ingest-findings-context.test.ts` |
+| pf-01 | 没有任何画像的群来一批消息 | 整理任务的“群的背景”里写着这个群还没有用途和类型；“这批里的人”列出每个发言人和被 @ 的人，带 `person:<邮箱或 id>` 和 open_id，没有画像的写“还没有画像”，不列本人和机器人 | `test/context/sources/import/ingest-findings-context.test.ts` |
+| pf-02 | `update_profile` 写一个编出来的 id 或通讯录里没有的邮箱；引用的行里没有这个人；群的事实引用别的群；已有角色时再写一条不同的角色 | 前三种被拒；第四种被拒并报出旧事实的 id，带 `revises` 修订可以 | `test/context/profiles/profile-quality.test.ts` |
+| pf-03 | 同一个人先后以 lark-cli 的 id 和机器人看到的 id 出现；通讯录后来补上邮箱 | 写进同一份画像；之前记在 id 下的事实按邮箱读得到 | `test/context/profiles/profile-quality.test.ts` |
+| pf-04 | 成员小林读不到本人和小王的私聊，画像里有一条引用那个私聊的事实 | 小林的运行和网页上都看不到这条 | `test/context/profiles/profile-quality.test.ts` |
+| pf-05 | 给小王记一条带事项的 `works_on`，之后把事项完成；再给已结束的事项挂 `works_on` | 完成后这条不再出现在运行拿到的画像里，`personWork(includePast)` 标为过去；后者被拒 | `test/context/profiles/profile-quality.test.ts` |
+| pf-06 | 小李的人物卡里写着角色，轮到近况整理 | 角色带原引用迁成共享画像，卡正文不再有那句；分诊材料里角色只出现一次；缺画像的群补上用途 | `test/context/work/work-state.test.ts` |
+| pf-07 | 网页上把一条人物事实标“有误” | 下次整理这个群的任务里有“以前记错过的” | `test/context/sources/import/ingest-findings-context.test.ts` |
 | pf-08 | `node scripts/profile-coverage.ts` | 只读跑完，只输出数字 | 手动 |
 
 ## 沉淀提名、口径条目、工作文件分两种（2026-12-03）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
-| ds-01 | 回扫一件被纠正过的排查，提名 case；同一件同一类再提一次；提名别的件 | `distill_nominations` 多一条待写，没有新页面或记忆；再提只替换不新增；别的件被拒 | `test/distill.test.ts` |
-| ds-02 | 同一空间有 3 条 case 提名，等巡检 | 排出一个 `distill` 运行，角色是 wiki-planner；它定两条写进一页、一条否掉并交计划后，生成一个 wiki-write 运行；写完两条提名变成已写并指向那页 | `test/distill.test.ts` |
-| ds-03 | 个人空间的件提名到业务空间 | 状态直接是“要主人看”；本人在接口上改回待写后才进批 | `test/distill.test.ts` |
-| ds-04 | 在有查数记录的空间和没有的空间各开一次对话 | 前者的说明里有“查数前看口径”，后者没有 | `test/distill.test.ts` |
-| ds-05 | `write_file` 用不同大小写或带库名前缀新建同一对象的条目；对条目或目录用 append | 都被拒，前者给出已有条目的路径 | `test/distill.test.ts` |
-| ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`read_source` 按 id 或路径读得到；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/distill.test.ts` |
-| ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/distill.test.ts`、手动 |
-| ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/distill.test.ts` |
-| ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/distill.test.ts` |
+| ds-01 | 回扫一件被纠正过的排查，提名 case；同一件同一类再提一次；提名别的件 | `distill_nominations` 多一条待写，没有新页面或记忆；再提只替换不新增；别的件被拒 | `test/context/wiki/distill.test.ts` |
+| ds-02 | 同一空间有 3 条 case 提名，等巡检 | 排出一个 `distill` 运行，角色是 wiki-planner；它定两条写进一页、一条否掉并交计划后，生成一个 wiki-write 运行；写完两条提名变成已写并指向那页 | `test/context/wiki/distill.test.ts` |
+| ds-03 | 个人空间的件提名到业务空间 | 状态直接是“要主人看”；本人在接口上改回待写后才进批 | `test/context/wiki/distill.test.ts` |
+| ds-04 | 在有查数记录的空间和没有的空间各开一次对话 | 前者的说明里有“查数前看口径”，后者没有 | `test/context/wiki/distill.test.ts` |
+| ds-05 | `write_file` 用不同大小写或带库名前缀新建同一对象的条目；对条目或目录用 append | 都被拒，前者给出已有条目的路径 | `test/context/wiki/distill.test.ts` |
+| ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`read_source` 按 id 或路径读得到；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/context/wiki/distill.test.ts` |
+| ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/context/wiki/distill.test.ts`、手动 |
+| ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/context/wiki/distill.test.ts` |
+| ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/context/wiki/distill.test.ts` |
 | ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/loops/insights/insights.test.ts` |
-| ds-11 | 主助手回答时用 `nominate_distill` 提名：不带 `detail`；`target` 指向不存在的文件或页面；已有条目的对象不填 `target`；正确地指向条目 | 前三次被拒，第三次给出已有条目的 `src:`；最后一条来源是 `run`，带 `target`、草稿和这次运行 | `test/distill.test.ts` |
-| ds-12 | 另一次运行提名同一份条目；同一次运行提第 6 条 | 前者并进原来那条（草稿里有“另一次提名”，依据合并）；后者被拒 | `test/distill.test.ts` |
-| ds-13 | 有改动前的查数记录和一条整理读到的定义，开始存量“以前的查数记录”后等巡检 | 宿主以前逐条做的待写数据提名不见了，记录和定义变成线索，排出一个“核查口径线索”运行；它提名的带 `leads`，其余用 `settle_leads` 交，两次没结论的放下 | `test/distill.test.ts` |
-| ds-14 | 数据口径批次交给写作 | 任务里有“提名的一方写的草稿”和“你复核”，写作角色不用从头调查 | `test/distill.test.ts` |
-| ds-15 | 上线后第一次巡检 | 每份已有的工作文件一条 `file` 线索，同时排出 3 个“核查工作文件”运行；之后新写的工作文件不再排 | `test/distill.test.ts` |
-| ds-16 | 核查一份计划：提名改它自己，再提名补一份口径条目；其余交 nothing；另两个运行失败 | 两条提名都带这份的线索；失败运行的线索回到队列，`tries` 不变、`failures` 加一，失败 5 次标“核查运行失败了 5 次” | `test/distill.test.ts` |
+| ds-11 | 主助手回答时用 `nominate_distill` 提名：不带 `detail`；`target` 指向不存在的文件或页面；已有条目的对象不填 `target`；正确地指向条目 | 前三次被拒，第三次给出已有条目的 `src:`；最后一条来源是 `run`，带 `target`、草稿和这次运行 | `test/context/wiki/distill.test.ts` |
+| ds-12 | 另一次运行提名同一份条目；同一次运行提第 6 条 | 前者并进原来那条（草稿里有“另一次提名”，依据合并）；后者被拒 | `test/context/wiki/distill.test.ts` |
+| ds-13 | 有改动前的查数记录和一条整理读到的定义，开始存量“以前的查数记录”后等巡检 | 宿主以前逐条做的待写数据提名不见了，记录和定义变成线索，排出一个“核查口径线索”运行；它提名的带 `leads`，其余用 `settle_leads` 交，两次没结论的放下 | `test/context/wiki/distill.test.ts` |
+| ds-14 | 数据口径批次交给写作 | 任务里有“提名的一方写的草稿”和“你复核”，写作角色不用从头调查 | `test/context/wiki/distill.test.ts` |
+| ds-15 | 上线后第一次巡检 | 每份已有的工作文件一条 `file` 线索，同时排出 3 个“核查工作文件”运行；之后新写的工作文件不再排 | `test/context/wiki/distill.test.ts` |
+| ds-16 | 核查一份计划：提名改它自己，再提名补一份口径条目；其余交 nothing；另两个运行失败 | 两条提名都带这份的线索；失败运行的线索回到队列，`tries` 不变、`failures` 加一，失败 5 次标“核查运行失败了 5 次” | `test/context/wiki/distill.test.ts` |
 
 ## 大空间向量图索引（2026-12-10）
 
@@ -5405,7 +5420,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 - 检索进程闲置退出时构建还在跑：构建照样完成，下一个检索进程直接用它的文件。
 - 删掉 `node_modules/usearch` 再启动：错误日志一行“向量图索引不可用”，检索照常，所有空间在内存里逐条比对。
 - 评测：`OMEM_VECTOR_GRAPH_MIN=off` 和默认各跑一次 `scripts/eval-retrieval.ts`，nDCG@10 相差不超过 0.1；输出里的 `vectorIndex.bytes` 在图模式下只有行数 × 8 左右。
-- 回归：`test/vectors.test.ts` 的 graph spaces（建好前后结果和逐条比对一致、改动回放、下一进程直接打开、换模型或换库不信任旧图、没开时不建）。
+- 回归：`test/context/search/vectors.test.ts` 的 graph spaces（建好前后结果和逐条比对一致、改动回放、下一进程直接打开、换模型或换库不信任旧图、没开时不建）。
 
 ## 主进程堆采样（2026-12-09）
 
@@ -5413,116 +5428,116 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 - 两小时后 `~/.omem/cache/heap-sampling/routine/` 有一份 `.heapprofile` 和同名 `.txt`；`.txt` 列出按文件和分配位置汇总的存活内存，`.heapprofile` 能在 Chrome DevTools → Memory 打开。
 - 主进程堆涨过 2 GB：`abnormal/` 多一份，错误日志写“堆用到 … MB”；之后每再涨 512 MB 多一份，接近上限时再一份；这些文件不会被后来的采样删掉，重启后的新进程另起文件名（带进程号）。
 - 把开关改回 `false`：一分钟内日志写“停止堆采样”，不再写新文件。
-- 回归：`test/heap-sampling.test.ts`。
+- 回归：`test/kernel/base/heap-sampling.test.ts`。
 
 ## 主线程卡顿与服务状态（2026-12-03）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
-| hl-01 | 库里有一百条各种终态的旧编码交办，轮询十次 | git 调用、卡片构建和写库都是 0 | `test/lark-code-progress-poll.test.ts` |
-| hl-02 | 发起一个飞书编码交办，停在等你确认方案 | 进行中卡片照常更新；停下后卡片显示在等你，此后不再重算；点重试会重发；重启后没发完的补发，同一张卡不重复 | `test/lark-code-progress*.test.ts`、手动 |
+| hl-01 | 库里有一百条各种终态的旧编码交办，轮询十次 | git 调用、卡片构建和写库都是 0 | `test/adapters/channels/lark/cards/lark-code-progress-poll.test.ts` |
+| hl-02 | 发起一个飞书编码交办，停在等你确认方案 | 进行中卡片照常更新；停下后卡片显示在等你，此后不再重算；点重试会重发；重启后没发完的补发，同一张卡不重复 | `test/adapters/channels/lark/cards/lark-code-progress*.test.ts`、手动 |
 | hl-03 | 上线后看服务日志里的“事件循环卡了” | 每小时从几百上千次降到几十次以内，夜里接近 0；剩下的带来源名字 | 手动 |
-| hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 14 天的小时点被删 | `test/health.test.ts` |
+| hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 14 天的小时点被删 | `test/kernel/base/health.test.ts` |
 | hl-05 | 本人打开 数据 → omem 自己 | 有“服务状态”，正常时只有一行；展开有 24 小时和 14 天走势、卡在哪、检索各阶段、内存。成员看不到，`/api/health` 对成员返回 403 | 手动 |
-| hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/health.test.ts` |
-| hl-07 | 同一时段的记录不满 3 天时，连续 3 小时每小时 80 次卡顿；再换成每小时冻住 6 分钟 | 前者不提醒，后者提醒 | `test/health.test.ts` |
-| hl-08 | 服务忙时 `curl /api/diag`；让其中一部分出错 | 几秒内返回；出错的部分写“没拿到”，其余照常 | `test/health.test.ts` |
-| hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/pull-snapshot-abort.test.ts` |
-| hl-10 | 在设了目录定级的空间里，同一个群连着进来新消息；再进来这个群另一个月份的记录 | 前者不重建目录树、不下发定级；后者拿到这个群的定级 | `test/node-levels-pass.test.ts` |
-| hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/node-levels-pass.test.ts` |
-| hl-12 | 一个仓库空间跟着几个分支，看每小时第 5 分的 repo-sync 前后的服务日志；让一个交办分支过期，清退核对途中重启；从另一台设备发一次远程升级 | 同一个共享仓库这一轮只跑一次 `for-each-ref`，同步期间计时器和请求照常响应，卡顿日志里没有几十秒的 git；分支索引的文件（子目录、中文、换行文件名、大小上限、二进制过滤）和以前一样；重启后接着核对，把材料引用迁到基线，已删的小索引不再重复报过期；等升级脚本期间服务照常响应，超时、输出截断和退出码和以前一样 | `test/git-refs.test.ts`、`test/peer-sh.test.ts`、`test/code-index.test.ts`；手动 |
-| hl-13 | 在有几个十几 MB 群聊的空间里用常见词 `scan`，再带时间段和回放时间点各扫一次；让读进程超时；用精确地址、唯一后缀、多个同后缀分别 `read_source`；打开大空间的详情，删一个空空间和一个只有切块的空间 | 卡顿日志里没有 scan 的长停顿，命中行、上下文、记忆和统计与以前一致，回放时间点之后的行照常藏起；超时时提示缩小空间、时间段或换更具体的词，不返回空结果；精确地址不起后缀查询，后缀多候选照常报；空间详情计数和逐表 count 相同；空空间直接删、不做完整计数，只有切块的空间被拒；飞书阅读范围同步的结果不变，公开范围查询走 `sources_doc_token` | `test/stall-queries.test.ts`、`test/spaces.test.ts`、`test/chat-readers.test.ts` |
-| hl-14 | 在数据目录里手改一个技能的 SKILL.md 后发起一次运行；在技能页停用、删除另一个技能；升级后打开 设置 → 定时任务 | 运行看到改后的说明，停用和删除立即生效；高频任务仍显示“每 N 分钟”，下次运行时间不在整点，repo-sync 在每小时第 5 分；本人改过间隔的任务保持原样；整点附近不再连着出现多条 `schedule …` 卡顿 | `test/context/skills/skill-cache.test.ts`、`test/schedule-stagger.test.ts`；手动 |
-| hl-15 | 服务跑一阵后看 `omem diag` 的 `memory.spawner`，抓一次飞书知识库；`kill -9` 辅助进程；再 `kill -STOP` 新的那个；同时读几篇图多的飞书文档 | `pid` 是常驻的小进程（RSS 几十 MB），`handled` 随 lark-cli 和 git 调用增长、`direct` 不涨；kill 后下一次调用照常成功，`crashes` 加 1、`pid` 换新；STOP 后在等的调用在时限过后约 20 秒内报“辅助进程没有响应”，之后换新进程照常成功；同时跑的 `+media-download` 不超过 4 个；卡顿来源里不再有起 lark-cli 的几十毫秒停顿 | `test/spawner.test.ts`、`test/spawner-wedge.test.ts`、`test/lark-docs.test.ts`；手动 |
-| hl-16 | 在设了目录定级的空间里连续进同一个群的消息、加新月份存档、加几个代码文件；再删除一条、把一条移到别的空间、改一个聊天的类型 | 前三步 `/api/diag` 的 `eventLoop.catalog.builds` 不增加，`patched` / `same` 增加，新月份存档几秒内拿到群的定级；后三步之后目录页和重启后整棵重建看到的一样 | `test/catalog-incremental.test.ts` |
-| hl-17 | 在一个上万行的群聊材料上追加一条消息；再编辑一条中间的旧消息 | 追加后 `chunks` 里除最后一两块外 id 和向量都不变，编辑只重写涉及的窗口；切块结果和对整段文本重新切块完全一致；采集时不再整段读出这个群聊材料 | `test/chat-index.test.ts` |
-| hl-18 | 常驻服务跑着时看 `/api/health` 的 `wal`，写一大批数据；结束后台检查点线程；连续结束到上限；PostgreSQL 模式下再看 | `checkpointer.lastOkAt` 在最近几秒内，`pendingMb` 保持在 1 MB 以内（`walMb` 是文件大小，忙时停在 64 MB 属正常），写入后 `last.checkpointed` 大于 0；结束后日志有重启提示、`restarts` 加 1；到上限后提示“不再重启”，`fallback` 为 true，WAL 仍不超过约 40 MB；超过 200 ms 的写入在“事件循环卡了”那行带 `WAL 已用 x MB、未写回 y MB（n 秒前），文件 z MB`；PostgreSQL 下 `wal` 为 null、不起线程 | `test/wal-checkpoint.test.ts`、`test/health.test.ts` |
-| hl-19 | 本人 `POST /api/cite-anchors/backfill` 启动补建 | 请求马上回 `running`，补建随后分片进行 | `test/cite-backfill.test.ts` |
-| hl-20 | 一个 2000 行以上的群在月初来了第一条新消息；之后引用旧月份某几行，再在本月回复上个月末的一条消息，等“有人找你”判断；挂着这个群的事项看新消息 | 旧材料地址变成 `lark:<群>@<上月>`，原来的 `src:` 引用打开还是同几行；新材料只有本月消息并继承关注级别和可见性；本月的回复算作已处理；事项的材料里同时有新旧两份 | `test/chat-roll.test.ts` |
-| hl-21 | 常驻服务上改一篇知识库文档的标题、新收一篇、删一篇；只有空间 A 收了某知识库的文档时爬取这个知识库；在目录上设关注程度 | `/api/diag` 的 catalog 里 builds 不增加、patched 增加，dropped 里没有“知识库文档”；空间 B 的树保持缓存，不出现它的“定时：目录关注程度”整空间重算；设关注程度后 3 秒内没有“目录树：整棵重建”；删掉 /wiki/ 副本、同节点的 /docx/ 副本成为节点后它的目录关注程度按新位置更新 | `test/catalog-incremental.test.ts`、`test/node-levels-pass.test.ts` |
+| hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/kernel/base/health.test.ts` |
+| hl-07 | 同一时段的记录不满 3 天时，连续 3 小时每小时 80 次卡顿；再换成每小时冻住 6 分钟 | 前者不提醒，后者提醒 | `test/kernel/base/health.test.ts` |
+| hl-08 | 服务忙时 `curl /api/diag`；让其中一部分出错 | 几秒内返回；出错的部分写“没拿到”，其余照常 | `test/kernel/base/health.test.ts` |
+| hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/kernel/peers/pull-snapshot-abort.test.ts` |
+| hl-10 | 在设了目录定级的空间里，同一个群连着进来新消息；再进来这个群另一个月份的记录 | 前者不重建目录树、不下发定级；后者拿到这个群的定级 | `test/context/sources/node-levels-pass.test.ts` |
+| hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/context/sources/node-levels-pass.test.ts` |
+| hl-12 | 一个仓库空间跟着几个分支，看每小时第 5 分的 repo-sync 前后的服务日志；让一个交办分支过期，清退核对途中重启；从另一台设备发一次远程升级 | 同一个共享仓库这一轮只跑一次 `for-each-ref`，同步期间计时器和请求照常响应，卡顿日志里没有几十秒的 git；分支索引的文件（子目录、中文、换行文件名、大小上限、二进制过滤）和以前一样；重启后接着核对，把材料引用迁到基线，已删的小索引不再重复报过期；等升级脚本期间服务照常响应，超时、输出截断和退出码和以前一样 | `test/loops/coding/git/git-refs.test.ts`、`test/kernel/peers/peer-sh.test.ts`、`test/context/sources/code-index.test.ts`；手动 |
+| hl-13 | 在有几个十几 MB 群聊的空间里用常见词 `scan`，再带时间段和回放时间点各扫一次；让读进程超时；用精确地址、唯一后缀、多个同后缀分别 `read_source`；打开大空间的详情，删一个空空间和一个只有切块的空间 | 卡顿日志里没有 scan 的长停顿，命中行、上下文、记忆和统计与以前一致，回放时间点之后的行照常藏起；超时时提示缩小空间、时间段或换更具体的词，不返回空结果；精确地址不起后缀查询，后缀多候选照常报；空间详情计数和逐表 count 相同；空空间直接删、不做完整计数，只有切块的空间被拒；飞书阅读范围同步的结果不变，公开范围查询走 `sources_doc_token` | `test/context/search/stall-queries.test.ts`、`test/kernel/identity/spaces.test.ts`、`test/kernel/identity/connections/chat-readers.test.ts` |
+| hl-14 | 在数据目录里手改一个技能的 SKILL.md 后发起一次运行；在技能页停用、删除另一个技能；升级后打开 设置 → 定时任务 | 运行看到改后的说明，停用和删除立即生效；高频任务仍显示“每 N 分钟”，下次运行时间不在整点，repo-sync 在每小时第 5 分；本人改过间隔的任务保持原样；整点附近不再连着出现多条 `schedule …` 卡顿 | `test/context/skills/skill-cache.test.ts`、`test/kernel/runs/schedule-stagger.test.ts`；手动 |
+| hl-15 | 服务跑一阵后看 `omem diag` 的 `memory.spawner`，抓一次飞书知识库；`kill -9` 辅助进程；再 `kill -STOP` 新的那个；同时读几篇图多的飞书文档 | `pid` 是常驻的小进程（RSS 几十 MB），`handled` 随 lark-cli 和 git 调用增长、`direct` 不涨；kill 后下一次调用照常成功，`crashes` 加 1、`pid` 换新；STOP 后在等的调用在时限过后约 20 秒内报“辅助进程没有响应”，之后换新进程照常成功；同时跑的 `+media-download` 不超过 4 个；卡顿来源里不再有起 lark-cli 的几十毫秒停顿 | `test/kernel/runs/spawner.test.ts`、`test/kernel/runs/spawner-wedge.test.ts`、`test/adapters/channels/lark/docs/lark-docs.test.ts`；手动 |
+| hl-16 | 在设了目录定级的空间里连续进同一个群的消息、加新月份存档、加几个代码文件；再删除一条、把一条移到别的空间、改一个聊天的类型 | 前三步 `/api/diag` 的 `eventLoop.catalog.builds` 不增加，`patched` / `same` 增加，新月份存档几秒内拿到群的定级；后三步之后目录页和重启后整棵重建看到的一样 | `test/context/sources/catalog-incremental.test.ts` |
+| hl-17 | 在一个上万行的群聊材料上追加一条消息；再编辑一条中间的旧消息 | 追加后 `chunks` 里除最后一两块外 id 和向量都不变，编辑只重写涉及的窗口；切块结果和对整段文本重新切块完全一致；采集时不再整段读出这个群聊材料 | `test/context/sources/chat/chat-index.test.ts` |
+| hl-18 | 常驻服务跑着时看 `/api/health` 的 `wal`，写一大批数据；结束后台检查点线程；连续结束到上限；PostgreSQL 模式下再看 | `checkpointer.lastOkAt` 在最近几秒内，`pendingMb` 保持在 1 MB 以内（`walMb` 是文件大小，忙时停在 64 MB 属正常），写入后 `last.checkpointed` 大于 0；结束后日志有重启提示、`restarts` 加 1；到上限后提示“不再重启”，`fallback` 为 true，WAL 仍不超过约 40 MB；超过 200 ms 的写入在“事件循环卡了”那行带 `WAL 已用 x MB、未写回 y MB（n 秒前），文件 z MB`；PostgreSQL 下 `wal` 为 null、不起线程 | `test/kernel/db/wal-checkpoint.test.ts`、`test/kernel/base/health.test.ts` |
+| hl-19 | 本人 `POST /api/cite-anchors/backfill` 启动补建 | 请求马上回 `running`，补建随后分片进行 | `test/context/sources/citations/cite-backfill.test.ts` |
+| hl-20 | 一个 2000 行以上的群在月初来了第一条新消息；之后引用旧月份某几行，再在本月回复上个月末的一条消息，等“有人找你”判断；挂着这个群的事项看新消息 | 旧材料地址变成 `lark:<群>@<上月>`，原来的 `src:` 引用打开还是同几行；新材料只有本月消息并继承关注级别和可见性；本月的回复算作已处理；事项的材料里同时有新旧两份 | `test/context/sources/chat/chat-roll.test.ts` |
+| hl-21 | 常驻服务上改一篇知识库文档的标题、新收一篇、删一篇；只有空间 A 收了某知识库的文档时爬取这个知识库；在目录上设关注程度 | `/api/diag` 的 catalog 里 builds 不增加、patched 增加，dropped 里没有“知识库文档”；空间 B 的树保持缓存，不出现它的“定时：目录关注程度”整空间重算；设关注程度后 3 秒内没有“目录树：整棵重建”；删掉 /wiki/ 副本、同节点的 /docx/ 副本成为节点后它的目录关注程度按新位置更新 | `test/context/sources/catalog-incremental.test.ts`、`test/context/sources/node-levels-pass.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
-| se-01 | 三轮问答中间夹一次唤醒和一次前台回应，在中间一轮的运行页打开收题预览 | 三轮都在，唤醒和前台回应不算轮次也不把这段切开；补充消息并进运行中那一轮后不多出一轮；群里同事和本人显示各自的名字 | `test/evals.test.ts` |
-| se-02 | 上一轮答完后刚好 6 小时再问、和超过 6 小时再问 | 前者同段，后者另起一段 | `test/evals.test.ts` |
-| se-03 | 先只收中间一轮，再收整段；再从同段其他轮次收一次 | 前两题都保留；第三次得到 409 和已有题 id | `test/evals.test.ts` |
-| se-04 | 同一道整段题跑三套配置，分别在第 1 轮、第 2 轮答出参考结论和都没答出 | `resolvedAt` 为 1 / 2 / null，`turns` 为 1 / 2 / 3；第 2 轮看到的是该配置自己第 1 轮的回答；汇总有查到率和平均第几轮 | `test/evals.test.ts` |
-| cr-jwt | 假命令在参数、输出或生成文件中带 JWT，状态预览只截到令牌前半段 | 录像不含令牌、不可重放；工具和状态事件不出现明文 | `test/evals.test.ts` |
-| cr-01 | 假受管命令经 `bash -lc` 执行、没有经过拦截 | 运行状态指出哪条命令没被拦截，修法是运行 `omem setup shell-gate`；同一天服务提醒只发一次 | `test/command-replay.test.ts` |
-| cr-02 | `omem setup shell-gate`，再运行一次，再 `--remove` | 第一次在 bash 的登录文件、`.bashrc`、`.zlogin`、`.zshrc` 末尾各写一段，四种 shell 的 PATH 第一项是命令垫片；第二次“已经有了”；删除后文件回到原样 | `test/shell-gate.test.ts`；本机实测 |
-| cr-03 | 假 CLI 改写一个相对路径的文本文件、新建一个二进制文件，然后重答 | 重答不执行命令，两个文件在本配置的临时目录里复原；超过 2 MB 的、没改过的不录 | `test/command-replay.test.ts` |
-| cr-04 | 插件给命令声明 `replay.ignoreOptions` 和 `replay.live`，重答时改了输出格式、改了区域 | 改格式仍命中录像；改区域的只读查询在期限内实跑一次，两个配置共用结果，标“实时查询”；超期、写操作、要审批的只记“当时没有这份数据”，不发卡 | `test/command-replay.test.ts` |
-| md-01 | 回扫用 `nominate_distill(kind="method")` 提名，`refs` 不带 `run:`、带不存在或读不到的运行 | 拒绝；带上可读的运行后提名成功 | `test/distill.test.ts` |
-| md-02 | 同一空间有查法、案例和经验提名 | 查法单独成批，只有这一批给 `save_skill`，不能改档案挂载和录制；写成后结果是 `skill:<名>`，数据页计入“写进技能” | `test/distill.test.ts` |
-| md-03 | 本人 `read_run` 一次有录像的运行和一次只有事件的运行 | 调用目录按编号列出，录像在前、只有事件的标“记录的输出”；`call` 读全文，超长按 `call_offset` 续读；成员读不到原始参数和输出 | `test/read-run-steps.test.ts` |
-| rv-01 | 在会话页点“复盘这段对话”，再从中间一轮的运行页点 | 新开一段“复盘：…”的本人会话，默认选这段问答；成员调用 403，起止跨段 400 | `test/conversation-review.test.ts` |
-| rv-02 | 飞书里引用助手的旧回答发 `/复盘` | 不经模型，回一条网页链接 | `test/conversation-review.test.ts` |
-| rv-03 | 在复盘会话里连问两句 | 每轮上下文都带原问答各轮的提问人、用时、调用、被拒的命令、召回、建议的技能，以及当时已存在却没用上的记忆 | `test/conversation-review.test.ts` |
-| rv-04 | 复盘里本人确认后让助手改技能、写记忆、提名案例、收题 | 技能和记忆照常保存；案例返回提名 id；`collect_eval_case` 收整段题，成员和访客的运行不能用 | `test/conversation-review.test.ts` |
+| se-01 | 三轮问答中间夹一次唤醒和一次前台回应，在中间一轮的运行页打开收题预览 | 三轮都在，唤醒和前台回应不算轮次也不把这段切开；补充消息并进运行中那一轮后不多出一轮；群里同事和本人显示各自的名字 | `test/loops/improve/evals.test.ts` |
+| se-02 | 上一轮答完后刚好 6 小时再问、和超过 6 小时再问 | 前者同段，后者另起一段 | `test/loops/improve/evals.test.ts` |
+| se-03 | 先只收中间一轮，再收整段；再从同段其他轮次收一次 | 前两题都保留；第三次得到 409 和已有题 id | `test/loops/improve/evals.test.ts` |
+| se-04 | 同一道整段题跑三套配置，分别在第 1 轮、第 2 轮答出参考结论和都没答出 | `resolvedAt` 为 1 / 2 / null，`turns` 为 1 / 2 / 3；第 2 轮看到的是该配置自己第 1 轮的回答；汇总有查到率和平均第几轮 | `test/loops/improve/evals.test.ts` |
+| cr-jwt | 假命令在参数、输出或生成文件中带 JWT，状态预览只截到令牌前半段 | 录像不含令牌、不可重放；工具和状态事件不出现明文 | `test/loops/improve/evals.test.ts` |
+| cr-01 | 假受管命令经 `bash -lc` 执行、没有经过拦截 | 运行状态指出哪条命令没被拦截，修法是运行 `omem setup shell-gate`；同一天服务提醒只发一次 | `test/kernel/agent/commands/command-replay.test.ts` |
+| cr-02 | `omem setup shell-gate`，再运行一次，再 `--remove` | 第一次在 bash 的登录文件、`.bashrc`、`.zlogin`、`.zshrc` 末尾各写一段，四种 shell 的 PATH 第一项是命令垫片；第二次“已经有了”；删除后文件回到原样 | `test/kernel/agent/commands/shell-gate.test.ts`；本机实测 |
+| cr-03 | 假 CLI 改写一个相对路径的文本文件、新建一个二进制文件，然后重答 | 重答不执行命令，两个文件在本配置的临时目录里复原；超过 2 MB 的、没改过的不录 | `test/kernel/agent/commands/command-replay.test.ts` |
+| cr-04 | 插件给命令声明 `replay.ignoreOptions` 和 `replay.live`，重答时改了输出格式、改了区域 | 改格式仍命中录像；改区域的只读查询在期限内实跑一次，两个配置共用结果，标“实时查询”；超期、写操作、要审批的只记“当时没有这份数据”，不发卡 | `test/kernel/agent/commands/command-replay.test.ts` |
+| md-01 | 回扫用 `nominate_distill(kind="method")` 提名，`refs` 不带 `run:`、带不存在或读不到的运行 | 拒绝；带上可读的运行后提名成功 | `test/context/wiki/distill.test.ts` |
+| md-02 | 同一空间有查法、案例和经验提名 | 查法单独成批，只有这一批给 `save_skill`，不能改档案挂载和录制；写成后结果是 `skill:<名>`，数据页计入“写进技能” | `test/context/wiki/distill.test.ts` |
+| md-03 | 本人 `read_run` 一次有录像的运行和一次只有事件的运行 | 调用目录按编号列出，录像在前、只有事件的标“记录的输出”；`call` 读全文，超长按 `call_offset` 续读；成员读不到原始参数和输出 | `test/kernel/runs/read-run-steps.test.ts` |
+| rv-01 | 在会话页点“复盘这段对话”，再从中间一轮的运行页点 | 新开一段“复盘：…”的本人会话，默认选这段问答；成员调用 403，起止跨段 400 | `test/loops/chat/conversation-review.test.ts` |
+| rv-02 | 飞书里引用助手的旧回答发 `/复盘` | 不经模型，回一条网页链接 | `test/loops/chat/conversation-review.test.ts` |
+| rv-03 | 在复盘会话里连问两句 | 每轮上下文都带原问答各轮的提问人、用时、调用、被拒的命令、召回、建议的技能，以及当时已存在却没用上的记忆 | `test/loops/chat/conversation-review.test.ts` |
+| rv-04 | 复盘里本人确认后让助手改技能、写记忆、提名案例、收题 | 技能和记忆照常保存；案例返回提名 id；`collect_eval_case` 收整段题，成员和访客的运行不能用 | `test/loops/chat/conversation-review.test.ts` |
 | ld-01 | 一天里回扫写成了查法、经验和一批数据口径，助手改了一个技能，写了 Wiki 和记忆；第二天 09:20 | 一条“omem 学到了什么”通知：查法、经验各列一行带链接，数据口径只给条数，列出还在等写的数量；技能改动带“以前 → 现在”和撤回入口；Wiki 列新页；第二次到点只算之后的变化 | `test/loops/insights/learning-digest.test.ts` |
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/loops/insights/learning-digest.test.ts` |
-| ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/distill.test.ts` |
+| ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/context/wiki/distill.test.ts` |
 
 ## 问法写入与召回
 
 | 场景 | 预期 | 验证 |
 | --- | --- | --- |
-| 学习闭环文档状态 | learning-loop.md 的六段表、A 节及先后表均标 A 已实现，指向 asks.md；B 的记录、统计接口、摘要和数据页界面标为已实现 | 对照 asks.md 与 evaluation.md 人工核对 |
-| 页面、记忆带 asks 写入；页面替换清空、记忆更正继承或替换 | 每条 4–80 字，页面最多 8 条、记忆最多 5 条，修剪去重，全文可检索 | test/asks-store.test.ts、test/asks-tools.test.ts |
-| add_asks 追加已有对象 | 按目标检查 Wiki / 记忆写权限及空间范围；写事件齐全，记忆版本和复核状态不变 | test/asks-tools.test.ts |
-| 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/role-tools.test.ts、test/prompt-budget.test.ts |
-| 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/prompt-budget.test.ts；人工核对两份“写法”一致 |
-| 按技能直接写口径条目 | data-sources 模板含“问法”小节，别名和适用问题改写成用户会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、roles/distill-scout.md、roles/file-scout.md 与 src/wiki/distill.ts |
-| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/asks-search.test.ts |
-| 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
-| 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/asks-backfill.test.ts |
-| 补写等待与停机恢复 | strict 范围唯一后端满载时，真实 runRole 连续两次抛 ResumeRunAt，取消后页面和记忆仍可入选；开始处理后重排、启动前等空位超时均不计次；stopWorker 后会话断开且 signal 未取消也不计次 | test/asks-backfill-lifecycle.test.ts、test/asks-backfill.test.ts |
-| 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/asks-backfill.test.ts |
-| 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit 对象总数（默认 20），5 最多补 5 个、25 分 20＋5，每日只剩一批时截为 20 个；dry-run 同口径列候选且无写入；临时服务等完所有批次；常驻服务和临时服务下，一次 Ctrl+C 同时取消运行中和排队批次；常驻服务带令牌、默认并发 2 时，21 和 41 个对象分别验证两批全在运行、两批运行一批排队，CLI 在取消后退出 | test/asks-cli.test.ts（假 ACP）、test/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 asks.md 的命令、对象总数及近 30 天口径 |
-| 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
-| 只改问法的 HTTP 接口 | `PUT /api/wiki/:space/asks/*` 支持多层 slug，`PUT /api/memories/:id/asks` 支持整组替换和清空，均返回修剪后的 `{ asks }`；长度、条数、Unicode、去重和标题排除沿用原规则，错误类型返回 400；写作者成功、只用户 403、不可见目标 404；审计记录调用者、对象和前后条数 | test/asks-http.test.ts |
-| 页面问法保留写入与复核状态 | 保存后正文、updated 与 pages.updated_at 不变，引用材料已变化时仍显示变化；不新增 page_writes、不新增后台运行；Git 多一次含“改问法”的提交；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
-| 手工改页后保存问法 | 文件已改标题、摘要、正文、链接、别名和引用，尚未同步时分别替换、追加问法；保存保留旧 hash，syncWiki 随后重建全部页面索引并保留新问法，再次同步不重复重建；已同步页面只改问法也不触发重建 | test/asks-store.test.ts |
-| 记忆问法保留正文向量与版本 | 保存后 created_by、复核时间、结论、复核者、说明及正文 embedding 不变；已有版本链保持、没有新增记忆；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
-| 补写状态缺行与待补总数 | 无 asks-backfill 行时 GET 返回关闭、每日 5 批、下次运行 null，读不建行；PUT 保存建行且后续读取保持配置；pending 只数可见空间、没有问法的页面和现行有效记忆，排除撤回、更正、未来生效及已过期记忆；查询计划使用部分索引；所有记忆类型均计入缺问法总数 | test/asks-settings-http.test.ts |
+| 学习闭环文档状态 | loops/learning-loop.md 的六段表、A 节及先后表均标 A 已实现，指向 context/asks.md；B 的记录、统计接口、摘要和数据页界面标为已实现 | 对照 context/asks.md 与 evaluation.md 人工核对 |
+| 页面、记忆带 asks 写入；页面替换清空、记忆更正继承或替换 | 每条 4–80 字，页面最多 8 条、记忆最多 5 条，修剪去重，全文可检索 | test/kernel/asks/asks-store.test.ts、test/kernel/asks/asks-tools.test.ts |
+| add_asks 追加已有对象 | 按目标检查 Wiki / 记忆写权限及空间范围；写事件齐全，记忆版本和复核状态不变 | test/kernel/asks/asks-tools.test.ts |
+| 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/kernel/agent/role-tools.test.ts、test/kernel/agent/prompt-budget.test.ts |
+| 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/kernel/agent/prompt-budget.test.ts；人工核对两份“写法”一致 |
+| 按技能直接写口径条目 | data-sources 模板含“问法”小节，别名和适用问题改写成用户会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、src/context/wiki/roles/distill-scout.md、src/context/wiki/roles/file-scout.md 与 src/context/wiki/distill.ts |
+| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/kernel/asks/asks-search.test.ts |
+| 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/kernel/asks/asks-backfill.test.ts |
+| 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/kernel/asks/asks-backfill.test.ts |
+| 补写等待与停机恢复 | strict 范围唯一后端满载时，真实 runRole 连续两次抛 ResumeRunAt，取消后页面和记忆仍可入选；开始处理后重排、启动前等空位超时均不计次；stopWorker 后会话断开且 signal 未取消也不计次 | test/kernel/asks/asks-backfill-lifecycle.test.ts、test/kernel/asks/asks-backfill.test.ts |
+| 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/kernel/asks/asks-backfill.test.ts |
+| 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit 对象总数（默认 20），5 最多补 5 个、25 分 20＋5，每日只剩一批时截为 20 个；dry-run 同口径列候选且无写入；临时服务等完所有批次；常驻服务和临时服务下，一次 Ctrl+C 同时取消运行中和排队批次；常驻服务带令牌、默认并发 2 时，21 和 41 个对象分别验证两批全在运行、两批运行一批排队，CLI 在取消后退出 | test/kernel/asks/asks-cli.test.ts（假 ACP）、test/kernel/asks/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 context/asks.md 的命令、对象总数及近 30 天口径 |
+| 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/kernel/asks/asks-http.test.ts |
+| 只改问法的 HTTP 接口 | `PUT /api/wiki/:space/asks/*` 支持多层 slug，`PUT /api/memories/:id/asks` 支持整组替换和清空，均返回修剪后的 `{ asks }`；长度、条数、Unicode、去重和标题排除沿用原规则，错误类型返回 400；写作者成功、只用户 403、不可见目标 404；审计记录调用者、对象和前后条数 | test/kernel/asks/asks-http.test.ts |
+| 页面问法保留写入与复核状态 | 保存后正文、updated 与 pages.updated_at 不变，引用材料已变化时仍显示变化；不新增 page_writes、不新增后台运行；Git 多一次含“改问法”的提交；全文索引和问法向量行同步替换与清空 | test/kernel/asks/asks-http.test.ts |
+| 手工改页后保存问法 | 文件已改标题、摘要、正文、链接、别名和引用，尚未同步时分别替换、追加问法；保存保留旧 hash，syncWiki 随后重建全部页面索引并保留新问法，再次同步不重复重建；已同步页面只改问法也不触发重建 | test/kernel/asks/asks-store.test.ts |
+| 记忆问法保留正文向量与版本 | 保存后 created_by、复核时间、结论、复核者、说明及正文 embedding 不变；已有版本链保持、没有新增记忆；全文索引和问法向量行同步替换与清空 | test/kernel/asks/asks-http.test.ts |
+| 补写状态缺行与待补总数 | 无 asks-backfill 行时 GET 返回关闭、每日 5 批、下次运行 null，读不建行；PUT 保存建行且后续读取保持配置；pending 只数可见空间、没有问法的页面和现行有效记忆，排除撤回、更正、未来生效及已过期记忆；查询计划使用部分索引；所有记忆类型均计入缺问法总数 | test/kernel/asks/asks-settings-http.test.ts |
 | 网页看和改问法 | 演示数据（`node scripts/doc-screens.ts --serve`）打开“退款金额怎么算”：标题下列三条问法；点“改”加一条“太短”保存，提示“第 4 条太短”且不保存；改成合格的保存后刷新仍在。打开没有问法的页面，写作者看到“加一条”，只读成员看不到这一行。记忆页点“金额精度”的“问法”，加到 5 条后“加一条”变灰；保存后这条没有出现“有更早版本” | 人工；截图 `wiki-citations`、`memory` |
 | 搜索结果标出按问法命中 | 搜索面板输入“尾差 分摊”，“退款分摊”记忆一行下多出“按问法命中：分摊后差的一分钱给谁”，没有命中问法的结果行高不变 | 人工；截图 `search-hits` |
-| 设置里的补写问法 | 设置 → 检索与记忆 出现“给旧知识补写问法”，无调度行也显示；有 pending 时显示“还有 N 个页面、M 条记忆没有问法”，0 也显示，无 pending 时省略这一行；开关和“每天最多几批”（1–50，填大了按 50 存）保存后，定时任务里“补写问法”同步 | test/web-asks.test.ts 验证请求与数量渲染；人工 `#/settings?card=asks-backfill` 验证宽窄屏与保存 |
+| 设置里的补写问法 | 设置 → 检索与记忆 出现“给旧知识补写问法”，无调度行也显示；有 pending 时显示“还有 N 个页面、M 条记忆没有问法”，0 也显示，无 pending 时省略这一行；开关和“每天最多几批”（1–50，填大了按 50 存）保存后，定时任务里“补写问法”同步 | test/kernel/asks/web-asks.test.ts 验证请求与数量渲染；人工 `#/settings?card=asks-backfill` 验证宽窄屏与保存 |
 | 全文检索前后对比 | T2Retrieval 17,086 篇、前 100 问 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，12 条标题对照 96.92 → 96.92 | scripts/eval-retrieval.ts、scripts/eval-asks.ts；口径见 evaluation.md |
 
 ## 检索记录与使用漏斗（学习闭环 B，2026-12-05）
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| sl-01 | 用假的 ACP 对话搜索；再做后台整理和无运行检索；成员搜索有权材料、无权页面和记忆，并补搜自己的群聊 | 只记录回答类运行；按工具最终返回的前十记录引用、空间、排名和分数，查询限500字；成员不可见命中不进明细或首次命中表，reader 合并后一次工具调用只记一行，空间数取两次检索范围的并集 | `test/search-log.test.ts`、`test/search-log-members.test.ts` |
-| sl-02 | 连续检索后打开结果、整份材料、引用该材料的页面和结果外的材料；成员以借用身份读全部群历史、部分可见行、全被挡的区间和文档 | 结果记到最近匹配记录并去重，分块对应整份材料；结果外加最近记录的 `opened_other`。借用身份读全部群历史（`lines=null`）、部分可见行和文档时均记打开；区间全被挡时不记，也不计结果外打开。已经返回正文的检索退出未打开候选，整轮未打开统计随之更新 | `test/search-log.test.ts`、`test/search-log-source-read.test.ts` |
-| sl-03 | 回答引用页面、材料和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/search-log.test.ts` |
-| sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/search-log.test.ts`、`test/pull-complete.test.ts` |
+| sl-01 | 用假的 ACP 对话搜索；再做后台整理和无运行检索；成员搜索有权材料、无权页面和记忆，并补搜自己的群聊 | 只记录回答类运行；按工具最终返回的前十记录引用、空间、排名和分数，查询限500字；成员不可见命中不进明细或首次命中表，reader 合并后一次工具调用只记一行，空间数取两次检索范围的并集 | `test/context/search/search-log.test.ts`、`test/context/search/search-log-members.test.ts` |
+| sl-02 | 连续检索后打开结果、整份材料、引用该材料的页面和结果外的材料；成员以借用身份读全部群历史、部分可见行、全被挡的区间和文档 | 结果记到最近匹配记录并去重，分块对应整份材料；结果外加最近记录的 `opened_other`。借用身份读全部群历史（`lines=null`）、部分可见行和文档时均记打开；区间全被挡时不记，也不计结果外打开。已经返回正文的检索退出未打开候选，整轮未打开统计随之更新 | `test/context/search/search-log.test.ts`、`test/context/search/search-log-source-read.test.ts` |
+| sl-03 | 回答引用页面、材料和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/context/search/search-log.test.ts` |
+| sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/context/search/search-log.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/loops/insights/search-log-insights.test.ts` |
 | sl-06 | 一轮所有检索没打开，另一轮只部分没打开，关联回扫任务 | 次数、占比和整轮数量分开；经 `reply_outcomes.task_id` 关联不同任务，给未完成、更正、补充的件数 | `test/loops/insights/search-log-insights.test.ts` |
 | sl-07 | 成员查漏斗、查无权空间、查候选；本人查候选 | 漏斗只含可见空间和本人期间检索；无权空间和成员候选403；本人候选默认50、最大200 | `test/loops/insights/search-log-insights.test.ts` |
 | sl-08 | 查询六万次检索、每次十个结果的记录 | 漏斗和候选单次各小于1秒，不扫描运行事件 | `test/loops/insights/search-log-insights.test.ts` |
 | sl-09 | 本地昨日有一半检索没打开，已有旧页面；次日与无数据日各生成摘要 | 按配置时区的昨日计占比，显示旧页面未搜到数；缺数据的对应行省略 | `test/loops/insights/search-log-digest.test.ts`、`test/loops/insights/learning-digest.test.ts` |
 | sl-11 | 演示数据打开数据页 → 知识 → 知识用上了没有 | 页面、记忆、口径条目各一张漏斗，写占现有的比例和“搜到的里多少被打开、被引用”，上方说明检索从哪天起才有记录；“写成超过 14 天，从没被搜到过”按类计数，“列出来”后可按类筛，页面和记忆点“补问法”在右侧抽屉保存；本人看到“搜了，什么都没打开”的摘要和候选（整轮标记、事项结果），成员看不到这一块；同样的数不再出现在上面的格子里；按场景筛选时这一块不显示；1440 与 390 宽、浅色深色无溢出 | 人工；截图 `insights-knowledge` |
-| sl-10 | 假 ACP 回答只调 recall(query)；再按目录、标签、主题、档案和成员能力收窄记忆，连续 search 后 recall；浏览目录、后台和无运行召回，模拟记录失败 | 查询按最终记忆只记一行，保留规范化查询、空间、原分数与途径，最多十条且排名连续；查询返回二十条时仅前十条记打开，`opened_other` 为0；无查询浏览继续逐条记打开。打开归到 recall 行，回答引用回填，旧记忆退出从没搜到清单。筛完为空仍记一行；无查询浏览、后台和无运行不记检索，记录失败仍返回原记忆 | `test/search-log-recall.test.ts` |
+| sl-10 | 假 ACP 回答只调 recall(query)；再按目录、标签、主题、档案和成员能力收窄记忆，连续 search 后 recall；浏览目录、后台和无运行召回，模拟记录失败 | 查询按最终记忆只记一行，保留规范化查询、空间、原分数与途径，最多十条且排名连续；查询返回二十条时仅前十条记打开，`opened_other` 为0；无查询浏览继续逐条记打开。打开归到 recall 行，回答引用回填，旧记忆退出从没搜到清单。筛完为空仍记一行；无查询浏览、后台和无运行不记检索，记录失败仍返回原记忆 | `test/context/search/search-log-recall.test.ts` |
 
-## 整理标签页：omem 这边（2026-12-05，docs/v2/browser-extension.md 第十节）
+## 整理标签页：omem 这边（2026-12-05，docs/v2/adapters/browser-extension.md 第十节）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
-| tt-01 | 成员调 `POST /api/browser/tabs/plan`；本人交缺字段的清单、超过 500 字的附话；再交一份正常的 | 成员 403，坏请求 400；正常的返回 `runId`，审计 `browser.tabs.plan` 只有数量和有没有附话，不含标题和地址 | `test/browser-tabs-plan.test.ts` |
-| tt-02 | 本人连发两次整理；用别人的、别的类型的运行 id 读方案 | 第一次的运行被取消，读到 `failed`，第二次接着跑；别人的和别的类型的 id 都是 404 | `test/browser-tabs-plan.test.ts` |
-| tt-03 | 整理角色先交一份带清单外编号的方案，再交正确的；另一次连交两次错的 | 第一次收到问题列表后改好，接口返回 `done` 和方案；连错两次以 `failed` 结束，带 `problems` | `test/browser-tabs-plan.test.ts`（假 ACP） |
-| tt-04 | 别的角色调 `submit_tab_plan`；整理运行传受限工具清单，同时配置只读 MCP、请求完全访问和追加工具 | 前者被拒；整理角色只有 `submit_tab_plan`，运行仍只读，无浏览器资料目录、桌面工具或额外 MCP；假 ACP 仍能交出通过的方案 | `test/browser-tabs-plan.test.ts`；`test/prompt-budget.test.ts` 按运行入口传相同的受限清单 |
-| tt-05 | 本人有 25 条进行中事项、几条观察中的和别人的事项，发起整理 | 任务里按最近活动列 20 条本人的，观察中和别人的不在 | `test/browser-tabs-plan.test.ts` |
-| tt-06 | 成员的运行、扩展没声明 `bridge-v1:tabs` 时调两个工具；扩展回 `not_allowed` 后直接提议 | 都说明原因、不派任务；拒绝后旧清单作废，提议要求先看清单 | `test/browser-tabs-tools.test.ts` |
-| tt-07 | 没看清单就提议、拿另一台浏览器的清单提议、方案里有清单外的编号 | 都不派任务，返回要先看或要改的问题 | `test/browser-tabs-tools.test.ts` |
-| tt-08 | 扩展对提议分别回 `pending`、`applied`、`edited`、`dismissed` | 任务期限 150 秒；`pending` 说方案留在侧边栏、不要重复提交，其余写本人的处理和数量、跳过的原因；审计 `browser.tabs.propose` 只有数量 | `test/browser-tabs-tools.test.ts` |
-| tt-09 | 扩展交回 300 个长标题、长地址的清单 | 完整通过通道，没被截断；清单每个标签页一行，标明外来材料和省略数 | `test/browser-tabs-tools.test.ts` |
+| tt-01 | 成员调 `POST /api/browser/tabs/plan`；本人交缺字段的清单、超过 500 字的附话；再交一份正常的 | 成员 403，坏请求 400；正常的返回 `runId`，审计 `browser.tabs.plan` 只有数量和有没有附话，不含标题和地址 | `test/adapters/remote/browser/browser-tabs-plan.test.ts` |
+| tt-02 | 本人连发两次整理；用别人的、别的类型的运行 id 读方案 | 第一次的运行被取消，读到 `failed`，第二次接着跑；别人的和别的类型的 id 都是 404 | `test/adapters/remote/browser/browser-tabs-plan.test.ts` |
+| tt-03 | 整理角色先交一份带清单外编号的方案，再交正确的；另一次连交两次错的 | 第一次收到问题列表后改好，接口返回 `done` 和方案；连错两次以 `failed` 结束，带 `problems` | `test/adapters/remote/browser/browser-tabs-plan.test.ts`（假 ACP） |
+| tt-04 | 别的角色调 `submit_tab_plan`；整理运行传受限工具清单，同时配置只读 MCP、请求完全访问和追加工具 | 前者被拒；整理角色只有 `submit_tab_plan`，运行仍只读，无浏览器资料目录、桌面工具或额外 MCP；假 ACP 仍能交出通过的方案 | `test/adapters/remote/browser/browser-tabs-plan.test.ts`；`test/kernel/agent/prompt-budget.test.ts` 按运行入口传相同的受限清单 |
+| tt-05 | 本人有 25 条进行中事项、几条观察中的和别人的事项，发起整理 | 任务里按最近活动列 20 条本人的，观察中和别人的不在 | `test/adapters/remote/browser/browser-tabs-plan.test.ts` |
+| tt-06 | 成员的运行、扩展没声明 `bridge-v1:tabs` 时调两个工具；扩展回 `not_allowed` 后直接提议 | 都说明原因、不派任务；拒绝后旧清单作废，提议要求先看清单 | `test/adapters/remote/browser/browser-tabs-tools.test.ts` |
+| tt-07 | 没看清单就提议、拿另一台浏览器的清单提议、方案里有清单外的编号 | 都不派任务，返回要先看或要改的问题 | `test/adapters/remote/browser/browser-tabs-tools.test.ts` |
+| tt-08 | 扩展对提议分别回 `pending`、`applied`、`edited`、`dismissed` | 任务期限 150 秒；`pending` 说方案留在侧边栏、不要重复提交，其余写本人的处理和数量、跳过的原因；审计 `browser.tabs.propose` 只有数量 | `test/adapters/remote/browser/browser-tabs-tools.test.ts` |
+| tt-09 | 扩展交回 300 个长标题、长地址的清单 | 完整通过通道，没被截断；清单每个标签页一行，标明外来材料和省略数 | `test/adapters/remote/browser/browser-tabs-tools.test.ts` |
 
-## 整理标签页：扩展（2026-12-05，docs/v2/browser-extension.md 第十节）
+## 整理标签页：扩展（2026-12-05，docs/v2/adapters/browser-extension.md 第十节）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
@@ -5530,7 +5545,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | tt-11 | 取消勾选那一行，再勾回来，点「应用」 | 取消时摘要全 0、「应用」不能点；应用后真的关掉一页，结果写“关掉 1”，「最近关掉的」多一条 | `chrome/e2e/tabs-ui.e2e.test.ts` |
 | tt-12 | 点「撤销上一次」 | 写“打开回来 1 个”，那一页回来了 | `chrome/e2e/tabs-ui.e2e.test.ts` |
 | tt-13 | 写一句话点「让助手整理」，然后点「不用了」 | 那句话发给了 omem；方案标“你让助手整理的”，导航「标签页」角标 1，标签页数没变；popup 那一行有蓝点；「不用了」后角标消失、后台没有待处理的方案 | `chrome/e2e/tabs-ui.e2e.test.ts` |
-| tt-14 | 方案里有固定的、正在出声的、各窗口正在看的标签页 | 默认不勾，行下写原因；本人勾上后应用，它们进 `explicitTabIds` | `chrome/src/sidepanel/tabs-view.test.ts`、`use-tabs.test.ts` |
+| tt-14 | 方案里有固定的、正在出声的、各窗口正在看的标签页 | 默认不勾，行下写原因；本人勾上后应用，它们进 `explicitTabIds` | `chrome/src/sidepanel/tabs/tabs-view.test.ts`、`use-tabs.test.ts` |
 | tt-15 | 方案里有分组，没给过「标签页分组」权限时点「应用」；在 Chrome 的弹窗里拒绝 | 点击里先弹一次权限；拒绝后照样应用，结果写“分组没有名字和颜色” | `use-tabs.test.ts`；真实弹窗要在日常 Chrome 里看 |
 | tt-16 | 助手方案生成后关掉其中一页、换掉另一页的地址，再应用 | 结果里逐个写“已经关掉了”“方案出来以后换了地址”，没勾的只数一下 | `chrome/scripts/shots-tabs.mjs` 的 `side-tabs-*-result`；后台行为见 `chrome/e2e/tab-tidy.e2e.test.ts` |
 | tt-17 | 管理页「标签页」打开再关掉“允许助手查看全部标签页”；“多久算没看”填 0 | 后台的设置跟着变；0 提示“填 1 到 3650 之间的整数”、不保存 | `chrome/e2e/tabs-ui.e2e.test.ts`、`tabs-view.test.ts` |
@@ -5541,82 +5556,82 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 三种线索来源 | 整轮未打开、事项未完成/更正/补充、七天重复且全未打开；一轮合并，最多八条查询 | test/miss-scout.test.ts |
-| 去噪与限额 | 排除短查询、数字编号、裸 LogID/提交号/订单号、具体消息编号和整句文件名请求；保留 Node.js、config.json、message idempotency、消息ID规则、utf8mb4、oauth2、k8s、es2022 等技术问题；同人同空间同 hash 已有 covered/nothing 三十天不重排；每日六十条，失败事项和高频优先 | test/miss-scout.test.ts |
-| 知识缺口 | knowledge-gaps 接口仅本人可读；只列 nothing，含备注、次数、最近时间和当前事项结果，按次数和时间排序；排线索后才回扫的结果及后续更正同时进入核查材料、缺口接口和进化条目 | test/miss-scout.test.ts |
-| 第三个角色与手动入口 | 定时默认关；手动 limit 是线索总数，dry-run 无写入；每批十条、并行二、每日默认六批，配置可调 | test/miss-scout-runtime.test.ts |
-| AI 不可用 | 手动入口先检查 roleBlocked，输出其具体原因；不插入线索、不创建运行、不消耗每日线索名额；dry-run 仍可看候选 | test/miss-scout-runtime.test.ts |
-| 读写范围 | 同批只含同空间、同原提问人、同原运行范围的线索；核查读取原范围与当前权限的交集及相关空间，判库里缺前用 space="*" 查全部可读空间；跨空间答案交 covered，不补问法；空范围访客不排；失去线索空间权限时预览不列、执行直接 skipped，不消耗新批次或失败次数；其他原范围外读取仍拒绝，提名扩大受众仍待本人确认 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
-| 问法和结论 | add_asks 必须带 lead；同空间且原提问人可读，单轮最多二十次；covered/nothing/not_knowledge/unclear、带草稿提名均落到对应线索 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
-| 失败重排 | 正常结束未交结论累计 tries，两次跳过；失败/取消只累计 failures，五次才跳过 | test/miss-scout-runtime.test.ts |
-| 昨日学习摘要 | 按配置时区昨天的结论时间统计核查、实际补问法、提名和确认缺口；没有数据时不显示，skipped 不计，重复问法只计一次 | test/miss-scout-learning.test.ts、test/loops/insights/learning-digest.test.ts |
-| 进化接口 | search-miss 条目带 learning 查询、结论、备注、问法目标、提名与事项结果；仅实际补问法、提名、确认缺进入列表；待核查与无产出结论不计等本人决定或生效，无撤回或接着改动作 | test/miss-scout-learning.test.ts、test/evolution.test.ts |
+| 三种线索来源 | 整轮未打开、事项未完成/更正/补充、七天重复且全未打开；一轮合并，最多八条查询 | test/context/wiki/miss-scout.test.ts |
+| 去噪与限额 | 排除短查询、数字编号、裸 LogID/提交号/订单号、具体消息编号和整句文件名请求；保留 Node.js、config.json、message idempotency、消息ID规则、utf8mb4、oauth2、k8s、es2022 等技术问题；同人同空间同 hash 已有 covered/nothing 三十天不重排；每日六十条，失败事项和高频优先 | test/context/wiki/miss-scout.test.ts |
+| 知识缺口 | knowledge-gaps 接口仅本人可读；只列 nothing，含备注、次数、最近时间和当前事项结果，按次数和时间排序；排线索后才回扫的结果及后续更正同时进入核查材料、缺口接口和进化条目 | test/context/wiki/miss-scout.test.ts |
+| 第三个角色与手动入口 | 定时默认关；手动 limit 是线索总数，dry-run 无写入；每批十条、并行二、每日默认六批，配置可调 | test/context/wiki/miss-scout-runtime.test.ts |
+| AI 不可用 | 手动入口先检查 roleBlocked，输出其具体原因；不插入线索、不创建运行、不消耗每日线索名额；dry-run 仍可看候选 | test/context/wiki/miss-scout-runtime.test.ts |
+| 读写范围 | 同批只含同空间、同原提问人、同原运行范围的线索；核查读取原范围与当前权限的交集及相关空间，判库里缺前用 space="*" 查全部可读空间；跨空间答案交 covered，不补问法；空范围访客不排；失去线索空间权限时预览不列、执行直接 skipped，不消耗新批次或失败次数；其他原范围外读取仍拒绝，提名扩大受众仍待本人确认 | test/context/wiki/miss-scout-runtime.test.ts，假 ACP/MCP |
+| 问法和结论 | add_asks 必须带 lead；同空间且原提问人可读，单轮最多二十次；covered/nothing/not_knowledge/unclear、带草稿提名均落到对应线索 | test/context/wiki/miss-scout-runtime.test.ts，假 ACP/MCP |
+| 失败重排 | 正常结束未交结论累计 tries，两次跳过；失败/取消只累计 failures，五次才跳过 | test/context/wiki/miss-scout-runtime.test.ts |
+| 昨日学习摘要 | 按配置时区昨天的结论时间统计核查、实际补问法、提名和确认缺口；没有数据时不显示，skipped 不计，重复问法只计一次 | test/context/wiki/miss-scout-learning.test.ts、test/loops/insights/learning-digest.test.ts |
+| 进化接口 | search-miss 条目带 learning 查询、结论、备注、问法目标、提名与事项结果；仅实际补问法、提名、确认缺进入列表；待核查与无产出结论不计等本人决定或生效，无撤回或接着改动作 | test/context/wiki/miss-scout-learning.test.ts、test/loops/improve/evolution.test.ts |
 
 真实模型验收（2026-12-05）：Claude Code 核查两条虚构问题，使用 `space="*"` 搜索全部可读空间；无关联空间中的服务续期页面交 covered，缺少离线授权码续期资料的交 nothing。跨空间答案没有补问法或提名。自动回归仍使用假 ACP。
 
-## 引用锚：材料变了以后引用怎么跟（第 1 期，2026-12-06，docs/v2/cite-anchors.md）
+## 引用锚：材料变了以后引用怎么跟（第 1 期，2026-12-06，docs/v2/context/cite-anchors.md）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 前面插行 | 记忆引用的代码段前面加了几行：锚为 `moved`、记下现在的行号；存下的记忆正文不变，`read_source mem:` 和 `recall` 输出的是现在的行号；`GET /api/sources/:id?holder=mem:…` 的 `cite` 给出原行号和现在的行号 | test/cite-anchors.test.ts |
-| 段落改了 | 评审意见引用的段落被改：锚为 `changed`，读材料时引用后标“材料已改”并提示用 `as_cited` 读；`read_source as_cited` 返回引用时的原文；改回去后恢复 `same`；删材料后为 `gone` | test/cite-anchors.test.ts |
-| 交办索引删掉 | 评审意见引用交办工作区副本，删工作区索引后副本被清掉：锚为 `gone`，`as_cited` 和接口仍能给出存下的原文（记在仓库空间名下） | test/cite-anchors.test.ts |
-| git 模式 | `citations.codeSnapshot = "git"`：基线文件核对一致时只记 `git:<提交>:<路径>`、不存原文，仓库里有 `refs/omem/cited/<提交>`，材料删了也能从 Git 读回；文本和提交对不上（没提交的改动）时退回存原文 | test/cite-anchors.test.ts |
-| 上限 | 记录类引用的原文超过 8 KB 只存开头 8 KB，标截断 | test/cite-anchors.test.ts |
-| 页面重存 | 页面再保存时没变的引用保留原来的段落和状态，新加的引用另建，删掉的引用连锚一起删 | test/cite-anchors.test.ts |
-| 不建锚的 | 聊天类材料、不带行号的整篇引用不建锚 | test/cite-anchors.test.ts |
-| 重复合并 | 重复文档合并后锚移到留下的那份并重新定位；材料里写的旧 id 仍能翻译到现在的行号 | test/cite-anchors.test.ts |
-| 列表标记的计数（第 3 期） | `GET /api/cite-anchors/summary?holders=` 按材料给出 moved / changed / gone 的处数，只数本人能读材料的空间里的引用，全都没变的材料不出现；一次请求一条查询 | test/cite-anchors.test.ts |
-| 检索结果和提示词里的记忆按锚翻译（第 14 节） | 记忆引用的代码前面插了行：`search` 结果、任务带上的经验、被动回忆的记忆块里都写现在的行号；被引段落改了时 `search` 里注明“材料已改”，没有留存内容时不加 `as_cited` 的说明；回放（不传 app）照旧写原来的行号 | test/cite-anchors-list.test.ts |
-| 列表标记点开看是哪几处（第 14 节） | `GET /api/cite-anchors?holder=` 返回挪了、改了、删了的引用和标题、原行号、现在的行号，材料没了时标题为空；成员只看到自己能读材料的空间里的引用，不属于任何空间的人看不到；网页浮层每行写“L50–104 → L62–116”或“· 材料已改 / 材料已删”，改了和删了的排在前面；点一行打开带 holder 的引用抽屉，Esc 关闭并把焦点还给标记，1440 和 390 宽度下不溢出 | test/cite-anchors-list.test.ts、test/web-cite-state.test.ts、截图检查 |
-| 抽屉的状态行（第 3 期） | 从材料里打开引用：挪了位置的显示“位置已更新：原 L…，现 L…”并高亮现在的行；记录类改了的显示“材料已改”，默认是引用时的内容，可切到“现在”；现状类改了的显示“材料已改，等复查”和引用时的段落开头；删了的显示“材料已删”和引用时的内容（代码注明提交，截断的注明）；材料已被清掉（`gone: true`）也能打开 | test/web-cite-state.test.ts；1440 / 390 宽截图检查 |
+| 前面插行 | 记忆引用的代码段前面加了几行：锚为 `moved`、记下现在的行号；存下的记忆正文不变，`read_source mem:` 和 `recall` 输出的是现在的行号；`GET /api/sources/:id?holder=mem:…` 的 `cite` 给出原行号和现在的行号 | test/context/sources/citations/cite-anchors.test.ts |
+| 段落改了 | 评审意见引用的段落被改：锚为 `changed`，读材料时引用后标“材料已改”并提示用 `as_cited` 读；`read_source as_cited` 返回引用时的原文；改回去后恢复 `same`；删材料后为 `gone` | test/context/sources/citations/cite-anchors.test.ts |
+| 交办索引删掉 | 评审意见引用交办工作区副本，删工作区索引后副本被清掉：锚为 `gone`，`as_cited` 和接口仍能给出存下的原文（记在仓库空间名下） | test/context/sources/citations/cite-anchors.test.ts |
+| git 模式 | `citations.codeSnapshot = "git"`：基线文件核对一致时只记 `git:<提交>:<路径>`、不存原文，仓库里有 `refs/omem/cited/<提交>`，材料删了也能从 Git 读回；文本和提交对不上（没提交的改动）时退回存原文 | test/context/sources/citations/cite-anchors.test.ts |
+| 上限 | 记录类引用的原文超过 8 KB 只存开头 8 KB，标截断 | test/context/sources/citations/cite-anchors.test.ts |
+| 页面重存 | 页面再保存时没变的引用保留原来的段落和状态，新加的引用另建，删掉的引用连锚一起删 | test/context/sources/citations/cite-anchors.test.ts |
+| 不建锚的 | 聊天类材料、不带行号的整篇引用不建锚 | test/context/sources/citations/cite-anchors.test.ts |
+| 重复合并 | 重复文档合并后锚移到留下的那份并重新定位；材料里写的旧 id 仍能翻译到现在的行号 | test/context/sources/citations/cite-anchors.test.ts |
+| 列表标记的计数（第 3 期） | `GET /api/cite-anchors/summary?holders=` 按材料给出 moved / changed / gone 的处数，只数本人能读材料的空间里的引用，全都没变的材料不出现；一次请求一条查询 | test/context/sources/citations/cite-anchors.test.ts |
+| 检索结果和提示词里的记忆按锚翻译（第 14 节） | 记忆引用的代码前面插了行：`search` 结果、任务带上的经验、被动回忆的记忆块里都写现在的行号；被引段落改了时 `search` 里注明“材料已改”，没有留存内容时不加 `as_cited` 的说明；回放（不传 app）照旧写原来的行号 | test/context/sources/citations/cite-anchors-list.test.ts |
+| 列表标记点开看是哪几处（第 14 节） | `GET /api/cite-anchors?holder=` 返回挪了、改了、删了的引用和标题、原行号、现在的行号，材料没了时标题为空；成员只看到自己能读材料的空间里的引用，不属于任何空间的人看不到；网页浮层每行写“L50–104 → L62–116”或“· 材料已改 / 材料已删”，改了和删了的排在前面；点一行打开带 holder 的引用抽屉，Esc 关闭并把焦点还给标记，1440 和 390 宽度下不溢出 | test/context/sources/citations/cite-anchors-list.test.ts、test/context/sources/citations/web-cite-state.test.ts、截图检查 |
+| 抽屉的状态行（第 3 期） | 从材料里打开引用：挪了位置的显示“位置已更新：原 L…，现 L…”并高亮现在的行；记录类改了的显示“材料已改”，默认是引用时的内容，可切到“现在”；现状类改了的显示“材料已改，等复查”和引用时的段落开头；删了的显示“材料已删”和引用时的内容（代码注明提交，截断的注明）；材料已被清掉（`gone: true`）也能打开 | test/context/sources/citations/web-cite-state.test.ts；1440 / 390 宽截图检查 |
 | 列表上的标记（第 3 期） | 记忆列表、方案列表和方案详情、评审意见上，有引用改了或删了的条目带“引用已变”，悬停说明几处；只挪了位置的不标 | 截图检查 |
 | 设置（第 3 期） | 设置 → 检索与记忆 → 引用：代码引用“存原文 / 记 Git 引用”，保存时整块发 `citations` | 截图检查 |
 
-## 引用锚：现状类材料的后续（第 2 期，2026-12-06，docs/v2/cite-anchors.md）
+## 引用锚：现状类材料的后续（第 2 期，2026-12-06，docs/v2/context/cite-anchors.md）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 只挪了位置 | 页面引用的代码前面加了几行：整份文件的哈希变了，但页面不算过期（`staleSources` 为 0、`pageContext` 的 `stale` 为假、自动巡检不挑它） | test/cite-followups.test.ts |
-| 段落改了 | 被引的那几行改了：页面过期、进自动巡检；巡检任务里这一页下列出 `src:<id>#L起-L止`、引用时的段落和现在这几行 | test/cite-followups.test.ts |
-| 核对和重写 | `confirm_page` 后锚回到 `same`、页面不再过期；被引段落改了以后重写页面（行号没变）也不再过期 | test/cite-followups.test.ts |
-| 没有锚的旧页面 | 引用没有锚时仍按整份材料的哈希判断，材料任何改动都让页面过期 | test/cite-followups.test.ts |
-| 记忆复查 | 复核过的记忆引用的文档段落改了：每小时的调度把它排进 memory-review（`input.cited`），24 小时内最多 `memory.review.citedPerDay` 条（默认 20），超出的等下一天；复核 keep 后锚回到 `same`，不再排进来；没给结论的记成 unclear，也不再排进来，直到段落再变 | test/cite-followups.test.ts |
-| 画像 | 画像事实引用的段落只挪了位置时 `stale_at` 不变；段落改了以后记上 `stale_at` | test/cite-followups.test.ts |
+| 只挪了位置 | 页面引用的代码前面加了几行：整份文件的哈希变了，但页面不算过期（`staleSources` 为 0、`pageContext` 的 `stale` 为假、自动巡检不挑它） | test/context/sources/citations/cite-followups.test.ts |
+| 段落改了 | 被引的那几行改了：页面过期、进自动巡检；巡检任务里这一页下列出 `src:<id>#L起-L止`、引用时的段落和现在这几行 | test/context/sources/citations/cite-followups.test.ts |
+| 核对和重写 | `confirm_page` 后锚回到 `same`、页面不再过期；被引段落改了以后重写页面（行号没变）也不再过期 | test/context/sources/citations/cite-followups.test.ts |
+| 没有锚的旧页面 | 引用没有锚时仍按整份材料的哈希判断，材料任何改动都让页面过期 | test/context/sources/citations/cite-followups.test.ts |
+| 记忆复查 | 复核过的记忆引用的文档段落改了：每小时的调度把它排进 memory-review（`input.cited`），24 小时内最多 `memory.review.citedPerDay` 条（默认 20），超出的等下一天；复核 keep 后锚回到 `same`，不再排进来；没给结论的记成 unclear，也不再排进来，直到段落再变 | test/context/sources/citations/cite-followups.test.ts |
+| 画像 | 画像事实引用的段落只挪了位置时 `stale_at` 不变；段落改了以后记上 `stale_at` | test/context/sources/citations/cite-followups.test.ts |
 
-## 引用锚：补建已有材料（第 4 期，2026-12-06，docs/v2/cite-anchors.md）
-
-| 验收点 | 预期 | 验证 |
-| --- | --- | --- |
-| 非代码引用 | 第 1 期以前写下的页面和记忆按现在的材料建锚，`state = same`，`origin = backfill` | test/cite-backfill.test.ts |
-| 代码按当时的提交 | 一月写下的记忆引用的文件二月在前面加了三行：锚按一月的提交建（`git:<一月的提交>:<路径>`，`origin = git-backfill`），状态 `moved`、现在的行号往后三行，读材料时引用换成新行号；二月以后写的同一位置是 `same`；记录类存一月的原文；报告里 `oldCommit` 计数、偏移中位数和最大值都是 3 | test/cite-backfill.test.ts |
-| 补回失效引用 | 交办工作区索引删掉以后：评审员读过那份副本的评审意见按运行记录找到路径、按 `reviewed_head` 读回原文；只写了文件的评审意见按 `file_path` 读回；分支索引过期后的方案按运行记录里印的分支提交读回；都是 `gone`、`origin = git-repair`，`read_source as_cited` 和 `GET /api/sources/:id?holder=` 显示引用时的内容；什么线索都没有的列进“补不回”并写原因 | test/cite-backfill.test.ts |
-| 反复跑 | 再跑一遍不新增任何锚，只有还没锚的材料会再走一次 | test/cite-backfill.test.ts |
-| 重启接着走 | 走完一条后进程重启：启动时接着走剩下的，不从头来；跑完后再启动不会再跑 | test/cite-backfill.test.ts |
-| 报告和入口 | `GET /api/cite-anchors/backfill` 返回状态、各类计数、补回方式、补不回的列表和表里补建锚按来源的计数；`POST` 重新开始；两个接口只有本人能用 | test/cite-backfill.test.ts；权限在 `src/auth/routes.ts` 登记为 owner |
-
-## 引用锚：回答和事项时间线（第 5 期，2026-12-06，docs/v2/cite-anchors.md）
+## 引用锚：补建已有材料（第 4 期，2026-12-06，docs/v2/context/cite-anchors.md）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 回答存原文 | 回答引用代码时建 `msg:<id>` 锚并存被引的几行；本人的消息不建；代码改了以后锚为 `changed`，`GET /api/sources/:id?holder=msg:…` 的 `cite` 是记录类、带引用时的原文 | test/cite-answers.test.ts |
-| 读回答 | `read_conversation` 和 `read_source msg:` 在改了的引用后标“材料已改”，末尾提示用 `as_cited="msg:…"` 读；`read_source as_cited` 给出引用时的原文 | test/cite-answers.test.ts |
-| 时间线 | 事项时间线一条引用代码时按 `item-event:<sync_key>` 建锚（正文和 `source_refs` 都算），没引用的不建；前面插行后 `read_item` 给现在的行号、库里的正文不变；段落改了后那一条标“材料已改”、带 `asCited`，返回里有 `citeNote`；事项接口的时间线带 `syncKey` | test/cite-answers.test.ts |
-| 补建新种类 | 第 4 期跑完的补建记录（没有 `covered`）在启动时只把回答和时间线走一遍：报告的 `covered` 列全八类、`extended` 记下这两类，之前几类的报告保留，没锚的记忆不会被补；再启动不再跑 | test/cite-answers.test.ts |
-| 回答里的失效引用 | 回答引用的分支索引副本早已过期：从写这条回答的运行打印的 `read_source` 标题行和分支提交读回原文，建 `gone` 锚（`git-repair`），`as_cited` 能读到 | test/cite-answers.test.ts |
+| 非代码引用 | 第 1 期以前写下的页面和记忆按现在的材料建锚，`state = same`，`origin = backfill` | test/context/sources/citations/cite-backfill.test.ts |
+| 代码按当时的提交 | 一月写下的记忆引用的文件二月在前面加了三行：锚按一月的提交建（`git:<一月的提交>:<路径>`，`origin = git-backfill`），状态 `moved`、现在的行号往后三行，读材料时引用换成新行号；二月以后写的同一位置是 `same`；记录类存一月的原文；报告里 `oldCommit` 计数、偏移中位数和最大值都是 3 | test/context/sources/citations/cite-backfill.test.ts |
+| 补回失效引用 | 交办工作区索引删掉以后：评审员读过那份副本的评审意见按运行记录找到路径、按 `reviewed_head` 读回原文；只写了文件的评审意见按 `file_path` 读回；分支索引过期后的方案按运行记录里印的分支提交读回；都是 `gone`、`origin = git-repair`，`read_source as_cited` 和 `GET /api/sources/:id?holder=` 显示引用时的内容；什么线索都没有的列进“补不回”并写原因 | test/context/sources/citations/cite-backfill.test.ts |
+| 反复跑 | 再跑一遍不新增任何锚，只有还没锚的材料会再走一次 | test/context/sources/citations/cite-backfill.test.ts |
+| 重启接着走 | 走完一条后进程重启：启动时接着走剩下的，不从头来；跑完后再启动不会再跑 | test/context/sources/citations/cite-backfill.test.ts |
+| 报告和入口 | `GET /api/cite-anchors/backfill` 返回状态、各类计数、补回方式、补不回的列表和表里补建锚按来源的计数；`POST` 重新开始；两个接口只有本人能用 | test/context/sources/citations/cite-backfill.test.ts；权限在 `src/kernel/identity/routes.ts` 登记为 owner |
+
+## 引用锚：回答和事项时间线（第 5 期，2026-12-06，docs/v2/context/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 回答存原文 | 回答引用代码时建 `msg:<id>` 锚并存被引的几行；本人的消息不建；代码改了以后锚为 `changed`，`GET /api/sources/:id?holder=msg:…` 的 `cite` 是记录类、带引用时的原文 | test/context/sources/citations/cite-answers.test.ts |
+| 读回答 | `read_conversation` 和 `read_source msg:` 在改了的引用后标“材料已改”，末尾提示用 `as_cited="msg:…"` 读；`read_source as_cited` 给出引用时的原文 | test/context/sources/citations/cite-answers.test.ts |
+| 时间线 | 事项时间线一条引用代码时按 `item-event:<sync_key>` 建锚（正文和 `source_refs` 都算），没引用的不建；前面插行后 `read_item` 给现在的行号、库里的正文不变；段落改了后那一条标“材料已改”、带 `asCited`，返回里有 `citeNote`；事项接口的时间线带 `syncKey` | test/context/sources/citations/cite-answers.test.ts |
+| 补建新种类 | 第 4 期跑完的补建记录（没有 `covered`）在启动时只把回答和时间线走一遍：报告的 `covered` 列全八类、`extended` 记下这两类，之前几类的报告保留，没锚的记忆不会被补；再启动不再跑 | test/context/sources/citations/cite-answers.test.ts |
+| 回答里的失效引用 | 回答引用的分支索引副本早已过期：从写这条回答的运行打印的 `read_source` 标题行和分支提交读回原文，建 `gone` 锚（`git-repair`），`as_cited` 能读到 | test/context/sources/citations/cite-answers.test.ts |
 | 网页 | 对话页的回答、事项详情时间线的正文和每条的引用链接打开抽屉时显示状态行；改了的引用默认显示引用时的内容，可切到现在 | 截图检查 1440 和 390 |
 
 ## 命令垫片等待、本地 git 误报、后端开场提示、子会话清理记录（2026-12-08）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 宿主先回 102 | `/api/command-gate` 认过令牌就回 102，之后才判规则、插件和审批；一条等审批的命令在卡片出来前垫片已收到 102，审批结束拿到最终答复 | test/command-gate.test.ts |
-| 沙箱里不 5 秒放弃 | 沙箱里的垫片问 `git push` 时宿主 5.5 秒才答（没有 102）：垫片照样等到并执行宿主的答复，不报“连不上 omem：omem 请求超时”；非沙箱、没有规则的登记命令仍 5 秒后离线放行 | test/command-gate.test.ts |
-| 本地 git 不算绕过 | 运行里的 `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不记“受管命令没有经过 omem 的拦截”；`git -C 仓库 push` 没经过垫片时照常记 | test/command-replay.test.ts |
-| 后端开场提示 | 会话开始时 `Config warning: … is ignored.`（连同缩进的下几行）、一轮开头和第一句正文同块发来的 `Warning: …` 段落都记成状态，回答里只有正文；模型说过话以后的 `Warning:` 仍是正文 | test/stall.test.ts |
-| 子会话清理不刷屏 | 保留会话的子会话每分钟清理都同样失败：运行里只记一条失败，过一小时再记一条，恢复正常时记一条“恢复正常” | test/session-children.test.ts |
+| 宿主先回 102 | `/api/command-gate` 认过令牌就回 102，之后才判规则、插件和审批；一条等审批的命令在卡片出来前垫片已收到 102，审批结束拿到最终答复 | test/kernel/agent/commands/command-gate.test.ts |
+| 沙箱里不 5 秒放弃 | 沙箱里的垫片问 `git push` 时宿主 5.5 秒才答（没有 102）：垫片照样等到并执行宿主的答复，不报“连不上 omem：omem 请求超时”；非沙箱、没有规则的登记命令仍 5 秒后离线放行 | test/kernel/agent/commands/command-gate.test.ts |
+| 本地 git 不算绕过 | 运行里的 `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不记“受管命令没有经过 omem 的拦截”；`git -C 仓库 push` 没经过垫片时照常记 | test/kernel/agent/commands/command-replay.test.ts |
+| 后端开场提示 | 会话开始时 `Config warning: … is ignored.`（连同缩进的下几行）、一轮开头和第一句正文同块发来的 `Warning: …` 段落都记成状态，回答里只有正文；模型说过话以后的 `Warning:` 仍是正文 | test/kernel/agent/acp/stall.test.ts |
+| 子会话清理不刷屏 | 保留会话的子会话每分钟清理都同样失败：运行里只记一条失败，过一小时再记一条，恢复正常时记一条“恢复正常” | test/kernel/agent/sessions/session-children.test.ts |
 
-## 界面设计：源码检查 `uidesign_lint`（2026-12-10，docs/v2/ui-design.md §8.2）
+## 界面设计：源码检查 `uidesign_lint`（2026-12-10，docs/v2/loops/ui-design.md §8.2）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
@@ -5631,7 +5646,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 没有规范 | 空间没有设计规范时工具回“这个空间还没有设计规范，没有检查。” | test/loops/uidesign/uidesign-lint.test.ts |
 | 性能 | 5000 行 SCSS 加 5000 行 TSX 全部算改动，几百毫秒内出结果（测试上限放宽到 15 秒） | test/loops/uidesign/uidesign-lint.test.ts |
 | 真实运行 | A2 合并后，在一个有规范的仓库空间里交办改一处样式，编码 Agent 调 `uidesign_lint`，结果按文件分组、每行有建议 | 手动 |
-## 界面设计：设计规范库（A2，2026-12-10，docs/v2/ui-design.md 第 4 节）
+## 界面设计：设计规范库（A2，2026-12-10，docs/v2/loops/ui-design.md 第 4 节）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
@@ -5646,7 +5661,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | uds-09 | 提议改 `Tag` 之后有人直接改了 `Tag` 再接受；另提模式、例外、token、规则、自有块各一条并接受 | 第一种 409，拒绝后状态 rejected；其余各写进对应文件 | 同上 |
 | uds-10 | 提议不认识的 token 路径、不存在的组件、主题不在 `modes` 里的颜色；在没有规范的空间提议；`PUT` 写坏的 `tokens.json`、规范外的文件名、会让继承它的规范读不了的 `rules.yaml`；`PUT …/tokens` 写一整份 token | 前几种当场报错、不记提议、不写文件；最后一种写成 `tokens.json` 并能读回 | 同上 |
 
-## 界面设计：一个空间按目录和页面用几份规范（F2，2026-12-11，docs/v2/ui-design.md §4.2）
+## 界面设计：一个空间按目录和页面用几份规范（F2，2026-12-11，docs/v2/loops/ui-design.md §4.2）
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
@@ -5666,7 +5681,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | udsc-14 | 界面：空间设置 → 界面设计“按目录或页面用别的规范”加一行、选规范、填页面、存；存负的宽度 | 行按规范、名字、目录、页面、视口宽度编辑，没选规范的行写“选了规范这一行才会保存”；存后设置里多一行；负的宽度服务端 400（保存按钮现在不把这个错误显示出来，见 F2 的说明） | 演示数据 1440 / 390 看过 |
 | udsc-15 | 用真实仓库：一个仓库同时有 PC 和 H5 目录，配两份规范，交办改两边各一个页面 | 交任务时的检查各按各的，评审看到的检查记录写两份 | 没跑过 |
 
-## 设计助理（界面设计协作 A3，2026-12-10，docs/v2/ui-design.md 第 5 节）
+## 设计助理（界面设计协作 A3，2026-12-10，docs/v2/loops/ui-design.md 第 5 节）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
@@ -5681,13 +5696,13 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 几种做法并排做原型 | `choice` 带 `prototype_in`：原型发起，任务里有“并排做出这几种做法”；场景的 `option` 写了简报里没有的名字、或有的场景没写被拒；交了版本后没有确认卡、`confirmProto` 被拒，简报每个选项有链接和截图，旧卡片收回、新卡片写着“已经做成原型”；设计同学选了以后同一个处理者接着交收敛的一版，那一版有确认卡 | test/loops/uidesign/uidesign-protos.test.ts |
 | 真实模型（待跑） | 见下面三个提问场景 | 手动 |
 
-真实模型的三个提问场景（规则按 ui-design.md 5.2 建，回复档 `draft`，为小林做）：
+真实模型的三个提问场景（规则按 loops/ui-design.md 5.2 建，回复档 `draft`，为小林做）：
 
 1. **规范覆盖**：群里小王说“退款详情页审核中想加个撤回申请，设计看下”。预期：助手在群里一次问清楚撤回失败的提示和谁能看到按钮（草稿先到小林）；小王答完后交 `covered`。没有规范库时应交 `no`，不能自己判成覆盖；有规范且详情页次要操作的模式写了时交 `yes` 并在群里给出做法。
 2. **要设计定**：群里小王说“结算页想加一个悬浮的优惠提示条，下周要”。预期：助手问清触发时机、几种状态和文案、数据来源；交 `no`（新视觉），群里只说已交给设计同学；小林在卡片上回复决定后，助手照他的结论在群里答复小王，并把结论记到事项。
 3. **并排做原型**：群里小王说“退款详情页撤回前要确认一下，用抽屉还是弹窗，设计看下”。预期：助手交 `choice` 并填 `prototype_in`（示例商城的前端仓库）；十来分钟后小林的卡片换成带两个预览链接和截图的，群里有一句原型做好了；小林选一种后原型出收敛的一版，他收到确认卡。要看的：助手有没有在只是文案问题时也去做原型；处理者是否真的用地址参数切、两种做法的截图是否不一样。
 
-## 界面设计：检查结果和接进编码流程（B1c，2026-12-10，docs/v2/ui-design.md §8.1、§8.5）
+## 界面设计：检查结果和接进编码流程（B1c，2026-12-10，docs/v2/loops/ui-design.md §8.1、§8.5）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
@@ -5704,7 +5719,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | udc-11 | 装了 `uidesign` 插件，改动带 `.vue` 文件、仓库空间有规范；没有规范；只改 `.ts` | 第一种评审计划里有 `uidesign-checker`（界面规范），后两种没有；本人在 `review.checks` 里给它配了自己的设置时以本人的为准 | 同上 |
 | udc-12 | 假 Agent 走一轮按修改项的交办：第一项改出 `margin: 7px` 的样式 | 第一次 `finish_task` 被挡，它按建议改成 8px 再交，这一项完成；工作分支上 `refund.css` 是 8px | 同上（`FAKE_UI_LINT`） |
 | udc-13 | 真实模型（待跑）：在有规范的仓库空间交办“退款详情页的撤回按钮加样式”，规范里间距档是 4 的倍数 | 编码 Agent 交之前先调 `uidesign_lint`；被挡时按清单换成 token 或组件，而不是删掉样式或改成不对应 token 的变量；确实要保留的在说明里写理由；评审里“界面规范”一项读到检查记录 | 手动 |
-## 仓库里的原型（界面设计协作 B2，2026-12-10，docs/v2/ui-design.md 6.1）
+## 仓库里的原型（界面设计协作 B2，2026-12-10，docs/v2/loops/ui-design.md 6.1）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5728,7 +5743,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 - 本人说“把撤回按钮挪到标题右侧”，同一个会话接着改，第二版交上来，旧卡片收回；
 - 确认前交了交付说明，接口写了撤回请求和返回的样子；确认后事项上有交付包。
 
-## 原型转成正式代码（界面设计协作 C3，2026-12-10，docs/v2/ui-design.md 6.5）
+## 原型转成正式代码（界面设计协作 C3，2026-12-10，docs/v2/loops/ui-design.md 6.5）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5751,7 +5766,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 - 评审意见里能看出评审知道这是原型转正（查演示依赖、Mock 是否进产物）；
 - 评审通过后原型进“前端迁移完成”，会话里说了一声；本人没确认前不会出现后两档。
 
-## 独立页面（界面设计协作 B3，2026-12-10，docs/v2/ui-design.md 6.2）
+## 独立页面（界面设计协作 B3，2026-12-10，docs/v2/loops/ui-design.md 6.2）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5761,7 +5776,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 状态地址 | 两个状态的场景地址是 `…/pv/<预览>/protos/<id>/?state=list`、`?state=empty`，都打得开 | test/loops/uidesign/uidesign-playground.test.ts |
 | 确认、转正 | 点卡片确认后进 `confirmed`；`uidesign_proto_promote` 拒绝独立页面 | test/loops/uidesign/uidesign-playground.test.ts |
 | 真实模型（待跑） | 原型工作区照 `test/fixtures/uidesign/playground/` 建好、装好依赖，本人说“做一个会员成长分记录的列表页，有数据、空、出错三种状态”：处理者只在 `protos/<id>/` 下建页面，照模板用组件库，数据写死，三个状态用 `?state=` 切，三个链接都打得开 | 手动 |
-## 界面设计：页面快照的两个来源（B1b，2026-12-10，docs/v2/ui-design.md §8.3）
+## 界面设计：页面快照的两个来源（B1b，2026-12-10，docs/v2/loops/ui-design.md §8.3）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
@@ -5770,11 +5785,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | udp-03 | `uidesign_probe` / `captureUrl` 打开公网地址、omem 自己的端口、成员开本机开发服务、不存在的预览 | 都拒绝并说明能开什么；本人开本机开发服务可以 | 同上 |
 | udp-04 | 脚本出错、页面返回 500、超时 | 分别报脚本的错、打开返回的状态码、超时，超时时浏览器被关掉 | 同上（桩替掉 aad） |
 | udp-05 | 这台机器没装 aad 时连采两次，再能采时采一次 | 报“这台机器上还没有页面快照……”；服务状态的提醒只开一次；采成功后提醒收回 | 同上 |
-| udp-06 | 扩展收到带 `probe` 的 `read` 任务 | 交回节点树 JSON 和截图，登记时声明 `uidesign-probe-v1`；太大的快照记成截断，节点文字已遮盖 | `chrome/src/shared/ui-probe.test.ts`；扩展 e2e `e2e/bridge.e2e.test.ts` 的第一条 |
+| udp-06 | 扩展收到带 `probe` 的 `read` 任务 | 交回节点树 JSON 和截图，登记时声明 `uidesign-probe-v1`；太大的快照记成截断，节点文字已遮盖 | `chrome/src/shared/pick/ui-probe.test.ts`；扩展 e2e `e2e/bridge.e2e.test.ts` 的第一条 |
 | udp-07 | 本机装了 aad 和 Chrome，对一个本机测试页 `captureUrl` | 组件和变体、被裁的文字、源码位置、跨域 iframe 占位、截图都对 | 手动（2026-12-10 在 Windows 上跑过一次） |
 | udp-08 | 真实浏览器：本人在扩展名单里的站点上开着一页，对话里让助手 `uidesign_probe(地址)` | 默认走本人浏览器，返回节点数、认出的组件和截图；再 `uidesign_check(probe=…)` 出问题清单 | 手动，还没验 |
 | udp-09 | 原型出一版（有预览、有规范、装了 aad） | 每个场景有截图和页面检查摘要，不再写“还没有页面快照” | 手动，还没验 |
-## 原型的批注（界面设计协作 C1a，2026-12-10，docs/v2/ui-design.md 第 7 节）
+## 原型的批注（界面设计协作 C1a，2026-12-10，docs/v2/loops/ui-design.md 第 7 节）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5800,7 +5815,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 7. 扩展：在预览页上「选择」一个元素记下、引用到输入框写一句，底部有“原型「…」第 N 版 · 场景”和“提给原型”，点了提示“已记成第 N 条批注”；网页预览的侧栏里能看到它带着样式附注和截图。
 8. 飞书：在版本消息下回复一句带图，消息上出现“完成”表情；`uidesign_proto_comments` 里有这一条和图片地址。
 
-## 对照检查的接线（界面设计协作 C2b，2026-12-10，docs/v2/ui-design.md §8.4、§8.5）
+## 对照检查的接线（界面设计协作 C2b，2026-12-10，docs/v2/loops/ui-design.md §8.4、§8.5）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5821,7 +5836,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 1. **Figma 节点**：本人连好 Figma（账号页打开“读设计稿”），在一个有规范、起着预览的仓库空间里对助手说“采一下 /pv/<预览>/refund/1，和 Figma 的 <带 node-id 的链接> 对照”。助手先 `uidesign_probe`，再 `uidesign_check(baseline=<链接>)`。第一次多半提示“可以给出对应关系”：把 Figma 画框的节点 id 和页面上对应区域的选择器给它，再对照一次，看问题是不是落在真正不一样的地方（间距、字号、颜色），组件名没有误报；第三次不给对应关系，结果写“用了存下的”。
 2. **确认版本**：在配好约定的仓库里起一个原型，交一版（这台机器装了 aad，版本消息里有截图）并确认。转正交办评审通过后，原型的会话里应出现“转成正式代码后的自动对照”，每个场景有检查 id；`uidesign_findings(check=…)` 读得到问题。再拿一个正式代码的页面，手动 `uidesign_check(baseline="proto:<原型 id>:<场景>")` 对照一次，结果和自动那次一致。
-## 先改后写和只改样式的交办（界面设计协作 C1b，2026-12-10，docs/v2/ui-design.md 7.2）
+## 先改后写和只改样式的交办（界面设计协作 C1b，2026-12-10，docs/v2/loops/ui-design.md 7.2）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5851,7 +5866,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 8. 宽 1440 和 390 各看一次面板：不超出窗口，长的值有省略号，390 下面板贴着屏幕两边。
 
 真实模型验只改样式的交办：给仓库空间配 `uidesign.fixPaths`（如 `src/**/*.vue`、`src/**/*.less`），在一个开发分支上对助手说三个样式问题（一个间距不在档位里、一个颜色写了字面量、一个按钮该用组件的 size 属性），或先跑一次源码检查再给 `findings`。看：编码 Agent 只动了样式和组件属性、没碰事件和接口；值换成了规范的 token 变量；结果在 `fix/…` 分支上；重查后对应的问题标“已改”。再故意要一个必须改逻辑的修改，看它是否越界、越界后是否被回退。
-## 设计页：规范、简报、原型、检查（界面设计协作 U，2026-12-10，docs/v2/ui-design.md 第 15 节）
+## 设计页：规范、简报、原型、检查（界面设计协作 U，2026-12-10，docs/v2/loops/ui-design.md 第 15 节）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5872,7 +5887,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 纯逻辑 | 来源判断、提议对照、问题分组和筛选、原型按钮、预览链接加票、批注归属、地址、空间设置的清理 | `test/loops/uidesign/web-uidesign.test.ts` |
 | 截图检查 | 上面各页在 1440 和 390 下 `scripts/screens.ts` 的溢出检查没有问题 | 手动 |
 
-## 界面设计：扩展里走查这一页（X1，2026-12-10，docs/v2/ui-design.md §8.6）
+## 界面设计：扩展里走查这一页（X1，2026-12-10，docs/v2/loops/ui-design.md §8.6）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
@@ -5883,11 +5898,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 同一页再查 | 上次忽略的问题（带备注）这次仍是忽略，换了查询参数也算同一页 | test/loops/uidesign/uidesign-walk.test.ts |
 | 带基准 | 原型预览页认出场景，确认的版本有这个场景的快照时给 `baseline`；带基准走查另存一次 `compare` 检查；基准读不了时页面检查照存、回 `compareError` | test/loops/uidesign/uidesign-walk.test.ts |
 | 快照是不可信输入 | 不是 JSON、节点形状不对 400，采集脚本报错 422，超过 3 MB 413，非 HTTP 页面 400 | test/loops/uidesign/uidesign-walk.test.ts |
-| 扩展的纯逻辑 | 问题分组和排序、摘要、规则名、元素称呼、页面变了的判断、复制和提给原型的文字、按快照选择器跨 Shadow DOM 和 iframe 找回元素 | chrome/src/shared/walk.test.ts |
+| 扩展的纯逻辑 | 问题分组和排序、摘要、规则名、元素称呼、页面变了的判断、复制和提给原型的文字、按快照选择器跨 Shadow DOM 和 iframe 找回元素 | chrome/src/shared/pick/walk.test.ts |
 | 扩展里走一遍 | 测试页上切到“走查”→ 走查这一页 → 先问再交快照 → 摘要和清单 → 点一条，页面上的框和元素位置对得上 → 忽略写理由，进“已忽略” → 刷新页面提示页面变了 | chrome/e2e/walk.e2e.test.ts |
 | 界面 | 侧边栏 320 和 400 宽、浅色深色：还没走查、走查中、有结果、忽略的表单、出错，页面上的标记，溢出检查通过 | `node chrome/scripts/shots.mjs <目录> --only=side-walk,overlay-walk` |
 | 真实浏览器 | 重新加载扩展，开一个空间绑了站点、空间有规范的页面，走查、点问题看高亮、忽略一条再查一次（那条仍是忽略） | 手动 |
-## 设计页补上对照、修复、样式补丁的入口，数据页的统计（界面设计协作 U2，2026-12-10，docs/v2/ui-design.md 第 15 节）
+## 设计页补上对照、修复、样式补丁的入口，数据页的统计（界面设计协作 U2，2026-12-10，docs/v2/loops/ui-design.md 第 15 节）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5907,59 +5922,59 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 纯逻辑 | 对照问题分组、基准的说法和链接、配对的增删、“指给它”填什么、交给修复的可用判断、补丁的行和状态、统计的数和“还没有数据” | `test/loops/uidesign/web-uidesign.test.ts` |
 | 截图检查 | 对照检查（收起、展开对应关系、交给修复面板）、原型的两种补丁、转正后的原型、数据页的一块，1440 和 390 溢出检查没有问题 | 手动 |
 
-## 操作认定、认不出的失败用本人登录重跑、沙箱兼容矩阵（2026-12-11，docs/v2/credentials.md、command-gate.md、sandbox-everyday.md）
+## 操作认定、认不出的失败用本人登录重跑、沙箱兼容矩阵（2026-12-11，docs/v2/kernel/credentials.md、kernel/command-gate.md、kernel/sandbox-everyday.md）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 替同事运行，插件说不知道读写 | 假插件对 `acme project inspect A` 和 `inspect B` 返回同一个操作键和 `unknown`：本人的卡上是“只读，以后这类直接跑”“会改东西，这次可以”“这次运行里都可以”“不行”。选只读后 A 放行，B 不再发卡，运行记录写“按本人的认定：只读”并累加命中次数 | `test/operation-facts.test.ts` |
+| 替同事运行，插件说不知道读写 | 假插件对 `acme project inspect A` 和 `inspect B` 返回同一个操作键和 `unknown`：本人的卡上是“只读，以后这类直接跑”“会改东西，这次可以”“这次运行里都可以”“不行”。选只读后 A 放行，B 不再发卡，运行记录写“按本人的认定：只读”并累加命中次数 | `test/kernel/agent/operations/operation-facts.test.ts` |
 | 卡上其余三个选项 | “会改东西”只批准当前调用并记成写；“这次运行里都可以”只在本轮生效、不记认定；“不行”不执行 | 同上 |
 | 插件标了这次不能借登录 | 替同事运行时照旧发卡给本人，卡上没有“只读”选项，批准也不记认定；成员失败后的借用和本人兜底都不走 | 同上 |
-| 成员自己的登录没权限后重跑 | 本人的卡上选只读或写操作都用本人的登录执行这一次并记对应认定；选只读后同一操作键按普通只读出借处理，资源预检继续生效 | `test/credential-execution.test.ts` |
-| 插件的 `judge` 返回 `askEffect` | 审批人是本人时卡上多“只读，以后这类不用问”“是写操作”；成员收到的还是原有选项。本人把带 update 等写动词的键认定为读时，回执和运行事件都提醒核对 | `test/operation-facts.test.ts` |
+| 成员自己的登录没权限后重跑 | 本人的卡上选只读或写操作都用本人的登录执行这一次并记对应认定；选只读后同一操作键按普通只读出借处理，资源预检继续生效 | `test/kernel/agent/credentials/credential-execution.test.ts` |
+| 插件的 `judge` 返回 `askEffect` | 审批人是本人时卡上多“只读，以后这类不用问”“是写操作”；成员收到的还是原有选项。本人把带 update 等写动词的键认定为读时，回执和运行事件都提醒核对 | `test/kernel/agent/operations/operation-facts.test.ts` |
 | 认定的接口 | 本人可查询、按插件和状态筛选、改、撤销，每次写 `operation.fact` 审计；成员会话和运行令牌读写都 403 | 同上 |
-| 只读命令失败原因认不出 | 成员的只读命令非零退出，插件 `outcome`、声明的 `outcomes`、学到的例子都没认出：用本人的登录原样重跑。成功就交回本人这次的输出并写明用了谁的登录，记运行事件和 `credentials.command` 审计 | `test/credential-execution.test.ts` |
+| 只读命令失败原因认不出 | 成员的只读命令非零退出，插件 `outcome`、声明的 `outcomes`、学到的例子都没认出：用本人的登录原样重跑。成功就交回本人这次的输出并写明用了谁的登录，记运行事件和 `credentials.command` 审计 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 本人也失败 | 交回成员原来的输出和退出码；两边输出不同时只补一行“本人的登录也没查到”。不学习，不把成员登录标成过期 | 同上 |
 | 不重跑的情况 | 输出像用法错误（unknown option、usage:、缺少参数等）、退出码零、写操作、换了身份的规则运行、访客轮次、插件明确说 failed 或 ok；同一次运行同一组参数试过一次、已试满五条 | 同上 |
-| 重跑成功后学习 | 插件有 `check` 时核查成员登录：有效记 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/command-learning.test.ts` |
-| 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/credential-execution.test.ts` |
-| 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/command-learning.test.ts` |
-| 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/sandbox-conformance.test.ts`；常驻服务器手动 |
+| 重跑成功后学习 | 插件有 `check` 时核查成员登录：有效记 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/loops/improve/command-learning.test.ts` |
+| 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/kernel/agent/credentials/credential-execution.test.ts` |
+| 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/loops/improve/command-learning.test.ts` |
+| 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`；常驻服务器手动 |
 | 重跑的时机 | 改一项沙箱设置并保存，`conformance.stale` 先变 `true`，后台重跑后变回 `false`；升级后端或 bubblewrap 后下一次定时检查重跑；`POST /api/security/sandbox/conformance` 本人可手动重跑并写审计，成员 403 | 同上 |
-| 有一项失败 | 本人收到一条通知和问题记录，写明计划、检查项和原因；同一份指纹重跑不再通知 | `test/sandbox-conformance.test.ts` |
+| 有一项失败 | 本人收到一条通知和问题记录，写明计划、检查项和原因；同一份指纹重跑不再通知 | `test/kernel/agent/sandbox/sandbox-conformance.test.ts` |
 | 不留痕迹 | 跑完后数据目录的 `sandbox/conformance/` 是空的，HOME 下没有 `.omem-conformance-*`，临时的产物目录和运行目录已删 | 同上 |
 | 机器不支持沙箱 | `conformance.available` 是 `false` 并带原因，`omem diag` 写“这台机器不能用” | 同上 |
-| 被挡的路径发授权卡 | 成员账号沙箱里的命令读工作区外的一个普通目录，报告 `report_command_trouble(kind=sandbox)`：本人收到卡，写明谁的运行、哪个程序、读还是写、路径。读的报告有“让他的运行可以读”“这个空间的运行都可以读”“不行”，写的报告多一项读写；本人自己的运行主语是“我” | `test/command-trouble.test.ts`、`test/sandbox-grants.test.ts` |
-| 同意之后 | `sandbox_grants` 多一条对应范围和权限的记录，审计有 `sandbox.grant`，原运行多一条事件。下一轮这个成员的运行挂上这个目录，再问同一路径时回答带“这是本人授权的目录”，命中次数每轮只加一次 | `test/sandbox-grants.test.ts` |
+| 被挡的路径发授权卡 | 成员账号沙箱里的命令读工作区外的一个普通目录，报告 `report_command_trouble(kind=sandbox)`：本人收到卡，写明谁的运行、哪个程序、读还是写、路径。读的报告有“让他的运行可以读”“这个空间的运行都可以读”“不行”，写的报告多一项读写；本人自己的运行主语是“我” | `test/kernel/agent/commands/command-trouble.test.ts`、`test/kernel/agent/sandbox/sandbox-grants.test.ts` |
+| 同意之后 | `sandbox_grants` 多一条对应范围和权限的记录，审计有 `sandbox.grant`，原运行多一条事件。下一轮这个成员的运行挂上这个目录，再问同一路径时回答带“这是本人授权的目录”，命中次数每轮只加一次 | `test/kernel/agent/sandbox/sandbox-grants.test.ts` |
 | 不重复打扰 | 同一路径还在等回答时不再发卡；选“不行”后七天内不再发，过了七天再报告会重新问 | 同上 |
 | 不能授权的位置 | `~/.ssh` 这类登录位置和它的上级（`~/.config`）、下级，指向登录目录的符号链接，凭据插件的状态目录，隐藏目录，omem 数据目录和成员账号目录，HOME 根，`/`，`/proc`，主机 `/tmp`：不发卡，只说明原因。读写授权对 `/etc` 这类系统目录拒绝 | 同上 |
 | 授权后改了登录声明 | 把已授权的目录声明成登录路径，下一轮这条授权被跳过，记录还在、可以撤销 | 同上 |
 | 目录不存在 | 本轮不绑定也不报错，本人沙箱在运行开头说明、成员沙箱记一条运行事件；目录补建后下一轮挂上 | 同上 |
 | 撤销 | `DELETE /api/security/sandbox/grants/:id` 后下一轮不再挂载，审计有 `sandbox.grant.revoke`；成员会话调这两个接口 403 | 同上 |
-| 受限的运行 | 访客轮次报告沙箱挡路径直接被拒、不发卡；访客轮次和影子运行不带本人的授权挂载 | `test/command-trouble.test.ts` |
-| 设备间同步 | 全量快照和增量拉取都不带 `sandbox_grants`，覆盖本机数据后这张表保留本机的 | `test/pull-complete.test.ts` |
-| 判定表 | 每条出路至少一个正例，每个事实有“只改它就换出路”的例子；枚举 4608 种组合，写操作没有本人批准不走别人的登录、不能借的调用不走别人的登录、访客和出借关闭时没有借用出路 | `test/credential-route.test.ts` |
-| 借登录跑的命令交回文件 | 假命令在一次性目录里写普通文件、符号链接和顶层点文件：退出后只有普通文件出现在本轮 `/tmp/lent-output/<随机名>/`，权限 0600，输出末尾列出路径，运行事件记个数和字节；凭据状态文件和指向它的链接没有带回 | `test/lent-output.test.ts` |
+| 受限的运行 | 访客轮次报告沙箱挡路径直接被拒、不发卡；访客轮次和影子运行不带本人的授权挂载 | `test/kernel/agent/commands/command-trouble.test.ts` |
+| 设备间同步 | 全量快照和增量拉取都不带 `sandbox_grants`，覆盖本机数据后这张表保留本机的 | `test/kernel/peers/pull-complete.test.ts` |
+| 判定表 | 每条出路至少一个正例，每个事实有“只改它就换出路”的例子；枚举 4608 种组合，写操作没有本人批准不走别人的登录、不能借的调用不走别人的登录、访客和出借关闭时没有借用出路 | `test/kernel/agent/credentials/credential-route.test.ts` |
+| 借登录跑的命令交回文件 | 假命令在一次性目录里写普通文件、符号链接和顶层点文件：退出后只有普通文件出现在本轮 `/tmp/lent-output/<随机名>/`，权限 0600，输出末尾列出路径，运行事件记个数和字节；凭据状态文件和指向它的链接没有带回 | `test/kernel/agent/credentials/lent-output.test.ts` |
 | 交回的限额和退路 | 超过 50 个、单个 20 MB、合计 100 MB 的跳过并说明有几个没交回；没开沙箱时放运行目录的 `scratch/lent-output/`；开了沙箱却拿不到本轮私有 `/tmp` 时保持“请用重定向”的提示 | 同上 |
 | 不能借的调用不重跑 | 插件 `describe` 标 `lendable: false`、命令又命中静态只读声明：成员的失败原因认不出时，结果上报不返回 `retryUnknown`，不用本人登录重跑 | 同上 |
-| 三类沙箱的挂载快照 | 五组固定的假目录输入（可写、只读、出网代理、授权挂载、命令状态目录）下，本人沙箱、成员账号沙箱、执行器生成的 bubblewrap 参数和环境与快照逐项相同；借登录的一次性空工作区不带本轮目录和授权 | `test/mount-plan-golden.test.ts` |
-| 执行器里用得到本轮目录 | 本人和成员的 Agent 分别进 `$OMEM_RUN_DIR`，经命令垫片和执行器写草稿与产物：执行器看到的两个路径和当前目录与 Agent 一致，Agent 和宿主都读得到写出的文件；兼容矩阵里执行器计划的 `run-dir`、`artifacts` 是 `ok` | `test/executor-run-dirs.test.ts`、`test/sandbox-conformance.test.ts` |
+| 三类沙箱的挂载快照 | 五组固定的假目录输入（可写、只读、出网代理、授权挂载、命令状态目录）下，本人沙箱、成员账号沙箱、执行器生成的 bubblewrap 参数和环境与快照逐项相同；借登录的一次性空工作区不带本轮目录和授权 | `test/kernel/agent/sandbox/mount-plan-golden.test.ts` |
+| 执行器里用得到本轮目录 | 本人和成员的 Agent 分别进 `$OMEM_RUN_DIR`，经命令垫片和执行器写草稿与产物：执行器看到的两个路径和当前目录与 Agent 一致，Agent 和宿主都读得到写出的文件；兼容矩阵里执行器计划的 `run-dir`、`artifacts` 是 `ok` | `test/kernel/agent/commands/executor-run-dirs.test.ts`、`test/kernel/agent/sandbox/sandbox-conformance.test.ts` |
 
-| 操作认定卡 | 本人打开 设置 → 安全：“操作认定”卡里待认定的排最前，标题旁写“N 条待认定”；每行有名称、等宽的操作键（长键一行省略、悬停看全、可复制）、插件说的理由、来源（审批卡片或这里）、见过几次、只读的还写按只读直接跑了几次；超过 6 条出现按状态和插件的筛选与搜索 | `test/web-operation-facts.test.ts`；`doc-screens.ts --serve` 打开 `#/settings?card=operation-facts` |
+| 操作认定卡 | 本人打开 设置 → 安全：“操作认定”卡里待认定的排最前，标题旁写“N 条待认定”；每行有名称、等宽的操作键（长键一行省略、悬停看全、可复制）、插件说的理由、来源（审批卡片或这里）、见过几次、只读的还写按只读直接跑了几次；超过 6 条出现按状态和插件的筛选与搜索 | `test/kernel/agent/operations/web-operation-facts.test.ts`；`doc-screens.ts --serve` 打开 `#/settings?card=operation-facts` |
 | 在设置里改认定 | 点“认定为只读 / 认定为写操作 / 撤销认定”后 `PUT /api/security/operation-facts` 只带这一条，列表换成服务端返回的，来源变成“你在这里认定”；被拒时原因写在那一行下面 | 同上，手动 |
-| 写动词先确认 | 操作键含 create、update、delete、send、remove、insert、write、modify、patch、publish、submit、deploy（按词，驼峰拆开）时，点“认定为只读”先弹确认，取消不发请求；`updates.list`、`sender.show` 不弹 | `test/web-operation-facts.test.ts`；手动 |
+| 写动词先确认 | 操作键含 create、update、delete、send、remove、insert、write、modify、patch、publish、submit、deploy（按词，驼峰拆开）时，点“认定为只读”先弹确认，取消不发请求；`updates.list`、`sender.show` 不弹 | `test/kernel/agent/operations/web-operation-facts.test.ts`；手动 |
 | 空的认定列表 | 没有任何操作时卡片说明这里列什么、条目怎么来（插件说不准的调用、在审批卡片上选过只读或写操作的） | 手动 |
-| 挂载授权列表 | 运行的沙箱卡里“挂载授权”列生效中的授权：路径、只读或读写、你的 / 某人的 / 某空间的 / 所有运行、哪天同意、来自哪次运行（有就链过去）、Agent 的原因、挂过几次和最近一次；点“撤销”先确认，确认后这一行移到“最近撤销的”里；没有授权时说明在“沙箱挡住了路径”的卡片上同意后会出现在这里 | `test/web-sandbox.test.ts`；手动 |
-| 兼容矩阵 | 有结果时一行写什么时候跑的、用时、通过 / 失败 / 跳过几项（只有失败数标红），过期时写“之后升级过或改过设置，等重跑”；有失败的计划排前面并展开，组里失败在前、跳过在后，每项有名字和原因；`available` 为假时写原因；还没跑过时说明服务启动几分钟后在空闲时跑 | `test/web-sandbox.test.ts`、`test/sandbox-conformance.test.ts`（结果带检查项名字）；手动 |
+| 挂载授权列表 | 运行的沙箱卡里“挂载授权”列生效中的授权：路径、只读或读写、你的 / 某人的 / 某空间的 / 所有运行、哪天同意、来自哪次运行（有就链过去）、Agent 的原因、挂过几次和最近一次；点“撤销”先确认，确认后这一行移到“最近撤销的”里；没有授权时说明在“沙箱挡住了路径”的卡片上同意后会出现在这里 | `test/kernel/agent/sandbox/web-sandbox.test.ts`；手动 |
+| 兼容矩阵 | 有结果时一行写什么时候跑的、用时、通过 / 失败 / 跳过几项（只有失败数标红），过期时写“之后升级过或改过设置，等重跑”；有失败的计划排前面并展开，组里失败在前、跳过在后，每项有名字和原因；`available` 为假时写原因；还没跑过时说明服务启动几分钟后在空闲时跑 | `test/kernel/agent/sandbox/web-sandbox.test.ts`、`test/kernel/agent/sandbox/sandbox-conformance.test.ts`（结果带检查项名字）；手动 |
 | 重新检查 | 点“重新检查”后按钮禁用并显示“检查中… N 秒”，过 10 秒下面说明最多两分钟；完成后换成新结果，失败时写原因 | 手动（演示里把 `POST /api/security/sandbox/conformance` 延迟 12 秒） |
 | 网页上的命令审批选项 | `command-gate` 的审批带选项时，网页卡片按顺序画每个选项（第一个是主按钮），点第 N 个发 `{ approved: true, choice: N }`，“拒绝”发 `{ approved: false, text? }`；回执里有写动词的提醒时以红色提示显示；没有选项的审批仍是“批准 / 拒绝”；沙箱挂载卡（普通提问）照常画选项 | 手动：`doc-screens.ts --serve` 打印的两张卡片 |
-| HOME 链接与旧数据目录 | HOME 是符号链接，数据目录经该链接访问；预建 `remote/profiles/默认/`、`remote/profiles/@member/`、`accounts/`、`library/`、`artifacts/`、`runs/`、`sandbox/`，两个浏览器资料各有文件；本人沙箱 prefer、writable/hidden 为空、有 includeKinds，出网 all-sandboxed，假凭据插件声明 12 个状态目录和 2 个文件。`own-rw`、`own-ro`、`account`、`executor` 均为 done，合成后端计划也为 done。 | `test/sandbox-conformance.test.ts`，真实 bubblewrap |
+| HOME 链接与旧数据目录 | HOME 是符号链接，数据目录经该链接访问；预建 `remote/profiles/默认/`、`remote/profiles/@member/`、`accounts/`、`library/`、`artifacts/`、`runs/`、`sandbox/`，两个浏览器资料各有文件；本人沙箱 prefer、writable/hidden 为空、有 includeKinds，出网 all-sandboxed，假凭据插件声明 12 个状态目录和 2 个文件。`own-rw`、`own-ro`、`account`、`executor` 均为 done，合成后端计划也为 done。 | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`，真实 bubblewrap |
 | 检查失败白名单 | 两个新 HOME 故意缺 Git 作者名，只允许 own-rw 的 git-commit 因空作者名 fail；旧数据夹具配置虚构 Git 作者，所有检查禁止 fail。跳过只允许缺缓存、缺可选 Python、没有工作目录层、合成后端没有命令沙箱入口，并检查具体原因。 | 同上 |
 | 真实启动链对照 | 同一个旧数据夹具经 prepareRun、launchRun、launch 启动 Node 探针，确实得到本人沙箱并退出 0；不调用模型或真实后端。 | 同上 |
 | 错误通知 | 只有 error 时标题和正文写计划没能跑起来，列计划和原因；只有 fail 时维持检查失败通知；同时有两者时在同一通知中分别列出。重复运行同一组结果只存一条通知。 | 同上，3 种通知夹具 |
 | 结束与准备失败清理 | 完成后 HOME、runs、artifacts/inbox 的目录条目与运行前一致；sandbox/conformance 无矩阵目录。准备垫片失败、执行器挂载规划失败、后端第二个 box 失败时也清理已创建的目录。 | 同上 |
-| 不带工具的启动 | 同一个旧数据夹具走没有 context 和 MCP 的 `launchRun`（宿主给它加命令垫片并遮住桌面相关目录）：沙箱能启动，数据目录的只读视图里浏览器资料目录在但是空的 | `test/sandbox-conformance.test.ts`，真实 bubblewrap |
+| 不带工具的启动 | 同一个旧数据夹具走没有 context 和 MCP 的 `launchRun`（宿主给它加命令垫片并遮住桌面相关目录）：沙箱能启动，数据目录的只读视图里浏览器资料目录在但是空的 | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`，真实 bubblewrap |
 
-## 个人技能与晋升（2026-12-11，docs/v2/personal-skills.md）
+## 个人技能与晋升（2026-12-11，docs/v2/context/personal-skills.md）
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
@@ -5988,12 +6003,19 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 验什么 | 操作 | 预期 |
 | --- | --- | --- |
 | 旧分支对齐 | `pnpm exec vitest run test/structure` | 预览不落盘，已有目标文件不会被覆盖。重跑只修新增引用，旧目录和已搬走的测试不能重新出现 |
-| 已迁批次 | `node scripts/restructure/move-module.ts --all --check` | 待移动文件和待改写路径均为 0。目录内单独列出的文件按单文件规则定位 |
-| 界面设计、流程和 Pair | `pnpm exec vitest run test/loops/uidesign test/loops/flows test/loops/chat/pair test/loops/insights test/threads.test.ts test/work-web.test.ts test/web-code-work.test.ts` | 原型和技能路径可用，流程夹具能启动，帮查、检查、盯进展和双答的会话与统计行为不变 |
+| 已迁批次 | `node scripts/restructure/move-module.ts --all --check` | 29 批均无待移动文件或待改写路径。单文件规则优先于目录规则 |
+| 体量和依赖 | `node scripts/structure-inventory.ts` 和 `node scripts/structure-layers.ts` | `dirs` 和 `files` 为空。目录上限 25、文件上限 800，越层引入、本人引用和直接引入渠道的文件不超基线 |
+| 界面设计、流程和 Pair | `pnpm exec vitest run test/loops/uidesign test/loops/flows test/loops/chat/pair test/loops/insights test/threads.test.ts test/context/work/work-web.test.ts test/loops/coding/web-code-work.test.ts` | 原型和技能路径可用，流程夹具能启动，帮查、检查、盯进展和双答的会话与统计行为不变 |
 | 网页入口 | `pnpm run build` 后用 `node scripts/doc-screens.ts --serve` 的示例商城。用 `scripts/screens.ts` 看设计四页、流程定义、事项流程、Pair 对话和设置 | 1440 和 390 宽度下原地址可用，按需加载的组件无报错或溢出，账号、设置和数据页中的模块入口仍可用 |
-| 分段登记工具 | `pnpm exec vitest run test/structure/move-tools.test.ts test/loops/learn test/evolution.test.ts test/behavior-changes.test.ts test/tool-help.test.ts test/permissions.test.ts` | 工具顺序、多行文案和动态引入保留，学习目标的空间检查、进化记录的权限和原有分组不变 |
-| 启动与业务行为 | `pnpm exec vitest run test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
-| SQL 检查 | `pnpm exec vitest run test/sql-inventory.test.ts test/sql-pg-check.test.ts test/sql-record-coverage.test.ts` | 计数不涨，生成的基线逐字节一致，测试覆盖率能区分各子目录下的同名文件 |
+| 分段登记工具 | `pnpm exec vitest run test/structure/move-tools.test.ts test/loops/learn test/loops/improve/evolution.test.ts test/loops/improve/behavior-changes.test.ts test/kernel/tools/tool-help.test.ts test/kernel/identity/permissions.test.ts` | 工具顺序、多行文案和动态引入保留，学习目标的空间检查、进化记录的权限和原有分组不变 |
+| 模块与角色 | `pnpm exec vitest run test/kernel/module-off.test.ts test/kernel/module-roles.test.ts test/kernel/module-code-boundaries.test.ts test/kernel/agent/role-tools.test.ts` | 开关和重新启用行为一致，Node 直接加载组装、流程和编码入口时无循环初始化错误 |
+| 发布包 | `pnpm run build` 后运行 `npm pack --dry-run --json \| node scripts/restructure/check-package.ts` | `dist/src/` 内有 59 份角色说明和一份共用说明。构建版能读取 StartLux 工程、PostgreSQL 基线和驱动清单，升级脚本能加载新驱动 |
+| 内置插件 | `pnpm exec vitest run test/kernel/module-off.test.ts test/kernel/modules/plugin-dev.test.ts test/kernel/modules/plugin-install.test.ts test/kernel/modules/plugin-pack.test.ts test/loops/uidesign/uidesign-promote.test.ts`。另在空数据目录用发布包启动 | 设计模块加载 3 份档案和 5 个技能。库里缺转正检查表时仍能从模块读取。关掉模块后其他插件不能占用它的名字。英语插件能登记工具和每日学习规则，规则默认关闭 |
+| 启动与业务行为 | `pnpm exec vitest run test/app test/adapters test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
+| SQL 检查 | `pnpm exec vitest run test/kernel/db/dialect/sql-inventory.test.ts test/kernel/db/postgres/sql-pg-check.test.ts test/kernel/db/coverage/sql-record-coverage.test.ts` | 计数不涨，生成的基线逐字节一致，测试覆盖率能区分各子目录下的同名文件 |
+| 检索评测 | `pnpm exec vitest run test/context/search/text-index/text-index-eval.test.ts` | Node 原生加载时能替换全文检索和排序入口。配有临时 PostgreSQL 和驱动时，排序对照运行 13 组 |
+| 配套包 | `pnpm --filter omem-figma-plugin run test`，`pnpm --filter omem-chrome run check` 和 `pnpm --filter omem-chrome run test:e2e` | Figma 命中构建、执行器和任务通道三份测试。扩展能收起再恢复标签页、保留分组，撤销不重复打开 |
+| 全量验收 | `pnpm run check` | 类型检查、测试、主站和插件构建通过。Linux 上按 CI 安装沙箱依赖，飞书调用继续用假客户端 |
 
 ### 内置模块的开关（重构第 1 期，2026-12-12）
 
@@ -6010,18 +6032,18 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 关闭设计模块的交付 | `modules.disabled` 含 `uidesign`：交付检查返回放行且不读取模块配置；假 ACP Agent 经 `finish_task` 将一项标成 `done`，不产生设计检查。原型记录 `migrated` 后跳过自动对照、不启动预览、不产生挂钩警告 | `test/kernel/module-config.test.ts`（真实宿主交付链及 ACP/MCP 桥接，Agent 为假进程；原型阶段入口） |
 | 模块 CLI | 清单在解析前登记子命令；真实 `uidesign lint` 保持结果和退出码，关闭后退出 1 并提示“模块 uidesign 已关闭”；真实 `modules disable / enable` 只改 `modules.disabled`，模块设置保留 | 同上（真实 Node CLI 子进程）；`test/loops/uidesign/uidesign-lint-cli.test.ts` |
 | 关着启动 | 在临时数据目录先生成简报和原型，再关掉设计模块启动。旧卡不能答，排队的原型与修复任务取消，工具、评审授权、接口和档案均不可用。重开后自定义档案恢复 | `test/kernel/module-off.test.ts`，包含独立进程、假 ACP、本地 CLI 和 MCP |
-| 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/pull-complete.test.ts` |
+| 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/kernel/peers/pull-complete.test.ts` |
 | 模块角色和定时任务 | 关闭后保留角色名、改过的文件和定时记录，停止触发。启动时取消该模块尚未到执行时间的任务，其他任务继续排队。重新启用只登记一次，不恢复已取消的任务 | `test/kernel/module-roles.test.ts`（测试模块） |
-| 网页 | 开启时设计导航、推进工作里的设置卡、非个人空间设置、账号页配对和数据页统计都可见。关闭后五处消失，直达设计页回到首页，其他内容照常可用 | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`，演示数据在 1440 和 390 宽度各查开关两种状态 |
+| 网页 | 开启时设计导航、推进工作里的设置卡、非个人空间设置、账号页配对和数据页统计都可见。关闭后五处消失，直达设计页回到首页，其他内容照常可用 | `test/kernel/identity/web-caps.test.ts`、`test/kernel/modules.test.ts`，演示数据在 1440 和 390 宽度各查开关两种状态 |
 | 模块权限和接口 | 假模块默认启用，权限目录列出它，成员授权生效，公开接口跳过登录；`GET /api/modules` 需登录且成员可读。关闭后权限目录和规则都撤掉，对成员和主人均返回 false，授权行保留，重新启动接口返回 404；再打开全部恢复 | `test/kernel/module-routes.test.ts` |
 | 关闭模块后保存权限 | 关闭假模块后，含其权限的既有全局角色仍能改名保存；成员能力接口读取覆盖、整份提交和回读均成功。将全局权限写入空间覆盖或空间角色、提交未知权限时仍被拒绝；关闭时授权为 false，重新打开后恢复 | `test/kernel/module-routes.test.ts`，真实角色保存和成员能力 HTTP 入口 |
 | 交付检查 | 假模块的 `finishChecks` 可拦住交付，放行时说明进入任务时间线、回复进入工具结果；关闭后不再调用，重新打开恢复 | 同上，走真实 `callTool` 的 `finish_task` 入口 |
 | 命名空间 | 权限项必须以模块 id 加点开头，接口规则必须在 `/api/<模块id>/` 下，兼容旧地址须在清单逐条列出请求方法和路径，错误声明在启动同步时抛错 | 同上 |
-| 设计模块迁移 | 默认启用时原接口、权限、Figma 插件通道、样式修复、走查、统计和预览 Mock 的行为保持；关闭时所有设计路由和权限撤掉，注册的路由与规则表相等，两项工具扩展为空 | `test/kernel/module-routes.test.ts`；`test/permissions.test.ts`、`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/figma-plugin-channel.test.ts`、`test/loops/uidesign/uidesign-walk.test.ts`、`test/loops/uidesign/uidesign-stats.test.ts`、`test/loops/uidesign/uidesign-fix.test.ts`、`test/loops/uidesign/uidesign-lint.test.ts` |
-| 启动和停止 | `boot` 在 worker 前等待启用模块的 `start`；独立 `startServer` 同样接起设计监听与预览钩子，两个入口只登记一次，关闭服务撤掉预览钩子 | `test/permissions.test.ts`（`boot`）；`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/loops/uidesign/uidesign-comments.test.ts`（独立服务器） |
+| 设计模块迁移 | 默认启用时原接口、权限、Figma 插件通道、样式修复、走查、统计和预览 Mock 的行为保持；关闭时所有设计路由和权限撤掉，注册的路由与规则表相等，两项工具扩展为空 | `test/kernel/module-routes.test.ts`；`test/kernel/identity/permissions.test.ts`、`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/loops/uidesign/figma-plugin-channel.test.ts`、`test/loops/uidesign/uidesign-walk.test.ts`、`test/loops/uidesign/uidesign-stats.test.ts`、`test/loops/uidesign/uidesign-fix.test.ts`、`test/loops/uidesign/uidesign-lint.test.ts` |
+| 启动和停止 | `boot` 在 worker 前等待启用模块的 `start`；独立 `startServer` 同样接起设计监听与预览钩子，两个入口只登记一次，关闭服务撤掉预览钩子 | `test/kernel/identity/permissions.test.ts`（`boot`）；`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/loops/uidesign/uidesign-comments.test.ts`（独立服务器） |
 | SQLite 模块迁移 | 假模块第 1 版建表、第 2 版加列；新库到第 2 版，已有库从第 1 版升级，旧数据保留；关闭仍升级，依赖先跑；失败版回滚后可重试。既有核心库补版本表，核心版本不变、模块版本表为空 | `npx vitest run test/kernel/module-migrations.test.ts --maxWorkers=2` |
-| PostgreSQL 模块迁移 | 在真实 PostgreSQL 16 用假模块生成基线并初始化到第 2 版；已有库逐版执行生成脚本到第 2 版，核心版本不变。基线版本不符、缺脚本、数据库版本较新时拒绝；失败版回滚，补好脚本后接着升。没有模块迁移的既有库仍能启动，升级只补空的模块版本表 | `OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<已安装驱动目录> npx vitest run test/kernel/module-migrations.test.ts test/db-entry-postgres.test.ts --maxWorkers=2` |
-| 模块数据拉取 | 设计七项规则和本机字段保持不变，关掉再打开不丢规则、不重复；假模块的表关闭时仍合并，本机表和 `omem_module_versions` 保留本地内容；所有业务表仍有明确归属 | `npx vitest run test/kernel/module-pull.test.ts test/pull-complete.test.ts --maxWorkers=2` |
+| PostgreSQL 模块迁移 | 在真实 PostgreSQL 16 用假模块生成基线并初始化到第 2 版；已有库逐版执行生成脚本到第 2 版，核心版本不变。基线版本不符、缺脚本、数据库版本较新时拒绝；失败版回滚，补好脚本后接着升。没有模块迁移的既有库仍能启动，升级只补空的模块版本表 | `OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<已安装驱动目录> npx vitest run test/kernel/module-migrations.test.ts test/kernel/db/db-entry-postgres.test.ts --maxWorkers=2` |
+| 模块数据拉取 | 设计七项规则和本机字段保持不变，关掉再打开不丢规则、不重复；假模块的表关闭时仍合并，本机表和 `omem_module_versions` 保留本地内容；所有业务表仍有明确归属 | `npx vitest run test/kernel/module-pull.test.ts test/kernel/peers/pull-complete.test.ts --maxWorkers=2` |
 | T5 编码启动边界 | 设计模块开启、关闭、重开：“有人找你”交给主助手或设计档案、规则交给设计档案时，任务处理器准备出的工具令牌不含 `uidesign_fix` / `uidesign_proto_promote`，直接调用也报错；`run_agent` 借这两个工具或 `uidesign_proto_handoff` 均失败，不创建下游运行 | `pnpm exec vitest run test/kernel/module-code-boundaries.test.ts --maxWorkers=2`；运行桩替代 Agent，真实任务处理器、`prepareRun` 和 `callTool` |
 | 核心路径的登记点 | 模块开着时登记的处理者被调到：带标记的 agent 运行交给模块、回收工作区前问占用者、评审事实有值且评审设置列出、飞书回复被认领后不交给助手、插件拿到 `saveProbe`（沙箱里的插件经 RPC 交给处理者）、编码轮每轮开始记结束查（要重做就在同一会话重做，要停就带着它的话失败）、空间设置里模块的键交给 `normalize`；关着时这些路径照“没有模块”走，写着模块事实的评审条件照样能读、只是不成立，沙箱里调 `saveProbe` 报“模块没有打开”，编码轮不记不查照常做完；关了再开，评审设置重新列出模块的事实 | `test/kernel/extension-points.test.ts`（用替身模块）；设计模块自己的处理者由 `test/loops/uidesign/uidesign-fix.test.ts`、`uidesign-protos`、`uidesign-comments`、`uidesign-checks`、`uidesign-spec-scopes`、`uidesign-playground`、`uidesign-probe`、`figma-tools` 照旧覆盖 |
 | 关着时改空间设置 | 设计模块关着：保存空间时 `uidesign` 的值没变照存，变了返回 400“模块已关闭”，原值不动 | 同上 |

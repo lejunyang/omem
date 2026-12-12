@@ -3,8 +3,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { BrowserContext } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { MockCommands, MockReply } from "../src/shared/mock-messages.ts";
-import type { MockSet } from "../src/shared/mock-sync-types.ts";
+import type { MockCommands, MockReply } from "../src/shared/mock/mock-messages.ts";
+import type { MockSet } from "../src/shared/mock/mock-sync-types.ts";
 import { extensionPage } from "./record-browser-commands.ts";
 
 export const runMockTrial: BrowserCommand<[boolean, boolean]> = async (ctx, reserved, cdp) => {

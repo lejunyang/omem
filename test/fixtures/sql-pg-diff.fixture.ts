@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { openDb, one, run, tx, iterate, type Db } from '../../src/core/db.ts';
-import { launch } from '../../src/agents/spawn.ts';
+import { launch } from '../../src/kernel/agent/host/spawn.ts';
 import { once } from 'node:events';
 let db:Db;
 beforeAll(()=>{

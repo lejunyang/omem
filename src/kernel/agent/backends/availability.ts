@@ -1,0 +1,29 @@
+import type { AgentProfile } from "../../../core/config.ts";
+import { doubaoTokenExists } from "../../../adapters/backends/doubao/doubao.ts";
+import { commandExists } from "../host/spawn.ts";
+import { backOnly, pairedIn } from "../../peers/peers.ts";
+import { backOnline } from "../../peers/peer-back.ts";
+import { keyOf } from "../ai/ai-keys.ts";
+import { pluginBackendStatus } from "./catalog.ts";
+import type { App } from "../../../core/app.ts";
+import { OWNER } from "../../../core/users.ts";
+import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
+
+const available = new Map<string, boolean>();
+/** Look for the commands again (after an adapter was installed, upgraded or broke halfway: agents/adapter.ts). */
+export function forgetAvailability() {
+  available.clear();
+}
+export function backendAvailable(profile: AgentProfile, home: string, app?: App, userId = OWNER) {
+  if (profile.transport === "doubao") return app ? !!doubaoTokenSource(app, userId, profile) : doubaoTokenExists(home);
+  // Whether the device still answers is the run's to find out; unpaired, it is gone.
+  // One reached only over the connection it keeps here is there while that connection is.
+  if (profile.peer) {
+    const p = pairedIn(home).find((x) => x.id === profile.peer!.id);
+    return !!p && (!backOnly(p) || backOnline(home, p.id));
+  }
+  if (pluginBackendStatus(profile)?.available === false) return false;
+  if (profile.keyRef && !keyOf(profile.keyRef, home)) return false;
+  if (!available.has(profile.command)) available.set(profile.command, commandExists(profile.command));
+  return available.get(profile.command)!;
+}

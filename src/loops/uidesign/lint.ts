@@ -1,5 +1,5 @@
 /**
- * Source checking for runs and the CLI (docs/v2/ui-design.md §8.2). Git can limit the check to changed
+ * Source checking for runs and the CLI (docs/v2/loops/ui-design.md §8.2). Git can limit the check to changed
  * lines; untracked files are checked whole. Every source path is resolved through links and must
  * stay inside the directory before it is read.
  */

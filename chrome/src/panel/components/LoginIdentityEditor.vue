@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
-import { loadAssistantSites } from "../../shared/assistant-sites";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
-import type { UserStateContext } from "../../shared/use-user-state-context";
-import type { UserStateProfile } from "../../shared/user-state-profiles";
+import { loadAssistantSites } from "../../shared/bridge/assistant-sites";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
+import type { UserStateContext } from "../../shared/user-state/use-user-state-context";
+import type { UserStateProfile } from "../../shared/user-state/user-state-profiles";
 import { emptyKeep, configureErrorText, identityFromDraft, identityProblem, mentionsAssistantSites, tryIdentityDraft, type IdentityDraft, type IdentityProblem } from "../login-settings-view";
-import { validateUserStateSettings, type LoginIdentity } from "../../shared/user-state-settings";
+import { validateUserStateSettings, type LoginIdentity } from "../../shared/user-state/user-state-settings";
 import { openAssistantSites } from "../login-links";
 
 /**

@@ -1,5 +1,5 @@
 /**
- * The task channel to omem's Figma plugin (docs/v2/ui-design.md §9.3), the way the browser extension's
+ * The task channel to omem's Figma plugin (docs/v2/loops/ui-design.md §9.3), the way the browser extension's
  * works (remote/browser-bridge.ts): the plugin says hello, long-polls for tasks and posts each result;
  * omem never connects to it. Everything is in memory: a task lives as long as the tool call waiting
  * for it, and a restart ends both (the call fails, nothing is left half done on omem's side).

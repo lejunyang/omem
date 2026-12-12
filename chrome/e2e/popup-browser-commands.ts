@@ -1,7 +1,7 @@
 import { waitCondition } from "./wait-condition.ts";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { MockReply } from "../src/shared/mock-messages";
+import type { MockReply } from "../src/shared/mock/mock-messages";
 import { openExtensionPanel, showPanelPage } from "./panel-page";
 
 // popup 的几个开关（Mock 总开关和场景下拉、登录态切换）和“界面里没有原生控件”。popup 和 DevTools 面板都加载真实构建。

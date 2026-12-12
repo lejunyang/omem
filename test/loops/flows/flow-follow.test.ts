@@ -3,25 +3,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { setKey } from "../../../src/core/ai-keys.ts";
-import { setDecisionFetchForTests, resetDecisionCooldownForTests } from "../../../src/core/decision.ts";
-import { appendToSource, sourceText, upsertSource } from "../../../src/sources/store.ts";
-import { upsertItem, getItem } from "../../../src/items/store.ts";
-import { addMaterials } from "../../../src/items/materials.ts";
-import { recordChange } from "../../../src/items/changes.ts";
-import { createThread, addMessage } from "../../../src/agents/threads.ts";
-import { createRun, getRun, listRuns, __testHandlers } from "../../../src/agents/runs.ts";
-import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
+import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { setDecisionFetchForTests, resetDecisionCooldownForTests } from "../../../src/kernel/asks/decision.ts";
+import { appendToSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
+import { upsertItem, getItem } from "../../../src/context/items/store.ts";
+import { addMaterials } from "../../../src/context/items/work/materials.ts";
+import { recordChange } from "../../../src/context/items/changes/changes.ts";
+import { createThread, addMessage } from "../../../src/kernel/agent/session/threads.ts";
+import { createRun, getRun, listRuns, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../../../src/agents/tools.ts";
-import { loadRole } from "../../../src/agents/runner.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import * as engine from "../../../src/loops/flows/engine.ts";
 import { startFlow, stopFlow, flowView, flowReminders, ownerAction } from "../../../src/loops/flows/engine.ts";
 import { followContexts, followLimit, finishFollow, noteItemChange, recentChanges, settleChange } from "../../../src/loops/flows/follow/index.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { mentionDeniedTools, mentionTools, type MentionInfo } from "../../../src/mentions/mentions.ts";
+import { mentionDeniedTools, mentionTools, type MentionInfo } from "../../../src/loops/mentions/mentions.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
@@ -113,14 +113,14 @@ describe("流程上下文跟进", () => {
   it("助手已经从同一条消息记下的变化，跟进时补进那一条，不另记", async () => {
     const t = await setup();
     const { r, ref } = await t.processing();
-    const { addChange } = await import("../../../src/items/changes.ts");
+    const { addChange } = await import("../../../src/context/items/changes/changes.ts");
     const first = addChange(t.app, { itemId: t.item.id, type: "scope", summary: "运费也要退", refs: [ref], origin: "owner" });
     const got = noteItemChange(t.app, r.id, { item: t.item.id, type: "scope", summary: "小王提出部分发货的运费也要退", detail: "群里提的", refs: [ref] });
     expect(got.id).toBe(first);
     expect(all(t.app.db, "select 1 from item_changes where item_id=? and type='scope'", t.item.id)).toHaveLength(1);
     expect(one(t.app.db, "select summary, detail, origin from item_changes where id=?", first)).toEqual({ summary: "小王提出部分发货的运费也要退", detail: "群里提的", origin: "owner" });
     // The message now says what it became.
-    const { handlingOf } = await import("../../../src/core/handling.ts");
+    const { handlingOf } = await import("../../../src/kernel/runs/handling.ts");
     expect(handlingOf(t.app, "msg_2").map((h) => [h.actor, h.decision, h.changeId])).toEqual(expect.arrayContaining([["assistant", "noted", first], ["follow", "noted", first]]));
   });
   it("并进正在运行的阶段，新任务包含变化反馈和最近变化", async () => {

@@ -1,6 +1,6 @@
-import { createCapsuleOverlay, renderCapsule, type CapsuleView } from "./agent-capsule-view";
+import { createCapsuleOverlay, renderCapsule, type CapsuleView } from "./actuator/agent-capsule-view";
 
-// 助手正在操作的标签页上的顶部胶囊（内容脚本，后台 background/agent-capsule-service.ts 注入并调 __omemAgentCapsule.set）。
+// 助手正在操作的标签页上的顶部胶囊（内容脚本，后台 background/actuator/agent-capsule-service.ts 注入并调 __omemAgentCapsule.set）。
 // 同一页注入多次只建一次；任务结束后台调 set(null) 撤掉。点「暂停」「继续」「停下」发 omem-act:capsule，
 // 后台核对发消息的标签页就是这个任务的标签页再转给通道（只能暂停、继续、停下，不能批准写请求）。
 

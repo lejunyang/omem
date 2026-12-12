@@ -2,10 +2,10 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, truncate } from "../../core/util.ts";
 import { accessibleSpaces, identitiesOf, OWNER } from "../../core/users.ts";
-import { sourceVisible } from "../../auth/visibility.ts";
+import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { deliveryCodeRounds } from "./delivery.ts";
-import { itemChats } from "../../channels/listen-items.ts";
-import type { Item } from "../../items/store.ts";
+import { itemChats } from "../intake/listen-items.ts";
+import type { Item } from "../../context/items/store.ts";
 
 export type ItemFact = { at: string; summary: string; refs: string[]; owner?: boolean; chatKey?: string; unlinked?: boolean; space?: string };
 type FactRow = { at: string; summary: string; refs: string; owner: number; chatKey?: string; source?: string | null; space?: string | null; unlinked?: number };

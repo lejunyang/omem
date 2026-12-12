@@ -4,16 +4,16 @@ import YAML from "yaml";
 import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
-import { getRun } from "../../../src/agents/runs.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowStageCards, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { changeStage, getStage, stageLog } from "../../../src/loops/flows/store.ts";
 import { stageCardText, stageCardUi, type StageCard } from "../../../src/loops/flows/stages/card.ts";
-import { askCard } from "../../../src/channels/lark-asks.ts";
+import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 
-vi.mock("../../../src/core/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/core/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
+vi.mock("../../../src/kernel/asks/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/kernel/asks/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
 const apps: App[] = [];
 const owner = { actor: "owner", userId: "owner" };
 afterEach(async () => {

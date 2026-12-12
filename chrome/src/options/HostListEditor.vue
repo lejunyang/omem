@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { checkHostPattern } from "../shared/host-patterns";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiInput from "../shared/ui/UiInput.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiInput from "../shared/ui/controls/UiInput.vue";
 
 // 一份主机模式名单的增删（管理页里“允许助手使用的站点”“排除的站点”两处）：每行一个模式和「移除」，
 // 下面一个输入框和「加上」。格式校验在 shared/host-patterns.ts，只收主机，不收协议和路径；不合格的就地说明原因。

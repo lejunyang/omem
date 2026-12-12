@@ -1,0 +1,104 @@
+import type { App } from "../../../core/app.ts";
+import { all, one, run, tx } from "../../../core/db.ts";
+import { json, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
+import { createRun, isStopping, registerHandler, ResumeRunAt, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { z } from "zod";
+
+export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min(1).max(50).default(5) });
+export type AskCandidate = { target: string; spaceId: string; title: string; updatedAt: string; opened: number; cited: number };
+
+/** Counts missing metadata, independently of backfill eligibility or previous attempts. */
+export function pendingAsks(app: App, spaceIds: string[] | null) {
+  const scope = spaceIds === null ? "" : " and space_id in (select value from json_each(?))";
+  const params = spaceIds === null ? [] : [JSON.stringify(spaceIds)];
+  const pages = one<{ n: number }>(app.db, `select count(*) n from pages where asks='[]'${scope}`, ...params)!.n;
+  const at = now();
+  const memories = one<{ n: number }>(app.db, `select count(*) n from memories where asks='[]' and status='active'
+    and (valid_from is null or valid_from<=?) and (valid_to is null or valid_to>?)${scope}`, at, at, ...params)!.n;
+  return { pages, memories };
+}
+
+/** Opening/citation counters already exist independently of search logging. */
+export function askCandidates(app: App, spaceId?: string, exclude: string[] = []): AskCandidate[] {
+  const candidates = all<AskCandidate>(app.db, `with candidates as (
+    select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
+      coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= date('now','-30 day')),0) opened,
+      0 cited
+    from pages p where p.asks='[]'
+    union all
+    select 'mem:'||m.id, m.space_id, m.subject, m.updated_at,
+      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day')),
+      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day') and used=1)
+    from memories m where m.asks='[]' and m.status='active' and m.kind in ('fact','experience')
+      and (m.valid_to is null or m.valid_to > ?) and (m.valid_from is null or m.valid_from <= ?)
+  ) select c.* from candidates c join spaces s on s.id=c.spaceId
+    left join kv k on k.key='asks_backfill:'||c.target
+    where s.kind <> 'worktree' and (? is null or c.spaceId=?)
+      and c.target not in (select value from json_each(?))
+      and coalesce(json_extract(k.value,'$.attempts'),0)<2
+      and not exists (select 1 from runs r where r.id=json_extract(k.value,'$.runId') and r.status in ('queued','running'))
+    order by (case when c.target like 'page:%' then c.opened=0 else c.cited=0 end) desc, c.updatedAt desc, c.target limit 20`, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
+  return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
+}
+
+type BackfillOptions = { spaceId?: string; limit?: number; at?: string };
+
+/** Preview and scheduling select the same bounded batches without counting a preview as an attempt. */
+export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandidate[][] {
+  const schedule = one<{ config: string }>(app.db, "select config from schedules where id='asks-backfill'");
+  const config = asksBackfillConfig.parse(json(schedule?.config, {}));
+  const at = opts.at ?? now();
+  const since = zoneMidnight(zonedParts(at, app.config.timezone).date, app.config.timezone).toISOString();
+  const used = one<{ n: number }>(app.db, "select count(*) n from runs where kind='asks-backfill' and created_at>=?", since)!.n;
+  const available = Math.max(0, config.batchesPerDay - used);
+  const limit = Math.min(opts.limit ?? available * 20, available * 20);
+  const batches: AskCandidate[][] = [];
+  const selected: string[] = [];
+  for (let i = 0; i < available && selected.length < limit; i++) {
+    const candidates = askCandidates(app, opts.spaceId, selected).slice(0, limit - selected.length);
+    if (!candidates.length) break;
+    batches.push(candidates);
+    selected.push(...candidates.map(c => c.target));
+  }
+  return batches;
+}
+
+/** Each run stays in one writable space; attempts and the daily cap survive restarts. */
+export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
+  return tx(app.db, () => planAsksBackfill(app, opts).map(candidates => {
+    const spaceId = candidates[0].spaceId;
+    const job = createRun(app, { kind: "asks-backfill", spaceId, title: `补写问法：${candidates.length} 个对象`, userId: "owner", input: { targets: candidates.map(c => c.target), spaces: [spaceId] } });
+    for (const c of candidates) run(app.db, `insert into kv(key,value) values(?,json_object('runId',?))
+      on conflict(key) do update set value=json_set(kv.value,'$.runId',?)`, `asks_backfill:${c.target}`, job.id, job.id);
+    return job;
+  }));
+}
+
+export async function backfillAsks(ctx: RunContext) {
+  const spaceId = ctx.run.spaceId!;
+  const targets = ctx.run.input.targets as string[];
+  const { runRole } = await import("../../../kernel/agent/run/runner.ts");
+  let attempted = false;
+  try {
+    const result = await runRole(ctx.app, { role: "asks-writer", spaceId, spaces: [spaceId], readScope: [spaceId],
+      task: `给以下对象补问法，先读原文，再用 add_asks 逐个提交。已有问法的跳过。\n${targets.join("\n")}`,
+      runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: e => {
+        if (e.type === "prompt" || e.type === "session") attempted = true;
+        ctx.event(e.type, e);
+      } });
+    attempted = true;
+    const written = one<{ n: number }>(ctx.app.db, `select count(*) n from (
+      select 'page:'||id target from pages where asks<>'[]'
+      union all select 'mem:'||id from memories where asks<>'[]'
+    ) where target in (select value from json_each(?))`, JSON.stringify(targets))!.n;
+    return { quiet: true, written, attempted: targets.length, summary: result.text };
+  } catch (error) {
+    attempted = attempted && !(error instanceof ResumeRunAt) && !isStopping();
+    throw error;
+  } finally {
+    if (attempted && !ctx.signal.aborted) tx(ctx.app.db, () => {
+      for (const target of targets) run(ctx.app.db, `update kv set value=json_set(value,'$.attempts',coalesce(json_extract(value,'$.attempts'),0)+1) where key=?`, `asks_backfill:${target}`);
+    });
+  }
+}
+registerHandler("asks-backfill", backfillAsks);

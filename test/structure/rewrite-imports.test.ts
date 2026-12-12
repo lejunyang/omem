@@ -9,6 +9,13 @@ const moved = new Map([
 ]);
 
 describe("搬迁时重写相对路径", () => {
+  it("升级脚本从本次构建里读改名后的模块，保留 dist 和 .js", () => {
+    const source = 'import(new URL("../dist/src/old/hook.js", import.meta.url).href)';
+    const next = 'import(new URL("../dist/src/loops/demo/jobs/start.js", import.meta.url).href)';
+    expect(rewriteImports("scripts/upgrade.ts", source, moved)).toBe(next);
+    expect(rewriteImports("scripts/upgrade.ts", next, moved)).toBe(next);
+  });
+
   it("改写留在原处的调用者，保留空白、引号、注释和普通字符串", () => {
     const source = [
       "import type { T } from './old/types.ts';",

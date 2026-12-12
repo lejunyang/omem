@@ -15,7 +15,7 @@ import { crc32, deflateSync } from "node:zlib";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { getSpace, updateSpace } from "../src/core/spaces.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { recordCheck } from "../src/loops/uidesign/checks.ts";
 import { pageKey, savePairs } from "../src/loops/uidesign/compare-check.ts";
 import { saveProbe } from "../src/loops/uidesign/probe/store.ts";
@@ -377,7 +377,7 @@ function sceneShot(scene: string, first: boolean): Buffer {
 
 /** The refund prototype's scenes get their screenshots (kept as artifacts of the version's run, as a real version's are). */
 export async function seedUiDesignShots(app: App, protoId: string) {
-  const { attachBytes } = await import("../src/agents/artifacts.ts");
+  const { attachBytes } = await import("../src/kernel/agent/run/artifacts.ts");
   for (const v of all<{ id: string; seq: number; run_id: string; scenes: string }>(app.db, "select id, seq, run_id, scenes from uidesign_proto_versions where proto_id = ? order by seq", protoId)) {
     const scenes = JSON.parse(v.scenes) as { name: string; title?: string; opened: boolean; shot: { id: string; url: string } | null }[];
     for (const s of scenes) {

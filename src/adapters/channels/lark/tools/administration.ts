@@ -1,0 +1,166 @@
+import { def } from "../../../../kernel/tools/registry.ts";
+import { z } from "zod";
+import { one, all } from "../../../../core/db.ts";
+import { writeSpace, space, runThread } from "../../../../kernel/tools/scope.ts";
+import { OWNER, requireMembershipSpace, identityOwner } from "../../../../core/users.ts";
+import { HttpError } from "../../../../core/util.ts";
+import { getRun } from "../../../../kernel/agent/run/runs.ts";
+import { findSpace } from "../../../../core/spaces.ts";
+
+export function registerLarkAdministrationTools() {
+  def({
+    name: "list_lark_chats",
+    description: "列出本人飞书最近活跃的会话，以及哪些已被订阅采集（只读）。用于帮本人挑选要关注的群。",
+    schema: z.object({}),
+    handler: async (ctx) => {
+      const { listLarkChats, getSubscriptions, capturePolicyFor, CHAT_KIND_LABELS, POLICY_LABELS } = await import("../lark-personal.ts");
+      const subs = new Map(getSubscriptions(ctx.app).map((s) => [s.chatId, s]));
+      const chats = await listLarkChats(ctx.app);
+      return (
+        chats
+          .map(
+            (c) =>
+              `- ${c.chatId} ${c.name}（${CHAT_KIND_LABELS[c.kind]}${c.muted ? "，免打扰" : ""}；采集：${POLICY_LABELS[capturePolicyFor(ctx.app, c)]}）${subs.has(c.chatId) ? ` 已订阅 → 空间 ${subs.get(c.chatId)!.spaceId}` : ""}`,
+          )
+          .join("\n") || "（没有会话）"
+      );
+    },
+  });
+
+  def({
+    name: "set_lark_backfill",
+    description:
+      "回溯飞书会话的历史消息（本人要求查看/整理某些群或私聊更早的记录时用）。chat_ids 是要回溯的会话（先用 list_lark_chats 按本人说的范围挑）；days 往前多少天，0 表示全部，不给就不回溯；后台按远端页令牌推进，按月存成历史材料，图片和附件随消息下载。ingest=true 时消息回溯完成后整理；文档附件先保存，再以 lark-resource-parse 运行独立解析、整理，解析失败不阻塞翻页。files=true 补拉这些会话缺少的原图和原附件；视频封面可选，正文里的外链副本不作为原附件缺失。已提交的批次由后台继续，不必反复交办或重置游标。回溯在独立的后台循环里按 pages_per_minute（所有会话合计每分钟几页，每页 50 条）和 concurrency（同时读几个会话）推进，被限流时自动退避；会话多、本人嫌慢时调大这两个值（设置会保存，对之后的回溯都生效），只调速度时可以不给 chat_ids。返回总体进度。不要自己写脚本用 lark-cli 抓历史：那样绕开去重、游标和空间归属。",
+    write: true,
+    schema: z.object({
+      chat_ids: z.array(z.string()).min(1).max(500).optional(),
+      days: z.number().int().min(0).max(3650).optional(),
+      ingest: z.boolean().optional(),
+      files: z.boolean().optional(),
+      pages_per_minute: z.number().int().min(1).max(300).optional().describe("所有会话合计每分钟取几页历史（默认 20）；被限流会自动退避"),
+      concurrency: z.number().int().min(1).max(8).optional().describe("同时读几个会话（默认 2）"),
+    }),
+    handler: async (ctx, a) => {
+      const pace = a.pages_per_minute !== undefined || a.concurrency !== undefined;
+      if (a.days === undefined && !a.files && !pace) return "要回溯历史给 days，要补拉图片和附件给 files=true，要调速度给 pages_per_minute / concurrency。";
+      if ((a.days !== undefined || a.files) && !a.chat_ids?.length) return "回溯或补拉要给 chat_ids。";
+      const m = await import("../lark-personal.ts");
+      const out: string[] = [];
+      if (pace) {
+        const { saveConfig } = await import("../../../../core/config.ts");
+        const b = ctx.app.config.lark.capture.backfill;
+        if (a.pages_per_minute !== undefined) b.pagesPerMinute = a.pages_per_minute;
+        if (a.concurrency !== undefined) b.concurrency = a.concurrency;
+        saveConfig(ctx.app.config, ctx.app.home);
+        out.push(`回溯速度改为每分钟 ${b.pagesPerMinute} 页、同时 ${b.concurrency} 个会话（已保存，立即生效）。`);
+      }
+      if (a.days !== undefined) {
+        for (const id of a.chat_ids!) m.requestBackfill(ctx.app, id, a.days, !!a.ingest);
+        out.push(`已安排 ${a.chat_ids!.length} 个会话回溯${a.days ? `往前 ${a.days} 天` : "全部历史"}${a.ingest ? "，完成后整理" : "（只保存，可检索）"}。`);
+      }
+      if (a.files) {
+        const { fillResourcesInBackground } = await import("../messages/lark-messages.ts");
+        const input = ctx.runId ? one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId)?.input : undefined;
+        const r = fillResourcesInBackground(ctx.app, a.chat_ids!, input ? (JSON.parse(input) as { conversationId?: string }).conversationId : undefined);
+        out.push(r.started ? `开始补拉 ${r.total} 个缺的图片和附件，完成后通知本人。` : `没有补拉：${r.reason}。`);
+      }
+      m.startBackfill(ctx.app);
+      const o = m.backfillOverview(ctx.app);
+      const perHour = o.pagesPerMinute * 60;
+      out.push(
+        `总体进度：要回溯 ${o.requested} 个会话，完成 ${o.done}，进行中 ${o.inProgress}，未开始 ${o.notStarted}，出错待重试 ${o.failing}。` +
+          `速度每分钟 ${o.pagesPerMinute} 页、同时 ${o.concurrency} 个会话（约 ${perHour} 页/小时）` +
+          `${o.backoffSeconds ? `；正在因限流退避 ${o.backoffSeconds} 秒` : ""}${o.running ? "" : "；飞书采集没开时不会推进"}。`,
+      );
+      if (o.waitingRetry) out.push(`${o.waitingRetry} 个会话出错后在等待重试（间隔从 30 秒翻倍，最长 1 小时）。`);
+      if (o.gaveUp.length) out.push(`读不了、不再重试的会话（本人不在群里或没有权限；要重试就重新回溯这些会话）：${o.gaveUp.map((c) => `${c.name}（${c.reason.slice(0, 60)}）`).join("；")}`);
+      return out.join("\n");
+    },
+  });
+
+  def({
+    name: "set_lark_capture_policy",
+    description:
+      "设置某个飞书会话的采集方式（只在本人要求时用）：ingest 保存并整理成记忆/事项；involved 保存，只在本人发言、被 @ 或参与的话题有新消息时整理；store 只保存可检索、不整理；skip 不读取。default 恢复按会话类型的默认值。",
+    write: true,
+    schema: z.object({ chat_id: z.string(), policy: z.enum(["ingest", "involved", "store", "skip", "default"]) }),
+    handler: async (ctx, a) => {
+      const { setCapturePolicy, POLICY_LABELS } = await import("../lark-personal.ts");
+      setCapturePolicy(ctx.app, a.chat_id, a.policy === "default" ? null : a.policy);
+      return a.policy === "default" ? `会话 ${a.chat_id} 恢复默认采集方式` : `会话 ${a.chat_id} 的采集方式改为：${POLICY_LABELS[a.policy]}`;
+    },
+  });
+
+  def({
+    name: "set_lark_subscription",
+    description: "订阅或取消订阅一个飞书会话的只读采集（新消息会保存为聊天材料并整理）。只在本人要求关注/取消关注某个群时使用。",
+    write: true,
+    schema: z.object({ chat_id: z.string(), name: z.string(), subscribe: z.boolean(), space: z.string().optional() }),
+    handler: async (ctx, a) => {
+      const { setSubscribed } = await import("../lark-personal.ts");
+      setSubscribed(ctx.app, { chatId: a.chat_id, name: a.name }, a.subscribe, a.subscribe ? writeSpace(ctx, a.space) : undefined);
+      return a.subscribe ? `已订阅「${a.name}」，采集到空间 ${space(ctx, a.space)}（需要在定时任务中开启飞书采集）` : `已取消订阅「${a.name}」`;
+    },
+  });
+
+  def({
+    name: "add_users",
+    description:
+      "把本人在消息里点名（@）的人登记为 omem 的用户：记下名字、飞书身份和邮箱，之后他们用飞书（或这个邮箱）登录就直接对应到这个账号，不用再批准；按本人说的给空间权限（reader 只读、contributor 可补充、editor 可写、manager 管理）。已经是用户的人只补空间权限和邮箱。只在本人自己的消息里要求时用。",
+    write: true,
+    schema: z.object({
+      people: z.array(z.string().min(1).max(100)).min(1).max(20).describe("要登记的人：本人消息里 @ 的名字，或邮箱、飞书 open_id"),
+      spaces: z.array(z.object({ space: z.string().min(1), role: z.enum(["reader", "contributor", "editor", "manager"]).default("reader") })).max(20).optional().describe("给他们的空间和权限；不给就只登记，只有自己的个人空间"),
+    }),
+    handler: async (ctx, a) => {
+      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人能登记用户");
+      // A colleague's words in the group do not add people or hand out spaces.
+      const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const said = r?.kind === "ask" ? ((r.input.messageIds as string[] | undefined) ?? []) : [];
+      if (said.length && all<{ asker: string | null }>(ctx.app.db, `select json_extract(meta, '$.asker') asker from messages where id in (${said.map(() => "?").join(",")}) and role = 'user'`, ...said).every((m) => m.asker))
+        throw new HttpError(403, "登记用户只听本人的：这一轮的消息来自群里的同事");
+      const spaces = (a.spaces ?? []).map((s) => {
+        const found = findSpace(ctx.app, s.space) ?? one<{ id: string }>(ctx.app.db, "select id from spaces where name = ?", s.space);
+        if (!found) throw new HttpError(400, `没有空间「${s.space}」；用 list_spaces 查看`);
+        requireMembershipSpace(ctx.app, found.id);
+        return { id: found.id, role: s.role };
+      });
+      const { addMember, createUser, emailHolder, getUser, identityOwner, linkIdentity, updateUser } = await import("../../../../core/users.ts");
+      const { resolveMention } = await import("../identity/lark-people.ts");
+      // The chat this turn is in: names are looked up among its members, as an @ would be.
+      const conv = runThread(ctx);
+      const ext = conv ? one<{ external_id: string | null; channel: string }>(ctx.app.db, "select external_id, channel from conversations where id = ?", conv) : undefined;
+      const chat = ext?.channel === "lark" ? (ext.external_id ?? "").split("#")[0] || null : null;
+      const lines: string[] = [];
+      for (const who of a.people) {
+        try {
+          const p = await resolveMention(ctx.app, who, chat);
+          if ("all" in p) throw new HttpError(400, "不能登记“所有人”");
+          let email = p.email;
+          if (!email && p.userId.startsWith("ou_")) {
+            // The directory's email, when the bot may read it (contact:user.email:readonly).
+            try {
+              const { larkClient } = await import("../messages/lark-send.ts");
+              const res = await larkClient().contact.user.get({ path: { user_id: p.userId }, params: { user_id_type: "open_id" } });
+              const u = (res as { data?: { user?: { enterprise_email?: string; email?: string } } }).data?.user;
+              email = u?.enterprise_email || u?.email || null;
+            } catch { /* no email: they can still log in with Feishu */ }
+          }
+          const existing = identityOwner(ctx.app, "lark", p.userId) ?? emailHolder(ctx.app, email)?.id ?? null;
+          const user = existing ? getUser(ctx.app, existing) : createUser(ctx.app, { name: p.name, email: email ?? null });
+          // An account added earlier by email takes the bot's open_id too: they are not a guest from the first message.
+          if (p.userId.startsWith("ou_") && !identityOwner(ctx.app, "lark", p.userId)) linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: ctx.app.config.lark.appId ?? null, display: p.name });
+          const { rememberPerson } = await import("../identity/lark-people.ts");
+          rememberPerson(ctx.app, p.userId.startsWith("ou_") ? { botOpenId: p.userId, email, name: p.name } : { userId: p.userId, email, name: p.name });
+          if (existing && email && !user.email && !emailHolder(ctx.app, email, user.id)) updateUser(ctx.app, user.id, { email });
+          for (const s of spaces) addMember(ctx.app, s.id, user.id, s.role);
+          lines.push(`- ${existing ? "已是用户" : "已登记"} ${user.name}（${user.id}${email ? `，${email}` : "，没拿到邮箱，用飞书登录"}）${spaces.length ? `：${spaces.map((s) => `${s.id} ${s.role}`).join("、")}` : ""}`);
+        } catch (e) {
+          lines.push(`- ${who}：没登记（${(e as Error).message}）`);
+        }
+      }
+      const base = ctx.app.config.webUrl?.trim().replace(/\/+$/, "");
+      return `${lines.join("\n")}${base ? `\n登录地址：${base}（用飞书登录）` : ""}${ctx.app.config.auth.enabled ? "" : "\n注意：omem 还没打开多人登录（设置 → 成员），他们现在还登录不了"}`;
+    },
+  });
+}

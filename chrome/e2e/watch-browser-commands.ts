@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { WatchMessage, WatchResponse } from "../src/shared/watch-messages.ts";
-import type { WatchChange, WatchCheck, WatchTask } from "../src/shared/watch-task.ts";
+import type { WatchMessage, WatchResponse } from "../src/shared/watch/watch-messages.ts";
+import type { WatchChange, WatchCheck, WatchTask } from "../src/shared/watch/watch-task.ts";
 
 type WireCheck = Omit<WatchCheck, "at"> & { at: string };
 type WireChange = Omit<WatchChange, "at"> & { at: string };

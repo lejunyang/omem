@@ -1,5 +1,5 @@
 /**
- * The comparison check wired up (docs/v2/ui-design.md §8.4): a page probe compared against a baseline
+ * The comparison check wired up (docs/v2/loops/ui-design.md §8.4): a page probe compared against a baseline
  * with the compare engine (check/compare.ts), kept as a `compare` check whose statuses carry over to
  * the next check of the same target.
  *

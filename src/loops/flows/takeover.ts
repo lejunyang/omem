@@ -1,21 +1,21 @@
 import type { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
-import { handlingOf } from "../../core/handling.ts";
+import { handlingOf } from "../../kernel/runs/handling.ts";
 import { canWrite, OWNER } from "../../core/users.ts";
 import { itemFlowSpaces } from "./spaces.ts";
 import { HttpError, json, localStamp, now, truncate, sameJson } from "../../core/util.ts";
-import { createAsk, getAsk, registerAskAction, registerAskHandler } from "../../agents/asks.ts";
-import { ownerMoves } from "../../agents/awareness.ts";
-import { createRun, getRun, runsInLane, runUser, registerHandler, ResumeAfterAiLogin, setRunOutput, type RunContext } from "../../agents/runs.ts";
-import { addMessage } from "../../agents/threads.ts";
-import { itemFocus } from "../../agents/turn-context.ts";
-import { itemContext, larkScopeOf } from "../../channels/listen.ts";
-import { addItemEvent, findItem, isClosed, type Item } from "../../items/store.ts";
-import { rootOf } from "../../items/tree.ts";
-import { validateItemRefs } from "../../items/evidence.ts";
-import { stepsOf, type stepReportSchema, type Step, type StepOperation, type StepOperationNote } from "../../items/change-step-store.ts";
-import { mayRunRoutine, routineRunInput } from "../../items/member-routine.ts";
+import { createAsk, getAsk, registerAskAction, registerAskHandler } from "../../kernel/asks/asks.ts";
+import { ownerMoves } from "../chat/awareness.ts";
+import { createRun, getRun, runsInLane, runUser, registerHandler, ResumeAfterAiLogin, setRunOutput, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { addMessage } from "../../kernel/agent/session/threads.ts";
+import { itemFocus } from "../../kernel/agent/session/turn-context.ts";
+import { itemContext, larkScopeOf } from "../intake/listen.ts";
+import { addItemEvent, findItem, isClosed, type Item } from "../../context/items/store.ts";
+import { rootOf } from "../../context/items/tree.ts";
+import { validateItemRefs } from "../../context/items/work/evidence.ts";
+import { stepsOf, type stepReportSchema, type Step, type StepOperation, type StepOperationNote } from "../../context/items/changes/change-step-store.ts";
+import { mayRunRoutine, routineRunInput } from "../../context/items/members/member-routine.ts";
 import { itemFlow } from "./store.ts";
 import { followAnchor } from "./follow/index.ts";
 
@@ -411,7 +411,7 @@ export async function runTakeover(ctx: RunContext) {
   }).join("\n")}` : "";
   const parent = getRun(app, steps[0].batch_id);
   const spaces = itemFlowSpaces(app, item, (parent.input.spaces as string[] | undefined) ?? []);
-  const [{ runRole }, { toolList }] = await Promise.all([import("../../agents/runner.ts"), import("../../agents/tools.ts")]);
+  const [{ runRole }, { toolList }] = await Promise.all([import("../../kernel/agent/run/runner.ts"), import("../../agents/tools.ts")]);
   const result = await runRole(app, { role: "assistant", runId: r.id, userId: item.userId, spaceId: item.spaceId, spaces,
     itemTakeoverRead: true, addTools: [REPORT, "stay_quiet"], requiredTools: [REPORT],
     denyTools: toolList().filter(t => !READS.has(t.name)).map(t => t.name), lark: { chats: [], draft: true },

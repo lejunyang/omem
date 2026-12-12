@@ -11,7 +11,7 @@ import { HttpError, json, now, slugify, sameJson } from "./util.ts";
 
 /**
  * `worktree` spaces are temporary: the files a delegated coding run changed, indexed while its
- * worktree exists (src/agents/worktree-index.ts). They are left out of listings, jobs and sync.
+ * worktree exists (src/loops/coding/branch/worktree-index.ts). They are left out of listings, jobs and sync.
  */
 export type SpaceKind = "personal" | "project" | "repo" | "learning" | "topic" | "worktree";
 /** How kinds read to people and agents. `topic` is the general-purpose kind. */
@@ -304,7 +304,7 @@ export async function spaceContent(app: App, id: string): Promise<{ table: strin
     ? `select 'chunks' as "table", (select count(*) from chunks where space_id = ? and embedding is not null) + (select count(*) from chunks where space_id = ? and embedding is null) as n`
     : `select '${t.replaceAll("'", "''")}' as "table", count(*) as n from ${quotedTable(t)} where space_id = ?`).join(" union all ");
   // Imported here: spaces.ts loads early, and the read process pulls in the search and agent modules.
-  const { readProcess } = await import("../search/read-process.ts");
+  const { readProcess } = await import("../context/search/read-process.ts");
   const rows = await readProcess(app).request<{ table: string; n: number }[]>({ op: "sql", stage: "space-content", sql,
     params: tables.flatMap(t => t === "chunks" ? [id, id] : [id]),
   }, 60_000);

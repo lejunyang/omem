@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { execFileAsync, type ExecError } from "./spawner.ts";
+import { execFileAsync, type ExecError } from "../kernel/runs/spawner.ts";
 import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { noteSync } from "./loop-monitor.ts";
+import { noteSync } from "../kernel/base/diagnostics/loop-monitor.ts";
 
 export type GitResult = { ok: boolean; stdout: string; stderr: string };
 

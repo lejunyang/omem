@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findPostgres, startPostgres } from "../scripts/sql-pg-check.ts";
 import { loadConfig } from "../src/core/config.ts";
-import { inspectDriver } from "../src/core/sql-driver/dependencies.ts";
-import { postgresDriver } from "../src/core/sql-driver/open.ts";
-import { initPostgres } from "../src/core/sql-driver/setup.ts";
-import type { PostgresDriver } from "../src/core/sql-driver/index.ts";
+import { inspectDriver } from "../src/kernel/db/sql-driver/dependencies.ts";
+import { postgresDriver } from "../src/kernel/db/sql-driver/open.ts";
+import { initPostgres } from "../src/kernel/db/sql-driver/setup.ts";
+import type { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
 import { pgMode, postgresDatabaseConfig, TEMPLATE_DATABASE, type SharedPostgres } from "./postgres-test-db.ts";
 
 /** Four workers, each holding the databases of apps the tests never close, the search read process's lanes and import workers. */

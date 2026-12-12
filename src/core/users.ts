@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { createSpace, findSpace } from "./spaces.ts";
-import { can, findRole, spacesWith } from "../auth/permissions.ts";
+import { can, findRole, spacesWith } from "../kernel/identity/permissions.ts";
 import { HttpError, json, now, sameSecret, sha256, slugify } from "./util.ts";
 
 /**
@@ -35,7 +35,7 @@ export type UserSettings = {
   /** `docs`: their recently opened documents (on when never set, as before it existed). */
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean };
   /** Which documents omem leaves out when it keeps them on its own (channels/lark-doc-filter.ts). */
-  larkDocs?: import("../channels/lark-doc-filter.ts").DocCaptureSettings;
+  larkDocs?: import("../adapters/channels/lark/docs/lark-doc-filter.ts").DocCaptureSettings;
   /**
    * The routine work on the person's own lines, as kept before the owner's `members.assist` (core/member-assist.ts):
    * read until startup moves it there, then cleared.
@@ -43,12 +43,12 @@ export type UserSettings = {
   lineRoutine?: boolean;
   /** What a member switched for themselves of what the owner gives them (core/member-assist.ts): push, daily card. */
   assist?: { push?: boolean; today?: boolean };
-  memberAi?: import("../agents/member-ai.ts").MemberAi;
+  memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;
 };
 export type User = {
   id: string;
   name: string;
-  /** Global role id (src/auth/permissions.ts): owner, admin, member, viewer or a custom role. */
+  /** Global role id (src/kernel/identity/permissions.ts): owner, admin, member, viewer or a custom role. */
   role: string;
   kind: "person" | "service";
   status: UserStatus;
@@ -130,7 +130,7 @@ export function requireMembershipSpace(app: App, spaceId: string, userId?: strin
   if (space.kind === "personal" && space.owner_id !== userId) throw new HttpError(400, "个人空间不能添加其他成员，请使用共享空间");
 }
 
-/** A space role (src/auth/permissions.ts): reader | contributor | editor | manager, or a custom one. */
+/** A space role (src/kernel/identity/permissions.ts): reader | contributor | editor | manager, or a custom one. */
 export function addMember(app: App, spaceId: string, userId: string, role = "reader") {
   getUser(app, userId);
   requireMembershipSpace(app, spaceId, userId);

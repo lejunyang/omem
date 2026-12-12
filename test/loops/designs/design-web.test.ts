@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as host from "../../../src/loops/designs/types.ts";
-import { changeLine, concernTally, countLine, DECISION_FIELDS, hasChange, KIND_LABELS, LEVEL_LABELS, ORIGIN_LABELS } from "../../../web/src/lib/designs.ts";
+import { changeLine, concernTally, countLine, DECISION_FIELDS, hasChange, KIND_LABELS, LEVEL_LABELS, ORIGIN_LABELS } from "../../../web/src/modules/designs/lib/designs.ts";
 
 describe("web/src/lib/designs", () => {
   it("keeps the kinds, their fields and the labels in step with src/loops/designs/types.ts", () => {

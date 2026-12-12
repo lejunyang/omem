@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { MockContent } from "../src/shared/mock-set.ts";
+import type { MockContent } from "../src/shared/mock/mock-set.ts";
 import { extensionIdOf } from "./admin-browser-commands";
 import { connectSidepanel, startOmem } from "./omem-browser-commands";
 import { openExtensionPanel, showPanelPage } from "./panel-page";

@@ -1,4 +1,4 @@
-// The extension point of a channel's incoming replies (src/channels/lark-bot.ts): a reply under a
+// The extension point of a channel's incoming replies (src/adapters/channels/lark/bot/lark-bot.ts): a reply under a
 // message a module sent (a prototype version's message) may be the module's to keep, not a question for
 // the assistant.
 import type { App } from "../../core/app.ts";

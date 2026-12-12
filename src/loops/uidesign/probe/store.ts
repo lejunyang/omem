@@ -1,5 +1,5 @@
 /**
- * Page probes kept for later checks (docs/v2/ui-design.md §8.3): a probe taken in a run (the browser
+ * Page probes kept for later checks (docs/v2/loops/ui-design.md §8.3): a probe taken in a run (the browser
  * extension's snapshot, the host's headless browser, a Figma frame) is saved under the data directory
  * with the space it belongs to, and read back by id. `uidesign_check` reads it from here.
  *

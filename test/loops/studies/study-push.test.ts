@@ -3,15 +3,15 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { all, run } from "../../../src/core/db.ts";
 import { createApiToken, createUser, addMember } from "../../../src/core/users.ts";
-import { getRun, __testHandlers } from "../../../src/agents/runs.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import { getRun, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { expandTools } from "../../../src/agents/tool-help.ts";
 import { ownerAction, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { studyPush, studyPushSchema } from "../../../src/loops/studies/push.ts";
 import { putScope, studyScope } from "../../../src/loops/studies/scope.ts";
 import { studyView } from "../../../src/loops/studies/service.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { studyFixture, git } from "./study-fixture.ts";
 
 const fixtures: Awaited<ReturnType<typeof studyFixture>>[] = [];

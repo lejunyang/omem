@@ -1,7 +1,7 @@
 // The host's tool registry (docs/v2/restructure.md §4): every omem tool is one entry, whichever module defines it.
 import type { z } from "zod";
 import type { App } from "../../core/app.ts";
-import type { ImageToolOutput } from "../../agents/mcp-server.ts";
+import type { ImageToolOutput } from "./mcp-server.ts";
 import type { ToolContext } from "./context.ts";
 import { moduleEnabled } from "../modules/switch.ts";
 

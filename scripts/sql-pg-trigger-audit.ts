@@ -1,4 +1,4 @@
-import { tokenize, isCode, word, identifier } from '../src/core/sql-dialect/lexer.ts';
+import { tokenize, isCode, word, identifier } from '../src/kernel/db/sql-dialect/lexer.ts';
 
 /** Test-only instrumentation. Shipped SQL has no audit writes or settings. */
 export function instrumentTriggerSql(sql: string): string {

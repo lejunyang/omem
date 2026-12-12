@@ -48,7 +48,7 @@ export class RunItem extends vscode.TreeItem {
       return;
     }
     const out = run.output;
-    // A delegation on work branches is confirmed (pushed), not applied (docs/v2/ide.md).
+    // A delegation on work branches is confirmed (pushed), not applied (docs/v2/adapters/ide.md).
     const confirmed = ((out.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
     const state = out.appliedAt ? (confirmed ? "已确认" : "已应用") : out.discardedAt ? "已丢弃" : STATUS[run.status] ?? run.status;
     const round = (run.input as { round?: number }).round;

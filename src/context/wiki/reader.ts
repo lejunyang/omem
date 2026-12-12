@@ -1,5 +1,5 @@
-import { requirePerm } from "../../auth/permissions.ts";
-import { hiddenSourceIds, sourceVisible } from "../../auth/visibility.ts";
+import { requirePerm } from "../../kernel/identity/permissions.ts";
+import { hiddenSourceIds, sourceVisible } from "../../kernel/identity/visibility.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
@@ -7,8 +7,8 @@ import { HttpError } from "../../core/util.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import type { RunContext } from "../../kernel/runs/handlers.ts";
-import { refsVisible } from "../../sources/findings.ts";
-import { codeSpaces, refreshCodeIndexes } from "../../wiki/checks.ts";
+import { refsVisible } from "../sources/findings.ts";
+import { codeSpaces, refreshCodeIndexes } from "./checks.ts";
 
 /** Refuse stale automatic jobs that used to default to the instance owner in somebody else's space. */
 export function wikiWriter(ctx: RunContext) {

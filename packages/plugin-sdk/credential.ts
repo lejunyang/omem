@@ -1,5 +1,5 @@
 /**
- * Credentials (docs/v2/credentials.md, phase 1): one authorization per person that provides several
+ * Credentials (docs/v2/kernel/credentials.md, phase 1): one authorization per person that provides several
  * AI backends and command-line tools. Declared in `register(api)`:
  *
  *     api.credential({
@@ -23,7 +23,7 @@
  *
  * The manifest declares `permissions.credential: true`; omem calls it only once the owner trusts the
  * plugin and runs it inside omem. No imports here, so omem's own type checks can compare these with
- * the host's (src/agents/credentials.ts).
+ * the host's (src/kernel/agent/credentials/credentials.ts).
  */
 export type CredentialContext = {
   userId: string;

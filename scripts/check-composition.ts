@@ -7,10 +7,10 @@ import { createServer } from "vite";
 const fixture = `
 import { createApp, h, ref } from 'vue';
 import { compositionGuard } from '/src/lib/composition.ts';
-import Home from '/src/views/Home.vue';
-import CodeSteer from '/src/components/CodeSteer.vue';
-import DialogHost from '/src/components/DialogHost.vue';
-import UiSelect from '/src/components/UiSelect.vue';
+import Work from '/src/modules/work/views/Work.vue';
+import CodeSteer from '/src/modules/coding/components/CodeSteer.vue';
+import DialogHost from '/src/ui/DialogHost.vue';
+import UiSelect from '/src/ui/UiSelect.vue';
 import { promptDialog } from '/src/lib/dialog.ts';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import '/src/styles.css';
@@ -19,7 +19,7 @@ const app = createApp({ setup() {
   const selected = ref('a');
   const count = ref(0);
   return () => h('main', [
-    h(Home),
+    h(Work),
     h(CodeSteer, { runId: 'demo', coding: true, notes: [] }),
     h('form', { onSubmit: e => { e.preventDefault(); count.value++; } }, [h('input', { 'aria-label': '表单输入' }), h('button', { type: 'submit' }, '提交')]),
     h('textarea', { 'aria-label': '快捷键输入', onKeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); count.value++; } } }),
@@ -59,14 +59,15 @@ try {
     const req = route.request();
     const url = new URL(req.url()).pathname;
     if (req.method() === "POST") requests.push({ url, body: req.postDataJSON() });
-    const body = url === "/api/home" ? { decisions: [], dueSoon: [], waiting: [], runs: [], study: { total: 0, due: 0, reviewedToday: 0 }, notifications: [], recentSources: [] }
+    const body = url === "/api/work" ? { lines: [], loose: [], waiting: { total: 0, asks: [], gates: [], candidates: [], changes: [], drafts: 0 }, places: [], ended: [], endedMore: false }
+      : url === "/api/home" ? { runs: [], study: { total: 0, due: 0, reviewedToday: 0 }, notifications: [] }
       : url === "/api/ask" ? { conversationId: "demo" }
       : url === "/api/review-settings" ? { tiers: [] }
       : url.endsWith("/notes") ? { stage: "coding" } : [];
     await route.fulfill({ json: body });
   });
   await page.goto(`${vite.resolvedUrls!.local[0]}__composition.html`);
-  const home = page.locator(".askbox textarea");
+  const home = page.locator("#work-ask");
   await home.waitFor();
   type KeyInit = Pick<KeyboardEventInit, "key" | "keyCode" | "isComposing" | "ctrlKey" | "metaKey">;
   const key = async (input: Locator, init: KeyInit = {}) => input.evaluate((el, init) => {
@@ -131,13 +132,13 @@ try {
   assert.equal(await page.evaluate("window.shortcutCount"), 1);
 
   // Teleported select: candidate navigation must not select, move or dismiss the list.
-  await page.getByRole("combobox").click();
+  await page.getByRole("combobox", { name: "测试选择", exact: true }).click();
   const filter = page.getByRole("textbox", { name: "筛选测试选择", exact: true });
   await start(filter);
-  const active = await page.getByRole("combobox").getAttribute("aria-activedescendant");
+  const active = await page.getByRole("combobox", { name: "测试选择", exact: true }).getAttribute("aria-activedescendant");
   for (const k of ["ArrowDown", " ", "Enter", "Escape"]) assert.equal(await key(filter, { key: k }), false);
   assert.equal(await page.getByRole("listbox").count(), 1);
-  assert.equal(await page.getByRole("combobox").getAttribute("aria-activedescendant"), active);
+  assert.equal(await page.getByRole("combobox", { name: "测试选择", exact: true }).getAttribute("aria-activedescendant"), active);
   await end(filter);
   await filter.press("Escape");
   assert.equal(await page.getByRole("listbox").count(), 0);

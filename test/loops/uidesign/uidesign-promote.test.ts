@@ -1,24 +1,24 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import "../../../src/agents/jobs.ts";
-import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../../../src/agents/runs.ts";
-import { releaseAll } from "../../../src/agents/sessions.ts";
-import { createThread, threadMessages } from "../../../src/agents/threads.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
+import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { now } from "../../../src/core/util.ts";
-import { itemEvents, upsertItem } from "../../../src/items/store.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { onProtoStage, promoteProto, recordStage, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
 import { confirmProto, getProto } from "../../../src/loops/uidesign/protos/index.ts";
 import { registerUiDesignProtoRoutes } from "../../../src/loops/uidesign/http/protos.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import type { ProtoStageRecord } from "../../../src/loops/uidesign/protos/index.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -113,7 +113,11 @@ describe("原型转正", () => {
     await expect(promoteProto(app, { userId: "lin", id: "udptest1" })).rejects.toThrow(/code\.delegate/);
 
     // The owner promotes it: the host writes the task from the delivery package and the repository's conventions.
-    const res = await callTool(owner, "uidesign_proto_promote", { proto: "udptest1", note: "撤回接口已经有了，权限接口还没定" });
+    // Without a library copy the task still includes the checklist shipped with the module.
+    const checklist = join(app.libraryDir, "_skills", "uidesign-promote", "SKILL.md");
+    renameSync(checklist, checklist + ".bak");
+    const res = await callTool(owner, "uidesign_proto_promote", { proto: "udptest1", note: "撤回接口已经有了，权限接口还没定" })
+      .finally(() => renameSync(checklist + ".bak", checklist));
     expect(res.isError, res.text).toBe(false);
     p = getProto(app, "udptest1");
     const runId = p.promote!.runId;

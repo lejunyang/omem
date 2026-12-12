@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { StatusFilter, TypeFilter } from "../../shared/network-filters";
+import type { StatusFilter, TypeFilter } from "../../shared/network/network-filters";
 import { confirmDialog } from "../../shared/ui/dialog";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiExtraIcon from "../../shared/ui/UiExtraIcon.vue";
-import UiEmpty from "../../shared/ui/UiEmpty.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
-import UiSelect from "../../shared/ui/UiSelect.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiExtraIcon from "../../shared/ui/icons/UiExtraIcon.vue";
+import UiEmpty from "../../shared/ui/feedback/UiEmpty.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
+import UiSelect from "../../shared/ui/controls/UiSelect.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
 // 工具条「筛选方案」展开的一块：存下的筛选，一行一个；开着的和输入框里临时写的按 AND 一起生效。

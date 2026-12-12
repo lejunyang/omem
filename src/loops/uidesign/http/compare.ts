@@ -8,7 +8,7 @@ import { deletePairs, listPairs, readPairs, savePairs } from "../compare-check.t
 import { watchMigratedCompare } from "../compare-migrated.ts";
 
 /**
- * Node pairs of comparison checks for the web (docs/v2/ui-design.md §8.4), for the check page to come:
+ * Node pairs of comparison checks for the web (docs/v2/loops/ui-design.md §8.4), for the check page to come:
  * the pairs people gave between a baseline and a page, kept per space, read, replaced and removed in
  * the spaces the person may read. Also starts the comparison after a prototype is migrated.
  */

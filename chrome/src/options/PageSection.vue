@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import UiCheckbox from "../shared/ui/UiCheckbox.vue";
+import UiCheckbox from "../shared/ui/controls/UiCheckbox.vue";
 import HostListEditor from "./HostListEditor.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 import type { AdminSettings } from "./use-admin-settings";
@@ -7,7 +7,7 @@ import type { AdminSettings } from "./use-admin-settings";
 // 管理页「这一页、诊断和观察」：侧边栏顶部「这一页」什么时候查（方案第六节「什么时候查」，后台 background/context-service.ts；
 // 同意过的站点、“所有网站都查”和侧边栏的询问写的是同一个设置 omem.here.settings），
 // 诊断要不要记 console（方案第一节，和侧边栏「诊断」页里的开关是同一个设置 omem.diagnostic.console），
-// 观察的标记侧边栏关着时要不要也显示（omem.watch.overlay，后台 background/watch-marks.ts）。
+// 观察的标记侧边栏关着时要不要也显示（omem.watch.overlay，后台 background/watch/watch-marks.ts）。
 // 稿子里的“观察的上限”是固定的 20 个（后台定的），这里只写出来，不给改。
 defineProps<{ settings: AdminSettings }>();
 </script>

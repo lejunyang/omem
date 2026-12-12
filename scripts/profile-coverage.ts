@@ -1,5 +1,5 @@
 /**
- * How well chats and people are profiled (src/sources/profile-coverage.ts), from a database opened
+ * How well chats and people are profiled (src/context/sources/profile-coverage.ts), from a database opened
  * read-only, so it may be pointed at a live one. Prints counts only, never a name.
  *
  *   node scripts/profile-coverage.ts [path/to/omem.db] [--days 14] [--unconfirmed 30] [--json]
@@ -10,7 +10,7 @@ process.removeAllListeners("warning");
 const { DatabaseSync } = await import("node:sqlite");
 const { homedir } = await import("node:os");
 const { join } = await import("node:path");
-const { profileCoverage } = await import("../src/sources/profile-coverage.ts");
+const { profileCoverage } = await import("../src/context/sources/profile-coverage.ts");
 
 const args = process.argv.slice(2);
 const opt = (name: string) => {

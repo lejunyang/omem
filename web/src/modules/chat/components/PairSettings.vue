@@ -1,24 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from "vue";
 import { toast } from "../../../store";
-import { useBackends, useSettings } from "../../../views/settings/ctx";
-import { aiPolicy, loadAiPolicy, aiText, type AiPick } from "../../../lib/ai-policy";
+import { useBackends, useSettings } from "../../settings/lib/ctx";
+import { aiPolicy, loadAiPolicy, aiText, type AiPick } from "../../agent/lib/ai-policy";
 import { loadPairDisplay, pairDisplay, pairingChange, type PairingSettings } from "../lib/pairing";
 import { settingsArea } from "../../../lib/caps";
-import AiPickRow from "../../../components/AiPickRow.vue";
-import SetCard from "../../../components/SetCard.vue";
-import SetRow from "../../../components/SetRow.vue";
-import UiCheckbox from "../../../components/UiCheckbox.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
-import UiSelect from "../../../components/UiSelect.vue";
+import AiPickRow from "../../agent/components/AiPickRow.vue";
+import SetCard from "../../settings/components/SetCard.vue";
+import SetRow from "../../settings/components/SetRow.vue";
+import UiCheckbox from "../../../ui/UiCheckbox.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 助手 → 自检与复盘 → Pair (`pairing`, docs/v2/pairing.md): a second agent beside the answering
+ * 设置 → 助手 → 自检与复盘 → Pair (`pairing`, docs/v2/loops/pairing.md): a second agent beside the answering
  * one. One preset (关 / 省 / 稳 / 自定义) decides 帮查 and 交卷检查; 盯着 and 双答 are never in a preset
  * and only open under 自定义. Each kind is one row with its switch, its own fields folded under it.
  * Which AI the first three use is their role on the Agent page; 双答 picks its second AI here.
  *
- * Saving: `PUT /api/settings` merges `pairing` part by part (src/auth/settings-sections.ts), but the whole
+ * Saving: `PUT /api/settings` merges `pairing` part by part (src/kernel/identity/settings-sections.ts), but the whole
  * object goes back every time with the one change applied. The preset is always sent: a fixed preset with
  * unchanged switches stays that preset; switching a kind is only offered under 自定义, sent as `custom`.
  */

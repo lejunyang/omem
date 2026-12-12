@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import RichText from "../../../components/RichText.vue";
+import RichText from "../../../ui/RichText.vue";
 import { CHECK_ITEMS, CHECK_RESULT, secondsText, type CheckItem, type PairMetaAll } from "../lib/pairing";
 
 /**
- * 交卷检查's own run (kind `pair-check`): the five items of roles/pair-checker.md as the checker handed
+ * 交卷检查's own run (kind `pair-check`): the five items of src/loops/chat/roles/pair-checker.md as the checker handed
  * them in, each “否” with its gap, basis and how much it matters, then whether the answer was revised.
  * All from the run's `output.pairing` (src/loops/chat/pair/pair-scout.ts `pairMeta` + `checkElapsedMs`).
  */

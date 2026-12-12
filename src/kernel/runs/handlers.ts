@@ -1,5 +1,5 @@
-import type { Run } from "../../agents/runs.ts";
-import { runKinds, type RunKind } from "../../agents/run-kinds.ts";
+import type { Run } from "../agent/run/runs.ts";
+import { runKinds, type RunKind } from "../agent/run/run-kinds.ts";
 import type { App } from "../../core/app.ts";
 import { modules, onModuleSync } from "../modules/sync.ts";
 

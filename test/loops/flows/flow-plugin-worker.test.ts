@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { stagePlugin } from "./flow-plugin-fixture.ts";
-import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/plugins/registry.ts";
-import { createRun, registerHandler, getRun, startWorker, stopWorker, updateQueuedRun } from "../../../src/agents/runs.ts";
-import { itemProgress } from "../../../src/agents/progress.ts";
+import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
+import { createRun, registerHandler, getRun, startWorker, stopWorker, updateQueuedRun } from "../../../src/kernel/agent/run/runs.ts";
+import { itemProgress } from "../../../src/loops/chat/progress.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowView, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 
 const app = testApp();
 const modes = ["isolated", "inprocess"] as const;

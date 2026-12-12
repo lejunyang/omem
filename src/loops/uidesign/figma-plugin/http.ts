@@ -1,12 +1,12 @@
 /**
- * HTTP for omem's Figma plugin (docs/v2/ui-design.md §9.3).
+ * HTTP for omem's Figma plugin (docs/v2/loops/ui-design.md §9.3).
  *
  * Two kinds of routes:
  * - the plugin's own channel (`pair`, `hello`, `poll`, `presence`, `result`): only a plugin token
  *   (`Authorization: Bearer ofp_…`, pairing.ts) counts; a login cookie, an API token or this machine's
  *   address do not. The plugin's page runs in an iframe whose origin is `null`, so these routes (and
  *   only these) answer CORS: `Access-Control-Allow-Origin: *` without credentials, preflight included.
- *   server/http.ts lets them past the general login check (`isFigmaPluginChannel`).
+ *   module/http.ts declares the channel routes that accept a plugin token.
  * - the account page's (`codes`, `pairings`): a logged-in person makes a pairing code, lists and revokes
  *   their own pairings. No CORS.
  */

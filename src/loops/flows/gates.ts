@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
-import { addItemEvent } from "../../items/store.ts";
-import { cancelAsk, createAsk, registerAskHandler } from "../../agents/asks.ts";
+import { addItemEvent } from "../../context/items/store.ts";
+import { cancelAsk, createAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
 import { readFlow, type FlowDefinition, type FlowStage } from "./definitions.ts";
 
 type Streak = { flowId: string; stageId: string; userId: string; count: number; askId?: string };

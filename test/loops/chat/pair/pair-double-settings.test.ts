@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema, configSchema, pairDoubleSchema } from "../../../../src/core/config.ts";
-import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
-import { runCommand } from "../../../../src/agents/commands.ts";
+import { settingsPatch } from "../../../../src/kernel/identity/settings-sections.ts";
+import { runCommand } from "../../../../src/loops/chat/commands.ts";
 import { consumeDoubleRequest, doubleRequestAllowed } from "../../../../src/loops/chat/pair/pair-double-request.ts";
-import { createThread, getThread } from "../../../../src/agents/threads.ts";
+import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { doubleAI } from "../../../../src/loops/chat/pair/pair-double-ai.ts";
-import { acquire, markOutOfQuota } from "../../../../src/agents/capacity.ts";
+import { acquire, markOutOfQuota } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { testApp } from "../../../helpers.ts";
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => apps.splice(0).forEach(app => app.db.close()));

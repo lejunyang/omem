@@ -4,14 +4,14 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { can } from "../../../auth/permissions.ts";
-import { findItem } from "../../../items/store.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { findItem } from "../../../context/items/store.ts";
 // Loaded at startup: the confirm card's handler must be there when someone confirms after a restart.
 import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, withSceneLinks, type UiProto } from "../protos/index.ts";
 import { promoteProto, protoStages, recordStage, settleProtoPromotion } from "../protos/promote.ts";
 
 /**
- * Prototypes for the web (docs/v2/ui-design.md §6): the list and one prototype with its versions, only
+ * Prototypes for the web (docs/v2/loops/ui-design.md §6): the list and one prototype with its versions, only
  * in the spaces the person may read; confirming (whoever started it or the brief's designer) and giving
  * one up (whoever started it, or the owner); turning a confirmed one into production code (whoever may
  * delegate coding there) and confirming its completion stages by hand. The prototype page itself is a

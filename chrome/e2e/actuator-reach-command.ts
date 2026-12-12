@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
-import type { ActuatorStep } from "../src/shared/bridge-protocol.ts";
+import type { ActuatorStep } from "../src/shared/bridge/bridge-protocol.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 import { waitCondition } from "./wait-condition.ts";
 

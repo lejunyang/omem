@@ -5,15 +5,15 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { operationRuleSchema, operationRulesSchema, type OperationRule } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
-import { listPlugins } from "../../plugins/registry.ts";
-import { commandGateDir } from "../../agents/command-gate.ts";
-import { currentRules, digest, saveOperationRules } from "../../agents/operation-policy.ts";
-import { listSkills } from "../../agents/specs.ts";
+import { listPlugins } from "../../kernel/modules/plugins/registry.ts";
+import { commandGateDir } from "../../kernel/agent/commands/command-gate.ts";
+import { currentRules, digest, saveOperationRules } from "../../kernel/agent/commands/operation-policy.ts";
+import { listSkills } from "../../kernel/agent/prompt/specs.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
-import { ASSIGNED_SWEEP_RULE } from "../../items/assigned-sweep.ts";
-import { saveRule } from "../../rules/store.ts";
-import { ruleInputSchema } from "../../rules/types.ts";
+import { ASSIGNED_SWEEP_RULE } from "../items/members/assigned-sweep.ts";
+import { saveRule } from "../../loops/rules/store.ts";
+import { ruleInputSchema } from "../../loops/rules/types.ts";
 
 const packRule = operationRuleSchema.pick({ id: true, title: true, match: true, action: true, approval: true }).strict();
 const manifestSchema = z.object({

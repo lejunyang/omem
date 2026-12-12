@@ -1,73 +1,78 @@
 import { modules, onModuleSync } from "../modules/sync.ts";
 import { HttpError } from "../../core/util.ts";
 
-const coreNames = [
-  "supervisor",
-  "commit-claim",
-  "item-follow",
-  "flow-reconcile",
-  "assistant",
-  "researcher",
-  "ingest",
-  "archivist",
-  "archive-rule-writer",
-  "ai-policy-writer",
-  "wiki-planner",
-  "wiki-writer",
-  "wiki-linter",
-  "wiki-organizer",
-  "wiki-checker",
-  "heartbeat",
-  "dreamer",
-  "coder",
-  "reviewer",
-  "tutor",
-  "brief",
-  "curator",
-  "triager",
-  "distiller",
-  "distill-scout",
-  "file-scout",
-  "miss-scout",
-  "asks-writer",
-  "summarizer",
-  "memory-reviewer",
-  "note-reviewer",
-  "memory-organizer",
-  "skill-organizer",
-  "coach",
-  "gatekeeper",
-  "front-desk",
-  "pair-scout",
-  "pair-checker", "pair-watcher",
-  "guest",
-  "review-business",
-  "review-arch",
-  "review-style",
-  "review-history",
-  "review-simplify",
-  "review-lead",
-  "replay-judge",
-  "eval-judge",
-  "kb-scout",
-  "req-splitter",
-  "business-analyst",
-  "tech-designer",
-  "mention-triage",
-  "work-state",
-  "listen-coach",
-  "outcome-reviewer",
-  "first-look",
-  "tab-organizer",
-  "listen-triage",
+// 角色的登记顺序不随目录调整。这里只定位常驻角色，可关闭模块的角色仍由清单提供。
+const coreRoles = [
+  ["supervisor", "loops/supervise"],
+  ["commit-claim", "loops/flows"],
+  ["item-follow", "loops/flows"],
+  ["flow-reconcile", "loops/flows"],
+  ["assistant", "loops/chat"],
+  ["researcher", "loops/chat"],
+  ["ingest", "context/sources"],
+  ["archivist", "context/sources"],
+  ["archive-rule-writer", "context/sources"],
+  ["ai-policy-writer", "kernel/agent"],
+  ["wiki-planner", "context/wiki"],
+  ["wiki-writer", "context/wiki"],
+  ["wiki-linter", "context/wiki"],
+  ["wiki-organizer", "context/wiki"],
+  ["wiki-checker", "context/wiki"],
+  ["heartbeat", "loops/supervise"],
+  ["dreamer", "context/memory"],
+  ["coder", "loops/coding"],
+  ["reviewer", "loops/coding"],
+  ["tutor", "loops/learn"],
+  ["brief", "loops/supervise"],
+  ["curator", "loops/intake"],
+  ["triager", "context/sources"],
+  ["distiller", "context/wiki"],
+  ["distill-scout", "context/wiki"],
+  ["file-scout", "context/wiki"],
+  ["miss-scout", "context/wiki"],
+  ["asks-writer", "context/search"],
+  ["summarizer", "loops/chat"],
+  ["memory-reviewer", "context/memory"],
+  ["note-reviewer", "context/memory"],
+  ["memory-organizer", "context/memory"],
+  ["skill-organizer", "context/skills"],
+  ["coach", "loops/improve"],
+  ["gatekeeper", "loops/chat"],
+  ["front-desk", "loops/chat"],
+  ["pair-scout", "loops/chat"],
+  ["pair-checker", "loops/chat"],
+  ["pair-watcher", "loops/chat"],
+  ["guest", "loops/chat"],
+  ["review-business", "loops/coding"],
+  ["review-arch", "loops/coding"],
+  ["review-style", "loops/coding"],
+  ["review-history", "loops/coding"],
+  ["review-simplify", "loops/coding"],
+  ["review-lead", "loops/coding"],
+  ["replay-judge", "loops/improve"],
+  ["eval-judge", "loops/improve"],
+  ["kb-scout", "adapters/channels/lark"],
+  ["req-splitter", "loops/coding"],
+  ["business-analyst", "loops/coding"],
+  ["tech-designer", "loops/designs"],
+  ["mention-triage", "loops/mentions"],
+  ["work-state", "context/work"],
+  ["listen-coach", "loops/intake"],
+  ["outcome-reviewer", "loops/improve"],
+  ["first-look", "loops/rules"],
+  ["tab-organizer", "adapters/remote"],
+  ["listen-triage", "loops/intake"],
 ] as const;
+const coreNames = coreRoles.map(([name]) => name);
+const coreFiles = new Map<string, URL>(coreRoles.map(([name, dir]) => [name, new URL(`../../${dir}/roles/${name}.md`, import.meta.url)]));
+coreFiles.set("_common", new URL("./roles/_common.md", import.meta.url));
 export interface ModuleRoles {}
 export type RoleName = (typeof coreNames)[number] | keyof ModuleRoles;
 export const roleNames: RoleName[] = [...coreNames];
 
 /**
  * The built-in roles by what they are for, in the order the Agent page lists them. Every role is in
- * exactly one group (test/role-groups.test.ts); a new role goes into the group of its use.
+ * exactly one group (test/kernel/agent/role-groups.test.ts); a new role goes into the group of its use.
  */
 const coreGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "research", title: "调研", roles: ["researcher"] },
@@ -105,6 +110,12 @@ export function moduleRoleFile(name: string) {
   const id = disabled.get(name);
   if (id) throw new HttpError(404, `模块 ${id} 已关闭，不能使用角色 ${name}`);
   return files.get(name);
+}
+
+export function roleFile(name: string) {
+  const file = moduleRoleFile(name) ?? coreFiles.get(name);
+  if (!file) throw new HttpError(400, `未知角色：${name}`);
+  return file;
 }
 
 onModuleSync(enabled => {

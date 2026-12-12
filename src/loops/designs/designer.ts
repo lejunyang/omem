@@ -1,10 +1,10 @@
 import type { App } from "../../core/app.ts";
-import type { Run } from "../../agents/runs.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
 import { designMarkdown } from "./render.ts";
 import { getDesign, type Design } from "./store.ts";
 
 /**
- * The owner's own design, before coding (docs/v2/coding-plan.md §3): `tech-designer` investigates in the
+ * The owner's own design, before coding (docs/v2/loops/coding/coding-plan.md §3): `tech-designer` investigates in the
  * delegation's workspace (read-only) and hands in the design with submit_design, which writes into
  * the design the run is bound to (`run.input.designId`). When it is called, how the owner confirms
  * and how coding goes on afterwards is the delegation's business; this only runs the role.
@@ -16,7 +16,7 @@ export async function runDesigner(app: App, o: {
   /** The session that wrote the last version (a comment is worked in where it was written); none: a new one. */
   resumeSessionId?: string;
 }): Promise<{ design: Design | null; text: string; ai: { profile: string; model?: string; effort?: string }; sessionId?: string }> {
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   // Bound by the run's input (an assessment), or as the design of the delegation the run is a round of.
   const root = String((o.run.input as { continueFrom?: string }).continueFrom ?? o.run.id);
   if ((o.run.input as { designId?: string }).designId !== o.design.id && o.design.workId !== root) throw new Error(`运行 ${o.run.id} 没有绑定方案 ${o.design.id}`);

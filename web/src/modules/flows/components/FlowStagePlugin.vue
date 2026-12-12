@@ -8,7 +8,7 @@ import { evidenceTarget, gateAnswer, pluginSignal, signalState, type FlowHooks, 
 import { flowHooks } from "../lib/flow-hooks-api";
 import { refAction } from "../../../lib/refs";
 import { relTime } from "../../../store";
-import Markdown from "../../../components/Markdown.vue";
+import Markdown from "../../../ui/Markdown.vue";
 
 /**
  * What a plugin does on one stage of an item's flow (docs/v2/plugins.md): the signal it waits for and

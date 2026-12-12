@@ -1,5 +1,5 @@
 /**
- * Pairing omem's Figma plugin with a person (docs/v2/ui-design.md §9.3): on the account page a person
+ * Pairing omem's Figma plugin with a person (docs/v2/loops/ui-design.md §9.3): on the account page a person
  * makes a short code, pastes it into the plugin, and the plugin trades it for a token of its own. Only
  * hashes are kept (table `uidesign_figma_plugins`): a code lives ten minutes and is good once; a token
  * stands for that person until it is revoked. The plugin's channel (channel.ts) accepts these tokens

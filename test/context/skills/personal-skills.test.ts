@@ -1,16 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { updateRoleMeta } from "../../../src/agents/builtin-roles.ts";
+import { updateRoleMeta } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { deletePersonalSkill, findPersonalSkill, listPersonalSkills, PERSONAL_SKILL_LIMITS, personalSkillLines, personalSkillsDir, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../../../src/context/skills/personal-skills.ts";
 import { loadSkillGroups, saveSkillGroups } from "../../../src/context/skills/skill-groups.ts";
-import { findSkill, listSkills, saveAgentSpec, saveSkill, splitFrontmatter } from "../../../src/agents/specs.ts";
+import { findSkill, listSkills, saveAgentSpec, saveSkill, splitFrontmatter } from "../../../src/kernel/agent/prompt/specs.ts";
 import { fileHistory } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createApiToken, createUser, OWNER } from "../../../src/core/users.ts";
-import { setAssist } from "../../../src/core/member-assist.ts";
-import { BROWSER_STEPS_FILE } from "../../../src/remote/browser-steps.ts";
-import { profilesRoot, renameProfile } from "../../../src/remote/profiles.ts";
+import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
+import { BROWSER_STEPS_FILE } from "../../../src/adapters/remote/browser/browser-steps.ts";
+import { profilesRoot, renameProfile } from "../../../src/adapters/remote/profiles.ts";
 import { testApp } from "../../helpers.ts";
 
 const sample = (name: string) => ({ name, description: "整理周报", body: "先按项目分段" });
@@ -190,7 +190,7 @@ it("finds profile references in the caller's nested skill files without exposing
 });
 
 it("isolates personal skill HTTP reads and keeps writes and take-back owner-only until capability integration", async () => {
-  const { startServer } = await import("../../../src/server/http.ts");
+  const { startServer } = await import("../../../src/app/http/server.ts");
   const app = testApp();
   createUser(app, { id: "xiaowang", name: "小王" });
   createUser(app, { id: "xiaolin", name: "小林", role: "admin" });

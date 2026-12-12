@@ -16,9 +16,9 @@ const { existsSync, readFileSync } = await import("node:fs");
 const { join } = await import("node:path");
 const { App } = await import("../src/core/app.ts");
 const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-const { upsertSource } = await import("../src/sources/store.ts");
-const { search } = await import("../src/search/search.ts");
-const { embedPending } = await import("../src/search/embeddings.ts");
+const { upsertSource } = await import("../src/context/sources/store.ts");
+const { search } = await import("../src/context/search/search.ts");
+const { embedPending } = await import("../src/context/search/vectors/embeddings.ts");
 const { all } = await import("../src/core/db.ts");
 
 const args = process.argv.slice(2);
@@ -90,5 +90,5 @@ const n = queries.length;
 const pct = (x: number) => ((100 * x) / n).toFixed(2);
 const mode = (vectorOnly ? "vector" : vector ? "fts+vector (RRF)" : "fts") + (rerank ? ` + rerank top ${app.config.rerank.top}` : "");
 // The vector lane's index after the run: a space searched through its graph keeps eight bytes a row in memory instead of its codes.
-const { readProcessStats } = await import("../src/search/read-process.ts");
+const { readProcessStats } = await import("../src/context/search/read-process.ts");
 console.log(JSON.stringify({ mode, queries: n, "nDCG@10": pct(ndcg), "Recall@10": pct(r10), "Recall@50": pct(r50), "MRR@10": pct(mrr), avgMs: (ms / n).toFixed(1), ...(vector ? { vectorIndex: readProcessStats(app).vector } : {}) }));

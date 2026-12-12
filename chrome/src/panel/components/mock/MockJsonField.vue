@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { MockJson } from "../../../shared/mock-set";
-import { jsonText } from "../../../shared/mock-view";
+import type { MockJson } from "../../../shared/mock/mock-set";
+import { jsonText } from "../../../shared/mock/panel/mock-view";
 
 // 变体的响应体、补丁的 JSON 编辑：等宽、带行号；输入时校验，合法才交回去（不合法时草稿里还是上一份合法的值，
 // 下面一行红字写第几行出错）。非 JSON 的响应体（纯文本）原样当字符串存：allowText 时不报错。
