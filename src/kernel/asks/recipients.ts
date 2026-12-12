@@ -35,7 +35,7 @@ type RecipientRow = { user_id: string; context: string | null };
 
 export function addressedTo(app: App, row: RecipientRow, userId: string) {
   const policy = JSON.parse(row.context ?? "{}").answerPolicy as AnswerPolicy | undefined;
-  if (policy?.decision.action === "space.manage") return eligible(app, policy, userId);
+  if (policy && !("ownerId" in policy.decision)) return eligible(app, policy, userId);
   return row.user_id === userId || (!!policy && eligible(app, policy, userId));
 }
 

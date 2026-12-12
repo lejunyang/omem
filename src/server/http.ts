@@ -1634,11 +1634,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/evolution/:id", async (req) => (await import("../agents/evolution.ts")).evolutionDetail(app, (req.params as { id: string }).id));
   server.post("/api/evolution/:id/:action", async (req) => {
     const p = req.params as { id: string; action: string };
-    return (await import("../agents/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
+    return (await import("../agents/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action), who(req));
   });
   // A person's skill offered to the team may be adopted with another name, text or place, and declined with a word for them.
-  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, "owner", (await import("../agents/proposals.ts")).shareChange.parse(req.body ?? {})));
-  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, "owner", z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
+  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, who(req), (await import("../agents/proposals.ts")).shareChange.parse(req.body ?? {})));
+  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, who(req), z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
   server.post("/api/my/skills/:name/share", async (req) => {
     const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
     return (await import("../context/skills/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);
@@ -3265,7 +3265,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个提问");
     if (a.status !== "pending") throw new HttpError(409, "这个提问已经结束了");
     // A sync conflict card may simply lapse: the worktree stays as it is (the owner or the assistant already dealt with it).
-    const handler = one<{ h: string | null }>(app.db, "select json_extract(context, '$.handler') h from asks where id = ?", id)?.h;
+    const handler = a.handler;
     if (handler && handler !== "code-sync") throw new HttpError(409, "这是流程或交办等着的决定，在它的卡片或页面上回答");
     lapseAsk(app, id, "本人说不用了");
     return getAsk(app, id);
@@ -3273,11 +3273,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // The owner (or the assistant on their word) restates a waiting question in sections: the card is
   // redrawn in place. A coding task's card keeps its record: the restated part is the task's question.
   server.post("/api/asks/:id/question", async (req) => {
-    const { getAsk, reviseAsk } = await import("../agents/asks.ts");
+    const { addressedAsk, reviseAsk } = await import("../agents/asks.ts");
     const { checkBrief } = await import("../agents/brief.ts");
     const id = (req.params as { id: string }).id;
-    const a = getAsk(app, id);
+    const a = addressedAsk(app, id, who(req));
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个提问");
+    if (a.handler === "skill-share") throw new HttpError(409, "技能正文由提议人确认，修改请重新提交");
     const question = q(z.object({ question: z.string().trim().min(1).max(6000) }), req.body).question;
     checkBrief(question, "问题");
     const c = one<{ handler: string | null; workId: string | null; seq: number | null }>(app.db, "select json_extract(context, '$.handler') handler, json_extract(context, '$.workId') workId, json_extract(context, '$.seq') seq from asks where id = ?", id);
@@ -3305,12 +3306,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
         throw new HttpError(404, "看不了这组内容：它属于别人的对话，你没有查看那次对话的权限。需要的话请发起对话的人转给你。");
       return { type: "view", view: { id: v.id, runId: v.run_id, conversationId: v.conversation_id, title: v.title, components: JSON.parse(v.components), createdAt: v.created_at } };
     }
-    const { getAsk, draftOf } = await import("../agents/asks.ts");
-    const a = getAsk(app, id);
-    if (a.userId !== who(req)) throw new HttpError(404, "没有这个内容");
+    const { addressedAsk, draftOf } = await import("../agents/asks.ts");
+    const a = addressedAsk(app, id, who(req));
     // A change the assistant made to how it works: the full before/after, already decoded and with keys left out.
     const change = a.handler === "behavior-change" ? (await import("../agents/behavior-changes.ts")).behaviorChangeView(app, id) : null;
-    return { type: "ask", ask: { ...a, draft: draftOf(app, id), ...(a.askedBy ? { askedByName: userName(app, a.askedBy) } : {}) }, ...(change ? { change } : {}) };
+    return { type: "ask", ask: { ...a, draft: a.userId === who(req) ? draftOf(app, id) : null, ...(a.askedBy ? { askedByName: userName(app, a.askedBy) } : {}) }, ...(change ? { change } : {}) };
   });
 
   server.get("/api/approvals/ladder", async () => [...new Set([...app.config.approvals.tools, ...(app.config.approvals.report ?? [])])].map((tool) => ({ tool, rung: toolAlwaysApproves(tool) ? "ask" : rungOf(app, tool), streak: approvalStreak(app, tool) })));
