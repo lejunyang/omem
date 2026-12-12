@@ -7,10 +7,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Command, Option } from "commander";
 import "./agents/jobs.ts";
-import { ask, scheduleIngest, scheduleSpaceSync, type PageBrief } from "./agents/jobs.ts";
+import { ask, scheduleIngest, type PageBrief } from "./agents/jobs.ts";
 import { createMcpServer } from "./agents/mcp-server.ts";
 import { listAgentProfiles } from "./agents/runner.ts";
 import { cancelRun, createRun, getRun, waitForAnswerRun, waitForRun, type Run } from "./agents/runs.ts";
+import { OWNER } from "./core/users.ts";
 import { callTool, contextToolNames, mcpTools, toolSchemas } from "./agents/tools.ts";
 import { toolArgs } from "./agents/tool-cli.ts";
 import { ROLE_TOOLS } from "./agents/tool-help.ts";
@@ -113,12 +114,12 @@ function abortQuiet(booted: { server: { close(): unknown } } | null) {
   } catch {}
 }
 
-async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<Run[] | { runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
+async function runJob(make: (app: App, userId: string) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<Run[] | { runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
   const local = open();
   const remote = await runningServer(local);
   const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
   const app = booted?.app ?? local;
-  const requested = await make(app);
+  const requested = await make(app, OWNER);
   const created = Array.isArray(requested) ? requested[0] : requested;
   const remaining = Array.isArray(requested) ? requested.slice(1) : [];
   if ("reply" in created && created.reply) {
@@ -544,7 +545,7 @@ program
   .option("--label <name>", "令牌标签", "web")
   .action(async (o) => {
     const { localUrls, serviceRunning } = await import("./core/peers.ts");
-    const { createApiToken, OWNER } = await import("./core/users.ts");
+    const { createApiToken } = await import("./core/users.ts");
     const app = open();
     const urls = localUrls(app);
     if (!urls.length) {
@@ -1131,7 +1132,7 @@ program
   .option("-s, --space <id>", "空间", "personal")
   .option("-c, --conversation <id>", "延续对话")
   .action(async (question: string[], o) => {
-    await runJob((app) => ask(app, { text: question.join(" "), spaceId: o.space, conversationId: o.conversation, channel: "cli" }), { answer: true });
+    await runJob((app, userId) => ask(app, { userId, text: question.join(" "), spaceId: o.space, conversationId: o.conversation, channel: "cli" }), { answer: true });
   });
 
 const plugin = program.command("plugin").description("插件：打成场景包、列出、安装（本地目录、npm 包或 GitHub tag，源码先确认再构建）、链接开发目录、更新、删除、启用和停用（docs/v2/plugins.md）");
@@ -1364,7 +1365,7 @@ wiki
   .option("-f, --focus <text>", "重点或用户")
   .option("--no-write", "只规划不写")
   .action(async (sp, o) => {
-    const r = await runJob((app) => generateWiki(app, { spaceId: sp, focus: o.focus, autoWrite: o.write }), { stream: false, children: true });
+    const r = await runJob((app, userId) => generateWiki(app, { userId, spaceId: sp, focus: o.focus, autoWrite: o.write }), { stream: false, children: true });
     console.log((r.output as { summary?: string }).summary ?? "");
   });
 wiki
@@ -1376,14 +1377,14 @@ wiki
   .option("--entry <paths...>", "调查入口")
   .action(async (sp, slug, o) => {
     const brief: PageBrief = { slug, title: o.title, kind: "guide", question: o.question, outline: o.outline, entry_points: o.entry ?? [] };
-    const r = await runJob((app) => createRun(app, { kind: "wiki-write", spaceId: sp, title: `写作：${o.title}`, input: { brief } }), { stream: false });
+    const r = await runJob((app, userId) => createRun(app, { userId, kind: "wiki-write", spaceId: sp, title: `写作：${o.title}`, input: { brief } }), { stream: false });
     console.log((r.output as { summary?: string }).summary ?? "");
   });
 wiki
   .command("lint <space>")
   .description("检查并修正引用材料已变化的页面")
   .action(async (sp) => {
-    const r = await runJob((app) => createRun(app, { kind: "wiki-lint", spaceId: sp, title: "检查受影响页面" }), { stream: false });
+    const r = await runJob((app, userId) => createRun(app, { userId, kind: "wiki-lint", spaceId: sp, title: "检查受影响页面" }), { stream: false });
     console.log((r.output as { summary?: string }).summary ?? "");
   });
 wiki
@@ -1398,7 +1399,7 @@ wiki
   .command("organize <space>")
   .description("把顶层散落、挤在一个目录里的页面整理进合适的目录（wiki-organizer 角色）")
   .action(async (sp) => {
-    const r = await runJob((app) => createRun(app, { kind: "wiki-organize", spaceId: sp, title: "整理 Wiki 目录" }), { stream: false });
+    const r = await runJob((app, userId) => createRun(app, { userId, kind: "wiki-organize", spaceId: sp, title: "整理 Wiki 目录" }), { stream: false });
     console.log((r.output as { summary?: string }).summary ?? "");
   });
 wiki
@@ -1459,7 +1460,7 @@ program
   .action(async (sp, task: string[], o) => {
     const repos = o.repos ? String(o.repos).split(",").map((s) => s.trim()).filter(Boolean) : undefined;
     const fromBranches = o.fromBranch ? Object.fromEntries((repos ?? [sp]).map((id) => [id, String(o.fromBranch)])) : undefined;
-    const r = await runJob((app) => createRun(app, { kind: "code", spaceId: sp, title: task.join(" ").slice(0, 80), input: { task: task.join(" "), checkCommand: o.check, repos, fromBranches } }), { stream: false });
+    const r = await runJob((app, userId) => createRun(app, { userId, kind: "code", spaceId: sp, title: task.join(" ").slice(0, 80), input: { task: task.join(" "), checkCommand: o.check, repos, fromBranches } }), { stream: false });
     const out = r.output as { diffStat?: string; review?: string; verdict?: string };
     console.log(`${out.diffStat ?? ""}\n\n${out.review ?? ""}\n\n结论：${out.verdict ?? r.status}\n运行 id：${r.id}`);
   });
@@ -1476,7 +1477,7 @@ program
   .action(async (sp: string, branch: string, o) => {
     const repos = o.repos ? String(o.repos).split(",").map((s) => s.trim()).filter(Boolean) : [sp];
     const { createBranchReview } = await import("./agents/code.ts");
-    const r = await runJob((app) => createBranchReview(app, { space: sp, repos, branch, base: o.base, task: o.task, reviewTier: o.tier, fetch: o.fetch, readSpaces: o.read ? String(o.read).split(",").map((s) => s.trim()).filter(Boolean) : undefined }), { stream: false });
+    const r = await runJob((app, userId) => createBranchReview(app, { space: sp, repos, branch, base: o.base, task: o.task, reviewTier: o.tier, fetch: o.fetch, readSpaces: o.read ? String(o.read).split(",").map((s) => s.trim()).filter(Boolean) : undefined }, null, userId), { stream: false });
     const out = r.output as { diffStat?: string; review?: string; verdict?: string; reviewLead?: { summary?: string } };
     console.log(`${out.diffStat ?? ""}\n\n${out.review ?? ""}\n\n${out.reviewLead?.summary ? `负责人：${out.reviewLead.summary}\n` : ""}结论：${out.verdict ?? r.status}\n运行 id：${r.id}`);
   });
@@ -2243,7 +2244,6 @@ program
     } finally { app.db.close(); }
   });
 
-void scheduleSpaceSync;
 program.parseAsync().catch((e) => {
   console.error(e.message ?? e);
   process.exit(1);
