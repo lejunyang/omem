@@ -1,13 +1,13 @@
 import { afterAll, expect, it } from "vitest";
-import { run } from "../src/core/db.ts";
-import { createApiToken, createUser } from "../src/core/users.ts";
-import { pairingInsights, pairingSql } from "../src/insights/pairing.ts";
-import { closeReadProcess } from "../src/search/read-process.ts";
-import { startServer } from "../src/server/http.ts";
-import { answerNote } from "../src/channels/lark-bot.ts";
-import { PAIR_LABELS } from "../src/agents/pair-labels.ts";
-import { testApp } from "./helpers.ts";
-import { sqlitePlan } from "./db-backends.ts";
+import { run } from "../../../src/core/db.ts";
+import { createApiToken, createUser } from "../../../src/core/users.ts";
+import { pairingInsights, pairingSql } from "../../../src/loops/insights/pairing.ts";
+import { closeReadProcess } from "../../../src/search/read-process.ts";
+import { startServer } from "../../../src/server/http.ts";
+import { answerNote } from "../../../src/channels/lark-bot.ts";
+import { PAIR_LABELS } from "../../../src/agents/pair-labels.ts";
+import { testApp } from "../../helpers.ts";
+import { sqlitePlan } from "../../db-backends.ts";
 
 const app = testApp(), from = "2026-12-01T00:00:00.000Z", to = "2026-12-02T00:00:00.000Z", at = "2026-12-01T12:00:00.000Z";
 const server = await startServer(app, { port: 0, quiet: true });

@@ -10,7 +10,7 @@ import { saveAgentSpec } from "../../src/agents/specs.ts";
 import { roleGroupOf, upkeepRoles } from "../../src/core/config.ts";
 import { defaultSchedule, ensureDefaultSchedules, listSchedules, scheduleLabels, triggerSchedule } from "../../src/core/scheduler.ts";
 import { modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
-import { sceneOf } from "../../src/insights/scenes.ts";
+import { sceneOf } from "../../src/loops/insights/scenes.ts";
 import { testApp } from "../helpers.ts";
 
 declare module "../../src/agents/run-kinds.ts" {

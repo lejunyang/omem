@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { all, one, run } from "../src/core/db.ts";
-import { searchFunnel } from "../src/insights/search-funnel.ts";
-import { pruneSearchLog } from "../src/search/search-log.ts";
-import { movePages, writePage } from "../src/wiki/store.ts";
-import { testApp } from "./helpers.ts";
+import { all, one, run } from "../../../src/core/db.ts";
+import { searchFunnel } from "../../../src/loops/insights/search-funnel.ts";
+import { pruneSearchLog } from "../../../src/search/search-log.ts";
+import { movePages, writePage } from "../../../src/wiki/store.ts";
+import { testApp } from "../../helpers.ts";
 
 const day = 86400_000;
 const at = Date.now();

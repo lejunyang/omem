@@ -1,14 +1,14 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
-import { runKinds } from "../src/agents/run-kinds.ts";
-import { all, run } from "../src/core/db.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { addMember, createUser, removeMember } from "../src/core/users.ts";
-import { sceneOf, scenes, sceneTable } from "../src/insights/scenes.ts";
-import { clearInsightsCache, DAILY_SQL, exportInsights, insightRecords, insights, normalizeFilters, type Filters } from "../src/insights/insights.ts";
-import { testApp } from "./helpers.ts";
-import { queryPlan } from "./db-backends.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { runKinds } from "../../../src/agents/run-kinds.ts";
+import { all, run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
+import { sceneOf, scenes, sceneTable } from "../../../src/loops/insights/scenes.ts";
+import { clearInsightsCache, DAILY_SQL, exportInsights, insightRecords, insights, normalizeFilters, type Filters } from "../../../src/loops/insights/insights.ts";
+import { testApp } from "../../helpers.ts";
+import { queryPlan } from "../../db-backends.ts";
+import { upsertItem } from "../../../src/items/store.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true }); } });

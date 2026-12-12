@@ -6,7 +6,7 @@ import { readerAccess } from "../src/auth/chat-readers.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { beginSearchLog, recordSearch } from "../src/search/search-log.ts";
-import { searchMisses } from "../src/insights/search-funnel.ts";
+import { searchMisses } from "../src/loops/insights/search-funnel.ts";
 import { searchRun } from "../src/search/trace.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun } from "../src/agents/runs.ts";

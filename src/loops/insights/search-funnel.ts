@@ -1,5 +1,5 @@
-import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
 
 export type SearchRange = { from: string; to: string; spaces: string[] | null; userId?: string };
 export type FunnelKind = "page" | "memory" | "definition";

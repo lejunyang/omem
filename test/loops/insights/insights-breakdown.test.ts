@@ -1,10 +1,10 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
-import { run } from "../src/core/db.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { addMember, createUser } from "../src/core/users.ts";
-import { clearInsightsCache, insightBreakdown, insightRecords, type Filters } from "../src/insights/insights.ts";
-import { testApp } from "./helpers.ts";
+import { run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
+import { clearInsightsCache, insightBreakdown, insightRecords, type Filters } from "../../../src/loops/insights/insights.ts";
+import { testApp } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true }); } });
