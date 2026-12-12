@@ -5,7 +5,7 @@ import { itemAccess, requireItem } from "../items/access.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { canWrite, OWNER } from "../../core/users.ts";
+import { canWrite } from "../../core/users.ts";
 import { all, one, tx } from "../../core/db.ts";
 import { HttpError, json } from "../../core/util.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -182,8 +182,7 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
       note: z.string().trim().max(300).optional(),
     }).safeParse(req.body ?? {});
     if (!b.success) throw new HttpError(400, `参数错误：${b.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);
-    // The fallback collection agent runs as the owner.
-    if (b.data.query !== undefined && who(req) !== OWNER) throw new HttpError(403, "只有本人能修改 Agent 的采集指令");
+    // Changes to text sent to the collector bind the next round to this editor's account.
     const { note, name, ...rest } = b.data;
     return defineMetric(app, { id: m.id, name: name ?? m.name, ...rest, ...(note !== undefined ? { ownerNote: note } : {}) }, { by: "owner", userId: who(req) });
   });
