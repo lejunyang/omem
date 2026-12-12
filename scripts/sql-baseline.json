@@ -221,10 +221,10 @@
         "src/evals/cases.ts": 2,
         "src/loops/flows/blocker-facts.ts": 2,
         "src/loops/flows/delivery.ts": 1,
-        "src/loops/flows/engine.ts": 3,
+        "src/loops/flows/engine.ts": 1,
         "src/loops/flows/follow/evidence.ts": 1,
         "src/loops/flows/follow/places.ts": 1,
-        "src/loops/flows/follow/index.ts": 9,
+        "src/loops/flows/follow/index.ts": 1,
         "src/loops/flows/http.ts": 1,
         "src/loops/flows/objects.ts": 2,
         "src/loops/flows/reconcile.ts": 5,
@@ -327,7 +327,10 @@
         "src/kernel/db/migrations/0111-0147.ts": 1,
         "src/kernel/db/migrations/0150-0183.ts": 6,
         "src/kernel/db/migrations/0202-0221.ts": 1,
-        "src/kernel/db/migrations/0223-0279.ts": 1
+        "src/kernel/db/migrations/0223-0279.ts": 1,
+        "src/loops/flows/engine/questions.ts": 1,
+        "src/loops/flows/engine/view.ts": 1,
+        "src/loops/flows/follow/sources.ts": 8
       }
     },
     "json": {
@@ -355,11 +358,12 @@
         "src/kernel/db/migrations/0150-0183.ts": 2,
         "src/core/message-origins.ts": 1,
         "src/core/notify-reactions.ts": 1,
-        "src/loops/flows/engine.ts": 3,
+        "src/loops/flows/engine.ts": 1,
         "src/items/notice-actions.ts": 1,
         "src/sources/ingest-homing.ts": 1,
         "src/sources/work.ts": 2,
-        "src/loops/studies/service.ts": 1
+        "src/loops/studies/service.ts": 1,
+        "src/loops/flows/engine/execution.ts": 2
       }
     },
     "json_extract": {
@@ -527,10 +531,10 @@
         "src/loops/flows/blocker-review.ts": 4,
         "src/loops/flows/commits.ts": 2,
         "src/loops/flows/delivery.ts": 2,
-        "src/loops/flows/engine.ts": 4,
+        "src/loops/flows/engine.ts": 1,
         "src/loops/flows/follow/budget.ts": 1,
         "src/loops/flows/follow/findings.ts": 1,
-        "src/loops/flows/follow/index.ts": 4,
+        "src/loops/flows/follow/index.ts": 2,
         "src/loops/flows/http.ts": 2,
         "src/loops/flows/objects.ts": 3,
         "src/loops/flows/owner-turn.ts": 1,
@@ -621,7 +625,11 @@
         "src/wiki/distill.ts": 10,
         "src/wiki/miss-leads.ts": 2,
         "src/wiki/miss-scout.ts": 1,
-        "src/wiki/questions.ts": 2
+        "src/wiki/questions.ts": 2,
+        "src/loops/flows/engine/advance.ts": 1,
+        "src/loops/flows/engine/execution.ts": 1,
+        "src/loops/flows/engine/view.ts": 1,
+        "src/loops/flows/follow/sources.ts": 2
       }
     },
     "json_each": {
@@ -692,11 +700,13 @@
         "src/evals/run.ts": 1,
         "src/evals/turns.ts": 1,
         "src/loops/flows/blocker-facts.ts": 2,
-        "src/loops/flows/engine.ts": 4,
+        "src/loops/flows/engine/questions.ts": 1,
+        "src/loops/flows/engine/view.ts": 3,
+        "src/loops/flows/follow/sources.ts": 1,
         "src/loops/flows/follow/evidence.ts": 2,
         "src/loops/flows/follow/findings.ts": 2,
         "src/loops/flows/follow/places.ts": 1,
-        "src/loops/flows/follow/index.ts": 2,
+        "src/loops/flows/follow/index.ts": 1,
         "src/loops/flows/http.ts": 4,
         "src/loops/flows/owner-turn.ts": 1,
         "src/loops/flows/plugins/gates.ts": 2,
@@ -845,7 +855,7 @@
         "src/core/notify.ts": 5,
         "src/core/pull-repos.ts": 1,
         "src/core/pull.ts": 2,
-        "src/loops/flows/engine.ts": 3,
+        "src/loops/flows/engine.ts": 1,
         "src/loops/flows/objects.ts": 1,
         "src/items/notice-actions.ts": 1,
         "src/items/today-time.ts": 1,
@@ -858,7 +868,8 @@
         "src/sources/ingest-homing.ts": 1,
         "src/sources/work.ts": 3,
         "src/loops/studies/service.ts": 1,
-        "src/wiki/miss-scout.ts": 2
+        "src/wiki/miss-scout.ts": 2,
+        "src/loops/flows/engine/execution.ts": 2
       }
     },
     "json_patch": {
@@ -895,7 +906,7 @@
         "src/kernel/db/migrations/0001-0025.ts": 1,
         "src/kernel/db/migrations/0026-0065.ts": 2,
         "src/core/notify.ts": 3,
-        "src/loops/flows/engine.ts": 1,
+        "src/loops/flows/engine/advance.ts": 1,
         "src/items/materials.ts": 1,
         "src/items/today.ts": 1
       }
@@ -947,7 +958,7 @@
         "src/auth/run-scope.ts": 1,
         "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/core/message-origins.ts": 1,
-        "src/loops/flows/engine.ts": 1,
+        "src/loops/flows/engine/view.ts": 1,
         "src/loops/insights/learning-digest.ts": 1,
         "src/situations/schema.ts": 1
       }
@@ -1305,7 +1316,7 @@
         "src/data/omem-usage.ts": 2,
         "src/evals/cases.ts": 1,
         "src/evals/run.ts": 2,
-        "src/loops/flows/engine.ts": 2,
+        "src/loops/flows/engine.ts": 1,
         "src/loops/flows/follow/findings.ts": 1,
         "src/loops/flows/follow/places.ts": 2,
         "src/loops/flows/gates.ts": 2,
@@ -1375,7 +1386,8 @@
         "src/wiki/migrate.ts": 1,
         "src/wiki/store.ts": 1,
         "src/wiki/upkeep.ts": 1,
-        "src/wiki/verify.ts": 2
+        "src/wiki/verify.ts": 2,
+        "src/loops/flows/engine/advance.ts": 1
       }
     },
     "returning": {
@@ -1429,7 +1441,7 @@
         "src/core/sql-driver/import-sqlite.ts": 3,
         "src/loops/designs/store.ts": 3,
         "src/evals/turns.ts": 1,
-        "src/loops/flows/follow/index.ts": 1,
+        "src/loops/flows/follow/sources.ts": 1,
         "src/items/change-deadline.ts": 1,
         "src/items/provider-schema.ts": 1,
         "src/items/providers.ts": 1,
@@ -1475,7 +1487,7 @@
         "src/core/sql-dialect/index.ts": 1,
         "src/core/sql-dialect/lexer.ts": 1,
         "src/loops/flows/follow/places.ts": 1,
-        "src/loops/flows/follow/index.ts": 1,
+        "src/loops/flows/follow/sources.ts": 1,
         "src/items/assigned-sweep.ts": 2,
         "src/items/chat-follow-state.ts": 2,
         "src/situations/awareness.ts": 1,
@@ -1644,7 +1656,7 @@
         "src/core/storage.ts": 1,
         "src/loops/flows/commits.ts": 1,
         "src/loops/flows/definitions.ts": 2,
-        "src/loops/flows/follow/index.ts": 3,
+        "src/loops/flows/follow/index.ts": 1,
         "src/loops/flows/plugins/gates.ts": 1,
         "src/loops/flows/plugins/objects.ts": 1,
         "src/loops/flows/signals.ts": 2,
@@ -1670,7 +1682,8 @@
         "src/kernel/db/migrations/0111-0147.ts": 2,
         "src/kernel/db/migrations/0150-0183.ts": 1,
         "src/kernel/db/migrations/0202-0221.ts": 1,
-        "src/kernel/db/migrations/0223-0279.ts": 2
+        "src/kernel/db/migrations/0223-0279.ts": 2,
+        "src/loops/flows/follow/sources.ts": 2
       }
     }
   }
