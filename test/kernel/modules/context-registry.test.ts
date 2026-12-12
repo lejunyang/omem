@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { ConsumerDeclaration, ContextContribution, ContextDeclaration, Injection, InjectionInput, InjectionPort, InjectionPredicate, LegacyInjection, Slot } from "../../../src/kernel/modules/context-types.ts";
+import type { ConsumerDeclaration, ContextContribution, ContextDeclaration, Injection, InjectionInput, InjectionPort, InjectionPredicate, Slot } from "../../../src/kernel/modules/context-types.ts";
 import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
 import {
   clearContextRegistryForTests, contextConsumer, contextConsumers, contextDeclaration, contextDeclarations,
@@ -30,20 +30,17 @@ beforeEach(() => { restore = clearContextRegistryForTests(); });
 afterEach(() => { restore(); });
 
 describe("context 登记与查询", () => {
-  it("新声明显式使用多槽类型，旧声明默认单槽类型且依赖校验行为不变", () => {
-    expectTypeOf<ContextDeclaration["read"]["injections"][number]>().toEqualTypeOf<LegacyInjection>();
+  it("声明只使用按槽注入类型，依赖校验行为不变", () => {
+    expectTypeOf<ContextDeclaration["read"]["injections"][number]>().toEqualTypeOf<Injection>();
     const injection: Injection = {
       id: "sample.block", slots: ["task", "turn"],
       inputs: { task: "SampleTaskInput", turn: "SampleTurnInput" }, order: 10,
     };
-    const declaration: ContextDeclaration<Injection> = {
+    const declaration: ContextDeclaration = {
       ...kind("sample.new"), read: { search: false, injections: [injection] },
     };
-    registerContext("sample-core", [declaration, kind("sample.old", {
-      read: { search: false, injections: [{ id: "sample.legacy", slot: "cold", order: 20 }] },
-    })]);
+    registerContext("sample-core", [declaration]);
     expect(contextDeclaration("sample.new")?.declaration.read.injections).toEqual([injection]);
-    expect(contextDeclaration("sample.old")?.declaration.read.injections).toEqual([{ id: "sample.legacy", slot: "cold", order: 20 }]);
     expect(validateContextRegistry).not.toThrow();
   });
 
@@ -281,7 +278,7 @@ describe("context 绑定 seal", () => {
   }
 
   function declare(injections: readonly Injection[], id = "sample.kind"): void {
-    const declaration: ContextDeclaration<Injection> = {
+    const declaration: ContextDeclaration = {
       ...kind(id), read: { search: false, injections },
     };
     registerContext("sample-core", [declaration]);
@@ -293,8 +290,7 @@ describe("context 绑定 seal", () => {
 
   it("空表与未纳入 read.injections 的旧段不参与 seal", () => {
     expect(sealContextBindings).not.toThrow();
-    const oldSegment: LegacyInjection = { id: "sample.old", slot: "task", order: 10 };
-    registerContext("sample-core", [kind("sample.kind", { origin: { refs: [oldSegment.id], reader: "sampleOldReader" } })]);
+    registerContext("sample-core", [kind("sample.kind", { origin: { refs: ["sample.old"], reader: "sampleOldReader" } })]);
     registerContextPredicate("sample-core", "sample.unused", "task", "SampleTaskInput", vi.fn(() => true));
     expect(sealContextBindings).not.toThrow();
   });
@@ -427,14 +423,6 @@ describe("context 绑定 seal", () => {
     // @ts-expect-error 模拟非类型化提供方在登记后篡改端口。
     port.mode = "async";
     expect(sealContextBindings).toThrow(new RegExp(`sample.kind.*sample.block.*槽 ${slot}.*同步.*async`));
-  });
-
-  it("旧形状可原样登记和校验依赖，seal 列出全部待迁移注入", () => {
-    registerContext("sample-core", [kind("sample.first", { read: { search: false, injections: [
-      { id: "sample.old", slot: "task", order: 10 }, { id: "sample.old", slot: "turn", order: 10 },
-    ] } }), kind("sample.second", { read: { search: false, injections: [{ id: "sample.other", slot: "cold", order: 20 }] } })]);
-    expect(validateContextRegistry).not.toThrow();
-    expect(sealContextBindings).toThrow(/还没迁移到 slots \/ inputs.*sample.first.*sample.old.*task.*sample.first.*sample.old.*turn.*sample.second.*sample.other.*cold/);
   });
 });
 
