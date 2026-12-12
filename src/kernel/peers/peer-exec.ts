@@ -596,10 +596,14 @@ export const peerCommands: Record<string, Command> = {
   "wiki-coverage": {
     description: "各空间重点文档已有多少份被 Wiki 引用（只读）",
     schema: z.object({}),
-    run: async (app) => {
-      const { coverage } = await import("../../context/wiki/coverage.ts");
+    run: async (app, _args, caller) => {
+      const { coverageFor } = await import("../../context/wiki/coverage.ts");
       const { listSpaces } = await import("../../core/spaces.ts");
-      return listSpaces(app).map((s) => ({ spaceId: s.id, name: s.name, ...coverage(app, s.id) }));
+      const userId = caller?.user ?? hostAccount(app).userId;
+      return listSpaces(app).flatMap(s => {
+        const reader = coverageFor(app, s.id, userId);
+        return reader ? [{ spaceId: s.id, name: s.name, ...reader.totals() }] : [];
+      });
     },
   },
   "memories-stats": {

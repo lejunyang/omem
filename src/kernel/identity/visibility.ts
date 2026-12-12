@@ -81,9 +81,10 @@ export function readableSourceQuery(app: App, userId: string, spaceId?: string, 
     ${spaceId ? "and sources.space_id=? and sources.deleted_at is null" : ""}
     and ((coalesce(json_extract(spaces.settings,'$.larkAccess'),0)=0 and sources.visibility!='lark-access') or sources.kind!='doc'
       or coalesce(json_extract(sources.meta,'$.documentId'),'')=''
-      or exists(select 1 from lark_doc_public p where p.token=json_extract(sources.meta,'$.documentId') and p.open=1)
-      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1))`;
-  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []), userId] };
+      or (?=1 and exists(select 1 from lark_doc_public p where p.token=json_extract(sources.meta,'$.documentId') and p.open=1))
+      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1 and a.checked_at>?))`;
+  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []),
+    Number(hasFeishuIdentity(app, userId)), userId, new Date(Date.now() - DAY_MS).toISOString()] };
 }
 
 /** Source text a plugin may receive. */

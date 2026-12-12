@@ -4404,6 +4404,8 @@ TraeX 与其他 ACP 的清理补验：
 | 23cov-d | 再触发一次；把尝试时间改到 31 天前，或给文档加页面引用 | 30 天内不重选；超过冷却可重选；已被页面引用的自动退出 | 专项测试覆盖 |
 | 23cov-e | Wiki 顶部展开重点文档统计，点“现在写这几份”；以只读成员请求两个 coverage 路由 | 前 20 份显示信号，手动只排当前空间且受每空间额度限制；只读成员均 403；写者不能跨空间 | 权限与选取专项测试覆盖；虚构数据的 1440 / 390 展开列表、额度设置及按钮交互检查通过，无横向溢出 |
 | 23cov-f | 在 设置 → 定时任务 点开“重点文档补写”那一行，把每晚额度改 0，再手动补写；peer 执行 wiki-coverage | 自动不排；手动仍可排最多 perSpace 份，perSpace 为 0 时也暂停；peer 只返回各空间数字 | 专项测试覆盖 |
+| 23cov-g | 关闭实例主人查看成员个人空间的权限，另停用一位成员，手动触发夜间任务。排队后转交空间 | 各空间按自己的负责人处理。停用账号不占名额。空间转交后，旧任务在开始规划前停止 | 专项测试覆盖 |
+| 23cov-h | 成员查看和补写重点文档。放入一份受限材料、一份授权过期的飞书文档和一份普通文档 | 统计和补写都只包含普通文档。更新飞书授权后，原来过期的文档可以入选 | 专项测试覆盖 |
 
 验证：`npx vitest run test/context/wiki/wiki-coverage.test.ts test/kernel/identity/permissions.test.ts --maxWorkers=2 --configLoader native --cache=false` 通过 2 个文件、21 项测试；`npx tsc --noEmit -p .` 通过。默认 Vitest 配置加载和 Vue 全局类型生成试图写共享 node_modules，被环境拒绝；Vitest 改用 native 且关闭缓存，Vue 通过临时继承配置把 globalTypesPath 放在工作区后运行 `npx vue-tsc --noEmit -p web/tsconfig.coverage-check.json` 通过，临时配置与生成文件用后删除。覆盖统计加候选排序共 6 次集合查询，50 份候选回归核实不读 text、runs、chunks，链接和消息关联均使用索引。`node scripts/screens.ts` 用虚构数据检查 Wiki 和定时任务设置的 1440 / 390 视口，临时截图用后删除。未运行真实写作、全量测试和完整 check。
 

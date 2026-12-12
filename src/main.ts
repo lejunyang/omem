@@ -24,7 +24,7 @@ import { startServer } from "./app/http/server.ts";
 import { syncWiki } from "./context/wiki/store.ts";
 
 registerScheduleKind("asks-backfill", (app, s) => { scheduleAsksBackfill(app, { spaceId: s.spaceId ?? undefined }); });
-registerScheduleKind("wiki-coverage", (app) => { runCoverage(app, { userId: hostAccount(app).userId }); });
+registerScheduleKind("wiki-coverage", (app) => { runCoverage(app, { nightly: true }); });
 // These schedules use this installation's inbox, pages, connections and last-run cursors.
 function queuePersonalCheck(app: App, kind: "heartbeat" | "work-state", title: string) {
   const { userId, spaceId } = hostAccount(app);
