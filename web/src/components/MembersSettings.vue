@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { groupCapabilities } from "../lib/capability-areas";
 import HelpText from "./HelpText.vue";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { routineText, type Routine } from "../lib/routine";
+import { computed, nextTick, onMounted, ref } from "vue";
+import { routineText } from "../lib/routine";
 import { del, get, patch, post, put } from "../api";
 import type { Provider } from "./ProviderApps.vue";
 import Icon from "./Icon.vue";
@@ -15,12 +15,15 @@ import UiSegmented from "./UiSegmented.vue";
 import UiSelect from "./UiSelect.vue";
 import { fmtTime, relTime, state, toast } from "../store";
 import { confirmDialog, promptDialog } from "../lib/dialog";
-import { hasCap, settingsKey } from "../lib/caps";
-import MemberCaps, { type Capability, type MemberCapsData } from "./MemberCaps.vue";
+import { settingsKey } from "../lib/caps";
+import MemberCaps, { type Capability } from "./MemberCaps.vue";
 import NotifyOutlets from "./NotifyOutlets.vue";
 import CredentialHolds from "./CredentialHolds.vue";
 import MemberAssistSettings from "./MemberAssistSettings.vue";
 import MemberSkills from "./MemberSkills.vue";
+import {
+  type User, type Invite, type Account, accounts, idsHint, useMemberCapabilities, useMemberDetails,
+} from "../modules/members/lib/member-details";
 
 /**
  * Settings → 成员 (src/auth, docs/v2/multi-user.md): whether other people can log in and with what,
@@ -28,9 +31,6 @@ import MemberSkills from "./MemberSkills.vue";
  * changed. This machine and the owner's paired devices never need to log in.
  */
 type Auth = { enabled: boolean; providers: string[]; primary: string | null; signup: Record<string, "approve" | "closed" | "open">; sessionDays: number; connectors: string[] };
-type Identity = { channel: string; externalId: string; kind: "login" | "alias"; display: string; provider: string };
-type User = { id: string; name: string; role: string; status: "active" | "pending"; email: string | null; avatar: string | null; loginAny: boolean; disabledAt: string | null; createdAt: string; lastSeenAt: string | null; identities: Identity[]; spaces: { space: string; name: string; role: string }[] };
-type Invite = { id: string; role: string; spaces: { space: string; role: string }[]; allowAny: boolean; note: string; createdAt: string; expiresAt: string; usedBy: string | null; usedAt: string | null; revokedAt: string | null };
 type Role = { id: string; name: string; scope: "global" | "space"; description: string; permissions: string[]; builtin: boolean };
 type Roles = { roles: Role[]; global: Record<string, string>; space: Record<string, string> };
 type Audit = { id: number; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> };
@@ -99,26 +99,7 @@ async function load() {
   if (showLog.value) log.value = await get<Audit[]>("/api/access/audit");
 }
 
-// ---- 能做什么 (components/MemberCaps.vue, src/auth/capabilities.ts) ----------------------------------
-// An older server has no capabilities: then neither the entry nor the line on each row shows.
-const mayManage = computed(() => hasCap("settings.members"));
-const catalog = ref<Capability[] | null>(null);
-/** How many capabilities each member has set apart from the preset, for the line on the row. */
-const overrideCount = ref<Record<string, number>>({});
-const capsFor = ref<User | null>(null);
-async function loadCaps(list: User[]) {
-  if (!mayManage.value) return;
-  if (!catalog.value) catalog.value = await get<Capability[]>("/api/capabilities").catch(() => null);
-  if (!catalog.value) return;
-  const people = list.filter((x) => x.role !== "owner" && x.status !== "pending");
-  const counts = await Promise.all(people.map((x) => get<MemberCapsData>(`/api/members/${encodeURIComponent(x.id)}/capabilities`).then((d) => d.overrides.length).catch(() => null)));
-  overrideCount.value = Object.fromEntries(people.flatMap((x, n) => (counts[n] === null ? [] : [[x.id, counts[n]!]])));
-}
-async function capsSaved(u: User, d: MemberCapsData) {
-  overrideCount.value = { ...overrideCount.value, [u.id]: d.overrides.length };
-  // The preset is the global role: the row and the role list follow it.
-  if (d.preset !== u.role) users.value = await get<User[]>("/api/users").catch(() => users.value);
-}
+const { mayManage, catalog, overrideCount, capsFor, loadCaps, capsSaved } = useMemberCapabilities(users);
 const fail = (e: unknown) => toast((e as Error).message, "error");
 async function saveAuth(next: Partial<Auth>) {
   try {
@@ -160,22 +141,6 @@ async function signOutAll(u: User) {
     fail(e);
   }
 }
-/**
- * One account on a platform, as one chip: the id it logs in with and the ids the bots know it by
- * (Feishu gives each app its own open_id). Unbinding one alone changes nothing: the next login links it again.
- */
-type Account = { key: string; provider: string; display: string; ids: Identity[] };
-function accounts(u: User): Account[] {
-  const out = new Map<string, Account>();
-  for (const i of u.identities) {
-    const key = `${i.channel}:${i.display || i.externalId}`;
-    const a = out.get(key) ?? { key, provider: i.provider, display: i.display || i.externalId, ids: [] };
-    a.ids.push(i);
-    out.set(key, a);
-  }
-  return [...out.values()];
-}
-const idsHint = (a: Account) => a.ids.map((i) => `${i.kind === "alias" ? "机器人里认人用" : "登录用"}：${i.externalId}`).join("\n");
 async function unbind(u: User, a: Account) {
   const message = `他不能再用这个${a.provider}账号登录这个 omem 账号，机器人也不再认得他。之后他再用${a.provider}登录会被当成新来的人，要你重新批准。`;
   if (!(await confirmDialog(`解绑 ${u.name} 的${a.provider}账号？`, { message, okText: "解绑", danger: true }))) return;
@@ -267,49 +232,10 @@ async function toggleLog() {
   showLog.value = !showLog.value;
   if (showLog.value) log.value = await get<Audit[]>("/api/access/audit").catch(() => []);
 }
-const userName = (id: string) => (id === "owner" ? "本人" : users.value?.find((u) => u.id === id)?.name ?? id);
-const inviteStatus = (i: Invite) => (i.revokedAt ? "已撤销" : i.usedAt ? `${userName(i.usedBy ?? "")} 已使用` : Date.parse(i.expiresAt) <= Date.now() ? "已过期" : `${fmtTime(i.expiresAt, false)} 前有效`);
-const isOwner = computed(() => state.me?.role === "owner");
-// What is folded: one person at a time, the invite and add-by-email forms, the roles table.
-const openUser = ref<string | null>(null);
-/** The member whose notification outlets are open under their row (components/NotifyOutlets with `user`). */
-const outletsFor = ref<string | null>(null);
-const showInvite = ref(false);
-const showAhead = ref(false);
-const showRoles = ref(false);
-// The routine work on a member's own lines (src/items/member-routine.ts), read when their row opens.
-// null: the server could not say (an older one has no such interface: then the line does not show).
-const routines = ref<Record<string, Routine | null>>({});
-/** The member whose 成员的助手 items are open under their row (components/MemberAssistSettings with `user`; the owner's alone). */
-const assistFor = ref<string | null>(null);
-/** The card on top asks for a member: open their row with those items, and bring it into view. */
-function openAssist(id: string) {
-  openUser.value = id;
-  assistFor.value = id;
-  void nextTick(() => document.getElementById(`member-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
-}
-watch(openUser, async (id) => {
-  const u = id ? users.value?.find((x) => x.id === id) : null;
-  if (!u || u.role === "owner" || !mayManage.value || id! in routines.value) return;
-  try {
-    routines.value = { ...routines.value, [u.id]: await get<Routine>(`/api/work/routine?user=${encodeURIComponent(u.id)}`) };
-  } catch (e) {
-    if ((e as { status?: number }).status !== 404) routines.value = { ...routines.value, [u.id]: null };
-  }
-});
-// A member's own 关注 (观察自己的群, docs/v2/team-work.md 第 3 节), read-only for the owner: read when their row opens.
-type MemberListens = { allowed: boolean; skipped: { at: string; reason: string } | null; contexts: { id: string; name: string; kind: string; status: string; groups: { name: string }[] }[] };
-const listens = ref<Record<string, MemberListens | null>>({});
-watch(openUser, async (id) => {
-  const u = id ? users.value?.find((x) => x.id === id) : null;
-  if (!u || u.role === "owner" || !isOwner.value || id! in listens.value) return;
-  listens.value = { ...listens.value, [u.id]: await get<MemberListens>(`/api/members/${encodeURIComponent(u.id)}/listen`).catch(() => null) };
-});
-const listenTitle = (l: MemberListens["contexts"][number]) => `${l.status === "active" ? "关注中" : "已暂停"}：${l.groups.map((g) => g.name).join("、") || "还没有群"}`;
-const liveInvites = computed(() => invites.value.filter((i) => !i.revokedAt && !i.usedAt && Date.parse(i.expiresAt) > Date.now()).length);
-/** Names by id, for who a credential is lent to (components/CredentialHolds). */
-const names = computed(() => Object.fromEntries((users.value ?? []).map((u) => [u.id, u.name])));
-const initial = (name: string) => [...(name.trim() || "?")][0].toUpperCase();
+const {
+  userName, inviteStatus, isOwner, openUser, outletsFor, showInvite, showAhead, showRoles, routines, assistFor,
+  openAssist, listens, listenTitle, liveInvites, names, initial,
+} = useMemberDetails(users, invites, mayManage);
 onMounted(() => load().catch(fail));
 </script>
 
