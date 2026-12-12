@@ -211,7 +211,8 @@ export async function generatePrompt(branch: Branch, real = false) {
     closeReadProcess(app);
     setEmbedderForTests(null);
     app.db.close();
-    rmSync(home, { recursive: true, force: true });
+    // Windows: the agent process may still hold a file for a moment after the session is released.
+    try { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* the test temp root is removed at exit */ }
     boundary.real = false;
     vi.restoreAllMocks();
     vi.useRealTimers();
