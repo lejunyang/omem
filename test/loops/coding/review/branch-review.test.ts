@@ -383,7 +383,7 @@ describe("reviewing an existing branch", () => {
       // and a “按评审修改？” card it left open is closed at the next start instead of waiting for a click.
       run(app.db, "update runs set output = json_remove(output, '$.othersWork') where id = ?", r.id);
       const { createAsk, getAsk } = await import("../../../../src/kernel/asks/asks.ts");
-      const stale = createAsk(app, { runId: r.id, question: "**分支评审要求修改**", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "review-done", codeRunId: r.id, labels: ["按评审修改", "先不改"] } });
+      const stale = createAsk(app, { userId: "owner", runId: r.id, question: "**分支评审要求修改**", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "review-done", codeRunId: r.id, labels: ["按评审修改", "先不改"] } });
       const { reconcileWaiting } = await import("../../../../src/loops/coding/code-loop.ts");
       reconcileWaiting(app);
       expect(getAsk(app, stale.id)).toMatchObject({ status: "cancelled", result: expect.stringContaining("别人的分支") });

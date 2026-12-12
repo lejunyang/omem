@@ -191,6 +191,7 @@ export function suggestReplyPromotion(app: App, channelId: string | undefined, k
   if (Number.isFinite(last) && Date.now() - last < ASK_AGAIN_DAYS * 86400_000) return null;
   setKv(app, askedKey(channel.id, kind), now());
   return createAsk(app, {
+    decision: { action: "identity.use", ownerId: OWNER },
     runId: null,
     conversationId: null,
     question: `最近 ${after} 次给${kindLabel(kind)}拟的回复，你都原样发了。以后这类回复在不用你拍板时直接发、发完告诉你回了什么，还是继续每次先给你看？（涉及承诺、排期、审批和你的意见的，仍然先给你看。）`,

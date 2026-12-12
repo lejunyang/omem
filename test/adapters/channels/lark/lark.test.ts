@@ -193,7 +193,7 @@ describe("feishu bot messaging", () => {
     const { listNotifications } = await import("../../../../src/kernel/asks/notify.ts");
     rememberPerson(app, { name: "小林", botOpenId: "ou_lin" });
     rememberPerson(app, { name: "本人", botOpenId: "ou_owner" });
-    const ask = createAsk(app, { runId: null, conversationId: null, kind: "suggestion", question: "",
+    const ask = createAsk(app, { userId: "owner", runId: null, conversationId: null, kind: "suggestion", question: "",
       options: [{ label: "提交并复查", message: "用我的身份提交表单并复查" }] });
     recordInteraction(app, { messageId: "om_next", chatId: "oc_g", conversationId: null, runId: null, purpose: "ask", allowed: ["ou_owner"], payload: { askId: ask.id } });
     const click = () => handleCardAction(app, { operator: { open_id: "ou_lin" }, context: { open_message_id: "om_next" }, action: { tag: "button", name: "opt_0" } }, async (id) => id);

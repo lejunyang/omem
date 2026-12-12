@@ -18,6 +18,7 @@ import {
 } from "../tasks/code-tasks.ts";
 import { askConfirm, type RoundContext } from "../review/review-chain.ts";
 import { reviewCardLinks } from "../review/review-card.ts";
+import { requireCodeUser, reviewAddress } from "../review-decisions.ts";
 import { confirmHold, releaseHeldConfirms } from "../code-confirm-hold.ts";
 import { autoConfirms } from "../checks/code-ci.ts";
 import { queueStandaloneFix } from "../review/review-fix.ts";
@@ -189,9 +190,12 @@ export function askDeliver(app: App, rootId: string, run: Run, todo: CodeTask[])
   const tasks = listTasks(app, rootId);
   const own = tasks.filter((t) => t.kind !== "fix" && t.state === "done");
   const chain = (run.output as { codeChain?: CodeChain }).codeChain ?? null;
-  const branch = worktreesOf(app, rootId).some((w) => w.commits);
+  const address = reviewAddress(app, run);
+  if (workRootOf(app, run.id) !== rootId) throw new HttpError(403, "交付卡与原交办不符");
+  if (rootId !== run.id) requireCodeUser(app, getRun(app, rootId), address.decision.ownerId);
+  const branch = !address.decision.limited && worktreesOf(app, rootId).some((w) => w.commits);
   return createAsk(app, {
-    runId: run.id,
+    ...address,
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
     question: [
       `**需求做完了：${getRun(app, rootId).title}**`,
@@ -229,10 +233,25 @@ export async function deliverWork(app: App, rootId: string, opts: { force?: bool
   return res;
 }
 
+// Delivery operates on the latest round, which can change between posting the card and executing it.
+function deliveryChoice(app: App, ask: Ask, rootId: string, by: string, checkpoint?: number) {
+  if (!ask.runId || workRootOf(app, ask.runId) !== rootId || by !== ask.userId)
+    throw new HttpError(403, "交付卡与原交办或发起人不符");
+  const run = lastRound(app, rootId);
+  for (const id of new Set([rootId, ask.runId, run.id])) requireCodeUser(app, id === run.id ? run : getRun(app, id), by);
+  const picked = ask.choice !== null ? ask.options[ask.choice]?.label : DELIVER.find((l) => (ask.answer ?? "").trim().startsWith(l));
+  if (checkpoint !== undefined) {
+    if (by !== OWNER) throw new HttpError(403, "只有本人能确认推送检查点");
+    if (ask.choice === null) throw new HttpError(400, "请选择确认并推送或暂不推送");
+  } else if (picked === DELIVER[0] && (!ask.options.some(o => o.label === picked) || reviewAddress(app, run).decision.limited)) {
+    throw new HttpError(403, "这次交办没有授权提前推送");
+  }
+  return { picked, run };
+}
+
 registerAskHandler("work-deliver", async (app: App, ask: Ask, ctx) => {
   const { rootId, checkpoint } = ctx as { rootId: string; checkpoint?: number };
-  const picked = ask.choice !== null ? ask.options[ask.choice]?.label : DELIVER.find((l) => (ask.answer ?? "").trim().startsWith(l));
-  const run = lastRound(app, rootId);
+  const { picked, run } = deliveryChoice(app, ask, rootId, ask.answeredBy ?? "", checkpoint);
   try {
     if (checkpoint !== undefined ? ask.answeredBy === OWNER && ask.choice === 0 : picked === DELIVER[0]) {
       const res = await deliverWork(app, rootId, { checkpoint });
@@ -250,10 +269,8 @@ registerAskHandler("work-deliver", async (app: App, ask: Ask, ctx) => {
     setAskResult(app, ask.id, `失败：没能${picked ?? "处理"}。${(e as Error).message}`);
     notify(app, { userId: ask.userId, runId: run.id, title: `没能${picked ?? "处理"}：${getRun(app, rootId).title}`, body: `${(e as Error).message}\n\n改动还在工作分支上；处理后在交办页上再推送。`, link: `#/runs/${run.id}`, tone: "warning" });
   }
-}, (_app, _ask, ctx, by, answer) => {
-  if (ctx.checkpoint === undefined) return;
-  if (by !== OWNER) throw new HttpError(403, "只有本人能确认推送检查点");
-  if (answer.choice === null) throw new HttpError(400, "请选择确认并推送或暂不推送");
+}, (app, _ask, ctx, by, answer) => {
+  deliveryChoice(app, answer, ctx.rootId as string, by, ctx.checkpoint as number | undefined);
 });
 
 /** `what` (“交办暂停”) with the work's own name is the title: the owner has to tell which of several delegations it is. */

@@ -70,7 +70,7 @@ it("先交简报和原型，再关着启动，旧卡和排队任务不能唤起�
     expect(reply.statusCode).toBe(409);
     expect(brief()).toEqual(before);
     expect(runs()).toEqual(original);
-    const later = createAsk(app, { runId: null, question: "确认版本", context: { handler: "uidesign-proto-confirm" } });
+    const later = createAsk(app, { userId: "owner", runId: null, question: "确认版本", context: { handler: "uidesign-proto-confirm" } });
     await expect(answerAsk(app, later.id, { choice: 0, by: "owner" })).rejects.toMatchObject({ status: 409 });
     expect(getAsk(app, later.id).lapsedAs).toBe("模块已关闭");
     const queue = (kind: "agent" | "code" | "review", input: Record<string, unknown>) =>

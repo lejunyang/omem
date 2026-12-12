@@ -353,7 +353,7 @@ describe("a delegation driven by tasks", () => {
       const { setWorkState } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
       const { createAsk, getAsk } = await import("../../../src/kernel/asks/asks.ts");
       const asked = addTask(app, third.id, { title: "证据挂回事项", kind: "build", state: "owner", question: "编码 Agent 没有 write_file", options: ["补开"] }, "coder");
-      const card = createAsk(app, { runId: third.id, conversationId: null, question: "要补开吗", options: [{ label: "补开" }] });
+      const card = createAsk(app, { userId: "owner", runId: third.id, conversationId: null, question: "要补开吗", options: [{ label: "补开" }] });
       setWorkState(app, third.id, { asks: { [String(asked.seq)]: card.id } });
       const fourth = createRun(app, { kind: "code", spaceId: "personal", title: "第四次", input: { task: "y", repos: ["personal"], taskMode: true }, userId: OWNER });
       const moved = carryTasks(app, fourth.id, [third.id], { viaAssistant: true }).todo;

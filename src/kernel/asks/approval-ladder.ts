@@ -78,6 +78,7 @@ export function suggestPromotion(app: App, ask: Pick<Ask, "tool" | "userId">, el
   if (Number.isFinite(last) && Date.now() - last < ASK_AGAIN_DAYS * 86400_000) return null;
   run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", askedKey(tool), now());
   return createAsk(app, {
+    userId: ask.userId,
     runId: null,
     conversationId: null,
     question: `「${tool}」最近 ${after} 次你都批准了。以后这类调用直接做、做完告诉你，还是继续每次问你？`,
@@ -95,10 +96,10 @@ registerAskHandler("approval-promote", async (app, ask, context) => {
 });
 
 /** A call on the `report` rung has run: tell the owner what was done (with the others that can wait, not as a ping of its own). */
-export function reportDone(app: App, by: { who: string; userId?: string | null; runId?: string | null }, tool: string, args: Record<string, unknown>, result: { text: string; isError: boolean }) {
+export function reportDone(app: App, by: { who: string; userId: string; runId?: string | null }, tool: string, args: Record<string, unknown>, result: { text: string; isError: boolean }) {
   try {
     notify(app, {
-      userId: by.userId ?? OWNER,
+      userId: by.userId,
       runId: by.runId ?? null,
       reportTool: tool,
       title: `${by.who} ${result.isError ? "调用失败" : "已调用"} ${tool}`,

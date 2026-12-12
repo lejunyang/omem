@@ -577,8 +577,8 @@
 | 空间维护任务 | 定时复核标注、记忆和整理目录按空间主人执行。手动整理按发起人。排队后撤权会限制可读材料、关联空间和后续写入 | `test/kernel/maintenance-identities.test.ts` |
 | 运行中的受益人、连接身份和主模型账号持有人 | 第 280 版起分列记录。规则和持续跟进按本轮授权切换。通知、唤醒和命令审批取当前受益人。工具执行要求明确调用者。原用户控制运行的可见性。主模型换账号时更新付费人，远端账号未知时留空 | `src/kernel/identity/run-subjects.ts`、`src/kernel/agent/accounts/run-account.ts`、`test/kernel/run-subjects.test.ts` |
 | 规则换人后的交办 | 档案交办、同步请教、编码和评审按当前受益人执行。跨用户转交档案时只给交办任务，不沿用原用户的完全访问权限或指定的 AI | `test/kernel/delegated-identities.test.ts` |
-| 交办的决定权 | 评审计划、失败重试、修改和应用问原交办用户，答卡和开始执行时复查权限。只改样式的授权限于原仓库和原发起人。跨用户的编码结果回交办用户自己的会话，自动跟进沿用此会话 | `src/kernel/identity/decisions.ts`、`test/kernel/code-identities.test.ts` |
-| 工具审批和多人提问 | 工具交办卡按当次授权批准，飞书写入仍问连接主人。评审卡和空间管理提问保存原名单。第 281 版为其他收件人建索引，网页列表、详情和事件按收件人过滤，答卡时再查权限 | `src/kernel/asks/recipients.ts`、`test/kernel/decisions.test.ts` |
+| 交办的决定权 | 评审计划、失败重试、修改、应用和提前交付问原交办用户，答卡和开始执行时复查权限。只改样式的授权限于原仓库和原发起人。跨用户的编码结果回交办用户自己的会话，自动跟进沿用此会话 | `src/kernel/identity/decisions.ts`、`test/kernel/code-identities.test.ts` |
+| 工具审批和多人提问 | 提问必须指定收件人或决定权。工具交办卡按当次授权批准，飞书写入仍问连接主人。评审卡和空间管理提问保存原名单。第 281 版为其他收件人建索引，网页列表、详情和事件按收件人过滤，答卡时再查权限 | `src/kernel/asks/recipients.ts`、`test/kernel/decisions.test.ts` |
 | Wiki 写作和自动维护 | 成员的个人空间由他自己的账号巡检、整理、查证。规划和核对只摘他能看的材料，发布前复验写入权。旧子运行沿父运行找人。跨空间的旧页迁移由实例执行 | `src/context/wiki/reader.ts`、`test/kernel/wiki-identities.test.ts` |
 | 本人的复盘与评测 | 收题、重答和采纳都核对原问答的归属和受益人。管理员能启动常规批次，只有本人能点题和处理建议。各轮分别记录模型账号 | `src/loops/improve/study-user.ts`、`test/kernel/study-identities.test.ts` |
 | 本机命令和跨设备试验 | 本机 Wiki、问答、编码和评审从命令入口传入本人。派来的试验只接受本人认证，执行、查看、取消要与原归属相符 | `test/kernel/asks/asks-cli.test.ts`、`test/loops/studies/study-remote.test.ts` |

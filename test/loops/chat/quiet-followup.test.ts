@@ -64,7 +64,7 @@ describe("unresolved quiet runs", () => {
   });
   it.each([
     ["notification", (id: string) => notify(app, { title: "已经告知本人", runId: id }, { push: false })],
-    ["pending ask", (id: string) => createAsk(app, { runId: id, question: "是否继续？", context: { notificationOnly: true } })],
+    ["pending ask", (id: string) => createAsk(app, { userId: "owner", runId: id, question: "是否继续？", context: { notificationOnly: true } })],
     ["bot reply", (id: string) => recordLarkSent(app, { messageId: "om_sent", chatId: "oc_another", runId: id, purpose: "answer", bot: "main" })],
     ["private card", (id: string) => recordInteraction(app, { messageId: "om_card", runId: id, chatId: "oc_another", conversationId: null, purpose: "draft", allowed: [], payload: {} })],
     ["item change", (id: string) => addItemEvent(app, upsertItem(app, undefined, { title: "项目 A 的页面" }).id, "note", "已请小王复查", "agent", [], id)],

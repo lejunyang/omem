@@ -34,7 +34,7 @@ it("immediately demotes a disliked report, resets approvals, and tells the owner
   setRung(app, "lark_write", "report");
   run(app.db, "insert into asks(id,kind,question,status,tool,user_id,approved,created_at,answered_at) values('a','approval','写一行','answered','lark_write','owner',1,?,?)", new Date(Date.now() - 120_000).toISOString(), new Date(Date.now() - 60_000).toISOString());
   expect(approvalStreak(app, "lark_write", "owner")).toBe(1);
-  reportDone(app, { who: "助理" }, "lark_write", {}, { text: "写入一行", isError: false });
+  reportDone(app, { userId: "owner", who: "助理" }, "lark_write", {}, { text: "写入一行", isError: false });
   const n = listNotifications(app, "owner")[0];
   setNotificationCard(app, n.id, "report-card");
   react("report-card");

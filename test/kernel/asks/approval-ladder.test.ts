@@ -22,7 +22,7 @@ function setup() {
 let n = 0;
 /** One answered approval request of a tool, `minutesAgo` back. */
 function answered(app: TestApp, tool: string, approved: boolean, minutesAgo: number) {
-  const ask = createAsk(app, { runId: null, conversationId: null, kind: "approval", question: `要调用 ${tool} ${++n}`, tool, args: {}, context: { handler: "test-held" } });
+  const ask = createAsk(app, { userId: "owner", runId: null, conversationId: null, kind: "approval", question: `要调用 ${tool} ${++n}`, tool, args: {}, context: { handler: "test-held" } });
   run(app.db, "update asks set status = 'answered', approved = ?, answered_at = ?, answered_by = 'owner' where id = ?", approved ? 1 : 0, new Date(Date.now() - minutesAgo * 60_000).toISOString(), ask.id);
   return ask;
 }
@@ -86,7 +86,7 @@ it("leaves the tool where it is when the owner says keep asking, or promoteAfter
 
 it("tells the owner what a reported call did, as something that can wait", () => {
   const app = setup();
-  reportDone(app, { who: "助理", runId: null }, "lark_write", { command: "sheets +append", row: ["项目 A", "已完成"] }, { text: "写入 1 行", isError: false });
+  reportDone(app, { userId: "owner", who: "助理", runId: null }, "lark_write", { command: "sheets +append", row: ["项目 A", "已完成"] }, { text: "写入 1 行", isError: false });
   const sent = listNotifications(app, "owner")[0];
   expect(sent).toMatchObject({ title: "助理 已调用 lark_write", urgency: "later", reportTool: "lark_write" });
   expect(sent.body).toContain("项目 A");

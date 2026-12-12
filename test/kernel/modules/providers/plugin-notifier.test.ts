@@ -26,7 +26,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   const file = (id: string) => join(data, id + ".json");
   const message = (id: string) => JSON.parse(readFileSync(file(id), "utf8"));
   const submit = (ref: string, choice = 0) => server.inject({ method: "POST", url: "/api/plugins/localnotice/call/localnotice_answer", payload: { ref, choice } });
-  const ask = () => createAsk(app, { runId: null, question: "采用哪项？", options: [{ label: "采用" }] });
+  const ask = () => createAsk(app, { userId: "owner", runId: null, question: "采用哪项？", options: [{ label: "采用" }] });
   let headers: { authorization: string };
   beforeAll(async () => {
     mkdirSync(data, { recursive: true });
@@ -241,7 +241,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     expect(message(a.id)).toEqual({ closed: true });
 
     for (const context of [{ handler: "flow-stage" }, { handler: "command-gate" }]) {
-      const gated = createAsk(app, { runId: null, question: "是否继续？", context });
+      const gated = createAsk(app, { userId: "owner", runId: null, question: "是否继续？", context });
       await drainOutlets(app);
       expect(existsSync(file(gated.id))).toBe(false);
       expect(one(app.db, "select 1 from outlet_deliveries where object_id=?", gated.id)).toBeUndefined();
@@ -263,8 +263,8 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
 
   it("表单沿用宿主校验，审批要有明确的授权种类和决定", async () => {
-    const form = createAsk(app, { runId: null, question: "写下名称", ui: { fields: [{ type: "text", id: "name", label: "名称", required: true }] } });
-    const approval = createAsk(app, { runId: null, kind: "approval", question: "批准试验？" });
+    const form = createAsk(app, { userId: "owner", runId: null, question: "写下名称", ui: { fields: [{ type: "text", id: "name", label: "名称", required: true }] } });
+    const approval = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
     await drainOutlets(app);
     expect(message(form.id).fields[0].id).toBe("name");
     expect(existsSync(file(approval.id))).toBe(false);
@@ -275,7 +275,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     expect((await waiting).value).toEqual({name: "项目 A"});
     app.config.notify.outlets.owner[0].minUrgency = "urgent";
     app.config.notify.outlets.owner[0].askKinds.push("approval");
-    const allowed = createAsk(app, { runId: null, kind: "approval", question: "批准试验？" });
+    const allowed = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
     await drainOutlets(app);
     expect(message(allowed.id)).toMatchObject({requiresApproval:true, urgency:"urgent"});
     await expect(answerFromOutlet(app, "localnotice", { ...input, ref: allowed.id })).rejects.toThrow("明确");
@@ -424,7 +424,7 @@ it.each(["isolated", "inprocess"] as const)("%s 只授予普通投递时隔离�
     const updated = notify(app, { title: "更新", replaces:n.id });
     await drainOutlets(app);
     expect(one(app.db, "select state,ref from outlet_deliveries where object_id=?", updated.id)).toEqual({state:"skipped", ref:null});
-    const a = createAsk(app, { runId:null, question:"测试", kind:"approval" });
+    const a = createAsk(app, { userId: "owner", runId:null, question:"测试", kind:"approval" });
     await new Promise(resolve => setImmediate(resolve));
     await drainOutlets(app);
     expect(one(app.db, "select 1 from outlet_deliveries where object_id=?", a.id)).toBeUndefined();

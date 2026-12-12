@@ -3,8 +3,7 @@ import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-contex
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
-import type { Decision } from "../identity/decisions.ts";
-import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy } from "./recipients.ts";
+import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
@@ -178,7 +177,7 @@ export function conversationOfRun(app: App, runId: string | null): string | null
 
 export function createAsk(
   app: App,
-  input: { runId: string | null; conversationId?: string | null; userId?: string; decision?: Decision; kind?: AskKind; question: string; options?: AskOption[]; allowText?: boolean; tool?: string; args?: Record<string, unknown>; context?: Record<string, unknown>; ui?: AskUi | null },
+  input: AskAddress & { runId: string | null; conversationId?: string | null; kind?: AskKind; question: string; options?: AskOption[]; allowText?: boolean; tool?: string; args?: Record<string, unknown>; context?: Record<string, unknown>; ui?: AskUi | null },
 ): Ask {
   const id = newId("ask");
   const kind = input.kind ?? "question";

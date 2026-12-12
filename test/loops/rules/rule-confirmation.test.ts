@@ -47,7 +47,7 @@ it("sends document approvals from a group or scheduled task privately to the own
     reply: async () => { throw new Error("审批不应回复到群里"); },
   } } });
   for (const runId of [task.id, null]) {
-    const ask = createAsk(app, { runId, kind: "approval", tool: "lark_doc_authorize", question: "批准周会节点下的复制？" });
+    const ask = createAsk(app, { userId: "owner", runId, kind: "approval", tool: "lark_doc_authorize", question: "批准周会节点下的复制？" });
     await expect.poll(() => recipients.length).toBe(runId ? 1 : 2);
     expect(recipients.at(-1)).toBe("ou_owner");
     const interaction = one<{ chat_id: string | null; allowed: string }>(app.db, "select chat_id, allowed from card_interactions where json_extract(payload, '$.askId') = ?", ask.id)!;
@@ -240,7 +240,7 @@ it("also accepts a form button clicked before the send response, with its typed 
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
   client(async (card) => { posted = card; await waiting; return { code: 0, data: { message_id: "om_form" } }; });
-  const ask = createAsk(app, { runId: task.id, conversationId: thread.id, question: "哪天？", options: [{ label: "周四" }] });
+  const ask = createAsk(app, { userId: "owner", runId: task.id, conversationId: thread.id, question: "哪天？", options: [{ label: "周四" }] });
   await expect.poll(() => !!posted).toBe(true);
   const button = findButton(posted, "opt_0");
   const result = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_form", open_chat_id: "oc_test" }, action: { name: button.name, form_value: { text: "下午" } } });
