@@ -46,7 +46,7 @@ it("advances history after saving a spreadsheet, persists parse errors and retri
   app.db.prepare("update runs set status='failed' where id=?").run(first.parse.runId);
   writeFileSync(converter, 'console.log("| 字段 | 值 |\\n| --- | --- |\\n| 数量 | 2 |")');
   const original = getRun(app, first.parse.runId);
-  const retry = createRun(app, { kind: original.kind, title: original.title, spaceId: original.spaceId, input: original.input });
+  const retry = createRun(app, { userId: "owner", kind: original.kind, title: original.title, spaceId: original.spaceId, input: original.input });
   updateSpace(app, "personal", { settings: { autoIngest: true } });
   const result = await parseLarkResource(context(app, retry.id));
   if (!("sourceId" in result)) throw new Error("Expected a parsed source");

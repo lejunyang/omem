@@ -108,7 +108,7 @@ describe("feishu bot messaging", () => {
     const answer = `先确认，见[流程说明](src:${doc.id}#L1-L1)。完成后可删除。[删除规则](src:${doc.id}#L1-L2)`;
     app.config.agents.profiles.push({ id: "citation-test", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_SAY: answer }, idleTimeoutMs: 30000 });
     saveAgentSpec(app, { name: "topic-helper", description: "话题回复", agent: "citation-test", prompt: "按材料回答" }, "user");
-    const run = createRun(app, { kind: "agent", spaceId: "personal", title: "话题回复", input: { spec: "topic-helper", task: "回复流程", rule: { id: "rule_fixture", name: "回复" }, replyAt: { chatId: "oc_g", messageId: "om_g1" }, lark: { chats: ["oc_g"] } } });
+    const run = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "话题回复", input: { spec: "topic-helper", task: "回复流程", rule: { id: "rule_fixture", name: "回复" }, replyAt: { chatId: "oc_g", messageId: "om_g1" }, lark: { chats: ["oc_g"] } } });
     const result = await handlers.get("agent")!({ app, run, signal: AbortSignal.timeout(30000), event: () => {}, output: () => {} }) as { answer: string };
     expect(result.answer).toBe(answer);
     const sent = client.calls.filter(c => c.op === "reply");
@@ -120,7 +120,7 @@ describe("feishu bot messaging", () => {
     // (No API server here for the agent's tool call: what stay_quiet records is set on the run.)
     const profile = app.config.agents.profiles.find(p => p.id === "citation-test")!;
     const again = (input: Record<string, unknown> = {}, quiet?: string) => {
-      const r = createRun(app, { kind: "agent", spaceId: "personal", title: "话题回复", input: { ...run.input as Record<string, unknown>, ...input } });
+      const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "话题回复", input: { ...run.input as Record<string, unknown>, ...input } });
       if (quiet) setRunOutput(app, r.id, { stayQuiet: quiet });
       return handlers.get("agent")!({ app, run: r, signal: AbortSignal.timeout(30000), event: () => {}, output: () => {} }) as Promise<{ answer: string; quiet?: boolean }>;
     };
@@ -163,7 +163,7 @@ describe("feishu bot messaging", () => {
     const client = fakeClient();
     setLarkClient(client);
     const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
-    const run = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
 
     expect((await callTool(ctx, "lark_send", { chat_id: "oc_other", text: "hi" })).text).toMatch(/不能往这个飞书会话发消息/);
@@ -216,7 +216,7 @@ describe("feishu bot messaging", () => {
     const { rememberPerson } = await import("../../../../src/adapters/channels/lark/identity/lark-people.ts");
     rememberPerson(app, { name: "小王", cliOpenId: "ou_cli_wang", botOpenId: "ou_bot_wang", userId: "u_wang" });
     const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
-    const run = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     const sent = await callTool(ctx, "lark_card", { chat_id: "oc_g", title: "审批", blocks: [{ buttons: [{ text: "批准", value: "approve" }] }], allowed: ["ou_cli_wang"] });
     const cardId = /已发送 (om_\d+)/.exec(sent.text)![1];
@@ -234,7 +234,7 @@ describe("feishu bot messaging", () => {
     const client = fakeClient();
     setLarkClient(client);
     const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_p2p" });
-    const run = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
     expect((await callTool(ctx, "lark_card", { title: "飞书授权", blocks: [{ markdown: "请打开链接完成授权" }] })).isError).toBe(false);
     expect(client.calls.find((c) => c.op === "create")!.args.data.receive_id).toBe("oc_p2p");
@@ -247,7 +247,7 @@ describe("feishu bot messaging", () => {
     client.im.message.get = async () => ({ code: 230027, msg: "Lack of necessary permissions" }) as any;
     setLarkClient(client);
     const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_p2p" });
-    const run = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
     const sent = await callTool(ctx, "lark_card", { title: "测试", blocks: [{ buttons: [{ text: "选项一", value: "test_option_1" }] }] });
     const cardId = /已发送 (om_\d+)/.exec(sent.text)![1];
@@ -313,7 +313,7 @@ describe("watched chats", () => {
     const app = testApp();
     app.config.lark.ownerOpenId = "ou_owner";
     // Bringing the bot in is lark_invite's (test/adapters/channels/lark/lark-invite.test.ts); set_chat_watch only sets the watch.
-    const ask = createRun(app, { kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     expect((await callTool(ctx, "set_chat_watch", { chat_id: "oc_proj", note: "有人问接口进度就帮我回", brief: { handle: ["问接口进度的"], skip: ["闲聊"], valid: "说得出哪天能联调" } })).text).toMatch(/开始关注「oc_proj」.*消息每 10 分钟一批交给 assistant/);
     const t = Date.now();
@@ -605,7 +605,7 @@ describe("progress card", () => {
     const app = testApp();
     const client = fakeClient();
     setLarkClient(client);
-    const runId = createRun(app, { kind: "ask", title: "x", input: {}, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" }).id;
+    const runId = createRun(app, { userId: "owner", kind: "ask", title: "x", input: {}, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" }).id;
     const p = await startProgress(app, { messageId: "om_q", inThread: false }, runId);
     expect(client.calls.map((c) => c.op)).toEqual(["react", "reply"]);
     app.emit({ type: "run-event", runId, seq: 1, event: { type: "tool", data: { id: "t1", title: "mcp__omem__search", status: "in_progress" }, at: "" } } as never);

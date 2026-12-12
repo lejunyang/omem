@@ -25,7 +25,7 @@ function currentRule(app: ReturnType<typeof fixture>, actions: RuleSaveInput["ac
   return saveRule(app, { name: "当前规则", description: "收到请求后核验并确认", enabled: false, trigger: { event: "message" }, judge: "code", conditions: { field: "message.text", op: "contains", value: "核验" }, actions }, "user", "owner");
 }
 async function click(app: ReturnType<typeof fixture>, input: Record<string, unknown>) {
-  const first = createRun(app, { kind: "agent", spaceId: "personal", title: "核验", input: { spec: "assistant", task: "旧任务：只用 first/old-model/high", replyAt, triggers: [{ messageId: "om_request" }], moreTriggers: 1, resumeSessionId: "old-session", ...input }, lane: "rule:ops" });
+  const first = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "核验", input: { spec: "assistant", task: "旧任务：只用 first/old-model/high", replyAt, triggers: [{ messageId: "om_request" }], moreTriggers: 1, resumeSessionId: "old-session", ...input }, lane: "rule:ops" });
   recordInteraction(app, { messageId: "om_card", chatId: "oc_ops", conversationId: null, runId: first.id, purpose: "agent", allowed: ["ou_owner"], payload: {} });
   const response = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_card", open_chat_id: "oc_ops" }, action: { tag: "button", value: { choice: "通过" } } });
   expect(response.toast.content).toContain("接着处理");
@@ -142,7 +142,7 @@ it("a card a rule's agent posted outside any conversation starts that agent agai
   const app = testApp(); apps.push(app);
   app.config.lark.ownerOpenId = "ou_owner";
   const replyAt = { chatId: "oc_ops", messageId: "om_request", inThread: true };
-  const first = createRun(app, { kind: "agent", spaceId: "personal", title: "核验", input: { spec: "assistant", task: "核验这位员工号并请本人确认", replyAt, rule: { id: "rule1", name: "未过审核验" }, triggers: [{ messageId: "om_request" }] } });
+  const first = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "核验", input: { spec: "assistant", task: "核验这位员工号并请本人确认", replyAt, rule: { id: "rule1", name: "未过审核验" }, triggers: [{ messageId: "om_request" }] } });
   recordInteraction(app, { messageId: "om_card", chatId: "oc_ops", conversationId: null, runId: first.id, purpose: "agent", allowed: ["ou_owner"], payload: {} });
   const r = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_card", open_chat_id: "oc_ops" }, action: { tag: "button", value: { choice: "通过" } } });
   expect(r.toast.content).toContain("接着处理");

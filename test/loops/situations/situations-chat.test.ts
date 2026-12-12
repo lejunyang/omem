@@ -75,7 +75,7 @@ describe("持续跟进这一次的群", () => {
     for (const [chat, reason] of [["oc_private", "是单聊"], ["om_topic", "不是群的 chat_id"], ["oc_outside", "无法确认本人在群"], ["oc_unreadable", "无法确认本人在群"]]) {
       expect(await bind(chat)).toMatchObject({ isError: true, text: expect.stringContaining(reason) });
     }
-    const unrelated = createRun(app, { kind: "ask", title: "另一轮", lane: "other", input: { conversationId: instance.conversationId } });
+    const unrelated = createRun(app, { userId: "owner", kind: "ask", title: "另一轮", lane: "other", input: { conversationId: instance.conversationId } });
     expect(await callTool({ ...ctx, runId: unrelated.id }, "update_situation", { chat: FIRST })).toMatchObject({ isError: true, text: expect.stringContaining("只能更新本次运行") });
     expect(read().chatId).toBeNull();
   });
@@ -144,7 +144,7 @@ describe("持续跟进这一次的群", () => {
     expect(await bind(FIRST)).toMatchObject({ isError: false });
     const thread = createThread(app, { spaceId: "personal", channel: "web" });
     const messageId = addMessage(app, thread.id, "user", "请改这条持续跟进的回复档");
-    const ownerRun = createRun(app, { kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
+    const ownerRun = createRun(app, { userId: "owner", kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
     const owner = { ...ctx, runId: ownerRun.id };
     expect(await callTool(owner, "save_situation", { id: context.id, reply: "auto" })).toMatchObject({ isError: false, text: expect.stringContaining("先给你看 → 直接发") });
     expect(requireSituation(app, "owner", context.id).knobs.reply).toBe("draft");
@@ -166,7 +166,7 @@ describe("持续跟进这一次的群", () => {
     createSpace(app, { id: "project-a", name: "退款改造" });
     const thread = createThread(app, { spaceId: "personal", channel: "web" });
     const messageId = addMessage(app, thread.id, "user", "把这条持续跟进放到退款改造空间");
-    const ownerRun = createRun(app, { kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
+    const ownerRun = createRun(app, { userId: "owner", kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
     const owner = { ...ctx, runId: ownerRun.id };
     expect(await callTool({ ...owner, spaces: ["personal"], writable: ["personal"] }, "save_situation", { id: context.id, space: "project-a", owner_requested: true })).toMatchObject({ isError: true });
     expect(requireSituation(app, "owner", context.id).spaceId).toBe("personal");

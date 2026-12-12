@@ -50,7 +50,7 @@ export async function inspectRunIdentities(app: App) {
 
     const parentId = runs.get("/api/wiki/team/organize");
     assert.ok(parentId);
-    runs.set("继承父运行", createRun(app, { kind: "wiki-lint", spaceId, parentId, title: "检查页面" }).id);
+    runs.set("继承父运行", createRun(app, { userId: runUser(app, parentId), kind: "wiki-lint", spaceId, parentId, title: "检查页面" }).id);
     const allowed = accessibleSpaces(app, userId);
     assert.ok(allowed && allowed.includes(spaceId) && !allowed.includes("other"));
     return Array.from(runs, ([label, id]) => {

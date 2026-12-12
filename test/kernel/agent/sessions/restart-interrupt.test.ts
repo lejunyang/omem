@@ -23,7 +23,7 @@ describe("an agent that ends its turn as cancelled by itself", async () => {
     updateThread(app, t.id, { settings: { profile: "cut" } });
     // A turn nobody waits on: the owner answered a card, the turn's answer is posted when it comes.
     const said = addMessage(app, t.id, "user", "就按第二个方案改", null, { fromAsk: true });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "按卡片的回答继续", input: { conversationId: t.id, messageIds: [said], fromAsk: true }, lane: t.id });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "按卡片的回答继续", input: { conversationId: t.id, messageIds: [said], fromAsk: true }, lane: t.id });
     return { t, r };
   };
 

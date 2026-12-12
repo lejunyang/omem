@@ -47,7 +47,7 @@ describe("replies that say nothing", () => {
 
 describe("sending a hollow reply back once", () => {
   const ctxOf = (app: ReturnType<typeof testApp>, input: Record<string, unknown> = {}, kind: "ask" | "agent" = "ask") => {
-    const run = createRun(app, { kind, spaceId: "personal", title: "一轮对话", input });
+    const run = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "一轮对话", input });
     const events: string[] = [];
     return { ctx: { app, run: getRun(app, run.id), event: (_t: string, d: unknown) => void events.push(String((d as { text?: string }).text ?? "")) }, events, id: run.id };
   };

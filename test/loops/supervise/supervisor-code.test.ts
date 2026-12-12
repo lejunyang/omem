@@ -11,7 +11,7 @@ import { addTask, getTask, recordCheckpoint, toDecide, updateTask } from "../../
 import { changeLongTask, confirmLongTaskBrief, getLongTask, startLongTask } from "../../../src/loops/supervise/long-tasks.ts";
 import { queueSupervisedAgent, onWorkRunSettled } from "../../../src/context/work/agent-work.ts";
 import { checkTaskDuration } from "../../../src/loops/improve/drift.ts";
-import { createRun, getRun, queuedInLane, setRunOutput, __testHandlers, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, queuedInLane, setRunOutput, __testHandlers, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { answerWorkerQuestion, checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "../../../src/loops/supervise/supervisor-code.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { supervisorBranches } from "../../../src/loops/supervise/supervisor-branches.ts";
@@ -23,7 +23,7 @@ async function setup(rounds = 5) {
   app.config.agents.profiles.push({ id: "stub", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
   const task = await startLongTask(app, { spaceId: "personal", userId: "owner", goal: "校对说明", ai: { profile: "stub" } });
   run(app.db, "update long_tasks set status='active', budget=json_set(budget,'$.codeRounds',?), brief=json_set(brief,'$.scope',json(?)) where id=?", rounds, '["docs"]', task.id);
-  const lead = createRun(app, { kind: "supervise", title: "助手", lane: `supervisor:${task.id}`, input: { longTaskId: task.id, conversationId: task.threadId } });
+  const lead = createRun(app, { userId: "owner", kind: "supervise", title: "助手", lane: `supervisor:${task.id}`, input: { longTaskId: task.id, conversationId: task.threadId } });
   const delegate = () => queueCodeWork(app, { parentId: lead.id, userId: "owner", spaceId: "personal", title: "校对", input: { task: "核对说明", taskMode: true, goal: "校对说明" } });
   return { app, task: getLongTask(app, task.id), lead, delegate };
 }
@@ -39,12 +39,12 @@ describe("助手的编码交办", () => {
     const next = queueNextCodeRound(app, one, "继续第一件", { manual: true })!.run;
     expect(next.input.continueFrom).toBe(first.id);
     expect(next.input.longTaskId).toBe(task.id);
-    expect(longTaskForRun(app, createRun(app, { kind: "agent", title: "编码助手", parentId: next.id }).id)?.id).toBe(task.id);
+    expect(longTaskForRun(app, createRun(app, { userId: runUser(app, next.id), kind: "agent", title: "编码助手", parentId: next.id }).id)?.id).toBe(task.id);
     expect(() => delegate()).toThrow(/轮次/);
     expect(() => checkSupervisorBasis(app, lead.id, next.id, "按计划")).toThrow(/basis/);
     expect(() => checkSupervisorBasis(app, lead.id, next.id, first.id)).not.toThrow();
     expect(() => checkSupervisorBasis(app, lead.id, next.id, task.goal)).not.toThrow();
-    const unrelated = createRun(app, { kind: "code", title: "另一件事" });
+    const unrelated = createRun(app, { userId: "owner", kind: "code", title: "另一件事" });
     expect(() => checkSupervisorBasis(app, lead.id, unrelated.id, task.goal)).toThrow(/自己长任务/);
     expect(getRun(app, second.id).output.codeChain).toMatchObject({ lastCodeRunId: second.id });
   });
@@ -57,7 +57,7 @@ describe("助手的编码交办", () => {
     const ctx: ToolContext = { app, actor: "agent", role: "supervisor", userId: "owner", spaceId: "personal",
       spaces: ["personal"], tools: null, runId: lead.id };
     const call = (tool: string, args: object) => callTool(ctx, tool, { run_id: root.id, ...args });
-    const other = createRun(app, { kind: "code", title: "其他交办", spaceId: "personal" });
+    const other = createRun(app, { userId: "owner", kind: "code", title: "其他交办", spaceId: "personal" });
     expect((await call("stop_code_run", { run_id: other.id, basis: task.goal })).isError).toBe(true);
     expect((await call("stop_code_run", {})).text).toContain("basis");
     expect(getRun(app, root.id).status).toBe("queued");

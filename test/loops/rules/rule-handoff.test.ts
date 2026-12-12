@@ -11,7 +11,7 @@ it("run_agent in a rule's run hands the trigger over within the rule's limits", 
     saveAgentSpec(app, { name: "investigator-x", description: "排查", prompt: "自己排查", status: "active" }, "user");
     const lark = { chats: ["oc_alerts"], draft: false };
     const parent = createRun(app, {
-      kind: "agent", spaceId: "personal", title: "assistant（规则「报警」）",
+      userId: "owner", kind: "agent", spaceId: "personal", title: "assistant（规则「报警」）",
       input: {
         spec: "assistant", task: "# 规则「报警」触发\n\n原始任务",
         assistantScope: { spaces: ["personal"], userId: "owner", denyTools: ["delegate_code"], lark },

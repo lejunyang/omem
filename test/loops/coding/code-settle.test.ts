@@ -43,7 +43,7 @@ function setup() {
 }
 
 function work(app: ReturnType<typeof testApp>, title: string, at: string) {
-  const r = createRun(app, { kind: "code", spaceId: "shop", title, input: { task: title, taskMode: true, repos: ["shop"] } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title, input: { task: title, taskMode: true, repos: ["shop"] } });
   setRunOutput(app, r.id, { worktrees: [{ space: "shop", path: join(app.home, `gone-${r.id}`), branch: "feat/refund", targetBranch: "feat/refund", base: "abc", commits: true }] });
   run(app.db, "update runs set status = 'done', created_at = ?, finished_at = ? where id = ?", at, at, r.id);
   return r;

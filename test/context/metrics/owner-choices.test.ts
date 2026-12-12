@@ -24,7 +24,7 @@ describe("本人取舍的统一记录", () => {
     const app = fresh();
     const item = upsertItem(app, undefined, { title: "对一遍退款流水" }, "user");
     const night = (name: string) => {
-      const ws = createRun(app, { kind: "work-state", title: "近况" });
+      const ws = createRun(app, { userId: "owner", kind: "work-state", title: "近况" });
       run(app.db, "update runs set status = 'running' where id = ?", ws.id);
       return proposeLines(app, ws.id, { lines: [{ name, why: "本人这周一直在对退款流水", items: [item.id] }] });
     };

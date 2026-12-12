@@ -34,7 +34,7 @@ function seed() {
 
 it("目标是一次运行时显示它的标题并能点过去", () => {
   const app = testApp();
-  const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款按已发货行分摊" });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款按已发货行分摊" });
   audit(app, "owner", "share.review", r.id, { share: "sh1" });
   expect(auditRows(app, "owner").rows[0]).toMatchObject({ text: "分享评审", target: "退款按已发货行分摊", runId: r.id });
 });

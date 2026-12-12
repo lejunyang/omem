@@ -67,7 +67,7 @@ describe("阶段推进", () => {
   it("阶段的任务只带事项的摘要：说明过长截断、材料只列最近的十几份，其余提示用 read_item 看", async () => {
     const app = appFor();
     const item = upsertItem(app, undefined, { title: "示例商城退款", detail: `最新：按行退款已提测。${"很早以前的过程记录。".repeat(600)}`, spaceId: "personal" }, "user");
-    const runs = Array.from({ length: 20 }, (_, i) => createRun(app, { kind: "agent", spaceId: "personal", title: `第 ${i + 1} 次交办` }).id);
+    const runs = Array.from({ length: 20 }, (_, i) => createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: `第 ${i + 1} 次交办` }).id);
     addLocalMaterials(app, item.id, runs.map((ref) => ({ kind: "run" as const, ref })), item.userId);
     saveFlow(app, yaml([stage("a")]), "user");
     await startFlow(app, item.id, "demo", owner);
@@ -324,7 +324,7 @@ describe("只有本人能定的事", () => {
     const { app, item, s } = await setup([stage("a", { done: "confirm", note: "核对需求点。拿不准的问本人" }), stage("b", { gate: "confirm", note: "在测试环境逐条验收。截图留证" })]);
     app.config.webUrl = "https://omem.example.test/";
     const carrier = s("a").by!;
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "依据" }).id;
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "依据" }).id;
     await reportStage(app, item.id, "a", { state: "done", note: "需求点核对完了，改名入口另排（ask0mabcdefgh1234567）", evidence: [r] }, { actor: "assistant", runId: s("a").by!, userId: "owner" });
     const done = getAsk(app, s("a").askId!).question;
     expect(done.split("\n\n")[0]).toBe("**「a」等你确认做完**"); expect(done).toContain("事项：示例商城退款");
@@ -344,7 +344,7 @@ describe("只有本人能定的事", () => {
   it("开始卡片里的“前面”只取上一段的第一句，不把它自己的小标题和半截正文带进来；进展卡逐段列出状态", async () => {
     const { app, item, s } = await setup([stage("a"), stage("b", { gate: "confirm", note: "补登缺的事件" })]);
     const note = "前端合并版已核对，平台还缺 34 个场景。\n\n**现在**\n三个端的 18 个新事件已保存，入口的场景还没建。\n\n**依据**\n核对记录";
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "依据" }).id;
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "依据" }).id;
     await reportStage(app, item.id, "a", { state: "done", note, evidence: [r] }, { actor: "assistant", runId: s("a").by!, userId: "owner" });
     const gate = getAsk(app, s("b").askId!).question;
     expect(gate).toContain("**前面**\na（已完成）：前端合并版已核对，平台还缺 34 个场景。\n\n**这一段做什么**");
@@ -499,7 +499,7 @@ describe("跳过阶段仍等上游", () => {
   it.each(["未动", "本人写过说明", "承担者写过说明", "承担运行只排队", "承担运行已开始"])("旧流程提前上线：%s", async (activity) => {
     const { app, item, s } = await skippedChain();
     const enteredAt = new Date().toISOString();
-    const carrier = activity.startsWith("承担运行") ? createRun(app, { kind: "agent", title: "检查上线", spaceId: "personal" }).id : undefined;
+    const carrier = activity.startsWith("承担运行") ? createRun(app, { userId: "owner", kind: "agent", title: "检查上线", spaceId: "personal" }).id : undefined;
     if (activity === "承担运行已开始") run(app.db, "update runs set status='running',started_at=? where id=?", enteredAt, carrier!);
     changeStage(app, item.id, "release", "doing", { by: "owner", enteredAt, waitingOn: "owner", attempt: 1, control: { runId: carrier } }, { actor: "host" }, "等你上线");
     const ask = oldOwnerAsk(app, item.id, "release");

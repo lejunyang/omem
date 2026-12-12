@@ -44,7 +44,7 @@ it("rejects inaccessible inputs, read-only targets and missing tool permissions 
 });
 
 it("runs planning and writing through ACP/MCP, preserving requirements, user and read/write boundaries", async () => {
-  const origin = createRun(app, { kind: "ask", spaceId: "project", title: "发起问答" });
+  const origin = createRun(app, { userId: "owner", kind: "ask", spaceId: "project", title: "发起问答" });
   app.db.prepare("update runs set status = 'done' where id = ?").run(origin.id);
   const focus = "当前代码优先，旧文档需辨别，使用流程图，草稿只作线索。";
   const receipt = await callTool({ ...ctx, runId: origin.id }, "generate_wiki", { focus, source_spaces: ["materials"] });
@@ -77,10 +77,10 @@ it("runs planning and writing through ACP/MCP, preserving requirements, user and
 
 it("lets a checked distillation writer read the numbered query evidence over ACP/MCP", async () => {
   const { recordCommand } = await import("../../../src/loops/improve/evals/tape.ts");
-  const evidence = createRun(app, { kind: "ask", spaceId: "materials", title: "查退款失败" });
+  const evidence = createRun(app, { userId: "owner", kind: "ask", spaceId: "materials", title: "查退款失败" });
   app.db.prepare("update runs set status = 'done' where id = ?").run(evidence.id);
   recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "REFUND_IN_PROGRESS", stderr: "" });
-  const writing = createRun(app, { kind: "wiki-write", spaceId: "project", title: "沉淀：退款查询", input: {
+  const writing = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "project", title: "沉淀：退款查询", input: {
     brief: { slug: "refund-query", title: "退款查询", kind: "guide", question: "怎么查？", outline: "按查对的路径写", entry_points: [] },
     distillEvidence: true, readSpaces: ["project", "materials"], instructions: `核实排查的依据 run:${evidence.id}`,
   } });
@@ -120,7 +120,7 @@ it("exposes the entry to the assistant, keeps writers separate, and rejects a re
 it("takes a plan with directory index and case pages, and an empty plan when nothing needs writing", async () => {
   const { issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
   const { run } = await import("../../../src/core/db.ts");
-  const planning = createRun(app, { kind: "wiki-plan", spaceId: "project", title: "规划 Wiki 目录", input: {} });
+  const planning = createRun(app, { userId: "owner", kind: "wiki-plan", spaceId: "project", title: "规划 Wiki 目录", input: {} });
   // Not for the worker: only the tool is under test here.
   run(app.db, "update runs set status = 'done' where id = ?", planning.id);
   const ctx = toolContextForToken(app, issueToolToken({ runId: planning.id, spaceId: "project", spaces: null, tools: null, actor: "agent" }))!;

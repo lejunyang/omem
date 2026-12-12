@@ -4,7 +4,7 @@ import { executionArgs, validateExecution, type Execution } from "../../../../sr
 import { prepareRun, runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
-import { createRun, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { startAgentWork, refreshWork, queueAgentRound, saveWork } from "../../../../src/context/work/agent-work.ts";
 import { codeChainFor, queueNextCodeRound } from "../../../../src/loops/coding/tasks/code-chain.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -64,7 +64,7 @@ describe("temporary AI choices", () => {
   it("persists choices for ordinary delegation and independent work rounds", async () => {
     const app = fixture();
     const t = createThread(app, { channel: "web", spaceId: "personal" });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "任务", input: { conversationId: t.id } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "任务", input: { conversationId: t.id } });
     const ctx = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     expect((await callTool(ctx, "run_agent", { name: "specialist", task: "分析", execution: choice })).isError).toBe(false);
     expect(listRuns(app, { parentId: r.id })[0].input.execution).toEqual(choice);
@@ -82,16 +82,16 @@ describe("temporary AI choices", () => {
     const plan = listRuns(app, { kind: "wiki-plan" })[0];
     expect(plan.input.ai).toEqual(choice);
     // A run's own choice is what runRole uses when the handler passes none.
-    const write = createRun(app, { kind: "wiki-write", spaceId: "personal", title: "写作", input: { ai: choice }, parentId: plan.id });
+    const write = createRun(app, { userId: runUser(app, plan.id), kind: "wiki-write", spaceId: "personal", title: "写作", input: { ai: choice }, parentId: plan.id });
     const r = await runRole(app, { role: "wiki-writer", spaceId: "personal", task: "写", runId: write.id });
     expect(r.ai).toMatchObject({ profile: "second", model: "m3", effort: "xhigh" });
     expect(getRun(app, write.id).ai).toEqual({ profile: "second", model: "m3", effort: "xhigh", account: { holder: "owner" } }); // shown with the run
     const { queueReason } = await import("../../../../src/kernel/agent/run/runs.ts");
     expect(queueReason(app, getRun(app, plan.id))).toMatch(/等后台任务空位：同时最多 [0-9]+ 个/);
-    const later = createRun(app, { kind: "wiki-lint", spaceId: "personal", title: "稍后", notBefore: new Date(Date.now() + 3600_000).toISOString() });
+    const later = createRun(app, { userId: "owner", kind: "wiki-lint", spaceId: "personal", title: "稍后", notBefore: new Date(Date.now() + 3600_000).toISOString() });
     expect(queueReason(app, later)).toMatch(/^定时/);
 
-    const failed = createRun(app, { kind: "wiki-write", spaceId: "personal", title: "写作 2", input: {}, parentId: plan.id });
+    const failed = createRun(app, { userId: runUser(app, plan.id), kind: "wiki-write", spaceId: "personal", title: "写作 2", input: {}, parentId: plan.id });
     app.db.prepare("update runs set status = 'failed' where id = ?").run(failed.id);
     const other = { ...choice, model: "m2", effort: "low" };
     const res = await callTool(ctx, "switch_run_ai", { run_id: plan.id, execution: other });
@@ -103,14 +103,14 @@ describe("temporary AI choices", () => {
     // A conversation turn: the conversation itself moves to the new AI, so the turn queued again runs on it.
     const { createThread, findThread } = await import("../../../../src/kernel/agent/session/threads.ts");
     const conv = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
-    const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "换个 AI 再试", input: { conversationId: conv.id, messageIds: [] } });
+    const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "换个 AI 再试", input: { conversationId: conv.id, messageIds: [] } });
     app.db.prepare("update runs set status = 'failed' where id = ?").run(turn.id);
     expect((await callTool(ctx, "switch_run_ai", { run_id: turn.id, execution: other })).isError).toBe(false);
     expect(findThread(app, conv.id)!.settings).toMatchObject({ profile: other.profile, model: "m2", effort: "low" });
     // The old turn points at the one that does it again: a chat channel waiting on it follows (channels/common.ts).
     const again = listRuns(app, {}).find((x) => x.kind === "ask" && x.id !== turn.id && x.input.conversationId === conv.id)!;
     expect(getRun(app, turn.id).output.replacedBy).toBe(again.id);
-    const code = createRun(app, { kind: "code", spaceId: "personal", title: "改", input: { task: "改" } });
+    const code = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "改", input: { task: "改" } });
     expect((await callTool(ctx, "switch_run_ai", { run_id: code.id, execution: other })).text).toContain("continue_code_run");
   });
 
@@ -119,7 +119,7 @@ describe("temporary AI choices", () => {
     const requested = { profile: "second", source: "user", reason: "换到另一个后端" };
     app.config.agents.roleModels.assistant = { second: { model: "m2", effort: "low" } };
     const thread = createThread(app, { channel: "lark", spaceId: "personal" });
-    const original = createRun(app, { kind: "ask", title: "换到另一个后端", spaceId: "personal", lane: thread.id, input: { conversationId: thread.id, messageIds: ["msg-switch"] } });
+    const original = createRun(app, { userId: "owner", kind: "ask", title: "换到另一个后端", spaceId: "personal", lane: thread.id, input: { conversationId: thread.id, messageIds: ["msg-switch"] } });
     const start = (id: string, ai: NonNullable<typeof original.ai>) =>
       app.db.prepare("update runs set status = 'running', ai = ? where id = ?").run(JSON.stringify(ai), id);
     const switchAI = (id: string, execution = requested) => callTool(
@@ -164,7 +164,7 @@ describe("temporary AI choices", () => {
     const app = fixture(); const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal" });
-      const parent = createRun(app, { kind: "ask", title: "临时任务", spaceId: "personal", input: { conversationId: t.id } });
+      const parent = createRun(app, { userId: "owner", kind: "ask", title: "临时任务", spaceId: "personal", input: { conversationId: t.id } });
       const result = await callTool({ app, runId: parent.id, spaceId: "personal", spaces: ["personal"], tools: new Set(["run_agent", "search"]), actor: "agent", larkChats: ["chat-a"] }, "run_agent", { name: "assistant", task: "核对", execution: choice });
       expect(result.isError).toBe(false);
       const child = listRuns(app, { parentId: parent.id })[0];
@@ -184,7 +184,7 @@ describe("temporary AI choices", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal" });
-      const parent = createRun(app, { kind: "ask", title: "工作", spaceId: "personal", input: { conversationId: t.id } });
+      const parent = createRun(app, { userId: "owner", kind: "ask", title: "工作", spaceId: "personal", input: { conversationId: t.id } });
       const first = startAgentWork(app, { assistantScope: ownerScope, askRunId: parent.id, rootConversationId: t.id, spaceId: "personal", title: "工作", agent: "specialist", task: "第一轮", startMessage: "核对", execution: choice });
       async function finish(id: string) {
         const out = await __testHandlers.get("agent")!({ app, run: getRun(app, id), signal: new AbortController().signal, event: (type, data) => addRunEvent(app, id, type, data), output: (data) => setRunOutput(app, id, data) }) as Record<string, unknown>;
@@ -203,9 +203,9 @@ describe("temporary AI choices", () => {
 
   it("carries coding and review choices to later rounds independently", () => {
     const app = fixture(); const t = createThread(app, { channel: "web", spaceId: "personal" });
-    const parent = createRun(app, { kind: "ask", spaceId: "personal", title: "编码", input: { conversationId: t.id } });
+    const parent = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "编码", input: { conversationId: t.id } });
     const review = { ...choice, profile: "first", model: "m2", effort: "low" };
-    const first = createRun(app, { kind: "code", spaceId: "personal", title: "编码", input: { task: "修改", execution: choice, reviewExecution: review }, parentId: parent.id });
+    const first = createRun(app, { userId: runUser(app, parent.id), kind: "code", spaceId: "personal", title: "编码", input: { task: "修改", execution: choice, reviewExecution: review }, parentId: parent.id });
     app.db.prepare("update runs set status='running' where id=?").run(first.id);
     const chain = codeChainFor(app, first)!;
     const next = queueNextCodeRound(app, chain, "修正", { resumeSessionId: "session-a" })!;

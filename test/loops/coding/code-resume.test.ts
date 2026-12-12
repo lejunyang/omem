@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, ResumeRunAt, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, ResumeRunAt, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { codeChainFor } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { addTask, listCheckpoints, recordCheckpoint } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
@@ -36,12 +36,12 @@ describe("coding rounds and the agent session", () => {
       const workGit = (...args: string[]) => git("-C", path, ...args);
       const worktrees = [{ space: "shop-api", path, branch: "work", base, start: base, commits: true }];
       createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: repo });
-      const first = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", taskMode: true } });
+      const first = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", taskMode: true } });
       run(app.db, "update runs set status = 'done' where id = ?", first.id);
       setRunOutput(app, first.id, { worktrees });
       recordCheckpoint(app, first.id, worktrees, first.id, [], "第 1 轮");
       addTask(app, first.id, { title: "调整退款金额", kind: "build" }, "coder");
-      const second = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "调整退款金额", continueFrom: first.id, round: 2 } });
+      const second = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "调整退款金额", continueFrom: first.id, round: 2 } });
       run(app.db, "update runs set status = 'running' where id = ?", second.id);
       const go = () => __testHandlers.get("code")!({ app, run: getRun(app, second.id), signal: new AbortController().signal, event: (type, data) => addRunEvent(app, second.id, type, data), output: (data) => setRunOutput(app, second.id, data) });
       const edit = "export const refund = 1;\n";
@@ -101,8 +101,8 @@ describe("coding rounds and the agent session", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const first = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const first = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
       codeChainFor(app, first);
       const go = async (id: string) => {
         run(app.db, "update runs set status = 'running' where id = ?", id);

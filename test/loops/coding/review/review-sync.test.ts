@@ -24,7 +24,7 @@ function provider(resolves = true) {
 beforeEach(() => {
   app = testApp();
   item = upsertItem(app, undefined, { spaceId: "personal", title: "修复" }).id;
-  id = createRun(app, { kind: "code", title: "评审", spaceId: "personal", input: { itemId: item } }).id;
+  id = createRun(app, { userId: "owner", kind: "code", title: "评审", spaceId: "personal", input: { itemId: item } }).id;
   undo = [registerObject("demo",{ kind: "pr", label: "合并请求", final: [], statuses: { open: "进行中" }, match: () => null, read: async () => { throw Error(); } })];
   run(app.db,"insert into flow_objects(id,kind,key,title,status,link,changed_at,updated_at) values('obj','demo:pr','pr-1','项目 A','open','https://example.org/pr','a','a')");
   run(app.db,"insert into item_materials(item_id,kind,ref,created_at) values(?,'object','obj','a')",item);
@@ -70,7 +70,7 @@ it.each([true,false])("平台回复和结束写回，复审后按提供者能力
   expect(view().findings[0].external).toMatchObject({ state:"replied",reply });
   expect(all(app.db,"select id from plugin_events")).toHaveLength(2);
   expect(all(app.db,"select seq from run_events where type='finding.thread'")).toHaveLength(2);
-  const next = createRun(app,{ kind:"code",spaceId:"personal",title:"复审",input:{ itemId:item,rereviewOf:id } });
+  const next = createRun(app,{ userId: "owner", kind:"code",spaceId:"personal",title:"复审",input:{ itemId:item,rereviewOf:id } });
   recordPrior(app,next.id,[{id:view().findings[0].id,status:"fixed"}]);
   const pending = reviewSyncView(app,next.id,"owner").pending;
   expect(pending).toHaveLength(resolves ? 1 : 0);
@@ -106,7 +106,7 @@ it("平台先结束讨论时撤回尚未确认的结束卡",async () => {
   provider();
   done();
   await yes(view().pending[0].id);
-  const next = createRun(app,{kind:"code",spaceId:"personal",title:"复审",input:{itemId:item,rereviewOf:id}});
+  const next = createRun(app,{userId:"owner",kind:"code",spaceId:"personal",title:"复审",input:{itemId:item,rereviewOf:id}});
   recordPrior(app,next.id,[{id:view().findings[0].id,status:"fixed"}]);
   readThread.mockResolvedValue({state:"resolved"});
   await refreshThreads(app,{object:"obj"});

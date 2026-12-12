@@ -9,7 +9,7 @@ import { callTool } from "../../../src/agents/tools.ts";
 import { applyCodeRun, codeDiffView, codePatches, worktreesOf } from "../../../src/loops/coding/code.ts";
 import { headsAt, recordCheckpoint, workPatches } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { finishSync, hasSyncStash, implicitBase, moveToTarget, popWip, pushSyncStash, syncInProgress, syncWorktree, type Resolver } from "../../../src/loops/coding/branch/code-sync.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, listRuns, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../../../src/loops/coding/branch/worktree-index.ts";
 import { git, refreshDefaultBaseRef } from "../../../src/core/git.ts";
 import { branchStatus, placeOnBranch, planBranch, changeBase, squashWorkBranch } from "../../../src/loops/coding/branch/code-branch.ts";
@@ -302,7 +302,7 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
 describe("applying synced work", { timeout: 60000 }, () => {
   function finished(syncHead: string, patch: string) {
     createSpace(app, { id: "shop", name: "项目 A", kind: "repo", rootPath: root });
-    const r = createRun(app, { kind: "code", spaceId: "shop", title: "应用同步结果", input: { task: "应用", repos: ["shop"], fromBranches: { shop: "feature/refund" } } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "应用同步结果", input: { task: "应用", repos: ["shop"], fromBranches: { shop: "feature/refund" } } });
     sql(app.db, "update runs set status='done' where id=?", r.id);
     mkdirSync(join(app.runsDir, r.id, "patches"), { recursive: true });
     writeFileSync(join(app.runsDir, r.id, "patches", "shop.patch"), patch);
@@ -347,7 +347,7 @@ describe("applying synced work", { timeout: 60000 }, () => {
     sh(wtPath, "add", "-A");
     const patch = git(wtPath, ["diff", "--cached", "--no-color", "HEAD"]).stdout;
     const make = () => {
-      const run = createRun(app, { kind: "code", spaceId: "shop", title: "合并 main 并改规则", input: { task: "x", repos: ["shop"], fromBranches: { shop: "feature/refund" } } });
+      const run = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "合并 main 并改规则", input: { task: "x", repos: ["shop"], fromBranches: { shop: "feature/refund" } } });
       sql(app.db, "update runs set status='done' where id=?", run.id);
       mkdirSync(join(app.runsDir, run.id, "patches"), { recursive: true });
       writeFileSync(join(app.runsDir, run.id, "patches", "shop.patch"), patch);
@@ -370,7 +370,7 @@ describe("applying synced work", { timeout: 60000 }, () => {
     wt = { ...wt, path: wt2, branch: "omem/r2", start: syncHead };
     commit(wt2, "x.txt", "x\n", "a sync commit");
     const head2 = sh(wt2, "rev-parse", "HEAD");
-    const run2 = createRun(app, { kind: "code", spaceId: "shop", title: "第二次", input: { task: "x", repos: ["shop"], fromBranches: { shop: "feature/refund" } } });
+    const run2 = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "第二次", input: { task: "x", repos: ["shop"], fromBranches: { shop: "feature/refund" } } });
     sql(app.db, "update runs set status='done' where id=?", run2.id);
     setRunOutput(app, run2.id, { worktrees: [{ ...wt, syncHead: head2 }], repos: [] });
     await expect(applyCodeRun(app, run2.id)).rejects.toThrow(/新提交/);
@@ -394,12 +394,12 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
     sh(root, "checkout", "-q", "feature/refund");
     commit(root, "rules.txt", "refund: unshipped lines\n", "feature changes the rule");
     sh(root, "checkout", "-q", "main");
-    return createRun(app, { kind: "code", spaceId: "shop", title: "把 main 合并到 feature/refund", input: { task: "合并 main，解决冲突", repos: ["shop"], fromBranches: { shop: "feature/refund" }, sync: { onto: "main", fetch: false }, syncOnly: true, ...opts.input }, parentId: opts.parentId });
+    return createRun(app, { userId: runUser(app, opts.parentId ?? null), kind: "code", spaceId: "shop", title: "把 main 合并到 feature/refund", input: { task: "合并 main，解决冲突", repos: ["shop"], fromBranches: { shop: "feature/refund" }, sync: { onto: "main", fetch: false }, syncOnly: true, ...opts.input }, parentId: opts.parentId });
   };
 
   const assistant = () => {
     const thread = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
-    const ask = createRun(app, { kind: "ask", title: "交办", input: { conversationId: thread.id }, lane: thread.id });
+    const ask = createRun(app, { userId: "owner", kind: "ask", title: "交办", input: { conversationId: thread.id }, lane: thread.id });
     const finish = (id: string) => {
       sql(app.db, "update runs set status='done' where id=?", id);
       expect(trySettleCodeChain(app, id)).toBe(true);
@@ -421,7 +421,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
       commit(wtPath, "rules.txt", "refund: local rule\n", "local rule");
       writeFileSync(join(wtPath, "notes.txt"), "keep previous work\n");
       expect(git(wtPath, ["cherry-pick", picked]).ok).toBe(false);
-      const r = createRun(app, { kind: "code", spaceId: "shop", title: "继续退款改动", input: { task: "继续原任务", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light", retryOf: failed.id } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "继续退款改动", input: { task: "继续原任务", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light", retryOf: failed.id } });
       setRunOutput(app, r.id, { worktrees: [{ ...wt, commits: true }] });
       await exec(r.id);
       expect(syncInProgress(wtPath)).toBeNull();
@@ -442,7 +442,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
       sh(other, "config", "core.autocrlf", "false"); sh(other, "config", "user.name", "Other"); sh(other, "config", "user.email", "other@example.com");
       const pushed = commit(other, "notes.txt", "from a colleague\n", "colleague");
       sh(other, "push", "-q", "origin", "feature/refund");
-      const r = createRun(app, { kind: "code", spaceId: "shop", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light" } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light" } });
       await exec(r.id);
       const [w] = worktreesOf(app, r.id);
       expect(sh(w.path, "merge-base", "--is-ancestor", pushed, "HEAD")).toBe("");
@@ -459,7 +459,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
     try {
       delegate("resolve");
       const before = sh(root, "rev-parse", "feature/refund");
-      const r = createRun(app, { kind: "code", spaceId: "shop", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light" } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light" } });
       await exec(r.id);
       const [w] = worktreesOf(app, r.id);
       expect(w).toMatchObject({ commits: true, branch: "feature/refund" });
@@ -641,7 +641,7 @@ describe("a reused branch far behind origin", { timeout: 120000 }, () => {
     const pushed = colleague(12);
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const r = createRun(app, { kind: "code", spaceId: "shop", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light" } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["shop"], fromBranches: { shop: "feature/refund" }, reviewTier: "light" } });
       await exec(r.id);
       sql(app.db, "update runs set status = 'done' where id = ?", r.id);
       const [w] = worktreesOf(app, r.id);
@@ -659,7 +659,7 @@ describe("a reused branch far behind origin", { timeout: 120000 }, () => {
 
       // Origin moves again; the next round merges it in and the comparison follows.
       const again = colleague(3);
-      const r2 = createRun(app, { kind: "code", spaceId: "shop", title: "第 2 轮", input: { task: "继续", repos: ["shop"], fromBranches: { shop: "feature/refund" }, continueFrom: r.id, reviewTier: "light" } });
+      const r2 = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "第 2 轮", input: { task: "继续", repos: ["shop"], fromBranches: { shop: "feature/refund" }, continueFrom: r.id, reviewTier: "light" } });
       await exec(r2.id);
       sql(app.db, "update runs set status = 'done' where id = ?", r2.id);
       recordCheckpoint(app, r.id, worktreesOf(app, r.id), r2.id, [], "第 2 轮");

@@ -17,7 +17,7 @@ describe("screenshots handed in follow the media compression settings", () => {
   it.skipIf(!toolCommand("ffmpeg"))("compresses when media.auto covers images, and leaves them alone when it is off", async () => {
     const app = testApp();
     app.config.media = { concurrency: 1, auto: { enabled: true, types: ["image"], mode: "lossy", quality: "medium", maxSide: 0, minBytes: 1024, deleteOriginals: true } };
-    const on = createRun(app, { kind: "flow-stage", spaceId: "personal", title: "复现", input: {} });
+    const on = createRun(app, { userId: "owner", kind: "flow-stage", spaceId: "personal", title: "复现", input: {} });
     screenshot(artifactInbox(app, on.id), "repro-01.png");
     const [shot] = (await collectInbox(app, on.id, { source: "agent", by: "assistant" })).made;
     expect(shot.entry).toBe("repro-01.webp");
@@ -26,7 +26,7 @@ describe("screenshots handed in follow the media compression settings", () => {
     expect(existsSync(join(artifactPath(app, shot), "..", "repro-01.png"))).toBe(false);
 
     app.config.media.auto.enabled = false;
-    const off = createRun(app, { kind: "flow-stage", spaceId: "personal", title: "复现", input: {} });
+    const off = createRun(app, { userId: "owner", kind: "flow-stage", spaceId: "personal", title: "复现", input: {} });
     screenshot(artifactInbox(app, off.id), "repro-02.png");
     const [kept] = (await collectInbox(app, off.id, { source: "agent", by: "assistant" })).made;
     expect(kept.entry).toBe("repro-02.png");

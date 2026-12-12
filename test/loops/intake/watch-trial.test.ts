@@ -45,7 +45,7 @@ describe("a 关注 learns before it replies by itself", () => {
     app.config.lark.ownerOpenId = "ou_owner";
     const client = fakeClient();
     setLarkClient(client);
-    const ask = createRun(app, { kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const owner = toolContextForToken(app, issueToolToken({ runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 
     // Replying needs a brief; asking for direct replies starts a trial.
@@ -111,7 +111,7 @@ describe("a 关注 learns before it replies by itself", () => {
     app.config.lark.ownerOpenId = "ou_owner";
     const client = fakeClient();
     setLarkClient(client);
-    const ask = createRun(app, { kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const owner = toolContextForToken(app, issueToolToken({ runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     await callTool(owner, "set_chat_watch", { chat_id: "oc_oncall", reply: "draft", brief: BRIEF });
     const watchRunOf = () => listRuns(app, { kind: "ask" }).find((r) => r.id !== ask.id)!;
@@ -174,7 +174,7 @@ describe("“查了什么” of a case", () => {
   });
   it("shortens the cases saved with whole commands, once", () => {
     const app = testApp();
-    const r = createRun(app, { kind: "ask", title: "跟进" });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "跟进" });
     addRunEvent(app, r.id, "tool", { title: "cat ~/.omem/library/_skills/shop/SKILL.md", status: "completed" });
     addRunEvent(app, r.id, "tool", { title: "omem_1a2b3c4d / read_source", status: "completed" });
     addRunEvent(app, r.id, "tool", { title: "shopctl --json release get 42 | jq .", status: "completed" });

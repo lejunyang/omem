@@ -27,7 +27,7 @@ const msgEvent = (id: string, chatId: string, text: string): RuleEvent => ({
   message: { id, text, type: "text", mentionsOwner: false, mentionsBot: false },
 });
 /** A turn of a 关注's conversation (what track_problem is called from). */
-const turnOf = (app: App, conversationId: string) => createRun(app, { kind: "ask", title: "一批群消息", lane: conversationId, input: { conversationId }, notBefore: new Date(Date.now() + 86400_000).toISOString() }).id;
+const turnOf = (app: App, conversationId: string) => createRun(app, { userId: "owner", kind: "ask", title: "一批群消息", lane: conversationId, input: { conversationId }, notBefore: new Date(Date.now() + 86400_000).toISOString() }).id;
 const waiting = { title: "小王的员工号解绑不了", state: "waiting" as const, awaiting: "值班同学清理残留关系", done_when: "清理完，再查员工列表里没有这条关系" };
 
 describe("在跟的问题", () => {
@@ -56,10 +56,10 @@ describe("在跟的问题", () => {
     expect(problemsText(app, c.id, ["oc_a"])).toContain("【还在查】小李看不到线索");
 
     // Not a 关注's turn nor a handling: refused.
-    const other = createRun(app, { kind: "agent", title: "别的", input: { spec: "assistant", task: "x" } }).id;
+    const other = createRun(app, { userId: "owner", kind: "agent", title: "别的", input: { spec: "assistant", task: "x" } }).id;
     await expect(trackProblem(app, other, { ...waiting, chat_id: "oc_a" })).rejects.toThrow("只有关注的处理");
     // A handling of 有人找你: its chat and topic, on the built-in context.
-    const handling = createRun(app, { kind: "agent", title: "有人找你", input: { spec: "assistant", task: "x", mention: { chatId: "oc_team", topicId: "omt_1" } } }).id;
+    const handling = createRun(app, { userId: "owner", kind: "agent", title: "有人找你", input: { spec: "assistant", task: "x", mention: { chatId: "oc_team", topicId: "omt_1" } } }).id;
     await trackProblem(app, handling, waiting);
     expect(problemsOf(app, "listen_default")).toMatchObject([{ chatId: "oc_team", topicId: "omt_1", state: "waiting" }]);
   });
@@ -99,7 +99,7 @@ describe("在跟的问题", () => {
   it("有人找你: new messages where a problem is open queue one follow-up a while later; our own posts and old messages do not", async () => {
     const app = testApp(); apps.push(app);
     app.config.lark.appId = "cli_bot";
-    const handling = createRun(app, { kind: "agent", title: "有人找你", input: { spec: "assistant", task: "x", mention: { chatId: "oc_team", topicId: "omt_1" } } }).id;
+    const handling = createRun(app, { userId: "owner", kind: "agent", title: "有人找你", input: { spec: "assistant", task: "x", mention: { chatId: "oc_team", topicId: "omt_1" } } }).id;
     await trackProblem(app, handling, waiting);
     const at = String(Date.now() + 1000);
     expect(followProblemMessages(app, "oc_team", [{ id: "om_bot", time: at, senderId: "cli_bot", topicId: "omt_1" }], {})).toBe(0);

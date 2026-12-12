@@ -6,7 +6,7 @@ import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { knownAccess, recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { checkCredential, credentialHold, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser } from "../../../../src/kernel/agent/run/runs.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
@@ -359,7 +359,7 @@ it("本人状态未知也要确认和预检，任务同意在同一根运行复�
   await answerAsk(app, ask.id, { by: "owner", choice: 1 });
   expect((await first).execution.code).toBe(0);
   for (const parentId of [runId, null]) {
-    const child = createRun(app, { kind: "ask", spaceId: "personal-reader", title: "继续读取", input: {}, parentId }).id;
+    const child = createRun(app, { userId: runUser(app, parentId), kind: "ask", spaceId: "personal-reader", title: "继续读取", input: {}, parentId }).id;
     const auth = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId: child, spaceId: "personal-reader", spaces: [], tools: new Set() });
     try {
       const next = gate(args, {}, auth);

@@ -220,7 +220,7 @@ describe("preview of a delegation's workspace", () => {
     box.config.token = "owner-secret";
     const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
     updateSpace(box, repo.id, { settings: { previewCommands: `商城: "${process.execPath}" launch.mjs`, setupCommand: `"${process.execPath}" -e "require('fs').writeFileSync('setup.txt','ok')"` } });
-    const r = createRun(box, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
     setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     const server = await startServer(box, { port: 0, host: "127.0.0.1", quiet: true });
     closers.push(() => server.close());

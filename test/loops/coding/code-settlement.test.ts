@@ -4,7 +4,7 @@ import { dropFailure, failWrites } from "../../db-backends.ts";
 import { run } from "../../../src/core/db.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { codeChainFor, settleCodeChain, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
-import { cancelRun, createRun, getRun, registerHandler, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { cancelRun, createRun, runUser, getRun, registerHandler, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 
 const app = testApp();
 let warn: ReturnType<typeof vi.spyOn>;
@@ -23,9 +23,9 @@ beforeAll(() => {
 afterAll(() => { vi.clearAllTimers(); vi.useRealTimers(); warn.mockRestore(); app.db.close(); });
 function fixture(fail = false) {
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-  const ask = createRun(app, { kind: "ask", title: "原交办", input: { conversationId: thread.id } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", title: "原交办", input: { conversationId: thread.id } });
   run(app.db, "update runs set status='done' where id=?", ask.id);
-  const code = createRun(app, { kind: "code", title: "编码", parentId: ask.id, input: { task: "修改", fail } });
+  const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", title: "编码", parentId: ask.id, input: { task: "修改", fail } });
   codeChainFor(app, code);
   return { ask, code };
 }

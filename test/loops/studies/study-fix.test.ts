@@ -6,7 +6,7 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { advance, flowReminders, ownerAction, reopenStage, reportStage, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { itemFlow } from "../../../src/loops/flows/store.ts";
 import { describeStage, parseFlow } from "../../../src/loops/flows/definitions.ts";
-import { createRun, getRun, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { namedReviewAI } from "../../../src/loops/coding/review/review.ts";
@@ -164,7 +164,7 @@ describe("研究逐条改缺陷", () => {
     const f = await setup({ fixes: 2, minutes: 1 }); await f.finishTrial(); f.finding(); await f.beginFix(); const work = f.stage().control.fixWorkId!;
     await flowReminders(f.app, new Date(Date.now() + 120000)); expect(f.stage().state).toBe("doing");
     run(f.app.db, "update runs set status='running',started_at=? where id=?", now(), work);
-    const review = createRun(f.app, { kind: "review", parentId: work, spaceId: "project", title: "假评审" });
+    const review = createRun(f.app, { userId: runUser(f.app, work), kind: "review", parentId: work, spaceId: "project", title: "假评审" });
     run(f.app.db, "update runs set status='running',started_at=? where id=?", now(), review.id);
     await flowReminders(f.app, new Date(Date.now() + 45000)); expect(f.stage().state).toBe("doing");
     await flowReminders(f.app, new Date(Date.now() + 120000)); expect(f.stage().state).toBe("done"); expect(f.stage().note).toContain("还在改"); expect(getRun(f.app, work).status).toBe("running");

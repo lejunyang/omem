@@ -22,7 +22,7 @@ const owner = (app: ReturnType<typeof testApp>, runId: string | null, tools: str
 function work(app: ReturnType<typeof testApp>, channel = "web", key?: string) {
   saveAgentSpec(app, { name: "sheet-x", description: "整理表格", prompt: "只整理", status: "active" }, "user");
   const root = createThread(app, { spaceId: "personal", channel, key, userId: "owner" });
-  const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
   const w = startAgentWork(app, { assistantScope: ownerScope, askRunId: ask.id, rootConversationId: root.id, spaceId: "personal", title: "整理表格", agent: "sheet-x", task: "第一轮", startMessage: "第一轮" });
   return { root, ask, work: w.work, roundId: w.runId };
 }
@@ -31,7 +31,7 @@ describe("which coordination turns only move the work on", () => {
   it("a turn that handed out the next round and asked nothing stays in the work conversation; a question, the owner's words or 'all' are posted", () => {
     const app = testApp();
     const { work: w0, ask } = work(app);
-    const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "协调", input: { conversationId: w0.workConversationId, coordinate: { workId: ask.id } }, lane: w0.workConversationId });
+    const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "协调", input: { conversationId: w0.workConversationId, coordinate: { workId: ask.id } }, lane: w0.workConversationId });
     // Nothing handed out: the result, posted.
     expect(onlyMovedOn(app, turn.id, ask.id)).toBe(false);
     queueAgentRound(app, refreshWork(app, ask.id)!, { assistantScope: ownerScope, agent: "sheet-x", task: "第二轮", queuedBy: turn.id });
@@ -55,7 +55,7 @@ describe("which coordination turns only move the work on", () => {
   it("the work waiting for the owner is never quiet", () => {
     const app = testApp();
     const { work: w0, ask } = work(app);
-    const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "协调", input: { conversationId: w0.workConversationId, coordinate: { workId: ask.id } }, lane: w0.workConversationId });
+    const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "协调", input: { conversationId: w0.workConversationId, coordinate: { workId: ask.id } }, lane: w0.workConversationId });
     queueAgentRound(app, refreshWork(app, ask.id)!, { assistantScope: ownerScope, agent: "sheet-x", task: "第二轮", queuedBy: turn.id });
     const w = refreshWork(app, ask.id)!;
     run(app.db, "update runs set output = json_set(output, '$.agentWork.awaitingUser', json('true')) where id = ?", w.askRunId);
@@ -69,7 +69,7 @@ describe("lending tools with a hand-off", () => {
     const app = testApp();
     saveAgentSpec(app, { name: "sheet-y", description: "整理表格", prompt: "只整理", status: "active" }, "user");
     const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
+    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
     const mine = ["run_agent", "lark_read", "lark_write", "search"];
     // Not its own: refused.
     const notMine = await callTool(owner(app, ask.id, mine), "run_agent", { name: "sheet-y", own_topic: true, task: "整理", extra_tools: ["generate_image"] });
@@ -89,7 +89,7 @@ describe("lending tools with a hand-off", () => {
     const w = (getRun(app, ask.id).output as { agentWork: AgentWork }).agentWork;
     expect(getRun(app, w.rounds[0].runId).input).toMatchObject({ extraTools: ["lark_read"], queuedBy: ask.id });
     // The next round lends again only when asked; continuing a work checks the same way.
-    const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "协调", input: { conversationId: w.workConversationId, coordinate: { workId: ask.id } }, lane: w.workConversationId });
+    const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "协调", input: { conversationId: w.workConversationId, coordinate: { workId: ask.id } }, lane: w.workConversationId });
     expect((await callTool(owner(app, turn.id, mine), "run_agent", { own_topic: true, task: "下一步", extra_tools: ["lark_write"] })).isError).toBe(true);
     const next = await callTool(owner(app, turn.id, mine), "run_agent", { own_topic: true, task: "下一步", extra_tools: ["search"] });
     expect(next.isError).toBe(false);
@@ -124,8 +124,8 @@ describe("thinking bubbles", () => {
       const said = addMessage(app, t.id, "user", "帮我看看", null, {});
       const report = addMessage(app, t.id, "assistant", "报告", null, { agentReport: { agent: "x", round: 1 } });
       const r = kind === "agent"
-        ? createRun(app, { kind: "agent", title: "一轮", input: { spec: "x", task: "整理", threadId: t.id } })
-        : createRun(app, { kind: "ask", title: "一轮", input: { conversationId: t.id, messageIds: kind === "owner-turn" ? [said] : [report], coordinate: { workId: "w" } } });
+        ? createRun(app, { userId: "owner", kind: "agent", title: "一轮", input: { spec: "x", task: "整理", threadId: t.id } })
+        : createRun(app, { userId: "owner", kind: "ask", title: "一轮", input: { conversationId: t.id, messageIds: kind === "owner-turn" ? [said] : [report], coordinate: { workId: "w" } } });
       watchAgentBubbles(app);
       app.emit({ type: "run", runId: r.id, status: "running" });
       expect([mode, kind, hasCot(r.id) ? 1 : 0]).toEqual([mode, kind, expected]);
@@ -144,7 +144,7 @@ describe("thinking bubbles", () => {
       message: { reply: async (a: unknown) => { replies.push(a); return { code: 0, data: { message_id: "om_x" } }; }, patch: async () => ({ code: 0 }) },
       messageReaction: { create: async () => ({ code: 0, data: { reaction_id: "r" } }), delete: async () => ({ code: 0 }) },
     } });
-    const r = createRun(app, { kind: "ask", title: "问题", input: {} });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "问题", input: {} });
     run(app.db, "update runs set status='running' where id=?", r.id);
     const p = startReplyProgress(app, { chatId: "oc_x", messageId: "om_q", inThread: false }, r.id, { bubble: false });
     await vi.advanceTimersByTimeAsync(60_000);

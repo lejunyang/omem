@@ -167,10 +167,10 @@ describe("recall accounting", () => {
     const app = testApp();
     const m1 = remember(app, { spaceId: "personal", kind: "fact", content: "事实 A：用于回答的。", sourceRefs: [] });
     const m2 = remember(app, { spaceId: "personal", kind: "fact", content: "事实 B：召回了但没用。", sourceRefs: [] });
-    const r1 = createRun(app, { kind: "ask", spaceId: "personal", title: "t", input: {} });
+    const r1 = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "t", input: {} });
     recordRecalls(app, [m1.id, m2.id], { runId: r1.id, profile: "p", spec: undefined });
     // An earlier run recalled m1 without using it: run 1 using it must not count for that run.
-    const r0 = createRun(app, { kind: "ask", spaceId: "personal", title: "t0", input: {} });
+    const r0 = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "t0", input: {} });
     recordRecalls(app, [m1.id], { runId: r0.id, profile: "p", spec: undefined });
     // run 1 references m1 in its output
     run(app.db, "update runs set output=? where id=?", JSON.stringify({ answer: `参考 ${m1.id}` }), r1.id);

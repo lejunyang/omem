@@ -62,8 +62,8 @@ describe("item materials", () => {
 
 describe("finding runs", () => {
   it("filters by keyword and by the built-in roles a run used, and keeps only the task's head in brief lists", () => {
-    const a = createRun(app, { kind: "code", spaceId: "personal", title: "评审分支 feature/refund-split", input: { task: "对照源仓库的退款卡片" } });
-    const b = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料" });
+    const a = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "评审分支 feature/refund-split", input: { task: "对照源仓库的退款卡片" } });
+    const b = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料" });
     run(app.db, "update runs set roles = '|coder|review-style|' where id = ?", a.id);
     expect(listRuns(app, { q: "refund-split" }).map((r) => r.id)).toEqual([a.id]);
     expect(listRuns(app, { q: "退款卡片" }).map((r) => r.id)).toEqual([a.id]);

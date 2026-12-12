@@ -28,7 +28,7 @@ it.each([false, true])("continues a cloud reply by saved IDs (reply ID known: %s
   first.config.lark.appId = "example-app";
   saveLarkSecret(home, { appId: "example-app", appSecret: "example-secret" });
   saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", scope: DOUBAO_SCOPES.join(" "), savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
-  const r = createRun(first, { kind: "agent", spaceId: "personal", title: "读材料" });
+  const r = createRun(first, { userId: "owner", kind: "agent", spaceId: "personal", title: "读材料" });
   let sends = 0;
   setDoubaoFetchForTests(async (input, init) => {
     const url = String(input);
@@ -89,7 +89,7 @@ it.each(["conversation", "conversation/recheck", "conversation/revise"])("recove
   saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
   const thread = createThread(first, { channel: "web", spaceId: "personal", settings: { profile: primary.id } });
   addMessage(first, thread.id, "user", "核对材料");
-  const r = createRun(first, { kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });
+  const r = createRun(first, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });
   const context = (app: typeof first) => ({ app, run: getRun(app, r.id), signal: new AbortController().signal,
     event: (type: string, data: unknown) => addRunEvent(app, r.id, type, data),
     output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data),
@@ -183,7 +183,7 @@ it("keeps only the sessions of pending cloud replies during restart cleanup", as
   first.config.lark.appId = "example-app";
   saveLarkSecret(home, { appId: "example-app", appSecret: "example-secret" });
   saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
-  const r = createRun(first, { kind: "agent", title: "读材料" });
+  const r = createRun(first, { userId: "owner", kind: "agent", title: "读材料" });
   const cleanup = await sessionCleanup(first, profile, { cwd: home, runId: r.id }, () => {});
   for (const id of ["pending", "completed", "unrelated"]) cleanup.created(id);
   setRunOutput(first, r.id, { doubaoTurns: {

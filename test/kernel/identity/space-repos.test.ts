@@ -56,7 +56,7 @@ describe("repositories under a business space", () => {
       createSpace(app, { id: "shop-api", name: "商城后端", kind: "repo", rootPath: repoDir(), parentId: "shop" });
       expect(() => codeRepos(app, "", ["shop"])).toThrow(/2 个仓库/);
       // The business space's run list includes work filed in its repositories before they moved under it.
-      createRun(app, { kind: "code", spaceId: "shop-api", title: "旧交办", input: {} });
+      createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "旧交办", input: {} });
       expect(listRuns(app, { spaceIds: spaceFamily(app, "shop") }).map((r) => r.title)).toEqual(["旧交办"]);
       // A member of the business space may read its repository too.
       createUser(app, { name: "小王", id: "u-wang" });
@@ -78,7 +78,7 @@ describe("repositories under a business space", () => {
       createSpace(app, { id: "shop-api", name: "商城后端", kind: "repo", rootPath: repoDir() });
       createSpace(app, { id: "tools", name: "工具", kind: "repo", rootPath: repoDir() });
       relateSpaces(app, "shop", "shop-api", { note: "是它的代码仓库", origin: "owner" });
-      createRun(app, { kind: "code", spaceId: "shop", title: "退款", input: { task: "退款", repos: ["shop-web"] } });
+      createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款", input: { task: "退款", repos: ["shop-web"] } });
       expect(repoSuggestions(app, "shop").map((s) => [s.space, s.reasons])).toEqual([
         ["shop-api", ["你关联过：是它的代码仓库"]],
         ["shop-web", ["1 次交办记在这里"]],

@@ -160,7 +160,7 @@ describe("metrics", () => {
   it("keeps omem's own use day by day, once per day", () => {
     const app = testApp();
     const yesterday = new Date(Date.now() - 86400_000).toISOString();
-    createRun(app, { kind: "ask", title: "a", input: {} });
+    createRun(app, { userId: "owner", kind: "ask", title: "a", input: {} });
     run(app.db, "update runs set created_at = ?, started_at = ?, finished_at = ?, status = 'done'", yesterday, yesterday, yesterday);
     const days = snapshotOmemUsage(app, { maxDays: 3 });
     expect(days.length).toBeGreaterThan(0);
@@ -172,7 +172,7 @@ describe("metrics", () => {
   it("keeps how a run came in, not its whole trigger, and reads older whole triggers as their via", () => {
     const app = testApp();
     const yesterday = new Date(Date.now() - 86400_000).toISOString();
-    for (const where of ["示例群 A", "示例群 B"]) createRun(app, { kind: "ask", title: "a", input: {}, trigger: { via: "chat", where, by: { key: "user:owner", name: "你" } } } as never);
+    for (const where of ["示例群 A", "示例群 B"]) createRun(app, { userId: "owner", kind: "ask", title: "a", input: {}, trigger: { via: "chat", where, by: { key: "user:owner", name: "你" } } } as never);
     run(app.db, "update runs set created_at = ?, started_at = ?, finished_at = ?, status = 'done'", yesterday, yesterday, yesterday);
     snapshotOmemUsage(app, { maxDays: 3 });
     const pts = metricPoints(app, "omem.runs").filter((p) => p.dims.kind === "ask");
@@ -243,7 +243,7 @@ describe("metrics", () => {
 });
 
 describe("where metrics come from and what the owner decides", () => {
-  const background = (app: ReturnType<typeof testApp>) => tool(app, createRun(app, { kind: "agent", title: "写观测计划", input: { spec: "assistant", task: "写观测计划" } }).id);
+  const background = (app: ReturnType<typeof testApp>) => tool(app, createRun(app, { userId: "owner", kind: "agent", title: "写观测计划", input: { spec: "assistant", task: "写观测计划" } }).id);
 
   it("a background agent proposes (taken, never told); the owner's own tools define outright", async () => {
     const app = testApp();

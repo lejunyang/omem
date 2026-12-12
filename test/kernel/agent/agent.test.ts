@@ -38,7 +38,7 @@ describe("agent loop over ACP + MCP bridge", async () => {
     const { callTool } = await import("../../../src/agents/tools.ts");
     const { createRun, getRun, listRuns } = await import("../../../src/kernel/agent/run/runs.ts");
     saveAgentSpec(app, { name: "db-expert", description: "数据库问题", prompt: "回答数据库相关问题。" }, "user");
-    const parent = createRun(app, { kind: "agent", spaceId: "personal", title: "调查", input: { spec: "x", task: "t", inline: true } });
+    const parent = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "调查", input: { spec: "x", task: "t", inline: true } });
     // Keep the worker away from the stand-in parent.
     app.db.prepare("update runs set status = 'done' where id = ?").run(parent.id);
     const r = await callTool({ app, runId: parent.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner", spec: "investigator" }, "ask_agent", { name: "db-expert", question: "和小王什么时候同步" });

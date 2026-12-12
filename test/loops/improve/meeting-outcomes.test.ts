@@ -28,7 +28,7 @@ async function setup() {
   const record = upsertSource(app, { spaceId: "personal", kind: "meeting", uri: "meeting:m_demo", title: "退款评审会", text: "# 退款评审会\n小王：运费跟着商品一起退，就这么定\n小李：我周三前把接口文档发出来\n小张：部分发货要不要拆单退，还没想好\n本人：上线改到 12 月 15 日" });
   const at = new Date().toISOString();
   run(app.db, "insert into lark_meetings(meeting_id,topic,status,started_at,updated_at,chat_id,source_id,space_id) values('m_demo','退款评审会','ended',?,?,'oc_refund',?,'personal')", at, at, record.id);
-  const summaryRun = () => createRun(app, { kind: "agent", title: "会后", input: { meetingId: "m_demo", task: "整理" }, notBefore: new Date(Date.now() + 3600_000).toISOString() });
+  const summaryRun = () => createRun(app, { userId: "owner", kind: "agent", title: "会后", input: { meetingId: "m_demo", task: "整理" }, notBefore: new Date(Date.now() + 3600_000).toISOString() });
   const ctx = (runId: string, spaces: string[] | null = null) => ({ app, runId, spaceId: "personal", spaces, tools: null, actor: "agent" as const, userId: "owner" });
   const src = (l: number) => `src:${record.id}#L${l}`;
   const outcomes = (itemId: string) => ({
@@ -141,7 +141,7 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     const wrong = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", { item_id: t.line.id, decisions: [{ what: "随便", refs: [`src:${chat.id}#L1`] }] });
     expect(wrong.isError).toBe(true);
     expect(wrong.text).toContain("会议的记录");
-    const window = createRun(t.app, { kind: "agent", title: "旁听", input: { meetingId: "m_demo", meetingWindow: true }, notBefore: new Date(Date.now() + 3600_000).toISOString() });
+    const window = createRun(t.app, { userId: "owner", kind: "agent", title: "旁听", input: { meetingId: "m_demo", meetingWindow: true }, notBefore: new Date(Date.now() + 3600_000).toISOString() });
     expect((await callTool(t.ctx(window.id), "meeting_outcomes", t.outcomes(t.line.id))).isError).toBe(true);
   });
 

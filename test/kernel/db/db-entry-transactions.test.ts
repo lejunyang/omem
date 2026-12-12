@@ -5,7 +5,7 @@ import { all, inTx, one, run } from "../../../src/core/db.ts";
 import { backfillFileRefs } from "../../../src/kernel/db/file-refs.ts";
 import { codeChainFor, settleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { queueStandaloneFix, workRuns } from "../../../src/loops/coding/review/review-fix.ts";
-import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
@@ -23,8 +23,8 @@ afterEach(() => {
 it("code-chain 写交回消息失败时回滚链状态，提前返回仍结束事务", () => {
   const app = fixture();
   const thread = createThread(app, { spaceId: "personal", channel: "web" });
-  const ask = createRun(app, { kind: "ask", title: "交办", input: { conversationId: thread.id }, lane: thread.id });
-  const code = createRun(app, { kind: "code", title: "修改", input: { task: "修改" }, parentId: ask.id });
+  const ask = createRun(app, { userId: "owner", kind: "ask", title: "交办", input: { conversationId: thread.id }, lane: thread.id });
+  const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", title: "修改", input: { task: "修改" }, parentId: ask.id });
   run(app.db, "update runs set status='running' where id=?", code.id);
   codeChainFor(app, getRun(app, code.id));
   setRunOutput(app, code.id, { verdict: "changes-requested" });
@@ -43,7 +43,7 @@ it("code-chain 写交回消息失败时回滚链状态，提前返回仍结束�
 
 it("review-fix 新轮次写入后交付备注失败回滚，关闭旧询问失败保留已提交轮次", () => {
   const app = fixture();
-  const code = createRun(app, { kind: "code", title: "修改", input: { task: "修改", repos: ["personal"] } });
+  const code = createRun(app, { userId: "owner", kind: "code", title: "修改", input: { task: "修改", repos: ["personal"] } });
   run(app.db, "update runs set status='done' where id=?", code.id);
   setRunOutput(app, code.id, { worktrees: [{ space: "personal", path: app.home, branch: "feature/test", base: "test" }], notes: [{ text: "补充", at: "2026-12-05T00:00:00Z", id: "note-1" }] });
   const before = getRun(app, code.id).output;

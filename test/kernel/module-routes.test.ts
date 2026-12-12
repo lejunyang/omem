@@ -43,7 +43,7 @@ describe("模块的权限、接口和工具扩展", () => {
     };
     setModulesForTests([...builtin, fake]);
     syncModules({});
-    const round = createRun(app, { kind: "code", spaceId: "personal", title: "测试交办", input: { taskMode: true } });
+    const round = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "测试交办", input: { taskMode: true } });
     run(app.db, "update runs set status='running' where id=?", round.id);
     const task = addTask(app, round.id, { title: "测试修改项", kind: "build" }, "coder");
     const ctx = { app, spaceId: "personal", spaces: null, actor: "agent" as const, role: "coder" as const, runId: round.id, userId: "owner", tools: new Set(["finish_task"]) };

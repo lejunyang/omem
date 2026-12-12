@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { branchSpaceId, indexBranch, runOverlaySpaces, worktreeSpacesOf } from "../../../src/loops/coding/branch/worktree-index.ts";
 import { all, one, run as sql } from "../../../src/core/db.ts";
@@ -198,13 +198,13 @@ describe("a repository indexed from its baseline", () => {
     expect(read.text).toMatch(/代码来自：基线 origin\/main/);
 
     // A delegation's worktree index, every round's, is searched by that delegation's own runs only.
-    const first = createRun(app, { kind: "code", spaceId: "shop", title: "退款", input: { task: "退款" } });
-    const second = createRun(app, { kind: "code", spaceId: "shop", title: "退款（续）", input: { task: "退款", continueFrom: first.id } });
+    const first = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款", input: { task: "退款" } });
+    const second = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款（续）", input: { task: "退款", continueFrom: first.id } });
     const wt = `wt-${second.id}-shop`;
     sql(app.db, "insert into spaces(id,name,kind,description,root_path,settings,created_at,updated_at) values(?,?,'worktree','',null,?,datetime('now'),datetime('now'))", wt, "交办", JSON.stringify({ runId: second.id, repo: "shop", path: local, base: "x", deleted: [] }));
     upsertSource(app, { spaceId: wt, kind: "code", uri: "src/delegated.ts", title: "src/delegated.ts", text: "export const delegatedOnlyName = 1;\n" });
     expect(worktreeSpacesOf(app, first.id).map((s) => s.id)).toEqual([wt]);
-    const review = createRun(app, { kind: "review", spaceId: "shop", title: "评审", parentId: second.id });
+    const review = createRun(app, { userId: runUser(app, second.id), kind: "review", spaceId: "shop", title: "评审", parentId: second.id });
     expect(runOverlaySpaces(app, review.id)).toEqual([wt]);
     const mine = await callTool(ctxFor({ runId: review.id }), "search", { query: "delegatedOnlyName", space: "shop" });
     expect(mine.text).toContain("src/delegated.ts");

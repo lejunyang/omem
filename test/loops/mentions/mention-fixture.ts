@@ -137,14 +137,14 @@ export async function mentionFixture() {
   }, { timeout: 5000 });
   const mentionIdsFor = (messageId: string) => all<{ id: string }>(app.db, `select runs.id from runs, json_each(runs.input, '$.messageIds') m
     where kind = 'mention' and m.value = ?`, messageId).map((row) => row.id);
-  const futureIngest = (source: string) => createRun(app, { kind: "ingest", title: "整理新材料", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { sourceIds: [source] } });
+  const futureIngest = (source: string) => createRun(app, { userId: "owner", kind: "ingest", title: "整理新材料", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { sourceIds: [source] } });
   const notifiedBy = (runId: string) => one<{ title: string; body: string; context: string }>(app.db, "select title, body, context from notifications where json_extract(context, '$.runId') = ?", runId);
   /** A handling that never starts, to try replies on. */
   const handling = (over: Partial<MentionInfo> = {}) => {
     const m = msg("@勒 这周能上线吗？", over.chatKind === "p2p" ? { chat_id: over.chatId, mentions: [] } : {});
     store([m], over.chatId ?? "oc_team");
     const mention: MentionInfo = { from: "r_x", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: [m.message_id], lastMessageId: m.message_id, senderId: "ou_wang", senderName: "小王", refs: [], reply: "auto", urgency: "normal", what: "问上线时间", ...over };
-    return createRun(app, { kind: "agent", title: "试回复", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
+    return createRun(app, { userId: "owner", kind: "agent", title: "试回复", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
   };
 
   const ruleEvent = (m: LarkMessage): RuleEvent => ({

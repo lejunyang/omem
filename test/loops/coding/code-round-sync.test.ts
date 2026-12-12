@@ -6,7 +6,7 @@ import { codeChainFor, queueNextCodeRound } from "../../../src/loops/coding/task
 import { activeBranchSync, openBranchSyncRound, roundSyncReport, runQueuedBranchSync, takeBranchSyncSteering } from "../../../src/loops/coding/branch/code-round-sync.ts";
 import { hasSyncStash, syncInProgress } from "../../../src/loops/coding/branch/code-sync.ts";
 import { worktreesOf } from "../../../src/loops/coding/code.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import type { WorktreeRef } from "../../../src/loops/coding/branch/worktree-index.ts";
@@ -46,8 +46,8 @@ describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => 
 
   function setup(task = "编码期间同步") {
     const thread = createThread(app, { channel: "web", spaceId: "shop", userId: "owner" });
-    const ask = createRun(app, { kind: "ask", spaceId: "shop", title: task, input: { conversationId: thread.id } });
-    const round = createRun(app, { kind: "code", spaceId: "shop", title: task, input: { repos: ["shop"], task, design: "never", reviewTier: "test" }, parentId: ask.id });
+    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: task, input: { conversationId: thread.id } });
+    const round = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop", title: task, input: { repos: ["shop"], task, design: "never", reviewTier: "test" }, parentId: ask.id });
     const chain = codeChainFor(app, round)!;
     const caller: ToolContext = { app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     return { round, caller, chain };

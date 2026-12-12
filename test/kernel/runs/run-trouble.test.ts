@@ -48,7 +48,7 @@ it("reads a refusal the plugin did not declare, and leaves other failures alone"
 it("folds the same problem across runs into one notification, once per run", () => {
   const app = testApp();
   try {
-    const runs = [0, 1].map(() => createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id);
+    const runs = [0, 1].map(() => createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id);
     for (const r of runs) markSandboxedRun(r);
     const line = (h: string) => `bwrap: Can't mkdir parents for /data/sandbox/tmp/${h}/files/codex-daemon-1001: Read-only file system`;
     addRunEvent(app, runs[0]!, "tool", failed(line("aaaaaaaaaaaa")));
@@ -63,7 +63,7 @@ it("folds the same problem across runs into one notification, once per run", () 
     expect(sent[0]!.body).toContain(`#/runs/${runs[1]}`);
     expect(sent[0]!.link).toBe(`#/runs/${runs[1]}`);
     // Later in the day: the same notification is brought up to date instead of a new ping.
-    const third = createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+    const third = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
     markSandboxedRun(third);
     addRunEvent(app, third, "tool", failed(line("cccccccccccc")));
     flushTroubles(app);
@@ -80,7 +80,7 @@ it("a credential command refused in words its plugin did not declare is told to 
     provides: { commands: [{ name: "sample-cli", outcomes: { denied: [{ json: "$.status", equals: 403 }] } }] },
     async login() { return { user: "sample" }; } }, () => ({}), app);
   try {
-    const runId = createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+    const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
     await credentialOutcome(app, "owner", runId, { command: "sample-cli", args: ["log", "query", "--id", "7"], code: 1, output: "错误: {\"role\":\"r\"} (errno=401)" }, false);
     await credentialOutcome(app, "owner", runId, { command: "sample-cli", args: ["show"], code: 1, output: JSON.stringify({ status: 403 }) }, false);
     flushTroubles(app);

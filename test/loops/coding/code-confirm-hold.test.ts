@@ -18,7 +18,7 @@ addAskSink({ show: async (_app, ask) => { shown.push(ask.id); return true; } });
 /** A delegation the conversation's assistant started, its round still running: where `completed` asks to confirm. */
 function delegation(title: string) {
   const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-  const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+  const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
   run(app.db, "update runs set status = 'done' where id = ?", asked.id);
   const r = createRun(app, { kind: "code", spaceId: "personal", title, input: { task: title, repos: ["personal"], taskMode: true, round: 1 }, parentId: asked.id, userId: OWNER });
   codeChainFor(app, r);
@@ -40,7 +40,7 @@ describe("the confirm card of a delegation the assistant is still handling", () 
     expect(await releaseHeldConfirms(app)).toBe(0);
     run(app.db, "update runs set status = 'done' where id = ?", d.round.id);
     // The assistant takes its turn with the result.
-    const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "编码交办第 1 轮结束", input: { conversationId: d.conversationId, handoff: { kind: "code", runId: d.round.id } }, lane: d.conversationId });
+    const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "编码交办第 1 轮结束", input: { conversationId: d.conversationId, handoff: { kind: "code", runId: d.round.id } }, lane: d.conversationId });
     expect(await releaseHeldConfirms(app)).toBe(0);
     expect(shown).not.toContain(d.ask.id);
     // It ended without pushing: now the owner has something to decide.
@@ -55,7 +55,7 @@ describe("the confirm card of a delegation the assistant is still handling", () 
     const d = delegation("退款改造");
     run(app.db, "update runs set status = 'done' where id = ?", d.round.id);
     // A wake-up the assistant set for when this round ends: it is about to act on the result.
-    const wake = createRun(app, { kind: "wake", title: "唤醒：推送", input: { note: "同步完就推送", target: { conversationId: d.conversationId }, setBy: { runId: d.asked.id, agent: "assistant" }, setAt: new Date().toISOString(), onRunEnd: { runId: d.round.id, purpose: "推送", expiresAt: new Date(Date.now() + 86400_000).toISOString() } } });
+    const wake = createRun(app, { userId: "owner", kind: "wake", title: "唤醒：推送", input: { note: "同步完就推送", target: { conversationId: d.conversationId }, setBy: { runId: d.asked.id, agent: "assistant" }, setAt: new Date().toISOString(), onRunEnd: { runId: d.round.id, purpose: "推送", expiresAt: new Date(Date.now() + 86400_000).toISOString() } } });
     expect(await releaseHeldConfirms(app)).toBe(0);
     // It pushed (apply_code_run closes the round's cards).
     cancelHostAsks(app, d.round.id, ROUND_ASKS);
@@ -68,7 +68,7 @@ describe("the confirm card of a delegation the assistant is still handling", () 
   it("goes out when the hold runs out, whatever is still going on", async () => {
     const d = delegation("发布说明");
     run(app.db, "update runs set status = 'done' where id = ?", d.round.id);
-    createRun(app, { kind: "ask", spaceId: "personal", title: "别的事", input: { conversationId: d.conversationId }, lane: d.conversationId });
+    createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "别的事", input: { conversationId: d.conversationId }, lane: d.conversationId });
     expect(await releaseHeldConfirms(app)).toBe(0);
     run(app.db, "update asks set created_at = ? where id = ?", new Date(Date.now() - HOLD_MS - 1000).toISOString(), d.ask.id);
     expect(await releaseHeldConfirms(app)).toBe(1);

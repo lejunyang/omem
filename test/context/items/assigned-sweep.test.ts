@@ -42,7 +42,7 @@ describe("指派清点", () => {
     const app = testApp();
     try {
       seedBundledTaskRules(app, root);
-      const job = createRun(app, { kind: "agent", title: "清点", input: { rule: { id: ASSIGNED_SWEEP_RULE }, spec: "assistant" } });
+      const job = createRun(app, { userId: "owner", kind: "agent", title: "清点", input: { rule: { id: ASSIGNED_SWEEP_RULE }, spec: "assistant" } });
       const ctx = { spaceId: "personal", runId: job.id, userId: "owner", spaces: ["personal"] };
       const commit = (args: unknown) => syncAssigned(app, assignedInput.parse(args), ctx);
       const item = (n: number, days: number) => ({ action: "save", key: `example.org:${n}`, url: `https://example.org/work/${n}`, title: `项目 A 的工作 ${n}`, state: "open", due_at: new Date(Date.now() + days * 86_400_000).toISOString(), evidence: "查询结果显示指派给本人。" });

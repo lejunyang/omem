@@ -46,7 +46,7 @@ it("严格等待重排同一运行，到原定期限失败并通知本人", asyn
   const { createRun, getRun, setRunOutput, ResumeRunAt } = await import("../../../../src/kernel/agent/run/runs.ts");
   const { waitForPolicy } = await import("../../../../src/kernel/agent/prompt/ai-policy.ts");
   const { one } = await import("../../../../src/core/db.ts");
-  const run = createRun(app, { kind: "ingest", title: "严格范围" });
+  const run = createRun(app, { userId: "owner", kind: "ingest", title: "严格范围" });
   app.config.agents.policy = policySchema.parse({ classes: { routine: { use: ["cheap"], strict: true } } });
   const scope = policyScope(app, "ingest")!;
   await expect(waitForPolicy(app, scope, run.id)).rejects.toBeInstanceOf(ResumeRunAt);
@@ -64,7 +64,7 @@ it("近七天的选择计入类别，包括升级前只有运行类型的记录"
   const { createRun, addRunEvent } = await import("../../../../src/kernel/agent/run/runs.ts");
   const { policyUsage } = await import("../../../../src/kernel/agent/prompt/ai-policy.ts");
   const { run: sql } = await import("../../../../src/core/db.ts");
-  const ids = ["ingest", "archive", "ask"].map(kind => createRun(app, { kind: kind as "ingest" | "archive" | "ask", title: kind }).id);
+  const ids = ["ingest", "archive", "ask"].map(kind => createRun(app, { userId: "owner", kind: kind as "ingest" | "archive" | "ask", title: kind }).id);
   for (const id of ids) addRunEvent(app, id, "status", { choice: { current: "first · gemini-neon", picked: "second · gpt-sol · low" } });
   sql(app.db, "update run_events set at='2000-01-01' where run_id=?", ids[2]);
   expect(policyUsage(app)).toEqual([{ class: "routine", profile: "second", model: "gpt-sol", effort: "low", count: 2 }]);

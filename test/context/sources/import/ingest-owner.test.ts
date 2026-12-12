@@ -86,7 +86,7 @@ describe("整理 of a member's personal space is that member's", () => {
   it("a run queued in a member's space before this was recorded is the member's when it starts", async () => {
     const app = setup();
     const src = note(app, "personal-ann", "note:old");
-    const old = createRun(app, { kind: "ingest", spaceId: "personal-ann", lane: "ingest:personal-ann", title: "整理新材料（1）", input: { sourceIds: [src], sourceStarts: { [src]: 1 } } });
+    const old = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal-ann", lane: "ingest:personal-ann", title: "整理新材料（1）", input: { sourceIds: [src], sourceStarts: { [src]: 1 } } });
     expect(userOf(app, old.id)).toBeNull();
     // New material joins it rather than queueing beside it.
     expect(scheduleIngest(app, "personal-ann", [note(app, "personal-ann", "note:new")])!.id).toBe(old.id);

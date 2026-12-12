@@ -87,7 +87,7 @@ it("关注被拿空的批次另起，结论只回个人卡片", async () => {
   setRunOutput(app, look.id, { delivered, firstLookResult: outcome, outcome: outcome.outcome });
   run(app.db, "update runs set status = 'done' where id = ?", look.id);
   expect(getRun(app, oldBatch.id).status).toBe("cancelled");
-  const active = createRun(app, { kind: "ask", title: "正在处理的一批", lane: context.conversationId, input: { conversationId: context.conversationId } });
+  const active = createRun(app, { userId: "owner", kind: "ask", title: "正在处理的一批", lane: context.conversationId, input: { conversationId: context.conversationId } });
   run(app.db, "update runs set status = 'running' where id = ?", active.id);
   expect((await click(delivered.messageId!, "continue")).toast.content).toContain("这个关注每天的上限");
   saveContext(app, { id: context.id, kind: "place", knobs: { perDay: 2 } });
@@ -198,7 +198,7 @@ it("在群里公开答复或情境照常跟进时没有接着查", async () => {
   const { delivered } = await ruleLook("chat", outcome);
   expect(delivered.interactionId).toBeNull();
   expect(sent[0].content).not.toContain("接着查");
-  const look = createRun(app, { kind: "first-look", title: "情境帮你回复" });
+  const look = createRun(app, { userId: "owner", kind: "first-look", title: "情境帮你回复" });
   // A real round of a follow-up rule (deliverFirst reads its settings: a shadow one sends nothing).
   const c = (await saveSituation(app, OWNER, { name: "项目 A 演练", note: "演练", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "演练" } }, knobs: { batchMinutes: 0 } })).context;
   const { instance } = await startSituation(app, OWNER, c.id, "演练开始");

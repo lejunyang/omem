@@ -137,7 +137,7 @@ describe("design store", () => {
 
   it("finds designs by item and work, and says where decisions landed", async () => {
     const item = upsertItem(app, undefined, { title: "退款改造", spaceId: "shop" }, "user");
-    const work = createRun(app, { kind: "code", spaceId: "shop", title: "交办：退款", input: { task: "改退款", repos: ["shop-api"] } });
+    const work = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办：退款", input: { task: "改退款", repos: ["shop-api"] } });
     const d = createDesign(app, { spaceId: "shop", title: "退款", origin: "derived", itemId: item.id, repos: ["shop-api"] });
     setDesignWork(app, d.id, work.id);
     const done = submitRevision(app, d.id, { decisions: [{ kind: "change", title: "只退已发货行", fields: { behavior: field("全退 → 只退已发货行") }, files: ["shop-api/order/refund.ts"] }], outside: ["shop-api/README.md", "notes.md"] });
@@ -155,12 +155,12 @@ describe("design tools", () => {
   const base = (extra: Partial<ToolContext> = {}): ToolContext => ({ app, runId: null, spaceId: "shop", spaces: ["shop", "shop-api", "personal"], tools: null, actor: "agent", userId: OWNER, ...extra });
 
   it("submit_design writes only into the design its run is bound to", async () => {
-    const loose = createRun(app, { kind: "agent", spaceId: "shop", title: "随便" });
+    const loose = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "随便" });
     const refused = await callTool(base({ runId: loose.id }), "submit_design", ownChange());
     expect(refused).toMatchObject({ isError: true });
     expect(refused.text).toContain("没有绑定方案");
     const d = createDesign(app, { spaceId: "shop", title: "退款改造", origin: "own" });
-    const bound = createRun(app, { kind: "code", spaceId: "shop", title: "写方案", input: { designId: d.id } });
+    const bound = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "写方案", input: { designId: d.id } });
     const ok = await callTool(base({ runId: bound.id, role: "tech-designer" }), "submit_design", { ...ownChange(), note: "第一版" });
     expect(ok.isError, ok.text).toBe(false);
     expect(ok.text).toContain("1 个决定，1 个要你定");
@@ -171,9 +171,9 @@ describe("design tools", () => {
     const item = upsertItem(app, undefined, { title: "退款读法", spaceId: "shop" }, "user");
     const d = createDesign(app, { spaceId: "shop", title: "读方案", origin: "external", itemId: item.id });
     submitRevision(app, d.id, { facts: [{ text: "三个页面各算一遍" }], decisions: [{ kind: "change", title: "订单服务算" }] });
-    const work = createRun(app, { kind: "code", spaceId: "shop", title: "交办" });
+    const work = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办" });
     setDesignWork(app, d.id, work.id);
-    const later = createRun(app, { kind: "code", spaceId: "shop", title: "第 2 轮", input: { continueFrom: work.id } });
+    const later = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "第 2 轮", input: { continueFrom: work.id } });
     for (const args of [{ design_id: d.id }, { run_id: later.id }, { item_id: item.id }]) {
       const r = await callTool(base(), "read_design", args);
       expect(r.isError, r.text).toBe(false);
@@ -186,7 +186,7 @@ describe("design tools", () => {
   });
 
   it("assess_design checks the documents and queues an assessment on a new or the same design", async () => {
-    const asker = createRun(app, { kind: "ask", spaceId: "shop", title: "问答" });
+    const asker = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "问答" });
     const ctx = base({ runId: asker.id });
     expect((await callTool(ctx, "assess_design", { title: "退款", sources: ["src:s_missing"] })).text).toContain("找不到材料");
     expect((await callTool(ctx, "assess_design", { title: "退款", sources: [`src:${hidden.id}`] })).isError).toBe(true);
@@ -215,8 +215,8 @@ describe("design tools", () => {
   it("settle_design relays the owner's words; the assistant confirms alone only when settings allow and nothing waits on the owner", async () => {
     const t = createThread(app, { spaceId: "shop", channel: "web" });
     run(app.db, "insert into messages(id, conversation_id, role, text, created_at) values(?,?,?,?,?)", "msg_design_ok", t.id, "user", "方案可以，运费按金额比例", new Date().toISOString());
-    const ownerTurn = createRun(app, { kind: "ask", spaceId: "shop", title: "回答", input: { conversationId: t.id, messageIds: ["msg_design_ok"] } });
-    const quietTurn = createRun(app, { kind: "ask", spaceId: "shop", title: "唤醒", input: { conversationId: t.id, messageIds: [] } });
+    const ownerTurn = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "回答", input: { conversationId: t.id, messageIds: ["msg_design_ok"] } });
+    const quietTurn = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "唤醒", input: { conversationId: t.id, messageIds: [] } });
     const d = createDesign(app, { spaceId: "shop", title: "退款改造", origin: "own" });
     submitRevision(app, d.id, ownChange());
     const self = base({ runId: quietTurn.id });
@@ -260,7 +260,7 @@ describe("design HTTP", async () => {
 
   it("lists, reads, assesses, decides and marks concerns, within the person's spaces", async () => {
     const item = upsertItem(app, undefined, { title: "HTTP 退款", spaceId: "shop" }, "user");
-    const work = createRun(app, { kind: "code", spaceId: "shop", title: "交办：HTTP 退款" });
+    const work = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办：HTTP 退款" });
     const d = createDesign(app, { spaceId: "shop", title: "HTTP 退款方案", origin: "own", itemId: item.id, repos: ["shop-api"] });
     setDesignWork(app, d.id, work.id);
     submitRevision(app, d.id, ownChange());

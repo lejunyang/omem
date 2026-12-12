@@ -51,7 +51,7 @@ function conversation(app: App, title = "虚构会话") {
   const conversationId = createThread(app, { spaceId: "personal", channel: "web", title }).id;
   const ask = (hours: number, question: string, answer: string, o: { label?: string; by?: string; confidence?: number | null; userId?: string } = {}) => {
     const q = addMessage(app, conversationId, "user", question, null, o.userId ? { userId: o.userId } : {});
-    const r = createRun(app, { kind: "ask", title: question, input: { conversationId } });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: question, input: { conversationId } });
     const a = addMessage(app, conversationId, "assistant", answer, r.id);
     run(app.db, "update messages set created_at = ? where id = ?", ago(hours + 0.05), q);
     run(app.db, "update messages set created_at = ? where id = ?", ago(hours), a);

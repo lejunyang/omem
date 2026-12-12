@@ -9,7 +9,7 @@ import { pendingAsks } from "../../../../src/context/search/asks/asks-backfill.t
 import { createCard, listCards, studyStats } from "../../../../src/loops/learn/cards.ts";
 import { holidayYear, sourceKey } from "../../../../src/kernel/runs/holidays.ts";
 import { listIncidents } from "../../../../src/kernel/base/diagnostics/incidents.ts";
-import { createRun, runAis, reviewRounds, queueReason } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, runAis, reviewRounds, queueReason } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread, listThreads } from "../../../../src/kernel/agent/session/threads.ts";
 import { createUser, createApiToken, listApiTokens } from "../../../../src/core/users.ts";
 import { listCases } from "../../../../src/loops/improve/evals/cases.ts";
@@ -76,7 +76,7 @@ it("日历只读缓存区分已有日期和未抓取来源，异常列表支持�
 
 it("运行模型、会话搜索和令牌列表只统计筛选范围内的数据", () => {
   const app = fixture(); createUser(app, { id: "reader", name: "示例用户" });
-  const r = createRun(app, { kind: "ask", title: "示例运行", spaceId: "personal" });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "示例运行", spaceId: "personal" });
   run(app.db, "update runs set ai=? where id=?", '{"profile":"example-ai","model":"example-model"}', r.id);
   expect(runAis(app, { visibleTo: { userId: "owner", spaces: ["personal"] } })).toEqual([{ profile: "example-ai", runs: 1, models: [{ model: "example-model", runs: 1 }] }]);
   expect(runAis(app, { visibleTo: { userId: "owner", spaces: [] } })).toEqual([]);
@@ -118,7 +118,7 @@ it("各类只读清单保持会话和空间边界，工作记录只返回关联�
   expect([...readableSourceIds(app, "owner", [source.id], "missing")]).toEqual([]);
   expect(triggerers(app, { visibleTo: "owner" })).toEqual([]);
   const item = upsertItem(app, undefined, { title: "示例事项", spaceId: "personal" });
-  const coding = createRun(app, { kind: "code", title: "示例交办", spaceId: "personal", input: { itemId: item.id } });
+  const coding = createRun(app, { userId: "owner", kind: "code", title: "示例交办", spaceId: "personal", input: { itemId: item.id } });
   run(app.db, "insert into item_materials(item_id,kind,ref,created_at) values(?,'run',?,?)", item.id, coding.id, at);
   expect(itemWork(app, item)).toHaveLength(1);
   expect(itemWork(app, { id: "other-item", title: "另一事项" })).toEqual([]);
@@ -128,8 +128,8 @@ it("各类只读清单保持会话和空间边界，工作记录只返回关联�
 it("通知中的对象名称和评审轮次只读查询保留名称与可见范围", () => {
   const app = fixture(), contextId = newId("ctx");
   const item = upsertItem(app, undefined, { title: "示例事项", spaceId: "personal" });
-  const root = createRun(app, { kind: "ask", title: "示例运行", spaceId: "personal" });
-  const review = createRun(app, { kind: "review", title: "示例评审", spaceId: "personal", parentId: root.id });
+  const root = createRun(app, { userId: "owner", kind: "ask", title: "示例运行", spaceId: "personal" });
+  const review = createRun(app, { userId: runUser(app, root.id), kind: "review", title: "示例评审", spaceId: "personal", parentId: root.id });
   run(app.db, "insert into listen_contexts(id,user_id,space_id,name,kind,created_at,updated_at) values(?,'owner','personal','示例关注','place',?,?)", contextId, at, at);
   const named = nameIds(app, `${contextId} ${item.id} ${root.id}`, "owner");
   for (const title of ["示例关注", "示例事项", "示例运行"]) expect(named).toContain(title);

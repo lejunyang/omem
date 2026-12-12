@@ -29,7 +29,7 @@ createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath:
 const repo = () => getSpace(app, "shop-web");
 const head = sh(root, "rev-parse", "HEAD").trim();
 const noLog = () => {};
-const codeRun = (input: Record<string, unknown> = {}) => createRun(app, { kind: "code", spaceId: repo().id, title: "改按钮", input: { task: "改按钮", ...input } });
+const codeRun = (input: Record<string, unknown> = {}) => createRun(app, { userId: "owner", kind: "code", spaceId: repo().id, title: "改按钮", input: { task: "改按钮", ...input } });
 const status = (id: string, state: "running" | "done") => sql(app.db, "update runs set status = ? where id = ?", state, id);
 const linkFor = (id: string) => join(app.runsDir, id, "work", repo().id);
 const borrowFor = (id: string) => {
@@ -109,7 +109,7 @@ describe("reusable workspaces", () => {
       status(first.id, "done");
       if (review) status(round.id, "done");
       const active = review
-        ? createRun(app, { kind: "review", spaceId: repo().id, title: "评审", input: { codeRunId: review === "root" ? first.id : round.id } })
+        ? createRun(app, { userId: "owner", kind: "review", spaceId: repo().id, title: "评审", input: { codeRunId: review === "root" ? first.id : round.id } })
         : round;
       if (running) status(active.id, "running");
 
@@ -211,7 +211,7 @@ describe("reusable workspaces", () => {
   });
 
   it("discarding a run gives its slot back and deletes the run's branch", () => {
-    const r = createRun(app, { kind: "code", spaceId: "shop-web", title: "改按钮", input: { task: "改按钮" } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "改按钮", input: { task: "改按钮" } });
     const link = join(app.runsDir, r.id, "work", "shop-web");
     const slot = leaseWorkspace(app, repo(), r.id, link, noLog)!.path;
     sh(slot, "checkout", "-q", "-B", `omem/${r.id}`, head);

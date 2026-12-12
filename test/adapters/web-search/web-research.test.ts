@@ -7,7 +7,7 @@ import { setWebKey } from "../../../src/adapters/web-search/keys.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { webReady, webSettings } from "../../../src/adapters/web-search/service.ts";
 import { startWebResearch, researchStatus, pollWebResearch } from "../../../src/adapters/web-search/research.ts";
-import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { sourceText } from "../../../src/context/sources/store.ts";
 import { createUser, addMember } from "../../../src/core/users.ts";
@@ -18,7 +18,7 @@ const apps: App[] = [];
 function setup(provider = "exa") {
   const app = testApp(); apps.push(app); app.config.web.search.providers = [{ id: provider, enabled: true }]; setWebKey(app.home, provider, "fake-key");
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-  const origin = createRun(app, { kind: "ask", title: "research", spaceId: "personal", input: { spec: "assistant", threadId: thread.id } });
+  const origin = createRun(app, { userId: "owner", kind: "ask", title: "research", spaceId: "personal", input: { spec: "assistant", threadId: thread.id } });
   return { app, thread, origin };
 }
 const input = (id: string) => ({ question: "Compare databases", depth: "standard" as const, spaceId: "personal", userId: "owner", runId: id });
@@ -142,7 +142,7 @@ describe("persistent research tasks", () => {
     run(app.db, "update web_research_tasks set next_poll_at='2001-01-01' where id=?", next.id);
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Report", grounding: [] } }));
     const failedWake = vi.fn(() => {
-      createRun(app, { kind: "wake", title: "Rolled back wake", parentId: origin.id });
+      createRun(app, { userId: runUser(app, origin.id), kind: "wake", title: "Rolled back wake", parentId: origin.id });
       throw new Error("temporary delivery failure");
     });
     await pollWebResearch(app, { wake: failedWake });

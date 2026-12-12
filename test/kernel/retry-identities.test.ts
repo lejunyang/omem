@@ -42,7 +42,7 @@ it("重试时不能把档案会话或已选的编码环境交给另一个人", a
 it("旧子运行沿父运行查用户，按当前授权重算范围，停用后不能再恢复", async () => {
   const { app, start, fail } = setup();
   const parent = start("ask");
-  const child = createRun(app, { kind: "agent", title: "整理", parentId: parent.id });
+  const child = createRun(app, { userId: runUser(app, parent.id), kind: "agent", title: "整理", parentId: parent.id });
   fail(child.id);
   run(app.db, "update runs set user_id=null where id=?", child.id);
   removeMember(app, "project", "editor");

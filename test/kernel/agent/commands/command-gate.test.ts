@@ -336,7 +336,7 @@ describe("command rules", () => {
     // Scripts run as .mjs.
     const code = `import { execFileSync } from "node:child_process";\nexecFileSync(${win ? `"acmectl drop users", { stdio: "inherit", shell: true }` : `"acmectl", ["drop", "users"], { stdio: "inherit" }`});`;
     const input = { ruleId: "rule_x", ruleName: "测试", runtime: "node", code, timeoutSec: 30, event: { type: "schedule" }, approval: { by: "none", status: "none" } };
-    const r = createRun(app, { kind: "rule-script", spaceId: "personal", title: "t", input });
+    const r = createRun(app, { userId: "owner", kind: "rule-script", spaceId: "personal", title: "t", input });
     // The script's own PATH does not have the fake command's directory: put it there for this test.
     const before = process.env[pathKey];
     process.env[pathKey] = [realDir, before].join(delimiter);

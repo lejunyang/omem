@@ -41,7 +41,7 @@ describe("阶段的运行自己告诉本人的话", () => {
   it("阶段做完的结果进汇总、不带关掉事项的按钮，裸的运行 id 换成链接；接着的阶段改同一张卡", async () => {
     const t = await setup();
     await t.done("review");
-    const reviewRun = createRun(t.app, { kind: "code", spaceId: "personal", title: "评审运行" }).id;
+    const reviewRun = createRun(t.app, { userId: "owner", kind: "code", spaceId: "personal", title: "评审运行" }).id;
     const said = await callTool(t.ctx("comment"), "notify", { title: "退款改造：评审评论已发", body: `评审意见已发到合并请求，其中 4 条挡上线，等小王改。\n评审运行：${reviewRun}`, entity: "item", entity_id: t.item.id, source_refs: [] });
     expect(said.isError).not.toBe(true);
     expect(JSON.stringify(said)).toContain("不单独推");
@@ -78,7 +78,7 @@ describe("阶段的运行自己告诉本人的话", () => {
     await callTool(t.ctx("comment"), "notify", { title: "退款改造：合并顺序要你定", body: "两个合并请求改了同一个函数。", tone: "warning", entity: "item", entity_id: t.item.id, source_refs: [] });
     expect(t.notices().at(-1)!.context).toMatchObject({ urgency: "normal", tone: "warning", plain: true });
     expect(t.notices().at(-1)!.context.held).toBeUndefined();
-    const other = createRun(t.app, { kind: "agent", spaceId: "personal", title: "别的事" });
+    const other = createRun(t.app, { userId: "owner", kind: "agent", spaceId: "personal", title: "别的事" });
     run(t.app.db, "update runs set status='running' where id=?", other.id);
     const plain = await callTool({ app: t.app, role: "assistant", runId: other.id, actor: "agent", userId: "owner", tools: null, spaces: ["personal"], spaceId: "personal" }, "notify", { title: "发布单已建好", body: "可以去看了。" });
     expect(plain.isError).not.toBe(true);
@@ -88,7 +88,7 @@ describe("阶段的运行自己告诉本人的话", () => {
   });
   it("内部 id 不出现在给本人的文字里：运行换成链接，其余去掉，链接和网址里的不动", async () => {
     const t = await setup();
-    const r = createRun(t.app, { kind: "agent", spaceId: "personal", title: "核对" }).id;
+    const r = createRun(t.app, { userId: "owner", kind: "agent", spaceId: "personal", title: "核对" }).id;
     expect(withoutBareIds(t.app, `已发 12 条评论。评审运行是 ${r}。`)).toBe(`已发 12 条评论。评审运行是 [运行记录](https://omem.example.test/#/runs/${r})。`);
     expect(withoutBareIds(t.app, `事项「退款改造」（${t.item.id}）已更新`)).toBe("事项「退款改造」已更新");
     expect(withoutBareIds(t.app, "结论见下。\n评审运行：r0mx0000000000000000")).toBe("结论见下。");

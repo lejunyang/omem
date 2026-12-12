@@ -21,7 +21,7 @@ it.each(["model", "effort"] as const)("a role caller can require its selected %s
     model: key === "model" ? "claude-opus" : "gpt-6.1-sol", ...(key === "effort" ? { effort: "high" } : {}),
     env: { FAKE_MODE: "echo", FAKE_REVIEW_MODELS: "gpt-6.1-sol" }, idleTimeoutMs: 20_000 }];
   app.config.agents.default = "selected";
-  const selected = app.config.agents.profiles[0], r = createRun(app, { kind: "ask", title: "核对材料" });
+  const selected = app.config.agents.profiles[0], r = createRun(app, { userId: "owner", kind: "ask", title: "核对材料" });
   const input = { role: "summarizer" as const, spaceId: "personal", runId: r.id, task: "核对项目 A", selectedProfile: selected, fixedAI: true, requiredTools: [] };
   try {
     await expect(runRole(app, { ...input, strictSelection: { model: true, effort: true } })).rejects.toThrow(key === "model" ? /claude-opus.*不可用/ : /无法使用指定值 high/);
@@ -77,7 +77,7 @@ it.each([true, false])("skips text-only profiles for item upkeep (cloud primary 
     return { text: fakeCloudReceipt(app, nonce, "header"), agent: "test", stopReason: "end_turn" };
   });
   confirmProbe(app, "cloud", probe.id);
-  const runId = createRun(app, { kind: "ask", title: "复核事项" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", title: "复核事项" }).id;
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "item-follow", spaceId: "personal", runId, task: "复核事项", onEvent: e => events.push(e) });
   expect(r.profileId).toBe("local");
@@ -92,7 +92,7 @@ it("keeps the item cursor and memory verdict pending when no backend can deliver
   const item = upsertItem(app, undefined, { title: "确认项目 A 排期" });
   const memory = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 周五验收。", createdBy: "agent" });
   for (const kind of ["item-settle", "memory-review"] as const) {
-    const run = createRun(app, { kind, spaceId: "personal", title: "复核", input: { task: "查看进展", checks: [{ id: item.id, latestMs: 42 }] } });
+    const run = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "复核", input: { task: "查看进展", checks: [{ id: item.id, latestMs: 42 }] } });
     const events: unknown[] = [];
     await expect(__testHandlers.get(kind)!({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e), output() {} })).rejects.toThrow(/需要 (settle_items|review_memories)/);
     expect(events).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/跳过后端 doubao/) }));
@@ -140,7 +140,7 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
   try {
     const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "cloud" } });
     addMessage(app, thread.id, "user", "查看材料");
-    const r = createRun(app, { kind: "ask", title: "查看材料", input: { conversationId: thread.id } });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "查看材料", input: { conversationId: thread.id } });
     run(app.db, "update runs set status='running' where id=?", r.id);
     const events: unknown[] = [];
     const result = await threadTurn({ app, run: r, signal: new AbortController().signal, event: (_, e) => events.push(e), output() {} },

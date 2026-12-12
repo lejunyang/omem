@@ -29,7 +29,7 @@ beforeEach(async () => {
   vi.stubEnv("HOME", home);
   vi.stubEnv("USERPROFILE", home);
   app = testApp();
-  runId = createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
   token = issueToolToken({ actor: "agent", commandHomeUser: "owner", runId, spaceId: "personal", spaces: null, tools: new Set(["report_command_trouble"]) });
   app.config.security.operationRules = [{ id: "watch-sample", enabled: true, revision: 1, match: { kind: "command", executable: tool }, action: "log" }];
   commandGateDir(app);

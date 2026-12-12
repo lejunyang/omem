@@ -45,7 +45,7 @@ describe("confirming a delegation across repositories", () => {
     const app = testApp();
     const web = repo(app, "shop-web");
     const api = repo(app, "shop-api");
-    const r = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态", repos: ["shop-web", "shop-api"] } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态", repos: ["shop-web", "shop-api"] } });
     setRunOutput(app, r.id, { worktrees: [web, api] });
     run(app.db, "update runs set status = 'done' where id = ?", r.id);
     const apiTip = sh(join(app.home, "shop-api"), "rev-parse", "feat/refund");
@@ -67,7 +67,7 @@ describe("confirming a delegation across repositories", () => {
   it("refuses a second confirmation while the first is still pushing", async () => {
     const app = testApp();
     const web = repo(app, "shop-web");
-    const r = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态" } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态" } });
     setRunOutput(app, r.id, { worktrees: [web] });
     run(app.db, "update runs set status = 'done' where id = ?", r.id);
     const first = applyCodeRun(app, r.id);
@@ -82,7 +82,7 @@ describe("confirming a delegation across repositories", () => {
     const web = repo(app, "shop-web");
     sh(web.path, "push", "-q", "origin", "feat/refund");
     sh(web.path, "commit", "-q", "--amend", "-m", "shop-web.txt\n\nOmem-Task: T1");
-    const r = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态" } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态" } });
     setRunOutput(app, r.id, { worktrees: [web] });
     run(app.db, "update runs set status = 'done' where id = ?", r.id);
     const res = await applyCodeRun(app, r.id) as { pushed: { forced?: boolean; rewritten?: number }[]; notes: string[] };
@@ -100,7 +100,7 @@ describe("confirming a delegation across repositories", () => {
     commit(other, "colleague.txt");
     sh(other, "push", "-q", "origin", "feat/refund");
     sh(api.path, "commit", "-q", "--amend", "-m", "shop-api.txt\n\nOmem-Task: T1");
-    const r2 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款接口", input: { task: "退款接口" } });
+    const r2 = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款接口", input: { task: "退款接口" } });
     setRunOutput(app, r2.id, { worktrees: [api] });
     run(app.db, "update runs set status = 'done' where id = ?", r2.id);
     await expect(applyCodeRun(app, r2.id)).rejects.toThrow(/有本地没有的改动.*colleague\.txt/);

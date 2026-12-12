@@ -68,7 +68,7 @@ async function delegate(): Promise<{ id: string; wt: WorktreeRef }> {
   const plan = await planBranch(getSpace(app, "shop"), "r1", { from: "release" });
   sh(root, "worktree", "add", "-q", "--detach", path, plan.base);
   const wt: WorktreeRef = { space: "shop", path, branch: plan.branch, base: plan.base, start: plan.base, targetBranch: plan.branch, commits: true, ...(plan.diffBase ? { diffBase: plan.diffBase } : {}) };
-  const r = createRun(app, { kind: "code", spaceId: "shop", title: "示例改动", input: { task: "改", taskMode: true } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "示例改动", input: { task: "改", taskMode: true } });
   setRunOutput(app, r.id, { worktrees: [wt] });
   return { id: r.id, wt };
 }

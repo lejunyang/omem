@@ -35,7 +35,7 @@ app.events.on("event", (e: { type: string; runId?: string }) => {
 afterAll(async () => { stopWorker(); await server.close(); app.db.close(); await rm(dirname(control), { recursive: true, force: true }); });
 let seq = 0;
 function seed() {
-  const writer = createRun(app, { kind: "ingest", spaceId: "project", title: "整理示例材料" });
+  const writer = createRun(app, { userId: "owner", kind: "ingest", spaceId: "project", title: "整理示例材料" });
   // Keep the worker from executing the seed writer, and preserve its provenance.
   run(app.db, "update runs set status = 'done', ai = ? where id = ?", JSON.stringify({ profile: "fake" }), writer.id);
   const source = importText(app, "project", { uri: `audit-${++seq}.md`, text: "示例材料中有转写。" });
@@ -50,7 +50,7 @@ async function audit(mode: string, fix: "wrong" | "off" = "wrong") {
   const seeded = seed();
   writeFileSync(control, mode);
   app.config.quality.audit.fix = fix;
-  const task = createRun(app, { kind: "quality-audit", spaceId: "project", title: "每晚抽检" });
+  const task = createRun(app, { userId: "owner", kind: "quality-audit", spaceId: "project", title: "每晚抽检" });
   startWorker(app);
   const done = await waitForRun(app, task.id);
   expect(done.status, done.error ?? "").toBe("done");
@@ -121,7 +121,7 @@ it("does not schedule when disabled, empty, queued or running", async () => {
 
 it("records reads only for answering roles and write provenance through tools", async () => {
   const { slug } = seed();
-  const answering = createRun(app, { kind: "ask", spaceId: "project", title: "示例提问" });
+  const answering = createRun(app, { userId: "owner", kind: "ask", spaceId: "project", title: "示例提问" });
   run(app.db, "update runs set status = 'done' where id = ?", answering.id);
   const ctx: ToolContext = { app, runId: answering.id, spaceId: "project", spaces: null, tools: null, actor: "agent", role: "assistant" };
   expect((await callTool(ctx, "read_page", { page: slug })).isError).toBe(false);
@@ -224,7 +224,7 @@ it("schedules a level-only audit, records unsure once, and disables level sampli
 }, 120000);
 
 it("restricts the level hand-in tool to its scoped checker sub-step", async () => {
-  const task = createRun(app, { kind: "quality-audit", spaceId: "project", title: "提交边界" });
+  const task = createRun(app, { userId: "owner", kind: "quality-audit", spaceId: "project", title: "提交边界" });
   run(app.db, "update runs set status = 'running', output = ? where id = ?", JSON.stringify({ levelTarget: { spaceId: "project", target: "level-source:demo" } }), task.id);
   const ctx: ToolContext = { app, runId: task.id, spaceId: "project", spaces: ["project"], tools: new Set(["submit_level_check"]), actor: "agent", role: "wiki-checker" };
   const verdict = { verdict: "wrong", suggestedLevel: "normal", reason: "示例依据" };

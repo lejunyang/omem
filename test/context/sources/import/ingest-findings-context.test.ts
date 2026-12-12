@@ -85,7 +85,7 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
     // A chat the assistant linked to the item: this batch has findings of the chat, none about the item.
     const linked = upsertItem(app, undefined, { spaceId: "personal", title: "退款对账" }, "user");
     await addMaterials(app, linked.id, [{ kind: "source", ref: team.id }], "owner", "agent");
-    const queued = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料（1）", input: { sourceIds: [team.id], sourceStarts: { [team.id]: 2 } } });
+    const queued = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料（1）", input: { sourceIds: [team.id], sourceStarts: { [team.id]: 2 } } });
     run(app.db, `insert into source_findings(id,source_id,chat_id,kind,summary,refs,people,run_id,"by",created_at,updated_at) values('sf_batch',?,'oc_refund','info','闲聊','[]','[]',?,'ingest',?,?)`,
       team.id, queued.id, new Date().toISOString(), new Date().toISOString());
     const done = await waitForRun(app, queued.id);

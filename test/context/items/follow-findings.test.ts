@@ -57,7 +57,7 @@ async function setup() {
   };
   /** An ingest run of these sources, queued (it has the lines and has not read them). */
   const queueIngest = (sourceIds = [src.id], starts?: Record<string, number>) =>
-    createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { sourceIds, sourceStarts: starts ?? { [src.id]: 2 } } });
+    createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { sourceIds, sourceStarts: starts ?? { [src.id]: 2 } } });
   /** The ingest run goes through its handler; the agent hands in these findings. */
   const digest = async (r: ReturnType<typeof queueIngest>, findings: Record<string, unknown>[]) => {
     run(app.db, "update runs set status='running',started_at=? where id=?", new Date().toISOString(), r.id);

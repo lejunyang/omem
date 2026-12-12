@@ -89,7 +89,7 @@ afterEach(async () => {
 });
 
 const scout = (app: ReturnType<typeof testApp>, kbIds: string[], spaces: string[] | null = null): ToolContext => {
-  const r = createRun(app, { kind: "kb-scout", spaceId: "personal", title: "test", input: { kbIds } });
+  const r = createRun(app, { userId: "owner", kind: "kb-scout", spaceId: "personal", title: "test", input: { kbIds } });
   return { app, runId: r.id, spaceId: "personal", spaces, tools: null, actor: "agent", role: "kb-scout" };
 };
 

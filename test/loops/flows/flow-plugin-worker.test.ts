@@ -81,7 +81,7 @@ it.each(modes)("后台槽全满时独立巡检仍会取消到期作业 %s", asyn
   let release!: () => void;
   const gate = { promise: new Promise<void>(r => { release = r; }), resolve: () => release() };
   registerHandler("brief", () => gate.promise);
-  const blockers = Array.from({length:app.config.concurrency}, () => createRun(app,{kind:"brief",title:"占用后台槽"}));
+  const blockers = Array.from({length:app.config.concurrency}, () => createRun(app,{userId:"owner",kind:"brief",title:"占用后台槽"}));
   try {
     const expectBusy = () => expect(blockers.every(b => getRun(app,b.id).status === "running")).toBe(true);
     await vi.waitFor(expectBusy);

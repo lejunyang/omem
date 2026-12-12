@@ -88,7 +88,7 @@ it.skipIf(!hasGit)("clones and pushes over smart HTTP with per-run read/write ti
     await push(["HEAD:feat/task"]);
     expect(git(workspace, ["rev-parse", "HEAD"])).toBe(accepted);
     expect(readFileSync(join(workspace, "local.txt"), "utf8")).toBe("未提交内容");
-    const other = createRun(app, { kind: "code", title: "另一运行" });
+    const other = createRun(app, { userId: "owner", kind: "code", title: "另一运行" });
     run(app.db, "update runs set status='running' where id=?", other.id);
     const mismatch = await server.inject({ url: `/api/runs/${other.id}/git/info/refs?service=git-upload-pack`, headers: bearer(write.secret) });
     expect(mismatch.statusCode).toBe(403);

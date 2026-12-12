@@ -26,7 +26,7 @@ function setup() {
   git(dir, [...identity, "commit", "-qm", "初始代码"]);
   const base = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
   createSpace(app, { id: "project-a", kind: "repo", name: "项目 A", rootPath: dir });
-  const r = createRun(app, { kind: "code", title: "改功能", spaceId: "project-a", input: { task: "调整功能", taskMode: true, round: 1, repos: ["project-a"] } });
+  const r = createRun(app, { userId: "owner", kind: "code", title: "改功能", spaceId: "project-a", input: { task: "调整功能", taskMode: true, round: 1, repos: ["project-a"] } });
   const wt = { space: "project-a", path: dir, branch: "main", base, start: base, commits: true };
   setRunOutput(app, r.id, { worktrees: [wt], repos: [{ space: wt.space, diffBytes: 0, check: null }] });
   const task = addTask(app, r.id, { title: "调整功能", kind: "build" }, "coder");

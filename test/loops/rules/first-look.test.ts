@@ -131,7 +131,7 @@ describe("预查库", () => {
 
   it("proposes a probe on a card with its code; 保存 keeps it in the owner's name, 不要 is not proposed again", async () => {
     useClient();
-    const hold = createRun(app, { kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+    const hold = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: hold.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const proposal = { name: "接口报错数", description: "查接口最近一小时的报错数", match: "接口\\s*(\\S+)", runtime: "bash", code: "echo \"$OMEM_CAPTURES\"", why: "这个群每次报接口问题都先查报错数" };
     const r = await callTool(ctx, "propose_probe", proposal);
@@ -186,7 +186,7 @@ describe("规则：帮你回复", () => {
       expect(look.output.firstLookResult).toMatchObject({ outcome: "answered", text: "快速结论 answered 看到 18", evidence: "预查输出第一行" });
       expect(client.sent()).toContain("接着查");
       expect((await click(delivery.messageId!, "continue", "ou_other")).toast.type).toBe("error");
-      const capped = Array.from({ length: RULE_FIRST_LOOKS_PER_DAY - 1 }, () => createRun(app, { kind: "first-look", title: "配额用例", input: { rule: { id: r.id } }, notBefore: "2999-01-01T00:00:00Z" }));
+      const capped = Array.from({ length: RULE_FIRST_LOOKS_PER_DAY - 1 }, () => createRun(app, { userId: "owner", kind: "first-look", title: "配额用例", input: { rule: { id: r.id } }, notBefore: "2999-01-01T00:00:00Z" }));
       expect((await click(delivery.messageId!, "continue")).toast.content).toContain("今天帮你回复的上限");
       expect(listRuns(app, { parentId: look.id, kind: "agent" })).toHaveLength(0);
       for (const cap of capped) run(app.db, "delete from runs where id = ?", cap.id);
@@ -340,7 +340,7 @@ describe("第一条发到哪", () => {
     messages: [{ id: "om_dest", text: "UID 1 怎么了", sender: "小王", at: new Date().toISOString() }],
     brief: "", probes: [], to: "chat", direct: true, ...over,
   });
-  const look = () => createRun(app, { kind: "first-look", title: "测试", input: {}, lane: "test-hold-look", notBefore: "2999-01-01T00:00:00Z" });
+  const look = () => createRun(app, { userId: "owner", kind: "first-look", title: "测试", input: {}, lane: "test-hold-look", notBefore: "2999-01-01T00:00:00Z" });
   const answered = { outcome: "answered" as const, text: "是缓存没刷新", evidence: "预查第一行", by: "model" as const };
 
   it("downgrades: no direct replies → ephemeral; private chat → dm; owner → only the owner", () => {
@@ -389,7 +389,7 @@ describe("第一条发到哪", () => {
     expect((await click(card, "share")).toast.content).toBe("已经处理过了");
     // escalate: 不用查了 cancels the deep run; the card stays for 发给大家 / 不用了.
     const l2 = look();
-    const deep = createRun(app, { kind: "agent", title: "深查", input: {}, lane: "test-hold-deep", notBefore: "2999-01-01T00:00:00Z" });
+    const deep = createRun(app, { userId: "owner", kind: "agent", title: "深查", input: {}, lane: "test-hold-deep", notBefore: "2999-01-01T00:00:00Z" });
     await deliverFirst(app, l2, input({ to: "ephemeral" }), input().messages, { outcome: "escalate", text: "像是缓存问题", next: "查发布记录", by: "model" });
     setRunOutput(app, l2.id, { deep: { runId: deep.id } });
     const card2 = cardOf("first-look");
@@ -460,7 +460,7 @@ describe("关注：帮你回复", () => {
     const delivery = done.output.delivered as Delivered;
     expect(getRun(app, old.id).status).toBe("cancelled");
     expect(client.sent()).toContain("接着查");
-    const cap = createRun(app, { kind: "ask", title: "配额用例", input: { conversationId: context.conversationId }, lane: context.conversationId, notBefore: "2999-01-01T00:00:00Z" });
+    const cap = createRun(app, { userId: "owner", kind: "ask", title: "配额用例", input: { conversationId: context.conversationId }, lane: context.conversationId, notBefore: "2999-01-01T00:00:00Z" });
     run(app.db, "update runs set status = 'done' where id = ?", cap.id);
     expect((await click(delivery.messageId!, "continue")).toast.content).toContain("这个关注每天的上限");
     run(app.db, "delete from runs where id = ?", cap.id);

@@ -24,7 +24,7 @@ beforeEach(async () => {
   vi.stubEnv("USERPROFILE", home);
   vi.stubEnv("OPENAI_API_KEY", "sk-not-for-commands");
   app = testApp();
-  runId = createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
   token = issueToolToken({ actor: "agent", commandHomeUser: "owner", userId: "owner", runId, spaceId: "personal", spaces: null, tools: new Set(["run_protected_command", "report_command_trouble"]) });
   app.config.security.protectedCommands = [{ name: tool, state: [], loginEnv: [] }];
   commandGateDir(app);

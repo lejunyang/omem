@@ -31,7 +31,7 @@ describe("Agent behavior changes", () => {
   afterEach(() => app.db.close());
   const notices = () => listNotifications(app).filter((n) => n.askId && getAsk(app, n.askId).handler === "behavior-change");
   const pending = () => notices().filter((n) => getAsk(app, n.askId!).status === "pending");
-  const ctxFor = (input: Record<string, unknown> = {}, kind: Parameters<typeof createRun>[1]["kind"] = "ask"): ToolContext => ({ app, runId: createRun(app, { kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
+  const ctxFor = (input: Record<string, unknown> = {}, kind: Parameters<typeof createRun>[1]["kind"] = "ask"): ToolContext => ({ app, runId: createRun(app, { userId: "owner", kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
   /** The one thing a notice offers: 撤回. */
   const click = (askId: string, choice = 0, by = "owner") => answerAsk(app, askId, { choice, by });
   const tool = async (ctx: ToolContext, name: string, args: object) => {
@@ -259,13 +259,13 @@ describe("Agent behavior changes", () => {
 
   it("once, lets the reviews' waiting skill proposals take effect together and says so in one notice", async () => {
     saveAgentSpec(app, { name: "code-review", description: "评审", prompt: "按约定评审。" }, "user");
-    const reviewRun = (target: string) => createRun(app, { kind: "profile-review", title: `复盘 ${target}`, input: { target }, spaceId: "personal" }).id;
+    const reviewRun = (target: string) => createRun(app, { userId: "owner", kind: "profile-review", title: `复盘 ${target}`, input: { target }, spaceId: "personal" }).id;
     const propose = (target: string, title: string, body: string, runId: string | null, name = "refund-check") =>
       createProposal(app, { target, kind: "skill", title, reason: "两次被纠正", content: { name, description: "退款核对", body }, runId });
     const older = propose("reviewer", "退款核对清单", "先查订单", reviewRun("reviewer"));
     run(app.db, "update profile_proposals set created_at = ? where id = ?", new Date(Date.now() - 86400_000).toISOString(), older);
     const newer = propose("code-review", "退款核对加一步对账", "先查订单，再对账", reviewRun("code-review"));
-    const chat = propose("reviewer", "对话里提的", "做法", createRun(app, { kind: "ask", title: "对话", input: {}, spaceId: "personal" }).id, "from-chat");
+    const chat = propose("reviewer", "对话里提的", "做法", createRun(app, { userId: "owner", kind: "ask", title: "对话", input: {}, spaceId: "personal" }).id, "from-chat");
     const prompt = createProposal(app, { target: "code-review", kind: "prompt", title: "先报阻塞问题", reason: "两次纠正", content: { prompt: "按约定评审。阻塞问题放最前面。" }, runId: reviewRun("code-review") });
     expect(adoptPendingReviewSkills(app)).toEqual({ applied: 1, left: 0 });
     expect(readSkill(app, "refund-check")).toMatchObject({ status: "active", body: "先查订单，再对账" });

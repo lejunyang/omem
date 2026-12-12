@@ -103,7 +103,7 @@ describe("recall search accounting", () => {
     await recall(ctx, { folder: "未归档" });
     await recall(ctx, { query: " *?% " });
     expect(rows(app)[0]).toMatchObject({ opened: "[]", opened_other: 1 });
-    const background = createRun(app, { kind: "agent", title: "整理", spaceId: "personal" });
+    const background = createRun(app, { userId: "owner", kind: "agent", title: "整理", spaceId: "personal" });
     beginSearchLog(app, { id: background.id, kind: background.kind, input: {}, userId: "owner", spaceId: "personal" });
     await recall({ ...ctx, runId: background.id }, { query: "报销制度" });
     await callTool({ ...ctx, runId: null }, "recall", { query: "报销制度" });

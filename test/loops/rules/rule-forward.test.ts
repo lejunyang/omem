@@ -93,7 +93,7 @@ it("in the owner's own message in a group, the assistant may set a rule forwardi
     const t = createThread(app, { channel: "lark", key: "oc_here", spaceId: "personal", userId: "owner" });
     const rule = { name: "虚拟号转群", description: "虚拟号通知私聊我的消息转到这个群", enabled: false, rule: { trigger: { event: "message" }, judge: "code", conditions: { field: "chat.name", op: "contains", value: "虚拟号" }, actions: [{ type: "forward", to: { chatId: "current" }, note: "" }] } };
     const turn = (messageIds: string[]) => {
-      const r = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id, messageIds }, lane: `hold-${messageIds.length}`, notBefore: "2999-01-01T00:00:00Z" });
+      const r = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds }, lane: `hold-${messageIds.length}`, notBefore: "2999-01-01T00:00:00Z" });
       return toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" } as never))!;
     };
     // A wake-up (no owner message in the turn): refused.
@@ -116,7 +116,7 @@ it("“this group” in a rule's conditions becomes the Feishu chat the owner is
   try {
     const ctxIn = (channel: string, key: string) => {
       const t = createThread(app, { channel, key, spaceId: "personal", userId: "owner" });
-      const r = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id }, lane: `hold-${key}`, notBefore: "2999-01-01T00:00:00Z" });
+      const r = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id }, lane: `hold-${key}`, notBefore: "2999-01-01T00:00:00Z" });
       return toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" } as never))!;
     };
     const rule = { description: "这个群里有人 @ 我就通知我", rule: { trigger: { event: "message" }, judge: "code", conditions: { all: [{ field: "chat.id", op: "equals", value: "current" }, { field: "message.mentionsOwner", op: "is", value: true }] }, actions: [{ type: "notify" }] } };

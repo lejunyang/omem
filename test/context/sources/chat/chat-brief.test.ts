@@ -47,7 +47,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
 
   // 整理's own run: what it wrote is what the others read.
   const later = new Date(Date.now() + 86400_000).toISOString();
-  const ingestRun = createRun(app, { kind: "ingest", spaceId: "proj", title: "整理", notBefore: later });
+  const ingestRun = createRun(app, { userId: "owner", kind: "ingest", spaceId: "proj", title: "整理", notBefore: later });
   const ingest: ToolContext = { app, runId: ingestRun.id, spaceId: "proj", spaces: null, tools: null, actor: "agent", userId: "owner", role: "ingest" };
   for (const [tool, args] of [
     ["update_profile", { subject: "chat:oc_refund", aspect: "kind", text: "退款改造的项目群", refs: [`src:${team.id}#L31-L33`] }],
@@ -106,7 +106,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
   }, 60_000);
 
   it("puts it in a page's writing task for the chats the plan points at", async () => {
-    const write = createRun(app, { kind: "wiki-write", spaceId: "proj", title: "写作：退款审核", input: {
+    const write = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "proj", title: "写作：退款审核", input: {
       brief: { slug: "流程/refund-review", title: "退款审核", kind: "guide", question: "超期退款怎么审？", outline: "按群里定下的规则讲", entry_points: [`src:${team.id}#L31-L35`] },
     } });
     await waitForRun(app, write.id);
@@ -134,7 +134,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
 
   it("grading leaves a chat 整理 already graded alone, unless the owner wrote what the job is for", async () => {
     // Set by a run that is not 整理 (only read the head): graded again.
-    const other = createRun(app, { kind: "ask", spaceId: "proj", title: "别的运行", notBefore: later });
+    const other = createRun(app, { userId: "owner", kind: "ask", spaceId: "proj", title: "别的运行", notBefore: later });
     setAttention(app, [fresh.id], "reference", "agent", { runId: other.id, reason: "看标题像临时群" });
     const plain = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { kind: "chat" }, batch: 10 });
     expect(getRun(app, plain.runId!).input.sourceIds).toEqual([fresh.id]);

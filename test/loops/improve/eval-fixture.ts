@@ -31,7 +31,7 @@ const FAKE = { id: "fake", transport: "acp" as const, command: process.execPath,
 export function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?: number; conv?: string; meta?: Record<string, unknown> } = {}) {
   const conv = opts.conv ?? ensureConversation(app, { spaceId: "personal" });
   const q = addMessage(app, conv, "user", question, null, opts.meta);
-  const r = createRun(app, { kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
+  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
   const reply = addMessage(app, conv, "assistant", answer, r.id);
   const t = at(-(opts.minutesAgo ?? 60));
   run(app.db, "update messages set created_at = ? where id = ?", t, q);

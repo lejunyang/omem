@@ -16,7 +16,7 @@ describe("the simplify check looks where patching piles up", () => {
 
   it("looks once when the change has grown large, then again only after a fix lands on a fix", () => {
     const app = testApp();
-    const work = createRun(app, { kind: "code", spaceId: "personal", title: "退款改造", input: { task: "退款只按已发货行计算" } }).id;
+    const work = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款改造", input: { task: "退款只按已发货行计算" } }).id;
     task(app, work, 1, null, "2026-01-01T00:00:00.000Z");
     expect(simplifyDue(app, work, 39)).toBeNull();
     expect(simplifyDue(app, work, 40)).toContain("40 行");
@@ -42,9 +42,9 @@ describe("repository review history", () => {
     try {
       createSpace(app, { id: "repo-a", name: "仓库 A", kind: "repo" });
       createSpace(app, { id: "repo-b", name: "仓库 B", kind: "repo" });
-      const root = createRun(app, { kind: "code", spaceId: "repo-a", title: "本次", input: {} });
+      const root = createRun(app, { userId: "owner", kind: "code", spaceId: "repo-a", title: "本次", input: {} });
       const sample = (space: string, state: string, opts: { kind?: "code" | "ask"; days?: number; continueFrom?: string; id?: string } = {}) => {
-        const r = opts.id ? { id: opts.id } : createRun(app, { kind: opts.kind ?? "code", spaceId: space, title: "改退款", input: { continueFrom: opts.continueFrom } });
+        const r = opts.id ? { id: opts.id } : createRun(app, { userId: "owner", kind: opts.kind ?? "code", spaceId: space, title: "改退款", input: { continueFrom: opts.continueFrom } });
         run(app.db, "update runs set created_at = ? where id = ?", new Date(Date.now() - (opts.days ?? 1) * 86400_000).toISOString(), r.id);
         const review = recordReview(app, { codeRunId: r.id, round: 1, check: "review-style", verdict: "changes_requested", summary: "检查", findings: [{ severity: "minor", title: "约定", detail: "", suggestion: "", evidence: [], confidence: "high" }] });
         run(app.db, "update review_findings set state = ? where review_id = ?", state, review);

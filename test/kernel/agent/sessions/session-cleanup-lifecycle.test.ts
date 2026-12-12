@@ -60,10 +60,10 @@ it("recovers expired mention sessions, preserving the follow-up window and activ
   const { app, keep, done, pending, deleted } = setup();
   const past = new Date(Date.now() - MENTION_FOLLOW_MS - 60_000).toISOString();
   const mention = { chatId: "room", topicId: null };
-  const old = createRun(app, { title: "会话清理验收", kind: "agent", input: { mention } });
-  const recent = createRun(app, { title: "会话清理验收", kind: "agent", input: { mention } });
-  const failed = createRun(app, { title: "会话清理验收", kind: "agent", input: { mention } });
-  const active = createRun(app, { title: "会话清理验收", kind: "agent", input: { mention } });
+  const old = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { mention } });
+  const recent = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { mention } });
+  const failed = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { mention } });
+  const active = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { mention } });
   for (const r of [old, recent, failed, active]) done(r.id, r === failed ? "failed" : "done");
   for (const r of [old, active]) run(app.db, "update runs set created_at=? where id=?", past, r.id);
   await keep(old.id, "expired"); await keep(recent.id, "recent"); await keep(failed.id, "failed");
@@ -78,10 +78,10 @@ it("recovers expired mention sessions, preserving the follow-up window and activ
 
 it("keeps an expired mention while a queued continuation or wake can still resume it", async () => {
   const { app, keep, done, deleted } = setup();
-  const r = createRun(app, { title: "会话清理验收", kind: "agent", input: { mention: { chatId: "room" } } }); done(r.id);
+  const r = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { mention: { chatId: "room" } } }); done(r.id);
   run(app.db, "update runs set created_at=? where id=?", new Date(Date.now() - MENTION_FOLLOW_MS - 60_000).toISOString(), r.id);
   await keep(r.id, "mention"); setRunOutput(app, r.id, { sessionId: "mention" });
-  const next = createRun(app, { title: "会话清理验收", kind: "agent", input: { resumeFromRun: r.id } });
+  const next = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { resumeFromRun: r.id } });
   await recoverSessionCleanup(app, () => {});
   expect(deleted()).toEqual([]);
   done(next.id, "cancelled");
@@ -95,17 +95,17 @@ it("keeps an expired mention while a queued continuation or wake can still resum
 
 it.each(["appliedAt", "discardedAt"])("cleans separate reviews and second looks after their coding root is closed (%s)", async field => {
   const { app, keep, done, deleted, pending } = setup();
-  const root = createRun(app, { title: "会话清理验收", kind: "code" }); done(root.id);
-  const round = createRun(app, { title: "会话清理验收", kind: "code", input: { continueFrom: root.id } }); done(round.id);
-  const review = createRun(app, { title: "会话清理验收", kind: "review", input: { codeRunId: round.id } }); done(review.id);
-  const look = createRun(app, { title: "会话清理验收", kind: "agent", input: { secondLookOf: round.id, workId: root.id } }); done(look.id);
-  const legacy = createRun(app, { title: "会话清理验收", kind: "agent", input: { secondLookOf: round.id } }); done(legacy.id);
-  const unrelated = createRun(app, { title: "会话清理验收", kind: "agent", input: { workId: root.id } }); done(unrelated.id);
+  const root = createRun(app, { userId: "owner", title: "会话清理验收", kind: "code" }); done(root.id);
+  const round = createRun(app, { userId: "owner", title: "会话清理验收", kind: "code", input: { continueFrom: root.id } }); done(round.id);
+  const review = createRun(app, { userId: "owner", title: "会话清理验收", kind: "review", input: { codeRunId: round.id } }); done(review.id);
+  const look = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { secondLookOf: round.id, workId: root.id } }); done(look.id);
+  const legacy = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { secondLookOf: round.id } }); done(legacy.id);
+  const unrelated = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { workId: root.id } }); done(unrelated.id);
   for (const [r, id] of [[round, "coder"], [review, "review"], [look, "look"], [legacy, "legacy"], [unrelated, "unrelated"]] as const) await keep(r.id, id);
   await recoverSessionCleanup(app, () => {});
   expect(deleted()).toEqual([]); // An unfinished delegation can continue every check.
   setRunOutput(app, root.id, { [field]: new Date().toISOString() });
-  const next = createRun(app, { title: "会话清理验收", kind: "agent", input: { resumeSessionId: "look" } });
+  const next = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { resumeSessionId: "look" } });
   await recoverSessionCleanup(app, () => {});
   expect(deleted()).toEqual(["coder", "legacy", "review"]);
   expect(pending()).toEqual([{ session_id: "look", ready: -1 }, { session_id: "unrelated", ready: -1 }]);
@@ -120,7 +120,7 @@ it("cleans each backend's queue side by side, so a slow one does not hold back t
   app.config.agents.profiles = [profile, slow];
   for (const [p, ids] of [[slow, ["slow-1", "slow-2"]], [profile, ["fast-1", "fast-2", "fast-3"]]] as const) {
     for (const id of ids) {
-      const r = createRun(app, { title: "会话清理验收", kind: "agent" }); done(r.id);
+      const r = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent" }); done(r.id);
       (await sessionCleanup(app, p, { cwd: app.home, runId: r.id }, () => {})).created(id);
     }
   }
@@ -138,11 +138,11 @@ it("lets a delegation left open go after a week without a run in it", async () =
   const { app, keep, done, deleted, pending } = setup();
   const old = (id: string, days: number) => run(app.db, "update runs set created_at=?, finished_at=? where id=?",
     new Date(Date.now() - days * 86400_000).toISOString(), new Date(Date.now() - days * 86400_000).toISOString(), id);
-  const cancelled = createRun(app, { title: "会话清理验收", kind: "code" }); done(cancelled.id, "cancelled"); old(cancelled.id, 9);
-  const review = createRun(app, { title: "会话清理验收", kind: "review", input: { codeRunId: cancelled.id } }); done(review.id); old(review.id, 8);
-  const active = createRun(app, { title: "会话清理验收", kind: "code" }); done(active.id); old(active.id, 9);
-  const round = createRun(app, { title: "会话清理验收", kind: "code", input: { continueFrom: active.id } }); done(round.id, "failed"); old(round.id, 2);
-  const fresh = createRun(app, { title: "会话清理验收", kind: "code" }); done(fresh.id, "failed");
+  const cancelled = createRun(app, { userId: "owner", title: "会话清理验收", kind: "code" }); done(cancelled.id, "cancelled"); old(cancelled.id, 9);
+  const review = createRun(app, { userId: "owner", title: "会话清理验收", kind: "review", input: { codeRunId: cancelled.id } }); done(review.id); old(review.id, 8);
+  const active = createRun(app, { userId: "owner", title: "会话清理验收", kind: "code" }); done(active.id); old(active.id, 9);
+  const round = createRun(app, { userId: "owner", title: "会话清理验收", kind: "code", input: { continueFrom: active.id } }); done(round.id, "failed"); old(round.id, 2);
+  const fresh = createRun(app, { userId: "owner", title: "会话清理验收", kind: "code" }); done(fresh.id, "failed");
   for (const [r, id] of [[cancelled, "cancelled"], [review, "review"], [active, "active"], [round, "round"], [fresh, "fresh"]] as const) await keep(r.id, id);
   await recoverSessionCleanup(app, () => {});
   expect(deleted()).toEqual(["cancelled", "review"]);
@@ -152,7 +152,7 @@ it("lets a delegation left open go after a week without a run in it", async () =
 it("sweeps replaced chat sessions after restart while retaining current and archived conversations", async () => {
   const { app, keep, done, deleted } = setup();
   const thread = createThread(app, { spaceId: "personal", channel: "web" });
-  const r = createRun(app, { title: "会话清理验收", kind: "ask", input: { conversationId: thread.id } }); done(r.id);
+  const r = createRun(app, { userId: "owner", title: "会话清理验收", kind: "ask", input: { conversationId: thread.id } }); done(r.id);
   await keep(r.id, "old"); await keep(r.id, "current");
   updateThread(app, thread.id, { agentSession: "current" });
   const archived = createThread(app, { spaceId: "personal", channel: "web" });
@@ -160,10 +160,10 @@ it("sweeps replaced chat sessions after restart while retaining current and arch
   run(app.db, "update conversations set status='archived' where id=?", archived.id);
   await keep(r.id, "archived");
   const live = await keep(r.id, "active"); live.active!("active", true);
-  const running = createRun(app, { title: "会话清理验收", kind: "ask", input: { conversationId: thread.id } });
+  const running = createRun(app, { userId: "owner", title: "会话清理验收", kind: "ask", input: { conversationId: thread.id } });
   run(app.db, "update runs set status='running' where id=?", running.id);
   await keep(running.id, "running");
-  const next = createRun(app, { title: "会话清理验收", kind: "agent", input: { resumeSessionId: "old" } });
+  const next = createRun(app, { userId: "owner", title: "会话清理验收", kind: "agent", input: { resumeSessionId: "old" } });
   await recoverSessionCleanup(app, () => {});
   expect(deleted()).toEqual([]);
   done(next.id, "cancelled");

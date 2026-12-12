@@ -28,7 +28,7 @@ function fixture() {
 function ownerTurn(app: ReturnType<typeof testApp>, scope: Partial<ToolContext> = {}): ToolContext {
   const thread = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
   const messageId = addMessage(app, thread.id, "user", "以后群里提到退款就通知我");
-  const task = createRun(app, { kind: "ask", spaceId: "personal", title: "建规则", input: { conversationId: thread.id, messageIds: [messageId] } });
+  const task = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "建规则", input: { conversationId: thread.id, messageIds: [messageId] } });
   return { app, runId: task.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner", role: "assistant", ...scope };
 }
 

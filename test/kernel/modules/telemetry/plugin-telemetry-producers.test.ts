@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
-import { createRun, addRunEvent, flushRunText } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, addRunEvent, flushRunText } from "../../../../src/kernel/agent/run/runs.ts";
 import { runAcp } from "../../../../src/kernel/agent/acp/acp.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { manifestSchema } from "../../../../src/kernel/modules/plugins/registry.ts";
@@ -38,7 +38,7 @@ async function drain() { for (let i = 0; i < 8; i++) await deliverPluginEvents(a
 it.each(["metrics", "meta", "content"] as const)("fake ACP producers preserve trace, aggregate and clip %s", async level => {
   const seen = subscribe(level);
   const parent = createRun(app, { kind: "agent", spaceId: "personal", title: "TITLE_MARKER", userId: "member" });
-  const child = createRun(app, { kind: "agent", spaceId: "personal", title: "TITLE_MARKER", parentId: parent.id });
+  const child = createRun(app, { userId: runUser(app, parent.id), kind: "agent", spaceId: "personal", title: "TITLE_MARKER", parentId: parent.id });
   run(app.db, "update runs set status='running',started_at=?,ai=? where id=?", new Date().toISOString(), JSON.stringify({ profile: "fake", model: "demo" }), child.id);
   app.emit({ type: "run", runId: child.id, status: "running" });
   await runAcp(profile(), { cwd: app.home, app, runId: child.id, prompt: "PROMPT_MARKER", system: "SYSTEM_MARKER" }, e => addRunEvent(app, child.id, e.type, e));
@@ -133,7 +133,7 @@ it("a subscription paused after six failures records one incident", async () => 
   expect(one(app.db, "select count from incidents where code='delivery-paused'")).toEqual({ count: 1 });
 });
 it("unsubscribed addRunEvent does not query telemetry lineage or construct metadata", () => {
-  const r = createRun(app, { kind: "agent", spaceId: "personal", title: "fixture" });
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "fixture" });
   const prepare = vi.spyOn(app.db, "prepare");
   addRunEvent(app, r.id, "usage", { used: 1, size: 2 });
   expect(prepare.mock.calls.some(([sql]) => /lineage|select kind,title/.test(sql))).toBe(false);

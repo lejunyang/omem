@@ -27,7 +27,7 @@ describe("a 关注's meeting: what the listening agent noted, end to end", async
     saveAgentSpec(app, { name: "listener-say", description: "旁听", prompt: "旁听", status: "active", agent: "say" }, "user");
     saveAgentSpec(app, { name: "listener-quiet", description: "旁听", prompt: "旁听", status: "active", agent: "quiet" }, "user");
     const window = (spec: string) =>
-      createRun(app, { kind: "agent", spaceId: "personal", title: "旁听", lane: "meeting:m1", input: { spec, task: "旁听会议", meeting: { id: "m1" }, denyTools: ["notify"], meetingWindow: true, listenMeeting: { contextId: c.id, meetingId: "m1", topic: "周会" } } });
+      createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "旁听", lane: "meeting:m1", input: { spec, task: "旁听会议", meeting: { id: "m1" }, denyTools: ["notify"], meetingWindow: true, listenMeeting: { contextId: c.id, meetingId: "m1", topic: "周会" } } });
     expect((await waitForRun(app, window("listener-say").id)).status).toBe("done");
     const noted = threadMessages(app, c.conversationId!).filter((m) => m.meta.meeting === "m1");
     expect(noted).toHaveLength(1);

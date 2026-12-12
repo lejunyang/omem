@@ -335,7 +335,7 @@ describe("the look at a shared line (listen-assist.ts, lines.ts)", () => {
     expect(task.split("\n").find((x) => x.includes("user_id xl"))).toContain(waiting.id);
     expect(task).toMatch(/for_people/);
 
-    const look = () => { const r = createRun(app, { kind: "agent", spaceId: "proj", title: "看线", input: { lineState: l.id } }); run(app.db, "update runs set status = 'running' where id = ?", r.id); return r.id; };
+    const look = () => { const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "看线", input: { lineState: l.id } }); run(app.db, "update runs set status = 'running' where id = ?", r.id); return r.id; };
     const personal = upsertSource(app, { spaceId: "personal", kind: "note", uri: "notes/mine.md", title: "本人的笔记", text: "只给本人看" }).id;
     expect(() => submitLineState(app, look(), { now: "截至今天，接口在做", next: [{ text: "读笔记", why: "", refs: [`src:${personal}#L1`], kind: "read" }] })).toThrow(/只能引用空间 proj/);
     expect(() => submitLineState(app, look(), { now: "截至今天，接口在做", for_people: [{ user_id: "xz", text: "和你无关" }] })).toThrow(/不在这条线上/);
@@ -350,7 +350,7 @@ describe("the look at a shared line (listen-assist.ts, lines.ts)", () => {
     expect((getRun(app, again).output as { lineState?: { parts?: string[] } }).lineState?.parts).toBeUndefined();
     // Not on a line nobody follows.
     const solo = line(app, "一个人的线");
-    const r = createRun(app, { kind: "agent", spaceId: "proj", title: "看线", input: { lineState: solo.id } }); run(app.db, "update runs set status = 'running' where id = ?", r.id);
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "看线", input: { lineState: solo.id } }); run(app.db, "update runs set status = 'running' where id = ?", r.id);
     expect(() => submitLineState(app, r.id, { now: "截至今天", for_people: [{ user_id: "xw", text: "x" }] })).toThrow(/没有跟进人/);
 
     // 小王's morning card lists what the line says is his.

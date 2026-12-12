@@ -90,7 +90,7 @@ describe("staying quiet end to end", async () => {
 
   it("a wake-up turn that stays quiet posts nothing and leaves the run list", async () => {
     const note = addMessage(app, t.id, "assistant", "助理设的唤醒到了。备注：看看 CI 跑完没有", null, { wake: { note: "看看 CI" }, record: true });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "唤醒", input: { conversationId: t.id, messageIds: [note], wake: true }, lane: t.id });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "唤醒", input: { conversationId: t.id, messageIds: [note], wake: true }, lane: t.id });
     const done = await waitForRun(app, r.id);
     expect(done.status).toBe("done");
     expect(done.output).toMatchObject({ quiet: true, stayQuiet: "查过了，没有新变化" });
@@ -102,14 +102,14 @@ describe("staying quiet end to end", async () => {
     const q = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     updateThread(app, q.id, { settings: { profile: "unresolvedq" } });
     const note = addMessage(app, q.id, "assistant", "复查项目 A", null, { wake: { note: "复查项目 A" }, record: true });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "唤醒：复查项目 A", input: { conversationId: q.id, messageIds: [note], wake: true }, lane: q.id });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "唤醒：复查项目 A", input: { conversationId: q.id, messageIds: [note], wake: true }, lane: q.id });
     expect((await waitForRun(app, r.id)).output).toMatchObject({ quiet: true, stayQuietState: "unresolved" });
     await vi.waitFor(() => expect(listNotifications(app).filter((n) => n.runId === r.id)).toMatchObject([{ urgency: "normal", body: expect.stringContaining("核实问题仍在") }]));
   }, 60_000);
 
   it("a turn answering the owner cannot stay quiet: the answer goes out", async () => {
     const message = addMessage(app, t.id, "user", "CI 跑完了吗？", null, {});
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "问", input: { conversationId: t.id, messageIds: [message] }, lane: t.id });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: { conversationId: t.id, messageIds: [message] }, lane: t.id });
     const done = await waitForRun(app, r.id);
     expect(done.output.quiet).toBeUndefined();
     expect(done.output.stayQuiet).toBeUndefined();
@@ -124,7 +124,7 @@ describe("staying quiet end to end", async () => {
     const q = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     updateThread(app, q.id, { settings: { profile: "emptyq" } });
     const note = addMessage(app, q.id, "assistant", "助理设的唤醒到了。备注：看看 CI", null, { wake: { note: "看看 CI" }, record: true });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "唤醒", input: { conversationId: q.id, messageIds: [note], wake: true }, lane: q.id });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "唤醒", input: { conversationId: q.id, messageIds: [note], wake: true }, lane: q.id });
     const done = await waitForRun(app, r.id);
     expect(done.error).toBeNull();
     expect(done.status).toBe("done");
@@ -134,7 +134,7 @@ describe("staying quiet end to end", async () => {
 
   it("so is an Agent 档案 run that stays quiet the same way", async () => {
     saveAgentSpec(app, { name: "watcher-a", description: "看看", prompt: "看看", status: "active", agent: "emptyq" }, "user");
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "唤醒", input: { spec: "watcher-a", task: "看看 CI 跑完没有", wake: true } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "唤醒", input: { spec: "watcher-a", task: "看看 CI 跑完没有", wake: true } });
     const done = await waitForRun(app, r.id);
     expect(done.error).toBeNull();
     expect(done.status).toBe("done");

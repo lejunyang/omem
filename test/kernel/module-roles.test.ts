@@ -25,7 +25,7 @@ it("模块关着时仍保留角色名和定时数据，运行不能启动，重�
   writeFileSync(file, "---\ndescription: 校对\ntools: [search]\ndelegate: true\n---\n" + section);
   const handler = vi.fn(async () => ({ checked: true }));
   const scheduled = vi.fn();
-  const queue = (notBefore?: string) => createRun(app, { kind: "sample-run", title: "校对", notBefore }).id;
+  const queue = (notBefore?: string) => createRun(app, { userId: "owner", kind: "sample-run", title: "校对", notBefore }).id;
   const tick = "sample-daily";
   const enable = () => syncModules({});
   try {
@@ -46,7 +46,7 @@ it("模块关着时仍保留角色名和定时数据，运行不能启动，重�
     const pending = queue();
     const later = new Date(Date.now() + 3600_000).toISOString();
     const deferred = queue(later);
-    const unrelated = createRun(app, { kind: "ask", title: "另一个任务", notBefore: later }).id;
+    const unrelated = createRun(app, { userId: "owner", kind: "ask", title: "另一个任务", notBefore: later }).id;
     expect(sceneOf({ kind: "sample-run" })).toBe("其他");
 
     syncModules({ modules: { disabled: ["sample"] } });

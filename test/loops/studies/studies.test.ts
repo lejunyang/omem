@@ -275,7 +275,7 @@ it("只为进行中的研究补挂一次；退出时恢复待选方向，以后�
   const ordinary = upsertItem(app, undefined, { spaceId: item.spaceId, title: "普通事项", kind: "todo" }, "user");
   saveFlow(app, JSON.stringify({ id: "ordinary", name: "普通流程", stages: [{ id: "do", name: "处理", by: "owner" }] }), "user");
   await startFlow(app, ordinary.id, "ordinary", owner);
-  const code = createRun(app, { kind: "code", spaceId: item.spaceId, title: "核对文档", input: { task: "核对文档", maxRounds: 4 } });
+  const code = createRun(app, { userId: "owner", kind: "code", spaceId: item.spaceId, title: "核对文档", input: { task: "核对文档", maxRounds: 4 } });
   app.config.longTasks.auto.studies = true;
   await backfillAutoFollow(app);
   const codeTask = autoFollowFor(app, "code", code.id);

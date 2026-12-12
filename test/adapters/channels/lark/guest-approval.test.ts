@@ -13,7 +13,7 @@ afterEach(() => {
 function setup() {
   const app = testApp();
   apps.push(app);
-  const run = createRun(app, { kind: "guest", spaceId: "personal", title: "访客 小李：帮我改一下表格", lane: "hold", notBefore: "2999-01-01T00:00:00Z" });
+  const run = createRun(app, { userId: "owner", kind: "guest", spaceId: "personal", title: "访客 小李：帮我改一下表格", lane: "hold", notBefore: "2999-01-01T00:00:00Z" });
   const a: GuestApproval = { bot: "main", runId: run.id, chatId: "oc_team", chatName: "项目 A 讨论群", senderName: "小李", text: "帮我把表格 J 列补上", reason: "要改表格，访客不能要求写入", inbound: { messageId: "om_g1", chatId: "oc_team" } };
   const id = recordInteraction(app, { messageId: "om_card", chatId: "oc_team", conversationId: null, runId: run.id, purpose: "guest-approval", allowed: ["ou_owner"], payload: a });
   const passed: unknown[] = [];

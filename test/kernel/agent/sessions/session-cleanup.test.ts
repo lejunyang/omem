@@ -116,15 +116,15 @@ describe("durable Doubao cleanup", () => {
       run(app.db, "insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at) values(?,?,?,?,?,?,?,?,?,-1,'')", "doubao:cli_bot", id, "doubao-cli", "doubao-cli", null, "cli_bot", app.home, runId, process.pid);
     const done = (id: string, at?: string) => run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", at ?? new Date().toISOString(), id);
     // A discarded delegation and its second round, each with a reviewer's kept session; an open one.
-    const gone = createRun(app, { kind: "code", spaceId: "personal", title: "退款改造", input: { task: "t" } });
-    const round = createRun(app, { kind: "code", spaceId: "personal", title: "第 2 轮", input: { task: "t", continueFrom: gone.id } });
-    const open = createRun(app, { kind: "code", spaceId: "personal", title: "导出改造", input: { task: "t" } });
+    const gone = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款改造", input: { task: "t" } });
+    const round = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "第 2 轮", input: { task: "t", continueFrom: gone.id } });
+    const open = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "导出改造", input: { task: "t" } });
     for (const r of [gone, round, open]) done(r.id);
     setRunOutput(app, gone.id, { discardedAt: new Date().toISOString() });
     keep(gone.id, "review-1"); keep(round.id, "review-2"); keep(open.id, "review-open");
     // Work handed to an agent: one whose last run was ten days ago, one from yesterday.
-    const old = createRun(app, { kind: "agent", spaceId: "personal", title: "调查", input: { spec: "assistant", task: "t", agentWorkId: "w-old" } });
-    const recent = createRun(app, { kind: "agent", spaceId: "personal", title: "调查", input: { spec: "assistant", task: "t", agentWorkId: "w-new" } });
+    const old = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "调查", input: { spec: "assistant", task: "t", agentWorkId: "w-old" } });
+    const recent = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "调查", input: { spec: "assistant", task: "t", agentWorkId: "w-new" } });
     done(old.id, new Date(Date.now() - 10 * 86400_000).toISOString()); done(recent.id, new Date(Date.now() - 86400_000).toISOString());
     keep(old.id, "work-old"); keep(recent.id, "work-new");
     const deleted: string[] = [];
@@ -150,15 +150,15 @@ describe("durable Doubao cleanup", () => {
     // Supervisor rounds: the active task's current session, an ended task's, a paused one's, and a
     // session from a round that broke off before it was saved.
     for (const name of ["live", "ended", "paused", "lost"]) {
-      const r = createRun(app, { kind: "supervise", spaceId: "personal", title: "跟进", input: { longTaskId: name } });
+      const r = createRun(app, { userId: "owner", kind: "supervise", spaceId: "personal", title: "跟进", input: { longTaskId: name } });
       done(r.id); keep(r.id, "sup-" + name);
     }
     task("live", "active", "sup-live"); task("ended", "ended", "sup-ended"); task("paused", "paused", "sup-paused");
     // A kind without a rule of its own: one idle for ten days, one from yesterday; and an ask
     // still attached to its conversation, which stays however old.
-    const stale = createRun(app, { kind: "design", spaceId: "personal", title: "方案", input: {} });
-    const fresh = createRun(app, { kind: "design", spaceId: "personal", title: "方案", input: {} });
-    const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "问答", input: {} });
+    const stale = createRun(app, { userId: "owner", kind: "design", spaceId: "personal", title: "方案", input: {} });
+    const fresh = createRun(app, { userId: "owner", kind: "design", spaceId: "personal", title: "方案", input: {} });
+    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问答", input: {} });
     done(stale.id, new Date(Date.now() - 10 * 86400_000).toISOString()); done(fresh.id, new Date(Date.now() - 86400_000).toISOString());
     done(ask.id, new Date(Date.now() - 30 * 86400_000).toISOString());
     keep(stale.id, "other-stale"); keep(fresh.id, "other-fresh"); keep(ask.id, "ask-kept");
@@ -204,11 +204,11 @@ function acpApp(protocol: boolean) {
 describe("unified ACP cleanup", () => {
   it("keeps a rule session for queued work and followed topics, then cleans after cancellation or expiry", async () => {
     const { app, profile, deleted } = acpApp(true);
-    const r = createRun(app, { kind: "agent", title: "规则的一批任务", lane: "rule:test", input: { rule: { id: "test" }, silent: {} } });
+    const r = createRun(app, { userId: "owner", kind: "agent", title: "规则的一批任务", lane: "rule:test", input: { rule: { id: "test" }, silent: {} } });
     const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
     cleanup.created("rule-session"); setRunOutput(app, r.id, { sessionId: "rule-session" });
     run(app.db, "update runs set status='done' where id=?", r.id);
-    const next = createRun(app, { kind: "agent", title: "下一条", lane: "rule:test", input: { rule: { id: "test" }, resumeFromRun: r.id } });
+    const next = createRun(app, { userId: "owner", kind: "agent", title: "下一条", lane: "rule:test", input: { rule: { id: "test" }, resumeFromRun: r.id } });
     await recoverSessionCleanup(app, () => {});
     expect(deleted()).toEqual([]);
     run(app.db, "insert into kv(key,value) values(?,?)", "rule_follow:chat#topic", JSON.stringify({ runId: r.id, until: new Date(Date.now() + 3600_000).toISOString() }));
@@ -223,7 +223,7 @@ describe("unified ACP cleanup", () => {
 
   it("keeps a rule session while a wake it set is pending, so the wake can continue it", async () => {
     const { app, profile, deleted } = acpApp(true);
-    const r = createRun(app, { kind: "agent", title: "规则的报警", input: { spec: "assistant", rule: { id: "test" }, silent: {} } });
+    const r = createRun(app, { userId: "owner", kind: "agent", title: "规则的报警", input: { spec: "assistant", rule: { id: "test" }, silent: {} } });
     const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
     cleanup.created("waking-session"); setRunOutput(app, r.id, { sessionId: "waking-session" });
     run(app.db, "update runs set status='done' where id=?", r.id);
@@ -238,7 +238,7 @@ describe("unified ACP cleanup", () => {
 
   it("releases completed and failed rule sessions, including an id lost when a run restarted", async () => {
     const { app, profile, deleted } = acpApp(true);
-    const r = createRun(app, { kind: "agent", title: "规则重启", input: { rule: { id: "test" } } });
+    const r = createRun(app, { userId: "owner", kind: "agent", title: "规则重启", input: { rule: { id: "test" } } });
     const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
     cleanup.created("lost-at-restart"); cleanup.created("failed-attempt");
     run(app.db, "update runs set status='failed' where id=?", r.id);
@@ -282,7 +282,7 @@ describe("unified ACP cleanup", () => {
     expect(pending(app)[0].ready).toBe(-1);
     await recoverSessionCleanup(app, () => {});
     expect(deleted()).toEqual([]);
-    const root = createRun(app, { kind: "code", spaceId: "personal", title: "测试评审会话轮换" });
+    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "测试评审会话轮换" });
     keepSession(app, root.id, "reviewer", old, 130000);
     const next = await sessionCleanup(app, profile, { cwd: app.home, persistSession: true }, () => {});
     next.created("next-review");

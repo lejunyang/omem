@@ -309,7 +309,7 @@ describe("原型出版本时的页面检查进检查记录", () => {
     gitIn(repoDir, "checkout", "-q", "-b", "proto/udpver1");
     createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
     updateSpace(app, "shop-web", { settings: { previewCommands: `原型: "${process.execPath}" server.mjs`, setupCommand: "none", uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
-    const r = createRun(app, { kind: "agent", spaceId: "shop-web", title: "原型", input: { uidesignProto: "udpver1" } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop-web", title: "原型", input: { uidesignProto: "udpver1" } });
     run(app.db, "update runs set status = 'running' where id = ?", r.id);
     setRunOutput(app, r.id, { worktrees: [{ path: repoDir, space: "shop-web", base, branch: "proto/udpver1" }] });
     previewId = startPreview(app, { run: r.id, space: "shop-web" }).id;

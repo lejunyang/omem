@@ -168,7 +168,7 @@ describe("the bot reads earlier messages itself", () => {
     const thread = createThread(app, { spaceId: "personal", channel: "lark", key: chat, title: "示例群" });
     const { client } = fakeBot({ messages: [message("om_1", "用户反馈挂不上组件，截图见上")] });
     setLarkBotClient("main", client as never);
-    const r = createRun(app, { kind: "ask", spaceId: "personal-xiaolin", title: "成员", input: { conversationId: thread.id } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal-xiaolin", title: "成员", input: { conversationId: thread.id } });
     const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal-xiaolin", spaces: ["personal-xiaolin"], tools: null, actor: "agent", userId: "xiaolin" }))!;
     const out = await callTool(ctx, "lark_chat_history", {});
     expect(out.isError).toBeFalsy();
@@ -201,7 +201,7 @@ describe("the bot reads earlier messages itself", () => {
     upsertSource(app, { spaceId: "shop", uri: `lark:${chat}`, title: "示例群", kind: "chat", text: "" });
     const { client } = fakeBot({ messages: [message("om_1", "退款失败了")] });
     setLarkBotClient("main", client as never);
-    const r = createRun(app, { kind: "guest", spaceId: "shop", title: "访客", input: { chatId: chat, spaces: ["shop"] } });
+    const r = createRun(app, { userId: "owner", kind: "guest", spaceId: "shop", title: "访客", input: { chatId: chat, spaces: ["shop"] } });
     const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "shop", spaces: ["shop"], tools: null, actor: "agent", userId: "owner" }))!;
     const out = await callTool(ctx, "lark_chat_history", {});
     expect(out.isError).toBeFalsy();

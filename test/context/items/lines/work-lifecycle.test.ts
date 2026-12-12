@@ -37,7 +37,7 @@ const DAY = 86_400_000;
 const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 const owner = { actor: "owner", userId: "owner" };
 const running = (app: App, input: Record<string, unknown>) => {
-  const r = createRun(app, { kind: "agent", spaceId: "personal", title: "测试", input });
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "测试", input });
   run(app.db, "update runs set status = 'running' where id = ?", r.id);
   return r;
 };

@@ -26,7 +26,7 @@ it.skipIf(!support.ok)("沙箱里的运行：run_protected_command 交给本轮�
   app.config.security.protectedCommands = [{ name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN"] }];
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   app.config.agents.ownSandbox.mode = "require";
-  const runId = createRun(app, { kind: "code", title: "示例" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "code", title: "示例" }).id;
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId, profile, cwd });
   const ctx = () => ({ ...toolContextForToken(app, prep.token)!, tools: new Set(["run_protected_command"]) });
   try {

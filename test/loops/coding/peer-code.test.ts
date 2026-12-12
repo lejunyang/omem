@@ -134,7 +134,7 @@ describe("coding an outside Agent on another device does itself", () => {
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "git", git: "commit", message: "合并 feat/other" })).text).toMatch(/已提交/);
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "git", git: "log" })).text).toMatch(/合并 feat\/other/);
     // An older, unapplied delegation's saved changes taken over into this workspace.
-    const old = createRun(app, { kind: "code", spaceId: "shop-api", title: "旧交办", input: { task: "旧的改动", repos: ["shop-api"] } });
+    const old = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "旧交办", input: { task: "旧的改动", repos: ["shop-api"] } });
     run(app.db, "update runs set status = 'done' where id = ?", old.id);
     setRunOutput(app, old.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 1, check: null }] });
     mkdirSync(join(app.runsDir, old.id, "patches"), { recursive: true });

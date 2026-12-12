@@ -43,7 +43,7 @@ beforeEach(() => {
   app.config.credentials.ownerFallback = true;
   app.config.credentials.lending = "auto";
   createUser(app, { id: "member", name: "示例成员" });
-  runId = createRun(app, { kind: "ask", title: "查询项目" }).id;
+  runId = createRun(app, { userId: "owner", kind: "ask", title: "查询项目" }).id;
   run(app.db, "update runs set status='running' where id=?", runId);
   description.mockReset().mockImplementation(c => ({ op: c.argv[0]!, effect: "unknown", label: "查询项目", why: "命令接收动作名称" }));
   judge.mockReset().mockReturnValue(null);

@@ -62,7 +62,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2), login: fs.existsSync(l
     get: async () => ({ code: 0, data: { items: [{ chat_id: "oc_duty" }] } }),
   } } } as never);
   // A rule's agent run, as the owner (the owner made the rule).
-  runId = createRun(app, { kind: "agent", spaceId: "personal", title: "值班处理", input: {} }).id;
+  runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "值班处理", input: {} }).id;
   token = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId, spaceId: "personal", spaces: null, tools: null, larkChats: ["oc_duty"] });
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 });

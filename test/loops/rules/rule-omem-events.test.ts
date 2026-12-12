@@ -23,7 +23,7 @@ async function settle() {
 }
 const fired = (id: string) => listFirings(app, id);
 function endRun(kind: Parameters<typeof createRun>[1]["kind"], status: "done" | "failed", input: Record<string, unknown> = {}, extra: Partial<Parameters<typeof createRun>[1]> = {}) {
-  const r = createRun(app, { kind, spaceId: "personal", title: `示例运行 ${kind}`, input, ...extra });
+  const r = createRun(app, { kind, spaceId: "personal", title: `示例运行 ${kind}`, input, ...extra, userId: extra.userId ?? "owner" });
   run(app.db, "update runs set status=?, error=?, output=? where id=?", status, status === "failed" ? "超时" : null, JSON.stringify({ text: "整理好了" }), r.id);
   app.emit({ type: "run", runId: r.id, status });
   return r;
@@ -46,14 +46,12 @@ describe("omem 内部事件触发规则", () => {
     const agentOnly = rule(["run.done", "run.failed"], { conditions: { field: "omem.kind", op: "equals", value: "agent" } });
     endRun("agent", "done", { spec: "示例助手" });
     endRun("wiki-plan", "failed");
-    await settle();
-    expect(fired(done.id)).toHaveLength(1);
+    // The first event also loads the rule engine. Wait for all three independent deliveries.
+    await expect.poll(() => [done, failed, agentOnly].map(rule => fired(rule.id).length), { timeout: 5000 }).toEqual([1, 1, 1]);
     expect(fired(done.id)[0].summary).toContain("运行结束（run.done）「示例运行 agent」");
     expect(fired(done.id)[0].summary).toContain("档案 示例助手");
     expect(fired(done.id)[0].summary).toContain("整理好了");
-    expect(fired(failed.id)).toHaveLength(1);
     expect(fired(failed.id)[0].summary).toContain("超时");
-    expect(fired(agentOnly.id)).toHaveLength(1);
   });
 
   it("事项新建、改状态；流程阶段变化；插件信号", async () => {
@@ -78,10 +76,10 @@ describe("omem 内部事件触发规则", () => {
 
   it("交办应用、丢弃，评审结束；提问回答和失效", async () => {
     const code = rule(["code.applied", "code.discarded"]), review = rule(["review.done"]), asks = rule(["ask.answered", "ask.expired"]);
-    const a = createRun(app, { kind: "code", spaceId: "personal", title: "交办：示例", input: {} });
+    const a = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "交办：示例", input: {} });
     setRunOutput(app, a.id, { appliedAt: new Date().toISOString() });
     setRunOutput(app, a.id, { appliedAt: new Date().toISOString() });
-    const b = createRun(app, { kind: "code", spaceId: "personal", title: "交办：另一个", input: {} });
+    const b = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "交办：另一个", input: {} });
     setRunOutput(app, b.id, { discardedAt: new Date().toISOString() });
     setRunOutput(app, b.id, { reviewStage: "done", verdict: "approved", reviewLead: { round: 1, summary: "可以合" } });
     const q = createAsk(app, { runId: null, question: "用哪个方案？", options: [{ label: "甲" }, { label: "乙" }] });
@@ -101,7 +99,7 @@ describe("omem 内部事件触发规则", () => {
 
   it("复审带上已修、仍在的数目（reviewFinished）；和运行输出发的那条十分钟内只算一次", async () => {
     const review = rule(["review.done"], { conditions: { field: "omem.fixed", op: "gte", value: "2" } });
-    const r = createRun(app, { kind: "code", spaceId: "personal", title: "复审：示例", input: {} });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "复审：示例", input: {} });
     reviewFinished(app, { runId: r.id, verdict: "changes-requested", newFindings: 1, fixed: 2, still: 1, repo: "shop", branch: "feature/refund" });
     setRunOutput(app, r.id, { reviewStage: "done", verdict: "changes-requested" });
     await settle();
@@ -123,7 +121,7 @@ describe("omem 内部事件触发规则", () => {
     expect(fired(other.id)).toHaveLength(1);
     // An item the omem rule's run made wakes no omem rule either.
     const made = rule(["item.created"]);
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "规则的运行", input: { rule: { id: self.id, name: self.name } }, trigger: { via: "rule", source: { kind: "rule", id: self.id, name: self.name } } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "规则的运行", input: { rule: { id: self.id, name: self.name } }, trigger: { via: "rule", source: { kind: "rule", id: self.id, name: self.name } } });
     upsertItem(app, undefined, { title: "运行建的事项", spaceId: "personal", userId: "owner" }, "agent", r.id);
     upsertItem(app, undefined, { title: "本人建的事项", spaceId: "personal", userId: "owner" }, "user");
     await settle();
