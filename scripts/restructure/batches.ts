@@ -100,6 +100,12 @@ export const batches: Record<string, [string, string][]> = {
       "flow-rounds", "flow-signals", "flow-stage-choices", "flow-stage-notice", "flow-stagekit", "flow-timing",
       "flow-web", "flows-http", "flows"),
   ],
+  "pair-web": [
+    ...web("chat", "components/PairCheckSummary.vue", "components/PairDoubleSummary.vue",
+      "components/PairNoteLine.vue", "components/PairScoutSummary.vue", "components/PairSettings.vue",
+      "components/PairWatchSummary.vue", "components/PairingInsights.vue", "lib/pairing.ts"),
+    ...tests("loops/chat/pair", "web-pairing"),
+  ],
   "flows-web": [
     ...web("flows", "views/Flows.vue", "views/ItemFlowPage.vue", "components/FlowBoard.vue",
       "components/FlowChecks.vue", "components/FlowSettings.vue", "components/FlowStageHooks.vue",

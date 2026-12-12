@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { get } from "../api";
+import { get } from "../../../api";
 
 /**
  * Pair (docs/v2/pairing.md): what the server leaves on an answer (`meta.pairing` of the message,
