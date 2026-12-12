@@ -48,7 +48,7 @@ export type StageRow = {
   itemId: string; id: string; state: StageState; attempt: number; enteredAt: string | null; doneAt: string | null;
   by: string | null; waitingOn: string | null; evidence: string[]; note: string; askId: string | null;
   since: string; control: StageControl; round: number;
-  /** The person the stage waits on now when it is a named person's to do or to let start (flows/people.ts). */
+  /** The person the stage waits on now when it is a named person's to do or to let start (loops/flows/people.ts). */
   assignee: string | null;
 };
 export type ItemFlow = { itemId: string; id: string; definition: FlowDefinition; startedAt: string; endedAt: string | null; autoStreak: number; card: string | null; startedBy: string; round: number; roundStartedAt: string; roundClosedAt: string | null; nextRoundAt: string | null };
@@ -81,7 +81,7 @@ export const atomic = <T>(app: App, fn: () => T): T => inTx(app.db) ? fn() : tx(
 const LABEL: Record<StageState, string> = { pending: "未到", gated: "等你确认", doing: "进行中", blocked: "卡住", done: "完成", skipped: "跳过", stale: "待复核" };
 
 /** All stage writes, including initial rows and same-state decisions, have one audit path. */
-/** `event`: what kind of step this is when the states alone do not say (flows/review.ts reads it): reopen, refuse, gate-agree… */
+/** `event`: what kind of step this is when the states alone do not say (loops/flows/review.ts reads it): reopen, refuse, gate-agree… */
 export function changeStage(app: App, itemId: string, id: string, state: StageState, patch: Partial<Omit<StageRow, "itemId" | "id" | "state">>, by: FlowActor, note: string, refs: string[] = [], event?: StageEvent) {
   const prev = itemStages(app, itemId).find((s) => s.id === id);
   const f = itemFlow(app, itemId);

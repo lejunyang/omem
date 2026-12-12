@@ -1,5 +1,5 @@
 /**
- * A member's style-only delegation (uidesign/fix.ts) runs as that member, who may hold `uidesign.fix`
+ * A member's style-only delegation (loops/uidesign/fix.ts) runs as that member, who may hold `uidesign.fix`
  * on the repository and nothing of coding (`code.delegate`). Its coding and review runs still need the
  * tools those roles hand in with: these few are theirs inside that delegation only — the runs of a
  * delegation whose first run is marked `uidesignFix`, while the member still has `uidesign.fix` on its

@@ -1,7 +1,7 @@
 /**
  * Messages between the plugin's two halves: the main thread (code.ts, in Figma's sandbox: layers, no
  * network) and the window (ui.ts, an iframe: network, no layers). And the shape of a task from omem
- * (src/uidesign/figma-plugin/channel.ts on the host).
+ * (src/loops/uidesign/figma-plugin/channel.ts on the host).
  */
 
 export type TaskKind = "selection" | "draw" | "annotate" | "read";

@@ -32,7 +32,7 @@ export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capabil
 const g = (perm: GlobalPerm): RouteRule => ({ g: perm });
 const s = (perm: SpacePerm, at: string): RouteRule => ({ s: perm, at });
 const cap = (cap: Capability, at = "global"): RouteRule => ({ cap, at });
-/** A flow stage route the person the stage is handed to may also call (flows/people.ts holdsStage). */
+/** A flow stage route the person the stage is handed to may also call (loops/flows/people.ts holdsStage). */
 const STAGE_HOLDER: RouteRule = { cap: "flows.operate", at: "item:p.id", assignee: true };
 const RUN: RouteRule = { run: "read" };
 const AGENTS = g("agents.manage");
@@ -867,7 +867,7 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
     return;
   }
   // The person a flow stage is handed to: theirs to answer without operating the item's flow; the engine
-  // decides which of done / confirm / hold / 补录 is theirs (flows/engine.ts stageCaller).
+  // decides which of done / confirm / hold / 补录 is theirs (loops/flows/engine.ts stageCaller).
   if ("cap" in rule && rule.assignee) {
     const { id, stage } = req.params as { id?: string; stage?: string };
     if (id && stage && holdsStage(app, id, stage, userId, routeKey(req).endsWith("/record"))) return;

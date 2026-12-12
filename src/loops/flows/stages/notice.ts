@@ -12,7 +12,7 @@ import { itemFlow } from "../store.ts";
  * - it waits for the next digest (`later`), unless the run says the owner has to act (`tone: warning`,
  *   `urgent`) or this is the flow's last stage, whose result is the flow's;
  * - it is the next state of the flow's one card: the card the flow already has (or the one the run
- *   names) is edited, and the progress that follows edits it again (flows/store.ts progress).
+ *   names) is edited, and the progress that follows edits it again (loops/flows/store.ts progress).
  */
 export function stageNotice(app: App, r: Run, a: { entityId?: string; urgency?: "normal" | "urgent" | "later"; tone?: "warning" | "done"; replaces?: string; link?: string; userId: string }) {
   if (r.kind !== "flow-stage") return null;

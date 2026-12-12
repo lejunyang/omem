@@ -3,7 +3,7 @@ import type { Who } from "../sources/run-context.ts";
 
 /**
  * One role looks after an item in the background (roles/item-follow.md): what changed when its places
- * have news (runs of kind `item-follow`, flows/follow.ts), whether it is done, and a look before it
+ * have news (runs of kind `item-follow`, loops/flows/follow/index.ts), whether it is done, and a look before it
  * expires (`item-settle`, agents/jobs.ts; also 从这件事学习, situations/teaching.ts). The run's kind
  * picks the role's sections (`<!-- when: item-follow -->` / `item-settle`) and, here, its tools: each
  * kind hands in with its own tool and does not see the other's.

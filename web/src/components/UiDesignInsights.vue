@@ -9,7 +9,7 @@ import MetricRow from "./charts/MetricRow.vue";
 import ShareChart from "./charts/ShareChart.vue";
 
 /**
- * 数据 → omem 自己 → 编码与流程 → 界面设计 (`GET /api/uidesign/stats`, src/uidesign/stats.ts): for each
+ * 数据 → omem 自己 → 编码与流程 → 界面设计 (`GET /api/uidesign/stats`, src/loops/uidesign/stats.ts): for each
  * brief, prototype and check, which way it went, how many rounds, how many findings and how long. A part
  * with nothing in the period says so instead of drawing an empty chart.
  */

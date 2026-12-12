@@ -134,7 +134,7 @@ function paragraphs(markdown: string): string[] {
 const FLOW_OPEN = 900;
 
 /**
- * An item's flow progress (flows/store.ts progress): what happened in bold, what the stage said (the
+ * An item's flow progress (loops/flows/store.ts progress): what happened in bold, what the stage said (the
  * long part folded), then where the flow stands and what comes next, always open. Its only button
  * opens the flow page: 已处理 / 忽略 would close or drop the whole item, not answer this card.
  */

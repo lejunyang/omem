@@ -132,7 +132,7 @@ libraryClasses: [acme-]       # 组件库的类名前缀：带这些类的页面
 
 ### 4.1 已实现的部分（A2，2026-12-10）
 
-代码在 `src/uidesign/spec.ts`（读、校验、继承、空间用哪份、写文件）、`spec-proposals.ts`（提议）、`spec-text.ts`（工具输出）、`http.ts`（接口）。示例规范在 `test/fixtures/uidesign/example-spec/`。
+代码在 `src/loops/uidesign/spec.ts`（读、校验、继承、空间用哪份、写文件）、`spec-proposals.ts`（提议）、`spec-text.ts`（工具输出）、`http.ts`（接口）。示例规范在 `test/fixtures/uidesign/example-spec/`。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -180,7 +180,7 @@ uidesign:
 | 一行怎么算中 | 文件只看 `paths`（`posix.matchesGlob`，写目录名或 `dir/**` 时目录本身和下面的文件都算）；页面先看 `pages`，不中再看 `maxWidth`（视口宽度 ≤ 它）。`/` 开头的页面写法和地址的路径比，不带 `/` 的（`*.m.example.com/**`）和“主机/路径”比，只给路径的页面只认前一种；omem 预览（`/pv/<预览>/…`）按里面的页面路径算 |
 | 继承 | 第一个有 `spec` 或 `specs` 的空间说了算（交办索引 → 仓库 → 业务空间）；有其中一项就整个用自己的，不和上一级混合 |
 | 校验 | 保存空间设置时（`src/core/spaces.ts`，同 `fixPaths` 的做法）：规范名的格式、glob 非空且是相对路径不含 `..`、`maxWidth` 正整数、一行至少写目录、页面、宽度中的一项、最多 20 行；指到规范库里还没有的规范不拦 |
-| 入口 | `src/uidesign/spec-scope.ts`（格式和匹配，不读库）；`spec.ts` 的 `specNameFor` / `loadSpec(app, space, where?)`，`where = { file?, page?, width? }`，不给时和原来一样是默认那份；`spaceSpecs`（这个空间能用的全部，范围的在前、默认的最后）、`pickSpaceSpec`（指定的名字必须在里面，否则 400 并列出可选的）、`hasSpaceSpec`；`specSpaces`、`visibleSpecs` 把按范围用的也算上 |
+| 入口 | `src/loops/uidesign/spec-scope.ts`（格式和匹配，不读库）；`spec.ts` 的 `specNameFor` / `loadSpec(app, space, where?)`，`where = { file?, page?, width? }`，不给时和原来一样是默认那份；`spaceSpecs`（这个空间能用的全部，范围的在前、默认的最后）、`pickSpaceSpec`（指定的名字必须在里面，否则 400 并列出可选的）、`hasSpaceSpec`；`specSpaces`、`visibleSpecs` 把按范围用的也算上 |
 
 各处怎么取：
 
@@ -247,7 +247,7 @@ uidesign:
 | 接口 | `GET /api/uidesign/briefs?space=&status=&limit=`、`GET /api/uidesign/briefs/:id`，路由 `self`，按看的人能读的空间筛（读不到的空间 403，读不到的那一份 404） |
 | 统计字段 | `covered`、`lead_ms`、`overturned` 都在表里，数据页之后接 |
 
-**几种做法并排做成原型（已实现，2026-12-11）。** `uidesign_brief` 的 `covered=choice` 可带 `prototype_in`（业务仓库的空间 id，工具按这次运行的空间范围核对）。宿主在交简报的同一次调用里发起原型（`startProto`，发起人是这次运行的人，不挂会话），简报的选项成为原型要并排做的做法；发起不成（没配原型约定、没有权限）时简报照常交，原因写在工具结果里。之后三步都在 `src/uidesign/briefs.ts`：
+**几种做法并排做成原型（已实现，2026-12-11）。** `uidesign_brief` 的 `covered=choice` 可带 `prototype_in`（业务仓库的空间 id，工具按这次运行的空间范围核对）。宿主在交简报的同一次调用里发起原型（`startProto`，发起人是这次运行的人，不挂会话），简报的选项成为原型要并排做的做法；发起不成（没配原型约定、没有权限）时简报照常交，原因写在工具结果里。之后三步都在 `src/loops/uidesign/briefs.ts`：
 
 - **换卡片**（`protoOptionsReady`）：原型交了带几种做法的版本后，每个选项记上它第一个打得开的场景链接和一张截图，旧卡片收回、发一张新的；同时往这一轮的会话送一条 `[原型]` 开头的消息（`tellRound`，和设计同学的回答走同一条路），助手可以在群里说原型做好了。
 - **选定后收敛**（`narrowProto`）：设计同学选了以后，宿主用 `continueProto` 让同一个处理者只留那一种、补全状态；处理者还在忙时不排队，回到会话的话里写明要人在原型页再说一次。
@@ -328,7 +328,7 @@ uidesign:
 
 #### 已实现的部分（B2，2026-12-10）
 
-代码在 `src/uidesign/protos.ts`（发起、每一轮、交版本、确认、交付包、放弃）、`repo-proto.ts`（约定的格式、目录核对、场景地址）、`proto-args.ts`、`protos-http.ts`；档案 `plugins/uidesign/agents/prototyper.md`（`uidesign-prototyper`），技能 `uidesign-prototype`。
+代码在 `src/loops/uidesign/protos/index.ts`（发起、每一轮、交版本、确认、交付包、放弃）、`repo-proto.ts`（约定的格式、目录核对、场景地址）、`proto-args.ts`、`protos-http.ts`；档案 `plugins/uidesign/agents/prototyper.md`（`uidesign-prototyper`），技能 `uidesign-prototype`。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -360,7 +360,7 @@ uidesign:
 
 #### 已实现的部分（B3，2026-12-10）
 
-代码在 `src/uidesign/playground.ts`（找工作区、缺什么、拼约定）和 `protos.ts`（`protoConventions`、独立页面的任务）。和仓库原型走同一套代码：版本、截图和检查的接入点、确认、交付包、批注都一样，差别只有下表这些。
+代码在 `src/loops/uidesign/protos/playground.ts`（找工作区、缺什么、拼约定）和 `protos.ts`（`protoConventions`、独立页面的任务）。和仓库原型走同一套代码：版本、截图和检查的接入点、确认、交付包、批注都一样，差别只有下表这些。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -425,7 +425,7 @@ uidesign:
 
 #### 已实现的部分（C3，2026-12-10）
 
-代码在 `src/uidesign/promote.ts`；检查表是插件技能 `uidesign-promote`（`plugins/uidesign/skills/`）。
+代码在 `src/loops/uidesign/protos/promote.ts`；检查表是插件技能 `uidesign-promote`（`plugins/uidesign/skills/`）。
 
 **四档完成度**记在原型上（表 `uidesign_protos` 加 `stage`、`stages`、`promote`、`promote_run_id`，第 271 版迁移），每一档一条记录：哪一档、谁（人，或 `host`）、怎么来的（`person` / `host`）、时间、依据（版本和提交、交办的运行、检查命令和结果、说明）。有事项时每一档在事项时间线上记一条。
 
@@ -473,7 +473,7 @@ uidesign:
 
 ### 7.1 已实现的部分（C1a，2026-12-10）
 
-代码在 `src/uidesign/comments.ts`（表、权限、成批交出和结算、飞书回复）、`comments-preview.ts`（预览端口的两个挂钩）、`comment-overlay.ts`（页面上的浮层脚本）、`comments-http.ts`（接口）；扩展在 `chrome/src/shared/pick-proto.ts` 和「选择」页。
+代码在 `src/loops/uidesign/comments.ts`（表、权限、成批交出和结算、飞书回复）、`comments-preview.ts`（预览端口的两个挂钩）、`comment-overlay.ts`（页面上的浮层脚本）、`comments-http.ts`（接口）；扩展在 `chrome/src/shared/pick-proto.ts` 和「选择」页。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -492,7 +492,7 @@ uidesign:
 
 ### 7.2 已实现的部分（C1b，2026-12-10）
 
-**先改后写**。代码在 `src/uidesign/patches.ts`（补丁的格式、校验、给人看的那句话、给处理者的结构化文字、给浮层的 token）、`tweak-overlay.ts`（面板的纯函数：候选和档位判断）、`comment-overlay.ts`（面板本身）、`comments.ts` 和 `comments-preview.ts`（存取、交出、写不回）。
+**先改后写**。代码在 `src/loops/uidesign/patches.ts`（补丁的格式、校验、给人看的那句话、给处理者的结构化文字、给浮层的 token）、`tweak-overlay.ts`（面板的纯函数：候选和档位判断）、`comment-overlay.ts`（面板本身）、`comments.ts` 和 `comments-preview.ts`（存取、交出、写不回）。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -506,7 +506,7 @@ uidesign:
 | 交给处理者 | 按批注改时补丁的那条除了正文，再列“样式补丁（只改这一个元素 / 改这一类；选择器；元素的文字；源码位置）”和每个属性的原值 → 新值（token、档位外的标注）；这一批有补丁时交出的话里多一段写回的做法（`PATCH_HINT`），技能 `uidesign-prototype` 加了“样式补丁怎么写回” |
 | 写不回 | `uidesign_proto_comments(update)` 多一种 `status: "cannot"`，只用于补丁：批注退回 `open`、离开这一批、回话写原因，补丁里记 `writeback`（原因、哪一轮、时间）。之后它是一条普通批注，再按批注改时照普通批注交出（带着补丁内容和写不回的原因），不再要求写回。版本消息列出“样式补丁写不回 N 条” |
 
-**只改样式的交办**。代码在 `src/uidesign/fix.ts`（发起、任务书、每轮的范围核对和回退、做完的重查和通知）、`fix-runs.ts`（成员这次交办里交结果的工具）、`fix-http.ts`（接口）；交办主流程只在 `src/agents/code.ts` 加了三处，都只对带 `uidesignFix` 的交办生效。
+**只改样式的交办**。代码在 `src/loops/uidesign/fix.ts`（发起、任务书、每轮的范围核对和回退、做完的重查和通知）、`fix-runs.ts`（成员这次交办里交结果的工具）、`fix-http.ts`（接口）；交办主流程只在 `src/agents/code.ts` 加了三处，都只对带 `uidesignFix` 的交办生效。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -538,7 +538,7 @@ uidesign:
 | 项 | 实际做法 |
 | --- | --- |
 | 写代码时 | `coder` 角色有 `uidesign_lint`、`uidesign_spec` 和一节“界面规范”：动了样式或组件，交之前先跑，按建议换成 token 和组件，要保留的在 `finish_task` 里写理由 |
-| 交任务时 | `finish_task` 时，这一项的提交（`Omem-Task: T<n>`，从工作区起点算）改了 `fileKind` 认得的文件、仓库空间有规范，宿主用 `uidesign_lint` 的同一套代码查这一项改的行（基线是这一项第一个提交的父提交；几个提交不相连时，中间别的项在同一文件里改的行也会算进来）。有错误：工具报错、带问题清单，这一项仍在编码中；只有提醒：完成，提醒作为宿主的说明附在这一项上；连续三次被挡：第四次放行，这一项上写“界面规范检查未过”；规范读不了（`SpecError`）：不挡，写明没查。代码 `src/uidesign/finish-lint.ts` |
+| 交任务时 | `finish_task` 时，这一项的提交（`Omem-Task: T<n>`，从工作区起点算）改了 `fileKind` 认得的文件、仓库空间有规范，宿主用 `uidesign_lint` 的同一套代码查这一项改的行（基线是这一项第一个提交的父提交；几个提交不相连时，中间别的项在同一文件里改的行也会算进来）。有错误：工具报错、带问题清单，这一项仍在编码中；只有提醒：完成，提醒作为宿主的说明附在这一项上；连续三次被挡：第四次放行，这一项上写“界面规范检查未过”；规范读不了（`SpecError`）：不挡，写明没查。代码 `src/loops/uidesign/finish-lint.ts` |
 | 开关 | 设置 `uidesign.lintOnFinish`（默认开，“助手”区域）。没有规范的空间先按设置判断，不跑 Git |
 | `fileKind` 含 `.ts` / `.js` | 只改了逻辑的 `.ts` 文件也会查（多半没有问题），这是方案定的判断；评审项的加入条件另外排除了它们 |
 | 原型出版本时 | 不在这一包，B2 自己调 |
@@ -575,7 +575,7 @@ review:
 
 | 项 | 实际做法 |
 | --- | --- |
-| 代码 | `src/uidesign/check/scan.ts`（取声明和标签）、`values.ts`（颜色、长度、档位）、`source-lint.ts`（规则和文字版）；工具的取文件和改动行在 `src/uidesign/lint.ts` |
+| 代码 | `src/loops/uidesign/check/scan.ts`（取声明和标签）、`values.ts`（颜色、长度、档位）、`source-lint.ts`（规则和文字版）；工具的取文件和改动行在 `src/loops/uidesign/lint.ts` |
 | 读哪些 | CSS、Less、SCSS、Vue 的 `<style>` 和模板里的 `style` / `:style`、JSX 的 `style={{}}` / `sx={{}}`、名字带 style 或 css 的样式对象、`css` / `styled.x` 模板；HTML 的 `<style>` 和 `style`。缩进语法的 Sass 不读 |
 | 不算字面量 | `var()`、`env()`、`url()`、字符串、`$x`、`@x`、插值；`calc()` 里的长度不按档位查；CSS 自定义属性的定义（`--x: #fff`）不查 |
 | 圆角、阴影 | 圆角没有单独的规则，没查；阴影里的颜色按 `token-color` 查，整串等于某个阴影 token 时不报 |
@@ -589,7 +589,7 @@ review:
 
 ### 8.3 页面检查
 
-规则检查器已实现（`src/uidesign/check/page-rules.ts` 的 `checkProbe`，2026-12-10）；页面快照的两个来源（扩展、宿主的无界面浏览器）和工具 `uidesign_probe` 已实现（B1b，2026-12-10，见本节末尾）。
+规则检查器已实现（`src/loops/uidesign/check/page-rules.ts` 的 `checkProbe`，2026-12-10）；页面快照的两个来源（扩展、宿主的无界面浏览器）和工具 `uidesign_probe` 已实现（B1b，2026-12-10，见本节末尾）。
 
 先把页面读成一棵带计算样式的树，之后的检查都是对这棵树的纯函数：
 
@@ -617,7 +617,7 @@ type Probe = { url: string; viewport: [number, number]; dpr: number; scene?: str
 
 | 项 | 实际做法 |
 | --- | --- |
-| 采集脚本 | `src/uidesign/probe/collect.ts` 的 `collectProbe`，纯 DOM 代码，一份两处用：扩展把它打包成注入脚本 `chrome/src/inject/ui-probe.ts`；宿主把它连同几个纯函数（`PROBE_PARTS`）拼成一段源码文本（`probeExpression`）在无界面浏览器里执行。所以它和这些纯函数只能用自己的参数和页面的全局对象，测试在一个假页面里执行这段文本来守着 |
+| 采集脚本 | `src/loops/uidesign/probe/collect.ts` 的 `collectProbe`，纯 DOM 代码，一份两处用：扩展把它打包成注入脚本 `chrome/src/inject/ui-probe.ts`；宿主把它连同几个纯函数（`PROBE_PARTS`）拼成一段源码文本（`probeExpression`）在无界面浏览器里执行。所以它和这些纯函数只能用自己的参数和页面的全局对象，测试在一个假页面里执行这段文本来守着 |
 | 节点 | 从根元素（选择器，默认 `body`）往下走。`sel`：唯一的 id、`data-testid` 是锚点，否则从锚点或 `body` 起按“标签 + 最多三个稳定类名（去掉 CSS Modules、CSS-in-JS 生成的哈希类）+ 必要时 `:nth-of-type`”拼，用 `>` 连；跨 Shadow DOM 和同源 iframe 用 ` >>> ` 分段。`box` 相对父节点内容区，根节点按页面坐标（滚动不影响）。`style` 只留有意义的值：颜色（有文字或和父元素不同时）、不透明的背景、有文字时的字号字重行高、左上圆角、第一条有效描边、阴影、小于 1 的透明度、flex / grid 的方向间距对齐、非零内边距 |
 | 跳过和折叠 | `display: none`、透明度 0、尺寸为 0（`overflow: visible` 的零尺寸盒子和 `display: contents`、`visibility: hidden` 只让子元素接到上一层）、`aria-hidden` 且看不见的跳过；`script`、`style` 等和扩展自己的浮层（`omem-*`）跳过。只有一个子元素、自己没样式文字组件源码位置的包装元素（`div`、`span` 这类和自定义元素）折掉 |
 | `clipped` | 有文字、不是行内元素，滚动尺寸超过可见尺寸且溢出被藏（`hidden` / `clip`），横向没有 `text-overflow: ellipsis`、纵向没有 `-webkit-line-clamp`。溢出但可见（`visible`）不算 |
@@ -625,7 +625,7 @@ type Probe = { url: string; viewport: [number, number]; dpr: number; scene?: str
 | `src` | 默认认 `data-insp-path`、`data-source`、`data-loc`（可配置），`文件:行:列` 去掉列号 |
 | 限制 | 最多 5000 个元素、60 层，超了截断，节点上 `more` 是略去的子元素数；`Probe` 加了可选字段 `note` 说明截断和跨域 iframe（跨域 iframe 只留占位节点，`name` 写明没读） |
 | 扩展 | 助手通道的 `read` 任务带 `probe`（采集选项）时，在任务标签页主框架注入 `inject/ui-probe.js` 采集，节点文字按“读页面”的规则遮盖，交回整段 JSON（通道里单独 3 MB 的预算，超了记成截断而不是截半段）和可见区域截图；扩展登记时多声明能力 `uidesign-probe-v1`。站点名单、任务租约和截图都沿用 `read` 的现有做法，侧边栏的“走查这一页”见 8.6 |
-| 宿主 | `src/uidesign/probe-server.ts` 的 `captureUrl(app, url, { selector, viewport, scene, spec })`：`aad mcp --allow-input` 的 `browser_open` 开一个无界面、临时资料的浏览器（不发任何输入），经调试端口设视口（默认 1440×900）、打开地址、等 load 后再等 0.8 秒、执行采集、截可见区域，最后 `browser_close`。地址只允许预览（`/pv/<预览>/…`，直接转到预览自己的开发服务）和本机回环地址（预览的端口；本人和宿主自己还可以开别的本机开发服务，omem 自己的端口不行）；成员只能开自己看得到的预览。打开返回 4xx/5xx、导航失败、脚本出错、超时（默认 45 秒）各有原因 |
+| 宿主 | `src/loops/uidesign/probe/server.ts` 的 `captureUrl(app, url, { selector, viewport, scene, spec })`：`aad mcp --allow-input` 的 `browser_open` 开一个无界面、临时资料的浏览器（不发任何输入），经调试端口设视口（默认 1440×900）、打开地址、等 load 后再等 0.8 秒、执行采集、截可见区域，最后 `browser_close`。地址只允许预览（`/pv/<预览>/…`，直接转到预览自己的开发服务）和本机回环地址（预览的端口；本人和宿主自己还可以开别的本机开发服务，omem 自己的端口不行）；成员只能开自己看得到的预览。打开返回 4xx/5xx、导航失败、脚本出错、超时（默认 45 秒）各有原因 |
 | 没装 aad | 报“这台机器上还没有页面快照……”，服务状态提醒（种类 `page-probe`）开一次、不重复，之后能采了就收回 |
 | 原型 | 服务启动时 `setSceneCapture(sceneCaptureFor(app))`：原型每个场景经 `captureUrl` 采，认组件用仓库空间的规范 |
 | 工具 | `uidesign_probe(target, selector?, via?, viewport?, tab?, browser?, space?)`（分组 `uidesign`）。不给 `via` 时本人在场且扩展能采就用 `browser`，否则 `server`；默认走 `browser` 而本人浏览器里没开着这一页时改由宿主打开。快照经 `saveProbe` 存成句柄（空间：预览所在的空间，或当前空间），截图存成运行产物，返回节点数、认出的组件、截图地址和句柄。`target` 也可以给原型（C2b）：`<原型 id>[:<版本>][:<场景>]`，宿主拼出这个场景在原型预览上的地址（`sceneAddress`），由宿主打开（`via=browser` 时拒绝），快照带场景名；不写场景取那一版的第一个，给了旧版本时说明预览跑的是最新一版的代码 |
@@ -642,7 +642,7 @@ type Probe = { url: string; viewport: [number, number]; dpr: number; scene?: str
 
 容差写在规范里（长度 2px、字号 1、颜色每通道 4），可以按规范调。
 
-**已实现（2026-12-10）**：比较引擎（C2a，`src/uidesign/check/compare.ts` 的 `compareProbes` / `compareText`，纯函数）和接线（C2b，`src/uidesign/compare-check.ts`、`compare-migrated.ts`、`figma-probe.ts`、`compare-http.ts`）。
+**已实现（2026-12-10）**：比较引擎（C2a，`src/loops/uidesign/check/compare.ts` 的 `compareProbes` / `compareText`，纯函数）和接线（C2b，`src/loops/uidesign/compare-check.ts`、`compare-migrated.ts`、`figma-probe.ts`、`compare-http.ts`）。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -684,7 +684,7 @@ type Finding = {
 
 清单按严重程度排，同一条规则的问题折在一起。给编码 Agent 的是紧凑的文字版（文件、行、建议改法）。给人的是带截图的页面，批量处理：确认（进修改）、忽略（可顺手记成例外或允许的覆盖）、标成“规范要改”。确认的那些可以直接发起快改，改完对同一批节点重查。
 
-**已实现（2026-12-10，B1c）**，代码在 `src/uidesign/checks.ts`：
+**已实现（2026-12-10，B1c）**，代码在 `src/loops/uidesign/checks.ts`：
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -693,7 +693,7 @@ type Finding = {
 | 沿用状态 | 同一对象、同一种类的上一次检查里，被忽略的问题在这一次仍是忽略（备注跟着）。先按问题 id 认，认不出再按规则、文件或节点、实际值、期望值认（源码问题的 id 带行号，代码上面加了行就变了）。改成“已改”的再出现时是开着的 |
 | `Finding` | 没改字段。存下的问题 `id` 是行自己的 id（改状态用它），问题原来的 id 在 `findingId`，所属检查在 `check` |
 | 改状态 | 能看那个空间就能改（不另要能力）。`ignored` 加 `exception: true`（要写备注）时，调 `proposeSpecChange` 提一条 `exception`：规则、文件（源码）或页面路径和节点的选择器（页面检查，从快照里找）、理由、人、日期；对照检查的规则（`compare.*`）记不成例外。规范本身不变，等有 `uidesign.spec.edit` 的人接受 |
-| 页面快照 | `src/uidesign/probe-store.ts`：`saveProbe(app, runId, probe, space) → id`、`readProbe(app, id)`、`probeInfo(app, id)`，存在数据目录的 `uidesign/probes/<id>.json`，带空间；B1b 合并时对齐 |
+| 页面快照 | `src/loops/uidesign/probe/store.ts`：`saveProbe(app, runId, probe, space) → id`、`readProbe(app, id)`、`probeInfo(app, id)`，存在数据目录的 `uidesign/probes/<id>.json`，带空间；B1b 合并时对齐 |
 
 工具：`uidesign_check(probe)` 对一个页面快照跑页面检查（`checkProbe`）并存成一次检查，返回清单和检查 id；给了 `baseline` 时另做一次对照检查（C2b，见 8.4），`target` 给检查的对象起名。`uidesign_findings` 不带参数列这次交办（或空间）的检查，`check` 读一次检查的问题，`update` 批量改状态；评审运行里只读。`uidesign_lint` 加 `save`。
 
@@ -708,7 +708,7 @@ type Finding = {
 
 ### 8.6 扩展里走查这一页（已实现，X1，2026-12-10）
 
-设计同学打开一个页面，在扩展侧边栏点一下“走查这一页”，就看到哪里不合规范，点一条问题，页面上把那个元素框出来。宿主代码在 `src/uidesign/walk.ts`、`walk-http.ts`，扩展在 `chrome/src/sidepanel/WalkPanel.vue`、`use-walk.ts`、`shared/walk.ts`、`inject/walk-marks.ts`。
+设计同学打开一个页面，在扩展侧边栏点一下“走查这一页”，就看到哪里不合规范，点一条问题，页面上把那个元素框出来。宿主代码在 `src/loops/uidesign/walk.ts`、`walk-http.ts`，扩展在 `chrome/src/sidepanel/WalkPanel.vue`、`use-walk.ts`、`shared/walk.ts`、`inject/walk-marks.ts`。
 
 **入口放在「选择」页顶上的分段（选择 / 走查）**，没有另占导航的一格：
 
@@ -793,13 +793,13 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 按图层描述画 | `figma_canvas_draw` | 声明式的节点树（下面），默认画在“AI 草稿”页（没有就建），一次是一步撤销；画不成的节点记原因、其余照画；返回新图层的链接和读回的快照句柄 |
 | 改已有图层 | `figma_canvas_draw` 的 `changes` | 插件界面先列出会动哪些图层（名字、所在页面、改什么、理由），设计同学点“执行”才改；“不执行”或五分钟没人点就返回“没有执行”。插件报告改了却没带确认时宿主不认 |
 | 把问题标到画布上 | `figma_canvas_annotate` | 给检查 id（Figma 稿的检查）或问题清单；优先写 Figma 的标注（annotations），节点不支持时画成带编号的小标签，放在页面上名为“omem 标注”的分组里；插件和工具都能一键清掉 |
-| 按原型生成图层 | `figma_canvas_from_proto` | 确认版本某个场景的快照经纯函数 `probeToLayers`（`src/uidesign/probe-to-layers.ts`）转成图层描述：规范里有 `figma.key` 的组件换成实例（带变体值），自有块和其余节点按样式画，颜色、间距、圆角、字号对上令牌且规范记了变量 key 的绑变量，其余写死；再走 `figma_canvas_draw` |
+| 按原型生成图层 | `figma_canvas_from_proto` | 确认版本某个场景的快照经纯函数 `probeToLayers`（`src/loops/uidesign/probe/to-layers.ts`）转成图层描述：规范里有 `figma.key` 的组件换成实例（带变体值），自有块和其余节点按样式画，颜色、间距、圆角、字号对上令牌且规范记了变量 key 的绑变量，其余写死；再走 `figma_canvas_draw` |
 
-**不下发脚本**（第 13 节的退路）。图层描述是一棵 JSON 树（`src/uidesign/canvas-layers.ts`）：`frame`（可带自动布局 `layout`）、`text`、`rect`、`ellipse`、`instance`（组件或组件集的 key、变体、属性）、`svg`（用 `createNodeFromSvg`）；颜色和数值写死，或写 `{var: <变量 key>, value}` 绑变量（导入不了时用 `value`）。一次最多 2000 个图层。变量 key 记在规范 `tokens.json` 的新字段 `figmaVars`（`color.<名>`、`space.<数>`、`radius.<数>`、`fontSize.<数>` → 变量 key），`figma_tokens` 从变量接口读出时顺带填上。
+**不下发脚本**（第 13 节的退路）。图层描述是一棵 JSON 树（`src/loops/uidesign/canvas-layers.ts`）：`frame`（可带自动布局 `layout`）、`text`、`rect`、`ellipse`、`instance`（组件或组件集的 key、变体、属性）、`svg`（用 `createNodeFromSvg`）；颜色和数值写死，或写 `{var: <变量 key>, value}` 绑变量（导入不了时用 `value`）。一次最多 2000 个图层。变量 key 记在规范 `tokens.json` 的新字段 `figmaVars`（`color.<名>`、`space.<数>`、`radius.<数>`、`fontSize.<数>` → 变量 key），`figma_tokens` 从变量接口读出时顺带填上。
 
 画完的稿子用读回的快照跑规则检查（8.3），有 error 的由 Agent 改，最多三轮（技能 `uidesign-figma-canvas`）。
 
-**通道**（`src/uidesign/figma-plugin/`）：照浏览器扩展的做法，插件轮询取任务、回结果，omem 不主动连它，插件不能在后台运行。
+**通道**（`src/loops/uidesign/figma-plugin/`）：照浏览器扩展的做法，插件轮询取任务、回结果，omem 不主动连它，插件不能在后台运行。
 
 | 部分 | 做法 |
 | --- | --- |
@@ -809,7 +809,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 谁的画布 | 任务只发给调用者（`ctx.userId`）自己的插件，结果只有接到任务的插件能交；一个人开在几个文件里时默认最近在用的那个，工具可用 `file` 选。没有共享，本人也不能经工具往成员的画布上画 |
 | 审计 | 画、改、标注每次写一条 `audit_events`（`figma.canvas.draw` / `figma.canvas.annotate`，actor 是调用的人，带文件 key、页面、新建 / 改动 / 失败的数量，改已有图层没执行的也记）和一条运行状态事件 |
 
-工具放在宿主（`src/uidesign/figma-plugin/tools.ts`），没放平台包 `plugins/figma`：要知道对话者是谁、他配对的插件开没开，这些只在宿主的通道里；平台包的工具以 Figma 连接调 REST，和插件令牌无关。
+工具放在宿主（`src/loops/uidesign/figma-plugin/tools.ts`），没放平台包 `plugins/figma`：要知道对话者是谁、他配对的插件开没开，这些只在宿主的通道里；平台包的工具以 Figma 连接调 REST，和插件令牌无关。
 
 **插件怎么打包和发布**（`packages/figma-plugin/README.md`）：
 
@@ -837,13 +837,13 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 
 | 部分 | 位置 |
 | --- | --- |
-| 表、接口、工具（分组 `uidesign`） | 宿主 `src/uidesign/`；接口 `/api/uidesign/*` |
-| 检查器（源码检查、规则检查、对照检查、节点配对） | `src/uidesign/check/`，纯函数，不碰数据库 |
+| 表、接口、工具（分组 `uidesign`） | 宿主 `src/loops/uidesign/`；接口 `/api/uidesign/*` |
+| 检查器（源码检查、规则检查、对照检查、节点配对） | `src/loops/uidesign/check/`，纯函数，不碰数据库 |
 | 档案和技能 | 内置插件 `plugins/uidesign/`（只有清单、`agents/`、`skills/`） |
 | Figma 工具 | `plugins/figma/` |
 | 预览的路径转发、批注脚本、转发层 Mock | `src/server/preview-http.ts`、`src/agents/previews.ts` |
 | 扩展 | `chrome/`：页面快照、提给原型或走查、调值面板 |
-| Figma 插件 | 新包 `packages/figma-plugin`；宿主的配对、通道和工具在 `src/uidesign/figma-plugin/` |
+| Figma 插件 | 新包 `packages/figma-plugin`；宿主的配对、通道和工具在 `src/loops/uidesign/figma-plugin/` |
 | 网页 | `web/src/views/UiDesign*.vue`：规范、原型、检查三页 |
 
 表：`uidesign_spec_proposals`（规范的提议，A2 已建）、`uidesign_briefs`、`uidesign_protos`、`uidesign_proto_versions`、`uidesign_comments`、`uidesign_checks`、`uidesign_findings`、`uidesign_pairs`（节点对应关系）。都按空间限定，新表加进 `pull-data.ts`。
@@ -971,7 +971,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | --- | --- |
 | `GET /api/uidesign/checks/:id` | `fix`：`space`（检查所在的仓库空间）、`branch`（检查的 `workId` 那次交办在这个仓库的工作分支）、`spaces`（看的人能读的仓库空间，最多 50 个，每个 `ok` 和不能交的 `reason`，判断和 `startFix` 相同）。对照检查另有 `compare`：`baseline`（解析后的基准，原型带标题）、`key`（对应关系存在哪：空间、基准去掉版本、页面路径、根选择器，`PUT /api/uidesign/pairs` 原样用） |
 | `GET /api/uidesign/checks/:id?pairs=1` | `compare.kept`（存下的配对，两边在这次的快照里找不找得到）、`compare.used`（按两份快照和现在存下的对应关系重新配一遍：先存下的，再相同选择器，再打分，分别计数，列最多 300 对）、`compare.missing`（每条“没找到”的问题对应的基准节点 id、选择器和名字） |
-| `GET /api/uidesign/stats?space=&days=`（或 `from` / `to`，`YYYY-MM-DD`） | 新接口（`src/uidesign/stats.ts`）：简报的份数、三种判断、提问到简报的中位用时、规范覆盖里被推翻的比例；原型按载体的个数、放弃的、到确认平均几版（第一次确认的那一版）、发起到第一次确认的中位用时、到各档的个数；源码检查挡住和放行的次数、页面和对照检查的问题数、这段时间忽略的问题和从检查记成例外的提议。业务空间连同它的仓库算，不给空间时数看的人能读的全部空间；每个空间每类按空间索引读、最多 2000 条，超了标 `capped`；日子按 UTC 切 |
+| `GET /api/uidesign/stats?space=&days=`（或 `from` / `to`，`YYYY-MM-DD`） | 新接口（`src/loops/uidesign/stats.ts`）：简报的份数、三种判断、提问到简报的中位用时、规范覆盖里被推翻的比例；原型按载体的个数、放弃的、到确认平均几版（第一次确认的那一版）、发起到第一次确认的中位用时、到各档的个数；源码检查挡住和放行的次数、页面和对照检查的问题数、这段时间忽略的问题和从检查记成例外的提议。业务空间连同它的仓库算，不给空间时数看的人能读的全部空间；每个空间每类按空间索引读、最多 2000 条，超了标 `capped`；日子按 UTC 切 |
 
 和方案不同、或这一轮没做的：
 

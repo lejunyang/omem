@@ -25,7 +25,7 @@ export const repoProtoSchema = z.strictObject({
   quickCheck: z.string().trim().max(500).optional(),
   /** The repository's own way of making prototypes: a skill's name. */
   skill: z.string().trim().max(80).optional(),
-  /** Turning a confirmed prototype into production code (uidesign/promote.ts): the skill and the check added to that delegation. */
+  /** Turning a confirmed prototype into production code (loops/uidesign/protos/promote.ts): the skill and the check added to that delegation. */
   promote: z.strictObject({ skill: z.string().trim().max(80).optional(), check: z.string().trim().max(500).optional() }).optional(),
 });
 export type RepoProto = z.infer<typeof repoProtoSchema>;
@@ -85,7 +85,7 @@ export function inProtoPaths(file: string, paths: string[]): boolean {
   });
 }
 
-// ---- where a style-only delegation may change files (uidesign/fix.ts) --------------------------------
+// ---- where a style-only delegation may change files (loops/uidesign/fix.ts) --------------------------------
 
 /** The repository space's setting `uidesign.fixPaths`: the files a style-only delegation may change (globs or folders). */
 export const fixPathsSchema = z.union([glob, z.array(glob).min(1).max(40)]).transform((v) => (Array.isArray(v) ? v : [v]));
@@ -108,7 +108,7 @@ export function fixPathsOf(space: Pick<Space, "settings">): string[] | null {
   return r.success ? r.data : null;
 }
 
-// ---- the prototype workspace for standalone pages (uidesign/playground.ts) ---------------------------
+// ---- the prototype workspace for standalone pages (loops/uidesign/protos/playground.ts) ---------------------------
 
 const stateParam = z.string().trim().min(1).max(40).regex(/^[A-Za-z_][\w-]*$/, "参数名只用字母、数字、_ 和 -，字母或 _ 开头");
 /** The space setting `uidesign.playground`: the repository space of the prototype workspace, or that with its options. */

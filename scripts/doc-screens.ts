@@ -2576,7 +2576,7 @@ if (serveOnly) {
     options: [{ label: "让他的运行可以读" }, { label: "这个空间的运行都可以读" }, { label: "不行", style: "default" }],
     context: { handler: "sandbox-grant", key: "grant:xiaolin:/home/demo/datasets/coupon-rules" } });
   console.log(`命令审批卡片（带选项）${url}/#/ui/${gateAsk.id}；沙箱挂载卡片 ${url}/#/ui/${grantAsk.id}；操作认定和挂载授权 ${url}/#/settings?card=operation-facts`);
-  // A stage handed to 小林 on the owner's item (src/flows/people.ts): 等 小林 for the owner, 交给你 for him.
+  // A stage handed to 小林 on the owner's item (src/loops/flows/people.ts): 等 小林 for the owner, 交给你 for him.
   const handed = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "订单导出上线", detail: "导出金额口径和财务对齐后上线。" }, "user");
   await startFlow(app, handed.id, { name: "导出上线", stages: [
     { id: "check", name: "对账口径", note: "和财务对一遍导出金额的口径，结论记在事项里。", by: { person: xiaolin.id }, fixed: false },

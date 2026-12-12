@@ -99,7 +99,7 @@ src/search      中文双字与标识符分词、FTS5、按空间 int8 向量（
 src/context/memory  记忆存储、三层目录树、版本链 (supersede)、写入前确定性检查与独立模型盲评 (quality)、被动召回
 src/context/skills、profiles  个人技能、分享与晋升、Agent 档案与后台任务
 src/items       事项、工作线 (现状、关键变化幂等台账 changes、观察期与自动收尾 lifecycle、今日卡片 today、需求到交付链路 chain)、需求树与测试点
-src/flows       事项流程引擎：YAML 定义、阶段推进、外部对象轮询与动作、耗时回顾与定义优化建议
+src/loops/flows  事项流程引擎：YAML 定义、阶段推进、外部对象轮询与动作、耗时回顾与定义优化建议
 src/loops/studies  持续探索研究流程：功能清单、探索方向、独立副本与跨设备试验 (trials/remote)、复现发现与交办修复
 src/loops/designs  技术方案：结构化决定 (新增/修改/删除/重构)、评估他人方案、按决定归集分支代码改动
 src/wiki        统一规划与逐页生成、链接与引用索引、材料变更巡检 (upkeep)、写入检查与发布前核对 (checks/verify)、未决问题与本人指正排查

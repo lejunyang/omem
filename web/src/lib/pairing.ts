@@ -6,7 +6,7 @@ import { get } from "../api";
  * `output.pairing` of the turn) and on each Pair run's own `output.pairing`, in words. Four kinds sit
  * side by side in one object: 帮查 (`scoutRunId`, `notes`…), 交卷检查 (`checkRunId`, `checked`, `items`…),
  * 盯着 (`looks`, `nudges`, `watchRunIds`…) and 双答 (`double`). `line` is the server's own sentence
- * (src/agents/pair-labels.ts `pairingLine`); older messages without it are put in words here the same way.
+ * (src/loops/chat/pair/pair-labels.ts `pairingLine`); older messages without it are put in words here the same way.
  */
 export type PairState = "delivered" | "late" | "seen" | "dropped";
 export type Deliver = "hold" | "followup";
@@ -30,7 +30,7 @@ export type PairMeta = { scoutRunId: string; notes: number; beforeAnswer: number
 export type PairSummary = PairMeta & { states?: Partial<Record<PairState, number>>; elapsedMs?: number };
 
 // ---- names: the server's (`GET /api/pairing/display`), these until it answers ---------------------------------
-/** Same words as src/agents/pair-labels.ts `PAIR_LABELS` (a test keeps the two equal). */
+/** Same words as src/loops/chat/pair/pair-labels.ts `PAIR_LABELS` (a test keeps the two equal). */
 export const PAIR_LABEL_DEFAULTS = {
   name: "Pair", scout: "帮查", check: "检查", watch: "盯着", double: "双答",
   followup: "先发后补", hold: "查完再发", checkHold: "先拦",
@@ -81,7 +81,7 @@ export const DOUBLE_REASON: Record<DoubleReason, string> = {
 
 // ---- the line under an answer ----------------------------------------------------------------------------
 /**
- * The line the server writes (`pairingLine(p, true)` in src/agents/pair-labels.ts), word for word, for a
+ * The line the server writes (`pairingLine(p, true)` in src/loops/chat/pair/pair-labels.ts), word for word, for a
  * message saved before the server put it in `line`. test/web-pairing.test.ts compares the two.
  */
 export function composePairLine(p: PairMetaAll) {

@@ -305,7 +305,7 @@ export type RoleRunInput = {
   worktrees?: WorktreeRef[];
   /**
    * A member's run that may only go on inside a sandbox (omem's own, or their account's): an attempt that
-   * would run outside one fails before the backend starts (a prototype a member started, uidesign/protos.ts).
+   * would run outside one fails before the backend starts (a prototype a member started, loops/uidesign/protos/index.ts).
    */
   requireSandbox?: boolean;
   worktreeAccess?: "read" | "commit";

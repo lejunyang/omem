@@ -122,7 +122,7 @@ describe("finish_task 时的界面规范检查", () => {
 
     setup("example-shop");
     try {
-      // The module's settings are not part of the core Config type (src/uidesign/module/data.ts).
+      // The module's settings are not part of the core Config type (src/loops/uidesign/module/data.ts).
       (app.config as Record<string, unknown>).uidesign = { lintOnFinish: false };
       const t = task("关了");
       commit("a.css", ".a { margin: 7px; }\n", t);

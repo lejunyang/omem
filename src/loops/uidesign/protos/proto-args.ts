@@ -1,4 +1,4 @@
-/** The arguments of the prototype tools (uidesign/protos.ts), kept apart so the tool table can load them early. */
+/** The arguments of the prototype tools (loops/uidesign/protos/index.ts), kept apart so the tool table can load them early. */
 import { z } from "zod";
 
 const sceneName = z.string().trim().min(1).max(80).regex(/^[^\s?&#/]+$/, "场景名里不要有空格和 ? & # /");

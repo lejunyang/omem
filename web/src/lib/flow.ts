@@ -51,7 +51,7 @@ export type FlowStage = {
   personGate?: { ref: string; name: string } | null;
   assignee?: { id: string; name: string } | null;
 };
-/** One stage in a flow's review: figures the host worked out from the records when the flow ended (src/flows/review.ts). */
+/** One stage in a flow's review: figures the host worked out from the records when the flow ended (src/loops/flows/review.ts). */
 export type StageReview = {
   id: string; name: string; state: StageState; doingMinutes: number; gatedMinutes: number; blockedMinutes: number; ownerMinutes: number;
   blocks: { at: string; minutes: number; waitingOn: string | null; note: string }[];

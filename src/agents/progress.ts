@@ -244,7 +244,7 @@ function flowView(app: App, reader: Reader, graph: Forest, f: ItemFlow, instance
     const s = rows.find(s => s.id === d.id);
     if (!graph.sees(s?.control.runId)) return [];
     const ids = instance.filter(r => r.stage === d.id && r.round === f.round).map(r => r.id);
-    // A start handed to a person (flows/people.ts) waits on them, not on the owner.
+    // A start handed to a person (loops/flows/people.ts) waits on them, not on the owner.
     const wait = s?.state === "gated" ? held(s) ? `等${s.waitingOn}确认` : "等本人确认" : s?.waitingOn ? waitText(s.waitingOn) : undefined;
     const status = s?.state ?? "pending";
     return [task(graph, [...ids, s?.control.runId], {

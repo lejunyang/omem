@@ -170,7 +170,7 @@ describe("a document several people keep is read once per version (sources/doc-c
   });
 });
 
-describe("a group several items follow is read once by their follow-ups (flows/follow.ts groupPlan)", () => {
+describe("a group several items follow is read once by their follow-ups (loops/flows/follow/index.ts groupPlan)", () => {
   /** The group kept in the owner's space and in 小安's; each message lands in both. */
   function group(app: App) {
     let n = 0;

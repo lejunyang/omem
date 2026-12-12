@@ -3185,7 +3185,7 @@ function flowItem(ctx: ToolContext, id: string, mode: "read" | "write" | "flow")
 }
 function flowActor(ctx: ToolContext) { return { actor: ctx.actor === "user" ? "owner" : ctx.spec ?? ctx.role ?? "assistant", userId: ctx.userId ?? OWNER, runId: ctx.runId ?? undefined }; }
 /**
- * A stage handed to the caller on someone else's item (flows/people.ts): they may report on that stage
+ * A stage handed to the caller on someone else's item (loops/flows/people.ts): they may report on that stage
  * with only read access to the item, and what they say is their own word (`person`), never the owner's.
  */
 async function heldStage(ctx: ToolContext, itemId: string, stageId: string) {
@@ -3399,7 +3399,7 @@ def({
     if (ctx.role !== "item-follow" || !ctx.runId) throw new HttpError(403, "只有 item-follow 能交事项变化");
     const follow = await import("../loops/flows/follow/index.ts");
     // Another item following the group this run read (someone else's too): the host checks it is listed
-    // and cites only that group's lines of the batch, which its person may read (flows/follow.ts).
+    // and cites only that group's lines of the batch, which its person may read (loops/flows/follow/index.ts).
     if (!follow.mateOf(getRun(ctx.app, ctx.runId), a.item)) flowItem(ctx, a.item, "write");
     await flowRefs(ctx, a.refs);
     return JSON.stringify(follow.noteItemChange(ctx.app, ctx.runId, a));
@@ -4043,7 +4043,7 @@ async function findingToItem(ctx: ToolContext, itemId: string, kind: string, sum
   }
 }
 
-/** A finding said the whole chat is about its item: the chat goes among the item's materials (flows/follow-places.ts). */
+/** A finding said the whole chat is about its item: the chat goes among the item's materials (loops/flows/follow/places.ts). */
 async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: string | undefined) {
   if (!itemId) return "whole_chat 要和 item_id 一起用，没有挂群";
   const userId = ctx.userId ?? OWNER;
@@ -6293,7 +6293,7 @@ def({
     }
     // A result goes with the day's news unless it is urgent: a finished job is not a ping of its own.
     const urgencyIn = need === "result" && a.urgency !== "urgent" ? undefined : a.urgency;
-    // A flow stage's own word to the owner is the next state of the flow's card, not something to handle (flows/stage-notice.ts).
+    // A flow stage's own word to the owner is the next state of the flow's card, not something to handle (loops/flows/stages/notice.ts).
     const stage = ctx.actor === "agent" && from ? stageNotice(ctx.app, from, { entityId: a.entity_id, urgency: a.urgency, tone: a.tone, replaces: a.replaces, link: a.link, userId: to }) : null;
     const urgency = stage ? stage.urgency : urgencyIn;
     const replaces = stage ? stage.replaces : a.replaces;
