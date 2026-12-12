@@ -33,6 +33,10 @@
 
 ## 3. 定期更新与拉取
 
+手动同步和刷新索引按请求人的 `sources.edit` 权限筛选仓库。切换分支和换目录还需要 `code.delegate`，两项都在改仓库之前检查。任务执行前和处理完子模块后，宿主会重新检查编辑权限，再把用户 ID 交给文件解析器。
+
+定时刷新和变更通知使用本机授权。同步后的 Wiki 巡检只在发起人能写这个空间的 Wiki 时排队，执行前再查一次。
+
 `repo-sync`（每小时）现在做的是 `repoSyncTick`：
 
 1. 按 Git 仓库分组（`git rev-parse --git-common-dir`）：一个大仓库的几个子目录各是一个空间时，只拉取一次。每组先 `git ls-remote --heads origin <这些分支>` 问远端这些空间的基线分支和跟的分支在哪个提交，只有和本地 `origin/x` 不同的才 `git fetch --no-tags origin +refs/heads/x:refs/remotes/origin/x`（一次拉齐），都没动就不 fetch；只在本地有、远端没有的分支（跟的本地分支）不拉，也不会让别的分支拉取失败。不动工作目录、不动本地分支。成功写 `fetchedAt`，失败（没权限、网络）写 `error` 和 `errorAt`，网页上能看到。
