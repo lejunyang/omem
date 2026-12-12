@@ -1377,7 +1377,7 @@ registerHandler("memory-organize", async (ctx) => {
   const r = await agent(ctx, "memory-organizer", spaceId, task, [spaceId]);
   // A long backlog (the first pass over old memories) continues in the next run.
   const more = unfiled.length === ORGANIZE_BATCH && (input.round ?? 1) < 20;
-  if (more) createRun(app, { kind: "memory-organize", spaceId, title: "整理记忆目录（续）", input: { after: unfiled[unfiled.length - 1].created_at, round: (input.round ?? 1) + 1 } });
+  if (more) createRun(app, { kind: "memory-organize", spaceId, userId: runUser(app, ctx.run.id), title: "整理记忆目录（续）", input: { after: unfiled[unfiled.length - 1].created_at, round: (input.round ?? 1) + 1 } });
   const left = unfiled.filter((m) => one(app.db, "select 1 from memories where id = ? and folder = ''", m.id)).length;
   return { ...quietOf(ctx, r.text), filed: unfiled.length - left, left };
 });
@@ -1700,7 +1700,7 @@ registerHandler("wiki-organize", async (ctx) => {
   const again = organizeNeeds(after);
   const round = input.round ?? 1;
   if (moved > 0 && (again.loose.length || again.crowded.length || again.unnamed.length) && round < ORGANIZE_ROUNDS)
-    createRun(ctx.app, { kind: "wiki-organize", spaceId, title: "整理 Wiki 目录（续）", input: { round: round + 1, auto: (ctx.run.input as { auto?: boolean }).auto }, parentId: ctx.run.parentId ?? undefined });
+    createRun(ctx.app, { kind: "wiki-organize", spaceId, userId: runUser(ctx.app, ctx.run.id), title: "整理 Wiki 目录（续）", input: { round: round + 1, auto: (ctx.run.input as { auto?: boolean }).auto }, parentId: ctx.run.parentId ?? undefined });
   const q = quietOf(ctx, r.text);
   return { ...q, quiet: moved === 0 && q.quiet, moved, loose: again.loose.length, crowded: again.crowded.length, unnamed: again.unnamed.length };
 });
