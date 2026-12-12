@@ -3,12 +3,11 @@ import type { App } from "../core/app.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
-import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, setRunOutput, stopRequested, updateQueuedRun } from "./runs.ts";
+import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, runUser, setRunOutput, stopRequested, updateQueuedRun } from "./runs.ts";
 import { renderMessages } from "./sessions.ts";
 import { runningSayTurn } from "./say.ts";
 import { recordWatchMaterial, watchSourceSpaces } from "../core/message-origins.ts";
-import { findThread, guestSender } from "./threads.ts";
-import { messagesById } from "./live-progress.ts";
+import { findThread, guestSender, messagesById } from "./threads.ts";
 import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "./turn-others.ts";
 
 type RunNote = { text: string; delivered: () => void; injecting?: boolean };
@@ -96,10 +95,15 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
   // Routine signals stay in the next turn, even when an urgent message shares its batch.
   const msgs = messagesById(app, conversationId, ids).filter((m) => !m.meta.situationRoutine && (m.role === "user" ? !m.meta.answer : !!m.meta.wake));
   if (!msgs.length || msgs.some((message) => message.meta.firstLookRequested)) return null;
-  const turnUser = input.userId ?? OWNER, sender = (next.input.userId as string | undefined) ?? OWNER;
+  const turnOwner = runUser(app, runId), nextOwner = runUser(app, next.id);
+  const turnUser = input.userId ?? turnOwner, sender = (next.input.userId as string | undefined) ?? nextOwner;
   const work = getRun(app, runId);
   const person = messagePerson(msgs);
   const author = turnPerson(app, work);
+  // A wake can carry an approval or a private report. Never treat it like a new speaker
+  // adding to someone else's turn, even when both people can read all the same spaces.
+  if (msgs.some(m => m.meta.wake) && (transfer || work.input.passedOn || work.input.aiLoginWait
+    || author !== turnUser || turnUser !== sender || turnUser !== turnOwner || sender !== nextOwner || next.spaceId !== work.spaceId)) return null;
   const other = transfer && !isTurnAuthor(person, author);
   const mode = other && othersForTurn(app, work);
   if (mode === "separate") return null;

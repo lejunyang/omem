@@ -338,6 +338,13 @@ export function resetAgentSession(app: App, id: string) {
 }
 
 export type ThreadMessage = { id: string; role: string; text: string; createdAt: string; meta: Record<string, unknown> };
+
+export function messagesById(app: App, conversationId: string, ids: unknown) {
+  return all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select id, role, text, created_at createdAt, meta
+    from messages where conversation_id=? and id in (select value from json_each(?)) order by rowid`, conversationId, JSON.stringify(ids ?? []))
+    .map(m => ({ ...m, meta: json<Record<string, unknown>>(m.meta, {}) }));
+}
+
 /** undefined for a regular turn, null for a guest turn without one verified sender. */
 export function guestSender(messages: { meta: Record<string, unknown> }[]) {
   if (!messages.some(({ meta }) => typeof meta.asker === "string")) return undefined;
