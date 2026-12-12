@@ -2,7 +2,7 @@
 
 已经在用 SQLite 的数据目录，要换成 PostgreSQL 时，用 `omem setup database --import-sqlite` 把 `omem.db` 整库搬进一个刚初始化的 PostgreSQL 库，搬完逐表核对，核对通过才让服务用它。SQLite 文件只读打开，不改、不删。
 
-代码在 `src/core/sql-driver/import-sqlite.ts`，命令入口在 `src/setup.ts` 的 `setupDatabaseSection`，测试在 `test/postgres-import.test.ts`。驱动、配置和初始化见 [PostgreSQL 驱动与服务入口](postgres-driver.md)。
+代码在 `src/kernel/db/sql-driver/import-sqlite.ts`，命令入口在 `src/setup.ts` 的 `setupDatabaseSection`，测试在 `test/kernel/db/postgres-import.test.ts`。驱动、配置和初始化见 [PostgreSQL 驱动与服务入口](postgres-driver.md)。
 
 ## 1. 怎么搬
 

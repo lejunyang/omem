@@ -80,7 +80,7 @@
 - **结果只是线索**：工具说明里写明。要引用的网页照旧用 `import_url` 收进空间。
 - **运行事件**：每次调用记一条 `web` 事件（提供方、查询、条数、耗时、估算花费），运行页能看到。
 - **深度调研是异步的**：后台按提供方的接口轮询，完成后写 `work/research/<任务 id>.md`，用现有的唤醒把结果交回。等太久（默认 30 分钟）记失败并告诉发起人。
-- **没配任何提供方时**：搜索和深度调研工具不出现；`web_read` 例外，没有提供方时用宿主自己抓取（不入库）。宿主抓取只读公网地址：域名解析到本机、内网、云元数据等保留地址的拒绝，每一跳重定向都重新检查（`src/web/http.ts` 的 `publicFetch`）；内网页面用 `import_url` 或浏览器工具。
+- **没配任何提供方时**：搜索和深度调研工具不出现；`web_read` 例外，没有提供方时用宿主自己抓取（不入库）。宿主抓取只读公网地址：域名解析到本机、内网、云元数据等保留地址的拒绝，每一跳重定向都重新检查（`src/adapters/web-search/http.ts` 的 `publicFetch`）；内网页面用 `import_url` 或浏览器工具。
 
 ### 深度调研的实际接口
 
@@ -122,14 +122,14 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 
 ## 七、调研角色
 
-- `roles/researcher.md`，新角色组“调研”（`roleGroups` 加一组）。说明只写角色要点，做法引用 `research` 技能。
+- `src/loops/chat/roles/researcher.md`，新角色组“调研”（`roleGroups` 加一组）。说明只写角色要点，做法引用 `research` 技能。
 - 工具：`group:read`、`group:web`、`import_url`、`write_file`、`recall`、`remember`、`ask_user`、`write_page`。
 - 入口：
   - 主助手 `run_agent researcher`（问题大、要查很久时）。
   - 会话命令 `/调研 <问题>`：建一个长任务，结论和报告链接回到发起的会话。
 - 预算：沿用长任务的 `codeRounds`（工作轮数）、`hours`（实际工作时长）、`dailyWakes`（跟进每天唤醒数）。默认 8 小时、每天 40 次唤醒，轮数取 `agents.autoAdvance.codeRoundsMax`；深度调研另按 `web.search.research` 限制单次与月度估算花费。没有新增“深度调研次数”预算字段。
 - 交办：`run_agent(name="researcher", task=…)` 使用内置角色，不需要先建档案。角色的 frontmatter 用 `delegate: true` 声明可独立交办；宿主专用角色仍不可交办。researcher 的工具与空间不超过调用者范围，最终工具集照常按成员权限裁剪。
-- 命令：`src/web/command.ts` 原子创建已完成的发起运行、长任务和首个 researcher 工作轮。沿用 supervisor 起草任务书、暂停、续轮与报告链。失败时事务回滚，不留半个长任务。
+- 命令：`src/adapters/web-search/command.ts` 原子创建已完成的发起运行、长任务和首个 researcher 工作轮。沿用 supervisor 起草任务书、暂停、续轮与报告链。失败时事务回滚，不留半个长任务。
 - 交回：独立 Agent 发起异步调研时，报告续给同一角色，保留工具与空间范围；普通问答发起时交回原会话。`/调研` 的最终跟进报告在完成事务中登记交回，通过既有 `returnChildReport` 交给发起会话的助理，整理后发出，重复交报告不会重复唤醒。
 - 等待：外部任务还未交回时计入长任务的在做项，跟进不能提前标完成。服务报告续轮走现有 `queueAgentRound`，工作板轮数与预算都记录这次续轮。
 - SQL 清点：外部任务列表使用动态空间过滤与 JSON 展开，结果交回检查会话目标；用量预留和错误记录使用 upsert，待交回任务使用部分索引。T1、T2 新增的这些写法已补入 SQL 基线，驱动直接调用仍为 0；T3 另加按发起运行和交回时间的索引，供长任务检查待交回任务。

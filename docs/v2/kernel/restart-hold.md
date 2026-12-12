@@ -2,7 +2,7 @@
 
 本人一天要往常驻服务器上部署好几次（`omem peer call <设备> update`：拉代码、构建、重启服务），而那台机器上几乎一直有交办、评审、跟进、课题试验在跑。以前重启会把正在进行的一轮切断：重启后运行回到队列，在同一个 Agent 会话里接着做（`markRestarted` / `takeRestart`），但模型正在想的、正在调的工具、并行的几个评审检查都丢了要重做，恢复会话失败时整轮从头来。部署也常要等一个没人在跑的空档，这个空档很少有。
 
-现在一轮 Agent 的进程可以活过 omem 的重启：重启前的 omem 把它交出去，重启后的 omem 接回来，这一轮接着跑完，不重发提示，结果照常交给运行。实现在 `src/agents/agent-host.ts`（宿主进程）、`src/agents/hosted.ts`（omem 这边：启动、登记、接回、清理）、`src/agents/host-frames.ts`（两边之间的帧），接进 `src/agents/acp.ts` 的 `openAcpOnce`、`spawn.ts` 的 `launch`。
+现在一轮 Agent 的进程可以活过 omem 的重启：重启前的 omem 把它交出去，重启后的 omem 接回来，这一轮接着跑完，不重发提示，结果照常交给运行。实现在 `src/kernel/agent/host/agent-host.ts`（宿主进程）、`src/kernel/agent/host/hosted.ts`（omem 这边：启动、登记、接回、清理）、`src/kernel/agent/host/host-frames.ts`（两边之间的帧），接进 `src/kernel/agent/acp/acp.ts` 的 `openAcpOnce`、`spawn.ts` 的 `launch`。
 
 ## 怎么做的
 
@@ -91,7 +91,7 @@
 
 ## 各类运行的恢复位置（2026-12-05）
 
-下表按 `src/agents/run-classes.ts` 列出的类型核对实际处理器。表中的“原轮次”指有存活宿主的 ACP 或已登记 ID 的豆包回复；后端会话接不回时执行未完成阶段，已经写入的业务对象仍由工具查重。机器重启不在独立宿主的保持范围内。
+下表按 `src/kernel/agent/run/run-classes.ts` 列出的类型核对实际处理器。表中的“原轮次”指有存活宿主的 ACP 或已登记 ID 的豆包回复；后端会话接不回时执行未完成阶段，已经写入的业务对象仍由工具查重。机器重启不在独立宿主的保持范围内。
 
 通用阶段结果写在 `runs.output.stageResults`，成功结束后才保存。键包含批次、页或轮次，失败及中断的阶段继续执行。处理器恢复后还会核对业务对象的当前状态：事项已结、页面已删除、规则已撤销时结束这次运行。
 
@@ -153,9 +153,9 @@
 
 ## 测试
 
-`test/hosted-sandbox.test.ts` 在本机 Linux 用临时 HOME 和 store 运行真实 overlay、FUSE 挂载，三条用例均通过：接回后退出、断线期间退出、宿主被 `SIGKILL`。三种情况下的文件、挂载和运行记录预期见[沙箱验收](../acceptance.md#linux-本人沙箱)。
+`test/kernel/agent/sandbox/hosted-sandbox.test.ts` 在本机 Linux 用临时 HOME 和 store 运行真实 overlay、FUSE 挂载，三条用例均通过：接回后退出、断线期间退出、宿主被 `SIGKILL`。三种情况下的文件、挂载和运行记录预期见[沙箱验收](../acceptance.md#linux-本人沙箱)。
 
-`test/agent-host.test.ts` 用两个 App 实例开同一个数据目录，代表重启前后的两个 omem（第一个交出宿主、停掉 HTTP 服务、忘掉工具令牌），用 `test/fake-acp-agent.ts` 的 `FAKE_MODE=gap`（说一段、等一个文件、再调 omem 的搜索、可以先问一次权限）和 `FAKE_MODE=thread`（`FAKE_DELAY` 拖长一轮）：
+`test/kernel/agent/agent-host.test.ts` 用两个 App 实例开同一个数据目录，代表重启前后的两个 omem（第一个交出宿主、停掉 HTTP 服务、忘掉工具令牌），用 `test/fake-acp-agent.ts` 的 `FAKE_MODE=gap`（说一段、等一个文件、再调 omem 的搜索、可以先问一次权限）和 `FAKE_MODE=thread`（`FAKE_DELAY` 拖长一轮）：
 
 - 第一个 omem 开始的一轮在第二个 omem 下做完：同一个 Agent 进程，只收到过一次提示；omem 不在时发出的搜索在接回后成功，地址是宿主的代理；回复里有重启前说的话，那部分不再重复上报。
 - omem 不在时 Agent 问的权限，交给第二个 omem 回答。

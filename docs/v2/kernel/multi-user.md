@@ -16,7 +16,7 @@
 - `users`（owner / member）、`space_members`（reader / editor / owner）、`identities`（渠道 + 外部 id → 用户）、`api_tokens`（按用户发的令牌，设备配对也是一个令牌）。
 - 大部分业务表带 `user_id`：会话、事项、记忆、卡片、运行、通知、插件记录。
 - `accessibleSpaces` / `scopeFor` / `canWrite` 已经用在工具、检索和运行上；成员私聊机器人时会话进他自己的个人空间。
-- HTTP：本机请求不带令牌就当本人；成员令牌只能访问 `MEMBER_ROUTES` 里列出的 6 类接口（`src/server/http.ts`）。
+- HTTP：本机请求不带令牌就当本人；成员令牌只能访问 `MEMBER_ROUTES` 里列出的 6 类接口（`src/app/http/server.ts`）。
 - 以本人身份用飞书的工具都经过 `ownerOnly`（`src/agents/tools.ts`），成员的运行用不了。
 
 还缺的：
@@ -25,7 +25,7 @@
 - 飞书的个人身份只有一份，就是 lark-cli 自己保存的那个登录。`lark-auth.ts` 的 scope 缓存是全局的，只能代表本人。
 - 权限只有 owner / member 两档，成员能用哪些接口是写死的白名单。
 - 设备配对发的是本人令牌，对端拿到全部权限；拉取按“空间 id + URI”对齐材料，两个人各自建的空间对不上。
-- 采集时会沿用“这个聊天已有材料所在的空间”（`captureSpace`，`src/core/capture-space.ts`）。第二个人采集同一个单聊，会写进第一个人的个人空间。
+- 采集时会沿用“这个聊天已有材料所在的空间”（`captureSpace`，`src/kernel/identity/capture-space.ts`）。第二个人采集同一个单聊，会写进第一个人的个人空间。
 
 ## 先回答“会不会重复”
 
@@ -89,7 +89,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | API 令牌 | CLI、设备、外部 Agent | 现有的 `api_tokens`，不变。`omem peer invite` 配对的本人设备拿的是本人令牌，照旧当作本人。成员从自己的电脑用 CLI 和 MCP、鉴权插件（JWT）、按邮箱预建账号见 [remote-clients.md](../app/remote-clients.md)（设计稿）。 |
 | 本机访问 | 运行 omem 的那台机器 | 照旧：本机来的请求不用登录，当作本人。 |
 
-**本机访问和本人设备保持现状。** 本机来的请求不用登录、当作本人（`trustedLocal`，`src/server/origin.ts`）；本人设备的配对令牌也当作本人。登录只给从别的机器打开网页的人用。
+**本机访问和本人设备保持现状。** 本机来的请求不用登录、当作本人（`trustedLocal`，`src/kernel/http/origin.ts`）；本人设备的配对令牌也当作本人。登录只给从别的机器打开网页的人用。
 
 只补一处：打开多人登录（`auth.enabled`）后，经反向代理进来的请求不算本机。在同一台机器上放 nginx 或 Caddy 对外提供登录时，代理转进来的请求来源 IP 是 127.0.0.1；如果代理还把 Host 换成了上游地址（nginx 不配 `proxy_set_header Host` 时就是这样），外面的人不登录就成了本人。规则：带 `X-Forwarded-For`、`Forwarded`、`X-Real-IP` 任意一个的请求不走本机信任；`omem peer open` 的转发只加 `X-Forwarded-Host`，不受影响。部署说明里写明代理要传 `Host` 或 `X-Forwarded-For`。
 
@@ -97,7 +97,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 - 登录后下发 `omem_sid` cookie：HttpOnly、SameSite=Lax，https 下加 Secure。服务端只存哈希（`auth_sessions`：用户、创建 / 最近使用 / 过期时间、IP、UA、登录方式）。
 - 30 天滑动过期。每个人在设置里能看到自己登录过的设备并逐个退出；本人可以踢掉任何人的会话；停用用户时他的会话全部失效。
-- 非 GET 请求再查一次 Origin（沿用 `src/server/origin.ts` 的同源判断），防 CSRF。
+- 非 GET 请求再查一次 Origin（沿用 `src/kernel/http/origin.ts` 的同源判断），防 CSRF。
 - 从别的机器登录的网页不再把令牌存进 localStorage，粘贴令牌的入口留给旧用法。事件流、图片、下载会自动带上 cookie，不再需要 `?token=`。
 
 ### 注册策略
@@ -213,7 +213,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 #### 设置标签的接口
 
-下表的路径均以 `/api` 开头。普通成员通过区域能力读取状态。原来的 `settings.manage` 提供 AI、渠道、知识、系统区域的查看与编辑，`agents.manage` 提供助手和 AI 区域的查看与编辑。显式拒绝优先。本人专属配置及对应操作见 `src/auth/settings-sections.ts` 的 `ownerControls`。
+下表的路径均以 `/api` 开头。普通成员通过区域能力读取状态。原来的 `settings.manage` 提供 AI、渠道、知识、系统区域的查看与编辑，`agents.manage` 提供助手和 AI 区域的查看与编辑。显式拒绝优先。本人专属配置及对应操作见 `src/kernel/identity/settings-sections.ts` 的 `ownerControls`。
 
 | 接口 | 区域 | 原权限 → 现权限 | 成员响应 |
 | --- | --- | --- | --- |
@@ -290,25 +290,25 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 事项链路的分组、计数和按事项读取的指标、指标工作文件沿用同一个可见子树。隐藏事项下面即使有同空间的子项，也不计入结果。
 
-工作页对成员和观察者和本人是同一个页面，内容按人过滤（`src/items/member-work.ts`）：
+工作页对成员和观察者和本人是同一个页面，内容按人过滤（`src/context/items/members/member-work.ts`）：
 
 - **哪些线**：自己的线（在自己能读自己事项的空间里），加本人放在有“看工作线”的空间里的线。别人个人空间里的线、别的成员的线不给。不另设“给谁看”：按线所在的空间和成员的空间角色。
 - **线下面**：每件事项按它自己的空间和归属判断。自己的事项照给；本人的事项要在“看工作线”的空间里、对它有“看事项”，并且不是候选、等待、稍后。一件看不到，它下面的也看不到。看不到的不出现，也不算进变化条数、今天几条、观察中挡着的数。
 - **整条线的文字**：现状一句、人、每周一句、线自己的下一步、收尾小结和结束原因，是对整条线写的，可能提到看不到的事。线下只要有一件看不到，这些都不给（`partial`），页面在现状的位置写“这条线有一部分你看不到”，只列能看的事项各自走到哪；按已结束的线搜索时也不按小结匹配。“需求到交付”和“数据”按整条线汇总，这时页面上也不显示。
 - **能做什么**：有“改事项”的成员可以把自己的事项建成线、往线下挂自己的事项、写下一步（`POST /api/work/:id/next`），有“更新进展”的可以改阶段、“就这么做 / 不用”、“对我没用”。别人的线（包括同一空间里本人的线）都是只读，接口一律 403。
-- **例行推进**（2026-12-06 起，原来叫“例行整理”）：每天看线写现状和下一步、自己推进下一步、事项跟进、流程接手和核对、结束后的收尾都会起模型。成员的线默认不跑；本人在 设置 → 成员 → 成员的助手 打开（`PUT /api/members/assist`，或 `PUT /api/work/routine {"on":true,"user":"<id>"}`），成员自己打不开。打开后按本人给的账号来源顺序取第一个能用的（`members.assist` 的 `uses`，默认 `own → shared`），每人每天最多排 `perDay` 次（默认 12）。这些运行带 `accountUses` 和 `routine`，运行器只用这几种来源（`src/items/member-routine.ts`、`src/agents/member-run-ai.ts`、`src/agents/runner.ts`）；旧运行上的 `ownAccountOnly: true` 当作 `["own"]`。条件不够时不排，每种来源为什么用不了写在他的工作页和 设置 → 成员 上。成员自己点“更新”“就这么做”用同样的顺序，不占每天的上限。
+- **例行推进**（2026-12-06 起，原来叫“例行整理”）：每天看线写现状和下一步、自己推进下一步、事项跟进、流程接手和核对、结束后的收尾都会起模型。成员的线默认不跑；本人在 设置 → 成员 → 成员的助手 打开（`PUT /api/members/assist`，或 `PUT /api/work/routine {"on":true,"user":"<id>"}`），成员自己打不开。打开后按本人给的账号来源顺序取第一个能用的（`members.assist` 的 `uses`，默认 `own → shared`），每人每天最多排 `perDay` 次（默认 12）。这些运行带 `accountUses` 和 `routine`，运行器只用这几种来源（`src/context/items/members/member-routine.ts`、`src/kernel/agent/accounts/member-run-ai.ts`、`src/kernel/agent/run/runner.ts`）；旧运行上的 `ownAccountOnly: true` 当作 `["own"]`。条件不够时不排，每种来源为什么用不了写在他的工作页和 设置 → 成员 上。成员自己点“更新”“就这么做”用同样的顺序，不占每天的上限。
 - **等我的**：右栏是他自己的待处理：他的提问和审批、他自己事项的流程阶段、候选、提议的更新和指标；档案、技能、草稿这些只属于本人的不出现。`GET /api/work/today` 是“今天”对他的内容，页面顶上可以展开。本人在 成员的助手 里打开“每天的事项卡”后，每天到他的时间（`todayAt`，默认跟本人的 `notify.today.at`）给他发一张：要他定的下一步、等他做的事、三天内到期的事；绑了飞书由机器人私聊发，没绑只留在工作页。成员自己可以关掉它。
 - **流程**：不是自己的事项，阶段条和说明写“等 小王”，只有事项本人能定的块不出现。
 
 ### 成员材料和事项的后台运行（2026-12-03）
 
-- **整理和收尾归成员**：成员个人空间的“整理新材料”、他事项的收尾（`item-settle`：看哪些已经办了、到期前看一眼）和临期预查（`item-deadline-check`）都以他的身份跑：`runs.user_id`、建的事项、通知和任务里的“本人”都是他（`src/agents/jobs.ts` `sweepItems`，`src/items/deadline-check.ts`）。收尾按人各排一个运行，同一人同时只有一个；读他事项来源群里“之后说的话”时用他自己的那份副本（各份副本把各自的采集人标成“（本人）”，`ownerFollowUp`）；读来源消息上的表情只对本人的事项做（用的是本人的 lark-cli）。临期预查的卡只有事项的主人能点。
-- **用谁的 AI**：这三类后台运行（`QUIET_MEMBER_KINDS`，`src/agents/member-run-ai.ts`）先用成员自己登录了的账号，没有、过期或额度不够时按后端设置借本人的（或共享后端），都不行就失败并在运行里写原因。不停下来等成员登录，不给成员发登录卡片或“用你自己的账号”的提醒；成员自己的对话照旧。
-- **事项提醒推不推到飞书**：本人自己是 `notify.itemPush.owner`（默认推，设置 → 通知与打扰）；成员的是 成员的助手 里的“推到飞书”（`members.assist` 的 `push`，默认不推，成员默认加按人覆盖，`src/core/item-push.ts`、`src/core/member-assist.ts`）。本人改成员的那一项，成员自己可以关掉；本人单独给某人关了的，他自己打不开。管的是助手自己发起的事项类提醒：整理、巡检、事项跟进和收尾（线的“下一步做完了”也算）、临期预查、流程、事项汇总，以及宿主为事项发的通知。关掉时照样记进网页通知列表和事项时间线，不推飞书、不进合并推送，也不算未读（同 `silent`）；临期预查的卡只留在网页“待处理”。对话里要的、规则发的、审批和提问卡、到点的提醒不受影响。
+- **整理和收尾归成员**：成员个人空间的“整理新材料”、他事项的收尾（`item-settle`：看哪些已经办了、到期前看一眼）和临期预查（`item-deadline-check`）都以他的身份跑：`runs.user_id`、建的事项、通知和任务里的“本人”都是他（`src/kernel/agent/jobs.ts` `sweepItems`，`src/context/items/changes/deadline-check.ts`）。收尾按人各排一个运行，同一人同时只有一个；读他事项来源群里“之后说的话”时用他自己的那份副本（各份副本把各自的采集人标成“（本人）”，`ownerFollowUp`）；读来源消息上的表情只对本人的事项做（用的是本人的 lark-cli）。临期预查的卡只有事项的主人能点。
+- **用谁的 AI**：这三类后台运行（`QUIET_MEMBER_KINDS`，`src/kernel/agent/accounts/member-run-ai.ts`）先用成员自己登录了的账号，没有、过期或额度不够时按后端设置借本人的（或共享后端），都不行就失败并在运行里写原因。不停下来等成员登录，不给成员发登录卡片或“用你自己的账号”的提醒；成员自己的对话照旧。
+- **事项提醒推不推到飞书**：本人自己是 `notify.itemPush.owner`（默认推，设置 → 通知与打扰）；成员的是 成员的助手 里的“推到飞书”（`members.assist` 的 `push`，默认不推，成员默认加按人覆盖，`src/context/items/item-push.ts`、`src/kernel/identity/member-assist.ts`）。本人改成员的那一项，成员自己可以关掉；本人单独给某人关了的，他自己打不开。管的是助手自己发起的事项类提醒：整理、巡检、事项跟进和收尾（线的“下一步做完了”也算）、临期预查、流程、事项汇总，以及宿主为事项发的通知。关掉时照样记进网页通知列表和事项时间线，不推飞书、不进合并推送，也不算未读（同 `silent`）；临期预查的卡只留在网页“待处理”。对话里要的、规则发的、审批和提问卡、到点的提醒不受影响。
 
 ### 成员的助手：本人统一开启（2026-12-06）
 
-`members.assist`（`src/core/member-assist.ts`，设置 → 成员 最上面一张卡）：一份成员默认值（`defaults`）加按人覆盖（`people.<userId>`），只有本人能改（`GET` / `PUT /api/members/assist`，单个成员 `GET /api/members/:id/assist`）。
+`members.assist`（`src/kernel/identity/member-assist.ts`，设置 → 成员 最上面一张卡）：一份成员默认值（`defaults`）加按人覆盖（`people.<userId>`），只有本人能改（`GET` / `PUT /api/members/assist`，单个成员 `GET /api/members/:id/assist`）。
 
 | 项 | 键 | 默认 | 谁能改 |
 | --- | --- | --- | --- |
@@ -324,7 +324,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 助手替本人向成员要进展
 
-`ask_member_progress(item_id, member, question)`（`src/items/member-progress.ts`）：只有本人的运行能用；对方要读得到这件事（工作页上的线，或对这件事有“看事项”），观察者不能问。默认先给本人一张确认，本人点了才发；本人这一轮在自己的消息里明确要问的直接发（和 `lark_invite` 同一个判断）。每次发出写 `audit_events`（`member-progress.ask`）。
+`ask_member_progress(item_id, member, question)`（`src/context/items/members/member-progress.ts`）：只有本人的运行能用；对方要读得到这件事（工作页上的线，或对这件事有“看事项”），观察者不能问。默认先给本人一张确认，本人点了才发；本人这一轮在自己的消息里明确要问的直接发（和 `lark_invite` 同一个判断）。每次发出写 `audit_events`（`member-progress.ask`）。
 
 提问归对方：在他的“等我的”里；他绑定了飞书时，omem 的机器人私聊他一张卡（用机器人身份，不用本人身份）。同一件事对同一个人还有没答的，再问是改那一条。他的回答原样经 `recordChange` 记成这件事的一条变化（来源“成员回答”，键是这条提问，重放不重复），在不急的通知里告诉本人；他选“现在说不了”的，三天内不再问他同一件事。
 
@@ -340,7 +340,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 #### 按飞书权限放开（2026-12-02）
 
-上面几种都只**收紧**。反过来的情况同样常见：一个群的采集记在本人的个人空间（群没绑空间时，本人采到的群默认进个人空间），群里的同事在飞书里明明看得到，在 omem 里却读不到；全公司都能看的文档也一样。原则是**一个人在飞书里看得到的，在 omem 里就能搜到、读到、引用**。材料仍只存一份、只有一个归属空间，另记“谁能看”（`src/auth/chat-readers.ts`），由后台任务 `lark-readers`（每 10 分钟一批，`src/auth/lark-readers-sync.ts`）跟飞书保持一致：
+上面几种都只**收紧**。反过来的情况同样常见：一个群的采集记在本人的个人空间（群没绑空间时，本人采到的群默认进个人空间），群里的同事在飞书里明明看得到，在 omem 里却读不到；全公司都能看的文档也一样。原则是**一个人在飞书里看得到的，在 omem 里就能搜到、读到、引用**。材料仍只存一份、只有一个归属空间，另记“谁能看”（`src/kernel/identity/chat-readers.ts`），由后台任务 `lark-readers`（每 10 分钟一批，`src/adapters/channels/lark/auth/lark-readers-sync.ts`）跟飞书保持一致：
 
 | 材料 | 谁能在空间之外读到 | 依据从哪来、多久刷新 |
 | --- | --- | --- |
@@ -369,8 +369,8 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 在哪里检查
 
-1. **HTTP 路由声明权限。** 每个路由带 `config: { perm, space? }`（space 是从参数或 body 里取空间的函数），由一个 preHandler 统一判断，`MEMBER_ROUTES` 删掉。`test/route-perms.test.ts` 遍历全部 `/api/` 路由，要求每个都声明了权限；分享链接、登录回调这类公开路由显式标 `public`。网页版 VS Code（`/ide`）只给有 `code.delegate` 的人。
-2. **工具声明权限。** 按 `TOOL_GROUPS` 给每组一个默认权限（`read` → `space.read`，`curate` → `memory.write` / `wiki.write`，编码交办 → `code.delegate`……），个别工具再覆盖。`scopeFor(app, userId, requested, perm)` 加一个参数，返回用户有这项权限的空间。建立运行的工具清单时就去掉用户没有权限的工具，不要等调用时才报错，免得 Agent 反复尝试。内置插件带来的工具（connect、各平台包；`src/auth/tools.ts` 的 `setPluginToolCapabilities`，加载时登记、卸载时去掉）按调用者自己算：只读的要“提问”（`ask.send`），会写入的要在本次运行的空间里有“改材料”（`sources.edit`），保存时宿主照旧按空间再核对。数据目录里装的插件是本人为自己信任的代码，在 omem 进程里运行时能做 omem 能做的一切，它的工具只给本人；平台对象的动作（`object-actions` 组）也只给本人。既不在覆盖表、也不是插件工具、也不在任何分组里的工具只给本人。
+1. **HTTP 路由声明权限。** 每个路由带 `config: { perm, space? }`（space 是从参数或 body 里取空间的函数），由一个 preHandler 统一判断，`MEMBER_ROUTES` 删掉。`test/kernel/identity/permissions.test.ts` 遍历全部 `/api/` 路由，要求每个都声明了权限；分享链接、登录回调这类公开路由显式标 `public`。网页版 VS Code（`/ide`）只给有 `code.delegate` 的人。
+2. **工具声明权限。** 按 `TOOL_GROUPS` 给每组一个默认权限（`read` → `space.read`，`curate` → `memory.write` / `wiki.write`，编码交办 → `code.delegate`……），个别工具再覆盖。`scopeFor(app, userId, requested, perm)` 加一个参数，返回用户有这项权限的空间。建立运行的工具清单时就去掉用户没有权限的工具，不要等调用时才报错，免得 Agent 反复尝试。内置插件带来的工具（connect、各平台包；`src/kernel/identity/tools.ts` 的 `setPluginToolCapabilities`，加载时登记、卸载时去掉）按调用者自己算：只读的要“提问”（`ask.send`），会写入的要在本次运行的空间里有“改材料”（`sources.edit`），保存时宿主照旧按空间再核对。数据目录里装的插件是本人为自己信任的代码，在 omem 进程里运行时能做 omem 能做的一切，它的工具只给本人；平台对象的动作（`object-actions` 组）也只给本人。既不在覆盖表、也不是插件工具、也不在任何分组里的工具只给本人。
 3. **以谁的身份调用外部平台。** 成员有 `connector.use` 权限时可用 `lark_read` 和文档的读取、新建、编辑、移动、复制工具。调用由 `asLarkUser` 绑定到发起成员自己的飞书连接。缺连接或缺授权时给他授权链接，关掉功能时提示他重新打开。共享文档按该成员的批准执行。本人的运行沿用本机 lark-cli 登录。`lark_write`、`lark_invite`、目录长期授权和文档工具的机器人身份仅供本人的运行。
 4. **后台任务。** 规则、定时任务、做梦、复盘都带 `user_id`，按建立者的权限运行；本人建的照旧能用全部空间。
 5. **审计。** 角色、空间成员、身份绑定、连接、共享的变化写进 `audit_events`（谁、什么时候、改了什么），在设置 → 成员里能看到。
@@ -393,7 +393,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 令牌保管
 
-- 令牌不进主数据库，放在 `secrets/vault.db`（单独的 SQLite，权限 0600），按连接 id 存 AES-256-GCM 密文，密钥在 `secrets/vault.key`。连接的元数据（提供方、账号、scope、状态、到期时间、最近一次错误）也放在这里：连接本来就只属于这台机器（`src/auth/vault.ts`）。
+- 令牌不进主数据库，放在 `secrets/vault.db`（单独的 SQLite，权限 0600），按连接 id 存 AES-256-GCM 密文，密钥在 `secrets/vault.key`。连接的元数据（提供方、账号、scope、状态、到期时间、最近一次错误）也放在这里：连接本来就只属于这台机器（`src/kernel/identity/vault.ts`）。
 - `secrets/` 本来就不进快照，也不随拉取同步，所以连接只存在于建立它的那台服务上。别的服务要用这个人的平台能力，只能请这台服务代办（见“多服务连接”）。
 - 刷新：调度器里一个任务，访问令牌到期前 10 分钟刷新；刷新令牌离过期不到 2 天时也主动刷新一次来续期。同一个连接的刷新串行执行（进程内锁），新令牌先写进 vault 再使用。飞书的刷新令牌只能用一次，刷新之后没存住就只能让用户重新授权。
 - 刷新失败（被撤销、已过期）：连接标为“需要重新授权”，通知这个用户（机器人私聊卡片，附重新授权链接），相关采集暂停，不反复重试。
@@ -425,7 +425,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 - 「文档与知识库」会和其他功能一样带上 `offline_access`。已有旧版文档授权的成员若缺 `search:docs:read`，可在账号页重新打开这一项。已经能采集的连接可以继续按其现有权限使用。
 - 成员请求完整复制知识库文档时，先核对读节点、读知识库和复制所需权限。只勾选「让助手写文档」即可申请这些权限。最近文档搜索与后台采集需要另选「文档与知识库」。同一轮发现还缺权限时，在原私聊卡片补上。
 
-- **继续用 lark-cli。** lark-cli 可以从环境变量取应用和用户令牌（`LARKSUITE_CLI_APP_ID`、`LARKSUITE_CLI_USER_ACCESS_TOKEN`，1.0.98 里有；这时它的 `auth` 命令不能用），所以现有的采集、`lark_read`、`lark_write`、文档读写不用重写。做法是一个异步上下文：为某人做的事放在 `asLarkUser(app, 用户, …)` 里（`src/auth/lark-user.ts`；每次工具调用都这样包着），里面的 `larkCli` 就注入这个人的令牌（`lark-cli.ts` 的 `larkActor`）。本人照旧用 lark-cli 自己的登录。缺 scope（`LarkScopeError`）时：本人照旧收到设备码链接，别人收到“到账号页授权这一项”的通知（`asOwner` 里按上下文分开）。个人文档库这类缓存按人分开。
+- **继续用 lark-cli。** lark-cli 可以从环境变量取应用和用户令牌（`LARKSUITE_CLI_APP_ID`、`LARKSUITE_CLI_USER_ACCESS_TOKEN`，1.0.98 里有；这时它的 `auth` 命令不能用），所以现有的采集、`lark_read`、`lark_write`、文档读写不用重写。做法是一个异步上下文：为某人做的事放在 `asLarkUser(app, 用户, …)` 里（`src/adapters/channels/lark/auth/lark-user.ts`；每次工具调用都这样包着），里面的 `larkCli` 就注入这个人的令牌（`lark-cli.ts` 的 `larkActor`）。本人照旧用 lark-cli 自己的登录。缺 scope（`LarkScopeError`）时：本人照旧收到设备码链接，别人收到“到账号页授权这一项”的通知（`asOwner` 里按上下文分开）。个人文档库这类缓存按人分开。
 - 本人的 lark-cli 现在可能指向另一个应用，open_id 和机器人应用不同。迁移时提示本人把 lark-cli 也换到机器人应用（`lark-setup.ts` 已经支持），或者直接用飞书登录 + 连接代替 lark-cli 登录。
 
 ### 授权代理：飞书内置，长尾平台可选 Nango
@@ -480,7 +480,7 @@ connectors:
 - 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）和 `larkDocs`（`skipLibrary`、`exclude`）。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。
 - 排除项按链接认：`/docx|docs|doc/<token>` 单篇，`/wiki/<token>` 页面连同子页面（沿父节点往上找），`/wiki/space/<id>` 整个知识库，`/drive/folder/<token>` 文件夹（往下列五层、两千篇，半小时内复用）。个人文档库用 `my_library` 查到的空间 id 认，成员默认跳过，本人默认不跳。
 - 生效范围：最近打开的文档、它们按层数跟随的链接和子页面（`ImportOpts.skip`），以及本人聊天里出现的文档链接。读不到节点信息时不跳过，按原来的方式读或失败。本人让助手读的、规则和监听指定的不受影响；已入库的不删。
-- 登录页和账号页的连接链接可带 `capture=docs,group,p2p`：只对这次勾了的功能写入，存在 `kv` 的 `auth_capture:<state>`，授权回来时取一次（`src/auth/login.ts`）。
+- 登录页和账号页的连接链接可带 `capture=docs,group,p2p`：只对这次勾了的功能写入，存在 `kv` 的 `auth_capture:<state>`，授权回来时取一次（`src/kernel/identity/login/login.ts`）。
 
 ### 多用户采集与去重
 
@@ -514,7 +514,7 @@ connectors:
 
 7. **检索。** 同一个 origin_key 的几份副本（各人的聊天副本、镜像、按用户分开的文档）只显示排名最高的一份，其余列在 `elsewhere`（工具输出“同一个聊天或文档另有 N 处”）。用户看不到的副本先去掉再合并，不会让他能看的那份被藏起来。
 
-8. **整理只读一遍（2026-12-03）。** 一个群有几个人在采（本人、成员、团队空间各一份副本），每条消息按 message_id 只交给一次整理（`src/sources/chat-copies.ts`，表 `chat_reads` 记每条消息由哪份副本读、哪个运行读了）。哪份读：已经定了的照旧；否则顺序上靠前、有这条消息、并且这个空间会整理的副本读：团队空间、本人的、成员按建账号的先后。其他副本跳过这些行、游标照常往后走，不另起运行；全部跳过的不排队。负责的副本不再整理时，它没读的消息交还。读的那次整理知道群里还有哪些 omem 用户（飞书列出的群成员加各副本的采集人），点名找他们、指派给他们的事用 `upsert_item` 的 `for_user` 建在他们名下、进他们的个人空间：只在这种整理里、只能新建、只能引用这个群的消息，并且按“按飞书权限放开”他自己读得到这些行。单聊、机器人单聊和认不出是群的不合并；只有一个人采的群照旧。
+8. **整理只读一遍（2026-12-03）。** 一个群有几个人在采（本人、成员、团队空间各一份副本），每条消息按 message_id 只交给一次整理（`src/context/sources/intake/chat-copies.ts`，表 `chat_reads` 记每条消息由哪份副本读、哪个运行读了）。哪份读：已经定了的照旧；否则顺序上靠前、有这条消息、并且这个空间会整理的副本读：团队空间、本人的、成员按建账号的先后。其他副本跳过这些行、游标照常往后走，不另起运行；全部跳过的不排队。负责的副本不再整理时，它没读的消息交还。读的那次整理知道群里还有哪些 omem 用户（飞书列出的群成员加各副本的采集人），点名找他们、指派给他们的事用 `upsert_item` 的 `for_user` 建在他们名下、进他们的个人空间：只在这种整理里、只能新建、只能引用这个群的消息，并且按“按飞书权限放开”他自己读得到这些行。单聊、机器人单聊和认不出是群的不合并；只有一个人采的群照旧。
 
 ## 四、多服务连接
 

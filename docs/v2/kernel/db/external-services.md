@@ -39,7 +39,7 @@ omem 现在几乎所有东西都在本机的数据目录里：一个 SQLite 文�
 
 | 步 | 做什么 | 说明 |
 | --- | --- | --- |
-| 0 清点（已完成） | `scripts/sql-inventory.ts` 用 TypeScript AST 生成 [汇总清单](sql-inventory.md)，`--json <路径>` 导出逐条清单。`test/sql-inventory.test.ts` 用 `scripts/sql-baseline.json` 限制直接连接、直接 prepare/exec、动态 SQL 和来源字面量中的每种 SQLite 写法只减不增 | 基线含每项在各文件中的数量，增长时说明新增文件和处理办法；下降只提示。`--check` 只检查，`--update-baseline` 更新基线，必要的增长要在提交说明写原因 |
+| 0 清点（已完成） | `scripts/sql-inventory.ts` 用 TypeScript AST 生成 [汇总清单](sql-inventory.md)，`--json <路径>` 导出逐条清单。`test/kernel/db/dialect/sql-inventory.test.ts` 用 `scripts/sql-baseline.json` 限制直接连接、直接 prepare/exec、动态 SQL 和来源字面量中的每种 SQLite 写法只减不增 | 基线含每项在各文件中的数量，增长时说明新增文件和处理办法；下降只提示。`--check` 只检查，`--update-baseline` 更新基线，必要的增长要在提交说明写原因 |
 | 1 一个入口（已完成） | `db.ts` 外收拢 146 处 prepare、28 处 exec、6 处非嵌入连接、6 处事务状态读取和 2 处 SQL 函数注册；普通模块直接调用为 0 | 预编译、迭代、脚本、事务、文件管理均经入口；快照嵌入脚本保留 prepare 10 / exec 15 / 连接 3。专用模块和例外受独立基线约束，详见下节 |
 | 2 方言层（第五轮读写复验已交付） | 第一轮已做：`src/core/sql-dialect/` 提供纯函数和规则表，`scripts/sql-pg-check.ts` 用临时 PostgreSQL 预编译清单。尚未接 `db.ts` 执行路径。第二轮已定类型、参数编码与 rowid/唯一键，收敛静态失败；第三轮动态38条编译缺口已在第五轮收敛；连接历史、序列下界和失败事务有参考执行与双库回归，仍留生成id及触发器依赖差异；`json_each` 首版用兼容函数，全文检索仍走独立能力。MySQL 另做一份方言及检查 | 预编译检查名字和类型，语义兼容要靠同数据回归；不能只看通过率 |
 | 3 表结构（PostgreSQL 基线已交付） | 从现有库生成 PostgreSQL 和 MySQL 的基线建表脚本；以后的迁移各家各出一份脚本。服务启动时只核对版本，不自己改表；变更用单独的命令导出脚本或执行，方便走评审 | SQLite 版照旧启动时自己迁移 |
@@ -221,7 +221,7 @@ SQLite 文件专用模块按用途圈定，以下路径均在 `src/` 下；完�
 | `search/vectors.ts` · `packStoredVectors` | BEGIN IMMEDIATE；整个批次与游标一起提交或回滚 | `tx`；更新句柄仍在事务外只编译一次 |
 | `core/file-refs.ts` · `backfillFileRefs` | 每批 BEGIN IMMEDIATE；无游标时先提交再退出；失败回滚 | 每批 `tx` 返回是否继续；没有游标也结束事务，当前批引用和进度一起回滚 |
 
-五处均有 `test/db-entry-transactions.test.ts` 的故障注入覆盖；`test/db-entry.test.ts` 覆盖普通 / 立即事务、加入事务、命名参数、句柄复用、迭代提前退出、计时和无迁移只读连接。
+五处均有 `test/kernel/db/db-entry-transactions.test.ts` 的故障注入覆盖；`test/kernel/db/db-entry.test.ts` 覆盖普通 / 立即事务、加入事务、命名参数、句柄复用、迭代提前退出、计时和无迁移只读连接。
 
 2026-12-05 的本机内存写入小基准：每轮 10 万次，交替运行裸句柄与入口句柄，预热两轮后取六轮中位数。裸句柄 43.872 ms，入口句柄 56.282 ms，增加 12.410 ms（28.3%），每次约 124 ns。两边都只编译一次；此数只描述内存热循环，文件提交与锁等待另计。
 
@@ -266,7 +266,7 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | 布尔与 NULL | 布尔 SUM/MIN/MAX 和布尔加法先转 integer；标量 min/max 用同类型数组检查 NULL，保留任一 NULL 即 NULL。裸参数 IS NULL 显式转 text；不向 PostgreSQL 添加全局隐式类型转换 |
 | 元数据 | 普通业务目录查询经当前 schema 的 catalogue/table_info 兼容函数。文件管理仍只用于 SQLite；FTS 影子表和 SQLite 内部目录不进入 PG 结果 |
 
-源 SQL 的 14 处调整都有 `test/sql-source-equivalence.test.ts` 的改前/改后同数据对照，实际读取交付后的源字面量。delivery 另有超过 8 个运行的边界用例，锁定下表说明的确定语义：
+源 SQL 的 14 处调整都有 `test/kernel/db/dialect/sql-source-equivalence.test.ts` 的改前/改后同数据对照，实际读取交付后的源字面量。delivery 另有超过 8 个运行的边界用例，锁定下表说明的确定语义：
 
 | 文件 | 调整 |
 | --- | --- |
@@ -300,7 +300,7 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | `browser_host` | WHATWG URL 解析含 IDNA、IPv6、大小写、非法 URL；应用先规范化并传参，或驱动提供应用函数 | 需要应用/驱动能力，未用简化正则替代 |
 | `browser_match` | WHATWG URL + 查询参数排序、追踪字段移除、敏感字段清理 | 需要应用/驱动能力，保留原 SQLite 注册 |
 
-源 SQL 两处小改：`wiki/miss-leads.ts` 在 run 分组加空间与用户列（每个 run 唯一决定）；`items/places.ts` 用 min 聚合 scope 的 via，每运行仍一行、item 优先。后者原先重复 scope 时取任意代表，现明确优先级。`test/sql-source-equivalence.test.ts` 比较 SQLite 改前/改后；多个 scope 的旧任意选择单列为行为收敛。清单 typeof 增加 1 个来自翻译规则的说明字面量，更新基线不增加业务 SQLite 特有写法。
+源 SQL 两处小改：`wiki/miss-leads.ts` 在 run 分组加空间与用户列（每个 run 唯一决定）；`items/places.ts` 用 min 聚合 scope 的 via，每运行仍一行、item 优先。后者原先重复 scope 时取任意代表，现明确优先级。`test/kernel/db/dialect/sql-source-equivalence.test.ts` 比较 SQLite 改前/改后；多个 scope 的旧任意选择单列为行为收敛。清单 typeof 增加 1 个来自翻译规则的说明字面量，更新基线不增加业务 SQLite 特有写法。
 
 ### 第四轮：列形状与 JSON 边界（2026-12-06）
 
@@ -357,26 +357,26 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | exec 脚本 | 每条顶层 INSERT 改写成只回一行“最后插入的行号”的查询，按脚本顺序更新历史（见下） |
 | changes | 从驱动 command/rowCount 获取；参考回放的普通 DML RETURNING 计数只用于本轮实验，不替代正式驱动的命令信息 |
 
-**驱动的实现（2026-12-09）**：`src/core/sql-driver/metadata.ts` 的 `defaultMetadata` 给写语句补两列隐藏的 RETURNING，翻译层在 REPLACE 的 INSERT 后面留注释标记 `/* omem:replace */`，元数据看到它就把插入标识定成 `true`。`exec` 用 `scriptWithHistory` 改写脚本：每条往有 rowid 的表插入的顶层语句变成 `with "__omem_script_insert" as (原 INSERT … returning 行号, 插入标识) select 最后一行`；语句自己带 WITH 时把 INSERT 接在它的 WITH 列表末尾（改动数据的 CTE 只能在顶层）。传输层的 `script` 只把这种两列结果的行带回主线程，其他结果照旧丢掉。缺口：脚本里有触发器正文或 `$` 引号时不改写，历史不跟着变；脚本中途失败时，PG 的多语句简单查询是一个隐式事务，整段回滚、历史不变，而 SQLite 的 exec 每条语句各自提交，失败之前的插入和历史都留下，这是脚本原子性本来的差别。
+**驱动的实现（2026-12-09）**：`src/kernel/db/sql-driver/metadata.ts` 的 `defaultMetadata` 给写语句补两列隐藏的 RETURNING，翻译层在 REPLACE 的 INSERT 后面留注释标记 `/* omem:replace */`，元数据看到它就把插入标识定成 `true`。`exec` 用 `scriptWithHistory` 改写脚本：每条往有 rowid 的表插入的顶层语句变成 `with "__omem_script_insert" as (原 INSERT … returning 行号, 插入标识) select 最后一行`；语句自己带 WITH 时把 INSERT 接在它的 WITH 列表末尾（改动数据的 CTE 只能在顶层）。传输层的 `script` 只把这种两列结果的行带回主线程，其他结果照旧丢掉。缺口：脚本里有触发器正文或 `$` 引号时不改写，历史不跟着变；脚本中途失败时，PG 的多语句简单查询是一个隐式事务，整段回滚、历史不变，而 SQLite 的 exec 每条语句各自提交，失败之前的插入和历史都留下，这是脚本原子性本来的差别。
 
-**并发 UPSERT 的 `xmax = 0`**：PG 16.16 实测两条连接抢同一个键。前一条连接插入还没提交时，这边的 UPSERT 等它；前一条提交后，这边走更新分支，返回的新版本行 `xmax` 是本事务的锁，不等于 0，历史不变；前一条回滚后，这边走插入分支，历史是新行号。用例在 `test/sql-pg-write-contracts.test.ts`。
+**并发 UPSERT 的 `xmax = 0`**：PG 16.16 实测两条连接抢同一个键。前一条连接插入还没提交时，这边的 UPSERT 等它；前一条提交后，这边走更新分支，返回的新版本行 `xmax` 是本事务的锁，不等于 0，历史不变；前一条回滚后，这边走插入分支，历史是新行号。用例在 `test/kernel/db/postgres/sql-pg-write-contracts.test.ts`。
 
 `scripts/sql-write-contracts.ts` 从属性消费回追到 `run` 或句柄 `.run`。共 13 处代码读取属性，12 处用于应用结果，分布在 11 个文件；剩 1 处 helper 返回值的全部应用调用方均忽略。应用真正消费的 12 处全部在普通 INSERT 后，没有冲突分支读行号。
 
 | 文件与执行位置 | 怎么使用 |
 | --- | --- |
-| `src/agents/review-fix.ts:53` | 新事项事件的引用锚点 |
-| `src/agents/review.ts:476` | 新评审问题的引用锚点 |
+| `src/loops/coding/review/review-fix.ts:53` | 新事项事件的引用锚点 |
+| `src/loops/coding/review/review.ts:476` | 新评审问题的引用锚点 |
 | `src/agents/tools.ts:4171`、`:4252` | 新事项事件的引用锚点 |
-| `src/items/requirements.ts:154` | 需求 FTS 映射 |
-| `src/items/store.ts:140` | 新事项事件的引用锚点 |
-| `src/items/update-proposals.ts:37` | 新事项事件的引用锚点 |
+| `src/context/items/work/requirements.ts:154` | 需求 FTS 映射 |
+| `src/context/items/store.ts:140` | 新事项事件的引用锚点 |
+| `src/context/items/changes/update-proposals.ts:37` | 新事项事件的引用锚点 |
 | `src/context/memory/store.ts:97` | 记忆 FTS 映射 |
-| `src/plugins/event-store.ts:30` | 事件序号传给交付记录 |
-| `src/sources/attention.ts:412` | 新标注 id 返回给调用方 |
-| `src/sources/store.ts:198`（句柄）、`:201`（执行） | 片段 id 传给 FTS |
-| `src/wiki/store.ts:124` | 页面 FTS 映射 |
-| `src/situations/marks.ts:12` | INSERT OR IGNORE 后返回行号；全部应用调用方只记标记，忽略返回值 |
+| `src/kernel/modules/plugins/hooks/event-store.ts:30` | 事件序号传给交付记录 |
+| `src/context/sources/intake/attention.ts:412` | 新标注 id 返回给调用方 |
+| `src/context/sources/store.ts:198`（句柄）、`:201`（执行） | 片段 id 传给 FTS |
+| `src/context/wiki/store.ts:124` | 页面 FTS 映射 |
+| `src/loops/situations/marks.ts:12` | INSERT OR IGNORE 后返回行号；全部应用调用方只记标记，忽略返回值 |
 
 PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xmax=0` 判插入分支，逐调用维护历史。该标识只在离线回放使用，正式驱动须把分支识别连同并发冲突、批量插入一起验证。历史不依赖序列的 currval。行号不同但该调用的应用不消费时列为“已知且不影响”，实际消费点仍严格比较；不合并进“一样”。
 
@@ -421,7 +421,7 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 | `source_aliases` | 五列都写 | 同 kv | 无 | 无 | 只有主键 alias_id | 保留 DO UPDATE，补新行号和历史 |
 | `page_aliases` | 三列都写 | 同 kv | 无 | 无 | 两列主键 | 保留 DO UPDATE，补新行号和历史 |
 
-八张表都没有读自身 rowid 的地方（`deferred.json` 的 rowid 引用清单为 0，按表名再查也没有自身排序或分页），所以原来的行号差异没有影响到应用；改了之后驱动给出的行号和历史也和 SQLite 一致。差分脚本 `scripts/sql-pg-diff.ts` 仍用自己的 `xmax=0` 判分支，那里 REPLACE 的冲突分支还会记成行号不同，没有改。`test/sql-pg-write-contracts.test.ts` 用每张表在代码里的原句，在 SQLite 和临时 PG 上各跑插入、冲突、换键几次，比较行、行号、changes 和连接历史，全部相同。
+八张表都没有读自身 rowid 的地方（`deferred.json` 的 rowid 引用清单为 0，按表名再查也没有自身排序或分页），所以原来的行号差异没有影响到应用；改了之后驱动给出的行号和历史也和 SQLite 一致。差分脚本 `scripts/sql-pg-diff.ts` 仍用自己的 `xmax=0` 判分支，那里 REPLACE 的冲突分支还会记成行号不同，没有改。`test/kernel/db/postgres/sql-pg-write-contracts.test.ts` 用每张表在代码里的原句，在 SQLite 和临时 PG 上各跑插入、冲突、换键几次，比较行、行号、changes 和连接历史，全部相同。
 
 **还不一样的地方（缺口）**：
 - SQLite 的 REPLACE 把 NULL 写进有默认值的 NOT NULL 列时改用默认值，PG 报非空约束。八张表的调用都不传这种 NULL。
@@ -435,9 +435,9 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 
 | 捕获路径 | 查实行为 | 处理 |
 | --- | --- | --- |
-| `src/agents/auto-follow.ts:25` / `:32` | withinTx 回调捕获 startLongTask 的 HttpError；设置/业务校验失败时保留原工作方式。SQL 约束错误会重新抛出 | 当前契约保留，SQL 异常整体回滚；以后新增可继续的 SQL 错误必须放到保存点内 |
+| `src/loops/supervise/auto-follow.ts:25` / `:32` | withinTx 回调捕获 startLongTask 的 HttpError；设置/业务校验失败时保留原工作方式。SQL 约束错误会重新抛出 | 当前契约保留，SQL 异常整体回滚；以后新增可继续的 SQL 错误必须放到保存点内 |
 | `src/loops/mocks/proposals.ts:148` / `:162` | tx 中捕获纯内存 applyChanges 的 HttpError，转换成 MockConflict 后抛出 | 整体回滚，当前不需要保存点 |
-| `src/agents/supervisor-report.ts:416` | 回放中 PG 递归错误后继续执行的段；SQLite 原调用没有失败。继续执行来自离线差分通道，不是应用吞掉 SQL 错误 | 翻译递归收敛后复验；正式驱动错误要抛出，让 tx 回滚，不能重演回放通道的继续策略 |
+| `src/loops/supervise/supervisor-report.ts:416` | 回放中 PG 递归错误后继续执行的段；SQLite 原调用没有失败。继续执行来自离线差分通道，不是应用吞掉 SQL 错误 | 翻译递归收敛后复验；正式驱动错误要抛出，让 tx 回滚，不能重演回放通道的继续策略 |
 | `test/fixtures/sql-pg-diff.fixture.ts` 的故障夹具 | 唯一约束失败被测试捕获，同一事务最后提交 | 显式保存点可恢复语句；不把该测试行为当作应用约定 |
 
 动态录制按“同一事务里 SQLite 调用有 error，之后还有调用，最后 COMMIT”查找，范围内模块没有应用实例。原先 25P02 是 PG 单边失败，差分继续后 COMMIT 回滚导致后续 asks 更新少行；已增加真实命令标签回归。两个静态try用于业务校验错误；SQL异常继续抛出并整体回滚。可用冲突写法消除的SQL捕获路径为0条。源SQL另做两条等价小改：进度候选分层投影、引用合并数字标记显式非零。
@@ -483,7 +483,7 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 
 已选定 `pg + synckit`，分批读用 `pg-cursor`。三个包只在选择 PostgreSQL 后安装，根应用及 pnpm workspace 不依赖它们。服务仍只使用 SQLite，PostgreSQL 还在开发。
 
-驱动清单和公开源锁在 `drivers/postgres/`，固定 `pg@8.23.1`、`synckit@0.12.3`、`pg-cursor@2.22.1`。2026-12-06 核对 npm 元数据，这些仍为最新版；该锁的公开源 `npm audit` 返回 0 条公告。依赖安装到数据目录的 `drivers/postgres/`，应用包仅发布清单和锁。纯检查比较所有直接/传递包的版本及安装摘要，不联网。入口见 `src/core/sql-driver/dependencies.ts`。
+驱动清单和公开源锁在 `drivers/postgres/`，固定 `pg@8.23.1`、`synckit@0.12.3`、`pg-cursor@2.22.1`。2026-12-06 核对 npm 元数据，这些仍为最新版；该锁的公开源 `npm audit` 返回 0 条公告。依赖安装到数据目录的 `drivers/postgres/`，应用包仅发布清单和锁。纯检查比较所有直接/传递包的版本及安装摘要，不联网。入口见 `src/kernel/db/sql-driver/dependencies.ts`。
 
 数据库选择是 `config.json` 的 `database.backend`，默认 `sqlite`；`OMEM_DATABASE_BACKEND` 可覆盖为 `postgres`。连接选项在 `database.postgres`，连接串不允许带密码。密码由 `database.postgres.passwordEnv`（默认 `OMEM_POSTGRES_PASSWORD`）或权限为 `0600` 的 `secrets/postgres.json` 提供；环境变量优先。`OMEM_POSTGRES_URL` 可提供整个保密连接串，不写回配置。TLS 与连接串 TLS 参数混用会报配置错误，避免 URL 覆盖证书校验。
 
@@ -540,8 +540,8 @@ MySQL 可复用同一线程桥，驱动换成 `mysql2`（MIT、纯 JS、三平�
 
 | 数据 | 现在 | 量 | 接口 | 可接什么 |
 | --- | --- | --- | --- | --- |
-| 材料的文件（图片、视频、附件） | 数据目录的 `files/<哈希>.<扩展名>` | 约 21 GB、8 万个 | 新的 `BlobStore`：按哈希存取、给出可读的流和临时地址。多数读写已经过 `src/core/stored-files.ts`，其余直接写目录的要收进来 | S3 兼容的对象存储、WebDAV；本机留一层缓存 |
-| 向量 | 分块表里的二进制列；小空间在内存里逐条比对，一万条以上的空间走 `cache/vectors` 里的 HNSW 图索引文件（usearch，按需映射，2026-12-10） | 约 260 万条；图索引上线前常驻内存约 2.7 GB | 已有 `VectorIndex` 接口（`src/search/vectors.ts`） | pgvector、Qdrant 这类向量库，或插件提供 |
+| 材料的文件（图片、视频、附件） | 数据目录的 `files/<哈希>.<扩展名>` | 约 21 GB、8 万个 | 新的 `BlobStore`：按哈希存取、给出可读的流和临时地址。多数读写已经过 `src/kernel/db/stored-files.ts`，其余直接写目录的要收进来 | S3 兼容的对象存储、WebDAV；本机留一层缓存 |
+| 向量 | 分块表里的二进制列；小空间在内存里逐条比对，一万条以上的空间走 `cache/vectors` 里的 HNSW 图索引文件（usearch，按需映射，2026-12-10） | 约 260 万条；图索引上线前常驻内存约 2.7 GB | 已有 `VectorIndex` 接口（`src/context/search/vectors/vectors.ts`） | pgvector、Qdrant 这类向量库，或插件提供 |
 | 运行事件 | `run_events` 表 | 上百万行、超过 1 GB，只追加 | 新的 `EventLog`：追加、按运行读、按时间清理；库里只留最近几天的 | 对象存储上的分段文件、日志或列存服务 |
 | 代码工作区和仓库 | `workspaces/`、`repos/` | 约 240 GB | 不拆。它们是本机的工作目录，该做的是清理策略 | — |
 | Wiki 和技能库 | 数据目录里的 Git 库 | 约 200 MB | 已经是 Git：加“推到远端”的设置即可 | 任何 Git 托管，当作这部分的云端备份 |

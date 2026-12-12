@@ -10,7 +10,7 @@ omem 里每个会话（飞书群、群里的话题、私聊、网页对话）是
 
 ## 1. 运行的范围键
 
-表 `run_scope(run_id, kind, key, topic, via, at)`，`src/agents/run-scope.ts`。运行开始时（`runs.ts` 的 `kick` 认领之后）由 `recordRunStart` 从输入得出，运行中由事项工具补上；不靠模型自报。
+表 `run_scope(run_id, kind, key, topic, via, at)`，`src/kernel/agent/run/run-scope.ts`。运行开始时（`runs.ts` 的 `kick` 认领之后）由 `recordRunStart` 从输入得出，运行中由事项工具补上；不靠模型自报。
 
 | kind | key | 从哪来 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ omem 里每个会话（飞书群、群里的话题、私聊、网页对话）是
 
 `relatedNote`：和这个运行范围有交集、正在进行或 30 分钟内结束（`RECENT_MINUTES`）的其他运行，每个一行：运行 id、谁（档案、角色或运行类型）、在哪个会话、进行中还是几点结束、标题、交集是什么，下一行是结论一句（`stay_quiet` 的原因、回答的第一行或摘要）。不列：同一条线（lane）里会话自己之前的轮次（会话记录里已经有）、这个运行自己起的子运行、别人的运行、记账类运行（会话摘要、唤醒本身、记忆复核、复盘等）。最多 6 条，没有就不出现这一段。
 
-放在任务后面：`runner.ts` 的 `runRole`（包括后台会话池的任务）和 `sessions.ts` 的 `threadTurn`（会话轮次的新消息部分）都接 `awareness.ts` 的 `awarenessNote`。评审检查、复看、复盘和对比运行不加。`roles/_common.md` 的“同时在办的工作”说怎么用：先 `read_run` / `read_conversation` 看对方做到哪，对方已经在答的不再答一遍，结论不一致时说明哪边更新。
+放在任务后面：`runner.ts` 的 `runRole`（包括后台会话池的任务）和 `sessions.ts` 的 `threadTurn`（会话轮次的新消息部分）都接 `awareness.ts` 的 `awarenessNote`。评审检查、复看、复盘和对比运行不加。`src/kernel/agent/roles/_common.md` 的“同时在办的工作”说怎么用：先 `read_run` / `read_conversation` 看对方做到哪，对方已经在答的不再答一遍，结论不一致时说明哪边更新。
 
 ## 3. 发出前复核
 
@@ -60,7 +60,7 @@ omem 里每个会话（飞书群、群里的话题、私聊、网页对话）是
 
 ## 5. 一件事跨会话
 
-`src/items/places.ts`。
+`src/context/items/members/places.ts`。
 
 - **关联就是事项材料**：omem 会话是 `conversation` 材料，没有会话的飞书群是群聊材料的 `source` 材料。事项页、评审和交办读材料时都看得到，`materials_remove` 取消。
 - **自动关联**：运行用 `upsert_item` 写了事项，宿主把事项关联到这个运行范围里的会话和群（`linkRunPlaces`；群有 omem 会话的用会话，否则用群聊材料），工具结果里写一句关联到了哪里。只读事项不关联。
@@ -68,7 +68,7 @@ omem 里每个会话（飞书群、群里的话题、私聊、网页对话）是
 - **这件事还在这些会话里进行**：运行所在的会话或群关联了打开的事项（最多 3 件），任务后面列出这些事项在别处的会话和群，每处一行：名字、id、最近活动时间、会话摘要的前两行或最后一句话。
 - **候选**：运行所在的会话或群还没有关联打开的事项时（只对对话轮次和 Agent 运行），按引用了这个群的消息、同一个链接或单号、提到同一个人、共同的词（同“有人找你”分诊的打分）、时间相近打分，最多列 3 件和理由，由 Agent 读过后决定是否关联。宿主不自动关联候选。
 - **全貌**：`read_item` 多返回 `places`（各会话和群的摘要）和 `runs`（碰过这件事、或在它的会话和群里正在进行的运行），连同原有的时间线、材料和工作文件。只给事项的主人：别人的 `read_item` 照旧被拒，`GET /api/items/:id` 对别人返回空的 `places` 和 `runs`。
-- **事项页**：详情面板“在这些会话里进行”（`web/src/components/ItemPlaces.vue`），在材料上面。
+- **事项页**：详情面板“在这些会话里进行”（`web/src/modules/items/components/ItemPlaces.vue`），在材料上面。
 - **跟进时也会找会话**：需要组批时，按事项标题、材料标识和重合的参与者，从本人可读的近期飞书聊天里找少量候选，包括私聊。决策确认会话正在谈这件事后挂成材料，时间线保留依据。助手挂的会话连续五批没有变化和线索就放下，材料仍能查。本人主动移除的会话须显式加回来。见 [流程上下文跟进](flows.md#6-上下文跟进)。
 
 ## 6. 接手不作废
@@ -99,7 +99,7 @@ omem 里每个会话（飞书群、群里的话题、私聊、网页对话）是
 
 `notify` 的四级：normal 遵守免打扰，urgent 可立即推，silent 只留网页，later 是不需要本人现在做什么的进展或结果。需要本人处理、决定、回复的不用 later。later 默认按服务器时钟 09:30、13:30、18:30 一起发，一两条原样、超过两条一份清单（清单只列最新的 12 条，更早的只报条数，全部都在网页的通知里）；读过或超过 48 小时的不补推。设置 → 通知与打扰 → 通知时间 可编辑 `notify.laterTimes`（最多 12 项），空数组使新通知立即发。Telegram、OneBot 也走同一通知接收器，接收汇总的标题与正文。
 
-几条出口规则，都在 `src/core/notify.ts`：
+几条出口规则，都在 `src/kernel/asks/notify.ts`：
 
 - **silent 不出网页**：`deliver` 不把 silent 交给任何出口，和时段无关。唯一的例外是带 `replaces` 的 silent：飞书出口只改原来那张卡片，改不了就什么都不发；Telegram、OneBot、插件渠道没有可改的卡片，直接跳过。
 - **清单的每一行**（`summaryLine`）：标题加正文里第一句有内容的话（`gistOf`：跳过只有链接的行、只有标记或标签的行、重复标题的行，去掉引用串和 Markdown 标记，最长 48 字）。标题在有地址可开时是链接：通知自己的外部链接，或配置了 `webUrl` 时的网页地址（没有自己链接的指向通知列表）。夜里攒下的那张清单用同一种行。
@@ -145,11 +145,11 @@ report 调用完成后通过 later 告知工具、参数与结果，通知 `cont
 - 本人就在做改动的那次对话里（`ownerPresent`：本人自己的 `ask` 运行，不是汇报轮、交接轮，也不是别人在群里说话）时，改了什么在回答里说，通知按 `silent` 只留在网页和进化页，不发飞书卡片，照样能撤回。后台运行之后再改同一份东西，不并进这条没发出去的通知，另起一条 `later`。
 - 撤回只恢复本次改动（库文件优先走数据目录的 Git），不会覆盖之后的编辑；原运行的会话会有撤回记录。7 天（`UNDO_DAYS`）没撤回，通知自动收起、改动留下（启动时和每次有新改动时清一遍，飞书卡片变成没有按钮的记录）。汇总条目较多时，从汇总打开对应对照再操作。规则启用和关注说明原有的确认不变。
 - Agent 自己提炼的技能和本人要求的一样保存后就生效（`save_skill` 不再有 `draft`，`status: draft` 只表示停用）：做梦、对话里的助手、规则触发的处理都走上面这条通知。助手自己起意（不是本人这一轮的原话，`ownerSaid` 在本人这轮的消息里找 `owner_request`）时有三道闸：本人停用的技能（`tryout: false`）不改；本人撤回过的不再做（撤回非本人要求的技能改动时记一条 `owner_choices`，`kind = skill`，30 天：新建被撤回按名字拦，修改被撤回按正文拦，`save_skill` 和 `applyReviewSkill` 都查）；整理类角色（`upkeepRoles`，做梦在内）遇到正文是本人亲手写的技能不直接换，留一条 `pending` 提议（`holdSkillForOwner`，同一技能只留一条、原地更新）。对话和规则触发的处理改本人写过的技能照旧直接改、可撤回。
-- `propose_profile_change(kind="skill")` 提的技能改动（复盘里的 coach、对话里的助手都一样）直接生效（`applyReviewSkill`，`src/agents/proposals.ts`）：技能存成启用的版本（数据目录的 Git 有记录）、挂到这个档案，`profile_proposals` 里留一条 `applied`（`resolved_by = review`）备查，并走上面这条通知；通知上的撤回同时卸掉这次挂上的技能，把那条提议记成本人不要（`resolved_by = undo`，同样内容不再提）。本人停用的技能（`tryout: false`）不改。技能现在的正文是本人自己写的（`skillWriter` / `skillEditedByOwner`，`src/agents/specs.ts`：SKILL.md 和最近一次提交不一样，或写下这份正文的那次提交是 `user:` 开头；开关技能不算写，撤回 Agent 改动的提交看它恢复的是谁写的那一版；采纳提议不算写，提交写成 `user: adopt proposal <id> for skill <名>`，更早的采纳按正文和某条 `applied` 提议相同来认；`omem:` 开头是内置或插件带来的；没有历史或提交说不出是谁，按不是本人）时不直接换，留成 `pending` 的提议，`reason` 开头写“这个技能你自己改过，没有直接换，等你定。”，夜间回放两胜也不替本人采纳。`saveSkill` 重写 SKILL.md 时保留它不管的 frontmatter 字段（`requires` 等），只换 name、description、status；存成启用时去掉 `tryout`。提示词、设置的提议仍等本人采纳。升级后第一次启动把还挂着的复盘技能提议按同样办法生效一次（`adoptPendingReviewSkills`，`kv` 的 `review_skills_direct_at` 记着做过）：同名技能只用最新一条，其余记成 `expired`（`resolved_by = superseded`），提议之后技能又改过的、本人自己写或改过的不覆盖、留着等采纳，最后发一条汇总通知。存量的技能草稿同样只处理一次（`adoptDraftSkills`，`kv` 的 `draft_skills_direct_at`）：正文是 Agent 写的草稿启用，记成写它的那次运行的改动（先找它当时的改动通知，再按提交时间找盖住它的做梦运行），可撤回；本人停用的、本人亲手写的、内置或插件带来的不动，一条 `later` 通知列出启用了哪些、哪些没动。
+- `propose_profile_change(kind="skill")` 提的技能改动（复盘里的 coach、对话里的助手都一样）直接生效（`applyReviewSkill`，`src/kernel/proposals/proposals.ts`）：技能存成启用的版本（数据目录的 Git 有记录）、挂到这个档案，`profile_proposals` 里留一条 `applied`（`resolved_by = review`）备查，并走上面这条通知；通知上的撤回同时卸掉这次挂上的技能，把那条提议记成本人不要（`resolved_by = undo`，同样内容不再提）。本人停用的技能（`tryout: false`）不改。技能现在的正文是本人自己写的（`skillWriter` / `skillEditedByOwner`，`src/kernel/agent/prompt/specs.ts`：SKILL.md 和最近一次提交不一样，或写下这份正文的那次提交是 `user:` 开头；开关技能不算写，撤回 Agent 改动的提交看它恢复的是谁写的那一版；采纳提议不算写，提交写成 `user: adopt proposal <id> for skill <名>`，更早的采纳按正文和某条 `applied` 提议相同来认；`omem:` 开头是内置或插件带来的；没有历史或提交说不出是谁，按不是本人）时不直接换，留成 `pending` 的提议，`reason` 开头写“这个技能你自己改过，没有直接换，等你定。”，夜间回放两胜也不替本人采纳。`saveSkill` 重写 SKILL.md 时保留它不管的 frontmatter 字段（`requires` 等），只换 name、description、status；存成启用时去掉 `tryout`。提示词、设置的提议仍等本人采纳。升级后第一次启动把还挂着的复盘技能提议按同样办法生效一次（`adoptPendingReviewSkills`，`kv` 的 `review_skills_direct_at` 记着做过）：同名技能只用最新一条，其余记成 `expired`（`resolved_by = superseded`），提议之后技能又改过的、本人自己写或改过的不覆盖、留着等采纳，最后发一条汇总通知。存量的技能草稿同样只处理一次（`adoptDraftSkills`，`kv` 的 `draft_skills_direct_at`）：正文是 Agent 写的草稿启用，记成写它的那次运行的改动（先找它当时的改动通知，再按提交时间找盖住它的做梦运行），可撤回；本人停用的、本人亲手写的、内置或插件带来的不动，一条 `later` 通知列出启用了哪些、哪些没动。
 - 技能上的标记（`skillMarks`，`GET /api/skills` 的 `mark`，只给本人）：取这个技能最新一条还站得住的改动通知，SKILL.md 正文仍是它留下的那一版才给，内容是来源（`originOf`：复盘、做梦、对话里的助手、关注经验、技能整理、规则触发的处理、巡检……，和进化页的“谁提的”同一套）、是不是按本人说的、时间、新建还是修改、还能撤回几天。本人亲手改过正文就没有标记。
-- 这些改动和别的自我改进放在一个列表里看（`GET /api/evolution`，`src/agents/evolution.ts`，左侧导航的“进化”页 `#/evolution`，旧地址 `#/agents?tab=evolution` 转到这里）：接口层把助手的改动（上面的 ask）、等本人定的档案提议、仓库约定（`repo_lessons`）、回放采纳的技能提议（`replay_effects` 的 `adopt`，含以前回放启用的草稿）、代你回复的升降档（`audit_events`）、免提醒规则规整成同一种条目（`<来源>:<原 id>`、谁提的、对象、一句效果、状态、可做的动作、依据运行），不另建表；`GET /api/evolution/:id` 给提议全文、依据运行和回放样本（旧问题、基线和变体两次重答的运行、结论），`POST /api/evolution/:id/(undo|adopt|reject)` 转给各来源自己的处理。只有本人能看和操作。
+- 这些改动和别的自我改进放在一个列表里看（`GET /api/evolution`，`src/loops/improve/evolution.ts`，左侧导航的“进化”页 `#/evolution`，旧地址 `#/agents?tab=evolution` 转到这里）：接口层把助手的改动（上面的 ask）、等本人定的档案提议、仓库约定（`repo_lessons`）、回放采纳的技能提议（`replay_effects` 的 `adopt`，含以前回放启用的草稿）、代你回复的升降档（`audit_events`）、免提醒规则规整成同一种条目（`<来源>:<原 id>`、谁提的、对象、一句效果、状态、可做的动作、依据运行），不另建表；`GET /api/evolution/:id` 给提议全文、依据运行和回放样本（旧问题、基线和变体两次重答的运行、结论），`POST /api/evolution/:id/(undo|adopt|reject)` 转给各来源自己的处理。只有本人能看和操作。
   - **完整对照**：在列表上面的抽屉里看（地址带 `?change=<条目 id>`，后退、Esc、“返回”都回到原列表）；主站的 `#/ui/<askId>` 遇到助手的改动转到这里，飞书网页应用里仍是单独一页。提议的提示词和技能由 `GET /api/evolution/:id` 的 `compare` 给出和现在在用版本的逐段对照（同 `behaviorChangeView` 的段落格式）。上下 / 左右排列用网页全局的差异排列设置，窄屏固定上下。
-  - **接着改**：条目带 `revise`（技能、档案、规则、关注、处理办法、技能分组这几类里已生效或等本人定的）时可以从它开一个和主助手的对话。网页把条目 id 随第一条消息发给 `POST /api/ask`（`evolution`），宿主在消息的 `meta.evolution` 里记下 id 和几行说明（`reviseNote`：哪份东西、哪天谁改的、当时写的变化和原因、用 `read_change` 读全文），`renderMessages` 把说明当材料附在这条消息后面，不另拼提示词。这个对话里的运行改了同一份东西（`followedFor`，`src/agents/evolution-follow.ts`，按 `changeKey` 对上）时，`noteBehavior` 记成一条新的改动，ask 的 `context.follows` 写着接的是哪条，不并进原来那条；列表上新条目显示“接着改的”，原条目列出后续（`follows` / `followedBy`，不另建表）。
+  - **接着改**：条目带 `revise`（技能、档案、规则、关注、处理办法、技能分组这几类里已生效或等本人定的）时可以从它开一个和主助手的对话。网页把条目 id 随第一条消息发给 `POST /api/ask`（`evolution`），宿主在消息的 `meta.evolution` 里记下 id 和几行说明（`reviseNote`：哪份东西、哪天谁改的、当时写的变化和原因、用 `read_change` 读全文），`renderMessages` 把说明当材料附在这条消息后面，不另拼提示词。这个对话里的运行改了同一份东西（`followedFor`，`src/loops/improve/evolution-follow.ts`，按 `changeKey` 对上）时，`noteBehavior` 记成一条新的改动，ask 的 `context.follows` 写着接的是哪条，不并进原来那条；列表上新条目显示“接着改的”，原条目列出后续（`follows` / `followedBy`，不另建表）。
   - **等本人定的提议被接着改**：本人在对话里说的版本直接生效并走改动通知（7 天可撤回），原提议关成“已有新版本”（`status = expired`、`resolved_by = revised`，条目状态 `superseded`，不记成本人不要）。技能提议由 `save_skill` 落地，提示词和设置的提议由 `revise_proposal` 落地（只在从这条提议打开的对话里能用）；对话里没改成的，提议照旧等本人定。
 - `stay_quiet` 仍不发本轮回答。`state` 不填是 `nothing-new`（没有新情况）；核实已恢复选 `resolved`，核实问题仍在选 `unresolved`。最后一次复查还没恢复，应告诉本人或排下一次复查。若仍以 `unresolved` 结束，且没有自己设的有效唤醒、同一问题的回查时间或同范围在跑的任务，宿主发一条普通提醒，遵守免打扰。同一触发消息或同一在跟的问题只提醒一次，能定位时附原消息链接。
 - 规则页显示近 7 天和 30 天的触发和安静结束次数。周报列近 7 天至少触发 5 次且安静结束占比至少 90% 的规则，附最近两次的理由。只供本人核对，不自动改规则。

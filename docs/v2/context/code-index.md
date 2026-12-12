@@ -1,6 +1,6 @@
 # 代码索引：基线、跟的分支与临时索引
 
-本页说明代码仓库空间的索引从哪里来、什么时候更新、分支和交办的代码怎样叠加，以及回答里怎样标出依据的版本。实现在 `src/sources/code-baseline.ts`（读基线，跑在导入进程里）、`src/sources/code-index.ts`（拉取、判断要不要同步、清理临时索引、版本说明、变更通知）、`src/sources/code-index-http.ts`（接口），分支和交办的叠加索引仍在 `src/agents/worktree-index.ts`。
+本页说明代码仓库空间的索引从哪里来、什么时候更新、分支和交办的代码怎样叠加，以及回答里怎样标出依据的版本。实现在 `src/context/sources/code/code-baseline.ts`（读基线，跑在导入进程里）、`src/context/sources/code/code-index.ts`（拉取、判断要不要同步、清理临时索引、版本说明、变更通知）、`src/context/sources/code/code-index-http.ts`（接口），分支和交办的叠加索引仍在 `src/loops/coding/branch/worktree-index.ts`。
 
 ## 1. 原来的问题
 
@@ -68,7 +68,7 @@
 
 ## 6. 回答时说明依据
 
-`search` 的结果头部、`find_symbol` 的末尾、`read_source` 的头部写“代码来自”：基线的 ref 和提交（`基线 origin/main 的提交 1a2b3c4d（提交于 …，索引于 …）`）、分支索引的分支和提交、交办工作区，或按目录索引时当时检出的分支和提交、有没有未提交改动（并提示不一定是主干）。`roles/_common.md` 要求回答代码问题时说明依据的是哪个分支，问题明显关于某个分支或交办时带 `branch` 查。
+`search` 的结果头部、`find_symbol` 的末尾、`read_source` 的头部写“代码来自”：基线的 ref 和提交（`基线 origin/main 的提交 1a2b3c4d（提交于 …，索引于 …）`）、分支索引的分支和提交、交办工作区，或按目录索引时当时检出的分支和提交、有没有未提交改动（并提示不一定是主干）。`src/kernel/agent/roles/_common.md` 要求回答代码问题时说明依据的是哪个分支，问题明显关于某个分支或交办时带 `branch` 查。
 
 ## 7. 变更通知
 

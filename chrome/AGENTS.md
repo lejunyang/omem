@@ -63,7 +63,7 @@
 
 - 连接存在 `omem.connections`（`src/shared/connections.ts`），令牌只放扩展 storage。后台每次启动把 `chrome.storage.local` 设成只对扩展自己的页面开放（`background/storage-access.ts` 的 `setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })`，Chrome 140 起 local 才支持，老版本照常运行、维持默认），注入网页的内容脚本读不到令牌。凭据一律是 Bearer `om_`（`omem login` 的确认页换来），不靠 cookie：omem 对带 cookie 的写请求要求同源，不要为扩展放开。
 - 没有令牌的直连一律当作未登录：本机 omem 会把扩展不带 Origin 的读请求当成本机网页放行，读得到不代表写得进去。
-- 发给 omem 走 `POST /api/clips`（仓库的 `src/sources/clips.ts`）；改发送内容的格式先改 `src/shared/pick/pick-clip.ts` 和它的单元测试，元素上下文的上限在 `src/shared/pick/element-context.ts`。e2e `e2e/omem-send.e2e.test.ts` 会起一个真实 omem（需要先构建 omem 的网页 `web/dist`）。
+- 发给 omem 走 `POST /api/clips`（仓库的 `src/context/sources/intake/clips.ts`）；改发送内容的格式先改 `src/shared/pick/pick-clip.ts` 和它的单元测试，元素上下文的上限在 `src/shared/pick/element-context.ts`。e2e `e2e/omem-send.e2e.test.ts` 会起一个真实 omem（需要先构建 omem 的网页 `web/dist`）。
 
 ## Chrome Extension 约束
 
@@ -74,7 +74,7 @@
 - 依赖 CDP 的 Mock、Initiator、禁用缓存和限速功能，都必须处理 debugger 不可用和 CDP 未开启两种回复。
 - 「选择」的截图走 `chrome.tabs.captureVisibleTab`（只认 activeTab 或 `<all_urls>`，单个站点权限不够；每秒最多 2 次），记录存 IndexedDB `omem-pick`（`src/shared/pick/pick-store.ts`），不放 `chrome.storage.local`。
 - 诊断的页面缓冲按不可信 JSON 校验并限长，存储只读键名；console 包装会改变 DevTools 来源行，默认关闭。
-- 录制的请求只用 `chrome.webRequest` 观察（不拦截、不连调试器），监听在 service worker 启动时同步注册（`background/recording/recording-service.ts` 的 `install`），读回当前录制之前到的事件先排队；录制数据存 IndexedDB `omem-record`（`src/shared/recording/recording-store.ts`），每个事件直接写库，不依赖 service worker 的内存。遮盖规则改了要和仓库的 `src/remote/redact.ts` 一起改。
+- 录制的请求只用 `chrome.webRequest` 观察（不拦截、不连调试器），监听在 service worker 启动时同步注册（`background/recording/recording-service.ts` 的 `install`），读回当前录制之前到的事件先排队；录制数据存 IndexedDB `omem-record`（`src/shared/recording/recording-store.ts`），每个事件直接写库，不依赖 service worker 的内存。遮盖规则改了要和仓库的 `src/adapters/remote/recording/redact.ts` 一起改。
 
 ## 助手浏览器通道
 

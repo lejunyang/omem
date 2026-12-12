@@ -392,7 +392,7 @@ uidesign:
 - 开发服务认不了基础路径的仓库（资源地址写死 `localhost:端口`、路由基础路径写死、微前端，2026-12-11 实现）：开 `preview.ports` 后每个预览分一个**直通端口**，根路径转给主端口、`/~<端口>/` 转给别的端口，文本回复里这个预览的本机地址换成直通地址；鉴权、挂钩（批注浮层、转发层 Mock）、访问时拉起和预览端口相同，场景链接和钥匙链接跟着用直通地址，这类仓库不用再退回静态构建。细节在 coding/preview.md 的“怎么开直通端口”。
 - 谁能开：登录的人且能看那个空间（还没有单独的 `uidesign.view`），从 omem 拿一张 60 秒、只能用一次的票。没有账号的人用带 key 的链接，key 只对这一个预览有效，能看的人生成，生成者或本人作废。
 - 有人访问时自动拉起：只拉起因空闲或 omem 停止而停的，起的过程中给等待页；本人手动停的不拉起。确认过的版本另存一份静态构建，不依赖开发服务（B2）。
-- 转发层留两个挂钩（`src/agents/preview-hooks.ts`）：往 HTML 里插片段（批注脚本，C1），宿主直接回请求（按场景回 Mock，C4）。挂钩本身已有，具体功能还没做。
+- 转发层留两个挂钩（`src/kernel/preview/preview-hooks.ts`）：往 HTML 里插片段（批注脚本，C1），宿主直接回请求（按场景回 Mock，C4）。挂钩本身已有，具体功能还没做。
 - 预览除了交办编码，也能挂在 `output.worktrees` 里记了工作区的运行上（B2 的原型工作区用）。
 
 ### 6.1.1 几种做法并排做（已实现，2026-12-11）
@@ -473,7 +473,7 @@ uidesign:
 
 ### 7.1 已实现的部分（C1a，2026-12-10）
 
-代码在 `src/loops/uidesign/comments.ts`（表、权限、成批交出和结算、飞书回复）、`comments-preview.ts`（预览端口的两个挂钩）、`comment-overlay.ts`（页面上的浮层脚本）、`comments-http.ts`（接口）；扩展在 `chrome/src/shared/pick-proto.ts` 和「选择」页。
+代码在 `src/loops/uidesign/comments.ts`（表、权限、成批交出和结算、飞书回复）、`comments-preview.ts`（预览端口的两个挂钩）、`comment-overlay.ts`（页面上的浮层脚本）、`comments-http.ts`（接口）；扩展在 `chrome/src/shared/pick/pick-proto.ts` 和「选择」页。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -506,7 +506,7 @@ uidesign:
 | 交给处理者 | 按批注改时补丁的那条除了正文，再列“样式补丁（只改这一个元素 / 改这一类；选择器；元素的文字；源码位置）”和每个属性的原值 → 新值（token、档位外的标注）；这一批有补丁时交出的话里多一段写回的做法（`PATCH_HINT`），技能 `uidesign-prototype` 加了“样式补丁怎么写回” |
 | 写不回 | `uidesign_proto_comments(update)` 多一种 `status: "cannot"`，只用于补丁：批注退回 `open`、离开这一批、回话写原因，补丁里记 `writeback`（原因、哪一轮、时间）。之后它是一条普通批注，再按批注改时照普通批注交出（带着补丁内容和写不回的原因），不再要求写回。版本消息列出“样式补丁写不回 N 条” |
 
-**只改样式的交办**。代码在 `src/loops/uidesign/fix.ts`（发起、任务书、每轮的范围核对和回退、做完的重查和通知）、`fix-runs.ts`（成员这次交办里交结果的工具）、`fix-http.ts`（接口）；交办主流程只在 `src/agents/code.ts` 加了三处，都只对带 `uidesignFix` 的交办生效。
+**只改样式的交办**。代码在 `src/loops/uidesign/fix.ts`（发起、任务书、每轮的范围核对和回退、做完的重查和通知）、`fix-runs.ts`（成员这次交办里交结果的工具）、`fix-http.ts`（接口）；交办主流程只在 `src/loops/coding/code.ts` 加了三处，都只对带 `uidesignFix` 的交办生效。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -544,7 +544,7 @@ uidesign:
 | 原型出版本时 | 不在这一包，B2 自己调 |
 | 评审时 | 档案 `uidesign-checker`（`plugins/uidesign/agents/checker.md`）和技能 `uidesign-check`：读宿主存下的检查（`uidesign_findings`）、规范的软规则，必要时自己 `uidesign_lint`，分成要改、规范该更新、可以记成例外，用 `submit_review` 交 |
 
-**评审项怎么启用**：不用本人手配。Agent 档案的 frontmatter 可以写 `review`（`label`、`blocks`、`when`），本人没在 `review.checks` 里配这个档案时，它就是一个评审项（`src/agents/review.ts` 的 `offeredChecks`）。`uidesign-checker` 写的条件是：
+**评审项怎么启用**：不用本人手配。Agent 档案的 frontmatter 可以写 `review`（`label`、`blocks`、`when`），本人没在 `review.checks` 里配这个档案时，它就是一个评审项（`src/loops/coding/review/review.ts` 的 `offeredChecks`）。`uidesign-checker` 写的条件是：
 
 ```yaml
 review:
@@ -708,7 +708,7 @@ type Finding = {
 
 ### 8.6 扩展里走查这一页（已实现，X1，2026-12-10）
 
-设计同学打开一个页面，在扩展侧边栏点一下“走查这一页”，就看到哪里不合规范，点一条问题，页面上把那个元素框出来。宿主代码在 `src/loops/uidesign/walk.ts`、`walk-http.ts`，扩展在 `chrome/src/sidepanel/WalkPanel.vue`、`use-walk.ts`、`shared/walk.ts`、`inject/walk-marks.ts`。
+设计同学打开一个页面，在扩展侧边栏点一下“走查这一页”，就看到哪里不合规范，点一条问题，页面上把那个元素框出来。宿主代码在 `src/loops/uidesign/walk.ts`、`walk-http.ts`，扩展在 `chrome/src/sidepanel/walk/WalkPanel.vue`、`use-walk.ts`、`shared/walk.ts`、`inject/walk-marks.ts`。
 
 **入口放在「选择」页顶上的分段（选择 / 走查）**，没有另占导航的一格：
 
@@ -769,7 +769,7 @@ type Finding = {
 
 规范文件的文字作为材料长期查（已实现，2026-12-11）：同一个平台包的 `file` 读取器盯着时按页面存，每页一份 `figma:page/<key>:<页面 id>`，画框分节、文字按阅读顺序、带超链接和评论；读一页用 `page` 读取器。做法和上限见 docs/v2/adapters/connectors.md“Figma 按页面”。材料只有文字、链接和评论，尺寸颜色仍走 `figma_node`。
 
-插件上下文的 `ctx.saveArtifact({ name, data, caption })`（`src/plugins/artifacts.ts`）：有运行时存成这次运行的产物（`src/agents/artifacts.ts` 的 `attachBytes`，带 key 的地址），没有运行时（插件页、外部 Agent）存成调用者的存储文件（`/api/files/<名字>`，和对话里的附件同一处）。单个 20 MB，隔离运行的插件经 rpc 同样能用。
+插件上下文的 `ctx.saveArtifact({ name, data, caption })`（`src/kernel/modules/plugins/artifacts.ts`）：有运行时存成这次运行的产物（`src/kernel/agent/run/artifacts.ts` 的 `attachBytes`，带 key 的地址），没有运行时（插件页、外部 Agent）存成调用者的存储文件（`/api/files/<名字>`，和对话里的附件同一处）。单个 20 MB，隔离运行的插件经 rpc 同样能用。
 
 ### 9.2 写评论和开发资源（已实现，2026-12-10）
 
@@ -778,7 +778,7 @@ type Finding = {
 - **身份**：以对话里这个人的 Figma 连接写。他自己没连、但有人把连接共享给他时，用共享的那条。用共享的连接发的评论，在 Figma 里显示的是连接主人的名字，正文末尾写“（由某某经 omem 发出）”。
 - **不用批准**：评论和开发资源直接写。每次写一条 `audit_events`（`plugin.tool.write`，用共享连接时 `connectionOwner` 记连接的主人，actor 是调用的人）和一条运行状态事件。要拦的话由本人写操作规则。
 - **授权**：账号页多两项功能“写评论”（`comments-write`，`file_comments:write`）、“写开发资源”（`dev-write`，`file_dev_resources:write`）。连接缺这项或 Figma 回 403 时工具报错，有对话时给这个人发授权链接。
-- **共享**（`src/auth/connection-sharing.ts`）：照凭据的出借设置做。平台包声明 `shareable: true` 的平台（现在只有 Figma）才能共享，飞书这类能以本人身份写别处的连接不能。连接的主人在账号页选只给自己 / 指定成员 / 所有成员，存在用户设置 `connectionSharing`（`PUT /api/auth/connections/:provider/sharing`）。成员自己没有这个平台的连接时，`ctx.connection()` 返回共享给他的那条（本人的优先，其余按连接的先后），带 `shared`；他自己有连接（哪怕过期）时不借用。`whenConnected` 的工具对能用共享连接的人开放。
+- **共享**（`src/kernel/identity/connections/connection-sharing.ts`）：照凭据的出借设置做。平台包声明 `shareable: true` 的平台（现在只有 Figma）才能共享，飞书这类能以本人身份写别处的连接不能。连接的主人在账号页选只给自己 / 指定成员 / 所有成员，存在用户设置 `connectionSharing`（`PUT /api/auth/connections/:provider/sharing`）。成员自己没有这个平台的连接时，`ctx.connection()` 返回共享给他的那条（本人的优先，其余按连接的先后），带 `shared`；他自己有连接（哪怕过期）时不借用。`whenConnected` 的工具对能用共享连接的人开放。
 
 这是一条新的以本人或成员身份写的路径，AGENTS.md 的清单在合并时加上。变量的写入（`file_variables:write`，仅企业版）这一轮不做。`connect_request` 仍只读。
 
@@ -841,7 +841,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 检查器（源码检查、规则检查、对照检查、节点配对） | `src/loops/uidesign/check/`，纯函数，不碰数据库 |
 | 档案和技能 | 内置插件 `plugins/uidesign/`（只有清单、`agents/`、`skills/`） |
 | Figma 工具 | `plugins/figma/` |
-| 预览的路径转发、批注脚本、转发层 Mock | `src/server/preview-http.ts`、`src/agents/previews.ts` |
+| 预览的路径转发、批注脚本、转发层 Mock | `src/kernel/preview/preview-http.ts`、`src/kernel/preview/previews.ts` |
 | 扩展 | `chrome/`：页面快照、提给原型或走查、调值面板 |
 | Figma 插件 | 新包 `packages/figma-plugin`；宿主的配对、通道和工具在 `src/loops/uidesign/figma-plugin/` |
 | 网页 | `web/src/modules/uidesign/views/UiDesign*.vue`：规范、原型、检查三页 |
@@ -887,7 +887,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 - **第四批**：D1。它的用处比前面几批小，前三批稳定以后再做。
 - 界面跟着对应的后端走，接口定了就能开始。
 
-会动同一处的地方，合并时留意：`src/agents/tools.ts` 和 `tool-help.ts`（A2、A3、A5、B1、B2 都加工具）、`db.ts` 末尾的迁移（按合并顺序排）、`plugins/figma/server.ts`（A1、C2）、`preview-http.ts`（A4、C1、C4）、`roles/coder.md`（B1）。
+会动同一处的地方，合并时留意：`src/agents/tools.ts` 和 `tool-help.ts`（A2、A3、A5、B1、B2 都加工具）、`db.ts` 末尾的迁移（按合并顺序排）、`plugins/figma/server.ts`（A1、C2）、`preview-http.ts`（A4、C1、C4）、`src/loops/coding/roles/coder.md`（B1）。
 
 ## 13. 已经定的和还要核实的
 

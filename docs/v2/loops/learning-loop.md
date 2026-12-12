@@ -2,7 +2,7 @@
 
 omem 每天从回答、查数、工作文件里提名值得留下的东西，核查后写成页面、记忆、口径和查法。这份文档把整条链路摆在一起看：哪几段已经有了，哪几段是断的，接下来先补什么。各项做到哪一步看 `docs/v2/status.md` 里“学习闭环”一行。
 
-相关的设计：提名和写作 `src/wiki/distill.ts`、回扫 [reply-sweep.md](reply-sweep.md)、回复结果 [reply-outcomes.md](reply-outcomes.md)、评测 [evals.md](evals.md)、重答 [replay.md](replay.md)。
+相关的设计：提名和写作 `src/context/wiki/distill.ts`、回扫 [reply-sweep.md](reply-sweep.md)、回复结果 [reply-outcomes.md](reply-outcomes.md)、评测 [evals.md](evals.md)、重答 [replay.md](replay.md)。
 
 ## 一条链上的六段
 
@@ -72,9 +72,9 @@ omem 每天从回答、查数、工作文件里提名值得留下的东西，核
 
 候选条件是 `opened` 为空且 `opened_other = 0`。整轮候选还检查这轮保留期内的其他检索有没有打开；事项按不同任务去重。实际关联是 `search_log.run_id → reply_outcomes.run_id → task_id → reply_tasks.id`，因为 `reply_tasks.run_id` 存的是回扫运行。
 
-数据页“知识用上了没有”由 `web/src/components/SearchFunnel.vue` 画：三类各一张排行（现有 → 被搜到 → 被打开 → 被引用，行尾占现有的比例）；从没搜到的按类计数、展开成清单，页面和记忆可就地补问法；本人另有“搜了什么都没打开”的摘要和候选清单（查询、时间、运行链接、整轮标记、事项结果）。报告里同样的数不再重复成格子；按人、场景等筛选时不显示这一块。早上“学到了什么”加昨日未打开占比和旧页面从没被搜到的数量，没有对应数据时省略。
+数据页“知识用上了没有”由 `web/src/modules/insights/components/SearchFunnel.vue` 画：三类各一张排行（现有 → 被搜到 → 被打开 → 被引用，行尾占现有的比例）；从没搜到的按类计数、展开成清单，页面和记忆可就地补问法；本人另有“搜了什么都没打开”的摘要和候选清单（查询、时间、运行链接、整轮标记、事项结果）。报告里同样的数不再重复成格子；按人、场景等筛选时不显示这一块。早上“学到了什么”加昨日未打开占比和旧页面从没被搜到的数量，没有对应数据时省略。
 
-入口：`src/search/search-log.ts`、`src/agents/tools.ts` 的搜索和读取工具、`src/agents/runs.ts` 的收尾、`src/loops/insights/search-funnel.ts`。统计仅读检索记录、首次命中、知识元数据和回复小表，不读运行事件。
+入口：`src/context/search/search-log.ts`、`src/agents/tools.ts` 的搜索和读取工具、`src/kernel/agent/run/runs.ts` 的收尾、`src/loops/insights/search-funnel.ts`。统计仅读检索记录、首次命中、知识元数据和回复小表，不读运行事件。
 
 ### C. 没搜到的回头补（已实现，2026-12-05）
 
@@ -112,7 +112,7 @@ add_asks 在该角色里必须带 lead，宿主检查线索归属、同空间和
 
 角色精确工具清单：search、scan、read_source、source_outline、list_sources、read_findings、list_pages、read_page、recall、read_run、read_conversation，以及 add_asks、nominate_distill、settle_leads 三个写入工具。
 
-入口：`src/wiki/miss-leads.ts`、`src/wiki/miss-scout.ts`、`src/wiki/distill.ts`、`roles/miss-scout.md`、`src/agents/tools.ts`、`src/cli-miss-scout.ts`。
+入口：`src/context/wiki/miss-leads.ts`、`src/context/wiki/miss-scout.ts`、`src/context/wiki/distill.ts`、`src/context/wiki/roles/miss-scout.md`、`src/agents/tools.ts`、`src/app/cli/miss-scout.ts`。
 
 ### D. 没用上的回头改（依赖 B）
 
@@ -148,4 +148,4 @@ add_asks 在该角色里必须带 lead，宿主检查线索归属、同空间和
 - 旧页面和旧记忆的问法补写要不要开，一晚补多少（花便宜模型的额度）。
 - 重答和知识回归要不要打开、用哪两个模型。
 - （已做，2026-12-05）写作、核查、补提名的批次上限都可以在 设置 → 检索与记忆 里改（配置 `wiki.distill`），默认值不变。口径类要不要单独用便宜模型并行还没做。
-- （已定，2026-12-05）记忆的写法放宽：团队里别人也用得上的经验也记，记在材料所在的空间。写法在 `roles/_common.md` 的“怎么写记忆”。
+- （已定，2026-12-05）记忆的写法放宽：团队里别人也用得上的经验也记，记在材料所在的空间。写法在 `src/kernel/agent/roles/_common.md` 的“怎么写记忆”。

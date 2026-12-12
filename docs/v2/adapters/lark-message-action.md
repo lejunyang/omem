@@ -1,6 +1,6 @@
 # 飞书消息快捷操作：在消息上直接交给助手
 
-状态：2026-12-06 已实现（`src/channels/lark-message-action.ts`、`web/src/lark/MessageAction.vue`），测试用假的飞书客户端，没在飞书真机上试过。
+状态：2026-12-06 已实现（`src/adapters/channels/lark/bot/lark-message-action.ts`、`web/src/lark/MessageAction.vue`），测试用假的飞书客户端，没在飞书真机上试过。
 
 本人在飞书里看到一条或几条消息要处理时，现在的做法是合并转发给机器人，再补一句要做什么。消息快捷操作让这一步变成：在消息上点“更多 → omem”，右侧边栏打开 omem 的一页，里面已经带着选中的消息，写一句要做什么就交出去。转发丢掉的东西（消息在哪个群、原消息 id、前后文）这条路都拿得到。
 

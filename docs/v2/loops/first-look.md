@@ -8,11 +8,11 @@
 
 入口有四个：规则的 Agent 动作、关注、持续跟进的规则，以及有人找你（设置 `mentions.firstLook`）。这一层原来叫“先看一眼”，2026-11-28 改名“帮你回复”；运行种类、角色、设置键（`first-look`、`firstLook`）不变。
 
-宿主只做数据、调度和权限：查什么、怎么答由 Agent 判断（`roles/first-look.md`），宿主不替模型拼规则。
+宿主只做数据、调度和权限：查什么、怎么答由 Agent 判断（`src/loops/rules/roles/first-look.md`），宿主不替模型拼规则。
 
 ## 预查库
 
-代码在 `src/rules/probes.ts`，存在 `kv` 表（键 `rule-probe:<名字>`），不加新表。每个预查有：
+代码在 `src/loops/rules/probes/probes.ts`，存在 `kv` 表（键 `rule-probe:<名字>`），不加新表。每个预查有：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -27,17 +27,17 @@
 **安全线**
 
 - 只有本人能保存、修改、删除预查（`saveProbe` / `deleteProbe` 的 `actor` 必须是本人，HTTP 接口也只给本人）。Agent 只能用 `propose_probe` 提议，本人在卡片上看完整代码后点“保存”才进库。规则里引用的预查必须已在库里，保存规则时检查。
-- 执行沿用规则脚本的 `execScript`（`src/rules/script.ts`，从 `runScript` 抽出，没有另写一份）：在数据目录 `rules/scripts/<运行>` 里跑，跑完删掉；环境只带 PATH、HOME、语言、临时目录，拿不到 omem 的密钥和令牌；超时杀掉；命令门禁照旧。
+- 执行沿用规则脚本的 `execScript`（`src/loops/rules/script.ts`，从 `runScript` 抽出，没有另写一份）：在数据目录 `rules/scripts/<运行>` 里跑，跑完删掉；环境只带 PATH、HOME、语言、临时目录，拿不到 omem 的密钥和令牌；超时杀掉；命令门禁照旧。
 - 事件以 JSON 交给脚本：标准输入和环境变量 `OMEM_EVENT`，捕获组另在 `OMEM_CAPTURES`，预查名在 `OMEM_PROBE`；消息内容不拼进代码或命令行。
 - 每次执行是一个 `probe` 运行（运行页能看到输出、退出码和耗时），挂在帮你回复或规则触发下面。
 - 失败、超时或跳过不挡后面：结果里写“失败 / 超时 / 不匹配”，后面的模型当作没有这条信息。
 - 输出交给后面时截短（单条 4000 字，帮你回复里 3000 字），放进 ```` ```text ```` 代码块（输出里的三个反引号换掉），所以在卡片、通知、模型材料里都不会被当成 Markdown 或 HTML。
 
-**提议**：`propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?)`，只有本人的助手能用。宿主私聊本人一张卡片（完整代码、为什么提），点“保存”以本人名义存入（`via: "proposal"`），点“不要”记进 `items/choices.ts`（种类 `probe`，按名字），以后同名的不再提；库里已有同名的直接拒绝。主助手的角色说明里写了什么时候提（`roles/assistant.md`「一类会反复发生的事」）。
+**提议**：`propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?)`，只有本人的助手能用。宿主私聊本人一张卡片（完整代码、为什么提），点“保存”以本人名义存入（`via: "proposal"`），点“不要”记进 `items/choices.ts`（种类 `probe`，按名字），以后同名的不再提；库里已有同名的直接拒绝。主助手的角色说明里写了什么时候提（`src/loops/chat/roles/assistant.md`「一类会反复发生的事」）。
 
 ## 帮你回复
 
-运行种类 `first-look`（`src/rules/first-look.ts` 的 `firstLookRun`），角色 `first-look`（`roles/first-look.md`）：只读工具（`search`、`scan`、`read_source`、`read_page`、`recall`、`read_conversation`），必须用交结果的 `first_look_outcome(outcome, text, evidence?, next?)` 结束（在 `ROLE_TOOLS` 里，只给这个角色）。
+运行种类 `first-look`（`src/loops/rules/listen/first-look.ts` 的 `firstLookRun`），角色 `first-look`（`src/loops/rules/roles/first-look.md`）：只读工具（`search`、`scan`、`read_source`、`read_page`、`recall`、`read_conversation`），必须用交结果的 `first_look_outcome(outcome, text, evidence?, next?)` 结束（在 `ROLE_TOOLS` 里，只给这个角色）。
 
 **选哪个 AI**（`firstLookAI`）：
 
@@ -64,7 +64,7 @@
 
 ### 关注
 
-关注的设置（`knobs`）新增同样三项：`firstLook`、`probes`、`firstTo`。打开后（`src/channels/listen-first-look.ts`）：
+关注的设置（`knobs`）新增同样三项：`firstLook`、`probes`、`firstTo`。打开后（`src/loops/intake/listen-first-look.ts`）：
 
 - 消息照旧进这一批，同时排一个帮你回复，**不等这一批的窗口**。同一关注、同一个群 20 秒内到的消息并成一次看（`LISTEN_MERGE_MS`，固定窗口，不往后推）；已经在跑的那次不再并入，之后到的等下一次。选 20 秒是为了把“连发三条说一件事”并起来，又不让第一条等太久。
 - 帮你回复开始时：关注已停或关掉了帮你回复就交回；这一批已经开始处理这几条就让开；然后有决策模型时先做和这一批一样的预筛（`prefilterBatch`），不用看就交回这一批照常处理；再跑预查和快模型。
@@ -79,7 +79,7 @@
 
 ### 有人找你
 
-设置 → 代你回复 → 有人找你 的“先帮你回复”（`mentions.firstLook`，默认关）。没有关注接手的群里有人 @ 本人、或私聊本人，分诊（`mentions/triage.ts`）认为值得查时，原来直接交给主助手（或分诊选的 Agent 档案）；打开后先排一次帮你回复（`src/mentions/first-look.ts`）：
+设置 → 代你回复 → 有人找你 的“先帮你回复”（`mentions.firstLook`，默认关）。没有关注接手的群里有人 @ 本人、或私聊本人，分诊（`mentions/triage.ts`）认为值得查时，原来直接交给主助手（或分诊选的 Agent 档案）；打开后先排一次帮你回复（`src/loops/mentions/first-look.ts`）：
 
 - 快模型读分诊整理的材料：前后的聊天作为“前后的讨论”，发送人、分诊说明、相关的在办事项、记忆和页面、本人以往回不回、相近的案例、有人找你的经验作为说明；读得到本人所有空间，和处理者一样。不跑预查。
 - `answered`：发有人找你的提醒，标题和简短提醒一样（“小王 在「项目 A 讨论群」找你：…”，冒号后面是它交的 `point`，没交用分诊的要点），正文是原消息和依据（`evidence` 原样成段放，不再切成一条条，末尾不放原消息链接，卡片上有“打开原消息”）；本人打开了“替你回复对方”时，结论作为拟好的回复放在同一张卡片下面（和处理者拟的草稿同一张卡片、同一条发送路径），设置是“自动”也只拟草稿，本人点了才发；关着时结论写进提醒正文。草稿和本人怎么处理它照常记进回复样本（`reply_samples.handle_run` 是这次帮你回复）。
@@ -151,7 +151,7 @@
 
 ## HTTP 接口
 
-都要登录；“本人”指系统主人（`OWNER`），在 `src/auth/routes.ts` 和处理函数里各查一次。
+都要登录；“本人”指系统主人（`OWNER`），在 `src/kernel/identity/routes.ts` 和处理函数里各查一次。
 
 | 方法和路径 | 参数 | 返回 | 谁能调 |
 | --- | --- | --- | --- |

@@ -73,7 +73,7 @@ node scripts/eval-retrieval.ts … --vector-only | --fts-weight 0.3
 | 标题对照（12 条） | 无 | 96.92 | 100.00 | 95.83 |
 | 标题对照（12 条） | 有 | 96.92 | 100.00 | 95.83 |
 
-合成集跑真实全文检索，不用模型、向量或重排。问法和查询是人为编写的词汇回归样本，提升只对应这些样本；真实问法向量的召回质量尚待另测。向量去重、最高分、空间隔离、清空重算和无问法分数一致性由 `test/asks-search.test.ts` 验证。
+合成集跑真实全文检索，不用模型、向量或重排。问法和查询是人为编写的词汇回归样本，提升只对应这些样本；真实问法向量的召回质量尚待另测。向量去重、最高分、空间隔离、清空重算和无问法分数一致性由 `test/kernel/asks/asks-search.test.ts` 验证。
 
 本次使用的命令如下。公开数据可按本节前面的下载命令取得，复制到对应路径，前后分别使用独立的 `--home`。
 
@@ -101,7 +101,7 @@ node scripts/eval-asks.ts
 
 结论：重排前 20 篇就够（20 / 30 / 50 相差不到 0.5），加了重排后第一阶段用哪个向量模型差得不多。Qwen3 的两个重排模型不比 bge-reranker-v2-m3 好，0.6B 慢 4 倍，4B 慢 10 倍。所以内置 bge-reranker-v2-m3（`onnx-community/bge-reranker-v2-m3-ONNX` 的 q8 ONNX，osdk 别名 `rerank-m3`）。
 
-omem 自己的实现（`src/search/rerank.ts`，transformers.js q8，CPU：i9-13900HX，onnxruntime 默认线程），bge-small-zh 融合后重排前 20 篇：
+omem 自己的实现（`src/context/search/rerank.ts`，transformers.js q8，CPU：i9-13900HX，onnxruntime 默认线程），bge-small-zh 融合后重排前 20 篇：
 
 | 片段长度 | nDCG@10 | Recall@10 | Recall@50 | MRR@10 | 每问平均 |
 | --- | --- | --- | --- | --- | --- |
@@ -122,7 +122,7 @@ node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/
 
 ### 向量图索引对照（2026-12-10）
 
-一万片段以上的空间改用 HNSW 图索引（usearch，`src/search/vector-graph.ts`）之后，和原来的逐条比对对照。图的参数来自本机最大空间上的预测：100 万个 1024 维 bge-m3 向量，用检索日志里 133 个命中过这个空间的真实问题，比较向量一路的前 60 条和逐条比对的结果。
+一万片段以上的空间改用 HNSW 图索引（usearch，`src/context/search/vectors/vector-graph.ts`）之后，和原来的逐条比对对照。图的参数来自本机最大空间上的预测：100 万个 1024 维 bge-m3 向量，用检索日志里 133 个命中过这个空间的真实问题，比较向量一路的前 60 条和逐条比对的结果。
 
 | 做法 | 每问 | 前 60 条找回 | 前 10 条找回 |
 | --- | --- | --- | --- |
@@ -312,7 +312,7 @@ VCP 的门控（`《《日记本》》`）是整本日记本一个开关：查�
 
 改动：向量按空间存成一块 int8 量化矩阵（每个向量一个缩放系数），不同空间组合共用同一份；新嵌入的片段直接追加；删除的片段打标记，过多时惰性重建；服务启动后后台预加载。量化对质量的影响（T2 400 题）：纯向量 nDCG@10 87.25 → 87.13，默认融合 86.76 → 86.62。
 
-判断：全文检索到百万级片段仍可用；暴力向量检索在约 50 万片段以内可接受（全空间查询约 1 秒）。再往上需要 ANN：`src/search/vectors.ts` 的 `VectorIndex` 接口就是为 sqlite-vec / Qdrant / pgvector 留的口子。日常检索默认只查当前空间，跨空间（`space: "*"`）才扫全部。
+判断：全文检索到百万级片段仍可用；暴力向量检索在约 50 万片段以内可接受（全空间查询约 1 秒）。再往上需要 ANN：`src/context/search/vectors/vectors.ts` 的 `VectorIndex` 接口就是为 sqlite-vec / Qdrant / pgvector 留的口子。日常检索默认只查当前空间，跨空间（`space: "*"`）才扫全部。
 
 
 ## 慢检索治理对照（2026-11-05）

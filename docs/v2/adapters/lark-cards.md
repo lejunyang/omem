@@ -10,7 +10,7 @@
 
 Agent 不写卡片 JSON。它交出组件块，只做几个判断：这条结论是什么性质（达成、需要关注、故障），哪个指标越少越好，数据适合哪种图。版式、颜色、间距由宿主决定：
 
-- 飞书：`src/channels/lark-ui.ts` 把组件块画成卡片 2.0 的元素。
+- 飞书：`src/adapters/channels/lark/cards/lark-ui.ts` 把组件块画成卡片 2.0 的元素。
 - 网页、插件页：`packages/plugin-sdk/blocks.ts` 画成 HTML 和 SVG。
 - 其他渠道：`viewText` 的文字版加网页链接。
 

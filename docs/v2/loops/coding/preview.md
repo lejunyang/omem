@@ -1,6 +1,6 @@
 # 交办工作区的预览
 
-交办在 omem 所在机器（常驻服务器）的工作区里写代码，本人想看页面效果时，要么等推送后在别处起服务，要么登上那台机器。预览让本人在交办视图里点一下，就在那次交办的工作区里起服务，在自己电脑的浏览器里打开。实现在 `src/agents/previews.ts`（起停、认端口）、`src/core/listening.ts`（进程树与端口）、`src/server/preview-http.ts`（接口与隧道）、`src/core/preview-forward.ts`（本机转发），页面是 `web/src/components/WorkPreview.vue`。
+交办在 omem 所在机器（常驻服务器）的工作区里写代码，本人想看页面效果时，要么等推送后在别处起服务，要么登上那台机器。预览让本人在交办视图里点一下，就在那次交办的工作区里起服务，在自己电脑的浏览器里打开。实现在 `src/kernel/preview/previews.ts`（起停、认端口）、`src/kernel/base/listening.ts`（进程树与端口）、`src/kernel/preview/preview-http.ts`（接口与隧道）、`src/kernel/preview/preview-forward.ts`（本机转发），页面是 `web/src/modules/work/components/WorkPreview.vue`。
 
 ## 用法
 
@@ -63,7 +63,7 @@
 - **两种可以都开**：各管各的预览，本机转发（上一节）也照常能用。
 - **谁能开、链接怎么给**：两种完全一样，见下面“谁能开”。交办视图的“复制给别人的链接”、钥匙链接、原型的场景链接和版本消息自动用对应的地址。
 
-实现在 `src/server/preview-open.ts`（两种端口共用的转发、鉴权和挂钩）、`src/server/preview-direct.ts`（直通端口的监听）、`src/server/preview-rewrite.ts`（改写回复里的地址）、`src/agents/preview-access.ts`（票、钥匙链接、cookie、给别人的地址）、`src/agents/preview-hooks.ts`（挂钩）。
+实现在 `src/kernel/preview/preview-open.ts`（两种端口共用的转发、鉴权和挂钩）、`src/kernel/preview/preview-direct.ts`（直通端口的监听）、`src/kernel/preview/preview-rewrite.ts`（改写回复里的地址）、`src/kernel/preview/preview-access.ts`（票、钥匙链接、cookie、给别人的地址）、`src/kernel/preview/preview-hooks.ts`（挂钩）。
 
 ### 怎么开预览端口
 
@@ -126,12 +126,12 @@
 
 ### 隔离
 
-预览页里跑的是 Agent 写的代码，不能让它用上看的人的 omem 登录。下面每条两种端口都做，测试在 `test/preview-open.test.ts`、`test/preview-direct.test.ts`：
+预览页里跑的是 Agent 写的代码，不能让它用上看的人的 omem 登录。下面每条两种端口都做，测试在 `test/kernel/preview/preview-open.test.ts`、`test/kernel/preview/preview-direct.test.ts`：
 
 - **单独的端口**：转发放在 `preview.port` 上，那里只有 `/pv/*`，没有任何 `/api`；直通端口上所有路径都转给开发服务（`/api/…` 是项目自己的接口），omem 的接口一个都没有，带 omem 登录也只得到 403 说明页。
 - **转发前去掉**：名字以 `omem` 开头的 cookie（登录 `omem_sid`、预览自己的 `omem_pv_*` 等）、`Authorization`、`Proxy-Authorization`、浏览器带来的 `X-Forwarded-*`。`Host` 和 `Origin` 换成 `localhost:<端口>`（Vite 等开发服务会拦不认识的主机名）。
 - **开发服务的 cookie 留在预览里**：回来的 `Set-Cookie` 去掉 `Domain`，`Path` 放到 `/pv/<id>/` 下面（直通端口上别的端口设的放到 `/~<端口>/` 下）；名字以 `omem` 开头的丢掉。跳转地址指回开发服务自己的，换成预览路径或直通地址。
-- **主站这一侧**：cookie 不分端口，浏览器会把 omem 的登录 cookie（`HttpOnly; SameSite=Lax; Path=/`）也带给预览端口，也会在预览页的脚本向主站发请求时带上（同一站点）。所以预览端口或直通端口开着时：来源（`Origin`）是预览端口或直通端口范围里任一端口的请求不算同源，写请求被拒，本机免登录也不给；`Sec-Fetch-Site: same-site` 且不是页面跳转的请求不认登录 cookie（`src/server/origin.ts` 的 `previewSibling`、`noteDirectPorts`，整段范围都算，不管那个端口此刻有没有在监听）。预览页的脚本读不到 `HttpOnly` 的登录 cookie，也拿不到主站接口的回复（主站不发 CORS 头）。
+- **主站这一侧**：cookie 不分端口，浏览器会把 omem 的登录 cookie（`HttpOnly; SameSite=Lax; Path=/`）也带给预览端口，也会在预览页的脚本向主站发请求时带上（同一站点）。所以预览端口或直通端口开着时：来源（`Origin`）是预览端口或直通端口范围里任一端口的请求不算同源，写请求被拒，本机免登录也不给；`Sec-Fetch-Site: same-site` 且不是页面跳转的请求不认登录 cookie（`src/kernel/http/origin.ts` 的 `previewSibling`、`noteDirectPorts`，整段范围都算，不管那个端口此刻有没有在监听）。预览页的脚本读不到 `HttpOnly` 的登录 cookie，也拿不到主站接口的回复（主站不发 CORS 头）。
 
 已知并接受的两点（本人 2026-12-10：预览页不会做什么破坏，和 omem 同一个域名也可以，不用为它另配域名）：
 
@@ -146,7 +146,7 @@
 
 ### 挂钩（给之后的批注脚本和转发层 Mock）
 
-`src/agents/preview-hooks.ts` 有两种注册函数，默认一个都没有：
+`src/kernel/preview/preview-hooks.ts` 有两种注册函数，默认一个都没有：
 
 - `registerPreviewRequestHook(name, hook)`：请求转给开发服务之前，挂钩可以直接回（状态、头、正文）；第一个回了的生效。能读请求体（一次，最多 2 MB），没人回时开发服务收到同样的字节。只管 HTTP，WebSocket 照常转。
 - `registerPreviewHtmlHook(name, hook)`：GET、200、`text/html` 的页面，把各挂钩返回的片段插在 `<head>` 后面（没有 `<head>` 时插在 `<html>` 或 doctype 后面）。gzip、deflate、br 压缩的先解压再发（去掉 `Content-Encoding` 和 `Content-Length`），别的编码原样转、不插。页面按流转发，只扣住开头直到找到 `<head>`（最多 64 KB），流式渲染的页面不会被整页缓存。页面自己的 CSP 不许内联脚本时，插进去的脚本会被浏览器拦，这要挂钩自己处理（比如用带 nonce 的外链）。

@@ -6,7 +6,7 @@
 
 ## 一、工作分支与工作区（已实现）
 
-以前的做法：交办在独立 worktree 里改，改动保持“未提交”，完了由本人“应用”成目标分支上的未提交修改，再在网页上提交、推送；复用工作区要在设置里填个数、填目录、开“在主目录里改”。实际用下来：几轮的改动堆在一起不好回溯，应用、提交两步手动，主目录要等应用才看得到，设置项多且容易填错。现在改成每个交办一条工作分支，Agent 自己提交，工作区由 omem 自动管（`src/agents/code-branch.ts`、`workspaces.ts`）。
+以前的做法：交办在独立 worktree 里改，改动保持“未提交”，完了由本人“应用”成目标分支上的未提交修改，再在网页上提交、推送；复用工作区要在设置里填个数、填目录、开“在主目录里改”。实际用下来：几轮的改动堆在一起不好回溯，应用、提交两步手动，主目录要等应用才看得到，设置项多且容易填错。现在改成每个交办一条工作分支，Agent 自己提交，工作区由 omem 自动管（`src/loops/coding/branch/code-branch.ts`、`workspaces.ts`）。
 
 ### 分支
 
@@ -44,7 +44,7 @@
 
 借用的细节没变：租约是工作区自己 git 目录里的 `omem-lease.json`，运行在 `runs/<id>/work/<空间>` 得到一个指向它的链接（Windows 用 junction），租约只在链接存在且指向它时有效。设置在“设置 → 空间 → 编辑”（仓库空间），那里只有仓库目录（可换目录）、准备命令和各工作区的状态。接口是 `GET /api/spaces/:id/workspaces`，助手用 `set_code_workspaces`（只设准备命令）。
 
-清理（`clean_code_runs`，`src/agents/code-cleanup.ts`）：先列出没确认（或没应用）也没丢弃、工作区还在的交办，旧交办的接收工作区（要求时才列），以及 `runs/` 下没有对应交办的遗留 worktree。本人同意后，按运行 id 只处理这些。进行中的不列入。
+清理（`clean_code_runs`，`src/loops/coding/code-cleanup.ts`）：先列出没确认（或没应用）也没丢弃、工作区还在的交办，旧交办的接收工作区（要求时才列），以及 `runs/` 下没有对应交办的遗留 worktree。本人同意后，按运行 id 只处理这些。进行中的不列入。
 
 同一仓库的另一份目录（`connect_repository`）：按 `git remote` 认。https 和 ssh 两种写法、大小写、`.git` 后缀都算同一个。已有空间时不新建，返回那个空间。`relink: true` 或设置页的“换目录”把空间改关联到新目录（`repo-relink.ts`）：进行中的交办拒绝；没确认的交办先列出来，本人同意丢弃后再换；omem 自建的工作区随旧仓库删掉。
 
@@ -59,7 +59,7 @@
 - 本机：`vscode://file/<工作区路径>`
 - 远程设备：`vscode://vscode-remote/ssh-remote+<SSH 主机别名><工作区路径>`，要先在 `~/.ssh/config` 里能连上；需要跳板的用 `ProxyJump`。
 
-编码运行的页头有“在 VS Code 中打开”（`web/src/components/OpenInIde.vue`、`lib/ide.ts`）。`GET /api/runs/:id/folders`（只对本人）给出能打开的目录：工作区还在时是工作区的真实路径（复用工作区就是那个目录，VS Code 的 Git 面板直接认得它），应用后是接收位置；还带上 `local`（请求来自本机回环且没带令牌，网页就在这台机器上）和这台机器的主机名。
+编码运行的页头有“在 VS Code 中打开”（`web/src/modules/coding/components/OpenInIde.vue`、`lib/ide.ts`）。`GET /api/runs/:id/folders`（只对本人）给出能打开的目录：工作区还在时是工作区的真实路径（复用工作区就是那个目录，VS Code 的 Git 面板直接认得它），应用后是接收位置；还带上 `local`（请求来自本机回环且没带令牌，网页就在这台机器上）和这台机器的主机名。
 
 - 网页在本机：直接用本地链接。
 - 网页在别的电脑上（局域网链接、`omem peer open`）：第一次点时要填这台机器在那台电脑上的 SSH 主机名，存在那台电脑的浏览器里，按 omem 机器的主机名区分。主机名是看的人那边 `~/.ssh/config` 里的名字，所以不放在 omem 的配置里。
@@ -71,26 +71,26 @@
 
 ### 网页版 VS Code（已实现）
 
-用官方的 `code serve-web`，鉴权全由 omem 做（`src/server/ide-web.ts`）。编码运行的“在 VS Code 中打开”里一直有“网页版 VS Code”这一项（只对本人，不另设开关）。选它时齿轮面板里显示 omem 那台机器上要用的 VS Code 命令行（`GET /api/ide/cli`：配置的 `ide.web.command`，或自动找到的路径），可以就地填路径（存进配置）；找不到时面板里提示，打开时返回一句说明。
+用官方的 `code serve-web`，鉴权全由 omem 做（`src/adapters/remote/ide/ide-web.ts`）。编码运行的“在 VS Code 中打开”里一直有“网页版 VS Code”这一项（只对本人，不另设开关）。选它时齿轮面板里显示 omem 那台机器上要用的 VS Code 命令行（`GET /api/ide/cli`：配置的 `ide.web.command`，或自动找到的路径），可以就地填路径（存进配置）；找不到时面板里提示，打开时返回一句说明。
 
-- **启动**：第一次用到时启动 `serve-web --host 127.0.0.1 --port <随机空闲端口> --connection-token <随机> --server-base-path /ide`，数据放在数据目录的 `ide/`，所有项目共用。CLI 依次找 `ide.web.command`、`code-tunnel`（桌面版 `code` 旁边的那个 CLI 本体；Windows 上的 `code.cmd` 会启动桌面程序）、`code`（服务器上的独立 CLI）。已有完整缓存时带 `--commit-id` 复用最近下载好的版本，不因打开项目或重启而追最新版本；缺少 Node、入口或启动脚本的目录和 `.staging` 不算完整版本。没有完整缓存时由 omem 自己下载（`src/server/ide-download.ts`）：serve-web 自己下载时把包放在内存里，几分钟里看不到进度（Windows 包约 200 MB）。omem 向更新服务（`ide.web.updateUrl`，默认 `https://update.code.visualstudio.com`）查这台机器的最新稳定版，流式下载、按公布的 SHA-256 校验，解压（Windows 用系统的 bsdtar 读 zip）到 `ide/cli/serve-web/<提交>/`，serve-web 再用 `--commit-id` 运行它。等待页每秒读 `/ide/__omem/server-download` 显示已下载 / 总大小、速度和剩余时间，解压时提示，好了自动进入；失败显示原因和“重新下载”（POST 同一地址）。已有完整版本时直接进入；serve-web 启动一分钟后（之后每天最多一次，记在 `ide/update-check.json`）在后台下载新版本，下次启动 serve-web 时使用，不再运行的旧版本随后删掉。`ide.web.updateUrl: "off"` 时交回 serve-web 自己下载，等待页只显示已等待的时间。
+- **启动**：第一次用到时启动 `serve-web --host 127.0.0.1 --port <随机空闲端口> --connection-token <随机> --server-base-path /ide`，数据放在数据目录的 `ide/`，所有项目共用。CLI 依次找 `ide.web.command`、`code-tunnel`（桌面版 `code` 旁边的那个 CLI 本体；Windows 上的 `code.cmd` 会启动桌面程序）、`code`（服务器上的独立 CLI）。已有完整缓存时带 `--commit-id` 复用最近下载好的版本，不因打开项目或重启而追最新版本；缺少 Node、入口或启动脚本的目录和 `.staging` 不算完整版本。没有完整缓存时由 omem 自己下载（`src/adapters/remote/ide/ide-download.ts`）：serve-web 自己下载时把包放在内存里，几分钟里看不到进度（Windows 包约 200 MB）。omem 向更新服务（`ide.web.updateUrl`，默认 `https://update.code.visualstudio.com`）查这台机器的最新稳定版，流式下载、按公布的 SHA-256 校验，解压（Windows 用系统的 bsdtar 读 zip）到 `ide/cli/serve-web/<提交>/`，serve-web 再用 `--commit-id` 运行它。等待页每秒读 `/ide/__omem/server-download` 显示已下载 / 总大小、速度和剩余时间，解压时提示，好了自动进入；失败显示原因和“重新下载”（POST 同一地址）。已有完整版本时直接进入；serve-web 启动一分钟后（之后每天最多一次，记在 `ide/update-check.json`）在后台下载新版本，下次启动 serve-web 时使用，不再运行的旧版本随后删掉。`ide.web.updateUrl: "off"` 时交回 serve-web 自己下载，等待页只显示已等待的时间。
 - **入口**：页面上是一个普通链接 `/api/ide/open?folder=<路径>`（不在本机时带令牌查询参数，和下载链接一样），新标签页打开。它只对本人开放：启动 serve-web，给浏览器一个 `Path=/ide`、HttpOnly 的会话 cookie，再跳到 `/ide/?folder=…`（Windows 路径换成 `/e:/…`）。
 - **代理**：`/ide` 下的 HTTP（不解析请求体）和 WebSocket 升级都原样转给 serve-web。放行条件：会话 cookie 有效；或带本人令牌（经 `peer open` 转发来的）；或本人的登录（多人登录打开、在配置的网页地址上打开，比如常驻服务器的内网 IP：登录 cookie 属于本人，且不是只能绑定登录方的受限登录）；或请求来自本机回环、没带令牌且 omem 没配令牌（和 API 的本机信任一致）。靠 cookie 放行的都要求 Origin 与浏览器访问的地址一致，别的网站借 cookie 开 WebSocket 不行。转发时去掉 omem 的 cookie（`/ide` 会话和登录）和 Authorization，加上 serve-web 认的 `vscode-tkn` cookie，所以 connection token 不出 omem。`/ide` 会话在内存里：omem 重启后、直接打开 `/ide` 地址（书签、VS Code 重新加载窗口）时只剩登录，所以登录本身也放行；没开多人登录时，omem 重启后从网页重新点一次。浏览器没登录时页面给出登录入口。
 - **浏览器安全上下文**：`http://<内网 IP>` 不是安全上下文，浏览器没有 `crypto.subtle`。新版 VS Code 握手前要用它解密签名模块 vsda（WebAssembly，用构建 `product.json` 的 `serverLicense` 逐段取 AES-256-CBC 的密钥和 IV），解不开就报 `Unauthorized client refused`。omem 在工作台页面的配置后面插一段脚本（`/ide/__omem/plain-context.js`）：只在非安全上下文生效，把配置里的 `serverLicense` 置空（VS Code 就不再自己解密），再把对 `vsda_bg.wasm` 的请求换成 `/ide/__omem/vsda.wasm?commit=<提交>`，由 omem 用同样的办法在服务端解密后给出（按提交缓存在内存里，`no-store`）。HTTPS 和 localhost 下脚本什么都不做。限制：Markdown 预览、扩展的面板这类 webview 也要 `crypto.subtle`，在 http 地址下仍打不开，要用时走 HTTPS（内置 HTTPS：配置 `"https": {"port": 4443, "selfSigned": true}` 后重启并让浏览器信任证书）或经 `omem peer open` 的 localhost 地址。
 - **工作区信任**：VS Code 记住的信任存在浏览器里、按路径算，每个新工作区都会再问一次。打开的文件夹是编码交办自己的目录（`codeRunsAt` 认得出的工作区或应用后的接收位置）时，代理把页面配置里的 `enableWorkspaceTrust` 改成 `false`，直接按已信任打开；别的文件夹照常进受限模式。`ide.web.trustCodeFolders: false` 关掉。
-- **进程**：serve-web 不随 omem 退出，omem 重启后接着用同一个，开着的窗口自己连回（`src/server/ide-process.ts`）。
-  - **启动**：经一个马上退出的启动器（`src/server/ide-launch.ts`，和 Agent 宿主同一个做法）脱离 omem 的进程树启动，PM2 重启 omem 时结束整棵进程树也碰不到它；输出写进 `ide/serve-web.log`。
+- **进程**：serve-web 不随 omem 退出，omem 重启后接着用同一个，开着的窗口自己连回（`src/adapters/remote/ide/ide-process.ts`）。
+  - **启动**：经一个马上退出的启动器（`src/adapters/remote/ide/ide-launch.ts`，和 Agent 宿主同一个做法）脱离 omem 的进程树启动，PM2 重启 omem 时结束整棵进程树也碰不到它；输出写进 `ide/serve-web.log`。
   - **记录**：进程号、端口、connection token、运行的提交、用的 CLI、给它的环境（omem 地址、令牌、数据目录）的摘要记在 `ide/serve-web.json`（0600）。token 照旧每次启动随机生成，只在这个文件和 omem 的内存里。
   - **接着用**：omem 启动后第一次用到 `/ide` 时读这个记录：进程还在、命令行确实是那个端口上的 serve-web、端口能连上、提交、CLI 和环境摘要都没变，就用它的端口和 token；否则结束它（命令行对得上才动）再起一个新的。接着用时不重装 omem 插件，下次起新的 serve-web 时才换。
   - **停止**：只有 `omem service stop` 结束它（PM2 停掉 omem 之后）。前台跑的 `omem serve` 退出后它也留着，下次启动接着用。
   - 2026-12-08 以前的 omem 退出时会结束 serve-web，记在 `ide/serve-web.pid`；这个文件还在时，启动前照旧先结束遗留的那个（核对命令行确实是带 connection token 的 serve-web 才动）。WebSocket 任一端断开就关掉两端。
   - 以前每次部署（`peer call <设备> update`）都会换一个 token 不同的 serve-web，开着的窗口重连时服务端回 `Unauthorized client refused: auth mismatch`，VS Code 弹“无法重新连接。请重新加载窗口。”。现在部署时窗口只显示“正在尝试重新连接”，omem 回来后自己接上；换了服务端版本、CLI 或 omem 的地址、令牌时仍要重新加载一次。
-- **经 `omem peer open`**：`/ide` 和 `/api/ide/open` 不走 fetch 式的转发（它跟随跳转、只转部分请求头、不转 WebSocket），而是原样转发（`src/core/peer-tunnel.ts`）：本机的 `peer open` 把请求连同 WebSocket 升级发给路上第一台直连的设备，带配对令牌；中间设备在 `/api/peers/<id>/ide…` 上同样原样转给下一台（升级请求不经过钩子，单独核对本人令牌，最多 4 跳）。目标设备上本人令牌也能进 `/ide`。所以常驻服务器经中转也能用网页版。
+- **经 `omem peer open`**：`/ide` 和 `/api/ide/open` 不走 fetch 式的转发（它跟随跳转、只转部分请求头、不转 WebSocket），而是原样转发（`src/kernel/peers/peer-tunnel.ts`）：本机的 `peer open` 把请求连同 WebSocket 升级发给路上第一台直连的设备，带配对令牌；中间设备在 `/api/peers/<id>/ide…` 上同样原样转给下一台（升级请求不经过钩子，单独核对本人令牌，最多 4 跳）。目标设备上本人令牌也能进 `/ide`。所以常驻服务器经中转也能用网页版。
 - **地址**：serve-web 按请求的 Host 告诉浏览器 WebSocket 连哪里，omem 转发时要把 Host 改成它的回环端口，所以另带 `X-Forwarded-Host`（浏览器实际用的地址，经 `peer open` 时由第一跳加上、之后各跳不改）。少了它，浏览器会去连 `127.0.0.1:<serve-web 端口>`：在 omem 那台机器上碰巧能连上，换一台就是 1006 断开。
 - **开发**：Vite 的 `/ide` 代理开了 `ws`。
 - **压缩与缓存**：serve-web 发的文件不压缩（workbench.js 一个就二十多 MB），经 `peer open` 和中间机器转发时很慢。`/ide/stable-<提交>/static/` 下的文件同一版不会变：浏览器收 gzip 时，第一次请求向 serve-web 要原文，压缩后存进 `ide/gzip/<提交>/`，以后直接从这里发，带 `immutable`；换了版本删掉旧目录。界面翻译（`/ide/_omem/nls/…`）带 ETag，每次打开问一次，没变就回 304，要发时也压缩。
-- **界面语言**（`src/server/ide-locale.ts`）：VS Code 的界面文字是一个按位置取的数组（服务端的 `out/nls.messages.json`，键在 `nls.keys.json`），每一版都不同。浏览器不是英文时，serve-web 的页面从微软的 CDN 取翻译好的数组（`www.vscode-unpkg.net/nls/<提交>/<版本>/<语言>/nls.messages.js`）。2026-10 的 1.143、1.144 两版，CDN 给的数组分别有 26299、27686 项，服务端是 24284、25233 项（市场上最新的中文语言包是 1.131），按位置一取，菜单、命令面板、对话框的文字全是别处的（“粘贴”显示成“剪切”，资源管理器的标题是一句提示语）。这和装没装语言包、语言包版本无关：没有和服务端同一版的语言包可取。现在 omem 改写 serve-web 的页面，不让它去 CDN 取，改成 `/ide/_omem/nls/<提交>/<语言>.js`：按 VS Code 自己生成服务端翻译的办法（`resolveNLSConfiguration`），对这一版的每个键取已装语言包（`ide/server/extensions` 里登记的、该语言最新的一个）里同一个键的翻译，没有就用英文。语言包比服务端旧，只是新加的文字是英文，不会错位；结果按服务端提交、语言、语言包版本缓存在 `ide/nls/`，服务端或语言包一换就重新生成。没装这个语言的语言包时页面是英文，VS Code 会提示装，装好刷新后生效。语言仍按 VS Code 自己的规则定（`vscode.nls.locale` cookie，否则浏览器的 Accept-Language）。
-- **omem 插件**（`src/server/ide-setup.ts`）：每次启动 serve-web 前，把仓库 `vscode/` 的插件装进 `ide/server/extensions/omem.omem-vscode-<版本>`：用仓库里的 TypeScript 逐个文件转成 CommonJS（不做类型检查；没有 TypeScript 时用已构建的 `vscode/out`），带上 package.json、README、图标，按 VS Code 的格式登记进 `extensions.json`，清掉它扫描用户扩展的缓存。目录里记着源码摘要，摘要没变就不动；omem 重启后接着用原来的 serve-web 时不动它，下次起新的 serve-web 时换成新的。serve-web 带着 `OMEM_URL`（这台 omem 的回环地址）、`OMEM_TOKEN`（配了令牌时）、`OMEM_HOME` 启动，扩展宿主继承这些环境变量；插件在有 `OMEM_URL` 时固定连它、用 `OMEM_TOKEN`，不看连接方式、端口设置和存过的令牌（网页版的用户设置和插件存的令牌都在浏览器里，按地址分开，经 `peer open` 打开别的设备时可能带着另一台的设置），“连接 omem…”只提示不用设置；状态栏显示“打开这个网页版 VS Code 的 omem”。插件声明支持受限模式（`untrustedWorkspaces`），没信任文件夹时也能用。`ide.web.omemExtension: false` 不装。
+- **界面语言**（`src/adapters/remote/ide/ide-locale.ts`）：VS Code 的界面文字是一个按位置取的数组（服务端的 `out/nls.messages.json`，键在 `nls.keys.json`），每一版都不同。浏览器不是英文时，serve-web 的页面从微软的 CDN 取翻译好的数组（`www.vscode-unpkg.net/nls/<提交>/<版本>/<语言>/nls.messages.js`）。2026-10 的 1.143、1.144 两版，CDN 给的数组分别有 26299、27686 项，服务端是 24284、25233 项（市场上最新的中文语言包是 1.131），按位置一取，菜单、命令面板、对话框的文字全是别处的（“粘贴”显示成“剪切”，资源管理器的标题是一句提示语）。这和装没装语言包、语言包版本无关：没有和服务端同一版的语言包可取。现在 omem 改写 serve-web 的页面，不让它去 CDN 取，改成 `/ide/_omem/nls/<提交>/<语言>.js`：按 VS Code 自己生成服务端翻译的办法（`resolveNLSConfiguration`），对这一版的每个键取已装语言包（`ide/server/extensions` 里登记的、该语言最新的一个）里同一个键的翻译，没有就用英文。语言包比服务端旧，只是新加的文字是英文，不会错位；结果按服务端提交、语言、语言包版本缓存在 `ide/nls/`，服务端或语言包一换就重新生成。没装这个语言的语言包时页面是英文，VS Code 会提示装，装好刷新后生效。语言仍按 VS Code 自己的规则定（`vscode.nls.locale` cookie，否则浏览器的 Accept-Language）。
+- **omem 插件**（`src/adapters/remote/ide/ide-setup.ts`）：每次启动 serve-web 前，把仓库 `vscode/` 的插件装进 `ide/server/extensions/omem.omem-vscode-<版本>`：用仓库里的 TypeScript 逐个文件转成 CommonJS（不做类型检查；没有 TypeScript 时用已构建的 `vscode/out`），带上 package.json、README、图标，按 VS Code 的格式登记进 `extensions.json`，清掉它扫描用户扩展的缓存。目录里记着源码摘要，摘要没变就不动；omem 重启后接着用原来的 serve-web 时不动它，下次起新的 serve-web 时换成新的。serve-web 带着 `OMEM_URL`（这台 omem 的回环地址）、`OMEM_TOKEN`（配了令牌时）、`OMEM_HOME` 启动，扩展宿主继承这些环境变量；插件在有 `OMEM_URL` 时固定连它、用 `OMEM_TOKEN`，不看连接方式、端口设置和存过的令牌（网页版的用户设置和插件存的令牌都在浏览器里，按地址分开，经 `peer open` 打开别的设备时可能带着另一台的设置），“连接 omem…”只提示不用设置；状态栏显示“打开这个网页版 VS Code 的 omem”。插件声明支持受限模式（`untrustedWorkspaces`），没信任文件夹时也能用。`ide.web.omemExtension: false` 不装。
 - **沿用这台机器上的设置**：网页版的服务端设置文件 `ide/server/data/Machine/settings.json`（设置里的“远程”一栏，除了只能在应用级设的项，都对网页版生效）还不存在时，从这台机器上第一个有设置的地方拿一份：Remote-SSH 的 `~/.vscode-server/data/Machine/settings.json`（Insiders 同理），否则桌面 VS Code 的用户设置。去掉 `omem.*` 几项（那边怎么连 omem 和这里无关），来源记在旁边的 `.omem-seeded.json`。之后不再同步，网页版里改的是它自己的。`ide.web.reuseSettings: false` 不拿。
 - **沿用扩展**（`ide.web.reuseExtensions: true`，默认关）：启动前把 Remote-SSH（`~/.vscode-server/extensions`）和桌面 VS Code（`~/.vscode/extensions`）登记的扩展里，平台对得上（通用或本机的 `<系统>-<架构>`）、`engines.vscode` 允许当前服务端版本、网页版里还没有的，各复制一份并登记。每个扩展只拿一次（记在 `ide/reused-extensions.json`），网页版里卸掉的不会再装回来。不直接共用那边的目录：两个不同版本的服务端会各自改 `extensions.json`、升级或清理对方要用的扩展。
 - **遗留的服务端**：serve-web 被强杀时，它启动的服务端（`server-main.js`）不一定跟着退出（常驻服务器上见过只剩服务端在跑）。启动前按 `--server-data-dir <omem 的 ide/server>` 和 `--server-base-path /ide` 认出这类进程并结束。

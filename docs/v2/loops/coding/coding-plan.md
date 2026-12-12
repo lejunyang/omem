@@ -276,8 +276,8 @@ type DesignBody = {
 
 ### 6.5 角色与设置
 
-- 新角色 `tech-designer`（`roles/tech-designer.md`，`roleNames` 同步）：只读工具 + `submit_design`。两段说明：自己写方案、评估别人的方案。它用哪个模型在 Agent 页给这个角色选，建议最强的；照方案实现的编码 Agent 可以用便宜的。
-- `roles/coder.md`、`review-lead.md`、`reviewer.md`、`review-simplify.md`、`business-analyst.md`、`assistant.md` 各加几句。
+- 新角色 `tech-designer`（`src/loops/designs/roles/tech-designer.md`，`roleNames` 同步）：只读工具 + `submit_design`。两段说明：自己写方案、评估别人的方案。它用哪个模型在 Agent 页给这个角色选，建议最强的；照方案实现的编码 Agent 可以用便宜的。
+- `src/loops/coding/roles/coder.md`、`review-lead.md`、`reviewer.md`、`review-simplify.md`、`business-analyst.md`、`assistant.md` 各加几句。
 - 设置 `agents.design`：`mode`（`auto` / `always` / `never`）、`confirm`（`owner` / `assistant`）。
 
 ## 7. 不做的

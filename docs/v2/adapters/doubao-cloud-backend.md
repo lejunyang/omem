@@ -1,6 +1,6 @@
 # 豆包 OpenAPI 做完整后端（设计稿，2026-12-05）
 
-豆包命令行在本机跑，常见“Local wait timed out”，只敢给小活。豆包 OpenAPI 的 Agent 跑在豆包云端，更稳，但现在的接法（`src/agents/doubao.ts`）只能回答：没有 omem 工具，不指定模型，不能写代码。这份设计把它分成几级，探测通过一级就开放一级，到最高一级时能像本机后端一样做调查、编码和评审。
+豆包命令行在本机跑，常见“Local wait timed out”，只敢给小活。豆包 OpenAPI 的 Agent 跑在豆包云端，更稳，但现在的接法（`src/adapters/backends/doubao/doubao.ts`）只能回答：没有 omem 工具，不指定模型，不能写代码。这份设计把它分成几级，探测通过一级就开放一级，到最高一级时能像本机后端一样做调查、编码和评审。
 
 ## 1. 现状
 
@@ -53,7 +53,7 @@
 
 豆包 OpenAPI 只认 user_access_token：用谁的令牌，云端就以谁的身份跑。所以它天然能给不同的人用，前提是这个人授权过。
 
-- **授权**：飞书连接（账号页，`src/auth/features.ts`）加一项功能“豆包云端 AI”，申请 `doubao:*` 的几项权限。成员用飞书登录 omem 后在账号页打开这一项，授权一次就行；omem 的飞书应用要先在开发者后台开通这些权限。本人现有的 `secrets/doubao.json`（`omem doubao auth`）继续可用，算本人的。
+- **授权**：飞书连接（账号页，`src/kernel/identity/features.ts`）加一项功能“豆包云端 AI”，申请 `doubao:*` 的几项权限。成员用飞书登录 omem 后在账号页打开这一项，授权一次就行；omem 的飞书应用要先在开发者后台开通这些权限。本人现有的 `secrets/doubao.json`（`omem doubao auth`）继续可用，算本人的。
 - **跑的时候用谁的**：用这次运行的身份（`userId`，规则里 `act_as` 换成成员并设了“为成员做”时就是那个成员）对应的令牌。这个人没授权，豆包 OpenAPI 就不在这次的候选里，按换后端的顺序用下一个。
 - **访客**（不是 omem 用户的人）没有自己的令牌，不用别人的令牌替他跑。
 - 探测由本人统一做（2026-12-10 起，之前按人做）：云端环境对每个人都一样，本人确认的级别对所有授权了豆包的人生效；运行时每轮仍用这个人自己的令牌和身份，宿主按本轮用户核对。
@@ -126,7 +126,7 @@ L2 起工具清单按角色给（和本机后端一样，经 `omem_call` 用的�
 
 ### 5.1 代码怎么进沙箱、怎么回来
 
-Git 端点与交换仓库已实现（2026-12-05，`src/agents/run-git.ts`）。每次运行显式调用 `openRunGit(app, runId)`，从运行的 `output.worktrees` 取工作区；续轮沿用交办根运行的工作区。
+Git 端点与交换仓库已实现（2026-12-05，`src/kernel/agent/git/run-git.ts`）。每次运行显式调用 `openRunGit(app, runId)`，从运行的 `output.worktrees` 取工作区；续轮沿用交办根运行的工作区。
 
 L3 编码和评审由 `runner.ts` 选择。只有本次运行恰好绑定一个仓库工作区时，才由 `cloudTurn` 开交换仓库。多仓库交办、明确需要本机目录但没有绑定工作区的运行使用本机后端。
 
@@ -141,7 +141,7 @@ L3 编码和评审由 `runner.ts` 选择。只有本次运行恰好绑定一个�
 - **导回**：编码轮结束时从交换仓库 fetch，只做快进。`finish_task` 会启动单项验证，调用它之前先 push，工具桥先导回再交结果。工作区脏、切分支或分叉时保留 `refs/heads/omem-cloud/<运行>`，报告原因并停止这次云端交付。工作区池的 detached HEAD 可以快进。
 - **评审快照**：只读票取交办分支；已有分支评审的工作区将改动暂存时，交换仓库使用登记的 tip 和分支名，保留完整待评审提交。
 
-`<webUrl>/api/runs/<运行>/git` 提供 `info/refs`、`git-upload-pack` 和 `git-receive-pack`。`src/agents/run-git-http.ts` 按 CGI 调用当前 Git 安装里的 `git-http-backend`，请求体与响应流式转发，gzip 请求体保持原样。只缓冲至多 16 KB 的 CGI 头，不把 Git 包读进主线程内存。
+`<webUrl>/api/runs/<运行>/git` 提供 `info/refs`、`git-upload-pack` 和 `git-receive-pack`。`src/kernel/agent/git/run-git-http.ts` 按 CGI 调用当前 Git 安装里的 `git-http-backend`，请求体与响应流式转发，gzip 请求体保持原样。只缓冲至多 16 KB 的 CGI 头，不把 Git 包读进主线程内存。
 
 凭据沿用 `cloud-tools.ts` 的 `oct_` 运行票，新增 `git: none | read | write`，默认 `none`。后端集成显式调用 `issueCloudCredential(..., {git: "read" | "write"})`。本轮连接给出版本固定的轻量 CLI、Git 地址、`OMEM_RUN_TICKET` 和独立身份命令；Git 身份放在 `X-Omem-Identity`。
 
@@ -191,16 +191,16 @@ L3 编码和评审由 `runner.ts` 选择。只有本次运行恰好绑定一个�
 
 | 位置 | 改什么 |
 | --- | --- |
-| `src/agents/doubao.ts` | 补权限（`doubao:model:read`、`doubao:project:read/write`、`doubao:session:list` 等，改了要本人重新授权，飞书后台也要开）；`agent_config.model_config`；项目；长提示和图片走文件；流重连和轮询；409；产物 |
-| `src/agents/models.ts`、Agent 页 | 豆包 OpenAPI 的模型列表从接口取 |
-| `src/agents/cloud-probe.ts` | 环境、身份、对人、Git 往返四步；记级别和凭据 |
-| `src/agents/capabilities.ts` | `doubao` 的能力按探测级别算：L1 `http`，L2/L3 新增 `cloud-cli`；L3 加“能用 Git 端点的工作区” |
-| `src/agents/cloud-tools.ts`、`src/auth/` | 票 + 身份双重校验；L2 起按角色清单给工具 |
-| `src/remote-client.ts`、CLI | `OMEM_RUN_TICKET`；`omem whoami`；`omem git-credential` |
+| `src/adapters/backends/doubao/doubao.ts` | 补权限（`doubao:model:read`、`doubao:project:read/write`、`doubao:session:list` 等，改了要本人重新授权，飞书后台也要开）；`agent_config.model_config`；项目；长提示和图片走文件；流重连和轮询；409；产物 |
+| `src/kernel/agent/backends/models.ts`、Agent 页 | 豆包 OpenAPI 的模型列表从接口取 |
+| `src/kernel/agent/backends/cloud-probe.ts` | 环境、身份、对人、Git 往返四步；记级别和凭据 |
+| `src/kernel/agent/backends/capabilities.ts` | `doubao` 的能力按探测级别算：L1 `http`，L2/L3 新增 `cloud-cli`；L3 加“能用 Git 端点的工作区” |
+| `src/kernel/agent/backends/cloud-tools.ts`、`src/kernel/identity/` | 票 + 身份双重校验；L2 起按角色清单给工具 |
+| `src/app/cli/remote-client.ts`、CLI | `OMEM_RUN_TICKET`；`omem whoami`；`omem git-credential` |
 | 新文件 Git 端点 | `git http-backend` + 推送前检查；经 peer 转发 |
 | 插件 SDK | 清单的 `cloudIdentity` |
 | 调度（`dispatch.ts`、选 AI） | `allowClasses` 硬约束；按运行身份取豆包令牌，没授权就不进候选；豆包命令行失败时可退到同模型族的 OpenAPI |
-| `src/auth/features.ts`、连接 | 飞书连接加“豆包云端 AI”功能；`doubao.ts` 先找运行身份的连接令牌，本人再退回 `secrets/doubao.json` |
+| `src/kernel/identity/features.ts`、连接 | 飞书连接加“豆包云端 AI”功能；`doubao.ts` 先找运行身份的连接令牌，本人再退回 `secrets/doubao.json` |
 | 文档 | `../status.md`、`../acceptance.md`、`../kernel/external-access.md`、文档站对应页、变更记录 |
 
 ## 8. 分期

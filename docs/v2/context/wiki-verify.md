@@ -2,7 +2,7 @@
 
 模型自动规划和写 Wiki，常见的错误本人没有时间逐页核对。这里把错误分成两类：能从数据确定的由宿主在写入时拦下，要读懂内容才能判断的交给一个不写页面的核对角色。一次生成结束只在网页通知里留一条记录，不推送；查不清的点留在页面的未决问题里，不拿去问本人（第 5 节）。
 
-代码：`src/wiki/checks.ts`（宿主检查）、`src/wiki/verify.ts`（草稿、核对循环、核对记录、生成对账与报告）、`roles/wiki-checker.md`、`submit_page_check` 工具；挂接在 `write_page` / `read_page` / `submit_plan`（`src/agents/tools.ts`）、`wiki-plan` / `wiki-write` 处理器（`src/agents/jobs.ts`）、`generateWiki` 的 `pages`（`src/wiki/generate.ts`）、运行结束时的 `settleWikiWrite`（`src/agents/runs.ts`）。
+代码：`src/context/wiki/checks.ts`（宿主检查）、`src/context/wiki/verify.ts`（草稿、核对循环、核对记录、生成对账与报告）、`src/context/wiki/roles/wiki-checker.md`、`submit_page_check` 工具；挂接在 `write_page` / `read_page` / `submit_plan`（`src/agents/tools.ts`）、`wiki-plan` / `wiki-write` 处理器（`src/kernel/agent/jobs.ts`）、`generateWiki` 的 `pages`（`src/context/wiki/generate.ts`）、运行结束时的 `settleWikiWrite`（`src/kernel/agent/run/runs.ts`）。
 
 ## 1. 流程
 
@@ -74,7 +74,7 @@ flowchart TD
 
 ## 重点文档覆盖（2026-11-15）
 
-`src/wiki/coverage.ts` 按空间统计重点文档已有多少份被 `page_cites` 引用。文档包括 `doc`、`web`、`note`，不含聊天、代码、图片和工作文件；有效关注程度复用 `attention.ts` 的 `levelSql`（自己的级别与最近目录级别按设置者优先级决胜），必须为 `focus`。删除、忽略以及整份材料被本人或确认标为“不检索 / 有误”的不计入；局部标注、待确认、撤回和已失效的标注不排除整份文档。任意空间的页面引用都算覆盖，一份只计一次。
+`src/context/wiki/coverage.ts` 按空间统计重点文档已有多少份被 `page_cites` 引用。文档包括 `doc`、`web`、`note`，不含聊天、代码、图片和工作文件；有效关注程度复用 `attention.ts` 的 `levelSql`（自己的级别与最近目录级别按设置者优先级决胜），必须为 `focus`。删除、忽略以及整份材料被本人或确认标为“不检索 / 有误”的不计入；局部标注、待确认、撤回和已失效的标注不排除整份文档。任意空间的页面引用都算覆盖，一份只计一次。
 
 候选的分数 = 贴链接次数 + 2 × 发帖人数 + 3 × 引用次数 + 3 × 关联事项数 + 本人有效定级 × 2 + 最近 90 天修改 × 1。权重在 coverage.ts 的命名常量中；只用宿主能统计的信号。链接通过 `lark_doc_links` 按 token 查找，以消息主键关联发送者；文档的知识库 token 与底层文档 token 去重，同一消息只算一次，应用消息不算人数。旧消息尚未回填链接表时只统计已回填部分（沿用归档检查的回填）。引用数复用 `citeCounts`；事项的 `source_refs` 一次集合展开，与 `item_materials` 合并，同一事项只计一次，取消的事项不计。候选统计不读正文，不扫描运行和块表。
 
@@ -129,7 +129,7 @@ flowchart TD
 2. 一次生成的写作都结束后，这次新记下、还没人查的问题（最多 `RESOLVE_LIMIT` = 20 个）交给一次 `wiki-resolve` 运行（角色 wiki-writer）：读代码和材料，查清了写进页面、标 `resolved`，材料里查不到的标 `needs-owner`，`note` 写查过哪里、缺什么、该问谁；没处理的一律算 `needs-owner`。
 3. 然后是那条网页通知里的记录：写着“自己查清了几个”“有几个点没查清，留在未决问题清单里”。不建 ask，不发卡片，不进每日卡片和“等你处理”。
 4. 之后靠三条路收尾：
-   - **用到时确认**：`read_page` 在页面最后列出这页的未决问题（`readerNote`，最多 `READER_LIMIT` = 8 条，重要的在前；回放不列）。能交答案的运行（有 `answer_wiki_question` 且能写这个空间，主助手经 `group:wiki` 得到）带 id 和做法；自己改页面的角色（有 `write_page` 和 `settle_wiki_question`：wiki-writer、wiki-linter、distiller）提示写进页面后 settle；只读的运行（访客）只看到问题和“明说还没确认”，没有 id，也没有任何写入工具。主助手的说明（`roles/assistant.md`“Wiki 页面上没查清的点”）要求：用到的结论落在其中一点上就明说没确认；要紧就在当前对话里问正在说话的人，或指出该找谁；拿到答案用 `answer_wiki_question(id, answer, from)` 交回。
+   - **用到时确认**：`read_page` 在页面最后列出这页的未决问题（`readerNote`，最多 `READER_LIMIT` = 8 条，重要的在前；回放不列）。能交答案的运行（有 `answer_wiki_question` 且能写这个空间，主助手经 `group:wiki` 得到）带 id 和做法；自己改页面的角色（有 `write_page` 和 `settle_wiki_question`：wiki-writer、wiki-linter、distiller）提示写进页面后 settle；只读的运行（访客）只看到问题和“明说还没确认”，没有 id，也没有任何写入工具。主助手的说明（`src/loops/chat/roles/assistant.md`“Wiki 页面上没查清的点”）要求：用到的结论落在其中一点上就明说没确认；要紧就在当前对话里问正在说话的人，或指出该找谁；拿到答案用 `answer_wiki_question(id, answer, from)` 交回。
    - **新材料**：重写该页时任务里带着旧问题；引用的材料变化后的检查（wiki-linter）和整批提炼（distiller）读到页面时也看得到，能答就写进页面并 settle；夜间调查除了 `open` 的，还会把 `needs-owner` 里 `updated_at` 早于 `RETRY_DAYS` = 30 天、页面近 30 天仍被读到的再查一遍（查完仍没有答案就把 `updated_at` 推到现在，下次再隔 30 天）。
    - **本人主动**：网页清单里对 `open` / `needs-owner` 的问题点“我知道答案”写答案，或“不用管”。
 5. 有了答案（`writeAnswers`，网页接口和 `answer_wiki_question` 共用）：问题改 `answered`，`note` 记答案从哪来，按页面排写作运行（`generate_wiki` 的 `pages`，运行带 `questionIds`），页面发布时这些问题改 `resolved`。
@@ -148,7 +148,7 @@ flowchart TD
 
 ## 6. 存量迁移与重新核对
 
-**迁移**（`src/wiki/migrate.ts`，运行 `wiki-migrate`）：升级后第一次启动时排一次（`queueMigration`，kv `wiki-migrate-unresolved` 记下已完成就不再排）。
+**迁移**（`src/context/wiki/migrate.ts`，运行 `wiki-migrate`）：升级后第一次启动时排一次（`queueMigration`，kv `wiki-migrate-unresolved` 记下已完成就不再排）。
 
 - 识别规则（只看标题，确定性）：一行是 2–4 级标题，文字正好是 还没查清 / 尚未查清 / 未查清 / 没查清 / 还没确认 / 待确认 / 需确认 / 待核实 / 待查清 / 待查 / 待补充 / 未决问题 / 存疑（可带冒号）。这一节从这个标题到下一个同级或更高级标题（或页尾）为止；代码块里的不算。
 - 拆分：每个列表项是一个问题（缩进的续行并进上一项），不是列表的段落各算一个。条目里的 `src:` 引用存进 `refs`，条目原文（含链接）存成问题，`why` 写“旧页面‘还没查清’一节的条目，迁移时移出正文”。
@@ -170,5 +170,5 @@ flowchart TD
 
 本空间之后的每一轮草稿核对和已发布页抽检，都会收到“本人指正过的错误”：最近 20 条 `wrong → right`，每条合成一行、截到 200 字符。其他空间的指正不带入。网页“未决问题 · 本人指正”列出时间、页面、两种说法、检查 / 已改页数及排查运行。
 
-验证：`test/wiki-corrections.test.ts` 覆盖接口、工具、空间隔离、候选与上限、真实 ACP + MCP 假 Agent 的修改和排查、汇总、修改失败不计已改和核对材料；权限、工具分组和夜间抽检退回路径有定向回归。网页 1440 / 390 检查过双字段弹窗、取消后归还焦点、指正清单和无横向溢出，未更新文档截图。真实 Codex ACP（gpt-6.1-sol / low）尝试因无法连接 chatgpt.com 的工作区发现服务而未完成，模型对同类错误的判断质量仍需验收。
+验证：`test/context/wiki/wiki-corrections.test.ts` 覆盖接口、工具、空间隔离、候选与上限、真实 ACP + MCP 假 Agent 的修改和排查、汇总、修改失败不计已改和核对材料；权限、工具分组和夜间抽检退回路径有定向回归。网页 1440 / 390 检查过双字段弹窗、取消后归还焦点、指正清单和无横向溢出，未更新文档截图。真实 Codex ACP（gpt-6.1-sol / low）尝试因无法连接 chatgpt.com 的工作区发现服务而未完成，模型对同类错误的判断质量仍需验收。
 

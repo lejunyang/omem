@@ -47,7 +47,7 @@ plugins/<id>/
 
 ### 隔离运行
 
-信任时选运行方式，默认**隔离运行**（`src/plugins/sandbox.ts`、`sandbox-runner.ts`）：
+信任时选运行方式，默认**隔离运行**（`src/kernel/modules/plugins/services/sandbox.ts`、`sandbox-runner.ts`）：
 
 - **进程与权限**：插件代码在单独的 Node 进程里运行，启用 Node 的权限模型。它只能读自己的目录和 omem 的包、读写 `<数据目录>/plugin-data/<id>/`，读不到 `secrets/`、配置、数据库和本人的其他文件，也不能启动子进程。网络不受限制，进程的环境变量里也没有 omem 的令牌和密钥。
 - **工具与平台包**：它的工具和平台包的读取器在 omem 里注册成代理，调用时转给它的进程。参数由插件自己的 zod 定义检查，宿主列工具时用它给出的 JSON Schema。
@@ -69,7 +69,7 @@ plugins/<id>/
 - 本地目录：`omem plugin install ./plugins-out/example`，安装时复制整个目录，不建立链接；带符号链接的本地包会被拒绝。
 - GitHub：`github:owner/repo#tag`，也可以写提交 hash。必须指定 tag 或提交，因为分支会在信任之后改变。
 
-在设置 → 插件 → 安装插件里填写，或者用命令行 `omem plugin install <来源>`。安装器（`src/plugins/install.ts`）的做法：
+在设置 → 插件 → 安装插件里填写，或者用命令行 `omem plugin install <来源>`。安装器（`src/kernel/modules/plugins/install.ts`）的做法：
 
 1. 下载并解包，npm 包用 `npm pack`，GitHub 来源从 codeload 下载 tar.gz。
 2. 检查包里的 `plugin.yaml`。
@@ -91,11 +91,11 @@ plugins/<id>/
 
 ### 开发中的插件（plugin link）
 
-写插件时用 `omem plugin link <目录>`（`src/plugins/links.ts`）：omem 直接读这个目录，不复制。
+写插件时用 `omem plugin link <目录>`（`src/kernel/modules/plugins/catalog/links.ts`）：omem 直接读这个目录，不复制。
 
 - **只链接本机目录**：只有命令行能链接，没有链接的 HTTP 接口；网络共享路径（`\\服务器\…`、`//服务器/…`）和网址拒绝；目录里要有 `plugin.yaml`。和内置插件、数据目录 `plugins/` 里已有的插件同 id 时拒绝；同一个 id 改链到另一个目录时，旧目录的信任作废。
 - **信任按目录记**：带代码的照样要在设置 → 插件里信任一次，`secrets/plugin-trust.json` 里记的是这个目录（`dir`），不是代码哈希，所以之后改代码不用再确认。换了目录或复制到别处的同样代码不算已信任。
-- **改了就生效**：运行中的服务盯着链接的目录（`links.ts` 的 `watchTree`：Linux 上每个子目录一个 `fs.watch`，新建的随时补上，因为 Node 在 Linux 上的递归监听在机器忙时会漏掉改动；其他系统用系统自带的递归监听；系统给不了监听时，比如 inotify 实例被别的程序用完，改为每秒看一遍文件的大小和修改时间），文件变了停 0.3 秒再按已安装插件更新时的方式重新加载：卸下旧的工具、块、插槽和服务，重新读清单、档案和代码，发一个 `plugin` 事件让页面刷新插槽。`web/`、`node_modules/`、`.git/` 的变化不触发（页面每次请求都从目录里读）。技能和其他插件一样：缺的补上，信任着的时候自己播种、没被改过的副本跟着新版刷新。在 omem 里运行时，入口文件和它从插件目录里引用的文件（直接或间接，`node_modules/` 除外）一起按新的版本号重新导入（`src/plugins/fresh-import.ts`，Node 的同线程解析钩子），所以改了 `src/` 下的文件也不用重启 omem；插件目录里 `node_modules/` 的依赖保持原来的，换了依赖要重启。隔离运行每次是新进程。给成员登记凭据的插件（`permissions.credential`）即使是链接的目录，代码每改一次也要本人重新确认信任。
+- **改了就生效**：运行中的服务盯着链接的目录（`links.ts` 的 `watchTree`：Linux 上每个子目录一个 `fs.watch`，新建的随时补上，因为 Node 在 Linux 上的递归监听在机器忙时会漏掉改动；其他系统用系统自带的递归监听；系统给不了监听时，比如 inotify 实例被别的程序用完，改为每秒看一遍文件的大小和修改时间），文件变了停 0.3 秒再按已安装插件更新时的方式重新加载：卸下旧的工具、块、插槽和服务，重新读清单、档案和代码，发一个 `plugin` 事件让页面刷新插槽。`web/`、`node_modules/`、`.git/` 的变化不触发（页面每次请求都从目录里读）。技能和其他插件一样：缺的补上，信任着的时候自己播种、没被改过的副本跟着新版刷新。在 omem 里运行时，入口文件和它从插件目录里引用的文件（直接或间接，`node_modules/` 除外）一起按新的版本号重新导入（`src/kernel/modules/plugins/fresh-import.ts`，Node 的同线程解析钩子），所以改了 `src/` 下的文件也不用重启 omem；插件目录里 `node_modules/` 的依赖保持原来的，换了依赖要重启。隔离运行每次是新进程。给成员登记凭据的插件（`permissions.credential`）即使是链接的目录，代码每改一次也要本人重新确认信任。
 - **链接和取消**：服务也盯着链接清单（`<数据目录>/plugins/.links.json`），命令行的 `link` / `unlink` 不用重启就生效；服务没在运行时下次启动加载。`omem plugin unlink <id>`、`omem plugin remove <id>` 或设置页的“去掉链接”只去掉链接和对应的信任，不动目录里的文件。设置页给链接的插件标“开发中”，目录写在详情的“来源”里。
 - **不随设备同步**：链接清单在本机的 `plugins/` 下，信任在 `secrets/` 下。拉取只替换数据库、知识库、附件、运行记录和代码仓库，不带走也不覆盖这两处，所以别的设备看不到这台的链接，拉取别的设备的数据也不会去掉这台的链接。插件自己的记录（`plugin_records` 等）和其他插件一样随数据同步。
 
@@ -168,7 +168,7 @@ settings:                                               # 本人的设置，外�
 
 ## 规则与 MCP 服务
 
-`rules` 列出的每个文件按 `src/rules/types.ts` 的规则格式保存，例如：
+`rules` 列出的每个文件按 `src/loops/rules/types.ts` 的规则格式保存，例如：
 
 ```yaml
 # rules/oncall-first-look.yaml
@@ -234,7 +234,7 @@ export default function register(api: PluginApi) {
 - `api.service(name).ensure()`：启动（如果没在运行）清单里声明的服务，返回 `{ url, token }`；请求带 `authorization: Bearer <token>`。
 - `api.object`：平台上带状态的东西（合并请求），可以挂到事项上、被流程阶段等待；`actions` 把本插件的工具声明成对象卡上的按钮，本人点了直接执行，Agent 调同一个工具走审批档位，默认每次先问。写法和约束见 docs/v2/loops/flows.md 第 8 节和文末，SDK 类型见 `packages/plugin-sdk/README.md`。
 - `api.hook({ name, label?, handle(ctx, req) })`：外部平台有变化时主动叫醒 omem，不用一直轮询，见下文“回调”。
-- 内置插件的 `server.ts` 随 `tsc` 编译到 `dist/plugins/<id>/server.js`，类型只从 `src/plugins/types.ts` 引入。
+- 内置插件的 `server.ts` 随 `tsc` 编译到 `dist/plugins/<id>/server.js`，类型只从 `src/kernel/modules/plugins/types.ts` 引入。
 
 ### 连接器：以用的人的身份调一个平台
 
@@ -353,7 +353,7 @@ api.platform({
 
 ### 回调：外部平台叫醒 omem
 
-平台上的合并请求推了新提交、有人回了评论，插件声明一个回调，平台的 webhook 调它，宿主马上去读插件说的对象，不用等下一次轮询（实现在 `src/plugins/hooks.ts`）。
+平台上的合并请求推了新提交、有人回了评论，插件声明一个回调，平台的 webhook 调它，宿主马上去读插件说的对象，不用等下一次轮询（实现在 `src/kernel/modules/plugins/hooks/hooks.ts`）。
 
 ```ts
 api.hook({
@@ -674,9 +674,9 @@ const payloads = toOtlp(events, {
 
 插件声明 `permissions.itemProvider: true`，通过 `api.itemProvider({ id, label, statuses, targetHint?, pull, setStatus? })` 注册。`targetHint` 是一句话，说明订阅时“目标”填什么（如“仓库，写成 owner/repo”），显示在网页的输入框旁。宿主给接口加插件前缀，例如 `sample:issues`。`statuses` 把外部状态映射为 `active`、`done` 或 `cancelled`。`pull(ctx, { target, cursor })` 返回一页 `{ items, cursor, done }`。每条至少有稳定的 `key`、`url`、`title`、外部 `status` 和 `updatedAt`。可附修订号、父条目键、负责人、类型及摘要。
 
-本人在 设置 → 推进工作 → 事项同步（`web/src/components/ItemSyncSettings.vue`）订阅、调整和暂停，接口是：`GET /api/item-sync` 查看数据源和已启用的目标（每个目标带 `items` 已导入几件、`synced_at` 上次读到的时间、`error`），`PUT /api/item-sync` 指定空间、目标、建事项及回写方式，`POST /api/item-sync/:id/pull` 现在读一次。默认先建候选，状态回写前询问本人。开启同步时可选择直接建事项或直接写回。宿主保管游标。对同一提供者、同一用户和连接账号，相同外部键归首次导入它的空间。该空间的重叠订阅更新同一件事项，其他空间跳过该键。父键可指向同页或已导入的条目，父子须同空间、同提供者、同连接主体，并遵守事项树的三层限制。
+本人在 设置 → 推进工作 → 事项同步（`web/src/modules/items/components/ItemSyncSettings.vue`）订阅、调整和暂停，接口是：`GET /api/item-sync` 查看数据源和已启用的目标（每个目标带 `items` 已导入几件、`synced_at` 上次读到的时间、`error`），`PUT /api/item-sync` 指定空间、目标、建事项及回写方式，`POST /api/item-sync/:id/pull` 现在读一次。默认先建候选，状态回写前询问本人。开启同步时可选择直接建事项或直接写回。宿主保管游标。对同一提供者、同一用户和连接账号，相同外部键归首次导入它的空间。该空间的重叠订阅更新同一件事项，其他空间跳过该键。父键可指向同页或已导入的条目，父子须同空间、同提供者、同连接主体，并遵守事项树的三层限制。
 
-事项详情 `GET /api/items/:id` 和工作页的 `GET /api/work/:id` 的 `external` 包含提供者 id 和名称（`providerLabel`，插件停用时为空）、外部链接、状态和修订，只给订阅人自己；网页用 `web/src/components/ItemExternal.vue` 显示它，没写回的状态在那里“写回”或“只改这边”（`POST /api/items/:id/writeback`）。`syncedAt` 是最近成功同步的时间，`direction` 区分拉取（`pull`）和回写（`push`），`error` 保留最近的错误。发生冲突时，`external.write.state` 为 `conflict`，`external.write.status` 是请求写入的状态，`external.status` 是最近同步到的外部状态。获授权的插件收到事项创建或状态事件时，`data.links` 含提供者 URL，正文保存在事项详情。
+事项详情 `GET /api/items/:id` 和工作页的 `GET /api/work/:id` 的 `external` 包含提供者 id 和名称（`providerLabel`，插件停用时为空）、外部链接、状态和修订，只给订阅人自己；网页用 `web/src/modules/items/components/ItemExternal.vue` 显示它，没写回的状态在那里“写回”或“只改这边”（`POST /api/items/:id/writeback`）。`syncedAt` 是最近成功同步的时间，`direction` 区分拉取（`pull`）和回写（`push`），`error` 保留最近的错误。发生冲突时，`external.write.state` 为 `conflict`，`external.write.status` 是请求写入的状态，`external.status` 是最近同步到的外部状态。获授权的插件收到事项创建或状态事件时，`data.links` 含提供者 URL，正文保存在事项详情。
 
 例如已连接 GitHub 的用户可以用以下请求订阅一个仓库的 issue。GitHub 提供者注册的是增量读取能力，只同步 issue，跳过 PR。
 
@@ -701,7 +701,7 @@ Content-Type: application/json
 
 ## 推送后的 CI
 
-插件声明 `permissions.ciProvider: true`，用 `api.ciProvider({ id, label, match, status })` 注册（只在进程内运行；隔离运行时调用会报不支持）。宿主在 omem 推送交办的工作分支后调用它，盯 CI 的逻辑在 `src/agents/code-ci.ts`，宿主不认具体平台。
+插件声明 `permissions.ciProvider: true`，用 `api.ciProvider({ id, label, match, status })` 注册（只在进程内运行；隔离运行时调用会报不支持）。宿主在 omem 推送交办的工作分支后调用它，盯 CI 的逻辑在 `src/loops/coding/checks/code-ci.ts`，宿主不认具体平台。
 
 - `match(remoteUrl)`：git remote 的地址归它管就返回仓库的键（如 `owner/repo`），否则 `null`；可以是异步的。
 - `status(ctx, { repo, sha, branch })`：返回 `{ state: "none" | "pending" | "success" | "failure", checks: [{ name, state, url? }], url?, failure? }`。`none` 是这个提交上还没有任何检查；`failure` 带 `{ summary, signature, cause }`：`summary` 是给修的人看的失败任务、步骤和日志片段（宿主截在约 12,000 字符），`signature` 是失败位置的稳定指纹（任务名加步骤名，不含时间和运行号，宿主用它认“同一处又失败了”），`cause` 是 `code` / `infra` / `unknown`（`infra`：运行器、启动、取消、超时、拉依赖的网络错误、缺密钥或权限）。这个人没有可用的连接时抛 `code: "CI_NOT_CONNECTED"` 的错误，宿主停下并在交办里说明。
@@ -836,7 +836,7 @@ streams:
   - { name: live, service: probe, path: /live }
 ```
 
-- **服务**（`src/plugins/services.ts`）：第一次用到时启动（工具里 `api.service().ensure()`、页面打开流、设置里点“启动”），在插件目录里运行，`command: node` 用 omem 自己的 Node。拿到的环境变量：`OMEM_SERVICE_PORT`（只在 127.0.0.1 上监听）、`OMEM_SERVICE_TOKEN`（只认带这个令牌的请求）、`OMEM_PLUGIN_DIR`、`OMEM_PLUGIN_DATA`（`<数据目录>/plugin-data/<id>/`，它自己的数据）、`OMEM_SERVICE_SDK`。omem 的令牌、密钥类环境变量不传给它。没有打开的流且超过 `idleMinutes` 没用就停；omem 退出时停；上次没停掉的（被杀、开发时重启）下次启动前按记下的进程号清掉。最近 200 行输出在设置 → 插件里看。
+- **服务**（`src/kernel/modules/plugins/services/services.ts`）：第一次用到时启动（工具里 `api.service().ensure()`、页面打开流、设置里点“启动”），在插件目录里运行，`command: node` 用 omem 自己的 Node。拿到的环境变量：`OMEM_SERVICE_PORT`（只在 127.0.0.1 上监听）、`OMEM_SERVICE_TOKEN`（只认带这个令牌的请求）、`OMEM_PLUGIN_DIR`、`OMEM_PLUGIN_DATA`（`<数据目录>/plugin-data/<id>/`，它自己的数据）、`OMEM_SERVICE_SDK`。omem 的令牌、密钥类环境变量不传给它。没有打开的流且超过 `idleMinutes` 没用就停；omem 退出时停；上次没停掉的（被杀、开发时重启）下次启动前按记下的进程号清掉。最近 200 行输出在设置 → 插件里看。
 - **服务的帮助模块** `packages/plugin-sdk/service.mjs`（不依赖任何包）：`serve({ http(req, res), socket(ws) })`，检查令牌、处理 WebSocket 握手和帧（文本、二进制、ping、关闭，单条最多 16 MB）。
 - **流**：页面 `omem.stream("live")` → 外壳打开 `ws(s)://…/api/plugins/<id>/streams/<name>`（带本人的令牌，和事件流一样）→ omem 检查是本人、插件的代码已被信任、流已声明 → 启动服务 → 把连接原样转到服务的 `path`，请求头里换成服务的令牌。外壳和页面之间用 postMessage 中继，二进制帧转移所有权、不复制（截屏这类每秒几帧的数据可以直接走）。有流打开时服务不会被当成空闲。
 - 页面写成普通 HTML 时，`<script type="module">import { connect } from "/plugins/_sdk/omem.js"</script>` 就能用 SDK（同一份 `packages/plugin-sdk/client.ts`，构建时打包成一个模块，含表单和图表的渲染），`<link rel="stylesheet" href="/plugins/_sdk/omem.css">` 拿到 omem 的按钮、输入框、卡片等样式。
@@ -856,7 +856,7 @@ call.mute(true);
 const record = await call.stop();           // 或 await call.ended：{ transcript, startedAt, endedAt, api, model }
 ```
 
-- **麦克风和连接在外壳里**：沙箱页面没有 omem 的来源，不给它麦克风。页面发 `voice-start`，外壳（`web/src/views/Plugin.vue`）用 `web/src/lib/voice.ts` 拿麦克风、建 WebRTC 连接、放对方的声音，只把转写的文字转给页面；页面拿不到音频，也拿不到连接用的临时凭证（外壳不替页面转发 `voice/…`）。浏览器的麦克风授权是给 omem 的地址的，在 omem 里授过一次就行。
+- **麦克风和连接在外壳里**：沙箱页面没有 omem 的来源，不给它麦克风。页面发 `voice-start`，外壳（`web/src/modules/plugins/views/Plugin.vue`）用 `web/src/modules/chat/lib/voice.ts` 拿麦克风、建 WebRTC 连接、放对方的声音，只把转写的文字转给页面；页面拿不到音频，也拿不到连接用的临时凭证（外壳不替页面转发 `voice/…`）。浏览器的麦克风授权是给 omem 的地址的，在 omem 里授过一次就行。
 - **只在点击之后开始**：外壳收到 `voice-start` 时检查本人刚在页面里点过（点击的激活会传到外壳的窗口），没有就拒绝（`code: "gesture"`），页面再放一个按钮让本人点。进行中外壳顶上显示“<页面名>正在使用麦克风”，带“静音”和“结束”，本人随时可以停；离开页面时自动结束。同一时间只有一段。
 - **宿主给的会话**：`GET /api/plugins/:id/voice` 是状态；`POST …/voice/realtime/secret`（Realtime：临时凭证）和 `POST …/voice/live/sdp`（GPT-Live：omem 用 key 开会话）带上插件的 `instructions`。插件的会话不带任何 omem 工具，也不进 `voice_sessions`；记录怎么存、交给谁评价由插件自己做（英语练习把它当成一个内容块，见下）。没声明 `voice` 的插件调这两个接口得到 403。
 - **没配语音模型时**：状态里 `ready: false`，`detail` 写原因；页面应说明去 设置 → 后端与模型 → 语音 配置（`omem.navigate("/settings?tab=agents&section=voice")`），不要把入口藏起来。
@@ -895,7 +895,7 @@ Agent 不靠输出 JSON 文本和页面交互，而是调用工具交出**内容
 
 ### 放在 omem 页面上：插槽
 
-插件的展示块可以声明放在 omem 自己的页面上，不用跳到插件页（2026-11-16，`src/plugins/slots.ts`，设计见 [flows.md](loops/flows.md) 第 8 节）：
+插件的展示块可以声明放在 omem 自己的页面上，不用跳到插件页（2026-11-16，`src/kernel/modules/plugins/catalog/slots.ts`，设计见 [flows.md](loops/flows.md) 第 8 节）：
 
 ```ts
 api.object({ kind: "pull-request", … });
@@ -945,7 +945,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 - iframe 带 `sandbox="allow-scripts allow-forms allow-popups"`、不给同源，页面拿不到本人的 Cookie、令牌和 localStorage，也不能直接调 `/api`。
 - 页面经 `packages/plugin-sdk/client.ts`（postMessage）请求外壳，外壳只转发到 `/api/plugins/<id>/…`，其他路径拒绝。
 - 外壳把主题 token（`--bg`、`--ink`、`--accent`……）和深浅色发给页面，主题切换时再发一次；页面字体、颜色与主站一致。
-- 页面用 omem 自己的样式和组件，不另做一套：内置插件的页面直接引入 `web/src/styles.css`（`.btn`、`.btn.primary`、`.input`、`.textarea`、`.card`、`.badge`……）和 `web/src/components` 里不依赖主站状态的组件（`UiSegmented`、`UiCheckbox`、`UiSelect`、`Skeleton`、`Icon`）；普通 HTML 页面引入 `/plugins/_sdk/omem.css`（构建时从 `styles.css` 复制）。SDK 画的表单和图表也用这些类，只补自己的布局。
+- 页面用 omem 自己的样式和组件，不另做一套：内置插件的页面直接引入 `web/src/styles.css`（`.btn`、`.btn.primary`、`.input`、`.textarea`、`.card`、`.badge`……）和 `web/src/ui` 里不依赖主站状态的组件（`UiSegmented`、`UiCheckbox`、`UiSelect`、`Skeleton`、`Icon`）；普通 HTML 页面引入 `/plugins/_sdk/omem.css`（构建时从 `styles.css` 复制）。SDK 画的表单和图表也用这些类，只补自己的布局。
 - 外壳把服务端事件里和本插件有关的（`plugin`、`run`）转给页面，页面据此刷新；初始化时还带上路由的查询参数（`params.session` 指定打开哪个会话）。
 - 页面调 `openSettings()` 让外壳打开设置弹窗；保存后页面收到 `settings: true` 的事件。
 - 插件页面的静态文件带 `access-control-allow-origin: *`（沙箱里的 module script 要求跨源许可），只是公开的构建产物。`omem peer open` 的本机代理对 `Origin: null` 的请求只放行这些文件（`/plugins/<id>/…`、`/plugins/_sdk/…`，不含 `..` 和 `%`），并自己补上这个头，所以经过的中间设备是旧版本（2026-11-07 之前转发时会丢掉它）也能加载；页面的流在本机代理上走原始隧道。

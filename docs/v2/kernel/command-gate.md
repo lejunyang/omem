@@ -107,7 +107,7 @@ Linux 本机沙箱的垫片把完整 argv 和 cwd 发给原来的命令闸门。
 
 草稿不限正文时，旧放行规则即使限定了正文字段，也排在覆盖该接口的新规则后。两条规则都限定正文时，启用会用录制中命中草稿的每个请求核对当前放行规则。比如取消请求同时满足旧规则的 `state=open` 和草稿的 `intent=cancel`，启用后它就要审批。直接指定接口时没有正文样本，卡片会说明覆盖该接口的放行规则也排在新规则后。
 
-aad 的执行点在 Agent 操作的浏览器里（`src/agents/http-gate.ts`）。两个接口，都只接受本机回环地址上带运行令牌的请求（和命令垫片同一种调用方），aad 从环境里的 `OMEM_URL` / `OMEM_TOKEN` 找到它：
+aad 的执行点在 Agent 操作的浏览器里（`src/kernel/agent/commands/http-gate.ts`）。两个接口，都只接受本机回环地址上带运行令牌的请求（和命令垫片同一种调用方），aad 从环境里的 `OMEM_URL` / `OMEM_TOKEN` 找到它：
 
 - `GET /api/operation-gate/http` 返回要问哪些请求：`{ revision, watch: [{ host, methods }] }`。只列对这个调用方生效、动作不是放行的 HTTP 规则（放行规则只是在更宽的规则前开口子，把请求带到这里的是那条更宽的规则）；`host` 是主机名或 `*.` 开头的后缀，`methods` 为空表示任何方法。浏览器按它收窄拦截范围，`watch` 为空就不用拦；`revision` 变了说明要重新取。
   浏览器的 watch 和每次判定只使用未限定来源或 `match.source = browser` 的规则。
