@@ -29,15 +29,10 @@
     "packages/plugin-sdk/charts.ts": 1189,
     "src/agents/accounts.ts": 1271,
     "src/agents/acp.ts": 1358,
-    "src/agents/code-branch.ts": 863,
-    "src/agents/code-loop.ts": 1091,
-    "src/agents/code-tasks.ts": 1221,
-    "src/agents/code.ts": 1764,
     "src/agents/command-gate.ts": 1723,
     "src/agents/commands.ts": 983,
     "src/agents/credential-execution.ts": 884,
     "src/agents/replay.ts": 1088,
-    "src/agents/review-chain.ts": 1099,
     "src/agents/runner.ts": 1761,
     "src/agents/runs.ts": 981,
     "src/agents/sessions.ts": 1235,
@@ -79,7 +74,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 382
+    "files": 385
   },
   "channelImports": [
     "src/agents/assistants.ts",
