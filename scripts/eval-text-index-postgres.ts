@@ -57,6 +57,7 @@ experiment.textIndexExperimentQuery = (_app, _stage, kind, args) => selected.que
 experiment.textIndexExperimentBudget = () => budget;
 const { search } = await import("../src/context/search/search.ts");
 if (hookedModules.size !== 2) throw new Error("评测全文适配没有加载，停止评测");
+if (rankExperiment && !rankExperiment.rankHooked) throw new Error("PostgreSQL 排序适配没有加载，停止评测");
 const uriOf = new Map(all<{ id: string; uri: string }>(app.db, "select id,uri from sources").map(r => [r.id, r.uri]));
 const dcg = (grades: number[]) => grades.reduce((sum, grade, i) => sum + (2 ** grade - 1) / Math.log2(i + 2), 0);
 async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {

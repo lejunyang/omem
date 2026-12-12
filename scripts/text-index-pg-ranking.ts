@@ -8,11 +8,14 @@ export const rankVariants: RankVariant[] = [
 export const ranking = { variant: rankVariants[0] };
 const experiment = globalThis as typeof globalThis & { textIndexExperimentRank?: () => string };
 experiment.textIndexExperimentRank = () => `${ranking.variant.function}(cast(? as real[]),f.document,to_tsquery('simple', ?),${ranking.variant.normalization})`;
+const indexUrl = new URL("../src/context/search/postgres/postgres-text-index.ts", import.meta.url).href;
+export let rankHooked = false;
 export const rankHooks = registerHooks({load(url,context,nextLoad) {
   const loaded = nextLoad(url,context);
-  if (!url.endsWith("/src/search/postgres-text-index.ts")) return loaded;
+  if (url !== indexUrl) return loaded;
   const marker = "ts_rank(cast(? as real[]),f.document,to_tsquery('simple', ?)) text_score";
   if (!String(loaded.source).includes(marker)) throw new Error("PG 排序入口已变化，更新评测钩子");
+  rankHooked = true;
   return {...loaded,source:String(loaded.source).replace(marker,'${globalThis.textIndexExperimentRank()} text_score')};
 }});
 export function closeRankHooks() { rankHooks.deregister(); delete experiment.textIndexExperimentRank; }
