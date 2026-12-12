@@ -1531,12 +1531,12 @@
         },
         {
           "file": "src/kernel/agent/session/inbox.ts",
-          "line": 415,
+          "line": 416,
           "static": true
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "line": 346,
+          "line": 362,
           "static": true
         },
         {

@@ -4,11 +4,12 @@ import { parseAiSpec } from "../../../kernel/agent/prompt/ai-spec.ts";
 import type { App } from "../../../core/app.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import { truncate } from "../../../core/util.ts";
-import { accessibleSpaces, nameForOthers, OWNER } from "../../../core/users.ts";
+import { accessibleSpaces, nameForOthers, OWNER, turnSpaceFor } from "../../../core/users.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
 import { cancelRun, runsInLane } from "../../../kernel/agent/run/runs.ts";
 import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "../../../kernel/agent/session/sessions.ts";
 import { personSessions } from "../../../kernel/agent/session/person-sessions.ts";
-import { archiveThread, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
+import { archiveThread, canReadThread, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
 import { refuse, type Command, chatKey } from "./types.ts";
 
 /** /stop stops the whole lane; a front reply may stop only the turn it was asked about. */
@@ -63,21 +64,24 @@ export const sessionCommands: Record<string, Command> = {
   status: {
     usage: "/status",
     help: "当前会话的空间、Agent、会话状态和排队情况",
-    run: ({ app, thread }) => {
+    run: ({ app, thread, inb }) => {
+      const { userId } = inb;
       const t = findThread(app, thread.id)!;
+      const visible = (id: string) => canReadThread(app, userId, findThread(app, id));
+      const links = t.settings.links?.filter(visible);
       const liveInfo = liveSessionInfo(t.id);
-      const lane = runsInLane(app, t.id);
+      const lane = runsInLane(app, t.id).filter(r => canReadRun(app, userId, r.id));
       const cs = t.key ? chatSettings(app, t.channel, chatKey(t)) : {};
       const [profileId, actor] = (t.agentProfile ?? "").split("|");
       const people = personSessions(app, t);
       return [
         `会话 ${t.id}「${t.title || "(无标题)"}」 · ${t.channel}${t.key ? ` ${t.key}` : ""}`,
-        `空间：${t.spaceId} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${t.settings.profile}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${t.settings.model ?? "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
+        `空间：${turnSpaceFor(app, userId, t.spaceId)} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${t.settings.profile}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${t.settings.model ?? "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
         `Agent 会话：${liveInfo ? `在线（${liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${profileId ?? ""}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮${people.length > 1 ? `（会话里 ${people.length} 人各有自己的 Agent 会话）` : ""}`,
         lane.length ? `进行中：${lane.map((r) => `${r.id} ${r.status === "running" ? "运行中" : "排队"}「${truncate(r.title, 30)}」`).join("；")}` : "没有进行中的任务",
-        t.key ? `群设置：${cs.mode === "topic" ? "每个话题独立会话" : cs.mode === "chat" ? "整个群一个会话" : "默认（有话题时按话题）"}${cs.spaceId ? ` · 空间 ${cs.spaceId}` : ""}` : "",
-        t.parentId ? `上一段会话：${t.parentId}` : "",
-        t.settings.links?.length ? `关联会话：${t.settings.links.join(", ")}` : "",
+        t.key ? `群设置：${cs.mode === "topic" ? "每个话题独立会话" : cs.mode === "chat" ? "整个群一个会话" : "默认（有话题时按话题）"}${cs.spaceId && can(app, userId, "space.read", cs.spaceId) ? ` · 空间 ${cs.spaceId}` : ""}` : "",
+        t.parentId && visible(t.parentId) ? `上一段会话：${t.parentId}` : "",
+        links?.length ? `关联会话：${links.join(", ")}` : "",
         t.summary ? `摘要：${truncate(t.summary.replace(/\s+/g, " "), 200)}` : "",
       ]
         .filter(Boolean)
@@ -101,17 +105,18 @@ export const sessionCommands: Record<string, Command> = {
   sessions: {
     usage: "/sessions [关键词]",
     help: "最近的会话（含其他群和渠道）",
-    run: ({ app, thread, args, inb }) => {
-      const list = listThreads(app, { query: args || undefined, limit: 12, includeArchived: !!args, userId: inb.userId });
+    run: ({ app, args, inb }) => {
+      const list = listThreads(app, { query: args || undefined, limit: 12, includeArchived: !!args, userId: inb.userId })
+        .filter(t => canReadThread(app, inb.userId, t));
       return list.length ? list.map((t) => describeThread(t, app.config.timezone)).join("\n") : "没有找到会话。";
     },
   },
   resume: {
     usage: "/resume <会话id>",
     help: "在这里继续一个以前的会话（包括它的 Agent 会话）",
-    run: ({ app, thread, args }) => {
+    run: ({ app, thread, args, inb }) => {
       const target = findThread(app, args.trim());
-      if (!target) return `找不到会话 ${args}。用 /sessions 查看。`;
+      if (!canReadThread(app, inb.userId, target) || target.userId !== inb.userId) return `找不到会话 ${args}。用 /sessions 查看。`;
       if (target.settings.conversationReview) return "复盘会话只能在网页里继续。";
       if (target.id === thread.id) return "已经在这个会话里了。";
       releaseThreadSession(thread.id);
@@ -122,18 +127,28 @@ export const sessionCommands: Record<string, Command> = {
   link: {
     usage: "/link <会话id>",
     help: "把另一个会话的摘要作为本会话的背景（/link -<id> 取消）",
-    run: ({ app, thread, args }) => {
+    run: ({ app, thread, args, inb }) => {
       const id = args.trim().replace(/^-/, "");
-      const target = findThread(app, id);
-      if (!target) return `找不到会话 ${id}。`;
-      if (target.settings.conversationReview && !args.trim().startsWith("-")) return "不能把私人复盘会话作为其他会话的背景。";
       const links = new Set(thread.settings.links ?? []);
-      args.trim().startsWith("-") ? links.delete(target.id) : links.add(target.id);
+      let reply: string;
+      if (args.trim().startsWith("-")) {
+        // A stale link can be removed without reading the other conversation.
+        const key = [id, `c${id}`].find(key => links.has(key));
+        if (!key || (thread.userId !== inb.userId && !canReadThread(app, inb.userId, findThread(app, key)))) return `找不到会话 ${id}。`;
+        links.delete(key);
+        reply = `已取消关联会话 ${key}。`;
+      } else {
+        const target = findThread(app, id);
+        if (!canReadThread(app, inb.userId, target)) return `找不到会话 ${id}。`;
+        if (target.settings.conversationReview) return "不能把私人复盘会话作为其他会话的背景。";
+        links.add(target.id);
+        maybeSummarize(app, target.id, 2);
+        reply = `已关联会话 ${target.id}「${target.title}」。`;
+      }
       updateThread(app, thread.id, { settings: { links: [...links] } });
       resetAgentSession(app, thread.id);
       releaseThreadSession(thread.id);
-      maybeSummarize(app, target.id, 2);
-      return `${args.trim().startsWith("-") ? "已取消关联" : "已关联"}会话 ${target.id}「${target.title}」。下一条消息起生效。`;
+      return `${reply}下一条消息起生效。`;
     },
   },
   summary: {
@@ -163,11 +178,12 @@ export const sessionCommands: Record<string, Command> = {
     help: "查看或切换本会话的空间（群里同时设为该群默认空间）",
     run: ({ app, thread, args, inb }) => {
       const id = args.trim();
-      if (!id) return `当前空间：${thread.spaceId}\n可选：${listSpaces(app).map((s) => s.id).join(", ")}`;
-      if (thread.settings.conversationReview) return refuse("复盘对话保存在个人空间；写知识时可明确指定领域空间。");
-      if (!findSpace(app, id)) return refuse(`没有空间 ${id}。可选：${listSpaces(app).map((s) => s.id).join(", ")}`);
       const allowed = accessibleSpaces(app, inb.userId);
-      if (allowed && !allowed.includes(id)) return refuse(`你不能访问空间 ${id}。`);
+      const options = () => (allowed ?? listSpaces(app).map(s => s.id)).join(", ");
+      if (!id) return `当前空间：${turnSpaceFor(app, inb.userId, thread.spaceId)}\n可选：${options()}`;
+      if (thread.settings.conversationReview) return refuse("复盘对话保存在个人空间；写知识时可明确指定领域空间。");
+      if (allowed && !allowed.includes(id)) return refuse(`你不能访问空间 ${id}。可选：${options()}`);
+      if (!findSpace(app, id)) return refuse(`没有空间 ${id}。可选：${options()}`);
       updateThread(app, thread.id, { spaceId: id });
       if (thread.key) setChatSettings(app, thread.channel, chatKey(thread), { spaceId: id });
       resetAgentSession(app, thread.id);

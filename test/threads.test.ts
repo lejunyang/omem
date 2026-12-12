@@ -7,7 +7,7 @@ import { getRun, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { releaseAll, releaseThreadSession } from "../src/kernel/agent/session/sessions.ts";
 import { saveAgentSpec, saveSkill, skillIndex } from "../src/kernel/agent/prompt/specs.ts";
 import { createThread, getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
-import { createUser } from "../src/core/users.ts";
+import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { openLarkTopic, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
 import { answerAsk, createAsk } from "../src/kernel/asks/asks.ts";
@@ -84,6 +84,41 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const fourth = await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第四句" })).runId);
     expect(fourth).toMatchObject({ cold: true, resumed: false, summary: "在讨论第一、二、三句" });
     expect(fourth.session).not.toBe(first.session);
+  }, 60000);
+
+  it("关联会话的可见范围变化时，在线和可恢复的助手都重建上下文", async () => {
+    const userId = createUser(app, { id: "link-member", name: "用户 A" }).id;
+    const target = createThread(app, { userId, channel: "web", spaceId: personalSpaceId(userId) });
+    const summary = "独立会话的样例摘要";
+    updateThread(app, target.id, { summary });
+    const conversationId = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" }).id;
+    const send = (text: string) => receive(app, { userId: "owner", conversationId, text });
+    const turn = async (text: string, readable: boolean) => {
+      const sent = await send(text);
+      const result = await answer(sent.runId);
+      const prompt = readFileSync(prompts, "utf8").trimEnd().split("\n")
+        .map((line): string => JSON.parse(line)).find(entry => entry.includes(`msg:${sent.messageId}`));
+      expect(prompt).toContain(text);
+      expect(prompt?.includes(summary)).toBe(readable);
+      expect(result).toMatchObject({ resumed: false, cold: true });
+      return result.session;
+    };
+    const original = app.config.members.ownerSeesPersonal;
+    try {
+      app.config.members.ownerSeesPersonal = true;
+      expect((await send(`/link ${target.id}`)).reply).toContain("已关联");
+      const first = await turn("当前能读", true);
+      expect((await answer((await send("仍有权限")).runId)).session).toBe(first);
+      app.config.members.ownerSeesPersonal = false;
+      const second = await turn("刚刚撤权", false);
+      expect(second).not.toBe(first);
+      releaseThreadSession(conversationId);
+      app.config.members.ownerSeesPersonal = true;
+      expect(await turn("重新授权", true)).not.toBe(second);
+    } finally {
+      app.config.members.ownerSeesPersonal = original;
+      releaseThreadSession(conversationId);
+    }
   }, 60000);
 
   it("merges a burst of messages into one turn and runs one turn per thread at a time", async () => {

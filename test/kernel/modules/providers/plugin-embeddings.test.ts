@@ -296,7 +296,7 @@ it.each(["仅操作记录", "读取会话", "读取消息", "会议纪要"])("�
   const next = await receive(app, { userId: "owner", channel: "listen", conversationId, text: "继续查", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
   const messages = threadMessages(app, conversationId);
   const anchor = messages.find(m => m.id === next.messageId)!;
-  expect(coldContext(app, next.thread, anchor, [], true)).not.toContain(log);
+  expect(coldContext(app, next.thread, anchor, [], true, "owner")).not.toContain(log);
   if (mode === "读取会话" || mode === "读取消息") {
     const ctx = { userId: "owner", app, runId: next.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["read_conversation", "read_source"]) };
     const result = mode === "读取会话" ? await callTool(ctx, "read_conversation", { conversation: conversationId })
@@ -335,7 +335,7 @@ it.each(["项目消息", "个人消息", "来源不明的消息", "旧摘要"])(
   }
   const thread = findThread(app, conversationId)!;
   const [current] = threadMessages(app, conversationId);
-  expect(coldContext(app, thread, current, [], true)).toContain(summary);
+  expect(coldContext(app, thread, current, [], true, "owner")).toContain(summary);
   updateThread(app, conversationId, { summary: "后来生成的摘要" });
   await search(first.runId!);
   expect(embed.mock.calls.map(([texts]) => texts)).toEqual(mode === "个人消息" ? [[query]] : []);

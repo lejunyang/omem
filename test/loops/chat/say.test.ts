@@ -178,7 +178,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(conversationMessages(app, turn.thread.id).filter(m => (m.meta as { interim?: boolean }).interim).map(m => (m.meta as { larkMessageId?: string }).larkMessageId)).toEqual(["om_sent_1", "om_sent_1"]);
     expect(retryChannelReply(app, runId)).toBe(false);
     const later = stamp(Date.now() + 1000);
-    expect(coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true)).toContain("助理（中途消息）");
+    expect(coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true, "owner")).toContain("助理（中途消息）");
     // The session that said it is not told its own words again when nobody else spoke.
     expect(sinceLastTurn(app, turn.thread.id, "owner", { state: {}, lastUsedAt: stamp(Date.now() - 60_000) }, later)).toBe("");
     await expect.poll(() => runEvents(app, runId).some(e => e.type === "status" && (e.data as { text?: string }).text === `中途回复：${text.slice(0, 80)}`)).toBe(true);
