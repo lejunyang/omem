@@ -55,6 +55,7 @@ function current(app: App, proposal: Proposal, caller: ProposalCaller) {
   const stored = read(app, proposal.ref.id, caller);
   if (stored.version !== proposal.version) throw new HttpError(409, "技能发布提议已变化，请重新打开");
   if (stored.state !== "pending") throw new HttpError(409, "这份技能发布提议已经处理过");
+  if (stored.expiresAt && Date.parse(stored.expiresAt) <= Date.now()) throw new HttpError(409, "技能发布提议已到期");
   const change = changeSchema.parse(stored.change);
   if (!decisionMakers(app, decision).includes(caller.userId) || !change.reviewers.includes(caller.userId))
     throw new HttpError(403, "你不在这份技能发布提议的决定名单里，或管理权限已失效");
@@ -67,7 +68,6 @@ async function checked(app: App, proposal: Proposal, caller: ProposalCaller) {
   const attached = await mounts(app, value.change.name);
   if (snapshot.sourceVersion !== value.change.sourceVersion || stableJson(attached.map(s => s.id)) !== stableJson(value.change.spaces))
     throw new HttpError(409, "技能内容或空间范围已变化，请重新提出发布");
-  if (value.stored.expiresAt && Date.parse(value.stored.expiresAt) <= Date.now()) throw new HttpError(409, "技能发布提议已到期");
   return { ...value, attached };
 }
 
