@@ -664,7 +664,7 @@ describe("a reused branch far behind origin", { timeout: 120000 }, () => {
       sql(app.db, "update runs set status = 'done' where id = ?", r2.id);
       recordCheckpoint(app, r.id, worktreesOf(app, r.id), r2.id, [], "第 2 轮");
       expect(worktreesOf(app, r.id)[0].diffBase).toBe(again);
-      const [whole] = await workPatches(app, r.id, worktreesOf(app, r.id), { from: 0 });
+      const [whole] = await workPatches(app, r.id, worktreesOf(app, r.id), { userId: "owner", from: 0 });
       expect(whole.patch).toContain("round = 1");
       expect(whole.patch).not.toContain("public-");
 

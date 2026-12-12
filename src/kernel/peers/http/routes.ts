@@ -127,7 +127,7 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
   server.post("/api/peer/invite", async (req) => {
     const b = q(z.object({ label: z.string().trim().regex(/^[\w.-]{1,40}$/, "名字只用字母、数字、点、短横线").default("device"), url: z.string().url().optional() }), req.body);
     const { invite } = await import("../peers.ts");
-    return invite(app, b);
+    return invite(app, { ...b, userId: who(req) });
   });
   server.post("/api/peer/add", async (req) => {
     const b = q(z.object({ code: z.string().trim().min(8), via: z.string().optional(), url: z.string().url().optional() }), req.body);

@@ -494,7 +494,7 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
       return kb ? `飞书知识库：上次简报以来${kb}，已交给整理。简报里用一句话提到。` : "";
     })(),
     (() => {
-      const s = studyStats(app);
+      const s = studyStats(app, { userId });
       return s.due ? `学习：${s.due} 张卡片到期待复习（共 ${s.total} 张，今天已复习 ${s.reviewedToday} 张），简报里提一句并给出“学习”页入口。` : "";
     })(),
     itemLessons(app, "brief"),

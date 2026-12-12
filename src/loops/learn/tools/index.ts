@@ -50,7 +50,7 @@ export function registerLearningTools() {
         dailyNew: a.daily_new,
         remindAt: a.remind_at,
         status: a.status,
-        userId: a.id ? undefined : ctx.userId,
+        userId: ctx.userId,
       });
       return `学习目标 ${g.id}「${g.title}」：空间 ${g.spaceId}，每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒（${g.status}）。`;
     },
@@ -63,7 +63,7 @@ export function registerLearningProgress() {
     description: "查看学习目标的进度：卡片数、已掌握、到期、近 30 天复习次数与记住率、连续天数、反复忘记的卡。",
     schema: z.object({ goal: z.string().optional() }),
     handler: (ctx, a) => {
-      const goals = a.goal ? [learningGoal(ctx, a.goal)] : listGoals(ctx.app, { userId: ctx.userId, status: "all" }).filter(g => canRead(ctx, g.spaceId));
+      const goals = a.goal ? [learningGoal(ctx, a.goal)] : listGoals(ctx.app, ctx.userId).filter(g => canRead(ctx, g.spaceId));
       if (!goals.length) return "还没有学习目标。本人想学什么时可以用 set_learning_goal 建一个。";
       return goals.map((g) => `- ${g.id} [${g.status}] ${goalSummary(ctx.app, g).text}（每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒）`).join("\n");
     },

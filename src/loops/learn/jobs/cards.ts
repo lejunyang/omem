@@ -1,22 +1,38 @@
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
-import { now } from "../../../core/util.ts";
+import { HttpError, now } from "../../../core/util.ts";
+import { activeUser, canWrite, findUser } from "../../../core/users.ts";
+import { can, isOwner } from "../../../kernel/identity/permissions.ts";
+import { runReadScope, runUser } from "../../../kernel/identity/run-subjects.ts";
+import { readableSourceQuery, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { getSource } from "../../../context/sources/store.ts";
 import { learningProgress, studyStats } from "../cards.ts";
-import { getGoal, listGoals, localClock, upsertGoal } from "../goals.ts";
+import { getGoal, localClock, scheduledGoals, upsertGoal } from "../goals.ts";
 import { createRun, listRuns, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent } from "../../../kernel/agent/jobs/role.ts";
 
-// -------------------------------------------------------------------- tutor
+function canStudy(app: App, userId: string, spaceId: string) {
+  return activeUser(findUser(app, userId)) && can(app, userId, "sources.view", spaceId) && canWrite(app, userId, spaceId);
+}
+
+function learningAccount({ app, run }: RunContext) {
+  const userId = runUser(app, run.id);
+  const { spaceId } = run;
+  if (!spaceId || !canStudy(app, userId, spaceId) || !runReadScope(app, run.id, [spaceId]).length)
+    throw new HttpError(403, "这次运行不能在该空间出卡");
+  return { userId, spaceId };
+}
 
 export async function tutor(ctx: RunContext) {
+  const { userId, spaceId } = learningAccount(ctx);
   const { sourceIds, focus } = ctx.run.input as { sourceIds: string[]; focus?: string };
   const list = sourceIds.map((id) => {
     const s = getSource(ctx.app, id);
+    if (s.spaceId !== spaceId || s.deletedAt || sourceVisible(ctx.app, userId, s.id) !== true) throw new HttpError(404, "学习材料不存在或不可读");
     return `- ${s.id} ${s.uri}「${s.title}」`;
   });
-  const r = await agent(ctx, "tutor", ctx.run.spaceId!, `材料：\n${list.join("\n")}${focus ? `\n\n学习重点：${focus}` : ""}`);
+  const r = await agent(ctx, "tutor", spaceId, `材料：\n${list.join("\n")}${focus ? `\n\n学习重点：${focus}` : ""}`, [spaceId], [spaceId]);
   return { summary: r.text.trim() };
 }
 
@@ -27,16 +43,19 @@ export async function tutor(ctx: RunContext) {
  */
 export async function feedGoal(ctx: RunContext) {
   const { goalId } = ctx.run.input as { goalId: string };
+  const { userId, spaceId } = learningAccount(ctx);
   const g = getGoal(ctx.app, goalId);
+  if (g.userId !== userId || g.spaceId !== spaceId || g.status !== "active") throw new HttpError(409, "学习目标已停用或不属于这次运行");
+  const visible = isOwner(ctx.app, userId) ? null : readableSourceQuery(ctx.app, userId, spaceId);
   const since = g.lastFedAt ?? new Date(Date.now() - 7 * 86400_000).toISOString();
   const fresh = all<{ id: string; uri: string; title: string; kind: string }>(
     ctx.app.db,
-    "select id, uri, title, kind from sources where space_id = ? and updated_at > ? and deleted_at is null and kind != 'conversation' order by updated_at desc limit 20",
-    g.spaceId,
-    since,
+    `select id, uri, title, kind from sources where space_id = ? and updated_at > ? and deleted_at is null and kind != 'conversation'
+      ${visible ? `and id in (${visible.sql})` : ""} order by updated_at desc limit 20`,
+    spaceId, since, ...(visible?.params ?? []),
   );
   const p = learningProgress(ctx.app, { goalId: g.id, userId: g.userId });
-  upsertGoal(ctx.app, g.id, { lastFedAt: now() });
+  upsertGoal(ctx.app, g.id, { userId: g.userId, lastFedAt: now() });
   if (!fresh.length && !p.weak.length) return { quiet: true, summary: "没有新材料，也没有反复忘记的卡" };
   const task = [
     `学习目标 ${g.id}：${g.title}${g.detail ? `\n${g.detail}` : ""}`,
@@ -47,14 +66,15 @@ export async function feedGoal(ctx: RunContext) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const r = await agent(ctx, "tutor", g.spaceId, task, [g.spaceId]);
+  const r = await agent(ctx, "tutor", spaceId, task, [spaceId], [spaceId]);
   return { summary: r.text.trim() };
 }
 
 /** Every 15 minutes: feed goals once a day, remind at each goal's time when cards are due. */
 export function learningTick(app: App) {
   const clock = localClock(app);
-  for (const g of listGoals(app, { status: "active" })) {
+  for (const g of scheduledGoals(app)) {
+    if (!canStudy(app, g.userId, g.spaceId)) continue;
     const fedToday = g.lastFedAt && localClock(app, new Date(g.lastFedAt)).date === clock.date;
     const [h, m] = g.remindAt.split(":").map(Number);
     const remindMin = h * 60 + m;
@@ -64,7 +84,7 @@ export function learningTick(app: App) {
     const remindedToday = g.lastRemindedAt && localClock(app, new Date(g.lastRemindedAt)).date === clock.date;
     if (!remindedToday && clock.minutes >= remindMin) {
       const s = studyStats(app, { goalId: g.id, userId: g.userId });
-      upsertGoal(app, g.id, { lastRemindedAt: now() });
+      upsertGoal(app, g.id, { userId: g.userId, lastRemindedAt: now() });
       if (s.due)
         notify(app, {
           title: `该复习了：${g.title}`,

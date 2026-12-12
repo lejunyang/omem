@@ -2171,8 +2171,8 @@ setKey(app.home, "demo-cloud", "demo-key-not-a-secret");
 // Its address is a documentation range: the status check finds it offline. The board above sends two of its
 // parts there (the `settings-devices-work` and progress shots).
 savePeers(app, [{ id: "lab-mac", url: "http://192.0.2.20:4317", token: "demo-peer-token", addedAt: new Date(Date.now() - 6 * 86400_000).toISOString() }]);
-invite(app, { label: "lab-mac" });
-invite(app, { label: "家里的台式机" });
+invite(app, { userId: "owner", label: "lab-mac" });
+invite(app, { userId: "owner", label: "家里的台式机" });
 
 // ---- 读一种新格式、页面类型 (src/kernel/modules/plugins/catalog/formats.ts): a fictional plugin's parsers and page kind ----
 // Two sources it read (a table and records) and a Wiki page of its kind. Registered in process.

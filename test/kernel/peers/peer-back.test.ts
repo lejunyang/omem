@@ -40,9 +40,9 @@ describe("calling back a device that dials out", () => {
     const laptop = await node("laptop", { agents: { profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } });
     const relay = await node("relay");
     const server = await node("server");
-    await addPeer(relay.app, invite(server.app, { url: server.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(relay.app, { url: relay.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(server.app, { url: "http://unreachable.invalid" }).code, { via: "relay" });
+    await addPeer(relay.app, invite(server.app, { userId: "owner", url: server.app.baseUrl! }).code);
+    await addPeer(laptop.app, invite(relay.app, { userId: "owner", url: relay.app.baseUrl! }).code);
+    await addPeer(laptop.app, invite(server.app, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
 
     setServeBack(laptop.app, "relay", true);
     setServeBack(laptop.app, "server", true);

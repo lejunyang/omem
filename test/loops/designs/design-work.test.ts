@@ -350,7 +350,7 @@ describe("a branch review against a design", () => {
       expect(fileAt(app, worktreesOf(app, r.id), "shop-api", "refund.ts", diff.patches[0].to!)!.toString()).toContain("shippedOnly");
       expect(fileAt(app, worktreesOf(app, r.id), "shop-api", "refund.ts", diff.patches[0].from!)?.toString() ?? "").not.toContain("shippedOnly");
       // The whole of a branch review's change: the branch against its base.
-      const [whole] = await workPatches(app, r.id, worktreesOf(app, r.id), { work: true });
+      const [whole] = await workPatches(app, r.id, worktreesOf(app, r.id), { userId: "owner", work: true });
       expect(whole).toMatchObject({ space: "shop-api", from: diff.patches[0].from, to: diff.patches[0].to });
       expect(whole.patch).toContain("legacy.ts");
       expect((await designDiff(app, after, "outside")).patches[0].patch).toContain("legacy.ts");

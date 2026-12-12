@@ -33,7 +33,7 @@ describe("a space has one home: writes into its mirror go there", async () => {
 
   createSpace(A, { id: "handbook", name: "手册" });
   const doc = importText(A, "handbook", { title: "报销制度", text: "# 报销制度\n\n差旅报销在出差结束后 30 天内提交。\n住宿标准一线城市每晚 600 元。", kind: "doc" });
-  await addPeer(B, invite(A, { url: A.baseUrl! }).code);
+  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
   const sub = await subscribe(B, { peer: "server", remoteSpace: "handbook", mode: "sync" });
   await syncAll(B);
   const mirror = sub.localSpace;

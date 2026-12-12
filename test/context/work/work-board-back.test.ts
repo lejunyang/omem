@@ -14,7 +14,7 @@ it("直连响应丢失或中断，反向连接延续同一派单、结果、取�
   const f = await setupBoardPeers();
   f.there.config.concurrency = 3;
   const direct = pairedTokens(f.there)[0].id;
-  await addPeer(f.there,invite(f.here,{url:f.here.baseUrl!}).code);
+  await addPeer(f.there,invite(f.here,{userId: "owner", url:f.here.baseUrl!}).code);
   setServeBack(f.there,"desk",true);
   await vi.waitFor(() => expect(backState(f.here,"lab").incoming?.online).toBe(true),{timeout:10000});
   const peer = findPeer(f.here,"lab")!;

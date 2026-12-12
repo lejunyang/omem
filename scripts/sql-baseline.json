@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 689,
+      "count": 688,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -329,8 +329,8 @@
         "src/loops/intake/listen-problems.ts": 2,
         "src/loops/intake/listen.ts": 1,
         "src/loops/intake/watch-trial.ts": 1,
-        "src/loops/learn/cards.ts": 7,
-        "src/loops/learn/goals.ts": 1,
+        "src/loops/learn/cards.ts": 6,
+        "src/loops/learn/jobs/cards.ts": 1,
         "src/loops/mentions/handling.ts": 1,
         "src/loops/mentions/mentions.ts": 1,
         "src/loops/mentions/reply-learn.ts": 7,

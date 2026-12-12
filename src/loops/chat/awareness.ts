@@ -3,7 +3,6 @@ import type { ResolvedTurn, TurnContext } from "../../kernel/agent/session/turn-
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
-import { OWNER } from "../../core/users.ts";
 import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "../../kernel/agent/run/run-scope.ts";
@@ -108,7 +107,7 @@ const WHY: Record<OwnerMove["why"], string> = { chat: "同一个会话", reply: 
  */
 export function ownerMoves(app: App, runId: string): OwnerMove[] {
   const r = getRun(app, runId);
-  const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? OWNER;
+  const userId = runUser(app, runId);
   const since = r.createdAt;
   const sinceMs = Date.parse(since);
   const keys = scopeOf(app, runId);
@@ -317,14 +316,14 @@ function itemsOfCall(name: string, args: Record<string, unknown>, text: string):
  * After a tool call succeeded: an item it read or wrote joins the run's scope; an item it wrote is
  * linked to the run's places (items/places.ts). Returns a line for the tool's result, or "".
  */
-export async function afterToolCall(app: App, runId: string | null | undefined, userId: string | undefined, name: string, args: Record<string, unknown>, text: string): Promise<string> {
+export async function afterToolCall(app: App, runId: string | null | undefined, userId: string, name: string, args: Record<string, unknown>, text: string): Promise<string> {
   if (!runId) return "";
   try {
     const ids = itemsOfCall(name, args, text);
     if (!ids.length || !one(app.db, "select 1 from runs where id = ?", runId)) return "";
     for (const id of ids) addScope(app, runId, "item", id);
     if (name !== "upsert_item") return "";
-    const linked = await linkRunPlaces(app, runId, ids[0], userId ?? OWNER);
+    const linked = await linkRunPlaces(app, runId, ids[0], userId);
     const names = linked.flatMap((p) => placeView(app, p)?.title ?? []);
     return names.length ? `\n已把这件事关联到${names.map((n) => `「${truncate(n, 30)}」`).join("、")}：之后在这些地方工作的运行会看到它在别处的进展。不是同一件事就用 materials_remove 取消。` : "";
   } catch (e) {
@@ -340,16 +339,16 @@ export async function afterToolCall(app: App, runId: string | null | undefined, 
  * what it had — its latest text, the working files it wrote, the items it touched, what it posted.
  * Only the same person's background runs; coding and reviews are stopped with stop_code_run.
  */
-export function takeOverRun(app: App, by: { runId: string | null; userId?: string }, id: string): string {
+export function takeOverRun(app: App, by: { runId: string | null; userId: string }, id: string): string {
   const r = getRun(app, id);
-  const userId = by.userId ?? OWNER;
-  if ((one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id ?? OWNER) !== userId) throw new HttpError(403, "只能接手自己的运行");
+  const { userId } = by;
+  if (runUser(app, id) !== userId) throw new HttpError(403, "只能接手自己的运行");
   if (id === by.runId) throw new HttpError(400, "不能接手自己这一轮");
   if (r.kind === "code" || r.kind === "review") throw new HttpError(400, "编码交办和评审用 stop_code_run 停下");
   if (!isBackground(app, r)) throw new HttpError(400, "这个运行在回答别人的消息，不是后台工作，不能接手");
   const wasRunning = r.status === "queued" || r.status === "running";
   if (wasRunning) {
-    setRunOutput(app, id, { takenOverBy: by.runId ?? "owner" });
+    setRunOutput(app, id, { takenOverBy: by.runId ?? userId });
     addRunEvent(app, id, "status", { text: `本人${by.runId ? `在运行 ${by.runId} 里` : ""}接手了这件事，这一轮停下` });
     cancelRun(app, id);
   }

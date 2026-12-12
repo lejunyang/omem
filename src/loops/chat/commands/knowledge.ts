@@ -37,7 +37,7 @@ export function reviewReply(app: App, thread: Thread, text: string, userId: stri
   }
   const m = /^[1-4]$/.exec(t);
   if (!m) return "回复 1～4 给这张卡打分，或 /review stop 结束复习。";
-  reviewCard(app, r.cardId, Number(t) as 1 | 2 | 3 | 4);
+  reviewCard(app, r.cardId, Number(t) as 1 | 2 | 3 | 4, userId);
   return nextCard(app, thread, userId, r.goalId, r.done + 1);
 }
 
