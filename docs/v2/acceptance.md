@@ -5943,6 +5943,15 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 真实模型：偏好不建技能 | 他说“周报以后都按项目分段”：存成记忆，没有另建技能 | 手动 |
 | 真实模型：提给团队 | 他说“这个给项目 A 用”：助手先给他看改成通用版的正文，他同意后调 `share_skill`；本人在进化页采纳后，另一位成员在项目 A 里提问时用上，在别的空间里读不到 | 手动 |
 
+### 模块搬迁（重构第 2 期，2026-12-12）
+
+| 验什么 | 操作 | 预期 |
+| --- | --- | --- |
+| 旧分支对齐 | `pnpm exec vitest run test/structure` | 预览不落盘，已有目标文件不会被覆盖。重跑只修新增引用，旧目录和已搬走的测试不能重新出现 |
+| 首批模块 | `node scripts/restructure/move-module.ts --all --check` | 待移动文件和待改写路径均为 0 |
+| 启动与业务行为 | `pnpm exec vitest run test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
+| SQL 检查 | `pnpm exec vitest run test/sql-inventory.test.ts test/sql-pg-check.test.ts test/sql-record-coverage.test.ts` | 计数不涨，生成的基线逐字节一致，测试覆盖率能区分各子目录下的同名文件 |
+
 ### 内置模块的开关（重构第 1 期，2026-12-12）
 
 | 场景 | 预期 | 怎么验 |

@@ -1,6 +1,6 @@
 # 重构方案：内核、context 种类、模块，以及从“本人”到团队
 
-状态：方案已定（本人 2026-12-12 按第 12 节的建议项全部通过），第 0 期已完成，第 1 期已接入设计和 Mock。进度记在第 14 节。
+第 0 期已完成，第 1 期已接入设计和 Mock。第 2 期已搬完首批八个模块的源码和测试。第 12 节记录已定的选择，第 14 节记录进度。
 
 omem 要解决的是人和 Agent 之间的 context。现在的代码能做到这件事，但三处长歪了：专项功能长进了核心，飞书渗进了业务层，大部分决定权写死在“本人”这一个账号上。这份方案讲怎么在不重写、不改数据的前提下把它们理顺，顺带把目录和大文件拆开。
 
@@ -294,7 +294,7 @@ src/
     flows/ rules/ situations/ mentions/
     supervise/   跟进、长任务
     improve/     复盘、回放、评测
-    studies/ uidesign/ insights/ mocks/
+    studies/ designs/ uidesign/ insights/ mocks/ learn/
   adapters/
     channels/    lark/{bot,cards,docs,meetings,invite,…}/ telegram/ onebot/
     platforms/
@@ -377,7 +377,8 @@ src/
 | --- | --- | --- |
 | 0 守卫 | 已完成（2026-12-12） | 见下面“第 0 期的基线” |
 | 1 模块接口 | 已接入设计和 Mock（2026-12-12） | 启用与关闭分别验收，见下面“第 1 期进度” |
-| 2–6 | 没开始 | |
+| 2 搬迁 | 首批八个模块已迁（2026-12-12） | 见[清单和在途分支的操作步骤](restructure/move.md) |
+| 3–6 | 没开始 | |
 
 ### 第 0 期的基线（2026-12-12）
 
@@ -440,7 +441,7 @@ src/
 - **模块宿主的骨架**（`src/kernel/modules/`）：`manifest.ts` 是模块清单的类型，`src/app/module-list.ts` 是全部内置模块的静态表（内核只在 `host.ts` 一处读它），`host.ts` 按依赖排序、检查成环。打开数据目录（构造 `App`）时 `syncModules` 读设置 `modules.disabled`，算出启用集合（被依赖的关着，依赖它的一起关），再让每张进程级的表按它重算；不经启动流程的入口（命令行、`omem mcp`）拿到的是同一个集合。`extensions(point)` 给核心路径遍历模块登记的处理者。服务运行中改设置不生效，要重启。
 - **工具跟着开关走**：模块的工具文件用 `moduleDef("<模块>")` 登记，登记表里只有开着的模块的工具。设计模块是第一个（`src/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
 - **工具分组和标记进清单**：设计模块的四个分组（`uidesign`、`uidesign-proto`、`uidesign-fix`、`figma-canvas`）和交结果、开编码轮两种标记从 `src/agents/tool-help.ts` 搬到它的清单（`src/uidesign/module.ts`，内容分在 `module/` 下六个部件文件里，一种注册项一个，并行的活各填各的）；`tool-help.ts` 引入时从模块表并进来，用 `onModuleSync` 登记“按启用集合重算”，关着的模块的分组名仍算认识的名字（写着它的角色和档案照样能存，只是展开为空）。`tools.ts` 之外的进程级表（权限项、接口规则）以后照这个办法接。
-- **第二个模块**：Mock（`src/mocks/module.ts`）登记工具、站点和 Mock 集的接口与权限、预览钩子和拉取条目。关闭设计后仍可单独用 Mock。
+- **第二个模块**：Mock（`src/loops/mocks/module.ts`）登记工具、站点和 Mock 集的接口与权限、预览钩子和拉取条目。关闭设计后仍可单独用 Mock。
 - **接缝清单和接口草案**在 `restructure/modules.md`：每种注册项现在怎么实现、设计模块和核心的每一处接缝、清单类型、开关语义、迁移兼容、第 1 期怎么拆。开头一节写了落地时的调整和验收入口。
 - **命令行**：`omem modules` 列出模块和状态，`omem modules disable <id>` / `enable <id>` 改设置（`src/app/cli-modules.ts`）。
 - **M4 配置和命令行**：核心配置解析和设置保存保留模块的顶层键，`Config` 类型仍是核心严格结构；`moduleConfig` 用模块自己的 schema 读取并补缺省值（`src/kernel/modules/config.ts`）。设置分区按清单的 `config.section` 随启用集合重算，关闭模块的配置隐藏、修改返回 400，文件里的原值保留。设计模块的配置和 `uidesign lint` 搬到 `src/uidesign/module/data.ts`，全部模块的 CLI 在解析前登记，执行时统一检查开关。设计模块在 `module/start.ts` 启动后台工作时接入场景截图。
@@ -455,4 +456,16 @@ src/
   - 模块的实现（工具和上面这些绑定）列在 `src/app/module-code.ts`，打开数据目录和加载工具总表时都会带上。
   - 验证办法：把内核、权限、插件宿主和各模块的近三百个文件逐个当入口原生加载；`test/esm.test.ts` 固定了其中几张表的文件。重构前就有的两处互相引入（`core/file-refs.ts`、`core/pull-repos.ts` 和 `db.ts`）没动。
 - **核心路径不再直接调设计模块**：六个登记点 `agentTurns`（`jobs.ts` 的 agent 运行按 input 标记分给模块）、`codeTurnGuards`（`code.ts` 的编码轮守卫，连带成员进沙箱、整批只评审一次）、`reviewFacts`（评审事实，`review.ts` 的字段表按启用模块重算）、`workspaceHolders`（`code-branch.ts` 回收工作区前问占用者）、`replyClaims`（`lark-bot.ts` 的回复认领）、`pluginProbe`（插件的 `saveProbe`），加上空间设置：`core/spaces.ts` 对每个声明了 `spaceSettings` 的模块，值变了才交给它的 `normalize`，模块关着时改值返回 400“模块已关闭”。登记点的类型各在走它的路径旁边（`src/kernel/agent/agent-turns.ts`、`src/loops/coding/extension-points.ts`、`src/kernel/channels/reply-claims.ts`、`src/kernel/modules/plugin-probe.ts`），设计模块的处理者在 `src/uidesign/module/hooks.ts`。`Probe`、`ProbeNode`、`Tokens` 移到 `packages/plugin-sdk/probe.ts`，`plugins/figma` 不再类型引入宿主。依赖方向里编码环节、身份、插件宿主、飞书对设计模块的引入清零。工作进程根据 `runInputKeys` 和运行种类取消队列里的模块任务。旧卡在回答或到期检查时失效。
-- **关着启动的验收**：`test/kernel/module-off.test.ts` 从生成原型到停用再启用，另查 Mock 旧地址和 CLI、MCP。模块开关仍用命令行管理。`ToolContext` 的拆分留在工具搬迁时做。
+- **关着启动的验收**：`test/kernel/module-off.test.ts` 从生成原型到停用再启用，另查 Mock 旧地址和 CLI、MCP。模块开关仍用命令行管理。
+
+### 第 2 期进度（2026-12-12）
+
+首批将记忆、技能、Agent 档案移到 `src/context/`，将研究、技术方案、学习、洞察和 Mock 移到 `src/loops/`。共移动 66 个源码文件、44 个测试和 1 个共用夹具。每个模块单独提交，功能开关和权限不变。
+
+| 检查项 | 搬迁前 | 首批完成后 |
+| --- | ---: | ---: |
+| `src/agents/` 直接放的文件 | 266 | 254 |
+| `test/` 直接放的文件 | 826 | 781 |
+| `src/agents/tools.ts` 行数 | 10,332 | 10,254 |
+
+工具上下文已从工具总表移到 `src/kernel/tools/context.ts`。在途分支按[同一份清单](restructure/move.md)重跑脚本。后续还要拆分大文件，把散在核心里的注册项、角色和网页移到各模块。
