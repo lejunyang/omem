@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one } from "../../../core/db.ts";
+import { profileChanges, profileChangeKind as kindId, type ProfileChangeRow as Row } from "./list.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import type { Proposal, ProposalCaller, ProposalDiff, ProposalKind, ProposalQuery } from "../../../kernel/proposals/types.ts";
@@ -8,25 +8,10 @@ import { applyOverlay, isBuiltinRole, parseRoleText, roleOverlay, roleOverrideTe
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { contentVersion } from "../../items/choices.ts";
 import { applyProposal, rejectProposal } from "./apply.ts";
-import { canReadProfileDetails, proposalExpiresAt, proposalContent, type ProposalKind as ProfileKind } from "./store.ts";
+import { canReadProfileDetails, proposalExpiresAt, proposalContent } from "./store.ts";
 
-type Row = {
-  id: string; target: string; kind: Exclude<ProfileKind, "share">; title: string; body: string; reason: string;
-  status: "pending" | "applied" | "rejected" | "expired"; run_id: string | null; created_at: string;
-  resolved_by: string | null; resolved_at: string | null; run_user: string | null;
-};
-const select = `select p.id,p.target,p.kind,p.title,p.body,p.reason,p.status,p.run_id,p.created_at,
-  p.resolved_by,p.resolved_at,r.user_id run_user from profile_proposals p left join runs r on r.id=p.run_id`;
-const kindId = "profile.change";
-
-/** Profile text is private; a member can read only the team-skill change they submitted. */
-function visibility(userId: string): { sql: string; params: string[] } {
-  return canReadProfileDetails(userId) ? { sql: "p.kind <> 'share'", params: [] }
-    : { sql: "p.kind = 'skill' and json_extract(p.body,'$.from') = ?", params: [userId] };
-}
 function readRow(app: App, id: string, caller: ProposalCaller): Row {
-  const visible = visibility(caller.userId);
-  const row = one<Row>(app.db, `${select} where p.id=? and ${visible.sql}`, id, ...visible.params);
+  const [row] = profileChanges(app, caller, { id, limit: 1 });
   if (!row) throw new HttpError(404, "没有这条档案提议");
   return row;
 }
@@ -52,14 +37,9 @@ function proposal(row: Row, caller: ProposalCaller): Proposal {
 }
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   if (query.kind !== undefined && query.kind !== kindId || query.space !== undefined) return { entries: [], next: null };
-  const visible = visibility(caller.userId), where = [visible.sql], params = [...visible.params];
-  if (query.state !== undefined) { where.push("p.status=?"); params.push(query.state); }
-  if (query.cursor !== undefined) {
-    const cursor = decodeProposalCursor(query.cursor);
-    where.push("(p.created_at < ? or (p.created_at = ? and (? < ? or (? = ? and p.id > ?))))");
-    params.push(cursor.createdAt, cursor.createdAt, cursor.kind, kindId, cursor.kind, kindId, cursor.id);
-  }
-  const rows = all<Row>(app.db, `${select} where ${where.join(" and ")} order by p.created_at desc,p.id limit ?`, ...params, query.limit + 1);
+  const rows = profileChanges(app, caller, {
+    state: query.state, cursor: query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor), limit: query.limit + 1,
+  });
   const entries = rows.slice(0, query.limit).map(row => proposal(row, caller));
   return { entries, next: rows.length > query.limit ? encodeProposalCursor(entries.at(-1)!) : null };
 }

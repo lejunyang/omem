@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
-import { canAccessRun, spacePredicate } from "../../kernel/identity/permissions.ts";
+import { spacePredicate } from "../../kernel/identity/permissions.ts";
+import { profileChanges } from "./proposals/list.ts";
 import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -43,11 +44,7 @@ export function profileDetail(app: App, name: string, reader = profileReader(app
   const availableSkills = listSkills(app, { includeDrafts: true }).map((s) => ({ replay: skillDisplayTally(app, s.name), name: s.name, description: s.description, status: s.status }));
   // Only memories that belong to this profile; shared ones live on the memory page.
   const memories = listMemories(app, { agent: name, agentScope: "own", spaceIds: reader.spaces ?? undefined, status: "active", limit: 200 });
-  const proposals = all<{ id: string; kind: string; title: string; body: string; reason: string; status: string; created_at: string; run_id: string | null }>(
-    app.db,
-    "select id, kind, title, body, reason, status, created_at, run_id from profile_proposals where target = ? order by created_at desc limit 50",
-    name,
-  ).filter(p => !p.run_id || !reader.audience || canAccessRun(app, reader.userId, p.run_id, "runs.view", reader.audience))
+  const proposals = profileChanges(app, reader, { target: name, limit: 50 })
     .map((p) => ({ replay: p.kind === "skill" ? skillTally(app, `proposal:${p.id}`) : undefined, id: p.id, kind: p.kind, title: p.title, body: p.body, reason: p.reason, status: p.status, createdAt: p.created_at, runId: p.run_id }));
   return {
     kind: role ? ("role" as const) : ("spec" as const),
