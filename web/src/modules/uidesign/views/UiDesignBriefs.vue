@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { authUrl, get, onServerEvent } from "../api";
-import Icon from "../components/Icon.vue";
-import Markdown from "../components/Markdown.vue";
-import RichText from "../components/RichText.vue";
-import Skeleton from "../components/Skeleton.vue";
+import { authUrl, get, onServerEvent } from "../../../api";
+import Icon from "../../../components/Icon.vue";
+import Markdown from "../../../components/Markdown.vue";
+import RichText from "../../../components/RichText.vue";
+import Skeleton from "../../../components/Skeleton.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
-import UiSegmented from "../components/UiSegmented.vue";
-import VirtualList from "../components/VirtualList.vue";
-import { plainLine } from "../lib/plain";
-import { pageParam } from "../lib/route";
+import UiSegmented from "../../../components/UiSegmented.vue";
+import VirtualList from "../../../components/VirtualList.vue";
+import { plainLine } from "../../../lib/plain";
+import { pageParam } from "../../../lib/route";
 import { BRIEF_STATUS, COVERED, durationText, udPath, udSpaces, type BriefStatus, type UiBrief } from "../lib/uidesign";
-import { relTime, state } from "../store";
+import { relTime, state } from "../../../store";
 
 /**
  * 设计 → 简报 (docs/v2/ui-design.md §5): what the design assistant handed the designer — the background,

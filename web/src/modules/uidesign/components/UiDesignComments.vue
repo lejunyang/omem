@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { authUrl, get, onServerEvent, post } from "../api";
-import { promptDialog } from "../lib/dialog";
+import { authUrl, get, onServerEvent, post } from "../../../api";
+import { promptDialog } from "../../../lib/dialog";
 import { COMMENT_SOURCE, COMMENT_STATUS, commentsFor, patchRows, patchState, type CommentStatus, type UiComment } from "../lib/uidesign";
-import { relTime, toast } from "../store";
-import Markdown from "./Markdown.vue";
-import Skeleton from "./Skeleton.vue";
+import { relTime, toast } from "../../../store";
+import Markdown from "../../../components/Markdown.vue";
+import Skeleton from "../../../components/Skeleton.vue";
 
 /**
  * The comments on one version and scene of a prototype (docs/v2/ui-design.md §7): number, who, what,

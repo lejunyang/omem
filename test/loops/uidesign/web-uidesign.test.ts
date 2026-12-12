@@ -1,10 +1,10 @@
-/// <reference path="../web/src/env.d.ts" />
+/// <reference path="../../../web/src/env.d.ts" />
 import { describe, expect, it } from "vitest";
-import type { Spec } from "../src/loops/uidesign/types.ts";
+import type { Spec } from "../../../src/loops/uidesign/types.ts";
 
 // The web client uses bundler resolution; the root test project uses NodeNext.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const ud: any = await import("../web/src/lib/" + "uidesign.ts");
+const ud: any = await import("../../../web/src/modules/uidesign/lib/" + "uidesign.ts");
 
 const base = {
   name: "base",

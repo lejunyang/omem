@@ -8,6 +8,10 @@ function sources(from: string, to: string, ...names: string[]): [string, string]
   return names.map(name => [`src/${from}/${name}.ts`, `src/${to}/${name}.ts`]);
 }
 
+function web(module: string, ...files: string[]): [string, string][] {
+  return files.map(file => [`web/src/${file}`, `web/src/modules/${module}/${file}`]);
+}
+
 export const batches: Record<string, [string, string][]> = {
   memory: [
     ["src/memory/", "src/context/memory/"],
@@ -70,6 +74,16 @@ export const batches: Record<string, [string, string][]> = {
       "uidesign-compare", "uidesign-fix", "uidesign-lint-cli", "uidesign-lint", "uidesign-page-rules",
       "uidesign-playground", "uidesign-preview-mock", "uidesign-probe", "uidesign-promote", "uidesign-protos",
       "uidesign-spec-scopes", "uidesign-spec", "uidesign-stats", "uidesign-tweak", "uidesign-walk"),
+  ],
+  "uidesign-web": [
+    ...web("uidesign",
+      "views/UiDesignBriefs.vue", "views/UiDesignChecks.vue", "views/UiDesignProtos.vue", "views/UiDesignSpecs.vue",
+      "components/FigmaPluginPairing.vue", "components/UiDesignCheck.vue", "components/UiDesignComments.vue",
+      "components/UiDesignFrame.vue", "components/UiDesignInsights.vue", "components/UiDesignProposals.vue",
+      "components/UiDesignProto.vue", "components/UiDesignSpaceSettings.vue", "components/UiDesignSpec.vue",
+      "components/UiDesignSpecFiles.vue", "components/UiDesignTabs.vue", "lib/uidesign.ts"),
+    ["web/src/modules/uidesign/LintSettings.vue", "web/src/modules/uidesign/components/LintSettings.vue"],
+    ...tests("loops/uidesign", "web-uidesign"),
   ],
   flows: [
     ["src/flows/", "src/loops/flows/"],
