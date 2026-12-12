@@ -18,7 +18,7 @@ import { vectorIndex } from "../search/vectors.ts";
 import { searchLatency } from "../search/trace.ts";
 import { readProcessStats } from "../search/read-process.ts";
 import { spawnerStats } from "./spawner.ts";
-import { insights, insightFilters } from "../insights/insights.ts";
+import { insights, insightFilters } from "../loops/insights/insights.ts";
 
 /**
  * What another device may ask this instance to do (`POST /api/peer/exec`, owner only):

@@ -51,7 +51,7 @@ registerScheduleKind("miss-scout", app => void import("./wiki/distill.ts").then(
   m.queueLeads(app, true);
   await m.scheduleScout(app, Date.now(), { only: "miss-scout", force: true });
 }).catch(e => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 没搜到问题的核查排队失败", e); }));
-registerScheduleKind("learning-digest", (app) => void import("./insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`); }));
+registerScheduleKind("learning-digest", (app) => void import("./loops/insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`); }));
 registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项清点失败：", e.message); }));
 registerScheduleKind("profile-review", (app) => {
   const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));

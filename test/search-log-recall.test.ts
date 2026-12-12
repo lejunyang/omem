@@ -11,7 +11,7 @@ import { remember } from "../src/context/memory/store.ts";
 import { search } from "../src/search/search.ts";
 import { searchRun } from "../src/search/trace.ts";
 import { beginSearchLog, type SearchResult } from "../src/search/search-log.ts";
-import { searchFunnel } from "../src/insights/search-funnel.ts";
+import { searchFunnel } from "../src/loops/insights/search-funnel.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, waitForRun } from "../src/agents/runs.ts";
 import { receive } from "../src/agents/inbox.ts";

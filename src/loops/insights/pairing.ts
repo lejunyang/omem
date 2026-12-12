@@ -1,5 +1,5 @@
-import type { App } from "../core/app.ts";
-import { readProcess } from "../search/read-process.ts";
+import type { App } from "../../core/app.ts";
+import { readProcess } from "../../search/read-process.ts";
 
 // Time-bounded indexed reads run off the HTTP thread. Notes use the scout index; usage uses the
 // existing latest split-token projection, not context-window snapshots or a scan of run events.
