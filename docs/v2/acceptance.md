@@ -5973,12 +5973,18 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 验什么 | 操作 | 预期 |
 | --- | --- | --- |
 | 旧分支对齐 | `pnpm exec vitest run test/structure` | 预览不落盘，已有目标文件不会被覆盖。重跑只修新增引用，旧目录和已搬走的测试不能重新出现 |
-| 已迁批次 | `node scripts/restructure/move-module.ts --all --check` | 待移动文件和待改写路径均为 0。目录内单独列出的文件按单文件规则定位 |
+| 已迁批次 | `node scripts/restructure/move-module.ts --all --check` | 29 批均无待移动文件或待改写路径。单文件规则优先于目录规则 |
+| 体量和依赖 | `node scripts/structure-inventory.ts` 和 `node scripts/structure-layers.ts` | `dirs` 和 `files` 为空。目录上限 25、文件上限 800，越层引入、本人引用和直接引入渠道的文件不超基线 |
 | 界面设计、流程和 Pair | `pnpm exec vitest run test/loops/uidesign test/loops/flows test/loops/chat/pair test/loops/insights test/threads.test.ts test/context/work/work-web.test.ts test/loops/coding/web-code-work.test.ts` | 原型和技能路径可用，流程夹具能启动，帮查、检查、盯进展和双答的会话与统计行为不变 |
 | 网页入口 | `pnpm run build` 后用 `node scripts/doc-screens.ts --serve` 的示例商城。用 `scripts/screens.ts` 看设计四页、流程定义、事项流程、Pair 对话和设置 | 1440 和 390 宽度下原地址可用，按需加载的组件无报错或溢出，账号、设置和数据页中的模块入口仍可用 |
 | 分段登记工具 | `pnpm exec vitest run test/structure/move-tools.test.ts test/loops/learn test/loops/improve/evolution.test.ts test/loops/improve/behavior-changes.test.ts test/kernel/tools/tool-help.test.ts test/kernel/identity/permissions.test.ts` | 工具顺序、多行文案和动态引入保留，学习目标的空间检查、进化记录的权限和原有分组不变 |
-| 启动与业务行为 | `pnpm exec vitest run test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
+| 模块与角色 | `pnpm exec vitest run test/kernel/module-off.test.ts test/kernel/module-roles.test.ts test/kernel/module-code-boundaries.test.ts test/kernel/agent/role-tools.test.ts` | 开关和重新启用行为一致，Node 直接加载组装、流程和编码入口时无循环初始化错误 |
+| 发布包 | `pnpm run build` 后 `npm pack --dry-run --json` | `dist/src/` 内有 59 个角色文件和共用说明。构建版能读取角色、StartLux 工程、PostgreSQL 基线和驱动清单 |
+| 启动与业务行为 | `pnpm exec vitest run test/app test/adapters test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
 | SQL 检查 | `pnpm exec vitest run test/kernel/db/dialect/sql-inventory.test.ts test/kernel/db/postgres/sql-pg-check.test.ts test/kernel/db/coverage/sql-record-coverage.test.ts` | 计数不涨，生成的基线逐字节一致，测试覆盖率能区分各子目录下的同名文件 |
+| 检索评测 | `pnpm exec vitest run test/context/search/text-index/text-index-eval.test.ts` | Node 原生加载时能替换全文检索和排序入口。配有临时 PostgreSQL 和驱动时，排序对照运行 13 组 |
+| 配套包 | `pnpm --filter omem-figma-plugin run test`，`pnpm --filter omem-chrome run check` 和 `pnpm --filter omem-chrome run test:e2e` | Figma 命中构建、执行器和任务通道三份测试。扩展能收起再恢复标签页、保留分组，撤销不重复打开 |
+| 全量验收 | `pnpm run check` | 类型检查、测试、主站和插件构建通过。Linux 上按 CI 安装沙箱依赖，飞书调用继续用假客户端 |
 
 ### 内置模块的开关（重构第 1 期，2026-12-12）
 

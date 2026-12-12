@@ -11,13 +11,15 @@ Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHom
 
 ## 2026-12-12：重构方案和结构守卫
 
-**第二期搬了哪些文件**？记忆、技能和 Agent 档案在 `src/context/`。研究、技术方案、学习、洞察、Mock、界面设计和流程在 `src/loops/`，Pair 在 `src/loops/chat/pair/`。对应测试在 `test/` 下按同样的目录找。
+**第二期搬了哪些文件**？29 批已经归组。运行时在 `src/kernel/agent/`，材料、检索、Wiki、记忆和事项在 `src/context/`，业务环节在 `src/loops/`，渠道在 `src/adapters/channels/`。测试按同样的层和模块找。目录和文件都已达标，25 个文件、800 行的上限不变。
 
-**网页从哪里看**？在 `web/src/modules/` 下找界面设计的 `uidesign/`、流程的 `flows/` 和 Pair 的 `chat/`。各自的组件在 `components/`，前端库在 `lib/`。页面地址和模块开关没有变化。
+**网页从哪里看**？各模块的页面、组件和前端库在 `web/src/modules/`，公共控件在 `web/src/ui/`。页面地址和模块开关不变。代码索引设置里的基线分支标签在窄屏上也能完整显示。
 
-**工具在哪里登记**？工具上下文和来源参数在 `src/kernel/tools/`，原路径仍导出上下文类型。学习和进化提议的工具定义分别在 `src/loops/learn/tools/` 和 `src/loops/improve/tools/`。总表按原顺序调用登记函数。
+**工具和角色从哪里加载**？`src/app/agent-tools.ts` 依次登记常驻工具，`src/app/module-code.ts` 加载随开关启停的模块。调用和权限检查仍经 `src/agents/tools.ts`。角色目录由 `src/kernel/agent/role-catalog.ts` 登记，共用说明在内核的 `roles/` 下。
 
 **在途分支怎么合**？先按 `docs/v2/restructure/move.md` 预览并重跑搬迁脚本，再用 `node scripts/restructure/move-module.ts --all --check` 检查有无遗漏。SQL 覆盖率脚本会递归查找各模块的测试。
+
+**迁移后怎么复验**？按 `docs/v2/acceptance.md` 的“模块搬迁”检查工具表、路由和打包内容。Figma 测试入口会检查有没有选中测试，全文检索评测会检查排序参数是否接入，安装包从根目录读取 StartLux 工程。
 
 - **关闭内置模块后发生什么**：重启后，网页按模块隐藏入口和设置，随带插件和改过的档案暂停使用。工作进程取消排队的原型和修复任务，旧卡失效。重新打开保留数据和档案。Mock 的接口、拉取条目和预览钩子归自己的清单管理。验收从 `test/kernel/module-off.test.ts` 和 `module-roles.test.ts` 开始。
 
