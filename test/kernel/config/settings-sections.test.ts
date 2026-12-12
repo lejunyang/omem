@@ -9,7 +9,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { savePeers } from "../../../src/kernel/peers/peers.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { roleSourceText, saveRoleOverride } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
-import { createProposal } from "../../../src/kernel/proposals/proposals.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { saveRole } from "../../../src/kernel/identity/permissions.ts";
 import { configSchema } from "../../../src/core/config.ts";
 import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
