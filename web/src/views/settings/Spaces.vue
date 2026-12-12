@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { del, get, patch, post, put, type Space, type SpaceRelation } from "../../api";
+import { del, get, patch, post, type Space, type SpaceRelation } from "../../api";
 import { kindLabel, loadSpaces, state, toast } from "../../store";
-import { nestedSpaces } from "../../lib/spaces";
 import { confirmDialog, promptDialog } from "../../lib/dialog";
 import { codeIndexLabel } from "../../lib/code-index";
 import CodeIndexPanel from "../../components/CodeIndexPanel.vue";
@@ -14,66 +13,16 @@ import RepoLessons from "../../components/RepoLessons.vue";
 import UiCheckbox from "../../components/UiCheckbox.vue";
 import UiSelect from "../../components/UiSelect.vue";
 import ModuleSlot from "../../modules/ModuleSlot.vue";
+import { useSpaceList } from "../../modules/spaces/lib/space-list";
+import { useRepoBranches } from "../../modules/spaces/lib/repo-branches";
 
 // ?space=<id> opens a space from a page that needs its settings.
 const route = useRoute();
 
-// ---- the list ----
-const filter = ref("");
-const showPersonal = ref(false);
-const filtering = computed(() => !!filter.value.trim());
-const matches = (s: Space) => !filtering.value || `${s.name} ${s.description} ${s.rootPath ?? ""}`.toLowerCase().includes(filter.value.trim().toLowerCase());
-const reposOf = (id: string) => state.spaces.filter((c) => c.parentId === id);
-/** Business spaces whose repositories are shown; kept in this browser. The chosen one's group opens by itself. */
-const OPEN_KEY = "omem.settings.spaces.open";
-const expanded = ref(new Set<string>((() => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]") as string[]; } catch { return []; } })()));
-function toggle(id: string) {
-  const next = new Set(expanded.value);
-  if (!next.delete(id)) next.add(id);
-  expanded.value = next;
-  try { localStorage.setItem(OPEN_KEY, JSON.stringify([...next])); } catch { /* private window */ }
-}
-const isOpen = (id: string) => filtering.value || expanded.value.has(id);
-/**
- * One row per space: business spaces, their repositories under them (folded unless opened), then repositories of no
- * business. Filtering keeps a business space when it or one of its repositories matches.
- */
-const listed = computed(() => {
-  const rows: { space: Space; child: boolean; repos: number; standaloneHead?: boolean }[] = [];
-  let standalone = false;
-  for (const { space: s, child } of nestedSpaces(state.spaces.filter((x) => x.kind !== "personal"))) {
-    if (child) {
-      const parent = state.spaces.find((p) => p.id === s.parentId);
-      if (parent && isOpen(parent.id) && (matches(s) || matches(parent))) rows.push({ space: s, child, repos: 0 });
-      continue;
-    }
-    const repos = reposOf(s.id);
-    if (!matches(s) && !repos.some(matches)) continue;
-    const head = s.kind === "repo" && !standalone;
-    if (head) standalone = true;
-    rows.push({ space: s, child, repos: repos.length, standaloneHead: head });
-  }
-  return rows;
-});
-const personal = computed(() => state.spaces.filter((s) => s.kind === "personal" && matches(s)));
-const isRepo = (s: Space) => s.kind === "repo" && !!s.rootPath;
-/** Last folder of a repo path, without the hash suffix added to cloned repos. */
-const dirName = (p: string) => (p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? p).replace(/-[0-9a-f]{12}$/, "");
-function summary(s: Space) {
-  const parts = [`${s.sources ?? 0} 份材料`];
-  if (s.pages) parts.push(`${s.pages} 页`);
-  const repos = reposOf(s.id).length;
-  if (repos) parts.push(`${repos} 个仓库`);
-  return parts.join(" · ");
-}
-function submoduleTip(s: { settings?: Record<string, any> }) {
-  const sm = s.settings?.submodules;
-  if (!sm) return "";
-  const failed = (sm.failed ?? []).map((f: { path: string; error: string }) => `${f.path}：${f.error}`);
-  if (failed.length) return `拉取失败：\n${failed.join("\n")}`;
-  if (!sm.managed && sm.ready < sm.total) return "其余子模块需要在仓库里运行 git submodule update --init --recursive";
-  return "子模块都已检出并索引";
-}
+const {
+  filter, showPersonal, filtering, reposOf, expanded, toggle, isOpen, listed, personal, isRepo, dirName, summary,
+  submoduleTip,
+} = useSpaceList();
 
 // ---- a new space ----
 const creating = ref(false);
@@ -239,30 +188,7 @@ async function relink(path: string): Promise<boolean> {
     return false;
   }
 }
-/** The branch the repository's own directory has checked out: delegations cut their work from it, and land on it when there is no origin. */
-const repoBranch = ref<{ current: string; pick: string; options: { value: string; label: string }[] } | null>(null);
-const switchingBranch = ref(false);
-async function loadRepoBranches(id: string) {
-  const b = await get<{ current: string; branches: { name: string; remote: boolean }[] }>(`/api/spaces/${id}/branches`).catch(() => null);
-  if (!b || editing.value?.id !== id) return;
-  const local = b.branches.filter((x) => !x.remote).map((x) => x.name);
-  const remoteOnly = b.branches.filter((x) => x.remote && !local.includes(x.name.replace(/^origin\//, ""))).map((x) => x.name.replace(/^origin\//, ""));
-  repoBranch.value = { current: b.current, pick: b.current, options: [...local.map((n) => ({ value: n, label: n })), ...remoteOnly.map((n) => ({ value: n, label: `${n}（只在 origin）` }))] };
-}
-async function switchRepoBranch() {
-  const s = editing.value, b = repoBranch.value;
-  if (!s || !b || b.pick === b.current || switchingBranch.value) return;
-  switchingBranch.value = true;
-  try {
-    await put(`/api/spaces/${s.id}/branches`, { current: b.pick });
-    toast(`仓库目录切到了 ${b.pick}，正在重新导入`, "ok");
-    await loadRepoBranches(s.id);
-  } catch (e) {
-    toast((e as Error).message, "error");
-  } finally {
-    switchingBranch.value = false;
-  }
-}
+const { repoBranch, switchingBranch, loadRepoBranches, switchRepoBranch } = useRepoBranches(editing);
 const canDelete = computed(() => !!editing.value && editing.value.kind !== "personal" && editing.value.kind !== "worktree" && (!state.me || state.me.role === "owner"));
 async function removeSpace() {
   const s = editing.value;

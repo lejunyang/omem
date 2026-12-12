@@ -32,19 +32,14 @@
     "test/loops/flows/flows.test.ts": 879,
     "test/loops/studies/studies.test.ts": 935,
     "test/meeting-rules.test.ts": 850,
-    "web/src/components/MembersSettings.vue": 860,
     "web/src/components/PluginsSettings.vue": 1107,
     "web/src/views/Agents.vue": 1287,
-    "web/src/views/Ask.vue": 856,
     "web/src/views/Items.vue": 958,
-    "web/src/views/ListenDetail.vue": 868,
     "web/src/views/Memory.vue": 1006,
     "web/src/views/Remote.vue": 1206,
     "web/src/views/Rules.vue": 1719,
     "web/src/views/Runs.vue": 908,
-    "web/src/views/Sources.vue": 852,
-    "web/src/views/Wiki.vue": 1014,
-    "web/src/views/settings/Spaces.vue": 859
+    "web/src/views/Wiki.vue": 1014
   },
   "owner": {
     "total": 1872,
