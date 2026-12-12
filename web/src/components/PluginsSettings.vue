@@ -7,267 +7,34 @@ import HelpText from "./HelpText.vue";
 import { nextTick, onMounted, ref, watch } from "vue";
 import { del, get, post, put } from "../api";
 import { PLUGIN_ICONS } from "../lib/icons";
-import { confirmDialog, promptDialog } from "../lib/dialog";
-import { fmt } from "../lib/time";
+import { confirmDialog } from "../lib/dialog";
 import { state, toast } from "../store";
 import Icon from "./Icon.vue";
 import MonoLine from "./MonoLine.vue";
 import Skeleton from "./Skeleton.vue";
 import UiCheckbox from "./UiCheckbox.vue";
 import PluginTelemetry from "./PluginTelemetry.vue";
-import { declaredLine, type PluginTelemetry as PluginTelemetryState, type TelemetryDeclared } from "../lib/telemetry";
-
-/**
- * Settings → 插件 (docs/v2/plugins.md): installing someone else's plugin (an npm package or a GitHub tag),
- * turning plugins on and off, trusting the code of plugins in the data directory (and withdrawing it),
- * updating or removing installed ones. A card's face says what the plugin is, whether it is on and what
- * waits for the owner (trust, a callback without a secret, a failed delivery); what it may do and what it
- * brings (tools, profiles, skills, services, callbacks, its directory) is under 详情.
- * Its callbacks (api.hook): the address to give the platform (at `webUrl` when configured), the secret made
- * here and shown once, and the latest deliveries.
- */
-type Delivery = { id: string; receivedAt: number; status: string; attempts: number; durationMs: number | null; error: string | null; retryAt: number | null; duplicates: number };
-type Hook = { name: string; label: string | null; headerPath: string; url: string | null; secretHeader: string; ack: "first" | null;
-  rateLimit: { perMinute: number; burst?: number }; secret: { createdAt: string; usedAt: string | null } | null;
-  lastDelivery: { at: number; status: string; error: string | null } | null;
-  lastRefused?: { at: number; status: number; count: number } | null };
-type Service = { name: string; description: string; command: string; running: boolean; startedAt: string | null; streams: number; log: string[] };
-type Plugin = {
-  id: string;
-  name: string;
-  description: string;
-  source: "builtin" | "data";
-  /** Linked for development (omem plugin link): read where it is, trusted by directory. */
-  linked?: boolean;
-  /** Its blocks on omem's own pages (api.slot). */
-  slots?: { at: string; block: string }[];
-  dir: string | null;
-  icon: string;
-  iconChosen: boolean;
-  trust: "builtin" | "none" | "trusted" | "required" | "changed";
-  agents: { name: string; description?: string }[];
-  skills: string[];
-  spaces: { id: string; name: string; status: string }[];
-  settings: boolean;
-  flows?: { id: string; added: boolean; kept: boolean; exists: boolean; error: string | null }[];
-  rules: { file: string; id: string | null; name: string; enabled: boolean; created: boolean; error?: string | null }[];
-  mcp: { name: string; added: boolean; missing: string[] }[];
-  tools: string[];
-  page: { title: string } | null;
-  services: { name: string; description: string; command: string }[];
-  streams: { name: string; service: string }[];
-  hooks?: Hook[];
-  enabled: boolean;
-  runMode: "isolated" | "inprocess" | null;
-  /** Trusted for good: later code changes load without asking again. */
-  permanentTrust?: boolean;
-  version: string | null;
-  installed: { source: string; version: string; installedAt: string } | null;
-  /** AI backends it declares (docs/v2/plugins.md 声明式 ACP 后端): the command is code, read before trusting. */
-  backends?: { id: string; name: string; command: string; args: string[] }[];
-  /** 插件上报 (docs/v2/plugin-telemetry.md): null when it declares none; only the owner gets it. */
-  telemetry?: PluginTelemetryState | null;
-  permissions: { telemetry?: TelemetryDeclared; flow?: { signal?: boolean; run?: boolean; gate?: boolean }; tools: { name: string; write: boolean; approval: boolean }[]; writes: boolean; hostTools: string[]; providers: string[]; platforms: string[]; agentLogin?: string[]; credential?: boolean; uses: string[]; services: string[]; space: string | null };
-};
+import {
+  type Service, type Plugin, permissionNotes, permissionLines, telemetryReadonly, setTelemetry, summary,
+  hasDetail, sourceTag, SLOT_WORDS, RUN_MODE,
+} from "../modules/plugins/lib/plugin-details";
+import { usePluginHooks } from "../modules/plugins/lib/plugin-hooks";
+import { usePluginInstall } from "../modules/plugins/lib/plugin-install";
 
 const route = useRoute();
 const editing = ref<Plugin | null>(null);
 const plugins = ref<Plugin[] | null>(null);
 const services = ref<Record<string, Service[]>>({});
-/** Cards with 详情 open. */
-const open = ref<Record<string, boolean>>({});
-/** A callback's secret right after it was made: shown this once. */
-const freshHook = ref<{ key: string; secret: string; legacyUrl: string } | null>(null);
-/** Recent deliveries per callback (`<plugin>/<name>`); null while loading. */
-const deliveries = ref<Record<string, Delivery[] | null>>({});
-const allDeliveries = ref<Record<string, boolean>>({});
-const deliverySeq: Record<string, number> = {};
-const openLog = ref<string | null>(null);
+const {
+  open, freshHook, deliveries, allDeliveries, openLog, needs, hookKey, hookName, hookUrl, loopback, hookHeader,
+  when, secretState, deliveryStatus, deliveryNote, refusedWhy, loadDeliveries, copy, makeSecret, revokeSecret,
+  setOpen,
+} = usePluginHooks(load);
 const picking = ref<string | null>(null);
 const source = ref("");
 const busy = ref(false);
 
-// ------------------------------------------------------------------ what a plugin may do and brings
-
-/** Its own tools, in one line (the trust dialog). */
-function toolLine(p: Plugin) {
-  const m = p.permissions;
-  const writes = m.tools.filter((t) => t.write).map((t) => t.name);
-  if (m.tools.length) return `自己的工具 ${m.tools.length} 个${writes.length ? `，其中会写入的：${writes.join("、")}` : "，都只读"}${m.tools.some((t) => t.approval) ? "；有的每次要你批准" : ""}`;
-  return m.writes ? "声明了会写入的工具（代码还没运行，看不到具体是哪些）" : "";
-}
-/** Commands it runs on this machine that are not one of its services (those show their own command): MCP ones. */
-const otherCommands = (p: Plugin) => p.permissions.services.filter((c) => !p.services.some((s) => s.command === c));
-/** What else it may do, besides its tools: each a sentence. `detail`: leave out what 详情 shows elsewhere. */
-function permissionNotes(p: Plugin, detail = false) {
-  const m = p.permissions;
-  const commands = detail ? otherCommands(p) : m.services;
-  return [
-    m.providers.length ? `带来可连接的平台：${m.providers.length > 6 ? `${m.providers.length} 个` : m.providers.join("、")}` : "",
-    m.platforms.length ? `给这些平台加读取和同步：${m.platforms.map((x) => x.replace(/^connect-/, "")).join("、")}` : "",
-    m.agentLogin?.length ? `给成员登录这些 AI 后端，把凭据写进他们的账号目录：${m.agentLogin.join("、")}` : "",
-    m.credential ? "给成员登记凭据：成员授权一次，凭据写进他们的账号目录，供给 AI 后端和命令行" : "",
-    m.uses.length ? `以你的身份调用：${m.uses.join("、")}` : "",
-    commands.length ? `在这台机器上运行：${commands.join("；")}` : "",
-    m.space && !(detail && p.spaces.length) ? `用自己的空间 ${m.space}` : "",
-    m.flow && (m.flow.signal || m.flow.run || m.flow.gate) ? `参与流程：${[m.flow.signal ? "判断阶段是否做完" : "", m.flow.run ? "执行你交给它的阶段（每次要你在确认卡上启用）" : "", m.flow.gate ? "阶段交结果前再检查一遍" : ""].filter(Boolean).join("、")}` : "",
-  ].filter(Boolean);
-}
-/** Everything it may do, for the trust dialog. */
-function permissionLines(p: Plugin) {
-  const m = p.permissions;
-  return [toolLine(p), m.hostTools.length ? `它的 Agent 还能用：${m.hostTools.join("、")}` : "", ...permissionNotes(p), m.telemetry ? declaredLine(m.telemetry) : ""].filter(Boolean);
-}
-/** The grant is the owner's alone (PUT /api/plugins/:id/telemetry); anyone else sees it as it is. */
-// 改上报授权的接口只给本人；有设置管理权的成员也只能看。
-const telemetryReadonly = () => !!state.me && state.me.role !== "owner";
-function setTelemetry(p: Plugin, t: PluginTelemetryState) {
-  p.telemetry = t;
-}
-
-/** What it brings, counted: “页面 · 2 个档案 · 9 个工具”. */
-function summary(p: Plugin) {
-  const n = (count: number, unit: string) => (count ? `${count} ${unit}` : "");
-  return [
-    p.page ? "页面" : "",
-    n(p.agents.length, "个档案"),
-    n(p.skills.length, "个技能"),
-    n(p.permissions.tools.length || p.tools.length, "个工具"),
-    n(p.rules.length, "条规则"),
-    n(p.flows?.length ?? 0, "个流程"),
-    n(p.spaces.length, "个空间"),
-    n(p.mcp.length, "个 MCP"),
-    n(p.backends?.length ?? 0, "个 AI 后端"),
-    n(p.services.length, "个服务"),
-    n(p.hooks?.length ?? 0, "个回调"),
-    n(p.slots?.length ?? 0, "个页面块"),
-    n(p.permissions.providers.length, "个可连接的平台"),
-    n(p.permissions.platforms.length, "个平台的读取和同步"),
-  ].filter(Boolean).join(" · ");
-}
-
-/** Whether 详情 would show anything: without it the card has no 详情 toggle. Mirrors the sections below. */
-function hasDetail(p: Plugin) {
-  const m = p.permissions;
-  return !!(
-    m.tools.length || m.writes || m.hostTools.length || permissionNotes(p, true).length ||
-    p.page || p.slots?.length || p.agents.length || p.skills.length || p.backends?.length || p.spaces.length ||
-    p.flows?.length || p.rules.length || p.mcp.length || p.dir || p.installed || p.linked ||
-    (p.trust === "trusted" && p.runMode) || (m.credential && p.source === "data") ||
-    p.services.length || p.hooks?.length
-  );
-}
-
-/** Short, where it came from: 内置 / 开发中 / npm · 1.2.0. The full source is in 详情. */
-function sourceTag(p: Plugin) {
-  if (p.source === "builtin") return { text: "内置", tone: "", title: "随 omem 更新" };
-  if (p.linked) return { text: "开发中", tone: "accent", title: "omem plugin link 链接的目录：不复制，改了就重新加载；只在这台设备上" };
-  if (p.installed) {
-    const s = p.installed.source;
-    const kind = s.startsWith("github:") ? "GitHub" : s.startsWith("npm:") ? "npm" : "本地";
-    return { text: [kind, p.installed.version || p.version].filter(Boolean).join(" · "), tone: "", title: s };
-  }
-  return { text: "数据目录", tone: "", title: "放在数据目录 plugins/ 里的插件" };
-}
-
-type Need = { key: string; text: string; detail?: string; tone: "warn" | "danger"; act?: () => void; actText?: string; to?: string };
-/** What waits for the owner on this plugin, shown on the card's face. */
-function needs(p: Plugin): Need[] {
-  const out: Need[] = [];
-  if (p.trust === "required") out.push({ key: "trust", text: "带代码，你确认之前不运行", tone: "warn" });
-  if (p.trust === "changed") out.push({ key: "trust", text: p.linked && !p.permissions.credential ? "链接的目录换了，要重新确认才运行" : "代码改过，要重新确认才运行", tone: "warn" });
-  for (const h of p.hooks ?? []) {
-    const name = hookName(h);
-    if (!h.secret) out.push({ key: `hook:${h.name}`, text: `回调“${name}”还没有密钥，外部平台还接不进来`, tone: "warn", act: () => showHook(p, h), actText: "去生成" });
-    else if (h.lastDelivery?.status === "failed") out.push({ key: `hook:${h.name}`, text: `回调“${name}”最近一次投递处理失败`, detail: h.lastDelivery.error ?? undefined, tone: "danger", act: () => showHook(p, h), actText: "查看" });
-  }
-  for (const m of p.mcp) if (m.missing.length) out.push({ key: `mcp:${m.name}`, text: `MCP“${m.name}”还要填：${m.missing.join("、")}`, tone: "warn", to: "/agents?tab=mcp", actText: "去填" });
-  for (const r of p.rules) if (!r.id && r.error) out.push({ key: `rule:${r.file}`, text: `规则“${r.name}”没有创建`, detail: r.error, tone: "warn" });
-  for (const f of p.flows ?? []) if (f.error) out.push({ key: `flow:${f.id}`, text: `流程“${f.id}”没有加入`, detail: f.error, tone: "warn" });
-  return out;
-}
-
-const SLOT_WORDS: Record<string, string> = { "item.panel": "事项页侧栏", "flow.stage": "流程阶段下面", today: "今日页" };
-const RUN_MODE = { isolated: "隔离运行：单独的进程，只能读它自己的目录", inprocess: "在 omem 里运行：用 omem 的全部权限" };
-
-// ------------------------------------------------------------------ install, update, remove, enable
-
-/** A package from source (docs/v2/flows.md §8): what the server would run, shown before anything of it runs. */
-type BuildPlan = { id: string; source: string; missing: string[]; commands: string[]; scripts: Record<string, string>; key: string };
-type Installed = { id: string; version: string; replaced: boolean; buildLog?: string };
-/** Install or update; when the package must be built first, ask with the exact commands, then ask the server again with that plan. */
-async function installing(path: string, body: Record<string, unknown>): Promise<Installed | null> {
-  const r = await post<Installed | { build: BuildPlan }>(path, body);
-  if (!("build" in r)) return r;
-  const plan = r.build;
-  const ok = await confirmDialog(`${plan.id} 要先构建`, {
-    message: `它是源码，缺 ${plan.missing.join("、")}。确认后在它解开的临时目录里依次运行（依赖不运行安装脚本，最多 10 分钟，不带 omem 的密钥）：\n\n${plan.commands.join("\n")}\n\nnpm run build 会运行包自己的脚本：\n${Object.entries(plan.scripts).map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n构建完照常要你看过权限、信任后才运行。`,
-    okText: "构建并安装",
-  });
-  if (!ok) return null;
-  return post<Installed>(path, { ...body, build: plan.key });
-}
-
-async function install() {
-  if (!source.value.trim()) return;
-  busy.value = true;
-  try {
-    const r = await installing("/api/plugins/install", { source: source.value.trim() });
-    if (!r) return;
-    toast(`已${r.replaced ? "更新" : "安装"} ${r.id}${r.version ? ` ${r.version}` : ""}；带代码的看过权限后点“信任并运行”`, "ok");
-    source.value = "";
-    await load();
-    state.pluginsChanged++;
-  } catch (e) {
-    toast((e as Error).message, "error");
-  } finally {
-    busy.value = false;
-  }
-}
-async function update(p: Plugin) {
-  const isGit = p.installed?.source.startsWith("github:");
-  const next = isGit ? await promptDialog(`更新 ${p.name}`, { message: "GitHub 来源要写新的 tag 或提交，例如 github:owner/repo#v1.2.0", value: p.installed!.source, okText: "更新" }) : "";
-  if (isGit && !next) return;
-  busy.value = true;
-  try {
-    const r = await installing(`/api/plugins/${p.id}/update`, { source: next || undefined });
-    if (!r) return;
-    toast(`已更新到 ${r.version || "最新"}；代码变了，要重新信任`, "ok");
-    await load();
-  } catch (e) {
-    toast((e as Error).message, "error");
-  } finally {
-    busy.value = false;
-  }
-}
-async function unlink(p: Plugin) {
-  if (!(await confirmDialog(`去掉“${p.name}”的链接？`, { message: `只是不再从 ${p.dir} 读它，目录里的文件不动；它的工具、档案和页面马上消失。要再用就 omem plugin link。`, okText: "去掉链接" }))) return;
-  try {
-    await del(`/api/plugins/${p.id}`);
-    await load();
-    state.pluginsChanged++;
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-async function remove(p: Plugin) {
-  if (!(await confirmDialog(`删除插件“${p.name}”？`, { message: "它的目录会删掉，工具、档案和页面马上消失；它存下的材料、记忆和插件记录保留。", okText: "删除", danger: true }))) return;
-  try {
-    await del(`/api/plugins/${p.id}`);
-    await load();
-    state.pluginsChanged++;
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-async function setEnabled(p: Plugin, on: boolean) {
-  try {
-    Object.assign(p, await put<Plugin>(`/api/plugins/${p.id}/enabled`, { on }));
-    state.pluginsChanged++;
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
+const { install, update, unlink, remove, setEnabled } = usePluginInstall(source, busy, load);
 
 async function load() {
   plugins.value = await get<Plugin[]>("/api/plugins");
@@ -328,105 +95,6 @@ async function service(p: Plugin, name: string, action: "start" | "stop") {
     toast((e as Error).message, "error");
   }
   services.value[p.id] = await get<Service[]>(`/api/plugins/${p.id}/services`);
-}
-
-// ------------------------------------------------------------------ callbacks
-
-const hookKey = (p: Plugin, h: Hook) => `${p.id}/${h.name}`;
-const hookName = (h: Hook) => h.label || h.name;
-/** The address to give the platform: the server's (`webUrl`), or where this page was opened from. */
-const hookUrl = (h: Hook) => h.url ?? `${location.origin}${h.headerPath}`;
-const loopback = (url: string) => {
-  try {
-    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
-    return host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\./.test(host);
-  } catch {
-    return false;
-  }
-};
-const hookHeader = (h: Hook) => (h.secretHeader === "authorization" ? "Authorization: Bearer " : `${h.secretHeader}: `);
-const when = (at: string | number) => fmt(at, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-function secretState(h: Hook) {
-  if (!h.secret) return "还没有密钥";
-  return `密钥生成于 ${when(h.secret.createdAt)} · ${h.secret.usedAt ? `上次使用 ${when(h.secret.usedAt)}` : "还没用过"}`;
-}
-const DELIVERY: Record<string, { text: string; tone: "ok" | "danger" | "accent" | "" }> = {
-  done: { text: "已处理", tone: "ok" },
-  failed: { text: "失败", tone: "danger" },
-  running: { text: "处理中", tone: "accent" },
-  pending: { text: "排队中", tone: "accent" },
-  admitting: { text: "受理中", tone: "accent" },
-  duplicate: { text: "重复", tone: "" },
-};
-const deliveryStatus = (d: Delivery) => (d.status === "pending" && d.attempts > 0 ? { text: "等待重试", tone: "accent" as const } : DELIVERY[d.status] ?? { text: d.status, tone: "" as const });
-function deliveryNote(d: Delivery) {
-  if (d.error) return d.error;
-  if (d.status === "duplicate") return "同一投递又发了一次，沿用前一次的结果";
-  return [d.attempts > 1 ? `第 ${d.attempts} 次尝试` : "", d.durationMs != null && d.status === "done" ? `用时 ${d.durationMs} ms` : ""].filter(Boolean).join(" · ");
-}
-
-/** Why a request was refused before it became a delivery, in the owner's words. */
-const refusedWhy = (status: number) => status === 401 ? "密钥不对" : status === 429 ? "来得太频繁" : status === 409 ? "同一个投递编号、内容不同"
-  : status === 413 || status === 431 || status === 414 ? "请求太大" : status >= 500 ? "当时没能收下" : "请求不符合这个回调的约定";
-async function loadDeliveries(p: Plugin, h: Hook) {
-  const key = hookKey(p, h), seq = (deliverySeq[key] = (deliverySeq[key] ?? 0) + 1);
-  if (!deliveries.value[key]) deliveries.value[key] = null;
-  try {
-    const [list, refused] = await Promise.all([get<Delivery[]>(`/api/plugins/${p.id}/hooks/${h.name}/deliveries`),
-      get<{ lastRefused: Hook["lastRefused"] }>(`/api/plugins/${p.id}/hooks/${h.name}/refused`).catch(() => null)]);
-    if (deliverySeq[key] !== seq) return;
-    if (refused) h.lastRefused = refused.lastRefused;
-    deliveries.value[key] = list;
-    const last = list.find((d) => d.status !== "duplicate");
-    h.lastDelivery = last ? { at: last.receivedAt, status: last.status, error: last.error } : null;
-  } catch (e) {
-    if (deliverySeq[key] !== seq) return;
-    deliveries.value[key] = [];
-    toast((e as Error).message, "error");
-  }
-}
-async function copy(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(`已复制${what}`, "ok");
-  } catch {
-    toast("复制失败，请手动选中复制", "error");
-  }
-}
-async function makeSecret(p: Plugin, h: Hook) {
-  if (h.secret && !(await confirmDialog(`重新生成“${hookName(h)}”的密钥？`, { message: "旧密钥立即失效，外部平台要换用新密钥才能继续投递。", okText: "重新生成" }))) return;
-  try {
-    const r = await post<{ secret: string; path: string; legacyUrl: string | null }>(`/api/plugins/${p.id}/hooks/${h.name}/secret`);
-    freshHook.value = { key: hookKey(p, h), secret: r.secret, legacyUrl: r.legacyUrl ?? `${location.origin}${r.path}` };
-    await load();
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-async function revokeSecret(p: Plugin, h: Hook) {
-  if (!(await confirmDialog(`撤销“${hookName(h)}”的密钥？`, { message: "外部平台之后用这个密钥投递会被拒绝；已经收下的投递不受影响。", okText: "撤销" }))) return;
-  try {
-    await del(`/api/plugins/${p.id}/hooks/${h.name}/secret`);
-    if (freshHook.value?.key === hookKey(p, h)) freshHook.value = null;
-    await load();
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-
-// ------------------------------------------------------------------ 详情
-
-function setOpen(p: Plugin, on: boolean) {
-  open.value[p.id] = on;
-  if (on) for (const h of p.hooks ?? []) if (deliveries.value[hookKey(p, h)] === undefined) void loadDeliveries(p, h);
-}
-/** From a note on the card's face: open 详情 at that callback. */
-async function showHook(p: Plugin, h: Hook) {
-  setOpen(p, true);
-  await nextTick();
-  const el = document.getElementById(`hook-${p.id}-${h.name}`);
-  el?.scrollIntoView({ block: "center", behavior: "smooth" });
-  el?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
 }
 
 /** The nav icon (empty: back to the plugin's own). */
