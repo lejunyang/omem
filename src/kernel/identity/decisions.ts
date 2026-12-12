@@ -9,6 +9,7 @@ import { activeAssignment } from "./run-subjects.ts";
 /** The host resolves resource ids and owners. An agent cannot supply a list of approvers. */
 export type Decision =
   | { action: "identity.use"; ownerId: string }
+  | { action: "settings.ai.edit"; ownerId: string }
   | { action: "tool.approve"; ownerId: string; runId: string | null; grantId?: string }
   | { action: "code.delegate"; ownerId: string; spaces: string[]; limited?: { capability: Capability; repo: string } }
   | { action: "space.manage"; spaceId: string }
@@ -23,6 +24,7 @@ export function decisionMakers(app: App, decision: Decision): string[] {
   if ("ownerId" in decision) {
     const id = decision.ownerId;
     if (!person(findUser(app, id))) return [];
+    if (decision.action === "settings.ai.edit" && (!can(app, id, "settings.ai.view") || !can(app, id, "settings.ai.edit"))) return [];
     if (decision.action === "tool.approve" && activeAssignment(decision.runId)?.grantId !== decision.grantId) return [];
     if (decision.action === "code.delegate") {
       if (decision.spaces.some(space => !can(app, id, "space.read", space))) return [];

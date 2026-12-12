@@ -12,6 +12,7 @@ import ApprovalSettings from "../../asks/components/ApprovalSettings.vue";
 import OperationRulesSettings from "../components/OperationRulesSettings.vue";
 import AuditTrail from "../components/AuditTrail.vue";
 const EgressSettings = defineAsyncComponent(() => import("../../agent/components/security/EgressSettings.vue"));
+const AiRules = defineAsyncComponent(() => import("../../agent/components/AiRules.vue"));
 const CloudToolsSettings = defineAsyncComponent(() => import("../../agent/components/security/CloudToolsSettings.vue"));
 const SandboxSettings = defineAsyncComponent(() => import("../../agent/components/security/SandboxSettings.vue"));
 const OperationFacts = defineAsyncComponent(() => import("../components/OperationFacts.vue"));
@@ -47,7 +48,7 @@ const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
   advance: { keys: ["agents.autoAdvance", "flows", "agents.design", "agents.codeCi", "items", "studies"] },
   review: { keys: ["quality", "replay", "pairing"] },
   schedules: { keys: ["timezone", "heartbeat", "workState"] },
-  agents: { keys: ["agents", "ai", "concurrency", "interactiveConcurrency"], legacy: true },
+  agents: { keys: ["agents", "ai", "concurrency", "interactiveConcurrency"] },
   plugins: { keys: ["plugins"], legacy: true },
   lark: { keys: ["lark", "telegram", "onebot"], legacy: true },
   members: { keys: ["auth", "agents.accounts", "agents.accountIsolation", "agents.members"] },
@@ -58,9 +59,13 @@ const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
   about: { keys: [] },
 };
 const owner = computed(() => !state.me || state.me.role === "owner");
+// Only the policy and group cards use the AI area permissions throughout.
+// Installing backends and managing keys still require the original settings access.
+const rulesOnly = computed(() => !owner.value && !hasPerm("settings.manage"));
 function offered(t: Tab) {
   // Everyone who talks to the assistant uses commands: the list is theirs to read, the cards say what they may change.
   if (owner.value || t === "about" || t === "commands") return true;
+  if (t === "agents" && rulesOnly.value) return settingsArea("ai", "view");
   const { keys, legacy } = TAB_KEYS[t];
   if (legacy && !hasPerm("settings.manage")) return false;
   const extra = moduleSettings().filter(s => s.tab === t).flatMap(s => s.keys);
@@ -235,6 +240,10 @@ onBeforeUnmount(() => {
       </nav>
       <div ref="content" class="set-content">
         <Skeleton v-if="!known || !ready" :rows="4" />
+        <section v-else-if="tab === 'agents' && rulesOnly" class="stack">
+          <AiRules v-if="config?.agents" />
+          <Skeleton v-else :rows="4" />
+        </section>
         <section v-else-if="tab === 'security'" class="stack">
           <template v-if="owner">
             <OperationRulesSettings />

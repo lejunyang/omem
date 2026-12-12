@@ -200,7 +200,7 @@ Wiki 写作时查不清的点记在页面外，`read_page` 列在页面最后。
 ## 长期 AI 规则
 <!-- tools: propose_ai_policy -->
 
-本人要改长期 AI 规则时，用 `propose_ai_policy` 转交原话，等本人核对预览。
+用户要改长期 AI 规则时，用 `propose_ai_policy` 转交原话，等发起人核对预览。
 
 ## 沉淀与委派
 <!-- tools: save_skill save_agent run_agent ask_agent read_skill -->
