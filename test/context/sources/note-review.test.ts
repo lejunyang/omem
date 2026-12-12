@@ -20,7 +20,7 @@ afterEach(async () => { for (const server of servers.splice(0)) await server.clo
 const source = (app: ReturnType<typeof testApp>, spaceId = "personal") => upsertSource(app, { spaceId, kind: "note", uri: `note:${spaceId}`, title: "项目 A 约定", text: "第一行\n第二行\n第三行" });
 const note = (app: ReturnType<typeof testApp>, sourceId: string, extra: Partial<Parameters<typeof addSourceNote>[1]> = {}) =>
   addSourceNote(app, { sourceId, kind: "wrong", note: "以更新的约定为准", by: "agent", lineStart: 1, ...extra }).id;
-const ctx = (app: ReturnType<typeof testApp>, extra = {}) => toolContextForToken(app, issueToolToken({ runId: null, actor: "agent", role: "note-reviewer", spaceId: "personal", spaces: ["personal"], tools: null, agentProfile: "judge", model: "model-b", ...extra }))!;
+const ctx = (app: ReturnType<typeof testApp>, extra = {}) => toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, actor: "agent", role: "note-reviewer", spaceId: "personal", spaces: ["personal"], tools: null, agentProfile: "judge", model: "model-b", ...extra }))!;
 
 describe("independent source note review", () => {
   it.each<[NoteStatus, number]>([["pending", 0.5], ["reviewed", 0.8], ["confirmed", 1], ["rejected", 0]])("%s has strength %s", (status, strength) => {

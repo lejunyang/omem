@@ -312,7 +312,7 @@ describe("uidesign_lint", () => {
     createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: r.dir });
     const run = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款页", input: { task: "退款页", repos: ["shop-web"], taskMode: true }, userId: OWNER });
     setRunOutput(app, run.id, { worktrees: [r.wt] });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "shop-web", spaces: null, tools: null, actor: "agent" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "shop-web", spaces: null, tools: null, actor: "agent" }))!;
     return { app, ctx, ...r };
   }
 

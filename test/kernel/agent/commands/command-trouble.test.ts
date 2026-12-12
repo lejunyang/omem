@@ -30,7 +30,7 @@ beforeEach(async () => {
   vi.stubEnv("USERPROFILE", home);
   app = testApp();
   runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
-  token = issueToolToken({ actor: "agent", commandHomeUser: "owner", runId, spaceId: "personal", spaces: null, tools: new Set(["report_command_trouble"]) });
+  token = issueToolToken({ userId: "owner", actor: "agent", commandHomeUser: "owner", runId, spaceId: "personal", spaces: null, tools: new Set(["report_command_trouble"]) });
   app.config.security.operationRules = [{ id: "watch-sample", enabled: true, revision: 1, match: { kind: "command", executable: tool }, action: "log" }];
   commandGateDir(app);
   const bin = join(app.home, "bin-fixtures");
@@ -278,7 +278,7 @@ posixIt("沙箱：成员账号沙箱挡住的可授权路径，给本人发挂�
 });
 
 posixIt("沙箱：访客轮次不发挂载授权卡，报告直接被拒", async () => {
-  const guest = issueToolToken({ actor: "agent", role: "guest", commandHomeUser: null, runId, spaceId: "personal", spaces: null, tools: new Set(["report_command_trouble"]) });
+  const guest = issueToolToken({ userId: "owner", actor: "agent", role: "guest", commandHomeUser: null, runId, spaceId: "personal", spaces: null, tools: new Set(["report_command_trouble"]) });
   try {
     const out = await callTool(toolContextForToken(app, guest)!, "report_command_trouble",
       { command: tool, args: [], kind: "sandbox", target: "/srv/secret", access: "write", why: "denied" });

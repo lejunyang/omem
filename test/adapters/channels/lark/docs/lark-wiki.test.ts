@@ -253,7 +253,7 @@ describe("a crawl that cannot go on", () => {
 });
 
 describe("feishu docs written as the owner", () => {
-  const agent = (app: ReturnType<typeof testApp>) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
+  const agent = (app: ReturnType<typeof testApp>) => toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
   function task() {
     const app = testApp();
     app.config.approvals.waitSeconds = 0;
@@ -362,7 +362,7 @@ describe("feishu docs written as the owner", () => {
     const thread = createThread(app, { spaceId: "personal", channel: "lark", userId: "owner" });
     const asked = addMessage(app, thread.id, "user", "帮我把表格补完", null, { asker: "小李", askerId: "ou_li" });
     const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "补表格", input: { conversationId: thread.id, messageIds: [asked] } });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const seen: { args: string[]; as?: string }[] = [];
     let botAdded = false;
     setLarkCliForTests(async (args, _cwd, as) => {
@@ -575,7 +575,7 @@ describe("feishu docs written as the owner", () => {
     expect((await callTool(ctx, "lark_doc_move", { doc: `${ORIGIN}/wiki/Mine`, target: `${ORIGIN}/wiki/A` })).text).toMatch(/需要本人批准/);
     expect((await callTool(ctx, "lark_doc_update", { doc: `${ORIGIN}/wiki/Mine`, command: "append", content: "追加" })).text).toMatch(/已编辑/);
     // An outside agent (omem mcp) cannot write as the owner.
-    expect((await callTool(toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!, "lark_doc_create", { title: "x", content: "x" })).text).toMatch(/只在 omem 自己的运行里/);
+    expect((await callTool(toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!, "lark_doc_create", { title: "x", content: "x" })).text).toMatch(/只在 omem 自己的运行里/);
   });
 });
 
@@ -596,7 +596,7 @@ describe("urgent and members-only messages", () => {
     return sent;
   }
   const ctxWith = (app: ReturnType<typeof testApp>, powers?: { urgent: boolean; private: boolean }) =>
-    toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_team"], larkPowers: powers }))!;
+    toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_team"], larkPowers: powers }))!;
 
   it("are refused unless the rule (or the owner) allows them; allowed, they reach only the named people", async () => {
     const app = testApp();

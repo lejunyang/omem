@@ -58,6 +58,18 @@ export function cardRunAccount(app: App, id: string, thread?: { id: string; user
   return { userId, spaceId: row.space_id, spaces };
 }
 
+/** Login callbacks may arrive after a cancellation or permission change. Older
+ * connection waits without run ids may only resume the user's own visible chat. */
+export function canResumeLogin(app: App, userId: string, conversationId: string, runId?: string) {
+  const thread = one<{ user_id: string | null; space_id: string }>(app.db,
+    "select user_id,space_id from conversations where id=? and status='active'", conversationId);
+  if (!thread || !activeUser(findUser(app, userId))) return false;
+  const owner = thread.user_id ?? OWNER;
+  if (runId === undefined) return owner === userId && !!scopeFor(app, userId, [thread.space_id])?.length;
+  if (!runId || !one(app.db, "select 1 from runs where id=? and status<>'cancelled'", runId)) return false;
+  return cardRunAccount(app, runId, { id: conversationId, userId: owner, spaceId: thread.space_id })?.userId === userId;
+}
+
 type Assignment = { beneficiaryId: string; identityId: string };
 export type RunSubjects = Assignment & { payerId: string | null };
 

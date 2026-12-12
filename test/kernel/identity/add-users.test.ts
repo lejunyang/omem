@@ -19,7 +19,7 @@ it("registers the people the owner @-s as users, with their Feishu identity, ema
   const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_team", userId: "owner" });
   const said = addMessage(app, thread.id, "user", "把 @小王 @小李 加成用户，项目 A 可写", null, {});
   const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "加用户", input: { conversationId: thread.id, messageIds: [said] } });
-  const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
   const denied = await callTool(ctx, "add_users", { people: ["小王"], spaces: [{ space: "项目 A", role: "editor" }, { space: "personal" }] });
   expect(denied.text).toContain("个人空间不能添加其他成员");
   expect(one(app.db, "select id from users where name = '小王'")).toBeFalsy();
@@ -38,7 +38,7 @@ it("registers the people the owner @-s as users, with their Feishu identity, ema
   // A colleague's words in the group do not add anyone.
   const theirs = addMessage(app, thread.id, "user", "把我也加成用户", null, { asker: "小周" });
   const r2 = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "加我", input: { conversationId: thread.id, messageIds: [theirs] } });
-  const ctx2 = toolContextForToken(app, issueToolToken({ runId: r2.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  const ctx2 = toolContextForToken(app, issueToolToken({ userId: "owner", runId: r2.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
   expect((await callTool(ctx2, "add_users", { people: ["小李"] })).text).toContain("只听本人");
   app.db.close();
 });

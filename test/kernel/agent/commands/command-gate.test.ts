@@ -90,7 +90,7 @@ beforeAll(async () => {
   conversationId = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" }).id;
   runId = `r_${Math.random().toString(36).slice(2, 10)}`;
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "ask", "personal", "running", "测试运行", JSON.stringify({ conversationId }), new Date().toISOString());
-  token = issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
+  token = issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
 });
 afterAll(async () => {
   await server?.close();

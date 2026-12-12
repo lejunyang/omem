@@ -21,7 +21,7 @@ describe("messages sent while a turn runs", () => {
 
     const extra = await receive(app, { channel: "web", conversationId: "c_steer", text: "顺便看看是不是只有安卓端" });
     expect(extra.runId).not.toBe(first.runId);
-    const ctx = toolContextForToken(app, issueToolToken({ runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const r = await callTool(ctx, "list_spaces", {});
     expect(r.text).toContain("你工作期间收到的新消息");
     expect(r.text).toContain("顺便看看是不是只有安卓端");
@@ -75,7 +75,7 @@ describe("messages sent while a turn runs", () => {
     const sent: Record<string, unknown>[] = [];
     const unregister = registerThreadSender("lark", async (_thread, _text, meta) => { sent.push(meta); });
     try {
-      const ctx = toolContextForToken(app, issueToolToken({ runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+      const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
       await callTool(ctx, "say", { text: "已核对退款规则" });
       expect(sent).toEqual([expect.objectContaining({ replyTo: [first.messageId, extra.messageId], larkReplyTo: "om_extra", larkInThread: true })]);
     } finally { unregister(); app.db.close(); }
@@ -86,7 +86,7 @@ describe("messages sent while a turn runs", () => {
     app.config.agents.profiles.push({ id: "other", name: "other", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
     const first = await receive(app, { channel: "web", conversationId: "c_switch", text: "换个 AI 再查" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
-    const ctx = toolContextForToken(app, issueToolToken({ runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     // The turn hands itself to another AI: the run that does it again waits in the same lane with the same message.
     const r = await callTool(ctx, "switch_run_ai", { run_id: first.runId, execution: { profile: "other", source: "user", reason: "本人要换" } });
     expect(r.isError, r.text).toBe(false);

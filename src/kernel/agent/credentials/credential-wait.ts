@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, iterate, one, run, tx } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
+import { canResumeLogin } from "../../identity/run-subjects.ts";
 import { activeUser, findUser, userName } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";
 import type { AiPick } from "../backends/choose-ai.ts";
@@ -43,9 +44,9 @@ export function alreadyResumed(app: App, holder: string, kind: string, runId: st
 
 /** Remember the run's conversation; false when there is no eligible continuation. */
 export function waitForCredential(app: App, holder: string, kind: string, runId: string, requester: string) {
-  const row = one<{ input: string; status: string }>(app.db, "select input,status from runs where id=?", runId);
+  const row = one<{ input: string }>(app.db, "select input from runs where id=?", runId);
   const conversationId = row && json<{ conversationId?: string }>(row.input, {}).conversationId;
-  if (!conversationId || row.status === "cancelled" || alreadyResumed(app, holder, kind, runId, requester)) return false;
+  if (!conversationId || !canResumeLogin(app, requester, conversationId, runId) || alreadyResumed(app, holder, kind, runId, requester)) return false;
   const list = waiting(app, holder, kind).filter((w) => w.conversationId !== conversationId);
   save(app, holder, kind, [...list, { conversationId, runId, requester, at: now() }]);
   return true;
@@ -100,11 +101,12 @@ export function credentialReady(app: App, holder: string, kind: string, name: st
   const list = waiting(app, holder, kind);
   if (!list.length) return 0;
   save(app, holder, kind, []);
-  const eligible = list.filter(w => activeUser(findUser(app, w.requester)) && one<{ status: string }>(app.db, "select status from runs where id=?", w.runId)?.status !== "cancelled");
+  const canResume = (w: Waiting) => canResumeLogin(app, w.requester, w.conversationId, w.runId);
+  const eligible = list.filter(canResume);
   for (const w of eligible) {
     void import("../session/inbox.ts")
       .then(({ receive }) => {
-        if (one<{ status: string }>(app.db, "select status from runs where id=?", w.runId)?.status === "cancelled" || alreadyResumed(app, holder, kind, w.runId, w.requester)) return;
+        if (!canResume(w) || alreadyResumed(app, holder, kind, w.runId, w.requester)) return;
         return receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true, meta: { credentialResume: key(holder, kind) } });
       })
       .catch((e) => console.warn(`[omem] ${name}登录后接着做没有开始：${(e as Error).message}`));

@@ -14,7 +14,7 @@ import { snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { testApp } from "../../helpers.ts";
 
-const tool = (app: ReturnType<typeof testApp>, runId: string | null = null) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+const tool = (app: ReturnType<typeof testApp>, runId: string | null = null) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 const day = (n: number) => new Date(Date.now() - n * 86400_000).toISOString().slice(0, 10);
 
 describe("metrics", () => {

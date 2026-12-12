@@ -13,7 +13,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
 
 const agentCtx = (app: ReturnType<typeof testApp>, runId: string | null = null) =>
-  toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 const idOf = (text: string) => /src:(\S+?)（/.exec(text)![1];
 
 describe("working files", () => {

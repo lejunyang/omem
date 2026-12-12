@@ -16,7 +16,7 @@ describe("tool calls from outside the process", async () => {
 
   it("records on the run when each call arrives and returns, and says so when a token is unknown", async () => {
     const run = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "排查", input: {} });
-    const token = issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
+    const token = issueToolToken({ userId: "owner", runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
     expect((await call(token, "omem_call", { tool: "list_spaces", args: {} })).status).toBe(200);
     const calls = runEvents(app, run.id).filter((e) => e.type === "tool-call").map((e) => e.data as { name: string; phase: string; ok?: boolean; ms?: number });
     expect(calls).toMatchObject([{ name: "omem_call → list_spaces", phase: "start" }, { name: "omem_call → list_spaces", phase: "end", ok: true }]);

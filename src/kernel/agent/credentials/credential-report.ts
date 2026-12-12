@@ -7,7 +7,8 @@
  * the end of the execution (credential-execution.ts reportedFailure).
  */
 import { COMMAND_TIMEOUT_SEC, HttpError } from "../../../core/util.ts";
-import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
+import { nameForOthers, userName } from "../../../core/users.ts";
+import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { applicationUrl } from "./credential-access.ts";
 import { commandWords, credentialCommand, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
@@ -56,7 +57,7 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   if (last.reason && last.reason !== "failed")
     throw new HttpError(409, `omem 已经按插件的判断处理了这次失败（${KIND_TEXT[last.reason]}），不用再报告`);
   const said = LOGIN_KINDS[a.kind];
-  const requester = ctx.userId ?? OWNER;
+  const requester = beneficiaryFor(ctx);
   // Someone else's login answered (a fallback or a loan): a borrower's run may say it was refused, not that the login is gone.
   const othersLogin = last.holder !== requester && !last.onBehalf;
   if (othersLogin && said !== "denied")

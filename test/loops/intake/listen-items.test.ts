@@ -55,7 +55,7 @@ async function setup() {
   return { app, item, src, message };
 }
 const flow = (app: App) => saveFlow(app, YAML.stringify({ id: "demo", name: "示例交付", stages: [{ id: "code", name: "编码", by: "wait" }, { id: "end", name: "结束", by: "wait" }] }), "owner");
-const ownerTools = (app: App) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+const ownerTools = (app: App) => toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 const msgEvent = (id: string, chatId: string, text: string): RuleEvent => ({
   key: `lark:${id}`, kind: "message", at: new Date().toISOString(), via: "capture",
   chat: { id: chatId, name: "值班群", kind: "group" }, sender: { name: "小王", kind: "user" },

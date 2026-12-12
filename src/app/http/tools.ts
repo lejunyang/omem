@@ -27,6 +27,7 @@ import { externalCaller, externalToolBackend } from "../../kernel/identity/exter
 import { checkBearer } from "../../kernel/identity/login/authenticators.ts";
 import { toolRelay } from "../../kernel/peers/peer-acp.ts";
 import { nameForOthers, OWNER } from "../../core/users.ts";
+import { beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
 import { searchRun } from "../../context/search/trace.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -285,7 +286,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
           const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd, b.retryDenied, b.retryUnknown);
           if (!live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
           if (loan && "decision" in loan && loan.decision === "deny") return { decision: loan.decision, message: loan.message };
-          const retryRead = (ctx.userId ?? OWNER) !== OWNER && (app.config.credentials.lending !== "off" && !!await lendResource(ctx, entry, b.args, b.cwd) ||
+          const retryRead = ctx.userId !== OWNER && (app.config.credentials.lending !== "off" && !!await lendResource(ctx, entry, b.args, b.cwd) ||
             ownerFallback(app, ctx) && (await readOnlyCall(ctx, entry, b.args, b.cwd)).read);
           // His own login in the run's executor: the wrapper reports the outcome, which counts as his.
           if (loan && "executor" in loan) return { ...decision, report: true, retryRead, permit: allowed() };
@@ -326,7 +327,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     const ctx = gateCaller(req);
     // A borrowed-AI run's sandbox ran the declared command on the requester's login (credential execution).
     if (!ctx.runId || !(reportable(ctx) || borrowedAiLogin(ctx) && ctx.commandSandbox)) throw new HttpError(403, "需要发起人自己账号的本机运行");
-    const call = q(outcomeSchema, req.body), requester = ctx.userId ?? OWNER;
+    const call = q(outcomeSchema, req.body), requester = beneficiaryFor(ctx);
     // Run by the backend itself between turns: its failure says nothing about anyone's login.
     if (outsideCommandTurn(ctx)) return {};
     const result = await credentialOutcome(app, requester, ctx.runId, call);

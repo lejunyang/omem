@@ -9,7 +9,7 @@ import { readAgentSpec, saveAgentSpec } from "../../../src/kernel/agent/prompt/s
 import { testApp } from "../../helpers.ts";
 
 const ctxFor = (app: ReturnType<typeof testApp>, extra: Record<string, unknown> = {}) =>
-  toolContextForToken(app, issueToolToken({ runId: "r_test", spaceId: "personal", spaces: null, tools: null, actor: "agent", agentProfile: "codex", model: "gpt-x", effort: "low", role: "ingest", ...extra }))!;
+  toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_test", spaceId: "personal", spaces: null, tools: null, actor: "agent", agentProfile: "codex", model: "gpt-x", effort: "low", role: "ingest", ...extra }))!;
 
 describe("memory write-time checks", () => {
   it("flags hedging, document retelling, event logs, self reports, missing sources and duplicates", () => {
@@ -42,7 +42,7 @@ describe("memory write-time checks", () => {
     expect(rej[0].model).toBe("gpt-x");
     expect(JSON.parse(rej[0].codes)).toContain("restates-source");
 
-    const user = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
+    const user = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
     expect((await callTool(user, "remember", { kind: "fact", content: "截至今天收录的说明：随便写" })).isError).toBe(false);
     const stats = memoryQualityStats(app);
     expect(stats.find((s) => s.model.includes("gpt-x"))).toMatchObject({ rejected: 1 });

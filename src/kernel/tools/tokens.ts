@@ -2,21 +2,23 @@ import { randomBytes } from "node:crypto";
 import type { ToolContext } from "./context.ts";
 import { closeDesktopExecutor } from "../agent/commands/desktop-executor.ts";
 import type { App } from "../../core/app.ts";
-import { sameSecret } from "../../core/util.ts";
+import { HttpError, sameSecret } from "../../core/util.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
 
 // --------------------------------------------------------------- tool tokens
 
-const tokens = new Map<string, Omit<ToolContext, "app">>();
+type TokenContext = Omit<ToolContext, "app"> & { userId: string };
+const tokens = new Map<string, TokenContext>();
 
-export function issueToolToken(ctx: Omit<ToolContext, "app">) {
+export function issueToolToken(ctx: TokenContext) {
+  if (!ctx.userId?.trim()) throw new HttpError(400, "签发工具令牌需要明确使用人");
   const token = "ot_" + randomBytes(18).toString("base64url");
   // A context copied from another token's lookup carries that token; this one is its own.
   if ("token" in ctx) { const { token: _old, ...rest } = ctx; ctx = rest; }
-  tokens.set(token, ctx);
+  tokens.set(token, { ...ctx });
   return token;
 }
 
-/** A live agent session keeps its token; each turn points it at the current run. */
 /**
  * A live session keeps the token it was opened with. `turn`: the token prepared for the turn now using
  * it: that turn's tool set applies (a handoff turn cannot start rounds, the owner's next message can),
@@ -25,15 +27,18 @@ export function issueToolToken(ctx: Omit<ToolContext, "app">) {
 export function retargetToolToken(token: string, runId: string | null, turn?: string) {
   const ctx = tokens.get(token);
   if (!ctx) return;
-  if (ctx.runId !== runId || (turn && turn !== token)) closeDesktopExecutor(token);
-  ctx.runId = runId;
   const next = turn && turn !== token ? tokens.get(turn) : undefined;
+  if (turn && turn !== token && !next) throw new HttpError(403, "这一轮的工具令牌已失效");
+  if (next && (next.userId !== ctx.userId || next.actor !== ctx.actor)) throw new HttpError(403, "不能跨账号复用会话的工具令牌");
+  if (ctx.runId !== runId || (turn && turn !== token)) closeDesktopExecutor(token);
   if (next) {
-    ctx.browser = next.browser;
-    ctx.browserProfilesRoot = next.browserProfilesRoot;
-    ctx.tools = next.tools;
-    ctx.sourceSpaces = next.sourceSpaces;
+    // Aliases and command turn cleanup refer to this object. Keep the running
+    // process's executor, but discard even optional rights absent from the new turn.
+    const { commandTurn, commandTurns, commandHomeUser, commandSandbox } = ctx;
+    for (const key of Object.keys(ctx)) if (!Object.hasOwn(next, key)) Reflect.deleteProperty(ctx, key);
+    Object.assign(ctx, next, { commandTurn, commandTurns, commandHomeUser, commandSandbox });
   }
+  ctx.runId = runId;
 }
 
 export function trackCommandTurns(token: string) {
@@ -92,9 +97,9 @@ export function forgetToolTokensForTests() {
   aliases.clear();
 }
 
-export function toolContextForToken(app: App, token: string): ToolContext | null {
+export function toolContextForToken(app: App, token: string): (ToolContext & { userId: string }) | null {
   const ctx = tokens.get(token);
   if (ctx) return { app, ...ctx, token };
-  if (app.internalToken && sameSecret(token, app.internalToken)) return { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" };
+  if (app.internalToken && sameSecret(token, app.internalToken)) return { app, runId: null, ...hostAccount(app), spaces: null, tools: null, actor: "user" };
   return null;
 }

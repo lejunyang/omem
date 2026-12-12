@@ -17,7 +17,7 @@ const newRun = (app: App, status: string, input: Record<string, unknown>, kind =
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", id, kind, "personal", status, "t", JSON.stringify(input), new Date().toISOString());
   return id;
 };
-const ctxOf = (app: App, runId: string) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+const ctxOf = (app: App, runId: string) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 /** Sending and updating cards runs after the call returns: let it finish before the database closes. */
 const close = async (app: App) => { await new Promise((r) => setTimeout(r, 300)); app.db.close(); };
 /** Cards closed in a channel (what the Feishu sink would update). */

@@ -9,7 +9,7 @@ vi.mock("../../../src/kernel/agent/run/runner.ts", async (orig) => ({
   runRole: vi.fn(async (app: App, input: { role: string; runId: string; task: string }) => {
     tasks.push(input.task);
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
-    const ctx = toolContextForToken(app, issueToolToken({ runId: input.runId, actor: "agent", role: input.role, spaceId: "personal", spaces: ["personal"], tools: null, agentProfile: "strong", model: "model-x" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: input.runId, actor: "agent", role: input.role, spaceId: "personal", spaces: ["personal"], tools: null, agentProfile: "strong", model: "model-x" }))!;
     const given = hand(input.task);
     const r = given.length ? await callTool(ctx, "review_reply_outcomes", { tasks: given }) : { text: "" };
     return { text: r.text, profileId: "fake", agent: "fake", ai: { profile: "fake" } };
@@ -67,7 +67,7 @@ function conversation(app: App, title = "虚构会话") {
   return { conversationId, ask, says };
 }
 const reviewer = (app: App, runId: string | null, role = "outcome-reviewer") =>
-  toolContextForToken(app, issueToolToken({ runId, actor: "agent", role, spaceId: "personal", spaces: ["personal"], tools: null, agentProfile: "strong", model: "model-x" }))!;
+  toolContextForToken(app, issueToolToken({ userId: "owner", runId, actor: "agent", role, spaceId: "personal", spaces: ["personal"], tools: null, agentProfile: "strong", model: "model-x" }))!;
 const handle = (app: App, runId: string) => handlers.get("outcome-review")!({ app, run: getRun(app, runId), signal: new AbortController().signal, event: () => {}, output: () => {} } as never);
 const answer = (run_id: string, label: string, why = "依据：之后的那句话", missing?: string) => ({ run_id, label, why, ...(missing ? { missing } : {}) });
 

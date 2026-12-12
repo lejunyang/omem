@@ -127,7 +127,7 @@ it("lark_card @s the people who may act on it in a group, only with ids this bot
   const posted = poster();
   const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
   const r = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] } });
-  const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g", "oc_dm"] }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g", "oc_dm"] }))!;
   rememberPerson(app, { botOpenId: "ou_wang", name: "小王" });
   const card = { title: "谁来处理", blocks: [{ markdown: "线上告警需要认领" }, { buttons: [{ text: "我来", value: "claim" }] }] };
   expect((await callTool(ctx, "lark_card", { chat_id: "oc_g", ...card, allowed: ["owner", "ou_wang", "ou_stranger"] })).isError).toBeFalsy();

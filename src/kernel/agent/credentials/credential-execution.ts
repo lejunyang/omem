@@ -29,7 +29,10 @@ import { addRunEvent, getRun } from "../run/runs.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
 import { launch } from "../host/spawn.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { type Execution, type Entry, collect, withNotice, commandEnv, type Ran, THROWAWAY_NOTICE, type Caller } from "./process.ts";
+import { beneficiaryFor } from "../../identity/run-subjects.ts";
+import { type Execution, type Entry, collect, withNotice, commandEnv, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
+
+type Caller = RunCaller & { userId: string };
 
 export { collect, evaluationExecution } from "./process.ts";
 
@@ -40,7 +43,7 @@ export { collect, evaluationExecution } from "./process.ts";
  * person's login from (a tool may read its settings from there), so those keep a throwaway directory.
  */
 function inRunExecutor(ctx: Caller, holder: string) {
-  return holder === (ctx.userId ?? OWNER) && !!ctx.commandSandbox && ctx.actor === "agent" && !ctx.shadow && !ctx.view && !ctx.boardAccess &&
+  return holder === ctx.userId && !!ctx.commandSandbox && ctx.actor === "agent" && !ctx.shadow && !ctx.view && !ctx.boardAccess &&
     ctx.role !== "guest" && !actingAs(ctx.runId) && !!sandboxSupport().bwrap;
 }
 
@@ -60,12 +63,12 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...operationWho(ctx), member: holder });
     // The requester's own login: the command gate already decided this command for him, an approval included.
     // Or the owner approved this very call on his own login (ownerWriteExecution), or the holder did on a card (approvedExecution).
-    const approved = rule.action === "approve" && (holder === (ctx.userId ?? OWNER) || owner && !!event?.ownerApproved || !!event?.holderApproved);
+    const approved = rule.action === "approve" && (holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved);
     if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
-    if (holder !== (ctx.userId ?? OWNER) && !event?.ownerApproved && !event?.holderApproved) noteOperationFactHit(app, runId, ctx.operation ?? null);
+    if (holder !== ctx.userId && !event?.ownerApproved && !event?.holderApproved) noteOperationFactHit(app, runId, ctx.operation ?? null);
     if (event) {
       const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
-      if (event.audited) audit(app, ctx.userId ?? OWNER, event.audited, method.kind, detail);
+      if (event.audited) audit(app, ctx.userId, event.audited, method.kind, detail);
       addRunEvent(app, runId, "status", { ...detail, text: event.text });
     }
   };
@@ -94,7 +97,7 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     const { execution, output } = await collect(child, signal);
     const aborted = signal.aborted;
     let notice = THROWAWAY_NOTICE;
-    if (holder !== (ctx.userId ?? OWNER) && !aborted) {
+    if (holder !== ctx.userId && !aborted) {
       const box = ctx.commandSandbox;
       const returned = await collectLentOutput(cwd, {
         runsDir: app.runsDir, runId, sandboxed: !!box, privateTmp: box?.workspace.privateTmp ?? box?.own?.plan.privateTmp,
@@ -122,9 +125,9 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
  * and the owner's login answers this command now, without waiting for them.
  */
 export function ownerFallback(app: App, ctx: ToolContext, said = false) {
-  const requester = ctx.userId ?? OWNER;
+  const requester = beneficiaryFor(ctx);
   return (said || app.config.credentials.ownerFallback && app.config.credentials.lending === "auto") && requester !== OWNER &&
-    ctx.actor === "agent" && !!ctx.runId && !ctx.shadow && !ctx.boardAccess && !ctx.view && ctx.role !== "guest" &&
+    ctx.actor === "agent" && !!ctx.runId && !actingAs(ctx.runId) && !ctx.shadow && !ctx.boardAccess && !ctx.view && ctx.role !== "guest" &&
     (ctx.commandHomeUser === requester || ctx.commandHomeUser === OWNER);
 }
 
@@ -158,7 +161,7 @@ function retries(app: App, runId: string) {
 }
 
 function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean, said = false) {
-  const { app, userId: requester = OWNER, runId } = ctx, { method } = entry;
+  const { app, userId: requester, runId } = ctx, { method } = entry;
   return live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx, said && ownerSaid(app, runId, requester)) &&
     (said || sharesWith(credentialHold(app, OWNER, method.kind), requester)) && availableLogin(app, OWNER, method.kind) &&
     app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
@@ -167,7 +170,7 @@ function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean, said = fa
 /** Both execution paths use this check; a plugin's explicit failed/ok is never an unknown failure. */
 async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own: UnknownFailure, live: () => boolean) {
   if (!own.unrecognized || own.execution.code === 0 || actingAs(ctx.runId) || getRun(ctx.app, ctx.runId).kind === "guest" ||
-      findUser(ctx.app, ctx.userId ?? OWNER)?.kind !== "person" || !ownerEligible(ctx, entry, live)) return false;
+      findUser(ctx.app, ctx.userId)?.kind !== "person" || !ownerEligible(ctx, entry, live)) return false;
   const text = Buffer.from(own.execution.stderr, "base64").toString().slice(-8000) + "\n" + own.output.slice(-8000);
   if (/unknown\s+(?:option|command|flag)|usage\s*:|missing\s+required|required\s+option|invalid\s+argument|未知命令|未知选项|缺少参数/i.test(text)) return false;
   const resource = commandResource(entry.command, args);
@@ -180,7 +183,7 @@ async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own:
 
 /** The wrapper has already run the member's command. Keep its streams for the gate's one retry. */
 export async function prepareUnknownRetry(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], own: UnknownFailure) {
-  if (!await retryUnrecognized(ctx, entry, args, own, () => true)) return false;
+  if (!await retryUnrecognized({ ...ctx, userId: beneficiaryFor(ctx) }, entry, args, own, () => true)) return false;
   const state = retries(ctx.app, ctx.runId), key = retryKey(entry, args);
   // Only a few reports can wait for the wrapper to reenter the gate; keep no unbounded output cache.
   if (state.pending.size >= UNKNOWN_FALLBACK_LIMIT && !state.pending.has(key)) return false;
@@ -189,7 +192,7 @@ export async function prepareUnknownRetry(ctx: ToolContext & { runId: string }, 
 }
 
 async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], display: string, own: UnknownFailure, live: () => boolean, runSignal: AbortSignal) {
-  const { app, runId, userId: requester = OWNER } = ctx, { method, command } = entry;
+  const { app, runId, userId: requester } = ctx, { method, command } = entry;
   const original = executedCommands(runId, command.name, args).find(c => c.holder === requester);
   const eligible = () => !runSignal.aborted && ownerEligible(ctx, entry, live) &&
     (!commandResource(command, args) || knownAccess(app, method.kind, commandResource(command, args)!, OWNER)?.allowed !== 0);
@@ -239,7 +242,7 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
  */
 async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean,
   prior?: CommandTrouble) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
+  const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method;
   const said = ownerSaid(app, runId, requester);
   // In a run that borrows the owner's HOME the command would otherwise just run with the owner's login.
   // A sandboxed run cannot: its wrapper only runs credential commands through the executor, which
@@ -293,7 +296,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
 async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: string, eligible: () => boolean, runSignal: AbortSignal,
   isolated: boolean, last: Execution | undefined, reason: keyof typeof REASON_TEXT, why: string, text: string,
   next?: { resource: string; live: () => boolean; eligible: () => boolean }) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method, name = userName(app, requester);
+  const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method, name = userName(app, requester);
   if (!isolated) {
     // The command runs right after this answer, in the owner's environment this run already has.
     if (eligible() && !runSignal.aborted) noteOperationFactHit(app, runId, ctx.operation ?? null);
@@ -326,7 +329,7 @@ async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: stri
  * (a member's write his own login was refused for): approving the card then also lends it (takeOwnerLent).
  */
 export function ownerLendLine(app: App, ctx: ToolContext, command: string, args: string[], operation?: DescribedOperation | null): string | null {
-  const requester = ctx.userId ?? OWNER;
+  const requester = beneficiaryFor(ctx);
   const entry = requester === OWNER ? null : credentialCommand(command, args);
   if (!entry || operation?.lendable === false || operation?.effect === "read") return null;
   const { kind, name } = entry.method;
@@ -336,7 +339,7 @@ export function ownerLendLine(app: App, ctx: ToolContext, command: string, args:
 }
 
 async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean, approved: boolean) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
+  const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method;
   const name = userName(app, requester), owner = nameForOthers(app, OWNER);
   const isolated = ctx.commandHomeUser === requester || executor;
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
@@ -372,15 +375,16 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
 export async function approvedExecution(ctx: ToolContext, entry: Entry, args: string[], holder: string, live: () => boolean, runSignal: AbortSignal, cwd = "") {
   const { app, runId } = ctx, { method, command } = entry, name = nameForOthers(app, holder);
   if (!runId) return { decision: "deny" as const, message: "这条命令不在运行里，没有执行" };
-  if (holder !== (ctx.userId ?? OWNER) && command.describe) {
-    const operation = await describeCall(app, entry, { command: command.name, argv: args, cwd, member: ctx.userId ?? OWNER, runId });
+  const requester = beneficiaryFor(ctx);
+  if (holder !== requester && command.describe) {
+    const operation = await describeCall(app, entry, { command: command.name, argv: args, cwd, member: requester, runId });
     if (operation?.lendable === false) return { decision: "deny" as const, message: "插件判定这次调用不能借用别人的登录，没有执行。" };
   }
   const display = [command.name, ...commandWords(args)].join(" ");
   const eligible = () => live() && !method.signal.aborted && (holder === OWNER || activeUser(findUser(app, holder))) &&
     (holder === OWNER ? availableLogin(app, OWNER, method.kind) : usableCredential(app, holder, method.kind));
   const reason = `按 ${name} 在群里的批准，用 ${name} 的登录执行`;
-  const ran = await runWith({ ...ctx, runId, commandCwd: cwd }, entry, args, holder, eligible, runSignal,
+  const ran = await runWith({ ...ctx, userId: requester, runId, commandCwd: cwd }, entry, args, holder, eligible, runSignal,
     { reason, text: `${reason} ${display}。`, audited: "credentials.command", ownerApproved: holder === OWNER, holderApproved: true });
   if (ran === "unavailable") return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这条命令没有执行` };
   if (!ran) return { decision: "deny" as const, message: `无法用${name}的${method.name}运行这条命令，没有执行` };
@@ -396,7 +400,7 @@ const OUTCOME_TEXT: Record<string, string> = { denied: "没有这个资源的权
 
 /** A borrowed-AI run (borrowedAiLogin) without an executor whose requester has a usable login: the command runs with it, nothing else. */
 async function requesterExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, name = userName(app, requester);
+  const { app, runId, userId: requester } = ctx, { method, command } = entry, name = userName(app, requester);
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && borrowedAiLogin(ctx) &&
     usableCredential(app, requester, method.kind);
   const ran = await runWith(ctx, entry, args, requester, eligible, runSignal, { reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
@@ -419,7 +423,7 @@ async function requesterExecution(ctx: Caller, entry: Entry, args: string[], dis
  * a run without a conversation only reminds him (once a day). The command does not run.
  */
 function askForLogin(ctx: Caller, entry: Entry, display: string) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method } = entry, name = userName(app, requester);
+  const { app, runId, userId: requester } = ctx, { method } = entry, name = userName(app, requester);
   if (credentialRefreshPending(requester, method, credentialHold(app, requester, method.kind)))
     return `${name}的${method.name}正在自动续签，这条命令没有执行；不要让对方重新登录，稍后原样重试`;
   const waits = canStartLogin(app, requester, method) && waitForCredential(app, requester, method.kind, runId, requester);
@@ -439,7 +443,7 @@ function askForLogin(ctx: Caller, entry: Entry, display: string) {
  * their identity. Never falls back to the owner's login: without theirs it is refused and they are asked
  * to log in (the run goes on once they do, credential-wait.ts).
  */
-export async function memberExecution(ctx: Caller, entry: Entry, args: string[], member: string, ruleId: string,
+export async function memberExecution(ctx: RunCaller, entry: Entry, args: string[], member: string, ruleId: string,
   live: () => boolean, runSignal: AbortSignal, stillConsented: () => boolean) {
   const { app, runId } = ctx, { method, command } = entry, name = userName(app, member);
   const display = [command.name, ...commandWords(args)].join(" ");
@@ -451,7 +455,7 @@ export async function memberExecution(ctx: Caller, entry: Entry, args: string[],
     return { decision: "deny" as const, message: `${name}没有可用的${method.name}登录，已提醒他授权；这次跳过他` };
   }
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, member)) && stillConsented();
-  const ran = await runWith(ctx, entry, args, member, eligible, runSignal,
+  const ran = await runWith({ ...ctx, userId: beneficiaryFor(ctx) }, entry, args, member, eligible, runSignal,
     { reason: `规则以${name}的身份运行（他已同意）`, text: `以${name}的${method.name}运行 ${display}。`, audited: "credentials.command" });
   if (!ran || ran === "unavailable") return { decision: "deny" as const, message: `无法在${name}的环境中执行这条命令` };
   let notice: string | undefined;
@@ -473,8 +477,8 @@ export async function lendResource(ctx: ToolContext & { commandCwd?: string; ope
   return readResource(entry, args, await readOnlyCall(ctx, entry, args, cwd, false));
 }
 
-export async function readOnlyCall(ctx: ToolContext & { operation?: DescribedOperation | null }, entry: Entry, args: string[], cwd = "", legacy = (ctx.userId ?? OWNER) !== OWNER) {
-  const call = { command: entry.command.name, argv: args, cwd, member: ctx.userId ?? OWNER, runId: ctx.runId };
+export async function readOnlyCall(ctx: ToolContext & { operation?: DescribedOperation | null }, entry: Entry, args: string[], cwd = "", legacy = beneficiaryFor(ctx) !== OWNER) {
+  const call = { command: entry.command.name, argv: args, cwd, member: beneficiaryFor(ctx), runId: ctx.runId };
   const operation = ctx.operation === undefined ? await describeCall(ctx.app, entry, call) : ctx.operation;
   return { ...await credentialReadOnly(ctx.app, entry, call, operation, legacy), operation };
 }
@@ -490,7 +494,7 @@ export async function readOnlyCall(ctx: ToolContext & { operation?: DescribedOpe
  */
 export async function reportedFailure(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], trouble: CommandTrouble,
   executed: { holder: string; command: string; cwd?: string; code: number; output: string; remind: boolean; onBehalf: boolean }, live: () => boolean, runSignal: AbortSignal) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry;
+  const { app, runId } = ctx, requester = beneficiaryFor(ctx), { method, command } = entry;
   const own = executed.holder === requester && !executed.onBehalf, member = requester !== OWNER && !actingAs(runId);
   const checked = await readOnlyCall(ctx, entry, args, executed.cwd);
   const readOnly = checked.read;
@@ -502,7 +506,7 @@ export async function reportedFailure(ctx: ToolContext & { runId: string }, entr
   // The fallback reminds him itself (with the owner's answer in the same message), as when it runs his login.
   const outcome = await credentialOutcome(app, executed.holder, runId, { command: executed.command, args, code: executed.code, output: executed.output },
     path === "fallback" ? false : executed.remind, executed.onBehalf, trouble);
-  const caller: Caller = { ...ctx, runId, commandCwd: executed.cwd, operation: checked.operation };
+  const caller: Caller = { ...ctx, userId: requester, runId, commandCwd: executed.cwd, operation: checked.operation };
   let follow: { execution?: Execution; notice?: string; message?: string } | undefined;
   if (path === "fallback") follow = await fallbackExecution(caller, entry, args, display, live, runSignal, true, trouble);
   else if (path === "lend") {
@@ -519,7 +523,7 @@ export async function reportedFailure(ctx: ToolContext & { runId: string }, entr
 
 function collectCredentialFacts(ctx: Caller, entry: Entry, args: string[], checked: Awaited<ReturnType<typeof readOnlyCall>>,
   executor: boolean, retryDenied: boolean, retryUnknown: boolean): CredentialCallFacts {
-  const { app, runId, userId: requester = OWNER } = ctx, { method, command } = entry;
+  const { app, runId, userId: requester } = ctx, { method, command } = entry;
   const lendable = checked.operation?.lendable !== false;
   return {
     caller: ctx.role === "guest" ? "guest" : requester === OWNER ? "owner" : "member",
@@ -539,11 +543,11 @@ function collectCredentialFacts(ctx: Caller, entry: Entry, args: string[], check
 
 /** Called only after the command gate allows the original argv in this run. */
 export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean, runSignal: AbortSignal, executor = false, cwd = "", retryDenied = false, retryUnknown = false) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
+  const { app, runId } = ctx, requester = beneficiaryFor(ctx);
   const { method, command } = entry, { kind } = method;
   if (!runId || !live() || !activeUser(findUser(app, requester))) return;
   const checked = await readOnlyCall(ctx, entry, args, cwd);
-  const caller: Caller = { ...ctx, runId, commandCwd: cwd, operation: checked.operation };
+  const caller: Caller = { ...ctx, userId: requester, runId, commandCwd: cwd, operation: checked.operation };
   const facts = collectCredentialFacts(caller, entry, args, checked, executor, retryDenied, retryUnknown);
   const fullDisplay = [command.name, ...commandWords(args)].join(" ");
   const display = checked.read && checked.declared ? [command.name, ...checked.declared.subcommand ?? []].join(" ") : fullDisplay;
@@ -604,14 +608,14 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
 const sharesWith = (hold: ReturnType<typeof credentialHold>, requester: string) =>
   hold.sharing.scope === "all" || hold.sharing.scope === "members" && hold.sharing.members.includes(requester);
 
-function inviteMissingLogin({ app, userId = OWNER }: Caller, { method }: Entry, display: string) {
+function inviteMissingLogin({ app, userId }: Caller, { method }: Entry, display: string) {
   const hold = credentialHold(app, userId, method.kind);
   if (credentialRefreshPending(userId, method, hold)) return `${method.name}正在自动续签`;
   inviteCredential(app, userId, method, hold.state === "expired" ? "expired" : "none", { command: display, applyUrl: null, covered: false });
   return `发起人没有可用的${method.name}登录，请先授权`;
 }
 
-function rememberMissingLogin({ app, userId = OWNER, runId }: Caller, { method }: Entry) {
+function rememberMissingLogin({ app, userId, runId }: Caller, { method }: Entry) {
   if (!availableLogin(app, userId, method.kind) && canStartLogin(app, userId, method)) waitForCredential(app, userId, method.kind, runId, userId);
 }
 
@@ -629,7 +633,7 @@ const lendings = new WeakMap<App, Map<string, Promise<boolean>>>();
  */
 async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource: string, display: string,
   live: () => boolean, runSignal: AbortSignal, attempt: LendAttempt): Promise<Loan> {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { kind } = entry.method;
+  const { app, runId, userId: requester } = ctx, { kind } = entry.method;
   const key = JSON.stringify([runId, requester, kind, resource]);
   const inflight = lendings.get(app) ?? new Map<string, Promise<boolean>>();
   lendings.set(app, inflight);
@@ -661,7 +665,7 @@ async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource
  * when shared with him). Unknown counts as no: nobody gets a card for a login that may not read it either.
  */
 async function holderCanRead(ctx: Caller, method: Entry["method"], resource: string, holder: string, budget: { left: number }) {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { kind } = method;
+  const { app, runId, userId: requester } = ctx, { kind } = method;
   const known = knownAccess(app, kind, resource, holder)?.allowed;
   if (known !== undefined) return known === 1;
   for (const checker of [...new Set([requester, OWNER])]) {
@@ -677,7 +681,7 @@ async function holderCanRead(ctx: Caller, method: Entry["method"], resource: str
 /** No login and no permission share the candidate/consent/execution path, but verify different readers. */
 async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: string, display: string,
   live: () => boolean, runSignal: AbortSignal, attempt: LendAttempt): Promise<Loan & { lent?: true }> {
-  const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
+  const { app, runId, userId: requester } = ctx;
   const { method, command } = entry, { kind } = method;
   const { denied, last } = attempt, mode = app.config.credentials.lending;
   if (mode === "off") return { execution: last };

@@ -100,7 +100,7 @@ describe("people across Feishu apps", () => {
     rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
     const sent = fakeBot({ "wang@example.com": "u_wang" }, { members: [{ member_id: B, name: "小王" }] });
     createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     expect((await callTool(ctx, "lark_send", { chat_id: "oc_g", text: "@小王 发布清单好了吗", mentions: ["小王"] })).text).toMatch(/已发送/);
     expect(JSON.parse(sent[0].data.content).text).toBe(`<at user_id="${B}">小王</at> 发布清单好了吗`);
     await callTool(ctx, "lark_send", { chat_id: "oc_g", markdown: "**提醒**", mentions: ["wang@example.com"] });
@@ -200,7 +200,7 @@ describe("people across Feishu apps", () => {
     const app = testApp();
     let reads = 0;
     setLarkClient({ im: { message: { get: async () => ({ data: { items: [{ chat_id: "oc_other" }] } }) }, chatMembers: { get: async () => { reads++; throw new Error("should not read"); } } } });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_allowed"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_allowed"] }))!;
     expect(await callTool(ctx, "lark_send", { chat_id: "oc_other", text: "请确认", mentions: ["小王"] })).toMatchObject({ isError: true });
     expect(await callTool(ctx, "lark_send", { chat_id: "oc_allowed", reply_to: "om_other", text: "请确认", mentions: ["小王"] })).toMatchObject({ isError: true });
     expect(await callTool(ctx, "lark_send", { user_id: "oc_allowed", reply_to: "om_other", text: "请确认", mentions: ["小王"] })).toMatchObject({ isError: true });
@@ -224,7 +224,7 @@ describe("people across Feishu apps", () => {
         return { code: 0, data: params.page_token ? { items: [{ member_id: C, name: "小王" }], has_more: false }
           : { items: [], has_more: true, page_token: "next" } };
       } }, message: { create: async (args: any) => { sent.push(args); return { code: 0, data: { message_id: "om_sent" } }; } } } });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", text: "@小王 @小李 请核查", mentions: ["小王", "小李"] });
     expect(result.isError).toBe(false);
     expect(result.text).toMatch(/已发送.*已跳过不在目标群的 @ 对象：小李/);
@@ -247,7 +247,7 @@ describe("people across Feishu apps", () => {
         create: async (args: any) => { sent.push(args); return { code: 0, data: { message_id: "om_sent" } }; },
       },
     } });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", markdown: "@构建管家 **编译失败**，请修复后告诉 @小王", mentions: ["构建管家", "小王"] });
     expect(result.isError, result.text).toBe(false);
     expect(sent[0].data.msg_type).toBe("post");
@@ -264,7 +264,7 @@ describe("people across Feishu apps", () => {
     const app = testApp();
     rememberPerson(app, { botOpenId: B, name: "小李", userId: "u_li" });
     const sent = fakeBot({});
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", markdown: "核查已完成", mentions: ["小李"] });
     expect(result.isError).toBe(false); expect(result.text).toContain("已跳过不在目标群");
     expect(JSON.stringify(sent[0].data)).not.toContain("<at");
@@ -282,7 +282,7 @@ describe("people across Feishu apps", () => {
       items: mode === "duplicate" ? [{ member_id: B, name: "小李" }, { member_id: C, name: "小李" }] : [],
       has_more: mode === "incomplete", page_token: mode === "incomplete" ? "repeat" : undefined,
     } } }, message: { create: async () => { sends++; return { code: 0 }; } } } });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", text: "核查结果", mentions: ["小李"] });
     expect(result.isError).toBe(true); expect(result.text).not.toContain("已跳过"); expect(sends).toBe(0);
   });
