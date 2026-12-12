@@ -129,7 +129,8 @@ describe("渠道注册表", () => {
     expect(sent).toEqual([]);
   });
 
-  it("两个 App 互不串：提问、展示、列表只给登记它的 App", async () => {
+  // 同名渠道 id 在两个 App 之间不隔离（会话补发和主人身份是按渠道 id 全局登记的表），见 registry.ts 开头。
+  it("渠道 id 不同的两个 App 互不串：提问、展示、列表只给登记它的 App", async () => {
     const mine = textChannel(app, "fake-mine", { owner: "owner-a" });
     const theirs = textChannel(other, "fake-theirs", { owner: "owner-b" });
     const asked: string[] = [];
