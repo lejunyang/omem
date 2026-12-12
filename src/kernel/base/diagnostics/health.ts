@@ -504,7 +504,11 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
 /** What the page and `omem status` show: whether it is fine now, the series, where the stalls came from. */
 export function healthReport(app: App, now = Date.now()) {
   const open = loadAlerts(app);
-  const alerts = Object.entries(open).map(([kind, a]) => {
+  const alerts = Object.entries(open).flatMap(([kind, a]) => {
+    if (kind === "run-setup") {
+      const current = judgeRunSetup(app, now);
+      return current.bad ? [{ kind, since: a!.since, title: current.title, body: current.body }] : [];
+    }
     const n = one<{ title: string; body: string }>(app.db, "select title, body from notifications where id = ?", a!.id);
     return { kind, since: a!.since, title: n?.title ?? "", body: n?.body ?? "" };
   });

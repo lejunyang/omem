@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
+import { runAudience, spacePredicate, spacesWith } from "../../identity/permissions.ts";
+import { runPredicate } from "../../identity/run-scope.ts";
 import { troubleSignature } from "./incident-text.ts";
 import { newId } from "../../../core/util.ts";
 
@@ -26,8 +28,11 @@ export function recordIncident(app: App, input: IncidentInput): Incident | undef
       const at = new Date().toISOString();
       const fingerprint = input.fingerprint ?? createHash("sha256").update(troubleSignature(input.message)).digest("hex");
       const previous = one<{ id: string; count: number; first_at: string }>(app.db,
-        "select id,count,first_at from incidents where area=? and code=? and fingerprint=? and last_at>=? order by last_at desc limit 1",
-        input.area, input.code, fingerprint, new Date(Date.now() - WINDOW).toISOString());
+        `select id,count,first_at from incidents where area=? and code=? and fingerprint=? and last_at>=?
+         and coalesce(run_id,'')=? and coalesce(space_id,'')=? and coalesce(user_id,'')=?
+         order by last_at desc limit 1`,
+        input.area, input.code, fingerprint, new Date(Date.now() - WINDOW).toISOString(),
+        input.runId ?? "", input.spaceId ?? "", input.userId ?? "");
       const incident: Incident = { ...input, fingerprint, id: previous?.id ?? newId("inc"), count: (previous?.count ?? 0) + 1,
         firstAt: previous?.first_at ?? at, lastAt: at };
       if (previous) run(app.db, "update incidents set count=?,last_at=? where id=?", incident.count, at, incident.id);
@@ -55,12 +60,28 @@ export const incidentQuery = z.object({
   area: z.enum(incidentAreas).optional(), since: z.iso.datetime({ offset: true }).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
-export function listIncidents(app: App, query: z.infer<typeof incidentQuery>) {
-  const where: string[] = [], params: (string | number)[] = [];
+/** Filter before grouping and pagination. Legacy host summaries may contain titles from several runs. */
+export function incidentVisibility(app: App, userId: string) {
+  const viewer = runAudience(app, userId);
+  if (!viewer) return { sql: "1=1", params: [] };
+  const spaces = spacePredicate(spacesWith(app, userId, "space.read"));
+  const runs = runPredicate(viewer, "r");
+  return {
+    sql: `(space_id is null or ${spaces.sql})
+      and (run_id is null or exists (select 1 from runs r where r.id=incidents.run_id and ${runs.sql}))
+      and (run_id is not null or space_id is not null or user_id is null or user_id=?)
+      and not (area='host' and code='health-run-setup')`,
+    params: [...spaces.params, ...runs.params, userId],
+  };
+}
+
+export function listIncidents(app: App, query: z.infer<typeof incidentQuery>, userId: string) {
+  const scope = incidentVisibility(app, userId);
+  const where = [scope.sql], params = [...scope.params];
   if (query.area) { where.push("area=?"); params.push(query.area); }
   if (query.since) { where.push("last_at>=?"); params.push(new Date(query.since).toISOString()); }
   return all(app.db, `select id,area,code,severity,message,fingerprint,run_id runId,space_id spaceId,user_id userId,
-    detail,count,first_at firstAt,last_at lastAt from incidents ${where.length ? "where " + where.join(" and ") : ""}
+    detail,count,first_at firstAt,last_at lastAt from incidents where ${where.join(" and ")}
     order by last_at desc limit ?`, ...params, query.limit);
 }
 

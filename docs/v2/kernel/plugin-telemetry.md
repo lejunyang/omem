@@ -71,9 +71,9 @@ type TelemetryEventV1 = {
 | `message` | 给人看的一句话（存原文，交给插件时按级别清洗） |
 | `fingerprint` | 同一个问题的特征，用来合并 |
 | `runId`、`spaceId`、`userId` | 有就带 |
-| `count`、`firstAt`、`lastAt` | 同一特征在窗口内只记一行，累加次数 |
+| `count`、`firstAt`、`lastAt` | 同一运行、空间和用户下，窗口内相同特征合并计数 |
 
-- **存哪**：新表 `incidents`，同一 `area + code + fingerprint` 距上次出现不超过 10 分钟时合并；未传特征时由清洗后的消息做 SHA-256。保留 30 天、最多 20,000 行，过期清理由既有服务状态清理调用。它是本机表，不进设备间同步，覆盖导入也保留本机记录。
+- **错误记录**写入 `incidents`。只有运行、空间、用户和 `area + code + fingerprint` 都相同，且距上次出现不超过 10 分钟，才合并计数。未传特征时对清洗后的消息计算 SHA-256。保留 30 天、最多 20,000 行，过期清理由既有服务状态清理调用。它是本机表，不进设备间同步，覆盖导入也保留本机记录。
 - **谁来调**：进程级的未捕获异常和未处理的拒绝（新增处理，记一条后保持原来的退出行为）、`tool-bugs`、`run-trouble`、后端额度用完和故障、服务状态提醒、飞书长连接断开和重连、定时任务失败、备份和设备间同步失败、插件事件投递暂停、检索阶段失败。
 - **和现有的关系**：服务状态的提醒、给本人的通知照旧，只是多走一步记录。`recordIncident()` 自己不发通知。
 - 每条记录同时发成 `error.<area>` 事件。
@@ -213,7 +213,7 @@ SDK 已提供 `toOtlp(events, { serviceName?, resource? })`，从主入口与 `/
 | `PUT /api/plugins/:id/telemetry` | 只有本人可改，提交完整授权对象，省略字段取默认值。升为内容级、重开内容授权或增加内容类别时带 `confirmContent: true`；缺少时返回 400，说明类别和 `sendsTo`。每次成功修改写 `plugins.telemetry` 审计。通用设置保存不能绕过这个接口。 |
 | `POST /api/plugins/telemetry/reload` | 只有本人可用，供本机 CLI 合并后同步服务。只从服务自己的配置文件重读 `plugins.telemetry`，不接受授权值或文件路径，返回 `{ ok: true }`。 |
 | `GET /api/me` | `telemetry` 数组只含适用于该账号的插件 `{ name, level, content }`，不暴露地址、配置和其他人的范围。 |
-| `GET /api/incidents?area=&since=&limit=` | 本人及 `settings.system.view` 可读。area 为错误域，since 为带时区的 ISO 时间；默认 100，最多 500。按 lastAt 倒序，返回错误字段、计数与首末时间；detail 是存储的 JSON 字符串或 null。 |
+| `GET /api/incidents?area=&since=&limit=` | 需要 `settings.system.view`。先按调用人能看的运行和空间筛选，再按 lastAt 倒序取记录。area 为错误域，since 为带时区的 ISO 时间。默认取 100 条，最多 500 条。返回错误字段、计数与首末时间。detail 是存储的 JSON 字符串或 null。 |
 
 ## 错误接入位置与边界
 

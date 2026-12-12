@@ -70,8 +70,8 @@ it("日历只读缓存区分已有日期和未抓取来源，异常列表支持�
   const cached = holidayYear(app, calendar.id, 2026);
   expect(cached.days.get("2026-01-01")).toMatchObject({ off: true, name: "示例假期" });
   expect(cached.missing).toEqual([key]);
-  expect(listIncidents(app, { limit: 1 })).toEqual([]);
-  expect(listIncidents(app, { area: "host", since: at, limit: 1 })).toEqual([]);
+  expect(listIncidents(app, { limit: 1 }, "owner")).toEqual([]);
+  expect(listIncidents(app, { area: "host", since: at, limit: 1 }, "owner")).toEqual([]);
 });
 
 it("运行模型、会话搜索和令牌列表只统计筛选范围内的数据", () => {
