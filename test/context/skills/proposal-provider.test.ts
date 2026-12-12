@@ -5,7 +5,8 @@ import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts"
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
 import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { findAgentSpec, findSkill, saveAgentSpec, saveSkill, saveSkillFile, skillsOutsideScope, spaceSkillNames, skillIndex } from "../../../src/kernel/agent/prompt/specs.ts";
-import { applyProposal, rejectProposal, expireProposals } from "../../../src/kernel/proposals/proposals.ts";
+import { applyProposal, rejectProposal } from "../../../src/context/profiles/proposals/apply.ts";
+import { expireProposals } from "../../../src/loops/improve/proposals/expiry.ts";
 import { findProposalKind, registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
 import { decodeProposalCursor, listMergedProposals } from "../../../src/kernel/proposals/repository.ts";
 import { skillShareProposalKind as sharing } from "../../../src/context/skills/proposals/provider.ts";

@@ -16,6 +16,9 @@ export function canReadProfileDetails(userId: string) {
 
 /** Pending proposals expire this many days after they were made (or last refined by a review). */
 export const PROPOSAL_DAYS = 14;
+export function proposalExpiresAt(createdAt: string) {
+  return new Date(Date.parse(createdAt) + PROPOSAL_DAYS * 86400_000).toISOString();
+}
 
 /** A profile change as an object of the owner's choices: the profile, the kind and the title. */
 export const proposalTarget = (p: { target: string; kind: string; title: string }) => `${p.target}:${p.kind}:${fingerprint(p.title)}`;
