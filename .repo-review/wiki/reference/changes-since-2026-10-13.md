@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-12
 ---
 
+## 2026-12-12：Windows 上成员的 API key 后端配置存在哪里？
+
+Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHome` 现在按系统路径分隔符识别这个目录，避免在 Windows 上误用本人的 `agents/keyed/`。
+
 ## 2026-12-12：重构方案和结构守卫
 
 **第二期搬了哪些文件**？记忆、技能和 Agent 档案在 `src/context/`。研究、技术方案、学习、洞察、Mock、界面设计和流程在 `src/loops/`，Pair 在 `src/loops/chat/pair/`。对应测试在 `test/` 下按同样的目录找。
