@@ -369,7 +369,9 @@ async function runAgentTask(ctx: RunContext) {
   }
   if (resumeFromRun && !resumeSessionId) {
     const previous = getRun(ctx.app, resumeFromRun);
-    const same = previous.input.spec === name && sameJson(previous.input.execution, execution) && sameJson(previous.input.assistantScope, assistantScope);
+    const same = previous.input.spec === name && previous.spaceId === ctx.run.spaceId
+      && runUser(ctx.app, previous.id) === runUser(ctx.app, ctx.run.id)
+      && sameJson(previous.input.execution, execution) && sameJson(previous.input.assistantScope, assistantScope);
     if (same && previous.status === "done") resumeSessionId = previous.output.sessionId as string | undefined;
   }
   if (agentWorkId && !ctx.run.input.boardTaskId) {
@@ -596,10 +598,10 @@ registerHandler("code", runCodeTask);
 registerHandler("rule-fire", async (ctx) => {
   const { ruleId, key, event, actions, reason, discussion, outputs, wait, since } = ctx.run.input as { ruleId: string; key: string; event: import("../../loops/rules/types.ts").RuleEvent; actions?: import("../../loops/rules/types.ts").RuleAction[]; reason?: string; discussion?: string; outputs?: import("../../loops/rules/probes/probes.ts").StepOutput[]; wait?: Extract<import("../../loops/rules/types.ts").RuleAction, { type: "wait-message" }>; since?: number };
   // A “wait for a message” step: read that chat until the message comes, then the actions after it.
-  if (wait) return (await import("../../loops/rules/fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal);
+  if (wait) return (await import("../../loops/rules/fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal, ctx.run);
   const { fireAfterWait } = await import("../../loops/rules/engine.ts");
   // `actions`: what followed a delay in the rule (rules/actions.ts); otherwise a wait for a response.
-  return fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined);
+  return fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined, ctx.run);
 });
 
 // A rule's script (rules/script.ts): approved on its card, or not needing approval.

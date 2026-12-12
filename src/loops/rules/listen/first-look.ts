@@ -5,6 +5,7 @@ import { noteHandling } from "../../../kernel/runs/handling.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { larkOpenIdOf, OWNER } from "../../../core/users.ts";
 import { requireHostRun } from "../../../kernel/identity/space-jobs.ts";
+import { ruleAccount } from "../account.ts";
 import { HttpError, now, sameJson, truncate } from "../../../core/util.ts";
 import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { eventSummary } from "../compile.ts";
@@ -239,8 +240,8 @@ export async function firstLookRun(ctx: RunContext) {
   const { app } = ctx;
   const r = ctx.run;
   const input = r.input as unknown as FirstLookInput;
-  if (input.source === "mention" && requireHostRun(app, r.id).userId !== input.userId)
-    throw new HttpError(403, "分诊的收件人和运行不一致");
+  if ((input.source === "mention" || input.source === "rule") && requireHostRun(app, r.id).userId !== input.userId)
+    throw new HttpError(403, "收件人和运行的账号不一致");
   // Cut off by a restart after it already spoke: what it did stands, nothing is sent twice.
   if (r.output.delivered) return r.output;
   const situation = input.situation ? await import("../../situations/first-look.ts") : null;
@@ -740,9 +741,10 @@ export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: Rul
   if (ruleLooksToday(app, rule.id) >= RULE_FIRST_LOOKS_PER_DAY) return null;
   const { captureSpace } = await import("../../../kernel/identity/capture-space.ts");
   const { createRun } = await import("../../../kernel/agent/run/runs.ts");
+  const { userId } = ruleAccount(app, rule);
   const input: FirstLookInput = {
     source: "rule",
-    userId: OWNER,
+    userId,
     chat: e.chat,
     messages: [{ id: e.message.id, text: e.message.text, sender: e.sender?.name ?? "?", topicId: e.message.topicId ?? null, at: e.at }],
     brief: [`规则「${rule.name}」：${rule.description}`, reason ? `判断：${reason}` : "", a.task ? `要做的：${a.task}` : ""].filter(Boolean).join("\n"),
@@ -759,7 +761,7 @@ export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: Rul
     spaceId: a.space ?? rule.spaceId ?? captureSpace(app, e.chat.id),
     title: truncate(`帮你回复（规则「${rule.name}」）：${e.message.text.replace(/\s+/g, " ") || eventSummary(e)}`, 80),
     input,
-    userId: OWNER,
+    userId,
   });
   return { action: "agent", ok: true, detail: `帮你回复${a.probes?.length ? `（预查 ${a.probes.join("、")}）` : ""}，要接着查时再交给 ${a.spec}`, runId: r.id };
 }
