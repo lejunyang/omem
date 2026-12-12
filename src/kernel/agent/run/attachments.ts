@@ -19,7 +19,7 @@ export const MAX_ATTACHMENTS = 20;
 export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 
 /** Keep one uploaded file; the same bytes keep the same name. */
-export function saveAttachment(app: App, buf: Buffer, filename: string, mime = "", userId = OWNER): Omit<Attachment, "label"> {
+export function saveAttachment(app: App, buf: Buffer, filename: string, mime = "", userId: string): Omit<Attachment, "label"> {
   if (buf.length > MAX_ATTACHMENT_BYTES) throw new HttpError(413, `${filename} 超过 ${MAX_ATTACHMENT_BYTES / 1024 / 1024}MB`);
   const fromMime = mime.startsWith("image/") ? `.${mime.slice(6).replace("jpeg", "jpg").replace(/\+.*$/, "")}` : "";
   const ext = (extname(filename).toLowerCase().replace(/[^.a-z0-9]/g, "") || fromMime || ".bin").slice(0, 12);
@@ -34,7 +34,7 @@ export function saveAttachment(app: App, buf: Buffer, filename: string, mime = "
 }
 
 /** The attachments a message may carry: stored files only, each named once. */
-export function checkAttachments(app: App, list: Attachment[], userId = OWNER): Attachment[] {
+export function checkAttachments(app: App, list: Attachment[], userId: string): Attachment[] {
   if (list.length > MAX_ATTACHMENTS) throw new HttpError(400, `一条消息最多 ${MAX_ATTACHMENTS} 个附件`);
   for (const a of list) {
     if (!/^[a-f0-9]{16}\.[a-z0-9]+$/.test(a.name) || !hasStoredFile(app, a.name)) throw new HttpError(400, `附件不存在：${a.filename || a.name}`);

@@ -174,17 +174,17 @@ describe("built-in roles as profiles", () => {
     // The same title refines the pending proposal instead of adding another.
     expect(createProposal(app, { target: "code-review", kind: "prompt", title: "先报阻塞问题", reason: "又一次", content: { prompt: "按约定评审。阻塞问题放最前，风格建议放最后。" }, runId: null })).toBe(p1);
     expect(readAgentSpec(app, "code-review").prompt).toBe("按约定评审。");
-    applyProposal(app, p1);
+    applyProposal(app, p1, "owner");
     expect(readAgentSpec(app, "code-review").prompt).toBe("按约定评审。阻塞问题放最前，风格建议放最后。");
-    expect(() => applyProposal(app, p1)).toThrow(/处理过/);
+    expect(() => applyProposal(app, p1, "owner")).toThrow(/处理过/);
 
     const p2 = createProposal(app, { target: "reviewer", kind: "skill", title: "Go 评审清单", reason: "评审 Go 改动反复漏 err 检查", content: { name: "go-review", description: "评审 Go 改动", body: "1. 每个 err 都处理了吗。" }, runId: null });
-    applyProposal(app, p2);
+    applyProposal(app, p2, "owner");
     expect(findSkill(app, "go-review")?.status).toBe("active");
     expect(loadRole("reviewer", app).skills).toContain("go-review");
 
     const p3 = createProposal(app, { target: "code-review", kind: "settings", title: "加读会话", reason: "需要读本人原话", content: { add_tools: ["read_conversation"] }, runId: null });
-    rejectProposal(app, p3);
+    rejectProposal(app, p3, "owner");
     expect(readAgentSpec(app, "code-review").tools).not.toContain("read_conversation");
     expect(profileDetail(app, "code-review").proposals.map((p) => p.status).sort()).toEqual(["applied", "rejected"]);
     expect(() => createProposal(app, { target: "ghost", kind: "prompt", title: "x", reason: "", content: { prompt: "x".repeat(30) }, runId: null })).toThrow(/没有/);

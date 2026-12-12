@@ -95,7 +95,7 @@ export type TurnResult = { text: string; agent: string; profileId: string; mode:
  * Answer the newest messages of a thread, continuing its agent session when
  * possible. One turn per thread at a time (the run lane guarantees it).
  */
-export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId = "owner", promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
+export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId: string, promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
   const app = ctx.app;
   await refreshForRun(app);
   const t = getThread(app, threadId);

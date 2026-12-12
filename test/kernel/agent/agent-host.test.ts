@@ -53,7 +53,7 @@ it("takes back an in-progress conversation turn without a second prompt", async 
   const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id } });
   run(app.db, "update runs set status = 'running' where id = ?", r.id);
   const ctx = { app, run: r, signal: new AbortController().signal, event: (type: string, data: unknown) => { addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) };
-  void threadTurn(ctx, t.id, threadMessages(app, t.id)).catch(() => {});
+  void threadTurn(ctx, t.id, threadMessages(app, t.id), "owner").catch(() => {});
   const host = await until(() => one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id));
   await until(() => existsSync(env.FAKE_PROMPT_LOG));
   detachHostsForShutdown();
@@ -63,7 +63,7 @@ it("takes back an in-progress conversation turn without a second prompt", async 
   cleanups.push(() => { flushRunText(app, r.id); app.db.close(); });
   const next = await comeBack(home, port, env);
   writeFileSync(env.FAKE_GAP_FILE, "go");
-  const result = await threadTurn({ ...ctx, app: next, run: getRun(next, r.id), event: (type, data) => { addRunEvent(next, r.id, type, data); } }, t.id, threadMessages(next, t.id));
+  const result = await threadTurn({ ...ctx, app: next, run: getRun(next, r.id), event: (type, data) => { addRunEvent(next, r.id, type, data); } }, t.id, threadMessages(next, t.id), "owner");
   flushRunText(next, r.id);
   expect(reply(result.text.replace(/^第一段\n?/, "")).pid).toBe(host.agent_pid);
   expect(readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n")).toHaveLength(1);

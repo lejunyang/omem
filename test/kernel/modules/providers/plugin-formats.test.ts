@@ -82,7 +82,7 @@ it("limits hooks to declared permissions and spaces, and honors parser order", a
   expect(() => register({}).wikiPageKind({ kind: "demo", label: "测试", describe: "描述", template: "模板" })).toThrow("permissions.wikiPageKind");
   register({ sourceParser: true }).sourceParser(def);
   register({ wikiPageKind: true }).wikiPageKind({ kind: "demo-kind", label: "示例", describe: "示例说明", template: "## 专用段落" });
-  expect(parserList("personal").map(p => p.id)).not.toContain("scoped:lines");
+  expect(parserList("personal", "owner").map(p => p.id)).not.toContain("scoped:lines");
   createUser(app, { id: "reader", name: "用户" });
   const headers = { authorization: "Bearer " + createApiToken(app, "reader") };
   const response = await server.inject({ url: "/api/sources/parsers", headers });
@@ -92,8 +92,8 @@ it("limits hooks to declared permissions and spaces, and honors parser order", a
   expect((await server.inject({ url: "/api/wiki/kinds?templates=1", headers })).body).not.toContain("专用段落");
   expect((await server.inject("/api/wiki/kinds?space=demo")).body).not.toContain("专用段落");
   expect((await server.inject("/api/wiki/kinds?space=demo&templates=1")).json()).toContainEqual(expect.objectContaining({ kind: "demo-kind", template: "## 专用段落" }));
-  expect(pickParser(parserList("demo"), [], "demo.jsonl", false)?.id).toBe("formats:jsonl");
-  expect(pickParser(parserList("demo"), ["scoped:lines"], "demo.jsonl", false)?.id).toBe("scoped:lines");
+  expect(pickParser(parserList("demo", "owner"), [], "demo.jsonl", false)?.id).toBe("formats:jsonl");
+  expect(pickParser(parserList("demo", "owner"), ["scoped:lines"], "demo.jsonl", false)?.id).toBe("scoped:lines");
 });
 
 it("only takes over a built-in format explicitly, rejects invalid output before writing, and preserves record boundaries on rebuild", async () => {

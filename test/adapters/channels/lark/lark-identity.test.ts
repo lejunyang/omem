@@ -168,7 +168,7 @@ describe("the bot reads earlier messages itself", () => {
     const thread = createThread(app, { spaceId: "personal", channel: "lark", key: chat, title: "示例群" });
     const { client } = fakeBot({ messages: [message("om_1", "用户反馈挂不上组件，截图见上")] });
     setLarkBotClient("main", client as never);
-    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal-xiaolin", title: "成员", input: { conversationId: thread.id } });
+    const r = createRun(app, { userId: "xiaolin", kind: "ask", spaceId: "personal-xiaolin", title: "成员", input: { conversationId: thread.id } });
     const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal-xiaolin", spaces: ["personal-xiaolin"], tools: null, actor: "agent", userId: "xiaolin" }))!;
     const out = await callTool(ctx, "lark_chat_history", {});
     expect(out.isError).toBeFalsy();

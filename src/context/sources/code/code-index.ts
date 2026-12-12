@@ -164,7 +164,7 @@ async function needsSync(app: App, s: Repo, force?: boolean, refs?: Map<string, 
     const ref = await baselineRefAsync(s.rootPath, codeIndexConfig(s), refs);
     if (!ref) return false;
     const tip = await resolveRefAsync(s.rootPath, ref, refs);
-    return !!tip && (st?.mode !== "baseline" || st.ref !== ref || st.commit !== tip.commit || (st.parserKey ?? "") !== baselineParserKey(app, parserList(s.id)));
+    return !!tip && (st?.mode !== "baseline" || st.ref !== ref || st.commit !== tip.commit || (st.parserKey ?? "") !== baselineParserKey(app, parserList(s.id, null)));
   }
   // `git status` can take a while on a large working tree: off the main thread.
   const head = (await gitAsync(s.rootPath, ["rev-parse", "HEAD"])).stdout.trim();

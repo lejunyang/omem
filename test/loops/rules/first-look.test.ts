@@ -320,7 +320,7 @@ describe("规则：帮你回复", () => {
     const r = rule("报 UID 通知我", [{ type: "probe", name: "uid" }, { type: "notify" }]);
     const res = await runActions(app, r, event("om_n1", "UID 11 打不开"), "");
     expect(res[0]).toMatchObject({ action: "probe", ok: true });
-    const n = listNotifications(app).find((x) => x.title === "规则「报 UID 通知我」")!;
+    const n = listNotifications(app, "owner").find((x) => x.title === "规则「报 UID 通知我」")!;
     expect(n.body).toContain("PROBE-OUT:11");
     expect(n.body).toContain("```text");
     // A script needing no approval runs at once when an agent after it reads its output.

@@ -21,7 +21,7 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
     if (id) deleteIgnoreRule(app, id);
     return { ok: true };
   });
-  server.get("/api/home", async () => {
+  server.get("/api/home", async req => {
     const items = listItems(app, { status: "active" });
     return {
       decisions: items.filter((i) => i.kind === "decision"),
@@ -29,7 +29,7 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
       waiting: items.filter((i) => i.kind === "waiting" || i.status === "waiting"),
       runs: listRuns(app, { limit: 8 }),
       study: studyStats(app),
-      notifications: listNotifications(app, 8),
+      notifications: listNotifications(app, who(req), 8),
       recentSources: all(app.db, "select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') order by updated_at desc limit 8"),
     };
   });

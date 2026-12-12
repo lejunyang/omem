@@ -191,7 +191,7 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
     const at = new Date(Date.now() - 3600_000).toISOString();
     const def = JSON.stringify({ name: "发布", stages: [{ id: "ship", name: "上线" }] });
     run(app.db, "insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at,ended_at) values(?,?,?,?,?,?,?)", item.id, "flow", def, at, "ann", at, new Date().toISOString());
-    const notices = () => listNotifications(app, 50, "ann").filter((n) => n.entityId === item.id && n.title.includes("流程"));
+    const notices = () => listNotifications(app, "ann", 50).filter((n) => n.entityId === item.id && n.title.includes("流程"));
     expect(saveReview(app, item.id, "completed")).toBeTruthy();
     expect(notices()).toEqual([]);
     setAssist(app, { people: { ann: { flowReview: true } } });

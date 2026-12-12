@@ -7,7 +7,7 @@ import { who } from "../../http/request.ts";
 export function registerNotificationRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------- notifications/status
   server.get("/api/notifications", async (req) => {
-    const list = listNotifications(app, 50, who(req));
+    const list = listNotifications(app, who(req), 50);
     // Unread on the web: only what reached the person nowhere else (core/notify.ts countsAsUnread).
     // A change the assistant made to its own ways that can still be taken back: which option of its ask does that.
     const undoOf = (askId: string) => {

@@ -29,7 +29,7 @@ describe("Agent behavior changes", () => {
   let app: ReturnType<typeof testApp>;
   beforeEach(() => { app = testApp(); app.config.notify.laterTimes = ["18:00"]; }, 45_000);
   afterEach(() => app.db.close());
-  const notices = () => listNotifications(app).filter((n) => n.askId && getAsk(app, n.askId).handler === "behavior-change");
+  const notices = () => listNotifications(app, "owner").filter((n) => n.askId && getAsk(app, n.askId).handler === "behavior-change");
   const pending = () => notices().filter((n) => getAsk(app, n.askId!).status === "pending");
   const ctxFor = (input: Record<string, unknown> = {}, kind: Parameters<typeof createRun>[1]["kind"] = "ask"): ToolContext => ({ app, runId: createRun(app, { userId: "owner", kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
   /** The one thing a notice offers: 撤回. */
@@ -144,7 +144,7 @@ describe("Agent behavior changes", () => {
     expect(settleOldChanges(app)).toBe(0);
     expect(settleOldChanges(app, Date.now() + 8 * 86400_000)).toBe(1);
     expect(getAsk(app, second.askId!)).toMatchObject({ status: "cancelled", lapsed: "过了 7 天没有撤回", lapsedAs: "已保留" });
-    expect(listNotifications(app).find((n) => n.id === second.id)?.readAt).toBeTruthy();
+    expect(listNotifications(app, "owner").find((n) => n.id === second.id)?.readAt).toBeTruthy();
     expect(findRule(app, rule.id)?.description).toBe("本人后来编辑过");
   });
 
@@ -274,7 +274,7 @@ describe("Agent behavior changes", () => {
     const status = (id: string) => all<{ status: string; resolved_by: string | null }>(app.db, "select status, resolved_by from profile_proposals where id = ?", id)[0];
     expect([older, newer, chat, prompt].map(status)).toEqual([{ status: "expired", resolved_by: "superseded" }, { status: "applied", resolved_by: "review" }, { status: "pending", resolved_by: null }, { status: "pending", resolved_by: null }]);
     // One notice for all of them; each change is listed and can be taken back, without a notice of its own.
-    const told = listNotifications(app);
+    const told = listNotifications(app, "owner");
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ title: "复盘提的 1 条技能改动已经生效", urgency: "later", link: "#/agents?tab=skills" });
     expect(told[0].body).toContain("- 技能「refund-check」：退款核对加一步对账（新技能，挂到 code-review、reviewer）");
@@ -347,7 +347,7 @@ describe("Agent behavior changes", () => {
     expect(adoptPendingReviewSkills(app)).toEqual({ applied: 0, left: 1 });
     expect(readSkill(app, "mine").body).toBe("原来的");
     expect(all<{ status: string; reason: string }>(app.db, "select status, reason from profile_proposals where id = ?", waiting)[0]).toMatchObject({ status: "pending", reason: expect.stringContaining("这个技能你自己改过") });
-    expect(listNotifications(app).find((n) => n.title === "复盘提的 1 条技能改动仍等你定")?.body).toContain("- 技能「mine」：这个技能你自己改过，没有直接换，等你定。");
+    expect(listNotifications(app, "owner").find((n) => n.title === "复盘提的 1 条技能改动仍等你定")?.body).toContain("- 技能「mine」：这个技能你自己改过，没有直接换，等你定。");
   });
 
   it("puts a skill the assistant distilled itself in use at once: told later after a nightly tidy-up, only on the web when the owner is in the conversation; marked with who made it", async () => {
@@ -428,7 +428,7 @@ describe("Agent behavior changes", () => {
     // The owner adopts the proposal: the text is the assistant's, agreed to. Later changes take effect by themselves.
     saveSkillFile(app, "handbook", "SKILL.md", "---\nname: handbook\ndescription: 做法\n---\n\n本人又改了\n");
     expect(skillWriter(app, "handbook")).toBe("owner");
-    applyProposal(app, proposals("handbook")[0].id);
+    applyProposal(app, proposals("handbook")[0].id, "owner");
     expect(readSkill(app, "handbook").body).toBe("做梦第二晚想换成的");
     expect(skillWriter(app, "handbook")).toBe("agent");
     expect(await tool(dream(), "save_skill", { name: "handbook", description: "做法", body: "采纳以后再改的", attach: false })).toContain("已经生效");
@@ -470,7 +470,7 @@ describe("Agent behavior changes", () => {
     expect(adoptDraftSkills(app)).toEqual({ applied: 2, left: 2 });
     expect(["from-dream", "from-nowhere", "mine", "off", "shipped"].map((n) => readSkill(app, n).status)).toEqual(["active", "active", "draft", "draft", "draft"]);
     expect(skillWriter(app, "from-dream")).toBe("agent");
-    const told = listNotifications(app).filter((n) => !n.askId);
+    const told = listNotifications(app, "owner").filter((n) => !n.askId);
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ title: "2 个技能草稿已经启用", urgency: "later", link: "#/evolution" });
     expect(told[0].body).toContain("- 技能「from-nowhere」：写周报的做法");

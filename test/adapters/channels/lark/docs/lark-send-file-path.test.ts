@@ -66,7 +66,7 @@ it("成员的运行能发自己这次放进 $OMEM_ARTIFACTS 的文件和自己�
   writeFileSync(join(inbox, "diff.xlsx"), "x");
   expect(await runSendFile(run, join(inbox, "diff.xlsx"))).toBe(join(realpathSync(inbox), "diff.xlsx"));
   const mine = saveAttachment(app, Buffer.from("mine"), "mine.txt", "text/plain", member);
-  const owners = saveAttachment(app, Buffer.from("owner's"), "owner.txt", "text/plain");
+  const owners = saveAttachment(app, Buffer.from("owner's"), "owner.txt", "text/plain", "owner");
   expect(await runSendFile(run, `/api/files/${mine.name}`)).toBe(join(app.filesDir, mine.name));
   await expect(runSendFile(run, `/api/files/${owners.name}`)).rejects.toThrow("找不到文件");
 });

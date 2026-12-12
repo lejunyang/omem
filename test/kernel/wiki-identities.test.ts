@@ -53,6 +53,7 @@ it("个人 Wiki 的定时整理、巡检和夜间查证归空间主人，停用�
   const made = upkeep();
   expect(made.map(x => x.kind).sort()).toEqual(["wiki-lint", "wiki-organize"]);
   const old = createRun(app, { userId: "owner", kind: "wiki-organize", title: "旧任务", spaceId: own, input: { auto: true } });
+  run(app.db, "update runs set user_id=null, beneficiary_id=null, identity_id=null, scope=null where id=?", old.id);
   await expect(handle(old)).rejects.toMatchObject({ status: 403 });
   const resolved = resolveNightly(app).runs;
   expect(resolved).toHaveLength(1);

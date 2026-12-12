@@ -367,7 +367,7 @@ describe("reviewing an existing branch", () => {
       expect(conclusion).toMatchObject({ others: true, approved: false });
       expect(conclusion.title).toBe("分支评审要求修改：评审：小王的退款改动");
       expect(conclusion.findings.length).toBeGreaterThan(0);
-      const note = listNotifications(app).find((n) => n.title === conclusion.title)!;
+      const note = listNotifications(app, "owner").find((n) => n.title === conclusion.title)!;
       expect(note.askId).toBeUndefined();
       expect(note.body).toMatch(/\*\*问题\*\*：/);
       expect(note.body).not.toMatch(/files? changed|检查通过/);

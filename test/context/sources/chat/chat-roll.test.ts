@@ -160,7 +160,7 @@ describe("readers of a chat after it was put aside", () => {
     const signals = { read: false, reacted: false };
     // The question cited from the source put aside (`lark:oc_roll@2026-11`), the answer in the live one.
     expect(await ownerAlreadyHandled(app, { sourceRefs: [`src:${old}#L5`] }, signals)).toBe(true);
-    const follow = ownerFollowUp(app, [`src:${old}#L5`]);
+    const follow = ownerFollowUp(app, [`src:${old}#L5`], undefined, "owner");
     expect(follow.lines.map((l) => l.ref)).toEqual([`src:${live}#L1`]);
     // A December message nobody answered.
     save(app, [msg("om_d1", DEC + 60_000)], { owner: ME });

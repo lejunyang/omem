@@ -101,7 +101,7 @@ registerAskAction("skill-share", (app, ask, ctx) => {
   return ask.choice === 0 ? "已采纳，已通知提议人" : "未采纳，个人技能保持原样";
 });
 
-export function applyProposal(app: App, id: string, by = "owner", change?: z.infer<typeof shareChange>, askId?: string) {
+export function applyProposal(app: App, id: string, by: string, change?: z.infer<typeof shareChange>, askId?: string) {
   const p = one<Row>(app.db, "select id, target, kind, body, status from profile_proposals where id = ?", id);
   if (!p) throw new HttpError(404, "建议不存在");
   if (p.status !== "pending") throw new HttpError(409, "这条建议已经处理过");
@@ -170,7 +170,7 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
   }
 }
 
-export function rejectProposal(app: App, id: string, by = "owner", reason?: string, askId?: string) {
+export function rejectProposal(app: App, id: string, by: string, reason?: string, askId?: string) {
   const p = one<{ target: string; kind: string; title: string; body: string }>(app.db, "select target, kind, title, body from profile_proposals where id = ?", id);
   if (!p || (askId && p.kind !== "share")) throw new HttpError(404, "没有这条建议");
   if (p.kind === "share") authorizeShare(app, id, proposalContent.share.parse(JSON.parse(p.body)), by, askId);

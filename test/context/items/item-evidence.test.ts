@@ -53,7 +53,7 @@ describe("item evidence and notification scope", () => {
     expect(card.match(/https:\/\/example\.com\/schema/g)).toHaveLength(1);
     expect(card).not.toContain("https://example.com/plan");
     expect(getItem(app, item.id).sourceRefs).toEqual([...refs, fresh]);
-    expect(listNotifications(app).find((n) => n.id === first.id)?.sourceRefs).toEqual(refs);
+    expect(listNotifications(app, "owner").find((n) => n.id === first.id)?.sourceRefs).toEqual(refs);
     const another = upsertItem(app, undefined, { title: "其他任务" });
     expect(() => notify(app, { title: "错误事件", entityId: another.id, eventId: second.eventId })).toThrow(/事件不属于/);
   });
@@ -96,7 +96,7 @@ describe("item evidence and notification scope", () => {
     const good = upsertItem(app, undefined, { title: "正常提醒", remindAt: "2000-01-01T00:00:00Z", sourceRefs: [fresh] });
     deleteSource(app, refs[0].replace(/^src:/, "").split("#")[0]);
     deliverDueReminders(app);
-    const notices = listNotifications(app);
+    const notices = listNotifications(app, "owner");
     expect(notices.find((n) => n.entityId === bad.id)?.sourceRefs).toEqual([]);
     expect(notices.find((n) => n.entityId === bad.id)?.body).toBe("原文");
     expect(notices.find((n) => n.entityId === good.id)?.sourceRefs).toEqual([fresh]);
@@ -299,7 +299,7 @@ describe("item evidence and notification scope", () => {
     expect(getItem(app, to.id).sourceRefs).toEqual([fresh]);
     expect(itemEvents(app, to.id)).toContainEqual({ ...event, itemId: to.id });
     for (const id of [interaction, duplicateCard, repeatedCard]) expect(getInteraction(app, id)).toMatchObject({ status: "expired", payload: { itemId: to.id } });
-    expect(listNotifications(app).find((x) => x.id === n.id)?.entityId).toBe(to.id);
+    expect(listNotifications(app, "owner").find((x) => x.id === n.id)?.entityId).toBe(to.id);
     expect(getRun(app, origin.id).output.itemAssociationCorrection).toMatchObject({ itemId: to.id });
     expect((await callTool(ctx, "repair_item_association", { ...args, apply: true })).isError).toBe(true);
     const audit = /审计 (ir\w+)/.exec(result.text)![1];

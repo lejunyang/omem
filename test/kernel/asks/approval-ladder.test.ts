@@ -48,8 +48,8 @@ it("counts approvals in a row back to the last refusal", () => {
   answered(app, "lark_write", true, 30);
   answered(app, "lark_write", true, 20);
   answered(app, "code_git_action", false, 10);
-  expect(approvalStreak(app, "lark_write")).toBe(2);
-  expect(approvalStreak(app, "code_git_action")).toBe(0);
+  expect(approvalStreak(app, "lark_write", "owner")).toBe(2);
+  expect(approvalStreak(app, "code_git_action", "owner")).toBe(0);
 });
 
 it("asks once, after enough approvals in a row, whether the tool may run and be reported; yes moves it up", async () => {
@@ -87,7 +87,7 @@ it("leaves the tool where it is when the owner says keep asking, or promoteAfter
 it("tells the owner what a reported call did, as something that can wait", () => {
   const app = setup();
   reportDone(app, { who: "助理", runId: null }, "lark_write", { command: "sheets +append", row: ["项目 A", "已完成"] }, { text: "写入 1 行", isError: false });
-  const sent = listNotifications(app)[0];
+  const sent = listNotifications(app, "owner")[0];
   expect(sent).toMatchObject({ title: "助理 已调用 lark_write", urgency: "later", reportTool: "lark_write" });
   expect(sent.body).toContain("项目 A");
   expect(sent.body).toContain("写入 1 行");
@@ -99,12 +99,12 @@ it("restarts the approval streak after negative feedback without erasing approva
   answered(app, "lark_write", true, 20);
   answered(app, "lark_write", true, 10);
   answered(app, "code_git_action", true, 5);
-  expect(approvalStreak(app, "lark_write")).toBe(2);
+  expect(approvalStreak(app, "lark_write", "owner")).toBe(2);
   resetApprovalStreak(app, "lark_write");
-  expect(approvalStreak(app, "lark_write")).toBe(0);
-  expect(approvalStreak(app, "code_git_action")).toBe(1);
+  expect(approvalStreak(app, "lark_write", "owner")).toBe(0);
+  expect(approvalStreak(app, "code_git_action", "owner")).toBe(1);
   const next = answered(app, "lark_write", true, 0);
   run(app.db, "update asks set answered_at = ? where id = ?", new Date(Date.now() + 1000).toISOString(), next.id);
-  expect(approvalStreak(app, "lark_write")).toBe(1);
+  expect(approvalStreak(app, "lark_write", "owner")).toBe(1);
   expect(one<{ n: number }>(app.db, "select count(*) n from asks where tool = 'lark_write'")?.n).toBe(3);
 });

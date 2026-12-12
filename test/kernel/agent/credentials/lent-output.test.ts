@@ -62,7 +62,7 @@ if (process.argv.includes("--many")) {
   else chmodSync(script, 0o755);
 
   createUser(app, { id: "reader", name: "小王" });
-  runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
+  runId = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
   unregister = registerCredential("fixture", {
     id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
     provides: { commands: [{ name, state: ["state"], readOnly: [{ subcommand: ["show"] }],

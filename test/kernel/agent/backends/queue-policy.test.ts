@@ -271,7 +271,7 @@ describe("provider queue policy", () => {
       const turn = () => {
         if (path === "background") return runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" });
         const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
-        return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+        return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
       };
       try {
         await expect(runAcp(queued, { app, cwd: process.cwd(), prompt: "hi" }, () => {})).rejects.toMatchObject({ kind: "queue" });
@@ -481,7 +481,7 @@ describe("provider queue policy", () => {
       const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id, model } });
       addMessage(app, thread.id, "user", "总结");
       const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
-      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
     };
     try {
       const probe = await server.inject({ method: "POST", url: `/api/agents/${profile.id}/probe`, payload: { refresh: true } });
@@ -525,7 +525,7 @@ describe("provider queue policy", () => {
       const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
       addMessage(app, thread.id, "user", "总结");
       const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
-      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
     };
     try {
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -599,7 +599,7 @@ describe("provider queue policy", () => {
       const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
       addMessage(app, thread.id, "user", "总结");
       const task = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
-      return threadTurn({ app, run: task, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+      return threadTurn({ app, run: task, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
     };
     try {
       markOutOfQuota(app, actual, "actual queue", new Date(), new Date(reset), true, "queue");
@@ -694,7 +694,7 @@ describe("provider queue policy", () => {
     addMessage(app, thread.id, "user", "总结");
     const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
     try {
-      const result = await threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+      const result = await threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
       expect(result.profileId).toBe("spare");
       expect(getThread(app, thread.id).settings.profile).toBe("queued");
       expect(queueReport(app)[0].abandonedToday).toBe(1);

@@ -22,7 +22,7 @@ it("用材料、聊天上传者或运行的当前权限读取文件，包括压�
     tokens.set(user, createApiToken(app, user, "test"));
   }
   const get = async (name: string, user = "a") => (await server.inject({ url: "/api/files/" + name, headers: tokens.has(user) ? { authorization: "Bearer " + tokens.get(user) } : {} })).statusCode;
-  const file = (content: string) => saveAttachment(app, Buffer.from(content), "file.txt").name;
+  const file = (content: string) => saveAttachment(app, Buffer.from(content), "file.txt", undefined, "owner").name;
   try {
     const pdf = file("材料"), media = file("插图"), copy = file("压缩"), other = file("个人"), orphan = file("无归属");
     const source = upsertSource(app, { spaceId: "team", kind: "doc", uri: "guide", title: "指引", text: "正文", meta: { original: pdf, media: { cover: media } } });
@@ -79,7 +79,7 @@ it("同一群消息的各人聊天副本与解析材料分别授权附件", asyn
   try {
     for (const id of ["a", "b"]) createUser(app, { id, name: id });
     const headers = { authorization: `Bearer ${createApiToken(app, "b", "test")}` };
-    const name = saveAttachment(app, Buffer.from("原始附件"), "file.txt").name;
+    const name = saveAttachment(app, Buffer.from("原始附件"), "file.txt", undefined, "owner").name;
     const download = () => server.inject({ url: "/api/files/" + name, headers });
     const message = { message_id: "demo-file", msg_type: "file", content: "附件", create_time: "1770000000000" };
     const capture = (userId: string, sourceId?: string) => persistChatMessages(app, {

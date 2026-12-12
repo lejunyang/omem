@@ -90,16 +90,16 @@ it("nominates a frequently read member skill at the threshold even without vecto
   expect(await promoteHints(app)).toEqual([used]);
   app.config.agents.skillPromote.enabled = false;
   expect(await promoteTick(app)).toEqual([]);
-  expect(listNotifications(app, 50, wang)).toEqual([]);
+  expect(listNotifications(app, wang, 50)).toEqual([]);
   expect(await promoteHints(app)).toEqual([used]);
   app.config.agents.skillPromote.enabled = true;
   expect(await promoteTick(app)).toEqual([used]);
   expect(await promoteTick(app)).toEqual([]);
   expect(await promoteHints(app)).toEqual([used]);
   expect(kv(app, `personal-skill-asked:${wang}/weekly`)).toBeDefined();
-  expect(listNotifications(app, 50, wang)).toMatchObject([{ title: "你的技能「weekly」最近 14 天用了 5 次，要不要提给团队？", urgency: "later", link: "#/agents?tab=skills&mine=weekly" }]);
-  expect(listNotifications(app)).toEqual([]);
-  expect(listNotifications(app, 50, lin)).toEqual([]);
+  expect(listNotifications(app, wang, 50)).toMatchObject([{ title: "你的技能「weekly」最近 14 天用了 5 次，要不要提给团队？", urgency: "later", link: "#/agents?tab=skills&mine=weekly" }]);
+  expect(listNotifications(app, "owner")).toEqual([]);
+  expect(listNotifications(app, lin, 50)).toEqual([]);
 });
 
 it("groups similar skills across people, but not skills held only by one person", async () => {
@@ -116,10 +116,10 @@ it("groups similar skills across people, but not skills held only by one person"
   expect(await promoteTick(app)).toEqual([]);
   const hash = createHash("sha1").update(`${lin}/weekly-lin|${wang}/weekly-wang`).digest("hex");
   expect(kv(app, `personal-skill-alike:${hash}`)).toBeDefined();
-  expect(listNotifications(app)).toMatchObject([{ title: "小林和小王各有一个相近的个人技能", body: expect.stringContaining("小林的「weekly-lin」：按项目整理周报"), urgency: "later", link: "#/settings?tab=members" }]);
-  expect(listNotifications(app)[0].body).toContain("小王的「weekly-wang」：按项目整理周报");
-  expect(listNotifications(app, 50, wang)).toEqual([]);
-  expect(listNotifications(app, 50, lin)).toEqual([]);
+  expect(listNotifications(app, "owner")).toMatchObject([{ title: "小林和小王各有一个相近的个人技能", body: expect.stringContaining("小林的「weekly-lin」：按项目整理周报"), urgency: "later", link: "#/settings?tab=members" }]);
+  expect(listNotifications(app, "owner")[0].body).toContain("小王的「weekly-wang」：按项目整理周报");
+  expect(listNotifications(app, wang, 50)).toEqual([]);
+  expect(listNotifications(app, lin, 50)).toEqual([]);
 });
 
 it("connects a chain of similar skills, scores its best pair, and skips mismatched dimensions", async () => {
@@ -136,7 +136,7 @@ it("connects a chain of similar skills, scores its best pair, and skips mismatch
   if (hint.kind !== "alike") throw new Error("缺少相近技能组");
   expect(hint.skills.map(s => s.name)).toEqual(["first", "middle", "last"]);
   expect(hint.score).toBeCloseTo(0.95);
-  expect(listNotifications(app)[0].title).toBe("小陈、小林等 3 人有相近的个人技能");
+  expect(listNotifications(app, "owner")[0].title).toBe("小陈、小林等 3 人有相近的个人技能");
 });
 
 it("offers only the closest enabled team skill the member may see alongside the alike group", async () => {
@@ -155,8 +155,8 @@ it("offers only the closest enabled team skill the member may see alongside the 
   ]);
   expect(await promoteTick(app)).toEqual([]);
   expect(kv(app, `personal-skill-team:${wang}/mine/team-near`)).toBeDefined();
-  expect(listNotifications(app, 50, wang)).toMatchObject([{ title: "团队里已经有和你的技能「mine」相近的「team-near」", urgency: "later", link: "#/agents?tab=skills&mine=mine" }]);
-  expect(listNotifications(app)).toHaveLength(1);
+  expect(listNotifications(app, wang, 50)).toMatchObject([{ title: "团队里已经有和你的技能「mine」相近的「team-near」", urgency: "later", link: "#/agents?tab=skills&mine=mine" }]);
+  expect(listNotifications(app, "owner")).toHaveLength(1);
 });
 
 it("excludes shadowed, draft and deleted skills and inactive users from hints and 30-day stats", async () => {

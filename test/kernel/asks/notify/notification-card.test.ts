@@ -84,7 +84,7 @@ it("holds a push back during quiet hours and gives it back once, unless it was r
   const read = notify(app, { title: "已经看过", body: "" });
   const old = notify(app, { title: "前天的", body: "" });
   for (const n of [waiting, read, old]) deferNotification(app, n.id);
-  markRead(app, read.id);
+  markRead(app, read.id, "owner");
   run(app.db, "update notifications set at = ? where id = ?", new Date(Date.now() - 2 * 86400_000).toISOString(), old.id);
   expect(takeDeferred(app).map((n) => n.title)).toEqual(["分支评审要求修改：退款"]);
   expect(takeDeferred(app)).toEqual([]);

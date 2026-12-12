@@ -44,10 +44,10 @@ describe("learning goals", () => {
 
     learningTick(app);
     expect(listRuns(app, { kind: "learn-feed" })).toHaveLength(1);
-    expect(listNotifications(app).some((n) => n.title.includes("英语会议表达") && n.body.includes("2 张卡到期"))).toBe(true);
+    expect(listNotifications(app, "owner").some((n) => n.title.includes("英语会议表达") && n.body.includes("2 张卡到期"))).toBe(true);
     // Not again the same day.
     learningTick(app);
-    expect(listNotifications(app).filter((n) => n.title.includes("英语会议表达"))).toHaveLength(1);
+    expect(listNotifications(app, "owner").filter((n) => n.title.includes("英语会议表达"))).toHaveLength(1);
     expect(getGoal(app, g.id).lastRemindedAt).toBeTruthy();
 
     reviewCard(app, c1.id, 1);

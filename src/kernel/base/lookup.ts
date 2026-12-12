@@ -1,7 +1,7 @@
 import { can, canReadRun } from "../identity/permissions.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { accessibleSpaces } from "../../core/users.ts";
 import { normalizeLookupId } from "./id-query.ts";
 
 /** What an id names, with enough to show it and open it (the web app picks the view by `type`). */
@@ -27,7 +27,7 @@ const clip = (s: string | null | undefined, n = 160) => {
  * item, a conversation, a rule, a notification or a page (`空间/页面`). Ids are unique across
  * tables by prefix and time, so at most a few rows answer; the caller's spaces limit what is shown.
  */
-export function lookupId(app: App, raw: string, userId = OWNER): IdHit[] {
+export function lookupId(app: App, raw: string, userId: string): IdHit[] {
   const id = normalizeLookupId(raw);
   if (!id || /\s/.test(id) || id.length > 200) return [];
   const spaces = accessibleSpaces(app, userId);

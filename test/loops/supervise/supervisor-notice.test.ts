@@ -94,7 +94,7 @@ describe("长任务发给本人的卡片", () => {
     expect(all[1].body).toContain("纠偏：收回范围外的改动");
     expect(supervisorState(app, task.id).ownerCard).toBe(all[1].id);
     // The web list shows the card as it stands; what it said before is its history.
-    expect(listNotifications(app).map(n => n.id)).toEqual([all[1].id]);
+    expect(listNotifications(app, "owner").map(n => n.id)).toEqual([all[1].id]);
     expect(notificationHistory(app, all[1].id, "owner")).toMatchObject({ earlierCount: 1, earlier: [{ id: all[0].id, title: "长任务「研究：退款回调改造」：按计划推进" }] });
     expect(notificationHistory(app, all[1].id, "someone-else")).toEqual({ earlier: [], earlierCount: 0 });
   });

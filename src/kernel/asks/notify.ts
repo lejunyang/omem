@@ -493,7 +493,7 @@ export function notifyRecurring(app: App, cause: string, input: NotifyInput, opt
 }
 
 /** The notification a repeat of `cause` would be folded into now: the latest of that cause, when its first time is within `hours`. */
-export function recurringOf(app: App, cause: string, userId = "owner", hours = RECUR_HOURS) {
+export function recurringOf(app: App, cause: string, userId: string, hours = RECUR_HOURS) {
   const windowMs = hours * 3600_000;
   const r = one<{ id: string; at: string; times: number | null; since: string | null; tone: string | null }>(app.db,
     `select id, at, json_extract(context,'$.times') times, json_extract(context,'$.since') since, json_extract(context,'$.tone') tone from notifications
@@ -563,7 +563,7 @@ export function sameAsk(a: string | null | undefined, b: string | null | undefin
  * The person's notifications, newest first. One that a newer state of the same thing replaced (`replaces`: a
  * card edited in place) is not listed by itself: it is history of the one that stands (notificationHistory).
  */
-export function listNotifications(app: App, limit = 50, userId = "owner") {
+export function listNotifications(app: App, userId: string, limit = 50) {
   return all<{ id: string; at: string; title: string; body: string; link: string | null; read_at: string | null; context: string }>(
     app.db,
     "select * from notifications where user_id = ? and json_extract(context, '$.replacedBy') is null order by at desc limit ?",
@@ -656,7 +656,7 @@ export function notificationCardOf(app: App, id: string) {
   return r?.m ? { messageId: r.m, bot: r.b } : null;
 }
 
-export function markRead(app: App, id?: string, userId = "owner") {
+export function markRead(app: App, id: string | undefined, userId: string) {
   if (id) run(app.db, "update notifications set read_at = ? where id = ? and user_id = ?", now(), id, userId);
   else run(app.db, "update notifications set read_at = ? where read_at is null and user_id = ?", now(), userId);
 }

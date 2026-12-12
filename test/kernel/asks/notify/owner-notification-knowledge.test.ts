@@ -70,7 +70,7 @@ describe("background Feishu notifications about what the owner already knows", (
     expect(material).toContain("我刚恢复了 APP-12345");
     expect(material).toContain("检查标准是什么");
     expect(material).not.toContain("没有共同线索");
-    expect(listNotifications(app)).toMatchObject([{ id: n.id, quiet: QUIET_HANDLED, unread: false }]);
+    expect(listNotifications(app, "owner")).toMatchObject([{ id: n.id, quiet: QUIET_HANDLED, unread: false }]);
     expect(one(app.db, "select scene, taken from decisions where ref=?", n.id)).toMatchObject({ scene: "notify-known", taken: "yes" });
     run(app.db, "update notifications set at=? where id=?", new Date(Date.now() - 49 * 3600_000).toISOString(), n.id);
     labelOutcomes(app);
@@ -120,7 +120,7 @@ describe("background Feishu notifications about what the owner already knows", (
     await outlet.push(draft());
     expect(model).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenCalledTimes(3);
-    expect(listNotifications(app).every(n => !n.quiet)).toBe(true);
+    expect(listNotifications(app, "owner").every(n => !n.quiet)).toBe(true);
   });
 
   it("keeps asks, urgent notifications and explicit rule notifications out of the decision", async () => {
@@ -147,7 +147,7 @@ describe("background Feishu notifications about what the owner already knows", (
         "notify", { title: r.title, body: "APP-12345 已恢复。" });
       expect(res.isError, res.text).toBe(false);
     }
-    const notifications = listNotifications(app);
+    const notifications = listNotifications(app, "owner");
     for (const title of ["巡检", "整理记忆", "整理材料"]) {
       expect(notifications.find(n => n.title === title)).toMatchObject({ agentInitiated: true });
     }
@@ -171,7 +171,7 @@ describe("background Feishu notifications about what the owner already knows", (
       expect(send).toHaveBeenCalledOnce();
       expect(JSON.stringify(send.mock.calls[0])).toContain("项目 B");
       expect(JSON.stringify(send.mock.calls[0])).not.toContain("项目 A 已恢复");
-      expect(listNotifications(app).find(n => n.id === known.id)?.quiet).toBe(QUIET_HANDLED);
+      expect(listNotifications(app, "owner").find(n => n.id === known.id)?.quiet).toBe(QUIET_HANDLED);
     } finally { stop(); }
   });
 
@@ -193,6 +193,6 @@ describe("background Feishu notifications about what the owner already knows", (
     expect(send).toHaveBeenCalledOnce();
     expect(JSON.stringify(send.mock.calls[0])).toContain("项目 B");
     expect(JSON.stringify(send.mock.calls[0])).not.toContain("项目 A 已恢复");
-    expect(listNotifications(app).find(n => n.id === known.id)?.quiet).toBe(QUIET_HANDLED);
+    expect(listNotifications(app, "owner").find(n => n.id === known.id)?.quiet).toBe(QUIET_HANDLED);
   });
 });

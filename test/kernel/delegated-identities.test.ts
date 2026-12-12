@@ -64,8 +64,8 @@ it.each([true, false])("规则转交档案和回复通知跟着受益人，替�
     endActing(ctx.runId!);
     await __testHandlers.get("agent")!({ app, run: child, signal: new AbortController().signal, event: () => {} } as never);
     expect(execute.mock.calls[0][1]).toMatchObject({ userId });
-    expect(listNotifications(app, 20, userId).some(n => n.body.includes("已核对"))).toBe(true);
-    expect(listNotifications(app, 20, forMember ? "owner" : "dev").some(n => n.body.includes("已核对"))).toBe(false);
+    expect(listNotifications(app, userId, 20).some(n => n.body.includes("已核对"))).toBe(true);
+    expect(listNotifications(app, forMember ? "owner" : "dev", 20).some(n => n.body.includes("已核对"))).toBe(false);
   } finally { close(); }
 });
 

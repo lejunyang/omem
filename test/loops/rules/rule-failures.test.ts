@@ -28,12 +28,12 @@ it("reports setup failures using the saved rule destination and falls back to th
       expect.objectContaining({ to: "owner" }), expect.objectContaining({ to: "chat" }), expect.objectContaining({ to: "owner" }),
     ]);
     expect(chats).toEqual(["oc_reports", "oc_unavailable"]);
-    expect(listNotifications(app).map(n => n.title).sort()).toEqual(["规则「通知本人」执行失败", "规则「群不可达」执行失败"].sort());
+    expect(listNotifications(app, "owner").map(n => n.title).sort()).toEqual(["规则「通知本人」执行失败", "规则「群不可达」执行失败"].sort());
     // The same rule fails again a moment later: the newer state of the notification already sent, not another one.
     const again = start(inputs[0], 0);
     await waitForRun(app, again.id);
     // The list shows the card once, in its latest state; what it said before is folded under it.
-    const [latest, ...rest] = listNotifications(app).filter(n => n.title.includes("通知本人")) as { id: string; title: string; link: string | null; replaces?: string }[];
+    const [latest, ...rest] = listNotifications(app, "owner").filter(n => n.title.includes("通知本人")) as { id: string; title: string; link: string | null; replaces?: string }[];
     expect(rest).toHaveLength(0);
     const { earlier } = notificationHistory(app, latest.id, "owner");
     expect(earlier).toHaveLength(1);
