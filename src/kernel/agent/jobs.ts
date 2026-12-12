@@ -1,4 +1,4 @@
-import { runBeneficiary } from "../identity/run-subjects.ts";
+import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { requireHostJob } from "../identity/space-jobs.ts";
 import { personalContextSpaces } from "../identity/personal-context.ts";
 import { can } from "../identity/permissions.ts";
@@ -103,6 +103,13 @@ export async function ask(app: App, input: { text: string; ownerText?: boolean; 
 registerHandler("front", async (ctx) => (await import("../../loops/chat/front-desk.ts")).runFrontDesk(ctx));
 
 registerHandler("ask", async ctx => {
+  if (typeof ctx.run.input.cardTurnOf === "string") {
+    const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
+    const original = cardRunAccount(ctx.app, ctx.run.input.cardTurnOf, thread);
+    if (!original || original.userId !== runUser(ctx.app, ctx.run.id) ||
+        (ctx.run.input.userId && ctx.run.input.userId !== original.userId) ||
+        (original.spaceId && original.spaceId !== ctx.run.spaceId)) throw new Error("卡片原会话的账号、空间或授权已变化");
+  }
   if (ctx.run.input.itemStepApproval) return (await import("../../loops/flows/takeover.ts")).runApprovedItemStep(ctx, runAsk);
   if (!ctx.run.input.separated) return runAsk(ctx);
   const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
@@ -401,8 +408,17 @@ async function runAgentTask(ctx: RunContext) {
     ? [spaceId, ...spec.spaces].filter(id => !assistantScope.spaces || assistantScope.spaces.includes(id))
     : assistantScope?.spaces;
   const device = ctx.run.input.boardDevice as import("../../context/work/work-device.ts").BoardDevice | undefined;
-  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") =>
-    runRole(ctx.app, {
+  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") => {
+    let readScope = assistantScope?.readScope;
+    if (ctx.run.input.resumeFromCard) {
+      const prior = resumeFromRun && cardRunAccount(ctx.app, resumeFromRun);
+      const next = cardRunAccount(ctx.app, ctx.run.id);
+      if (!prior || !next || prior.userId !== next.userId || prior.spaceId !== next.spaceId ||
+          (assistantScope && assistantScope.userId !== next.userId) || !sameJson(prior.spaces, next.spaces))
+        throw new Error("卡片原任务的账号、空间或授权已变化");
+      if (prior.spaces) readScope = prior.spaces.filter(s => !assistantScope?.readScope || assistantScope.readScope.includes(s));
+    }
+    return runRole(ctx.app, {
       role,
       spec,
       stageKey,
@@ -422,7 +438,7 @@ async function runAgentTask(ctx: RunContext) {
       // network commands then failed in the sandbox first and the model waited on approvals omem had given.)
       fullAccess: rule && (ctx.run.input as { fullAccess?: boolean }).fullAccess ? true : undefined,
       spaces,
-      readScope: assistantScope?.readScope,
+      readScope,
       // A run may also be denied tools of its own (a meeting's windows: nothing reaches the owner until it ends).
       denyTools: [...(assistantScope?.denyTools ?? []), ...(((ctx.run.input as { denyTools?: string[] }).denyTools) ?? [])],
       userId: assistantScope?.userId,
@@ -436,6 +452,7 @@ async function runAgentTask(ctx: RunContext) {
       persistSession: (!!agentWorkId && !ctx.run.input.boardTaskId) || !!silent || !!meeting || (!!triggers && !!ctx.run.lane),
       lark: assistantScope?.lark ?? lark,
     });
+  };
   const previousSession = resumeSessionId ?? getRun(ctx.app, ctx.run.id).output.sessionId;
   let r;
   try { r = await go(resumeSessionId); }

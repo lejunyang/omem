@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
-import { OWNER, scopeFor } from "../../core/users.ts";
+import { activeUser, canWrite, findUser, OWNER, scopeFor, turnSpaceFor } from "../../core/users.ts";
 import { HttpError, json, newId } from "../../core/util.ts";
 
 /** The original user controls access to the run, even while a rule is using someone else's login. */
@@ -27,6 +27,35 @@ export function runSpaceLimit(app: App, id: string): string[] | null {
 export function runReadScope(app: App, id: string, requested: string[]): string[] {
   const allowed = runSpaceLimit(app, id);
   return allowed === null ? requested : requested.filter(space => allowed.includes(space));
+}
+
+/** A card may carry the old task and resume the model's session. It is safe to
+ * do that only for the same account with access to all of the original context.
+ * A recorded loan is history, never a grant to resume as either party. */
+export function cardRunAccount(app: App, id: string, thread?: { id: string; userId: string; spaceId: string }) {
+  const row = one<{ space_id: string | null; scope: string | null }>(app.db, "select space_id,scope from runs where id=?", id);
+  if (!row) return null;
+  const userId = runUser(app, id);
+  if (!activeUser(findUser(app, userId))) return null;
+  const { identityId, beneficiaryId } = runSubjects(app, id);
+  if (identityId !== userId || beneficiaryId !== userId) return null;
+  const current = scopeFor(app, userId, null);
+  let spaces = current;
+  if (row.scope !== null) {
+    const snapshot = json<unknown>(row.scope, null);
+    if (!Array.isArray(snapshot) || !snapshot.every(s => typeof s === "string" && (!current || current.includes(s)))) return null;
+    spaces = snapshot;
+  }
+  if (row.space_id && spaces && !spaces.includes(row.space_id)) return null;
+  if (thread) {
+    const input = json<Record<string, unknown>>(one<{ input: string }>(app.db, "select input from runs where id=?", id)!.input, {});
+    if ((input.conversationId ?? input.threadId) !== thread.id || (input.userId && input.userId !== userId)) return null;
+    if (thread.userId !== userId && !canWrite(app, userId, thread.spaceId)) return null;
+    if (row.space_id && turnSpaceFor(app, userId, thread.spaceId) !== row.space_id) return null;
+    // A normal chat session cannot enforce an earlier, narrower scope.
+    if (spaces && (!current || current.some(s => !spaces.includes(s)))) return null;
+  }
+  return { userId, spaceId: row.space_id, spaces };
 }
 
 type Assignment = { beneficiaryId: string; identityId: string };
