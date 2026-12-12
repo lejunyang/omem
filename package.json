@@ -80,7 +80,6 @@
     "dist/packages/plugin-sdk/otlp.js",
     "dist/plugins/**/*.js",
     "web/dist",
-    "roles",
     "plugins/*/plugin.yaml",
     "plugins/*/agents/**",
     "plugins/*/skills/**",

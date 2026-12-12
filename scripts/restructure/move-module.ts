@@ -22,7 +22,8 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
     destinations.add(to);
   }
   for (const [from, to] of rules) {
-    if ([from, to].some(path => !/^(src|test|web\/src)\//.test(path) || posix.normalize(path) !== path || path.includes("\\"))
+    const role = /^roles\/[a-z0-9_-]+\.md$/.test(from) && /^src\/.+\/roles\/[a-z0-9_-]+\.md$/.test(to);
+    if ([from, to].some(path => (!role && !/^(src|test|web\/src)\//.test(path)) || posix.normalize(path) !== path || path.includes("\\"))
         || from.endsWith("/") !== to.endsWith("/") || to.startsWith(from)) throw new Error(`无效路径 ${from} → ${to}`);
     if (!from.endsWith("/")) {
       if (files.has(from) || files.has(to)) add(from, to);

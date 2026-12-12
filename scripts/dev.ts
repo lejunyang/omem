@@ -11,7 +11,7 @@ const isWin = process.platform === "win32";
 // npx is a .cmd on Windows and needs a shell; node itself must not go through one (its path has spaces).
 const run = (cmd: string, args: string[], shell = false) => spawn(cmd, args, { cwd: root, env, stdio: "inherit", shell });
 
-const api = run(process.execPath, ["--watch-path=src", "--watch-path=roles", "src/cli.ts", "serve", "--port", env.OMEM_PORT]);
+const api = run(process.execPath, ["--watch-path=src", "src/cli.ts", "serve", "--port", env.OMEM_PORT]);
 const web = run(isWin ? "npx.cmd" : "npx", ["vite", "--config", "web/vite.config.ts"], isWin);
 // Built-in plugin pages are served by the Vite dev server from source, with HMR (web/vite-plugin-pages.ts).
 // plugins/ is not watched by the API, so editing a page does not restart a running tutor; after

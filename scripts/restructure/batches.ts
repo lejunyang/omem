@@ -8,11 +8,39 @@ function sources(from: string, to: string, ...names: string[]): [string, string]
   return names.map(name => [`src/${from}/${name}.ts`, `src/${to}/${name}.ts`]);
 }
 
+function roles(module: string, ...names: string[]): [string, string][] {
+  return names.map(name => [`roles/${name}.md`, `src/${module}/roles/${name}.md`]);
+}
+
 function web(module: string, ...files: string[]): [string, string][] {
   return files.map(file => [`web/src/${file}`, `web/src/modules/${module}/${file}`]);
 }
 
 export const batches: Record<string, [string, string][]> = {
+  roles: [
+    ...roles("adapters/channels/lark", "kb-scout"),
+    ...roles("adapters/remote", "tab-organizer"),
+    ...roles("context/memory", "dreamer", "memory-reviewer", "note-reviewer", "memory-organizer"),
+    ...roles("context/search", "asks-writer"),
+    ...roles("context/skills", "skill-organizer"),
+    ...roles("context/sources", "ingest", "archivist", "archive-rule-writer", "triager"),
+    ...roles("context/wiki", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
+      "distiller", "distill-scout", "file-scout", "miss-scout"),
+    ...roles("context/work", "work-state"),
+    ...roles("kernel/agent", "_common", "ai-policy-writer"),
+    ...roles("loops/chat", "assistant", "researcher", "summarizer", "gatekeeper", "front-desk", "guest",
+      "pair-scout", "pair-checker", "pair-watcher"),
+    ...roles("loops/coding", "coder", "reviewer", "review-business", "review-arch", "review-style",
+      "review-history", "review-simplify", "review-lead", "req-splitter", "business-analyst"),
+    ...roles("loops/designs", "tech-designer"),
+    ...roles("loops/flows", "commit-claim", "item-follow", "flow-reconcile"),
+    ...roles("loops/improve", "coach", "replay-judge", "eval-judge", "outcome-reviewer"),
+    ...roles("loops/intake", "curator", "listen-coach", "listen-triage"),
+    ...roles("loops/learn", "tutor"),
+    ...roles("loops/mentions", "mention-triage"),
+    ...roles("loops/rules", "first-look"),
+    ...roles("loops/supervise", "supervisor", "heartbeat", "brief"),
+  ],
   "http-server": [
     ["src/server/http.ts", "src/app/http/server.ts"],
   ],

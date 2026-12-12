@@ -8,6 +8,8 @@
 
 | 批次 | 新位置 | 包含 |
 | --- | --- | --- |
+| `roles` | `src/<层>/<模块>/roles/` | 59 个内置角色和内核的 `_common.md`，常驻角色顺序由 `src/kernel/agent/role-catalog.ts` 指定 |
+| `http-server` | `src/app/http/server.ts` | 服务入口。各组路由由入口按原顺序加载，调用方按新路径引入 |
 | `memory` | `src/context/memory/` | 记忆、存量整理和做梦时的记忆合并 |
 | `skills` | `src/context/skills/` | Agent 技能目录、个人技能、规则包、分享和晋升 |
 | `profiles` | `src/context/profiles/` | Agent 档案及后台任务 |
@@ -22,6 +24,8 @@
 | `uidesign-web` | `web/src/modules/uidesign/` | 4 个页面、12 个组件、前端库和网页测试 |
 | `flows-web` | `web/src/modules/flows/` | 2 个页面、8 个组件、3 个前端库文件和阶段钩子测试 |
 | `pair-web` | `web/src/modules/chat/` | 7 个 Pair 组件、配对设置库和网页测试 |
+
+搬迁脚本改路径，无法把在途分支新添的路由、命令或任务自动分到拆出的函数。合并时，在新目录按路由地址、命令名称或运行类型查找对应实现，核对调用者和权限。
 
 这些批次只调整已有文件。模块能否关闭仍以 `src/app/module-list.ts` 为准。工具上下文独立移到 `src/kernel/tools/context.ts`，浏览器和回放在各自的实现处补充可选字段。原先从 `src/agents/tools.ts` 取类型的代码仍可用。
 

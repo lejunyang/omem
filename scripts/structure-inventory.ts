@@ -53,7 +53,7 @@ export function collectStructure(root = process.cwd(), files?: string[]): Struct
   const inventory: StructureInventory = { dirs: {}, files: {}, owner: { total: 0, files: 0, byDir: {} }, channelImports: [] };
   for (const file of [...new Set(paths)].sort()) {
     const code = /\.(ts|vue|mjs)$/.test(file) && !file.endsWith(".d.ts") && CODE_DIRS.some(dir => file.startsWith(dir + "/"));
-    const doc = file.endsWith(".md") && DOC_DIRS.some(dir => file.startsWith(dir + "/"));
+    const doc = file.endsWith(".md") && (DOC_DIRS.some(dir => file.startsWith(dir + "/")) || /^src\/(?:[^/]+\/)*roles\/[^/]+\.md$/.test(file));
     const source = file.startsWith("src/") && file.endsWith(".ts");
     if (!code && !doc && !source) continue;
     const path = join(root, file);

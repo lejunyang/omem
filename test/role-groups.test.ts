@@ -1,11 +1,22 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import { describe, expect, it } from "vitest";
 import { listAgentSpecs, readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
 import { roleGroupOf, roleGroups, roleNames } from "../src/core/config.ts";
 import { testApp } from "./helpers.ts";
 
 describe("groups on the Agent page", () => {
+  it("每份内置角色说明都能经登记表找到，共同说明只在内核", () => {
+    const root = fileURLToPath(new URL("../src/", import.meta.url));
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter(file => /[\\/]roles[\\/][^\\/]+\.md$/.test(file)).map(file => join(root, file));
+    const declared = ["_common", ...roleNames].map(name => fileURLToPath(roleFile(name)));
+    expect(declared.sort()).toEqual(files.sort());
+    expect(fileURLToPath(roleFile("_common"))).toBe(join(root, "kernel", "agent", "roles", "_common.md"));
+  });
+
   it("puts every built-in role in exactly one group", () => {
     const listed = roleGroups.flatMap((g) => g.roles);
     expect([...listed].sort()).toEqual([...roleNames].sort());

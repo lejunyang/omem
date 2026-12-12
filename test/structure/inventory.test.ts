@@ -44,6 +44,8 @@ describe("结构清单", () => {
       "chrome/src/a.ts": "",
       "vscode/src/a.ts": "",
       "roles/example.md": "# 示例",
+      "src/kernel/agent/roles/_common.md": "# 共同说明",
+      "src/loops/chat/roles/example.md": "# 示例",
       "docs/v2/example.md": "# 示例",
       "skills/omem/references/example.md": "# 示例",
       "web/outside.ts": "",
@@ -56,7 +58,7 @@ describe("结构清单", () => {
     expect(inventory.dirs).toEqual({
       "src/example": 2, "src/example/child": 1, "web/src/components": 1, test: 1,
       "plugins/example": 1, "packages/example/src": 1, "chrome/src": 1, "vscode/src": 1,
-      roles: 1, "docs/v2": 1, "skills/omem/references": 1,
+      roles: 1, "src/kernel/agent/roles": 1, "src/loops/chat/roles": 1, "docs/v2": 1, "skills/omem/references": 1,
     });
     expect(inventory.files).toEqual({
       "src/example/a.ts": 2, "src/example/empty.ts": 0, "src/example/child/b.ts": 2, "web/src/components/A.vue": 1,

@@ -45,6 +45,7 @@ const { scheduleOutcomeReview } = await import("../src/agents/outcome-review.ts"
 const { sceneWords, toolSections } = await import("../src/agents/instruction-sections.ts");
 const { testApp } = await import("./helpers.ts");
 const { readFileSync } = await import("node:fs");
+const { roleFile } = await import("../src/kernel/agent/role-catalog.ts");
 
 const apps: App[] = [];
 const HOUR = 3600_000;
@@ -414,7 +415,7 @@ describe("数据口径条目", () => {
   it("只有查过数或建过目录的空间才有口径的说明；查数记录和整理读到的定义先进核查线索，核查后带草稿提名，写作复核", async () => {
     const app = fresh();
     expect(dataActive(app, ["shop"])).toBe(false);
-    const common = readFileSync(new URL("../roles/_common.md", import.meta.url), "utf8");
+    const common = readFileSync(roleFile("_common"), "utf8");
     const tools = new Set(["write_file", "search"]);
     expect(toolSections(common, tools, true, sceneWords({ chat: true }, tools))).not.toContain("查数前看口径");
     const answer = createRun(app, { kind: "ask", spaceId: "shop", title: "退款申请 UV" });
