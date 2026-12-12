@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { notify, notifyRecurring } from "../../kernel/asks/notify.ts";
 import { ruleFailureCause } from "./failure.ts";
-import { OWNER } from "../../core/users.ts";
+import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { ruleAccount, scriptUser } from "./account.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, truncate } from "../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { run as sql } from "../../core/db.ts";
@@ -37,18 +38,20 @@ type ScriptInput = {
 const APPROVAL_DAYS = 3;
 
 export async function scriptAction(app: App, rule: Rule, a: ScriptAction, e: RuleEvent, reason: string): Promise<{ action: string; ok: boolean; detail: string; runId?: string }> {
+  const { userId, spaceId } = ruleAccount(app, rule);
   runtimeCommand(a.runtime);
   const by = a.approval.by;
   const input: ScriptInput = { ruleId: rule.id, ruleName: rule.name, runtime: a.runtime, code: a.code, timeoutSec: a.timeoutSec, event: e, approval: { by, status: by === "none" ? "none" : "waiting" } };
   const title = truncate(`规则「${rule.name}」的脚本（${a.runtime}）：${eventSummary(e).replace(/\s+/g, " ")}`, 80);
   if (by === "none") {
-    const r = createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? "personal", title, input, userId: OWNER });
+    const r = createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? spaceId, title, input, userId });
     return { action: "script", ok: true, detail: "开始执行脚本", runId: r.id };
   }
   const approver = await approverFor(app, a, e, reason);
   input.approval.approver = approver;
   // Waits for the card: far in the future until someone approves, and refused to start without it.
-  const r = createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? "personal", title, input, notBefore: new Date(Date.now() + APPROVAL_DAYS * 86400_000).toISOString(), userId: OWNER });
+  ruleAccount(app, rule);
+  const r = createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? spaceId, title, input, notBefore: new Date(Date.now() + APPROVAL_DAYS * 86400_000).toISOString(), userId });
   await sendApprovalCard(app, rule, r.id, input, approver);
   return { action: "script", ok: true, detail: `等 ${approver.name} 在卡片上批准后执行（${approver.why}）`, runId: r.id };
 }
@@ -59,9 +62,10 @@ export async function scriptAction(app: App, rule: Rule, a: ScriptAction, e: Rul
  * not stop the rule: its output says so.
  */
 export async function scriptNow(app: App, rule: Rule, a: ScriptAction, e: RuleEvent) {
+  const { userId, spaceId } = ruleAccount(app, rule);
   runtimeCommand(a.runtime);
   const input: ScriptInput = { ruleId: rule.id, ruleName: rule.name, runtime: a.runtime, code: a.code, timeoutSec: a.timeoutSec, event: e, approval: { by: "none", status: "none" } };
-  const r = createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? "personal", title: truncate(`规则「${rule.name}」的脚本（${a.runtime}）：${eventSummary(e).replace(/\s+/g, " ")}`, 80), input, userId: OWNER });
+  const r = createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? spaceId, title: truncate(`规则「${rule.name}」的脚本（${a.runtime}）：${eventSummary(e).replace(/\s+/g, " ")}`, 80), input, userId });
   // Running from now: the worker does not pick it up as well.
   sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });
@@ -147,12 +151,14 @@ async function sendApprovalCard(app: App, rule: Rule, runId: string, input: Scri
   const { buildCard, recordInteraction, sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const sent = await sendLark({ userId: approver.id, userIdType: approver.idType, bot: "main" }, { card: buildCard(scriptCard(input) as never) });
   recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: null, runId, purpose: "rule-script", allowed: [approver.id], payload: { runId }, bot: "main" });
-  if (approver.name !== "本人") notify(app, { title: `规则「${rule.name}」的脚本等 ${approver.name} 批准`, body: approver.why, link: `#/runs/${runId}`, urgency: "silent" });
+  if (approver.name !== "本人") notify(app, { userId: requireHostRun(app, runId).userId, title: `规则「${rule.name}」的脚本等 ${approver.name} 批准`, body: approver.why, link: `#/runs/${runId}`, urgency: "silent" });
 }
 
 /** The approver pressed a button on the card (lark-actions.ts). Returns the card to show instead. */
 export function decideScript(app: App, payload: { runId: string }, approve: boolean, by: string) {
   const r = getRun(app, payload.runId);
+  if (r.kind !== "rule-script") throw new HttpError(403, "这次运行不接受脚本审批");
+  requireHostRun(app, r.id);
   const input = r.input as unknown as ScriptInput;
   if (r.status !== "queued") return scriptCard(input, r.status === "cancelled" ? "declined" : "approved", "已经处理过了", app.config.timezone);
   if (Date.parse(r.createdAt) + APPROVAL_DAYS * 86400_000 < Date.now()) {
@@ -199,17 +205,18 @@ export type ScriptResult = { code: number | null; stdout: string; stderr: string
  */
 export async function execScript(app: App, o: { runId: string; spaceId: string; runtime: ScriptAction["runtime"]; code: string; timeoutSec: number; stdin: string; env: Record<string, string>; signal?: AbortSignal }): Promise<ScriptResult> {
   const { cmd, ext } = runtimeCommand(o.runtime);
-  const dir = join(app.home, "rules", "scripts", o.runId);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `script${ext}`);
-  writeFileSync(file, o.code);
-  const started = Date.now();
   // Command rules apply to scripts too (agents/command-gate.ts): the wrappers in front of PATH, and a
   // token that only identifies this run to the gate (no tools).
   const { commandGateDir, withGatePath } = await import("../../kernel/agent/commands/command-gate.ts");
   const gateDir = commandGateDir(app);
   const { issueToolToken, revokeToolToken } = await import("../../agents/tools.ts");
-  const gateToken = gateDir ? issueToolToken({ runId: o.runId, spaceId: o.spaceId, spaces: [], tools: new Set(), actor: "agent", userId: OWNER }) : null;
+  const userId = scriptUser(app, o.runId, o.spaceId);
+  const dir = join(app.home, "rules", "scripts", o.runId);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `script${ext}`);
+  writeFileSync(file, o.code);
+  const started = Date.now();
+  const gateToken = gateDir ? issueToolToken({ runId: o.runId, spaceId: o.spaceId, spaces: [], tools: new Set(), actor: "agent", userId }) : null;
   const env = gateDir ? withGatePath({ ...baseEnv(o.env, dir), OMEM_URL: app.baseUrl, OMEM_TOKEN: gateToken! }, gateDir) : baseEnv(o.env, dir);
   try {
     const result = await new Promise<Omit<ScriptResult, "ms">>((resolve) => {
@@ -241,10 +248,11 @@ export async function execScript(app: App, o: { runId: string; spaceId: string; 
 
 /** Run kind rule-script: approved (or not needing it), run the script and keep what it printed. */
 export async function runScript(app: App, run: Run, signal?: AbortSignal) {
+  const { runSpace, spaceId } = requireHostRun(app, run.id);
   const input = run.input as unknown as ScriptInput;
   if (input.approval.by !== "none" && input.approval.status !== "approved") return { skipped: input.approval.status === "declined" ? "审批人决定不执行" : "没有得到批准，没有执行" };
   const event = JSON.stringify(input.event);
-  const result = await execScript(app, { runId: run.id, spaceId: run.spaceId ?? "personal", runtime: input.runtime, code: input.code, timeoutSec: input.timeoutSec, stdin: event, env: { OMEM_EVENT: event, OMEM_RULE: input.ruleName }, signal });
+  const result = await execScript(app, { runId: run.id, spaceId: runSpace ?? spaceId, runtime: input.runtime, code: input.code, timeoutSec: input.timeoutSec, stdin: event, env: { OMEM_EVENT: event, OMEM_RULE: input.ruleName }, signal });
   const ok = result.code === 0 && !result.timedOut;
   const out = { exitCode: result.code, timedOut: result.timedOut, ms: result.ms, stdout: result.stdout, stderr: result.stderr, approvedBy: input.approval.decidedBy ?? null };
   if (!ok) {
