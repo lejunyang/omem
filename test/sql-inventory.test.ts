@@ -38,6 +38,25 @@ describe("SQL AST 清点", () => {
     const baseline = createBaseline(fixture({ "src/core/db.ts": database }));
     expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("partial-index: 从 1 到 2");
   });
+  it("展开跨文件的迁移数组，沿用全局版本号并指向每段 SQL 所在的文件", () => {
+    const inventory = fixture({
+      "src/core/db.ts": `import { early as versions } from "../kernel/db/early.ts";
+        const tail = ['alter table t add column x text;'];
+        export const migrations = [...versions, "select 1", ...tail, ...unknown()];`,
+      "src/kernel/db/early.ts": `const indexes = ["create index partial on t(id) where id > 0;"];
+export const early = [
+  "create table t(id text);",
+  ...indexes,
+] as const;`,
+    });
+    expect(inventory.statements.filter(e => e.origin === "migration")).toMatchObject([
+      { migration: 1, static: true, file: "src/kernel/db/early.ts", line: 3, sql: "create table t(id text);" },
+      { migration: 2, static: true, file: "src/kernel/db/early.ts", line: 1, sqlite: ["partial-index"] },
+      { migration: 3, file: "src/core/db.ts", sql: "select 1" },
+      { migration: 4, file: "src/core/db.ts", sql: "alter table t add column x text;" },
+      { migration: 5, static: false, unresolved: true },
+    ]);
+  });
   it("仓库的连接、直接调用、动态 SQL 和每种 SQLite 写法只减不增", () => {
     const inventory = collectInventory();
     const baseline = JSON.parse(readFileSync(new URL("../scripts/sql-baseline.json", import.meta.url), "utf8")) as Baseline;
