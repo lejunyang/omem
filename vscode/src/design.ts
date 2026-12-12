@@ -35,7 +35,7 @@ const LEVEL_ICON: Record<Level, string> = { problem: "error", risk: "warning", i
 const DONE = { yes: "做了", partly: "部分做了", no: "没做" } as const;
 const ORIGIN = { own: "方案", external: "别人的方案", derived: "变更说明" } as const;
 const STATUS = { drafting: "在写", review: "等你确认", approved: "已通过", assessed: "已评估", recorded: "已记录" } as const;
-/** The fields of each kind in the order the web page shows them (src/designs/types.ts DECISION_FIELDS). */
+/** The fields of each kind in the order the web page shows them (src/loops/designs/types.ts DECISION_FIELDS). */
 const FIELDS: Record<Kind, [string, string][]> = {
   add: [["entry", "入口"], ["layer", "放在哪一层"], ["contract", "约定"], ["reuse", "复用"], ["behavior", "行为"], ["excludes", "不包含"]],
   change: [["behavior", "行为"], ["where", "改在"], ["callers", "影响"], ["migration", "过渡"]],

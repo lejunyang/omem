@@ -10,7 +10,7 @@ import { checkSlug } from "../wiki/store.ts";
 import { asOfContent } from "./replay-view.ts";
 import { callList, callPreview } from "./run-calls.ts";
 import { caseQuestions } from "../evals/turns.ts";
-import { loadSkillGroups, skillEnabled } from "./skill-groups.ts";
+import { loadSkillGroups, skillEnabled } from "../context/skills/skill-groups.ts";
 import { listSkills, skillUsable } from "./specs.ts";
 import { createThread, findThread } from "./threads.ts";
 

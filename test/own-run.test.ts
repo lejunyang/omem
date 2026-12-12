@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { ownRun, sandboxStatus } from "../src/agents/own-run.ts";
+import { createRun } from "../src/agents/runs.ts";
 import { runAccess, shortPath } from "../src/agents/own-sandbox.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { prepareRun, sandboxKind } from "../src/agents/runner.ts";
@@ -230,7 +231,9 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
   const root = join(app.home, "workspaces", "fixture");
   const first = join(root, "first"), second = join(root, "second"), hidden = join(root, "hidden"), ro = join(home, "readonly");
-  const inbox = join(app.home, "artifacts", "inbox", "sample");
+  // When the read-only view is unavailable, launch records the fallback on this run.
+  const runId = createRun(app, { kind: "code", spaceId: "personal", title: "多工作树挂载" }).id;
+  const inbox = join(app.home, "artifacts", "inbox", runId);
   const program = join(home, "program");
   for (const dir of [first, second, hidden, ro, inbox, program]) mkdirSync(dir, { recursive: true });
   app.config.agents.ownSandbox = { mode: "require", hidden: [hidden], writable: [ro] };
@@ -238,7 +241,7 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
     links: [{ path: join(root, "link"), target: first }], pointers: [{ path: join(first, ".git"), source: join(program, "pointer") }] };
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/true" });
   try {
-    const { box, note } = ownRun(app, profile, root, false, "sample", { workspace: () => workspace, inbox });
+    const { box, note } = ownRun(app, profile, root, false, runId, { workspace: () => workspace, inbox });
     expect(box!.plan.rw).toEqual(expect.arrayContaining([first, second, inbox]));
     for (const path of [root, hidden, ro]) expect(box!.plan.rw).not.toContain(path);
     expect(box!.plan.links).toEqual(workspace.links);
@@ -251,11 +254,11 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
     expect((await once(child, "close"))[0]).toBe(0);
     for (const path of box!.plan.rw) expect(args).toContain(`--bind ${path} ${path}`);
     expect(args).toContain(`--ro-bind-try ${ro} ${ro}`);
-    const review = ownRun(app, profile, first, true, "sample", { workspace: () => ({ ro: [first, second], rw: [] }) }).box!;
+    const review = ownRun(app, profile, first, true, runId, { workspace: () => ({ ro: [first, second], rw: [] }) }).box!;
     expect(review.plan.rw).not.toContain(first);
     expect(review.plan.rw).not.toContain(second);
-    const snapshot = join(app.runsDir, "sample", "snap");
-    const check = ownRun(app, profile, snapshot, true, "sample", { workspace: () => ({ ro: [first, second], rw: [] }) }).box!;
+    const snapshot = join(app.runsDir, runId, "snap");
+    const check = ownRun(app, profile, snapshot, true, runId, { workspace: () => ({ ro: [first, second], rw: [] }) }).box!;
     expect(check.plan.rw).toContain(snapshot);
   } finally {
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });

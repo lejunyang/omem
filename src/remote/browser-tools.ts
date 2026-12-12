@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hostMatches } from "../agents/operation-policy.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { guardEnabled, injectionScore } from "../sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
 import { redactUrl } from "./redact.ts";
@@ -9,7 +9,7 @@ import { actuatorStep } from "./browser-steps.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "./browser-steps.ts";
 import { replayArguments, replayInputs } from "./browser-replay.ts";
 import { readSkill, readSkillFile, skillsOutsideScope, skillUsable } from "../agents/specs.ts";
-import { loadSkillGroups, skillEnabled } from "../agents/skill-groups.ts";
+import { loadSkillGroups, skillEnabled } from "../context/skills/skill-groups.ts";
 import { HttpError } from "../core/util.ts";
 import { toolCommand } from "../core/tools.ts";
 export { actuatorStep, type ActuatorStep } from "./browser-steps.ts";
@@ -17,6 +17,11 @@ export { actuatorStep, type ActuatorStep } from "./browser-steps.ts";
 const tabId = z.number().int().nonnegative();
 export const browserOrigin = z.object({ id: browserId, tabId: tabId.optional(), url: webUrl.transform(redactUrl), title: z.string().max(500) });
 export type BrowserOrigin = z.output<typeof browserOrigin>;
+
+declare module "../kernel/tools/context.ts" {
+  interface ToolContext { browser?: BrowserOrigin }
+}
+
 const target = { browserId: browserId.optional(), tabId: tabId.optional(), url: webUrl.optional() };
 const selectors = z.record(z.string(), z.string().min(1).max(2048));
 const readSchema = z.object({ ...target, start: z.number().int().nonnegative().default(0), limit: z.number().int().positive().max(200_000).default(20_000),

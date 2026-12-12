@@ -25,7 +25,7 @@ import { fireAfterWait } from "../src/rules/engine.ts";
 import { setDiscussionForTests } from "../src/rules/context.ts";
 import type { RuleAction, RuleEvent } from "../src/rules/types.ts";
 import { saveRule } from "../src/rules/store.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { embedPending, embedPendingMemories, embedQuery, embeddingHealth, resetEmbedder } from "../src/search/embeddings.ts";
 import { encodeBatch } from "../src/search/embedding-provider.ts";
 import { modelChange, replaceIndex, vectorCounts } from "../src/search/embedding-index.ts";

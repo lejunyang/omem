@@ -4,7 +4,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { search } from "../src/search/search.ts";

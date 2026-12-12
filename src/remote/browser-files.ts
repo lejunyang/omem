@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { HttpError } from "../core/util.ts";
 
 // 助手在本人浏览器里“上传文件”时，文件从 omem 到扩展这一段（docs/v2/browser-extension.md「上传文件」）。

@@ -177,13 +177,13 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 ### 3. 记忆与纠正
 记忆只能经 `remember` / `supersede` / `forget` 工具写入。用户说“不对，是 120 元”时，Agent 找到旧记忆，调用 `supersede(old, new)`；旧记忆保留并标为失效。界面展示一条记忆的演变链。
 
-记忆质量分三层，都不需要本人逐条看（`src/memory/quality.ts`）：
+记忆质量分三层，都不需要本人逐条看（`src/context/memory/quality.ts`）：
 
 1. **写入检查**：`remember` / `supersede` 先过确定性规则——主体是免责/不确定、超长（默认 400 字以上；几条独立结论应拆开，整套规则或流程应写成页面）、转述材料（“截至…收录的《…》说明”）、“日期 + 某人说了什么”式事件复述、助理自己的汇报、运行流水、后台角色没有来源或来源不存在、与有效记忆几乎相同。不通过就把理由作为工具错误还给模型（该建事项、该 supersede、或者不记），并按模型记一笔拒绝。
 2. **复核**：每小时 `memory-review` 运行把新写的 Agent 记忆交给 `memory-reviewer` 角色，盲评（看不到是哪个模型写的）后保留、改写（supersede）、拆分或撤回。复核的后端/模型在 `memory.review` 里单独配置，最好和写入的不是同一个。只有复核保留或本人写的经验、偏好会被放进每次运行的提示。
 3. **按模型比较**：记忆记录写入它的后端、模型、强度和运行；`memory.compare` 让每次整理再用别的模型跑一遍（`ingest-shadow`），写入只记录到 `shadow_writes` 不生效，经过同样的检查和复核。网页“记忆 → 质量”和 `omem memories stats` 按模型给出写入、拒绝、复核结果，以及同一份材料各模型的写法对照。
 
-记忆有目录（`memories.folder`，空间内的路径，最多三层，空字符串表示未归档），`memory_folders` 存每个目录的说明和暂时为空的目录（`src/memory/folders.ts`）。目录回答“这条属于哪个领域”，给人按层翻；标签只表达跨目录的人、项目、时期；类型（kind）是记忆的形态。`remember(folder, folder_description)` 写入时选目录，Agent 新建目录必须写说明，与同级目录只差空格或标点、超过三层、名字过长的会被拒绝；更正沿用原目录。`list_memory_folders` 查看目录树，`organize_memories` 新建、改说明、移动（连同版本链）、改名或合并、删除（内容上移一层）。`memory-organize` 运行每两小时把上次之后新出现的未归档记忆交给 `memory-organizer` 归档，每周看一遍整体结构；旧记忆一批 60 条接续处理。
+记忆有目录（`memories.folder`，空间内的路径，最多三层，空字符串表示未归档），`memory_folders` 存每个目录的说明和暂时为空的目录（`src/context/memory/folders.ts`）。目录回答“这条属于哪个领域”，给人按层翻；标签只表达跨目录的人、项目、时期；类型（kind）是记忆的形态。`remember(folder, folder_description)` 写入时选目录，Agent 新建目录必须写说明，与同级目录只差空格或标点、超过三层、名字过长的会被拒绝；更正沿用原目录。`list_memory_folders` 查看目录树，`organize_memories` 新建、改说明、移动（连同版本链）、改名或合并、删除（内容上移一层）。`memory-organize` 运行每两小时把上次之后新出现的未归档记忆交给 `memory-organizer` 归档，每周看一遍整体结构；旧记忆一批 60 条接续处理。
 
 记忆可以带标签（`tags`），Agent 档案写的经验和偏好默认只属于那个档案（`agent` 字段），其他档案看不到，助理能看到全部。主助手可用 `remember(agent="档案名")` 教任意档案、`recall(agent="…")` 查看该档案的专属记忆；网页档案详情可直接挂/卸技能、查看和撤回专属记忆。
 
@@ -238,13 +238,13 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 过程消息（`agents.progress`，设置 → 通知与打扰 → 过程消息）：`messages` 默认 `milestones`。这一档下，协调回合（以及工作会话里的唤醒回合）若“只是接着推进”——这一轮里有运行以它的 id 排出下一轮（`queueAgentRound` 的 `queuedBy`，`run_agent` 新开和续轮都会带上）、这一轮没有给本人的提问或审批（`asks.run_id`）、回答的消息里没有本人自己的话、工作也不在等本人——回复只存进工作会话（`meta.progressOnly`），不发到飞书（`agent-work.ts` 的 `onlyMovedOn`，`jobs.ts` 的 `deliverCoordination`）。话题里改为一张原地更新的进度卡（`src/channels/lark-work-progress.ts`：第几轮、谁在做什么、最近一步、运行记录链接，卡片消息 id 存在发起 ask 运行的 `output.workProgress`）。做完（这一轮没排出下一轮）、问本人、交办失败或到上限、回答本人在话题里的话，照常发消息。`all` 保持每个协调回复都发。`thinking` 三档（`all` / `own` / `off`，默认 `own`）统一管两处起气泡的地方：回答消息的那一轮（`lark-progress.ts` 的 `startReplyProgress`，`bubble: false` 时只加“处理中”表情，不起气泡也不发兜底卡片）和后台运行（`lark-agent-cot.ts`）；`own` 只给回答本人自己消息的那一轮。交办时可借工具：`run_agent` 的 `extra_tools` 只能是发起这次交办的运行自己能用的工具（令牌里的工具清单，已去掉它被禁用的），以本人身份写飞书、在群里发消息、再交办和 `ROLE_TOOLS` 一律不借（`tools.ts` 的 `lendTools`）；借出的工具记在这一轮运行的 `input.extraTools`，运行时去掉这次运行被禁用的再作为 `addTools` 交给 `prepareRun`，之后照常按本人权限裁剪，空间范围不变。
 
 ### 6. 学习
-从材料或对话生成卡片（问答/完形/例句），FSRS 调度；每日到期卡片在 Web 与机器人里复习（聊天里 `/review` 逐张出题打分）。学习目标（`src/learn/goals.ts`）记录方向、每日张数和提醒时间：提醒前从该空间新材料出卡，反复忘的卡换角度补卡，统计记住率与连续天数。
+从材料或对话生成卡片（问答/完形/例句），FSRS 调度；每日到期卡片在 Web 与机器人里复习（聊天里 `/review` 逐张出题打分）。学习目标（`src/loops/learn/goals.ts`）记录方向、每日张数和提醒时间：提醒前从该空间新材料出卡，反复忘的卡换角度补卡，统计记住率与连续天数。
 
 ### 6b. 存量材料的整理
-新材料由 `ingest` 随到随整理；整批回溯的群、一次导入的知识库是存量，由本人开的整理任务（`digest_jobs`，`src/agents/digest.ts`）一批一批地做：`triage` 交给 `triager` 按标题、目录和开头定级（默认每批 150 份），`digest` 交给 `distiller` 精读重点和一般的材料（默认每批最多 40 份、约 15 万字，重点在前，正文带行号直接附在任务里），写主题页、案例页、材料标注和必要的记忆；任务可指定一个 Agent 档案，排查经验写成它的专属记忆。每个任务同时跑 `parallel` 批（默认 1，可随时调），各批材料不重叠；`after` 让任务等另一个任务做完再开始（先分级、再精读同一批）；进度里做过后被降档的材料仍算已做，批次结束和定时任务 `digest`（每 10 分钟）补排；做过的材料按 hash 记下，内容变了会重做；连续 3 批失败自动暂停并通知。入口：`digest_sources` 工具、材料页“整理”、`omem digest`、远程 `digest-status`。`ingest` 同样会写主题页和标注、跳过仅检索和忽略的材料。
+新材料由 `ingest` 随到随整理；整批回溯的群、一次导入的知识库是存量，由本人开的整理任务（`digest_jobs`，`src/context/memory/digest.ts`）一批一批地做：`triage` 交给 `triager` 按标题、目录和开头定级（默认每批 150 份），`digest` 交给 `distiller` 精读重点和一般的材料（默认每批最多 40 份、约 15 万字，重点在前，正文带行号直接附在任务里），写主题页、案例页、材料标注和必要的记忆；任务可指定一个 Agent 档案，排查经验写成它的专属记忆。每个任务同时跑 `parallel` 批（默认 1，可随时调），各批材料不重叠；`after` 让任务等另一个任务做完再开始（先分级、再精读同一批）；进度里做过后被降档的材料仍算已做，批次结束和定时任务 `digest`（每 10 分钟）补排；做过的材料按 hash 记下，内容变了会重做；连续 3 批失败自动暂停并通知。入口：`digest_sources` 工具、材料页“整理”、`omem digest`、远程 `digest-status`。`ingest` 同样会写主题页和标注、跳过仅检索和忽略的材料。
 
 ### 7. 做梦（整理）
-每晚（定时 `dream`，3:30；新库默认开，已有的库保持原来的开关）：合并重复记忆、标记冲突（两条同时有效又互相矛盾）、过期提醒、Wiki 断链与孤立页、从运行记录提炼可复用技能建议。从上次整理（kv `dream_at`）看起，第一次只看最近 7 天。存量整理（digest）写下的大批 experience 记忆按“同一空间与档案、向量相近”分组（每组成员都和组里第一条相近，不顺着近邻串成大组；没有向量时按同一材料），每晚先处理最大的几组（`src/memory/digest-merge.ts`），合并成一条可复用的结论或撤回，逐步消化。其余较早的有效记忆每晚轮到一批（`DREAM_STOCK_BATCH` = 80 条，位置记在 kv `dream_stock_cursor`，轮完从头再来），和当天变化的记忆一样找相近的对交给 dreamer 判断重复和冲突。空间关联候选的依赖迹象按依赖名整词匹配（package.json 看依赖字段，go.mod、Cargo.toml、pyproject、pom、gradle 各按自己的写法），多个空间发布同名包时不算；dreamer 判断无关的用 `relate_spaces` 的 `decline` 记下（表 `space_relation_declines`，记依据的类型、不计数字），之后只有出现新一类依据才再列出。报告取 Agent 的最后一条消息。定时任务的计时器错过了某次（或服务当时没在运行）：每分钟检查一次，上一个时间点过去 90 秒到 6 小时内还没跑的补跑一次并写日志，一小时内会再跑的高频任务和从没跑过的不补（`catchUpSchedules`）。后台任务的 Agent 刚启动就断开（EPIPE、connection closed，两分钟内、还没调用工具）时重试一次。记忆页“不足”一栏显示开关、上次整理时间和待合并条数，关着且有不足时提示一次。结果写进“整理报告”，变更走工具并可回滚（Git）。
+每晚（定时 `dream`，3:30；新库默认开，已有的库保持原来的开关）：合并重复记忆、标记冲突（两条同时有效又互相矛盾）、过期提醒、Wiki 断链与孤立页、从运行记录提炼可复用技能建议。从上次整理（kv `dream_at`）看起，第一次只看最近 7 天。存量整理（digest）写下的大批 experience 记忆按“同一空间与档案、向量相近”分组（每组成员都和组里第一条相近，不顺着近邻串成大组；没有向量时按同一材料），每晚先处理最大的几组（`src/context/memory/digest-merge.ts`），合并成一条可复用的结论或撤回，逐步消化。其余较早的有效记忆每晚轮到一批（`DREAM_STOCK_BATCH` = 80 条，位置记在 kv `dream_stock_cursor`，轮完从头再来），和当天变化的记忆一样找相近的对交给 dreamer 判断重复和冲突。空间关联候选的依赖迹象按依赖名整词匹配（package.json 看依赖字段，go.mod、Cargo.toml、pyproject、pom、gradle 各按自己的写法），多个空间发布同名包时不算；dreamer 判断无关的用 `relate_spaces` 的 `decline` 记下（表 `space_relation_declines`，记依据的类型、不计数字），之后只有出现新一类依据才再列出。报告取 Agent 的最后一条消息。定时任务的计时器错过了某次（或服务当时没在运行）：每分钟检查一次，上一个时间点过去 90 秒到 6 小时内还没跑的补跑一次并写日志，一小时内会再跑的高频任务和从没跑过的不补（`catchUpSchedules`）。后台任务的 Agent 刚启动就断开（EPIPE、connection closed，两分钟内、还没调用工具）时重试一次。记忆页“不足”一栏显示开关、上次整理时间和待合并条数，关着且有不足时提示一次。结果写进“整理报告”，变更走工具并可回滚（Git）。
 
 ## 界面
 

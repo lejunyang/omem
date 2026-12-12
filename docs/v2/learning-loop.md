@@ -74,7 +74,7 @@ omem 每天从回答、查数、工作文件里提名值得留下的东西，核
 
 数据页“知识用上了没有”由 `web/src/components/SearchFunnel.vue` 画：三类各一张排行（现有 → 被搜到 → 被打开 → 被引用，行尾占现有的比例）；从没搜到的按类计数、展开成清单，页面和记忆可就地补问法；本人另有“搜了什么都没打开”的摘要和候选清单（查询、时间、运行链接、整轮标记、事项结果）。报告里同样的数不再重复成格子；按人、场景等筛选时不显示这一块。早上“学到了什么”加昨日未打开占比和旧页面从没被搜到的数量，没有对应数据时省略。
 
-入口：`src/search/search-log.ts`、`src/agents/tools.ts` 的搜索和读取工具、`src/agents/runs.ts` 的收尾、`src/insights/search-funnel.ts`。统计仅读检索记录、首次命中、知识元数据和回复小表，不读运行事件。
+入口：`src/search/search-log.ts`、`src/agents/tools.ts` 的搜索和读取工具、`src/agents/runs.ts` 的收尾、`src/loops/insights/search-funnel.ts`。统计仅读检索记录、首次命中、知识元数据和回复小表，不读运行事件。
 
 ### C. 没搜到的回头补（已实现，2026-12-05）
 

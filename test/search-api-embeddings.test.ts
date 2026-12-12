@@ -10,7 +10,7 @@ import { configPath, configSchema, saveConfig } from "../src/core/config.ts";
 import { embedPending, embedQuery, embeddingHealth, resumeEmbedding, testEmbedding } from "../src/search/embeddings.ts";
 import { storedModel, vectorCounts } from "../src/search/embedding-index.ts";
 import { pack } from "../src/search/vector-codec.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { startServer } from "../src/server/http.ts";
 

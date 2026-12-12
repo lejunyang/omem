@@ -13,7 +13,7 @@ import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
 import { reportTrouble, undeclaredDenial } from "./run-trouble.ts";
 import { digest, executableName, field } from "./operation-policy.ts";
 
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { nameForOthers, OWNER, userName } from "../core/users.ts";
 
 export function reportable(ctx: ToolContext) {

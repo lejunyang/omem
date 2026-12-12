@@ -38,7 +38,7 @@
 
 | 项 | 做法 |
 | --- | --- |
-| **存放** | `library/_users/<用户 id>/skills/<名>/`，和 `_skills` 分开（`src/agents/personal-skills.ts`）。现有读技能的代码都经 `listSkills` / `readSkill` 读 `_skills`，默认看不到它 |
+| **存放** | `library/_users/<用户 id>/skills/<名>/`，和 `_skills` 分开（`src/context/skills/personal-skills.ts`）。现有读技能的代码都经 `listSkills` / `readSkill` 读 `_skills`，默认看不到它 |
 | **谁能建** | 能力 `skills.own`（“建自己的技能”），和“观察自己的群”同一种存法：读写的是 `members.assist` 的 `skills`，成员默认值加按人覆盖，只有本人能改。能力表和“成员的助手”卡是同一项 |
 | **关掉以后** | 他已有的技能留在原处，不再加载，也不能再存 |
 | **内容** | 成员只许 `SKILL.md` 和 `references/` 下的 Markdown，frontmatter 不保留 `requires`。任何人的个人技能都不能带 `browser/steps.json` |
@@ -101,7 +101,7 @@
 
 1. **发起**：他在“我的技能”里点“提给团队”（`POST /api/my/skills/:name/share`），或对助手说（`share_skill`，只在他自己的对话里）。选落点（他能读的非个人空间，或全库），写一句为什么。
 2. **改成通用版**：正文可以换成团队版。经助手提时，工具说明要求助手先把只和他有关的偏好和例子拿掉、给他看过再提；在网页上提时他自己改。提上去的就是他确认的这一份。
-3. **宿主检查**（`src/agents/skill-share.ts`）：团队里不能已有同名的技能或分组；正文和 `references/` 里的 `src:`、`mem:` 引用，落点是空间时必须是那个空间的，落点是全库时不能是谁的个人空间的。不满足就拒绝，并指出是哪几处。
+3. **宿主检查**（`src/context/skills/skill-share.ts`）：团队里不能已有同名的技能或分组；正文和 `references/` 里的 `src:`、`mem:` 引用，落点是空间时必须是那个空间的，落点是全库时不能是谁的个人空间的。不满足就拒绝，并指出是哪几处。
 4. **进提议**：复用 `profile_proposals`，新增一种 `share`，内容里记来自谁、原名、团队里用的名字、落点、团队版全文和 `references/`。14 天过期和到期前提醒沿用现有规则。本人收到一条通知。
 5. **自己能管技能的人不用提**：本人和管理员提自己的个人技能，直接变成团队技能。
 
@@ -124,7 +124,7 @@
 
 ## 6. 宿主发现该晋升的（已实现）
 
-`src/agents/skill-promote.ts`，每晚随档案复盘那一批跑一次（`promoteTick`）。
+`src/context/skills/skill-promote.ts`，每晚随档案复盘那一批跑一次（`promoteTick`）。
 
 **用量**：`read_skill` 读到个人技能时记一次，同一次运行只记一次。记在 `kv` 里（键 `personal-skill-use:<用户>/<名>`），保留 60 天。
 

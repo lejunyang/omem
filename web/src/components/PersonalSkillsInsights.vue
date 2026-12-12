@@ -10,7 +10,7 @@ import MetricRow from "./charts/MetricRow.vue";
 /**
  * 数据 → 编码与流程 → 个人技能 (`GET /api/skills/personal-stats`, the owner's): who has skills of their own,
  * how much they were used in 30 days, what was offered to the team and how it went, and the hints that
- * hold now (src/agents/skill-promote.ts). Nothing shows while nobody has one and nothing was offered.
+ * hold now (src/context/skills/skill-promote.ts). Nothing shows while nobody has one and nothing was offered.
  */
 const data = ref<PersonalStats | null>(null);
 const error = ref("");

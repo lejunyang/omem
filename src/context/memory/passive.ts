@@ -1,0 +1,165 @@
+import type { App } from "../../core/app.ts";
+import { readProcess } from "../../search/read-process.ts";
+import type { MemoryVectorHit } from "../../search/ask-vectors.ts";
+import { all, one } from "../../core/db.ts";
+import { embedQuery, embeddingSpaces } from "../../search/embeddings.ts";
+import { rerankScores } from "../../search/rerank.ts";
+import { citeText } from "../../sources/cite-anchors.ts";
+import { similarity } from "./quality.ts";
+import { getMemory, type Memory } from "./store.ts";
+
+/**
+ * Memories close to a piece of text, by cosine on memory vectors (needs embeddings; empty without).
+ * Used three ways: passive recall before a chat turn, the existing memories handed to ingest with
+ * new material, and the near-neighbour check before `remember` writes.
+ */
+export type PassiveHit = { memory: Memory; score: number; matchedAsk?: string };
+
+type NearInput = {
+  text: string;
+  spaces: string[] | null;
+  /** Spaces whose material is in the query. Null means some material has no known origin. */
+  sourceSpaces?: readonly string[] | null;
+  threshold: number;
+  limit: number;
+  /** Whose memories count: personal ones of this user and shared ones (null = any user). */
+  userId?: string | null;
+  /** Shared memories plus this profile's own (undefined = all profiles' memories). */
+  spec?: string | null;
+  /** Preferences and experience only once the reviewer (or the owner) accepted them, as in the lessons every run is told. */
+  vettedLessons?: boolean;
+  exclude?: Set<string>;
+  kind?: "query" | "passage";
+};
+
+export async function nearMemories(app: App, input: NearInput): Promise<PassiveHit[]> {
+  const text = input.text.trim();
+  if (text.length < 4) return [];
+  const spaces = embeddingSpaces(app, input.spaces);
+  if (spaces && !spaces.length) return [];
+  const q = await embedQuery(app, text, input.kind ?? "query", spaces, input.sourceSpaces);
+  if (!q) return [];
+  const hasAsks = one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null and target_type='memory' limit 1");
+  const where = ["status = 'active'", hasAsks ? "(embedding is not null or exists (select 1 from ask_vectors a where a.target_type='memory' and a.target_id=memories.id and a.embedding is not null))" : "embedding is not null"];
+  const params: (string | number)[] = [];
+  if (input.vettedLessons) where.push("(kind not in ('preference', 'experience') or created_by = 'user' or review_verdict = 'keep')");
+  if (input.spec !== undefined) where.push("(agent is null or agent = ?)") && params.push(input.spec ?? "");
+  if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
+  if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
+  if (input.exclude?.size) { where.push("id not in (select value from json_each(?))"); params.push(JSON.stringify([...input.exclude])); }
+  const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
+    sql: `select id, embedding from memories where ${where.join(" and ")}`, params, threshold: input.threshold, limit: input.limit }, 30_000);
+  return scored.map(({ id, ...hit }) => ({ memory: getMemory(app, id), ...hit }));
+}
+
+/** With reranking, the cosine only gathers candidates; the reranker's score decides (docs/v2/evaluation.md). */
+export const RERANK_PREFILTER = 0.4;
+/** The turn waits for this, so the reranker gets less time than a search (then the cosine gate applies). */
+const RERANK_WAIT_MS = 3000;
+
+/**
+ * Passive recall: before a chat turn or a task, memories close enough to the new message (or the
+ * task) are put in front of the agent so it does not have to think of calling `recall` first. Only
+ * a gate decides — below it nothing is added, so an unrelated message costs no tokens. The gate is
+ * the cosine, or with reranking on, the reranker's relevance of the closest candidates (`score` is
+ * then that relevance); when the reranker gives no answer in time, the cosine gate applies.
+ * Every kind of memory takes part. What the run was already told (the preferences and experience in
+ * its instructions, runner.ts) comes in `exclude`: a run is told only so many of those, and the rest
+ * reach it this way.
+ */
+export async function passiveRecall(
+  app: App,
+  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; exclude?: Set<string>; threshold?: number; limit?: number },
+): Promise<PassiveHit[]> {
+  const cfg = app.config.memory.passive;
+  if (!cfg.enabled) return [];
+  const near = { ...input, spec: input.spec ?? null, vettedLessons: app.config.memory.review.enabled };
+  const threshold = input.threshold ?? cfg.threshold;
+  const limit = input.limit ?? cfg.limit;
+  const rr = app.config.rerank;
+  if (rr.enabled) {
+    const pool = await nearMemories(app, { ...near, threshold: Math.min(RERANK_PREFILTER, threshold), limit: Math.max(limit, rr.top) });
+    if (!pool.length) return [];
+    const toScore = rr.provider === "api" ? pool.slice(0, rr.top) : pool;
+    const candidates = toScore.map(({ memory: m }) => ({
+      type: "memory" as const, id: m.id, spaceId: m.spaceId, text: m.subject ? `${m.subject}：${m.content}` : m.content,
+    }));
+    const { scores, provider } = await rerankScores(app, input.text, candidates, { timeoutMs: RERANK_WAIT_MS, userId: input.userId });
+    if (scores) {
+      const gate = provider === "local" ? rr.passiveThreshold : rr.pluginPassiveThreshold;
+      return toScore
+        .flatMap((h, i) => (gate === undefined ? h.score >= threshold : scores[i] >= gate) ? [{ ...h, score: scores[i] }] : [])
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+    }
+    return pool.filter((h) => h.score >= threshold).slice(0, limit);
+  }
+  return nearMemories(app, { ...near, threshold, limit });
+}
+
+/**
+ * The block a chat turn (or a task) carries; empty when nothing passed the gate. With `app`, each memory's
+ * citations read as they are now (sources/cite-anchors.ts); a replay arm leaves it out and reads them as they stood.
+ */
+export function passiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务" = "这条消息", withTools = true, app?: App): string {
+  if (!hits.length) return "";
+  const lines = hits.map(({ memory: m }) => `- mem:${m.id} [${m.kind}${m.agent ? "，本档案" : ""}] ${m.subject ? m.subject + "：" : ""}${app ? citeText(app, `mem:${m.id}`, m.content, { footer: false }) : m.content}（${m.validFrom?.slice(0, 10) ?? "?"} 起）`);
+  return `## 可能相关的记忆\n\n按${about}自动找到的，只供参考：不相关就忽略，不要为了用上而提起；用到时照常写 mem:<id>${withTools ? "，要核实或找更多用 recall" : ""}。\n\n${lines.join("\n")}`;
+}
+
+/** Cosine between two memories' vectors above which they are probably about the same thing (bge-small-zh, see docs/v2/evaluation.md). */
+export const SAME_TOPIC = 0.75;
+
+/**
+ * Pairs of active memories in the same space whose vectors say they are probably about the same
+ * thing, at least one of them among `ids` (memories that changed since the last tidy-up).
+ */
+export function sameTopicPairs(app: App, ids: string[], limit = 30): { a: Memory; b: Memory; score: number }[] {
+  if (!ids.length) return [];
+  const rows = all<{ id: string; space_id: string; agent: string | null; embedding: Uint8Array }>(app.db, "select id, space_id, agent, embedding from memories where status = 'active' and embedding is not null");
+  const vec = (r: (typeof rows)[number]) => new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4);
+  const changed = new Set(ids);
+  const pairs: { a: string; b: string; score: number }[] = [];
+  for (const x of rows) {
+    if (!changed.has(x.id)) continue;
+    const vx = vec(x);
+    for (const y of rows) {
+      if (y.id === x.id || y.space_id !== x.space_id || (y.agent ?? "") !== (x.agent ?? "") || (changed.has(y.id) && y.id < x.id)) continue;
+      const vy = vec(y);
+      if (vy.length !== vx.length) continue;
+      let s = 0;
+      for (let i = 0; i < vx.length; i++) s += vx[i] * vy[i];
+      if (s >= SAME_TOPIC) pairs.push({ a: x.id, b: y.id, score: s });
+    }
+  }
+  return pairs
+    .sort((p, q) => q.score - p.score)
+    .slice(0, limit)
+    .map((p) => ({ a: getMemory(app, p.a), b: getMemory(app, p.b), score: p.score }));
+}
+
+const normSubject =(s: string) => s.replace(/[\s·・\-_:：]/g, "").toLowerCase();
+
+/**
+ * Existing memories a new one may restate or correct: same space, close vector (or, without
+ * vectors, the same subject or many shared bigrams). Exact duplicates are refused earlier by the
+ * write checks; these are the near ones the writer should look at and decide about.
+ */
+export async function memoriesNearWrite(app: App, input: { spaceId: string; content: string; subject?: string; agent?: string | null; replacing?: string }): Promise<Memory[]> {
+  const text = input.subject ? `${input.subject}：${input.content}` : input.content;
+  const byVector = await nearMemories(app, { text, spaces: [input.spaceId], threshold: SAME_TOPIC, limit: 5, spec: input.agent ?? null, kind: "passage", exclude: input.replacing ? new Set([input.replacing]) : undefined });
+  const found = new Map(byVector.map((h) => [h.memory.id, h.memory]));
+  const subject = input.subject ? normSubject(input.subject) : "";
+  const rows = all<{ id: string; subject: string; content: string }>(
+    app.db,
+    "select id, subject, content from memories where space_id = ? and status = 'active' and (agent is null or agent = ?) order by updated_at desc limit 2000",
+    input.spaceId,
+    input.agent ?? "",
+  );
+  for (const r of rows) {
+    if (found.size >= 5) break;
+    if (r.id === input.replacing || found.has(r.id)) continue;
+    if ((subject && normSubject(r.subject) === subject) || (!byVector.length && similarity(input.content, r.content) >= 0.3)) found.set(r.id, getMemory(app, r.id));
+  }
+  return [...found.values()];
+}

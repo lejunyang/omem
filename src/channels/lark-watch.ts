@@ -314,7 +314,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
  */
 export async function memoriesFor(app: App, text: string, { spaceId, userId = OWNER }: Pick<ListenContext, "spaceId"> & { userId?: string }, batch: { meta: Record<string, unknown> }[], limit = 5) {
   try {
-    const { nearMemories } = await import("../memory/passive.ts");
+    const { nearMemories } = await import("../context/memory/passive.ts");
     const sourceSpaces = app.config.embeddings.provider.startsWith("plugin:") ? watchSourceSpaces(app, spaceId, batch) : undefined;
     const spaces = [...new Set([personalSpaceId(userId), ...(spaceId && (accessibleSpaces(app, userId)?.includes(spaceId) ?? true) ? [spaceId] : [])])];
     const hits = await nearMemories(app, { text, sourceSpaces, spaces, userId, threshold: app.config.memory.passive.threshold, limit });

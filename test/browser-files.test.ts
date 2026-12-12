@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import type { ToolContext } from "../src/agents/tools.ts";
+import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { issueUploadFiles, MAX_UPLOAD_FILE, takeUploadFile } from "../src/remote/browser-files.ts";
 import { createApiToken } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";

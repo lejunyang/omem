@@ -50,6 +50,13 @@ export type RunView = {
   };
 };
 
+declare module "../kernel/tools/context.ts" {
+  interface ToolContext {
+    /** A replay arm: what it may see as of the question's time. */
+    view?: RunView;
+  }
+}
+
 /** Levels seen when the view does not say: everything but ignore (what search does by default). */
 export const DEFAULT_LEVELS: Level[] = ["focus", "normal", "reference"];
 const levelsOf = (v: RunView) => v.sourceLevels ?? DEFAULT_LEVELS;

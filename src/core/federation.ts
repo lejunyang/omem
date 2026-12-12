@@ -8,7 +8,7 @@ import { invite, peerJson } from "./peers.ts";
 import { search, type SearchOptions } from "../search/search.ts";
 import { deleteSource, sourceText, upsertSource } from "../sources/store.ts";
 import { deletePage, readPage, writePage } from "../wiki/store.ts";
-import { getMemory, remember, retract, type MemoryKind } from "../memory/store.ts";
+import { getMemory, remember, retract, type MemoryKind } from "../context/memory/store.ts";
 import { keptHere, keptHereIds } from "../auth/visibility.ts";
 
 /**

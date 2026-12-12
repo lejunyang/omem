@@ -9,7 +9,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree } from "../src/agents/worktree-index.ts";
 import { all, one } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { anchorSummary, citeText, findingHolder, gitBlobId, holderAnchors, type Anchor } from "../src/sources/cite-anchors.ts";
 import { mergeSources } from "../src/sources/duplicates.ts";

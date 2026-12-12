@@ -57,10 +57,10 @@ import { proposeFlow, startFlow } from "../src/flows/engine.ts";
 import { saveGateChecks } from "../src/flows/plugin-gates.ts";
 import { answerAsk } from "../src/agents/asks.ts";
 import { changeStage } from "../src/flows/store.ts";
-import { createDesign, getDesign, setConcernState, submitRevision } from "../src/designs/store.ts";
+import { createDesign, getDesign, setConcernState, submitRevision } from "../src/loops/designs/store.ts";
 import { recordReqStatus, saveReqs } from "../src/items/requirements.ts";
 import { recordTests } from "../src/items/req-tests.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
 import { recordFiring, saveRule } from "../src/rules/store.ts";
@@ -2031,7 +2031,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
 // ---- operation rules and two rule packs (设置 → 安全, shot security-rules) ------------------------
 {
   const { saveOperationRules } = await import("../src/agents/operation-policy.ts");
-  const { enableRulePack, listRulePacks } = await import("../src/agents/rule-packs.ts");
+  const { enableRulePack, listRulePacks } = await import("../src/context/skills/rule-packs.ts");
   const skill = (name: string, description: string, pack: object) => {
     const dir = join(app.libraryDir, "_skills", name);
     mkdirSync(dir, { recursive: true });
@@ -2369,8 +2369,8 @@ let evolutionCompare = "";
 // skills of his own — one with a template under references/, one turned off — used in a few runs; he offered
 // one to the shop space and it waits on 进化; 小吴 proposed a change to the team's weekly-report.
 {
-  const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/agents/personal-skills.ts");
-  const { notePersonalSkillRead } = await import("../src/agents/skill-promote.ts");
+  const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/context/skills/personal-skills.ts");
+  const { notePersonalSkillRead } = await import("../src/context/skills/skill-promote.ts");
   const { createProposal } = await import("../src/agents/proposals.ts");
   // 建自己的技能 is one of 成员的助手's switches (members.assist, src/auth/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
   app.config.members.assist.people[xiaolin.id] = { ...app.config.members.assist.people[xiaolin.id], skills: true };
@@ -2381,7 +2381,7 @@ let evolutionCompare = "";
   setPersonalSkillStatus(app, xiaolin.id, "reply-short", "draft", "user");
   for (let i = 0; i < 6; i++) notePersonalSkillRead(app, xiaolin.id, "daily-standup", `r_demo_standup_${i}`);
   notePersonalSkillRead(app, xiaolin.id, "export-check", "r_demo_export_0");
-  // His offer of daily-standup to the shop space, as share_skill leaves it (src/agents/skill-share.ts), without the notice.
+  // His offer of daily-standup to the shop space, as share_skill leaves it (src/context/skills/skill-share.ts), without the notice.
   createProposal(app, { target: "assistant", kind: "share", title: "小林 的技能「daily-standup」提给空间「示例商城」", reason: "我用它整理站会两周了，组里每天站会都用得上",
     content: { from: xiaolin.id, source: "daily-standup", name: "daily-standup", to: "shop", note: "我用它整理站会两周了，组里每天站会都用得上",
       description: "整理每天站会要说的：昨天做完的、今天要做的、卡在哪",

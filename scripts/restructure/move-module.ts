@@ -1,0 +1,104 @@
+// node scripts/restructure/move-module.ts memory [--dry]
+// On an in-flight branch use --all. Re-running also fixes callers added after a move.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, posix, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { batches } from "./batches.ts";
+import { rewriteImports } from "./rewrite-imports.ts";
+
+type Rule = [string, string];
+
+/** Include completed moves for callers that still import an old path. */
+export function expandMoves(files: Set<string>, rules: Rule[]) {
+  const moved = new Map<string, string>();
+  const destinations = new Set<string>();
+  function add(from: string, to: string) {
+    if (files.has(from) && files.has(to)) throw new Error(`目标已存在 ${to}，不能搬入 ${from}`);
+    if (moved.has(from) || destinations.has(to)) throw new Error(`重复的搬迁路径 ${from} → ${to}`);
+    moved.set(from, to);
+    destinations.add(to);
+  }
+  for (const [from, to] of rules) {
+    if ([from, to].some(path => !/^(src|test)\//.test(path) || posix.normalize(path) !== path || path.includes("\\"))
+        || from.endsWith("/") !== to.endsWith("/") || to.startsWith(from)) throw new Error(`无效路径 ${from} → ${to}`);
+    if (!from.endsWith("/")) {
+      if (files.has(from) || files.has(to)) add(from, to);
+    } else {
+      for (const path of files) if (path.startsWith(from)) add(path, to + path.slice(from.length));
+    }
+  }
+  // An individual file may have joined the module from a different directory.
+  for (const [from, to] of rules) {
+    if (!to.endsWith("/")) continue;
+    for (const path of files) {
+      if (path.startsWith(to) && !destinations.has(path)) add(from + path.slice(to.length), path);
+    }
+  }
+  return moved;
+}
+
+// These inventories and native entry tests use repository paths as data, not imports.
+const inventories = new Set([
+  "scripts/owner-inventory.ts", "scripts/sql-pg-diff-batches.ts", "scripts/sql-baseline.json",
+  "scripts/structure-baseline.json", "schema/postgres/deferred.json",
+  "test/esm.test.ts", "test/pg-json-indexes.test.ts", "test/sql-source-equivalence.test.ts",
+]);
+
+function updateFile(file: string, source: string, moved: Map<string, string>) {
+  if (inventories.has(file)) {
+    source = source.replace(/(["'])(\.\/)?((?:src|test)\/[^"'\r\n]+\.ts)\1/g,
+      (text, quote, dot, path) => moved.has(path) ? quote + (dot ?? "") + moved.get(path) + quote : text);
+  }
+  if (file.endsWith(".json")) return source;
+  if (file.endsWith(".vue")) {
+    return source.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/g,
+      (_, open, body, close) => open + rewriteImports(file + ".ts", body, moved) + close);
+  }
+  return rewriteImports(file, source, moved);
+}
+
+export function moveModule(root: string, rules: Rule[], dry: boolean) {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
+  const files = new Set(git("ls-files", "-z").split("\0").filter(Boolean));
+  const moved = expandMoves(files, rules);
+  const moves = [...moved].filter(([from]) => files.has(from));
+  for (const [from, to] of moves) {
+    if (!existsSync(join(root, from))) throw new Error(`工作树里找不到 ${from}`);
+    if (existsSync(join(root, to))) throw new Error(`目标已存在 ${to}`);
+  }
+
+  // Compute every edit before the first git mv. No checkout, reset or staging of callers.
+  const edits = new Map<string, string>();
+  for (const file of files) {
+    if (!inventories.has(file) && !/\.(?:[cm]?[jt]sx?|vue)$/.test(file)) continue;
+    if (file.startsWith("scripts/restructure/") || file.startsWith("test/structure/")) continue;
+    const source = readFileSync(join(root, file), "utf8");
+    const next = updateFile(file, source, moved);
+    if (next !== source) edits.set(moved.get(file) ?? file, next);
+  }
+  if (!dry) {
+    for (const [from, to] of moves) {
+      mkdirSync(dirname(join(root, to)), { recursive: true });
+      git("mv", "--", from, to);
+    }
+    for (const [path, content] of edits) writeFileSync(join(root, path), content);
+  }
+  return { moves, edits: [...edits.keys()] };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const args = process.argv.slice(2);
+  const names = args.filter(arg => arg !== "--dry" && arg !== "--check");
+  const name = names[0];
+  if (names.length !== 1 || !(name === "--all" || Object.hasOwn(batches, name))) {
+    console.error(`用法：node scripts/restructure/move-module.ts <${Object.keys(batches).join("|")}|--all> [--dry|--check]`);
+    process.exit(1);
+  }
+  const dry = args.includes("--dry") || args.includes("--check");
+  const result = moveModule(process.cwd(), name === "--all" ? Object.values(batches).flat() : batches[name], dry);
+  for (const [from, to] of result.moves) console.log(`${from} → ${to}`);
+  if (dry) for (const path of result.edits) console.log(`改路径 ${path}`);
+  console.log(`${dry ? "预览" : "完成"}，搬迁 ${result.moves.length} 个文件，改写 ${result.edits.length} 个文件里的路径`);
+  if (args.includes("--check") && (result.moves.length || result.edits.length)) process.exitCode = 1;
+}

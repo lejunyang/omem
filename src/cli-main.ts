@@ -21,7 +21,7 @@ import { packageVersion } from "./core/version.ts";
 import { createSpace, ensurePersonalSpace, findSpace, getSpace, kindLabel, listSpaces, relatedIds, relatedSpaces, relateSpaces, setSpaceParent, spaceForDir, unrelateSpaces, updateSpace } from "./core/spaces.ts";
 import { initRepository } from "./core/repositories.ts";
 import { listItems, upsertItem } from "./items/store.ts";
-import { listMemories } from "./memory/store.ts";
+import { listMemories } from "./context/memory/store.ts";
 import { decisionCommands } from "./cli-decision.ts";
 import { modulesCommands } from "./app/cli-modules.ts";
 import { modules } from "./kernel/modules/host.ts";
@@ -1502,7 +1502,7 @@ program
   .option("--stop <job>", "停止任务")
   .action(async (sp: string | undefined, o) => {
     const app = open();
-    const d = await import("./agents/digest.ts");
+    const d = await import("./context/memory/digest.ts");
     const control = o.pause ? ["paused", o.pause] : o.resume ? ["active", o.resume] : o.stop ? ["stopped", o.stop] : null;
     const pace = { parallel: o.parallel, batch: o.batch, chars: o.chars, after: o.after };
     if (o.pace) d.updateDigestJob(app, o.pace, pace);
@@ -1588,7 +1588,7 @@ skillsCmd
   .command("status", { isDefault: true })
   .description("各 Agent 的技能目录、接管开关、上次收取和分组")
   .action(async () => {
-    const m = await import("./agents/agent-skills.ts");
+    const m = await import("./context/skills/agent-skills.ts");
     const app = open();
     const st = m.takeOverStatus(app);
     console.log(`接管：${st.takeOver ? `开（每 ${st.everyMinutes} 分钟收一次）` : "关"}`);
@@ -1604,7 +1604,7 @@ skillsCmd
   .option("--dry-run", "只列出会收哪些，不动文件")
   .option("--on", "同时打开定时接管（之后新装进来的也会收走）")
   .action(async (o: { dryRun?: boolean; on?: boolean }) => {
-    const m = await import("./agents/agent-skills.ts");
+    const m = await import("./context/skills/agent-skills.ts");
     const app = open();
     const r = m.sweepNow(app, { dryRun: o.dryRun });
     const verb = o.dryRun ? "会" : "已";
@@ -1623,7 +1623,7 @@ skillsCmd
   .command("restore [backup]")
   .description("撤销一次收取：材料放回 Agent 目录、去掉 omem 写的入口，并关掉接管（技能仍留在库里）")
   .action(async (backup?: string) => {
-    const m = await import("./agents/agent-skills.ts");
+    const m = await import("./context/skills/agent-skills.ts");
     const app = open();
     const r = m.restoreAgentSkills(app, backup);
     const { saveConfig } = await import("./core/config.ts");
@@ -1636,7 +1636,7 @@ skillsCmd
   .description("把技能放进分组（group 写 - 表示移出分组）")
   .option("--purpose <text>", "它在组里的用途")
   .action(async (name: string, group: string, o: { purpose?: string }) => {
-    const m = await import("./agents/agent-skills.ts");
+    const m = await import("./context/skills/agent-skills.ts");
     m.organizeSkills(open(), { skills: [{ name, group: group === "-" ? null : group, ...(o.purpose !== undefined ? { purpose: o.purpose } : {}) }] }, "user");
     console.log("已更新");
   });

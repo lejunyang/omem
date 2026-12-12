@@ -15,7 +15,7 @@ import { storedFileReadable } from "../auth/stored-files.ts";
 import { itemAccess, itemScope, requireItem, writableParents } from "../items/access.ts";
 import { randomUUID as operationId } from "node:crypto";
 import { currentRules, digest, enforcedBy, executableName, saveOperationRules } from "../agents/operation-policy.ts";
-import { disableRulePack, enableRulePack, listRulePacks } from "../agents/rule-packs.ts";
+import { disableRulePack, enableRulePack, listRulePacks } from "../context/skills/rule-packs.ts";
 import { networkInterfacesView, networkPoliciesView, pollNetworkPolicies, refreshNetworkPolicies, stopNetworkPolicies } from "../agents/network-policy.ts";
 import { lessonInput, listLessons, saveLesson, removeLesson } from "../agents/code-lessons.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../agents/tool-help.ts";
@@ -32,11 +32,11 @@ import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { symbolRelations } from "../sources/callgraph.ts";
 import { agentSpecSchema, splitFrontmatter, deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, DEFAULT_SPEC_TOOLS, deleteAgentSpec, deleteSkill, listAgentSpecs, listSkills, readAgentSpec, readRaw, readSkill, saveAgentSpec, setSkillStatus, saveRaw, saveSkill } from "../agents/specs.ts";
-import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../agents/personal-skills.ts";
+import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../context/skills/personal-skills.ts";
 import { listMcpServers, saveMcpServer, deleteMcpServer } from "../agents/mcp-servers.ts";
 import { testMcpServer } from "../agents/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../agents/builtin-roles.ts";
-import { profileDetail } from "../agents/profiles.ts";
+import { profileDetail } from "../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews } from "../agents/probe.ts";
 import { applyProposal, attachSkills, profileExists, rejectProposal } from "../agents/proposals.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -62,11 +62,11 @@ import { registerArtifactRoutes } from "./artifact-http.ts";
 import { registerBrowserBridge } from "../remote/browser-bridge-http.ts";
 import { registerTabPlanRoutes } from "../remote/browser-tabs-plan.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
-import { registerDesignRoutes } from "./design-http.ts";
+import { registerDesignRoutes } from "../loops/designs/http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
 import { registerFlowRoutes, itemFlowSummaries } from "../flows/http.ts";
 import { registerLongTaskRoutes } from "./long-tasks-http.ts";
-import { registerStudyRoutes } from "../studies/http.ts";
+import { registerStudyRoutes } from "../loops/studies/http.ts";
 import { actCodeGit, codeGitActionSchema, readCodeGit } from "../agents/code-git.ts";
 import { branchIndexes, dropWorktreeSpace, indexBranch } from "../agents/worktree-index.ts";
 import {
@@ -125,16 +125,16 @@ import { ACP_PATH, closeAcpServing, serveAcp, toolRelay } from "../core/peer-acp
 import { listShares, readShare, revokeShare } from "../core/shares.ts";
 import { accessibleSpaces, addMember, canWrite, findUser, getUser, nameForOthers, OWNER, personalSpaceId, scopeFor, userForToken, userName, wordingForOthers } from "../core/users.ts";
 import { browserContext, browserContextSchema } from "../search/browser-context.ts";
-import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
+import { getGoal, goalSummary, listGoals, upsertGoal } from "../loops/learn/goals.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../agents/run-writes.ts";
-import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../learn/cards.ts";
+import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../loops/learn/cards.ts";
 import { refExcerpt } from "../items/evidence.ts";
 import { getItem, ITEM_KINDS, itemEvents, listItems, upsertItem } from "../items/store.ts";
 import { queueCodeWork } from "../agents/code-delegate.ts";
 import { addMaterials, itemsOfRun, materialViews, removeMaterials, workItem, type MaterialView } from "../items/materials.ts";
-import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../memory/store.ts";
-import { memoryQualityStats, recentRejections } from "../memory/quality.ts";
-import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../memory/folders.ts";
+import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../context/memory/store.ts";
+import { memoryQualityStats, recentRejections } from "../context/memory/quality.ts";
+import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../context/memory/folders.ts";
 import { search } from "../search/search.ts";
 import { searchProviderStatus } from "../search/providers.ts";
 import { testReranker, rerankStatus } from "../search/rerank.ts";
@@ -1075,24 +1075,24 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.get("/api/digest-jobs", async (req) => {
     const o = q(z.object({ all: z.coerce.boolean().optional() }), req.query);
-    const d = await import("../agents/digest.ts");
+    const d = await import("../context/memory/digest.ts");
     return d.listDigestJobs(app, { all: o.all }).map((j) => ({ ...j, ...d.countDigest(app, j), inflight: d.inflightCount(app, j.id), label: j.body.title ?? d.describeJob(j) }));
   });
   server.post("/api/digest-jobs", async (req) => {
     ownerOnly(req);
-    return (await import("../agents/digest.ts")).createDigestJob(app, req.body);
+    return (await import("../context/memory/digest.ts")).createDigestJob(app, req.body);
   });
   server.post("/api/digest-jobs/:id/:action", async (req) => {
     ownerOnly(req);
     const p = req.params as { id: string; action: string };
     const status = ({ pause: "paused", resume: "active", stop: "stopped" } as const)[p.action as "pause"];
     if (!status) throw new HttpError(404, "未知操作");
-    return (await import("../agents/digest.ts")).setDigestStatus(app, p.id, status);
+    return (await import("../context/memory/digest.ts")).setDigestStatus(app, p.id, status);
   });
   // Pace of a job: batches at a time, sources and characters per batch.
   server.put("/api/digest-jobs/:id", async (req) => {
     ownerOnly(req);
-    return (await import("../agents/digest.ts")).updateDigestJob(app, (req.params as { id: string }).id, req.body);
+    return (await import("../context/memory/digest.ts")).updateDigestJob(app, (req.params as { id: string }).id, req.body);
   });
   server.get("/api/agents/session-cleanup/failures", async () => {
     const { failedSessionCleanups } = await import("../agents/session-cleanup.ts");
@@ -1622,7 +1622,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/profiles/:name/review", async (req) => {
     const name = (req.params as { name: string }).name;
     if (!profileExists(app, name)) throw new HttpError(404, `没有 ${name}`);
-    const { scheduleProfileReview } = await import("../agents/profile-jobs.ts");
+    const { scheduleProfileReview } = await import("../context/profiles/profile-jobs.ts");
     return scheduleProfileReview(app, name);
   });
   // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.
@@ -1640,7 +1640,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, "owner", z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
   server.post("/api/my/skills/:name/share", async (req) => {
     const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
-    return (await import("../agents/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);
+    return (await import("../context/skills/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);
   });
   server.put("/api/agents/:name", async (req) => {
     const name = (req.params as { name: string }).name;
@@ -1680,7 +1680,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.get("/api/skills", async req => {
     // Bodies stay out of the list: with the agents' skills taken over there are hundreds.
-    const { loadSkillGroups, skillEnabled } = await import("../agents/skill-groups.ts");
+    const { loadSkillGroups, skillEnabled } = await import("../context/skills/skill-groups.ts");
     const groups = loadSkillGroups(app);
     const manage = can(app, who(req), "agents.manage");
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
@@ -1706,19 +1706,19 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (who(req as never) !== OWNER) throw new HttpError(403, "只有本人能管理 Agent 自带的技能");
   };
   server.get("/api/skill-groups", async () => {
-    const m = await import("../agents/agent-skills.ts");
+    const m = await import("../context/skills/agent-skills.ts");
     return { groups: m.listSkillGroups(app), takeOver: m.takeOverStatus(app) };
   });
-  server.get("/api/skill-groups/:id", async (req) => (await import("../agents/agent-skills.ts")).readSkillGroup(app, (req.params as { id: string }).id));
+  server.get("/api/skill-groups/:id", async (req) => (await import("../context/skills/agent-skills.ts")).readSkillGroup(app, (req.params as { id: string }).id));
   server.put("/api/skill-groups/:id", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ title: z.string().max(80).optional(), description: z.string().max(2000).optional(), enabled: z.boolean().optional() }), req.body);
-    return (await import("../agents/agent-skills.ts")).organizeSkills(app, { groups: [{ id: (req.params as { id: string }).id, ...b }] }, "user");
+    return (await import("../context/skills/agent-skills.ts")).organizeSkills(app, { groups: [{ id: (req.params as { id: string }).id, ...b }] }, "user");
   });
   server.put("/api/skill-groups", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ skills: z.array(z.object({ name: z.string(), group: z.string().nullable().optional(), purpose: z.string().max(80).nullable().optional(), enabled: z.boolean().optional() })).max(1000) }), req.body);
-    return (await import("../agents/agent-skills.ts")).organizeSkills(app, { skills: b.skills }, "user");
+    return (await import("../context/skills/agent-skills.ts")).organizeSkills(app, { skills: b.skills }, "user");
   });
   server.put("/api/agent-skills/settings", async (req) => {
     ownerSkills(req);
@@ -1726,7 +1726,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, ...b } });
     saveConfig(next, app.home);
     Object.assign(app.config, next);
-    const m = await import("../agents/agent-skills.ts");
+    const m = await import("../context/skills/agent-skills.ts");
     // Turned on: the first sweep right away, not at the next tick.
     if (b.takeOver) await m.tickAgentSkills(app);
     return m.takeOverStatus(app);
@@ -1734,19 +1734,19 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/agent-skills/sweep", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ dryRun: z.boolean().optional() }), req.body ?? {});
-    return (await import("../agents/agent-skills.ts")).sweepNow(app, b);
+    return (await import("../context/skills/agent-skills.ts")).sweepNow(app, b);
   });
   // The skill organizer (roles/skill-organizer.md) now: the skills waiting for it, or one whole group again.
   server.post("/api/agent-skills/organize", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ group: z.string().optional() }), req.body ?? {});
-    const r = await (await import("../agents/agent-skills.ts")).queueSkillOrganize(app, b);
+    const r = await (await import("../context/skills/agent-skills.ts")).queueSkillOrganize(app, b);
     return { runId: r.id };
   });
   server.post("/api/agent-skills/restore", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ backup: z.string().optional() }), req.body ?? {});
-    const r = (await import("../agents/agent-skills.ts")).restoreAgentSkills(app, b.backup);
+    const r = (await import("../context/skills/agent-skills.ts")).restoreAgentSkills(app, b.backup);
     if (app.config.agentSkills.takeOver) {
       const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, takeOver: false } });
       saveConfig(next, app.home);
@@ -1793,7 +1793,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const userId = personalSkillEditor(req);
     // One their assistant wrote and they threw away: it is not written again by itself for a while (tools.ts save_skill scope=personal).
     const own = readPersonalSkill(app, userId, req.params.name);
-    const byAgent = (await import("../agents/personal-skills.ts")).personalSkillByAgent(app, userId, req.params.name);
+    const byAgent = (await import("../context/skills/personal-skills.ts")).personalSkillByAgent(app, userId, req.params.name);
     deletePersonalSkill(app, userId, req.params.name, "user");
     if (byAgent) {
       const { contentVersion, recordChoice } = await import("../items/choices.ts");
@@ -1807,7 +1807,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   // 数据页: who has skills of their own and how much they are used, what is worth offering to the team now, and what was offered.
   server.get("/api/skills/personal-stats", async () => {
-    const m = await import("../agents/skill-promote.ts");
+    const m = await import("../context/skills/skill-promote.ts");
     const shares = all<{ status: string; n: number }>(app.db, "select status, count(*) n from profile_proposals where kind = 'share' group by status");
     return { people: m.personalSkillStats(app).filter((p) => p.skills > 0), hints: await m.promoteHints(app), shares: Object.fromEntries(shares.map((s) => [s.status, s.n])) };
   });
@@ -2066,20 +2066,20 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Recall/effectiveness accounting for memory governance.
   server.get("/api/memory-recall-stats", async (req) => {
     const o = q(z.object({ space: z.string().optional(), includeInactive: z.coerce.boolean().optional(), sort: z.enum(["recalls", "never", "unused", "recent"]).optional() }), req.query);
-    const { recallStats, memoriesWithRecall } = await import("../memory/recall-stats.ts");
+    const { recallStats, memoriesWithRecall } = await import("../context/memory/recall-stats.ts");
     return { stats: recallStats(app, { spaceId: o.space, includeInactive: o.includeInactive }), memories: memoriesWithRecall(app, { spaceId: o.space, sort: o.sort }) };
   });
   // Shortcomings seen in daily use (answers that found nothing, corrections, failures…); owner only.
   server.get("/api/shortcomings", async (req) => {
     const days = Number((req.query as { days?: string }).days ?? 7) || 7;
-    const { shortcomings } = await import("../memory/gaps.ts");
+    const { shortcomings } = await import("../context/memory/gaps.ts");
     return shortcomings(app, { since: new Date(Date.now() - days * 86400_000).toISOString(), limit: 20 });
   });
   // The nightly dream: whether it is on, when it last looked, and how many digest experiences wait to be merged.
   server.get("/api/dream/status", async () => {
     const s = listSchedules(app).find((x) => x.id === "dream") ?? null;
     const last = one<{ id: string; status: string; created_at: string; finished_at: string | null }>(app.db, "select id, status, created_at, finished_at from runs where kind = 'dream' order by created_at desc limit 1") ?? null;
-    const { digestExperienceCount } = await import("../memory/digest-merge.ts");
+    const { digestExperienceCount } = await import("../context/memory/digest-merge.ts");
     return {
       enabled: !!s?.enabled,
       cron: s?.cron ?? null,
@@ -2141,7 +2141,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ asks: z.array(z.string()) }), req.body);
     const before = getMemory(app, id);
-    const { replaceMemoryAsks } = await import("../memory/store.ts");
+    const { replaceMemoryAsks } = await import("../context/memory/store.ts");
     const saved = replaceMemoryAsks(app, id, b.asks);
     audit(app, who(req), "memory.asks", saved.id, { before: (before.asks ?? []).length, after: (saved.asks ?? []).length });
     return { asks: saved.asks ?? [] };
@@ -4447,7 +4447,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   }
 
   server.get("/api/insights", async (req) => {
-    const { insights, insightFilters } = await import("../insights/insights.ts");
+    const { insights, insightFilters } = await import("../loops/insights/insights.ts");
     return insights(app, who(req), q(insightFilters, req.query));
   });
   server.get("/api/pairing/display", async () => {
@@ -4455,40 +4455,40 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return { labels: PAIR_LABELS, commands: PAIR_COMMAND_ALIASES };
   });
   server.get("/api/insights/pairing", async (req) => {
-    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
-    const { pairingInsights } = await import("../insights/pairing.ts");
+    const { normalizeFilters, insightFilters } = await import("../loops/insights/insights.ts");
+    const { pairingInsights } = await import("../loops/insights/pairing.ts");
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true }), req.query));
     return pairingInsights(app, f.start, f.end);
   });
   server.get("/api/insights/search-funnel", async (req) => {
-    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
-    const { searchFunnel } = await import("../insights/search-funnel.ts");
+    const { normalizeFilters, insightFilters } = await import("../loops/insights/insights.ts");
+    const { searchFunnel } = await import("../loops/insights/search-funnel.ts");
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
     const scope = accessibleSpaces(app, who(req));
     if (f.space && scope && !scope.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
     return searchFunnel(app, { from: f.start, to: f.end, spaces: f.space ? [f.space] : scope, ...(who(req) === OWNER ? {} : { userId: who(req) }) });
   });
   server.get("/api/insights/search-misses", async (req) => {
-    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
-    const { searchMisses } = await import("../insights/search-funnel.ts");
+    const { normalizeFilters, insightFilters } = await import("../loops/insights/insights.ts");
+    const { searchMisses } = await import("../loops/insights/search-funnel.ts");
     const o = q(insightFilters.pick({ from: true, to: true }).extend({ limit: z.coerce.number().int().min(1).max(200).default(50) }), req.query);
     const f = normalizeFilters(app, o);
     return searchMisses(app, { from: f.start, to: f.end, limit: o.limit });
   });
   server.get("/api/insights/knowledge-gaps", async (req) => {
-    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
+    const { normalizeFilters, insightFilters } = await import("../loops/insights/insights.ts");
     const { knowledgeGaps } = await import("../wiki/miss-leads.ts");
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
     return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
   });
   server.get("/api/insights/records", async (req) => {
-    const { insightRecords, insightFilters } = await import("../insights/insights.ts");
+    const { insightRecords, insightFilters } = await import("../loops/insights/insights.ts");
     const o = q(insightFilters.extend({ metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0) }), req.query);
     return insightRecords(app, who(req), o, o.metric, o.offset);
   });
   // One number taken apart for the data page's drawer: by day, by scene / agent / space / model / who / where, and its records.
   server.get("/api/insights/breakdown", async (req) => {
-    const { insightBreakdown, insightFilters } = await import("../insights/insights.ts");
+    const { insightBreakdown, insightFilters } = await import("../loops/insights/insights.ts");
     const o = q(insightFilters.extend({
       metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0), q: z.string().max(200).optional(),
       pick: z.union([z.string().max(400), z.array(z.string().max(400)).max(7)]).optional(),
@@ -4496,7 +4496,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return insightBreakdown(app, who(req), o, o.metric, { picks: o.pick === undefined ? [] : [o.pick].flat(), q: o.q, offset: o.offset });
   });
   server.get("/api/insights/export", async (req, reply) => {
-    const { exportInsights, insightFilters } = await import("../insights/insights.ts");
+    const { exportInsights, insightFilters } = await import("../loops/insights/insights.ts");
     const o = q(insightFilters.extend({ format: z.enum(["md", "csv"]).default("md") }), req.query);
     return reply.header("content-disposition", `attachment; filename="insights.${o.format}"`).type(o.format === "csv" ? "text/csv; charset=utf-8" : "text/markdown; charset=utf-8").send(exportInsights(app, who(req), o, o.format));
   });
@@ -4592,7 +4592,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     let access = settingsAccess(req);
     const proposed = changedSettings(app.config, next, access.edit, access.owner);
     if (proposed.assistant?.includes("studies.envs")) {
-      await (await import("../studies/envs.ts")).checkEnvPeers(app, next.studies.envs);
+      await (await import("../loops/studies/envs.ts")).checkEnvPeers(app, next.studies.envs);
       next = parseNext();
       access = settingsAccess(req);
       changedSettings(app.config, next, access.edit, access.owner);
