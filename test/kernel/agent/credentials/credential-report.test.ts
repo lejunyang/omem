@@ -1,0 +1,288 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CredentialCommand, CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
+import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { commandGateDir, gatePaths } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { credentialHold, registerCredential, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { beginCommandTurn, callTool, issueToolToken, revokeToolToken, toolContextForToken, trackCommandTurns } from "../../../../src/agents/tools.ts";
+import { all, run } from "../../../../src/core/db.ts";
+import { createUser } from "../../../../src/core/users.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
+import { testApp } from "../../../helpers.ts";
+
+// A company command line in the shape of the case that started this: plain-text errors, a JSON preview spread
+// over several lines under a status line, an apply link in a field no declaration names.
+const name = "sample-cli", kind = "fixture:account", url = "https://apply.example.test/flow?id=42";
+const read = ["show", "--item", "a-1"], write = ["edit", "--project", "sample"];
+const deniedText = `✗ HTTP 400\n{\n  "code": 40003,\n  "msg": "no permission",\n  "approval_url": "${url}"\n}\n`;
+const loginText = "✗ 缺少 sample browser session，请先执行：sample-cli auth login --session --auto\n";
+let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>>;
+let token: string, runId: string, ownerHome: string, drop: () => void;
+const verify = vi.fn<NonNullable<CredentialDef["precheck"]>>();
+const waitingLogin: CredentialDef["login"] = (ctx, show) => {
+  show({ url: "https://example.test/login" });
+  return new Promise((_, reject) => ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true }));
+};
+
+beforeEach(async () => {
+  ownerHome = mkdtempSync(join(tmpdir(), "credential-report-owner-"));
+  vi.stubEnv("HOME", ownerHome);
+  vi.stubEnv("USERPROFILE", ownerHome);
+  app = testApp();
+  createUser(app, { id: "reader", name: "用户" });
+  mkdirSync(accountHome(app, "reader"), { recursive: true });
+  run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('reader',?,'logged-in',?)", kind, JSON.stringify({ scope: "self" }));
+  runId = createRun(app, { kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
+  token = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set(["report_command_trouble"]) });
+  verify.mockReset().mockResolvedValue({ allowed: true, verifiedRead: true });
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"],
+      resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
+  }, () => ({}), app);
+  commandGateDir(app);
+  // The owner's login answers whatever it is asked.
+  const bin = join(app.home, "bin-fixtures");
+  mkdirSync(bin);
+  const win = process.platform === "win32", program = win ? name + ".cjs" : name;
+  writeFileSync(join(bin, program), `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+const login = path.join(process.env.HOME, ".sample", "fixture-account");
+if (process.env.FAIL_TEXT) { process.stderr.write(process.env.FAIL_TEXT); process.exit(1); }
+console.log(JSON.stringify({ args: process.argv.slice(2), login: fs.existsSync(login) ? fs.readFileSync(login, "utf8") : null }));
+`, { mode: 0o755 });
+  if (win) writeFileSync(join(bin, name + ".cmd"), `@node "%~dp0\\${program}" %*\r\n`);
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+});
+afterEach(async () => {
+  stopCredentialLogins(); revokeToolToken(token); drop(); vi.unstubAllEnvs();
+  await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true });
+  rmSync(ownerHome, { recursive: true, force: true });
+});
+
+/** What the command wrapper sends when a command it ran on the member's own login ends. */
+async function outcome(args: string[], code: number, output: string, auth = token) {
+  const r = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + auth },
+    payload: { command: name, args, code, output } });
+  return r.json();
+}
+async function report(args: string[], extra: Record<string, unknown>, auth = token) {
+  const ctx = toolContextForToken(app, auth)!;
+  return callTool(ctx, "report_command_trouble", { command: name, args, why: "输出写着 no permission", ...extra });
+}
+const notes = () => all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'reader' order by at, rowid");
+
+it("成员的只读命令输出纯文本的没权限：提示可以报告；报告后发申请链接，按兜底用本人的登录重查并把结果交回", async () => {
+  app.config.credentials.ownerFallback = true;
+  const failed = await outcome(read, 1, deniedText);
+  expect(failed.reason).toBe("failed");
+  expect(failed.notice).toContain("report_command_trouble");
+  const out = await report(read, { kind: "denied", apply_url: url });
+  expect(out.isError, out.text).toBe(false);
+  expect(out.text).toContain("申请链接：" + url);
+  expect(out.text).toContain("这次用主人的示例账号运行");
+  expect(out.text).toContain("sample-owner");
+  const sent = notes().filter((n) => n.title.includes("没有这个资源的权限"));
+  expect(sent).toHaveLength(1);
+  expect(sent[0].body).toContain(url);
+  expect(all(app.db, "select 1 from audit_events where action = 'credentials.command'")).toHaveLength(1);
+  expect(all(app.db, "select 1 from run_events where run_id = ? and data like '%Agent 报告%没有权限%'", runId)).toHaveLength(1);
+  // The newest run of the same command is now the owner's, which answered.
+  expect((await report(read, { kind: "denied" })).text).toContain("成功");
+});
+
+it("经命令垫片运行的命令以纯文本报错：垫片在输出末尾加一行 [omem] 说明可以报告，报告认得这次执行", async () => {
+  const p = spawn(process.execPath, [gatePaths(app.home).script, name, ...read], { env: { ...process.env, FAIL_TEXT: loginText, OMEM_URL: app.baseUrl, OMEM_TOKEN: token } });
+  let err = "";
+  p.stderr.on("data", (d) => err += d);
+  const code = await new Promise((resolve) => p.once("close", resolve));
+  expect(code).toBe(1);
+  expect(err).toContain(loginText);
+  expect(err).toMatch(/\[omem\] 这条命令失败了。.*report_command_trouble/);
+  const out = await report(read, { kind: "no_login", why: "输出写着缺少 browser session" });
+  expect(out.isError, out.text).toBe(false);
+  expect(credentialHold(app, "reader", kind).state).toBe("expired");
+});
+
+it("能定位资源时记下没权限和申请链接，按出借设置预检本人后用他的登录重查", async () => {
+  const args = ["show", "--project", "sample"];
+  await outcome(args, 1, deniedText);
+  const out = await report(args, { kind: "denied", apply_url: url });
+  expect(out.isError, out.text).toBe(false);
+  expect(knownAccess(app, kind, "project:sample", "reader")).toMatchObject({ allowed: 0, apply_url: url });
+  expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), { resource: "project:sample", user: "owner", command: { name, args } });
+  expect(out.text).toContain("sample-owner");
+});
+
+it("输出里没有的链接不采用；没运行过、成功了、已被插件认出的执行都不能报告；访客不能用", async () => {
+  await outcome(["show", "--project", "sample"], 1, deniedText);
+  const made = "https://elsewhere.example.test/apply";
+  const out = await report(["show", "--project", "sample"], { kind: "denied", apply_url: made });
+  expect(out.isError, out.text).toBe(false);
+  expect(out.text).toContain("没有采用");
+  expect(out.text).not.toContain(made);
+  expect(knownAccess(app, kind, "project:sample", "reader")?.apply_url).toBeNull();
+  // A command this run never ran with these arguments: the recent ones are listed so the agent can copy them.
+  const none = await report(["show", "--project", "other"], { kind: "denied" });
+  expect(none.isError).toBe(true);
+  expect(none.text).toContain("omem 没看到这条命令的执行");
+  expect(none.text).toContain("最近运行过的");
+  expect(none.text).toContain("show --project sample");
+  await outcome(read, 0, "{\"ok\":true}");
+  expect((await report(read, { kind: "denied" })).text).toContain("成功");
+  // The plugin's own patterns still decide first, and that execution is already handled.
+  const declared = await outcome(write, 7, JSON.stringify({ code: "DENIED", url }));
+  expect(declared).toMatchObject({ reason: "denied", applyUrl: url });
+  expect((await report(write, { kind: "denied" })).text).toContain("已经按插件的判断处理");
+  const guest = issueToolToken({ actor: "agent", role: "guest", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set(["report_command_trouble"]) });
+  try {
+    await outcome(["show", "--project", "x"], 1, deniedText);
+    const refused = await report(["show", "--project", "x"], { kind: "denied" }, guest);
+    expect(refused.isError).toBe(true);
+  } finally { revokeToolToken(guest); }
+});
+
+it("报告没登录：标成过期；对话里的运行由 omem 替他发起登录，授权后接着做", async () => {
+  const thread = createThread(app, { spaceId: "personal-reader", channel: "web", userId: "reader" });
+  const chat = createRun(app, { kind: "ask", spaceId: "personal-reader", title: "查一下", input: { conversationId: thread.id }, userId: "reader" }).id;
+  const talk = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId: chat, spaceId: "personal-reader", spaces: [], tools: new Set(["report_command_trouble"]) });
+  try {
+    expect((await outcome(write, 1, loginText, talk)).notice).toContain("report_command_trouble");
+    expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+    const out = await report(write, { kind: "no_login", why: "输出写着缺少 browser session，请先登录" }, talk);
+    expect(out.isError, out.text).toBe(false);
+    expect(out.text).toContain("已按没登录处理");
+    expect(out.text).toContain("授权完成后这段对话会自动接着做");
+    expect(credentialWaits(app, "reader", kind)).toHaveLength(1);
+    // The login omem started for him: the card carries the official link.
+    await vi.waitFor(() => expect(all(app.db, "select 1 from notifications where user_id = 'reader' and link = 'https://example.test/login'")).toHaveLength(1));
+  } finally { revokeToolToken(talk); }
+});
+
+it("报告登录过期：没有对话的运行只提醒，不替他发起登录", async () => {
+  await outcome(read, 1, "✗ session expired, run: sample-cli auth login\n");
+  const out = await report(read, { kind: "expired", why: "输出写着 session expired" });
+  expect(out.text).toContain("已按登录过期处理");
+  expect(credentialHold(app, "reader", kind).state).toBe("expired");
+  expect(credentialWaits(app, "reader", kind)).toHaveLength(0);
+  expect(notes().map((n) => n.title)).toEqual(["示例账号 登录过期了"]);
+});
+
+it("只有 Agent 说登录过期、插件的登录检查说有效：不标过期、不发登录通知，告诉 Agent 失败另有原因", async () => {
+  const check = vi.fn(async () => ({ state: "ok" as const, user: "reader@example.test" }));
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify, check,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"],
+      resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
+  }, () => ({}), app);
+  // A tool's own cached token lapsed; the account's login is fine.
+  await outcome(read, 1, "✗ token invalid for codebase, please re-run auth\n");
+  const out = await report(read, { kind: "expired", why: "输出写着 token invalid" });
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(out.text).toContain("刚检查过登录，是有效的");
+  expect(out.text).toContain("不是登录过期");
+  expect(out.text).not.toContain("已按登录过期处理");
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(notes()).toEqual([]);
+  // The check saying it is gone: handled as reported.
+  check.mockResolvedValueOnce({ state: "expired" } as never);
+  await outcome(read, 1, "✗ session expired, run: sample-cli auth login\n");
+  expect((await report(read, { kind: "expired", why: "输出写着 session expired" })).text).toContain("已按登录过期处理");
+  expect(credentialHold(app, "reader", kind).state).toBe("expired");
+});
+
+it("写命令报告没权限：不自动重跑；原样再跑同一条命令时请本人在卡片上批准", async () => {
+  app.config.credentials.ownerFallback = true;
+  await outcome(write, 1, deniedText);
+  const out = await report(write, { kind: "denied", apply_url: url });
+  expect(out.text).toContain("原样再运行同一条命令");
+  expect(out.text).toContain("没有自动重查");
+  // One report per execution.
+  expect((await report(write, { kind: "denied" })).text).toContain("已经报告过了");
+  const pending = server.inject({ method: "POST", url: "/api/command-gate", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: write, cwd: app.home, credentialExecution: true } });
+  let card: ReturnType<typeof listAsks>[number] | undefined;
+  await vi.waitFor(() => { card = listAsks(app, { userId: "owner", status: "pending" })[0]; expect(card?.handler).toBe("credential-owner-write"); });
+  await answerAsk(app, card!.id, { by: "owner", choice: 1 });
+  expect((await pending).json()).toMatchObject({ decision: "deny" });
+});
+
+it("Agent 后端在两轮之间自己跑的登记命令：不提供登录、不判结果，也不叫人登录", async () => {
+  trackCommandTurns(token);
+  const gate = await server.inject({ method: "POST", url: "/api/command-gate", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: read, cwd: app.home, credentialExecution: true } });
+  expect(gate.json()).toMatchObject({ decision: "deny" });
+  expect(gate.json().message).toContain("两轮之间");
+  expect(await outcome(read, 1, "✗ session expired, run: sample-cli auth login\n")).toEqual({});
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(notes()).toEqual([]);
+  // Inside a turn the same command is the agent's work again.
+  const end = beginCommandTurn(token)!;
+  try {
+    await outcome(read, 1, "✗ session expired, run: sample-cli auth login\n");
+    expect((await report(read, { kind: "expired", why: "输出写着 session expired" })).text).toContain("已按登录过期处理");
+  } finally { end(); }
+});
+
+/** The fixture again, its command also judged by the plugin's own code (`outcome`). */
+function withHook(hook: NonNullable<CredentialCommand["outcome"]>) {
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], outcome: hook,
+      resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
+  }, () => ({}), app);
+}
+
+it("插件的 outcome 认出纯文字的没权限：和声明认出的一样记下没权限和申请链接、按出借设置重查，不用 Agent 报告", async () => {
+  const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>((call) =>
+    /no permission/.test(call.output) ? { reason: "denied", applyUrl: /"approval_url": "([^"]+)"/.exec(call.output)?.[1] } : null);
+  withHook(hook);
+  const args = ["show", "--project", "sample"];
+  const failed = await outcome(args, 1, deniedText);
+  expect(failed).toMatchObject({ reason: "denied", applyUrl: url });
+  expect(!!failed.retryDenied).toBe(app.config.credentials.lending !== "off");
+  expect(hook).toHaveBeenCalledWith(expect.objectContaining({ command: name, argv: args, code: 1, holder: "reader", member: "reader", output: deniedText }), expect.anything());
+  expect(knownAccess(app, kind, "project:sample", "reader")).toMatchObject({ allowed: 0, apply_url: url });
+  expect((await report(args, { kind: "denied" })).text).toContain("已经按插件的判断处理");
+});
+
+it("插件的 outcome 和声明的 outcomes 都有答案时听插件的；插件没意见时声明照旧", async () => {
+  withHook((call) => call.code === 7 ? { reason: "ok" } : null);
+  expect(await outcome(write, 7, JSON.stringify({ code: "DENIED", url }))).toEqual({});
+  expect(await outcome(write, 3, JSON.stringify({ code: "DENIED", url }))).toMatchObject({ reason: "denied", applyUrl: url });
+  // A hook that throws is no opinion.
+  withHook(() => { throw new Error("坏了"); });
+  expect(await outcome(write, 3, JSON.stringify({ code: "DENIED", url }))).toMatchObject({ reason: "denied", applyUrl: url });
+});
+
+it("Agent 报告后插件不同意：不按报告处理，把插件的判断告诉 Agent", async () => {
+  withHook((call) => call.reported ? { reason: "failed", why: "参数 --item 写错了" } : null);
+  expect((await outcome(read, 1, deniedText)).reason).toBe("failed");
+  const out = await report(read, { kind: "denied", apply_url: url });
+  expect(out.isError, out.text).toBe(false);
+  expect(out.text).toContain("判断不是没登录、登录过期或没权限：参数 --item 写错了");
+  expect(out.text).toContain("没有按“没有权限”处理");
+  expect(notes()).toHaveLength(0);
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect((await report(read, { kind: "denied" })).text).toContain("已经报告过了");
+});
+
+it("Agent 报告没权限、插件看了改判登录过期：按插件的判断处理", async () => {
+  const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>((call) => call.reported ? { reason: "expired" } : null);
+  withHook(hook);
+  await outcome(read, 1, "✗ token invalid\n");
+  const out = await report(read, { kind: "denied", why: "输出写着 token invalid" });
+  expect(out.text).toContain("判断是登录过期（你报告的是没有权限）");
+  expect(credentialHold(app, "reader", kind).state).toBe("expired");
+  expect(hook).toHaveBeenLastCalledWith(expect.objectContaining({ reported: { kind: "denied", why: "输出写着 token invalid" } }), expect.anything());
+});

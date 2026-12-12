@@ -9,12 +9,12 @@ import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
 import { redactReportPaths, renderDiffReport, type DiffResult, type SegmentResult } from "./sql-pg-diff.ts";
 
 export const DIFF_BATCHES = [
-  ["test/miss-scout.test.ts","test/pending.test.ts","test/rules.test.ts","test/sql-pg-diff-cases.test.ts","test/sql-pg-semantic-cases.test.ts"],
-  ["test/sql-dynamic-read-gaps.test.ts","test/sql-dynamic-read-lists.test.ts","test/sql-dynamic-navigation.test.ts"],
-  ["test/long-tasks.test.ts","test/reply-outcomes.test.ts","test/loops/flows/flow-signals.test.ts","test/loops/insights/learning-digest.test.ts"],
+  ["test/context/wiki/miss-scout.test.ts","test/context/items/pending.test.ts","test/loops/rules/rules.test.ts","test/kernel/db/postgres/sql-pg-diff-cases.test.ts","test/kernel/db/postgres/sql-pg-semantic-cases.test.ts"],
+  ["test/kernel/db/coverage/sql-dynamic-read-gaps.test.ts","test/kernel/db/coverage/sql-dynamic-read-lists.test.ts","test/kernel/db/coverage/sql-dynamic-navigation.test.ts"],
+  ["test/loops/supervise/long-tasks.test.ts","test/loops/improve/reply-outcomes.test.ts","test/loops/flows/flow-signals.test.ts","test/loops/insights/learning-digest.test.ts"],
   ["test/loops/mocks/mocks-store.test.ts","test/kernel/agent/credentials/credentials.test.ts","test/kernel/agent/credentials/credential-sharing.test.ts"],
-  ["test/context/profiles/profiles.test.ts","test/spaces.test.ts","test/users.test.ts"],
-  ["test/source-duplicates.test.ts","test/progress.test.ts","test/supervisor.test.ts"],
+  ["test/context/profiles/profiles.test.ts","test/kernel/identity/spaces.test.ts","test/kernel/identity/users.test.ts"],
+  ["test/context/sources/source-duplicates.test.ts","test/loops/chat/progress.test.ts","test/loops/supervise/supervisor.test.ts"],
 ];
 interface StaticResult { category: string; translation?: { warnings: Array<{rule:string}> } }
 export interface BatchResult { results: SegmentResult[]; reads: DiffResult[]; tests: string[]; snapshots: number; durationMs: number; skipped: string[] }
