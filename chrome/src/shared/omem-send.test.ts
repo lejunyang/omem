@@ -9,8 +9,8 @@ import {
   type NodeLike,
   pickAttributes,
   summarizeChildren
-} from "./element-context";
-import { buildClip } from "./pick-clip";
+} from "./pick/element-context";
+import { buildClip } from "./pick/pick-clip";
 
 // ---------- 假 DOM：只实现 element-context 用到的接口 ----------
 type FakeElement = ElementLike & { childNodes: NodeLike[]; children: FakeElement[] };

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { HOOK_EVENT_BODY, HOOK_EVENT_READY, HOOK_EVENT_RECORDING, HOOK_RECORDING_SYNC } from "../shared/page-hook-protocol.ts";
+import { HOOK_EVENT_BODY, HOOK_EVENT_READY, HOOK_EVENT_RECORDING, HOOK_RECORDING_SYNC } from "../shared/network/page-hook-protocol.ts";
 
 const pending = () => { let resolve!: (value: unknown) => void; const promise = new Promise(resolvePromise => { resolve = resolvePromise; }); return { promise, resolve }; };
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });

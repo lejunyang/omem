@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { SendState } from "./use-clip-send";
+import type { SendState } from "./pick/use-clip-send";
 
 // 发送以后底部那一条：正在发、失败、记进演示、存成材料、问 omem（等回答 → 回答的前 600 字）。
 // 「选择」「诊断」两页共用（use-clip-send.ts）。clear 由页面决定清什么（输入框、去掉的条目），这里只负责发出事件。

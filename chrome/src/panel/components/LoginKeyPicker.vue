@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import UiBadge from "../../shared/ui/UiBadge.vue";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
+import UiBadge from "../../shared/ui/feedback/UiBadge.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
 import { KEEP_AREAS, keepFromSelection, keepSize, pickKey, type KeepArea, type PickRow } from "../login-settings-view";
 import type { LoginKeep } from "../../../../src/remote/browser-login-contract.ts";
 

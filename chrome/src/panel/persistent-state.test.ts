@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDeviceProfile, DEFAULT_DEVICE_PROFILES, DEVICE_PROFILE_STORAGE_KEY } from "../shared/device-emulation";
+import { createDeviceProfile, DEFAULT_DEVICE_PROFILES, DEVICE_PROFILE_STORAGE_KEY } from "../shared/device/device-emulation";
 import { loadDeviceProfilesFromStorage, loadFilterPresetsFromStorage, PRESET_STORAGE_KEY } from "./persistent-state";
 
 describe("persistent state", () => {

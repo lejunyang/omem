@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
 import { startBridgeFixture } from "./bridge-fixture.ts";
-import type { BrowserResult } from "../src/shared/bridge-protocol.ts";
+import type { BrowserResult } from "../src/shared/bridge/bridge-protocol.ts";
 
 /** 真实 omem 的 HTTP 服务与运行工具令牌；运行只是一条测试记录，不创建或启动 Agent。 */
 const runRealReplay: BrowserCommand<[], void> = async ctx => {

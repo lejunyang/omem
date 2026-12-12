@@ -79,7 +79,7 @@ DevTools 里的「omem」面板，左边一列导航，底部是 CDP 增强开�
 | popup | 总开关和场景下拉 |
 | 管理页「Mock 集」 | 能读到的全部集；本地集存到 omem；导入、导出 JSON；删除 |
 
-运行状态（选了哪个集和场景、流程走到哪、临时覆盖）属于标签页，不存进集；三处读的是同一份（`src/shared/use-mock-tab.ts`，后台 `omem-mock:command`）。代码：侧边栏 `src/sidepanel/MockPanel.vue` 和 `use-mock-assist.ts`，DevTools `src/panel/components/mock/` 和 `use-mock-editor.ts`，popup `src/popup/use-mock-switch.ts`，管理页 `src/options/MockSetsSection.vue`，界面共用的纯函数 `src/shared/mock-view.ts`。执行、同步、消息和边界见 [docs/changes/mock-sets/design.md](docs/changes/mock-sets/design.md)；e2e `e2e/mock-ui.e2e.test.ts`、`e2e/panel-mock.e2e.test.ts`、`e2e/mock-sets.e2e.test.ts`。
+运行状态（选了哪个集和场景、流程走到哪、临时覆盖）属于标签页，不存进集；三处读的是同一份（`src/shared/mock/panel/use-mock-tab.ts`，后台 `omem-mock:command`）。代码：侧边栏 `src/sidepanel/mock/MockPanel.vue` 和 `src/sidepanel/mock/use-mock-assist.ts`，DevTools `src/panel/components/mock/` 和 `use-mock-editor.ts`，popup `src/popup/use-mock-switch.ts`，管理页 `src/options/MockSetsSection.vue`，界面共用的纯函数 `src/shared/mock/panel/mock-view.ts`。执行、同步、消息和边界见 [docs/changes/mock-sets/design.md](docs/changes/mock-sets/design.md)；e2e `e2e/mock-ui.e2e.test.ts`、`e2e/panel-mock.e2e.test.ts`、`e2e/mock-sets.e2e.test.ts`。
 
 旧的“组 + 规则”已经没有界面：存着的两个键（`omem.mockRules`、`omem.mockGroups`）在扩展安装或更新时删掉，不迁移。
 
@@ -90,7 +90,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 - **打开**：popup 顶部的「打开侧边栏」、`Alt+Shift+S`，或页面里「选择」工具条上的「侧边栏」（落在「选择」页）。快捷键可在 `chrome://extensions/shortcuts` 改。
 - **连接行**：点连接名弹出快速切换（几条连接和「管理连接」）；连接的添加、登录、改名、删除在管理页。还没有连接时点它直接打开管理页。
 - **停在哪一页**：记住上次停的那一页（`chrome.storage.local` 的 `omem.sidepanel.view`）；正在录制时打开先显示「录制」；从页面工具条打开时显示「选择」。
-- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的材料、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 材料 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查（管理页可以改成“侧边栏关着也查”，有内容时在工具栏图标上按标签页标个数；录制中不标，REC 优先）；非 http(s) 页面、无痕窗口、搜索结果页（可关）和管理页里排除的站点不查（`chrome.storage.local` 的 `omem.here.settings`，`src/shared/here-settings.ts`）；没同意过的站点也不查，「这一页」那一条换成询问（「这个站点可以」「所有网站都可以」「这个站点不查」，`src/sidepanel/HereConsent.vue`），排除赢过同意；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
+- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的材料、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 材料 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查（管理页可以改成“侧边栏关着也查”，有内容时在工具栏图标上按标签页标个数；录制中不标，REC 优先）；非 http(s) 页面、无痕窗口、搜索结果页（可关）和管理页里排除的站点不查（`chrome.storage.local` 的 `omem.here.settings`，`src/shared/here/here-settings.ts`）；没同意过的站点也不查，「这一页」那一条换成询问（「这个站点可以」「所有网站都可以」「这个站点不查」，`src/sidepanel/here/HereConsent.vue`），排除赢过同意；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/here/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `src/shared/here/page-context.test.ts`）、`src/sidepanel/here/HereRow.vue`、`src/sidepanel/here/HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
 - **加一页**：`src/sidepanel/pages.ts` 加一个条目（id、标题、图标、组件、要不要常驻），写一个页面组件；需要导航上的数量或状态点就 `emit("status", …)`。导航是六格等分（图标在上、字在下），不到六页时按六格的宽度靠左排；不要放点不开的占位页。打开侧边栏的消息是 `omem-side:open`（可带 `view`），代码在 `src/shared/sidepanel.ts`、`src/background/sidepanel-service.ts`。
 
 ## 界面组件和截图检查
@@ -98,7 +98,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 新界面一律用 `src/shared/ui/` 的组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），不用浏览器原生的 select、checkbox、radio 和 `window.confirm`。token 在 `src/shared/ui/tokens.css`，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对两边）。页面先引入 `shared/ui/base.css`，最外层放一个 `UiDialogHost`。设计在 [docs/changes/surfaces/design.md](docs/changes/surfaces/design.md)。
 
 - **组件一览**：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/ui-gallery.html`（`?theme=dark` 看深色），不打进扩展。
-- **页面浮层**：注入网页的界面（「选择」的工具条和样式卡、录制的控制条和红框）不能用 Vue 组件，一律用 `src/inject/overlay-kit.ts`：它建一个 `omem-` 开头的宿主和 Shadow DOM，把 `tokens.css` 构建时换到 `:host` 上（颜色和其余界面一样，深浅跟着系统），带按钮、分段、勾选、标签、框这些样式，截图前 `hideForCapture` 藏起同一页上所有浮层的工具条一类，`highlightElement`（高亮一个元素并配一句话）和 `markRegion`（虚线框加小胶囊）两个现成画法（「观察」的标记用的是后者，「助手在操作」的高亮用前者）；助手正在操作的标签页顶上另有一个胶囊（`inject/agent-capsule-view.ts`：第几步、暂停、停下，后台 `agent-capsule-service.ts` 按任务状态画和撤）。演示页 `http://127.0.0.1:5173/overlay-demo.html?agent=1`（`?bg=dark` 换深色网页）。
+- **页面浮层**：注入网页的界面（「选择」的工具条和样式卡、录制的控制条和红框）不能用 Vue 组件，一律用 `src/inject/overlay/overlay-kit.ts`：它建一个 `omem-` 开头的宿主和 Shadow DOM，把 `tokens.css` 构建时换到 `:host` 上（颜色和其余界面一样，深浅跟着系统），带按钮、分段、勾选、标签、框这些样式，截图前 `hideForCapture` 藏起同一页上所有浮层的工具条一类，`highlightElement`（高亮一个元素并配一句话）和 `markRegion`（虚线框加小胶囊）两个现成画法（「观察」的标记用的是后者，「助手在操作」的高亮用前者）；助手正在操作的标签页顶上另有一个胶囊（`src/inject/actuator/agent-capsule-view.ts`：第几步、暂停、停下，后台 `src/background/actuator/agent-capsule-service.ts` 按任务状态画和撤）。演示页 `http://127.0.0.1:5173/overlay-demo.html?agent=1`（`?bg=dark` 换深色网页）。
 - **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,popup,panel]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），popup 按 360 宽截在线、切换登录态、没连上且正在录制三种，DevTools 面板按 1280×600 截各页、再按 560 宽截两页，页面浮层在一张假的商家后台（`src/overlay-demo.html`，浅色、深色网页各一组）上真的选择、真的录制，居中模拟器按 1280 和 640 宽，最后截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。Mock 的几张（侧边栏 `side-mock-*`、DevTools `panel-mock-*`、`popup-mock`、`admin-mocks-*`）在 `scripts/shots-mock.mjs`：假 omem 上一个演示集，一个用 route 接住的假网站 `shop.example.test`。
 
 ## 选择
@@ -119,7 +119,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 
 侧边栏的「诊断」页跟着当前标签页：导航上的红色数字是这一页攒了几条（切标签页、出新的错时更新），列表按时间倒序，同一处异常合成一条带 ×N，点开看调用栈（自己的代码在前，依赖库折成一行）和出错处前后几行；不想带上的点 × 去掉，可以撤销；超过 20 条的更早的折起来；同一个标签页里同源换页后，上一页的失败请求折到“上一页的”一组（默认收起）；浏览器自己拿 `/favicon.ico` 失败不算。底部写一句话（可以不写）、「带上截图」，「问 omem」「存为材料」，演示中是「记进演示」；发送时重新取一次快照（含截图），剔掉去掉的条目。站点没授权时顶上一条说明和「授权这个站点」，console 没开时列表下面有开关。popup 的报错胶囊用 `omem-side:open` 带 `view: "diagnostic"` 落到这一页。
 
-代码：`src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`（跟着标签页、合并刷新、去掉和撤销）、`src/shared/diagnostic-view.ts`（列表、合并、剔除、栈和片段，单元测试 `diagnostic-view.test.ts`）；发送和「选择」页共用 `src/sidepanel/use-clip-send.ts`、`SendResult.vue`。e2e `e2e/diagnostic-panel.e2e.test.ts`（真实 omem）。消息、返回类型和权限提示见[诊断接入说明](docs/changes/diagnostics/design.md)。
+代码：`src/sidepanel/diagnostics/DiagnosticPanel.vue`、`src/sidepanel/diagnostics/use-diagnostic.ts`（跟着标签页、合并刷新、去掉和撤销）、`src/shared/diagnostics/diagnostic-view.ts`（列表、合并、剔除、栈和片段，单元测试 `src/shared/diagnostics/diagnostic-view.test.ts`）；发送和「选择」页共用 `src/sidepanel/pick/use-clip-send.ts`、`SendResult.vue`。e2e `e2e/diagnostic-panel.e2e.test.ts`（真实 omem）。消息、返回类型和权限提示见[诊断接入说明](docs/changes/diagnostics/design.md)。
 
 ## 管理页
 
@@ -130,10 +130,10 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 | omem 连接 | 连接列表（用这条、重新登录、改名、删除）、默认发到的空间、添加连接（本机 / 远程地址 / 配对的设备） |
 | 允许助手使用的站点 | 主机模式名单（`*.example.test`、`localhost:5173`，不收协议和路径），`chrome.storage.local` 的 `omem.assistant.sites`。通道、执行器和请求判定共用硬闸；名单为空时不登记、不轮询 |
 | 这一页、诊断和观察 | 「这一页」侧边栏关着也查、所有网站都查、同意过的站点、搜索结果页不查、排除的站点（`omem.here.settings`）；诊断的 console 采集（`omem.diagnostic.console`，和诊断页里的开关同一个）；侧边栏关着时也显示观察的标记（`omem.watch.overlay`） |
-| Mock 集 | 本人能读到的集（omem 上的、只在这台浏览器的），本地集“存到 omem”（选空间）、导出 JSON、删除；导入 JSON 先校验，过了建成本地集。后台 `omem-mock:library`（`src/background/mock-library-service.ts`） |
+| Mock 集 | 本人能读到的集（omem 上的、只在这台浏览器的），本地集“存到 omem”（选空间）、导出 JSON、删除；导入 JSON 先校验，过了建成本地集。后台 `omem-mock:library`（`src/background/mock/mock-library-service.ts`） |
 | 其他 | 录制时网页上的控制条和红框（`omem.record.overlay`）、CDP 增强开关、快捷键（只读，去 `chrome://extensions/shortcuts` 改）、版本 |
 
-代码在 `src/options/`；主机模式的校验和匹配 `src/shared/host-patterns.ts`，名单和设置的模型 `assistant-sites.ts`、`here-settings.ts`、`record-overlay.ts`、`watch-overlay.ts`（单元测试 `host-patterns.test.ts`、`record-overlay.test.ts`、`watch-view.test.ts`）。e2e `e2e/admin.e2e.test.ts`。
+代码在 `src/options/`；主机模式的校验和匹配 `src/shared/host-patterns.ts`，名单和设置的模型 `src/shared/bridge/assistant-sites.ts`、`src/shared/here/here-settings.ts`、`src/shared/recording/record-overlay.ts`、`src/shared/watch/watch-overlay.ts`（单元测试 `host-patterns.test.ts`、`src/shared/recording/record-overlay.test.ts`、`src/shared/watch/watch-view.test.ts`）。e2e `e2e/admin.e2e.test.ts`。
 
 ## 观察
 
@@ -144,14 +144,14 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 - **页面上的标记**：侧边栏开着时，被观察的那一块画虚线框和小胶囊（标签和状态点），点胶囊回到侧边栏那一条；管理页可以改成侧边栏关着也显示。标记不进任何截图，也不会被录制记成操作。「这一页」那一行和 popup 也写“观察 N”。
 - **检查**：页面关掉后可以跳过，也可以用一个后台标签页加载，最多等 15 秒，读完关闭。没有站点权限时等你授权；跳过和没权限都不计次数。连续三次找不到元素就标为失效，「重新选一块」在原页面上换一块、恢复检查。断线期间保留每项最新一次变化，连接恢复后补报。
 
-代码：后台 `src/background/watch-*.ts`，表单 `src/inject/watch-form.ts`，标记 `src/inject/watch-marks.ts`、`src/background/watch-marks.ts`，侧边栏 `src/sidepanel/WatchPanel.vue`；约定在 `docs/changes/watch/design.md`。e2e `e2e/watch.e2e.test.ts`（后台）、`e2e/watch-ui.e2e.test.ts`（界面）、`e2e/watch-result.e2e.test.ts`（处理结果和别的浏览器建的）。
+代码：后台 `src/background/watch-*.ts`，表单 `src/inject/overlay/watch-form.ts`，标记 `src/inject/watch-marks.ts`、`src/background/watch/watch-marks.ts`，侧边栏 `src/sidepanel/watch/WatchPanel.vue`；约定在 `docs/changes/watch/design.md`。e2e `e2e/watch.e2e.test.ts`（后台）、`e2e/watch-ui.e2e.test.ts`（界面）、`e2e/watch-result.e2e.test.ts`（处理结果和别的浏览器建的）。
 
 ## 录制
 
 侧边栏切到「录制」：写一句要教助手什么，选标签页，「开始录制」，照平常做一遍，「停止」后删掉多余的步骤，点「整理成技能」（交给 omem 的助手整理）或「只保存」。录制中工具栏图标显示 REC。
 
 - 记下打开的页面、点击、填写、提交、Enter（元素的名字、角色、CSS 路径、所在标题），点击和换页后截可视区；从被录页打开的新标签页一起录。「加标记」写一句“这里看的是……”，可先在页面上指一个元素。
-- 录制中网页右下角有一条控制条（计时、记了几步、「加标记」「停止」），网页四周一圈细红框；在控制条上加标记是就地指元素、弹一个小框写说明。两样都不进步骤截图（后台截图前让页面藏起来），点它们也不算一步；管理页「其他」里可以分别关掉（`omem.record.overlay`，`src/shared/record-overlay.ts`）。代码 `src/inject/recorder.ts`、`recorder-style.ts`；e2e `e2e/record-overlay.e2e.test.ts`。
+- 录制中网页右下角有一条控制条（计时、记了几步、「加标记」「停止」），网页四周一圈细红框；在控制条上加标记是就地指元素、弹一个小框写说明。两样都不进步骤截图（后台截图前让页面藏起来），点它们也不算一步；管理页「其他」里可以分别关掉（`omem.record.overlay`，`src/shared/recording/record-overlay.ts`）。代码 `src/inject/recorder.ts`、`src/inject/overlay/recorder-style.ts`；e2e `e2e/record-overlay.e2e.test.ts`。
 - 密码、验证码、卡号一类的输入框只记“填了”。请求用 `chrome.webRequest` 只观察（不连调试器）：方法、地址、状态、耗时、请求头和请求体；CDP 关闭时，页面钩子在录制期间补上 fetch / XHR 的文字响应体，不用开 DevTools；CDP 开启时仍靠 DevTools 补响应体。两边都有时优先保留 DevTools 的一份。SSE、二进制和五秒未结束的流跳过，大正文限量读取并标出截断。cookie、令牌、密码在扩展里就换成占位，规则同 omem 远程录制（aad 的 `redact_network`）。
 - 录制中的数据在 IndexedDB `omem-record`，上传成功或放弃后清空。上传接口 `POST /api/remote/recordings/import`（只有 omem 的本人），omem 写成和远程页浏览器录制一样的文件。设计和边界见仓库的 `docs/v2/remote.md`「在自己的 Chrome 里录」。
 
@@ -159,7 +159,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 
 侧边栏连接行上的「演示」：写一句要教什么（可选一个关注或事项），「开始演示」后连接行下面一直有一条蓝色横幅（计时、记下了什么、结束）。演示中「选择」页只有「记进演示」（发到演示的对话、不起一轮，`POST /api/clips` 带 `turn: false`），录制停止后只有「记进演示」（上传带 `demoId`）。结束时选「整理成经验」「整理成技能」或「只结束」，omem 收进本人这段时间在飞书里发的消息，交给助手整理。演示的状态只在 omem 那边（网页和飞书命令也能开始、结束），扩展不存 storage，开着侧边栏时每 15 秒读一次 `GET /api/demos`。只有 omem 的本人能演示。设计见仓库的 `docs/v2/remote.md`「演示」；代码 `src/shared/demo.ts`（单元测试 `demo.test.ts`）、`src/sidepanel/DemoBar.vue`、`use-demo.ts`。
 
-代码：`src/background/recording-service.ts`（生命周期、步骤、截图、REC）、`src/background/recording-network.ts`（webRequest 与钩子 / DevTools 合并）、`src/inject/hook-bodies.ts`（响应体限量读取）、`src/inject/recorder.ts`（页面里的记录脚本和指出元素）、`src/panel/recording-bridge.ts`（DevTools 开着时补响应体）、`src/shared/recording.ts`（遮盖、敏感输入框、合并、上传内容，单元测试 `recording.test.ts`）、`src/sidepanel/RecordPanel.vue`；e2e `e2e/record.e2e.test.ts`。
+代码：`src/background/recording/recording-service.ts`（生命周期、步骤、截图、REC）、`src/background/recording/recording-network.ts`（webRequest 与钩子 / DevTools 合并）、`src/inject/hook/hook-bodies.ts`（响应体限量读取）、`src/inject/recorder.ts`（页面里的记录脚本和指出元素）、`src/panel/recording-bridge.ts`（DevTools 开着时补响应体）、`src/shared/recording/recording.ts`（遮盖、敏感输入框、合并、上传内容，单元测试 `src/shared/recording/recording.test.ts`）、`src/sidepanel/recording/RecordPanel.vue`；e2e `e2e/record.e2e.test.ts`。
 
 ## 连接 omem
 

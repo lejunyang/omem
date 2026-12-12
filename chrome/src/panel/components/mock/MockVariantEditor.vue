@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { MockInterface, MockJson, MockVariant } from "../../../shared/mock-set";
-import { fromLabel, nextId, patchPreview, scenesUsingVariant, shortTime, variantKind } from "../../../shared/mock-view";
+import type { MockInterface, MockJson, MockVariant } from "../../../shared/mock/mock-set";
+import { fromLabel, nextId, patchPreview, scenesUsingVariant, shortTime, variantKind } from "../../../shared/mock/panel/mock-view";
 import { confirmDialog } from "../../../shared/ui/dialog";
-import UiButton from "../../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../../shared/ui/UiCheckbox.vue";
+import UiButton from "../../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../../shared/ui/controls/UiCheckbox.vue";
 import UiDiff from "../../../shared/ui/UiDiff.vue";
-import UiInput from "../../../shared/ui/UiInput.vue";
-import UiSegmented from "../../../shared/ui/UiSegmented.vue";
-import UiSelect from "../../../shared/ui/UiSelect.vue";
-import UiTextarea from "../../../shared/ui/UiTextarea.vue";
+import UiInput from "../../../shared/ui/controls/UiInput.vue";
+import UiSegmented from "../../../shared/ui/controls/UiSegmented.vue";
+import UiSelect from "../../../shared/ui/controls/UiSelect.vue";
+import UiTextarea from "../../../shared/ui/controls/UiTextarea.vue";
 import type { MockEditor, RealResponse } from "../../use-mock-editor";
 import MockJsonField from "./MockJsonField.vue";
 import MockPairs from "./MockPairs.vue";

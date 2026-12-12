@@ -1,5 +1,7 @@
 // Each batch is replayable on a branch that still has the old layout.
 // Directory prefixes include the trailing slash so new files move with their module.
+import { chrome } from "./chrome-batches.ts";
+
 function tests(module: string, ...names: string[]): [string, string][] {
   return names.map(name => [`test/${name}.test.ts`, `test/${module}/${name}.test.ts`]);
 }
@@ -17,6 +19,7 @@ function web(module: string, ...files: string[]): [string, string][] {
 }
 
 export const batches: Record<string, [string, string][]> = {
+  chrome,
   roles: [
     ...roles("adapters/channels/lark", "kb-scout"),
     ...roles("adapters/remote", "tab-organizer"),

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
-import UiSegmented from "../../shared/ui/UiSegmented.vue";
-import type { DeviceEmulationContext } from "../../shared/use-device-emulation-context";
-import type { DeviceMetricDisplayFeatureOverride, DeviceMetricViewportOverride, DeviceMetricsAdvancedSettings } from "../../shared/device-emulation";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
+import UiSegmented from "../../shared/ui/controls/UiSegmented.vue";
+import type { DeviceEmulationContext } from "../../shared/device/use-device-emulation-context";
+import type { DeviceMetricDisplayFeatureOverride, DeviceMetricViewportOverride, DeviceMetricsAdvancedSettings } from "../../shared/device/device-emulation";
 const props = defineProps<{ context: DeviceEmulationContext }>();
 const numberValue = (event: Event) => Number((event.target as HTMLInputElement).value);
 // 实验参数独立收口，常用配置不必承载完整 CDP 字段表单。

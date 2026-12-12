@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted } from "vue";
-import type { DeviceViewportSnapshot } from "../shared/device-emulation-messages";
+import type { DeviceViewportSnapshot } from "../shared/device/device-emulation-messages";
 
 const DEVTOOLS_PANEL_PORT_NAME = "omem-devtools-panel";
 const VIEWPORT_POLL_INTERVAL_MS = 250;

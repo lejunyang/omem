@@ -1,4 +1,4 @@
-import type { HeaderPair, NetworkRecord } from "../shared/network";
+import type { HeaderPair, NetworkRecord } from "../shared/network/network";
 
 export function formatStatus(record: NetworkRecord): string {
   if (record.status === null) {

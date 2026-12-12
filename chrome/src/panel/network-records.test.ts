@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DevtoolsRequest, NetworkRecord } from "../shared/network";
-import { toNetworkRecord } from "../shared/network";
+import type { DevtoolsRequest, NetworkRecord } from "../shared/network/network";
+import { toNetworkRecord } from "../shared/network/network";
 import {
   isMainDocumentNavigation,
   matchesPanelRecordFilters,

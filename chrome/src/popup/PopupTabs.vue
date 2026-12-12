@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import type { TabTidyReply } from "../shared/tab-tidy-messages";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiDot from "../shared/ui/UiDot.vue";
-import UiIcon from "../shared/ui/UiIcon.vue";
+import type { TabTidyReply } from "../shared/tabs/tab-tidy-messages";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiDot from "../shared/ui/feedback/UiDot.vue";
+import UiIcon from "../shared/ui/icons/UiIcon.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 
 // popup 里整理标签页的唯一入口（popup 只放状态和开关）：一行“标签页 · N 个开着”，助手有待处理的方案时一个蓝点，

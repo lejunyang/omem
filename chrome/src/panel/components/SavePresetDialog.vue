@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
 const { cancelSavePreset, confirmSavePreset, filter, saveDialogVisible, savePresetName, selectedStatusFilter, selectedTypeFilter, statusFilters, typeFilters } =

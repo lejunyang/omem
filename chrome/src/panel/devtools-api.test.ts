@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getHarLog, getRequestContent, type DevtoolsNetworkApi } from "./devtools-api";
-import type { DevtoolsRequest } from "../shared/network";
+import type { DevtoolsRequest } from "../shared/network/network";
 
 describe("devtools-api", () => {
   it("supports callback-based getHAR", async () => {

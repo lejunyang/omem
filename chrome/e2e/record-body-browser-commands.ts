@@ -1,11 +1,11 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { HOOK_EVENT_RULES, HOOK_RECORDING_SYNC } from "../src/shared/page-hook-protocol.ts";
-import type { PageHookApi } from "../src/shared/page-hook-protocol.ts";
+import { HOOK_EVENT_RULES, HOOK_RECORDING_SYNC } from "../src/shared/network/page-hook-protocol.ts";
+import type { PageHookApi } from "../src/shared/network/page-hook-protocol.ts";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { RecordedRequest, RecordingSession } from "../src/shared/recording.ts";
+import type { RecordedRequest, RecordingSession } from "../src/shared/recording/recording.ts";
 import { extensionPage, readStore } from "./record-browser-commands.ts";
 import { dropLocalMockSet, useLocalMockSet } from "./mock-local-set.ts";
 

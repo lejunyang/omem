@@ -4,7 +4,7 @@ import {
   type FilterPreset,
   matchesEnabledFilterPresets as recordMatchesEnabledFilterPresets,
   moveFilterPreset
-} from "../shared/filter-presets";
+} from "../shared/network/filter-presets";
 import {
   appendAdvancedFilterToken,
   type AdvancedFilterOperator,
@@ -13,8 +13,8 @@ import {
   getAdvancedFilterOperatorOptions,
   type StatusFilter,
   type TypeFilter
-} from "../shared/network-filters";
-import type { NetworkRecord } from "../shared/network";
+} from "../shared/network/network-filters";
+import type { NetworkRecord } from "../shared/network/network";
 import { FILTER_FIELD_OPTIONS } from "./panel-options";
 import type { AppendMode } from "./panel-types";
 import { confirmDialog } from "../shared/ui/dialog";

@@ -1,12 +1,12 @@
 import type { Component } from "vue";
-import type { IconName } from "../shared/ui/icons";
-import ActPanel from "./ActPanel.vue";
-import DiagnosticPanel from "./DiagnosticPanel.vue";
-import MockPanel from "./MockPanel.vue";
-import PickPanel from "./PickPanel.vue";
-import RecordPanel from "./RecordPanel.vue";
-import TabsPanel from "./TabsPanel.vue";
-import WatchPanel from "./WatchPanel.vue";
+import type { IconName } from "../shared/ui/icons/icons";
+import ActPanel from "./act/ActPanel.vue";
+import DiagnosticPanel from "./diagnostics/DiagnosticPanel.vue";
+import MockPanel from "./mock/MockPanel.vue";
+import PickPanel from "./pick/PickPanel.vue";
+import RecordPanel from "./recording/RecordPanel.vue";
+import TabsPanel from "./tabs/TabsPanel.vue";
+import WatchPanel from "./watch/WatchPanel.vue";
 
 // 侧边栏里的各页。壳（SidepanelApp.vue）只管连接行、横幅、「这一页」、导航和放页面的位置，页面自己管自己的内容。
 // 加一页：写一个组件（props 收 omem 和 demo，需要角标就 emit("status", …)），在下面加一个条目（带图标）。
@@ -31,7 +31,7 @@ export interface SidepanelPage {
   id: string;
   /** 导航上的名字，两三个字 */
   title: string;
-  /** 导航上的图标（shared/ui/icons.ts） */
+  /** 导航上的图标（shared/ui/icons/icons.ts） */
   icon: IconName;
   /** 鼠标悬停时的说明 */
   hint: string;

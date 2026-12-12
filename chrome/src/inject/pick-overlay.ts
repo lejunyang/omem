@@ -17,18 +17,18 @@ import {
   planPageCapture,
   shortSelector,
   unionRect
-} from "../shared/pick";
+} from "../shared/pick/pick";
 import { brandSvg } from "../shared/brand";
-import type { PickCommitPayload, PickResponse, PickStartMode } from "../shared/pick-messages";
+import type { PickCommitPayload, PickResponse, PickStartMode } from "../shared/pick/pick-messages";
 import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
-import { elementContext, pageContext } from "./dom-context";
-import { createOverlay, esc, icon, isOverlayNode, isTrustedClick, nextPaint } from "./overlay-kit";
-import { pickRegionCandidate, placeCorner, placeLabel } from "./overlay-place";
-import { PICK_OVERLAY_CSS } from "./pick-overlay-style";
-import { createWatchForm } from "./watch-form";
-import { WATCH_FORM_CSS } from "./watch-form-style";
+import { elementContext, pageContext } from "./actuator/dom-context";
+import { createOverlay, esc, icon, isOverlayNode, isTrustedClick, nextPaint } from "./overlay/overlay-kit";
+import { pickRegionCandidate, placeCorner, placeLabel } from "./overlay/overlay-place";
+import { PICK_OVERLAY_CSS } from "./overlay/pick-overlay-style";
+import { createWatchForm } from "./overlay/watch-form";
+import { WATCH_FORM_CSS } from "./overlay/watch-form-style";
 
-/** 失效的观察任务「重新选一块」：进入「选择」时带上，选好以后换掉它的定位（inject/watch-form.ts 的 relocate） */
+/** 失效的观察任务「重新选一块」：进入「选择」时带上，选好以后换掉它的定位（inject/overlay/watch-form.ts 的 relocate） */
 export interface PickRelocate {
   id: string;
   label: string;

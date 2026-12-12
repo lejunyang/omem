@@ -1,8 +1,8 @@
 import { loginIdentitySchema, loginOriginMatches } from "../../../src/remote/browser-login-contract.ts";
 import { matchesAnyHost } from "../shared/host-patterns";
 import type { LoginIdentity, LoginKeep } from "../../../src/remote/browser-login-contract.ts";
-import type { LoginStateResult } from "../shared/user-state-settings";
-import type { UserStateProfile } from "../shared/user-state-profiles";
+import type { LoginStateResult } from "../shared/user-state/user-state-settings";
+import type { UserStateProfile } from "../shared/user-state/user-state-profiles";
 
 // DevTools「登录态」页里两样设定的纯函数：“只存这几项”（档案的 keep）和“怎么看出现在是谁”（档案的 identity）。
 // 设定的保存走后台 omem-user-state:configure（和助手保存的是同一条路、同一份校验 src/remote/browser-login-contract.ts），

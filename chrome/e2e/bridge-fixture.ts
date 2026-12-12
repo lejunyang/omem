@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
-import type { BrowserCancel, BrowserResult, BrowserTask, JudgeInput } from "../src/shared/bridge-protocol.ts";
-import type { TabSnapshot } from "../src/shared/tab-tidy.ts";
+import type { BrowserCancel, BrowserResult, BrowserTask, JudgeInput } from "../src/shared/bridge/bridge-protocol.ts";
+import type { TabSnapshot } from "../src/shared/tabs/tab-tidy.ts";
 
 export const bridgeHtml = `<!doctype html><html><head><meta charset="utf-8"><title>项目 A 操作页</title></head><body>
 <h1>项目 A</h1><p id="text">订单列表</p><input id="controlled" aria-label="订单号"><output id="controlled-result"></output>

@@ -1,5 +1,5 @@
 import type { CollectOptions, CollectResult } from "../../../src/loops/uidesign/probe/collect.ts";
-import { redactProbeTexts } from "../shared/ui-probe.ts";
+import { redactProbeTexts } from "../shared/pick/ui-probe.ts";
 
 /**
  * 在任务标签页的主框架里采页面快照：先注入 inject/ui-probe.js（隔离世界），再调用它。

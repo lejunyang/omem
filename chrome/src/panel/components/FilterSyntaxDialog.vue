@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import UiButton from "../../shared/ui/UiButton.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
 const { filterExamples, showFilterSyntaxDialog, useFilterExample } = useInjectedPanelContext();

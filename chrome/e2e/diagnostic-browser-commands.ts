@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { BrowserContext } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { DiagnosticResponse } from "../src/shared/diagnostic-messages.ts";
+import type { DiagnosticResponse } from "../src/shared/diagnostics/diagnostic-messages.ts";
 
 export interface DiagnosticScenario {
   errors: number; requests: number; late: boolean; screenshot: boolean; snippet: boolean; storageKeys: string[];

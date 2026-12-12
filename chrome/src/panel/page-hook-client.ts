@@ -1,5 +1,5 @@
-import type { RequestInitiator } from "../shared/network";
-import { hookRequestKey, PAGE_HOOK_GLOBAL } from "../shared/page-hook-protocol";
+import type { RequestInitiator } from "../shared/network/network";
+import { hookRequestKey, PAGE_HOOK_GLOBAL } from "../shared/network/page-hook-protocol";
 
 // 面板这一侧和页面钩子打交道：没授权的站点由这里用 inspectedWindow.eval 注入钩子、读调用栈和是不是 Mock 的。
 // Mock 集的内容不经这里下发：没授权的站点上页面钩子没有桥，Mock 集要先授权站点（侧边栏和 DevTools 的 Mock 页里有按钮）。
