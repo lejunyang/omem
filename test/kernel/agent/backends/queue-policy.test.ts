@@ -270,7 +270,7 @@ describe("provider queue policy", () => {
       addMessage(app, thread.id, "user", "总结");
       const turn = () => {
         if (path === "background") return runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" });
-        const run = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+        const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
         return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
       };
       try {
@@ -480,7 +480,7 @@ describe("provider queue policy", () => {
     const turn = (model?: string) => {
       const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id, model } });
       addMessage(app, thread.id, "user", "总结");
-      const run = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+      const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
       return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
     };
     try {
@@ -524,7 +524,7 @@ describe("provider queue policy", () => {
       if (scene === "role") return runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" });
       const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
       addMessage(app, thread.id, "user", "总结");
-      const run = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+      const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
       return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
     };
     try {
@@ -598,7 +598,7 @@ describe("provider queue policy", () => {
     const turn = () => {
       const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
       addMessage(app, thread.id, "user", "总结");
-      const task = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+      const task = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
       return threadTurn({ app, run: task, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
     };
     try {
@@ -692,7 +692,7 @@ describe("provider queue policy", () => {
     app.config.agents.queue = [{ profile: "queued", maxPosition: 2 }];
     const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "queued", model: "m1" } });
     addMessage(app, thread.id, "user", "总结");
-    const run = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+    const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
     try {
       const result = await threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
       expect(result.profileId).toBe("spare");

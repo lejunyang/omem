@@ -129,7 +129,7 @@ describe("independent source note review", () => {
     app.config.agents.profiles = [agentProfileSchema.parse({ id: "judge", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "aware", FAKE_PROMPT_FILE: log } })];
     app.config.agents.roles["note-reviewer"] = "judge";
     servers.push(await startServer(app, { port: 0, quiet: true }));
-    const r = createRun(app, { kind: "note-review", spaceId: "personal", title: "复核标注" });
+    const r = createRun(app, { userId: "owner", kind: "note-review", spaceId: "personal", title: "复核标注" });
     const out = await __testHandlers.get("note-review")!({ app, run: r, signal: new AbortController().signal, event: () => {}, output: () => {} });
     expect(out).toMatchObject({ reviewed: 1 });
     expect(sourceNotes(app, s.id).find((n) => n.id === id)?.status).toBe("reviewed");

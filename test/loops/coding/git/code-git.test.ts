@@ -33,7 +33,7 @@ beforeEach(() => {
   sh(root, "worktree", "add", "-q", "-b", "feature/refund", path);
   sh(path, "push", "-q", "origin", "HEAD:refs/heads/feature/refund");
   createSpace(app, { id: "shop", name: "项目 A", kind: "repo", rootPath: root });
-  const r = createRun(app, { kind: "code", spaceId: "shop", title: "显示退款状态", input: { repos: ["shop"] } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "显示退款状态", input: { repos: ["shop"] } });
   id = r.id;
   sql(app.db, "update runs set status='done' where id=?", id);
   setRunOutput(app, id, { appliedAt: new Date().toISOString(), appliedTo: [{ space: "shop", path, branch: "feature/refund" }] });
@@ -155,7 +155,7 @@ describe("Git operations on applied code", { timeout: 60000 }, () => {
   });
 
   it("serializes concurrent operations and exposes the same history through continuation rounds", async () => {
-    const next = createRun(app, { kind: "code", spaceId: "shop", title: "下一轮", input: { continueFrom: id } });
+    const next = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "下一轮", input: { continueFrom: id } });
     const preview = status();
     const first = act("commit");
     await expect(actCodeGit(app, next.id, { space: "shop", action: "commit", message: "duplicate", expected_state: preview.state })).rejects.toThrow(/正在提交/);

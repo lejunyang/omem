@@ -142,7 +142,7 @@ describe("previews opened by path on the preview port", () => {
     box.config.preview = { ...box.config.preview, port: pvPort };
     const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
     updateSpace(box, repo.id, { settings: { previewCommands: `商城: ${command}` } });
-    const r = createRun(box, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
     setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     createUser(box, { id: "xiaowang", name: "小王" });
     addMember(box, repo.id, "xiaowang", "reader");

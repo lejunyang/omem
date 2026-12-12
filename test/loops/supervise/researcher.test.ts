@@ -16,7 +16,7 @@ import { createUser, addMember } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { getRun, createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { getRun, createRun, runUser } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread, getThread } from "../../../src/kernel/agent/session/threads.ts";
 import { runCommand } from "../../../src/loops/chat/commands.ts";
 import { getLongTask } from "../../../src/loops/supervise/long-tasks.ts";
@@ -57,7 +57,7 @@ describe("researcher role and command", () => {
   });
   it("run_agent accepts the declared researcher role and preserves permission ceilings", async () => {
     const app = setup(); const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const origin = createRun(app, { kind: "ask", title: "Question", spaceId: "personal", input: { conversationId: thread.id } });
+    const origin = createRun(app, { userId: "owner", kind: "ask", title: "Question", spaceId: "personal", input: { conversationId: thread.id } });
     const ctx = { app, runId: origin.id, spaceId: "personal", spaces: ["personal"], writable: ["personal"], tools: new Set(["run_agent", "read_source", "web_read"]), actor: "agent" as const, role: "assistant", userId: "owner" };
     const r = await callTool(ctx, "run_agent", { name: "researcher", task: "Compare databases" }); expect(r.isError).toBe(false);
     const row = one<{ id: string }>(app.db, "select id from runs where parent_id=? and kind='agent'", origin.id)!;
@@ -112,7 +112,7 @@ describe("researcher role and command", () => {
     const app = setup(); createSpace(app, { id: "project-a", name: "Project A" });
     app.config.web.search.providers = [{ id: "exa", enabled: true }]; setWebKey(app.home, "exa", "fake-key");
     const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const ask = createRun(app, { kind: "ask", title: "Question", spaceId: "personal", input: { conversationId: root.id } });
+    const ask = createRun(app, { userId: "owner", kind: "ask", title: "Question", spaceId: "personal", input: { conversationId: root.id } });
     const ctx = { app, runId: ask.id, spaceId: "personal", spaces: ["personal", "project-a"], writable: ["personal", "project-a"],
       tools: new Set(["run_agent", "web_research", "read_source"]), actor: "agent" as const, role: "assistant", userId: "owner" };
     expect((await callTool(ctx, "run_agent", { name: "researcher", space: "project-a", task: "Compare databases" })).isError).toBe(false);
@@ -347,7 +347,7 @@ describe("researcher role and command", () => {
     expect(refreshWork(app, task.sourceId!)!.runs).toBe(count);
     const reason = failure === "hard-limit" ? "多 Agent 循环已达上限 30 轮" : "工作会话不可用";
     if (failure === "queue-error") vi.spyOn(agentWork, "queueAgentRound").mockImplementationOnce(() => {
-      createRun(app, { kind: "agent", title: "Partial continuation", parentId: worker.id });
+      createRun(app, { userId: runUser(app, worker.id), kind: "agent", title: "Partial continuation", parentId: worker.id });
       throw new Error(reason);
     });
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison report", grounding: [] } }));
@@ -375,7 +375,7 @@ describe("researcher role and command", () => {
     const app = setup(); app.config.longTasks.auto.agentWork = false;
     app.config.web.search.providers = [{ id: "exa", enabled: true }]; setWebKey(app.home, "exa", "fake-key");
     const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const ask = createRun(app, { kind: "ask", title: "比较数据库", spaceId: "personal", input: { conversationId: root.id } });
+    const ask = createRun(app, { userId: "owner", kind: "ask", title: "比较数据库", spaceId: "personal", input: { conversationId: root.id } });
     const started = startAgentWork(app, { askRunId: ask.id, rootConversationId: root.id, spaceId: "personal", title: "比较数据库",
       agent: "researcher", task: "比较数据库", startMessage: "比较数据库", assistantScope: { userId: "owner", spaces: ["personal"], denyTools: [], lark: { chats: [] } } });
     const worker = getRun(app, started.runId);

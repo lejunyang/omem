@@ -19,7 +19,7 @@ async function interrupted(startedAt: string) {
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(() => server.close());
   const cwd = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null }).cwd;
-  const r = createRun(app, { kind: "code", spaceId: "personal", title: "重启前在跑" });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "重启前在跑" });
   // What the run looked like when the process went away: running, in session s-old, one message posted.
   run(app.db, "update runs set status = 'running', started_at = ? where id = ?", startedAt, r.id);
   run(app.db, "insert into run_events(run_id, seq, at, type, data) values(?, 1, ?, 'session', ?)", r.id, startedAt, JSON.stringify({ sessionId: "s-old", resumed: false }));

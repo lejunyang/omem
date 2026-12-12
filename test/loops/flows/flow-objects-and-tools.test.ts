@@ -28,7 +28,7 @@ describe("对象与工具", () => {
   it("运行交 done 不越过对象状态规则；对象完成需要本人确认时另问本人", async () => {
     const { app, item, s } = await setup([stage("a", { done: { object: "code-work", status: "done" } }), stage("b", { by: { object: "code-work" }, done: "confirm" })]);
     const carrier = s("a").by!;
-    const code = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
+    const code = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
     addLocalMaterials(app, item.id, [{ kind: "run", ref: code.id }], "owner");
     await reportStage(app, item.id, "a", { state: "done", note: "材料已交", evidence: [carrier] }, { actor: "assistant", runId: carrier });
     expect(s("a").state).toBe("doing");
@@ -47,7 +47,7 @@ describe("对象与工具", () => {
   });
   it("承担者先报完成、随后交办完成时，原确认卡补上交办依据", async () => {
     const { app, item, s } = await setup([stage("fix", { by: { object: "code-work" }, done: "confirm" })]);
-    const code = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
+    const code = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
     addLocalMaterials(app, item.id, [{ kind: "run", ref: code.id }], "owner");
     const carrier = s("fix").control.runId!;
     await reportStage(app, item.id, "fix", { state: "done", note: "已核对退款改动", evidence: [carrier] }, { actor: "assistant", runId: carrier });
@@ -252,7 +252,7 @@ describe("对象与工具", () => {
   });
   it("对象下游待复核时直接重读对象，仍完成就恢复 done", async () => {
     const { app, item, s } = await setup([stage("a", { by: "wait" }), stage("b", { by: { object: "code-work" } }), stage("c", { by: "wait" })], { autoAdvance: 20 });
-    const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
     addLocalMaterials(app, item.id, [{ kind: "run", ref: r.id }], "owner");
     setRunOutput(app, r.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", r.id);
     await ownerAction(app, item.id, "a", "done", "需求已确认"); expect(s("b").state).toBe("done");

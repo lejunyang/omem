@@ -7,7 +7,7 @@ import { migrations, run } from "../../../src/core/db.ts";
 import { ensurePersonalSpace } from "../../../src/core/spaces.ts";
 import { codeChainRounds } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { lastRound } from "../../../src/loops/coding/tasks/code-tasks.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser } from "../../../src/kernel/agent/run/runs.ts";
 import { openHome, pgMode } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
@@ -36,12 +36,12 @@ it("upgrades existing libraries so a delegation's rounds and a chain's runs are 
   const app = openHome(home);
   try {
     ensurePersonalSpace(app);
-    const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: {} });
-    const root = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", round: 1 }, parentId: ask.id });
-    const second = createRun(app, { kind: "code", spaceId: "personal", title: "第 2 轮", input: { task: "退款", round: 2, continueFrom: root.id }, parentId: ask.id });
-    createRun(app, { kind: "review", spaceId: "personal", title: "评审", input: { codeRunId: second.id }, parentId: second.id });
-    const other = createRun(app, { kind: "code", spaceId: "personal", title: "另一次", input: { task: "别的" } });
-    const otherSecond = createRun(app, { kind: "code", spaceId: "personal", title: "另一次第 2 轮", input: { task: "别的", continueFrom: other.id } });
+    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: {} });
+    const root = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", round: 1 }, parentId: ask.id });
+    const second = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "personal", title: "第 2 轮", input: { task: "退款", round: 2, continueFrom: root.id }, parentId: ask.id });
+    createRun(app, { userId: runUser(app, second.id), kind: "review", spaceId: "personal", title: "评审", input: { codeRunId: second.id }, parentId: second.id });
+    const other = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "另一次", input: { task: "别的" } });
+    const otherSecond = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "另一次第 2 轮", input: { task: "别的", continueFrom: other.id } });
     // Runs made in the same millisecond tie on created_at; rounds are minutes apart in practice.
     [root, second, other, otherSecond].forEach((r, i) => run(app.db, "update runs set created_at = ? where id = ?", `2026-01-01T00:0${i}:00.000Z`, r.id));
     for (const sql of SHAPES) {

@@ -27,7 +27,7 @@ describe("协同任务板", async () => {
   afterAll(async () => { stopWorker(); releaseAll(); await server.close(); });
   function origin(): ToolContext & { runId: string } {
     const thread = createThread(app, { spaceId: "personal", channel: "web" });
-    const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });
+    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });
     return { app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
   }
   async function dispatch(names: string[], options: { agent?: string; required?: boolean }[] = []) {

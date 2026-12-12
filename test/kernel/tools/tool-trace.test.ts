@@ -15,7 +15,7 @@ describe("tool calls from outside the process", async () => {
     fetch(`${app.baseUrl}/api/tools/${name}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
 
   it("records on the run when each call arrives and returns, and says so when a token is unknown", async () => {
-    const run = createRun(app, { kind: "agent", spaceId: "personal", title: "排查", input: {} });
+    const run = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "排查", input: {} });
     const token = issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
     expect((await call(token, "omem_call", { tool: "list_spaces", args: {} })).status).toBe(200);
     const calls = runEvents(app, run.id).filter((e) => e.type === "tool-call").map((e) => e.data as { name: string; phase: string; ok?: boolean; ms?: number });

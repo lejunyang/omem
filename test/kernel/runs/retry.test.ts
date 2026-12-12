@@ -12,7 +12,7 @@ const fail = (app: ReturnType<typeof testApp>, id: string, error: string) => run
 describe("retrying a run", () => {
   it("continues a coding run in its worktree and coding session instead of starting over", async () => {
     const app = testApp();
-    const first = createRun(app, { kind: "code", spaceId: "personal", title: "改登录页", input: { task: "改登录页的报错文案" }, notBefore: "2999-01-01T00:00:00Z" });
+    const first = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "改登录页", input: { task: "改登录页的报错文案" }, notBefore: "2999-01-01T00:00:00Z" });
     const path = join(app.runsDir, first.id, "work", "personal");
     mkdirSync(path, { recursive: true });
     setRunOutput(app, first.id, { worktrees: [{ space: "personal", path, branch: `omem/${first.id}`, base: "abc" }] });
@@ -39,7 +39,7 @@ describe("retrying a run", () => {
 
   it("tells a retried agent run what was already done and refuses a run still going", async () => {
     const app = testApp();
-    const r = createRun(app, { kind: "agent", title: "处理报警", input: { spec: "assistant", task: "看报警" }, notBefore: "2999-01-01T00:00:00Z" });
+    const r = createRun(app, { userId: "owner", kind: "agent", title: "处理报警", input: { spec: "assistant", task: "看报警" }, notBefore: "2999-01-01T00:00:00Z" });
     await expect(retryRun(app, r.id)).rejects.toThrow(/还没结束/);
     fail(app, r.id, "timeout");
     const again = await retryRun(app, r.id);
@@ -54,7 +54,7 @@ describe("retrying a run", () => {
     const lark = resolveThread(app, { channel: "lark", chatId: "oc_retry" }).thread.id;
     const web = resolveThread(app, { channel: "web", chatId: "retry-web" }).thread.id;
     const ask = (conversationId: string) => {
-      const r = createRun(app, { kind: "ask", title: "问", input: { conversationId, messageIds: [] }, notBefore: "2999-01-01T00:00:00Z" });
+      const r = createRun(app, { userId: "owner", kind: "ask", title: "问", input: { conversationId, messageIds: [] }, notBefore: "2999-01-01T00:00:00Z" });
       fail(app, r.id, "sandbox");
       return r.id;
     };

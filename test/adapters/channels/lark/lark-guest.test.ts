@@ -186,7 +186,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       throw new Error(`unexpected ${url}`);
     });
     try {
-      const r = createRun(app, { kind: "lark-command", title: "代回", input: { kind: "ai", chatId: "oc_p2p", chatName: "小王", messageId: "om_c3", text: "帮我回复他", at: now } });
+      const r = createRun(app, { userId: "owner", kind: "lark-command", title: "代回", input: { kind: "ai", chatId: "oc_p2p", chatName: "小王", messageId: "om_c3", text: "帮我回复他", at: now } });
       const done = await waitForRun(app, r.id);
       expect(done.error).toBeNull();
       expect(done.output).toMatchObject({ sent: true, via: "doubao", outcome: "verified" });
@@ -216,7 +216,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     const posted: any[] = [];
     setLarkClient({ im: { message: { create: async (a: any) => (posted.push(a), { code: 0, data: { message_id: `om_b${posted.length}` } }) } } });
     app.config.lark.enabled = true;
-    const r = createRun(app, { kind: "lark-command", title: "拉群", input: { kind: "group", chatId: "oc_p2p", chatName: "小王", messageId: "om_c2", text: "排查登录 401", at: now } });
+    const r = createRun(app, { userId: "owner", kind: "lark-command", title: "拉群", input: { kind: "group", chatId: "oc_p2p", chatName: "小王", messageId: "om_c2", text: "排查登录 401", at: now } });
     const done = await waitForRun(app, r.id);
     setLarkClient(null);
     expect(done.error).toBeNull();

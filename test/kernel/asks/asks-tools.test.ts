@@ -12,7 +12,7 @@ import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { draftOf, saveDraft } from "../../../src/context/wiki/verify.ts";
 
 function context(app = testApp()): ToolContext {
-  return { app, runId: createRun(app, { kind: "agent", spaceId: "personal", title: "问法验证" }).id, spaceId: "personal", spaces: null, tools: null, actor: "user", userId: "owner" };
+  return { app, runId: createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "问法验证" }).id, spaceId: "personal", spaces: null, tools: null, actor: "user", userId: "owner" };
 }
 const ask = "按钮按下毫无反应";
 describe("question writing tools", () => {

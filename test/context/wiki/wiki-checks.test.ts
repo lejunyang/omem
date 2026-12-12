@@ -33,7 +33,7 @@ run(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,l
 const page = (spaceId: string, slug: string, body: string, kind = "guide") => writePage(app, spaceId, slug, { meta: { title: slug, kind }, body }, { commit: false });
 const agentCtx = (runId: string | null, spaceId = "biz") => toolContextForToken(app, issueToolToken({ runId, spaceId, spaces: null, tools: null, actor: "agent" }))!;
 const doneRun = () => {
-  const r = createRun(app, { kind: "ask", spaceId: "biz", title: "改首页" });
+  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "biz", title: "改首页" });
   run(app.db, "update runs set status = 'done' where id = ?", r.id);
   return r.id;
 };
@@ -137,7 +137,7 @@ describe("length and the same topic elsewhere", () => {
   });
 
   it("submit_plan asks why a page is written again here, and records topics linked instead", async () => {
-    const plan = createRun(app, { kind: "wiki-plan", spaceId: "biz", title: "规划" });
+    const plan = createRun(app, { userId: "owner", kind: "wiki-plan", spaceId: "biz", title: "规划" });
     run(app.db, "update runs set status = 'done' where id = ?", plan.id);
     const ctx = agentCtx(plan.id);
     const p = { slug: "guides/refund", title: "退款规则", kind: "guide", question: "怎么退？", outline: "按一次退款讲", entry_points: [] };

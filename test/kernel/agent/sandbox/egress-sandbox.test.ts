@@ -22,7 +22,7 @@ it.skipIf(!support.ok)("真实 bubblewrap 中 curl 直连失败、按规则访�
   const seen: string[] = [];
   const upstream = createServer((req, res) => { seen.push(req.url!); res.end("upstream"); });
   const callback = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  const runId = createRun(app, { kind: "ask", title: "代理验证" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", title: "代理验证" }).id;
   const token = issueToolToken({ runId, userId: "member", spaceId: "personal", actor: "agent", spaces: [], tools: null });
   try {
     upstream.listen(0, "127.0.0.1"); await once(upstream, "listening");

@@ -190,7 +190,7 @@ describe("记录、发现、证据和权限", () => {
     const f = await setup(); await select(f, 1); await result(f, "unclear");
     const finding = recordFinding(f.app, { item: f.item.id, kind: "defect", title: "退款出口未检查", repro: "虚构样本中的复现步骤", trials: [trials(f.app, f.item.id)[0].id] });
     run(f.app.db, "update study_findings set state='rejected',state_reason='测试夹具缺少前置条件' where id=?", finding);
-    const coach = createRun(f.app, { kind: "profile-review", title: "复盘研究技能", spaceId: "personal", input: { target: "assistant" } });
+    const coach = createRun(f.app, { userId: "owner", kind: "profile-review", title: "复盘研究技能", spaceId: "personal", input: { target: "assistant" } });
     const tools = runner.loadRole("coach", f.app).tools;
     expect(tools).toContain("read_ledger");
     const context: ToolContext = { ...ctx(f, coach.id), role: "coach", tools: new Set(tools) };

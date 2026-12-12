@@ -91,7 +91,7 @@ describe("coding seen from the requirement tree", () => {
 
   it("fixes findings of two reviews of the same branch in one go", async () => {
     const review = (title: string) => {
-      const r = createRun(app, { kind: "code", spaceId: "shop", title, input: { branches: { "shop-api": { branch: "feat/refund" } }, repos: ["shop-api"] } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title, input: { branches: { "shop-api": { branch: "feat/refund" } }, repos: ["shop-api"] } });
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
       return r;
     };
@@ -126,7 +126,7 @@ describe("coding seen from the requirement tree", () => {
     expect(roundFindings(app, b.id, 1)[1].fixed_by).toBe(fix.id);
     markFindingsFixed(app, b.id, [fb2.id], null, OWNER);
     expect(roundFindings(app, b.id, 1)[1].fixed_by).toBeNull();
-    const elsewhere = createRun(app, { kind: "code", spaceId: "shop", title: "别的分支", input: { branches: { "shop-api": { branch: "feat/other" } }, repos: ["shop-api"] } });
+    const elsewhere = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "别的分支", input: { branches: { "shop-api": { branch: "feat/other" } }, repos: ["shop-api"] } });
     expect(() => markFindingsFixed(app, b.id, [fb2.id], elsewhere.id, OWNER)).toThrow(/同一分支/);
     expect(() => markFindingsFixed(app, b.id, [fa.id], fix.id, OWNER)).toThrow(/不属于/);
     // A discarded fix no longer counts.
@@ -135,9 +135,9 @@ describe("coding seen from the requirement tree", () => {
   });
 
   it("closes the cards of rounds a work has moved past, left open before", () => {
-    const first = createRun(app, { kind: "code", spaceId: "shop", title: "交办", input: { task: "x", repos: ["shop-api"] } });
+    const first = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办", input: { task: "x", repos: ["shop-api"] } });
     run(app.db, "update runs set status = 'done' where id = ?", first.id);
-    const second = createRun(app, { kind: "code", spaceId: "shop", title: "交办第 2 轮", input: { task: "y", repos: ["shop-api"], continueFrom: first.id, round: 2 } });
+    const second = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办第 2 轮", input: { task: "y", repos: ["shop-api"], continueFrom: first.id, round: 2 } });
     const old = createAsk(app, { runId: first.id, conversationId: null, question: "停下来了", context: { handler: "review-escalation", codeRunId: first.id } });
     const current = createAsk(app, { runId: second.id, conversationId: null, question: "评审计划", context: { handler: "review-plan", codeRunId: second.id } });
     const agentQuestion = createAsk(app, { runId: first.id, conversationId: null, question: "要改哪个文件？" });
@@ -150,18 +150,18 @@ describe("coding seen from the requirement tree", () => {
   });
 
   it("lets a round without a requirement split borrow the latest one of the branch", () => {
-    const reviewRun = createRun(app, { kind: "code", spaceId: "shop", title: "分支评审", input: { branches: { "shop-api": { branch: "feat/split" } }, repos: ["shop-api"] } });
+    const reviewRun = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "分支评审", input: { branches: { "shop-api": { branch: "feat/split" } }, repos: ["shop-api"] } });
     recordReview(app, { codeRunId: reviewRun.id, round: 1, check: "review-business", verdict: "approved", summary: "", findings: [], changePoints: [{ id: "C1", title: "退款金额", status: "done", requirement: "", implementation: "", refs: [], locations: [{ file: "refund.ts" }] }] });
-    const tidy = createRun(app, { kind: "code", spaceId: "shop", title: "整理代码", input: { task: "改风格", repos: ["shop-api"], fromBranches: { "shop-api": "feat/split" } } });
+    const tidy = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "整理代码", input: { task: "改风格", repos: ["shop-api"], fromBranches: { "shop-api": "feat/split" } } });
     run(app.db, "update runs set created_at = ? where id = ?", new Date(Date.now() + 2000).toISOString(), tidy.id);
     expect(inheritedSplit(app, tidy.id, OWNER)).toMatchObject({ runId: reviewRun.id, rootId: reviewRun.id, title: "分支评审", sameWork: false, branchReview: true });
     // Another branch's split is not borrowed.
-    const other = createRun(app, { kind: "code", spaceId: "shop", title: "别的分支", input: { task: "x", repos: ["shop-api"], fromBranches: { "shop-api": "feat/none" } } });
+    const other = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "别的分支", input: { task: "x", repos: ["shop-api"], fromBranches: { "shop-api": "feat/none" } } });
     expect(inheritedSplit(app, other.id, OWNER)).toBeNull();
   });
   it("codes a fix here after an outside Agent coded the rounds before, and re-describes a finding", async () => {
     const peerCoder = { caller: "laptop", session: "s" };
-    const root = createRun(app, { kind: "code", spaceId: "shop", title: "外部编码", input: { task: "改退款", repos: ["shop-api"], peerCoder } });
+    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "外部编码", input: { task: "改退款", repos: ["shop-api"], peerCoder } });
     run(app.db, "update runs set status = 'done' where id = ?", root.id);
     setRunOutput(app, root.id, { verdict: "changes-requested", worktrees: [{ space: "shop-api", path: dir, branch: "omem/peer", base: "main", targetBranch: "main" }] });
     recordReview(app, { codeRunId: root.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "", findings: [{ severity: "major", file: "refund.ts", line: 1, title: "入口消失", detail: "重新审核后入口消失", suggestion: "", evidence: [], confidence: "high" }] });

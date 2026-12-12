@@ -49,7 +49,7 @@ async function chat(app: App, itemId: string, chatId: string) {
   return src;
 }
 const running = (app: App, kind: Parameters<typeof createRun>[1]["kind"], input: Record<string, unknown> = {}) => {
-  const r = createRun(app, { kind, spaceId: "personal", title: "测试", input });
+  const r = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "测试", input });
   run(app.db, "update runs set status = 'running' where id = ?", r.id);
   return r;
 };
@@ -88,7 +88,7 @@ describe("工作线：上下层", () => {
     expect(made.text).toContain("归到");
     const id = /事项 (i\w+)/.exec(made.text)![1];
     expect(getItem(app, id).parentId).toBe(line.id);
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "后台", input: { spec: "assistant", task: "x" } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "后台", input: { spec: "assistant", task: "x" } });
     const bg: ToolContext = { ...own, runId: r.id, actor: "agent" };
     const refused = await callTool(bg, "upsert_item", { kind: "line", title: "助手自己想的线", why: "本人近况里的线" });
     expect(refused.isError).toBe(true);
@@ -145,7 +145,7 @@ describe("工作线：时间线", () => {
     const req = upsertItem(app, undefined, { title: "退款单显示运费" }, "user");
     setParent(app, req.id, line.id);
     await startFlow(app, req.id, "demo", owner);
-    await reportStage(app, req.id, "code", { state: "done", note: "退款单加了运费一栏", evidence: [createRun(app, { kind: "agent", title: "编码" }).id] }, agent);
+    await reportStage(app, req.id, "code", { state: "done", note: "退款单加了运费一栏", evidence: [createRun(app, { userId: "owner", kind: "agent", title: "编码" }).id] }, agent);
     await reportStage(app, req.id, "test", { state: "blocked", note: "测试环境起不来", waitingOn: "本人给测试账号" }, agent);
     const m = defineMetric(app, { name: "退款失败数", query: "示例：退款失败的单数", itemId: line.id, direction: "down-good", threshold: 0.5 } as never);
     for (const [i, v] of [10, 12, 11, 9, 10].entries()) await recordPoints(app, m.id, [{ value: v, at: new Date(Date.now() - (6 - i) * 86400_000).toISOString() }]);
@@ -195,7 +195,7 @@ describe("工作线：现状和下一步", () => {
     expect(nextOf(app, line.id, ["expired"])).toHaveLength(2);
     expect(all(app.db, "select id from notifications")).toHaveLength(0);
     // A work item under the line has no look of its own, and a line's 关注 is made on 更新.
-    expect(() => submitLineState(app, createRun(app, { kind: "agent", title: "x", input: { lineState: req.id } }).id, { now: "x" })).toThrow();
+    expect(() => submitLineState(app, createRun(app, { userId: "owner", kind: "agent", title: "x", input: { lineState: req.id } }).id, { now: "x" })).toThrow();
     const lone = upsertItem(app, undefined, { title: "项目 A" }, "user");
     const again = await refreshLine(app, lone.id, "owner");
     expect(getRun(app, again.id).input.lineState).toBe(lone.id);
@@ -409,7 +409,7 @@ describe("工作线：接口", () => {
     setParent(app, req.id, line.id);
     createUser(app, { id: "reader", name: "成员甲" });
     const theirs = upsertItem(app, undefined, { title: "成员甲的事", userId: "reader" }, "user");
-    const checked = createRun(app, { kind: "agent", spaceId: "personal", title: "核对退款金额", input: {} });
+    const checked = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "核对退款金额", input: {} });
     const r = running(app, "agent", { lineState: line.id });
     submitLineState(app, r.id, { now: "截至今天，金额口径定了", next: [{ text: "补测试", why: "", refs: [req.id, `run:${checked.id}`, "i0nothere0000000000", theirs.id, "编码阶段"], kind: "test" }] });
     addChange(app, { itemId: req.id, type: "decision", origin: "owner", summary: "运费按实付退", refs: [`item:${req.id}`, checked.id] });

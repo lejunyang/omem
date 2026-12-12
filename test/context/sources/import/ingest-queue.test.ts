@@ -143,7 +143,7 @@ describe("ingest batching", () => {
       lane: `ingest:${spaceId}`, title: "整理新材料", input: { sourceIds } });
     const first = batch(ids.slice(0, -3));
     // A legacy run for the shared space may still have a null user.
-    const shared = createRun(app, { kind: "ingest", spaceId, title: "整理新材料", input: { sourceIds: ids.slice(-1) } });
+    const shared = createRun(app, { userId: "owner", kind: "ingest", spaceId, title: "整理新材料", input: { sourceIds: ids.slice(-1) } });
     await start(app, first.id);
     expect(getRun(app, shared.id).input.sourceIds).toEqual(ids.slice(-1));
     const [rest] = queued(app, spaceId).filter(r => runUser(app, r.id) === "editor");
@@ -211,8 +211,8 @@ describe("ingest batching", () => {
     const [a, b] = notes(app, "personal", 2);
     const [c, d] = notes(app, "personal-ann", 2);
     // Each space: the cut-off run (older) and the one that took what came while it ran.
-    const cut = createRun(app, { kind: "ingest", spaceId: "personal", lane: "ingest:personal", title: "整理新材料（1）", input: { sourceIds: [a], sourceStarts: { [a]: 1 }, note: "飞书新消息", restarted: { at: "x", writes: 3 } } });
-    const later = createRun(app, { kind: "ingest", spaceId: "personal", lane: "ingest:personal", title: "整理新材料（1）", input: { sourceIds: [b], sourceStarts: { [b]: 1 }, note: "飞书群新消息" } });
+    const cut = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", lane: "ingest:personal", title: "整理新材料（1）", input: { sourceIds: [a], sourceStarts: { [a]: 1 }, note: "飞书新消息", restarted: { at: "x", writes: 3 } } });
+    const later = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", lane: "ingest:personal", title: "整理新材料（1）", input: { sourceIds: [b], sourceStarts: { [b]: 1 }, note: "飞书群新消息" } });
     const annCut = createRun(app, { kind: "ingest", spaceId: "personal-ann", lane: "ingest:personal-ann", userId: "ann", title: "整理新材料（1）", input: { sourceIds: [c], sourceStarts: { [c]: 1 }, note: "" } });
     createRun(app, { kind: "ingest", spaceId: "personal-ann", lane: "ingest:personal-ann", userId: "ann", title: "整理新材料（1）", input: { sourceIds: [d], sourceStarts: { [d]: 1 }, note: "" } });
     foldQueuedIngest(app);

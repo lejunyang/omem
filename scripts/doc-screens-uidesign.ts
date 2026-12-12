@@ -112,8 +112,8 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
 
   // A prototype in the repository: two versions, the second confirmed.
   const protoId = "udp_demo_refund";
-  const r1 = createRun(app, { kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）", input: { uidesignProto: protoId } });
-  const r2 = createRun(app, { kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）（接着改）", input: { uidesignProto: protoId } });
+  const r1 = createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）", input: { uidesignProto: protoId } });
+  const r2 = createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）（接着改）", input: { uidesignProto: protoId } });
   for (const r of [r1, r2]) run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60), r.id);
   // Page probes of the second version's scenes (the baseline of a comparison once confirmed).
   const v2Probes: Record<string, string> = {};
@@ -239,10 +239,10 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
 
   // A prototype already turned into production code: its promotion delegation and the comparisons after it.
   const protoId = "udp_demo_filter";
-  const promote = createRun(app, { kind: "code", spaceId: o.space, title: "原型转正：订单列表的筛选栏", input: { task: "按交付包把订单列表的筛选栏迁成正式代码", repos: [o.space] } });
+  const promote = createRun(app, { userId: "owner", kind: "code", spaceId: o.space, title: "原型转正：订单列表的筛选栏", input: { task: "按交付包把订单列表的筛选栏迁成正式代码", repos: [o.space] } });
   run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 5), promote.id);
   setRunOutput(app, promote.id, { worktrees: [{ space: o.space, branch: "feat/order-filter" }] });
-  const pr = createRun(app, { kind: "agent", spaceId: o.space, title: "原型：订单列表的筛选栏", input: { uidesignProto: protoId } });
+  const pr = createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：订单列表的筛选栏", input: { uidesignProto: protoId } });
   run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 30), pr.id);
   const confirmedProbes = { default: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:default", "default", false), o.space), empty: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:empty", "empty", false), o.space) };
   const fscene = (name: string, title: string, probe: string | null) => ({ name, title, path: `/orders?__mock=preset:${name}`, url: null, opened: true, shot: null, page: { errors: 0, warns: 0, nodes: 96, top: [] }, probe });
@@ -308,7 +308,7 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
     ...all<{ id: string }>(app.db, "select id from uidesign_findings where space_id = ? and file = ? and line = ?", o.space, "src/pages/refund/RefundAmountBar.vue", 31),
   ].map((r) => r.id);
   const fix = createRun(app, {
-    kind: "code", spaceId: o.space, title: "只改样式：退款弹窗的间距和金额条底色",
+    userId: "owner", kind: "code", spaceId: o.space, title: "只改样式：退款弹窗的间距和金额条底色",
     input: {
       task: "只改样式：把退款弹窗里不在档位的间距和金额条的颜色换成规范的 token。", repos: [o.space], fromBranches: { [o.space]: "fix/refund-dialog-k7m2q9" },
       taskMode: false, preCheck: false, design: "never",

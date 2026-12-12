@@ -52,7 +52,7 @@ createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
 
 /** A coding run with a review whose one finding cites `cite`; returns the finding's holder and the run. */
 function finding(cite: string, space: string, opts: { file?: string } = {}) {
-  const r = createRun(app, { kind: "code", spaceId: space, title: "示例退款改造", input: { task: "退款改造", repos: [space] } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: space, title: "示例退款改造", input: { task: "退款改造", repos: [space] } });
   recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "发现问题",
     findings: [{ severity: "major", title: "退款没有检查状态", detail: `已支付分支直接退款，见 [退款](${cite})`, suggestion: "先查状态", evidence: [cite], confidence: "high", file: opts.file }] });
   const id = one<{ id: number }>(app.db, "select f.id from review_findings f join reviews v on v.id = f.review_id where v.code_run_id = ?", r.id)!.id;
@@ -118,7 +118,7 @@ describe("backfilling citation anchors", () => {
     writeFileSync(join(root, "refund.ts"), "export function refund() {\n  return 0;\n}\n");
     const base = commit(root, "2026-01-01T00:00:00Z", "init");
     createSpace(app, { id: "shop-api", name: "示例订单服务", kind: "repo", rootPath: root });
-    const code = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款改造", input: { task: "退款改造", repos: ["shop-api"] } });
+    const code = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款改造", input: { task: "退款改造", repos: ["shop-api"] } });
     const path = join(app.runsDir, code.id, "work", "shop-api");
     mkdirSync(join(app.runsDir, code.id, "work"), { recursive: true });
     sh(root, "worktree", "add", "-q", "-b", `omem/${code.id}`, path, base);
@@ -147,7 +147,7 @@ describe("backfilling citation anchors", () => {
     writeFileSync(join(root, "note.ts"), "// 退款备注\nexport const note = (order) => order.note ?? \"\";\n");
     const branchHead = commit(root, "2026-01-03T00:00:00Z", "退款备注");
     sh(root, "checkout", "-q", "-");
-    const writer = createRun(app, { kind: "agent", spaceId: "shop-api", title: "写方案", input: {} });
+    const writer = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop-api", title: "写方案", input: {} });
     addRunEvent(app, writer.id, "tool", { type: "tool", id: "t2", title: "Tool: omem/read_source", status: "completed",
       output: `材料 s0brcopy00000000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api\n\n    1│// 退款备注` });
     run(app.db, "insert into designs(id, space_id, title, origin, status, revision, body, created_at, updated_at) values('dg-note', 'shop-api', '退款备注', 'owner', 'draft', 1, '{}', '2026-01-03', '2026-01-03')");

@@ -46,7 +46,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     supersede(remote, m1.id, { content: "周五和小王同步", reason: "改期" });
     const item = upsertItem(remote, undefined, { title: "交报销单", kind: "todo" }, "user");
     upsertItem(remote, item.id, { detail: "附发票" }, "user");
-    createRun(remote, { kind: "heartbeat", spaceId: "personal", title: "巡检" }); // queued over there
+    createRun(remote, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" }); // queued over there
     writePage(remote, "personal", "notes", { meta: { title: "笔记" }, body: "远端写的页面" });
     writeFileSync(join(remote.filesDir, "abc.pdf"), "pdf");
     // Local-only memory stays.
@@ -142,7 +142,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
 
   it("overwrite replaces data, keeps config and a backup, and defuses queued runs", () => {
     const remote = testApp();
-    createRun(remote, { kind: "dream", spaceId: "personal", title: "整理" });
+    createRun(remote, { userId: "owner", kind: "dream", spaceId: "personal", title: "整理" });
     remember(remote, { spaceId: "personal", kind: "fact", content: "来自服务器" });
     const local = testApp();
     remember(local, { spaceId: "personal", kind: "fact", content: "本地旧数据" });

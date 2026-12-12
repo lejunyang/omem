@@ -24,7 +24,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
@@ -50,7 +50,7 @@ describe("a delegation driven by tasks", () => {
       expect((await callTool(coder, "report_task", { task: `T${scope.seq}`, kind: "owner", reason: "缺后端字段", question: "请后端补审核时间" })).isError).toBe(true);
       updateTask(app, r.id, scope.seq, { state: "owner" });
 
-      const handoff = createRun(app, { kind: "ask", spaceId: "personal", title: "看结果", input: { conversationId: t.id, handoff: { kind: "code-tasks", runId: r.id, workId: r.id } } });
+      const handoff = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "看结果", input: { conversationId: t.id, handoff: { kind: "code-tasks", runId: r.id, workId: r.id } } });
       const assistant: ToolContext = { app, runId: handoff.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER } as ToolContext;
       const settle = (ctx: ToolContext, seq: number, action: string, note: string, extra: Record<string, unknown> = {}) => callTool(ctx, "settle_code_task", { run_id: r.id, task: `T${seq}`, action, note, ...extra });
       // Not its decision to make.
@@ -72,7 +72,7 @@ describe("a delegation driven by tasks", () => {
       // The owner's own answer in the conversation is relayed.
       const said = "msg_owner";
       run(app.db, "insert into messages(id, conversation_id, role, text, created_at) values(?,?,?,?,?)", said, t.id, "user", "存量按新口径", new Date().toISOString());
-      const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "回答", input: { conversationId: t.id, messageIds: [said] } });
+      const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "回答", input: { conversationId: t.id, messageIds: [said] } });
       expect((await settle({ ...assistant, runId: turn.id } as ToolContext, scope.seq, "retry", "本人说：存量按新口径")).isError).toBe(false);
       expect(listTasks(app, r.id)[1]).toMatchObject({ state: "todo", answer: "本人说：存量按新口径" });
 
@@ -91,7 +91,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true, round: 1 }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
@@ -114,7 +114,7 @@ describe("a delegation driven by tasks", () => {
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
       expect(cards()).toHaveLength(0);
 
-      const handoff = createRun(app, { kind: "ask", spaceId: "personal", title: "修改项等助手处理", input: { conversationId: t.id, handoff: { kind: "code-tasks", runId: r.id, workId: r.id } } });
+      const handoff = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "修改项等助手处理", input: { conversationId: t.id, handoff: { kind: "code-tasks", runId: r.id, workId: r.id } } });
       const assistant: ToolContext = { app, runId: handoff.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER } as ToolContext;
       const settle = (seq: number, action: string, note: string, extra: Record<string, unknown> = {}) => callTool(assistant, "settle_code_task", { run_id: r.id, task: `T${seq}`, action, note, ...extra });
       // What the requirement already settles, the assistant decides itself: the owner is never asked.
@@ -131,7 +131,7 @@ describe("a delegation driven by tasks", () => {
       expect(cards()).toHaveLength(1);
       // The owner answers in the conversation and the assistant relays it: the card closes saying so.
       run(app.db, "insert into messages(id, conversation_id, role, text, created_at) values(?,?,?,?,?)", "msg_owner", t.id, "user", "存量按新口径", new Date().toISOString());
-      const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "回答", input: { conversationId: t.id, messageIds: ["msg_owner"] } });
+      const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "回答", input: { conversationId: t.id, messageIds: ["msg_owner"] } });
       expect((await callTool({ ...assistant, runId: turn.id } as ToolContext, "settle_code_task", { run_id: r.id, task: `T${scope.seq}`, action: "retry", note: "本人说：存量按新口径" })).isError).toBe(false);
       const closedCard = listAsks(app, {}).find((a) => a.handler === "code-task")!;
       expect(closedCard).toMatchObject({ status: "cancelled" });
@@ -169,7 +169,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true, round: 1 }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -188,7 +188,7 @@ describe("a delegation driven by tasks", () => {
       expect(cards()).toHaveLength(0);
       expect([style.state, money.state]).toEqual(["todo", "todo"]);
 
-      const handoff = createRun(app, { kind: "ask", spaceId: "personal", title: "修改项等助手处理", input: { conversationId: t.id, handoff: { kind: "code-tasks", runId: r.id, workId: r.id } } });
+      const handoff = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "修改项等助手处理", input: { conversationId: t.id, handoff: { kind: "code-tasks", runId: r.id, workId: r.id } } });
       const assistant: ToolContext = { app, runId: handoff.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER } as ToolContext;
       const settle = (extra: Record<string, unknown>) => callTool(assistant, "settle_code_task", { run_id: r.id, ...extra });
       // A fix the work does not need (a preference) is turned down before it is coded; its finding is rejected.
@@ -225,7 +225,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", repos: ["personal"], taskMode: true, round: 1 }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -262,7 +262,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", repos: ["personal"], taskMode: true }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -300,7 +300,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", repos: ["personal"], taskMode: true, round: 1 }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -322,7 +322,7 @@ describe("a delegation driven by tasks", () => {
     try {
       const started = (title: string) => {
         const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-        const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+        const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
         const r = createRun(app, { kind: "code", spaceId: "personal", title, input: { task: title, repos: ["personal"], taskMode: true, round: 1 }, parentId: ask.id, userId: OWNER });
         codeChainFor(app, r);
         run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -421,7 +421,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -448,7 +448,7 @@ describe("a delegation driven by tasks", () => {
     try {
       app.config.agents.profiles.push({ id: "other", name: "other", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);

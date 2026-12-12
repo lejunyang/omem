@@ -204,7 +204,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
     const t = createThread(app, { channel: "lark", key: "oc_owner_dm2", spaceId: "personal", userId: "owner" });
     // The main stream last replied to a message that is now another task's topic root.
     updateThread(app, t.id, { settings: { lastMessageId: "om_old_root", lastTopicId: null } });
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "assistant（会议「周会」，会后）", input: { spec: "assistant", assistantScope: { spaces: ["personal"], userId: "owner", denyTools: [], lark: { chats: [], draft: false } }, task: "# 会议结束\n\n周会结论", threadId: t.id, topLevel: true, rule: { id: "rule_meet", name: "入会拉机器人" } } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "assistant（会议「周会」，会后）", input: { spec: "assistant", assistantScope: { spaces: ["personal"], userId: "owner", denyTools: [], lark: { chats: [], draft: false } }, task: "# 会议结束\n\n周会结论", threadId: t.id, topLevel: true, rule: { id: "rule_meet", name: "入会拉机器人" } } });
     const done = await waitForRun(app, r.id);
     expect(done.error).toBeNull();
     await expect.poll(() => replies.find((x) => x.to === "oc_owner_dm2"), { timeout: 10_000 }).toBeTruthy();
@@ -242,7 +242,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
 
   it("a rule's agent that stays quiet posts nothing, and its bubble does not stay", async () => {
     saveAgentSpec(app, { name: "alert-checker", description: "看告警", agent: "quiet", prompt: "看告警是不是新的" }, "user");
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "看告警", input: { spec: "alert-checker", task: "看这条告警", rule: { id: "rule_alert", name: "告警" }, replyAt: { chatId: "oc_team", messageId: "om_alert" }, lark: { chats: ["oc_team"] } } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "看告警", input: { spec: "alert-checker", task: "看这条告警", rule: { id: "rule_alert", name: "告警" }, replyAt: { chatId: "oc_team", messageId: "om_alert" }, lark: { chats: ["oc_team"] } } });
     const { waitForRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const done = await waitForRun(app, r.id);
     expect(done.output).toMatchObject({ quiet: true, stayQuiet: "同一个告警已经在处理" });

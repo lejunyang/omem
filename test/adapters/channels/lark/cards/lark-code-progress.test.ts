@@ -4,7 +4,7 @@ import { testApp } from "../../../../helpers.ts";
 import { dropFailure, failWrites } from "../../../../db-backends.ts";
 import { run } from "../../../../../src/core/db.ts";
 import { createThread, getThread, updateThread } from "../../../../../src/kernel/agent/session/threads.ts";
-import { createRun, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
 import { codeChainFor, queueNextCodeRound } from "../../../../../src/loops/coding/tasks/code-chain.ts";
 import { flushCodeProgress, retryCodeProgress, registerCodeProgress, settleCodeChain, startCodeProgress } from "../../../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -25,8 +25,8 @@ afterEach(() => { dispose?.(); dispose = undefined; vi.clearAllTimers(); vi.useR
 function fixture() {
   const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_example#omt_example", userId: "owner" });
   updateThread(app, t.id, { settings: { ...t.settings, lastMessageId: "om_original" } });
-  const ask = createRun(app, { kind: "ask", title: "实现", input: { conversationId: t.id } });
-  const code = createRun(app, { kind: "code", title: "实现", parentId: ask.id, input: { task: "修复", round: 1 } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", title: "实现", input: { conversationId: t.id } });
+  const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", title: "实现", parentId: ask.id, input: { task: "修复", round: 1 } });
   run(app.db, "update runs set status='running' where id=?", code.id);
   return { t, ask, code, chain: codeChainFor(app, getRun(app, code.id))! };
 }
@@ -307,8 +307,8 @@ it("a pushed delegation's card says so, and the check is one short line", async 
 it("a review of someone else's branch is titled as a review and leaves no decision to the owner", async () => {
   const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_example#omt_example", userId: "owner" });
   updateThread(app, t.id, { settings: { ...t.settings, lastMessageId: "om_original" } });
-  const ask = createRun(app, { kind: "ask", title: "评审", input: { conversationId: t.id } });
-  const code = createRun(app, { kind: "code", title: "只读评审：退款改造", parentId: ask.id, input: { task: "评审", round: 1, branches: { personal: { branch: "feat/refund" } }, othersWork: true } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", title: "评审", input: { conversationId: t.id } });
+  const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", title: "只读评审：退款改造", parentId: ask.id, input: { task: "评审", round: 1, branches: { personal: { branch: "feat/refund" } }, othersWork: true } });
   codeChainFor(app, getRun(app, code.id));
   setRunOutput(app, code.id, { verdict: "changes-requested", review: "两处要改", reviewStop: "disagreement", coderSummary: "无" });
   run(app.db, "update runs set status='done' where id=?", code.id);

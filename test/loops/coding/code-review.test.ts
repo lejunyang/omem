@@ -13,7 +13,7 @@ import { settleTask, taskReview } from "../../../src/loops/coding/code-loop.ts";
 import * as agentTools from "../../../src/agents/tools.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { recordReview, roundFindings } from "../../../src/loops/coding/review/review.ts";
-import { addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
@@ -125,7 +125,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true, round: 2 }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       setRunOutput(app, r.id, { reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] } });
@@ -294,7 +294,7 @@ describe("a delegation driven by tasks", () => {
     try {
       const first = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
       const later = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: first.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: first.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", repos: ["personal"], taskMode: true, round: 1 }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
@@ -388,7 +388,7 @@ describe("a delegation driven by tasks", () => {
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId });
       const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", userId, input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款三件事", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款三件事", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
       codeChainFor(app, r1);
       await work(app, r1.id);
       for (const operation of ["setup", "check"]) {
@@ -454,8 +454,8 @@ describe("a delegation driven by tasks", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
       codeChainFor(app, r1);
 
       // Round 1: the stage review asks another model to look at the business side again.
@@ -513,11 +513,11 @@ describe("a delegation driven by tasks", () => {
     git("commit", "-qam", "第 1 轮");
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
     try {
-      const old = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["shop-api"] } });
+      const old = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["shop-api"] } });
       setRunOutput(app, old.id, { worktrees: [{ space: "shop-api", path: dir, branch: "main", targetBranch: "main", base, start: base, commits: true }], verdict: "changes-requested" });
       run(app.db, "update runs set status = 'done' where id = ?", old.id);
       // Asked from a review of the branch it works on: the fix is that delegation's, and it turns too.
-      const review = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款分支评审", input: { branches: { "shop-api": { branch: "main" } }, repos: ["shop-api"] } });
+      const review = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款分支评审", input: { branches: { "shop-api": { branch: "main" } }, repos: ["shop-api"] } });
       run(app.db, "update runs set status = 'done' where id = ?", review.id);
       const { startFix } = await import("../../../src/loops/coding/review/review-fix.ts");
       const next = await startFix(app, review.id, { findingIds: [], text: "看一下 SDK 不支持的字段旧数据会不会保留", review: { checks: ["review-arch"] } }, OWNER);
@@ -545,7 +545,7 @@ describe("a delegation driven by tasks", () => {
     const base = git("rev-parse", "HEAD");
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
     try {
-      const done = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], fromBranches: { "shop-api": "feature/refund" }, taskMode: true } });
+      const done = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], fromBranches: { "shop-api": "feature/refund" }, taskMode: true } });
       setRunOutput(app, done.id, { worktrees: [{ space: "shop-api", path: join(dir, "gone"), branch: "feature/refund", targetBranch: "feature/refund", base, start: base, commits: true }], appliedAt: new Date().toISOString() });
       run(app.db, "update runs set status = 'done' where id = ?", done.id);
       const { startFix } = await import("../../../src/loops/coding/review/review-fix.ts");

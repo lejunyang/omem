@@ -95,7 +95,7 @@ it.each(["class", "cloud-false", "no-token"])("named cloud backend is skipped fo
   app.config.agents.fallback = [{ profile: local.id }];
   app.config.agents.routing.pinnedFallback = "never";
   const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "完成", agent: "fake", stopReason: "end_turn" });
-  const r = createRun(app, { kind: "ask", title: "测试" });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "测试" });
   const spec = agentSpecSchema.parse({ name: "test-spec", description: "测试", class: why === "class" ? "watch" : "writing", cloud: why === "cloud-false" ? false : undefined });
   const statuses: string[] = [];
   const result = await runRole(app, { role: "assistant", spec: { ...spec, prompt: "写作" }, requiredTools: [], spaceId: "personal", task: "任务", runId: r.id, execution: { profile: cloud.id, source: "user", reason: "点名" }, onEvent: e => { if (e.type === "status") statuses.push(e.text); } });

@@ -12,7 +12,7 @@ afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 
 it("read_run shows what a run did: omem's answers to permission requests, each command and its output, and what was still going at the end", async () => {
   const app = testApp(); apps.push(app);
-  const r = createRun(app, { kind: "agent", spaceId: "personal", title: "核验", input: {} });
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "核验", input: {} });
   addRunEvent(app, r.id, "status", { text: "允许操作：Run command" });
   addRunEvent(app, r.id, "tool", { id: "t1", title: "query employee", status: "in_progress" });
   addRunEvent(app, r.id, "tool", { id: "t1", title: "query employee", status: "completed", output: "Status: 7" });
@@ -41,7 +41,7 @@ it("keeps the end of what a finished command printed", () => {
 
 it("read_run prefers tape previews and reads one recorded call by number, with output pagination", async () => {
   const app = testApp(); apps.push(app);
-  const r = createRun(app, { kind: "ask", spaceId: "personal", title: "排查导出" });
+  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "排查导出" });
   addRunEvent(app, r.id, "tool", { id: "t1", title: "demo-cli exports", kind: "execute", status: "failed", output: "…旧事件只剩末尾" });
   recordTool(app, r.id, "demo_query", { service: "svc.export.api", region: "region-a" }, { text: "API_HEAD" + "x".repeat(20_000) + "API_TAIL", isError: false }, 22, false);
   recordCommand(app, r.id, { command: "demo-cli", args: ["exports", "--since", "20m"], code: 7, stdout: "EXPORT_LIMIT", stderr: "too many rows" });

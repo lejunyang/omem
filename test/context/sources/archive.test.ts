@@ -42,7 +42,7 @@ describe("source archiving", () => {
     const app = setup();
     const invalid = { ...rule, conditions: { field: "kind", op: "equals", value: "document" } };
     expect(() => saveArchiveRule(app, invalid)).toThrow("doc");
-    const r = createRun(app, { kind: "archive-rule-draft", spaceId: "personal", title: "归档草稿" });
+    const r = createRun(app, { userId: "owner", kind: "archive-rule-draft", spaceId: "personal", title: "归档草稿" });
     const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archive-rule-writer" };
     expect((await callTool(ctx, "propose_archive_rule", invalid)).isError).toBe(true);
     expect(getRun(app, r.id).output.rule).toBeUndefined();
@@ -290,7 +290,7 @@ describe("task rule context", () => {
     const sizes = () => listRuns(app, { kind: "archive", status: "queued" }).map(r => (r.input.sourceIds as string[]).length).sort((a, b) => a - b);
     expect(sizes()).toEqual([5, 40]);
     // An older version created one run per write, with repeats.
-    for (const id of [ids[0], ids[0], ids[1]]) createRun(app, { kind: "archive", spaceId: "personal", title: "判断材料归属", input: { sourceIds: [id] }, lane: "archive:personal" });
+    for (const id of [ids[0], ids[0], ids[1]]) createRun(app, { userId: "owner", kind: "archive", spaceId: "personal", title: "判断材料归属", input: { sourceIds: [id] }, lane: "archive:personal" });
     expect(compactArchiveQueue(app)).toBe(3);
     expect(sizes()).toEqual([5, 40]);
   });

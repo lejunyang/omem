@@ -56,7 +56,7 @@ describe("reaction feedback", () => {
     const sent: string[] = [];
     const bot = await setupLarkBot(app, "main", fakeClient(sent));
 
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "问答", input: { conversationId: "c_1" } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问答", input: { conversationId: "c_1" } });
     run(app.db, "update runs set roles = '|assistant|', ai = ? where id = ?", JSON.stringify({ profile: "codex", model: "gpt-x", effort: "low" }), r.id);
     // A progress card that later becomes the answer, a card, a notification.
     const progress = await sendLark({ chatId: "oc_team", purpose: "progress", runId: r.id }, { card: { elements: [] } });

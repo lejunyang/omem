@@ -124,7 +124,7 @@ describe("K1 candidates, rotation and expiry", () => {
 function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?: number; ai?: Record<string, string> } = {}) {
   const conv = ensureConversation(app, { spaceId: "personal" });
   const q = addMessage(app, conv, "user", question);
-  const r = createRun(app, { kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
+  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
   const reply = addMessage(app, conv, "assistant", answer, r.id);
   const t = at(-(opts.minutesAgo ?? 60));
   run(app.db, "update messages set created_at = ? where id = ?", t, q);
@@ -282,7 +282,7 @@ describe("replay: checks, judge, effects", () => {
   it("turns model-axis replays into routing evidence per model and task type (n < 3 left out)", async () => {
     const { replayModelEvidence } = await import("../../../src/loops/improve/replay.ts");
     const add = (verdict: string, type: string) => {
-      const arm = createRun(app, { kind: "replay-arm", spaceId: "personal", title: "基线" });
+      const arm = createRun(app, { userId: "owner", kind: "replay-arm", spaceId: "personal", title: "基线" });
       run(app.db, "update runs set status = 'done', ai = ? where id = ?", JSON.stringify({ profile: "fake", model: "big" }), arm.id);
       run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, baseline_run_id, verdict, task_type, cost, status, at) values(?, 'normal', 'A1', ?, ?, 'r0', ?, ?, ?, ?, 'done', ?)",
         `rp${Math.random().toString(36).slice(2, 14)}`, JSON.stringify({ ai: { profile: "fake", model: "small" } }), at(-60), arm.id, verdict, type, JSON.stringify({ baseline: { peak: 1000 }, variant: { peak: 500 } }), at(-5));

@@ -19,7 +19,7 @@ it("reports setup failures using the saved rule destination and falls back to th
       { name: "通知群聊", failureTo: "chat", failureChatId: "oc_reports" },
       { name: "群不可达", failureTo: "chat", failureChatId: "oc_unavailable" },
     ];
-    const start = (rule: typeof inputs[number], i: number) => createRun(app, { kind: "agent", spaceId: "personal", title: rule.name, input: { spec: "missing-profile", task: "示例任务", rule: { id: `rule_demo_${i}`, ...rule } } });
+    const start = (rule: typeof inputs[number], i: number) => createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: rule.name, input: { spec: "missing-profile", task: "示例任务", rule: { id: `rule_demo_${i}`, ...rule } } });
     const runs = inputs.map(start);
     startWorker(app);
     await Promise.all(runs.map(r => waitForRun(app, r.id)));

@@ -323,7 +323,7 @@ describe("doubao cli", () => {
     try {
       const thread = createThread(app, { channel: "lark", spaceId: "personal", settings: { profile: app.config.agents.default } });
       addMessage(app, thread.id, "user", "查看材料", null, { asker: "访客" });
-      const run = createRun(app, { kind: "ask", title: "群内代答", input: { conversationId: thread.id } });
+      const run = createRun(app, { userId: "owner", kind: "ask", title: "群内代答", input: { conversationId: thread.id } });
       const result = await threadTurn({ app, run, signal: new AbortController().signal, output() {},
         event: (type, data) => addRunEvent(app, run.id, type, data) }, thread.id, threadMessages(app, thread.id));
       expect(busy).toHaveBeenCalledTimes(route === "fallback" ? 1 : 0);

@@ -6,7 +6,7 @@ import { acquire, markOutOfQuota, clearOutOfQuota } from "../../../../src/kernel
 import { openPairRecord, closePairRecord, bindPairReader, prunePairNotes } from "../../../../src/loops/chat/pair/pair-notes.ts";
 import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { pairLookSchema, pairLooks } from "../../../../src/loops/chat/pair/pair-looks.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { expandTools } from "../../../../src/agents/tool-help.ts";
 import { runClass } from "../../../../src/kernel/agent/run/run-classes.ts";
@@ -60,7 +60,7 @@ it("watcher is read-only, role-only and requires a concrete suggestion and decis
   expect(pairLookSchema.safeParse({ verdict: "ok", text: "正常" }).success).toBe(true);
   expect(pairLookSchema.safeParse({ verdict: "nudge", text: "请注意质量" }).success).toBe(false);
   expect(pairLookSchema.safeParse({ verdict: "ask-owner", text: "定方向", suggestion: "读原文", basis: "已命中" }).success).toBe(false);
-  const work = createRun(app, { kind: "ask", title: "提问" }), child = createRun(app, { kind: "pair-watch", title: "看", parentId: work.id });
+  const work = createRun(app, { userId: "owner", kind: "ask", title: "提问" }), child = createRun(app, { userId: runUser(app, work.id), kind: "pair-watch", title: "看", parentId: work.id });
   const rec = openPairRecord(app, { runId: work.id, scoutRunId: work.id, conversationId: "thread", userId: "owner", spaceId: "personal", spaces: ["personal"], maxNotes: 0, watchSignals: true });
   bindPairReader(app, rec, child.id); rec.look = async () => "已交";
   const ctx = { app, runId: child.id, role: "pair-watcher", userId: "owner", actor: "agent" as const, spaceId: "personal", spaces: ["personal"], tools: new Set(["pair_progress", "pair_look"]) };

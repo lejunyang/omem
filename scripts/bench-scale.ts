@@ -274,7 +274,7 @@ if (process.argv.includes("--requirements")) {
     for (let w = 0; w < works; w++) {
       let root = "";
       for (let round = 0; round < rounds; round++) {
-        const r = createRun(app, { kind: "code", spaceId: "personal", title: `退款 ${w} · 第 ${round + 1} 轮`, input: root ? { continueFrom: root } : {} });
+        const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: `退款 ${w} · 第 ${round + 1} 轮`, input: root ? { continueFrom: root } : {} });
         root ||= r.id;
         setRunOutput(app, r.id, { verdict: "approved", patches: [{ patch: payload }] });
         app.db.prepare("update runs set status = 'done' where id = ?").run(r.id);

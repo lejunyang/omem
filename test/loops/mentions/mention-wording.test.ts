@@ -23,7 +23,7 @@ it("cleans what is plainly not for the owner out of a handler's text, and leaves
   const app = testApp();
   app.config.webUrl = "https://omem.example.test";
   const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款改造：按商品行退" }, "user");
-  const r = createRun(app, { kind: "agent", title: "有人找你：小王", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { spec: "assistant", task: "" } });
+  const r = createRun(app, { userId: "owner", kind: "agent", title: "有人找你：小王", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { spec: "assistant", task: "" } });
   const text = ["---", "", `小王问退款口径，属于事项 ${item.id}，上次处理见 ${r.id}，另有 i0zzzzzzzz0123456789。`, "", `依据见[案例页](src:${item.id}#L3) 和 \`${item.id}\`。`, "", "[原消息](src:s1#L9)", "", "---"].join("\n");
   const out = ownerText(app, text);
   expect(out.startsWith("小王问退款口径")).toBe(true);

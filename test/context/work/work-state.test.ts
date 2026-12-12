@@ -110,7 +110,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
 
   it("writes the page and the cards each night, keeps the owner's section, and skips a night with nothing new", async () => {
     writePage(app, "personal", "state/work", { meta: { title: "工作近况", kind: "topic" }, body: "## 摘要\n\n（还没整理）\n\n## 本人补充\n\n- 项目 A 的上线单：用技能 release-status 查状态" }, { actor: "user" });
-    const r = await waitForRun(app, createRun(app, { kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
+    const r = await waitForRun(app, createRun(app, { userId: "owner", kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
     expect(r.status).toBe("done");
     const said = JSON.parse(String(r.output.summary).replace(/^近况已更新 /, ""));
     expect(said).toMatchObject({ state: "ok", cards: ["people/小王-wang", "people/小李-li"], hasOwner: true });
@@ -124,7 +124,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     expect(personLine(app, { name: "小李" })).toContain("人物卡 personal:people/小李-li");
 
     // Nothing new since: no model run.
-    const quiet = await waitForRun(app, createRun(app, { kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
+    const quiet = await waitForRun(app, createRun(app, { userId: "owner", kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
     expect(quiet.output).toMatchObject({ quiet: true });
     // A new message from 小王: only his card is due.
     store("oc_wang", "小王", [msg("oc_wang", "wang", "对账报表也按这个改", 2 * 24 * 60 - 30)]);
@@ -136,7 +136,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     const team = one<{ source_id: string; line: number }>(app.db, "select source_id, line from lark_messages where chat_id = 'oc_team' and sender_id = 'ou_li' and line is not null order by line limit 1")!;
     const ingest: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER, role: "ingest" };
     expect((await callTool(ingest, "record_findings", { findings: [{ kind: "info", summary: "小李约周四评审退款改造方案", refs: [`src:${team.source_id}#L${team.line}-L${team.line}`] }] })).isError).toBe(false);
-    const r = await waitForRun(app, createRun(app, { kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
+    const r = await waitForRun(app, createRun(app, { userId: "owner", kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
     const said = JSON.parse(String(r.output.summary).replace(/^近况已更新 /, ""));
     expect(said).toMatchObject({ cards: ["people/小王-wang"], moved: ["person:wang@example.com"], filled: ["oc_team"], ownerProfile: true });
     // The role is a shared fact now, with the card's citation; the card no longer says it.
@@ -161,7 +161,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     // A rule naming the chat, and an earlier handling there, go in as well.
     const { saveRule } = await import("../../../src/loops/rules/store.ts");
     saveRule(app, { name: "讨论群评审", description: "讨论群里有人约评审就看日历", enabled: true, trigger: { event: "message" }, conditions: { all: [{ field: "chat.id", op: "equals", value: "oc_team" }] }, judge: "code", actions: [{ type: "notify" }] } as never, "user", OWNER);
-    const handled = createRun(app, { kind: "agent", spaceId: "personal", title: "处理", input: { mention: { chatId: "oc_team" } } });
+    const handled = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "处理", input: { mention: { chatId: "oc_team" } } });
     run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ answer: "小李约了周三的评审，已经回复" }), handled.id);
     const again = await triageMaterial(app, mentionChannel("lark"), { chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, spaceId: "personal", messages: [] });
     expect(again.本人给这个会话设的规则).toContain("讨论群评审");
@@ -175,7 +175,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "盯退款改造", status: "open" });
     upsertSource(app, { spaceId: "personal", uri: "note://fresh", title: "新笔记", kind: "note", text: "新的进展" });
     run(app.db, "delete from kv where key = 'heartbeat_at'");
-    const hb = await waitForRun(app, createRun(app, { kind: "heartbeat", spaceId: "personal", title: "巡检" }).id);
+    const hb = await waitForRun(app, createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" }).id);
     expect(hb.status).toBe("done");
     const r = await ask(app, { text: "这周我该先做什么？" });
     await waitForRun(app, r.runId!);

@@ -48,7 +48,7 @@ describe("模块同步后的编码启动边界", () => {
     try {
       for (const disabled of [[], ["uidesign"], []]) {
         syncModules({ modules: { disabled } });
-        const from = createRun(app, { kind: "mention", spaceId: "personal", title: "有人提问", input: {} });
+        const from = createRun(app, { userId: "owner", kind: "mention", spaceId: "personal", title: "有人提问", input: {} });
         const handling = startHandling(app, channel, from, { chatId: "chat-a", chatName: "项目 A", chatKind: "group", topicId: null, messageIds: [message.id] }, [message],
           { action: "handle", handler, what: "退款口径", urgency: "normal", canProgress: true, reason: "查材料即可回复", by: "设置" }, null);
         await execute(app, getRun(app, handling.id));
@@ -64,7 +64,7 @@ describe("模块同步后的编码启动边界", () => {
     const app = testApp();
     app.baseUrl = "http://127.0.0.1:4317";
     try {
-      const parent = createRun(app, { kind: "ask", spaceId: "personal", title: "读取设计", input: {} });
+      const parent = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "读取设计", input: {} });
       for (const disabled of [[], ["uidesign"], []]) {
         syncModules({ modules: { disabled } });
         for (const tool of [...codingTools, "uidesign_proto_handoff"]) {
@@ -84,7 +84,7 @@ describe("模块同步后的编码启动边界", () => {
     try {
       for (const disabled of [[], ["uidesign"], []]) {
         syncModules({ modules: { disabled } });
-        const parent = createRun(app, { kind: "agent", spaceId: "personal", title: "规则处理", input: { spec: "assistant", rule: { id: "rule-a", name: "读取设计" } } });
+        const parent = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "规则处理", input: { spec: "assistant", rule: { id: "rule-a", name: "读取设计" } } });
         const result = await callTool(owner(app, parent.id), "run_agent", { name: "design-reader", task: "读取设计材料" });
         expect(result.isError).toBe(false);
         const child = all<{ id: string }>(app.db, "select id from runs where parent_id = ?", parent.id)[0];

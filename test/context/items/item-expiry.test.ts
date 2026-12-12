@@ -287,7 +287,7 @@ describe("事项收尾 goes by what 整理 found", () => {
 
     // A new reply waits while a 整理 batch that reads it is queued…
     upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", text: [...text, line(t + 120_000, "本人（本人）", "回归也过了", "om_3")].join("\n") });
-    const batch = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料（1）", input: { sourceIds: [chat.id], sourceStarts: { [chat.id]: 3 } } });
+    const batch = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料（1）", input: { sourceIds: [chat.id], sourceStarts: { [chat.id]: 3 } } });
     expect(await handledCandidates(app)).toEqual([]);
     // …and is read as it is when that batch failed.
     run(app.db, "update runs set status = 'failed' where id = ?", batch.id);

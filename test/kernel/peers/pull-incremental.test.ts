@@ -111,7 +111,7 @@ describe("the snapshot a pull takes", async () => {
 
   pullIt("rewrites what refers to sources in a table of thousands of rows, read a few thousand at a time", async () => {
     // Two weeks of run events did not fit in memory in one piece: the merge reads them in pages.
-    const patrol = createRun(A, { kind: "heartbeat", title: "巡检" });
+    const patrol = createRun(A, { userId: "owner", kind: "heartbeat", title: "巡检" });
     const add = A.db.prepare("insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)");
     A.db.exec("begin");
     for (let i = 0; i < 4500; i++) add.run(patrol.id, 1000 + i, new Date().toISOString(), "tool", JSON.stringify({ name: "read_source", ref: `src:${travel.id}#L3` }));

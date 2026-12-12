@@ -161,7 +161,7 @@ it("学到的没权限在别的登录上同样被拒两次就停用；本人删�
 
 it("访客的运行不提供证据，也不留报告", async () => {
   app.config.credentials.lending = "off";
-  const guest = createRun(app, { kind: "guest", spaceId: "personal", title: "访客", input: {} }).id;
+  const guest = createRun(app, { userId: "owner", kind: "guest", spaceId: "personal", title: "访客", input: {} }).id;
   rememberReport(app, { plugin: kind, program: name, words: "show", kind: "denied", argsHash: "x", holder: "reader", runId: guest, output: denied(7781, "9f3a2b1c7d", 42), why });
   expect(pending()).toHaveLength(0);
   await outcome(read, 1, denied(7781, "9f3a2b1c7d", 42));

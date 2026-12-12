@@ -42,7 +42,7 @@ function fresh(at = MORNING) {
   return app;
 }
 const running = (app: App, kind: Parameters<typeof createRun>[1]["kind"], input: Record<string, unknown> = {}) => {
-  const r = createRun(app, { kind, spaceId: "personal", title: "测试", input });
+  const r = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "测试", input });
   run(app.db, "update runs set status = 'running' where id = ?", r.id);
   return r;
 };
@@ -328,7 +328,7 @@ describe("今天：简报", () => {
       for (const on of [true, false]) {
         const app = fresh();
         if (!on) app.config.notify.today = { ...app.config.notify.today, enabled: false };
-        const r = createRun(app, { kind: "brief", title: "简报", spaceId: "personal" });
+        const r = createRun(app, { userId: "owner", kind: "brief", title: "简报", spaceId: "personal" });
         const out = await __testHandlers.get("brief")!({ app, run: r, signal: new AbortController().signal, event() {}, output() {} });
         if (on) {
           expect(out).toMatchObject({ today: "held" });

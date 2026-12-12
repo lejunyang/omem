@@ -28,7 +28,7 @@ async function setup(env: Record<string, string>) {
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(() => server.close());
   return async (task: string, resumeSessionId?: string) => {
-    const run = createRun(app, { kind: "code", spaceId: "personal", title: "测试交办" });
+    const run = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "测试交办" });
     const events: { type: string }[] = [];
     const r = await runRole(app, { role: "coder", spaceId: "personal", task, runId: run.id, resumeSessionId, persistSession: true, onEvent: (e) => events.push(e) });
     // What the run page reads: how the instructions went and how big the turn was.

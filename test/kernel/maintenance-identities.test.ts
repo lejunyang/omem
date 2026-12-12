@@ -54,7 +54,7 @@ it("标注复核、记忆复核、目录维护归个人空间的主人，停用�
     expect(runUser(app, job.id)).toBe(userId);
     expect(one(app.db, "select user_id, beneficiary_id, identity_id from runs where id=?", job.id))
       .toEqual({ user_id: userId, beneficiary_id: userId, identity_id: userId });
-    const old = createRun(app, { kind: job.kind, spaceId: personal, title: "旧任务" });
+    const old = createRun(app, { userId: "owner", kind: job.kind, spaceId: personal, title: "旧任务" });
     await expect(handle(old)).rejects.toMatchObject({ status: 403 });
   }
   updateUser(app, userId, { disabled: true });

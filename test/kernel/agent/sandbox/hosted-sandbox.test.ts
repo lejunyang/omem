@@ -30,7 +30,7 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     first.config.agents.restartHold.enabled = true;
     first.config.agents.ownSandbox.mode = "require";
-    const run = createRun(first, { kind: "code", spaceId: "personal", title: "沙箱交接" });
+    const run = createRun(first, { userId: "owner", kind: "code", spaceId: "personal", title: "沙箱交接" });
     const slot = { runId: run.id, slot: "fixture" };
     const { box, note } = ownRun(first, profile, cwd, false, run.id);
     const host = hostPlan(first, profile, { host: slot, ownSandbox: box })!;

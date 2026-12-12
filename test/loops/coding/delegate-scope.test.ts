@@ -30,7 +30,7 @@ describe("delegate_code from a run that writes only its project space", () => {
     createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
     createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repo(), parentId: "shop" });
     createSpace(app, { id: "other-api", name: "别的服务", kind: "repo", rootPath: repo() });
-    const stage = createRun(app, { kind: "flow-stage", spaceId: "shop", title: "退款缺陷 · 修复", input: {} });
+    const stage = createRun(app, { userId: "owner", kind: "flow-stage", spaceId: "shop", title: "退款缺陷 · 修复", input: {} });
     // A flow stage: it reads the project's repositories but writes only the project space.
     const ctx: ToolContext = { app, runId: stage.id, spaceId: "shop", spaces: ["shop", "shop-web", "other-api"], writable: ["shop"], tools: null, actor: "agent", userId: OWNER };
 
@@ -54,7 +54,7 @@ describe("delegate_code from a run that writes only its project space", () => {
     createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repo(), parentId: "shop" });
     const a = upsertItem(app, undefined, { title: "退款金额按未发货的行算", spaceId: "shop" }, "user");
     const b = upsertItem(app, undefined, { title: "退款单号显示不全", spaceId: "shop" }, "user");
-    const stage = createRun(app, { kind: "flow-stage", spaceId: "shop", title: "修复", input: {} });
+    const stage = createRun(app, { userId: "owner", kind: "flow-stage", spaceId: "shop", title: "修复", input: {} });
     const ctx: ToolContext = { app, runId: stage.id, spaceId: "shop", spaces: ["shop", "shop-web"], writable: ["shop"], tools: null, actor: "agent", userId: OWNER };
     const first = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-web"], task: "退款金额按未发货的行算", item_id: a.id, branch: "feat/refund" });
     expect(first.isError, first.text).toBe(false);
@@ -73,7 +73,7 @@ describe("delegate_code from a run that writes only its project space", () => {
     createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repo(), parentId: "shop" });
     const a = upsertItem(app, undefined, { title: "退款金额按未发货的行算", spaceId: "shop" }, "user");
     const b = upsertItem(app, undefined, { title: "退款单保存失败", spaceId: "shop" }, "user");
-    const stage = createRun(app, { kind: "flow-stage", spaceId: "shop", title: "修复", input: {} });
+    const stage = createRun(app, { userId: "owner", kind: "flow-stage", spaceId: "shop", title: "修复", input: {} });
     const ctx: ToolContext = { app, runId: stage.id, spaceId: "shop", spaces: ["shop", "shop-web"], writable: ["shop"], tools: null, actor: "agent", userId: OWNER };
     const first = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-web"], task: "退款金额按未发货的行算", item_id: a.id, branch: "feat/refund" });
     const runId = /运行 (r\w+)/.exec(first.text)![1];

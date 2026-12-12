@@ -20,13 +20,13 @@ it("holds background cards until morning, sends live questions and approvals, sk
     const waiting = proposal();
     const answered = proposal();
     const lapsed = proposal();
-    const background = createRun(app, { kind: "ask", title: "定时整理", trigger: { via: "schedule" } });
+    const background = createRun(app, { userId: "owner", kind: "ask", title: "定时整理", trigger: { via: "schedule" } });
     run(app.db, "update runs set status='running' where id=?", background.id);
     createAsk(app, { runId: background.id, question: "补充哪一项？" });
     const state = () => one(app.db, "select json_extract(context,'$.deferredUntil') later, json_extract(context,'$.sentAt') sent from asks where id=?", waiting.id);
     expect(state()).toEqual({ later: "2026-04-01T01:00:00.000Z", sent: null });
     expect(post).toHaveBeenCalledTimes(0);
-    const live = createRun(app, { kind: "ask", title: "当轮", trigger: { via: "chat", by: { key: "user:owner", name: "你" } } });
+    const live = createRun(app, { userId: "owner", kind: "ask", title: "当轮", trigger: { via: "chat", by: { key: "user:owner", name: "你" } } });
     run(app.db, "update runs set status='running' where id=?", live.id);
     createAsk(app, { runId: live.id, question: "选哪天？" });
     createAsk(app, { runId: null, kind: "approval", question: "批准？" });

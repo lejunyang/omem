@@ -19,8 +19,8 @@ it("recognizes bare ids across types and keeps copied labels and routes compatib
 
 it("looks up a brief run by primary key with the list's filters, then searches its references", async () => {
   const app = testApp();
-  const target = createRun(app, { kind: "ask", spaceId: "personal", title: "原始问答" });
-  const reference = createRun(app, { kind: "code", spaceId: "personal", title: "相关交办", input: { task: `接着 ${target.id} 做` } });
+  const target = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "原始问答" });
+  const reference = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "相关交办", input: { task: `接着 ${target.id} 做` } });
   run(app.db, "update runs set status = 'done' where id = ?", target.id);
   const server = await startServer(app, { port: 0, quiet: true });
   try {

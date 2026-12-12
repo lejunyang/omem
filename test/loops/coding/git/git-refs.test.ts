@@ -110,7 +110,7 @@ describe("批量 Git ref", () => {
     const app = testApp();
     try {
       createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: root });
-      const r = createRun(app, { kind: "code", spaceId: "repo", title: "修改代码", input: { repos: ["repo"] } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "repo", title: "修改代码", input: { repos: ["repo"] } });
       const path = join(root, "worktree");
       git(root, "worktree", "add", "-q", "-b", "work", path);
       setRunOutput(app, r.id, { worktrees: [{ space: "repo", path, branch: "work", base }] });

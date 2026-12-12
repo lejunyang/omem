@@ -102,7 +102,7 @@ it("@s the person who has to answer an ask card in a group, not in a private cha
   const posted = poster();
   const ask = async (key: string, kind: "question" | "approval" = "question") => {
     const t = createThread(app, { channel: "lark", key, spaceId: "personal", userId: "owner" });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "问", input: { conversationId: t.id } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: { conversationId: t.id } });
     const before = posted.length;
     createAsk(app, { runId: r.id, conversationId: t.id, kind, question: kind === "approval" ? "要删掉旧事项" : "发布改到周四还是周五？", options: kind === "approval" ? [] : [{ label: "周四" }, { label: "周五" }], tool: kind === "approval" ? "forget" : undefined, args: kind === "approval" ? {} : undefined });
     await expect.poll(() => posted.length).toBe(before + 1);
@@ -126,7 +126,7 @@ it("lark_card @s the people who may act on it in a group, only with ids this bot
   const app = fresh();
   const posted = poster();
   const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
-  const r = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] } });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] } });
   const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g", "oc_dm"] }))!;
   rememberPerson(app, { botOpenId: "ou_wang", name: "小王" });
   const card = { title: "谁来处理", blocks: [{ markdown: "线上告警需要认领" }, { buttons: [{ text: "我来", value: "claim" }] }] };

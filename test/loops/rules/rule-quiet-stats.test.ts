@@ -12,7 +12,7 @@ it("counts each firing once, not skips, delayed continuations, or undelivered wo
     const r = saveRule(app, { name: "定时规则", description: "检查", trigger: { event: "schedule", cron: "0 9 * * *", once: "event", waitMinutes: 0, unless: [] }, enabled: true, conditions: null, judge: "code", actions: [{ type: "notify", urgent: false }] });
     const ownerRule = () => ({ type: "agent" as const, input: { rule: { id: r.id } } });
     const agent = (status = "done", reason?: string) => {
-      const job = createRun(app, { kind: ownerRule().type, input: ownerRule().input, title: "模拟" });
+      const job = createRun(app, { userId: "owner", kind: ownerRule().type, input: ownerRule().input, title: "模拟" });
       run(app.db, "update runs set status=? where id=?", status, job.id);
       if (reason) setRunOutput(app, job.id, { stayQuiet: reason });
       return job.id;

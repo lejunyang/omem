@@ -183,7 +183,7 @@ describe("reviewing an existing branch", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "评审", input: { conversationId: t.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "评审", input: { conversationId: t.id } });
       const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false }, ask.id);
       codeChainFor(app, r);
       const out = await exec(r);
@@ -454,7 +454,7 @@ describe("reviewing an existing branch", () => {
 
   it("codes on top of a branch when asked (from_branch)", async () => {
     const tip = resolveRef(dir, "feature/refund")!.commit;
-    const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "按评审意见修改", input: { task: "按评审意见修改", repos: ["shop-api"], fromBranches: { "shop-api": "feature/refund" } } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "按评审意见修改", input: { task: "按评审意见修改", repos: ["shop-api"], fromBranches: { "shop-api": "feature/refund" } } });
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       await exec(r);
@@ -480,7 +480,7 @@ describe("reviewing an existing branch", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       for (const n of [1, 2]) {
-        const r = createRun(app, { kind: "code", spaceId: "shop-api", title: `第 ${n} 次`, input: { task: "按评审意见修改", repos: ["shop-api"], fromBranches: { "shop-api": "feature/refund" } } });
+        const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: `第 ${n} 次`, input: { task: "按评审意见修改", repos: ["shop-api"], fromBranches: { "shop-api": "feature/refund" } } });
         await exec(r);
         const [wt] = worktreesOf(app, r.id);
         expect(wt.slot).toBe(managedSlot(app, "shop-api", 1));
@@ -505,7 +505,7 @@ describe("reviewing an existing branch", () => {
     const start = on();
     try {
       // A new delegation: a temporary branch cut from the main directory's HEAD, in a lent workspace.
-      const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "只退未发货行", input: { task: "按评审意见修改", repos: ["shop-api"] } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "只退未发货行", input: { task: "按评审意见修改", repos: ["shop-api"] } });
       await exec(r);
       const [wt] = worktreesOf(app, r.id);
       expect(wt).toMatchObject({ commits: true, newBranch: true, branch: `omem/${r.id}`, cutFrom: start, slot: managedSlot(app, "shop-api", 1) });
@@ -524,7 +524,7 @@ describe("reviewing an existing branch", () => {
       expect(branchStatus(app, r.id)[0]).toMatchObject({ branch: "feat/refund-shipped", inMain: true, pushed: false, remote: false });
 
       // A parallel delegation gets its own branch and workspace, and is told about this one.
-      const r2 = createRun(app, { kind: "code", spaceId: "shop-api", title: "另一处", input: { task: "按评审意见修改", repos: ["shop-api"] } });
+      const r2 = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "另一处", input: { task: "按评审意见修改", repos: ["shop-api"] } });
       await exec(r2);
       const [wt2] = worktreesOf(app, r2.id);
       expect(wt2.slot).toBe(managedSlot(app, "shop-api", 2));
@@ -532,7 +532,7 @@ describe("reviewing an existing branch", () => {
       run(app.db, "update runs set status = 'done' where id = ?", r2.id);
 
       // The next round works detached at the branch's tip and fast-forwards the main directory.
-      const next = createRun(app, { kind: "code", spaceId: "shop-api", title: "只退未发货行", input: { task: "上一轮评审要求修改", repos: ["shop-api"], continueFrom: r.id, round: 2 } });
+      const next = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "只退未发货行", input: { task: "上一轮评审要求修改", repos: ["shop-api"], continueFrom: r.id, round: 2 } });
       await exec(next);
       expect(git("log", "-1", "--format=%s")).toContain("第 2 轮没提交的改动");
       expect(git("rev-parse", "HEAD").trim()).toBe(git("rev-parse", "feat/refund-shipped").trim());
@@ -629,7 +629,7 @@ describe("reviewing an existing branch", () => {
       expect(rereviewText(app, third.id, [{ space: "shop-api", path: dir, tip }])).toContain("历史被改写");
       cancelRun(app, third.id);
       // Not a branch review: nothing to re-review.
-      const plain = createRun(app, { kind: "code", spaceId: "shop-api", title: "交办", input: { task: "x", repos: ["shop-api"] } });
+      const plain = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "交办", input: { task: "x", repos: ["shop-api"] } });
       expect((await callTool(ctx, "review_branch", { rereview_of: plain.id })).text).toMatch(/不是分支评审/);
       expect((await callTool(ctx, "review_branch", { fetch: false })).text).toMatch(/要写 repo_spaces 和 branch/);
       cancelRun(app, plain.id);

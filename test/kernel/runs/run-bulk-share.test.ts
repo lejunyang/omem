@@ -9,7 +9,7 @@ it("lets the bulk digest take a third of the background slots, so jobs over seve
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   registerHandler("triage", async () => { await gate; });
-  const batches = [1, 2, 3].map((n) => createRun(app, { kind: "triage", title: `分级第 ${n} 批` }));
+  const batches = [1, 2, 3].map((n) => createRun(app, { userId: "owner", kind: "triage", title: `分级第 ${n} 批` }));
   startWorker(app);
   try {
     expect(batches.map((b) => getRun(app, b.id).status)).toEqual(["running", "running", "queued"]);

@@ -26,7 +26,7 @@ async function setup(usage = "200,600,601", delay = "0") {
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(() => server.close());
   const invoke = async (extra: Partial<RoleRunInput> = {}) => {
-    const runId = extra.runId ?? createRun(app, { kind: "ingest", spaceId: extra.spaceId ?? "personal", title: "测试材料整理" }).id;
+    const runId = extra.runId ?? createRun(app, { userId: "owner", kind: "ingest", spaceId: extra.spaceId ?? "personal", title: "测试材料整理" }).id;
     const result = await runRole(app, { role: "ingest", spaceId: "personal", task: "读取本轮材料", runId, reuseSession: true, ...extra });
     return { ...JSON.parse(result.text), runId, contextUsage: result.contextUsage } as { session: string; turn: number; prompt: string; commandResult?: string; runId: string; contextUsage?: { used: number; size: number } };
   };

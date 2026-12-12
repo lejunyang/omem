@@ -12,7 +12,7 @@ const files = (dir: string) => (existsSync(dir) ? readdirSync(dir).flatMap((sub)
 describe("prompt log", () => {
   it("keeps what a turn sent and gives it back by run and event", () => {
     const app = testApp();
-    const run = createRun(app, { kind: "agent", spaceId: "personal", title: "t", input: {} });
+    const run = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "t", input: {} });
     const record = (e: AgentEvent) => addRunEvent(app, run.id, e.type, e);
     const system = "# 共同约定\n\n先读再写\n\n---\n\n# 角色：助手\n\n回答问题";
     sessionPrompt({ resumed: false }, { system }, "（现在）\n\n# 任务\n\n查一下", record);
@@ -35,7 +35,7 @@ describe("prompt log", () => {
 
   it("drops the texts when the log is off, and prunes what was not used for a while", () => {
     const app = testApp();
-    const run = createRun(app, { kind: "agent", spaceId: "personal", title: "t", input: {} });
+    const run = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "t", input: {} });
     const record = (e: AgentEvent) => addRunEvent(app, run.id, e.type, e);
     sessionPrompt({ resumed: false }, { system: "说明" }, "任务一", record);
     const dir = join(app.home, "prompt-log");

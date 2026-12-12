@@ -19,7 +19,7 @@ describe("进化: one list of what changed how the assistant works", () => {
   beforeEach(() => { app = testApp(); }, 45_000);
   afterEach(() => app.db.close());
   const ctxFor = (kind: Parameters<typeof createRun>[1]["kind"], input: Record<string, unknown> = {}): ToolContext =>
-    ({ app, runId: createRun(app, { kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
+    ({ app, runId: createRun(app, { userId: "owner", kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
 
   it("brings every source to one shape, opens an entry with its runs and replays, and acts on it through its source", async () => {
     // A review's skill change (in use at once), a chat's edit of a skill, a waiting prompt proposal, a skill proposal with a replay, a rung change, an ignore rule.

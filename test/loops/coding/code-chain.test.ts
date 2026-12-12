@@ -21,8 +21,8 @@ function fixture() {
   const app = testApp();
   apps.push(app);
   const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_chat#topic", userId: "owner" });
-  const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "修个 bug", input: { conversationId: thread.id }, lane: thread.id });
-  const code = createRun(app, { kind: "code", spaceId: "personal", title: "交办", input: { task: "修", repos: ["personal"] }, parentId: ask.id });
+  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "修个 bug", input: { conversationId: thread.id }, lane: thread.id });
+  const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "personal", title: "交办", input: { task: "修", repos: ["personal"] }, parentId: ask.id });
   run(app.db, "update runs set status='running' where id=?", code.id);
   return { app, thread, ask, code };
 }
@@ -53,7 +53,7 @@ describe("delegated coding chains", () => {
     const { app, code } = fixture();
     const member = createUser(app, { name: "成员 A", id: "member-a" }).id;
     run(app.db, "update runs set user_id=?,status='done' where id=?", member, code.id);
-    const review = createRun(app, { kind: "review", title: "评审", parentId: code.id });
+    const review = createRun(app, { userId: runUser(app, code.id), kind: "review", title: "评审", parentId: code.id });
     run(app.db, "update runs set user_id=null where id=?", review.id);
     expect(runUser(app, review.id)).toBe(member);
     const chain = codeChainFor(app, code)!;
@@ -186,7 +186,7 @@ describe("delegated coding chains", () => {
     codeChainFor(app, getRun(app, code.id));
     const other = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     const unrelated = createThread(app, { spaceId: "personal", channel: "cli", userId: "owner" });
-    const caller = (conversationId: string) => ({ app, runId: createRun(app, { kind: "ask", title: "问答", input: { conversationId } }).id, role: "assistant", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const });
+    const caller = (conversationId: string) => ({ app, runId: createRun(app, { userId: "owner", kind: "ask", title: "问答", input: { conversationId } }).id, role: "assistant", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const });
     const legacy = createAsk(app, { runId: code.id, question: "旧提问", context: { afterReply: true } });
     expect((await callTool(caller(unrelated.id), "withdraw_ask", { ask_id: legacy.id })).isError).toBe(true);
     expect(followOwner(app, code.id, other.id, "owner")).toBe(true);

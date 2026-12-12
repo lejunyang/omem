@@ -14,11 +14,11 @@ const runAi = (app: ReturnType<typeof testApp>, id: string) => JSON.parse(one<{ 
 describe("model IDs a probe named", () => {
   it("show as names, are written next to new runs' IDs, and old runs get them without changing their times", () => {
     const app = testApp();
-    const old = createRun(app, { kind: "ask", title: "旧的" });
-    const cli = createRun(app, { kind: "ask", title: "命令行记的同一个 ID" });
+    const old = createRun(app, { userId: "owner", kind: "ask", title: "旧的" });
+    const cli = createRun(app, { userId: "owner", kind: "ask", title: "命令行记的同一个 ID" });
     run(app.db, "update runs set ai=?, profile_id='doubao', finished_at='2026-12-01T00:00:00.000Z' where id=?", JSON.stringify({ profile: "doubao", model: "71110001", effort: "high" }), old.id);
     run(app.db, "update runs set ai=?, profile_id='doubao-cli' where id=?", JSON.stringify({ profile: "doubao-cli", model: "71110002" }), cli.id);
-    const other = createRun(app, { kind: "ask", title: "别的模型" });
+    const other = createRun(app, { userId: "owner", kind: "ask", title: "别的模型" });
     run(app.db, "update runs set ai=?, profile_id='codex' where id=?", JSON.stringify({ profile: "codex", model: "gpt-6.1-sol" }), other.id);
     const before = one<{ finished_at: string }>(app.db, "select finished_at from runs where id=?", old.id)!.finished_at;
 
@@ -33,12 +33,12 @@ describe("model IDs a probe named", () => {
     expect(one<{ finished_at: string }>(app.db, "select finished_at from runs where id=?", old.id)!.finished_at).toBe(before);
     expect(getRun(app, old.id).ai).toMatchObject({ modelName: "GPT 6.2 Sol" });
 
-    const fresh = createRun(app, { kind: "ask", title: "新的" });
+    const fresh = createRun(app, { userId: "owner", kind: "ask", title: "新的" });
     recordRunAI(app, fresh.id, profile, true);
     expect(runAi(app, fresh.id)).toMatchObject({ model: "71110001", modelName: "GPT 6.2 Sol" });
 
     // Names already written are not looked for again; a run recorded later is named at the next start.
-    const late = createRun(app, { kind: "ask", title: "后来的" });
+    const late = createRun(app, { userId: "owner", kind: "ask", title: "后来的" });
     run(app.db, "update runs set ai=? where id=?", JSON.stringify({ profile: "doubao", model: "71110001" }), late.id);
     saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
     expect(runAi(app, late.id).modelName).toBeUndefined();

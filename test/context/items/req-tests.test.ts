@@ -32,7 +32,7 @@ function setup() {
     { op: "add", key: "amount", parent: "$page", kind: "feature", title: "退款金额只算未发货的行" },
     { op: "add", key: "partial", parent: "$amount", kind: "test", title: "部分发货：只退未发货的两行", tests: [{ file: "refund.case.ts", name: "partial shipment" }] },
   ], { by: "user", label: "本人" }, { canWrite: () => {}, canRead: () => {}, defaultSpace: "shop" });
-  const code = createRun(app, { kind: "code", spaceId: "shop", title: "退款", input: { task: "退款", repos: ["shop-web"] } });
+  const code = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款", input: { task: "退款", repos: ["shop-web"] } });
   setRunOutput(app, code.id, { worktrees: [{ space: "shop-web", path: dir, branch: "main", base: git("rev-parse", "HEAD").trim() }] });
   const ctx: ToolContext = { app, runId: code.id, spaceId: "shop", spaces: ["shop", "shop-web"], tools: null, actor: "agent", role: "coder" };
   return { app, dir, git, keys: r.keys, code, ctx };

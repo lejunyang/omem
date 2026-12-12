@@ -123,7 +123,7 @@ describe("jsonb 不收的转义", () => {
     for (const db of dbs) {
       const app = apps.find(a => a.db === db)!, pg = dbBackend(db) === "postgres";
       // run_events.data stays text, but JSON expression indexes read it as jsonb.
-      const r = createRun(app, { kind: "ask", spaceId: "personal", title: "转义", input: {} });
+      const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "转义", input: {} });
       addRunEvent(app, r.id, "tool", { text: "a\u0000b", lone: "x\ud800y", pair: "😀" });
       const data = JSON.parse(one<{ data: string }>(db, "select data from run_events where run_id=? and type='tool'", r.id)!.data);
       expect(data).toEqual({ text: pg ? "ab" : "a\u0000b", lone: pg ? "x\ufffdy" : "x\ud800y", pair: "😀" });

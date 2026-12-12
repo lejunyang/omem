@@ -174,7 +174,7 @@ it.skipIf(!ssl)("解密名单内按路径审批并验证上游证书，名单外
 it("出网状态按运行列出标题", () => {
   const app = testApp();
   cleanup.push(() => app.db.close());
-  const r = createRun(app, { kind: "ask", title: "核对材料" });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "核对材料" });
   app.db.prepare("insert into run_events(run_id,seq,at,type,data) values(?,17,?,'status',?)")
     .run(r.id, r.createdAt, JSON.stringify({ hosts: [{ host: "example.com", denied: 1, count: 1, bytes: 0 }] }));
   app.db.prepare("insert into egress_runs values(?,17,?)").run(r.id, r.createdAt);
@@ -273,7 +273,7 @@ it("成员运行打开会被拒绝的网址前就拒绝，写明替谁运行、�
 it("运行里被拒绝的主机按事件读回，取最近一次", () => {
   const app = testApp();
   cleanup.push(() => app.db.close());
-  const r = createRun(app, { kind: "ask", title: "后台" });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "后台" });
   const denial = { reason: "内网不行", rule: PRIVATE_RULE, private: true, host: "admin.example.test:443", name: "admin.example.test", member: "member", source: "executor" as const };
   addRunEvent(app, r.id, "status", { text: "出网代理拒绝了 admin.example.test:443", egressDenied: { ...denial, at: 1 } });
   addRunEvent(app, r.id, "status", { text: "无关" });

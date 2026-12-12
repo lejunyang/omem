@@ -174,7 +174,7 @@ describe("研究的工作区", () => {
     try {
       const f = await setup(1, undefined, join(linked, "home")), repo = getSpace(f.app, "repo");
       for (let n = 0; n < 4; n++) {
-        const r = createRun(f.app, { kind: "code", title: "占用工作区", spaceId: "project", input: { repos: ["repo"] } });
+        const r = createRun(f.app, { userId: "owner", kind: "code", title: "占用工作区", spaceId: "project", input: { repos: ["repo"] } });
         expect(await leaseWorkspaceAsync(f.app, repo, r.id, join(f.app.runsDir, r.id, "work", "repo"))).not.toBeNull();
       }
       await f.select(); const r = getRun(f.app, f.stage().by!);
@@ -205,7 +205,7 @@ describe("研究的工作区", () => {
     await git(f.app.home, "clone", "-q", f.root, root2);
     createSpace(f.app, { id: "repo-2", name: "仓库 B", rootPath: root2, parentId: "project" });
     for (let n = 0; n < 4; n++) {
-      const r = createRun(f.app, { kind: "code", title: "占用工作区", spaceId: "project", input: { repos: ["repo"] } });
+      const r = createRun(f.app, { userId: "owner", kind: "code", title: "占用工作区", spaceId: "project", input: { repos: ["repo"] } });
       expect(await leaseWorkspaceAsync(f.app, repo, r.id, join(f.app.runsDir, r.id, "work", "repo"))).not.toBeNull();
     }
     await f.select(); const r = getRun(f.app, f.stage().by!), refs = worktreesOf(f.app, r.id);

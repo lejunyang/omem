@@ -21,7 +21,7 @@ function setup() {
 }
 const write = (app: TestApp, slug: string, by: { runId?: string; actor?: "agent" | "user"; kind?: string } = {}) =>
   writePage(app, "personal", slug, { meta: { title: slug, summary: "", kind: by.kind ?? "howto" }, body: `关于 ${slug} 的内容。` }, { actor: by.actor ?? "agent", runId: by.runId, commit: false });
-const runOf = (app: TestApp, kind: string) => createRun(app, { kind: kind as never, spaceId: "personal", title: kind }).id;
+const runOf = (app: TestApp, kind: string) => createRun(app, { userId: "owner", kind: kind as never, spaceId: "personal", title: kind }).id;
 let seq = 0;
 function audited(app: TestApp, pipeline: string, verdict: string, extra: { target?: string; writerRun?: string; writtenAt?: string; at?: string } = {}) {
   run(

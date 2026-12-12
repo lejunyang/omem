@@ -37,7 +37,7 @@ describe("a coder whose quota is spent: the other models (agents.autoAdvance.cod
     app.config.agents.tiers = { cheap: { profile: "gamma" }, standard: { profile: "beta" }, strong: { profile: "alpha" } };
     // The static order names the weakest first: what takes over goes by tier, not by this.
     app.config.agents.fallback = [{ profile: "loose" }, { profile: "gamma" }, { profile: "beta" }];
-    const root = createRun(app, { kind: "code", spaceId: "personal", title: "示例编码" });
+    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "示例编码" });
     const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) => {
       if (spent.includes(profile.id)) throw spentError();
       return { text: "继续完成", agent: profile.id, stopReason: "end_turn" };

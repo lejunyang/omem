@@ -24,7 +24,7 @@ function setup(own = "gpt-6.1-sol", mode: "off" | "prefer" | "require" = "prefer
   app.config.agents.default = "coding";
   app.config.agents.roles.reviewer = "checking";
   app.config.review = { ...defaultReviewSettings(), crossFamily: mode, rotation: [{ profile: "checking" }, { profile: "other" }, { profile: "third" }] };
-  const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款改造", input: { task: "退款", roundReview: { split: false } } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款改造", input: { task: "退款", roundReview: { split: false } } });
   run(app.db, "update runs set ai = ? where id = ?", JSON.stringify({ profile: "coding", model: "gpt-6.1-sol" }), r.id);
   setRunOutput(app, r.id, { reviewPlan: { tier: "light", tierName: "轻量", checks: ["reviewer"], maxRounds: 3, reasons: [], metrics, lead: true }, repos: [] });
   return { app, id: r.id, log };

@@ -185,7 +185,7 @@ describe("sending a private message as the owner through Doubao", () => {
 describe("有人找你 answering a private chat through Doubao", () => {
   const handling = (app: ReturnType<typeof setup>, reply: "auto" | "draft") => {
     const mention: MentionInfo = { from: "r_x", chatId: "oc_p2p", chatName: "小王", chatKind: "p2p", topicId: null, messageIds: ["om_q"], lastMessageId: "om_q", senderId: "ou_wang", senderName: "小王", refs: [], reply, urgency: "normal", what: "问上线时间" };
-    return createRun(app, { kind: "agent", title: "试回复", notBefore: future(), input: { spec: "assistant", task: "", mention } }).id;
+    return createRun(app, { userId: "owner", kind: "agent", title: "试回复", notBefore: future(), input: { spec: "assistant", task: "", mention } }).id;
   };
   const viaDoubao = (app: ReturnType<typeof setup>) => Object.assign(app.config.mentions.reply.lark, { p2p: "auto", p2pVia: "signed", signedVia: "doubao" });
 

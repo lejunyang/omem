@@ -36,7 +36,7 @@ afterAll(async () => {
 const brief = (slug: string, title: string) => ({ slug, title, kind: "guide", question: "怎么开始？", outline: "以示例说明", entry_points: ["materials:README.md"] });
 /** A generation of writing runs, as a plan queues them; resolves with its report once settled. */
 async function generate(id: string, pages: { slug: string; title: string }[]) {
-  const writes = pages.map((p) => ({ ...p, runId: createRun(app, { kind: "wiki-write", spaceId: "project", title: `写作：${p.title}`, input: { brief: brief(p.slug, p.title), readSpaces: ["project", "materials"] } }).id }));
+  const writes = pages.map((p) => ({ ...p, runId: createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "project", title: `写作：${p.title}`, input: { brief: brief(p.slug, p.title), readSpaces: ["project", "materials"] } }).id }));
   startGeneration(app, { id, spaceId: "project", writes });
   const until = Date.now() + 90_000;
   while (Date.now() < until) {

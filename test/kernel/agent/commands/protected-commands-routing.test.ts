@@ -50,7 +50,7 @@ it("watching, a follow-up's turns and work handed on by such a backend prefer th
   expect(prefersProtectedCommands(app, { classId: "watch" })).toBe(true);
   expect(prefersProtectedCommands(app, { classId: "chat", situation: true })).toBe(true);
   expect(prefersProtectedCommands(app, { classId: "chat" })).toBe(false);
-  const parent = createRun(app, { kind: "ask", title: "跟进" });
+  const parent = createRun(app, { userId: "owner", kind: "ask", title: "跟进" });
   expect(prefersProtectedCommands(app, { classId: "agents", parentRunId: parent.id })).toBe(false);
   run(app.db, "update runs set profile_id = 'dbcli' where id = ?", parent.id);
   expect(prefersProtectedCommands(app, { classId: "agents", parentRunId: parent.id })).toBe(true);
@@ -90,7 +90,7 @@ it("tells a backend that cannot run them to hand the work on, not to try a brows
 
 it("a watch run with protected commands declared goes to a backend that can run them before the Doubao CLI", async () => {
   const app = setup(true);
-  const runId = createRun(app, { kind: "triage", title: "分诊" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "triage", title: "分诊" }).id;
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "triager", spaceId: "personal", runId, task: "看一下这条消息", onEvent: e => events.push(e) });
   expect(r.profileId).toBe("local");
@@ -100,7 +100,7 @@ it("a watch run with protected commands declared goes to a backend that can run 
 
 it("without protected commands declared the order stays as configured", async () => {
   const app = setup(false);
-  const runId = createRun(app, { kind: "triage", title: "分诊" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "triage", title: "分诊" }).id;
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "triager", spaceId: "personal", runId, task: "看一下这条消息", onEvent: e => events.push(e) });
   expect(r.profileId).toBe("dbcli");
@@ -111,7 +111,7 @@ it("without protected commands declared the order stays as configured", async ()
 it("uses the Doubao CLI when no backend that can run them is available, and says so", async () => {
   const app = setup(true);
   markOutOfQuota(app, local, "usage limit reached, try again in 3 hours");
-  const runId = createRun(app, { kind: "triage", title: "分诊" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "triage", title: "分诊" }).id;
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "triager", spaceId: "personal", runId, task: "看一下这条消息", onEvent: e => events.push(e) });
   expect(r.profileId).toBe("dbcli");
@@ -121,7 +121,7 @@ it("uses the Doubao CLI when no backend that can run them is available, and says
 
 it("a chat run keeps the configured order even with protected commands declared", async () => {
   const app = setup(true);
-  const runId = createRun(app, { kind: "ask", title: "问答" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", title: "问答" }).id;
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "summarizer", spaceId: "personal", runId, task: "总结一下", onEvent: e => events.push(e) });
   // A question (class chat) outside a follow-up: nothing moves.
@@ -138,7 +138,7 @@ it("a watched group's unattended turn prefers them too, and moves off the Doubao
   const turn = async (text: string) => {
     addMessage(app, conv, "user", text, null, { speaker: "小王" });
     const m = threadMessages(app, conv).at(-1)!;
-    const run = createRun(app, { kind: "ask", title: text, lane: conv, input: { conversationId: conv, messageIds: [m.id] } });
+    const run = createRun(app, { userId: "owner", kind: "ask", title: text, lane: conv, input: { conversationId: conv, messageIds: [m.id] } });
     const events: { text?: string }[] = [];
     const r = await threadTurn({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e as never), output() {} }, conv, [m]);
     return { profile: r.profileId, texts: events.flatMap(e => e.text ? [e.text] : []) };

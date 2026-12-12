@@ -8,7 +8,7 @@ it("gives each person their own conversation slots: one person's long turns do n
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   registerHandler("ask", async ctx => { if (ctx.run.input.block) await gate; });
-  const mine = Array.from({ length: 3 }, (_, i) => createRun(app, { kind: "ask", title: `本人的对话 ${i}`, input: { block: true, answer: true } }));
+  const mine = Array.from({ length: 3 }, (_, i) => createRun(app, { userId: "owner", kind: "ask", title: `本人的对话 ${i}`, input: { block: true, answer: true } }));
   const theirs = createRun(app, { kind: "ask", title: "小王的对话", userId: "wang", input: { block: true, answer: true } });
   startWorker(app);
   try {

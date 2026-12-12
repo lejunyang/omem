@@ -62,7 +62,7 @@ describe("multi-agent work", () => {
     try {
       saveAgentSpec(app, { name: "researcher-x", description: "调研", prompt: "只做调研", status: "active" }, "user");
       const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
       const ctx: ToolContext = { app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
       const out = await callTool(ctx, "run_agent", { name: "researcher-x", own_topic: true, task: "去调研 X 的现状，给出建议" });
       expect(out.isError).toBe(false);
@@ -98,7 +98,7 @@ describe("multi-agent work", () => {
     try {
       saveAgentSpec(app, { name: "researcher-z", description: "调研", prompt: "只做调研", status: "active" }, "user");
       const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
       const ctx: ToolContext = { app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
       await callTool(ctx, "run_agent", { name: "researcher-z", own_topic: true, task: "第一轮" });
       const w = await settle(app, ask.id, 40000);
@@ -124,7 +124,7 @@ describe("multi-agent work", () => {
     try {
       saveAgentSpec(app, { name: "researcher-y", description: "调研", prompt: "只做调研", status: "active" }, "user");
       const root = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_chat", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
       const ctx: ToolContext = { app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
       expect((await callTool(ctx, "run_agent", { name: "researcher-y", own_topic: true, task: "第一轮" })).isError).toBe(false);
       const first = (getRun(app, ask.id).output as { agentWork: AgentWork }).agentWork;
@@ -137,7 +137,7 @@ describe("multi-agent work", () => {
       expect(threadMessages(app, root.id, { limit: 50 }).some((m) => m.text.includes("话题里的协调回复"))).toBe(false);
 
       // The owner replies in the topic; the main assistant there delegates again → same work, same topic.
-      const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "话题里追问", input: { conversationId: w1.workConversationId } });
+      const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "话题里追问", input: { conversationId: w1.workConversationId } });
       const again = await callTool({ ...ctx, runId: turn.id }, "run_agent", { name: "researcher-y", own_topic: true, task: "第二轮：补充数据" });
       expect(again.isError).toBe(false);
       expect(again.text).toMatch(/话题里安排/);
@@ -158,7 +158,7 @@ describe("multi-agent work", () => {
     try {
       saveAgentSpec(app, { name: "researcher-fork", description: "调研", prompt: "只做调研", status: "active" }, "user");
       const oldRoot = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_c#omt_old2", userId: "owner" });
-      const a0 = createRun(app, { kind: "ask", spaceId: "personal", title: "旧任务", input: { conversationId: oldRoot.id } });
+      const a0 = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "旧任务", input: { conversationId: oldRoot.id } });
       ask0 = a0.id;
       await callTool({ app, runId: a0.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" }, "run_agent", { name: "researcher-fork", own_topic: true, task: "第一轮" });
       stale = await settle(app, a0.id, 40000);
@@ -169,7 +169,7 @@ describe("multi-agent work", () => {
     const quiet1 = stubHandlers(app, async () => "不应由协调回合触发");
     try {
       const newRoot = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_c#omt_new2", userId: "owner" });
-      const ask1 = createRun(app, { kind: "ask", spaceId: "personal", title: "新话题", input: { conversationId: newRoot.id } });
+      const ask1 = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "新话题", input: { conversationId: newRoot.id } });
       const out = await callTool({ app, runId: ask1.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" }, "run_agent", { work_id: ask0, task: "新话题里的新要求" });
       expect(String(out.text)).toContain("转到当前话题");
       const w = (getRun(app, ask0).output as { agentWork: AgentWork }).agentWork;
@@ -194,7 +194,7 @@ describe("multi-agent work", () => {
     try {
       saveAgentSpec(app, { name: "loop-m", description: "调研", prompt: "只做调研", status: "active" }, "user");
       const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长任务", input: { conversationId: root.id } });
       await callTool({ app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" }, "run_agent", { name: "loop-m", own_topic: true, task: "第一轮" });
       const w = await settle(app, ask.id, 40000);
       expect(w.rounds.length).toBe(3);

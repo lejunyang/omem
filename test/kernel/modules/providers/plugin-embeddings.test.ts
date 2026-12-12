@@ -325,7 +325,7 @@ it.each(["项目消息", "个人消息", "来源不明的消息", "旧摘要"])(
     });
     cleanup.push(() => summarizer.mockRestore());
     await import("../../../../src/kernel/agent/jobs.ts");
-    const run = createRun(app, { kind: "thread-summary", spaceId: "personal", title: "整理关注", input: { threadId: conversationId } });
+    const run = createRun(app, { userId: "owner", kind: "thread-summary", spaceId: "personal", title: "整理关注", input: { threadId: conversationId } });
     await __testHandlers.get("thread-summary")!({ app, run, signal: new AbortController().signal, event() {}, output() {} });
     expect(summarizer.mock.calls[0][1].task).toContain(query);
     expect(summarizer.mock.calls[0][1].task).toContain(reply);

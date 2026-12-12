@@ -8,7 +8,7 @@ import "../../../src/kernel/agent/jobs.ts";
 import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { worktreesOf } from "../../../src/loops/coding/code.ts";
 import { addTask, listTasks, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { planReview, reviewChecks, type ReviewMetrics } from "../../../src/loops/coding/review/review.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -74,7 +74,7 @@ describe("finish_task 时的界面规范检查", () => {
     base = sh("rev-parse", "HEAD");
     createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repo });
     if (spec) updateSpace(app, "shop-web", { settings: { uidesign: { spec } } });
-    root = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款页", input: { taskMode: true, task: "退款页样式", repos: ["shop-web"] } });
+    root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "退款页", input: { taskMode: true, task: "退款页样式", repos: ["shop-web"] } });
     sql(app.db, "update runs set status='running' where id=?", root.id);
     setRunOutput(app, root.id, { worktrees: [{ path: repo, space: "shop-web", base, start: base, branch: "work", commits: true }] });
   }
@@ -326,8 +326,8 @@ describe("假 Agent 走通", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-web", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-web", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款页", input: { task: "退款只按未发货的行计算，退款页加样式", repos: ["shop-web"], taskMode: true }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-web", title: "交办", input: { conversationId: t.id } });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-web", title: "退款页", input: { task: "退款只按未发货的行计算，退款页加样式", repos: ["shop-web"], taskMode: true }, parentId: ask.id });
       codeChainFor(app, r1);
       await work(app, r1.id);
       const said = runEvents(app, r1.id).map((e) => JSON.stringify(e.data)).join("\n");

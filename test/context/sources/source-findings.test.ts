@@ -45,7 +45,7 @@ describe("source findings and profiles", async () => {
 
   // Runs that only carry the calls: due tomorrow, so nothing starts them during the test.
   const later = new Date(Date.now() + 86400_000).toISOString();
-  const ingestRun = createRun(app, { kind: "ingest", spaceId: "proj", title: "整理", notBefore: later });
+  const ingestRun = createRun(app, { userId: "owner", kind: "ingest", spaceId: "proj", title: "整理", notBefore: later });
   const owner: ToolContext = { app, runId: ingestRun.id, spaceId: "proj", spaces: null, tools: null, actor: "agent", userId: "owner", role: "ingest" };
   const member = (userId: string, runId: string | null = null): ToolContext => ({ app, runId, spaceId: "proj", spaces: ["proj", `personal-${userId}`], tools: null, actor: "agent", userId, role: "ingest" });
   const ids = (text: string) => [...text.matchAll(/\b(sf\w+)/g)].map((m) => m[1]);
@@ -135,7 +135,7 @@ describe("source findings and profiles", async () => {
   });
 
   it("corrects only after reading the source, as a chain; a retracted one is no longer given", async () => {
-    const run2 = createRun(app, { kind: "item-follow", spaceId: "proj", title: "跟进", notBefore: later });
+    const run2 = createRun(app, { userId: "owner", kind: "item-follow", spaceId: "proj", title: "跟进", notBefore: later });
     const follow: ToolContext = { ...owner, runId: run2.id, role: "item-follow" };
     const [target] = ids((await callTool(owner, "record_findings", { findings: [{ kind: "blocker", summary: "接口文档没给", refs: [`src:${chat.id}#L3-L3`] }] })).text);
     const refused = await callTool(follow, "revise_source_finding", { finding_id: target, kind: "ask", reason: "其实是在要文档" });
@@ -162,7 +162,7 @@ describe("source findings and profiles", async () => {
     expect(all(app.db, "select id from source_findings where revises = ? and retracted = 1", fresh)).toHaveLength(1);
     // A profile fact is revised the same way (new references read first), and stale topics drop out.
     const [fact] = profileFacts(app, "owner", "chat:oc_refund").filter((f) => f.aspect === "purpose");
-    const other = { ...owner, runId: createRun(app, { kind: "ingest", spaceId: "proj", title: "整理 2", notBefore: later }).id };
+    const other = { ...owner, runId: createRun(app, { userId: "owner", kind: "ingest", spaceId: "proj", title: "整理 2", notBefore: later }).id };
     expect((await callTool(other, "update_profile", { subject: "chat:oc_refund", aspect: "purpose", text: "退款改造的联调群", refs: [`src:${chat.id}#L2-L2`], revises: fact.id, reason: "主要在联调" })).text).toMatch(/read_source/);
     await callTool(other, "read_source", { source: chat.id });
     expect((await callTool(other, "update_profile", { subject: "chat:oc_refund", aspect: "purpose", text: "退款改造的联调群", refs: [`src:${chat.id}#L2-L2`], revises: fact.id, reason: "主要在联调" })).text).toMatch(/已修订/);

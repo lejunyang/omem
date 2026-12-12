@@ -213,7 +213,7 @@ it("recalls a broken bubble without reporting task failure or cooling down the n
   const { testApp } = await import("../../../../helpers.ts");
   const { createRun, getRun } = await import("../../../../../src/kernel/agent/run/runs.ts");
   const real = testApp();
-  const r = createRun(real, { kind: "agent", title: "处理消息", input: {} });
+  const r = createRun(real, { userId: "owner", kind: "agent", title: "处理消息", input: {} });
   real.db.prepare("update runs set status='running' where id=?").run(r.id);
   respond = async (req) => {
     if (req.method === "PUT") throw Object.assign(new Error("timeout"), { code: "ECONNABORTED" });

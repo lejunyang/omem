@@ -109,7 +109,7 @@ const fs=require("node:fs"), net=require("node:net"), cp=require("node:child_pro
   const profile = catalogProfile({ id: "fixture", name: "fixture", command: "/bin/sh" });
   app.config.agents.ownSandbox.mode = "require";
   app.config.security.operationRules = [{ id: "browser", enabled: true, revision: 1, action: "deny", match: { kind: "http", source: "browser", host: "fixture.test" } }];
-  const job = createRun(app, { kind: "agent", spaceId: "personal", title: "沙箱浏览器" });
+  const job = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "沙箱浏览器" });
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: job.id, profile, cwd });
   async function invoke(script: string) {
     const child = await launchRun(profile, { app, mcp: prep.mcp, ownSandbox: prep.isolation.box }, (_, ownSandbox) =>

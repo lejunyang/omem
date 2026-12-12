@@ -10,10 +10,10 @@ afterEach(() => setLarkCliForTests(null));
 describe("run list filters", () => {
   it("takes several kinds and one agent spec's runs at once", () => {
     const app = testApp();
-    createRun(app, { kind: "heartbeat", title: "巡检" });
-    createRun(app, { kind: "ingest", title: "整理" });
-    createRun(app, { kind: "agent", title: "分析报警", input: { spec: "alert-analyst" } });
-    createRun(app, { kind: "agent", title: "写周报", input: { spec: "writer" } });
+    createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检" });
+    createRun(app, { userId: "owner", kind: "ingest", title: "整理" });
+    createRun(app, { userId: "owner", kind: "agent", title: "分析报警", input: { spec: "alert-analyst" } });
+    createRun(app, { userId: "owner", kind: "agent", title: "写周报", input: { spec: "writer" } });
     const titles = (kind: string) => listRuns(app, { kind }).map((r) => r.title).sort();
     expect(titles("heartbeat,ingest")).toEqual(["巡检", "整理"]);
     expect(titles("agent:alert-analyst")).toEqual(["分析报警"]);

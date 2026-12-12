@@ -100,7 +100,7 @@ describe("a few chat lines wait to be read with what follows", () => {
 describe("the nightly dream waits for enough new", () => {
   const fake = { text: "整理完了", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
   const dream = (app: App, scheduled: boolean) => {
-    const r = scheduled ? withTrigger({ via: "schedule", source: { kind: "schedule", id: "dream", name: "做梦" } }, () => createRun(app, { kind: "dream", spaceId: "personal", title: "整理" })) : createRun(app, { kind: "dream", spaceId: "personal", title: "整理" });
+    const r = scheduled ? withTrigger({ via: "schedule", source: { kind: "schedule", id: "dream", name: "做梦" } }, () => createRun(app, { userId: "owner", kind: "dream", spaceId: "personal", title: "整理" })) : createRun(app, { userId: "owner", kind: "dream", spaceId: "personal", title: "整理" });
     return __testHandlers.get("dream")!({ app, run: r, signal: new AbortController().signal, event: vi.fn(), output: vi.fn() });
   };
   const dreamAt = (app: App) => one<{ value: string }>(app.db, "select value from kv where key = 'dream_at'")?.value;

@@ -5,7 +5,7 @@ import { recheckAnswer } from "../../../src/loops/chat/awareness.ts";
 
 it("continues a saved answer check and returns its completed answer on another restart", async () => {
   const first = testApp();
-  const r = createRun(first, { kind: "agent", spaceId: "personal", title: "核对示例结论" });
+  const r = createRun(first, { userId: "owner", kind: "agent", spaceId: "personal", title: "核对示例结论" });
   setRunOutput(first, r.id, { awareness: { recheckedAt: new Date().toISOString(), pendingRecheck: { prompt: "按新材料核对旧结论", draft: "旧结论" } } });
   first.db.close();
   const next = testApp(first.home);

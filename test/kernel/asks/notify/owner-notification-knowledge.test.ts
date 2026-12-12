@@ -53,7 +53,7 @@ describe("background Feishu notifications about what the owner already knows", (
   }
 
   function draft(extra: Partial<Parameters<typeof notify>[1]> = {}) {
-    const r = createRun(app, { kind: "heartbeat", title: "后台巡检" });
+    const r = createRun(app, { userId: "owner", kind: "heartbeat", title: "后台巡检" });
     return notify(app, { title: "项目 A 已恢复", body: "登录检查 APP-12345 已通过。", runId: r.id, agentInitiated: true, ...extra }, { push: false });
   }
 
@@ -137,10 +137,10 @@ describe("background Feishu notifications about what the owner already knows", (
     const t = createThread(app, { channel: "web", spaceId: "personal" });
     const m = addMessage(app, t.id, "user", "请把 APP-12345 的结论发给我。", null, {});
     const inputs = [
-      createRun(app, { kind: "heartbeat", title: "巡检" }),
-      createRun(app, { kind: "dream", title: "整理记忆" }),
-      createRun(app, { kind: "curate", title: "整理材料" }),
-      createRun(app, { kind: "ask", title: "本人要求的结果", input: { conversationId: t.id, messageIds: [m] } }),
+      createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检" }),
+      createRun(app, { userId: "owner", kind: "dream", title: "整理记忆" }),
+      createRun(app, { userId: "owner", kind: "curate", title: "整理材料" }),
+      createRun(app, { userId: "owner", kind: "ask", title: "本人要求的结果", input: { conversationId: t.id, messageIds: [m] } }),
     ];
     for (const r of inputs) {
       const res = await callTool({ app, actor: "agent", spaceId: "personal", spaces: null, tools: null, runId: r.id },

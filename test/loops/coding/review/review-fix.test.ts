@@ -9,7 +9,7 @@ it("continues a standalone branch-review fix in the same workspace, preserving e
   // The round-based flow (task-driven delegations are covered in code-loop.test.ts).
   app.config.agents.autoAdvance.taskLoop = false;
   try {
-    const review = createRun(app, { kind: "code", spaceId: "personal", title: "项目 A 评审", input: { branches: { "project-a": { branch: "feature/a" } }, repos: ["project-a"], reviewTier: "full", readSpaces: ["personal"] } });
+    const review = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "项目 A 评审", input: { branches: { "project-a": { branch: "feature/a" } }, repos: ["project-a"], reviewTier: "full", readSpaces: ["personal"] } });
     run(app.db, "update runs set status='done' where id=?", review.id);
     const first = await startFix(app, review.id, { findingIds: [], text: "修复边界条件" }, "owner");
     expect(first.parentId).toBeNull();
@@ -37,7 +37,7 @@ it("continues a standalone branch-review fix in the same workspace, preserving e
 it("does not recreate a missing standalone workspace", async () => {
   const app = testApp();
   try {
-    const r = createRun(app, { kind: "code", spaceId: "personal", title: "项目 A 修改", input: { task: "修改" } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "项目 A 修改", input: { task: "修改" } });
     run(app.db, "update runs set status='done' where id=?", r.id);
     await expect(startFix(app, r.id, { findingIds: [], text: "继续" }, "owner")).rejects.toThrow(/原工作区缺失/);
     expect(workRuns(app, r.id)).toEqual([r.id]);

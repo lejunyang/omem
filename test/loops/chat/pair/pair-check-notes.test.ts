@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { bindPairReader, closePairRecord, openPairRecord, pairToolRecord, prunePairNotes } from "../../../../src/loops/chat/pair/pair-notes.ts";
 import { pairChecks, pairVerdictSchema, addPairVerdict, checkSummary } from "../../../../src/loops/chat/pair/pair-checks.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser } from "../../../../src/kernel/agent/run/runs.ts";
 import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { roleGroups, upkeepRoles } from "../../../../src/core/config.ts";
 import { runClass } from "../../../../src/kernel/agent/run/run-classes.ts";
@@ -17,8 +17,8 @@ const verdict = (severity?: "must" | "minor") => ({ items: [1, 2, 3, 4, 5].map(i
 })) });
 function fixture() {
   const app = testApp();
-  const worker = createRun(app, { kind: "ask", title: "提问" });
-  const checker = createRun(app, { kind: "pair-check", title: "检查", parentId: worker.id });
+  const worker = createRun(app, { userId: "owner", kind: "ask", title: "提问" });
+  const checker = createRun(app, { userId: runUser(app, worker.id), kind: "pair-check", title: "检查", parentId: worker.id });
   const rec = openPairRecord(app, { runId: worker.id, scoutRunId: worker.id, conversationId: "thread", userId: "owner", spaceId: "personal", spaces: ["personal"], maxNotes: 0 });
   bindPairReader(app, rec, checker.id);
   cleanup.push(() => { closePairRecord(app, rec); app.db.close(); });

@@ -92,7 +92,7 @@ esac
   app.config.agents.ownSandbox.mode = "require";
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const runId = createRun(app, { kind: "ask", spaceId: personalSpaceId("owner"), title: "示例", input: {} }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId("owner"), title: "示例", input: {} }).id;
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId("owner"), runId, profile, cwd });
   prep.isolation.box!.plan.ro.push(home, bin);
   try {

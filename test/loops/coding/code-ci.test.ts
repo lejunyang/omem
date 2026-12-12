@@ -279,7 +279,7 @@ describe("推送点", () => {
     sh(path, "push", "-q", "origin", "HEAD:refs/heads/feature/refund");
     createSpace(app, { id: "shop", name: "项目 A", kind: "repo", rootPath: root });
     ciProviders.set("fake:local", { ...ciProviders.get("fake:ci")!, def: { ...ciProviders.get("fake:ci")!.def, match: (url: string) => (url.endsWith("remote.git") ? "acme/app" : null) } });
-    const r = createRun(app, { kind: "code", spaceId: "shop", title: "显示退款状态", input: { repos: ["shop"] } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "显示退款状态", input: { repos: ["shop"] } });
     run(app.db, "update runs set status='done' where id=?", r.id);
     setRunOutput(app, r.id, { appliedAt: new Date().toISOString(), appliedTo: [{ space: "shop", path, branch: "feature/refund" }] });
     writeFileSync(join(path, "app.txt"), "after\n"); sh(path, "add", "app.txt");

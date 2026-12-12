@@ -42,11 +42,11 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
     sh("checkout", "-q", "main");
     createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: repo });
     // The delegation that cut the branch from main; confirmed when main had moved, so the work stayed on the branch.
-    const maker = createRun(app, { kind: "code", spaceId: "project-a", title: "退款改造", input: { task: "退款", repos: ["project-a"] } });
+    const maker = createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title: "退款改造", input: { task: "退款", repos: ["project-a"] } });
     sql(app.db, "update runs set status='done' where id=?", maker.id);
     setRunOutput(app, maker.id, { appliedAt: "2026-11-01T00:00:00.000Z", worktrees: [{ space: "project-a", path: join(app.home, "gone-1"), branch: "feat/refund", base, start: base, targetBranch: "feat/refund", commits: true, newBranch: true, cutFrom: "main" }] });
     // The one that carried on that branch to land it.
-    carry = createRun(app, { kind: "code", spaceId: "project-a", title: "退款改造：合入 main", input: { task: "合入 main", repos: ["project-a"], fromBranches: { "project-a": "feat/refund" } } });
+    carry = createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title: "退款改造：合入 main", input: { task: "合入 main", repos: ["project-a"], fromBranches: { "project-a": "feat/refund" } } });
     sql(app.db, "update runs set status='done' where id=?", carry.id);
     // Between rounds its workspace is kept, detached on the branch.
     const work = join(app.home, "work");

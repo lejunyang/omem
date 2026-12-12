@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { codeChainFor, queueNextCodeRound } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { addCodeNote, setRoundReview, stopCodeWork, takeCodeSteering } from "../../../src/loops/coding/code-steer.ts";
 import { startFix } from "../../../src/loops/coding/review/review-fix.ts";
-import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
@@ -17,8 +17,8 @@ function delegation(status = "running") {
   const app = testApp();
   apps.push(app);
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-  const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "改退款", input: { conversationId: thread.id }, lane: thread.id });
-  const code = createRun(app, { kind: "code", spaceId: "personal", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["personal"] }, parentId: ask.id });
+  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "改退款", input: { conversationId: thread.id }, lane: thread.id });
+  const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "personal", title: "退款只按未发货行", input: { task: "退款只按未发货的行计算", repos: ["personal"] }, parentId: ask.id });
   run(app.db, "update runs set status=? where id=?", status, code.id);
   setRunOutput(app, code.id, { worktrees: [{ space: "personal", path: app.home, branch: `omem/${code.id}`, base: "abc", start: "abc", targetBranch: "feature/a" }] });
   codeChainFor(app, getRun(app, code.id));
@@ -69,7 +69,7 @@ describe("one delegation per branch", () => {
     // The round-based flow (a delegation turned task-driven is covered in code-loop.test.ts).
     app.config.agents.autoAdvance.taskLoop = false;
     setRunOutput(app, code.id, { coderSessionId: "coder-1" });
-    const review = createRun(app, { kind: "code", spaceId: "personal", title: "评审 feature/a", input: { branches: { personal: { branch: "origin/feature/a" } }, repos: ["personal"] } });
+    const review = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "评审 feature/a", input: { branches: { personal: { branch: "origin/feature/a" } }, repos: ["personal"] } });
     run(app.db, "update runs set status='done' where id=?", review.id);
     const major = finding(app, review.id, "major", "已发货行不能退");
     const minor = finding(app, review.id, "minor", "可以补一条测试");

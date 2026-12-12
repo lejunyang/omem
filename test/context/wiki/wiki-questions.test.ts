@@ -96,7 +96,7 @@ describe("the old template's unsettled section", () => {
 
 describe("open questions", () => {
   it("are recorded by write_page outside the page, and an agent can settle them", async () => {
-    const r = createRun(app, { kind: "ask", spaceId: "biz", title: "写一页" });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "biz", title: "写一页" });
     run(app.db, "update runs set status = 'done' where id = ?", r.id);
     const w = await callTool(agent(r.id), "write_page", { page: "guides/limit", title: "退款上限", summary: "s", body: "上限按业务定。", questions: [{ question: "A 业务的上限是多少？", why: "两份材料不同", refs: [`src:${src}#L2-L2`] }, "B 业务呢？"] });
     expect(w.text).toContain("2 个未决问题");
@@ -136,7 +136,7 @@ describe("open questions", () => {
 
   it("stay on their page when a generation ends: no form, no card, a quiet record that says where they are", () => {
     write("guides/many", "很多问题的一页。");
-    const w = createRun(app, { kind: "wiki-write", spaceId: "biz", title: "写作：多", input: { brief: { slug: "guides/many", title: "多", kind: "guide", question: "?", outline: "", entry_points: [] } } });
+    const w = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "biz", title: "写作：多", input: { brief: { slug: "guides/many", title: "多", kind: "guide", question: "?", outline: "", entry_points: [] } } });
     run(app.db, "update runs set status = 'done' where id = ?", w.id);
     const ids = addQuestions(app, "biz", "guides/many", Array.from({ length: 8 }, (_, i) => ({ question: `问题 ${i + 1}` })), { source: "writer", runId: w.id });
     for (const [i, id] of ids.entries()) run(app.db, "update wiki_questions set status = 'needs-owner', importance = ? where id = ?", i === 7 ? 3 : 2, id);

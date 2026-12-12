@@ -11,7 +11,7 @@ import { testApp } from "../../../helpers.ts";
 
 it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审批及判定失败", async () => {
   const app = testApp();
-  const runId = createRun(app, { kind: "code", title: "判定验证" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "code", title: "判定验证" }).id;
   app.db.prepare("update runs set status='running' where id=?").run(runId);
   const ctx = { app, runId, userId: "owner", commandTurn: "turn", actor: "agent" as const, spaces: [], tools: null, spaceId: "" };
   const name = "sample";
@@ -70,7 +70,7 @@ it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审
 
 it("回答不是 omem 用户的同事时，插件命令等本人批准（开了本人登录兜底的只读调用直接跑），插件拒绝的照样拒绝", async () => {
   const app = testApp();
-  const runId = createRun(app, { kind: "ask", title: "同事提问" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", title: "同事提问" }).id;
   app.db.prepare("update runs set status='running', trigger=? where id=?").run(JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
   const ctx = { app, runId, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
   const name = "sample";
@@ -122,7 +122,7 @@ it("回答不是 omem 用户的同事时，插件命令等本人批准（开了�
 it("开了本人登录兜底时，替同事跑的只读调用不发卡片、留审计；不是只读的和插件要批准的照旧问本人", async () => {
   const app = testApp();
   app.config.credentials = { ...app.config.credentials, lending: "auto", ownerFallback: true };
-  const runId = createRun(app, { kind: "ask", title: "同事提问" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", title: "同事提问" }).id;
   app.db.prepare("update runs set status='running', trigger=? where id=?").run(JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
   const ctx = { app, runId, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
   const name = "sample";

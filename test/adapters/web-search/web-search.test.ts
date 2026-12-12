@@ -29,7 +29,7 @@ describe("web selection and boundaries", () => {
   it("uses purpose order, falls back on 429, and reports the switch", async () => {
     const app = appWith("anysearch", "exa"); app.config.web.search.order.code = ["anysearch", "exa"];
     const f = vi.fn(async url => String(url).includes("anysearch") ? new Response("rate", { status: 429 }) : Response.json(exaResult)); setWebFetchForTests(f);
-    const id = createRun(app, { kind: "agent", input: {}, title: "search" }).id;
+    const id = createRun(app, { userId: "owner", kind: "agent", input: {}, title: "search" }).id;
     const result = await webSearch(app, { query: "docs", purpose: "code", limit: 1, runId: id });
     expect(result.provider).toBe("exa"); expect(result.note).toMatch(/已换提供方/); expect(f).toHaveBeenCalledTimes(2);
     expect(webUsage(app, "anysearch")).toMatchObject({ month: 1, lastError: { message: "提供方返回 HTTP 429" } });

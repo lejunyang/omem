@@ -3,7 +3,7 @@ import { openPairRecord, closePairRecord, finishPairWork, pairNotes, pairProgres
 import { beginSearchLog, recordSearch, recordSearchOpen, recordSearchCites } from "../../../../src/context/search/search-log.ts";
 import { searchRun } from "../../../../src/context/search/trace.ts";
 import { takeSteering, injectSteering } from "../../../../src/loops/chat/steer.ts";
-import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -83,7 +83,7 @@ it("backfills late-note opening and citation from the internal revision", async 
   const ref = `src:${source("late-citation").id}`;
   await note(ref);
   deliverLateNotes(app, rec);
-  const revision = createRun(app, { kind: "pair-followup", title: "核对晚到材料", parentId: work.id });
+  const revision = createRun(app, { userId: runUser(app, work.id), kind: "pair-followup", title: "核对晚到材料", parentId: work.id });
   app.db.prepare("update runs set status='running' where id=?").run(revision.id);
   const unobserve = observePairRevision(app, rec, revision.id);
   recordSearchOpen(app, revision.id, ref);

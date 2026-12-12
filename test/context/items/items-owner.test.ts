@@ -18,7 +18,7 @@ it("keeps other people's business out of the owner's items", async () => {
   setOwnerInChatForTests("oc_team", true);
 
   // Ingesting a group the owner is not in: no item for them.
-  const ingest = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", input: { sourceIds: ["s_oncall"] } });
+  const ingest = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", input: { sourceIds: ["s_oncall"] } });
   const refused = await callTool(ctxFor(app, ingest.id), "upsert_item", { title: "查账号的线索场景", kind: "todo", source_refs: ["src:s_oncall#L1"] });
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain("本人不在");
@@ -29,7 +29,7 @@ it("keeps other people's business out of the owner's items", async () => {
   // A colleague asking the assistant: the assistant's job, not the owner's to-do.
   const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_team", userId: "owner" });
   const asked = addMessage(app, thread.id, "user", "帮我把文档补完", null, { asker: "小周", askerId: "ou_zhou" });
-  const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "补文档", input: { conversationId: thread.id, messageIds: [asked] }, trigger: { via: "chat", by: { key: "lark:ou_zhou", name: "小周" } } });
+  const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "补文档", input: { conversationId: thread.id, messageIds: [asked] }, trigger: { via: "chat", by: { key: "lark:ou_zhou", name: "小周" } } });
   const theirs = await callTool(ctxFor(app, turn.id), "upsert_item", { title: "补小周的文档", kind: "todo" });
   expect(theirs.text).toContain("小周请助手做的事");
   expect(all(app.db, "select title from items").map((i: any) => i.title)).toEqual(["回复小周的问题"]);

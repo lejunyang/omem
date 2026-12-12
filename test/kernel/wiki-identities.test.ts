@@ -52,7 +52,7 @@ it("个人 Wiki 的定时整理、巡检和夜间查证归空间主人，停用�
   updateUser(app, userId, { disabled: false });
   const made = upkeep();
   expect(made.map(x => x.kind).sort()).toEqual(["wiki-lint", "wiki-organize"]);
-  const old = createRun(app, { kind: "wiki-organize", title: "旧任务", spaceId: own, input: { auto: true } });
+  const old = createRun(app, { userId: "owner", kind: "wiki-organize", title: "旧任务", spaceId: own, input: { auto: true } });
   await expect(handle(old)).rejects.toMatchObject({ status: 403 });
   const resolved = resolveNightly(app).runs;
   expect(resolved).toHaveLength(1);
@@ -77,7 +77,7 @@ it("旧子运行沿父运行找成员，写作和核对仅收到可读材料，�
   setVisibility(app, hidden, "restricted");
   const body = [visible, hidden, outside].map(id => `[依据](src:${id}#L1-L1)`).join("\n");
   const plan = createRun(app, { kind: "wiki-plan", title: "规划", spaceId, userId });
-  const job = createRun(app, { kind: "wiki-write", title: "写作", spaceId, parentId: plan.id, input: { brief, readSpaces: [spaceId, "other"] } });
+  const job = createRun(app, { userId: runUser(app, plan.id), kind: "wiki-write", title: "写作", spaceId, parentId: plan.id, input: { brief, readSpaces: [spaceId, "other"] } });
   createSpace(app, { id: "later", name: "项目 C" });
   relateSpaces(app, spaceId, "later", { origin: "owner" });
   addMember(app, "later", userId, "reader");

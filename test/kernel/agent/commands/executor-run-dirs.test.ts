@@ -30,7 +30,7 @@ it.skipIf(!support.ok).each([false, true])("执行器与同轮 Agent 使用相�
   const base = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
   const account = member ? localAccount(app, user, base.id) : undefined;
   const profile = { ...base, ownAccount: account };
-  const runId = createRun(app, { kind: "ask", spaceId: personalSpaceId(user), title: "示例" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId(user), title: "示例" }).id;
   const inbox = join(app.home, "artifacts", "inbox", runId);
   mkdirSync(inbox, { recursive: true });
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });

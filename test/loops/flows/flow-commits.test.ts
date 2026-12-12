@@ -101,7 +101,7 @@ describe("没人认领的提交", () => {
   it("交办工作分支、应用提交和已挂到未结束事项的分支不再判断", async () => {
     const t = await setup();
     const head = t.commit();
-    const work = createRun(t.app, { kind: "code", title: "交办", spaceId: "demo" });
+    const work = createRun(t.app, { userId: "owner", kind: "code", title: "交办", spaceId: "demo" });
     setRunOutput(t.app, work.id, { appliedTo: [{ space: "demo", branch: "main", base: t.base, head }] });
     await t.scan(30); expect(t.runs()).toHaveLength(0); expect(t.cursor().commit_id).toBe(head);
     setRunOutput(t.app, work.id, { worktrees: [{ space: "demo", branch: "main", base: head }] });
@@ -121,7 +121,7 @@ describe("没人认领的提交", () => {
   it("旧的原地补丁应用核对留存补丁，不把本人后续提交都当成交办", async () => {
     const t = await setup(), head = t.commit("应用交办补丁");
     const patch = git(t.path, ["diff", t.base, head]);
-    const work = createRun(t.app, { kind: "code", title: "旧交办", spaceId: "demo" });
+    const work = createRun(t.app, { userId: "owner", kind: "code", title: "旧交办", spaceId: "demo" });
     const dir = join(t.app.runsDir, work.id, "patches"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "demo.patch"), `${patch}\n`);
     setRunOutput(t.app, work.id, { appliedAt: new Date().toISOString(), appliedTo: [{ space: "demo", branch: "main", base: t.base }],
       worktrees: [{ space: "demo", branch: "main", base: t.base, start: t.base, path: t.path, inPlace: true }], repos: [{ space: "demo", diffBytes: patch.length }] });
@@ -161,7 +161,7 @@ describe("没人认领的提交", () => {
     const noWrite = vi.spyOn(users, "canWrite").mockReturnValue(false);
     expect(() => claimCommits(t.app, r.id, args)).toThrow("本人可写"); noWrite.mockRestore();
     expect((await callTool(ctx, "claim_commits", args)).isError).toBe(false);
-    const fake = createRun(t.app, { kind: "commit-claim", title: "另一个批次", input: r.input });
+    const fake = createRun(t.app, { userId: "owner", kind: "commit-claim", title: "另一个批次", input: r.input });
     expect(() => claimCommits(t.app, fake.id, args)).toThrow("本次运行");
     // Handing in changes nothing: the item is touched when the run ends.
     expect(itemMaterials(t.app, item.id)).toHaveLength(0);

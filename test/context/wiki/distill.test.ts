@@ -65,7 +65,7 @@ const handle = (app: App, kind: string, runId: string) => handlers.get(kind)!({ 
 
 /** A task the sweep already judged: its answering runs (in `space`), how it ended, how often corrected. */
 function task(app: App, o: { id: string; space?: string; title?: string; corrections?: number; hours?: number; sweepRun?: string; type?: string }) {
-  const answer = createRun(app, { kind: "ask", spaceId: o.space ?? "shop", title: o.title ?? "退款申请页 UV" });
+  const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: o.space ?? "shop", title: o.title ?? "退款申请页 UV" });
   run(app.db, "update runs set status = 'done', created_at = ? where id = ?", ago(o.hours ?? 30), answer.id);
   run(app.db, "update reply_outcomes set at = ?, due_at = ?, label = ?, task_id = ?, swept_at = ?, missing = ? where run_id = ?", ago(o.hours ?? 30), ago((o.hours ?? 30) - 6), o.corrections ? "corrected" : "resolved", o.id, ago(1), o.corrections ? "用错了表" : null, answer.id);
   if (!one(app.db, "select 1 from reply_outcomes where run_id = ?", answer.id))
@@ -78,7 +78,7 @@ function task(app: App, o: { id: string; space?: string; title?: string; correct
 describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
   it("回扫提名不写正文；只能提名这次交的件；同一件同一种再提替换上一次", async () => {
     const app = fresh();
-    const sweep = createRun(app, { kind: "outcome-review", spaceId: "personal", title: "回扫" });
+    const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
     task(app, { id: "rt1", sweepRun: sweep.id });
     task(app, { id: "rt2" });
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
@@ -95,17 +95,17 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(one(app.db, "select count(*) n from page_writes")).toEqual({ n: 0 });
     expect(one(app.db, "select count(*) n from memories")).toEqual({ n: 0 });
     // Only the sweep names a task.
-    const other = createRun(app, { kind: "ask", spaceId: "personal", title: "问答" });
+    const other = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问答" });
     const asker = toolContextForToken(app, issueToolToken({ runId: other.id, actor: "agent", role: "assistant", spaceId: "personal", spaces: ["personal"], tools: null }))!;
     expect(await callTool(asker, "nominate_distill", { task: "rt1", kind: "case", conclusion: "随便提一个试试", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" })).toMatchObject({ isError: true });
   });
 
   it("查法要求显式引用本次能读的运行；权限不足或运行不存在时不落库", async () => {
     const app = fresh();
-    const sweep = createRun(app, { kind: "outcome-review", spaceId: "personal", title: "回扫" });
+    const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
     const answer = task(app, { id: "rt1", sweepRun: sweep.id });
     createSpace(app, { id: "other", name: "项目 B" });
-    const outside = createRun(app, { kind: "ask", spaceId: "other", title: "另一空间" });
+    const outside = createRun(app, { userId: "owner", kind: "ask", spaceId: "other", title: "另一空间" });
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
     const ctx = toolContextForToken(app, issueToolToken({ runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
     const nomination = { task: "rt1", kind: "method", conclusion: "退款停在提交页 → 售后后台按订单号查 → 看 status=OPEN", detail: "现象：退款停在提交页；入口：售后后台按订单号查；信号：status=OPEN 表示还没提交成功" };
@@ -133,7 +133,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     run(app.db, "update distill_nominations set created_at = ?", ago(30));
     // The larger group goes first while neither has been written.
     expect(distill.nextBatch(app)!.group).toBe("data");
-    const batch = createRun(app, { kind: "distill", spaceId: "shop", title: "沉淀数据口径", input: { ids: [], group: "data" } });
+    const batch = createRun(app, { userId: "owner", kind: "distill", spaceId: "shop", title: "沉淀数据口径", input: { ids: [], group: "data" } });
     run(app.db, "update runs set status = 'done' where id = ?", batch.id);
     const next = distill.nextBatch(app)!;
     expect(next.group).toBe("experience");
@@ -181,7 +181,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
   it("个人空间或私聊的材料要放进业务空间时留给本人；放进材料的人读不到的空间时留在原空间", () => {
     const app = fresh();
     createSpace(app, { id: "other", name: "别的业务" });
-    const sweep = createRun(app, { kind: "outcome-review", spaceId: "personal", title: "回扫" });
+    const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
     task(app, { id: "rt1", space: "personal", sweepRun: sweep.id });
     const a = distill.nominate(app, { kind: "knowledge", conclusion: "报销单超过 30 天走人工审核", space: "shop", taskId: "rt1", origin: "sweep" });
     expect(a.status).toBe("owner");
@@ -197,7 +197,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
   it("同一空间同一类的提名攒成一批：页面由 wiki-planner 规划、wiki-write 写，写完提名指向页面", async () => {
     const app = fresh();
     createSpace(app, { id: "logs", name: "示例日志" });
-    const evidence = createRun(app, { kind: "ask", spaceId: "logs", title: "核对售后单状态" });
+    const evidence = createRun(app, { userId: "owner", kind: "ask", spaceId: "logs", title: "核对售后单状态" });
     recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "status=OPEN", stderr: "" });
     for (const [i, t] of ["退款失败排查", "退款失败排查", "退款单状态"].entries()) {
       task(app, { id: `rt${i}`, corrections: i === 0 ? 1 : 0, type: t });
@@ -280,7 +280,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(status(ids[1])?.status).toBe("rejected");
     expect(status(ids[2])).toEqual({ status: "pending", tries: 1 });
     // Second time without a word: the owner's.
-    const again = createRun(app, { kind: "distill", spaceId: "shop", title: "再来", input: { ids: [ids[2]], group: "experience" } });
+    const again = createRun(app, { userId: "owner", kind: "distill", spaceId: "shop", title: "再来", input: { ids: [ids[2]], group: "experience" } });
     act = async () => {};
     await handle(app, "distill", again.id);
     expect(status(ids[2])?.status).toBe("owner");
@@ -291,7 +291,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     const answer = task(app, { id: "rt1", corrections: 1 });
     const m = remember(app, { spaceId: "shop", kind: "fact", content: "退款页 UV 用订单表算", runId: answer });
     run(app.db, "update memories set reviewed_at = ?, created_by = 'agent' where id = ?", ago(2), m.id);
-    const sweep = createRun(app, { kind: "outcome-review", spaceId: "personal", title: "回扫" });
+    const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
     run(app.db, "update reply_tasks set run_id = ? where id = 'rt1'", sweep.id);
     const r = await distill.afterSweep(app, sweep.id);
     expect(r).toMatchObject({ tasks: 1, memories: 1 });
@@ -314,7 +314,7 @@ describe("沉淀：事项收尾提名", () => {
     const item = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "退款改造上线后看数" }, "user");
     const other = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "别的事" }, "user");
     const file = writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-28 退款改造.md", text: "明细", links: { item: item.id } });
-    const settle = createRun(app, { kind: "item-settle", spaceId: "shop", title: "收尾", input: { task: "", checks: [{ id: item.id, latestMs: 0 }] } });
+    const settle = createRun(app, { userId: "owner", kind: "item-settle", spaceId: "shop", title: "收尾", input: { task: "", checks: [{ id: item.id, latestMs: 0 }] } });
     expect(distill.nominatorOf(app, settle.id, { item: item.id })).toBe("item");
     expect(() => distill.nominatorOf(app, settle.id, { item: other.id })).toThrow(/不在这次收尾/);
     const r = distill.nominate(app, { kind: "experience", itemId: item.id, origin: "item", conclusion: "改版上线后先对比新旧两边同口径的提交率" });
@@ -355,7 +355,7 @@ describe("沉淀：以前回扫过的件补提名", () => {
     expect(distill.backfillProgress(app)).toEqual({ all: 20, done: 15, started: true });
     // The day's share.
     run(app.db, "update runs set status = 'done' where kind = 'outcome-review'");
-    for (let i = 0; i < distill.BACKFILL_RUNS_PER_DAY; i++) createRun(app, { kind: "outcome-review", spaceId: "personal", title: "x", input: { nominate: [] } });
+    for (let i = 0; i < distill.BACKFILL_RUNS_PER_DAY; i++) createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "x", input: { nominate: [] } });
     run(app.db, "update runs set status = 'done' where kind = 'outcome-review'");
     expect(scheduleOutcomeReview(app)).toEqual([]);
   });
@@ -365,7 +365,7 @@ describe("沉淀：以前回扫过的件补提名", () => {
     for (let i = 0; i < 40; i++) task(app, { id: `rt${String(i).padStart(2, "0")}`, hours: 40 + i });
     distill.startBacklog(app, ["tasks"]);
     // An answer still waiting for the sweep.
-    const waiting = createRun(app, { kind: "ask", spaceId: "shop", title: "新的回答" });
+    const waiting = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "新的回答" });
     run(app.db, "update runs set status = 'done', created_at = ? where id = ?", ago(30), waiting.id);
     run(app.db, "update reply_outcomes set at = ?, due_at = ?, swept_at = null where run_id = ?", ago(30), ago(24), waiting.id);
     if (!one(app.db, "select 1 from reply_outcomes where run_id = ?", waiting.id))
@@ -418,7 +418,7 @@ describe("数据口径条目", () => {
     const common = readFileSync(roleFile("_common"), "utf8");
     const tools = new Set(["write_file", "search"]);
     expect(toolSections(common, tools, true, sceneWords({ chat: true }, tools))).not.toContain("查数前看口径");
-    const answer = createRun(app, { kind: "ask", spaceId: "shop", title: "退款申请 UV" });
+    const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款申请 UV" });
     run(app.db, "insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, ?, 'shop', '上周退款申请 UV', '按 user_id 去重', '[\"埋点平台 refund_apply\"]', '1284', ?, ?)", answer.id, ago(30), ago(30));
     expect(dataActive(app, ["shop"])).toBe(true);
     expect(dataActive(app, ["personal"])).toBe(false);
@@ -496,7 +496,7 @@ describe("数据口径条目", () => {
   it("核查没给结论的线索再等一次，两次都没有就放下", async () => {
     const app = fresh();
     distill.startBacklog(app, ["lookups"]);
-    const answer = createRun(app, { kind: "ask", spaceId: "shop", title: "x" });
+    const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "x" });
     run(app.db, `insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, ?, 'shop', '退款数', '', '[]', '', ?, ?)`, answer.id, ago(30), ago(30));
     distill.queueLeads(app);
     for (let i = 0; i < 2; i++) {
@@ -517,7 +517,7 @@ describe("日常运行发现缺的或过时的就提名", () => {
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
     const entry = writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
     const ask = (title: string) => {
-      const r = createRun(app, { kind: "ask", spaceId: "shop", title });
+      const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title });
       return { id: r.id, ctx: toolContextForToken(app, issueToolToken({ runId: r.id, actor: "agent", role: "assistant", spaceId: "shop", spaces: ["shop"], tools: null }))! };
     };
     const a = ask("退款单数");

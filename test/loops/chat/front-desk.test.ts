@@ -6,7 +6,7 @@ import { workSnapshot } from "../../../src/loops/chat/front-desk.ts";
 import { FRONT_AFTER_MS, receive, registerThreadSender } from "../../../src/kernel/agent/session/inbox.ts";
 import { ask } from "../../../src/kernel/agent/jobs.ts";
 import { mayStayQuiet } from "../../../src/loops/chat/quiet.ts";
-import { addRunEvent, cancelRun, createRun, getRun, listRuns, runEvents, setRunOutput, trackAbort, updateQueuedRun, waitForAnswerRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, cancelRun, createRun, runUser, getRun, listRuns, runEvents, setRunOutput, trackAbort, updateQueuedRun, waitForAnswerRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { takeSteering } from "../../../src/loops/chat/steer.ts";
 import { releaseAll, sinceLastTurn } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, conversationMessages, createThread, getThread, setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
@@ -92,10 +92,10 @@ describe("front desk during a live ask", async () => {
 
   it("reads bounded live details, boards and recursive descendants without tool output", async () => {
     const work = await held("tree");
-    const child = createRun(app, { kind: "agent", title: "核对退款账单", spaceId: "personal", parentId: work.id, notBefore: future });
-    const grandchild = createRun(app, { kind: "agent", title: "核对交易时间", spaceId: "personal", parentId: child.id, notBefore: future });
-    const earlier = createRun(app, { kind: "ask", title: "较早的发布检查", spaceId: "personal", lane: work.thread, notBefore: future });
-    const oldChild = createRun(app, { kind: "agent", title: "部署待查", spaceId: "personal", parentId: earlier.id, notBefore: future });
+    const child = createRun(app, { userId: runUser(app, work.id), kind: "agent", title: "核对退款账单", spaceId: "personal", parentId: work.id, notBefore: future });
+    const grandchild = createRun(app, { userId: runUser(app, child.id), kind: "agent", title: "核对交易时间", spaceId: "personal", parentId: child.id, notBefore: future });
+    const earlier = createRun(app, { userId: "owner", kind: "ask", title: "较早的发布检查", spaceId: "personal", lane: work.thread, notBefore: future });
+    const oldChild = createRun(app, { userId: runUser(app, earlier.id), kind: "agent", title: "部署待查", spaceId: "personal", parentId: earlier.id, notBefore: future });
     run(app.db, "update runs set status='done' where id=?", earlier.id);
     try {
       const mark = new Date().toISOString();
@@ -192,8 +192,8 @@ describe("front desk during a live ask", async () => {
 
   it("stops the targeted run without changing its child or the queued next ask", async () => {
     const work = await held("stop");
-    const child = createRun(app, { kind: "agent", title: "独立核对", parentId: work.id, notBefore: future });
-    const next = createRun(app, { kind: "ask", title: "后续任务", lane: work.thread, notBefore: future });
+    const child = createRun(app, { userId: runUser(app, work.id), kind: "agent", title: "独立核对", parentId: work.id, notBefore: future });
+    const next = createRun(app, { userId: "owner", kind: "ask", title: "后续任务", lane: work.thread, notBefore: future });
     try {
       const front = await receive(app, { ...channel("stop"), text: "停止正在处理的这一轮 @front-stop" });
       const done = await waitForRun(app, front.runId!);
@@ -234,7 +234,7 @@ describe("front desk during a live ask", async () => {
     const listen = createThread(app, { channel: "listen", spaceId: "front-project" });
     const markRunning = (conversationId: string, meta: Record<string, unknown> = {}, input: Record<string, unknown> = {}) => {
       const messageId = addMessage(app, conversationId, "user", "查受限材料", null, meta);
-      const r = createRun(app, { kind: "ask", title: "进行中的原请求", lane: conversationId, input: { conversationId, messageIds: [messageId], ...input }, notBefore: future });
+      const r = createRun(app, { userId: "owner", kind: "ask", title: "进行中的原请求", lane: conversationId, input: { conversationId, messageIds: [messageId], ...input }, notBefore: future });
       run(app.db, "update runs set status='running' where id=?", r.id); age(r.id);
       return r.id;
     };
@@ -257,7 +257,7 @@ describe("front desk during a live ask", async () => {
 
   it("takes a message at once while a turn nobody waits on works, and keeps an AI the message names", async () => {
     const markRunning = (conversationId: string, input: Record<string, unknown>) => {
-      const r = createRun(app, { kind: "ask", title: "进行中的一轮", lane: conversationId, input: { conversationId, messageIds: [], ...input }, notBefore: future });
+      const r = createRun(app, { userId: "owner", kind: "ask", title: "进行中的一轮", lane: conversationId, input: { conversationId, messageIds: [], ...input }, notBefore: future });
       // Just started: an answer turn would still take steering for a while.
       run(app.db, "update runs set status='running', started_at=? where id=?", new Date().toISOString(), r.id);
       return r.id;
@@ -307,7 +307,7 @@ describe("front desk during a live ask", async () => {
     const work = await first("公开问题 @hold public");
     const id = work.runId!;
     await ready("public");
-    const child = createRun(app, { kind: "agent", title: "私有任务标题", parentId: id, spaceId: "personal", notBefore: future });
+    const child = createRun(app, { userId: runUser(app, id), kind: "agent", title: "私有任务标题", parentId: id, spaceId: "personal", notBefore: future });
     try {
       addRunEvent(app, id, "plan", { entries: [{ content: "私有计划", status: "in_progress" }] });
       addRunEvent(app, id, "tool", { id: "omem-secret", title: "私有工具标题", status: "in_progress" });
@@ -576,7 +576,7 @@ describe("front desk during a live ask", async () => {
   });
 
   function runningRule(chatId: string, topicId: string, rule: Record<string, unknown> = {}) {
-    const r = createRun(app, { kind: "agent", lane: `rule:refund-rule:${chatId}`, title: "规则的私有标题", spaceId: "personal", notBefore: future,
+    const r = createRun(app, { userId: "owner", kind: "agent", lane: `rule:refund-rule:${chatId}`, title: "规则的私有标题", spaceId: "personal", notBefore: future,
       input: { rule: { id: "refund-rule", name: "退款规则", ...rule }, spec: "assistant",
         assistantScope: { userId: "owner", spaces: null, denyTools: [], lark: { chats: [chatId] } }, task: "规则的私有任务", lark: { chats: [chatId] },
         triggers: [{ messageId: "om_trigger", topicId, at: new Date().toISOString(), summary: "触发摘要：记录有差异", publicSummary: "群里公开的差异" }] } });

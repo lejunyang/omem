@@ -135,11 +135,11 @@ describe("roles and permissions", async () => {
     createUser(app,{id:user,name:"方案用户",role:"observer"});
     addMember(app,"team",user,"reader");
     tokens[user]=createApiToken(app,user,"test");
-    const root=createRun(app,{kind:"code",spaceId:"team",title:"分支评审",input:{branches:["main"],spaces:["team"]}});
+    const root=createRun(app,{userId:"owner",kind:"code",spaceId:"team",title:"分支评审",input:{branches:["main"],spaces:["team"]}});
     const design=createDesign(app,{spaceId:"team",title:"方案",origin:"external",workId:root.id,repos:["team"]});
     const url="/api/designs/"+design.id+"/diff?decision=outside";
     expect((await as(user,url)).status).toBe(200);
-    const later=createRun(app,{kind:"code",spaceId:"team",title:"再评审",input:{continueFrom:root.id,spaces:["team","other"]}});
+    const later=createRun(app,{userId:"owner",kind:"code",spaceId:"team",title:"再评审",input:{continueFrom:root.id,spaces:["team","other"]}});
     expect((await as(user,"/api/runs/"+later.id)).status).toBe(404);
     expect((await as(user,url)).status).toBe(404);
     expect((await json(user,"/api/designs/"+design.id)).changes).toEqual([]);

@@ -35,7 +35,7 @@ function start(source: string, group: boolean) {
   const chatId = "oc_trigger";
   const thread = createThread(app, { title: source, key: chatId + "#topic", channel: source === "网页" ? "web" : "lark",
     spaceId: "personal", settings: { group } });
-  const run = createRun(app, { kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
+  const run = createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
   const controller = new AbortController();
   const waiting = confirmCredential(app, run.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
   return { chatId, thread, run, controller, waiting };

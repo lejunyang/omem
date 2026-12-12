@@ -101,7 +101,7 @@ describe("the owner's say", async () => {
 
   it("files undecided sources in a batch, or keeps them here, pinned either way", async () => {
     const app = setup();
-    const r = createRun(app, { kind: "archive", spaceId: "personal", title: "判断材料归属", input: { sourceIds: [] } });
+    const r = createRun(app, { userId: "owner", kind: "archive", spaceId: "personal", title: "判断材料归属", input: { sourceIds: [] } });
     const ids = ["x", "y", "z"].map((x) => kept(app, `doc/${x}`));
     run(app.db, "update runs set input = ? where id = ?", JSON.stringify({ sourceIds: ids }), r.id);
     run(app.db, "update source_routes set pending = 1 where source_id in (?,?,?)", ...ids);
@@ -136,7 +136,7 @@ describe("working files follow the work", async () => {
   it("writes into the item's space from a personal run, moves older files along, and leaves files the owner put back", async () => {
     const app = setup();
     const item = upsertItem(app, undefined, { spaceId: "project-a", kind: "todo", title: "退款对账" });
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "对账", input: { itemId: item.id } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "对账", input: { itemId: item.id } });
     expect(matterSpace(app, r.id, "personal")).toMatchObject({ space: "project-a" });
     const earlier = writeWorkFile(app, { spaceId: "personal", path: "recon/progress", text: "第一批" });
     const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" };
@@ -148,7 +148,7 @@ describe("working files follow the work", async () => {
     await callTool(ctx, "write_file", { path: "notes/mine", content: "自己的", space: "personal" });
     expect(all<{ space_id: string }>(app.db, "select space_id from sources where uri = 'work/notes/mine'")[0].space_id).toBe("personal");
     // A run about two spaces names none.
-    const two = createRun(app, { kind: "agent", spaceId: "personal", title: "两件事", input: { itemId: item.id, conversationId: "c1" } });
+    const two = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "两件事", input: { itemId: item.id, conversationId: "c1" } });
     run(app.db, "insert into conversations(id, space_id, title, created_at, updated_at) values('c1', 'project-b', '项目 B', ?, ?)", now(), now());
     run(app.db, "delete from run_scope where run_id = ?", two.id);
     expect(matterSpace(app, two.id, "personal")).toBeNull();

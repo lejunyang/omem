@@ -7,7 +7,7 @@ import * as runner from "../../../src/kernel/agent/run/runner.ts";
 
 it("keeps a completed Wiki draft when its checker is interrupted, and checks it after restarting", async () => {
   const first = testApp();
-  const r = createRun(first, { kind: "wiki-write", spaceId: "personal", title: "写示例页", input: { brief: { slug: "example", title: "示例页", kind: "guide", question: "如何开始？", outline: "先读示例", entry_points: [] } } });
+  const r = createRun(first, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: "写示例页", input: { brief: { slug: "example", title: "示例页", kind: "guide", question: "如何开始？", outline: "先读示例", entry_points: [] } } });
   const controller = new AbortController();
   const result = { text: "完成", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
   const spy = vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
@@ -34,7 +34,7 @@ it("keeps a completed Wiki draft when its checker is interrupted, and checks it 
 
 it("keeps the draft a held revision already wrote when earlier stages are replayed", async () => {
   const first = testApp();
-  const r = createRun(first, { kind: "wiki-write", spaceId: "personal", title: "改示例页", input: { brief: { slug: "example", title: "示例页", kind: "guide", question: "如何开始？", outline: "先读示例", entry_points: [] } } });
+  const r = createRun(first, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: "改示例页", input: { brief: { slug: "example", title: "示例页", kind: "guide", question: "如何开始？", outline: "先读示例", entry_points: [] } } });
   const controller = new AbortController();
   const result = { text: "完成", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
   const draft = (body: string) => ({ slug: "example", title: "示例页", kind: "guide", summary: "示例", body });
@@ -67,7 +67,7 @@ it("keeps the draft a held revision already wrote when earlier stages are replay
 
 it("keeps finished page checks in a batch and only checks the interrupted page", async () => {
   const first = testApp();
-  const r = createRun(first, { kind: "wiki-sweep", spaceId: "personal", title: "核对示例页" });
+  const r = createRun(first, { userId: "owner", kind: "wiki-sweep", spaceId: "personal", title: "核对示例页" });
   const controller = new AbortController();
   const page = (slug: string) => ({ slug, title: slug, summary: "虚构示例", kind: "guide", body: "这是一页虚构示例。" });
   const ctx = (app: ReturnType<typeof testApp>, signal: AbortSignal) => ({ app, run: getRun(app, r.id), signal, event() {}, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) });

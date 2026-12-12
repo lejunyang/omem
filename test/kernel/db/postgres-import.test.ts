@@ -124,7 +124,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     embedded = Number(one<{ id: number }>(app.db, "select id from chunks where source_id=? order by id limit 1", first.id)!.id);
     run(app.db, "update chunks set embedding=? where id=?", pack(new Float32Array([1, 0, 0, 0])), embedded);
     memoryId = remember(app, { spaceId: "personal", kind: "experience", content: "退款超过五千元找主管签字", createdBy: "user" }).id;
-    const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "退款怎么审批" });
+    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "退款怎么审批" });
     // JSON that SQLite indexes but PostgreSQL's jsonb cast in the run_events expression index refuses.
     run(app.db, "insert into run_events(run_id, seq, at, type, data) values (?, 900, '2026-01-01', 'status', ?)", asked.id, '{"check":"a\\u0000b"}');
     run(app.db, "insert into run_events(run_id, seq, at, type, data) values (?, 901, '2026-01-01', 'status', ?)", asked.id, '{"check":"fine"}');
@@ -230,7 +230,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     expect(getMemory(main, memoryId).content).toBe("退款超过五千元找主管签字");
     const memory = remember(main, { spaceId: "personal", kind: "experience", content: "搬家后写的第一条", createdBy: "user" });
     expect(getMemory(main, memory.id).content).toBe("搬家后写的第一条");
-    const runRow = createRun(main, { kind: "ask", spaceId: "personal", title: "搬家后的第一个运行" });
+    const runRow = createRun(main, { userId: "owner", kind: "ask", spaceId: "personal", title: "搬家后的第一个运行" });
     expect(one(main.db, "select title from runs where id=?", runRow.id)).toEqual({ title: "搬家后的第一个运行" });
     const added = importText(main, "personal", { title: "搬家后的材料", text: "搬家以后新导入的材料" });
     expect(Number(one<{ n: number }>(main.db, "select count(*) n from chunks where source_id=?", added.id)!.n)).toBeGreaterThan(0);

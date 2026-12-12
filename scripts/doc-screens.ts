@@ -33,7 +33,7 @@ import { registerFormats } from "../src/kernel/modules/plugins/catalog/formats.t
 import type { PluginManifest } from "../src/kernel/modules/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
 import { recordReview } from "../src/loops/coding/review/review.ts";
-import { addRunEvent, createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { pairingLine } from "../src/loops/chat/pair/pair-labels.ts";
 import { App } from "../src/core/app.ts";
 import { memberAssistValues, networkPolicySchema } from "../src/core/config.ts";
@@ -317,7 +317,7 @@ for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "persona
   const share = upsertSource(app, { spaceId: "shop", kind: "code", uri: "src/refund/share.js", title: "src/refund/share.js", text: shareV1.join("\n") }).id;
   remember(app, { spaceId: "shop", kind: "fact", subject: "尾差", content: `分摊尾差加在最后一行（src:${share}#L5-L6）`, sourceRefs: [`src:${share}#L5-L6`], folder: "退款改造/规则", createdBy: "agent" });
   remember(app, { spaceId: "shop", kind: "fact", subject: "金额精度", content: `超过两位小数的金额直接报错（src:${share}#L10-L13）`, sourceRefs: [`src:${share}#L10-L13`], folder: "退款改造/规则", createdBy: "agent" });
-  const cr = createRun(app, { kind: "code", spaceId: "shop", title: "退款分摊的尾差处理", input: { task: "尾差归最后一行，补测试", repos: ["shop"] } });
+  const cr = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款分摊的尾差处理", input: { task: "尾差归最后一行，补测试", repos: ["shop"] } });
   recordReview(app, { codeRunId: cr.id, round: 1, check: "reviewer", tier: "standard", verdict: "changes_requested", summary: "尾差可能让最后一行变成负数。", findings: [{ severity: "major", file: "src/refund/share.js", line: 6, title: "优惠大于最后一行实付时尾差会让它变负", detail: `尾差整笔加在最后一行（[分摊](src:${share}#L4-L6)），最后一行实付很小时会出现负数。`, suggestion: "尾差超过最后一行实付时往前一行挪", evidence: [`src:${share}#L4-L6`], confidence: "high" }] as never, ai: { profile: "codex", model: "gpt-6.1-sol", effort: "low" } });
   // Later: two header lines added above, and the rounding changed.
   const shareV2 = ["// 示例商城 · 退款", "// 改动记录见 CHANGELOG", ...shareV1.slice(0, 3), "  const parts = lines.map((l) => Math.round((discount * l.paid) / paid));", ...shareV1.slice(4, 9), "export function cents(amount) {", "  return Math.round(Number(amount.toFixed(2)) * 100);", "}"];
@@ -383,18 +383,18 @@ run(app.db, "update conversations set updated_at = ? where id = ?", "2026-10-20T
 
 // ---- a long turn still going: what it said on the way, and the front desk answering meanwhile ----
 const longTurn = createThread(app, { channel: "web", spaceId: "shop", title: "上月退款对账差额排查", userId: "owner" });
-const longAsk = createRun(app, { kind: "ask", lane: longTurn.id, spaceId: "shop", title: "上月退款对账差了 312.40 元", input: { conversationId: longTurn.id } });
+const longAsk = createRun(app, { userId: "owner", kind: "ask", lane: longTurn.id, spaceId: "shop", title: "上月退款对账差了 312.40 元", input: { conversationId: longTurn.id } });
 run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date(Date.now() - 6 * 60_000).toISOString(), longAsk.id);
 const longQ = addMessage(app, longTurn.id, "user", "上月退款对账差了 312.40 元，帮我查清楚差在哪几笔。", longAsk.id);
 addMessage(app, longTurn.id, "assistant", "先对了支付流水和退款单：差额集中在 10 月 28–30 日的 7 笔部分发货退款，正在逐笔核对运费的分摊。", null, { interim: true, runId: longAsk.id, replyTo: [longQ] });
-const longFront = createRun(app, { kind: "front", lane: `front:${longTurn.id}`, spaceId: "shop", title: "现在查到哪了？", input: { conversationId: longTurn.id, workingRunId: longAsk.id } });
+const longFront = createRun(app, { userId: "owner", kind: "front", lane: `front:${longTurn.id}`, spaceId: "shop", title: "现在查到哪了？", input: { conversationId: longTurn.id, workingRunId: longAsk.id } });
 const frontQ = addMessage(app, longTurn.id, "user", "现在查到哪了？", longFront.id);
 addMessage(app, longTurn.id, "assistant", "7 笔里已经核完 4 笔，都是运费重复退了一次；剩下 3 笔还在核对，结果出来会一起回你。", longFront.id, { front: true, replyTo: [frontQ], workingRunId: longAsk.id });
 run(app.db, "update runs set status = 'done', started_at = ?, finished_at = ? where id = ?", new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() - 50_000).toISOString(), longFront.id);
 run(app.db, "update conversations set updated_at = ? where id = ?", "2026-10-20T07:00:00.000Z", longTurn.id);
 
 // ---- a delegation with a multi-check review ---------------------------------------------------
-const r = createRun(app, { kind: "code", spaceId: "shop", title: "退款按已发货行分摊订单优惠", input: { task: "按《退款改造需求》实现：只退已发货的行，订单优惠按实付比例分摊，尾差归最后一行，金额超两位小数报错；补测试。", repos: ["shop"], itemId: item.id } });
+const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款按已发货行分摊订单优惠", input: { task: "按《退款改造需求》实现：只退已发货的行，订单优惠按实付比例分摊，尾差归最后一行，金额超两位小数报错；补测试。", repos: ["shop"], itemId: item.id } });
 const wtPath = join(app.runsDir, r.id, "work", "shop");
 mkdirSync(join(app.runsDir, r.id, "patches"), { recursive: true });
 sh(repo, "worktree", "add", "-q", "-b", `omem/${r.id}`, wtPath, base);
@@ -1013,7 +1013,7 @@ const flowDesign = createDesign(app, { spaceId: "shop", itemId: flowItem.id, tit
 submitRevision(app, flowDesign.id, getDesign(app, ownDesign.id).body, { note: "需求和金额规则已核对" });
 const flowRevision = getDesign(app, flowDesign.id).revision;
 run(app.db, "update designs set status='approved',feedback=? where id=?", JSON.stringify([{ revision: flowRevision, action: "approve", by: "owner", at: flowAt(18), note: "按这个方案实现" }]), flowDesign.id);
-const flowRun = createRun(app, { kind: "code", spaceId: "shop", title: "退款改造：评审通过", input: { itemId: flowItem.id, repos: ["shop"], task: "按已确认方案实现退款行分摊并验证" } });
+const flowRun = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款改造：评审通过", input: { itemId: flowItem.id, repos: ["shop"], task: "按已确认方案实现退款行分摊并验证" } });
 setRunOutput(app, flowRun.id, { verdict: "approved", reviewStage: "done", coderSummary: "只退已发货行，分摊尾差、负数和金额精度的测试已通过。", check: { command: "node test.js", code: 0, output: "退款回归断言全部通过" } });
 run(app.db, "update runs set status='done',started_at=?,finished_at=? where id=?", flowAt(16), flowAt(12), flowRun.id);
 await addMaterials(app, flowItem.id, [{ kind: "run", ref: flowRun.id }, { kind: "source", ref: prd }], "owner");
@@ -1081,7 +1081,7 @@ let longWork = "";
   await addMaterials(app, longItem.id, [{ kind: "req", ref: reqs.m }, { kind: "req", ref: reqs.m2 }], "owner");
 
   // The work branch, with real commits for the first three tasks (their changes open under their rows).
-  const root = createRun(app, { kind: "code", spaceId: "shop", title: "售后入口按权限展示并补退款分摊明细", input: { task: "售后入口按商家权限展示；退款记录页显示每行的分摊明细；导入旧订单后退款金额不变。按功能分别提交，补回归用例和截图。", repos: ["shop"], itemId: longItem.id, taskMode: true } });
+  const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "售后入口按权限展示并补退款分摊明细", input: { task: "售后入口按商家权限展示；退款记录页显示每行的分摊明细；导入旧订单后退款金额不变。按功能分别提交，补回归用例和截图。", repos: ["shop"], itemId: longItem.id, taskMode: true } });
   const wt = join(app.runsDir, root.id, "work", "shop");
   sh(repo, "worktree", "add", "-q", "-b", "feat/after-sale", wt, base);
   const commit = (files: Record<string, string | Buffer>, message: string) => {
@@ -1107,7 +1107,7 @@ let longWork = "";
   const status = ["failed", "cancelled", "done", "done", "done", "done", "cancelled", "done", "running"];
   const verdicts = ["continuing", null, "synced", "changes-requested", "continuing", "continuing", null, "continuing", null];
   const picks = ["", "T1、T2", "T3", "T4、T5、T6、T7、T8", "T9、T10、T11", "T12、T13、T17", "T18", "T19、T20、T21、T22", "T11、T12、T15、T16、T23、T24、T25、T26、T27"];
-  for (let i = 1; i < 9; i++) rounds.push(createRun(app, { kind: "code", spaceId: "shop", title: `交办第 ${i + 1} 轮：修改项 ${picks[i]}`, input: { continueFrom: root.id, round: i + 1, taskMode: true, repos: ["shop"], itemId: longItem.id, task: `修改项 ${picks[i]}` } }));
+  for (let i = 1; i < 9; i++) rounds.push(createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: `交办第 ${i + 1} 轮：修改项 ${picks[i]}`, input: { continueFrom: root.id, round: i + 1, taskMode: true, repos: ["shop"], itemId: longItem.id, task: `修改项 ${picks[i]}` } }));
   const worktrees = [{ space: "shop", path: wt, branch: "feat/after-sale", targetBranch: "feat/after-sale", base, start: base, cutFrom: "main", newBranch: true, commits: true }];
   setRunOutput(app, root.id, { worktrees });
   rounds.forEach((x, i) => {
@@ -1252,7 +1252,7 @@ saveGateChecks(app, "local-check", [{ id: "stagekit:word", stages: ["write"], ma
 const hookFlow = parseFlow(hookFlowRaw);
 const blockedItem = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "退款对账脚本：核对检查文件", detail: "对账脚本跑完后由插件写一份检查文件，我确认后再发给财务。", priority: 2 }, "user");
 run(app.db, "insert into item_flows(item_id,flow_id,definition,started_at,updated_at,started_by) values(?,?,?,?,?,?)", blockedItem.id, hookFlow.id, JSON.stringify(hookFlow), flowAt(3), flowAt(1), "owner");
-const hookRun = createRun(app, { kind: "flow-runner", spaceId: "shop", title: `${blockedItem.title} · 写检查文件`, input: { runner: "stagekit:write", itemId: blockedItem.id, stageId: "write", flowId: hookFlow.id, flowStartedAt: flowAt(3), round: 1, spaces: ["shop"] } });
+const hookRun = createRun(app, { userId: "owner", kind: "flow-runner", spaceId: "shop", title: `${blockedItem.title} · 写检查文件`, input: { runner: "stagekit:write", itemId: blockedItem.id, stageId: "write", flowId: hookFlow.id, flowStartedAt: flowAt(3), round: 1, spaces: ["shop"] } });
 setRunOutput(app, hookRun.id, { runnerResult: { ref: `proof-demo.txt`, status: "done", summary: "待复核：检查文件已创建", evidence: [{ text: `检查文件 proof-demo.txt` }] } });
 run(app.db, "update runs set status='done',started_at=?,finished_at=? where id=?", flowAt(1.2), flowAt(1.1), hookRun.id);
 const hookAsk = createAsk(app, { userId: "owner", runId: hookRun.id, question: "「写检查文件」被检查拦下，是否仍然通过？\n\nstagekit:word：结果缺少“已验证”", options: [{ label: "仍然通过" }, { label: "等处理" }], context: { handler: "flow-plugin-gate", itemId: blockedItem.id, stageId: "write", completion: "accepted", logId: 0 } });
@@ -1442,7 +1442,7 @@ saveProbe(app, { name: "release-window", description: "今天是不是封版日�
 saveProbe(app, { name: "refund-alarm", description: "退款接口近 10 分钟的报错数和最多的错误码", match: "报错|失败|5\\d\\d", runtime: "python", timeoutSec: 30, direct: false,
   code: "import json, urllib.request\nwith urllib.request.urlopen('http://127.0.0.1:8080/readonly/refund-errors?minutes=10') as r:\n    data = json.load(r)\nprint(f\"近 10 分钟报错 {data['count']} 次，最多的是 {data['top']}\")" }, "owner", "proposal");
 const probeRun = (probe: string, at: string, ok: boolean, stdout: string, ms: number) => {
-  const pr = createRun(app, { kind: "probe", spaceId: "shop", title: `预查「${probe}」：R1005 退了 312 元，比应退多了 60`, input: { probe, runtime: "node", timeoutSec: 20, captures: probe === "refund-order" ? { refund: "R1005" } : {}, matched: "R1005 退了 312 元，比应退多了 60" } });
+  const pr = createRun(app, { userId: "owner", kind: "probe", spaceId: "shop", title: `预查「${probe}」：R1005 退了 312 元，比应退多了 60`, input: { probe, runtime: "node", timeoutSec: 20, captures: probe === "refund-order" ? { refund: "R1005" } : {}, matched: "R1005 退了 312 元，比应退多了 60" } });
   setRunOutput(app, pr.id, { exitCode: ok ? 0 : 1, timedOut: false, ms, stdout, stderr: ok ? "" : "查不到 R1005：502" });
   run(app.db, "update runs set status = ?, created_at = ?, started_at = ?, finished_at = ? where id = ?", ok ? "done" : "failed", at, at, at, pr.id);
   return pr.id;
@@ -1458,7 +1458,7 @@ const fastRule = saveRule(app, {
   judge: "code",
   actions: [{ type: "agent", spec: "assistant", task: "看这张退款单金额对不对，说清哪一行、为什么", reply: "draft", ownTopic: true, mergeReply: "separate", firstLook: true, probes: ["refund-order"], firstTo: "ephemeral" }],
 } as never);
-const lookRun = createRun(app, { kind: "first-look", spaceId: "shop", title: "帮你回复：R1005 退了 312 元，比应退多了 60", input: { ruleId: fastRule.id, text: "R1005 退了 312 元，比应退多了 60，麻烦看下" } });
+const lookRun = createRun(app, { userId: "owner", kind: "first-look", spaceId: "shop", title: "帮你回复：R1005 退了 312 元，比应退多了 60", input: { ruleId: fastRule.id, text: "R1005 退了 312 元，比应退多了 60，麻烦看下" } });
 setRunOutput(app, lookRun.id, { outcome: "answered", answer: "R1005 按新口径算没有多退：衬衫和袜子按实付比例分摊了 60 元满减，两行合计 312 元，和退款单一致。用户看到的“多了 60”是把满减算回了原价。", stages: {
   prefilter: "规则条件已经筛过：退款答疑群、消息带退款单号",
   probes: { ms: 860, results: [{ name: "refund-order", ok: true, ms: 840, runId: lookProbe }] },
@@ -1593,9 +1593,9 @@ let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
   // led to a short supplement (先发后补).
   const th = createThread(app, { channel: "web", spaceId: "shop", title: "满减券订单部分退款怎么分摊", userId: "owner" });
   pairThread = th.id;
-  const turn = createRun(app, { kind: "ask", lane: th.id, spaceId: "shop", title: "满减券订单部分退款怎么分摊", input: { conversationId: th.id } });
-  const scout = createRun(app, { kind: "pair-scout", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn.id, title: "帮查：满减券订单部分退款怎么分摊", input: { conversationId: th.id, deliver: "followup" } });
-  const later = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn.id, title: "核对 Pair 补查", input: { conversationId: th.id, pairing: scout.id } });
+  const turn = createRun(app, { userId: "owner", kind: "ask", lane: th.id, spaceId: "shop", title: "满减券订单部分退款怎么分摊", input: { conversationId: th.id } });
+  const scout = createRun(app, { userId: runUser(app, turn.id), kind: "pair-scout", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn.id, title: "帮查：满减券订单部分退款怎么分摊", input: { conversationId: th.id, deliver: "followup" } });
+  const later = createRun(app, { userId: runUser(app, turn.id), kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn.id, title: "核对 Pair 补查", input: { conversationId: th.id, pairing: scout.id } });
   const started = Date.now() - 40 * 60_000;
   const at = (s: number) => new Date(started + s * 1000).toISOString();
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(0), at(0), at(52), turn.id);
@@ -1629,12 +1629,12 @@ let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
   // A long second question: 帮查 and 交卷检查 held the answer (查完再发 / 先拦), the check found one
   // unsupported sentence that the revision fixed, and 盯着 looked twice and nudged once.
   const q2At = 120, q2End = 120 + 11 * 60;
-  const turn2 = createRun(app, { kind: "ask", lane: th.id, spaceId: "shop", title: "部分退款后再整单退，优惠怎么算", input: { conversationId: th.id } });
-  const scout2 = createRun(app, { kind: "pair-scout", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: "帮查：部分退款后再整单退，优惠怎么算", input: { conversationId: th.id, deliver: "hold" } });
-  const check2 = createRun(app, { kind: "pair-check", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: "检查：部分退款后再整单退，优惠怎么算", input: { conversationId: th.id, deliver: "hold" } });
-  const watches = [1, 2].map((n) => createRun(app, { kind: "pair-watch", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: `盯着：第 ${n} 次看进展`,
+  const turn2 = createRun(app, { userId: "owner", kind: "ask", lane: th.id, spaceId: "shop", title: "部分退款后再整单退，优惠怎么算", input: { conversationId: th.id } });
+  const scout2 = createRun(app, { userId: runUser(app, turn2.id), kind: "pair-scout", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: "帮查：部分退款后再整单退，优惠怎么算", input: { conversationId: th.id, deliver: "hold" } });
+  const check2 = createRun(app, { userId: runUser(app, turn2.id), kind: "pair-check", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: "检查：部分退款后再整单退，优惠怎么算", input: { conversationId: th.id, deliver: "hold" } });
+  const watches = [1, 2].map((n) => createRun(app, { userId: runUser(app, turn2.id), kind: "pair-watch", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: `盯着：第 ${n} 次看进展`,
     input: { conversationId: th.id, lookNo: n, elapsedMs: n * 5 * 60_000, toolCalls: n === 1 ? 18 : 41, signals: n === 1 ? [] : ["最近 15 次工具调用没有打开新的出处"] } }));
-  const revise2 = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn2.id, title: "核对 Pair 补查", input: { conversationId: th.id, pairing: scout2.id } });
+  const revise2 = createRun(app, { userId: runUser(app, turn2.id), kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn2.id, title: "核对 Pair 补查", input: { conversationId: th.id, pairing: scout2.id } });
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2At), at(q2At), at(q2End - 40), turn2.id);
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2At + 1), at(q2At + 1), at(q2At + 70), scout2.id);
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2End - 40), at(q2End - 40), at(q2End - 19), check2.id);
@@ -1681,9 +1681,9 @@ let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
   // A third question, named for 双答: another family answered too, the merge found one difference it
   // settled from the sources and one it leaves to the owner.
   const q3At = q2End + 120;
-  const turn3 = createRun(app, { kind: "ask", lane: th.id, spaceId: "shop", title: "满减券退款以后，券要不要退回", input: { conversationId: th.id } });
-  const second = createRun(app, { kind: "pair-second", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn3.id, title: "Pair：双答第二答", input: { conversationId: th.id } });
-  const merge = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn3.id, title: "Pair：双答合成", input: { conversationId: th.id, pairMerge: true } });
+  const turn3 = createRun(app, { userId: "owner", kind: "ask", lane: th.id, spaceId: "shop", title: "满减券退款以后，券要不要退回", input: { conversationId: th.id } });
+  const second = createRun(app, { userId: runUser(app, turn3.id), kind: "pair-second", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn3.id, title: "Pair：双答第二答", input: { conversationId: th.id } });
+  const merge = createRun(app, { userId: runUser(app, turn3.id), kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn3.id, title: "Pair：双答合成", input: { conversationId: th.id, pairMerge: true } });
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, ai = ? where id = ?", at(q3At + 2), at(q3At + 2), at(q3At + 75), JSON.stringify({ profile: "claude", model: "claude-sonnet" }), second.id);
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q3At), at(q3At), at(q3At + 70), turn3.id);
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q3At + 76), at(q3At + 76), at(q3At + 118), merge.id);
@@ -1898,7 +1898,7 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
   defineMetric(app, { name: "仅退已发货的选择次数", unit: "次", source: "埋点平台", query: "埋点平台：refund_apply_shipped_only 的点击数，按天", itemId: flowItem.id, spaceId: "shop", schedule: "daily", direction: "up-good", why: "新加的“仅退已发货”有没有人用", view: { kind: "bar" } });
   await series("仅退已发货的选择次数", [0, 0, 0, 0, 0, 0, 0, 3, 9, 14, 22, 30, 41, 55]);
   // Two the assistant proposed from the plan, waiting for the owner: by device over two weeks, and new against old with one day so far.
-  const planRun = createRun(app, { kind: "agent", spaceId: "shop", title: "给退款改造写观测计划", input: { spec: "assistant", task: "按 observation-plan 给退款改造写观测计划" } });
+  const planRun = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "给退款改造写观测计划", input: { spec: "assistant", task: "按 observation-plan 给退款改造写观测计划" } });
   const proposed = { by: "agent" as const, runId: planRun.id };
   defineMetric(app, { name: "退款申请完成率", unit: "%", source: "埋点平台", query: "埋点平台：refund_apply_submit_success ÷ refund_apply_open，按天、按端（PC / 手机）", itemId: refundLine.id, spaceId: "shop", schedule: "daily", direction: "up-good", why: "改版后用户能不能顺利把退款申请交上去，PC 和手机上一样吗", planRef: `src:${plan.id}#L16-L16`, view: { kind: "compare", compareBy: "端" } }, proposed);
   await series("退款申请完成率", [71, 72, 70, 73, 72, 74, 73, 72, 74, 75, 76, 75, 77, 78], { 端: "PC" });
@@ -1944,7 +1944,7 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
 
 // ---- a work board: three parts done side by side, one sent back once (the run page, shot run-board)
 const boardThread = createThread(app, { channel: "web", spaceId: "shop", title: "上月退款单为什么对不上", userId: "owner" });
-const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月退款单为什么对不上", input: { conversationId: boardThread.id } });
+const boardAsk = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "上月退款单为什么对不上", input: { conversationId: boardThread.id } });
 {
   const { createAgentWork } = await import("../src/context/work/agent-work.ts");
   const { dispatchBoard, reviewBoard, settleBoardRun } = await import("../src/context/work/work-board.ts");
@@ -2000,7 +2000,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
   const codex = (effort: string) => JSON.stringify({ profile: "codex", model: "gpt-6.2-sol", effort });
   run(app.db, "update runs set input=json_set(input,'$.itemId',?) where id=?", flowItem.id, boardAsk.id);
   const reviewPlan = { tier: "standard", tierName: "标准", checks: ["reviewer", "review-business"], maxRounds: 3, reasons: ["改了退款日志和导出两处"], metrics: {} };
-  const first = createRun(app, { kind: "code", spaceId: "shop", parentId: boardAsk.id, title: "退款日志写明走了哪条分摊路径", input: { task: "退款日志里写明这笔退款走的是旧的整单比例还是按行分摊，导出任务读这一项；补部分发货的回放用例。", repos: ["shop"], itemId: flowItem.id } });
+  const first = createRun(app, { userId: runUser(app, boardAsk.id), kind: "code", spaceId: "shop", parentId: boardAsk.id, title: "退款日志写明走了哪条分摊路径", input: { task: "退款日志里写明这笔退款走的是旧的整单比例还是按行分摊，导出任务读这一项；补部分发货的回放用例。", repos: ["shop"], itemId: flowItem.id } });
   const tasks = [
     addTask(app, first.id, { title: "退款日志写明分摊路径", doneWhen: "每条退款日志带 split=legacy 或 split=line，单测覆盖两种。", kind: "build" }, "coder"),
     addTask(app, first.id, { title: "部分发货订单补回放用例", doneWhen: "上月 5 笔差额订单都在用例里，按行分摊后差额为 0。", kind: "build" }, "coder"),
@@ -2017,7 +2017,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
   recordReview(app, { codeRunId: first.id, round: 1, check: "review-business", tier: "standard", verdict: "approved", summary: "分摊方式的取值和需求一致。", findings: [], ai: { profile: "codex", model: "gpt-6.2-sol", effort: "medium" } });
   for (const f of all<{ id: number }>(app.db, "select f.id from review_findings f join reviews v on v.id = f.review_id where v.code_run_id = ?", first.id))
     run(app.db, "update review_findings set state='accepted', decision='fix' where id=?", f.id);
-  const second = createRun(app, { kind: "code", spaceId: "shop", title: "退款日志写明走了哪条分摊路径 · 第 2 轮", input: { continueFrom: first.id, round: 2, task: "补上 A1033、A1041 两笔回放用例", repos: ["shop"], itemId: flowItem.id } });
+  const second = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款日志写明走了哪条分摊路径 · 第 2 轮", input: { continueFrom: first.id, round: 2, task: "补上 A1033、A1041 两笔回放用例", repos: ["shop"], itemId: flowItem.id } });
   takeTasks(app, first.id, second.id);
   updateTask(app, first.id, tasks[1].seq, { state: "done", commits: { shop: ["d93e5b2"] } });
   setRunOutput(app, second.id, { reviewPlan: { ...reviewPlan, checks: ["reviewer"] }, reviewStage: "done", verdict: "approved", coderAI: { profile: "codex", model: "gpt-6.2-sol", effort: "high" } });
@@ -2327,7 +2327,7 @@ let evolutionCompare = "";
   const { actOnEvolution } = await import("../src/loops/improve/evolution.ts");
   const { saveSkill } = await import("../src/kernel/agent/prompt/specs.ts");
   const { addIgnoreRule } = await import("../src/kernel/asks/notify-lessons.ts");
-  const actor = (kind: "profile-review" | "ask", title: string, input: Record<string, unknown> = {}) => ({ app, runId: createRun(app, { kind, spaceId: "personal", title, input }).id, actor: "agent" as const });
+  const actor = (kind: "profile-review" | "ask", title: string, input: Record<string, unknown> = {}) => ({ app, runId: createRun(app, { userId: "owner", kind, spaceId: "personal", title, input }).id, actor: "agent" as const });
   const ago = (id: string | null | undefined, days: number, table = "asks") => { if (id) run(app.db, `update ${table} set created_at = ? where id = ?`, new Date(Date.now() - days * 86400_000).toISOString(), id); };
   const review = actor("profile-review", "复盘 reviewer", { target: "reviewer" });
   run(app.db, "update runs set status = 'done' where id = ?", review.runId);
@@ -2403,7 +2403,7 @@ let demoEval = "";
     // A conversation of its own: what the owner says next in it is read as the reaction to this answer.
     const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" }).id;
     const q = addMessage(app, conv, "user", question);
-    const r = createRun(app, { kind: "ask", spaceId: "shop", title: question, input: { conversationId: conv, messageIds: [q] } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: question, input: { conversationId: conv, messageIds: [q] } });
     addMessage(app, conv, "assistant", answer, r.id);
     const finished = new Date().toISOString();
     // Kept out of the other shots' lists: the conversation is archived and the run sorts three weeks down.
@@ -2509,7 +2509,7 @@ let demoEval = "";
     ["agent", "supervise", { profile: "codex", model: "gpt-6.2-astra", effort: "xhigh" }, 3],
   ];
   for (const [kind, cls, ai, n] of picks) {
-    const r = createRun(app, { kind, title: "按规则选 AI（演示）" });
+    const r = createRun(app, { userId: "owner", kind, title: "按规则选 AI（演示）" });
     // Quiet: they only stand for the week's picks, and stay out of the run lists of the other shots.
     run(app.db, "update runs set status = 'done', quiet = 1, created_at = ?, started_at = ?, finished_at = ? where id = ?", daysAgo(1), daysAgo(1), daysAgo(1), r.id);
     for (let i = 0; i < n; i++) addRunEvent(app, r.id, "status", { text: `按先后用 ${label(ai)}`, choice: { class: cls, ai, picked: label(ai) } });
@@ -2526,7 +2526,7 @@ await sendToday(app);
 // in the cloud (commands not approved here, its Git exchange kept a commit aside, two documents it made),
 // and probes of the built-in Doubao profile: the owner's confirmed L2 with an L3 result waiting, 小林's L2
 // waiting. Cloud tools are off in the demo, so the level in effect reads 0 with the reason why.
-const cloudRun = createRun(app, { kind: "agent", spaceId: "shop", title: "评审退款分摊的改动（豆包云端）", input: { spec: "assistant", task: "在云端评审退款分摊的改动，结论交回来" } });
+const cloudRun = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "评审退款分摊的改动（豆包云端）", input: { spec: "assistant", task: "在云端评审退款分摊的改动，结论交回来" } });
 setRunOutput(app, cloudRun.id, {
   answer: "分摊和尾差的改动没问题；精度检查还是四舍五入，和需求里“超出精度直接报错”不一致，建议改。",
   cloudExecution: { backend: "doubao", commandsApproved: false, notice: "在豆包云端执行，命令未经 omem 审批" },

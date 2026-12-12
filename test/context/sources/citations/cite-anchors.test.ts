@@ -41,7 +41,7 @@ function code(uri: string, text: string, spaceId = "shop") {
 
 /** A review finding of a coding run, citing `cite`; returns its holder. */
 function finding(cite: string, space = "shop") {
-  const r = createRun(app, { kind: "code", spaceId: space, title: "示例退款改造", input: { task: "退款改造", repos: [space] } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: space, title: "示例退款改造", input: { task: "退款改造", repos: [space] } });
   recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "发现问题",
     findings: [{ severity: "major", title: "退款没有检查状态", detail: `已支付分支直接退款，见 [退款](${cite})`, suggestion: "先查状态", evidence: [cite], confidence: "high" }] });
   const id = one<{ id: number }>(app.db, "select f.id from review_findings f join reviews v on v.id = f.review_id where v.code_run_id = ?", r.id)!.id;
@@ -119,7 +119,7 @@ describe("citation anchors", () => {
     sh(root, "commit", "-q", "-m", "init");
     createSpace(app, { id: "shop-api", name: "示例订单服务", kind: "repo", rootPath: root });
     const base = sh(root, "rev-parse", "HEAD").trim();
-    const run = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款改造", input: { task: "退款改造", repos: ["shop-api"] } });
+    const run = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款改造", input: { task: "退款改造", repos: ["shop-api"] } });
     const path = join(app.runsDir, run.id, "work", "shop-api");
     mkdirSync(join(app.runsDir, run.id, "work"), { recursive: true });
     sh(root, "worktree", "add", "-q", "-b", `omem/${run.id}`, path, base);

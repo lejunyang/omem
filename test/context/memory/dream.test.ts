@@ -46,7 +46,7 @@ describe("daily brief study rounds", () => {
       return { text: "简报已完成", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
     });
     const brief = async () => {
-      const r = createRun(app, { kind: "brief", title: "每日简报", spaceId: "personal" });
+      const r = createRun(app, { userId: "owner", kind: "brief", title: "每日简报", spaceId: "personal" });
       return __testHandlers.get("brief")!({ app, run: r, signal: new AbortController().signal, event() {}, output() {} });
     };
     try {
@@ -80,7 +80,7 @@ describe("daily brief study rounds", () => {
     const { app, close } = setup(); close();
     const fake = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("test failure"));
     try {
-      const r = createRun(app, { kind: "brief", title: "每日简报", spaceId: "personal" });
+      const r = createRun(app, { userId: "owner", kind: "brief", title: "每日简报", spaceId: "personal" });
       await expect(__testHandlers.get("brief")!({ app, run: r, signal: new AbortController().signal, event() {}, output() {} })).rejects.toThrow("test failure");
       expect(one<{ value: string }>(app.db, "select value from kv where key='brief_at'")!.value).toBe(since);
       expect(studyBrief(app, since, "2026-11-01T12:00:00.000Z")).toBe("");
@@ -112,8 +112,8 @@ describe("nightly dream", () => {
     const a = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "a.md", title: "退款流程", text: "x" });
     const b = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "b.md", title: "发布手册", text: "y" });
     const c = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "c.md", title: "退款 FAQ", text: "z" });
-    const digest = createRun(app, { kind: "digest", spaceId: "personal", title: "整理存量" });
-    const ingest = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料" });
+    const digest = createRun(app, { userId: "owner", kind: "digest", spaceId: "personal", title: "整理存量" });
+    const ingest = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料" });
     let n = 0;
     const mem = (src: string, runId: string, embedding: Uint8Array | null, kind = "experience") =>
       run(

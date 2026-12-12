@@ -15,7 +15,7 @@ const NOW = Date.parse("2026-12-05T09:00:00Z");
 const notes = () => all<{ title: string; body: string; user_id: string }>(app.db, "select title, body, user_id from notifications order by at");
 
 it("a run that lacks a tool it must hold is told to the owner the first time, with the task's name", () => {
-  const r = createRun(app, { kind: "distill", spaceId: "personal", title: "沉淀查法（10 条提名）", input: {} });
+  const r = createRun(app, { userId: "owner", kind: "distill", spaceId: "personal", title: "沉淀查法（10 条提名）", input: {} });
   const error = runSetupFault(app, "missing-tools", "本次运行缺少必需工具：settle_wiki_question", { runId: r.id, role: "wiki-writer", kind: "distill" });
   expect(error).toBeInstanceOf(RunSetupError);
   expect(error.fault).toBe("missing-tools");
@@ -58,7 +58,7 @@ it("the runner records it when a run is asked to hold a tool it was not given", 
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "strong", transport: "acp", command: process.execPath, model: "model-x" })];
   app.config.agents.default = "strong";
-  const r = createRun(app, { kind: "wiki-write", spaceId: "personal", title: "写一页", input: {} });
+  const r = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: "写一页", input: {} });
   await expect(runRole(app, { role: "wiki-writer", spaceId: "personal", task: "写", runId: r.id, requiredTools: ["remember"] }))
     .rejects.toThrow("本次运行缺少必需工具：remember");
   expect(recentSetupFaults(app)).toEqual([expect.objectContaining({ fault: "missing-tools", role: "wiki-writer", kind: "wiki-write", runId: r.id, title: "写一页" })]);

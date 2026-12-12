@@ -7,7 +7,7 @@ import { z } from "zod";
 import "../../src/kernel/agent/jobs.ts";
 import { codeChainFor } from "../../src/loops/coding/tasks/code-chain.ts";
 import { listTasks } from "../../src/loops/coding/tasks/code-tasks.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { createThread } from "../../src/kernel/agent/session/threads.ts";
 import { changedSettings, sectionByPath, settingsPatch, settingsView } from "../../src/kernel/identity/settings-sections.ts";
@@ -224,8 +224,8 @@ it("关闭设计模块时假 ACP Agent 经 finish_task 仍能交付一项到 don
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const thread = createThread(app, { channel: "web", spaceId: "sample-web" });
-    const ask = createRun(app, { kind: "ask", spaceId: "sample-web", title: "交办", input: { conversationId: thread.id } });
-    const root = createRun(app, { kind: "code", spaceId: "sample-web", title: "示例退款", parentId: ask.id,
+    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "sample-web", title: "交办", input: { conversationId: thread.id } });
+    const root = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "sample-web", title: "示例退款", parentId: ask.id,
       input: { task: "退款只按未发货的行计算", repos: ["sample-web"], taskMode: true } });
     codeChainFor(app, root);
     run(app.db, "update runs set status = 'running' where id = ?", root.id);

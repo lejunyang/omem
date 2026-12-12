@@ -3,7 +3,7 @@ import { testApp } from "../../../../helpers.ts";
 import { dropFailure, failWrites } from "../../../../db-backends.ts";
 import { run } from "../../../../../src/core/db.ts";
 import { createThread, updateThread } from "../../../../../src/kernel/agent/session/threads.ts";
-import { createRun, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
 import { codeChainFor } from "../../../../../src/loops/coding/tasks/code-chain.ts";
 import { addTask } from "../../../../../src/loops/coding/tasks/code-tasks.ts";
 import { registerCodeProgress } from "../../../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
@@ -66,8 +66,8 @@ function chain(i: number, opts: { lark: boolean; taskWork?: boolean }) {
     ? createThread(app, { spaceId: "personal", channel: "lark", key: `oc_example${i}#omt_example${i}`, userId: "owner" })
     : createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
   if (opts.lark) updateThread(app, t.id, { settings: { ...t.settings, lastMessageId: `om_original${i}` } });
-  const ask = createRun(app, { kind: "ask", title: "实现", input: { conversationId: t.id } });
-  const code = createRun(app, { kind: "code", title: "实现", parentId: ask.id, input: { task: "修复", round: 1, ...(opts.taskWork ? { taskMode: true } : {}) } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", title: "实现", input: { conversationId: t.id } });
+  const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", title: "实现", parentId: ask.id, input: { task: "修复", round: 1, ...(opts.taskWork ? { taskMode: true } : {}) } });
   if (opts.taskWork) {
     // A worktree with commits: listing tasks with their commits asks Git; the card must not.
     setRunOutput(app, code.id, { worktrees: [{ space: "personal", path: app.home, branch: `omem/${code.id}`, base: "0".repeat(40), commits: true, diffBase: "0".repeat(40) }] });

@@ -17,7 +17,7 @@ import { gateOperation } from "../../../../src/kernel/agent/commands/command-gat
 function fixture() {
   const f = replayFixture();
   const name = 'save-order';
-  const run = createRun(f.app, { kind: 'ask', title: '整理技能', input: {}, spaceId: 'personal' });
+  const run = createRun(f.app, { userId: "owner", kind: 'ask', title: '整理技能', input: {}, spaceId: 'personal' });
   dbRun(f.app.db, "update runs set status='running' where id=?", run.id);
   const ctx: ToolContext = { app: f.app, runId: run.id, actor: 'agent', role: 'assistant', userId: 'owner', tools: null, spaces: null, spaceId: 'personal', browser: { id: 'desk', tabId: 7, url: `https://${f.site}/orders`, title: '订单' } };
   const bridge = browserBridge(f.app);

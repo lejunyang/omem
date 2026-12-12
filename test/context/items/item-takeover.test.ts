@@ -52,7 +52,7 @@ async function setup(assist?: "off" | "suggest" | "act") {
   await addMaterials(app, item.id, [{ kind: "source", ref: source.id }], "owner");
   setItemListening(app, item.id, true, assist ? { assist } : undefined);
   const mark = (id: string, status: string) => { run(app.db, "update runs set status=? where id=?", status, id); if (status === "running") recordRunStart(app, id); return getRun(app, id); };
-  const batch = () => mark(createRun(app, { kind: "item-follow", spaceId: item.spaceId, title: "跟进项目 A", input: { itemId: item.id, spaces: [item.spaceId], batch: { startedAt: followAnchor(app, item.id)!.startedAt,
+  const batch = () => mark(createRun(app, { userId: "owner", kind: "item-follow", spaceId: item.spaceId, title: "跟进项目 A", input: { itemId: item.id, spaces: [item.spaceId], batch: { startedAt: followAnchor(app, item.id)!.startedAt,
     parts: [{ source: source.id, from: 1, to: 1, updatedAt: new Date().toISOString(), lines: [{ line: 1, text: "测试在问修复是否已部署" }] }] } } }).id, "running");
   const note = (r: Run, steps: StepInput[], summary = "测试待核对部署状态", type: "info" | "result" | "scope" = "info") => noteItemChange(app, r.id, { item: item.id, type, summary, steps, refs: [ref] });
   const finish = async (r: Run) => { await finishFollow(app, r); mark(r.id, "done"); };
@@ -162,11 +162,11 @@ it("只重放同意的原参数，执行仍需要工具审批；拒绝不启动"
 it("按事项限额、去重，范围内有人正在做时不排，事项关闭或关注暂停后不排", async () => {
   const t = await setup(); const r = t.batch(); const c = t.note(r, [read]);
   expect(t.note(r, [read]).id).toBe(c.id);
-  const busy = t.mark(createRun(t.app, { kind: "agent", spaceId: "personal", title: "正在核对部署", input: { itemId: t.item.id } }).id, "running");
+  const busy = t.mark(createRun(t.app, { userId: "owner", kind: "agent", spaceId: "personal", title: "正在核对部署", input: { itemId: t.item.id } }).id, "running");
   await t.finish(r);
   expect(t.takeovers()).toHaveLength(0);
   t.mark(busy.id, "done");
-  for (let i = 0; i < TAKEOVERS_PER_DAY; i++) t.mark(createRun(t.app, { kind: "item-takeover", spaceId: "personal", lane: `item-takeover:${t.item.id}`, title: "当天已接手", input: { itemTakeover: { phase: "inspect" } } }).id, "done");
+  for (let i = 0; i < TAKEOVERS_PER_DAY; i++) t.mark(createRun(t.app, { userId: "owner", kind: "item-takeover", spaceId: "personal", lane: `item-takeover:${t.item.id}`, title: "当天已接手", input: { itemTakeover: { phase: "inspect" } } }).id, "done");
   expect(queueChangeSteps(t.app, r.id)).toBeUndefined();
   const tomorrow = new Date(Date.now() + 86400_000);
   setItemListening(t.app, t.item.id, false);

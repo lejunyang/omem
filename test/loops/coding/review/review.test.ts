@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import "../../../../src/kernel/agent/jobs.ts";
 import { matchesReview, planReview, refineReviewPlan, reviewsOf, validateReviewSettings, type ReviewMetrics } from "../../../../src/loops/coding/review/review.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, reviveReviewedRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, reviveReviewedRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { codeChainFor, type CodeChain } from "../../../../src/loops/coding/tasks/code-chain.ts";
@@ -23,8 +23,8 @@ describe("review tiers and checks", () => {
   it("续轮评审分别拿到原始验收要求和本轮任务，首轮不重复", async () => {
     const app = testApp();
     try {
-      const root = createRun(app, { kind: "code", title: "改报错", input: { task: "缺参数应返回非零退出码" } });
-      const next = createRun(app, { kind: "code", title: "补回归", input: { continueFrom: root.id, round: 2, task: "修改项 T2" } });
+      const root = createRun(app, { userId: "owner", kind: "code", title: "改报错", input: { task: "缺参数应返回非零退出码" } });
+      const next = createRun(app, { userId: "owner", kind: "code", title: "补回归", input: { continueFrom: root.id, round: 2, task: "修改项 T2" } });
       expect((await reviewContext(app, root.id)).brief).not.toContain("## 本轮任务");
       expect((await reviewContext(app, next.id)).brief).toContain("## 原始需求\n\n缺参数应返回非零退出码\n\n## 本轮任务\n\n修改项 T2");
     } finally { app.db.close(); }
@@ -123,8 +123,8 @@ describe("review tiers and checks", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
       codeChainFor(app, r);
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
       const texts: Record<string, string> = {};
@@ -158,7 +158,7 @@ describe("review tiers and checks", () => {
   it("makes a round failed only by its review done again once a review came through, and nothing else", () => {
     const app = testApp();
     const mk = (error: string) => {
-      const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款金额", input: { task: "改退款" } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款金额", input: { task: "改退款" } });
       run(app.db, "update runs set status = 'failed', error = ? where id = ?", error, r.id);
       return r.id;
     };
@@ -192,7 +192,7 @@ describe("review tiers and checks", () => {
     };
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] } });
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
       const statuses: string[] = [];
       await __testHandlers.get("code")!({
