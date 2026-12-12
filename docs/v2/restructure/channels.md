@@ -619,8 +619,8 @@ src/adapters/channels/lark/
 | 接口 | `app/http/lark.ts`、`channel`/`platform` 下的 `http/capture.ts`；规则在 `kernel/identity/routes.ts`、`routes/knowledge.ts` | 清单 `routes.register` 和 `routes.rules`；旧地址照写进 `legacy` |
 | 命令行 | `app/cli/lark.ts` | 清单 `cli` |
 | 安装向导 | `app/setup/channels.ts` 的飞书部分 | 先留在组装层，按 `moduleEnabled("lark")` 隐藏（清单没有向导字段，第四部分） |
-| 角色 | `kb-scout` 在 `role-catalog.ts:54` | 清单 `roles`；`gatekeeper`、`guest` 留在 `loops/chat`（访客是对话环节的角色，飞书只是唯一的入口） |
-| 运行种类 | `guest`、`lark-command`、`lark-resource-parse`、`curate` 在 `kernel/agent/jobs.ts` | 清单 `runKinds` |
+| 角色 | `kb-scout` 在 `role-catalog.ts:54`，还在核心的分组表和 `coreUpkeep` 里 | 清单 `roles`，名字不改，经下面的“旧名称归属”认领；`gatekeeper`、`guest` 角色留在 `loops/chat`（访客是对话环节的角色，飞书只是唯一的入口） |
+| 运行种类 | `guest`、`lark-command`、`lark-resource-parse`、`curate` 在 `kernel/agent/jobs.ts` 登记，`kb-scout` 在 `docs/lark-knowledge.ts` 约 261 行登记；五个名字都在核心的 `run-kinds.ts` 里 | 清单 `runKinds`，名字不改，经“旧名称归属”认领 |
 | 定时 | 6 种，`main.ts` 登记、`scheduler.ts` 的 `DEFAULTS` | 清单 `schedules` |
 | 启动 | `main.ts` 的机器人、轮询、恢复任务 | 清单 `start({ app, background })` |
 | 拉取 | `kernel/peers/pull.ts:115` 的设备表里有 `lark_cursors`、`lark_meetings`、`lark_meeting_lines`、`lark_doc_subscriptions` | 清单 `pull.device` |
@@ -629,6 +629,18 @@ src/adapters/channels/lark/
 | 登录方式 | `login.ts:12` 副作用引入 | `start()` 里 `registerLoginProvider`；`providers.ts` 的 `connectable` 不再写死 `"lark"` |
 | 飞书的功能和权限名 | `kernel/identity/features.ts` 的 `LARK_*` | 用已有的 `overrideFeatures("lark", …)`（`features.ts:103`）由模块登记；能不能覆盖全部用法没确认（第四部分） |
 | 有人找你的飞书渠道 | `jobs.ts:58` 副作用引入 | `start()` 里 `registerMentionChannel` |
+
+**旧名称归属**：模块的运行种类和角色今天必须以 `<模块 id>-` 开头、不能和核心同名，而且关着的模块也照样检查（`kernel/runs/handlers.ts` 约 23–35 行、`kernel/agent/role-catalog.ts` 约 121–135 行，`App` 构造时的 `syncModules` 就会跑）。上表六个名字（五种运行、一个角色）不带 `lark-` 前缀或和核心同名，直接写进清单，服务启动就抛错；改名又会让 `runs` 表里排着的旧运行、本人自定义过的 `kb-scout` 角色对不上。所以清单加一个通用字段，让模块认领从核心搬来的旧名字：
+
+```ts
+// src/kernel/modules/manifest.ts（加一项）
+/** 从核心搬进这个模块、名字不改的运行种类和角色。必须已从核心清单删掉；一个名字只能有一个模块认领。 */
+legacyNames?: { runKinds?: string[]; roles?: string[] };
+```
+
+- **运行**：`handlers.ts` 的检查放行“带前缀，或在 `legacyNames.runKinds` 里”的名字；关着的模块认领的旧名照样进 `disabledKinds`，所以排着的旧运行由现有的 `disabledRunModule` 标成取消，和带前缀的模块运行一样。
+- **角色**：`role-catalog.ts` 同样放行认领的名字；清单 `roles` 里这一项照写 `group: "intake"`、`upkeep: true`，模块关着时 `moduleRoleFile` 报 404（现有逻辑）。
+- **数据**：`runs.kind`、Agent 档案、本人改过的角色说明都按原名存，不改。
 
 Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只有配置段和 `start()`。缺省都开着，是否真启动仍看各自的 `enabled`，和今天一样。
 
@@ -729,7 +741,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 波 | 交办 | 改业务层吗 | 什么时候开工 |
 | --- | --- | --- | --- |
 | **第一波** | C1 契约和注册表、D1 结构守卫、C2 插件渠道和 OneBot 并进契约、C3 Telegram | 不改 | **C1、D1 现在就能开工，互不依赖**；C2、C3 在 C1 合进后并行 |
-| 第二波 | M1 飞书模块清单和工具、M2 运行种类定时启动、M3 接口命令行登录、K1 提问的投递和渲染表、K2 卡片回调拆文件、X1 / X2 扩展点、E1 渠道事件、F1 飞书实例；后段 F2 飞书实例接上提问展示通知 | 不改逻辑，只搬登记和加接口 | M1、K2、E1、F1 第一波之后；M2、M3、X1、X2 等 M1；K1 等 M1、F1；碰第 3 期文件的（M2、M3、K1、K2）等第 3 期收尾；F2 等 F1、K1 合进（后段） |
+| 第二波 | M1 飞书模块清单和工具、M2 运行种类定时启动、M3 接口命令行登录、K1 提问的投递和渲染表、K2 卡片回调拆文件、X1 / X2 扩展点、E1 渠道事件、F1 飞书实例；N1 旧名称归属；后段 M2、F2 | 不改逻辑，只搬登记和加接口 | M1、K2、E1、F1、N1 第一波之后；M3、X1、X2 等 M1；K1 等 M1、F1；碰第 3 期文件的（M2、M3、K1、K2）等第 3 期收尾；后段的 M2 等 M1、N1，F2 等 F1、K1 |
 | 第三波 | B1–B14，按引入方模块分批 | 改，每批只碰自己的文件 | 第二波合完 |
 | 第四波 | L1 配置段移出核心、L2 删掉 `larkApprover`、Z1 场景 A 端到端 | 收尾 | 第三波合完；L1、L2 不碰同一个文件，可以并行 |
 
@@ -783,12 +795,19 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **验收**：`test/kernel/tools/tool-help.test.ts`、`test/kernel/tools/tool-groups.test.ts`、`test/esm.test.ts`、`test/kernel/module-code-boundaries.test.ts`、`test/adapters/channels/lark/` 下全部用例不改就过；新写 `test/adapters/channels/lark/module-off.test.ts`：`modules.disabled: ["lark"]` 时 `lark_*` 不在 `toolList()`、四个分组展开为空、写着 `group:lark-msg` 的角色仍能保存。清单减少 `src/app/tools/lark.ts`。
 - **依赖**：无（可以和第一波并行，排在第二波是为了第一波只有渠道契约）。
 
-**M2 飞书的运行种类、定时和启动进清单**（约 600 行）
-- **目标**：`guest`、`lark-command`、`lark-resource-parse`、`curate` 四种运行进 `runKinds`；6 种定时和 `DEFAULTS` 里的飞书项进 `schedules`；`main.ts` 约 85–139、149、341–399、473–484 行的飞书部分进 `start`；`jobs.ts:36,58` 两处静态引入改成在 `start` 里登记（`kb-scout` 处理、`registerMentionChannel`）；Telegram、OneBot 的启动搬进各自的 `start`。
-- **只动**：`src/main.ts`、`src/kernel/agent/jobs.ts`（只删这几处登记和引入）、`src/kernel/runs/scheduler.ts`（`DEFAULTS`）、`adapters/channels/lark/module/data.ts`、`module/start.ts`、`adapters/channels/{telegram,onebot}/module.ts`。
+**N1 模块认领核心的旧名称**（约 250 行）
+- **目标**：2.7 节的 `legacyNames`。清单类型加这一项；`kernel/runs/handlers.ts` 和 `kernel/agent/role-catalog.ts` 的 `onModuleSync` 检查改成放行认领的名字，并检查“认领的名字已不在核心清单里”“同一个名字只有一个模块认领”；关着时认领的运行进 `disabledKinds`、角色进 `disabled`，和带前缀的名字走同一条路。这一项不搬任何飞书的东西，飞书的认领由 M2 写。
+- **只动**：`src/kernel/modules/manifest.ts`（只加 `legacyNames`）、`src/kernel/runs/handlers.ts`、`src/kernel/agent/role-catalog.ts`（只改 `onModuleSync` 里的检查）、新建 `test/kernel/module-legacy-names.test.ts`。
+- **不动**：`run-kinds.ts` 和 `role-catalog.ts` 的核心清单（M2 删）、任何模块的清单。
+- **验收**：`test/kernel/module-roles.test.ts`、`test/kernel/module-off.test.ts`、`test/kernel/modules.test.ts` 不改就过。新测试用一个测试里的假模块认领一个旧运行名和一个旧角色名：（1）模块开着，先插进 `runs` 表的旧名运行由模块的处理函数执行；（2）模块关着重启，同一条排着的旧运行被标成取消，原因写模块已关闭；（3）`roleFile(旧角色名)` 开着时是模块的文件、关着时报 404，开着时角色在声明的分组里、`upkeepRoles` 里有它；（4）认领一个还在核心清单里的名字、两个模块认领同一个名字，`syncModules` 都抛错，错误里写出名字。
+- **依赖**：无，第二波前段。
+
+**M2 飞书的运行种类、角色、定时和启动进清单**（约 650 行，第二波后段）
+- **目标**：`guest`、`lark-command`、`lark-resource-parse`、`curate`、`kb-scout` 五种运行进 `runKinds`、`kb-scout` 角色进 `roles`，六个名字都写进 `legacyNames` 认领，同时从 `run-kinds.ts` 和 `role-catalog.ts` 的 `coreRoles`、`coreGroups`、`coreUpkeep` 删掉；6 种定时和 `DEFAULTS` 里的飞书项进 `schedules`；`main.ts` 约 85–139、149、341–399、473–484 行的飞书部分进 `start`；`jobs.ts:36,58` 两处静态引入改成在 `start` 里登记（`kb-scout` 处理、`registerMentionChannel`）；Telegram、OneBot 的启动搬进各自的 `start`。
+- **只动**：`src/main.ts`、`src/kernel/agent/jobs.ts`（只删这几处登记和引入）、`src/kernel/runs/scheduler.ts`（`DEFAULTS`）、`src/kernel/agent/run/run-kinds.ts`（只删五个名字）、`src/kernel/agent/role-catalog.ts`（只删 `kb-scout` 的三处）、`adapters/channels/lark/module.ts`（加 `legacyNames`、`roles`）、`adapters/channels/lark/docs/lark-knowledge.ts`（`kb-scout` 处理改由清单登记）、`module/data.ts`、`module/start.ts`、`adapters/channels/{telegram,onebot}/module.ts`。
 - **不动**：`jobs.ts` 里回复进度、规则答案那几段（B5）。
-- **验收**：`test/kernel/runs/schedule-stagger.test.ts`、`test/kernel/module-roles.test.ts`、`test/kernel/module-off.test.ts`、`test/adapters/channels/lark/lark-job-accounts.test.ts`、`lark-guest.test.ts`、`docs/lark-resource-parse.test.ts`、`test/loops/mentions/lark-mentions.test.ts` 不改就过；`module-off.test.ts`（M1 建的）加：关着时 6 种定时不在 `listSchedules`、四种运行在 worker 处标 `cancelled`、`start` 不调。清单减少 `src/main.ts`。
-- **依赖**：M1。**和第 3 期重叠**：`main.ts`、`jobs.ts` 是第 3 期这两天改得最多的文件，等第 3 期收尾再开。
+- **验收**：`test/kernel/runs/schedule-stagger.test.ts`、`test/kernel/module-roles.test.ts`、`test/kernel/module-off.test.ts`、`test/adapters/channels/lark/lark-job-accounts.test.ts`、`lark-guest.test.ts`、`docs/lark-resource-parse.test.ts`、`test/loops/mentions/lark-mentions.test.ts` 不改就过；`test/kernel/agent/role-groups.test.ts` 不改就过；`test/adapters/channels/lark/module-off.test.ts`（M1 建的）加：关着时 6 种定时不在 `listSchedules`、`start` 不调；先在 `runs` 表插五种旧名的排队运行，关着模块重启后都标 `cancelled`、原因写模块已关闭，开着时照常执行；本人改过的 `kb-scout` 角色说明开着时仍生效、关着时用到它报模块已关闭；开着时 Agent 页的“采集与归档”组里有 `kb-scout`。清单减少 `src/main.ts`。
+- **依赖**：M1、N1。**和第 3 期重叠**：`main.ts`、`jobs.ts` 是第 3 期这两天改得最多的文件，等第 3 期收尾再开。`role-catalog.ts` 前段归 N1，所以 M2 排在后段。
 
 **M3 飞书的接口、命令行、多设备命令、登录方式进清单**（约 700 行）
 - **目标**：`app/http/lark.ts` 和 `channel`/`platform` 下的 `http/capture.ts` 进 `module/http.ts`，规则从 `kernel/identity/routes.ts`、`routes/knowledge.ts` 搬进 `routes.rules`，旧地址进 `legacy`；`app/cli/lark.ts` 进 `module/cli.ts`；`peer-exec.ts` 里 `lark-*` 固定命令改由新扩展点 `peerCommands`（声明在 `src/kernel/peers/` 下，仍是固定清单加参数校验）由模块登记；`login.ts:12` 的副作用引入删掉，`auth/lark.ts` 在 `start` 里 `registerLoginProvider`；`providers.ts` 的 `connectable` 不再写死 `"lark"`，改成“已登记的登录方式里排第一个是飞书”的同等结果。
@@ -896,15 +915,15 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 
 ### 3.3 热点文件归属表
 
-同一波里一个文件只归一个交办；第二波分前段和后段（后段只有 F2），各算一段。没列出的文件只有一个交办会碰。
+同一波里一个文件只归一个交办；第二波分前段和后段（后段是 M2、F2），各算一段。没列出的文件只有一个交办会碰。
 
 | 文件 | 第一波 | 第二波 | 第三波 | 第四波 |
 | --- | --- | --- | --- | --- |
 | `src/kernel/channels/registry.ts`、`contract.ts` | C1 | — | — | — |
 | `src/kernel/channels/common.ts` | C2 | — | — | — |
 | `scripts/structure-inventory.ts`、`structure-baseline.json` | D1 | 合并的人更新基线 | 合并的人更新基线 | 合并的人更新基线 |
-| `src/main.ts` | — | M2 | — | — |
-| `src/kernel/agent/jobs.ts` | — | M2 | B5 | — |
+| `src/main.ts` | — | 后段 M2 | — | — |
+| `src/kernel/agent/jobs.ts` | — | 后段 M2 | B5 | — |
 | `src/kernel/asks/asks.ts` | C1（只改 `addAskSink`、`addViewSink`） | K1 | — | L2（只删 `larkApprover` 守卫） |
 | `src/kernel/asks/recipients.ts`、`src/kernel/tools/approval.ts`、`src/agents/tools.ts` | — | — | — | L2 |
 | `adapters/channels/lark/tools/documents.ts`、`tools/invites.ts` | — | M1（`def` → `moduleDef`） | — | L2（只改 `held` 的调用） |
@@ -915,8 +934,12 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `src/core/users.ts` | — | — | — | L1 |
 | `src/loops/rules/engine.ts` | — | E1（一行引入） | B1 | — |
 | `src/loops/rules/types.ts` | — | E1 | — | — |
-| `adapters/channels/lark/module.ts`、`module/tools.ts` | — | M1 | — | L1（配置） |
-| `module/data.ts`、`module/start.ts` | — | M2 | — | — |
+| `adapters/channels/lark/module.ts` | — | M1；后段 M2（加 `legacyNames`、`roles`） | — | L1（配置） |
+| `module/tools.ts` | — | M1 | — | — |
+| `module/data.ts`、`module/start.ts` | — | 后段 M2 | — | — |
+| `src/kernel/modules/manifest.ts`、`src/kernel/runs/handlers.ts` | — | N1 | — | — |
+| `src/kernel/agent/role-catalog.ts` | — | N1；后段 M2 | — | — |
+| `src/kernel/agent/run/run-kinds.ts`、`src/kernel/runs/scheduler.ts` | — | 后段 M2 | — | — |
 | `module/http.ts`、`module/cli.ts` | — | M3 | B13（加 `docCapture` 路由） | — |
 | `bot/lark-actions.ts` | — | K2 | — | — |
 | `bot/lark-bot.ts` | — | F1；后段 F2 | — | — |
@@ -964,6 +987,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 业务卡片的存储 | 写 `card_interactions`，网页上看不到 | 写 `asks`（带 `notificationOnly`，网页列表仍不显示）；`#/ui/<id>` 能打开并回答 | B2、B4、B7、B8、B10、B11、B12 |
 | 升级时还开着的业务卡 | — | 启动时按 purpose 换绑成提问，同一条飞书消息、同样的卡面；换绑不了的转成“已失效”记录 | 同上，每批各做自己的 purpose |
 | `larkApprover` | `answerAsk` 里单独判断 | 由 `answerPolicy` 判断，结果相同；提问多存一份回答名单；旧提问经 `identityOwnerOf` 补算 | B11（长任务三个提问）、L2（删守卫、改执行器） |
+| Agent 页“采集与归档”组里 `kb-scout` 的位置 | 第 6 个 | 模块角色追加在组末，排到最后 | M2 |
 | 关掉飞书模块 | 不能关 | 工具、路由、定时、角色、登录方式、命令行都没有；表和 `config.json` 里的值留着 | M1–M3、L1 |
 | 插件渠道、OneBot | — | 不变 | C2 |
 
