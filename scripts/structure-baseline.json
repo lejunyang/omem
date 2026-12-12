@@ -28,9 +28,6 @@
     "test/loops/flows/flows.test.ts": 879,
     "test/loops/studies/studies.test.ts": 935,
     "test/meeting-rules.test.ts": 850,
-    "web/src/components/PluginsSettings.vue": 1107,
-    "web/src/views/Agents.vue": 1287,
-    "web/src/views/Remote.vue": 1206,
     "web/src/views/Rules.vue": 1719
   },
   "owner": {
