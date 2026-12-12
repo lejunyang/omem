@@ -13,6 +13,7 @@ import { launch } from "../src/agents/spawn.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { createRun } from "../src/agents/runs.ts";
+import { createAsk, listAsks } from "../src/agents/asks.ts";
 import { App } from "../src/core/app.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -325,6 +326,14 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
   it("accepts a later remote completion and answer after cancelling their imported pending copies", async () => {
     const local = testApp();
     const remote = testApp();
+    createSpace(remote, { id: "project", name: "项目 A" });
+    for (const id of ["first", "second"]) {
+      createUser(remote, { id, name: id, role: "member" });
+      addMember(remote, "project", id, "manager");
+    }
+    const shared = createAsk(remote, { runId: null, userId: "first", decision: { action: "space.manage", spaceId: "project" },
+      question: "是否采纳这份团队技能", context: { noCard: true } });
+    const history = () => listAsks(local, { userId: "second" }).find(a => a.id === shared.id);
     const job = createRun(remote, { kind: "heartbeat", title: "巡检" });
     run(remote.db, "update runs set created_at='2026-01-01' where id=?", job.id);
     run(remote.db, "insert into asks(id,run_id,kind,created_at) values('question_demo',?,'question','2026-01-01')", job.id);
@@ -334,14 +343,20 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       mergeLibrary(local, f);
       expect(one(local.db, "select status from runs where id=?", job.id)).toMatchObject({ status: "cancelled" });
       expect(one(local.db, "select status from asks where id='question_demo'")).toMatchObject({ status: "cancelled" });
+      expect(history()).toMatchObject({ status: "cancelled" });
+      expect(listAsks(local, { userId: "second", status: "pending" })).toEqual([]);
     } finally { cleanupFetched(f); }
     run(remote.db, "update runs set status='done',finished_at='2026-01-02',output='{}' where id=?", job.id);
     run(remote.db, "update asks set status='answered',answer='周五',sync_updated_at='2026-01-02' where id='question_demo'");
+    run(remote.db, "update asks set status='answered',answered_by='first',answer='同意',sync_updated_at='2099-01-02' where id=?", shared.id);
     f = await snapshot(remote);
     try {
       mergeLibrary(local, f);
       expect(one(local.db, "select status from runs where id=?", job.id)).toMatchObject({ status: "done" });
       expect(one(local.db, "select status,answer from asks where id='question_demo'")).toMatchObject({ status: "answered", answer: "周五" });
+      expect(history()).toMatchObject({ status: "answered", answeredBy: "first", answer: "同意" });
+      run(local.db, "delete from space_members where space_id=? and user_id=?", "project", "second");
+      expect(history()).toBeUndefined();
     } finally { cleanupFetched(f); }
   });
 

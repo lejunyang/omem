@@ -362,7 +362,9 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         const cols = columns(db, t.name).filter((c) => columns(db, t.name, "r").includes(c) && !t.local?.includes(c));
         const quoted = (c: string) => `"${c.replaceAll('"', '""')}"`;
         const match = t.key.map((k) => `l.${quoted(k)} is x.${quoted(k)}`).join(" and ");
-        const sourceCheck = cols.includes("source_id") ? " and (x.source_id is null or x.source_id in (select id from main.sources))" : "";
+        // A partial snapshot can omit the parent. Its secondary index cannot stand on its own.
+        const sourceCheck = t.name === "ask_other_recipients" ? " and x.ask_id in (select id from main.asks)"
+          : cols.includes("source_id") ? " and (x.source_id is null or x.source_id in (select id from main.sources))" : "";
         const values = cols.map((c) => (t.name === "digest_jobs" || t.name === "listen_contexts") && c === "status" ? (`case when x.status = 'active'${t.name === "listen_contexts" ? " and x.kind = 'situation'" : ""} then 'paused' else x.status end`) : `x.${quoted(c)}`);
         // A row this side already has under another key (the same `sync_key`) is not taken a second time.
         const known = cols.includes("sync_key") ? knownBySyncKey(t.name) : "";
