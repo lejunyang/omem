@@ -29,6 +29,18 @@ describe("第 0 期人工复核", () => {
     expect(now[1].entry).toMatchObject({ category: "gate", gateKind: "decision", reason: "人工复核：由资源主人决定" });
   });
 
+  it("搬迁后按动态导入的实际路径复核，目标或普通字符串改变时不沿用", () => {
+    const code = 'async function read(u) { if (u !== OWNER) { await import("../agents/check.ts"); note("../agents/check.ts"); } }';
+    const before = sites(code, "src/feature/view.ts");
+    const moved = (text: string) => sites(text, "src/loops/feature/http/view.ts");
+    const same = code.replace('import("../', 'import("../../../');
+    const review = (text: string) => applyReviews(before, moved(text), [rule(before[0])])[0].status;
+    expect(review(same)).toBe("moved");
+    expect(review(code)).toBe("missing");
+    expect(review(same.replace("../../../agents/", "../../../other/"))).toBe("missing");
+    expect(review(same.replace('note("../', 'note("../../../'))).toBe("missing");
+  });
+
   it("换了函数或条件就报缺失，出现多份副本时不能猜哪一份应继承", () => {
     const old = sites(code);
     for (const changed of [code.replace("read", "remove"), code.replace("!==", "===")]) {
