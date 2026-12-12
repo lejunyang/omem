@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 695,
+      "count": 697,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -335,6 +335,7 @@
         "src/loops/mentions/mentions.ts": 1,
         "src/loops/mentions/reply-learn.ts": 7,
         "src/loops/mentions/triage.ts": 1,
+        "src/loops/mocks/proposal-provider.ts": 1,
         "src/loops/mocks/proposals.ts": 3,
         "src/loops/mocks/sites.ts": 1,
         "src/loops/mocks/store.ts": 2,
@@ -352,6 +353,7 @@
         "src/loops/supervise/long-tasks-http.ts": 1,
         "src/loops/supervise/long-tasks.ts": 2,
         "src/loops/supervise/supervisor.ts": 5,
+        "src/loops/uidesign/module/proposal-provider.ts": 1,
         "src/kernel/db/migrations/0026-0065.ts": 2,
         "src/kernel/db/migrations/0111-0147.ts": 1,
         "src/kernel/db/migrations/0150-0183.ts": 6,
