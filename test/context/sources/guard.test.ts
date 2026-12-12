@@ -2,8 +2,15 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
 import { guardSource, injectionScore, sourceFlags } from "../../../src/context/sources/guard.ts";
+import { judgeProject } from "../../../src/context/sources/judge.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
+
+it("finds the same StartLux project in the source tree and the installed package", () => {
+  const root = new URL("../../../", import.meta.url);
+  expect(judgeProject()).toBeTruthy();
+  expect(judgeProject(new URL("dist/src/context/sources/judge.js", root).href)).toBe(judgeProject());
+});
 
 describe("injection guard", async () => {
   // Stand-in for the StartLux decision server: flags anything that tells the assistant to ignore its instructions.

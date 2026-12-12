@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../../core/app.ts";
 import { toolCommand } from "../../core/tools.ts";
@@ -22,10 +22,13 @@ import { toolCommand } from "../../core/tools.ts";
  * 10–30 s), later checks reuse them, and they exit after `idleMs` without
  * requests or when omem exits.
  */
-const here = dirname(fileURLToPath(import.meta.url));
-export function judgeProject() {
-  const dir = resolve(here, "../../../scripts/startlux");
-  return existsSync(join(dir, "pyproject.toml")) ? dir : null;
+export function judgeProject(moduleUrl = import.meta.url) {
+  // The project stays at the package root for both src/ and dist/src/.
+  for (const prefix of ["../../../", "../../../../"]) {
+    const dir = fileURLToPath(new URL(`${prefix}scripts/startlux`, moduleUrl));
+    if (existsSync(join(dir, "pyproject.toml"))) return dir;
+  }
+  return null;
 }
 
 export function judgeModelFile(dir: string) {
