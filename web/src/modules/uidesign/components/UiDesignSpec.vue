@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { get, onServerEvent } from "../api";
-import { hasCap } from "../lib/caps";
+import { get, onServerEvent } from "../../../api";
+import { hasCap } from "../../../lib/caps";
 import {
   colorValues, LEVEL_LABEL, modeLabel, originOf, originRef, originText, paintable, ruleText, specUseText, valueText,
   type ComponentEntry, type Pattern, type RawSpec, type SpecDetail, type SpecProposal, type SpecUse, type UdSettings,
 } from "../lib/uidesign";
-import { state } from "../store";
-import Icon from "./Icon.vue";
-import Markdown from "./Markdown.vue";
-import SideSheet from "./SideSheet.vue";
-import Skeleton from "./Skeleton.vue";
+import { state } from "../../../store";
+import Icon from "../../../components/Icon.vue";
+import Markdown from "../../../components/Markdown.vue";
+import SideSheet from "../../../components/SideSheet.vue";
+import Skeleton from "../../../components/Skeleton.vue";
 import UiDesignProposals from "./UiDesignProposals.vue";
 import UiDesignSpecFiles from "./UiDesignSpecFiles.vue";
-import UiSegmented from "./UiSegmented.vue";
+import UiSegmented from "../../../components/UiSegmented.vue";
 
 /**
  * One design spec (docs/v2/ui-design.md §4) as merged with what it extends: its tokens, components and

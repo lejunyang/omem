@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { authUrl, get, onServerEvent, post } from "../api";
-import { confirmDialog, promptDialog } from "../lib/dialog";
-import { fmt } from "../lib/time";
+import { authUrl, get, onServerEvent, post } from "../../../api";
+import { confirmDialog, promptDialog } from "../../../lib/dialog";
+import { fmt } from "../../../lib/time";
 import {
   CARRIER, CHECK_KIND, migratedTarget, OUTCOME, paramOf, PROTO_STATUS, protoActions, stageCount, STAGES, udPath, versionOptions, withParam,
   type ProtoDetail, type ProtoScene, type ProtoVersion, type UiCheck,
 } from "../lib/uidesign";
-import { relTime, state, toast } from "../store";
-import Icon from "./Icon.vue";
-import Markdown from "./Markdown.vue";
-import MonoLine from "./MonoLine.vue";
-import RichText from "./RichText.vue";
-import Skeleton from "./Skeleton.vue";
+import { relTime, state, toast } from "../../../store";
+import Icon from "../../../components/Icon.vue";
+import Markdown from "../../../components/Markdown.vue";
+import MonoLine from "../../../components/MonoLine.vue";
+import RichText from "../../../components/RichText.vue";
+import Skeleton from "../../../components/Skeleton.vue";
 import UiDesignComments from "./UiDesignComments.vue";
-import UiSegmented from "./UiSegmented.vue";
+import UiSegmented from "../../../components/UiSegmented.vue";
 
 /**
  * One prototype (docs/v2/ui-design.md §6, §7): where it stands and its four completion stages, the

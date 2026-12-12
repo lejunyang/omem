@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { get } from "../api";
-import { moduleOn } from "../lib/caps";
+import { get } from "../../../api";
+import { moduleOn } from "../../../lib/caps";
 import { globLines, linesGlob, previewNames, setUd, type SpecEntry, type SpecScopeSetting, type UdSettings } from "../lib/uidesign";
-import { state } from "../store";
-import HelpText from "./HelpText.vue";
-import Icon from "./Icon.vue";
-import UiSelect from "./UiSelect.vue";
+import { state } from "../../../store";
+import HelpText from "../../../components/HelpText.vue";
+import Icon from "../../../components/Icon.vue";
+import UiSelect from "../../../components/UiSelect.vue";
 
 /**
  * A space's interface-design settings (docs/v2/ui-design.md §4, §6): which design spec it uses
