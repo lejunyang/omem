@@ -1,0 +1,45 @@
+// node scripts/restructure/run-identity-guard.ts [--update-baseline]
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { collectIdentities } from "./identity-inventory.ts";
+import type { RunSite } from "./implicit-identity.ts";
+
+const baseline = new URL("./run-identity-baseline.json", import.meta.url);
+type Counts = Record<string, number>;
+
+/** A move can change the file and line. Fixing one caller must not buy an omission in another. */
+const keyOf = (r: RunSite) => `${r.source} | ${r.caller ?? "<top>"} | ${r.kind}`;
+
+export function runGuard(sites: RunSite[], allowed: Counts) {
+  const counts = new Map<string, number>();
+  const errors: string[] = [];
+  for (const site of sites) {
+    if (site.source === "user") continue;
+    const key = keyOf(site);
+    const n = (counts.get(key) ?? 0) + 1;
+    counts.set(key, n);
+    if (n > (allowed[key] ?? 0)) errors.push(`${site.file}:${site.line}:${site.column}  ${key}  请在创建运行时写明 userId`);
+  }
+  return { errors, counts: Object.fromEntries([...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) };
+}
+
+export function checkRunIdentities(root: string) {
+  const { runs } = collectIdentities(root, true);
+  if (!runs.length) throw new Error("没有扫描到 createRun 调用，请检查扫描范围");
+  return runGuard(runs, JSON.parse(readFileSync(baseline, "utf8")) as Counts);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 1 || args[0] !== "--update-baseline"))
+    throw new Error("用法为 node scripts/restructure/run-identity-guard.ts [--update-baseline]");
+  const { counts, errors } = checkRunIdentities(process.cwd());
+  if (errors.length) {
+    console.error(errors.join("\n"));
+    process.exitCode = 1;
+  } else {
+    if (args.length) writeFileSync(baseline, JSON.stringify(counts, null, 2) + "\n");
+    console.log(`还剩 ${Object.values(counts).reduce((n, count) => n + count, 0)} 处调用未写明用户，本次没有新增。`);
+  }
+}
