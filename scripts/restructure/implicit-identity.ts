@@ -12,7 +12,7 @@ export type RunSite = Location & {
 };
 export type Finding = Location & {
   type: "personal" | "personal-kind" | "personal-type" | "owner-default" | "owner-user"
-    | "kernel-default" | "caller-default" | "isOwner" | "ownerOnly" | "callback" | "sql-owner" | "sql-personal";
+    | "kernel-default" | "parameter-default" | "caller-default" | "isOwner" | "ownerOnly" | "callback" | "sql-owner" | "sql-personal";
   evidence: string;
   definition?: Location;
   migration?: boolean;
@@ -130,7 +130,9 @@ export function sqlFindings(sql: string) {
   return matches;
 }
 
-function migration(node: ts.Node) {
+function migration(node: ts.Node, file: string) {
+  // Core schema batches moved from the migrations array to numbered files.
+  if (/^src\/kernel\/db\/migrations\/\d{4}(?:-\d{4})?\.ts$/.test(file)) return true;
   for (let n = node.parent; n; n = n.parent) {
     if (ts.isVariableDeclaration(n) || ts.isPropertyAssignment(n)) return /^(?:migrations|[A-Z_]+_MIGRATION)$/.test(n.name.getText());
   }
@@ -193,18 +195,20 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
       }
     }
   }
-  // Only parameter bindings in the kernel. "owner" is also a role or a policy mode.
+  // Only user bindings in parameters. "owner" is also a role or a policy mode.
   const kernel = /^src\/(?:core|kernel)\//.test(file);
+  const userParameters = new Set(["user", "viewer", "userId", "user_id", "beneficiaryId", "identityId", "payerId"]);
   function scanParameter(param: ts.ParameterDeclaration | ts.BindingElement) {
     const name = ts.isBindingElement(param) && param.propertyName ? memberName(param.propertyName)
       : ts.isIdentifier(param.name) ? param.name.text : undefined;
     const value = param.initializer && unwrap(param.initializer);
     const record = (node: ts.Expression) => {
-      if (userIssue(node, owners) === "owner") findings.push({ ...location(node), type: "kernel-default", evidence: show(param) });
+      if (userIssue(node, owners) === "owner") findings.push({ ...location(node), type: kernel ? "kernel-default" : "parameter-default", evidence: show(param) });
     };
-    if (value && name && /^(?:user|userId|user_id|beneficiaryId|identityId|payerId)$/.test(name)) record(value);
+    if (value && name && userParameters.has(name)) record(value);
+    if (name === "who" && value && ts.isArrowFunction(value) && !ts.isBlock(value.body)) record(value.body);
     if (value && ts.isObjectLiteralExpression(value)) {
-      for (const key of ["userId", "user_id", "beneficiaryId", "identityId", "payerId"]) {
+      for (const key of userParameters) {
         const entry = field(value, key);
         if (entry && entry !== "dynamic") record(entry);
       }
@@ -227,7 +231,7 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
       ts.isPropertySignature(d) && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "ToolContext");
   }
   function visit(node: ts.Node) {
-    if (kernel && ts.isParameter(node)) scanParameter(node);
+    if (ts.isParameter(node)) scanParameter(node);
     if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
         node.operatorToken.kind === ts.SyntaxKind.BarBarToken) && userIssue(node.right, owners) === "owner" && callerId(node.left))
       findings.push({ ...location(node), type: "caller-default", evidence: show(node) });
@@ -248,7 +252,7 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
           const offset = aligned ? raw[cooked.findIndex(m => m.index === index)].index : 0;
           findings.push({
             ...location(node, offset), type: value === "owner" ? "sql-owner" : "sql-personal",
-            evidence: compact(sql.slice(Math.max(0, index - 78), index + 60)), migration: migration(node),
+            evidence: compact(sql.slice(Math.max(0, index - 78), index + 60)), migration: migration(node, file),
           });
         }
       }
