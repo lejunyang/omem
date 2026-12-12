@@ -2,7 +2,7 @@ import type { App, AppEvent } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { activeUser, findUser, OWNER } from "../core/users.ts";
 import { HttpError, newId, now } from "../core/util.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 
 export type Mode = "view" | "operate";
 type Session = { id: string; userId: string; kind: string; guarded?: boolean };

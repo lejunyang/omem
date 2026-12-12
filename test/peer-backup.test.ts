@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { all } from "../src/core/db.ts";
-import { setPushChannel } from "../src/core/notify.ts";
+import { setPushChannel } from "../src/kernel/asks/notify.ts";
 import { App } from "../src/core/app.ts";
-import { backupTick, listBackups, removeBackup, runBackup, setBackup, setBackupPullerForTests } from "../src/core/peer-backup.ts";
-import { addPeer, invite } from "../src/core/peers.ts";
+import { backupTick, listBackups, removeBackup, runBackup, setBackup, setBackupPullerForTests } from "../src/kernel/peers/peer-backup.ts";
+import { addPeer, invite } from "../src/kernel/peers/peers.ts";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";
 import { importText } from "../src/context/sources/import.ts";
@@ -90,7 +90,7 @@ describe("backing up another device by itself", async () => {
   }, 60_000);
 
   it("tells the owner after three pulls in a row that failed, once, and leaves the device alone for longer each time", async () => {
-    const { backupHoldOff } = await import("../src/core/peer-backup.ts");
+    const { backupHoldOff } = await import("../src/kernel/peers/peer-backup.ts");
     setBackup(B, { peer: "server", to: dir, everyHours: 1 });
     B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
     const notices = () => all<{ title: string; body: string }>(B.db, "select title, body from notifications where title like 'server 的备份%' order by rowid");
@@ -121,7 +121,7 @@ describe("backing up another device by itself", async () => {
     await vi.waitFor(() => expect(sent()).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来（laptop 上的备份）", body: expect.stringContaining("没再收到数据") })]));
     // A device that cannot push says so, and nothing is stored there.
     setPushChannel(A, "lark", false);
-    const { runPeerCommand } = await import("../src/core/peer-exec.ts");
+    const { runPeerCommand } = await import("../src/kernel/peers/peer-exec.ts");
     expect(await runPeerCommand(A, "backup-alert", { from: "laptop", title: "server 的备份一直没成功" })).toEqual({ pushed: false });
     expect(sent().length).toBe(1);
     // Told once: the fourth failure says nothing new.
@@ -151,7 +151,7 @@ describe("backing up another device by itself", async () => {
 
 describe("a backup at a time of day", () => {
   it("is due once the time has passed and nothing got through since; a device away then is caught up with later", async () => {
-    const { backupDue } = await import("../src/core/peer-backup.ts");
+    const { backupDue } = await import("../src/kernel/peers/peer-backup.ts");
     const app = { config: { timezone: "Asia/Shanghai" } } as never;
     const b = { peer: "server", to: "/x", everyHours: 12, at: "00:00", parts: [] } as never;
     const at = (iso: string) => Date.parse(iso);

@@ -1,4 +1,4 @@
-import type { PlatformDoc, PluginConnection } from "../../src/plugins/types.ts";
+import type { PlatformDoc, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 import { FigmaError, figmaJson, fileKey, nodeId, nodeLink } from "./api.ts";
 
 /**

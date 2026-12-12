@@ -7,13 +7,13 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { stopPreview } from "../src/kernel/preview/previews.ts";
 import { insertAt, registerPreviewHtmlHook, registerPreviewRequestHook } from "../src/kernel/preview/preview-hooks.ts";
-import { createSession } from "../src/auth/sessions.ts";
+import { createSession } from "../src/kernel/identity/login/sessions.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { notePreviewListener, previewSibling, sameOrigin } from "../src/server/origin.ts";
-import { rewriteLocation, rewriteSetCookie, upstreamHeaders } from "../src/server/preview-open.ts";
+import { notePreviewListener, previewSibling, sameOrigin } from "../src/kernel/http/origin.ts";
+import { rewriteLocation, rewriteSetCookie, upstreamHeaders } from "../src/kernel/preview/preview-open.ts";
 import { testApp } from "./helpers.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

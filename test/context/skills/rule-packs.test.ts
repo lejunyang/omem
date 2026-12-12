@@ -5,7 +5,7 @@ import YAML from "yaml";
 import { currentRules, decide, saveOperationRules } from "../../../src/kernel/agent/commands/operation-policy.ts";
 import { listRulePacks } from "../../../src/context/skills/rule-packs.ts";
 import { createApiToken, createUser, setUserRole } from "../../../src/core/users.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 

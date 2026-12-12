@@ -1,6 +1,6 @@
 import { closeRunGit, openRunGit, runGitExchange, importRunGit } from "../git/run-git.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { activeUser, findUser, OWNER, scopeFor } from "../../../core/users.ts";
@@ -11,7 +11,7 @@ import { callTool, toolList, toolSchemas } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { allProfiles, cloudToolNames, type AgentProfile } from "../../../core/config.ts";
 import { checkCloudAddress, cloudAccess, cloudFailure, cloudIdentityRenewed, cloudIdentitySources, cloudTurnSucceeded } from "./cloud-probe.ts";
-import type { BearerIdentity } from "../../../auth/authenticators.ts";
+import type { BearerIdentity } from "../../identity/login/authenticators.ts";
 import { cloudCliCommand } from "../../../core/version.ts";
 import type { AgentEvent, AgentRequest, AgentResult } from "../types.ts";
 

@@ -38,7 +38,7 @@ describe("question backfill settings status", async () => {
     createSpace(app, { id: "hidden", name: "项目 B" });
     createUser(app, { id: "settings-reader", name: "设置查看者" });
     // Give access to the status API, while content visibility remains limited to team.
-    const { saveRole } = await import("../src/auth/permissions.ts");
+    const { saveRole } = await import("../src/kernel/identity/permissions.ts");
     const role = saveRole(app, { id: "status-reader", name: "设置查看", scope: "global", permissions: ["settings.assistant.view"] });
     const { setUserRole } = await import("../src/core/users.ts");
     setUserRole(app, "settings-reader", role.id);

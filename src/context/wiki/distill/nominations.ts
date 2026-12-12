@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
-import { canReadRun } from "../../../auth/permissions.ts";
+import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findDefinition } from "../../metrics/definitions.ts";

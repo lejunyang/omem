@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
 import { all, one, run } from "../src/core/db.ts";
-import { addPeer, invite } from "../src/core/peers.ts";
-import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/core/pull.ts";
-import { readManifest } from "../src/core/pull-repos.ts";
+import { addPeer, invite } from "../src/kernel/peers/peers.ts";
+import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/kernel/peers/pull.ts";
+import { readManifest } from "../src/kernel/peers/pull-repos.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
@@ -192,7 +192,7 @@ describe("the snapshot a pull takes", async () => {
   }, 60_000);
 
   pullIt("looks a row's sync key up by its index, not by reading the whole table for every row", async () => {
-    const { knownBySyncKey } = await import("../src/core/pull.ts");
+    const { knownBySyncKey } = await import("../src/kernel/peers/pull.ts");
     // The tables whose rows carry a sync key and are large on a real library.
     for (const table of ["lark_messages", "source_routes", "memory_recalls"]) {
       const plan = all<{ detail: string }>(B.db, `explain query plan select 1 from ${table} x where 1${knownBySyncKey(table)}`).map((p) => p.detail);

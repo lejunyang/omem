@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
-import type { Notification } from "../core/notify.ts";
+import type { Notification } from "../kernel/asks/notify.ts";
 import { json, webLink } from "../core/util.ts";
 import type { MentionInfo } from "../loops/mentions/channel.ts";
 import { mentionChannel } from "../loops/mentions/channel.ts";

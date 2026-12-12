@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
 import { descendantIds, rootOf } from "../tree.ts";
-import { handlerOfOrigin, noteHandling } from "../../../core/handling.ts";
+import { handlerOfOrigin, noteHandling } from "../../../kernel/runs/handling.ts";
 import { CHANGE_TYPES, stepBrief, stepViews } from "./change-step-store.ts";
 
 /**

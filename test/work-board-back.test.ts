@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { setupBoardPeers } from "./work-board-peer-fixture.ts";
-import { addPeer, findPeer, invite } from "../src/core/peers.ts";
-import { backState, setServeBack } from "../src/core/peer-back.ts";
+import { addPeer, findPeer, invite } from "../src/kernel/peers/peers.ts";
+import { backState, setServeBack } from "../src/kernel/peers/peer-back.ts";
 import { createApiToken, pairedTokens } from "../src/core/users.ts";
 import { all } from "../src/core/db.ts";
-import { runPeerCommand } from "../src/core/peer-exec.ts";
+import { runPeerCommand } from "../src/kernel/peers/peer-exec.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { workCommand } from "../src/context/work/work-device.ts";

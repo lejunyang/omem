@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { createUser, OWNER } from "../src/core/users.ts";
-import { storeConnection, closeVault } from "../src/auth/vault.ts";
-import { setFeatureOff } from "../src/auth/connections.ts";
+import { storeConnection, closeVault } from "../src/kernel/identity/vault.ts";
+import { setFeatureOff } from "../src/kernel/identity/connections/connections.ts";
 import { DOUBAO_SCOPES, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import { doubaoRunCredential, doubaoTokenSource } from "../src/agents/doubao-auth.ts";
 import { backendEligibilityReason, doubaoAllowedClasses } from "../src/kernel/agent/backends/backend-eligibility.ts";

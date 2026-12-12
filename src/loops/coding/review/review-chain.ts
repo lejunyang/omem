@@ -2,7 +2,7 @@ import { previousLessonMaterial } from "../code-lessons.ts";
 import type { App } from "../../../core/app.ts";
 import { citeFinding } from "../../../context/sources/links/cite-anchors.ts";
 import type { RoleName } from "../../../core/config.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { one } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";

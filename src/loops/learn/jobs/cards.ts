@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { now } from "../../../core/util.ts";
 import { getSource } from "../../../context/sources/store.ts";
 import { learningProgress, studyStats } from "../cards.ts";

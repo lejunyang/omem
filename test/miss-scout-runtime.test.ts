@@ -11,7 +11,7 @@ import { __testHandlers as handlers, createRun, getRun, stopWorker, waitForRun }
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace, relateSpaces } from "../src/core/spaces.ts";
-import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
+import { ensureDefaultSchedules, listSchedules } from "../src/kernel/runs/scheduler.ts";
 import { now, sha256 } from "../src/core/util.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/context/wiki/store.ts";

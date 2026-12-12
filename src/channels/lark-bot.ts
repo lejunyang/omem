@@ -1,4 +1,4 @@
-import { recordIncident } from "../core/incidents.ts";
+import { recordIncident } from "../kernel/base/diagnostics/incidents.ts";
 import { parseAiCommand } from "../kernel/agent/backends/ai-command.ts";
 import { commandNames, expandShortcut, parseCommand } from "../loops/chat/commands.ts";
 import { noteTopicRoot } from "../kernel/agent/host/home.ts";
@@ -12,7 +12,7 @@ import { isFollowOptOut, retryChannelReply } from "../kernel/agent/session/inbox
 import { addRunEvent, getRun } from "../kernel/agent/run/runs.ts";
 import type { App } from "../core/app.ts";
 import { one, run } from "../core/db.ts";
-import { addNotificationSink, setPushChannel } from "../core/notify.ts";
+import { addNotificationSink, setPushChannel } from "../kernel/asks/notify.ts";
 import { nameForOthers, OWNER } from "../core/users.ts";
 import { withBot } from "../core/bot-context.ts";
 import { findSourceByUri, sourceText } from "../context/sources/store.ts";
@@ -573,7 +573,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // A later quote of this reply reads back as an empty card; this maps it to the answer.
       if (runId && sentId) run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?) where run_id = ? and role = 'assistant'", sentId, runId);
       // The share its citations link to records which message it belongs to (settings → 分享链接).
-      if (runId && sentId) (await import("../core/shares.ts")).attachShareMessage(app, runId, sentId);
+      if (runId && sentId) (await import("../kernel/identity/shares.ts")).attachShareMessage(app, runId, sentId);
       // Next steps the agent offered go right under its reply.
       if (runId) await showSuggestions(app, runId).catch((e) => console.warn("[omem] 下一步按钮发送失败：", (e as Error).message));
     } catch (e) {

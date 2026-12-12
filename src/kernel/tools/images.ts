@@ -19,7 +19,7 @@ export function registerImageTools() {
       background: z.enum(["auto", "transparent", "opaque"]).optional().describe("transparent 透明背景（图标、贴图）"),
     }),
     handler: async (ctx, a) => {
-      const { generateImage } = await import("../../core/images.ts");
+      const { generateImage } = await import("../base/media/images.ts");
       const img = await generateImage(ctx.app, { prompt: a.prompt, size: a.size, quality: a.quality, background: a.background });
       if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "image", { name: img.name, url: img.url, model: img.model, prompt: a.prompt.slice(0, 400) });
       return [
@@ -44,8 +44,8 @@ export function registerImageTools() {
     }),
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(400, "make_qr 只在运行里可用：二维码图存成这次运行的产物");
-      const { encodeQr, qrPng } = await import("../../core/qr.ts");
-      let qr: import("../../core/qr.ts").QrCode;
+      const { encodeQr, qrPng } = await import("../base/media/qr.ts");
+      let qr: import("../base/media/qr.ts").QrCode;
       try {
         qr = encodeQr(a.text, { level: a.level });
       } catch (e) {

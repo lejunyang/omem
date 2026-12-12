@@ -5,7 +5,7 @@ import { cancelAsk } from "../kernel/asks/asks.ts";
 import { gateOperation, type Decision } from "../kernel/agent/commands/command-gate.ts";
 import { browserRuleWatch, parsedBody } from "../kernel/agent/commands/http-gate.ts";
 import { digest } from "../kernel/agent/commands/operation-policy.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { redactBody, redactUrl } from "./redact.ts";

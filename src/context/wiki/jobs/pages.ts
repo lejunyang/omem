@@ -1,6 +1,6 @@
-import { kindBrief } from "../../../plugins/formats.ts";
+import { kindBrief } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { getSpace, relatedIds, updateSpace } from "../../../core/spaces.ts";
@@ -199,7 +199,7 @@ export async function syncSpace(ctx: RunContext) {
 export async function syncSubmodules(app: App, spaceId: string, onProgress?: (text: string) => void) {
   const s = getSpace(app, spaceId);
   if (!s.rootPath) return null;
-  const { ensureSubmodules, managedCheckout } = await import("../../../core/repositories.ts");
+  const { ensureSubmodules, managedCheckout } = await import("../../../kernel/base/repositories.ts");
   const r = await ensureSubmodules(app, s.rootPath, onProgress);
   if (!r.total) return null;
   const info = { ...r, managed: managedCheckout(app, s.rootPath), checkedAt: now() };

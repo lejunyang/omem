@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
-import { markReadIds } from "../../../core/notify.ts";
+import { markReadIds } from "../../../kernel/asks/notify.ts";
 import { webBase } from "../../../core/util.ts";
 import type { Run } from "../../../kernel/agent/run/runs.ts";
 import { itemFlow } from "../store.ts";

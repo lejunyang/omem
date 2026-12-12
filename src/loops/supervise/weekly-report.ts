@@ -1,7 +1,7 @@
 import { highQuietRules } from "../rules/quiet-stats.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { listMetrics, metricsSummary } from "../../context/metrics/metrics.ts";
 import { workUri } from "../../context/sources/work.ts";

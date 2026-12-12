@@ -7,7 +7,7 @@ import { OWNER } from "../../core/users.ts";
 import { readProcess } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
 import { modelSource, onnxThreads, prepareLocalModel } from "./local-models.ts";
-import { rerankers } from "../../plugins/process-hooks.ts";
+import { rerankers } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 
 /**
  * Optional reranking: a cross-encoder (bge-reranker-v2-m3 by default, ONNX q8 through

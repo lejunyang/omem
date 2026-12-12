@@ -6,8 +6,8 @@ import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
  * in a shell), so 100 tool schemas do not sit in every session's context. Which tools a run
  * may use is still decided by its token (tools.ts callTool), whichever way it calls them.
  */
-import type { Capability } from "../auth/capabilities.ts";
-import type { GlobalPerm } from "../auth/permissions.ts";
+import type { Capability } from "../kernel/identity/capabilities.ts";
+import type { GlobalPerm } from "../kernel/identity/permissions.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

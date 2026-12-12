@@ -1,6 +1,6 @@
 import { databaseSelection } from "../../../core/sql-driver/config.ts";
 import type { App } from "../../../core/app.ts";
-import { recordIncident } from "../../../core/incidents.ts";
+import { recordIncident } from "../../../kernel/base/diagnostics/incidents.ts";
 import type { TextRankingSelection } from "./postgres-text-ranking.ts";
 import type { PostgresTextState } from "./postgres-text-state.ts";
 export type PostgresTextStatus = { selection: TextRankingSelection; state?: PostgresTextState; error?: string };

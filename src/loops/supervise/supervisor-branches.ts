@@ -1,4 +1,4 @@
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { gitAsync } from "../../core/git.ts";

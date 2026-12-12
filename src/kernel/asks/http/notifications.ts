@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
-import { listNotifications, markRead, notificationHistory } from "../../../core/notify.ts";
+import { listNotifications, markRead, notificationHistory } from "../notify.ts";
 import { who } from "../../http/request.ts";
 
 export function registerNotificationRoutes(server: FastifyInstance, app: App) {

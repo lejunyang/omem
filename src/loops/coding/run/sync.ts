@@ -2,7 +2,7 @@ import { abortBranchSync, activeBranchSync, checkSyncBranch, queueBranchSync, ty
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { all, withinTx } from "../../../core/db.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { createAsk, getAsk, lapseAsk, registerAskHandler, setAskResult } from "../../../kernel/asks/asks.ts";
 import { abortSync, syncInProgress, unmerged } from "../branch/code-sync.ts";
 import type { CodeSyncConflict } from "../tasks/code-chain.ts";

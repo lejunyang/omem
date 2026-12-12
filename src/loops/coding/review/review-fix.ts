@@ -1,7 +1,7 @@
 import { createCodeRound } from "../../supervise/supervisor-code.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
-import { findingEvent } from "../../../plugins/event-store.ts";
+import { findingEvent } from "../../../kernel/modules/plugins/hooks/event-store.ts";
 import { all, one, run, withinTx, tx } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { anchorHolder, anchorItemEvent, citeFinding, findingHolder } from "../../../context/sources/links/cite-anchors.ts";

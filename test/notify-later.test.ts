@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { one, run } from "../src/core/db.ts";
-import { addNotificationSink, gistOf, laterSlot, laterSummary, listNotifications, notify, releaseLater, type Notification } from "../src/core/notify.ts";
+import { addNotificationSink, gistOf, laterSlot, laterSummary, listNotifications, notify, releaseLater, type Notification } from "../src/kernel/asks/notify.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

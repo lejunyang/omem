@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { getSource, sourceOutline } from "../store.ts";
-import { requireReadable } from "../../../auth/visibility.ts";
+import { requireReadable } from "../../../kernel/identity/visibility.ts";
 import { OWNER } from "../../../core/users.ts";
 import { truncate, HttpError } from "../../../core/util.ts";
 import { resolveSource } from "./resolve.ts";

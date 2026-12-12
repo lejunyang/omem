@@ -1,9 +1,9 @@
-import { modelDisplayName } from "../../../core/ai-keys.ts";
-import { runPredicate, type RunAudience } from "../../../auth/run-scope.ts";
+import { modelDisplayName } from "../ai/ai-keys.ts";
+import { runPredicate, type RunAudience } from "../../identity/run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { HttpError, json } from "../../../core/util.ts";
-import { withFollowUp, type RunTrigger } from "../../../core/run-trigger.ts";
+import { withFollowUp, type RunTrigger } from "../../runs/run-trigger.ts";
 import type { RunKind } from "../run/run-kinds.ts";
 
 export type RunStatus = "queued" | "running" | "done" | "failed" | "cancelled";

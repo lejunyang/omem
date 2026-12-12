@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import { createUser } from "../src/core/users.ts";
-import { forgetPluginToolCapabilities, memberToolAccess, setPluginToolCapabilities, toolCapability } from "../src/auth/tools.ts";
+import { forgetPluginToolCapabilities, memberToolAccess, setPluginToolCapabilities, toolCapability } from "../src/kernel/identity/tools.ts";
 import { testApp } from "./helpers.ts";
 
 let app: App;

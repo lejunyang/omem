@@ -1,5 +1,5 @@
-import { capabilityAccess } from "../../../auth/capabilities.ts";
-import { canReadRun } from "../../../auth/permissions.ts";
+import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
+import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { nameForOthers, OWNER } from "../../../core/users.ts";

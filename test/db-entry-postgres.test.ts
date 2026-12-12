@@ -22,7 +22,7 @@ import { queryTerms } from "../src/context/search/tokenize.ts";
 import { readProcessPids } from "../src/context/search/read-process.ts";
 import { queryBrowserSkills, queryBrowserSources, type BrowserContextScope } from "../src/context/search/browser/browser-context-query.ts";
 import { knowledgeQuery } from "../src/context/wiki/miss-leads.ts";
-import { buildSnapshot } from "../src/core/pull-transfer.ts";
+import { buildSnapshot } from "../src/kernel/peers/pull-transfer.ts";
 import { MemoryIndex } from "../src/context/search/vectors/vectors.ts";
 import { pack } from "../src/context/search/vectors/vector-codec.ts";
 import { generateMigration } from "../scripts/sql-pg-migration.ts";

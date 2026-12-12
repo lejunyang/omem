@@ -1,4 +1,4 @@
-import { restrictedSourceFilter } from "../../auth/visibility.ts";
+import { restrictedSourceFilter } from "../../kernel/identity/visibility.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";

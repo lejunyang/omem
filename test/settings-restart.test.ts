@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/core/config.ts";
-import { setKey } from "../src/core/ai-keys.ts";
-import { setDecisionFetchForTests } from "../src/core/decision.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

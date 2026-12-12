@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal } from "../src/core/pull.ts";
+import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal } from "../src/kernel/peers/pull.ts";
 import { createSpace, ensurePersonalSpace, getSpace } from "../src/core/spaces.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { remember, supersede } from "../src/context/memory/store.ts";

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
-import { metricProviders } from "../../plugins/process-hooks.ts";
+import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { canWrite, OWNER } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
 import { fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
@@ -340,7 +340,7 @@ export async function recordPoints(app: App, idOrName: string, points: { value: 
 
 async function tellChange(app: App, m: Metric, lines: string[], itemId?: string, source?: string) {
   const body = `${lines.join("\n")}${m.why ? `\n\n${truncate(m.why, 200)}` : m.description ? `\n\n${truncate(m.description, 200)}` : ""}`;
-  const { notify } = await import("../../core/notify.ts");
+  const { notify } = await import("../../kernel/asks/notify.ts");
   // A change in the numbers is not a first nudge about a new item (no grace period), and a notification
   // the host declines (the same thing just told) must not lose the timeline and conversation below.
   try {
@@ -572,7 +572,7 @@ const JUDGED = (id: string) => `metric_judged:${id}`;
  * when it failed): the caller falls back on what the host can check itself.
  */
 export async function judgeMetricProposal(app: App, m: { name: string; why: string; unit: string; query: string; schedule: string; itemId: string | null }): Promise<{ ok: boolean; why: string } | null> {
-  const { decide, decisionReady, describeDecision } = await import("../../core/decision.ts");
+  const { decide, decisionReady, describeDecision } = await import("../../kernel/asks/decision.ts");
   if (!decisionReady(app)) return null;
   const item = m.itemId ? one<{ title: string; detail: string }>(app.db, "select title, detail from items where id = ?", m.itemId) : null;
   const r = await decide(app, {
@@ -714,7 +714,7 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
     for (const m of failed) collectionResult(app, m, to, error);
     const newlyFailed = failed.filter(m => !m.lastError && m.status === "active");
     if (newlyFailed.length && canWrite(app, userId, first.spaceId)) {
-      const { notify } = await import("../../core/notify.ts");
+      const { notify } = await import("../../kernel/asks/notify.ts");
       notify(app, { userId, title: `指标采集失败：${entry?.def.label ?? first.providerId}`,
         body: `${newlyFailed.map(m => m.name).join("、")}：${error}`, urgency: "later", plain: true });
     }

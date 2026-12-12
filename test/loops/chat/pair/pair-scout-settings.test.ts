@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { configSchema, pairScoutSchema, roleGroups, upkeepRoles } from "../../../../src/core/config.ts";
-import { changedSettings, settingsPatch, settingsView } from "../../../../src/auth/settings-sections.ts";
+import { changedSettings, settingsPatch, settingsView } from "../../../../src/kernel/identity/settings-sections.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
 import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { runClass } from "../../../../src/kernel/agent/run/run-classes.ts";

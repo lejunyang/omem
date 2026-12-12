@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { plainCitations } from "../../channels/common.ts";
 import { deadlineReminder } from "./changes/deadline-check.ts";
 import { validateItemRefs } from "./work/evidence.ts";

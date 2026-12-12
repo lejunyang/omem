@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite } from "../../../core/users.ts";
 import { now, truncate } from "../../../core/util.ts";
-import { restrictedSourceFilter, sourceVisible } from "../../../auth/visibility.ts";
+import { restrictedSourceFilter, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { chatFollowChoices, chatFollowStates, chatMaterials, mainMaterialCopy } from "../../../context/items/work/chat-follow-state.ts";
 import { addChange } from "../../../context/items/changes/changes.ts";
 import { prepareMaterials } from "../../../context/items/work/materials.ts";

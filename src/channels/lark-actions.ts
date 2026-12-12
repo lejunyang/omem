@@ -5,7 +5,7 @@ import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
 import { json, sameJson } from "../core/util.ts";
 import { nameForOthers, OWNER, canWrite } from "../core/users.ts";
-import { markReadIds, notifyRecurring } from "../core/notify.ts";
+import { markReadIds, notifyRecurring } from "../kernel/asks/notify.ts";
 import { currentBot } from "../core/bot-context.ts";
 import { larkUser } from "./lark-bots.ts";
 import { larkCardMarkdown } from "./lark-markdown.ts";
@@ -456,13 +456,13 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       if (!opt && !text && !feedback) return { toast: { type: "info", content: "先选一项，或写一句要助手做的" } };
       try {
         const { answerNotice } = await import("../context/items/notice-actions.ts");
-        const answer = opt ? { option: Number(opt[1]) } : text ? { text } : { feedback: feedback as import("../core/notify.ts").NoticeFeedback };
+        const answer = opt ? { option: Number(opt[1]) } : text ? { text } : { feedback: feedback as import("../kernel/asks/notify.ts").NoticeFeedback };
         const r = await answerNotice(app, notificationId, itemId, answer, operatorUser() ?? null, opName === "本人" ? "你" : opName);
         // Words beside a choice from the list: the choice is recorded too, on top of starting the step.
         if (!opt && text && feedback) run(app.db, "update notifications set context = json_set(context, '$.feedback.also', ?) where id = ?", feedback, notificationId);
         run(app.db, "update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?", operator, inter.id);
         const row = one<{ title: string; body: string; context: string | null }>(app.db, "select title, body, context from notifications where id = ?", notificationId)!;
-        const n = { ...json<Record<string, unknown>>(row.context, {}), id: notificationId, title: row.title, body: row.body } as unknown as import("../core/notify.ts").Notification;
+        const n = { ...json<Record<string, unknown>>(row.context, {}), id: notificationId, title: row.title, body: row.body } as unknown as import("../kernel/asks/notify.ts").Notification;
         const { itemNotificationCard } = await import("./item-notification.ts");
         return { toast: { type: "success", content: r.toast }, card: rawCard(itemNotificationCard(app, n, [], { said: r.said })) };
       } catch (e) {
@@ -498,7 +498,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
           id, clicked, clicked,
         );
         if (noteRow) {
-          void import("../core/notify-reactions.ts")
+          void import("../kernel/asks/notify-reactions.ts")
             .then(({ handleNegativeNotification }) => handleNegativeNotification(app, noteRow.id, "ignore"))
             .catch((e) => console.warn(`[omem] 学习免提醒规则失败：${(e as Error).message}`));
         }

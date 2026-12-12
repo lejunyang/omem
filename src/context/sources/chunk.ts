@@ -1,4 +1,4 @@
-import type { SourceDisplay } from "../../plugins/types.ts";
+import type { SourceDisplay } from "../../kernel/modules/plugins/types.ts";
 import { extname } from "node:path";
 import { parseCode, type CodeOutline } from "./code/code.ts";
 

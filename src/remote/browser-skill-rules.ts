@@ -1,7 +1,7 @@
 import { createAsk, registerAskAction, cancelAsk } from "../kernel/asks/asks.ts";
 import { currentRules, digest, saveOperationRules } from "../kernel/agent/commands/operation-policy.ts";
 import { readSkillFile } from "../kernel/agent/prompt/specs.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { operationRuleSchema, type OperationRule } from "../core/config.ts";

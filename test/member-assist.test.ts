@@ -13,8 +13,8 @@ import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.t
 import { getContext, saveContext } from "../src/channels/listen.ts";
 import { allProfiles, memberAssistValues } from "../src/core/config.ts";
 import { exec, migrations, one, run } from "../src/core/db.ts";
-import { moveLegacyRoutine, ownerAssist, setAssist, setSelfAssist } from "../src/core/member-assist.ts";
-import { listNotifications } from "../src/core/notify.ts";
+import { moveLegacyRoutine, ownerAssist, setAssist, setSelfAssist } from "../src/kernel/identity/member-assist.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { createUser, linkIdentity, personalSpaceId, updateUser } from "../src/core/users.ts";
 import { zoneMidnight, zonedParts } from "../src/core/util.ts";
 import { saveReview } from "../src/loops/flows/review.ts";

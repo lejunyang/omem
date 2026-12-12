@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { findUser, OWNER } from "../core/users.ts";
-import { forgetReaders, openIdsOf } from "./chat-readers.ts";
-import { docObjType } from "./visibility.ts";
+import { forgetReaders, openIdsOf } from "../kernel/identity/chat-readers.ts";
+import { docObjType } from "../kernel/identity/visibility.ts";
 import { readProcess } from "../context/search/read-process.ts";
 
 /**
@@ -74,7 +74,7 @@ async function listMembers(app: App, chatId: string) {
 
 /** Where someone's history in a chat starts, asked as them (their first visible message); null: unknown, so all of it. */
 async function historyStart(app: App, userId: string, chatId: string): Promise<number | null> {
-  const { listConnections } = await import("./vault.ts");
+  const { listConnections } = await import("../kernel/identity/vault.ts");
   if (!listConnections(app, userId).some((c) => c.provider === "lark" && c.status === "active")) return null;
   try {
     const { larkCli } = await import("../channels/lark-cli.ts");
@@ -178,8 +178,8 @@ export async function syncDocPublic(app: App, limit = BUDGET.docs) {
 
 /** For people with their own Feishu connection: documents not open to all, asked as them, a few at a time. */
 export async function syncMemberDocAccess(app: App, limit = BUDGET.checks) {
-  const { listConnections } = await import("./vault.ts");
-  const { askFeishuAbout } = await import("./visibility.ts");
+  const { listConnections } = await import("../kernel/identity/vault.ts");
+  const { askFeishuAbout } = await import("../kernel/identity/visibility.ts");
   const people = [...new Set(listConnections(app).filter((c) => c.provider === "lark" && c.status === "active" && c.userId !== OWNER).map((c) => c.userId))]
     .filter((u) => findUser(app, u)?.status === "active" && !findUser(app, u)?.disabledAt);
   if (!people.length) return 0;

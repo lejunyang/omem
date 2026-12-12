@@ -1,9 +1,9 @@
-import { can, audit } from "../../auth/permissions.ts";
+import { can, audit } from "../../kernel/identity/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
 import { getThread } from "../../kernel/agent/session/threads.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { activeUser, findUser, identityOwner, larkOpenIdOf, listUsers, nameForOthers, OWNER, userName } from "../../core/users.ts";
 import { actingAs, endActing, setActing } from "./acting.ts";
 import { HttpError, now } from "../../core/util.ts";

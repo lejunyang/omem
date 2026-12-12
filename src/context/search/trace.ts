@@ -1,4 +1,4 @@
-import { recordIncident } from "../../core/incidents.ts";
+import { recordIncident } from "../../kernel/base/diagnostics/incidents.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../core/app.ts";

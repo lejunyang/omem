@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { setVisibility } from "../src/auth/visibility.ts";
+import { setVisibility } from "../src/kernel/identity/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";

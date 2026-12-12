@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
-import { getPlugin, loadPlugins, setPluginEnabled } from "../src/plugins/registry.ts";
-import { callTelemetry, emitTelemetry, flushTelemetry, telemetrySubscriptions } from "../src/plugins/telemetry.ts";
-import { telemetryGrant } from "../src/plugins/telemetry-schema.ts";
-import { deliverPluginEvents } from "../src/plugins/event-delivery.ts";
+import { getPlugin, loadPlugins, setPluginEnabled } from "../src/kernel/modules/plugins/registry.ts";
+import { callTelemetry, emitTelemetry, flushTelemetry, telemetrySubscriptions } from "../src/kernel/modules/plugins/telemetry/telemetry.ts";
+import { telemetryGrant } from "../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
+import { deliverPluginEvents } from "../src/kernel/modules/plugins/hooks/event-delivery.ts";
 import { all, run } from "../src/core/db.ts";
 import type { TelemetryEventV1 } from "../packages/plugin-sdk/telemetry.ts";
 

@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { buildSnapshot } from "../src/core/pull-transfer.ts";
+import { buildSnapshot } from "../src/kernel/peers/pull-transfer.ts";
 import { testApp } from "./helpers.ts";
 
 it("a snapshot whose caller hung up stops copying the database and leaves nothing behind", async () => {

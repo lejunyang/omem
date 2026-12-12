@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { operationScopeSchema } from "../../../core/config.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerRulePackRoutes(server: FastifyInstance, app: App) {

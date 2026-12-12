@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PluginApi, PluginContext } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginContext } from "../../src/kernel/modules/plugins/types.ts";
 import { CHINA } from "./china.ts";
 import { connector, type Def } from "./engine.ts";
 import { IDENTITIES } from "./identities.ts";

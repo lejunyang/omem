@@ -7,7 +7,7 @@ import { noteRuleWrite, recordIdsIn } from "../src/loops/rules/own-writes.ts";
 import { clearFieldSchemasForTests, flushDocEventsForTests, lineDiff, mentionsIn, onDocEvent, pollRuleDocs, subscribedSourceIds, docEventsArrive } from "../src/channels/lark-doc-events.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { listNotifications } from "../src/core/notify.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { createUser } from "../src/core/users.ts";
 import { fireAfterWait } from "../src/loops/rules/engine.ts";
 import { rulePermissions } from "../src/loops/rules/permissions.ts";

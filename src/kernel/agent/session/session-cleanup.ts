@@ -18,7 +18,7 @@ import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPoli
 import { recordedAccount } from "../accounts/accounts.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { pruneUnusableSessions } from "./person-sessions.ts";
-import { withKeyedUser } from "../../../core/ai-keys.ts";
+import { withKeyedUser } from "../ai/ai-keys.ts";
 import { OWNER } from "../../../core/users.ts";
 import type { CloudTurn } from "../run/dispatch.ts";
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AI_MINUTE, aiRateLimit, aiRateLimitStats, AiRateLimitWaitExpired, ANSWER_PRIORITY, setDefaultAiPriority } from "../src/core/ai-rate-limit.ts";
+import { AI_MINUTE, aiRateLimit, aiRateLimitStats, AiRateLimitWaitExpired, ANSWER_PRIORITY, setDefaultAiPriority } from "../src/kernel/agent/ai/ai-rate-limit.ts";
 import type { App } from "../src/core/app.ts";
 import { configSchema, type Config } from "../src/core/config.ts";
 

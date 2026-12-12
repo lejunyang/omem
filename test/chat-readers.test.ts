@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { forgetReaders, readerAccess, readerChats } from "../src/auth/chat-readers.ts";
+import { forgetReaders, readerAccess, readerChats } from "../src/kernel/identity/chat-readers.ts";
 import { setChatMemberListerForTests, setDocPublicityForTests, syncChatMembers, syncDocPublic } from "../src/auth/lark-readers-sync.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
@@ -198,7 +198,7 @@ describe("the web page of a chat, for a member in it", async () => {
 
 describe("documents not open to all, asked as each person with their own Feishu", () => {
   it("records each answer, and stops for someone whose Feishu does not answer", async () => {
-    const { setAuthFetchForTests } = await import("../src/auth/providers.ts");
+    const { setAuthFetchForTests } = await import("../src/kernel/identity/connections/providers.ts");
     const { syncMemberDocAccess } = await import("../src/auth/lark-readers-sync.ts");
     const app = testApp();
     try {

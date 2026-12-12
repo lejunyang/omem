@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { setKey } from "../../../src/core/ai-keys.ts";
-import { setDecisionFetchForTests, resetDecisionCooldownForTests } from "../../../src/core/decision.ts";
+import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { setDecisionFetchForTests, resetDecisionCooldownForTests } from "../../../src/kernel/asks/decision.ts";
 import { appendToSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
 import { upsertItem, getItem } from "../../../src/context/items/store.ts";
 import { addMaterials } from "../../../src/context/items/work/materials.ts";
@@ -120,7 +120,7 @@ describe("流程上下文跟进", () => {
     expect(all(t.app.db, "select 1 from item_changes where item_id=? and type='scope'", t.item.id)).toHaveLength(1);
     expect(one(t.app.db, "select summary, detail, origin from item_changes where id=?", first)).toEqual({ summary: "小王提出部分发货的运费也要退", detail: "群里提的", origin: "owner" });
     // The message now says what it became.
-    const { handlingOf } = await import("../../../src/core/handling.ts");
+    const { handlingOf } = await import("../../../src/kernel/runs/handling.ts");
     expect(handlingOf(t.app, "msg_2").map((h) => [h.actor, h.decision, h.changeId])).toEqual(expect.arrayContaining([["assistant", "noted", first], ["follow", "noted", first]]));
   });
   it("并进正在运行的阶段，新任务包含变化反馈和最近变化", async () => {

@@ -10,7 +10,7 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { figmaToProbe, type FigmaLibrary, type FigmaNode } from "../../../../plugins/figma/probe.ts";

@@ -1,7 +1,7 @@
 import { ownerCorrections } from "../items/work/requirements.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { json, now, truncate, localStamp } from "../../core/util.ts";
 import { isBuiltinRole, listRoleStates, mergeRole, resolveRoleMerge, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { askModel } from "../../kernel/agent/backends/oneshot.ts";

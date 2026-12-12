@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createBranchReview } from "../code.ts";
 import { branchIndexes, dropWorktreeSpace, indexBranch } from "../branch/worktree-index.ts";
 import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, listBranches } from "../../../core/git.ts";
-import { checkoutBranch } from "../../../core/repositories.ts";
+import { checkoutBranch } from "../../../kernel/base/repositories.ts";
 import { scheduleSpaceSync } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";

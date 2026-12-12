@@ -6,7 +6,7 @@ import { pairLookSchema } from "../pair/pair-looks.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { scopeFor, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { canAccessRun } from "../../../auth/permissions.ts";
+import { canAccessRun } from "../../../kernel/identity/permissions.ts";
 import { say } from "../say.ts";
 
 export function registerChatTurnTools() {

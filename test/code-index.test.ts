@@ -11,8 +11,8 @@ import { createSpace, findSpace, getSpace, updateSpace } from "../src/core/space
 import { search } from "../src/context/search/search.ts";
 import { syncBaselineLocally } from "../src/context/sources/code/code-baseline.ts";
 import { adoptRepoSyncDefault, codeVersion, expireOverlays, OVERLAY_DAYS, refreshRepoSpaces } from "../src/context/sources/code/code-index.ts";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
 import { syncDirectoryLocally, syncDirectorySpace } from "../src/context/sources/import.ts";
 import { findSourceByUri, readSource, upsertSource } from "../src/context/sources/store.ts";
 import { startServer } from "../src/app/http/server.ts";

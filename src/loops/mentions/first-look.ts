@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { createRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
-import { noteHandling as noteLedger, noteYield } from "../../core/handling.ts";
-import { notify } from "../../core/notify.ts";
+import { noteHandling as noteLedger, noteYield } from "../../kernel/runs/handling.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";
 import { unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
 import { searchProviderStatus } from "../src/context/search/providers.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { search } from "../src/context/search/search.ts";
@@ -8,15 +8,15 @@ import { readProcess } from "../src/context/search/read-process.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
-import { setVisibility } from "../src/auth/visibility.ts";
-import { fedSearch, serviceAccount, setShares } from "../src/core/federation.ts";
+import { setVisibility } from "../src/kernel/identity/visibility.ts";
+import { fedSearch, serviceAccount, setShares } from "../src/kernel/peers/federation.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { passiveRecall } from "../src/context/memory/passive.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 import { rerankStatus, setRerankerForTests } from "../src/context/search/rerank.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { writePage } from "../src/context/wiki/store.ts";
-import type { Retriever, RetrievalRef } from "../src/plugins/types.ts";
+import type { Retriever, RetrievalRef } from "../src/kernel/modules/plugins/types.ts";
 import { testApp, fakeEmbedder } from "./helpers.ts";
 
 const undo: (() => void)[] = [];
@@ -79,7 +79,7 @@ it("共享设备按共享空间和种类召回，只把可外发的候选交给�
   const refs = [first, second, restricted, source("会话材料", "chat"), source("个人材料", "doc", "personal")];
   const lookup = vi.fn<Retriever["search"]>(async () => refs.map(id => ({ type: "source", id })));
   api.retriever({ id: "lookup", label: "召回", search: lookup });
-  const score = vi.fn<import("../src/plugins/types.ts").Reranker["score"]>(async (_ctx, req) =>
+  const score = vi.fn<import("../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) =>
     req.candidates.map(c => Number(c.text.includes("第二份"))));
   api.reranker({ id: "rank", label: "排序", score });
   app.config.search.retrievers = [route];
@@ -171,7 +171,7 @@ it("搜索和被动记忆使用选中的重排，数量、非有限分数或超�
   const b = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" }).id;
   await embedPending(app);
   while (await embedPendingMemories(app)) {}
-  const score = vi.fn<import("../src/plugins/types.ts").Reranker["score"]>(async (_ctx, req) => req.candidates.map(c => Number(c.id === b)));
+  const score = vi.fn<import("../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) => req.candidates.map(c => Number(c.id === b)));
   api.reranker({ id: "rank", label: "示例排序", score });
   Object.assign(app.config.rerank, { enabled: true, provider: "plugin:demo:rank", pluginPassiveThreshold: 0.5, timeoutMs: 50 });
   const opts = { types: ["memory" as const] };
@@ -220,7 +220,7 @@ it("被动记忆按实际评分来源使用门槛，插件可使用负数、大�
   await embedPending(app);
   while (await embedPendingMemories(app)) {}
   let relevant = 0.8, unrelated = 0.74;
-  const score = vi.fn<import("../src/plugins/types.ts").Reranker["score"]>(async (_ctx, req) =>
+  const score = vi.fn<import("../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) =>
     req.candidates.map(c => c.id === a ? relevant : unrelated));
   api.reranker({ id: "rank", label: "排序", score });
   Object.assign(app.config.rerank, { enabled: true, provider: "plugin:demo:rank", passiveThreshold: 0.75 });

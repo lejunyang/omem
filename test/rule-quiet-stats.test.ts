@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { run } from "../src/core/db.ts";
-import { notify } from "../src/core/notify.ts";
+import { notify } from "../src/kernel/asks/notify.ts";
 import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { saveRule } from "../src/loops/rules/store.ts";
 import { highQuietRules, ruleQuietStats } from "../src/loops/rules/quiet-stats.ts";

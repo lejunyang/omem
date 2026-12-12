@@ -9,7 +9,7 @@ import { runUser, getRun } from "../../../kernel/agent/run/runs.ts";
 import { OWNER } from "../../../core/users.ts";
 import { executionSchema, type Execution, validateExecution } from "../../../kernel/agent/execution.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
-import { canReadRun, requirePerm } from "../../../auth/permissions.ts";
+import { canReadRun, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { fetchBranchAsync, listBranches, git, defaultBaseRef } from "../../../core/git.ts";
 import { branchIndexes } from "../branch/worktree-index.ts";
 
@@ -109,7 +109,7 @@ export function registerShareReviewTool() {
         if (!canReadRun(ctx.app, user, r.id)) throw new HttpError(403, "看不了这次运行");
         requirePerm(ctx.app, user, "share.external");
       }
-      const { shareReview } = await import("../../../core/shares.ts");
+      const { shareReview } = await import("../../../kernel/identity/shares.ts");
       const sh = await shareReview(ctx.app, r.id, user);
       return `分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和本人的决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}本人可以在 设置 → 分享 里撤销。`;
     },

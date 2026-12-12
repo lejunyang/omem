@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { setAuthFetchForTests } from "../src/auth/providers.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { all, one } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { listWatches, savePlatformDoc, syncWatches } from "../src/plugins/platforms.ts";
-import { loadPlugins } from "../src/plugins/registry.ts";
-import type { PluginConnection } from "../src/plugins/types.ts";
+import { listWatches, savePlatformDoc, syncWatches } from "../src/kernel/modules/plugins/catalog/platforms.ts";
+import { loadPlugins } from "../src/kernel/modules/plugins/registry.ts";
+import type { PluginConnection } from "../src/kernel/modules/plugins/types.ts";
 import { readFile, readPage, renderPage, type FigmaComment, type FigmaNode } from "../plugins/figma/pages.ts";
 import { testApp } from "./helpers.ts";
 

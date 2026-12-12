@@ -5,7 +5,7 @@ import type { WorkResult, WorkRequest } from "./peer-work.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { deviceLabels, findPeer, nodeId } from "../../core/peers.ts";
+import { deviceLabels, findPeer, nodeId } from "../../kernel/peers/peers.ts";
 import { addWorkMessage, enqueueCoordination, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
 import { addRunEvent, cancelRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";

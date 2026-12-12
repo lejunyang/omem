@@ -4,7 +4,7 @@ import { artifactFile, listArtifacts } from "../src/kernel/agent/run/artifacts.t
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { one } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { MAX_PLUGIN_ARTIFACT, savePluginArtifact } from "../src/plugins/artifacts.ts";
+import { MAX_PLUGIN_ARTIFACT, savePluginArtifact } from "../src/kernel/modules/plugins/artifacts.ts";
 import { testApp } from "./helpers.ts";
 
 /** A plugin tool keeping bytes (PluginContext.saveArtifact): on the run, or as the caller's stored file. */

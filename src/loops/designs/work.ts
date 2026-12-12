@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";

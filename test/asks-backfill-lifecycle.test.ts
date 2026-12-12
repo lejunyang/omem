@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { policySchema } from "../src/core/ai-policy-schema.ts";
+import { policySchema } from "../src/kernel/agent/ai/ai-policy-schema.ts";
 import { one, run } from "../src/core/db.ts";
 import { acquire } from "../src/kernel/agent/backends/capacity.ts";
 import * as runner from "../src/kernel/agent/run/runner.ts";

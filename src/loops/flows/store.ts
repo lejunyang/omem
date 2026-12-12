@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../core/db.ts";
-import { markReadIds, notify } from "../../core/notify.ts";
+import { markReadIds, notify } from "../../kernel/asks/notify.ts";
 import { runImages } from "../../kernel/agent/run/artifacts.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { addItemEvent, getItem } from "../../context/items/store.ts";

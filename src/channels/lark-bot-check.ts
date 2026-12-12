@@ -1,4 +1,4 @@
-import { featuresOf } from "../auth/features.ts";
+import { featuresOf } from "../kernel/identity/features.ts";
 import { larkProvider } from "../auth/lark.ts";
 import type { App } from "../core/app.ts";
 import { reactionEventsQuiet } from "./lark-feedback.ts";
@@ -165,7 +165,7 @@ export async function updateLarkBotByScan(app: App, ref: string): Promise<{ url:
         saveLarkSecret(app.home, { ...creds, name: before?.botName });
         const s = before ? summarizeCheck(app, ref, creds.appId, before) : null;
         const gaps = s ? [...s.scopes.missing, ...s.events.missing.filter((e) => !e.optional).map((e) => e.name)] : [];
-        const { notify } = await import("../core/notify.ts");
+        const { notify } = await import("../kernel/asks/notify.ts");
         notify(app, {
           title: `飞书机器人 ${ref} 的权限和事件已更新`,
           body: gaps.length ? `仍缺：${gaps.join("、")}（可能在等管理员审批，或要在开发者后台发布新版本）` : "权限和事件订阅已补齐；新订阅在应用发布新版本后生效。",

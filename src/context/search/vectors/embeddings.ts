@@ -9,8 +9,8 @@ import { all, one, run, tx, stmt } from "../../../core/db.ts";
 import { readProcess } from "../read-process.ts";
 import { searchStage } from "../trace.ts";
 import { modelSource, onnxThreads, osdkModelDir, prepareLocalModel } from "../local-models.ts";
-import { embedders } from "../../../plugins/process-hooks.ts";
-import { notify } from "../../../core/notify.ts";
+import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
 import { untilAbort } from "../../../core/util.ts";
 

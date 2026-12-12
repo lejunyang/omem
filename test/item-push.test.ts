@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
-import { changedSettings } from "../src/auth/settings-sections.ts";
+import { changedSettings } from "../src/kernel/identity/settings-sections.ts";
 import type { App } from "../src/core/app.ts";
 import { configSchema, moveOldSettings } from "../src/core/config.ts";
-import { assistOn, setAssist, setSelfAssist } from "../src/core/member-assist.ts";
-import { addNotificationSink, countsAsUnread, listNotifications, notify, type Notification } from "../src/core/notify.ts";
+import { assistOn, setAssist, setSelfAssist } from "../src/kernel/identity/member-assist.ts";
+import { addNotificationSink, countsAsUnread, listNotifications, notify, type Notification } from "../src/kernel/asks/notify.ts";
 import { createUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

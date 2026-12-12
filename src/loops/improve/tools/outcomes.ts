@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
-import { modelDisplayName } from "../../../core/ai-keys.ts";
+import { modelDisplayName } from "../../../kernel/agent/ai/ai-keys.ts";
 
 export function registerReviewReplyOutcomesTool() {
   def({

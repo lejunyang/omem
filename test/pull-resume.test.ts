@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { addPeer, invite, peerFetch } from "../src/core/peers.ts";
-import { cleanupFetched, fetchPeer } from "../src/core/pull.ts";
-import { byteRange, sweepHeldSnapshotsForTests } from "../src/core/pull-held.ts";
+import { addPeer, invite, peerFetch } from "../src/kernel/peers/peers.ts";
+import { cleanupFetched, fetchPeer } from "../src/kernel/peers/pull.ts";
+import { byteRange, sweepHeldSnapshotsForTests } from "../src/kernel/peers/pull-held.ts";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";
 import { importText } from "../src/context/sources/import.ts";
@@ -171,7 +171,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
   }, 60_000);
 
   it("never starts a batch of attachments with a name that reads as compressed data", async () => {
-    const { fileBatches, readsAsZlib } = await import("../src/core/pull-transfer.ts");
+    const { fileBatches, readsAsZlib } = await import("../src/kernel/peers/pull-transfer.ts");
     // "80" is the one pair of hex digits that reads as a zlib header.
     expect(readsAsZlib("8".charCodeAt(0), "0".charCodeAt(0))).toBe(true);
     const hex = "0123456789abcdef";

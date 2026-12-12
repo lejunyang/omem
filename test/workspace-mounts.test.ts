@@ -19,7 +19,7 @@ import { addTask, commitTask, getTask, settleCodingRound, updateTask } from "../
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { leaseWorkspace, workspaceMounts } from "../src/loops/coding/branch/workspaces.ts";
-import { saveRole } from "../src/auth/permissions.ts";
+import { saveRole } from "../src/kernel/identity/permissions.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace, getSpace } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";

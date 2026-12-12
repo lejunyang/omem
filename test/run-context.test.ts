@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { patrolMaterial } from "../src/loops/supervise/heartbeat-material.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { setVisibility } from "../src/auth/visibility.ts";
+import { setVisibility } from "../src/kernel/identity/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, OWNER } from "../src/core/users.ts";

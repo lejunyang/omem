@@ -5,15 +5,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** Only these modules operate on SQLite files; ordinary application stores are excluded. */
 export const SQLITE_FILE_MODULES: ReadonlyArray<{ file: string; reason: string }> = [
-  { file: "src/core/pull.ts", reason: "将设备快照附加到本机文件并合并、覆盖" },
-  { file: "src/core/pull-data.ts", reason: "准备设备 SQLite 副本，按目录与行号换算标识" },
-  { file: "src/core/pull-snapshot.ts", reason: "独立子进程生成可传输的 SQLite 文件快照" },
-  { file: "src/core/pull-repos.ts", reason: "恢复随快照传输的 Git 仓库并登记文件副本" },
-  { file: "src/core/storage-scan.ts", reason: "只读扫描 SQLite 文件页、dbstat 与附件占用" },
+  { file: "src/kernel/peers/pull.ts", reason: "将设备快照附加到本机文件并合并、覆盖" },
+  { file: "src/kernel/peers/pull-data.ts", reason: "准备设备 SQLite 副本，按目录与行号换算标识" },
+  { file: "src/kernel/peers/pull-snapshot.ts", reason: "独立子进程生成可传输的 SQLite 文件快照" },
+  { file: "src/kernel/peers/pull-repos.ts", reason: "恢复随快照传输的 Git 仓库并登记文件副本" },
+  { file: "src/kernel/db/storage-scan.ts", reason: "只读扫描 SQLite 文件页、dbstat 与附件占用" },
   { file: "src/core/file-refs-worker.ts", reason: "直接打开本机库文件执行引用索引回填" },
   { file: "src/context/search/read-worker.ts", reason: "独立进程打开本机只读文件，执行检索任务" },
   { file: "src/migrate-v1.ts", reason: "只读打开 v1 文件进行一次性导入" },
-  { file: "src/auth/vault.ts", reason: "独立密钥库文件，有自己的表结构与连接生命周期" },
+  { file: "src/kernel/identity/vault.ts", reason: "独立密钥库文件，有自己的表结构与连接生命周期" },
   { file: "src/core/sqlite-file.ts", reason: "按文件只读查询、空闲页统计与 vacuum 压缩" },
 ];
 export type DirectKind = "prepare" | "exec" | "connection" | "isTransaction" | "driver";

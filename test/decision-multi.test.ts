@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { categoryStatus, decisionStatuses, setKey } from "../src/core/ai-keys.ts";
-import { AI_MINUTE, AiRateLimitWaitExpired, aiRateLimit, aiRateLimitStats } from "../src/core/ai-rate-limit.ts";
-import { relayStats } from "../src/core/ai-relay.ts";
-import { decide, decisionOrder, judgeYesNo, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
+import { categoryStatus, decisionStatuses, setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { AI_MINUTE, AiRateLimitWaitExpired, aiRateLimit, aiRateLimitStats } from "../src/kernel/agent/ai/ai-rate-limit.ts";
+import { relayStats } from "../src/kernel/agent/ai/ai-relay.ts";
+import { decide, decisionOrder, judgeYesNo, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

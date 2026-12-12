@@ -6,7 +6,7 @@ import { getSource, sourceText } from "../store.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { userName, OWNER, scopeFor } from "../../../core/users.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { isPrivateChat, sourceRoute, prepareArchive, moveSource, ARCHIVE_FIELDS, archiveRuleSchema } from "../intake/archive.ts";
 import { run } from "../../../core/db.ts";
 import { archiveEvidence } from "../intake/homing.ts";

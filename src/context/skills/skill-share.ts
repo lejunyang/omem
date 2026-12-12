@@ -1,10 +1,10 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { readPersonalSkill, readPersonalSkillFile } from "./personal-skills.ts";
 import { applyProposalContent, createProposal, SHARE_ALL, shareWhere, type SkillShare } from "../../kernel/proposals/proposals.ts";
 import { loadSkillGroups } from "./skill-groups.ts";

@@ -11,7 +11,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { roleOverlay } from "../src/kernel/agent/prompt/builtin-roles.ts";
 import { getContext, saveContext } from "../src/channels/listen.ts";
 import { playbookOf } from "../src/channels/listen-cases.ts";
-import { addNotificationSink, listNotifications, releaseLater } from "../src/core/notify.ts";
+import { addNotificationSink, listNotifications, releaseLater } from "../src/kernel/asks/notify.ts";
 import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { registerLarkAsks } from "../src/channels/lark-asks.ts";

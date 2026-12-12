@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
-import { messageSourceSpaces } from "../../core/capture-space.ts";
+import { messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { mentionIds, messageText, timeMs, type LarkMessage } from "../../channels/lark-messages.ts";
 import type { Condition, Rule, RuleAction, RuleEvent } from "./types.ts";
 

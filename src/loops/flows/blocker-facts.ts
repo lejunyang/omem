@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, truncate } from "../../core/util.ts";
 import { accessibleSpaces, identitiesOf, OWNER } from "../../core/users.ts";
-import { sourceVisible } from "../../auth/visibility.ts";
+import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { deliveryCodeRounds } from "./delivery.ts";
 import { itemChats } from "../../channels/listen-items.ts";
 import type { Item } from "../../context/items/store.ts";

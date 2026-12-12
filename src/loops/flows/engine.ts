@@ -1,11 +1,11 @@
-import { mark } from "../../core/loop-monitor.ts";
+import { mark } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { checkStudyGate, followStudyRound, isTrials, isFixes, pushAuthorized } from "./engine/studies.ts";
 import { continuedUpstream, overrideStageGate } from "./plugins/gates.ts";
-import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { itemAccess, requireItem } from "../../context/items/access.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
 import { getRun, registerHandler } from "../../kernel/agent/run/runs.ts";

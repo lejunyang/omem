@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { all, exec, inTx, iterate, one, openSqliteFile, run, sqliteAll, sqliteExec, sqliteFunction, sqliteOne, sqliteRun, stmt, tx, withinTx, type Db } from "../src/core/db.ts";
-import { loopStats, resetLoopStats } from "../src/core/loop-monitor.ts";
+import { loopStats, resetLoopStats } from "../src/kernel/base/diagnostics/loop-monitor.ts";
 
 const handles: Db[] = [];
 const dirs: string[] = [];

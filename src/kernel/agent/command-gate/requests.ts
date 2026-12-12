@@ -6,7 +6,7 @@ import type { CommandRule, OperationRule } from "../../../core/config.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { now, truncate, webLink } from "../../../core/util.ts";
 import { findUser, nameForOthers, OWNER } from "../../../core/users.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
 import type { Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -265,8 +265,8 @@ export const effectChoice = (c: GateContext, index: number | null | undefined) =
 /** The judge's "以后不再审批": add its entry to the plugin's own text setting of the person whose call it judged. */
 export async function rememberJudged(app: App, c: GateContext, by: string, runId: string | null) {
   const r = c.remember!, pluginId = c.judge!.split(":")[0], user = c.member ?? OWNER;
-  const { getPlugin } = await import("../../../plugins/registry.ts");
-  const { savePluginSettings } = await import("../../../plugins/settings.ts");
+  const { getPlugin } = await import("../../modules/plugins/registry.ts");
+  const { savePluginSettings } = await import("../../modules/plugins/settings.ts");
   const p = getPlugin(pluginId);
   const field = p.manifest.settings.find(x => x.key === r.setting);
   if (!field || field.type !== "text") throw new Error(`插件 ${pluginId} 没有文字设置 ${r.setting}`);
@@ -295,7 +295,7 @@ export function settled(app: App, ask: Ask) {
 /** An answer nobody's command was waiting for: wake the run that asked, or tell the owner. */
 export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) {
   const runId = ask.runId;
-  const { notify } = await import("../../../core/notify.ts");
+  const { notify } = await import("../../asks/notify.ts");
   // Nothing is left to pick the decision up. The approver's own card already shows how it ended: when
   // that was the owner, this is only a record on the web; someone else's decision the owner hears of
   // with the day's other progress.

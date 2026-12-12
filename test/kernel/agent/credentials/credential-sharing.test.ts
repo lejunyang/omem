@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { queryPlan } from "../../../db-backends.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
-import { connectionSecrets, listConnections } from "../../../../src/auth/vault.ts";
+import { connectionSecrets, listConnections } from "../../../../src/kernel/identity/vault.ts";
 import { accountHome, localAccount, ensureAccountHome, withAccount } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { agentProfileSchema, allProfiles } from "../../../../src/core/config.ts";
 import { canonical } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
@@ -15,8 +15,8 @@ import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/
 import { allCredentials, checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, setCredentialSharing, selectedCredential, tickCredentialChecks } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential, retireCredentialPlugin } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
-import { loadPlugins, setPluginEnabled, trustPlugin } from "../../../../src/plugins/registry.ts";
-import { codeHash, setTrust, trustState } from "../../../../src/plugins/trust.ts";
+import { loadPlugins, setPluginEnabled, trustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
+import { codeHash, setTrust, trustState } from "../../../../src/kernel/modules/plugins/trust.ts";
 
 it("登录文件（stateFiles）只建所在目录，以前建错的空目录准备账号目录时删掉", () => {
   add({ provides: { backends: ["traex"], commands: [{ name: "acme", state: [".acme/data"], stateFiles: [".acme-auth/auth.json", "top.json"] }] } });
@@ -298,7 +298,7 @@ posixIt("隔离会话恢复失败换出借人时，启动、审计、最近使�
 posixIt("网页与机器人首次入口只发一次清单，成员只能管理自己的凭据", async () => {
   const { startServer } = await import("../../../../src/app/http/server.ts");
   const { createApiToken } = await import("../../../../src/core/users.ts");
-  const { createLoginLink } = await import("../../../../src/auth/login.ts");
+  const { createLoginLink } = await import("../../../../src/kernel/identity/login/login.ts");
   const { answerFromChannel } = await import("../../../../src/channels/common.ts");
   add({ required: false });
   const server = await startServer(app, { port: 0, quiet: true });

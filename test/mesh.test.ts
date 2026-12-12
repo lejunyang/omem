@@ -4,9 +4,9 @@ import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { one } from "../src/core/db.ts";
-import { shareInvite, subscribe } from "../src/core/federation.ts";
-import { askPeerAgent, knownCards, meshNote, nodeCard, refreshCards, setGrants } from "../src/core/mesh.ts";
-import { addPeer } from "../src/core/peers.ts";
+import { shareInvite, subscribe } from "../src/kernel/peers/federation.ts";
+import { askPeerAgent, knownCards, meshNote, nodeCard, refreshCards, setGrants } from "../src/kernel/peers/mesh.ts";
+import { addPeer } from "../src/kernel/peers/peers.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
@@ -105,9 +105,9 @@ describe("lending an AI backend to another person's server", async () => {
   createSpace(A, { id: "handbook", name: "手册" });
 
   it("opens the backend only with a grant, within its uses a day, and says on the card what is left", async () => {
-    const { lendAllowed, lentByOthers, localOnly } = await import("../src/core/mesh.ts");
-    const { connectAcp } = await import("../src/core/peer-acp.ts");
-    const { setShares } = await import("../src/core/federation.ts");
+    const { lendAllowed, lentByOthers, localOnly } = await import("../src/kernel/peers/mesh.ts");
+    const { connectAcp } = await import("../src/kernel/peers/peer-acp.ts");
+    const { setShares } = await import("../src/kernel/peers/federation.ts");
     const { updateSpace } = await import("../src/core/spaces.ts");
     const r = shareInvite(A, { label: "borrower", shares: [{ space: "handbook", mode: "query" }], url: A.baseUrl! });
     await addPeer(B, r.code);

@@ -1,7 +1,7 @@
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
-import { readerAccess, readerSeesLines } from "../../../auth/chat-readers.ts";
+import { readerAccess, readerSeesLines } from "../../../kernel/identity/chat-readers.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 

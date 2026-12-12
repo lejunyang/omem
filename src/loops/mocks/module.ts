@@ -1,8 +1,8 @@
 // The mock module: mock sets for the browser extension and which site belongs to which space.
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 
-import type { RouteRule } from "../../auth/routes.ts";
-import type { Capability } from "../../auth/capabilities.ts";
+import type { RouteRule } from "../../kernel/identity/routes.ts";
+import type { Capability } from "../../kernel/identity/capabilities.ts";
 
 const s = (perm: "space.read", at: string): RouteRule => ({ s: perm, at });
 const cap = (cap: Capability, at: string): RouteRule => ({ cap, at });

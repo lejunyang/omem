@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { paddedGroups } from "../src/context/search/vectors/embeddings.ts";
-import { memoryHistory, memoryNow, startMemoryWatch } from "../src/core/memory-watch.ts";
+import { memoryHistory, memoryNow, startMemoryWatch } from "../src/kernel/base/diagnostics/memory-watch.ts";
 
 describe("local embedding batches", () => {
   it("groups texts of similar length and keeps long ones in small groups, covering every text once", () => {

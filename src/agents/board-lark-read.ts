@@ -1,7 +1,7 @@
 import { publicLarkHost } from "../channels/lark-host.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { all, one } from "../core/db.ts";
-import { chatBinding } from "../core/capture-space.ts";
+import { chatBinding } from "../kernel/identity/capture-space.ts";
 import { HttpError } from "../core/util.ts";
 import { normalizeDocUrl } from "../channels/lark-docs.ts";
 

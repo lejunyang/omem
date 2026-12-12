@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { activeUser, findUser, OWNER } from "../core/users.ts";
-import { findConnection } from "../auth/vault.ts";
-import { accessToken, usableFeatures } from "../auth/connections.ts";
+import { findConnection } from "../kernel/identity/vault.ts";
+import { accessToken, usableFeatures } from "../kernel/identity/connections/connections.ts";
 import { doubaoAccessToken, doubaoApps, readDoubaoTokens, type DoubaoCredential } from "./doubao.ts";
 
 /** Selection is synchronous; refreshing is deferred until the selected backend starts. */

@@ -3,16 +3,16 @@ import { rmSync } from "node:fs";
 import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
 import { reportDone, rungOf, setRung } from "../src/kernel/asks/approval-ladder.ts";
 import { one, run } from "../src/core/db.ts";
-import { labelOutcomes, outcomeBreakdown, outcomeLine, outcomeStats } from "../src/core/notify-outcome.ts";
+import { labelOutcomes, outcomeBreakdown, outcomeLine, outcomeStats } from "../src/kernel/asks/notify-outcome.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { triageMaterial } from "../src/loops/mentions/triage.ts";
 import type { MentionChannel } from "../src/loops/mentions/channel.ts";
 import { testApp } from "./helpers.ts";
 import { queryPlan } from "./db-backends.ts";
-import { listNotifications, setNotificationCard } from "../src/core/notify.ts";
-import { handleNegativeNotification } from "../src/core/notify-reactions.ts";
-import { listIgnoreRules } from "../src/core/notify-lessons.ts";
+import { listNotifications, setNotificationCard } from "../src/kernel/asks/notify.ts";
+import { handleNegativeNotification } from "../src/kernel/asks/notify-reactions.ts";
+import { listIgnoreRules } from "../src/kernel/asks/notify-lessons.ts";
 
 vi.mock("../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));
 

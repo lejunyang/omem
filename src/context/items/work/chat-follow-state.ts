@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite } from "../../../core/users.ts";
 import { now } from "../../../core/util.ts";
-import { sourceVisible } from "../../../auth/visibility.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { itemContext } from "../../../channels/listen.ts";
 import { rootOf } from "../tree.ts";
 

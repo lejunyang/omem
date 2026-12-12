@@ -4,7 +4,7 @@ import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { changeLongTask, getLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { editAutoBrief, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
 import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
-import { settingsPatch } from "../src/auth/settings-sections.ts";
+import { settingsPatch } from "../src/kernel/identity/settings-sections.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { conversationMessages, createThread } from "../src/kernel/agent/session/threads.ts";

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { notificationCard } from "../src/channels/item-notification.ts";
 import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
 import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
-import { notify } from "../src/core/notify.ts";
+import { notify } from "../src/kernel/asks/notify.ts";
 import { run } from "../src/core/db.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
@@ -77,7 +77,7 @@ it("a flow progress card: bold line, long note folded, flow and next steps open,
 });
 
 it("holds a push back during quiet hours and gives it back once, unless it was read or is old", async () => {
-  const { deferNotification, takeDeferred, markRead } = await import("../src/core/notify.ts");
+  const { deferNotification, takeDeferred, markRead } = await import("../src/kernel/asks/notify.ts");
   const { run } = await import("../src/core/db.ts");
   const app = fresh();
   const waiting = notify(app, { title: "分支评审要求修改：退款", body: "严重 1" });
@@ -91,7 +91,7 @@ it("holds a push back during quiet hours and gives it back once, unless it was r
 });
 
 it("lets a later notification stand for an earlier one: the earlier card is the one to edit", async () => {
-  const { notificationCardOf, setNotificationCard } = await import("../src/core/notify.ts");
+  const { notificationCardOf, setNotificationCard } = await import("../src/kernel/asks/notify.ts");
   const { one } = await import("../src/core/db.ts");
   const app = fresh();
   const asked = notify(app, { title: "飞书授权：读周报目录", body: "请打开链接完成授权。", link: "https://example.com/authorize" });
@@ -177,7 +177,7 @@ it("never sends an in-app-only notification to Feishu, by day or by night; as th
 });
 
 it("folds what happens again for the same cause into the card first sent: a count and the latest, no new message", async () => {
-  const { notifyRecurring } = await import("../src/core/notify.ts");
+  const { notifyRecurring } = await import("../src/kernel/asks/notify.ts");
   const { one, run } = await import("../src/core/db.ts");
   const app = fresh();
   app.config.lark.ownerOpenId = "ou_example";

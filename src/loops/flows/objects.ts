@@ -5,7 +5,7 @@ import { codeWork, type CodeWorkDetail } from "../coding/tasks/code-works.ts";
 import { designFeedback, designForWork, designsOfItem } from "../designs/store.ts";
 import { addItemEvent, type Item } from "../../context/items/store.ts";
 import { continuing } from "../studies/store.ts";
-import { pluginObjectKind } from "../../plugins/objects.ts";
+import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 import { findPluginObject } from "./plugins/objects.ts";
 import { codeRework } from "./code-rework.ts";
 

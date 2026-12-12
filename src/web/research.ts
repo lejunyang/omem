@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, newId, now } from "../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../core/users.ts";
-import { can, canAccessRun } from "../auth/permissions.ts";
+import { can, canAccessRun } from "../kernel/identity/permissions.ts";
 import { getRun, createRun, addRunEvent, runUser } from "../kernel/agent/run/runs.ts";
 import { AgentWorkBudgetError, queueAgentRound, refreshWork } from "../context/work/agent-work.ts";
 import { getLongTask } from "../loops/supervise/long-tasks.ts";

@@ -9,11 +9,11 @@ import { all, run } from "../../core/db.ts";
 import { headCommit, listRepoFiles } from "../../core/git.ts";
 import { getSpace, updateSpace } from "../../core/spaces.ts";
 import { toolCommand } from "../../core/tools.ts";
-import { execFileAsync } from "../../core/spawner.ts";
+import { execFileAsync } from "../../kernel/runs/spawner.ts";
 import { HttpError, newId, sha256 } from "../../core/util.ts";
-import { hasStoredFile, markStoredFileAdded } from "../../core/stored-files.ts";
+import { hasStoredFile, markStoredFileAdded } from "../../kernel/db/stored-files.ts";
 import { OWNER } from "../../core/users.ts";
-import { MAX_INPUT, fileParsers, pickParser, type FileParsers } from "../../plugins/formats.ts";
+import { MAX_INPUT, fileParsers, pickParser, type FileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { classify } from "./chunk.ts";
 import { deleteSource, upsertSource, type SourceKind, type UpsertResult } from "./store.ts";
 

@@ -3,7 +3,7 @@ import { ownerContextParts } from "../src/loops/chat/owner-now.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { peopleInChat } from "../src/context/work/work-state.ts";
 import { sharedFactLines } from "../src/context/work/work-state-job.ts";
-import { setVisibility } from "../src/auth/visibility.ts";
+import { setVisibility } from "../src/kernel/identity/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";

@@ -6,7 +6,7 @@ import { upsertItem } from "../../../src/context/items/store.ts";
 import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { studyBrief } from "../../../src/loops/studies/study-brief.ts";
-import { CATCH_UP_WITHIN_MS, catchUpSchedules, ensureDefaultSchedules, listSchedules, registerScheduleKind, upsertSchedule } from "../../../src/core/scheduler.ts";
+import { CATCH_UP_WITHIN_MS, catchUpSchedules, ensureDefaultSchedules, listSchedules, registerScheduleKind, upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { digestExperienceCount, digestMergeGroups, digestMergeText } from "../../../src/context/memory/digest-merge.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { createSpace, findSpace } from "./spaces.ts";
-import { can, findRole, spacesWith } from "../auth/permissions.ts";
+import { can, findRole, spacesWith } from "../kernel/identity/permissions.ts";
 import { HttpError, json, now, sameSecret, sha256, slugify } from "./util.ts";
 
 /**

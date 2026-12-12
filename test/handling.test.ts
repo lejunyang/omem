@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import { run } from "../src/core/db.ts";
-import { handlingOf, noteYield, replyHolder, REPLY_ORDER, yieldTo } from "../src/core/handling.ts";
+import { handlingOf, noteYield, replyHolder, REPLY_ORDER, yieldTo } from "../src/kernel/runs/handling.ts";
 import { appendToSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { recordChange } from "../src/context/items/changes/changes.ts";

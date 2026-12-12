@@ -40,8 +40,8 @@ export async function runSendFile(ctx: ToolContext, path: string): Promise<strin
   const places = "本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件，或 /api/files/ 下你能读的文件";
   const stored = /^\/api\/files\/([a-f0-9]{16}\.[a-z0-9]+)$/.exec(path.trim());
   if (stored) {
-    const { storedFileReadable } = await import("../../auth/stored-files.ts");
-    const { storedName } = await import("../../core/stored-files.ts");
+    const { storedFileReadable } = await import("../identity/stored-files.ts");
+    const { storedName } = await import("../db/stored-files.ts");
     const actual = (await storedFileReadable(ctx.app, user, stored[1])) ? storedName(ctx.app, stored[1]) : null;
     if (!actual) throw new HttpError(404, `找不到文件 ${path}`);
     return join(ctx.app.filesDir, actual);

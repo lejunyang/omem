@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { gitAsync } from "../../../core/git.ts";
-import { repositoryRoot, sameRepository } from "../../../core/repositories.ts";
+import { repositoryRoot, sameRepository } from "../../../kernel/base/repositories.ts";
 import { getSpace, updateSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { cleanItems, cleanupCandidates } from "../code-cleanup.ts";

@@ -11,7 +11,7 @@ const SCRIPT = `
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { importFresh } from ${JSON.stringify(pathToFileURL(resolve("src/plugins/fresh-import.ts")).href)};
+import { importFresh } from ${JSON.stringify(pathToFileURL(resolve("src/kernel/modules/plugins/fresh-import.ts")).href)};
 const [mode, dir] = process.argv.slice(2);
 const load = async () => {
   const file = join(dir, "server.mjs");

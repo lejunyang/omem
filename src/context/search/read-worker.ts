@@ -106,7 +106,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
         result = await queryBrowserContext(db, job);
       }
       else if (job.op === "watch-origins") {
-        const { watchRunSourceSpaces } = await import("../../core/message-origins.ts");
+        const { watchRunSourceSpaces } = await import("../../kernel/base/message-origins.ts");
         result = watchRunSourceSpaces({ db }, job.runId, job.granted);
       } else if (job.op === "prepare") {
         const { vectorIndex } = await vectorEngine();

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "n
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
-import { forgetPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../../../src/plugins/registry.ts";
+import { forgetPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 import { parseFlow, parseFlowForSave, summarizeStage, runnerApproved, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowView, ownerAction, startFlow, reportStage, updateStageBudget, recordStage } from "../../../src/loops/flows/engine.ts";
 import { checkPluginSignals } from "../../../src/loops/flows/plugins/signals.ts";

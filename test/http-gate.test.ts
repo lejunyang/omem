@@ -4,7 +4,7 @@ import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { httpGate, httpWatch } from "../src/kernel/agent/commands/http-gate.ts";
 import { saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import { issueToolToken, type ToolContext } from "../src/agents/tools.ts";
-import { auditRows } from "../src/auth/audit-view.ts";
+import { auditRows } from "../src/kernel/identity/audit-view.ts";
 import { run } from "../src/core/db.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";

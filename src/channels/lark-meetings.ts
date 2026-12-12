@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { App } from "../core/app.ts";
-import { captureSpace } from "../core/capture-space.ts";
+import { captureSpace } from "../kernel/identity/capture-space.ts";
 import { all, one, run, tx } from "../core/db.ts";
-import { notify, releaseLater } from "../core/notify.ts";
+import { notify, releaseLater } from "../kernel/asks/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { json, now, truncate } from "../core/util.ts";
 import { createRun } from "../kernel/agent/run/runs.ts";
@@ -415,7 +415,7 @@ async function considerWindow(app: App, row: Row, plan: MeetingPlan, ownerName: 
 
 /** The decision model's word on a stretch (旁听预筛): why it can be passed over, or null to look. */
 async function prefilter(app: App, row: Row, plan: MeetingPlan, fresh: LineRow[], ownerName: string | null): Promise<string | null> {
-  const { decideScene, describeScene } = await import("../core/decision-log.ts");
+  const { decideScene, describeScene } = await import("../kernel/asks/decision-log.ts");
   // The newest lines matter most: what was passed over before was judged then.
   const text = fresh.map(lineText).join("\n");
   const tail = text.length > 8000 ? `……\n${text.slice(-8000)}` : text;

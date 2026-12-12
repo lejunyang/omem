@@ -24,7 +24,7 @@ import { defaultBaseRef, git, resolveRef } from "../../../core/git.ts";
 import { getSpace, type Space } from "../../../core/spaces.ts";
 import { OWNER, userName } from "../../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../../coding/branch/worktree-index.ts";
@@ -446,7 +446,7 @@ export async function say(app: App, p: UiProto, text: string, meta: Record<strin
     await deliverToThread(app, p.conversationId, text, { ...meta, uidesignProto: p.id }).catch((e: Error) => console.warn(`[omem] 原型的消息没发到会话：${e.message}`));
     return;
   }
-  const { notify } = await import("../../../core/notify.ts");
+  const { notify } = await import("../../../kernel/asks/notify.ts");
   notify(app, { userId: p.createdBy, title: `原型「${truncate(p.title, 40)}」`, body: text, link: p.runId ? `#/runs/${p.runId}` : null });
 }
 

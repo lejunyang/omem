@@ -2,13 +2,13 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
-import { audit, canAccessRun } from "../../../auth/permissions.ts";
-import { ciProviders } from "../../../plugins/process-hooks.ts";
-import type { CiStatus } from "../../../plugins/types.ts";
+import { audit, canAccessRun } from "../../../kernel/identity/permissions.ts";
+import { ciProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
+import type { CiStatus } from "../../../kernel/modules/plugins/types.ts";
 import { cancelAsk, createAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { addRunEvent, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 

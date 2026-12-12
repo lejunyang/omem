@@ -6,17 +6,17 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { sqliteOnly, testApp } from "./helpers.ts";
 import { all, run } from "../src/core/db.ts";
 import { loadConfig, saveConfig } from "../src/core/config.ts";
-import { mergeLibrary, overwriteLocal } from "../src/core/pull.ts";
-import { findPlugin, manifestSchema, readPluginManifests } from "../src/plugins/registry.ts";
+import { mergeLibrary, overwriteLocal } from "../src/kernel/peers/pull.ts";
+import { findPlugin, manifestSchema, readPluginManifests } from "../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { savePeers } from "../src/core/peers.ts";
+import { savePeers } from "../src/kernel/peers/peers.ts";
 import { App } from "../src/core/app.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { emitTelemetry, flushTelemetry } from "../src/plugins/telemetry.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { emitTelemetry, flushTelemetry } from "../src/kernel/modules/plugins/telemetry/telemetry.ts";
 import type { TelemetryEventV1 } from "../packages/plugin-sdk/server.ts";
-import { readSettingsRecord, writeSettingsRecord } from "../src/plugins/store.ts";
-import { telemetryGrant } from "../src/plugins/telemetry-schema.ts";
+import { readSettingsRecord, writeSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
+import { telemetryGrant } from "../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
 
 // Merges and overwrites between two data directories: only the SQLite file is pulled.
 const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));

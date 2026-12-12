@@ -14,7 +14,7 @@ import { cleanWatch, flushWatchSignals, mentions } from "../src/loops/situations
 import type { RuleEvent } from "../src/loops/rules/types.ts";
 
 vi.mock("../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
-vi.mock("../src/core/decision.ts", () => ({ decide: vi.fn(), decisionReady: vi.fn(() => false) }));
+vi.mock("../src/kernel/asks/decision.ts", () => ({ decide: vi.fn(), decisionReady: vi.fn(() => false) }));
 import { receive } from "../src/kernel/agent/session/inbox.ts";
 
 afterEach(() => vi.clearAllMocks());
@@ -93,7 +93,7 @@ describe("持续跟进登记的标识", () => {
     const merged = card("示例商城_上线单 第二批");
     merged.message!.id = "om_merged";
     merged.key = "lark:om_merged";
-    vi.mocked((await import("../src/core/decision.ts")).decide).mockResolvedValueOnce({ choice: i.id } as never);
+    vi.mocked((await import("../src/kernel/asks/decision.ts")).decide).mockResolvedValueOnce({ choice: i.id } as never);
     expect((await routeSituation(app, c, merged, "rule")).detail).toContain("并入");
     const before = delivered().length;
     botCard(app, "om_merged", "示例商城_上线单 第二批 待交互", "oc_release");
@@ -125,7 +125,7 @@ describe("持续跟进登记的标识", () => {
     expect(notes()).toEqual([{ title: "持续跟进「上线盯盘」开始了一回", body: expect.stringContaining("这一回在盯：上线盯盘：上线：待交互 · 确认开始发布") }]);
     expect(notes()[0].body).toContain("因为：上线：待交互 · 确认开始发布（群「示例商城发布群」 发布助手）");
     // The next one within ten minutes (another release, a new round) stays quiet.
-    vi.mocked((await import("../src/core/decision.ts")).decide).mockResolvedValueOnce({ choice: "new" } as never);
+    vi.mocked((await import("../src/kernel/asks/decision.ts")).decide).mockResolvedValueOnce({ choice: "new" } as never);
     await routeSituation(app, c, card("另一单"), "rule");
     expect(listSituations(app, "owner", { contextId: c.id, status: "active" })).toHaveLength(2);
     await startSituation(app, "owner", c.id, "本人手动开始");

@@ -19,13 +19,13 @@ import { isTaped, recordCommand } from "../../loops/improve/evals/tape.ts";
 import { TAPE_BODY_LIMIT, tapeFilesSchema } from "../../loops/improve/evals/tape-files.ts";
 import { liveCommand } from "../../loops/improve/evals/live-command.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError } from "../../core/util.ts";
-import { loopbackIp, viaProxy } from "../../server/origin.ts";
-import { bearerToken, bearerToken as bearer } from "../../auth/http.ts";
+import { loopbackIp, viaProxy } from "../../kernel/http/origin.ts";
+import { bearerToken, bearerToken as bearer } from "../../kernel/identity/http.ts";
 import { cloudRequest, cloudUsage, revokeCloud } from "../../kernel/agent/backends/cloud-tools.ts";
 import { cloudBackendStatus, cloudAddress, cloudAddressHint, checkCloudAddress, confirmProbe, probeCloud, probeReceipt } from "../../kernel/agent/backends/cloud-probe.ts";
-import { externalCaller, externalToolBackend } from "../../auth/external-tools.ts";
-import { checkBearer } from "../../auth/authenticators.ts";
-import { toolRelay } from "../../core/peer-acp.ts";
+import { externalCaller, externalToolBackend } from "../../kernel/identity/external-tools.ts";
+import { checkBearer } from "../../kernel/identity/login/authenticators.ts";
+import { toolRelay } from "../../kernel/peers/peer-acp.ts";
 import { nameForOthers, OWNER } from "../../core/users.ts";
 import { searchRun } from "../../context/search/trace.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -121,7 +121,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   };
   const cloudCaller = async (req: FastifyRequest) => {
     const token = req.headers["x-omem-run-ticket"] ? bearerToken(req) : String(req.headers["x-omem-identity"] ?? bearerToken(req));
-    try { return await (await import("../../auth/cloud-identity.ts")).authenticateCloudIdentity(app, token); }
+    try { return await (await import("../../kernel/identity/login/cloud-identity.ts")).authenticateCloudIdentity(app, token); }
     catch { return undefined; } // The grant's binding check records a failure against this turn.
   };
   server.get("/api/tools", async (req, reply) => {

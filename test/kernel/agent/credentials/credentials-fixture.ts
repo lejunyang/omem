@@ -4,11 +4,11 @@ import { afterEach, beforeEach, it, vi } from "vitest";
 import { App } from "../../../../src/core/app.ts";
 import { testApp } from "../../../helpers.ts";
 import { createUser } from "../../../../src/core/users.ts";
-import { closeVault } from "../../../../src/auth/vault.ts";
+import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { registerCredential, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
-import { forgetPlugin } from "../../../../src/plugins/registry.ts";
+import { forgetPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 
 // 成员的登录、供给和退出按账号目录的 POSIX 规范路径核对（accounts.ts accountStatePaths），这些只在 Linux / macOS 上跑：
 // Windows 起不了成员沙箱，成员的凭据在那里本来就用不上；凭据声明的检查在 Windows 上照常跑。

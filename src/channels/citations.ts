@@ -3,7 +3,7 @@ import { larkActing } from "./lark-cli.ts";
 import { all, one, run } from "../core/db.ts";
 import { canonicalSourceId } from "../context/sources/links/duplicates.ts";
 import { json, webBase } from "../core/util.ts";
-import { prepareShare, type ShareRef } from "../core/shares.ts";
+import { prepareShare, type ShareRef } from "../kernel/identity/shares.ts";
 
 /**
  * Citations in messages that leave omem (Feishu, Telegram, QQ). Other apps cannot open omem's own

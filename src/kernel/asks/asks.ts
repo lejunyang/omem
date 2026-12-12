@@ -1,5 +1,5 @@
-import { emitTelemetry } from "../../plugins/telemetry.ts";
-import { telemetryRunScope } from "../../plugins/telemetry-context.ts";
+import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
+import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
@@ -269,7 +269,7 @@ async function show(app: App, ask: Ask) {
         console.warn(`[omem] 提问 ${ask.id} 发送失败：${(e as Error).message}`);
       }
     }
-    const { notify } = await import("../../core/notify.ts");
+    const { notify } = await import("./notify.ts");
     const { nameForOthers } = await import("../../core/users.ts");
     notify(app, { askId: ask.id, userId: ask.userId, title: `${nameForOthers(app, ask.askedBy)} 的助手请你回答`, body: truncate(ask.question, 300), link: `#/ui/${ask.id}` });
     return;
@@ -288,7 +288,7 @@ async function show(app: App, ask: Ask) {
     const { deliverToThread } = await import("../agent/session/inbox.ts");
     await deliverToThread(app, ask.conversationId!, askText(ask, app), { ask: ask.id });
   } else if (!ask.conversationId && ask.kind !== "suggestion") {
-    const { notify } = await import("../../core/notify.ts");
+    const { notify } = await import("./notify.ts");
     // The notification leads to the question's own page, where it is answered with its buttons (a
     // notification has no box to reply in, so it does not ask for a reply).
     notify(app, { askId: ask.id, userId: ask.userId, title: ask.stageCard ? `${ask.stageCard.title} · ${ask.stageCard.itemTitle}` : ask.kind === "approval" ? "有操作等你批准" : "有问题等你回答", body: askNotice(ask), link: ask.stageCard ? `#${ask.stageCard.flowUrl.split("#").at(-1)}` : `#/ui/${ask.id}` });
@@ -694,7 +694,7 @@ async function deliverAnswer(app: App, ask: Ask) {
       createRun(app, { kind: "agent", spaceId: prev.spaceId, title: `${input.spec}：按本人的回答接着做`, input: { ...rest, task, resumeFromRun: prev.id }, parentId: prev.parentId, lane: prev.lane, userId: ask.askedBy ?? ask.userId });
       return;
     }
-    const { notify } = await import("../../core/notify.ts");
+    const { notify } = await import("./notify.ts");
     const to = ask.askedBy ?? ask.userId;
     // Whoever answered just did so on the question's own card (or page): what came of it is written
     // there, and the notification is only a record on the web. Someone else's answer is news to the asker.

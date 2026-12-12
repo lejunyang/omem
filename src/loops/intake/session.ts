@@ -25,7 +25,7 @@ export async function watchedMaterial(app: App, messages: ThreadMessage[], { lis
   const led = messages.filter((m) => typeof m.meta.lead === "string");
   // A message a path before the 关注 took (someone @-ed the bot, a rule fired on it): that one replies,
   // this batch only notes it (core/handling.ts REPLY_ORDER). Recorded as this 关注 stepping aside.
-  const { noteYield, yieldTo } = await import("../../core/handling.ts");
+  const { noteYield, yieldTo } = await import("../../kernel/runs/handling.ts");
   const held = messages.flatMap((m) => {
     const ext = typeof m.meta.externalId === "string" ? m.meta.externalId : null;
     // A message a rule handed to this very 关注 is this 关注's to answer.

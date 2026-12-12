@@ -1,7 +1,7 @@
 import { noteSituationHuman, recordSituationMark } from "./marks.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
-import { decide } from "../../core/decision.ts";
+import { decide } from "../../kernel/asks/decision.ts";
 import { OWNER, accessibleSpaces, canWrite } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, zonedParts } from "../../core/util.ts";
 import { getContext, LISTEN_CHANNEL, larkScopeOf, type ListenContext } from "../../channels/listen.ts";
@@ -12,11 +12,11 @@ import { addLocalMaterials, addMaterials } from "../../context/items/work/materi
 import { evaluate, eventReader } from "../rules/conditions.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import { addressed } from "../rules/store.ts";
-import { HANDLERS, noteYield } from "../../core/handling.ts";
+import { HANDLERS, noteYield } from "../../kernel/runs/handling.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, requireSituation } from "./settings.ts";
 import { backfillWatch, forgetWatch } from "./watch.ts";
-import { notify, recurringOf } from "../../core/notify.ts";
+import { notify, recurringOf } from "../../kernel/asks/notify.ts";
 
 export const WINDOW_MS = DEFAULT_WINDOW_MINUTES * 60_000;
 export const MAX_ACTIVE = DEFAULT_ACTIVE;

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ToolContext } from "./context.ts";
 import { HttpError, truncate, localStamp } from "../../core/util.ts";
 import { def } from "./registry.ts";
-import { pluginStore } from "../../plugins/store.ts";
+import { pluginStore } from "../modules/plugins/store.ts";
 import { OWNER } from "../../core/users.ts";
 
 // ------------------------------------------------------------------ plugins

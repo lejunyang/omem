@@ -7,7 +7,7 @@ import { readyHome } from "./helpers.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser, setUserRole } from "../src/core/users.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
-import { listIgnoreRules } from "../src/core/notify-lessons.ts";
+import { listIgnoreRules } from "../src/kernel/asks/notify-lessons.ts";
 
 const { app, server } = await boot(readyHome(mkdtempSync(join(tmpdir(), "omem-notification-settings-"))), { port: 0, quiet: true, background: false });
 afterAll(async () => { await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); });

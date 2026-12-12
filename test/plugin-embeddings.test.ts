@@ -29,9 +29,9 @@ import { remember } from "../src/context/memory/store.ts";
 import { embedPending, embedPendingMemories, embedQuery, embeddingHealth, resetEmbedder } from "../src/context/search/vectors/embeddings.ts";
 import { encodeBatch } from "../src/context/search/vectors/embedding-provider.ts";
 import { modelChange, replaceIndex, vectorCounts } from "../src/context/search/vectors/embedding-index.ts";
-import { embedders, registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { manifestSchema, loadPlugins, trustPlugin, untrustPlugin, getPlugin, describePlugin } from "../src/plugins/registry.ts";
-import { trustState, setTrust } from "../src/plugins/trust.ts";
+import { embedders, registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { manifestSchema, loadPlugins, trustPlugin, untrustPlugin, getPlugin, describePlugin } from "../src/kernel/modules/plugins/registry.ts";
+import { trustState, setTrust } from "../src/kernel/modules/plugins/trust.ts";
 import { all } from "../src/core/db.ts";
 
 const cleanup: (() => void)[] = [];

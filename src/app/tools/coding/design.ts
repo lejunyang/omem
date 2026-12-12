@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { canReadRun } from "../../../auth/permissions.ts";
+import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";

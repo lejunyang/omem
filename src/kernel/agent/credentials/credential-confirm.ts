@@ -1,5 +1,5 @@
 import { cardText } from "../../../channels/lark-send.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";

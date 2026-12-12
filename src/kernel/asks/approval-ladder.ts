@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { saveConfig } from "../../core/config.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "./notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { now, truncate } from "../../core/util.ts";
 import { createAsk, registerAskHandler, type Ask } from "./asks.ts";

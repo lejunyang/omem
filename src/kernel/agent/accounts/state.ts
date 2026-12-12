@@ -6,7 +6,7 @@ import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { connectionSecrets, findConnection } from "../../../auth/vault.ts";
+import { connectionSecrets, findConnection } from "../../identity/vault.ts";
 import { writeAccountEntries } from "../../../context/skills/agent-skills.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { sourceOf } from "../backends/capacity.ts";

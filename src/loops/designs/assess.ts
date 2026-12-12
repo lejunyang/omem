@@ -1,10 +1,10 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, getSpace } from "../../core/spaces.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { requireReadable } from "../../auth/visibility.ts";
+import { requireReadable } from "../../kernel/identity/visibility.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { readProcess } from "../../context/search/read-process.ts";
 import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";

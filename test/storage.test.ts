@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { exec, sqliteOne, run as sql } from "../src/core/db.ts";
 import { sqliteFreeBytes } from "../src/core/sqlite-file.ts";
-import { dbModule, mediaType, scanStorage } from "../src/core/storage-scan.ts";
-import { startStorageScan, storageStatus } from "../src/core/storage.ts";
+import { dbModule, mediaType, scanStorage } from "../src/kernel/db/storage-scan.ts";
+import { startStorageScan, storageStatus } from "../src/kernel/db/storage.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 

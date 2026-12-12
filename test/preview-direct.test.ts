@@ -10,16 +10,16 @@ import { adoptDirectPort, previewRecord, previewRoute, resumePreview, stopPrevie
 import { previewShare } from "../src/kernel/preview/preview-access.ts";
 import { sceneLink, sceneLinkHint } from "../src/loops/uidesign/protos/index.ts";
 import { registerPreviewHtmlHook, registerPreviewRequestHook } from "../src/kernel/preview/preview-hooks.ts";
-import { createSession } from "../src/auth/sessions.ts";
-import { settingsPatch } from "../src/auth/settings-sections.ts";
+import { createSession } from "../src/kernel/identity/login/sessions.ts";
+import { settingsPatch } from "../src/kernel/identity/settings-sections.ts";
 import { parsePortRange } from "../src/core/config.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { noteDirectPorts, previewSibling, sameOrigin } from "../src/server/origin.ts";
-import { rewriteDirectLocation } from "../src/server/preview-open.ts";
-import { directReplacements, hostRewriter, isTextual, rewriteHosts } from "../src/server/preview-rewrite.ts";
+import { noteDirectPorts, previewSibling, sameOrigin } from "../src/kernel/http/origin.ts";
+import { rewriteDirectLocation } from "../src/kernel/preview/preview-open.ts";
+import { directReplacements, hostRewriter, isTextual, rewriteHosts } from "../src/kernel/preview/preview-rewrite.ts";
 import { testApp } from "./helpers.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

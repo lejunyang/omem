@@ -1,4 +1,4 @@
-import type { CallContext, CiCheck, CiProvider, CiStatus, PluginConnection } from "../../src/plugins/types.ts";
+import type { CallContext, CiCheck, CiProvider, CiStatus, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
  * CI on a pushed commit (the host's watch after a push, src/agents/code-ci.ts): check runs and commit

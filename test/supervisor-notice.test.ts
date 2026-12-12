@@ -14,7 +14,7 @@ import { askCard } from "../src/channels/lark-asks.ts";
 import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
-import { addNotificationSink, listNotifications, notificationHistory } from "../src/core/notify.ts";
+import { addNotificationSink, listNotifications, notificationHistory } from "../src/kernel/asks/notify.ts";
 import { linkIdentity } from "../src/core/users.ts";
 import { zonedParts } from "../src/core/util.ts";
 import { upsertItem } from "../src/context/items/store.ts";

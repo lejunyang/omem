@@ -22,11 +22,11 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .action(async (host: string, o) => {
       if (o.overwrite && o.dryRun) throw new Error("--overwrite 不能与 --dry-run 同时使用；预览合并时只加 --dry-run。");
       if (o.overwrite && o.only !== undefined) throw new Error("--overwrite 总是完整拉取，不能和 --only 一起用。");
-      const { fetchPeer, fetchRemote, mergeLibrary, overwriteLocal, cleanupFetched, parseParts, PULL_PARTS, PULL_PART_LABELS, PULL_SQLITE_ONLY } = await import("../../../core/pull.ts");
-      const { readManifest: readPullManifest } = await import("../../../core/pull-repos.ts");
+      const { fetchPeer, fetchRemote, mergeLibrary, overwriteLocal, cleanupFetched, parseParts, PULL_PARTS, PULL_PART_LABELS, PULL_SQLITE_ONLY } = await import("../pull.ts");
+      const { readManifest: readPullManifest } = await import("../pull-repos.ts");
       const log = (s: string) => console.error(s);
       const local = open();
-      const { findPeer, peerJson } = await import("../../../core/peers.ts");
+      const { findPeer, peerJson } = await import("../peers.ts");
       const isPeer = !!findPeer(local, host);
       let parts = parseParts(o.only);
       let to = o.to ? resolve(o.to) : local.home;
@@ -111,7 +111,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .option("--now", "现在就拉一次（设备连不上时只记下）")
     .option("--remove", "不再备份这台设备（备份目录里的数据留着）")
     .action(async (device: string | undefined, o) => {
-      const { listBackups, setBackup, removeBackup, runBackup } = await import("../../../core/peer-backup.ts");
+      const { listBackups, setBackup, removeBackup, runBackup } = await import("../peer-backup.ts");
       const app = open();
       const show = () => {
         const list = listBackups(app);
@@ -126,7 +126,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
       }
       if (o.to) {
         const b = setBackup(app, { peer: device, to: o.to, everyHours: o.every, at: o.at, parts: o.only === undefined ? undefined : String(o.only).split(",").map((s) => s.trim()).filter(Boolean) });
-        console.log(`已设置：${b.peer} → ${b.to}，${b.at ? `每天 ${b.at}` : `每 ${b.everyHours} 小时`}。本机服务运行时自动进行${(await (await import("../../../core/peers.ts")).serviceRunning(app)) ? "" : "；现在服务没在运行：omem service start（开机自启：omem service enable）"}。`);
+        console.log(`已设置：${b.peer} → ${b.to}，${b.at ? `每天 ${b.at}` : `每 ${b.everyHours} 小时`}。本机服务运行时自动进行${(await (await import("../peers.ts")).serviceRunning(app)) ? "" : "；现在服务没在运行：omem service start（开机自启：omem service enable）"}。`);
       }
       if (o.now) {
         console.error(`正在看 ${device} 连不连得上并拉取…`);
@@ -144,7 +144,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .option("--url <url>", "对方访问本机 omem 的地址（默认列出本机所有网卡地址，对方自动挑能连上的）")
     .option("--label <name>", "给这个配对起个名字（令牌标签）", "device")
     .action(async (o) => {
-      const { invite, serviceRunning } = await import("../../../core/peers.ts");
+      const { invite, serviceRunning } = await import("../peers.ts");
       const app = open();
       const r = invite(app, { url: o.url, label: o.label });
       console.log(`本机：${r.id}\n地址：${r.urls.join("  ") || "（无）"}\n\n在另一台设备上运行：\n\n  omem peer add ${r.code}\n`);
@@ -158,7 +158,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .requiredOption("--space <specs...>", "空间:模式[:内容]，如 project-a:query  handbook:sync:wiki,memory,doc（模式 query 或 sync；内容 wiki、memory、doc、chat、web、note、code、source）")
     .option("--url <url>", "对方访问本机 omem 的地址")
     .action(async (label: string, o) => {
-      const { shareInvite } = await import("../../../core/federation.ts");
+      const { shareInvite } = await import("../federation.ts");
       const shares = (o.space as string[]).map((spec) => {
         const [space, mode = "query", kinds] = spec.split(":");
         if (mode !== "query" && mode !== "sync") throw new Error(`模式只能是 query 或 sync：${spec}`);
@@ -173,8 +173,8 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .option("--sync", "同步到本机（对方要允许同步）")
     .option("--local <space>", "本机镜像空间的 id（默认 <设备>-<空间>）")
     .action(async (peerId: string, space: string, o) => {
-      const { subscribe } = await import("../../../core/federation.ts");
-      const { ensureSyncSchedule } = await import("../../../core/federation-http.ts");
+      const { subscribe } = await import("../federation.ts");
+      const { ensureSyncSchedule } = await import("../federation-http.ts");
       const app = open();
       const s = await subscribe(app, { peer: peerId, remoteSpace: space, localSpace: o.local, mode: o.sync ? "sync" : "query" });
       if (s.mode === "sync") ensureSyncSchedule(app);
@@ -184,14 +184,14 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .command("subscriptions")
     .description("列出关注的其他服务的空间")
     .action(async () => {
-      const { listSubscriptions } = await import("../../../core/federation.ts");
+      const { listSubscriptions } = await import("../federation.ts");
       for (const s of listSubscriptions(open())) console.log(`${s.id}  ${s.peer}:${s.remoteSpace} → ${s.localSpace}  ${s.mode}  ${s.syncedAt ? `同步于 ${localStamp(s.syncedAt)}` : ""}${s.error ? `  出错：${s.error}` : ""}`);
     });
   peer
     .command("sync [id]")
     .description("立即同步关注的空间（不给 id 就全部同步）")
     .action(async (id?: string) => {
-      const { syncAll, syncSubscription } = await import("../../../core/federation.ts");
+      const { syncAll, syncSubscription } = await import("../federation.ts");
       const app = open();
       console.log(JSON.stringify(id ? await syncSubscription(app, id) : await syncAll(app), null, 2));
     });
@@ -201,7 +201,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .option("--via <peer>", "经由哪个设备转发")
     .option("--url <url>", "覆盖配对码里的地址")
     .action(async (code: string, o) => {
-      const { addPeer, peerJson } = await import("../../../core/peers.ts");
+      const { addPeer, peerJson } = await import("../peers.ts");
       const app = open();
       const p = await addPeer(app, code, { via: o.via, url: o.url });
       try {
@@ -215,7 +215,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .command("name [id]")
     .description("查看或设置本机在设备中的名字（默认是主机名）")
     .action(async (id?: string) => {
-      const { nodeId } = await import("../../../core/peers.ts");
+      const { nodeId } = await import("../peers.ts");
       const { saveConfig } = await import("../../../core/config.ts");
       const app = open();
       if (!id) return console.log(nodeId(app));
@@ -232,7 +232,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .option("-p, --port <port>", "本机端口（默认 4318 起找空闲的）", (v) => Number(v))
     .option("--no-browser", "只打印地址，不打开浏览器")
     .action(async (id: string, o) => {
-      const { openPeerUi } = await import("../../../core/peers.ts");
+      const { openPeerUi } = await import("../peers.ts");
       const app = open();
       let ui: Awaited<ReturnType<typeof openPeerUi>> | null = null;
       for (let p = o.port ?? 4318; !ui && p < (o.port ?? 4318) + 20; p++) ui = await openPeerUi(app, id, p).catch(() => null);
@@ -249,7 +249,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .command("url <id> <url>")
     .description("设备换了地址、原来的都连不上时，指定新地址（不用重新配对）")
     .action(async (id: string, url: string) => {
-      const { setPeerUrl } = await import("../../../core/peers.ts");
+      const { setPeerUrl } = await import("../peers.ts");
       console.log(`已更新：${setPeerUrl(open(), id, url).url}`);
     });
   program
@@ -257,7 +257,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .description("从其他设备用浏览器打开本机网页的链接（带一个新令牌；本机打开不需要）")
     .option("--label <name>", "令牌标签", "web")
     .action(async (o) => {
-      const { localUrls, serviceRunning } = await import("../../../core/peers.ts");
+      const { localUrls, serviceRunning } = await import("../peers.ts");
       const { createApiToken, OWNER } = await import("../../../core/users.ts");
       const app = open();
       const urls = localUrls(app);
@@ -274,7 +274,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .command("list")
     .description("已添加的设备")
     .action(async () => {
-      const { listPeers, nodeId } = await import("../../../core/peers.ts");
+      const { listPeers, nodeId } = await import("../peers.ts");
       const app = open();
       console.log(`本机：${nodeId(app)}`);
       for (const p of listPeers(app)) {
@@ -301,7 +301,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
         if (!res.ok) throw new Error(body.error ?? res.statusText);
         view = body;
       } else {
-        const { setServeBack, backState } = await import("../../../core/peer-back.ts");
+        const { setServeBack, backState } = await import("../peer-back.ts");
         if (state) setServeBack(app, id, state === "on");
         view = { peers: [{ id, ...backState(app, id) }] };
         if (state === "on") console.log("本机服务没有在运行：已记下，服务启动后开始连接。");
@@ -316,7 +316,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .command("remove <id>")
     .description("移除设备：先请对方撤销给本机的令牌（对方在线且支持时），本机用它的 Agent 的配置一并删除")
     .action(async (id: string) => {
-      const { removePeer } = await import("../../../core/peers.ts");
+      const { removePeer } = await import("../peers.ts");
       const r = await removePeer(open(), id);
       console.log(!r.removed ? `没有 ${id}` : r.revoked ? `已移除 ${id}，对方已撤销令牌` : `已移除 ${id}；对方没有确认撤销令牌，在那台机器上用 omem user tokens owner 查看、omem user revoke owner peer:<名字> 撤销`);
     });
@@ -324,7 +324,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .command("acp <id> <agent>")
     .description("用设备上的 ACP Agent（在 stdio 上说 ACP，供 Agent 配置的 peer 字段使用；工具留在本机）")
     .action(async (id: string, agent: string) => {
-      const { runAcpBridge } = await import("../../../core/peer-acp.ts");
+      const { runAcpBridge } = await import("../peer-acp.ts");
       await runAcpBridge(open(), id, agent).catch((e: Error) => {
         process.stderr.write(e.message + "\n");
         process.exit(1);
@@ -335,11 +335,11 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .description("设备（或本机）能执行的检查命令")
     .action(async (id?: string) => {
       if (!id) {
-        const { peerCommands } = await import("../../../core/peer-exec.ts");
+        const { peerCommands } = await import("../peer-exec.ts");
         for (const [k, c] of Object.entries(peerCommands)) console.log(`${k.padEnd(16)} ${c.description}`);
         return;
       }
-      const { peerJson } = await import("../../../core/peers.ts");
+      const { peerJson } = await import("../peers.ts");
       const r = await peerJson<Record<string, string>>(open(), id, "/api/peer/commands");
       for (const [k, d] of Object.entries(r)) console.log(`${k.padEnd(16)} ${d}`);
     });
@@ -350,11 +350,11 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
       const parsed = args ? JSON.parse(args) : {};
       const app = open();
       if (id === "local") {
-        const { runPeerCommand } = await import("../../../core/peer-exec.ts");
+        const { runPeerCommand } = await import("../peer-exec.ts");
         console.log(JSON.stringify(await runPeerCommand(app, command, parsed), null, 2));
         return;
       }
-      const { peerJson } = await import("../../../core/peers.ts");
+      const { peerJson } = await import("../peers.ts");
       const r = await peerJson<{ result: unknown }>(app, id, "/api/peer/exec", { command, args: parsed }, 15 * 60_000);
       const out = r.result as { text?: string };
       console.log(command === "logs" && typeof out?.text === "string" ? out.text : JSON.stringify(r.result, null, 2));
@@ -366,11 +366,11 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .action(async (peerId?: string) => {
       const app = open();
       if (!peerId) {
-        const { diag } = await import("../../../core/peer-exec.ts");
+        const { diag } = await import("../peer-exec.ts");
         console.log(JSON.stringify(await diag(app), null, 2));
         return;
       }
-      const { peerJson } = await import("../../../core/peers.ts");
+      const { peerJson } = await import("../peers.ts");
       console.log(JSON.stringify(await peerJson(app, peerId, "/api/diag"), null, 2));
     });
 }

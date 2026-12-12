@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { runPeerCommand } from "../src/core/peer-exec.ts";
+import { runPeerCommand } from "../src/kernel/peers/peer-exec.ts";
 import { createApiToken, pairedTokens } from "../src/core/users.ts";
 import { reverseWorkBody } from "../src/context/work/peer-work.ts";
 import { getRun } from "../src/kernel/agent/run/runs.ts";

@@ -4,7 +4,7 @@ import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { createRun, runUser, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { addScope } from "../src/kernel/agent/run/run-scope.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { listNotifications } from "../src/core/notify.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../src/context/items/changes/deadline-check.ts";
 import { deliverDueReminders } from "../src/context/items/reminders.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem, type ItemInput } from "../src/context/items/store.ts";

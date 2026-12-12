@@ -2,13 +2,13 @@ import { z } from "zod";
 import { def } from "./registry.ts";
 import { executionSchema, validateExecution, type Execution, executionArgs } from "../agent/execution.ts";
 import { getRun, listRuns, stopRequested, createRun, runUser, setRunOutput, cancelRun } from "../agent/run/runs.ts";
-import { canAccessRun } from "../../auth/permissions.ts";
+import { canAccessRun } from "../identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { findAgentSpec } from "../agent/prompt/specs.ts";
 import { policyScope } from "../agent/prompt/ai-policy.ts";
 import { findThread, updateThread } from "../agent/session/threads.ts";
-import { modelDisplayName } from "../../core/ai-keys.ts";
+import { modelDisplayName } from "../agent/ai/ai-keys.ts";
 import { run } from "../../core/db.ts";
 
 export function registerSwitchRunAiTool() {

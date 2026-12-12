@@ -1,5 +1,5 @@
 import { loadRole } from "../load-role.ts";
-import { spacesWithCapability } from "../../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../identity/capabilities.ts";
 import type { App } from "../../../core/app.ts";
 import type { RoleName } from "../../../core/config.ts";
 import { ownFolderNote } from "../../../context/memory/folders.ts";

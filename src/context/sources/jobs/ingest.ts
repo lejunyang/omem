@@ -1,4 +1,4 @@
-import { outcomeLine, outcomeStats } from "../../../core/notify-outcome.ts";
+import { outcomeLine, outcomeStats } from "../../../kernel/asks/notify-outcome.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
 import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";

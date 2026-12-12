@@ -9,7 +9,7 @@ import { credentialCommand, pluginOutcome } from "../src/kernel/agent/credential
 import { credentialReadOnly, describeCall, listOperationFacts, setOperationFact } from "../src/kernel/agent/commands/operation-facts.ts";
 import { createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
-import { auditLog } from "../src/auth/permissions.ts";
+import { auditLog } from "../src/kernel/identity/permissions.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
 import { run } from "../src/core/db.ts";

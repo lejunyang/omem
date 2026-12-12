@@ -10,9 +10,9 @@ import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../src/k
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { peerCommands } from "../src/core/peer-exec.ts";
+import { peerCommands } from "../src/kernel/peers/peer-exec.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { ROUTE_RULES } from "../src/auth/routes.ts";
+import { ROUTE_RULES } from "../src/kernel/identity/routes.ts";
 import { qualityOverview, scheduleAudit } from "../src/context/sources/quality/audit.ts";
 import { registeredRoutes, startServer } from "../src/app/http/server.ts";
 import { importText } from "../src/context/sources/import.ts";

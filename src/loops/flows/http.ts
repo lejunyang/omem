@@ -1,6 +1,6 @@
 import { gateSettingsForFlow, saveGateChecks, gateChecksSchema } from "./plugins/gates.ts";
-import { flowSignals, stageRunners, stageGates } from "../../plugins/process-hooks.ts";
-import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { flowSignals, stageRunners, stageGates } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
+import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";

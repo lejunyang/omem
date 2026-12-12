@@ -6,7 +6,7 @@ import { one, run, tx } from "../../../core/db.ts";
 import { searchBase } from "../api.ts";
 import { dimsOf } from "./vector-codec.ts";
 import { vectorIndex } from "./vectors.ts";
-import { embedders } from "../../../plugins/process-hooks.ts";
+import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 
 export function embeddingId(config: Config) {
   const c = config.embeddings;

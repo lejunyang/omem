@@ -1,4 +1,4 @@
-import { captureSpace as chatSpace, sharedCopyFor } from "../core/capture-space.ts";
+import { captureSpace as chatSpace, sharedCopyFor } from "../kernel/identity/capture-space.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,7 +71,7 @@ async function importLinkedDocs(app: App, spaceId: string, text: string): Promis
 // ---- polling ----------------------------------------------------------------------
 
 /** Which space a chat's messages go to: watch rule, subscription, group mapping, then the capture default. */
-export { captureSpace as chatSpace } from "../core/capture-space.ts";
+export { captureSpace as chatSpace } from "../kernel/identity/capture-space.ts";
 
 type CaptureCtx = { endMs: number; touched: Map<string, Set<string>>; owner?: string };
 

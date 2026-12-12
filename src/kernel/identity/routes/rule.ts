@@ -1,6 +1,6 @@
-import type { MemberAction } from "../../../auth/member-management.ts";
-import type { Capability } from "../../../auth/capabilities.ts";
-import type { GlobalPerm, SpacePerm } from "../../../auth/permissions.ts";
+import type { MemberAction } from "../member-management.ts";
+import type { Capability } from "../capabilities.ts";
+import type { GlobalPerm, SpacePerm } from "../permissions.ts";
 
 /**
  * What each API route needs (docs/v2/multi-user.md, “在哪里检查”), checked in one place after the

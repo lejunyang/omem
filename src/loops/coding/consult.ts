@@ -6,7 +6,7 @@ import { now, truncate } from "../../core/util.ts";
 import { runRole, type RoleRunInput } from "../../kernel/agent/run/runner.ts";
 import { addRunEvent, answeringNow, createRun, flushRunText, holdAnswering, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import type { AgentSpec } from "../../kernel/agent/prompt/specs.ts";
-import type { RunTrigger } from "../../core/run-trigger.ts";
+import type { RunTrigger } from "../../kernel/runs/run-trigger.ts";
 import type { AgentResult } from "../../kernel/agent/types.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
 

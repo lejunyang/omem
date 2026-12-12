@@ -1,4 +1,4 @@
-import { storedFileReadable } from "../../auth/stored-files.ts";
+import { storedFileReadable } from "../identity/stored-files.ts";
 import { createReadStream, statSync } from "node:fs";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -15,7 +15,7 @@ export async function sendStoredFile(app: App, req: FastifyRequest, reply: Fasti
   if (!/^[a-f0-9]{16}\.[a-z0-9]+$/.test(name)) throw new HttpError(400, "bad name");
   if (!(await storedFileReadable(app, who(req), name))) throw new HttpError(404, "not found");
   // A compressed copy (core/media.ts) answers for the original name; its type is the copy's.
-  const { storedName } = await import("../../core/stored-files.ts");
+  const { storedName } = await import("../db/stored-files.ts");
   const actual = storedName(app, name);
   if (!actual) throw new HttpError(404, "not found");
   const file = join(app.filesDir, actual);

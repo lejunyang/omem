@@ -1,10 +1,10 @@
-import { groupsSchema, policySchema } from "../../core/ai-policy-schema.ts";
+import { groupsSchema, policySchema } from "../../kernel/agent/ai/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../../kernel/agent/prompt/ai-policy.ts";
 import { classIds, runClasses } from "../../kernel/agent/run/run-classes.ts";
 import { embeddingId, modelChange, replaceIndex, retainedIndexPreview } from "../../context/search/vectors/embedding-index.ts";
 import { resumeEmbedding } from "../../context/search/vectors/embeddings.ts";
-import { changedSettings, sectionByPath, sections, settingsPatch, settingsView, ownerSettings, type Section } from "../../auth/settings-sections.ts";
-import { capabilityAccess } from "../../auth/capabilities.ts";
+import { changedSettings, sectionByPath, sections, settingsPatch, settingsView, ownerSettings, type Section } from "../../kernel/identity/settings-sections.ts";
+import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { pollNetworkPolicies } from "../../kernel/agent/egress/network-policy.ts";
 import { toolAlwaysApproves } from "../../agents/tools.ts";
 import { cachedProbeViews } from "../../loops/improve/probe.ts";
@@ -13,16 +13,16 @@ import { z } from "zod";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { toolList } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
-import { forgetRelayErrors, keyPaused, relayRequest, relayStats } from "../../core/ai-relay.ts";
-import { aiRateLimitStats } from "../../core/ai-rate-limit.ts";
+import { forgetRelayErrors, keyPaused, relayRequest, relayStats } from "../../kernel/agent/ai/ai-relay.ts";
+import { aiRateLimitStats } from "../../kernel/agent/ai/ai-rate-limit.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, configSchema, prepareConfigSave } from "../../core/config.ts";
-import { rezoneScheduler } from "../../core/scheduler.ts";
+import { rezoneScheduler } from "../../kernel/runs/scheduler.ts";
 import { HttpError, useProcessZone, validZone } from "../../core/util.ts";
-import { audit } from "../../auth/permissions.ts";
+import { audit } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { rerankStatus } from "../../context/search/rerank.ts";
 import { modelSource } from "../../context/search/local-models.ts";
-import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findAnthropicUrl, inheritedKeyVars, keyHint, keyOf, MODEL_CACHE_MS, type ModelField, modelChoices, readKeys, noteModelAccess, readModelCache, refreshModels, setKey, testProvider, tryBackendModel } from "../../core/ai-keys.ts";
+import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findAnthropicUrl, inheritedKeyVars, keyHint, keyOf, MODEL_CACHE_MS, type ModelField, modelChoices, readKeys, noteModelAccess, readModelCache, refreshModels, setKey, testProvider, tryBackendModel } from "../../kernel/agent/ai/ai-keys.ts";
 import { q, authOf, who } from "../../kernel/http/request.ts";
 
 export async function registerSettingsRoutes(server: FastifyInstance, app: App) {
@@ -234,21 +234,21 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   });
   // ----------------------------------------------------------------- voice (core/voice.ts)
   // The question page's conversations; a plugin page has its own routes (plugins/http.ts).
-  server.get("/api/voice", async () => (await import("../../core/voice.ts")).voiceStatus(app));
-  server.post("/api/voice/realtime/secret", async () => (await import("../../core/voice.ts")).realtimeSecret(app, { kind: "chat" }));
+  server.get("/api/voice", async () => (await import("../../kernel/base/media/voice.ts")).voiceStatus(app));
+  server.post("/api/voice/realtime/secret", async () => (await import("../../kernel/base/media/voice.ts")).realtimeSecret(app, { kind: "chat" }));
   server.post("/api/voice/live/sdp", async (req) => {
     const b = q(z.object({ sdp: z.string().min(10).max(100_000) }), req.body);
-    return (await import("../../core/voice.ts")).liveConnect(app, { kind: "chat" }, b.sdp);
+    return (await import("../../kernel/base/media/voice.ts")).liveConnect(app, { kind: "chat" }, b.sdp);
   });
   server.post("/api/voice/transcribe", async (req) => {
     const b = q(z.object({ audio: z.string().min(1).max(30_000_000), mime: z.string().max(100).default("audio/webm") }), req.body);
-    return { text: await (await import("../../core/voice.ts")).transcribe(app, Buffer.from(b.audio, "base64"), b.mime) };
+    return { text: await (await import("../../kernel/base/media/voice.ts")).transcribe(app, Buffer.from(b.audio, "base64"), b.mime) };
   });
   server.post("/api/voice/tool", async (req) => {
     const b = q(z.object({ name: z.string(), args: z.unknown().optional(), space: z.string().default("personal") }), req.body);
-    return (await import("../../core/voice.ts")).voiceTool(app, who(req), b.space, b.name, b.args ?? {});
+    return (await import("../../kernel/base/media/voice.ts")).voiceTool(app, who(req), b.space, b.name, b.args ?? {});
   });
-  server.get("/api/voice/sessions", async (req) => ({ sessions: (await import("../../core/voice.ts")).listVoiceSessions(app, who(req)) }));
+  server.get("/api/voice/sessions", async (req) => ({ sessions: (await import("../../kernel/base/media/voice.ts")).listVoiceSessions(app, who(req)) }));
   server.post("/api/voice/sessions", async (req) => {
     const b = q(z.object({
       api: z.string().max(20),
@@ -256,12 +256,12 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       startedAt: z.string(),
       transcript: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(20_000) })).max(2000),
     }), req.body);
-    return (await import("../../core/voice.ts")).saveVoiceSession(app, who(req), b);
+    return (await import("../../kernel/base/media/voice.ts")).saveVoiceSession(app, who(req), b);
   });
 
   server.get("/api/ai/decision/report", async (req) => {
     const b = q(z.object({ days: z.coerce.number().int().min(1).max(90).default(30) }), req.query);
-    return (await import("../../core/decision-log.ts")).decisionReport(app, b);
+    return (await import("../../kernel/asks/decision-log.ts")).decisionReport(app, b);
   });
 
   server.post("/api/ai/policy/propose", async req => {
@@ -273,7 +273,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   // Settings → AI → 决策: try a question on the configured decision model.
   server.post("/api/ai/decision/test", async (req) => {
     const b = q(z.object({ provider: z.string().min(1).optional(), model: z.string().default(""), material: z.string().trim().min(1).max(20_000), question: z.string().trim().min(1).max(2000), options: z.array(z.string().trim().min(1).max(200)).max(20).default([]) }), req.body);
-    const { decide } = await import("../../core/decision.ts");
+    const { decide } = await import("../../kernel/asks/decision.ts");
     const started = Date.now();
     const question = b.options.length >= 2
       ? { type: "choice" as const, instructions: b.question, options: Object.fromEntries(b.options.map((o) => [o, o])) }
@@ -307,7 +307,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const { clearOutOfQuota } = await import("../../kernel/agent/backends/capacity.ts");
     clearOutOfQuota(app, `key:${p.id}`);
     forgetRelayErrors(app, p.id);
-    (await import("../../core/decision.ts")).clearDecisionPause(p.id);
+    (await import("../../kernel/asks/decision.ts")).clearDecisionPause(p.id);
     await freshModels(p.id);
     if (p.kind !== "openai-compatible" && p.kind !== "ark") return r;
     // A third party: find its Anthropic-shaped address (Claude Code needs one; Ark's is known) and call the backends' model once.

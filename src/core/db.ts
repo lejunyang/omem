@@ -1,12 +1,12 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { backfillPulledRepositories, PULLED_REPOSITORIES_MIGRATION } from "./pull-repos.ts";
+import { backfillPulledRepositories, PULLED_REPOSITORIES_MIGRATION } from "../kernel/peers/pull-repos.ts";
 import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIGRATION, SITUATION_SPEAKER_MIGRATION, SITUATION_WATCH_MIGRATION } from "../loops/situations/schema.ts";
 import { migrateItemProviders } from "../context/items/provider-schema.ts";
 import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "./file-refs.ts";
-import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../plugins/hook-schema.ts";
+import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../kernel/modules/plugins/hooks/hook-schema.ts";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
-import { noteSync, sqlName } from "./loop-monitor.ts";
+import { noteSync, sqlName } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "./sql-record.ts";
 import { migrateModules } from "../kernel/modules/migrations.ts";
 import { v1To25 } from "../kernel/db/migrations/0001-0025.ts";

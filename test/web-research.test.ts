@@ -4,7 +4,7 @@ import { App } from "../src/core/app.ts";
 import { run, one } from "../src/core/db.ts";
 import { setWebFetchForTests } from "../src/web/http.ts";
 import { setWebKey } from "../src/web/keys.ts";
-import { setKey } from "../src/core/ai-keys.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { webReady, webSettings } from "../src/web/service.ts";
 import { startWebResearch, researchStatus, pollWebResearch } from "../src/web/research.ts";
 import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
@@ -12,7 +12,7 @@ import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { sourceText } from "../src/context/sources/store.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { memberToolAccess } from "../src/auth/tools.ts";
+import { memberToolAccess } from "../src/kernel/identity/tools.ts";
 import { callTool } from "../src/agents/tools.ts";
 const apps: App[] = [];
 function setup(provider = "exa") {

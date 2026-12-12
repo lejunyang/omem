@@ -80,15 +80,15 @@ const probes: Record<string, Probe> = {
     sql: `select s.item_id from item_stages s join item_flows f on f.item_id=s.item_id where state='doing' and f.ended_at is null
         and json_extract(control,'$.runnerDeadline') <= ? and json_extract(control,'$.reported') is not 1
         order by json_extract(control,'$.runnerDeadline') limit 32`, params: ["1765238400000"] },
-  notifications_pushed_at: { from: "src/plugins/notifier.ts",
+  notifications_pushed_at: { from: "src/kernel/modules/plugins/services/notifier.ts",
     sql: "select id,json_extract(context,'$.pushed.at') at from notifications where user_id=? and json_extract(context,'$.pushed.channel')=? order by json_extract(context,'$.pushed.at') desc limit 1", params: ["owner", "lark"] },
   notifications_lark_message: { from: "src/channels/notify-read.ts",
     sql: "select id from notifications where json_extract(context, '$.pushed.messageId') = ? or json_extract(context, '$.larkMessageId') = ?", params: ["m1", "m1"], with: ["notifications_pushed_message"] },
   notifications_pushed_message: { from: "src/channels/notify-read.ts",
     sql: "select id from notifications where json_extract(context, '$.pushed.messageId') = ? or json_extract(context, '$.larkMessageId') = ?", params: ["m1", "m1"], with: ["notifications_lark_message"] },
-  notifications_run: { from: "src/core/decision-log.ts",
+  notifications_run: { from: "src/kernel/asks/decision-log.ts",
     sql: "select outcome,context from notifications where json_extract(context, '$.runId') = ? and user_id = 'owner'", params: ["r1"] },
-  notifications_outcome_pending: { from: "src/core/notify-outcome.ts",
+  notifications_outcome_pending: { from: "src/kernel/asks/notify-outcome.ts",
     sql: `select id, at, read_at, context from notifications indexed by notifications_outcome_pending
     where outcome is null and at < ? and user_id = 'owner'
       and coalesce(json_extract(context, '$.urgency'), '') != 'silent'

@@ -98,7 +98,7 @@ export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile
     for (const m of methods) inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, covered: true });
     return;
   }
-  const { notify } = await import("../../../core/notify.ts");
+  const { notify } = await import("../../asks/notify.ts");
   notify(app, { userId, title: `用你自己的 ${entry.name} 账号`,
     body: `你在 omem 里的对话这次借用的是${nameForOthers(app, OWNER)}的 ${entry.name} 账号。点 ${MY_AI_ACCOUNTS}，登录 ${entry.name}，之后就用你自己的账号和额度。`, link: "#/account" });
 }

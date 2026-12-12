@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { setKey } from "../src/core/ai-keys.ts";
-import { setDecisionFetchForTests } from "../src/core/decision.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { prefilterBatch } from "../src/channels/lark-watch.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { testApp } from "./helpers.ts";

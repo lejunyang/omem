@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DECISION_SCENES } from "../../core/decision-scenes.ts";
+import { DECISION_SCENES } from "../asks/decision-scenes.ts";
 
 /** Agents that can run with an API key (`ai.providers`) instead of the login on this machine. */
 export const AI_KEY_BACKENDS = ["claude", "claude-cli", "codex", "codex-cli", "opencode"] as const;

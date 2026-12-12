@@ -7,7 +7,7 @@ export function pluginCommands(program: Command, open: () => App) {
     .command("list")
     .description("列出插件：来源、版本、是否启用、代码是否已信任")
     .action(async () => {
-      const { loadPlugins, describePlugin } = await import("../../../plugins/registry.ts");
+      const { loadPlugins, describePlugin } = await import("../plugins/registry.ts");
       for (const p of (await loadPlugins(open())).map(describePlugin))
         console.log(`${p.id.padEnd(14)} ${p.enabled ? "启用" : "停用"}  ${p.source === "builtin" ? "内置" : p.linked ? `开发中 ${p.dir}` : p.installed ? p.installed.source : "本地"}${p.version ? ` ${p.version}` : ""}  ${p.trust}
   ${p.name}：${p.description}`);
@@ -25,7 +25,7 @@ export function pluginCommands(program: Command, open: () => App) {
     .command("replay <subscription> <event>")
     .description("重新投递保留期内已失败的插件事件")
     .action(async (subscription, event) => {
-      const { replayPluginEvent } = await import("../../../plugins/event-store.ts");
+      const { replayPluginEvent } = await import("../plugins/hooks/event-store.ts");
       if (!replayPluginEvent(open(), subscription, event)) throw new Error("没有这条失败投递");
       console.log("已重新排队");
     });
@@ -44,9 +44,9 @@ export function pluginCommands(program: Command, open: () => App) {
     .option("--out <dir>", "输出目录，默认 <数据目录>/plugins-out/<id>/；不能写入仓库或正在使用的 plugins/")
     .option("--allow <file>", "允许一个含用户目录路径的包内文件，可重复", (v: string, all: string[]) => [...all, v], [])
     .action(async (o) => {
-      const { packPlugin } = await import("../../../plugins/pack.ts");
+      const { packPlugin } = await import("../plugins/pack.ts");
       const list = (s?: string) => s?.split(",").map((v) => v.trim()).filter(Boolean) ?? [];
-      const { loadPlugins } = await import("../../../plugins/registry.ts");
+      const { loadPlugins } = await import("../plugins/registry.ts");
       const app = open();
       await loadPlugins(app);
       const r = packPlugin(app, { ...o, spaces: o.space, agents: list(o.agents), skills: list(o.skills), rules: list(o.rules), flows: list(o.flows), mcp: list(o.mcp) });
@@ -57,7 +57,7 @@ export function pluginCommands(program: Command, open: () => App) {
     .command("install <source>")
     .description("安装插件：本地目录、npm:包名[@版本] 或 github:owner/repo#tag；不运行安装脚本，带代码的要在设置 → 插件里信任后才运行。包是源码（有 build 脚本、入口文件还没构建）时先列出要运行的命令，你确认后才装依赖并构建")
     .action(async (source: string) => {
-      const { BuildNeeded, installPlugin } = await import("../../../plugins/install.ts");
+      const { BuildNeeded, installPlugin } = await import("../plugins/install.ts");
       const app = open();
       let r;
       try {
@@ -82,7 +82,7 @@ ${Object.entries(plan.scripts).map(([k, v]) => `  ${k}: ${v}`).join("\n")}
     .command("link <dir>")
     .description("开发插件时用：链接这台机器上的插件目录，不复制，改了就重新加载；信任按目录记（之后改代码不用再确认），网页上标“开发中”；只在这台设备上，不随拉取同步")
     .action(async (dir: string) => {
-      const { linkPlugin } = await import("../../../plugins/links.ts");
+      const { linkPlugin } = await import("../plugins/catalog/links.ts");
       const r = await linkPlugin(open(), dir);
       console.log(`${r.again ? "已经链接着" : r.replaced ? "改为链接" : "已链接"} ${r.id} → ${r.dir}
 运行中的 omem 会自己加载它（没在运行就下次启动时）；带代码的在 设置 → 插件 里信任一次，之后改这个目录不用再确认。去掉：omem plugin unlink ${r.id}`);
@@ -91,16 +91,16 @@ ${Object.entries(plan.scripts).map(([k, v]) => `  ${k}: ${v}`).join("\n")}
     .command("unlink <id>")
     .description("去掉 plugin link 的链接（目录本身不动）")
     .action(async (id: string) => {
-      const { unlinkPlugin } = await import("../../../plugins/links.ts");
+      const { unlinkPlugin } = await import("../plugins/catalog/links.ts");
       console.log(unlinkPlugin(open(), id) ? `已去掉 ${id} 的链接；目录没有动，运行中的 omem 会马上卸下它` : `${id} 不是链接的插件`);
     });
   plugin
     .command("remove <id>")
     .description("删除装进来的插件（自己放进数据目录的不删）；链接的插件只去掉链接")
     .action(async (id: string) => {
-      const { removeInstalled } = await import("../../../plugins/install.ts");
-      const { unlinkPlugin } = await import("../../../plugins/links.ts");
-      const { setTrust } = await import("../../../plugins/trust.ts");
+      const { removeInstalled } = await import("../plugins/install.ts");
+      const { unlinkPlugin } = await import("../plugins/catalog/links.ts");
+      const { setTrust } = await import("../plugins/trust.ts");
       const app = open();
       if (unlinkPlugin(app, id)) return console.log(`${id} 是链接的插件：已去掉链接，目录没有动`);
       removeInstalled(app, id);

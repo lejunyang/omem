@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { withAgentPath } from "../../../core/tools.ts";
-import { keyedHome } from "../../../core/ai-keys.ts";
+import { keyedHome } from "../ai/ai-keys.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { listAgentSpecs } from "../prompt/specs.ts";

@@ -8,11 +8,11 @@ import { all, one } from "../../core/db.ts";
 import { saveConfig } from "../../core/config.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
-import { can } from "../../auth/permissions.ts";
-import { readerAccessNow } from "../../auth/chat-readers.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { readerAccessNow } from "../../kernel/identity/chat-readers.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { getSource } from "../../context/sources/store.ts";
-import { categoryStatus } from "../../core/ai-keys.ts";
+import { categoryStatus } from "../../kernel/agent/ai/ai-keys.ts";
 import { registerLarkCaptureRoutes } from "../../adapters/channels/lark/http/capture.ts";
 import { q, who, ownerOnly } from "../../kernel/http/request.ts";
 import { sendStoredFile } from "../../kernel/http/files.ts";
@@ -84,7 +84,7 @@ export function registerRuleOptionsRoutes(server: FastifyInstance, app: App) {
       ops: OPS,
       eventFields: EVENT_FIELDS,
       // The plugin object kinds enabled now: what an “对象状态变化” rule can be about, with their states.
-      objectKinds: (await import("../../plugins/objects.ts")).pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label, statuses: k.statuses, final: k.final })),
+      objectKinds: (await import("../../kernel/modules/plugins/catalog/objects.ts")).pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label, statuses: k.statuses, final: k.final })),
       // omem's own events an “omem 里发生的事” rule can be about (rules/omem-events.ts).
       omemTypes: (await import("../../loops/rules/types.ts")).OMEM_TYPES.map((t) => ({ type: t, label: OMEM_TYPE_LABELS[t] })),
       // omem's bots a meeting rule can bring in ("main" and lark.bots).

@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { audit } from "../auth/permissions.ts";
-import { notify } from "../core/notify.ts";
+import { audit } from "../kernel/identity/permissions.ts";
+import { notify } from "../kernel/asks/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
 import { getRun, setRunOutput } from "../kernel/agent/run/runs.ts";
@@ -384,7 +384,7 @@ function follow(app: App, runId: string, chatId: string, topicId: string | null,
   void (async () => {
     const { resolveThread, addMessage } = await import("../kernel/agent/session/threads.ts");
     const { moveHome } = await import("../kernel/agent/host/home.ts");
-    const { captureSpace } = await import("../core/capture-space.ts");
+    const { captureSpace } = await import("../kernel/identity/capture-space.ts");
     const t = resolveThread(app, { channel: "lark", chatId, topicId: topicId ?? undefined, isGroup: true, title, spaceId: captureSpace(app, chatId), userId: OWNER }).thread;
     // No run on the message: the reply's outcome is followed in the chat (lark_sent), not counted again here.
     addMessage(app, t.id, "assistant", text, null, { mentionReply: runId, larkMessageId: messageId });

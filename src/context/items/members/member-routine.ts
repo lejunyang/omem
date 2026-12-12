@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
-import { ACCOUNT_USE_LABEL, assistOn, ownerAssist, ownerSaysOff, selfAssist, setAssist, todayAtFor } from "../../../core/member-assist.ts";
+import { ACCOUNT_USE_LABEL, assistOn, ownerAssist, ownerSaysOff, selfAssist, setAssist, todayAtFor } from "../../../kernel/identity/member-assist.ts";
 import { findUser, larkOpenIdOf, listUsers, OWNER } from "../../../core/users.ts";
 import { now, zoneMidnight, zonedParts } from "../../../core/util.ts";
 import { MY_AI_ACCOUNTS, accountEntries, loggedIn, type MemberAccountUse } from "../../../kernel/agent/accounts/accounts.ts";

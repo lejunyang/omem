@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { chatMessagesOf, type NoticeFeedback, type NotifyNeed, type NotifyOption } from "../../core/notify.ts";
+import { chatMessagesOf, type NoticeFeedback, type NotifyNeed, type NotifyOption } from "../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 
 /**

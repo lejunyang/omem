@@ -5,7 +5,7 @@ import { disableGitFsmonitor } from "../../core/git.ts";
 import { importDirectoryLocally, syncDirectoryLocally, type ImportReport } from "./import.ts";
 import type { ImportJob, ImportMessage } from "./import-process.ts";
 
-import type { FileParsers } from "../../plugins/formats.ts";
+import type { FileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 
 type Start = { home: string; config: Config; job: ImportJob; list: FileParsers["list"] };
 type ParseReply = { result: Awaited<ReturnType<FileParsers["parse"]>> } | { error: string };

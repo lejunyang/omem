@@ -1,6 +1,6 @@
 import { policyScope, roleGroupProfiles, scopedProfiles, type PolicyScope } from "../prompt/ai-policy.ts";
-import { modelDisplayName } from "../../../core/ai-keys.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { modelDisplayName } from "../ai/ai-keys.ts";
+import { audit } from "../../identity/permissions.ts";
 import { mayUseCredential, selectedCredential } from "../credentials/credentials.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";

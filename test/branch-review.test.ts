@@ -353,7 +353,7 @@ describe("reviewing an existing branch", () => {
     git("checkout", "-q", "main");
     try {
       const { listAsks } = await import("../src/kernel/asks/asks.ts");
-      const { listNotifications } = await import("../src/core/notify.ts");
+      const { listNotifications } = await import("../src/kernel/asks/notify.ts");
       const { isOthersReview } = await import("../src/loops/coding/code.ts");
       const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", task: "评审小王的退款改动", title: "评审：小王的退款改动", fetch: false });
       await exec(r);

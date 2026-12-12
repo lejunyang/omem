@@ -7,10 +7,10 @@ import { recordPrior } from "../src/loops/coding/review/rereview.ts";
 import { offerReviewPublish, refreshThreads, reviewSyncView } from "../src/loops/coding/review/review-sync.ts";
 import { run, all } from "../src/core/db.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { registerObject } from "../src/plugins/objects.ts";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
-import type { ReviewProvider } from "../src/plugins/types.ts";
+import { registerObject } from "../src/kernel/modules/plugins/catalog/objects.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
+import type { ReviewProvider } from "../src/kernel/modules/plugins/types.ts";
 
 let app: ReturnType<typeof testApp>, id: string, item: string;
 let undo: (() => void)[];

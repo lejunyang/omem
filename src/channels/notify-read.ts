@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { markPushed, markReadIds } from "../core/notify.ts";
+import { markPushed, markReadIds } from "../kernel/asks/notify.ts";
 import { readMessageIds } from "./lark-read.ts";
 import { ownerReactionsSeen } from "./lark-feedback.ts";
 

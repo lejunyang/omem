@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import type { App } from "../src/core/app.ts";
-import * as decisions from "../src/core/decision-log.ts";
+import * as decisions from "../src/kernel/asks/decision-log.ts";
 import { zonedParts } from "../src/core/util.ts";
 import { enterWatching } from "../src/context/items/changes/lifecycle.ts";
 import { one, run } from "../src/core/db.ts";

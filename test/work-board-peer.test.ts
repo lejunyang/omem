@@ -5,7 +5,7 @@ import { setupBoardPeers as setup } from "./work-board-peer-fixture.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { now } from "../src/core/util.ts";
-import { savePeers, listPeers } from "../src/core/peers.ts";
+import { savePeers, listPeers } from "../src/kernel/peers/peers.ts";
 import { createApiToken, createUser, pairedTokens } from "../src/core/users.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { importText } from "../src/context/sources/import.ts";

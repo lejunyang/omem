@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { deliveryPlan } from "../../core/notify.ts";
+import { deliveryPlan } from "./notify.ts";
 import type { Ask } from "./asks.ts";
 
 export function askUrgency(app: App, ask: Ask) {

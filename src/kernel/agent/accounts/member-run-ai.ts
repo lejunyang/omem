@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { MEMBER_ACCOUNT_USES, allProfiles, type AgentProfile } from "../../../core/config.ts";
-import { ACCOUNT_USE_LABEL } from "../../../core/member-assist.ts";
+import { ACCOUNT_USE_LABEL } from "../../identity/member-assist.ts";
 import { findThread, type ThreadMessage } from "../session/threads.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
@@ -11,7 +11,7 @@ import { credentialKindsForBackend } from "../credentials/credential-registry.ts
 import { loginMethodsFor } from "./agent-logins.ts";
 import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../../../channels/lark-ai-login.ts";
 import { disabledReason, downReason, excluded, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";
 import { policyReason, type PolicyScope } from "../prompt/ai-policy.ts";
 import { quotaAvoid } from "./quota.ts";

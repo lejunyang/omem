@@ -2,13 +2,13 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/main.ts";
 import { all, run } from "../src/core/db.ts";
-import { ensureDefaultSchedules, listSchedules, triggerSchedule } from "../src/core/scheduler.ts";
+import { ensureDefaultSchedules, listSchedules, triggerSchedule } from "../src/kernel/runs/scheduler.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { coverage, uncovered, runCoverage } from "../src/context/wiki/coverage.ts";
 import * as generation from "../src/context/wiki/generate.ts";
 import { citeCounts } from "../src/context/sources/links/cites.ts";
-import { pullTables } from "../src/core/pull-data.ts";
-import { runPeerCommand } from "../src/core/peer-exec.ts";
+import { pullTables } from "../src/kernel/peers/pull-data.ts";
+import { runPeerCommand } from "../src/kernel/peers/peer-exec.ts";
 import { testApp } from "./helpers.ts";
 import { queryPlan } from "./db-backends.ts";
 

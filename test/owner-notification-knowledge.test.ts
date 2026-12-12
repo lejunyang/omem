@@ -5,11 +5,11 @@ import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts
 import { callTool } from "../src/agents/tools.ts";
 import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
-import { setKey } from "../src/core/ai-keys.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { one, run } from "../src/core/db.ts";
-import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
-import { labelOutcomes } from "../src/core/notify-outcome.ts";
-import { addNotificationSink, listNotifications, notify, QUIET_HANDLED, releaseLater } from "../src/core/notify.ts";
+import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
+import { labelOutcomes } from "../src/kernel/asks/notify-outcome.ts";
+import { addNotificationSink, listNotifications, notify, QUIET_HANDLED, releaseLater } from "../src/kernel/asks/notify.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 

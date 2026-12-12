@@ -150,7 +150,7 @@ export async function manageService(home: string, action: ServiceAction) {
     healthy: h.healthy,
     starting,
     logs: [join(logs, "omem.out.log"), join(logs, "omem.err.log")],
-    autostart: await import("./autostart.ts").then((m) => m.autostartStatus(home)).catch(() => null),
+    autostart: await import("../kernel/base/autostart.ts").then((m) => m.autostartStatus(home)).catch(() => null),
   };
 }
 

@@ -9,7 +9,7 @@ import { runRole } from "../src/kernel/agent/run/runner.ts";
 import { DOUBAO_SCOPES, setDoubaoFetchForTests, saveDoubaoToken } from "../src/agents/doubao.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { createUser } from "../src/core/users.ts";
-import { closeVault, storeConnection } from "../src/auth/vault.ts";
+import { closeVault, storeConnection } from "../src/kernel/identity/vault.ts";
 import * as cli from "../src/kernel/agent/backends/cli.ts";
 import { agentRunError } from "../src/kernel/agent/types.ts";
 import { threadTurn } from "../src/kernel/agent/session/sessions.ts";

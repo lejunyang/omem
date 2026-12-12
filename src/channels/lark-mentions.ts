@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { saveConfig } from "../core/config.ts";
 import { all, one } from "../core/db.ts";
-import { captureSpace } from "../core/capture-space.ts";
+import { captureSpace } from "../kernel/identity/capture-space.ts";
 import { truncate } from "../core/util.ts";
 import { addressed } from "../loops/rules/store.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../loops/mentions/channel.ts";

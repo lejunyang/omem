@@ -1,8 +1,8 @@
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run as sql } from "../../../core/db.ts";
-import { noteHandling } from "../../../core/handling.ts";
-import { notify } from "../../../core/notify.ts";
+import { noteHandling } from "../../../kernel/runs/handling.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { larkOpenIdOf, OWNER } from "../../../core/users.ts";
 import { now, sameJson, truncate } from "../../../core/util.ts";
 import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
@@ -205,9 +205,9 @@ function partialWork(app: App, runId: string): string {
 
 /** The decision model's second opinion on an `answered`; null without one (the fast model is trusted). */
 async function enough(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, results: ProbeResult[], signal: AbortSignal) {
-  const { decisionReady } = await import("../../../core/decision.ts");
+  const { decisionReady } = await import("../../../kernel/asks/decision.ts");
   if (!decisionReady(app)) return null;
-  const { decideScene } = await import("../../../core/decision-log.ts");
+  const { decideScene } = await import("../../../kernel/asks/decision-log.ts");
   try {
     return await decideScene(app, "firstlook", {
       该怎么处理: truncate(input.brief || "（没写）", 3000),
@@ -277,7 +277,7 @@ export async function firstLookRun(ctx: RunContext) {
     if (o.outcome === "answered" && o.by === "model") {
       const d = await enough(app, r, input, messages, o, results, ctx.signal);
       if (d) {
-        const { describeScene } = await import("../../../core/decision-log.ts");
+        const { describeScene } = await import("../../../kernel/asks/decision-log.ts");
         const said = describeScene(d, { yes: "够了", no: "接着查" });
         stages.decision = { taken: d.taken, threshold: d.threshold, probabilities: d.probabilities, said };
         ctx.event("status", { text: `决策模型：${said}` });
@@ -687,7 +687,7 @@ export async function decideCard(app: App, interactionId: string, payload: CardP
     toast = how === "steered" ? "已补充给正在查的这一轮" : "已交给深查";
   } else if (act === "share" && buttons.share) {
     await send.sendLark({ replyTo: payload.replyTo, inThread: true, bot: payload.bot, runId: look.id, purpose: "answer" }, { markdown: payload.share });
-    const { noteHandling } = await import("../../../core/handling.ts");
+    const { noteHandling } = await import("../../../kernel/runs/handling.ts");
     noteHandling(app, { event: payload.replyTo, actor: payload.source === "rule" ? "rule" : "watch", decision: "replied", by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId ?? null, runId: look.id, reason: `${by}按了“发给大家”` });
     buttons = { ...buttons, share: false, dismiss: false };
     note = `${by} ${at} 发给了大家`;
@@ -735,7 +735,7 @@ export function ruleLooksToday(app: App, ruleId: string) {
 export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, extra: { discussion?: string; outputs?: string }) {
   if (!e.chat || !e.message) return null;
   if (ruleLooksToday(app, rule.id) >= RULE_FIRST_LOOKS_PER_DAY) return null;
-  const { captureSpace } = await import("../../../core/capture-space.ts");
+  const { captureSpace } = await import("../../../kernel/identity/capture-space.ts");
   const { createRun } = await import("../../../kernel/agent/run/runs.ts");
   const input: FirstLookInput = {
     source: "rule",

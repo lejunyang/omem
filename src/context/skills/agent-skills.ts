@@ -710,7 +710,7 @@ export async function tickAgentSkills(app: App) {
     const r = sweepAgentSkills(app);
     if (r.removed || r.entries?.some((e) => e.written.length || e.removed.length)) rememberSweep(app, r);
     if (r.adopted.length && !app.config.agentSkills.autoOrganize) {
-      const { notify } = await import("../../core/notify.ts");
+      const { notify } = await import("../../kernel/asks/notify.ts");
       notify(app, { title: `收进了 ${r.adopted.length} 个 Agent 自带的技能`, body: `${r.adopted.slice(0, 30).join("、")}${r.adopted.length > 30 ? " 等" : ""}。已按名称归组，可在 Agent 页 → 技能里调整分组、用途和启用。`, link: "#/agents?tab=skills", urgency: "later" });
     }
     return r;

@@ -6,7 +6,7 @@ import { all, run } from "../../../core/db.ts";
 import { defaultBaseRef, defaultBaseRefAsync, git, gitAsync, resolveRef, submodules } from "../../../core/git.ts";
 import { findSpace, getSpace, updateSpace, type Space } from "../../../core/spaces.ts";
 import { fileParser, parseFileBytes } from "../import.ts";
-import { fileParsers, MAX_INPUT, type FileParsers } from "../../../plugins/formats.ts";
+import { fileParsers, MAX_INPUT, type FileParsers } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { resolveCodeRefs } from "./callgraph.ts";
 import { deleteSource, upsertSource, type SourceKind } from "../store.ts";

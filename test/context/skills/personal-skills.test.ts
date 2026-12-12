@@ -8,7 +8,7 @@ import { findSkill, listSkills, saveAgentSpec, saveSkill, splitFrontmatter } fro
 import { fileHistory } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createApiToken, createUser, OWNER } from "../../../src/core/users.ts";
-import { setAssist } from "../../../src/core/member-assist.ts";
+import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { BROWSER_STEPS_FILE } from "../../../src/remote/browser-steps.ts";
 import { profilesRoot, renameProfile } from "../../../src/remote/profiles.ts";
 import { testApp } from "../../helpers.ts";

@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { adapterPackage, adapterPrefix } from "../src/core/peer-inspect.ts";
-import { peerCommands, runPeerCommand } from "../src/core/peer-exec.ts";
+import { adapterPackage, adapterPrefix } from "../src/kernel/peers/peer-inspect.ts";
+import { peerCommands, runPeerCommand } from "../src/kernel/peers/peer-exec.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";
@@ -32,7 +32,7 @@ describe("read-only peer commands: agents, search, prompt, ide", () => {
     await expect(call("prompt", { space: "personal", agent: "x", role: "coder" })).rejects.toThrow();
     await expect(call("prompt", { space: "没有这个空间" })).rejects.toThrow(/空间不存在/);
     // agent-upgrade: only an installed catalog npm adapter, never an arbitrary package; from the public registry in osdk.toml.
-    expect((await import("../src/core/peer-exec.ts")).publicNpmRegistry(process.cwd())).toMatch(/^https:\/\//);
+    expect((await import("../src/kernel/peers/peer-exec.ts")).publicNpmRegistry(process.cwd())).toMatch(/^https:\/\//);
     await expect(call("agent-upgrade", { id: "../npm" })).rejects.toThrow(/id/);
     await expect(call("agent-upgrade", { id: "codex", version: "latest; rm -rf /" })).rejects.toThrow(/version/);
     await expect(call("agent-upgrade", { id: "cursor" })).rejects.toThrow(/不是目录里带 npm 包的后端/);
@@ -142,7 +142,7 @@ describe("read-only peer commands: agents, search, prompt, ide", () => {
 
 describe("schedule-set", () => {
   it("turns an existing schedule on or off and nothing else", async () => {
-    const { ensureDefaultSchedules, listSchedules } = await import("../src/core/scheduler.ts");
+    const { ensureDefaultSchedules, listSchedules } = await import("../src/kernel/runs/scheduler.ts");
     ensureDefaultSchedules(app);
     const before = listSchedules(app).find((s) => s.id === "dream")!;
     const off = await call("schedule-set", { id: "dream", enabled: false });

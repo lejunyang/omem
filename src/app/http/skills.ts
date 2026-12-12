@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { configSchema, saveConfig } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
 

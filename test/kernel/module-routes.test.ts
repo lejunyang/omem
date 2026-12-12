@@ -5,9 +5,9 @@ import { testApp, testHome } from "../helpers.ts";
 import { callTool } from "../../src/agents/tools.ts";
 import { addTask, getTask, updateTask } from "../../src/loops/coding/tasks/code-tasks.ts";
 import { createRun, stopWorker } from "../../src/kernel/agent/run/runs.ts";
-import { capabilityCatalog, capabilityAccess, isCapability } from "../../src/auth/capabilities.ts";
-import { can, saveRole } from "../../src/auth/permissions.ts";
-import { modulePublicRoutes, ROUTE_RULES } from "../../src/auth/routes.ts";
+import { capabilityCatalog, capabilityAccess, isCapability } from "../../src/kernel/identity/capabilities.ts";
+import { can, saveRole } from "../../src/kernel/identity/permissions.ts";
+import { modulePublicRoutes, ROUTE_RULES } from "../../src/kernel/identity/routes.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createApiToken, createUser } from "../../src/core/users.ts";
 import { extensions, modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
@@ -16,7 +16,7 @@ import type {} from "../../src/kernel/tools/module-hooks.ts";
 import { boot } from "../../src/main.ts";
 import { registeredRoutes, startServer } from "../../src/app/http/server.ts";
 
-declare module "../../src/auth/capabilities.ts" {
+declare module "../../src/kernel/identity/capabilities.ts" {
   interface ModuleCapabilities { "sample.use": true }
 }
 
@@ -24,7 +24,7 @@ const builtin = modules();
 afterEach(() => { setModulesForTests(); syncModules({}); });
 
 describe("模块的权限、接口和工具扩展", () => {
-  it.each(["./src/kernel/modules/host.ts", "./src/auth/capabilities.ts", "./src/kernel/agent/prompt/builtin-roles.ts", "./src/kernel/agent/run/runner.ts", "./src/main.ts"])("原生 Node 从 %s 入口加载时首次同步没有初始化环", (entry) => {
+  it.each(["./src/kernel/modules/host.ts", "./src/kernel/identity/capabilities.ts", "./src/kernel/agent/prompt/builtin-roles.ts", "./src/kernel/agent/run/runner.ts", "./src/main.ts"])("原生 Node 从 %s 入口加载时首次同步没有初始化环", (entry) => {
     expect(execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(entry)}); console.log('loaded')`], { encoding: "utf8", windowsHide: true, timeout: 30_000 }).trim()).toBe("loaded");
   });
   it("假模块开着能用，关闭时撤掉三样且保留授权行，再打开恢复", async () => {

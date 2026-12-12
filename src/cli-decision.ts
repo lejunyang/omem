@@ -1,6 +1,6 @@
 import { Command, InvalidArgumentError } from "commander";
 import type { App } from "./core/app.ts";
-import { DECISION_SCENES, decisionReport, decisionReportText, replayDecisions, type DecisionScene } from "./core/decision-log.ts";
+import { DECISION_SCENES, decisionReport, decisionReportText, replayDecisions, type DecisionScene } from "./kernel/asks/decision-log.ts";
 
 const number = (max: number) => (text: string) => {
   const n = Number(text);

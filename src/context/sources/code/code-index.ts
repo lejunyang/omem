@@ -4,10 +4,10 @@ import { resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { git, gitAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
-import { remoteKey, remoteKeys } from "../../../core/repositories.ts";
+import { remoteKey, remoteKeys } from "../../../kernel/base/repositories.ts";
 import { findSpace, listSpaces, spaceFamily, type Space } from "../../../core/spaces.ts";
 import { HttpError, now } from "../../../core/util.ts";
-import { parserList } from "../../../plugins/formats.ts";
+import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { baselineParserKey, baselineRef, baselineRefAsync, codeIndexConfig, codeIndexState, hasOrigin, hasOriginAsync, patchState, usesBaseline, usesBaselineAsync, workKeyOf } from "./code-baseline.ts";
 
 /**

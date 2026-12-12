@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { estimatedAiTokens } from "../src/core/ai-request.ts";
-import { imageSize, imageTokens, inlineImages } from "../src/core/image-tokens.ts";
+import { estimatedAiTokens } from "../src/kernel/agent/ai/ai-request.ts";
+import { imageSize, imageTokens, inlineImages } from "../src/kernel/base/media/image-tokens.ts";
 
 function png(width: number, height: number, padding = 0) {
   const b = Buffer.alloc(33 + padding, 7);

@@ -3,10 +3,10 @@ import { request, type IncomingMessage, type Server, type ServerResponse } from 
 import type { Socket } from "node:net";
 import { Transform, pipeline } from "node:stream";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
-import { cookies, SESSION_COOKIE } from "../auth/sessions.ts";
+import { cookies, SESSION_COOKIE } from "../kernel/identity/login/sessions.ts";
 import type { App } from "../core/app.ts";
 import { OWNER, userForToken } from "../core/users.ts";
-import { sameOrigin, trustedLocal } from "../server/origin.ts";
+import { sameOrigin, trustedLocal } from "../kernel/http/origin.ts";
 import { getSession, startAssist, viewerAccess } from "./sessions.ts";
 import { grantEndReason } from "./grants.ts";
 

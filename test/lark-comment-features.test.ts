@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { featuresOf, grantedFeatures, larkCommandFeatures, scopesFor } from "../src/auth/features.ts";
+import { featuresOf, grantedFeatures, larkCommandFeatures, scopesFor } from "../src/kernel/identity/features.ts";
 
 it("读评论随“文档与知识库”申请，写评论随“让助手写文档”申请；之前的授权仍算已授权", () => {
   const docs = scopesFor("lark", ["docs"]);

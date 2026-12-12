@@ -3,7 +3,7 @@ import { scheduleIngest } from "../src/kernel/agent/jobs.ts";
 import * as runner from "../src/kernel/agent/run/runner.ts";
 import { __testHandlers, getRun, listRuns, runUser } from "../src/kernel/agent/run/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { forgetReaders } from "../src/auth/chat-readers.ts";
+import { forgetReaders } from "../src/kernel/identity/chat-readers.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";

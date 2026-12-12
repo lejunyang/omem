@@ -6,13 +6,13 @@ import { parseCommandQuota, quotaCommandSchema, readCommandQuota } from "../src/
 import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaPressure, quotaView, refreshLoads, refreshQuota } from "../src/kernel/agent/accounts/quota.ts";
 import { policyBackends, profilesFor } from "../src/kernel/agent/prompt/ai-policy.ts";
 import { acpCatalog } from "../src/kernel/agent/backends/catalog.ts";
-import { pluginBackendSchema } from "../src/plugins/backends.ts";
+import { pluginBackendSchema } from "../src/kernel/modules/plugins/catalog/backends.ts";
 import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, pressureRank, queueReport, releaseRun } from "../src/kernel/agent/backends/capacity.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";
 import { chooseAI } from "../src/kernel/agent/backends/choose-ai.ts";
-import { setKey } from "../src/core/ai-keys.ts";
-import { setDecisionFetchForTests } from "../src/core/decision.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 
 const reset = "2099-01-02T00:00:00.000Z";
 const fixture = { models: [{ id: "Sample-Pro", usage: { percent: 100, reset: Date.parse(reset) / 1000 } }, { id: "sample-small", usage: null }] };

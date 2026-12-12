@@ -2,8 +2,8 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";
-import { can } from "../../../auth/permissions.ts";
-import { sourceVisible } from "../../../auth/visibility.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { homeSpaces, PRIORITY, queueRecheck, yielder } from "../intake/homing.ts";
 
 /**

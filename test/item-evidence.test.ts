@@ -6,7 +6,7 @@ import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { one, run } from "../src/core/db.ts";
-import { listNotifications, notify } from "../src/core/notify.ts";
+import { listNotifications, notify } from "../src/kernel/asks/notify.ts";
 import { deliverDueReminders } from "../src/context/items/reminders.ts";
 import { getItem, itemEvents, upsertItem, reminderSourceRefs } from "../src/context/items/store.ts";
 import { upsertSource, deleteSource } from "../src/context/sources/store.ts";

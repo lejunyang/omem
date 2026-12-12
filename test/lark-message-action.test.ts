@@ -7,15 +7,15 @@ import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { findThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { forgetJsapiTicketForTests, handleMessageAction, jsapiSignature } from "../src/channels/lark-message-action.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { scopesFor } from "../src/auth/features.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { scopesFor } from "../src/kernel/identity/features.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { addressed } from "../src/loops/rules/store.ts";
-import { handlingOf } from "../src/core/handling.ts";
+import { handlingOf } from "../src/kernel/runs/handling.ts";
 import { testApp, writeHomeConfig } from "./helpers.ts";
 
 const OWNER_OPEN = `ou_${"o".repeat(32)}`;

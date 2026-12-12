@@ -10,7 +10,7 @@ import { saveConfig, type Config } from "./core/config.ts";
 import { run } from "./core/db.ts";
 import { desktopControl, installArgs, installSpec, installTool, toolCommand, toolStatus } from "./core/tools.ts";
 import { judgeProject } from "./context/sources/judge.ts";
-import { ensureDefaultSchedules, listSchedules, scheduleLabels } from "./core/scheduler.ts";
+import { ensureDefaultSchedules, listSchedules, scheduleLabels } from "./kernel/runs/scheduler.ts";
 import { doclingScript } from "./context/sources/import.ts";
 import { out, ok } from "./app/setup/output.ts";
 import { setupAgentsSection } from "./app/setup/agents.ts";
@@ -587,7 +587,7 @@ export async function setupInteractive(app: App) {
       out(`  服务没有启动：${(e as Error).message}`);
       return;
     }
-    const auto = await import("./core/autostart.ts");
+    const auto = await import("./kernel/base/autostart.ts");
     if (!auto.autostartStatus(app.home)) {
       const boot = await select({
         message: "开机（登录）后自动启动服务？",

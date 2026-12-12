@@ -2,7 +2,7 @@ import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { normalizeFilters } from "./insights.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { KIND_LABELS, LEAD_OUTCOMES, type NominationKind } from "../../context/wiki/distill.ts";
 

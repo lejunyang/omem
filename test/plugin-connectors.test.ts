@@ -2,11 +2,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { featuresOf } from "../src/auth/features.ts";
-import { loginProvider, setAuthFetchForTests } from "../src/auth/providers.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { featuresOf } from "../src/kernel/identity/features.ts";
+import { loginProvider, setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { createUser } from "../src/core/users.ts";
-import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
+import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "./helpers.ts";
 
 /**

@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { OWNER, personalSpaceId } from "../core/users.ts";
-import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "../core/notify.ts";
+import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "../kernel/asks/notify.ts";
 import { readMessageIds } from "./lark-read.ts";
 import { larkCli } from "./lark-cli.ts";
 import { ownerReactionsSeen } from "./lark-feedback.ts";

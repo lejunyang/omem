@@ -9,7 +9,7 @@ import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { setVisibility } from "../../../../src/auth/visibility.ts";
+import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { testApp } from "../../../helpers.ts";
 
 async function invoke(ctx: ToolContext, name: string, args: unknown) {

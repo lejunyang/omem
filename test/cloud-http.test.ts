@@ -6,9 +6,9 @@ import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders }
 import { once } from "node:events";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { createSession, SESSION_COOKIE } from "../src/auth/sessions.ts";
-import { saveRole } from "../src/auth/permissions.ts";
-import { issueProbeTicket } from "../src/auth/cloud-probe-ticket.ts";
+import { createSession, SESSION_COOKIE } from "../src/kernel/identity/login/sessions.ts";
+import { saveRole } from "../src/kernel/identity/permissions.ts";
+import { issueProbeTicket } from "../src/kernel/identity/login/cloud-probe-ticket.ts";
 import { App } from "../src/core/app.ts";
 import { cloudToolNames, loadConfig, saveConfig } from "../src/core/config.ts";
 import { expect, it, vi } from "vitest";

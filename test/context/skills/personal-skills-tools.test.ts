@@ -9,7 +9,7 @@ import { addMessage, createThread } from "../../../src/kernel/agent/session/thre
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { fileHistory } from "../../../src/core/git.ts";
-import { setAssist } from "../../../src/core/member-assist.ts";
+import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER, personalSpaceId } from "../../../src/core/users.ts";
 import { contentVersion, recordChoice } from "../../../src/context/items/choices.ts";

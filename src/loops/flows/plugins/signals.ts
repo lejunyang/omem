@@ -4,7 +4,7 @@ import { one, run } from "../../../core/db.ts";
 import { now, untilAbort } from "../../../core/util.ts";
 import { materialViews } from "../../../context/items/work/materials.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
-import { flowSignals } from "../../../plugins/process-hooks.ts";
+import { flowSignals } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import type { FlowStage } from "../definitions.ts";
 import { completeBySignal } from "../engine.ts";
 import { getStage, itemFlow, type ItemFlow, type StageRow } from "../store.ts";

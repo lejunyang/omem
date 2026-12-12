@@ -1,9 +1,9 @@
 import type { App } from "../core/app.ts";
-import { featuresOf, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_COPY_SCOPE, scopesFor } from "../auth/features.ts";
-import { featuresOff } from "../auth/connections.ts";
-import { loginProvider } from "../auth/providers.ts";
-import { findConnection } from "../auth/vault.ts";
-import { inQuietHours, notify } from "../core/notify.ts";
+import { featuresOf, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_COPY_SCOPE, scopesFor } from "../kernel/identity/features.ts";
+import { featuresOff } from "../kernel/identity/connections/connections.ts";
+import { loginProvider } from "../kernel/identity/connections/providers.ts";
+import { findConnection } from "../kernel/identity/vault.ts";
+import { inQuietHours, notify } from "../kernel/asks/notify.ts";
 import { HttpError, zonedParts } from "../core/util.ts";
 import { larkActing, larkActor, larkCli, LarkScopeError, onOwnerLoginMissing, OWNER_LOGIN_DOMAINS } from "./lark-cli.ts";
 import { larkOpenIdOf } from "../core/users.ts";
@@ -146,7 +146,7 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
     const actor = larkActing();
     // A colleague's grant (auth/grants.ts) lacks it: dropped, so the next try gives them a fresh link with what is needed.
     if (actor?.userId.startsWith("lark:")) {
-      (await import("../auth/connections.ts")).disconnect(app, actor.userId, "lark");
+      (await import("../kernel/identity/connections/connections.ts")).disconnect(app, actor.userId, "lark");
       throw new HttpError(403, `对方的飞书授权少了 ${scope}：再用 identity=bot 试一次会拿到新的授权链接，发给他重新同意。`);
     }
     if (actor) {
@@ -168,7 +168,7 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
       const have = findConnection(app, actor.userId, "lark")?.scopes ?? [];
       const granted = candidates.find((s) => (!required || feature?.scopes.includes(s)) && have.includes(s));
       if (granted) throw new HttpError(403, `${reason}被飞书拒绝。当前连接已授权 ${granted}，请检查飞书里的资源访问权限。`);
-      const { needConnection } = await import("../auth/connect-wait.ts");
+      const { needConnection } = await import("../kernel/identity/connections/connect-wait.ts");
       const ask = required ?? candidates[0];
       const request = feature && required && (!enabled || scopesFor("lark", [feature.id]).every((s) => s === "offline_access" || enabled.has(s)))
         ? { features: [feature.id], requiredScopes: [required] } : { scopes: [ask] };

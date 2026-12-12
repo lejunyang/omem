@@ -8,7 +8,7 @@ import { saveDoubaoToken } from "../src/agents/doubao.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { feedbackStats, markLarkSent, onLarkReaction, polarityOf, reactionEventsQuiet, recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { checkLarkApp, eventKeys, LARK_BOT_ADDONS } from "../src/channels/lark-setup.ts";
-import { FEATURES } from "../src/auth/features.ts";
+import { FEATURES } from "../src/kernel/identity/features.ts";
 import { onLarkSent, sendLark, setLarkBotClient } from "../src/channels/lark-send.ts";
 import { ownerReactions, reactionsBy } from "../src/channels/notify-gate.ts";
 import { shortcomings, shortcomingsText } from "../src/context/memory/gaps.ts";

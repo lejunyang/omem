@@ -1,14 +1,14 @@
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
 import "../../context/search/asks/asks-backfill.ts";
-import "../../core/holidays.ts";
-import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../../core/message-origins.ts";
+import "../runs/holidays.ts";
+import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../base/message-origins.ts";
 import { labelReplies, replyLine } from "../../loops/chat/reply-outcomes.ts";
 import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../../core/app.ts";
 import type { RuleTrigger } from "../../loops/rules/actions.ts";
 import { one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../asks/notify.ts";
 import { sameJson, sha256, newId, truncate, localStamp } from "../../core/util.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../../context/items/changes/deadline-check.ts";
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../../context/items/members/assigned-sweep.ts";

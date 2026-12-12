@@ -1,4 +1,4 @@
-import { runPredicate, type RunAudience } from "../../../auth/run-scope.ts";
+import { runPredicate, type RunAudience } from "../../../kernel/identity/run-scope.ts";
 import { preCheckOf, type PreCheck } from "../checks/pre-check.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";

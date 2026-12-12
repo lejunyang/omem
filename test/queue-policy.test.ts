@@ -11,13 +11,13 @@ import type { AgentEvent } from "../src/kernel/agent/types.ts";
 import { releaseAll, threadTurn } from "../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
-import { policySchema } from "../src/core/ai-policy-schema.ts";
+import { policySchema } from "../src/kernel/agent/ai/ai-policy-schema.ts";
 import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { cachedProbe, recordModelId, saveProbe } from "../src/loops/improve/probe.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { candidateProfiles, chooseAI } from "../src/kernel/agent/backends/choose-ai.ts";
-import { setKey } from "../src/core/ai-keys.ts";
-import { setDecisionFetchForTests } from "../src/core/decision.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { run } from "../src/core/db.ts";
 
 const fake = (id: string, queued = true) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,

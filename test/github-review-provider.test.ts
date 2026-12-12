@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { githubReview } from "../plugins/github/server.ts";
-import type { PluginConnection, WriteContext } from "../src/plugins/types.ts";
+import type { PluginConnection, WriteContext } from "../src/kernel/modules/plugins/types.ts";
 
 const head = "a".repeat(40);
 const req = { findingId: 7, objectKey:"sample/project#3", anchor:{ head, path:"index.ts", startLine:2, line:4, side:"RIGHT" as const }, body:"修复边界" };

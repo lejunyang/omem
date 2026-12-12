@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { captureChoice, pendingCapture } from "../src/auth/login.ts";
+import { captureChoice, pendingCapture } from "../src/kernel/identity/login/login.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { docCaptureOf, docSkipper, parseDocRule, setDocCapture } from "../src/channels/lark-doc-filter.ts";
 import { captureRecentDocs } from "../src/channels/lark-personal.ts";

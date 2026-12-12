@@ -9,7 +9,7 @@ import { stopRun, createRun, getRun, registerHandler } from "../../../kernel/age
 import { validateExecution, executionArgs } from "../../../kernel/agent/execution.ts";
 import { dailyCapReached, outOfQuotaUntil } from "../../../kernel/agent/backends/capacity.ts";
 import { roleNames, type RoleName } from "../../../core/config.ts";
-import { userBy } from "../../../core/run-trigger.ts";
+import { userBy } from "../../../kernel/runs/run-trigger.ts";
 import { findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
 import { addLocalMaterials, materialsBrief } from "../../../context/items/work/materials.ts";

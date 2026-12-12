@@ -4,7 +4,7 @@ import { get } from "../../../api";
 import { toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import HelpText from "../../../ui/HelpText.vue";
-import { DECISION_SCENES, type DecisionScene, type DecisionReport } from "../../../../../src/core/decision-scenes";
+import { DECISION_SCENES, type DecisionScene, type DecisionReport } from "../../../../../src/kernel/asks/decision-scenes";
 
 const props = defineProps<{ thresholds?: Partial<Record<DecisionScene, number>> }>();
 /** Fewer settled runs than this on one side of a category: its rate says little yet. */
