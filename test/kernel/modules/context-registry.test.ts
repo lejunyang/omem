@@ -165,6 +165,37 @@ describe("context 依赖校验", () => {
 });
 
 describe("context 绑定与测试隔离", () => {
+  it("同 ID 不同槽分别绑定 renderer 和 predicate，专有 payload 类型各自保留", () => {
+    type TaskInput = InjectionInput<"task"> & { title: string };
+    type TurnInput = InjectionInput<"turn"> & { seen: ReadonlySet<string> };
+    const task: InjectionPort<TaskInput> = { mode: "async", render: vi.fn(async input => input.title) };
+    const turn: InjectionPort<TurnInput> = { mode: "sync", render: vi.fn(input => String(input.seen.size)) };
+    const taskPredicate: InjectionPredicate<TaskInput> = vi.fn(input => !!input.title);
+    const turnPredicate: InjectionPredicate<TurnInput> = vi.fn(input => !input.seen.size);
+    registerContextInjection("sample-first", "sample.block", "task", "SampleTaskInput", task);
+    registerContextInjection("sample-second", "sample.block", "turn", "SampleTurnInput", turn);
+    registerContextPredicate("sample-first", "sample.condition", "task", "SampleTaskInput", taskPredicate);
+    registerContextPredicate("sample-second", "sample.condition", "turn", "SampleTurnInput", turnPredicate);
+    expect(contextInjection("sample.block", "task")).toEqual({ owner: "sample-first", inputName: "SampleTaskInput", value: task });
+    expect(contextInjection("sample.block", "turn")).toEqual({ owner: "sample-second", inputName: "SampleTurnInput", value: turn });
+    expect(contextPredicate("sample.condition", "task")?.value).toBe(taskPredicate);
+    expect(contextPredicate("sample.condition", "turn")?.value).toBe(turnPredicate);
+    expect(contextInjection("sample.block", "cold")).toBeUndefined();
+    expect(contextPredicate("sample.condition", "cold")).toBeUndefined();
+    expectTypeOf(contextInjection<"task", TaskInput>("sample.block", "task")!.value.render).parameter(0).toEqualTypeOf<TaskInput>();
+    expectTypeOf(contextPredicate<"turn", TurnInput>("sample.condition", "turn")!.value).parameter(0).toEqualTypeOf<TurnInput>();
+    for (const fn of [task.render, turn.render, taskPredicate, turnPredicate]) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each(["environment", "cold"] as const)("%s 槽在类型和登记时拒绝 async 端口", slot => {
+    const async: InjectionPort<InjectionInput<"task">> = { mode: "async", render: async () => "示例内容" };
+    // @ts-expect-error 同步槽不接受异步端口；同时模拟非类型化调用验证登记边界。
+    expect(() => registerContextInjection("sample-core", "sample.block", slot, "SampleInput", async)).toThrow(new RegExp(`sample.block.*${slot}.*同步.*async`));
+    expect(contextInjection("sample.block", slot)).toBeUndefined();
+    registerContextInjection("sample-core", "sample.block", slot, "SampleInput", { mode: "sync", render: () => "示例内容" });
+    expect(contextInjection("sample.block", slot)?.value.mode).toBe("sync");
+  });
+
   it("同步和异步端口分别声明，只登记不调用端口或 predicate", () => {
     expectTypeOf<InjectionPort<InjectionInput<"environment">>["mode"]>().toEqualTypeOf<"sync">();
     expectTypeOf<InjectionPort<InjectionInput<"cold">>["render"]>().returns.toEqualTypeOf<string>();
@@ -175,17 +206,17 @@ describe("context 绑定与测试隔离", () => {
     type SampleInput = InjectionInput<"task"> & { title: string };
     expectTypeOf<InjectionPort<SampleInput>["render"]>().parameter(0).toEqualTypeOf<SampleInput>();
     expectTypeOf<InjectionPredicate<SampleInput>>().parameter(0).toEqualTypeOf<SampleInput>();
-    const sync: InjectionPort = { mode: "sync", render: vi.fn(() => "示例同步内容") };
-    const async: InjectionPort = { mode: "async", render: vi.fn(async () => "示例异步内容") };
+    const sync: InjectionPort<InjectionInput<"environment">> = { mode: "sync", render: vi.fn(() => "示例同步内容") };
+    const async: InjectionPort<InjectionInput<"task">> = { mode: "async", render: vi.fn(async () => "示例异步内容") };
     const predicate = vi.fn(() => false);
-    registerContextInjection("sample-core", "sample.sync", sync);
-    registerContextInjection("sample-core", "sample.async", async);
-    registerContextPredicate("sample-core", "sample.condition", predicate);
-    expect(contextInjection("sample.sync")).toEqual({ owner: "sample-core", value: sync });
-    expect(contextInjection("sample.async")).toEqual({ owner: "sample-core", value: async });
-    expect(contextPredicate("sample.condition")).toEqual({ owner: "sample-core", value: predicate });
-    expect(contextInjection("missing")).toBeUndefined();
-    expect(contextPredicate("missing")).toBeUndefined();
+    registerContextInjection("sample-core", "sample.sync", "environment", "SampleEnvironmentInput", sync);
+    registerContextInjection("sample-core", "sample.async", "task", "SampleTaskInput", async);
+    registerContextPredicate("sample-core", "sample.condition", "task", "SampleTaskInput", predicate);
+    expect(contextInjection("sample.sync", "environment")).toEqual({ owner: "sample-core", inputName: "SampleEnvironmentInput", value: sync });
+    expect(contextInjection("sample.async", "task")).toEqual({ owner: "sample-core", inputName: "SampleTaskInput", value: async });
+    expect(contextPredicate("sample.condition", "task")).toEqual({ owner: "sample-core", inputName: "SampleTaskInput", value: predicate });
+    expect(contextInjection("missing", "task")).toBeUndefined();
+    expect(contextPredicate("missing", "task")).toBeUndefined();
     validateContextRegistry();
     expect(sync.render).not.toHaveBeenCalled();
     expect(async.render).not.toHaveBeenCalled();
@@ -195,12 +226,12 @@ describe("context 绑定与测试隔离", () => {
   it.each(["sample-core", "sample-other"])("重复端口和 predicate 绑定被拒（提供方 %s）", owner => {
     const port = { mode: "sync" as const, render: () => "示例内容" };
     const predicate = () => true;
-    registerContextInjection("sample-core", "sample.shared", port);
-    registerContextPredicate("sample-core", "sample.shared", predicate);
-    expect(() => registerContextInjection(owner, "sample.shared", { mode: "async", render: async () => "其他内容" })).toThrow(/sample.shared.*两次/);
-    expect(() => registerContextPredicate(owner, "sample.shared", () => false)).toThrow(/sample.shared.*两次/);
-    expect(contextInjection("sample.shared")).toEqual({ owner: "sample-core", value: port });
-    expect(contextPredicate("sample.shared")).toEqual({ owner: "sample-core", value: predicate });
+    registerContextInjection("sample-core", "sample.shared", "task", "SampleTaskInput", port);
+    registerContextPredicate("sample-core", "sample.shared", "task", "SampleTaskInput", predicate);
+    expect(() => registerContextInjection(owner, "sample.shared", "task", "SampleTaskInput", { mode: "async", render: async () => "其他内容" })).toThrow(/sample.shared.*两次/);
+    expect(() => registerContextPredicate(owner, "sample.shared", "task", "SampleTaskInput", () => false)).toThrow(/sample.shared.*两次/);
+    expect(contextInjection("sample.shared", "task")).toEqual({ owner: "sample-core", inputName: "SampleTaskInput", value: port });
+    expect(contextPredicate("sample.shared", "task")).toEqual({ owner: "sample-core", inputName: "SampleTaskInput", value: predicate });
   });
 
   it("清空全部登记后重登结果一致，恢复口找回原表", () => {
@@ -209,8 +240,8 @@ describe("context 绑定与测试隔离", () => {
     const register = () => {
       registerContext("sample-core", [kind("sample.shared")]);
       registerConsumers("sample-loop", [consumer("first")]);
-      registerContextInjection("sample-core", "sample.block", port);
-      registerContextPredicate("sample-core", "sample.condition", predicate);
+      registerContextInjection("sample-core", "sample.block", "task", "SampleTaskInput", port);
+      registerContextPredicate("sample-core", "sample.condition", "task", "SampleTaskInput", predicate);
     };
     register();
     const previous = contextDeclarations();
@@ -221,22 +252,22 @@ describe("context 绑定与测试隔离", () => {
       expect(contextConsumers()).toEqual([]);
       expect(contextKindsForTool("sample_read")).toEqual([]);
       expect(contextKindsForTool("sample_write")).toEqual([]);
-      expect(contextInjection("sample.block")).toBeUndefined();
-      expect(contextPredicate("sample.condition")).toBeUndefined();
+      expect(contextInjection("sample.block", "task")).toBeUndefined();
+      expect(contextPredicate("sample.condition", "task")).toBeUndefined();
       register();
       expect(contextDeclarations()).toEqual(previous);
       expect(contextConsumers()).toEqual(previousConsumers);
       expect(contextKindsForTool("sample_read")).toEqual(["sample.shared"]);
-      expect(contextInjection("sample.block")?.value).toBe(port);
-      expect(contextPredicate("sample.condition")?.value).toBe(predicate);
+      expect(contextInjection("sample.block", "task")?.value).toBe(port);
+      expect(contextPredicate("sample.condition", "task")?.value).toBe(predicate);
       expect(validateContextRegistry).not.toThrow();
       registerContext("sample-core", [kind("sample.temporary")]);
     } finally { restorePrevious(); }
     expect(contextDeclarations()).toEqual(previous);
     expect(contextConsumers()).toEqual(previousConsumers);
     expect(contextKindsForTool("sample_read")).toEqual(["sample.shared"]);
-    expect(contextInjection("sample.block")?.value).toBe(port);
-    expect(contextPredicate("sample.condition")?.value).toBe(predicate);
+    expect(contextInjection("sample.block", "task")?.value).toBe(port);
+    expect(contextPredicate("sample.condition", "task")?.value).toBe(predicate);
   });
 });
 

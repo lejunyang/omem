@@ -1,9 +1,11 @@
 // 声明与绑定的进程级登记表。本期没有启动读取方，只导入类型。
-import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, LegacyInjection, InjectionPort, InjectionPredicate } from "./context-types.ts";
+import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, LegacyInjection, InjectionInput, InjectionPort, InjectionPredicate, Slot } from "./context-types.ts";
 
 type RegisteredContext = { owner: string; declaration: ContextDeclaration<Injection | LegacyInjection> };
 type RegisteredConsumer = { owner: string; consumer: ConsumerDeclaration };
-type Binding<T> = { owner: string; value: T };
+type Binding<T> = { owner: string; inputName: string; value: T };
+// 登记表容纳不同提供方的专有输入；读取时由提供方指定完整 payload 类型。
+type StoredPort = { mode: "sync" | "async"; render: (input: never) => string | Promise<string> };
 type ToolKinds = { read: Set<ContextId>; write: Set<ContextId> };
 
 function emptyRegistry() {
@@ -11,8 +13,8 @@ function emptyRegistry() {
     contexts: new Map<ContextId, RegisteredContext>(),
     consumers: new Map<string, RegisteredConsumer>(),
     tools: new Map<string, ToolKinds>(),
-    injections: new Map<string, Binding<InjectionPort>>(),
-    predicates: new Map<string, Binding<InjectionPredicate>>(),
+    injections: new Map<string, Map<Slot, Binding<StoredPort>>>(),
+    predicates: new Map<string, Map<Slot, Binding<InjectionPredicate<never>>>>(),
   };
 }
 let registry = emptyRegistry();
@@ -84,19 +86,44 @@ export function validateContextRegistry(): void {
   for (const { declaration } of registry.contexts.values()) visit(declaration, []);
 }
 
-/** 绑定 ID 与声明引用的 ID 一致；本期只保存，不调用或校验实现。 */
-export function registerContextInjection(owner: string, id: string, port: InjectionPort): void {
-  if (registry.injections.has(id)) throw new Error(`context 注入端口 ${id} 绑定了两次（提供方 ${owner}）`);
-  registry.injections.set(id, { owner, value: port });
+function registerBinding<T>(table: Map<string, Map<Slot, Binding<T>>>, label: string,
+  owner: string, id: string, slot: Slot, inputName: string, value: T): void {
+  let slots = table.get(id);
+  if (slots?.has(slot)) throw new Error(`context ${label} ${id} 槽 ${slot} 绑定了两次（提供方 ${owner}）`);
+  if (!slots) {
+    slots = new Map();
+    table.set(id, slots);
+  }
+  slots.set(slot, { owner, inputName, value });
 }
 
-export function registerContextPredicate(owner: string, id: string, predicate: InjectionPredicate): void {
-  if (registry.predicates.has(id)) throw new Error(`context predicate ${id} 绑定了两次（提供方 ${owner}）`);
-  registry.predicates.set(id, { owner, value: predicate });
+/** 每个声明槽单独绑定，专有输入由提供方定义。 */
+export function registerContextInjection<S extends Slot, I extends InjectionInput<S>>(
+  owner: string, injectionId: string, slot: S, inputName: string, port: InjectionPort<I>,
+): void {
+  if ((slot === "environment" || slot === "cold") && port.mode === "async") {
+    throw new Error(`context 注入端口 ${injectionId} 槽 ${slot} 必须同步，不能绑定 async 端口`);
+  }
+  registerBinding(registry.injections, "注入端口", owner, injectionId, slot, inputName, port);
 }
 
-export const contextInjection = (id: string): Binding<InjectionPort> | undefined => registry.injections.get(id);
-export const contextPredicate = (id: string): Binding<InjectionPredicate> | undefined => registry.predicates.get(id);
+export function registerContextPredicate<S extends Slot, I extends InjectionInput<S>>(
+  owner: string, predicateId: string, slot: S, inputName: string, predicate: InjectionPredicate<I>,
+): void {
+  registerBinding(registry.predicates, "predicate", owner, predicateId, slot, inputName, predicate);
+}
+
+export function contextInjection<S extends Slot, I extends InjectionInput<S> = InjectionInput<S>>(
+  id: string, slot: S,
+): Binding<InjectionPort<I>> | undefined {
+  return registry.injections.get(id)?.get(slot) as Binding<InjectionPort<I>> | undefined;
+}
+
+export function contextPredicate<S extends Slot, I extends InjectionInput<S> = InjectionInput<S>>(
+  id: string, slot: S,
+): Binding<InjectionPredicate<I>> | undefined {
+  return registry.predicates.get(id)?.get(slot) as Binding<InjectionPredicate<I>> | undefined;
+}
 
 /** 测试清空全部登记；返回恢复口，放在测试的 finally / afterEach 中调用。 */
 export function clearContextRegistryForTests(): () => void {
