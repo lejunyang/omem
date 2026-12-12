@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 691,
+      "count": 693,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -140,6 +140,7 @@
         "src/context/items/changes/deadline-check.ts": 1,
         "src/context/items/changes/expiry.ts": 3,
         "src/context/items/changes/lifecycle.ts": 13,
+        "src/context/items/changes/proposal-provider.ts": 2,
         "src/context/items/choices.ts": 1,
         "src/context/items/members/assigned-sweep.ts": 5,
         "src/context/items/members/member-work.ts": 3,

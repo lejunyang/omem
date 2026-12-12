@@ -23,12 +23,14 @@ const select = `select p.*,i.space_id item_space,r.user_id run_user from item_up
 function visibility(app: App, caller: ProposalCaller) {
   const access = capabilityAccess(app, caller.userId), scope = accessibleSpaces(app, caller.userId);
   const where = ["(p.user_id=? or ?=1)"], params: SqlParams = [caller.userId, access.active && access.preset === "owner" ? 1 : 0];
-  const readable = access.range("items.view", true);
-  if (readable !== null) { where.push("i.space_id in (select value from json_each(?))"); params.push(JSON.stringify(readable)); }
-  if (scope !== null) {
-    where.push("p.from_space in (select value from json_each(?))", "i.space_id in (select value from json_each(?))");
-    params.push(JSON.stringify(scope), JSON.stringify(scope));
-  }
+  const restrict = (column: string, spaces: string[] | null) => {
+    if (spaces === null) return;
+    where.push(spaces.length ? `${column} in (${spaces.map(() => "?").join(",")})` : "1=0");
+    params.push(...spaces);
+  };
+  restrict("i.space_id", access.range("items.view", true));
+  restrict("p.from_space", scope);
+  restrict("i.space_id", scope);
   return { where, params, scope };
 }
 function adapt(row: Row): Proposal {
