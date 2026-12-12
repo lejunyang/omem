@@ -8,7 +8,7 @@ import { applyOverlay, isBuiltinRole, parseRoleText, roleOverlay, roleOverrideTe
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { contentVersion } from "../../items/choices.ts";
 import { applyProposal, rejectProposal } from "./apply.ts";
-import { canReadProfileDetails, PROPOSAL_DAYS, proposalContent, type ProposalKind as ProfileKind } from "./store.ts";
+import { canReadProfileDetails, proposalExpiresAt, proposalContent, type ProposalKind as ProfileKind } from "./store.ts";
 
 type Row = {
   id: string; target: string; kind: Exclude<ProfileKind, "share">; title: string; body: string; reason: string;
@@ -45,7 +45,7 @@ function proposal(row: Row, caller: ProposalCaller): Proposal {
     evidence: { refs: [] }, state: row.status, nativeState: row.status,
     version: contentVersion(JSON.stringify([row.target, row.kind, row.title, row.body, row.reason, row.status, row.created_at, row.resolved_at, row.resolved_by])),
     decision: { action: "agents.manage" }, decided: by && row.resolved_at ? { by, at: row.resolved_at } : null,
-    expiresAt: new Date(Date.parse(row.created_at) + PROPOSAL_DAYS * 86400_000).toISOString(), undoUntil: null,
+    expiresAt: proposalExpiresAt(row.created_at), undoUntil: null,
     resultRefs: row.status === "applied" ? [row.kind === "skill" ? `skill:${content.name}` : `${isBuiltinRole(row.target) ? "role" : "agent"}:${row.target}`] : [],
     createdAt: row.created_at,
   };

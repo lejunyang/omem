@@ -2,15 +2,12 @@ import type { App } from "../../../core/app.ts";
 import { all, run, withinTx } from "../../../core/db.ts";
 import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { closeShareReview, remindShareReview } from "../../../context/skills/share/apply.ts";
-import { PROPOSAL_DAYS } from "../../../context/profiles/proposals/store.ts";
-export { PROPOSAL_DAYS } from "../../../context/profiles/proposals/store.ts";
+import { PROPOSAL_DAYS, proposalExpiresAt } from "../../../context/profiles/proposals/store.ts";
+export { PROPOSAL_DAYS, proposalExpiresAt } from "../../../context/profiles/proposals/store.ts";
 
 /** The owner hears about it this many days before. */
 export const PROPOSAL_NOTICE_DAYS = 2;
 
-export function proposalExpiresAt(createdAt: string) {
-  return new Date(Date.parse(createdAt) + PROPOSAL_DAYS * 86400_000).toISOString();
-}
 
 /**
  * Nightly: pending proposals older than 14 days become "expired" (they can be proposed again by a
