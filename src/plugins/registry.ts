@@ -1,9 +1,7 @@
 import { disabledPluginModule, pluginSpecSource } from "../kernel/agent/plugin-specs.ts";
 import { onModuleSync } from "../kernel/modules/sync.ts";
 import { describeTelemetry, telemetrySubscriptions } from "./telemetry.ts";
-import { telemetryDeclaration } from "./telemetry-schema.ts";
-import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { authFetch, loginProvider, registerLoginProvider } from "../auth/providers.ts";
 import { registerAuthenticator } from "../auth/authenticators.ts";
 import { registerAgentLogin } from "../agents/agent-logins.ts";
@@ -11,7 +9,6 @@ import { registerCredential } from "../agents/credential-registry.ts";
 import { loginEnvSchema } from "../core/protected-commands.ts";
 import { toolCredentialContext } from "../agents/credentials.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../agents/catalog.ts";
-import { pluginBackendSchema } from "./backends.ts";
 import { replaceSubscriptions } from "./event-store.ts";
 import { registerProcessHooks, rememberGateScopes, subscriptions } from "./process-hooks.ts";
 import { registerFeatures } from "../auth/features.ts";
@@ -24,175 +21,38 @@ import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { saveConfig } from "../core/config.ts";
-import { one, run } from "../core/db.ts";
-import { commitLibrary } from "../core/git.ts";
+import { run } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { asActing } from "../rules/acting.ts";
 import { HttpError } from "../core/util.ts";
-import { agentSpecSchema, canUpdateSeededSkill, setPluginSpecSource, splitFrontmatter, type AgentSpec } from "../agents/specs.ts";
-import { CORE_TOOLS, TOOL_GROUPS, expandTools } from "../agents/tool-help.ts";
-import { registerTool, saveSourceFor, toolList, unregisterTools, watchesFor } from "../agents/tools.ts";
+import { setPluginSpecSource } from "../agents/specs.ts";
+import { CORE_TOOLS, TOOL_GROUPS } from "../agents/tool-help.ts";
+import { registerTool, saveSourceFor, unregisterTools, watchesFor } from "../agents/tools.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { platformList, registerPlatform } from "./platforms.ts";
 import { pluginObjectKinds, registerObject, withObjectActions } from "./objects.ts";
 import { describeHooks, registerHook } from "./hooks.ts";
 import { htmlToMarkdown } from "../sources/html.ts";
 import { blockTool, materialSpaceScope, pluginContext, type PluginEnv } from "./blocks.ts";
-import { ensureService, serviceSchema, stopPluginServices, streamSchema } from "./services.ts";
-import { pluginSettings, savePluginSettings, settingFieldSchema } from "./settings.ts";
+import { ensureService, stopPluginServices } from "./services.ts";
+import { pluginSettings, savePluginSettings } from "./settings.ts";
 import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
 import { startSandbox } from "./sandbox.ts";
 import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../auth/tools.ts";
 import { audit } from "../auth/permissions.ts";
 import { importFresh } from "./fresh-import.ts";
 import { installInfo } from "./install.ts";
-import { broughtBy, seedContributions, pluginMcpSchema } from "./contributions.ts";
-import { pluginSpaceSchema, pluginSpaces, ensurePluginSpaces, describeSpaces } from "./spaces.ts";
-import { registerPluginChannel, type ChannelState } from "./channels.ts";
-import { checkSlot, type SlotEntry } from "./slots.ts";
+import { broughtBy, seedContributions } from "./contributions.ts";
+import { ensurePluginSpaces, describeSpaces } from "./spaces.ts";
+import { registerPluginChannel } from "./channels.ts";
+import { checkSlot } from "./slots.ts";
 import { readLinks } from "./links.ts";
 import { needConnection, needOutsideAccess } from "../auth/connect-wait.ts";
 import type { AccessNeed, PluginApi, PluginBlock, PluginRegister, PluginSourceInput, PluginTool } from "./types.ts";
-/**
- * Plugins (docs/v2/plugins.md): a directory with plugin.yaml, agent specs, skills, an optional
- * server.ts (tools and content blocks), services and an optional page. Built-in ones live in the
- * package's plugins/ (pages built to web/dist/plugins/<id>/); the owner's own in <data>/plugins/,
- * where code (server.ts, services) runs only once the owner has trusted it (trust.ts), and again
- * after every change to it. The host never branches on a plugin's name: what a plugin may do is
- * what its manifest declares.
- */
-const ID = /^[a-z][a-z0-9]{1,23}$/;
-const SPEC = /^[a-z0-9][a-z0-9-]{0,30}$/;
+import { manifestSchema, type PluginManifest, type LoadedPlugin } from "../kernel/modules/plugins/manifest.ts";
+import { readSpecs, seedSkills } from "../kernel/modules/plugins/profiles.ts";
 
-export const manifestSchema = z.object({
-  id: z.string().regex(ID, "插件 id 只能用小写字母和数字，字母开头，2–24 个字符"),
-  name: z.string().min(1),
-  description: z.string().default(""),
-  /** Shown in settings → 插件; an installed package's own version wins (install.ts). */
-  version: z.string().optional(),
-  /**
-   * The server file when it is not server.ts / .js / .mjs at the top: a build's output (`dist/server.js`).
-   * Not under the directories the trust hash leaves out (trust.ts), so a change to it needs trust again.
-   */
-  server: z
-    .string()
-    .regex(/^(?![\\/])(?!.*\.\.)[\w./-]+\.(ts|js|mjs)$/, "server 写插件目录里的相对路径（.ts、.js 或 .mjs）")
-    .refine((f) => !/^(\.\/)?(web|agents|skills|node_modules|\.git)\//.test(f), "server 不能放在 web/、agents/、skills/、node_modules/ 里（信任不核对这些目录）")
-    .optional(),
-  /** The nav icon: a name from web/src/lib/icons.ts, or an .svg in the page's directory (web/, or web/public/ for a built page). */
-  icon: z.string().regex(/^([a-z][a-z0-9-]*|[\w./-]+\.svg)$/, "图标写图标名，或页面目录里的 .svg 文件").default("box"),
-  space: pluginSpaceSchema.optional(),
-  spaces: z.array(pluginSpaceSchema).default([]),
-  agents: z.array(z.string().regex(SPEC)).default([]),
-  skills: z.array(z.string()).default([]),
-  cloudIdentity: z.object({
-    command: z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "凭据命令须写在一行"),
-    authenticator: z.string().regex(/^[a-z][a-z0-9-]{1,80}$/),
-    commands: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/)).max(50).optional(),
-  }).strict().optional(),
-  rules: z.array(z.string().regex(SPEC)).default([]),
-  /** Flow definitions (`flows/<id>.yaml`), added to the owner's flows when they have none of that id (contributions.ts). */
-  flows: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "流程 id 只能用小写字母、数字和连字符，最长 48 字符")).default([]),
-  mcp: z.record(z.string().regex(SPEC), pluginMcpSchema).default({}),
-  backends: z.array(pluginBackendSchema).max(20).default([]).refine(v => new Set(v.map(e => e.id)).size === v.length, "后端 id 不能重复"),
-  /** Host tools the plugin's agents may use, besides its own and the plugin tools (plugin_query, ask_user, show…). */
-  tools: z.array(z.string()).default([]),
-  page: z.object({ title: z.string() }).optional(),
-  /**
-   * Its page may hold a voice conversation (docs/v2/plugins.md, “语音”): the shell takes the microphone
-   * and connects to the voice model (settings → AI → 语音) with the plugin's instructions, no tools.
-   */
-  voice: z.boolean().default(false),
-  settings: z.array(settingFieldSchema).default([]),
-  /** Processes the plugin keeps running (services.ts); code, so a data-directory plugin needs trust. */
-  services: z.array(serviceSchema).default([]),
-  /** WebSockets to a service that the plugin's page may open (through the shell, as the owner). */
-  streams: z.array(streamSchema).default([]),
-  /** Platforms its tools act on as the person using them (docs/v2/multi-user.md, “插件扩展”): the page says when one is not connected. */
-  connectors: z.array(z.object({ provider: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/), features: z.array(z.string()).default([]) })).default([]),
-  /**
-   * What its code will do, shown before the owner trusts it (docs/v2/plugins.md, “第三方插件”): tools that
-   * write, connectors and platform packs it registers. Enforced for plugins in the data directory: code that
-   * registers more than declared is refused.
-   */
-  permissions: z
-    .object({
-      telemetry: telemetryDeclaration.optional(),
-      events: z.array(z.enum(["item.status", "item.created", "review.finished", "finding.decision", "finding.resolution", "finding.thread"])).default([]),
-      flow: z.object({ gate: z.boolean().optional(), run: z.boolean().optional(), signal: z.boolean().optional() }).strict().optional(),
-      notify: z.object({ deliver: z.boolean().default(false), ask: z.boolean().default(false) }).optional(),
-      sourceParser: z.boolean().default(false),
-      wikiPageKind: z.boolean().default(false),
-      reviewProvider: z.boolean().default(false),
-      itemProvider: z.boolean().default(false),
-      retriever: z.boolean().default(false),
-      reranker: z.boolean().default(false),
-      embedder: z.boolean().default(false),
-      metricProvider: z.boolean().default(false),
-      /** CI status of pushed commits (`api.ciProvider`, agents/code-ci.ts). */
-      ciProvider: z.boolean().default(false),
-      write: z.boolean().default(false),
-      connectors: z.array(z.string()).default([]),
-      platforms: z.array(z.string()).default([]),
-      authenticators: z.array(z.string()).default([]),
-      /** Backends it brings a login method for (`api.agentLogin`, docs/v2/agent-accounts.md §6): it writes credentials into members' account folders. */
-      credential: z.boolean().default(false),
-      agentLogin: z.array(z.string()).default([]),
-    })
-    .default({ events: [], sourceParser: false, wikiPageKind: false, reviewProvider: false, itemProvider: false, metricProvider: false, ciProvider: false, retriever: false, reranker: false, embedder: false, write: false, connectors: [], platforms: [], authenticators: [], credential: false, agentLogin: [] }),
-}).refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
-  .refine((m) => m.agents.every((n) => `${m.id}-${n}`.length <= 48), "档案加插件前缀后最多 48 个字符")
-  .superRefine((m, ctx) => {
-    if (m.cloudIdentity && (!m.cloudIdentity.authenticator.startsWith(m.id + "-") || !m.permissions.authenticators.includes(m.cloudIdentity.authenticator)))
-      ctx.addIssue({ code: "custom", path: ["cloudIdentity", "authenticator"], message: "云端身份须由本插件声明的 authenticator 识别" });
-    for (const entry of m.permissions.telemetry?.sendsTo ?? []) {
-      if (!entry.startsWith("setting:")) continue;
-      const field = m.settings.find(f => f.key === entry.slice(8));
-      if (!field || field.secret || !["text", "select"].includes(field.type))
-        ctx.addIssue({ code: "custom", path: ["permissions", "telemetry", "sendsTo"], message: `${entry} 须引用本插件的非密钥字符串设置` });
-    }
-    const spaces = pluginSpaces(m);
-    if (new Set(spaces.map((s) => s.id)).size !== spaces.length) ctx.addIssue({ code: "custom", message: "space 和 spaces 的空间 id 不能重复" });
-    for (const s of spaces) for (const skill of s.skills ?? [])
-      if (!m.skills.includes(skill)) ctx.addIssue({ code: "custom", message: `空间 ${s.id} 的技能 ${skill} 不在本包中` });
-  });
-export type PluginManifest = z.infer<typeof manifestSchema>;
-
-export type LoadedPlugin = {
-  manifest: PluginManifest;
-  dir: string;
-  /** builtin: ships with omem; data: the owner's, in <data>/plugins, or linked from a directory on this machine (`linked`). */
-  source: "builtin" | "data";
-  /** `omem plugin link`: read where it is, not copied; trusted by directory; this device only (links.ts). */
-  linked: boolean;
-  /**
-   * Whether its code runs: builtin; none (a data plugin without code); trusted; or, for a data
-   * plugin with code the owner has not confirmed (yet, or since it changed), required / changed.
-   */
-  trust: "builtin" | "none" | "trusted" | "required" | "changed";
-  /** The owner turned it off (config plugins.disabled): no code, agents, page or nav entry. */
-  enabled: boolean;
-  specs: AgentSpec[];
-  /** Tools the plugin registered; `page` ones its page may call. */
-  tools: { name: string; page: boolean; write: boolean; approval: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
-  /** The tool groups its tools went into (groupTools), emptied or dropped when it unloads. */
-  groups: string[];
-  /** Connectors and platform packs its code registered, for the permissions it shows. */
-  providers: string[];
-  platforms: string[];
-  /** Login methods for members' AI accounts its code registered (`<backend>:<id>`). */
-  logins: string[];
-  blocks: Map<string, PluginBlock>;
-  /** Where its display blocks show on omem's own pages (api.slot, slots.ts). */
-  slots: SlotEntry[];
-  /** Undo what api.connector registered (providers and their features). */
-  connectors: (() => void)[];
-  channels: ChannelState[];
-  env: PluginEnv;
-};
-
-/** Every plugin's agents may use these, whatever the manifest lists (questions and views show on the plugin's page). */
-export const PLUGIN_TOOLS = ["plugin_query", "plugin_put", "ask_user", "wait_answer", "show"];
+export { manifestSchema, type PluginManifest, type LoadedPlugin, PLUGIN_TOOLS } from "../kernel/modules/plugins/manifest.ts";
 
 const plugins = new Map<string, LoadedPlugin>();
 
@@ -696,93 +556,7 @@ onModuleSync(() => {
   for (const [id, p] of plugins) if (disabledPluginModule(id)) dropPlugin(id, p);
 });
 
-function readSpecs(p: LoadedPlugin): AgentSpec[] {
-  const { manifest } = p;
-  if (!p.enabled) return [];
-  const allowed = new Set([...expandTools(manifest.tools), ...p.tools.map((t) => t.name), ...PLUGIN_TOOLS]);
-  const known = new Set(toolList().map((t) => t.name));
-  for (const t of allowed) if (!known.has(t)) console.warn(`[omem] 插件 ${manifest.id} 声明了不存在的工具 ${t}`);
-  return manifest.agents.map((n) => {
-    const file = join(p.dir, "agents", `${n}.md`);
-    if (!existsSync(file)) throw new Error(`插件 ${manifest.id} 缺少档案 agents/${n}.md`);
-    const { meta, body } = splitFrontmatter(readFileSync(file, "utf8"));
-    const listed = Array.isArray(meta.tools) ? expandTools(meta.tools as string[]) : null;
-    for (const t of listed ?? []) if (!allowed.has(t)) console.warn(`[omem] 插件 ${manifest.id} 的档案 ${n} 用了清单之外的工具 ${t}，已忽略`);
-    const spec = agentSpecSchema.parse({
-      ...meta,
-      name: `${manifest.id}-${n}`,
-      plugin: manifest.id,
-      space: meta.space ?? manifest.space?.id,
-      tools: (listed ?? [...allowed]).filter((t) => allowed.has(t) && known.has(t)),
-      skills: meta.skills ?? manifest.skills,
-      // Only the servers the plugin brings: the owner's own (and their credentials) are not a plugin's to name.
-      mcpServers: Array.isArray(meta.mcpServers) ? meta.mcpServers.filter((n: string) => manifest.mcp[n]).map((n: string) => `${manifest.id}-${n}`) : [],
-    });
-    return { ...spec, prompt: body };
-  });
-}
-
 setPluginSpecSource(pluginSpecSource(plugins));
-
-/** Both copies of a skill, file names and bytes: what decides whether the library copy can be refreshed. */
-function skillSignature(pkg: string, mine: string) {
-  const h = createHash("sha256");
-  for (const [side, root] of [["p", pkg], ["m", mine]] as const) {
-    const walk = (rel: string) => {
-      for (const e of readdirSync(join(root, rel), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        const r = join(rel, e.name);
-        if (e.isDirectory()) walk(r);
-        else if (e.isFile()) h.update(`${side}\0${r}\0`).update(readFileSync(join(root, r))).update("\0");
-      }
-    };
-    walk("");
-  }
-  return h.digest("hex");
-}
-
-/**
- * Seed missing skills and refresh the copies this plugin seeded that nobody edited since. Refreshing
- * needs a built-in or trusted plugin (its trust covers the skill files); a plugin whose code changed
- * without a new confirmation, or a pack without code, only fills in what is missing.
- *
- * Whether a changed copy is still the plugin's asks the library's git history file by file (a second or
- * more per skill on a large library), and a plugin with hundreds of skills did that on every reload,
- * holding up everything else for 20 seconds. A copy found not refreshable is remembered by what both
- * copies hold, so the next reload asks git only about skills whose files changed on either side.
- */
-function seedSkills(app: App, p: LoadedPlugin) {
-  const added: string[] = [];
-  const updated: string[] = [];
-  const origin = `skills of plugin ${p.manifest.id}: `;
-  const refresh = p.source === "builtin" || p.trust === "trusted";
-  const key = `plugin_skills_kept:${p.manifest.id}`;
-  let kept: Record<string, string> = {};
-  try { kept = JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "{}"); } catch { kept = {}; }
-  const keep: Record<string, string> = {};
-  for (const name of p.manifest.skills) {
-    const src = join(p.dir, "skills", name, "SKILL.md");
-    const dest = join(app.libraryDir, "_skills", name);
-    if (!existsSync(src)) continue;
-    const exists = existsSync(join(dest, "SKILL.md"));
-    if (exists && !refresh) continue;
-    if (exists) {
-      const signature = skillSignature(dirname(src), dest);
-      if (kept[name] === signature) { keep[name] = signature; continue; }
-      if (!canUpdateSeededSkill(app, name, dirname(src),
-        msg => ["omem: add " + origin, "omem: update " + origin].some(prefix => msg.startsWith(prefix) && msg.slice(prefix.length).split(", ").includes(name)))) {
-        keep[name] = signature;
-        continue;
-      }
-    }
-    mkdirSync(dest, { recursive: true });
-    // The files themselves, never what a link in the plugin points at (anything on this machine).
-    cpSync(dirname(src), dest, { recursive: true, filter: (from) => !lstatSync(from).isSymbolicLink() });
-    (exists ? updated : added).push(name);
-  }
-  if (added.length) commitLibrary(app.libraryDir, `omem: add ${origin}${added.join(", ")}`, added.map(name => `_skills/${name}`));
-  if (updated.length) commitLibrary(app.libraryDir, `omem: update ${origin}${updated.join(", ")}`, updated.map(name => `_skills/${name}`));
-  if (refresh) run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(keep));
-}
 
 /**
  * Load (once per process) and set up for this library: space, skills. Built-in plugins first; a
