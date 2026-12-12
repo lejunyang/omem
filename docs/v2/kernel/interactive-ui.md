@@ -11,7 +11,7 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
 | 机制 | 能做什么 | 限制 |
 | --- | --- | --- |
 | 插件内容块（[plugins.md](../plugins.md)） | `plugin_form` 表单（文字、多行、数字、单选、多选、1–5 打分），`plugin_chart` 柱状图或折线图；英语插件自己的 `english_quiz` | 只在插件的 Agent 运行里能用（`blockTool` 要求运行属于某个插件），主助手没有这组工具 |
-| `ask_owner`（`src/agents/asks.ts`） | 一个问题，最多 6 个选项按钮，加一个文本框；能在本轮里等回答，没等到时回答作为新消息回到会话 | 一次只问一件事；飞书卡片是一个 form 容器，里面只有选项按钮和一个输入框，没有多个字段 |
+| `ask_owner`（`src/kernel/asks/asks.ts`） | 一个问题，最多 6 个选项按钮，加一个文本框；能在本轮里等回答，没等到时回答作为新消息回到会话 | 一次只问一件事；飞书卡片是一个 form 容器，里面只有选项按钮和一个输入框，没有多个字段 |
 | `suggest_next`、批准 | 下一步按钮；工具调用先经本人批准 | 只是按钮 |
 | 宿主的决定（评审计划、升级、修改项提问、交付） | 也是 ask，带 `handler` | 内容只有 Markdown 和选项 |
 | 运行产物（[artifacts.md](../loops/coding/artifacts.md)） | 交办留下的 HTML 报告能在沙箱 iframe 里看 | 只能看，结果回不到 Agent |
@@ -81,7 +81,7 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
 
 **图表的样子**（2026-11-15）
 
-网页上的图表和指标只有一种画法：`packages/plugin-sdk/charts.ts`，不依赖框架、输出 SVG 和 HTML，颜色全走 CSS 变量。组件块的 `chart` / `metric`（网页问答、交办视图、插件页）和 omem 自己的页面（`web/src/components/charts/` 的几个 Vue 组件，数据页在用）都调它。
+网页上的图表和指标只有一种画法：`packages/plugin-sdk/charts.ts`，不依赖框架、输出 SVG 和 HTML，颜色全走 CSS 变量。组件块的 `chart` / `metric`（网页问答、交办视图、插件页）和 omem 自己的页面（`web/src/ui/charts/` 的几个 Vue 组件，数据页在用）都调它。
 
 画法的核心是“可数的单位”：读的人会去数的那个单位，本身画成一个记号，数直接写在图上，不靠网格和坐标去估。
 
@@ -108,7 +108,7 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
 
 不做象形图、关系图、树状流向图、雨滴图这类装饰性的图。
 
-飞书卡片画不了这些（没有 CSS 变量，VChart 画不出梯级、刻度行、表盘和发丝线面积，也没有入场动效）。`src/channels/lark-ui.ts` 的 `chartSpec` 只对齐颜色和细节：几组用同一组分类色，单组用 `--chart-seq-3` 的蓝（测试核对两边一致），细柱、直线、只在值轴上的浅网格、点状目标线、细环饼图；线尾标名字、写出最高点、橙红标出一个标签这几样卡片里没有，靠图例和数值标签。
+飞书卡片画不了这些（没有 CSS 变量，VChart 画不出梯级、刻度行、表盘和发丝线面积，也没有入场动效）。`src/adapters/channels/lark/cards/lark-ui.ts` 的 `chartSpec` 只对齐颜色和细节：几组用同一组分类色，单组用 `--chart-seq-3` 的蓝（测试核对两边一致），细柱、直线、只在值轴上的浅网格、点状目标线、细环饼图；线尾标名字、写出最高点、橙红标出一个标签这几样卡片里没有，靠图例和数值标签。
 
 ### 2.2 交互页
 
@@ -152,7 +152,7 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
 | `ui_page` | 新建交互页或给它出新版本，返回 `page_id` 和版本号。不会自动显示，要用 `show` 或 `ask_user` 引用 |
 | `suggest_next`、`notify`、`stay_quiet` | 不变 |
 
-**改名。** 把 `ask_owner` 直接改成 `ask_user`，不保留旧名。宿主文字里的“本人”仍然指这次运行服务的用户，这个定义不变。要一起改的有：显式列出这个工具的角色（`roles/coder.md`）、`src/agents/code.ts` 里的编码说明、`_common.md`、`skills/omem/references/` 和文档。
+**改名。** 把 `ask_owner` 直接改成 `ask_user`，不保留旧名。宿主文字里的“本人”仍然指这次运行服务的用户，这个定义不变。要一起改的有：显式列出这个工具的角色（`src/loops/coding/roles/coder.md`）、`src/loops/coding/code.ts` 里的编码说明、`_common.md`、`skills/omem/references/` 和文档。
 
 **问别的人**（第 5 阶段）：`ask_user` 加一个可选参数 `to`，取值是 omem 的用户 id。只能问对这个会话所在空间有读权限的人。问题只显示给那个人，回答回到发起提问的会话。规则里的“执行前让负责人批准”也可以走这里。访客模式仍然没有提问工具。
 
@@ -262,17 +262,17 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
 
 1. **组件块和提问**：`ask_owner` 改名为 `ask_user`，多字段提问，结构化回答，`show` 展示组件块。网页问答、编码交办视图和插件页用同一个渲染器。`plugin_form` / `plugin_chart` 去掉。宿主的评审计划和待修改问题改用组件块。
 
-   2026-11-08 已做：`src/agents/ui-blocks.ts`（第 2.1 节除 `diff`、`artifact`、`page`、`person`、`space`、`source`、`rank`、`steps` 以外的组件）、`ask_user` 的 `fields` / `view` / `submit_label`、`asks.value`、`show` 与 `ui_views`、`#/ui/<id>` 页面、飞书卡片的字段说明和链接、插件会话的 `ask` / `view` 块、删掉 `plugin_form` / `plugin_chart`。和设计不同的地方：展示组件只有一个渲染器（`packages/plugin-sdk/blocks.ts`），表单在 omem 网页上用 omem 自己的控件画（`web/src/components/UiFields.vue`，不用原生日期控件），插件页用 SDK 里的简单控件；带表单的提问在问答页跟在提出它的那条回复下面，不放在输入框上方。宿主的评审计划、待修改问题后来也改用了组件块（见下）。编码交办视图里编码 Agent 的提问照常是 `AskCard`，能带表单和交互页。
+   2026-11-08 已做：`src/kernel/asks/ui-blocks.ts`（第 2.1 节除 `diff`、`artifact`、`page`、`person`、`space`、`source`、`rank`、`steps` 以外的组件）、`ask_user` 的 `fields` / `view` / `submit_label`、`asks.value`、`show` 与 `ui_views`、`#/ui/<id>` 页面、飞书卡片的字段说明和链接、插件会话的 `ask` / `view` 块、删掉 `plugin_form` / `plugin_chart`。和设计不同的地方：展示组件只有一个渲染器（`packages/plugin-sdk/blocks.ts`），表单在 omem 网页上用 omem 自己的控件画（`web/src/modules/asks/components/UiFields.vue`，不用原生日期控件），插件页用 SDK 里的简单控件；带表单的提问在问答页跟在提出它的那条回复下面，不放在输入框上方。宿主的评审计划、待修改问题后来也改用了组件块（见下）。编码交办视图里编码 Agent 的提问照常是 `AskCard`，能带表单和交互页。
 
-   2026-11-08 补做（`src/agents/review-chain.ts`）：评审计划确认（`askPlan`）的问题只留一句，评审档、轮数、评审项数是指标，评审项和各自的阻塞级别是表格，编码说明和理由是 Markdown；评审结束要你决定的卡片（`askDone`）把“默认要改的问题”从正文里前 5 条的编号列表改成全部问题的表格（级别、问题、位置，最多 50 行）。按钮和处理逻辑不变。修改项提问（`code-task`）没改：它在飞书里本来就有专门的排版，产物组件也还没做。
+   2026-11-08 补做（`src/loops/coding/review/review-chain.ts`）：评审计划确认（`askPlan`）的问题只留一句，评审档、轮数、评审项数是指标，评审项和各自的阻塞级别是表格，编码说明和理由是 Markdown；评审结束要你决定的卡片（`askDone`）把“默认要改的问题”从正文里前 5 条的编号列表改成全部问题的表格（级别、问题、位置，最多 50 行）。按钮和处理逻辑不变。修改项提问（`code-task`）没改：它在飞书里本来就有专门的排版，产物组件也还没做。
 2. **飞书卡片**：能映射的组件直接画，不能映射的给网页链接。
 
-   2026-11-08 已做（`src/channels/lark-asks.ts` 的 `cardFields` / `valueFromCard`，`src/channels/lark-ui.ts`）：带表单的提问在卡片的 `form` 里直接填，字段映射见 5.1 的表（`pick` 是下拉，方案的要点写在表单上方；`checklist` 每条一个下拉和一个备注框，超过 12 条退回网页；`show_if` 的字段在卡片里都显示，标明“X 是 Y 时填”，不标必填，宿主按条件丢掉不适用的）；提交先由宿主检查，错了弹出原因、卡片不关；卡片超过约 24 KB 退回字段说明加网页链接。日期选择器回来的是“2026-11-15 +0800”，日期时间是“2026-11-15 14:00 +0800”（按飞书文档），宿主转成 `2026-11-15` 和带时区的时间。展示组件里的表格和图表用卡片自己的 `table`、`chart`（VChart）元素，每种最多 5 个，其余写成文字；`show` 交出的内容在飞书里是回复之后的一张卡片，发失败时改发文字。没在真机上看过。
+   2026-11-08 已做（`src/adapters/channels/lark/cards/lark-asks.ts` 的 `cardFields` / `valueFromCard`，`src/adapters/channels/lark/cards/lark-ui.ts`）：带表单的提问在卡片的 `form` 里直接填，字段映射见 5.1 的表（`pick` 是下拉，方案的要点写在表单上方；`checklist` 每条一个下拉和一个备注框，超过 12 条退回网页；`show_if` 的字段在卡片里都显示，标明“X 是 Y 时填”，不标必填，宿主按条件丢掉不适用的）；提交先由宿主检查，错了弹出原因、卡片不关；卡片超过约 24 KB 退回字段说明加网页链接。日期选择器回来的是“2026-11-15 +0800”，日期时间是“2026-11-15 14:00 +0800”（按飞书文档），宿主转成 `2026-11-15` 和带时区的时间。展示组件里的表格和图表用卡片自己的 `table`、`chart`（VChart）元素，每种最多 5 个，其余写成文字；`show` 交出的内容在飞书里是回复之后的一张卡片，发失败时改发文字。没在真机上看过。
 
    2026-11-14：展示组件加了 `callout`（结论、风险的色块）、`metric` 的 `trend` / `good` / `note` / `spark` 和分组标题、`chart` 的 `area` / `hbar` / `stack` / `goal`；飞书卡片里指标、结论、方案对比也用卡片自己的元素画（不再是文字），网页上的图表和指标重画过。画法和卡片能力的边界见 [lark-cards.md](../adapters/lark-cards.md)。
 3. **交互页**：`ui_page`、收紧的 CSP、UI 套件、桥、版本；在问答和编码里内联显示。
 
-   2026-11-08 已做（`src/agents/ui-pages.ts`、`web/src/components/UiPage.vue`）：`ui_page(title, html | path, page_id?)` 存进 `ui_pages`（每版一行，随设备同步），`page` 组件放进 `show` 或 `ask_user` 的 `view`。和 2.2 节不同的地方：页面只能是单个文件，不经运行产物的密钥路径，而是网页取到文档后放进 `srcdoc` 的 iframe（只有 `sandbox="allow-scripts"`），宿主在文档最前面放 `<meta>` 的安全策略（`default-src 'none'`，脚本和样式只能内联，图片字体只能 data:，`connect-src 'none'`）、基础样式和桥。这样页面连 omem 自己也连不上，经设备转发、飞书里打开都不用另配；代价是不能引用别的文件，UI 套件里的库也就没做（第 11 节第 2 项）。主题：网页把当前的 token 值发给页面，切换浅色深色时实时更新。提交：页面所在的提问没有 `fields` 时，`omem.submit` 的值存成 `asks.value`（最多 20000 字符），说明文字作为回答；草稿存 `asks.draft`。编码 Agent（`coder`）也有 `ui_page`，可以把工作区里的原型交成页面放进提问。飞书卡片里交互页是一行说明和“打开交互页”链接。本地开发实例里看过：页面在问答页的提问里显示、能全屏、切版本，开关能点，深色主题实时生效，页面里的 `fetch` 被拦，`omem.submit` 的选择回到会话。
+   2026-11-08 已做（`src/kernel/asks/ui-pages.ts`、`web/src/modules/asks/components/UiPage.vue`）：`ui_page(title, html | path, page_id?)` 存进 `ui_pages`（每版一行，随设备同步），`page` 组件放进 `show` 或 `ask_user` 的 `view`。和 2.2 节不同的地方：页面只能是单个文件，不经运行产物的密钥路径，而是网页取到文档后放进 `srcdoc` 的 iframe（只有 `sandbox="allow-scripts"`），宿主在文档最前面放 `<meta>` 的安全策略（`default-src 'none'`，脚本和样式只能内联，图片字体只能 data:，`connect-src 'none'`）、基础样式和桥。这样页面连 omem 自己也连不上，经设备转发、飞书里打开都不用另配；代价是不能引用别的文件，UI 套件里的库也就没做（第 11 节第 2 项）。主题：网页把当前的 token 值发给页面，切换浅色深色时实时更新。提交：页面所在的提问没有 `fields` 时，`omem.submit` 的值存成 `asks.value`（最多 20000 字符），说明文字作为回答；草稿存 `asks.draft`。编码 Agent（`coder`）也有 `ui_page`，可以把工作区里的原型交成页面放进提问。飞书卡片里交互页是一行说明和“打开交互页”链接。本地开发实例里看过：页面在问答页的提问里显示、能全屏、切版本，开关能点，深色主题实时生效，页面里的 `fetch` 被拦，`omem.submit` 的选择回到会话。
 4. **飞书网页应用**：`/lark/` 入口、免登、AppLink 打开侧边栏，设置里的检查。
 
    2026-11-08 已做：`web/lark/index.html`（Vite 的第二个入口，唯一加载飞书 JSSDK 1.5.48 的页面）和 `web/src/lark/`：先 `GET /api/auth/session`，没登录时在飞书里 `h5sdk.ready` 后 `tt.requestAccess({ appID, scopeList: [] })`（客户端太旧报 103 时退回 `tt.requestAuthCode`），把 code 交给 `POST /api/auth/lark/app`；服务端用 v2 token 接口换令牌（不带 `redirect_uri` 和 PKCE），按飞书登录同样的身份规则发会话；没开多人登录时只认 `ownerOpenId`。不在飞书里（UA 不含 Lark/Feishu）就跳到主站同一个地址，走普通登录。路由只有 `#/ui/<id>`，复用主站的 `UiItem.vue`。配置 `lark.webApp`（设置 → 渠道 → 飞书机器人 里的开关，写明开发者后台要填的主页 `<webUrl>/lark/` 和 H5 可信域名）；打开后 `uiLink` 给 AppLink：`https://applink.feishu.cn/client/web_app/open?appId=…&mode=sidebar&lk_target_url=<编码后的 /lark/#/ui/<id>>`（参数按飞书文档“打开网页应用”核对过：`mode=sidebar` 在侧边栏打开，`lk_target_url` 需要飞书 5.12 以上）。开发者后台除了网页应用能力和主页，安全设置的“重定向 URL”要有 `<webUrl>/lark/`（飞书“网页应用免登”文档：调用 `requestAccess` 的页面地址必须在重定向 URL 列表里）；2026-11-17 真机上只配了 H5 可信域名时 `requestAccess` 报 errno 2700002（文档里写的是用户拒绝授权，但当时没有弹授权框）、`requestAuthCode` 报 2602002 server error，设置页和报错页起初只提了 H5 可信域名，已补上；补上重定向 URL 并发版后仍是同样两个错误码（主页、重定向是内网 `http://IP:端口`），而同一地址的普通飞书 OAuth 登录（`/api/auth/lark/start` → 授权页 → `/api/auth/lark/callback`）之前成功过，所以 `/lark/` 在两个端内接口都失败时改走普通授权页登录一次，回到 `/lark/#/ui/<id>`（不回主站：主站开着 `/api/events` 实时连接；三分钟内不重复跳，避免循环；之后同一个 webview 里有会话 cookie 就不再走端内接口）。没在飞书真机上验过：`requestAccess` 的 code 不带 `redirect_uri` 换令牌（文档没写明），会话 cookie 在飞书 webview 里能否保持，内网 http 地址能否作为主页和可信域名。

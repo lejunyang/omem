@@ -117,7 +117,7 @@ askOwner:              # 只放必须问本人的；每条带选项和助手自�
   - **有问题要本人定**：问题卡本身就是提醒，只新发它一张；本人这张卡原地改成“等你定 N 件事”，不另发。问题卡的表单下面有一个“暂停这件长任务”（`AskUi.actions`，`lark-actions.ts` 按动作执行，不算回答，问题留着以后再答）。还在等回答的问题再次出现在 `askOwner` 里时不再发第二张问题卡；每轮材料里列出“已经在等本人回答的问题”，角色说明要求不重复问。启动时 `sweepRepeatedQuestions` 把同一件长任务里问法、选项完全相同的旧问题卡关掉，只留最新一张（幂等）。
   - **自己挂上的跟进**（`state.quietStart`：`ensureAutoFollow` 不带 `explicit`，包括启动时给已有的研究和交办补挂）：第一张卡用 `urgency: "later"`，进当天的汇总，不各推一条；补挂后已经卡住或等本人的照常新发。这张卡还没单独发出时（在等时点，或只是汇总里的一行），新状态接着等或只更新网页列表，不冒出新卡；出现上面那些要本人知道的原因时才发一条，并接替还在等的那条。
   - **免打扰**：新发的那一条等到免打扰结束（`push` 定时器），期间的进展合在这一条里；原地改卡不受影响。
-  - **按钮**：暂停或继续、结束（自动接上的跟进是“不用跟进”，走 `detach`，等着的问题改回问本人）、看完整进度（`src/channels/long-task-card.ts`）；跟进停住时多出“再试一次”和“换跟进的 AI”。按钮按点的时候任务的状态画，所以任务的每一张卡都能点；点了以后卡片当场换成最新状态。
+  - **按钮**：暂停或继续、结束（自动接上的跟进是“不用跟进”，走 `detach`，等着的问题改回问本人）、看完整进度（`src/loops/supervise/long-task-card.ts`）；跟进停住时多出“再试一次”和“换跟进的 AI”。按钮按点的时候任务的状态画，所以任务的每一张卡都能点；点了以后卡片当场换成最新状态。
   - **暂停**：卡片改成“已暂停”，之后不新发消息；定时检查到点不再续，继续时重新排上。
 - **工作页、事项页**：长任务的时间线，每轮一条，点开看依据（运行、提交、修改项）。
 - **研究里计划外的试验**：跟进研究时，助手可以用 `run_agent` 派普通运行做计划外的试验（重跑被挡住的样本、试一个真实项目）。运行结束后，助手读报告核实，用 `record_follow_trial` 把它记进研究，写明对象、检查、结果和条件。试验归到研究最近的方向和当前轮次。这一轮的小结已经写完或跳过时，宿主重开小结，由小结归并成发现；小结正在写、但已经读过研究记录时，宿主让它重新开始。
@@ -174,7 +174,7 @@ askOwner:              # 只放必须问本人的；每条带选项和助手自�
 | 唤醒（`wakes.ts`） | 定时看一眼用它；长任务自己的唤醒不占 `MAX_PENDING` |
 | 事项 | 长任务挂一个持续关注类事项，时间线写每轮汇报 |
 
-新增：`long_tasks` 表（加进 `pull-data.ts`）、`supervisor` 角色（`roles/supervisor.md`，加进 `roleNames`）、工具 `start_long_task` / `message_supervisor` / `long_task_status`（新分组 `supervise`，写进 `skills/omem/references/` 和 `SKILL.md` 的分组表）和交结果的 `supervise_report`、跑偏信号的计算（`src/agents/drift.ts`）、`/跟进` 命令。
+新增：`long_tasks` 表（加进 `pull-data.ts`）、`supervisor` 角色（`src/loops/supervise/roles/supervisor.md`，加进 `roleNames`）、工具 `start_long_task` / `message_supervisor` / `long_task_status`（新分组 `supervise`，写进 `skills/omem/references/` 和 `SKILL.md` 的分组表）和交结果的 `supervise_report`、跑偏信号的计算（`src/loops/improve/drift.ts`）、`/跟进` 命令。
 
 ## 12. 分期
 

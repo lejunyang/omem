@@ -26,7 +26,7 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 
 1. 搜到平台，点“设置”。
 2. 在平台的开发者后台建应用，把这里给出的重定向 URL（`<网页地址>/api/auth/connect-<平台>/callback`）填进去。
-3. 把 Client ID、Secret 和平台要求的站点、租户填在这里。这些值存在 `secrets/connector-apps.json`，不进 `config.json`、快照和拉取，网页上只显示 secret 的后四位（`src/auth/apps.ts`）。
+3. 把 Client ID、Secret 和平台要求的站点、租户填在这里。这些值存在 `secrets/connector-apps.json`，不进 `config.json`、快照和拉取，网页上只显示 secret 的后四位（`src/kernel/identity/login/apps.ts`）。
 4. “开放”给成员（`auth.connectors`）。第一次填好时会自动开放。能当身份的平台填好后会出现在 设置 → 成员 的登录方式里，可以勾选用来登录，也可以设成主要登录方。
 
 用 key 连接的平台（标“填 key 连接”，约 160 个，都是内容能变成材料的平台）不用建应用，所以大多没有要填的设置，行上只有“说明”。开放之后，每个成员在自己的账号页填自己在那个平台生成的 API Key（或账号密码），保存前 omem 用平台的检查接口试一次；之后助手以他的身份读那个平台。不开放就不出现在账号页，也没有人能连。少数要填站点（如 Confluence 的子域名）的，由主人在“设置”里填。
@@ -85,7 +85,7 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 
 ### 共享给成员
 
-平台包写了 `shareable: true` 的平台（现在只有 Figma），连接的主人可以在账号页把自己的连接共享给成员，做法和凭据的出借设置一样（`src/auth/connection-sharing.ts`）：
+平台包写了 `shareable: true` 的平台（现在只有 Figma），连接的主人可以在账号页把自己的连接共享给成员，做法和凭据的出借设置一样（`src/kernel/identity/connections/connection-sharing.ts`）：
 
 | 选项 | 谁能用 |
 | --- | --- |
@@ -116,9 +116,9 @@ GitHub 平台包除了读取器，还以连接的这个人的身份给助手一�
 
 ## 宿主为此加的
 
-- 平台包：`src/plugins/platforms.ts`（注册表、盯着、同步），`api.platform` / `api.platforms` / `api.text.html`，`ctx.watches`；功能可以被平台包覆盖（`overrideFeatures`）。平台没返回授了哪些 scope 时，按申请的记（`auth_states.scopes`）。
+- 平台包：`src/kernel/modules/plugins/catalog/platforms.ts`（注册表、盯着、同步），`api.platform` / `api.platforms` / `api.text.html`，`ctx.watches`；功能可以被平台包覆盖（`overrideFeatures`）。平台没返回授了哪些 scope 时，按申请的记（`auth_states.scopes`）。
 
-- `LoginProvider`（`src/auth/providers.ts`）新增这些字段：
+- `LoginProvider`（`src/kernel/identity/connections/providers.ts`）新增这些字段：
   - `identity: false`：能力连接器。
   - `credentials`：用 key 连接，带 `verify`。
   - `appFields`：主人要填的应用配置。
@@ -134,7 +134,7 @@ GitHub 平台包除了读取器，还以连接的这个人的身份给助手一�
   - `api.fetch`：宿主的 fetch，测试时可以替换。
   - 功能可以是函数：随主人的设置变化。
   - `ctx.saveSource`：插件工具存材料。
-  - `ctx.needAccess({ provider, features?, scopes?, reason, link? })`：调用时权限不够。没有 `link` 时走 `src/auth/connect-wait.ts` 的 `needConnection`（任意 provider，飞书照旧）：发带链接的通知，记下会话，授权回来 scopes 够了由 `connectionGranted` 接着做（非飞书的 provider 本人也接着做）；有 `link` 时只发那个平台页面（`needOutsideAccess`），不登记。登录页认得只能连接、不能登录的平台（`#/login?provider=connect-github&features=…`）。
+  - `ctx.needAccess({ provider, features?, scopes?, reason, link? })`：调用时权限不够。没有 `link` 时走 `src/kernel/identity/connections/connect-wait.ts` 的 `needConnection`（任意 provider，飞书照旧）：发带链接的通知，记下会话，授权回来 scopes 够了由 `connectionGranted` 接着做（非飞书的 provider 本人也接着做）；有 `link` 时只发那个平台页面（`needOutsideAccess`），不登记。登录页认得只能连接、不能登录的平台（`#/login?provider=connect-github&features=…`）。
 - 插件工具：
   - `group`：分进 `<插件 id>` 或 `<插件 id>-<用途>` 组，不能占别人已经有工具的组；`TOOL_GROUPS` 可以先留空的静态条目（带 `doc`），插件加载时填、卸载时清空。
   - `rung`：第一次见到时的审批档位，只种一次（kv `object_action_rung:<工具>`，和对象动作共用，已经种过的不再动）。

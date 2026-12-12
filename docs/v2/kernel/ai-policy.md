@@ -25,7 +25,7 @@
 
 ### 2.1 任务类别（宿主定，不靠模型猜）
 
-每次运行属于一个类别，由运行类型和角色查表得到（`src/agents/run-classes.ts`，新文件）。Agent 档案可以写 `class:` 声明自己属于哪一类。
+每次运行属于一个类别，由运行类型和角色查表得到（`src/kernel/agent/run/run-classes.ts`，新文件）。Agent 档案可以写 `class:` 声明自己属于哪一类。
 
 后端的 `allowClasses` 是硬约束，点名后端也要遵守。豆包 OpenAPI 默认只接 `chat`、`writing`、`lint`、`routine`；其他传输没写时不限类别。Agent 档案的 `cloud: false` 排除云端后端。`GET /api/ai/policy` 的后端信息返回有效 `allowClasses` 和 `allowClassesDefault`，修改沿用 `PUT /api/settings` 的 `agents.profiles`。角色 AI 组也按运行的用户检查可用性；成员自己的豆包云端授权不要求本人的豆包令牌或本机进程沙箱。
 
@@ -44,7 +44,7 @@
 
 不进类别、不经规则的只有内部运行：探测（probe）、复盘的对比臂（replay、replay-arm：它们本来就是在比模型）。
 
-关注和持续跟进的会话里，一轮属于哪一类看这一轮里有没有人（`src/agents/sessions.ts`）：
+关注和持续跟进的会话里，一轮属于哪一类看这一轮里有没有人（`src/kernel/agent/session/sessions.ts`）：
 
 | 这一轮里有什么 | 类别 | 会话的 AI |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ groups:
 
 - 组内的先后由本人定；宿主按先后取第一个现在能用的（不在时段内、满了、额度快用完、刚出故障的往后放，现有的 `acquire` / `quotaAvoid` / `downReason` 不变）。
 - 一项可以写 `quota: ok`：只在这个账号的套餐额度读到了、并且不紧张时才用，这时排在其他项前面；读不到额度或快用完就跳过（例如“额度充足时用 Opus”）。组可以写 `spread: true`：同样能用的几项里，空位多的先用，一个忙起来就轮到另一个（例如两家后端上的同一档模型）。
-- 内置角色可以整个交给一个组（`agents.roleGroups`，角色 → 组）：这个角色的运行取组里现在第一个能用的，组里其余能用的排在角色原来的备选前面；组里都用不了时照旧用角色自己设的后端。运行里点名的 AI 仍然优先（`src/agents/ai-policy.ts` 的 `roleGroupProfiles`，`runner.ts` 的 `resolveRunProfile`、`failoverProfiles`）。
+- 内置角色可以整个交给一个组（`agents.roleGroups`，角色 → 组）：这个角色的运行取组里现在第一个能用的，组里其余能用的排在角色原来的备选前面；组里都用不了时照旧用角色自己设的后端。运行里点名的 AI 仍然优先（`src/kernel/agent/prompt/ai-policy.ts` 的 `roleGroupProfiles`，`runner.ts` 的 `resolveRunProfile`、`failoverProfiles`）。
 - 旧的三个档位迁成只有一项的 `strong` / `standard` / `cheap` 组。流程里的 `ai: strong`、研究环境的 `ai:` 照旧能用。
 - 组名在所有能写 AI 的地方都能用：流程阶段的 `ai:`、Agent 档案、规则的“交给 Agent”、助手交办时的 `execution`、命令（第 5 节）、对话里说“用写作组”。
 - 现在的“任务选型候选”迁成一个名叫 `candidates`（候选）的组，适用说明留在每一项的 `note` 里。尚未设类别规则时，旧流程档位只供原调用方使用；旧候选组与角色默认 AI 一起参与选型，拿不准时仍以角色默认 AI 起步。

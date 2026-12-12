@@ -105,7 +105,7 @@
 - 每条回扫结论记下是谁判的（`reply_outcomes.swept_by`，“后端 · 模型”）。判官按模型算（`judgeOf`）：端点 ID 换成它对应的模型名，大小写和空格归一，同一个模型走不同后端算同一个判官。
 - **回补**：从开始用起的全部回答都扫一遍（`POST /api/replies/sweep` 给起止时间和条数上限；回复结果表 11-08 才开始登记，更早的回答先补登记）。先扫一两天试跑，本人看过结果再扫全部；试跑的结果可以清掉重扫（`reset`），改了角色说明以后用；`rejudge` 只清掉不是现在这个判官判的和没交出结论的，换了判官以后用。
 - 第一遍照旧用小模型（本人定的），作发出几小时后的**临时结论**；回扫过的以回扫为准。现在读第一遍的地方（夜间复盘挑题、整理消息时“助手在这个会话里以往的回答”那一行）读到的就是回扫后的结论，还没回扫的才用临时的。
-- 角色说明写进 `roles/outcome-reviewer.md`。交结果的工具 `review_reply_outcomes` 改成一次交一批件：怎么分件、每次回答的标注和依据、件的结论和标题、类型（或建议的新类型）、主题、缺的是什么、查数记录。工具改了要同步 `skills/omem/references/` 里对应的说明。
+- 角色说明写进 `src/loops/improve/roles/outcome-reviewer.md`。交结果的工具 `review_reply_outcomes` 改成一次交一批件：怎么分件、每次回答的标注和依据、件的结论和标题、类型（或建议的新类型）、主题、缺的是什么、查数记录。工具改了要同步 `skills/omem/references/` 里对应的说明。
 - 本人改过的仍然是事实，回扫不动；本人还可以在运行页改这件的类型。
 
 ## 数据
@@ -114,7 +114,7 @@
 - `reply_outcomes` 加 `task_id`、`missing`、`swept_by`（谁回扫的）；标注多 `next`、`supplement` 两个取值，`followup` 只留给旧记录。
 - `task_types`：id、name、description、examples、spaces（空为全部）、status（proposed / active / merged / dropped）、merged_into、proposed_by、proposed_run、owner_note、created_at、updated_at。
 - `data_queries`：id、task_id、run_id、提问人键、question、definition（口径）、sources、result_ref、metric_id、at。
-- 四张表都随拉取同步（`src/core/pull-data.ts`），新接口在 `src/auth/routes.ts` 登记权限。
+- 四张表都随拉取同步（`src/kernel/peers/pull-data.ts`），新接口在 `src/kernel/identity/routes.ts` 登记权限。
 
 ## 工作文件放哪
 
@@ -128,7 +128,7 @@
 | 一次查数的结果和明细 | `数据/查数/<日期> <主题>.md` |
 | 好几张图一起看的分析 | `数据/报表/<主题>.md` |
 
-为某个业务空间查的放那个业务空间（`write_file` 现有的规则），只给自己看的才放个人空间。写进 `roles/_common.md` 和内置技能 `data-sources`、`observation-plan`。以前散落的按这张表挪一次：移动工作文件可以改路径，id 不变，`src:` 引用照样能打开。
+为某个业务空间查的放那个业务空间（`write_file` 现有的规则），只给自己看的才放个人空间。写进 `src/kernel/agent/roles/_common.md` 和内置技能 `data-sources`、`observation-plan`。以前散落的按这张表挪一次：移动工作文件可以改路径，id 不变，`src:` 引用照样能打开。
 
 ## 分期
 

@@ -1,6 +1,6 @@
 # 远程使用：CLI、MCP 与外部身份（设计稿，未实现）
 
-状态：已实现（2026-11-10），`test/remote-clients.test.ts`、`test/auth.test.ts`；没有连真实飞书核对邮箱字段（第 11 节）。和设计稿不同的地方已改进正文：运行类型沿用 `peer-agent`，记忆来源档案沿用 `peer:<主机名>`；邮箱只在账号没有时补上，不随每次登录更新；邮箱不加唯一索引（旧数据可能重复），查重放在建账号和改邮箱时。和 [multi-user.md](../kernel/multi-user.md)（账号、登录、权限）一起看。
+状态：已实现（2026-11-10），`test/adapters/remote/remote-clients.test.ts`、`test/kernel/identity/auth.test.ts`；没有连真实飞书核对邮箱字段（第 11 节）。和设计稿不同的地方已改进正文：运行类型沿用 `peer-agent`，记忆来源档案沿用 `peer:<主机名>`；邮箱只在账号没有时补上，不随每次登录更新；邮箱不加唯一索引（旧数据可能重复），查重放在建账号和改邮箱时。和 [multi-user.md](../kernel/multi-user.md)（账号、登录、权限）一起看。
 
 ## 1. 要解决的问题
 
@@ -12,13 +12,13 @@
 
 | 凭据 | 谁拿 | 能用在哪 |
 | --- | --- | --- |
-| `om_` API 令牌（`api_tokens`，只存哈希） | `omem user token <用户>`；`omem peer invite` 给本人设备的 `peer:` 令牌 | `/api/*`，按 `src/auth/routes.ts` 的权限 |
+| `om_` API 令牌（`api_tokens`，只存哈希） | `omem user token <用户>`；`omem peer invite` 给本人设备的 `peer:` 令牌 | `/api/*`，按 `src/kernel/identity/routes.ts` 的权限 |
 | `ot_` 运行令牌（只在内存） | omem 自己启动的 Agent（`OMEM_URL` + `OMEM_TOKEN`） | 只有 `/api/tools` 和 `/mcp` |
 | `omem_sid` 会话 cookie | 浏览器登录 | `/api/*` |
 
 缺口：
 
-- `/api/tools` 和 `/mcp` 只认 `ot_`（`src/server/http.ts` 的 `toolBackend`），成员拿着 `om_` 调不了工具。
+- `/api/tools` 和 `/mcp` 只认 `ot_`（`src/app/http/server.ts` 的 `toolBackend`），成员拿着 `om_` 调不了工具。
 - `omem tool` / `omem mcp` 不带 `OMEM_TOKEN` 时直接打开本机的库，当作本人；`--peer` 走 `/api/peer/tool`，只给本人（要先配对）。
 - 成员没有地方自己领令牌，只能请本人在服务器上跑 `omem user token`。
 - 验证身份的只有 OAuth 跳转式的登录方（`LoginProvider`），没有“请求里带着凭据、验证后就认人”的扩展点，`resolveAuth` 是写死的。
@@ -69,7 +69,7 @@
 3. CLI 轮询 `POST /api/auth/cli/poll`，批准后拿到一个新的 `om_` 令牌（标签 `cli:<主机名>`），存进 `client.json`。
 4. 账号页“API 令牌”列出这些令牌，可以逐个撤销；停用用户时一起失效（`userForToken` 已经只认 active 用户）。
 
-确认码是 `XXXX-XXXX`（不含容易看错的 0/O、1/I），终端和确认页都显示，本人核对一致再点“允许”。`code` 只存哈希，轮询要带 start 时拿到的另一半密钥（`secret`），防止别人知道 `code` 就能领走令牌。实现：`src/auth/cli-login.ts`，确认页 `web/src/views/CliLogin.vue`（`#/cli-login`，不带应用外框）。浏览器扩展（`chrome/`）连接 omem 时也走这一套，客户端名是「omem 浏览器扩展（Chrome）」，确认页的文案按「发起登录的地方（终端或浏览器扩展）」写。
+确认码是 `XXXX-XXXX`（不含容易看错的 0/O、1/I），终端和确认页都显示，本人核对一致再点“允许”。`code` 只存哈希，轮询要带 start 时拿到的另一半密钥（`secret`），防止别人知道 `code` 就能领走令牌。实现：`src/kernel/identity/login/cli-login.ts`，确认页 `web/src/modules/members/views/CliLogin.vue`（`#/cli-login`，不带应用外框）。浏览器扩展（`chrome/`）连接 omem 时也走这一套，客户端名是「omem 浏览器扩展（Chrome）」，确认页的文案按「发起登录的地方（终端或浏览器扩展）」写。
 
 ### 4.3 `omem open`：从命令行打开网页
 
@@ -102,7 +102,7 @@
 只连远程的人不需要服务端：完整包 `@omem-ai/app` 带着向量模型（transformers / onnxruntime，约 840 MB）、tree-sitter、lark-cli、fastify、pm2 和网页。`packages/cli` 发成 `@omem-ai/cli`：
 
 - 命令和完整版同名同参数：`omem login`、`omem open`、`omem remote …`，`omem tool` / `omem mcp` 只有远程这一种（`--url`、`--remote`、`OMEM_URL`、默认地址），没有地址时报错并提示装完整版；没有 `--peer`（要本机的库和配对信息）。
-- 代码只有一份：入口 `packages/cli/src/main.ts` 直接用应用里的 `src/remote-client.ts`、`src/remote-commands.ts`（`remote`、`login`、`open` 三组命令和 `clientInfo`，完整版的 `cli-main.ts` 也调它）、`src/agents/mcp-server.ts`、`src/agents/tool-cli.ts` 的参数解析；数据目录 `omemHome()` 单独放在 `src/core/home.ts`，不带进配置的 schema。`test/omem-cli.test.ts` 检查入口的导入只到这几份文件。
+- 代码只有一份：入口 `packages/cli/src/main.ts` 直接用应用里的 `src/app/cli/remote-client.ts`、`src/app/cli/remote-commands.ts`（`remote`、`login`、`open` 三组命令和 `clientInfo`，完整版的 `cli-main.ts` 也调它）、`src/kernel/tools/mcp-server.ts`、`src/agents/tool-cli.ts` 的参数解析；数据目录 `omemHome()` 单独放在 `src/core/home.ts`，不带进配置的 schema。`test/app/omem-cli.test.ts` 检查入口的导入只到这几份文件。
 - 用 Vite 打成一个文件（commander 和 MCP SDK 打进去，约 630 KB），包里没有依赖，Node 20 以上可用。两个包共用 `~/.omem/client.json`。
 - 两个包的命令都叫 `omem`，同一台机器只装一个；完整版包含这些命令。
 
@@ -118,9 +118,9 @@
 
 ### 5.2 外部 Agent 的上下文
 
-把 `src/agents/peer-agent.ts` 从只给本人改成按用户：
+把 `src/kernel/agent/host/peer-agent.ts` 从只给本人改成按用户：
 
-- **工具**：现有的 `peerToolNames`（内置分组里的工具，去掉 `PEER_DENY` 里对外发消息、交办、唤醒、改配置的那些），再按这个人的全局权限裁剪（`src/auth/tools.ts`，和他在网页里的问答一样）。`--read-only` 时只给 `READ_ONLY_TOOLS`。
+- **工具**：现有的 `peerToolNames`（内置分组里的工具，去掉 `PEER_DENY` 里对外发消息、交办、唤醒、改配置的那些），再按这个人的全局权限裁剪（`src/kernel/identity/tools.ts`，和他在网页里的问答一样）。`--read-only` 时只给 `READ_ONLY_TOOLS`。
 - **空间**：`scopeFor(用户, 请求的空间)`；默认空间是他的个人空间（本人是 `personal`）。`x-omem-spaces` 可以再收窄，不能放宽。
 - **写入**：照常走工具层的检查（`canWrite`、`wiki.write`），记忆的来源档案记成 `peer:<主机名>`（和配对设备一样），之后照常交给记忆复核。
 - **运行**：沿用 `kind = 'peer-agent'`（运行页叫“设备的外部 Agent”），`user_id` 是这个人（本人为空），标题“<名字> 在 <主机名> 上的外部 Agent（<会话>）”，会话按（人、主机名、会话名）区分，`input` 里记 `caller`、`session`、`agent`、`model`、`effort`、`via`（`token` / 认证插件 id）。15 分钟没有调用就结束，下一次调用再开（沿用现有逻辑）。
@@ -220,7 +220,7 @@ api.authenticator({
 
 ### 7.4 飞书登录申请的权限
 
-登录时固定加上（`src/auth/features.ts` 新增一个不显示给用户的 `identity` 项，`purpose = login` 和 `bind` 都带）：
+登录时固定加上（`src/kernel/identity/features.ts` 新增一个不显示给用户的 `identity` 项，`purpose = login` 和 `bind` 都带）：
 
 | scope | 拿到的字段 |
 | --- | --- |

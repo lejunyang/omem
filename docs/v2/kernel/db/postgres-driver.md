@@ -49,7 +49,7 @@ omem setup database --check                          # 只检测选定后端，�
 
 安装先用同一父目录的暂存目录，验证完整版本和摘要后替换。失败保留旧安装。`checkDriver()` 是纯比较，`inspectDriver()` 只读本地文件；检查直接和传递包，不联网。`setup --check` 连接一次，读取版本，按基线清单限定查询范围并检查表及兼容函数，不创建表；缺依赖或基线不完整时退出码为 1。
 
-升级完成后仅在选择 PostgreSQL 时检测并重装（用刚构建好的代码检测；装不上只提示，不中断更新），接着执行表结构升级脚本。启动只检测，不联网安装：缺包时服务不启动，报错里写要跑的命令。服务运行中驱动目录被改坏时，服务状态提醒“下次启动会因此失败”。入口见 [依赖](../../../../src/core/sql-driver/dependencies.ts)、[配置](../../../../src/core/sql-driver/config.ts)、[检测](../../../../src/core/sql-driver/setup.ts)、[打开](../../../../src/core/sql-driver/open.ts)。
+升级完成后仅在选择 PostgreSQL 时检测并重装（用刚构建好的代码检测；装不上只提示，不中断更新），接着执行表结构升级脚本。启动只检测，不联网安装：缺包时服务不启动，报错里写要跑的命令。服务运行中驱动目录被改坏时，服务状态提醒“下次启动会因此失败”。入口见 [依赖](../../../../src/kernel/db/sql-driver/dependencies.ts)、[配置](../../../../src/kernel/db/sql-driver/config.ts)、[检测](../../../../src/kernel/db/sql-driver/setup.ts)、[打开](../../../../src/kernel/db/sql-driver/open.ts)。
 
 ## 全文排序与切换（2026-12-07）
 
@@ -65,7 +65,7 @@ PostgreSQL 一侧提供三种全文排序和启动工厂 `preparePostgresTextInd
 | 强制指定且条件满足 | 指定的排序 | 尊重配置；扩展的慢问题开关只限制 `auto` |
 | 强制扩展但版本、预加载或权限不满足 | 回到 `auto` 的结果 | 记录 `postgres-text-ranking-fallback` 事故，服务继续启动 |
 
-选择函数是 `src/search/postgres-text-ranking.ts` 的 `selectTextRanking`。应用层通过检索已有的 `getEmbedder` 探测向量提供者，不再另写一套提供者判断。当向量能力会改变选择时才调用 getEmbedder；扩展已经胜出或手动指定其他排序时不会额外加载模型。纯函数接收探测的结果、服务器版本、扩展能力、慢问题开关和配置，返回排序与理由。
+选择函数是 `src/context/search/postgres/postgres-text-ranking.ts` 的 `selectTextRanking`。应用层通过检索已有的 `getEmbedder` 探测向量提供者，不再另写一套提供者判断。当向量能力会改变选择时才调用 getEmbedder；扩展已经胜出或手动指定其他排序时不会额外加载模型。纯函数接收探测的结果、服务器版本、扩展能力、慢问题开关和配置，返回排序与理由。
 
 ### 扩展启用条件
 
@@ -158,7 +158,7 @@ MySQL 以后可用相同的排序配置和状态记录思路；分片统计以�
 
 Node 的 EPIPE/ETIMEDOUT 按断线/网络超时处理，不冒充 SQLSTATE。只有断线或没有服务器确认的期限错误把提交标为未知；服务器明确返回 57014 时仍是已知拒绝，保留健康连接。PG 16.16 的延迟提交触发器实验没有触发 statement_timeout，提交等待由独立同步期限限制。
 
-当前应用的约束分类在 `src/core/sql-record.ts`，按 SQLite 数字 errcode 判定；没有按约束报错文字恢复业务的调用。`src/core/tool-bugs.ts` 的数据库异常识别已纳入 `ERR_SQL_DRIVER`，新错误仍能进服务状态。驱动不把数据库错误的 detail 和绑定值带进日志或报告。
+当前应用的约束分类在 `src/kernel/db/sql-record.ts`，按 SQLite 数字 errcode 判定；没有按约束报错文字恢复业务的调用。`src/kernel/base/diagnostics/tool-bugs.ts` 的数据库异常识别已纳入 `ERR_SQL_DRIVER`，新错误仍能进服务状态。驱动不把数据库错误的 detail 和绑定值带进日志或报告。
 
 ### 事务与写入契约
 
@@ -174,7 +174,7 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 | REPLACE | 翻译层按 `columns.json` 的唯一键、`triggers`、`referencedBy` 选 DO UPDATE（换新行号）或单条“删冲突行再插入”；INSERT 后的 `/* omem:replace */` 让两个分支都算插入 |
 | `exec` 脚本 | `scriptWithHistory` 把顶层 INSERT 改写成只回“最后插入行号”一行的查询；传输层 `script` 只带回这些行，`exec` 按顺序更新连接历史 |
 
-`MetadataProvider` 返回 `StatementMetadata`：可替换 SQL（保持参数槽）、rowid 表达式、插入标记和逐列输出契约。`advance_identity` 在 `compat.sql` 里，已有的库要重装兼容函数（`checkPostgres` 会把它列为缺的函数）。逐表判定、并发说明、代价和缺口见 [外部服务](external-services.md) 的写契约一、二；用例在 `test/sql-pg-write-contracts.test.ts`，SQLite 与临时 PG 两边逐项比较。
+`MetadataProvider` 返回 `StatementMetadata`：可替换 SQL（保持参数槽）、rowid 表达式、插入标记和逐列输出契约。`advance_identity` 在 `compat.sql` 里，已有的库要重装兼容函数（`checkPostgres` 会把它列为缺的函数）。逐表判定、并发说明、代价和缺口见 [外部服务](external-services.md) 的写契约一、二；用例在 `test/kernel/db/postgres/sql-pg-write-contracts.test.ts`，SQLite 与临时 PG 两边逐项比较。
 
 ## 插件与剩余边界
 
@@ -201,7 +201,7 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 | 结构版本比这一版旧 | 不启动，提示 `omem setup database --migrate` |
 | 结构版本比这一版新 | 不启动，提示先升级 omem |
 
-所有情况都不会退回 SQLite，也不会在数据目录建 `omem.db`。打开逻辑在 `src/core/database.ts` 的 `openDatabase(home, config)`，服务、导入进程、检索读进程和附件引用线程都从这里开库，用的后端一定相同。启动只读版本，不建表、不改表；唯一例外是全文索引：选出的排序和库里记录的不同时，后台建新索引表，建完删旧表（派生数据，和以前的设计一样）。
+所有情况都不会退回 SQLite，也不会在数据目录建 `omem.db`。打开逻辑在 `src/kernel/db/database.ts` 的 `openDatabase(home, config)`，服务、导入进程、检索读进程和附件引用线程都从这里开库，用的后端一定相同。启动只读版本，不建表、不改表；唯一例外是全文索引：选出的排序和库里记录的不同时，后台建新索引表，建完删旧表（派生数据，和以前的设计一样）。
 
 `app.db` 在 PostgreSQL 上是 `sqlDriverDb(driver)` 的适配对象，实现 `prepare`、`exec`、`isTransaction`、`isOpen`、`close`。`Db` 类型仍写作 `DatabaseSync`，普通模块只经 `db.ts` 的入口函数用它，不用改。`dbBackend(db)` 区分两种后端；`sqliteAll` / `sqliteOne` / `sqliteRun` / `sqliteExec` / `sqliteFunction` 在 PostgreSQL 上直接抛 `SqliteOnlyError`（HTTP 409），说明这是 SQLite 文件才有的功能，不会走到 SQL 报错。计时照旧：每条语句经 `stmt` 计时，BEGIN（含等写锁）和 COMMIT 由门面的 `timing` 钩子记到同一个卡顿日志里。SQL 录制照常经过入口。
 
@@ -232,7 +232,7 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 - **执行**：`omem setup database --migrate` 每个脚本一个事务，脚本、版本更新和记录同时提交，并先取写锁，两处同时升级也只执行一次。`scripts/upgrade.ts` 在选了 PostgreSQL 时装完驱动就自动执行；失败只提示，服务因版本不符不启动，错误信息说明原因。
 - **兼容函数**：`omem_compat` 的函数不算进结构版本。`--migrate` 每次先在一个事务里把 `compat.sql` 按 `create or replace` 重放一遍（`refreshCompat`），新加的函数补上、改过的函数体换成新的；参数名或返回类型变了的函数不能原地替换，PostgreSQL 会拒绝，升级停在这里并报出原因。`--check` 报缺函数时提示运行 `--migrate`。
 - **兼容函数变了要重建索引**：JSON 表达式索引存的是兼容函数算出的值，换掉函数体不会重算，旧值留在索引里，按索引查就会漏行。所以重放前后各取一次每个函数的定义摘要，有任何一个变了，就在同一个事务里 `reindex` 所有用到 `omem_compat` 函数的索引（现在约 40 个）。不只重建直接写了那个函数的索引：SQL 函数体里调用的别的函数（`json_extract` 调 `json_scalar`、`json_path`）PostgreSQL 不记依赖。函数没变时什么都不做。重建期间这些表的写入要等，大库上可能要几分钟。
-- **守卫**：`test/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
+- **守卫**：`test/kernel/db/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
 
 第一份基线是 264 版；之后每一版都有升级脚本（`0265`–`0279`），其中 `0279` 是手写的：把 JSON 列改成 jsonb（先删这些表上的索引和视图、`alter column … type jsonb`、再按基线重建）。已有库里有不是 JSON 的旧值时它整体失败、库不变，不会自动清洗。
 
@@ -241,7 +241,7 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 - **索引和查询走同一条翻译**：生成器（`scripts/sql-pg-schema.ts` 的 `schemaObjects`）把 SQLite 的建索引语句整条交给翻译层，和运行时的查询是同一个 `translate`。`json_extract(input,'$.itemId')` 在两边都变成 `omem_compat.json_extract(input,'$.itemId')`；它是可内联的 SQL 函数，规划器在查询和索引两边都把它展开成 `omem_compat.json_scalar((input)::jsonb #> '{itemId}'::text[])`，所以能对上。计划里看到的就是展开后的样子，并不是两边写法不同。
 - **哪些查询用不上**：翻译层把 JSON 值和数字比较改写成 `json_compare(…)`、把 `is 数字` 改写成 `json_numeric`，这些表达式和只建在 `json_extract` 上的索引对不上。现有查询里没有拿索引列和数字字面量比的（和 `?` 参数比不改写）；`flow_runner_deadlines` 的条件里有 `is not 1`，索引和查询都翻成 `json_numeric(…) is distinct from 1`，对得上。`credential_ask_expiry` 的部分索引条件只有一种 handler，到期查询按两种 handler 取，两种库都用不上，留着没动。
 - **外键**：生成器按 SQLite 的 `pragma foreign_key_list` 对每张表生成 `alter table … add foreign key`（放在基线末尾，不在建表语句里），`on update` / `on delete` 照抄。全表对照过一次，SQLite 的 70 个外键在 PostgreSQL 上都有，列、被引用列和动作一致（`long_tasks` 的三个也在）；PostgreSQL 多出的 4 个是 BM25 全文索引自己的表。
-- **守卫**：`test/pg-json-indexes.test.ts`。基线里每个 JSON 表达式索引都要在表里有一条取自产品代码的查询（列出来源文件，文件里还得有这些 JSON 路径），在 PostgreSQL 上按条件用上它（`postgresPlan` / `usesIndex`）；只靠 JSON 条件挑行的部分索引只要求读到它。用不上的列在 `unused` 里并写明原因，一旦能用上测试会提示挪走。新加的 JSON 索引没有对应查询就失败。外键两边逐条对照；兼容函数换了函数体后，索引能按新函数查到行。
+- **守卫**：`test/kernel/db/pg-json-indexes.test.ts`。基线里每个 JSON 表达式索引都要在表里有一条取自产品代码的查询（列出来源文件，文件里还得有这些 JSON 路径），在 PostgreSQL 上按条件用上它（`postgresPlan` / `usesIndex`）；只靠 JSON 条件挑行的部分索引只要求读到它。用不上的列在 `unused` 里并写明原因，一旦能用上测试会提示挪走。新加的 JSON 索引没有对应查询就失败。外键两边逐条对照；兼容函数换了函数体后，索引能按新函数查到行。
 
 ### 工作进程
 
@@ -289,8 +289,8 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 
 | 命令 | 结果 |
 | --- | --- |
-| `npx vitest run test/db-entry-postgres.test.ts`（`OMEM_SQL_DRIVER_DIR`、`OMEM_PG_BIN` 指向本机驱动和 PostgreSQL） | 12 通过：结构版本 3 条不需要 PostgreSQL，入口 9 条用临时实例（127.0.0.1、随机端口和密码，结束后停掉） |
-| 指定回归 `test/sql-*.test.ts test/db-entry*.test.ts test/text-index*.test.ts` 加 esm、tool-help、role-tools、permissions、config-merge、setup、health、run-setup、threads、browser-context、miss-scout 三个、pull 六个、storage、stored-file-access、search-process、import-process、vectors，`--maxWorkers=4` | 61 文件、783 条：676 通过、105 跳过、2 失败。`sql-inventory` 是跑的时候基线还没更新，更新后单跑通过；`sql-pg-diff-write` 的“段前快照缺少应用同步表”在这台 Windows 上超时（20 秒），改动前的代码同样超时 |
+| `npx vitest run test/kernel/db/db-entry-postgres.test.ts`（`OMEM_SQL_DRIVER_DIR`、`OMEM_PG_BIN` 指向本机驱动和 PostgreSQL） | 12 通过：结构版本 3 条不需要 PostgreSQL，入口 9 条用临时实例（127.0.0.1、随机端口和密码，结束后停掉） |
+| 指定回归 `test/kernel/db/coverage/sql-*.test.ts test/kernel/db/dialect/sql-*.test.ts test/kernel/db/postgres/sql-*.test.ts test/kernel/db/db-entry*.test.ts test/context/search/text-index/text-index*.test.ts` 加 esm、tool-help、role-tools、permissions、config-merge、setup、health、run-setup、threads、browser-context、miss-scout 三个、pull 六个、storage、stored-file-access、search-process、import-process、vectors，`--maxWorkers=4` | 61 文件、783 条：676 通过、105 跳过、2 失败。`sql-inventory` 是跑的时候基线还没更新，更新后单跑通过；`sql-pg-diff-write` 的“段前快照缺少应用同步表”在这台 Windows 上超时（20 秒），改动前的代码同样超时 |
 | `node scripts/sql-inventory.ts --check` | 更新基线后通过：动态 SQL 672 → 677（设备只读 SQL 的 PostgreSQL 分支 1、门面的原生语句和写锁 3、浏览器候选和引用页面两条查询 2，减去旧的一条），`json_each` 298 → 299 |
 | `npm run typecheck`、`npm run build` | 通过；构建产物能找到 `schema/postgres`，`node dist/src/cli.js setup database --init / --migrate / --check` 在临时库上实测 |
 | `omem serve` 接 PostgreSQL 跑 90 秒 | 后台任务照常启动，`/api/health`、`/api/spaces`、`/api/search` 正常，事故表为空 |
@@ -302,22 +302,22 @@ PostgreSQL 的现有测试（`sql-driver-postgres`、`text-index-postgres` 等�
 在临时驱动目录设置 `OMEM_SQL_DRIVER_DIR` 后执行以下指定回归：
 
 ```bash
-npx vitest run test/sql-*.test.ts test/db-entry*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/threads.test.ts test/setup.test.ts test/health.test.ts test/settings-sections.test.ts test/run-setup.test.ts --maxWorkers=2
+npx vitest run test/kernel/db/coverage/sql-*.test.ts test/kernel/db/dialect/sql-*.test.ts test/kernel/db/postgres/sql-*.test.ts test/kernel/db/db-entry*.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts test/threads.test.ts test/app/setup.test.ts test/kernel/base/health.test.ts test/kernel/config/settings-sections.test.ts test/kernel/runs/run-setup.test.ts --maxWorkers=2
 ```
 
 指定回归共 34 文件、441 用例，441 通过、0 失败、0 跳过。新驱动测试为 68 个纯用例和 24 个真实 PG 用例。
 
 Windows 上同样能跑真实 PG 测试：临时实例只监听 127.0.0.1 的空闲端口，用随机密码（scram）登录，密码经环境变量交给 psql 和驱动；另起一个分离的看守进程，测试进程被强行结束时由它停库、删目录。initdb 在 Windows 上要 8 秒左右，所以每套工具只在临时目录建一个模板库，各实例复制它再设自己的密码。osdk 的 `initdb` 等命令入口是 `.cmd` 和无后缀文件，Node 不能直接起，要把 `OMEM_PG_BIN` 设为含 `initdb.exe` 的目录（conda 包在安装目录的 `Library/bin`）。
 
-另将 `OMEM_SQL_DRIVER_DIR` 指向不存在的临时目录，运行四个 `test/sql-driver*.test.ts` 文件及 `test/esm.test.ts`：74 通过、0 失败、24 跳过。跳过原因是临时驱动未安装；纯逻辑、SQLite 服务启动和原生 ESM 加载照常通过。
+另将 `OMEM_SQL_DRIVER_DIR` 指向不存在的临时目录，运行四个 `test/kernel/db/dialect/sql-driver*.test.ts` 文件及 `test/esm.test.ts`：74 通过、0 失败、24 跳过。跳过原因是临时驱动未安装；纯逻辑、SQLite 服务启动和原生 ESM 加载照常通过。
 
 | 命令 | 结果 |
 | --- | --- |
 | `npm run typecheck` | 通过 |
-| `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2` | 20 通过 |
-| `npx vitest run test/sql-driver.test.ts --maxWorkers=2` | 44 通过 |
-| `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2` | 4 通过；含真实 CLI 缺包检查，无网络安装 |
-| `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2` | 驱动已安装时 24 通过；未给临时驱动目录时按条件跳过，打印原因 |
+| `npx vitest run test/kernel/db/dialect/sql-driver-dependencies.test.ts --maxWorkers=2` | 20 通过 |
+| `npx vitest run test/kernel/db/dialect/sql-driver.test.ts --maxWorkers=2` | 44 通过 |
+| `npx vitest run test/kernel/db/dialect/sql-driver-setup.test.ts --maxWorkers=2` | 4 通过；含真实 CLI 缺包检查，无网络安装 |
+| `npx vitest run test/kernel/db/dialect/sql-driver-postgres.test.ts --maxWorkers=2` | 驱动已安装时 24 通过；未给临时驱动目录时按条件跳过，打印原因 |
 | `node scripts/sql-inventory.ts --check` | 通过；SQL 5,617、静态 4,981、动态 636；连接 4。基线仅增加门面内 4 个动态转发点，事务控制字面量属于标准 PG SQL |
 | `npm run build` | 通过；构建后缺包加载及实际 PG 小查询、迭代、错误/零行列描述通过 |
 | `npm pack --dry-run --json` | 含清单、公开源锁、构建后的检测清单及驱动代码；无依赖安装目录或实验文件 |

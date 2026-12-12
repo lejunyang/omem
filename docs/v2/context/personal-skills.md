@@ -8,12 +8,12 @@
 
 | 项 | 当时的做法 | 位置 |
 | --- | --- | --- |
-| **存放** | 技能在 `library/_skills/<名>/`，档案在 `library/_agents/<名>.md`，全库一个命名空间 | `src/agents/specs.ts` |
-| **谁能写** | 接口和 `save_skill` 都要 `agents.manage`，内置角色里只有本人和管理员有 | `src/auth/routes.ts`、`tool-help.ts` 的 `skills` 组 |
-| **成员能看什么** | 有 `agents.view`：助手里能 `list_skills`、`read_skill`；网页上只列名字和说明，正文接口要 `agents.manage` | `src/auth/tools.ts`、`routes.ts` |
-| **成员的运行** | 进了沙箱的成员运行不挂 `library/_skills`，技能只能经 `read_skill` 读文字，附带的脚本跑不了 | `src/agents/own-run.ts` 的 `machineSkills` |
+| **存放** | 技能在 `library/_skills/<名>/`，档案在 `library/_agents/<名>.md`，全库一个命名空间 | `src/kernel/agent/prompt/specs.ts` |
+| **谁能写** | 接口和 `save_skill` 都要 `agents.manage`，内置角色里只有本人和管理员有 | `src/kernel/identity/routes.ts`、`tool-help.ts` 的 `skills` 组 |
+| **成员能看什么** | 有 `agents.view`：助手里能 `list_skills`、`read_skill`；网页上只列名字和说明，正文接口要 `agents.manage` | `src/kernel/identity/tools.ts`、`routes.ts` |
+| **成员的运行** | 进了沙箱的成员运行不挂 `library/_skills`，技能只能经 `read_skill` 读文字，附带的脚本跑不了 | `src/kernel/agent/run/own-run.ts` 的 `machineSkills` |
 | **范围** | 只有空间挂载（空间设置的 `skills`）：这个空间里的运行才被告知这个技能 | `specs.ts` 的 `skillsOutsideScope` |
-| **改动的通知与撤回** | 助手保存技能后即生效，通知本人，7 天内可撤回，撤回后一个月不再自己提。通知对象和撤回人都写死为本人 | `src/agents/behavior-changes.ts` |
+| **改动的通知与撤回** | 助手保存技能后即生效，通知本人，7 天内可撤回，撤回后一个月不再自己提。通知对象和撤回人都写死为本人 | `src/loops/improve/behavior-changes.ts` |
 | **按人的东西** | 个人空间的记忆和偏好，运行开头按人取 | `runner.ts` 的 `standingLessons` |
 
 只让本人写是有原因的。技能带脚本和浏览器固定步骤（`browser/steps.json` 会生成操作规则），档案带 MCP 命令、工作目录和完全访问。成员写的内容一旦进了本人的运行，成员就能指挥以本人身份跑的运行。所以有一条硬规则：**个人技能只进这个人自己的运行**。
@@ -32,7 +32,7 @@
 - **有固定步骤**：照着做就能做成的一串操作，记忆里放不下。
 - **带模板或参考资料**：周报模板、检查清单、某个系统的字段说明。
 
-这句判断写在 `save_skill` 的工具说明和 `skills/omem/references/agents.md` 里。`roles/_common.md` 没有动。
+这句判断写在 `save_skill` 的工具说明和 `skills/omem/references/agents.md` 里。`src/kernel/agent/roles/_common.md` 没有动。
 
 ## 2. 个人层：放在哪、谁能建、能放什么（已实现）
 
@@ -188,11 +188,11 @@
 - **不进相近技能提示**：个人技能最多 30 个，目录里带说明全列。
 - **晋升的依据**：提议卡上没有用量和相近的团队技能，这两样在第 6 节的提示里。
 - **几个人相近时**：只通知本人，没有接进沉淀的提名，也不替他们合成草稿。
-- **偏好还是做法**：这句判断写进了工具说明和说明页，没有改 `roles/_common.md`。
+- **偏好还是做法**：这句判断写进了工具说明和说明页，没有改 `src/kernel/agent/roles/_common.md`。
 
 还没核实或没做的：
 
-- 设备之间拉取时合并的是整个 library 仓库（`src/core/pull.ts`），`_users/` 跟着走；没在两台真实设备之间试过。
+- 设备之间拉取时合并的是整个 library 仓库（`src/kernel/peers/pull.ts`），`_users/` 跟着走；没在两台真实设备之间试过。
 - “教某个档案”的记忆是否按人分开（第 7 节）。
 - 删除成员前把他的技能转成团队技能的入口没做：本人可以在成员详情里看，转要靠那位成员自己提，或本人手动处理。
 - 真实模型没跑过：成员说“存成我的技能”时助手是否用 `scope=personal`、说偏好时是否改用记忆、提给团队前是否先改成通用版并给他看。验收步骤在 `../acceptance.md` 的“个人技能与晋升”一节。

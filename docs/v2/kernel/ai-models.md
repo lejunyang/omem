@@ -124,7 +124,7 @@ ACP 提供的模式里没有“只读且不询问”。独立 CLI 有 `--sandbox
 
 ## API key 与提供方
 
-`config.ai.providers`：编号、名称、类型、接口地址（可选）、要生成的后端；第三方的 key 另有 Anthropic 格式地址（`anthropicUrl`）和后端可用的模型（`models`，第一个是默认；旧设置的单个 `model` 当作只有它一个）。key 不进 config.json，存在 `secrets/ai-keys.json`（权限 600，不随快照和拉取同步），网页只拿到后 4 位（`src/core/ai-keys.ts`）。删掉提供方时一起删掉它的 key。
+`config.ai.providers`：编号、名称、类型、接口地址（可选）、要生成的后端；第三方的 key 另有 Anthropic 格式地址（`anthropicUrl`）和后端可用的模型（`models`，第一个是默认；旧设置的单个 `model` 当作只有它一个）。key 不进 config.json，存在 `secrets/ai-keys.json`（权限 600，不随快照和拉取同步），网页只拿到后 4 位（`src/kernel/agent/ai/ai-keys.ts`）。删掉提供方时一起删掉它的 key。
 
 | 类型 | 默认地址 | 能用于 |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ ACP 提供的模式里没有“只读且不询问”。独立 CLI 有 `--sandbox
 
 ### 每分钟请求与 token 限额
 
-在 设置 → 后端与模型 → API key 那一行的“每分钟限额”里设置（`web/src/components/AiKeyLimits.vue`，按模型单独设的行从后端可用的模型里选，也可以手填接入点 ID），或在 `config.json` 的 `ai.providers[]` 给对应的 key 加 `limits`。RPM 和 TPM 分别填写正整数，也可以只设其中一个。默认值应用于该 key 上每个模型。按模型名或接入点 ID 配置 `limits.models` 时，只覆盖该模型填了的字段。
+在 设置 → 后端与模型 → API key 那一行的“每分钟限额”里设置（`web/src/modules/agent/components/AiKeyLimits.vue`，按模型单独设的行从后端可用的模型里选，也可以手填接入点 ID），或在 `config.json` 的 `ai.providers[]` 给对应的 key 加 `limits`。RPM 和 TPM 分别填写正整数，也可以只设其中一个。默认值应用于该 key 上每个模型。按模型名或接入点 ID 配置 `limits.models` 时，只覆盖该模型填了的字段。
 
 ```json
 {
@@ -206,7 +206,7 @@ API key 检查逐一试调用已配置的格式。同一模型的两种格式共
 
 ### 提供方的错误
 
-Agent 拿到提供方的报错后，往往不带原来的错误码，只用自己的话说：Codex 把每个 429 变成回复里的一句“exceeded retry limit, last status: 429”，把 403 写成“unexpected status 403 …”，都算正常结束；Claude Code 对 429、5xx 要重试几分钟。所以 API key 生成的后端都经 omem 转发（`src/core/ai-relay.ts`，路由 `/api/ai/relay/…`，不经登录检查，只认这个后端的令牌；出网隔离的运行也放行这个路径）。omem 换上真正的 key，并将上游响应按原字节传回。遇到错误时，按提供方自己的错误码分类（`src/core/ai-errors.ts` 的 `classifyError`）：方舟、OpenAI、Anthropic、Cloudflare 各有一张码表，其他提供方按状态码和常见字眼判断。
+Agent 拿到提供方的报错后，往往不带原来的错误码，只用自己的话说：Codex 把每个 429 变成回复里的一句“exceeded retry limit, last status: 429”，把 403 写成“unexpected status 403 …”，都算正常结束；Claude Code 对 429、5xx 要重试几分钟。所以 API key 生成的后端都经 omem 转发（`src/kernel/agent/ai/ai-relay.ts`，路由 `/api/ai/relay/…`，不经登录检查，只认这个后端的令牌；出网隔离的运行也放行这个路径）。omem 换上真正的 key，并将上游响应按原字节传回。遇到错误时，按提供方自己的错误码分类（`src/kernel/agent/ai/ai-errors.ts` 的 `classifyError`）：方舟、OpenAI、Anthropic、Cloudflare 各有一张码表，其他提供方按状态码和常见字眼判断。
 
 | 类别 | 例子 | omem 怎么做 |
 | --- | --- | --- |
@@ -220,7 +220,7 @@ Agent 拿到提供方的报错后，往往不带原来的错误码，只用自�
 
 API key 页每个 key 那一行写最近一小时各类错误的次数和最近一条，暂停时写“已暂停到 …”。点“检查”通过后，错误记录和额度暂停一起清掉（决策模型的暂停也清掉）。分钟计数继续随请求到期。
 
-决策模型（`src/core/decision.ts`）出错时用同一套分类：以前统一排到后面 5 分钟，现在限流 1 分钟、每日用量到午夜、额度和 key 被拒一天（检查通过即恢复）、提供方出错 5 分钟；错误也记进 API key 页的那一行。
+决策模型（`src/kernel/asks/decision.ts`）出错时用同一套分类：以前统一排到后面 5 分钟，现在限流 1 分钟、每日用量到午夜、额度和 key 被拒一天（检查通过即恢复）、提供方出错 5 分钟；错误也记进 API key 页的那一行。
 
 服务的环境里本来就有 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `CODEX_API_KEY` 时，所有 Agent 都会继承它，API key 页会提示。
 
@@ -253,7 +253,7 @@ API key 页每个 key 那一行写最近一小时各类错误的次数和最近�
 | 工具调用 | 包在 `response.event` 里的 `response.output_item.done`（`item.type = function_call`）；回 `response.item.create`（`function_call_output`）再 `response.create` | `response.function_call_arguments.done`；回 `conversation.item.create`（`function_call_output`）再 `response.create` |
 | 计费 | 按会话分钟（另加委托模型的 token） | 按音频 token |
 
-两种接口在网页里共用一套（`web/src/lib/voice.ts`）：麦克风是 WebRTC 音轨，事件走 `oai-events` 数据通道；差别只在怎么拿到 SDP answer 和读哪些事件，读出来统一成“你 / 它的一段话”和“要调用的工具”。工具由浏览器转给 omem（`POST /api/voice/tool`），按这个用户能读的空间执行，只放行上面那几个只读工具。key 始终不进浏览器。
+两种接口在网页里共用一套（`web/src/modules/chat/lib/voice.ts`）：麦克风是 WebRTC 音轨，事件走 `oai-events` 数据通道；差别只在怎么拿到 SDP answer 和读哪些事件，读出来统一成“你 / 它的一段话”和“要调用的工具”。工具由浏览器转给 omem（`POST /api/voice/tool`），按这个用户能读的空间执行，只放行上面那几个只读工具。key 始终不进浏览器。
 
 插件的语音对话走插件自己的接口（`/api/plugins/<id>/voice/…`），说明是插件给的，不给工具，omem 也不保存记录。麦克风和连接在网页外壳里，插件页面只拿到转写。
 
@@ -283,7 +283,7 @@ Cloudflare 的 Clef 三个模型都和 Jev 用同一种格式（2026-11 查）�
 
 模型可以写短名（`clef-omni`），也可以写 `@cf/cloudflare/clef-omni`；请求体里的 `model` 一律发短名（Workers AI 要求它和地址里的模型一致）。返回可能包在 Cloudflare 的 `{result, success, errors}` 里，omem 两种都认。
 
-两种格式（`src/core/decision.ts`）：
+两种格式（`src/kernel/asks/decision.ts`）：
 
 - **OpenAI**：`{model, input, questions: [{type, name, instructions, choices: [{value, description}]}]}`，`input` 是文字或 `input_json`；是 / 否用 `predicate`，回 `probability`；选择回 `choice`、`probabilities: [{value, probability}]`、`confidence`。答案是数组，按 `name` 对上。
 - **System One**（Jev、Clef、StartLux）：`{model, state, questions: {<编号>: {type, instructions, criteria: {选项: 说明}}}}`；是 / 否用 `noul`（`criteria: {true, false}`），回 `noul`；选择回 `choice`、`probabilities: {选项: 概率}`。StartLux 的是 / 否改问成两个选项的 `choice`，评测里这样更准（../context/judge-models.md），它的 `state` 要是对象。
@@ -310,7 +310,7 @@ omem 统一成“材料 + 问题 + 选项 → 选中的一项和每项概率”�
 
 #### 按场景记录、门槛与回放（2026-11-15）
 
-`decideScene` 包装 `decide`，不改模型顺序、换用、冷却、媒体或出错后的处理。模型选中下面的冒险选项，却没有达到门槛时，调用方采用谨慎选项，并在运行理由里说明原答案、概率、门槛和改判。默认值和设置页、报告都来自 `src/core/decision-scenes.ts` 的 `DECISION_SCENES`（`decision-log.ts` 同时导出）。
+`decideScene` 包装 `decide`，不改模型顺序、换用、冷却、媒体或出错后的处理。模型选中下面的冒险选项，却没有达到门槛时，调用方采用谨慎选项，并在运行理由里说明原答案、概率、门槛和改判。默认值和设置页、报告都来自 `src/kernel/asks/decision-scenes.ts` 的 `DECISION_SCENES`（`decision-log.ts` 同时导出）。
 
 | 场景 | 问题 | 冒险选项 | 谨慎选项 | 默认门槛 |
 | --- | --- | --- | --- | --- |
@@ -323,7 +323,7 @@ omem 统一成“材料 + 问题 + 选项 → 选中的一项和每项概率”�
 
 设置 → 后端与模型 → 决策可分别改 `ai.decision.thresholds` 的各项，只接受 0.5–0.99；旧配置加载时补默认值。分诊的“交给谁”仍直接调用 `decide`，不套场景门槛。
 
-每次成功判断在 `decisions` 保存时间、场景、实际回答的模型、问题 JSON、材料 JSON、各选项概率、原选择、实际采用的答案、当时门槛和关联运行。巡检另存来源 ID；材料按部分截短，序列化后不超过约 12000 字符。没有可用模型或模型抛错时不写这一条记录。材料是私人数据：和 `quality_audits` 一样，`decisions`、补看关联表 `decision_sweeps` 列在 `test/pull-complete.test.ts` 的设备本地清单，不参与设备拉取合并。每轮标注最多检查 200 条，未成熟的记录延后 15 分钟再查；每轮另分批清理最多 200 条超过 90 天的记录和补看关联，没有新增全库清理。
+每次成功判断在 `decisions` 保存时间、场景、实际回答的模型、问题 JSON、材料 JSON、各选项概率、原选择、实际采用的答案、当时门槛和关联运行。巡检另存来源 ID；材料按部分截短，序列化后不超过约 12000 字符。没有可用模型或模型抛错时不写这一条记录。材料是私人数据：和 `quality_audits` 一样，`decisions`、补看关联表 `decision_sweeps` 列在 `test/kernel/peers/pull-complete.test.ts` 的设备本地清单，不参与设备拉取合并。每轮标注最多检查 200 条，未成熟的记录延后 15 分钟再查；每轮另分批清理最多 200 条超过 90 天的记录和补看关联，没有新增全库清理。
 
 结果标注紧接巡检中的 `labelOutcomes`：
 

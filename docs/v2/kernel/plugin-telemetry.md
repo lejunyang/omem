@@ -57,7 +57,7 @@ type TelemetryEventV1 = {
 | `meta`（概况） | 上面的全部，加运行、通知与提问的标题、操作者 id、错误信息（去掉路径、令牌和长串编号之后）、审计的对象 | 提示词、模型输出、工具的参数和结果、消息正文 |
 | `content`（内容） | 上面的全部，加 `content.*` 事件 | 密钥：已知密钥值和敏感键遮盖；识别到凭据文件读取时整段输出遮盖 |
 
-错误信息在 `meta` 级别先过一遍清洗（沿用 `run-trouble.ts` 里取特征的做法：去掉主目录路径、令牌形状的串、长数字和十六进制串）。`content` 级别的文字过一遍密钥遮盖（`src/remote/redact.ts` 的键名规则，加上本机已知的密钥值）。
+错误信息在 `meta` 级别先过一遍清洗（沿用 `run-trouble.ts` 里取特征的做法：去掉主目录路径、令牌形状的串、长数字和十六进制串）。`content` 级别的文字过一遍密钥遮盖（`src/adapters/remote/recording/redact.ts` 的键名规则，加上本机已知的密钥值）。
 
 ## 三、错误统一成一种记录
 
@@ -99,7 +99,7 @@ permissions:
 
 ## 五、本人怎么授权
 
-声明说明插件可申请的范围；宿主配置决定实际给什么。网页（设置 → 插件 的卡片，`web/src/components/PluginTelemetry.vue`）经下述 HTTP 接口修改，呈现以下内容。
+声明说明插件可申请的范围；宿主配置决定实际给什么。网页（设置 → 插件 的卡片，`web/src/modules/plugins/components/PluginTelemetry.vue`）经下述 HTTP 接口修改，呈现以下内容。
 
 - **总开关**：每个声明了上报的插件有一个“允许上报”开关，默认关。
 - **范围**：服务级的事件（没有空间）单独一项；带空间的事件按空间勾选；旧六种事件仍只看 `plugins.eventSpaces`，新域只看 `plugins.telemetry`。
@@ -219,19 +219,19 @@ SDK 已提供 `toOtlp(events, { serviceName?, resource? })`，从主入口与 `/
 
 | 入口 | 记录 |
 | --- | --- |
-| `src/core/incidents.ts`、`src/main.ts` | `uncaughtExceptionMonitor` 观察异常及 Node 默认 fatal rejection；分别记 host/uncaught（fatal）和 host/unhandled-rejection（error），不接管异常、不改退出码。测试进程不安装。 |
-| `src/plugins/telemetry-runs.ts`、`src/core/app.ts` | 运行状态 failed 且有错误时记 run/failed；运行事件从 `src/agents/runs.ts` 汇入。 |
-| `src/core/tool-bugs.ts` | 宿主工具实现异常：tool/host-bug。 |
-| `src/core/run-setup.ts`、`src/agents/runner.ts` | 运行在 Agent 启动前因配置失败：run/setup-missing-tools、run/setup-no-backend，按角色、运行类型和原因归并。 |
-| `src/agents/run-trouble.ts` | 现有每轮去重后记 sandbox 或 command，保留原通知。 |
-| `src/agents/capacity.ts` | 后端故障与 quota-exhausted；使用成员自己的账号时带成员归属。 |
-| `src/core/health.ts` | 服务状态警报、采样失败；提醒打开、关闭及五分钟采样另发 health 事件。 |
-| `src/channels/lark-bot.ts` | 长连接断开、重连成功、错误。 |
-| `src/core/scheduler.ts`、`src/main.ts` | 调度同步异常、返回 Promise 的拒绝，以及已有异步任务 catch 中的失败。 |
-| `src/core/peer-backup.ts` | 设备不可达、备份返回失败及抛错。 |
-| `src/core/pull-transfer.ts`、`src/core/pull.ts`、`src/core/federation.ts` | 拉取失败、合并失败、共享空间订阅同步失败。 |
-| `src/plugins/event-delivery.ts` | 第六次投递失败、实体队列暂停。 |
-| `src/search/trace.ts` | 检索阶段失败或超时，含 worker 阶段结果。 |
+| `src/kernel/base/diagnostics/incidents.ts`、`src/main.ts` | `uncaughtExceptionMonitor` 观察异常及 Node 默认 fatal rejection；分别记 host/uncaught（fatal）和 host/unhandled-rejection（error），不接管异常、不改退出码。测试进程不安装。 |
+| `src/kernel/modules/plugins/telemetry/telemetry-runs.ts`、`src/core/app.ts` | 运行状态 failed 且有错误时记 run/failed；运行事件从 `src/kernel/agent/run/runs.ts` 汇入。 |
+| `src/kernel/base/diagnostics/tool-bugs.ts` | 宿主工具实现异常：tool/host-bug。 |
+| `src/kernel/runs/run-setup.ts`、`src/kernel/agent/run/runner.ts` | 运行在 Agent 启动前因配置失败：run/setup-missing-tools、run/setup-no-backend，按角色、运行类型和原因归并。 |
+| `src/kernel/agent/run/run-trouble.ts` | 现有每轮去重后记 sandbox 或 command，保留原通知。 |
+| `src/kernel/agent/backends/capacity.ts` | 后端故障与 quota-exhausted；使用成员自己的账号时带成员归属。 |
+| `src/kernel/base/diagnostics/health.ts` | 服务状态警报、采样失败；提醒打开、关闭及五分钟采样另发 health 事件。 |
+| `src/adapters/channels/lark/bot/lark-bot.ts` | 长连接断开、重连成功、错误。 |
+| `src/kernel/runs/scheduler.ts`、`src/main.ts` | 调度同步异常、返回 Promise 的拒绝，以及已有异步任务 catch 中的失败。 |
+| `src/kernel/peers/peer-backup.ts` | 设备不可达、备份返回失败及抛错。 |
+| `src/kernel/peers/pull-transfer.ts`、`src/kernel/peers/pull.ts`、`src/kernel/peers/federation.ts` | 拉取失败、合并失败、共享空间订阅同步失败。 |
+| `src/kernel/modules/plugins/hooks/event-delivery.ts` | 第六次投递失败、实体队列暂停。 |
+| `src/context/search/trace.ts` | 检索阶段失败或超时，含 worker 阶段结果。 |
 
 独立的覆盖导入命令还没有可用的 App 实例，其回滚异常沿用命令行错误；共享写入 outbox 的逐条失败继续由已有重试记录负责。进程处理验证的是 Node 默认拒绝模式；显式改为 `--unhandled-rejections=warn/none` 的部署不经 fatal monitor，不在当前进程错误记录范围。
 

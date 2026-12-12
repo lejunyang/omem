@@ -53,7 +53,7 @@
 | 数据页“知识用上了没有” | 从没被搜到的页面和记忆可点“补问法”，在右侧抽屉里用同一个编辑器 |
 | 设置 → 检索与记忆 | “给旧知识补写问法”卡片从 `GET /api/schedules` 读取开关、每日批数和 `pending`，显示“还有 N 个页面、M 条记忆没有问法”；没有调度行也显示关闭、每天最多 5 批，保存时通过 `PUT /api/schedules/asks-backfill` 建行 |
 
-编辑器在提交前按服务端同样的规则提示：4–80 字、不能重复、不能和标题相同、页面最多 8 条、记忆最多 5 条，不让服务端悄悄丢掉。实现在 `web/src/lib/asks.ts` 与 `web/src/components/AsksEditor.vue`。
+编辑器在提交前按服务端同样的规则提示：4–80 字、不能重复、不能和标题相同、页面最多 8 条、记忆最多 5 条，不让服务端悄悄丢掉。实现在 `web/src/modules/search/lib/asks.ts` 与 `web/src/modules/search/components/AsksEditor.vue`。
 
 `savePageAsks` 和 `saveMemoryAsks` 统一走专用接口，Wiki、记忆行及数据页抽屉沿用原调用方式。服务端响应没有 `pending` 时，卡片省略数量一行。
 
@@ -76,6 +76,6 @@
 
 ## 验证
 
-存储、向量、工具权限、补写和 HTTP 编辑接口分别由 `test/asks-store.test.ts`、`asks-search.test.ts`、`asks-tools.test.ts`、`asks-backfill.test.ts`、`asks-http.test.ts` 覆盖。补写状态与计数见 `test/asks-settings-http.test.ts`，网页请求和卡片渲染见 `test/web-asks.test.ts`（Node 中的 Vue SSR）。提示词预算使用原角色预算，新角色单独登记基线。
+存储、向量、工具权限、补写和 HTTP 编辑接口分别由 `test/kernel/asks/asks-store.test.ts`、`asks-search.test.ts`、`asks-tools.test.ts`、`asks-backfill.test.ts`、`asks-http.test.ts` 覆盖。补写状态与计数见 `test/kernel/asks/asks-settings-http.test.ts`，网页请求和卡片渲染见 `test/kernel/asks/web-asks.test.ts`（Node 中的 Vue SSR）。提示词预算使用原角色预算，新角色单独登记基线。
 
 公开集与合成集的口径、前后指标和复现命令见 [评测记录](../evaluation.md)。公开集检查没有问法时的回归；合成集检查全文索引对改写问法的帮助，真实模型的问法向量质量仍需另测。

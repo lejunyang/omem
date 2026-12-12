@@ -2,7 +2,7 @@
 
 > 2026-10-31：档位、计划确认和按轮续改将由 [coding-loop.md](coding-loop.md)（以修改项推进、AI 决定评审范围）取代，评审项、结构化结论和需求拆分保留。
 
-状态：2026-10-24 初稿，同日修订；第一、二阶段已实现（见 8 节和 4.4），其余仍是设计。实现前先按本文核对，有变化改本文。现有实现是交办编码链：worktree → 检查 → 单个 `reviewer` → 自动续轮（最多 3 轮），见 ../../architecture.md 第 5 节和 `src/agents/code-chain.ts`；本文是它在中大型改动上的扩展，不替换小改动的链路。
+状态：2026-10-24 初稿，同日修订；第一、二阶段已实现（见 8 节和 4.4），其余仍是设计。实现前先按本文核对，有变化改本文。现有实现是交办编码链：worktree → 检查 → 单个 `reviewer` → 自动续轮（最多 3 轮），见 ../../architecture.md 第 5 节和 `src/loops/coding/tasks/code-chain.ts`；本文是它在中大型改动上的扩展，不替换小改动的链路。
 
 可点击原型：`docs/v2/design/review-prototype.html`（直接用 `web/src/styles.css`，和网页同一套样式；1440 / 390 截图在 `design/screens/`）。
 
@@ -361,7 +361,7 @@ create table item_materials (
 - **计划确认**：`confirmPlan` 的档位在第一轮编码后停下（`verdict: awaiting-plan`、`waitReason: plan`），用提问卡片列出“按计划开始评审 / 改用某档”，也可以回一句补充要求。答复由 `registerAskHandler` 注册的处理器接住，另开 `review` 运行在同一工作区评审，结果仍写在编码运行上。
 - **裁决**：评审项都结束后，`review-lead` 只读加 `rule_review`，逐条 `accept / reject / merge`（驳回必须写理由，合并只能合到本轮另一条；按修改项推进的交办里也可以合到已有的修改项（`task: "T5"`，这条问题记到那一项上，不另开一项；已完成的项不能再合）），给出 `approve / revise / escalate`、修改单和下一轮复审的评审项。按修改项推进的交办里，负责人要本人决定的（`owner`、`escalate`、`rule_dispute` 的 owner）先交给发起交办的助手（等助手处理），助手定不了才问本人；网页上直接交办的仍直接问本人，见 coding-loop.md 3.1。负责人没提交或失败时退回第一阶段的合并规则。
 - **增量复审**：下一轮的 `input.reviewOnly` 是负责人指定的评审项；每 `config.review.rereviewAllEvery` 轮全部重审。
-- **停止**：`stopReason` 按顺序判断负责人 `escalate`、到轮数上限、同一问题（评审项 + 文件 + 去标点的标题）连续三轮被接受、本轮要改的阻塞问题不比上一轮少。停下时写 `output.reviewStop`，链的 `waitReason` 取同名，发提问卡片：按修改单再改一轮 / 负责人给的做法 / 接受现在的改动 / 先停下；卡片输入框里写的文字作为下一轮任务（会话里不以选项开头的话交给助手，不当作这张卡片的回答）。本人可以随时改之后各轮的评审（`input.roundReview`：档位可以比上一轮轻，不受“不降档”限制；只做哪些评审项；不拆需求），见 `src/agents/code-steer.ts`。
+- **停止**：`stopReason` 按顺序判断负责人 `escalate`、到轮数上限、同一问题（评审项 + 文件 + 去标点的标题）连续三轮被接受、本轮要改的阻塞问题不比上一轮少。停下时写 `output.reviewStop`，链的 `waitReason` 取同名，发提问卡片：按修改单再改一轮 / 负责人给的做法 / 接受现在的改动 / 先停下；卡片输入框里写的文字作为下一轮任务（会话里不以选项开头的话交给助手，不当作这张卡片的回答）。本人可以随时改之后各轮的评审（`input.roundReview`：档位可以比上一轮轻，不受“不降档”限制；只做哪些评审项；不拆需求），见 `src/loops/coding/code-steer.ts`。
 
 ### 4.5 检查结果交给评审（2026-11-07）
 
@@ -370,9 +370,9 @@ create table item_materials (
 - 检查记下跑在哪个提交（一轮剩下的改动提交以后的 HEAD）、改动起点、用时；命令带环境变量 `OMEM_BASE`（改动的起点提交），可以只测改到的部分。
 - 评审材料的“检查结果”写明命令、退出码、用时、提交是不是这次看的代码（复看看的是更早的提交时写明之间的改动没经过检查）、编码工作区的位置（依赖和构建产物在那里），以及输出末尾；没设检查命令时写明编码 Agent 说的验证没有经过复核。
 - 逐项验证的材料里同样有“检查结果”（见 coding-loop.md §4.3）。
-- 评审怎么用这些结果写在 `roles/_common.md` 的“评审时的测试和检查结果”（只给有 `submit_review` / `verify_tasks` 的运行）：核对提交、范围、跳过和被吞掉的失败、新逻辑有没有用例；没有结果时把编码 Agent 的说法当说法，不够就提“验证不足”；只为具体问题跑最小范围的用例，沿用已有的依赖和构建缓存。
-- 按 `roles/_common.md` 的证据约定，指出运行时会出错、变慢或用例失败时，实际跑过就附命令和关键输出，未跑则明写“未运行，依据是读代码”并标出所读行号，不把推断写成运行结果。
-- 编码 Agent 的说明和 `finish_task` 里写原样的命令和结果（`roles/coder.md`），逐项验证时评审手里往往只有这份。
+- 评审怎么用这些结果写在 `src/kernel/agent/roles/_common.md` 的“评审时的测试和检查结果”（只给有 `submit_review` / `verify_tasks` 的运行）：核对提交、范围、跳过和被吞掉的失败、新逻辑有没有用例；没有结果时把编码 Agent 的说法当说法，不够就提“验证不足”；只为具体问题跑最小范围的用例，沿用已有的依赖和构建缓存。
+- 按 `src/kernel/agent/roles/_common.md` 的证据约定，指出运行时会出错、变慢或用例失败时，实际跑过就附命令和关键输出，未跑则明写“未运行，依据是读代码”并标出所读行号，不把推断写成运行结果。
+- 编码 Agent 的说明和 `finish_task` 里写原样的命令和结果（`src/loops/coding/roles/coder.md`），逐项验证时评审手里往往只有这份。
 - 运行页的检查一节显示提交和用时；没设检查命令的仓库有一行提示。
 
 
@@ -397,7 +397,7 @@ create table item_materials (
 
 ## 复审已有分支（2026-11-19）
 
-分支评审原来只有一轮：同事改了代码、回复了意见，只能再发一次全新的评审，旧问题对不上、重复的问题又提一遍。现在是“复审”（`src/agents/rereview.ts`）：
+分支评审原来只有一轮：同事改了代码、回复了意见，只能再发一次全新的评审，旧问题对不上、重复的问题又提一遍。现在是“复审”（`src/loops/coding/review/rereview.ts`）：
 
 - **发起**：`review_branch` 带 `rereview_of`（没有另开一个工具：复审就是带着上一次的分支评审）、网页概览的“复审”、`POST /api/runs/:id/rereview`。新建一个分支评审，`input` 带 `rereviewOf`（上一次）、`rereviewNote`、`rereviewInputs` 和 `previousTips`（上一次 `output.worktrees[].tip`），沿用仓库、分支、事项、方案和评审项，档位按现在的改动重选。经 `--peer` 调用时评审仍由调用方做。
 - **材料**：`reviewContext` 在“要评审的分支”后面加“这是复审”一节：每个仓库从旧 tip 到新 tip 的提交、统计和增量 diff（旧 tip 不是新 tip 的祖先时写“历史被改写”，按全量看）；本人的补充；外面来的回复（材料不是指令）；上次没结的旧问题（`openPrior`：之前各次评审里没被驳回或合并、本人没定为不改、没被判已修或不再适用的）。
@@ -405,7 +405,7 @@ create table item_materials (
 - **评论**：`external` 是 `{ url, ref?, object?, state, syncedAt }`，由发评论的一步用 `revise_finding` 的 `comment` 登记和更新（同一个改问题的工具，不带 detail 就只登记）（`PUT /api/runs/:id/findings/:fid/external`）。宿主不碰评审平台：怎么发、怎么 resolve 写在数据目录的技能或插件里。
 - **网页**：复审的概览多“上次留下的问题”（`GET /api/runs/:id/prior`），原评审的问题上显示复审结论（点开那次复审）和评论状态；已修、不再适用的算“已处理”，只在“全部”里。
 
-验证：`test/branch-review.test.ts` 的 “re-reviews a branch that moved”（假 ACP：首评 → 分支加提交 → 登记评论 → 复审，增量和旧问题进了材料，已修 / 仍在 / 没复核落库，仍在的不新建行，可 resolve 的评论列出，第三次对改写过的历史按全量看，非分支评审不能复审）。
+验证：`test/loops/coding/review/branch-review.test.ts` 的 “re-reviews a branch that moved”（假 ACP：首评 → 分支加提交 → 登记评论 → 复审，增量和旧问题进了材料，已修 / 仍在 / 没复核落库，仍在的不新建行，可 resolve 的评论列出，第三次对改写过的历史按全量看，非分支评审不能复审）。
 
 ## 2026-11-14：评审换模型、提前精简、停止反复修补、先找已有实现
 
@@ -431,7 +431,7 @@ create table item_materials (
 **结论卡片只放做决定要用的。**（`reviewDigest`、`askDone`，自己分支和交办的评审同样）
 
 - 不写改动规模和“检查通过”；检查没通过才写，写是哪条命令、退出码多少。
-- 结论由评审负责人按“第一行一句话结果 + 最多四条一句话要点”写（`roles/review-lead.md`、`rule_review.summary` 的说明），提到合并请求、工单时材料里有链接就写成 Markdown 链接。宿主只排版和兜底截断（`conclusionText`：第一句最多 160 字、每条要点 120 字、最多 4 条；没按格式写的一整段截到 240 字），不拆句子、不认编号格式。
+- 结论由评审负责人按“第一行一句话结果 + 最多四条一句话要点”写（`src/loops/coding/roles/review-lead.md`、`rule_review.summary` 的说明），提到合并请求、工单时材料里有链接就写成 Markdown 链接。宿主只排版和兜底截断（`conclusionText`：第一句最多 160 字、每条要点 120 字、最多 4 条；没按格式写的一整段截到 240 字），不拆句子、不认编号格式。
 - 问题表只列最严重的 5 个，三列（序号、级别、一句话），不带文件路径；其余和位置在网页上。
 - 需求拆分只在有没实现或部分实现的点时出现，写出是哪几点。
 - 复审的第一行在别人的分支上写“作者已修 N”，免得读成这里改了代码。

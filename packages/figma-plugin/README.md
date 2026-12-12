@@ -18,7 +18,7 @@ OMEM_URL=https://omem.example.com pnpm --filter omem-figma-plugin run build
 
 产物在 `dist/`：`manifest.json`、`code.js`（主线程，在 Figma 的沙箱里跑，只能碰图层）、`ui.html`（界面，脚本和样式内联，在 iframe 里跑，只能发请求）。`networkAccess.allowedDomains` 只有这一个 omem 地址，别的域名的请求会被 Figma 拦掉。
 
-构建用仓库根已有的 vite，不加依赖。测试：`pnpm --filter omem-figma-plugin run test`（跑仓库里的 `test/figma-plugin-*.test.ts`）。
+构建用仓库根已有的 vite，不加依赖。测试：`pnpm --filter omem-figma-plugin run test`（跑仓库里的 `test/loops/uidesign/figma-plugin-*.test.ts`）。
 
 ## 2. 在 Figma 里用起来
 
