@@ -6,8 +6,8 @@ import { accountEntries, accountHome } from "../../../../src/kernel/agent/accoun
 import { createAsk } from "../../../../src/kernel/asks/asks.ts";
 import { getRun, listRuns, stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
-import { saveContext } from "../../../../src/channels/listen.ts";
-import { assistDue } from "../../../../src/channels/listen-assist.ts";
+import { saveContext } from "../../../../src/loops/intake/listen.ts";
+import { assistDue } from "../../../../src/loops/intake/listen-assist.ts";
 import { run as sqlRun } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";

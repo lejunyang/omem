@@ -4,7 +4,7 @@ import { addNotificationSink } from "../../../kernel/asks/notify.ts";
 import { appendToSource, sourceText } from "../../../context/sources/store.ts";
 import { registerThreadSender } from "../../../kernel/agent/session/inbox.ts";
 import { identitiesOf, resolveIdentity } from "../../../core/users.ts";
-import { answerFromChannel, chunkMessage } from "../../../channels/common.ts";
+import { answerFromChannel, chunkMessage } from "../../../kernel/channels/common.ts";
 
 /**
  * OneBot v11 channel over a forward WebSocket. QQ (NapCat, LLOneBot, Lagrange)

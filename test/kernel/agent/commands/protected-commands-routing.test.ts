@@ -9,7 +9,7 @@ import { backendCapabilities, prefersProtectedCommands, protectedFirst, runsProt
 import { clearOutOfQuota, markOutOfQuota } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { releaseAll, threadTurn } from "../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
-import { saveContext } from "../../../../src/channels/listen.ts";
+import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { protectedCommandsNote, runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";

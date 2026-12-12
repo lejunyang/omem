@@ -220,7 +220,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   // A member's own 关注 at work keeps two of the owner's tools, each held to that 关注 by its handler
   // (channels/listen-member.ts OWN_WATCH_TOOLS); its reads stay within his spaces.
   const caller = ctx.userId ?? OWNER;
-  const listen = caller !== OWNER ? await import("../channels/listen-member.ts") : null;
+  const listen = caller !== OWNER ? await import("../loops/intake/listen-member.ts") : null;
   const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && listen.ownWatchRun(ctx.app, caller, ctx.runId);
   // A module may grant this run a tool within the caller's readable spaces.
   const fixRun = caller !== OWNER && extensions("runToolGrants").some((grant) => grant(ctx.app, caller, ctx.runId, name));

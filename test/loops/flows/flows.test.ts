@@ -370,7 +370,7 @@ describe("只有本人能定的事", () => {
     expect(n.body).toContain("已复现：只留 1 列，导出仍是 7 列。\n\n步骤：");
     const images = JSON.parse(n.context).images as string[];
     expect(images).toHaveLength(1);
-    const { itemNotificationCard } = await import("../../../src/channels/item-notification.ts");
+    const { itemNotificationCard } = await import("../../../src/context/items/item-notification.ts");
     const card = JSON.stringify(itemNotificationCard(app, { ...JSON.parse(n.context), id: "n", at: "", title: item.title, body: n.body, link: null, readAt: null, userId: "owner" }, [{ key: "img_test", alt: "下载后仍是全量" }]));
     expect(card).toContain("img_test");
     const view = flowView(app, item.id);

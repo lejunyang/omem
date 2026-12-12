@@ -8,9 +8,9 @@ import { all, one, run } from "../../../../core/db.ts";
 import { deliveryPlan, inQuietHours } from "../../../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import { larkOpenIdOf, nameForOthers, OWNER, userName } from "../../../../core/users.ts";
-import { resolveCitationsSync } from "../../../../channels/common.ts";
+import { resolveCitationsSync } from "../../../../kernel/channels/common.ts";
 import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardButton, type CardField, type CardSpec, type Target } from "../messages/lark-send.ts";
-import { botOfChannel } from "../../../../core/bot-context.ts";
+import { botOfChannel } from "../bot-context.ts";
 import { getTask } from "../../../../loops/coding/tasks/code-tasks.ts";
 
 /**

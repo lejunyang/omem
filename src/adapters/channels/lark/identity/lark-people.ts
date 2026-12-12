@@ -1,4 +1,4 @@
-import { currentBot } from "../../../../core/bot-context.ts";
+import { currentBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../../../core/db.ts";
 import { HttpError, now } from "../../../../core/util.ts";

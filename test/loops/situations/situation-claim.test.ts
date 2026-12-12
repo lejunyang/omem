@@ -4,7 +4,7 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { saveSituation } from "../../../src/loops/situations/settings.ts";
 import { listSituations, routeSituation } from "../../../src/loops/situations/instances.ts";
 import { claimSituationQuestion } from "../../../src/loops/situations/chat.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { addMessage } from "../../../src/kernel/agent/session/threads.ts";
 import { askAsGuest } from "../../../src/adapters/channels/lark/bot/lark-guest.ts";

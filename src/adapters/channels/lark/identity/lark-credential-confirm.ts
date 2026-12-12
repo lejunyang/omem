@@ -9,7 +9,7 @@ import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { addRunEvent } from "../../../../kernel/agent/run/runs.ts";
 import type { Thread } from "../../../../kernel/agent/session/threads.ts";
-import { botOfChannel } from "../../../../core/bot-context.ts";
+import { botOfChannel } from "../bot-context.ts";
 import { botAddFailure, larkClientFor, larkOwnerOpenId } from "../messages/lark-send.ts";
 import { addChatMembers } from "./lark-invite.ts";
 import { postEphemeralAsk } from "../cards/lark-asks.ts";

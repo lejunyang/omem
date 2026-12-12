@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { foldChildContexts, syncRootContext } from "../../channels/listen-items.ts";
+import { foldChildContexts, syncRootContext } from "../../loops/intake/listen-items.ts";
 import { sharedLine } from "./members/people.ts";
 import { joinLine } from "./members/shared-lines.ts";
 import { getItem } from "./store.ts";

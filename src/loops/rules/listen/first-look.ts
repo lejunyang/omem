@@ -243,9 +243,9 @@ export async function firstLookRun(ctx: RunContext) {
   const situation = input.situation ? await import("../../situations/first-look.ts") : null;
   if (input.situation && !situation?.lookStillNeeded(app, input.situation.instanceId)) return { quiet: true };
   const stages: Record<string, unknown> = {};
-  const listen = input.listen ? await import("../../../channels/listen-first-look.ts") : null;
+  const listen = input.listen ? await import("../../intake/listen-first-look.ts") : null;
   let messages = input.messages;
-  let held: import("../../../channels/listen-first-look.ts").Held = [];
+  let held: import("../../intake/listen-first-look.ts").Held = [];
   if (listen) {
     const prep = await listen.prepareListen(ctx, input);
     if ("done" in prep) {
@@ -413,7 +413,7 @@ function shareText(o: Outcome) {
 }
 
 async function firstBody(app: App, input: FirstLookInput, messages: LookMessage[], o: Outcome): Promise<CardBody> {
-  const { resolveCitationsSync } = await import("../../../channels/common.ts");
+  const { resolveCitationsSync } = await import("../../../kernel/channels/common.ts");
   const where = input.situation ? `持续跟进「${input.situation.name}」` : `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」${input.listen ? ` · 关注「${input.listen.name}」` : input.rule ? ` · 规则「${input.rule.name}」` : ""}`;
   // The message, its background right under it (folded), then the reply: what 发给大家 sends is the part below the line.
   const blocks: Record<string, unknown>[] = messages.length ? [await quoteBlock(input, messages)] : [];
@@ -579,11 +579,11 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
   let sent: { to: Dest | "none"; messageId: string | null } = { to: "none", messageId: null };
   if (answer) {
     if (to === "chat") {
-      const { resolveCitations } = await import("../../../channels/common.ts");
+      const { resolveCitations } = await import("../../../kernel/channels/common.ts");
       const res = await send.sendLark({ replyTo, inThread: true, bot: input.bot, runId: deep.id, purpose: "answer" }, { markdown: await resolveCitations(app, answer, { runId: deep.id, chatId: input.chat!.id }) });
       sent = { to: "chat", messageId: res.messageId };
     } else {
-      const { resolveCitationsSync } = await import("../../../channels/common.ts");
+      const { resolveCitationsSync } = await import("../../../kernel/channels/common.ts");
       const body: CardBody = { title: "深查结论", subtitle: `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」`, color: "green", blocks: [await quoteBlock(input, input.messages), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
       const why: string[] = [];
       const res = await sendTo(app, deep, input, to, body, { share: !input.listen && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral", continueDeep: canContinue(input) }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat!.id, replyTo, bot: input.bot, source: input.source }, why);
@@ -655,7 +655,7 @@ async function continueFirstLook(app: App, look: Run, input: FirstLookInput, by:
   const material = continuedMaterial(app, look, input, messages, direction);
   const deep = input.rule
     ? await deepRule(app, look, input, delivered, material, true)
-    : await (await import("../../../channels/listen-first-look.ts")).escalate(app, look, input, messages, delivered, [], { requested: material });
+    : await (await import("../../intake/listen-first-look.ts")).escalate(app, look, input, messages, delivered, [], { requested: material });
   if (!deep?.runId) throw new Error(deep?.detail ?? "没有可接手深查的 Agent");
   const at = now();
   const detail = `${OWNER_CONTINUED}${direction ? `（方向：${truncate(direction, 60)}）` : ""}：${deep.detail}`;

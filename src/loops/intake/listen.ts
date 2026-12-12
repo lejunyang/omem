@@ -1,14 +1,14 @@
-import { escalationsSchema, type Escalation } from "../loops/situations/escalation-schema.ts";
-import { conditionSchema, type Condition } from "../loops/rules/types.ts";
-import { instanceOfThread } from "../loops/situations/instances.ts";
-import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../loops/situations/limits.ts";
-import type { App } from "../core/app.ts";
-import { all, one, run, withinTx } from "../core/db.ts";
-import { HttpError, json, newId, now } from "../core/util.ts";
-import { captureSpace } from "../kernel/identity/capture-space.ts";
-import { findUser, OWNER, personalSpaceId } from "../core/users.ts";
-import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../kernel/agent/session/threads.ts";
-import { findAgentSpec } from "../kernel/agent/prompt/specs.ts";
+import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
+import { conditionSchema, type Condition } from "../rules/types.ts";
+import { instanceOfThread } from "../situations/instances.ts";
+import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
+import { HttpError, json, newId, now } from "../../core/util.ts";
+import { captureSpace } from "../../kernel/identity/capture-space.ts";
+import { findUser, OWNER, personalSpaceId } from "../../core/users.ts";
+import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../../kernel/agent/session/threads.ts";
+import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
 /**
  * 「关注」: what the assistant keeps an eye on, with a context of its own. Three anchors, one model:
@@ -485,10 +485,10 @@ export function releaseAdopted(app: App, at = Date.now()) {
 export async function expireContexts(app: App, at = now()) {
   const due = listContexts(app).filter((c) => c.status === "active" && c.expiresAt && c.expiresAt <= at);
   if (!due.length) return 0;
-  const { notify } = await import("../kernel/asks/notify.ts");
-  const { localStamp } = await import("../core/util.ts");
+  const { notify } = await import("../../kernel/asks/notify.ts");
+  const { localStamp } = await import("../../core/util.ts");
   for (const c of due) {
-    if (c.kind === "situation") await (await import("../loops/situations/settings.ts")).saveSituation(app, c.userId, { id: c.id, status: "paused" });
+    if (c.kind === "situation") await (await import("../situations/settings.ts")).saveSituation(app, c.userId, { id: c.id, status: "paused" });
     else saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
     notify(app, { userId: c.userId, title: `不再关注「${c.name}」了`, body: `到了设定的时间（${localStamp(c.expiresAt!, app.config.timezone)}）。还要继续就再说一声，或在 连接 → 飞书会话 里打开。`, urgency: "later" });
   }

@@ -1,6 +1,6 @@
-import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
-import { truncate } from "../core/util.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
 
 /**

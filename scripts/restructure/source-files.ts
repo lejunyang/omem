@@ -3,6 +3,20 @@ function group(from: string, to: string, ...files: string[]): [string, string][]
 }
 
 export const sourceFiles: Record<string, [string, string][]> = {
+  "channel-clients": [
+    ...group("auth", "adapters/channels/lark/auth", "lark.ts", "lark-readers-sync.ts", "lark-user.ts"),
+    ...group("core", "adapters/channels/lark", "bot-context.ts"),
+    ...group("channels", "adapters/backends/doubao", "doubao-send.ts"),
+    ...group("channels", "kernel/channels", "chat-uri.ts", "citations.ts", "common.ts"),
+    ...group("channels", "kernel/asks", "notify-gate.ts", "notify-read.ts", "owner-notification-knowledge.ts"),
+    ...group("channels", "context/items", "item-notification.ts"),
+    ...group("channels", "loops/intake",
+      "listen.ts", "listen-assist.ts", "listen-cases.ts", "listen-coach.ts", "listen-first-look.ts",
+      "listen-http.ts", "listen-items.ts", "listen-meetings.ts", "listen-member.ts", "listen-problems.ts",
+      "listen-triage.ts", "meeting-answers.ts", "watch-trial.ts"),
+    ...group("channels", "loops/mentions", "mention-card.ts", "mention-reply.ts"),
+    ...group("channels", "loops/supervise", "long-task-card.ts"),
+  ],
   "cli-support": [
     ["src/cli-asks.ts", "src/app/cli/asks.ts"],
     ["src/cli-decision.ts", "src/app/cli/decision.ts"],

@@ -6,7 +6,7 @@ import { OWNER, userName } from "../../../../core/users.ts";
 import { ownTurn } from "../../../../kernel/tools/turn.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { asLarkUser, canActOnLark } from "../../../../auth/lark-user.ts";
+import { asLarkUser, canActOnLark } from "../auth/lark-user.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
 import { def } from "../../../../kernel/tools/registry.ts";
 

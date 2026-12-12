@@ -9,9 +9,9 @@ import { createRun, getRun, listRuns, setRunOutput, startWorker, stopWorker, wai
 import { conversationMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
-import { setItemListening } from "../../../src/channels/listen-items.ts";
+import { setItemListening } from "../../../src/loops/intake/listen-items.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { itemContext } from "../../../src/channels/listen.ts";
+import { itemContext } from "../../../src/loops/intake/listen.ts";
 import type { App } from "../../../src/core/app.ts";
 import { commandRuleSchema } from "../../../src/core/config.ts";
 import { one, run } from "../../../src/core/db.ts";

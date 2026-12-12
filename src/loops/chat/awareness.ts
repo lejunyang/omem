@@ -8,7 +8,7 @@ import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, type
 import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "../../kernel/agent/run/run-scope.ts";
 import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../../context/items/members/places.ts";
-import { chatOfUri } from "../../channels/chat-uri.ts";
+import { chatOfUri } from "../../kernel/channels/chat-uri.ts";
 
 /**
  * Runs that know about each other and about the owner (docs/v2/loops/awareness.md). Four pieces, all
@@ -177,7 +177,7 @@ const moveLines = (app: App, moves: OwnerMove[]) => moves.map((m) => `- ${stamp(
 async function alreadySeen(app: App, refs: string[]): Promise<boolean> {
   if (!refs.length || !app.config.notify.onlyUnread) return false;
   try {
-    const { ownerAlreadyHandled } = await import("../../channels/notify-gate.ts");
+    const { ownerAlreadyHandled } = await import("../../kernel/asks/notify-gate.ts");
     return await ownerAlreadyHandled(app, { sourceRefs: refs });
   } catch {
     return false;

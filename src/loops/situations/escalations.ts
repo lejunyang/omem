@@ -5,7 +5,7 @@ import { HttpError, newId } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { withBot } from "../../core/bot-context.ts";
+import { withBot } from "../../adapters/channels/lark/bot-context.ts";
 import { botAddFailure, larkClientFor, sendLark } from "../../adapters/channels/lark/messages/lark-send.ts";
 import { resolveMention } from "../../adapters/channels/lark/identity/lark-people.ts";
 import { requireInstance, updateSituation, type SituationInstance } from "./instances.ts";

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { App } from "../../../src/core/app.ts";
 import { one, run } from "../../../src/core/db.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { rememberPerson } from "../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { listSituations, routeSituation, requireInstance, endSituationSignal } from "../../../src/loops/situations/instances.ts";

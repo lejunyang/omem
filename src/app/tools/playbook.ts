@@ -30,6 +30,6 @@ export function registerSubmitPlaybookTool() {
       brief: z.object({ handle: z.array(z.string().trim().min(1).max(200)).min(1).max(12), skip: z.array(z.string().trim().min(1).max(200)).max(12), valid: z.string().trim().min(2).max(600) }).optional(),
       notes: z.string().max(1000).optional().describe("写在经验开头的一两句总体观察"),
     }),
-    handler: async (ctx, a) => (await import("../../channels/listen-coach.ts")).submitPlaybook(ctx.app, ctx.runId, a, ctx.actor),
+    handler: async (ctx, a) => (await import("../../loops/intake/listen-coach.ts")).submitPlaybook(ctx.app, ctx.runId, a, ctx.actor),
   });
 }

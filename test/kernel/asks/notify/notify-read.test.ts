@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { countsAsUnread, listNotifications, markPushed, markQuiet, notify, setNotificationCard } from "../../../../src/kernel/asks/notify.ts";
-import { backfillPushed, markCardRead, syncNotificationReads } from "../../../../src/channels/notify-read.ts";
+import { backfillPushed, markCardRead, syncNotificationReads } from "../../../../src/kernel/asks/notify-read.ts";
 import { recordInteraction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { run } from "../../../../src/core/db.ts";

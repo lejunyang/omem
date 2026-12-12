@@ -232,7 +232,7 @@ export function tellOwner(app: App, id: string) {
 async function updateCard(app: App, task: LongTask, record: string) {
   const thread = getThread(app, task.threadId);
   if (!thread.channel.startsWith("lark") || !thread.key?.includes("#") || !thread.settings.lastMessageId) return;
-  const { botOfChannel, withBot } = await import("../../core/bot-context.ts");
+  const { botOfChannel, withBot } = await import("../../adapters/channels/lark/bot-context.ts");
   const { buildCard, sendLark, updateLarkCard, recordInteraction } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const controls = ["ended", "done"].includes(task.status) ? [] : [{ buttons: [
     { text: task.status === "paused" ? "继续" : "暂停", value: task.status === "paused" ? "继续" : "暂停" },

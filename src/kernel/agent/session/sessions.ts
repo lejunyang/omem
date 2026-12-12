@@ -8,7 +8,7 @@ import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "../prompt/a
 import { instanceOfThread } from "../../../loops/situations/instances.ts";
 import { situationLookMaterial, situationPrompt } from "../../../loops/situations/prompt.ts";
 import { setActing } from "../../../loops/rules/acting.ts";
-import { contextOfConversation, getContext } from "../../../channels/listen.ts";
+import { contextOfConversation, getContext } from "../../../loops/intake/listen.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun } from "../egress/network-policy.ts";
 import { all, one } from "../../../core/db.ts";
@@ -82,7 +82,7 @@ process.once("exit", releaseAll);
  * say to work it, what the owner made of earlier replies, the nearest cases and the coach's lessons.
  */
 export async function watchedNote(app: App, t: Thread, messages: ThreadMessage[]) {
-  const { contextOfConversation } = await import("../../../channels/listen.ts");
+  const { contextOfConversation } = await import("../../../loops/intake/listen.ts");
   const listening = contextOfConversation(app, t.id);
   const focus = explicitItemFocus(app, listening?.itemId, t.userId);
   return (await watchedMaterial(app, messages, { listening, focus }, loadLarkWatch)).full;

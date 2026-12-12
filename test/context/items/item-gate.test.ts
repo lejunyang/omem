@@ -10,7 +10,7 @@ import { nextOf } from "../../../src/context/items/work/lines.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { recordInteraction, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { setOwnerInChatForTests } from "../../../src/adapters/channels/lark/bot/lark-guest.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import type { App } from "../../../src/core/app.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { all, one, run } from "../../../src/core/db.ts";

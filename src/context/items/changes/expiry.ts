@@ -313,7 +313,7 @@ function unreadOwnerLines(app: App, lines: OwnerLine[]): { unread: OwnerLine[]; 
  */
 export async function handledCandidates(app: App, opts: { maxReactionChecks?: number; userId?: string } = {}): Promise<Candidate[]> {
   if (!app.config.items.infer) return [];
-  const { ownerFollowUp, ownerReactions } = await import("../../../channels/notify-gate.ts");
+  const { ownerFollowUp, ownerReactions } = await import("../../../kernel/asks/notify-gate.ts");
   const since = expirySince(app);
   const backlog = backlogApplied(app);
   let reactionChecks = opts.maxReactionChecks ?? 15;

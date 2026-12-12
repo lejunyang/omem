@@ -1,7 +1,7 @@
 import { cancelBrowserRun } from "../../../adapters/remote/bridge/browser-bridge.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "../../../context/work/work-board.ts";
 import { releaseRun } from "../backends/capacity.ts";
-import { withBot } from "../../../core/bot-context.ts";
+import { withBot } from "../../../adapters/channels/lark/bot-context.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "../../../loops/coding/tasks/code-chain.ts";
 import { timed } from "../../base/diagnostics/loop-monitor.ts";
 import { backupOnly } from "../../base/node-mode.ts";

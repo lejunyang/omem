@@ -13,9 +13,9 @@ import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { listAgentSpecs, readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { runReactions, runReactionsText } from "../../adapters/channels/lark/cards/lark-feedback.ts";
 import { replayCoachText } from "../../loops/improve/replay.ts";
-import { casesText, playbookOf, type CaseLite } from "../../channels/listen-cases.ts";
-import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../channels/listen.ts";
-import { briefText } from "../../channels/watch-trial.ts";
+import { casesText, playbookOf, type CaseLite } from "../../loops/intake/listen-cases.ts";
+import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../loops/intake/listen.ts";
+import { briefText } from "../../loops/intake/watch-trial.ts";
 import { todayOn } from "../items/today-time.ts";
 
 /**

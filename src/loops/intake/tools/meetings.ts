@@ -17,7 +17,7 @@ export function registerMeetingSuggestTool() {
     handler: async (ctx, a) => {
       const m = ctx.runId ? (getRun(ctx.app, ctx.runId).input.meeting as { id: string; suggest?: boolean } | undefined) : undefined;
       if (!m?.suggest) throw new HttpError(403, "只有打开了“主动查”的会议旁听可以用");
-      const { suggestFinding } = await import("../../../channels/meeting-answers.ts");
+      const { suggestFinding } = await import("../meeting-answers.ts");
       return suggestFinding(ctx.app, ctx.runId, m.id, a);
     },
   });

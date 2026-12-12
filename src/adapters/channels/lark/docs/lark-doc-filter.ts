@@ -1,4 +1,4 @@
-import { asLarkUser } from "../../../../auth/lark-user.ts";
+import { asLarkUser } from "../auth/lark-user.ts";
 import type { App } from "../../../../core/app.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { findSpace } from "../../../../core/spaces.ts";

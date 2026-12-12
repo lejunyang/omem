@@ -35,7 +35,7 @@ export function registerLarkChatHistoryTool() {
       const recordSpace = chatRecordSpace(ctx.app, chat);
       const citable = canRead(ctx, recordSpace);
       if (!citable && chat !== own) space(ctx, recordSpace);
-      const { botOfChannel, withBot } = await import("../../../../core/bot-context.ts");
+      const { botOfChannel, withBot } = await import("../bot-context.ts");
       const conv = guest ? null : runThread(ctx);
       const channel = conv ? one<{ channel: string }>(ctx.app.db, "select channel from conversations where id = ?", conv)?.channel : undefined;
       const bot = guest ? (r!.input.bot as string | undefined) ?? "main" : botOfChannel(channel);

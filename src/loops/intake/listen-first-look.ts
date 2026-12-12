@@ -1,12 +1,12 @@
-import type { App } from "../core/app.ts";
-import { all, one, run as sql } from "../core/db.ts";
-import { noteHandling, noteYield } from "../kernel/runs/handling.ts";
-import { personalSpaceId } from "../core/users.ts";
-import { now, truncate } from "../core/util.ts";
-import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../kernel/agent/run/runs.ts";
-import { addMessage } from "../kernel/agent/session/threads.ts";
-import { probesText, type ProbeResult } from "../loops/rules/probes/probes.ts";
-import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../loops/rules/listen/first-look.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run as sql } from "../../core/db.ts";
+import { noteHandling, noteYield } from "../../kernel/runs/handling.ts";
+import { personalSpaceId } from "../../core/users.ts";
+import { now, truncate } from "../../core/util.ts";
+import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { addMessage } from "../../kernel/agent/session/threads.ts";
+import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
+import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
 import { getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { listenRunInput } from "./listen-member.ts";
@@ -118,7 +118,7 @@ export async function prepareListen(ctx: RunContext, input: FirstLookInput): Pro
     return { done: { skipped: `${answered}：交回这一批` } };
   }
   // Screened like a batch (lark-watch.ts prefilterBatch: only with a decision model, the day's limit always).
-  const { prefilterBatch } = await import("../adapters/channels/lark/messages/lark-watch.ts");
+  const { prefilterBatch } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
   const batch = left.filter((x) => x.row).map((x) => ({ id: x.row!.id, text: x.row!.text, meta: JSON.parse(x.row!.meta) as Record<string, unknown> }));
   const skipped = batch.length ? await prefilterBatch(app, l.conversationId, batch, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) }) : null;
   if (skipped) {
@@ -237,9 +237,9 @@ export function settle(app: App, r: Run, input: FirstLookInput, messages: LookMe
 export async function escalate(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], d: Delivered, held: Held, material: { outcome: Outcome; results: ProbeResult[] } | { requested: string }): Promise<{ runId: string | null; detail: string }> {
   const l = input.listen!;
   const requested = "requested" in material ? material.requested : null;
-  const { receive } = await import("../kernel/agent/session/inbox.ts");
+  const { receive } = await import("../../kernel/agent/session/inbox.ts");
   if (requested) {
-    const { watchBatchLimit } = await import("../adapters/channels/lark/messages/lark-watch.ts");
+    const { watchBatchLimit } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
     const context = getContext(app, l.contextId);
     // The 关注 is still the one this look was started for: its person, its state, its conversation and its
     // groups (帮你回复 runs as the person whose 关注 it is).
@@ -281,7 +281,7 @@ export async function deliverRequestedLooks(app: App, batch: Run, messages: { me
   const spoke = !!one(app.db, "select 1 from lark_sent where run_id = ? limit 1", batch.id)
     || !!one(app.db, "select 1 from card_interactions where run_id = ? limit 1", batch.id)
     || TOLD_OWNER.some((tool) => !!one(app.db, "select 1 from run_events where run_id = ? and type = 'tool' and data like ? limit 1", batch.id, `%"title":"${tool}"%`));
-  const { deliverDeep } = await import("../loops/rules/listen/first-look.ts");
+  const { deliverDeep } = await import("../rules/listen/first-look.ts");
   for (const id of [...requested, ...escalated]) await deliverDeep(app, batch, requested.has(id) || !spoke ? answer : null, id).catch((error: Error) => addRunEvent(app, batch.id, "status", { text: `深查结论没发出去：${truncate(error.message, 120)}` }));
 }
 

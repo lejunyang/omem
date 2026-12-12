@@ -11,7 +11,7 @@ import { takeSteering } from "../../../src/loops/chat/steer.ts";
 import { releaseAll, sinceLastTurn } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, conversationMessages, createThread, getThread, setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { answerFromChannel } from "../../../src/channels/common.ts";
+import { answerFromChannel } from "../../../src/kernel/channels/common.ts";
 import { setupLarkBot } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { setCotSdk } from "../../../src/adapters/channels/lark/cards/lark-cot.ts";
 import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";

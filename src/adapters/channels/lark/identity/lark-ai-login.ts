@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { botOfChannel } from "../../../../core/bot-context.ts";
+import { botOfChannel } from "../bot-context.ts";
 import { identitiesOf, larkOpenIdOf } from "../../../../core/users.ts";
 import type { AccountLoginReply } from "../../../../kernel/agent/accounts/accounts.ts";
 import type { Thread } from "../../../../kernel/agent/session/threads.ts";

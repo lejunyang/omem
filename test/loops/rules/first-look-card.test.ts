@@ -6,8 +6,8 @@ import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-a
 import { setOwnerInChatForTests } from "../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { deliverRequestedLooks, escalate, settle } from "../../../src/channels/listen-first-look.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { deliverRequestedLooks, escalate, settle } from "../../../src/loops/intake/listen-first-look.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { run } from "../../../src/core/db.ts";
 import { handlingOf } from "../../../src/kernel/runs/handling.ts";
 import { OWNER } from "../../../src/core/users.ts";

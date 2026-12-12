@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { listShares, readShare, revokeShare } from "../../../src/kernel/identity/shares.ts";
-import { resolveCardCitations, resolveCitations, resolveCitationsNow } from "../../../src/channels/citations.ts";
+import { resolveCardCitations, resolveCitations, resolveCitationsNow } from "../../../src/kernel/channels/citations.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";

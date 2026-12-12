@@ -6,7 +6,7 @@ import { cleanUpLarkIds, formatLine, learnPeople, sourceMessages, storeMessages 
 import { applyCardMentions, applyMentions, learnCliPeople, peopleByCliIds, rememberPerson, resolveMention } from "../../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { one } from "../../../../src/core/db.ts";
-import { withBot } from "../../../../src/core/bot-context.ts";
+import { withBot } from "../../../../src/adapters/channels/lark/bot-context.ts";
 import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";

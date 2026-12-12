@@ -15,7 +15,7 @@ import { clearRiskCache } from "../../../src/adapters/channels/lark/lark-cli-too
 import { withLarkDocReader } from "../../../src/adapters/channels/lark/docs/lark-docs.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { getCrawl, resumeCrawls, startCrawl } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
-import { asRuleLarkUser } from "../../../src/auth/lark-user.ts";
+import { asRuleLarkUser } from "../../../src/adapters/channels/lark/auth/lark-user.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../src/core/users.ts";
 import { decideRunAs, endActing } from "../../../src/loops/rules/run-as.ts";

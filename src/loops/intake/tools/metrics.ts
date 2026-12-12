@@ -45,7 +45,7 @@ export function registerMetricTools() {
       }
       if (a.context) {
         if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的指标能关联关注");
-        (await import("../../../channels/listen.ts")).requireContext(ctx.app, a.context);
+        (await import("../listen.ts")).requireContext(ctx.app, a.context);
       }
       // The owner's own turn (or their tools, the web) defines it; anything else proposes it.
       const by = ownTurn(ctx) ? ("owner" as const) : ("agent" as const);

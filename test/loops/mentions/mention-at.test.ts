@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { atAsker } from "../../../src/channels/mention-reply.ts";
+import { atAsker } from "../../../src/loops/mentions/mention-reply.ts";
 import { realMentions } from "../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../helpers.ts";

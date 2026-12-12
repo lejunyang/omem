@@ -82,9 +82,9 @@ const probes: Record<string, Probe> = {
         order by json_extract(control,'$.runnerDeadline') limit 32`, params: ["1765238400000"] },
   notifications_pushed_at: { from: "src/kernel/modules/plugins/services/notifier.ts",
     sql: "select id,json_extract(context,'$.pushed.at') at from notifications where user_id=? and json_extract(context,'$.pushed.channel')=? order by json_extract(context,'$.pushed.at') desc limit 1", params: ["owner", "lark"] },
-  notifications_lark_message: { from: "src/channels/notify-read.ts",
+  notifications_lark_message: { from: "src/kernel/asks/notify-read.ts",
     sql: "select id from notifications where json_extract(context, '$.pushed.messageId') = ? or json_extract(context, '$.larkMessageId') = ?", params: ["m1", "m1"], with: ["notifications_pushed_message"] },
-  notifications_pushed_message: { from: "src/channels/notify-read.ts",
+  notifications_pushed_message: { from: "src/kernel/asks/notify-read.ts",
     sql: "select id from notifications where json_extract(context, '$.pushed.messageId') = ? or json_extract(context, '$.larkMessageId') = ?", params: ["m1", "m1"], with: ["notifications_lark_message"] },
   notifications_run: { from: "src/kernel/asks/decision-log.ts",
     sql: "select outcome,context from notifications where json_extract(context, '$.runId') = ? and user_id = 'owner'", params: ["r1"] },
@@ -141,7 +141,7 @@ const probes: Record<string, Probe> = {
     sql: "select space_id space, count(*) n from sources where json_extract(meta, '$.wikiParentNodeToken') = ? and deleted_at is null and id != ? group by space_id order by n desc limit 8", params: ["p1", "s1"] },
   sources_chat: { from: "src/context/sources/intake/archive.ts",
     sql: "select s.id from sources s where json_extract(s.meta, '$.chatId') = ? and s.id != ? and s.deleted_at is null", params: ["oc_1", "s1"] },
-  sources_doc_token: { from: "src/auth/lark-readers-sync.ts",
+  sources_doc_token: { from: "src/adapters/channels/lark/auth/lark-readers-sync.ts",
     sql: "select s.id from sources s where s.kind = 'doc' and s.deleted_at is null and json_extract(s.meta, '$.documentId') = ?", params: ["token-a"] },
 };
 /**

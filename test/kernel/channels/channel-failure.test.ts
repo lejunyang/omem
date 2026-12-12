@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { failureReply } from "../../../src/channels/common.ts";
+import { failureReply } from "../../../src/kernel/channels/common.ts";
 import { all } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 

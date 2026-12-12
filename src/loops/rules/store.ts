@@ -15,7 +15,7 @@ import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { moveRuleWorkFiles } from "../../context/sources/work.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
-import { getContext } from "../../channels/listen.ts";
+import { getContext } from "../intake/listen.ts";
 import { probeExists } from "./probes/probe-key.ts";
 
 type Row = {

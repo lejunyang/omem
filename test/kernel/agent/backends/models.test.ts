@@ -152,7 +152,7 @@ describe("feishu item reminder cards", () => {
 
   it("turns citations into links Feishu can open and drops internal ones", async () => {
     const { upsertSource } = await import("../../../../src/context/sources/store.ts");
-    const { resolveCitations } = await import("../../../../src/channels/common.ts");
+    const { resolveCitations } = await import("../../../../src/kernel/channels/common.ts");
     const app = testApp();
     const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/AbC", title: "文档", text: "x" });
     const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_123abc", title: "群", text: "y" });

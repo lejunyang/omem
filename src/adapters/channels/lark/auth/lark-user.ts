@@ -1,14 +1,14 @@
-import type { App } from "../core/app.ts";
-import { readLarkSecrets } from "../adapters/channels/lark/lark-setup.ts";
-import { larkActor, larkCli, setLarkCredentials } from "../adapters/channels/lark/lark-cli.ts";
-import { HttpError } from "../core/util.ts";
-import { OWNER, userName } from "../core/users.ts";
-import { consented } from "../loops/rules/run-as.ts";
-import { accessToken, featuresOff, staleToken } from "../kernel/identity/connections/connections.ts";
-import { findConnection } from "../kernel/identity/vault.ts";
-import { larkCommandFeatures } from "../kernel/identity/features.ts";
-import { requirePerm } from "../kernel/identity/permissions.ts";
-import { needConnection } from "../kernel/identity/connections/connect-wait.ts";
+import type { App } from "../../../../core/app.ts";
+import { readLarkSecrets } from "../lark-setup.ts";
+import { larkActor, larkCli, setLarkCredentials } from "../lark-cli.ts";
+import { HttpError } from "../../../../core/util.ts";
+import { OWNER, userName } from "../../../../core/users.ts";
+import { consented } from "../../../../loops/rules/run-as.ts";
+import { accessToken, featuresOff, staleToken } from "../../../../kernel/identity/connections/connections.ts";
+import { findConnection } from "../../../../kernel/identity/vault.ts";
+import { larkCommandFeatures } from "../../../../kernel/identity/features.ts";
+import { requirePerm } from "../../../../kernel/identity/permissions.ts";
+import { needConnection } from "../../../../kernel/identity/connections/connect-wait.ts";
 
 /**
  * Feishu as a person (docs/v2/kernel/multi-user.md, “继续用 lark-cli”): whatever runs inside `asLarkUser`

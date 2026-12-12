@@ -1,9 +1,9 @@
-import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
-import { findUser, OWNER } from "../core/users.ts";
-import { forgetReaders, openIdsOf } from "../kernel/identity/chat-readers.ts";
-import { docObjType } from "../kernel/identity/visibility.ts";
-import { readProcess } from "../context/search/read-process.ts";
+import type { App } from "../../../../core/app.ts";
+import { all, one, run, tx } from "../../../../core/db.ts";
+import { findUser, OWNER } from "../../../../core/users.ts";
+import { forgetReaders, openIdsOf } from "../../../../kernel/identity/chat-readers.ts";
+import { docObjType } from "../../../../kernel/identity/visibility.ts";
+import { readProcess } from "../../../../context/search/read-process.ts";
 
 /**
  * Keeps up who can see what in Feishu, for reading captured chats and documents beyond the space they
@@ -54,14 +54,14 @@ function memberOpenIds(app: App) {
 
 async function listMembers(app: App, chatId: string) {
   if (listerForTests) return listerForTests(chatId);
-  const { larkCli, larkCliAsBot } = await import("../adapters/channels/lark/lark-cli.ts");
+  const { larkCli, larkCliAsBot } = await import("../lark-cli.ts");
   const args = ["im", "+chat-members-list", "--chat-id", chatId, "--member-types", "user", "--page-all", "--format", "json"];
   const read = (v: { data?: { users?: { member_id: string }[]; truncations?: unknown[] } }, via: "cli" | "bot") =>
     ({ ids: (v.data?.users ?? []).map((u) => u.member_id), complete: !(v.data?.truncations ?? []).length, via });
   try {
     return read(await larkCli([...args, "--as", "user"], 60_000), "cli");
   } catch { /* the owner is not in it: the bot may be */ }
-  const { readLarkSecrets } = await import("../adapters/channels/lark/lark-setup.ts");
+  const { readLarkSecrets } = await import("../lark-setup.ts");
   const appId = app.config.lark.appId;
   const secret = appId ? readLarkSecrets(app.home)[appId] : undefined;
   if (!appId || !secret?.appSecret) return null;
@@ -74,10 +74,10 @@ async function listMembers(app: App, chatId: string) {
 
 /** Where someone's history in a chat starts, asked as them (their first visible message); null: unknown, so all of it. */
 async function historyStart(app: App, userId: string, chatId: string): Promise<number | null> {
-  const { listConnections } = await import("../kernel/identity/vault.ts");
+  const { listConnections } = await import("../../../../kernel/identity/vault.ts");
   if (!listConnections(app, userId).some((c) => c.provider === "lark" && c.status === "active")) return null;
   try {
-    const { larkCli } = await import("../adapters/channels/lark/lark-cli.ts");
+    const { larkCli } = await import("../lark-cli.ts");
     const { asLarkUser } = await import("./lark-user.ts");
     const v = await asLarkUser(app, userId, () => larkCli(["im", "+chat-messages-list", "--chat-id", chatId, "--order", "asc", "--page-size", "1", "--as", "user", "--format", "json"], 60_000));
     const first = (v?.data?.messages ?? [])[0] as { message_id?: string } | undefined;
@@ -142,7 +142,7 @@ export function setDocPublicityForTests(fn: Publicity | null) {
 
 async function linkShare(token: string, type: string) {
   if (publicityForTests) return publicityForTests(token, type);
-  const { larkCli } = await import("../adapters/channels/lark/lark-cli.ts");
+  const { larkCli } = await import("../lark-cli.ts");
   const v = await larkCli(["drive", "permission.public", "get", "--params", JSON.stringify({ token, type }), "--as", "user", "--format", "json"], 60_000);
   return (v?.data?.permission_public?.link_share_entity as string | undefined) ?? null;
 }
@@ -178,8 +178,8 @@ export async function syncDocPublic(app: App, limit = BUDGET.docs) {
 
 /** For people with their own Feishu connection: documents not open to all, asked as them, a few at a time. */
 export async function syncMemberDocAccess(app: App, limit = BUDGET.checks) {
-  const { listConnections } = await import("../kernel/identity/vault.ts");
-  const { askFeishuAbout } = await import("../kernel/identity/visibility.ts");
+  const { listConnections } = await import("../../../../kernel/identity/vault.ts");
+  const { askFeishuAbout } = await import("../../../../kernel/identity/visibility.ts");
   const people = [...new Set(listConnections(app).filter((c) => c.provider === "lark" && c.status === "active" && c.userId !== OWNER).map((c) => c.userId))]
     .filter((u) => findUser(app, u)?.status === "active" && !findUser(app, u)?.disabledAt);
   if (!people.length) return 0;

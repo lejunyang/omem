@@ -5,7 +5,7 @@ import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-
 import { meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../../src/adapters/channels/lark/lark-meetings.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
-import { settleMeetingAnswersForTests } from "../../../../src/channels/meeting-answers.ts";
+import { settleMeetingAnswersForTests } from "../../../../src/loops/intake/meeting-answers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp } from "../../../helpers.ts";
@@ -98,7 +98,7 @@ describe("answering in the meeting", () => {
       await tick(app);
       expect(guestRuns(app)).toHaveLength(3);
     } finally { vi.useRealTimers(); }
-    const { answersText } = await import("../../../../src/channels/meeting-answers.ts");
+    const { answersText } = await import("../../../../src/loops/intake/meeting-answers.ts");
     const summary = answersText(one<{ answers: string }>(app.db, "select answers from lark_meetings where meeting_id = 'm5'")!);
     expect(summary).toContain("离上次回答不到一分钟");
     expect(summary).toContain("门卫：拒绝");
@@ -205,7 +205,7 @@ describe("answering in the meeting", () => {
     await tick(app);
     const [r] = agentRuns(app, "meeting-answer:m9");
     await finish(app, r.id, { answer: "", stayQuiet: "库里查不到负责人" });
-    const { answersText } = await import("../../../../src/channels/meeting-answers.ts");
+    const { answersText } = await import("../../../../src/loops/intake/meeting-answers.ts");
     const summary = answersText(one<{ answers: string }>(app.db, "select answers from lark_meetings where meeting_id = 'm9'")!);
     expect(summary).toContain("决策模型");
     expect(summary).toContain("助手没有回答：库里查不到负责人");

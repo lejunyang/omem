@@ -3,7 +3,7 @@ import { all, one, run } from "../../core/db.ts";
 import { decide, decisionReady } from "../../kernel/asks/decision.ts";
 import { OWNER } from "../../core/users.ts";
 import { now, truncate } from "../../core/util.ts";
-import { getContext } from "../../channels/listen.ts";
+import { getContext } from "../intake/listen.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { closeDueSituations, deliverSituation, listSituations, touchSituation, type SituationInstance } from "./instances.ts";
 

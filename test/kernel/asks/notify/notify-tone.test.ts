@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { notify } from "../../../../src/kernel/asks/notify.ts";
-import { notificationCard } from "../../../../src/channels/item-notification.ts";
+import { notificationCard } from "../../../../src/context/items/item-notification.ts";
 import { testApp } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

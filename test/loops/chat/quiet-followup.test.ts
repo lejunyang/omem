@@ -6,7 +6,7 @@ import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { recordRunStart } from "../../../src/kernel/agent/run/run-scope.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { scheduleWake, cancelWake } from "../../../src/loops/supervise/wakes.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { recordLarkSent } from "../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { recordInteraction } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { listNotifications, notify } from "../../../src/kernel/asks/notify.ts";

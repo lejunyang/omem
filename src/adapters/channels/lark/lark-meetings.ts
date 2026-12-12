@@ -10,8 +10,8 @@ import { assistantScope } from "../../../loops/rules/actions.ts";
 import { larkCli, larkCliCommand } from "./lark-cli.ts";
 import { ownerContextText } from "../../../loops/chat/owner-now.ts";
 import { outcomesTask } from "../../../loops/improve/meeting-outcomes.ts";
-import { answersText, MEETING_KINDS, meetingScope, suggestedText } from "../../../channels/meeting-answers.ts";
-import { considerMeeting, groupMeetingWanted, listenMeetingHead, ownerMeetingsWanted, type ListenMeetingRun } from "../../../channels/listen-meetings.ts";
+import { answersText, MEETING_KINDS, meetingScope, suggestedText } from "../../../loops/intake/meeting-answers.ts";
+import { considerMeeting, groupMeetingWanted, listenMeetingHead, ownerMeetingsWanted, type ListenMeetingRun } from "../../../loops/intake/listen-meetings.ts";
 import {
   JOINED, ENDED, REDISPATCH_MS, type MeetingPlan, type MeetingInfo, type Joined, getRow, LIVE, isLive, PENDING, adoptMeetingId, peopleOf, update, meetingRulesOn,
   groupMeetingRulesOn, readParticipants, countOf, invitedCount, foldPeople, dispatchMeeting, botName, startPlan, type GroupMeeting,
@@ -369,7 +369,7 @@ async function listen(app: App, row: Row): Promise<void> {
   const owner = await ownerIds(app);
   // Questions put to one of our bots and the owner's /ai 停, held by the rule's answer settings (meeting-answers.ts).
   if (plan.answer || plan.proactive) {
-    const { considerLines } = await import("../../../channels/meeting-answers.ts");
+    const { considerLines } = await import("../../../loops/intake/meeting-answers.ts");
     await considerLines(app, fresh, plan, bots, lines, added, owner);
   }
   if (got.ended) return meetingEnded(app, row.meeting_id, "会议结束");

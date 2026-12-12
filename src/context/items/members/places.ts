@@ -10,7 +10,7 @@ import { itemScope } from "../access.ts";
 import { prepareMaterials } from "../work/materials.ts";
 import { chatFollowChoices, materialChat } from "../work/chat-follow-state.ts";
 import { getItem, toItem, type Item, type ItemRow } from "../store.ts";
-import { chatOfUri } from "../../../channels/chat-uri.ts";
+import { chatOfUri } from "../../../kernel/channels/chat-uri.ts";
 
 /**
  * One piece of work in several places (docs/v2/loops/awareness.md §3): an item is linked to the

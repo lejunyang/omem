@@ -149,7 +149,7 @@ export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "c
     const notificationId = notificationForReaction(app, messageId);
     if (notificationId) queueNegativeNotification(app, notificationId);
     // A reply a watched group's handler posted by itself: that group goes back to drafts.
-    if (onBot) void import("../../../../channels/watch-trial.ts").then((t) => t.dislikedWatchReply(app, messageId)).catch((e) => console.warn(`[omem] 盯群回复负反馈处理失败：${(e as Error).message}`));
+    if (onBot) void import("../../../../loops/intake/watch-trial.ts").then((t) => t.dislikedWatchReply(app, messageId)).catch((e) => console.warn(`[omem] 盯群回复负反馈处理失败：${(e as Error).message}`));
   }
   return { id, polarity, actorKind, onBot };
 }

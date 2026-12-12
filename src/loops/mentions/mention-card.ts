@@ -1,11 +1,11 @@
-import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import type { Notification } from "../kernel/asks/notify.ts";
-import { json, webLink } from "../core/util.ts";
-import type { MentionInfo } from "../loops/mentions/channel.ts";
-import { mentionChannel } from "../loops/mentions/channel.ts";
-import { citationUrl, prefetchLarkPositions, resolveCitationsSync } from "./citations.ts";
-import { buildCard, type CardBlock, type CardButton } from "../adapters/channels/lark/messages/lark-send.ts";
+import type { App } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import type { Notification } from "../../kernel/asks/notify.ts";
+import { json, webLink } from "../../core/util.ts";
+import type { MentionInfo } from "./channel.ts";
+import { mentionChannel } from "./channel.ts";
+import { citationUrl, prefetchLarkPositions, resolveCitationsSync } from "../../kernel/channels/citations.ts";
+import { buildCard, type CardBlock, type CardButton } from "../../adapters/channels/lark/messages/lark-send.ts";
 
 /**
  * The Feishu card of a 有人找你 reminder (docs/v2/loops/mentions.md “提醒的样子”): what the reminder says,

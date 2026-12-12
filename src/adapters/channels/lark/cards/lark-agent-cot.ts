@@ -1,4 +1,4 @@
-import { botOfChannel } from "../../../../core/bot-context.ts";
+import { botOfChannel } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { truncate } from "../../../../core/util.ts";

@@ -11,7 +11,7 @@ import { createUser } from "../src/core/users.ts";
 import { openLarkTopic, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
 import { answerAsk, createAsk } from "../src/kernel/asks/asks.ts";
-import { answerFromChannel } from "../src/channels/common.ts";
+import { answerFromChannel } from "../src/kernel/channels/common.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 import { boot } from "../src/main.ts";

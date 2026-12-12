@@ -6,7 +6,7 @@ import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, workContext, workDeliveryTarget, workInConversation, type AgentWork } from "../../../src/context/work/agent-work.ts";
 import { deliverCoordination } from "../../../src/kernel/agent/jobs.ts";
 import { cutSegment, KEEPS_REPLY_TOGETHER, replyFromSegments } from "../../../src/kernel/agent/types.ts";
-import { localPathLinks } from "../../../src/channels/common.ts";
+import { localPathLinks } from "../../../src/kernel/channels/common.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

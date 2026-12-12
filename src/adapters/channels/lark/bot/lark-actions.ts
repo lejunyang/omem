@@ -6,7 +6,7 @@ import { one, run, tx } from "../../../../core/db.ts";
 import { json, sameJson } from "../../../../core/util.ts";
 import { nameForOthers, OWNER, canWrite } from "../../../../core/users.ts";
 import { markReadIds, notifyRecurring } from "../../../../kernel/asks/notify.ts";
-import { currentBot } from "../../../../core/bot-context.ts";
+import { currentBot } from "../bot-context.ts";
 import { larkUser } from "./lark-bots.ts";
 import { larkCardMarkdown } from "../cards/lark-markdown.ts";
 import { bindInteraction, buildCard, type Interaction, closeInteraction, decidedBlocks, deliverLark, describeAction, getInteraction, interactionForMessage, sendLark, updateEphemeralCard, updateLarkCard, withPersonAt, type Content, type Delivery, type Target } from "../messages/lark-send.ts";
@@ -202,7 +202,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       }
     }
     if (side) {
-      const { longTaskCardAction } = await import("../../../../channels/long-task-card.ts");
+      const { longTaskCardAction } = await import("../../../../loops/supervise/long-task-card.ts");
       return { toast: (await longTaskCardAction(app, { taskId: side[2], op: side[1] as "pause" | "resume", askId: String((inter.payload as { askId?: string }).askId ?? ""), userId: operatorUser() })).toast };
     }
     try {
@@ -239,11 +239,11 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   }
   if (inter.purpose === "listen-meeting") {
     // A 「关注」 asking whether to listen to a meeting in its groups, or one the owner joined (listen-meetings.ts).
-    const { decideListenMeeting } = await import("../../../../channels/listen-meetings.ts");
+    const { decideListenMeeting } = await import("../../../../loops/intake/listen-meetings.ts");
     const act = String((value as { action?: string } | undefined)?.action ?? "");
     closeInteraction(app, inter.id, operator);
     try {
-      const card = await decideListenMeeting(app, inter.payload as import("../../../../channels/listen-meetings.ts").ListenMeetingCard, act, opName);
+      const card = await decideListenMeeting(app, inter.payload as import("../../../../loops/intake/listen-meetings.ts").ListenMeetingCard, act, opName);
       return { toast: { type: "success", content: act === "join" ? "已处理" : act === "never" ? "这个会以后不问" : "这次不进会" }, card: rawCard(card) };
     } catch (e) {
       // Not done: the card stays usable for another try.
@@ -253,11 +253,11 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   }
   if (inter.purpose === "meeting-answer") {
     // A drafted answer to a question put to a bot in a meeting (meeting-answers.ts).
-    const { decideMeetingAnswer } = await import("../../../../channels/meeting-answers.ts");
+    const { decideMeetingAnswer } = await import("../../../../loops/intake/meeting-answers.ts");
     const choice = String((value as { action?: string } | undefined)?.action ?? "");
     closeInteraction(app, inter.id, operator);
     try {
-      const card = await decideMeetingAnswer(app, inter.payload as import("../../../../channels/meeting-answers.ts").DraftPayload, choice);
+      const card = await decideMeetingAnswer(app, inter.payload as import("../../../../loops/intake/meeting-answers.ts").DraftPayload, choice);
       return { toast: { type: "success", content: choice === "send" ? "已发到会里" : choice === "pause" ? "这场会不再回答" : "不发" }, card: rawCard(buildCard(card)) };
     } catch (e) {
       return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
@@ -290,7 +290,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   }
   if (inter.purpose === "mention-reply") {
     // A reply to someone who looked for the owner (mention-reply.ts): the owner sends it (maybe edited) or not.
-    const { decideMentionReply } = await import("../../../../channels/mention-reply.ts");
+    const { decideMentionReply } = await import("../../../../loops/mentions/mention-reply.ts");
     const formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;
     const form = (formValue && typeof formValue === "object" ? formValue : {}) as { reply?: unknown; reason?: unknown; why?: unknown };
     const edited = typeof form.reply === "string" ? form.reply : null;
@@ -314,14 +314,14 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   }
   if (inter.purpose === "mention-reply-rest") {
     // 还是继续拟 on a draft card that said drafting rests for that kind of chat (mention-reply.ts).
-    const { keepDrafting } = await import("../../../../channels/mention-reply.ts");
+    const { keepDrafting } = await import("../../../../loops/mentions/mention-reply.ts");
     closeInteraction(app, inter.id, operator);
     const card = await keepDrafting(app, inter.payload as never);
     return { toast: { type: "success", content: "照常拟回复" }, card: rawCard(card) };
   }
   if (inter.purpose === "watch-brief" || inter.purpose === "watch-draft" || inter.purpose === "watch-promote") {
     // A watched group's cards that only the owner sees (watch-trial.ts): the brief, a reply draft, going direct.
-    const trial = await import("../../../../channels/watch-trial.ts");
+    const trial = await import("../../../../loops/intake/watch-trial.ts");
     const formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;
     const form = formValue && typeof formValue === "object" ? (formValue as Record<string, unknown>) : null;
     const act = String((value as { action?: string } | undefined)?.action ?? "");
@@ -373,7 +373,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
           const { situationOfRun, situationChatScope, situationSendError } = await import("../../../../loops/situations/chat.ts");
           const situation = situationOfRun(app, inter.runId, OWNER);
           if (!situation || !situationChatScope(app, situation, true).chats.includes(p.situationChat) ||
-              (await import("../../../../channels/listen.ts")).getContext(app, situation.contextId)?.knobs.reply === "shadow")
+              (await import("../../../../loops/intake/listen.ts")).getContext(app, situation.contextId)?.knobs.reply === "shadow")
             throw new Error("这一次的群或回复档已改，请不要发这条草稿");
           const sent = await deliverLark(p.target, p.content, p.delivery).catch(error => { throw situationSendError(error); });
           (await import("../../../../loops/situations/marks.ts")).recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
@@ -440,7 +440,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     // A long task's own card (long-task-card.ts): pause, resume, end or stop following. The card stays open and is redrawn.
     const longTask = /^long-task:(pause|resume|end|detach|ai|wake):([^:]+)$/.exec(act);
     if (itemId && longTask) {
-      const { longTaskCardAction } = await import("../../../../channels/long-task-card.ts");
+      const { longTaskCardAction } = await import("../../../../loops/supervise/long-task-card.ts");
       const r = await longTaskCardAction(app, { taskId: longTask[2], op: longTask[1] as "pause" | "resume" | "end" | "detach" | "ai" | "wake", itemId, userId: operatorUser() ?? null });
       return { toast: r.toast, ...(r.card ? { card: rawCard(r.card) } : {}) };
     }
@@ -463,7 +463,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
         run(app.db, "update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?", operator, inter.id);
         const row = one<{ title: string; body: string; context: string | null }>(app.db, "select title, body, context from notifications where id = ?", notificationId)!;
         const n = { ...json<Record<string, unknown>>(row.context, {}), id: notificationId, title: row.title, body: row.body } as unknown as import("../../../../kernel/asks/notify.ts").Notification;
-        const { itemNotificationCard } = await import("../../../../channels/item-notification.ts");
+        const { itemNotificationCard } = await import("../../../../context/items/item-notification.ts");
         return { toast: { type: "success", content: r.toast }, card: rawCard(itemNotificationCard(app, n, [], { said: r.said })) };
       } catch (e) {
         return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };

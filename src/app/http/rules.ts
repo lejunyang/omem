@@ -29,7 +29,7 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     const rules = listRules(app,{spaces:view.spaces}).filter((r) => !r.temporary && (!o.space || !r.spaceId || r.spaceId === o.space)).filter(view.visible);
     const stats = await (await import("../../loops/rules/quiet-stats.ts")).ruleQuietStats(app, rules.map((r) => r.id));
     // A 持续跟进 rule lists the follow-up's space and the first line of what it is for (its settings are a 关注 row).
-    const { getContext } = await import("../../channels/listen.ts");
+    const { getContext } = await import("../../loops/intake/listen.ts");
     const follow = (r: (typeof rules)[number]) => {
       const c = r.origin && "kind" in r.origin ? getContext(app, r.origin.contextId) : null;
       return c ? { follow: { spaceId: c.spaceId ?? "personal", note: c.note ?? "", spec: c.spec, status: c.status } } : {};

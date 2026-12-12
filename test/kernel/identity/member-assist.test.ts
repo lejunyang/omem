@@ -10,7 +10,7 @@ import { noteRateLimit } from "../../../src/kernel/agent/accounts/quota.ts";
 import { runRole } from "../../../src/kernel/agent/run/runner.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
-import { getContext, saveContext } from "../../../src/channels/listen.ts";
+import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { allProfiles, memberAssistValues } from "../../../src/core/config.ts";
 import { exec, migrations, one, run } from "../../../src/core/db.ts";
 import { moveLegacyRoutine, ownerAssist, setAssist, setSelfAssist } from "../../../src/kernel/identity/member-assist.ts";

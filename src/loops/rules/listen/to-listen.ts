@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import type { ListenContext, ListenKnobs } from "../../../channels/listen.ts";
+import type { ListenContext, ListenKnobs } from "../../intake/listen.ts";
 import { getRule, saveRule } from "../store.ts";
 import type { Condition, Rule, RuleAction } from "../types.ts";
 
@@ -67,7 +67,7 @@ export async function ruleToContext(app: App, ruleId: string): Promise<RuleToCon
     // The rule already handled what came before.
     backlog: "off",
   };
-  const L = await import("../../../channels/listen.ts");
+  const L = await import("../../intake/listen.ts");
   const { groupName, seedContext } = await import("../../../adapters/channels/lark/messages/lark-watch.ts");
   const existing = L.listContexts(app, { kind: "place", userId: "owner" }).find((c) => c.spec === spec && c.chats.length === chats.length && chats.every((x) => c.chats.includes(x)));
   const task = action.type === "agent" && action.task.trim() ? `\n要做的：${action.task.trim()}` : "";

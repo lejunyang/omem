@@ -299,7 +299,7 @@ posixIt("网页与机器人首次入口只发一次清单，成员只能管理�
   const { startServer } = await import("../../../../src/app/http/server.ts");
   const { createApiToken } = await import("../../../../src/core/users.ts");
   const { createLoginLink } = await import("../../../../src/kernel/identity/login/login.ts");
-  const { answerFromChannel } = await import("../../../../src/channels/common.ts");
+  const { answerFromChannel } = await import("../../../../src/kernel/channels/common.ts");
   add({ required: false });
   const server = await startServer(app, { port: 0, quiet: true });
   try {

@@ -6,8 +6,8 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { all, one, run } from "../../../src/core/db.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages, seedContext } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { chatListened, contextsOfChat, getContext, migrateWatches, saveContext } from "../../../src/channels/listen.ts";
-import { casesText, nearCases, playbookOf } from "../../../src/channels/listen-cases.ts";
+import { chatListened, contextsOfChat, getContext, migrateWatches, saveContext } from "../../../src/loops/intake/listen.ts";
+import { casesText, nearCases, playbookOf } from "../../../src/loops/intake/listen-cases.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
@@ -166,8 +166,8 @@ describe("「关注」", () => {
   it("keeps a quiet batch as a case, files cases into scenes with listen-coach, and learns from the owner's own replies", async () => {
     const app = testApp();
     const { createRun } = await import("../../../src/kernel/agent/run/runs.ts");
-    const { coachDue, collectOwnerReplies } = await import("../../../src/channels/listen-coach.ts");
-    const { playbookPath } = await import("../../../src/channels/listen-cases.ts");
+    const { coachDue, collectOwnerReplies } = await import("../../../src/loops/intake/listen-coach.ts");
+    const { playbookPath } = await import("../../../src/loops/intake/listen-cases.ts");
     const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
     await routeWatchedMessages(app, "oc_ops", "值班群", [{ id: "om_q", time: now(), sender: "小王", text: "周会改到几点" }]);
     const batch = listRuns(app, { kind: "ask" })[0];
@@ -259,7 +259,7 @@ describe("「关注」", () => {
 describe("learning a 关注 from history", () => {
   it("turns the owner's past answers in closed groups into cases, quoted or not, once, and queues the coach", async () => {
     const app = testApp();
-    const { learnFromHistory } = await import("../../../src/channels/listen-coach.ts");
+    const { learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");
     const c = saveContext(app, { kind: "place", name: "工单群", chats: ["oc_live"], knobs: { reply: "none" } });
     const day = 86400_000, t = Date.now() - 3 * day;
     const msg = (id: string, chat: string, kind: string, text: string, at: number, parent: string | null = null) =>
