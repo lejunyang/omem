@@ -1,0 +1,4 @@
+import { runRole } from "../../kernel/agent/run/runner.ts";
+export async function inspect(app: unknown) {
+  return runRole(app, { role: "reader", stageKey: "demo", addTools: ["record_findings"], denyTools: ["recall"] });
+}

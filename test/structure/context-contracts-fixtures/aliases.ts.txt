@@ -1,0 +1,7 @@
+import { all as query } from "../../core/db.ts";
+import { run } from "../../core/db.ts";
+export function inspect(db: unknown) {
+  const execute = run;
+  query(db, "select * from memories");
+  execute(db, "delete from memories");
+}

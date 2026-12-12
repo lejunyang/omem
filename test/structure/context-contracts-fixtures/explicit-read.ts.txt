@@ -1,0 +1,4 @@
+import { all } from "../../core/db.ts";
+export function inspect(db: unknown) {
+  return all(db, "select * from memories");
+}

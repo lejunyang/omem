@@ -1,0 +1,4 @@
+export async function inspect(db: unknown, table: string) {
+  const { all } = await import("../../core/db.ts");
+  return all(db, `select * from ${table}`);
+}
