@@ -572,6 +572,7 @@
 | 学习卡片（FSRS）、学习目标与主动提醒、聊天里复习 | 复习和修改只认卡片或目标的主人。出卡前复核原空间和材料权限，账号停用后暂停排队和提醒 | `src/loops/learn`、`test/loops/learn/learn.test.ts` |
 | 相关空间：`space_relations` 表（本人或 Agent 添加、本人移除后不再自动加回）；限定在一个空间的运行对相关空间只读（令牌分 `spaces` 与 `writable`）；运行环境列出相关空间与关系说明；`search`/`scan`/`find_symbol` 默认带上相关空间并标出命中所在空间；`remember` 返回相关空间里的相近记忆，记忆复核任务列出它们；定期整理从互相引用材料、页面互链、依赖清单（package.json、go.mod、pyproject、Cargo、pom）和共用标签找候选，交给 dreamer 用 `relate_spaces` 判断；`omem mcp` 按工作目录选默认空间；设置页和 `omem space relate` 管理 | 已实现，测试覆盖；真实 Agent 下的效果见验收 R1–R5 | `src/core/spaces.ts`、`src/kernel/identity/space-candidates.ts`、`src/kernel/agent/run/runner.ts`、`tools.ts` 的 `relate_spaces`、`src/context/memory/roles/dreamer.md` |
 | 多用户口子：用户、渠道身份、空间成员、API 令牌；事项列表和详情按归属与当前可读空间授权，修改还需内容写权（`src/context/items/access.ts`）。添加或读取飞书材料时核对来源权限，缓存满一天后按飞书的新答复展示材料。通用文件预览按材料、运行或上传者的归属授权（`src/kernel/identity/stored-files.ts`） | 已实现，测试覆盖；不做多租户隔离 | `src/core/users.ts`、`omem user` |
+| 关注和工作线的归属 | 新建关注要有有效账号或已有事项。旧子运行按原发起人接手和提交进展 | `src/loops/intake/listen.ts`、`test/kernel/run-identities.test.ts` |
 | 会话命令和关联摘要 | 运行和空间列表按发送人过滤。只能接回自己的会话。关联会话撤权后，助手下一轮从可读内容重新开始 | `test/kernel/agent/commands/command-visibility.test.ts`、`test/threads.test.ts` |
 | 成员的运行归属。单页写作、手动巡检、整理记忆和同步目录按请求人，聊天和斜杠命令必须带发送人，单次 `/as` 交办按发送人，会话摘要按会话归属人。记忆和 Wiki 目录续轮沿用当前运行的用户，重新计算空间范围 | 已实现（2026-12-12），不回填旧记录 | `test/kernel/run-identities.test.ts` |
 | 空间维护任务 | 定时复核标注、记忆和整理目录按空间主人执行。手动整理按发起人。排队后撤权会限制可读材料、关联空间和后续写入 | `test/kernel/maintenance-identities.test.ts` |

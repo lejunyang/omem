@@ -131,7 +131,7 @@ function watchSearchFixture() {
   const query = "refundWindow";
   upsertSource(app, { spaceId: "personal", kind: "code", uri: "refund.ts", title: "退款",
     text: "export function refundWindow() { return 7; }" });
-  const watch = saveContext(app, { kind: "place", name: "个人关注", spaceId: "personal", chats: ["personal-group"], knobs: { depth: "investigate" } });
+  const watch = saveContext(app, { userId: "owner", kind: "place", name: "个人关注", spaceId: "personal", chats: ["personal-group"], knobs: { depth: "investigate" } });
   const conversationId = watch.conversationId!;
   async function search(runId: string, space?: string) {
     const ctx = { userId: "owner", app, runId, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["search"]) };
@@ -214,7 +214,7 @@ it.each(["个人材料", "项目材料", "混合更新", "旧问题", "未知消
 
 it.each(["read_source", "read_conversation"])("个人关注用 %s 读取另一关注的项目原话，当轮和定时回查均只走全文与符号", async tool => {
   const { app, embed, query, watch, conversationId, search } = watchSearchFixture();
-  const other = saveContext(app, { kind: "place", name: "另一条个人关注", spaceId: "personal", chats: ["other-group"] });
+  const other = saveContext(app, { userId: "owner", kind: "place", name: "另一条个人关注", spaceId: "personal", chats: ["other-group"] });
   const externalId = "project-message";
   // The single-message read relies on the queued origin. The conversation read also needs the later archive.
   const queued = tool === "read_source" ? "allowed" : "personal";
@@ -245,7 +245,7 @@ it.each(["read_source", "read_conversation"])("个人关注用 %s 读取另一�
 
 it.each(["个人消息", "来源不明的消息", "来源不明的摘要"])("显式读取另一关注时只登记返回页中的材料：%s", async mode => {
   const { app, embed, query, conversationId, search } = watchSearchFixture();
-  const other = saveContext(app, { kind: "place", name: "另一条个人关注", spaceId: "personal", chats: ["other-group"] });
+  const other = saveContext(app, { userId: "owner", kind: "place", name: "另一条个人关注", spaceId: "personal", chats: ["other-group"] });
   const earlier = addMessage(app, other.conversationId!, "user", "之前的项目材料", null, { sourceSpaces: ["allowed"] });
   app.db.prepare("update messages set created_at=? where id=?").run("2026-01-01T00:00:00.000Z", earlier);
   addMessage(app, other.conversationId!, "user", query, null, mode === "来源不明的消息" ? {} : { sourceSpaces: ["personal"] });
@@ -400,7 +400,7 @@ it.each(["规则转入", "普通关注"])("%s的项目消息入队后改绑个�
   const chatId = "project-group";
   const text = "项目群的跟进材料";
   const id = "project-message";
-  const watch = saveContext(app, { kind: "place", name: "个人关注", spaceId: "personal", chats: route === "规则转入" ? ["personal-group"] : [chatId] });
+  const watch = saveContext(app, { userId: "owner", kind: "place", name: "个人关注", spaceId: "personal", chats: route === "规则转入" ? ["personal-group"] : [chatId] });
   setChatSettings(app, "lark", chatId, { spaceId: "allowed" });
   const time = String(Date.now());
   const archive = persistChatMessages(app, { chatId, spaceId: "allowed", name: "项目群", messages: [
@@ -456,7 +456,7 @@ it.each([
   cleanup.push(() => setDiscussionForTests(null));
   const chatId = "project-group", id = "waiting-message", text = "项目 A 的交付日期有变";
   const reuse = mode === "复用关注批次" || mode === "旧事件复用批次";
-  const watch = saveContext(app, { kind: "place", name: "个人关注", spaceId: "personal",
+  const watch = saveContext(app, { userId: "owner", kind: "place", name: "个人关注", spaceId: "personal",
     chats: reuse ? [chatId] : ["personal-group"] });
   setChatSettings(app, "lark", chatId, { spaceId: "allowed" });
   const rule = saveRule(app, { name: "延时跟进", description: "稍后跟进项目群消息", enabled: true, judge: "code",
@@ -516,7 +516,7 @@ it("同一群的归档消息按材料授权，实时消息按入队时的空间�
   const app = fixture();
   const embed = personalEmbedder();
   const chatId = "project-group";
-  const watch = saveContext(app, { kind: "place", name: "个人关注", spaceId: "personal", chats: [chatId] });
+  const watch = saveContext(app, { userId: "owner", kind: "place", name: "个人关注", spaceId: "personal", chats: [chatId] });
   const time = String(Date.now());
   setChatSettings(app, "lark", chatId, { spaceId: "allowed" });
   const archive = persistChatMessages(app, { chatId, name: "项目群", spaceId: "allowed", messages: [

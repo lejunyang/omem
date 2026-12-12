@@ -77,7 +77,7 @@ it("私聊卡片只让本人交接一次，旧预查没有全文时链接运行"
 });
 
 it("关注被拿空的批次另起，结论只回个人卡片", async () => {
-  const context = saveContext(app, { kind: "place", name: "项目 A", chats: [chat.id], knobs: { listen: "all", reply: "none", firstLook: true, firstTo: "ephemeral", perDay: 1 } });
+  const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: [chat.id], knobs: { listen: "all", reply: "none", firstLook: true, firstTo: "ephemeral", perDay: 1 } });
   await routeWatchedMessages(app, chat.id, chat.name, [{ id: "om_export", time: String(Date.now()), sender: "小王", text: "导出失败" }]);
   const [look] = listRuns(app, { kind: "first-look" });
   const [oldBatch] = listRuns(app, { kind: "ask" });
@@ -107,7 +107,7 @@ it("关注被拿空的批次另起，结论只回个人卡片", async () => {
 });
 
 it("关注自己接着查的，查完把结论补到本人的卡片；这一批自己发过话的只收卡片", async () => {
-  const context = saveContext(app, { kind: "place", name: "项目 A", chats: [chat.id], knobs: { listen: "all", reply: "none", firstLook: true, firstTo: "ephemeral", perDay: 5 } });
+  const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: [chat.id], knobs: { listen: "all", reply: "none", firstLook: true, firstTo: "ephemeral", perDay: 5 } });
   const still: Outcome = { ...outcome, outcome: "escalate", text: "还要看导出日志，我继续核。" };
   for (const [i, spoke] of [false, true].entries()) {
     sent.length = 0;

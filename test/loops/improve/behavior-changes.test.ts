@@ -183,7 +183,7 @@ describe("Agent behavior changes", () => {
   });
 
   it("rolls back watch settings and coach playbooks without touching the watch's history", async () => {
-    const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A", note: "旧说明", knobs: { reply: "none", batchMinutes: 10 } });
+    const watch = saveContext(app, { userId: "owner", kind: "place", chats: ["oc_watch"], name: "项目 A", note: "旧说明", knobs: { reply: "none", batchMinutes: 10 } });
     await tool(ctxFor(), "set_chat_watch", { context: watch.id, note: "新版说明", batch_minutes: 2 });
     expect(pending()[0].body.split("\n")[0]).toBe("改了：关注说明 旧说明 → 新版说明；攒几分钟处理一次设为 2。");
     await click(pending()[0].askId!);

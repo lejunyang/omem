@@ -77,12 +77,12 @@ function upsertItemContext(app: App, itemId: string, patch: Partial<ContextInput
   const item = getItem(app, itemId);
   const prev = itemContext(app, itemId);
   return saveContext(app, {
-    id: prev?.id,
-    kind: "item",
-    itemId,
     chats: contextChats(app, itemId, prev),
     ...(prev ? {} : { name: item.title, spaceId: item.spaceId, expiresAt: null }),
     ...patch,
+    id: prev?.id,
+    kind: "item",
+    itemId,
   });
 }
 

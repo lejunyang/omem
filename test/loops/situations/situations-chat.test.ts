@@ -28,7 +28,7 @@ async function setup(reply?: ListenKnobs["reply"]) {
   const app = testApp();
   app.config.lark.appId = "cli_omem";
   app.config.lark.ownerOpenId = OWNER_ID;
-  const context = saveContext(app, { kind: "situation", name: "项目 A 演练", recognize: "群里说演练开始", note: "进展发到这一次的群", spaceId: "personal", knobs: { batchMinutes: 0, ...(reply && { reply }) } });
+  const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A 演练", recognize: "群里说演练开始", note: "进展发到这一次的群", spaceId: "personal", knobs: { batchMinutes: 0, ...(reply && { reply }) } });
   saveRule(app, { ...ruleInputSchema.parse({ name: context.name, description: context.recognize, trigger: { event: "message" },
     conditions: { field: "message.text", op: "contains", value: "演练开始" }, actions: [{ type: "context", context: context.id }] }), id: situationRuleId(context.id) },
     "user", "owner", { origin: { kind: "situation", contextId: context.id, name: context.name } });

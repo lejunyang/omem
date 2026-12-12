@@ -41,7 +41,7 @@ describe("demonstrations", async () => {
   const larkMessage = (id: string, chat: string, kind: string, content: string, ms: number) =>
     run(app.db, "insert into lark_messages(message_id, chat_id, sender_kind, sender_name, content, create_ms) values (?,?,?,?,?,?)", id, chat, kind, kind === "owner" ? "本人" : "小李", content, ms);
 
-  const ctx = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
+  const ctx = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
   run(app.db, "insert into lark_cursors(chat_id, name) values (?, ?)", "oc_ops", "退款值班群");
 
   it("starts one demonstration at a time, the owner's only", async () => {

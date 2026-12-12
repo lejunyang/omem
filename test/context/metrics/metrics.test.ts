@@ -21,7 +21,7 @@ describe("metrics", () => {
   it("defines a metric on an item, records points and tells a change past its threshold", async () => {
     const app = testApp();
     const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "新版消息中心上线" } as never, "user");
-    const ctx = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
+    const ctx = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
     const t = tool(app);
     expect((await callTool(t, "metric_define", { name: "消息中心 JS 报错" })).isError).toBe(true);
     const made = await callTool(t, "metric_define", { name: "消息中心 JS 报错", unit: "次", source: "前端监控", query: "前端监控技能：按页面 /message 查 JS 报错数，按天", item: item.id, context: ctx.id, direction: "down-good", threshold: 0.5 });

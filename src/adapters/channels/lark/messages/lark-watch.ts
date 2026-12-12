@@ -11,6 +11,7 @@ import { chatListened, contextOfConversation, contextsOfChat, expireContexts, LI
 import { briefText, lessonsText } from "../../../../loops/intake/watch-trial.ts";
 import { followProblemMessages, problemsText } from "../../../../loops/intake/listen-problems.ts";
 import { HANDLERS, noteYield } from "../../../../kernel/runs/handling.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../../core/users.ts";
 import { queuedInLane } from "../../../../kernel/agent/run/runs.ts";
 import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "../../../../loops/intake/listen-member.ts";
@@ -387,9 +388,11 @@ export async function seedContext(app: App, c: ListenContext) {
  */
 export async function watchChat(app: App, chatId: string, w: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto"; note?: string }) {
   const { saveContext } = await import("../../../../loops/intake/listen.ts");
-  const prev = contextsOfChat(app, chatId, OWNER).find((c) => c.kind === "place" && c.chats.length === 1);
+  const { userId } = hostAccount(app);
+  const prev = contextsOfChat(app, chatId, userId).find((c) => c.kind === "place" && c.chats.length === 1);
   return saveContext(app, {
     id: prev?.id,
+    userId,
     kind: "place",
     chats: [chatId],
     spec: w.spec,
