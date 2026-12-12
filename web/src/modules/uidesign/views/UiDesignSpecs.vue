@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { get, onServerEvent } from "../api";
-import Icon from "../components/Icon.vue";
-import Skeleton from "../components/Skeleton.vue";
+import { get, onServerEvent } from "../../../api";
+import Icon from "../../../components/Icon.vue";
+import Skeleton from "../../../components/Skeleton.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
 import UiDesignSpec from "../components/UiDesignSpec.vue";
-import { pageParam } from "../lib/route";
+import { pageParam } from "../../../lib/route";
 import { scopedSpecsForSpace, specForSpace, specUseText, udPath, type SpecEntry } from "../lib/uidesign";
-import { currentSpace, state } from "../store";
+import { currentSpace, state } from "../../../store";
 
 /**
  * 设计 → 规范 (docs/v2/ui-design.md §4): the design specs the person may read, the one the current space

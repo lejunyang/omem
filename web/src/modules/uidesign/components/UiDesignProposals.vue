@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { get, post } from "../api";
-import { promptDialog } from "../lib/dialog";
+import { get, post } from "../../../api";
+import { promptDialog } from "../../../lib/dialog";
 import { PROPOSAL_KIND, proposalCompare, proposalFile, udPath, type Spec, type SpecProposal } from "../lib/uidesign";
-import { relTime, state, toast } from "../store";
-import ChangeBlocks from "./ChangeBlocks.vue";
-import RichText from "./RichText.vue";
-import Skeleton from "./Skeleton.vue";
-import UiSegmented from "./UiSegmented.vue";
+import { relTime, state, toast } from "../../../store";
+import ChangeBlocks from "../../../components/ChangeBlocks.vue";
+import RichText from "../../../components/RichText.vue";
+import Skeleton from "../../../components/Skeleton.vue";
+import UiSegmented from "../../../components/UiSegmented.vue";
 
 /**
  * The proposals on a spec (docs/v2/ui-design.md §4.1): what each changes, the new content against the

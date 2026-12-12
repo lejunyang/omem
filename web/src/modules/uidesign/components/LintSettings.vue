@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import SetCard from "../../components/SetCard.vue";
-import SetRow from "../../components/SetRow.vue";
-import UiCheckbox from "../../components/UiCheckbox.vue";
-import { useSettings } from "../../views/settings/ctx";
+import SetCard from "../../../components/SetCard.vue";
+import SetRow from "../../../components/SetRow.vue";
+import UiCheckbox from "../../../components/UiCheckbox.vue";
+import { useSettings } from "../../../views/settings/ctx";
 
 const { config, load, saveConfig } = useSettings();
 </script>

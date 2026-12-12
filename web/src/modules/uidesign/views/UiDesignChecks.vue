@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
-import { get, onServerEvent } from "../api";
-import Icon from "../components/Icon.vue";
-import Skeleton from "../components/Skeleton.vue";
+import { get, onServerEvent } from "../../../api";
+import Icon from "../../../components/Icon.vue";
+import Skeleton from "../../../components/Skeleton.vue";
 import UiDesignCheck from "../components/UiDesignCheck.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
-import UiSegmented from "../components/UiSegmented.vue";
-import VirtualList from "../components/VirtualList.vue";
-import { pageParam } from "../lib/route";
+import UiSegmented from "../../../components/UiSegmented.vue";
+import VirtualList from "../../../components/VirtualList.vue";
+import { pageParam } from "../../../lib/route";
 import { CHECK_KIND, checkTarget, OUTCOME, udPath, udSpaces, type CheckKind, type UiCheck } from "../lib/uidesign";
-import { relTime, state } from "../store";
+import { relTime, state } from "../../../store";
 
 /**
  * 设计 → 检查 (docs/v2/ui-design.md §8): the interface checks of the current space (with its

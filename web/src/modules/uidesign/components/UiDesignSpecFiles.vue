@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { del, put } from "../api";
-import { confirmDialog, promptDialog } from "../lib/dialog";
+import { del, put } from "../../../api";
+import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { specFileName, specFileOrder, type SpecFault } from "../lib/uidesign";
-import { toast } from "../store";
-import Icon from "./Icon.vue";
+import { toast } from "../../../store";
+import Icon from "../../../components/Icon.vue";
 
 /**
  * A spec's own files, one editing area each (docs/v2/ui-design.md §4.1). Saving sends the file; the

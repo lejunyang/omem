@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { authUrl, get, onServerEvent, post, put } from "../api";
-import { fmt } from "../lib/time";
+import { authUrl, get, onServerEvent, post, put } from "../../../api";
+import { fmt } from "../../../lib/time";
 import {
   baselineText, CHECK_KIND, checkTarget, exceptionable, FINDING_STATUS, filterFindings, findingPlace, fixDefault, fixState, groupCompare, groupFindings,
   LEVEL_LABEL, missingNode, OUTCOME, PAIR_HOW, pairsWith, pairsWithout, pairSure, ruleText, udPath,
   type CheckDetail, type CompareSection, type CompareView, type FindingFilter, type FindingGroup, type FixView, type NodePair, type StoredFinding, type UiCheck,
 } from "../lib/uidesign";
-import { state, toast } from "../store";
-import Icon from "./Icon.vue";
-import MonoLine from "./MonoLine.vue";
-import RichText from "./RichText.vue";
-import Skeleton from "./Skeleton.vue";
-import UiCheckbox from "./UiCheckbox.vue";
-import UiSelect from "./UiSelect.vue";
-import VirtualList from "./VirtualList.vue";
+import { state, toast } from "../../../store";
+import Icon from "../../../components/Icon.vue";
+import MonoLine from "../../../components/MonoLine.vue";
+import RichText from "../../../components/RichText.vue";
+import Skeleton from "../../../components/Skeleton.vue";
+import UiCheckbox from "../../../components/UiCheckbox.vue";
+import UiSelect from "../../../components/UiSelect.vue";
+import VirtualList from "../../../components/VirtualList.vue";
 
 /**
  * One interface check (docs/v2/ui-design.md §8.5): its findings grouped by rule, errors first, each with
