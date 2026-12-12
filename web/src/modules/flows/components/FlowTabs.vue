@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRoute } from "vue-router";
-import { state } from "../store";
+import { state } from "../../../store";
 
 /** The 流程 page's two parts: items moving through flows (the work page's 按阶段), and the flows themselves (the owner's). */
 const route = useRoute();

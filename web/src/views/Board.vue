@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import FlowBoard from "../components/FlowBoard.vue";
-import FlowTabs from "../components/FlowTabs.vue";
+import FlowBoard from "../modules/flows/components/FlowBoard.vue";
+import FlowTabs from "../modules/flows/components/FlowTabs.vue";
 
 /**
  * The flow board on a page of its own: what members see under 流程 (the owner has it as the work

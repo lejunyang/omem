@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { get, onServerEvent, onServerResync, post } from "../api";
+import { get, onServerEvent, onServerResync, post } from "../../../api";
 import FlowStagePlugin from "./FlowStagePlugin.vue";
-import Icon from "./Icon.vue";
-import Markdown from "./Markdown.vue";
-import RichText from "./RichText.vue";
-import { readableIds } from "../lib/work";
-import { state } from "../store";
+import Icon from "../../../components/Icon.vue";
+import Markdown from "../../../components/Markdown.vue";
+import RichText from "../../../components/RichText.vue";
+import { readableIds } from "../../../lib/work";
+import { state } from "../../../store";
 import { heldBy, heldByMe, nextWords, ownerTurn, stageActions, stageWords, type FlowAction, type FlowStage, type FlowView } from "../lib/flow";
 
 /**

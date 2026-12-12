@@ -2,7 +2,7 @@
 import { toast } from "../../store";
 import { useSettings } from "./ctx";
 import ModuleSlot from "../../modules/ModuleSlot.vue";
-import FlowSettings from "../../components/FlowSettings.vue";
+import FlowSettings from "../../modules/flows/components/FlowSettings.vue";
 import SetGate from "../../components/SetGate.vue";
 import { hasPerm } from "../../lib/caps";
 import ItemSyncSettings from "../../components/ItemSyncSettings.vue";

@@ -5,7 +5,7 @@ import AskCard from "./AskCard.vue";
 import Icon from "./Icon.vue";
 import SideSheet from "./SideSheet.vue";
 import { itemKindLabel, relTime, toast } from "../store";
-import { duration } from "../lib/flow";
+import { duration } from "../modules/flows/lib/flow";
 import { plainLine } from "../lib/markdown";
 import { changeTone, changeTypeLabel, type ChangeLite, type GateLite, type ItemLite } from "../lib/work";
 

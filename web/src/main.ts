@@ -21,7 +21,7 @@ const routes: RouteRecordRaw[] = [
   view("/wiki/:space?/:slug(.*)*", () => import("./views/Wiki.vue"), "/wiki"),
   // An item's flow is a tab of its page under 工作 (the owner's); members keep the flow page itself.
   {
-    ...view("/items/:id/flow", () => import("./views/ItemFlowPage.vue"), "/items"),
+    ...view("/items/:id/flow", () => import("./modules/flows/views/ItemFlowPage.vue"), "/items"),
     // Where in the flow to land (`?stage=`, `?trial=`… from the progress view) goes along.
     beforeEnter: (to) => (!state.me || state.me.role === "owner" ? { path: `/work/${String(to.params.id)}`, query: { ...to.query, tab: "flow" }, hash: to.hash } : true),
   } as RouteRecordRaw,
@@ -56,7 +56,7 @@ const routes: RouteRecordRaw[] = [
   view("/rules/probes", () => import("./views/Probes.vue"), "/rules/probes"),
   { path: "/rules/tasks", redirect: (to) => ({ path: "/rules", query: to.query }) },
   view("/rules", () => import("./views/Rules.vue")),
-  view("/flows", () => import("./views/Flows.vue")),
+  view("/flows", () => import("./modules/flows/views/Flows.vue")),
   // The flow board: the owner's nav opens it as the work page's 按阶段 (/?view=stage), members here.
   view("/board", () => import("./views/Board.vue")),
   view("/notifications", () => import("./views/Notifications.vue")),

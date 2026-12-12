@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import FlowWaiting from "./FlowWaiting.vue";
+import FlowWaiting from "../modules/flows/components/FlowWaiting.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { accountLabel, aiLabel, get, onServerEvent, onServerResync, post, type Run, type RunEvent } from "../api";
 import Icon from "./Icon.vue";

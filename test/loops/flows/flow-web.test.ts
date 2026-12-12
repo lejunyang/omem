@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardLine, duration, heldBy, nextWords, ownerTurn, stageActions, stageColour, stageLine, stateWord, evidenceLink, type FlowStage } from "../../../web/src/lib/flow.ts";
+import { boardLine, duration, heldBy, nextWords, ownerTurn, stageActions, stageColour, stageLine, stateWord, evidenceLink, type FlowStage } from "../../../web/src/modules/flows/lib/flow.ts";
 
 const at = "2026-11-15T00:00:00Z";
 const s = (patch: Partial<FlowStage> = {}): FlowStage => ({ id: "push", name: "推送", instruction: "核对评审后推送", state: "pending", attempt: 1, since: at, enteredAt: at, doneAt: null, by: null, waitingOn: null, evidence: [], note: "", gate: "auto", fixed: false, question: null, carrier: { kind: "owner", label: "本人" }, ...patch });
