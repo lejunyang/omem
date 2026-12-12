@@ -198,7 +198,7 @@ function resolvePerson(app: App, rule: RunRule, to: string): string | null {
 
 export function switchIdentity(app: App, runId: string, rule: RunRule, to: string | null) {
   if (!to) {
-    endActing(runId);
+    setActing(app, runId, null);
     return null;
   }
   const userId = resolvePerson(app, rule, to);
@@ -215,7 +215,7 @@ export function switchIdentity(app: App, runId: string, rule: RunRule, to: strin
     }
     throw new HttpError(403, `${userName(app, userId)}${r?.status === "pending" ? "还没同意" : r?.status === "declined" ? "没有同意" : r?.status === "revoked" ? "撤回了同意" : runAsBlocker(app, userId) ?? "不能用"}：跳过他，继续下一个`);
   }
-  setActing(runId, userId, rule.runAsFor === "member");
+  setActing(app, runId, userId, rule.runAsFor === "member");
   return userId;
 }
 

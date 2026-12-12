@@ -4,14 +4,13 @@ import { agentSpecSchema, splitFrontmatter, DEFAULT_SPEC_TOOLS, deleteAgentSpec,
 import { listMcpServers, saveMcpServer, deleteMcpServer } from "../../kernel/agent/mcp-servers.ts";
 import { testMcpServer } from "../../kernel/agent/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../../kernel/agent/prompt/builtin-roles.ts";
-import { profileDetail } from "../../context/profiles/profiles.ts";
+import { profileDetail, canReadProfileDetails } from "../../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews } from "../../loops/improve/probe.ts";
 import { applyProposal, attachSkills, profileExists, rejectProposal } from "../../kernel/proposals/proposals.ts";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { listAgentProfiles, loadRole, profileFor } from "../../kernel/agent/run/runner.ts";
-import { createRun } from "../../kernel/agent/run/runs.ts";
 import { toolList } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { roleGroups, saveConfig } from "../../core/config.ts";
@@ -27,14 +26,14 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   server.get("/api/agents", async req => {
     const specs = listAgentSpecs(app, { includeDrafts: true });
     const manage = can(app, who(req), "agents.manage");
-    return specs.map(spec => ({ ...(who(req) === OWNER ? spec : memberSpec(spec)), canEdit: manage,
+    return specs.map(spec => ({ ...(canReadProfileDetails(who(req)) ? spec : memberSpec(spec)), canEdit: manage,
       canDelete: manage && existsSync(join(app.libraryDir, "_agents", `${spec.name}.md`)) }));
   });
   // A spec with what it has learned (attached skills, its own memories, proposals, usage).
   server.get("/api/agents/:name", async (req) => {
     const name = (req.params as { name: string }).name;
     const spec = readAgentSpec(app, name);
-    return who(req) === OWNER ? { ...spec, ...profileDetail(app, name) } : memberSpec(spec);
+    return canReadProfileDetails(who(req)) ? { ...spec, ...profileDetail(app, name) } : memberSpec(spec);
   });
   // Built-in roles as profiles: the source version, the owner's copy, and the same learned view.
   const checkMcpNames = (names: string[]) => {
@@ -65,7 +64,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     // `group`: what the role is for (config.ts roleGroups), in the order the page lists the groups.
     const states = new Map(listRoleStates(app).map((r) => [r.name as string, r]));
     const roles = roleGroups.flatMap((g) => g.roles.flatMap((name) => { const r = states.get(name); return r ? [{ ...r, group: g.title }] : []; }));
-    return who(req) === OWNER ? roles : roles.map(({ name, description, group }) => ({ name, description, group }));
+    return canReadProfileDetails(who(req)) ? roles : roles.map(({ name, description, group }) => ({ name, description, group }));
   });
   // What a profile form offers: backends, omem tools (and which write), the default tool set of a spec.
   server.get("/api/profile-options", async () => {
@@ -87,7 +86,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     if (!isBuiltinRole(name)) throw new HttpError(404, `没有内置角色 ${name}`);
     const r = loadRole(name, app);
     const summary = { name, description: r.description, defaults: { agent: app.config.agents.roles[name] ?? "", byBackend: app.config.agents.roleModels[name] ?? {} } };
-    if (who(req) !== OWNER) return summary;
+    if (!canReadProfileDetails(who(req))) return summary;
     // A role a feature waits on until the owner picks its AI (replay-judge: nightly replay does not run without it).
     const notice = name === "replay-judge" ? (await import("../../loops/improve/replay.ts")).replayStatus(app).notice : null;
     return { ...summary, tools: r.tools, writes: r.writes, modes: r.modes, body: r.body, notice, toolSet: roleTools(app, name), ...profileDetail(app, name) };
@@ -111,7 +110,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   server.put("/api/roles/:name", async (req) => saveRoleOverride(app, (req.params as { name: string }).name, q(z.object({ raw: z.string().min(1) }), req.body).raw, "user"));
   server.post("/api/roles/:name/customize", async req => {
     const raw = customizeRole(app, (req.params as { name: string }).name, "user");
-    return who(req) === OWNER ? { raw } : { ok: true };
+    return canReadProfileDetails(who(req)) ? { raw } : { ok: true };
   });
   server.post("/api/roles/:name/reset", async (req) => resetRole(app, (req.params as { name: string }).name, "user"));
   server.post("/api/roles/:name/follow-source", async (req) => followRoleSource(app, (req.params as { name: string }).name, "user"));
@@ -119,7 +118,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const name = (req.params as { name: string }).name;
     const r = mergeRole(app, name);
     if (!r.conflicts) return { merged: true, state: r.state };
-    const run = createRun(app, { kind: "role-merge", spaceId: "personal", title: `合并内置角色 ${name} 的源码更新`, lane: `role-merge:${name}`, input: { role: name } });
+    const run = (await import("../../context/profiles/profile-jobs.ts")).scheduleRoleMerge(app, name);
     return { merged: false, conflicts: r.conflicts, runId: run.id };
   });
   server.put("/api/profiles/:name/skills", async (req) => {
@@ -130,8 +129,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   server.post("/api/profiles/:name/review", async (req) => {
     const name = (req.params as { name: string }).name;
     if (!profileExists(app, name)) throw new HttpError(404, `没有 ${name}`);
-    const { scheduleProfileReview } = await import("../../context/profiles/profile-jobs.ts");
-    return scheduleProfileReview(app, name);
+    return (await import("../../context/profiles/profile-jobs.ts")).scheduleProfileReview(app, name);
   });
   // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.
   server.get("/api/evolution", async (req) => {
@@ -141,11 +139,11 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   server.get("/api/evolution/:id", async (req) => (await import("../../loops/improve/evolution.ts")).evolutionDetail(app, (req.params as { id: string }).id));
   server.post("/api/evolution/:id/:action", async (req) => {
     const p = req.params as { id: string; action: string };
-    return (await import("../../loops/improve/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
+    return (await import("../../loops/improve/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action), who(req));
   });
   // A person's skill offered to the team may be adopted with another name, text or place, and declined with a word for them.
-  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, "owner", (await import("../../kernel/proposals/proposals.ts")).shareChange.parse(req.body ?? {})));
-  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, "owner", z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
+  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, who(req), (await import("../../kernel/proposals/proposals.ts")).shareChange.parse(req.body ?? {})));
+  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, who(req), z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
   server.post("/api/my/skills/:name/share", async (req) => {
     const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
     return (await import("../../context/skills/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);

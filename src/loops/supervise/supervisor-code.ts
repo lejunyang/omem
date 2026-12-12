@@ -12,22 +12,24 @@ import { supervisorHours, supervisorRounds, wakeSupervisor } from "./supervisor.
 
 /** Helpers and review runs inherit the work of their parent. A continuation belongs to its original delegation. */
 export function longTaskForRun(app: App, runId: string | null): LongTask | null {
+  const origin = runId;
+  const owned = (task: LongTask) => task.userId === runUser(app, origin) ? task : null;
   const seen = new Set<string>();
   while (runId && !seen.has(runId)) {
     seen.add(runId);
     const row: { kind: string; input: string; parent_id: string | null } | undefined = one(app.db, "select kind,input,parent_id from runs where id=?", runId);
     if (!row) break;
     const input = JSON.parse(row.input);
-    if (input.longTaskId) return getLongTask(app, input.longTaskId);
+    if (input.longTaskId) return owned(getLongTask(app, input.longTaskId));
     const adopted = row.kind === "code" ? autoFollowFor(app, "code", input.continueFrom ?? runId)
       : input.agentWorkId ? autoFollowFor(app, "agentWork", input.agentWorkId) : null;
-    if (adopted) return adopted;
+    if (adopted) return owned(adopted);
     // A study's fix delegations carry the study's item: they belong to the study's follow-up, not one each.
     const study = row.kind === "code" && typeof input.itemId === "string" ? autoFollowFor(app, "study", input.itemId) : null;
-    if (study) return study;
+    if (study) return owned(study);
     const thread = input.threadId ?? input.conversationId;
     const task = thread && longTaskInThread(app, thread);
-    if (task) return task;
+    if (task) return owned(task);
     runId = input.continueFrom ?? input.codeRunId ?? row.parent_id;
   }
   return null;
@@ -42,29 +44,35 @@ export function workBudgetStop(app: App, task: LongTask, rootId?: string): strin
   return null;
 }
 
+type CodeRoundRequest = Omit<Parameters<typeof createRun>[1], "kind" | "userId"> & { kind: "code"; userId: string };
+
 /** Count and enqueue under one write lock, including the first round and retries. */
-export function createCodeRound(app: App, request: Parameters<typeof createRun>[1]) {
+export function createCodeRound(app: App, request: CodeRoundRequest) {
   return withinTx(app.db, () => {
+    const { userId } = request;
+    if (!userId) throw new HttpError(400, "编码交办需要指定用户");
     const input = request.input ?? {};
     const root = typeof input.continueFrom === "string" ? input.continueFrom : undefined;
+    if (root && runUser(app, root) !== userId) throw new HttpError(403, "编码续轮与原交办必须属于同一用户");
     const task = typeof input.longTaskId === "string" ? getLongTask(app, input.longTaskId)
       : longTaskForRun(app, root ?? (typeof input.fromReview === "string" ? input.fromReview : request.parentId ?? null));
-    if (!task) {
-      const round = createRun(app, request);
-      if (!root && !input.branches) followCodePlan(app, round.id);
-      return round;
-    }
-    if ((request.userId ?? runUser(app, request.parentId ?? null)) !== task.userId)
-      throw new HttpError(403, "编码运行与长任务必须属于同一用户");
-    if (request.parentId && one(app.db, `select 1 from runs where id=? and kind='supervise' and json_extract(output,'$.supervisorReport') is not null`, request.parentId))
-      throw new HttpError(409, "助手已交本轮报告，不能再派活");
-    if (!input.branches) {
-      const stop = workBudgetStop(app, task, root ?? (typeof input.retryOf === "string" ? input.retryOf : undefined));
-      if (stop) throw new HttpError(409, stop);
+    if (task) {
+      if (userId !== task.userId) throw new HttpError(403, "编码运行与长任务必须属于同一用户");
+      if (request.parentId && one(app.db, `select 1 from runs where id=? and kind='supervise' and json_extract(output,'$.supervisorReport') is not null`, request.parentId))
+        throw new HttpError(409, "助手已交本轮报告，不能再派活");
+      if (!input.branches) {
+        const stop = workBudgetStop(app, task, root ?? (typeof input.retryOf === "string" ? input.retryOf : undefined));
+        if (stop) throw new HttpError(409, stop);
+      }
     }
     // Adopted rounds keep their original chain. Detaching the source restores its normal routing.
-    if (root && task.sourceKind === "code" && task.sourceId === root) return createRun(app, request);
-    return createRun(app, { ...request, input: { ...input, longTaskId: task.id } });
+    const adopted = root && task?.sourceKind === "code" && task.sourceId === root;
+    const round = createRun(app, {
+      ...request, kind: "code", userId,
+      input: task && !adopted ? { ...input, longTaskId: task.id } : input,
+    });
+    if (!task && !root && !input.branches) followCodePlan(app, round.id);
+    return round;
   });
 }
 

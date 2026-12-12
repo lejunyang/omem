@@ -5,8 +5,7 @@ import { Script, createContext } from "node:vm";
 import { isDeepStrictEqual } from "node:util";
 import type { App } from "../../../core/app.ts";
 import { legacyCommand, migrateCommands, operationRulesSchema, saveConfig, type OperationRule } from "../../../core/config.ts";
-import { OWNER } from "../../../core/users.ts";
-import { actingFor } from "../../../loops/rules/acting.ts";
+import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { toolCommand } from "../../../core/tools.ts";
 import { egressSupport } from "../sandbox/sandbox.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -21,7 +20,7 @@ export type Operation =
 export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null; skill?: string };
 export function operationWho(ctx: ToolContext): OperationWho {
   // A rule run working for a member it switched to (act_as, runAsFor member): rules and `approver: caller` see that member.
-  return { member: actingFor(ctx) ?? ctx.userId ?? OWNER, role: ctx.role, profile: ctx.spec, space: ctx.spaceId, backend: ctx.agentProfile, runId: ctx.runId };
+  return { member: beneficiaryFor(ctx), role: ctx.role, profile: ctx.spec, space: ctx.spaceId, backend: ctx.agentProfile, runId: ctx.runId };
 }
 /** Where each kind of rule is acted on. `browser`: a browser session driven by aad asks before a page's request goes out (agents/http-gate.ts). */
 export function enforcedBy() {

@@ -22,14 +22,18 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
-import { OWNER, scopeFor } from "../../core/users.ts";
+import { can, requirePerm } from "../../kernel/identity/permissions.ts";
+import { refsVisible } from "../sources/findings.ts";
+import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
+import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
+import { prepareWikiReading, wikiWriter } from "./reader.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, registerHandler, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { registerAskHandler } from "../../kernel/asks/asks.ts";
 import type { RoleName } from "../../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
-import { codeSpaces, mermaidCheckable, refreshCodeIndexes, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
+import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
 
 /** Checks of one page in one run: the first look and up to two after revisions. */
@@ -121,18 +125,21 @@ export function pageChecks(app: App, spaceId: string, slug: string): CheckRecord
 
 async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; distillEvidence?: boolean; hostSlot?: string }) {
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
+  const userId = runUser(ctx.app, ctx.run.id);
+  requirePerm(ctx.app, userId, name === "wiki-checker" ? "space.read" : "wiki.write", spaceId);
+  const readScope = opts.readSpaces && runReadScope(ctx.app, ctx.run.id, opts.readSpaces);
   const r = await runRole(ctx.app, {
     role: name,
     hostSlot: opts.hostSlot,
     spaceId,
     spaces: opts.spaces,
-    alsoRead: opts.readSpaces,
-    readScope: opts.readSpaces,
+    alsoRead: readScope,
+    readScope,
     task,
     runId: ctx.run.id,
     signal: ctx.signal,
     onEvent: (e) => ctx.event(e.type, e),
-    userId: one<{ user_id: string | null }>(ctx.app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? undefined,
+    userId,
     reuseSession: opts.reuse,
     ownAI: opts.ownAI,
     ...(opts.distillEvidence ? { addTools: ["read_run"], denyTools: ["list_skills", "save_skill"] } : {}),
@@ -142,13 +149,14 @@ async function role(ctx: RunContext, name: RoleName, spaceId: string, task: stri
 }
 
 /** The lines a page cites, quoted for the checker (as much as fits). */
-export function citedExcerpts(app: App, body: string, budget = 14000) {
+export function citedExcerpts(app: App, body: string, userId: string, readSpaces: string[], budget = 14000) {
   const parts: string[] = [];
   let used = 0;
   const seen = new Set<string>();
+  const visible = new Map<string, boolean>();
   for (const c of extractCites(body)) {
     const key = `${c.ref}#${c.lineStart}-${c.lineEnd}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key) || !refsVisible(app, userId, [`src:${c.ref}`], readSpaces, visible)) continue;
     seen.add(key);
     const s = one<{ id: string; title: string; text: string }>(app.db, "select id, title, text from sources where id = ? and deleted_at is null", c.ref);
     if (!s) continue;
@@ -174,11 +182,14 @@ export function citedExcerpts(app: App, body: string, budget = 14000) {
  */
 export async function checkPublished(ctx: RunContext, spaceId: string, page: { slug: string; title: string; summary: string; kind: string; body: string }, readSpaces: string[], focus = ""): Promise<{ findings: Finding[]; summary?: string; ai: string } | null> {
   const slot = `wiki/published/${spaceId}/${page.slug}`;
+  const userId = runUser(ctx.app, ctx.run.id);
+  requirePerm(ctx.app, userId, "space.read", spaceId);
+  readSpaces = runReadScope(ctx.app, ctx.run.id, readSpaces);
   return stageResult(ctx, slot, `《${page.title}》核对`, async () => {
     const app = ctx.app;
     const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body: page.body };
     const brief: PageBrief = { slug: page.slug, title: page.title, kind: page.kind, question: page.summary || page.title, outline: "", entry_points: [] };
-    const r = await check(ctx, spaceId, [checkerTask(app, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces, slot);
+    const r = await check(ctx, spaceId, [checkerTask(app, userId, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces, slot);
     if (!r.got && r.error) throw new Error(r.error);
     return r.got ? { ...r.got, ai: r.ai } : null;
   });
@@ -212,7 +223,7 @@ async function check(ctx: RunContext, spaceId: string, task: string, readSpaces:
   return { got: null, ai, error };
 }
 
-function checkerTask(app: App, spaceId: string, brief: PageBrief, draft: Draft, readSpaces: string[], round: number, history: CheckRecord["history"], writerReply: string, notes: string[], published = false) {
+function checkerTask(app: App, userId: string, spaceId: string, brief: PageBrief, draft: Draft, readSpaces: string[], round: number, history: CheckRecord["history"], writerReply: string, notes: string[], published = false) {
   const related = relatedIds(app, spaceId).filter((id) => readSpaces.includes(id));
   const relatedPages = related
     .map((id) => {
@@ -230,7 +241,7 @@ function checkerTask(app: App, spaceId: string, brief: PageBrief, draft: Draft, 
     `这页要回答：${brief.question}`,
     correctionLessons(app, spaceId),
     `## 草稿全文\n\n${draft.body}`,
-    `## 草稿引用的材料行（宿主按引用摘出）\n\n${citedExcerpts(app, draft.body) || "（草稿没有引用材料）"}`,
+    `## 草稿引用的材料行（宿主按引用摘出）\n\n${citedExcerpts(app, draft.body, userId, readSpaces) || "（草稿没有可读的引用材料）"}`,
     `## 可以查的代码空间\n\n${codeSpaces(app, spaceId, readSpaces).join("、")}`,
     relatedPages.length ? `## 相关空间已有的页面\n\n${relatedPages.join("\n\n")}` : "相关空间还没有页面。",
     same.length ? `标题相近的页面（先读它们，看是不是同一主题）：${same.map((p) => `${p.space}:${p.slug}「${p.title}」`).join("、")}` : "",
@@ -267,21 +278,18 @@ export async function writeAndVerify(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
   const input = ctx.run.input as WriteRunInput;
   const { brief, instructions } = input;
-  const readSpaces = input.readSpaces ?? [spaceId];
-  const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? OWNER;
+  const { userId, readSpaces, indexes } = await prepareWikiReading(ctx, input.readSpaces ?? [spaceId]);
   const verify = verifyOn(app, spaceId, input);
-  // The code the page will cite, as it is now (an index left behind gives plain-text code and stale lines).
-  const indexes = await refreshCodeIndexes(app, codeSpaces(app, spaceId, scopeFor(app, userId, readSpaces)), (text) => ctx.event("status", { text }), undefined, userId);
   if (indexes.synced.length) ctx.event("status", { text: `已同步代码索引：${indexes.synced.join("、")}` });
   const exists = pageExists(app, spaceId, brief.slug);
   const pagesNow = listPages(app, spaceId);
-  const same = sameTopicElsewhere(app, spaceId, brief.title, scopeFor(app, userId, readSpaces));
+  const same = sameTopicElsewhere(app, spaceId, brief.title, readSpaces);
   const pageQuestions = listQuestions(app, { spaceId, page: brief.slug, status: ["open", "needs-owner", "answered"], limit: RESOLVE_LIMIT });
   // Chats this page is to be written from (the plan's entry points, the owner's words) or already cites:
   // their profiles and what 整理 found, with the lines cited, instead of reading the chats whole.
   const cited = exists ? all<{ source_id: string }>(app.db, "select distinct c.source_id from page_cites c join pages p on p.id = c.page_id where p.space_id = ? and p.slug = ?", spaceId, brief.slug).map((r) => r.source_id) : [];
   const { chatBrief, sourceIdsIn } = await import("../sources/intake/chat-brief.ts");
-  const chats = chatBrief(app, [...sourceIdsIn(...(brief.entry_points ?? []), instructions), ...cited], { userId, scope: scopeFor(app, userId, readSpaces) ?? readSpaces });
+  const chats = chatBrief(app, [...sourceIdsIn(...(brief.entry_points ?? []), instructions), ...cited], { userId, scope: readSpaces });
   const task = [
     `页面：${brief.slug}「${brief.title}」（类型：${brief.kind}）`,
     kindBrief(spaceId, brief.kind),
@@ -329,8 +337,8 @@ export async function writeAndVerify(ctx: RunContext) {
   const fromChecker = new Map<string, QuestionInput>();
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = draftOf(app, ctx.run.id)!;
-    const checkScope = scopeFor(app, userId, [...new Set([...readSpaces, ...relatedIds(app, spaceId)])]) ?? [...new Set([...readSpaces, ...relatedIds(app, spaceId)])];
-    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(app, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
+    const checkScope = runReadScope(app, ctx.run.id, [...new Set([...readSpaces, ...relatedIds(app, spaceId)])]);
+    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(app, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
     const got = checked.got;
     if (!got) {
       // Published as it is and marked unchecked: the nightly audit takes such pages first (quality/audit.ts).
@@ -359,6 +367,7 @@ export async function writeAndVerify(ctx: RunContext) {
   }
   // Raised before a revision and no longer there afterwards (roughly: an open one may be an old one still standing).
   const fixed = status === "open" ? Math.max(0, raised - open.length) : raised;
+  requirePerm(app, userId, "wiki.write", spaceId);
   const draft = draftOf(app, ctx.run.id)!;
   const existed = pageExists(app, spaceId, draft.slug);
   const p = writePage(app, spaceId, draft.slug, { meta: { title: draft.title, summary: draft.summary, kind: draft.kind, asks: draft.asks }, body: draft.body }, { replaceAsks: draft.replaceAsks, actor: "agent", runId: ctx.run.id, message: `agent: ${existed ? "update" : "create"} ${spaceId}/${draft.slug}${draft.reason ? " — " + draft.reason : ""} (run ${ctx.run.id}; 核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""})` });
@@ -419,7 +428,7 @@ const patchInput = (app: App, runId: string, patch: Record<string, unknown>) => 
 
 /** A generation's writing runs, queued together: settled (and reported) when the last one ends. */
 export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; writes: { slug: string; title: string; runId: string }[] }) {
-  const g: Generation = { id: input.id ?? newId("wg"), spaceId: input.spaceId, userId: input.userId ?? OWNER, planRunId: input.planRunId, startedAt: now(), pages: input.writes.map((w) => ({ slug: w.slug, title: w.title, runs: [w.runId] })), notes: input.notes ?? [] };
+  const g: Generation = { id: input.id ?? newId("wg"), spaceId: input.spaceId, userId: input.userId ?? runUser(app, input.planRunId ?? input.writes[0]?.runId ?? null), planRunId: input.planRunId, startedAt: now(), pages: input.writes.map((w) => ({ slug: w.slug, title: w.title, runs: [w.runId] })), notes: input.notes ?? [] };
   g.notify = input.notify;
   saveGeneration(app, g);
   for (const w of input.writes) patchInput(app, w.runId, { generation: g.id });
@@ -446,12 +455,13 @@ export function settleWikiRun(app: App, r: Run) {
   if (r.kind !== "wiki-write" || !r.spaceId) return null;
   const input = r.input as WriteRunInput;
   const g: Generation = (input.generation && getGeneration(app, input.generation)) || {
-    id: `solo-${r.id}`, spaceId: r.spaceId, userId: one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", r.id)?.user_id ?? OWNER, startedAt: r.createdAt, notes: [],
+    id: `solo-${r.id}`, spaceId: r.spaceId, userId: runUser(app, r.id), startedAt: r.createdAt, notes: [],
     pages: [{ slug: input.brief.slug, title: input.brief.title, runs: [r.id] }],
   };
   if (g.reportedAt || g.resolveRunId) return g.report ?? null;
   const runs = g.pages.flatMap((p) => p.runs).map((id) => one<{ id: string; status: string }>(app.db, "select id, status from runs where id = ?", id)).filter(Boolean) as { id: string; status: string }[];
   if (runs.some((x) => x.status === "queued" || x.status === "running")) return null;
+  if (!can(app, g.userId, "wiki.write", g.spaceId)) return finish(app, g);
   // Pages the plan named that were not written: once more, unless someone cancelled them.
   let retried = false;
   for (const p of g.pages) {
@@ -486,7 +496,7 @@ function finish(app: App, g: Generation) {
   g.report = report;
   g.reportedAt = now();
   saveGeneration(app, g);
-  if (g.notify !== false) deliverReport(app, g, report);
+  if (g.notify !== false && can(app, g.userId, "space.read", g.spaceId)) deliverReport(app, g, report);
   if (g.planRunId && one(app.db, "select 1 from runs where id = ?", g.planRunId)) setRunOutput(app, g.planRunId, { report: g.report });
   saveGeneration(app, g);
   return g.report;
@@ -634,11 +644,13 @@ registerAskHandler("wiki-questions", async (app, ask, context) => {
  * nobody has looked into yet. `nightly`: the day this run is the space's nightly visit of (one a night).
  */
 export function queueResolve(app: App, spaceId: string, opts: { userId?: string; limit?: number; ids?: string[]; nightly?: string } = {}) {
+  const userId = opts.userId ?? spaceJobUser(app, spaceId);
+  if (!userId || !can(app, userId, "wiki.write", spaceId)) return { runId: null, questions: 0 };
   const busy = one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", spaceId);
   if (busy) return { runId: busy.id, questions: 0, already: true };
   const open = listQuestions(app, { spaceId, status: opts.ids ? ["open", "needs-owner"] : ["open"], ...(opts.ids ? { ids: opts.ids } : {}), limit: Math.min(opts.limit ?? RESOLVE_LIMIT, RESOLVE_LIMIT) });
   if (!open.length) return { runId: null, questions: 0 };
-  const r = createRun(app, { kind: "wiki-resolve", spaceId, title: `查清未决问题（${open.length} 个）`, input: { questionIds: open.map((q) => q.id), ...(opts.nightly ? { nightly: opts.nightly } : {}) }, userId: opts.userId ?? OWNER });
+  const r = createRun(app, { kind: "wiki-resolve", spaceId, title: `查清未决问题（${open.length} 个）`, input: { questionIds: open.map((q) => q.id), ...(opts.nightly ? { nightly: opts.nightly } : {}) }, userId });
   return { runId: r.id, questions: open.length };
 }
 
@@ -667,6 +679,7 @@ export function resolveNightly(app: App) {
 registerHandler("wiki-resolve", async (ctx) => {
   const app = ctx.app;
   const spaceId = ctx.run.spaceId!;
+  wikiWriter(ctx);
   const ids = (ctx.run.input as { questionIds?: string[] }).questionIds ?? [];
   const startedAt = now();
   const qs = listQuestions(app, { spaceId, ids, status: ["open", "needs-owner"] });
@@ -682,8 +695,7 @@ registerHandler("wiki-resolve", async (ctx) => {
     ...[...byPage].map(([page, list]) => `## [[${page}]]\n${questionsText(list)}`),
   ].join("\n");
   const readSpaces = [...new Set([spaceId, ...relatedIds(app, spaceId)])];
-  const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? OWNER;
-  const r = await role(ctx, "wiki-writer", spaceId, task, { spaces: [spaceId], readSpaces: scopeFor(app, userId, readSpaces) ?? readSpaces });
+  const r = await role(ctx, "wiki-writer", spaceId, task, { spaces: [spaceId], readSpaces: runReadScope(app, ctx.run.id, readSpaces) });
   // Anything it did not settle counts as looked at without an answer (also what marks a second look as done: its turn comes round again later).
   for (const q of listQuestions(app, { spaceId, ids, status: ["open", "needs-owner"] }))
     if (q.status === "open") updateQuestion(app, q.id, { status: "needs-owner", note: "调查运行没有给出结论" });

@@ -1,6 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
-import { json, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
+import { HttpError, json, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
+import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { createRun, isStopping, registerHandler, ResumeRunAt, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { z } from "zod";
 
@@ -32,6 +34,7 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
     from memories m where m.asks='[]' and m.status='active' and m.kind in ('fact','experience')
       and (m.valid_to is null or m.valid_to > ?) and (m.valid_from is null or m.valid_from <= ?)
   ) select c.* from candidates c join spaces s on s.id=c.spaceId
+    join users u on u.id=s.owner_id and u.status='active' and u.disabled_at is null
     left join kv k on k.key='asks_backfill:'||c.target
     where s.kind <> 'worktree' and (? is null or c.spaceId=?)
       and c.target not in (select value from json_each(?))
@@ -57,7 +60,10 @@ export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandi
   for (let i = 0; i < available && selected.length < limit; i++) {
     const candidates = askCandidates(app, opts.spaceId, selected).slice(0, limit - selected.length);
     if (!candidates.length) break;
-    batches.push(candidates);
+    const spaceId = candidates[0].spaceId;
+    const userId = spaceJobUser(app, spaceId);
+    const writable = userId ? candidates.filter(c => can(app, userId, c.target.startsWith("page:") ? "wiki.write" : "memory.write", spaceId)) : [];
+    if (writable.length) batches.push(writable);
     selected.push(...candidates.map(c => c.target));
   }
   return batches;
@@ -67,7 +73,9 @@ export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandi
 export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
   return tx(app.db, () => planAsksBackfill(app, opts).map(candidates => {
     const spaceId = candidates[0].spaceId;
-    const job = createRun(app, { kind: "asks-backfill", spaceId, title: `补写问法：${candidates.length} 个对象`, userId: "owner", input: { targets: candidates.map(c => c.target), spaces: [spaceId] } });
+    const userId = spaceJobUser(app, spaceId);
+    if (!userId) throw new HttpError(403, "找不到要补问法的空间主人");
+    const job = createRun(app, { kind: "asks-backfill", spaceId, title: `补写问法：${candidates.length} 个对象`, userId, input: { targets: candidates.map(c => c.target), spaces: [spaceId] } });
     for (const c of candidates) run(app.db, `insert into kv(key,value) values(?,json_object('runId',?))
       on conflict(key) do update set value=json_set(kv.value,'$.runId',?)`, `asks_backfill:${c.target}`, job.id, job.id);
     return job;
@@ -75,14 +83,22 @@ export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
 }
 
 export async function backfillAsks(ctx: RunContext) {
-  const spaceId = ctx.run.spaceId!;
   const targets = ctx.run.input.targets as string[];
   const { runRole } = await import("../../../kernel/agent/run/runner.ts");
+  const { userId, spaceId } = requireSpaceJob(ctx.app, ctx.run);
+  for (const target of targets) {
+    const page = target.startsWith("page:");
+    const row = page
+      ? one<{ space_id: string }>(ctx.app.db, "select space_id from pages where id=?", target.slice(5))
+      : one<{ space_id: string }>(ctx.app.db, "select space_id from memories where id=?", target.slice(4));
+    if (!row || row.space_id !== spaceId) throw new HttpError(403, "要补问法的对象已不在任务空间");
+    requirePerm(ctx.app, userId, page ? "wiki.write" : "memory.write", spaceId);
+  }
   let attempted = false;
   try {
     const result = await runRole(ctx.app, { role: "asks-writer", spaceId, spaces: [spaceId], readScope: [spaceId],
       task: `给以下对象补问法，先读原文，再用 add_asks 逐个提交。已有问法的跳过。\n${targets.join("\n")}`,
-      runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: e => {
+      runId: ctx.run.id, userId, signal: ctx.signal, onEvent: e => {
         if (e.type === "prompt" || e.type === "session") attempted = true;
         ctx.event(e.type, e);
       } });

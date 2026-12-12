@@ -6,13 +6,6 @@ import { progressText, runProgress } from "./progress.ts";
 import { runForest, visibleRuns, type Forest, type Reader } from "./progress-runs.ts";
 import { flushRunText, type Run } from "../../kernel/agent/run/runs.ts";
 import { OWNER } from "../../core/users.ts";
-import type { ThreadMessage } from "../../kernel/agent/session/threads.ts";
-
-export function messagesById(app: App, conversationId: string, ids: unknown) {
-  return all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select id, role, text, created_at createdAt, meta
-    from messages where conversation_id=? and id in (select value from json_each(?)) order by rowid`, conversationId, JSON.stringify(ids ?? []))
-    .map(m => ({ ...m, meta: json<Record<string, unknown>>(m.meta, {}) }));
-}
 
 export function seesProgress(app: App, id: string, reader: Reader) {
   const visible = visibleRuns(app, reader);

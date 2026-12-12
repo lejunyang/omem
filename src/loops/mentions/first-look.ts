@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { createRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { noteHandling as noteLedger, noteYield } from "../../kernel/runs/handling.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { OWNER } from "../../core/users.ts";
+import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
 import { unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
@@ -39,6 +39,7 @@ const handlerName = (t: Triage) => (t.handler === "assistant" ? "主助手" : t.
 
 /** Queue the fast look in place of the handling (mentions.ts, after the triage said handle). */
 export function queueMentionLook(app: App, channel: MentionChannel, from: { id: string; spaceId: string | null }, input: MentionRunInput, open: MentionMessage[], t: Triage, material: Record<string, string>): Run {
+  const { userId, runSpace } = requireHostRun(app, from.id);
   const last = open[open.length - 1];
   const reply = replyMode(app, channel, input.chatKind) === "off" ? "off" : "draft";
   const brief = [
@@ -48,7 +49,7 @@ export function queueMentionLook(app: App, channel: MentionChannel, from: { id: 
   ].join("\n\n");
   const look: FirstLookInput = {
     source: "mention",
-    userId: OWNER,
+    userId,
     chat: { id: input.chatId, name: input.chatKind === "p2p" ? last.sender : input.chatName, kind: input.chatKind },
     messages: open.map((m): LookMessage => ({ id: m.id, text: m.text, sender: m.sender, topicId: m.topicId, at: new Date(m.atMs).toISOString() })),
     brief,
@@ -63,11 +64,11 @@ export function queueMentionLook(app: App, channel: MentionChannel, from: { id: 
   };
   const r = createRun(app, {
     kind: "first-look",
-    spaceId: from.spaceId ?? channel.spaceOf(app, input.chatId, open[0].id),
+    spaceId: runSpace ?? channel.spaceOf(app, input.chatId, open[0].id),
     title: truncate(`帮你回复（有人找你）：${last.sender}：${last.text.replace(/\s+/g, " ")}`, 80),
     input: look,
     lane: `firstlook:mention:${input.chatId}#${input.topicId ?? ""}`,
-    userId: OWNER,
+    userId,
   });
   // What the owner does with its draft is learnt as with a handling's (reply-learn.ts); a handling it hands on to takes the sample over.
   noteSample(app, from.id, r.id, t.what);
@@ -87,6 +88,7 @@ function lookedText(o: Outcome, results: ProbeResult[]) {
 
 /** The look ended (firstLookRun): tell the owner, say nothing, or hand on to the handling. */
 export async function settleMentionLook(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, results: ProbeResult[]): Promise<{ to: "dm" | "none"; why: string[]; deep?: { runId: string; detail: string } }> {
+  const { userId } = requireHostRun(app, r.id);
   const m = input.mention!;
   const ml = input.mentionLook!;
   // A rule took the messages while this looked (the rules were handed them later): it handles them, nothing from here.
@@ -135,6 +137,7 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   try {
     if (decide) ask = (await import("./decide.ts")).askDecision(app, r.id, m, { title, body, question, options, links: await cardLinks(app, r.id) });
     notify(app, {
+      userId,
       title,
       body,
       sourceRefs: m.refs,

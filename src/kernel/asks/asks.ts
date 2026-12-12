@@ -3,7 +3,8 @@ import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-contex
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
-import { OWNER } from "../../core/users.ts";
+import type { Decision } from "../identity/decisions.ts";
+import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy } from "./recipients.ts";
 import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
@@ -16,19 +17,9 @@ export const AGENT_NOTE = "（给 Agent）";
 export const forOwner = (text: string) => text.split("\n").filter((l) => !l.startsWith(AGENT_NOTE)).join("\n");
 
 /**
- * Choices put in front of the owner while agents work, answered with one click (Feishu card, web)
- * or a reply in the same chat (a number picks an option):
- *
- * - question: an agent needs to know something to go on (`ask_user`). It can wait for the answer
- *   inside its turn (`wait_answer`, a short wait per call so no client times out); an answer nobody
- *   waited for reaches the conversation as a message once the asking run has ended.
- * - suggestion: next steps offered with a reply (`suggest_next`). Clicking one says its message in
- *   the conversation for the owner, so the work moves on without retyping it.
- * - approval: a tool call held for the owner's OK (`approvals.tools`, empty by default). Approved
- *   calls run with the context they were made in; a refusal's reason goes back to the agent.
- *
- * A question may carry component blocks (`ui`, src/kernel/asks/ui-blocks.ts): fields that make it a form,
- * whose checked answers are kept as `value`, and display components to look at while answering.
+ * Questions reach a waiting agent or return to the conversation when its run ends.
+ * Suggestions send the selected message. A tool approval resumes the original call
+ * with its saved scope after checking the recipient's current authority.
  */
 export type AskKind = "question" | "suggestion" | "approval";
 /** `style: "default"`: a quiet button even when it is the first (an action for when something is wrong, like 撤回); otherwise the first option is the highlighted one. */
@@ -39,6 +30,8 @@ export type Ask = {
   runId: string | null;
   conversationId: string | null;
   userId: string;
+  /** The host's recipient list at creation. A grant can be revoked while the question waits. */
+  answerers?: string[];
   kind: AskKind;
   question: string;
   options: AskOption[];
@@ -100,7 +93,7 @@ type Row = {
 };
 
 export function toAsk(r: Row, requester?: string): Ask {
-  const context = JSON.parse(r.context ?? "{}") as { operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; lapsedAs?: string; handler?: string; stageCard?: Ask["stageCard"] };
+  const context = JSON.parse(r.context ?? "{}") as { answerPolicy?: AnswerPolicy; operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; lapsedAs?: string; handler?: string; stageCard?: Ask["stageCard"] };
   // A delegated approver sees the decision, not data returned using the requester's privileges.
   const hidePayload = context.operationApproval && context.askedBy !== r.user_id && requester !== context.askedBy;
   return {
@@ -109,6 +102,7 @@ export function toAsk(r: Row, requester?: string): Ask {
     runId: r.run_id,
     conversationId: r.conversation_id,
     userId: r.user_id,
+    ...(context.answerPolicy && { answerers: context.answerPolicy.users }),
     kind: r.kind,
     question: r.question,
     options: JSON.parse(r.options),
@@ -150,14 +144,21 @@ export function getAsk(app: App, id: string, requester?: string): Ask {
   return toAsk(askRow(app, id), requester);
 }
 
+export function addressedAsk(app: App, id: string, userId: string): Ask {
+  const row = askRow(app, id);
+  if (!addressedTo(app, row, userId)) throw new HttpError(404, "没有这个提问");
+  return toAsk(row, userId);
+}
+
 export function listAsks(app: App, opts: { status?: Ask["status"]; conversationId?: string; userId?: string; runId?: string; limit?: number } = {}): Ask[] {
   const where = ["json_extract(context, '$.notificationOnly') is not 1"];
   const params: string[] = [];
   if (opts.status) where.push("status = ?") && params.push(opts.status);
   if (opts.conversationId) where.push("conversation_id = ?") && params.push(opts.conversationId);
-  if (opts.userId) where.push("user_id = ?") && params.push(opts.userId);
+  if (opts.userId) where.push("(user_id = ? or id in (select ask_id from ask_other_recipients where user_id=?))") && params.push(opts.userId, opts.userId);
   if (opts.runId) where.push("run_id = ?") && params.push(opts.runId);
-  return all<Row>(app.db, `select * from asks ${where.length ? "where " + where.join(" and ") : ""} order by created_at desc limit ${opts.limit ?? 50}`, ...params).map(r => toAsk(r));
+  return all<Row>(app.db, `select * from asks where ${where.join(" and ")} order by created_at desc limit ${opts.limit ?? 50}`, ...params)
+    .filter(r => !opts.userId || addressedTo(app, r, opts.userId)).map(r => toAsk(r, opts.userId));
 }
 
 /** Channels that show asks (the Feishu bot registers one); `closed` updates what was shown once it is settled. */
@@ -177,31 +178,32 @@ export function conversationOfRun(app: App, runId: string | null): string | null
 
 export function createAsk(
   app: App,
-  input: { runId: string | null; conversationId?: string | null; userId?: string; kind?: AskKind; question: string; options?: AskOption[]; allowText?: boolean; tool?: string; args?: Record<string, unknown>; context?: Record<string, unknown>; ui?: AskUi | null },
+  input: { runId: string | null; conversationId?: string | null; userId?: string; decision?: Decision; kind?: AskKind; question: string; options?: AskOption[]; allowText?: boolean; tool?: string; args?: Record<string, unknown>; context?: Record<string, unknown>; ui?: AskUi | null },
 ): Ask {
   const id = newId("ask");
   const kind = input.kind ?? "question";
+  const { recipient, context, others } = addressAsk(app, input);
   const options = (input.options ?? []).filter((o) => o.label.trim()).slice(0, 6).map((o) => ({ label: o.label.trim().slice(0, 40), ...(o.message?.trim() ? { message: o.message.trim().slice(0, 2000) } : {}), ...(o.style === "default" ? { style: o.style } : {}) }));
   // An agent's newer suggestions replace its older ones in the same conversation.
   const conversationId = input.conversationId !== undefined ? input.conversationId : conversationOfRun(app, input.runId);
   if (kind === "suggestion" && conversationId) cancelOpen(app, conversationId, "suggestion");
-  run(
+  saveAddressedAsk(app, id, others, () => run(
     app.db,
     "insert into asks(id,run_id,conversation_id,user_id,kind,question,options,allow_text,tool,args,context,ui,status,consumed,created_at) values(?,?,?,?,?,?,?,?,?,?,?,?,'pending',0,?)",
     id,
     input.runId,
     conversationId,
-    input.userId ?? OWNER,
+    recipient,
     kind,
     input.question,
     JSON.stringify(options),
     input.allowText ?? kind !== "suggestion" ? 1 : 0,
     input.tool ?? null,
     input.args ? JSON.stringify(input.args) : null,
-    input.context ? JSON.stringify(input.context) : null,
+    context ? JSON.stringify(context) : null,
     hasUi(input.ui) ? JSON.stringify(input.ui) : null,
     now(),
-  );
+  ));
   const ask = getAsk(app, id);
   emitTelemetry(app, "ask.opened", () => ({ ...telemetryRunScope(app, ask.runId), userId: ask.userId,
     entity: { kind: "ask", id }, fields: { metrics: { kind: ask.kind }, meta: { title: ask.question } } }));
@@ -545,6 +547,7 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
   const action = before.handler ? askActions.get(before.handler) : undefined;
   const changed = tx(app.db, () => {
     if (getAsk(app, id).status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
+    requireAnswerer(app, context, input.by);
     const answered = { ...before, status: "answered" as const, answer, value, choice: option ? input.choice! : null, approved, answeredBy: input.by };
     const result = action?.(app, answered, context) ?? handler?.commit?.(app, answered, context);
     return run(
@@ -570,7 +573,11 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
   const finish = async (): Promise<Ask> => {
     // An approval the host handles itself (a command held by the command rules) has no tool to run.
     if (before.kind === "approval" && executor && !before.handler && (approved || context.operationApproval)) {
-      const r = await executor(app, getAsk(app, id, before.askedBy ?? undefined), context).catch((e: Error) => ({ text: e.message, isError: true }));
+      const r = await Promise.resolve().then(() => {
+        requireAnswerer(app, context, input.by);
+        const { answerPolicy, ...snapshot } = context;
+        return executor!(app, getAsk(app, id, before.askedBy ?? undefined), snapshot);
+      }).catch((e: Error) => ({ text: e.message, isError: true }));
       run(app.db, "update asks set result = ? where id = ?", `${r.isError ? "失败：" : ""}${truncate(forOwner(r.text), 4000)}`, id);
     }
     const ask = getAsk(app, id);

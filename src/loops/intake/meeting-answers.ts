@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { OWNER } from "../../core/users.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { decidedBlocks, type CardBlock } from "../../adapters/channels/lark/messages/lark-send.ts";
 
@@ -261,7 +261,9 @@ async function startAssistant(app: App, row: Meeting, set: ReturnType<typeof ans
   {
     const { createRun, waitForRun, getRun } = await import("../../kernel/agent/run/runs.ts");
     const { assistantScope } = await import("../rules/actions.ts");
-    const scope = meetingScope(assistantScope("assistant", row.space_id ?? "personal", { chats: [], draft: false }));
+    const account = hostAccount(app);
+    const spaceId = row.space_id ?? account.spaceId;
+    const scope = meetingScope(assistantScope("assistant", spaceId, { chats: [], draft: false }, account.userId));
     const task = [
       `# 会议里有人问你（会议「${row.topic || "无标题"}」）`,
       "",
@@ -281,11 +283,11 @@ async function startAssistant(app: App, row: Meeting, set: ReturnType<typeof ans
     ].filter((x) => x !== "").join("\n");
     const r = createRun(app, {
       kind: "agent",
-      spaceId: row.space_id ?? "personal",
+      spaceId,
       title: truncate(`回答会上的提问（会议「${row.topic || "无标题"}」）：${l.speaker}：${l.text.replace(/\s+/g, " ")}`, 80),
       input: { spec: "assistant", ...scope, task, lark: { chats: [], draft: false }, meeting: { id: row.meeting_id }, denyTools: ["notify", "ask_user", "suggest_next"] },
       lane: `meeting-answer:${row.meeting_id}`,
-      userId: OWNER,
+      userId: account.userId,
     });
     return {
       runId: r.id,
@@ -331,7 +333,7 @@ async function postAnswer(app: App, meetingId: string, bot: string, a: Omit<Sent
   await m.sendMeetingMessage(app, meetingId, bot, a.answer);
   await save(app, meetingId, (x) => void x.sent.push({ ...a, at: now(), via }));
   const { audit } = await import("../../kernel/identity/permissions.ts");
-  audit(app, OWNER, "lark.meeting-answer", meetingId, { via, bot, asker: a.asker, question: a.question, answer: a.answer, run: a.runId });
+  audit(app, hostAccount(app).userId, "lark.meeting-answer", meetingId, { via, bot, asker: a.asker, question: a.question, answer: a.answer, run: a.runId });
 }
 
 // ---- looked up unasked ---------------------------------------------------------------------------

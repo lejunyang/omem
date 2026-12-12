@@ -6,7 +6,8 @@ import { HttpError, json, newId, now, sha256, truncate } from "../../../core/uti
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { sourceText } from "../../../context/sources/store.ts";
 import { gatePaths } from "../../../kernel/agent/commands/command-gate.ts";
-import { questionOf, signalOf, SIGNAL_LABEL, type RunRow } from "../replay.ts";
+import { questionOf, signalOf, SIGNAL_LABEL } from "../replay.ts";
+import { ownsExample, privateStudyUser, type HistoryRow } from "../study-user.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../replay-view.ts";
 import { toolList } from "../../../agents/tools.ts";
 import { pageAsOf, readPage } from "../../../context/wiki/store.ts";
@@ -245,7 +246,7 @@ export async function collectCase(app: App, runId: string, input: CollectInput):
 
 /** Save the original turns, evidence and recordings before asking the judge. */
 function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
-  const userId = input.userId ?? "owner";
+  const userId = privateStudyUser(input.userId);
   const { anchor, questions } = caseQuestions(app, runId, input, userId);
   const q = questions[0];
   const turns = questions.map((turn) => originalTurn(app, turn));
@@ -629,9 +630,9 @@ export function noteHealth(app: App, c: EvalCase, health: Health["health"]) {
  */
 export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}) {
   const since = new Date((opts.now ?? new Date()).getTime() - app.config.replay.days * 86400_000).toISOString();
-  const rows = all<RunRow>(
+  const rows = all<HistoryRow>(
     app.db,
-    `select id, kind, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
+    `select id, kind, user_id, beneficiary_id, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
       where kind = 'ask' and status = 'done' and quiet = 0 and created_at > ? and coalesce(user_id, 'owner') = 'owner'
         and id not in (select base_run_id from eval_cases where base_run_id is not null)
         and id not in (select json_extract(t.value, '$.runId') from eval_cases c, json_each(c.turns) t where c.kind = 'session')
@@ -640,8 +641,10 @@ export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}
   );
   const added: EvalCase[] = [];
   const picked: { runId: string; signal: "negative" | "correction" }[] = [];
+  const userId = privateStudyUser();
   for (const r of rows) {
-    const q = questionOf(app, r);
+    if (!ownsExample(app, r, userId)) continue;
+    const q = questionOf(app, r, userId);
     if (!q || !q.answer.trim()) continue;
     const signal = signalOf(app, q, null);
     if (signal === "negative" || signal === "correction") picked.push({ runId: r.id, signal });

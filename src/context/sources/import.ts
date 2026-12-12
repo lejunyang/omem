@@ -15,7 +15,7 @@ import { hasStoredFile, markStoredFileAdded } from "../../kernel/db/stored-files
 import { OWNER } from "../../core/users.ts";
 import { MAX_INPUT, fileParsers, pickParser, type FileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { classify } from "./chunk.ts";
-import { deleteSource, upsertSource, type SourceKind, type UpsertResult } from "./store.ts";
+import { deleteSource, upsertSource, type SourceKind, type UpsertInput, type UpsertResult } from "./store.ts";
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "out", "target", ".next", ".nuxt", ".venv", "venv", "__pycache__", ".idea", ".vscode", "coverage", ".cache", ".turbo", ".gradle", "vendor", ".omem"]);
 const BINARY_EXT = new Set([
@@ -115,8 +115,17 @@ export async function parseFileBytes(app: App, parsers: FileParsers, key: string
     meta: { parser: parsed.parser, fields: parsed.meta, display: parsed.display, original: keepOriginal(app, file, bytes) } };
 }
 
+type FileImportOptions = { user?: string; mime?: string; parsers?: FileParsers; directoryRoot?: string };
+
 /** Import one file into a space. Binary documents are converted; originals are kept in files/. */
-export async function importFile(app: App, spaceId: string, file: string, uri?: string, signal?: AbortSignal, archive = false, options: { user?: string; mime?: string; parsers?: FileParsers; directoryRoot?: string } = {}): Promise<UpsertResult | null> {
+export async function importFile(app: App, spaceId: string, file: string, uri?: string, signal?: AbortSignal, archive = false, options: FileImportOptions = {}): Promise<UpsertResult | null> {
+  const source = await prepareFileImport(app, spaceId, file, uri, signal, archive, options);
+  return source && upsertSource(app, source);
+}
+
+/** Convert before opening a transaction. Deferred imports check their originating
+ * record and permissions again before committing the material and its links. */
+export async function prepareFileImport(app: App, spaceId: string, file: string, uri?: string, signal?: AbortSignal, archive = false, options: FileImportOptions = {}): Promise<UpsertInput | null> {
   const path = resolve(file);
   await ensureGrammars([path]);
   const ext = extname(path).toLowerCase();
@@ -126,16 +135,16 @@ export async function importFile(app: App, spaceId: string, file: string, uri?: 
   if (parser) {
     if (statSync(path).size > MAX_INPUT) throw new HttpError(413, "解析输入超过 200 MiB");
     const source = await parseFileBytes(app, parsers, parser.id, path, readFileSync(path), options.mime);
-    return upsertSource(app, { ...source, archive, spaceId, uri: id, meta: { ...source.meta, directoryRoot: options.directoryRoot } });
+    return { ...source, archive, spaceId, uri: id, meta: { ...source.meta, directoryRoot: options.directoryRoot } };
   }
   if (DOC_EXT.has(ext)) {
     const stored = keepOriginal(app, path);
     const text = await convertDocument(app, path, signal);
-    return upsertSource(app, { archive, spaceId, kind: "doc", uri: id, title: basename(path, ext), text, mime: ext.slice(1), meta: { original: stored } });
+    return { archive, spaceId, kind: "doc", uri: id, title: basename(path, ext), text, mime: ext.slice(1), meta: { original: stored } };
   }
   if (IMAGE_EXT.has(ext)) {
     const stored = keepOriginal(app, path);
-    return upsertSource(app, {
+    return {
       archive, spaceId,
       kind: "image",
       uri: id,
@@ -143,12 +152,12 @@ export async function importFile(app: App, spaceId: string, file: string, uri?: 
       text: `![${basename(path)}](omem-file:${stored})`,
       mime: `image/${ext.slice(1)}`,
       meta: { original: stored },
-    });
+    };
   }
   const buf = readFileSync(path);
   if (buf.length > MAX_TEXT_BYTES || looksBinary(buf)) return null;
   const kind: SourceKind = classify(path) === "doc" ? "doc" : "code";
-  return upsertSource(app, { archive, spaceId, kind, uri: id, title: basename(path), text: buf.toString("utf8") });
+  return { archive, spaceId, kind, uri: id, title: basename(path), text: buf.toString("utf8") };
 }
 
 export function keepOriginal(app: App, path: string, buf: Buffer = readFileSync(path)) {

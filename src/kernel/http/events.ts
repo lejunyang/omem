@@ -1,3 +1,4 @@
+import { askEventFor } from "../asks/recipients.ts";
 import type { FastifyInstance } from "fastify";
 import { eventStreamWriter } from "./event-stream.ts";
 import type { App, AppEvent } from "../../core/app.ts";
@@ -18,11 +19,11 @@ export function registerEventRoutes(server: FastifyInstance, app: App) {
     return (e: AppEvent) => {
       if (e.type === "remote-grant-ended") return e.userId === userId;
       if (e.type === "changed" && e.entity === "browser-watch") return userId === OWNER;
+      if (e.type === "ask") return askEventFor(app, e.id, userId);
       if (userId === OWNER) return true;
       if (e.type === "work") return readable(e.workId);
       if (e.type === "run" || e.type === "run-event") return readable(e.runId);
       if (e.type === "notification") return can(app, userId, "notifications.view") && one<{ user_id: string }>(app.db, "select user_id from notifications where id = ?", e.id)?.user_id === userId;
-      if (e.type === "ask") return one<{ user_id: string }>(app.db, "select user_id from asks where id = ?", e.id)?.user_id === userId;
       if (e.type === "plugin" || e.type === "conversation") return one<{ user_id: string }>(app.db, "select user_id from conversations where id = ?", e.conversationId)?.user_id === userId;
       if (e.type === "changed") {
         const space = e.spaceId ?? (e.entity === "space" ? e.id : null);

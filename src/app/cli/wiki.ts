@@ -17,7 +17,7 @@ export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("-f, --focus <text>", "重点或用户")
     .option("--no-write", "只规划不写")
     .action(async (sp, o) => {
-      const r = await runJob((app) => generateWiki(app, { spaceId: sp, focus: o.focus, autoWrite: o.write }), { stream: false, children: true });
+      const r = await runJob((app, userId) => generateWiki(app, { userId, spaceId: sp, focus: o.focus, autoWrite: o.write }), { stream: false, children: true });
       console.log((r.output as { summary?: string }).summary ?? "");
     });
   wiki
@@ -29,14 +29,14 @@ export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--entry <paths...>", "调查入口")
     .action(async (sp, slug, o) => {
       const brief: PageBrief = { slug, title: o.title, kind: "guide", question: o.question, outline: o.outline, entry_points: o.entry ?? [] };
-      const r = await runJob((app) => createRun(app, { kind: "wiki-write", spaceId: sp, title: `写作：${o.title}`, input: { brief } }), { stream: false });
+      const r = await runJob((app, userId) => createRun(app, { userId, kind: "wiki-write", spaceId: sp, title: `写作：${o.title}`, input: { brief } }), { stream: false });
       console.log((r.output as { summary?: string }).summary ?? "");
     });
   wiki
     .command("lint <space>")
     .description("检查并修正引用材料已变化的页面")
     .action(async (sp) => {
-      const r = await runJob((app) => createRun(app, { kind: "wiki-lint", spaceId: sp, title: "检查受影响页面" }), { stream: false });
+      const r = await runJob((app, userId) => createRun(app, { userId, kind: "wiki-lint", spaceId: sp, title: "检查受影响页面" }), { stream: false });
       console.log((r.output as { summary?: string }).summary ?? "");
     });
   wiki
@@ -51,7 +51,7 @@ export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
     .command("organize <space>")
     .description("把顶层散落、挤在一个目录里的页面整理进合适的目录（wiki-organizer 角色）")
     .action(async (sp) => {
-      const r = await runJob((app) => createRun(app, { kind: "wiki-organize", spaceId: sp, title: "整理 Wiki 目录" }), { stream: false });
+      const r = await runJob((app, userId) => createRun(app, { userId, kind: "wiki-organize", spaceId: sp, title: "整理 Wiki 目录" }), { stream: false });
       console.log((r.output as { summary?: string }).summary ?? "");
     });
   wiki

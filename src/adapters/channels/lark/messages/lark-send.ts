@@ -2,6 +2,7 @@ import { createReadStream, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
+import { cardRunAccount } from "../../../../kernel/identity/run-subjects.ts";
 import { HttpError, json, newId, now, truncate } from "../../../../core/util.ts";
 import { currentBot } from "../bot-context.ts";
 import type { SentPurpose } from "../cards/lark-feedback.ts";
@@ -743,6 +744,11 @@ const toI = (r: IRow): Interaction => ({
 
 export function recordInteraction(app: App, i: Omit<Interaction, "id" | "status" | "bot"> & { bot?: string }) {
   const id = newId("ci");
+  // Switching back after posting must not turn a borrowed login into a durable grant.
+  const account = i.purpose === "agent" && i.runId ? cardRunAccount(app, i.runId) : undefined;
+  const payload = account === undefined ? i.payload : {
+    ...i.payload, origin: account ? { userId: account.userId, spaceId: account.spaceId } : null,
+  };
   run(
     app.db,
     "insert into card_interactions(id,message_id,chat_id,conversation_id,run_id,purpose,allowed,payload,created_at,bot) values(?,?,?,?,?,?,?,?,?,?)",
@@ -753,7 +759,7 @@ export function recordInteraction(app: App, i: Omit<Interaction, "id" | "status"
     i.runId,
     i.purpose,
     JSON.stringify(i.allowed),
-    JSON.stringify(i.payload),
+    JSON.stringify(payload),
     now(),
     i.bot ?? currentBot(),
   );

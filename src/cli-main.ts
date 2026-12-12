@@ -1,6 +1,5 @@
 import { Command } from "commander";
 import "./kernel/agent/jobs.ts";
-import { scheduleSpaceSync } from "./kernel/agent/jobs.ts";
 import { packageVersion } from "./core/version.ts";
 import { decisionCommands } from "./app/cli/decision.ts";
 import { modulesCommands } from "./app/cli-modules.ts";
@@ -71,7 +70,6 @@ program.addCommand(memoriesCommand);
 importV1Command(program, open);
 runCommand(program, open);
 
-void scheduleSpaceSync;
 program.parseAsync().catch((e) => {
   console.error(e.message ?? e);
   process.exit(1);

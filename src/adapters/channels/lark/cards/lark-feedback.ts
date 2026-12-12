@@ -2,6 +2,7 @@ import { pairAnswerSent } from "../../../../loops/chat/pair/pair-scout.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { json, now, sha256, truncate } from "../../../../core/util.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { notificationForReaction, queueNegativeNotification } from "../../../../kernel/asks/notify-reactions.ts";
 import { noteReply } from "../../../../loops/chat/reply-outcomes.ts";
 
@@ -231,21 +232,27 @@ export function feedbackStats(app: App, days = 30) {
 
 /** Negative reactions since `since` (the dreamer's and the Memory page's shortcomings). */
 export function negativeReactions(app: App, since: string, limit = 12) {
+  const { userId } = hostAccount(app);
   return all<{ id: string; message_id: string; run_id: string | null; emoji: string; actor_kind: ActorKind; at: string; text: string | null; conversation_id: string | null }>(
     app.db,
     `select f.id, f.message_id, f.run_id, f.emoji, f.actor_kind, f.at,
             (select m.text from messages m where m.run_id = f.run_id and m.role = 'assistant' order by m.created_at desc limit 1) text,
             s.conversation_id
        from feedback f left join lark_sent s on s.message_id = f.message_id
-      where f.on_bot = 1 and f.removed_at is null and f.polarity = 'negative' and f.actor_kind != 'bot' and f.at > ?
+       left join runs r on r.id=f.run_id
+      where f.on_bot = 1 and f.removed_at is null and f.polarity = 'negative' and f.actor_kind != 'bot' and f.at > ? and coalesce(r.beneficiary_id,r.user_id,?)=?
       order by case f.actor_kind when 'owner' then 0 else 1 end, f.at desc limit ?`,
-    since,
+    since, userId, userId,
     limit,
   ).map((r) => ({ messageId: r.message_id, runId: r.run_id, emoji: r.emoji, actorKind: r.actor_kind, at: r.at, conversationId: r.conversation_id, answer: truncate((r.text ?? "").replace(/\s+/g, " "), 200) }));
 }
 
 export function positiveReactionCount(app: App, since: string) {
-  return one<{ n: number }>(app.db, "select count(*) n from feedback where on_bot = 1 and removed_at is null and polarity = 'positive' and actor_kind != 'bot' and at > ?", since)!.n;
+  const { userId } = hostAccount(app);
+  return one<{ n: number }>(app.db,
+    `select count(*) n from feedback f left join runs r on r.id=f.run_id
+       where f.on_bot=1 and f.removed_at is null and f.polarity='positive' and f.actor_kind!='bot'
+         and f.at>? and coalesce(r.beneficiary_id,r.user_id,?)=?`, since, userId, userId)!.n;
 }
 
 /**

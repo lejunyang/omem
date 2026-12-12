@@ -127,7 +127,7 @@ export function registerRuleExecutionTools() {
       const { switchIdentity } = await import("../run-as.ts");
       const who = switchIdentity(ctx.app, ctx.runId, rule, a.user);
       const text = who ? `现在以${userName(ctx.app, who)}的身份做` : "换回本人的身份";
-      addRunEvent(ctx.app, ctx.runId, "status", { text, actingAs: who });
+      addRunEvent(ctx.app, ctx.runId, "status", { text, actingAs: who, forMember: !!who && rule.runAsFor === "member" });
       return `${text}。`;
     },
   });

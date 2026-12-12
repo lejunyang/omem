@@ -136,7 +136,7 @@ describe("设计助理的简报", () => {
     expect(old).toMatchObject({ covered: "no", status: "waiting", designer: "lin" });
     // The same thing handed in again in the same round's conversation replaces the first.
     const ctx: ToolContext = { app, userId: "owner", actor: "agent", runId: lastRun(first.instance.conversationId), spaceId: "shop", spaces: null, tools: null };
-    setActing(ctx.runId!, "lin", true);
+    setActing(app, ctx.runId!, "lin", true);
     try {
       expect(await callTool(ctx, "uidesign_brief", brief("no", { decide: "要不要新做一个悬浮按钮" }))).toMatchObject({ isError: false });
     } finally { endActing(ctx.runId!); }
@@ -199,12 +199,12 @@ describe("为成员做的持续跟进：群里回复的草稿确认", () => {
       const ctx: ToolContext = { app, userId: "owner", actor: "agent", role: "assistant", runId: lastRun(instance.conversationId), spaceId: "shop", spaces: null, tools: null, larkChats: [], larkDraft: true };
       // Binding the chat checks the owner's membership with the owner's login: not while working for 小林
       // (a chat-keyed 持续跟进 binds by itself); the round's own state still can be written.
-      setActing(ctx.runId!, "lin", true);
+      setActing(app, ctx.runId!, "lin", true);
       expect(await callTool(ctx, "update_situation", { chat: "oc_refund" })).toMatchObject({ isError: true, text: expect.stringContaining("act_as(null)") });
       expect(await callTool(ctx, "update_situation", { current: "等小王补充状态" })).toMatchObject({ isError: false });
       endActing(ctx.runId!);
       expect(await callTool(ctx, "update_situation", { chat: "oc_refund" })).toMatchObject({ isError: false });
-      setActing(ctx.runId!, "lin", true);
+      setActing(app, ctx.runId!, "lin", true);
       expect(situationPrompt(app, requireInstance(app, "owner", instance.id), "新线索", false, true)).toContain("这条持续跟进为小林做");
       const before = sent.length;
       expect(await callTool(ctx, "lark_send", { chat_id: "oc_refund", text: "撤回入口已交给设计同学，今天内答复" })).toMatchObject({ isError: false, text: expect.stringContaining("发给小林确认") });

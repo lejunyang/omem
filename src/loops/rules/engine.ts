@@ -4,11 +4,12 @@ import { all, one } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
 import { runActions } from "./actions.ts";
+import { ruleAccount } from "./account.ts";
 import { aiJudge, eventSummary } from "./compile.ts";
 import { describe, evaluate, eventReader, type ChatBot } from "./conditions.ts";
 import { meetingConfirmation } from "./listen/meeting.ts";
 import { linkIsDoc } from "../../adapters/channels/lark/docs/lark-doc-events.ts";
-import { createRun } from "../../kernel/agent/run/runs.ts";
+import { createRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, unfollowTopic, type Followed } from "./context.ts";
 import { addressed, claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
 import { ownWriteOf } from "./own-writes.ts";
@@ -149,13 +150,15 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
     return;
   }
   // Both the bot and the capture may bring the same message: whoever claims it first fires.
+  const { userId, spaceId } = ruleAccount(app, rule);
   if (!claimEvent(app, rule.id, key)) return;
   if (rule.trigger.waitMinutes > 0) {
     createRun(app, {
       kind: "rule-fire",
-      spaceId: rule.spaceId ?? (e.chat ? captureSpace(app, e.chat.id) : "personal"),
+      userId,
+      spaceId: rule.spaceId ?? (e.chat ? captureSpace(app, e.chat.id) : spaceId),
       title: `规则「${rule.name}」：${rule.trigger.waitMinutes} 分钟后看有没有人回应`,
-      input: { ruleId: rule.id, key, event: e },
+      input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key, event: e },
       notBefore: new Date(Date.now() + rule.trigger.waitMinutes * 60_000).toISOString(),
     });
     return;
@@ -175,12 +178,13 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
  * A waiting rule's time is up (run kind rule-fire). With `later`, a delay in the rule's actions passed:
  * the actions after it run now, as they were when it fired.
  */
-export async function fireAfterWait(app: App, ruleId: string, key: string, e: RuleEvent, later?: { actions: Rule["actions"]; reason?: string; discussion?: string; outputs?: import("./probes/probes.ts").StepOutput[] }) {
+export async function fireAfterWait(app: App, ruleId: string, key: string, e: RuleEvent, later?: { actions: Rule["actions"]; reason?: string; discussion?: string; outputs?: import("./probes/probes.ts").StepOutput[] }, waiting?: Run) {
   const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === ruleId);
   if (!rule) {
     recordBrowserWatchResult(app, e, { status: "no_rule", matched: null, reason: "没有规则处理" }, ruleId);
     return { summary: "规则已停用或删除，没有执行" };
   }
+  ruleAccount(app, rule, waiting);
   if (!later) return { summary: await act(app, rule, e, key) };
   const results = await runActions(app, rule, e, later.reason ?? "", { discussion: later.discussion, outputs: later.outputs }, later.actions);
   recordBrowserWatchResult(app, e, { status: "processed", matched: true, reason: later.reason ?? "延时到了" }, rule.id, results);

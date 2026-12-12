@@ -1,3 +1,4 @@
+import { requireCodeUser } from "./review-decisions.ts";
 import { receiveMemberGit } from "../../kernel/agent/git/member-git.ts";
 import { activeBranchSync, hasBranchSyncRequests, openBranchSyncRound, queueBranchSync, roundSyncReport, runQueuedBranchSync, takeBranchSyncSteering, type BranchSync } from "./branch/code-round-sync.ts";
 import { checkLessons, lessonsText } from "./code-lessons.ts";
@@ -14,7 +15,7 @@ import { findSpace, type Space } from "../../core/spaces.ts";
 import { localStamp, truncate } from "../../core/util.ts";
 import { resolveRunProfile, runRole } from "../../kernel/agent/run/runner.ts";
 import type { ReviewEstimate, ReviewPlan } from "./review/review.ts";
-import { getRun, ResumeRunAt, runUser, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { indexWorktree, type WorktreeRef } from "./branch/worktree-index.ts";
 import { setupCommandFor, setupDone, setupKey, workDirOf } from "./branch/workspaces.ts";
 import { branchWorktree, changeBase, planBranch, settleRound, temporaryWorkBranch, siblingsText } from "./branch/code-branch.ts";
@@ -51,6 +52,7 @@ const fence = (lang: string, body: string) => "```" + lang + "\n" + body + "\n``
 export async function runCodeTask(ctx: RunContext) {
   const { app, run } = ctx;
   const input = run.input as CodeInput;
+  const owner = requireCodeUser(app, run);
   // A later round continues the first run: same worktrees and its coding Agent session.
   const { codeChainFor, codeAssistantFor, reportConversation } = await import("./tasks/code-chain.ts");
   const chain = codeChainFor(app, run);
@@ -60,9 +62,7 @@ export async function runCodeTask(ctx: RunContext) {
   const multi = repos.length > 1;
   const dir = join(app.runsDir, rootRunId);
   const workDir = join(dir, "work");
-  const owner = runUser(app, run.id);
-  // Notifications are titled with what the owner knows the work by (the delegation's own title), not
-  // this round's (“交办第 3 轮：修改项 T2”); which round it was is said in the text.
+  // The notification title names the delegation. Its body identifies the round.
   const workName = one<{ title: string }>(app.db, "select title from runs where id = ?", rootRunId)?.title ?? run.title;
   const roundNo = Number((input as { round?: number }).round ?? 1);
   const inRound = roundNo > 1 ? `第 ${roundNo} 轮：` : "";
@@ -669,7 +669,7 @@ ${input.task}
       if (settled.followed) tell(`${settled.followed} 已快进到 ${settled.branch} 的最新提交`);
       if (settled.followError) {
         tell(settled.followError);
-        notify(app, { title: `提交没能放回分支：${workName}`, body: `${inRound}${settled.followError}`, link: `#/runs/${run.id}` });
+        notify(app, { userId: owner, title: `提交没能放回分支：${workName}`, body: `${inRound}${settled.followError}`, link: `#/runs/${run.id}` });
       }
       ctx.output({ worktrees });
       if (rootRunId !== run.id) setRunOutput(app, rootRunId, { worktrees });
@@ -708,31 +708,31 @@ ${input.task}
       const after = await (await import("./code-loop.ts")).confirmAfterSync(app, run.id, conflicts, { runId: run.id, signal: ctx.signal, event: ctx.event });
       if (after) {
         // Approved again: the confirm card that just went out says it; this stays a line in the web's list.
-        notify(app, { title: `${after.title}：${workName}`, body: [said, after.text].filter(Boolean).join("\n\n"), link: `#/runs/${run.id}`, runId: run.id, ...(after.verdict === "approved" ? { urgency: "silent" as const } : {}) });
+        notify(app, { userId: owner, title: `${after.title}：${workName}`, body: [said, after.text].filter(Boolean).join("\n\n"), link: `#/runs/${run.id}`, runId: run.id, ...(after.verdict === "approved" ? { urgency: "silent" as const } : {}) });
         return { verdict: after.verdict };
       }
     }
     ctx.output({ verdict: "synced" });
     // Nothing here for the owner to do; the assistant that asked for the work reports it in its conversation (code-chain.ts).
     const reported = !!(await import("./tasks/code-chain.ts")).codeAssistantFor(app, getRun(app, run.id));
-    notify(app, { title: `同步完成：${workName}`, body: said, link: `#/runs/${run.id}`, runId: run.id, ...(reported ? { urgency: "silent" as const } : {}) });
+    notify(app, { userId: owner, title: `同步完成：${workName}`, body: said, link: `#/runs/${run.id}`, runId: run.id, ...(reported ? { urgency: "silent" as const } : {}) });
     return { verdict: "synced" };
   }
   if (!diffs.length && !taskMode) {
     // Only Git work (a merge, a pull): its commits are what gets applied, by fast-forward.
     if (worktrees.some((w) => w.syncHead)) {
       ctx.output({ verdict: "synced" });
-      notify(app, { title: `同步完成，可以应用：${workName}`, body: truncate(synced && typeof synced === "object" ? synced.summary : coderReply, 600), link: `#/runs/${run.id}` });
+      notify(app, { userId: owner, title: `同步完成，可以应用：${workName}`, body: truncate(synced && typeof synced === "object" ? synced.summary : coderReply, 600), link: `#/runs/${run.id}` });
       return { verdict: "synced" };
     }
-    notify(app, { title: `${input.branches ? "分支相对基线没有改动" : "交办未产生改动"}：${workName}`, body: `${inRound}${truncate(coderReply, 400)}`, link: `#/runs/${run.id}` });
+    notify(app, { userId: owner, title: `${input.branches ? "分支相对基线没有改动" : "交办未产生改动"}：${workName}`, body: `${inRound}${truncate(coderReply, 400)}`, link: `#/runs/${run.id}` });
     return { verdict: "no-changes" };
   }
   // The same change moved onto a newer target without conflicts: the last review still holds.
   if (input.moveToTarget && synced && typeof synced === "object" && !synced.conflicts) {
     const previous = chain?.rounds.filter((id) => id !== run.id).map((id) => getRun(app, id)).at(-1);
     ctx.output({ verdict: previous?.output.verdict ?? null, reviewSkipped: "改动没变，只是移到了目标分支的最新提交上，沿用上一轮的评审" });
-    notify(app, { title: `已移到目标分支最新提交，可以应用：${workName}`, body: truncate(synced.summary, 600), link: `#/runs/${run.id}` });
+    notify(app, { userId: owner, title: `已移到目标分支最新提交，可以应用：${workName}`, body: truncate(synced.summary, 600), link: `#/runs/${run.id}` });
     return { verdict: String(previous?.output.verdict ?? "moved") };
   }
 

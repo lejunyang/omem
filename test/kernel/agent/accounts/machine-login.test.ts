@@ -105,10 +105,10 @@ describe("this machine's own login from settings", () => {
     expect(machineLogin(app, "fakeagent")).toMatchObject({ state: "logged-in", user: "someone@example.test", pending: null });
     // A run on this login records whose account it was; the name outlives a restart (kept in kv).
     const p = app.config.agents.profiles.find((x) => x.id === "fakeagent")!;
-    expect(runAccount(app, p)).toEqual({ holder: "owner", login: "someone@example.test" });
+    expect(runAccount(app, p, "owner")).toEqual({ holder: "owner", login: "someone@example.test" });
     expect(runAccount(app, p, "ann")).toMatchObject({ holder: "owner", borrowed: true });
-    expect(runAccount(app, { ...p, keyRef: "k" })).toEqual({ holder: "owner", key: true });
-    expect(runAccount(app, { ...p, peer: { id: "laptop", agent: "codex" } })).toBeUndefined();
+    expect(runAccount(app, { ...p, keyRef: "k" }, "owner")).toEqual({ holder: "owner", key: true });
+    expect(runAccount(app, { ...p, peer: { id: "laptop", agent: "codex" } }, "owner")).toBeUndefined();
     expect(machineLoginUser(app, "fakeagent")).toBe("someone@example.test");
     run(app.db, "delete from kv where key = 'machine_login_user:fakeagent'");
     expect(await checkMachineLogin(app, "fakeagent")).toMatchObject({ user: "someone@example.test" });

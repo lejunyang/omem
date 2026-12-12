@@ -11,6 +11,8 @@ import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
 import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
+import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
+export { runUser } from "../../identity/run-subjects.ts";
 import { triggerFor, type RunTrigger } from "../../runs/run-trigger.ts";
 import { offerReviewPublish } from "../../../loops/coding/review/review-sync.ts";
 import { emitOmem, runOutputFacts } from "../../../loops/rules/omem-events.ts";
@@ -19,12 +21,12 @@ import { searchRun } from "../../../context/search/trace.ts";
 import { ANSWER_PRIORITY, setDefaultAiPriority } from "../ai/ai-rate-limit.ts";
 import { disabledRunModule, hasDisabledRuns, handlers, type RunContext } from "../../runs/handlers.ts";
 import type { RunKind } from "./run-kinds.ts";
-import { type Run, type Row, toRun, runUser, getRun } from "../runs/read.ts";
+import { type Run, type Row, toRun, getRun } from "../runs/read.ts";
 import { flushRunText, addRunEvent, forgetRunSequence } from "../runs/events.ts";
 
 export { registerHandler, type RunContext, type RunHandler } from "../../runs/handlers.ts";
 export type { RunKind } from "./run-kinds.ts";
-export { type RunStatus, type Run, queuedInLane, runsInLane, runUser, getRun, reviewRounds, listRuns, runAis, countRuns } from "../runs/read.ts";
+export { type RunStatus, type Run, queuedInLane, runsInLane, getRun, reviewRounds, listRuns, runAis, countRuns } from "../runs/read.ts";
 export { flushRunText, addRunEvent, runEvents } from "../runs/events.ts";
 
 export function createRun(
@@ -53,7 +55,7 @@ export function createRun(
   const trigger = triggerFor(app, { ...input, userId });
   run(
     app.db,
-    "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,lane,not_before,user_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,lane,not_before,user_id,beneficiary_id,identity_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     id,
     input.kind,
     input.spaceId ?? null,
@@ -64,6 +66,8 @@ export function createRun(
     now(),
     input.lane ?? null,
     input.notBefore ?? null,
+    userId,
+    userId,
     userId,
     scope === null ? null : JSON.stringify(scope),
     trigger ? JSON.stringify(trigger) : null,
@@ -371,9 +375,9 @@ function claimRun(app: App, row: Row) {
   const input = JSON.parse(row.input);
   const at = now();
   if (!input.boardTaskId)
-    return run(app.db, "update runs set status='running',started_at=? where id=? and status='queued'", at, row.id).changes === 1;
+    return run(app.db, "update runs set status='running',started_at=?,beneficiary_id=user_id,identity_id=user_id where id=? and status='queued'", at, row.id).changes === 1;
   const claimed = tx(app.db, () => {
-    const changed = run(app.db, `update runs as q set status='running',started_at=?
+    const changed = run(app.db, `update runs as q set status='running',started_at=?,beneficiary_id=user_id,identity_id=user_id
       where id=? and status='queued' and ${boardSlot}`, at, row.id, app.config.agents.workBoard.concurrency, at).changes;
     if (!changed) return false;
     run(app.db, `update agent_work_tasks set status='running',updated_at=?,
@@ -485,7 +489,8 @@ function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     beginSearchLog(app, { ...r, userId: next.user_id ?? "owner" });
-    withBot("main", () => searchRun.run(r.id, () => handler(ctx)))
+    withBot("main", () => searchRun.run(r.id, async () => handler(ctx)))
+      .finally(() => releaseAssignment(r.id))
       .then((out) => {
         flushRunText(app, r.id);
         if (out) setRunOutput(app, r.id, out);

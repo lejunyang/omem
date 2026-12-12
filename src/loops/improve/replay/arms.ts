@@ -1,10 +1,10 @@
+import { privateStudyUser, studyRunUser } from "../study-user.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { ReplayAxis } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
-import { OWNER } from "../../../core/users.ts";
 import { now, truncate, localStamp } from "../../../core/util.ts";
 import { NOT_FOUND } from "../../../context/memory/gaps.ts";
 import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
@@ -112,8 +112,10 @@ export function crossCheck(a: ArmCheck, b: ArmCheck) {
 // ------------------------------------------------------------------ arms
 
 /** A child run of the replay, run right here (not through the queue, which the replay itself holds a slot of). */
-export function childRun(app: App, parentId: string | undefined, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
-  const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId });
+export function childRun(app: App, parent: string | { userId: string }, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
+  const parentId = typeof parent === "string" ? parent : undefined;
+  const userId = typeof parent === "string" ? studyRunUser(app, parent) : privateStudyUser(parent.userId);
+  const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId, userId });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });
   return r.id;
@@ -150,15 +152,15 @@ const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
 
 /** The task an arm gets: the question as it was asked, with the conversation before it. `extra`: what an evaluation's configuration adds (skills given with the task, a note). */
 export async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate, extra?: string) {
-  const when = localTime(app, q.asOf);
+  const userId = privateStudyUser(), when = localTime(app, q.asOf);
   const note = extra ?? (axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined);
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
   // What the original run was given unasked: memories close to the question (memory/passive.ts), as
   // they stood then, without the ones the arm's own instructions will carry.
   let passive = "";
   try {
-    const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId: OWNER, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
-    const hits = await passiveRecall(app, { text: q.question, sourceSpaces: [q.spaceId], spaces: null, userId: OWNER, spec: spec?.name ?? "assistant", exclude: new Set(told) });
+    const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
+    const hits = await passiveRecall(app, { text: q.question, sourceSpaces: [q.spaceId], spaces: null, userId, spec: spec?.name ?? "assistant", exclude: new Set(told) });
     const ok = visibleMemories(app, view, hits.map((h) => h.memory.id));
     passive = passiveBlock(hits.filter((h) => ok.has(h.memory.id)), q.kind === "agent" ? "这次任务" : "这条消息");
   } catch {}
@@ -199,7 +201,7 @@ export async function runArm(app: App, parent: RunContext, q: Question, label: s
       profileId: opts.ai.profile,
       model: opts.ai.model,
       effort: opts.ai.effort,
-      userId: OWNER,
+      userId: studyRunUser(app, id),
       lark: { chats: [] },
       shadow: { parentRunId: id },
       replay: { view: opts.view, tools },
@@ -210,7 +212,6 @@ export async function runArm(app: App, parent: RunContext, q: Question, label: s
     });
     const answer = replyOf(res).trim();
     if (res.contextUsage) peak = Math.max(peak, res.contextUsage.used);
-    run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, id);
     finishChild(app, id, null, { answer, ai: res.ai });
     return { runId: id, answer, error: null, ms: Date.now() - started, peak, ai: res.ai };
   } catch (e) {

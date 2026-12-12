@@ -61,7 +61,7 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     const s = createSpace(app, { ...b, parentId: b.parent || null });
     // Whoever made it (other than the owner) manages it.
     if (who(req) !== OWNER) addMember(app, s.id, who(req), "manager");
-    if (s.rootPath) scheduleSpaceSync(app, s.id);
+    if (s.rootPath && can(app, who(req), "sources.edit", s.id)) scheduleSpaceSync(app, s.id, who(req));
     return spaceView(s, req);
   });
   // A repository under a business space, or taken out of one (docs/v2/loops/coding/coding-work.md 第 4 节).
@@ -91,5 +91,5 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     if (b.settings) delete b.settings.codeIndexState;
     return spaceView(updateSpace(app, id, { name: b.name, description: b.description, settings: b.settings ? { ...getSpace(app, id).settings, ...b.settings } : undefined }), req);
   });
-  server.post("/api/spaces/:id/sync", async (req) => scheduleSpaceSync(app, (req.params as { id: string }).id));
+  server.post("/api/spaces/:id/sync", async (req) => scheduleSpaceSync(app, (req.params as { id: string }).id, who(req)));
 }

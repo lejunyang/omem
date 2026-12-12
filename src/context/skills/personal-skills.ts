@@ -6,7 +6,7 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { commitLibrary, fileHistory } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
-import { HttpError, json } from "../../core/util.ts";
+import { HttpError, json, sha256 } from "../../core/util.ts";
 import { BROWSER_STEPS_FILE } from "../../adapters/remote/browser/browser-steps.ts";
 import { applyOverlay, listRoleStates, parseRoleText, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { GROUP_ID, loadSkillGroups, saveSkillGroups } from "./skill-groups.ts";
@@ -84,7 +84,7 @@ function walkFiles(root: string, prefix = ""): { path: string; bytes: number }[]
   return files;
 }
 
-function teamHasName(app: App, name: string) {
+export function teamHasName(app: App, name: string) {
   if (Object.hasOwn(loadSkillGroups(app).groups, name)) return true;
   // An unreadable team entry still reserves its name; it must not break a personal edit.
   try { return findSkill(app, name) !== null; } catch { return true; }
@@ -114,6 +114,14 @@ export function readPersonalSkill(app: App, userId: string, name: string): Perso
   const skill = findPersonalSkill(app, userId, name);
   if (!skill) throw missing(name);
   return skill;
+}
+
+/** Includes the original entry and every attachment, even when the proposed team text differs. */
+export function personalSkillVersion(app: App, skill: PersonalSkill): string {
+  const root = skillParts(skill.userId, skill.name);
+  return sha256(JSON.stringify([ENTRY, ...skill.files].map(path => [
+    path, sha256(readFileSync(checkedPath(app.libraryDir, [...root, ...fileParts(path)], "file"))),
+  ])));
 }
 
 export function readPersonalSkillFile(app: App, userId: string, name: string, path: string): string {

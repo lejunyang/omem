@@ -37,7 +37,7 @@ function setup() {
   const thread = createThread(app, { spaceId: "personal", channel: "web" });
   const ask = createRun(app, { spaceId: "personal", kind: "ask", title: "核对", input: { conversationId: thread.id } });
   const ctx: ToolContext = { app, userId: "owner", spaceId: "personal", spaces: ["personal"], actor: "agent", runId: ask.id, tools: null };
-  const delegate = (maxRounds?: number) => queueCodeWork(app, { spaceId: "personal", parentId: ask.id,
+  const delegate = (maxRounds?: number) => queueCodeWork(app, { userId: "owner", spaceId: "personal", parentId: ask.id,
     title: "校对", input: { task: "校对说明并核实示例", maxRounds } });
   const startWork = () => createAgentWork(app, { askRunId: ask.id, rootConversationId: thread.id,
     spaceId: "personal", title: "核实示例", startMessage: "核实示例，保留出处" });
@@ -72,7 +72,7 @@ it("编码按累计拆分项数或明确的轮数接管，保留同一会话里�
 it("来自流程阶段或已挂需求点的交办在创建时接管，普通事项仍按门槛", () => {
   const { app } = setup();
   const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "核对需求" });
-  const queue = (parentId?: string) => queueCodeWork(app, { spaceId: item.spaceId, title: "核对", parentId, input: { itemId: item.id, task: "核对说明" } });
+  const queue = (parentId?: string) => queueCodeWork(app, { userId: "owner", spaceId: item.spaceId, title: "核对", parentId, input: { itemId: item.id, task: "核对说明" } });
   expect(longTaskForRun(app, queue().id)).toBeNull();
   const stage = createRun(app, { kind: "flow-stage", title: "编码", spaceId: item.spaceId });
   expect(longTaskForRun(app, queue(stage.id).id)?.sourceKind).toBe("code");
@@ -229,7 +229,7 @@ it("有待做项但跟进的轮次用完时，交代说明是预算用完，不�
 
 it("网页发起的无会话交办完成时，把结果交回跟进助手", () => {
   const { app } = setup();
-  const root = queueCodeWork(app, { spaceId: "personal", title: "校对", input: { task: "校对示例", maxRounds: 3 } });
+  const root = queueCodeWork(app, { userId: "owner", spaceId: "personal", title: "校对", input: { task: "校对示例", maxRounds: 3 } });
   const task = autoFollowFor(app, "code", root.id)!;
   run(app.db, "update runs set status='done',output=json_object('verdict','approved') where id=?", root.id);
   trySettleCodeChain(app, root.id);

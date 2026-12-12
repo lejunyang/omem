@@ -76,7 +76,7 @@ export async function originalResolution(app: App, c: EvalCase): Promise<number 
     return n >= 1 && n <= c.turns.length ? n : undefined;
   };
   const signal = AbortSignal.timeout(90_000);
-  const result = await judgeCall(app, { signal }, { kind: "eval-judge", role: "eval-judge", title: `原问答查到的轮次：${c.title}`, spaceId: c.spaceId, input: { caseId: c.id, mode: "original-resolution" }, profile: judge.profile, prompt, output: (text) => ({ resolvedAt: read(text) }) })
+  const result = await judgeCall(app, { signal, userId: c.userId }, { kind: "eval-judge", role: "eval-judge", title: `原问答查到的轮次：${c.title}`, spaceId: c.spaceId, input: { caseId: c.id, mode: "original-resolution" }, profile: judge.profile, prompt, output: (text) => ({ resolvedAt: read(text) }) })
     .catch((e) => { if (!signal.aborted) throw e; return null; });
   return read(result?.text ?? null);
 }

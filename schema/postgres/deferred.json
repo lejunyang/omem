@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 279,
+  "sqliteVersion": 281,
   "objects": [
     {
       "name": "chunks_fts",
@@ -786,15 +786,20 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 47,
+          "line": 50,
           "static": true
         },
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 70,
+          "line": 73,
           "static": true
         }
       ]
+    },
+    {
+      "table": "ask_other_recipients",
+      "column": "rowid",
+      "references": []
     },
     {
       "table": "ask_vectors",
@@ -822,7 +827,7 @@
         },
         {
           "file": "src/loops/coding/tasks/code-chain.ts",
-          "line": 353,
+          "line": 388,
           "static": false
         }
       ]
@@ -1300,7 +1305,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 286,
+          "line": 303,
           "static": true
         }
       ]
@@ -1480,7 +1485,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 289,
+          "line": 306,
           "static": true
         }
       ]
@@ -1530,6 +1535,11 @@
           "static": true
         },
         {
+          "file": "src/kernel/agent/session/threads.ts",
+          "line": 343,
+          "static": true
+        },
+        {
           "file": "src/loops/chat/conversation-review.ts",
           "line": 36,
           "static": true
@@ -1541,12 +1551,7 @@
         },
         {
           "file": "src/loops/chat/live-progress.ts",
-          "line": 12,
-          "static": true
-        },
-        {
-          "file": "src/loops/chat/live-progress.ts",
-          "line": 77,
+          "line": 70,
           "static": true
         },
         {
@@ -1556,32 +1561,32 @@
         },
         {
           "file": "src/loops/coding/code-auto-follow.ts",
-          "line": 82,
+          "line": 84,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 105,
+          "line": 106,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 108,
+          "line": 109,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 110,
+          "line": 112,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 124,
+          "line": 115,
           "static": true
         },
         {
-          "file": "src/loops/improve/replay/questions.ts",
-          "line": 127,
+          "file": "src/loops/improve/study-user.ts",
+          "line": 47,
           "static": true
         },
         {
@@ -1668,7 +1673,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 282,
+          "line": 299,
           "static": true
         }
       ]
@@ -1977,17 +1982,17 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 258,
+          "line": 267,
           "static": true
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 200,
+          "line": 196,
           "static": true
         },
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 391,
+          "line": 395,
           "static": false
         },
         {
@@ -2007,7 +2012,7 @@
         },
         {
           "file": "src/loops/coding/code-auto-follow.ts",
-          "line": 59,
+          "line": 61,
           "static": true
         },
         {
@@ -2022,7 +2027,7 @@
         },
         {
           "file": "src/loops/improve/evals/turns.ts",
-          "line": 57,
+          "line": 55,
           "static": true
         },
         {
@@ -2063,7 +2068,7 @@
       "references": [
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 281,
+          "line": 285,
           "static": true
         }
       ]
@@ -2422,7 +2427,7 @@
     },
     {
       "file": "src/kernel/agent/run/runs.ts",
-      "line": 391,
+      "line": 395,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
@@ -2437,32 +2442,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 224,
+      "line": 225,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 308,
+      "line": 309,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 312,
+      "line": 313,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 315,
+      "line": 316,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 340,
+      "line": 341,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 410,
+      "line": 411,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {
@@ -2482,7 +2487,7 @@
     },
     {
       "file": "src/loops/coding/code-auto-follow.ts",
-      "line": 59,
+      "line": 61,
       "sql": "select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id\n      from runs r join runs c on c.id=case r.kind when 'code' then r.id when 'review' then json_extract(r.input,'$.codeRunId')\n        when 'ask' then case json_extract(r.input,'$.handoff.kind') when 'code-tasks' then json_extract(r.input,'$.handoff.workId') end end\n      where r.status in ('queued','running') and c.kind='code'\n      union\n      select coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict\n      where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in\n        ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',\n         'paused','changes-requested','sync-conflict')\n      -- A previous round can still carry its waiting verdict after the work advanced or was discarded.\n      and not exists (select 1 from runs n where n.kind='code'\n        and json_extract(n.input,'$.continueFrom')=coalesce(json_extract(c.input,'$.continueFrom'),c.id)\n        and ((n.created_at,n.rowid)>(c.created_at,c.rowid)\n          or json_extract(n.output,'$.discardedAt') is not null or json_extract(n.output,'$.appliedAt') is not null))"
     },
     {

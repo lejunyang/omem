@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { foldQueuedIngest, INGEST_BATCH, scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
-import { __testHandlers, cancelRun, createRun, getRun, listRuns } from "../../../../src/kernel/agent/run/runs.ts";
-import { createUser } from "../../../../src/core/users.ts";
+import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser } from "../../../../src/kernel/agent/run/runs.ts";
+import { addMember, createUser, removeMember } from "../../../../src/core/users.ts";
 import { run, one } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { appendToSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
@@ -129,6 +129,37 @@ describe("ingest batching", () => {
     save(msg("om_5", "历史订单不动。"));
     expect(getSource(app, id).meta.appendedFrom).toBe(4);
     expect(scheduleIngest(app, "personal", [id], "飞书新消息、日程或妙记")!.input.sourceStarts).toEqual({ [id]: 4 });
+  });
+
+  it("同一项目两个人的整理各自拆批、重启合并，对比任务跟随实际用户", async () => {
+    const app = setup();
+    const spaceId = "project";
+    createSpace(app, { id: spaceId, name: "项目 A" });
+    createUser(app, { id: "editor", name: "编辑成员" });
+    addMember(app, spaceId, "editor", "editor");
+    app.config.memory.compare = [{ profile: "compare" }];
+    const ids = notes(app, spaceId, INGEST_BATCH + 4);
+    const batch = (sourceIds: string[]) => createRun(app, { kind: "ingest", userId: "editor", spaceId,
+      lane: `ingest:${spaceId}`, title: "整理新材料", input: { sourceIds } });
+    const first = batch(ids.slice(0, -3));
+    // A legacy run for the shared space may still have a null user.
+    const shared = createRun(app, { kind: "ingest", spaceId, title: "整理新材料", input: { sourceIds: ids.slice(-1) } });
+    await start(app, first.id);
+    expect(getRun(app, shared.id).input.sourceIds).toEqual(ids.slice(-1));
+    const [rest] = queued(app, spaceId).filter(r => runUser(app, r.id) === "editor");
+    expect(rest.input.sourceIds).toEqual(ids.slice(INGEST_BATCH, -3));
+    const [shadow] = listRuns(app, { kind: "ingest-shadow" });
+    expect(shadow.parentId).toBe(first.id);
+    expect(runUser(app, shadow.id)).toBe("editor");
+    const late = batch(ids.slice(-3, -1));
+    foldQueuedIngest(app);
+    expect(getRun(app, rest.id).input.sourceIds).toEqual(ids.slice(INGEST_BATCH, -1));
+    expect(getRun(app, late.id).output.mergedInto).toBe(rest.id);
+    expect(getRun(app, shared.id).input.sourceIds).toEqual(ids.slice(-1));
+    removeMember(app, spaceId, "editor");
+    await expect(start(app, rest.id)).rejects.toMatchObject({ status: 403 });
+    await expect(__testHandlers.get("ingest-shadow")!({ app, run: shadow, signal: new AbortController().signal, event() {}, output() {} }))
+      .rejects.toMatchObject({ status: 403 });
   });
 
   it("a busy space has one waiting run: it takes a batch when it starts and leaves the rest to the next, nothing dropped", async () => {

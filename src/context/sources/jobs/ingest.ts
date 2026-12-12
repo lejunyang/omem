@@ -1,10 +1,14 @@
+import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
+import { requireSpaceJob } from "../../../kernel/identity/space-jobs.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { outcomeLine, outcomeStats } from "../../../kernel/asks/notify-outcome.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
 import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
 import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
-import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "../intake/homing.ts";
+import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "../intake/homing.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../../core/db.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
@@ -123,13 +127,9 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
   const enqueue = () => {
     let first: ReturnType<typeof createRun> | null = null;
     for (const [space, ids] of groups) {
-      // One waiting run per space takes whatever comes next, however it came (the note only says
-      // where the material is from, kept per source once they differ) and however much: the lane is
-      // serial, so a second waiting run only made the same space wait twice. It reads a batch when it
-      // starts and leaves the rest to the next one (takeIngestBatch). A member's personal space is
-      // read for that member: their items, their notices, their “本人”.
-      const user = memberOfSpace(app, space);
-      let r = queuedIngest(app, space, user);
+      // One waiting run per person and space. Keep each source's note when origins differ.
+      const userId = ingestUser(app, space);
+      let r = queuedIngest(app, space, userId);
       let due = r ? one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", r.id)?.not_before ?? null : null;
       for (const id of ids) {
         const start = startOf.get(id) ?? 1;
@@ -145,7 +145,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
           if (sooner) due = soon;
         } else {
           const notBefore = chats.has(id) && chatBacklogSmall(app, id, start) ? new Date(Date.now() + app.config.ingest.chatWaitMinutes * 60_000).toISOString() : soon;
-          r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, ...(user ? { userId: user } : {}),
+          r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, userId,
             title: "整理新材料（1）", input: { sourceIds: [id], sourceStarts: { [id]: start }, note } });
           due = notBefore;
         }
@@ -188,17 +188,13 @@ function partOf(input: IngestInput, ids: string[]): IngestInput {
   return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, ...(notes ? { sourceNotes: notes } : {}) };
 }
 
-/**
- * The one run waiting to read this space's new material, or null. When there are more (a restart put
- * a cut-off run back in the queue beside the one that had taken what came meanwhile, or a run went
- * back to wait for its AI), the later ones are folded into the oldest: the lane would run that one
- * first anyway. Runs in a member's personal space are that member's, also those queued before it
- * went by whose space it is (user_id empty).
- */
-function queuedIngest(app: App, space: string, user: string | null) {
-  const who = user ?? OWNER;
+/** Automatic capture and old unassigned rows belong to the personal space's user or the instance. */
+const ingestUser = (app: App, space: string) => memberOfSpace(app, space) ?? OWNER;
+
+/** Fold a restarted or delayed batch into the oldest waiting run for the same person and space. */
+function queuedIngest(app: App, space: string, userId: string) {
   const rows = all<{ id: string }>(app.db,
-    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, who, who);
+    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, ingestUser(app, space), userId);
   if (!rows.length) return null;
   const target = getRun(app, rows[0].id);
   if (rows.length === 1) return target;
@@ -219,25 +215,21 @@ function queuedIngest(app: App, space: string, user: string | null) {
 
 /** After a restart: a space whose cut-off run went back to the queue beside a waiting one keeps one. */
 export function foldQueuedIngest(app: App) {
-  const keys = all<{ space_id: string }>(app.db,
-    "select distinct space_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
-  for (const { space_id } of keys) tx(app.db, () => queuedIngest(app, space_id, memberOfSpace(app, space_id)));
+  const keys = all<{ space_id: string; user_id: string | null }>(app.db,
+    "select distinct space_id,user_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
+  for (const { space_id, user_id } of keys) tx(app.db, () => queuedIngest(app, space_id, user_id ?? ingestUser(app, space_id)));
 }
 
-/**
- * When an ingest run starts: whose it is (a member's personal space is read for that member, also
- * when the run was queued before that was recorded), and the first INGEST_BATCH sources of what it
- * took while it waited. The rest goes ahead of anything newer in the space's waiting run (made when
- * there is none), which the lane starts once this one ends: nothing is dropped, and the space still
- * has one run waiting.
- */
+/** Take the first batch. Leftovers precede any newer material for this person. */
 function takeIngestBatch(ctx: RunContext): IngestInput {
   const app = ctx.app, id = ctx.run.id, space = ctx.run.spaceId!;
   return tx(app.db, () => {
-    const user = memberOfSpace(app, space);
-    if (user && one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id !== user) {
-      const scope = scopeFor(app, user, null);
-      run(app.db, "update runs set user_id = ?, scope = ? where id = ?", user, scope === null ? null : JSON.stringify(scope), id);
+    const recorded = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)!.user_id;
+    const userId = recorded ?? (ctx.run.parentId ? runUser(app, ctx.run.parentId) : ingestUser(app, space));
+    requirePerm(app, userId, "space.read", space);
+    if (recorded === null) {
+      const scope = scopeFor(app, userId, Array.isArray(ctx.run.input.spaces) ? ctx.run.input.spaces as string[] : null);
+      run(app.db, "update runs set user_id=?, beneficiary_id=?, identity_id=?, scope=? where id=?", userId, userId, userId, scope === null ? null : JSON.stringify(scope), id);
     }
     const input = getRun(app, id).input as IngestInput;
     const ids = input.sourceIds ?? [];
@@ -248,13 +240,13 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
     // What it works on is what it reads now (run-scope.ts).
     run(app.db, "delete from run_scope where run_id = ? and via = 'input'", id);
     recordRunStart(app, id);
-    const waiting = queuedIngest(app, space, user);
+    const waiting = queuedIngest(app, space, userId);
     if (waiting) {
       const starts = waiting.input.sourceStarts as Record<string, number> | undefined;
       for (const s of waiting.input.sourceIds as string[]) rest = addToBatch(rest, s, starts?.[s] ?? 1, noteOf(waiting.input, s));
       updateQueuedRun(app, waiting.id, { input: rest, title: ingestTitle(rest), notBefore: now() });
     } else {
-      createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore: now(), ...(user ? { userId: user } : {}), title: ingestTitle(rest), input: rest });
+      createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore: now(), userId, title: ingestTitle(rest), input: rest });
     }
     ctx.event("status", { text: `这一批读前 ${INGEST_BATCH} 份，其余 ${ids.length - INGEST_BATCH} 份留给这个空间的下一批` });
     return readOnce(ctx, mine);
@@ -332,7 +324,16 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
 }
 
 export async function runArchive(ctx: RunContext) {
-  const ids = (ctx.run.input.sourceIds ?? []) as string[];
+  const account = () => {
+    const { userId, spaceId } = requireSpaceJob(ctx.app, ctx.run);
+    requirePerm(ctx.app, userId, "source.write", spaceId);
+    return { userId, spaceId };
+  };
+  const { userId, spaceId } = account();
+  const spaces = runSpaceLimit(ctx.app, ctx.run.id);
+  const ids = ((ctx.run.input.sourceIds ?? []) as string[]).filter(id =>
+    one(ctx.app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, spaceId)
+    && sourceVisible(ctx.app, userId, id) === true);
   const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string; member?: string; stay?: string; allowed?: string[] }[] = [];
   let completed = false;
   try {
@@ -348,6 +349,11 @@ export async function runArchive(ctx: RunContext) {
         // Settings may have changed since collection. Deterministic rules still win.
         const p = prepareArchive(ctx.app, { ...s, text: sourceText(ctx.app, id), archive: true });
         if (p && p.mode !== "fallback") {
+          const to = p.input.spaceId;
+          if (to !== spaceId && ((spaces && !spaces.includes(to)) || !can(ctx.app, userId, "capture.route", to))) {
+            run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
+            continue;
+          }
           moveSource(ctx.app, id, p.input.spaceId, p.reason, p.mode, p.ruleId);
           continue;
         }
@@ -372,13 +378,16 @@ export async function runArchive(ctx: RunContext) {
     const evidence = archiveEvidenceFor(ctx.app, candidates.map((c) => c.id));
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
-      if (Object.keys(e).length) c.evidence = e;
+      if (spaces && c.allowed) c.allowed = c.allowed.filter(s => spaces.includes(s));
+      const shown = visibleEvidence(e, spaces);
+      if (Object.keys(shown).length) c.evidence = shown;
       noteJudged(ctx.app, c.id, e);
     }
-    const r = await agent(ctx, "archivist", ctx.run.spaceId!, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, null);
+    const r = await agent(ctx, "archivist", spaceId, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, spaces, spaces ?? undefined);
     completed = true;
     return { summary: r.text.trim() };
   } finally {
+    account();
     for (const { id, hash } of candidates) {
       if (sourceRoute(ctx.app, id)?.pending) run(ctx.app.db, "update source_routes set pending=0,decision_hash=? where source_id=? and exists(select 1 from sources where id=? and hash=?)", completed ? hash : null, id, id, hash);
     }
@@ -507,7 +516,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {
-      kind: "ingest-shadow",
+      kind: "ingest-shadow", userId: user,
       spaceId: ctx.run.spaceId!,
       title: `对比：${c.profile}${c.model ? ` · ${c.model}` : ""}${c.effort ? ` · ${c.effort}` : ""}`,
       input: { task, profile: c.profile, model: c.model, effort: c.effort },
@@ -560,6 +569,7 @@ async function knownNearMaterial(app: App, spaceId: string, sourceIds: string[],
 }
 
 export async function runIngestShadow(ctx: RunContext) {
+  requirePerm(ctx.app, runUser(ctx.app, ctx.run.id), "space.read", ctx.run.spaceId);
   const { task, profile, model, effort } = ctx.run.input as { task: string; profile: string; model?: string; effort?: string };
   const r = await runRole(ctx.app, {
     role: "ingest",

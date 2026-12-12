@@ -3,12 +3,11 @@ import type { App } from "../../core/app.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
-import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, setRunOutput, stopRequested, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
+import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, runUser, setRunOutput, stopRequested, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
 import { renderMessages } from "../../kernel/agent/session/sessions.ts";
 import { runningSayTurn } from "./say.ts";
 import { recordWatchMaterial, watchSourceSpaces } from "../../kernel/base/message-origins.ts";
-import { findThread, guestSender } from "../../kernel/agent/session/threads.ts";
-import { messagesById } from "./live-progress.ts";
+import { findThread, guestSender, messagesById } from "../../kernel/agent/session/threads.ts";
 import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "../../kernel/agent/session/turn-others.ts";
 
 type RunNote = { text: string; delivered: () => void; injecting?: boolean };
@@ -80,14 +79,14 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
   if (injecting.has(runId)) return null;
   const r = one<{ kind: string; status: string; lane: string | null; input: string }>(app.db, "select kind, status, lane, input from runs where id = ?", runId);
   if (!r || r.kind !== "ask" || r.status !== "running" || !r.lane || ending(app, runId)) return null;
-  const input = JSON.parse(r.input) as { conversationId?: string; userId?: string; messageId?: string; messageIds?: string[]; itemStepApproval?: string; turnAi?: unknown };
+  const input = JSON.parse(r.input) as { conversationId?: string; userId?: string; messageId?: string; messageIds?: string[]; itemStepApproval?: string; cardTurnOf?: string; turnAi?: unknown };
   const conversationId = input.conversationId;
   // A card authorizes one step, not messages moved in from another turn (in either direction).
-  if (!conversationId || input.itemStepApproval || input.turnAi) return null;
+  if (!conversationId || input.itemStepApproval || input.cardTurnOf || input.turnAi) return null;
   const latest = queuedInLane(app, r.lane, "ask");
   const next = latest && (runsInLane(app, r.lane).find(r => r.kind === "ask" && r.status === "queued"
     && r.input.passedOn && passedWorkingRun(app, r.input) === runId) ?? latest);
-  if (!next || next.input.itemStepApproval || next.input.turnAi) return null;
+  if (!next || next.input.itemStepApproval || next.input.cardTurnOf || next.input.turnAi) return null;
   if (next.input.passedOn && passedWorkingRun(app, next.input) !== runId) return null;
   const transfer = next.input.passedOn as { frontRunId: string } | undefined;
   const ids = (next.input.messageIds as string[] | undefined) ?? [];
@@ -96,10 +95,15 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
   // Routine signals stay in the next turn, even when an urgent message shares its batch.
   const msgs = messagesById(app, conversationId, ids).filter((m) => !m.meta.situationRoutine && (m.role === "user" ? !m.meta.answer : !!m.meta.wake));
   if (!msgs.length || msgs.some((message) => message.meta.firstLookRequested)) return null;
-  const turnUser = input.userId ?? OWNER, sender = (next.input.userId as string | undefined) ?? OWNER;
+  const turnOwner = runUser(app, runId), nextOwner = runUser(app, next.id);
+  const turnUser = input.userId ?? turnOwner, sender = (next.input.userId as string | undefined) ?? nextOwner;
   const work = getRun(app, runId);
   const person = messagePerson(msgs);
   const author = turnPerson(app, work);
+  // A wake can carry an approval or a private report. Never treat it like a new speaker
+  // adding to someone else's turn, even when both people can read all the same spaces.
+  if (msgs.some(m => m.meta.wake) && (transfer || work.input.passedOn || work.input.aiLoginWait
+    || author !== turnUser || turnUser !== sender || turnUser !== turnOwner || sender !== nextOwner || next.spaceId !== work.spaceId)) return null;
   const other = transfer && !isTurnAuthor(person, author);
   const mode = other && othersForTurn(app, work);
   if (mode === "separate") return null;

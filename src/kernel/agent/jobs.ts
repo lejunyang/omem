@@ -1,3 +1,7 @@
+import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
+import { requireHostJob } from "../identity/space-jobs.ts";
+import { personalContextSpaces } from "../identity/personal-context.ts";
+import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
 import "../../context/search/asks/asks-backfill.ts";
@@ -24,7 +28,7 @@ import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { retireRecordedSession } from "./session/session-cleanup.ts";
 import { maybeSummarize, threadTurn } from "./session/sessions.ts";
 import { readAgentSpec } from "./prompt/specs.ts";
-import { addMessage, getThread, handedReportAgent, threadMessages, updateThread } from "./session/threads.ts";
+import { addMessage, getThread, handedReportAgent, threadMessages, updateThread, messagesById } from "./session/threads.ts";
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./run/runs.ts";
 import { aiLoginWait } from "./credentials/credential-wait.ts";
 import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
@@ -99,6 +103,13 @@ export async function ask(app: App, input: { text: string; ownerText?: boolean; 
 registerHandler("front", async (ctx) => (await import("../../loops/chat/front-desk.ts")).runFrontDesk(ctx));
 
 registerHandler("ask", async ctx => {
+  if (typeof ctx.run.input.cardTurnOf === "string") {
+    const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
+    const original = cardRunAccount(ctx.app, ctx.run.input.cardTurnOf, thread);
+    if (!original || original.userId !== runUser(ctx.app, ctx.run.id) ||
+        (ctx.run.input.userId && ctx.run.input.userId !== original.userId) ||
+        (original.spaceId && original.spaceId !== ctx.run.spaceId)) throw new Error("卡片原会话的账号、空间或授权已变化");
+  }
   if (ctx.run.input.itemStepApproval) return (await import("../../loops/flows/takeover.ts")).runApprovedItemStep(ctx, runAsk);
   if (!ctx.run.input.separated) return runAsk(ctx);
   const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
@@ -108,7 +119,6 @@ registerHandler("ask", async ctx => {
   const { botOfChannel, withBot } = await import("../../adapters/channels/lark/bot-context.ts");
   const { finishCot } = await import("../../adapters/channels/lark/cards/lark-cot.ts");
   const { showThinking } = await import("../../adapters/channels/lark/cards/lark-agent-cot.ts");
-  const { messagesById } = await import("../../loops/chat/live-progress.ts");
   const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
   return withBot(botOfChannel(thread.channel), async () => {
     const progress = startReplyProgress(ctx.app, { chatId, messageId: thread.settings.lastMessageId!, inThread: true }, ctx.run.id,
@@ -328,7 +338,6 @@ async function runAgentTask(ctx: RunContext) {
     threadId?: string;
     agentWorkId?: string;
     consultOf?: string;
-    /** Started by a rule: it may post only where the rule allows, and reports to the owner otherwise. */
     rule?: { id: string; name: string; runAs?: string[]; runAsAnyone?: boolean };
     lark?: { chats: string[] | null; draft?: boolean; urgent?: boolean; private?: boolean; bot?: string };
     /** A rule's silent investigation: nothing is delivered; the agent posts itself when it decides to. */
@@ -367,7 +376,9 @@ async function runAgentTask(ctx: RunContext) {
   }
   if (resumeFromRun && !resumeSessionId) {
     const previous = getRun(ctx.app, resumeFromRun);
-    const same = previous.input.spec === name && sameJson(previous.input.execution, execution) && sameJson(previous.input.assistantScope, assistantScope);
+    const same = previous.input.spec === name && previous.spaceId === ctx.run.spaceId
+      && runUser(ctx.app, previous.id) === runUser(ctx.app, ctx.run.id)
+      && sameJson(previous.input.execution, execution) && sameJson(previous.input.assistantScope, assistantScope);
     if (same && previous.status === "done") resumeSessionId = previous.output.sessionId as string | undefined;
   }
   if (agentWorkId && !ctx.run.input.boardTaskId) {
@@ -397,8 +408,17 @@ async function runAgentTask(ctx: RunContext) {
     ? [spaceId, ...spec.spaces].filter(id => !assistantScope.spaces || assistantScope.spaces.includes(id))
     : assistantScope?.spaces;
   const device = ctx.run.input.boardDevice as import("../../context/work/work-device.ts").BoardDevice | undefined;
-  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") =>
-    runRole(ctx.app, {
+  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") => {
+    let readScope = assistantScope?.readScope;
+    if (ctx.run.input.resumeFromCard) {
+      const prior = resumeFromRun && cardRunAccount(ctx.app, resumeFromRun);
+      const next = cardRunAccount(ctx.app, ctx.run.id);
+      if (!prior || !next || prior.userId !== next.userId || prior.spaceId !== next.spaceId ||
+          (assistantScope && assistantScope.userId !== next.userId) || !sameJson(prior.spaces, next.spaces))
+        throw new Error("卡片原任务的账号、空间或授权已变化");
+      if (prior.spaces) readScope = prior.spaces.filter(s => !assistantScope?.readScope || assistantScope.readScope.includes(s));
+    }
+    return runRole(ctx.app, {
       role,
       spec,
       stageKey,
@@ -418,7 +438,7 @@ async function runAgentTask(ctx: RunContext) {
       // network commands then failed in the sandbox first and the model waited on approvals omem had given.)
       fullAccess: rule && (ctx.run.input as { fullAccess?: boolean }).fullAccess ? true : undefined,
       spaces,
-      readScope: assistantScope?.readScope,
+      readScope,
       // A run may also be denied tools of its own (a meeting's windows: nothing reaches the owner until it ends).
       denyTools: [...(assistantScope?.denyTools ?? []), ...(((ctx.run.input as { denyTools?: string[] }).denyTools) ?? [])],
       userId: assistantScope?.userId,
@@ -432,6 +452,7 @@ async function runAgentTask(ctx: RunContext) {
       persistSession: (!!agentWorkId && !ctx.run.input.boardTaskId) || !!silent || !!meeting || (!!triggers && !!ctx.run.lane),
       lark: assistantScope?.lark ?? lark,
     });
+  };
   const previousSession = resumeSessionId ?? getRun(ctx.app, ctx.run.id).output.sessionId;
   let r;
   try { r = await go(resumeSessionId); }
@@ -492,8 +513,7 @@ async function runAgentTask(ctx: RunContext) {
     // work; with nothing posted the bubble goes too.
     if (!one(ctx.app.db, "select 1 from lark_sent where run_id = ? limit 1", ctx.run.id)) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   } else if (rule) {
-    // A rule's agent answers in the chat only when the rule says so; otherwise the owner gets it.
-    // A first look's deep run: where the first message went (rules/first-look.ts).
+    // Deliver to the rule's configured destination or notify the beneficiary privately.
     if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
@@ -501,7 +521,7 @@ async function runAgentTask(ctx: RunContext) {
       const { resolveCitations } = await import("../channels/common.ts");
       await sendLark({ replyTo: replyAt.messageId, inThread: replyAt.inThread !== false, bot: lark?.bot, runId: ctx.run.id }, { markdown: await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId }) });
     }
-    else notify(ctx.app, { title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });
+    else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {
     // A plain run_agent from an assistant turn: the report is material for that assistant, not a message (wakes.ts).
     // The owner's own "/as name task" has no parent turn and still answers in the thread.
@@ -571,6 +591,7 @@ registerHandler("brief", ctx => brief(ctx, readsSince));
 // ------------------------------------------------------------------ curate
 
 registerHandler("curate", async (ctx) => {
+  const { userId, spaceId } = requireHostJob(ctx.app, ctx.run);
   const { direction } = ctx.run.input as { direction?: string };
   if (!direction?.trim()) return { quiet: true, summary: "还没有设置筛选方向" };
   const { previewUnsubscribed } = await import("../../adapters/channels/lark/lark-personal.ts");
@@ -580,7 +601,8 @@ registerHandler("curate", async (ctx) => {
     `筛选方向：${direction}`,
     `还没订阅的群（最近三天的消息预览）：\n${chats.map((c) => `### ${c.name}（${c.chatId}）\n${c.preview.map((p) => `- ${p}`).join("\n") || "（最近没有消息）"}`).join("\n\n")}`,
   ].join("\n\n");
-  const r = await agent(ctx, "curator", ctx.run.spaceId ?? "personal", task, null);
+  const spaces = personalContextSpaces(ctx.app, userId);
+  const r = await agent(ctx, "curator", spaceId, task, spaces, spaces);
   return quietOf(ctx, r.text);
 });
 
@@ -593,10 +615,10 @@ registerHandler("code", runCodeTask);
 registerHandler("rule-fire", async (ctx) => {
   const { ruleId, key, event, actions, reason, discussion, outputs, wait, since } = ctx.run.input as { ruleId: string; key: string; event: import("../../loops/rules/types.ts").RuleEvent; actions?: import("../../loops/rules/types.ts").RuleAction[]; reason?: string; discussion?: string; outputs?: import("../../loops/rules/probes/probes.ts").StepOutput[]; wait?: Extract<import("../../loops/rules/types.ts").RuleAction, { type: "wait-message" }>; since?: number };
   // A “wait for a message” step: read that chat until the message comes, then the actions after it.
-  if (wait) return (await import("../../loops/rules/fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal);
+  if (wait) return (await import("../../loops/rules/fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal, ctx.run);
   const { fireAfterWait } = await import("../../loops/rules/engine.ts");
   // `actions`: what followed a delay in the rule (rules/actions.ts); otherwise a wait for a response.
-  return fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined);
+  return fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined, ctx.run);
 });
 
 // A rule's script (rules/script.ts): approved on its card, or not needing approval.

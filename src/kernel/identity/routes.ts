@@ -60,7 +60,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/quality/audit": "owner",
   "GET /api/plugins/pack": "owner",
   "POST /api/plugins/pack": "owner",
-  "PUT /api/roles/:name/tools": "owner",
+  "PUT /api/roles/:name/tools": "owner", "POST /api/roles/:name/merge": "owner", "POST /api/profiles/:name/review": "owner",
   "GET /api/share/:token": "public",
   "GET /api/shares": "self",
   "DELETE /api/shares/:id": "self",
@@ -275,8 +275,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   ...Object.fromEntries(
     [
       "GET /api/agents/:name", "PUT /api/agents/:name", "DELETE /api/agents/:name", "DELETE /api/agents/quota/:source", "POST /api/agents/quota/refresh",
-      "GET /api/roles", "GET /api/roles/:name", "PUT /api/roles/:name", "PUT /api/roles/:name/defaults", "PUT /api/roles/:name/full-access", "POST /api/roles/:name/customize", "POST /api/roles/:name/follow-source", "POST /api/roles/:name/reset", "POST /api/roles/:name/merge",
-      "GET /api/profile-options", "PUT /api/profiles/:name/skills", "POST /api/profiles/:name/review", "POST /api/profile-proposals/:id/apply", "POST /api/profile-proposals/:id/reject",
+      "GET /api/roles", "GET /api/roles/:name", "PUT /api/roles/:name", "PUT /api/roles/:name/defaults", "PUT /api/roles/:name/full-access", "POST /api/roles/:name/customize", "POST /api/roles/:name/follow-source", "POST /api/roles/:name/reset",
+      "GET /api/profile-options", "PUT /api/profiles/:name/skills", "POST /api/profile-proposals/:id/apply", "POST /api/profile-proposals/:id/reject",
       "GET /api/library-files/skill/:name", "PUT /api/library-files/skill/:name",
       "GET /api/skills", "GET /api/skill-groups", "GET /api/skill-groups/:id", "GET /api/skills/:name", "PUT /api/skills/:name", "PUT /api/skills/:name/status", "DELETE /api/skills/:name", "GET /api/skills/:name/files", "GET /api/skills/:name/file", "PUT /api/skills/:name/file", "DELETE /api/skills/:name/file", "POST /api/skills/:name/builtin-reset",
       "GET /api/rules/:id/permissions", "GET /api/rules/:id/run-as", "POST /api/rules/:id/run-as/:userId/ask", "GET /api/rule-run-as-candidates",

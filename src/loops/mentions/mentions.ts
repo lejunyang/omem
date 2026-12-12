@@ -1,5 +1,7 @@
 import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
+import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { chatMessagesOf, notify } from "../../kernel/asks/notify.ts";
 import { now, truncate } from "../../core/util.ts";
 import { createRun, getRun, queuedInLane, registerHandler, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
@@ -52,6 +54,8 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
     }
   }
   if (!cfg.enabled || (chat.kind === "p2p" && !cfg.p2p)) return null;
+  // This inbox listens on the installation's channel. The trigger records who sent the message.
+  const { userId } = hostAccount(app);
   const picked = messages.filter((m) => run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,?,?)", handledKey(channel), m.id, chat.id, now()).changes > 0);
   let last = null;
   // One run per topic: a private chat, or a group's main stream, is one topic of its own.
@@ -62,7 +66,7 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
     const lane = laneOf(chat.id, topicId);
     const ids = msgs.map((m) => m.id);
     const waiting = queuedInLane(app, lane, "mention");
-    if (waiting) {
+    if (waiting && waiting.input.channel === channel.id && runUser(app, waiting.id) === userId) {
       const input = waiting.input as MentionRunInput;
       updateQueuedRun(app, waiting.id, { input: { ...input, messageIds: [...new Set([...input.messageIds, ...ids])], ...(opts.ahead ? { ahead: true } : {}), ...(opts.found && !input.found ? { found: opts.found } : {}) } });
       last = getRun(app, waiting.id);
@@ -73,6 +77,7 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
     const who = msgs[0].sender || "有人";
     last = createRun(app, {
       kind: "mention",
+      userId,
       spaceId: channel.spaceOf(app, chat.id, ids[0]),
       lane,
       notBefore: new Date(startAt).toISOString(),
@@ -128,9 +133,11 @@ export async function handFound(app: App, f: { refs: string[]; what: string; ite
 export function queueReturned(app: App, channel: MentionChannel, chat: Pick<MentionRunInput, "chatId" | "chatName" | "chatKind" | "topicId">, ids: string[], returned: { rule: string; why: string }) {
   const found = channel.messages(app, ids);
   if (!found.length || !app.config.mentions.enabled) return null;
+  const { userId } = hostAccount(app);
   const who = [...new Set(found.map((m) => m.sender))].join("、");
   return createRun(app, {
     kind: "mention",
+    userId,
     spaceId: channel.spaceOf(app, chat.chatId, found[0].id),
     lane: laneOf(chat.chatId, chat.topicId),
     title: truncate(`${chat.chatKind === "p2p" ? `${who} 私聊找你` : `${who} 在「${chat.chatName}」找你`}（规则没处理完，交回这里）`, 80),
@@ -217,6 +224,7 @@ registerRequeueHook((app) => {
 
 registerHandler("mention", async (ctx: RunContext) => {
   const { app } = ctx;
+  requireHostRun(app, ctx.run.id);
   const input = ctx.run.input as MentionRunInput;
   const channel = mentionChannel(input.channel);
   const stored = channel.messages(app, input.messageIds);
@@ -359,6 +367,7 @@ export function ruleTook(app: App, m: Pick<MentionInfo, "channel" | "chatId" | "
  */
 export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContext) => Promise<Record<string, unknown>>) {
   const { app } = ctx;
+  const { userId } = requireHostRun(app, ctx.run.id);
   const m = ctx.run.input.mention as MentionInfo;
   const channel = mentionChannel(m.channel);
   const minutes = app.config.mentions.timeoutMinutes;
@@ -451,6 +460,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
         try {
           ask = decide ? (await import("./decide.ts")).askDecision(app, ctx.run.id, m, { title, body, ...decide, links: await cardLinks(app, ctx.run.id) }) : null;
           notify(app, {
+            userId,
             title, body, sourceRefs: decided ? [] : m.refs, runId: ctx.run.id, link: ask ? `#/ui/${ask.id}` : `#/runs/${ctx.run.id}`,
             urgency: later ? laterUrgency(app) : m.urgency, agentInitiated: true,
             ...(draft ? { replyDraft: draft } : {}), ...(ask ? { askId: ask.id } : {}),
