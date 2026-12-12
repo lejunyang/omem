@@ -1,0 +1,115 @@
+import type { App } from "../../../core/app.ts";
+import { all, one, type SqlParams } from "../../../core/db.ts";
+import { accessibleSpaces } from "../../../core/users.ts";
+import { HttpError } from "../../../core/util.ts";
+import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { compareProposals, decodeProposalCursor, encodeProposalCursor, ProposalConflictError } from "../../../kernel/proposals/repository.ts";
+import type { Proposal, ProposalCaller, ProposalKind, ProposalQuery, ProposalState } from "../../../kernel/proposals/types.ts";
+import { contentVersion } from "../choices.ts";
+import { checkItemUpdate, resolveItemUpdate } from "./update-proposals.ts";
+
+type Row = {
+  id: string; item_id: string; user_id: string; from_space: string; run_id: string | null;
+  note: string; source_refs: string; status: "pending" | "apply" | "reject"; created_at: string;
+  applied_at: string | null; resolution: string | null; resolved_by: string | null;
+  resolved_run_id: string | null; item_space: string; run_user: string | null;
+};
+const kindId = "item.update";
+const states: Record<Row["status"], ProposalState> = { pending: "pending", apply: "applied", reject: "rejected" };
+const select = `select p.*,i.space_id item_space,r.user_id run_user from item_update_proposals p
+  join items i on i.id=p.item_id left join runs r on r.id=p.run_id`;
+
+function visibility(app: App, caller: ProposalCaller) {
+  const access = capabilityAccess(app, caller.userId), scope = accessibleSpaces(app, caller.userId);
+  const where = ["(p.user_id=? or ?=1)"], params: SqlParams = [caller.userId, access.active && access.preset === "owner" ? 1 : 0];
+  const readable = access.range("items.view", true);
+  if (readable !== null) { where.push("i.space_id in (select value from json_each(?))"); params.push(JSON.stringify(readable)); }
+  if (scope !== null) {
+    where.push("p.from_space in (select value from json_each(?))", "i.space_id in (select value from json_each(?))");
+    params.push(JSON.stringify(scope), JSON.stringify(scope));
+  }
+  return { where, params, scope };
+}
+function adapt(row: Row): Proposal {
+  return {
+    ref: { kind: kindId, id: row.id }, from: { level: "space", spaceId: row.from_space }, to: { level: "space", spaceId: row.item_space },
+    title: row.note, change: { itemId: row.item_id, note: row.note },
+    origin: { type: row.run_id ? "agent" : "human", userId: row.run_user, runId: row.run_id },
+    evidence: { refs: JSON.parse(row.source_refs) }, state: states[row.status], nativeState: row.status,
+    version: contentVersion(JSON.stringify([row.id, row.item_id, row.user_id, row.from_space, row.run_id, row.note, row.source_refs,
+      row.status, row.created_at, row.applied_at, row.resolution, row.resolved_by, row.resolved_run_id])),
+    decision: null, decided: row.resolved_by && row.resolved_by !== "host" && row.applied_at ? { by: row.resolved_by, at: row.applied_at } : null,
+    expiresAt: null, undoUntil: null, resultRefs: row.status === "apply" ? [`item:${row.item_id}`] : [], createdAt: row.created_at,
+  };
+}
+function readRow(app: App, id: string, caller: ProposalCaller) {
+  const { where, params } = visibility(app, caller);
+  const row = one<Row>(app.db, `${select} where p.id=? and ${where.join(" and ")}`, id, ...params);
+  if (!row) throw new HttpError(404, "没有这条事项更新提议");
+  return row;
+}
+function context(app: App, row: Row, caller: ProposalCaller): ToolContext & { userId: string } {
+  return { app, userId: caller.userId, runId: caller.runId, actor: caller.runId ? "agent" : "user",
+    spaceId: row.from_space, spaces: accessibleSpaces(app, caller.userId), tools: null };
+}
+function current(app: App, entry: Proposal, caller: ProposalCaller) {
+  if (entry.ref.kind !== kindId) throw new HttpError(400, "事项提议种类不匹配");
+  const row = readRow(app, entry.ref.id, caller);
+  if (adapt(row).version !== entry.version) throw new ProposalConflictError(entry.ref);
+  const ctx = context(app, row, caller);
+  checkItemUpdate(ctx, row.id);
+  return { row, ctx };
+}
+async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
+  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 201) throw new HttpError(400, "提议提供方每批条数须为 1–201");
+  if (query.kind !== undefined && query.kind !== kindId) return { entries: [], next: null };
+  const { where, params } = visibility(app, caller);
+  if (query.state !== undefined) {
+    const native = (Object.keys(states) as Row["status"][]).find(state => states[state] === query.state);
+    if (!native) return { entries: [], next: null };
+    where.push("p.status=?"); params.push(native);
+  }
+  if (query.space !== undefined) { where.push("(p.from_space=? or i.space_id=?)"); params.push(query.space, query.space); }
+  if (query.cursor !== undefined) {
+    const cursor = decodeProposalCursor(query.cursor);
+    where.push("(p.created_at < ? or (p.created_at=? and (? < ? or (?=? and p.id > ?))))");
+    params.push(cursor.createdAt, cursor.createdAt, cursor.kind, kindId, cursor.kind, kindId, cursor.id);
+  }
+  const entries = all<Row>(app.db, `${select} where ${where.join(" and ")} order by p.created_at desc,p.id limit ?`, ...params, query.limit + 1)
+    .map(adapt).sort(compareProposals);
+  return { entries: entries.slice(0, query.limit), next: entries.length > query.limit ? encodeProposalCursor(entries[query.limit - 1]) : null };
+}
+
+/** Export only; assembly registers the original-table adapter. */
+export const itemUpdateProposalKind: ProposalKind = {
+  id: kindId, label: "事项更新", list,
+  async read(app, id, caller) {
+    const row = readRow(app, id, caller), proposal = adapt(row);
+    const actions: ("adopt" | "reject")[] = [];
+    if (row.status === "pending") {
+      try { checkItemUpdate(context(app, row, caller), id); actions.push("adopt", "reject"); }
+      catch (error) { if (!(error instanceof HttpError) || ![403, 404, 409].includes(error.status)) throw error; }
+    }
+    return { proposal, diff: await this.preview(app, proposal), actions,
+      originView: { itemId: row.item_id, fromSpace: row.from_space, resolution: row.resolution } };
+  },
+  decision: () => null,
+  async validate(app, entry, caller) {
+    const { row, ctx } = current(app, entry, caller);
+    const { validateItemRefs } = await import("../work/evidence.ts");
+    validateItemRefs(app, JSON.parse(row.source_refs), caller.userId, ctx.spaces);
+  },
+  async preview(_app, entry) { return [{ label: "追加进展", before: null, after: (entry.change as { note: string }).note }]; },
+  async adopt(app, entry, caller) {
+    const { ctx } = current(app, entry, caller);
+    resolveItemUpdate(ctx, { proposal_id: entry.ref.id, action: "apply", reason: "采纳事项更新提议" });
+    return adapt(readRow(app, entry.ref.id, caller));
+  },
+  async reject(app, entry, caller, note) {
+    const { ctx } = current(app, entry, caller);
+    resolveItemUpdate(ctx, { proposal_id: entry.ref.id, action: "reject", reason: note });
+    return adapt(readRow(app, entry.ref.id, caller));
+  },
+  summary: entry => ({ text: entry.title, link: `#/items/${encodeURIComponent((entry.change as { itemId: string }).itemId)}` }),
+};
