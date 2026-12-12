@@ -2,7 +2,7 @@
  * What the person using the page may do, by capability (src/kernel/identity/capabilities.ts, docs/v2/kernel/multi-user.md
  * “成员能力”): `caps` are the global ones, `spaceCaps` where each space-scoped one holds ("*" is every
  * space), `ownSpaceCaps` the same for items and runs counting the person's own. The owner can do
- * everything; before `/api/me` arrives the page is the owner's on this machine, as everywhere else.
+ * manage the instance, but may be limited to their own personal space and shared spaces.
  * An older server sends no `caps`: then the pages open as they did before capabilities.
  *
  * The store hands over who is using the page (`followMe`), so this file stays free of the page's state.
@@ -56,7 +56,7 @@ export function hasCap(cap: string, me: Who = current()) {
 }
 /** A space-scoped capability in one space; `own` counts the person's own items and runs too. */
 export function capIn(cap: string, space: string, opts: { own?: boolean } = {}, me: Who = current()) {
-  if (isOwner(me)) return true;
+  if (isOwner(me)) return !me?.spaces || me.spaces.includes(space);
   if (!me!.spaceCaps) return legacy(me!, cap, space);
   return inRange(rangeOf(me!, cap, !!opts.own), space);
 }

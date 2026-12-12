@@ -76,7 +76,7 @@ describe("how much a source matters", () => {
     const later = doc("lark:doc-v0", "退款方案 v0", "更早的方案", { wikiPath: "项目 A / 历史归档 / 2023" });
     expect(levelOf(app, later)).toEqual({ level: "reference", by: "rule" });
     run(app.db, "update sources set attention = null, attention_by = null where id = ?", later);
-    expect(applyAttentionRulesToExisting(app, "proj").changed).toBe(1);
+    expect(applyAttentionRulesToExisting(app, ["proj"]).changed).toBe(1);
     expect(levelOf(app, later).by).toBe("rule");
     expect(selectSources(app, { space: "proj", level: "reference" }).map((s) => s.id)).toContain(later);
   });

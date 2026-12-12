@@ -115,7 +115,7 @@ function casesOf(app: App, where: { contextId?: string; chatId?: string }, limit
  */
 function memoriesFrom(app: App, chats: string[], userId = OWNER, limit = 30) {
   if (!chats.length) return [];
-  const spaces = userId === OWNER ? null : accessibleSpaces(app, userId) ?? [];
+  const spaces = accessibleSpaces(app, userId);
   if (spaces && !spaces.length) return [];
   const sources = all<{ id: string }>(app.db, `select id from sources where deleted_at is null and (${chats.map(() => "uri = ? or uri like ?").join(" or ")})`, ...chats.flatMap((c) => [`lark:${c}`, `lark:${c}@%`])).map((r) => r.id);
   if (!sources.length) return [];

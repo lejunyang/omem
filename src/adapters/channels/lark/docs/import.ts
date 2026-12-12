@@ -423,8 +423,9 @@ function tellDenied(app: App, fresh: Missing[]) {
 }
 
 export function canReadAs(app: App, reader: string, spaceId: string) {
+  if (accessibleSpaces(app, reader)?.includes(spaceId) === false) return false;
   if (reader === OWNER) return true;
-  if (!activeUser(findUser(app, reader)) || accessibleSpaces(app, reader)?.includes(spaceId) === false) return false;
+  if (!activeUser(findUser(app, reader))) return false;
   const connection = findConnection(app, reader, "lark");
   return connection?.status === "active" && usableFeatures(app, connection).includes("docs");
 }

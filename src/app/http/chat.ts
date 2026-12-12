@@ -4,6 +4,7 @@ import { ask } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
+import { spacePredicate } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -13,7 +14,7 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
   server.post("/api/ask", async (req) => {
     const b = q(z.object({ text: z.string(), space: z.string().optional(), conversationId: z.string().optional(), itemId: z.string().min(1).optional(), evolution: z.string().min(3).max(200).optional(), attachments: z.array(attachmentSchema).optional() }), req.body);
     const userId = who(req);
-    if (b.space && userId !== OWNER && !(accessibleSpaces(app, userId) ?? []).includes(b.space)) throw new HttpError(403, `不能访问空间 ${b.space}`);
+    if (b.space && accessibleSpaces(app, userId)?.includes(b.space) === false) throw new HttpError(403, `不能访问空间 ${b.space}`);
     const { checkAttachments } = await import("../../kernel/agent/run/attachments.ts");
     const attachments = checkAttachments(app, b.attachments ?? [], userId);
     const text = b.text.trim() || attachments.map((a) => `[${a.label}]`).join(" ");
@@ -34,7 +35,11 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/conversations", async (req) => {
     const o = q(z.object({ space: z.string().optional() }), req.query);
-    const where = ["user_id = ?", ...(o.space ? ["space_id = ?"] : [])];
-    return all(app.db, `select * from conversations where ${where.join(" and ")} order by updated_at desc limit 100`, who(req), ...(o.space ? [o.space] : []));
+    const userId = who(req);
+    const visible = userId === OWNER ? accessibleSpaces(app, userId) : null;
+    if (o.space && visible && !visible.includes(o.space)) return [];
+    const spaces = o.space ? [o.space] : visible;
+    const where = spacePredicate(spaces);
+    return all(app.db, `select * from conversations where user_id = ? and ${where.sql} order by updated_at desc limit 100`, userId, ...where.params);
   });
 }

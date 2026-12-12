@@ -79,7 +79,7 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
         if (current?.gaveUp !== "owner") {
           for (const parent of current?.parents ?? []) {
             const p = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", parent);
-            if (p && (reader === OWNER || accessibleSpaces(app, reader)?.includes(p.space_id) !== false)) relinkParent(app, parent, m.url, r.id, row?.title ?? m.title);
+            if (p && accessibleSpaces(app, reader)?.includes(p.space_id) !== false) relinkParent(app, parent, m.url, r.id, row?.title ?? m.title);
           }
         }
         imported.push({ spaceId: m.spaceId, id: r.id });

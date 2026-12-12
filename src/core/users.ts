@@ -11,7 +11,7 @@ import { HttpError, json, now, sameSecret, sha256, slugify } from "./util.ts";
  * spaces have members — so adding a colleague later is configuration, not a
  * migration of everything.
  *
- * Access: the owner sees every space. A member sees their own personal space
+ * Access: the owner sees every space unless member personal spaces are private. A member sees their own personal space
  * plus spaces they were added to (reader or editor). Tool tokens, channel
  * turns and API tokens all go through `accessibleSpaces`.
  */
@@ -150,7 +150,7 @@ export function setUserRole(app: App, userId: string, role: string) {
   run(app.db, "update users set role = ? where id = ?", r.id, userId);
 }
 
-/** Spaces a user may read; null means all (the owner). */
+/** Spaces a user may read. Null means unrestricted access. */
 export function accessibleSpaces(app: App, userId: string): string[] | null {
   return spacesWith(app, userId, "space.read");
 }
@@ -166,6 +166,12 @@ export function turnSpaceFor(app: App, userId: string, spaceId: string): string 
   const own = personalSpaceId(userId);
   return allowed.includes(own) || findSpace(app, own) ? own : (allowed[0] ?? spaceId);
 }
+/** Owners may inspect other conversations only in the spaces they can still read.
+ * A member's own conversation can be attached to a group filed elsewhere. */
+export function canReadConversation(app: App, userId: string, conversation: { user_id: string; space_id: string }) {
+  return userId === OWNER ? can(app, userId, "space.read", conversation.space_id) : conversation.user_id === userId;
+}
+
 /** May write memories, items and originals in the space (Wiki pages need `wiki.write`). */
 export function canWrite(app: App, userId: string, spaceId: string) {
   return can(app, userId, "memory.write", spaceId);

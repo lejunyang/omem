@@ -62,7 +62,7 @@ export function conversationReviewSegment(app: App, conversationId: string, rang
 export function startConversationReview(app: App, userId: string, conversationId: string, range: ReviewRange = {}) {
   if (userId !== OWNER) throw new HttpError(403, "只有本人可以复盘对话。");
   const original = findThread(app, conversationId);
-  if (!original) throw new HttpError(404, "对话不存在。");
+  if (!original || !scopeFor(app, userId, [original.spaceId])?.length) throw new HttpError(404, "对话不存在。");
   const turns = conversationReviewSegment(app, original.id, range);
   return createThread(app, { channel: "web", spaceId: "personal", userId: OWNER,
     title: truncate(`复盘：${original.title || "未命名对话"}`, CONVERSATION_TITLE_MAX),

@@ -158,7 +158,7 @@ export function registerAttentionTools() {
         return `已删除规则 ${a.id}`;
       }
       if (a.action === "apply") {
-        const r = applyAttentionRulesToExisting(ctx.app, a.space ? space(ctx, a.space) : undefined);
+        const r = applyAttentionRulesToExisting(ctx.app, a.space ? [space(ctx, a.space)] : ctx.spaces);
         return `查看了 ${r.checked} 份没人手动定过的材料，改了 ${r.changed} 份。`;
       }
       if (!a.rule) throw new HttpError(400, "缺 rule");

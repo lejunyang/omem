@@ -520,7 +520,7 @@ export function backfillProgress(app: App) {
  * a few a day. The caller (`scheduleOutcomeReview`) has checked the judge and that nothing else runs.
  */
 export function backfillRun(app: App, at = Date.now()) {
-  if (!backlogStarted(app, "tasks")) return null;
+  if (!app.config.members.ownerSeesPersonal || !backlogStarted(app, "tasks")) return null;
   const since = new Date(at - DAY).toISOString();
   if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'outcome-review' and json_extract(input, '$.nominate') is not null and created_at >= ?", since)?.n ?? 0) >= limits(app).backfill.runsPerDay) return null;
   const ids = backfillPending(app);

@@ -118,6 +118,7 @@ const TELL_AFTER = 12 * HOUR;
  * is what its readings are kept under (`judgeOf`); `blocked` says why it cannot take a stretch now.
  */
 export function sweepJudge(app: App): { name: string; ai: string; blocked: string | null } {
+  if (!app.config.members.ownerSeesPersonal) return { name: "", ai: "", blocked: "已隐藏成员的个人空间，全库回扫暂停" };
   try {
     const { userId } = hostAccount(app);
     const p = accountFor(app, userId, resolveRunProfile(app, { actor: { role: "outcome-reviewer" }, userId }));
@@ -164,7 +165,7 @@ function jobGoing(app: App, at: number) {
  */
 export function scheduleOutcomeReview(app: App, at = Date.now(), finishing = "") {
   const cfg = app.config.replies.outcome;
-  if (!cfg.enabled || !cfg.review.enabled || !sweepOpen(app, at)) return [];
+  if (!cfg.enabled || !cfg.review.enabled || !app.config.members.ownerSeesPersonal || !sweepOpen(app, at)) return [];
   const account = hostAccount(app);
   if (all<{ id: string }>(app.db, "select id from runs where kind = 'outcome-review' and status in ('queued','running') and id != ?", finishing)
     .some(job => isLibraryJob(app, job, account))) return [];

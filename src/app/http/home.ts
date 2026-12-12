@@ -8,7 +8,7 @@ import { deleteIgnoreRule, listIgnoreRules } from "../../kernel/asks/notify-less
 import { defaultSchedule, listSchedules, nextRuns, scheduleLabels, triggerSchedule, upsertSchedule } from "../../kernel/runs/scheduler.ts";
 import { asksBackfillConfig, pendingAsks } from "../../context/search/asks/asks-backfill.ts";
 import { HttpError } from "../../core/util.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, runAudience, spacePredicate } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { studyStats } from "../../loops/learn/cards.ts";
 import { listItems } from "../../context/items/store.ts";
@@ -22,15 +22,18 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
     return { ok: true };
   });
   server.get("/api/home", async req => {
-    const items = listItems(app, { status: "active" });
+    const userId = who(req);
+    const spaces = accessibleSpaces(app, userId);
+    const items = listItems(app, { status: "active", spaceIds: spaces ?? undefined });
+    const within = spacePredicate(spaces);
     return {
       decisions: items.filter((i) => i.kind === "decision"),
       dueSoon: items.filter((i) => (i.dueAt || i.remindAt) && new Date(i.dueAt ?? i.remindAt!).getTime() < Date.now() + 3 * 86400_000),
       waiting: items.filter((i) => i.kind === "waiting" || i.status === "waiting"),
-      runs: listRuns(app, { limit: 8 }),
+      runs: listRuns(app, { limit: 8, visibleTo: runAudience(app, userId) }),
       study: studyStats(app),
       notifications: listNotifications(app, who(req), 8),
-      recentSources: all(app.db, "select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') order by updated_at desc limit 8"),
+      recentSources: all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} order by updated_at desc limit 8`, ...within.params),
     };
   });
   server.get("/api/schedules", async req => {
@@ -47,12 +50,15 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
     const existing = listSchedules(app).find((s) => s.id === id) ?? (id === "asks-backfill" ? { ...defaultSchedule(id)!, config: asksBackfillConfig.parse({}) } : undefined);
     if (!existing) throw new HttpError(404, "定时任务不存在");
     const b = q(z.object({ cron: z.string().optional(), enabled: z.boolean().optional(), config: z.record(z.string(), z.unknown()).optional() }), req.body);
-    if (who(req) !== OWNER) {
-      if (existing.spaceId && !can(app, who(req), "space.read", existing.spaceId)) throw new HttpError(404, "定时任务不存在");
-      if (b.config) throw new HttpError(403, "只有本人能修改定时任务的运行参数");
-    }
+    if (existing.spaceId && !can(app, who(req), "space.read", existing.spaceId)) throw new HttpError(404, "定时任务不存在");
+    if (who(req) !== OWNER && b.config) throw new HttpError(403, "只有本人能修改定时任务的运行参数");
     const saved = upsertSchedule(app, { ...existing, ...b });
     return who(req) === OWNER ? saved : { ...saved, config: undefined };
   });
-  server.post("/api/schedules/:id/run", async (req) => ({ ok: triggerSchedule(app, (req.params as { id: string }).id) }));
+  server.post("/api/schedules/:id/run", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const job = listSchedules(app).find(s => s.id === id);
+    if (job?.spaceId && !can(app, who(req), "space.read", job.spaceId)) throw new HttpError(404, "定时任务不存在");
+    return { ok: triggerSchedule(app, id) };
+  });
 }

@@ -182,7 +182,7 @@ function runContext(app: App, r: ReturnType<typeof getRun>, userId: string) {
     id && canReadRun(app, userId, id) ? one<{ id: string; kind: string; title: string; status: string; created_at: string }>(app.db, "select id, kind, title, status, created_at from runs where id = ?", id) : undefined;
   const parent = brief(r.parentId);
   const workId = input.agentWorkId ?? ((r.output as { agentWork?: { askRunId?: string } }).agentWork?.askRunId === r.id ? r.id : undefined);
-  const work = workId && userId === OWNER ? (getRun(app, workId).output as { agentWork?: { title: string; workConversationId: string; rootConversationId: string; rounds: { runId: string; agent: string }[] } }).agentWork : undefined;
+  const work = workId && userId === OWNER && canReadRun(app, userId, workId) ? (getRun(app, workId).output as { agentWork?: { title: string; workConversationId: string; rootConversationId: string; rounds: { runId: string; agent: string }[] } }).agentWork : undefined;
   // Other turns in the same conversation: one line of work in Feishu is one conversation here. Only
   // for a run that is itself one of them: a run that merely reports there (someone looking for the
   // owner, a meeting's summary going to the owner's chat with the bot) has nothing to do with what

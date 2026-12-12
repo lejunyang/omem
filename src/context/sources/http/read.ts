@@ -6,9 +6,9 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, sourceReadable } from "../../../kernel/identity/visibility.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
+import { can, spacePredicate } from "../../../kernel/identity/permissions.ts";
 import { readerAccessNow } from "../../../kernel/identity/chat-readers.ts";
-import { canWrite, OWNER, scopeFor } from "../../../core/users.ts";
+import { canReadConversation, canWrite, scopeFor } from "../../../core/users.ts";
 import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutline } from "../store.ts";
 import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../links/cite-anchors.ts";
 import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
@@ -52,7 +52,8 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   server.get("/api/messages/:id", async (req) => {
     const m = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string }>(app.db, "select * from messages where id = ?", (req.params as { id: string }).id.replace(/^msg:/, ""));
     // A message of someone else's conversation is as missing as one that never was.
-    if (!m || (who(req) !== OWNER && one<{ user_id: string }>(app.db, "select user_id from conversations where id = ?", m.conversation_id)?.user_id !== who(req))) throw new HttpError(404, "消息不存在");
+    const chat = m && one<{ user_id: string; space_id: string }>(app.db, "select user_id, space_id from conversations where id = ?", m.conversation_id);
+    if (!m || !chat || !canReadConversation(app, who(req), chat)) throw new HttpError(404, "消息不存在");
     return { id: m.id, conversationId: m.conversation_id, role: m.role, text: m.text, createdAt: m.created_at };
   });
   server.get("/api/sources/parsers", async req => parserList(formatScope(app, req, "sources.view"), who(req)));
@@ -91,14 +92,15 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const sid = r.source.id;
     // Read as one of their chats or documents (auth/routes.ts let it through): the text they see in Feishu, nothing of the space's own.
     const user = who(req);
-    if (user !== OWNER && !can(app, user, "sources.view", r.source.spaceId)) {
+    if (!can(app, user, "sources.view", r.source.spaceId)) {
       const access = await readerAccessNow(app, user, sid);
       if (!access) throw new HttpError(404, "要找的内容不存在");
       const visible = access.kind === "chat" ? access.lines : null;
       const text = visible ? r.text.split("\n").map((l, i) => (visible.has(r.lineStart + i) ? l : "（在你飞书里能看到的历史之前，不显示）")).join("\n") : r.text;
       return { ...r, text, outline: access.kind === "chat" ? { sections: [], symbols: [] } : sourceOutline(app, sid), citedBy: [], notes: [], asReader: true, ...(cite ? { cite } : {}) };
     }
-    const citedBy = all<{ page_id: string; title: string }>(app.db, "select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ?", sid);
+    const within = spacePredicate(spacesWithCapability(app, user, "wiki.view"), "p.space_id");
+    const citedBy = all<{ page_id: string; title: string }>(app.db, `select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ? and ${within.sql}`, sid, ...within.params);
     return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
   });
   // 整理结果与画像 (docs/v2/context/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.

@@ -118,12 +118,15 @@ registerHandler("wiki-migrate", async (ctx) => {
 /** At startup: queue the migration once (until it has been done), unless one is waiting already. */
 export function queueMigration(app: App) {
   if (migrateState(app)?.done) return null;
-  const account = hostAccount(app);
-  if (all<{ id: string }>(app.db, "select id from runs where kind = 'wiki-migrate' and status in ('queued','running')")
-    .some(job => isLibraryJob(app, job, account))) return null;
+  // Mark a new library done even in private mode. Pages written later must not be treated as legacy.
   if (!one(app.db, "select 1 from pages limit 1")) {
     saveState(app, { pages: 0, questions: 0, looked: 0, done: true, startedAt: now(), updatedAt: now() });
     return null;
   }
+  // One cursor for the whole library. Skipping hidden pages would mark them as migrated.
+  if (!app.config.members.ownerSeesPersonal) return null;
+  const account = hostAccount(app);
+  if (all<{ id: string }>(app.db, "select id from runs where kind = 'wiki-migrate' and status in ('queued','running')")
+    .some(job => isLibraryJob(app, job, account))) return null;
   return createRun(app, { kind: "wiki-migrate", userId: account.userId, title: "迁移旧页面的“还没查清”到未决问题" });
 }

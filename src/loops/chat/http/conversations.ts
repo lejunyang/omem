@@ -7,15 +7,15 @@ import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
-import { OWNER } from "../../../core/users.ts";
+import { canReadConversation } from "../../../core/users.ts";
 import { deleteSource } from "../../../context/sources/store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerConversationRoutes(server: FastifyInstance, app: App) {
   server.get("/api/conversations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    const c = one<{ user_id: string }>(app.db, "select * from conversations where id = ?", id);
-    if (!c || (who(req) !== OWNER && c.user_id !== who(req))) throw new HttpError(404, "对话不存在");
+    const c = one<{ user_id: string; space_id: string }>(app.db, "select * from conversations where id = ?", id);
+    if (!c || !canReadConversation(app, who(req), c)) throw new HttpError(404, "对话不存在");
     const turn = workingTurn(app, id);
     const working = turn?.startedAt && canReadRun(app, who(req), turn.id) ? { runId: turn.id, startedAt: turn.startedAt } : null;
     const front = runsInLane(app, frontLane(id)).filter(r => r.kind === "front" && canReadRun(app, who(req), r.id))
@@ -31,8 +31,8 @@ export function registerConversationRoutes(server: FastifyInstance, app: App) {
   });
   server.delete("/api/conversations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    const c = one<{ user_id: string }>(app.db, "select user_id from conversations where id = ?", id);
-    if (!c || (who(req) !== OWNER && c.user_id !== who(req))) throw new HttpError(404, "对话不存在");
+    const c = one<{ user_id: string; space_id: string }>(app.db, "select user_id, space_id from conversations where id = ?", id);
+    if (!c || !canReadConversation(app, who(req), c)) throw new HttpError(404, "对话不存在");
     const src = one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null", `conversation:${id}`);
     if (src) deleteSource(app, src.id);
     run(app.db, "delete from conversations where id = ?", id);

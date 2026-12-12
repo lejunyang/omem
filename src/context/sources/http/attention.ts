@@ -40,7 +40,7 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
   server.post("/api/sources/attention", async (req) => {
     ownerOnly(req);
     const b = q(z.object({ filter: sourceFilter, level: z.enum(LEVELS).nullable(), dryRun: z.boolean().optional() }), req.body);
-    const rows = selectSources(app, b.filter, null);
+    const rows = selectSources(app, b.filter, scopeFor(app, who(req), null));
     if (b.dryRun) return { matched: rows.length, sample: rows.slice(0, 20) };
     return { matched: rows.length, ...setAttention(app, rows.map((r) => r.id), b.level, "owner") };
   });
@@ -93,6 +93,6 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
   server.post("/api/attention-rules/apply", async (req) => {
     ownerOnly(req);
     const b = q(z.object({ space: z.string().optional() }), req.body ?? {});
-    return applyAttentionRulesToExisting(app, b.space);
+    return applyAttentionRulesToExisting(app, scopeFor(app, who(req), b.space ? [b.space] : null));
   });
 }

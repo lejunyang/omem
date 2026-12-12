@@ -189,7 +189,7 @@ export async function directExperience(app: App, p: { chatId: string; text: stri
   if (p.guest || !p.chatId) return null;
   const { contextsOfChat } = await import("./listen.ts");
   const { accessibleSpaces } = await import("../../core/users.ts");
-  const allowed = p.userId === OWNER ? null : accessibleSpaces(app, p.userId);
+  const allowed = accessibleSpaces(app, p.userId);
   // The one that answers in the group first (as for a message's lead), then the others.
   // The owner's 关注, and the asker's own: what a member's 关注 learned from his drafts is his.
   const ctxs = contextsOfChat(app, p.chatId).filter((c) => c.kind !== "default" && (c.userId === OWNER || c.userId === p.userId) && (!allowed || (c.spaceId && allowed.includes(c.spaceId))))

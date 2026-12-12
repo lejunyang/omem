@@ -83,8 +83,11 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ space: z.string(), hash: z.string(), reason: z.string().min(1).max(500), path: z.string().min(1).max(200).optional() }), req.body);
     const id = (req.params as { id: string }).id;
     // A working file is not archived by rules; the owner may still file it under another space or path.
-    if (getSource(app, id).kind === "work") {
-      if (getSource(app, id).hash !== b.hash) throw new HttpError(409, "材料已更新，请重新预览");
+    const source = getSource(app, id);
+    requirePerm(app, who(req), "sources.edit", source.spaceId);
+    requirePerm(app, who(req), "sources.edit", b.space);
+    if (source.kind === "work") {
+      if (source.hash !== b.hash) throw new HttpError(409, "材料已更新，请重新预览");
       return (await import("../work.ts")).moveWorkFile(app, id, b.space, b.reason, "manual", b.path);
     }
     return (await import("../intake/archive.ts")).moveSource(app, id, b.space, b.reason, "manual", undefined, b.hash);

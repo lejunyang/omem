@@ -4,6 +4,7 @@ import { rerankStatus } from "./rerank.ts";
 import type { App } from "../../core/app.ts";
 import { OWNER } from "../../core/users.ts";
 import { readableSourceIds } from "../../kernel/identity/visibility.ts";
+import { hasAllSpaces } from "../../kernel/identity/permissions.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { untilAbort } from "../../core/util.ts";
 import { embedders, retrievers, rerankers, type RegisteredReranker } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -50,7 +51,7 @@ export type SharedSearchAccess = {
 };
 export function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, userId = OWNER, shared?: SharedSearchAccess) {
   if (shared) return shared.filter(hits);
-  if (userId === OWNER) return () => true;
+  if (hasAllSpaces(app, userId)) return () => true;
   const access = capabilityAccess(app, userId);
   const ids = [...new Set(Array.from(hits).flatMap(h => h.sourceId ?? []))];
   const readable = ids.length ? readableSourceIds(app, userId, ids) : new Set<string>();

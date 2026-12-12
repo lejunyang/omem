@@ -368,7 +368,9 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         <span class="spacer" />
         <button v-if="acc.via === 'session' || acc.via === 'token'" class="btn sm" @click="logout">退出登录</button>
       </div>
-      <p v-if="acc.ownerSeesPersonal" class="muted small">omem 的主人能看到所有空间，包括你的个人空间。</p>
+      <p v-if="acc.user.role !== 'owner'" class="muted small">{{ acc.ownerSeesPersonal
+        ? "omem 的主人能看到所有空间，包括你的个人空间。"
+        : "omem 的主人已关闭查看成员个人空间的权限，当前看不到你的个人空间。" }}</p>
 
       <h2 class="section-title">登录方式</h2>
       <div class="list">
