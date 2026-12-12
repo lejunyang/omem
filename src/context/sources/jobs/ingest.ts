@@ -416,7 +416,7 @@ export async function runArchive(ctx: RunContext) {
     }
     if (!candidates.length) return { quiet: true };
     // The facts the host has on where they belong (src/context/sources/intake/homing.ts), for the whole batch at once; the archivist judges.
-    const evidence = archiveEvidenceFor(ctx.app, candidates.map((c) => c.id));
+    const evidence = archiveEvidenceFor(ctx.app, candidates.map((c) => c.id), { userId, scope: spaces });
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
       if (spaces && c.allowed) c.allowed = c.allowed.filter(s => spaces.includes(s));

@@ -94,7 +94,7 @@ export function registerEvalReplay() {
     }, 60000);
 
     it("measures retrieval on the case's evidence without an agent", async () => {
-      const r = await evalRetrieval(app, { set: "default" });
+      const r = await evalRetrieval(app, { userId: "owner", set: "default" });
       expect(r).toMatchObject({ cases: 1, withoutEvidence: 0, recall10: 1, recall50: 1, mrr10: 1, ndcg10: 1 });
       expect(r.rows[0]).toMatchObject({ caseId, gold: 1, found10: 1, firstAt: 1, missed: [] });
       expect((await api<{ cases: number; recall10: number }>("POST", "/api/evals/retrieval", { set: "default", rerank: false })).recall10).toBe(1);

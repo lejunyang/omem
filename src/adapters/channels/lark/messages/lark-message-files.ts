@@ -28,7 +28,7 @@ export type MessageFile = { key: string; name: string; chatId: string; sourceId?
 
 const MEDIA = /\.(mp4|mov|avi|webm|mkv|m4v|mp3|wav|ogg|opus|m4a|aac|flac|amr)$/i;
 
-export async function messageFile(app: App, messageId: string, key: string | undefined, may: { space(id: string): boolean; chat(id: string): boolean; reader?(chatId: string, createMs: number | null): boolean; writable?: string[] | null; archivedSpace?: string; user?: string }): Promise<MessageFile> {
+export async function messageFile(app: App, messageId: string, key: string | undefined, may: { space(id: string): boolean; chat(id: string): boolean; reader?(chatId: string, createMs: number | null): boolean; writable?: string[] | null; archivedSpace?: string; user: string }): Promise<MessageFile> {
   const row = one<{ chat_id: string; content: string; raw_content: string | null; msg_type: string; resources: string; source_id: string | null; create_ms: number | null }>(
     app.db,
     "select chat_id, content, raw_content, msg_type, resources, source_id, create_ms from lark_messages where message_id = ?",
@@ -81,7 +81,7 @@ export async function messageFile(app: App, messageId: string, key: string | und
     // An image known only by its key (`img_v3_…`) has no extension: the stored copy's tells the importer it is an image.
     const named = join(dir, name.replace(/[\\/:*?"<>|]/g, "_") + (extname(name) ? "" : extname(file)));
     copyFileSync(path, named);
-    imported = await importFile(app, spaceId, named, `lark:${chatId}/${messageId}/${k}/${name}`, undefined, true, { user: may.user });
+    imported = await importFile(app, spaceId, named, { uri: `lark:${chatId}/${messageId}/${k}/${name}`, archive: true, user: may.user });
   } catch (e) {
     // No converter for this format on this machine: the file itself is still there.
     unreadable = (e as Error).message;

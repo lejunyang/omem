@@ -1,6 +1,5 @@
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
-import { OWNER } from "../../../core/users.ts";
 import { truncate } from "../../../core/util.ts";
 import { batchPeople, chatOpenItems, chatProfile, lastFindings, mistakeLine, profileMistakes, type ProfileFact } from "../profiles.ts";
 import { itemsFollowing } from "../../../loops/flows/follow/index.ts";
@@ -44,8 +43,8 @@ function chatContext(app: App, sourceId: string, chat: string, from: number, use
 }
 
 /** The block for an ingest task, or "" when none of its sources is a chat or a document an item follows. */
-export function ingestChatContext(app: App, sourceIds: string[], starts: Record<string, number | undefined>, opts: { userId?: string | null; scope: string[] | null }): string {
-  const userId = opts.userId ?? OWNER;
+export function ingestChatContext(app: App, sourceIds: string[], starts: Record<string, number | undefined>, opts: { userId: string; scope: string[] | null }): string {
+  const { userId } = opts;
   const blocks: string[] = [];
   let used = 0;
   for (const id of sourceIds) {

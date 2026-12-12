@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
-import { OWNER, scopeFor } from "../../core/users.ts";
+import { scopeFor } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { all } from "../../core/db.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
@@ -16,7 +16,7 @@ export function generateWiki(app: App, input: {
   focus?: string;
   autoWrite?: boolean;
   sourceSpaces?: string[];
-  userId?: string;
+  userId: string;
   parentId?: string | null;
   readable?: string[] | null;
   writable?: string[] | null;
@@ -29,7 +29,7 @@ export function generateWiki(app: App, input: {
   /** A correction sweep sends one report after its checked writes finish. */
   notify?: boolean;
 }) {
-  const userId = input.userId ?? OWNER;
+  const { userId } = input;
   const allowed = scopeFor(app, userId, input.readable ?? null);
   const checkRead = (id: string) => {
     if (!findSpace(app, id)) throw new HttpError(404, `没有空间 ${id}；用 list_spaces 查看`);
@@ -74,7 +74,7 @@ export function generateWiki(app: App, input: {
 }
 
 /** Published checks and correction sweeps use the same checked writing handoff. */
-export function sendPagesBack(app: App, input: { spaceId: string; pages: { slug: string; findings: import("./verify.ts").Finding[] }[]; focus: string; userId?: string; parentId: string; readable?: string[] | null; notify?: boolean }) {
+export function sendPagesBack(app: App, input: { spaceId: string; pages: { slug: string; findings: import("./verify.ts").Finding[] }[]; focus: string; userId: string; parentId: string; readable?: string[] | null; notify?: boolean }) {
   const focus = [input.focus, ...input.pages.map((p) => `## ${p.slug}\n${p.findings.map((f) => `- [${f.kind}] “${f.quote}”：${f.problem}\n  依据：${f.basis}${f.fix ? `\n  建议：${f.fix}` : ""}`).join("\n")}`)].join("\n\n");
   return generateWiki(app, { ...input, pages: input.pages.map((p) => p.slug), focus }) as ReturnType<typeof generateWiki> & { writeRuns: string[]; generation: string };
 }

@@ -63,7 +63,7 @@ export function registerArchiveTools() {
       const byAccess = !kept && !!member && homing.memberHomingByAccess(ctx.app, member);
       // Which run judged it: a 整理 reading it, or the 归属判断 run (sources/homing.ts homingOverview; a restarted 整理 knows what it filed).
       const by = { judgedIn: reading ? "ingest" : "archive", run: ctx.runId };
-      const detail = kept ? by : { ...(archiveEvidence(ctx.app, s.id) as Record<string, unknown>), ...(member ? { member } : {}), ...(byAccess ? { byAccess: true } : {}), ...by };
+      const detail = kept ? by : { ...(archiveEvidence(ctx.app, s.id, { userId: ctx.userId, scope: ctx.spaces }) as Record<string, unknown>), ...(member ? { member } : {}), ...(byAccess ? { byAccess: true } : {}), ...by };
       moveSource(ctx.app, s.id, target, a.reason, kept ? "fallback" : "ai", undefined, a.hash, detail);
       if (byAccess) run(ctx.app.db, "update sources set visibility = 'lark-access' where id = ? and visibility = 'space'", s.id);
       // Who brought it in keeps being counted among those who have seen it.

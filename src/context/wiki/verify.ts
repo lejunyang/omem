@@ -713,7 +713,7 @@ const RECHECK_FOCUS =
   "重新核对这一页，按现在的写法要求修整：去掉整理过程（“本次整理”“经核对”）和结论上的退路（“可能”“以实际为准”“建议进一步确认”），流水记录提炼成结论或移出，拿不准的内容从页面拿掉、交成 questions，超长的拆开。事实、引用和结构不动，没有问题的段落原样保留。";
 
 /** Pages of a space never checked (no check record), oldest first: put through writing and checking, a batch at a time. */
-export async function recheckPages(app: App, spaceId: string, opts: { limit?: number; userId?: string } = {}) {
+export async function recheckPages(app: App, spaceId: string, opts: { limit?: number; userId: string }) {
   const limit = Math.max(1, Math.min(opts.limit ?? RECHECK_BATCH, RECHECK_MAX));
   const waiting = listPages(app, spaceId)
     .filter((p) => p.slug !== "index" && !p.slug.endsWith("/index") && p.kind !== "index" && !pageChecks(app, spaceId, p.slug).length)

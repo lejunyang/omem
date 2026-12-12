@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import type { RoleName } from "../../../core/config.ts";
 import { ownFolderNote } from "../../../context/memory/folders.ts";
 import { all } from "../../../core/db.ts";
-import { OWNER, personalSpaceId } from "../../../core/users.ts";
+import { personalSpaceId } from "../../../core/users.ts";
 import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { askVectorMatches, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
@@ -136,13 +136,13 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: strin
   return lessonSet(app, [...mine.filter((r) => r.kind === "preference").slice(0, OWN_PREFS), ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId, view);
 }
 
-type LessonInput = { role: RoleName; spec?: AgentSpec; spaceId: string; userId?: string; task: string; replay?: ReplayArm };
+type LessonInput = { role: RoleName; spec?: AgentSpec; spaceId: string; userId: string; task: string; replay?: ReplayArm };
 
 /** The lessons that bear on a task run (a conversation gets the standing ones instead, see prepareRun). */
 export async function lessonsOfTask(app: App, input: LessonInput): Promise<LessonSet> {
   if (input.role === "guest" && !input.spec) return { text: "", ids: [] };
   const tools = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
-  return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId ?? OWNER, input.spec?.name ?? input.role, `${input.spec?.description ?? loadRole(input.role, app).description}
+  return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId, input.spec?.name ?? input.role, `${input.spec?.description ?? loadRole(input.role, app).description}
 ${input.task}`, tools.includes("recall"), input.replay?.view);
 }
 

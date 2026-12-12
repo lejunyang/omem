@@ -99,7 +99,7 @@ it("supports plan-only HTTP and CLI entry with the same scope defaults", async (
   const response = await server.inject({ method: "POST", url: "/api/wiki/project/plan", payload: { focus: "只规划", autoWrite: false } });
   expect(response.statusCode).toBe(200);
   const web = response.json();
-  const cli = generateWiki(app, { spaceId: "project", focus: "只规划", autoWrite: false });
+  const cli = generateWiki(app, { userId: "owner", spaceId: "project", focus: "只规划", autoWrite: false });
   expect(web.input).toEqual(cli.input);
   for (const queued of [web, cli]) {
     const plan = await waitForRun(app, queued.id);
@@ -136,10 +136,10 @@ it("takes a plan with directory index and case pages, and an empty plan when not
 it("sends named existing pages straight to a writer, without planning", async () => {
   const { writePage } = await import("../../../src/context/wiki/store.ts");
   writePage(app, "project", "systems/refund", { meta: { title: "退款流程", kind: "concept" } as never, body: "# 退款流程\n\n按已发货行计算。" }, { commit: false });
-  expect(() => generateWiki(app, { spaceId: "project", focus: "补上运费的算法", pages: ["systems/none"] })).toThrow(/没有页面/);
-  expect(() => generateWiki(app, { spaceId: "project", pages: ["systems/refund"] })).toThrow(/改什么/);
+  expect(() => generateWiki(app, { userId: "owner", spaceId: "project", focus: "补上运费的算法", pages: ["systems/none"] })).toThrow(/没有页面/);
+  expect(() => generateWiki(app, { userId: "owner", spaceId: "project", pages: ["systems/refund"] })).toThrow(/改什么/);
   const before = listRuns(app, { limit: 200 }).length;
-  const r = generateWiki(app, { spaceId: "project", focus: "补上运费的算法", pages: ["systems/refund"] });
+  const r = generateWiki(app, { userId: "owner", spaceId: "project", focus: "补上运费的算法", pages: ["systems/refund"] });
   expect(r.kind).toBe("wiki-write");
   expect(r.input).toMatchObject({ brief: { slug: "systems/refund", title: "退款流程", kind: "concept" }, instructions: "补上运费的算法" });
   // One writing run, no planning run.

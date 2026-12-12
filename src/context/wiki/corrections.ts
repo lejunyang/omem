@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
-import { OWNER, scopeFor } from "../../core/users.ts";
+import { scopeFor } from "../../core/users.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { createRun, registerHandler, runUser } from "../../kernel/agent/run/runs.ts";
@@ -29,8 +29,8 @@ export function correctionLessons(app: App, spaceId: string) {
   return rows.length ? `## 本人指正过的错误\n\n${rows.map((r) => `- ${truncate(`${r.wrong.replace(/\s+/g, " ")} → ${r.right.replace(/\s+/g, " ")}`, 200)}`).join("\n")}` : "";
 }
 
-export function createCorrection(app: App, spaceId: string, input: z.input<typeof correctionInput>, opts: { userId?: string; parentId?: string | null; readable?: string[] | null; writable?: string[] | null } = {}) {
-  const userId = opts.userId ?? OWNER;
+export function createCorrection(app: App, spaceId: string, input: z.input<typeof correctionInput>, opts: { userId: string; parentId?: string | null; readable?: string[] | null; writable?: string[] | null }) {
+  const { userId } = opts;
   const allowed = scopeFor(app, userId, opts.readable ?? null);
   if ((allowed && !allowed.includes(spaceId)) || (opts.writable && !opts.writable.includes(spaceId)) || !can(app, userId, "wiki.write", spaceId) || findSpace(app, spaceId)?.kind === "worktree")
     throw new HttpError(403, `本次任务不能修改空间 ${spaceId} 的 Wiki`);

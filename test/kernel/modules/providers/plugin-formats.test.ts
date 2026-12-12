@@ -7,13 +7,13 @@ import "../../../../src/kernel/agent/jobs.ts";
 import { __testHandlers, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
-import { createApiToken, createUser } from "../../../../src/core/users.ts";
+import { createApiToken, createUser, personalSpaceId, updateUser } from "../../../../src/core/users.ts";
 import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { kindBrief, parserList, pickParser } from "../../../../src/kernel/modules/plugins/catalog/formats.ts";
 import { loadPlugins, manifestSchema, trustPlugin, untrustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { importDirectory, importFile, importText } from "../../../../src/context/sources/import.ts";
+import { importCapturedFile, importDirectory, importFile, importText } from "../../../../src/context/sources/import.ts";
 import { findSourceByUri, readSource, reindexSource, sourceOutline } from "../../../../src/context/sources/store.ts";
 import { pagesToCheck, runWikiUpkeep } from "../../../../src/context/wiki/upkeep.ts";
 import { readPage } from "../../../../src/context/wiki/store.ts";
@@ -96,6 +96,24 @@ it("limits hooks to declared permissions and spaces, and honors parser order", a
   expect(pickParser(parserList("demo", "owner"), ["scoped:lines"], "demo.jsonl", false)?.id).toBe("scoped:lines");
 });
 
+it("手动导入按调用者解析，自动采集按空间主人解析，账号停用后不借别人的配置", async () => {
+  const member = createUser(app, { id: "collector", name: "小陈" });
+  const space = personalSpaceId(member.id);
+  const users: string[] = [];
+  api.sourceParser({ id: "actor", label: "采集样例", match: { extensions: [".sample"] }, async parse(ctx) {
+    users.push(ctx.userId);
+    return { text: "测试材料" };
+  } });
+  const file = join(app.home, "record.sample");
+  writeFileSync(file, "example");
+  await importFile(app, space, file, { user: "owner", uri: "manual" });
+  await importCapturedFile(app, space, file, "captured");
+  expect(users).toEqual(["owner", member.id]);
+  updateUser(app, member.id, { disabled: true });
+  await expect(importCapturedFile(app, space, file, "disabled")).rejects.toThrow(/导入材料/);
+  expect(users).toHaveLength(2);
+});
+
 it("only takes over a built-in format explicitly, rejects invalid output before writing, and preserves record boundaries on rebuild", async () => {
   let end = 4;
   const text = ["a".repeat(1600), "b".repeat(1600), "inside", "last"].join("\n");
@@ -104,19 +122,19 @@ it("only takes over a built-in format explicitly, rejects invalid output before 
   } });
   const file = join(app.home, "note.md");
   writeFileSync(file, "# Note");
-  const saved = (await importFile(app, "personal", file))!;
+  const saved = (await importFile(app, "personal", file, { user: "owner" }))!;
   expect(readSource(app, saved.id).text).toBe("# Note");
   app.config.documents.parserOrder = ["fixture:table"];
-  expect((await importFile(app, "personal", file))!.status).toBe("updated");
+  expect((await importFile(app, "personal", file, { user: "owner" }))!.status).toBe("updated");
   const sections = sourceOutline(app, saved.id).sections;
   expect(sections.at(-1)?.line_end).toBe(4);
   expect(sections.some(s => s.line_end === 2 || s.line_end === 3)).toBe(false);
   reindexSource(app, saved.id);
   expect(sourceOutline(app, saved.id).sections).toEqual(sections);
   end = 5;
-  await expect(importFile(app, "personal", file, "bad.md")).rejects.toThrow("display 行号");
+  await expect(importFile(app, "personal", file, { user: "owner", uri: "bad.md" })).rejects.toThrow("display 行号");
   expect(findSourceByUri(app, "personal", "bad.md")).toBeFalsy();
-  await expect(importFile(app, "personal", file)).rejects.toThrow("display 行号");
+  await expect(importFile(app, "personal", file, { user: "owner" })).rejects.toThrow("display 行号");
   expect(readSource(app, saved.id).text).toBe(text);
   expect((await server.inject("/api/sources/parsers?space=personal")).json()).toContainEqual(expect.objectContaining({ id: "fixture:table", lastError: expect.stringContaining("display") }));
 });
@@ -166,7 +184,7 @@ it("saves on check timeout and keeps existing pages and records readable after u
   } finally { deadline.mockRestore(); }
   const file = join(app.home, "reload.jsonl");
   writeFileSync(file, payload);
-  const parsed = (await importFile(app, "personal", file))!;
+  const parsed = (await importFile(app, "personal", file, { user: "owner" }))!;
   const page = { page: "api/unloaded", title: "示例", summary: "说明", kind: "api-reference", body: "## 请求\n\n## 返回" };
   expect((await callTool(ctx, "write_page", page)).isError).toBe(false);
   untrustPlugin(app, "formats");
@@ -174,7 +192,7 @@ it("saves on check timeout and keeps existing pages and records readable after u
   expect(readPage(app, "personal", page.page).meta.kind).toBe("api-reference");
   expect((await callTool(ctx, "write_page", { ...page, body: "更新正文" })).isError).toBe(false);
   expect((await callTool(ctx, "write_page", { page: "api/new", title: "示例", summary: "新建", kind: "api-reference", body: "正文" })).isError).toBe(true);
-  await importFile(app, "personal", file);
+  await importFile(app, "personal", file, { user: "owner" });
   expect(readSource(app, parsed.id).text).toBe(payload);
   expect(readSource(app, parsed.id).source.meta.display).toBeUndefined();
 });

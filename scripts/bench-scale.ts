@@ -23,6 +23,7 @@ if (process.argv.includes("--directory-import")) {
   const { setTimeout: sleep } = await import("node:timers/promises");
   const { App } = await import("../src/core/app.ts");
   const { createSpace, ensurePersonalSpace } = await import("../src/core/spaces.ts");
+  const { fileParsers } = await import("../src/kernel/modules/plugins/catalog/formats.ts");
   const { syncDirectorySpace, syncDirectoryLocally } = await import("../src/context/sources/import.ts");
   const at = process.argv.indexOf("--files");
   const count = at >= 0 ? Number(process.argv[at + 1]) : 1200;
@@ -41,7 +42,7 @@ if (process.argv.includes("--directory-import")) {
     try {
       await sleep(10);
       const start = performance.now();
-      const report = await (isolated ? syncDirectorySpace(app, "example", undefined, "owner") : syncDirectoryLocally(app, "example"));
+      const report = await (isolated ? syncDirectorySpace(app, "example", undefined, "owner") : syncDirectoryLocally(app, "example", fileParsers(app, "example", "owner")));
       const ms = performance.now() - start;
       await sleep(10);
       results.push({ isolated, files: count, imported: report.created, ms: +ms.toFixed(1), maxEventLoopGapMs: +maxGap.toFixed(1), ticks });

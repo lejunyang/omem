@@ -7,7 +7,7 @@ import { fileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 import type { ParserInput } from "../../kernel/modules/plugins/types.ts";
 import type { ImportReport } from "./import.ts";
 
-export type ImportJob = { user?: string } & ({ kind: "sync"; spaceId: string } | { kind: "directory"; spaceId: string; dir: string });
+export type ImportJob = { user: string } & ({ kind: "sync"; spaceId: string } | { kind: "directory"; spaceId: string; dir: string });
 export type ImportMessage = { parse: { key: string; input: ParserInput } } | { event: AppEvent } | { progress: { done: number; total: number } } | { result: ImportReport } | { error: string };
 type Queue = { tail: Promise<unknown>; closed: boolean; cancel?: () => void };
 const queues = new WeakMap<App, Queue>();
@@ -34,7 +34,7 @@ function execute(app: App, queue: Queue, job: ImportJob, progress?: (done: numbe
   const file = new URL(import.meta.url.endsWith(".ts") ? "./import-worker.ts" : "./import-worker.js", import.meta.url);
   const child: ChildProcess = fork(fileURLToPath(file), [], { serialization: "advanced", execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
   const lifetime = new AbortController();
-  const parsers = fileParsers(app, job.spaceId, job.user ?? "owner", lifetime.signal);
+  const parsers = fileParsers(app, job.spaceId, job.user, lifetime.signal);
   const events: AppEvent[] = [];
   return new Promise((resolve, reject) => {
     let finished = false;

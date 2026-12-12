@@ -6,7 +6,7 @@ import { all, run } from "../../../core/db.ts";
 import { defaultBaseRef, defaultBaseRefAsync, git, gitAsync, resolveRef, submodules } from "../../../core/git.ts";
 import { findSpace, getSpace, updateSpace, type Space } from "../../../core/spaces.ts";
 import { fileParser, parseFileBytes } from "../import.ts";
-import { fileParsers, MAX_INPUT, type FileParsers } from "../../../kernel/modules/plugins/catalog/formats.ts";
+import { MAX_INPUT, type FileParsers } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { resolveCodeRefs } from "./callgraph.ts";
 import { deleteSource, upsertSource, type SourceKind } from "../store.ts";
@@ -179,7 +179,7 @@ export function baselineParserKey(app: App, list: FileParsers["list"]) {
  * Bring the space's index to its baseline commit. Runs in the import process (import-worker.ts),
  * like the directory sync it stands in for.
  */
-export async function syncBaselineLocally(app: App, spaceId: string, onProgress?: (done: number, total: number) => Promise<void>, opts: { force?: boolean; parsers?: FileParsers } = {}): Promise<BaselineReport> {
+export async function syncBaselineLocally(app: App, spaceId: string, opts: { parsers: FileParsers; force?: boolean }, onProgress?: (done: number, total: number) => Promise<void>): Promise<BaselineReport> {
   const space = getSpace(app, spaceId);
   const root = space.rootPath;
   if (!root || !existsSync(root) || !git(root, ["rev-parse", "--git-dir"]).ok) throw new HttpError(400, `空间 ${spaceId} 没有关联 Git 仓库`);
@@ -199,7 +199,7 @@ export async function syncBaselineLocally(app: App, spaceId: string, onProgress?
   const info = commitInfo(root, tip.commit);
   // Which submodules are checked out: one checked out since is read even when the commit stayed.
   const subKey = existsSync(join(git(root, ["rev-parse", "--show-toplevel"]).stdout.trim() || root, ".gitmodules")) ? submodules(root).map((m) => `${m.path}:${m.state === "missing" ? 0 : 1}`).join(",") : "";
-  const parsers = opts.parsers ?? fileParsers(app, spaceId, "owner");
+  const { parsers } = opts;
   const parserKey = baselineParserKey(app, parsers.list);
   if (!opts.force && prev?.mode === "baseline" && prev.ref === ref && prev.commit === tip.commit && (prev.subKey ?? "") === subKey && (prev.parserKey ?? "") === parserKey) {
     patchState(app, spaceId, { indexedAt: prev.indexedAt ?? now(), error: null, errorAt: null });

@@ -48,7 +48,7 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
         const file = join(dir, part.filename.replace(/[\\/]/g, "_"));
         await writeFile(file, await part.toBuffer());
         try {
-          const r = await importFile(app, space, file, part.filename, undefined, false, { mime: part.mimetype, user: who(req) });
+          const r = await importFile(app, space, file, { uri: part.filename, mime: part.mimetype, user: who(req) });
           results.push(r ? { name: part.filename, id: r.id, status: r.status } : { name: part.filename, error: "没有能读这种格式的解析器" });
         } catch (e) {
           results.push({ name: part.filename, error: (e as Error).message });

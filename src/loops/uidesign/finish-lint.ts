@@ -19,7 +19,6 @@ import { moduleConfig } from "../../kernel/modules/config.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { config } from "./module/data.ts";
 import { git } from "../../core/git.ts";
-import { OWNER } from "../../core/users.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import { fileKind } from "./check/scan.ts";
@@ -81,7 +80,7 @@ function holdsInARow(app: App, rootId: string, seq: number): number {
  * Check a task being finished. `worktrees`: where its commits are (a helper's own, else the work's).
  * Throws only on programming errors; Git or the spec failing lets the task through with a note.
  */
-export async function lintFinishedTask(app: App, opts: { rootId: string; runId: string; seq: number; worktrees: WorktreeRef[]; userId?: string }): Promise<FinishLint> {
+export async function lintFinishedTask(app: App, opts: { rootId: string; runId: string; seq: number; worktrees: WorktreeRef[]; userId: string }): Promise<FinishLint> {
   if (!moduleEnabled("uidesign") || !moduleConfig(app, "uidesign", config.schema).lintOnFinish) return NOTHING;
   const { rootId, runId, seq } = opts;
   // Spaces without a spec cost nothing: no Git, no files read.
@@ -128,7 +127,7 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
     // Several repositories: their files say which one (as the lint text of one call over several would).
     for (const f of one.result.findings) findings.push(roots.length > 1 ? { ...f, file: `${r.space}/${f.file}`, id: f.id.replace(/^src:/, `src:${r.space}/`) } : f);
   }
-  const by = opts.userId ?? OWNER;
+  const by = opts.userId;
   const specs = [...used].join(",");
   const base = { spaceId: space, runId, workId: rootId, taskSeq: seq, kind: "source" as const, target, spec: specs || null, by };
   if (!findings.length && unreadable.length && !files) {

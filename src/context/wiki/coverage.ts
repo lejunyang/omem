@@ -1,7 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { getSpace, listSpaces } from "../../core/spaces.ts";
-import { OWNER } from "../../core/users.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { effectiveLevel, levelSql } from "../sources/intake/attention.ts";
 import { citeCounts } from "../sources/links/cites.ts";
@@ -71,7 +70,7 @@ export function uncovered(app: App, spaceId: string, limit: number): Uncovered[]
 }
 
 /** Manual runs use the same candidates, retry window and per-space cap; autoOrganize gates nightly runs only. */
-export function runCoverage(app: App, opts: { spaceId?: string; userId?: string } = {}) {
+export function runCoverage(app: App, opts: { spaceId?: string; userId: string }) {
   const { nightly, perSpace } = app.config.wiki.coverage;
   const spaces = opts.spaceId ? [getSpace(app, opts.spaceId)] : listSpaces(app).filter((s) => s.settings.autoOrganize !== false);
   if (opts.spaceId && ['repo', 'worktree'].includes(spaces[0].kind)) throw new HttpError(400, "代码空间不运行重点文档补写");
@@ -83,7 +82,7 @@ export function runCoverage(app: App, opts: { spaceId?: string; userId?: string 
   const groups = new Map<string, string[]>();
   for (const doc of chosen) groups.set(doc.spaceId, [...(groups.get(doc.spaceId) ?? []), doc.sourceId]);
   return [...groups].map(([spaceId, sourceIds]) => tx(app.db, () => {
-    const generation = generateWiki(app, { spaceId, sourceIds, userId: opts.userId ?? OWNER, autoWrite: true,
+    const generation = generateWiki(app, { spaceId, sourceIds, userId: opts.userId, autoWrite: true,
       focus: "把这几份重点文档的内容写进 Wiki：已有讲这件事的页面就补进去并引用它，没有再建新页面。只规划这些材料涉及的内容。" });
     for (const id of sourceIds) run(app.db, "insert into wiki_coverage_tries(space_id,source_id,at,generation_id) values(?,?,?,?)", spaceId, id, now(), generation.id);
     return { spaceId, sourceIds, generationId: generation.id };

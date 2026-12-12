@@ -9,7 +9,7 @@ import { lineRoot } from "../../../kernel/agent/host/home.ts";
 import { scopeOf } from "../../../kernel/agent/run/run-scope.ts";
 import { adoptPending, listArchiveRules, moveSource, prepareArchive, queueArchive, REJUDGE, sourceRoute } from "./archive.ts";
 import { backfillDocLinks, chatsLinking, docLinksComplete, docTokens } from "../links/doc-links.ts";
-import { chatFacts } from "./chat-brief.ts";
+import { chatFacts, type Reader } from "./chat-brief.ts";
 import { getSource, sourceText } from "../store.ts";
 import { moveWorkFile } from "../work.ts";
 
@@ -133,7 +133,7 @@ function belongsTo(app: App, meta: Record<string, unknown>): Evidence["belongsTo
  * The facts the host knows about where these sources belong (nothing judged; empty parts left out).
  * Per source only indexed lookups; citations in items and memories are one pass for the whole set.
  */
-export function archiveEvidenceFor(app: App, ids: string[]): Map<string, Evidence> {
+export function archiveEvidenceFor(app: App, ids: string[], reader: Reader): Map<string, Evidence> {
   const cited = citationsFor(app, ids);
   const out = new Map<string, Evidence>();
   for (const id of ids) {
@@ -166,7 +166,7 @@ export function archiveEvidenceFor(app: App, ids: string[]): Map<string, Evidenc
     const owner = s.kind === "work" ? belongsTo(app, meta) : undefined;
     if (owner) e.belongsTo = owner;
     // Only what the chat is for and about; which space that is stays the archivist's call.
-    const chat = s.kind === "chat" ? chatFacts(app, s).facts : [];
+    const chat = s.kind === "chat" ? chatFacts(app, s, reader).facts : [];
     if (chat.length) e.chatProfile = chat.map((f) => ({ aspect: f.aspect, ...(f.topic ? { topic: f.topic } : {}), text: f.text, refs: f.refs.slice(0, 2) }));
     out.set(id, e);
   }
@@ -189,8 +189,8 @@ export function visibleEvidence(e: Evidence, spaces: string[] | null) {
   return result;
 }
 
-export function archiveEvidence(app: App, id: string): Evidence {
-  return archiveEvidenceFor(app, [id]).get(id)!;
+export function archiveEvidence(app: App, id: string, reader: Reader): Evidence {
+  return visibleEvidence(archiveEvidenceFor(app, [id], reader).get(id)!, reader.scope);
 }
 
 /**
@@ -207,12 +207,12 @@ function fingerprintOf(own: string, homes: Set<string>, cites: Iterable<string>,
   if (!c.length && !s.length && !k.length) return "";
   return JSON.stringify({ cites: c, sib: s, kb: k });
 }
-export function evidenceFingerprint(app: App, id: string, e: Evidence = archiveEvidence(app, id)): string {
+export function evidenceFingerprint(app: App, id: string, e: Evidence): string {
   const s = getSource(app, id);
   return fingerprintOf(s.spaceId, new Set(homeSpaces(app)), (e.citedBy ?? []).map((c) => c.space), (e.siblings ?? []).map((x) => x.space), e.wiki?.kbSpace);
 }
 /** Recorded when the archivist is handed a source: what it was judged with. */
-export function noteJudged(app: App, id: string, e?: Evidence) {
+export function noteJudged(app: App, id: string, e: Evidence) {
   run(app.db, "insert into archive_evidence(source_id, fingerprint, at) values(?,?,?) on conflict(source_id) do update set fingerprint = excluded.fingerprint, at = excluded.at", id, evidenceFingerprint(app, id, e), now());
 }
 
