@@ -1,6 +1,6 @@
-import { pairMergeSchema } from "./pair-doubles.ts";
-import { pairLookSchema } from "./pair-looks.ts";
-import { pairVerdictSchema } from "./pair-checks.ts";
+import { pairMergeSchema } from "../loops/chat/pair/pair-doubles.ts";
+import { pairLookSchema } from "../loops/chat/pair/pair-looks.ts";
+import { pairVerdictSchema } from "../loops/chat/pair/pair-checks.ts";
 import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
@@ -2437,7 +2437,7 @@ def({
   description: "Pair 双答合成交摘要：一致、只有一边有、矛盾、已核对、留给本人各几点。完整最终回答照常输出。",
   schema: pairMergeSchema,
   handler: async (ctx, a) => {
-    const { addPairMerge } = await import("./pair-doubles.ts");
+    const { addPairMerge } = await import("../loops/chat/pair/pair-doubles.ts");
     return addPairMerge(ctx, a);
   },
 });
@@ -2447,7 +2447,7 @@ def({
   description: "帮查的 Pair 读本轮工作进展：最近十条检索、已打开或引用的出处、计划和工具标题、已交的提醒。",
   schema: z.object({}),
   handler: async ctx => {
-    const { pairToolRecord, pairProgress } = await import("./pair-notes.ts");
+    const { pairToolRecord, pairProgress } = await import("../loops/chat/pair/pair-notes.ts");
     return JSON.stringify(pairProgress(ctx.app, pairToolRecord(ctx)));
   },
 });
@@ -2456,7 +2456,7 @@ def({
   description: "帮查的 Pair 交一条相关材料，写明出处和为什么相关。已看过的不再送，超出本轮上限会拒绝。",
   schema: z.object({ ref: z.string().min(1).max(500), why: z.string().trim().min(1).max(120), quote: z.string().max(200).optional() }),
   handler: async (ctx, a) => {
-    const { pairToolRecord, addPairNote } = await import("./pair-notes.ts");
+    const { pairToolRecord, addPairNote } = await import("../loops/chat/pair/pair-notes.ts");
     return addPairNote(ctx.app, pairToolRecord(ctx, "pair-scout"), a);
   },
 });
@@ -2466,8 +2466,8 @@ def({
   description: "检查的 Pair 一次交齐五项清单：yes/no/na。每个 no 写缺口、提问或出处依据与 must/minor；没有 no 就通过。",
   schema: pairVerdictSchema,
   handler: async (ctx, a) => {
-    const { pairToolRecord } = await import("./pair-notes.ts");
-    const { addPairVerdict } = await import("./pair-checks.ts");
+    const { pairToolRecord } = await import("../loops/chat/pair/pair-notes.ts");
+    const { addPairVerdict } = await import("../loops/chat/pair/pair-checks.ts");
     return addPairVerdict(ctx.app, pairToolRecord(ctx, "pair-checker"), ctx.runId!, a);
   },
 });
@@ -2476,7 +2476,7 @@ def({
   description: "Pair 盯着交一次进展结论：正常、具体建议或请本人定方向。拿不准交正常。",
   schema: pairLookSchema,
   handler: async (ctx, a) => {
-    const { pairToolRecord } = await import("./pair-notes.ts");
+    const { pairToolRecord } = await import("../loops/chat/pair/pair-notes.ts");
     const rec = pairToolRecord(ctx, "pair-watcher");
     return rec.look!(ctx.runId!, a);
   },

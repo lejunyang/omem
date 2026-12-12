@@ -1,4 +1,4 @@
-import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "./pair-scout.ts";
+import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../loops/chat/pair/pair-scout.ts";
 import "../search/asks-backfill.ts";
 import "../core/holidays.ts";
 import { logCleanupError, pruneSandboxTmp } from "./sandbox-tmp.ts";

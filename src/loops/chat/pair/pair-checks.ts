@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
-import { HttpError, newId, now } from "../core/util.ts";
+import type { App } from "../../../core/app.ts";
+import { all, one, run, tx } from "../../../core/db.ts";
+import { HttpError, newId, now } from "../../../core/util.ts";
 import type { PairRecord } from "./pair-notes.ts";
 
 export const pairVerdictSchema = z.object({ items: z.array(z.object({

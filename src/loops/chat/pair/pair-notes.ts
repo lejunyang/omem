@@ -1,15 +1,15 @@
 import { prunePairDoubles } from "./pair-doubles.ts";
 import { prunePairLooks, pairLooks, type PairLookInput } from "./pair-looks.ts";
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { HttpError, newId, now } from "../core/util.ts";
-import { OWNER } from "../core/users.ts";
-import { can } from "../auth/permissions.ts";
-import { requireReadable } from "../auth/visibility.ts";
-import { readPage } from "../wiki/store.ts";
-import { observeSearchRun } from "../search/search-log.ts";
-import { trackLiveProgress } from "./live-progress.ts";
-import { queueRunSteering } from "./steer.ts";
+import type { App } from "../../../core/app.ts";
+import { all, one, run } from "../../../core/db.ts";
+import { HttpError, newId, now } from "../../../core/util.ts";
+import { OWNER } from "../../../core/users.ts";
+import { can } from "../../../auth/permissions.ts";
+import { requireReadable } from "../../../auth/visibility.ts";
+import { readPage } from "../../../wiki/store.ts";
+import { observeSearchRun } from "../../../search/search-log.ts";
+import { trackLiveProgress } from "../../../agents/live-progress.ts";
+import { queueRunSteering } from "../../../agents/steer.ts";
 import { prunePairChecks } from "./pair-checks.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
 
@@ -112,7 +112,7 @@ export async function addPairNote(app: App, rec: PairRecord, input: { ref: strin
     rec.pending.push(queueRunSteering(app, rec.runId, text, () => {
       run(app.db, "update pair_notes set state='delivered',delivered_at=? where id=?", now(), id);
     }));
-    const { steerLiveTurn } = await import("./sessions.ts");
+    const { steerLiveTurn } = await import("../../../agents/sessions.ts");
     await steerLiveTurn(app, rec.conversationId);
   }
   return "已记下提醒；送达后会记送达时间，答完才到的留给补查。";
