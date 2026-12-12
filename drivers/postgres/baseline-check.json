@@ -156,6 +156,7 @@
     "preview_records",
     "profile_facts",
     "profile_proposals",
+    "proposals",
     "pull_aliases",
     "pulled_repositories",
     "quality_audits",
