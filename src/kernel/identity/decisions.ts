@@ -12,6 +12,7 @@ export type Decision =
   | { action: "settings.ai.edit"; ownerId: string }
   | { action: "tool.approve"; ownerId: string; runId: string | null; grantId?: string }
   | { action: "code.delegate"; ownerId: string; spaces: string[]; limited?: { capability: Capability; repo: string } }
+  | { action: "flow.gate-override"; itemId: string }
   | { action: "space.manage"; spaceId: string }
   | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" };
 
@@ -38,6 +39,11 @@ export function decisionMakers(app: App, decision: Decision): string[] {
     return [id];
   }
   const users = listUsers(app).filter(person);
+  if (decision.action === "flow.gate-override") {
+    // An instance-wide check can only be waived by its administrator, and only on a visible item.
+    const item = { kind: "item", id: decision.itemId } as const;
+    return users.filter(u => u.role === "owner" && can(app, u.id, "items.view", item) && can(app, u.id, "flows.operate", item)).map(u => u.id);
+  }
   if (decision.action === "space.manage") {
     const space = spaceHome(app, decision.spaceId);
     if (!space) return [];
