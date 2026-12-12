@@ -26,8 +26,8 @@ export function watchAI(app: App, worker: AI | null, userId: string):
   const rules = cfg.roleGroups[role] ? groupItems(app, cfg.roleGroups[role]) : scope?.groups.flatMap(g => g.items) ?? [];
   const ruleFor = (p: AgentProfile) => rules.find(i => i.profile === p.id && (!i.model || i.model === p.model) && (!i.effort || i.effort === p.effort));
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
-  if (named) candidates = cfg.roleGroups[role] ? groupProfiles(app, cfg.roleGroups[role]) : [resolveRunProfile(app, { actor: { role } })];
-  else if (scope?.use.length) candidates = scope.members.map(p => resolveRunProfile(app, { actor: { role }, profileId: p.profile, model: p.model, effort: p.effort }));
+  if (named) candidates = cfg.roleGroups[role] ? groupProfiles(app, cfg.roleGroups[role]) : [resolveRunProfile(app, { userId, actor: { role } })];
+  else if (scope?.use.length) candidates = scope.members.map(p => resolveRunProfile(app, { userId, actor: { role }, profileId: p.profile, model: p.model, effort: p.effort }));
   else {
     candidates = [...tiers.flat(), ...allProfiles(app.config), { ...own, model: worker?.model ?? undefined, effort: worker?.effort ?? undefined }];
     if (userId !== "owner" && cfg.members.order.length) candidates = memberRunOrder(app, scope).map(i => i.profile);
@@ -35,9 +35,9 @@ export function watchAI(app: App, worker: AI | null, userId: string):
   }
   candidates = candidates.filter(p => {
     const caps = backendCapabilities(p);
-    const tools = ["mcp", "shell-bridge"].includes(caps.omemAccess) || caps.where === "cloud" && !!cloudAccess(app, p).mode
+    const tools = ["mcp", "shell-bridge"].includes(caps.omemAccess) || caps.where === "cloud" && !!cloudAccess(app, p, undefined, userId).mode
       && ["pair_progress", "pair_look"].every(t => cfg.cloudTools.tools.some(name => name === t));
-    return inHours(ruleFor(p)?.hours, time) && tools && floor(p) && !policyReason(scope, p) && backendAvailable(p, app.home);
+    return inHours(ruleFor(p)?.hours, time) && tools && floor(p) && !policyReason(scope, p) && backendAvailable(p, app.home, app, userId);
   });
   if (!candidates.length) return { skip: "no-ai", reason: "没有符合角色和 AI 规则、且确认不低于工作轮档位的 AI" };
   let skip: "no-ai" | "capacity" | "quota" = "no-ai", reason = "候选 AI 当前不可用";
@@ -45,7 +45,7 @@ export function watchAI(app: App, worker: AI | null, userId: string):
     const use = !named && !scope?.use.length && userId !== "owner" ? memberRunOrder(app, scope).find(i => i.profile.id === candidate.id && i.profile.model === candidate.model && i.profile.effort === candidate.effort)?.use : undefined;
     const account = memberAccountPlan(app, userId, candidate, false, false, use);
     if (account.kind !== "ready") { reason = account.reason; continue; }
-    const p = queueProfileOf(app, account.profile);
+    const p = queueProfileOf(app, account.profile, userId);
     const pressure = quotaPressure(app, p);
     if (ruleFor(candidate)?.quota === "ok" && !pressure.known) { skip = "quota"; reason = "AI 规则要求额度明确充足，当前没有额度报数"; continue; }
     const quota = pressure.reason ?? outOfQuotaUntil(app, p) ?? dailyCapReached(app, p);

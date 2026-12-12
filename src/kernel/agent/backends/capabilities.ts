@@ -4,12 +4,13 @@ import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { one } from "../../../core/db.ts";
 import { commandDeclarations } from "../credentials/credential-registry.ts";
 import { doubaoFeatures } from "../../../adapters/backends/doubao/doubao-cli.ts";
-import { OWNER } from "../../../core/users.ts";
+type Profile = Pick<AgentProfile, "transport"> & Partial<AgentProfile>;
+type CommandScope = [] | [app: App, userId: string, readOnly?: boolean];
 type CloudCapability = { mode?: "header" | "url"; level?: number; commands: boolean };
 let cloudCapability: (app: App, profile: AgentProfile, userId: string) => CloudCapability = () => ({ commands: false });
 /** The cloud integration supplies user-specific state without loading its runtime into local backends. */
 export function registerCloudCapability(provider: typeof cloudCapability) { cloudCapability = provider; }
-export const backendCloudLevel = (app: App, profile: AgentProfile, userId = OWNER) => cloudCapability(app, profile, userId).level ?? 0;
+export const backendCloudLevel = (app: App, profile: AgentProfile, userId: string) => cloudCapability(app, profile, userId).level ?? 0;
 
 export type BackendCapabilities = {
   omemAccess: "mcp" | "shell-bridge" | "http" | "cloud-cli" | "none";
@@ -35,9 +36,10 @@ const transports = {
 } satisfies Record<AgentProfile["transport"], BackendCapabilities>;
 
 /** The Doubao CLI has omem's tools over MCP once it speaks ACP (`doubao acp serve`); older ones through the shell. */
-export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & Partial<AgentProfile>, app?: App, userId = OWNER): BackendCapabilities {
+export function backendCapabilities(profile: Profile, ...account: [] | [app: App, userId: string]): BackendCapabilities {
   if (profile.transport === "doubao-cli" && profile.command && doubaoFeatures({ command: profile.command, args: profile.args ?? [], peer: profile.peer }).acp) return { ...local, protectedCommands: false };
-  if (profile.transport === "doubao" && app) {
+  if (profile.transport === "doubao" && account.length) {
+    const [app, userId] = account;
     const access = cloudCapability(app, profile as AgentProfile, userId);
     if (access.mode) return { ...transports.doubao, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode };
   }
@@ -48,10 +50,11 @@ export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & P
 export const hasHostTools = (profile: AgentProfile) => !profile.peer && backendCapabilities(profile).localTools;
 
 /** Whether the backend can run this host's protected commands (another device's AI runs on that device's). */
-export const runsProtectedCommands = (profile: Pick<AgentProfile, "transport"> & Partial<AgentProfile>, app?: App, userId = OWNER, readOnly = false) => {
+export const runsProtectedCommands = (profile: Profile, ...scope: CommandScope) => {
   if (!profile.peer && backendCapabilities(profile).protectedCommands) return true;
-  if (!app || !readOnly || profile.transport !== "doubao" || !profile.cloudCommands || !profile.id) return false;
-  return cloudCapability(app, profile as AgentProfile, userId).commands;
+  if (!scope.length || profile.transport !== "doubao" || !profile.cloudCommands || !profile.id) return false;
+  const [app, userId, readOnly] = scope;
+  return !!readOnly && cloudCapability(app, profile as AgentProfile, userId).commands;
 };
 
 /**
@@ -70,8 +73,8 @@ export function prefersProtectedCommands(app: App, o: { classId?: string; situat
 }
 
 /** The backends that can run the protected commands first, each part in its own order. */
-export function protectedFirst<T extends AgentProfile>(list: T[], app?: App, userId = OWNER, readOnly = false): T[] {
-  const can = new Map(list.map(p => [p, runsProtectedCommands(p, app, userId, readOnly)]));
+export function protectedFirst<T extends AgentProfile>(list: T[], ...scope: CommandScope): T[] {
+  const can = new Map(list.map(p => [p, runsProtectedCommands(p, ...scope)]));
   return [...list.filter(p => can.get(p)), ...list.filter(p => !can.get(p))];
 }
 

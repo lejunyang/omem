@@ -85,7 +85,7 @@ export async function runPolicyDraft(ctx: RunContext) {
   const { app, run } = ctx;
   const { userId, spaceId } = draftEditor(app, run.id);
   if (run.output.askId) return;
-  const strong = groupPick(app, "strong", policyScope(app, run.kind), false, undefined, userId);
+  const strong = groupPick(app, "strong", userId, policyScope(app, run.kind));
   if (!strong) throw new HttpError(409, "强组在当前范围内没有可用的 AI，请在设置里检查强组");
   const backends = allProfiles(app.config).filter(p => backendAvailable(p, app.home, app, userId)).map(p => ({
     id: p.id, name: p.name, models: backendModels(app, p, userId), modelNames: userProbe(app, userId, p.id)?.modelNames,

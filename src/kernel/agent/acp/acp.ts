@@ -66,9 +66,10 @@ async function redetectModels(app: App, profile: AgentProfile, emitSetup: (e: Ag
   emitSetup({ type: "status", text: `${profile.name ?? profile.id} 这次没有列出指定的模型，先重新检测它的模型列表` });
   const entry: { at: number; done: Promise<ProbeInfo | null>; found?: boolean } = { at: Date.now(), done: Promise.resolve(null) };
   entry.done = (async (): Promise<ProbeInfo | null> => {
+    const { hostAccount } = await import("../../identity/space-jobs.ts");
     const { probeProfile, saveProbe, cachedProbe } = await import("../../../loops/improve/probe.ts");
     const before = cachedProbe(app, profile.id, userId);
-    const probe = await probeProfile({ ...profile, model: undefined, effort: undefined }, app);
+    const probe = await probeProfile({ ...profile, model: undefined, effort: undefined }, app, userId ?? hostAccount(app).userId);
     if (probe.error || !probe.models.length) return null;
     if (before && !before.error && probe.models.length < Math.ceil(distinctModels(before) * 0.8)) return null;
     saveProbe(app, profile.id, probe, userId);

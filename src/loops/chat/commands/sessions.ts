@@ -34,7 +34,7 @@ export const sessionCommands: Record<string, Command> = {
       releaseThreadSession(thread.id);
       archiveThread(app, thread.id);
       maybeSummarize(app, thread.id, 2);
-      const t = createThread(app, { spaceId: thread.spaceId, channel: thread.channel, key: thread.key, title: truncate(args.replace(/\s+/g, " "), 60), parentId: null, userId: inb.userId ?? OWNER, settings: freshSettings(thread) });
+      const t = createThread(app, { spaceId: thread.spaceId, channel: thread.channel, key: thread.key, title: truncate(args.replace(/\s+/g, " "), 60), parentId: null, userId: inb.userId ?? thread.userId, settings: freshSettings(thread) });
       return { thread: t, task: args, reply: `已开始新会话 ${t.id}。上一个会话 ${thread.id} 已归档，需要时 /resume ${thread.id}。` };
     },
   },
@@ -47,16 +47,16 @@ export const sessionCommands: Record<string, Command> = {
       if (inb.channel !== "lark" || !inb.chatId || !inb.openTopic) return "请在飞书群聊或机器人私聊的主界面发送 /topic 任务描述（群里需 @ 机器人）；其他渠道可用 /new 任务描述。";
       // Written with other commands (`/opus5.5 /topic`), it may open the topic without a task yet.
       if (!args && !chained) return "用法：/topic 任务描述";
-      const parsed = parseAiSpec(app, args, { userId: inb.userId });
+      const parsed = parseAiSpec(app, args, { userId: inb.userId ?? thread.userId });
       if (parsed.unknown) return parsed.unknown;
       const task = parsed.rest;
       if (!task && !chained) return "用法：/topic [AI] 任务描述";
-      if (parsed.ai) checkCommandPick(app, thread, inb.userId ?? OWNER, parsed.ai, false);
+      if (parsed.ai) checkCommandPick(app, thread, inb.userId ?? thread.userId, parsed.ai, false);
       const topic = await inb.openTopic();
       const key = `${inb.chatId}#${topic.topicId}`;
-      const t = createThread(app, { spaceId: thread.spaceId, channel: "lark", key, title: truncate(task.replace(/\s+/g, " "), 60), userId: inb.userId ?? OWNER,
+      const t = createThread(app, { spaceId: thread.spaceId, channel: "lark", key, title: truncate(task.replace(/\s+/g, " "), 60), userId: inb.userId ?? thread.userId,
         settings: { ...freshSettings(thread), isolatedTopic: true, lastMessageId: topic.messageId } });
-      if (parsed.ai || parsed.ambiguous) return applyAiSpec(app, t, inb.userId ?? OWNER, parsed, "topic");
+      if (parsed.ai || parsed.ambiguous) return applyAiSpec(app, t, inb.userId ?? thread.userId, parsed, "topic");
       return { thread: t, task, ...(task ? {} : { reply: "已开新话题，在话题里接着说要做什么。" }) };
     },
   },
@@ -89,7 +89,7 @@ export const sessionCommands: Record<string, Command> = {
     help: "停止本会话正在运行和排队的任务",
     run: async ({ app, thread, inb }) => {
       const { isTurnAuthor, turnPerson } = await import("../../../kernel/agent/session/turn-others.ts");
-      const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId ?? OWNER;
+      const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId ?? thread.userId;
       const lane = runsInLane(app, thread.id);
       const paired = !inb.asker && !inb.speaker && person !== OWNER && stopPair(app, thread.id, person);
       const count = person === OWNER && !inb.speaker ? stopConversationRuns(app, thread.id) : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)))
@@ -101,8 +101,8 @@ export const sessionCommands: Record<string, Command> = {
   sessions: {
     usage: "/sessions [关键词]",
     help: "最近的会话（含其他群和渠道）",
-    run: ({ app, args, inb }) => {
-      const list = listThreads(app, { query: args || undefined, limit: 12, includeArchived: !!args, userId: inb.userId ?? OWNER });
+    run: ({ app, thread, args, inb }) => {
+      const list = listThreads(app, { query: args || undefined, limit: 12, includeArchived: !!args, userId: inb.userId ?? thread.userId });
       return list.length ? list.map((t) => describeThread(t, app.config.timezone)).join("\n") : "没有找到会话。";
     },
   },
@@ -166,7 +166,7 @@ export const sessionCommands: Record<string, Command> = {
       if (!id) return `当前空间：${thread.spaceId}\n可选：${listSpaces(app).map((s) => s.id).join(", ")}`;
       if (thread.settings.conversationReview) return refuse("复盘对话保存在个人空间；写知识时可明确指定领域空间。");
       if (!findSpace(app, id)) return refuse(`没有空间 ${id}。可选：${listSpaces(app).map((s) => s.id).join(", ")}`);
-      const allowed = accessibleSpaces(app, inb.userId ?? OWNER);
+      const allowed = accessibleSpaces(app, inb.userId ?? thread.userId);
       if (allowed && !allowed.includes(id)) return refuse(`你不能访问空间 ${id}。`);
       updateThread(app, thread.id, { spaceId: id });
       if (thread.key) setChatSettings(app, thread.channel, chatKey(thread), { spaceId: id });

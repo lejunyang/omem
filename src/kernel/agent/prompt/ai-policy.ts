@@ -11,7 +11,6 @@ import { excluded, hasRoom, limitOf, pressureRank, usedOf } from "../backends/ca
 import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamilies, normalizeProgram } from "../backends/backend-names.ts";
 import { pairedIn } from "../../peers/peers.ts";
 import { userProbe } from "../../../loops/improve/probe.ts";
-import { hostAccount } from "../../identity/space-jobs.ts";
 import { modelFamily } from "../backends/families.ts";
 import { quotaPressure, quotaView } from "../accounts/quota.ts";
 import { runClass, runClasses, type RunClass } from "../run/run-classes.ts";
@@ -84,7 +83,7 @@ export function groupProfiles(app: Pick<App, "config">, id: string): AgentProfil
  * only while its account's quota is known and not under pressure, and then before the others. `spread`: among items equally usable,
  * the one with the most free slots goes first (ties keep the owner's order), so busy ones hand over to the others.
  */
-export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false, userId?: string) {
+export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false, userId: string) {
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
   const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
   return itemProfiles(items, profiles).map(({ p, item, index }) => {
@@ -98,13 +97,13 @@ export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentPr
  * A role set to run on a group (`agents.roleGroups`): the group's items in the order to try them now,
  * the usable ones only; empty when the role has none or none is usable (the role's own backend then).
  */
-export function roleGroupProfiles(app: App, role: string, userId?: string): AgentProfile[] {
+export function roleGroupProfiles(app: App, role: string, userId: string): AgentProfile[] {
   const id = app.config.agents.roleGroups?.[role];
   if (!id) return [];
   const group = app.config.agents.groups.find(g => g.id === id);
   return profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread, userId).filter(x => x.available).map(x => x.p);
 }
-export function groupPick(app: App, id: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean, userId?: string): PickAI | undefined {
+export function groupPick(app: App, id: string, userId: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean): PickAI | undefined {
   const group = app.config.agents.groups.find(g => g.name === id || g.id === id);
   const found = profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread, userId).find(x => (x.available || includeUnavailable) && !policyReason(scope, x.p) && (!accepts || accepts(x.p)));
   return found && pickOf(found.p);
@@ -150,7 +149,7 @@ export function policyReason(scope: PolicyScope | undefined, p: PolicyAI): strin
   if (blocked) return blocked.rule + " 不用 " + blocked.selector;
   if (scope.use.length && !scope.members.some(m => sameAI(m, p))) return runClasses[scope.classId].name + " 只用 " + scope.use.join("、");
 }
-export function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false, userId?: string) {
+export function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false, userId: string) {
   if (!scope || (!scope.use.length && !scope.deny.length)) return options;
   const catalog = allProfiles(app.config);
   const spreads = (id: string) => !!app.config.agents.groups.find(g => g.id === id)?.spread;
@@ -191,8 +190,7 @@ export function validatePolicy(app: Pick<App, "config">, policy: Policy, groups 
  * rule matches, the key a `key:` rule matches, the models known without asking the backend (its default,
  * a key's models, the last detection), and the command words it answers to besides its own aliases.
  */
-export function policyBackends(app: App, viewer?: string) {
-  const userId = viewer ?? hostAccount(app).userId;
+export function policyBackends(app: App, userId: string) {
   const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
   const keys = new Map(app.config.ai.providers.map(p => [p.id, p.name || p.id]));
   return allProfiles(app.config).map(p => {

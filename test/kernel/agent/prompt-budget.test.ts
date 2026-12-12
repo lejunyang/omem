@@ -218,8 +218,8 @@ it("bounds the HTTP instructions for each cloud role including every allowed too
   const probe = await probeCloud(app, "doubao", async (_app, _p, req) => {
     const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
     return { text: fakeCloudReceipt(app, nonce, "header"), agent: "test", stopReason: "end_turn" };
-  });
-  confirmProbe(app, "doubao", probe.id);
+  }, "owner");
+  confirmProbe(app, "doubao", probe.id, "owner");
   // 实测 2026-11-25：补充部分推送的说明后，助手的 HTTP 指令为 1796 / 1698 字符。
   const http = { assistant: [1849, 1698], gatekeeper: [2381, 2328], summarizer: [1919, 1866], "replay-judge": [2510, 2457], "mention-triage": [2310, 2257] } as const;
   for (const role of Object.keys(http) as (keyof typeof http)[]) {

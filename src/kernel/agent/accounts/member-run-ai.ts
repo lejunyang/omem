@@ -30,7 +30,7 @@ export function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p: Agent
   });
 }
 
-function available(app: App, p: AgentProfile, userId?: string) {
+function available(app: App, p: AgentProfile, userId: string) {
   return backendAvailable(p, app.home, app, userId) && !excluded(app, p) && hasRoom(app, p) && !downReason(app, p) && !quotaAvoid(app, p);
 }
 

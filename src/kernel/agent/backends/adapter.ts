@@ -2,6 +2,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { promisify } from "node:util";
 import type { App } from "../../../core/app.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { adapterPackage, adapterPrefix, installedAdapter } from "../../peers/peer-inspect.ts";
 import { HttpError } from "../../../core/util.ts";
 import { forgetAvailability } from "./availability.ts";
@@ -40,7 +41,7 @@ const registry = async () => {
 /** A catalog backend with an npm package, whatever its install state. */
 function npmBackend(app: App, id: string) {
   const entry = catalogEntry(id);
-  const profile = listAgentProfiles(app).find((p) => p.id === id);
+  const profile = listAgentProfiles(app, hostAccount(app).userId).find((p) => p.id === id);
   if (!entry?.npm || !profile || profile.command !== entry.command) throw new HttpError(400, `${id} 不是目录里带 npm 包的后端`);
   return { entry, profile, npmName: entry.npm };
 }
@@ -255,7 +256,7 @@ export async function adapterStatus(app: App, id: string): Promise<AdapterStatus
 
 /** After an install or upgrade: what is there now, and a fresh probe when the version changed. */
 async function settle(app: App, id: string, job: AdapterJob, code: number, want: string | undefined) {
-  const profile = listAgentProfiles(app).find((p) => p.id === id);
+  const profile = listAgentProfiles(app, hostAccount(app).userId).find((p) => p.id === id);
   const found = profile ? adapterPackage(profile) : null;
   job.after = found?.via === "installed" ? found.version : null;
   const there = !!profile && commandExists(profile.command);
@@ -273,7 +274,7 @@ async function settle(app: App, id: string, job: AdapterJob, code: number, want:
     job.message = "osdk 加不了新命令：有别的 osdk 命令正在运行（Windows 上它们共用一个程序文件，比如开着的 omem peer open）。停掉它们后再装，或在终端里用 npm i -g 装";
   }
   if (job.ok && profile && job.after !== job.before) {
-    job.probe = await probeProfile(profile, app);
+    job.probe = await probeProfile(profile, app, hostAccount(app).userId);
     if (!job.probe.error) saveProbe(app, id, job.probe);
   }
 }

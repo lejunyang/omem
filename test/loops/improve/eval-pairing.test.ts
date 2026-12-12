@@ -199,7 +199,7 @@ describe("evaluation scouts over fake ACP", () => {
     expect(parseConfig("pairing=off")).toEqual({ label: "", pairing: { mode: "off" } });
     expect(() => parseConfig("pairing=check")).toThrow(/off 或 scout/);
     expect(() => parseConfig("pairing=off;pair-ai=fake")).toThrow(/只用于/);
-    expect(() => resolveConfigs(app, [{ label: "", pairing: { mode: "scout", ai: { profile: "missing" } } }])).toThrow(/没有这个帮查后端/);
+    expect(() => resolveConfigs(app, [{ label: "", pairing: { mode: "scout", ai: { profile: "missing" } } }], "owner")).toThrow(/没有这个帮查后端/);
     const rejected = await server.inject({ method: "POST", url: "/api/evals/runs", payload: { caseIds: [caseId], configs: [{ pairing: { mode: "check" } }] } });
     expect(rejected.statusCode).toBe(400);
   });

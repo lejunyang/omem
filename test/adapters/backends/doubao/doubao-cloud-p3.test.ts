@@ -86,11 +86,11 @@ it.skipIf(!hasGit).each(["", "missing npx", "missing git", "missing node", "miss
       if (issue === "session error") throw new Error("sandbox stopped");
     }
     return { text: "完成 L3（模型自报）", agent: "test", stopReason: "end_turn" };
-  });
+  }, "owner");
   expect(probe.level, probe.reason).toBe(["missing git", "missing node", "missing cli", "wrong identity"].includes(issue) ? 1 : issue ? 2 : 3);
   expect(probe.git?.ok ?? false).toBe(!issue);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(before);
-  if (!issue) { confirmProbe(f.app, profile.id, probe.id); expect(probe.confirmation).toContain("推到 origin 仍由本人确认"); }
+  if (!issue) { confirmProbe(f.app, profile.id, probe.id, "owner"); expect(probe.confirmation).toContain("推到 origin 仍由本人确认"); }
   if (sent) {
     expect(existsSync(sent.exchange.path)).toBe(false);
     expect(existsSync(sent.exchange.workspace)).toBe(false);
@@ -103,9 +103,9 @@ async function promote(f: Awaited<ReturnType<typeof fixture>>) {
     if (req.prompt.includes("/challenge/")) await receipts(f.app, req.prompt);
     else await pushProbe(f, req.prompt);
     return { text: "", agent: "test", stopReason: "end_turn" };
-  });
+  }, "owner");
   expect(result.level, result.reason).toBe(3);
-  confirmProbe(f.app, profile.id, result.id);
+  confirmProbe(f.app, profile.id, result.id, "owner");
 }
 const context = (f: Awaited<ReturnType<typeof fixture>>, role = "coder") => ({ app: f.app, actor: "agent" as const, runId: f.id,
   userId: "owner", spaceId: "repo", spaces: ["repo"], writable: role === "coder" ? ["repo"] : [], role, tools: new Set(["read_source", "submit_review"]) });
@@ -361,16 +361,16 @@ it.skipIf(!hasGit)("routes only confirmed L3 single-repository coding and review
   const f = await fixture(); await promote(f);
   expect(doubaoAllowedClasses(profile, 3)).toEqual(expect.arrayContaining(["coding", "review"]));
   expect(doubaoAllowedClasses({ allowClasses: ["chat"] }, 3)).toEqual(["chat"]);
-  expect(backendEligibilityReason(f.app, profile, { classId: "coding", repositoryCount: 1 })).toBeUndefined();
-  expect(backendEligibilityReason(f.app, { ...profile, allowClasses: ["chat"] }, { classId: "coding" })).toContain("允许类别");
-  expect(backendEligibilityReason(f.app, profile, { classId: "review", repositoryCount: 2 })).toContain("多仓库");
+  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "coding", repositoryCount: 1 })).toBeUndefined();
+  expect(backendEligibilityReason(f.app, { ...profile, allowClasses: ["chat"] }, { userId: "owner", classId: "coding" })).toContain("允许类别");
+  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "review", repositoryCount: 2 })).toContain("多仓库");
   const scope = policyScope(f.app, "code", "coder");
-  const choose = () => chooseAI(f.app, { scope, runId: f.id, scene: "tasks", task: "实现功能", who: "coder", current: profile });
+  const choose = () => chooseAI(f.app, { userId: "owner", scope, runId: f.id, scene: "tasks", task: "实现功能", who: "coder", current: profile });
   f.app.config.agents.routing.automatic = false;
   f.app.config.agents.default = profile.id;
   expect((await choose())?.order[0]?.id).toBe(profile.id);
   f.app.config.agents.cloudTools.git = false;
-  expect(backendEligibilityReason(f.app, profile, { classId: "review" })).toContain("cloudTools.git");
+  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "review" })).toContain("cloudTools.git");
   expect((await choose())?.order[0]?.id).not.toBe(profile.id);
   f.app.config.agents.cloudTools.git = true;
   const wt = (getRun(f.app, f.id).output.worktrees as { space: string }[])[0];
@@ -378,8 +378,8 @@ it.skipIf(!hasGit)("routes only confirmed L3 single-repository coding and review
   expect((await choose())?.order[0]?.id).not.toBe(profile.id);
   setRunOutput(f.app, f.id, { worktrees: [wt] });
   for (const id of ["a", "b", "c"]) cloudFailure(f.app, profile, "owner", id, "Git 往返失败");
-  expect(cloudLevel(f.app, profile)).toBe(2);
-  expect(backendEligibilityReason(f.app, profile, { classId: "coding" })).toContain("L3");
+  expect(cloudLevel(f.app, profile, "owner")).toBe(2);
+  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "coding" })).toContain("L3");
   expect((await choose())?.order[0]?.id).not.toBe(profile.id);
 }, 60000);
 
@@ -463,7 +463,7 @@ it.skipIf(!hasGit)("probes L3 through two fake OpenAPI sessions and host Git cal
     if (prompt.includes("/challenge/")) await receipts(f.app, prompt);
     else await pushProbe(f, prompt);
   });
-  const result = await probeCloud(f.app, profile.id);
+  const result = await probeCloud(f.app, profile.id, undefined, "owner");
   expect(created()).toBe(2);
   expect(result, result.reason).toMatchObject({ level: 3, git: { ok: true, author: "omem-probe <probe@example.com>" } });
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);

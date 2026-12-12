@@ -6,6 +6,7 @@ import { HttpError } from "../../../core/util.ts";
 import { adapterJob, startTask, type AdapterJob } from "./adapter.ts";
 import { forgetAvailability } from "./availability.ts";
 import { fetchRegistry, installRegistryBinary, platformKey, type RegistryAgent } from "./catalog.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { probeProfile, saveProbe } from "../../../loops/improve/probe.ts";
 
 /**
@@ -146,7 +147,7 @@ export async function upgradeRegistryAgent(app: App, id: string) {
     if (src.kind !== "download") return;
     pruneVersions(app, src.registryId, [agent.version, src.version]);
     const profile = app.config.agents.profiles.find((p) => p.id === id)!;
-    job.probe = await probeProfile(profile, app);
+    job.probe = await probeProfile(profile, app, hostAccount(app).userId);
     if (!job.probe.error) saveProbe(app, id, job.probe);
   });
 }

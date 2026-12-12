@@ -212,8 +212,9 @@ export function nameRunModels(app: Pick<App, "db">, names: Record<string, string
   return changed;
 }
 
-/** What a run on this profile can choose from: its user's own account's probe when it runs with one (falling back to the machine's). */
-export function probeFor(app: App, p: AgentProfile): ProbeInfo | null {
+/** Local backends may share the installed catalog. A cloud grant has its own model list. */
+export function probeFor(app: App, p: AgentProfile, userId?: string): ProbeInfo | null {
+  if (p.transport === "doubao") return userId ? cachedProbe(app, p.id, userId === OWNER ? undefined : userId) : null;
   const a = accountOf(p);
   return (a ? cachedProbe(app, p.id, a.userId) : null) ?? cachedProbe(app, p.id);
 }
@@ -242,19 +243,20 @@ export function userProbe(app: App, userId: string | undefined, profileId: strin
 export async function probeAccount(app: App, userId: string, backend: string) {
   const { accountProfiles } = await import("../../kernel/agent/accounts/accounts.ts");
   for (const p of accountProfiles(app, userId, backend)) {
-    const probe = await probeProfile(p, app);
+    const probe = await probeProfile(p, app, userId);
     if (!probe.error) saveProbe(app, p.id, probe, userId);
   }
 }
 
 /** Probe a profile now (spawns the CLI briefly). */
-export async function probeProfile(profile: AgentProfile, app?: App, userId = OWNER): Promise<ProbeInfo> {
+export async function probeProfile(profile: AgentProfile, ...account: [] | [app: App, userId: string]): Promise<ProbeInfo> {
   try {
+    const [app, userId] = account;
     return app ? await withNetworkPolicy(app, profile, {}, (p, signal) => probeOn(p, app, signal, userId)) : await probeOn(profile);
   } catch (e) { return { at: new Date().toISOString(), agent: profile.command, models: [], efforts: [], error: (e as Error).message.slice(0, 300) }; }
 }
 
-async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, userId = OWNER): Promise<ProbeInfo> {
+async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, userId?: string): Promise<ProbeInfo> {
   // A third party's key: its models are the key's (config.ts keyedProfiles), not what the agent lists for its
   // vendor, and each model's thinking levels are what the key's listing says (Ark: `effort.supported_levels`).
   // Nothing to start. A model the listing says nothing about (an endpoint ID) gets none: the provider's default.
@@ -273,7 +275,7 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, u
       ...(profile.keyModels.length ? {} : { error: "这个 key 还没有可用的模型：到 API key 页点“检查”读模型列表，或手动添加模型" }) };
   }
   if (profile.transport === "doubao") {
-    const credential = app && await doubaoRunCredential(app, userId, profile, signal);
+    const credential = app && userId && await doubaoRunCredential(app, userId, profile, signal);
     if (!app || !credential) return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: [], efforts: [], error: "重新授权豆包：账号页或 omem doubao auth" };
     const models = await doubaoModels(app.home, credential, undefined, signal, doubaoCliModelSource(app));
     const effortsByModel = Object.fromEntries(models.map(m => [m.id, m.reasoning_efforts]));

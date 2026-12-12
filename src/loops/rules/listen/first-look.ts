@@ -104,7 +104,7 @@ export function unfinishedText(o: Outcome) {
 
 // ------------------------------------------------------------------ the AI
 
-export const firstLookAI = (app: App) => quickRoleAI(app, "first-look");
+export const firstLookAI = (app: App, userId: string) => quickRoleAI(app, "first-look", userId);
 
 // ------------------------------------------------------------------ the run
 
@@ -167,7 +167,7 @@ async function look(ctx: RunContext, input: FirstLookInput, messages: LookMessag
   ctx.signal.addEventListener("abort", stop, { once: true });
   const timer = setTimeout(stop, budgetMs);
   try {
-    const ai = await firstLookAI(app);
+    const ai = await firstLookAI(app, input.userId);
     ctx.event("status", { text: `帮你回复：${ai.why}` });
     const { runRole } = await import("../../../kernel/agent/run/runner.ts");
     const res = await runRole(app, { role: "first-look", task: lookTask(input, messages, results, lookContext(app, input, messages, r.spaceId ?? "personal")), runId: r.id, spaceId: r.spaceId ?? "personal", ...(input.spaces !== undefined ? { spaces: input.spaces } : {}), signal: controller.signal, userId: input.userId, profileId: ai.profileId, model: ai.model, effort: ai.effort, onEvent: (e) => ctx.event(e.type, e) });

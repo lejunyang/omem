@@ -108,17 +108,17 @@ it("keeps a non-rule owner's available model and effort exactly as recorded", as
   const execution = { ...oldExecution, model: "current-model", reason: "本人在对话里指定" };
   const next = await click(app, { execution });
   expect(next.input.execution).toEqual(execution);
-  expect(validateExecution(app, next.input.execution as Execution)).toEqual(execution);
+  expect(validateExecution(app, next.input.execution as Execution, "owner")).toEqual(execution);
 });
 
 it("drops an unavailable model and effort on continuation and records why instead of failing validation", async () => {
   const app = fixture(), next = await click(app, { execution: { ...oldExecution, reason: "本人在对话里指定" } });
   expect(next.input.execution).toEqual({ profile: "first", source: "user", reason: "本人在对话里指定" });
-  expect(() => validateExecution(app, next.input.execution as Execution)).not.toThrow();
+  expect(() => validateExecution(app, next.input.execution as Execution, "owner")).not.toThrow();
   const events = all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'status'", next.id);
   expect(events).toHaveLength(1);
   expect(JSON.parse(events[0].data).text).toContain("原指定模型 old-model 已不在 first 的检测结果中");
-  expect(() => validateExecution(app, oldExecution)).toThrow(/检测结果/);
+  expect(() => validateExecution(app, oldExecution, "owner")).toThrow(/检测结果/);
 });
 
 it("also drops a current rule model removed after the rule was saved", async () => {
@@ -126,16 +126,16 @@ it("also drops a current rule model removed after the rule was saved", async () 
   saveProbe(app, "first", { at: new Date().toISOString(), agent: "first", models: ["new-model"], efforts: [] });
   const next = await click(app, { rule: { id: rule.id }, execution: oldExecution });
   expect(next.input.execution).toEqual({ profile: "first", source: "user", reason: "规则「当前规则」指定" });
-  expect(() => validateExecution(app, next.input.execution as Execution)).not.toThrow();
+  expect(() => validateExecution(app, next.input.execution as Execution, "owner")).not.toThrow();
 });
 
 it("does not treat an empty detection result or a missing backend as a removed model", async () => {
   const app = fixture();
   saveProbe(app, "first", { at: new Date().toISOString(), agent: "first", models: [], efforts: [] });
-  expect(resumeExecution(app, oldExecution)).toEqual({ execution: oldExecution });
+  expect(resumeExecution(app, oldExecution, "owner")).toEqual({ execution: oldExecution });
   const missing = { ...oldExecution, profile: "missing" };
-  expect(resumeExecution(app, missing)).toEqual({ execution: missing });
-  expect(() => validateExecution(app, missing)).toThrow(/后端.*不可用/);
+  expect(resumeExecution(app, missing, "owner")).toEqual({ execution: missing });
+  expect(() => validateExecution(app, missing, "owner")).toThrow(/后端.*不可用/);
 });
 
 it("a card a rule's agent posted outside any conversation starts that agent again with the click, however late", async () => {

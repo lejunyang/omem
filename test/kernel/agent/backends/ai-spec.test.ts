@@ -52,7 +52,7 @@ it.each([
   ["/codex astra xhigh 帮我查一下", "codex", "gpt-6.12-astra", "xhigh", "帮我查一下"],
   ["/codex\nwrite a summary", "codex", undefined, undefined, "write a summary"],
 ])("解析 %s", (text, profile, model, effort, rest) => {
-  const r = parseAiSpec(app, text!);
+  const r = parseAiSpec(app, text!, { userId: "owner" });
   expect(r.rest).toBe(rest);
   expect(r.ai?.profile).toBe(profile);
   expect(r.ai?.model).toBe(model);
@@ -62,22 +62,22 @@ it("链接和后面的任务不算进模型名；整串模型 id 或换了顺序
   probe("antigravity", ["gemini-4-neon", "gemini-4-argon", "gemini-pro-orchestrator-neon", "gpt-oss-120b-medium"]);
   const task = "https://tenant.larkoffice.com/wiki/abc 补充一下这篇文档";
   for (const text of [`/agy gemini-4-neon ${task}`, `/agy gemini neon 4 ${task}`, `/gemini-4-neon ${task}`, `/gemini-neon-4 ${task}`, `/neon4 ${task}`, `/4neon ${task}`, `/neon 4 ${task}`, `/agy neon4 ${task}`]) {
-    expect(parseAiCommand(app, text)).toMatchObject({ spec: { ai: { profile: "antigravity", model: "gemini-4-neon" }, rest: task } });
+    expect(parseAiCommand(app, text, "owner")).toMatchObject({ spec: { ai: { profile: "antigravity", model: "gemini-4-neon" }, rest: task } });
   }
   // neon alone matches two models: ask which, keeping the task.
-  expect(parseAiCommand(app, `/agy neon ${task}`)).toMatchObject({ spec: { rest: task, ambiguous: [{ model: "gemini-4-neon" }, { model: "gemini-pro-orchestrator-neon" }] } });
-  expect(parseAiCommand(app, `/neon ${task}`)).toMatchObject({ spec: { rest: task, ambiguous: expect.any(Array) } });
-  expect(parseAiCommand(app, "/agy gemini-4-neon high https://tenant.larkoffice.com/x")).toMatchObject({ spec: { ai: { model: "gemini-4-neon", effort: "high" }, rest: "https://tenant.larkoffice.com/x" } });
+  expect(parseAiCommand(app, `/agy neon ${task}`, "owner")).toMatchObject({ spec: { rest: task, ambiguous: [{ model: "gemini-4-neon" }, { model: "gemini-pro-orchestrator-neon" }] } });
+  expect(parseAiCommand(app, `/neon ${task}`, "owner")).toMatchObject({ spec: { rest: task, ambiguous: expect.any(Array) } });
+  expect(parseAiCommand(app, "/agy gemini-4-neon high https://tenant.larkoffice.com/x", "owner")).toMatchObject({ spec: { ai: { model: "gemini-4-neon", effort: "high" }, rest: "https://tenant.larkoffice.com/x" } });
   // A model whose name ends like an effort is that model.
-  expect(parseAiSpec(app, "/agy gpt-oss-120b-medium").ai).toEqual({ profile: "antigravity", model: "gpt-oss-120b-medium" });
+  expect(parseAiSpec(app, "/agy gpt-oss-120b-medium", { userId: "owner" }).ai).toEqual({ profile: "antigravity", model: "gpt-oss-120b-medium" });
   // A mistyped model before a link is reported; English words that name no model too (the task goes on the next line).
-  expect(parseAiSpec(app, `/agy neonn ${task}`).unknown).toContain("找不到模型 neonn。");
-  expect(parseAiSpec(app, "/claude write a short summary").unknown).toContain("找不到模型 write a short summary");
-  expect(parseAiSpec(app, "/claude opus fix the parser")).toMatchObject({ ai: { model: "claude-opus-5-5" }, rest: "fix the parser" });
+  expect(parseAiSpec(app, `/agy neonn ${task}`, { userId: "owner" }).unknown).toContain("找不到模型 neonn。");
+  expect(parseAiSpec(app, "/claude write a short summary", { userId: "owner" }).unknown).toContain("找不到模型 write a short summary");
+  expect(parseAiSpec(app, "/claude opus fix the parser", { userId: "owner" })).toMatchObject({ ai: { model: "claude-opus-5-5" }, rest: "fix the parser" });
 });
 it("匹配方式可调：只写模型名的宽严、拼写纠正；几个后端同名时按本人选的", async () => {
   probe("antigravity", ["gemini-4-neon", "gemini-pro-orchestrator-g1-pro"]);
-  const pick = (text: string) => (parseAiCommand(app, text) as { spec: { ai?: { profile: string; model?: string } } } | null)?.spec.ai ?? null;
+  const pick = (text: string) => (parseAiCommand(app, text, "owner") as { spec: { ai?: { profile: string; model?: string } } } | null)?.spec.ai ?? null;
   // A word of one or two letters says too little by itself.
   expect(pick("/g1")).toBeNull();
   expect(pick("/agy g1")).toEqual({ profile: "antigravity", model: "gemini-pro-orchestrator-g1-pro" });
@@ -92,24 +92,24 @@ it("匹配方式可调：只写模型名的宽严、拼写纠正；几个后端�
   expect(pick("/gemini-4-neon")).toBeNull();
   match.bareModel = "prefix";
   match.typo = false;
-  expect(parseAiSpec(app, "/claudf opus5.5").ai).toBeUndefined();
+  expect(parseAiSpec(app, "/claudf opus5.5", { userId: "owner" }).ai).toBeUndefined();
   match.typo = true;
 
   // Gemini CLI also answers to "gemini", and has the same model.
   app.config.agents.profiles.push({ ...app.config.agents.profiles[0], id: "gemini" });
   probe("gemini", ["gemini-4-neon"]);
   const { commandConflicts } = await import("../../../../src/kernel/agent/prompt/ai-spec.ts");
-  expect(commandConflicts(app)).toEqual(expect.arrayContaining([
+  expect(commandConflicts(app, "owner")).toEqual(expect.arrayContaining([
     expect.objectContaining({ word: "gemini", kind: "backend", current: "antigravity" }),
     expect.objectContaining({ word: "gemini-4-neon", kind: "model" }),
   ]));
-  const modelNow = commandConflicts(app).find(c => c.word === "gemini-4-neon")!.current;
+  const modelNow = commandConflicts(app, "owner").find(c => c.word === "gemini-4-neon")!.current;
   const other = modelNow === "gemini" ? "antigravity" : "gemini";
   app.config.commands.prefer = { gemini: "gemini", "gemini-4-neon": other };
-  expect(parseAiSpec(app, "/gemini").ai?.profile).toBe("gemini");
+  expect(parseAiSpec(app, "/gemini", { userId: "owner" }).ai?.profile).toBe("gemini");
   expect(pick("/gemini-4-neon")).toEqual({ profile: other, model: "gemini-4-neon" });
-  expect(commandConflicts(app).find(c => c.word === "gemini")).toMatchObject({ current: "gemini", preferred: "gemini" });
-  expect(parseAiSpec(app, "/agy").ai?.profile).toBe("antigravity");
+  expect(commandConflicts(app, "owner").find(c => c.word === "gemini")).toMatchObject({ current: "gemini", preferred: "gemini" });
+  expect(parseAiSpec(app, "/agy", { userId: "owner" }).ai?.profile).toBe("antigravity");
   const { startServer } = await import("../../../../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
@@ -145,20 +145,20 @@ it("我的命令：/名字 换成代表的内容再执行，访客不展开；�
   } finally { await server.close(); }
 }, 60000);
 it("告知最新版本、唯一拼写修正和未知模型；陌生命令保留全文", () => {
-  expect(parseAiSpec(app, "codex astra").notes.join()).toContain("gpt-6.12-astra（最新的）");
-  expect(parseAiSpec(app, "/claudf opus5.5").notes).toContain("按 /claude 理解");
-  expect(parseAiSpec(app, "/claudee opus5.5").notes).toContain("按 /claude 理解");
-  expect(parseAiSpec(app, "/strange command")).toEqual({ notes: [], rest: "/strange command" });
-  expect(parseAiSpec(app, "/cc missing").unknown).toContain("claude-opus-5-5");
-  expect(parseAiSpec(app, "/强").group).toBe("strong");
+  expect(parseAiSpec(app, "codex astra", { userId: "owner" }).notes.join()).toContain("gpt-6.12-astra（最新的）");
+  expect(parseAiSpec(app, "/claudf opus5.5", { userId: "owner" }).notes).toContain("按 /claude 理解");
+  expect(parseAiSpec(app, "/claudee opus5.5", { userId: "owner" }).notes).toContain("按 /claude 理解");
+  expect(parseAiSpec(app, "/strange command", { userId: "owner" })).toEqual({ notes: [], rest: "/strange command" });
+  expect(parseAiSpec(app, "/cc missing", { userId: "owner" }).unknown).toContain("claude-opus-5-5");
+  expect(parseAiSpec(app, "/强", { userId: "owner" }).group).toBe("strong");
 });
 it("按 key 名、编号和接入点显示名选模型；不同型号请人选择", async () => {
   app.config.ai.providers.push({ id: "ark", name: "方舟", kind: "openai-compatible", baseUrl: "https://example.test", backends: ["codex"], models: ["ep-a", "ep-b"] });
   probe("codex@ark", ["ep-a", "ep-b"], { "ep-a": "Seed-Fast", "ep-b": "Seed-Pro" });
   for (const text of ["/codex 方舟 seed high", "/codex@ark seed", "/codex seed ark"]) {
-    expect(parseAiSpec(app, text).ambiguous?.map(p => [p.profile, p.model])).toEqual([["codex@ark", "ep-a"], ["codex@ark", "ep-b"]]);
+    expect(parseAiSpec(app, text, { userId: "owner" }).ambiguous?.map(p => [p.profile, p.model])).toEqual([["codex@ark", "ep-a"], ["codex@ark", "ep-b"]]);
   }
-  expect(parseAiSpec(app, "/codex fast").ai).toEqual({ profile: "codex@ark", model: "ep-a" });
+  expect(parseAiSpec(app, "/codex fast", { userId: "owner" }).ai).toEqual({ profile: "codex@ark", model: "ep-a" });
   await send("/codex 方舟 seed high 帮我查一下");
   const [q] = listAsks(app, { conversationId });
   await expect(answerAsk(app, q.id, { choice: 1, by: "another" })).rejects.toThrow("发起人");
@@ -182,11 +182,11 @@ it("单轮命令和相邻消息独立排队，也不被进行中的一轮拿走"
   expect(getThread(app, conversationId).settings).toMatchObject({ profile: "claude", model: "claude-opus-5-5", effort: "high", ownerNamedAi: true });
 });
 it("只写模型名也能选：/opus、/deepseek，限于命令本身", async () => {
-  expect(parseAiCommand(app, "/opus")).toMatchObject({ spec: { ai: { profile: "claude", model: "claude-opus-5-5" } } });
-  expect(parseAiCommand(app, "/opus5.5 high 查一下")).toMatchObject({ spec: { ai: { profile: "claude", model: "claude-opus-5-5", effort: "high" }, rest: "查一下" } });
-  expect(parseAiCommand(app, "/deepseek")).toMatchObject({ spec: { ai: { profile: "traex", model: "deepseek-v4.1-flash" } } });
-  expect(parseAiCommand(app, "/strange command")).toBeNull();
-  expect(parseAiSpec(app, "deep dive into the login page").ai).toBeUndefined();
+  expect(parseAiCommand(app, "/opus", "owner")).toMatchObject({ spec: { ai: { profile: "claude", model: "claude-opus-5-5" } } });
+  expect(parseAiCommand(app, "/opus5.5 high 查一下", "owner")).toMatchObject({ spec: { ai: { profile: "claude", model: "claude-opus-5-5", effort: "high" }, rest: "查一下" } });
+  expect(parseAiCommand(app, "/deepseek", "owner")).toMatchObject({ spec: { ai: { profile: "traex", model: "deepseek-v4.1-flash" } } });
+  expect(parseAiCommand(app, "/strange command", "owner")).toBeNull();
+  expect(parseAiSpec(app, "deep dive into the login page", { userId: "owner" }).ai).toBeUndefined();
   const r = await send("/opus");
   expect(r.reply).toContain("你在本会话将使用 claude · claude-opus-5-5");
   expect(getThread(app, conversationId).settings).toMatchObject({ profile: "claude", model: "claude-opus-5-5" });
@@ -248,7 +248,7 @@ it("自定义编号按启动命令文件名、目录程序和中文别名解析�
   const p = app.config.agents.profiles.find(p => p.id === "antigravity")!;
   Object.assign(p, { id: "antigravity-acp", name: "写作后端", command: "sample/bin/agy.cmd", aliases: ["谷歌"] });
   for (const token of ["agy", "antigravity", "gemini", "谷歌", "写作后端"]) {
-    expect(parseAiSpec(app, "/" + token).ai?.profile).toBe(p.id);
+    expect(parseAiSpec(app, "/" + token, { userId: "owner" }).ai?.profile).toBe(p.id);
   }
   p.command = "unavailable";
   p.source = "antigravity";
@@ -261,12 +261,12 @@ it("本机和设备同用 Claude 时给出其他入口，并可按设备名限�
   const p = app.config.agents.profiles.find(p => p.id === "claude")!;
   app.config.agents.profiles.push({ ...p, id: "remote-writer", peer: { id: "device-a", agent: "claude" } });
   savePeers(app, [{ id: "device-a", url: "https://example.test", addedAt: "2026-01-01", token: "", back: { token: "", since: "2026-01-01", name: "设备甲" } }]);
-  expect(parseAiSpec(app, "/claude")).toMatchObject({ ai: { profile: "claude" }, notes: [expect.stringContaining("/claude 设备甲")] });
+  expect(parseAiSpec(app, "/claude", { userId: "owner" })).toMatchObject({ ai: { profile: "claude" }, notes: [expect.stringContaining("/claude 设备甲")] });
   // The CLI fallback of the same program is not offered as another choice, and can still be named.
   app.config.agents.profiles.push({ ...p, id: "claude-cli", transport: "claude-cli", source: "claude" });
-  expect(parseAiSpec(app, "/claude").notes.join()).not.toContain("claude-cli");
-  expect(parseAiSpec(app, "/claude-cli").ai?.profile).toBe("claude-cli");
-  for (const word of ["设备甲", "device-a"]) expect(parseAiSpec(app, "/claude " + word).ai?.profile).toBe("remote-writer");
+  expect(parseAiSpec(app, "/claude", { userId: "owner" }).notes.join()).not.toContain("claude-cli");
+  expect(parseAiSpec(app, "/claude-cli", { userId: "owner" }).ai?.profile).toBe("claude-cli");
+  for (const word of ["设备甲", "device-a"]) expect(parseAiSpec(app, "/claude " + word, { userId: "owner" }).ai?.profile).toBe("remote-writer");
   // It runs through this machine's own runtime: that program's name is not a name for it.
   const { automaticNames } = await import("../../../../src/kernel/agent/backends/backend-names.ts");
   expect(automaticNames(app.config.agents.profiles.find(p => p.id === "remote-writer")!, "设备甲")).not.toContain("node");
@@ -290,7 +290,7 @@ it("设置保存别名和组名时检查命令、组与其他后端，拒绝后�
       expect(res.statusCode).toBe(400);
       expect(res.body).toContain("重名");
     }
-    expect(parseAiSpec(app, "/谷歌").ai?.profile).toBe("antigravity");
+    expect(parseAiSpec(app, "/谷歌", { userId: "owner" }).ai?.profile).toBe("antigravity");
     // The settings page names backends in rules by these, and shows the words each answers to by itself.
     const { backends } = (await server.inject({ method: "GET", url: "/api/ai/policy" })).json() as { backends: { id: string; program: string; names: string[] }[] };
     expect(backends.find(b => b.id === "antigravity")).toMatchObject({ program: "antigravity", names: expect.arrayContaining(["agy", "gemini"]) });

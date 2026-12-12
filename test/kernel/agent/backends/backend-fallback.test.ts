@@ -75,8 +75,8 @@ it.each([true, false])("skips text-only profiles for item upkeep (cloud primary 
   const probe = await probeCloud(app, "cloud", async (_app, _p, req) => {
     const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
     return { text: fakeCloudReceipt(app, nonce, "header"), agent: "test", stopReason: "end_turn" };
-  });
-  confirmProbe(app, "cloud", probe.id);
+  }, "owner");
+  confirmProbe(app, "cloud", probe.id, "owner");
   const runId = createRun(app, { userId: "owner", kind: "ask", title: "复核事项" }).id;
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "item-follow", spaceId: "personal", runId, task: "复核事项", onEvent: e => events.push(e) });
@@ -126,8 +126,8 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
   saveDoubaoToken(app.home, { appId: "fake", accessToken: "fake-token", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
   const probe = await probeCloud(app, "cloud", async (_app, _profile, req) => ({
     text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "test", stopReason: "end_turn",
-  }));
-  confirmProbe(app, "cloud", probe.id);
+  }), "owner");
+  confirmProbe(app, "cloud", probe.id, "owner");
   const calls: string[] = [];
   const fake = vi.spyOn(doubao, "runDoubao").mockImplementation(async (profile, req) => {
     calls.push(profile.id);

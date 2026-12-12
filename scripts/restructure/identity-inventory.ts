@@ -45,7 +45,7 @@ const cell = (s?: string) => s?.replaceAll("|", "\\|") ?? "—";
 const runLabels = { missing: "未指定", parent: "只给父运行", dynamic: "待追参数", user: "有用户字段" };
 const types: Record<Finding["type"], string> = {
   personal: "personal 值", "personal-kind": "personal 种类", "personal-type": "personal 类型",
-  "owner-default": "owner 缺省值", "owner-user": "直接指定 owner", isOwner: "isOwner 调用",
+  "kernel-default": "内核缺省用户", "owner-default": "owner 缺省值", "owner-user": "直接指定 owner", isOwner: "isOwner 调用",
   ownerOnly: "ownerOnly 调用", callback: "作为回调传递", "sql-owner": "SQL 中的 owner", "sql-personal": "SQL 中的 personal",
 };
 
