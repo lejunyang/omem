@@ -60,9 +60,9 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "flows", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
     ],
-    writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }],
+    writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }, { kind: "chats", required: false }],
   },
-  // long-tasks.ts：upsertItem / addItemEvent 保存长任务进展。
+  // long-tasks.ts：upsertItem / addItemEvent 保存长任务进展；auto-follow.ts 把跟进提示写回会话。
   {
     id: "supervise.long-tasks",
     roles: [],
@@ -71,7 +71,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: false }, { kind: "flows", required: false }, { kind: "chats", required: false },
       { kind: "sources", required: false },
     ],
-    writes: [{ kind: "items", required: true }],
+    writes: [{ kind: "items", required: true }, { kind: "chats", required: false }],
   },
   // wakes.ts：唤醒交回会话；运行进展是支撑记录。
   {

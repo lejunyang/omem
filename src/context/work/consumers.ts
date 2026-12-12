@@ -20,4 +20,12 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "lines", required: false },
     ],
   },
+  // agent-work.ts / work-board.ts：创建工作会话、记录各轮报告和派活进展；工作表本身不另起知识种类。
+  {
+    id: "work.agent-work",
+    roles: [],
+    runs: [],
+    reads: [{ kind: "chats", required: false }, { kind: "asks", required: false }],
+    writes: [{ kind: "chats", required: false }],
+  },
 ];

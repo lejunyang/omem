@@ -4,6 +4,7 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
   // assistant.md 的工具组与排除项；write_file 可写口径，correct_page 交更正，主助手不直接写页面。
+  // jobs.ts / say.ts：宿主把普通回答和进展写回会话；agent 也可无会话运行，所以聊天写入可选。
   {
     id: "chat.assistant",
     roles: ["assistant"],
@@ -21,10 +22,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "memory", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "asks", required: false }, { kind: "flows", required: false }, { kind: "requirements", required: false },
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
-      { kind: "repo-lessons", required: false }, { kind: "metrics", required: false },
+      { kind: "repo-lessons", required: false }, { kind: "metrics", required: false }, { kind: "chats", required: false },
     ],
   },
-  // researcher.md：write_page / write_file / remember / ask_user；角色的 writes 管工作区。
+  // researcher.md：write_page / write_file / remember / ask_user；角色的 writes 管工作区，jobs.ts 可把 agent 结果写回会话。
   {
     id: "chat.researcher",
     roles: ["researcher"],
@@ -38,7 +39,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [
       { kind: "sources", required: false }, { kind: "definitions", required: false }, { kind: "pages", required: false },
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "cases", required: false },
-      { kind: "memory", required: false }, { kind: "asks", required: false },
+      { kind: "memory", required: false }, { kind: "asks", required: false }, { kind: "chats", required: false },
     ],
   },
   // front-desk.ts：read_source / search / read_item；转交和停止结果由宿主写会话。

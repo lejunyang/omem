@@ -14,7 +14,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [{ kind: "asks", required: true }],
   },
-  // protos/index.ts / promote.ts：原型版本为模块数据，确认和转正写事项事件与待决。
+  // protos/index.ts / promote.ts：原型版本为模块数据，确认和转正写事项事件与待决；say 可写回发起会话。
   {
     id: "uidesign.prototype",
     roles: [],
@@ -23,7 +23,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "sources", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
       { kind: "items", required: false }, { kind: "asks", required: false },
     ],
-    writes: [{ kind: "items", required: false }, { kind: "asks", required: false }],
+    writes: [{ kind: "items", required: false }, { kind: "asks", required: false }, { kind: "chats", required: false }],
   },
   // fix.ts / module/hooks.ts：样式交办接编码和阶段；规范、检查本身为模块数据。
   {

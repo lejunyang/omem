@@ -92,6 +92,25 @@ describe("context 消费者声明", () => {
     expect(assistant.writes.find(a => a.kind === "definitions")).toEqual({ kind: "definitions", required: false });
   });
 
+  it("主助手的宿主回复登记可选聊天写入，兼容无会话的 agent 运行", () => {
+    const assistant = byId("chat.assistant");
+    expect(assistant.runs).toEqual(expect.arrayContaining(["ask", "agent"]));
+    expect(assistant.writes.find(a => a.kind === "chats")).toEqual({ kind: "chats", required: false });
+  });
+
+  it("原型进展写回发起会话时登记可选聊天写入", () => {
+    expect(byId("uidesign.prototype").writes.find(a => a.kind === "chats")).toEqual({ kind: "chats", required: false });
+  });
+
+  // 宿主直接 addMessage / deliverToThread 的其他路径，不从角色工具清单推断写入。
+  it.each([
+    "chat.researcher", "listen-triage", "first-look", "rule-fire", "design", "item-takeover",
+    "supervise", "supervise.long-tasks", "mentions.handling", "items.lines",
+    "intake.watch-trial", "intake.meetings", "work.agent-work", "improve.behavior-changes",
+  ])("%s 的宿主会话记录登记可选聊天写入", id => {
+    expect(byId(id).writes.find(a => a.kind === "chats")).toEqual({ kind: "chats", required: false });
+  });
+
   it("专职记忆复核必需记忆写入，近况必需页面而保留可选输入", () => {
     expect(byId("memory-review").writes.find(a => a.kind === "memory")).toEqual({ kind: "memory", required: true });
     const state = byId("work-state");
