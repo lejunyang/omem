@@ -182,7 +182,7 @@ export function importV1Command(program: Command, open: () => App) {
     .option("-s, --space <id>", "导入到哪个空间", "personal")
     .option("--dry-run", "只统计不写入")
     .action(async (db, o) => {
-      const { importV1 } = await import("../../migrate-v1.ts");
+      const { importV1 } = await import("../migrate-v1.ts");
       console.log(importV1(open(), db, { spaceId: o.space, dryRun: o.dryRun }));
     });
 }

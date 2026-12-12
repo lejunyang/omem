@@ -1,10 +1,10 @@
-import { one } from "./core/db.ts";
+import { one } from "../core/db.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import type { App } from "./core/app.ts";
-import { listSpaces } from "./core/spaces.ts";
-import { sha256, truncate } from "./core/util.ts";
-import { upsertSource } from "./context/sources/store.ts";
+import type { App } from "../core/app.ts";
+import { listSpaces } from "../core/spaces.ts";
+import { sha256, truncate } from "../core/util.ts";
+import { upsertSource } from "../context/sources/store.ts";
 
 /**
  * Capture coding-agent sessions as personal experience. Wire it as a Claude

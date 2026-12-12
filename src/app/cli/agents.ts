@@ -117,7 +117,7 @@ export function hookCommand(program: Command, open: () => App) {
     .command("hook <agent> [payload]")
     .description("记录编码 Agent 的会话：claude（Stop 钩子，从标准输入读 JSON）或 codex（notify，JSON 作为参数）")
     .action(async (agent, payload) => {
-      const { captureClaudeHook, captureCodexNotify } = await import("../../hooks.ts");
+      const { captureClaudeHook, captureCodexNotify } = await import("../hooks.ts");
       const app = open();
       try {
         if (agent === "claude") captureClaudeHook(app, JSON.parse(readFileSync(0, "utf8") || "{}"));

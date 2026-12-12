@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
-import { gitCredential } from "../../../../src/remote-client.ts";
+import { gitCredential } from "../../../../src/app/cli/remote-client.ts";
 
 it("returns only the current run ticket on get and never stores or erases credentials", () => {
   expect(gitCredential("get", { OMEM_RUN_TICKET: "oct_test-ticket", OMEM_TOKEN: "unused" })).toBe("username=omem\npassword=oct_test-ticket\n\n");

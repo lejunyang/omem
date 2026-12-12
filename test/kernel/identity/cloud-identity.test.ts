@@ -4,7 +4,7 @@ import { clearBearerCache, registerAuthenticator } from "../../../src/kernel/ide
 import { cloudIdentityChallenge, cloudWhoami } from "../../../src/kernel/identity/login/cloud-identity.ts";
 import { manifestSchema } from "../../../src/kernel/modules/plugins/registry.ts";
 import { updateUser } from "../../../src/core/users.ts";
-import { resolveRemote } from "../../../src/remote-client.ts";
+import { resolveRemote } from "../../../src/app/cli/remote-client.ts";
 import { testApp } from "../../helpers.ts";
 
 afterEach(clearBearerCache);

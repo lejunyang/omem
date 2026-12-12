@@ -1,7 +1,7 @@
 import { Command, InvalidArgumentError } from "commander";
-import type { App } from "./core/app.ts";
-import type { Run } from "./kernel/agent/run/runs.ts";
-import { planMissScout, scheduleMissScout } from "./context/wiki/miss-scout.ts";
+import type { App } from "../../core/app.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
+import { planMissScout, scheduleMissScout } from "../../context/wiki/miss-scout.ts";
 
 export function missScoutCommand(command: Command, open: () => App,
   runJobs: (make: (app: App) => Promise<Run[] | { runId: null; reply: string }>) => Promise<unknown>) {

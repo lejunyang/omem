@@ -1,9 +1,9 @@
-import { missScoutCommand } from "../../cli-miss-scout.ts";
+import { missScoutCommand } from "./miss-scout.ts";
 import { generateWiki } from "../../context/wiki/generate.ts";
 import type { Command } from "commander";
 import type { PageBrief } from "../../kernel/agent/jobs.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
-import { asksBackfillCommand } from "../../cli-asks.ts";
+import { asksBackfillCommand } from "./asks.ts";
 import { listPages, readPage, syncWiki } from "../../context/wiki/store.ts";
 import type { CliRuntime } from "./runtime.ts";
 

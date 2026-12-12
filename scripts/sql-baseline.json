@@ -97,7 +97,7 @@
         "src/kernel/identity/vault.ts": 1,
         "src/core/file-refs-worker.ts": 1,
         "src/context/search/read-worker.ts": 1,
-        "src/migrate-v1.ts": 1,
+        "src/app/migrate-v1.ts": 1,
         "src/core/sqlite-file.ts": 1
       }
     },
@@ -1755,7 +1755,7 @@
         "src/context/sources/store.ts": 2,
         "src/context/sources/work.ts": 3,
         "src/context/wiki/distill.ts": 2,
-        "src/migrate-v1.ts": 1,
+        "src/app/migrate-v1.ts": 1,
         "src/loops/mocks/sites.ts": 1,
         "src/context/wiki/pages/storage.ts": 1,
         "src/kernel/db/migrations/0001-0025.ts": 3,
