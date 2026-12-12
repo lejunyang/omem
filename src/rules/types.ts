@@ -419,7 +419,7 @@ export type RuleEvent = {
     byOwner?: boolean;
   };
   /**
-   * A plugin object linked to items changed state (src/flows/plugin-objects.ts): only the items in
+   * A plugin object linked to items changed state (src/loops/flows/plugins/objects.ts): only the items in
    * spaces the rules' owner can read; `space` is the first one's, where an agent reads.
    */
   object?: { id: string; kind: string; label: string; title: string; change?: "status" | "updated"; note?: string; from: string; fromLabel: string; to: string; toLabel: string; link: string; items: { id: string; title: string; space: string }[]; space: string };

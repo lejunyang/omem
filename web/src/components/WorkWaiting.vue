@@ -5,7 +5,7 @@ import AskCard from "./AskCard.vue";
 import Icon from "./Icon.vue";
 import SideSheet from "./SideSheet.vue";
 import { itemKindLabel, relTime, toast } from "../store";
-import { duration } from "../lib/flow";
+import { duration } from "../modules/flows/lib/flow";
 import { plainLine } from "../lib/markdown";
 import { changeTone, changeTypeLabel, type ChangeLite, type GateLite, type ItemLite } from "../lib/work";
 
@@ -32,9 +32,9 @@ const changes = computed(() => (props.waiting.asks.some((a) => a.handler === "it
 type Group = "ask" | "approve" | "propose" | "work";
 const HANDLERS: Record<string, { label: string; group: Group }> = {
   "flow-stage": { label: "流程", group: "work" },
-  // A flow's reconciliation left the owner the smallest next step, or a draft for someone (src/flows/reconcile.ts).
+  // A flow's reconciliation left the owner the smallest next step, or a draft for someone (src/loops/flows/reconcile.ts).
   "flow-reconcile-step": { label: "流程", group: "work" },
-  // A change's next step taken over: a choice for the owner, or 执行 / 不执行 one write (src/flows/takeover.ts).
+  // A change's next step taken over: a choice for the owner, or 执行 / 不执行 one write (src/loops/flows/takeover.ts).
   "item-step": { label: "下一步", group: "work" },
   // What a read-only look before a deadline found, to start from (src/items/deadline-check.ts).
   "item-deadline-check": { label: "临期预查", group: "work" },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { dayLabel, stageHolder, stageTone, type FlowLite } from "../lib/work";
-import { duration, stageWords, type StageState } from "../lib/flow";
+import { duration, stageWords, type StageState } from "../modules/flows/lib/flow";
 import { state } from "../store";
 
 /**

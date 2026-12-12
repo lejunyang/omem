@@ -1,5 +1,5 @@
 import { modules, onModuleSync } from "../kernel/modules/sync.ts";
-import { PAIR_LABELS } from "./pair-labels.ts";
+import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
 /**
  * How omem's tools are offered to agents. A run sees its frequently used tools as MCP tools
  * of their own; everything else it may use goes through omem_help / omem_call (or `omem tool`
@@ -109,7 +109,7 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "figma", capability: "owner", label: "Figma：读节点、渲染图、变量和组件", doc: "uidesign", tools: [] },
   { id: "figma-write", capability: "owner", label: "Figma：在节点上发评论、挂开发资源链接", doc: "uidesign", tools: [] },
   // Filled by plugins whose object kinds declare actions (github_merge_pull_request…): the same tools as
-  // the buttons on an item's object cards, each under its own approval rung (src/flows/object-actions.ts).
+  // the buttons on an item's object cards, each under its own approval rung (src/loops/flows/object-actions.ts).
   { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [] },
 ];
 

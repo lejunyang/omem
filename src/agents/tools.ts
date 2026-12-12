@@ -1,6 +1,6 @@
-import { pairMergeSchema } from "./pair-doubles.ts";
-import { pairLookSchema } from "./pair-looks.ts";
-import { pairVerdictSchema } from "./pair-checks.ts";
+import { pairMergeSchema } from "../loops/chat/pair/pair-doubles.ts";
+import { pairLookSchema } from "../loops/chat/pair/pair-looks.ts";
+import { pairVerdictSchema } from "../loops/chat/pair/pair-checks.ts";
 import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
@@ -9,7 +9,7 @@ import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
 import { closeDesktopExecutor } from "./desktop-executor.ts";
 import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
-import { scopeText } from "../uidesign/spec.ts";
+import { scopeText } from "../loops/uidesign/spec.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool } from "../remote/browser-tools.ts";
 import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
 import { submitTabPlanTool } from "../remote/browser-tabs-plan.ts";
@@ -18,8 +18,8 @@ import type { ImageToolOutput } from "./mcp-server.ts";
 import { proposalSchema as operationRuleProposal, proposeOperationRule } from "../remote/operation-rule.ts";
 import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "../remote/browser-steps.ts";
 import { groupPick, policyScope } from "./ai-policy.ts";
-import { inlineStages } from "../flows/inline.ts";
-import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
+import { inlineStages } from "../loops/flows/inline.ts";
+import { reconcileResultSchema } from "../loops/flows/reconcile-schema.ts";
 import { beforeBehavior, changeWords, noteBehavior, ownerSaid } from "./behavior-changes.ts";
 import { getContext } from "../channels/listen.ts";
 import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation, recordSituationMark } from "../situations/marks.ts";
@@ -32,8 +32,8 @@ import { ruleVisible, ruleSummary } from "../rules/visibility.ts";
 import { spacesWithCapability, type Capability } from "../auth/capabilities.ts";
 import { itemAccess, itemScope, requireItem, writableParents } from "../items/access.ts";
 import { lessonInput, proposeLesson } from "./code-lessons.ts";
-import { claimCommits, claimSchema } from "../flows/commits.ts";
-import { keepFlowCard, stageNotice, withoutBareIds } from "../flows/stage-notice.ts";
+import { claimCommits, claimSchema } from "../loops/flows/commits.ts";
+import { keepFlowCard, stageNotice, withoutBareIds } from "../loops/flows/stages/notice.ts";
 import { queueCodeWork } from "./code-delegate.ts";
 import { recordReqStatus, findReq } from "../items/requirements.ts";
 import { improveDelegation, improveGoal, improveRounds, improveText, improvementOf, roundImprove, startImprove } from "./improve.ts";
@@ -52,6 +52,7 @@ import { briefSchema } from "./pre-check.ts";
 import { designBodySchema } from "../loops/designs/types.ts";
 import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
+import { refs } from "../kernel/tools/refs.ts";
 import { def, tools, type Tool } from "../kernel/tools/registry.ts";
 import { canRead, codeSpace, inScope, runThread, space, writeSpace } from "../kernel/tools/scope.ts";
 // Tools that live with their module register themselves on import (docs/v2/restructure.md §4).
@@ -90,8 +91,6 @@ import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireRea
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp, sameJson } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
-import { createCard } from "../loops/learn/cards.ts";
-import { getGoal, goalSummary, listGoals, upsertGoal } from "../loops/learn/goals.ts";
 import { inAnsweredChat, validateItemRefs } from "../items/evidence.ts";
 import { readerAccess, readerAccessNow, readerChats, readerConversation, readerSeesLines, readerSources } from "../auth/chat-readers.ts";
 import { currentFinding, FINDING_KINDS, findingChain, listFindings, noteLocalRead, PERSON_ROLES, recordFinding, requireReadBefore, reviseFinding, type Finding, type ReadRange, type Writer as FindingWriter } from "../sources/findings.ts";
@@ -149,6 +148,8 @@ import { asOfContent, cached, filterHits, memoryWhere, sourceHidden, sourceRows,
 import { isTaped, LIVE_TOOLS, recordTool } from "../evals/tape.ts";
 import { reportSchema as supervisorReportSchema } from "./supervisor-schema.ts";
 import type { SearchOptions } from "../search/search.ts";
+import { registerProfileChangeTools } from "../loops/improve/tools/proposals.ts";
+import { registerLearningTools, registerLearningProgress } from "../loops/learn/tools/index.ts";
 
 export type { ToolContext };
 
@@ -1898,66 +1899,7 @@ def({
   },
 });
 
-def({
-  name: "propose_profile_change",
-  description:
-    "给某个 Agent 档案或内置角色提一条改进：prompt（完整的新正文，只改需要改的地方）、skill（新技能或改后的技能全文）、settings（加减工具、挂卸技能）。prompt 和 settings 等本人在「进化」页确认后才生效；skill 直接保存启用并挂上，宿主用 change_effect / change_reason 告诉本人，本人 7 天内可以撤回（本人亲手写或改过的技能留作建议等本人定）。偏好和经验不要用它，直接 remember(agent=…)。",
-  write: true,
-  schema: z.object({
-    target: z.string().describe("档案名或内置角色名"),
-    kind: z.enum(["prompt", "skill", "settings"]),
-    title: z.string().describe("一句话：改什么"),
-    reason: z.string().describe("依据：本人原话（msg:…）、运行 id、评审意见"),
-    change_effect: changeWords.change_effect.describe("kind=skill 时写给本人看：有了这次改动，它以后做事会有什么不同。新技能两三句（干什么、什么时候用、做到哪一步）；改已有技能每处一句“以前怎样 → 现在怎样”。不带内部编号"),
-    change_reason: changeWords.change_reason.describe("kind=skill 时写给本人看的一句话：为什么改（本人纠正过什么、哪类事反复出错），不带内部编号"),
-    prompt: z.string().optional().describe("kind=prompt：完整的新正文（不含 frontmatter）"),
-    skill: z.object({ name: z.string(), description: z.string(), body: z.string() }).optional().describe("kind=skill"),
-    settings: z.object({ add_tools: z.array(z.string()).optional(), remove_tools: z.array(z.string()).optional(), add_skills: z.array(z.string()).optional(), remove_skills: z.array(z.string()).optional() }).optional().describe("kind=settings"),
-  }),
-  handler: async (ctx, a) => {
-    const { createProposal, applyReviewSkill } = await import("./proposals.ts");
-    const content = a.kind === "prompt" ? { prompt: a.prompt } : a.kind === "skill" ? a.skill : a.settings;
-    if (!content) throw new HttpError(400, `kind=${a.kind} 需要对应的 ${a.kind} 参数`);
-    // An agent's skill change is in use at once, whoever proposes it (a profile's review, the assistant in a conversation): the owner's standing word. Told, and taken back from its notice.
-    if (a.kind === "skill" && ctx.actor === "agent" && !ctx.shadow && ctx.runId) {
-      const r = applyReviewSkill(ctx, { target: a.target, title: a.title, reason: a.reason, content, effect: a.change_effect, why: a.change_reason });
-      if (r.waits) return `技能 ${r.name} 是本人自己写或改过的，没有直接换成这一版：已作为建议 ${r.id} 等本人在「进化」页确认。`;
-      return `技能 ${r.name} 已${r.created ? "新建" : "更新"}并启用${r.mounted.length ? `，挂到 ${r.mounted.join("、")}` : ""}（记录 ${r.id}）。已经告诉本人改了什么，本人 7 天内可以撤回。`;
-    }
-    const id = createProposal(ctx.app, { target: a.target, kind: a.kind, title: a.title, reason: a.reason, content, runId: ctx.runId });
-    return `已提交建议 ${id}，等本人在「进化」页确认。`;
-  },
-});
-
-def({
-  name: "read_change",
-  description: "读一条进化记录的全部内容：助手对技能、档案、规则、关注的一次改动（改动前后各段），或复盘提的一条提议（提议的全文、和现在在用的差在哪），以及它接着哪条改的、之后又被接着改过几次。本人在进化页点“接着改”时，他的消息后面附着记录编号。",
-  schema: z.object({ id: z.string().describe("记录编号，如 change:… 或 proposal:…（本人消息后面的说明里给出）") }),
-  handler: async (ctx, a) => {
-    if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "进化记录只有本人的运行可以读");
-    return (await import("./evolution.ts")).readChange(ctx.app, a.id);
-  },
-});
-
-def({
-  name: "revise_proposal",
-  description: "本人对一条还在等他定的档案提议（提示词或设置）点了“接着改”，并说了要改成什么样：把改好的版本直接用上。只能在那次对话里用。改动照常告诉本人、7 天内可撤回，原提议标成已有新版本。技能的提议不用它：用 save_skill 保存改好的全文。",
-  write: true,
-  schema: z.object({
-    ...changeWords,
-    id: z.string().describe("提议编号（本人消息后面的说明里给出）"),
-    prompt: z.string().optional().describe("提示词的提议：改好的完整正文（不含 frontmatter）"),
-    add_tools: z.array(z.string()).optional().describe("设置的提议：要加的工具"),
-    remove_tools: z.array(z.string()).optional().describe("设置的提议：要去掉的工具"),
-    add_skills: z.array(z.string()).optional().describe("设置的提议：要挂的技能"),
-    remove_skills: z.array(z.string()).optional().describe("设置的提议：要卸的技能"),
-  }),
-  handler: async (ctx, a) => {
-    const { id, ...input } = a;
-    const r = (await import("./evolution.ts")).reviseProposal(ctx, id.replace(/^proposal:/, ""), input);
-    return `已按本人说的改好并用上（${r.target}）。这次改动已经记进进化页、告诉了本人，7 天内可以撤回；原提议标成已有新版本。`;
-  },
-});
+registerProfileChangeTools();
 
 /**
  * save_skill with scope=personal: the skill of the person this run is for, read by their own runs only
@@ -2437,7 +2379,7 @@ def({
   description: "Pair 双答合成交摘要：一致、只有一边有、矛盾、已核对、留给本人各几点。完整最终回答照常输出。",
   schema: pairMergeSchema,
   handler: async (ctx, a) => {
-    const { addPairMerge } = await import("./pair-doubles.ts");
+    const { addPairMerge } = await import("../loops/chat/pair/pair-doubles.ts");
     return addPairMerge(ctx, a);
   },
 });
@@ -2447,7 +2389,7 @@ def({
   description: "帮查的 Pair 读本轮工作进展：最近十条检索、已打开或引用的出处、计划和工具标题、已交的提醒。",
   schema: z.object({}),
   handler: async ctx => {
-    const { pairToolRecord, pairProgress } = await import("./pair-notes.ts");
+    const { pairToolRecord, pairProgress } = await import("../loops/chat/pair/pair-notes.ts");
     return JSON.stringify(pairProgress(ctx.app, pairToolRecord(ctx)));
   },
 });
@@ -2456,7 +2398,7 @@ def({
   description: "帮查的 Pair 交一条相关材料，写明出处和为什么相关。已看过的不再送，超出本轮上限会拒绝。",
   schema: z.object({ ref: z.string().min(1).max(500), why: z.string().trim().min(1).max(120), quote: z.string().max(200).optional() }),
   handler: async (ctx, a) => {
-    const { pairToolRecord, addPairNote } = await import("./pair-notes.ts");
+    const { pairToolRecord, addPairNote } = await import("../loops/chat/pair/pair-notes.ts");
     return addPairNote(ctx.app, pairToolRecord(ctx, "pair-scout"), a);
   },
 });
@@ -2466,8 +2408,8 @@ def({
   description: "检查的 Pair 一次交齐五项清单：yes/no/na。每个 no 写缺口、提问或出处依据与 must/minor；没有 no 就通过。",
   schema: pairVerdictSchema,
   handler: async (ctx, a) => {
-    const { pairToolRecord } = await import("./pair-notes.ts");
-    const { addPairVerdict } = await import("./pair-checks.ts");
+    const { pairToolRecord } = await import("../loops/chat/pair/pair-notes.ts");
+    const { addPairVerdict } = await import("../loops/chat/pair/pair-checks.ts");
     return addPairVerdict(ctx.app, pairToolRecord(ctx, "pair-checker"), ctx.runId!, a);
   },
 });
@@ -2476,7 +2418,7 @@ def({
   description: "Pair 盯着交一次进展结论：正常、具体建议或请本人定方向。拿不准交正常。",
   schema: pairLookSchema,
   handler: async (ctx, a) => {
-    const { pairToolRecord } = await import("./pair-notes.ts");
+    const { pairToolRecord } = await import("../loops/chat/pair/pair-notes.ts");
     const rec = pairToolRecord(ctx, "pair-watcher");
     return rec.look!(ctx.runId!, a);
   },
@@ -2724,8 +2666,6 @@ def({
 });
 
 // --------------------------------------------------------------- write tools
-
-const refs = z.array(z.string()).optional().describe("来源引用，如 src:<材料id>#L10-L20、mem:<记忆id>、msg:<消息id>");
 
 def({
   name: "correct_page",
@@ -3245,12 +3185,12 @@ function flowItem(ctx: ToolContext, id: string, mode: "read" | "write" | "flow")
 }
 function flowActor(ctx: ToolContext) { return { actor: ctx.actor === "user" ? "owner" : ctx.spec ?? ctx.role ?? "assistant", userId: ctx.userId ?? OWNER, runId: ctx.runId ?? undefined }; }
 /**
- * A stage handed to the caller on someone else's item (flows/people.ts): they may report on that stage
+ * A stage handed to the caller on someone else's item (loops/flows/people.ts): they may report on that stage
  * with only read access to the item, and what they say is their own word (`person`), never the owner's.
  */
 async function heldStage(ctx: ToolContext, itemId: string, stageId: string) {
   const userId = ctx.userId ?? OWNER;
-  if (!(await import("../flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
+  if (!(await import("../loops/flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
   const item = requireItem(ctx.app, itemId, userId, "read");
   if (item.userId === userId) return null;
   const readable = scopeFor(ctx.app, userId, ctx.spaces);
@@ -3262,7 +3202,7 @@ def({
   schema: z.object({ item: z.string(), url: z.string().trim().min(1).max(4000) }),
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    return JSON.stringify(await (await import("../flows/plugin-objects.ts")).attachObject(ctx.app, a.item, a.url, ctx.userId ?? OWNER, ctx.actor));
+    return JSON.stringify(await (await import("../loops/flows/plugins/objects.ts")).attachObject(ctx.app, a.item, a.url, ctx.userId ?? OWNER, ctx.actor));
   },
 });
 def({
@@ -3290,7 +3230,7 @@ def({
   handler: async (ctx, a) => {
     const store = await import("../loops/studies/store.ts");
     const item = flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
   },
 });
 def({
@@ -3305,8 +3245,8 @@ def({
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
     (await import("../loops/studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
-    const { studyOperation } = await import("../flows/engine.ts");
-    const { itemFlow } = await import("../flows/store.ts");
+    const { studyOperation } = await import("../loops/flows/engine.ts");
+    const { itemFlow } = await import("../loops/flows/store.ts");
     const store = await import("../loops/studies/store.ts");
     return studyOperation(ctx.app, a.item, async () => {
       const flow = itemFlow(ctx.app, a.item);
@@ -3351,7 +3291,7 @@ def({
       a = { ...a, reason: `跟进判定：${a.reason.trim()}` };
     }
     store.assertOwner(ctx.app, a.item, ctx.userId ?? OWNER);
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => store.reviseFinding(ctx.app, a));
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, a.item, async () => store.reviseFinding(ctx.app, a));
   },
 });
 def({
@@ -3360,7 +3300,7 @@ def({
     flowItem(ctx, a.item, "write");
     if (ctx.role === "supervisor") await followedStudy(ctx, a.item, true);
     const q = await import("../loops/studies/fix-queue.ts");
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
       if (a.ai) {
         const scope = await import("../loops/studies/scope.ts");
         const current = scope.studyScope(ctx.app, a.item).fixAI;
@@ -3388,7 +3328,7 @@ def({
       const hint = available.length ? `本轮可结束的方向：\n${available.map((d) => `- ${d.id} ${d.goal}`).join("\n")}` : "本轮没有可结束的方向。";
       throw new HttpError(404, `没有这个方向。\n${hint}`);
     }
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, itemId, async () => { await store.closeDirection(ctx.app, a.direction, a.state, a.conclusion); return "方向已结束，结论已记下。"; });
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, itemId, async () => { await store.closeDirection(ctx.app, a.direction, a.state, a.conclusion); return "方向已结束，结论已记下。"; });
   },
 });
 async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {
@@ -3428,7 +3368,7 @@ def({
   name: "list_flows", description: "列出流程定义的 id、名称、说明和阶段；item 给出事项 id 时同时列出适用的流程。",
   schema: z.object({ item: z.string().optional() }), handler: async (ctx, a) => {
     const item = a.item ? flowItem(ctx, a.item, "read") : null;
-    const { listFlows, flowsFor, flowVisibleIn } = await import("../flows/definitions.ts");
+    const { listFlows, flowsFor, flowVisibleIn } = await import("../loops/flows/definitions.ts");
     const allowed = ctx.spaces && new Set(ctx.spaces);
     const flows = listFlows(ctx.app).filter(f => flowVisibleIn(f.definition, allowed));
     return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), problem: f.problem })), ...(item ? { suits: flowsFor(ctx.app, item, flows).map((f) => f.id) } : {}) });
@@ -3438,7 +3378,7 @@ def({
   name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。",
   write: true, schema: z.object({ yaml: z.string().max(60000) }), handler: async (ctx, a) => {
     if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有主人能启用共享流程定义");
-    const ask = (await import("../flows/engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
+    const ask = (await import("../loops/flows/engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
     return `流程草稿等本人确认：${ask.id}`;
   },
 });
@@ -3457,9 +3397,9 @@ def({
   write: true, schema: changeSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "item-follow" || !ctx.runId) throw new HttpError(403, "只有 item-follow 能交事项变化");
-    const follow = await import("../flows/follow.ts");
+    const follow = await import("../loops/flows/follow/index.ts");
     // Another item following the group this run read (someone else's too): the host checks it is listed
-    // and cites only that group's lines of the batch, which its person may read (flows/follow.ts).
+    // and cites only that group's lines of the batch, which its person may read (loops/flows/follow/index.ts).
     if (!follow.mateOf(getRun(ctx.app, ctx.runId), a.item)) flowItem(ctx, a.item, "write");
     await flowRefs(ctx, a.refs);
     return JSON.stringify(follow.noteItemChange(ctx.app, ctx.runId, a));
@@ -3470,7 +3410,7 @@ def({
   write: true, schema: stepReportSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "assistant" || !ctx.runId) throw new HttpError(403, "只有接手运行能写回下一步");
-    return (await import("../flows/takeover.ts")).submitItemStep(ctx.app, ctx.runId, a, ctx.spaces);
+    return (await import("../loops/flows/takeover.ts")).submitItemStep(ctx.app, ctx.runId, a, ctx.spaces);
   },
 });
 def({
@@ -3551,7 +3491,7 @@ def({
   name: "flow_start", description: "传 flow：开始已有模板；或传 stages（可同时给 name）：只为该事项开始一次性流程，不存模板。两者均不传才是本人要求的下一轮。同一事项只能有一个进行中的流程。stages 里一段可以交给某个人：by: { person: <id、名字或 item-owner> }，到了就发卡片给他、等他说做完；gate: { person: <人> } 是开始前由他点头。点到的人读不到这件事项时整份流程开始不了。",
   write: true, schema: z.object({ item: z.string(), flow: z.string().trim().min(1).optional(), name: z.string().trim().min(1).max(200).optional(), stages: inlineStages.optional() }), handler: async (ctx, a) => {
     flowItem(ctx, a.item, "flow");
-    const engine = await import("../flows/engine.ts");
+    const engine = await import("../loops/flows/engine.ts");
     if (a.flow && a.stages || a.name && !a.stages) throw new HttpError(400, "模板与一次性清单二选一；name 只和 stages 一起用");
     const start = a.stages ? { stages: a.stages, name: a.name } : a.flow;
     return JSON.stringify(start ? await engine.startFlow(ctx.app, a.item, start, flowActor(ctx), ctx.spaces) : await engine.startRound(ctx.app, a.item, flowActor(ctx)));
@@ -3567,11 +3507,11 @@ def({
     checkBrief(a.note, "note ");
     const held = await heldStage(ctx, a.item, a.stage);
     if (!held) flowItem(ctx, a.item, "flow");
-    const flow = (await import("../flows/store.ts")).itemFlow(ctx.app, a.item);
+    const flow = (await import("../loops/flows/store.ts")).itemFlow(ctx.app, a.item);
     if (!flow || flow.endedAt) throw new HttpError(409, "事项没有进行中的流程。用 upsert_item 的 id 和 note 记进展；要改状态再传 status。");
     checkEvidencePaths(ctx, a.evidence ?? []);
     await flowRefs(ctx, a.evidence ?? [], a.item);
-    return JSON.stringify(await (await import("../flows/engine.ts")).reportStage(ctx.app, a.item, a.stage, { ...a, waitingOn: a.waiting_on }, held?.by ?? flowActor(ctx)));
+    return JSON.stringify(await (await import("../loops/flows/engine.ts")).reportStage(ctx.app, a.item, a.stage, { ...a, waitingOn: a.waiting_on }, held?.by ?? flowActor(ctx)));
   },
 });
 def({
@@ -3581,7 +3521,7 @@ def({
     await flowRefs(ctx, refs, a.item);
     const mention = ctx.runId ? getRun(ctx.app, ctx.runId).input.mention as import("../mentions/channel.ts").MentionInfo | undefined : undefined;
     if (mention) return JSON.stringify(await (await import("../mentions/flow.ts")).reopenFromMention(ctx.app, item, a.stage, a.reason, refs, by, mention));
-    return JSON.stringify(await (await import("../flows/engine.ts")).reopenStage(ctx.app, a.item, a.stage, a.reason, refs, by));
+    return JSON.stringify(await (await import("../loops/flows/engine.ts")).reopenStage(ctx.app, a.item, a.stage, a.reason, refs, by));
   },
 });
 def({
@@ -3590,7 +3530,7 @@ def({
   handler: async (ctx, a) => {
     if (ctx.role !== "flow-reconcile" || !ctx.runId) throw new HttpError(403, "只有对账运行可以重读对象");
     flowItem(ctx, a.item, "flow");
-    return JSON.stringify(await (await import("../flows/reconcile.ts")).readReconcileObject(ctx.app, getRun(ctx.app, ctx.runId), a.item, a.object));
+    return JSON.stringify(await (await import("../loops/flows/reconcile.ts")).readReconcileObject(ctx.app, getRun(ctx.app, ctx.runId), a.item, a.object));
   },
 });
 def({
@@ -3601,7 +3541,7 @@ def({
     const item = flowItem(ctx, a.item, "flow");
     if (a.finish) await flowRefs(ctx, a.finish.evidence, a.item);
     for (const step of a.steps ?? []) if (step.evidence?.length) await flowRefs(ctx, step.evidence, a.item);
-    const next = await (await import("../flows/reconcile.ts")).submitReconcile(ctx.app, getRun(ctx.app, ctx.runId), a, item.userId,
+    const next = await (await import("../loops/flows/reconcile.ts")).submitReconcile(ctx.app, getRun(ctx.app, ctx.runId), a, item.userId,
       (chat, draft) => larkPost({ ...ctx, larkChats: [chat], larkDraft: false }, { chat_id: chat }, { text: draft }));
     return JSON.stringify({ ok: true, next });
   },
@@ -3609,7 +3549,7 @@ def({
 def({
   name: "read_flow_reviews", description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
   schema: z.object({ flow: z.string().optional(), item: z.string().optional(), limit: z.number().int().min(1).max(20).optional() }), handler: async (ctx, a) => {
-    const { listReviews } = await import("../flows/review.ts");
+    const { listReviews } = await import("../loops/flows/review.ts");
     const reviews = listReviews(ctx.app, { userId: ctx.userId ?? OWNER, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
     return JSON.stringify({ reviews, ...(reviews.length ? {} : { note: "没有可读的流程回顾：流程结束时才会有" }) });
   },
@@ -3936,7 +3876,7 @@ def({
  * The item's flow as read_item gives it: the running flow whole; with none running, only the names of the
  * flows that would suit it (their definitions are list_flows', and were most of a read_item).
  */
-function flowForAgent(v: ReturnType<typeof import("../flows/engine.ts").flowView>) {
+function flowForAgent(v: ReturnType<typeof import("../loops/flows/engine.ts").flowView>) {
   if (!v.flow) return v.suits.length ? { running: null, suits: v.suits.map((d) => ({ id: d.id, name: d.name })), more: "没有进行中的流程；某个流程的阶段和说明用 list_flows(item) 看" } : null;
   const { suits: _, log, ...running } = v;
   // The log comes newest first; a long-running flow's whole log was most of a read_item.
@@ -3982,7 +3922,7 @@ def({
     const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
     // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
     const told = item.userId === (ctx.userId ?? OWNER) && item.userId === OWNER ? (await import("./owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
-    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
   },
 });
 def({
@@ -4103,7 +4043,7 @@ async function findingToItem(ctx: ToolContext, itemId: string, kind: string, sum
   }
 }
 
-/** A finding said the whole chat is about its item: the chat goes among the item's materials (flows/follow-places.ts). */
+/** A finding said the whole chat is about its item: the chat goes among the item's materials (loops/flows/follow/places.ts). */
 async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: string | undefined) {
   if (!itemId) return "whole_chat 要和 item_id 一起用，没有挂群";
   const userId = ctx.userId ?? OWNER;
@@ -4112,7 +4052,7 @@ async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: stri
   if (!item || item.userId !== userId || (readable && !readable.includes(item.spaceId))) return "没有挂群：不能发现该事项";
   const row = one<{ chat_id: string | null; refs: string }>(ctx.app.db, "select chat_id, refs from source_findings where id = ?", findingId);
   if (!row?.chat_id) return "引用的不是群聊，没有挂群";
-  const { linkChatFromFinding } = await import("../flows/follow-places.ts");
+  const { linkChatFromFinding } = await import("../loops/flows/follow/places.ts");
   const r = await linkChatFromFinding(ctx.app, { findingId, itemId, chatId: row.chat_id, userId, runId: ctx.runId, refs: JSON.parse(row.refs) as string[] });
   return r.linked ? r.why : `没有挂群：${r.why}`;
 }
@@ -4360,53 +4300,7 @@ def({
   },
 });
 
-function learningGoal(ctx: ToolContext, id: string) {
-  const goal = getGoal(ctx.app, id);
-  if (goal.userId !== (ctx.userId ?? OWNER) || !canRead(ctx, goal.spaceId)) throw new HttpError(404, "学习目标不存在");
-  return goal;
-}
-
-def({
-  name: "create_card",
-  description: "创建一张复习卡片（间隔重复）。正面是问题/提示，背面是答案/解释；一卡一知识点。属于某个学习目标时带上 goal。",
-  write: true,
-  schema: z.object({ front: z.string(), back: z.string(), source_refs: refs, space: z.string().optional(), goal: z.string().optional().describe("学习目标 id") }),
-  handler: (ctx, a) => {
-    const goal = a.goal ? learningGoal(ctx, a.goal) : null;
-    const r = createCard(ctx.app, { spaceId: writeSpace(ctx, goal?.spaceId ?? a.space), front: a.front, back: a.back, sourceRefs: a.source_refs, userId: goal?.userId ?? ctx.userId ?? "owner", goalId: goal?.id ?? null });
-    return r.created ? `已创建卡片 ${r.card.id}` : `已有相同卡片 ${r.card.id}`;
-  },
-});
-
-def({
-  name: "set_learning_goal",
-  description:
-    "新建或修改学习目标（本人说“我想学/想练 X”时）：学什么、材料放在哪个空间、每天几张新卡、几点提醒复习。之后每天会从该空间的新材料出卡，到点提醒复习，复习也能在聊天里用 /review 进行。",
-  write: true,
-  schema: z.object({
-    id: z.string().optional().describe("修改已有目标时填"),
-    title: z.string().optional().describe("如“英语：开会和写邮件的常用表达”"),
-    detail: z.string().optional().describe("具体想达到什么、偏好什么样的卡片"),
-    space: z.string().optional().describe("材料所在空间；没有合适的就先用 list_spaces 看，通常是 learning 类空间"),
-    daily_new: z.number().int().min(0).max(100).optional(),
-    remind_at: z.string().optional().describe("每天提醒复习的时间 HH:MM（本人时区）"),
-    status: z.enum(["active", "paused", "done"]).optional(),
-  }),
-  handler: (ctx, a) => {
-    const existing = a.id ? learningGoal(ctx, a.id) : null;
-    if (existing) writeSpace(ctx, existing.spaceId);
-    const g = upsertGoal(ctx.app, a.id, {
-      title: a.title,
-      detail: a.detail,
-      spaceId: existing && !a.space ? undefined : writeSpace(ctx, a.space),
-      dailyNew: a.daily_new,
-      remindAt: a.remind_at,
-      status: a.status,
-      userId: a.id ? undefined : (ctx.userId ?? "owner"),
-    });
-    return `学习目标 ${g.id}「${g.title}」：空间 ${g.spaceId}，每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒（${g.status}）。`;
-  },
-});
+registerLearningTools();
 
 def({
   name: "generate_image",
@@ -4470,16 +4364,7 @@ def({
   },
 });
 
-def({
-  name: "learning_progress",
-  description: "查看学习目标的进度：卡片数、已掌握、到期、近 30 天复习次数与记住率、连续天数、反复忘记的卡。",
-  schema: z.object({ goal: z.string().optional() }),
-  handler: (ctx, a) => {
-    const goals = a.goal ? [learningGoal(ctx, a.goal)] : listGoals(ctx.app, { userId: ctx.userId ?? OWNER, status: "all" }).filter(g => canRead(ctx, g.spaceId));
-    if (!goals.length) return "还没有学习目标。本人想学什么时可以用 set_learning_goal 建一个。";
-    return goals.map((g) => `- ${g.id} [${g.status}] ${goalSummary(ctx.app, g).text}（每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒）`).join("\n");
-  },
-});
+registerLearningProgress();
 
 // ---- Feishu bot messaging ---------------------------------------------------------
 
@@ -5514,7 +5399,7 @@ def({
     let who = a.member;
     if (!who) {
       // Nobody named: whoever the item's flow waits on now, when that is one person.
-      const holders = (await import("../flows/people.ts")).stageHolders(ctx.app, a.item_id);
+      const holders = (await import("../loops/flows/people.ts")).stageHolders(ctx.app, a.item_id);
       if (holders.length !== 1) throw new HttpError(400, holders.length ? `这件事的流程现在同时等 ${holders.map((h) => h.name).join("、")}：用 member 写问谁` : "这件事的流程里现在没有交给别人的阶段：用 member 写问谁");
       who = holders[0].id;
     }
@@ -6408,7 +6293,7 @@ def({
     }
     // A result goes with the day's news unless it is urgent: a finished job is not a ping of its own.
     const urgencyIn = need === "result" && a.urgency !== "urgent" ? undefined : a.urgency;
-    // A flow stage's own word to the owner is the next state of the flow's card, not something to handle (flows/stage-notice.ts).
+    // A flow stage's own word to the owner is the next state of the flow's card, not something to handle (loops/flows/stages/notice.ts).
     const stage = ctx.actor === "agent" && from ? stageNotice(ctx.app, from, { entityId: a.entity_id, urgency: a.urgency, tone: a.tone, replaces: a.replaces, link: a.link, userId: to }) : null;
     const urgency = stage ? stage.urgency : urgencyIn;
     const replaces = stage ? stage.replaces : a.replaces;
@@ -7836,7 +7721,7 @@ async function messageRound(ctx: ToolContext, a: ContinueArgs) {
       joinedItem = item;
       const w = (await import("./code-works.ts")).codeWork(ctx.app, a.run_id);
       if (!w) throw new HttpError(400, "item_id 要和交办的编码运行一起用：run_id 写交办的任一轮");
-      (await import("../flows/objects.ts")).joinCodeWork(ctx.app, getItem(ctx.app, item), w.rootId);
+      (await import("../loops/flows/objects.ts")).joinCodeWork(ctx.app, getItem(ctx.app, item), w.rootId);
     }
     // A task-driven delegation between rounds: a new change becomes a task (code-loop.ts); other words wait for the next round.
     const { isTaskWork, taskLabel } = await import("./code-tasks.ts");
@@ -9110,7 +8995,7 @@ def({
       by = (ctx.via === "cloud-http" ? "cloud:" : "") + (ctx.role ?? ctx.spec ?? "agent");
     }
     const me = getRun(ctx.app, runId);
-    const { stageItemsOf } = await import("../flows/engine.ts");
+    const { stageItemsOf } = await import("../loops/flows/engine.ts");
     const listed = me.kind === "flow-stage" ? stageItemsOf(me.input) : [];
     if (listed.length > 1 && !a.item) throw new HttpError(400, `这次一起验证几件事项（${listed.join("、")}）：report_tests 带 item，按事项分开交`);
     if (a.item && !listed.includes(a.item)) throw new HttpError(400, `这次运行不验证事项 ${a.item}${listed.length ? `：只能是 ${listed.join("、")}` : ""}`);
@@ -9910,7 +9795,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}`, isError: true };
   if (ctx.itemStepOperation) {
     try {
-      const { checkStepOperation } = await import("../flows/takeover.ts");
+      const { checkStepOperation } = await import("../loops/flows/takeover.ts");
       const op = await itemStepOperation(ctx.app, ctx.userId ?? OWNER, ctx.spaceId, { tool: name, args: parsed.data as Record<string, unknown> });
       const c = checkStepOperation(ctx.app, ctx.runId, ctx.userId ?? OWNER, ctx.itemStepOperation.id, name, op.args, ctx.itemStepOperation.recheck);
       ctx = { ...ctx, larkChats: c.knobs.reply === "none" ? [] : c.chats, larkDraft: c.knobs.reply !== "auto" };
@@ -10124,7 +10009,7 @@ setApprovalExecutor(async (app, ask, snapshot) => {
   }
   const out = await callTool(ctx, ask.tool, ask.args ?? {});
   if (ctx.runId && ctx.itemStepOperation && !ctx.itemStepOperation.recheck)
-    (await import("../flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
+    (await import("../loops/flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
   if (operationApproval || larkApprover || out.isError) return out;
   // The owner keeps approving this tool: ask once whether it may run and be reported instead (approval-ladder.ts).
   void import("./approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));

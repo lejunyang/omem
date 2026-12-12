@@ -12,9 +12,9 @@ import { chooseDirection, proposeDirections, studyView } from "../../../src/loop
 import { direction, directions } from "../../../src/loops/studies/store.ts";
 import { resolveEnv } from "../../../src/loops/studies/envs.ts";
 import { configSchema } from "../../../src/core/config.ts";
-import { saveFlow } from "../../../src/flows/definitions.ts";
-import { startFlow } from "../../../src/flows/engine.ts";
-import { getStage } from "../../../src/flows/store.ts";
+import { saveFlow } from "../../../src/loops/flows/definitions.ts";
+import { startFlow } from "../../../src/loops/flows/engine.ts";
+import { getStage } from "../../../src/loops/flows/store.ts";
 import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
 import { getRun } from "../../../src/agents/runs.ts";
 import { startServer } from "../../../src/server/http.ts";

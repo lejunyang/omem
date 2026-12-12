@@ -11,7 +11,7 @@ import { readerConversation } from "../auth/chat-readers.ts";
 import { inAnsweredChat, runConversation } from "./evidence.ts";
 import { reqBrief, findReq, pathText, reqPath } from "./requirements.ts";
 import { addItemEvent, getItem } from "./store.ts";
-import { objectMaterialBrief } from "../flows/plugin-objects.ts";
+import { objectMaterialBrief } from "../loops/flows/plugins/objects.ts";
 import { dropFollowLines, materialChat, setMaterialChatFollow } from "./chat-follow-state.ts";
 
 /**

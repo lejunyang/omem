@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/core/app.ts";
@@ -25,6 +26,8 @@ const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 afterEach(() => {
   setDecisionFetchForTests(null); resetDecisionCooldownForTests(); vi.restoreAllMocks();
   for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  // 建库和模拟决策连续执行时会占满事件循环。清理后让 Vitest 处理本条用例的回执。
+  return setImmediate();
 });
 function setup() {
   const home = mkdtempSync(join(tmpdir(), "omem-decision-log-"));

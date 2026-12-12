@@ -17,10 +17,10 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { TOOL_GROUPS, expandTools } from "../src/agents/tool-help.ts";
 import { materialsBrief } from "../src/items/materials.ts";
 import { upsertItem } from "../src/items/store.ts";
-import { describeStage, listFlows, readFlow, removeFlow, saveFlow } from "../src/flows/definitions.ts";
-import { startFlow } from "../src/flows/engine.ts";
-import { getStage } from "../src/flows/store.ts";
-import { attachObject, itemObjects } from "../src/flows/plugin-objects.ts";
+import { describeStage, listFlows, readFlow, removeFlow, saveFlow } from "../src/loops/flows/definitions.ts";
+import { startFlow } from "../src/loops/flows/engine.ts";
+import { getStage } from "../src/loops/flows/store.ts";
+import { attachObject, itemObjects } from "../src/loops/flows/plugins/objects.ts";
 import { pluginObjectKind, registerObject } from "../src/plugins/objects.ts";
 import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
 import { installPlugin } from "../src/plugins/install.ts";
@@ -121,7 +121,7 @@ describe("对象动作的声明", () => {
     expect(await materialsBrief(app, i.id, "owner")).toContain("可做：合并（工具 actprobe_merge，key=1）");
     expect(await materialsBrief(app, i.id, "owner")).toContain(`object:${o.id}`);
     set("1", { status: "closed" }); run(app.db, "update flow_objects set checked_at='2000-01-01T00:00:00.000Z'");
-    const { pollObjects } = await import("../src/flows/plugin-objects.ts"); await pollObjects(app);
+    const { pollObjects } = await import("../src/loops/flows/plugins/objects.ts"); await pollObjects(app);
     expect(itemObjects(app, i.id, "owner")[0]).toMatchObject({ status: "closed", actions: [] });
   });
 });
@@ -244,7 +244,7 @@ describe("规则：对象状态变化", () => {
     expect(() => saveRule(app, { name: "x", description: "x", trigger: { event: "message" }, conditions: { field: "object.title", op: "contains", value: "x" }, judge: "code", actions: [{ type: "notify" }] }, "user", "owner")).toThrow("只用于“对象状态变化”规则");
   });
   it("objectChanges 选“有更新”时，状态没变、修订变了也触发；默认只看状态", async () => {
-    const { refreshObject } = await import("../src/flows/plugin-objects.ts");
+    const { refreshObject } = await import("../src/loops/flows/plugins/objects.ts");
     const status = rule({ objectKind: kind }), updated = rule({ objectKind: kind, objectChanges: ["updated"] }), both = rule({ objectChanges: ["status", "updated"] });
     const onlyOpen = rule({ objectKind: kind, objectStatuses: ["open"], objectChanges: ["updated"] });
     const i = item(); set("1", { revision: "c1" });

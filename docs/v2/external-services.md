@@ -274,14 +274,14 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | agents/drift.ts | WHERE 重复耗时表达式，避免引用别名 ms |
 | agents/ui-pages.ts | 按版本倒序取一行，代替聚合时同时取非分组列 |
 | channels/lark-knowledge.ts | HAVING 使用 sum(read)，代替别名 n |
-| flows/signals.ts | WHERE 使用 JSON 提取表达式，代替别名 signal |
+| loops/flows/signals.ts | WHERE 使用 JSON 提取表达式，代替别名 signal |
 | insights/learning-digest.ts | GROUP BY 加 p.title；每个页面 id 对应一个标题 |
 | agents/front-desk.ts | 两条递归 UNION 合成一个递归项的 OR 连接，保留 UNION 去重和 SQLite 的去亲和性 +；两个分支都有索引 |
 | plugins/notifier.ts | grant 别名用双引号 |
 | wiki/corrections.ts | SELECT 与 INSERT 两处将 right 列写为带引号的标识符 |
 | sources/duplicates.ts | item_materials 的 UPDATE OR IGNORE 改成按现有唯一键排除冲突；保留冲突行和其他材料类型 |
 | agents/credential-confirm.ts | REPLACE 加与原表顺序一致的显式列清单 |
-| flows/delivery.ts | 窗口内每个运行按 at/id 取首次推送代表，再按代表 id 倒序取 8 个；重复运行和空运行 id 有回归，超过 8 个运行时按首次代表截断 |
+| loops/flows/delivery.ts | 窗口内每个运行按 at/id 取首次推送代表，再按代表 id 倒序取 8 个；重复运行和空运行 id 有回归，超过 8 个运行时按首次代表截断 |
 | channels/lark-messages.ts | 排序明确用 m.line；原 SQLite 对重复输出列名 line 采用原表列排序，输出仍为合并行号 |
 
 窗口内超过 8 个推送运行时，旧 DISTINCT 查询选择的代表行依赖 SQLite 执行计划。新查询固定为每个运行的首次推送代表，截断成员可能与旧实现不同，这是把未定义行为改为确定行为。边界用例使用 10 个运行、每个运行两条事件，首次与末次事件 id 顺序相反，固定列出 r10 至 r3；影响仅限对账报告列出的 8 个运行。

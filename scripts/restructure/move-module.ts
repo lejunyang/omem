@@ -13,6 +13,8 @@ type Rule = [string, string];
 export function expandMoves(files: Set<string>, rules: Rule[]) {
   const moved = new Map<string, string>();
   const destinations = new Set<string>();
+  // A directory can move as a unit while some of its files go into subdirectories.
+  const specific = new Set(rules.filter(([from]) => !from.endsWith("/")).map(([from]) => from));
   function add(from: string, to: string) {
     if (files.has(from) && files.has(to)) throw new Error(`目标已存在 ${to}，不能搬入 ${from}`);
     if (moved.has(from) || destinations.has(to)) throw new Error(`重复的搬迁路径 ${from} → ${to}`);
@@ -20,19 +22,21 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
     destinations.add(to);
   }
   for (const [from, to] of rules) {
-    if ([from, to].some(path => !/^(src|test)\//.test(path) || posix.normalize(path) !== path || path.includes("\\"))
+    if ([from, to].some(path => !/^(src|test|web\/src)\//.test(path) || posix.normalize(path) !== path || path.includes("\\"))
         || from.endsWith("/") !== to.endsWith("/") || to.startsWith(from)) throw new Error(`无效路径 ${from} → ${to}`);
     if (!from.endsWith("/")) {
       if (files.has(from) || files.has(to)) add(from, to);
     } else {
-      for (const path of files) if (path.startsWith(from)) add(path, to + path.slice(from.length));
+      for (const path of files) if (path.startsWith(from) && !specific.has(path)) add(path, to + path.slice(from.length));
     }
   }
   // An individual file may have joined the module from a different directory.
   for (const [from, to] of rules) {
     if (!to.endsWith("/")) continue;
     for (const path of files) {
-      if (path.startsWith(to) && !destinations.has(path)) add(from + path.slice(to.length), path);
+      if (!path.startsWith(to) || destinations.has(path)) continue;
+      const old = from + path.slice(to.length);
+      if (!specific.has(old)) add(old, path);
     }
   }
   return moved;
@@ -53,7 +57,7 @@ function updateFile(file: string, source: string, moved: Map<string, string>) {
   if (file.endsWith(".json")) return source;
   if (file.endsWith(".vue")) {
     return source.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/g,
-      (_, open, body, close) => open + rewriteImports(file + ".ts", body, moved) + close);
+      (_, open, body, close) => open + rewriteImports(file, body, moved) + close);
   }
   return rewriteImports(file, source, moved);
 }

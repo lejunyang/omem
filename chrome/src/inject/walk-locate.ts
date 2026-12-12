@@ -1,5 +1,5 @@
 // 按页面快照里的选择器在页面上找回元素（走查清单点一条问题时用，inject/walk-marks.ts）。
-// 采集脚本（仓库 src/uidesign/probe/collect.ts 的 selectorOf）给的选择器：同一个文档或 Shadow root 里的一段
+// 采集脚本（仓库 src/loops/uidesign/probe/collect.ts 的 selectorOf）给的选择器：同一个文档或 Shadow root 里的一段
 // 用 “ > ” 连，跨进 Shadow DOM 或同源 iframe 时用 “ >>> ” 分段，每段从锚点（唯一 id、data-testid）或顶上的元素起。
 // 所以逐段找：第一段在 document 里找，下一段在上一段找到的元素的 shadowRoot（开着的）或 iframe 的文档里找。
 // 找不到（元素被换掉、页面变了、关着的 Shadow root、跨域 iframe）返回 null，不猜。

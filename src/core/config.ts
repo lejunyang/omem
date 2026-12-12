@@ -525,7 +525,7 @@ const memberAssistShape = {
   /** Their own morning card (items/today.ts), at `todayAt` (null: the owner's `notify.today.at`). */
   today: z.boolean(),
   todayAt: hhmm.nullable(),
-  /** A notice with the review when a flow on one of their items ends (flows/review.ts). */
+  /** A notice with the review when a flow on one of their items ends (loops/flows/review.ts). */
   flowReview: z.boolean(),
   /** Item notices the assistant starts by itself go to their Feishu (core/item-push.ts). */
   push: z.boolean(),

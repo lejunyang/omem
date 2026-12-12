@@ -13,7 +13,7 @@
 | **例行推进**（每天看线、跟进群里的新内容、流程接手和核对、收尾） | 有 | 现状（第 1 期前）：要满足三个条件——打开“线的例行整理”、登录了自己的 AI 账号、这台机器能隔离。运行带 `ownAccountOnly`，不能用共享后端 |
 | **关注（观察群和事）** | 有 | 没有。接口在处理函数里写死只认本人（`src/channels/listen-http.ts`），admin 也是 403 |
 | **早上的“今天”卡** | 有 | 现状（第 1 期前）：只能在工作页里看，不发卡（`src/items/today.ts` 只给本人发） |
-| **流程回顾** | 有 | 现状（第 1 期前）：没有（`src/flows/review.ts` 遇到非本人直接返回） |
+| **流程回顾** | 有 | 现状（第 1 期前）：没有（`src/loops/flows/review.ts` 遇到非本人直接返回） |
 | **飞书推送** | 默认推 | 现状（第 1 期前）：`notify.itemPush.members` 默认不推，可按人打开。问题卡、审批卡不受这个开关影响，总会用机器人私聊 |
 
 顺带发现的三个问题：
@@ -93,7 +93,7 @@
 
 - **现状写一份，“和你有关的”按人写**：每天看线的运行照旧写一句现状。另外给每个跟进人写一句“和你有关的”，依据是他的角色和 `focus`。只在这一句和上次不同时才写。
 - **变化按人分发**：线上每条变化（`item_changes`）已经有种类和来源。分发通知时按跟进人的 `focus` 过滤，例如测试只收“提测、缺陷、发布”，产品只收“需求变更、验收、上线”。`focus` 默认由看线的运行根据角色提出，本人或跟进人自己可以改。
-- **流程阶段指定人**（已实现，第 4 期）：实现 flows.md 里留待后续的 `by: person`、`gate: person`。阶段写明由谁做、由谁确认，“等我的”、阶段卡、每天的卡都发给那个人。`ask_member_progress` 的问进展也按阶段的承担人自动选人（仍要本人确认后才发）。写法和规则见 flows.md 3.2“交给某个人”。和这里写的不同处：每天的卡还没接上，`src/flows/people.ts` 给了 `personStagesFor(app, userId)`，由第 1 期在 `today.ts` 里调用；事项主人收到的是一条不急的通知。
+- **流程阶段指定人**（已实现，第 4 期）：实现 flows.md 里留待后续的 `by: person`、`gate: person`。阶段写明由谁做、由谁确认，“等我的”、阶段卡、每天的卡都发给那个人。`ask_member_progress` 的问进展也按阶段的承担人自动选人（仍要本人确认后才发）。写法和规则见 flows.md 3.2“交给某个人”。和这里写的不同处：每天的卡还没接上，`src/loops/flows/people.ts` 给了 `personStagesFor(app, userId)`，由第 1 期在 `today.ts` 里调用；事项主人收到的是一条不急的通知。
 - **观察只开一份**：共同的线只有一个关注（读它的群一遍），处理结果按上面的规则分给各跟进人。成员自己再建的关注如果和共同的线读同一个群，提示他改成“作为跟进人加进去”。
 - **谁的额度**：看共同的线、跟进它的群这些运行，按线的主人的账号来源跑（第 1 节）。只给某个跟进人写“和你有关的”那一句也在同一次运行里，不再单独起运行。
 
@@ -124,11 +124,11 @@
 
 | 期 | 内容 | 涉及 |
 | --- | --- | --- |
-| **1**（已实现 2026-12-06） | 第 1、2、4 节；修成员线关注的 `user_id`、看线上限改成按人、下一步通知统一受推送开关管 | `member-assist.ts`、`member-routine.ts`、`member-run-ai.ts`、`runner.ts`、`accounts.ts`、`listen.ts`、`listen-assist.ts`、`lines.ts`、`today.ts`、`flows/review.ts`、`config.ts`、`MemberAssistSettings.vue`、账号页 |
+| **1**（已实现 2026-12-06） | 第 1、2、4 节；修成员线关注的 `user_id`、看线上限改成按人、下一步通知统一受推送开关管 | `member-assist.ts`、`member-routine.ts`、`member-run-ai.ts`、`runner.ts`、`accounts.ts`、`listen.ts`、`listen-assist.ts`、`lines.ts`、`today.ts`、`loops/flows/review.ts`、`config.ts`、`MemberAssistSettings.vue`、账号页 |
 | **2**（已实现 2026-12-07） | 第 3 节：成员的观察（能力、建关注、他的身份运行、通知、只经机器人回复），同一个群上几个人的关注只分诊一次 | `listen-member.ts`（新）、`listen-triage.ts`（新）、`roles/listen-triage.md`（新）、`listen-http.ts`、`listen.ts`、`lark-watch.ts`、`capabilities.ts`、`tools.ts`、关注页（`web/src/views/Listens.vue` 新） |
-| **3a**（已实现 2026-12-07） | 第 6 节：`for_user` 放宽、文档只读一遍、按群合并的事项跟进 | `chat-copies.ts`、`doc-copies.ts`（新）、`items/read-for.ts`（新）、`jobs.ts`、`tools.ts`、`flows/follow.ts`、`roles/ingest.md`、`roles/item-follow.md` |
+| **3a**（已实现 2026-12-07） | 第 6 节：`for_user` 放宽、文档只读一遍、按群合并的事项跟进 | `chat-copies.ts`、`doc-copies.ts`（新）、`items/read-for.ts`（新）、`jobs.ts`、`tools.ts`、`loops/flows/follow/index.ts`、`roles/ingest.md`、`roles/item-follow.md` |
 | **3b**（已实现 2026-12-07） | 第 5 节：跟进人表、共同的线、自动并入、按人分发、按人写“和你有关的” | `items/people.ts`（新）、`items/shared-lines.ts`（新）、`parent.ts`、`tree.ts`、`read-for.ts`、`member-work.ts`、`work-http.ts`、`lines.ts`、`today.ts`、`listen-assist.ts`、`notify.ts`、`tools.ts`、`jobs.ts`、`roles/ingest.md`、工作页 |
-| **4**（已实现） | 流程的 `by: person`、`gate: person` | `flows/definitions.ts`、`engine.ts`、`stage-card.ts`、`flows/people.ts`（新）、`flows/http.ts`、`auth/routes.ts`、`items/pending.ts`、流程相关网页 |
+| **4**（已实现） | 流程的 `by: person`、`gate: person` | `loops/flows/definitions.ts`、`engine.ts`、`stage-card.ts`、`loops/flows/people.ts`（新）、`loops/flows/http.ts`、`auth/routes.ts`、`items/pending.ts`、流程相关网页 |
 
 第 1 期和第 4 期同时做；第 1 期合并后，第 2 期和 3a 同时做；3b 在 3a 之后。
 
@@ -178,7 +178,7 @@
 - **`for_user`**：不带 `id` 新建，带 `id` 更新他已有的那件（`note`、`status` 直接写到他的事项和时间线，不走 `propose_item_update`）；`parent` 只能是他自己开着的线（`mayHangFor`，3b 的共同的线从这里放进来）。写的时候工具上下文换成他，引用、范围、事项闸门都按他算。他的时间线写“（由整理《…》时记下）”。每次写都在运行事件里记一条“替谁建了 / 更新了哪件、引用了什么”。
 - **通知**：整理结束时每人一条，列出这次替他建和更新的事项；推不推到飞书由 `core/item-push.ts` 按他的“推到飞书”定（整理算事项类运行）。
 - **文档**：新表 `source_reads(origin_key, version, source_id, run_id, at)`，本机表，不随 `pull` 同步。`origin_key` 相同、不是聊天、不是某人自己视角的副本（`#<reader>`）的材料，同一个版本只由一份副本读：版本取 `meta.revision`（飞书文档有），没有就取正文哈希；顺序和群一样，只认这一版已经在手、空间还在整理的副本。别的副本这一版直接跳过，游标前移，`readOnce` 的状态事件写明由谁读。能读这篇文档的人：持有副本的人，加上 `source_viewers`、`source_access`（allowed）里的人。
-- **事项跟进按群合并**（`flows/follow.ts` 的 `groupPlan`）：几件事项（不同人的，或同一个人的几件）跟着同一个群时，每轮巡检算一次谁带头：跟着按副本顺序最靠前那份的、能起跟进的（本人，或开了例行推进的成员）那件。带头的那一轮列出其余几件（`input.mates`），`note_item_change` 可以写它们，只能引用这批里那个群的行，并且它们的主人自己读得到这几行（群成员读别人的副本按 `auth/chat-readers.ts`）。
+- **事项跟进按群合并**（`loops/flows/follow/index.ts` 的 `groupPlan`）：几件事项（不同人的，或同一个人的几件）跟着同一个群时，每轮巡检算一次谁带头：跟着按副本顺序最靠前那份的、能起跟进的（本人，或开了例行推进的成员）那件。带头的那一轮列出其余几件（`input.mates`），`note_item_change` 可以写它们，只能引用这批里那个群的行，并且它们的主人自己读得到这几行（群成员读别人的副本按 `auth/chat-readers.ts`）。
 - **其余几件**不再自己读带头者开始读之后的消息；游标在带头那一轮收尾时按消息时间前移，`flow_signals` 记“和同群的事项一起看”。记变化对所有人的事项都做；“并进流程”（重开阶段）只对本人的事项和开了例行推进的成员做，其余变化照常发卡片问事项本人。
 - **阶段持有人**：变化落在别人持有的阶段上时，给持有人发一条和阶段提醒同样形式的通知（标题、正文、跳到那一段）。
 

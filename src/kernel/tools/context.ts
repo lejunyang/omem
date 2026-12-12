@@ -64,7 +64,7 @@ export interface ToolContext {
   larkApproved?: boolean;
   /** Single-invocation rule approval. A tool can still require its own confirmation. */
   operationGrant?: { key: string; expiresAt: number; approver: string; resolved?: { from: unknown; target: string } };
-  /** A person pressed an object's action button on this item's page (src/flows/object-actions.ts): the call is about that item and object. */
+  /** A person pressed an object's action button on this item's page (src/loops/flows/object-actions.ts): the call is about that item and object. */
   objectAction?: { item: string; object: string };
   /** Built-in role of the run (ingest, dreamer…); background roles must cite sources for memories. */
   role?: string;

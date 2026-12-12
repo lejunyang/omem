@@ -12,7 +12,7 @@ import UiSelect from "../components/UiSelect.vue";
 import ItemMaterials, { type Material } from "../components/ItemMaterials.vue";
 import FindingList from "../components/FindingList.vue";
 import ItemPlaces, { type Place, type ItemRun } from "../components/ItemPlaces.vue";
-import ItemFlow from "../components/ItemFlow.vue";
+import ItemFlow from "../modules/flows/components/ItemFlow.vue";
 import ItemObjects from "../components/ItemObjects.vue";
 import ItemChain from "../components/ItemChain.vue";
 import ProgressBoard from "../components/ProgressBoard.vue";

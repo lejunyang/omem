@@ -18,7 +18,7 @@ import { tentativeAmong } from "./tentative.ts";
 import { todayMinute, todayOn } from "./today-time.ts";
 import { assignedForToday } from "./assigned-sweep.ts";
 import { descendantIds, rootOf } from "./tree.ts";
-import { personStagesFor } from "../flows/people.ts";
+import { personStagesFor } from "../loops/flows/people.ts";
 
 /**
  * 今天 (docs/v2/next.md “节奏”): one card in the morning, and only what the owner has to know or decide
@@ -29,7 +29,7 @@ import { personStagesFor } from "../flows/people.ts";
  *    carries its question, `nextAsk`; the rest the assistant starts by itself and they are not here), the
  *    line-end questions asked at night (lifecycle.ts, held by today-time.ts), and what a finished item
  *    taught (situations/teaching.ts, on one card only). Each is one field.
- * 2. 等你做的: steps that are the owner's own to do, found in what changed on an item (flows/takeover.ts),
+ * 2. 等你做的: steps that are the owner's own to do, found in what changed on an item (loops/flows/takeover.ts),
  *    each on one card; 快到期: the owner's own items due within three days, a line.
  * 3. 我在跟的: the lines whose “截至今天” changed since the last card, a sentence each, with what the
  *    assistant did on them by itself. A line with nothing new is not listed; a line the assistant put
@@ -120,7 +120,7 @@ function decidePart(app: App, userId: string, fields: UiField[]) {
 
 /**
  * Steps that are the owner's own to do, found in what changed on an item the assistant follows
- * (flows/takeover.ts ownerStep: no card of their own, they come here). Each once, on the first card after
+ * (loops/flows/takeover.ts ownerStep: no card of their own, they come here). Each once, on the first card after
  * it was made; after that it waits on the work page.
  */
 function ownStepsPart(app: App, userId: string, since: string) {
@@ -132,7 +132,7 @@ function ownStepsPart(app: App, userId: string, since: string) {
 }
 
 /**
- * Flow stages handed to this person by name (flows/people.ts, `by: { person }` / `gate: { person }`) that wait
+ * Flow stages handed to this person by name (loops/flows/people.ts, `by: { person }` / `gate: { person }`) that wait
  * on them now. The owner's stages on his own items keep their own cards as before; only those on someone
  * else's item are listed for him.
  */

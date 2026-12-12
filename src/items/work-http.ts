@@ -35,7 +35,7 @@ import { isTentative } from "./tentative.ts";
  * (auth/routes.ts); everything is the caller's own items in the spaces they may read.
  */
 export type ItemLite = { id: string; title: string; kind: string; status: string; dueAt: string | null; remindAt: string | null; waitingOn: string | null; spaceId: string; updatedAt: string };
-/** `assignee`: who holds the stage now (flows/people.ts); a person other than the owner when `waitingOn` is their name. */
+/** `assignee`: who holds the stage now (loops/flows/people.ts); a person other than the owner when `waitingOn` is their name. */
 export type StageLite = { id: string; name: string; state: string; enteredAt: string | null; doneAt: string | null; waitingOn: string | null; assignee?: string | null };
 export type FlowLite = { name: string; stages: StageLite[]; current: { id: string; name: string; state: string } | null };
 /** `userId`: whose it is (on a shared line, items/people.ts, the items under it are several people's). */
@@ -364,7 +364,7 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     requireItem(app, id, who(req), "operate");
     // “更新” first re-reads what the flows on this line follow (a branch pushed outside, a merged request, an
     // answered card): the stage states are most of what the page shows, and they need no model to recheck.
-    const { advanceFlowNow } = await import("../flows/engine.ts");
+    const { advanceFlowNow } = await import("../loops/flows/engine.ts");
     const flows = all<{ id: string }>(app.db, `select i.id from items i join item_flows f on f.item_id=i.id
       where (i.id=? or i.parent_id=?) and f.ended_at is null and i.status not in ('done','cancelled','expired')`, id, id);
     for (const flow of flows) await advanceFlowNow(app, flow.id).catch(e => console.warn(`[omem] 更新时重查流程失败 ${flow.id}`, e));

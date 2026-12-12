@@ -42,7 +42,7 @@
 | person-ask | 本人让助手“问问做这段的人进度”，`ask_member_progress` 不写 member | 问的是当前承担人；没有交给别人的阶段或同时等几个人时报错要写清问谁 |
 | person-web | 用演示数据（`node scripts/doc-screens.ts --serve` 打出的“交给小林的阶段”两个地址）分别以本人和小林打开流程页，看工作页的阶段小条和“按阶段”看板 | 本人看到“等 小林”和“替小林点做完了”；小林看到“交给你”和自己的按钮，没有事项的其他按钮；看板上小林的“等我的”有这件 |
 
-自动用例：`test/flow-person.test.ts`（定义、推进、代点、关卡、权限、到人、问进展）、`test/flow-web.test.ts`（网页说法和按钮）；原有 `test/flow*.test.ts` 照旧通过。每天的卡（`today.ts`）没接，接法见 `src/flows/people.ts` 的 `personStagesFor`。
+自动用例：`test/loops/flows/flow-person.test.ts`（定义、推进、代点、关卡、权限、到人、问进展）、`test/loops/flows/flow-web.test.ts`（网页说法和按钮）；原有 `test/loops/flows/flow*.test.ts` 照旧通过。每天的卡（`today.ts`）没接，接法见 `src/loops/flows/people.ts` 的 `personStagesFor`。
 
 ## 异步深度调研第 2 期（2026-12-05）
 
@@ -390,13 +390,13 @@
 - 用假决策模型，给项目 A 的阻塞阶段加入几条变化和材料。在三分钟内合成一批，判断请求只带卡点和一行摘要。命中后六小时内仍可启动定向对账。运行页和事项时间线记录判断、对账及结论。
 - 同一批含两个卡点，逐个判断。设“是”的概率低于 0.7，两次扫同一批仍只调用一次。新阶段刚卡住时，可用它进入卡点前十五分钟的已有事实判断一次。
 - 改变卡点后恢复起始间隔。无变化时下一次翻倍，最高六小时。临近截止或本人当天有动作时从二十分钟起步。四次后，当天只走巡检。
-- 关闭决策模型或让假客户端报错，有新交付且符合旧条件时仍按六小时规则排；无卡点不做判断。运行 `pnpm exec vitest run test/flow-blocker-review.test.ts test/flow-reconcile.test.ts`。
+- 关闭决策模型或让假客户端报错，有新交付且符合旧条件时仍按六小时规则排；无卡点不做判断。运行 `pnpm exec vitest run test/loops/flows/flow-blocker-review.test.ts test/loops/flows/flow-reconcile.test.ts`。
 
 ## 流程旧卡与交付对账（2026-11-25）
 
 - 重开编码：撤回下游已经挂着的开始卡，时间线写明撤回原因；编码再做完才按原规则判定。本人等推送的阶段不出开始卡，远端已有当前交付时直接完成。
 - 把返工交给正在编码的轮次：不需要再起一轮；评审通过且新修改都有结果才完成，未通过或还有未处理的项时写清原因。重开前已结束的交办不能交差。
-- 编码评审通过、推送或阶段完成后，有久等关卡或阻塞才提前排对账；六小时内不连排，没有新交付不重复排。证据足以说明产出已交付时补记并撤卡，不替本人决定。当日本人有动作时顺延提醒。用 `pnpm exec vitest run test/flows.test.ts test/flow-signals.test.ts test/flow-reconcile.test.ts` 核对。
+- 编码评审通过、推送或阶段完成后，有久等关卡或阻塞才提前排对账；六小时内不连排，没有新交付不重复排。证据足以说明产出已交付时补记并撤卡，不替本人决定。当日本人有动作时顺延提醒。用 `pnpm exec vitest run test/loops/flows/flows.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flow-reconcile.test.ts` 核对。
 
 ## 流程对账收口、草稿与返工（2026-11-25）
 
@@ -411,7 +411,7 @@
 - 用假对象和群消息模拟复测通过。普通阶段交带依据的结果后推进；等开始或验收确认的阶段保留原卡片和选项、卡片显示新依据。只有事项本人点了才能走。
 - 模拟复测要本人登录，或找小王补记录。核对后仍然卡住时，工作页的“需要你处理”有一步动作或消息草稿；阶段状态变了旧卡片撤回。原有提醒带最近结论和最小一步。
 - 从助手工具传内联清单：前置阶段不存在或重复 id 时拒绝；只读段直接开始，外部写入段仍等确认。流程走完前模板库不变；回顾建议留模板，主人选择“存成模板”才写共享定义。
-- 自动验证：`pnpm exec vitest run test/flow-reconcile.test.ts test/threads.test.ts test/tool-help.test.ts`。不调用真实账号或模型。
+- 自动验证：`pnpm exec vitest run test/loops/flows/flow-reconcile.test.ts test/threads.test.ts test/tool-help.test.ts`。不调用真实账号或模型。
 
 ## 快速通道：预查、帮你回复、按需深查（2026-11-25，docs/v2/first-look.md）
 
@@ -639,7 +639,7 @@
 - 机器人旁听了一场在这个群里开的会（会议规则或关注交给它）：会议结束后会后整理的任务里有“这场会已确认关联的事项”；它用 `meeting_outcomes` 交了决定、待办、没定的问题后，线的时间线上多了“决定 / 待办 / 待定”三类变化，引用点开回到会议记录的行；手动再跑一次会后整理不多出变化。会上有人提议改截止时间、没定：截止时间不动，来一张“改成这个时间 / 不改”。交到一件没有确认关联的事项：时间线不变，等你处理里多一条“会议……看着和……有关，还没确认”，卡上写明两个按钮各做什么，点“有关，记进去”后才写，会议记录挂到那件事上；点“不用”后再交不再问。
 - 在工作页把助手归的线解散：两周内不再归同名的线。“今天”里对一条线的“要结束吗”选“还没完”：两周内这条线不再被问要不要结束。数据页对 AI 提议的指标点“不要”：换个写法的同名指标不再被提议，换了查法的可以。
 - 在线页上问助手这条线：运行的“这一轮在说的事”里有“本人取舍 · …”几行。
-- 自动验证：`test/change-ledger.test.ts`、`test/handling.test.ts`、`test/watch-experience.test.ts`、`test/meeting-outcomes.test.ts`、`test/owner-choices.test.ts`，以及 `test/flow-follow.test.ts` 新加的一条。飞书和真实会议里都还没走过。
+- 自动验证：`test/change-ledger.test.ts`、`test/handling.test.ts`、`test/watch-experience.test.ts`、`test/meeting-outcomes.test.ts`、`test/owner-choices.test.ts`，以及 `test/loops/flows/flow-follow.test.ts` 新加的一条。飞书和真实会议里都还没走过。
 
 ## 在跟的问题：回完接着跟，值班群收进关注（2026-11-20）
 
@@ -974,8 +974,8 @@
 | 操作 | 预期 |
 |---|---|
 | 给一件事开始一个有确认关卡的流程，本人在事项页确认、跳过几段 | 不收到进度卡；关卡只有它自己的提问卡片 |
-| 一个阶段运行用 `stage_report` 报卡住，waiting_on 写“等本人给环境”，note 里带了运行或提问编号 | 收到一张卡：首行加粗“「段」卡住了，等本人给环境”，下面是说明，没有“等等”、没有编号（代码引号里的也去掉）；之后“流程”一行按顺序列出全部阶段和状态，“接下来”写等什么；按钮只有“打开流程页”（2026-11-19 起，`test/flows.test.ts`、`test/notification-card.test.ts`） |
-| 一个阶段运行把核对表填好，用 `stage_report` 报卡住等本人确认，`links` 带上表格地址 | 事项页这一段有“交给你看：<表名>”，点开是表格（新标签页）；运行页和工作页的进度里这一段先列这个链接；给本人的卡片末尾带同一个链接；之后再报卡住不带 `links` 时链接还在（2026-11-22，`test/flows.test.ts`） |
+| 一个阶段运行用 `stage_report` 报卡住，waiting_on 写“等本人给环境”，note 里带了运行或提问编号 | 收到一张卡：首行加粗“「段」卡住了，等本人给环境”，下面是说明，没有“等等”、没有编号（代码引号里的也去掉）；之后“流程”一行按顺序列出全部阶段和状态，“接下来”写等什么；按钮只有“打开流程页”（2026-11-19 起，`test/loops/flows/flows.test.ts`、`test/notification-card.test.ts`） |
+| 一个阶段运行把核对表填好，用 `stage_report` 报卡住等本人确认，`links` 带上表格地址 | 事项页这一段有“交给你看：<表名>”，点开是表格（新标签页）；运行页和工作页的进度里这一段先列这个链接；给本人的卡片末尾带同一个链接；之后再报卡住不带 `links` 时链接还在（2026-11-22，`test/loops/flows/flows.test.ts`） |
 | 卡住等本人、说明超过一屏 | 卡片为橙色，前面一部分展开，其余在“更多情况”里；流程和接下来始终展开；“接下来”写可以在流程页写一句话重做、标做完或跳过 |
 | 跟着交办的一段，本人写意见要它重做；助手发起了新交办就结束，没调 `stage_report` | 这一段跟着新交办（“跟随编码交办：…”），不报卡住、不发卡片；新交办评审通过后这一段完成 |
 | “评审别人的需求”里「评审结论」跟着同事分支的评审，本人写一句意见让它重做 | 助手用 `review_branch` 带 `rereview_of` 复审，不发起编码交办；复审出问题后这一段完成，流程到“挑问题” |
@@ -989,7 +989,7 @@
 
 | 编码交办的改动已经推到远端，流程走到本人承担的“推送” | 不收到“轮到你”的卡片，这一段直接完成；没推的才收到 |
 
-自动测试：`test/flows.test.ts` 的“进度卡只说发生了什么”“阶段的任务只带事项的摘要”“流程的提问卡片自己说得清”“开始卡片里的“前面”只取上一段的第一句”，`test/flow-signals.test.ts` 的“轮到本人推送时先查一次”。
+自动测试：`test/loops/flows/flows.test.ts` 的“进度卡只说发生了什么”“阶段的任务只带事项的摘要”“流程的提问卡片自己说得清”“开始卡片里的“前面”只取上一段的第一句”，`test/loops/flows/flow-signals.test.ts` 的“轮到本人推送时先查一次”。
 
 2026-11-25 起，本人阶段是否发卡按下面验收：
 
@@ -1001,7 +1001,7 @@
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| review-01 | 构造一份阶段日志：关卡问一次直接同意、方案交了等本人确认、本人说还不行、卡住两行、重开、下游待复核、跳过；再裁时间窗；再把 event / waiting_on 清空 | 各段 doing / gated / blocked / 等本人的分钟、卡住合成一次并带第一行原因、开始次数、重开 / 拒绝 / 待复核、跳过原因、关卡 direct 都对；裁窗只改分钟；旧行按状态和宿主固定说法推断，新一轮不算重开 | `test/flow-review.test.ts` |
+| review-01 | 构造一份阶段日志：关卡问一次直接同意、方案交了等本人确认、本人说还不行、卡住两行、重开、下游待复核、跳过；再裁时间窗；再把 event / waiting_on 清空 | 各段 doing / gated / blocked / 等本人的分钟、卡住合成一次并带第一行原因、开始次数、重开 / 拒绝 / 待复核、跳过原因、关卡 direct 都对；裁窗只改分钟；旧行按状态和宿主固定说法推断，新一轮不算重开 | `test/loops/flows/flow-review.test.ts` |
 | review-02 | 一件事走完（关卡直接同意、编码重开一次、本人跳过推送）；另一件本人停止；再一件事项关闭；停止的重开后再停 | 存一份回顾，`how` 分别是 completed / stopped / closed；返工 1、关卡 direct、连续同意 1、跳过原因；事项关闭时非研究流程也结束；同一键只留一份；事项页 `flowView.review` 有值；日志 event 依次是 gate-ask、gate-agree、reopen、upstream-ask | 同上 |
 | review-03 | 远端结束一件事后导出快照，本机合并 | 本机有那份回顾 | 同上 |
 | review-04 | 同一份定义：本人结束两件、成员结束一件，再结束第三件；排着时第四件；运行失败后第五件 | 第三件才起一次 flow-review，带三份；排着时不再起；失败后再起一次带五份；成员的不记 coach_run | 同上 |
@@ -1014,9 +1014,9 @@
 | upstream-05 | 没答时方案又被重开；之后停止流程 | 旧卡撤回、出一张带新原因的；停止时撤回，阶段上不再挂着 | 同上 |
 | follow-09 | 同一个群在事项空间和另一个空间各有一份，另一份建得更早、最近写入也是它；来一条新消息 | 只跟事项空间那份，按它自己的行号读到新消息，只起一批，游标只有一行 | 同上 |
 | follow-10 | 事项空间没有副本，两个空间各有一份同一文档 | 跟建得早的那份 | 同上 |
-| follow-11 | 同批交两条 `in-scope` 反馈，含要核对和到点回查的步骤，影响同一已完成阶段 | 只重开一次，任务带两条变化、原话和步骤，只留一条 later 通知，且没有选择卡片或接手运行 | `test/flow-follow.test.ts` |
+| follow-11 | 同批交两条 `in-scope` 反馈，含要核对和到点回查的步骤，影响同一已完成阶段 | 只重开一次，任务带两条变化、原话和步骤，只留一条 later 通知，且没有选择卡片或接手运行 | `test/loops/flows/flow-follow.test.ts` |
 | follow-12 | 两件未结束事项交有重叠材料行的变化，一方先并进或先问。再用同一段话同时触发「有人找你」和跟进，各试一次先到 | 后到的事项只记账并注明先处理的是哪件。跟进和「有人找你」共用同一次重开 | 同上 |
-| follow-13 | 不带 `decided` 交改期，重复交，再测试升级前留下的改期卡和关联会议的改期 | 实际改期直接更新并通知一次，时间相同只记账。旧卡仍能回答，其他人不能作答。会议不出新的改期卡 | `test/flow-follow.test.ts`、`test/listen-items.test.ts`、`test/meeting-outcomes.test.ts` |
+| follow-13 | 不带 `decided` 交改期，重复交，再测试升级前留下的改期卡和关联会议的改期 | 实际改期直接更新并通知一次，时间相同只记账。旧卡仍能回答，其他人不能作答。会议不出新的改期卡 | `test/loops/flows/flow-follow.test.ts`、`test/listen-items.test.ts`、`test/meeting-outcomes.test.ts` |
 
 follow-11 至 follow-13 是 2026-11-25 起的验收方式。follow-05、follow-07、follow-08 和 page-follow-04 中的改期卡片描述是旧行为，用于识别升级前发出的卡片。
 | page-review-01 | 打开一件流程已结束的事项 | 阶段条下面“这一次走得怎样”：一行结论、各段“用时 / 等你”的横排、最多六行要看的 | 没截图，`vue-tsc` 通过 |
@@ -1025,7 +1025,7 @@ follow-11 至 follow-13 是 2026-11-25 起的验收方式。follow-05、follow-0
 验证命令（没跑全量）：
 
 ```sh
-npx vitest run test/flows.test.ts test/flows-http.test.ts test/flow-follow.test.ts test/flow-gates.test.ts test/flow-board.test.ts test/flow-signals.test.ts test/flow-rounds.test.ts test/flow-objects.test.ts test/flow-commits.test.ts test/flow-timing.test.ts test/flow-web.test.ts test/flow-review.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/loops/flows/flow-gates.test.ts test/loops/flows/flow-board.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-objects.test.ts test/loops/flows/flow-commits.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flow-web.test.ts test/loops/flows/flow-review.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/loops/insights/insights.test.ts test/context/profiles/profiles.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx vue-tsc --noEmit -p web/tsconfig.json
@@ -1107,19 +1107,19 @@ npm run build
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| commits-01 | 临时仓库首次核对，随后以本人邮箱提交；分别未满安静期、满期和积满二十条 | 首次不翻历史，未满不处理，满期或二十条起一批；半小时限频，异步 Git 有超时 | `test/flow-commits.test.ts` |
+| commits-01 | 临时仓库首次核对，随后以本人邮箱提交；分别未满安静期、满期和积满二十条 | 首次不翻历史，未满不处理，满期或二十条起一批；半小时限频，异步 Git 有超时 | `test/loops/flows/flow-commits.test.ts` |
 | commits-02 | 增加其他作者、合并带入、远端分支、交办分支与应用提交，或已挂事项的分支 | 均不算无人认领；关设置不读，单次十个仓库、每仓库二十个本地分支 | 同上 |
 | commits-03 | 角色交一至三个建议；尝试越角色、越批次、他人或结束事项及第四个建议 | 校验拒绝；候选最多三个，最近事项只交三十个标题和 id | 同上 |
 | commits-04 | 本人分别选已有事项、新建或不用管；他人先尝试回答 | 他人回答前拒绝；挂分支和时间线，只补录未到或等确认的编码阶段；已在做或做完不改；新建普通待办不自动开流程；没标还要接着做的新建记为已完成 | 同上 |
 | commits-05 | 静默、模型失败两次、待答时继续提交、跨分支重复提交、重写历史 | 静默前移不问，失败保留且同批最多两次；旧版撤回只留一张，已处理不再问，重写不追历史 | 同上 |
-| commits-07 | 本人刚在 main 上做完一次独立修复并提交（2026-11-17 起） | 角色静默不出卡；角色仍交了没标 `ongoing` 的新建建议时，选项写“记一件已完成的事”，确认后事项直接是已完成；标了 `ongoing` 的才是“新建一件事（还没做完）”、留为待办；卡片理由不出现排除其他事项的推理 | `test/flow-commits.test.ts`；角色判断待真实 Agent 验 |
-| commits-08 | 卡片上选“这个仓库以后不用问”（2026-11-17 起） | 这批前移，结局记“本人说这个仓库以后不用问”；仓库空间的 `commitClaim` 设为 false，之后的提交不再起运行；设置 → 空间里勾回“本人直接在这个仓库提交后，问这些提交属于哪件事”恢复 | `test/flow-commits.test.ts` |
+| commits-07 | 本人刚在 main 上做完一次独立修复并提交（2026-11-17 起） | 角色静默不出卡；角色仍交了没标 `ongoing` 的新建建议时，选项写“记一件已完成的事”，确认后事项直接是已完成；标了 `ongoing` 的才是“新建一件事（还没做完）”、留为待办；卡片理由不出现排除其他事项的推理 | `test/loops/flows/flow-commits.test.ts`；角色判断待真实 Agent 验 |
+| commits-08 | 卡片上选“这个仓库以后不用问”（2026-11-17 起） | 这批前移，结局记“本人说这个仓库以后不用问”；仓库空间的 `commitClaim` 设为 false，之后的提交不再起运行；设置 → 空间里勾回“本人直接在这个仓库提交后，问这些提交属于哪件事”恢复 | `test/loops/flows/flow-commits.test.ts` |
 | commits-06 | 导出快照、合并及覆盖拉取 | git_commit_cursors 不出本机，覆盖仍保留本机数据 | `test/pull-complete.test.ts` |
 
 验证命令（只跑这组，不跑全量和 vue-tsc）：
 
 ```sh
-npx vitest run test/flow-commits.test.ts test/flow-signals.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-follow.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/flows/flow-commits.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 ```
 
@@ -1154,7 +1154,7 @@ npx tsc --noEmit -p .
 检查命令：
 
 ```sh
-npx vitest run test/plugin-slots.test.ts test/plugin-dev.test.ts test/plugins.test.ts test/plugin-install.test.ts test/plugin-sandbox.test.ts test/plugin-pack.test.ts test/plugin-connectors.test.ts test/plugin-channels.test.ts test/plugin-services.test.ts test/flow-objects.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/plugin-slots.test.ts test/plugin-dev.test.ts test/plugins.test.ts test/plugin-install.test.ts test/plugin-sandbox.test.ts test/plugin-pack.test.ts test/plugin-connectors.test.ts test/plugin-channels.test.ts test/plugin-services.test.ts test/loops/flows/flow-objects.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 npx vue-tsc --noEmit -p web/tsconfig.json
@@ -1164,14 +1164,14 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 
 ## 插件第四期：信号、运行器、完成检查与 ACP 后端（2026-11-21）
 
-- `test/flow-plugin.test.ts` 在进程内与隔离模式验证信号完成带证据、参数拒绝、失败退避、停用后人工完成。让同批前三个检查等待再正常返回，核对下一条留到下批，等待期间失败次数为零；运行器失败时保留当前阶段。`test/flow-plugin-worker.test.ts` 从真实队列验证丢回执后同键恢复、等待续查时到期或手动停止的取消操作。
+- `test/loops/flows/flow-plugin.test.ts` 在进程内与隔离模式验证信号完成带证据、参数拒绝、失败退避、停用后人工完成。让同批前三个检查等待再正常返回，核对下一条留到下批，等待期间失败次数为零；运行器失败时保留当前阶段。`test/loops/flows/flow-plugin-worker.test.ts` 从真实队列验证丢回执后同键恢复、等待续查时到期或手动停止的取消操作。
 - 分别用普通成员和本人身份从 `PUT /api/flows/:id` 和 `save_flow` 提交含运行器的定义。成员提交被拒绝。本人提交后核对卡片列出的阶段、插件和用途，以及定义尚未启用。成员无法回答卡片；本人点「启用」后核对流程定义和运行器授权。
 - 用同空间和跨空间的合并材料旧链接，以及按空间和 URI 定位的链接交阶段结果。核对检查收到同空间可读目标的原始链接，事项详情保留提交的全部依据。
-- 同一文件验证检查否决与证据、只有本人能单次越过、下一次重新检查、必须的超时暂停、非必须的超时放行与日志；签字后检查原结果，交回失败后旧越过卡片失效。上游重开时，本人选「继续做」后可以在上游尚未做完时越过下游的新检查卡；没回答就交回结果时，下游进入待复核，进度视图可读运行器尝试。既有行为回归用 `test/flow-*.test.ts`、`test/flows*.test.ts`。
+- 同一文件验证检查否决与证据、只有本人能单次越过、下一次重新检查、必须的超时暂停、非必须的超时放行与日志；签字后检查原结果，交回失败后旧越过卡片失效。上游重开时，本人选「继续做」后可以在上游尚未做完时越过下游的新检查卡；没回答就交回结果时，下游进入待复核，进度视图可读运行器尝试。既有行为回归用 `test/loops/flows/flow-*.test.ts`、`test/loops/flows/flows*.test.ts`。
 - `test/plugin-backends.test.ts` 两种模式验证未信任不可选、信任后统一目录和假 ACP 回合、停用后来源与拒绝启动、改启动参数重新确认；开发目录信任也绑定声明。只启动 `test/fake-acp-agent.ts`。
 - 安装 `examples/plugins/stagekit`，按 README 保存本机检查流程，由本人确认。先用 checks API 启用 write 阶段验收词检查，再写 ready 标记、启动事项。verified 为 false 时文件写“待复核”，本人点「仍然通过」后在阶段日志和 flow.gate-override 审计核对 stagekit:word。
 - 冷启动后分别打开角色和档案的编辑页，核对后端控件显示已保存的名称，旁边写明插件来源和停用原因；展开候选时只列可选的后端。HTTP 与表单渲染回归见 `test/web-review-entry.test.ts`。
-- 网页（2026-11-22，演示数据 `node scripts/doc-screens.ts --serve`，装了 stagekit 和只声明后端的 helperkit）：流程定义页打开“本机检查”，第一段把信号参数 file 改成另一个文件名、第二段把运行器的 verified 打开，保存后出现“已提交，等你启用才生效”和启用 / 不用，启用后重新打开 YAML 里两处都在；完成前的检查关掉强制、整条关掉再打开、取消一个阶段，每次重新读 `GET /api/flows` 的 checks 都对，空格键能切强制。事项“核对检查文件”在工作页顶部显示被检查拦下的原因、证据（站内运行、`src:` 材料、纯文字）和仍然通过 / 等处理，点仍然通过后 write 完成、confirm 进入等确认。“等标记文件”的阶段显示在等文件标记和上次看的时间。停用 stagekit 和 helperkit：流程定义页仍列出三段并标插件停用、检查标插件停用；等信号的阶段写“等的信号现在没人能判断”和手动完成；设置里选了 helperkit 后端的档位显示不可用、来源和去插件页。`/items/<id>/flow?stage=confirm` 改道到工作页后保留 `stage` 并标出那一段。1440 和 390 宽没有页面横向溢出。写下 ready 标记后演示服务四分钟内没巡检，信号自己推进没在网页上看到（服务端测试覆盖）。`test/web-flow-hooks.test.ts`，`test/web-review-entry.test.ts` 改成新的不可用写法。
+- 网页（2026-11-22，演示数据 `node scripts/doc-screens.ts --serve`，装了 stagekit 和只声明后端的 helperkit）：流程定义页打开“本机检查”，第一段把信号参数 file 改成另一个文件名、第二段把运行器的 verified 打开，保存后出现“已提交，等你启用才生效”和启用 / 不用，启用后重新打开 YAML 里两处都在；完成前的检查关掉强制、整条关掉再打开、取消一个阶段，每次重新读 `GET /api/flows` 的 checks 都对，空格键能切强制。事项“核对检查文件”在工作页顶部显示被检查拦下的原因、证据（站内运行、`src:` 材料、纯文字）和仍然通过 / 等处理，点仍然通过后 write 完成、confirm 进入等确认。“等标记文件”的阶段显示在等文件标记和上次看的时间。停用 stagekit 和 helperkit：流程定义页仍列出三段并标插件停用、检查标插件停用；等信号的阶段写“等的信号现在没人能判断”和手动完成；设置里选了 helperkit 后端的档位显示不可用、来源和去插件页。`/items/<id>/flow?stage=confirm` 改道到工作页后保留 `stage` 并标出那一段。1440 和 390 宽没有页面横向溢出。写下 ready 标记后演示服务四分钟内没巡检，信号自己推进没在网页上看到（服务端测试覆盖）。`test/loops/flows/web-flow-hooks.test.ts`，`test/web-review-entry.test.ts` 改成新的不可用写法。
 
 ## 设置接口的成员权限
 
@@ -1243,7 +1243,7 @@ rm src/search/bench-baseline.ts
 `npm run typecheck` 通过。以下限定范围共 21 个文件、180 项通过，0 失败，0 跳过。GitHub 使用模拟 HTTP，插件对象的回归文件是 `object-actions.test.ts` 和 `flow-objects.test.ts`。
 
 ```sh
-npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plugin-event-delivery.test.ts test/plugin-process-hooks.test.ts test/plugin-sandbox.test.ts test/plugins*.test.ts test/object-actions.test.ts test/flow-objects.test.ts test/items*.test.ts test/metrics.test.ts test/review*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
+npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plugin-event-delivery.test.ts test/plugin-process-hooks.test.ts test/plugin-sandbox.test.ts test/plugins*.test.ts test/object-actions.test.ts test/loops/flows/flow-objects.test.ts test/items*.test.ts test/metrics.test.ts test/review*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
 ```
 
 ## 插件上报运行数据和错误（2026-12-05） {#plugin-telemetry}
@@ -1306,7 +1306,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | hook-03 | 错密钥、错名字、错插件；重新生成后用旧地址；撤销；成员调管理接口 | 一律 404；旧地址失效；成员 403；kv 里只有哈希 | 同上 |
 | hook-04 | 一分钟内调 61 次；正文超过 1 MB | 第 61 次 429（`retry-after: 60`）；超长 413 | 同上 |
 | hook-05 | 插件选隔离运行再调回调；撤销信任 | 经子进程执行、照样重读；撤销后回调注销，404 | 同上 |
-| object-rev-01 | 对象先无修订、再有修订、再改修订、再改状态 | 只有第三次记 `object.<全名>.updated`（outcome 是插件的 note）和“有更新”时间线；状态变化那次只记状态 | `test/flow-objects.test.ts` |
+| object-rev-01 | 对象先无修订、再有修订、再改修订、再改状态 | 只有第三次记 `object.<全名>.updated`（outcome 是插件的 note）和“有更新”时间线；状态变化那次只记状态 | `test/loops/flows/flow-objects.test.ts` |
 | object-rev-02 | 插件状态里写 `updated`；流程 `done` 写 `status: updated` | 注册拒绝；流程能保存，人话“到了 有更新” | 同上 |
 | object-rev-03 | 阶段 `done: { object, status: "updated" }`：进这一段之前修订变过，进来之后再变 | 之前的不算，之后那次做完（说明“合并请求有更新”），下一段开始 | 同上 |
 | object-rule-05 | 对象规则 `objectChanges` 选 `updated`、默认、两个都选、`updated` 加状态过滤；消息规则写 `objectChanges` | 修订变时只有选了 `updated` 的触发（摘要写“有更新，状态仍是…”和 note），状态变时默认和“两个都选”的触发；消息规则拒绝 | `test/object-actions.test.ts` |
@@ -1354,7 +1354,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 
 | 操作 | 预期 | 验证 |
 | --- | --- | --- |
-| 假插件声明对象；试非法 kind、空 statuses、未知 final、重复类型和小于一分钟的间隔 | 注册拒绝；未知读取状态保留已存状态并记错误 | `test/flow-objects.test.ts` |
+| 假插件声明对象；试非法 kind、空 statuses、未知 final、重复类型和小于一分钟的间隔 | 注册拒绝；未知读取状态保留已存状态并记错误 | `test/loops/flows/flow-objects.test.ts` |
 | 用 attach_object 及 POST/GET/DELETE `/api/items/:id/objects` 挂接、重复挂接、读和解除；换事项主人或只读空间 | 一个 `(kind,key)` 只存一行；一个事项只挂一次；越权拒绝；解除只删关联 | 同上，假账号、假连接和 HTTP |
 | 巡检无关联、已结束事项、终态、未到时间、23 个待查对象、失败、超时、停用的类型 | 只用事项主人连接；每轮最多 20 个、并发 1、15 秒超时；5/15/60 分钟退避；失败不阻断后面的对象 | 同上，含隔离进程路径 |
 | 同一状态重复读取，再改状态，关联两件事项 | 只写一条 object 信号、每件事一笔状态时间线，各推进一次 | 同上 |
@@ -1385,7 +1385,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 检查命令：
 
 ```sh
-npx vitest run test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/flows.test.ts test/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/loops/flows/flows.test.ts test/loops/flows/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1403,9 +1403,9 @@ git diff --check
 | page-board-01 | 有几件事在走不同的流程，打开事项页点“按流程看” | 每个流程一块，阶段按定义的顺序分列；等本人的和卡住的有颜色，卡片上写等了多久、截止时间、停了很久 | 预览里用演示数据验过 |
 | page-board-02 | 点“等我的”“卡住的”；把窗口缩到 390 宽 | 只剩对应的事项；窄屏按阶段分组成列表，没有横向溢出 | 预览里验过 |
 | page-board-03 | 打开今日页 | “流程里等你的”列出等本人和卡住的事项，写流程、阶段、等了多久，点进去是事项 | 预览里验过 |
-| page-record-01 | 流程里选一个还没开始的阶段，点“这一段已经做过了…”，写一句说明 | 这一段变成“完成（补录的）”，说明记成“补录：…”，后面满足条件的阶段接着开始 | 预览里验过；`test/flows.test.ts` |
-| page-sign-01 | 验证阶段有逐条的结果：对一条点“看过，对”，对另一条点“不对…”写原因 | 两条分别标出“你看过，对”“你看过，不对”，原因显示在那条下面；能撤销 | 预览里验过；`test/flows-http.test.ts` |
-| page-gate-01 | 流程定义页打开一份有已授权关卡的流程 | 那一段下面写“你连着同意过，现在轮到它就直接开始”，点“改回每次问我”后消失 | 没有演示数据，页面未验；接口有测试（`test/flow-gates.test.ts`） |
+| page-record-01 | 流程里选一个还没开始的阶段，点“这一段已经做过了…”，写一句说明 | 这一段变成“完成（补录的）”，说明记成“补录：…”，后面满足条件的阶段接着开始 | 预览里验过；`test/loops/flows/flows.test.ts` |
+| page-sign-01 | 验证阶段有逐条的结果：对一条点“看过，对”，对另一条点“不对…”写原因 | 两条分别标出“你看过，对”“你看过，不对”，原因显示在那条下面；能撤销 | 预览里验过；`test/loops/flows/flows-http.test.ts` |
+| page-gate-01 | 流程定义页打开一份有已授权关卡的流程 | 那一段下面写“你连着同意过，现在轮到它就直接开始”，点“改回每次问我”后消失 | 没有演示数据，页面未验；接口有测试（`test/loops/flows/flow-gates.test.ts`） |
 | page-settings-01 | 设置 → 推进工作 | 有“流程进行中，跟进群和文档”“总是同意的关卡”“研究的试验在哪跑”三张卡片；登记一个环境会出现一行可填的 | 预览里验过：改每天批数、登记一个环境并保存，设置里都存下了 |
 | page-scope-01 | 研究记录顶上点“范围” | 展开能勾仓库、开“可以改代码”和“本机可以执行第三方样本的代码”；一行摘要跟着变 | 预览里验过：演示研究所在的空间没有仓库，两个开关能开，摘要跟着变；勾仓库没验 |
 | page-fix-01 | 范围开了“可以改代码”后，发现上点“去改…” | 发起一次编码交办，发现下面写“已有改动：<状态>”并带链接；范围里没有仓库时不出这个按钮 | 没在预览里发起真实交办（会用真实模型）；没有仓库时服务端拒绝并提示先登记，验过；接口有测试（`test/loops/studies/study-scope.test.ts`） |
@@ -1433,7 +1433,7 @@ git diff --check
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | page-follow-01 | 流程进行中的事项，群里有影响已做完阶段的新要求，打开事项页 | 流程条下面有一张卡片：变化的一句话、影响哪几段和各自的状态、并进来会重开哪一段、原话的链接，三个按钮 | 预览里用演示数据验过 |
-| page-follow-02 | 点“不用管”，再对另一条点“并进这件事” | 第一条在列表里变成“不用管”；第二条变成“已并进这件事”，受影响的最早一段重开 | 预览里验过；`test/flow-follow.test.ts` |
+| page-follow-02 | 点“不用管”，再对另一条点“并进这件事” | 第一条在列表里变成“不用管”；第二条变成“已并进这件事”，受影响的最早一段重开 | 预览里验过；`test/loops/flows/flow-follow.test.ts` |
 | page-follow-03 | 看“这件事的变化”和下面一行 | 每条有类型、一句话、状态和时间，展开有说明、影响的阶段、原话；最后一行写在跟哪几处、攒着几条新内容 | 预览里验过 |
 | page-follow-04 | 群里有人提议改期、本人还没表态，打开事项页；之后本人在群里定了另一个日期 | 卡片标“有人提出改期”，写提出改成哪天、还没有改，只有“改成这个时间”和“不改”两个按钮；本人定了以后截止时间直接改，那张卡片消失，列表里原来的提议变成“没有改” | 本机测试实例上用真实模型跑的两批数据验过（2026-11-16） |
 | page-study-01 | 研究流程走到“定方向”交了提案，打开事项页 | 卡片写“在下面的记录里选一个，或者这一轮不跑”；记录停在“方向”，每个方向有做法、验收、在哪跑、预计花费和计划试的清单 | 预览里验过 |
@@ -1463,7 +1463,7 @@ git diff --check
 检查命令：
 
 ```sh
-npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1500,7 +1500,7 @@ git diff --check
 检查命令：
 
 ```sh
-npx vitest run test/loops/studies/studies.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-rounds.test.ts test/flow-timing.test.ts test/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/peer-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/peer-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1533,19 +1533,19 @@ git diff --check
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| follow-01 | 开始流程，关联聊天、飞书话题、文档、会议和普通会话；追加新消息 | 初始游标在末尾，不处理历史；同一材料去重，助手和机器人不计数，本人计数；多行会话引用对应材料的行 | `test/flow-follow.test.ts` |
+| follow-01 | 开始流程，关联聊天、飞书话题、文档、会议和普通会话；追加新消息 | 初始游标在末尾，不处理历史；同一材料去重，助手和机器人不计数，本人计数；多行会话引用对应材料的行 | `test/loops/flows/flow-follow.test.ts` |
 | follow-02 | 未安静、安静满二十分钟、攒够三十条；并发巡检、运行中再来消息、停止和重启 | 到任一门槛才起运行；同事项最多一个跟进运行；运行期间的新内容留给下一批；结束不再跟进，重启从新末尾开始 | 同上 |
 | follow-03 | 预筛判无关概率高于和低于 0.6；未配模型和模型失败 | 有把握无关才跳过并前移游标；记录 decisions 和 context.batch，缺少可靠判断仍提炼 | 同上及 `test/decision-log.test.ts` |
-| follow-04 | 其他角色或只读空间调用 note_item_change，引用批外材料、历史行、别的事项或阶段 | 工具清单及运行、事项本人、空间、批次引用、阶段校验均拒绝越界 | `test/flow-follow.test.ts` |
+| follow-04 | 其他角色或只读空间调用 note_item_change，引用批外材料、历史行、别的事项或阶段 | 工具清单及运行、事项本人、空间、批次引用、阶段校验均拒绝越界 | `test/loops/flows/flow-follow.test.ts` |
 | follow-05 | 交 info、带 `decided` 的 deadline、未开始阶段的 blocker | info 只记；deadline 要 due，带依据更新时间线和一次 later 通知；后续承担者的任务含最近十条变化 | 同上 |
 | follow-07 | 同一批交两条不带 `decided` 的 deadline；本人选“改成这个时间”或“不改”，他人先抢答，在事项页选“另开” | 截止时间不动、不通知；只为后一条出一张两个选项的卡片，前一条留在列表里；选改才更新截止时间并带依据记时间线，选不改记“没有改”；他人回答和“另开”被拒绝 | 同上 |
 | follow-08 | 改期的提议还在等本人时，下一批交来一条带 `decided` 的 deadline | 截止时间按已定的改；原来的提议记 dismissed，卡片收回，之后再处理它被拒绝 | 同上 |
 | follow-06 | 范围变化影响已完成阶段，依次选并进、另开、不用管；他人抢答；同批五条变化 | 等本人选择才改；并进重开最早阶段并带反馈、下游待复核；另开有引用和材料；忽略不动阶段；他人回答不消耗问题；最多三张卡，多条卡逐条选 | 同上 |
-| follow-09 | 同一批里本人自己说的两条范围变化（引用本人的话，带 `decided`）和同事提的一条（也带 `decided`），都影响进行中的编码段（2026-11-20） | 本人的两条不发卡片、记为已并进，编码段只重开一次、新任务里两条都在；同事那条照样出卡片；批次结局写“按本人的话并进 2 条”；重开失败时改为问本人 | `test/flow-follow.test.ts` |
-| follow-10 | 编码段已完成，本人直接让助手交办了一次修改（事项上多了一个交办），之后这条变化并进、编码段重开，阶段运行确认改动已在那次交办里，没交 stage_report 就结束（2026-11-20） | 编码段跟着那次交办（`code-work:<交办>`），不报“没有交代结果”的卡住；没有完成后新交办的仍报卡住 | `test/flows.test.ts` |
+| follow-09 | 同一批里本人自己说的两条范围变化（引用本人的话，带 `decided`）和同事提的一条（也带 `decided`），都影响进行中的编码段（2026-11-20） | 本人的两条不发卡片、记为已并进，编码段只重开一次、新任务里两条都在；同事那条照样出卡片；批次结局写“按本人的话并进 2 条”；重开失败时改为问本人 | `test/loops/flows/flow-follow.test.ts` |
+| follow-10 | 编码段已完成，本人直接让助手交办了一次修改（事项上多了一个交办），之后这条变化并进、编码段重开，阶段运行确认改动已在那次交办里，没交 stage_report 就结束（2026-11-20） | 编码段跟着那次交办（`code-work:<交办>`），不报“没有交代结果”的卡住；没有完成后新交办的仍报卡住 | `test/loops/flows/flows.test.ts` |
 | follow-PL1 | 整理对一个为事项拉的群交带 `whole_chat` 的整理结果，对一个公开讨论群交不带的；再对他人的事项、不带 `item_id` 的各交一条 `whole_chat`（2026-12-02 起） | 只有第一个群挂进事项材料（备注“整理关联”，助手挂），事项事件写“开始跟进会话「…」：整理认为整个群都在谈这件事”，从群的当前末尾开始跟、关注的群列表同步；其余只记整理结果，结果里写明为什么没挂 | `test/item-follow-places.test.ts` |
 | follow-PL2 | 本人在事项材料里移除一个整理挂上的群，另一个群在关注里拿掉；整理再对它们交 `whole_chat` | 都不挂回；下一次整理任务里这两个群不再列这件事为“已关联的开着的事项” | 同上 |
-| follow-PL3 | 用完本地当天额度，分别给事项或阶段加一个 48 小时内的计划时间，先来一批无关的，再来两批有关的 | 无关批次不占用额度；额度放宽一倍并说明一次原因，超出的留待次日 | 同上及 `test/flow-follow.test.ts` |
+| follow-PL3 | 用完本地当天额度，分别给事项或阶段加一个 48 小时内的计划时间，先来一批无关的，再来两批有关的 | 无关批次不占用额度；额度放宽一倍并说明一次原因，超出的留待次日 | 同上及 `test/loops/flows/flow-follow.test.ts` |
 | follow-PL4 | 助手挂的群和本人挂的群各来几批整理：两批无关、一批有这件事、同一批算两次、一批只有别的群的整理结果，再来五批无关；之后整理再说整个群在谈这件事 | 有关的批次把计数清零，同一批只算一次，没写这个群整理结果的运行不算；第五批无关后助手挂的群转为不再跟进（事件写“最近 5 批整理都没有这件事的内容”，材料保留，群列表去掉），本人挂的不受影响；再交 `whole_chat` 时“重新跟进” | 同上 |
 | follow-PL5 | 一件在走流程的事挂着一个群，群里来 5 条消息，整理读完交 3 条整理结果（2 条带这件事的 `item_id`，1 条闲聊不带）；安静后巡检（2026-12-02 起） | 起一个 item-follow 运行，任务里“整理结果”一节列这 2 条（类型、一句话、话题、人、`src:` 引用），没有原始消息、没有闲聊那条；决策模型没被调用；群的游标已在末尾 | `test/follow-findings.test.ts` |
 | follow-PL6 | 同一件事另挂一个 omem 会话；会话里本人说一句、群里来一条且整理读完 | 同一个任务两节：“整理结果”和整理没有读的材料行，会话那句原样在后一节；之后只有会话新消息时照旧先预筛 | 同上 |
@@ -1570,19 +1570,19 @@ git diff --check
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| flow-f3-01 | 对 pending / gated 补录，前提未完成也补录，doing 补录及非本人调用；重开 | 说明非空，依据有效，owner 记日志、撤回提问；后继按原 needs 推进，不替前面补完成；doing 拒绝；重开清掉 recorded | `test/flows-http.test.ts` |
+| flow-f3-01 | 对 pending / gated 补录，前提未完成也补录，doing 补录及非本人调用；重开 | 说明非空，依据有效，owner 记日志、撤回提问；后继按原 needs 推进，不替前面补完成；doing 拒绝；重开清掉 recorded | `test/loops/flows/flows-http.test.ts` |
 | flow-f3-02 | 每条结果签 ok / wrong / null，跨阶段或轮次签字，重交同名结果，全部标 ok | 限事项本人及当前展示范围，null 清空；新行签字为空；全部 ok 不确认阶段 | 同上 |
-| flow-f3-03 | 标 wrong 并写备注，对阶段“还不行”重开 | 下一次任务附上 wrong 的用例名及备注，只带 wrong | 同上、`test/flows.test.ts` |
-| flow-f3-04 | 连续 N 次直接开始，期间先别做或跳过；固定关卡、修改意见、自动上限的确认 | 满 N 次才提议，先别做和跳过清零，fixed 不参与，修改意见重计，上限提问不计 | `test/flow-gates.test.ts` |
+| flow-f3-03 | 标 wrong 并写备注，对阶段“还不行”重开 | 下一次任务附上 wrong 的用例名及备注，只带 wrong | 同上、`test/loops/flows/flows.test.ts` |
+| flow-f3-04 | 连续 N 次直接开始，期间先别做或跳过；固定关卡、修改意见、自动上限的确认 | 满 N 次才提议，先别做和跳过清零，fixed 不参与，修改意见重计，上限提问不计 | `test/loops/flows/flow-gates.test.ts` |
 | flow-f3-05 | 拒绝升级后再同意、非本人回答或篡改被问者；同意升级并走流程 | 拒绝后重新累计 N 次；只认本人回答；授权后自动开始，仍受 autoAdvance 限制 | 同上 |
-| flow-f3-06 | 授权自动开始后重开或 hold，手动撤销，改阶段 id，再拉授权与撤销 | 撤销记时间线，下次先问；列表只带当前用户授权；旧阶段授权失效；撤销墓碑随事项合并 | 同上、`test/flows-http.test.ts` |
-| flow-f3-07 | 达每日跟进上限，反复巡检，次日再巡检，设置 0，跨 UTC 日期 | 不起运行、不动游标；当日仅一条提示；按配置时区换日恢复，0 不限；只数起过运行的 context.batch | `test/flow-follow.test.ts` |
-| flow-f3-08 | 取看板、两个筛选、成员可读与私有事项、完成与停止、48 件流程 | 与事项摘要选择同一段，停留超时有 stale；mine 只取本人待办；blocked 可与 mine 重叠；不可读和已结束不出现；不逐件读 flowView | `test/flow-board.test.ts` |
+| flow-f3-06 | 授权自动开始后重开或 hold，手动撤销，改阶段 id，再拉授权与撤销 | 撤销记时间线，下次先问；列表只带当前用户授权；旧阶段授权失效；撤销墓碑随事项合并 | 同上、`test/loops/flows/flows-http.test.ts` |
+| flow-f3-07 | 达每日跟进上限，反复巡检，次日再巡检，设置 0，跨 UTC 日期 | 不起运行、不动游标；当日仅一条提示；按配置时区换日恢复，0 不限；只数起过运行的 context.batch | `test/loops/flows/flow-follow.test.ts` |
+| flow-f3-08 | 取看板、两个筛选、成员可读与私有事项、完成与停止、48 件流程 | 与事项摘要选择同一段，停留超时有 stale；mine 只取本人待办；blocked 可与 mine 重叠；不可读和已结束不出现；不逐件读 flowView | `test/loops/flows/flow-board.test.ts` |
 
 每个切片使用同一条定向命令，未跑全量测试或 vue-tsc：
 
 ```sh
-npx vitest run test/flows.test.ts test/flows-http.test.ts test/flow-follow.test.ts test/flow-gates.test.ts test/flow-board.test.ts test/flow-rounds.test.ts test/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-follow.test.ts test/loops/flows/flow-gates.test.ts test/loops/flows/flow-board.test.ts test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1977,20 +1977,20 @@ pnpm run dev                # 打开 http://localhost:5173
 | 40pair3 | `/pair 先发后补`；原回答之后放行帮查，分别让补答返回文字与 `stay_quiet` | 原回答先发，只补一轮；有变化多一条“补充：”，静默不发。新一轮停旧帮查，`/stop` 一起停 | 假 ACP 测试通过 |
 | 40pair4 | `/pair 查完再发`；分别验证正常晚到、无提醒、帮查失败、补答失败和等待超时 | 等候期间显示“在补查”；有变化只发改好的完整回答，无提醒不补一轮；失败与超时发原回答并记 pair-failed，等待加补答不超过 holdSeconds | 假 ACP 测试通过；真实模型与飞书气泡待验 |
 | 40pair5 | 查看回答 meta、帮查输出与 `/api/insights/pairing`；用成员访问接口 | 记录 opened/cited/changed；汇总状态、采纳率、hold 中位/最大等待和帮查用量；缺报单列。成员接口返回 403；飞书末尾小字显示提醒数和原回答前送达数 | 记录、接口及小字测试通过；真实飞书待验 |
-| 40pair-preset | 保存关/省/稳/自定义和相冲突的开关；已处于 custom 时带该预设分别切换两个开关并回读；只提交开关、只提交细项；发检查与预设会话命令 | 明确提交 custom 始终保留自定义档；改变固定预设时优先；旧客户端只改开关或回传未变固定预设时推导等价档；细项保留；检查命令保留或选择发法，关命令三种都关 | `test/pair-check-settings.test.ts`、`test/pair-scout-settings.test.ts` |
-| 40pair-check | 检查先发后补与先拦，分别交通过、must、minor；补答拒绝采纳或返回原文；同时开帮查；等待上限、新轮与 stop | 通过与 minor 不补；must 最多补一次，联合时合成一次；没改原回答保留；先拦包含补答且只取较长上限；停掉两种 Pair | `test/pair-check.test.ts`、`test/pair-check-notes.test.ts`；真实模型未跑 |
+| 40pair-preset | 保存关/省/稳/自定义和相冲突的开关；已处于 custom 时带该预设分别切换两个开关并回读；只提交开关、只提交细项；发检查与预设会话命令 | 明确提交 custom 始终保留自定义档；改变固定预设时优先；旧客户端只改开关或回传未变固定预设时推导等价档；细项保留；检查命令保留或选择发法，关命令三种都关 | `test/loops/chat/pair/pair-check-settings.test.ts`、`test/loops/chat/pair/pair-scout-settings.test.ts` |
+| 40pair-check | 检查先发后补与先拦，分别交通过、must、minor；补答拒绝采纳或返回原文；同时开帮查；等待上限、新轮与 stop | 通过与 minor 不补；must 最多补一次，联合时合成一次；没改原回答保留；先拦包含补答且只取较长上限；停掉两种 Pair | `test/loops/chat/pair/pair-check.test.ts`、`test/loops/chat/pair/pair-check-notes.test.ts`；真实模型未跑 |
 | 40pair-check-data | 查看检查统计、空日期窗口、缺报用量；交齐通过清单后运行失败、取消或仍在运行，以及成功但清单缺项；成员访问及展示名称接口 | completed/passed 仅计成功结束且五项完整的检查；失败运行保留 rounds 与用量；must 占比与改答比例口径独立；用量取最后完整记录，缺报单列；数据只给本人，名称接口给对话用户；查询走时间/父轮/检查/用量索引 | `test/loops/insights/pair-check-insights.test.ts`、`test/loops/insights/pair-scout-insights.test.ts` |
-| 40pair-watch | `/pair 盯着` 后发长问题，达到 5 分钟或 40 次工具调用；制造重复检索但不到 2 分钟；分别交正常、具体建议与请本人定；满名额、无同档 AI、额度紧张；回答结束、新轮、stop | 门槛各起一次；信号最早 2 分钟；最多 4 个检查点、不重叠；正常不打断；最多递两条且中间另看一次；askOwner 关闭只记，开启一轮最多问一次；三种选择保持、递话、停止；结束取消看、建议和旧按钮；不跟编码、课题 | `test/pair-watch.test.ts`、`test/pair-watch-ai.test.ts`、`test/pair-watch-settings.test.ts`；真实模型待验 |
+| 40pair-watch | `/pair 盯着` 后发长问题，达到 5 分钟或 40 次工具调用；制造重复检索但不到 2 分钟；分别交正常、具体建议与请本人定；满名额、无同档 AI、额度紧张；回答结束、新轮、stop | 门槛各起一次；信号最早 2 分钟；最多 4 个检查点、不重叠；正常不打断；最多递两条且中间另看一次；askOwner 关闭只记，开启一轮最多问一次；三种选择保持、递话、停止；结束取消看、建议和旧按钮；不跟编码、课题 | `test/loops/chat/pair/pair-watch.test.ts`、`test/loops/chat/pair/pair-watch-ai.test.ts`、`test/loops/chat/pair/pair-watch-settings.test.ts`；真实模型待验 |
 | 40pair-watch-data | 查看 looks 统计的结论比例、已送建议、四种本人选择（含未选）、三种跳过与缺报；用成员访问；问前台进度；过 90 天清理明细 | 计数与分母一致，无分母 null；缺报单列；明细过期后仍保留实际看运行数及用量；前台只带最近有结论的一两行，没盯着时不查新表；成员数据接口 403 | `test/loops/insights/pair-watch-insights.test.ts`；真实模型与网页呈现待验 |
-| 40pair-double | 总开关关闭时点名；打开后直接问、下一问、用掉后普通问、取消；成员及渠道过滤；已有历史再双答 | 关闭只提示且无新运行或计时器；标记只消费一次；两边独立会话、同一提问和历史，第二答没有写、对外动作或审批工具；合成继续第一答会话和 AI | `test/pair-double.test.ts`、`test/pair-double-settings.test.ts`；真实模型待验 |
-| 40pair-double-settings-api | 用设置接口只保存 `pairing.double.enabled` 和 ai；回读助手设置的 config、agents 及 AI 规则的 groups；再改时限、切固定预设 | 开启推导为 custom，保存本身不启动第二答；细项保留；固定预设关闭双答；模型与组选择使用接口已有清单 | `test/pair-double-settings.test.ts` 已验配置及合并；真实网页选择器待接 |
-| 40pair-double-merge | 分别交一致、单边、矛盾摘要；不交摘要；第二答失败或超时、第三步失败或超时；无另一家、额度不足；stop 和新轮；同时开帮查和盯着 | 只发一条最终回答；摘要可缺报；失败保留第一答且小字说明；停止全部 Pair；帮查和盯着只看第一答，不起交卷检查，不另起补答 | `test/pair-double.test.ts`；真实模型待验 |
-| 40pair-double-model | 第二答请求 Claude，假 ACP 的 config options 或旧式 models 只提供 GPT 并报告当前模型；指定强度不可用；后端模型 id 与输入名称不同；主答默认模型与第二答同厂商 | 第二答模型及强度约束到达请求边界，不可用记 second-failed，不进入合成，只发第一答并带回退小字；成功返回的实际模型写入运行 AI 和 secondAI；合成前按实际模型核对厂商，同厂商记 no-ai；主答模型 id 与输入名称不同仍续用原会话；普通调用省略约束仍沿用默认值 | `test/pair-double.test.ts`、`test/backend-fallback.test.ts`；假 ACP，真实模型待验 |
-| 40pair-double-cloud-model | 第二答选豆包 OpenAPI，后端允许 pair 类且开启并确认云端工具访问；假目录只支持 low，点名的 AI 指定 high；另测严格模型不存在、支持的严格强度和普通非严格调用 | 不支持时记 second-failed，不创建合成运行，只发第一答并带回退小字；云端请求仅查模型目录，不创建或续接会话；支持的严格强度正常传入，普通调用仍省略不支持的强度 | `test/pair-double.test.ts`、`test/doubao.test.ts`；假 ACP 与 OpenAPI 假客户端，真实模型待验 |
+| 40pair-double | 总开关关闭时点名；打开后直接问、下一问、用掉后普通问、取消；成员及渠道过滤；已有历史再双答 | 关闭只提示且无新运行或计时器；标记只消费一次；两边独立会话、同一提问和历史，第二答没有写、对外动作或审批工具；合成继续第一答会话和 AI | `test/loops/chat/pair/pair-double.test.ts`、`test/loops/chat/pair/pair-double-settings.test.ts`；真实模型待验 |
+| 40pair-double-settings-api | 用设置接口只保存 `pairing.double.enabled` 和 ai；回读助手设置的 config、agents 及 AI 规则的 groups；再改时限、切固定预设 | 开启推导为 custom，保存本身不启动第二答；细项保留；固定预设关闭双答；模型与组选择使用接口已有清单 | `test/loops/chat/pair/pair-double-settings.test.ts` 已验配置及合并；真实网页选择器待接 |
+| 40pair-double-merge | 分别交一致、单边、矛盾摘要；不交摘要；第二答失败或超时、第三步失败或超时；无另一家、额度不足；stop 和新轮；同时开帮查和盯着 | 只发一条最终回答；摘要可缺报；失败保留第一答且小字说明；停止全部 Pair；帮查和盯着只看第一答，不起交卷检查，不另起补答 | `test/loops/chat/pair/pair-double.test.ts`；真实模型待验 |
+| 40pair-double-model | 第二答请求 Claude，假 ACP 的 config options 或旧式 models 只提供 GPT 并报告当前模型；指定强度不可用；后端模型 id 与输入名称不同；主答默认模型与第二答同厂商 | 第二答模型及强度约束到达请求边界，不可用记 second-failed，不进入合成，只发第一答并带回退小字；成功返回的实际模型写入运行 AI 和 secondAI；合成前按实际模型核对厂商，同厂商记 no-ai；主答模型 id 与输入名称不同仍续用原会话；普通调用省略约束仍沿用默认值 | `test/loops/chat/pair/pair-double.test.ts`、`test/backend-fallback.test.ts`；假 ACP，真实模型待验 |
+| 40pair-double-cloud-model | 第二答选豆包 OpenAPI，后端允许 pair 类且开启并确认云端工具访问；假目录只支持 low，点名的 AI 指定 high；另测严格模型不存在、支持的严格强度和普通非严格调用 | 不支持时记 second-failed，不创建合成运行，只发第一答并带回退小字；云端请求仅查模型目录，不创建或续接会话；支持的严格强度正常传入，普通调用仍省略不支持的强度 | `test/loops/chat/pair/pair-double.test.ts`、`test/doubao.test.ts`；假 ACP 与 OpenAPI 假客户端，真实模型待验 |
 | 40pair-double-data | 查 doubles、空窗口、第二答与合成用量；摘要绑定和重复提交、成员访问、九十天清理 | 比例分母明确，无分母 null；缺摘要、缺报和回退原因单列；统计走时间、父轮、用量索引，在子进程聚合；只有本轮合成可交摘要，成员统计访问 403；本机表不随拉取携带 | `test/loops/insights/pair-double-insights.test.ts`、`test/pull-complete.test.ts` |
 | 40pair6 | 设置 → 自检与复盘 打开 `#/settings?card=pairing`：开关、换发法、把“帮查最多查多久”填 5 和 700、把“回答最多等多久”填得比时限大、把时限改到比等待小、清空渠道；再用只有查看权限的成员打开 | 选“查完再发”才出现“回答最多等多久”；越界的数字不保存并提示范围；时限改小时等待跟着改小并提示；渠道不能清空；只读的人看到同一张卡、标题旁“只读”、控件够不着 | 演示数据上看过 1440 / 390、浅色深色；只读身份没在真实成员上看过 |
 | 40pair7 | 网页对话里问一个会触发帮查的问题（`/pair 帮查`）；再看它的运行页、父轮运行页和数据页 | 回答下一行“Pair 提醒了 N 条，回答前送到 M 条”，点开是 `pair-scout` 运行；一条都没提醒时没有这行；先发后补的补充消息带“Pair 之后补的”；父轮“后续任务”里帮查一行写“Pair 帮查”；帮查运行页列出及时送到 / 晚到 / 干活的已看过 / 没送出各几条；数据 → omem 自己 → 回答 有“Pair”块的帮查部分，四种都没开过时写“还没开过 Pair”并链到设置卡，成员看不到这一块 | 演示数据上看过；真实模型未跑 |
-| 40pair-web | 设置 → 自检与复盘 的 Pair 卡依次选关 / 省 / 稳 / 自定义；在自定义下打开盯着和双答，双答第二答 AI 分别选自动、AI 组、指定一个；问一个会被检查的问题、一个长问题、一个 `/pair 双答` 问题，看回答小字、各运行页和数据页 | 固定档时帮查和检查行尾写“‘某’档开着 / 关着”不能拨，盯着和双答写“不在‘某’档里”；切回固定档后盯着和双答关掉、细项保留；回答小字出现“复核：通过 / 复核出 N 处，已补”“看了 N 次进展，提醒 M 条”“双答：…”，几种同时出声时链到主轮；检查运行页列五项和缺口依据，盯着运行页列信号、结论、建议、送达和本人选择，双答主轮、第二答、合成三页互链；数据页 Pair 块有检查、盯着、双答三部分，缺报用量单列；只读的人看到同一张卡但够不着控件 | `test/web-pairing.test.ts`；演示数据上 1440 / 390 宽度看过；只读视角和真实模型未验 |
+| 40pair-web | 设置 → 自检与复盘 的 Pair 卡依次选关 / 省 / 稳 / 自定义；在自定义下打开盯着和双答，双答第二答 AI 分别选自动、AI 组、指定一个；问一个会被检查的问题、一个长问题、一个 `/pair 双答` 问题，看回答小字、各运行页和数据页 | 固定档时帮查和检查行尾写“‘某’档开着 / 关着”不能拨，盯着和双答写“不在‘某’档里”；切回固定档后盯着和双答关掉、细项保留；回答小字出现“复核：通过 / 复核出 N 处，已补”“看了 N 次进展，提醒 M 条”“双答：…”，几种同时出声时链到主轮；检查运行页列五项和缺口依据，盯着运行页列信号、结论、建议、送达和本人选择，双答主轮、第二答、合成三页互链；数据页 Pair 块有检查、盯着、双答三部分，缺报用量单列；只读的人看到同一张卡但够不着控件 | `test/loops/chat/pair/web-pairing.test.ts`；演示数据上 1440 / 390 宽度看过；只读视角和真实模型未验 |
 | 40c4 | 你开着几个长对话，占满了“每人的对话同时最多”，这时同事找机器人 | 同事那一轮马上开始，不等你的对话；你自己再发新的一轮时运行页写“等…自己的对话空位：每人同时最多 N 个，正在运行 N 个” | `test/run-queue-per-person.test.ts`；待你验 |
 | 40c4-answer | 把“每人的对话（有人在等的回答）同时最多”设 1、后台设 1；一个会话里设个马上到点的唤醒，一个持续跟进正在处理例行信号；这时你在第三个会话里提问，再在唤醒的那个会话里问“看到哪了”，再发一条 `/claude 换它查` | 你的提问马上开始，不等唤醒和持续跟进；后台排着的那一轮运行页写“等后台任务空位”，排在整理新材料前面；同一个 API key 上有排队时你的这一轮先发出去，最多等 90 秒；唤醒那个会话里的追问马上由前台接住（不用等满 3 分钟），点名 Claude 的那条由前台交给之后用 Claude 另起的一轮 | `test/run-queue-answers.test.ts`、`ai-rate-limit.test.ts`、`ai-relay.test.ts`、`front-desk.test.ts`；待你验 |
 | 40c4-signal | 一个持续跟进关注的每天上限设 1，群里先后来几条例行消息；再有本人发言和有人提问 | 例行消息开的第一轮之后，后面的例行消息按每天上限和预筛跳过（关注页记原因）；本人发言和提问照样送进去，提问那一轮算有人在等的回答，占对话名额 | `test/situation-signals.test.ts`；待你验 |
@@ -2065,7 +2065,7 @@ pnpm run dev                # 打开 http://localhost:5173
 4. 查看 `/api/insights/pairing` 的 looks，核对实际运行数、结论、建议、本人选择与缺报；成员访问返回 403。运行中问“进展怎么样”，核对前台材料带最近一次 Pair 结论。
 5. 名额或额度不足时看跳过原因；用 `/pair 盯着 关`、`/pair 关` 和固定预设关闭。短问、成员未授权渠道、编码与课题都不起看。
 
-自动化使用假 ACP 与注入时钟，覆盖第一次看后继续产生工具和计划事件、下一次定时仍在将来；时钟会识别同一时间反复重排的回调。`test/pair-watch.test.ts` 还覆盖看结束后本人选择照建议改：禁用即时 steering，工具调用前后表与子运行摘要同步为 queued、delivered，并核对建议随工具结果送达。`test/pair-watch-signals.test.ts` 覆盖包装调用的 ACP/宿主先后顺序、完成更新和参数晚到，四次调用只记四次并产生重复信号；投影无查库或计时器，不保留参数原值。
+自动化使用假 ACP 与注入时钟，覆盖第一次看后继续产生工具和计划事件、下一次定时仍在将来；时钟会识别同一时间反复重排的回调。`test/loops/chat/pair/pair-watch.test.ts` 还覆盖看结束后本人选择照建议改：禁用即时 steering，工具调用前后表与子运行摘要同步为 queued、delivered，并核对建议随工具结果送达。`test/loops/chat/pair/pair-watch-signals.test.ts` 覆盖包装调用的 ACP/宿主先后顺序、完成更新和参数晚到，四次调用只记四次并产生重复信号；投影无查库或计时器，不保留参数原值。
 
 真实模型判断、真实飞书呈现待验。网页要接的字段见 `docs/v2/pairing.md`。
 
@@ -2778,7 +2778,7 @@ TraeX 与其他 ACP 的清理补验：
 - 网页“等你回答”：第一句加粗，长的正文收起、点“展开全部”看完。
 - `POST /api/asks/:id/question` 改写一张还在等的提问：飞书卡片原地更新，按钮不变。
 - 侧栏有“流程”；事项列表里走流程的事项点开是流程页；从流程页“在对话里讨论”带过去的文字把输入框撑开。
-- 回归：`test/brief.test.ts`、`test/ask-dismiss.test.ts`、`test/asks.test.ts`、`test/flows.test.ts`。
+- 回归：`test/brief.test.ts`、`test/ask-dismiss.test.ts`、`test/asks.test.ts`、`test/loops/flows/flows.test.ts`。
 
 ## 事项的流程页（2026-11-18）
 
@@ -2786,7 +2786,7 @@ TraeX 与其他 ACP 的清理补验：
 - 页面顺序：等你处理的（卡住或轮到你的段）→ 背景（事项详情）→ 每一段的结果全文，截图插在文字后、带说明 → 接下来的段 → 来源（事项材料，可点开材料）→ 折叠的流程记录。1440 与 390 宽度无横向溢出。
 - 等你的段下写一句话：开始关卡按这句开始；“做完了，确认吗”按这句重做；卡住的按这句重开。飞书卡片上只回一句话不点按钮，效果相同。
 - “在对话里讨论”打开问答页，输入框预填事项、阶段和这一段写的内容，空间切到事项所在空间。
-- 回归：`test/flows.test.ts`（关卡上只写一句话）。
+- 回归：`test/loops/flows/flows.test.ts`（关卡上只写一句话）。
 
 ## 同一分支上几个事项的修改并在一次交办里（2026-11-18）
 
@@ -2800,7 +2800,7 @@ TraeX 与其他 ACP 的清理补验：
 - 流程段写 `together: push`（只允许 `by: { run: … }`，写在本人承担或对象承担的段上时保存报错）。几件事项跟着的交办推到同一个提交，走到这一段时只开一个运行，标题“N 件事项 · 段名”，一分钟后开始；推到别的提交的照常各开一个。
 - 这个运行里 `report_tests` 不带 `item` 报错，带了不在这次里的事项也报错；各事项的流程页只看到自己的用例。一件 `stage_report` 做完，别的件不受影响，仍在进行。
 - 某件的流程停了：只从这个运行里拿掉它，运行仍为排队或进行中，其余事项照做。
-- 回归：`test/flows.test.ts`（together: push）。
+- 回归：`test/loops/flows/flows.test.ts`（together: push）。
 
 ## 并进别的交办的修改没做时，流程不算修好（2026-11-19）
 
@@ -2812,7 +2812,7 @@ TraeX 与其他 ACP 的清理补验：
 
 - 流程页、Markdown 正文里的图片、交办改动里的图片（改动前 / 改动后）、问答里发出去的图片：点一下在当前页打开预览，不开新标签；← → 或两侧按钮切换，底部缩略图条跳到任一张，Esc 或点空白关闭并把焦点还给原处；“原始大小”看长截图，“新标签”保留。
 - 流程页每段的截图是一排小缩略图（顶部对齐，说明两行截断），1440 宽一行约五张，390 宽两列；只有一张时不铺满整行。
-- 同一张图交了两次（`$OMEM_ARTIFACTS` 里的文件和带说明的那份）只显示带说明的一张；这一段重做过时，之前几次的截图（例如第一次卡住时的白屏登录页）收在“之前几次的截图（N）”里。回归：`test/flows.test.ts`（运行交了截图再报做完）。
+- 同一张图交了两次（`$OMEM_ARTIFACTS` 里的文件和带说明的那份）只显示带说明的一张；这一段重做过时，之前几次的截图（例如第一次卡住时的白屏登录页）收在“之前几次的截图（N）”里。回归：`test/loops/flows/flows.test.ts`（运行交了截图再报做完）。
 - 交办的“等你决定”按 Markdown 显示（加粗小标题、列表、链接），里面裸写的 `src:<材料id>#L起-L止` 变成可点开的原文引用。
 - 浏览器截图：`browser.mjs` 默认按 1440×900 开窗口，`browser.mjs shot <资料名> --out 文件` 截可见区域，弹窗、抽屉和本人看到的一样；`--full` 才截整页。用 `aad capture --role document` 截整页时弹窗只占上面一截，是因为弹窗按视口定位、文档比视口高。
 
@@ -2834,7 +2834,7 @@ TraeX 与其他 ACP 的清理补验：
 - 网页打开这个事项，流程里点“复现”：“最近”下面有“截图 N 张”，点开看原图；关掉服务、清掉 `/tmp` 后仍在（存在数据目录 `artifacts/` 下）。
 - 卡住时同样带上截图；开始、关卡、本人自己的操作仍不发卡。
 - 图片传飞书失败时卡片照发，只是没有那张图，日志里有一行“没传上飞书”。
-- 回归：`test/flows.test.ts` 的“运行交了截图再报做完”。
+- 回归：`test/loops/flows/flows.test.ts` 的“运行交了截图再报做完”。
 
 ## 流程里的一段交办到业务空间下的仓库（2026-11-18）
 
@@ -4430,7 +4430,7 @@ TraeX 与其他 ACP 的清理补验：
 | 42e | 结论色块里的文字带引用或加粗 | 网页上按 Markdown 显示，引用点开是材料抽屉；飞书里是卡片的 Markdown | 类型检查通过，网页待在问答页里看 |
 | 42f | 飞书拒收某张展示卡片（字段不被支持） | 改发文字版和网页链接，日志里有“发卡片失败，改发文字” | 原有逻辑（`deliverViews`） |
 | 42g | 让助手做一份上线前检查的结论，有几条检查结果、分支和轮次、一段完整记录、一张截图 | 回答下面的卡片：`fields` 是浅灰底的几列成对的值，`list` 每条前面是彩色标签、下一行灰字，有链接的标题能点开，`fold` 收起，截图显示在卡片里（地址取不到时是链接）；网页上同样的块，字号和间距和卡片正文一致 | 网页在开发实例上看过（1440、390 宽度，没有溢出）；飞书在卡片搭建工具里导入看过 `fields`、`list`；图片上传、真实 Agent 会不会用这些块没验 |
-| 42h | 流程阶段卡住，飞书和网页上看那张卡 | 标题是阶段名，副标题是事项，右边红色“卡住了”标签，卡片头不着色；“卡点”是带图标的浅灰块，“依据”长时收起；事项流程页、在对话里讨论是一行小字链接，回答的按钮在它下面；网页上同样的布局，左边线是红色；回答后标签换成“已回答”等结果，原来的内容收进“当时的内容” | `test/flow-reconcile.test.ts`；网页开发实例上看过；飞书在卡片搭建工具里导入看过（折叠面板那里不显示） |
+| 42h | 流程阶段卡住，飞书和网页上看那张卡 | 标题是阶段名，副标题是事项，右边红色“卡住了”标签，卡片头不着色；“卡点”是带图标的浅灰块，“依据”长时收起；事项流程页、在对话里讨论是一行小字链接，回答的按钮在它下面；网页上同样的布局，左边线是红色；回答后标签换成“已回答”等结果，原来的内容收进“当时的内容” | `test/loops/flows/flow-reconcile.test.ts`；网页开发实例上看过；飞书在卡片搭建工具里导入看过（折叠面板那里不显示） |
 | 42i | 编码前的方案写好了，等本人确认 | 卡片标题“方案写好了”，副标题是交办，标签“等你确认”或“N 项要你定”；决定列成一条一行，新增、修改、重构、删除是不同颜色的标签，要你定的那条下面写问题；“看方案全文”是链接 | 网页开发实例和卡片搭建工具里看过；真实交办没走过 |
 
 ## 数据页（2026-11-15）
@@ -4504,24 +4504,24 @@ TraeX 与其他 ACP 的清理补验：
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
 | 45a | 打开有适用定义、无流程的事项；打开无适用定义的事项 | 前者仅一行建议，开始前逐段说明；后者“用流程推进…”列出全部有效定义，不出现大空卡 | HTTP 适用清单测试；演示库浏览器核验开始 |
-| 45b | 打开需求交付停在推送的事项，选澄清 / 方案 / 编码 | 阶段按定义顺序，四色顶边；显示用时、等待与尝试次数；选段展示说明、承担者、对象、依据和最近进展；材料开引用抽屉，运行和方案跳现有页面 | `test/flow-web.test.ts`；1440 / 390、浅 / 深色四组合浏览器核验，材料抽屉通过 |
+| 45b | 打开需求交付停在推送的事项，选澄清 / 方案 / 编码 | 阶段按定义顺序，四色顶边；显示用时、等待与尝试次数；选段展示说明、承担者、对象、依据和最近进展；材料开引用抽屉，运行和方案跳现有页面 | `test/loops/flows/flow-web.test.ts`；1440 / 390、浅 / 深色四组合浏览器核验，材料抽屉通过 |
 | 45c | 开始、暂缓、完成本人阶段、跳过、完成确认、处理卡住、重开和停止 | 当前待办无需点阶段就显示；写入期间禁用按钮，错误就地提示；跳过 / 手动完成 / 重开必须说明；停止确认；结束后无待办卡片，保留经过，可重开 | HTTP 动作与权限回归；浏览器核验开始、暂缓、原因必填、跳过、完成、重开和停止；“还不行”使用 reopen 的差异见 flows.md |
 | 45d | 打开“规则 → 流程”，新建、改错 YAML、修正、保存、删除 | 两段带注释模板；服务器校验文字预览与默认前提；无效或未改动不能保存；已有 id 不可改；切换 / 离页提示未保存修改；删除确认，不改变已开始事项 | HTTP 校验合法 / 非法 / 默认字段 / 主人权限；浏览器验证编辑、保存与删除 |
-| 45e | 成员访问校验、定义写入、不可读事项；访问别人的可读事项 | 校验和定义写入限主人；不可读事项 404；事项动作限事项本人且空间可写；列表无越权阶段信息，别人的详情不显示操作按钮 | `test/flows-http.test.ts`、`test/permissions.test.ts`；只读按钮随已有事项 userId 与当前账号范围判断 |
-| 45f | 流程里放一个由助手承担、`done: confirm` 的“验证”阶段，事项有需求点。轮到它时让助手在测试环境按需求点逐条做，材料里有测试账号（固定手机号加固定验证码或密码） | 运行用 `report_tests` 交每条的结果（需求点、通过 / 没通过 / 没做、怎么测的、做了什么、截图或录屏）；它用材料里的测试账号自己登录；账号不够、或要登录真人在用的账号时报卡住并写明等谁。记录、截图和录屏里没有密码和验证码。事项页选中“验证”阶段，下面是“逐条的结果”：没通过的排在前面并展开，点开每条能看截图和录屏，没交产物的写着“没有交截图或录屏”；阶段停在“做完了，确认吗？”等你，你确认后才往下走，点“还不行”写原因就重做 | `test/flows.test.ts`（视图里的用例与产物）；真实 Agent、桌面自动化和测试环境未验证 |
+| 45e | 成员访问校验、定义写入、不可读事项；访问别人的可读事项 | 校验和定义写入限主人；不可读事项 404；事项动作限事项本人且空间可写；列表无越权阶段信息，别人的详情不显示操作按钮 | `test/loops/flows/flows-http.test.ts`、`test/permissions.test.ts`；只读按钮随已有事项 userId 与当前账号范围判断 |
+| 45f | 流程里放一个由助手承担、`done: confirm` 的“验证”阶段，事项有需求点。轮到它时让助手在测试环境按需求点逐条做，材料里有测试账号（固定手机号加固定验证码或密码） | 运行用 `report_tests` 交每条的结果（需求点、通过 / 没通过 / 没做、怎么测的、做了什么、截图或录屏）；它用材料里的测试账号自己登录；账号不够、或要登录真人在用的账号时报卡住并写明等谁。记录、截图和录屏里没有密码和验证码。事项页选中“验证”阶段，下面是“逐条的结果”：没通过的排在前面并展开，点开每条能看截图和录屏，没交产物的写着“没有交截图或录屏”；阶段停在“做完了，确认吗？”等你，你确认后才往下走，点“还不行”写原因就重做 | `test/loops/flows/flows.test.ts`（视图里的用例与产物）；真实 Agent、桌面自动化和测试环境未验证 |
 | 45f | 看事项列表及由流程触发的运行 | 列表标题旁出现当前阶段或“等你：推送”；已结束流程不再有标签；触发显示“流程”并可回事项 | 一次 join / 窗口查询每事项取一阶段，HTTP 测试覆盖运行 / 等待 / 完成 / 停止；运行链接代码与类型检查 |
-| 45f1 | owner / wait 阶段配置 git.pushed 或 git.merged，关联已应用交办；分别在推送前、全部仓库推送后、只推一个仓库、合入目标分支后检查；未应用、无远端及远端不可读时重复巡检，再手动完成 | 仅所有应用提交均被相应远端分支包含时 host 完成该段并按原关卡推进；未满足保持 doing、相同原因不重复追加，远端十分钟限频且总超时十五秒；视图有 waitingSignal，手动完成仍可用；本机信号只留三十天，不传播到其他设备；run / object 信号定义报中文错误 | `test/flow-signals.test.ts` 的真 Git / 本地裸远端、指定流程及权限回归和 tsc；网页接入未做 |
-| 45f-1 | 一份含只做一次阶段的流程设 `repeat.from`，手动走三轮；上一轮没完时开始下一轮 | 默认手动，未完成拒绝；前置阶段保留，重复段重置；视图能读最近 10 轮结果，日志带轮次；停止后不再开轮 | `test/flow-rounds.test.ts` |
-| 45f-2 | 设置 `done / day / [tue, fri]`；连续自动转；停机错过周二 | 自动推进到上限先问本人；日期用配置时区，未完成不重叠；错过日子不补跑，不在周三开周二的轮 | `test/flow-rounds.test.ts`、`test/flow-timing.test.ts` |
-| 45f-3 | 运行阶段指定档位或 AI；不配档位、配错、模型每日额度或账号额度用完；额度在排队期间变化 | execution 带流程来源和原因；缺档位沿用自身 AI，一段一轮只记一次；不可用卡住，额度等恢复，不回退到其他模型；运行返回额度错误也不升档 | `test/flow-rounds.test.ts`、`test/flows-http.test.ts`（worker 传 execution） |
-| 45f-4 | 阶段加 at、普通 / 跨午夜 window，推进至前后边界，检查其他时区和夏令时 | 未到留未开始且返回下次时刻，巡检到点开始；含起点、不含终点；已运行的不因离开窗口停止 | `test/flow-timing.test.ts`、排队复查测试 |
-| 45f-5 | 运行用满分钟预算；未交结果结束，或报告 blocked 且 unsure；同轮重开与新轮 | 预算用满取消并卡住，迟交不能绕过；升档带结论 / 错误重做，用完卡住，同轮重开不清计数，新轮重置；trials 只保存 | `test/flow-rounds.test.ts` |
-| 45f-6 | 本人 / 其他成员调用 round 与预算接口；校验新字段；从另一设备拉取 | 写入限事项本人且空间可写；预算只改副本，视图与校验返回新增人话；历史快照和日志随事项拉取、引用映射不丢 | `test/flows-http.test.ts`、`test/config-merge.test.ts`、`test/pull-complete.test.ts` |
+| 45f1 | owner / wait 阶段配置 git.pushed 或 git.merged，关联已应用交办；分别在推送前、全部仓库推送后、只推一个仓库、合入目标分支后检查；未应用、无远端及远端不可读时重复巡检，再手动完成 | 仅所有应用提交均被相应远端分支包含时 host 完成该段并按原关卡推进；未满足保持 doing、相同原因不重复追加，远端十分钟限频且总超时十五秒；视图有 waitingSignal，手动完成仍可用；本机信号只留三十天，不传播到其他设备；run / object 信号定义报中文错误 | `test/loops/flows/flow-signals.test.ts` 的真 Git / 本地裸远端、指定流程及权限回归和 tsc；网页接入未做 |
+| 45f-1 | 一份含只做一次阶段的流程设 `repeat.from`，手动走三轮；上一轮没完时开始下一轮 | 默认手动，未完成拒绝；前置阶段保留，重复段重置；视图能读最近 10 轮结果，日志带轮次；停止后不再开轮 | `test/loops/flows/flow-rounds.test.ts` |
+| 45f-2 | 设置 `done / day / [tue, fri]`；连续自动转；停机错过周二 | 自动推进到上限先问本人；日期用配置时区，未完成不重叠；错过日子不补跑，不在周三开周二的轮 | `test/loops/flows/flow-rounds.test.ts`、`test/loops/flows/flow-timing.test.ts` |
+| 45f-3 | 运行阶段指定档位或 AI；不配档位、配错、模型每日额度或账号额度用完；额度在排队期间变化 | execution 带流程来源和原因；缺档位沿用自身 AI，一段一轮只记一次；不可用卡住，额度等恢复，不回退到其他模型；运行返回额度错误也不升档 | `test/loops/flows/flow-rounds.test.ts`、`test/loops/flows/flows-http.test.ts`（worker 传 execution） |
+| 45f-4 | 阶段加 at、普通 / 跨午夜 window，推进至前后边界，检查其他时区和夏令时 | 未到留未开始且返回下次时刻，巡检到点开始；含起点、不含终点；已运行的不因离开窗口停止 | `test/loops/flows/flow-timing.test.ts`、排队复查测试 |
+| 45f-5 | 运行用满分钟预算；未交结果结束，或报告 blocked 且 unsure；同轮重开与新轮 | 预算用满取消并卡住，迟交不能绕过；升档带结论 / 错误重做，用完卡住，同轮重开不清计数，新轮重置；trials 只保存 | `test/loops/flows/flow-rounds.test.ts` |
+| 45f-6 | 本人 / 其他成员调用 round 与预算接口；校验新字段；从另一设备拉取 | 写入限事项本人且空间可写；预算只改副本，视图与校验返回新增人话；历史快照和日志随事项拉取、引用映射不丢 | `test/loops/flows/flows-http.test.ts`、`test/config-merge.test.ts`、`test/pull-complete.test.ts` |
 | 45g | 用示例商城演示库打开两页及定义编辑器，检查 1440 / 390、浅 / 深色 | 无横向溢出；窄屏阶段换行、编辑器上下排列；无页面脚本错误 | `scripts/screens.ts` 八张临时截图、编辑器四张截图与 Playwright 尺寸断言；仅保留 `site/public/screens/item-flow.png` |
 
 验证命令：
 
-- `npx vitest run test/flow-web.test.ts test/flows-http.test.ts test/esm.test.ts test/permissions.test.ts --maxWorkers=2 --configLoader native --cache=false`：28 项通过（4 个文件）；未运行全套测试。
+- `npx vitest run test/loops/flows/flow-web.test.ts test/loops/flows/flows-http.test.ts test/esm.test.ts test/permissions.test.ts --maxWorkers=2 --configLoader native --cache=false`：28 项通过（4 个文件）；未运行全套测试。
 - `npx tsc --noEmit -p .`：通过。
 - `npx vue-tsc --noEmit -p web/.flows-tsconfig.json`：通过；临时配置继承 `./tsconfig.json`，`vueCompilerOptions.globalTypesPath` 指向 `./.flows-global-types.d.ts`，两文件随后删除。
 - `npx vite build --config web/vite.config.ts --configLoader native`：原配置的 `./vite-plugin-pages` 无后缀，Node native loader 不能加载。临时复制为 `web/.flows-vite.config.ts`，只将该导入补成 `.ts`，`npx vite build --config web/.flows-vite.config.ts --configLoader native` 通过；临时配置及构建产物随后删除，没有写 node_modules。
@@ -4529,11 +4529,11 @@ TraeX 与其他 ACP 的清理补验：
 - 对演示地址执行 `node scripts/screens.ts <演示地址> .flows-screens/light` 与 `node scripts/screens.ts <演示地址> .flows-screens/dark`；`ROUTES` 指向演示事项与 `/flows`，`SCHEME=light|dark`，`CHROMIUM` 指向本机 Edge；默认宽度 1440、390。两页八张截图通过并删除。
 - `node .flows-browser.mjs <演示地址> <演示事项id>`：临时 Playwright 验证编辑器、材料抽屉与动作，含横向溢出断言，运行后删除脚本与截图。真实 Agent / 飞书未在本次网页验证范围内；未提交或操作仓库 Git 状态。
 
-11-15 两个页面重做版式后（阶段条、列表加详情的定义页），在本地预览用 1440、390 宽和深色核对，没有横向溢出；`test/flows.test.ts`、`test/flows-http.test.ts`、`test/flow-web.test.ts` 39 项通过。阶段条和列表加详情的约定写进了 `.agents/skills/omem-design/SKILL.md`。
+11-15 两个页面重做版式后（阶段条、列表加详情的定义页），在本地预览用 1440、390 宽和深色核对，没有横向溢出；`test/loops/flows/flows.test.ts`、`test/loops/flows/flows-http.test.ts`、`test/loops/flows/flow-web.test.ts` 39 项通过。阶段条和列表加详情的约定写进了 `.agents/skills/omem-design/SKILL.md`。
 
 11-15 研究第一期的服务端检查（45f-1 至 45f-6）：
 
-- `npx vitest run test/flow-rounds.test.ts test/flow-timing.test.ts test/flows.test.ts test/flows-http.test.ts test/esm.test.ts test/tool-help.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 9 passed (9)`，`Tests 96 passed | 1 skipped (97)`；跳过的是原有的 Windows SSH 拉取用例。
+- `npx vitest run test/loops/flows/flow-rounds.test.ts test/loops/flows/flow-timing.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/esm.test.ts test/tool-help.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 9 passed (9)`，`Tests 96 passed | 1 skipped (97)`；跳过的是原有的 Windows SSH 拉取用例。
 - `npx tsc --noEmit -p .`：退出码 0，无类型错误。未跑全量测试或 vue-tsc，未修改网页。
 - 真实 Codex gpt-6.1-sol / low：在隔离的临时事项和工具服务上尝试两步（blocked + unsure → 升档，done + 依据），CLI 在第一步调用模型前退出，原因为 `Could not find home directory`；退出码 1，真实模型与工具行为未验成，临时脚本和数据已删除。假 Agent 的 worker / 工具链路和 execution 传递由 HTTP 测试覆盖。
 
@@ -4733,7 +4733,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | W4 | 切到按阶段；侧栏点“流程” | 都是流程看板，侧栏“流程”高亮；点一件打开它的工作项页 | 演示库检查 |
 | W5 | 打开线的页面，切换各标签，挂一件事项进来再移出，打开“问这条线” | 最近忙这些四栏、下一步、时间线按周；工作项的挂进 / 移出马上反映；人和群有角色、两个群的 14 天走势；问这条线带三个现成的问题，对话接在线的关注会话里 | 演示库检查 |
 | W6 | 打开走流程的需求 `#/work/<需求>`，或旧地址 `#/items/<需求>/flow` | 阶段条加等你的那一段（做完了 / 跳过）；默认在“流程”标签，逐段写出结果和截图；旧地址转到这里 | 演示库检查 |
-| W6a | 普通助手阶段报接口超时；对账分别交外部等待、原助手可做和本人决定；从网页和飞书回答 | 外部等待到点重试 3 次、最后失败才问；原助手带指示重做不发提问；本人看到相同的小节、依据和按钮，文字进入新一轮，旧卡仍可答 | `test/flow-reconcile.test.ts`；1440 / 390 用事项流程页和工作页待处理区核对 |
+| W6a | 普通助手阶段报接口超时；对账分别交外部等待、原助手可做和本人决定；从网页和飞书回答 | 外部等待到点重试 3 次、最后失败才问；原助手带指示重做不发提问；本人看到相同的小节、依据和按钮，文字进入新一轮，旧卡仍可答 | `test/loops/flows/flow-reconcile.test.ts`；1440 / 390 用事项流程页和工作页待处理区核对 |
 | W7 | 1440 与 390 宽、浅色与深色看三页 | 无横向溢出（时间线在卡片里横向滚动），窄屏右栏落到下面、问这条线变成全屏抽屉 | 截图检查 |
 
 ## 工作线：什么时候结束（2026-11-21）
@@ -4949,7 +4949,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - “需求”：树和详情同以前；需求点下“编码”的一行点开转到“交办”里的那次交办，树不再变成交办的变更目录；最近一次评审的“第 N 轮”、编码交的测试结果的“第 N 轮”都打开交办。
 - 运行页没有“编码 / 全部运行”切换和“交办”按钮；打开一个编码运行（`#/runs/<编码运行>`，通知和飞书卡片里的链接）转到 `#/code/<id>`，查询参数保留；在 `#/code/<id>` 打开一个不是编码的运行转回运行页。
 - 旧地址：`#/reqs`、`#/reqs/<节点>` 转到 `#/code/reqs/…`，`#/reqs/<节点>?work=<运行>&tab=…` 转到那次交办和标签；`#/designs`、`#/design/<id>` 转到 `#/code/designs/…`。
-- 验证记录：`npx vue-tsc --noEmit -p web/tsconfig.json`；`test/flow-web.test.ts`、`test/work-web.test.ts`（方案和编码交办的链接）等 11 个文件；在截图脚本的虚构数据（示例商城 · 退款改造）上走了三个标签、交办对话框、需求点 → 代码、需求 → 交办、上面几条旧地址，1440 和 390 宽度六个页面都没有横向溢出。成员只看得到部分标签的情况没有用真实成员账号走过。
+- 验证记录：`npx vue-tsc --noEmit -p web/tsconfig.json`；`test/loops/flows/flow-web.test.ts`、`test/work-web.test.ts`（方案和编码交办的链接）等 11 个文件；在截图脚本的虚构数据（示例商城 · 退款改造）上走了三个标签、交办对话框、需求点 → 代码、需求 → 交办、上面几条旧地址，1440 和 390 宽度六个页面都没有横向溢出。成员只看得到部分标签的情况没有用真实成员账号走过。
 
 ### 持续跟进的规则：盯一类反复发生的事
 
@@ -5593,22 +5593,22 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 颜色 | `#1678fe` 报 `token-color`，建议换成只差 1 的 `primary`；`#123456` 报出最近的 token；token 本身、`var(--x, #fff)`、`white`（等于某个 token）、字体名里的 Red、等于阴影 token 的 `box-shadow` 不报 | test/uidesign-lint.test.ts |
-| 间距与字号 | `margin: 8px 13px` 只报 13px（建议 12px）；0、百分比、`auto`、`calc()`、`allow` 里的 1px 不报；字号 13px、字重 700 / bold、行高 21px 和 1.6 报出档位里最近的值 | test/uidesign-lint.test.ts |
-| 组件覆盖 | `.acme-btn { height: 30px }` 报 `component-override`；`.refund-toolbar .acme-btn { height: 28px; font-size: 12px }` 在 `overrides` 里，哪条规则都不报；同一处写 32px 时提示允许的是 28px；`.my-acme-btn` 不算组件类名 | test/uidesign-lint.test.ts |
-| 原生控件 | Vue 模板里 `<button>`、`<div @click>`、`<input type="checkbox">`（提示 Checkbox）、`<input>`（提示 Input）报 `raw-control`；`<input type="hidden">`、`<Button>`、注释里的标签不报；判断不了的 `insteadOf` 短语列在结果末尾 | test/uidesign-lint.test.ts |
-| 三种样式语法和两种框架 | Less 的变量、注释、`@{}` 选择器、mixin 调用，SCSS 的 `$x`、`#{}`、`@include`、`@media` 里的声明；Vue 的 `<style lang="scss">` 行号对得上；JSX 的 `style={{}}` 数字按 px、`lineHeight: 1.5` 按倍数、样式对象和 `styled.div` 模板；`a < b`、`Array<string>` 不当成标签 | test/uidesign-lint.test.ts |
-| 只报改动行 | 给了改动行范围只报范围里的；工具在交办的工作区里只报相对基线新增的行，没跟踪的新文件整份查；`all: true` 查整份 | test/uidesign-lint.test.ts |
-| 例外和级别 | `exceptions` 的 `file: src/legacy/**` 只放过那条规则；规则 `off` 或没列不查 | test/uidesign-lint.test.ts |
-| 不出工作区 | `paths` 写 `../别的目录/x.css`、工作区外的绝对路径、指向工作区外的目录联接都被拒，遍历目录时也不跟进去；`base` 写成 `--output=x` 被拒 | test/uidesign-lint.test.ts |
-| 没有规范 | 空间没有设计规范时工具回“这个空间还没有设计规范，没有检查。” | test/uidesign-lint.test.ts |
-| 性能 | 5000 行 SCSS 加 5000 行 TSX 全部算改动，几百毫秒内出结果（测试上限放宽到 15 秒） | test/uidesign-lint.test.ts |
+| 颜色 | `#1678fe` 报 `token-color`，建议换成只差 1 的 `primary`；`#123456` 报出最近的 token；token 本身、`var(--x, #fff)`、`white`（等于某个 token）、字体名里的 Red、等于阴影 token 的 `box-shadow` 不报 | test/loops/uidesign/uidesign-lint.test.ts |
+| 间距与字号 | `margin: 8px 13px` 只报 13px（建议 12px）；0、百分比、`auto`、`calc()`、`allow` 里的 1px 不报；字号 13px、字重 700 / bold、行高 21px 和 1.6 报出档位里最近的值 | test/loops/uidesign/uidesign-lint.test.ts |
+| 组件覆盖 | `.acme-btn { height: 30px }` 报 `component-override`；`.refund-toolbar .acme-btn { height: 28px; font-size: 12px }` 在 `overrides` 里，哪条规则都不报；同一处写 32px 时提示允许的是 28px；`.my-acme-btn` 不算组件类名 | test/loops/uidesign/uidesign-lint.test.ts |
+| 原生控件 | Vue 模板里 `<button>`、`<div @click>`、`<input type="checkbox">`（提示 Checkbox）、`<input>`（提示 Input）报 `raw-control`；`<input type="hidden">`、`<Button>`、注释里的标签不报；判断不了的 `insteadOf` 短语列在结果末尾 | test/loops/uidesign/uidesign-lint.test.ts |
+| 三种样式语法和两种框架 | Less 的变量、注释、`@{}` 选择器、mixin 调用，SCSS 的 `$x`、`#{}`、`@include`、`@media` 里的声明；Vue 的 `<style lang="scss">` 行号对得上；JSX 的 `style={{}}` 数字按 px、`lineHeight: 1.5` 按倍数、样式对象和 `styled.div` 模板；`a < b`、`Array<string>` 不当成标签 | test/loops/uidesign/uidesign-lint.test.ts |
+| 只报改动行 | 给了改动行范围只报范围里的；工具在交办的工作区里只报相对基线新增的行，没跟踪的新文件整份查；`all: true` 查整份 | test/loops/uidesign/uidesign-lint.test.ts |
+| 例外和级别 | `exceptions` 的 `file: src/legacy/**` 只放过那条规则；规则 `off` 或没列不查 | test/loops/uidesign/uidesign-lint.test.ts |
+| 不出工作区 | `paths` 写 `../别的目录/x.css`、工作区外的绝对路径、指向工作区外的目录联接都被拒，遍历目录时也不跟进去；`base` 写成 `--output=x` 被拒 | test/loops/uidesign/uidesign-lint.test.ts |
+| 没有规范 | 空间没有设计规范时工具回“这个空间还没有设计规范，没有检查。” | test/loops/uidesign/uidesign-lint.test.ts |
+| 性能 | 5000 行 SCSS 加 5000 行 TSX 全部算改动，几百毫秒内出结果（测试上限放宽到 15 秒） | test/loops/uidesign/uidesign-lint.test.ts |
 | 真实运行 | A2 合并后，在一个有规范的仓库空间里交办改一处样式，编码 Agent 调 `uidesign_lint`，结果按文件分组、每行有建议 | 手动 |
 ## 界面设计：设计规范库（A2，2026-12-10，docs/v2/ui-design.md 第 4 节）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
-| uds-01 | 把 `test/fixtures/uidesign/example-spec/` 放进 `library/_uidesign/example-shop/`，空间设置 `uidesign: { spec: "example-shop" }`，读 `loadSpec` | 5 个组件（`Button` 带一条覆盖，`数据卡片` 是 `kind: custom`）、2 个页面模式、8 条规则、1 条例外，容差没写的项用默认值 | `test/uidesign-spec.test.ts` |
+| uds-01 | 把 `test/fixtures/uidesign/example-spec/` 放进 `library/_uidesign/example-shop/`，空间设置 `uidesign: { spec: "example-shop" }`，读 `loadSpec` | 5 个组件（`Button` 带一条覆盖，`数据卡片` 是 `kind: custom`）、2 个页面模式、8 条规则、1 条例外，容差没写的项用默认值 | `test/loops/uidesign/uidesign-spec.test.ts` |
 | uds-02 | 没设规范的空间、设了但知识库里没有那份的空间读 `loadSpec`；只放一个 `tokens.json` 的规范 | 前两种返回 null 不报错；只有 tokens 的规范能读，其余为空 | 同上 |
 | uds-03 | 各文件写错：间距写成字符串、主题不在 `modes` 里、覆盖缺 `where`、YAML 括号没闭合、组件重名、规则 id 拼错、页面模式缺 `title` | 报错指到文件和字段，如 `components.yaml 第 1 项（Button）.overrides[0].where`、`tokens.json color.text.dark`、`第 N 行第 M 列` | 同上 |
 | uds-04 | 子规范 `extends` 基础规范，两边都写 token、组件、模式、规则、例外、容差、README | token 逐键（整组的档位整组替换），组件同名时字段覆盖、`overrides` 追加，模式和规则按 id，例外追加，容差逐键，README 基础在前；基础规范本身不变 | 同上 |
@@ -5623,14 +5623,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| udsc-01 | 示例商城 `uidesign.spec: example-shop`，`uidesign.specs` 一行 `example-shop-mobile`（`paths: [wap/**, libs/h5_lib]`、`pages: [/m/**, *.m.example.test/**]`、`maxWidth: 500`）；按文件、页面、宽度取 | `wap/…`、`libs/h5_lib/…`、`/m/…`、`https://shop.m.example.test/…`、视口 ≤500 的页面取移动端；`apps/…`、宽屏的 `/refund/…` 取默认；只给路径的页面不认主机写法；文件不看宽度；不给位置时是默认那份 | `test/uidesign-spec-scopes.test.ts` |
+| udsc-01 | 示例商城 `uidesign.spec: example-shop`，`uidesign.specs` 一行 `example-shop-mobile`（`paths: [wap/**, libs/h5_lib]`、`pages: [/m/**, *.m.example.test/**]`、`maxWidth: 500`）；按文件、页面、宽度取 | `wap/…`、`libs/h5_lib/…`、`/m/…`、`https://shop.m.example.test/…`、视口 ≤500 的页面取移动端；`apps/…`、宽屏的 `/refund/…` 取默认；只给路径的页面不认主机写法；文件不看宽度；不给位置时是默认那份 | `test/loops/uidesign/uidesign-spec-scopes.test.ts` |
 | udsc-02 | 两行都盖住同一目录；空间只有 `specs` 没有 `spec` | 靠前的那行算数；都不中的位置没有规范 | 同上 |
 | udsc-03 | 仓库空间不设；再只设 `spec`；再只设 `specs` | 不设时沿用业务空间的默认和按范围的；设了哪一项就整个用自己的，业务空间的不混进来 | 同上 |
 | udsc-04 | 保存空间设置：规范名带空格、glob 为空、glob 以 `..` 开头、`maxWidth` 为负、一行什么范围都没写、多写一个字段；指到还没建的规范 | 前六种 400，写明 `uidesign.specs[0].字段`；最后一种照存 | 同上；网页上存负的宽度返回 400（见下面的界面一行） |
 | udsc-05 | 只能读仓库空间的成员看规范列表和规范 | 默认那份和按范围用的那份都能看；列表里按范围的写“示例商城 · 移动端 H5：wap/**、…、视口 ≤500px” | 同上 |
 | udsc-06 | `uidesign_lint` 查一批文件：`apps/` 两个和 `wap/`、`libs/h5_lib/` 各一个都写 `font-size: 15px` | PC 的两个报 `font-scale`，移动端的两个不报；结果按规范分段写“规范 X（名字）”；存成检查时 `spec` 是逗号连起的两份 | 同上 |
 | udsc-07 | 只有按范围的规范，查 `apps/a.css` 和 `wap/b.css` | 只查 `wap/b.css`，末尾“另有 1 个文件没有对应的设计规范，没有查：apps/a.css”；只查 `apps/` 时不查、说明没有规范 | 同上 |
-| udsc-08 | 空间只有一份规范时调 `uidesign_lint` | 文字和存的检查都和原来一样 | 同上，以及原有的 `test/uidesign-lint.test.ts` |
+| udsc-08 | 空间只有一份规范时调 `uidesign_lint` | 文字和存的检查都和原来一样 | 同上，以及原有的 `test/loops/uidesign/uidesign-lint.test.ts` |
 | udsc-09 | 宽 1440 的 PC 页面快照、宽 375 的同一页、宽 1440 的 `/m/…` 各调 `uidesign_check`；再指定 `spec: example-shop`；指定一个不相干的规范 | 第一个用默认，后两个用移动端（第一行写“按页面地址和视口宽度选的（移动端 H5）”）；指定的盖过自动；不相干的报错并列出可选的两份 | 同上 |
 | udsc-10 | 扩展走查：只给地址；带 `width: 390`；移动端主机；带 `spec`；第二步交 375 宽的快照；带不在清单里的 `spec` | 依次是默认、移动端、移动端、指定的、移动端；返回带 `specs` 清单；最后一种 400 | 同上 |
 | udsc-11 | `uidesign_spec` 不带参数、`for` 给移动端文件、`for` 给 PC 页面地址、`spec` 给名字 | 先列两份和范围再给默认那份；`for` 和 `spec` 只给那一份，不再列清单 | 同上 |
@@ -5643,15 +5643,15 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 规范覆盖 | 处理者是 `uidesign-assistant` 的持续跟进里交 `covered=yes`：简报状态 `answered`，本人私聊收到带“不对，我来看”的知会；点了并写一句，简报记成 `overturned`，这一次的会话里来一条 `[设计同学] 本人对简报…点了“不对，我来看”`，处理者接着跑一轮 | test/uidesign-briefs.test.ts |
-| 有几种做法 | 规则设了为小林做、小林同意后交 `covered=choice`：卡片只发到小林的私聊（本人收不到），本人代答被拒；小林选了第二种，简报 `decided`，会话里来一条“小林…选了：底部操作栏” | test/uidesign-briefs.test.ts |
-| 没覆盖 | 交 `covered=no`，小林收到背景、链路、状态和要定的那一点，回复一句话后简报 `decided`、会话收到他的决定；同一会话同一标题再交一份，旧简报 `replaced`、旧卡片失效 | test/uidesign-briefs.test.ts |
-| 参数不全 | `choice` 只给一个选项被拒，说清要两到四种做法（`yes` 缺 `answer`、`no` 缺 `decide` 同样拒，没有单测） | test/uidesign-briefs.test.ts |
-| 接口按空间 | `GET /api/uidesign/briefs` 只列看的人能读的空间；指定读不到的空间 403，读不到的那一份 404 | test/uidesign-briefs.test.ts |
-| 为成员做的同意 | 持续跟进存 `knobs.forMember`（或 `save_situation` 的 `for_member`）后小林私聊收到一张同意卡；同意前每一轮仍为本人做，提示词写“还没同意”；改人或取消时旧卡收回 | test/uidesign-briefs.test.ts |
-| 草稿确认发给成员 | 回复档“先给我看”、为小林做：`lark_send` 的草稿卡发到小林私聊、只有他能点发送，点了以后机器人发到群里；没换人时照旧发给本人 | test/uidesign-briefs.test.ts |
-| 换人后改现状 | 为小林做的一轮里 `update_situation` 写现状照常；绑定群被拒（要本人的登录核对），按群分次的规则自动绑定 | test/uidesign-briefs.test.ts |
-| 几种做法并排做原型 | `choice` 带 `prototype_in`：原型发起，任务里有“并排做出这几种做法”；场景的 `option` 写了简报里没有的名字、或有的场景没写被拒；交了版本后没有确认卡、`confirmProto` 被拒，简报每个选项有链接和截图，旧卡片收回、新卡片写着“已经做成原型”；设计同学选了以后同一个处理者接着交收敛的一版，那一版有确认卡 | test/uidesign-protos.test.ts |
+| 规范覆盖 | 处理者是 `uidesign-assistant` 的持续跟进里交 `covered=yes`：简报状态 `answered`，本人私聊收到带“不对，我来看”的知会；点了并写一句，简报记成 `overturned`，这一次的会话里来一条 `[设计同学] 本人对简报…点了“不对，我来看”`，处理者接着跑一轮 | test/loops/uidesign/uidesign-briefs.test.ts |
+| 有几种做法 | 规则设了为小林做、小林同意后交 `covered=choice`：卡片只发到小林的私聊（本人收不到），本人代答被拒；小林选了第二种，简报 `decided`，会话里来一条“小林…选了：底部操作栏” | test/loops/uidesign/uidesign-briefs.test.ts |
+| 没覆盖 | 交 `covered=no`，小林收到背景、链路、状态和要定的那一点，回复一句话后简报 `decided`、会话收到他的决定；同一会话同一标题再交一份，旧简报 `replaced`、旧卡片失效 | test/loops/uidesign/uidesign-briefs.test.ts |
+| 参数不全 | `choice` 只给一个选项被拒，说清要两到四种做法（`yes` 缺 `answer`、`no` 缺 `decide` 同样拒，没有单测） | test/loops/uidesign/uidesign-briefs.test.ts |
+| 接口按空间 | `GET /api/uidesign/briefs` 只列看的人能读的空间；指定读不到的空间 403，读不到的那一份 404 | test/loops/uidesign/uidesign-briefs.test.ts |
+| 为成员做的同意 | 持续跟进存 `knobs.forMember`（或 `save_situation` 的 `for_member`）后小林私聊收到一张同意卡；同意前每一轮仍为本人做，提示词写“还没同意”；改人或取消时旧卡收回 | test/loops/uidesign/uidesign-briefs.test.ts |
+| 草稿确认发给成员 | 回复档“先给我看”、为小林做：`lark_send` 的草稿卡发到小林私聊、只有他能点发送，点了以后机器人发到群里；没换人时照旧发给本人 | test/loops/uidesign/uidesign-briefs.test.ts |
+| 换人后改现状 | 为小林做的一轮里 `update_situation` 写现状照常；绑定群被拒（要本人的登录核对），按群分次的规则自动绑定 | test/loops/uidesign/uidesign-briefs.test.ts |
+| 几种做法并排做原型 | `choice` 带 `prototype_in`：原型发起，任务里有“并排做出这几种做法”；场景的 `option` 写了简报里没有的名字、或有的场景没写被拒；交了版本后没有确认卡、`confirmProto` 被拒，简报每个选项有链接和截图，旧卡片收回、新卡片写着“已经做成原型”；设计同学选了以后同一个处理者接着交收敛的一版，那一版有确认卡 | test/loops/uidesign/uidesign-protos.test.ts |
 | 真实模型（待跑） | 见下面三个提问场景 | 手动 |
 
 真实模型的三个提问场景（规则按 ui-design.md 5.2 建，回复档 `draft`，为小林做）：
@@ -5664,7 +5664,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
-| udc-01 | 仓库空间设了规范，编码 Agent 在一项里改样式写 `margin: 7px`，提交后 `finish_task` | 工具报错“界面规范检查没过（这一项第 1 次）”，带问题清单（`spacing-scale refund.css:2 margin: 7px → 改成档位里的 8px`）；这一项仍是“编码中”；存了一次 `blocked` 的检查 | `test/uidesign-checks.test.ts` |
+| udc-01 | 仓库空间设了规范，编码 Agent 在一项里改样式写 `margin: 7px`，提交后 `finish_task` | 工具报错“界面规范检查没过（这一项第 1 次）”，带问题清单（`spacing-scale refund.css:2 margin: 7px → 改成档位里的 8px`）；这一项仍是“编码中”；存了一次 `blocked` 的检查 | `test/loops/uidesign/uidesign-checks.test.ts` |
 | udc-02 | 照建议改成 8px、提交、再 `finish_task` | 这一项完成，检查记成 `clean` | 同上 |
 | udc-03 | 只改出一个原生 `<button>`（提醒级） | 照常完成，工具回“有 1 条提醒，已附在这一项上”，这一项多一条宿主的说明 | 同上 |
 | udc-04 | 仓库空间没有规范；设置 `uidesign.lintOnFinish` 关掉；规范的 `tokens.json` 写坏 | 前两种不挡、不存检查；第三种不挡，回“设计规范读不了”，存一次 `unchecked` | 同上 |
@@ -5681,15 +5681,15 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 约定校验 | 仓库空间设置 `uidesign.repoProto` 的 `sceneParam` 不含 `{scene}`、`paths` 写 `../x` 时保存被拒；没配约定的仓库发起时列出缺 `uidesign.repoProto`，配了但 `command` 不在预览命令里、缺 `paths` 时分别说清 | test/uidesign-protos.test.ts |
-| 发起 | 本人对配好约定的仓库发起：建 `proto/<id>` 分支，处理者的第一轮租工作区、起预览（id 固定），任务里写明目录、场景写法、快速检查和仓库技能 | test/uidesign-protos.test.ts |
-| 越界 | 处理者改了 `paths` 以外的文件再交：整版不收，回的话里列出 `config/app.json`；改回去再交才存 | test/uidesign-protos.test.ts |
-| 第一版 | 宿主提交（分支指到这个提交，提交里只有两个文件）、快速检查通过、源码检查报出 `token-color`、三个场景里 `/missing/1` 返回 404 记成打不开；版本标“有没过的检查”；截图存成产物；会话里一条“第 1 版（有没过的检查）”，发起人收到“确认这一版”卡 | test/uidesign-protos.test.ts |
-| 接着改 | `uidesign_proto_continue` 交给同一个会话（续上原会话）；处理者还在做时再提被拒；第二版检查都过，第一版的卡收回，预览一直在跑 | test/uidesign-protos.test.ts |
-| 确认和交付包 | 别人点卡片被拒；发起人点了：原型 `confirmed`、记确认人；交付包写进事项时间线，含接口、和需求不一致的决定、改动的文件；会话里说已确认 | test/uidesign-protos.test.ts |
-| 放弃 | 工作区还给池子（链接没了）、预览停掉；之后再提要求被拒 | test/uidesign-protos.test.ts |
-| 成员 | 没有 `uidesign.proto` 被拒；有了但这台机器不能放进沙箱被拒；能放但这一轮没进沙箱：运行在后端启动前失败，工作区里没有处理者写的文件 | test/uidesign-protos.test.ts |
-| 接口 | 能读空间的成员列得到；读不了的人读单个 404、按空间列 403；没交过版本时确认报“还没有交过版本”；发起人能放弃 | test/uidesign-protos.test.ts |
+| 约定校验 | 仓库空间设置 `uidesign.repoProto` 的 `sceneParam` 不含 `{scene}`、`paths` 写 `../x` 时保存被拒；没配约定的仓库发起时列出缺 `uidesign.repoProto`，配了但 `command` 不在预览命令里、缺 `paths` 时分别说清 | test/loops/uidesign/uidesign-protos.test.ts |
+| 发起 | 本人对配好约定的仓库发起：建 `proto/<id>` 分支，处理者的第一轮租工作区、起预览（id 固定），任务里写明目录、场景写法、快速检查和仓库技能 | test/loops/uidesign/uidesign-protos.test.ts |
+| 越界 | 处理者改了 `paths` 以外的文件再交：整版不收，回的话里列出 `config/app.json`；改回去再交才存 | test/loops/uidesign/uidesign-protos.test.ts |
+| 第一版 | 宿主提交（分支指到这个提交，提交里只有两个文件）、快速检查通过、源码检查报出 `token-color`、三个场景里 `/missing/1` 返回 404 记成打不开；版本标“有没过的检查”；截图存成产物；会话里一条“第 1 版（有没过的检查）”，发起人收到“确认这一版”卡 | test/loops/uidesign/uidesign-protos.test.ts |
+| 接着改 | `uidesign_proto_continue` 交给同一个会话（续上原会话）；处理者还在做时再提被拒；第二版检查都过，第一版的卡收回，预览一直在跑 | test/loops/uidesign/uidesign-protos.test.ts |
+| 确认和交付包 | 别人点卡片被拒；发起人点了：原型 `confirmed`、记确认人；交付包写进事项时间线，含接口、和需求不一致的决定、改动的文件；会话里说已确认 | test/loops/uidesign/uidesign-protos.test.ts |
+| 放弃 | 工作区还给池子（链接没了）、预览停掉；之后再提要求被拒 | test/loops/uidesign/uidesign-protos.test.ts |
+| 成员 | 没有 `uidesign.proto` 被拒；有了但这台机器不能放进沙箱被拒；能放但这一轮没进沙箱：运行在后端启动前失败，工作区里没有处理者写的文件 | test/loops/uidesign/uidesign-protos.test.ts |
+| 接口 | 能读空间的成员列得到；读不了的人读单个 404、按空间列 403；没交过版本时确认报“还没有交过版本”；发起人能放弃 | test/loops/uidesign/uidesign-protos.test.ts |
 | 成员在真沙箱里（待验） | Linux 常驻服务器上，有 `uidesign.proto` 的成员发起一个原型：处理者在他的沙箱里改文件，宿主交版本，预览能开 | 手动 |
 | 真实模型（待跑） | 见下面 | 手动 |
 
@@ -5705,15 +5705,15 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 没确认 | 最新一版还没确认时 `uidesign_proto_promote` / `POST …/promote` 报“还没有确认过版本”；人确认“前端迁移完成”报不能跳档 | test/uidesign-promote.test.ts |
-| 原型确认 | 点“确认这一版”后原型 `stage` 是 `confirmed`，记录里有确认人、版本；事项时间线多一条“完成度：原型确认” | test/uidesign-promote.test.ts |
-| Agent 不能宣布 | `recordStage` 以 Agent 身份记 `integrated`、`gated` 都被拒（“不能由 Agent 自己宣布”）；宿主记 `gated` 被拒 | test/uidesign-promote.test.ts |
-| 人要写说明、不跳档 | 人在 `confirmed` 时直接确认 `integrated` 报不能跳档；不写说明报要写一句说明 | test/uidesign-promote.test.ts |
-| 没有交办权 | 没有 `code.delegate` 的成员调工具或函数都被拒，提到 `code.delegate`；接口路由本身要 `code.delegate` | test/uidesign-promote.test.ts |
-| 任务书 | 包含“原型转正”的说明、发起人的补充、确认的版本（原型 id、分支、场景）、从最新主干新开分支、拆演示依赖、“未接入”、视觉以确认的版本为准、Mock 不进线上产物、仓库的转正技能名、检查表 `uidesign-promote` 的条目、交付包里的接口和不一致的决定；检查命令是仓库检查 `&&` 转正检查；起点是主干的提交；挂在原型的事项上 | test/uidesign-promote.test.ts |
-| 不重复发起 | 同一个原型的转正交办还在做时再发起被拒 | test/uidesign-promote.test.ts |
-| 评审通过进 migrated | 假 Agent 编码、检查通过、唯一的评审项通过：原型进 `migrated`（宿主记，带运行和“评审通过”）；转正检查通过记进 `promote.gateCheck`；`onProtoStage` 收到两档；原型的会话里说“前端迁移完成” | test/uidesign-promote.test.ts |
-| 后两档 | 人带说明确认 `integrated`、经接口确认 `gated`；之后再确认 `migrated` 报不能往回；看不到原型的人调接口 404；`GET …/:id` 的 `progress.steps` 四档都 `done`，最后一档记着确认人和说明；`uidesign_proto_status` 有“完成度：上线检查通过” | test/uidesign-promote.test.ts |
+| 没确认 | 最新一版还没确认时 `uidesign_proto_promote` / `POST …/promote` 报“还没有确认过版本”；人确认“前端迁移完成”报不能跳档 | test/loops/uidesign/uidesign-promote.test.ts |
+| 原型确认 | 点“确认这一版”后原型 `stage` 是 `confirmed`，记录里有确认人、版本；事项时间线多一条“完成度：原型确认” | test/loops/uidesign/uidesign-promote.test.ts |
+| Agent 不能宣布 | `recordStage` 以 Agent 身份记 `integrated`、`gated` 都被拒（“不能由 Agent 自己宣布”）；宿主记 `gated` 被拒 | test/loops/uidesign/uidesign-promote.test.ts |
+| 人要写说明、不跳档 | 人在 `confirmed` 时直接确认 `integrated` 报不能跳档；不写说明报要写一句说明 | test/loops/uidesign/uidesign-promote.test.ts |
+| 没有交办权 | 没有 `code.delegate` 的成员调工具或函数都被拒，提到 `code.delegate`；接口路由本身要 `code.delegate` | test/loops/uidesign/uidesign-promote.test.ts |
+| 任务书 | 包含“原型转正”的说明、发起人的补充、确认的版本（原型 id、分支、场景）、从最新主干新开分支、拆演示依赖、“未接入”、视觉以确认的版本为准、Mock 不进线上产物、仓库的转正技能名、检查表 `uidesign-promote` 的条目、交付包里的接口和不一致的决定；检查命令是仓库检查 `&&` 转正检查；起点是主干的提交；挂在原型的事项上 | test/loops/uidesign/uidesign-promote.test.ts |
+| 不重复发起 | 同一个原型的转正交办还在做时再发起被拒 | test/loops/uidesign/uidesign-promote.test.ts |
+| 评审通过进 migrated | 假 Agent 编码、检查通过、唯一的评审项通过：原型进 `migrated`（宿主记，带运行和“评审通过”）；转正检查通过记进 `promote.gateCheck`；`onProtoStage` 收到两档；原型的会话里说“前端迁移完成” | test/loops/uidesign/uidesign-promote.test.ts |
+| 后两档 | 人带说明确认 `integrated`、经接口确认 `gated`；之后再确认 `migrated` 报不能往回；看不到原型的人调接口 404；`GET …/:id` 的 `progress.steps` 四档都 `done`，最后一档记着确认人和说明；`uidesign_proto_status` 有“完成度：上线检查通过” | test/loops/uidesign/uidesign-promote.test.ts |
 | 真实模型（待跑） | 见下面 | 手动 |
 
 真实模型的场景：示例商城前端仓库，`uidesign.repoProto.promote` 配 `{ "skill": "<仓库的转正技能>", "check": "pnpm build && node scripts/no-mock-in-dist.mjs" }`，一个确认过的“退款撤回弹窗”原型（三个场景，交付包里有撤回接口）。本人说“把这个原型转成正式代码，撤回接口已经有了，权限接口还没定”。预期：
@@ -5728,17 +5728,17 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 设置 | `uidesign.playground.stateParam` 写成带空格的中文被拒；没设时 `carrier: "page"` 报要加 `uidesign.playground`；指向没有预览命令的工作区报缺预览命令 | test/uidesign-playground.test.ts |
-| 发起 | 工作区没有 `repoProto` 也能发起；原型属于设了这项的业务空间，仓库是工作区，载体 `page` | test/uidesign-playground.test.ts |
-| 范围 | 处理者在别的原型目录写了文件再交：整版不收，列出那个文件和允许的 `protos/<id>/**`；删掉后再交才存，提交里只有 `protos/<id>/index.html` | test/uidesign-playground.test.ts |
-| 状态地址 | 两个状态的场景地址是 `…/pv/<预览>/protos/<id>/?state=list`、`?state=empty`，都打得开 | test/uidesign-playground.test.ts |
-| 确认、转正 | 点卡片确认后进 `confirmed`；`uidesign_proto_promote` 拒绝独立页面 | test/uidesign-playground.test.ts |
+| 设置 | `uidesign.playground.stateParam` 写成带空格的中文被拒；没设时 `carrier: "page"` 报要加 `uidesign.playground`；指向没有预览命令的工作区报缺预览命令 | test/loops/uidesign/uidesign-playground.test.ts |
+| 发起 | 工作区没有 `repoProto` 也能发起；原型属于设了这项的业务空间，仓库是工作区，载体 `page` | test/loops/uidesign/uidesign-playground.test.ts |
+| 范围 | 处理者在别的原型目录写了文件再交：整版不收，列出那个文件和允许的 `protos/<id>/**`；删掉后再交才存，提交里只有 `protos/<id>/index.html` | test/loops/uidesign/uidesign-playground.test.ts |
+| 状态地址 | 两个状态的场景地址是 `…/pv/<预览>/protos/<id>/?state=list`、`?state=empty`，都打得开 | test/loops/uidesign/uidesign-playground.test.ts |
+| 确认、转正 | 点卡片确认后进 `confirmed`；`uidesign_proto_promote` 拒绝独立页面 | test/loops/uidesign/uidesign-playground.test.ts |
 | 真实模型（待跑） | 原型工作区照 `test/fixtures/uidesign/playground/` 建好、装好依赖，本人说“做一个会员成长分记录的列表页，有数据、空、出错三种状态”：处理者只在 `protos/<id>/` 下建页面，照模板用组件库，数据写死，三个状态用 `?state=` 切，三个链接都打得开 | 手动 |
 ## 界面设计：页面快照的两个来源（B1b，2026-12-10，docs/v2/ui-design.md §8.3）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
-| udp-01 | 采集脚本对一个页面：外面一层没样式的 `div`、工具条（flex、内边距 8）、带 `acme-btn acme-btn-primary` 和 `data-insp-path` 的按钮、溢出被藏的文字、有省略号的文字、`display: none` / 透明 / 零尺寸的块、自有块、带 id 的列表、Shadow DOM 里的块 | 包装层折掉；按钮认成 Button、变体 Primary、`src` 去掉列号；被藏的文字标 `clipped`、有省略号的不标；看不见的不进树；列表项选择器 `#main > li:nth-of-type(n)`；影子里的选择器用 ` >>> `；位置相对父节点内容区 | `test/uidesign-probe.test.ts`（在假页面里执行宿主发的那段源码文本） |
+| udp-01 | 采集脚本对一个页面：外面一层没样式的 `div`、工具条（flex、内边距 8）、带 `acme-btn acme-btn-primary` 和 `data-insp-path` 的按钮、溢出被藏的文字、有省略号的文字、`display: none` / 透明 / 零尺寸的块、自有块、带 id 的列表、Shadow DOM 里的块 | 包装层折掉；按钮认成 Button、变体 Primary、`src` 去掉列号；被藏的文字标 `clipped`、有省略号的不标；看不见的不进树；列表项选择器 `#main > li:nth-of-type(n)`；影子里的选择器用 ` >>> `；位置相对父节点内容区 | `test/loops/uidesign/uidesign-probe.test.ts`（在假页面里执行宿主发的那段源码文本） |
 | udp-02 | 节点上限设 3；选择器给 `#main`、给一个不存在的 | 截断并说明、节点带 `more`；根是那个列表、位置按页面坐标；“页面上没有 #nope” | 同上 |
 | udp-03 | `uidesign_probe` / `captureUrl` 打开公网地址、omem 自己的端口、成员开本机开发服务、不存在的预览 | 都拒绝并说明能开什么；本人开本机开发服务可以 | 同上 |
 | udp-04 | 脚本出错、页面返回 500、超时 | 分别报脚本的错、打开返回的状态码、超时，超时时浏览器被关掉 | 同上（桩替掉 aad） |
@@ -5751,15 +5751,15 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 只给原型的预览插脚本 | 属于原型的预览，页面 `<head>` 后多一行 `<script src="/pv/<id>/__omem/comments.js" …>`；别的预览和 `/__omem/` 自己的回答不插；脚本由 omem 回，开发服务收不到 | test/uidesign-comments.test.ts |
-| 登录的人在预览页上 | 成员用票打开预览后读状态（当前版本、场景 `pending`、各场景的地址）、提一条带选择器和位置的批注（编号 1、来源 `preview`），能关掉再打开自己的 | test/uidesign-comments.test.ts |
-| 钥匙访客 | 没填名字提批注报“先写上你的名字”；填了记钥匙 id 和名字；改不了别人的、关不了任何一条（包括自己的），能改自己写的字；钥匙只对这个原型的预览有效 | test/uidesign-comments.test.ts |
-| 只认浮层发的请求 | 不带 `x-omem-comments` 头、或来源页面是别的预览的请求被拒（403） | test/uidesign-comments.test.ts |
-| 网页和扩展的接口 | 读不了空间的人列表、提批注、改状态都是 404；网页提的没有定位；扩展提的从页面地址认出原型和场景，样式和间距放进正文后面的附注，截图存成产物；`comment-target` 对非预览地址 404 | test/uidesign-comments.test.ts |
-| 改状态的权限 | 成员改不了本人提的（403）；发起人（本人）能关成员提的，成员能重新打开自己的 | test/uidesign-comments.test.ts |
-| 飞书回复 | 版本消息在飞书里发出后记下消息 id；回复它（不 @ 机器人）记成那一版的 `lark` 批注，非用户按名字记；同一条回复只记一次；回复别的消息不记 | test/uidesign-comments.test.ts（真飞书待验） |
-| 按批注改 | 待改的 7 条交给处理者，立刻标成在改、再交一次报“没有待改的批注”；处理者把 #1 标 done、#2 标 ask，交第 2 版：#1 记在第 2 版、#2 带着回话退回待改、其余退回待改，版本消息列出改了哪些、没改哪些和原因；`uidesign_proto_continue(comments=true)` 同样能交；那一轮没交版本时，下一次交批注把在改的收回来一起交 | test/uidesign-comments.test.ts |
-| 选择器和回退 | 优先 id 和 `data-testid`（看着像生成的 id 不用），否则用稳定类名和 `nth-of-type` 的路径，唯一就停；文字对不上时按记录的文字找同类元素；都找不到时标记放在记录的位置（换了宽度按比例） | test/uidesign-comments.test.ts |
+| 只给原型的预览插脚本 | 属于原型的预览，页面 `<head>` 后多一行 `<script src="/pv/<id>/__omem/comments.js" …>`；别的预览和 `/__omem/` 自己的回答不插；脚本由 omem 回，开发服务收不到 | test/loops/uidesign/uidesign-comments.test.ts |
+| 登录的人在预览页上 | 成员用票打开预览后读状态（当前版本、场景 `pending`、各场景的地址）、提一条带选择器和位置的批注（编号 1、来源 `preview`），能关掉再打开自己的 | test/loops/uidesign/uidesign-comments.test.ts |
+| 钥匙访客 | 没填名字提批注报“先写上你的名字”；填了记钥匙 id 和名字；改不了别人的、关不了任何一条（包括自己的），能改自己写的字；钥匙只对这个原型的预览有效 | test/loops/uidesign/uidesign-comments.test.ts |
+| 只认浮层发的请求 | 不带 `x-omem-comments` 头、或来源页面是别的预览的请求被拒（403） | test/loops/uidesign/uidesign-comments.test.ts |
+| 网页和扩展的接口 | 读不了空间的人列表、提批注、改状态都是 404；网页提的没有定位；扩展提的从页面地址认出原型和场景，样式和间距放进正文后面的附注，截图存成产物；`comment-target` 对非预览地址 404 | test/loops/uidesign/uidesign-comments.test.ts |
+| 改状态的权限 | 成员改不了本人提的（403）；发起人（本人）能关成员提的，成员能重新打开自己的 | test/loops/uidesign/uidesign-comments.test.ts |
+| 飞书回复 | 版本消息在飞书里发出后记下消息 id；回复它（不 @ 机器人）记成那一版的 `lark` 批注，非用户按名字记；同一条回复只记一次；回复别的消息不记 | test/loops/uidesign/uidesign-comments.test.ts（真飞书待验） |
+| 按批注改 | 待改的 7 条交给处理者，立刻标成在改、再交一次报“没有待改的批注”；处理者把 #1 标 done、#2 标 ask，交第 2 版：#1 记在第 2 版、#2 带着回话退回待改、其余退回待改，版本消息列出改了哪些、没改哪些和原因；`uidesign_proto_continue(comments=true)` 同样能交；那一轮没交版本时，下一次交批注把在改的收回来一起交 | test/loops/uidesign/uidesign-comments.test.ts |
+| 选择器和回退 | 优先 id 和 `data-testid`（看着像生成的 id 不用），否则用稳定类名和 `nth-of-type` 的路径，唯一就停；文字对不上时按记录的文字找同类元素；都找不到时标记放在记录的位置（换了宽度按比例） | test/loops/uidesign/uidesign-comments.test.ts |
 | 浮层在真浏览器里（待验，本人手动） | 见下面 | 手动 |
 
 手动验浮层：在配好约定的仓库里起一个原型，交一版。
@@ -5777,16 +5777,16 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 快照句柄作基准 | `uidesign_check(probe, baseline: prb…, target)`：存一次 `compare` 检查（`baseline` 记 `probe:<id>`、`baselineProbeId`）和一次 `page` 检查；`rules: false` 只存对照；把 `compare.relation.pad` 忽略后再对照同一个对象，这条仍是忽略、备注沿用 | test/uidesign-compare-wire.test.ts |
-| Figma 节点作基准 | `baseline: "figma:K1:1:2"`：宿主以本人的 Figma 连接读节点（假 Figma），存成 `figma` 来源的快照；Figma 的“按钮”按规范换成 `Button`，不报组件名不同；两边的根不同时结果末尾提示“可以给出对应关系” | test/uidesign-compare-wire.test.ts |
-| 对应关系 | 给 `pairs: [{expected: "1:2", actual: ".refund-card"}]` 后对照出 `compare.relation.pad`，`uidesign_pairs` 里按选择器存下；换一个新快照（节点 id 不同）不给 pairs 再对照，写“用了存下的 1 对对应关系”；给了两边都找不到的节点时报错并列出 | test/uidesign-compare-wire.test.ts |
-| `figma_node(save)` | 返回 `1:2 → prb…`，句柄在调用者的空间，直接作 `baseline` | test/uidesign-compare-wire.test.ts |
-| 原型确认版本作基准 | `proto:<id>:pending` 用确认的第 1 版的快照（`baseline` 记成 `proto:<id>:1:pending`）；场景不对时列出有哪些、那一版没存快照、没有那一版都说清楚；读不到原型所在空间的人得到“没有这个原型” | test/uidesign-compare-wire.test.ts |
-| 对应关系的接口 | 成员 `PUT /api/uidesign/pairs` 存一组、按基准列出、删掉；读不到空间的人存 403、读 404 | test/uidesign-compare-wire.test.ts |
-| 原型出版本的检查记录 | 交第 1 版：场景存了快照（`probe`）、页面检查存成 `page` 检查（对象 `proto:<id>#scene=pending`），版本标“有没过的检查”，回给处理者的话里带检查 id；把错误都忽略后交第 2 版：新检查里这些仍是忽略，场景错误数 0，版本不再标没过 | test/uidesign-compare-wire.test.ts |
-| `uidesign_probe` 认原型 | `target: "<原型 id>:pending"` 由宿主打开原型预览上这个场景的地址，快照带场景名、算仓库空间的；场景不对时列出有哪些 | test/uidesign-compare-wire.test.ts |
-| 转正后自动对照 | 有快照的两个场景逐个采正式代码的页面（地址带场景参数），存两次 `compare` 检查（对象 `…@code`，运行记转正交办），在原型的会话里说每个场景几个错误、几个提醒，停掉起的预览；忽略后再对照一次错误数为 0 | test/uidesign-compare-wire.test.ts（起预览和采集用桩） |
-| 自动对照的失败 | 起不了预览、采集报错、确认的版本没存快照：都只在会话里说明，不抛错；设置 `uidesign.compareOnMigrated` 关掉时进到 `migrated` 不对照，打开时进到 `migrated` 就对照一次 | test/uidesign-compare-wire.test.ts |
+| 快照句柄作基准 | `uidesign_check(probe, baseline: prb…, target)`：存一次 `compare` 检查（`baseline` 记 `probe:<id>`、`baselineProbeId`）和一次 `page` 检查；`rules: false` 只存对照；把 `compare.relation.pad` 忽略后再对照同一个对象，这条仍是忽略、备注沿用 | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| Figma 节点作基准 | `baseline: "figma:K1:1:2"`：宿主以本人的 Figma 连接读节点（假 Figma），存成 `figma` 来源的快照；Figma 的“按钮”按规范换成 `Button`，不报组件名不同；两边的根不同时结果末尾提示“可以给出对应关系” | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| 对应关系 | 给 `pairs: [{expected: "1:2", actual: ".refund-card"}]` 后对照出 `compare.relation.pad`，`uidesign_pairs` 里按选择器存下；换一个新快照（节点 id 不同）不给 pairs 再对照，写“用了存下的 1 对对应关系”；给了两边都找不到的节点时报错并列出 | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| `figma_node(save)` | 返回 `1:2 → prb…`，句柄在调用者的空间，直接作 `baseline` | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| 原型确认版本作基准 | `proto:<id>:pending` 用确认的第 1 版的快照（`baseline` 记成 `proto:<id>:1:pending`）；场景不对时列出有哪些、那一版没存快照、没有那一版都说清楚；读不到原型所在空间的人得到“没有这个原型” | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| 对应关系的接口 | 成员 `PUT /api/uidesign/pairs` 存一组、按基准列出、删掉；读不到空间的人存 403、读 404 | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| 原型出版本的检查记录 | 交第 1 版：场景存了快照（`probe`）、页面检查存成 `page` 检查（对象 `proto:<id>#scene=pending`），版本标“有没过的检查”，回给处理者的话里带检查 id；把错误都忽略后交第 2 版：新检查里这些仍是忽略，场景错误数 0，版本不再标没过 | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| `uidesign_probe` 认原型 | `target: "<原型 id>:pending"` 由宿主打开原型预览上这个场景的地址，快照带场景名、算仓库空间的；场景不对时列出有哪些 | test/loops/uidesign/uidesign-compare-wire.test.ts |
+| 转正后自动对照 | 有快照的两个场景逐个采正式代码的页面（地址带场景参数），存两次 `compare` 检查（对象 `…@code`，运行记转正交办），在原型的会话里说每个场景几个错误、几个提醒，停掉起的预览；忽略后再对照一次错误数为 0 | test/loops/uidesign/uidesign-compare-wire.test.ts（起预览和采集用桩） |
+| 自动对照的失败 | 起不了预览、采集报错、确认的版本没存快照：都只在会话里说明，不抛错；设置 `uidesign.compareOnMigrated` 关掉时进到 `migrated` 不对照，打开时进到 `migrated` 就对照一次 | test/loops/uidesign/uidesign-compare-wire.test.ts |
 | 真实页面对 Figma 节点（待验，本人手动） | 见下面第 1 段 | 手动 |
 | 真实页面对确认版本（待验，本人手动） | 见下面第 2 段 | 手动 |
 
@@ -5798,17 +5798,17 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 候选和档位 | 间距给离现值最近的 8 档，颜色带名字和色块，行高分 px 和比例；宽高没有候选；没有规范时只能填任意值；填的值认得出是哪个 token（颜色按页面算出的颜色比），档位外的标“不在档位里” | test/uidesign-tweak.test.ts |
-| 补丁的校验 | `url()`、带分号、不在清单里的属性、同一属性写两次都被拒；正文自动生成“撤回按钮：上内边距 12 → 8（space.8），文字颜色换成 text-secondary”，“改这一类”写出个数 | test/uidesign-tweak.test.ts |
-| 预览页上存补丁 | 成员存的补丁记成 `preview` 批注、带 `patch`；钥匙访客要先填名字，能存“改这一类”的补丁，补充的话接在那句话后面；读不了空间的人 404；状态接口带规范的 token | test/uidesign-tweak.test.ts |
-| 按批注改 | 补丁以结构化的形式交给处理者（选择器、只改这一个 / 这一类、元素文字、源码位置、每个属性的原值、新值和 token、档位外的标注），交出的话里带写回的做法；处理者标 `cannot` 的立刻退成普通批注（`open`，补丁留着带原因），对不是补丁的批注标 `cannot` 被拒；版本消息列出“样式补丁写不回 N 条” | test/uidesign-tweak.test.ts |
-| `uidesign.fixPaths` | 保存时校验（`../x` 被拒，单个字符串转成数组）；没配的仓库 `uidesign_fix` 报要配 | test/uidesign-fix.test.ts |
-| 谁能发起 | 没有 `uidesign.fix` 的成员调工具被拒；能力给在别的仓库也不行；有能力但这台机器放不进沙箱被拒；能放但编码那一轮没进沙箱，运行在写文件前失败、算他的运行 | test/uidesign-fix.test.ts |
-| 越界一轮回退 | 第一轮改了范围外的逻辑文件、加了新文件：整轮回退、告诉编码 Agent 哪些文件，重做后只剩范围里的样式文件 | test/uidesign-fix.test.ts |
-| 交办的开关和结果 | `taskMode: false`、`preCheck: false`、`design: "never"`、评审最轻一档且 `maxRounds: 1`；改动只在新分支 `fix/…` 上，原分支和主干没动 | test/uidesign-fix.test.ts |
-| 做完重查 | 带来的问题在交办工作区里整文件重查，没再出现的标 `fixed`，只做一次 | test/uidesign-fix.test.ts |
-| 连续两次越界 | 运行失败，原因写着“连续 2 次改了允许范围以外的文件”和文件名，改动都回退了，新分支还在切出的位置 | test/uidesign-fix.test.ts |
-| 接口 | `POST /api/uidesign/fix` 同工具，没有 request 和 findings 时 400 | test/uidesign-fix.test.ts |
+| 候选和档位 | 间距给离现值最近的 8 档，颜色带名字和色块，行高分 px 和比例；宽高没有候选；没有规范时只能填任意值；填的值认得出是哪个 token（颜色按页面算出的颜色比），档位外的标“不在档位里” | test/loops/uidesign/uidesign-tweak.test.ts |
+| 补丁的校验 | `url()`、带分号、不在清单里的属性、同一属性写两次都被拒；正文自动生成“撤回按钮：上内边距 12 → 8（space.8），文字颜色换成 text-secondary”，“改这一类”写出个数 | test/loops/uidesign/uidesign-tweak.test.ts |
+| 预览页上存补丁 | 成员存的补丁记成 `preview` 批注、带 `patch`；钥匙访客要先填名字，能存“改这一类”的补丁，补充的话接在那句话后面；读不了空间的人 404；状态接口带规范的 token | test/loops/uidesign/uidesign-tweak.test.ts |
+| 按批注改 | 补丁以结构化的形式交给处理者（选择器、只改这一个 / 这一类、元素文字、源码位置、每个属性的原值、新值和 token、档位外的标注），交出的话里带写回的做法；处理者标 `cannot` 的立刻退成普通批注（`open`，补丁留着带原因），对不是补丁的批注标 `cannot` 被拒；版本消息列出“样式补丁写不回 N 条” | test/loops/uidesign/uidesign-tweak.test.ts |
+| `uidesign.fixPaths` | 保存时校验（`../x` 被拒，单个字符串转成数组）；没配的仓库 `uidesign_fix` 报要配 | test/loops/uidesign/uidesign-fix.test.ts |
+| 谁能发起 | 没有 `uidesign.fix` 的成员调工具被拒；能力给在别的仓库也不行；有能力但这台机器放不进沙箱被拒；能放但编码那一轮没进沙箱，运行在写文件前失败、算他的运行 | test/loops/uidesign/uidesign-fix.test.ts |
+| 越界一轮回退 | 第一轮改了范围外的逻辑文件、加了新文件：整轮回退、告诉编码 Agent 哪些文件，重做后只剩范围里的样式文件 | test/loops/uidesign/uidesign-fix.test.ts |
+| 交办的开关和结果 | `taskMode: false`、`preCheck: false`、`design: "never"`、评审最轻一档且 `maxRounds: 1`；改动只在新分支 `fix/…` 上，原分支和主干没动 | test/loops/uidesign/uidesign-fix.test.ts |
+| 做完重查 | 带来的问题在交办工作区里整文件重查，没再出现的标 `fixed`，只做一次 | test/loops/uidesign/uidesign-fix.test.ts |
+| 连续两次越界 | 运行失败，原因写着“连续 2 次改了允许范围以外的文件”和文件名，改动都回退了，新分支还在切出的位置 | test/loops/uidesign/uidesign-fix.test.ts |
+| 接口 | `POST /api/uidesign/fix` 同工具，没有 request 和 findings 时 400 | test/loops/uidesign/uidesign-fix.test.ts |
 | 浮层的调值面板（待验，本人手动） | 见下面 | 手动 |
 | 真实模型（待跑） | 见下面 | 手动 |
 
@@ -5842,20 +5842,20 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 检查列表和详情 | 列表标种类、结果、错误和提醒数、场景、规范；详情按规则分组、组里错误在前，源码问题有“复制”（`文件:行`），页面问题显示选择器；筛选状态、级别、规则；多选后标成已改 / 忽略 / 重新打开，忽略时可勾“记成例外”（要写理由），成功后提示提了几条例外提议并链到规范的提议 | `#/uidesign/checks` |
 | 空间设置 | 设置 → 空间 → 一个空间里多一组“界面设计”：设计规范（仓库空间可选“跟所属业务空间”）；仓库空间还有原型约定（预览命令从上面的预览命令里选，场景参数、快速检查、目录、场景文件、技能、转正技能和检查）和预览转发层的 Mock 集；业务空间有独立页面的原型工作区。清空的项不存，保存时服务端校验 | 手动 |
 | 交任务时查界面规范 | 设置 → 推进工作 多一张卡“交任务时查界面规范”（`uidesign.lintOnFinish`），默认开 | `#/settings?card=uidesign-lint` |
-| 纯逻辑 | 来源判断、提议对照、问题分组和筛选、原型按钮、预览链接加票、批注归属、地址、空间设置的清理 | `test/web-uidesign.test.ts` |
+| 纯逻辑 | 来源判断、提议对照、问题分组和筛选、原型按钮、预览链接加票、批注归属、地址、空间设置的清理 | `test/loops/uidesign/web-uidesign.test.ts` |
 | 截图检查 | 上面各页在 1440 和 390 下 `scripts/screens.ts` 的溢出检查没有问题 | 手动 |
 
 ## 界面设计：扩展里走查这一页（X1，2026-12-10，docs/v2/ui-design.md §8.6）
 
 | 验收点 | 预期 | 验证 |
 | --- | --- | --- |
-| 先问 | 不带快照时按站点找到空间，回规范名、检查对象（地址去掉查询参数和 hash）和认组件的规则 | test/uidesign-walk.test.ts |
-| 有规范 | 带快照时跑页面检查并存成 `page` 检查，问题带选择器、元素标签和文字；检查的 `created_by` 是走查的人 | test/uidesign-walk.test.ts |
-| 没有规范、规范坏了、没对上空间 | 分别回 `no-spec`、`bad-spec`（规范名）、`choose-space`（列出能读、有规范的空间）；指定了空间就按它查 | test/uidesign-walk.test.ts |
-| 空间不可读 | 指定读不了的空间 403；读不了的空间里绑的站点对他不生效 | test/uidesign-walk.test.ts |
-| 同一页再查 | 上次忽略的问题（带备注）这次仍是忽略，换了查询参数也算同一页 | test/uidesign-walk.test.ts |
-| 带基准 | 原型预览页认出场景，确认的版本有这个场景的快照时给 `baseline`；带基准走查另存一次 `compare` 检查；基准读不了时页面检查照存、回 `compareError` | test/uidesign-walk.test.ts |
-| 快照是不可信输入 | 不是 JSON、节点形状不对 400，采集脚本报错 422，超过 3 MB 413，非 HTTP 页面 400 | test/uidesign-walk.test.ts |
+| 先问 | 不带快照时按站点找到空间，回规范名、检查对象（地址去掉查询参数和 hash）和认组件的规则 | test/loops/uidesign/uidesign-walk.test.ts |
+| 有规范 | 带快照时跑页面检查并存成 `page` 检查，问题带选择器、元素标签和文字；检查的 `created_by` 是走查的人 | test/loops/uidesign/uidesign-walk.test.ts |
+| 没有规范、规范坏了、没对上空间 | 分别回 `no-spec`、`bad-spec`（规范名）、`choose-space`（列出能读、有规范的空间）；指定了空间就按它查 | test/loops/uidesign/uidesign-walk.test.ts |
+| 空间不可读 | 指定读不了的空间 403；读不了的空间里绑的站点对他不生效 | test/loops/uidesign/uidesign-walk.test.ts |
+| 同一页再查 | 上次忽略的问题（带备注）这次仍是忽略，换了查询参数也算同一页 | test/loops/uidesign/uidesign-walk.test.ts |
+| 带基准 | 原型预览页认出场景，确认的版本有这个场景的快照时给 `baseline`；带基准走查另存一次 `compare` 检查；基准读不了时页面检查照存、回 `compareError` | test/loops/uidesign/uidesign-walk.test.ts |
+| 快照是不可信输入 | 不是 JSON、节点形状不对 400，采集脚本报错 422，超过 3 MB 413，非 HTTP 页面 400 | test/loops/uidesign/uidesign-walk.test.ts |
 | 扩展的纯逻辑 | 问题分组和排序、摘要、规则名、元素称呼、页面变了的判断、复制和提给原型的文字、按快照选择器跨 Shadow DOM 和 iframe 找回元素 | chrome/src/shared/walk.test.ts |
 | 扩展里走一遍 | 测试页上切到“走查”→ 走查这一页 → 先问再交快照 → 摘要和清单 → 点一条，页面上的框和元素位置对得上 → 忽略写理由，进“已忽略” → 刷新页面提示页面变了 | chrome/e2e/walk.e2e.test.ts |
 | 界面 | 侧边栏 320 和 400 宽、浅色深色：还没走查、走查中、有结果、忽略的表单、出错，页面上的标记，溢出检查通过 | `node chrome/scripts/shots.mjs <目录> --only=side-walk,overlay-walk` |
@@ -5875,9 +5875,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 场景的检查和快照 | 场景右侧“页面检查”链到那次检查；有快照时写“有页面快照”和它会作对照基准 | `#/uidesign/protos/udp_demo_refund?v=2&scene=default` |
 | 转正后的对照 | 完成度到“前端迁移完成”后，完成度下面一块“转正后的对照”：每个场景的结果、错误和提醒数、“看对照”；没有对照结果时说可能的原因 | `#/uidesign/protos/udp_demo_filter` |
 | 数据页 | 数据 → omem 自己 → 编码与流程 下面多“界面设计”：简报（份数和三种判断、提问到简报的中位用时、被推翻的比例；三份以上画三种判断的占比）、原型（个数和载体、到确认平均几版、发起到确认的中位用时、转成正式代码的个数和后两档）、检查（源码检查挡住和放行的次数、页面和对照检查的问题数、忽略的条数和例外提议）；选了空间时按那个空间（业务空间连同仓库）算；什么都没有时写“还没有界面设计的数据” | `#/insights?tab=omem` |
-| 统计接口 | `GET /api/uidesign/stats?space=&days=`（或 `from` / `to`）：成员只数能读的空间，指定读不到的空间 403 | `test/uidesign-stats.test.ts` |
-| 检查详情的只读字段 | `GET /api/uidesign/checks/:id` 带 `fix`（可读的仓库空间、能不能交和原因、分支），对照检查带 `compare`（基准、对应关系存在哪）；`?pairs=1` 再带人给的配对、用上的配对和“没找到”的基准节点 | `test/uidesign-stats.test.ts` |
-| 纯逻辑 | 对照问题分组、基准的说法和链接、配对的增删、“指给它”填什么、交给修复的可用判断、补丁的行和状态、统计的数和“还没有数据” | `test/web-uidesign.test.ts` |
+| 统计接口 | `GET /api/uidesign/stats?space=&days=`（或 `from` / `to`）：成员只数能读的空间，指定读不到的空间 403 | `test/loops/uidesign/uidesign-stats.test.ts` |
+| 检查详情的只读字段 | `GET /api/uidesign/checks/:id` 带 `fix`（可读的仓库空间、能不能交和原因、分支），对照检查带 `compare`（基准、对应关系存在哪）；`?pairs=1` 再带人给的配对、用上的配对和“没找到”的基准节点 | `test/loops/uidesign/uidesign-stats.test.ts` |
+| 纯逻辑 | 对照问题分组、基准的说法和链接、配对的增删、“指给它”填什么、交给修复的可用判断、补丁的行和状态、统计的数和“还没有数据” | `test/loops/uidesign/web-uidesign.test.ts` |
 | 截图检查 | 对照检查（收起、展开对应关系、交给修复面板）、原型的两种补丁、转正后的原型、数据页的一块，1440 和 390 溢出检查没有问题 | 手动 |
 
 ## 操作认定、认不出的失败用本人登录重跑、沙箱兼容矩阵（2026-12-11，docs/v2/credentials.md、command-gate.md、sandbox-everyday.md）
@@ -5958,7 +5958,10 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 验什么 | 操作 | 预期 |
 | --- | --- | --- |
 | 旧分支对齐 | `pnpm exec vitest run test/structure` | 预览不落盘，已有目标文件不会被覆盖。重跑只修新增引用，旧目录和已搬走的测试不能重新出现 |
-| 首批模块 | `node scripts/restructure/move-module.ts --all --check` | 待移动文件和待改写路径均为 0 |
+| 已迁批次 | `node scripts/restructure/move-module.ts --all --check` | 待移动文件和待改写路径均为 0。目录内单独列出的文件按单文件规则定位 |
+| 界面设计、流程和 Pair | `pnpm exec vitest run test/loops/uidesign test/loops/flows test/loops/chat/pair test/loops/insights test/threads.test.ts test/work-web.test.ts test/web-code-work.test.ts` | 原型和技能路径可用，流程夹具能启动，帮查、检查、盯进展和双答的会话与统计行为不变 |
+| 网页入口 | `pnpm run build` 后用 `node scripts/doc-screens.ts --serve` 的示例商城。用 `scripts/screens.ts` 看设计四页、流程定义、事项流程、Pair 对话和设置 | 1440 和 390 宽度下原地址可用，按需加载的组件无报错或溢出，账号、设置和数据页中的模块入口仍可用 |
+| 分段登记工具 | `pnpm exec vitest run test/structure/move-tools.test.ts test/loops/learn test/evolution.test.ts test/behavior-changes.test.ts test/tool-help.test.ts test/permissions.test.ts` | 工具顺序、多行文案和动态引入保留，学习目标的空间检查、进化记录的权限和原有分组不变 |
 | 启动与业务行为 | `pnpm exec vitest run test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
 | SQL 检查 | `pnpm exec vitest run test/sql-inventory.test.ts test/sql-pg-check.test.ts test/sql-record-coverage.test.ts` | 计数不涨，生成的基线逐字节一致，测试覆盖率能区分各子目录下的同名文件 |
 
@@ -5975,7 +5978,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 其他设置入口保存 | 设计模块开着或关着时，保存成员助手设置后 `lintOnFinish: false`、`compareOnMigrated: false` 和扩展字段在内存、文件及重新读取时都保留；公共 schema 再解析后保存其他设置也保留全部模块键 | `test/kernel/module-config.test.ts`（真实成员设置 HTTP 接口及配置读写） |
 | 关闭模块的配置 | 关闭时设置接口不返回模块键，修改返回 400“模块已关闭”，混合请求全部拒绝；保存别的设置后文件原值仍在。重新打开后分区和配置恢复 | 同上 |
 | 关闭设计模块的交付 | `modules.disabled` 含 `uidesign`：交付检查返回放行且不读取模块配置；假 ACP Agent 经 `finish_task` 将一项标成 `done`，不产生设计检查。原型记录 `migrated` 后跳过自动对照、不启动预览、不产生挂钩警告 | `test/kernel/module-config.test.ts`（真实宿主交付链及 ACP/MCP 桥接，Agent 为假进程；原型阶段入口） |
-| 模块 CLI | 清单在解析前登记子命令；真实 `uidesign lint` 保持结果和退出码，关闭后退出 1 并提示“模块 uidesign 已关闭”；真实 `modules disable / enable` 只改 `modules.disabled`，模块设置保留 | 同上（真实 Node CLI 子进程）；`test/uidesign-lint-cli.test.ts` |
+| 模块 CLI | 清单在解析前登记子命令；真实 `uidesign lint` 保持结果和退出码，关闭后退出 1 并提示“模块 uidesign 已关闭”；真实 `modules disable / enable` 只改 `modules.disabled`，模块设置保留 | 同上（真实 Node CLI 子进程）；`test/loops/uidesign/uidesign-lint-cli.test.ts` |
 | 关着启动 | 在临时数据目录先生成简报和原型，再关掉设计模块启动。旧卡不能答，排队的原型与修复任务取消，工具、评审授权、接口和档案均不可用。重开后自定义档案恢复 | `test/kernel/module-off.test.ts`，包含独立进程、假 ACP、本地 CLI 和 MCP |
 | 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/pull-complete.test.ts` |
 | 模块角色和定时任务 | 关闭后保留角色名、改过的文件和定时记录，停止触发。启动时取消该模块尚未到执行时间的任务，其他任务继续排队。重新启用只登记一次，不恢复已取消的任务 | `test/kernel/module-roles.test.ts`（测试模块） |
@@ -5984,12 +5987,12 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 关闭模块后保存权限 | 关闭假模块后，含其权限的既有全局角色仍能改名保存；成员能力接口读取覆盖、整份提交和回读均成功。将全局权限写入空间覆盖或空间角色、提交未知权限时仍被拒绝；关闭时授权为 false，重新打开后恢复 | `test/kernel/module-routes.test.ts`，真实角色保存和成员能力 HTTP 入口 |
 | 交付检查 | 假模块的 `finishChecks` 可拦住交付，放行时说明进入任务时间线、回复进入工具结果；关闭后不再调用，重新打开恢复 | 同上，走真实 `callTool` 的 `finish_task` 入口 |
 | 命名空间 | 权限项必须以模块 id 加点开头，接口规则必须在 `/api/<模块id>/` 下，兼容旧地址须在清单逐条列出请求方法和路径，错误声明在启动同步时抛错 | 同上 |
-| 设计模块迁移 | 默认启用时原接口、权限、Figma 插件通道、样式修复、走查、统计和预览 Mock 的行为保持；关闭时所有设计路由和权限撤掉，注册的路由与规则表相等，两项工具扩展为空 | `test/kernel/module-routes.test.ts`；`test/permissions.test.ts`、`test/uidesign-preview-mock.test.ts`、`test/figma-plugin-channel.test.ts`、`test/uidesign-walk.test.ts`、`test/uidesign-stats.test.ts`、`test/uidesign-fix.test.ts`、`test/uidesign-lint.test.ts` |
-| 启动和停止 | `boot` 在 worker 前等待启用模块的 `start`；独立 `startServer` 同样接起设计监听与预览钩子，两个入口只登记一次，关闭服务撤掉预览钩子 | `test/permissions.test.ts`（`boot`）；`test/uidesign-preview-mock.test.ts`、`test/uidesign-comments.test.ts`（独立服务器） |
+| 设计模块迁移 | 默认启用时原接口、权限、Figma 插件通道、样式修复、走查、统计和预览 Mock 的行为保持；关闭时所有设计路由和权限撤掉，注册的路由与规则表相等，两项工具扩展为空 | `test/kernel/module-routes.test.ts`；`test/permissions.test.ts`、`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/figma-plugin-channel.test.ts`、`test/loops/uidesign/uidesign-walk.test.ts`、`test/loops/uidesign/uidesign-stats.test.ts`、`test/loops/uidesign/uidesign-fix.test.ts`、`test/loops/uidesign/uidesign-lint.test.ts` |
+| 启动和停止 | `boot` 在 worker 前等待启用模块的 `start`；独立 `startServer` 同样接起设计监听与预览钩子，两个入口只登记一次，关闭服务撤掉预览钩子 | `test/permissions.test.ts`（`boot`）；`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/loops/uidesign/uidesign-comments.test.ts`（独立服务器） |
 | SQLite 模块迁移 | 假模块第 1 版建表、第 2 版加列；新库到第 2 版，已有库从第 1 版升级，旧数据保留；关闭仍升级，依赖先跑；失败版回滚后可重试。既有核心库补版本表，核心版本不变、模块版本表为空 | `npx vitest run test/kernel/module-migrations.test.ts --maxWorkers=2` |
 | PostgreSQL 模块迁移 | 在真实 PostgreSQL 16 用假模块生成基线并初始化到第 2 版；已有库逐版执行生成脚本到第 2 版，核心版本不变。基线版本不符、缺脚本、数据库版本较新时拒绝；失败版回滚，补好脚本后接着升。没有模块迁移的既有库仍能启动，升级只补空的模块版本表 | `OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<已安装驱动目录> npx vitest run test/kernel/module-migrations.test.ts test/db-entry-postgres.test.ts --maxWorkers=2` |
 | 模块数据拉取 | 设计七项规则和本机字段保持不变，关掉再打开不丢规则、不重复；假模块的表关闭时仍合并，本机表和 `omem_module_versions` 保留本地内容；所有业务表仍有明确归属 | `npx vitest run test/kernel/module-pull.test.ts test/pull-complete.test.ts --maxWorkers=2` |
 | T5 编码启动边界 | 设计模块开启、关闭、重开：“有人找你”交给主助手或设计档案、规则交给设计档案时，任务处理器准备出的工具令牌不含 `uidesign_fix` / `uidesign_proto_promote`，直接调用也报错；`run_agent` 借这两个工具或 `uidesign_proto_handoff` 均失败，不创建下游运行 | `pnpm exec vitest run test/kernel/module-code-boundaries.test.ts --maxWorkers=2`；运行桩替代 Agent，真实任务处理器、`prepareRun` 和 `callTool` |
-| 核心路径的登记点 | 模块开着时登记的处理者被调到：带标记的 agent 运行交给模块、回收工作区前问占用者、评审事实有值且评审设置列出、飞书回复被认领后不交给助手、插件拿到 `saveProbe`（沙箱里的插件经 RPC 交给处理者）、编码轮每轮开始记结束查（要重做就在同一会话重做，要停就带着它的话失败）、空间设置里模块的键交给 `normalize`；关着时这些路径照“没有模块”走，写着模块事实的评审条件照样能读、只是不成立，沙箱里调 `saveProbe` 报“模块没有打开”，编码轮不记不查照常做完；关了再开，评审设置重新列出模块的事实 | `test/kernel/extension-points.test.ts`（用替身模块）；设计模块自己的处理者由 `test/uidesign-fix.test.ts`、`uidesign-protos`、`uidesign-comments`、`uidesign-checks`、`uidesign-spec-scopes`、`uidesign-playground`、`uidesign-probe`、`figma-tools` 照旧覆盖 |
+| 核心路径的登记点 | 模块开着时登记的处理者被调到：带标记的 agent 运行交给模块、回收工作区前问占用者、评审事实有值且评审设置列出、飞书回复被认领后不交给助手、插件拿到 `saveProbe`（沙箱里的插件经 RPC 交给处理者）、编码轮每轮开始记结束查（要重做就在同一会话重做，要停就带着它的话失败）、空间设置里模块的键交给 `normalize`；关着时这些路径照“没有模块”走，写着模块事实的评审条件照样能读、只是不成立，沙箱里调 `saveProbe` 报“模块没有打开”，编码轮不记不查照常做完；关了再开，评审设置重新列出模块的事实 | `test/kernel/extension-points.test.ts`（用替身模块）；设计模块自己的处理者由 `test/loops/uidesign/uidesign-fix.test.ts`、`uidesign-protos`、`uidesign-comments`、`uidesign-checks`、`uidesign-spec-scopes`、`uidesign-playground`、`uidesign-probe`、`figma-tools` 照旧覆盖 |
 | 关着时改空间设置 | 设计模块关着：保存空间时 `uidesign` 的值没变照存，变了返回 400“模块已关闭”，原值不动 | 同上 |
 | 还没覆盖的 | 模块关着时：设计助理档案和技能仍然加载；已经排进来的原型运行会被当普通助手轮跑（没有在 worker 处取消）；设置卡、空间设置页、账号页、数据页里设计模块的部分还显示 | 等后续验收 |

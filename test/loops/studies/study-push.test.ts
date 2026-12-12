@@ -7,7 +7,7 @@ import { getRun, __testHandlers } from "../../../src/agents/runs.ts";
 import * as runner from "../../../src/agents/runner.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { expandTools } from "../../../src/agents/tool-help.ts";
-import { ownerAction, stopFlow } from "../../../src/flows/engine.ts";
+import { ownerAction, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { studyPush, studyPushSchema } from "../../../src/loops/studies/push.ts";
 import { putScope, studyScope } from "../../../src/loops/studies/scope.ts";
 import { studyView } from "../../../src/loops/studies/service.ts";

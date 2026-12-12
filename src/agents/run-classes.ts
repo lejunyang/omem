@@ -1,4 +1,4 @@
-import { PAIR_LABELS } from "./pair-labels.ts";
+import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
 /** Stable policy categories shared by settings, the scheduler and the routing model. */
 export const runClasses = {
   routine: { name: "日常整理", description: "每来一批材料就跑，次数多、量大，要省、要稳", kinds: ["ingest", "ingest-shadow", "archive", "archive-rule-draft", "thread-summary", "memory-review", "memory-organize", "skill-organize", "item-settle", "item-follow", "item-takeover", "commit-claim", "learn-feed", "note-review", "curate", "sync", "role-merge", "lark-resource-parse", "distill-scout", "file-scout", "miss-scout", "asks-backfill"], roles: ["ingest", "distill-scout", "file-scout", "miss-scout", "asks-writer", "archivist", "archive-rule-writer", "summarizer", "memory-reviewer", "memory-organizer", "skill-organizer", "item-follow", "commit-claim", "note-reviewer", "curator"] },

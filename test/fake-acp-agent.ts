@@ -208,7 +208,7 @@ new AgentSideConnection(
         } else await say("已检查演练范围，依据记录在当前会话。");
         return { stopReason: "end_turn" };
       }
-      // FAKE_MODE=uidesign: the design assistant (test/uidesign-briefs.test.ts). A new signal carrying
+      // FAKE_MODE=uidesign: the design assistant (test/loops/uidesign/uidesign-briefs.test.ts). A new signal carrying
       // `UIDESIGN_CALL:<base64 of {tool, args}>` makes that one omem tool call and says what it returned;
       // the designer's answer coming back (`[设计同学]`) is acknowledged.
       if (process.env.FAKE_MODE === "uidesign") {
@@ -227,7 +227,7 @@ new AgentSideConnection(
         } else await say(fresh.includes("[设计同学]") ? "已按设计同学的结论回群。" : "已读。");
         return { stopReason: "end_turn" };
       }
-      // FAKE_MODE=uidesign-proto: the prototyper (test/uidesign-protos.test.ts). The task's last
+      // FAKE_MODE=uidesign-proto: the prototyper (test/loops/uidesign/uidesign-protos.test.ts). The task's last
       // `PROTO_SCRIPT:<base64 of steps>` is done in order in the session's working directory: write a
       // file, remove one, or make an omem tool call; it says the calls' results (and the session) as JSON.
       if (process.env.FAKE_MODE === "uidesign-proto") {
@@ -873,7 +873,7 @@ new AgentSideConnection(
               }
             }
             // FAKE_UI_LINT: the first task also styles the refund page with a spacing off the scale; held up at
-            // finish_task (uidesign/finish-lint.ts), it takes the value the check suggests and finishes again.
+            // finish_task (loops/uidesign/finish-lint.ts), it takes the value the check suggests and finishes again.
             if (process.env.FAKE_UI_LINT && seq === seqs[0] && prompt.includes(PLAN_ASK)) {
               const css = (margin: number) => {
                 writeFileSync(join(cwd, "refund.css"), `.refund {\n  margin: ${margin}px;\n}\n`);
@@ -943,7 +943,7 @@ new AgentSideConnection(
         } finally { await client.close(); }
         return { stopReason: "end_turn" as const };
       }
-      // FAKE_MODE=uidesign-fix: a style-only delegation (test/uidesign-fix.test.ts). The coder follows the
+      // FAKE_MODE=uidesign-fix: a style-only delegation (test/loops/uidesign/uidesign-fix.test.ts). The coder follows the
       // task's `FIX_SCRIPT:<base64 of turns>`: each turn of the session (the first, then each “这一轮作废了”)
       // writes or removes files in its working directory; a review check approves.
       if (process.env.FAKE_MODE === "uidesign-fix") {

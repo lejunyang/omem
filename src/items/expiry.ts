@@ -232,7 +232,7 @@ type FindingRow = { id: string; source_id: string; kind: string; item_id: string
 const lineRefs = (refs: string[]) => refs.map(parseLineRef).filter((r): r is LineRef => !!r);
 const overlaps = (a: LineRef, b: LineRef) => a.sourceId === b.sourceId && a.from <= b.to && a.to >= b.from;
 
-/** The item and everything under it, in the spaces its person may read (as flows/follow-places.ts treeOf). */
+/** The item and everything under it, in the spaces its person may read (as loops/flows/follow/places.ts treeOf). */
 const itemTree = (app: App, item: Item) => [item.id, ...descendantIds(app, item.id, accessibleSpaces(app, item.userId) ?? undefined)];
 
 function toSettleFinding(app: App, r: FindingRow): SettleFinding {

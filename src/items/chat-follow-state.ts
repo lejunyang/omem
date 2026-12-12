@@ -44,7 +44,7 @@ export function chatMaterials(app: App, itemIds: string[], userId: string) {
 }
 
 /**
- * Whether an item follows one of its chats (flows/follow-places.ts): `idle` after batches of 整理 said
+ * Whether an item follows one of its chats (loops/flows/follow/places.ts): `idle` after batches of 整理 said
  * nothing about it, `removed` when the owner took it out. `empty_batches` counts those batches in a
  * row, `last_batch` is the ingest run counted last. (The table's after_ms, checked_at, clues and
  * evidence columns were for the host's own search for chats and are no longer written.)
@@ -61,7 +61,7 @@ export function chatFollowChoices(app: App, itemId: string) {
 }
 
 /**
- * The host's "开始跟进会话「…」" lines on the item's timeline for this chat (flows/follow-places.ts writes
+ * The host's "开始跟进会话「…」" lines on the item's timeline for this chat (loops/flows/follow/places.ts writes
  * one when it links a chat): the chat was taken out of the item, so they go with it. The item's event
  * log keeps both the linking and the removal.
  */
