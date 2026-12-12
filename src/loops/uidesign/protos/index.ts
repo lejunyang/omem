@@ -14,245 +14,29 @@
  * `uidesign.proto` (agents/jobs.ts hands it here); the first run that leased the workspace holds it
  * (`holder_run_id`) and the preview is recorded under it, so its link stays the same.
  */
+
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
-import { request } from "node:http";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { one, run } from "../../../core/db.ts";
 import { defaultBaseRef, git, resolveRef } from "../../../core/git.ts";
 import { getSpace, type Space } from "../../../core/spaces.ts";
-import { accessibleSpaces, OWNER, userName } from "../../../core/users.ts";
+import { OWNER, userName } from "../../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
 import { can } from "../../../auth/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../../agents/asks.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../agents/runs.ts";
-import type { PreviewRoute } from "../../../agents/previews.ts";
-import type { PreviewShare } from "../../../agents/preview-access.ts";
 import type { WorktreeRef } from "../../../agents/worktree-index.ts";
 import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../../../agents/workspaces.ts";
 import type { ViewComponent } from "../../../agents/ui-blocks.ts";
-import { checkProbe } from "../check/page-rules.ts";
-import { carryStatus, recordCheck } from "../checks.ts";
-import { inProtoPaths, repoProtoGaps, repoProtoOf, sceneAddress, sceneValue, type RepoProto } from "./repo-proto.ts";
-import { loadSpecNamed, SpecError, spaceSpecs, specNameFor, type SpecChoice } from "../spec.ts";
-import { folderProbe } from "../spec-scope.ts";
-import type { Finding, Probe, Spec } from "../types.ts";
+import { inProtoPaths, repoProtoGaps, type RepoProto } from "./repo-proto.ts";
+import type { HandoffArgs, SnapshotArgs } from "./proto-args.ts";
+import { PROTOTYPER, type ProtoStatus, type ProtoHandoff, type UiProto, type ProtoChecks, type ProtoVersion, type Row, getProto, versionOf, touch, readable, readProto, versionOptions, protoOfRun } from "./store.ts";
+import { capture, NO_CAPTURE, QUICK_MS, protoConventions, errorsOf, checkScenes, checksLine, versionText, withSceneLinks, versionMessage } from "./scenes.ts";
 
-export const PROTOTYPER = "uidesign-prototyper";
-export type ProtoStatus = "drafting" | "review" | "confirmed" | "dropped";
-export type ProtoCarrier = "repo" | "page" | "figma";
-
-export type ProtoHandoff = {
-  done: string;
-  notDone?: string;
-  apis?: { name?: string; method?: string; path: string; request?: string; response?: string; note?: string }[];
-  deviations?: string[];
-  note?: string;
-  /** The version it was handed in at. */
-  version: number;
-  at: string;
-};
-
-/** How far a confirmed prototype has come toward production (loops/uidesign/protos/promote.ts); null before it is confirmed. */
-export type ProtoStage = "confirmed" | "migrated" | "integrated" | "gated";
-/** One step of that: who (a person, or `host`), when, and on what grounds. */
-export type ProtoStageRecord = {
-  stage: ProtoStage;
-  by: string;
-  via: "person" | "host";
-  at: string;
-  /** The confirmed version and its commit (confirmed), the delegation's round (migrated). */
-  version?: number;
-  commit?: string;
-  runId?: string;
-  /** A check command the host ran and its result. */
-  check?: { command: string; ok: boolean; commit?: string; runId?: string };
-  note?: string;
-};
-/** The delegation that turns the prototype into production code. */
-export type ProtoPromote = {
-  runId: string;
-  by: string;
-  at: string;
-  version: number;
-  branch?: string;
-  /** The repository's check commands for it, the promote check (`repoProto.promote.check`) among them. */
-  checkCommand?: string;
-  promoteCheck?: string;
-  skill?: string;
-  /** The promote check's result once the delegation passed review: grounds for `gated`, which a person still confirms. */
-  gateCheck?: { command: string; ok: boolean; commit?: string; runId?: string; at: string };
-};
-
-export type UiProto = {
-  id: string;
-  spaceId: string;
-  repoSpaceId: string;
-  title: string;
-  request: string;
-  createdBy: string;
-  conversationId: string | null;
-  itemId: string | null;
-  briefId: string | null;
-  designer: string | null;
-  carrier: ProtoCarrier;
-  branch: string;
-  base: string | null;
-  status: ProtoStatus;
-  version: number;
-  confirmedVersion: number | null;
-  previewId: string | null;
-  holderRunId: string | null;
-  runId: string | null;
-  sessionId: string | null;
-  handoff: ProtoHandoff | null;
-  createdAt: string;
-  updatedAt: string;
-  /** Completion: the furthest stage recorded, every step, and the delegation to production code. */
-  stage: ProtoStage | null;
-  stages: ProtoStageRecord[];
-  promote: ProtoPromote | null;
-};
-
-/** A scene of a version: where it opens, whether it did, its screenshot and page check when taken. */
-export type ProtoScene = {
-  name: string;
-  title?: string;
-  path: string;
-  /** Which of several ways made side by side this scene shows (a brief's option, by its label); none: the prototype is one way. */
-  option?: string;
-  /** What goes into the address to pick the scene when it is not the name (ways sharing one mock scene). */
-  value?: string;
-  /**
-   * For people (the preview port, or the preview's own port with `preview.ports`, after logging in to
-   * omem); null when this preview does not open by link here.
-   */
-  url: string | null;
-  /** true / false: opened or not (with `note`); null: not checked (the preview was not up). */
-  opened: boolean | null;
-  status?: number;
-  note?: string;
-  shot?: { id: string; url: string } | null;
-  /** The page check (open errors and warnings after statuses carried over from the last version) and the check it was kept as. */
-  page?: { errors: number; warns: number; nodes: number; top: string[]; check?: string } | null;
-  /** The page probe kept of this scene (probe-store.ts): the baseline of a comparison once the version is confirmed. */
-  probe?: string | null;
-};
-export type ProtoChecks = {
-  quick: { command: string; ok: boolean; code: number; ms: number; tail: string } | null;
-  lint: { errors: number; warns: number; files: number; text: string } | { skipped: string };
-  pages: { captured: number; errors: number; warns: number; note?: string };
-  scenes: { total: number; opened: number; failed: number; unchecked: number };
-};
-export type ProtoVersion = {
-  id: string;
-  protoId: string;
-  seq: number;
-  commit: string;
-  runId: string | null;
-  note: string;
-  scenes: ProtoScene[];
-  checks: ProtoChecks;
-  files: string[];
-  failing: boolean;
-  askIds: string[];
-  confirmedBy: string | null;
-  confirmedAt: string | null;
-  createdAt: string;
-};
-
-type Row = {
-  id: string; space_id: string; repo_space_id: string; title: string; request: string; created_by: string; conversation_id: string | null; item_id: string | null;
-  brief_id: string | null; designer: string | null; carrier: ProtoCarrier; branch: string; base: string | null; status: ProtoStatus; version: number;
-  confirmed_version: number | null; preview_id: string | null; holder_run_id: string | null; run_id: string | null; session_id: string | null; handoff: string | null;
-  created_at: string; updated_at: string; stage?: ProtoStage | null; stages?: string | null; promote?: string | null;
-};
-type VersionRow = {
-  id: string; proto_id: string; seq: number; commit_sha: string; run_id: string | null; note: string; scenes: string; checks: string; files: string; failing: number;
-  ask_ids: string | null; confirmed_by: string | null; confirmed_at: string | null; created_at: string;
-};
-
-const toProto = (r: Row): UiProto => ({
-  id: r.id, spaceId: r.space_id, repoSpaceId: r.repo_space_id, title: r.title, request: r.request, createdBy: r.created_by, conversationId: r.conversation_id,
-  itemId: r.item_id, briefId: r.brief_id, designer: r.designer, carrier: r.carrier, branch: r.branch, base: r.base, status: r.status, version: r.version,
-  confirmedVersion: r.confirmed_version, previewId: r.preview_id, holderRunId: r.holder_run_id, runId: r.run_id, sessionId: r.session_id,
-  handoff: r.handoff ? (JSON.parse(r.handoff) as ProtoHandoff) : null, createdAt: r.created_at, updatedAt: r.updated_at,
-  stage: r.stage ?? null, stages: r.stages ? (JSON.parse(r.stages) as ProtoStageRecord[]) : [], promote: r.promote ? (JSON.parse(r.promote) as ProtoPromote) : null,
-});
-const toVersion = (r: VersionRow): ProtoVersion => ({
-  id: r.id, protoId: r.proto_id, seq: r.seq, commit: r.commit_sha, runId: r.run_id, note: r.note, scenes: JSON.parse(r.scenes) as ProtoScene[],
-  checks: JSON.parse(r.checks) as ProtoChecks, files: JSON.parse(r.files) as string[], failing: !!r.failing, askIds: r.ask_ids ? (JSON.parse(r.ask_ids) as string[]) : [],
-  confirmedBy: r.confirmed_by, confirmedAt: r.confirmed_at, createdAt: r.created_at,
-});
-
-export function getProto(app: App, id: string): UiProto {
-  const r = one<Row>(app.db, "select * from uidesign_protos where id = ?", id);
-  if (!r) throw new HttpError(404, `没有这个原型：${id}`);
-  return toProto(r);
-}
-export function protoVersions(app: App, id: string): ProtoVersion[] {
-  return all<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? order by seq limit 500", id).map(toVersion);
-}
-function versionOf(app: App, id: string, seq: number): ProtoVersion | null {
-  const r = one<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? and seq = ?", id, seq);
-  return r ? toVersion(r) : null;
-}
-type Patch = { runId?: string; holderRunId?: string; base?: string; previewId?: string; sessionId?: string; version?: number; status?: ProtoStatus; confirmedVersion?: number; handoff?: string };
-/** Set what is given (a column given nothing keeps its value; `base` is only filled in once). */
-const touch = (app: App, id: string, f: Patch) =>
-  run(app.db, `update uidesign_protos set run_id = coalesce(?, run_id), holder_run_id = coalesce(?, holder_run_id), base = coalesce(base, ?), preview_id = coalesce(?, preview_id),
-    session_id = coalesce(?, session_id), version = coalesce(?, version), status = coalesce(?, status), confirmed_version = coalesce(?, confirmed_version), handoff = coalesce(?, handoff),
-    updated_at = ? where id = ?`, f.runId ?? null, f.holderRunId ?? null, f.base ?? null, f.previewId ?? null, f.sessionId ?? null, f.version ?? null, f.status ?? null,
-    f.confirmedVersion ?? null, f.handoff ?? null, now(), id);
-
-const readable = (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
-  const spaces = accessibleSpaces(app, userId);
-  return !spaces || spaces.includes(p.spaceId) || spaces.includes(p.repoSpaceId);
-};
-/** A prototype the person may read; one they may not is not there for them. */
-export function readProto(app: App, userId: string, id: string): UiProto & { versions: ProtoVersion[] } {
-  const p = getProto(app, id);
-  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
-  return { ...p, versions: protoVersions(app, id) };
-}
-
-export function listProtos(app: App, userId: string, opts: { spaceId?: string; status?: ProtoStatus; limit?: number } = {}): UiProto[] {
-  const spaces = accessibleSpaces(app, userId);
-  if (opts.spaceId && spaces && !spaces.includes(opts.spaceId)) throw new HttpError(403, "不能看这个空间");
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
-  const status = opts.status ?? null;
-  const inSpace = (s: string) => all<Row>(app.db,
-    "select * from uidesign_protos where space_id = ? and (? is null or status = ?) order by updated_at desc limit ?", s, status, status, limit);
-  const rows = opts.spaceId ? inSpace(opts.spaceId)
-    : spaces ? spaces.flatMap(inSpace).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, limit)
-    : all<Row>(app.db, "select * from uidesign_protos where (? is null or status = ?) order by updated_at desc limit ?", status, status, limit);
-  return rows.map(toProto);
-}
-
-// ---- the screenshot and page check of a scene (B1b registers what takes them) -----------------
-
-export type SceneShot = { data: Uint8Array; name?: string };
-/** Open `url` (on this machine) as a page and read it: a screenshot, and the page as a tree with computed styles.
- * `path`: the scene's page in the app (what picks a spec among `uidesign.specs`). */
-export type SceneCapture = (url: string, opts: { scene: string; protoId: string; version: number; viewport?: [number, number]; path?: string }) => Promise<{ shot?: SceneShot; probe?: Probe }>;
-let capture: SceneCapture | null = null;
-/** The headless page snapshot (B1b) registers here; without one, versions are kept without screenshots. */
-export function setSceneCapture(fn: SceneCapture | null) {
-  capture = fn;
-}
-/** What takes a scene's page now (loops/uidesign/compare-migrated.ts opens production pages with it too); null when nothing does. */
-export function sceneCapture(): SceneCapture | null {
-  return capture;
-}
-export const NO_CAPTURE = "这台机器上还没有页面快照，没有截图和页面检查";
-
-let sceneWaitMs = 120_000;
-/** Tests: how long a version waits for the dev server to come up before saying the scenes were not checked. */
-export function setProtoWaitForTests(ms: number | null) {
-  sceneWaitMs = ms ?? 120_000;
-}
-const QUICK_MS = 10 * 60_000;
+export { PROTOTYPER, type ProtoStatus, type ProtoCarrier, type ProtoHandoff, type ProtoStage, type ProtoStageRecord, type ProtoPromote, type UiProto, type ProtoScene, type ProtoChecks, type ProtoVersion, getProto, protoVersions, readProto, listProtos, versionOptions, protoOfRun } from "./store.ts";
+export { type SceneShot, type SceneCapture, setSceneCapture, sceneCapture, NO_CAPTURE, setProtoWaitForTests, protoConventions, protoSpecChoice, loadProtoSpec, sceneLink, withSceneLinks, sceneLinkHint } from "./scenes.ts";
 
 // ---- starting and continuing --------------------------------------------------------------------
 
@@ -273,15 +57,6 @@ export type StartInput = {
 };
 export type ProtoOption = { label: string; note?: string };
 
-/**
- * The ways a version shows side by side (its scenes' `option`, in the order they first appear); empty when
- * it is one way. Such a version is picked from, not confirmed: the prototyper then narrows it to the one picked.
- */
-export function versionOptions(v: Pick<ProtoVersion, "scenes">): string[] {
-  const out = [...new Set(v.scenes.map((s) => s.option).filter((o): o is string => !!o))];
-  return out.length > 1 ? out : [];
-}
-
 /** What the prototyper is told when several ways are wanted (part of the prototype's request). */
 function optionsTask(options: ProtoOption[]): string {
   return [
@@ -295,45 +70,6 @@ function optionsTask(options: ProtoOption[]): string {
       "- 这一版不用确认，也先不交交付说明：选定一种后会再让你收敛成那一种，补全状态，那一版才确认",
     ].join("\n"),
   ].join("\n\n");
-}
-
-/**
- * The conventions a prototype's versions are checked by: the repository's `uidesign.repoProto`, or for a
- * standalone page its own folder `protos/<id>/`, states by an address parameter, the workspace's preview command.
- */
-export async function protoConventions(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">): Promise<RepoProto | null> {
-  const repo = getSpace(app, p.repoSpaceId);
-  if (p.carrier !== "page") return repoProtoOf(repo);
-  const { previewCommands } = await import("../../../agents/previews.ts");
-  const { pageConventions, playgroundOfProto } = await import("./playground.ts");
-  return pageConventions(p.id, playgroundOfProto(app, p), previewCommands(repo.settings));
-}
-
-/**
- * The spec a prototype is checked with (its repository's specs, `uidesign.specs`): by the scene's page
- * and viewport when a scoped spec covers it; else by the first of the prototype's folders
- * (`repoProto.paths`, a standalone page's own folder) a scoped spec covers; else the default one.
- */
-export async function protoSpecChoice(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">, page?: { path: string; width?: number }): Promise<SpecChoice | null> {
-  if (page) {
-    const c = specNameFor(app, p.repoSpaceId, { page: page.path, ...(page.width ? { width: page.width } : {}) });
-    if (c?.scope) return c;
-  }
-  if (spaceSpecs(app, p.repoSpaceId).some((s) => !s.default)) {
-    const cfg = await protoConventions(app, p).catch(() => null);
-    for (const g of cfg?.paths ?? []) {
-      const f = folderProbe(g);
-      const c = f ? specNameFor(app, p.repoSpaceId, { file: f }) : null;
-      if (c?.scope) return c;
-    }
-  }
-  return specNameFor(app, p.repoSpaceId);
-}
-
-/** That spec read (null: none, or not in the library); throws SpecError when it does not read. */
-export async function loadProtoSpec(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">, page?: { path: string; width?: number }): Promise<Spec | null> {
-  const c = await protoSpecChoice(app, p, page);
-  return c ? loadSpecNamed(app, c.name) : null;
 }
 
 /** May this person start a prototype in this repository, and work on one there. */
@@ -581,16 +317,6 @@ function continueTask(p: UiProto, ask: string) {
 // ---- a version ----------------------------------------------------------------------------------
 
 export { handoffArgs, snapshotArgs, type HandoffArgs, type SnapshotArgs } from "./proto-args.ts";
-import type { HandoffArgs, SnapshotArgs } from "./proto-args.ts";
-
-/** The prototype whose turn this run is (only its prototyper hands versions in). */
-export function protoOfRun(app: App, runId: string): UiProto {
-  const r = one<Row>(app.db, "select * from uidesign_protos where run_id = ?", runId);
-  if (!r) throw new HttpError(400, "只有原型处理者在原型的运行里能交版本");
-  const p = toProto(r);
-  if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
-  return p;
-}
 
 function protoWorktree(app: App, p: UiProto): WorktreeRef {
   const wt = p.holderRunId ? ((getRunSafe(app, p.holderRunId)?.output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === p.repoSpaceId) : undefined;
@@ -604,22 +330,6 @@ function changedFiles(dir: string, base: string): string[] {
   const untracked = git(dir, ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"]).stdout.split("\0");
   return [...new Set([...tracked, ...untracked].filter(Boolean))].sort();
 }
-
-/** GET a page from the dev server on this machine: its status, or why not. */
-function fetchLocal(host: string, port: number, path: string): Promise<{ status?: number; error?: string }> {
-  const h = host === "0.0.0.0" || host === "*" ? "127.0.0.1" : host === "::" ? "::1" : host;
-  return new Promise((ok) => {
-    const req = request({ host: h, port, path, method: "GET", headers: { accept: "text/html", host: `localhost:${port}` }, timeout: 15_000 }, (res) => {
-      ok({ status: res.statusCode });
-      res.resume();
-    });
-    req.on("timeout", () => req.destroy(new Error("15 秒没有响应")));
-    req.on("error", (e) => ok({ error: e.message }));
-    req.end();
-  });
-}
-
-const errorsOf = (fs: Finding[]) => fs.filter((f) => f.level === "error").length;
 
 /**
  * Hand in a version (`uidesign_proto_snapshot`): the changes must stay in the prototype's folders (else
@@ -725,168 +435,6 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
     await protoOptionsReady(app, fresh, version).catch((e: Error) => console.warn(`[omem] 原型的几种做法没能挂到简报上：${e.message}`));
   }
   return [versionText(fresh, version), batch].filter(Boolean).join("\n\n");
-}
-
-async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotArgs["scenes"], seq: number, runId: string): Promise<ProtoScene[]> {
-  const { previewRoute } = await import("../../../agents/previews.ts");
-  const { previewShare } = await import("../../../agents/preview-access.ts");
-  // Where people open it: by path on the preview port, or on its own port (agents/preview-access.ts).
-  const share = p.previewId ? previewShare(app, p.previewId) : null;
-  let route: PreviewRoute = p.previewId ? previewRoute(app, p.previewId) : { state: "unknown" };
-  // The dev server may still be coming up (or installing dependencies): wait a while.
-  const until = Date.now() + sceneWaitMs;
-  while (p.previewId && route.state === "starting" && Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 500));
-    route = previewRoute(app, p.previewId);
-  }
-  // Each scene's spec by its page and the viewport it was taken at (a repository with a mobile spec for some pages).
-  const specFor = async (path: string, width?: number): Promise<{ spec: Spec | null; note: string }> => {
-    try {
-      const spec = await loadProtoSpec(app, p, { path, ...(width ? { width } : {}) });
-      return { spec, note: spec ? "" : "这个空间还没有设计规范，没有页面检查" };
-    } catch (e) {
-      if (!(e instanceof SpecError)) throw e;
-      return { spec: null, note: `设计规范读不了，没有页面检查：${e.message}` };
-    }
-  };
-  const out: ProtoScene[] = [];
-  for (const s of list) {
-    const scene: ProtoScene = { name: s.name, ...(s.title ? { title: s.title } : {}), path: s.path, ...(s.option ? { option: s.option } : {}), ...(s.value && s.value !== s.name ? { value: s.value } : {}), url: null, opened: null };
-    scene.url = sceneLink(share, s.path, sceneValue(s), cfg.sceneParam);
-    if (route.state !== "running") {
-      scene.note = route.state === "starting" ? "预览还没起来，没有检查" : "预览没在跑，没有检查";
-      out.push(scene);
-      continue;
-    }
-    const address = sceneAddress(route.base, s.path, sceneValue(s), cfg.sceneParam);
-    const got = await fetchLocal(route.hosts[0] ?? "127.0.0.1", route.port, address);
-    scene.opened = !!got.status && got.status < 400;
-    if (got.status) scene.status = got.status;
-    if (!scene.opened) scene.note = got.error ? `打不开：${got.error}` : `打开返回 ${got.status}`;
-    if (scene.opened && capture) {
-      const host = route.hosts[0] === "::" ? "[::1]" : route.hosts[0]?.includes(":") ? `[${route.hosts[0]}]` : route.hosts[0] === "0.0.0.0" || !route.hosts[0] ? "127.0.0.1" : route.hosts[0];
-      try {
-        const c = await capture(`http://${host}:${route.port}${address}`, { scene: s.name, protoId: p.id, version: seq, path: s.path });
-        if (c.shot) {
-          const { attachBytes } = await import("../../../agents/artifacts.ts");
-          const art = await attachBytes(app, runId, c.shot.data, c.shot.name ?? `${p.id}-v${seq}-${s.name}.png`, { source: "check", by: "host", caption: `原型「${p.title}」第 ${seq} 版 · ${s.title ?? s.name}` });
-          scene.shot = { id: art.id, url: art.url };
-        }
-        if (c.probe) {
-          // Kept: once the version is confirmed it is the baseline of a comparison (compare-check.ts).
-          const probe = { ...c.probe, scene: s.name };
-          const { saveProbe } = await import("../probe/store.ts");
-          scene.probe = saveProbe(app, runId, probe, p.repoSpaceId);
-          const { spec, note: specNote } = await specFor(s.path, probe.viewport?.[0]);
-          if (spec) scene.page = scenePageCheck(app, p, s.name, probe, scene.probe, spec, runId);
-          else if (specNote) scene.note = specNote;
-        }
-      } catch (e) {
-        scene.note = `截图或页面快照失败：${(e as Error).message}`;
-      }
-    }
-    out.push(scene);
-  }
-  return out;
-}
-
-/**
- * A scene's page check, kept as a check of “this prototype, this scene” (checks.ts): what was ignored
- * on the last version stays ignored, and only what is still open counts against the version.
- */
-function scenePageCheck(app: App, p: UiProto, scene: string, probe: Probe, probeId: string, spec: Spec, runId: string): NonNullable<ProtoScene["page"]> {
-  const r = checkProbe(probe, spec);
-  const target = `proto:${p.id}#scene=${scene}`;
-  const findings = carryStatus(app, target, "page", r.findings);
-  const open = findings.filter((f) => f.status === "open");
-  const more = Object.values(r.more).reduce((n, x) => n + x, 0);
-  const c = recordCheck(app, {
-    spaceId: p.repoSpaceId, runId, by: p.createdBy, kind: "page", target, scene, spec: spec.name, probeId, findings,
-    outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
-    summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
-  });
-  return { errors: errorsOf(open), warns: open.length - errorsOf(open), nodes: r.nodes, check: c.id,
-    top: open.filter((f) => f.level === "error").slice(0, 5).map((f) => `${f.rule}${f.node ? ` ${f.node}` : ""}${f.actual ? `：${f.actual}` : ""}${f.fix ? ` → ${f.fix}` : ""}`) };
-}
-
-function checksLine(c: ProtoChecks): string {
-  const quick = !c.quick ? "没有配快速检查" : c.quick.ok ? `快速检查通过（${c.quick.command}）` : `快速检查没过（${c.quick.command}，退出码 ${c.quick.code}）`;
-  const lint = "skipped" in c.lint ? `源码检查：${truncate(c.lint.skipped, 80)}` : `源码检查 ${c.lint.errors} 个错误、${c.lint.warns} 个提醒`;
-  const scenes = `场景 ${c.scenes.total} 个：打开 ${c.scenes.opened}${c.scenes.failed ? `，打不开 ${c.scenes.failed}` : ""}${c.scenes.unchecked ? `，没检查 ${c.scenes.unchecked}` : ""}`;
-  const pages = c.pages.note ? c.pages.note : `页面检查 ${c.pages.errors} 个错误、${c.pages.warns} 个提醒（截了 ${c.pages.captured} 个场景）`;
-  return [quick, lint, scenes, pages].join("；");
-}
-
-/** What the prototyper reads back: everything that failed, as it is. */
-function versionText(p: UiProto, v: ProtoVersion): string {
-  const c = v.checks;
-  const lines = [`已存为第 ${v.seq} 版（提交 ${v.commit.slice(0, 10)}，分支 ${p.branch}）${v.failing ? "，有没过的检查" : ""}。`, checksLine(c)];
-  if (c.quick && !c.quick.ok) lines.push(`## 快速检查的输出（末尾）\n\n${c.quick.tail}`);
-  if (!("skipped" in c.lint) && (c.lint.errors || c.lint.warns)) lines.push(`## 源码检查\n\n${c.lint.text}`);
-  const bad = v.scenes.filter((s) => s.opened === false || s.page?.errors);
-  if (bad.length) lines.push(`## 场景\n\n${bad.map((s) => `- ${s.name}（${s.path}）：${s.note ?? ""}${s.page?.errors ? ` 页面检查 ${s.page.errors} 个错误${s.page.check ? `（检查 ${s.page.check}，uidesign_findings 能读、改状态）` : ""}：${s.page.top.join("；")}` : ""}`).join("\n")}`);
-  const side = versionOptions(v);
-  lines.push(v.failing
-    ? "有没过的检查：改不改由你决定（技能里的约定是自己最多改三轮）；改了就再交一版，确实要留的在下一版的 note 里写清理由。"
-    : side.length
-      ? `检查都过了。这一版并排放着 ${side.length} 种做法（${side.join("、")}），已经发出去等人选；选定后会再让你收敛成那一种，现在不用交交付说明，这一轮到此结束。`
-      : "检查都过了。这一版已经发给发起人确认；确认之前记得用 uidesign_proto_handoff 交一次交付说明（做了什么、没做什么、假设的接口、和需求不一致的地方）。");
-  return lines.join("\n\n");
-}
-
-/** The message in the prototype's conversation (web and Feishu): title, version, scenes and links, checks. */
-/**
- * Where people open a scene of the prototype's preview: by path on the preview port, or on the preview's
- * own port (`preview.ports`) from `/`; null when it does not open by link (agents/preview-access.ts).
- */
-export function sceneLink(share: PreviewShare | null, path: string, scene: string, sceneParam: string | undefined): string | null {
-  return share?.url && share.origin && share.base ? `${share.origin}${sceneAddress(share.base, path, scene, sceneParam)}` : null;
-}
-
-/**
- * A prototype's versions with their scenes' links as they are now, for whoever reads it: the links kept
- * with a version are those of the day it was handed in (no preview port then, another address since). A
- * preview made before the previews' own ports were switched on gets its port here (previews.ts adoptDirectPort).
- */
-export async function withSceneLinks<P extends UiProto & { versions: ProtoVersion[] }>(app: App, p: P, reqHost?: string): Promise<P> {
-  if (!p.previewId || p.status === "dropped") return p;
-  const { adoptDirectPort } = await import("../../../agents/previews.ts");
-  const { previewShare } = await import("../../../agents/preview-access.ts");
-  adoptDirectPort(app, p.previewId);
-  const share = previewShare(app, p.previewId, reqHost);
-  const cfg = await protoConventions(app, p).catch(() => null);
-  return { ...p, versions: p.versions.map((v) => ({ ...v, scenes: v.scenes.map((s) => ({ ...s, url: sceneLink(share, s.path, sceneValue(s), cfg?.sceneParam) })) })) };
-}
-
-/** The line under a version's scenes: who can open the links, or why there are none. */
-export function sceneLinkHint(app: App, linked: boolean): string {
-  if (linked) return "场景链接要登录 omem、能看这个仓库空间才打得开；没有账号的人请发起人用 uidesign_proto_status 要一个钥匙链接。";
-  if (app.config.preview?.ports) return "这个预览没有分到直通端口（看预览的状态），场景链接只能本人经 omem peer open 打开。";
-  if (app.config.preview?.port) return "预览命令没有用 OMEM_PREVIEW_BASE 设基础路径，场景链接只能本人经 omem peer open 打开；开发服务认不了基础路径时，在设置里开直通端口（preview.ports）。";
-  return "这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。";
-}
-
-function versionMessage(app: App, p: UiProto, v: ProtoVersion): string {
-  const scene = (s: ProtoScene) => {
-    const label = s.title ? `${s.title}（${s.name}）` : s.name;
-    const state = s.opened === false ? "：打不开" : s.page?.errors ? `：页面检查 ${s.page.errors} 个错误` : "";
-    return `- ${s.url ? `[${label}](${s.url})` : `${label} · ${s.path}`}${state}`;
-  };
-  const side = versionOptions(v);
-  // Side by side: each way's scenes together, and one screenshot of each way.
-  const shown = side.length ? side.map((o) => v.scenes.find((s) => s.option === o && s.shot)).filter((s): s is ProtoScene => !!s).slice(0, 4) : v.scenes.filter((s) => s.shot).slice(0, 3);
-  const shots = shown.map((s) => `![${side.length ? `${s.option} · ` : ""}${s.title ?? s.name}](${s.shot!.url})`);
-  return [
-    `**原型「${p.title}」第 ${v.seq} 版**${v.failing ? "（有没过的检查）" : ""}`,
-    v.note,
-    side.length ? side.map((o) => `**做法：${o}**\n${v.scenes.filter((s) => s.option === o).map(scene).join("\n")}`).join("\n\n") : `场景：\n${v.scenes.map(scene).join("\n")}`,
-    `检查：${checksLine(v.checks)}`,
-    sceneLinkHint(app, v.scenes.some((s) => s.url)),
-    ...shots,
-    side.length
-      ? `这一版并排放着 ${side.length} 种做法，先选一种：${p.briefId ? "设计同学在简报的卡片上选" : "对助手说留哪一种"}。选定后处理者把原型收敛成那一种，那一版再确认。`
-      : `确认这一版：在卡片上点“确认这一版”（发起人${p.designer && p.designer !== p.createdBy ? "或简报里的设计同学" : ""}）。`,
-  ].filter(Boolean).join("\n\n");
 }
 
 /** Said where the prototype is followed: its conversation, else a notice to whoever started it. */
