@@ -37,7 +37,7 @@
     "src/agents/command-gate.ts": 1723,
     "src/agents/commands.ts": 983,
     "src/agents/credential-execution.ts": 884,
-    "src/agents/jobs.ts": 2173,
+    "src/agents/jobs.ts": 2147,
     "src/agents/replay.ts": 1088,
     "src/agents/review-chain.ts": 1099,
     "src/agents/runner.ts": 1754,
@@ -93,7 +93,7 @@
     "web/src/views/settings/Spaces.vue": 859
   },
   "owner": {
-    "total": 1853,
+    "total": 1850,
     "files": 290
   },
   "channelImports": [
