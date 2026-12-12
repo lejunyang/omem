@@ -79,14 +79,14 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
   if (injecting.has(runId)) return null;
   const r = one<{ kind: string; status: string; lane: string | null; input: string }>(app.db, "select kind, status, lane, input from runs where id = ?", runId);
   if (!r || r.kind !== "ask" || r.status !== "running" || !r.lane || ending(app, runId)) return null;
-  const input = JSON.parse(r.input) as { conversationId?: string; userId?: string; messageId?: string; messageIds?: string[]; itemStepApproval?: string; turnAi?: unknown };
+  const input = JSON.parse(r.input) as { conversationId?: string; userId?: string; messageId?: string; messageIds?: string[]; itemStepApproval?: string; cardTurnOf?: string; turnAi?: unknown };
   const conversationId = input.conversationId;
   // A card authorizes one step, not messages moved in from another turn (in either direction).
-  if (!conversationId || input.itemStepApproval || input.turnAi) return null;
+  if (!conversationId || input.itemStepApproval || input.cardTurnOf || input.turnAi) return null;
   const latest = queuedInLane(app, r.lane, "ask");
   const next = latest && (runsInLane(app, r.lane).find(r => r.kind === "ask" && r.status === "queued"
     && r.input.passedOn && passedWorkingRun(app, r.input) === runId) ?? latest);
-  if (!next || next.input.itemStepApproval || next.input.turnAi) return null;
+  if (!next || next.input.itemStepApproval || next.input.cardTurnOf || next.input.turnAi) return null;
   if (next.input.passedOn && passedWorkingRun(app, next.input) !== runId) return null;
   const transfer = next.input.passedOn as { frontRunId: string } | undefined;
   const ids = (next.input.messageIds as string[] | undefined) ?? [];

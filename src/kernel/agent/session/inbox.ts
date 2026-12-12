@@ -316,7 +316,7 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
   const waitingUser = waiting ? (waiting.input.userId as string | undefined) ?? runUser(app, waiting.id) : OWNER;
   const fromFront = input.passedOn || opts.handedFromFront;
   // A transfer is authorized for exactly the messages from its front run. Never mix it with direct input.
-  const compatibleTransfer = !input.passedOn && !waiting?.input.passedOn;
+  const compatibleTransfer = !input.passedOn && !waiting?.input.passedOn && !input.cardTurnOf && !waiting?.input.cardTurnOf;
   if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
     && sameJson(waiting.input.workingRunIds ?? [waiting.input.workingRunId], workingRunIds)
     && sameJson(waiting.input.turnAi ?? null, input.turnAi ?? null)
