@@ -3,7 +3,7 @@ import * as host from "../../../src/loops/designs/types.ts";
 import { changeLine, concernTally, countLine, DECISION_FIELDS, hasChange, KIND_LABELS, LEVEL_LABELS, ORIGIN_LABELS } from "../../../web/src/lib/designs.ts";
 
 describe("web/src/lib/designs", () => {
-  it("keeps the kinds, their fields and the labels in step with src/designs/types.ts", () => {
+  it("keeps the kinds, their fields and the labels in step with src/loops/designs/types.ts", () => {
     for (const kind of host.DECISION_KINDS) expect(DECISION_FIELDS[kind]).toEqual(host.DECISION_FIELDS[kind].map((f) => ({ key: f.key, label: f.label })));
     expect(KIND_LABELS).toEqual(host.KIND_LABELS);
     expect(LEVEL_LABELS).toEqual(host.LEVEL_LABELS);

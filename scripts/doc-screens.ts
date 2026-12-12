@@ -2381,7 +2381,7 @@ let evolutionCompare = "";
   setPersonalSkillStatus(app, xiaolin.id, "reply-short", "draft", "user");
   for (let i = 0; i < 6; i++) notePersonalSkillRead(app, xiaolin.id, "daily-standup", `r_demo_standup_${i}`);
   notePersonalSkillRead(app, xiaolin.id, "export-check", "r_demo_export_0");
-  // His offer of daily-standup to the shop space, as share_skill leaves it (src/agents/skill-share.ts), without the notice.
+  // His offer of daily-standup to the shop space, as share_skill leaves it (src/context/skills/skill-share.ts), without the notice.
   createProposal(app, { target: "assistant", kind: "share", title: "小林 的技能「daily-standup」提给空间「示例商城」", reason: "我用它整理站会两周了，组里每天站会都用得上",
     content: { from: xiaolin.id, source: "daily-standup", name: "daily-standup", to: "shop", note: "我用它整理站会两周了，组里每天站会都用得上",
       description: "整理每天站会要说的：昨天做完的、今天要做的、卡在哪",

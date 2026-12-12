@@ -5,7 +5,7 @@ import { relTime } from "../store";
 import { markShort, markText, type SkillMark } from "../lib/skill-mark";
 
 /**
- * The skill groups in the list column (src/agents/agent-skills.ts): group → purpose → skill, folded.
+ * The skill groups in the list column (src/context/skills/agent-skills.ts): group → purpose → skill, folded.
  * The branch holding what is open on the right unfolds by itself.
  */
 type Skill = { name: string; group?: string | null; purpose?: string; enabled?: boolean; mark?: SkillMark; builtin?: { files: string[] } };

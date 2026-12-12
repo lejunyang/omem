@@ -4,7 +4,7 @@ import { json, truncate } from "../../core/util.ts";
 import { SAME_TOPIC } from "./passive.ts";
 
 /**
- * The bulk digest (src/agents/digest.ts) wrote an experience memory for nearly every original it
+ * The bulk digest (src/context/memory/digest.ts) wrote an experience memory for nearly every original it
  * read; most restate that one original and belong on its knowledge page instead. The dreamer works
  * through them a few groups a night: memories close in meaning (vectors; same space and profile),
  * often from different originals, are merged into one reusable conclusion or retracted. Without

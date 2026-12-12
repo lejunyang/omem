@@ -10,7 +10,7 @@ import SetCard from "./SetCard.vue";
 import Skeleton from "./Skeleton.vue";
 
 /**
- * 设置 → 安全 → 规则包 (src/agents/rule-packs.ts): ready-made rules a plugin or skill brings. Listed
+ * 设置 → 安全 → 规则包 (src/context/skills/rule-packs.ts): ready-made rules a plugin or skill brings. Listed
  * only; they apply once the owner enables one with a scope. A newer version shows what changes and is
  * swapped in only when the owner confirms that exact difference (the `confirmation` goes back as is).
  */

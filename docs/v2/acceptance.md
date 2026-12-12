@@ -329,7 +329,7 @@
 - 对话回答恢复后再次进入同一运行：只收到一条最终回复；发出前复核保存的提示在重启后继续读，完成后不再复核（`test/agent-host.test.ts`、`test/answer-restart.test.ts`）。
 - 群里点名 `/claude` 问一个要跑一阵命令的问题，Agent 正在调工具时重启服务：群里不出现“（Agent 没有给出文字回答）”，重启后这一轮在同一会话里接着做并补发回复。替身按 `cancelled` 自己结束一轮时运行报失败、不交出已说的半截话（`test/stall.test.ts`）。
 - 一启动就退出的后端（成员沙箱挂载失败、命令没登录）经宿主跑时，运行的错误里有它打在 stderr 上的原因（“不能隔离成员的运行：…”“需要登录…”），不是“Agent 进程退出（1）”或 10 秒没有活动（2026-11-28 修：宿主在 omem 第一次连上前收下 stderr 和退出码，`test/agent-host.test.ts`）。
-- 向量上百万条的库上有几条交办和跟进在跑时重启：检索进程还在装载向量的那几分钟里，接回的各轮都不以“检索通道超时”或“检索进程通信失败”失败；日志里可以有“挑经验时没查到问法向量”，这些轮照常接着跑（2026-12-05 修，`test/memory-recall-scope.test.ts`；真实大库上还没验）。
+- 向量上百万条的库上有几条交办和跟进在跑时重启：检索进程还在装载向量的那几分钟里，接回的各轮都不以“检索通道超时”或“检索进程通信失败”失败；日志里可以有“挑经验时没查到问法向量”，这些轮照常接着跑（2026-12-05 修，`test/context/memory/memory-recall-scope.test.ts`；真实大库上还没验）。
 
 ### Linux 本人沙箱
 
@@ -1026,7 +1026,7 @@ follow-11 至 follow-13 是 2026-11-25 起的验收方式。follow-05、follow-0
 
 ```sh
 npx vitest run test/flows.test.ts test/flows-http.test.ts test/flow-follow.test.ts test/flow-gates.test.ts test/flow-board.test.ts test/flow-signals.test.ts test/flow-rounds.test.ts test/flow-objects.test.ts test/flow-commits.test.ts test/flow-timing.test.ts test/flow-web.test.ts test/flow-review.test.ts --maxWorkers=2 --configLoader native --cache=false
-npx vitest run test/studies.test.ts test/study-fix.test.ts test/study-push.test.ts test/study-scope.test.ts test/study-workspace.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/insights.test.ts test/profiles.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/loops/insights/insights.test.ts test/context/profiles/profiles.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx vue-tsc --noEmit -p web/tsconfig.json
 npm run build
@@ -1063,32 +1063,32 @@ npm run build
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| study-peer-01 | 设置里登记一个环境，“派给设备”选一台配对过的设备；再写一台没配对的、一台名片上是别人服务的 | 配对过的能存；没配对的、别人服务的保存时报错并说明；已经存下、后来取消配对的不拦别的设置 | `test/study-remote.test.ts` |
+| study-peer-01 | 设置里登记一个环境，“派给设备”选一台配对过的设备；再写一台没配对的、一台名片上是别人服务的 | 配对过的能存；没配对的、别人服务的保存时报错并说明；已经存下、后来取消配对的不拦别的设置 | `test/loops/studies/study-remote.test.ts` |
 | study-peer-02 | 研究的方向选这个环境，那台有同一个仓库（远端地址写法不同、少一个提交） | 试验派过去，记录写“在 X 上”；那台 fetch 一次、在自己的工作区切到基线跑，本人的检出不动、跑完归还工作区；结果、候选发现、证据文件回到本机，超过 2 MB 的文本截断并写明；视图带设备名和那边的运行 id；下一个试验在同一次推进里派出 | 同上 |
 | study-peer-03 | 那台没有这个仓库 | 试验记“跑不了”，原因“<设备>上没有这个仓库（仓库名）”，不重试 | 同上 |
 | study-peer-04 | 用别人服务的令牌配对后派；方向要执行第三方样本而环境不允许 | 403，试验记“跑不了”不重试；第三方许可不符时那台 409 | 同上 |
 | study-peer-05 | 那台离线时派；派出去以后那台断开 | 派不出去：10 分钟后再派一次，还不行记“跑不了”；跑着时断开：一小时内只等，超过算一次没跑成，再派一次 | 同上 |
 | study-peer-06 | 那台在跑时用完分钟预算；停止流程 | 请那台取消运行（那台的运行变成取消），本机试验分别记“说不清”和放回队列 | 同上 |
 | study-peer-07 | 那台准备不了工作区（基线提交哪里都取不到） | 那台不起模型，交回“跑不了”和原因，本机照记 | 同上 |
-| study-peer-08 | 派到那台的试验发现了问题，本机改了以后重跑 | 重跑在本机交办的工作区里跑；方向要执行第三方样本、本机范围没允许时重跑记“跑不了” | `test/study-remote.test.ts` |
+| study-peer-08 | 派到那台的试验发现了问题，本机改了以后重跑 | 重跑在本机交办的工作区里跑；方向要执行第三方样本、本机范围没允许时重跑记“跑不了” | `test/loops/studies/study-remote.test.ts` |
 
 ## 研究：发现的写法、改好与避开做过的方向（2026-11-25）
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
 | study-finding-01 | 小结记一条发现 | 正文按“条件 / 现象 / 为什么是问题 / 建议”分节的 Markdown，命令和输出在代码块里；试验交过截图时正文里能显示图片 | 真实模型待验 |
-| study-finding-02 | 在一条发现上点“看不懂，重写”，在对话里发出 | 助手用 read_ledger 读依据、用 `revise_study_finding` 重写；事项页这条换成新写法，“重写过，看原来的写法”展开是第一次的原文；非本人的运行改不了 | `test/studies.test.ts`“发现写法、改好与避开做过的方向”；对话真实模型待验 |
+| study-finding-02 | 在一条发现上点“看不懂，重写”，在对话里发出 | 助手用 read_ledger 读依据、用 `revise_study_finding` 重写；事项页这条换成新写法，“重写过，看原来的写法”展开是第一次的原文；非本人的运行改不了 | `test/loops/studies/studies.test.ts`“发现写法、改好与避开做过的方向”；对话真实模型待验 |
 | study-finding-03 | 点“已改好…”写提交号；再点“没改好，重新打开” | 标为已改好、排到最后、默认收起，“看已改好的 N 条”能展开；读记录写“已改好：<依据>”；不能再“去改”；重新打开后清掉 | 同上 |
-| study-finding-04 | “改”阶段一条缺陷的交办评审通过、改后重跑全部通过 | 这条自动标为已改好，依据写交办 id；重跑没过的不标 | `test/study-fix.test.ts` |
-| study-fix-queue-01 | 研究范围打开“可以改代码”，选“改代码用的 AI”为某个后端；挑三条认可的发现“交给改”，写一句要求 | 第一条马上交办，交办用所选 AI，任务里带要求；另两条显示“排第 N 个等改”；可以“不排了” | `test/study-fix.test.ts`“交给改”；真实交办待验 |
+| study-finding-04 | “改”阶段一条缺陷的交办评审通过、改后重跑全部通过 | 这条自动标为已改好，依据写交办 id；重跑没过的不标 | `test/loops/studies/study-fix.test.ts` |
+| study-fix-queue-01 | 研究范围打开“可以改代码”，选“改代码用的 AI”为某个后端；挑三条认可的发现“交给改”，写一句要求 | 第一条马上交办，交办用所选 AI，任务里带要求；另两条显示“排第 N 个等改”；可以“不排了” | `test/loops/studies/study-fix.test.ts`“交给改”；真实交办待验 |
 | study-fix-queue-02 | 第一条交办评审通过；再一条评审没过 | 通过的标已改好（依据写交办 id），下一条自动交办；没过的不标、出队，留给本人 | 同上 |
-| study-fix-scope | 指定研究的评审 AI，修复进入第二轮 | 前检、评审项和主审默认使用该 AI；单项点名优先。续轮的评审材料分别列出原始验收要求与本轮任务，不用修改项编号代替原始需求 | `test/study-fix.test.ts`、`test/review.test.ts` |
+| study-fix-scope | 指定研究的评审 AI，修复进入第二轮 | 前检、评审项和主审默认使用该 AI；单项点名优先。续轮的评审材料分别列出原始验收要求与本轮任务，不用修改项编号代替原始需求 | `test/loops/studies/study-fix.test.ts`、`test/review.test.ts` |
 | study-fix-queue-03 | 在对话里说“把认可的发现都交给改” | 助手用 `queue_study_fixes` 交，回复第一条的交办；范围没开改代码时说明要先开 | 真实模型待验 |
-| study-plan-01 | 跑过几轮后再来一轮 | 定方向的任务里有“以前的方向”（各轮目标、怎么结束的、发现标题），没有试验细节和结论；覆盖情况按试验的 `features` 统计，旧试验按反引号里的命令认；features 写了清单里没有的标题时整份拒绝 | `test/studies.test.ts` |
+| study-plan-01 | 跑过几轮后再来一轮 | 定方向的任务里有“以前的方向”（各轮目标、怎么结束的、发现标题），没有试验细节和结论；覆盖情况按试验的 `features` 统计，旧试验按反引号里的命令认；features 写了清单里没有的标题时整份拒绝 | `test/loops/studies/studies.test.ts` |
 | study-plan-02 | 点“再来一轮”，写“这一轮只看配置文件” | 定方向的任务里“本人在这一轮前面几段说的”有这句；不写时照旧开始 | 同上 |
 | study-peer-09 | 两台真实设备、真实模型：选一个派给另一台的方向跑一轮 | 结果和证据出现在本机记录，那台的运行页能看到这次运行 | 未验 |
 
-专项命令：`npx vitest run test/study-remote.test.ts test/studies.test.ts test/study-fix.test.ts test/study-push.test.ts test/study-scope.test.ts test/study-workspace.test.ts test/peers.test.ts test/mesh.test.ts test/federation.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/insights.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 16 passed (16)`、`Tests 177 passed | 1 skipped (178)`。之后补了改后重跑的检查，再跑 `test/study-remote.test.ts test/study-fix.test.ts test/study-workspace.test.ts`：`Test Files 3 passed (3)`、`Tests 39 passed (39)`。`npx tsc --noEmit -p .`、`vue-tsc --noEmit -p web/tsconfig.json`、`npm run build` 退出码都是 0。没跑全量。设置页和记录的改动没有截图检查。
+专项命令：`npx vitest run test/loops/studies/study-remote.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/peers.test.ts test/mesh.test.ts test/federation.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false`：`Test Files 16 passed (16)`、`Tests 177 passed | 1 skipped (178)`。之后补了改后重跑的检查，再跑 `test/loops/studies/study-remote.test.ts test/loops/studies/study-fix.test.ts test/loops/studies/study-workspace.test.ts`：`Test Files 3 passed (3)`、`Tests 39 passed (39)`。`npx tsc --noEmit -p .`、`vue-tsc --noEmit -p web/tsconfig.json`、`npm run build` 退出码都是 0。没跑全量。设置页和记录的改动没有截图检查。
 
 ## 真实模型跑研究、外部状态卡片（2026-11-16）
 
@@ -1119,7 +1119,7 @@ npm run build
 验证命令（只跑这组，不跑全量和 vue-tsc）：
 
 ```sh
-npx vitest run test/flow-commits.test.ts test/flow-signals.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-follow.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/flow-commits.test.ts test/flow-signals.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-follow.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 ```
 
@@ -1371,21 +1371,21 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| study-s3b-01 | 解析 fixes、fixes 预算；改变发现类型、状态、流程起点、轮次、方向和范围许可、已有交办 | 默认最多两条、上限二十；按建立顺序筛，本轮无可改的跳过并说明；stage_report 拒绝 | `test/study-fix.test.ts` |
+| study-s3b-01 | 解析 fixes、fixes 预算；改变发现类型、状态、流程起点、轮次、方向和范围许可、已有交办 | 默认最多两条、上限二十；按建立顺序筛，本轮无可改的跳过并说明；stage_report 拒绝 | `test/loops/studies/study-fix.test.ts` |
 | study-s3b-02 | 交办评审通过，在交办工作区改提交，重跑一条或多条失败依据 | 新行带 fix_of / work_id、当前轮、原对象和检查；commits 为交办 HEAD；所有 passed 才 passed，有 failed 则 failed | 同上 |
 | study-s3b-03 | 交办失败、取消、评审没过；重跑 blocked / unclear、后端失败；重开阶段 | 没改成不重跑；有 work_id 不另发第二次交办；重跑不重试、不升档；读记录带状态及验证结果 | 同上 |
 | study-s3b-04 | 有或没有试验阶段定义；正常 AI 与 worker 启动；累计时间或排队到预算 | 模型取试验阶段，找不到取“改”的 AI；排队不计分钟，用满完成并写还在改，不取消交办 | 同上 |
 | study-s3b-05 | 流程停止、改阶段跳过或重开 | 重跑取消并记 skipped、result 为空；交办保持原状态 | 同上 |
-| study-s3b-06 | 未登记、登记、撤销推送授权；尝试经普通阶段、group 或其他运行调用 | study_push 只临时给已授权的试验和改后重跑；不能借阶段 tools 或 group:study 授出；自己的运行和工作区才可推 | `test/study-push.test.ts` |
+| study-s3b-06 | 未登记、登记、撤销推送授权；尝试经普通阶段、group 或其他运行调用 | study_push 只临时给已授权的试验和改后重跑；不能借阶段 tools 或 group:study 授出；自己的运行和工作区才可推 | `test/loops/studies/study-push.test.ts` |
 | study-s3b-07 | 非本人改范围，填非法远端、前缀、名字或完整分支参数 | 本人才可改；远端已配置；前缀以 / 结尾，禁止 ..、空白、冒号等非法字符；名字最长四十，只含小写字母、数字、短横线 | 同上 |
 | study-s3b-08 | 用本地裸远端推送；未提交、非快进、远端移除后尝试推送 | 只推固定前缀下的 HEAD；不强推；成功与失败均审计；视图 pushes 含成功记录；原仓库、主分支及别的分支保持原样 | 同上 |
-| study-s3b-09 | 小结 / 改结束；拉取包含新字段和推送的事项 | 阶段说明列本轮成功推送次数和分支；scope 新授权字段、fix_of / work_id、study_pushes 随事项拉取 | 同上、`test/studies.test.ts` |
+| study-s3b-09 | 小结 / 改结束；拉取包含新字段和推送的事项 | 阶段说明列本轮成功推送次数和分支；scope 新授权字段、fix_of / work_id、study_pushes 随事项拉取 | 同上、`test/loops/studies/studies.test.ts` |
 | study-s3b-10 | 以原生 Node 分别导入 push、fixes 与 tools 模块 | 无循环初始化错误；工具参数 schema 放在无运行时依赖的 schema 模块 | `test/esm.test.ts` |
 
 检查命令：
 
 ```sh
-npx vitest run test/study-fix.test.ts test/study-push.test.ts test/studies.test.ts test/study-scope.test.ts test/study-workspace.test.ts test/flows.test.ts test/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/study-fix.test.ts test/loops/studies/study-push.test.ts test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/flows.test.ts test/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1408,7 +1408,7 @@ git diff --check
 | page-gate-01 | 流程定义页打开一份有已授权关卡的流程 | 那一段下面写“你连着同意过，现在轮到它就直接开始”，点“改回每次问我”后消失 | 没有演示数据，页面未验；接口有测试（`test/flow-gates.test.ts`） |
 | page-settings-01 | 设置 → 推进工作 | 有“流程进行中，跟进群和文档”“总是同意的关卡”“研究的试验在哪跑”三张卡片；登记一个环境会出现一行可填的 | 预览里验过：改每天批数、登记一个环境并保存，设置里都存下了 |
 | page-scope-01 | 研究记录顶上点“范围” | 展开能勾仓库、开“可以改代码”和“本机可以执行第三方样本的代码”；一行摘要跟着变 | 预览里验过：演示研究所在的空间没有仓库，两个开关能开，摘要跟着变；勾仓库没验 |
-| page-fix-01 | 范围开了“可以改代码”后，发现上点“去改…” | 发起一次编码交办，发现下面写“已有改动：<状态>”并带链接；范围里没有仓库时不出这个按钮 | 没在预览里发起真实交办（会用真实模型）；没有仓库时服务端拒绝并提示先登记，验过；接口有测试（`test/study-scope.test.ts`） |
+| page-fix-01 | 范围开了“可以改代码”后，发现上点“去改…” | 发起一次编码交办，发现下面写“已有改动：<状态>”并带链接；范围里没有仓库时不出这个按钮 | 没在预览里发起真实交办（会用真实模型）；没有仓库时服务端拒绝并提示先登记，验过；接口有测试（`test/loops/studies/study-scope.test.ts`） |
 
 没验：真实模型、飞书卡片、已授权关卡的页面。
 
@@ -1416,15 +1416,15 @@ git diff --check
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |
-| study-d4-01 | 在两个空间放入试验结果、不同判定的发现、做完及放下的方向，查询数据和导出 | 只有期间交过结果才出现研究；试验、发现、方向数字与表格一致；只含可读事项空间；无排名及比值，说明发现多少不代表做得好坏 | `test/insights.test.ts` |
-| flows-insights-01 | 一件事走完需求交付（澄清的关卡等了 2 小时、做了 3 小时；编码做了一天、卡住 2 小时等本人、本人重开一次）；另一件的流程在期间之前就结束了（2026-11-16） | 流程板块：走流程的事项 1、走完的 1、等你的时间合计 4 小时、返工 1；表里澄清在做 3 / 等你 2，编码在做 26 / 卡住 2 / 等你 2 / 返工 1；从 4 号起看编码在做 16、澄清不出现；按模型筛选时只留说明；成员看不到；没有流程时没有这一块 | `test/insights.test.ts`“流程按定义和阶段数” |
-| study-d4-02 | 给三条新发现挂交办，其中一条的重跑通过、一条仍然失败、一条还没重跑；期间外的旧发现也挂一个交办（2026-11-16） | 有改动 3、改后通过 1、仍然失败 1，明细是那几条发现；期间外的旧发现和期间外完成的重跑试验不进试验数；按模型筛选时不出这三项 | `test/insights.test.ts`“研究数出有改动的发现” |
+| study-d4-01 | 在两个空间放入试验结果、不同判定的发现、做完及放下的方向，查询数据和导出 | 只有期间交过结果才出现研究；试验、发现、方向数字与表格一致；只含可读事项空间；无排名及比值，说明发现多少不代表做得好坏 | `test/loops/insights/insights.test.ts` |
+| flows-insights-01 | 一件事走完需求交付（澄清的关卡等了 2 小时、做了 3 小时；编码做了一天、卡住 2 小时等本人、本人重开一次）；另一件的流程在期间之前就结束了（2026-11-16） | 流程板块：走流程的事项 1、走完的 1、等你的时间合计 4 小时、返工 1；表里澄清在做 3 / 等你 2，编码在做 26 / 卡住 2 / 等你 2 / 返工 1；从 4 号起看编码在做 16、澄清不出现；按模型筛选时只留说明；成员看不到；没有流程时没有这一块 | `test/loops/insights/insights.test.ts`“流程按定义和阶段数” |
+| study-d4-02 | 给三条新发现挂交办，其中一条的重跑通过、一条仍然失败、一条还没重跑；期间外的旧发现也挂一个交办（2026-11-16） | 有改动 3、改后通过 1、仍然失败 1，明细是那几条发现；期间外的旧发现和期间外完成的重跑试验不进试验数；按模型筛选时不出这三项 | `test/loops/insights/insights.test.ts`“研究数出有改动的发现” |
 | study-d4-02 | 点开每个数字，按模型筛选、撤销空间权限、更换时间范围 | 有运行的试验回运行，其余回事项；模型次数含重试；不可归属运行维度的发现与方向省略；权限撤销立即生效，没有期间试验则整个板块不出现 | 同上 |
-| study-d4-03 | 研究结束一轮后生成 brief，再生成一次；另有未结束、非研究流程和其他本人的轮次 | 首次材料含事项链接、轮次、方向、四种结果、最多五条发现及余数、待本人动作；下一份不重复，无符合轮次时不含探索节；brief 没有记录工具 | `test/dream.test.ts` |
+| study-d4-03 | 研究结束一轮后生成 brief，再生成一次；另有未结束、非研究流程和其他本人的轮次 | 首次材料含事项链接、轮次、方向、四种结果、最多五条发现及余数、待本人动作；下一份不重复，无符合轮次时不含探索节；brief 没有记录工具 | `test/context/memory/dream.test.ts` |
 | study-d4-04 | 简报模型失败；轮次结束时间超过本份开始边界 | 失败不推进 brief_at；晚结束的留给下一份，不丢失 | 同上 |
-| study-d4-05 | 用 coach 的工具清单与 profile-review 运行读记录，再读取范围外事项 | 清单含 read_ledger；无流程阶段的运行可读，能看到试验结果；越空间拒绝，定方向拒绝仍有效 | `test/studies.test.ts`、`test/role-tools.test.ts` |
+| study-d4-05 | 用 coach 的工具清单与 profile-review 运行读记录，再读取范围外事项 | 清单含 read_ledger；无流程阶段的运行可读，能看到试验结果；越空间拒绝，定方向拒绝仍有效 | `test/loops/studies/studies.test.ts`、`test/role-tools.test.ts` |
 
-专项命令：`npx vitest run test/insights.test.ts test/studies.test.ts test/role-tools.test.ts test/tool-help.test.ts test/permissions.test.ts test/esm.test.ts test/dream.test.ts --maxWorkers=2 --configLoader native --cache=false`。首次 `Test Files 2 failed | 5 passed (7)`、`Tests 3 failed | 90 passed (93)`，修正新增测试夹具后 `Test Files 7 passed (7)`、`Tests 96 passed (96)`；后端 `npx tsc --noEmit -p .` 通过（退出码 0）。`git diff --check` 通过。
+专项命令：`npx vitest run test/loops/insights/insights.test.ts test/loops/studies/studies.test.ts test/role-tools.test.ts test/tool-help.test.ts test/permissions.test.ts test/esm.test.ts test/context/memory/dream.test.ts --maxWorkers=2 --configLoader native --cache=false`。首次 `Test Files 2 failed | 5 passed (7)`、`Tests 3 failed | 90 passed (93)`，修正新增测试夹具后 `Test Files 7 passed (7)`、`Tests 96 passed (96)`；后端 `npx tsc --noEmit -p .` 通过（退出码 0）。`git diff --check` 通过。
 
 尝试用 Codex `gpt-6.1-sol`、low effort、read-only 和 ephemeral 做简报成文验证，启动失败：`Error finding codex home: Could not find home directory`。真实模型、真实通知和网页未验证；没有运行全量测试或 vue-tsc，没有提交。
 
@@ -1437,7 +1437,7 @@ git diff --check
 | page-follow-03 | 看“这件事的变化”和下面一行 | 每条有类型、一句话、状态和时间，展开有说明、影响的阶段、原话；最后一行写在跟哪几处、攒着几条新内容 | 预览里验过 |
 | page-follow-04 | 群里有人提议改期、本人还没表态，打开事项页；之后本人在群里定了另一个日期 | 卡片标“有人提出改期”，写提出改成哪天、还没有改，只有“改成这个时间”和“不改”两个按钮；本人定了以后截止时间直接改，那张卡片消失，列表里原来的提议变成“没有改” | 本机测试实例上用真实模型跑的两批数据验过（2026-11-16） |
 | page-study-01 | 研究流程走到“定方向”交了提案，打开事项页 | 卡片写“在下面的记录里选一个，或者这一轮不跑”；记录停在“方向”，每个方向有做法、验收、在哪跑、预计花费和计划试的清单 | 预览里验过 |
-| page-study-02 | 点某个方向的“就做这个”，可附一句要改的地方 | 这个方向变成“在做”，其余变“放下了”，试验排进队列，流程走到“试验” | 预览里验过；`test/studies.test.ts` 覆盖同一个提问的回答 |
+| page-study-02 | 点某个方向的“就做这个”，可附一句要改的地方 | 这个方向变成“在做”，其余变“放下了”，试验排进队列，流程走到“试验” | 预览里验过；`test/loops/studies/studies.test.ts` 覆盖同一个提问的回答 |
 | page-study-03 | 有结果的研究：看发现、试验、覆盖 | 发现里没判定的在前并展开，带依据的试验；试验里没做好的在前，可看各轮；覆盖里是各功能试过几次和还没试过的 | 预览里验过 |
 | page-study-04 | 对一条发现点“不算”并写原因 | 状态变“不算”，原因留在这条下面，之后读记录的阶段能读到 | 预览里验过；接口有测试 |
 
@@ -1449,21 +1449,21 @@ git diff --check
 
 | 编号 | 操作 | 预期结果 | 验证 |
 | --- | --- | --- | --- |
-| study-s3-01 | 仓库、普通空间有子仓库、无仓库的事项读范围；PUT 传非仓库、其他空间仓库或缺失 id；成员写范围 | 默认仓库准确，两项许可关闭；候选仅本人可读；写限事项本人和可写空间；视图带 scope 且无 candidates | `test/study-scope.test.ts` |
+| study-s3-01 | 仓库、普通空间有子仓库、无仓库的事项读范围；PUT 传非仓库、其他空间仓库或缺失 id；成员写范围 | 默认仓库准确，两项许可关闭；候选仅本人可读；写限事项本人和可写空间；视图带 scope 且无 candidates | `test/loops/studies/study-scope.test.ts` |
 | study-s3-02 | 提未知环境、登记名字和大小写变化的 id；读 planner 任务 | 未知拒绝并列出登记环境及说明首行，已登记可识别；任务列名字、完整说明、第三方执行权限 | 同上 |
 | study-s3-03 | 第三方标记开 / 关 × 环境许可开 / 关；从卡片和页面选择，本机从范围打开 | 只有声明第三方且环境不允许时拒绝 409，卡片答案不写入；任务含对应约束 | 同上 |
 | study-s3-04 | 范围未开却传 allowCode=true，范围开后不传或传 false | 未开返回 409；未传取范围值，false 可收窄；方向视图带 allowCode | 同上 |
-| study-s3-05 | 两个试验之间留下跟踪、未跟踪及忽略文件，原仓库新增提交和未跟踪文件 | 运行 cwd 在数据目录的工作区；下一试验清理干净且仍在方向基线；原仓库 HEAD 和文件未被宿主改动，运行拿到仓库路径 | `test/study-workspace.test.ts` |
+| study-s3-05 | 两个试验之间留下跟踪、未跟踪及忽略文件，原仓库新增提交和未跟踪文件 | 运行 cwd 在数据目录的工作区；下一试验清理干净且仍在方向基线；原仓库 HEAD 和文件未被宿主改动，运行拿到仓库路径 | `test/loops/studies/study-workspace.test.ts` |
 | study-s3-06 | 工作区建不出来、停止流程、结束方向、关闭事项 | 建失败只记试验 blocked，继续小结；结束时释放租约 / 删独立工作区；交办清理不误删研究工作区 | 同上 |
 | study-s3-07 | 环境指定 AI，入队后执行，模型额度耗尽再恢复，没有交结果需升档 | 环境 AI 用于入队及 worker；只等待原模型；升档使用阶段 escalate.to | 同上 |
 | study-s3-08 | 范围未开、非本人、rejected / duplicate 发现、已有未结束交办；合法发现发起修复 | 无授权或非法状态拒绝；合法请求复用编码交办入口，状态 confirmed，fix 带根 id / 状态 / 最新链接；任务有复现、依据、本人要求与三条约束；按方向基线新建分支 | 同上 |
-| study-s3-09 | 拉取新范围和新增记录字段；更新已有技能后再播种 | 范围按事项合并，工作区持有者留在本机；内置技能只补缺，不覆盖本人副本 | `test/studies.test.ts`、`test/pull-complete.test.ts` |
-| study-s3-10 | 在托管克隆只更新远端跟踪引用，再分别用本人有未推送提交的检出、缺远端引用的托管克隆定方向。方向确认后加入仓库并发起交办 | 托管克隆的方向基线、试验和最近提交取代码索引跟随的提交，克隆的 HEAD 不动。本人检出取 HEAD。缺远端引用时取本地 HEAD 并注明。交办沿用已有方向基线，新仓库按同一规则取当前提交。 | `test/study-workspace.test.ts` |
+| study-s3-09 | 拉取新范围和新增记录字段；更新已有技能后再播种 | 范围按事项合并，工作区持有者留在本机；内置技能只补缺，不覆盖本人副本 | `test/loops/studies/studies.test.ts`、`test/pull-complete.test.ts` |
+| study-s3-10 | 在托管克隆只更新远端跟踪引用，再分别用本人有未推送提交的检出、缺远端引用的托管克隆定方向。方向确认后加入仓库并发起交办 | 托管克隆的方向基线、试验和最近提交取代码索引跟随的提交，克隆的 HEAD 不动。本人检出取 HEAD。缺远端引用时取本地 HEAD 并注明。交办沿用已有方向基线，新仓库按同一规则取当前提交。 | `test/loops/studies/study-workspace.test.ts` |
 
 检查命令：
 
 ```sh
-npx vitest run test/studies.test.ts test/study-scope.test.ts test/study-workspace.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/loops/studies/study-scope.test.ts test/loops/studies/study-workspace.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-rounds.test.ts test/code-worktrees.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
@@ -1480,7 +1480,7 @@ git diff --check
 
 | 编号 | 操作 | 预期结果 | 验证 |
 | --- | --- | --- | --- |
-| study-01 | 定义给阶段附加 study 工具、其他分组工具；trials 带角色、技能、档位、时刻、窗口和预算 | 仅 study 工具可授予；trials 能解析并给中文说明 | `test/studies.test.ts` |
+| study-01 | 定义给阶段附加 study 工具、其他分组工具；trials 带角色、技能、档位、时刻、窗口和预算 | 仅 study 工具可授予；trials 能解析并给中文说明 | `test/loops/studies/studies.test.ts` |
 | study-02 | 提完全相同、规范化后相同、同对象不同检查的计划，旧结果为 passed | 只去掉有结果的完全重复，保存旧结果和摘要首行；新检查保留并标 prior，方向不因 passed 删除；没结果的旧试验不去掉 | 同上 |
 | study-03 | 提空数组或普通方向，本人 / 非本人回答、只写自由文本、选这一轮不跑 | 交提案后不建队列；非本人在存答案前拒绝；本人选一个才入队，附的话带进任务；空提案和不跑都跳过余下阶段；自由文本重问 | 同上 |
 | study-04 | 有 active / confirmed 方向还有队列时开下一轮 | 跳过定方向，无新提案运行，说明继续哪个方向、还剩几个 | 同上 |
@@ -1495,19 +1495,19 @@ git diff --check
 | study-13 | 连着几轮无新发现、合并旧发现、创建新发现；manual / done | 合并不冒充新发现，新建打断连续计数；manual 只带数，非 manual 三轮后不自动再开，只发一次 later 通知 | 同上 |
 | study-14 | 播种内置流程和四技能，修改后再播；写功能清单、取覆盖与提交 | 只补缺；功能清单通过已有 write_file 写工作文件，不新增 Wiki 权限；二级标题只统计次数与日期、注明粗略，不带旧结果；可读仓库提供最近提交标题 | 同上 |
 | study-15 | 记录三表随事项拉取，引用指向两端不同 id 和聊天行，远端稍后改状态 | 三表和 JSON 完整合并，check 字段不产生 SQL 语法错误，src 引用与行号映射，updated_at 较新的状态覆盖 | 同上、`test/pull-complete.test.ts` |
-| study-16 | 跑两轮研究，在小结调用 `read_ledger`，再按方向和轮次查询，分别用试验 id 和读到的方向 id 调 `close_direction` | 默认列本轮及仍在做的方向，按所给条件筛方向。每个方向列 id、轮次、状态、目标、验收和试验计数，已结束的附结论首行。试验行带方向 id。传错 id 时提示本研究可结束的方向，用正确 id 后保存结论 | `test/studies.test.ts` |
+| study-16 | 跑两轮研究，在小结调用 `read_ledger`，再按方向和轮次查询，分别用试验 id 和读到的方向 id 调 `close_direction` | 默认列本轮及仍在做的方向，按所给条件筛方向。每个方向列 id、轮次、状态、目标、验收和试验计数，已结束的附结论首行。试验行带方向 id。传错 id 时提示本研究可结束的方向，用正确 id 后保存结论 | `test/loops/studies/studies.test.ts` |
 
 检查命令：
 
 ```sh
-npx vitest run test/studies.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-rounds.test.ts test/flow-timing.test.ts test/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/peer-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/studies/studies.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-rounds.test.ts test/flow-timing.test.ts test/flow-signals.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/peer-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/loops/insights/insights.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 git diff --check
 ```
 
 开发中的两轮回归分别是 `Test Files 3 failed | 11 passed (14)`、`Tests 15 failed | 155 passed | 1 skipped (171)`，以及 `Test Files 1 failed | 13 passed (14)`、`Tests 1 failed | 172 passed | 1 skipped (174)`。已修复拉取通用 SQL 对 check 列未加引号；修正测试里取消机制、通知 context 和假后端命令的用法。随后一轮为 `Test Files 14 passed (14)`、`Tests 178 passed | 1 skipped (179)`；之后补了分钟与额度同时耗尽的边界测试，最终记录见下文。
 
-最终检查：上述完整 Vitest 命令为 `Test Files 14 passed (14)`、`Tests 180 passed | 1 skipped (181)`，退出码 0；其中 `test/studies.test.ts` 为 38 项通过。唯一跳过是原有的 Windows SSH 拉取用例。`npx tsc --noEmit -p .` 退出码 0、无类型错误；`git diff --check` 退出码 0、无输出。没有跑全量测试、vue-tsc、真实模型或真实渠道，没有改 `web/`、没有暂存或提交。
+最终检查：上述完整 Vitest 命令为 `Test Files 14 passed (14)`、`Tests 180 passed | 1 skipped (181)`，退出码 0；其中 `test/loops/studies/studies.test.ts` 为 38 项通过。唯一跳过是原有的 Windows SSH 拉取用例。`npx tsc --noEmit -p .` 退出码 0、无类型错误；`git diff --check` 退出码 0、无输出。没有跑全量测试、vue-tsc、真实模型或真实渠道，没有改 `web/`、没有暂存或提交。
 
 ## 事项流程第一期服务端（2026-11-15）
 
@@ -1747,7 +1747,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 16a | 做梦连续跑几晚后看运行详情 | 任务里有“存量里可能说的是同一件事的记忆”（每晚换一批）；判断无关的空间对第二晚不再列出；运行的报告只有最后的总结，没有“我先核对……”之类的过程话 | 待验 |
 | 16b | 把服务在 3:25 停掉、3:40 再启动（或改 `schedules.last_run_at` 到前一天） | 一两分钟内日志出现“定时任务 dream 错过了 … 现在补跑”，运行列表多一次做梦；每 10 分钟一次的任务不补 | 待验 |
 | 16c | 开一个存量整理任务，同时让新材料进来、等一次巡检；之后 `omem diag` | 存量整理一次只跑一批，排队的显示“等存量整理空位”；新材料的整理和巡检照常开始；diag 的 `toolLatency` 有 p50 / p90 和最慢的几个工具，p90 超过 30 秒时有 `warning` | 测试覆盖；待常驻服务器上看 |
-| 16d1 | 一个档案有 29 条专属经验、同目录另有共享经验；另两个档案/角色目录各有 30 条以上，运行做梦 | 只数 active、kind=experience、agent 属于该档案的记忆；任务“经验太多的目录”按条数从多到少列出，默认每晚最多 2 个，每个最多 12 个标题；召回多的标题在前，无召回时新的在前；`dream.consolidate.perNight=0` 后不交目录 | `test/dream-consolidate.test.ts` |
+| 16d1 | 一个档案有 29 条专属经验、同目录另有共享经验；另两个档案/角色目录各有 30 条以上，运行做梦 | 只数 active、kind=experience、agent 属于该档案的记忆；任务“经验太多的目录”按条数从多到少列出，默认每晚最多 2 个，每个最多 12 个标题；召回多的标题在前，无召回时新的在前；`dream.consolidate.perNight=0` 后不交目录 | `test/context/memory/dream-consolidate.test.ts` |
 | 16d2 | 做梦成功后次晚再跑；目录从 30 条增至 38、39 条；另试停用、删除它提炼的技能 | 不重复交未增长的目录，38 条仍跳过，39 条重交；技能还在（包括被停用）时不重交，删除后可重交；无法归纳而跳过的目录也等待增长；失败或取消不记交接、不占当晚额度 | 定向测试覆盖；真实模型的归纳效果待验 |
 | 16d3 | 做梦读取有几百条经验的档案目录，并 `save_skill(agent=原档案)` | `recall` 的 `limit` / `offset` 可读完整目录且不越过空间权限；技能直接生效并挂原档案，留下一条来源是做梦、可撤回的改动记录，不进 K1 候选，运行摘要列出技能名和目录（写着“已经生效”），原经验不删改；`omem peer call <设备> config` 含两个新设置 | 真实 ACP + MCP 假 Agent 测试覆盖保存与挂载；真实模型的提炼效果待验 |
 | 16e | 某空间只有 3 条待复核的 Agent 记忆（或材料标注），等整点的复核；之后攒到 10 条，或在 设置 → 定时任务 点“立即运行” | 整点不起复核；攒到 10 条、距上次复核满 24 小时，或手动运行时起一次；运行事件里有“复用后台会话” | `test/background-gates.test.ts`；热会话待常驻服务器上看 |
@@ -1979,15 +1979,15 @@ pnpm run dev                # 打开 http://localhost:5173
 | 40pair5 | 查看回答 meta、帮查输出与 `/api/insights/pairing`；用成员访问接口 | 记录 opened/cited/changed；汇总状态、采纳率、hold 中位/最大等待和帮查用量；缺报单列。成员接口返回 403；飞书末尾小字显示提醒数和原回答前送达数 | 记录、接口及小字测试通过；真实飞书待验 |
 | 40pair-preset | 保存关/省/稳/自定义和相冲突的开关；已处于 custom 时带该预设分别切换两个开关并回读；只提交开关、只提交细项；发检查与预设会话命令 | 明确提交 custom 始终保留自定义档；改变固定预设时优先；旧客户端只改开关或回传未变固定预设时推导等价档；细项保留；检查命令保留或选择发法，关命令三种都关 | `test/pair-check-settings.test.ts`、`test/pair-scout-settings.test.ts` |
 | 40pair-check | 检查先发后补与先拦，分别交通过、must、minor；补答拒绝采纳或返回原文；同时开帮查；等待上限、新轮与 stop | 通过与 minor 不补；must 最多补一次，联合时合成一次；没改原回答保留；先拦包含补答且只取较长上限；停掉两种 Pair | `test/pair-check.test.ts`、`test/pair-check-notes.test.ts`；真实模型未跑 |
-| 40pair-check-data | 查看检查统计、空日期窗口、缺报用量；交齐通过清单后运行失败、取消或仍在运行，以及成功但清单缺项；成员访问及展示名称接口 | completed/passed 仅计成功结束且五项完整的检查；失败运行保留 rounds 与用量；must 占比与改答比例口径独立；用量取最后完整记录，缺报单列；数据只给本人，名称接口给对话用户；查询走时间/父轮/检查/用量索引 | `test/pair-check-insights.test.ts`、`test/pair-scout-insights.test.ts` |
+| 40pair-check-data | 查看检查统计、空日期窗口、缺报用量；交齐通过清单后运行失败、取消或仍在运行，以及成功但清单缺项；成员访问及展示名称接口 | completed/passed 仅计成功结束且五项完整的检查；失败运行保留 rounds 与用量；must 占比与改答比例口径独立；用量取最后完整记录，缺报单列；数据只给本人，名称接口给对话用户；查询走时间/父轮/检查/用量索引 | `test/loops/insights/pair-check-insights.test.ts`、`test/loops/insights/pair-scout-insights.test.ts` |
 | 40pair-watch | `/pair 盯着` 后发长问题，达到 5 分钟或 40 次工具调用；制造重复检索但不到 2 分钟；分别交正常、具体建议与请本人定；满名额、无同档 AI、额度紧张；回答结束、新轮、stop | 门槛各起一次；信号最早 2 分钟；最多 4 个检查点、不重叠；正常不打断；最多递两条且中间另看一次；askOwner 关闭只记，开启一轮最多问一次；三种选择保持、递话、停止；结束取消看、建议和旧按钮；不跟编码、课题 | `test/pair-watch.test.ts`、`test/pair-watch-ai.test.ts`、`test/pair-watch-settings.test.ts`；真实模型待验 |
-| 40pair-watch-data | 查看 looks 统计的结论比例、已送建议、四种本人选择（含未选）、三种跳过与缺报；用成员访问；问前台进度；过 90 天清理明细 | 计数与分母一致，无分母 null；缺报单列；明细过期后仍保留实际看运行数及用量；前台只带最近有结论的一两行，没盯着时不查新表；成员数据接口 403 | `test/pair-watch-insights.test.ts`；真实模型与网页呈现待验 |
+| 40pair-watch-data | 查看 looks 统计的结论比例、已送建议、四种本人选择（含未选）、三种跳过与缺报；用成员访问；问前台进度；过 90 天清理明细 | 计数与分母一致，无分母 null；缺报单列；明细过期后仍保留实际看运行数及用量；前台只带最近有结论的一两行，没盯着时不查新表；成员数据接口 403 | `test/loops/insights/pair-watch-insights.test.ts`；真实模型与网页呈现待验 |
 | 40pair-double | 总开关关闭时点名；打开后直接问、下一问、用掉后普通问、取消；成员及渠道过滤；已有历史再双答 | 关闭只提示且无新运行或计时器；标记只消费一次；两边独立会话、同一提问和历史，第二答没有写、对外动作或审批工具；合成继续第一答会话和 AI | `test/pair-double.test.ts`、`test/pair-double-settings.test.ts`；真实模型待验 |
 | 40pair-double-settings-api | 用设置接口只保存 `pairing.double.enabled` 和 ai；回读助手设置的 config、agents 及 AI 规则的 groups；再改时限、切固定预设 | 开启推导为 custom，保存本身不启动第二答；细项保留；固定预设关闭双答；模型与组选择使用接口已有清单 | `test/pair-double-settings.test.ts` 已验配置及合并；真实网页选择器待接 |
 | 40pair-double-merge | 分别交一致、单边、矛盾摘要；不交摘要；第二答失败或超时、第三步失败或超时；无另一家、额度不足；stop 和新轮；同时开帮查和盯着 | 只发一条最终回答；摘要可缺报；失败保留第一答且小字说明；停止全部 Pair；帮查和盯着只看第一答，不起交卷检查，不另起补答 | `test/pair-double.test.ts`；真实模型待验 |
 | 40pair-double-model | 第二答请求 Claude，假 ACP 的 config options 或旧式 models 只提供 GPT 并报告当前模型；指定强度不可用；后端模型 id 与输入名称不同；主答默认模型与第二答同厂商 | 第二答模型及强度约束到达请求边界，不可用记 second-failed，不进入合成，只发第一答并带回退小字；成功返回的实际模型写入运行 AI 和 secondAI；合成前按实际模型核对厂商，同厂商记 no-ai；主答模型 id 与输入名称不同仍续用原会话；普通调用省略约束仍沿用默认值 | `test/pair-double.test.ts`、`test/backend-fallback.test.ts`；假 ACP，真实模型待验 |
 | 40pair-double-cloud-model | 第二答选豆包 OpenAPI，后端允许 pair 类且开启并确认云端工具访问；假目录只支持 low，点名的 AI 指定 high；另测严格模型不存在、支持的严格强度和普通非严格调用 | 不支持时记 second-failed，不创建合成运行，只发第一答并带回退小字；云端请求仅查模型目录，不创建或续接会话；支持的严格强度正常传入，普通调用仍省略不支持的强度 | `test/pair-double.test.ts`、`test/doubao.test.ts`；假 ACP 与 OpenAPI 假客户端，真实模型待验 |
-| 40pair-double-data | 查 doubles、空窗口、第二答与合成用量；摘要绑定和重复提交、成员访问、九十天清理 | 比例分母明确，无分母 null；缺摘要、缺报和回退原因单列；统计走时间、父轮、用量索引，在子进程聚合；只有本轮合成可交摘要，成员统计访问 403；本机表不随拉取携带 | `test/pair-double-insights.test.ts`、`test/pull-complete.test.ts` |
+| 40pair-double-data | 查 doubles、空窗口、第二答与合成用量；摘要绑定和重复提交、成员访问、九十天清理 | 比例分母明确，无分母 null；缺摘要、缺报和回退原因单列；统计走时间、父轮、用量索引，在子进程聚合；只有本轮合成可交摘要，成员统计访问 403；本机表不随拉取携带 | `test/loops/insights/pair-double-insights.test.ts`、`test/pull-complete.test.ts` |
 | 40pair6 | 设置 → 自检与复盘 打开 `#/settings?card=pairing`：开关、换发法、把“帮查最多查多久”填 5 和 700、把“回答最多等多久”填得比时限大、把时限改到比等待小、清空渠道；再用只有查看权限的成员打开 | 选“查完再发”才出现“回答最多等多久”；越界的数字不保存并提示范围；时限改小时等待跟着改小并提示；渠道不能清空；只读的人看到同一张卡、标题旁“只读”、控件够不着 | 演示数据上看过 1440 / 390、浅色深色；只读身份没在真实成员上看过 |
 | 40pair7 | 网页对话里问一个会触发帮查的问题（`/pair 帮查`）；再看它的运行页、父轮运行页和数据页 | 回答下一行“Pair 提醒了 N 条，回答前送到 M 条”，点开是 `pair-scout` 运行；一条都没提醒时没有这行；先发后补的补充消息带“Pair 之后补的”；父轮“后续任务”里帮查一行写“Pair 帮查”；帮查运行页列出及时送到 / 晚到 / 干活的已看过 / 没送出各几条；数据 → omem 自己 → 回答 有“Pair”块的帮查部分，四种都没开过时写“还没开过 Pair”并链到设置卡，成员看不到这一块 | 演示数据上看过；真实模型未跑 |
 | 40pair-web | 设置 → 自检与复盘 的 Pair 卡依次选关 / 省 / 稳 / 自定义；在自定义下打开盯着和双答，双答第二答 AI 分别选自动、AI 组、指定一个；问一个会被检查的问题、一个长问题、一个 `/pair 双答` 问题，看回答小字、各运行页和数据页 | 固定档时帮查和检查行尾写“‘某’档开着 / 关着”不能拨，盯着和双答写“不在‘某’档里”；切回固定档后盯着和双答关掉、细项保留；回答小字出现“复核：通过 / 复核出 N 处，已补”“看了 N 次进展，提醒 M 条”“双答：…”，几种同时出声时链到主轮；检查运行页列五项和缺口依据，盯着运行页列信号、结论、建议、送达和本人选择，双答主轮、第二答、合成三页互链；数据页 Pair 块有检查、盯着、双答三部分，缺报用量单列；只读的人看到同一张卡但够不着控件 | `test/web-pairing.test.ts`；演示数据上 1440 / 390 宽度看过；只读视角和真实模型未验 |
@@ -2357,7 +2357,7 @@ pnpm run dev                # 打开 http://localhost:5173
 - 普通交办、独立工作会话及续轮、同步请教保存并使用 execution；没有专门档案时可临时交给 assistant，继承调用者工具、空间和发送范围，且不能再交办。编码和独立评审可分别指定，自动编码续轮保留本次选择；人工续轮可分别更换。
 - 连续工作使用相同后端、模型、强度时可恢复会话；更换 AI 或恢复档案默认时不带旧后端 session id，工作经过仍放入任务上下文。当前已开始的一轮不切换 AI，后台任务使用角色默认。
 
-自动化：`test/skill-files.test.ts` 验证文件接口与边界；`test/execution.test.ts` 通过真实 ACP 协议和假 Agent 验证选型、配置、同步请教、临时助手、续轮与会话兼容性；`test/threads.test.ts`、旧式模型接口及编码链回归保持通过。
+自动化：`test/context/skills/skill-files.test.ts` 验证文件接口与边界；`test/execution.test.ts` 通过真实 ACP 协议和假 Agent 验证选型、配置、同步请教、临时助手、续轮与会话兼容性；`test/threads.test.ts`、旧式模型接口及编码链回归保持通过。
 
 真实 Agent：Codex gpt-6.1-sol / low 在临时知识库上完成两次验收。第一次通过 read_skill 读到二层附属文件里的虚构代号，按本人指定的后端/模型/强度只排一项任务，并记录 source=user；第二次先读取关闭自主选型的策略，交办不传 execution，沿用默认。未运行真实业务任务、未连接真实渠道、未批量生成知识。
 
@@ -2754,7 +2754,7 @@ TraeX 与其他 ACP 的清理补验：
 - 同一个问答会话先提问再由唤醒接手，检查两轮的 `prompt.scene` 分别包含 `chat`、`background`，两轮运行类型都是 `ask`。在自定义角色或档案里用两行 `when:` 表示备选情形，同一行组合类型和否定，验证各场景的小节标题；把其中一个场景词拼错，加载应报出错词。打开角色指向的工具分组，核对同名小节包含步骤。
 - 分别用主机器人和沿用主助手的额外机器人接收带上下文的群提问。本人和同事各问一轮，两轮提示都应要求结合群上下文、直接回复并避免重复发群。同事提问的那轮还应说明由谁决定其文档的写法。假 ACP 回归见 `test/threads.test.ts`。
 - 在空的临时库录入虚构的差旅规定。用真实 Agent 问住宿上限，核对工具记录和回答里的材料行号；再要求记住订房偏好，核对它在写入前读取 `memory` 分组，写入的偏好引用本轮消息。
-- 说明按任务裁剪：编码交办的说明里没有“怎么写记忆”“事项与本人的回复”“按任务选择 AI”等小节，主助手的对话里都在；偏好与经验里只有编码 Agent 自己的和与任务最接近的 8 条共享的（有记忆向量时），不再有手机手势、值班排查这类无关记忆；技能目录里别的技能只有名字。回归：`test/instructions.test.ts`、`test/profiles.test.ts`。
+- 说明按任务裁剪：编码交办的说明里没有“怎么写记忆”“事项与本人的回复”“按任务选择 AI”等小节，主助手的对话里都在；偏好与经验里只有编码 Agent 自己的和与任务最接近的 8 条共享的（有记忆向量时），不再有手机手势、值班排查这类无关记忆；技能目录里别的技能只有名字。回归：`test/instructions.test.ts`、`test/context/profiles/profiles.test.ts`。
 - 按评审修改只复审相关评审项：评审后只选“架构”提出的问题点“按评审修改”，下一轮（第 3、5…轮，`rereviewAllEvery` 为 2 时）只跑架构一项，评审理由写明；同时写了补充要求、或指定了之后各轮的评审项时照常全审；第 2、4…轮全部重审。回归：`test/code-steer.test.ts` 的 “fixing chosen findings”。
 - 运行页“上下文”：打开一次编码交办的运行详情 → 活动，上方“上下文”标题行写模型调用次数和累计读入；展开后编码和每个评审项各一行：说明作为系统提示（或放在第一条消息）多少字、各部分字数和偏好条数，续轮那一轮写“接上会话，没再发”；调用次数、上下文起始 → 峰值、累计。390 宽度不横向溢出。2026-10-30 本机用真实 Codex ACP（gpt-6.1-sol / low）跑两轮编码验证：说明 2981 字作为 developer instructions 只出现一次，两轮用户消息分别 126 / 115 字，第二轮上下文 19.3K → 20.9K。
 - 运行页“看提示词”：在“上下文”里某个角色那一行点“看提示词” → 右侧打开面板，“说明”和“这一条消息”各按小节列出字数和占比条，一级小节的字数含它下面的小节；点开一节是原文；在“在提示词里找”里输入一条经验里的词，只剩含它的小节并自动展开；切到“原文”是发出时的全文。一次运行里同一个角色发了多条消息时，顶上能切换第几条；接上原会话的那几条写明“这一条没有发”说明。把 `agents.promptLog.days` 之前的运行打开，面板写“原文已经清掉了”；成员打开别人的运行没有这个按钮，直接调接口得到 403。
@@ -3085,7 +3085,7 @@ TraeX 与其他 ACP 的清理补验：
 - 已结束的会议补到妙记时，用会中已有的长句加一句短补充，只归档；补入至少 200 个新的非空白正文字符时，设有整理助手的会议再排一次结果整理。重复轮询不再排，按材料行重复提交结果不会多记。
 - 出网代理与云端工具（网页）：设置 → 安全 改出网的“管哪些运行”“没有规则命中时”，加一个解密域名，`GET /api/security/egress` 应反映；最近运行的主机列表只用接口桩看过。用本人令牌打开，云端工具总开关打开再关上、全部作废走真接口；本机直接打开时卡片只写一句要登录或令牌，不弹令牌框。探测和确认只用桩看过（演示机没有公网地址和云端后端）。
 - 成员的助手（网页）：设置 → 成员 最上面的“成员的助手”卡改成员默认值（例行推进、账号来源的顺序、每天最多、每天的事项卡和时间、流程回顾、推到飞书、观察），下面每个人的详情点“单独设”逐项改成跟默认 / 开 / 关，卡片底下的人名行写各人现在能不能跑和单独设了什么；`GET /api/members/assist` 跟着变。成员用自己的令牌打开账号页 → “助手替我做的事”：看到本人开了哪些、每种账号来源能不能用和原因，能关推到飞书和每天的事项卡，例行推进只读。2026-12-06 演示数据，1440 / 390 无横向溢出（Windows，账号来源里“成员自己的账号”写的是这台演示机的情况）。
-- 在共享空间给成员 reader 再改为 editor，验证角色对应的读取和编辑；给其他人分配个人空间应直接报错。按 id 读取不可见的方案、差异、需求、指标、记忆或材料，响应与缺失 id 相同。每轮权限回归在定向命令里加入 `test/designs.test.ts test/full-access.test.ts test/plugin-slots.test.ts test/quality-audit-run.test.ts`，使用 `--maxWorkers=2`。
+- 在共享空间给成员 reader 再改为 editor，验证角色对应的读取和编辑；给其他人分配个人空间应直接报错。按 id 读取不可见的方案、差异、需求、指标、记忆或材料，响应与缺失 id 相同。每轮权限回归在定向命令里加入 `test/loops/designs/designs.test.ts test/full-access.test.ts test/plugin-slots.test.ts test/quality-audit-run.test.ts`，使用 `--maxWorkers=2`。
 - 给普通成员只授予 `settings.assistant.view`，关闭 Agent 管理和编码交办。从侧栏“评审设置”进入，再直接打开 `#/agents?tab=review&tier=<档位 id>`，均能查看配置。只读时没有保存按钮；加授 `settings.assistant.edit` 后可保存并重新读取。
 - 只授予 `settings.members`，用成员管理接口列成员、邀请和停用普通成员。尝试改管理员、重置登录身份或转授安全区 edit 均应被拒。用同一观察者账号在工具 HTTP 接口、MCP 和助手运行读一份可见材料，再尝试写入；写工具应从目录中移除，直接点名调用也被拒。
 - 以能开远程会话的成员取 `GET /api/remote/grant-candidates`，核对可选对象与能力。分别收回授权、等待到期、关闭会话，检查受托者的事件及列表里的 `ended`。用仅能读项目 A 的账号取 `GET /api/wiki/kinds?templates=1`，只能得到适用类型的静态模板。
@@ -3845,9 +3845,9 @@ TraeX 与其他 ACP 的清理补验：
 | 14b-8 | 通过消息试用已有集和预留集的提议，切新增场景，再覆盖成新增变体，刷新并结束试用 | 列表与详情展示提议内容。两种执行路径的页面请求都随选择变化，结束后回到原响应，预留集从列表移除 | `mock-trial.e2e` |
 | 14b-9 | 对带状态流转和 remember 的延迟变体分别取消 fetch、终止 XHR、触发 XHR 超时，随后正常提交 | 两条路径均收到对应的取消或超时结果。页面钩子等待异步脚本时取消，fetch 先以原原因拒绝，脚本回包后仍只有失败命中。随后成功的提交才改变流程和记值 | `mock-sets.e2e` |
 | 14b-10 | 侧边栏「Mock」页：选集、切场景、点维度胶囊、开关胶囊开了再关、清掉一条临时覆盖、展开命中记录 | 每一步页面请求的结果跟着变；导航上 Mock 一个绿点；命中记录写用的变体和原因（维度、开关、临时覆盖） | `mock-ui.e2e`；真实侧边栏面板待真机 |
-| 14b-9a | 保存带流程状态 label 和维度取值 loginProfile 的内容，再保存省略两项的旧内容；传空字符串或超过 200 字符的名字 | 新字段原样保留；旧内容合法；长度不符指出字段；JSON Schema 与 Zod 完全一致，现有扩展编译仍能读取变体 | `test/mocks-schema.test.ts`、`test/mocks-chrome-contract.test.ts` |
-| 14b-10a | 同一人对同一集请求 assist，再传 fresh:true，再普通请求；另一成员也打开该集 | fresh 创建新 conversationId，后续接新对话；旧对话及消息保留，另一成员仍接自己的；最初由无集对话创建的集也按此执行 | `test/mocks-assist.test.ts`（ask 用桩） |
-| 14b-10b | 原 Mock 对话里的独立工作会话交提议，随后在原对话续轮提议；读取列表、预览，再接受或拒绝 | 每处及 changed/mock-proposal 事件的 conversationId 都对应原 Mock 对话；runId 是实际提议运行，可以与 assist 的 runId 不同；无对话来源时为 null | `test/mocks-proposals.test.ts`（工具接口，不启动 Agent） |
+| 14b-9a | 保存带流程状态 label 和维度取值 loginProfile 的内容，再保存省略两项的旧内容；传空字符串或超过 200 字符的名字 | 新字段原样保留；旧内容合法；长度不符指出字段；JSON Schema 与 Zod 完全一致，现有扩展编译仍能读取变体 | `test/loops/mocks/mocks-schema.test.ts`、`test/loops/mocks/mocks-chrome-contract.test.ts` |
+| 14b-10a | 同一人对同一集请求 assist，再传 fresh:true，再普通请求；另一成员也打开该集 | fresh 创建新 conversationId，后续接新对话；旧对话及消息保留，另一成员仍接自己的；最初由无集对话创建的集也按此执行 | `test/loops/mocks/mocks-assist.test.ts`（ask 用桩） |
+| 14b-10b | 原 Mock 对话里的独立工作会话交提议，随后在原对话续轮提议；读取列表、预览，再接受或拒绝 | 每处及 changed/mock-proposal 事件的 conversationId 都对应原 Mock 对话；runId 是实际提议运行，可以与 assist 的 runId 不同；无对话来源时为 null | `test/loops/mocks/mocks-proposals.test.ts`（工具接口，不启动 Agent） |
 | 14b-11 | 侧边栏「Mock」页“把这一页现在的接口存成一个场景”，存进当前的集；再在底部和助手说一句，助手交回改动后点“在这个标签页试试”“存下来”；再交一份，同时别人改了同一个变体，点“存下来” | 采到的接口数写出来，集多一版且新场景被选上；发出后显示这句话和等待，改动卡有标题、依据、差异，试试以后页面数据变了，存下来集再多一版；第二份提示“集已经被别人改过”并给“重新套一次” | `mock-ui.e2e`（真实 omem，提议经 `propose_mock_change` 工具接口交，不起 Agent）；真实 Agent 待验 |
 | 14b-12 | DevTools「Mock」页：从这一页的请求里加一个接口，给退款列表加一个固定返回的变体、一个透传后改的变体；路径清空后保存；改回来保存；别处先存一版后再改一处保存，点“重新套一次”再保存；历史里回到第 1 版 | 补丁右边对着真实响应显示差异；清空路径时列出“接口「退款列表」”这一处不对；保存成第 2 版；冲突后重新套，第 4 版两边的改动都在；回退成第 5 版，内容和第 1 版一样 | `panel-mock.e2e` |
 | 14b-13 | 管理页「Mock 集」：导入一份场景指到不存在开关的 JSON，再导入一份正常的，导出，删除 | 坏的报出哪个场景不对、不建集；好的建成本地集（标“本机”）；导出的文件能原样再导入；删除要确认 | `mock-ui.e2e` |
@@ -3967,7 +3967,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ### Mock 助手的当前浏览器（2026-12-01）
 
-用 `test/mocks-assist.test.ts`、`test/browser-bridge-tools.test.ts` 验证，问答入口用桩，工具调用经假扩展通道。
+用 `test/loops/mocks/mocks-assist.test.ts`、`test/browser-bridge-tools.test.ts` 验证，问答入口用桩，工具调用经假扩展通道。
 
 | 操作 | 预期 |
 | --- | --- |
@@ -3978,7 +3978,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ### Mock 集当前对话的只读接口（2026-12-01）
 
-用 `test/mocks-conversation.test.ts` 和 `test/mocks-assist.test.ts` 验证；问答用桩写消息，不启动 Agent。
+用 `test/loops/mocks/mocks-conversation.test.ts` 和 `test/loops/mocks/mocks-assist.test.ts` 验证；问答用桩写消息，不启动 Agent。
 
 | 操作 | 预期 |
 | --- | --- |
@@ -4170,10 +4170,10 @@ TraeX 与其他 ACP 的清理补验：
 | 16ad | 打开内置角色 wiki-planner：去掉 `move_page` 点“保存工具”；再点“恢复成角色自带的”；试着取消 `submit_plan`；打开 guest | 保存后角色仍是源码版本（没有复制成自定义），叠加里只有“去掉 move_page”，运行的工具里没有它；恢复后叠加清空；`submit_plan` 是锁住的，接口也拒绝（这个角色靠它交结果）；guest 只列出自带的只读工具，不能加减 | `test/role-tools.test.ts`；2026-11-14 本机预览 |
 | 16ae | 主助手（工具写的是整组）采纳一条“去掉 forget”的改进建议，再采纳一条“加上 forget”；一个没列工具的档案采纳“加上 remember” | 第一条之后工具清单多一个 `-forget`，运行里没有它；第二条之后排除去掉；没列工具的档案变成默认只读工具加 `remember`，不会只剩 `remember` | `test/role-tools.test.ts` |
 | 16af | 技能页对一个启用中的技能点“停用”；它带 `requires` 等其他 frontmatter；之后跑夜间复盘 | 技能变成停用（frontmatter 是 `status: draft`，页面上写“已停用”）、不在任何 Agent 的技能清单里，其余 frontmatter 原样保留并多一行 `tryout: false`；助手自己不会把它改回启用，给它提的版本在回放里赢了也不替本人采纳；再点“启用”后这行去掉 | `test/role-tools.test.ts` |
-| 16ai | `~/.agents/skills`、`~/.claude/skills` 里有一批同前缀的技能（有的是链接）；Agent 页 → 技能 →“Agent 自带的技能”先点“看看会收哪些”，再打开接管 | 预览列出会收的技能和每个目录会留下的入口，文件不动；接管后技能出现在库里、列表按分组显示；两个目录里只剩 `omem` 和各组的总入口（Agent 自己以 `.` 开头的目录不动），材料在 `agent-skills/backup/<时间>/`；Claude Code 新会话里技能列表只有这几项，问一个组内技能能做的事时先读总入口再读那个技能 | `test/agent-skills.test.ts`；真实 Agent 待验 |
-| 16ak | 自动整理打开，让某个工具升级装进两三个新技能（或改一个已接管技能的 description），等几分钟 | 出现一条“整理技能分组”的后台运行，新技能被放进合适的分组和用途（必要时新建分组并写说明），收到一条列出移动了什么的通知；之前在页面上“移动”过的技能和改过说明的分组保持原样；技能树和总入口随之更新 | `test/agent-skills.test.ts`（整理角色的权限和要看的技能）；真实运行待验 |
+| 16ai | `~/.agents/skills`、`~/.claude/skills` 里有一批同前缀的技能（有的是链接）；Agent 页 → 技能 →“Agent 自带的技能”先点“看看会收哪些”，再打开接管 | 预览列出会收的技能和每个目录会留下的入口，文件不动；接管后技能出现在库里、列表按分组显示；两个目录里只剩 `omem` 和各组的总入口（Agent 自己以 `.` 开头的目录不动），材料在 `agent-skills/backup/<时间>/`；Claude Code 新会话里技能列表只有这几项，问一个组内技能能做的事时先读总入口再读那个技能 | `test/context/skills/agent-skills.test.ts`；真实 Agent 待验 |
+| 16ak | 自动整理打开，让某个工具升级装进两三个新技能（或改一个已接管技能的 description），等几分钟 | 出现一条“整理技能分组”的后台运行，新技能被放进合适的分组和用途（必要时新建分组并写说明），收到一条列出移动了什么的通知；之前在页面上“移动”过的技能和改过说明的分组保持原样；技能树和总入口随之更新 | `test/context/skills/agent-skills.test.ts`（整理角色的权限和要看的技能）；真实运行待验 |
 | 16al | Agent 页 → 技能：展开左侧树的一个大组和其中一个用途，点一个技能，再点顶上的分组名；然后在分组页点“移动”换一个用途 | 树按 分组 → 用途 → 技能 展开，选中的一支高亮；技能页顶上显示所在分组和用途，点了回到分组页并停在那一节，浏览器后退同样回去；移动后技能出现在新用途下 | 截图检查（1440 / 390） |
-| 16aj | 打开一个分组：写说明、给几个技能填用途、停用一个，再整组停用另一组；然后让原工具升级（重新装回同名技能）并等一次收取 | 总入口按用途分节、停用的不在其中；整组停用的总入口从目录里消失，主助手的技能目录里也没有这一组；装回的技能被收走，新版内容替换库里的，用途和停用保持；“撤销最近一次”后材料和链接回到原处、接管关闭 | `test/agent-skills.test.ts` |
+| 16aj | 打开一个分组：写说明、给几个技能填用途、停用一个，再整组停用另一组；然后让原工具升级（重新装回同名技能）并等一次收取 | 总入口按用途分节、停用的不在其中；整组停用的总入口从目录里消失，主助手的技能目录里也没有这一组；装回的技能被收走，新版内容替换库里的，用途和停用保持；“撤销最近一次”后材料和链接回到原处、接管关闭 | `test/context/skills/agent-skills.test.ts` |
 | 16ag | 同仓库两个不同交办的问题由 Agent 提炼成相同约定；同交办续轮重复提议 | 续轮不算第二次；两个根交办后默认启用，只通知一次；自动启用关闭时待启用；本人关闭后不自动重开 | `test/code-lessons.test.ts` |
 | 16ah | 裁决一条和过去采纳问题相近的发现；另放同交办、驳回、其他仓库和超过 90 天的问题 | 材料只列符合范围的历史问题和已有约定；每问题最多两条，按仓库索引取最近 300 条；跨仓库证据和只读范围提议被拒绝 | `test/code-lessons.test.ts` |
 | 16ai | 新增行违反启用的模式约定（包括没有检查命令的仓库），旧行也有相同文字 | 只对新增行报告；glob、400 KB、二进制、5,000 行、500 字符和每约定 20 命中上限生效；同一 Check 失败并进入评审材料、运行页和失败检查修改项 | `test/code-lessons.test.ts`（含外部编码交回与宿主集成；ACP 用例在 Windows 跳过）；真实 Agent 待验 |
@@ -4427,7 +4427,7 @@ TraeX 与其他 ACP 的清理补验：
 
 | # | 步骤 | 期望 | 状态 |
 | --- | --- | --- | --- |
-| 44a | 打开“数据”，切换 7 / 30 / 90 天、自定义日期，打开上一段与后台整理 | 日期按设置中的时区，最多 180 天；筛选进 URL；后台默认单列，不进用量与成本，成功率始终排除它；上一段同跨度 | `test/insights.test.ts` 覆盖日期、夏令时、后台、比较；页面交互与类型检查通过 |
+| 44a | 打开“数据”，切换 7 / 30 / 90 天、自定义日期，打开上一段与后台整理 | 日期按设置中的时区，最多 180 天；筛选进 URL；后台默认单列，不进用量与成本，成功率始终排除它；上一段同跨度 | `test/loops/insights/insights.test.ts` 覆盖日期、夏令时、后台、比较；页面交互与类型检查通过 |
 | 44b | 用包含问答、Agent、编码、评审、找人、整理的示例库打开各板块 | 场景表覆盖所有 RunKind；场景、空间、档案或角色、会话、后端和模型次数可查；每个数字与图表数据点能点到同筛选的记录清单，比例列分母 | 数据页专项测试；SQLite 查询计划及字节码确认从 runs_insights 取值，无运行表字段读取或请求期 JSON 解析 |
 | 44c | 有人找你的运行含预筛、分诊 ignore、处理、合并和等待重试 | 计首次批次，排除 waited>0；旁支单列，主路径只含逐步经过的批次；通知结果不纳入静默、替换和捆绑容器；未标注单列 | 种子库验证漏斗各步；详细口径见 flows §10.6；真实库核对待部署后做 |
 | 44d | 访客运行中有 answer、ignore；本人样本有 owner_reply_at | 直接提问均计数，只有完成的 answer 计回答用时；按 trigger_by 去重身份；任一方不足 10 个有效用时样本不画比较条，双方各 10 个时显示两个中位数条及样本数 | 专项测试覆盖中位数、P90、样本门槛与拒答 / 忽略排除 |
@@ -4437,7 +4437,7 @@ TraeX 与其他 ACP 的清理补验：
 | 44h | 空库打开，或让单一板块的表读取失败；填写 / 清空估算 | 各板块有具体空态，加载用 Skeleton；单一错误不清空其他部分；估算默认空，只存浏览器，填写假设后标明估算；导出有空态和口径 | 专项测试验证空态、分段错误、两种导出；浏览器验证估算重载保持 |
 | 44i | 在虚构示例库上检查 1440 / 390 宽、浅色 / 深色；打开数字明细 | 两种宽度都无文档级横向溢出，SVG 支持键盘读数及表格替代，长明细用 VirtualList，跳转保留 URL；无浏览器脚本错误 | 临时截图与 Playwright 四组合通过，宽度分别为 1440/1440、390/390；临时截图用后删除，不刷新文档截图 |
 
-专项命令：`npx vitest run test/insights.test.ts test/esm.test.ts test/permissions.test.ts test/pull-complete.test.ts --maxWorkers=2 --configLoader native --cache=false`：4 个文件、46 项通过、0 失败、1 项既有跳过（其中数据页 18 项，权限 16 项，ESM 1 项，完整拉取 11 项通过、1 项跳过）；后端 `npx tsc --noEmit -p .` 通过。网页使用临时复制 `web/tsconfig.json` 的配置，仅增加 `vueCompilerOptions.globalTypesPath = "./.insights-global.d.ts"`，运行 `npx vue-tsc --noEmit -p web/.insights-tsconfig.json` 通过，随后删除配置和生成的类型文件。截图命令为 `ROUTES=/insights?from=2026-11-01&to=2026-11-15 node scripts/screens.ts http://127.0.0.1:5189 .insights-screens`（PowerShell 用 `$env:ROUTES` 设置）；另用 Playwright 检查浅深色、横向宽度、数字跳转与估算持久化。没有运行全套检查，没有提交或刷新文档截图。
+专项命令：`npx vitest run test/loops/insights/insights.test.ts test/esm.test.ts test/permissions.test.ts test/pull-complete.test.ts --maxWorkers=2 --configLoader native --cache=false`：4 个文件、46 项通过、0 失败、1 项既有跳过（其中数据页 18 项，权限 16 项，ESM 1 项，完整拉取 11 项通过、1 项跳过）；后端 `npx tsc --noEmit -p .` 通过。网页使用临时复制 `web/tsconfig.json` 的配置，仅增加 `vueCompilerOptions.globalTypesPath = "./.insights-global.d.ts"`，运行 `npx vue-tsc --noEmit -p web/.insights-tsconfig.json` 通过，随后删除配置和生成的类型文件。截图命令为 `ROUTES=/insights?from=2026-11-01&to=2026-11-15 node scripts/screens.ts http://127.0.0.1:5189 .insights-screens`（PowerShell 用 `$env:ROUTES` 设置）；另用 Playwright 检查浅深色、横向宽度、数字跳转与估算持久化。没有运行全套检查，没有提交或刷新文档截图。
 
 规模验证使用独立的虚构库，15,501 条运行（每条含大段示例输入）与 40,953 条召回；请求从覆盖索引读取。最初冷请求约 6 秒，发现逐行创建时区格式化器开销后，改为复用格式化器、一次分组日 / 周与交办轮次，最终三次冷请求为 342 / 348 / 333 毫秒，同筛选缓存命中 0.52 毫秒。这个数字只描述合成库，不代替真实库的效果验收。无汇总表、触发器、后台任务或新增依赖。
 
@@ -5351,7 +5351,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/distill.test.ts`、手动 |
 | ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/distill.test.ts` |
 | ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/distill.test.ts` |
-| ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/insights.test.ts` |
+| ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/loops/insights/insights.test.ts` |
 | ds-11 | 主助手回答时用 `nominate_distill` 提名：不带 `detail`；`target` 指向不存在的文件或页面；已有条目的对象不填 `target`；正确地指向条目 | 前三次被拒，第三次给出已有条目的 `src:`；最后一条来源是 `run`，带 `target`、草稿和这次运行 | `test/distill.test.ts` |
 | ds-12 | 另一次运行提名同一份条目；同一次运行提第 6 条 | 前者并进原来那条（草稿里有“另一次提名”，依据合并）；后者被拒 | `test/distill.test.ts` |
 | ds-13 | 有改动前的查数记录和一条整理读到的定义，开始存量“以前的查数记录”后等巡检 | 宿主以前逐条做的待写数据提名不见了，记录和定义变成线索，排出一个“核查口径线索”运行；它提名的带 `leads`，其余用 `settle_leads` 交，两次没结论的放下 | `test/distill.test.ts` |
@@ -5395,7 +5395,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/node-levels-pass.test.ts` |
 | hl-12 | 一个仓库空间跟着几个分支，看每小时第 5 分的 repo-sync 前后的服务日志；让一个交办分支过期，清退核对途中重启；从另一台设备发一次远程升级 | 同一个共享仓库这一轮只跑一次 `for-each-ref`，同步期间计时器和请求照常响应，卡顿日志里没有几十秒的 git；分支索引的文件（子目录、中文、换行文件名、大小上限、二进制过滤）和以前一样；重启后接着核对，把材料引用迁到基线，已删的小索引不再重复报过期；等升级脚本期间服务照常响应，超时、输出截断和退出码和以前一样 | `test/git-refs.test.ts`、`test/peer-sh.test.ts`、`test/code-index.test.ts`；手动 |
 | hl-13 | 在有几个十几 MB 群聊的空间里用常见词 `scan`，再带时间段和回放时间点各扫一次；让读进程超时；用精确地址、唯一后缀、多个同后缀分别 `read_source`；打开大空间的详情，删一个空空间和一个只有切块的空间 | 卡顿日志里没有 scan 的长停顿，命中行、上下文、记忆和统计与以前一致，回放时间点之后的行照常藏起；超时时提示缩小空间、时间段或换更具体的词，不返回空结果；精确地址不起后缀查询，后缀多候选照常报；空间详情计数和逐表 count 相同；空空间直接删、不做完整计数，只有切块的空间被拒；飞书阅读范围同步的结果不变，公开范围查询走 `sources_doc_token` | `test/stall-queries.test.ts`、`test/spaces.test.ts`、`test/chat-readers.test.ts` |
-| hl-14 | 在数据目录里手改一个技能的 SKILL.md 后发起一次运行；在技能页停用、删除另一个技能；升级后打开 设置 → 定时任务 | 运行看到改后的说明，停用和删除立即生效；高频任务仍显示“每 N 分钟”，下次运行时间不在整点，repo-sync 在每小时第 5 分；本人改过间隔的任务保持原样；整点附近不再连着出现多条 `schedule …` 卡顿 | `test/skill-cache.test.ts`、`test/schedule-stagger.test.ts`；手动 |
+| hl-14 | 在数据目录里手改一个技能的 SKILL.md 后发起一次运行；在技能页停用、删除另一个技能；升级后打开 设置 → 定时任务 | 运行看到改后的说明，停用和删除立即生效；高频任务仍显示“每 N 分钟”，下次运行时间不在整点，repo-sync 在每小时第 5 分；本人改过间隔的任务保持原样；整点附近不再连着出现多条 `schedule …` 卡顿 | `test/context/skills/skill-cache.test.ts`、`test/schedule-stagger.test.ts`；手动 |
 | hl-15 | 服务跑一阵后看 `omem diag` 的 `memory.spawner`，抓一次飞书知识库；`kill -9` 辅助进程；再 `kill -STOP` 新的那个；同时读几篇图多的飞书文档 | `pid` 是常驻的小进程（RSS 几十 MB），`handled` 随 lark-cli 和 git 调用增长、`direct` 不涨；kill 后下一次调用照常成功，`crashes` 加 1、`pid` 换新；STOP 后在等的调用在时限过后约 20 秒内报“辅助进程没有响应”，之后换新进程照常成功；同时跑的 `+media-download` 不超过 4 个；卡顿来源里不再有起 lark-cli 的几十毫秒停顿 | `test/spawner.test.ts`、`test/spawner-wedge.test.ts`、`test/lark-docs.test.ts`；手动 |
 | hl-16 | 在设了目录定级的空间里连续进同一个群的消息、加新月份存档、加几个代码文件；再删除一条、把一条移到别的空间、改一个聊天的类型 | 前三步 `/api/diag` 的 `eventLoop.catalog.builds` 不增加，`patched` / `same` 增加，新月份存档几秒内拿到群的定级；后三步之后目录页和重启后整棵重建看到的一样 | `test/catalog-incremental.test.ts` |
 | hl-17 | 在一个上万行的群聊材料上追加一条消息；再编辑一条中间的旧消息 | 追加后 `chunks` 里除最后一两块外 id 和向量都不变，编辑只重写涉及的窗口；切块结果和对整段文本重新切块完全一致；采集时不再整段读出这个群聊材料 | `test/chat-index.test.ts` |
@@ -5424,8 +5424,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | rv-02 | 飞书里引用助手的旧回答发 `/复盘` | 不经模型，回一条网页链接 | `test/conversation-review.test.ts` |
 | rv-03 | 在复盘会话里连问两句 | 每轮上下文都带原问答各轮的提问人、用时、调用、被拒的命令、召回、建议的技能，以及当时已存在却没用上的记忆 | `test/conversation-review.test.ts` |
 | rv-04 | 复盘里本人确认后让助手改技能、写记忆、提名案例、收题 | 技能和记忆照常保存；案例返回提名 id；`collect_eval_case` 收整段题，成员和访客的运行不能用 | `test/conversation-review.test.ts` |
-| ld-01 | 一天里回扫写成了查法、经验和一批数据口径，助手改了一个技能，写了 Wiki 和记忆；第二天 09:20 | 一条“omem 学到了什么”通知：查法、经验各列一行带链接，数据口径只给条数，列出还在等写的数量；技能改动带“以前 → 现在”和撤回入口；Wiki 列新页；第二次到点只算之后的变化 | `test/learning-digest.test.ts` |
-| ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/learning-digest.test.ts` |
+| ld-01 | 一天里回扫写成了查法、经验和一批数据口径，助手改了一个技能，写了 Wiki 和记忆；第二天 09:20 | 一条“omem 学到了什么”通知：查法、经验各列一行带链接，数据口径只给条数，列出还在等写的数量；技能改动带“以前 → 现在”和撤回入口；Wiki 列新页；第二次到点只算之后的变化 | `test/loops/insights/learning-digest.test.ts` |
+| ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/loops/insights/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/distill.test.ts` |
 
 ## 问法写入与召回
@@ -5463,11 +5463,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | sl-02 | 连续检索后打开结果、整份材料、引用该材料的页面和结果外的材料；成员以借用身份读全部群历史、部分可见行、全被挡的区间和文档 | 结果记到最近匹配记录并去重，分块对应整份材料；结果外加最近记录的 `opened_other`。借用身份读全部群历史（`lines=null`）、部分可见行和文档时均记打开；区间全被挡时不记，也不计结果外打开。已经返回正文的检索退出未打开候选，整轮未打开统计随之更新 | `test/search-log.test.ts`、`test/search-log-source-read.test.ts` |
 | sl-03 | 回答引用页面、材料和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/search-log.test.ts` |
 | sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/search-log.test.ts`、`test/pull-complete.test.ts` |
-| sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/search-log-insights.test.ts` |
-| sl-06 | 一轮所有检索没打开，另一轮只部分没打开，关联回扫任务 | 次数、占比和整轮数量分开；经 `reply_outcomes.task_id` 关联不同任务，给未完成、更正、补充的件数 | `test/search-log-insights.test.ts` |
-| sl-07 | 成员查漏斗、查无权空间、查候选；本人查候选 | 漏斗只含可见空间和本人期间检索；无权空间和成员候选403；本人候选默认50、最大200 | `test/search-log-insights.test.ts` |
-| sl-08 | 查询六万次检索、每次十个结果的记录 | 漏斗和候选单次各小于1秒，不扫描运行事件 | `test/search-log-insights.test.ts` |
-| sl-09 | 本地昨日有一半检索没打开，已有旧页面；次日与无数据日各生成摘要 | 按配置时区的昨日计占比，显示旧页面未搜到数；缺数据的对应行省略 | `test/search-log-digest.test.ts`、`test/learning-digest.test.ts` |
+| sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/loops/insights/search-log-insights.test.ts` |
+| sl-06 | 一轮所有检索没打开，另一轮只部分没打开，关联回扫任务 | 次数、占比和整轮数量分开；经 `reply_outcomes.task_id` 关联不同任务，给未完成、更正、补充的件数 | `test/loops/insights/search-log-insights.test.ts` |
+| sl-07 | 成员查漏斗、查无权空间、查候选；本人查候选 | 漏斗只含可见空间和本人期间检索；无权空间和成员候选403；本人候选默认50、最大200 | `test/loops/insights/search-log-insights.test.ts` |
+| sl-08 | 查询六万次检索、每次十个结果的记录 | 漏斗和候选单次各小于1秒，不扫描运行事件 | `test/loops/insights/search-log-insights.test.ts` |
+| sl-09 | 本地昨日有一半检索没打开，已有旧页面；次日与无数据日各生成摘要 | 按配置时区的昨日计占比，显示旧页面未搜到数；缺数据的对应行省略 | `test/loops/insights/search-log-digest.test.ts`、`test/loops/insights/learning-digest.test.ts` |
 | sl-11 | 演示数据打开数据页 → 知识 → 知识用上了没有 | 页面、记忆、口径条目各一张漏斗，写占现有的比例和“搜到的里多少被打开、被引用”，上方说明检索从哪天起才有记录；“写成超过 14 天，从没被搜到过”按类计数，“列出来”后可按类筛，页面和记忆点“补问法”在右侧抽屉保存；本人看到“搜了，什么都没打开”的摘要和候选（整轮标记、事项结果），成员看不到这一块；同样的数不再出现在上面的格子里；按场景筛选时这一块不显示；1440 与 390 宽、浅色深色无溢出 | 人工；截图 `insights-knowledge` |
 | sl-10 | 假 ACP 回答只调 recall(query)；再按目录、标签、主题、档案和成员能力收窄记忆，连续 search 后 recall；浏览目录、后台和无运行召回，模拟记录失败 | 查询按最终记忆只记一行，保留规范化查询、空间、原分数与途径，最多十条且排名连续；查询返回二十条时仅前十条记打开，`opened_other` 为0；无查询浏览继续逐条记打开。打开归到 recall 行，回答引用回填，旧记忆退出从没搜到清单。筛完为空仍记一行；无查询浏览、后台和无运行不记检索，记录失败仍返回原记忆 | `test/search-log-recall.test.ts` |
 
@@ -5512,7 +5512,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 读写范围 | 同批只含同空间、同原提问人、同原运行范围的线索；核查读取原范围与当前权限的交集及相关空间，判库里缺前用 space="*" 查全部可读空间；跨空间答案交 covered，不补问法；空范围访客不排；失去线索空间权限时预览不列、执行直接 skipped，不消耗新批次或失败次数；其他原范围外读取仍拒绝，提名扩大受众仍待本人确认 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
 | 问法和结论 | add_asks 必须带 lead；同空间且原提问人可读，单轮最多二十次；covered/nothing/not_knowledge/unclear、带草稿提名均落到对应线索 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
 | 失败重排 | 正常结束未交结论累计 tries，两次跳过；失败/取消只累计 failures，五次才跳过 | test/miss-scout-runtime.test.ts |
-| 昨日学习摘要 | 按配置时区昨天的结论时间统计核查、实际补问法、提名和确认缺口；没有数据时不显示，skipped 不计，重复问法只计一次 | test/miss-scout-learning.test.ts、test/learning-digest.test.ts |
+| 昨日学习摘要 | 按配置时区昨天的结论时间统计核查、实际补问法、提名和确认缺口；没有数据时不显示，skipped 不计，重复问法只计一次 | test/miss-scout-learning.test.ts、test/loops/insights/learning-digest.test.ts |
 | 进化接口 | search-miss 条目带 learning 查询、结论、备注、问法目标、提名与事项结果；仅实际补问法、提名、确认缺进入列表；待核查与无产出结论不计等本人决定或生效，无撤回或接着改动作 | test/miss-scout-learning.test.ts、test/evolution.test.ts |
 
 真实模型验收（2026-12-05）：Claude Code 核查两条虚构问题，使用 `space="*"` 搜索全部可读空间；无关联空间中的服务续期页面交 covered，缺少离线授权码续期资料的交 nothing。跨空间答案没有补问法或提名。自动回归仍使用假 ACP。
@@ -5926,19 +5926,19 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 各人的技能互相看不到 | 小王存的技能，小林和本人的 `list_skills`、`read_skill` 都没有；团队技能列表里也没有 | `test/personal-skills.test.ts`、`test/personal-skills-tools.test.ts` |
-| 成员在自己的对话里存 | 没有管理权限的成员调 `save_skill` 不填 `scope`：存进他的个人层，提交记 `agent: … for <他>`，他收到一条通知，本人没有通知 | `test/personal-skills-tools.test.ts` |
+| 各人的技能互相看不到 | 小王存的技能，小林和本人的 `list_skills`、`read_skill` 都没有；团队技能列表里也没有 | `test/context/skills/personal-skills.test.ts`、`test/context/skills/personal-skills-tools.test.ts` |
+| 成员在自己的对话里存 | 没有管理权限的成员调 `save_skill` 不填 `scope`：存进他的个人层，提交记 `agent: … for <他>`，他收到一条通知，本人没有通知 | `test/context/skills/personal-skills-tools.test.ts` |
 | 不能存的情况 | 后台运行、没被打开“建自己的技能”的成员、带 `agent` 或脚本文件的：拒绝并说明。本人关掉开关后，他已有的技能不再出现在目录里 | 同上 |
-| 重名和上限 | 新建时和团队技能、技能分组同名被拒；之后出现同名团队技能时个人的标成被盖住、不进目录；成员超过 30 个、正文超 20 KB、references 合计超 200 KB 被拒；任何人存 `browser/steps.json` 被拒 | `test/personal-skills.test.ts` |
-| 删掉的不再自己存 | 他删掉助手写的个人技能后，助手同样的内容再存被拒；带 `owner_request` 时可以 | `test/personal-skills-tools.test.ts` |
-| 本人收回团队技能 | 挂在档案、内置角色、空间上的被拒并列出位置；没挂的移到本人的个人层，团队里不再有 | `test/personal-skills.test.ts` |
-| 提给一个空间 | 落点是他读不到的空间被拒；正文引用了他个人空间的材料被拒并指出引用；通过后有一条 `share` 提议，本人收到通知，进化页那条不能“接着改” | `test/personal-skills-tools.test.ts` |
+| 重名和上限 | 新建时和团队技能、技能分组同名被拒；之后出现同名团队技能时个人的标成被盖住、不进目录；成员超过 30 个、正文超 20 KB、references 合计超 200 KB 被拒；任何人存 `browser/steps.json` 被拒 | `test/context/skills/personal-skills.test.ts` |
+| 删掉的不再自己存 | 他删掉助手写的个人技能后，助手同样的内容再存被拒；带 `owner_request` 时可以 | `test/context/skills/personal-skills-tools.test.ts` |
+| 本人收回团队技能 | 挂在档案、内置角色、空间上的被拒并列出位置；没挂的移到本人的个人层，团队里不再有 | `test/context/skills/personal-skills.test.ts` |
+| 提给一个空间 | 落点是他读不到的空间被拒；正文引用了他个人空间的材料被拒并指出引用；通过后有一条 `share` 提议，本人收到通知，进化页那条不能“接着改” | `test/context/skills/personal-skills-tools.test.ts` |
 | 改名采纳 | `apply` 带 `name`：团队里是新名字，挂到那个空间，他的个人副本没了，他收到“被采纳了” | 同上 |
 | 不采纳 | `reject` 带原因：他收到“没有被采纳”和原因，技能还是他自己的 | 同上 |
 | 自己能管技能的人提 | 本人把自己的个人技能提给全库：直接变成团队技能，没有提议 | 同上 |
 | 成员改团队技能 | 团队技能不变，留成技能提议，本人收到通知；采纳后生效并通知他；成员新建团队技能被拒并提示存成个人的 | 同上 |
 | 空间挂载的读过滤 | 技能挂在小王读不到的空间上：他的 `read_skill` 返回没有这个技能，`list_skills` 不列；本人照常能读 | 同上 |
-| 用量和三类提示 | 同一次运行读几次只记一次；用得多的问他本人且只问一次；两个人说明相近的技能告诉本人；和团队技能相近的告诉他；一晚最多 10 条；关掉 `agents.skillPromote.enabled` 不发 | `test/skill-promote.test.ts` |
+| 用量和三类提示 | 同一次运行读几次只记一次；用得多的问他本人且只问一次；两个人说明相近的技能告诉本人；和团队技能相近的告诉他；一晚最多 10 条；关掉 `agents.skillPromote.enabled` 不发 | `test/context/skills/skill-promote.test.ts` |
 | 真实模型：存成我的技能 | 演示成员对助手说“把刚才整理周报的步骤存成我的技能”：用 `save_skill` 存进个人层，说明写得下次能被找到；回复里告诉他只有他的运行会用到 | 手动，演示数据 |
 | 真实模型：偏好不建技能 | 他说“周报以后都按项目分段”：存成记忆，没有另建技能 | 手动 |
 | 真实模型：提给团队 | 他说“这个给项目 A 用”：助手先给他看改成通用版的正文，他同意后调 `share_skill`；本人在进化页采纳后，另一位成员在项目 A 里提问时用上，在别的空间里读不到 | 手动 |

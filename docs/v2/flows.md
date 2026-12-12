@@ -393,7 +393,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 - 聚合按请求算，默认最近 30 天，单次最多 180 天；每实例按人员、完整筛选与权限集合缓存 3 分钟，最多 8 份。只新增一个索引，无汇总表、触发器和后台任务。
 - `runs_insights` 以 `created_at` 开头，覆盖 `id/kind/status/space_id/user_id/trigger_by/profile_id/ai/started_at/finished_at/roles/quiet`；另外索引小字段表达式：`input.spec`、`trigger.via/where`、`coalesce(input.lark.bot,input.bot)`、`input.continueFrom/waited`、`output.appliedAt/discardedAt/verdict/triage.action/handleRun/joined`。这些值在 SQLite 维护索引时提取；请求从索引读表达式值，不解析大段 input/output，不读 run_events。测试检查查询计划与字节码没有表字段读取及 JSON 函数调用。
-- 场景归类统一由 `src/insights/scenes.ts` 导出；网页从接口取得同一张表作为口径说明。`RunKind` 新增但未归类时，类型检查与测试都会失败。
+- 场景归类统一由 `src/loops/insights/scenes.ts` 导出；网页从接口取得同一张表作为口径说明。`RunKind` 新增但未归类时，类型检查与测试都会失败。
 - 数字及图表每个数据点带“看明细”，打开 `#/insights?...&detail=指标`。`GET /api/insights/records` 返回同口径的记录标识、状态、时间及原列表链接（每页 100 条），不带正文。比例列出分母样本。采用这个明细页而非改造运行列表的全部筛选；通知、抽检、复盘及约定的原页面链接是最近的现有列表，不会进一步预选那一条，数据页明细清单本身准确限定样本。
 - `GET /api/insights/export?format=md|csv` 按板块导出指标、上一段、样本数、口径、图表数据及明细链接；CSV 处理引号及公式前缀。只读 peer 命令 `insights` 返回相同板块，不带正文。
 - 每个板块单独计算、单独捕获错误，空表返回具体空态；一个板块错误不清空其他板块。图表复用 `UiView` 与插件 SDK 的 SVG 绘图，有键盘读数和表格替代。估算默认留空，只有主人填写每次代答的分钟假设后在浏览器换算，假设只存 localStorage。
@@ -529,7 +529,7 @@ HTTP 约定：
 
 工具是 `list_flows / save_flow / flow_start / stage_report / stage_reopen`（`group:flow`）；`save_flow` 只起草，本人选“启用”才写文件。阶段提问在记录答案前校验被问者和回答人，回调还会复核。`read_item.flow` 采用上述视图。
 
-监听 `changed(code-task)`、`changed(design)` 和 `run`（含运行终态），按对象 id、运行主键、continueFrom / parent 及事项 run 材料限定到进行中的流程。未新增任何渠道或编码运行时的发射器。当前缺少即时事件的是：`src/agents/code.ts` 的应用、丢弃，`src/agents/code-branch.ts` 的分支确认 / 归还，以及 `src/designs/store.ts` 的创建、基础信息更新、绑定交办；阶段开始和运行事件会读到已存在的对象，心跳也重新读取，以上独立操作没有即时唤醒保证。具体缺口见本次变更记录。
+监听 `changed(code-task)`、`changed(design)` 和 `run`（含运行终态），按对象 id、运行主键、continueFrom / parent 及事项 run 材料限定到进行中的流程。未新增任何渠道或编码运行时的发射器。当前缺少即时事件的是：`src/agents/code.ts` 的应用、丢弃，`src/agents/code-branch.ts` 的分支确认 / 归还，以及 `src/loops/designs/store.ts` 的创建、基础信息更新、绑定交办；阶段开始和运行事件会读到已存在的对象，心跳也重新读取，以上独立操作没有即时唤醒保证。具体缺口见本次变更记录。
 
 网页已提供流程条、当前待办卡片、阶段证据与最近 50 条经过（每次展开十条），完成后可重开，停止前确认。未开始的事项仅显示一行建议或流程选择入口。定义页和规则页同一个版式：左边列表，右边是“它会怎么走”的编号清单（服务器按 `describeStage` 写的话，确认卡片用同一份）和 YAML 原文，尚无逐字段表单；尚无专门的飞书进度卡版式、通用信号表、Git 信号、上下文订阅、插件对象、补录、看板、流程阶段的数据页指标或关卡授权升降。阶段副本目前只开放预算和升档上限的 HTTP 修改，轮次与预算的网页入口另行接入。设置是 `flows: { autoAdvance: 3, staleDays: 2 }`（设置 → 推进工作 → 自动推进 里改），旧配置自动补默认值；AI 档位用配置的 `agents.tiers`，默认空。第四期的回顾、coach 和授权阶梯也未接入。默认主助手已有 `group:flow`；本次网页实现未改角色正文。
 
@@ -749,7 +749,7 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 ```sh
 npx vitest run test/object-actions.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx vitest run test/flow-objects.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-signals.test.ts test/flow-web.test.ts test/plugins.test.ts test/plugin-pack.test.ts test/plugin-sandbox.test.ts test/platform-packs.test.ts test/plugin-connectors.test.ts test/plugin-install.test.ts test/rules.test.ts test/rule-draft.test.ts test/rule-confirmation.test.ts test/rule-doc-events.test.ts test/approval-ladder.test.ts test/asks.test.ts --maxWorkers=2 --configLoader native --cache=false
-npx vitest run test/object-actions.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/item-materials.test.ts test/meeting-rules.test.ts test/rule-forward.test.ts test/rule-fast.test.ts test/rule-failures.test.ts test/rule-merge.test.ts test/rule-destinations.test.ts test/flow-follow.test.ts test/flow-gates.test.ts test/studies.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/object-actions.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/item-materials.test.ts test/meeting-rules.test.ts test/rule-forward.test.ts test/rule-fast.test.ts test/rule-failures.test.ts test/rule-merge.test.ts test/rule-destinations.test.ts test/flow-follow.test.ts test/flow-gates.test.ts test/loops/studies/studies.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 npx vue-tsc --noEmit -p web/tsconfig.json
