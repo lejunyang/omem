@@ -9,7 +9,7 @@ import { runUser, getRun } from "../../../kernel/agent/run/runs.ts";
 import { OWNER } from "../../../core/users.ts";
 import { executionSchema, type Execution, validateExecution } from "../../../kernel/agent/execution.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
-import { canReadRun, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { fetchBranchAsync, listBranches, git, defaultBaseRef } from "../../../core/git.ts";
 import { branchIndexes } from "../branch/worktree-index.ts";
 
@@ -98,20 +98,15 @@ export async function validateReviewChoice(ctx: ToolContext, tier?: string, chec
 export function registerShareReviewTool() {
   def({
     name: "share_review",
-    description: "把一次评审（分支评审或交办的评审）的结论做成只读分享链接，发给 omem 之外的人看（写分支的同事、别的评审人）：链接里是分享那一刻的结论、评审负责人的总结和每个问题（级别、文件和行、说明、建议、本人定的改 / 暂不改 / 不改），没有评审过程和别的材料；不用登录就能打开，本人可以在 设置 → 分享 里撤销。本人要你把评审发给某人看时用；只在本人要求时分享。",
+    description: "只在用户明确要求分享评审时用。生成只读链接，拿到链接的人无需登录就能看结论、评审总结、每个问题和处理决定，也能看权限范围内随附的代码和材料片段。链接不含评审过程，发起分享的人可在设置 → 分享里撤销。",
     write: true,
     schema: z.object({ run_id: z.string().describe("评审所在的编码交办或分支评审的运行 id") }),
     handler: async (ctx, a) => {
       const r = getRun(ctx.app, a.run_id);
       if (r.spaceId) space(ctx, r.spaceId);
-      const user = ctx.userId ?? OWNER;
-      if (user !== OWNER) {
-        if (!canReadRun(ctx.app, user, r.id)) throw new HttpError(403, "看不了这次运行");
-        requirePerm(ctx.app, user, "share.external");
-      }
       const { shareReview } = await import("../../../kernel/identity/shares.ts");
-      const sh = await shareReview(ctx.app, r.id, user);
-      return `分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和本人的决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}本人可以在 设置 → 分享 里撤销。`;
+      const sh = await shareReview(ctx.app, r.id, beneficiaryFor(ctx), ctx.spaces);
+      return `分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和处理决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}发起分享的人可以在设置 → 分享里撤销。`;
     },
   });
 }
