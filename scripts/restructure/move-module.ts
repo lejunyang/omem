@@ -22,7 +22,7 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
     destinations.add(to);
   }
   for (const [from, to] of rules) {
-    if ([from, to].some(path => !/^(src|test)\//.test(path) || posix.normalize(path) !== path || path.includes("\\"))
+    if ([from, to].some(path => !/^(src|test|web\/src)\//.test(path) || posix.normalize(path) !== path || path.includes("\\"))
         || from.endsWith("/") !== to.endsWith("/") || to.startsWith(from)) throw new Error(`无效路径 ${from} → ${to}`);
     if (!from.endsWith("/")) {
       if (files.has(from) || files.has(to)) add(from, to);
@@ -57,7 +57,7 @@ function updateFile(file: string, source: string, moved: Map<string, string>) {
   if (file.endsWith(".json")) return source;
   if (file.endsWith(".vue")) {
     return source.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/g,
-      (_, open, body, close) => open + rewriteImports(file + ".ts", body, moved) + close);
+      (_, open, body, close) => open + rewriteImports(file, body, moved) + close);
   }
   return rewriteImports(file, source, moved);
 }
