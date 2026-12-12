@@ -12,9 +12,9 @@ import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts"
 import { createApiToken, createUser, addMember } from "../../../src/core/users.ts";
 import { upsertItem } from "../../../src/items/store.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { saveFlow } from "../../../src/flows/definitions.ts";
-import { advance, flowReminders, startFlow, stopFlow } from "../../../src/flows/engine.ts";
-import { getStage } from "../../../src/flows/store.ts";
+import { saveFlow } from "../../../src/loops/flows/definitions.ts";
+import { advance, flowReminders, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
+import { getStage } from "../../../src/loops/flows/store.ts";
 import { answerAsk } from "../../../src/agents/asks.ts";
 import { createRun, getRun, __testHandlers, setRunOutput } from "../../../src/agents/runs.ts";
 import { runCodeTask, worktreesOf } from "../../../src/agents/code.ts";

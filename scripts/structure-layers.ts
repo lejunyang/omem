@@ -79,7 +79,6 @@ const RULES: [Layer, string, string][] = [
   ["context", "items", "items/"],
   ["context", "metrics", "data/"],
   ["context", "sources", "quality/"],
-  ["loops", "flows", "flows/"],
   ["loops", "rules", "rules/"],
   ["loops", "situations", "situations/"],
   ["loops", "mentions", "mentions/"],

@@ -13,10 +13,10 @@ import { __testHandlers, addRunEvent, createRun, getRun, listRuns } from "../src
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import * as runner from "../src/agents/runner.ts";
 import "../src/agents/jobs.ts";
-import { saveFlow } from "../src/flows/definitions.ts";
-import { startFlow } from "../src/flows/engine.ts";
-import { finishFollow, followContexts, followView, itemsFollowing, noteItemChange } from "../src/flows/follow.ts";
-import { FINDINGS_CURSOR } from "../src/flows/follow-findings.ts";
+import { saveFlow } from "../src/loops/flows/definitions.ts";
+import { startFlow } from "../src/loops/flows/engine.ts";
+import { finishFollow, followContexts, followView, itemsFollowing, noteItemChange } from "../src/loops/flows/follow/index.ts";
+import { FINDINGS_CURSOR } from "../src/loops/flows/follow/findings.ts";
 import { retractFindingAs } from "../src/sources/findings.ts";
 import { ingestChatContext } from "../src/sources/ingest-context.ts";
 import { saveContext } from "../src/channels/listen.ts";

@@ -154,7 +154,7 @@ export async function runHook(app: App, hook: RegisteredHook, req: PluginHookReq
   const assertActive = () => { if (pluginHook(plugin, name) !== hook) throw new Error("回调已停用或重新加载"); };
   const started = Date.now();
   try {
-    const { timed, refreshObjectByKey } = await import("../flows/plugin-objects.ts");
+    const { timed, refreshObjectByKey } = await import("../loops/flows/plugins/objects.ts");
     assertActive();
     const p = getPlugin(plugin);
     const ctx = pluginContext(app, p.env, { userId: OWNER, spaceId: p.manifest.space?.id ?? "personal", runId: null, actor: "user" });

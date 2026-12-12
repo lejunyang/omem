@@ -59,7 +59,7 @@ export function withObjectActions(plugin: string, tool: string, handler: (ctx: T
     const found = objectActionOf(plugin, tool);
     if (!found && audited) return auditedCall(plugin, tool, ctx, args, handler);
     if (!found) return handler(ctx, args);
-    const { actionTarget, afterAction } = await import("../flows/object-actions.ts");
+    const { actionTarget, afterAction } = await import("../loops/flows/object-actions.ts");
     const target = await actionTarget(ctx, found.def, found.action, args);
     let text = "";
     let error: unknown = null;

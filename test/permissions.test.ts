@@ -196,7 +196,7 @@ describe("roles and permissions", async () => {
   });
 
   it("lists generic and matching flow definitions only", async () => {
-    const { saveFlow } = await import("../src/flows/definitions.ts");
+    const { saveFlow } = await import("../src/loops/flows/definitions.ts");
     for (const [id, spaces] of [["generic", []], ["shared", ["team","other"]], ["private-flow", ["other"]]] as const) {
       saveFlow(app, JSON.stringify({ id, name: id + " 的名称", description: id + " 的说明", for: { spaces }, stages: [{ id: "step", name: id + " 的阶段", by: "owner" }] }), "owner");
     }

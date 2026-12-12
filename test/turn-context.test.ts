@@ -11,7 +11,7 @@ import { upsertItem } from "../src/items/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { saveContext } from "../src/channels/listen.ts";
-import { settleChange } from "../src/flows/follow.ts";
+import { settleChange } from "../src/loops/flows/follow/index.ts";
 import { addChange } from "../src/items/changes.ts";
 import { defineMetric } from "../src/data/metrics.ts";
 import { one, run } from "../src/core/db.ts";

@@ -18,8 +18,8 @@ import type { ImageToolOutput } from "./mcp-server.ts";
 import { proposalSchema as operationRuleProposal, proposeOperationRule } from "../remote/operation-rule.ts";
 import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "../remote/browser-steps.ts";
 import { groupPick, policyScope } from "./ai-policy.ts";
-import { inlineStages } from "../flows/inline.ts";
-import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
+import { inlineStages } from "../loops/flows/inline.ts";
+import { reconcileResultSchema } from "../loops/flows/reconcile-schema.ts";
 import { beforeBehavior, changeWords, noteBehavior, ownerSaid } from "./behavior-changes.ts";
 import { getContext } from "../channels/listen.ts";
 import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation, recordSituationMark } from "../situations/marks.ts";
@@ -32,8 +32,8 @@ import { ruleVisible, ruleSummary } from "../rules/visibility.ts";
 import { spacesWithCapability, type Capability } from "../auth/capabilities.ts";
 import { itemAccess, itemScope, requireItem, writableParents } from "../items/access.ts";
 import { lessonInput, proposeLesson } from "./code-lessons.ts";
-import { claimCommits, claimSchema } from "../flows/commits.ts";
-import { keepFlowCard, stageNotice, withoutBareIds } from "../flows/stage-notice.ts";
+import { claimCommits, claimSchema } from "../loops/flows/commits.ts";
+import { keepFlowCard, stageNotice, withoutBareIds } from "../loops/flows/stages/notice.ts";
 import { queueCodeWork } from "./code-delegate.ts";
 import { recordReqStatus, findReq } from "../items/requirements.ts";
 import { improveDelegation, improveGoal, improveRounds, improveText, improvementOf, roundImprove, startImprove } from "./improve.ts";
@@ -3250,7 +3250,7 @@ function flowActor(ctx: ToolContext) { return { actor: ctx.actor === "user" ? "o
  */
 async function heldStage(ctx: ToolContext, itemId: string, stageId: string) {
   const userId = ctx.userId ?? OWNER;
-  if (!(await import("../flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
+  if (!(await import("../loops/flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
   const item = requireItem(ctx.app, itemId, userId, "read");
   if (item.userId === userId) return null;
   const readable = scopeFor(ctx.app, userId, ctx.spaces);
@@ -3262,7 +3262,7 @@ def({
   schema: z.object({ item: z.string(), url: z.string().trim().min(1).max(4000) }),
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    return JSON.stringify(await (await import("../flows/plugin-objects.ts")).attachObject(ctx.app, a.item, a.url, ctx.userId ?? OWNER, ctx.actor));
+    return JSON.stringify(await (await import("../loops/flows/plugins/objects.ts")).attachObject(ctx.app, a.item, a.url, ctx.userId ?? OWNER, ctx.actor));
   },
 });
 def({
@@ -3290,7 +3290,7 @@ def({
   handler: async (ctx, a) => {
     const store = await import("../loops/studies/store.ts");
     const item = flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
   },
 });
 def({
@@ -3305,8 +3305,8 @@ def({
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
     (await import("../loops/studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
-    const { studyOperation } = await import("../flows/engine.ts");
-    const { itemFlow } = await import("../flows/store.ts");
+    const { studyOperation } = await import("../loops/flows/engine.ts");
+    const { itemFlow } = await import("../loops/flows/store.ts");
     const store = await import("../loops/studies/store.ts");
     return studyOperation(ctx.app, a.item, async () => {
       const flow = itemFlow(ctx.app, a.item);
@@ -3351,7 +3351,7 @@ def({
       a = { ...a, reason: `跟进判定：${a.reason.trim()}` };
     }
     store.assertOwner(ctx.app, a.item, ctx.userId ?? OWNER);
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => store.reviseFinding(ctx.app, a));
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, a.item, async () => store.reviseFinding(ctx.app, a));
   },
 });
 def({
@@ -3360,7 +3360,7 @@ def({
     flowItem(ctx, a.item, "write");
     if (ctx.role === "supervisor") await followedStudy(ctx, a.item, true);
     const q = await import("../loops/studies/fix-queue.ts");
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
       if (a.ai) {
         const scope = await import("../loops/studies/scope.ts");
         const current = scope.studyScope(ctx.app, a.item).fixAI;
@@ -3388,7 +3388,7 @@ def({
       const hint = available.length ? `本轮可结束的方向：\n${available.map((d) => `- ${d.id} ${d.goal}`).join("\n")}` : "本轮没有可结束的方向。";
       throw new HttpError(404, `没有这个方向。\n${hint}`);
     }
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, itemId, async () => { await store.closeDirection(ctx.app, a.direction, a.state, a.conclusion); return "方向已结束，结论已记下。"; });
+    return (await import("../loops/flows/engine.ts")).studyOperation(ctx.app, itemId, async () => { await store.closeDirection(ctx.app, a.direction, a.state, a.conclusion); return "方向已结束，结论已记下。"; });
   },
 });
 async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {
@@ -3428,7 +3428,7 @@ def({
   name: "list_flows", description: "列出流程定义的 id、名称、说明和阶段；item 给出事项 id 时同时列出适用的流程。",
   schema: z.object({ item: z.string().optional() }), handler: async (ctx, a) => {
     const item = a.item ? flowItem(ctx, a.item, "read") : null;
-    const { listFlows, flowsFor, flowVisibleIn } = await import("../flows/definitions.ts");
+    const { listFlows, flowsFor, flowVisibleIn } = await import("../loops/flows/definitions.ts");
     const allowed = ctx.spaces && new Set(ctx.spaces);
     const flows = listFlows(ctx.app).filter(f => flowVisibleIn(f.definition, allowed));
     return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), problem: f.problem })), ...(item ? { suits: flowsFor(ctx.app, item, flows).map((f) => f.id) } : {}) });
@@ -3438,7 +3438,7 @@ def({
   name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。",
   write: true, schema: z.object({ yaml: z.string().max(60000) }), handler: async (ctx, a) => {
     if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有主人能启用共享流程定义");
-    const ask = (await import("../flows/engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
+    const ask = (await import("../loops/flows/engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
     return `流程草稿等本人确认：${ask.id}`;
   },
 });
@@ -3457,7 +3457,7 @@ def({
   write: true, schema: changeSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "item-follow" || !ctx.runId) throw new HttpError(403, "只有 item-follow 能交事项变化");
-    const follow = await import("../flows/follow.ts");
+    const follow = await import("../loops/flows/follow/index.ts");
     // Another item following the group this run read (someone else's too): the host checks it is listed
     // and cites only that group's lines of the batch, which its person may read (flows/follow.ts).
     if (!follow.mateOf(getRun(ctx.app, ctx.runId), a.item)) flowItem(ctx, a.item, "write");
@@ -3470,7 +3470,7 @@ def({
   write: true, schema: stepReportSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "assistant" || !ctx.runId) throw new HttpError(403, "只有接手运行能写回下一步");
-    return (await import("../flows/takeover.ts")).submitItemStep(ctx.app, ctx.runId, a, ctx.spaces);
+    return (await import("../loops/flows/takeover.ts")).submitItemStep(ctx.app, ctx.runId, a, ctx.spaces);
   },
 });
 def({
@@ -3551,7 +3551,7 @@ def({
   name: "flow_start", description: "传 flow：开始已有模板；或传 stages（可同时给 name）：只为该事项开始一次性流程，不存模板。两者均不传才是本人要求的下一轮。同一事项只能有一个进行中的流程。stages 里一段可以交给某个人：by: { person: <id、名字或 item-owner> }，到了就发卡片给他、等他说做完；gate: { person: <人> } 是开始前由他点头。点到的人读不到这件事项时整份流程开始不了。",
   write: true, schema: z.object({ item: z.string(), flow: z.string().trim().min(1).optional(), name: z.string().trim().min(1).max(200).optional(), stages: inlineStages.optional() }), handler: async (ctx, a) => {
     flowItem(ctx, a.item, "flow");
-    const engine = await import("../flows/engine.ts");
+    const engine = await import("../loops/flows/engine.ts");
     if (a.flow && a.stages || a.name && !a.stages) throw new HttpError(400, "模板与一次性清单二选一；name 只和 stages 一起用");
     const start = a.stages ? { stages: a.stages, name: a.name } : a.flow;
     return JSON.stringify(start ? await engine.startFlow(ctx.app, a.item, start, flowActor(ctx), ctx.spaces) : await engine.startRound(ctx.app, a.item, flowActor(ctx)));
@@ -3567,11 +3567,11 @@ def({
     checkBrief(a.note, "note ");
     const held = await heldStage(ctx, a.item, a.stage);
     if (!held) flowItem(ctx, a.item, "flow");
-    const flow = (await import("../flows/store.ts")).itemFlow(ctx.app, a.item);
+    const flow = (await import("../loops/flows/store.ts")).itemFlow(ctx.app, a.item);
     if (!flow || flow.endedAt) throw new HttpError(409, "事项没有进行中的流程。用 upsert_item 的 id 和 note 记进展；要改状态再传 status。");
     checkEvidencePaths(ctx, a.evidence ?? []);
     await flowRefs(ctx, a.evidence ?? [], a.item);
-    return JSON.stringify(await (await import("../flows/engine.ts")).reportStage(ctx.app, a.item, a.stage, { ...a, waitingOn: a.waiting_on }, held?.by ?? flowActor(ctx)));
+    return JSON.stringify(await (await import("../loops/flows/engine.ts")).reportStage(ctx.app, a.item, a.stage, { ...a, waitingOn: a.waiting_on }, held?.by ?? flowActor(ctx)));
   },
 });
 def({
@@ -3581,7 +3581,7 @@ def({
     await flowRefs(ctx, refs, a.item);
     const mention = ctx.runId ? getRun(ctx.app, ctx.runId).input.mention as import("../mentions/channel.ts").MentionInfo | undefined : undefined;
     if (mention) return JSON.stringify(await (await import("../mentions/flow.ts")).reopenFromMention(ctx.app, item, a.stage, a.reason, refs, by, mention));
-    return JSON.stringify(await (await import("../flows/engine.ts")).reopenStage(ctx.app, a.item, a.stage, a.reason, refs, by));
+    return JSON.stringify(await (await import("../loops/flows/engine.ts")).reopenStage(ctx.app, a.item, a.stage, a.reason, refs, by));
   },
 });
 def({
@@ -3590,7 +3590,7 @@ def({
   handler: async (ctx, a) => {
     if (ctx.role !== "flow-reconcile" || !ctx.runId) throw new HttpError(403, "只有对账运行可以重读对象");
     flowItem(ctx, a.item, "flow");
-    return JSON.stringify(await (await import("../flows/reconcile.ts")).readReconcileObject(ctx.app, getRun(ctx.app, ctx.runId), a.item, a.object));
+    return JSON.stringify(await (await import("../loops/flows/reconcile.ts")).readReconcileObject(ctx.app, getRun(ctx.app, ctx.runId), a.item, a.object));
   },
 });
 def({
@@ -3601,7 +3601,7 @@ def({
     const item = flowItem(ctx, a.item, "flow");
     if (a.finish) await flowRefs(ctx, a.finish.evidence, a.item);
     for (const step of a.steps ?? []) if (step.evidence?.length) await flowRefs(ctx, step.evidence, a.item);
-    const next = await (await import("../flows/reconcile.ts")).submitReconcile(ctx.app, getRun(ctx.app, ctx.runId), a, item.userId,
+    const next = await (await import("../loops/flows/reconcile.ts")).submitReconcile(ctx.app, getRun(ctx.app, ctx.runId), a, item.userId,
       (chat, draft) => larkPost({ ...ctx, larkChats: [chat], larkDraft: false }, { chat_id: chat }, { text: draft }));
     return JSON.stringify({ ok: true, next });
   },
@@ -3609,7 +3609,7 @@ def({
 def({
   name: "read_flow_reviews", description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
   schema: z.object({ flow: z.string().optional(), item: z.string().optional(), limit: z.number().int().min(1).max(20).optional() }), handler: async (ctx, a) => {
-    const { listReviews } = await import("../flows/review.ts");
+    const { listReviews } = await import("../loops/flows/review.ts");
     const reviews = listReviews(ctx.app, { userId: ctx.userId ?? OWNER, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
     return JSON.stringify({ reviews, ...(reviews.length ? {} : { note: "没有可读的流程回顾：流程结束时才会有" }) });
   },
@@ -3936,7 +3936,7 @@ def({
  * The item's flow as read_item gives it: the running flow whole; with none running, only the names of the
  * flows that would suit it (their definitions are list_flows', and were most of a read_item).
  */
-function flowForAgent(v: ReturnType<typeof import("../flows/engine.ts").flowView>) {
+function flowForAgent(v: ReturnType<typeof import("../loops/flows/engine.ts").flowView>) {
   if (!v.flow) return v.suits.length ? { running: null, suits: v.suits.map((d) => ({ id: d.id, name: d.name })), more: "没有进行中的流程；某个流程的阶段和说明用 list_flows(item) 看" } : null;
   const { suits: _, log, ...running } = v;
   // The log comes newest first; a long-running flow's whole log was most of a read_item.
@@ -3982,7 +3982,7 @@ def({
     const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
     // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
     const told = item.userId === (ctx.userId ?? OWNER) && item.userId === OWNER ? (await import("./owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
-    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
   },
 });
 def({
@@ -4112,7 +4112,7 @@ async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: stri
   if (!item || item.userId !== userId || (readable && !readable.includes(item.spaceId))) return "没有挂群：不能发现该事项";
   const row = one<{ chat_id: string | null; refs: string }>(ctx.app.db, "select chat_id, refs from source_findings where id = ?", findingId);
   if (!row?.chat_id) return "引用的不是群聊，没有挂群";
-  const { linkChatFromFinding } = await import("../flows/follow-places.ts");
+  const { linkChatFromFinding } = await import("../loops/flows/follow/places.ts");
   const r = await linkChatFromFinding(ctx.app, { findingId, itemId, chatId: row.chat_id, userId, runId: ctx.runId, refs: JSON.parse(row.refs) as string[] });
   return r.linked ? r.why : `没有挂群：${r.why}`;
 }
@@ -5514,7 +5514,7 @@ def({
     let who = a.member;
     if (!who) {
       // Nobody named: whoever the item's flow waits on now, when that is one person.
-      const holders = (await import("../flows/people.ts")).stageHolders(ctx.app, a.item_id);
+      const holders = (await import("../loops/flows/people.ts")).stageHolders(ctx.app, a.item_id);
       if (holders.length !== 1) throw new HttpError(400, holders.length ? `这件事的流程现在同时等 ${holders.map((h) => h.name).join("、")}：用 member 写问谁` : "这件事的流程里现在没有交给别人的阶段：用 member 写问谁");
       who = holders[0].id;
     }
@@ -7836,7 +7836,7 @@ async function messageRound(ctx: ToolContext, a: ContinueArgs) {
       joinedItem = item;
       const w = (await import("./code-works.ts")).codeWork(ctx.app, a.run_id);
       if (!w) throw new HttpError(400, "item_id 要和交办的编码运行一起用：run_id 写交办的任一轮");
-      (await import("../flows/objects.ts")).joinCodeWork(ctx.app, getItem(ctx.app, item), w.rootId);
+      (await import("../loops/flows/objects.ts")).joinCodeWork(ctx.app, getItem(ctx.app, item), w.rootId);
     }
     // A task-driven delegation between rounds: a new change becomes a task (code-loop.ts); other words wait for the next round.
     const { isTaskWork, taskLabel } = await import("./code-tasks.ts");
@@ -9110,7 +9110,7 @@ def({
       by = (ctx.via === "cloud-http" ? "cloud:" : "") + (ctx.role ?? ctx.spec ?? "agent");
     }
     const me = getRun(ctx.app, runId);
-    const { stageItemsOf } = await import("../flows/engine.ts");
+    const { stageItemsOf } = await import("../loops/flows/engine.ts");
     const listed = me.kind === "flow-stage" ? stageItemsOf(me.input) : [];
     if (listed.length > 1 && !a.item) throw new HttpError(400, `这次一起验证几件事项（${listed.join("、")}）：report_tests 带 item，按事项分开交`);
     if (a.item && !listed.includes(a.item)) throw new HttpError(400, `这次运行不验证事项 ${a.item}${listed.length ? `：只能是 ${listed.join("、")}` : ""}`);
@@ -9910,7 +9910,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}`, isError: true };
   if (ctx.itemStepOperation) {
     try {
-      const { checkStepOperation } = await import("../flows/takeover.ts");
+      const { checkStepOperation } = await import("../loops/flows/takeover.ts");
       const op = await itemStepOperation(ctx.app, ctx.userId ?? OWNER, ctx.spaceId, { tool: name, args: parsed.data as Record<string, unknown> });
       const c = checkStepOperation(ctx.app, ctx.runId, ctx.userId ?? OWNER, ctx.itemStepOperation.id, name, op.args, ctx.itemStepOperation.recheck);
       ctx = { ...ctx, larkChats: c.knobs.reply === "none" ? [] : c.chats, larkDraft: c.knobs.reply !== "auto" };
@@ -10124,7 +10124,7 @@ setApprovalExecutor(async (app, ask, snapshot) => {
   }
   const out = await callTool(ctx, ask.tool, ask.args ?? {});
   if (ctx.runId && ctx.itemStepOperation && !ctx.itemStepOperation.recheck)
-    (await import("../flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
+    (await import("../loops/flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
   if (operationApproval || larkApprover || out.isError) return out;
   // The owner keeps approving this tool: ask once whether it may run and be reported instead (approval-ladder.ts).
   void import("./approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));

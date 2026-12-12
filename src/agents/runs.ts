@@ -914,7 +914,7 @@ export function stopRun(app: App, id: string, failure?: string) {
     finishQueued(app, r, failure ? "failed" : "cancelled", failure ?? null);
   } else controllers.get(id)?.abort(failure ? new RunFailure(failure) : undefined);
   if (r.kind === "flow-runner" && ["queued", "running"].includes(r.status))
-    return import("../flows/plugin-runner.ts").then(m => m.cancelRunnerJob(app,r))
+    return import("../loops/flows/plugins/runner.ts").then(m => m.cancelRunnerJob(app,r))
       .catch(e => { addRunEvent(app,id,"error",{message:"取消外部作业失败：" + String(e)}); });
 }
 

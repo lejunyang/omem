@@ -6,7 +6,7 @@ import { HttpError, newId, now, truncate, webLink } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../items/choices.ts";
-import { stageCardUi } from "../flows/stage-card.ts";
+import { stageCardUi } from "../loops/flows/stages/card.ts";
 import { askActions, askHandlers, disabledAskModule } from "../kernel/asks/handlers.ts";
 export { isImmediateAsk, registerAskAction, registerAskHandler } from "../kernel/asks/handlers.ts";
 
@@ -34,7 +34,7 @@ export type AskKind = "question" | "suggestion" | "approval";
 /** `style: "default"`: a quiet button even when it is the first (an action for when something is wrong, like 撤回); otherwise the first option is the highlighted one. */
 export type AskOption = { label: string; message?: string; style?: "default" };
 export type Ask = {
-  stageCard?: import("../flows/stage-card.ts").StageCard;
+  stageCard?: import("../loops/flows/stages/card.ts").StageCard;
   id: string;
   runId: string | null;
   conversationId: string | null;
