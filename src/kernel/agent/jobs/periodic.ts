@@ -99,7 +99,7 @@ export async function settleItems(ctx: RunContext) {
     const { findItem } = await import("../../../context/items/store.ts");
     const { teachingTask } = await import("../../../loops/situations/teaching.ts");
     const item = findItem(ctx.app, ctx.run.input.situationTeaching);
-    const task = item?.userId === userId && userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
+    const task = item?.status === "done" ? teachingTask(ctx.app, item, ctx.run.id) : "";
     if (!item || !task) return { quiet: true };
     const known = await itemRunContext(ctx.app, [item.id], userId, null);
     const r = await agent(ctx, ITEM_ROLE, item.spaceId, known ? `${task}\n\n${known}` : task, null);
