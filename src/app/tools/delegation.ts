@@ -1,3 +1,4 @@
+import { beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { one } from "../../core/db.ts";
@@ -34,7 +35,7 @@ function assistantTaskScope(ctx: ToolContext, agent = "assistant") {
     spaces: ctx.writable ?? ctx.spaces,
     readScope: ctx.spaces ?? undefined,
     denyTools: delegatableRole(agent) ? [...new Set([...toolList().filter((t) => ctx.tools && !ctx.tools.has(t.name)).map((t) => t.name), "run_agent", "ask_agent", ...WORK_BOARD_TOOLS, ...CODE_STARTERS])] : [],
-    userId: ctx.userId ?? OWNER,
+    userId: beneficiaryFor(ctx),
     lark: { chats: ctx.larkChats === undefined ? [] : ctx.larkChats, draft: ctx.larkDraft, urgent: ctx.larkPowers?.urgent, private: ctx.larkPowers?.private, ...(ctx.larkBot && { bot: ctx.larkBot }) },
   };
 }
@@ -97,17 +98,18 @@ const RULE_DELIVERY = ["rule", "lark", "threadId", "replyAt", "silent", "hideThi
 
 const HANDOFF_DENIED = ["run_agent", "ask_agent", ...WORK_BOARD_TOOLS, "save_rule", "set_chat_watch"];
 
-/**
- * run_agent inside a rule's run: the chosen agent takes this trigger over within the rule's limits —
- * the same chat, reply mode and draft setting, failure reporting and thinking-bubble choice — and
- * hands nothing further on. Replies in a topic it opens come back to the agent that handed it over.
- */
+/** Keep the rule's delivery limits. A different beneficiary gets only the task handed over. */
 function ruleHandoff(ctx: ToolContext, parent: Record<string, unknown>, spec: { name: string; space?: string }, task: string, execution: ReturnType<typeof validateExecution>) {
   const rule = parent.rule as { id: string; name: string };
   const from = String(parent.spec ?? "assistant");
   if (spec.name === from) throw new HttpError(400, `这次运行就是 ${from}，不用交给自己`);
   const assistantScope = assistantTaskScope(ctx, spec.name);
   const inherited = Object.fromEntries(RULE_DELIVERY.filter((k) => parent[k] !== undefined).map((k) => [k, parent[k]]));
+  const sameUser = assistantScope.userId === runUser(ctx.app, ctx.runId);
+  if (!sameUser) {
+    delete inherited.fullAccess;
+    inherited.rule = { id: rule.id, name: rule.name };
+  }
   const reply = parent.silent
     ? "你在静默排查：群里看不到你的过程，最后写的文字也不会发出去；有结论才用 lark_send 发到触发消息的话题里（reply_to 触发消息、in_thread=true），没有就什么都不发。"
     : (parent.lark as { chats?: string[] } | undefined)?.chats?.length
@@ -121,7 +123,7 @@ function ruleHandoff(ctx: ToolContext, parent: Record<string, unknown>, spec: { 
       spec: spec.name,
       ...inherited,
       assistantScope, spaces: assistantScope.readScope,
-      execution: execution ?? parent.execution,
+      execution: execution ?? (sameUser ? parent.execution : undefined),
       denyTools: [...HANDOFF_DENIED, ...CODE_STARTERS],
       handoff: { from, runId: ctx.runId },
       task: [
@@ -135,10 +137,7 @@ function ruleHandoff(ctx: ToolContext, parent: Record<string, unknown>, spec: { 
         "",
         reply,
         "执行失败或无法完成时调用 report_rule_failure(summary)，然后调用 stay_quiet 结束；已经用 lark_send 发过结论、或这次不用说什么的，调用 stay_quiet 结束。不能再交给别的 Agent。",
-        "",
-        `## 规则交给 ${from} 的原始任务（触发事件和规则要求，供参考）`,
-        "",
-        String(parent.task ?? ""),
+        ...(sameUser ? ["", `## 规则交给 ${from} 的原始任务（触发事件和规则要求，供参考）`, "", String(parent.task ?? "")] : []),
       ].join("\n"),
     },
     parentId: ctx.runId,
@@ -368,10 +367,10 @@ export function registerDelegationTools() {
       question: z.string().describe("问题本身和它需要的背景：你在做什么、卡在哪、希望它回答到什么程度"),
     }),
     handler: async (ctx, a) => {
-      // An Agent of another node (core/mesh.ts): it runs there, on that node's AI and knowledge; what it cites is brought here.
+      const userId = beneficiaryFor(ctx);
       const at = a.name.lastIndexOf("@");
       if (at > 0) {
-        if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的运行能请教别的 omem 的 Agent");
+        if (userId !== OWNER) throw new HttpError(403, "只有本人的运行能请教别的 omem 的 Agent");
         const [agent, peer] = [a.name.slice(0, at), a.name.slice(at + 1)];
         const { askPeerAgent } = await import("../../kernel/peers/mesh.ts");
         const r = await askPeerAgent(ctx.app, peer, agent, a.question, { runId: ctx.runId, asker: ctx.spec ?? "主助手" });
@@ -388,7 +387,9 @@ ${r.answer}${r.missed.length ? `
       // From another device the answer can take longer than a forwarded request waits: queue it like run_agent.
       if (ctx.peer) return peerDispatch(ctx, spec, a.question, execution);
       const { consultAgent } = await import("../../loops/coding/consult.ts");
-      return consultAgent(ctx.app, { spec, execution, question: a.question, askedBy: ctx.spec ?? "主助手", parentRunId: ctx.runId, spaceId: spec.space ?? ctx.spaceId, userId: ctx.userId });
+      const spaceId = userId === OWNER ? spec.space ?? ctx.spaceId : space(ctx, spec.space);
+      return consultAgent(ctx.app, { spec, execution, question: a.question, askedBy: ctx.spec ?? "主助手", parentRunId: ctx.runId, spaceId, userId,
+        extra: userId === OWNER ? undefined : { readScope: ctx.spaces ?? undefined } });
     },
   });
 }

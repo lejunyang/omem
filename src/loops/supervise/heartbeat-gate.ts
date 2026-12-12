@@ -2,6 +2,7 @@ import { decideScene, describeScene, recordDecisionSweep } from "../../kernel/as
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import type { Item } from "../../context/items/store.ts";
 import { ownerContextParts } from "../chat/owner-now.ts";
 
@@ -32,17 +33,21 @@ const setKv = (app: App, key: string, value: string) => run(app.db, "insert into
 /** The sources an item's refs name ("src:<id>#L1-L4" or a bare id). */
 const refIds = (refs: string[]) => refs.map((r) => r.replace(/^src:/, "").split("#")[0]);
 
+/** A skipped source may have moved into another person's space before the sweep.
+ * Check the same boundary for a preview, a sweep and the ids still waiting. */
+function liveSources(app: App, ids: string[], preview = false) {
+  if (!ids.length) return [];
+  const { userId } = hostAccount(app);
+  return all<Fresh & { snip: string }>(app.db,
+    `select id, space_id, uri, title, kind,
+       case when ?=0 then '' when kind='chat' then substr(text, -${SNIPPET}) else substr(text, 1, ${SNIPPET}) end snip
+       from sources where deleted_at is null and id in (${ids.map(() => "?").join(",")})
+         and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc`,
+    preview ? 1 : 0, ...ids, userId);
+}
+
 export function gateMaterial(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], extra: Record<string, string> = {}): Record<string, string> {
-  const snippets = new Map(
-    fresh.length
-      ? all<{ id: string; snip: string }>(
-          app.db,
-          // A chat grows at its end; of anything else the start says what it is.
-          `select id, case when kind = 'chat' then substr(text, -${SNIPPET}) else substr(text, 1, ${SNIPPET}) end snip from sources where id in (${fresh.map(() => "?").join(",")})`,
-          ...fresh.map((s) => s.id),
-        ).map((r) => [r.id, r.snip.replace(/\s+/g, " ").trim()])
-      : [],
-  );
+  const snippets = new Map(liveSources(app, fresh.map(s => s.id), true).map(r => [r.id, r.snip.replace(/\s+/g, " ").trim()]));
   const from = new Map<string, string[]>();
   for (const i of watching) for (const id of refIds(i.sourceRefs)) from.set(id, [...(from.get(id) ?? []), i.title]);
   // Where an item came from first: a reply there is the likeliest thing to matter.
@@ -105,7 +110,7 @@ export function sweepDue(app: App): Fresh[] {
   if (!ids.length) return [];
   const since = Date.parse(kv(app, SWEEP_AT) ?? "");
   if (Number.isFinite(since) && Date.now() - since < app.config.heartbeat.sweepHours * 3600_000) return [];
-  return all<Fresh>(app.db, `select id, space_id, uri, title, kind from sources where deleted_at is null and id in (${ids.map(() => "?").join(",")}) order by updated_at desc`, ...ids);
+  return liveSources(app, ids).map(({ snip: _snip, ...s }) => s);
 }
 
 /**
@@ -117,7 +122,7 @@ export function swept(app: App, handed: Fresh[], ref?: string) {
   if (ref) recordDecisionSweep(app, handed.map((s) => s.id), ref);
   const done = new Set(handed.map((s) => s.id));
   const ids = skippedIds(app).filter((id) => !done.has(id));
-  const live = ids.length ? new Set(all<{ id: string }>(app.db, `select id from sources where deleted_at is null and id in (${ids.map(() => "?").join(",")})`, ...ids).map((r) => r.id)) : new Set<string>();
+  const live = new Set(liveSources(app, ids).map(r => r.id));
   const left = ids.filter((id) => live.has(id));
   setKv(app, SKIPPED, JSON.stringify(left));
   if (!left.length) setKv(app, SWEEP_AT, now());

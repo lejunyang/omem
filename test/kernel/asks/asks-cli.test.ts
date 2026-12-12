@@ -37,6 +37,34 @@ it("passes the object limit and space through the command, including the default
   app.db.close();
 });
 
+it("本机 Wiki 命令把调用者写进运行，空目录也不借用父运行", async () => {
+  const app = testApp();
+  writeHomeConfig(app.home, { port: 0, agents: { restartHold: { enabled: false } },
+    search: { embeddings: { provider: "none" }, rerank: { enabled: false } } });
+  const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "lint", "personal"], {
+    encoding: "utf8", timeout: 45_000, env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" },
+  });
+  const exited = new Promise<void>(done => child.once("exit", () => done()));
+  try {
+    await new Promise<void>((done, fail) => {
+      let output = "";
+      child.stdout!.on("data", text => {
+        output += text;
+        if (output.includes("没有受影响的页面")) done();
+      });
+      child.once("error", fail);
+      child.once("close", code => fail(new Error(`CLI 提前退出 (${code}) ${output}`)));
+    });
+    expect(all(app.db, "select user_id,beneficiary_id,identity_id,status from runs where kind='wiki-lint'")).toEqual([
+      { user_id: "owner", beneficiary_id: "owner", identity_id: "owner", status: "done" },
+    ]);
+  } finally {
+    child.kill();
+    await exited;
+    app.db.close();
+  }
+}, 60_000);
+
 it("reports completion only after every requested batch finishes (fake ACP)", async () => {
   const app = testApp();
   writeHomeConfig(app.home, {

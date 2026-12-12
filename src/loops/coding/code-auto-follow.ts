@@ -22,7 +22,8 @@ export function followCodePlan(app: App, rootId: string, additionalTasks = 0, es
   const planned = one<{ n: number }>(app.db, "select count(*) n from code_tasks where work_id=?", rootId)!.n;
   const work = root.output.work as { budgetBy?: string; budget: number } | undefined;
   const rounds = Math.max(estimate, Number(root.input.maxRounds ?? 0), work?.budgetBy ? work.budget : 0);
-  const parent = root.parentId ? one<{ kind: string; threadId: string | null }>(app.db, `select kind,
+  const userId = runUser(app, root.id);
+  const parent = root.parentId && runUser(app, root.parentId) === userId ? one<{ kind: string; threadId: string | null }>(app.db, `select kind,
     coalesce(json_extract(input,'$.conversationId'),json_extract(input,'$.threadId')) threadId from runs where id=?`, root.parentId) : null;
   if (planned + additionalTasks < auto.minTasks && rounds < auto.minRounds) {
     const linked = typeof item === "string" && one(app.db, `select 1 from item_materials where item_id=? and kind='req'
@@ -32,8 +33,9 @@ export function followCodePlan(app: App, rootId: string, additionalTasks = 0, es
   }
   const spaceId = root.spaceId;
   return withinTx(app.db, () => {
-    const task = ensureAutoFollow(app, { kind: "code", sourceId: root.id, spaceId, userId: runUser(app, root.id),
-      threadId: parent?.threadId, goal: String(root.input.task || root.title) });
+    const own = root.output.codeChain as { separate?: boolean; conversationId?: string } | undefined;
+    const task = ensureAutoFollow(app, { kind: "code", sourceId: root.id, spaceId, userId,
+      threadId: own?.separate ? own.conversationId : parent?.threadId, goal: String(root.input.task || root.title) });
     if (!task) return null;
     run(app.db, `update code_tasks set origin=json_set(origin,'$.goal',?) where work_id=? and kind='build'
       and json_extract(origin,'$.goal') is null`, task.goal, root.id);

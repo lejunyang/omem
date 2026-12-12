@@ -1,8 +1,11 @@
+import { can, requirePerm } from "../../identity/permissions.ts";
 import { logCleanupError, pruneSandboxTmp } from "../sandbox/sandbox-tmp.ts";
 import { labelDecisions } from "../../asks/decision-log.ts";
 import { studyBrief } from "../../../loops/studies/study-brief.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../asks/notify-outcome.ts";
-import { activeUser, listUsers, nameForOthers, OWNER, personalSpaceId, scopeFor } from "../../../core/users.ts";
+import { activeUser, listUsers, nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
+import { hostAccount, requireHostJob } from "../../identity/space-jobs.ts";
+import { personalContextSpaces, recentUserMessages } from "../../identity/personal-context.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notify, releaseLater } from "../../asks/notify.ts";
@@ -65,38 +68,40 @@ export async function sweepItems(app: App) {
   const out: { expired: string[]; settle: string | null; members?: Record<string, string> } = { expired, settle: null };
   for (const userId of people) {
     if (one(app.db, "select 1 from runs where kind = 'item-settle' and status in ('queued','running') and coalesce(user_id, ?) = ?", OWNER, userId)) continue;
-    const owner = userId === OWNER;
-    const base = { kind: "item-settle" as const, spaceId: personalSpaceId(userId), ...(owner ? {} : { userId }) };
     const cs = (await handledCandidates(app, { userId })).slice(0, SETTLE_BATCH);
     // Nothing handled elsewhere to judge: look at what expires tomorrow, once each.
     const due = cs.length ? [] : expiringForReview(app, { userId, limit: SETTLE_BATCH });
-    const settle = cs.length
-      ? createRun(app, { ...base, title: `看看哪些事项已经办了（${cs.length}）`,
-        input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) } })
-      : due.length ? createRun(app, { ...base, title: `到期前看一眼（${due.length}）`, input: { expiring: due.map((d) => d.item.id), task: expiringTask(app, due) } })
-      : null;
-    if (settle && owner) out.settle = settle.id;
-    else if (settle) out.members = { ...out.members, [userId]: settle.id };
+    if (!cs.length && !due.length) continue;
+    const settle = createRun(app, {
+      kind: "item-settle", userId, spaceId: personalSpaceId(userId),
+      title: cs.length ? `看看哪些事项已经办了（${cs.length}）` : `到期前看一眼（${due.length}）`,
+      input: cs.length
+        ? { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) }
+        : { expiring: due.map((d) => d.item.id), task: expiringTask(app, due) },
+    });
+    if (userId === OWNER) out.settle = settle.id;
+    else out.members = { ...out.members, [userId]: settle.id };
   }
   return out;
 }
 
 /** Whose items an item-settle run looks at, for its task: nothing for the owner's own. */
-function itemsOfNote(ctx: RunContext) {
-  const user = runUser(ctx.app, ctx.run.id);
+function itemsOfNote(ctx: RunContext, user: string) {
   if (user === OWNER) return "";
   const name = nameForOthers(ctx.app, user);
   return `\n\n这些是 ${name} 的事项：下面说的“本人”是 ${name}（聊天里标“（本人）”的发言人）。只按 ${name} 自己的话和动作判断；结论只记在事项上，不发消息。`;
 }
 
 export async function settleItems(ctx: RunContext) {
+  const userId = runUser(ctx.app, ctx.run.id), space = ctx.run.spaceId ?? personalSpaceId(userId);
+  requirePerm(ctx.app, userId, "space.read", space);
   if (typeof ctx.run.input.situationTeaching === "string") {
     const { findItem } = await import("../../../context/items/store.ts");
     const { teachingTask } = await import("../../../loops/situations/teaching.ts");
     const item = findItem(ctx.app, ctx.run.input.situationTeaching);
-    const task = item?.userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
+    const task = item?.userId === userId && userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
     if (!item || !task) return { quiet: true };
-    const known = await itemRunContext(ctx.app, [item.id], OWNER, null);
+    const known = await itemRunContext(ctx.app, [item.id], userId, null);
     const r = await agent(ctx, ITEM_ROLE, item.spaceId, known ? `${task}\n\n${known}` : task, null);
     return { ...quietOf(ctx, r.text), quiet: true };
   }
@@ -105,13 +110,13 @@ export async function settleItems(ctx: RunContext) {
   if (expiring?.length) {
     const { markExpiryReviewed } = await import("../../../context/items/changes/expiry.ts");
     for (const id of expiring) markExpiryReviewed(ctx.app, id, ctx.run.id);
-    const known = await itemRunContext(ctx.app, expiring, runUser(ctx.app, ctx.run.id), null);
-    const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。${itemsOfNote(ctx)}\n\n${String(ctx.run.input.task ?? "")}${known ? `\n\n${known}` : ""}`, null);
+    const known = await itemRunContext(ctx.app, expiring, userId, null);
+    const r = await agent(ctx, ITEM_ROLE, space, `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。${itemsOfNote(ctx, userId)}\n\n${String(ctx.run.input.task ?? "")}${known ? `\n\n${known}` : ""}`, null);
     return { ...quietOf(ctx, r.text), quiet: true, reviewed: expiring.length };
   }
   const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number; findings?: string[] }[] };
-  const known = await itemRunContext(ctx.app, checks.map((c) => c.id), runUser(ctx.app, ctx.run.id), null);
-  const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `这些事项还开着，之后有了可能说明它已经办了的动静：${itemsOfNote(ctx)}\n\n${task}${known ? `\n\n${known}` : ""}`, null);
+  const known = await itemRunContext(ctx.app, checks.map((c) => c.id), userId, null);
+  const r = await agent(ctx, ITEM_ROLE, space, `这些事项还开着，之后有了可能说明它已经办了的动静：${itemsOfNote(ctx, userId)}\n\n${task}${known ? `\n\n${known}` : ""}`, null);
   // Judged once: the same lines and findings do not come back; a later reply of the owner's does. What
   // this run corrected of them is its own judgment, not new evidence.
   const { markChecked } = await import("../../../context/items/changes/expiry.ts");
@@ -176,6 +181,7 @@ export async function sendItemDigests(app: App, opts: { except?: string[] } = {}
 
 export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies, deferredAsks }: HeartbeatHooks) {
   const app = ctx.app;
+  const { userId, spaceId } = requireHostJob(app, ctx.run);
   // These chores do not depend on fresh material or on the heartbeat’s model gate.
   const at = new Date();
   offerDeadlineChecks(app, at);
@@ -236,12 +242,14 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   // 2. Watches and waits only need attention when new material arrived.
   const last = one<{ value: string }>(app.db, "select value from kv where key = 'heartbeat_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();
   const started = now();
+  const spaces = personalContextSpaces(app, userId);
   let fresh = all<{ id: string; space_id: string; uri: string; title: string; kind: string }>(
     app.db,
-    "select id, space_id, uri, title, kind from sources where updated_at > ? and deleted_at is null and kind in ('chat','doc','note','web') order by updated_at desc limit 60",
-    last,
+    `select id, space_id, uri, title, kind from sources where updated_at > ? and deleted_at is null and kind in ('chat','doc','note','web')
+       and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc limit 60`,
+    last, userId,
   );
-  const watching = listItems(app, { status: "active" }).filter((i) => i.kind === "watch" || i.kind === "waiting");
+  const watching = listItems(app, { status: "active", userId }).filter((i) => i.kind === "watch" || i.kind === "waiting");
   run(app.db, "insert into kv(key,value) values('heartbeat_at', ?) on conflict(key) do update set value = excluded.value", started);
   // 3. The agent takes minutes and nearly always finds nothing to tell: the decision model screens the
   // new material first (heartbeat-gate.ts). What it screened out is looked at in the next sweep.
@@ -257,7 +265,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
     ctx.event("status", { text: `这次连同之前预筛跳过的 ${handed.length} 份材料一起看${handed.length < sweep.length ? `（还有 ${sweep.length - handed.length} 份下次看）` : ""}` });
   }
   if (!fresh.length || !watching.length) return { quiet: true, reminders: due.length, summary: due.length ? `发送了 ${due.length} 条提醒` : "没有新动静" };
-  const sent = all<{ at: string; title: string }>(app.db, "select at, title from notifications where at > ? order by at", last);
+  const sent = all<{ at: string; title: string }>(app.db, "select at, title from notifications where at > ? and user_id=? order by at", last, userId);
   const reactions = outcomeLine(outcomeStats(app, { sender: "heartbeat" }));
   if (!sweep.length) {
     const extra: Record<string, string> = reactions ? { "本人对以往巡检提醒的反应": reactions } : {};
@@ -290,7 +298,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   ]
     .filter(Boolean)
     .join("\n\n");
-  const r = await agent(ctx, "heartbeat", "personal", task, null);
+  const r = await agent(ctx, "heartbeat", spaceId, task, spaces, spaces);
   if (sweep.length) gate.swept(app, handed, ctx.run.id);
   return { ...quietOf(ctx, r.text), reminders: due.length };
 }
@@ -310,13 +318,15 @@ export const DREAM_STOCK_BATCH = 80;
  * where the walk stands. The place is kept in kv dream_stock_cursor; after the newest it starts over.
  */
 export function dreamStockBatch(app: App, since: string, limit = DREAM_STOCK_BATCH) {
+  const { userId } = hostAccount(app);
   const cursor = one<{ value: string }>(app.db, "select value from kv where key = 'dream_stock_cursor'")?.value ?? "";
   const next = (after: string) => {
     const [at = "", id = ""] = after ? after.split("|") : [];
     return all<{ id: string; created_at: string }>(
       app.db,
-      "select id, created_at from memories where status = 'active' and updated_at <= ? and (created_at > ? or (created_at = ? and id > ?)) order by created_at, id limit ?",
-      since,
+      `select id, created_at from memories where status = 'active' and updated_at <= ? and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)
+         and (created_at > ? or (created_at = ? and id > ?)) order by created_at, id limit ?`,
+      since, userId,
       at,
       at,
       id,
@@ -325,7 +335,7 @@ export function dreamStockBatch(app: App, since: string, limit = DREAM_STOCK_BAT
   };
   let rows = next(cursor);
   if (!rows.length && cursor) rows = next("");
-  const total = one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and updated_at <= ?", since)!.n;
+  const total = one<{ n: number }>(app.db, `select count(*) n from memories where status = 'active' and updated_at <= ? and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)`, since, userId)!.n;
   const last = rows.at(-1);
   if (last) run(app.db, "insert into kv(key,value) values('dream_stock_cursor', ?) on conflict(key) do update set value = excluded.value", `${last.created_at}|${last.id}`);
   return { ids: rows.map((r) => r.id), total };
@@ -333,6 +343,8 @@ export function dreamStockBatch(app: App, since: string, limit = DREAM_STOCK_BAT
 
 export async function dream(ctx: RunContext) {
   const app = ctx.app;
+  const { userId } = requireHostJob(app, ctx.run);
+  const spaces = personalContextSpaces(app, userId);
   const saved = ctx.run.output.dreamPreparation as { task: string; consolidate: ReturnType<typeof dreamFolders> } | undefined;
   if (saved) return finishDream(ctx, saved.task, saved.consolidate);
   const since = dreamSince(app);
@@ -340,26 +352,23 @@ export async function dream(ctx: RunContext) {
   const startedAt = now();
   const mems = all<{ id: string; space_id: string; kind: string; subject: string; content: string; status: string }>(
     app.db,
-    "select id, space_id, kind, subject, content, status from memories where updated_at > ? order by updated_at desc limit 80",
-    since,
+    `select id, space_id, kind, subject, content, status from memories where updated_at > ? and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc limit 80`,
+    since, userId,
   );
   const items = all<{ id: string; space_id: string; kind: string; title: string; status: string; remind_at: string | null; due_at: string | null }>(
     app.db,
-    `select id, space_id, kind, title, status, remind_at, due_at from items where updated_at > ? or (status in ('open','waiting','snoozed') and coalesce(${UTC("due_at")}, ${UTC("remind_at")}, '9999') < ?) order by updated_at desc limit 80`,
-    since,
+    `select id, space_id, kind, title, status, remind_at, due_at from items where user_id=? and
+       (updated_at > ? or (status in ('open','waiting','snoozed') and coalesce(${UTC("due_at")}, ${UTC("remind_at")}, '9999') < ?)) order by updated_at desc limit 80`,
+    userId, since,
     now(),
   );
-  const runs = all<{ kind: string; title: string; status: string; error: string | null }>(app.db, "select kind, title, status, error from runs where created_at > ? and kind != 'dream' order by created_at desc limit 40", since);
+  const runs = all<{ kind: string; title: string; status: string; error: string | null }>(app.db, "select kind, title, status, error from runs where created_at > ? and kind != 'dream' and coalesce(beneficiary_id,user_id,?)=? order by created_at desc limit 40", since, userId, userId);
   // What the user said since last time: a second pass for plans and promises the live turn missed.
-  const said = all<{ id: string; conversation_id: string; text: string; created_at: string }>(
-    app.db,
-    "select id, conversation_id, text, created_at from messages where role = 'user' and created_at > ? order by created_at desc limit 60",
-    since,
-  ).reverse();
+  const said = recentUserMessages(app, userId, since, 60).reverse();
   const gaps = shortcomings(app, { since });
   const merge = digestMergeText(app);
-  const dreamUser = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? OWNER;
-  const consolidate = dreamFolders(app, scopeFor(app, dreamUser, Array.isArray(ctx.run.input.spaces) ? ctx.run.input.spaces as string[] : null));
+  const requested = ctx.run.input.spaces;
+  const consolidate = dreamFolders(app, Array.isArray(requested) ? spaces.filter(id => requested.includes(id)) : spaces);
   // Older memories, space candidates and the 关注's material are no reason on their own to wake the
   // dreamer: on a day nothing new happened it is not started, and the walk through the store stays put.
   const pressing = hasShortcomings(gaps) || !!merge || consolidate.length > 0;
@@ -371,7 +380,7 @@ export async function dream(ctx: RunContext) {
   if (scheduled && !overdue && !pressing && mems.length < gate.minMemories && said.length < gate.minSaid)
     return { quiet: true, summary: `自上次整理（${localStamp(since, app.config.timezone)}）以来变化不多：${mems.length} 条记忆、${items.length} 个事项、本人说了 ${said.length} 句，攒到 ${gate.minMemories} 条记忆或 ${gate.minSaid} 句话、或满 ${gate.maxWaitDays} 天再整理` };
   run(app.db, "insert into kv(key,value) values('dream_at', ?) on conflict(key) do update set value = excluded.value", startedAt);
-  const candidates = relationCandidates(app);
+  const candidates = relationCandidates(app).filter(p => spaces.includes(p.a) && spaces.includes(p.b));
   // Nightly replay's evidence: memories that helped (keep them when merging), digest-written experience that misleads.
   const replayed = replayDreamText(app, mems.map((m) => m.id));
   const pairs = sameTopicPairs(app, mems.filter((m) => m.status === "active").map((m) => m.id));
@@ -383,7 +392,7 @@ export async function dream(ctx: RunContext) {
   // material for proposals to the owner, read against what the owner works on these weeks.
   const { workStateBrief } = await import("../../../context/work/work-state.ts");
   const proactive = (await import("../../../loops/chat/proactive.ts")).dreamMaterial(app, since, workStateBrief(app, 1500));
-  const relations = listSpaces(app).flatMap((s) => relatedSpaces(app, s.id).filter((r) => s.id < r.space).map((r) => `- ${s.id} ↔ ${r.space}${r.note ? `：${r.note}` : ""}`));
+  const relations = listSpaces(app).filter(s => spaces.includes(s.id)).flatMap((s) => relatedSpaces(app, s.id).filter((r) => s.id < r.space && spaces.includes(r.space)).map((r) => `- ${s.id} ↔ ${r.space}${r.note ? `：${r.note}` : ""}`));
   const task = [
     `上次整理：${since}`,
     `有变化的记忆（${mems.length}）：\n${mems.map((m) => `- ${m.id} [${m.space_id}/${m.kind}/${m.status}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 160)}`).join("\n")}`,
@@ -427,7 +436,9 @@ ${shortcomingsText(gaps)}
 
 async function finishDream(ctx: RunContext, task: string, consolidate: ReturnType<typeof dreamFolders>) {
   const app = ctx.app;
-  const r = await agent(ctx, "dreamer", ctx.run.spaceId ?? "personal", task, null);
+  const { userId, spaceId } = requireHostJob(app, ctx.run);
+  const spaces = personalContextSpaces(app, userId);
+  const r = await agent(ctx, "dreamer", spaceId, task, spaces, spaces);
   if (ctx.signal.aborted) throw new Error("CANCELLED");
   const drafts = markDreamFolders(app, consolidate, ctx.run.id);
   // The report is its last message; the narration before it was progress.
@@ -440,19 +451,20 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
   // The weekly report is the same role on the week's material (agents/weekly-report.ts).
   if ((ctx.run.input as { mode?: string }).mode === "weekly") return (await import("../../../loops/supervise/weekly-report.ts")).weeklyReport(ctx);
   const app = ctx.app;
+  const { userId, spaceId } = requireHostJob(app, ctx.run);
   const until = now();
   const since = one<{ value: string }>(app.db, "select value from kv where key = 'brief_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();
-  const items = listItems(app, { status: "active" });
+  const items = listItems(app, { status: "active", userId });
   const fresh = all<{ id: string; space_id: string; uri: string; title: string; kind: string }>(
     app.db,
     // Pages the nightly reading brought from mapped knowledge bases are backlog, not changes: one line below says how many.
-    `select id, space_id, uri, title, kind from sources where updated_at > ? and deleted_at is null and kind not in ('code', 'conversation')
+    `select id, space_id, uri, title, kind from sources where updated_at > ? and deleted_at is null and kind not in ('code', 'conversation') and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)
        and not (captured_at > ? and coalesce(json_extract(meta, '$.wikiSpaceId'), '') in (select id from wiki_spaces where status = 'mapped' and discovered_at is not null))
        order by updated_at desc limit 60`,
-    since,
+    since, userId,
     since,
   );
-  const runs = all<{ id: string; kind: string; title: string; status: string }>(app.db, "select id, kind, title, status from runs where finished_at > ? and kind in ('code','wiki-plan','wiki-write','ingest') order by finished_at desc limit 30", since);
+  const runs = all<{ id: string; kind: string; title: string; status: string }>(app.db, "select id, kind, title, status from runs where finished_at > ? and coalesce(beneficiary_id,user_id,?)=? and kind in ('code','wiki-plan','wiki-write','ingest') order by finished_at desc limit 30", since, userId, userId);
   const exploration = studyBrief(app, since, until);
   // What the owner is working on these weeks (work-state.ts): the brief prepares the next step of each line where it can.
   const { workStateBrief } = await import("../../../context/work/work-state.ts");
@@ -482,13 +494,14 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
   ]
     .filter(Boolean)
     .join("\n\n");
-  const r = await agent(ctx, "brief", "personal", task, null, undefined, merged ? ["notify"] : undefined);
+  const spaces = personalContextSpaces(app, userId);
+  const r = await agent(ctx, "brief", spaceId, task, spaces, spaces, merged ? ["notify"] : undefined);
   run(app.db, "insert into kv(key,value) values('brief_at', ?) on conflict(key) do update set value = excluded.value", until);
   if (!merged) return { summary: r.text.trim() };
   const text = replyOf(r).trim();
   const { attachBrief, todayTitle } = await import("../../../context/items/today.ts");
   const where = await attachBrief(app, text);
   // The morning's card was answered before the brief was done: it goes out as it did before 今天.
-  if (where === "late" && text) notify(app, { title: `简报 · ${todayTitle(app).replace(/^今天 · /, "")}`, body: truncate(text, 1500), runId: ctx.run.id, agentInitiated: true });
+  if (where === "late" && text) notify(app, { userId, title: `简报 · ${todayTitle(app).replace(/^今天 · /, "")}`, body: truncate(text, 1500), runId: ctx.run.id, agentInitiated: true });
   return { summary: text, today: where };
 }

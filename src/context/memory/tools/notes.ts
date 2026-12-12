@@ -6,6 +6,7 @@ import { logRejection, formatProblems, similarMemories, checkMemory, markReviewe
 import { HttpError, truncate, now } from "../../../core/util.ts";
 import { normalizeFolder, folderProblems, ensureFolder, moveMemories, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../../core/users.ts";
 import { remember, getMemory, supersede, retract } from "../store.ts";
 import { relatedIds } from "../../../core/spaces.ts";
@@ -138,12 +139,14 @@ export function registerMemoryTools() {
     handler: (ctx, a) => {
       if (ctx.role !== "note-reviewer") throw new HttpError(403, "只有 note-reviewer 能交标注复核结果");
       const reviewer = provenance(ctx);
+      const userId = beneficiaryFor(ctx);
       const by = [reviewer.agentProfile, reviewer.model].filter(Boolean).join(" · ") || "agent";
       return a.verdicts.map((v) => {
         try {
           const n = one<{ by: string; status: string; space_id: string; source_id: string }>(ctx.app.db,
-            "select n.by, n.status, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ?", v.note_id);
-          if (!n) return `${v.note_id} 不存在，跳过`;
+            "select n.by, n.status, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ? and s.deleted_at is null", v.note_id);
+          if (!n || !can(ctx.app, userId, "sources.edit", { kind: "source", id: n.source_id }))
+            return `${v.note_id} 不存在或不可用，跳过`;
           inScope(ctx, n.space_id, "材料标注", "sources.edit");
           if (n.by === "owner" || n.status !== "pending") return `${v.note_id} 本人标的或已不是待复核状态，跳过`;
           run(ctx.app.db, `update source_notes set status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,

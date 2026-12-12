@@ -1,3 +1,4 @@
+import { requireCodeUser } from "../review-decisions.ts";
 import { previousLessonMaterial } from "../code-lessons.ts";
 import type { App } from "../../../core/app.ts";
 import { citeFinding } from "../../../context/sources/links/cite-anchors.ts";
@@ -16,12 +17,12 @@ import {
 import { runRole, type Actor } from "../../../kernel/agent/run/runner.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { thirdFixText, workRootOf, workTitle } from "../tasks/code-tasks.ts";
-import { createRun, getRun, registerHandler, reviveReviewedRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser, registerHandler, reviveReviewedRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { replyOf } from "../../../kernel/agent/types.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 import { type Out, type RoundContext, chainOf, roundOf, reviewContext, splitChangePoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
-import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate } from "./decisions.ts";
+import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate, guardReviewAnswer } from "./decisions.ts";
 
 export { type RoundContext, codeRunOf, reviewContext, splitChangePoints, requestSplit, currentPoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
 export { askPlan, REVIEW_RETRY_DELAY_MS, setReviewRetryDelayForTests, conclusionText, reviewDigest, type ReviewConclusion, askDone, askConfirm } from "./decisions.ts";
@@ -237,12 +238,12 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   if (ask) setRunOutput(app, run.id, { reviewAskId: ask.id });
   else {
     const { workForChild } = await import("../../../context/work/agent-work.ts");
-    const work = workForChild(app, run);
+    const work = chain?.separate ? null : workForChild(app, run);
     // Told by someone else already — the item's flow shows it on its stage card, the assistant that
     // asked reports it in its conversation — it only goes into the web's list.
     const relayed = others && (!!chain || await flowTakesResult(app, input.itemId));
     notify(app, {
-      title,
+      title, userId: runUser(app, run.id),
       body: digest,
       link: `#/runs/${run.id}`,
       runId: run.id,
@@ -354,7 +355,7 @@ async function onPlanAnswer(app: App, ask: Ask, ctx: { codeRunId: string; tiers:
   }
   if (chain) setChainAwaitingUser(app, chain, false);
   setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: ask.choice === null ? ask.answer ?? undefined : undefined }, parentId: run.id });
+  createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: ask.choice === null ? ask.answer ?? undefined : undefined }, parentId: run.id, userId: runUser(app, run.id) });
 }
 
 async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels: string[] }) {
@@ -377,14 +378,15 @@ async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; 
   queueNextCodeRound(app, chain, task, { manual: true, resumeSessionId: (run.output as Out).coderSessionId });
 }
 
-registerAskHandler("review-plan", (app, ask, ctx) => onPlanAnswer(app, ask, ctx as { codeRunId: string; tiers: string[] }));
-registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }));
-registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }));
-registerAskHandler("review-escalation",(app, ask, ctx) => onEscalationAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }));
+registerAskHandler("review-plan", (app, ask, ctx) => onPlanAnswer(app, ask, ctx as { codeRunId: string; tiers: string[] }), guardReviewAnswer);
+registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }), guardReviewAnswer);
+registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), guardReviewAnswer);
+registerAskHandler("review-escalation",(app, ask, ctx) => onEscalationAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), guardReviewAnswer);
 
 // A confirmed plan reviews in a run of its own; the coding run it reviews keeps the results.
 registerHandler("review", async (ctx) => {
   const { codeRunId, note, splitOnly, revise, only, execution } = ctx.run.input as { codeRunId: string; note?: string; splitOnly?: boolean; revise?: boolean; only?: string[]; execution?: Execution };
+  requireCodeUser(ctx.app, getRun(ctx.app, codeRunId), runUser(ctx.app, ctx.run.id));
   if (splitOnly) {
     await splitChangePoints(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, revise, execution });
     return { changePoints: true };

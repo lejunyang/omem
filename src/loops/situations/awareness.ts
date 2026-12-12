@@ -7,11 +7,8 @@ import { getContext } from "../intake/listen.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { closeDueSituations, deliverSituation, listSituations, touchSituation, type SituationInstance } from "./instances.ts";
 
-/** Same attribution as ownerMoves: synthetic instructions, wakes and other speakers are not the owner's words. */
-export const OWNER_WORDS = `m.role='user' and coalesce(json_extract(m.meta,'$.userId'),'owner')=c.user_id
-  and json_extract(m.meta,'$.speaker') is null and json_extract(m.meta,'$.asker') is null and json_extract(m.meta,'$.wake') is null
-  and json_extract(m.meta,'$.command') is null and json_extract(m.meta,'$.agentReport') is null and json_extract(m.meta,'$.codeResult') is null and json_extract(m.meta,'$.itemStepApproval') is null
-  and json_extract(m.meta,'$.fromAsk') is null and json_extract(m.meta,'$.submission') is null`;
+import { OWNER_WORDS } from "../../kernel/identity/personal-context.ts";
+export { OWNER_WORDS };
 
 /** The heading other runs see the follow-ups going on under (runner.ts and sessions.ts look for it). */
 export const ACTIVE_FOLLOWS = "# 正在进行的跟进\n";

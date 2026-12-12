@@ -172,6 +172,23 @@ export function archiveEvidenceFor(app: App, ids: string[]): Map<string, Evidenc
   }
   return out;
 }
+/** Keep the full fingerprint for the nightly sweep, but only show the model
+ * the clues that belong to spaces it may read in this run. */
+export function visibleEvidence(e: Evidence, spaces: string[] | null) {
+  if (!spaces) return e;
+  const visible = new Set(spaces);
+  const result: Evidence = { ...e };
+  if (e.wiki?.kbSpace && !visible.has(e.wiki.kbSpace)) {
+    const { kbSpace, ...own } = e.wiki;
+    result.wiki = own;
+  }
+  if (e.belongsTo && !visible.has(e.belongsTo.space)) delete result.belongsTo;
+  if (e.siblings) result.siblings = e.siblings.filter(s => visible.has(s.space));
+  if (e.citedBy) result.citedBy = e.citedBy.filter(s => visible.has(s.space));
+  if (e.linkedIn) result.linkedIn = e.linkedIn.filter(s => s.space && visible.has(s.space));
+  return result;
+}
+
 export function archiveEvidence(app: App, id: string): Evidence {
   return archiveEvidenceFor(app, [id]).get(id)!;
 }

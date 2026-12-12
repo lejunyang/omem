@@ -1,10 +1,11 @@
+import { precedingMessages, type HistoryMessage as Message } from "../study-user.ts";
 import { attachmentText } from "../../../kernel/agent/run/attachments.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile, type ReplayAxis } from "../../../core/config.ts";
 import { modelFamily } from "../../../kernel/agent/backends/families.ts";
 import { all, one } from "../../../core/db.ts";
 import { userName } from "../../../core/users.ts";
-import { json, truncate, localStamp } from "../../../core/util.ts";
+import { json } from "../../../core/util.ts";
 import { backendAvailable } from "../../../kernel/agent/backends/availability.ts";
 import { sourceOf } from "../../../kernel/agent/backends/capacity.ts";
 import { normalizeModel } from "../../../kernel/agent/backends/models.ts";
@@ -82,7 +83,7 @@ export type Question = {
 };
 
 /** A past run as a question to replay; null when it is not one (a wake-up, a coordination turn, a group batch…). */
-export function questionOf(app: App, r: RunRow): Question | null {
+export function questionOf(app: App, r: RunRow, userId?: string): Question | null {
   const input = json<Record<string, any>>(r.input, {});
   const output = json<Record<string, any>>(r.output, {});
   if (input.coordinate || input.wake || input.handoff || input.consultOf !== undefined || input.silent || input.meeting) return null;
@@ -90,9 +91,9 @@ export function questionOf(app: App, r: RunRow): Question | null {
   if (r.kind === "ask") {
     const ids: string[] = input.messageIds ?? (input.messageId ? [input.messageId] : []);
     if (!ids.length || !input.conversationId) return null;
-    type Message = { role: string; text: string; meta: string; created_at: string };
     const userMessage = (m: Message) => {
       const meta = json<Record<string, unknown>>(m.meta, {});
+      if (userId && typeof meta.userId === "string" && userId !== meta.userId) return false;
       return m.role === "user" && !meta.wake && !meta.command && !meta.itemStepApproval && typeof meta.speaker !== "string";
     };
     const speaker = (m: Message) => {
@@ -107,20 +108,7 @@ export function questionOf(app: App, r: RunRow): Question | null {
     const steered = Array.isArray(output.steered) ? output.steered : [];
     const msgs = steered.length ? all<Message>(app.db, "select role, text, meta, created_at from messages where conversation_id = ? and id in (select value from json_each(?)) order by created_at, rowid", input.conversationId, JSON.stringify([...ids, ...steered])).filter(userMessage) : initial;
     const asOf = msgs[0].created_at;
-    const before = all<Message>(
-      app.db,
-      "select role, text, meta, created_at from messages where conversation_id = ? and created_at < ? and json_extract(meta, '$.command') is null order by created_at desc, rowid desc limit ?",
-      input.conversationId, asOf, CONTEXT_TURNS * 2,
-    );
-    const context: string[] = [];
-    let left = 32_000;
-    for (const m of before) {
-      const label = `${speaker(m)}（${localStamp(m.created_at, app.config.timezone)}）：`;
-      const text = textOf(m);
-      if (left <= label.length + 1) break;
-      context.unshift(label + truncate(text, left - label.length - 1));
-      left -= context[0].length + 1;
-    }
+    const context = precedingMessages(app, input.conversationId, asOf, CONTEXT_TURNS, userId, speaker, textOf);
     const reply = one<{ text: string; created_at: string }>(app.db, "select text, created_at from messages where run_id = ? and conversation_id = ? and role = 'assistant' and coalesce(json_extract(meta, '$.interim'), 0) = 0 order by created_at desc, rowid desc limit 1", r.id, input.conversationId);
     const answer = String(output.answer ?? reply?.text ?? "");
     const answerAt = reply?.created_at ?? r.finished_at ?? undefined;
@@ -134,7 +122,7 @@ export function questionOf(app: App, r: RunRow): Question | null {
     return {
       run: r, kind: "ask", spec: null, spaceId: r.space_id ?? "personal", asOf, asker,
       question: msgs.map((m) => mixed ? `${speaker(m)}：${textOf(m)}` : textOf(m)).join("\n"), answer, answerAt, conversationId: input.conversationId,
-      context: context.join("\n"), reaction: { said: after?.role === "user" ? after.text : undefined, emoji },
+      context, reaction: { said: after?.role === "user" ? after.text : undefined, emoji },
     };
   }
   if (r.kind === "agent") {

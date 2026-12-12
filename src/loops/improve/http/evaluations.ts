@@ -20,11 +20,11 @@ export async function registerEvaluationRoutes(server: FastifyInstance, app: App
   server.post("/api/replays/run", async (req) => {
     const { REPLAY_AXES } = await import("../../../core/config.ts");
     const b = q(z.object({ runId: z.string().regex(/^r[0-9a-z]{6,40}$/).optional(), axis: z.enum(REPLAY_AXES).optional() }), req.body ?? {});
-    return (await import("../replay.ts")).scheduleReplays(app, b);
+    return (await import("../replay.ts")).scheduleReplays(app, b, who(req));
   });
   server.post("/api/replay-effects/:id/:action", async (req) => {
     const p = q(z.object({ id: z.string().regex(/^re[0-9a-z]{6,40}$/), action: z.enum(["adopt", "ignore"]) }), req.params);
-    return (await import("../replay.ts")).resolveEffect(app, p.id, p.action);
+    return (await import("../replay.ts")).resolveEffect(app, p.id, p.action, who(req));
   });
   // The evaluation set (src/evals, docs/v2/loops/evals.md): the owner's cases, evaluations of them under
   // one or more configurations, and the retrieval measure on their evidence. All the owner's.

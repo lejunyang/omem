@@ -2,8 +2,16 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-12
+updated: 2026-12-13
 ---
+
+## 2026-12-13：谁来给空间里的材料归档、补写问法？
+
+空间主人负责。成员的材料不再并入本人的归档队列，模型只看本次可读的旁证。跨空间迁移旧页面仍由本机账号统一办理。
+
+## 2026-12-13：点了卡片，后续任务算谁的？
+
+点击人只负责给出选择。会话和后台任务沿用原账号。成员接手的任务不带本人的规则原话或上一轮临时借用的工具。借用登录时发的卡不能接着办，排队后撤权也会停。见 [第三期运行归属](../../../docs/v2/restructure/identity.md)。
 
 ## 2026-12-12：远程页可以打开 Android 设备
 
@@ -51,8 +59,29 @@ Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHom
 - **依赖方向**（`scripts/structure-layers.ts`、`test/structure/layers.test.ts`）：`RULES` 给 `src` 下每个文件定层和模块；下层引入上层、环节之间或适配之间直接引入，按模块对计数，只减不增。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`，没有归属的文件报错。
 - **体量和写死的东西**（`scripts/structure-inventory.ts`、`test/structure/inventory.test.ts`）：目录直接文件数上限 25、源文件上限 800 行、`OWNER` 标识符总数、渠道之外引入渠道实现的文件清单，都带基线。
 - **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。
-- **成员发起的运行归谁？** 单页写作、手动巡检和整理记忆按请求人归属，`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
-- **“本人”的盘点**（`docs/v2/restructure/owner.md`、`scripts/owner-inventory.ts`）：`OWNER` 的每处引用分成缺省用户、直接传本人、决定权与实例管理、资源主人、收件人、额度六类，逐条列出全部缺省和后台任务里的直接传参；只给本人的 262 条接口规则逐条分成管理员、资源主人、可放开。只有盘点，运行代码没动。
+- **为谁做、用谁的登录和 AI 账号？** 第 280 版用 `runs.beneficiary_id`、`identity_id`、`payer_id` 分开记，原用户仍在 `user_id`。换人须有本轮授权，重启不会恢复旧授权。付费人跟随主模型账号，远端代跑留空。升级与重排见 `test/kernel/run-subjects.test.ts`。
+- **等消息的规则算谁的？** 本机账号负责等消息、延时和等群里回应。规则换空间后旧等待停止。成员自己的关注调用预查时，命令也按这位成员的权限检查。
+- **规则转交的工作算谁的？** 替成员做时，档案、编码和评审归成员。只借登录时归本人。转交档案时不把本人的原任务、完全访问权限和临时指定的 AI 交给成员。验收见 `test/kernel/delegated-identities.test.ts`。
+- **谁能决定是否继续评审或应用？** 交办用户仍须能访问相关空间。普通交办查编码权限，只改样式的交办查原仓库的样式授权。原任务和新任务分属两个人时，编码报告留在交办用户的会话。见 `test/kernel/decisions.test.ts` 和 `test/kernel/code-identities.test.ts`。
+- **谁能批准这次交办？** 规则替成员交办，成员在本次授权期间能批准。换过身份再换回来，旧卡也已失效。多人提问保存发卡时的名单，网页答卡和延迟执行时再查权限。多位管理者共用一条提问，其他收件人从第 281 版起按用户建索引（`src/kernel/asks/recipients.ts`）。
+- **成员发起的运行归谁？** 单页写作、手动巡检、整理记忆和同步目录按请求人归属。切分支和换目录会先检查能否编辑材料，同步后的巡检另查 Wiki 写入权（`test/kernel/space-sync-identities.test.ts`）。`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
+- **同一群有几份副本，附件写到哪里？** 写回采集时的那一份。本人采集不会把成员的个人副本搬进团队。私聊指令还要核对原登录，访客只读仍然开放的空间，知识库建议由本人的全库任务提交。
+- **谁接着处理群里的问题？** “有人找你”按收件人回查。成员自己关注的群由成员的会话接着看，撤权后不能再跟进。整理经验只用本人的关注，提交前重查当前空间。
+- **成员写的页面由谁抽检？** 全库抽检和改写用本机账号，记录保留原作者。核对中途有人改页或换了定级，旧结论不会覆盖新版本。见 `test/kernel/identity/quality-audit.test.ts`。
+- **同一个项目里，谁的交办会进我的周报？** 近况和周报按受益人挑编码交办，流程看事项归属。巡检和夜间整理也只带自己的提醒和发言。见 `test/kernel/identity/personal-schedules.test.ts`。
+- **整理旧材料时谁能接着做？** 只有发起人能查看、调速、暂停或继续任务。每批重新核对空间和材料权限，补读和失败提醒仍归发起人。见 `test/kernel/digest-identities.test.ts`。
+- **成员的标注和记忆谁来维护？** 定时任务按空间主人排队，手动整理目录用发起人的权限。标注送审后收回材料权限，原结论不能再写入。见 `test/kernel/maintenance-identities.test.ts`。
+- **另一台设备拉到多人提问后还能答吗？** 只带回提问历史和收件人索引。待处理的副本仍会取消，原设备答完后再拉能看到结果，撤权后不再列出。见 `test/kernel/peers/pull-complete.test.ts`。
+- **本机命令和另一台设备派来的试验归谁？** 本机直接操作数据目录的命令明确记录本人。试验只接受本人的认证，启动、取结果、取消都要核对归属。令牌客户端仍按登录者处理。
+- **管理员离线，谁能采纳成员的技能？** 空间管理者从通知或待办打开提议，按成员确认的团队版决定。全库交给有 Agent 管理权的人。采纳时复查权限、引用和个人副本的版本。见 `test/kernel/skill-share-review.test.ts`。
+- **本机安装的技能由谁整理？** 手动发起、定时整理和续轮都核对本机账号。团队技能的管理员不能代管本机目录。见 `test/context/skills/organizer-user.test.ts`。
+- **谁能点选复盘题？** 有 Agent 管理权的人可以启动常规批次，点选问题和处理建议只给本人。收题、重答和采纳都检查归属，混合会话遇到成员的轮次就停。见 `test/kernel/study-identities.test.ts`。
+- **成员的 Wiki 谁来维护？** 个人空间的巡检、目录整理和夜间查证用成员的账号。写作和核对都受排队时的范围和当前授权限制，巡检也会过滤受限材料。核对结束前撤权就不发布。见 `test/kernel/wiki-identities.test.ts`。
+- **谁能把角色和档案交给模型？** 合并内置角色和复盘档案都会读到私有内容。只有本人能发起，执行前还要核对运行归属。命令行和网页共用合并任务，通知带运行 ID。验收见 `test/context/profiles/private-jobs.test.ts`。
+- **共享会话里的唤醒归谁？** 只借登录时归本人，为成员做时归设定当时的成员。名额和去重分人算，只有同一用户在同一空间的普通轮次能接收补充消息。换档案不借之前的会话或渠道权限，回传前再查发言权限。验收见 `test/kernel/wake-identities.test.ts`。
+- **谁可以接着原来的工作重试？** 网页重试和编码卡片都以原运行为准。本人代成员点重试，下一轮仍归成员。编码续轮核对原交办和长任务的用户，停用后不能重试。验收见 `test/kernel/retry-identities.test.ts`。
+- **拆批后还归原来的人吗？** 整理按用户和空间合并，超过 40 份后续批和对比任务都保留原用户。事项收尾的进展和到期检查按事项主人排队。验收见 `test/context/sources/import/ingest-queue.test.ts` 和 `test/context/items/item-expiry.test.ts`。
+- **“本人”的盘点** 见 `docs/v2/restructure/owner.md`，包括显式 `OWNER` 的分类和只给本人的 262 条接口规则。搬迁后用 `node scripts/restructure/identity-inventory.ts` 按语句匹配原复核记录，同时查找 SQL、权限函数、个人空间和运行参数里的隐式身份。结果和待复核项见 `docs/v2/restructure/identity.md`。 用 `node scripts/restructure/run-identity-guard.ts` 检查有没有漏传用户的新调用，修复后用 `--update-baseline` 收紧清单。
 - **工具可以写在模块里了**：登记表在 `src/kernel/tools/registry.ts`（`def`、`tools`、`Tool`），空间范围函数在 `src/kernel/tools/scope.ts`；设计模块的 `uidesign_*`、`figma_canvas_*` 共 20 个工具搬到 `src/uidesign/tools/`，行为不变。新工具写在所属模块的 `tools/` 下；旧工具用 `scripts/restructure/move-tools.ts` 搬。`OWNER` 的守卫改成只数使用处，拆文件不影响它。
 - **内置模块能关**：设置 `modules.disabled`（如 `["uidesign"]`）关掉一个内置模块，重启后它的工具不在登记表里（打开数据目录时按启用集合同步，命令行入口也一样），依赖它的模块一起关。模块清单的类型在 `src/kernel/modules/manifest.ts`，全部模块列在 `src/app/module-list.ts`，宿主在 `src/kernel/modules/host.ts`（排序、成环检查、`syncModules`、`extensions`）；工具文件用 `moduleDef("<模块>")`（`src/kernel/tools/registry.ts`）。模块的工具分组和标记写在清单的 `toolGroups`、`toolMarks` 里（`src/uidesign/module.ts`），`src/agents/tool-help.ts` 里不再有设计模块的条目。现在接了设计（`uidesign`）和 Mock（`mocks`，`src/mocks/module.ts`、`src/mocks/tools/`）两个模块，撤的是工具、分组和标记；命令行 `omem modules`、`omem modules disable <id>` / `enable <id>`（`src/app/cli-modules.ts`）；`GET /api/me` 带 `modulesOff`，网页据此隐藏关着的模块的导航项和页面（`web/src/lib/caps.ts` 的 `moduleOn`），没有设置界面。
 - **核心路径改成登记点**：`jobs.ts`、`code.ts`、`code-branch.ts`、`review.ts`、`lark-bot.ts`、`plugins/blocks.ts`、`plugins/sandbox.ts`、`core/spaces.ts` 不再引入设计模块，改为遍历 `extensions(point)`：`agentTurns`、`codeTurnGuards`、`reviewFacts`、`workspaceHolders`、`replyClaims`、`pluginProbe`，空间设置走清单的 `spaceSettings.normalize`（模块关着时改它的键返回 400）。设计模块的处理者在 `src/uidesign/module/hooks.ts`；登记点的类型用 `declare module` 写在走它的路径旁边（`src/loops/coding/extension-points.ts` 等）。`Probe`、`ProbeNode`、`Tokens` 移到 `packages/plugin-sdk/probe.ts`。模块开着时行为不变；从 `hooks.ts` 和 `test/kernel/extension-points.test.ts` 读起。

@@ -5,7 +5,7 @@ import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
 import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./links/duplicates.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx, stmt } from "../../core/db.ts";
+import { all, one, run, tx, withinTx, stmt } from "../../core/db.ts";
 import { HttpError, json, newId, now, sameJson, sha256, sliceLines } from "../../core/util.ts";
 import { terms } from "../search/tokenize.ts";
 import { textIndex, type TextRecord } from "../search/text-index.ts";
@@ -82,6 +82,8 @@ const COLS = "id,space_id,kind,uri,title,mime,hash,meta,captured_at,updated_at,d
 export type UpsertInput = {
   /** Automatic collection; explicit imports leave this unset. */
   archive?: boolean;
+  /** An account-specific capture has already selected a permitted destination. */
+  captureUserId?: string;
   spaceId: string;
   kind: SourceKind;
   uri: string;
@@ -155,7 +157,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
   const chatBefore = existing && !existing.deleted_at && existing.kind === "chat" && input.kind === "chat" && !parsed
     ? (input.previousText !== undefined && sha256(input.previousText.replace(/\r\n?/g, "\n")) === existing.hash ? input.previousText.replace(/\r\n?/g, "\n") : sourceText(app, id))
     : null;
-  tx(app.db, () => {
+  withinTx(app.db, () => {
     const patched = chatBefore !== null && patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
     if (existing) {
       if (!patched) clearIndex(app, id);

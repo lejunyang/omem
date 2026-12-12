@@ -64,6 +64,7 @@ const corePullTables: Table[] = [
   { name: "source_findings", key: ["id"], newer: "updated_at" },
   { name: "profile_facts", key: ["id"], newer: "updated_at" },
   { name: "asks", key: ["id"], newer: "sync_updated_at" },
+  { name: "ask_other_recipients", key: ["user_id", "ask_id"] },
   { name: "ui_views", key: ["id"], local: ["delivered_at"] },
   { name: "ui_pages", key: ["id", "version"] },
   { name: "wiki_questions", key: ["id"], newer: "updated_at" },

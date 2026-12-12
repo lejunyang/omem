@@ -11,6 +11,7 @@ import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../run
 import { REPLAY_AXES, roleNames } from "../../core/config.ts";
 import { desktopControl } from "../../core/tools.ts";
 import { HttpError } from "../../core/util.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
 import { memoryHistory, memoryNow } from "../base/diagnostics/memory-watch.ts";
 import { loopStats, timed } from "../base/diagnostics/loop-monitor.ts";
 import { vectorIndex } from "../../context/search/vectors/vectors.ts";
@@ -582,9 +583,9 @@ export const peerCommands: Record<string, Command> = {
   "digest-status": {
     description: "存量整理任务的进度（分级 / 精读，每个任务做了多少、当前批次）",
     schema: z.object({ all: z.boolean().default(false) }),
-    run: async (app, a) => {
+    run: async (app, a, caller) => {
       const d = await import("../../context/memory/digest.ts");
-      return d.digestStatusText(app, d.listDigestJobs(app, { all: a.all }));
+      return d.digestStatusText(app, d.digestsFor(app, caller?.user ?? hostAccount(app).userId, { all: a.all }));
     },
   },
   "source-levels": {
@@ -646,7 +647,7 @@ export const peerCommands: Record<string, Command> = {
   "replay-run": {
     description: "立即排一次夜间复盘：不带参数按选题规则挑 replay.max 题；run_id 复盘那一次运行（问答或档案运行），axis 指定轴（R1 R2 R3 S1 S2 M1 M2 M3 W1 W2 A1 A2 K1）。没给 replay-judge 选模型时不运行并返回原因",
     schema: z.object({ run_id: z.string().regex(/^r[0-9a-z]{6,40}$/).optional(), axis: z.enum(REPLAY_AXES).optional() }),
-    run: async (app, a) => (await import("../../loops/improve/replay.ts")).scheduleReplays(app, { runId: a.run_id, axis: a.axis }),
+    run: async (app, a, caller) => (await import("../../loops/improve/replay.ts")).scheduleReplays(app, { runId: a.run_id, axis: a.axis }, caller?.user),
   },
   agents: {
     description: "这台机器上的 AI 后端：命令、是否装好、ACP 适配器（npm 包）的已装版本、配置的模型和强度、缓存的探测结果（不启动 Agent）",
@@ -751,16 +752,15 @@ export const peerCommands: Record<string, Command> = {
       return { ok: true, output: tail, restarting: a.restart };
     },
   },
-  // Re-sync a repository/directory space (checks out submodules of omem's own clones first).
   syncSpace: {
     description: "立即同步一个关联目录的空间（会先拉取 omem 克隆仓库的子模块，可能很久）",
     schema: z.object({ space: z.string() }),
-    run: async (app, a) => {
+    run: async (app, a, caller) => {
       const { scheduleSpaceSync } = await import("../agent/jobs.ts");
       const { getSpace } = await import("../../core/spaces.ts");
       const s = getSpace(app, a.space);
       if (!s.rootPath) throw new HttpError(400, "这个空间没有关联目录");
-      const run = scheduleSpaceSync(app, s.id);
+      const run = scheduleSpaceSync(app, s.id, caller?.user ?? hostAccount(app).userId);
       return { runId: run.id, title: run.title };
     },
   },

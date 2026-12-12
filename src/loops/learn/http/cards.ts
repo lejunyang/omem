@@ -2,10 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createRun } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
-import { OWNER } from "../../../core/users.ts";
 import { goalSummary, listGoals, upsertGoal } from "../goals.ts";
 import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../cards.ts";
-import { q } from "../../../kernel/http/request.ts";
+import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerLearningRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------ learning
@@ -45,14 +44,14 @@ export function registerLearningRoutes(server: FastifyInstance, app: App) {
     }
     return { created, skipped };
   });
-  server.get("/api/learn/goals", async () => listGoals(app, { userId: OWNER, status: "all" }).map((g) => goalSummary(app, g)));
+  server.get("/api/learn/goals", async (req) => listGoals(app, { userId: who(req), status: "all" }).map((g) => goalSummary(app, g)));
   server.post("/api/learn/goals", async (req) => {
     const b = q(z.object({ id: z.string().optional(), title: z.string().optional(), detail: z.string().optional(), spaceId: z.string().optional(), dailyNew: z.number().int().optional(), remindAt: z.string().optional(), status: z.enum(["active", "paused", "done"]).optional() }), req.body);
     const { id, ...rest } = b;
-    return upsertGoal(app, id, { ...rest, userId: id ? undefined : OWNER });
+    return upsertGoal(app, id, { ...rest, userId: id ? undefined : who(req) });
   });
   server.post("/api/learn/generate", async (req) => {
     const b = q(z.object({ space: z.string(), sourceIds: z.array(z.string()).min(1), focus: z.string().optional() }), req.body);
-    return createRun(app, { kind: "tutor", spaceId: b.space, title: "生成复习卡片", input: { sourceIds: b.sourceIds, focus: b.focus } });
+    return createRun(app, { kind: "tutor", userId: who(req), spaceId: b.space, title: "生成复习卡片", input: { sourceIds: b.sourceIds, focus: b.focus } });
   });
 }

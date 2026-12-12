@@ -7,7 +7,7 @@ import { chatMessagesOf, type Notification } from "./notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";
 import { refExcerpt } from "../../context/items/work/evidence.ts";
-import { OWNER_WORDS } from "../../loops/situations/awareness.ts";
+import { OWNER_WORDS } from "../identity/personal-context.ts";
 import { chatOfUri } from "../channels/chat-uri.ts";
 
 const RECENT_MS = 4 * 3600_000;

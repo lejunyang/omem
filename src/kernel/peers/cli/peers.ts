@@ -1,3 +1,4 @@
+import { OWNER } from "../../../core/users.ts";
 import { one, requireSqlite, run } from "../../../core/db.ts";
 import { localStamp } from "../../../core/util.ts";
 import { existsSync } from "node:fs";
@@ -258,7 +259,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .option("--label <name>", "令牌标签", "web")
     .action(async (o) => {
       const { localUrls, serviceRunning } = await import("../peers.ts");
-      const { createApiToken, OWNER } = await import("../../../core/users.ts");
+      const { createApiToken } = await import("../../../core/users.ts");
       const app = open();
       const urls = localUrls(app);
       if (!urls.length) {

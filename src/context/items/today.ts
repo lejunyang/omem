@@ -427,7 +427,7 @@ async function settle(app: App, ask: Ask, ctx: Record<string, unknown>) {
     const { resolveEffect } = await import("../../loops/improve/replay.ts");
     for (const id of ctx.effects as string[]) {
       const p = pick(`x_${id}`);
-      if (p) await tryOne("复盘建议", () => { if (resolveEffect(app, id, p === "采纳" ? "adopt" : "ignore").message !== "已经处理过了") count(p === "采纳" ? "采纳" : "忽略"); });
+      if (p) await tryOne("复盘建议", () => { if (resolveEffect(app, id, p === "采纳" ? "adopt" : "ignore", by).message !== "已经处理过了") count(p === "采纳" ? "采纳" : "忽略"); });
     }
   }
   for (const id of (ctx.profiles as string[] | undefined) ?? []) {

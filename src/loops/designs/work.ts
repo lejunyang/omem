@@ -285,7 +285,7 @@ function wakeAssistant(app: App, root: Run, d: Design, chain: CodeChain) {
     title: `编码交办：方案等你确认`,
     input: { conversationId, messageIds: [messageId], handoff: { kind: "design", runId: root.id, workId: root.id, designId: d.id }, denyTools: CODE_HANDOFF_DENY },
     lane: conversationId,
-    parentId: chain.askRunId,
+    parentId: chain.askRunId, userId: runUser(app, root.id),
   });
 }
 

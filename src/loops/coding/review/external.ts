@@ -4,7 +4,7 @@ import type { PeerReviewer } from "../code.ts";
 import { checkBrief, FINDING_FORMAT, reviewFor } from "./review.ts";
 import { loadRole } from "../../../kernel/agent/run/runner.ts";
 import { requireReviewModel } from "../../../kernel/agent/backends/models.ts";
-import { createRun, getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { type Out, fence, roundOf, reviewContext, SPLIT_BRIEF, currentPoints } from "./context.ts";
 
@@ -87,6 +87,6 @@ export function peerSubmitted(app: App, codeRunId: string) {
   const pending = plan.checks.filter((c) => !reviewFor(app, run.id, round, c));
   if (pending.length) return `还差：${pending.join("、")}。`;
   setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  const r = createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id }, parentId: run.id });
+  const r = createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id }, parentId: run.id, userId: runUser(app, run.id) });
   return `评审项都交齐了，已开始汇总（运行 ${r.id}），结论会通知本人。`;
 }

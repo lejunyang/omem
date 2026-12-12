@@ -1,3 +1,4 @@
+import { OWNER } from "../../core/users.ts";
 import { useProcessZone } from "../../core/util.ts";
 import { resolve } from "node:path";
 import type { Command } from "commander";
@@ -59,12 +60,12 @@ export function cliRuntime(program: Command) {
     } catch {}
   }
 
-  async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<Run[] | { runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
+  async function runJob(make: (app: App, userId: string) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<Run[] | { runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
     const local = open();
     const remote = await runningServer(local);
     const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
     const app = booted?.app ?? local;
-    const requested = await make(app);
+    const requested = await make(app, OWNER);
     const created = Array.isArray(requested) ? requested[0] : requested;
     const remaining = Array.isArray(requested) ? requested.slice(1) : [];
     if ("reply" in created && created.reply) {

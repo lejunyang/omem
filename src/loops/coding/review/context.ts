@@ -1,3 +1,4 @@
+import { codeChainFor } from "../tasks/code-chain.ts";
 import { groupItems, policyScope, policyReason } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { lessonsText } from "../code-lessons.ts";
 import type { App } from "../../../core/app.ts";
@@ -47,7 +48,7 @@ export function codeRunOf(app: App, runId: string | null): Run | null {
 
 export const fence = (lang: string, body: string) => "```" + lang + "\n" + body + "\n```";
 export const chainOf = (app: App, r: Run) => {
-  const c = (r.output as Out).codeChain;
+  const c = r.output.codeChain ? codeChainFor(app, r) : null;
   return c ? ((getRun(app, c.askRunId).output.codeChain as CodeChain | undefined) ?? c) : null;
 };
 export const roundOf = (r: Run) => (r.input as { round?: number }).round ?? 1;

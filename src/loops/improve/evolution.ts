@@ -10,6 +10,7 @@ import { isBuiltinRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { saveLesson } from "../coding/code-lessons.ts";
 import { followLinks, followOfRun } from "./evolution-follow.ts";
 import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, shareWhere, type ProposalKind, type SkillShare } from "../../kernel/proposals/proposals.ts";
+import { canReviewShare } from "../../kernel/proposals/share-review.ts";
 import { loadRole } from "../../kernel/agent/run/runner.ts";
 import { findAgentSpec, findSkill } from "../../kernel/agent/prompt/specs.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
@@ -117,8 +118,9 @@ function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?:
       object: { type: "skill", label: "提给团队的技能", name: share.name ?? "", link: p.status === "applied" ? targetLink("skill", share.name ?? "") : null },
       effect: `${userName(app, share.from ?? "")} 自己的技能，提给${shareWhere(app, share.to ?? "*")}：${oneline(share.description ?? "", 200)}`, reason: p.reason || null,
       state: p.status === "pending" ? "pending" : p.status === "applied" ? "applied" : p.status === "expired" ? "expired" : "rejected",
-      actions: p.status === "pending" ? ["adopt", "reject"] : [], daysLeft: p.status === "pending" ? left(p.created_at, PROPOSAL_DAYS) : null,
-      compare: null, runs: p.run_id ? [p.run_id] : [], tally: null, fixed: true,
+      actions: p.status === "pending" && share.to && canReviewShare(app, p.id, share.to, OWNER) ? ["adopt", "reject"] : [],
+      daysLeft: p.status === "pending" ? left(p.created_at, PROPOSAL_DAYS) : null,
+      compare: null, runs: [], tally: null, fixed: true,
     } satisfies EvolutionEntry;
     return {
       // Reviews are who mostly proposes (also the ones whose run is gone); another run's proposal says whose it is.
@@ -274,13 +276,13 @@ export function evolutionDetail(app: App, id: string) {
 }
 
 /** The owner's word on one entry: take it back, adopt it, or decline it — each through what its source already does with that word. */
-export async function actOnEvolution(app: App, id: string, action: "undo" | "adopt" | "reject") {
+export async function actOnEvolution(app: App, id: string, action: "undo" | "adopt" | "reject", by = OWNER) {
   const { entry, source, raw } = entryOf(app, id);
   if (!entry.actions.includes(action)) throw new HttpError(409, "这条现在不能这样处理");
   if (source === "change") {
     const undo = json<{ label: string }[]>(one<{ options: string }>(app.db, "select options from asks where id = ?", raw)!.options, []).findIndex((o) => o.label === "撤回");
-    await answerAsk(app, raw, { choice: undo, by: OWNER });
-  } else if (source === "proposal") action === "adopt" ? applyProposal(app, raw) : rejectProposal(app, raw);
+    await answerAsk(app, raw, { choice: undo, by });
+  } else if (source === "proposal") action === "adopt" ? applyProposal(app, raw, by) : rejectProposal(app, raw, by);
   else if (source === "lesson") {
     const l = one<{ space_id: string; text: string; pattern: string | null; paths: string | null }>(app.db, "select space_id, text, pattern, paths from repo_lessons where id = ?", raw)!;
     saveLesson(app, l.space_id, { id: raw, text: l.text, pattern: l.pattern, paths: l.paths, state: action === "adopt" ? "on" : "off" });

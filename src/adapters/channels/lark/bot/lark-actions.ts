@@ -1,4 +1,6 @@
 import { receive } from "../../../../kernel/agent/session/inbox.ts";
+import { getRun } from "../../../../kernel/agent/runs/read.ts";
+import { cardRunAccount } from "../../../../kernel/identity/run-subjects.ts";
 import type { Execution } from "../../../../kernel/agent/execution.ts";
 import { addMessage, findThread } from "../../../../kernel/agent/session/threads.ts";
 import type { App } from "../../../../core/app.ts";
@@ -397,6 +399,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     const card = buildCard({ title: sent ? "已发送" : "没有发送", color: sent ? "green" : "grey", blocks: [{ markdown: previewOf(p.content) }, ...decidedBlocks(decided)] });
     return { toast: { type: "success", content: choice === "send" ? "已发送" : "已放弃" }, card: rawCard(card) };
   }
+  if (inter.purpose === "agent" && inter.conversationId && !findThread(app, inter.conversationId)) return expiredAgentCard();
   if (!inter.conversationId || !findThread(app, inter.conversationId)) {
     // Standalone item notification card: resolve the item button without an agent turn.
     const itemId = (inter.payload as { itemId?: string }).itemId;
@@ -407,10 +410,11 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     if ((inter.payload as { digest?: boolean }).digest && replay) {
       const [, op, id] = replay;
       if (!((inter.payload as { effectIds?: string[] }).effectIds ?? []).includes(id)) return { toast: { type: "error", content: "按钮与建议不匹配" } };
-      if (operatorUser() !== OWNER) return { toast: { type: "error", content: `只有${nameForOthers(app, OWNER)}可以处理复盘建议` } };
+      const by = operatorUser();
+      if (by !== OWNER) return { toast: { type: "error", content: `只有${nameForOthers(app, OWNER)}可以处理复盘建议` } };
       try {
         const { resolveEffect } = await import("../../../../loops/improve/replay.ts");
-        const r = resolveEffect(app, id, op as "adopt" | "ignore");
+        const r = resolveEffect(app, id, op as "adopt" | "ignore", by);
         return { toast: { type: r.status === "pending" ? "info" : "success", content: r.message } };
       } catch (e) {
         return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
@@ -537,35 +541,62 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     return { card: rawCard(r.card), toast: { type: "success", content: r.toast } };
   }
   const desc = describeAction({ tag: action.tag, name: action.name, value, formValue, option: action.option, options: action.options, input: action.input_value, checked: action.checked });
-  const userId = operatorUser();
-  run(app.db, "update card_interactions set handled_at = datetime('now'), handled_by = ? where id = ?", operator, inter.id);
+  const clicker = operatorUser();
+  const origin = conversationCardUser(app, inter);
+  if (!origin) return expiredAgentCard();
   // After the callback has answered there is time for the full lookup: the Agent should know who clicked.
   const conversationId = inter.conversationId;
   void (async () => {
-    const name = userId === OWNER || opName !== operator ? opName : await quickName(nameOf, operator, 5000);
+    const name = clicker === OWNER || opName !== operator ? opName : await quickName(nameOf, operator, 5000);
+    if (conversationCardUser(app, inter) !== origin) return;
     await receive(app, {
       conversationId,
       text: `[卡片操作] ${name}（${operator}）在卡片 ${messageId} 上${desc}`,
-      speaker: userId === OWNER ? undefined : name,
-      userId: OWNER,
+      speaker: clicker === origin ? undefined : name,
+      userId: origin,
+      ...(inter.purpose === "agent" ? { meta: { cardInteractionId: inter.id }, runInput: { cardTurnOf: inter.runId } } : {}),
       externalMessageId: messageId,
     });
+    run(app.db, "update card_interactions set handled_at = datetime('now'), handled_by = ? where id = ?", operator, inter.id);
   })().catch((e) => console.warn("[omem] 卡片操作续聊失败", e));
   return { toast: { type: "info", content: "已收到，处理中" } };
 }
 
-/** Starts the agent that posted a card again with the click as its next step; null when the card has no such run. */
-async function resumeAgentFromCard(app: App, inter: { id: string; runId: string | null }, messageId: string, desc: string, opName: string, operator: string) {
+const expiredAgentCard = () => ({ toast: { type: "error", content: "原任务的账号、空间或授权已变化，请重新发起" } });
+
+function originalAccount(app: App, inter: Interaction, thread?: NonNullable<ReturnType<typeof findThread>>) {
   if (!inter.runId) return null;
-  const { createRun, getRun, addRunEvent } = await import("../../../../kernel/agent/run/runs.ts");
+  const account = cardRunAccount(app, inter.runId, thread);
+  if (!account || (inter.payload.origin !== undefined &&
+    !sameJson(inter.payload.origin, { userId: account.userId, spaceId: account.spaceId }))) return null;
+  return account;
+}
+
+/** A click is attributed to the operator. Only the original user may supply
+ * the conversation's permissions. A regular turn cannot carry a narrower grant. */
+function conversationCardUser(app: App, inter: Interaction) {
+  const thread = inter.conversationId && findThread(app, inter.conversationId);
+  if (!thread) return null;
+  if (inter.purpose !== "agent") return thread.userId;
+  return originalAccount(app, inter, thread)?.userId ?? null;
+}
+
+/** Starts the agent that posted a card again with the click as its next step; null when the card has no such run. */
+async function resumeAgentFromCard(app: App, inter: Interaction, messageId: string, desc: string, opName: string, operator: string) {
+  if (!inter.runId) return null;
+  const { createRun, addRunEvent } = await import("../../../../kernel/agent/run/runs.ts");
   let prev;
   try { prev = getRun(app, inter.runId); } catch { return null; }
   const input = prev.input as { spec?: string; task?: string; triggers?: unknown; moreTriggers?: unknown; resumeSessionId?: unknown; execution?: Execution; rule?: { id: string }; silent?: unknown; handoff?: { from: string } };
   if (prev.kind !== "agent" || !input.spec) return null;
+  const original = originalAccount(app, inter);
+  if (!original) return expiredAgentCard();
   const { triggers: _t, moreTriggers: _m, resumeSessionId: _s, execution: oldExecution, ...rest } = input;
+  // A tool lent for the previous round is not available on the next click.
+  delete (rest as { extraTools?: unknown }).extraTools;
   let execution = oldExecution;
   let originalTask = input.task ?? "";
-  if (input.rule) {
+  if (input.rule && original.userId === OWNER) {
     const { findRule } = await import("../../../../loops/rules/store.ts");
     const { ruleAI } = await import("../../../../loops/rules/actions.ts");
     const rule = findRule(app, input.rule.id);
@@ -583,9 +614,20 @@ async function resumeAgentFromCard(app: App, inter: { id: string; runId: string 
       "",
       originalTask,
     ].filter(x => x !== "").join("\n");
+  } else if (input.rule) {
+    // A member handoff only carried its own task and delivery address. Do not
+    // rehydrate the host's private instructions, execution or switching grants.
+    const rule = input.rule as { id: string; name?: string };
+    rest.rule = { id: rule.id, ...(rule.name ? { name: rule.name } : {}) };
+    delete (rest as { fullAccess?: unknown }).fullAccess;
   }
   const { resumeExecution } = await import("../../../../kernel/agent/execution.ts");
-  const continued = resumeExecution(app, execution, OWNER);
+  const account = originalAccount(app, inter);
+  const assistant = prev.input.assistantScope as { userId?: string } | undefined;
+  if (!account || account.userId !== original.userId || account.spaceId !== prev.spaceId ||
+      (assistant && assistant.userId !== account.userId)) return expiredAgentCard();
+  const { userId, spaces } = account;
+  const continued = resumeExecution(app, execution, userId);
   const task = [
     "# 卡片操作",
     "",
@@ -595,7 +637,11 @@ async function resumeAgentFromCard(app: App, inter: { id: string; runId: string 
     "",
     originalTask,
   ].join("\n");
-  const next = createRun(app, { kind: "agent", spaceId: prev.spaceId, title: `${input.spec}：处理卡片上的选择`, input: { ...rest, ...(continued.execution ? { execution: continued.execution } : {}), task, resumeFromRun: prev.id }, parentId: prev.parentId, lane: prev.lane, userId: OWNER });
+  const next = createRun(app, {
+    kind: "agent", userId, spaceId: prev.spaceId, title: `${input.spec}：处理卡片上的选择`, parentId: prev.parentId, lane: prev.lane,
+    input: { ...rest, ...(continued.execution ? { execution: continued.execution } : {}), ...(spaces ? { spaces } : {}),
+      task, resumeFromRun: prev.id, resumeFromCard: inter.id },
+  });
   if (continued.note) addRunEvent(app, next.id, "status", { text: continued.note });
   run(app.db, "update card_interactions set handled_at = datetime('now'), handled_by = ? where id = ?", operator, inter.id);
   return { toast: { type: "info" as const, content: `已收到，${input.spec} 接着处理（运行 ${next.id}）` } };

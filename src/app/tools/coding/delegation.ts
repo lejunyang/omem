@@ -1,10 +1,10 @@
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { codeSpace, space, inScope, canRead } from "../../../kernel/tools/scope.ts";
-import { OWNER } from "../../../core/users.ts";
 import { resolveRef } from "../../../core/git.ts";
 import { longTaskForRun } from "../../../loops/supervise/supervisor-code.ts";
 import { queueCodeWork } from "../../../loops/coding/code-delegate.ts";
@@ -45,16 +45,16 @@ export function registerDelegateCodeTool() {
       design_id: z.string().optional().describe("以一份已有的方案为基线编码，不再写方案：本人确认过的自己的方案，或评估完的别人的方案（现在由 omem 来实现）"),
     }),
     handler: async (ctx, a) => {
-      // From another device the caller codes: this machine only prepares the worktree (peer-code.ts).
+      const userId = beneficiaryFor(ctx);
       if (ctx.peer && (a.execution || a.sync)) throw new HttpError(400, "设备的外部 Agent 交办的编码由它自己做：不能指定这台机器的编码 AI，Git 同步也用不上");
-      const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "code"));
+      const execution = validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "code"));
       await validateReviewChoice(ctx, a.review_tier, a.review_checks);
       if (a.sync_only && !a.sync) throw new HttpError(400, "sync_only 需要同时给出 sync（拉取或合并 / 变基到哪个分支）");
-      const reviewExecution = validateExecution(ctx.app, a.review_execution, ctx.userId, false, policyScope(ctx.app, "review"));
+      const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
       // A business space stands for its repository when it has just one (codeRepos).
       const ids = [...new Set((await import("../../../loops/coding/code.ts")).codeRepos(ctx.app, "", a.repo_spaces.map((r) => codeSpace(ctx, r))).map((r) => r.id))];
       // Without one, work on a branch belongs to the item its earlier delegations were done for.
-      const asked = a.item_id ? itemFor(ctx, a.item_id) : (await import("../../../loops/coding/review/review-fix.ts")).itemOnBranch(ctx.app, ids, a.from_branch ?? a.branch, ctx.userId ?? OWNER) ?? undefined;
+      const asked = a.item_id ? itemFor(ctx, a.item_id) : (await import("../../../loops/coding/review/review-fix.ts")).itemOnBranch(ctx.app, ids, a.from_branch ?? a.branch, userId) ?? undefined;
       // Another repository than the item's code: the item is background only.
       const scoped = (await import("../../../context/items/work/materials.ts")).workItem(ctx.app, asked, ids);
       const itemId = scoped.itemId;
@@ -67,7 +67,7 @@ export function registerDelegateCodeTool() {
       const onBranch = a.from_branch ?? a.branch;
       if (!a.parallel && onBranch) {
         const { openDelegationOn } = await import("../../../loops/coding/review/review-fix.ts");
-        const open = openDelegationOn(ctx.app, ids, onBranch, ctx.userId ?? OWNER);
+        const open = openDelegationOn(ctx.app, ids, onBranch, userId);
         if (open) throw new HttpError(409, `分支 ${onBranch} 上已有没确认的交办 ${open.id}（${open.title}，${open.status}）。新的要求续在它上面：进行中用 continue_code_run 带 when=now 补充（是一件能单独验证的修改就带 new_item: true；为别的事项做的再带 item_id，交办会记到那个事项上，它的流程跟着走），结束后用 continue_code_run 开下一轮。不要为这个去问本人；本人明确要另开一次才传 parallel: true`);
       }
       // A design to code from: the owner's, approved, or someone else's, assessed (designs/work.ts).
@@ -87,7 +87,7 @@ export function registerDelegateCodeTool() {
         title: truncate(a.title?.trim() || a.task.split("\n")[0], 80),
         input: { task: a.task, ...(supervised ? { goal } : {}), execution, reviewExecution, reviewExecutions: await reviewAIsOf(ctx, a.review_executions), ...(a.design && a.design !== "auto" ? { design: a.design } : {}), ...(ctx.peer ? { peerCoder: { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } } : {}), ...(!ctx.peer && !a.sync_only && ctx.app.config.agents.autoAdvance.taskLoop ? { taskMode: true, ...(a.max_rounds ? { maxRounds: a.max_rounds } : {}) } : {}), ...(a.pre_check === false ? { preCheck: false } : {}), checkCommand: a.check_command, repos: ids, checks: a.check_commands, reviewTier: a.review_tier, reviewChecks: a.review_checks, itemId, contextItemId: scoped.contextItemId, ...(a.from_branch ? { fromBranches: Object.fromEntries(ids.map((id) => [id, a.from_branch!])) } : {}), ...(a.branch ? { branchNames: Object.fromEntries(ids.map((id) => [id, a.branch!])) } : {}), ...(a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, syncOnly: !!a.sync_only } : {}) },
         parentId: ctx.runId,
-        userId: ctx.userId ?? OWNER,
+        userId,
       });
       if (baseline) (await import("../../../loops/designs/store.ts")).setDesignWork(ctx.app, baseline.id, r.id);
       // Pushed and confirmed before, more to do now: what the earlier delegations there left carries on.
@@ -95,7 +95,7 @@ export function registerDelegateCodeTool() {
       if (r.input.taskMode && onBranch) {
         const { confirmedWorkOn } = await import("../../../loops/coding/review/review-fix.ts");
         const { carryTasks, taskLabel } = await import("../../../loops/coding/tasks/code-tasks.ts");
-        const c = carryTasks(ctx.app, r.id, confirmedWorkOn(ctx.app, ids, onBranch, ctx.userId ?? OWNER, r.id), { viaAssistant: !!ctx.runId });
+        const c = carryTasks(ctx.app, r.id, confirmedWorkOn(ctx.app, ids, onBranch, userId, r.id), { viaAssistant: !!ctx.runId });
         if (c.todo.length || c.later.length) carried = `\n接上了这条分支上之前交办留下的：${c.todo.length ? `没做完的 ${c.todo.length} 项（${c.todo.map((t) => taskLabel(t.seq)).join("、")}，这一轮一起做）` : ""}${c.todo.length && c.later.length ? "；" : ""}${c.later.length ? `记成以后再做的 ${c.later.length} 项（${c.later.map((t) => `${taskLabel(t.seq)} ${truncate(t.title, 40)}`).join("、")}，不做，本人要做哪项再说）` : ""}。`;
       }
       if (ctx.peer) return `已开始准备，运行 ${r.id}：这台机器建工作分支和工作区、装依赖，代码由你来写。用 code_workspace（run_id=${r.id}，action=brief）看任务、工作区和能运行的命令；准备好之前 brief 会说明。`;
@@ -139,7 +139,7 @@ export function registerReviewBranchTool() {
     }),
     handler: async (ctx, a) => {
       await validateReviewChoice(ctx, a.review_tier, a.review_checks);
-      // From another device the caller reviews: nothing here asks this machine's models.
+      const userId = beneficiaryFor(ctx);
       if (ctx.peer && a.review_execution) throw new HttpError(400, "设备的外部 Agent 发起的评审由它自己做，不能指定这台机器的评审 AI");
       const peerReviewer = ctx.peer ? { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } : undefined;
       const reviewExecutions = await reviewAIsOf(ctx, a.review_executions);
@@ -149,15 +149,15 @@ export function registerReviewBranchTool() {
         const { startRereview } = await import("../../../loops/coding/review/rereview.ts");
         const r = await startRereview(ctx.app, a.rereview_of, {
           note: a.note, inputs: a.inputs, fetch: a.fetch, spaces: (id) => space(ctx, id), itemFor: (id) => itemFor(ctx, id), peerReviewer,
-          reviewTier: a.review_tier, reviewExecution: validateExecution(ctx.app, a.review_execution, ctx.userId, false, policyScope(ctx.app, "review")), reviewExecutions,
-        }, ctx.userId ?? OWNER, ctx.runId);
+          reviewTier: a.review_tier, reviewExecution: validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review")), reviewExecutions,
+        }, userId, ctx.runId);
         if (peerReviewer) return `已开始准备复审，运行 ${r.id}：用 review_task（run_id=${r.id}）取材料（里面有上次以后的改动和要逐条判断的旧问题），评审后用 submit_review 逐项提交，旧问题的结论放在 prior 里。`;
         return `已开始复审，运行 ${r.id}（复审 ${a.rereview_of}）。完成后会通知；进度用 read_run 查看。`;
       }
       if (!a.repo_spaces?.length || !a.branch) throw new HttpError(400, "要写 repo_spaces 和 branch；复审已评审过的分支传 rereview_of");
       const repoSpaces = a.repo_spaces, branch = a.branch;
       const readSpaces = (a.read_spaces ?? []).map((r) => space(ctx, r));
-      const reviewExecution = validateExecution(ctx.app, a.review_execution, ctx.userId, false, policyScope(ctx.app, "review"));
+      const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
       const ids = [...new Set(repoSpaces.map((r) => space(ctx, r)))];
       const itemId = a.item_id ? itemFor(ctx, a.item_id) : undefined;
       // The design the branch is held against: the one named, else the item's latest that says how it should be done.
@@ -171,7 +171,7 @@ export function registerReviewBranchTool() {
         space: a.space ? space(ctx, a.space) : undefined, repos: ids, branch, branches: a.branches, base: a.base, task: a.task, title: a.title, fetch: a.fetch,
         reviewTier: a.review_tier, reviewChecks: a.review_checks, reviewExecution, reviewExecutions, readSpaces, itemId, peerReviewer, designId: against?.id,
         ...(a.author ? { othersWork: a.author === "others" } : {}),
-      }, ctx.runId, ctx.userId ?? OWNER);
+      }, ctx.runId, userId);
       // Someone else's design may be reviewed against several branches in turn: the latest review is its work.
       if (against) ds.setDesignWork(ctx.app, against.id, r.id);
       if (peerReviewer) return `已开始准备评审，运行 ${r.id}：这台机器检出分支、取改动、建索引，评审项留给你。用 review_task（run_id=${r.id}）取材料和各评审项的要求，评审后用 submit_review 逐项提交。`;

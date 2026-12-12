@@ -18,7 +18,9 @@ omem 自己的运行原来也只列 `library/_skills` 里的技能，不管这�
 
 ## 自动整理（`agentSkills.autoOrganize`，默认开）
 
-按前缀归组只能粗分，用途也是空的。整理交给后台角色 `skill-organizer`（`src/context/skills/roles/skill-organizer.md`，运行类型 `skill-organize`）：
+按前缀归组只能粗分，用途也是空的。后台角色 `skill-organizer` 负责细分。角色说明见 `src/context/skills/roles/skill-organizer.md`。
+
+手动、定时和后续各批 `skill-organize` 都归本机目录的主人。排队和开始整理时分别核对身份。运行只能读这个用户的个人空间，分组变更通知也发给他。
 
 - **要看的技能**（`pendingSkills`）：`skill-groups.json` 里每个技能记着整理角色上次看到的说明（`seen`，截 300 字）。还没看过的（新收进来的、未分组的）和说明变了的都算。第一次启用时，已经有用途或本人放过的技能算看过。
 - **什么时候排**（`scheduleSkillOrganize`，`main.ts` 每分钟调一次，与接管开关无关）：有新收的或说明变了的技能，或者本人没分组的技能有 8 个以上；最后一个变化的 SKILL.md 已经 3 分钟没动（一次升级装进来的一批一起看）；没有在排队或在跑的整理；上一次失败不到一小时的先不排。

@@ -55,6 +55,12 @@ export const migrations: readonly string[] = [
   ...v202To221,
   SITUATION_WATCH_MIGRATION,
   ...v223To279,
+  `alter table runs add column beneficiary_id text;
+   alter table runs add column identity_id text;
+   alter table runs add column payer_id text;`,
+  `create table ask_other_recipients (user_id text not null, ask_id text not null references asks(id) on delete cascade,
+    primary key(user_id,ask_id));
+   create index ask_other_by_ask on ask_other_recipients(ask_id);`,
 ];
 
 /**

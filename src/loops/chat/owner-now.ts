@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { json, localStamp, truncate } from "../../core/util.ts";
-import { OWNER_WORDS } from "../situations/awareness.ts";
+import { OWNER_WORDS } from "../../kernel/identity/personal-context.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
 import { personBrief } from "../../context/sources/run-context.ts";
 
