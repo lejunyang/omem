@@ -5,6 +5,7 @@ import type { App } from "../../core/app.ts";
 import { OWNER } from "../../core/users.ts";
 import { readableSourceIds } from "../../kernel/identity/visibility.ts";
 import { hasAllSpaces } from "../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { untilAbort } from "../../core/util.ts";
 import { embedders, retrievers, rerankers, type RegisteredReranker } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -25,12 +26,14 @@ async function invoke<T>(app: App, entry: Entry, userId: string, space: string, 
     return result;
   } catch (e) {
     const first = !recent.get(entry)?.lastError;
-    const error = String(e instanceof Error ? e.message : e).slice(0, 500) || "提供者调用失败";
+    // A plugin may echo a private query or reranking candidate. The status page is host-wide.
+    const recipient = hostAccount(app).userId;
+    const error = userId === recipient ? String(e instanceof Error ? e.message : e).slice(0, 500) || "提供者调用失败" : "成员调用检索提供者失败";
     recent.set(entry, { lastMs: Math.round(performance.now() - start), lastError: error });
     if (first) {
       try {
         const { notify } = await import("../../kernel/asks/notify.ts");
-        notify(app, { title: `检索提供者调用失败：${entry.def.label}`, body: error, urgency: "later", plain: true });
+        notify(app, { userId: recipient, title: `检索提供者调用失败：${entry.def.label}`, body: error, urgency: "later", plain: true });
       } catch (error) {
         console.warn("[omem] 检索失败提醒未送达", error);
       }

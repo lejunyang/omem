@@ -97,7 +97,7 @@ describe("open asks lapse when nobody waits for them any more", () => {
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款单 A-1 跟进", kind: "todo" }, "user");
       const runId = newRun(app, "done", { itemId: item.id });
       const q = createAsk(app, { userId: "owner", runId, conversationId: null, question: "要不要通知客服？", options: [{ label: "要" }] });
-      const n = notify(app, { title: "退款单 A-1 有新进展", entityId: item.id, sourceRefs: [] });
+      const n = notify(app, { userId: "owner", title: "退款单 A-1 有新进展", entityId: item.id, sourceRefs: [] });
       upsertItem(app, item.id, { status: "done" }, "user");
       expect(getAsk(app, q.id)).toMatchObject({ status: "cancelled", lapsed: "它所属的事项已经关闭" });
       expect(app.db.prepare("select read_at from notifications where id = ?").get(n.id)).toMatchObject({ read_at: expect.any(String) });

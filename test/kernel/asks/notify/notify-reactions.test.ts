@@ -79,7 +79,7 @@ it("uses the existing model path once for concurrent reactions, saves the rule, 
 });
 
 it("also finds a notification recorded only by pushed.messageId", async () => {
-  const n = notify(app, { title: "项目 A 的进展" });
+  const n = notify(app, { userId: "owner", title: "项目 A 的进展" });
   markPushed(app, n.id, "lark", "pushed-card");
   react("pushed-card");
   await vi.waitFor(() => expect(notice(n.id).ignoreRule?.rule).toBe(rule));
@@ -113,8 +113,8 @@ it.each(["urgent", "off", "member", "guest", "positive", "deleted", "other-user"
 it("an explicit ignore and a later negative reaction share the same per-notification lesson", async () => {
   app.config.lark.ownerOpenId = "ou_owner";
   const item = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "项目 A 进展" }, "agent");
-  const n = notify(app, { title: "项目 A 今天的进展", entityId: item.id });
-  const newer = notify(app, { title: "项目 A 明天的安排", entityId: item.id });
+  const n = notify(app, { userId: "owner", title: "项目 A 今天的进展", entityId: item.id });
+  const newer = notify(app, { userId: "owner", title: "项目 A 明天的安排", entityId: item.id });
   run(app.db, "update notifications set at = ? where id = ?", new Date(Date.now() + 1000).toISOString(), newer.id);
   setNotificationCard(app, n.id, n.id + "_card");
   recordInteraction(app, { messageId: n.id + "_card", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: ["ou_owner"], payload: { itemId: item.id, notificationId: n.id } });

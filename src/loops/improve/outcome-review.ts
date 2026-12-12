@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { hostAccount, isLibraryJob, requireLibraryJob } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
-import { notify } from "../../kernel/asks/notify.ts";
+import { notifyHost } from "../../kernel/asks/notify.ts";
 import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
 import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
 import { downReason, excludedReason, hasRoom } from "../../kernel/agent/backends/capacity.ts";
@@ -138,7 +138,7 @@ function judgeBlocked(app: App, judge: { ai: string; blocked: string | null }, w
   const tell = !!kept && at - kept.since >= TELL_AFTER && (!kept.told || at - kept.told >= DAY);
   if (tell) {
     const days = app.config.replies.outcome.review.days;
-    notify(app, { title: "回扫回答停着", body: `回扫的判官 ${judge.ai || "outcome-reviewer"} 现在用不了（${judge.blocked}），${waiting} 次回答在等。回扫不换别的模型判，它恢复后接着扫；停得超过 ${days} 天，更早的回答要回补才扫得到。要换判官，在 Agent 页给 outcome-reviewer 选别的 AI。` });
+    notifyHost(app, { title: "回扫回答停着", body: `回扫的判官 ${judge.ai || "outcome-reviewer"} 现在用不了（${judge.blocked}），${waiting} 次回答在等。回扫不换别的模型判，它恢复后接着扫；停得超过 ${days} 天，更早的回答要回补才扫得到。要换判官，在 Agent 页给 outcome-reviewer 选别的 AI。` });
   }
   if (!kept || tell) run(app.db, "insert or replace into kv(key, value) values(?, ?)", BLOCKED_KEY, JSON.stringify({ since: kept?.since ?? at, ...(tell ? { told: at } : kept?.told ? { told: kept.told } : {}) }));
 }

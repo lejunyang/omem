@@ -4,6 +4,8 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { notifyRecurring } from "../../asks/notify.ts";
 import { userName } from "../../../core/users.ts";
+import { canReadRun } from "../../identity/permissions.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { truncate } from "../../../core/util.ts";
 
 /**
@@ -82,7 +84,8 @@ const HINTS: Record<TroubleArea, string> = {
   "missing-tool": "助手报告这一轮要用的程序找不到，omem 查过这一轮的 PATH 里确实没有。需要的话装上，或把它所在的目录加进 omem 服务的 PATH。",
 };
 
-type Pending = { trouble: Trouble; runs: string[]; users: Set<string>; times: number; timer?: NodeJS.Timeout; sentAt: number };
+type Occurrence = { runId: string; userId: string | null; trouble: Trouble };
+type Pending = { runs: Occurrence[]; times: number; timer?: NodeJS.Timeout; sentAt: number };
 const pending = new Map<App, Map<string, Pending>>();
 /** A first occurrence is told after a short wait (other runs failing the same way join it); updates at most this often. */
 const FIRST_MS = 60_000, UPDATE_MS = 10 * 60_000;
@@ -90,19 +93,24 @@ const FIRST_MS = 60_000, UPDATE_MS = 10 * 60_000;
 function flush(app: App, p: Pending) {
   p.timer = undefined;
   if (!p.times) return;
-  const { trouble } = p;
-  const users = [...p.users].map(u => u === "-" ? "后台" : userName(app, u));
+  const recipient = hostAccount(app).userId;
+  // A batch can span accounts and the owner may have lost access while the timer was running.
+  const visible = p.runs.slice(-p.times).filter(r => canReadRun(app, recipient, r.runId));
+  p.times = 0;
+  const latest = visible.at(-1);
+  if (!latest) return;
+  const { trouble } = latest;
+  const users = [...new Set(visible.map(r => r.userId))].map(u => u ? userName(app, u) : "后台");
   const body = [
     HINTS[trouble.area],
     `报错：${trouble.line}`,
     trouble.command ? `命令：${trouble.command}` : "",
-    `涉及：${users.join("、")}；最近的运行：${p.runs.slice(-5).map(r => `#/runs/${r}`).join("  ")}`,
+    `涉及：${users.join("、")}；最近的运行：${visible.slice(-5).map(r => `#/runs/${r.runId}`).join("  ")}`,
   ].filter(Boolean).join("\n");
   const title = TITLES[trouble.area];
   notifyRecurring(app, "run-trouble:" + trouble.signature,
-    { title, body, link: `#/runs/${p.runs.at(-1)}`, urgency: trouble.area === "backend-sandbox" ? "later" : "normal", tone: "warning" },
+    { userId: recipient, title, body, link: `#/runs/${latest.runId}`, urgency: trouble.area === "backend-sandbox" ? "later" : "normal", tone: "warning" },
     { hours: 24, again: ({ times, since }) => ({ title: `${title}（${since.slice(5, 16).replace("T", " ")} 起第 ${times} 次通知）` }) });
-  p.times = 0;
   p.sentAt = Date.now();
 }
 
@@ -111,14 +119,13 @@ export function reportTrouble(app: App, runId: string, trouble: Trouble) {
   let byKey = pending.get(app);
   if (!byKey) pending.set(app, (byKey = new Map()));
   let p = byKey.get(trouble.signature);
-  if (!p) byKey.set(trouble.signature, (p = { trouble, runs: [], users: new Set(), times: 0, sentAt: 0 }));
-  if (p.runs.includes(runId)) return;
+  if (!p) byKey.set(trouble.signature, (p = { runs: [], times: 0, sentAt: 0 }));
+  if (p.runs.some(r => r.runId === runId)) return;
   recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
     severity: "error", message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
-  p.trouble = trouble;
-  p.runs.push(runId);
+  const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? null;
+  p.runs.push({ runId, trouble, userId });
   if (p.runs.length > 20) p.runs.shift();
-  p.users.add(one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? "-");
   p.times++;
   if (p.timer) return;
   const wait = Math.max(FIRST_MS, p.sentAt + UPDATE_MS - Date.now());

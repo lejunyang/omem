@@ -30,8 +30,8 @@ it("names the latest set time of day that has passed", () => {
 
 it("holds a later notification for the next set time; one or two then go out as they are", () => {
   const app = setup();
-  const a = notify(app, { title: "A1 抽检报告", urgency: "later" });
-  notify(app, { title: "A1 现在要看的", urgency: "normal" });
+  const a = notify(app, { userId: "owner", title: "A1 抽检报告", urgency: "later" });
+  notify(app, { userId: "owner", title: "A1 现在要看的", urgency: "normal" });
   expect(sentIn("A1").map((n) => n.title)).toEqual(["A1 现在要看的"]);
   // In the list at once, and unread on the web until it goes out.
   expect(listNotifications(app, "owner").find((n) => n.id === a.id)).toMatchObject({ held: 1, unread: true });
@@ -41,14 +41,14 @@ it("holds a later notification for the next set time; one or two then go out as 
   expect(sentIn("A1").map((n) => [n.title, n.urgency])).toEqual([["A1 现在要看的", "normal"], ["A1 抽检报告", "normal"]]);
   expect(releaseLater(app, at(9, 55))).toBe(0);
   // The next one waits for the next time of day.
-  notify(app, { title: "A1 第二份", urgency: "later" });
+  notify(app, { userId: "owner", title: "A1 第二份", urgency: "later" });
   expect(releaseLater(app, at(10, 30))).toBe(0);
   expect(releaseLater(app, at(13, 30))).toBe(1);
 });
 
 it("sends several as one list, and lets go of read and stale ones", () => {
   const app = setup();
-  const made = ["B2 一", "B2 二", "B2 三", "B2 已读", "B2 太旧"].map((title) => notify(app, { title, urgency: "later" }));
+  const made = ["B2 一", "B2 二", "B2 三", "B2 已读", "B2 太旧"].map((title) => notify(app, { userId: "owner", title, urgency: "later" }));
   run(app.db, "update notifications set read_at = ? where id = ?", new Date().toISOString(), made[3].id);
   run(app.db, "update notifications set at = ? where id = ?", new Date(at(9, 0).getTime() - 3 * 86400_000).toISOString(), made[4].id);
   expect(releaseLater(app, at(18, 30))).toBe(3);
@@ -65,7 +65,7 @@ it("sends several as one list, and lets go of read and stale ones", () => {
 
 it("names only the newest twelve in a long list and counts the rest", () => {
   const app = setup();
-  const made = Array.from({ length: 15 }, (_, i) => notify(app, { title: `F6 第 ${String(i + 1).padStart(2, "0")} 条`, urgency: "later" }));
+  const made = Array.from({ length: 15 }, (_, i) => notify(app, { userId: "owner", title: `F6 第 ${String(i + 1).padStart(2, "0")} 条`, urgency: "later" }));
   // Same millisecond otherwise: spread them out so "newest" is unambiguous.
   made.forEach((n, i) => run(app.db, "update notifications set at = ? where id = ?", new Date(at(9, 0).getTime() + i * 60_000).toISOString(), n.id));
   expect(releaseLater(app, at(18, 30))).toBe(15);
@@ -82,28 +82,28 @@ it("names only the newest twelve in a long list and counts the rest", () => {
 it("sends later ones at once when no times are set, and never holds the newer state of a card already sent", () => {
   const app = setup();
   app.config.notify.laterTimes = [];
-  notify(app, { title: "C3 直接发", urgency: "later" });
+  notify(app, { userId: "owner", title: "C3 直接发", urgency: "later" });
   expect(sentIn("C3")).toHaveLength(1);
   app.config.notify.laterTimes = ["09:30"];
-  const first = notify(app, { title: "C3 待授权", urgency: "normal" });
-  notify(app, { title: "C3 已授权", urgency: "later", replaces: first.id });
+  const first = notify(app, { userId: "owner", title: "C3 待授权", urgency: "normal" });
+  notify(app, { userId: "owner", title: "C3 已授权", urgency: "later", replaces: first.id });
   expect(sentIn("C3").map((n) => n.title)).toEqual(["C3 直接发", "C3 待授权", "C3 已授权"]);
 });
 
 it("lets go at once when asked to (the owner just came out of a meeting), without using up the next time of day", () => {
   const app = setup();
-  notify(app, { title: "E5 会上攒的", urgency: "later" });
+  notify(app, { userId: "owner", title: "E5 会上攒的", urgency: "later" });
   expect(releaseLater(app, at(8, 0))).toBe(0);
   expect(releaseLater(app, at(8, 5), { now: true })).toBe(1);
   expect(sentIn("E5").map((n) => n.title)).toEqual(["E5 会上攒的"]);
   // The 09:30 slot still works for what comes after.
-  notify(app, { title: "E5 之后的", urgency: "later" });
+  notify(app, { userId: "owner", title: "E5 之后的", urgency: "later" });
   expect(releaseLater(app, at(9, 40))).toBe(1);
 });
 
 it("lets go of what was held once the times of day are cleared", () => {
   const app = setup();
-  notify(app, { title: "D4 攒着的", urgency: "later" });
+  notify(app, { userId: "owner", title: "D4 攒着的", urgency: "later" });
   expect(sentIn("D4")).toHaveLength(0);
   app.config.notify.laterTimes = [];
   expect(releaseLater(app, at(7, 0))).toBe(1);
@@ -114,10 +114,10 @@ it("lets go of what was held once the times of day are cleared", () => {
 it("says in each line of the list what the notification is about, not only its title", () => {
   const app = setup();
   const made = [
-    notify(app, { title: "G7 技能「退款对账」更新了", urgency: "later", link: "#/ui/ask_demo",
+    notify(app, { userId: "owner", title: "G7 技能「退款对账」更新了", urgency: "later", link: "#/ui/ask_demo",
       body: "[看完整对照](#/ui/ask_demo)　[现在的全文](#/agents?tab=skills&name=demo)\n\n整理记忆与页面：对账改按结算日汇总，原来按下单日的做法不再用。之后的周报照这个口径出。\n\n改动：SKILL.md · 加了 3 段" }),
-    notify(app, { title: "G7 CI 通过：示例商城 main", urgency: "later", body: "提交 abc1234 的 5 项检查都过了", link: "https://ci.example.com/run/1" }),
-    notify(app, { title: "G7 没有正文的", urgency: "later" }),
+    notify(app, { userId: "owner", title: "G7 CI 通过：示例商城 main", urgency: "later", body: "提交 abc1234 的 5 项检查都过了", link: "https://ci.example.com/run/1" }),
+    notify(app, { userId: "owner", title: "G7 没有正文的", urgency: "later" }),
   ];
   expect(releaseLater(app, at(18, 30))).toBe(3);
   const [list] = sentIn("G7");
@@ -146,16 +146,16 @@ it("takes the first line with words of its own as what a notification says", () 
 
 it("keeps the newer state of a later one waiting in its place, and of one listed, for the next list", () => {
   const app = setup();
-  const first = notify(app, { title: "H8 读了 3 篇", urgency: "later" });
-  const second = notify(app, { title: "H8 读了 5 篇", urgency: "later", replaces: first.id });
+  const first = notify(app, { userId: "owner", title: "H8 读了 3 篇", urgency: "later" });
+  const second = notify(app, { userId: "owner", title: "H8 读了 5 篇", urgency: "later", replaces: first.id });
   expect(sentIn("H8")).toHaveLength(0);
   expect(listNotifications(app, "owner").find((n) => n.id === second.id)).toMatchObject({ held: 1 });
   expect(releaseLater(app, at(9, 40))).toBe(1);
   expect(sentIn("H8").map((n) => n.title)).toEqual(["H8 读了 5 篇"]);
   // One that went out as a line of a list has no card of its own to edit: its newer state waits for the next list.
-  const listed = ["H8 甲", "H8 乙", "H8 丙"].map((title) => notify(app, { title, urgency: "later" }));
+  const listed = ["H8 甲", "H8 乙", "H8 丙"].map((title) => notify(app, { userId: "owner", title, urgency: "later" }));
   expect(releaseLater(app, at(13, 30))).toBe(3);
-  notify(app, { title: "H8 甲（更新）", urgency: "later", replaces: listed[0].id });
+  notify(app, { userId: "owner", title: "H8 甲（更新）", urgency: "later", replaces: listed[0].id });
   expect(sentIn("H8 甲（更新）")).toHaveLength(0);
   expect(releaseLater(app, at(18, 30))).toBe(1);
   expect(sentIn("H8 甲（更新）")).toHaveLength(1);
@@ -165,10 +165,10 @@ it("keeps in-app-only notifications from every channel at any hour, except as an
   const app = setup();
   // Day or night makes no difference: quiet hours are not what holds a silent one back.
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
-  const record = notify(app, { title: "I9 读了 0 篇", urgency: "silent" });
+  const record = notify(app, { userId: "owner", title: "I9 读了 0 篇", urgency: "silent" });
   expect(sentIn("I9")).toHaveLength(0);
   expect(listNotifications(app, "owner").find((n) => n.id === record.id)).toMatchObject({ unread: false });
-  const card = notify(app, { title: "I9 等你授权", urgency: "normal" });
-  notify(app, { title: "I9 授权好了", urgency: "silent", replaces: card.id });
+  const card = notify(app, { userId: "owner", title: "I9 等你授权", urgency: "normal" });
+  notify(app, { userId: "owner", title: "I9 授权好了", urgency: "silent", replaces: card.id });
   expect(sentIn("I9").map((n) => n.title)).toEqual(["I9 等你授权", "I9 授权好了"]);
 });

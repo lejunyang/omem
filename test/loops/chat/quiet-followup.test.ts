@@ -63,7 +63,7 @@ describe("unresolved quiet runs", () => {
     expect(listNotifications(app, "owner")).toMatchObject([{ title: "关注「项目 A」：问题还在，这次没有告诉任何人", body: expect.stringContaining("&position=7") }]);
   });
   it.each([
-    ["notification", (id: string) => notify(app, { title: "已经告知本人", runId: id }, { push: false })],
+    ["notification", (id: string) => notify(app, { userId: "owner", title: "已经告知本人", runId: id }, { push: false })],
     ["pending ask", (id: string) => createAsk(app, { userId: "owner", runId: id, question: "是否继续？", context: { notificationOnly: true } })],
     ["bot reply", (id: string) => recordLarkSent(app, { messageId: "om_sent", chatId: "oc_another", runId: id, purpose: "answer", bot: "main" })],
     ["private card", (id: string) => recordInteraction(app, { messageId: "om_card", runId: id, chatId: "oc_another", conversationId: null, purpose: "draft", allowed: [], payload: {} })],

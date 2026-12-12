@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
@@ -119,7 +121,8 @@ export function proposeLesson(app: App, by: string, input: z.input<typeof lesson
     const lesson = lessonOf(app, input.space, id);
     if (state === "on" && found?.state !== "on" && !lesson.announced) {
       run(app.db, "update repo_lessons set announced=1 where id=?", id);
-      notify(app, { title: "仓库学到一条约定", body: `${lesson.text}${lesson.pattern ? `\n模式：${lesson.pattern}` : ""}\n同类问题在两次交办里出现，已自动启用。可在这个空间的设置 → 学到的约定里关闭。`, urgency: "later", link: `#/settings?tab=spaces&space=${encodeURIComponent(input.space)}` });
+      const recipient = spaceJobUser(app, input.space);
+      if (recipient && can(app, recipient, "space.read", input.space)) notify(app, { userId: recipient, title: "仓库学到一条约定", body: `${lesson.text}${lesson.pattern ? `\n模式：${lesson.pattern}` : ""}\n同类问题在两次交办里出现，已自动启用。可在这个空间的设置 → 学到的约定里关闭。`, urgency: "later", link: `#/settings?tab=spaces&space=${encodeURIComponent(input.space)}` });
     }
     app.emit({ type: "changed", entity: "space", id: input.space });
     return { ...lessonOf(app, input.space, id), ...(state === "proposed" ? { reason: !auto ? "自动启用已关闭；可由本人在空间设置里启用" : merged.length === 0 ? "尚无交办证据；可由本人在空间设置里启用" : merged.length < 2 ? "只有一次交办里出现过；再出现一次会自动生效，或本人在空间设置里打开" : "等待本人启用" } : {}) };

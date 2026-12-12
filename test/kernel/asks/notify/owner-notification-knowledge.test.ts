@@ -54,7 +54,7 @@ describe("background Feishu notifications about what the owner already knows", (
 
   function draft(extra: Partial<Parameters<typeof notify>[1]> = {}) {
     const r = createRun(app, { userId: "owner", kind: "heartbeat", title: "后台巡检" });
-    return notify(app, { title: "项目 A 已恢复", body: "登录检查 APP-12345 已通过。", runId: r.id, agentInitiated: true, ...extra }, { push: false });
+    return notify(app, { userId: "owner", title: "项目 A 已恢复", body: "登录检查 APP-12345 已通过。", runId: r.id, agentInitiated: true, ...extra }, { push: false });
   }
 
   it("uses matched owner messages from other chats and records a known outcome", async () => {

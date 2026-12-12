@@ -9,7 +9,7 @@ import { agentRunError } from "../types.ts";
 import { classifyError, type ErrorKind } from "./ai-errors.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, oversizedText, requestWithAiLimit, streamWithAiUsage } from "./ai-request.ts";
 import { AiRateLimitWaitExpired } from "./ai-rate-limit.ts";
-import { notify } from "../../asks/notify.ts";
+import { notifyHost } from "../../asks/notify.ts";
 
 /**
  * omem's relay for backends run on an API key: the agent talks to `/api/ai/relay/<provider>/
@@ -96,7 +96,7 @@ export function noteProviderError(app: App, provider: string, status: number, c:
       s.told = now;
       const p = app.config.ai.providers.find((x) => x.id === provider);
       try {
-        notify(app, {
+        notifyHost(app, {
           title: `API key「${p?.name || provider}」${c.kind === "auth" ? "被提供方拒绝" : "额度用完或欠费"}`,
           body: `提供方返回 ${status} ${what}。${profile ? "用这个 key 的后端先不用了，换别的后端接着做；" : "这个 key 的模型先排到后面；"}处理好以后到 设置 → 后端与模型 → API key 点“检查”恢复。`,
           link: "#/settings?tab=agents&section=keys",

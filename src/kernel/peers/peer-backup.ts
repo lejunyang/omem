@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { App } from "../../core/app.ts";
 import { saveConfig } from "../../core/config.ts";
 import { one, run } from "../../core/db.ts";
-import { notify, pushesToOwner } from "../asks/notify.ts";
+import { notifyHost, pushesToOwner } from "../asks/notify.ts";
 import { findPeer, listPeers, nodeId, peerJson } from "./peers.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 
@@ -170,7 +170,7 @@ function tellIfFailing(app: App, b: Backup, s: BackupState): BackupState {
   if (!(stale || (s.fails ?? 0) >= FAILS_TO_TELL) || Date.now() - told < STALE_MS) return s;
   const title = !stale ? `${b.peer} 的备份连续 ${s.fails} 次没拉下来` : s.okAt ? `${b.peer} 的备份已经 ${Math.floor((Date.now() - Date.parse(s.okAt)) / 86400_000)} 天没更新` : `${b.peer} 的备份一直没成功`;
   const body = `${s.away ? "这几天一直连不上它" : "连得上，但拉取出错"}：${s.problem ?? ""}\n\n备份目录：${b.to}。${s.away ? "连上后会自动再拉" : "之后隔得越来越久再试（最久 6 小时一次）"}；也可以运行 omem peer backup ${b.peer} --now。`;
-  notify(app, { title, body, link: "#/settings?tab=peers" });
+  notifyHost(app, { title, body, link: "#/settings?tab=peers" });
   if (!pushesToOwner(app)) void tellElsewhere(app, b.peer, s.away === true, title, body);
   return { ...s, toldAt: now() };
 }

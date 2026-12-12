@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
-import { notify } from "../../kernel/asks/notify.ts";
+import { notifyHost } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { now, sha256, truncate } from "../../core/util.ts";
 import { externalUrl } from "../../kernel/channels/citations.ts";
@@ -97,7 +97,7 @@ export function checkQuietFollowup(app: App, id: string) {
     const slots = dedup.map((key) => `quiet_unresolved:${sha256(key)}`);
     const already = slots.some((key) => one(app.db, "select 1 from kv where key = ?", key));
     for (const key of slots) run(app.db, "insert or ignore into kv(key,value) values(?,?)", key, id);
-    if (!already) notify(app, { title: `${label}：问题还在，这次没有告诉任何人`, urgency: "normal", runId: id, link: `#/runs/${id}`,
+    if (!already) notifyHost(app, { title: `${label}：问题还在，这次没有告诉任何人`, urgency: "normal", runId: id, link: `#/runs/${id}`,
       body: `${truncate(subject, 360)}\n\n最后判断：${r.output.stayQuiet}${source ? `\n\n${source}` : ""}` });
   });
 }

@@ -3,7 +3,7 @@ import { featuresOf, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_CO
 import { featuresOff } from "../../../../kernel/identity/connections/connections.ts";
 import { loginProvider } from "../../../../kernel/identity/connections/providers.ts";
 import { findConnection } from "../../../../kernel/identity/vault.ts";
-import { inQuietHours, notify } from "../../../../kernel/asks/notify.ts";
+import { inQuietHours, notifyHost } from "../../../../kernel/asks/notify.ts";
 import { HttpError, zonedParts } from "../../../../core/util.ts";
 import { larkActing, larkActor, larkCli, LarkScopeError, onOwnerLoginMissing, OWNER_LOGIN_DOMAINS } from "../lark-cli.ts";
 import { larkOpenIdOf } from "../../../../core/users.ts";
@@ -93,7 +93,7 @@ export async function requestUserScopes(app: App, scopes: string[], reason: stri
   if (!url || !code) throw new Error("lark-cli 没有返回授权链接");
   const seconds = Number(d?.expires_in) || 600;
   pending.set(key, { url, until: Date.now() + seconds * 1000 });
-  const asked = notify(app, {
+  const asked = notifyHost(app, {
     tone: "warning",
     title: "飞书授权：需要补一项权限",
     body: `${reason}需要你在 lark-cli 的登录里授权：${key}\n\n在飞书里打开链接确认（${Math.round(seconds / 60)} 分钟内有效）：${url}\n\n确认后 omem 会自动完成登录，之后重试即可。`,
@@ -103,7 +103,7 @@ export async function requestUserScopes(app: App, scopes: string[], reason: stri
   void larkCli(["auth", "login", "--device-code", code, "--json"], seconds * 1000 + 30_000)
     .then(() => {
       cached = null;
-      notify(app, { title: "飞书授权已完成", body: `lark-cli 已获得：${key}`, tone: "done", replaces: asked.id });
+      notifyHost(app, { title: "飞书授权已完成", body: `lark-cli 已获得：${key}`, tone: "done", replaces: asked.id });
     })
     .catch((e) => console.warn(`[omem] 飞书授权没有完成（${key}）：${(e as Error).message}`))
     .finally(() => pending.delete(key));
@@ -233,7 +233,7 @@ async function askOwnerLogin(app: App, expires: (until: number) => void) {
   if (!url || !code) throw new Error("lark-cli 没有返回授权链接");
   const seconds = Number(d?.expires_in) || 600;
   expires(Date.now() + seconds * 1000);
-  const asked = notify(app, {
+  const asked = notifyHost(app, {
     tone: "warning",
     title: "飞书授权：lark-cli 的登录失效了",
     body: `omem 以你的身份读飞书（消息采集、私聊里的指令、规则的快速检查、读文档）要用 lark-cli 的登录，现在它没有可用的登录。\n\n在飞书里打开链接确认（${Math.round(seconds / 60)} 分钟内有效）：${url}\n\n确认后 omem 自己保存登录，不用再做别的。没来得及确认的话，之后有规则或助手用到飞书时（最快半小时后）会再发一次；也可以在运行 omem 的电脑上执行 omem setup。`,
@@ -242,7 +242,7 @@ async function askOwnerLogin(app: App, expires: (until: number) => void) {
   await larkCli(["auth", "login", "--device-code", code, "--json"], seconds * 1000 + 30_000);
   cached = null;
   run(app.db, "delete from kv where key = 'lark_relogin_asked_at'");
-  notify(app, { title: "飞书授权已完成", body: "lark-cli 已重新登录，采集和指令会照常进行。", tone: "done", replaces: asked.id });
+  notifyHost(app, { title: "飞书授权已完成", body: "lark-cli 已重新登录，采集和指令会照常进行。", tone: "done", replaces: asked.id });
 }
 
 /** Tests: forget the cached scopes and waiting logins. */

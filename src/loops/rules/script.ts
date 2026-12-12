@@ -248,7 +248,7 @@ export async function execScript(app: App, o: { runId: string; spaceId: string; 
 
 /** Run kind rule-script: approved (or not needing it), run the script and keep what it printed. */
 export async function runScript(app: App, run: Run, signal?: AbortSignal) {
-  const { runSpace, spaceId } = requireHostRun(app, run.id);
+  const { userId, runSpace, spaceId } = requireHostRun(app, run.id);
   const input = run.input as unknown as ScriptInput;
   if (input.approval.by !== "none" && input.approval.status !== "approved") return { skipped: input.approval.status === "declined" ? "审批人决定不执行" : "没有得到批准，没有执行" };
   const event = JSON.stringify(input.event);
@@ -256,7 +256,7 @@ export async function runScript(app: App, run: Run, signal?: AbortSignal) {
   const ok = result.code === 0 && !result.timedOut;
   const out = { exitCode: result.code, timedOut: result.timedOut, ms: result.ms, stdout: result.stdout, stderr: result.stderr, approvedBy: input.approval.decidedBy ?? null };
   if (!ok) {
-    notifyRecurring(app, ruleFailureCause(input.ruleId), { title: `规则「${input.ruleName}」的脚本${result.timedOut ? "超时" : "失败"}`, body: truncate(result.stderr || result.stdout || `退出码 ${result.code}`, 600), link: `#/runs/${run.id}` });
+    notifyRecurring(app, ruleFailureCause(input.ruleId), { userId, title: `规则「${input.ruleName}」的脚本${result.timedOut ? "超时" : "失败"}`, body: truncate(result.stderr || result.stdout || `退出码 ${result.code}`, 600), link: `#/runs/${run.id}` });
     throw new Error(result.timedOut ? `脚本超过 ${input.timeoutSec} 秒没结束，已停止` : `脚本退出码 ${result.code}：${truncate(result.stderr.trim() || result.stdout.trim(), 300)}`);
   }
   return out;
