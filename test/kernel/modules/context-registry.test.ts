@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { ConsumerDeclaration, ContextContribution, ContextDeclaration, Injection, InjectionInput, InjectionPort, InjectionPredicate, LegacyInjection } from "../../../src/kernel/modules/context-types.ts";
+import type { ConsumerDeclaration, ContextContribution, ContextDeclaration, Injection, InjectionInput, InjectionPort, InjectionPredicate, LegacyInjection, Slot } from "../../../src/kernel/modules/context-types.ts";
 import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
 import {
   clearContextRegistryForTests, contextConsumer, contextConsumers, contextDeclaration, contextDeclarations,
   contextInjection, contextKindsForTool, contextPredicate, registerConsumers, registerContext,
-  registerContextInjection, registerContextPredicate, validateContextRegistry,
+  registerContextInjection, registerContextPredicate, sealContextBindings, validateContextRegistry,
 } from "../../../src/kernel/modules/context-registry.ts";
 
 function kind(id: string, extra: Partial<ContextDeclaration> = {}): ContextDeclaration {
@@ -268,6 +268,173 @@ describe("context 绑定与测试隔离", () => {
     expect(contextKindsForTool("sample_read")).toEqual(["sample.shared"]);
     expect(contextInjection("sample.block", "task")?.value).toBe(port);
     expect(contextPredicate("sample.condition", "task")?.value).toBe(predicate);
+  });
+});
+
+describe("context 绑定 seal", () => {
+  function block(extra: Partial<Injection> = {}): Injection {
+    return {
+      id: "sample.block", slots: ["task", "turn"],
+      inputs: { task: "SampleTaskInput", turn: "SampleTurnInput" }, order: 10,
+      ...extra,
+    };
+  }
+
+  function declare(injections: readonly Injection[], id = "sample.kind"): void {
+    const declaration: ContextDeclaration<Injection> = {
+      ...kind(id), read: { search: false, injections },
+    };
+    registerContext("sample-core", [declaration]);
+  }
+
+  function bindRenderer(injection: Injection, slot: Slot, inputName = injection.inputs[slot]!): void {
+    registerContextInjection("sample-core", injection.id, slot, inputName, { mode: "sync", render: () => "示例内容" });
+  }
+
+  it("空表与未纳入 read.injections 的旧段不参与 seal", () => {
+    expect(sealContextBindings).not.toThrow();
+    const oldSegment: LegacyInjection = { id: "sample.old", slot: "task", order: 10 };
+    registerContext("sample-core", [kind("sample.kind", { origin: { refs: [oldSegment.id], reader: "sampleOldReader" } })]);
+    registerContextPredicate("sample-core", "sample.unused", "task", "SampleTaskInput", vi.fn(() => true));
+    expect(sealContextBindings).not.toThrow();
+  });
+
+  it("声明先登记，逐槽补齐 renderer 和 predicate 后 seal 通过且不调用实现", () => {
+    const injection = block({ condition: { predicate: "sample.condition" } });
+    declare([injection]);
+    const task = { mode: "async" as const, render: vi.fn(async () => "任务内容") };
+    const turn = { mode: "sync" as const, render: vi.fn(() => "续轮内容") };
+    const taskPredicate = vi.fn(() => true);
+    const turnPredicate = vi.fn(() => false);
+    expect(sealContextBindings).toThrow(/sample.kind.*sample.block.*task.*renderer.*未绑定/);
+    registerContextInjection("sample-core", injection.id, "task", "SampleTaskInput", task);
+    expect(sealContextBindings).toThrow(/sample.kind.*sample.block.*task.*predicate.*sample.condition.*未绑定/);
+    registerContextPredicate("sample-core", "sample.condition", "task", "SampleTaskInput", taskPredicate);
+    expect(sealContextBindings).toThrow(/sample.kind.*sample.block.*turn.*renderer.*未绑定/);
+    registerContextInjection("sample-core", injection.id, "turn", "SampleTurnInput", turn);
+    expect(sealContextBindings).toThrow(/sample.kind.*sample.block.*turn.*predicate.*sample.condition.*未绑定/);
+    registerContextPredicate("sample-core", "sample.condition", "turn", "SampleTurnInput", turnPredicate);
+    expect(sealContextBindings).not.toThrow();
+    expect(sealContextBindings).not.toThrow();
+    expect(contextDeclaration("sample.kind")?.declaration.read.injections).toEqual([injection]);
+    for (const fn of [task.render, turn.render, taskPredicate, turnPredicate]) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { slots: [], inputs: {}, error: /槽 \[\].*slots.*不能为空/ },
+    { slots: ["task", "task"], inputs: { task: "SampleTaskInput" }, error: /槽 task.*slots.*重复/ },
+  ] satisfies { slots: Slot[]; inputs: Injection["inputs"]; error: RegExp }[])("slots 非空且不重复（%#）", ({ slots, inputs, error }) => {
+    declare([block({ slots, inputs })]);
+    expect(sealContextBindings).toThrow(/sample.kind.*sample.block/);
+    expect(sealContextBindings).toThrow(error);
+  });
+
+  it.each([
+    { inputs: { task: "SampleTaskInput" }, error: /槽 turn.*inputs.*缺失/ },
+    { inputs: { turn: "SampleTurnInput" }, error: /槽 task.*inputs.*缺失/ },
+    { inputs: { task: "SampleTaskInput", turn: "SampleTurnInput", cold: "SampleColdInput" }, error: /槽 cold.*inputs.*超出/ },
+    { inputs: { task: "SampleTaskInput", cold: "SampleColdInput" }, error: /槽 turn.*inputs.*缺失/ },
+  ] satisfies { inputs: Injection["inputs"]; error: RegExp }[])("inputs 精确覆盖声明槽（%#）", ({ inputs, error }) => {
+    declare([block({ inputs })]);
+    expect(sealContextBindings).toThrow(/sample.kind.*sample.block/);
+    expect(sealContextBindings).toThrow(error);
+  });
+
+  it.each([false, true])("逻辑注入 ID 重复失败（跨种类 %s）", crossKind => {
+    const first = block({ slots: ["task"], inputs: { task: "SampleTaskInput" } });
+    const second = block({ slots: ["turn"], inputs: { turn: "SampleTurnInput" } });
+    if (crossKind) {
+      declare([first]);
+      declare([second], "sample.other");
+    } else declare([first, second]);
+    expect(sealContextBindings).toThrow(/sample\.(kind|other).*sample.block.*槽.*turn.*逻辑 ID.*两次.*sample.kind/);
+  });
+
+  it.each(["environment", "task", "cold", "turn"] as const)("已声明 %s 槽缺 renderer 必失败，即使另一槽已绑定", slot => {
+    const injection = block({ slots: [slot], inputs: { [slot]: "SampleInput" } });
+    declare([injection]);
+    bindRenderer(injection, slot === "turn" ? "task" : "turn", "OtherInput");
+    expect(sealContextBindings).toThrow(new RegExp(`sample.kind.*sample.block.*槽 ${slot}.*renderer.*未绑定`));
+  });
+
+  it.each(["environment", "task", "cold", "turn"] as const)("已声明 %s 槽缺所引用 predicate 必失败，即使另一槽已绑定", slot => {
+    const injection = block({ slots: [slot], inputs: { [slot]: "SampleInput" }, condition: { predicate: "sample.condition" } });
+    declare([injection]);
+    bindRenderer(injection, slot);
+    registerContextPredicate("sample-core", "sample.condition", slot === "turn" ? "task" : "turn", "OtherInput", () => true);
+    expect(sealContextBindings).toThrow(new RegExp(`sample.kind.*sample.block.*槽 ${slot}.*predicate.*sample.condition.*未绑定`));
+  });
+
+  it("没有 predicate 的四槽声明只需 renderer，条件与预算保持原值", () => {
+    const injection = block({
+      slots: ["environment", "task", "cold", "turn"],
+      inputs: { environment: "SampleEnvironmentInput", task: "SampleTaskInput", cold: "SampleColdInput", turn: "SampleTurnInput" },
+      condition: { when: [["!guest"]], tools: [["sample_read"]], needs: "tools" },
+      budgets: [{ unit: "chars", max: 100 }], group: "sample-group",
+    });
+    declare([injection]);
+    for (const slot of injection.slots) bindRenderer(injection, slot);
+    expect(sealContextBindings).not.toThrow();
+    expect(contextDeclaration("sample.kind")?.declaration.read.injections).toEqual([injection]);
+  });
+
+  it.each(["renderer", "predicate"] as const)("声明与 %s 的 inputName 不一致失败", mismatch => {
+    const injection = block({ condition: { predicate: "sample.condition" } });
+    declare([injection]);
+    for (const slot of injection.slots) {
+      bindRenderer(injection, slot, mismatch === "renderer" && slot === "turn" ? "WrongInput" : injection.inputs[slot]);
+      registerContextPredicate("sample-core", "sample.condition", slot, mismatch === "predicate" && slot === "turn" ? "WrongInput" : injection.inputs[slot]!, () => true);
+    }
+    expect(sealContextBindings).toThrow(new RegExp(`sample.kind.*sample.block.*turn.*${mismatch}.*inputName.*WrongInput.*SampleTurnInput.*不一致`));
+  });
+
+  it("renderer 与 predicate 彼此一致但都偏离声明的 inputName 也失败", () => {
+    const injection = block({ slots: ["task"], inputs: { task: "DeclaredInput" }, condition: { predicate: "sample.condition" } });
+    declare([injection]);
+    bindRenderer(injection, "task", "OtherInput");
+    registerContextPredicate("sample-core", "sample.condition", "task", "OtherInput", () => true);
+    expect(sealContextBindings).toThrow(/sample.kind.*sample.block.*task.*renderer.*OtherInput.*DeclaredInput.*不一致/);
+  });
+
+  it.each([false, true])("共享 predicate 键要求各声明 inputName 相同（不同 %s）", mismatch => {
+    const first = block({ condition: { predicate: "sample.condition" } });
+    const second = block({ id: "sample.second", condition: { predicate: "sample.condition" },
+      inputs: { task: mismatch ? "OtherTaskInput" : "SampleTaskInput", turn: "SampleTurnInput" },
+    });
+    declare([first]);
+    declare([second], "sample.other");
+    for (const injection of [first, second]) for (const slot of injection.slots) bindRenderer(injection, slot);
+    for (const slot of first.slots) registerContextPredicate("sample-core", "sample.condition", slot, first.inputs[slot]!, () => true);
+    if (mismatch) expect(sealContextBindings).toThrow(/sample.other.*sample.second.*task.*共享 predicate.*sample.condition.*OtherTaskInput.*sample.kind.*sample.block.*SampleTaskInput.*不一致/);
+    else expect(sealContextBindings).not.toThrow();
+  });
+
+  it.each(["未声明 ID", "未声明槽"])("%s 的孤儿 renderer 失败，声明槽集合与绑定槽集合相等", orphan => {
+    const injection = block();
+    declare([injection]);
+    for (const slot of injection.slots) bindRenderer(injection, slot);
+    const orphanId = orphan === "未声明 ID" ? "sample.orphan" : injection.id;
+    registerContextInjection("sample-other", orphanId, "cold", "SampleColdInput", { mode: "sync", render: () => "孤儿内容" });
+    expect(sealContextBindings).toThrow(new RegExp(`context 种类 ${orphan === "未声明 ID" ? "未声明" : "sample.kind"}.*${orphanId}.*槽 cold.*renderer.*未声明.*孤儿`));
+  });
+
+  it.each(["environment", "cold"] as const)("seal 再次拒绝 %s 槽变为 async 的绑定", slot => {
+    const injection = block({ slots: [slot], inputs: { [slot]: "SampleInput" } });
+    declare([injection]);
+    const port: InjectionPort<InjectionInput<typeof slot>> = { mode: "sync", render: () => "示例内容" };
+    registerContextInjection("sample-core", injection.id, slot, "SampleInput", port);
+    expect(sealContextBindings).not.toThrow();
+    // @ts-expect-error 模拟非类型化提供方在登记后篡改端口。
+    port.mode = "async";
+    expect(sealContextBindings).toThrow(new RegExp(`sample.kind.*sample.block.*槽 ${slot}.*同步.*async`));
+  });
+
+  it("旧形状可原样登记和校验依赖，seal 列出全部待迁移注入", () => {
+    registerContext("sample-core", [kind("sample.first", { read: { search: false, injections: [
+      { id: "sample.old", slot: "task", order: 10 }, { id: "sample.old", slot: "turn", order: 10 },
+    ] } }), kind("sample.second", { read: { search: false, injections: [{ id: "sample.other", slot: "cold", order: 20 }] } })]);
+    expect(validateContextRegistry).not.toThrow();
+    expect(sealContextBindings).toThrow(/还没迁移到 slots \/ inputs.*sample.first.*sample.old.*task.*sample.first.*sample.old.*turn.*sample.second.*sample.other.*cold/);
   });
 });
 
