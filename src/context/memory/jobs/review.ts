@@ -3,13 +3,43 @@ import { noteReviewCandidates, NOTE_LABELS } from "../../sources/intake/attentio
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { relatedIds } from "../../../core/spaces.ts";
-import { json, now, truncate } from "../../../core/util.ts";
+import { HttpError, json, now, truncate } from "../../../core/util.ts";
+import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { runReadScope } from "../../../kernel/identity/run-subjects.ts";
+import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { citeChanges, citeChangesText, citedForReview, type CiteChange } from "../../sources/links/cite-anchors.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
 import { createRun, listRuns, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../quality.ts";
 import { getMemory } from "../store.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
+
+const access = {
+  "note-review": ["sources.view", "sources.edit"],
+  "memory-review": ["memories.view", "memory.write"],
+  "memory-organize": ["memories.view", "memory.write"],
+} as const;
+
+function scheduledUser(app: App, kind: keyof typeof access, spaceId: string) {
+  const userId = spaceJobUser(app, spaceId);
+  return userId && access[kind].every(p => can(app, userId, p, spaceId)) ? userId : null;
+}
+
+/** Review is always automatic. Folder upkeep can also be requested by an editor. Older automatic
+ * runs have neither a marker nor an explicit user, so they must still match the space's owner. */
+function maintenance(ctx: RunContext, kind: keyof typeof access) {
+  const { app, run } = ctx;
+  const spaceId = run.spaceId;
+  if (!spaceId) throw new HttpError(403, "缺少要维护的空间");
+  const userId = runUser(app, run.id);
+  const auto = kind !== "memory-organize" || !!run.input.auto ||
+    !one(app.db, "select 1 from runs where id=? and user_id is not null", run.id);
+  if (auto && userId !== spaceJobUser(app, spaceId)) throw new HttpError(403, "这次自动维护不属于当前空间的主人");
+  for (const p of access[kind]) requirePerm(app, userId, p, spaceId);
+  if (!runReadScope(app, run.id, [spaceId]).length) throw new HttpError(403, "要维护的空间不在这次运行的范围内");
+  return { userId, spaceId, auto };
+}
 
 // ------------------------------------------------------------- source note review
 
@@ -33,17 +63,20 @@ export function scheduleNoteReview(app: App) {
     where n.by != 'owner' and n.status = 'pending' and n.reviewed_at is null and n.stale_at is null and s.deleted_at is null group by s.space_id`);
   return spaces
     .filter((s) => reviewDue(app, "note-review", s.space_id, s.n, s.oldest, cfg))
-    .map((s) => createRun(app, { kind: "note-review", spaceId: s.space_id, title: `复核材料标注（${s.n}）` }));
+    .flatMap((s) => {
+      const userId = scheduledUser(app, "note-review", s.space_id);
+      return userId ? [createRun(app, { kind: "note-review", spaceId: s.space_id, userId, title: `复核材料标注（${s.n}）` })] : [];
+    });
 }
 
 export async function reviewNotes(ctx: RunContext) {
   const app = ctx.app;
-  const spaceId = ctx.run.spaceId!;
-  const notes = noteReviewCandidates(app, spaceId, app.config.notes.review.batch);
+  const { userId, spaceId } = maintenance(ctx, "note-review");
+  const notes = noteReviewCandidates(app, spaceId, app.config.notes.review.batch, id => sourceVisible(app, userId, id) === true);
   if (!notes.length) return { quiet: true, summary: "没有待复核的材料标注" };
   const task = [`空间 ${spaceId} 待复核的 ${notes.length} 条材料标注：`, ...notes.map((n) =>
     `## 标注 ${n.id} · ${NOTE_LABELS[n.kind]}\n材料：${n.title}（${n.sourceId}）\n行号：${n.lineStart === null ? "整份" : `L${n.lineStart}-L${n.lineEnd ?? n.lineStart}`}\n原文：${n.passage}\n标注：${n.note}\nref：${n.ref ?? "（无）"}`)].join("\n\n");
-  const r = await runRole(app, { role: "note-reviewer", spaceId, spaces: [spaceId], ownAI: true, task, runId: ctx.run.id,
+  const r = await runRole(app, { role: "note-reviewer", userId, spaceId, spaces: [spaceId], readScope: [spaceId], ownAI: true, task, runId: ctx.run.id,
     signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), reuseSession: true });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   // An omitted verdict stays eligible for a later batch.
@@ -76,9 +109,11 @@ export function scheduleMemoryReview(app: App) {
   }
   return [...spaces]
     .filter(([spaceId, s]) => reviewDue(app, "memory-review", spaceId, s.n, s.oldest, cfg))
-    .map(([spaceId, s]) => {
+    .flatMap(([spaceId, s]) => {
+      const userId = scheduledUser(app, "memory-review", spaceId);
+      if (!userId) return [];
       const ids = cited.get(spaceId) ?? [];
-      return createRun(app, { kind: "memory-review", spaceId, title: ids.length ? `复核记忆（${s.n}，其中 ${ids.length} 条引用的材料变了）` : `复核新记忆（${s.n}）`, input: ids.length ? { cited: ids } : {} });
+      return [createRun(app, { kind: "memory-review", spaceId, userId, title: ids.length ? `复核记忆（${s.n}，其中 ${ids.length} 条引用的材料变了）` : `复核新记忆（${s.n}）`, input: ids.length ? { cited: ids } : {} })];
     });
 }
 
@@ -92,7 +127,21 @@ function citedToday(app: App) {
 export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, ids: string[]) => Map<string, number>) {
   const app = ctx.app;
   const cfg = app.config.memory.review;
-  const spaceId = ctx.run.spaceId!;
+  const { userId, spaceId } = maintenance(ctx, "memory-review");
+  const related = runReadScope(app, ctx.run.id, relatedIds(app, spaceId)).filter(id => can(app, userId, "memories.view", id));
+  const readScope = [spaceId, ...related];
+  const visible = new Map<string, boolean>();
+  const canSee = (id: string) => {
+    if (!visible.has(id)) {
+      const source = one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id);
+      visible.set(id, !!source && readScope.includes(source.space_id) && sourceVisible(app, userId, id) === true);
+    }
+    return visible.get(id)!;
+  };
+  const refs = (values: string[]) => values.filter(ref => {
+    const id = /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1];
+    return !id || canSee(id);
+  });
   // Memories sent back because a passage they cite changed (scheduleMemoryReview chose them): those still so.
   const named = new Set((ctx.run.input as { cited?: string[] }).cited ?? []);
   const cited = named.size ? citedForReview(app, 500, spaceId).filter((c) => named.has(c.id)).map((c) => getMemory(app, c.id)) : [];
@@ -115,14 +164,13 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
     return [note?.startsWith("复盘 ") ? `夜间复盘：${note}` : note?.startsWith("回扫 ") ? note : "", helped.get(id) ? `夜间复盘里帮上过忙 ${helped.get(id)} 次（去掉后答得更差）` : ""].filter(Boolean).join("；");
   };
   const entries = [
-    ...mems.map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: m.content, refs: m.sourceRefs, replaces: m.supersedes, replay: replayNote(m.id), changes: citedIds.has(m.id) ? citeChanges(app, `mem:${m.id}`) : [] })),
+    ...mems.map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: m.content, refs: refs(m.sourceRefs), replaces: m.supersedes, replay: replayNote(m.id), changes: citedIds.has(m.id) ? citeChanges(app, `mem:${m.id}`, canSee) : [] })),
     ...proposals.map((p) => {
       const a = json<Record<string, any>>(p.args, {});
-      return { id: p.id, kind: a.kind ?? "(更正)", subject: a.subject ?? "", content: String(a.content ?? ""), refs: (a.source_refs ?? []) as string[], replaces: a.memory_id ?? null, replay: "", changes: [] as CiteChange[] };
+      return { id: p.id, kind: a.kind ?? "(更正)", subject: a.subject ?? "", content: String(a.content ?? ""), refs: refs(Array.isArray(a.source_refs) ? a.source_refs : []), replaces: a.memory_id ?? null, replay: "", changes: [] as CiteChange[] };
     }),
   ].sort(() => Math.random() - 0.5);
   // Related spaces: the reviewer may read them and sees what they already hold on the same thing.
-  const related = relatedIds(app, spaceId);
   const alikeIn = (e: { content: string; subject: string }) => {
     const alike = similarMemories(app, related, e.content, e.subject, 2);
     return alike.length ? `\n  相关空间里相近的：${alike.map((x) => `${x.id}（${x.space_id}）「${truncate(x.content, 80)}」`).join("；")}` : "";
@@ -137,6 +185,8 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
   ].join("\n");
   const r = await runRole(app, {
     role: "memory-reviewer",
+    userId,
+    readScope,
     requiredTools: ["review_memories"],
     spaceId,
     spaces: [spaceId],
@@ -151,6 +201,7 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
   });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   // Whatever the reviewer left without a verdict is not picked up again and again.
+  maintenance(ctx, "memory-review");
   let skipped = 0;
   for (const m of mems)
     if (!one(app.db, "select 1 from memories where id = ? and reviewed_at >= ?", m.id, startedAt)) {
@@ -180,17 +231,19 @@ export function scheduleMemoryOrganize(app: App) {
   const weekAgo = new Date(Date.now() - RESHAPE_DAYS * 86_400_000).toISOString();
   const out = [];
   for (const s of all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from memories where status = 'active' group by space_id")) {
+    const userId = scheduledUser(app, "memory-organize", s.space_id);
+    if (!userId) continue;
     const last = lastOrganized(app, s.space_id);
     const fresh = one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and folder = '' and space_id = ? and created_at > ?", s.space_id, last ?? "")!.n;
     const reshape = s.n >= 10 && (!last || last < weekAgo);
-    if (fresh || reshape) out.push(createRun(app, { kind: "memory-organize", spaceId: s.space_id, title: fresh ? `整理记忆目录（${fresh} 条未归档）` : "调整记忆目录" }));
+    if (fresh || reshape) out.push(createRun(app, { kind: "memory-organize", spaceId: s.space_id, userId, input: { auto: true }, title: fresh ? `整理记忆目录（${fresh} 条未归档）` : "调整记忆目录" }));
   }
   return out;
 }
 
 export async function organizeMemories(ctx: RunContext) {
   const app = ctx.app;
-  const spaceId = ctx.run.spaceId!;
+  const { userId, spaceId, auto } = maintenance(ctx, "memory-organize");
   const input = ctx.run.input as { after?: string; round?: number };
   const unfiled = all<{ id: string; kind: string; subject: string; content: string; tags: string; agent: string | null; created_at: string }>(
     app.db,
@@ -214,10 +267,13 @@ export async function organizeMemories(ctx: RunContext) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const r = await agent(ctx, "memory-organizer", spaceId, task, [spaceId]);
+  const r = await agent(ctx, "memory-organizer", spaceId, task, [spaceId], [spaceId]);
   // A long backlog (the first pass over old memories) continues in the next run.
   const more = unfiled.length === ORGANIZE_BATCH && (input.round ?? 1) < 20;
-  if (more) createRun(app, { kind: "memory-organize", spaceId, userId: runUser(app, ctx.run.id), title: "整理记忆目录（续）", input: { after: unfiled[unfiled.length - 1].created_at, round: (input.round ?? 1) + 1 } });
+  if (more) {
+    maintenance(ctx, "memory-organize");
+    createRun(app, { kind: "memory-organize", spaceId, userId, title: "整理记忆目录（续）", input: { auto, after: unfiled[unfiled.length - 1].created_at, round: (input.round ?? 1) + 1 } });
+  }
   const left = unfiled.filter((m) => one(app.db, "select 1 from memories where id = ? and folder = ''", m.id)).length;
   return { ...quietOf(ctx, r.text), filed: unfiled.length - left, left };
 }
