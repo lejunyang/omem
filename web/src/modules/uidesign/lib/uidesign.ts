@@ -1,5 +1,5 @@
 /**
- * The interface-design pages (views/UiDesign*.vue, docs/v2/ui-design.md): the shapes the server sends
+ * The interface-design pages (modules/uidesign/views/UiDesign*.vue, docs/v2/ui-design.md): the shapes the server sends
  * (src/loops/uidesign/*-http.ts), and the pure parts of the pages — where an item of a merged spec comes
  * from, what a proposal would change, findings grouped by rule, who may press which button, preview
  * links for a scene. Nothing here talks to the server.

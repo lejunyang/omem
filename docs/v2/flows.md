@@ -494,8 +494,8 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 | `src/loops/flows/engine.ts` | 每事项串行推进、条件判断、本人提问及回调、报告、重开、结束和心跳提醒；`flow-stage` 运行复用事项材料和所在会话摘要。 |
 | `src/loops/flows/objects.ts` | 小型对象注册表，已有 `code-work`、`design`，以后再接插件。 |
 | `src/loops/flows/http.ts` | 定义与事项流程的 HTTP、校验预览、列表阶段摘要；路由权限集中登记在 `src/auth/routes.ts`。 |
-| `web/src/components/ItemFlow.vue`、`web/src/lib/flow.ts` | 事项详情中材料上方的流程条、操作卡片、阶段详情与经过。 |
-| `web/src/views/Flows.vue` | `#/flows`，入口在“规则”顶部的“流程”标签；YAML 原文与服务器校验的文字预览，新增、保存、删除。 |
+| `web/src/modules/flows/components/ItemFlow.vue`、`web/src/modules/flows/lib/flow.ts` | 事项详情中材料上方的流程条、操作卡片、阶段详情与经过。 |
+| `web/src/modules/flows/views/Flows.vue` | `#/flows`，入口在“规则”顶部的“流程”标签；YAML 原文与服务器校验的文字预览，新增、保存、删除。 |
 
 定义最多 20 段，阶段 id 唯一；`needs` 只能指向列表中更早的阶段，不填等上一个，`[]` 无前提。`note` 最多 1000 字；`when` 和文字 `done` 最多 300 字。第一期拒绝 person、signal、插件对象（signal 和插件对象后来的几期已支持，person 在团队协作第 4 期支持，见 3.2）；`done` 对象只可写已有的两种。代码里的事项还有 `reminder`，但流程定义的 `for.kinds` 按本期约定只接受 todo / waiting / watch / decision。
 
@@ -571,7 +571,7 @@ HTTP 约定：
 
 批次信号记材料、行范围及运行 id，提炼成功后更新为“记了几条变化，问了本人几条”或“看过，没有变化”，再前移游标；运行期间追加的行留给下一批。失败保留游标，重试重交相同变化复用原记录，不重复通知。普通会话的外来消息保留 `speaker`，不把别人的话标成本人说的。`flowView` 加 `changes`（等本人定的全部，加最近记下或处理过的十条，带状态和引用）和 `follow`（订阅材料、游标、待处理数量、最新时间；关了跟进时为空）；`read_item.flow` 直接采用它。`stageTask` 加“最近的变化”。
 
-本人也可以在事项页逐条处理：`POST /api/items/:id/flow/changes/:change` 收 `{ choice: merge / split / dismiss }`，只限事项本人，效果和在卡片上选一样。这条变化单独占一张卡片时，卡片随之记为已回答；和别的变化同在一张卡片时，这一条先处理，卡片等它上面的变化都处理完再撤回。事项页（`web/src/components/ItemFlow.vue`）把等本人定的变化放在最上面，写明影响哪几段、并进来会重开哪一段，下面列全部变化和在跟哪几处。
+本人也可以在事项页逐条处理：`POST /api/items/:id/flow/changes/:change` 收 `{ choice: merge / split / dismiss }`，只限事项本人，效果和在卡片上选一样。这条变化单独占一张卡片时，卡片随之记为已回答；和别的变化同在一张卡片时，这一条先处理，卡片等它上面的变化都处理完再撤回。事项页（`web/src/modules/flows/components/ItemFlow.vue`）把等本人定的变化放在最上面，写明影响哪几段、并进来会重开哪一段，下面列全部变化和在跟哪几处。
 
 不新增定时任务、投影表或触发器，不回读历史，不做会议纪要专门处理，也不生成持续改写的“现状”摘要。真实渠道消息与模型提炼效果需另验；自动测试覆盖批次时机、预筛、权限、引用、本人三种选择、下游待复核、游标与并发。
 
@@ -818,13 +818,13 @@ npm run build
 运行器授权绑定流程定义版本。本人通过流程保存接口或自己的助手提交新版本，卡片列出哪个阶段由哪个插件执行、执行什么动作。本人点「启用」后生效。阶段尝试的幂等键使用运行 id。检查设置存在本机 kv 的 `flow-checks:<流程id>`，启用时的 mandatory 决定错误是否暂停。
 
 网页（2026-11-22 接上）：
-- 流程定义页（`web/src/views/Flows.vue`）每一段有“改谁来做、怎么算完”（`components/FlowStageHooks.vue`）：选项来自 `GET /api/flows` 的 signals / runners，按内置和插件分组；选中后写进 YAML 文本（`web/src/lib/flow-hooks.ts` 的 `writeCarrier` / `writeDone`，保留注释），仍经 `/api/flows/validate` 核对、`PUT /api/flows/:id` 保存。参数的 JSON Schema 是扁平的字符串、数字、布尔、枚举时画成表单，否则是 JSON 框。保存返回 `askId` 时页面写“已提交，等你启用才生效”，就地给启用 / 不用。定义里用到的信号或运行器没有插件提供时照样列出并标“停用了”。
-- 同页的“完成前的检查”（`components/FlowChecks.vue`）列出 `gates` 里适用于这条流程的检查，开关、覆盖阶段（多选，全选时存为省略）、强制开关都整表 `PUT /api/flows/:id/checks`；`pendingCheckScopes` 有内容时在顶部说明；已保存但插件不在的检查照样列出，可以关掉。
-- 事项的流程（`components/FlowStagePlugin.vue`，用在 `FlowWaiting`、`ItemFlowPage`、`ItemFlow`）：插件信号写在等谁、“问不到”和次数、下次再问的时间、“现在没人能判断”时给“手动完成”；运行器的阶段写由谁执行并链到 `carrier.link`；`pluginEvidence` 按 `src:`（引用抽屉）、`#/`（路由）、http(s)（新窗口）打开；`gateReview` 列出原因，`askId` 的卡片还在等时就地给“仍然通过 / 等处理”（回答已有的提问接口）。
+- 流程定义页（`web/src/modules/flows/views/Flows.vue`）每一段有“改谁来做、怎么算完”（`modules/flows/components/FlowStageHooks.vue`）：选项来自 `GET /api/flows` 的 signals / runners，按内置和插件分组；选中后写进 YAML 文本（`web/src/modules/flows/lib/flow-hooks.ts` 的 `writeCarrier` / `writeDone`，保留注释），仍经 `/api/flows/validate` 核对、`PUT /api/flows/:id` 保存。参数的 JSON Schema 是扁平的字符串、数字、布尔、枚举时画成表单，否则是 JSON 框。保存返回 `askId` 时页面写“已提交，等你启用才生效”，就地给启用 / 不用。定义里用到的信号或运行器没有插件提供时照样列出并标“停用了”。
+- 同页的“完成前的检查”（`modules/flows/components/FlowChecks.vue`）列出 `gates` 里适用于这条流程的检查，开关、覆盖阶段（多选，全选时存为省略）、强制开关都整表 `PUT /api/flows/:id/checks`；`pendingCheckScopes` 有内容时在顶部说明；已保存但插件不在的检查照样列出，可以关掉。
+- 事项的流程（`modules/flows/components/FlowStagePlugin.vue`，用在 `FlowWaiting`、`ItemFlowPage`、`ItemFlow`）：插件信号写在等谁、“问不到”和次数、下次再问的时间、“现在没人能判断”时给“手动完成”；运行器的阶段写由谁执行并链到 `carrier.link`；`pluginEvidence` 按 `src:`（引用抽屉）、`#/`（路由）、http(s)（新窗口）打开；`gateReview` 列出原因，`askId` 的卡片还在等时就地给“仍然通过 / 等处理”（回答已有的提问接口）。
 - 进度视图的落点：运行页的修改项读 `?task=T<n>`（`CodeTasks.vue`），流程页读 `?stage=` / `?direction=` / `?trial=`（`ItemFlowPage.vue`、`ItemStudy.vue`），滚到并短暂标出；`/items/:id/flow` 改道到工作页时保留查询参数。
 - AI 后端：`AiDefaults.vue` 的后端下拉标“来自插件 ××”，已选而不可用的仍作为选中项显示并写原因和去插件页的链接；设置 → 后端与模型的后端行和“未安装”列表同样标来源；插件页在信任前列出后端和启动命令。
 
-从 `web/src/lib/flow-hooks.ts`（纯函数，测试在 `test/web-flow-hooks.test.ts`）读起。没接的：成员看到的流程定义页仍是本人的页面（接口只给本人），运行器与信号已有结构化标识，网页可改读 carrier.runner 与 waitingSignal 的 id/name。
+从 `web/src/modules/flows/lib/flow-hooks.ts`（纯函数，测试在 `test/loops/flows/web-flow-hooks.test.ts`）读起。没接的：成员看到的流程定义页仍是本人的页面（接口只给本人），运行器与信号已有结构化标识，网页可改读 carrier.runner 与 waitingSignal 的 id/name。
 
 ### 保留停用的流程能力
 
@@ -836,7 +836,7 @@ npm run build
 
 `GET /api/flows` 的流程行增加 `stageSummaries`。每段有 `{ id, name, carrier, done, time }`：carrier.kind 为 owner / wait / assistant / profile / runner / object，插件运行器带 `{ id, name, params }`，档案带 id、name、skill；done.kind 为 signal / object / confirm / instruction / default，信号带全名 id、显示名 name 和 params，对象带 id 和 statuses；time 为 `{ at, window, minutes }`，未设置值为 null。停用能力的名称回退到全名 id。原 definition、raw 和文字描述保持可用，列表按流程查看空间裁剪。
 
-网页（`web/src/views/Flows.vue`）：各段的说明仍用校验结果里的文字（含开始方式、时间和预算），插件信号的名称取 `stageSummaries`，“插件停用了”的标记只按校验的 `unavailableReferences` 和列表的 `unavailableChecks` 标，不再自己解析 YAML 列阶段或按插件清单猜停用；保存不因停用的能力被拦。事项的流程（`FlowStagePlugin.vue`）用 `carrier.runner`、`waitingSignal.name` 和 `gateReview.ask`：卡片还在等时出“仍然通过 / 等处理”，选了等处理以后写“你选了等处理（时间）”并换成“处理好了，重新检查”；别人看时写负责人的名字，没有按钮。
+网页（`web/src/modules/flows/views/Flows.vue`）：各段的说明仍用校验结果里的文字（含开始方式、时间和预算），插件信号的名称取 `stageSummaries`，“插件停用了”的标记只按校验的 `unavailableReferences` 和列表的 `unavailableChecks` 标，不再自己解析 YAML 列阶段或按插件清单猜停用；保存不因停用的能力被拦。事项的流程（`FlowStagePlugin.vue`）用 `carrier.runner`、`waitingSignal.name` 和 `gateReview.ask`：卡片还在等时出“仍然通过 / 等处理”，选了等处理以后写“你选了等处理（时间）”并换成“处理好了，重新检查”；别人看时写负责人的名字，没有按钮。
 
 `trials`、`fixes` 保留对象的 `carrier: { kind: "object", id, name }`，并增加 `carrier.run: { kind: "assistant" | "profile", id, name, skill }` 表示执行者。未指定档案时为 `{ kind: "assistant", id: "assistant", name: "助手" }`；指定档案时 id 和 name 为档案名，未指定技能时 skill 为 null。fixes 自身的 agent、skill 各自优先，缺少的字段从流程中首个 trials 阶段继承；继承后仍缺档案才使用 assistant。显式写 agent: assistant 也会覆盖继承的档案。其他对象不增加 run，原始 definition 保留写入的字段。
 
