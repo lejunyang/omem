@@ -6,6 +6,7 @@ import { access } from "./module/access.ts";
 import { data } from "./module/data.ts";
 import { hooks } from "./module/hooks.ts";
 import { http } from "./module/http.ts";
+import { owned } from "./module/owned.ts";
 import { start } from "./module/start.ts";
 import { tools } from "./module/tools.ts";
 
@@ -14,5 +15,5 @@ export const uidesignModule: ModuleManifest = {
   label: "界面设计",
   description: "设计规范、简报、原型、走查和 Figma 画布",
   plugin: "uidesign",
-  ...tools, ...http, ...access, ...data, ...hooks, ...start,
+  ...tools, ...http, ...access, ...data, ...hooks, ...start, ...owned,
 };

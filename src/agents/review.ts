@@ -20,7 +20,8 @@ import { modules, onModuleSync } from "../kernel/modules/sync.ts";
  */
 
 /** What a check may use, whatever its profile allows elsewhere: reading, plus submit_review. */
-export const REVIEW_TOOLS = ["list_spaces", "search", "req_read", "req_tree", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_pages", "read_page", "recall", "list_items", "read_item", "list_conversations", "read_conversation", "list_skills", "read_skill", "code_history", "uidesign_spec", "uidesign_lint", "uidesign_findings", "uidesign_probe", "uidesign_check"];
+const baseReviewTools = ["list_spaces", "search", "req_read", "req_tree", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_pages", "read_page", "recall", "list_items", "read_item", "list_conversations", "read_conversation", "list_skills", "read_skill", "code_history"];
+export const REVIEW_TOOLS = [...baseReviewTools];
 
 /** Built-in checks: label and one line on what each looks at. */
 export const BUILTIN_CHECKS: Record<string, { label: string; about: string }> = {
@@ -54,6 +55,7 @@ const TASK_FIELDS: Record<string, [string, string]> = {
 export const REVIEW_FIELDS: Record<string, string> = {};
 export const REVIEW_FIELD_HELP: Record<string, string> = {};
 onModuleSync((enabled) => {
+  REVIEW_TOOLS.splice(0, REVIEW_TOOLS.length, ...baseReviewTools, ...enabled.flatMap(m => m.toolMarks?.review ?? []));
   for (const k of Object.keys(REVIEW_FIELDS)) delete REVIEW_FIELDS[k], delete REVIEW_FIELD_HELP[k];
   const facts = enabled.flatMap((m) => m.extends?.reviewFacts ?? []).map((f): [string, [string, string]] => [f.key, [f.label, f.help]]);
   for (const [k, [label, help]] of [...Object.entries(CHANGE_FIELDS), ...facts, ...Object.entries(TASK_FIELDS)]) {

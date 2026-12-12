@@ -7,6 +7,8 @@ updated: 2026-12-12
 
 ## 2026-12-12：重构方案和结构守卫
 
+- **关闭内置模块后发生什么**：重启后，网页按模块隐藏入口和设置，随带插件和改过的档案暂停使用。工作进程取消排队的原型和修复任务，旧卡失效。重新打开保留数据和档案。Mock 的接口、拉取条目和预览钩子归自己的清单管理。验收从 `test/kernel/module-off.test.ts` 和 `module-roles.test.ts` 开始。
+
 - **M4 关闭设计模块后仍可交付任务**：交付检查和原型转正监听先读模块开关，关闭时不读取模块配置、不查界面规范、不做自动对照。单项交付继续标成完成，原型阶段正常记录且不再产生模块关闭的挂钩警告。读实现从 `src/uidesign/finish-lint.ts`、`compare-migrated.ts` 开始；假 ACP 交付及阶段回归见 `test/kernel/module-config.test.ts`。
 
 - **M4 保存其他设置时保留模块配置**：公共 `configSchema` 改为保留顶层扩展键，`Config` 继续按核心严格结构推导。成员助手等保存入口再次解析配置时，设计模块的关闭选项及其他模块值不再被删除。读实现从 `src/core/config.ts` 开始；回归见 `test/kernel/module-config.test.ts` 的公共解析和成员设置 HTTP 用例。

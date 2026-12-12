@@ -9,7 +9,9 @@ import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { commitLibrary, fileAt, fileHistory, git } from "../core/git.ts";
-import { roleNames } from "../core/config.ts";
+import { isBuiltinRole } from "./builtin-roles.ts";
+import { pluginSpecs, checkProfile, HiddenProfile } from "../kernel/agent/plugin-specs.ts";
+export { setPluginSpecSource } from "../kernel/agent/plugin-specs.ts";
 import { HttpError, json } from "../core/util.ts";
 import { all } from "../core/db.ts";
 import { categoryStatus } from "../core/ai-keys.ts";
@@ -113,21 +115,11 @@ function checkName(name: string) {
 /** A new spec may not take a built-in role's name: memories and skills of a profile are keyed by name. */
 function checkSpecName(name: string) {
   checkName(name);
-  if ((roleNames as readonly string[]).includes(name)) throw new HttpError(400, `${name} 是内置角色的名字，换一个；要调整内置角色，在 Agent 页打开它自定义`);
+  if (isBuiltinRole(name)) throw new HttpError(400, `${name} 是内置角色的名字，换一个；要调整内置角色，在 Agent 页打开它自定义`);
   return name;
 }
 
 // ---- agents ---------------------------------------------------------------
-
-/**
- * Specs that ship inside plugins (src/plugins/registry.ts). A copy in library/_agents with the
- * same name is the owner's customized version and wins; deleting it brings the plugin's back.
- */
-type SpecSource = { find: (app: App, name: string) => AgentSpec | null; list: (app: App) => AgentSpec[]; raw: (name: string) => string | null };
-let pluginSpecs: SpecSource | null = null;
-export function setPluginSpecSource(source: SpecSource | null) {
-  pluginSpecs = source;
-}
 
 export function listAgentSpecs(app: App, opts: { includeDrafts?: boolean } = {}): AgentSpec[] {
   const dir = agentsDir(app);
@@ -139,6 +131,7 @@ export function listAgentSpecs(app: App, opts: { includeDrafts?: boolean } = {})
       const spec = readAgentSpec(app, f.slice(0, -3));
       if (spec.status === "active" || opts.includeDrafts) out.push(spec);
     } catch (e) {
+      if (e instanceof HiddenProfile) continue;
       console.warn(`[omem] 跳过无法解析的 Agent 档案 ${f}：${(e as Error).message}`);
     }
   }
@@ -146,7 +139,9 @@ export function listAgentSpecs(app: App, opts: { includeDrafts?: boolean } = {})
 }
 
 export function findAgentSpec(app: App, name: string): AgentSpec | null {
-  return existsSync(join(agentsDir(app), `${name}.md`)) ? readAgentSpec(app, name) : (NAME.test(name) ? pluginSpecs?.find(app, name) ?? null : null);
+  if (!NAME.test(name)) return null;
+  try { return existsSync(join(agentsDir(app), name + ".md")) ? readAgentSpec(app, name) : pluginSpecs?.find(app, name) ?? null; }
+  catch (e) { if (e instanceof HiddenProfile) return null; throw e; }
 }
 
 export function readAgentSpec(app: App, name: string): AgentSpec {
@@ -157,6 +152,7 @@ export function readAgentSpec(app: App, name: string): AgentSpec {
     throw new HttpError(404, `没有名为 ${name} 的 Agent 档案`);
   }
   const { meta, body } = splitFrontmatter(readFileSync(file, "utf8"));
+  checkProfile(app, name, meta.plugin);
   const parsed = agentSpecSchema.parse({ ...meta, name });
   for (const text of [body, parsed.instructions]) {
     if (text?.includes("<!-- when:")) toolSections(text, new Set());
@@ -164,8 +160,16 @@ export function readAgentSpec(app: App, name: string): AgentSpec {
   return { ...parsed, prompt: body };
 }
 
+// Protect the existing file even if the replacement drops the plugin key.
+function checkProfileWrite(app: App, name: string, plugin?: unknown) {
+  const file = join(agentsDir(app), name + ".md");
+  if (existsSync(file)) checkProfile(app, name, splitFrontmatter(readFileSync(file, "utf8")).meta.plugin, true);
+  checkProfile(app, name, plugin, true);
+}
+
 export function saveAgentSpec(app: App, input: Partial<z.input<typeof agentSpecSchema>> & { name: string; prompt?: string }, actor: "user" | "agent" = "agent") {
   checkSpecName(input.name);
+  checkProfileWrite(app, input.name, input.plugin);
   const prev = findAgentSpec(app, input.name);
   const { prompt, ...rest } = input;
   const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) });
@@ -206,6 +210,7 @@ export function deleteAgentSpec(app: App, name: string, actor: "user" | "agent" 
   const file = join(agentsDir(app), `${checkName(name)}.md`);
   if (!existsSync(file) && pluginSpecs?.find(app, name)) throw new HttpError(400, `${name} 是插件自带的档案，不能删除；自定义过的删掉后会回到插件的版本`);
   if (!existsSync(file)) throw new HttpError(404, `没有名为 ${name} 的 Agent 档案`);
+  checkProfileWrite(app, name);
   rmSync(file);
   commitLibrary(app.libraryDir, `${actor}: delete agent ${name}`);
 }
@@ -589,7 +594,9 @@ export function readRaw(app: App, kind: "agent" | "skill", name: string) {
     if (raw) return raw;
   }
   if (!existsSync(file)) throw new HttpError(404, `不存在：${name}`);
-  return readFileSync(file, "utf8");
+  const raw = readFileSync(file, "utf8");
+  if (kind === "agent") checkProfile(app, name, splitFrontmatter(raw).meta.plugin);
+  return raw;
 }
 
 /** Save an edited file after checking it parses; invalid content is rejected, not written. */
@@ -598,6 +605,7 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
   else skillPath(app, name, "SKILL.md");
   const { meta, body } = splitFrontmatter(raw);
   if (kind === "agent") {
+    checkProfileWrite(app, name, meta.plugin);
     agentSpecSchema.parse({ ...meta, name });
     if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
     mkdirSync(agentsDir(app), { recursive: true });

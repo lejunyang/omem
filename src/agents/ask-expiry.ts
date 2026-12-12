@@ -1,6 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { isAwaited, lapseAsk } from "./asks.ts";
+import { disabledAskModule } from "../kernel/asks/handlers.ts";
 
 /**
  * Open asks (agents/asks.ts) that nobody is going to answer any more lapse, so “等你回答” lists only
@@ -156,10 +157,15 @@ export const DEFAULT_STALE_DAYS = 7;
  * later words in the conversation, ended delegations, closed items, age). Returns how many by reason.
  */
 export function sweepStaleAsks(app: App, at = Date.now()) {
-  const out = { message: 0, work: 0, item: 0, stale: 0 };
+  const out = { message: 0, work: 0, item: 0, stale: 0, module: 0 };
   const days = staleDays(app);
   const cutoff = days > 0 ? new Date(at - days * 86400_000).toISOString() : null;
   for (const a of all<Open>(app.db, `select ${OPEN_COLUMNS} from asks where status = 'pending' order by created_at`)) {
+    const off = disabledAskModule(a.handler);
+    if (off) {
+      if (lapseAsk(app, a.id, `模块 ${off} 已关闭`, "模块已关闭")) out.module++;
+      continue;
+    }
     if (ownExpiry(a.handler) || held(app, a)) continue;
     // 1. The delegation it came from (its run's, or the one its card names) has ended.
     const root = (a.run_id ? workRoot(app, a.run_id) : null) ?? (a.handler ? contextRoot(app, a.id) : null);

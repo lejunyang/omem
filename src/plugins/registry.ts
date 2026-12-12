@@ -1,3 +1,5 @@
+import { disabledPluginModule, pluginSpecSource } from "../kernel/agent/plugin-specs.ts";
+import { onModuleSync } from "../kernel/modules/sync.ts";
 import { describeTelemetry, telemetrySubscriptions } from "./telemetry.ts";
 import { telemetryDeclaration } from "./telemetry-schema.ts";
 import { createHash } from "node:crypto";
@@ -681,10 +683,18 @@ export function forgetPlugin(id: string) {
   const p = plugins.get(id);
   if (!p) return;
   if (p.source === "builtin") throw new HttpError(400, `插件 ${id} 是内置的`);
+  dropPlugin(id, p);
+}
+
+function dropPlugin(id: string, p: LoadedPlugin) {
   unloadCode(p);
   declarePluginBackends(id, p.manifest.name, []);
   plugins.delete(id);
 }
+
+onModuleSync(() => {
+  for (const [id, p] of plugins) if (disabledPluginModule(id)) dropPlugin(id, p);
+});
 
 function readSpecs(p: LoadedPlugin): AgentSpec[] {
   const { manifest } = p;
@@ -712,31 +722,7 @@ function readSpecs(p: LoadedPlugin): AgentSpec[] {
   });
 }
 
-/** The file the owner's editor starts from: everything resolved, so a saved copy keeps the plugin scope. */
-function specRaw(name: string) {
-  for (const p of plugins.values()) {
-    const s = p.specs.find((x) => x.name === name);
-    if (!s) continue;
-    const { prompt, name: _n, updatedBy: _u, ...meta } = s;
-    for (const [k, v] of Object.entries(meta)) if (v === undefined || (Array.isArray(v) && !v.length) || (v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length)) delete (meta as Record<string, unknown>)[k];
-    if (meta.status === "active") delete (meta as Record<string, unknown>).status;
-    if (meta.writes === false) delete (meta as Record<string, unknown>).writes;
-    return `---\n${YAML.stringify(meta).trim()}\n---\n\n${prompt}\n`;
-  }
-  return null;
-}
-
-setPluginSpecSource({
-  find: (_app, name) => {
-    for (const p of plugins.values()) {
-      const s = p.specs.find((x) => x.name === name);
-      if (s) return s;
-    }
-    return null;
-  },
-  list: () => [...plugins.values()].flatMap((p) => p.specs),
-  raw: specRaw,
-});
+setPluginSpecSource(pluginSpecSource(plugins));
 
 /** Both copies of a skill, file names and bytes: what decides whether the library copy can be refreshed. */
 function skillSignature(pkg: string, mine: string) {
@@ -871,6 +857,7 @@ export async function loadPlugins(app: App, roots?: { dir: string; source: Loade
 /** One plugin directory: `name` is the id it must have (its directory's name, or what it was linked as). Its code runs; what it brings is seedLoaded's. */
 async function loadDir(app: App, dir: string, source: LoadedPlugin["source"], name: string, linked = false, include?: (m: PluginManifest) => boolean): Promise<LoadedPlugin | null> {
   try {
+    if (disabledPluginModule(name)) return null;
     if (linked && !existsSync(join(dir, "plugin.yaml"))) throw new Error(`链接的目录 ${dir} 不在了或没有 plugin.yaml`);
     const manifest = readPluginManifest(dir, name, linked);
     if (include && !include(manifest)) return null;

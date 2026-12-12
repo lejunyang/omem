@@ -1,3 +1,4 @@
+import { declaredRole, moduleRoleFile } from "../kernel/agent/role-catalog.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,15 +51,16 @@ const baseDir = (app: App) => join(dir(app), ".base");
 const hash = (s: string) => createHash("sha256").update(s.replace(/\r\n/g, "\n")).digest("hex").slice(0, 12);
 
 export function isBuiltinRole(name: string) {
-  return (roleNames as readonly string[]).includes(name);
+  return declaredRole(name);
 }
 function check(name: string) {
+  moduleRoleFile(name);
   if (!isBuiltinRole(name)) throw new HttpError(404, `没有内置角色 ${name}`);
   return name;
 }
 
 export function roleSourceText(name: string) {
-  return readFileSync(join(rolesDir(), `${check(name)}.md`), "utf8").replace(/\r\n/g, "\n");
+  return readFileSync(moduleRoleFile(name) ?? join(rolesDir(), `${check(name)}.md`), "utf8").replace(/\r\n/g, "\n");
 }
 
 /** Only roles explicitly declared as standalone workers may be dispatched through run_agent. */
@@ -146,7 +148,7 @@ export function roleState(app: App, name: string): RoleState {
 
 export function listRoleStates(app: App) {
   const files = new Set(readdirSync(rolesDir()).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3)));
-  return roleNames.filter((n) => files.has(n)).map((n) => roleState(app, n));
+  return roleNames.filter((n) => files.has(n) || moduleRoleFile(n)).map((n) => roleState(app, n));
 }
 
 /** Parse and check a role file; the tools must exist and the body must not be empty. */

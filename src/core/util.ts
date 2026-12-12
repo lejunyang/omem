@@ -84,9 +84,12 @@ export function lineCount(text: string) {
 
 export class HttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Only fields safe to return to the caller, e.g. a conflict's current revision. */
+  readonly responseFields?: Record<string, unknown>;
+  constructor(status: number, message: string, responseFields?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.responseFields = responseFields;
   }
 }
 

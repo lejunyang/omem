@@ -1,3 +1,5 @@
+import { loadRole, roleFromText } from "../kernel/agent/load-role.ts";
+export { loadRole, roleFromText, type Role } from "../kernel/agent/load-role.ts";
 import { workRepos, backendEligibilityReason } from "./backend-eligibility.ts";
 import { runGitWorktrees } from "./run-git.ts";
 
@@ -7,7 +9,7 @@ import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
 import { commandLoginNote } from "./credential-execution.ts";
 import { commandDeclarations, credentialMethods, protectedCommandLabels } from "./credential-registry.ts";
-import { sceneWords, toolSections, UnknownScene, type InstructionScene } from "./instruction-sections.ts";
+import { sceneWords, toolSections, type InstructionScene } from "./instruction-sections.ts";
 import { dataActive } from "../data/definitions.ts";
 import type { RunKind } from "./run-kinds.ts";
 export { toolSections } from "./instruction-sections.ts";
@@ -20,7 +22,6 @@ import { markSandboxedRun, unmarkSandboxedRun } from "./run-trouble.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import YAML from "yaml";
 import type { App } from "../core/app.ts";
 import { keyedModelInfo, peerProfile, allProfiles, type AgentProfile, type RoleName } from "../core/config.ts";
 import { ownFolderNote } from "../memory/folders.ts";
@@ -55,7 +56,7 @@ import { personalSkillLines } from "./personal-skills.ts";
 import { agentIndex, listAgentSpecs, DEFAULT_SPEC_TOOLS, skillIndex, skillsOutsideScope, spaceSkillsText, type AgentSpec, type McpServerSpec } from "./specs.ts";
 import { skillBlock, skillSuggestReady, suggestSkills } from "./skill-suggest.ts";
 import { expandTools, ROLE_TOOLS, WEB_TOOL_NAMES } from "./tool-help.ts";
-import { applyOverlay, GUEST_ROLES, isBuiltinRole, overlayEmpty, roleOverlay, roleOverrideText, rolesDir, type RoleOverlay } from "./builtin-roles.ts";
+import { GUEST_ROLES, roleOverlay, rolesDir } from "./builtin-roles.ts";
 import { agentToolEnv } from "./tool-cli.ts";
 import { mcpServersFor } from "./mcp-servers.ts";
 import { answerRelay } from "../core/ai-relay-addr.ts";
@@ -94,57 +95,6 @@ function relatedGuide(related: { space: string; name: string; kind: string; note
     searchTools ? `${searchTools} 不指定 space 时会同时查当前空间和这些空间，结果里标出所在空间；只查当前空间就传 space。问题或材料涉及它们（调用、依赖、共用的约定）时去读它们的材料和页面，不要只凭当前空间下结论。${readOnly ? "这次对这些空间只能读：记忆、事项、页面只写进当前空间，用到它们的材料时照常引用材料。" : ""}` : "",
   ].join("\n").trimEnd();
 }
-export type Role = { name: string; description: string; tools: string[]; writes: boolean; modes: string[]; skills: string[]; body: string; customized: boolean };
-
-function parseRole(name: string, raw: string, customized: boolean, overlay?: RoleOverlay): Role {
-  // Windows checkouts may have CRLF line endings.
-  const text = raw.replace(/\r\n/g, "\n");
-  const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  const meta = (m ? YAML.parse(m[1]) : {}) as Partial<Role>;
-  const body = m ? text.slice(m[0].length) : text;
-  if (body.includes("<!-- when:")) toolSections(body, new Set());
-  return {
-    name,
-    description: meta.description ?? "",
-    tools: expandTools(overlay ? applyOverlay(meta.tools ?? [], overlay.tools) : (meta.tools ?? [])),
-    writes: !!meta.writes,
-    modes: meta.modes ?? [],
-    skills: overlay ? applyOverlay(meta.skills ?? [], overlay.skills) : (meta.skills ?? []),
-    body,
-    customized,
-  };
-}
-
-/** A role as another version of its file reads (evals: one configuration per version), with the owner's added skills and tools on top as in use today. */
-export function roleFromText(name: string, text: string, app: App): Role {
-  return parseRole(name, text, true, isBuiltinRole(name) ? roleOverlay(app, name) : undefined);
-}
-
-const roleCache = new Map<string, Role>();
-/** A built-in role: the owner's customized copy in the library when there is one, else the package's. */
-export function loadRole(name: string, app?: App): Role {
-  const own = app && isBuiltinRole(name) ? roleOverrideText(app, name) : null;
-  // Skills and tools the owner added on top, whichever version is in use (builtin-roles.ts).
-  const overlay = app && isBuiltinRole(name) ? roleOverlay(app, name) : undefined;
-  const adjusted = !!overlay && !overlayEmpty(overlay);
-  if (own !== null) {
-    try {
-      return parseRole(name, own, true, overlay);
-    } catch (e) {
-      if (e instanceof UnknownScene) throw e;
-      console.warn(`[omem] 自定义角色 ${name} 无法解析，改用源码版本：${(e as Error).message}`);
-    }
-  }
-  const cached = roleCache.get(name);
-  if (cached && !adjusted && process.env.NODE_ENV === "production") return cached;
-  const file = join(rolesDir(), `${name}.md`);
-  if (!existsSync(file)) throw new HttpError(400, `未知角色：${name}`);
-  if (adjusted) return parseRole(name, readFileSync(file, "utf8"), false, overlay);
-  const role = parseRole(name, readFileSync(file, "utf8"), false);
-  roleCache.set(name, role);
-  return role;
-}
-
 /**
  * The shared guide, without the sections about tools this run does not have: a section whose heading
  * is followed by `<!-- tools: a b -->` stays when the run has any of them (a coder reads nothing

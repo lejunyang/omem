@@ -4,19 +4,23 @@ import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 
 const started = new WeakMap<App, () => void>();
 export const start = {
-  async start({ app }: { app: App; background: boolean }) {
+  async start({ app, background }: { app: App; background: boolean }) {
+    // startServer has already installed the request hooks when boot starts background work.
+    if (background) {
+      const [protos, probe] = await Promise.all([import("../protos.ts"), import("../probe-server.ts")]);
+      protos.setSceneCapture(probe.sceneCaptureFor(app));
+      app.events.once("close", () => protos.setSceneCapture(null));
+    }
     // boot and standalone startServer share this lifecycle; the first entry owns its stop function.
     if (started.has(app)) return;
-    const [fix, promote, comments, mock] = await Promise.all([
-      import("../fix.ts"), import("../promote.ts"), import("../comments-preview.ts"), import("../preview-mock.ts"),
+    const [fix, promote, comments] = await Promise.all([
+      import("../fix.ts"), import("../promote.ts"), import("../comments-preview.ts"),
     ]);
     fix.watchFixes(app);
     promote.watchPromotions(app);
     const stopComments = comments.registerPreviewCommentHooks(app);
-    const stopMock = app.config.preview?.port || app.config.preview?.ports ? mock.registerPreviewMock(app) : undefined;
     const stop = () => {
       stopComments();
-      stopMock?.();
       started.delete(app);
       app.events.off("close", stop);
     };

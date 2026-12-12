@@ -43,8 +43,6 @@ const corePullTables: Table[] = [
   // What the owner (or a member) kept, dropped or put off among proposals (items/choices.ts): the latest answer wins.
   { name: "owner_choices", key: ["user_id", "kind", "target"], newer: "updated_at" },
   { name: "conversations", key: ["id"], newer: "updated_at", local: ["agent_session", "agent_cwd"] },
-  { name: "mock_sets", key: ["id"], newer: "updated_at", local: ["conversation_id"] },
-  { name: "mock_set_revisions", key: ["set_id", "revision"], newer: "updated_at" },
   { name: "long_tasks", key: ["id"], newer: "updated_at", local: ["state"] },
   { name: "runs", key: ["id"], newer: "coalesce(finished_at, started_at, created_at)", local: ["profile_id", "lane", "not_before"] },
   { name: "cards", key: ["id"], newer: "due_at" },
