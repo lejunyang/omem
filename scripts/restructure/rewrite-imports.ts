@@ -20,7 +20,13 @@ function loadsModule(callee: ts.Expression) {
 // A worker entry point often names both the source (.ts) and its compiled sibling (.js).
 function destination(path: string, moved: ReadonlyMap<string, string>) {
   if (moved.has(path)) return moved.get(path);
-  if (path.endsWith(".js")) return moved.get(path.slice(0, -3) + ".ts")?.replace(/\.ts$/, ".js");
+  if (path.endsWith(".js")) {
+    // Scripts outside dist/ (e.g. upgrades) load the JS from the just-built tree.
+    const prefix = path.startsWith("dist/src/") ? "dist/" : "";
+    const source = path.slice(prefix.length, -3) + ".ts";
+    const next = moved.get(source);
+    return next && prefix + next.replace(/\.ts$/, ".js");
+  }
   // Vite imports types from src without extensions. Preserve that spelling.
   const direct = moved.get(path + ".ts");
   if (direct) return direct.replace(/\.ts$/, "");
