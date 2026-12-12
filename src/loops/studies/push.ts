@@ -1,15 +1,15 @@
 import { resolve } from "node:path";
 import type { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, run } from "../core/db.ts";
-import { gitAsync } from "../core/git.ts";
-import { getSpace } from "../core/spaces.ts";
-import { HttpError, newId, now } from "../core/util.ts";
-import { getRun } from "../agents/runs.ts";
-import { worktreesOf } from "../agents/code.ts";
-import { workDirOf } from "../agents/workspaces.ts";
-import { getStage, itemFlow, type ItemFlow } from "../flows/store.ts";
-import { getItem } from "../items/store.ts";
+import type { App } from "../../core/app.ts";
+import { all, run } from "../../core/db.ts";
+import { gitAsync } from "../../core/git.ts";
+import { getSpace } from "../../core/spaces.ts";
+import { HttpError, newId, now } from "../../core/util.ts";
+import { getRun } from "../../agents/runs.ts";
+import { worktreesOf } from "../../agents/code.ts";
+import { workDirOf } from "../../agents/workspaces.ts";
+import { getStage, itemFlow, type ItemFlow } from "../../flows/store.ts";
+import { getItem } from "../../items/store.ts";
 import { trial, direction } from "./store.ts";
 import { studyScope } from "./scope.ts";
 import { fixWorkspace } from "./workspace.ts";
@@ -67,7 +67,7 @@ export async function studyPush(app: App, input: z.infer<typeof studyPushSchema>
     await checked(cwd, ["-c", "remote." + scope.pushRemote + ".mirror=false", "-c", "push.followTags=false", "push", "--no-force", "--no-follow-tags", "--recurse-submodules=no", scope.pushRemote, `${commit}:refs/heads/${branch}`]);
     run(app.db, `insert into study_pushes(id,item_id,trial_id,repo,remote,branch,"commit",note,run_id,round,flow_started_at,at) values(?,?,?,?,?,?,?,?,?,?,?,?)`, newId("sp"), item.id, t.id, repo, scope.pushRemote, branch, commit, input.note, r.id, f.round, f.startedAt, now());
     run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), user, "study.push", item.id, JSON.stringify({ item: item.id, trial: t.id, repo, remote: scope.pushRemote, branch, commit, run: runId, note: input.note, success: true }));
-    (await import("../agents/code-ci.ts")).watchPushLater(app, { userId: user, runId, pushed: [{ space: repo, branch, head: commit, remote: scope.pushRemote }], manual: true });
+    (await import("../../agents/code-ci.ts")).watchPushLater(app, { userId: user, runId, pushed: [{ space: repo, branch, head: commit, remote: scope.pushRemote }], manual: true });
     return `已推送到 ${scope.pushRemote} ${branch}，提交 ${commit}`;
   } catch (e) {
     run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), user, "study.push", item.id, JSON.stringify({ item: item.id, trial: t.id, repo, remote: scope.pushRemote, branch, commit, run: runId, note: input.note, success: false, error: (e as Error).message }));

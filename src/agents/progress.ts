@@ -8,7 +8,7 @@ import type { Item } from "../items/store.ts";
 import { requireItem } from "../items/access.ts";
 import { describeStage } from "../flows/definitions.ts";
 import { held, itemFlow, itemStages, waitText, type ItemFlow } from "../flows/store.ts";
-import { findings, isStudy, type Direction, type Trial } from "../studies/store.ts";
+import { findings, isStudy, type Direction, type Trial } from "../loops/studies/store.ts";
 import { listCheckpoints, recordedTasks, type TaskState } from "./code-tasks.ts";
 import { reviewsOf } from "./review.ts";
 import { readBoard } from "./work-board.ts";

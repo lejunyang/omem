@@ -1,8 +1,8 @@
-import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
-import { accessibleSpaces, OWNER } from "../core/users.ts";
-import { itemFlow } from "../flows/store.ts";
-import { isStudy } from "../studies/store.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { itemFlow } from "../../flows/store.ts";
+import { isStudy } from "./store.ts";
 
 /** Facts for completed rounds only; the brief's existing watermark owns delivery. */
 export function studyBrief(app: App, since: string, until: string) {

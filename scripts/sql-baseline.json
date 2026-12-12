@@ -313,8 +313,8 @@
         "src/sources/reach.ts": 1,
         "src/sources/store.ts": 5,
         "src/sources/work.ts": 1,
-        "src/studies/auto-follow.ts": 1,
-        "src/studies/fixes.ts": 1,
+        "src/loops/studies/auto-follow.ts": 1,
+        "src/loops/studies/fixes.ts": 1,
         "src/web/research.ts": 1,
         "src/wiki/checks.ts": 5,
         "src/wiki/coverage.ts": 2,
@@ -354,7 +354,7 @@
         "src/items/notice-actions.ts": 1,
         "src/sources/ingest-homing.ts": 1,
         "src/sources/work.ts": 2,
-        "src/studies/service.ts": 1
+        "src/loops/studies/service.ts": 1
       }
     },
     "json_extract": {
@@ -601,8 +601,8 @@
         "src/sources/profiles.ts": 1,
         "src/sources/store.ts": 1,
         "src/sources/work.ts": 3,
-        "src/studies/auto-follow.ts": 1,
-        "src/studies/fix-queue.ts": 1,
+        "src/loops/studies/auto-follow.ts": 1,
+        "src/loops/studies/fix-queue.ts": 1,
         "src/web/research.ts": 1,
         "src/wiki/coverage.ts": 2,
         "src/wiki/distill.ts": 10,
@@ -841,7 +841,7 @@
         "src/sources/import.ts": 1,
         "src/sources/ingest-homing.ts": 1,
         "src/sources/work.ts": 3,
-        "src/studies/service.ts": 1,
+        "src/loops/studies/service.ts": 1,
         "src/wiki/miss-scout.ts": 2
       }
     },
@@ -1339,7 +1339,7 @@
         "src/sources/member-homing.ts": 2,
         "src/sources/people-work.ts": 1,
         "src/sources/store.ts": 2,
-        "src/studies/scope.ts": 1,
+        "src/loops/studies/scope.ts": 1,
         "src/web/service.ts": 2,
         "src/wiki/distill.ts": 1,
         "src/wiki/migrate.ts": 1,
@@ -1417,9 +1417,9 @@
         "src/sources/callgraph.ts": 2,
         "src/sources/doc-links.ts": 2,
         "src/sources/homing.ts": 3,
-        "src/studies/push.ts": 2,
-        "src/studies/scope.ts": 1,
-        "src/studies/store.ts": 2,
+        "src/loops/studies/push.ts": 2,
+        "src/loops/studies/scope.ts": 1,
+        "src/loops/studies/store.ts": 2,
         "src/wiki/corrections.ts": 2
       }
     },
