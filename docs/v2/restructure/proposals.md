@@ -67,9 +67,9 @@
 | **谁提与内容** | 能读本人所属事项、当前空间可写的运行经 `propose_item_update`，或 `record_findings` 的进展路由。表记 item/user/from_space/run/note/source_refs/created_at；相同事项、正文、引用去重。 |
 | **校验与状态** | 提交校验事项归属、可发现空间、引用。固定安装者的未关闭事项立即并入 timeline，关闭或消失则 reject；成员保持 pending。状态用 `pending/apply/reject`，没有内容旧值 guard。 |
 | **决定与落点** | `resolve_item_proposal` 要提议 user 与当前 user 相同，目标事项可写、两边在范围内，采纳再验引用；写 `item_events`、合并事项 source_refs。没有 `decisionMakers`，空间管理者不能凭管理权替另一位成员决定。 |
-| **通知、界面、撤销** | 发 changed 事件，没有单独的提议通知。`GET /api/pending` 按当前用户（self）把其 pending 的事项更新提议列进工作页“等待处理”的“在别处处理”组；工具用 `list_item_proposals/resolve_item_proposal`。错误关联经 `repair_item_association` 修复并留审计，它不等于通用 undo。 |
+| **通知、界面、撤销** | 发 changed 事件，没有单独的提议通知。工作页取 `/api/work` 返回的 `pending`（与 `GET /api/pending` 同源 `pendingView`），按当前用户把其 pending 的事项更新提议列进“需要你处理”的“在别的页面等你确认”组；工具用 `list_item_proposals/resolve_item_proposal`。错误关联经 `repair_item_association` 修复并留审计，它不等于通用 undo。 |
 
-依据：`src/context/items/changes/update-proposals.ts` · `settleItemUpdate/submitItemUpdate` · 26–72；`src/context/items/tools/proposals.ts` · `routeItemProgress/registerItemProposalTools` · 23–113、116 起；`src/context/items/pending.ts` · `pendingView` · 157–160；`src/kernel/identity/routes/work.ts` · `/api/pending` 的 self 规则 · 63；`web/src/modules/work/components/WorkWaiting.vue` · `elsewhere` · 23。这里是追加进展，统一接入时保留自动并入规则。
+依据：`src/context/items/changes/update-proposals.ts` · `settleItemUpdate/submitItemUpdate` · 26–72；`src/context/items/tools/proposals.ts` · `routeItemProgress/registerItemProposalTools` · 23–113、116 起；`src/context/items/pending.ts` · `pendingView/pendingActions` · 155–160、193–195；`src/context/items/work/work-http.ts` · `workOverview/registerWorkRoutes` · 143–150、280–282；`src/context/items/members/member-work.ts` · `memberOverview` · 221–225；`web/src/modules/work/views/Work.vue` · `load/WorkWaiting` · 59、447；`web/src/modules/work/components/WorkWaiting.vue` · `elsewhere/标题/分组` · 23、145、199。这里是追加进展，统一接入时保留自动并入规则。
 
 ### 1.6 人物画像与 profile_proposals 的区别
 
@@ -197,7 +197,7 @@
 
 依据：`src/context/wiki/pages/storage.ts` · `resolveSourceRef/indexPage` · 103–111、156–159；`src/context/wiki/checks.ts` · `citeIssues/checkPageWrite` · 98–134、211；`src/context/wiki/tools/pages.ts` · `write_page.handler` · 207–210、223–233；`src/context/sources/links/reach.ts` · `citationReach` · 44–65；`src/context/wiki/verify.ts` · `citedExcerpts` · 151–173；`src/context/items/members/shared-lines.ts` · `copyIn/readableIn` · 61–89。
 
-页面详情和过期统计也直接 join sources，采纳后的引用状态需一起接条目映射。出处：`src/context/wiki/pages/storage.ts` · `pageContext/listPages` · 262–290、322–330；`src/context/wiki/store.ts` · `confirmPage/staleDetail` · 360–394。
+页面详情和过期统计也直接 join sources。保留 `page_cites.source_id` 的原件语义后，这些版本查询继续有效；P14b 补 entry 的授权、撤销与展示标识，不把 source_id 换成条目 id。出处：`src/context/wiki/pages/storage.ts` · `pageContext/listPages` · 262–290、322–330；`src/context/wiki/store.ts` · `confirmPage/staleDetail` · 360–394。
 
 **检索没有“额外放行原件”的参数**：`TextQuery.spaces` 限制空间，`TextVisibility.sourceIds` 再全局限制原件，两者取交集。向量召回也先按 spaces 取候选，search 再按 excluded 过滤。目标条目不能仅靠现有 sourceIds 穿过个人空间过滤；把原件空间加入 spaces 会扩大该空间其他材料的召回范围。
 
@@ -256,7 +256,7 @@ type Proposal = {
 
 **新表字段**：`id/kind/from_scope/to_scope/title/change/origin/evidence/state/version/decision/decided_by/decided_at/expires_at/undo_until/result_refs/created_at/updated_at`；复杂结构以 JSON 文本存储，使用现有 DB 入口。schema 可约束 draft 的空目标，其余状态必须有目标。新增索引只覆盖 state+时间、kind+时间；不为每个种类另加列。
 
-**迁移归属**：提议记录是常驻内核能力，新表追加到核心迁移链末尾，不写模块版本。材料共享条目也先走核心链末尾：sources 尚未登记为可关模块，不能为建表临时把它塞进 `moduleList`。以后 context 模块化再归链，历史链保留。Mock/规范若未来新增自己的列，走各自模块链。依据：`src/app/module-list.ts` · `moduleList` · 10；`src/kernel/modules/manifest.ts` · migrations · 66；`src/kernel/modules/migrations.ts` · `migrateModules` · 9–29；`scripts/sql-pg-migration.ts` · `generateMigration` · 51 起。
+**迁移归属**：提议记录是常驻内核能力，新表追加到核心迁移链末尾，不写模块版本。材料共享条目也先走核心链末尾：sources 尚未登记为可关模块，不能为建表临时把它塞进 `moduleList`。P12 只建 source_entries；P14b 在它完成后独占 `page_cites.entry_id` 的增量核心迁移、链尾登记及 PostgreSQL 同步，旧行默认 null，不改表名或旧迁移。以后 context 模块化再归链，历史链保留。Mock/规范若未来新增自己的列，走各自模块链。依据：`src/app/module-list.ts` · `moduleList` · 10；`src/kernel/modules/manifest.ts` · migrations · 66；`src/kernel/modules/migrations.ts` · `migrateModules` · 9–29；`scripts/sql-pg-migration.ts` · `generateMigration` · 51 起。
 
 新提议的成果正文仍在原 context 存储，不进 proposals.change 的第二份“生效内容”。提议保存的是确认过的候选快照，采纳后仅添成果引用。旧表的 device/pull 规则原样保留；新表登记到核心 pull 清单，asks 的本机 id 不作为跨设备决定凭据。跨设备导入的 pending 需本机重新路由，不接受旧设备卡。
 
@@ -287,7 +287,7 @@ type ProposalKind = {
 function registerProposalKind(moduleId: string | null, kind: ProposalKind): void;
 ```
 
-`ProposalQuery={state?,space?,kind?,cursor?,limit}`，`ProposalPage={entries,next}`。`ProposalDetail={proposal,diff,actions,originView}`；actions 由服务端按当前用户、原决定名单和种类能力算出。diff 最小形状为 `{label,before:string|null,after:string|null}[]`，结构化专项可另返回自己的预览数据；摘要只带文字和站内链接。
+`ProposalQuery={state?,space?,kind?,cursor?,limit}`，`ProposalPage={entries,next}`。`ProposalDetail={proposal,diff,actions,originView,review?}`，`review={askId:string,version:string}` 用于绑定现有 share ask，不另存状态；服务比较入口 ask/version 与这份可信凭据后才给动作。actions 由服务端按当前用户、原决定名单和种类能力算出。diff 最小形状为 `{label,before:string|null,after:string|null}[]`，结构化专项可另返回自己的预览数据；摘要只带文字和站内链接。
 
 种类提供方做对象校验、旧值校验、目标写入、反向动作和摘要；内核做记录授权、列表合并、决定名单、版本核验、过期与审计。旧表的 provider 直接调用原仓库函数，不能先改统一状态，再让原函数失败。只读历史没有 create/adopt/reject；工具与界面按这些方法是否提供生成能力。旧专项的 create 不强制暴露为通用 Agent 工具。
 
@@ -333,7 +333,11 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 **HTTP 与 ask 必须一致**：统一 POST 决定接口也绑定记录 version 和现有 ask 的 answerPolicy。它不接受请求体里的 by/userId/approvers；授权用户来自请求。旧专用 API 保留原能力与参数，但接同一个领域执行器。这样不会出现列表能点、卡却没权，或绕过旧卡版本检查的路径。
 
-没有原 ask 的旧记录继续按当前领域能力判定，不因读取列表创建审批卡。新晋升必须保存决定名单；旧记录第一次经新流程发卡后，也按原名单校验。通知同理：旧适配保留领域事件和现有通知，新晋升才默认通知决定者和提议人。
+没有原 ask 的旧记录继续按当前领域能力判定，不因读取列表创建审批卡。新晋升必须保存决定名单；旧记录第一次经新流程发卡后，也按原名单校验。旧适配保留领域事件、通知收件人和原 ask 名单/版本校验；通知链接可以指向统一详情。新晋升默认通知决定者和提议人。
+
+**分享通知入口采用方案①**：技能首次通知与到期提醒都改指向统一详情，携带稳定的 `ProposalRef(skill.share,id)`、对应 askId 和 shareVersion。这是明确的入口行为变化，由 P4 改通知和后端映射，P15 接统一详情路由与旧地址桥接，P16 验真实通知入口。详情和列表使用同一决定接口；收到旧通知后不能丢掉 ask/version，再按当前记录生成新的可采纳凭据。
+
+旧 `#/ui/:askId` 的有效技能分享也进入同一详情；重提、过期或内容版本失效时显示失效，或返回 409，原名单失权仍拒绝。依据：`src/kernel/proposals/share-review.ts` · `remindShareReview/requestShareReview/authorizeShare` · 64–102；`src/app/http/asks.ts` · `registerAskRoutes` 的 `/api/ui/:id` · 104–123；`web/src/modules/asks/views/UiItem.vue` · `load` 与 AskCard 分支 · 27–33、61–62。其他专项通知保持原入口。
 
 **事务**：DB 型写入和状态更新在同一事务内。Git 文件型沿用现有写文件/commit 再落状态的边界，增加失败后的人工可恢复结果说明；不宣称文件与 DB 天然原子，也不加自动重试覆盖正文。第二次确认发现目标已经是本次成果时，按成果版本对账，不再删个人源。
 
@@ -375,20 +379,59 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | 边界 | 最小做法 |
 | --- | --- |
 | **正文、引用** | sources 提供带调用者的 `resolveEntry/readEntry`。先检查 entry 的目标空间及撤销状态，再解析原件；entryId 和 originalId 分别保留，不能把条目写进 source_aliases 来抹掉权限边界 |
-| **页面引用索引** | `page_cites.source_id` 保存正文中的 entryId，hash 取授权读取的原件版本；普通引用仍存原件 id。读者可达性按 entry 目标空间和源限制检查，不能先换成 originalId。只有正文、行号与 cite_anchors 的版本跟踪使用 originalId；对外展示保留 entryId。当前 page_cites 无 sources 外键，可保留表名与旧行，出处：`src/kernel/db/migrations/0001-0025.ts` · 建表 · 84–85 |
-| **保存与复核** | `citeIssues` 和共享页预检先识别 entry，判断目标读者能否按条目授权读取；`citationReach` 用索引中的 entryId 判断读者，`citedExcerpts` 按当前核对者的条目授权取原件正文。共享线 `readableIn/copyIn` 返回目标空间合法 entry；撤销与原件删除分别提示，越权仍拒绝 |
-| **源权限** | 个人主人分享本地内容后，条目授权只及该原件。现有 restricted、外部来源权限、perReader 条件继续执行；分享不替外部平台授予文档访问权。来源未知或无分享权时保留 draft |
+| **页面引用索引** | `page_cites.source_id` 始终保存 originalId，新增可空 `entry_id` 保存正文中的 entryId；普通旧引用 `entry_id=null`。hash、行号和 cite_anchors 继续跟原件版本，对外正文仍用 `src:entryId`。保存入口授权后由 `resolveSourceRef/indexPage` 同时落 originalId/entryId，授权判断保留 entry 身份。P14b 增量 `alter table page_cites add column entry_id text`，不改旧行和表名。出处：`src/context/wiki/pages/storage.ts` · `resolveSourceRef/indexPage` · 103–111、156–159；`src/kernel/db/migrations/0001-0025.ts` · 建表 · 84–85 |
+| **保存与复核** | `citeIssues` 与共享页预检先解析正文引用；索引已有 `entry_id` 时，`citationReach` 按条目目标空间、撤销状态、持续授权和源限制判断读者。`citedExcerpts` 从正文解析 entry，按同一规则取原件正文；只有无 entry 的旧引用继续原授权。共享线 `readableIn/copyIn` 返回目标空间合法 entry；撤销与原件删除分别提示，越权仍拒绝 |
+| **源权限** | 个人主人分享本地内容后，条目授权只及该原件。P12 在 `visibility.ts` 新增 `sourceVisibleViaEntry(app,userId,originalId,entrySpaceId): boolean \| "check"`：`sources.view` 检查条目目标空间，restricted/viewer 与飞书分支复用原件判断；源空间的管理者豁免、larkAccess 设置和 source_access 仍按原件，目标管理权不替代 viewer。`perReader` 的不可晋升条件由 sources 条目 API 保留；来源未知或无分享权时保留 draft |
 | **检索** | 复用原 chunks/向量，给查询增加显式 entrySources 放行，仅包含已授权且目标在本次范围内的条目。LIMIT 前用“可读空间或获准原件”取候选，命中后投射为 entryId/目标空间；不把个人原件空间加入 spaces。全文/向量合并后同一原件 chunk 只计一次，目标不复制正文/向量 |
 | **追加与删除** | 推荐条目跟同一原件的最新版，分享时主人明确确认持续共享整份原件；仅想分享一句时走派生内容或公开摘录。原件删除，条目返回墓碑；撤销分享只关条目 |
 | **复用与再次晋升** | 空间→全库为同一 originalId 新建条目；再校验原分享范围与源限制，不能让空间管理者绕过原主人的分享范围。独立撤销一个条目不影响其他已获授权条目 |
 
+**保留原件关联的存储推荐**：增加一列和一条迁移，换来现有反向引用、计数、覆盖率、保留判断和写作源收集继续按原件工作。放弃把 source_id 改存 entryId：那会要求下面每个读取方另加解析，遗漏时还会让被团队页引用的工作文件过期。授权与对外引用用 entry_id，原件关联用 source_id，两者分别保存。
+
+| 现有原件消费者 | 保持的查询；出处 |
+| --- | --- |
+| **原件详情“被引用”** | `src/context/sources/http/read.ts` · `registerSourceReadRoutes` 的 citedBy · 101，按原件查团队页；P14b 仅补返回页的当前用户可读过滤，不改 ID 解析 |
+| **引用计数** | `src/context/sources/links/cites.ts` · `citeCounts` · 35–42，原件计数包含团队页，查询不改 |
+| **工作文件保留** | `src/context/sources/work.ts` · `workFileHeld` · 49–55，合法条目引用的原文件继续被页面保留，查询不改 |
+| **覆盖率与未覆盖建议** | `src/context/wiki/coverage.ts` · `uncited/coverage/uncovered` · 20–40，原件仍被计为已覆盖，查询不改 |
+| **浏览器上下文** | `src/context/search/browser/browser-context-query.ts` · `browserCitedQuery` · 78–83，原件命中的团队页仍能找到；已有 pages scope 过滤保持 |
+| **跨空间候选** | `src/kernel/identity/space-candidates.ts` · `relationCandidates` 的 Pages 查询 · 119–125，按原件空间统计，不引入条目模块 |
+| **写作源与聊天上下文** | `src/context/wiki/verify.ts` · `writeAndVerify` 的 cited/chatBrief · 287–294，原件源收集不改；原件可读时现有 chatBrief 路径保持 |
+| **材料归位统计** | `src/context/sources/intake/homing.ts` · `citationsFor/collectRecheck` · 79–96、289–304，原件仍关联团队页，查询不改 |
+
+**展示权限仍在读取边界核对**：能读原件不自动取得所有引用页的权限。P14b 在 `sources/http/read.ts` 的 citedBy 响应按用户的页面读范围过滤；浏览器现有 pages scope 不变。`pageContext/staleDetail` 等展示路径保留 originalId 做版本计算，返回引用标识取 `entry_id ?? source_id`，entry 的标题/状态/正文先走条目授权，不用原件个人空间权限替代。相同原件的不同 entry 不能按 originalId 合并授权。
+
+写作的 cited 收集继续返回 originalId，旧 `chatBrief` 不扩大私人群画像与整理结果的可读范围。写作者仅有条目权限时，P14b 在 `verify.ts` 通过合法 entry 的行摘录补写作依据，输出 `src:entryId`；不把个人源空间加进 readSpaces。当前 chatBrief 的 `sourceBlock` 还分别校验材料、画像和 findings，分享原件不等于分享这些派生记录。出处：`src/context/sources/intake/chat-brief.ts` · `sourceBlock/chatBrief` · 60–82、113–135；`src/context/wiki/verify.ts` · `citedExcerpts` · 151–173。
+
+**跨设备分别映射两个 ID**：P14b 在 pull 副本中用原件映射改 source_entries.source_id、page_cites.source_id 和 anchor 的 source_id，用条目映射改 source_entries.id、page_cites.entry_id 及正文中的 `src:entryId`，行号取原件行映射；旧 null 保持。目标设备重新核对条目目标空间、当前用户、持续授权和源限制，pending 重新路由，不复用旧设备 ask/决定名单或访问缓存。复用 `src/kernel/peers/pull-data.ts` · `prepareData` · 234–343 的映射框架，内核仅处理列与 ID，不引入 sources 实现。
+
+当前 page_cites 是由 Wiki 文件重建的索引，没有列在 corePullTables；本期不把它加成第二份业务同步表。准备副本时分别映射两列与正文，目标继续由现有 syncWiki/indexPage 重建双 ID 索引。依据：`src/kernel/peers/pull-data.ts` · `corePullTables/rewriteLibrary` · 12–151、421–432；`src/kernel/peers/pull.ts` · `mergeLibrary` 的 Wiki 合并/同步 · 400–402。实施时用真实 pull 验重建后的两列，不能只断言副本被改写。
+
+**复用源权限的落点**：P12 在 `src/kernel/identity/visibility.ts` 内抽出共用源限制判断，保留原件 Row，`sourceVisible` 的现有三参调用行为保持。新只读入口仅替换 `sources.view` 所检查的空间；`sourceReadable` 增加可选 `entrySpaceId`，条目读遇到 `"check"` 时复用文件内的 `askFeishu`，用原件 id 和读者连接核对，不能再经原件空间检查。sources 的 `resolveEntry/readEntry` 先验证有效条目和持续授权，再调用它们，HTTP 用户不能自行指定该空间。
+
+P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小返回 `{originalId,entrySpaceId}`；默认调用保持。P14a 从 sources 条目 API 提供可信回调，条目命中改调 `sourceVisibleViaEntry`，飞书权限未知时只展示权限提示并按同一条目空间核对。内核只接描述和回调，不引入 sources 实现。普通原件命中继续走原 API。
+
+依据：`src/kernel/identity/visibility.ts` · `rowOf/feishuDecides/sourceVisible/sourceReadable/hitFilter/visibleHits` · 28–50、112–125、165–169、179–203。当前 `perReader` 在 `src/context/sources/intake/member-homing.ts` · `promotable` · 49–51 阻止晋升，`src/context/sources/store.ts` · `originKeyOf` · 107–117 按采集者分原件；P12 的条目创建、读取均保留这一限制，不把按人采集的正文变成团队正文。
+
 **持续共享是材料的新行为选择**。§7 只说同一原件，没有说明后续采集是否自动公开。推荐整个原件明确持续授权；放弃“仅靠当前 hash 永久可读”，现有 sources 只存最新正文，旧 hash 无处读取。若要冻结，需原件版本存储后再建指针，单列后续交办，不复制一份目标正文冒充原件。
 
-**检索过滤的最小契约**：在 `TextVisibility` 增加 `entrySources?: { originalId: string; entryId: string }[]`，经 `TextQuery.visibility` 传入；`vectorSearch` 及其 worker/索引同样接这份已授权映射。由 sources 的条目 API 根据调用者与目标 spaces 生成，HTTP/Agent 不能自行指定放行的原件。只用于材料 chunk，页面、记忆、需求的空间过滤保持原义。
+**检索过滤的最小契约**：在 `TextVisibility` 增加 `entrySources?: { originalId: string; entryId: string }[]`，经 `TextQuery.visibility` 传入；`vectorSearch` 及其 worker/索引同样接这份已授权映射。映射只在 `search()` 内部、进入全文/向量候选查询前生成一次：调用 sources 条目 API，按 `opts.userId` 重算当前 `search.use/sources.view` 空间、有效条目、持续授权和源限制，再与 `opts.spaces` 取交集。调用方的 spaces 只缩小范围，不授予读权；没有 userId 或显式 `spaces=[]` 时映射为空。`SearchOptions`、HTTP query、Agent 工具 schema 不开放 entrySources，调用方不能传原件放行名单。它只用于材料 chunk，页面、记忆、需求的空间过滤保持原义。
+
+`opts.shared` 存在时，`search()` 在生成条目映射前直接选择原件检索，entrySources 为空，候选和结果均不投射条目。联邦本期排除条目及其摘要；`fedSearch` 已传 shared，无需新增入口开关。`keptHereIds/fedSource` 保持现有原件语义，条目 id 的联邦读取仍 404。放弃本期扩展联邦读取条目：它还需要跨服务的源限制与撤销契约。
+
+| 检索入口 | 本期条目行为与接口归属 |
+| --- | --- |
+| **网页 `/api/search`、Agent `search`** | 接入，已有登录 userId 传给 search；P14a 在 `src/app/http/search.ts` 与 `src/app/tools/search.ts` 为 `hitFilter/visibleHits` 提供 P12 的可信条目解析回调，不在入口生成 entrySources |
+| **聊天 `/search`** | 接入，保留当前用户与会话/相关/个人空间范围；P14a 改 `src/loops/chat/commands/knowledge.ts` 的命中可见性消费和显示，条目按目标空间与 `src:entryId` 展示，权限未知不输出原件摘要 |
+| **本地 CLI `search`** | 本期保留原件检索；`src/app/cli/sources.ts` 当前未传 userId，search 的条目映射为空。该文件明确不改，不为 CLI 补造用户身份 |
+| **联邦 `fedSearch`** | 本期排除条目及摘要；`src/kernel/peers/federation.ts` 明确不改，依靠现有 shared 参数触发 search 内的排除路径，新测试从真实 fedSearch 入口验收 |
+| **其他 search 调用** | 同一规则：显式 userId 且无 shared 时按其当前授权生成；缺省 userId 或有 shared 时映射为空。复盘/评测等原有时间、源名单过滤继续取交集，不在各调用点另生成映射 |
+
+依据：`src/context/search/search.ts` · `search/searchInner` · 286–311；`src/context/search/text-index.ts` · `TextVisibility/TextQuery` · 12–22；`src/app/http/search.ts` · `registerSearchRoutes` · 24–38；`src/app/tools/search.ts` · `viewSearch` · 64–72；`src/loops/chat/commands/knowledge.ts` · `knowledgeCommands.search.run` · 65–73；`src/app/cli/sources.ts` · `search` action · 127–146；`src/kernel/peers/federation.ts` · `fedSearch/fedSource` · 112–149；`src/kernel/identity/visibility.ts` · `keptHereIds` · 101–106。上述条目接入与排除是新增契约，当前入口均未实现条目检索。
 
 全文 SQL 的空间条件改为 `(space_id in (spaces) or source_id in (entryOriginals))`，无显式 spaces 时保留原 excludeSpaces 分支并同样追加原件放行。后面的 sourceKinds、sourceIds、删除/忽略等限制继续取交集；sourceIds 保持用户限定原件的含义。`spaces=[]` 且映射为空才返回空；显式空目标范围不生成条目映射。向量在取 top-k 前使用同等范围，search 的 excluded 仅对已授权条目命中放行，源限制仍执行。
 
-合并时先按 originalId+chunkId 去重，再展示目标条目。同一原件有多个可读条目时，优先本次显式目标，余下按目标空间/entryId 稳定选一条；普通原件也命中时仍只计一次。返回 sourceId 为 entryId、spaceId 为选中条目的目标，行号保持原件行号。放弃按条目分路再查询：本期选共享的显式映射接口，让全文、计数和向量使用同一过滤语义。
+合并时先按 originalId+chunkId 去重，再展示目标条目。同一原件有多个可读条目时，优先本次显式目标，余下按目标空间/entryId 稳定选一条；普通原件也命中时仍只计一次。返回 sourceId 为 entryId、spaceId 为选中条目的目标，行号保持原件行号。search 对映射命中按 P12 的条目空间核对源权限，`"check"` 只返回权限提示；原件空间的 `opts.visible` 检查不能再次拦掉已授权条目。普通原件沿用原 visible，外层 hitFilter/visibleHits 通过可信条目回调保持同一语义。放弃按条目分路再查询：本期选共享的显式映射接口，让全文、计数和向量使用同一过滤语义。
 
 ### 2.6 全库层的具体落点
 
@@ -414,13 +457,16 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | --- | --- |
 | `GET /api/proposal-kinds` | 仅有效种类、label、支持的晋升层级、可创建动作；不带私人对象 |
 | `GET /api/proposals?state=&space=&kind=&cursor=&limit=` | 返回 entries/next；每路先按用户可见范围过滤再取分页，用 at+kind+id 稳定游标；draft 仅给主人，pending 展示给提议人和决定者，公开成果按目标可读 |
-| `GET /api/proposals/:kind/:id` | 统一详情、diff、当前可用 actions、公开 originView；不把未获授权源正文或私人 run 混入 |
+| `GET /api/proposals/:kind/:id` | 统一详情、diff、当前可用 actions、公开 originView；skill.share 详情附原 askId/version。通知入口的可选 query `ask/version` 必须匹配该 ask，过期或重提返回失效/409；不把未获授权源正文或私人 run 混入 |
+| `GET /api/skills/share-asks/:askId/proposal` | P4 在 `src/context/skills/http/personal.ts` 提供，映射逻辑归 P2 搬迁后的 `share/review.ts`；返回 `{ref,askId,version}`，version 对应保存的 shareVersion。先校验原 ask 名单与当前权限，再核对 handler、当前提议/ask 和版本；失效返回 409，不为旧卡换新凭据 |
 | `POST /api/proposals` | 请求 `{kind,input}`，身份由登录解析；注册 schema 校验并生成记录；无自行指定决定名单的字段 |
-| `POST /api/proposals/:kind/:id/decide` | `{version,action:"adopt"\|"reject",note}`；接原 ask 名单与版本核验，成果由 provider 写入 |
+| `POST /api/proposals/:kind/:id/decide` | `{version,askId?,action:"adopt"\|"reject",note}`；skill.share 的 version 与 shareVersion 一致，通知/旧地址进入时携带原 askId。服务校验它与当前 ask 一致，并接原名单与版本核验；列表入口也绑定同一 ask，成果由 provider 写入 |
 | `POST …/submit` | host draft 主人确认公开版与落点后提交同一条记录；重新计算目标路由 |
 | `POST …/withdraw`、`POST …/undo` | 只有提供方支持且用户有权时可用；undo 校验成果版本及期限；不承诺所有旧类型能撤销 |
 
 材料条目另需 `GET /api/source-entries/:id`，返回 entryId、originalId、目标空间、按行读取的正文和墓碑状态。由 sources 的处理器按调用者检查条目和原来源限制；`src:entryId` 的引用抽屉使用这个接口，普通 src 继续原接口。`read_source` 在原件读取之前识别条目并走同一个 sources 入口，不能将 entryId 当 alias 后直接套原件的空间授权。
+
+统一详情路由采用 `#/evolution?proposal=<kind:id>&ask=<askId>&version=<version>`，各参数分别编码。P4 的首次/到期通知生成该链接，P15 解析并把原凭据交详情和决定接口。旧 `#/ui/:askId` 经上述映射接口进入同一路由；有效映射不另建 ask。P3b 登记映射路由的成员权限规则，后端实现由 P4 独占，网页交办只消费接口。
 
 工具推荐保留各个专项 `propose_*` 的明确 schema，全部通过同一个服务入口或原表适配者。新增 `propose_promotion` 只负责技能以外的新晋升（kind/source/to/content/note），以及 `list_proposals/read_proposal`。技能继续 `share_skill`，减少第一步兼容成本。
 
@@ -446,7 +492,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | 保持的行为 | 明确新增/改变的行为 |
 | --- | --- |
 | 事项自动追加；技能自动生效及 7 天撤回；Mock 条目 guard；规范能力；提名自动写作；旧工具/接口参数 | 成员可安全读统一列表并由空间管理者直接决定；新四种晋升；宿主候选有 draft；材料持续共享授权；非技能全库落点 |
-| 旧表、旧数据和历史迁移链；专项关着时不注册工具/提供方 | 普通档案提议通知按有权管理者路由；旧卡失权后重新路由；复制型晋升可限期撤销；P2 暂保留既存逆向接缝，P5 清零 |
+| 旧表、旧数据和历史迁移链；专项关着时不注册工具/提供方 | 普通档案提议通知按有权管理者路由；技能首次/到期通知改进统一详情，旧地址兼容且保留原卡权限与版本；原件详情的引用页只展示当前用户可读的页；旧卡失权后重新路由；复制型晋升可限期撤销；P2 暂保留既存逆向接缝，P5 清零 |
 
 **测试搬迁例外**：现有测试直接 import `kernel/proposals/proposals.ts` 的技能/复盘实现。彻底消除逆向依赖需要改这些测试的 import 路径，断言与测试场景保持原样。它违反“测试文件全文不改”的字面要求，推荐允许仅导入调整；若不允许，P2/P5 暂缓搬迁，不能把内核独立算作完成。已有证据：`test/kernel/skill-share-review.test.ts` · import · 4，`test/kernel/proposals/proposal-expiry.test.ts`、`test/loops/improve/evolution.test.ts` 的同类导入。
 
@@ -462,7 +508,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 #### P2 技能分享从内核归回 skills（约 500–750 行，移动另计）
 
-- **目标**：share schema、校验、请求复核与采纳归 skills；仍保存 profile_proposals 和原 ask handler。个人副本删除、版本校验、通知、直接发布条件保持。
+- **目标**：share schema、校验、请求复核与采纳归 skills；仍保存 profile_proposals 和原 ask handler。个人副本删除、版本校验、通知收件人/领域事件、直接发布条件保持；本交办保留旧链接，P4 再接统一详情。
 - **只动**：`src/context/skills/skill-share.ts`，新增 `src/context/skills/share/{schema,review,apply}.ts`；移出 `src/kernel/proposals/share-review.ts` 的技能逻辑；现有 `src/kernel/proposals/proposals.ts` 将 share 校验/执行委托给 skills，替换原个人技能导入，保持已有逆向边数不增；`src/context/skills/tools/library.ts`；上述函数的直接 import 调用方。
 - **不要动**：identity/recipients、profile 自动学习分支、Mock/规范、统一 HTTP、网页；共同导入改动一次交给本交办，不让其他交办改同一行。
 - **验收**：`test/context/skills/{personal-skills,personal-skills-tools,web-personal-skills}.test.ts` 不改就过；`test/kernel/skill-share-review.test.ts` 只改移出实现的 import，全部原断言通过。新测源附件变动/删除、重提旧卡失效、公开版不含私稿。
@@ -473,23 +519,23 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 - **目标**：接 registry，落实 §2.3 的通用读/写/决定服务，能力 Decision 与资源主人 Decision，公共 ask handler、通知和过期。提供方只负责领域校验。
 - **只动**：新增 `src/kernel/proposals/{service,asks}.ts`；`src/kernel/identity/decisions.ts`；新 `test/kernel/proposals/service.test.ts`、`test/kernel/decisions.test.ts` 的新场景。
 - **不要动**：`recipients.ts`、run-subjects、创建运行入口、设置层级；各领域原表与旧 API；网页。通知按显式收件人，不新增固定安装者缺省。
-- **验收**：`test/kernel/skill-share-review.test.ts`、`test/kernel/asks/asks.test.ts`、`test/threads.test.ts` 原断言通过。新测来源伪造、跨空间列表、权限撤销/重新路由、版本409、两人抢答、停用种类与旧适配通知不变。
+- **验收**：`test/kernel/skill-share-review.test.ts`、`test/kernel/asks/asks.test.ts`、`test/threads.test.ts` 原断言通过。新测来源伪造、跨空间列表、权限撤销/重新路由、版本409、两人抢答、停用种类与旧适配通知收件人/事件不变；技能链接的变化由 P4 验收。
 - **依赖**：P1；第 3 期 identity 收尾。
 
 #### P3b HTTP、工具、组装与提议备份（约 450–650 行）
 
-- **目标**：实现 §2.7 的接口与工具，加载常驻 provider，新表参加 pull。列表在各路 LIMIT 前完成授权，HTTP 和 ask 使用同一服务。
+- **目标**：实现 §2.7 的通用接口与工具，加载常驻 provider，新表参加 pull；为 P4 的 share ask 映射接口登记权限规则，专项 HTTP 实现归 P4。列表在各路 LIMIT 前完成授权，HTTP 和 ask 使用同一服务。
 - **只动**：新增 `src/kernel/proposals/{http,tools}.ts`；`src/kernel/identity/routes.ts`；`src/kernel/peers/pull-data.ts`；`src/app/http/server.ts`；新增 `src/app/proposal-code.ts`，接 `src/app/module-code.ts`；`src/app/agent-tools.ts`、`src/agents/tool-help.ts`；`skills/omem/references/proposals.md` 与技能分组概览；新 HTTP/工具/pull 测试。
 - **不要动**：decisions/recipients/run-subjects、旧 API 参数和领域表、网页；不把领域实现静态引入清单。
 - **验收**：`test/kernel/module-routes.test.ts`、`test/kernel/tools/tool-help.test.ts`、`test/kernel/module-code-boundaries.test.ts` 不改就过；新测分页、旧记录版本409、伪造用户被忽略、HTTP/ask 同权、恢复模块、pull 后旧卡不可答。
 - **依赖**：P3a，之后各单所说的 P3 指 P3a/P3b 都完成。
 
-#### P4 技能作为第一个契约使用者（约 350–550 行）
+#### P4 技能作为第一个契约使用者（约 450–700 行）
 
 - **目标**：新增 skill.share provider，旧表读取适配；统一列表和通用决定可让空间管理者处理同一条 share。补空间→全库的技能发布，保持原个人→团队“采纳后收个人副本”的取舍。空间→全库需取消该技能在所有空间上的范围限定，并保留已有使用者；有权确认范围变化后才可发布。
-- **只动**：新增 `src/context/skills/proposals/{provider,promotion}.ts`；P2 的 share API 和 `src/context/skills/tools/library.ts`；`test/context/skills/proposal-provider.test.ts`；对应工具说明。
+- **只动**：新增 `src/context/skills/proposals/{provider,promotion}.ts`；P2 搬迁后的 `src/context/skills/share/review.ts`，修改 `requestShareReview/remindShareReview` 两类通知的链接并提供 ask→ProposalRef 映射；`src/context/skills/http/personal.ts` 实现 §2.7 的映射接口；P2 的 share API 和 `src/context/skills/tools/library.ts`；`test/context/skills/proposal-provider.test.ts`、`test/kernel/skill-share-review.test.ts` 的链接断言；对应工具说明。首次/到期链接传原 askId/shareVersion，统一详情动作复用 `authorizeShare` 的名单、内容版本、过期校验。
 - **不要动**：identity/asks、app 组装、profile_proposals 表、网页、宿主提示。
-- **验收**：个人技能原测试与 `test/kernel/skill-share-review.test.ts` 原断言通过。新测同 id 的旧/新接口同状态、lead 只有空间权也能决定、私稿不出列表、全库决定须 agents.manage、space→library 不丢空间使用者。
+- **验收**：个人技能原测试不改就过；`test/kernel/skill-share-review.test.ts` 的权限、采纳、源保留、版本和收件人断言保持，只调整直接匹配 `#/ui/:id` 的链接断言，这是入口变化的测试例外。新测首次/到期通知同一详情路由且保留 ask/version、旧地址映射同 ref、失效卡409、失权/新管理者不能借旧卡采纳、同 id 的旧/新接口同状态、lead 只有空间权也能决定、私稿不出列表、全库决定须 agents.manage、space→library 不丢空间使用者。
 - **依赖**：P1/P2；接 P3 后验通用 API。P9–P14 以这份 provider 作为第二个实现的参照。
 
 #### P5 档案与复盘归层（约 600–800 行，移动另计）
@@ -510,10 +556,10 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 #### P7 事项与沉淀适配（约 500–700 行）
 
-- **目标**：items provider 保留追加进展和个人归属；distill provider 区分待人决定与写作中。通用采纳 owner 提名只是授权排写作，成果由 settle_nominations 更新。保留 `/api/pending` 的工作页快捷入口，与统一列表去重合并；两路都映射到同一 `ProposalRef(kind,id)`，不新建记录或迁走 pending 接口。
-- **只动**：新增 `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts`；`items/changes/update-proposals.ts`、`items/tools/proposals.ts`、`src/context/items/pending.ts` 的事项提议标识和详情链接；`wiki/distill/nominations.ts` 的领域执行器；`src/context/metrics/http.ts` 的提名边界。
+- **目标**：items provider 保留追加进展和个人归属；distill provider 区分待人决定与写作中。通用采纳 owner 提名只是授权排写作，成果由 settle_nominations 更新。工作页取 `/api/work` 返回的 `pending`（与 `GET /api/pending` 同源 `pendingView`），保留“需要你处理”中的“在别的页面等你确认”快捷入口，与统一列表去重合并；两路都映射到同一 `ProposalRef(kind,id)`，不新建记录或迁走 pending 接口。
+- **只动**：新增 `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts`；`items/changes/update-proposals.ts`、`items/tools/proposals.ts`；`src/context/items/pending.ts` 的 `pendingView` 在 `add("item-update", ...)` 生成的动作上补同一提议标识和详情链接，让两个 HTTP 入口一起取得；`wiki/distill/nominations.ts` 的领域执行器；`src/context/metrics/http.ts` 的提名边界。
 - **不要动**：画像事实、身份缺省清理、定时写作策略、已有工具 schema、表名和源数据、网页。
-- **验收**：`test/context/items/item-evidence.test.ts`、`test/context/sources/source-findings.test.ts`、`test/context/wiki/{distill,distill-limits}.test.ts` 不改就过。新测两路返回同一事项提议标识、采纳后两路同时消失、self 不读其他人的 pending；自动 apply 不弹待决定、管理者不能替资源主人改私有事项、processing 无采纳按钮、扩大读者必须经源主人确认、放行到写成全流程仍归原批次。
+- **验收**：`test/context/items/item-evidence.test.ts`、`test/context/sources/source-findings.test.ts`、`test/context/wiki/{distill,distill-limits}.test.ts` 不改就过。新测 `/api/work` 的 `pending` 与统一列表返回同一事项提议标识、采纳后两路同时消失、self 不读其他人的 pending；另断言 `GET /api/pending` 与同一用户 `/api/work` 的 `pending` 同源。自动 apply 不弹待决定、管理者不能替资源主人改私有事项、processing 无采纳按钮、扩大读者必须经源主人确认、放行到写成全流程仍归原批次。
 - **依赖**：P3/P4；`pending.ts` 等 P5 搬迁完成再改；若与第 3 期这些入口仍重叠，后置，仅新增 provider 先做。
 
 #### P8 AI 规则与历史来源适配（约 300–500 行）
@@ -551,10 +597,10 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 #### P12 材料条目与授权（约 550–800 行）
 
 - **目标**：创建指向同一原件的条目、显式持续分享授权、按源限制读取/撤销、目标间再次晋升；采纳不插入第二份 sources.text。
-- **只动**：新增 `src/context/sources/shared/{entries,access,promotion,provider}.ts` 和 `http/shared-entries.ts`；`tools/resolve.ts` 的条目解析；source_entries 由本交办新增核心迁移分段并在 `src/core/db.ts` 链尾登记（P1 已完成，无同波争抢）；按现有生成器同步本版 PostgreSQL 基线/迁移；新 `test/context/sources/shared-entries.test.ts`。原件 `store.ts` 的 getter 直接复用，P14a 接 `read_source`。
-- **不要动**：identity/visibility.ts 内外部权限判定、upsert/归档策略、source_aliases 数据、全文检索实现、网页；P14 接索引与引用。
-- **验收**：`test/context/sources/source-duplicates.test.ts` 不改就过。新测同 originalId 两空间条目、正文只有一份、目标外不可读、原件新增内容的持续授权、restricted/perReader/来源限制不被绕过、单条撤销/源删除、全库再分享必须有源范围许可。
-- **依赖**：P3/P4/P9，材料共享方式评审已定。现有 visibility API 只调用，不改第 3 期在收尾的身份逻辑。
+- **只动**：新增 `src/context/sources/shared/{entries,access,promotion,provider}.ts` 和 `http/shared-entries.ts`；`tools/resolve.ts` 的条目解析；`src/kernel/identity/visibility.ts` 实现 §2.5 的 `sourceVisibleViaEntry`、`sourceReadable` 可选空间与 `hitFilter/visibleHits` 可选解析回调，共用原件权限判断。source_entries 由本交办新增核心迁移分段并在 `src/core/db.ts` 链尾登记（P1 已完成，无同波争抢）；按现有生成器同步本版 PostgreSQL 基线/迁移；新 `test/context/sources/shared-entries.test.ts`。原件 `store.ts` 的 getter 直接复用，P14a 接 `read_source`。
+- **不要动**：page_cites 及 entry_id 迁移（归后置 P14b）、现有 restricted/viewer/飞书判定规则、身份缺省与创建运行入口、upsert/归档策略、source_aliases 数据、全文检索实现、网页；P14 接索引与引用。
+- **验收**：`test/context/sources/source-duplicates.test.ts`、`test/kernel/identity/visibility.test.ts` 不改就过。新 `shared-entries.test.ts` 测同 originalId 两空间条目、正文只有一份、目标外不可读、原件新增内容的持续授权；读者无原件空间权但有目标空间权时，restricted 按原 viewer 名单放行/拒绝，目标管理者不自动获得 viewer；飞书按原件设置、读者连接及来源权限放行/拒绝，`"check"` 复用异步核对，未知权限无正文；perReader 原件禁止条目创建/读取。再测单条撤销/源删除、全库再分享必须有源范围许可。
+- **依赖**：P3/P4/P9，材料共享方式评审已定。`visibility.ts` 与第 3 期重叠，等身份收尾后归 P12；仅扩展条目只读入口，旧调用行为不变。
 
 #### P13a 宿主发现的候选（约 350–500 行）
 
@@ -574,42 +620,47 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 #### P14a 材料检索与读取（约 650–800 行）
 
-- **目标**：落实 §2.5 的显式 entrySources 放行，LIMIT/top-k 前只增加授权原件，不扩大个人空间范围。命中投射到目标条目，保留原 chunks/向量和行号；HTTP/工具读取经条目授权，撤销后从检索移除。全文、向量与计数同一语义。
+- **目标**：落实 §2.5 的显式 entrySources 放行，只在 search 内按 opts.userId 经 sources 条目 API 重算，调用方不能传；LIMIT/top-k 前只增加授权原件，不扩大个人空间范围。命中投射到目标条目，保留原 chunks/向量和行号；网页/Agent/聊天接入，CLI 保留原件，联邦 shared 通路排除条目及摘要。全文、向量与计数同一语义。
 - **只动，查询/全文**：`src/context/search/{text-index,sqlite-text-index,search,present,text-reindex}.ts`；`src/context/search/postgres/{postgres-text-read,postgres-text-index,postgres-bm25-text-index,postgres-pg-textsearch-index}.ts`。TextVisibility 增加 entrySources，TextQuery 经 visibility 传入；SQLite 与 PostgreSQL 公共过滤实现“空间或 entryOriginals”，三个 PG query 入口的空范围判断一起对齐。sourceIds 不充当额外放行，命中投射和 excluded 条目放行在 search.ts；所有原件删除/种类/可见性限制保留。
-- **只动，向量/读取**：`src/context/search/vectors/{embeddings,vectors}.ts`；`src/context/search/{read-process,read-worker}.ts` 的向量请求与执行；`src/app/tools/search.ts`；新 shared-entry 查询测试。vectorSearch 从当前线程到 worker 传同一映射，VectorIndex 在筛候选和 top-k 前放行指定原件的 chunk；不把整个个人空间传进普通 spaces。直接测试 embedder 与真实 worker 路径都覆盖。
-- **不要动**：P12 的条目权限规则、identity/visibility、页面复制策略、向量模型、旧表名、网页；引用与 pull 归 P14b。
-- **验收**：`test/context/memory/memory-recall-scope.test.ts`、`test/context/search/text-index/{text-index,text-index-postgres,text-index-pg-bm25,text-index-pg-textsearch}.test.ts`、`test/context/search/{vectors,embeddings,search-process}.test.ts` 原断言通过。新测团队 search 返回 entryId/目标空间、同一条目从全文/向量命中只计一次、多条目及原件同时命中不重复、原件空间其他材料不出现且不进计数、sourceIds 仍限制结果、read_source 行号、撤销条目后不再命中；SQLite、PG 三个排序提供方与向量 worker 同口径。
-- **依赖**：P12；与 P10/P11 的目标可读引用用例合验。外部来源可见性仍按原规则，查询之前过滤。
+- **只动，向量/读取与入口**：`src/context/search/vectors/{embeddings,vectors}.ts`；`src/context/search/{read-process,read-worker}.ts` 的向量请求与执行；`src/app/tools/search.ts`、`src/app/http/search.ts`、`src/loops/chat/commands/knowledge.ts` 的可见性消费与条目显示；新 shared-entry 查询/入口测试及 `test/context/search/shared-entry-federation.test.ts`。vectorSearch 从当前线程到 worker 传同一映射，VectorIndex 在筛候选和 top-k 前放行指定原件的 chunk；不把整个个人空间传进普通 spaces。`hitFilter/visibleHits` 的条目命中通过 P12 的可信解析回调调用 `sourceVisibleViaEntry`，读取用带条目空间的 `sourceReadable`，普通原件不变。入口只传登录用户和范围，不生成或接收 entrySources。直接测试 embedder 与真实 worker 路径都覆盖。
+- **不要动**：P12 的条目权限规则及 `identity/visibility.ts` 实现、`src/kernel/peers/federation.ts`、`src/app/cli/sources.ts`、页面复制策略、向量模型、旧表名、网页。联邦继续传 shared，search 内排除条目；CLI 缺省 userId 不接条目。P14a 消费 P12 新只读入口，引用与 pull 归 P14b。
+- **验收**：`test/context/memory/memory-recall-scope.test.ts`、`test/context/search/text-index/{text-index,text-index-postgres,text-index-pg-bm25,text-index-pg-textsearch}.test.ts`、`test/context/search/{vectors,embeddings,search-process}.test.ts`、`test/kernel/peers/federation.test.ts` 原断言通过。新测网页/Agent/聊天按同一用户返回 entryId/目标空间，CLI 缺省 userId 无条目；伪造 spaces 不授予读权、HTTP/工具不能传 entrySources、显式空范围不放行。同一条目全文/向量命中只计一次，多条目及原件同时命中不重复，原件空间其他材料不出现且不进计数，sourceIds 仍限制结果，read_source 行号，撤销条目后不再命中；SQLite、PG 三个排序提供方与向量 worker 同口径。
+- **联邦新测**：在 `shared-entry-federation.test.ts` 创建团队空间条目指向个人 restricted 原件，团队空间共享给服务账号；调用真实 `fedSearch`，断言无 entryId、无该原件摘要，原件普通允许共享的命中仍返回。同时断言 `fedSource(entryId)` 为 404，原件的 keptHere 限制仍生效；用共享空间内的普通原件作正例，防止靠整批返回空通过。
+- **依赖**：P12；与 P10/P11 的目标可读引用用例合验。外部来源可见性仍按原规则，查询之前过滤。超过 800 行时按查询/worker 与入口消费/回归拆成两个串行提交，search.ts 只归查询提交，入口提交依赖它，不争热点。
 
-#### P14b 材料引用与跨设备映射（约 650–800 行）
+#### P14b 材料引用与跨设备映射（两份串行子单，各约 350–700 行）
 
-- **目标**：src:entryId 能随正文行变化标注引用状态，撤销后有说明；团队页、记忆和共享线接受合法条目，越权引用拒绝。`page_cites.source_id` 明确存 entryId，hash 取原件版本；cite_anchors 内部按 originalId 跟正文变化，对外仍用 entryId 判断访问与撤销。备份携带原件和条目映射，不携带旧设备的决定权限。
-- **只动，sources/跨设备**：`src/context/sources/links/{cite-anchors,duplicates,reach}.ts`；P12 新源 HTTP 的引用响应；`src/kernel/peers/pull-data.ts` 的列映射与声明；新条目引用与 pull 测试。`citationReach` 先识别 page_cites 中的 entryId，按条目目标空间判断读者，再执行源限制；不把原件个人空间当作条目读者范围。当前 `pull-data.ts` · `prepareData`（约 240–342 行）已经按 source id 改写副本中的引用，复用映射机制并区分 entry/original，不在 kernel 引入 sources 实现。
-- **只动，Wiki**：`src/context/wiki/pages/storage.ts` 的 `resolveSourceRef/indexPage` 和引用状态读取；`src/context/wiki/checks.ts` 的 `citeIssues`；`src/context/wiki/tools/pages.ts` 的共享页预检；`src/context/wiki/verify.ts` 的 `citedExcerpts`；`src/context/wiki/store.ts` 的引用版本更新/材料变动读取边界。统一调用 sources 的条目 API，先保留 entry 身份再授权取正文；`citeIssues` 按目标空间及撤销状态判断，撤销提示“分享条目已撤销”，原件删除提示“原材料已删除”，不泄露越权原件正文。摘录标题仍引用 entryId。页面状态与版本刷新保留索引中的 entryId，不因 join sources 丢掉条目引用。
-- **只动，记忆/事项**：`src/context/memory/quality.ts`、`src/context/items/work/evidence.ts` 的引用校验；`src/context/items/members/shared-lines.ts` 的 `readableIn/copyIn`。共享线按条目目标空间和有效授权判断 source_refs/item_materials，可读时返回 entryId，不报“只在他自己的空间里”；不用创建另一份正文副本。
-- **不要动**：P12 权限、P14a 搜索、identity/visibility、网页；条目不会变成自动解除权限的 source_alias。
-- **验收**：`test/context/sources/source-duplicates.test.ts`、`test/context/sources/citations/cite-anchors.test.ts`、`test/context/wiki/{wiki-checks,wiki-verify}.test.ts`、`test/context/items/lines/shared-lines.test.ts`、`test/kernel/peers/pull.test.ts` 原断言通过。新测实际 `write_page` 保存合法 entry 成功、page_cites 保留 entryId、citationReach 按目标读者放行、核对摘录取到原件行文；撤销后页面检查提示撤销原因，原件删除提示删除，引用越权 entry 仍 400；共享线只凭合法 entry 可加入，remember/事项引用同权；原件移动/行变化仍可跟踪、两设备分别映射两类 id。
-- **依赖**：P12；`wiki/pages/storage.ts/store.ts/verify.ts` 在 P10 完成后才归本交办；`memory/quality.ts` 等 P9 完成，最终与 P14a 合验。若超过 800 行，按 Wiki/共享线消费边界和 sources/pull 边界拆两个串行提交，均保留上述验收，不让同波交办争文件。
+- **目标**：团队页、记忆和共享线接受合法条目，越权引用拒绝。`page_cites.source_id=originalId`，新增 `entry_id=entryId|null`；hash/行号/anchor 跟原件，对外正文仍用 src:entryId。已有原件“被引用”、计数、覆盖率、保留与写作源收集继续有效；撤销与删除分别说明。
+- **只动，P14b-1（约 350–550 行）**：新增核心迁移分段与 `src/core/db.ts` 链尾登记，仅追加 nullable entry_id，同步 `schema/postgres/{baseline.sql,columns.json,migrations/<本版>.sql}` 及相关基线；`src/kernel/peers/pull-data.ts` 的双 ID/正文/行号映射与 source_entries 声明；迁移、pull 新测试。P12 的 source_entries 迁移先完成，不同时改链尾；page_cites 不新增业务 pull 声明，目标按文件重建。
+- **只动，P14b-2（约 450–700 行），sources**：`src/context/sources/links/{cite-anchors,duplicates,reach}.ts`；P12 新源 HTTP 的引用响应；`src/context/sources/http/read.ts` 的 citedBy 仅补当前用户可读页面过滤。`citationReach` 读取原件 source_id 和可空 entry_id，有 entry 时按条目目标空间、有效持续授权、撤销和源限制判断，不能按原件个人空间判；无 entry 走原逻辑。相同原件不同条目分别授权；anchor 的版本关联保持 originalId。
+- **只动，P14b-2，Wiki**：`src/context/wiki/pages/storage.ts` 的 `resolveSourceRef/indexPage/pageContext/listPages`；`src/context/wiki/checks.ts` 的 `citeIssues`；`src/context/wiki/tools/pages.ts` 的共享页预检；`src/context/wiki/verify.ts` 的 `citedExcerpts` 与写作条目摘录；`src/context/wiki/store.ts` 的 `confirmPage/staleDetail` 及移动/重写引用边界。入口授权后解析并保存 originalId/entryId，keep 保留每条引用的 entry_id 与旧 hash；不能把一个原件的不同条目凭据混成一个。正文摘录保留 entryId，版本 join 继续用 source_id。页面展示先核对条目授权；撤销提示“分享条目已撤销”，原件删除提示“原材料已删除”。
+- **只动，P14b-2，记忆/事项**：`src/context/memory/quality.ts`、`src/context/items/work/evidence.ts` 的引用校验；`src/context/items/members/shared-lines.ts` 的 `readableIn/copyIn`；条目引用/原件消费者的新回归测试。共享线按条目目标空间与有效授权处理 source_refs/item_materials，可读时返回 entryId，正文只有一份。
+- **不要动**：P12 权限、P14a 搜索、identity/visibility、网页、旧迁移、旧表名和旧数据。§2.5 列出的 cites.ts、work.ts、coverage.ts、browser-context-query.ts、space-candidates.ts、homing.ts 以及 verify 的原件 cited 收集不加 ID 解析层；chat-brief.ts 不扩大私人派生记录权限。展示过滤只动上面点名的边界。
+- **已有验收**：`test/context/sources/source-duplicates.test.ts`、`test/context/sources/citations/cite-anchors.test.ts`、`test/context/wiki/{wiki-checks,wiki-verify,wiki-coverage}.test.ts`、`test/context/work/work-files.test.ts`、`test/context/sources/chat/chat-brief.test.ts`、`test/context/sources/import/homing.test.ts`、`test/adapters/remote/browser/browser-context.test.ts`、`test/context/items/lines/shared-lines.test.ts`、`test/kernel/peers/pull.test.ts` 原断言通过。
+- **新增验收，P14b-1**：SQLite 新库/旧库升级、旧行 entry_id 默认 null；PostgreSQL 增量迁移与基线一致。准备副本时分别断言 source_id/entry_id、正文引用和原件行号的映射，既有真实 pull 用例保持。双 ID 页面索引由 P14b-2 接通后，再从真实 pull 验 source_entries.source_id/page_cites.source_id 指向本机原件、entry_id/正文指向本机条目；增量与全量均验。最终合验还测撤销同步及目标设备重新授权，旧 ask/权限缓存不可复用，副本映射用例不代替这项验收。
+- **新增验收，P14b-2**：从实际 `write_page` 保存 src:entryId，索引同时存 originalId/entryId；原件详情“被引用”能查到有权看的团队页，越权页不展示；citeCounts/coverage 有效，workFileHeld 保留只被该团队页引用的原文件；原件可读时 cited/chatBrief 保持，仅条目可读时写作拿到合法行摘录且不带私人画像/findings。再验旧引用 null 不变、同原件多条目不串授权、citationReach/核对摘录、撤销与原件删除不同提示、越权 entry 保存仍 400、共享线/remember/事项同权、原件移动和行变化可跟踪。
+- **依赖**：P14b-1 等 P12 和 P3b 的 pull；P14b-2 等 P14b-1、P9/P10，并与 P14a 最终合验。两子单分别提交，迁移与 pull 文件只归 P14b-1，Wiki/共享线与展示文件只归 P14b-2；保持原 P14b 的文件边界，不并行争热点。
 
 #### P15 网页独立交办（约 600–800 行）
 
-- **目标**：由本人或 Opus 子代理实现统一进化页的成员提议列表、diff、来源、权限动作、期限/冲突提示；材料/记忆晋升的公开来源能打开。保留既有行为变化历史。工作页继续展示 `/api/pending` 快捷入口；与统一提议数据按 `ProposalRef(kind,id)` 去重合并，同一页只展示和计数一次，打开同一统一详情。
-- **只动**：`web/src/modules/improve/{views/Evolution.vue,components/EvolutionFeed.vue,components/EvolutionCompare.vue}`；新增统一 proposals lib/详情组件；`web/src/modules/work/components/WorkWaiting.vue` 与工作页待处理数据装配；技能页的晋升入口、`web/src/ui/citations/CitationDrawer.vue` 的公开 originView 入口；本模块路由/导航权限；相关前端测试。
+- **目标**：由本人或 Opus 子代理实现统一进化页的成员提议列表、diff、来源、权限动作、期限/冲突提示；材料/记忆晋升的公开来源能打开。保留既有行为变化历史。工作页取 `/api/work` 返回的 `pending`（与 `GET /api/pending` 同源 `pendingView`），继续在“需要你处理”中的“在别的页面等你确认”展示快捷入口；与统一提议数据按 `ProposalRef(kind,id)` 去重合并，同一页只展示和计数一次，打开同一统一详情。
+- **只动**：`web/src/modules/improve/{views/Evolution.vue,components/EvolutionFeed.vue,components/EvolutionCompare.vue}`；新增统一 proposals lib/详情组件，接 §2.7 的 proposal/ask/version 路由；`web/src/modules/asks/views/UiItem.vue` 的 skill-share 兼容桥接；`web/src/modules/work/components/WorkWaiting.vue` 与工作页待处理数据装配；技能页的晋升入口、`web/src/ui/citations/CitationDrawer.vue` 的公开 originView 入口；本模块路由/导航权限；相关前端测试。
 - **不要动**：后端 provider、identity/API 权限、原工具、数据模型和任务调度；不交给 traex/codex 实现。
-- **要的接口**：§2.7 全部接口与 `/api/me`、`/api/source-entries/:id`；P7 的 `/api/pending` 同一提议标识和详情链接；各类详情可选的结构化 diff；成果响应中的 promotion 来源；旧 `/api/evolution` 作为当前用户获授权的历史来源。服务器统一计算 actions，前端不能按角色名猜权限。
-- **验收**：先读 omem-design，跑 uidesign_lint、网页类型检查和既有相关测试；新测同一事项提议同时从 pending/统一列表返回时，工作页只展示和计数一次，采纳后刷新移除。用演示数据跑 `node scripts/screens.ts <url> <dir>` 的 1440/390 宽度，留有权/只读/私有 draft/409/过期/撤销截图。卡片如改版则用 `scripts/card-preview.ts`。原测试与截图数据不带真实信息。
-- **依赖**：P3/P4 冻结接口，最终等 P6–P14；P5 改后端热点不与此争文件。
+- **要的接口**：§2.7 全部接口与 `/api/me`、`/api/source-entries/:id`；P4 的 `/api/skills/share-asks/:askId/proposal` 映射返回原 ref/ask/version，后端文件归 P4，P15 不补后端；`/api/work` 的 `pending` 带 P7 在 `pendingView` 动作上补的同一提议标识和详情链接；各类详情可选的结构化 diff；成果响应中的 promotion 来源；旧 `/api/evolution` 作为当前用户获授权的历史来源。服务器统一计算 actions，前端不能按角色名猜权限。
+- **入口验收**：首次通知、到期通知和旧 `#/ui/:askId` 都进入同一详情并展示 diff/actions；桥接保留原 ask/version。重提或过期的旧地址显示失效或409，不跳到新版本继续采纳；失权保持原拒绝。没有 evolution 路由的飞书 Web 入口需打开完整站点的同一详情，不能退回一张可绕过版本校验的确认卡。
+- **验收**：先读 omem-design，跑 uidesign_lint、网页类型检查和既有相关测试；新测从 `/api/work` 的 `pending` 与统一列表装配同一事项提议时，工作页“需要你处理”中的“在别的页面等你确认”只展示和计数一次，采纳后刷新移除。保留一条 `GET /api/pending` 与 `/api/work` 的 `pending` 同源的断言，网页取数仍走 `/api/work`。用演示数据跑 `node scripts/screens.ts <url> <dir>` 的 1440/390 宽度，留有权/只读/私有 draft/409/过期/撤销截图。卡片如改版则用 `scripts/card-preview.ts`。原测试与截图数据不带真实信息。
+- **依赖**：P3/P4 冻结接口，先由 P4 交付通知链接与 ask 映射再接旧地址，最终等 P6–P14；P5 改后端热点不与此争文件。
 
 ### 3.3 热点文件归属表
 
 | 文件/目录 | 同一波唯一归属 | 与第 3 期重叠、规避 |
 | --- | --- | --- |
-| 新 `kernel/proposals/types/registry/repository`、核心迁移末尾 | 第一波 P1；第四波 P12 仅追加自己的迁移 | 迁移编号可能重叠；合入时由宿主同步追加，不改第 3 期已加的列 |
+| 新 `kernel/proposals/types/registry/repository`、核心迁移末尾；PostgreSQL 基线/本版迁移 | 第一波 P1；第四波 P12 仅建 source_entries；之后 P14b-1 独占 page_cites.entry_id | 三单顺序追加，P14b-1 依赖 P12；迁移编号由宿主同步后确认，不改第 3 期已加的列和旧行 |
 | 旧 `kernel/proposals/proposals.ts` | 第一波 P2；第二波 P5 | 技能权限在第 3 期刚收尾，先按当前版本抽出；P4 只动新 skills 文件 |
 | `kernel/identity/decisions.ts`；`routes.ts` | P3a；P3b | 明确重叠，等身份收尾再动；`recipients.ts/run-subjects.ts` 本期不改 |
 | `app/module-code.ts/agent-tools.ts/http/server.ts/proposal-code.ts`、tool-help | P3b | 组装热点；各 provider 只导出登记，P3b 一次组装 |
 | `app/http/agents.ts/app/tools/skills.ts`、improve 主文件 | P5 | 原提议通知和缺省用户有交叉；先搬再接决定，不与 P3 同波抢改 |
-| `context/skills/share/*/tools/library.ts` | 第一波 P2，第二波 P4 | 主体与个人技能能力先复用现结果；不改创建运行 |
+| `context/skills/share/*/tools/library.ts`；`context/skills/http/personal.ts` | share/review.ts 第一波 P2 搬迁，第二波 P4 修改两类通知/映射；personal.ts 映射仅归 P4 | 主体与个人技能能力先复用现结果；P15 等 P4 映射接口，不改创建运行 |
 | `loops/mocks/*proposal*/tools/index.ts/http.ts` | P6 的 Mock 子单 | 无身份入口共享改动 |
 | `loops/uidesign/*proposal*/tools/index.ts/http/spec.ts` | P6 的规范子单 | 同步能力绑定只在模块实现，不改 manifest 热点 |
 | `context/items/changes/*/tools/proposals.ts`、wiki/distill/nominations；`context/items/pending.ts` | P7；pending 先归 P5 搬迁，之后归 P7 | 不同波串行；第 3 期整理/事项身份若仍改同文件，则延后 |
@@ -617,11 +668,14 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | `context/memory/store.ts/quality.ts/proposals/*` | P9；quality 后归 P14b | 不同波串行；memory maintenance 的主体在第 3 期，不改后台创建者 |
 | `context/wiki/pages/storage.ts/store.ts/verify.ts/proposals/*` | P10；storage/store/verify 后归 P14b | 不同波串行；第 3 期写作复核入口先收尾，再接复制与 entry 引用 |
 | `context/metrics/definitions.ts/proposals/*`、sources/work.ts | P11 | P7 仅动 metrics/http，不碰此组 |
-| `context/sources/shared/*/http/shared-entries.ts/tools/resolve.ts` | P12 | `store.ts` 的 captureUserId/来源归属不动，复用原件 getter，在新目录实现条目读取 |
+| `context/sources/shared/*/http/shared-entries.ts/tools/resolve.ts`；`kernel/identity/visibility.ts` | P12 | visibility 等第 3 期收尾，新增条目只读函数与可信回调，共用原件判定；P14a 只调用。`store.ts` 的 captureUserId/来源归属不动，复用原件 getter |
 | skill-promote.ts；`core/config.ts/users.ts`、设置 HTTP | P13a；P13b | 配置入口等设置与个人空间权限收尾，两单不争文件 |
-| search/text-index/sqlite-text-index、postgres/text-read 与三个索引提供方；vectors/embeddings/vectors、read-process/read-worker；app/tools/search.ts | P14a | 同一交办拥有所有查询路径；保持第 3 期传入用户，原 visibility 不改 |
-| sources/links 的 cite-anchors/duplicates/reach；wiki/checks.ts/tools/pages.ts；items/work/evidence.ts/members/shared-lines.ts；peers/pull-data.ts | P14b | P9/P10 完成后再改其 quality/storage/store/verify；P3b 先完成提议 pull，P14b 后接条目；复用第 3 期身份 |
-| improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
+| search/text-index/sqlite-text-index、postgres/text-read 与三个索引提供方；vectors/embeddings/vectors、read-process/read-worker；`src/app/tools/search.ts`、`src/app/http/search.ts`、`src/loops/chat/commands/knowledge.ts` | P14a | search 内重算映射，入口只消费；保持第 3 期传入用户，消费 P12 的 sourceVisibleViaEntry 与 hitFilter/visibleHits 条目回调，不改其权限实现 |
+| `src/kernel/peers/federation.ts`、`src/app/cli/sources.ts` | P14a 明确不改；只拥有新增入口回归测试 | 联邦的 shared 参数使 search 排除条目；CLI 缺省 userId 保留原件。联邦新增测试在 `test/context/search/shared-entry-federation.test.ts`，不与 P14b 的 pull 文件重叠 |
+| `kernel/peers/pull-data.ts` | P3b 先接提议；之后 P14b-1 接条目及双 ID 映射 | 不同波串行；原件与条目分别映射，目标重新授权 |
+| sources/links 的 cite-anchors/duplicates/reach；`sources/http/read.ts`；wiki/checks.ts/tools/pages.ts；items/work/evidence.ts/members/shared-lines.ts | P14b-2 | P9/P10 完成后再改其 quality/storage/store/verify；read.ts 只加引用页的可读过滤；复用第 3 期身份 |
+| cites.ts、work.ts 的 workFileHeld、coverage.ts、browser-context-query.ts、space-candidates.ts、homing.ts、chat-brief.ts | P14b 只加相关回归测试，原件查询不改 | P11 仍独占 work.ts 的写入改动；source_id 语义保持，不添加大范围解析层 |
+| improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer；`web/src/modules/asks/views/UiItem.vue` | P15 | UiItem.vue 仅归 P15，消费 P4 的后端映射，接旧分享地址；仅网页交办拥有，其他编码单不得改 |
 | 场景 B 新 `test/e2e/proposals-team.test.ts`、专用演示 fixtures；`scripts/doc-screens.ts` 的场景数据/启动回执 | P16 | 最后落地，仅测试和演示支持，不补业务实现；不改 Vitest include |
 
 **第一波只有 P1/P2**。P2 不创建新记录，也不依赖 P1 类型。它先移领域实现、保留已有一处 kernel→skills 接缝，P5 消除；这是分批搬迁的临时例外。要求每单都完全符合分层时，两单串行交付，第一波仅 P1。
@@ -634,20 +688,22 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 **启动与命令**：先 `pnpm run build` 生成待验网页；复用 `node scripts/doc-screens.ts --serve` 的演示数据启动，由测试管理临时服务的地址、令牌、退出和清理。浏览器按 `scripts/screens.ts` 的 `CHROMIUM`/playwright 选择：设置 CHROMIUM 时传 executablePath，否则用 playwright 默认 chromium。运行 `pnpm exec vitest run test/e2e/proposals-team.test.ts`；耗时步骤在本用例设置 timeout，不放宽全库配置。
 
+**浏览器缺失**：本文件会被普通 `pnpm test` 收集。收集时先按上述选择检查 `CHROMIUM` 或 `chromium.executablePath()` 对应的可执行文件是否可用；缺失时用 `test.skipIf` 跳过场景 B，在启动演示服务和浏览器之前生效。报告显式写“未执行：无可用浏览器”，记录缺少的是 CHROMIUM 配置路径还是 playwright 默认浏览器，并列出执行数 0、跳过数及原因。环境安装浏览器后重跑才能取得场景 B 验收通过；文件可用却启动失败、服务失败或断言失败，按失败报告，不转成跳过。实现时新增“缺失时跳过且有回执”和“可用后实际执行”两条环境验证，保留 §4.1 的运行环境未确认项。
+
 **依据**：`vitest.config.ts` · `test.include/testTimeout` · 6；`scripts/doc-screens.ts` · `App.open/startServer/serveOnly/cleanup` · 87、2560–2597；`scripts/screens.ts` · `chromium.launch` · 10–20。仓库当前没有 Web 的 test/e2e 入口，P16 新建测试文件；复用的是演示服务与浏览器启动方式。浏览器请求走真实服务，提议/审批接口不由 page.route 伪造响应。
 
 | 顺序 | 用户真实入口与断言 |
 | --- | --- |
 | **1 建场景** | 共享空间有成员与本地管理者，第三人是实例管理员；三人独立登录/令牌，不借管理员身份。关闭管理员在线连接，保留其角色；不是删除管理员来改路由 |
 | **2 成员提** | 从“我的技能”编辑公开版并提给空间。核对统一页显示同一 pending 记录，管理者收到自己的通知，管理员没有这项决定；私有原稿、附件版本与运行内容不出给管理者 |
-| **3 管理者采纳** | 从通知打开统一详情，读正文/diff 后采纳。核对 `_skills` 和空间挂载、原个人副本收掉、同一原表状态、采纳人、成员收到唯一结果；重答409 |
+| **3 管理者采纳** | 从管理者收到的首次通知实际 href 进入统一详情，核对 ref/ask/version、正文/diff/actions 后采纳，不直接拼进化页地址替代通知。核对 `_skills` 和空间挂载、原个人副本收掉、同一原表状态、采纳人、成员收到唯一结果；重答409。另建待采纳样例，触发到期提醒并从其 href 验同一路由；访问保存的旧 `#/ui/:askId` 验同一详情及失效/409。业务接通由 P4/P15 完成，P16 只补测试与演示支持 |
 | **4 冲突与失权** | 原附件改后旧版本采纳409，源保留；重提旧卡失效。管理者被撤权后旧按钮失败，新管理者需新卡；两人并发只有一次写入 |
 | **5 成员自己的审批** | 从成员对话触发一项项目已有的真实工具审批入口，卡只给成员；管理员离线不影响成员回答。沿用第 3 期授权测试所用无外部副作用操作 |
 | **6 成员后台任务** | 从成员真实页面/对话排一个已有后台任务，核对运行受益人/身份/付费人与成员授权一致、结果只给成员。模型执行用已配置的测试后端时，报告明确区分真实调度链与测试模型 |
 | **7 四种晋升** | 同一成员依次提记忆、Wiki、口径、材料，管理者在同一列表决定；检查源保留、目标可检索/可读、来源展示、不可读链接阻止、材料正文单份及撤销条目 |
 | **8 全库与现有部署** | 空间管理者无全库权，不能擅自扩全库；管理员恢复后按明确源范围许可采纳。全开回归保持旧 assertions；模块关闭时统一页无该种类动作 |
 
-**验证回执**：分别报网页/HTTP/真实调度/测试模型覆盖，不把 helper 或 mock 模型称作真实外部模型验收。截图、报告和关键日志放 `$OMEM_ARTIFACTS/P16/`，可按实际交办修改项改目录；不导出真实登录信息。现有 `test/kernel/skill-share-review.test.ts` 已有 HTTP 层用例覆盖技能主路径，新测试补浏览器入口、统一列表和后台三主体。
+**验证回执**：分别报网页/HTTP/真实调度/测试模型覆盖及通过、失败、跳过数；无浏览器的跳过单列“未执行”和原因，场景 B 保持未验收。不要把 helper 或 mock 模型称作真实外部模型验收。截图、报告和关键日志放 `$OMEM_ARTIFACTS/P16/`，可按实际交办修改项改目录；不导出真实登录信息。现有 `test/kernel/skill-share-review.test.ts` 已有 HTTP 层用例覆盖技能主路径，新测试补浏览器入口、统一列表和后台三主体。
 
 ## 4. 没确认的地方与方案调整
 
@@ -670,6 +726,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | **§1.5 六表加技能** | 档案与 share 共用 profile_proposals；人物画像是 profile_facts；命令旧提议退役；AI 是 run/ask | 按 §1.1 列“现行提议、写作候选、直接事实、历史”四种职责，不按表数描述完成量 |
 | **§7 三种来源** | 宿主现有用量仅通知，没有可采纳团队版 | 增加 draft→源主人确认→目标管理者决定，同一记录，不扩大私人内容读者 |
 | **§7 材料指同一原件** | 当前 move/alias 不能实现两个空间条目；未来更新范围也未定义 | 新 source_entries 与读取/检索授权；先定持续共享或冻结版本，推荐持续共享整份原件 |
+| **§7 引用保持有效** | 页面引用索引、计数、覆盖率和保留判断共用 source_id 的原件含义 | 保留 originalId，新增可空 entry_id 承担条目授权；增量迁移归 P14b，原件查询复用，展示路径另核对权限 |
 | **§7 记忆来源指个人那条** | 存来源 ref 可行，目标读者打不开私有原条 | 保留来源链，另展示主人确认的公开依据；不授予个人空间读权 |
 | **§5.2 口径是页面版本** | 现行口径存 work 材料，按 src 引用；定义注释里的 Git 历史与实际写入不符 | 按 work 存储/完整 replace/只留最新正文写契约；不要给 P11 派成 Wiki 页迁移 |
 | **§7 先统一界面和工具** | 进化已有七路历史，仍安装者专用；专项 schema 有实际使用者 | 复用地址，新增安全 proposals API；保留专项工具，增加通用晋升与统一读取 |
@@ -681,6 +738,8 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | --- | --- | --- |
 | **新记录存哪** | 新 proposals 表只装新通路，旧表 provider 适配 | 全部只读视图缺新通路存储；一次并表会混进原专项状态 |
 | **材料更新怎样共享** | 主人明确持续授权整份原件，目标条目指最新内容 | 冻结需要新增原件版本存储；仅保存 hash 会失去可读正文 |
+| **页面引用存储** | source_id 保留 originalId，新增可空 entry_id；对外用 src:entryId，授权与版本关联分开 | 增加一列和一条迁移；把 source_id 改存 entryId 会要求十来处读取方改解析，并影响原件保留与统计 |
 | **非技能全库落点** | 指向一个真实共享空间，读授权单独维护 | 实体全库 scope 列需要重写查询；向各空间复制形成多份 |
 | **归层与原测试** | 允许移出实现的测试只改 import，断言不变；P2 的既存逆向接缝在 P5 清零 | 完全不改测试则 P2/P5 保留旧路径；要求每个提交都无逆向依赖则两单串行交付 |
 | **界面和工具** | 进化页承接安全统一列表，专项提议工具保留，补 propose_promotion | 直接放开旧 evolution 会暴露历史；删所有专项工具增加角色/档案迁移成本 |
+| **分享通知入口** | 采用方案①：首次/到期通知进入统一详情，旧地址经原 ask 版本与名单映射 | 保留旧确认卡会使场景 B 的通知路径与“一处界面”分开，需另补交办；本计划由 P4/P15 接通，P16 验真实 href |
