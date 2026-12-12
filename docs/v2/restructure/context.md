@@ -228,7 +228,7 @@ type ContextDeclaration = {
   switchable: boolean; // 材料/检索支撑/执行审批等由组装层声明为 false
   scopes: readonly ContextScope[]; // 支持的存储归属，不授予访问权限
   storage: { tables?: readonly string[]; files?: readonly string[] };
-  read: { search: boolean; injections: readonly Injection[] };
+  read: { tools?: readonly string[]; search: boolean; injections: readonly Injection[] };
   write: { tools: readonly string[]; check?: string; review?: string };
   origin: { refs: readonly string[]; reader: string };
   version: readonly ("latest" | "append" | "git" | "supersede" | "timeline")[];
@@ -257,6 +257,8 @@ type ContextContribution = {
 七项分别落在 scopes、read、write、origin、version、maintenance、promotion，storage 补足“怎么存”。switchable 决定是否允许关闭，核心种类由组装层的声明置 false，内核不按 ID 特判。check/review/reader 是现有实现的定位名，供清单和守卫核对，宿主不按这些字符串动态调用函数。promotion 默认空数组：表示今天没有这条通路，第 4 期完成某个适配后才能加。
 
 read.search 表示是否参加当前统一检索，并非声明新搜索后端。材料、页面、记忆、需求各自仍写现有索引；人物事实、技能和档案不能因为“可读”就凭空进全文索引。支持的作用域照 1.2 填，人物共享事实暂填 space、通过引用限定，不把它伪装成有 space_id 的表。
+
+read.tools 和 write.tools 分别声明工具读取、写入的种类，同一工具可登记到多个种类。登记表按工具名聚合种类集合，不把共享工具当成重复登记；种类 ID 重复仍报错。origin.reader 只是出处定位名，不能用来推导读工具清单。read_source 读取材料、msg:、mem: 的实际边界见 `src/app/tools/search.ts:169–219` 的工具处理者及 `src/context/sources/tools/resolve.ts:104–121` 的 `resolveSource`；各提供方按自己的读写能力登记。
 
 以页面与记忆为第二个使用者，校验字段足以覆盖不同版本策略。待决声明由内核提供，运行角色加载和检索支撑也标为核心服务；它们不能出现在可关闭种类列表。个人/空间/实例的访问、受益人、身份、付费人沿用第 3 期入口，种类契约不重新实现这些判断。依据：`src/kernel/identity/decisions.ts`、`src/kernel/asks/recipients.ts`、`src/kernel/config/setting-levels.ts`；`docs/v2/restructure/identity.md` 第 3、5 节。
 
@@ -326,7 +328,7 @@ when 注释和注入使用同一个 Condition 判定器。旧 `tools/needs/when`
 
 每个实际消费者登记 reads/writes，不用角色分组当权限。比如 item-follow 必需事项、可选需求与人物；Wiki 自动写作必需材料/页面/检索支撑、记忆可选；work-state 必需页面、人物/事项/编码/指标是可选输入；replay 的某个 arm 需要记忆时，只停那个 arm，不把整个回放服务关掉。
 
-第一个守卫在全开状态就启用。它不改读写行为，只让测试失败：工具可用集合展开后的每个知识工具必须映射到种类，消费者的 reads/writes 覆盖它；Agent 工具写开关不能从角色的 `writes:false` 推导，后者表示文件工作区权限。依据：`src/kernel/agent/run/prepare.ts:230–261`；`src/kernel/tools/registry.ts`；各角色 frontmatter。
+第一个守卫在全开状态就启用。它不改读写行为，只让测试失败：工具可用集合展开后的每个知识工具必须映射到种类。V0 分别按各提供方的 read.tools、write.tools 聚合工具对应的全部种类，检查消费者的 reads、writes 覆盖相应集合；Agent 工具写开关不能从角色的 `writes:false` 推导，后者表示文件工作区权限。依据：`src/kernel/agent/run/prepare.ts:230–261`；`src/kernel/tools/registry.ts`；各角色 frontmatter。
 
 第二个守卫扫描消费者目录的 API 调用及 SQL 表使用，包括动态 import、别名、查询模板和已知读写封装。工具、表、文件分类器映射由各提供方声明；可读工具如 read_source 也能读 msg/mem，write_file 也能写口径，因此映射允许多种类。直接 SQL 与输入材料也进入矩阵，不能只验证角色工具名。
 
@@ -452,14 +454,14 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
-| C0 / 400–650 | 定 ContextDeclaration/ConsumerDeclaration 和无依赖登记表；新 `kernel/modules/context-types.ts`、`context-registry.ts`，`manifest.ts` 的 context/consumers/adopts 字段；新 `test/kernel/context-registry.test.ts` | 不改 host/sync 行为、App、prepare、任何领域代码或开关 | 假提供方登记、重复 ID、未知硬依赖、成环、共享种类；现有 module-routes/module-roles/module-config 不改就过；无前置 |
+| C0 / 400–650 | 定 ContextDeclaration/ConsumerDeclaration 和无依赖登记表；新 `kernel/modules/context-types.ts`、`context-registry.ts`，`manifest.ts` 的 context/consumers/adopts 字段；新 `test/kernel/context-registry.test.ts` | 不改 host/sync 行为、App、prepare、任何领域代码或开关 | 假提供方登记、重复 ID、未知硬依赖、成环、共享种类；同一读工具登记到两个种类时聚合两者且不报重复；现有 module-routes/module-roles/module-config 不改就过；无前置 |
 | G0 / 350–750 | 固定旧 system/message 基准与 ACP 入口回执；新 `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures | 不改生产文件、prompt-budget、角色正文，不把旧基准用新算法重算 | 先验证旧入口；覆盖 2.2 所列分支。原 prompt-budget、instructions、`test/threads.test.ts` 通过；无前置 |
 | F0 / 350–650 | 材料/聊天/人物、页面、记忆、口径/指标声明；新 `context/{sources,wiki,memory,metrics}/context.ts`，`context/search/context.ts` 登记核心检索支撑及维护元信息 | 不改存储/索引、tools、jobs、main、app/context-list | 声明形状、存储与工具归属测试 `test/context/context-facts.test.ts`；现有 `context/wiki`、`context/memory/passive-recall.test.ts`、`context/metrics/metrics.test.ts` 不改就过；依赖 C0 |
 | S0 / 300–650 | 事项/线/需求、工作近况、流程及核心待决声明；新 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` | 不改创建运行、身份/设置、固定个人页、流程状态机 | `test/context/context-state.test.ts` 检查同表分类与必需边；原 requirements、read-item-timeline、work-state、flows 测试通过；依赖 C0 |
 | H0 / 300–650 | 技能、档案/统计、案例、仓库经验声明；新 `context/{skills,profiles}/context.ts`、`loops/intake/context.ts`、`loops/coding/context.ts`、`kernel/agent/prompt/context.ts` | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表 | `test/context/context-guides.test.ts`，原 profiles、skill-suggest、编码经验相关测试通过；依赖 C0 |
 | L0 / 400–750 | 16 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件 | `test/structure/context-consumers.test.ts` 覆盖 roleGroups 的每个角色、核心无工具角色和共享工具的实际额外能力；原 role-groups、tool-help 通过；依赖 C0 |
 | J0 / 300–550 | 静态组装声明与 renderer 绑定入口；新 `app/context-list.ts`、`app/context-code.ts`，`app/module-code.ts` 引入后者，调用 C0 提供的登记 API | 不改 registry、prepare/session、模块开关、业务取数；不让清单加载实现 | `test/kernel/context-loading.test.ts` 原生分别加载 registry/app/module-list/module-code；`test/esm.test.ts`、module-code-boundaries 通过；依赖 C0/F0/S0/H0/L0 |
-| V0 / 450–800 | 静态读写扫描与守卫；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
+| V0 / 450–800 | 静态读写扫描与守卫；按 read.tools/write.tools 聚合映射检查消费者覆盖；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、共享读工具缺一个种类声明、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
 | D0 / 300–550 | 旧工具/场景注释转 Condition；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable 反例；G0 字节一致；依赖 C0/F0/S0/H0 |
 | M0 / 350–700 | 按旧函数提记忆注入；`context/memory/injection.ts`、`kernel/agent/run/lessons.ts` 变重导出适配，相关绑定测试 | 不改 prepare/runner/sessions、memory SQL/quality/review，不换排序阈值 | G0 的记忆基准、原 passive-recall、prompt-budget 通过；依赖 C0/F0/G0；不与主体期修改 lessons 的同批合并 |
 | K0 / 300–650 | 提技能目录和建议注入；`context/skills/injection.ts` 及绑定测试，必要的 `specs.ts` 纯技能格式函数由此项独占 | 不改档案加载、个人技能归属、晋升和角色管理；不改 prepare/sessions | 目录完整/压缩、缺向量、个人/挂载技能、回放隐藏；原 skill-suggest、personal-skills、prompt-budget 通过；依赖 C0/H0/G0，specs 热点等主体期 |
