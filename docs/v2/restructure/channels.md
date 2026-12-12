@@ -551,7 +551,7 @@ export type ChannelEvent = { key: string; kind: "message" | "chat-new" | "meetin
 
 1. **环节**：用 `registerAskHandler(<handler>, …)` 登记回答后的处理（就是今天的 `decideXxx`），发卡改成建提问：`question`、`options`、`ui`、`context`（原 `payload`）、`deliverTo`。
 2. **飞书适配**：在 `cards/renderers/<handler>.ts` 放这张卡的画法（从环节搬过来的 `buildCard` 代码），登记到飞书内部的渲染表 `askRenderers`。`lark-asks.ts` 的 `askCard` 先查这张表，查不到用通用画法。卡面和今天一样。
-3. **删旧路**：删掉 `lark-actions.ts` 里这个 purpose 的分支和环节里对 `lark-send.ts` 的引入。
+3. **删旧路**：删掉环节里对 `lark-send.ts` 的引入。卡片回调里这个 purpose 的旧分支要接住升级前发出、换绑不了的旧卡，删不删按 2.13 节的条件。
 
 Telegram 和其他渠道拿到的是同一个 `Ask`，用通用画法：标题 + 正文 + 按钮，表单退成链接。
 
@@ -739,6 +739,111 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 平台包 | 不用 | 飞书文档、知识库的读取量大（`docs/` + `knowledge/` 约 4,700 行），搬到 `registerPlatform` 的读取器不是第 5 期的目标；只加 `sourceImporters` 让材料导入不再直接引入飞书 |
 | 连接 | `registerLoginProvider`、`connections.ts`、`overrideFeatures` | 飞书登录改由模块登记；本人的 lark-cli 仍在连接之外 |
 
+### 2.13 升级时还开着的业务卡（旧卡换绑）
+
+第三波把业务卡改成提问以后，升级前发出、还没人点的卡仍在 `card_interactions` 里，`purpose` 是旧名。默认行为不变：**能完整还原的换绑成提问，同一条飞书消息、同一张卡面；还原不了的留在旧回调上，权限和今天一样，不自动失效，也不定到期删除。**
+
+#### 哪些 purpose 要换绑
+
+按 2.3 节的 18 种分。表里的“要核对”是开工前要对着代码确认的，核对不了的那一类不换绑。
+
+| purpose | 批 | 换绑成什么 | 要核对 |
+| --- | --- | --- | --- |
+| `rule-script` | B2 | handler `rule-script` 的批准提问 | `payload` 只有 `{ runId }`（`lark-actions.ts` 约 268–279 行），处理时还要读运行的状态 |
+| `probe-proposal` | B2 | handler `probe-proposal` | 保存 / 不要两个按钮 |
+| `first-look` | B2 | handler `first-look` | `first-look.ts` 约 605、713 行会原地改 `payload.buttons`，换绑取换绑那一刻的 payload；`allowed` 为空时“接着查”今天直接拒绝（约 350 行），这种卡不换绑 |
+| `command-gate` | B4 | 提问已经存在（`payload.askId`，`command-gate.ts` 约 413、620 行），只改绑卡片记录 | `always`、`effect-read`、`effect-write` 三种批准今天经 `decideCommandCard` 的第五个参数传（`lark-actions.ts` 约 280–291 行），在提问的回答里怎么表达 |
+| `listen-meeting`、`meeting-answer`、`watch-brief`、`watch-draft`、`watch-promote` | B7 | 各自同名 handler | `watch-brief` 带表单；失败时卡重新打开让人再点（约 252、339 行） |
+| `model` | B8 | handler `model` | 只有本人能改（约 530 行 `userId !== OWNER`）；约 527 行还按按钮值的 `model:` 前缀认卡，和 purpose 无关 |
+| `mention-reply`、`mention-reply-rest` | B10 | 各自同名 handler | 更早的卡按钮上带 `drop:<原因>`（约 298–303 行注释），点击映射要认；失败时重新打开（约 313 行） |
+| `supervisor` | B11 | handler `supervisor`，七个操作都做成 `ui.actions` | 这张卡点完不关（约 164–188 行没有 `closeInteraction`），提问要一直 pending |
+| `ask` | — | 本来就是提问 | — |
+| `guest-approval`、`meeting-join`、`draft`、`agent` | — | **不换绑**：这几种第五期仍是飞书自己的卡（访客把关、会议机器人、草稿模式、Agent 发的卡和通知卡），回调留在 `bot/actions/` | — |
+
+新提问的 handler 名就用原来的 purpose 名（`command-gate` 今天已经是这样），这样按 purpose 查卡片的地方可以用同一个名字认出新卡和换绑过的旧卡。
+
+#### 什么算“能完整还原”
+
+三条都满足才换绑，否则这张卡留在旧回调上。
+
+1. **处理需要的数据都在**：转换器从 `payload`、`run_id`、`conversation_id`、`chat_id` 拼出的 `context`，交给这批的 handler 和交给今天旧分支的 `decideXxx` 的是同一份数据；卡上每个按钮、表单都能映射成提问的回答（下面的 `click`）。
+2. **谁能答一样**：`allowed` 里每个 open_id 按发卡的机器人（`bot` 列，和 `actOnCard` 的 `larkUser` 一样）都换得出 omem 用户，换绑后提问的回答名单等于换出来的这组人。回答名单在有 `answerPolicy` 时是 `answerers`（`asks.ts` 约 105 行，由 `decision` 算出），没有时按收件人 `userId` 一人算；只有一个人能点的卡可以不带 `decision`。`allowed` 为空（今天群里谁都能点）的，只有这批的新卡对同一种卡也不限人时才换绑。
+3. **失败后能再试**：今天处理失败会把卡重新打开的几种（`listen-meeting`、`meeting-answer`、`watch-*`、`mention-reply`、`first-look`），换绑后的提问处理失败时也要还能再答。做不到的这一种不换绑。
+
+#### 类型草案
+
+放在飞书模块，内核不知道有旧卡。
+
+```ts
+// src/adapters/channels/lark/cards/legacy-cards.ts（R1 新建）
+import type { App } from "../../../../core/app.ts";
+import type { createAsk } from "../../../../kernel/asks/asks.ts";
+import type { Interaction } from "../messages/lark-send.ts";
+
+export type LegacyRow = Pick<Interaction, "id" | "messageId" | "chatId" | "conversationId" | "runId" | "purpose" | "payload" | "bot"> & {
+  /** allowed 里的 open_id 按 bot 换成的用户 id；[] 是今天谁都能点；有一个换不出就是 null。 */
+  allowedUsers: string[] | null;
+};
+
+export type LegacyCard = {
+  purpose: Interaction["purpose"];
+  /** 只读库、不发请求。能完整还原返回提问，不能返回 null（留在旧回调上）。 */
+  convert(app: App, row: LegacyRow): { create: Parameters<typeof createAsk>[1] } | { existing: string } | null;
+  /** 旧卡上按钮的值换成提问卡的点击（opt_N、approve、reject、表单字段、ui.actions 的值）。 */
+  click(row: LegacyRow, action: { name?: string; value?: unknown; formValue?: unknown }): { name?: string; value?: unknown; formValue?: unknown };
+};
+
+/** 第三波每批在自己的 hooks/<名>.ts 里调；返回撤销函数。 */
+export function registerLegacyCard(card: LegacyCard): () => void;
+/** 飞书模块 start 里、startLarkBot 之前调；可以重复调。 */
+export function migrateLegacyCards(app: App): { moved: number; kept: number; failed: number };
+```
+
+`create` 的 `context` 里要有 `handler`（`asks.ts` 按 `context.handler` 认处理者，约 384 行）。迁移器再补两项：`notificationOnly: true`（`createAsk` 见到它就不发卡、不进网页列表，约 210 行，和第三波的新卡一样）、`legacyCard: <interaction id>`。
+
+#### 换绑一张卡怎么做
+
+`migrateLegacyCards` 逐行处理 `status = 'open'`、`message_id` 不为空、`purpose` 已登记的记录，按 `created_at` 排。每一行在一个 `tx`（`core/db.ts`）里做完：
+
+1. 读这一行，算 `allowedUsers`，调 `convert`。返回 null 记 `kept`，不改任何东西。
+2. 检查 handler 已在 `askHandlers` 里（`kernel/asks/handlers.ts` 约 22 行），并且它所属的模块没关（`disabledAskModule` 为空）。不满足也记 `kept`，日志写出 handler 名。
+3. `create` 时调 `createAsk`；`existing` 时确认那个提问还 pending。
+4. 比对新提问的回答名单（上面第 2 条的算法）和 `allowedUsers`，不等就抛错回滚。
+5. `update card_interactions set purpose = 'ask', payload = json_set(payload, '$.askId', ?, '$.legacyPurpose', ?) where id = ? and purpose = ? and status = 'open'`，改到的行数不是 1 就抛错回滚。payload 原有的键（`notificationId`、`itemId` 等，别处在读）都留着。
+
+一行抛错只回滚这一行，记 `failed`、打日志，接着处理下一行；下次启动再试。三个数打一行日志，和 `main.ts` 里别的一次性迁移一样。整个过程不发飞书请求：卡面还是原来那张，`id`、`message_id` 不变。
+
+换绑后，这张卡就是一张普通的提问卡：
+
+- **点旧按钮**：`actOnCard` 照旧按 `message_id` 找到同一行，照旧用这一行的 `allowed` 查谁能点（同样的“只有 … 可以处理”）。进了 `ask` 分支后，行上有 `legacyPurpose`、点击又不是提问卡的格式时，先经这种卡的 `click` 换成提问卡的格式，再交给 `handleAskAction` → `answerAsk`。回给飞书的卡由这批的渲染器画，和今天旧分支回的卡一样。
+- **网页回答、提问失效或被修订**：走 `lark-asks.ts` 现有的查找（`purpose = 'ask'` 加 `payload.askId`，约 347、436、444 行），改的是同一条消息。
+
+#### 两条路不会都执行
+
+- **一张卡只在一条路上**：`purpose` 是旧名走旧分支，是 `ask` 走提问。建提问和改这一行在同一个事务里，改行带 `purpose = 旧名 and status = 'open'` 条件，要么都成、要么都不成。
+- **换绑和点击不交错**：换绑只在飞书模块的 `start` 里做，排在 `startLarkBot` 建长连接之前（M2 的启动顺序）。迁移是同步的；连接建好之前收不到点击。点击路径不做换绑，重试只在下次启动。
+- **提问只答一次**：网页和旧按钮同时答，`answerAsk` 在事务里查 `status = 'pending'`（`asks.ts` `recordAnswer` 约 548–556 行），后到的得到“已经处理过了”，handler 只跑一次。
+- **重复启动**：换过的行 `purpose` 已是 `ask`，第二次不会被选中，不会多建提问。
+- **登记先于换绑**：转换器写在 `hooks/<名>.ts`，随飞书模块代码加载（M1 的 `hooks/index.ts`），早于 `start`。handler 由业务文件顶层的 `registerAskHandler` 登记，转换器从同一个文件引入这一种卡的建提问函数，引入时 handler 就登记好了；第 2 步再兜一次。
+- **模块关着**：飞书模块关着时 `start` 不调，旧卡原样留着，机器人也不收点击；打开后的第一次启动再换。
+
+#### 留在旧回调上的卡
+
+- 行不变，点击照旧进 K2 拆出来的 `bot/actions/<名>.ts` 旧分支，`allowed` 不变，执行的仍是同一个处理函数。第三波每批把旧分支改成调本批的处理函数（和新提问的 handler 同一个），回给飞书的卡由本批的渲染器画，所以没有第二份业务逻辑。
+- **删旧分支的条件**：这一种卡的转换器对它出现过的每一种 `payload`（按发卡函数的 Git 历史列出，每种一个测试用例）都返回非 null，而且 `allowed` 一定换得出用户。做不到就一直留着，不定版本删除。
+- 留着旧分支的 purpose，飞书模块对业务文件的那条引入也留着，分层基线里这条边不减。
+
+#### 按 purpose 查卡片的地方
+
+换绑后旧卡的 `purpose` 变成 `ask`。今天有四处按 purpose 查：
+
+| 位置 | 查什么 | 谁改 |
+| --- | --- | --- |
+| `context/items/pending.ts` 约 176–179 行 | 等本人点发送的草稿数（`draft`、`mention-reply`、`watch-draft`、`meeting-answer`） | R1：条件改成“`purpose` 是其中之一，或 `purpose = 'ask'` 且对应提问的 `context.handler` 是其中之一”，只读，今天结果不变 |
+| `loops/intake/listen-first-look.ts` 约 150 行 | 这个群有没有等确认的 `watch-draft` | R1：同上 |
+| `loops/mentions/mention-reply.ts` 约 240 行 | 本人自己回了以后关掉 `mention-reply` 卡 | B10：要同时关掉提问，属于业务逻辑 |
+| `kernel/agent/commands/command-gate.ts` 约 625 行 | 找审批卡改卡 | B4 |
+
 ## 第三部分：拆分计划
 
 ### 3.1 分波和顺序
@@ -746,7 +851,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 波 | 交办 | 改业务层吗 | 什么时候开工 |
 | --- | --- | --- | --- |
 | **第一波** | C1 契约和注册表、D1 结构守卫、C2 插件渠道和 OneBot 并进契约、C3 Telegram | 不改 | **C1、D1 现在就能开工，互不依赖**；C2、C3 在 C1 合进后并行 |
-| 第二波 | 前段：M1 飞书模块清单和工具、M3 接口命令行登录、K1 提问的投递和渲染表、K2 卡片回调拆文件、X1 / X2 扩展点、E1 渠道事件、F1 飞书实例、N1 旧名称归属；后段：M2 运行种类角色定时启动、F2 飞书实例接上提问展示通知 | 不改逻辑，只搬登记和加接口 | M1、K2、E1、F1、N1 第一波之后；M3、X1、X2 等 M1；K1 等 M1、F1；碰第 3 期文件的（M2、M3、K1、K2）等第 3 期收尾；后段的 M2 等 M1、N1，F2 等 F1、K1 |
+| 第二波 | 前段：M1 飞书模块清单和工具、M3 接口命令行登录、K1 提问的投递和渲染表、K2 卡片回调拆文件、X1 / X2 扩展点、E1 渠道事件、F1 飞书实例、N1 旧名称归属；后段：R1 旧卡换绑的登记点、M2 运行种类角色定时启动、F2 飞书实例接上提问展示通知 | 不改逻辑，只搬登记和加接口 | M1、K2、E1、F1、N1 第一波之后；M3、X1、X2 等 M1；K1 等 M1、F1；碰第 3 期文件的（M2、M3、K1、K2）等第 3 期收尾；后段的 R1 等 M1、K1、K2，M2 等 M1、N1、R1，F2 等 F1、K1 |
 | 第三波 | B1–B15，按引入方模块分批 | 改，每批只碰自己的文件 | 第二波合完 |
 | 第四波 | L1 配置段移出核心、L2 删掉 `larkApprover`、Z1 场景 A 端到端 | 收尾 | 第三波合完；L1、L2 不碰同一个文件，可以并行 |
 
@@ -755,6 +860,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **清单基线**：交办不改 `scripts/structure-baseline.json`。`compareStructure` 对“已移除渠道引入”只提示不报错（`scripts/structure-inventory.ts` 约 146–148 行），一波合完由合并的人跑一次 `node scripts/structure-inventory.ts --update-baseline`，提交说明写减少了哪些文件。新增渠道引入照样会失败。
 - **验收命令**：`node scripts/structure-inventory.ts` 的“渠道引入”一节里，交办点名的文件不再出现；`--channel-symbols` 里第一部分 1.1 节这一批的行全部消失（只减少一部分的，交办说明里写剩下哪些符号、归哪一批）；点名的现有测试不改就过；`pnpm run check` 通过。
 - **飞书测试**：用假客户端和 `setLarkCliForTests`（`adapters/channels/lark/lark-cli.ts:15`），不连真实账号。Telegram 用拦截 `fetch` 的假 Bot API。
+- **旧卡**：把卡改成提问的批（B2、B4、B7、B8、B10、B11）在自己的 `hooks/<名>.ts` 里用 `registerLegacyCard` 登记本批每种 purpose 的转换器，不改 R1 的 `cards/legacy-cards.ts` 和 M2 的 `module/start.ts`。还原不了的卡留在旧分支上，旧分支改成调本批的处理函数；删旧分支要满足 2.13 节的条件。每批另写一个迁移测试 `test/adapters/channels/lark/legacy-cards/<名>.test.ts`，用例照下面“旧卡迁移测试”一节。
 - **飞书侧独占文件**：第三波每批在飞书适配里只改自己名下的三个文件 `hooks/<名>.ts`、`cards/renderers/<名>.ts`、`bot/actions/<名>.ts`。这三组空文件由 M1、K1、K2 先建好并接进入口，第三波不用改入口。名字见 3.3 节的表。
 
 ### 3.2 每个交办
@@ -808,11 +914,11 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：无，第二波前段。
 
 **M2 飞书的运行种类、角色、定时和启动进清单**（约 650 行，第二波后段）
-- **目标**：`guest`、`lark-command`、`lark-resource-parse`、`curate`、`kb-scout` 五种运行进 `runKinds`、`kb-scout` 角色进 `roles`，六个名字都写进 `legacyNames` 认领，同时从 `run-kinds.ts` 和 `role-catalog.ts` 的 `coreRoles`、`coreGroups`、`coreUpkeep` 删掉；6 种定时和 `DEFAULTS` 里的飞书项进 `schedules`；`main.ts` 约 85–139、149、341–399、473–484 行的飞书部分进 `start`；`jobs.ts:36,58` 两处静态引入改成在 `start` 里登记（`kb-scout` 处理、`registerMentionChannel`）；Telegram、OneBot 的启动搬进各自的 `start`。
+- **目标**：`guest`、`lark-command`、`lark-resource-parse`、`curate`、`kb-scout` 五种运行进 `runKinds`、`kb-scout` 角色进 `roles`，六个名字都写进 `legacyNames` 认领，同时从 `run-kinds.ts` 和 `role-catalog.ts` 的 `coreRoles`、`coreGroups`、`coreUpkeep` 删掉；6 种定时和 `DEFAULTS` 里的飞书项进 `schedules`；`main.ts` 约 85–139、149、341–399、473–484 行的飞书部分进 `start`，`start` 里先调 R1 的 `migrateLegacyCards(app)`（同步），再 `startLarkBot`；`jobs.ts:36,58` 两处静态引入改成在 `start` 里登记（`kb-scout` 处理、`registerMentionChannel`）；Telegram、OneBot 的启动搬进各自的 `start`。
 - **只动**：`src/main.ts`、`src/kernel/agent/jobs.ts`（只删这几处登记和引入）、`src/kernel/runs/scheduler.ts`（`DEFAULTS`）、`src/kernel/agent/run/run-kinds.ts`（只删五个名字）、`src/kernel/agent/role-catalog.ts`（只删 `kb-scout` 的三处）、`adapters/channels/lark/module.ts`（加 `legacyNames`、`roles`）、`adapters/channels/lark/docs/lark-knowledge.ts`（`kb-scout` 处理改由清单登记）、`module/data.ts`、`module/start.ts`、`adapters/channels/{telegram,onebot}/module.ts`。
 - **不动**：`jobs.ts` 里回复进度、规则答案那几段（B5）。
-- **验收**：`test/kernel/runs/schedule-stagger.test.ts`、`test/kernel/module-roles.test.ts`、`test/kernel/module-off.test.ts`、`test/adapters/channels/lark/lark-job-accounts.test.ts`、`lark-guest.test.ts`、`docs/lark-resource-parse.test.ts`、`test/loops/mentions/lark-mentions.test.ts` 不改就过；`test/kernel/agent/role-groups.test.ts` 不改就过；`test/adapters/channels/lark/module-off.test.ts`（M1 建的）加：关着时 6 种定时不在 `listSchedules`、`start` 不调；先在 `runs` 表插五种旧名的排队运行，关着模块重启后都标 `cancelled`、原因写模块已关闭，开着时照常执行；本人改过的 `kb-scout` 角色说明开着时仍生效、关着时用到它报模块已关闭；开着时 Agent 页的“采集与归档”组里有 `kb-scout`。清单减少 `src/main.ts`。
-- **依赖**：M1、N1。**和第 3 期重叠**：`main.ts`、`jobs.ts` 是第 3 期这两天改得最多的文件，等第 3 期收尾再开。`role-catalog.ts` 前段归 N1，所以 M2 排在后段。
+- **验收**：`test/kernel/runs/schedule-stagger.test.ts`、`test/kernel/module-roles.test.ts`、`test/kernel/module-off.test.ts`、`test/adapters/channels/lark/lark-job-accounts.test.ts`、`lark-guest.test.ts`、`docs/lark-resource-parse.test.ts`、`test/loops/mentions/lark-mentions.test.ts` 不改就过；`test/kernel/agent/role-groups.test.ts` 不改就过；`test/adapters/channels/lark/module-off.test.ts`（M1 建的）加：关着时 6 种定时不在 `listSchedules`、`start` 不调；先在 `runs` 表插五种旧名的排队运行，关着模块重启后都标 `cancelled`、原因写模块已关闭，开着时照常执行；本人改过的 `kb-scout` 角色说明开着时仍生效、关着时用到它报模块已关闭；开着时 Agent 页的“采集与归档”组里有 `kb-scout`；用一个测试里登记的假转换器，经真实的模块 `start`（假客户端）启动：`migrateLegacyCards` 在假客户端建长连接之前返回（记两者的调用顺序），关着模块时不调。清单减少 `src/main.ts`。
+- **依赖**：M1、N1、R1。**和第 3 期重叠**：`main.ts`、`jobs.ts` 是第 3 期这两天改得最多的文件，等第 3 期收尾再开。`role-catalog.ts` 前段归 N1，所以 M2 排在后段。
 
 **M3 飞书的接口、命令行、多设备命令、登录方式进清单**（约 700 行）
 - **目标**：`app/http/lark.ts` 和 `channel`/`platform` 下的 `http/capture.ts` 进 `module/http.ts`，规则从 `kernel/identity/routes.ts`、`routes/knowledge.ts` 搬进 `routes.rules`，旧地址进 `legacy`；`app/cli/lark.ts` 进 `module/cli.ts`；`peer-exec.ts` 里 `lark-*` 固定命令改由新扩展点 `peerCommands`（声明在 `src/kernel/peers/` 下，仍是固定清单加参数校验）由模块登记；`login.ts:12` 的副作用引入删掉，`auth/lark.ts` 在 `start` 里 `registerLoginProvider`；`providers.ts` 的 `connectable` 不再写死 `"lark"`，改成“已登记的登录方式里排第一个是飞书”的同等结果。
@@ -829,7 +935,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：C1、M1、F1（退化分支要靠 `channelOf(app, "lark")` 认出飞书会话）。**和第 3 期重叠**：`asks.ts`。
 
 **K2 卡片回调按 purpose 拆文件**（约 500 行，纯搬代码）
-- **目标**：`bot/lark-actions.ts` 的分派（约 164–531 行）改成按 purpose 查表，每组 purpose 的处理搬进 `bot/actions/<名>.ts`（名字和第三波的批对应）。行为、回调返回的卡和提示一字不变。
+- **目标**：`bot/lark-actions.ts` 的分派（约 164–531 行）改成按 purpose 查表，每组 purpose 的处理搬进 `bot/actions/<名>.ts`（名字和第三波的批对应）；`ask` 分支（约 190–216 行）搬进 `bot/actions/ask.ts`，留给 R1 接旧按钮。行为、回调返回的卡和提示一字不变。
 - **只动**：`src/adapters/channels/lark/bot/lark-actions.ts`、新建 `bot/actions/*`。
 - **不动**：业务层、`lark-send.ts`。
 - **验收**：`test/adapters/channels/lark/guest-approval.test.ts`、`lark-answers.test.ts`、`cards/lark-message-action.test.ts`、`test/loops/rules/first-look-card.test.ts`、`test/loops/intake/watch-trial.test.ts`、`test/loops/intake/listen-meetings.test.ts`、`test/adapters/channels/lark/meeting-answers.test.ts`、`test/loops/mentions/mention-at.test.ts`、`test/kernel/agent/commands/command-gate-card.test.ts`、`test/loops/supervise/long-tasks.test.ts` 不改就过。
@@ -870,27 +976,53 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **验收**：`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`、`lark-cards.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts`、`test/kernel/asks/ui-blocks.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`、`notify-later.test.ts`、`test/context/items/item-notice.test.ts`、`test/loops/supervise/supervisor-notice.test.ts`、`test/adapters/channels/lark/lark-bots.test.ts` 不改就过；直接引入 `registerLarkAsks` 的 `test/adapters/channels/lark/cards/lark-credential-confirm.test.ts`、`test/kernel/agent/commands/command-gate-card.test.ts`、`test/loops/rules/rule-confirmation.test.ts`、`rule-run-as-lark.test.ts`、`test/loops/improve/behavior-changes.test.ts`、`test/loops/supervise/today.test.ts`、`test/loops/uidesign/uidesign-briefs.test.ts`（连同上面的 `lark-asks-delivery`、`lark-cards` 共 9 个）也不改就过。新测试用假客户端走真实的 `setupLarkBot`（写法照 `test/loops/chat/front-desk.test.ts`）：夜间延后的提问到点后由 `releaseDeferredAsks` 补发（证明生产路径也设置了 `registered`）；普通提问发出带按钮的卡；带 `fields` 的提问发出表单卡；修订后卡被改、回答或失效后卡被关；`show` 的展示块发成卡；一条通知发出卡，再发一条 `replaces` 它的通知时改原卡、不发新卡；配了额外机器人（带 `ownerOpenId`）时，一条通知仍只有主机器人的一张卡；夜间发的 `later` 通知照旧延后、到点由 `sendDeferred` 发出；调 F1 留下的撤销函数（M2 之后由模块停止时调）后，再建提问、再展示、再通知，假客户端收不到任何请求，三项处理者都已撤销。
 - **依赖**：F1、K1（两者都改 `instance.ts` 或 `lark-asks.ts`，F2 等它们合进再开）。
 
+**R1 旧卡换绑的登记点和执行器**（约 450 行，第二波后段）
+- **目标**：2.13 节的 `cards/legacy-cards.ts`：`registerLegacyCard`、`migrateLegacyCards`（逐行事务、条件更新、比对回答名单、一行失败不影响别的行、三个数打一行日志）。`bot/actions/ask.ts` 接旧按钮：行上有 `legacyPurpose`、点击不是提问卡的格式（名字不是 `opt_N`、`approve`、`reject`，值不是 `ask:N`、`long-task:…`，没有提问字段的表单）时，先经登记的 `click` 换格式，再交给 `handleAskAction`。2.13 节表里的两处只读查询（`pending.ts`、`listen-first-look.ts`）改成同时认 `purpose = 'ask'` 且提问的 `context.handler` 是原名的卡。这一项不登记任何真实的转换器，第三波才登记，所以合进后线上什么都不换绑。
+- **只动**：新建 `adapters/channels/lark/cards/legacy-cards.ts`；`bot/actions/ask.ts`（只加旧按钮换格式的一段）；`src/context/items/pending.ts`、`src/loops/intake/listen-first-look.ts`（只改各自那一条查询的条件）；新建 `test/adapters/channels/lark/legacy-cards.test.ts`。
+- **不动**：`module/start.ts`（M2 调它）、`lark-asks.ts`、`lark-send.ts`、`asks.ts`、`hooks/*`。
+- **验收**：`test/adapters/channels/lark/lark-answers.test.ts`、`cards/lark-asks-delivery.test.ts`、`test/loops/intake/watch-trial.test.ts`、`test/loops/rules/first-look.test.ts`、`first-look-card.test.ts`（这两个引入了 `listen-first-look.ts`）、`test/context/items/pending.test.ts` 不改就过。新测试用测试里登记的假 purpose 和假 handler，不依赖任何业务：
+  - 插一条旧版 open 记录，调两次 `migrateLegacyCards`：只有一条提问，`context.legacyCard` 是这条记录，记录的 `id`、`message_id` 不变，`purpose` 变 `ask`，`payload` 原有的键都在；假客户端没收到请求。
+  - 经 `actOnCard`（真实回调入口）点旧按钮：`click` 被调、handler 跑一次、提问 answered、`answered_by` 是点的人；不在 `allowed` 里的人点，提示和今天一样；网页先答、再点旧按钮，得到“已经处理过了”，handler 仍只跑一次。
+  - `convert` 返回 null、handler 没登记、回答名单和 `allowedUsers` 不等这三种：记录原样，没有提问，点击进假 purpose 的旧分支。
+  - `convert` 第一次抛错：这一行不变，同一批的另一行照换；第二次调换好，总共两条提问。
+  - `listen-first-look.ts`、`pending.ts` 的查询：换绑过的 `watch-draft` 假卡仍算“有等确认的草稿”，计数和换绑前一样。
+- **依赖**：M1（`hooks/index.ts` 加载顺序）、K1（渲染表，回答后的卡由它画）、K2（`bot/actions/ask.ts`）。
+
 #### 第三波（业务层，按引入方模块分批）
 
-下表每批的“飞书侧”是它独占的三个文件（3.3 节）。“搬家”指把代码从环节搬进飞书适配，或反过来。每批都要处理**旧卡**：升级时还开着的这类 `card_interactions`，在启动时换绑成对应的提问（同一条飞书消息，渲染器画出同样的卡）；换绑不了的转成失效记录。做法见 3.4 节。
+下表每批的“飞书侧”是它独占的三个文件（3.3 节）。“搬家”指把代码从环节搬进飞书适配，或反过来。把卡改成提问的批（B2、B4、B7、B8、B10、B11）还要处理**旧卡**：升级时还开着的这类 `card_interactions`，能完整还原的由 R1 的执行器在启动时换绑成提问（同一条飞书消息、同样的卡面），还原不了的留在旧分支上、权限不变。每批只登记自己的转换器，做法见 2.13 节，测试见表后的“旧卡迁移测试”。
 
 | 批 | 只动（业务层） | 做什么 | 清单减少 | 不改就过的测试 | 依赖 | 和第 3 期重叠 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **B1 规则·动作和检查**（约 600） | `loops/rules/actions.ts`、`forward.ts`、`engine.ts`、`permissions.ts` | `invite-bot`、`capture`、`meeting-bot`、转发回私聊走 `ruleActions`；`forward.ts` 的以本人身份建群搬进飞书 `identity/forward-group.ts`；`chatBots` 走 `inst.chat`；飞书权限检查走 `permissionChecks`；`linkIsDoc` 随文档事件留在飞书 | 4 | `rule-forward`、`rules`、`rule-run-as-lark`、`rule-destinations`、`rule-accounts`、`rule-space` | X2、E1 | `actions.ts`、`engine.ts` |
-| **B2 规则·卡片**（约 700） | `loops/rules/script.ts`、`probes/probes.ts`、`listen/first-look.ts` | `rule-script`、`probe-proposal`、`first-look` 三种卡改成提问 + 渲染器 | 3 | `first-look-card`、`first-look`、`rule-confirmation`、`rule-handoff` | K1、K2、F1、F2 | `script.ts`、`first-look.ts` |
+| **B2 规则·卡片**（约 700） | `loops/rules/script.ts`、`probes/probes.ts`、`listen/first-look.ts` | `rule-script`、`probe-proposal`、`first-look` 三种卡改成提问 + 渲染器 | 3 | `first-look-card`、`first-look`、`rule-confirmation`、`rule-handoff` | K1、K2、F1、F2、R1、M2 | `script.ts`、`first-look.ts` |
 | **B3 规则·上下文和失败**（约 500） | `loops/rules/context.ts`、`fast.ts`、`failure.ts`、`listen/to-listen.ts` | `fromCli` 和本人搜索的每分钟检查（`fast.ts` 的飞书部分）搬进飞书，规则经 `ruleContext` 取；失败通知走 `sendTo`；`to-listen.ts` 的群名走 `watchChannels` | 4 | `rule-fast`、`rule-failures`、`rules` | X2、F1 | — |
-| **B4 运行时·命令和凭据**（约 700） | `kernel/agent/commands/command-executor.ts`、`command-mounts.ts`、`command-trouble.ts`、`command-gate.ts`、`credentials/credential-confirm.ts`、`accounts/member-run-ai.ts` | 沙箱挂载走 `commandMounts`；重登走 `loginTroubles`；命令审批卡改由渲染器画（ask 已存在，删掉另发的那张和 `command-gate` 交互）；凭据确认卡、AI 登录卡改成提问或通知 | 6 | `command-gate`、`command-gate-card`、`command-executor`、`command-trouble`、`caller-approval`、`lark-command-sandbox`、`cards/lark-credential-confirm` | X1、K1、K2、F2 | — |
+| **B4 运行时·命令和凭据**（约 700） | `kernel/agent/commands/command-executor.ts`、`command-mounts.ts`、`command-trouble.ts`、`command-gate.ts`、`credentials/credential-confirm.ts`、`accounts/member-run-ai.ts` | 沙箱挂载走 `commandMounts`；重登走 `loginTroubles`；命令审批卡改由渲染器画（ask 已存在，删掉另发的那张和 `command-gate` 交互），`command-gate.ts` 约 625 行找审批卡的查询改成认 `purpose = 'ask'`；凭据确认卡、AI 登录卡改成提问或通知 | 6 | `command-gate`、`command-gate-card`、`command-executor`、`command-trouble`、`caller-approval`、`lark-command-sandbox`、`cards/lark-credential-confirm` | X1、K1、K2、F2、R1、M2 | — |
 | **B5 运行时·会话和任务**（约 500） | `kernel/agent/jobs.ts`、`run/runs.ts`、`session/sessions.ts`、`session/turn-others.ts` | 回复进度走 `inst.progress`；规则答案回到触发消息走 `sendTo`；`withBot` 删掉；`larkScope`、`groupReplyNote`、`lookedAbout` 走 `inst.thread`；`guestSpaces` 走 `guestPolicy`；`adapters/channels/lark/session.ts` 随之删除（飞书侧归本批） | 4 | `test/threads.test.ts`、`test/kernel/agent/sessions/*`、`lark-job-accounts`、`topic-root`、`cards/lark-progress`、`cards/lark-cot` | M2、X1、F1 | `jobs.ts`、`sessions.ts` |
 | **B6 关注·群聊**（约 500） | `loops/intake/listen-first-look.ts`、`listen-http.ts`、`listen-member.ts`、`listen-triage.ts` | `prefilterBatch`、`watchBatchLimit` 从 `lark-watch.ts` 搬回 `loops/intake`（飞书侧改 `messages/lark-watch.ts`，归本批）；群名、上下文、是否在群走 `watchChannels` 和 `inst.chat` | 4 | `watch-prefilter`、`listen-member`、`listen`、`listen-items`、`watch-experience` | X2、F1 | — |
-| **B7 关注·会议和试运行卡片**（约 700） | `loops/intake/listen-meetings.ts`、`meeting-answers.ts`、`watch-trial.ts` | `listen-meeting`、`meeting-answer`、`watch-brief`、`watch-draft`、`watch-promote` 改成提问 + 渲染器；会议数据经飞书扩展取 | 3 | `listen-meetings`、`listen-meetings-run`、`watch-trial`、`meeting-answers`、`meeting-rules` | K1、K2、X2、F2 | — |
-| **B8 对话**（约 400） | `loops/chat/assistants.ts`、`commands.ts`、`front-desk.ts`、`front-separate.ts` | 成员助手的机器人走 `assistantChannels`；`/watch` 走 `watchChannels`；模型卡改成提问 + 渲染器；访客空间走 `guestPolicy`；另开话题走 `inst.openTopic` | 4 | `assistants`、`front-desk`、`front-owner-login`、`one-message`、`test/threads.test.ts` | X1、X2、F1、K1、F2 | — |
+| **B7 关注·会议和试运行卡片**（约 700） | `loops/intake/listen-meetings.ts`、`meeting-answers.ts`、`watch-trial.ts` | `listen-meeting`、`meeting-answer`、`watch-brief`、`watch-draft`、`watch-promote` 改成提问 + 渲染器；会议数据经飞书扩展取 | 3 | `listen-meetings`、`listen-meetings-run`、`watch-trial`、`meeting-answers`、`meeting-rules` | K1、K2、X2、F2、R1、M2 | — |
+| **B8 对话**（约 400） | `loops/chat/assistants.ts`、`commands.ts`、`front-desk.ts`、`front-separate.ts` | 成员助手的机器人走 `assistantChannels`；`/watch` 走 `watchChannels`；模型卡改成提问 + 渲染器；访客空间走 `guestPolicy`；另开话题走 `inst.openTopic` | 4 | `assistants`、`front-desk`、`front-owner-login`、`one-message`、`test/threads.test.ts` | X1、X2、F1、K1、F2、R1、M2 | — |
 | **B9 持续跟进**（约 400） | `loops/situations/chat.ts`、`escalations.ts`、`instances.ts`、`tools.ts` | 升级消息走 `sendTo` + `@名字`；访客额度和“群里真人提问”走 `guestPolicy`；读群走 `inst.chat` | 4 | `situation-escalations`、`situations-chat`、`situation-instances`、`situation-claim` | X1、F1 | — |
-| **B10 有人找你**（约 600） | `loops/mentions/mention-reply.ts`、`mention-card.ts` | 回复的实现（三人群、带署名、经豆包、草稿卡）搬进飞书 `messages/mention-reply.ts`，作为 `MentionChannel.reply` 的实现；环节只留和渠道无关的部分；草稿卡改成提问 + 渲染器。飞书侧还改 `messages/lark-mentions.ts`（归本批） | 2 | `lark-mentions`、`mention-at`、`mention-triage-many`、`mention-wording`、`reply-ladder`、`reply-learn`、`test/kernel/identity/mention-jobs.test.ts` | K1、K2、F2 | — |
-| **B11 长任务、编码、流程**（约 500） | `loops/supervise/long-task-card.ts`、`supervisor-report.ts`、`loops/coding/code.ts`、`loops/flows/reconcile.ts` | 长任务卡改成提问 + 渲染器（暂停等走 `ui.actions`）；编码进度改成发 `app.events` 事件，飞书 `registerCodeProgress` 订阅；对账的“发草稿到群”走 `sendTo`，“机器人在不在群”走 `inst.chat`；`supervisor-questions`、`supervisor-brief`、`supervisor-ai` 三个提问改传 `decision: { action: "identity.use", ownerId: task.userId }`，不再写 `larkApprover`（2.6 节）。新测试：成员名下长任务的这三个提问，本人或管理员来答被拒（403），成员停用后也答不了，成员自己答照常处理 | 4 | `long-tasks`、`supervisor`、`supervisor-notice`、`cards/lark-code-progress`、`code-chain`、`test/loops/flows/flow-reconcile.test.ts` | K1、K2、F1、F2 | — |
+| **B10 有人找你**（约 600） | `loops/mentions/mention-reply.ts`、`mention-card.ts` | 回复的实现（三人群、带署名、经豆包、草稿卡）搬进飞书 `messages/mention-reply.ts`，作为 `MentionChannel.reply` 的实现；环节只留和渠道无关的部分；草稿卡改成提问 + 渲染器；`mention-reply.ts` 约 240 行“本人自己回了就关卡”的扫描同时关掉换绑过的旧卡和新提问。飞书侧还改 `messages/lark-mentions.ts`（归本批） | 2 | `lark-mentions`、`mention-at`、`mention-triage-many`、`mention-wording`、`reply-ladder`、`reply-learn`、`test/kernel/identity/mention-jobs.test.ts` | K1、K2、F2、R1、M2 | — |
+| **B11 长任务、编码、流程**（约 500） | `loops/supervise/long-task-card.ts`、`supervisor-report.ts`、`loops/coding/code.ts`、`loops/flows/reconcile.ts` | 长任务卡改成提问 + 渲染器（暂停等走 `ui.actions`；旧卡的七个操作要映射成 `pause`、`resume` 以外的旁路值时，改 `bot/actions/ask.ts` 里那条 `long-task:` 正则，第三波这个文件只归 B11）；编码进度改成发 `app.events` 事件，飞书 `registerCodeProgress` 订阅；对账的“发草稿到群”走 `sendTo`，“机器人在不在群”走 `inst.chat`；`supervisor-questions`、`supervisor-brief`、`supervisor-ai` 三个提问改传 `decision: { action: "identity.use", ownerId: task.userId }`，不再写 `larkApprover`（2.6 节）。新测试：成员名下长任务的这三个提问，本人或管理员来答被拒（403），成员停用后也答不了，成员自己答照常处理 | 4 | `long-tasks`、`supervisor`、`supervisor-notice`、`cards/lark-code-progress`、`code-chain`、`test/loops/flows/flow-reconcile.test.ts` | K1、K2、F1、F2、R1、M2 | — |
 | **B12 context**（约 600） | `context/items/item-notification.ts`（搬走）、`context/memory/gaps.ts`、`context/profiles/profiles.ts`、`profile-jobs.ts`、`context/sources/import.ts`、`context/work/work-state-job.ts` | 通知卡四个函数搬进飞书 `cards/notification-cards.ts`，飞书侧改 `bot/notifications.ts`（归本批）；运行反馈走 `runFeedback`；导入走 `sourceImporters`；`messageText` 换成读材料行 | 6 | `item-notice`、`item-push`、`test/kernel/asks/notify/notification-card.test.ts`、`test/context/profiles/private-jobs.test.ts`、`cards/lark-feedback`、`test/context/sources/import/import-process.test.ts` | X1、K2、F2 | — |
 | **B13 内核其它**（约 450） | `kernel/asks/notify-gate.ts`、`notify-read.ts`、`kernel/channels/citations.ts`、`kernel/identity/visibility.ts`、`kernel/modules/plugins/services/notifier.ts` | 已读和表情走 `readState` / `reactionsBy`；消息位置走 `citationPositions`；`feishuBase` 和文档权限判断搬进飞书 `platform/`；`larkReachable` 换成 `reach` | 5 | `notify-gate`、`notify-read`、`notify-reactions`、`test/context/sources/citations/cite-answers.test.ts`、`visibility`、`test/kernel/modules/plugin-services.test.ts` | X1、F1、M3 | — |
 | **B14 豆包和远程**（约 300） | `adapters/backends/doubao/doubao-send.ts`、`doubao.ts`、`adapters/remote/demos.ts` | 经豆包发飞书私聊搬进飞书模块，豆包能力经豆包模块的 `api.ts`（第四部分要定）；`doubao.ts` 查 lark-cli 权限的诊断搬进飞书；`demos.ts` 的群名走 `inst.chat` | 3 | `test/adapters/backends/doubao/*`、`test/loops/intake/demos.test.ts`、`test/loops/mentions/lark-mentions.test.ts` | F1、B10（三人群和带署名回复已在飞书） | — |
 | **B15 身份·网页应用登录和同事授权**（约 600） | `kernel/identity/http.ts`、`kernel/identity/login/login.ts`、`kernel/identity/routes.ts`（只换两条规则）、`kernel/identity/connections/providers.ts`（只加两个可选项）、`connections/connections.ts`、`connections/connection-sharing.ts`（只换引入）、`connections/grants.ts`（搬走）、新建 `connections/holders.ts`、`web/src/lark/LarkApp.vue`（只改读会话的一个字段） | 2.6 节后两条：`holders.ts` 给内核判断外部持有人；`grants.ts` 搬进飞书 `identity/grants.ts`；`larkAppLogin` 改成通用的 `appLogin(app, provider, code)`；两条路由改成带 `:provider`；会话接口的 `larkApp` 换成 `appLogin`；`docCaptureOf`、`setDocCapture` 的两个接口搬进飞书模块路由（原在 B13）。飞书侧改 `auth/lark.ts`（提供 `appLogin`、`grant`）、新建 `identity/grants.ts`、`tools/documents.ts`（只改 `grants` 的引入路径）、`module/http.ts`（加文档采集设置的路由） | 1（`kernel/identity/http.ts`） | `test/adapters/channels/lark/lark-webapp.test.ts`、`lark.test.ts`、`test/kernel/identity/connections/connections.test.ts`、`login-resume.test.ts`、`test/kernel/identity/permissions.test.ts`、`test/adapters/channels/lark/docs/lark-doc-filter.test.ts`、`lark-wiki.test.ts`；新测试见下 | M3 | `login.ts`、`providers.ts`、`kernel/identity/http.ts` 可能和第 3 期的设置层级、登录入口改动相邻，第三波本来就在第 3 期收尾之后 |
+
+**旧卡迁移测试**（B2、B4、B7、B8、B10、B11 各写一个 `test/adapters/channels/lark/legacy-cards/<名>.test.ts`，本批每种 purpose 都过一遍）
+
+现有的新卡测试照常不改就过，这几条另写，不能用新卡测试代替。旧记录照本批发卡代码今天写的样子插（`payload`、`allowed`、`bot`、`message_id`），能还原和还原不了的各一组。启动走真实的飞书模块 `start`（假客户端，`setLarkCliForTests`），中间停一次。
+
+| 用例 | 步骤 | 期望 |
+| --- | --- | --- |
+| 换绑只做一次 | 插一条能还原的旧记录 → 启动 → 停 → 再启动 | `asks` 里只有一条 `context.legacyCard` 是它的提问；记录的 `id`、`message_id` 不变，`purpose` 是 `ask`，`payload.askId` 指向那条提问；假客户端没有发卡、改卡请求 |
+| 旧按钮照常生效 | 经 `actOnCard` 用旧卡上每个按钮的原值点（表单卡带原来的表单值） | 每个按钮都映射到对应回答；处理函数只跑一次，效果和今天旧分支同样输入的效果一样；回给飞书的卡和今天这一步回的卡一样 |
+| 权限一样 | 不在 `allowed` 里的人点；网页上不在名单里的用户答；名单里的用户在网页上答完再点旧按钮 | 前两个和今天一样被拒（飞书提示原文、网页 403）；第三个得到“已经处理过了”，处理函数一共只跑一次 |
+| 失败能再试 | 处理函数第一次抛错，再点一次 | 和今天旧分支一样卡还能点，第二次成功 |
+| 还原不了的留在旧分支 | 插一条还原不了的旧记录（缺键的 payload，或 `allowed` 里有换不出用户的 open_id）→ 启动两次 → 点旧按钮 | 没有新提问；记录的 `purpose`、`payload`、`status` 原样；点击进旧分支，权限、效果、回的卡和今天一样，处理函数只跑一次 |
+| 换绑失败下次再试 | 让本批的 `convert` 第一次启动时抛错 → 启动 → 再启动 | 第一次后记录原样、同批别的记录照换；第二次后换好，提问总数等于记录数 |
+| 不按 purpose 查丢卡 | 本批 purpose 出现在 2.13 节“按 purpose 查卡片”表里的，换绑后跑那处查询 | 结果和换绑前一样 |
 
 **B15 的兼容和验收**
 - **旧地址和旧会话**：`POST /api/auth/lark/app`、`GET /api/auth/lark/grant/<票据>` 落在新的带参数路由上，路径不变；已经发出去、半小时内有效的授权链接照常能用（票据仍在 `kv` 的 `lark_grant:*`）；网页应用登录的会话 `via` 仍是 `lark-app`（`${provider}-app`）；连接表里 `lark:<open_id>` 的持有人不改。
@@ -927,7 +1059,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 
 ### 3.3 热点文件归属表
 
-同一波里一个文件只归一个交办；第二波分前段和后段（后段是 M2、F2），各算一段。没列出的文件只有一个交办会碰。
+同一波里一个文件只归一个交办；第二波分前段和后段（后段是 R1、M2、F2），各算一段。没列出的文件只有一个交办会碰。
 
 | 文件 | 第一波 | 第二波 | 第三波 | 第四波 |
 | --- | --- | --- | --- | --- |
@@ -951,7 +1083,11 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `src/loops/rules/types.ts` | — | E1 | — | — |
 | `adapters/channels/lark/module.ts` | — | M1；后段 M2（加 `legacyNames`、`roles`） | — | L1（配置） |
 | `module/tools.ts` | — | M1 | — | — |
-| `module/data.ts`、`module/start.ts` | — | 后段 M2 | — | — |
+| `module/data.ts`、`module/start.ts` | — | 后段 M2（`start` 里先调 `migrateLegacyCards`，再 `startLarkBot`） | — | — |
+| `adapters/channels/lark/cards/legacy-cards.ts` | — | 后段 R1 | —（各批只在自己的 `hooks/<名>.ts` 里调 `registerLegacyCard`） | — |
+| `bot/actions/ask.ts` | — | K2（建）；后段 R1（接旧按钮） | B11（只改 `long-task:` 正则） | — |
+| `src/context/items/pending.ts` | — | 后段 R1（只改草稿那条查询） | — | — |
+| `src/loops/intake/listen-first-look.ts` | — | 后段 R1（只改约 150 行那条查询） | B6 | — |
 | `src/kernel/modules/manifest.ts`、`src/kernel/runs/handlers.ts` | — | N1 | — | — |
 | `src/kernel/agent/role-catalog.ts` | — | N1；后段 M2 | — | — |
 | `src/kernel/agent/run/run-kinds.ts`、`src/kernel/runs/scheduler.ts` | — | 后段 M2 | — | — |
@@ -981,14 +1117,14 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `intake-chats` | X2 | B6 | — |
 | `intake-meetings` | — | B7 | B7 |
 | `chat` | X2 | B8 | B8 |
-| `situations` | — | B9 | B9（`draft` 卡） |
+| `situations` | — | B9 | B9（只用 `bot/actions/situations.ts`：`draft` 分支里对持续跟进的调用换成扩展点；`draft` 卡仍是飞书自己的卡，不改成提问、不换绑） |
 | `mentions` | — | B10 | B10 |
 | `supervise` | — | B11 | B11 |
 | `context` | X1 | B12 | B12（通知卡上的 `agent` 按钮） |
 | `kernel` | X1 | B13 | — |
 | `doubao` | — | B14 | — |
 
-**第一波现在就能开工的**：C1、D1。C1 合进后 C2、C3 并行。M1、K2、E1、F1 不碰第一波的文件，人手够时可以提前。F2 是第二波最后一个，第三波凡是把卡改成提问的批（B2、B4、B7、B8、B10、B11、B12）都等它合进，这样新提问一定经飞书实例画卡。
+**第一波现在就能开工的**：C1、D1。C1 合进后 C2、C3 并行。M1、K2、E1、F1 不碰第一波的文件，人手够时可以提前。第二波后段里 R1 先合，M2 接着合（它调 R1 的执行器），F2 和它们不碰同一个文件、可以并行。第三波凡是把卡改成提问的批（B2、B4、B7、B8、B10、B11）都等 F2、R1、M2 合进：新提问一定经飞书实例画卡，旧卡有登记点和启动入口。
 
 ### 3.4 会改行为的地方
 
@@ -999,8 +1135,8 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | Telegram 的提问 | 带编号的文本，回数字作答 | 按钮卡，回答后卡改成“已回答”；带表单的仍是文本加链接 | C3 |
 | 飞书和 Telegram 都开时，会话在 Telegram 上的宿主提问（带 `handler` 的，如评审计划、确认推送） | 只有飞书有提问 sink，`targetFor` 发到本人的飞书私聊（`lark-asks.ts` 约 254–266 行） | 提问按实例登记的顺序问，Telegram 在 `main.ts` 里先启动（约 465 行，飞书约 479 行），会在 Telegram 会话里画按钮卡 | C3。要保持旧行为，就让 Telegram 的 `show` 对带 `handler` 的提问返回 false；代价是只开 Telegram 时这类提问退成文本 |
 | 飞书的提问、展示块、通知改由飞书实例提供 | 三个独立登记 | 同样的三段代码挂在实例上，登记位置和先后不变，卡面、改卡、延后、替换都一样 | F2（不改行为） |
-| 业务卡片的存储 | 写 `card_interactions`，网页上看不到 | 写 `asks`（带 `notificationOnly`，网页列表仍不显示）；`#/ui/<id>` 能打开并回答 | B2、B4、B7、B8、B10、B11、B12 |
-| 升级时还开着的业务卡 | — | 启动时按 purpose 换绑成提问，同一条飞书消息、同样的卡面；换绑不了的转成“已失效”记录 | 同上，每批各做自己的 purpose |
+| 业务卡片的存储 | 写 `card_interactions`，网页上看不到 | 写 `asks`（带 `notificationOnly`，网页列表仍不显示）；`#/ui/<id>` 能打开并回答。通知卡（`agent`）仍是通知，B12 只搬代码 | B2、B4、B7、B8、B10、B11 |
+| 升级时还开着的业务卡 | 按 purpose 的旧回调处理 | 能完整还原的在启动时换绑成提问：同一条飞书消息、同样的卡面、同样的人能点，多了 `#/ui/<id>` 能打开；还原不了的不变，仍走旧回调 | R1（执行器）、M2（启动入口）、B2、B4、B7、B8、B10、B11（各自的转换器） |
 | `larkApprover` | `answerAsk` 里单独判断 | 由 `answerPolicy` 判断，结果相同；提问多存一份回答名单；旧提问经 `identityOwnerOf` 补算 | B11（长任务三个提问）、L2（删守卫、改执行器） |
 | Agent 页“采集与归档”组里 `kb-scout` 的位置 | 第 6 个 | 模块角色追加在组末，排到最后 | M2 |
 | `/api/auth/session` 返回的飞书网页应用 id | `larkApp: <应用 id> \| null` | `appLogin: { lark: <应用 id> }`，网页的 `web/src/lark/LarkApp.vue` 同一个交办里改读它；仓库里没有别的读这个字段的地方 | B15 |
@@ -1012,7 +1148,9 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 ### 4.1 没确认的地方
 
 - **`Interaction.allowed` 里有没有非用户**：17 种业务卡的 `allowed` 是飞书 open_id。改成提问后谁能答由 `answerPolicy`（用户 id）决定。`draft`、`first-look`、`watch-*` 这几种发在群里的卡，`allowed` 里有没有群里的同事（不是 omem 用户）没逐个核对。有的话要给提问加“渠道外部 id 也能答”，B2、B7、B9 开工前先查。
-- **旧卡换绑能不能每种都做到**：换绑要从 `payload` 还原出提问的 `context`。`supervisor`、`agent` 两种的 payload 结构没逐个看；做不到的转失效。
+- **旧卡每种能还原到什么程度**：2.13 节表里“要核对”一列都没核对完：各种 purpose 历史上写过哪些 `payload` 形状、`command-gate` 的三种批准怎么放进提问的回答、`supervisor` 的七个操作能不能都做成 `ui.actions`、处理失败后提问能不能再答。核对不了的那一种不换绑，留在旧回调上，行为不变。
+- **多设备拉数据**：`kernel/peers/pull-data.ts` 约 50 行按 `coalesce(handled_at, created_at)` 判断 `card_interactions` 哪边新，换绑只改 `purpose` 和 `payload`、不改这两列；`asks` 按 `sync_updated_at`（约 66 行）。从一台已换绑的设备拉到没换绑的设备时，会不会出现提问已在、卡片记录还是旧名的情况，没核对。这时本机下次启动会不会给同一张卡再建一条提问，取决于拉数据的先后，R1 开工前先确认；要防的话，迁移器在第 3 步前按 `context.legacyCard` 查一次已有的提问。
+- **迁移事务里的遥测**：`createAsk` 在事务里会发 `ask.opened` 遥测（`asks.ts` 约 208 行），这一行回滚后遥测已经发出。只影响统计，R1 可以接受或在迁移时跳过，没定。
 - **`lark_send` 在 `CORE_TOOLS` 里**：模块关着时 `CORE_TOOLS` 里写着一个不存在的工具，`contextToolNames` 会不会出错没跑。M1 要先验证，必要时清单加一种“常驻”标记。
 - **`overrideFeatures` 够不够**：`kernel/identity/features.ts` 的 `LARK_*` 常量还被 `connect-wait.ts` 的旧权限名兼容逻辑用到（约 22–23、110–112 行），改由模块登记后这段兼容放在哪没定。
 - **网页**：`web/src/modules/` 里 `sources`、`intake`、`rules`、`members`、`insights`、`profiles` 的前端库都提到飞书。哪些页面、设置卡要按 `modulesOff` 收起，这次没逐个看。场景 A 的“导航里只剩开着的种类”还要第 6 期的种类开关。
@@ -1045,7 +1183,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | --- | --- | --- | --- |
 | 1 | 飞书拆成一个模块还是三个 | 一个模块三个目录 / 三个模块 | **一个模块三个目录**。没有只开平台不开渠道的使用者，三份互相依赖很重 |
 | 2 | 业务卡片怎么去掉飞书 | 改成提问 + 飞书按 handler 渲染 / 把 `CardSpec` 搬进内核当中立卡片 / 业务卡整段搬进飞书适配 | **改成提问 + 飞书渲染**。任务要求契约不长成飞书卡片的样子；整段搬进飞书会让飞书适配反向引入更多环节 |
-| 3 | 升级时还开着的业务卡 | 换绑成提问，做不到的转失效 / 一律转失效 / 留旧回调一个版本 | **换绑，做不到的转失效**。留旧回调要保留飞书引入环节的代码 |
+| 3 | 升级时还开着的业务卡 | 能还原的换绑，还原不了的留在旧回调上、不设到期 / 能还原的换绑，还原不了的转失效 / 一律转失效 | **留在旧回调上**。行为不变是默认；旧回调改成调本批的处理函数，不多一份业务逻辑，代价是这几种 purpose 的旧分支和它对业务文件的引入要一直留着（2.13 节） |
 | 4 | 分层规则怎么对待“适配引入 context”和“适配引入环节的扩展点类型” | 放宽规则 / 扩展点类型都放内核 / 计入基线 | **放宽规则**。扩展点类型放内核会让内核认识规则、关注这些环节的概念 |
 | 5 | `lark.*` 配置段什么时候移出核心 | 最后一波 / 第二波和清单一起 | **最后一波**。第二波移会让 43 个文件同时编译不过 |
 | 6 | 经豆包发飞书私聊放哪 | 飞书模块，经豆包的 `api.ts` / 豆包适配，经飞书的 `api.ts` / 留在原处进基线 | **飞书模块，经豆包的 `api.ts`**：它是飞书“以本人身份发消息”的一条路，例外规则应在飞书里 |
@@ -1054,3 +1192,5 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 9 | 访客模式归属 | 留飞书扩展，经 `guestPolicy` / 现在就做成通用 | **留飞书扩展**。只有飞书有“群里的同事 @ 机器人”的入口 |
 | 10 | 飞书和 Telegram 同开时，会话在 Telegram 上的宿主提问发到哪（3.4 节） | 照旧发飞书：Telegram 对带 `handler` 的提问返回 false / 改发到 Telegram 会话 | **照旧发飞书**。行为不变是默认；只开 Telegram 时这类提问退成文本，场景 A 的 `ask_user` 不带 `handler`，不受影响 |
 | 11 | 关着的模块要不要连文件都不加载（4.2 节） | 第 5 期按“不注册、不启动、不读配置”验收 / 先把 `module-code.ts` 改成按启用集合动态加载 | **第 5 期不做零加载**。方案第 4 节的定义已经够场景 A 用；动态加载牵涉所有模块的工具登记，单独排期 |
+
+**第 3 条的备选：还原不了的转失效**。做法是迁移器对 `convert` 返回 null 的记录把 `status` 改成 `expired`，再用渲染器把卡面改成“已失效”。和推荐做法的差别：升级前发出、还没人点的这几种卡（规则脚本待批、会议要不要进、草稿待发、长任务控制卡等）升级后点不了，要等业务重新发卡或本人去网页处理；好处是这几种 purpose 的旧分支和它们对业务文件的引入能在第三波删干净。推荐保留兼容：哪些卡还原不了还没核对（4.1 节），转失效会把核对不到的缺口直接变成用户看得见的失效；而保留旧分支的成本只是几段改成调同一个处理函数的代码。
