@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 691,
+      "count": 697,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -140,6 +140,7 @@
         "src/context/items/changes/deadline-check.ts": 1,
         "src/context/items/changes/expiry.ts": 3,
         "src/context/items/changes/lifecycle.ts": 13,
+        "src/context/items/changes/proposal-provider.ts": 2,
         "src/context/items/choices.ts": 1,
         "src/context/items/members/assigned-sweep.ts": 5,
         "src/context/items/members/member-work.ts": 3,
@@ -208,6 +209,7 @@
         "src/context/wiki/coverage.ts": 2,
         "src/context/wiki/distill.ts": 1,
         "src/context/wiki/distill/nominations.ts": 4,
+        "src/context/wiki/distill/proposal-provider.ts": 2,
         "src/context/wiki/http/pages.ts": 1,
         "src/context/wiki/pages/storage.ts": 2,
         "src/context/wiki/questions.ts": 5,
@@ -333,6 +335,7 @@
         "src/loops/mentions/mentions.ts": 1,
         "src/loops/mentions/reply-learn.ts": 7,
         "src/loops/mentions/triage.ts": 1,
+        "src/loops/mocks/proposal-provider.ts": 1,
         "src/loops/mocks/proposals.ts": 3,
         "src/loops/mocks/sites.ts": 1,
         "src/loops/mocks/store.ts": 2,
@@ -350,6 +353,7 @@
         "src/loops/supervise/long-tasks-http.ts": 1,
         "src/loops/supervise/long-tasks.ts": 2,
         "src/loops/supervise/supervisor.ts": 5,
+        "src/loops/uidesign/module/proposal-provider.ts": 1,
         "src/kernel/db/migrations/0026-0065.ts": 2,
         "src/kernel/db/migrations/0111-0147.ts": 1,
         "src/kernel/db/migrations/0150-0183.ts": 6,
@@ -1481,11 +1485,10 @@
       }
     },
     "returning": {
-      "count": 10,
+      "count": 9,
       "files": {
         "src/adapters/remote/watch/watch-results.ts": 1,
         "src/context/items/providers.ts": 1,
-        "src/context/metrics/http.ts": 1,
         "src/kernel/asks/asks.ts": 1,
         "src/kernel/db/sql-dialect/lexer.ts": 1,
         "src/kernel/db/sql-dialect/shape.ts": 1,
