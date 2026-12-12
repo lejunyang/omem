@@ -1,6 +1,6 @@
 # 第 2 期怎么搬一个模块
 
-每一批只改位置和引用。源码放进 `src/<层>/<模块>/`，测试放进 `test/<层>/<模块>/`。一批一个提交，方便在途分支按同一份清单重跑。
+每一批只改位置和引用。源码放进 `src/<层>/<模块>/`，网页放进 `web/src/modules/<模块>/`，测试放进 `test/<层>/<模块>/`。一批一个提交，方便在途分支按同一份清单重跑。
 
 ## 已搬的范围
 
@@ -16,6 +16,12 @@
 | `learn` | `src/loops/learn/` | 学习卡片和目标 |
 | `insights` | `src/loops/insights/` | 运行统计、检索分析和报表类型 |
 | `mocks` | `src/loops/mocks/` | Mock 集、站点、工具和模块清单 |
+| `uidesign` | `src/loops/uidesign/` | 界面设计、Figma 画布、原型、设计检查和 19 个测试文件 |
+| `flows` | `src/loops/flows/` | 流程、阶段通知、跟进、插件和 20 个测试文件及共用夹具 |
+| `pair` | `src/loops/chat/pair/` | Pair 帮查、检查、盯进展和双答，共 13 个源码文件和 12 个测试文件 |
+| `uidesign-web` | `web/src/modules/uidesign/` | 4 个页面、12 个组件、前端库和网页测试 |
+| `flows-web` | `web/src/modules/flows/` | 2 个页面、8 个组件、3 个前端库文件和阶段钩子测试 |
+| `pair-web` | `web/src/modules/chat/` | 7 个 Pair 组件、配对设置库和网页测试 |
 
 这些批次只调整已有文件。模块能否关闭仍以 `src/app/module-list.ts` 为准。工具上下文独立移到 `src/kernel/tools/context.ts`，浏览器和回放在各自的实现处补充可选字段。原先从 `src/agents/tools.ts` 取类型的代码仍可用。
 
@@ -33,16 +39,29 @@ node scripts/restructure/move-module.ts --all --check
 - **复查**时，`--check` 不写文件。还有待移动的文件或待更新的路径时，它返回非零退出码。已经搬过的模块重新运行也会检查新加的调用方。
 - **相对路径**包括字面量导入、测试里的模块模拟和相对 `import.meta.url` 的资源。模板 URL 只改首个插值前的完整目录。用 `node:path` 具名导出的 `join` 或 `resolve` 拼路径时，脚本能改 `import.meta.dirname` 后紧跟的字符串。
 - **手动核对**运行时算出的路径和随模块一起移动的资源目录。按路径取数的清单见 `move-module.ts` 的 `inventories`。拆分文件或增删导入行后，对照原函数和表达式检查 `scripts/owner-inventory.ts` 里的复核行列。
+- **网页**按模块分到 `views/`、`components/` 和 `lib/`。脚本只改 Vue 文件中脚本块里的引用。网页测试里的 `/// <reference path="...">` 和 `import("目录/" + "文件.ts")` 也会更新。模板、样式和运行时拼出的资源地址需要另查。
 
-## 接下来可以并行准备的三批
+## 大目录怎么分
 
-下表是试搬过的分法，还没写进 `batches.ts`。各自准备文件清单和测试，按模块依次运行脚本、检查并提交。三批都会改 `src/agents/tools.ts` 里的引用，后一批在前一批的提交上重跑。
+同一批里，单文件规则优先于目录规则。在途分支新增的文件仍跟着原目录走。重跑后检查下面几个入口。
 
 | 目标 | 怎么拆 | 重点检查 |
 | --- | --- | --- |
-| `loops/uidesign` | 顶层 9 个 HTTP 入口进 `http/`，4 个 `probe-*` 进 `probe/`，`protos`、`proto-args`、`repo-proto`、`playground` 和 `promote` 进 `protos/`。顶层剩 25 个文件 | 19 个设计测试、模块开关、原型转正。用源码和构建产物分别确认技能文件的位置 |
-| `loops/flows` | 5 个 `follow*`、4 个 `plugin-*`、3 个 `stage-*` 分别进 `follow/`、`plugins/`、`stages/`。顶层剩 23 个文件 | 流程、研究、PostgreSQL 索引和 SQL 来源。保留 `engine.ts`、`follow.ts` 原有行数上限 |
-| `loops/chat/pair` | 从 `src/agents/` 移出 13 个 `pair-*` 文件，12 个对应测试随迁 | 跑会话和 Pair 测试，连同已迁到洞察模块的统计测试一起检查 |
+| `loops/uidesign` | HTTP 入口、探针、原型分别进 `http/`、`probe/`、`protos/`。原来的 `http.ts` 和 `protos.ts` 分别改为 `http/spec.ts` 和 `protos/index.ts`，顶层剩 25 个文件 | 模块开关、原型转正。用源码和构建产物分别确认技能文件的位置 |
+| `loops/flows` | 跟进、插件、阶段通知分别进 `follow/`、`plugins/`、`stages/`。原来的 `follow.ts` 改为 `follow/index.ts`，顶层剩 23 个文件 | 流程、研究、PostgreSQL 索引和 SQL 来源。`engine.ts`、`follow/index.ts` 保留原有行数上限 |
+| `loops/chat/pair` | 只搬 `src/agents/` 下的 `pair-*` 和直接对应的测试 | 会话测试仍在 `test/threads.test.ts`，统计测试在 `test/loops/insights/`，网页配对测试在 `test/loops/chat/pair/web-pairing.test.ts` |
+
+## 把工具移出总表
+
+已有工具要保持登记顺序时，给 `move-tools.ts` 传 `--register`。每段连续的工具对应一个函数名。脚本把定义搬到目标文件，在原处调用登记函数。先加 `--dry` 检查匹配范围。
+
+例如，三个学习工具之间还登记了图片和二维码工具，需要分两段登记。共用的来源参数先移到 `src/kernel/tools/refs.ts`，让两边都能引入。下面的命令用于仍在旧位置登记的分支。
+
+```sh
+node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to src/loops/learn/tools/index.ts --match "^(create_card|set_learning_goal|learning_progress)$" --with learningGoal --register registerLearningTools,registerLearningProgress --dry
+```
+
+学习和进化提议沿用常驻登记。需要跟随模块开关的工具用 `--module <模块名>`，并核对清单和启停测试。
 
 ## 新增一批
 

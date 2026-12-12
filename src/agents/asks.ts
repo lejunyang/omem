@@ -6,7 +6,7 @@ import { HttpError, newId, now, truncate, webLink } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../items/choices.ts";
-import { stageCardUi } from "../flows/stage-card.ts";
+import { stageCardUi } from "../loops/flows/stages/card.ts";
 import { askActions, askHandlers, disabledAskModule } from "../kernel/asks/handlers.ts";
 export { isImmediateAsk, registerAskAction, registerAskHandler } from "../kernel/asks/handlers.ts";
 
@@ -34,7 +34,7 @@ export type AskKind = "question" | "suggestion" | "approval";
 /** `style: "default"`: a quiet button even when it is the first (an action for when something is wrong, like 撤回); otherwise the first option is the highlighted one. */
 export type AskOption = { label: string; message?: string; style?: "default" };
 export type Ask = {
-  stageCard?: import("../flows/stage-card.ts").StageCard;
+  stageCard?: import("../loops/flows/stages/card.ts").StageCard;
   id: string;
   runId: string | null;
   conversationId: string | null;
@@ -126,7 +126,7 @@ export function toAsk(r: Row, requester?: string): Ask {
     answeredAt: r.answered_at,
     answeredBy: r.answered_by,
     handler: context.handler ?? null,
-    // A flow stage's card is laid out from its stored sections (src/flows/stage-card.ts).
+    // A flow stage's card is laid out from its stored sections (src/loops/flows/stages/card.ts).
     ui: context.stageCard ? { ...stageCardUi(context.stageCard), ...(r.ui ? (JSON.parse(r.ui) as AskUi) : {}) } : r.ui ? (JSON.parse(r.ui) as AskUi) : null,
     value: r.value ? (JSON.parse(r.value) as Record<string, unknown>) : null,
     askedBy: context.askedBy ?? null,
@@ -210,7 +210,7 @@ export function createAsk(
   nudgePlugin(app, ask.conversationId);
   // Suggestions belong under the reply: shown once the run has delivered it (settleAsks / showSuggestions).
   // `held`: something else may settle it within moments (releaseAsk shows it if not); the web lists it meanwhile.
-  // `noCard`: never a card of its own; the web lists it and a digest names it (flows/takeover.ts ownerStep).
+  // `noCard`: never a card of its own; the web lists it and a digest names it (loops/flows/takeover.ts ownerStep).
   if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held && !input.context?.noCard) void show(app, ask);
   return ask;
 }

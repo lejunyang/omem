@@ -105,7 +105,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
   followProblemMessages(app, chatId, messages, opts);
   if (!chatListened(app, chatId)) return 0;
   await expireContexts(app);
-  // A matter's 关注 that only reads is followed by flows/follow.ts (item-follow notes what changed): its
+  // A matter's 关注 that only reads is followed by loops/flows/follow/index.ts (item-follow notes what changed): its
   // handler is not also run on every batch. With replies on, it reads the groups here like a place.
   const ctxs = contextsOfChat(app, chatId).filter((c) => c.kind !== "item" || c.knobs.reply !== "none");
   if (!ctxs.length) return 0;

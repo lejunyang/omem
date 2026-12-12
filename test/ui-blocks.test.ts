@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { changeText, checkView, metricTone, metricTrend, normalizeAnswers, viewSchema, viewText, type UiField, type ViewComponent } from "../src/agents/ui-blocks.ts";
 import { ACCENT, cardImages, chartSpec, SEQ, SERIES } from "../src/channels/lark-ui.ts";
 import { buildCard } from "../src/channels/lark-send.ts";
-import { stageCardUi } from "../src/flows/stage-card.ts";
+import { stageCardUi } from "../src/loops/flows/stages/card.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createThread, threadMessages } from "../src/agents/threads.ts";
 import { run } from "../src/core/db.ts";

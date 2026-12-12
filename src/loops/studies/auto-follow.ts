@@ -8,7 +8,7 @@ import { followAiLabel, type LongTask } from "../../agents/long-tasks.ts";
 import { supervisorHours, wakeSupervisor } from "../../agents/supervisor.ts";
 import { findThread } from "../../agents/threads.ts";
 import { CLOSED_STATUSES, getItem } from "../../items/store.ts";
-import { changeStage, getStage, itemFlow, itemStages, type ItemFlow } from "../../flows/store.ts";
+import { changeStage, getStage, itemFlow, itemStages, type ItemFlow } from "../flows/store.ts";
 import { idleRounds, isStudy } from "./store.ts";
 
 /** `owner`: the owner asked for a follow-up on this study, also after an earlier "不用跟进" or with the switch off. */

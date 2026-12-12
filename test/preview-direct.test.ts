@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { adoptDirectPort, previewRecord, previewRoute, resumePreview, stopPreview, useDirectRange } from "../src/agents/previews.ts";
 import { previewShare } from "../src/agents/preview-access.ts";
-import { sceneLink, sceneLinkHint } from "../src/uidesign/protos.ts";
+import { sceneLink, sceneLinkHint } from "../src/loops/uidesign/protos/index.ts";
 import { registerPreviewHtmlHook, registerPreviewRequestHook } from "../src/agents/preview-hooks.ts";
 import { createSession } from "../src/auth/sessions.ts";
 import { settingsPatch } from "../src/auth/settings-sections.ts";

@@ -3,7 +3,7 @@ import { one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import { batchPeople, chatOpenItems, chatProfile, lastFindings, mistakeLine, profileMistakes, type ProfileFact } from "./profiles.ts";
-import { itemsFollowing } from "../flows/follow.ts";
+import { itemsFollowing } from "../loops/flows/follow/index.ts";
 
 /**
  * What 整理 is given about a chat besides its new lines (docs/v2/source-findings.md): the chat's
@@ -11,7 +11,7 @@ import { itemsFollowing } from "../flows/follow.ts";
  * them under (those with no profile yet too), what was once written wrong about the chat or them, the
  * open items the chat is tied to and the last findings of the chat, each as the run's person may see
  * them in the run's spaces; for a document or a
- * meeting record, the items whose follow-up reads it (flows/follow.ts itemsFollowing: the follow-up
+ * meeting record, the items whose follow-up reads it (loops/flows/follow/index.ts itemsFollowing: the follow-up
  * takes 整理's findings for what 整理 read, so it must know the item to name it). Each part is capped
  * and left out when empty; the whole is capped too, so a busy space does not crowd out the task.
  */

@@ -14,7 +14,7 @@ import { findAgentSpec } from "../agents/specs.ts";
  * 「关注」: what the assistant keeps an eye on, with a context of its own. Three anchors, one model:
  *
  * - place: one or several Feishu groups (an on-call group, the groups of a requirement);
- * - item: a matter, an item with the groups and conversations linked to it (flows/follow.ts reads its
+ * - item: a matter, an item with the groups and conversations linked to it (loops/flows/follow/index.ts reads its
  *   changes; with replies on it also answers about the matter in those groups);
  * - situation: a recurring situation, with a separate conversation for each instance;
  * - default: the built-in “someone looks for you” (mentions/), every private chat and @ of the owner.

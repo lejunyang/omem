@@ -17,12 +17,12 @@ import { createSpace } from "../../src/core/spaces.ts";
 import { moduleConfig } from "../../src/kernel/modules/config.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
 import { startServer } from "../../src/server/http.ts";
-import { config as designConfig } from "../../src/uidesign/module/data.ts";
-import { listChecks } from "../../src/uidesign/checks.ts";
-import { setOpenProductionForTests, watchMigratedCompare } from "../../src/uidesign/compare-migrated.ts";
-import { lintFinishedTask } from "../../src/uidesign/finish-lint.ts";
-import { recordStage } from "../../src/uidesign/promote.ts";
-import { getProto } from "../../src/uidesign/protos.ts";
+import { config as designConfig } from "../../src/loops/uidesign/module/data.ts";
+import { listChecks } from "../../src/loops/uidesign/checks.ts";
+import { setOpenProductionForTests, watchMigratedCompare } from "../../src/loops/uidesign/compare-migrated.ts";
+import { lintFinishedTask } from "../../src/loops/uidesign/finish-lint.ts";
+import { recordStage } from "../../src/loops/uidesign/protos/promote.ts";
+import { getProto } from "../../src/loops/uidesign/protos/index.ts";
 import { testApp } from "../helpers.ts";
 
 const homes: string[] = [];

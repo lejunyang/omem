@@ -130,7 +130,7 @@ function memoriesFrom(app: App, chats: string[], userId = OWNER, limit = 30) {
 
 /**
  * The handling of a 关注's batches lately: runs in its conversation, with why the quiet ones said nothing.
- * An item's 关注 is mostly worked by the item's own follow (flows/follow.ts: role item-follow reads the
+ * An item's 关注 is mostly worked by the item's own follow (loops/flows/follow/index.ts: role item-follow reads the
  * places of the item and everything under it, private chats included) and by the takeovers that act on
  * what it found; those are its handling too, or the page of a followed item stays empty while work goes on.
  */

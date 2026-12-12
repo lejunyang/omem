@@ -11,8 +11,8 @@ import { saveAgentSpec } from "../../src/agents/specs.ts";
 import { setModule } from "../../src/app/cli-modules.ts";
 import { createSpace, updateSpace } from "../../src/core/spaces.ts";
 import { findPlugin } from "../../src/plugins/registry.ts";
-import { briefArgs, listBriefs, submitBrief } from "../../src/uidesign/briefs.ts";
-import { listProtos, protoVersions, startProto, versionOptions } from "../../src/uidesign/protos.ts";
+import { briefArgs, listBriefs, submitBrief } from "../../src/loops/uidesign/briefs.ts";
+import { listProtos, protoVersions, startProto, versionOptions } from "../../src/loops/uidesign/protos/index.ts";
 
 const home = process.argv[2];
 assert(home);

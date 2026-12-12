@@ -9,20 +9,20 @@ import { CHANGE_TYPES, stepBrief, stepViews } from "./change-step-store.ts";
  * The key changes of an item (`item_changes`), one change each: a sentence, why, what it risks, what
  * comes next, where it came from. Several writers share the table (docs/v2/status.md “工作线”):
  *
- * - `follow`: item-follow reading the item's groups and documents (flows/follow.ts), the only one that
+ * - `follow`: item-follow reading the item's groups and documents (loops/flows/follow/index.ts), the only one that
  *   asks the owner (status `asked`);
- * - `flow`: a stage done, stuck, or waiting on the owner (flows/store.ts changeStage);
+ * - `flow`: a stage done, stuck, or waiting on the owner (loops/flows/store.ts changeStage);
  * - `metric`: a metric of the item moved past its mark (data/metrics.ts);
  * - `problem`: a problem its 关注 was following got its conclusion (channels/listen-problems.ts);
  * - `owner`: what the owner settled themselves;
  * - `line`: the line's own life (items/lifecycle.ts): it went into 观察, its watch was extended, it
  *   ended (with its closing summary) or opened again.
- * - `context`: the host started or stopped following a chat (flows/follow-places.ts).
+ * - `context`: the host started or stopped following a chat (loops/flows/follow/places.ts).
  *
  * - `meeting`: a decision, a to-do or an open question a meeting's summary handed in for an item it is
  *   linked to (agents/meeting-outcomes.ts);
  * - `review`: a review of the item's coding came to its verdict (agents/review-chain.ts);
- * - `commit`: the owner said commits on a branch belong to the item (flows/commits.ts).
+ * - `commit`: the owner said commits on a branch belong to the item (loops/flows/commits.ts).
  * - `member`: a member answered what the assistant asked them for the owner (items/member-progress.ts).
  *
  * All but `follow` are written as `noted`: they never ask and never make cards. A line's timeline is its

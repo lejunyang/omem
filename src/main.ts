@@ -164,9 +164,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   const { packageRoot } = await import("./setup.ts");
   seedBuiltinSkills(app, packageRoot());
   (await import("./context/skills/rule-packs.ts")).seedBundledTaskRules(app, packageRoot());
-  const { seedBuiltinFlows } = await import("./flows/definitions.ts");
+  const { seedBuiltinFlows } = await import("./loops/flows/definitions.ts");
   seedBuiltinFlows(app, packageRoot());
-  const { attachFlows } = await import("./flows/engine.ts");
+  const { attachFlows } = await import("./loops/flows/engine.ts");
   attachFlows(app);
   // Groups watched the old way become 「关注」(channels/listen.ts).
   const moved = (await import("./channels/listen.ts")).migrateWatches(app);
@@ -403,7 +403,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     setInterval(() => {
       void import("./agents/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
       void import("./search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
-      void import("./agents/pair-notes.ts").then(m => m.prunePairNotes(app)).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
+      void import("./loops/chat/pair/pair-notes.ts").then(m => m.prunePairNotes(app)).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
     }, 3600_000).unref();
     // The vector change log keeps its recent part (search/vectors.ts).
     setInterval(() => {

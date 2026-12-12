@@ -566,10 +566,10 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
 
 /**
  * A tool's first rung, the first time omem sees it: what the tool declares (`rung`), and “ask every
- * time” for an object action's tool that declares none (src/flows/object-actions.ts).
+ * time” for an object action's tool that declares none (src/loops/flows/object-actions.ts).
  */
 async function actionRungs(app: App, p: LoadedPlugin) {
-  (await import("../flows/object-actions.ts")).seedActionRungs(app, p.manifest.id, p.tools.filter((t) => t.rung).map((t) => ({ name: t.name, rung: t.rung! })));
+  (await import("../loops/flows/object-actions.ts")).seedActionRungs(app, p.manifest.id, p.tools.filter((t) => t.rung).map((t) => ({ name: t.name, rung: t.rung! })));
 }
 
 /** The owner confirms a data plugin's code (as it is now): it runs from here on, no restart. */

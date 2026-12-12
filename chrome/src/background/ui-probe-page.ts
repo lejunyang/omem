@@ -1,4 +1,4 @@
-import type { CollectOptions, CollectResult } from "../../../src/uidesign/probe/collect.ts";
+import type { CollectOptions, CollectResult } from "../../../src/loops/uidesign/probe/collect.ts";
 import { redactProbeTexts } from "../shared/ui-probe.ts";
 
 /**

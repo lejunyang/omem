@@ -99,7 +99,7 @@ export type Notification = {
   negativeHandledAt?: string;
   ignoreRule?: { id: string; rule: string } | null;
   /**
-   * `flow`: an item's flow progress card (flows/store.ts progress): sections, and no buttons that close the item.
+   * `flow`: an item's flow progress card (loops/flows/store.ts progress): sections, and no buttons that close the item.
    * `long-task`: a long task's card (agents/supervisor-report.ts tellOwner): its buttons pause, resume and end the task.
    */
   view?: "flow" | "long-task";

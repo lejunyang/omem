@@ -1,16 +1,16 @@
 import { autoFollowFor } from "../../agents/auto-follow.ts";
 import { checkStudyGate, studyGate } from "./auto-follow.ts";
-import { finishStage } from "../../flows/plugin-gates.ts";
+import { finishStage } from "../flows/plugins/gates.ts";
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { getItem } from "../../items/store.ts";
-import { describeStage } from "../../flows/definitions.ts";
+import { describeStage } from "../flows/definitions.ts";
 import { answerAsk, getAsk, registerAskHandler } from "../../agents/asks.ts";
 import { artifactInbox, artifactsByIds, attachPath, attachText } from "../../agents/artifacts.ts";
 import { getRun, setRunOutput } from "../../agents/runs.ts";
-import { changeStage, getStage, itemFlow, type FlowActor } from "../../flows/store.ts";
-import { studyOperation } from "../../flows/engine.ts";
+import { changeStage, getStage, itemFlow, type FlowActor } from "../flows/store.ts";
+import { studyOperation } from "../flows/engine.ts";
 import { assertOwner, confirmDirection, direction, findings, idleRounds, isOpenDirection, isStudy, normalize, saveProposals, trial, trials, directions, type Direction, type PlannedTrial, type Trial } from "./store.ts";
 import { coverage } from "./materials.ts";
 import { resultSchema, type FollowTrial, type Proposal, type TrialReport } from "./schema.ts";
@@ -152,7 +152,7 @@ export async function recordFollowTrial(app: App, superviseRunId: string, a: Fol
     return { id, round: f.round, summary: summary && (finished || read) ? summary : null, restarted: read, waiting: !!summary && !finished };
   });
   if (filed.summary) {
-    const { reopenStage } = await import("../../flows/engine.ts");
+    const { reopenStage } = await import("../flows/engine.ts");
     await reopenStage(app, itemId, filed.summary.id, `跟进补记了试验 ${filed.id}（运行 ${r.id}）。只归并这一轮还没进发现的试验，已有发现用 same_as 合并依据，不要重记。`,
       [`run:${r.id}`], { actor: "supervisor", runId: superviseRunId, userId: getItem(app, itemId).userId }, { feedback: true });
     return `已记成第 ${filed.round} 轮的试验 ${filed.id}；「${filed.summary.name}」${filed.restarted ? "已经读过记录，重新开始" : "已重开"}，会把它归并进发现。`;

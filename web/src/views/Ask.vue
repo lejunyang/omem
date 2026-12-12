@@ -11,8 +11,8 @@ import { openImages } from "../lib/image-preview";
 import { pageParam } from "../lib/route";
 import Markdown from "../components/Markdown.vue";
 import RunActivity from "../components/RunActivity.vue";
-import PairNoteLine from "../components/PairNoteLine.vue";
-import { isPairMeta, pairRuns } from "../lib/pairing";
+import PairNoteLine from "../modules/chat/components/PairNoteLine.vue";
+import { isPairMeta, pairRuns } from "../modules/chat/lib/pairing";
 import VoiceChat from "../components/VoiceChat.vue";
 import { recordSpeech, voiceStatus } from "../lib/voice";
 import { currentSpace, relTime, state, toast } from "../store";
@@ -38,7 +38,7 @@ type Message = {
     interim?: boolean;
     /** A short reply from the front desk while a long turn of this conversation goes on (src/agents/front-desk.ts). */
     front?: boolean;
-    /** Pair beside the turn (src/agents/pair-scout.ts `pairMeta`, all four kinds): the line under the answer. */
+    /** Pair beside the turn (src/loops/chat/pair/pair-scout.ts `pairMeta`, all four kinds): the line under the answer. */
     pairing?: unknown;
     /** The supplement the partner's late notes led to (先发后补): a second message, marked 补充. */
     pairFollowup?: boolean;

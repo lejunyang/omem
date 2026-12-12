@@ -2,11 +2,13 @@
 // (docs/v2/restructure.md §4, §11 phase 2). Text is moved as it is; the script writes the imports the new
 // file needs, re-points relative specifiers, and prunes the imports the old file no longer uses.
 //
-//   node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to src/uidesign/tools/spec.ts \
+//   node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to src/loops/uidesign/tools/spec.ts \
 //     --match '^uidesign_spec' --module uidesign [--with helperA,helperB] [--dry]
 //
 // --module names the built-in module the tools now belong to: the new file gets `const def = moduleDef("<id>")`,
-// so the tools follow the module's switch (src/kernel/modules/switch.ts). Leave it out only for kernel tools.
+// so the tools follow the module's switch (src/kernel/modules/switch.ts). Leave it out for always-on tools.
+// --register keeps the registration calls in place. Supply one exported function name per contiguous
+// group of tools, separated by commas. This preserves order even with other tools between the groups.
 //
 // --with moves top-level helpers of the old file along (only when nothing left behind uses them).
 // A top-level name the moved code needs and that stays behind must be importable: add it to PROVIDED,
@@ -33,9 +35,10 @@ type Imported = { from: string; type: boolean; kind: "named" | "default" | "name
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const from = arg("from"), to = arg("to"), match = arg("match");
-if (!from || !to || !match) { console.error("用法：node scripts/restructure/move-tools.ts --from <文件> --to <新文件> --match <工具名正则> [--module 模块id] [--with 函数名,…] [--dry]"); process.exit(1); }
+if (!from || !to || !match) { console.error("用法：node scripts/restructure/move-tools.ts --from <文件> --to <新文件> --match <工具名正则> [--module 模块id] [--with 函数名,…] [--register 登记函数名,…] [--dry]"); process.exit(1); }
 const withNames = new Set((arg("with") ?? "").split(",").filter(Boolean));
 const moduleId = arg("module");
+const register = process.argv.includes("--register") ? (arg("register") ?? "").split(",") : undefined;
 const dry = process.argv.includes("--dry");
 const pattern = new RegExp(match);
 
@@ -90,8 +93,9 @@ picked.sort((a, b) => a.pos - b.pos);
 // A statement's text with the comment block right above it; blank lines before that stay behind.
 function span(st: ts.Statement) {
   const lead = text.slice(st.getFullStart(), st.getStart());
-  const keep = lead.lastIndexOf("\n\n");
-  return { start: st.getFullStart() + (keep >= 0 ? keep + 2 : lead.search(/\S|$/)), end: st.end };
+  const keep = lead.lastIndexOf("\n\n"), windows = lead.lastIndexOf("\n\r\n");
+  const offset = Math.max(keep < 0 ? 0 : keep + 2, windows < 0 ? 0 : windows + 3);
+  return { start: st.getFullStart() + (offset || lead.search(/\S|$/)), end: st.end };
 }
 
 // What the moved code needs.
@@ -151,7 +155,44 @@ for (const [spec, l] of lines) {
   if (l.def || l.values.length) header.push(`import ${[l.def, named.length ? `{ ${named.join(", ")} }` : ""].filter(Boolean).join(", ")} from "${spec}";`);
   else if (l.types.length) header.push(`import type { ${l.types.join(", ")} } from "${spec}";`);
 }
-const body = picked.map(movedText).join("\n\n");
+const calls = new Map<ts.Statement, string>();
+let body = picked.map(movedText).join("\n\n");
+if (register) {
+  const groups: ts.Statement[][] = [];
+  let group: ts.Statement[] | undefined;
+  for (const st of sf.statements) {
+    if (!moved.has(st)) { group = undefined; continue; }
+    if (!ts.isExpressionStatement(st)) continue;
+    if (!group) { group = []; groups.push(group); }
+    group.push(st);
+  }
+  if (register.length !== groups.length) throw new Error(`选中了 ${groups.length} 段工具，--register 需要同样多的函数名`);
+  const helpers = picked.filter(st => !ts.isExpressionStatement(st));
+  const blocks = groups.map((statements, i) => {
+    const name = register[i];
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, name);
+    if (scanner.scan() !== ts.SyntaxKind.Identifier || scanner.getTextPos() !== name.length ||
+        name === "arguments" || name === "eval" || register.indexOf(name) !== i || declared.has(name) || imports.has(name)) {
+      throw new Error(`登记函数名称无效或已占用：${name}`);
+    }
+    calls.set(statements[0], `${name}();`);
+    const content = statements.map(movedText).join("\n\n");
+    // Only add indentation to code. Line breaks in descriptions and template strings are data.
+    const source = ts.createSourceFile(to!, content, ts.ScriptTarget.Latest);
+    const literalLines = new Set<number>();
+    const visit = (node: ts.Node) => {
+      if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
+        const start = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+        const end = source.getLineAndCharacterOfPosition(node.end).line;
+        for (let n = start + 1; n <= end; n++) literalLines.add(n);
+      } else ts.forEachChild(node, visit);
+    };
+    visit(source);
+    const indented = content.split("\n").map((line, n) => !line.trim() || literalLines.has(n) ? line : "  " + line);
+    return `export function ${name}() {\n${indented.join("\n")}\n}`;
+  });
+  body = [...helpers.map(movedText), ...blocks].join("\n\n");
+}
 const created = !existsSync(to);
 const target = created ? `${header.join("\n")}\n\n${viaModule ? `const def = moduleDef("${moduleId}");\n\n` : ""}${body}\n` : "";
 if (!created) { console.error(`${to} 已经存在：换一个文件名，或先手工合并`); process.exit(1); }
@@ -160,7 +201,9 @@ if (!created) { console.error(`${to} 已经存在：换一个文件名，或先�
 let rest = text;
 for (const st of [...picked].sort((a, b) => b.pos - a.pos)) {
   const { start, end } = span(st);
-  rest = rest.slice(0, start).replace(/\n*$/, "\n") + rest.slice(end).replace(/^\n+/, "\n");
+  const call = calls.get(st);
+  rest = call ? rest.slice(0, start) + call + rest.slice(end)
+    : rest.slice(0, start).replace(/(?:\r?\n)*$/, "\n") + rest.slice(end).replace(/^(?:\r?\n)+/, "\n");
 }
 const restSf = ts.createSourceFile(from, rest, ts.ScriptTarget.Latest, true);
 const used = new Set<string>();
@@ -183,6 +226,13 @@ for (const st of restSf.statements) {
   drops.push({ start: st.getStart(), end: st.end, text: `import ${c.isTypeOnly ? "type " : ""}${parts.join(", ")} from ${st.moduleSpecifier.getText()};` });
 }
 for (const d of drops.sort((a, b) => b.start - a.start)) rest = rest.slice(0, d.start) + d.text + rest.slice(d.end);
+if (register) {
+  const updated = ts.createSourceFile(from, rest, ts.ScriptTarget.Latest);
+  const lastImport = updated.statements.filter(ts.isImportDeclaration).at(-1);
+  const at = lastImport?.end ?? updated.statements[0]?.getStart(updated) ?? rest.length;
+  const entry = `import { ${register.join(", ")} } from "${specifierFor(from, to)}";`;
+  rest = rest.slice(0, at) + (lastImport ? "\n" + entry : entry + "\n") + rest.slice(at);
+}
 
 console.log(`${names.length} 个工具：${names.join("、")}${withNames.size ? `；一起搬的：${[...withNames].join("、")}` : ""}`);
 console.log(`${to}：${target.split("\n").length} 行；${from}：${text.split("\n").length} → ${rest.split("\n").length} 行；不再用的引入 ${dropped.length} 个${dropped.length ? `（${dropped.join("、")}）` : ""}`);
@@ -190,5 +240,5 @@ if (!dry) {
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, target);
   writeFileSync(from, rest);
-  console.log(`记得让 ${from}（或模块的 tools/index.ts）引入 ${to}，再跑 tsc`);
+  if (!register) console.log(`记得让 ${from}（或模块的 tools/index.ts）引入 ${to}，再跑 tsc`);
 }
