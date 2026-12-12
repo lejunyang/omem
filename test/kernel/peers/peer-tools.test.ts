@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 import { addPeer, invite, peerJson } from "../../../src/kernel/peers/peers.ts";
-import { PEER_DENY, peerToolNames } from "../../../src/kernel/agent/host/peer-agent.ts";
+import { PEER_DENY, peerToolContext, peerToolNames } from "../../../src/kernel/agent/host/peer-agent.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { toolList } from "../../../src/agents/tools.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -73,6 +73,9 @@ describe("an outside Agent on another device uses this instance's tools", () => 
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ id: read.runId, status: "running", title: expect.stringContaining("设备 laptop 的外部 Agent") });
     expect(runs[0].input).toMatchObject({ caller: "laptop", session: "s1" });
+    expect(all(server.db, "select user_id, beneficiary_id, identity_id from runs where id=?", read.runId))
+      .toEqual([{ user_id: "owner", beneficiary_id: "owner", identity_id: "owner" }]);
+    expect(() => peerToolContext(server, { session: "unknown", userId: "" }, null)).toThrow("已认证");
     expect(runEvents(server, read.runId!).map((e) => e.type)).toContain("tool");
 
     // ---- a write call (through omem_call): same session, same run; the memory carries the run and the peer as its agent

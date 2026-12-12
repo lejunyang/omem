@@ -65,6 +65,8 @@ describe("remote clients", async () => {
     const runs = all<{ id: string; user_id: string; title: string; input: string }>(app.db, "select id, user_id, title, input from runs where kind = 'peer-agent'");
     expect(runs).toHaveLength(1);
     expect(runs[0].user_id).toBe("wang");
+    expect(one(app.db, "select beneficiary_id, identity_id from runs where id=?", runs[0].id))
+      .toEqual({ beneficiary_id: "wang", identity_id: "wang" });
     expect(runs[0].title).toContain("小王");
     expect(JSON.parse(runs[0].input)).toMatchObject({ caller: "laptop-wang", session: "整理 项目 A", via: "token" });
 

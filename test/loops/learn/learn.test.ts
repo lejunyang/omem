@@ -17,7 +17,7 @@ describe("learning goals", () => {
     try {
       const userId = createUser(app, { id: "learner", name: "学员" }).id;
       const member = peerToolContext(app, { userId, session: "学习" }, null);
-      const owner = peerToolContext(app, { session: "学习" }, null);
+      const owner = peerToolContext(app, { userId: "owner", session: "学习" }, null);
       const goal = upsertGoal(app, undefined, { title: "基础练习", spaceId: "personal" });
       const actions = {
         create_card: { goal: goal.id, front: "问题", back: "答案", source_refs: [] },

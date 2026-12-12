@@ -436,9 +436,9 @@ new AgentSideConnection(
         await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
         try {
           for (const step of JSON.parse(process.env.FAKE_SEARCH_STEPS ?? "[]")) {
-            const { expectText, ...call } = step;
+            const { expectText, expectError, ...call } = step;
             const result = await client.callTool(call);
-            if (result.isError) throw new Error(JSON.stringify(result.content));
+            if (!!result.isError !== !!expectError) throw new Error(expectError ? "工具调用应当被拒绝" : JSON.stringify(result.content));
             if (expectText && !JSON.stringify(result.content).includes(expectText)) throw new Error(`工具结果缺少 ${expectText}`);
           }
         } finally { await client.close(); }

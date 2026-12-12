@@ -4,10 +4,13 @@ import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { one } from "../../../src/core/db.ts";
-import { shareInvite, subscribe } from "../../../src/kernel/peers/federation.ts";
-import { askPeerAgent, knownCards, meshNote, nodeCard, refreshCards, setGrants } from "../../../src/kernel/peers/mesh.ts";
+import { serviceAccount, setShares, shareInvite, subscribe } from "../../../src/kernel/peers/federation.ts";
+import { contextToolNames } from "../../../src/kernel/tools/catalog.ts";
+import { withConsultation } from "../../../src/kernel/identity/consultation.ts";
+import { accessibleSpaces } from "../../../src/core/users.ts";
+import { askPeerAgent, fedAnswer, knownCards, meshNote, nodeCard, refreshCards, setGrants } from "../../../src/kernel/peers/mesh.ts";
 import { addPeer } from "../../../src/kernel/peers/peers.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 import { getSource } from "../../../src/context/sources/store.ts";
@@ -31,10 +34,18 @@ describe("several omem working together", async () => {
   createSpace(A, { id: "handbook", name: "手册", description: "报销和差旅制度" });
   createSpace(A, { id: "secret", name: "保密" });
   const doc = importText(A, "handbook", { title: "报销制度", text: "# 报销制度\n\n差旅报销在出差结束后 30 天内提交。\n住宿标准一线城市每晚 600 元。", kind: "doc" });
-  // A's Agent (the real ACP path, test/fake-acp-agent.ts): answers with a citation of A's document.
+  const hidden = importText(A, "secret", { title: "未共享", text: "仅授权读者可见", kind: "doc" });
+  // A's Agent (the real ACP path) checks both sources over MCP before it answers.
   A.config.agents.default = "fake";
   A.config.agents.profiles = [
-    agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_SAY: `一线城市每晚 600 元（[报销制度](src:${doc.id}#L4)）。` } }),
+    agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: {
+      FAKE_MODE: "search-log",
+      FAKE_SEARCH_STEPS: JSON.stringify([
+        { name: "read_source", arguments: { source: doc.id }, expectText: "差旅报销" },
+        { name: "read_source", arguments: { source: hidden.id }, expectError: true },
+      ]),
+      FAKE_SEARCH_ANSWER: `一线城市每晚 600 元（[报销制度](src:${doc.id}#L4)）。`,
+    } }),
     // Known how to start, not installed on this machine.
     agentProfileSchema.parse({ id: "absent", transport: "acp", command: "omem-no-such-agent-command" }),
   ];
@@ -70,6 +81,36 @@ describe("several omem working together", async () => {
     expect(knownCards(B)).toHaveLength(1);
   });
 
+  it("同一服务账号的并行请教不共用权限，结束或撤权后工具立即失效", async () => {
+    const userId = serviceAccount(A, "reader");
+    const names = (runId: string, spaceId: string) => contextToolNames({
+      app: A, userId, runId, spaceId, spaces: [spaceId], actor: "agent", tools: new Set(["read_source", "remember"]),
+    });
+    let finish!: () => void;
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    let allowed = ["handbook"];
+    const first = withConsultation(A, userId, () => allowed, async bind => {
+      bind("first");
+      await done;
+    });
+    try {
+      expect(accessibleSpaces(A, userId)).toEqual([]);
+      await withConsultation(A, userId, () => ["secret"], async bind => {
+        bind("second");
+        expect(names("first", "handbook")).toEqual(new Set(["read_source"]));
+        expect(names("second", "secret")).toEqual(new Set(["read_source"]));
+        expect(names("first", "secret")).toEqual(new Set());
+        expect(names("other", "secret")).toEqual(new Set());
+        allowed = [];
+        expect(names("first", "handbook")).toEqual(new Set());
+      });
+      expect(names("second", "secret")).toEqual(new Set());
+    } finally {
+      finish();
+      await first;
+    }
+  });
+
   it("asks an Agent of the other node: it runs there read-only, and what it cites opens here", async () => {
     await subscribe(B, { peer: "server-a", remoteSpace: "handbook", mode: "query" });
     const r = await askPeerAgent(B, "server-a", "assistant", "一线城市住宿标准是多少？", { runId: "r-local", asker: "主助手", pollMs: 200 });
@@ -79,8 +120,21 @@ describe("several omem working together", async () => {
     expect(local).not.toBe(doc.id);
     expect(getSource(B, local).title).toBe("报销制度");
     // On A: a run of its own, by B's service account, saying where it came from.
-    const run = one<{ user_id: string; trigger: string; input: string; status: string }>(A.db, "select user_id, trigger, input, status from runs where id = ?", r.remoteRun)!;
-    expect(run).toMatchObject({ status: "done" });
+    const run = one<{ user_id: string; trigger: string; input: string; status: string; scope: string }>(A.db,
+      "select user_id,beneficiary_id,identity_id,payer_id,scope,trigger,input,status from runs where id = ?", r.remoteRun)!;
+    expect(run).toMatchObject({ user_id: svc, beneficiary_id: svc, identity_id: svc, payer_id: "owner", status: "done" });
+    expect(JSON.parse(run.scope)).toEqual(["handbook"]);
+    expect(accessibleSpaces(A, svc)).toEqual([]);
+    expect(() => fedAnswer(A, "owner", r.remoteRun)).toThrow("没有这次请教");
+    updateSpace(A, "handbook", { settings: { local: true } });
+    expect(() => fedAnswer(A, svc, r.remoteRun)).toThrow("没有这次请教");
+    updateSpace(A, "handbook", { settings: { local: false } });
+    setShares(A, svc, [{ space: "secret" }]);
+    expect(() => fedAnswer(A, svc, r.remoteRun)).toThrow("没有这次请教");
+    setShares(A, svc, [{ space: "handbook", mode: "query", kinds: ["wiki", "memory", "doc"] }]);
+    setGrants(A, svc, []);
+    expect(() => fedAnswer(A, svc, r.remoteRun)).toThrow("没有这次请教");
+    setGrants(A, svc, [{ kind: "agent", name: "assistant", daily: 1 }]);
     expect(JSON.parse(run.trigger)).toMatchObject({ via: "peer", by: { key: `user:${svc}` } });
     expect(JSON.parse(run.input)).toMatchObject({ role: "guest", fedAsk: { agent: "assistant", node: svc, run: "r-local", asker: "主助手" } });
     // The daily limit of the grant, and an Agent that was not granted.
@@ -107,8 +161,6 @@ describe("lending an AI backend to another person's server", async () => {
   it("opens the backend only with a grant, within its uses a day, and says on the card what is left", async () => {
     const { lendAllowed, lentByOthers, localOnly } = await import("../../../src/kernel/peers/mesh.ts");
     const { connectAcp } = await import("../../../src/kernel/peers/peer-acp.ts");
-    const { setShares } = await import("../../../src/kernel/peers/federation.ts");
-    const { updateSpace } = await import("../../../src/core/spaces.ts");
     const r = shareInvite(A, { label: "borrower", shares: [{ space: "handbook", mode: "query" }], url: A.baseUrl! });
     await addPeer(B, r.code);
     // Not lent: the connection is refused with the reason.
