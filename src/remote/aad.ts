@@ -8,11 +8,16 @@ import { HttpError } from "../core/util.ts";
  * commands that answer JSON, long-lived ones (`assist`, `record`), and `aad mcp` spoken to over stdio.
  */
 
-export function aadCommand(): string[] {
-  const cmd = toolCommand("aad");
-  if (!cmd) throw new HttpError(409, "这台机器没有装 ai-auto-desktop（设置 → 设备 里安装，或 omem setup desktop）");
+export type AssistProgram = "aad" | "aactl";
+
+export function assistCommand(program: AssistProgram): string[] {
+  const cmd = toolCommand(program);
+  const [project, setup] = program === "aad" ? ["ai-auto-desktop", "desktop"] : ["ai-auto-android", "device"];
+  if (!cmd) throw new HttpError(409, `这台机器没有装 ${project}（设置 → 设备 里安装，或 omem setup ${setup}）`);
   return cmd;
 }
+
+export const aadCommand = () => assistCommand("aad");
 
 /** The JSON a one-off command printed (some answer `{status, data}`, some the value itself). */
 export function aadJson(args: string[], timeoutMs = 60_000): any {
@@ -31,38 +36,51 @@ export function aadJson(args: string[], timeoutMs = 60_000): any {
 
 /** A long-lived aad process, its standard input kept open (closing it is how `record` is stopped). */
 export function spawnAad(args: string[], env?: NodeJS.ProcessEnv): ChildProcess {
-  const [bin, ...rest] = aadCommand();
+  return spawnAssistProgram("aad", args, env);
+}
+
+export function spawnAssistProgram(program: AssistProgram, args: string[], env?: NodeJS.ProcessEnv): ChildProcess {
+  const [bin, ...rest] = assistCommand(program);
   const proc = spawn(bin, [...rest, ...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(env ? { env } : {}) });
   // A program that cannot start emits "error" and no "exit": unhandled, it would end omem. Report it
   // the way an early exit is reported, so whoever waits on the process fails with the reason.
   let exited = false;
   proc.once("exit", () => (exited = true));
   proc.once("error", (e) => {
-    proc.stderr?.emit("data", Buffer.from(`aad 没能启动（${bin}）：${e.message}`));
+    proc.stderr?.emit("data", Buffer.from(`${program} 没能启动（${bin}）：${e.message}`));
     if (!exited) proc.emit("exit", null, null);
   });
   return proc;
 }
 
 /** The first line a process prints, as JSON (`aad assist` announces where it listens that way). */
-export function firstJsonLine(proc: ChildProcess, timeoutMs: number): Promise<any> {
+export function firstJsonLine(proc: ChildProcess, timeoutMs: number, program: AssistProgram = "aad"): Promise<any> {
   return new Promise((ok, fail) => {
     let err = "";
+    let output = "";
     proc.stderr?.on("data", (d) => (err = (err + d).slice(-2000)));
     const lines = createInterface({ input: proc.stdout! });
-    const timer = setTimeout(() => done(new Error("aad 没有按时开始")), timeoutMs);
+    const timer = setTimeout(() => done(new Error(`${program} 没有按时开始`)), timeoutMs);
     const done = (e: Error | null, value?: any) => {
       clearTimeout(timer);
       lines.removeAllListeners();
-      proc.off("exit", exited);
+      lines.close();
+      proc.stdout?.resume();
+      proc.off("close", exited);
       if (e) fail(new HttpError(502, `${e.message}${err.trim() ? `：${err.trim().slice(-300)}` : ""}`));
       else ok(value);
     };
-    const exited = (code: number | null) => done(new Error(`aad 提前退出（${code}）`));
-    proc.on("exit", exited);
+    const exited = (code: number | null) => done(new Error(`${program} 提前退出（${code}）`));
+    proc.on("close", exited);
     lines.on("line", (line) => {
+      // aactl's startup errors can be pretty-printed JSON spanning several lines.
+      if (program === "aactl" && (output || line.trimStart().startsWith("{"))) output += line + "\n";
+      if (output.length > 65_536) return done(new Error(`${program} 的启动公告过长`));
       try {
-        done(null, JSON.parse(line));
+        const value = JSON.parse(output || line);
+        if (program === "aactl" && value?.ok === false)
+          return done(new Error(`aactl assist：${value.error?.message ?? "启动失败"}`));
+        done(null, value);
       } catch {
         /* a progress line before the announcement */
       }

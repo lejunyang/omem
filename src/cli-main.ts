@@ -2080,7 +2080,7 @@ program
 
 program
   .command("setup [component]")
-  .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | ffmpeg | shell-gate")
+  .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | device | ffmpeg | shell-gate")
   .option("--model <id-or-dir>", "embeddings：模型 id、本地目录，或 bge-small-zh / bge-base-zh / bge-m3（经 osdk 下载）；rerank：模型 id 或本地目录（默认经 osdk 下载 bge-reranker-v2-m3）")
   .option("--confirm-rebuild <token>", "embeddings：确认上一次预览的索引重建")
   .option("--no-osdk", "不经 osdk，直接从 Hugging Face 下载")
@@ -2167,11 +2167,11 @@ program
       console.log(`Docling 模型已就绪：${app.config.documents.doclingArtifacts}`);
       return;
     }
-    if (component === "desktop") {
-      // Non-interactive: install or update ai-auto-desktop, then the read-only environment check.
-      if (!setup.installDesktop()) throw new Error("没有装好 ai-auto-desktop");
-      console.log(setup.desktopStateLine());
-      const probe = setup.probeDesktop();
+    if (component === "desktop" || component === "device") {
+      const tool = component === "desktop" ? "aad" : "aactl";
+      if (!setup.installRemoteControl(tool)) throw new Error(`没有装好 ${tool}`);
+      console.log(setup.remoteControlStateLine(tool));
+      const probe = component === "desktop" ? setup.probeDesktop() : null;
       if (probe) console.log([`环境检查：${probe.line}`, ...probe.notes.map((n) => `  · ${n}`)].join("\n"));
       return;
     }
@@ -2213,7 +2213,7 @@ program
       console.log(`同时压缩 ${media.concurrency} 个；新下载的附件${media.auto.enabled ? `自动${media.auto.mode === "lossy" ? "有损" : "无损"}压缩（${media.auto.deleteOriginals ? "删除" : "保留"}原文件）` : "不自动压缩"}`);
       return;
     }
-    throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup documents | omem setup desktop | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
+    throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup documents | omem setup desktop | omem setup device | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
   });
 
 program.addCommand(memoriesCommand);

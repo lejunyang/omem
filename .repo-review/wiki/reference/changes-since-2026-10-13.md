@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-12
 ---
 
+## 2026-12-12：远程页可以打开 Android 设备
+
+**怎么用**？本人在远程页新建会话时多一种“设备”：列出连在 omem 所在机器 adb 上的手机，或按 `host:port` 连一台开了无线调试的，打开后看实时画面、点按、滑动、按导航键、输入文字。画面和操作由 ai-auto-android 的 `aactl assist` 提供（启动约定和 `aad assist` 相同，宿主照旧转发到 `/remote/<id>/`），程序在 设置 → 设备 → Android 设备 或 `omem setup device` 经 osdk 安装，安装包自带 adb。设备会话只有本人能开，可以像浏览器会话一样交给成员只看或操作，没有录制、网址导航和剪贴板同步。只装了 `aactl` 没装 `aad` 时本人也能进远程页。
+
+**设备池怎么接**？插件声明 `permissions.deviceProvider` 并用 `api.deviceProvider` 注册 `list` / `acquire` / `release` / 可选的 `renew`（`packages/plugin-sdk/server.ts`，进程内和隔离运行都支持）。打开时宿主以开会话的人占用一台（默认 15 分钟）、连上 ADB 再起画面；有人看时到期前续期，没人看到期就关；关会话、设备掉线或占用后启动失败都归还，占用和归还记 `audit_events`。来源说这台设备本来就由这个人占着（`held`）时，关会话不归还；打开前已经连着的 ADB 端点关会话时不断开。
+
+**代码在哪**？`src/remote/devices/`（`aactl.ts` 调命令，`leases.ts` 管占用）、`src/remote/sessions.ts` 的 `openDevice` / `openProviderDevice`、`src/core/tools.ts` 的 `deviceControl`；前端 `web/src/components/remote/RemoteDevices.vue`（设备选择）、`RemoteViewerSettings.vue`（画面设置，从 `views/Remote.vue` 拆出）、`web/src/lib/remote/devices.ts`。接口和清理规则见 `docs/v2/remote.md` 的“设备接口与设备来源”，回归在 `test/remote-device.test.ts`、`test/web-remote-devices.test.ts`。Agent 现在没有操作设备的工具。
+
 ## 2026-12-12：重构方案和结构守卫
 
 **第二期搬了哪些文件**？记忆、技能和 Agent 档案在 `src/context/`。研究、技术方案、学习、洞察、Mock、界面设计和流程在 `src/loops/`，Pair 在 `src/loops/chat/pair/`。对应测试在 `test/` 下按同样的目录找。

@@ -11,19 +11,21 @@ import { can } from "../auth/permissions.ts";
 import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
 import { OWNER, activeUser, findUser, nameForOthers } from "../core/users.ts";
 import { canonical } from "../agents/own-sandbox.ts";
-import { AadMcp, aadJson, finalJson, firstJsonLine, spawnAad } from "./aad.ts";
+import { AadMcp, aadJson, assistCommand, finalJson, firstJsonLine, spawnAad, spawnAssistProgram, type AssistProgram } from "./aad.ts";
 import { checkGuardedUrl, guardedBrowserEnv } from "./browser-guard.ts";
 import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recordings.ts";
-import { cachedProbe, probeRunning, probeVideo, readSettings, viewerArgs } from "./settings.ts";
+import { cachedProbe, deviceViewerArgs, probeRunning, probeVideo, readSettings, viewerArgs } from "./settings.ts";
 import { alivePort, checkName, clearStaleLock, closeBrowserAt, markNew, profilesRoot, resolveName } from "./profiles.ts";
+import { attachedDevices, connectDevice, isAdbAddress } from "./devices/aactl.ts";
+import { acquireDevice, type DeviceRequest, type DeviceReservation } from "./devices/leases.ts";
 
 /**
- * Remote sessions (docs/v2/remote.md): a browser page or the desktop of this machine, shown and driven
- * through `aad assist`, which omem forwards under /remote/<id>/ (http.ts). They live in memory and end
+ * Remote sessions (docs/v2/remote.md): a browser page, desktop or Android device, shown and driven
+ * through an assist process which omem forwards under /remote/<id>/ (http.ts). They live in memory and end
  * with omem, when closed, or after IDLE without anyone looking. Recordings are kept (recordings.ts).
  */
 
-export type RemoteKind = "browser" | "desktop";
+export type RemoteKind = "browser" | "desktop" | "device";
 
 type Live = {
   id: string;
@@ -31,7 +33,7 @@ type Live = {
   title: string;
   userId: string;
   createdAt: string;
-  /** `aad assist`: where it listens on loopback, and the token every request to it carries. */
+  /** Where assist listens on loopback, and the token every request to it carries. */
   assist: Awaited<ReturnType<typeof startAssist>>;
   /** What assist shows (its arguments without the picture settings), to start it again with others. */
   source: string[];
@@ -42,6 +44,7 @@ type Live = {
   guarded?: boolean;
   /** Desktop sessions: the one window shared, when not the whole screen; a recording watches it. */
   window?: string;
+  device?: { serial: string; model: string | null; lease?: DeviceReservation; refreshLease?: () => void };
   /** An agent's page. `ended`: its run is over; the page stays only while someone watches it. */
   origin?: { runId: string; spaceId: string; detach: () => void; ended?: boolean };
   /** A browser on someone else's profile lent to the run (lending.ts): its owner sees it and may take it back. */
@@ -66,6 +69,8 @@ export const sessionView = (s: Live) => ({
   createdAt: s.createdAt,
   browser: s.browser ? { name: s.browser.name, url: s.browser.url, profile: s.browser.profile } : null,
   window: s.window ?? null,
+  device: s.device ? { serial: s.device.serial, model: s.device.model,
+    provider: s.device.lease?.provider ?? null, expiresAt: s.device.lease?.info.expiresAt ?? null } : null,
   recording: s.recording?.id ?? null,
   viewers: s.connections.size,
   guarded: !!s.guarded,
@@ -81,7 +86,7 @@ export function viewerAccess(app: App, s: Live, user: string) {
   const grant = effectiveGrant(app, s, user);
   if (!grant) throw new HttpError(403, "没有这个会话的有效授权");
   // A browser that can reach this machine is only shown to someone else, never handed over (browser-guard.ts).
-  const mode: Mode = grant.mode === "operate" && !s.guarded && user !== OWNER ? "view" : grant.mode;
+  const mode: Mode = s.kind === "browser" && grant.mode === "operate" && !s.guarded && user !== OWNER ? "view" : grant.mode;
   return { mode, grantId: grant.id, expiresAt: grant.expiresAt };
 }
 
@@ -155,18 +160,23 @@ export function getSession(id: string, userId?: string): Live {
 /** The address the page should load: the viewer with its token. */
 export const viewerPath = (s: Live) => `/remote/${s.id}/?token=${s.assist.token}&lang=zh`;
 
-export async function startAssist(args: string[], viewer?: DesktopViewer) {
-  const proc = viewer ? viewer.assist(args) : spawnAad(["assist", ...args]);
-  const announced = await firstJsonLine(proc, 30_000).catch((e) => {
+export async function startAssist(args: string[], viewer?: DesktopViewer, program: AssistProgram = "aad") {
+  const proc = viewer ? viewer.assist(args) : spawnAssistProgram(program, ["assist", ...args]);
+  const announced = await firstJsonLine(proc, 30_000, program).catch((e) => {
     proc.kill();
     throw e;
   });
-  const port = Number(new URL(String(announced.websocket)).port);
-  if (!port || !announced.token) {
+  const port = Number(URL.parse(String(announced?.websocket))?.port);
+  if (!port || !announced?.token) {
     proc.kill();
-    throw new HttpError(502, "aad assist 没有说明在哪里监听");
+    throw new HttpError(502, `${program} assist 没有说明在哪里监听`);
   }
-  try { return { proc, port, token: String(announced.token), args, viewer, socketPath: await viewer?.endpoint(port) }; }
+  const model = typeof announced.device?.model === "string" && announced.device.model ? announced.device.model : null;
+  try {
+    const socketPath = await viewer?.endpoint(port);
+    if (proc.exitCode !== null || proc.signalCode !== null) throw new HttpError(502, `${program} assist 公告后提前退出`);
+    return { proc, port, token: String(announced.token), args, viewer, program, model, socketPath };
+  }
   catch (e) { proc.kill(); throw e; }
 }
 
@@ -175,6 +185,26 @@ function watchAssist(app: App, s: Live) {
   const proc = s.assist.proc;
   proc.on("exit", () => {
     if (s.assist.proc === proc) void closeSession(app, s.id);
+  });
+}
+
+/** Let aactl end the ADB children it started before disconnecting a leased device. */
+export async function stopAssist(assist: Awaited<ReturnType<typeof startAssist>>) {
+  const { proc, program } = assist;
+  if (program === "aad") { proc.kill(); return; }
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  await new Promise<void>(resolve => {
+    const signal = setTimeout(() => proc.kill(), 2_000);
+    const force = setTimeout(() => { proc.kill("SIGKILL"); done(); }, 4_000);
+    const done = () => {
+      clearTimeout(signal);
+      clearTimeout(force);
+      proc.off("exit", done);
+      resolve();
+    };
+    proc.once("exit", done);
+    proc.stdin?.on("error", () => {});
+    proc.stdin?.end();
   });
 }
 
@@ -371,27 +401,114 @@ export async function openDesktop(app: App, opts: { monitor?: number; window?: s
   return add(app, { kind: "desktop", title: opts.title || (opts.window ? "窗口" : opts.monitor !== undefined ? `显示器 ${opts.monitor + 1}` : "桌面"), userId: opts.userId, assist, source, window: opts.window });
 }
 
+// A lease can resolve to the same serial as a directly attached device. Serialize acquisition,
+// startup and release so a duplicate open cannot disconnect a device another session is using.
+const deviceWork = new WeakMap<App, Promise<unknown>>();
+function withDeviceWork<T>(app: App, work: () => Promise<T>) {
+  const next = (deviceWork.get(app) ?? Promise.resolve()).then(work, work);
+  deviceWork.set(app, next);
+  const clear = () => { if (deviceWork.get(app) === next) deviceWork.delete(app); };
+  void next.then(clear, clear);
+  return next;
+}
+
+const deviceSession = (userId: string, serial: string) =>
+  [...live.values()].find(s => s.userId === userId && s.device?.serial === serial);
+
+export async function listDevices(userId: string) {
+  return (await attachedDevices()).map(d => ({
+    serial: d.serial, model: d.model || null, state: d.state, session: deviceSession(userId, d.serial)?.id ?? null,
+  }));
+}
+
+type DeviceOptions = { title?: string; viewer?: string[]; userId: string };
+export function openDevice(app: App, opts: DeviceOptions & { serial: string; lease?: DeviceReservation }) {
+  return withDeviceWork(app, () => startDevice(app, opts));
+}
+
+export function openProviderDevice(app: App, opts: DeviceOptions & DeviceRequest & { provider: string }) {
+  return withDeviceWork(app, async () => {
+    assistCommand("aactl");
+    const existing = (key: string) => [...live.values()].find(s => s.userId === opts.userId &&
+      s.device?.lease?.provider === opts.provider && s.device.lease.info.key === key);
+    const named = opts.key && existing(opts.key);
+    if (named) return named;
+    const lease = await acquireDevice(app, opts.userId, opts.provider, { key: opts.key, minutes: opts.minutes }, key => !!existing(key));
+    const held = existing(lease.info.key);
+    if (held) return held;
+    try {
+      const address = lease.info.adb;
+      const attached = deviceSession(opts.userId, address);
+      if (attached) { await lease.close(); return attached; }
+      // Disconnect at close only what this session connected: something else may be using a transport that was already there.
+      const present = isAdbAddress(address) && (await attachedDevices()).some(d => d.serial === address && d.state === "device");
+      if (isAdbAddress(address) && !present) lease.address = address;
+      const serial = lease.address ? await connectDevice(lease.address) : address;
+      return await startDevice(app, { ...opts, serial, lease });
+    } catch (e) {
+      await lease.close();
+      throw e;
+    }
+  });
+}
+
+async function startDevice(app: App, opts: DeviceOptions & { serial: string; lease?: DeviceReservation }) {
+  const { serial, lease, userId } = opts;
+  const same = deviceSession(userId, serial);
+  if (same) {
+    if (lease && same.device?.lease !== lease) {
+      lease.address = undefined; // The existing session still needs this transport.
+      await lease.close();
+    }
+    return same;
+  }
+  const checkExpiry = () => {
+    if (Date.parse(lease?.info.expiresAt ?? "") <= Date.now()) throw new HttpError(409, "设备占用已到期，请重新打开");
+  };
+  checkExpiry();
+  const source = ["--device", serial, "--until-stdin-closes"];
+  const assist = await startAssist([...source, ...(opts.viewer ?? deviceViewerArgs(readSettings(app, userId)))], undefined, "aactl");
+  try { checkExpiry(); }
+  catch (e) { await stopAssist(assist); throw e; }
+  const device: NonNullable<Live["device"]> = { serial, model: assist.model, lease };
+  const s = add(app, { kind: "device", title: opts.title || lease?.info.label || assist.model || serial, userId, assist, source, device });
+  device.refreshLease = lease?.track(() => s.connections.size > 0, () => void closeSession(app, s.id));
+  return s;
+}
+
 /**
- * Show a session with other picture settings: a new `aad assist` on the same browser page or screen,
+ * Show a session with other picture settings: a new assist on the same page, screen or device,
  * then the old one stops. The browser, a recording in progress and the session itself carry on; the
  * page loads the new viewer address.
  */
 export async function restartViewer(app: App, id: string, userId: string, viewer: string[]) {
   const s = getSession(id, userId);
-  const next = await startAssist([...s.source, ...viewer], s.assist.viewer);
-  if (live.get(id) !== s) {
+  if (s.device) return withDeviceWork(app, () => replaceViewer(app, getSession(id, userId), viewer));
+  return replaceViewer(app, s, viewer);
+}
+
+async function replaceViewer(app: App, s: Live, viewer: string[]) {
+  const next = await startAssist([...s.source, ...viewer], s.assist.viewer, s.assist.program);
+  if (live.get(s.id) !== s) {
     // The session ended while the new viewer started.
-    next.proc.kill();
+    await stopAssist(next);
     throw new HttpError(404, "远程会话已经结束");
   }
-  const old = s.assist.proc;
+  const old = s.assist;
   s.assist = next;
   watchAssist(app, s);
-  old.kill();
+  await stopAssist(old);
   return s;
 }
 
 export async function closeSession(app: App, id: string) {
+  const s = live.get(id);
+  if (!s) return;
+  if (s.device) return withDeviceWork(app, () => finishSession(app, id));
+  await finishSession(app, id);
+}
+
+async function finishSession(app: App, id: string) {
   const s = live.get(id);
   if (!s) return;
   live.delete(id);
@@ -399,6 +516,11 @@ export async function closeSession(app: App, id: string) {
   endSessionGrants(app, id);
   app.events.emit("remote-access", id);
   if (s.recording) await stopRecording(app, s, { quiet: true }).catch(() => {});
+  if (s.device) {
+    try { await stopAssist(s.assist); }
+    finally { await s.device.lease?.close(); }
+    return;
+  }
   s.assist.proc.kill();
   // Wait for browser_close: only then is its persistent profile available to the next session.
   await s.mcp?.close();
@@ -464,6 +586,7 @@ const workflowName = (id: string) => `omem-${id}`;
 
 export async function startRecording(app: App, sessionId: string, opts: { goal: string; window?: string; conversationId?: string | null; userId: string }): Promise<Recording> {
   const s = getSession(sessionId, opts.userId);
+  if (s.kind === "device") throw new HttpError(400, "设备会话暂不支持录制");
   if (s.recording) throw new HttpError(409, "这个会话正在录制");
   const id = newId("rec");
   const dir = recordingDir(app, id);
@@ -497,6 +620,7 @@ export async function startRecording(app: App, sessionId: string, opts: { goal: 
 
 /** Stop the session's recording and gather it into its directory; the organizing message is the caller's. */
 export async function stopRecording(app: App, s: Live, opts: { quiet?: boolean } = {}): Promise<Recording> {
+  if (s.kind === "device") throw new HttpError(400, "设备会话暂不支持录制");
   const rec = s.recording;
   if (!rec) throw new HttpError(409, "这个会话没有在录制");
   s.recording = undefined;
@@ -530,6 +654,7 @@ function keepReplay(dir: string, answer: any) {
 export async function navigate(app: App, sessionId: string, url: string, userId: string) {
   const s = getSession(sessionId);
   if (viewerAccess(app, s, userId).mode !== "operate") throw new HttpError(403, "需要这个会话的操作授权");
+  if (s.kind === "device") throw new HttpError(400, "设备会话没有可导航的网址");
   if (s.kind !== "browser") throw new HttpError(400, "只有浏览器会话有地址");
   if (!/^https?:\/\//.test(url)) throw new HttpError(400, "网址要以 http:// 或 https:// 开头");
   if (s.guarded) await checkGuardedUrl(url);

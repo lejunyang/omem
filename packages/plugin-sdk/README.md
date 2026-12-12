@@ -29,6 +29,19 @@ server. Plugins in omem's data directory need not install this package: omem ser
 
 The plugin format: [docs/v2/plugins.md](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md).
 
+## 设备来源
+
+设备池可以接到 omem 的远程页。在 `plugin.yaml` 声明 `permissions: { deviceProvider: true }`，再在服务端调用 `api.deviceProvider(def)`。`DeviceProvider`、`DeviceOffer` 和 `DeviceLease` 从 `@omem-ai/plugin-sdk/server` 导入类型。隔离运行和进程内运行都支持。
+
+| 方法 | 约定 |
+| --- | --- |
+| `list(ctx)` | 返回当前用户可占用或已持有的设备。每项有 `key`、`label`，可带 `detail`、`held` 和 `expiresAt`。 |
+| `acquire(ctx, { key?, minutes? })` | 占用指定的一台，省略 `key` 时由来源选择。返回 `{ key, label, adb, expiresAt? }`。`adb` 可填无线调试的 `host:port`，也可填已连接设备的序列号。这台设备在调用前就由这个人占着时带上 `held: true`，宿主关会话时不会调 `release`。 |
+| `release(ctx, { key })` | 归还租约。会话关闭、设备掉线，或占用后启动失败时都会调用。 |
+| `renew(ctx, { key, minutes })` | 可选。续期后返回 `{ expiresAt? }`。有观众且已知到期时间时，宿主在到期前 1 分钟开始尝试续期，每次续 15 分钟。 |
+
+上下文带开会话的人和 `AbortSignal`。宿主最多等待 30 秒。写方法还带 `idempotencyKey`，可传给设备池的幂等接口。占用默认请求 15 分钟。时间用带时区的 ISO 8601 字符串。有租期的来源应在池里设好到期回收，覆盖宿主异常退出的情况。
+
 ## 上报事件转成 OTLP
 
 `toOtlp` 把事件批转成 OTLP/HTTP JSON，插件可以直接发给自己的监控。它不发请求、不保存状态，也不依赖 OpenTelemetry。
