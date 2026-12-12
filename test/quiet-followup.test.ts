@@ -85,7 +85,7 @@ describe("unresolved quiet runs", () => {
     await quiet(id, "unresolved");
     checkQuietFollowup(app, id);
     expect(listNotifications(app)).toHaveLength(0);
-    cancelWake(app, wake.id);
+    await cancelWake(app, wake.id, "owner");
     const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A" });
     run(app.db, `insert into listen_problems(id,context_id,chat_id,topic_id,title,state,recheck_at,run_id,created_at,updated_at)
       values('lp_test',?,'oc_watch','','打不开','open',?,?,datetime('now'),datetime('now'))`, watch.id, new Date(Date.now() + 3600_000).toISOString(), id);

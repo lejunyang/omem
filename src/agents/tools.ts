@@ -6095,11 +6095,11 @@ def({
   },
 });
 
-/** Where a wake-up set from this run goes back to, and who set it. */
-async function wakeOrigin(ctx: ToolContext, agent?: string): Promise<{ target: import("./wakes.ts").WakeTarget; setBy: { runId: string | null; agent: string } }> {
+const wakeUser = (ctx: ToolContext) => actingFor(ctx) ?? ctx.userId ?? runUser(ctx.app, ctx.runId);
+async function wakeOrigin(ctx: ToolContext, agent?: string): Promise<Pick<import("./wakes.ts").WakeInput, "target" | "setBy">> {
   const input = (ctx.runId ? getRun(ctx.app, ctx.runId).input : {}) as { conversationId?: string; threadId?: string; spec?: string };
   const conversationId = input.conversationId ?? input.threadId;
-  const setBy = { runId: ctx.runId, agent: input.spec ?? "助理" };
+  const setBy = { runId: ctx.runId, agent: input.spec ?? "助理", userId: wakeUser(ctx) };
   if (agent) {
     const spec = readAgentSpec(ctx.app, agent);
     if (spec.status !== "active") throw new HttpError(400, `档案 ${agent} 是草稿`);
@@ -6123,7 +6123,7 @@ const wakeOnMessage = z.object({
 
 /** A wake on a message is a temporary rule (rules page, “临时”): deleted when it fires (unless `once: false`) or expires. */
 async function wakeOnMessageRule(ctx: ToolContext, note: string, agent: string | undefined, m: z.infer<typeof wakeOnMessage>) {
-  if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的助理和 Agent 能设消息唤醒");
+  if (wakeUser(ctx) !== OWNER) throw new HttpError(403, "只有本人的助理和 Agent 能设消息唤醒");
   if (!m.contains && !m.from && !m.mentions_owner) throw new HttpError(400, "至少给一个条件：contains、from 或 mentions_owner");
   const { checkPending, wakeTime } = await import("./wakes.ts");
   const { saveRule } = await import("../rules/store.ts");
@@ -6180,7 +6180,7 @@ def({
     const { scheduleWake, wakeTime, scheduleRoundWake } = await import("./wakes.ts");
     if (a.on_run_end) {
       const id = a.on_run_end.run_id;
-      if (!canReadRun(ctx.app, ctx.userId ?? OWNER, id)) throw new HttpError(404, "没有可读的这个编码轮次");
+      if (!canReadRun(ctx.app, wakeUser(ctx), id)) throw new HttpError(404, "没有可读的这个编码轮次");
       const code = getRun(ctx.app, id);
       for (const space of [code.spaceId, ...((code.input.repos as string[] | undefined) ?? [])]) if (space) inScope(ctx, space, "运行");
       const { target, setBy } = await wakeOrigin(ctx, a.agent);
@@ -6224,12 +6224,12 @@ def({
   handler: async (ctx, a) => {
     const { cancelWake, pendingWakes } = await import("./wakes.ts");
     if (a.id) {
-      cancelWake(ctx.app, a.id);
+      await cancelWake(ctx.app, a.id, wakeUser(ctx));
       return `已取消 ${a.id}`;
     }
     const input = (ctx.runId ? getRun(ctx.app, ctx.runId).input : {}) as { conversationId?: string; threadId?: string; spec?: string };
     const conversationId = input.conversationId ?? input.threadId;
-    const list = pendingWakes(ctx.app, conversationId ? { conversationId } : input.spec ? { spec: input.spec } : {});
+    const list = pendingWakes(ctx.app, { userId: wakeUser(ctx), ...(conversationId ? { conversationId } : { spec: input.spec }) });
     return list.length ? list.map((w) => `- ${w.id} [${w.kind === "timed" ? "定时" : "消息"}] ${w.detail}${w.expiresAt ? `（${localStamp(w.expiresAt, ctx.app.config.timezone)} 失效）` : ""}：${truncate(w.note, 120)}`).join("\n") : "没有待触发的唤醒";
   },
 });

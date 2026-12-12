@@ -3490,7 +3490,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return { ended: (await import("../mentions/reply-ladder.ts")).endReplyRest(app, "lark", kind) };
   });
   // Wake-ups agents set for themselves: timed (queued runs) and on a message (temporary rules).
-  server.get("/api/wakes", async () => (await import("../agents/wakes.ts")).pendingWakes(app));
+  server.get("/api/wakes", async req => (await import("../agents/wakes.ts")).pendingWakes(app, isOwner(app, who(req)) ? {} : { userId: who(req) }));
   // Groups being watched (set_chat_watch): listed with the wake-ups, can be stopped.
   server.get("/api/watches", async (req) => (who(req) === OWNER ? (await import("../channels/lark-watch.ts")).listWatches(app) : []));
   server.delete("/api/watches/:chatId", async (req) => {
@@ -3499,7 +3499,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return { ok: true };
   });
   server.delete("/api/wakes/:id", async (req) => {
-    (await import("../agents/wakes.ts")).cancelWake(app, (req.params as { id: string }).id);
+    await (await import("../agents/wakes.ts")).cancelWake(app, (req.params as { id: string }).id, who(req));
     return { ok: true };
   });
   server.get("/api/rules/:id", async (req) => {

@@ -1,9 +1,11 @@
 import type { App } from "../core/app.ts";
+import { can, isOwner } from "../auth/permissions.ts";
 import { all, one, run as exec, withinTx } from "../core/db.ts";
+import { activeUser, canWrite, findUser, OWNER, personalSpaceId, turnSpaceFor } from "../core/users.ts";
 import { HttpError, now, truncate, localStamp } from "../core/util.ts";
-import { addMessage, findThread } from "./threads.ts";
+import { addMessage, findThread, guestSender, messagesById } from "./threads.ts";
 import { homeFor } from "./home.ts";
-import { cancelRun, createRun, getRun, queuedInLane, registerHandler, updateQueuedRun } from "./runs.ts";
+import { cancelRun, createRun, getRun, queuedInLane, registerHandler, runUser, updateQueuedRun } from "./runs.ts";
 
 /**
  * Wake-ups an agent sets for itself or for another agent: "look again in 20 minutes", "when someone
@@ -14,7 +16,7 @@ import { cancelRun, createRun, getRun, queuedInLane, registerHandler, updateQueu
  */
 export type WakeTarget = { conversationId?: string; spec?: string; resumeRunId?: string };
 export type WakeInput = {
-  note: string; target: WakeTarget; setBy: { runId: string | null; agent: string }; setAt: string; skipIfOwnerSpoke?: boolean; onRunEnd?: { runId: string; purpose: string; expiresAt: string };
+  note: string; target: WakeTarget; setBy: { runId: string | null; agent: string; userId?: string }; setAt: string; skipIfOwnerSpoke?: boolean; onRunEnd?: { runId: string; purpose: string; expiresAt: string };
   /** A run_agent report handed back to the conversation's assistant (returnChildReport): skipped when the turn that handed it out read it. */
   childReport?: { runId: string; parentId: string | null; agent?: string; head?: string; report?: string };
 };
@@ -32,13 +34,17 @@ export function wakeTime(when: string, from = Date.now()) {
   return new Date(t).toISOString();
 }
 
-/** Who set it, to count the pending ones: a conversation, else an agent profile. */
+// A rule may be working for someone other than its original caller. Resolve this when
+// scheduling, while that choice is still live. Older wake-ups have only a run id.
+const setter = (app: App, by: WakeInput["setBy"]) => by.userId ?? runUser(app, by.runId);
+/** Within one person's wake-ups, count by conversation or by profile. */
 const ownerKey = (t: WakeTarget, setBy: WakeInput["setBy"]) => t.conversationId ?? `${t.spec ?? setBy.agent}`;
 
 export type PendingWake = { id: string; kind: "timed" | "event"; note: string; at: string | null; expiresAt: string | null; target: WakeTarget; setBy: WakeInput["setBy"]; detail: string };
 
-export function pendingWakes(app: App, opts: { conversationId?: string; spec?: string } = {}): PendingWake[] {
-  const timed = all<{ id: string; input: string; not_before: string | null }>(app.db, "select id, input, not_before from runs where kind = 'wake' and status = 'queued' and json_extract(input,'$.supervisorTimer') is null order by not_before").map((r) => {
+export function pendingWakes(app: App, opts: { userId?: string; conversationId?: string; spec?: string } = {}): PendingWake[] {
+  const queued = all<{ id: string; user_id: string | null; input: string; not_before: string | null }>(app.db, "select id, user_id, input, not_before from runs where kind = 'wake' and status = 'queued' and json_extract(input,'$.supervisorTimer') is null order by not_before");
+  const timed = queued.filter(r => opts.userId === undefined || (r.user_id ?? runUser(app, r.id)) === opts.userId).map((r) => {
     const w = JSON.parse(r.input) as WakeInput;
     return w.onRunEnd
       ? { id: r.id, kind: "event" as const, note: w.note, at: null, expiresAt: w.onRunEnd.expiresAt, target: w.target, setBy: w.setBy, detail: `编码轮次 ${w.onRunEnd.runId} 结束` }
@@ -49,19 +55,20 @@ export function pendingWakes(app: App, opts: { conversationId?: string; spec?: s
     const a = (JSON.parse(r.actions) as { type: string; target?: WakeTarget; note?: string }[]).find((x) => x.type === "wake");
     return { id: r.id, kind: "event" as const, note: a?.note ?? r.description, at: null, expiresAt: t.expiresAt, target: a?.target ?? {}, setBy: t.setBy, detail: t.watch };
   });
-  return [...timed, ...events].filter((w) => (!opts.conversationId || w.target.conversationId === opts.conversationId) && (!opts.spec || w.target.spec === opts.spec));
+  const visible = opts.userId === undefined ? events : events.filter(w => setter(app, w.setBy) === opts.userId);
+  return [...timed, ...visible].filter((w) => (!opts.conversationId || w.target.conversationId === opts.conversationId) && (!opts.spec || w.target.spec === opts.spec));
 }
 
 export function checkPending(app: App, target: WakeTarget, setBy: WakeInput["setBy"]) {
   const key = ownerKey(target, setBy);
-  const n = pendingWakes(app).filter((w) => ownerKey(w.target, w.setBy) === key).length;
+  const n = pendingWakes(app, { userId: setter(app, setBy) }).filter((w) => ownerKey(w.target, w.setBy) === key).length;
   if (n >= MAX_PENDING) throw new HttpError(400, `已经有 ${n} 个没触发的唤醒了（上限 ${MAX_PENDING}）：先用 cancel_wake 取消不需要的`);
 }
 
 export function scheduleWake(app: App, input: Omit<WakeInput, "setAt"> & { at: string }) {
   checkPending(app, input.target, input.setBy);
   const w: WakeInput = { note: input.note, target: input.target, setBy: input.setBy, setAt: now(), ...(input.skipIfOwnerSpoke ? { skipIfOwnerSpoke: true } : {}) };
-  return createRun(app, { kind: "wake", title: truncate(`唤醒：${input.note.replace(/\s+/g, " ")}`, 80), input: w, notBefore: input.at, parentId: input.setBy.runId });
+  return createRun(app, { kind: "wake", userId: setter(app, input.setBy), title: truncate(`唤醒：${input.note.replace(/\s+/g, " ")}`, 80), input: w, notBefore: input.at, parentId: input.setBy.runId });
 }
 
 export function scheduleRoundWake(app: App, input: Omit<WakeInput, "setAt" | "onRunEnd">, runId: string, purpose?: string) {
@@ -70,32 +77,38 @@ export function scheduleRoundWake(app: App, input: Omit<WakeInput, "setAt" | "on
     if (code.kind !== "code") throw new HttpError(400, "on_run_end.run_id 要写这一次编码轮次的运行 id，不写交办会话 id");
     const key = (purpose ?? input.note).trim().replace(/\s+/g, " ");
     if (!key) throw new HttpError(400, "要写清醒来后做什么");
-    const existing = one<{ id: string }>(app.db, `select id from runs where kind = 'wake' and status = 'queued'
+    const userId = setter(app, input.setBy);
+    const existing = all<{ id: string }>(app.db, `select id from runs where kind = 'wake' and status = 'queued'
       and json_extract(input, '$.onRunEnd.runId') = ? and json_extract(input, '$.onRunEnd.purpose') = ?
       and coalesce(json_extract(input, '$.target.conversationId'), '') = ? and coalesce(json_extract(input, '$.target.spec'), '') = ?
-      and json_extract(input, '$.onRunEnd.expiresAt') > ? limit 1`, runId, key, input.target.conversationId ?? "", input.target.spec ?? "", now());
+      and json_extract(input, '$.onRunEnd.expiresAt') > ?`, runId, key, input.target.conversationId ?? "", input.target.spec ?? "", now())
+      .find(r => runUser(app, r.id) === userId);
     if (existing) return { id: existing.id, existing: true };
     checkPending(app, input.target, input.setBy);
     const w: WakeInput = { ...input, setAt: now(), onRunEnd: { runId, purpose: key, expiresAt: new Date(Date.now() + MAX_DAYS * 86400_000).toISOString() } };
-    const r = createRun(app, { kind: "wake", title: truncate(`唤醒：${input.note.replace(/\s+/g, " ")}`, 80), input: w, parentId: input.setBy.runId });
+    const r = createRun(app, { kind: "wake", userId, title: truncate(`唤醒：${input.note.replace(/\s+/g, " ")}`, 80), input: w, parentId: input.setBy.runId });
     return { id: r.id, existing: false };
   });
 }
 
-export function cancelWake(app: App, id: string) {
+export async function cancelWake(app: App, id: string, userId: string) {
+  if (!isOwner(app, userId) && !pendingWakes(app, { userId }).some(w => w.id === id)) throw new HttpError(404, "没有这个唤醒");
   if (id.startsWith("rule")) {
     const r = one<{ temporary: string | null }>(app.db, "select temporary from rules where id = ?", id);
     if (!r?.temporary) throw new HttpError(404, "没有这个唤醒");
-    void import("../rules/store.ts").then((m) => m.deleteRule(app, id));
+    (await import("../rules/store.ts")).deleteRule(app, id);
     return;
   }
   const r = getRun(app, id);
-  if (r.kind !== "wake") throw new HttpError(404, "没有这个唤醒");
+  if (r.kind !== "wake" || r.input.supervisorTimer) throw new HttpError(404, "没有这个唤醒");
   if (r.status === "queued") cancelRun(app, id);
 }
 
-function ownerSpokeSince(app: App, conversationId: string, since: string) {
-  return !!one(app.db, "select 1 from messages where conversation_id = ? and role = 'user' and created_at > ? and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null", conversationId, since);
+function userSpokeSince(app: App, conversationId: string, since: string, userId: string) {
+  // User messages carry their sender in meta, except the original instance user's messages.
+  return !!one(app.db, `select 1 from messages where conversation_id=? and role='user' and created_at>?
+    and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null
+    and coalesce(json_extract(meta, '$.userId'), ?) = ? limit 1`, conversationId, since, OWNER, userId);
 }
 
 /**
@@ -104,51 +117,66 @@ function ownerSpokeSince(app: App, conversationId: string, since: string) {
  * it set the wake for itself, reporting to the conversation it was set from.
  */
 export function fireWake(app: App, w: WakeInput, trigger?: string): { runId?: string; skipped?: string } {
+  return deliverWake(app, w, setter(app, w.setBy), trigger);
+}
+
+function deliverWake(app: App, w: WakeInput, userId: string, trigger?: string): { runId?: string; skipped?: string } {
+  if (!activeUser(findUser(app, userId))) return { skipped: "设定唤醒的用户已停用" };
   const situation = w.target.conversationId && one<{ status: string; window_until: string; closing_run: string | null }>(app.db, "select status,window_until,closing_run from situation_instances where conversation_id=?", w.target.conversationId);
   if (situation && (situation.status !== "active" || situation.closing_run || situation.window_until <= now())) return { skipped: "这一次跟进的窗口已结束" };
   // Set where the work was then; the owner may have carried it on elsewhere since (agents/home.ts).
   const target = w.target.conversationId && !situation ? { ...w.target, conversationId: homeFor(app, w.setBy.runId, w.target.conversationId, w.setAt) } : w.target;
-  if (target.conversationId && w.skipIfOwnerSpoke && ownerSpokeSince(app, target.conversationId, w.setAt)) return { skipped: "本人之后已经说过话" };
+  const thread = target.conversationId ? findThread(app, target.conversationId) : null;
+  if (target.conversationId && !thread) return { skipped: "会话已不存在" };
+  if (thread?.channel === "web" && thread.userId !== userId && !canWrite(app, userId, thread.spaceId)) return { skipped: "已无权在这个会话中发消息" };
+  if (thread && w.skipIfOwnerSpoke && userSpokeSince(app, thread.id, w.setAt, userId)) return { skipped: "本人之后已经说过话" };
   const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
   const body = w.childReport ? w.note : `${w.setBy.agent} 在 ${stamp(w.setAt)} 设的唤醒，现在（${stamp(now())}）到了${trigger ? `；触发它的事件：${trigger}` : ""}。备注：${w.note}`;
   if (!target.spec) {
-    const conversationId = target.conversationId!;
-    if (!findThread(app, conversationId)) return { skipped: "会话已不存在" };
+    if (!thread) return { skipped: "会话已不存在" };
+    const conversationId = thread.id;
     const handed = w.childReport?.report !== undefined ? w.childReport : null;
     const messageId = handed
-      ? addMessage(app, conversationId, "assistant", handed.report!, null, { wake: { note: handed.head ?? "", setAt: w.setAt, trigger: trigger ?? null, report: { agent: handed.agent ?? w.setBy.agent, runId: handed.runId } }, record: true })
-      : addMessage(app, conversationId, "assistant", body, null, { wake: { note: w.note, setAt: w.setAt, trigger: trigger ?? null }, record: true });
+      ? addMessage(app, conversationId, "assistant", handed.report!, null, { userId, wake: { note: handed.head ?? "", setAt: w.setAt, trigger: trigger ?? null, report: { agent: handed.agent ?? w.setBy.agent, runId: handed.runId } }, record: true })
+      : addMessage(app, conversationId, "assistant", body, null, { userId, wake: { note: w.note, setAt: w.setAt, trigger: trigger ?? null }, record: true });
     // A turn still running there takes the note at once when its agent takes words mid-turn, else at
     // its next tool call (steer.ts); the queued turn is only for when it ends first.
     const steer = () => void import("./sessions.ts").then((m) => m.steerLiveTurn(app, conversationId)).catch((e) => console.warn("[omem] 唤醒交给进行中的一轮失败：", (e as Error).message));
     const waiting = queuedInLane(app, conversationId, "ask");
-    if (waiting) {
-      const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];
-      if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, wake: true } })) { steer(); return { runId: waiting.id }; }
+    const spaceId = turnSpaceFor(app, userId, thread.spaceId);
+    const bind = (id: string) => {
+      exec(app.db, "update messages set run_id = ? where id = ?", id, messageId);
+      steer();
+      return { runId: id };
+    };
+    if (waiting && waiting.spaceId === spaceId && runUser(app, waiting.id) === userId
+      && (waiting.input.userId ?? userId) === userId && waiting.input.conversationId === conversationId
+      && !waiting.input.itemStepApproval && !waiting.input.passedOn && !waiting.input.turnAi && !waiting.input.aiLoginWait) {
+      const ids = (waiting.input.messageIds as string[] | undefined) ?? (typeof waiting.input.messageId === "string" ? [waiting.input.messageId] : []);
+      if (guestSender(messagesById(app, conversationId, ids)) === undefined
+        && updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...ids, messageId], wake: true } })) return bind(waiting.id);
     }
     const r = createRun(app, {
       kind: "ask",
-      spaceId: findThread(app, conversationId)!.spaceId,
+      spaceId, userId,
       title: truncate(`唤醒：${w.note.replace(/\s+/g, " ")}`, 60),
-      input: { conversationId, messageIds: [messageId], wake: true },
+      input: { conversationId, userId, messageIds: [messageId], wake: true },
       lane: conversationId,
       parentId: w.setBy.runId,
     });
-    exec(app.db, "update messages set run_id = ? where id = ?", r.id, messageId);
-    steer();
-    return { runId: r.id };
+    return bind(r.id);
   }
-  const origin = target.resumeRunId ? getRun(app, target.resumeRunId) : null;
+  const origin = target.resumeRunId && target.resumeRunId === w.setBy.runId ? getRun(app, target.resumeRunId) : null;
   const originInput = (origin?.input ?? {}) as { spec?: string; lark?: unknown; replyAt?: unknown; silent?: unknown; rule?: unknown; assistantScope?: unknown; denyTools?: unknown; execution?: unknown; fullAccess?: unknown };
   // Only a profile continuing its own run inherits that run's delivery scope.
   // Delegating a wake to another profile does not grant it the caller's channel permissions.
-  const ownRun = originInput.spec === target.spec;
-  const userId = ownRun && origin ? one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", origin.id)?.user_id : null;
+  const ownRun = origin && originInput.spec === target.spec && runUser(app, origin.id) === userId;
+  if (ownRun && origin.spaceId && !can(app, userId, "space.read", origin.spaceId)) return { skipped: "已无权读取原运行的空间" };
   const prev = ownRun ? (origin?.output as { sessionId?: string } | undefined)?.sessionId : undefined;
   const delivery = ownRun ? Object.fromEntries(["lark", "replyAt", "silent", "rule", "assistantScope", "denyTools", "execution", "fullAccess"].filter(k => k in originInput).map(k => [k, originInput[k as keyof typeof originInput]])) : {};
   const r = createRun(app, {
     kind: "agent",
-    spaceId: ownRun ? origin?.spaceId ?? "personal" : "personal",
+    spaceId: ownRun && origin.spaceId ? origin.spaceId : personalSpaceId(userId),
     title: truncate(`${target.spec}（唤醒）：${w.note.replace(/\s+/g, " ")}`, 80),
     input: {
       spec: target.spec,
@@ -159,7 +187,7 @@ export function fireWake(app: App, w: WakeInput, trigger?: string): { runId?: st
       ...(prev ? { resumeSessionId: prev } : {}),
     },
     parentId: w.setBy.runId,
-    ...(userId ? { userId } : {}),
+    userId,
   });
   return { runId: r.id };
 }
@@ -187,7 +215,7 @@ export function returnChildReport(app: App, child: { id: string; parentId: strin
     childReport: { runId: child.id, parentId, agent, head, report },
     ...(parentLive ? { onRunEnd: { runId: parentId!, purpose: `report:${child.id}`, expiresAt: new Date(Date.now() + 86400_000).toISOString() } } : {}),
   };
-  return createRun(app, { kind: "wake", title: truncate(`交回报告：${agent}`, 80), input: w, parentId: child.id });
+  return createRun(app, { kind: "wake", userId: runUser(app, child.id), title: truncate(`交回报告：${agent}`, 80), input: w, parentId: child.id });
 }
 
 /** The turn that handed a run_agent out read its report (read_run, directly or through omem_call) after it was done. */
@@ -205,7 +233,7 @@ registerHandler("wake", async (ctx) => {
   if (w.childReport?.parentId && reportReadBy(ctx.app, w.childReport.parentId, w.childReport.runId))
     return { quiet: true, summary: `没有唤醒：交办它的那一轮（${w.childReport.parentId}）已经读过这份报告` };
   const code = w.onRunEnd && one<{ id: string; status: string }>(ctx.app.db, "select id, status from runs where id = ? and finished_at <= ? and status in ('done','failed','cancelled')", w.onRunEnd.runId, w.onRunEnd.expiresAt);
-  const r = w.onRunEnd && !code ? { skipped: "等待编码轮次结束已到期" } : fireWake(ctx.app, w, code && !w.childReport ? `编码轮次 ${code.id} 已结束（${code.status}）` : undefined);
+  const r = w.onRunEnd && !code ? { skipped: "等待编码轮次结束已到期" } : deliverWake(ctx.app, w, runUser(ctx.app, ctx.run.id), code && !w.childReport ? `编码轮次 ${code.id} 已结束（${code.status}）` : undefined);
   // Bookkeeping: the turn it starts is listed on its own.
   return { quiet: true, summary: r.skipped ? `没有唤醒：${r.skipped}` : `已唤醒，运行 ${r.runId}`, runId: r.runId };
 });
