@@ -2,7 +2,7 @@
 import { createSSRApp } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { afterEach, expect, it, vi } from "vitest";
-import AsksBackfillSettings from "../web/src/components/AsksBackfillSettings.vue";
+import AsksBackfillSettings from "../web/src/modules/search/components/AsksBackfillSettings.vue";
 
 vi.mock("vue", async original => {
   const vue = await original<typeof import("vue")>();
@@ -12,9 +12,9 @@ const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock("../web/src/api.ts", () => ({ get, put }));
 vi.mock("../web/src/lib/caps.ts", () => ({ hasPerm: () => true, settingsCard: () => ({ view: true, edit: true }) }));
 vi.mock("../web/src/store.ts", () => ({ fmtTime: (s: string) => s, relTime: (s: string) => s, toast: vi.fn() }));
-vi.mock("../web/src/components/HelpText.vue", () => ({ default: { render: () => null } }));
+vi.mock("../web/src/ui/HelpText.vue", () => ({ default: { render: () => null } }));
 // The web client uses bundler resolution; the root test project uses NodeNext.
-const { loadAsks, saveMemoryAsks, savePageAsks } = await import("../web/src/lib/" + "asks.ts");
+const { loadAsks, saveMemoryAsks, savePageAsks } = await import("../web/src/modules/search/lib/" + "asks.ts");
 afterEach(() => { get.mockReset(); put.mockReset(); });
 
 it("saves only questions to dedicated URLs and uses the server's normalized response", async () => {

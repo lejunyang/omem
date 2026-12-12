@@ -2,9 +2,9 @@
 import { computed, ref, watch } from "vue";
 import { put } from "../../../api";
 import { gateStages, gatesFor, orphanChecks, putCheck, type FlowCheck, type GateOption, type PendingCheck, type PluginNames, type UnavailableCheck, pluginOf } from "../lib/flow-hooks";
-import HelpText from "../../../components/HelpText.vue";
-import UiCheckbox from "../../../components/UiCheckbox.vue";
-import UiSelect from "../../../components/UiSelect.vue";
+import HelpText from "../../../ui/HelpText.vue";
+import UiCheckbox from "../../../ui/UiCheckbox.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
  * 完成前的检查 of one flow (`PUT /api/flows/:id/checks`): the plugins' checks this flow may use, each

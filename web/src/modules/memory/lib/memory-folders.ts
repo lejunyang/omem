@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
 import { del, get, patch, post, type Memory, type MemoryFolder } from "../../../api";
-import type { FolderSelection } from "../../../components/MemoryFolderTree.vue";
+import type { FolderSelection } from "../components/MemoryFolderTree.vue";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { state, toast } from "../../../store";
 import type { Ref } from "vue";

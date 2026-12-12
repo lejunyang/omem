@@ -1,5 +1,5 @@
 import { state } from "../../../store";
-import { declaredLine, type PluginTelemetry as PluginTelemetryState, type TelemetryDeclared } from "../../../lib/telemetry";
+import { declaredLine, type PluginTelemetry as PluginTelemetryState, type TelemetryDeclared } from "./telemetry";
 
 /**
  * Settings → 插件 (docs/v2/plugins.md): installing someone else's plugin (an npm package or a GitHub tag),

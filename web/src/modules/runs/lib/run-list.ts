@@ -3,8 +3,8 @@ import { idQuery } from "../../../../../src/core/id-query";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, onServerResync, post, type Run, type RunEvent } from "../../../api";
 import { pageParam } from "../../../lib/route";
-import type { CloudArtifact } from "../../../lib/run-cloud";
-import { modelLabel } from "../../../lib/model-names";
+import type { CloudArtifact } from "./run-cloud";
+import { modelLabel } from "../../agent/lib/model-names";
 import { runKindLabel, state, toast } from "../../../store";
 import { promptDialog } from "../../../lib/dialog";
 

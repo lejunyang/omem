@@ -4,10 +4,10 @@ import { get, post } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
 import { PROPOSAL_KIND, proposalCompare, proposalFile, udPath, type Spec, type SpecProposal } from "../lib/uidesign";
 import { relTime, state, toast } from "../../../store";
-import ChangeBlocks from "../../../components/ChangeBlocks.vue";
-import RichText from "../../../components/RichText.vue";
-import Skeleton from "../../../components/Skeleton.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
+import ChangeBlocks from "../../../ui/diff/ChangeBlocks.vue";
+import RichText from "../../../ui/RichText.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
  * The proposals on a spec (docs/v2/ui-design.md §4.1): what each changes, the new content against the

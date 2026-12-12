@@ -1,5 +1,5 @@
-import type { Condition } from "../../../components/RuleConditions.vue";
-import type { FirstLookFields as FirstLook } from "../../../lib/first-look";
+import type { Condition } from "../components/RuleConditions.vue";
+import type { FirstLookFields as FirstLook } from "./first-look";
 
 /**
  * Rules: "when this happens, have this done" (docs/v2/rules.md). The owner's words are the rule;

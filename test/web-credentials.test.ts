@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canCancel, coverage, credAnchor, expiryText, lendCandidates, lendingNote, lentTo, needsAction, overviewLines, settled, sharingBody, sharingSaved, sharingText, stateLabel, stateTone, suppliedBy,
   type CredentialOverview,
-} from "../web/src/lib/credentials.ts";
+} from "../web/src/modules/agent/lib/security/credentials.ts";
 
 const now = Date.UTC(2026, 10, 22, 8);
 const H = 3600_000, D = 24 * H;

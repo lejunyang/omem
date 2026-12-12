@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endedMessage, endedText, expiryLabel, fromCandidates, grantCandidates, isEnded, modesFor } from "../web/src/lib/remote-grants.ts";
+import { endedMessage, endedText, expiryLabel, fromCandidates, grantCandidates, isEnded, modesFor } from "../web/src/modules/remote/lib/remote-grants.ts";
 
 describe("handing a remote session to a member (web/src/lib/remote-grants.ts)", () => {
   it("offers only active members with a remote capability, not yet given this session", () => {

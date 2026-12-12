@@ -8,8 +8,8 @@ import { doneOf, pluginOf, readStages, stagePluginParts, summarySignal, type Flo
 import FlowChecks from "../components/FlowChecks.vue";
 import FlowStageHooks from "../components/FlowStageHooks.vue";
 import FlowTabs from "../components/FlowTabs.vue";
-import Icon from "../../../components/Icon.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import { state, toast } from "../../../store";
 
 /**

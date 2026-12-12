@@ -6,7 +6,7 @@ import { commitLibrary } from "../src/core/git.ts";
 import { spaceDir } from "../src/core/spaces.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../src/wiki/store.ts";
-import { ancestors, defaultOpen, flattenNav } from "../web/src/lib/wikiTree.ts";
+import { ancestors, defaultOpen, flattenNav } from "../web/src/modules/wiki/lib/wikiTree.ts";
 import { testApp } from "./helpers.ts";
 
 const page = (app: ReturnType<typeof testApp>, slug: string, title: string, body = "正文", extra: Record<string, unknown> = {}) =>

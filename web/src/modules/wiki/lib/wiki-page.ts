@@ -1,12 +1,12 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, post, type Run } from "../../../api";
-import type { StalePage, Upkeep } from "../../../components/WikiAttention.vue";
-import WikiTree from "../../../components/WikiTree.vue";
-import type { CheckRecord } from "../../../components/WikiChecks.vue";
-import type { WikiQuestion } from "../../../components/WikiQuestions.vue";
+import type { StalePage, Upkeep } from "../components/WikiAttention.vue";
+import WikiTree from "../components/WikiTree.vue";
+import type { CheckRecord } from "../components/WikiChecks.vue";
+import type { WikiQuestion } from "../components/WikiQuestions.vue";
 import { promptDialog } from "../../../lib/dialog";
-import type { NavNode } from "../../../lib/wikiTree";
+import type { NavNode } from "./wikiTree";
 import { state, toast } from "../../../store";
 
 export function useWikiPage() {

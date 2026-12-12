@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { findAgentSpec } from "../src/agents/specs.ts";
@@ -157,12 +157,12 @@ describe("voice for plugin pages", () => {
 
   it("speaking has no page or role of its own in omem any more", () => {
     const root = join(import.meta.dirname, "..");
-    expect(existsSync(join(root, "web/src/views/Speaking.vue"))).toBe(false);
+    expect(readdirSync(join(root, "web/src"), { recursive: true, encoding: "utf8" }).some(f => /(?:^|[\\/])views[\\/]Speaking\.vue$/.test(f))).toBe(false);
     expect(readFileSync(join(root, "web/src/main.ts"), "utf8")).not.toMatch(/\/speaking/);
     expect(readFileSync(join(root, "web/src/App.vue"), "utf8")).not.toMatch(/\/speaking|addSpeakingPage/);
     expect((roleNames as readonly string[]).includes("speaking-coach")).toBe(false);
     expect(readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).some(f => /[\\\/]roles[\\\/]speaking-coach\.md$/.test(f))).toBe(false);
     // The shell keeps the voice session's secret from the page: it does not forward voice/… for it.
-    expect(readFileSync(join(root, "web/src/views/Plugin.vue"), "utf8")).toMatch(/\/\^voice\\\/\/\.test\(path\)/);
+    expect(readFileSync(join(root, "web/src/modules/plugins/views/Plugin.vue"), "utf8")).toMatch(/\/\^voice\\\/\/\.test\(path\)/);
   });
 });

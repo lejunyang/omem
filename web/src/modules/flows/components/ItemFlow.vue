@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { modelLabel } from "../../../lib/model-names";
+import { modelLabel } from "../../agent/lib/model-names";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, onServerEvent, onServerResync, patch, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { actorWords, aiName, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, personRef, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import FlowStagePlugin from "./FlowStagePlugin.vue";
-import ItemStudy from "../../../components/ItemStudy.vue";
-import PluginSlots from "../../../components/PluginSlots.vue";
-import RankBars from "../../../components/charts/RankBars.vue";
-import RunArtifacts from "../../../components/RunArtifacts.vue";
+import ItemStudy from "../../studies/components/ItemStudy.vue";
+import PluginSlots from "../../plugins/components/PluginSlots.vue";
+import RankBars from "../../../ui/charts/RankBars.vue";
+import RunArtifacts from "../../runs/components/RunArtifacts.vue";
 import { refAction } from "../../../lib/refs";
 import { fmtTime, relTime, state } from "../../../store";
-import Markdown from "../../../components/Markdown.vue";
-import Skeleton from "../../../components/Skeleton.vue";
-import UiSelect from "../../../components/UiSelect.vue";
+import Markdown from "../../../ui/Markdown.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
 
 /** `carrier`: whose item it is, when not the reader's (an observer, another member): their turn reads “等 小王”, and what only they decide is not shown. */
 const props = withDefaults(defineProps<{ itemId: string; editable?: boolean; carrier?: string | null }>(), { editable: true, carrier: null });

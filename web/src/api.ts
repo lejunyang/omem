@@ -14,7 +14,7 @@ export class ApiError extends Error {
 import { promptDialog } from "./lib/dialog";
 import { browserPage, createLive, type LiveSource } from "./lib/live";
 import type { Tone, UiField, ViewComponent } from "@omem-ai/plugin-sdk/blocks";
-import { modelLabel } from "./lib/model-names";
+import { modelLabel } from "./modules/agent/lib/model-names";
 export type { Report as InsightsReport, Metric as InsightMetric, RecordRef as InsightRecord, Breakdown as InsightBreakdown, BreakdownRecord as InsightBreakdownRecord } from "../../src/loops/insights/types";
 export type { UiField, ViewComponent };
 

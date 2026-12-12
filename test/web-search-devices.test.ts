@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   embeddingDraft, embeddingPatch, embeddingProblem, embeddingStatusLine, isModelChange, modelChangeMessage, rerankDraft, rerankPatch,
   rerankProblem, rerankScoresText, sameValue, spacesLine, type EmbeddingStatus,
-} from "../web/src/lib/search-settings.ts";
-import { effectiveText, levelOf, withSource } from "../web/src/lib/accept-work.ts";
-import { accessText, lateText, placeLabel, remoteHref, whoLabel } from "../web/src/lib/progress.ts";
+} from "../web/src/modules/search/lib/search-settings.ts";
+import { effectiveText, levelOf, withSource } from "../web/src/modules/peers/lib/accept-work.ts";
+import { accessText, lateText, placeLabel, remoteHref, whoLabel } from "../web/src/modules/runs/lib/progress.ts";
 
 describe("the vector and rerank cards (web/src/lib/search-settings.ts)", () => {
   it("reads a cloud configuration into a draft and writes the same back", () => {

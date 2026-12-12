@@ -5,7 +5,7 @@
  * links for a scene. Nothing here talks to the server.
  */
 import type { ComponentEntry, Finding, Pattern, RuleException, RuleSetting, Spec, Tokens } from "../../../../../src/loops/uidesign/types";
-import type { ChangeBlock, ChangeFile } from "../../../components/ChangeBlocks.vue";
+import type { ChangeBlock, ChangeFile } from "../../../ui/diff/ChangeBlocks.vue";
 
 export type { ComponentEntry, Pattern, RuleException, RuleSetting, Spec, Tokens };
 

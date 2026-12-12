@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import Skeleton from "../components/Skeleton.vue";
+import Skeleton from "../ui/Skeleton.vue";
 import MessageAction from "./MessageAction.vue";
 
 /**

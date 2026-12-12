@@ -2,7 +2,7 @@
 import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import PluginSettings from "../web/src/components/PluginSettings.vue";
+import PluginSettings from "../web/src/modules/plugins/components/PluginSettings.vue";
 
 vi.mock("vue", async importOriginal => {
   const vue = await importOriginal<typeof import("vue")>();

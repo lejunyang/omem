@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { authUrl, get, onServerEvent } from "../../../api";
-import Icon from "../../../components/Icon.vue";
-import Markdown from "../../../components/Markdown.vue";
-import RichText from "../../../components/RichText.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Markdown from "../../../ui/Markdown.vue";
+import RichText from "../../../ui/RichText.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
-import VirtualList from "../../../components/VirtualList.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 import { plainLine } from "../../../lib/plain";
 import { pageParam } from "../../../lib/route";
 import { BRIEF_STATUS, COVERED, durationText, udPath, udSpaces, type BriefStatus, type UiBrief } from "../lib/uidesign";

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import Skeleton from "../../../web/src/components/Skeleton.vue";
+import Skeleton from "../../../web/src/ui/Skeleton.vue";
 import { SKILL_LABEL, type Snapshot } from "./types";
 
 /** Levels, the last 14 days and what to work on, from english_snapshot. */

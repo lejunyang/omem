@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chainEmpty, chainRoute, chainSummary, connected, type ChainEntry } from "../web/src/lib/chain.ts";
+import { chainEmpty, chainRoute, chainSummary, connected, type ChainEntry } from "../web/src/modules/items/lib/chain.ts";
 
 const e = (key: string, links: string[] = []): ChainEntry => ({ key, kind: key.split(":")[0] as ChainEntry["kind"], title: key, status: "", cls: "", now: "", href: "", links });
 

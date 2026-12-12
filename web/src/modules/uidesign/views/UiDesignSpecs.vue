@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { get, onServerEvent } from "../../../api";
-import Icon from "../../../components/Icon.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
 import UiDesignSpec from "../components/UiDesignSpec.vue";
 import { pageParam } from "../../../lib/route";

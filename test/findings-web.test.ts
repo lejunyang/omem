@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatIdOf, findingTone, FINDING_KIND_LABEL, peopleLine, withRefs } from "../web/src/lib/findings.ts";
+import { chatIdOf, findingTone, FINDING_KIND_LABEL, peopleLine, withRefs } from "../web/src/modules/profiles/lib/findings.ts";
 
 describe("web/src/lib/findings", () => {
   it("finds the chat of a captured chat source, a month of its history too", () => {

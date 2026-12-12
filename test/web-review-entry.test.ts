@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { followMe, type Me } from "../web/src/lib/caps.ts";
 import App from "../web/src/App.vue";
-import Agents from "../web/src/views/Agents.vue";
+import Agents from "../web/src/modules/agent/views/Agents.vue";
 
 // Exercise the page's normal load hooks before rendering it in Node.
 vi.mock("vue", async importOriginal => {
@@ -21,14 +21,14 @@ vi.mock("../web/src/store.ts", () => ({
   state, kindLabel: {}, loadSpaces: vi.fn(), refreshUnread: vi.fn(), toast: vi.fn(),
 }));
 vi.mock("../web/src/api.ts", () => ({ get, put, setLiveEvents: vi.fn() }));
-vi.mock("../web/src/components/CommandPalette.vue", () => ({ default: { render: () => null } }));
-vi.mock("../web/src/components/CaptureDialog.vue", () => ({ default: { render: () => null } }));
-vi.mock("../web/src/components/DialogHost.vue", () => ({ default: { render: () => null } }));
-vi.mock("../web/src/components/CitationDrawer.vue", () => ({ default: { render: () => null } }));
-vi.mock("../web/src/components/VirtualList.vue", () => ({default:{render:()=>null}}));
-vi.mock("../web/src/components/Markdown.vue", () => ({default:{render:()=>null}}));
-vi.mock("../web/src/components/ProfileLearning.vue", () => ({ default: { render: () => "专属记忆" } }));
-vi.mock("../web/src/components/ImagePreview.vue", () => ({ default: { render: () => null } }));
+vi.mock("../web/src/ui/CommandPalette.vue", () => ({ default: { render: () => null } }));
+vi.mock("../web/src/modules/intake/components/CaptureDialog.vue", () => ({ default: { render: () => null } }));
+vi.mock("../web/src/ui/DialogHost.vue", () => ({ default: { render: () => null } }));
+vi.mock("../web/src/ui/citations/CitationDrawer.vue", () => ({ default: { render: () => null } }));
+vi.mock("../web/src/ui/VirtualList.vue", () => ({default:{render:()=>null}}));
+vi.mock("../web/src/ui/Markdown.vue", () => ({default:{render:()=>null}}));
+vi.mock("../web/src/modules/agent/components/ProfileLearning.vue", () => ({ default: { render: () => "专属记忆" } }));
+vi.mock("../web/src/ui/ImagePreview.vue", () => ({ default: { render: () => null } }));
 
 // Agents.vue loads the reader's own skills (技能 → 我的) on every visit.
 const mySkills = { skills: [], limits: { count: 30, bodyBytes: 20480, referenceBytes: 204800 }, allowed: false };

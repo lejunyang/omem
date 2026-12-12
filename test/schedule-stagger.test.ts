@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Cron } from "croner";
 import { one, run } from "../src/core/db.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
-import { cronText } from "../web/src/lib/cron-text.ts";
+import { cronText } from "../web/src/modules/runs/lib/cron-text.ts";
 import { testApp } from "./helpers.ts";
 
 describe("built-in schedules start off the hour", () => {
