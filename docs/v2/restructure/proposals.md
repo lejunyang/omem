@@ -611,7 +611,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | search、`app/tools/search.ts` | P14a | 保持第 3 期传入用户，原 visibility 不改 |
 | sources/links 的 cite-anchors/duplicates/reach；wiki/checks.ts/tools/pages.ts；items/work/evidence.ts/members/shared-lines.ts；peers/pull-data.ts | P14b | P9/P10 完成后再改其 quality/storage/store/verify；P3b 先完成提议 pull，P14b 后接条目；复用第 3 期身份 |
 | improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
-| 场景 B 新端到端测试 | P16 | 最后落地，仅测试和演示 fixtures，不补实现 |
+| 场景 B 新 `test/e2e/proposals-team.test.ts`、专用演示 fixtures；`scripts/doc-screens.ts` 的场景数据/启动回执 | P16 | 最后落地，仅测试和演示支持，不补业务实现；不改 Vitest include |
 
 **第一波只有 P1/P2**。P2 不创建新记录，也不依赖 P1 类型。它先移领域实现、保留已有一处 kernel→skills 接缝，P5 消除；这是分批搬迁的临时例外。要求每单都完全符合分层时，两单串行交付，第一波仅 P1。
 
@@ -619,7 +619,11 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 **目标**：三个真实登录用户，安装者/实例管理员全程离线；成员提出技能，空间管理者从统一界面采纳；成员自己的审批与后台成果仍归成员。它是本期最终交付门槛，不能用直接调用 applyProposal 的单测替代。
 
-**只动**：新 `test/e2e/proposals-team.spec.ts`、项目已有 e2e 的演示 fixtures/启动入口与报告收集。使用已有 Vitest 测试入口加 playwright 库驱动浏览器，启动方式复用 `scripts/doc-screens.ts`（约 2599 行）和 `scripts/screens.ts`（约 20 行）的浏览器选择；`pnpm exec vitest run test/e2e/proposals-team.spec.ts` 为该交办命令。不为这一单安装新框架。不要动任何业务实现。依赖 P3–P15，第 3 期场景 B 身份测试完成。
+**只动**：新 `test/e2e/proposals-team.test.ts` 和专用演示 fixtures/报告收集；`scripts/doc-screens.ts` 仅补场景 B 数据和测试需要的启动回执。沿用 Vitest 与已装的 playwright 库，文件名匹配 `test/**/*.test.ts`，不改 `vitest.config.ts` 的 include，不安装新框架。不要动业务实现。依赖 P3–P15，第 3 期场景 B 身份测试完成。
+
+**启动与命令**：先 `pnpm run build` 生成待验网页；复用 `node scripts/doc-screens.ts --serve` 的演示数据启动，由测试管理临时服务的地址、令牌、退出和清理。浏览器按 `scripts/screens.ts` 的 `CHROMIUM`/playwright 选择：设置 CHROMIUM 时传 executablePath，否则用 playwright 默认 chromium。运行 `pnpm exec vitest run test/e2e/proposals-team.test.ts`；耗时步骤在本用例设置 timeout，不放宽全库配置。
+
+**依据**：`vitest.config.ts` · `test.include/testTimeout` · 6；`scripts/doc-screens.ts` · `App.open/startServer/serveOnly/cleanup` · 87、2560–2597；`scripts/screens.ts` · `chromium.launch` · 10–20。仓库当前没有 Web 的 test/e2e 入口，P16 新建测试文件；复用的是演示服务与浏览器启动方式。浏览器请求走真实服务，提议/审批接口不由 page.route 伪造响应。
 
 | 顺序 | 用户真实入口与断言 |
 | --- | --- |
