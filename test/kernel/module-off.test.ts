@@ -12,7 +12,7 @@ import { createRun, stopWorker, waitForRun } from "../../src/agents/runs.ts";
 import { listAgentSpecs, readAgentSpec, readRaw, findAgentSpec, saveAgentSpec, deleteAgentSpec, saveRaw } from "../../src/agents/specs.ts";
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS } from "../../src/agents/tool-help.ts";
 import { toolList } from "../../src/agents/tools.ts";
-import { REVIEW_TOOLS } from "../../src/agents/review.ts";
+import { REVIEW_TOOLS } from "../../src/loops/coding/review/review.ts";
 import { capabilityCatalog } from "../../src/auth/capabilities.ts";
 import { ROUTE_RULES } from "../../src/auth/routes.ts";
 import { all, one } from "../../src/core/db.ts";

@@ -6,9 +6,9 @@ import { all } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { stripAnsi } from "../../../core/util.ts";
 import { addRunEvent, getRun, runUser, type Run } from "../../../agents/runs.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
-import { workDirOf } from "../../../agents/workspaces.ts";
-import { changeBase } from "../../../agents/code-branch.ts";
+import type { WorktreeRef } from "../branch/worktree-index.ts";
+import { workDirOf } from "../branch/workspaces.ts";
+import { changeBase } from "../branch/code-branch.ts";
 
 export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}): Promise<{ code: number; output: string; ms: number }> {
   const started = Date.now();

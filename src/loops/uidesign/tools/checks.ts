@@ -44,11 +44,11 @@ def({
     if (!ctx.runId) throw new HttpError(400, "uidesign_lint 只能在运行里用");
     const art = await import("../../../agents/artifacts.ts");
     const me = getRun(ctx.app, ctx.runId);
-    const own = me.kind === "agent" ? (me.output.worktrees as import("../../../agents/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
+    const own = me.kind === "agent" ? (me.output.worktrees as import("../../coding/branch/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
     const workId = own ? null : await art.workOf(ctx.app, ctx.runId);
-    const { worktreesOf } = await import("../../../agents/code.ts");
-    const { workDirOf } = await import("../../../agents/workspaces.ts");
-    const { changeBase } = await import("../../../agents/code-branch.ts");
+    const { worktreesOf } = await import("../../coding/code.ts");
+    const { workDirOf } = await import("../../coding/branch/workspaces.ts");
+    const { changeBase } = await import("../../coding/branch/code-branch.ts");
     const wts = own ?? (workId ? worktreesOf(ctx.app, workId) : []);
     const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
     const roots = wts.filter((w) => !readable || readable.includes(w.space)).map((w) => {

@@ -18,8 +18,8 @@ import { getCrawl, resumeCrawls, startCrawl } from "../src/channels/lark-wiki.ts
 import { asRuleLarkUser } from "../src/auth/lark-user.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
-import { decideRunAs, endActing } from "../src/rules/run-as.ts";
-import { saveRule } from "../src/rules/store.ts";
+import { decideRunAs, endActing } from "../src/loops/rules/run-as.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
 import { testApp } from "./helpers.ts";
 
 const origin = "https://tenant.larkoffice.com";

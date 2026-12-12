@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { codeWork, listCodeWorks } from "../src/agents/code-works.ts";
-import { addTask } from "../src/agents/code-tasks.ts";
+import { codeWork, listCodeWorks } from "../src/loops/coding/tasks/code-works.ts";
+import { addTask } from "../src/loops/coding/tasks/code-tasks.ts";
 import { addRunEvent, createRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
-import { recordReview } from "../src/agents/review.ts";
+import { recordReview } from "../src/loops/coding/review/review.ts";
 import { run } from "../src/core/db.ts";
 import { OWNER } from "../src/core/users.ts";
 import { addLocalMaterials } from "../src/context/items/work/materials.ts";

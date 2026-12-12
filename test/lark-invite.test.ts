@@ -13,7 +13,7 @@ import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import type { App } from "../src/core/app.ts";
-import { forgetChatBots } from "../src/rules/engine.ts";
+import { forgetChatBots } from "../src/loops/rules/engine.ts";
 import { testApp } from "./helpers.ts";
 
 const id = (c: string) => `ou_${c.repeat(32)}`;

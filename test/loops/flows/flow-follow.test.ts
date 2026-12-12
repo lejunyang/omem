@@ -21,7 +21,7 @@ import { startFlow, stopFlow, flowView, flowReminders, ownerAction } from "../..
 import { followContexts, followLimit, finishFollow, noteItemChange, recentChanges, settleChange } from "../../../src/loops/flows/follow/index.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { mentionDeniedTools, mentionTools, type MentionInfo } from "../../../src/mentions/mentions.ts";
+import { mentionDeniedTools, mentionTools, type MentionInfo } from "../../../src/loops/mentions/mentions.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];

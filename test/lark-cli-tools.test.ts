@@ -7,7 +7,7 @@ import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { clearRiskCache } from "../src/channels/lark-cli-tools.ts";
 import { all } from "../src/core/db.ts";
-import { ownWriteOf } from "../src/rules/own-writes.ts";
+import { ownWriteOf } from "../src/loops/rules/own-writes.ts";
 import { testApp } from "./helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";

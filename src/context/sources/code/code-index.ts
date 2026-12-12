@@ -126,7 +126,7 @@ export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; for
       report.spaces.push({ id: s.id, fetched, synced: need && !pending, reason: pending ? "已有同步在排队" : need ? "索引落后" : "没有变化", ...(fetchError ? { error: fetchError } : {}) });
     }
     // Followed work branches: their overlays move with them.
-    const { indexBranch } = await import("../../../agents/worktree-index.ts");
+    const { indexBranch } = await import("../../../loops/coding/branch/worktree-index.ts");
     for (const s of group) {
       const errors: Record<string, string> = {};
       const follow = new Set(codeIndexConfig(s).branches ?? []);
@@ -183,7 +183,7 @@ const days = (iso: string | null | undefined, at: number) => (iso ? (at - Date.p
  *   (a commit sha after OVERLAY_DAYS.sha days, a branch after OVERLAY_DAYS.branch).
  */
 export async function expireOverlays(app: App, at = Date.now()): Promise<{ dropped: string[] }> {
-  const { startDropWorktreeSpace, sweepWorktreeSpaces } = await import("../../../agents/worktree-index.ts");
+  const { startDropWorktreeSpace, sweepWorktreeSpaces } = await import("../../../loops/coding/branch/worktree-index.ts");
   const dropped: string[] = [];
   const followed = new Map<string, Set<string>>();
   for (const s of listSpaces(app)) followed.set(s.id, new Set(codeIndexConfig(s).branches ?? []));
@@ -233,7 +233,7 @@ export async function repoSyncTick(app: App) {
   await (await import("../../../loops/flows/signals.ts")).checkGitSignals(app);
   const x = await expireOverlays(app);
   // Branch indexes asked for lately (not followed) follow their local ref too.
-  await (await import("../../../agents/worktree-index.ts")).refreshBranchIndexes(app);
+  await (await import("../../../loops/coding/branch/worktree-index.ts")).refreshBranchIndexes(app);
   if (x.dropped.length) console.log(`[omem] 清理了 ${x.dropped.length} 个过期的分支或交办索引`);
   return { ...r, dropped: x.dropped };
 }

@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { json, now, sha256, truncate } from "../core/util.ts";
 import { notificationForReaction, queueNegativeNotification } from "../core/notify-reactions.ts";
-import { noteReply } from "../agents/reply-outcomes.ts";
+import { noteReply } from "../loops/chat/reply-outcomes.ts";
 
 /**
  * Reactions as feedback. Every message omem's bots post is recorded in `lark_sent` (which run and

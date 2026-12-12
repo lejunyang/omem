@@ -94,7 +94,7 @@ export const knowledgeCommands: Record<string, Command> = {
       if (inb.userId !== OWNER || inb.asker || inb.speaker || inb.fromAsk || inb.meta) return "只有本人可以复盘对话。";
       if (args) return "用法：/复盘。要选某一轮，请回复那条助手回答。";
       if (lark && !webBase(app)) return "请先在设置 → 渠道填写 omem 的网页地址，再发 /复盘。";
-      const { startConversationReview } = await import("../../../agents/conversation-review.ts");
+      const { startConversationReview } = await import("../conversation-review.ts");
       let conversationId = thread.id;
       let runId: string | undefined;
       const quote = inb.quote?.messageId;

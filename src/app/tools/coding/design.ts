@@ -19,7 +19,7 @@ async function designOfRunId(ctx: ToolContext, runId: string) {
   const bound = (r.input as { designId?: string }).designId;
   if (typeof bound === "string") return s.getDesign(ctx.app, bound);
   if (r.kind === "code" || (r.kind === "review" && typeof r.input.codeRunId === "string")) {
-    const { workRootOf } = await import("../../../agents/code-tasks.ts");
+    const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
     const d = s.designOfWork(ctx.app, workRootOf(ctx.app, r.id));
     if (d) return d;
   }
@@ -37,10 +37,10 @@ export function registerDesignDraftTools() {
       const s = await import("../../../loops/designs/store.ts");
       // Bound by the run (an assessment), else the design of the delegation or branch review it works for.
       let designId = me ? (me.input as { designId?: string }).designId : undefined;
-      const { codeRunOf } = await import("../../../agents/review-chain.ts");
+      const { codeRunOf } = await import("../../../loops/coding/review/review-chain.ts");
       const code = me && (me.kind === "code" || me.kind === "review") ? codeRunOf(ctx.app, me.id) : null;
       if (code) {
-        const { workRootOf } = await import("../../../agents/code-tasks.ts");
+        const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
         designId = s.designForWork(ctx.app, workRootOf(ctx.app, code.id))?.id ?? designId;
       }
       if (!me || typeof designId !== "string")

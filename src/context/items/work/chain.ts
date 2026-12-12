@@ -2,7 +2,7 @@ import { can, runAudience } from "../../../auth/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
-import { listCodeWorks, type CodeWork } from "../../../agents/code-works.ts";
+import { listCodeWorks, type CodeWork } from "../../../loops/coding/tasks/code-works.ts";
 import { listDesigns, findDesign } from "../../../loops/designs/store.ts";
 import { STATUS_LABELS as DESIGN_STATUS, ORIGIN_LABELS } from "../../../loops/designs/types.ts";
 import { objectView } from "../../../loops/flows/plugins/objects.ts";

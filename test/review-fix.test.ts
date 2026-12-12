@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { startFix, workRuns } from "../src/agents/review-fix.ts";
+import { startFix, workRuns } from "../src/loops/coding/review/review-fix.ts";
 import { run } from "../src/core/db.ts";
 
 it("continues a standalone branch-review fix in the same workspace, preserving execution and rejecting duplicate clicks", async () => {

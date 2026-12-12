@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { accountBlocked, accountEntry, accountFor, accountHome, accountRun, ensureAccountHome, loggedIn as loggedInNow, saveToken, stopAccountLogins, withAccount } from "../src/agents/accounts.ts";
 import { accountSkillDirs } from "../src/context/skills/agent-skills.ts";
 import { markOutOfQuota, outOfQuotaList, outOfQuotaUntil } from "../src/agents/capacity.ts";
-import { probeFor, saveProbe, userProbe } from "../src/agents/probe.ts";
+import { probeFor, saveProbe, userProbe } from "../src/loops/improve/probe.ts";
 import { auditLog } from "../src/auth/permissions.ts";
 import { listConnections, storeConnection } from "../src/auth/vault.ts";
 import { accountCatalog } from "../src/agents/catalog.ts";

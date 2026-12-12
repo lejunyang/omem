@@ -1,4 +1,4 @@
-import { situationToday, answerSituationToday, markSituationToday } from "../../situations/teaching.ts";
+import { situationToday, answerSituationToday, markSituationToday } from "../../loops/situations/teaching.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, truncate, webLink, zonedParts } from "../../core/util.ts";
@@ -206,7 +206,7 @@ async function tailPart(app: App, at: Date, userId: string, moreSteps: number, s
   let fresh = profiles.filter((p) => p.at > since).length;
   const lapsing = profiles.filter((p) => p.noticedAt && !(p.at > since)).length;
   if (userId === OWNER) {
-    const { replayDigest } = await import("../../agents/replay.ts");
+    const { replayDigest } = await import("../../loops/improve/replay.ts");
     const r = replayDigest(app, kv(app, "replay_digest_at") ?? new Date(at.getTime() - DAY).toISOString());
     replayRan = !!r;
     fresh += r?.effects.length ?? 0;
@@ -214,7 +214,7 @@ async function tailPart(app: App, at: Date, userId: string, moreSteps: number, s
   const said = [fresh ? `复盘新提了 ${fresh} 条改动` : "", lapsing ? `${fresh ? "另有" : "复盘提的改动有"} ${lapsing} 条快过期` : ""].filter(Boolean).join("，");
   if (said) parts.push(`${said}，${link(app, "有空再看", "#/evolution")}`);
   if (userId === OWNER && zonedParts(at, app.config.timezone).weekday === 5) {
-    const { weeklyReportFile } = await import("../../agents/weekly-report.ts");
+    const { weeklyReportFile } = await import("../../loops/supervise/weekly-report.ts");
     const f = weeklyReportFile(app, at);
     if (f) parts.push(`本周的${link(app, "周报", `#/sources/${encodeURIComponent(f.id)}`)}写好了`);
   }
@@ -424,7 +424,7 @@ async function settle(app: App, ask: Ask, ctx: Record<string, unknown>) {
     await tryOne("线要不要结束", async () => { await answerAsk(app, id, { choice: i, by }); count("答了线要不要结束"); });
   }
   if ((ctx.effects as string[] | undefined)?.length) {
-    const { resolveEffect } = await import("../../agents/replay.ts");
+    const { resolveEffect } = await import("../../loops/improve/replay.ts");
     for (const id of ctx.effects as string[]) {
       const p = pick(`x_${id}`);
       if (p) await tryOne("复盘建议", () => { if (resolveEffect(app, id, p === "采纳" ? "adopt" : "ignore").message !== "已经处理过了") count(p === "采纳" ? "采纳" : "忽略"); });

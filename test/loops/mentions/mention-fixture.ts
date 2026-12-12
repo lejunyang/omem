@@ -8,10 +8,10 @@ import { setKey } from "../../../src/core/ai-keys.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { setDecisionFetchForTests } from "../../../src/core/decision.ts";
 import { setLarkCliForTests } from "../../../src/channels/lark-cli.ts";
-import { type MentionInfo } from "../../../src/mentions/mentions.ts";
+import { type MentionInfo } from "../../../src/loops/mentions/mentions.ts";
 import { persistChatMessages, type LarkMessage } from "../../../src/channels/lark-messages.ts";
 import { setLarkClient } from "../../../src/channels/lark-send.ts";
-import type { RuleEvent } from "../../../src/rules/types.ts";
+import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 

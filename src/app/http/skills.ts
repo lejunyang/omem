@@ -1,4 +1,4 @@
-import { skillDisplayTally } from "../../agents/replay-skills.ts";
+import { skillDisplayTally } from "../../loops/improve/replay-skills.ts";
 import { deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, deleteSkill, listSkills, readSkill, setSkillStatus, saveSkill } from "../../agents/specs.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -27,7 +27,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     const groups = loadSkillGroups(app);
     const manage = can(app, who(req), "agents.manage");
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
-    const marks = who(req) === OWNER ? (await import("../../agents/behavior-changes.ts")).skillMarks(app) : null;
+    const marks = who(req) === OWNER ? (await import("../../loops/improve/behavior-changes.ts")).skillMarks(app) : null;
     // `builtin`: a skill omem ships; `files` are the ones that differ from this omem's version and stay as they are.
     const { builtinSkillState, skillsOutsideScope } = await import("../../agents/specs.ts"), root = (await import("../../setup.ts")).packageRoot();
     // A skill mounted on spaces is listed for those who read one of them (and for whoever manages skills).

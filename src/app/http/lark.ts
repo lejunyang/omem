@@ -1,5 +1,5 @@
 import { listAgentSpecs } from "../../agents/specs.ts";
-import { cachedProbe } from "../../agents/probe.ts";
+import { cachedProbe } from "../../loops/improve/probe.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { listAgentProfiles, resolveRunProfile } from "../../agents/runner.ts";
@@ -76,9 +76,9 @@ export function registerRuleOptionsRoutes(server: FastifyInstance, app: App) {
     }
   };
   server.get("/api/rule-options", async () => {
-    const { FIELDS, OPS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS } = await import("../../rules/types.ts");
+    const { FIELDS, OPS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS } = await import("../../loops/rules/types.ts");
     const { larkBotInfo } = await import("../../channels/lark-send.ts");
-    const { ruleGroups } = await import("../../rules/destinations.ts");
+    const { ruleGroups } = await import("../../loops/rules/destinations.ts");
     return {
       fields: FIELDS,
       ops: OPS,
@@ -86,7 +86,7 @@ export function registerRuleOptionsRoutes(server: FastifyInstance, app: App) {
       // The plugin object kinds enabled now: what an “对象状态变化” rule can be about, with their states.
       objectKinds: (await import("../../plugins/objects.ts")).pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label, statuses: k.statuses, final: k.final })),
       // omem's own events an “omem 里发生的事” rule can be about (rules/omem-events.ts).
-      omemTypes: (await import("../../rules/types.ts")).OMEM_TYPES.map((t) => ({ type: t, label: OMEM_TYPE_LABELS[t] })),
+      omemTypes: (await import("../../loops/rules/types.ts")).OMEM_TYPES.map((t) => ({ type: t, label: OMEM_TYPE_LABELS[t] })),
       // omem's bots a meeting rule can bring in ("main" and lark.bots).
       bots: [
         ...(app.config.lark.appId ? [{ id: "main", name: one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? larkBotInfo("main")?.name ?? "主机器人" }] : []),

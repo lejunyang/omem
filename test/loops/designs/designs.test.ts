@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createRun, getRun, listRuns } from "../../../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { createThread } from "../../../src/agents/threads.ts";
-import { codeWork } from "../../../src/agents/code-works.ts";
+import { codeWork } from "../../../src/loops/coding/tasks/code-works.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, OWNER } from "../../../src/core/users.ts";

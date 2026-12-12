@@ -20,7 +20,7 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
     if (!text) throw new HttpError(400, "消息是空的");
     // 接着改 (进化页): the entry rides with the message, with a few lines about it for the assistant (agents/evolution.ts reviseNote).
     if (b.evolution && userId !== OWNER) throw new HttpError(403, "进化记录只有本人可以接着改");
-    const evolution = b.evolution ? { id: b.evolution, ...(await import("../../agents/evolution.ts")).reviseTopic(app, b.evolution) } : null;
+    const evolution = b.evolution ? { id: b.evolution, ...(await import("../../loops/improve/evolution.ts")).reviseTopic(app, b.evolution) } : null;
     const meta = { ...(attachments.length ? { attachments } : {}), ...(evolution ? { evolution } : {}) };
     return ask(app, { text, ownerText: userId === OWNER && !attachments.length, itemId: b.itemId, spaceId: b.space, conversationId: b.conversationId, userId, ...(Object.keys(meta).length ? { meta } : {}) });
   });

@@ -7,7 +7,7 @@ import { adapterPackage, adapterPrefix } from "../src/core/peer-inspect.ts";
 import { peerCommands, runPeerCommand } from "../src/core/peer-exec.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { saveProbe } from "../src/loops/improve/probe.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

@@ -2,14 +2,14 @@ import { botOfChannel, withBot } from "../core/bot-context.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { type CodeChain, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../agents/code-chain.ts";
+import { type CodeChain, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../loops/coding/tasks/code-chain.ts";
 import { getThread } from "../agents/threads.ts";
 import { getRun } from "../agents/runs.ts";
-import { type CodeTask, isLater, isTaskWork, recordedTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../agents/code-tasks.ts";
+import { type CodeTask, isLater, isTaskWork, recordedTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../loops/coding/tasks/code-tasks.ts";
 import { findSpace } from "../core/spaces.ts";
 import { localStamp, truncate, webBase, webLink } from "../core/util.ts";
 import { mark, syncSpan } from "../core/loop-monitor.ts";
-import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../agents/review.ts";
+import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../loops/coding/review/review.ts";
 import { buildCard, sendLark, updateLarkCard, larkClient, type CardBlock } from "./lark-send.ts";
 
 /** Durable outbox on the initiating ask. Never repurpose the conversation's reply anchor. */
@@ -582,4 +582,4 @@ export function registerCodeProgress(app: App) {
   };
 }
 
-export { settleCodeChain } from "../agents/code-chain.ts";
+export { settleCodeChain } from "../loops/coding/tasks/code-chain.ts";

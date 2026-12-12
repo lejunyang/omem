@@ -2,9 +2,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { all, one, run } from "../src/core/db.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { pollFastRules, textWords, waitMatches, waitThenAct } from "../src/rules/fast.ts";
-import { saveRule } from "../src/rules/store.ts";
-import { runActions, WAIT_LOOKBACK_MS } from "../src/rules/actions.ts";
+import { pollFastRules, textWords, waitMatches, waitThenAct } from "../src/loops/rules/fast.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
+import { runActions, WAIT_LOOKBACK_MS } from "../src/loops/rules/actions.ts";
 import { OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
@@ -89,7 +89,7 @@ it("takes a code stamped earlier in the trigger minute (Feishu times are whole m
     const input = JSON.parse(one<{ input: string }>(app.db, "select input from runs where id = ?", res.runId!)!.input);
     expect(input.since).toBe(minute - WAIT_LOOKBACK_MS);
     const seen: string[] = [];
-    const engine = await import("../src/rules/engine.ts");
+    const engine = await import("../src/loops/rules/engine.ts");
     const spy = vi.spyOn(engine, "fireAfterWait").mockImplementation(async (_a, _r, _k, e) => (seen.push((e as { awaited: { id: string } }).awaited.id), { summary: "ok" }) as never);
     await waitThenAct(app, input);
     spy.mockRestore();

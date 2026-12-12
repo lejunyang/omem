@@ -7,11 +7,11 @@ import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { itemMaterials } from "../src/context/items/work/materials.ts";
 import { findItem } from "../src/context/items/store.ts";
-import { saveSituation } from "../src/situations/settings.ts";
-import { finishSituation, listSituations, requireInstance, routeSituation, startSituation } from "../src/situations/instances.ts";
-import { updateFromTurn } from "../src/situations/tools.ts";
-import { cleanWatch, flushWatchSignals, mentions } from "../src/situations/watch.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { saveSituation } from "../src/loops/situations/settings.ts";
+import { finishSituation, listSituations, requireInstance, routeSituation, startSituation } from "../src/loops/situations/instances.ts";
+import { updateFromTurn } from "../src/loops/situations/tools.ts";
+import { cleanWatch, flushWatchSignals, mentions } from "../src/loops/situations/watch.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 
 vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
 vi.mock("../src/core/decision.ts", () => ({ decide: vi.fn(), decisionReady: vi.fn(() => false) }));

@@ -5,7 +5,7 @@ import { one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { overlayRepo } from "../../agents/worktree-index.ts";
+import { overlayRepo } from "../../loops/coding/branch/worktree-index.ts";
 import type { ToolContext } from "./context.ts";
 
 export function space(ctx: ToolContext, requested?: string | null) {

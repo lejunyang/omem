@@ -5,7 +5,7 @@ import { listMcpServers, saveMcpServer, deleteMcpServer } from "../../agents/mcp
 import { testMcpServer } from "../../agents/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../../agents/builtin-roles.ts";
 import { profileDetail } from "../../context/profiles/profiles.ts";
-import { cachedProbe, cachedProbeViews } from "../../agents/probe.ts";
+import { cachedProbe, cachedProbeViews } from "../../loops/improve/probe.ts";
 import { applyProposal, attachSkills, profileExists, rejectProposal } from "../../agents/proposals.ts";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -89,7 +89,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const summary = { name, description: r.description, defaults: { agent: app.config.agents.roles[name] ?? "", byBackend: app.config.agents.roleModels[name] ?? {} } };
     if (who(req) !== OWNER) return summary;
     // A role a feature waits on until the owner picks its AI (replay-judge: nightly replay does not run without it).
-    const notice = name === "replay-judge" ? (await import("../../agents/replay.ts")).replayStatus(app).notice : null;
+    const notice = name === "replay-judge" ? (await import("../../loops/improve/replay.ts")).replayStatus(app).notice : null;
     return { ...summary, tools: r.tools, writes: r.writes, modes: r.modes, body: r.body, notice, toolSet: roleTools(app, name), ...profileDetail(app, name) };
   });
   server.put("/api/roles/:name/defaults", async (req) => {
@@ -136,12 +136,12 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.
   server.get("/api/evolution", async (req) => {
     const f = q(z.object({ days: z.coerce.number().int().min(0).max(3650).optional(), profile: z.string().max(100).optional(), skill: z.string().max(100).optional() }), req.query);
-    return (await import("../../agents/evolution.ts")).listEvolution(app, f);
+    return (await import("../../loops/improve/evolution.ts")).listEvolution(app, f);
   });
-  server.get("/api/evolution/:id", async (req) => (await import("../../agents/evolution.ts")).evolutionDetail(app, (req.params as { id: string }).id));
+  server.get("/api/evolution/:id", async (req) => (await import("../../loops/improve/evolution.ts")).evolutionDetail(app, (req.params as { id: string }).id));
   server.post("/api/evolution/:id/:action", async (req) => {
     const p = req.params as { id: string; action: string };
-    return (await import("../../agents/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
+    return (await import("../../loops/improve/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
   });
   // A person's skill offered to the team may be adopted with another name, text or place, and declined with a word for them.
   server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, "owner", (await import("../../agents/proposals.ts")).shareChange.parse(req.body ?? {})));
@@ -184,7 +184,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
       throw new HttpError(403, "没有查看后端的权限");
     if (userId !== OWNER && body.refresh) throw new HttpError(403, "重新检测后端只给本人");
     const { allProfiles } = await import("../../core/config.ts");
-    const { probeProfile, saveProbe } = await import("../../agents/probe.ts");
+    const { probeProfile, saveProbe } = await import("../../loops/improve/probe.ts");
     const id = (req.params as { id: string }).id;
     const p = allProfiles(app.config).find((x) => x.id === id);
     if (!p) throw new HttpError(404, "没有这个 Agent 配置");

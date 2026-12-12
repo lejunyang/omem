@@ -10,7 +10,7 @@ import { credentialHold, registerCredential, setCredentialSharing } from "../../
 import { issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { executedCommands } from "../../../../src/agents/command-record.ts";
-import { endActing, setActing } from "../../../../src/rules/acting.ts";
+import { endActing, setActing } from "../../../../src/loops/rules/acting.ts";
 
 const unknownText = "viewer account cannot inspect project 123";
 const examples = () => all<{ kind: string; evidence: string }>(app.db, "select * from learned_command_troubles");

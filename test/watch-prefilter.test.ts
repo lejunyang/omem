@@ -44,7 +44,7 @@ it("screens a watched group's batch with the decision model: chatter is skipped,
 it("gives the decision model the context: the owner's words here, rules on the group, earlier group lines", async () => {
   const app = testApp(); apps.push(app);
   const { addMessage } = await import("../src/agents/threads.ts");
-  const { saveRule } = await import("../src/rules/store.ts");
+  const { saveRule } = await import("../src/loops/rules/store.ts");
   const { OWNER } = await import("../src/core/users.ts");
   const ctx = saveContext(app, { kind: "place", name: "项目 A 答疑群", chats: ["oc_help"], note: "帮群里的人解答接口问题", knobs: { reply: "auto", batchMinutes: 5 } });
   const conv = { id: ctx.conversationId! };
@@ -67,7 +67,7 @@ it("gives Feishu's own lines a speaker, so a batch with them is still screened a
   const app = testApp(); apps.push(app);
   const { routeWatchedMessages, SYSTEM_SPEAKER } = await import("../src/channels/lark-watch.ts");
   const { threadMessages } = await import("../src/agents/threads.ts");
-  const { mayStayQuiet } = await import("../src/agents/quiet.ts");
+  const { mayStayQuiet } = await import("../src/loops/chat/quiet.ts");
   const { getRun } = await import("../src/agents/runs.ts");
   const { one } = await import("../src/core/db.ts");
   const ctx = saveContext(app, { kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });

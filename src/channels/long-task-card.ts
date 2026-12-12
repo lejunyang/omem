@@ -2,8 +2,8 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import type { Notification } from "../core/notify.ts";
 import { canWrite } from "../core/users.ts";
-import { getLongTask } from "../agents/long-tasks.ts";
-import { wakesToday } from "../agents/supervisor.ts";
+import { getLongTask } from "../loops/supervise/long-tasks.ts";
+import { wakesToday } from "../loops/supervise/supervisor.ts";
 import { webLink } from "../core/util.ts";
 import { resolveCitationsSync } from "./citations.ts";
 import { buildCard, type CardButton } from "./lark-send.ts";
@@ -53,8 +53,8 @@ type CardAction = { toast: { type: string; content: string }; card?: Record<stri
  * question, and only for the person who started it. The card comes back as the task reads after the change.
  */
 export async function longTaskCardAction(app: App, input: { taskId: string; op: "pause" | "resume" | "end" | "detach" | "ai" | "wake"; itemId?: string; askId?: string; userId: string | null }): Promise<CardAction> {
-  const { changeLongTask, getLongTask } = await import("../agents/long-tasks.ts");
-  const { ownerNotice } = await import("../agents/supervisor-report.ts");
+  const { changeLongTask, getLongTask } = await import("../loops/supervise/long-tasks.ts");
+  const { ownerNotice } = await import("../loops/supervise/supervisor-report.ts");
   let task;
   try { task = getLongTask(app, input.taskId); }
   catch { return { toast: { type: "error", content: "没有这个长任务" } }; }
@@ -66,7 +66,7 @@ export async function longTaskCardAction(app: App, input: { taskId: string; op: 
     if (input.op === "ai") {
       // Which AI is asked on a card of its own, in the task's conversation; this card changes when it is answered.
       if (task.status === "ended" || task.status === "done") throw new Error("这件长任务已结束");
-      (await import("../agents/supervisor-report.ts")).askFollowAi(app, task);
+      (await import("../loops/supervise/supervisor-report.ts")).askFollowAi(app, task);
       return { toast: { type: "info", content: "在这件任务的会话里选跟进的 AI" } };
     }
     await changeLongTask(app, task.id, { action: input.op });
@@ -77,6 +77,6 @@ export async function longTaskCardAction(app: App, input: { taskId: string; op: 
   }
   const now = getLongTask(app, task.id);
   const notice = ownerNotice(app, now);
-  const { lastReport } = (await import("../agents/supervisor.ts")).supervisorState(app, now.id);
+  const { lastReport } = (await import("../loops/supervise/supervisor.ts")).supervisorState(app, now.id);
   return { toast, card: longTaskCard(app, { title: notice.title, body: notice.body, link: `#/items/${now.itemId}`, entityId: now.itemId, runId: lastReport, tone: notice.tone }) };
 }

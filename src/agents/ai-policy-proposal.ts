@@ -12,7 +12,7 @@ import { createRun, getRun, runUser, setRunOutput, type RunContext } from "./run
 import { groupPick, matchesSelector, policyReason, policyScope, policyUsage, validatePolicy, type PolicyAI } from "./ai-policy.ts";
 import { runClass, runClasses, type RunClass } from "./run-classes.ts";
 import { modelFamily } from "./families.ts";
-import { cachedProbe, effortsFor } from "./probe.ts";
+import { cachedProbe, effortsFor } from "../loops/improve/probe.ts";
 import { backendAvailable } from "./availability.ts";
 
 export const policyText = z.string().trim().min(1).max(8000);

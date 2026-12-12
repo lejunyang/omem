@@ -29,7 +29,7 @@ import { commandLine } from "./command-gate.ts";
 import { shownArgv } from "./command-args.ts";
 import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
 import { borrowedAiLogin, commandWords, credentialCommand, reportable } from "./credential-outcome.ts";
-import { commandSucceeded, learnedTrouble, rememberReport } from "./command-learning.ts";
+import { commandSucceeded, learnedTrouble, rememberReport } from "../loops/improve/command-learning.ts";
 import { checkedApplyUrl, KIND_TEXT, LOGIN_KINDS, reportCredentialTrouble } from "./credential-report.ts";
 import { browserRefusalText, refusedBrowserUrl } from "./egress-policy.ts";
 import { runDenials } from "./egress-run.ts";

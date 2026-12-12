@@ -145,7 +145,7 @@ posixIt("自己的凭据过期会改借有效登录或提示登录，独立的�
   const profile = agentProfileSchema.parse({ id: backend, transport: "acp", command: process.execPath,
     account: { env: {}, dirs: [".fixture"], owns: [".fixture"], tokenEnv: "FIXTURE_TOKEN" } });
   app.config.agents.profiles = [profile];
-  const probe = vi.spyOn(await import("../../../../src/agents/probe.ts"), "probeAccount").mockResolvedValue(undefined);
+  const probe = vi.spyOn(await import("../../../../src/loops/improve/probe.ts"), "probeAccount").mockResolvedValue(undefined);
   undo.push(() => probe.mockRestore());
   await saveToken(app, "bob", backend, "fixture-token");
   let state: "ok" | "expired" | "missing" = "ok";

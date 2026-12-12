@@ -2,7 +2,7 @@ import { spacesWithCapability } from "../../auth/capabilities.ts";
 import { presentHits } from "../../context/search/present.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { indexBranch } from "../../agents/worktree-index.ts";
+import { indexBranch } from "../../loops/coding/branch/worktree-index.ts";
 import type { App } from "../../core/app.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";

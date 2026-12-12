@@ -11,7 +11,7 @@ import { searchRun } from "../../../context/search/trace.ts";
 import { bindPairReader, type PairRecord } from "./pair-notes.ts";
 import { pairLooks, lookSummary, type PairLook, type PairLookInput } from "./pair-looks.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
-import { queueRunSteering } from "../../../agents/steer.ts";
+import { queueRunSteering } from "../steer.ts";
 import { renderMessages, steerLiveTurn } from "../../../agents/sessions.ts";
 import type { ThreadMessage } from "../../../agents/threads.ts";
 import { watchAI } from "./pair-watch-ai.ts";

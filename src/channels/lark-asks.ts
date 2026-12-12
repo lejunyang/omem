@@ -1,5 +1,5 @@
 import { askUrgency } from "../agents/ask-urgency.ts";
-import { briefParts } from "../agents/brief.ts";
+import { briefParts } from "../loops/supervise/brief.ts";
 import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, markAskSent, uiLink, type Ask } from "../agents/asks.ts";
 import { cardImages, viewCardBlocks, viewColor, viewFullyDrawn, viewSummary, viewTarget, type CardImage } from "./lark-ui.ts";
 import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../agents/ui-blocks.ts";
@@ -11,7 +11,7 @@ import { larkOpenIdOf, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { resolveCitationsSync } from "./common.ts";
 import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardButton, type CardField, type CardSpec, type Target } from "./lark-send.ts";
 import { botOfChannel } from "../core/bot-context.ts";
-import { getTask } from "../agents/code-tasks.ts";
+import { getTask } from "../loops/coding/tasks/code-tasks.ts";
 
 /**
  * Asks in Feishu: a card in the conversation's chat or topic (or the person's private chat with

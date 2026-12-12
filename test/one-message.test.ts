@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createAsk } from "../src/agents/asks.ts";
-import { hostToldOwner, reportedSince } from "../src/agents/code-chain.ts";
-import { mayStayQuiet } from "../src/agents/quiet.ts";
+import { hostToldOwner, reportedSince } from "../src/loops/coding/tasks/code-chain.ts";
+import { mayStayQuiet } from "../src/loops/chat/quiet.ts";
 import { getRun } from "../src/agents/runs.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
-import { WAKE_NOTE } from "../src/agents/wakes.ts";
+import { WAKE_NOTE } from "../src/loops/supervise/wakes.ts";
 import { one, run } from "../src/core/db.ts";
 import { notify } from "../src/core/notify.ts";
 import { alreadySaid, foldIntoAsk } from "../src/channels/lark-asks.ts";

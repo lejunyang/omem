@@ -90,8 +90,8 @@ function numstat(dir: string | null, shas: string[]): Map<string, { add: number;
 
 async function repoDirs(app: App, rootId: string) {
   try {
-    const { worktreesOf } = await import("../../agents/code.ts");
-    const { gitDirOf } = await import("../../agents/code-tasks.ts");
+    const { worktreesOf } = await import("../coding/code.ts");
+    const { gitDirOf } = await import("../coding/tasks/code-tasks.ts");
     return new Map(worktreesOf(app, rootId).map((w) => [w.space, gitDirOf(app, w)]));
   } catch {
     return new Map<string, string | null>();
@@ -137,7 +137,7 @@ function sectionStat(text: string) {
 async function branchFiles(app: App, root: Run, last = roundsOf(app, root.id).at(-1) ?? root.id): Promise<Map<string, { space: string; path: string; text: string; add: number; del: number }>> {
   const out = new Map<string, { space: string; path: string; text: string; add: number; del: number }>();
   try {
-    const { codePatches } = await import("../../agents/code.ts");
+    const { codePatches } = await import("../coding/code.ts");
     for (const p of codePatches(app, last)) for (const s of patchSections(p.patch)) out.set(`${p.space}/${s.path}`, { space: p.space, path: s.path, text: s.text, ...sectionStat(s.text) });
   } catch {
     // The patch is gone (an old run): nothing to count.
@@ -225,15 +225,15 @@ export async function designDiff(app: App, design: Design, decision: string, aud
       if (d) by.set(file.space, [...(by.get(file.space) ?? []), d.text]);
     }
     // Both ends of the review's diff, so an editor can show the two sides of each file (`/api/runs/:id/file-at`).
-    const { worktreesOf } = await import("../../agents/code.ts");
+    const { worktreesOf } = await import("../coding/code.ts");
     const ends = new Map(worktreesOf(app, root.id).map((w) => [w.space, w.tip ? { from: w.base, to: w.tip } : {}]));
     return { patches: [...by].map(([space, parts]) => ({ space, patch: parts.join(""), label: decision === "outside" ? "方案之外" : decision, ...ends.get(space) })) };
   }
   const tasks = tasksOfWork(app, root.id);
   const { by, outside } = taskSplit(design, tasks);
   const mine = decision === "outside" ? outside : by.get(decision) ?? [];
-  const { worktreesOf } = await import("../../agents/code.ts");
-  const { workPatches } = await import("../../agents/code-tasks.ts");
+  const { worktreesOf } = await import("../coding/code.ts");
+  const { workPatches } = await import("../coding/tasks/code-tasks.ts");
   try {
     if (mine.length) return { patches: await workPatches(app, root.id, worktreesOf(app, root.id), { tasks: mine.map((t) => t.seq) }) };
     // No task carries it (a work not driven by tasks, a change description that lists files): its

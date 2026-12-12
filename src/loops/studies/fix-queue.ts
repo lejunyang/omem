@@ -5,7 +5,7 @@ import { HttpError, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
 import { can } from "../../auth/permissions.ts";
 import { canWrite } from "../../core/users.ts";
-import { codeWork } from "../../agents/code-works.ts";
+import { codeWork } from "../coding/tasks/code-works.ts";
 import { getRun } from "../../agents/runs.ts";
 import { assertOwner, findings, markFixedByChange, type Finding } from "./store.ts";
 import { studyScope } from "./scope.ts";

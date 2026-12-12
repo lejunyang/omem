@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askModel } from "../src/agents/oneshot.ts";
-import { draftRule } from "../src/rules/compile.ts";
+import { draftRule } from "../src/loops/rules/compile.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/agents/oneshot.ts")>(), askModel: vi.fn() }));

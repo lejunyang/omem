@@ -3,7 +3,7 @@ import { listAsks } from "../src/agents/asks.ts";
 import { commandGate } from "../src/agents/command-gate.ts";
 import { registerCredential } from "../src/agents/credentials.ts";
 import type { CredentialCommand } from "../src/agents/credential-registry.ts";
-import { frontWork, useOwnerLogin } from "../src/agents/front-desk.ts";
+import { frontWork, useOwnerLogin } from "../src/loops/chat/front-desk.ts";
 import { createRun, getRun } from "../src/agents/runs.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
 import { createUser } from "../src/core/users.ts";

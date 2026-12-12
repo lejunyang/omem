@@ -13,7 +13,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { triage } from "../src/mentions/triage.ts";
+import { triage } from "../src/loops/mentions/triage.ts";
 import { decisionCommands } from "../src/cli-decision.ts";
 import { configSchema } from "../src/core/config.ts";
 import { peerCommands } from "../src/core/peer-exec.ts";

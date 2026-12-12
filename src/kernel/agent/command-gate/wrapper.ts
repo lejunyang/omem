@@ -1,4 +1,4 @@
-import { TAPE_FILE_SCRIPT } from "../../../evals/tape-files.ts";
+import { TAPE_FILE_SCRIPT } from "../../../loops/improve/evals/tape-files.ts";
 import { pathToFileURL } from "node:url";
 import { standardCommandLogins } from "../../../agents/own-sandbox.ts";
 import { remoteGit } from "../../../agents/git-command.ts";

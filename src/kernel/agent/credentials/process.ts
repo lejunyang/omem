@@ -16,7 +16,7 @@ import type { DescribedOperation } from "../../../agents/operation-facts.ts";
 import { launchRun } from "../../../agents/egress-run.ts";
 import { decide, operationWho } from "../../../agents/operation-policy.ts";
 import { ownRun } from "../../../agents/own-run.ts";
-import { captureTapeFiles, watchTapeFiles } from "../../../evals/tape-files.ts";
+import { captureTapeFiles, watchTapeFiles } from "../../../loops/improve/evals/tape-files.ts";
 import { launch, stop } from "../../../agents/spawn.ts";
 import type { ToolContext } from "../../tools/context.ts";
 

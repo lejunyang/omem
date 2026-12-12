@@ -9,7 +9,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { acquireSandboxTmp, pruneSandboxTmp } from "../src/agents/sandbox-tmp.ts";
 import { sandboxSupport } from "../src/agents/sandbox.ts";
 import { launch } from "../src/agents/spawn.ts";
-import { takeSteering } from "../src/agents/steer.ts";
+import { takeSteering } from "../src/loops/chat/steer.ts";
 import { revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";

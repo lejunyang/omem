@@ -15,25 +15,25 @@ import type { StepOperation } from "../context/items/changes/change-step-store.t
 import { TOOL_GROUPS, helpText, MERGED_TOOLS, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
 import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kernel/tools/catalog.ts";
 import type { ImageToolOutput } from "./mcp-server.ts";
-import { isTaped, recordTool, LIVE_TOOLS } from "../evals/tape.ts";
+import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
 import { issuesText, meant, checkArgNames, argNamesText } from "./tool-args.ts";
 import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess } from "../auth/tools.ts";
 import { mark } from "../core/loop-monitor.ts";
-import { actingFor } from "../rules/acting.ts";
+import { actingFor } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
 import { one } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
 import { homeOf, moveHome } from "./home.ts";
-import { preSendCheck, afterToolCall, ownerNews } from "./awareness.ts";
-import { situationOfRun, situationChatScope } from "../situations/chat.ts";
+import { preSendCheck, afterToolCall, ownerNews } from "../loops/chat/awareness.ts";
+import { situationOfRun, situationChatScope } from "../loops/situations/chat.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
-import { takeBranchSyncSteering } from "./code-round-sync.ts";
-import { sayAllowed, takeSayNudge } from "./say.ts";
-import { takeCodeSteering } from "./code-steer.ts";
+import { takeBranchSyncSteering } from "../loops/coding/branch/code-round-sync.ts";
+import { sayAllowed, takeSayNudge } from "../loops/chat/say.ts";
+import { takeCodeSteering } from "../loops/coding/code-steer.ts";
 import { setApprovalExecutor } from "./asks.ts";
 
 export { calledThrough } from "../kernel/tools/history.ts";
@@ -318,7 +318,7 @@ async function followFrom(ctx: ToolContext, runId: string | undefined): Promise<
   const me = one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId);
   const conversationId = me ? (JSON.parse(me.input) as { conversationId?: string }).conversationId : undefined;
   try {
-    const { followOwner } = await import("./code-chain.ts");
+    const { followOwner } = await import("../loops/coding/tasks/code-chain.ts");
     return followOwner(ctx.app, runId, conversationId, ctx.userId ?? OWNER) ? "\n之后这次交办的结果、汇报和要本人决定的卡片都发在这个会话；飞书进度卡片还在原来的话题里，告诉本人一声。" : "";
   } catch {
     return "";
@@ -385,7 +385,7 @@ async function steering(ctx: ToolContext) {
   try {
     // …and what the owner said in a background run's scope meanwhile (awareness.ts), each message once.
     const hasSay = sayAllowed(ctx);
-    const words = (await import("./steer.ts")).takeSteering(ctx.app, ctx.runId, hasSay) ?? takeCodeSteering(ctx.app, ctx.runId) ?? "";
+    const words = (await import("../loops/chat/steer.ts")).takeSteering(ctx.app, ctx.runId, hasSay) ?? takeCodeSteering(ctx.app, ctx.runId) ?? "";
     const news = ctx.shadow || ctx.view ? "" : ownerNews(ctx.app, ctx.runId);
     return branchSyncSteering(ctx) + words + news + (hasSay ? takeSayNudge(ctx.app, ctx.runId) : "");
   } catch (e) {

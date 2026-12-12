@@ -6,7 +6,7 @@ import { def } from "../../kernel/tools/registry.ts";
 import { listRuns, runUser, getRun, runEvents } from "../../agents/runs.ts";
 import { localStamp, truncate, HttpError } from "../../core/util.ts";
 import { space } from "../../kernel/tools/scope.ts";
-import { actingMember } from "../../rules/acting.ts";
+import { actingMember } from "../../loops/rules/acting.ts";
 import { reportPage } from "../../context/work/work-board.ts";
 import { one } from "../../core/db.ts";
 import { studyIdLabel } from "../../context/sources/tools/resolve.ts";
@@ -66,7 +66,7 @@ export function registerRunHistoryTools() {
       }
       let live = "";
       if (r.status === "running") {
-        const { liveProgress, workTreeText } = await import("../../agents/live-progress.ts");
+        const { liveProgress, workTreeText } = await import("../../loops/chat/live-progress.ts");
         const reader = { user, spaces: allowed };
         const conversationId = typeof r.input.conversationId === "string" ? r.input.conversationId : undefined;
         const progress = liveProgress(ctx.app, r, reader, conversationId);
@@ -85,13 +85,13 @@ export function registerRunHistoryTools() {
       const delivery = (r.output.codeChain as { askRunId?: string } | undefined)?.askRunId;
       const progress = delivery && canReadRun(ctx.app, user, delivery) ? getRun(ctx.app, delivery).output.codeProgress : undefined;
       const thinking = r.output.thinkingDelivery;
-      const outcome = (await import("../../agents/reply-outcomes.ts")).replyOutcome(ctx.app, r.id);
-      const outcomeText = outcome ? `${(await import("../../agents/reply-outcomes.ts")).replyOutcomeText(outcome)}\n` : "";
+      const outcome = (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(ctx.app, r.id);
+      const outcomeText = outcome ? `${(await import("../../loops/chat/reply-outcomes.ts")).replyOutcomeText(outcome)}\n` : "";
       // A coding run's review findings by number, with review-lead's ruling and the owner's decision (for continue_code_run's fix).
       let findingText = "";
       if (r.kind === "code") {
-        const { workRuns, DECISION_LABEL } = await import("../../agents/review-fix.ts");
-        const { reviewsOf, SEVERITY_LABEL } = await import("../../agents/review.ts");
+        const { workRuns, DECISION_LABEL } = await import("../../loops/coding/review/review-fix.ts");
+        const { reviewsOf, SEVERITY_LABEL } = await import("../../loops/coding/review/review.ts");
         const reviews = reviewsOf(ctx.app, workRuns(ctx.app, r.id).filter(id => canAccessRun(ctx.app, user, id, "code.review.view")));
         const round = Math.max(0, ...reviews.map((x) => x.round));
         const rows = reviews.filter((x) => x.round === round).flatMap((x) => x.findings.map((f) => `- #${f.id} [${SEVERITY_LABEL[f.severity]} · ${x.check_name}] ${f.title}${f.file_path ? ` — ${f.file_path}${f.line ? `:${f.line}` : ""}` : ""}${f.state !== "open" ? ` · 负责人：${f.state}` : ""}${f.decision ? ` · 本人：${DECISION_LABEL[f.decision]}${f.decision_note ? `（${f.decision_note}）` : ""}` : ""}`));

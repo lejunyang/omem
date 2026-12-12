@@ -5,11 +5,11 @@ import { fileAt } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
 import { backendAvailable } from "../../../agents/availability.ts";
 import { roleSourceText } from "../../../agents/builtin-roles.ts";
-import { judgeChoice, REPLAY_TOOLS } from "../../../agents/replay.ts";
+import { judgeChoice, REPLAY_TOOLS } from "../replay.ts";
 import { resolveRunProfile, roleFromText } from "../../../agents/runner.ts";
 import { readSkill } from "../../../agents/specs.ts";
 import { toolList } from "../../../agents/tools.ts";
-import { evalPairingSchema, type EvalPairing } from "../../../evals/pairing.ts";
+import { evalPairingSchema, type EvalPairing } from "./pairing.ts";
 
 export type EvalAI = { profile: string; model?: string; effort?: string };
 export type EvalSkill = { name: string; mode: "add" | "off"; rev?: string; text?: string };

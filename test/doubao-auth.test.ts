@@ -16,7 +16,7 @@ import { runRole } from "../src/agents/runner.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { one, run } from "../src/core/db.ts";
 import { recoverSessionCleanup } from "../src/agents/session-cleanup.ts";
-import { probeProfile } from "../src/agents/probe.ts";
+import { probeProfile } from "../src/loops/improve/probe.ts";
 
 const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
 const local = agentProfileSchema.parse({ id: "local", transport: "acp", command: process.execPath });

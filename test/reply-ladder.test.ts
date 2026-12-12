@@ -10,9 +10,9 @@ import { all, one, run } from "../src/core/db.ts";
 import { listNotifications, notify, setNotificationCard } from "../src/core/notify.ts";
 import { handleNegativeNotification } from "../src/core/notify-reactions.ts";
 import { listIgnoreRules } from "../src/core/notify-lessons.ts";
-import { mentionChannel, type MentionMessage } from "../src/mentions/channel.ts";
-import { noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered } from "../src/mentions/reply-learn.ts";
-import { afterRefusal, draftStreak, endReplyRest, refusalStreak, REST_AFTER, REST_DAYS, replyRest, replyRests, suggestReplyPromotion } from "../src/mentions/reply-ladder.ts";
+import { mentionChannel, type MentionMessage } from "../src/loops/mentions/channel.ts";
+import { noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered } from "../src/loops/mentions/reply-learn.ts";
+import { afterRefusal, draftStreak, endReplyRest, refusalStreak, REST_AFTER, REST_DAYS, replyRest, replyRests, suggestReplyPromotion } from "../src/loops/mentions/reply-ladder.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/agents/oneshot.ts")>(), askModel: vi.fn() }));

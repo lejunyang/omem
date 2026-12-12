@@ -8,8 +8,8 @@ import { runBackend } from "../src/agents/dispatch.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { recoverSessionCleanup, sessionCleanup } from "../src/agents/session-cleanup.ts";
 import { createThread, updateThread } from "../src/agents/threads.ts";
-import { scheduleWake } from "../src/agents/wakes.ts";
-import { MENTION_FOLLOW_MS } from "../src/mentions/channel.ts";
+import { scheduleWake } from "../src/loops/supervise/wakes.ts";
+import { MENTION_FOLLOW_MS } from "../src/loops/mentions/channel.ts";
 import { testApp } from "./helpers.ts";
 
 const opened: App[] = [];

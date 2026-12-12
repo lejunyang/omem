@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { run } from "../core/db.ts";
 import { json, newId, now, truncate } from "../core/util.ts";
 import { addMessage, findThread } from "../agents/threads.ts";
-import type { RuleAction } from "../rules/types.ts";
+import type { RuleAction } from "../loops/rules/types.ts";
 import type { MeetingPlan } from "./lark-meetings.ts";
 import type { CardBlock, CardSpec } from "./lark-send.ts";
 import { playbookOf } from "./listen-cases.ts";
@@ -158,7 +158,7 @@ export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: s
 
 /** Bring the main bot in and listen, the way a meeting rule's plan does, for this 关注. Null when something else took the meeting. */
 async function joinFor(app: App, c: ListenContext, row: MeetingRow): Promise<string | null> {
-  const { actionSchema } = await import("../rules/types.ts");
+  const { actionSchema } = await import("../loops/rules/types.ts");
   const lm = await import("./lark-meetings.ts");
   const base = actionSchema.parse({ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: c.spec || "assistant" }) as Extract<RuleAction, { type: "meeting-bot" }>;
   const space = c.spaceId ?? (c.conversationId ? findThread(app, c.conversationId)?.spaceId : undefined);

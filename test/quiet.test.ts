@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { mayStayQuiet } from "../src/agents/quiet.ts";
+import { mayStayQuiet } from "../src/loops/chat/quiet.ts";
 import { loadRole } from "../src/agents/runner.ts";
 import { createRun, getRun, runEvents, waitForRun, type Run } from "../src/agents/runs.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";

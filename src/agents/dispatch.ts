@@ -14,7 +14,7 @@ import { doubaoAppFor, doubaoApps, resumeDoubaoReply, runDoubao } from "./doubao
 import { retireRecordedSession, sessionCleanup } from "./session-cleanup.ts";
 import { backendCapabilities } from "./capabilities.ts";
 import { doubaoAcpNote, doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli, withoutRunToken } from "./doubao-cli.ts";
-import { probeFor } from "./probe.ts";
+import { probeFor } from "../loops/improve/probe.ts";
 import { requireReviewModel, resolveModelOption, reviewProfileAllowed } from "./models.ts";
 import { afterTurn, quotaEvents } from "./quota.ts";
 import { sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";

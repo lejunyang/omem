@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { resolveIdentity, userName, OWNER, getUser } from "../core/users.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
-import type { RuleEvent } from "../rules/types.ts";
+import type { RuleEvent } from "../loops/rules/types.ts";
 import { SNAPSHOT_MAX, type SheetsCopy, keepSheetCopy, rowChanges, lineDiff, mentionsIn } from "../adapters/channels/lark/doc-events/sheets.ts";
 import { botCall, type RecordChange, fieldSchemas, recordText } from "../adapters/channels/lark/doc-events/records.ts";
 
@@ -219,7 +219,7 @@ export async function pollRuleDocs(app: App) {
   if (polling) return 0;
   polling = true;
   try {
-    const { listRules } = await import("../rules/store.ts");
+    const { listRules } = await import("../loops/rules/store.ts");
     const rules = listRules(app, { enabledOnly: true }).filter((r) => r.trigger.event === "doc" && r.trigger.docs?.length);
     if (!rules.length) return 0;
     const byEvent = docEventsArrive(app);
@@ -468,7 +468,7 @@ async function flush(app: App, token: string, p: Pending): Promise<RuleEvent[]> 
   const source = sourceFor(app, token, sub);
   const owner = await whoIsOwner(app);
   const ownerId = (id: string) => owner.ids.has(id) || resolveIdentity(app, "lark", id) === OWNER;
-  const { dispatchRuleEvent } = await import("../rules/engine.ts");
+  const { dispatchRuleEvent } = await import("../loops/rules/engine.ts");
   if (p.records.size || p.fields.length) {
     const doc: NonNullable<RuleEvent["doc"]> = { token, type: p.type, title: source?.title ?? sub?.title ?? "", url: sub?.link || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : sub?.space_id ? { space: sub.space_id } : {}) };
     const events: RuleEvent[] = [];
@@ -644,6 +644,6 @@ async function onComment(app: App, bot: string, data: any) {
     via: "doc",
     bot,
   };
-  const { dispatchRuleEvent } = await import("../rules/engine.ts");
+  const { dispatchRuleEvent } = await import("../loops/rules/engine.ts");
   await dispatchRuleEvent(app, e);
 }

@@ -18,11 +18,11 @@ import { handleCardAction } from "../../../src/channels/lark-actions.ts";
 import { setLarkCliForTests } from "../../../src/channels/lark-cli.ts";
 import { setLarkClient } from "../../../src/channels/lark-send.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";
-import { endActing, setActing } from "../../../src/rules/acting.ts";
-import { consented } from "../../../src/rules/run-as.ts";
-import { requireInstance, startSituation } from "../../../src/situations/instances.ts";
-import { situationPrompt } from "../../../src/situations/prompt.ts";
-import { deleteSituation, saveSituation, situationMember, situationRuleId } from "../../../src/situations/settings.ts";
+import { endActing, setActing } from "../../../src/loops/rules/acting.ts";
+import { consented } from "../../../src/loops/rules/run-as.ts";
+import { requireInstance, startSituation } from "../../../src/loops/situations/instances.ts";
+import { situationPrompt } from "../../../src/loops/situations/prompt.ts";
+import { deleteSituation, saveSituation, situationMember, situationRuleId } from "../../../src/loops/situations/settings.ts";
 import { getBrief, listBriefs } from "../../../src/loops/uidesign/briefs.ts";
 import { registerUiDesignRoutes } from "../../../src/loops/uidesign/http/briefs.ts";
 

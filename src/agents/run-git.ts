@@ -8,7 +8,7 @@ import type { App } from "../core/app.ts";
 import { gitAsync } from "../core/git.ts";
 import { HttpError } from "../core/util.ts";
 import { addRunEvent, getRun, setRunOutput } from "./runs.ts";
-import { workDirOf } from "./workspaces.ts";
+import { workDirOf } from "../loops/coding/branch/workspaces.ts";
 import { runGitHookScript } from "./run-git-hook.ts";
 
 export type GitExchange = { runId: string; path: string; workspace: string; space: string; branch: string;
@@ -43,7 +43,7 @@ function activeExchanges(app: App) {
 
 /** Resolve the same bound workspace for backend selection, exchange opening and restart cleanup. */
 export async function runGitWorktrees(app: App, runId: string) {
-  const { worktreesOf } = await import("./code.ts");
+  const { worktreesOf } = await import("../loops/coding/code.ts");
   const run = getRun(app, runId);
   const worktrees = worktreesOf(app, runId);
   return worktrees.length ? worktrees : worktreesOf(app, String(run.input.codeRunId ?? run.input.helperOf ?? run.input.continueFrom ?? runId));

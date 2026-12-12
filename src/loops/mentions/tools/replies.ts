@@ -8,7 +8,7 @@ export function registerMentionTools() {
       "只在处理“有人找你”的运行里可用：回复这次找本人的那个人（目标固定，不能换）。按本人的设置：变成本人一键发送的草稿卡片，或在本人允许“自动”时直接发出（怎么发由消息所在的渠道决定，任务里写着；飞书：群里机器人在对方那条消息的话题里回复，私聊按设置拉三人群回复或以本人身份带署名回复）。只写要发给对方的话；一次处理只回一次。",
     write: true,
     schema: z.object({ text: z.string().min(1).max(4000).describe("发给对方的回复，用本人这边的口吻，短，带对方要的结论、数字或链接") }),
-    handler: async (ctx, a) => (await import("../../../mentions/mentions.ts")).replyToAsker(ctx.app, ctx.runId, a.text),
+    handler: async (ctx, a) => (await import("../mentions.ts")).replyToAsker(ctx.app, ctx.runId, a.text),
   });
 
   def({
@@ -27,6 +27,6 @@ export function registerMentionTools() {
       }).optional().describe("要本人拍板才能往下走时带上"),
       later: z.boolean().optional().describe("本人不用现在知道、也没有要他做的（一个进展、一句知会）：true，进当天的汇总，不单独推"),
     }),
-    handler: async (ctx, a) => (await import("../../../mentions/mentions.ts")).submitMentionResult(ctx.app, ctx.runId, a),
+    handler: async (ctx, a) => (await import("../mentions.ts")).submitMentionResult(ctx.app, ctx.runId, a),
   });
 }

@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { watchSettings, pairForRun, stopPair } from "../../../../src/loops/chat/pair/pair-scout.ts";
 import { setPairWatchClockForTests, type WatchClock } from "../../../../src/loops/chat/pair/pair-watch.ts";
 import { pairLooks } from "../../../../src/loops/chat/pair/pair-looks.ts";
-import { noteLiveToolInput } from "../../../../src/agents/live-progress.ts";
+import { noteLiveToolInput } from "../../../../src/loops/chat/live-progress.ts";
 import { addRunEvent, getRun, waitForRun } from "../../../../src/agents/runs.ts";
 import { markOutOfQuota, clearOutOfQuota } from "../../../../src/agents/capacity.ts";
 import { releaseAll } from "../../../../src/agents/sessions.ts";

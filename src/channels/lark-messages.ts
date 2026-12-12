@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
-import { noteCapturedMessages } from "../situations/watch.ts";
+import { noteCapturedMessages } from "../loops/situations/watch.ts";
 import { basename, extname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";

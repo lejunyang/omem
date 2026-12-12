@@ -170,7 +170,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   }, 60000);
 
   it("a wake-up it set gives the same agent session a turn, posted to the chat", async () => {
-    const { fireWake } = await import("../src/agents/wakes.ts");
+    const { fireWake } = await import("../src/loops/supervise/wakes.ts");
     const sent: string[] = [];
     registerThreadSender("wake-test", async (_t, md) => void sent.push(md));
     const a = await receive(app, { channel: "wake-test", chatId: "room-w", text: "盯一下 CI" });

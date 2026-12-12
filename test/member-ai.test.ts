@@ -10,7 +10,7 @@ import { aiLoginWait, backendLoginReady } from "../src/agents/credential-wait.ts
 import { registerCredential, stopCredentialLogins } from "../src/agents/credentials.ts";
 import { receive, registerThreadSender } from "../src/agents/inbox.ts";
 import * as dispatch from "../src/agents/dispatch.ts";
-import { startLongTask, changeLongTask } from "../src/agents/long-tasks.ts";
+import { startLongTask, changeLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { parseAiSpec } from "../src/agents/ai-spec.ts";
 import { memberRunOrder, selectMemberRunAccount } from "../src/agents/member-run-ai.ts";
 import { memberAi } from "../src/agents/member-ai.ts";

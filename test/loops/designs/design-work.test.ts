@@ -5,9 +5,9 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import "../../../src/agents/jobs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
-import { codeChainFor, trySettleCodeChain } from "../../../src/agents/code-chain.ts";
-import { listTasks } from "../../../src/agents/code-tasks.ts";
-import { codeWork } from "../../../src/agents/code-works.ts";
+import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
+import { listTasks } from "../../../src/loops/coding/tasks/code-tasks.ts";
+import { codeWork } from "../../../src/loops/coding/tasks/code-works.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/agents/runs.ts";
 import { createThread } from "../../../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -343,8 +343,8 @@ describe("a branch review against a design", () => {
       expect(diff.patches[0].patch).toContain("shippedOnly");
       expect(diff.patches[0].patch).not.toContain("legacy.ts");
       // Both ends of the review's diff come along, so an editor can show the two sides of each file.
-      const { fileAt, workPatches } = await import("../../../src/agents/code-tasks.ts");
-      const { worktreesOf } = await import("../../../src/agents/code.ts");
+      const { fileAt, workPatches } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
+      const { worktreesOf } = await import("../../../src/loops/coding/code.ts");
       expect(diff.patches[0].from).toMatch(/^[0-9a-f]{40}$/);
       expect(diff.patches[0].to).toMatch(/^[0-9a-f]{40}$/);
       expect(fileAt(app, worktreesOf(app, r.id), "shop-api", "refund.ts", diff.patches[0].to!)!.toString()).toContain("shippedOnly");

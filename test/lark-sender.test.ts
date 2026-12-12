@@ -4,9 +4,9 @@ import { testApp } from "./helpers.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { larkSenderNames } from "../src/channels/lark-sender.ts";
 import { isApp, storeMessages } from "../src/channels/lark-messages.ts";
-import { saveRule, listFirings } from "../src/rules/store.ts";
-import { dispatchRuleEvent } from "../src/rules/engine.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { saveRule, listFirings } from "../src/loops/rules/store.ts";
+import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const fresh = () => { const app = testApp(); apps.push(app); return app; };

@@ -6,7 +6,7 @@ import { nameForOthers, OWNER, userName } from "../core/users.ts";
 import { HttpError, now, untilAbort } from "../core/util.ts";
 import { cancelAsk, conversationOfRun, createAsk, registerAskHandler } from "./asks.ts";
 import { signalDecision, waitDecision } from "./command-gate.ts";
-import { rootRun } from "./progress-runs.ts";
+import { rootRun } from "../loops/chat/progress-runs.ts";
 import { addRunEvent } from "./runs.ts";
 import { findThread } from "./threads.ts";
 import { availableLogin, canStartLogin, startCredentialLogin } from "./credentials.ts";

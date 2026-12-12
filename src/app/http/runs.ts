@@ -2,7 +2,7 @@ import { spacesWithCapability } from "../../auth/capabilities.ts";
 import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { codeDiffView, codeFolders } from "../../agents/code.ts";
+import { codeDiffView, codeFolders } from "../../loops/coding/code.ts";
 import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser } from "../../agents/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -27,23 +27,23 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   });
   // Assistants (agents/assistants.ts): the main one and the bots of lark.bots, each someone's. Members add and manage their own.
   server.get("/api/assistants", async (req) => {
-    const { listAssistants } = await import("../../agents/assistants.ts");
+    const { listAssistants } = await import("../../loops/chat/assistants.ts");
     const me = who(req);
     return { assistants: (await listAssistants(app)).map((a) => ({ ...a, appId: me === OWNER || a.userId === me ? a.appId : null, ownerOpenId: me === OWNER || a.userId === me ? a.ownerOpenId : null, mine: a.userId === me, manage: (me === OWNER || a.userId === me) && a.id !== "main" })), larkEnabled: app.config.lark.enabled };
   });
   server.post("/api/assistants", async (req) => {
     const b = q(z.object({ name: z.string().max(40).optional(), description: z.string().max(200).optional(), agent: z.string().max(80).optional(), appId: z.string().max(80), appSecret: z.string().max(200), ownerOpenId: z.string().max(80).optional() }), req.body);
-    return (await import("../../agents/assistants.ts")).createAssistant(app, who(req), b);
+    return (await import("../../loops/chat/assistants.ts")).createAssistant(app, who(req), b);
   });
   server.post("/api/assistants/scan", async (req) => {
     const b = q(z.object({ name: z.string().max(40).optional(), description: z.string().max(200).optional(), agent: z.string().max(80).optional() }), req.body ?? {});
-    return (await import("../../agents/assistants.ts")).scanNewAssistant(app, who(req), b);
+    return (await import("../../loops/chat/assistants.ts")).scanNewAssistant(app, who(req), b);
   });
   server.patch("/api/assistants/:id", async (req) => {
     const b = q(z.object({ name: z.string().max(40).optional(), description: z.string().max(200).optional(), agent: z.string().max(80).optional(), enabled: z.boolean().optional(), dailyRuns: z.number().int().min(1).max(100000).nullable().optional(), ownerOpenId: z.string().max(80).optional() }), req.body);
-    return (await import("../../agents/assistants.ts")).updateAssistant(app, who(req), (req.params as { id: string }).id, b);
+    return (await import("../../loops/chat/assistants.ts")).updateAssistant(app, who(req), (req.params as { id: string }).id, b);
   });
-  server.delete("/api/assistants/:id", async (req) => (await import("../../agents/assistants.ts")).removeAssistant(app, who(req), (req.params as { id: string }).id));
+  server.delete("/api/assistants/:id", async (req) => (await import("../../loops/chat/assistants.ts")).removeAssistant(app, who(req), (req.params as { id: string }).id));
   // Backends and models of recent runs (the run page's “后端 / 模型” filter), within the runs this person may read.
   server.get("/api/runs/ais", async (req) => ({ backends: runAis(app, { visibleTo: runAudience(app, who(req)) }) }));
   // People behind recent runs (the run page's “触发人” filter); someone other than the owner sees those of their own runs.
@@ -55,29 +55,29 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.get("/api/code-works", async (req) => {
     const o = q(z.object({ space: z.string().optional(), q: z.string().optional(), ended: z.coerce.boolean().optional(), limit: z.coerce.number().optional() }), req.query);
     const visibleTo = runAudience(app, who(req), "code.work.view");
-    const { listCodeWorks } = await import("../../agents/code-works.ts");
+    const { listCodeWorks } = await import("../../loops/coding/tasks/code-works.ts");
     return listCodeWorks(app, { spaces: o.space ? spaceFamily(app, o.space) : undefined, q: o.q, ended: o.ended, limit: o.limit, visibleTo });
   });
   server.get("/api/code-works/:id", async (req) => {
     const visibleTo = runAudience(app, who(req), "code.work.view");
-    const work = (await import("../../agents/code-works.ts")).codeWork(app, (req.params as { id: string }).id, visibleTo);
+    const work = (await import("../../loops/coding/tasks/code-works.ts")).codeWork(app, (req.params as { id: string }).id, visibleTo);
     if (!work) throw new HttpError(404, "没有这次交办");
     return work;
   });
   server.get("/api/agent-work/:id/board", async (req) => {
-    const { boardForReader } = await import("../../agents/progress.ts");
+    const { boardForReader } = await import("../../loops/chat/progress.ts");
     return boardForReader(app, (req.params as { id: string }).id, { user: who(req) });
   });
   const progressQuery = z.object({ summary: z.enum(["true", "false"]).optional(), history: z.enum(["true", "false"]).optional() });
   server.get("/api/runs/:id/progress", async (req, reply) => {
-    const { runProgress, progressPage } = await import("../../agents/progress.ts");
+    const { runProgress, progressPage } = await import("../../loops/chat/progress.ts");
     const { history, summary } = q(progressQuery, req.query);
     const page = progressPage(runProgress(app, (req.params as { id: string }).id, { user: who(req) }, history === "true"));
     reply.header("X-Omem-Total-Usage", JSON.stringify(page.totalUsage));
     return summary === "true" ? page : page.views;
   });
   server.get("/api/items/:id/progress", async (req, reply) => {
-    const { itemProgress, progressPage } = await import("../../agents/progress.ts");
+    const { itemProgress, progressPage } = await import("../../loops/chat/progress.ts");
     const { history, limit, summary } = q(progressQuery.extend({ limit: z.coerce.number().int().min(1).max(100).optional() }), req.query);
     const page = progressPage(itemProgress(app, (req.params as { id: string }).id, { user: who(req) }, history === "true", limit));
     reply.header("X-Omem-Total-Usage", JSON.stringify(page.totalUsage));
@@ -103,7 +103,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
       && canReadRun(app, who(req), boardId) ? { workId: boardId, taskId: r.input.boardTaskId } : undefined;
     return {
       cloudArtifacts: showReview ? (await import("../../agents/doubao.ts")).doubaoArtifacts(app, id) : [],
-      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine }, board, run: { ...r, ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) }, events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)), context: runContext(app, r, who(req)), writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)), reply: (await import("../../agents/reply-outcomes.ts")).replyOutcome(app, id)
+      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine }, board, run: { ...r, ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) }, events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)), context: runContext(app, r, who(req)), writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)), reply: (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
     };
   });
   // What one turn of the run sent its agent (agents/prompt-log.ts): the instructions carry the preferences
@@ -118,25 +118,25 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   // The owner read the follow-up and says the label is wrong (agents/reply-outcomes.ts).
   server.post("/api/runs/:id/reply-outcome", async (req) => {
     const b = q(z.object({ label: z.string(), why: z.string().max(400).optional() }), req.body);
-    return (await import("../../agents/reply-outcomes.ts")).reviseReply(app, (req.params as { id: string }).id, b.label, "本人", b.why?.trim() || "本人在运行页改的");
+    return (await import("../../loops/chat/reply-outcomes.ts")).reviseReply(app, (req.params as { id: string }).id, b.label, "本人", b.why?.trim() || "本人在运行页改的");
   });
   // The sweep of answers (agents/outcome-review.ts, docs/v2/reply-sweep.md): how far it is, and the owner
   // starting it further back (a trial stretch first, `reset` to read a range again, `rejudge` to read again
   // only what another judge than the role's AI read) or stopping that.
-  server.get("/api/replies/sweep", async () => (await import("../../agents/outcome-review.ts")).sweepStatus(app));
+  server.get("/api/replies/sweep", async () => (await import("../../loops/improve/outcome-review.ts")).sweepStatus(app));
   server.post("/api/replies/sweep", async (req) => {
     const b = q(z.object({ since: z.string().min(4), until: z.string().optional(), limit: z.number().int().min(1).max(1_000_000).optional(), perDay: z.number().int().min(1).max(5000).optional(), reset: z.boolean().optional(), rejudge: z.boolean().optional() }), req.body);
-    return (await import("../../agents/outcome-review.ts")).startSweepJob(app, b);
+    return (await import("../../loops/improve/outcome-review.ts")).startSweepJob(app, b);
   });
-  server.delete("/api/replies/sweep", async () => (await import("../../agents/outcome-review.ts")).stopSweepJob(app));
+  server.delete("/api/replies/sweep", async () => (await import("../../loops/improve/outcome-review.ts")).stopSweepJob(app));
   // What the sweep made of the answers: tasks with their answers, and the data looked up, in a period.
   server.get("/api/reply-tasks", async (req) => {
     const o = q(z.object({ from: z.string().optional(), to: z.string().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }), req.query);
-    return (await import("../../agents/outcome-review.ts")).listReplyTasks(app, o);
+    return (await import("../../loops/improve/outcome-review.ts")).listReplyTasks(app, o);
   });
   server.get("/api/data-queries", async (req) => {
     const o = q(z.object({ from: z.string().optional(), to: z.string().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }), req.query);
-    return (await import("../../agents/outcome-review.ts")).listDataQueries(app, o);
+    return (await import("../../loops/improve/outcome-review.ts")).listDataQueries(app, o);
   });
   // Kinds of task (agents/task-types.ts): the sweep defines them as they come up; the owner keeps the list.
   server.get("/api/task-types", async (req) => {
@@ -152,7 +152,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     return (await import("../../agents/task-types.ts")).updateTaskType(app, (req.params as { id: string }).id, b);
   });
   server.get("/api/code/:id/improve", async (req) => {
-    const { improvementOf } = await import("../../agents/improve.ts");
+    const { improvementOf } = await import("../../loops/improve/improve.ts");
     return improvementOf(app, (req.params as { id: string }).id);
   });
   // Folders to open in an editor; `local`: the page is on this machine (loopback, no token), so a

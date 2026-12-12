@@ -245,7 +245,7 @@ registerHandler("problem-follow", async (ctx) => {
       return { quiet: true, summary: `新消息没有给这个问题带来要做的：${w.why || "预筛判断不用看"}` };
     }
   }
-  const { continueProblem } = await import("../mentions/mentions.ts");
+  const { continueProblem } = await import("../loops/mentions/mentions.ts");
   const r = continueProblem(app, p, rows.map((x) => x.message_id), ctx.run, ctx.run.input.recheck ? "到了定的回查时间" : "有新消息");
   return r ? { summary: "交回给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id } : { quiet: true, summary: "没能接着处理：原来的处理找不到了" };
 });

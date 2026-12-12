@@ -4,9 +4,9 @@ import { queryPlan } from "./db-backends.ts";
 import { all, run } from "../src/core/db.ts";
 import { getContext, saveContext } from "../src/channels/listen.ts";
 import { createRun } from "../src/agents/runs.ts";
-import { saveSituation } from "../src/situations/settings.ts";
-import { closeDueSituations, endSituationSignal, finishSituation, listSituations, requireInstance, routeSituation, startSituation, touchSituation } from "../src/situations/instances.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { saveSituation } from "../src/loops/situations/settings.ts";
+import { closeDueSituations, endSituationSignal, finishSituation, listSituations, requireInstance, routeSituation, startSituation, touchSituation } from "../src/loops/situations/instances.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 
 vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
 vi.mock("../src/core/decision.ts", () => ({ decide: vi.fn() }));
@@ -69,7 +69,7 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     const c = await make(app, { instanceKey: "chat", endWhen: { any: [{ field: "message.cardTitle", op: "contains", value: "已解决" }, { field: "chat.event", op: "equals", value: "disbanded" }] } });
     await routeSituation(app, c, event("start"), "rule");
     const [i] = listSituations(app, "owner", { contextId: c.id });
-    const { dispatchRuleEvent } = await import("../src/rules/engine.ts");
+    const { dispatchRuleEvent } = await import("../src/loops/rules/engine.ts");
     const done = event("done");
     done.message!.text = "处理结束";
     done.message!.cardTitle = "已解决";

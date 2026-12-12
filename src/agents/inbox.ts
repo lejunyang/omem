@@ -2,16 +2,16 @@ import { consumeDoubleRequest } from "../loops/chat/pair/pair-double-request.ts"
 import type { App } from "../core/app.ts";
 import { requireReadableItem } from "../context/items/store.ts";
 import { messagePerson } from "./turn-others.ts";
-import { mayJoinTurn } from "./steer.ts";
+import { mayJoinTurn } from "../loops/chat/steer.ts";
 import { canWrite, OWNER, personalSpaceId, turnSpaceFor } from "../core/users.ts";
 import { HttpError, now, RUN_TITLE_MAX, truncate, sameJson } from "../core/util.ts";
 import { all, one, run } from "../core/db.ts";
 import { injectionScore } from "../context/sources/guard.ts";
 import type { CommandTask } from "./ai-command.ts";
-import { expandShortcut, reviewReply, runCommand } from "./commands.ts";
+import { expandShortcut, reviewReply, runCommand } from "../loops/chat/commands.ts";
 import { createRun, getRun, queuedInLane, runUser, stopRequested, updateQueuedRun, type Run } from "./runs.ts";
 import { larkBy, userBy } from "../core/run-trigger.ts";
-import { overDailyLimit } from "./assistants.ts";
+import { overDailyLimit } from "../loops/chat/assistants.ts";
 import { moveHome, runOfLarkMessage } from "./home.ts";
 import { addMessage, createThread, findThread, resolveThread, updateThread, type Thread, type ThreadAddress, type ThreadMessage } from "./threads.ts";
 
@@ -184,10 +184,10 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
 
   // Owner input belongs to this task even while a worker question is waiting for a card answer.
   if (!inb.fromAsk && !inb.speaker && !inb.asker && thread.userId === userId) {
-    const { longTaskInThread, changeLongTask } = await import("./long-tasks.ts");
+    const { longTaskInThread, changeLongTask } = await import("../loops/supervise/long-tasks.ts");
     const task = longTaskInThread(app, thread.id);
     if (isFollowOptOut(text)) {
-      const { autoFollowInOrigin } = await import("./auto-follow.ts");
+      const { autoFollowInOrigin } = await import("../loops/supervise/auto-follow.ts");
       const target = task?.sourceKind && !["ended", "done"].includes(task.status)
         ? task : autoFollowInOrigin(app, thread.id, userId);
       if (target) {
@@ -255,7 +255,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   // A message that names an AI is a turn of its own on that AI: the front desk takes it only while the
   // turn under way is one nobody waits on, and it carries the AI to the turn it queues.
   if (!inb.speaker && !inb.fromAsk && !inb.meta && (!freshTask || turnAi) && !pairDouble && thread.channel !== "listen" && (!inb.asker || inb.larkSenderId || inb.askerId)) {
-    const { frontWork } = await import("./front-desk.ts");
+    const { frontWork } = await import("../loops/chat/front-desk.ts");
     const work = frontWork(app, thread, inb, messagePerson(messages), !!turnAi);
     if (work.length) {
       const over = overDailyLimit(app, thread.channel);

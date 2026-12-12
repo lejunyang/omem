@@ -16,10 +16,10 @@ import type { App } from "../src/core/app.ts";
 import { commandRuleSchema } from "../src/core/config.ts";
 import { one, run } from "../src/core/db.ts";
 import { healthReport } from "../src/core/health.ts";
-import { collectCase } from "../src/evals/cases.ts";
-import { LiveCommandCache, replayIgnoreOptions } from "../src/evals/live-command.ts";
-import { compareConfigs, getEval, startEval, summaryLine } from "../src/evals/run.ts";
-import { commandKey, NO_DATA, readTape, recordCommand, TapeReplay } from "../src/evals/tape.ts";
+import { collectCase } from "../src/loops/improve/evals/cases.ts";
+import { LiveCommandCache, replayIgnoreOptions } from "../src/loops/improve/evals/live-command.ts";
+import { compareConfigs, getEval, startEval, summaryLine } from "../src/loops/improve/evals/run.ts";
+import { commandKey, NO_DATA, readTape, recordCommand, TapeReplay } from "../src/loops/improve/evals/tape.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

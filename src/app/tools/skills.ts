@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
-import { changeWords, beforeBehavior, noteBehavior, ownerSaid } from "../../agents/behavior-changes.ts";
+import { changeWords, beforeBehavior, noteBehavior, ownerSaid } from "../../loops/improve/behavior-changes.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { OWNER, userName, nameForOthers } from "../../core/users.ts";

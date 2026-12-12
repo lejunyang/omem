@@ -5,8 +5,8 @@ import { HttpError } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { one } from "../../../core/db.ts";
 import { artifactRoots } from "../../../kernel/tools/files.ts";
-import { briefSchema } from "../../../agents/pre-check.ts";
-import { assertBranchSyncIdle } from "../../../agents/code-round-sync.ts";
+import { briefSchema } from "../checks/pre-check.ts";
+import { assertBranchSyncIdle } from "../branch/code-round-sync.ts";
 import { codeSpace } from "../../../kernel/tools/scope.ts";
 
 // --------------------------------------------- task-driven delegations (code-loop.ts)
@@ -20,9 +20,9 @@ export async function taskRound(ctx: ToolContext, tool: string) {
   const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
   const helperOf = me?.kind === "agent" ? (me.input as { helperOf?: string }).helperOf : undefined;
   const r = helperOf ? getRun(ctx.app, helperOf) : me;
-  const { isTaskWork, workRootOf } = await import("../../../agents/code-tasks.ts");
+  const { isTaskWork, workRootOf } = await import("../tasks/code-tasks.ts");
   if (!me || !r || r.kind !== "code" || r.status !== "running" || !isTaskWork(ctx.app, r.id)) throw new HttpError(400, `${tool} 只能在按修改项推进的交办编码里使用`);
-  return { run: r, rootId: workRootOf(ctx.app, r.id), actor: me.id, helper: !!helperOf, worktrees: helperOf ? (me.output.worktrees as import("../../../agents/worktree-index.ts").WorktreeRef[] | undefined) : undefined };
+  return { run: r, rootId: workRootOf(ctx.app, r.id), actor: me.id, helper: !!helperOf, worktrees: helperOf ? (me.output.worktrees as import("../branch/worktree-index.ts").WorktreeRef[] | undefined) : undefined };
 }
 
 export function registerAttachArtifactTool() {
@@ -40,7 +40,7 @@ export function registerAttachArtifactTool() {
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(400, "attach_artifact 只能在运行里用");
       const art = await import("../../../agents/artifacts.ts");
-      const { parseTaskRef } = await import("../../../agents/code-tasks.ts");
+      const { parseTaskRef } = await import("../tasks/code-tasks.ts");
       const task = a.task === undefined ? null : parseTaskRef(a.task);
       if (a.req && !one(ctx.app.db, "select 1 from req_nodes where id = ?", a.req)) throw new HttpError(400, `没有需求点 ${a.req}（用 req_read / req_tree 看 id）`);
       const r = await art.attachPath(ctx.app, ctx.runId, a.path, await artifactRoots(ctx), { caption: a.caption, task, req: a.req ?? null, name: a.name, source: "agent", by: ctx.role ?? ctx.spec ?? "agent" });
@@ -58,8 +58,8 @@ export function registerSubmitBriefTool() {
     handler: async (ctx, a) => {
       const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
       if (!me || me.kind !== "code" || me.status !== "running") throw new HttpError(400, "submit_brief 只在交办开始编码前的检查里用");
-      const { workRootOf } = await import("../../../agents/code-tasks.ts");
-      const pc = await import("../../../agents/pre-check.ts");
+      const { workRootOf } = await import("../tasks/code-tasks.ts");
+      const pc = await import("../checks/pre-check.ts");
       pc.savePreCheck(ctx.app, workRootOf(ctx.app, me.id), a);
       return `已记下：${pc.preCheckLine(a)}${a.design ? `；${a.design.needed ? "要" : "不用"}先写方案` : ""}。编码 Agent 拆修改项时会拿到它。`;
     },
@@ -80,8 +80,8 @@ export function registerTaskDispatchTools() {
       const { run: r, helper } = await taskRound(ctx, "dispatch_tasks");
       if (helper) throw new HttpError(400, "编码助手不能再分给别的助手");
       assertBranchSyncIdle(ctx.app, r.id);
-      const t = await import("../../../agents/code-tasks.ts");
-      const { dispatchTasks } = await import("../../../agents/code-helpers.ts");
+      const t = await import("../tasks/code-tasks.ts");
+      const { dispatchTasks } = await import("../code-helpers.ts");
       return dispatchTasks(ctx.app, r.id, a.groups.map((g) => ({ tasks: g.tasks.map((x) => t.parseTaskRef(x)), note: g.note })));
     },
   });
@@ -95,8 +95,8 @@ export function registerTaskDispatchTools() {
     }),
     handler: async (ctx, a) => {
       const { run: r, actor } = await taskRound(ctx, "ask_reviewer");
-      const t = await import("../../../agents/code-tasks.ts");
-      const { askReviewer } = await import("../../../agents/code-loop.ts");
+      const t = await import("../tasks/code-tasks.ts");
+      const { askReviewer } = await import("../code-loop.ts");
       return askReviewer(ctx.app, r.id, actor, t.parseTaskRef(a.task), a.question, ctx.userId ?? undefined);
     },
   });
@@ -114,12 +114,12 @@ export function registerReviewPlanTools() {
       })).min(1).max(60),
     }),
     handler: async (ctx, a) => {
-      const { codeRunOf } = await import("../../../agents/review-chain.ts");
+      const { codeRunOf } = await import("../review/review-chain.ts");
       const r = codeRunOf(ctx.app, ctx.runId);
       const check = ctx.check ?? ctx.spec ?? ctx.role;
-      const { isTaskWork, parseTaskRef } = await import("../../../agents/code-tasks.ts");
+      const { isTaskWork, parseTaskRef } = await import("../tasks/code-tasks.ts");
       if (!r || !check || !isTaskWork(ctx.app, r.id)) throw new HttpError(400, "verify_tasks 只能在按修改项推进的交办的验证里使用");
-      const { recordVerification } = await import("../../../agents/code-loop.ts");
+      const { recordVerification } = await import("../code-loop.ts");
       const done = recordVerification(ctx.app, r.id, check, a.results.map((x) => ({ task: parseTaskRef(x.task), verdict: x.verdict, note: x.note })));
       return `已记录：${done.join("；")}。`;
     },
@@ -148,11 +148,11 @@ export function registerReviewPlanTools() {
       summary: z.string().min(1).max(1000).describe("一句话：为什么这样安排（给本人看）"),
     }),
     handler: async (ctx, a) => {
-      const { codeRunOf } = await import("../../../agents/review-chain.ts");
+      const { codeRunOf } = await import("../review/review-chain.ts");
       const r = codeRunOf(ctx.app, ctx.runId);
-      const { isTaskWork } = await import("../../../agents/code-tasks.ts");
+      const { isTaskWork } = await import("../tasks/code-tasks.ts");
       if (!r || ctx.role !== "review-lead" || !isTaskWork(ctx.app, r.id)) throw new HttpError(400, "plan_review 只能在按修改项推进的交办的评审负责人运行里使用");
-      const { reviewChecks } = await import("../../../agents/review.ts");
+      const { reviewChecks } = await import("../review/review.ts");
       const known = new Map(reviewChecks(ctx.app).filter((c) => !c.missing).map((c) => [c.name, c]));
       const unknown = a.checks.map((c) => c.name).filter((n) => !known.has(n));
       if (unknown.length) throw new HttpError(400, `没有评审项 ${unknown.join("、")}；可用的：${[...known.keys()].join("、")}`);
@@ -162,7 +162,7 @@ export function registerReviewPlanTools() {
       if (stray.length) throw new HttpError(400, `复看的评审项要先在 checks 里：${stray.join("、")}`);
       if (a.repository_checks) {
         for (const choice of a.repository_checks) codeSpace(ctx, choice.space);
-        const { validateRepositoryChecks } = await import("../../../agents/code-check-plan.ts");
+        const { validateRepositoryChecks } = await import("../checks/code-check-plan.ts");
         validateRepositoryChecks(ctx.app, r, a.repository_checks);
       }
       setRunOutput(ctx.app, r.id, { reviewPlanDraft: { checks: a.checks, skipped: a.skipped ?? [], secondLook: looks, repositoryChecks: a.repository_checks, summary: a.summary, at: new Date().toISOString() } });

@@ -5,11 +5,11 @@ import { one, run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
-import { listSituations, routeSituation, requireInstance, endSituationSignal } from "../src/situations/instances.ts";
-import { escalateSituation, tickEscalations, noteEscalationPresence, inviteEscalationPeople, assistNote } from "../src/situations/escalations.ts";
-import { allowSituationInvite } from "../src/situations/chat.ts";
+import { listSituations, routeSituation, requireInstance, endSituationSignal } from "../src/loops/situations/instances.ts";
+import { escalateSituation, tickEscalations, noteEscalationPresence, inviteEscalationPeople, assistNote } from "../src/loops/situations/escalations.ts";
+import { allowSituationInvite } from "../src/loops/situations/chat.ts";
 import { createRun } from "../src/agents/runs.ts";
-import type { Escalation } from "../src/situations/escalation-schema.ts";
+import type { Escalation } from "../src/loops/situations/escalation-schema.ts";
 
 vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "处理", lane: input.conversationId, userId: input.userId, input: { conversationId: input.conversationId } }).id })) }));
 afterEach(() => setLarkClient(null));

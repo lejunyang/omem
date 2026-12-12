@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { landLocally } from "../src/agents/code-branch.ts";
-import type { WorktreeRef } from "../src/agents/worktree-index.ts";
+import { landLocally } from "../src/loops/coding/branch/code-branch.ts";
+import type { WorktreeRef } from "../src/loops/coding/branch/worktree-index.ts";
 
 /** Confirming a delegation on a repository without origin puts the work on the branch it was cut from. */
 const dirs: string[] = [];

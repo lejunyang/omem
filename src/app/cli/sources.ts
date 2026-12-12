@@ -135,7 +135,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
       let spaces: string[] | undefined = o.space ? [o.space] : undefined;
       if (o.branch) {
         if (!o.space) throw new Error("--branch 要和 --space（代码仓库空间）一起用");
-        const { indexBranch } = await import("../../agents/worktree-index.ts");
+        const { indexBranch } = await import("../../loops/coding/branch/worktree-index.ts");
         const idx = await indexBranch(app, o.space, o.branch);
         console.log(`\x1b[2m分支 ${idx.branch}（${idx.commit.slice(0, 8)}）相对 ${idx.baseRef} 改了 ${idx.files} 个文件、删了 ${idx.deleted} 个\x1b[0m\n`);
         spaces = [o.space, idx.space];

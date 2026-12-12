@@ -1,5 +1,5 @@
-import { checkTaskDuration } from "../../../agents/drift.ts";
-import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../../agents/supervisor-code.ts";
+import { checkTaskDuration } from "../../improve/drift.ts";
+import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
 import type { App } from "../../../core/app.ts";
 import type { Execution } from "../../../agents/execution.ts";
 import { all, one, run } from "../../../core/db.ts";
@@ -7,21 +7,21 @@ import { notify } from "../../../core/notify.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { cancelAsk, createAsk, registerAskHandler, releaseAsk, setAskResult, type Ask } from "../../../agents/asks.ts";
-import { codeAssistantFor, codeChainFor, queueNextCodeRound, reportConversation, saveCodeChain, wakeAssistantForTasks, type CodeChain } from "../../../agents/code-chain.ts";
-import { addCodeNote, endQuotaWait, latestRound, pendingNotes, roundStage } from "../../../agents/code-steer.ts";
-import { assertStageCoverage, checkEvidenceText, runStageChecks } from "../../../agents/code-check-plan.ts";
-import { hasBranchSyncRequests } from "../../../agents/code-round-sync.ts";
-import { othersReviewOf, worktreesOf } from "../../../agents/code.ts";
+import { codeAssistantFor, codeChainFor, queueNextCodeRound, reportConversation, saveCodeChain, wakeAssistantForTasks, type CodeChain } from "../tasks/code-chain.ts";
+import { addCodeNote, endQuotaWait, latestRound, pendingNotes, roundStage } from "../code-steer.ts";
+import { assertStageCoverage, checkEvidenceText, runStageChecks } from "../checks/code-check-plan.ts";
+import { hasBranchSyncRequests } from "../branch/code-round-sync.ts";
+import { othersReviewOf, worktreesOf } from "../code.ts";
 import {
   addTask, getTask, listCheckpoints, listTasks, renewBudget, setWorkState, deferTask, POLISH_STAGES, ownerQuestionText, stranded, taskLabel, toAssistant, hasAssistant,
   retriesBy, ASSISTANT_RETRIES, updateTask, workOwner, workRootOf, workState, workTitle, lastRound, TASK_STATE_LABEL, type CodeTask, type WorkState,
-} from "../../../agents/code-tasks.ts";
-import { askConfirm, type RoundContext } from "../../../agents/review-chain.ts";
-import { reviewCardLinks } from "../../../agents/review-card.ts";
-import { confirmHold, releaseHeldConfirms } from "../../../agents/code-confirm-hold.ts";
-import { autoConfirms } from "../../../agents/code-ci.ts";
-import { queueStandaloneFix } from "../../../agents/review-fix.ts";
-import { independenceWarnings } from "../../../agents/review.ts";
+} from "../tasks/code-tasks.ts";
+import { askConfirm, type RoundContext } from "../review/review-chain.ts";
+import { reviewCardLinks } from "../review/review-card.ts";
+import { confirmHold, releaseHeldConfirms } from "../code-confirm-hold.ts";
+import { autoConfirms } from "../checks/code-ci.ts";
+import { queueStandaloneFix } from "../review/review-fix.ts";
+import { independenceWarnings } from "../review/review.ts";
 import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "../../../agents/runs.ts";
 import { designDigest } from "../../designs/work.ts";
 import { roundOf, hostFindings } from "./checks.ts";
@@ -139,7 +139,7 @@ function completed(app: App, rootId: string, run: Run, opts: { asked?: boolean }
   setRunOutput(app, run.id, { reviewAskId: ask.id });
   const release = () => void releaseHeldConfirms(app).catch((e) => console.warn("[omem] 确认卡没能发出：", (e as Error).message));
   // A fix of the CI may go out again by itself (agents.codeCi.redeliver); otherwise the card waits for the owner.
-  void import("../../../agents/code-ci.ts").then((m) => m.afterWorkCompleted(app, rootId)).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message))
+  void import("../checks/code-ci.ts").then((m) => m.afterWorkCompleted(app, rootId)).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message))
     .then(() => (held === "ci" ? releaseAsk(app, ask.id) : false)).catch(() => {});
   if (held === "assistant") release();
 }
@@ -210,8 +210,8 @@ export function askDeliver(app: App, rootId: string, run: Run, todo: CodeTask[])
  * codes, what goes out is the checkpoint the last stage review saw, not the round's half-done commits.
  */
 export async function deliverWork(app: App, rootId: string, opts: { force?: boolean; checkpoint?: number } = {}) {
-  const { deliverBranchWork } = await import("../../../agents/code-branch.ts");
-  const { offeredHeads } = await import("../../../agents/code-delivery.ts");
+  const { deliverBranchWork } = await import("../branch/code-branch.ts");
+  const { offeredHeads } = await import("../code-delivery.ts");
   const w = workState(app, rootId);
   const last = lastRound(app, rootId);
   const reviewed = listCheckpoints(app, rootId).find((checkpoint) => checkpoint.seq === w.stageAt);
@@ -223,7 +223,7 @@ export async function deliverWork(app: App, rootId: string, opts: { force?: bool
   if (res.pushed.length) {
     setWorkState(app, rootId, { delivered: [...(w.delivered ?? []), { at: new Date().toISOString(), branches: res.pushed.map((p) => ({ space: p.space, branch: p.branch, head: p.head })) }] });
     (await import("../../flows/delivery.ts")).recordFlowPush(app, last.id, "owner");
-    (await import("../../../agents/code-ci.ts")).watchPushLater(app, { userId: workOwner(app, rootId), runId: last.id, pushed: res.pushed });
+    (await import("../checks/code-ci.ts")).watchPushLater(app, { userId: workOwner(app, rootId), runId: last.id, pushed: res.pushed });
     await (await import("../../flows/signals.ts")).checkGitSignalsAfterPush(app).catch(err => console.warn("推送后核对流程信号失败", err));
   }
   return res;

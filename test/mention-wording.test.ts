@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { mentionTitle, ownerText, plainIds, pointText } from "../src/mentions/wording.ts";
+import { mentionTitle, ownerText, plainIds, pointText } from "../src/loops/mentions/wording.ts";
 import { testApp } from "./helpers.ts";
 
 const group = { chatKind: "group" as const, chatName: "项目 A 讨论群", senderName: "小王" };

@@ -4,13 +4,13 @@ import { coldContext } from "../../../src/agents/sessions.ts";
 import { getThread } from "../../../src/agents/threads.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { queueMention } from "../../../src/channels/lark-mentions.ts";
-import { replyToAsker, type MentionInfo } from "../../../src/mentions/mentions.ts";
+import { replyToAsker, type MentionInfo } from "../../../src/loops/mentions/mentions.ts";
 import { decideMentionReply, draftMentionReply } from "../../../src/channels/mention-reply.ts";
 import { handleCardAction } from "../../../src/channels/lark-actions.ts";
-import { mentionChannel } from "../../../src/mentions/channel.ts";
-import { noteAsk, noteDraft, noteHandling, wrongDrafts } from "../../../src/mentions/reply-learn.ts";
-import { replyRest } from "../../../src/mentions/reply-ladder.ts";
-import { forgetChatBots } from "../../../src/rules/engine.ts";
+import { mentionChannel } from "../../../src/loops/mentions/channel.ts";
+import { noteAsk, noteDraft, noteHandling, wrongDrafts } from "../../../src/loops/mentions/reply-learn.ts";
+import { replyRest } from "../../../src/loops/mentions/reply-ladder.ts";
+import { forgetChatBots } from "../../../src/loops/rules/engine.ts";
 import type { MentionFixture } from "./mention-fixture.ts";
 
 export function registerReplyCases(fixture: MentionFixture) {

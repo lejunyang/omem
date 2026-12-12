@@ -6,8 +6,8 @@ import { callTool, toolContextForToken, toolList, type ToolContext } from "../..
 import { createRun, getRun, __testHandlers as handlers, type Run, type RunContext } from "../../src/agents/runs.ts";
 import "../../src/agents/jobs.ts";
 import { saveAgentSpec } from "../../src/agents/specs.ts";
-import { startHandling } from "../../src/mentions/mentions.ts";
-import { registerMentionChannel, type MentionChannel, type MentionMessage } from "../../src/mentions/channel.ts";
+import { startHandling } from "../../src/loops/mentions/mentions.ts";
+import { registerMentionChannel, type MentionChannel, type MentionMessage } from "../../src/loops/mentions/channel.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
 import { all } from "../../src/core/db.ts";
 import { testApp } from "../helpers.ts";

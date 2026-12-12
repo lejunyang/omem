@@ -1,9 +1,9 @@
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
-import { isBranchWork } from "../../../agents/code-branch.ts";
-import { listCodeWorks } from "../../../agents/code-works.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
+import { isBranchWork } from "../../../loops/coding/branch/code-branch.ts";
+import { listCodeWorks } from "../../../loops/coding/tasks/code-works.ts";
+import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
 import { findReq, reqPath } from "./requirements.ts";
 
 /**

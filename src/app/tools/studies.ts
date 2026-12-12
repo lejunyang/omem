@@ -139,7 +139,7 @@ export function registerStudyTools() {
 
 /** The study's follow-up acts on its own study only, while it is following and has not reported this round. */
 async function followedStudy(ctx: ToolContext, item: string, startsWork: boolean) {
-  const { longTaskForRun, workBudgetStop } = await import("../../agents/supervisor-code.ts");
+  const { longTaskForRun, workBudgetStop } = await import("../../loops/supervise/supervisor-code.ts");
   const task = longTaskForRun(ctx.app, ctx.runId ?? null);
   if (!task || task.sourceKind !== "study" || task.sourceId !== item) throw new HttpError(403, "跟进只能处理自己跟进的研究");
   if (task.status !== "active") throw new HttpError(409, "只有推进中的跟进可以处理研究的发现");

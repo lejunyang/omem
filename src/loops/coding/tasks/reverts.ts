@@ -1,8 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
-import { assertOwnRange } from "../../../agents/code-branch.ts";
+import type { WorktreeRef } from "../branch/worktree-index.ts";
+import { assertOwnRange } from "../branch/code-branch.ts";
 import type { RevertOp } from "./state.ts";
 import { taskLabel, workState, setWorkState, listTasks, getTask, addTask, updateTask, gitDirOf, listCheckpoints, tipRef, headsAt } from "./store.ts";
 

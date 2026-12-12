@@ -12,8 +12,8 @@ import { dreamFolders, dreamFoldersText, markDreamFolders } from "../../../src/c
 import { __testHandlers, addRunEvent, createRun, runEvents, stopWorker, waitForRun } from "../../../src/agents/runs.ts";
 import * as runner from "../../../src/agents/runner.ts";
 import { findSkill, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus } from "../../../src/agents/specs.ts";
-import { skillCandidates } from "../../../src/agents/replay-skills.ts";
-import { recentChanges } from "../../../src/agents/behavior-changes.ts";
+import { skillCandidates } from "../../../src/loops/improve/replay-skills.ts";
+import { recentChanges } from "../../../src/loops/improve/behavior-changes.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { boot } from "../../../src/main.ts";
 import { testApp, readyHome } from "../../helpers.ts";

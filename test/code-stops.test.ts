@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 import "../src/agents/jobs.ts";
 import { markOutOfQuota } from "../src/agents/capacity.ts";
-import { CodingStopped } from "../src/agents/code-recovery.ts";
-import { noteCodeResumed, noteCodeSwitched, notifyCodeStop, QUOTA_WAITS, quotaPlan, STOP_WINDOW_MS, stopCause } from "../src/agents/code-stops.ts";
+import { CodingStopped } from "../src/loops/coding/code-recovery.ts";
+import { noteCodeResumed, noteCodeSwitched, notifyCodeStop, QUOTA_WAITS, quotaPlan, STOP_WINDOW_MS, stopCause } from "../src/loops/coding/code-stops.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { agentRunError } from "../src/agents/types.ts";

@@ -19,7 +19,7 @@ import { itemLessons, sweepCandidates } from "../src/context/items/work/auto.ts"
 import { digestFor, expireDue, itemExpiry } from "../src/context/items/changes/expiry.ts";
 import { deliverDueReminders } from "../src/context/items/reminders.ts";
 import { getItem, itemEvents, listItems, upsertItem } from "../src/context/items/store.ts";
-import { replyStats } from "../src/mentions/reply-learn.ts";
+import { replyStats } from "../src/loops/mentions/reply-learn.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";

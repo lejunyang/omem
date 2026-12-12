@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { callTool, issueToolToken, retargetToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { CODE_HANDOFF_DENY } from "../src/agents/code-chain.ts";
+import { CODE_HANDOFF_DENY } from "../src/loops/coding/tasks/code-chain.ts";
 import { testApp } from "./helpers.ts";
 
 const issued: string[] = [];

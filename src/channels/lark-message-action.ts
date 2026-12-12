@@ -492,7 +492,7 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
   // The owner took these messages up himself: 有人找你 and the rules step aside for them, as for someone
   // @-ing the bot (mentions.ts takenElsewhere reads `addressed`), and the handling says who took them.
   if (userId === OWNER) {
-    const { markAddressed } = await import("../rules/store.ts");
+    const { markAddressed } = await import("../loops/rules/store.ts");
     const { noteHandling } = await import("../core/handling.ts");
     for (const id of h.from.ids.filter((x): x is string => !!x)) {
       markAddressed(app, `lark:${id}`);

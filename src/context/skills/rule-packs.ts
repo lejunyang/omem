@@ -12,8 +12,8 @@ import { listSkills } from "../../agents/specs.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { ASSIGNED_SWEEP_RULE } from "../items/members/assigned-sweep.ts";
-import { saveRule } from "../../rules/store.ts";
-import { ruleInputSchema } from "../../rules/types.ts";
+import { saveRule } from "../../loops/rules/store.ts";
+import { ruleInputSchema } from "../../loops/rules/types.ts";
 
 const packRule = operationRuleSchema.pick({ id: true, title: true, match: true, action: true, approval: true }).strict();
 const manifestSchema = z.object({

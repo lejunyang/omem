@@ -4,7 +4,7 @@ import { HttpError, truncate } from "../core/util.ts";
 import { can } from "../auth/permissions.ts";
 import { createRun } from "../agents/runs.ts";
 import { queueAgentRound, type AgentWork } from "../context/work/agent-work.ts";
-import { startLongTask } from "../agents/long-tasks.ts";
+import { startLongTask } from "../loops/supervise/long-tasks.ts";
 import { getThread, type Thread } from "../agents/threads.ts";
 
 /** A direct command starts the specialist while the existing supervisor owns follow-up and delivery. */

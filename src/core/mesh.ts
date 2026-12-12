@@ -60,7 +60,7 @@ export async function nodeCard(app: App, caller: string): Promise<NodeCard> {
   const grants = own ? [] : grantsFor(app, caller);
   const card: NodeCard = { node: nodeId(app), at: now(), as: own ? "owner" : "service" };
   if (own || grants.some((g) => g.kind === "card" && g.name === "assistants")) {
-    const { listAssistants } = await import("../agents/assistants.ts");
+    const { listAssistants } = await import("../loops/chat/assistants.ts");
     card.assistants = (await listAssistants(app)).filter((a) => a.enabled).map((a) => ({ name: a.name, owner: a.userName, description: a.description, agent: a.agent }));
   }
   const { listAgentSpecs } = await import("../agents/specs.ts");
@@ -164,7 +164,7 @@ export async function fedAsk(app: App, caller: string, input: { agent: string; q
   for (const t of ["peer_search", "peer_read"]) readOnly.delete(t);
   const denyTools = toolList().map((t) => t.name).filter((n) => !readOnly.has(n));
   const who = own ? "本人的另一台设备" : userName(app, caller);
-  const { consultAgent } = await import("../agents/consult.ts");
+  const { consultAgent } = await import("../loops/coding/consult.ts");
   const runId = await new Promise<string>((resolve, reject) => {
     consultAgent(app, {
       // Another person's server asking the assistant gets the guest role: what is shared with it, read-only,

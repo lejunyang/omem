@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createAsk, listAsks } from "../../../src/agents/asks.ts";
-import { codeChainFor } from "../../../src/agents/code-chain.ts";
-import { addTask, lastRound, listTasks, ownerQuestionText, recordCheckpoint, retryTask, setWorkState, settleCodingRound, updateTask, waitingText, workState } from "../../../src/agents/code-tasks.ts";
-import { reconcileWaiting, settleTask } from "../../../src/agents/code-loop.ts";
+import { codeChainFor } from "../../../src/loops/coding/tasks/code-chain.ts";
+import { addTask, lastRound, listTasks, ownerQuestionText, recordCheckpoint, retryTask, setWorkState, settleCodingRound, updateTask, waitingText, workState } from "../../../src/loops/coding/tasks/code-tasks.ts";
+import { reconcileWaiting, settleTask } from "../../../src/loops/coding/code-loop.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { recordReview, roundFindings } from "../../../src/agents/review.ts";
+import { recordReview, roundFindings } from "../../../src/loops/coding/review/review.ts";
 import { createRun, setRunOutput } from "../../../src/agents/runs.ts";
 import { createThread } from "../../../src/agents/threads.ts";
 import { all, run } from "../../../src/core/db.ts";
@@ -157,7 +157,7 @@ describe("a delegation driven by tasks", () => {
         { severity: "major", title: "运费退不退", detail: "", suggestion: "定口径", evidence: [], confidence: "high" },
       ] });
       const [f] = roundFindings(app, r.id, 1);
-      const { tasksFromRuling } = await import("../../../src/agents/code-tasks.ts");
+      const { tasksFromRuling } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
       const [lead] = tasksFromRuling(app, r.id, [f], { by: "host", owner: { [String(f.id)]: { question: "运费退不退？", options: ["退", "不退"] } } });
       expect(lead).toMatchObject({ state: "owner", question: "运费退不退？", options: ["退", "不退"] });
     } finally {
@@ -179,7 +179,7 @@ describe("a delegation driven by tasks", () => {
         { severity: "major", title: "部分退款的金额精度", detail: "", suggestion: "按分计算", evidence: [], confidence: "high" },
       ] });
       const [f1, f2, f3] = roundFindings(app, r.id, 1);
-      const { tasksFromRuling } = await import("../../../src/agents/code-tasks.ts");
+      const { tasksFromRuling } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
       const [scope, style, money] = tasksFromRuling(app, r.id, [f1, f2, f3], { by: "host", owner: { [String(f1.id)]: { question: "存量订单按哪个口径？", options: ["旧口径", "新口径"] } } });
       const cards = () => listAsks(app, { status: "pending" }).filter((a) => a.handler === "code-task");
       // review-lead's question waits on the assistant, with the lead's question and options; no card.
@@ -206,14 +206,14 @@ describe("a delegation driven by tasks", () => {
       expect((await settle({ task: `T${scope.seq}`, action: "owner", note: "需求没写存量订单", question: "存量订单按哪个口径？", options: ["旧口径", "新口径"] })).isError).toBe(false);
       expect(cards()).toHaveLength(1);
       // review-lead's ruling on a dispute that the owner should decide: the assistant first, too.
-      const { ruleDispute } = await import("../../../src/agents/code-loop.ts");
+      const { ruleDispute } = await import("../../../src/loops/coding/code-loop.ts");
       const disputed = addTask(app, r.id, { title: "退款要不要记日志", kind: "fix" }, "review-lead");
       updateTask(app, r.id, disputed.seq, { state: "disputed" });
       ruleDispute(app, r.id, disputed.seq, { decision: "owner", note: "需求没写", question: "退款要记审计日志吗？", options: ["记", "不记"] });
       expect(listTasks(app, r.id).find((x) => x.seq === disputed.seq)).toMatchObject({ state: "assistant", options: ["记", "不记"] });
       expect(cards()).toHaveLength(1);
       // The lead's reasons the assistant turned down show to the reviews.
-      const { taskList } = await import("../../../src/agents/code-tasks.ts");
+      const { taskList } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
       expect(taskList(app, r.id)).toContain("助手驳回：只是写法偏好");
     } finally {
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -235,7 +235,7 @@ describe("a delegation driven by tasks", () => {
           { severity: "major", title: `第 ${round} 次：并发退款要加锁`, detail: "", suggestion: "加锁", evidence: [], confidence: "high" },
         ] });
         const [f] = roundFindings(app, r.id, round);
-        const { tasksFromRuling } = await import("../../../src/agents/code-tasks.ts");
+        const { tasksFromRuling } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
         return tasksFromRuling(app, r.id, [f], { by: "host", ...(follows ? { follows: { [String(f.id)]: follows } } : {}) })[0];
       };
       {
@@ -478,7 +478,7 @@ describe("a delegation driven by tasks", () => {
     try {
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", repos: ["personal"], itemId: "i_refund" }, userId: OWNER });
       setRunOutput(app, r.id, { appliedAt: new Date().toISOString(), worktrees: [{ space: "personal", path: join(tmpdir(), "gone"), branch: "feat/refund", base: "main", targetBranch: "feat/refund", commits: true }] });
-      const { itemOnBranch } = await import("../../../src/agents/review-fix.ts");
+      const { itemOnBranch } = await import("../../../src/loops/coding/review/review-fix.ts");
       expect(itemOnBranch(app, ["personal"], "origin/feat/refund", OWNER)).toBe("i_refund");
       expect(itemOnBranch(app, ["personal"], "feat/other", OWNER)).toBeNull();
     } finally {

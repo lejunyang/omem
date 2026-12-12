@@ -4,17 +4,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import "../src/agents/jobs.ts";
-import { applyCodeRun, codePatches, createBranchReview, discardCodeRun, worktreesOf } from "../src/agents/code.ts";
-import { codeChainFor } from "../src/agents/code-chain.ts";
+import { applyCodeRun, codePatches, createBranchReview, discardCodeRun, worktreesOf } from "../src/loops/coding/code.ts";
+import { codeChainFor } from "../src/loops/coding/tasks/code-chain.ts";
 import { __testHandlers, addRunEvent, cancelRun, createRun, getRun, listRuns, runEvents, setRunOutput, type Run } from "../src/agents/runs.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { branchIndexes, indexBranch, sweepWorktreeSpaces } from "../src/agents/worktree-index.ts";
+import { branchIndexes, indexBranch, sweepWorktreeSpaces } from "../src/loops/coding/branch/worktree-index.ts";
 import { one, run } from "../src/core/db.ts";
 import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { listBranches, resolveRef } from "../src/core/git.ts";
 import { createSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
-import { managedSlot } from "../src/agents/workspaces.ts";
+import { managedSlot } from "../src/loops/coding/branch/workspaces.ts";
 import { search } from "../src/context/search/search.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
@@ -242,7 +242,7 @@ describe("reviewing an existing branch", () => {
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
 
-      const { reviewsOf } = await import("../src/agents/review.ts");
+      const { reviewsOf } = await import("../src/loops/coding/review/review.ts");
       const reviews = reviewsOf(app, [r.id]);
       expect(reviews.every((x) => x.summary.includes("读了事项材料"))).toBe(true);
       // The business check mapped the requirement to the code.
@@ -265,8 +265,8 @@ describe("reviewing an existing branch", () => {
     try {
       const { upsertItem, itemEvents } = await import("../src/context/items/store.ts");
       const { materialsBrief } = await import("../src/context/items/work/materials.ts");
-      const { decisionsBrief, setFindingDecision, workRuns } = await import("../src/agents/review-fix.ts");
-      const { reviewsOf } = await import("../src/agents/review.ts");
+      const { decisionsBrief, setFindingDecision, workRuns } = await import("../src/loops/coding/review/review-fix.ts");
+      const { reviewsOf } = await import("../src/loops/coding/review/review.ts");
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款需求（修改）", kind: "todo" }, "user");
       const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, itemId: item.id });
       await exec(r);
@@ -354,7 +354,7 @@ describe("reviewing an existing branch", () => {
     try {
       const { listAsks } = await import("../src/agents/asks.ts");
       const { listNotifications } = await import("../src/core/notify.ts");
-      const { isOthersReview } = await import("../src/agents/code.ts");
+      const { isOthersReview } = await import("../src/loops/coding/code.ts");
       const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", task: "评审小王的退款改动", title: "评审：小王的退款改动", fetch: false });
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -376,7 +376,7 @@ describe("reviewing an existing branch", () => {
       const res = await callTool(ctx, "continue_code_run", { run_id: r.id, task: "顺手改掉" });
       expect(res.isError).toBe(true);
       expect(res.text).toContain("别人分支");
-      const { startFix } = await import("../src/agents/review-fix.ts");
+      const { startFix } = await import("../src/loops/coding/review/review-fix.ts");
       await expect(startFix(app, r.id, { findingIds: [], text: "顺手改掉" }, "owner")).rejects.toThrow(/别人的分支/);
       expect(listRuns(app, { kind: "code" }).some((x) => (x.input as { fromReview?: string }).fromReview === r.id)).toBe(false);
       // A review from before this was looked at (nothing on the run): the commits are looked at when it matters,
@@ -384,7 +384,7 @@ describe("reviewing an existing branch", () => {
       run(app.db, "update runs set output = json_remove(output, '$.othersWork') where id = ?", r.id);
       const { createAsk, getAsk } = await import("../src/agents/asks.ts");
       const stale = createAsk(app, { runId: r.id, question: "**分支评审要求修改**", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "review-done", codeRunId: r.id, labels: ["按评审修改", "先不改"] } });
-      const { reconcileWaiting } = await import("../src/agents/code-loop.ts");
+      const { reconcileWaiting } = await import("../src/loops/coding/code-loop.ts");
       reconcileWaiting(app);
       expect(getAsk(app, stale.id)).toMatchObject({ status: "cancelled", result: expect.stringContaining("别人的分支") });
       expect(getRun(app, r.id).output.othersWork).toBe(true);
@@ -516,7 +516,7 @@ describe("reviewing an existing branch", () => {
       expect(on()).toBe(start);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
 
-      const { renameWorkBranch, checkoutInMain, siblingsText, branchStatus } = await import("../src/agents/code-branch.ts");
+      const { renameWorkBranch, checkoutInMain, siblingsText, branchStatus } = await import("../src/loops/coding/branch/code-branch.ts");
       renameWorkBranch(app, r.id, "shop-api", "feat/refund-shipped");
       expect(worktreesOf(app, r.id)[0].branch).toBe("feat/refund-shipped");
       checkoutInMain(app, r.id, "shop-api");
@@ -574,8 +574,8 @@ describe("reviewing an existing branch", () => {
     git("branch", "-q", "-f", "feature/rr", "feature/refund");
     try {
       const { upsertItem, itemEvents } = await import("../src/context/items/store.ts");
-      const { reviewsOf } = await import("../src/agents/review.ts");
-      const { openPrior, rereviewText } = await import("../src/agents/rereview.ts");
+      const { reviewsOf } = await import("../src/loops/coding/review/review.ts");
+      const { openPrior, rereviewText } = await import("../src/loops/coding/review/rereview.ts");
       const item = upsertItem(app, undefined, { spaceId: "shop-api", title: "退款需求的评审", kind: "todo" }, "user");
       const first = createBranchReview(app, { repos: ["shop-api"], branch: "feature/rr", task: "评审退款分支", fetch: false, itemId: item.id });
       await exec(first);
@@ -699,7 +699,7 @@ describe("a branch review an outside Agent on another device does itself", () =>
     const done = getRun(app, runId).output as { verdict: string; reviewStage: string; reviewLead: { by: string }; changePoints: { points: unknown[] } };
     expect(done).toMatchObject({ verdict: "changes-requested", reviewStage: "done", reviewLead: { by: "host" } });
     expect(done.changePoints.points).toHaveLength(1);
-    const { reviewsOf } = await import("../src/agents/review.ts");
+    const { reviewsOf } = await import("../src/loops/coding/review/review.ts");
     expect(reviewsOf(app, [runId]).map((r) => [r.check_name, r.profile_id, r.model])).toEqual(expect.arrayContaining([["reviewer", "peer:laptop", "claude-test"], ["review-style", "peer:laptop", "claude-test"]]));
     discardCodeRun(app, runId);
   }, 120000);

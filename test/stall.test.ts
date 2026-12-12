@@ -184,7 +184,7 @@ describe("agent stalls and provider queue", () => {
 
   it("opens a fresh session after a wait when the agent lists less than it is known to have", async () => {
     const { setCatalogRetryForTests, setEffortWaitForTests } = await import("../src/agents/acp.ts");
-    const { saveProbe } = await import("../src/agents/probe.ts");
+    const { saveProbe } = await import("../src/loops/improve/probe.ts");
     const { testApp } = await import("./helpers.ts");
     const app = testApp();
     // What the backend listed when it was last probed: m2 with its levels.

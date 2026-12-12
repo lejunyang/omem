@@ -14,7 +14,7 @@ import { closeDesktopExecutor, desktopViewer } from "../agents/desktop-executor.
 import { browserRuleWatch, parsedBody, type HttpGateRequest, type HttpWatch } from "../agents/http-gate.ts";
 import { digest, operationWho, ruleApplies } from "../agents/operation-policy.ts";
 import { canonical, under } from "../agents/own-sandbox.ts";
-import { rootRun } from "../agents/progress-runs.ts";
+import { rootRun } from "../loops/chat/progress-runs.ts";
 import { addRunEvent } from "../agents/runs.ts";
 import { findThread } from "../agents/threads.ts";
 import { onToolTokenRevoked, toolContextForToken } from "../agents/tools.ts";

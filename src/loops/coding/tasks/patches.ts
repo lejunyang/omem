@@ -5,9 +5,9 @@ import type { App } from "../../../core/app.ts";
 import { fetchBranchAsync, git, resolveRef } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
-import { changeBase } from "../../../agents/code-branch.ts";
-import { workDirOf } from "../../../agents/workspaces.ts";
+import type { WorktreeRef } from "../branch/worktree-index.ts";
+import { changeBase } from "../branch/code-branch.ts";
+import { workDirOf } from "../branch/workspaces.ts";
 import { taskLabel, workState, getTask, gitDirOf, listCheckpoints, tipRef, headsAt } from "./store.ts";
 
 // ---- diffs ----------------------------------------------------------------------------------------

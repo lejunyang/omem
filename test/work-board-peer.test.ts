@@ -19,7 +19,7 @@ import { readBoard, maintainBoards } from "../src/context/work/work-board.ts";
 import { saveMcpServer } from "../src/agents/mcp-servers.ts";
 import { saveAgentSpec, saveSkill } from "../src/agents/specs.ts";
 import { artifactInbox, collectInbox } from "../src/agents/artifacts.ts";
-import { runProgress } from "../src/agents/progress.ts";
+import { runProgress } from "../src/loops/chat/progress.ts";
 import { workProgressView } from "../src/channels/lark-work-progress.ts";
 import { clearRiskCache } from "../src/channels/lark-cli-tools.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";

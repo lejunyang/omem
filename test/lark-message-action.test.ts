@@ -14,7 +14,7 @@ import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
-import { addressed } from "../src/rules/store.ts";
+import { addressed } from "../src/loops/rules/store.ts";
 import { handlingOf } from "../src/core/handling.ts";
 import { testApp, writeHomeConfig } from "./helpers.ts";
 

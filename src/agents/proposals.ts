@@ -8,7 +8,7 @@ import { deletePersonalSkill, findPersonalSkill } from "../context/skills/person
 import { findSpace, updateSpace } from "../core/spaces.ts";
 import { fileHistory } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
-import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "./behavior-changes.ts";
+import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../loops/improve/behavior-changes.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { expandTools } from "./tool-help.ts";
 import { OWNER, userName } from "../core/users.ts";

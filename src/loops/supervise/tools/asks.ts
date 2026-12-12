@@ -4,9 +4,9 @@ import { fieldsSchema, viewSchema, checkFields, checkView } from "../../../agent
 import { findUser, OWNER, accessibleSpaces } from "../../../core/users.ts";
 import { one, all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
-import { checkBrief } from "../../../agents/brief.ts";
+import { checkBrief } from "../brief.ts";
 import { getRun } from "../../../agents/runs.ts";
-import { createWorkerAsk } from "../../../agents/supervisor-code.ts";
+import { createWorkerAsk } from "../supervisor-code.ts";
 import { askOption, ASK_WAIT_MAX, fillPages, fillImages, toOptions } from "../../../kernel/tools/display.ts";
 
 export function registerAskUserTool() {

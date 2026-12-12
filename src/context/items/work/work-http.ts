@@ -15,7 +15,7 @@ import { buildToday, todayText } from "../today.ts";
 // Its answer handler (member-progress) must be in place before any answer comes in.
 import "../members/member-progress.ts";
 import { pendingActions, pendingView } from "../pending.ts";
-import { chatName } from "../../../agents/owner-now.ts";
+import { chatName } from "../../../loops/chat/owner-now.ts";
 import { itemContext, listContexts } from "../../../channels/listen.ts";
 import { CHANGE_COLS, CHANGE_TYPES, changeLite, lineTimeline, refTargets, textTargets, type ChangeLite } from "../changes/changes.ts";
 import { yieldsOf } from "../../../core/handling.ts";

@@ -6,7 +6,7 @@ import { openAcp, pickMode } from "../src/agents/acp.ts";
 import { claudeArgs, codexArgs } from "../src/agents/cli.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
-import { getRule, saveRule } from "../src/rules/store.ts";
+import { getRule, saveRule } from "../src/loops/rules/store.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 import { prepareRun, runRole } from "../src/agents/runner.ts";

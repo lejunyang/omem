@@ -5,11 +5,11 @@ import { delimiter, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { getRun, listRuns, waitForRun } from "../../../src/agents/runs.ts";
 import { one, run } from "../../../src/core/db.ts";
-import { caseDir, collectCase, getCase, updateCase } from "../../../src/evals/cases.ts";
-import { evalRetrieval } from "../../../src/evals/retrieval.ts";
-import { compareConfigs, getEval } from "../../../src/evals/run.ts";
-import { readTape, recordTool } from "../../../src/evals/tape.ts";
-import { previewCase } from "../../../src/evals/turns.ts";
+import { caseDir, collectCase, getCase, updateCase } from "../../../src/loops/improve/evals/cases.ts";
+import { evalRetrieval } from "../../../src/loops/improve/evals/retrieval.ts";
+import { compareConfigs, getEval } from "../../../src/loops/improve/evals/run.ts";
+import { readTape, recordTool } from "../../../src/loops/improve/evals/tape.ts";
+import { previewCase } from "../../../src/loops/improve/evals/turns.ts";
 import { deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { readyHome } from "../../helpers.ts";
 
@@ -151,7 +151,7 @@ export function registerEvalReplay() {
       const { roleSourceText } = await import("../../../src/agents/builtin-roles.ts");
       saveSkill(app, { name: "checklist", description: "回答前先核对原文", body: "先核对原文再回答。", status: "active" });
       saveSkill(app, { name: "old-way", description: "旧的同步约定查法", body: "直接凭印象回答。", status: "active" });
-      const { resolveConfigs } = await import("../../../src/evals/run.ts");
+      const { resolveConfigs } = await import("../../../src/loops/improve/evals/run.ts");
       const [resolved] = resolveConfigs(app, [{ label: "", skills: [{ name: "checklist", mode: "add" }, { name: "old-way", mode: "off" }], role: { source: true } }]);
       expect(resolved).toMatchObject({ key: "A", label: "源码版说明，+checklist，-old-way", ai: { profile: "fake" }, skills: [{ name: "checklist", mode: "add", text: "先核对原文再回答。" }, { name: "old-way", mode: "off" }] });
       expect(resolved.role!.text).toBe(roleSourceText("assistant"));

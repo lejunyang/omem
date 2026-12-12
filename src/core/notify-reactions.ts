@@ -46,7 +46,7 @@ async function applyNegative(app: App, id: string, via: "reaction" | "ignore") {
   // Replies of that kind go back to drafts (always safe); no ignore rule is drawn from an unclear signal —
   // from then on the draft card's own buttons say what was wrong.
   if (via === "reaction" && c.runId) {
-    const { demoteReplyFor, demotedText } = await import("../mentions/reply-ladder.ts");
+    const { demoteReplyFor, demotedText } = await import("../loops/mentions/reply-ladder.ts");
     const demoted = demoteReplyFor(app, c.runId);
     if (demoted) {
       tx(app.db, () => {

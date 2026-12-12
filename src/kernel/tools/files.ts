@@ -88,11 +88,11 @@ export async function artifactRoots(ctx: ToolContext): Promise<string[]> {
   const runId = ctx.runId!;
   const roots = [art.artifactInbox(ctx.app, runId)];
   const me = getRun(ctx.app, runId);
-  const own = me.kind === "agent" ? (me.output.worktrees as import("../../agents/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
+  const own = me.kind === "agent" ? (me.output.worktrees as import("../../loops/coding/branch/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
   const workId = await art.workOf(ctx.app, runId);
   if (!workId && !own) return roots;
-  const { worktreesOf } = await import("../../agents/code.ts");
-  const { workDirOf } = await import("../../agents/workspaces.ts");
+  const { worktreesOf } = await import("../../loops/coding/code.ts");
+  const { workDirOf } = await import("../../loops/coding/branch/workspaces.ts");
   const wts = own ?? worktreesOf(ctx.app, workId!);
   return [...roots, ...(workId ? [join(ctx.app.runsDir, workId, "work")] : []), ...wts.map((w) => workDirOf(w))];
 }

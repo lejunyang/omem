@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun } from "../src/agents/code.ts";
+import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun } from "../src/loops/coding/code.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../src/agents/worktree-index.ts";
+import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../src/loops/coding/branch/worktree-index.ts";
 import { expireOverlays } from "../src/context/sources/code/code-index.ts";
 import { one, run as sql } from "../src/core/db.ts";
 import { createSpace, findSpace, listSpaces } from "../src/core/spaces.ts";

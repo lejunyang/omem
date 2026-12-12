@@ -5,18 +5,18 @@ import { describe, expect, it, vi } from "vitest";
 import { all, run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { answerAsk, createAsk, describeAnswer, getAsk, listAsks, waitForAnswer } from "../src/agents/asks.ts";
-import { codeChainFor, queueNextCodeRound, trySettleCodeChain } from "../src/agents/code-chain.ts";
-import { queueCodeWork } from "../src/agents/code-delegate.ts";
-import { addTask, getTask, recordCheckpoint, toDecide, updateTask } from "../src/agents/code-tasks.ts";
-import { changeLongTask, confirmLongTaskBrief, getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
+import { codeChainFor, queueNextCodeRound, trySettleCodeChain } from "../src/loops/coding/tasks/code-chain.ts";
+import { queueCodeWork } from "../src/loops/coding/code-delegate.ts";
+import { addTask, getTask, recordCheckpoint, toDecide, updateTask } from "../src/loops/coding/tasks/code-tasks.ts";
+import { changeLongTask, confirmLongTaskBrief, getLongTask, startLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { queueSupervisedAgent, onWorkRunSettled } from "../src/context/work/agent-work.ts";
-import { checkTaskDuration } from "../src/agents/drift.ts";
+import { checkTaskDuration } from "../src/loops/improve/drift.ts";
 import { createRun, getRun, queuedInLane, setRunOutput, __testHandlers, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { answerWorkerQuestion, checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "../src/agents/supervisor-code.ts";
+import { answerWorkerQuestion, checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "../src/loops/supervise/supervisor-code.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { supervisorBranches } from "../src/agents/supervisor-branches.ts";
+import { supervisorBranches } from "../src/loops/supervise/supervisor-branches.ts";
 import { testApp } from "./helpers.ts";
-import { submitSupervisorReport } from "../src/agents/supervisor-report.ts";
+import { submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
 
 async function setup(rounds = 5) {
   const app = testApp();

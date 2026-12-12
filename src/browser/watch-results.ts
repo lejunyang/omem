@@ -2,8 +2,8 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { now, truncate } from "../core/util.ts";
-import type { RuleEvent } from "../rules/types.ts";
-import type { ActionResult } from "../rules/actions.ts";
+import type { RuleEvent } from "../loops/rules/types.ts";
+import type { ActionResult } from "../loops/rules/actions.ts";
 
 export type BrowserWatchResult = {
   eventId: string; changedAt: string; at: string;

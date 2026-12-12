@@ -1,8 +1,8 @@
-import { lessonInput, listLessons, saveLesson, removeLesson } from "../../../agents/code-lessons.ts";
+import { lessonInput, listLessons, saveLesson, removeLesson } from "../code-lessons.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { createBranchReview } from "../../../agents/code.ts";
-import { branchIndexes, dropWorktreeSpace, indexBranch } from "../../../agents/worktree-index.ts";
+import { createBranchReview } from "../code.ts";
+import { branchIndexes, dropWorktreeSpace, indexBranch } from "../branch/worktree-index.ts";
 import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, listBranches } from "../../../core/git.ts";
 import { checkoutBranch } from "../../../core/repositories.ts";
 import { scheduleSpaceSync } from "../../../agents/jobs.ts";
@@ -36,14 +36,14 @@ export function registerWorkspaceRoutes(server: FastifyInstance, app: App) {
     const p = req.params as { id: string; lesson: string }; removeLesson(app, p.id, p.lesson); return { ok: true };
   });
   server.get("/api/spaces/:id/workspaces", async (req) => {
-    const { listWorkspaces } = await import("../../../agents/workspaces.ts");
+    const { listWorkspaces } = await import("../branch/workspaces.ts");
     return listWorkspaces(app, getSpace(app, (req.params as { id: string }).id));
   });
   // Another checkout of the same repository becomes the space's directory (delegations start and apply there).
   server.post("/api/spaces/:id/relink", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ path: z.string().trim().min(1), discard: z.boolean().optional() }), req.body);
-    const { relinkRepoSpace } = await import("../../../agents/repo-relink.ts");
+    const { relinkRepoSpace } = await import("../branch/repo-relink.ts");
     const r = await relinkRepoSpace(app, id, b.path, { discard: b.discard });
     if (r.done) scheduleSpaceSync(app, id);
     return r;

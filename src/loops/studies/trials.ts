@@ -1,4 +1,4 @@
-import { autoFollowFor } from "../../agents/auto-follow.ts";
+import { autoFollowFor } from "../supervise/auto-follow.ts";
 import { registerAskHandler } from "../../agents/asks.ts";
 import { studyOperation } from "../flows/engine.ts";
 import { checkStudyGate, studyGate } from "./auto-follow.ts";

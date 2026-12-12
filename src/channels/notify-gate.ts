@@ -64,7 +64,7 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
   if (n.agentInitiated) {
     // What a patrol read in the owner's own working session with the assistant, or in a bot's receipts
     // for that work, the owner has in front of them: read status in Feishu says nothing about that.
-    const { ownerAlreadyThere } = await import("../agents/owner-now.ts");
+    const { ownerAlreadyThere } = await import("../loops/chat/owner-now.ts");
     const there = ownerAlreadyThere(app, n);
     if (there) {
       markQuiet(app, n.id, there);
@@ -75,7 +75,7 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
     handled = await ownerKnowsBackgroundNotification(app, n).catch(() => false);
   } else if (app.config.notify.onlyUnread && n.sourceRefs?.length) {
     // An overnight delay gives the owner time to act even if the run already checked before sending.
-    const { checkedBeforeSend } = await import("../agents/awareness.ts");
+    const { checkedBeforeSend } = await import("../loops/chat/awareness.ts");
     handled = (deferred || !checkedBeforeSend(app, n.runId)) && await ownerAlreadyHandled(app, n).catch(() => false);
   }
   if (handled) {
