@@ -27,9 +27,6 @@
     "chrome/src/background.ts": 1120,
     "chrome/src/shared/network-filters.ts": 837,
     "packages/plugin-sdk/charts.ts": 1189,
-    "src/agents/command-gate.ts": 1723,
-    "src/agents/commands.ts": 983,
-    "src/agents/credential-execution.ts": 884,
     "src/agents/replay.ts": 1088,
     "src/agents/runs.ts": 981,
     "src/agents/sessions.ts": 1235,
@@ -71,7 +68,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 390
+    "files": 395
   },
   "channelImports": [
     "src/agents/assistants.ts",
