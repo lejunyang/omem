@@ -5,7 +5,7 @@ import { cardImages, viewCardBlocks, viewColor, viewFullyDrawn, viewSummary, vie
 import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../kernel/asks/ui-blocks.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { deliveryPlan, inQuietHours } from "../core/notify.ts";
+import { deliveryPlan, inQuietHours } from "../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { larkOpenIdOf, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { resolveCitationsSync } from "./common.ts";

@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one, run as sql } from "../core/db.ts";
-import { noteHandling, noteYield } from "../core/handling.ts";
+import { noteHandling, noteYield } from "../kernel/runs/handling.ts";
 import { personalSpaceId } from "../core/users.ts";
 import { now, truncate } from "../core/util.ts";
 import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../kernel/agent/run/runs.ts";

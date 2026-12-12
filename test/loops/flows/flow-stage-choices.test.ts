@@ -13,7 +13,7 @@ import { changeStage, getStage, stageLog } from "../../../src/loops/flows/store.
 import { stageCardText, stageCardUi, type StageCard } from "../../../src/loops/flows/stages/card.ts";
 import { askCard } from "../../../src/channels/lark-asks.ts";
 
-vi.mock("../../../src/core/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/core/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
+vi.mock("../../../src/kernel/asks/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/kernel/asks/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
 const apps: App[] = [];
 const owner = { actor: "owner", userId: "owner" };
 afterEach(async () => {

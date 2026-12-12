@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { jsonPathPattern } from "../../core/json-path.ts";
-import { protectedCommandsSchema } from "../../core/protected-commands.ts";
+import { jsonPathPattern } from "../base/json-path.ts";
+import { protectedCommandsSchema } from "../base/protected-commands.ts";
 
 /**
  * One command rule (docs/v2/command-gate.md). `approver`: `owner`, `user:<omem user id>`,

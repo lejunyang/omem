@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { auditLog, saveRole } from "../../../src/auth/permissions.ts";
+import { auditLog, saveRole } from "../../../src/kernel/identity/permissions.ts";
 import { answerAsk, createAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { worktreesOf } from "../../../src/loops/coding/code.ts";

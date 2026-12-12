@@ -1,11 +1,11 @@
-import { chatBinding } from "../../../core/capture-space.ts";
+import { chatBinding } from "../../../kernel/identity/capture-space.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { findSpace, getSpace, listSpaces } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";
 import { roleTools } from "../../../kernel/agent/prompt/builtin-roles.ts";
-import { toolAllowed } from "../../../auth/tools.ts";
+import { toolAllowed } from "../../../kernel/identity/tools.ts";
 import { HttpError, json, newId, now, sha256 } from "../../../core/util.ts";
 import { createRun, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { leafMatches } from "../../../loops/rules/conditions.ts";

@@ -36,8 +36,8 @@ import { createSpace, getSpace, updateSpace } from "../../src/core/spaces.ts";
 import { ASSIGNED_SWEEP_RULE } from "../../src/context/items/members/assigned-sweep.ts";
 import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
-import { pluginContext, type PluginEnv } from "../../src/plugins/blocks.ts";
-import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/plugins/registry.ts";
+import { pluginContext, type PluginEnv } from "../../src/kernel/modules/plugins/catalog/blocks.ts";
+import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 

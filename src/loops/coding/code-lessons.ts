@@ -4,7 +4,7 @@ import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";

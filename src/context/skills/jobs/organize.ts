@@ -1,4 +1,4 @@
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { createRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 

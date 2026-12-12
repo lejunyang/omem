@@ -4,8 +4,8 @@ import { listThreads, describeThread, findThread, threadMessages, handedReportAg
 import { HttpError, localStamp, truncate } from "../../../core/util.ts";
 import { inAnsweredChat } from "../work/evidence.ts";
 import { runThread } from "../../../kernel/tools/scope.ts";
-import { readerConversation, readerChats } from "../../../auth/chat-readers.ts";
-import { recordReadMessages } from "../../../core/message-origins.ts";
+import { readerConversation, readerChats } from "../../../kernel/identity/chat-readers.ts";
+import { recordReadMessages } from "../../../kernel/base/message-origins.ts";
 import { citeText } from "../../sources/links/cite-anchors.ts";
 import { readerOf } from "../../../kernel/tools/turn.ts";
 

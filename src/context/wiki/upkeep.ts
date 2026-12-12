@@ -16,7 +16,7 @@ import { all, one, run } from "../../core/db.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { json } from "../../core/util.ts";
 import { getSpace } from "../../core/spaces.ts";
-import { kindList } from "../../plugins/formats.ts";
+import { kindList } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { APPEND_ONLY, listPages, organizeNeeds, staleDetail } from "./store.ts";
 
 /** A changed original is looked at once it has been quiet this long (a document still being edited is not). */

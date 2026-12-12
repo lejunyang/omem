@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { toolList } from "../src/agents/tools.ts";
-import { installPlugin, parseSource, removeInstalled, setInstallFetchForTests } from "../src/plugins/install.ts";
-import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../src/plugins/registry.ts";
+import { installPlugin, parseSource, removeInstalled, setInstallFetchForTests } from "../src/kernel/modules/plugins/install.ts";
+import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "./helpers.ts";
 
 /**

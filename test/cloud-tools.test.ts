@@ -11,7 +11,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { DOUBAO_SCOPES } from "../src/agents/doubao.ts";
 
 it.each(["header", "url"] as const)("binds %s grants to one member, scope and turn", async mode => {

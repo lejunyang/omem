@@ -3,13 +3,13 @@ import { backendAllowedClasses } from "../backends/backend-eligibility.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { all } from "../../../core/db.ts";
-import { builtinGroups, type AiGroup, type Policy } from "../../../core/ai-policy-schema.ts";
+import { builtinGroups, type AiGroup, type Policy } from "../ai/ai-policy-schema.ts";
 import { HttpError } from "../../../core/util.ts";
-import { modelDisplayName } from "../../../core/ai-keys.ts";
+import { modelDisplayName } from "../ai/ai-keys.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { excluded, hasRoom, limitOf, pressureRank, usedOf } from "../backends/capacity.ts";
 import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamilies, normalizeProgram } from "../backends/backend-names.ts";
-import { pairedIn } from "../../../core/peers.ts";
+import { pairedIn } from "../../peers/peers.ts";
 import { cachedProbe } from "../../../loops/improve/probe.ts";
 import { modelFamily } from "../backends/families.ts";
 import { quotaPressure, quotaView } from "../accounts/quota.ts";
@@ -235,7 +235,7 @@ export async function waitForPolicy(app: App, scope: PolicyScope, runId: string 
   const saved = getRun(app, runId).output.aiPolicyWaitUntil;
   const deadline = typeof saved === "number" ? saved : Date.now() + app.config.agents.queueTimeoutMinutes * 60_000;
   if (Date.now() >= deadline) {
-    const { notify } = await import("../../../core/notify.ts");
+    const { notify } = await import("../../asks/notify.ts");
     notify(app, { title: "等待 AI 超时", body: text, runId });
     throw new Error("等待 AI 超时：" + text);
   }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
-import { acceptCredentialDeclarations, setTrust, setTrustPermanent, trustPermanent, trustState } from "../src/plugins/trust.ts";
+import { acceptCredentialDeclarations, setTrust, setTrustPermanent, trustPermanent, trustState } from "../src/kernel/modules/plugins/trust.ts";
 import { testApp } from "./helpers.ts";
 
 let app: App, dir: string;

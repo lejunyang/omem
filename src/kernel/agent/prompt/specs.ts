@@ -1,5 +1,5 @@
 import { validatePolicy } from "./ai-policy.ts";
-import { classPolicySchema, classSchema, specAiSchema } from "../../../core/ai-policy-schema.ts";
+import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
 import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -14,7 +14,7 @@ import { pluginSpecs, checkProfile, HiddenProfile } from "../plugin-specs.ts";
 export { setPluginSpecSource } from "../plugin-specs.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { all } from "../../../core/db.ts";
-import { categoryStatus } from "../../../core/ai-keys.ts";
+import { categoryStatus } from "../ai/ai-keys.ts";
 import { TOOL_GROUPS, unknownGroups } from "../../../agents/tool-help.ts";
 import { groupOf, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled } from "../../../context/skills/skill-groups.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../../../remote/browser-steps.ts";

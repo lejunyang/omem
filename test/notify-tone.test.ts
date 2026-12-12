@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { notify } from "../src/core/notify.ts";
+import { notify } from "../src/kernel/asks/notify.ts";
 import { notificationCard } from "../src/channels/item-notification.ts";
 import { testApp } from "./helpers.ts";
 

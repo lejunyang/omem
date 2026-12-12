@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { createRun, registerHandler, runUser } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";

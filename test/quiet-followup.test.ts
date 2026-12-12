@@ -9,7 +9,7 @@ import { scheduleWake, cancelWake } from "../src/loops/supervise/wakes.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
-import { listNotifications, notify } from "../src/core/notify.ts";
+import { listNotifications, notify } from "../src/kernel/asks/notify.ts";
 import { run } from "../src/core/db.ts";
 import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";

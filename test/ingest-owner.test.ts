@@ -7,7 +7,7 @@ import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { outcomeStats } from "../src/core/notify-outcome.ts";
+import { outcomeStats } from "../src/kernel/asks/notify-outcome.ts";
 import { itemLessons } from "../src/context/items/work/auto.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";

@@ -8,7 +8,7 @@ import { canReadItem, findItem, getItem, isClosed, type Item } from "../../../co
 import { lineLike, rootOf } from "../../../context/items/tree.ts";
 import { addScope, scopeOf } from "../run/run-scope.ts";
 import type { Thread, ThreadMessage } from "./threads.ts";
-import { handlingText } from "../../../core/handling.ts";
+import { handlingText } from "../../runs/handling.ts";
 import { lineChoices } from "../../../context/items/choices.ts";
 import { truncate } from "../../../core/util.ts";
 

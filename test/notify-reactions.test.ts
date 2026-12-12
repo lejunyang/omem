@@ -7,9 +7,9 @@ import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { one, run } from "../src/core/db.ts";
-import { addNotificationSink, listNotifications, markPushed, notify, setNotificationCard } from "../src/core/notify.ts";
-import { handleNegativeNotification } from "../src/core/notify-reactions.ts";
-import { listIgnoreRules } from "../src/core/notify-lessons.ts";
+import { addNotificationSink, listNotifications, markPushed, notify, setNotificationCard } from "../src/kernel/asks/notify.ts";
+import { handleNegativeNotification } from "../src/kernel/asks/notify-reactions.ts";
+import { listIgnoreRules } from "../src/kernel/asks/notify-lessons.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));

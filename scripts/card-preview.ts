@@ -170,7 +170,7 @@ async function samples(): Promise<Record<string, Card>> {
     {
       const { persistChatMessages } = await import("../src/channels/lark-messages.ts");
       const { createRun } = await import("../src/kernel/agent/run/runs.ts");
-      const { notify } = await import("../src/core/notify.ts");
+      const { notify } = await import("../src/kernel/asks/notify.ts");
       const { notificationCard } = await import("../src/channels/item-notification.ts");
       const { answeredSpec, decideMentionReply, draftCard } = await import("../src/channels/mention-reply.ts");
       const { askDecision } = await import("../src/loops/mentions/decide.ts");

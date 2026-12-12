@@ -15,7 +15,7 @@ import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import type { App } from "../src/core/app.ts";
 import { commandRuleSchema } from "../src/core/config.ts";
 import { one, run } from "../src/core/db.ts";
-import { healthReport } from "../src/core/health.ts";
+import { healthReport } from "../src/kernel/base/diagnostics/health.ts";
 import { collectCase } from "../src/loops/improve/evals/cases.ts";
 import { LiveCommandCache, replayIgnoreOptions } from "../src/loops/improve/evals/live-command.ts";
 import { compareConfigs, getEval, startEval, summaryLine } from "../src/loops/improve/evals/run.ts";

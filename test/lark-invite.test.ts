@@ -5,8 +5,8 @@ import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { scopesFor } from "../src/auth/features.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { scopesFor } from "../src/kernel/identity/features.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { inviteOwnBot, knownBots, resolveInvites } from "../src/channels/lark-invite.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
 import { all, run } from "../src/core/db.ts";

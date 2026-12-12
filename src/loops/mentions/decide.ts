@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
-import { noteHandling } from "../../core/handling.ts";
+import { noteHandling } from "../../kernel/runs/handling.ts";
 import { OWNER } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";
 import type { MentionInfo } from "./channel.ts";

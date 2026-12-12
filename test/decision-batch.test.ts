@@ -1,9 +1,9 @@
 import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
-import { setKey } from "../src/core/ai-keys.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { all } from "../src/core/db.ts";
-import { decide, decideMany, decisionOrder, DecisionRefused, resetDecisionCooldownForTests, setDecisionFetchForTests, type DecisionQuestion } from "../src/core/decision.ts";
-import { decideSceneMany, type DecisionRow } from "../src/core/decision-log.ts";
+import { decide, decideMany, decisionOrder, DecisionRefused, resetDecisionCooldownForTests, setDecisionFetchForTests, type DecisionQuestion } from "../src/kernel/asks/decision.ts";
+import { decideSceneMany, type DecisionRow } from "../src/kernel/asks/decision-log.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

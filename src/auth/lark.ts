@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { larkAppScopes, larkAppSecret, readLarkSecrets } from "../channels/lark-setup.ts";
-import { authFetch, GrantRejected, registerLoginProvider, type ProviderIdentity, type ProviderTokens } from "./providers.ts";
+import { authFetch, GrantRejected, registerLoginProvider, type ProviderIdentity, type ProviderTokens } from "../kernel/identity/connections/providers.ts";
 
 /**
  * Logging in with Feishu through the main bot's app (`lark.appId`): the authorization page, the v2

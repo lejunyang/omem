@@ -16,7 +16,7 @@ import { toolList } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { roleGroups, saveConfig } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
-import { audit, can } from "../../auth/permissions.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
 

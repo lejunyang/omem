@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/core/pull.ts";
+import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";

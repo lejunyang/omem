@@ -3,10 +3,7 @@
   "fileLimit": 800,
   "dirs": {
     "docs/v2": 78,
-    "src/auth": 31,
     "src/channels": 76,
-    "src/core": 97,
-    "src/plugins": 43,
     "src/remote": 34,
     "test": 720
   },
@@ -22,17 +19,14 @@
     "src/app/http/lark.ts",
     "src/app/setup/channels.ts",
     "src/app/tools/lark.ts",
-    "src/auth/http.ts",
     "src/auth/lark-readers-sync.ts",
     "src/auth/lark-user.ts",
     "src/auth/lark.ts",
-    "src/auth/visibility.ts",
     "src/context/memory/gaps.ts",
     "src/context/profiles/profile-jobs.ts",
     "src/context/profiles/profiles.ts",
     "src/context/sources/import.ts",
     "src/context/work/work-state-job.ts",
-    "src/core/peer-exec.ts",
     "src/kernel/agent/accounts/member-run-ai.ts",
     "src/kernel/agent/commands/command-executor.ts",
     "src/kernel/agent/commands/command-gate.ts",
@@ -42,6 +36,10 @@
     "src/kernel/agent/jobs.ts",
     "src/kernel/agent/session/sessions.ts",
     "src/kernel/agent/session/turn-others.ts",
+    "src/kernel/identity/http.ts",
+    "src/kernel/identity/visibility.ts",
+    "src/kernel/modules/plugins/services/notifier.ts",
+    "src/kernel/peers/peer-exec.ts",
     "src/loops/chat/assistants.ts",
     "src/loops/chat/commands.ts",
     "src/loops/chat/front-desk.ts",
@@ -65,7 +63,6 @@
     "src/loops/situations/tools.ts",
     "src/loops/supervise/supervisor-report.ts",
     "src/main.ts",
-    "src/plugins/notifier.ts",
     "src/remote/demos.ts"
   ]
 }

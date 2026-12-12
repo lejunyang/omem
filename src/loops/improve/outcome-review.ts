@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
 import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
 import { downReason, excludedReason, hasRoom } from "../../kernel/agent/backends/capacity.ts";

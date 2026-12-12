@@ -4,9 +4,9 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../../../core/users.ts";
 import { HttpError, json, now, sha256 } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
-import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../../plugins/objects.ts";
-import { pluginContext } from "../../../plugins/blocks.ts";
-import type { PluginObjectAction, PluginObjectState } from "../../../plugins/types.ts";
+import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../../kernel/modules/plugins/catalog/objects.ts";
+import { pluginContext } from "../../../kernel/modules/plugins/catalog/blocks.ts";
+import type { PluginObjectAction, PluginObjectState } from "../../../kernel/modules/plugins/types.ts";
 import type { FlowObject } from "../objects.ts";
 
 export type ObjectRow = { id: string; kind: string; key: string; title: string; status: string; link: string; fields: string; checked_at: string | null; changed_at: string; error: string | null; updated_at: string; revision: string | null; revised_at: string | null };
@@ -84,7 +84,7 @@ async function readObject(app: App, def: RegisteredObject, key: string, item: It
   const id = objectId(def.kind, key);
   const old = row(app, id);
   try {
-    const { getPlugin } = await import("../../../plugins/registry.ts");
+    const { getPlugin } = await import("../../../kernel/modules/plugins/registry.ts");
     const ctx = pluginContext(app, getPlugin(def.plugin).env, { userId: item.userId, spaceId: item.spaceId, runId: null, actor: "user" });
     const value: PluginObjectState = await timed(() => def.read(ctx, key));
     if (!value || typeof value.status !== "string" || !Object.hasOwn(def.statuses, value.status)) throw new Error(`对象返回了不认识的状态：${value?.status}`);

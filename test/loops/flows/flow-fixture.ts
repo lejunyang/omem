@@ -3,7 +3,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import YAML from "yaml";
 import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
-import { decide, decisionReady } from "../../../src/core/decision.ts";
+import { decide, decisionReady } from "../../../src/kernel/asks/decision.ts";
 import { createAsk } from "../../../src/kernel/asks/asks.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -11,7 +11,7 @@ import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { changeStage, getStage, itemFlow } from "../../../src/loops/flows/store.ts";
 
-vi.mock("../../../src/core/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/core/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
+vi.mock("../../../src/kernel/asks/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/kernel/asks/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
 const apps: App[] = [];
 export const owner = { actor: "owner", userId: "owner" };
 export const appFor = () => { const app = testApp(); apps.push(app); return app; };

@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { notify } from "../kernel/asks/notify.ts";
 import { emailHolder, linkIdentity, normalEmail, resolveIdentity, updateUser, userName } from "../core/users.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import { larkCli } from "./lark-cli.ts";
 import { learnBotPerson, learnCliPeople, rememberPerson } from "./lark-people.ts";
 

@@ -6,7 +6,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMemoryAsks, remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/context/wiki/store.ts";
 import { askCandidates, backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/context/search/asks/asks-backfill.ts";
-import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
+import { ensureDefaultSchedules, listSchedules } from "../src/kernel/runs/scheduler.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { cancelRun, getRun, ResumeRunAt, type RunContext } from "../src/kernel/agent/run/runs.ts";
 import { runRole } from "../src/kernel/agent/run/runner.ts";

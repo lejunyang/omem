@@ -17,7 +17,7 @@ import { postgresTextCapabilities, choosePostgresTextRanking } from "../src/cont
 import { recordPostgresTextStatus, postgresTextStatus } from "../src/context/search/postgres/postgres-text-status.ts";
 import * as embeddings from "../src/context/search/vectors/embeddings.ts";
 import { preparePostgresTextIndex } from "../src/context/search/postgres/postgres-text.ts";
-import { judgeSqlDriver, healthLines } from "../src/core/health.ts";
+import { judgeSqlDriver, healthLines } from "../src/kernel/base/diagnostics/health.ts";
 beforeEach(() => {
   vi.stubEnv("OMEM_POSTGRES_URL", ""); vi.stubEnv("OMEM_POSTGRES_PASSWORD", "fixture"); vi.stubEnv("OMEM_DATABASE_BACKEND", "");
 });

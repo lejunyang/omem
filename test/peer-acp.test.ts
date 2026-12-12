@@ -4,12 +4,12 @@ import { delimiter, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ask } from "../src/kernel/agent/jobs.ts";
 import { runRole } from "../src/kernel/agent/run/runner.ts";
-import { auditLog } from "../src/auth/permissions.ts";
-import { setGrants } from "../src/core/mesh.ts";
-import { serviceAccount } from "../src/core/federation.ts";
+import { auditLog } from "../src/kernel/identity/permissions.ts";
+import { setGrants } from "../src/kernel/peers/mesh.ts";
+import { serviceAccount } from "../src/kernel/peers/federation.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { waitForRun } from "../src/kernel/agent/run/runs.ts";
-import { addPeer, invite } from "../src/core/peers.ts";
+import { addPeer, invite } from "../src/kernel/peers/peers.ts";
 import { allProfiles, saveConfig } from "../src/core/config.ts";
 import { listMemories } from "../src/context/memory/store.ts";
 import { importText } from "../src/context/sources/import.ts";
@@ -78,7 +78,7 @@ describe("an ACP agent of another device", () => {
   }, 60_000);
 
   it("refuses without the owner's token and for agents the device does not have", async () => {
-    const { connectAcp } = await import("../src/core/peer-acp.ts");
+    const { connectAcp } = await import("../src/kernel/peers/peer-acp.ts");
     const device = await node("device2", {});
     const laptop = await node("laptop2", {});
     await addPeer(laptop.app, invite(device.app, { url: device.app.baseUrl! }).code);

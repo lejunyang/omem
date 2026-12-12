@@ -46,7 +46,7 @@ it("reads ids and new-or-updated from the tool's answer", async () => {
 });
 
 it("finds what an id names, within the spaces the caller may read", async () => {
-  const { lookupId } = await import("../src/core/lookup.ts");
+  const { lookupId } = await import("../src/kernel/base/lookup.ts");
   const app = testApp();
   apps.push(app);
   const r = createRun(app, { kind: "ask", spaceId: "personal", title: "查一下经营信息" });

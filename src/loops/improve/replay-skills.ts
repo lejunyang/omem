@@ -2,7 +2,7 @@ import { embeddingId } from "../../context/search/vectors/embedding-index.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { roleNames } from "../../core/config.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { json } from "../../core/util.ts";
 import { similarity } from "../../context/memory/quality.ts";
 import { embedQuery } from "../../context/search/vectors/embeddings.ts";

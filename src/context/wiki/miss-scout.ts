@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, stmt } from "../../core/db.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { missCandidates, missDayStart, insertMissLead, missReadAccess, skipUnreadableMissLeads, type MissCandidate, type MissContext } from "./miss-leads.ts";

@@ -1,5 +1,5 @@
 import { scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
-import { recordIncident, installIncidentHandlers } from "./core/incidents.ts";
+import { recordIncident, installIncidentHandlers } from "./kernel/base/diagnostics/incidents.ts";
 import "./kernel/agent/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./loops/improve/outcome-review.ts";
@@ -10,15 +10,15 @@ import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/ru
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
 import { App } from "./core/app.ts";
-import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./core/scheduler.ts";
-import { backupOnly } from "./core/node-mode.ts";
+import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./kernel/runs/scheduler.ts";
+import { backupOnly } from "./kernel/base/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
 import { runCoverage } from "./context/wiki/coverage.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { embedPending, embedPendingMemories, embedPendingAsks } from "./context/search/vectors/embeddings.ts";
 import { readProcess } from "./context/search/read-process.ts";
-import { startMemoryWatch } from "./core/memory-watch.ts";
-import { mark, startLoopMonitor } from "./core/loop-monitor.ts";
+import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
+import { mark, startLoopMonitor } from "./kernel/base/diagnostics/loop-monitor.ts";
 import { startServer } from "./app/http/server.ts";
 import { syncWiki } from "./context/wiki/store.ts";
 
@@ -82,17 +82,17 @@ registerScheduleKind("lark-poll", (app) => {
   import("./channels/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 飞书消息采集失败：", e.message); });
   // Then the people who connected their own Feishu (src/auth/connections.ts), and connections nobody used lately kept alive.
   import("./channels/lark-member-capture.ts").then((m) => m.pollMembers(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 成员的飞书采集失败：", e.message); });
-  import("./auth/connections.ts").then((m) => m.renewConnections(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 续期飞书连接失败：", e.message); });
+  import("./kernel/identity/connections/connections.ts").then((m) => m.renewConnections(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 续期飞书连接失败：", e.message); });
 });
 
 // Other servers' spaces this one mirrors (core/federation.ts).
 registerScheduleKind("peer-backup", (app) => {
   if (!app.config.backups.length) return;
-  import("./core/peer-backup.ts").then((m) => m.backupTick(app)).catch((e) => console.warn("[omem] 备份别的设备的数据失败：", e.message));
+  import("./kernel/peers/peer-backup.ts").then((m) => m.backupTick(app)).catch((e) => console.warn("[omem] 备份别的设备的数据失败：", e.message));
 });
 
 registerScheduleKind("peer-sync", (app) => {
-  import("./core/federation.ts").then((m) => m.syncAll(app)).catch((e) => console.warn("[omem] 同步其他服务的空间失败：", e.message));
+  import("./kernel/peers/federation.ts").then((m) => m.syncAll(app)).catch((e) => console.warn("[omem] 同步其他服务的空间失败：", e.message));
 });
 
 registerScheduleKind("lark-docs-watch", (app) => {
@@ -119,7 +119,7 @@ registerScheduleKind("archive-sweep", (app) => {
 });
 registerScheduleKind("review-thread-sync", app => void import("./loops/coding/review/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
 registerScheduleKind("item-provider-sync", (app) => void import("./context/items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));
-registerScheduleKind("platform-sync", (app) => void import("./plugins/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
+registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 registerScheduleKind("lark-kb-read", (app) => {
   import("./channels/lark-knowledge.ts")
     .then((m) => m.knowledgeNightly(app))
@@ -153,7 +153,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   if (opts.background === false || !app.config.lark.enabled) await retireWikiForms();
   await sweepWorktreeSpaces(app);
   // Snapshots an earlier process kept for a puller (core/pull-held.ts): gigabytes nobody can ask for any more.
-  (await import("./core/pull-held.ts")).clearHeldSnapshots(app);
+  (await import("./kernel/peers/pull-held.ts")).clearHeldSnapshots(app);
   {
     // repo-sync on for libraries that never ran it; overlays left from before they expired go now.
     const ci = await import("./context/sources/code/code-index.ts");
@@ -180,7 +180,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   if (folded) console.log(`[omem] 把 ${folded} 个工作项的关注并进了上层`);
   // The routine switch a member kept on their account page goes into the owner's 成员的助手 for them (core/member-assist.ts).
   try {
-    const routine = (await import("./core/member-assist.ts")).moveLegacyRoutine(app);
+    const routine = (await import("./kernel/identity/member-assist.ts")).moveLegacyRoutine(app);
     if (routine) console.log(`[omem] 把 ${routine} 个成员的例行整理开关并进了 设置 → 成员 → 成员的助手`);
   } catch (e) { console.warn(`[omem] 迁移成员的例行整理开关失败：${(e as Error).message}`); }
   // omem's own events (runs, reviews, questions, items, flow stages, plugin signals) as rule triggers.
@@ -191,9 +191,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   const switched = (await import("./kernel/modules/host.ts")).moduleSwitch();
   for (const id of switched.unknown) console.warn(`[omem] 设置 modules.disabled 里的 ${id} 不是内置模块，忽略`);
   for (const m of switched.off) console.log(`[omem] 模块 ${m.id} 已关闭${m.because ? `（它依赖的 ${m.because} 关着）` : ""}`);
-  const { loadPlugins } = await import("./plugins/registry.ts");
+  const { loadPlugins } = await import("./kernel/modules/plugins/registry.ts");
   await loadPlugins(app);
-  (await import("./plugins/notifier.ts")).startNotifierOutlets(app);
+  (await import("./kernel/modules/plugins/services/notifier.ts")).startNotifierOutlets(app);
   const server = await startServer(app, opts);
   // Browsers others work in go through it (remote/browser-guard.ts); runs are given its address as they start.
   void import("./remote/browser-guard.ts").then((m) => m.startBrowserGuard());
@@ -260,7 +260,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (runId) addRunEvent(app, runId, e.type, e);
     else if (e.type === "status") console.log(`[omem] ${e.text}`);
   });
-  (await import("./plugins/event-delivery.ts")).startPluginDelivery(app, opts.background !== false && !backup);
+  (await import("./kernel/modules/plugins/hooks/event-delivery.ts")).startPluginDelivery(app, opts.background !== false && !backup);
   // Model IDs the backends' probes named (Doubao's numbers) show as names; old runs get the name written in a minute.
   void import("./loops/improve/probe.ts").then((m) => {
     m.loadProbedModelNames(app, false);
@@ -271,27 +271,27 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // The sandbox conformance matrix (agents/sandbox-conformance.ts): once a few minutes after startup when no run is going, again when its fingerprint moves.
     void import("./kernel/agent/sandbox/sandbox-conformance.ts").then(m => m.scheduleConformance(app)).catch(e => console.warn("[omem] 沙箱兼容矩阵没有排上：" + e.message));
     // diag.heapSampling: where the V8 heap goes, while the owner has it on (core/heap-sampling.ts).
-    void import("./core/heap-sampling.ts").then((m) => m.startHeapSampling(app));
+    void import("./kernel/base/diagnostics/heap-sampling.ts").then((m) => m.startHeapSampling(app));
     startLoopMonitor();
     // SQLite WAL checkpoints in a worker thread, off the main thread's commits (core/wal-checkpoint.ts); nothing on PostgreSQL.
-    void import("./core/wal-checkpoint.ts").then((m) => m.startWalCheckpoints(app)).catch((e) => console.warn("[omem] 启动后台 WAL 检查点失败：", (e as Error).message));
+    void import("./kernel/db/wal-checkpoint.ts").then((m) => m.startWalCheckpoints(app)).catch((e) => console.warn("[omem] 启动后台 WAL 检查点失败：", (e as Error).message));
     // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).
-    void import("./core/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
+    void import("./kernel/base/diagnostics/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
     // Temporary directories a restart interrupted (a snapshot half built, an export): nobody else removes them.
-    void import("./core/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
+    void import("./kernel/base/diagnostics/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
     restartScheduler(app);
     // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends here and on paired devices.
     void import("./kernel/agent/accounts/quota.ts").then((m) => m.startQuotaWatch(app));
     // The cards of paired nodes (core/mesh.ts): looked at every ten minutes.
-    (await import("./core/mesh.ts")).startMesh(app);
+    (await import("./kernel/peers/mesh.ts")).startMesh(app);
     // Devices this one keeps a connection open to so they can call it back (core/peer-back.ts).
-    (await import("./core/peer-back.ts")).startPeerBack(app);
+    (await import("./kernel/peers/peer-back.ts")).startPeerBack(app);
     if (backup) {
       console.log("[omem] 仅备份：只做备份、给配对的设备用这台的 Agent；其他定时任务、后台运行、渠道和后台循环都不开（设置 → 设备 → 这台的用途）");
       return { app, server };
     }
     // Plugins linked for development (omem plugin link): loaded again when their files or links change.
-    void import("./plugins/links.ts").then((m) => m.watchLinkedPlugins(app));
+    void import("./kernel/modules/plugins/catalog/links.ts").then((m) => m.watchLinkedPlugins(app));
     // Members' logins through a plugin's method (agents/accounts.ts): refreshed before they run out, from what kv keeps.
     {
       let checking = false;
@@ -389,7 +389,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       import("./channels/lark-knowledge.ts").then((m) => m.tickKnowledgePace(app)).catch((e) => console.warn("[omem] 持续读飞书知识库失败：", e.message));
     }, 60_000).unref();
     // Compressing attachments: a job cut off by the restart carries on; media.auto picks up new files.
-    void import("./core/media.ts").then((m) => {
+    void import("./kernel/base/media/media.ts").then((m) => {
       try {
         if (m.resumeMediaJob(app)) console.log("[omem] 继续上次没做完的附件压缩");
       } catch (e) {

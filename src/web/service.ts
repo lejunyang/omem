@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { one, run, withinTx } from "../core/db.ts";
 import { HttpError, now } from "../core/util.ts";
-import { keyHint, keyOf } from "../core/ai-keys.ts";
+import { keyHint, keyOf } from "../kernel/agent/ai/ai-keys.ts";
 import { providers } from "./providers/index.ts";
 import { webKey } from "./keys.ts";
 import { boundedText, isPlainHttpUrl, publicFetch, WebError } from "./http.ts";

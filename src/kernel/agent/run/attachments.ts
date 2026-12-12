@@ -3,7 +3,7 @@ import { one, run } from "../../../core/db.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { hasStoredFile, markStoredFileAdded, storedPath } from "../../../core/stored-files.ts";
+import { hasStoredFile, markStoredFileAdded, storedPath } from "../../db/stored-files.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 
 /**

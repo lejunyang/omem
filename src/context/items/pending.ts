@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { capabilityAccess } from "../../auth/capabilities.ts";
+import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { all } from "../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { toAsk } from "../../kernel/asks/asks.ts";

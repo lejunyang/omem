@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchBranch, fetchBranchAsync } from "../src/core/git.ts";
-import { setSpawnerDirectForTests } from "../src/core/spawner.ts";
+import { setSpawnerDirectForTests } from "../src/kernel/runs/spawner.ts";
 // The execFile mock below lives in this process; git commands must start here, not in the spawner helper.
 setSpawnerDirectForTests(true);
 

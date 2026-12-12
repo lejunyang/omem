@@ -8,12 +8,12 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { tx } from "../../../core/db.ts";
 import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../commands/operation-facts.ts";
-import { protectedCommandsSchema } from "../../../core/protected-commands.ts";
+import { protectedCommandsSchema } from "../../base/protected-commands.ts";
 import { declaredPaths } from "../credentials/credential-registry.ts";
 import { legacyCommand, migrateCommands, operationRulesSchema, commandRuleSchema, egressSchema, ownSandboxSchema, fullAccessMode, saveConfig } from "../../../core/config.ts";
 import { approverChoices, commandGateDir } from "../commands/command-gate.ts";
 import { HttpError } from "../../../core/util.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { q, authOf, who } from "../../http/request.ts";
 

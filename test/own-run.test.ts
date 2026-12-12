@@ -18,7 +18,7 @@ import { launch } from "../src/kernel/agent/host/spawn.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan } from "./db-backends.ts";
-import { keyedHome, useKeyHome, withKeyedUser } from "../src/core/ai-keys.ts";
+import { keyedHome, useKeyHome, withKeyedUser } from "../src/kernel/agent/ai/ai-keys.ts";
 
 afterEach(() => { vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
 

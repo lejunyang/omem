@@ -1,8 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
 import { createAsk, registerAskHandler, reviseAsk } from "../../../kernel/asks/asks.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { findUser, listUsers, OWNER, userName, type User } from "../../../core/users.ts";
 import { HttpError, now, truncate, webLink } from "../../../core/util.ts";
 import { itemAccess } from "../access.ts";

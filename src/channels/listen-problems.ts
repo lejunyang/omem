@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { mergeOrigins, recordWatchMaterial, type Origins } from "../core/message-origins.ts";
+import { mergeOrigins, recordWatchMaterial, type Origins } from "../kernel/base/message-origins.ts";
 import { readWatchOrigins } from "../context/search/read-process.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
 import { createRun, getRun, registerHandler } from "../kernel/agent/run/runs.ts";
@@ -210,9 +210,9 @@ export function newLines(app: App, p: Problem): NewLine[] {
  * confirming. Thanks, “稍等”, talk about something else: no. No decision model, or it fails: look.
  */
 export async function worthLooking(app: App, p: Problem, lines: string, opts: { signal?: AbortSignal; ref?: string } = {}): Promise<{ look: boolean; why: string }> {
-  const { decisionReady } = await import("../core/decision.ts");
+  const { decisionReady } = await import("../kernel/asks/decision.ts");
   if (!decisionReady(app)) return { look: true, why: "没有决策模型，直接看" };
-  const { decideScene, describeScene } = await import("../core/decision-log.ts");
+  const { decideScene, describeScene } = await import("../kernel/asks/decision-log.ts");
   try {
     const r = await decideScene(app, "watch", {
       在跟的问题: problemLine(app, p),

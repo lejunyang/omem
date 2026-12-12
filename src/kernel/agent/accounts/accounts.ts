@@ -6,8 +6,8 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { all, run } from "../../../core/db.ts";
 import { findUser, listUsers, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
-import { audit } from "../../../auth/permissions.ts";
-import { deleteConnection, connectionSecrets, findConnection, listConnections, storeConnection } from "../../../auth/vault.ts";
+import { audit } from "../../identity/permissions.ts";
+import { deleteConnection, connectionSecrets, findConnection, listConnections, storeConnection } from "../../identity/vault.ts";
 import { loginMethod, loginMethodsFor, type AgentLoginContext, type AgentLoginMethod } from "./agent-logins.ts";
 import { accountCatalog } from "../backends/catalog.ts";
 import { forgetQuota, quotaKind, quotaView, refreshQuota } from "./quota.ts";
@@ -102,7 +102,7 @@ const loginKey = (app: App, userId: string, backend: string) => `${app.home}|${u
 /** The link and code also go to the person's Feishu private chat (through the bot), saying it is omem asking. */
 async function tell(app: App, userId: string, entry: AccountEntry, how: string, link: { url: string; code?: string }, minutes: number) {
   try {
-    const { notify } = await import("../../../core/notify.ts");
+    const { notify } = await import("../../asks/notify.ts");
     notify(app, {
       userId,
       title: `omem 正在为你登录 ${entry.name}`,
@@ -403,7 +403,7 @@ export function refreshPluginLogin(app: App, userId: string, backend: string): P
 /** A check found the account has to be verified on a page first: the link goes to them, not only to a page they may not have open. */
 async function tellVerify(app: App, userId: string, entry: AccountEntry, s: Stored) {
   try {
-    const { notify } = await import("../../../core/notify.ts");
+    const { notify } = await import("../../asks/notify.ts");
     notify(app, {
       userId,
       title: `${entry.name} 要你先打开一个链接处理`,
@@ -418,7 +418,7 @@ async function tellVerify(app: App, userId: string, entry: AccountEntry, s: Stor
 
 async function tellExpired(app: App, userId: string, entry: AccountEntry, why: string) {
   try {
-    const { notify } = await import("../../../core/notify.ts");
+    const { notify } = await import("../../asks/notify.ts");
     notify(app, { userId, title: `你在 omem 的 ${entry.name} 登录过期了`, body: `${why}。在 ${MY_AI_ACCOUNTS} 重新登录 ${entry.name}；之前的文件都还在。重新登录前，你的运行${accountPolicy(app, entry.id) === "owner" ? `借用${nameForOthers(app, OWNER)}的登录` : accountPolicy(app, entry.id) === "own" ? "用不了这个后端" : "换别的后端"}。`, link: "#/account" });
   } catch (e) {
     console.warn(`[omem] 告诉 ${userId} 登录过期失败：${(e as Error).message}`);

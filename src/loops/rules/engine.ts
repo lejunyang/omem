@@ -1,4 +1,4 @@
-import { captureSpace, messageSourceSpaces } from "../../core/capture-space.ts";
+import { captureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
@@ -12,7 +12,7 @@ import { createRun } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, unfollowTopic, type Followed } from "./context.ts";
 import { addressed, claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
 import { ownWriteOf } from "./own-writes.ts";
-import { HANDLERS, noteYield } from "../../core/handling.ts";
+import { HANDLERS, noteYield } from "../../kernel/runs/handling.ts";
 import { OMEM_TYPE_LABEL, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
 
 /**

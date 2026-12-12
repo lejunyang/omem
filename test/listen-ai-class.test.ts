@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { policySchema } from "../src/core/ai-policy-schema.ts";
+import { policySchema } from "../src/kernel/agent/ai/ai-policy-schema.ts";
 import { releaseAll, threadTurn } from "../src/kernel/agent/session/sessions.ts";
 import { addMessage, getThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";

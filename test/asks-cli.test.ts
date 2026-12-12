@@ -5,7 +5,7 @@ import { Command } from "commander";
 import { expect, it, vi } from "vitest";
 import { asksBackfillCommand } from "../src/cli-asks.ts";
 import { all } from "../src/core/db.ts";
-import { ensureDefaultSchedules } from "../src/core/scheduler.ts";
+import { ensureDefaultSchedules } from "../src/kernel/runs/scheduler.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { testApp, writeHomeConfig } from "./helpers.ts";

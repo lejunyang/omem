@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PluginApi, PluginContext, PluginStore } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginContext, PluginStore } from "../../src/kernel/modules/plugins/types.ts";
 import { material, expression, useMaterials } from "./materials.ts";
 import { applyAttempt, applyPoint, applySpeaking, LEVELS, normalize, PASS, pickFromBank, SKILLS, snapshot, snapshotText, wordAccuracy, type Attempt, type BankEntry, type SpeakingAssessment, type SpeakingRecord } from "./learner.ts";
 

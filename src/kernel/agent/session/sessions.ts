@@ -1,6 +1,6 @@
 import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
-import { recordIncident } from "../../../core/incidents.ts";
+import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "../../../loops/chat/pair/pair-scout.ts";
 import type { BrowserOrigin } from "../../../remote/browser-tools.ts";
 import { hasRoom } from "../backends/capacity.ts";
@@ -30,7 +30,7 @@ import { getThread, guestSender, updateThread, type Thread, type ThreadMessage }
 import { retargetToolToken, revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
 import { isAgentRunError, replyOf, sessionPrompt, type AgentEvent } from "../types.ts";
 import { WAKE_NOTE } from "../../../loops/supervise/wakes.ts";
-import { answerRelay } from "../../../core/ai-relay-addr.ts";
+import { answerRelay } from "../ai/ai-relay-addr.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { savePersonSession, type PersonSession } from "./person-sessions.ts";
 import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, recordedAccount, selectedMemberAccount } from "../accounts/accounts.ts";

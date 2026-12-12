@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
-import { captureSpace } from "../../../../core/capture-space.ts";
+import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { all, one, run } from "../../../../core/db.ts";
-import { notify } from "../../../../core/notify.ts";
+import { notify } from "../../../../kernel/asks/notify.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
 import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";

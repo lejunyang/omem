@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { createUser } from "../src/core/users.ts";
 import { all } from "../src/core/db.ts";
-import { closeVault, storeConnection } from "../src/auth/vault.ts";
+import { closeVault, storeConnection } from "../src/kernel/identity/vault.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { DOUBAO_SCOPES } from "../src/agents/doubao.ts";
 import { askDoubaoMembers, doubaoMembers } from "../src/agents/doubao-members.ts";

@@ -226,7 +226,7 @@ export async function doubaoSelfTest(app: App) {
   const at = new Date().toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false });
   const body = `omem 测试：经豆包以你的身份发私聊（${at}）\n\n${app.config.lark.commands.signature}`.trim();
   const d = await sendViaDoubao(app, { body, to });
-  const { audit } = await import("../auth/permissions.ts");
+  const { audit } = await import("../kernel/identity/permissions.ts");
   const { OWNER } = await import("../core/users.ts");
   audit(app, OWNER, "lark.doubao-send.test", me.openId, { outcome: d.outcome, report: d.report, sessionId: d.sessionId, appId: d.appId, problem: d.problem, raw: d.raw });
   return { ...d, line: doubaoOutcomeLine(d) };

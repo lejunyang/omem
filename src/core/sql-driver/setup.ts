@@ -3,7 +3,7 @@ import { all, one, exec, sqlDriverDb } from "../db.ts";
 import { postgresTextCapabilities, resolvePostgresTextRanking } from "../../context/search/postgres/postgres-text-ranking.ts";
 import { recordPostgresTextStatus } from "../../context/search/postgres/postgres-text-status.ts";
 import type { PostgresTextState } from "../../context/search/postgres/postgres-text-state.ts";
-import { recordIncident } from "../incidents.ts";
+import { recordIncident } from "../../kernel/base/diagnostics/incidents.ts";
 import type { Config } from "../config.ts";
 import { databaseSelection, postgresOptions } from "./config.ts";
 import { driverDirectory, inspectDriver, installDriver, type DriverCheck } from "./dependencies.ts";

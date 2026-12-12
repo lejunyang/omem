@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { larkBy } from "../core/run-trigger.ts";
+import { larkBy } from "../kernel/runs/run-trigger.ts";
 import { findSpace } from "../core/spaces.ts";
 import { listUsers, OWNER, personalSpaceId, userName } from "../core/users.ts";
 import { json, now, truncate } from "../core/util.ts";

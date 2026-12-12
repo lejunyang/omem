@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { allProfiles, listedModelsOf, type AgentProfile } from "../../../core/config.ts";
-import { pairedIn } from "../../../core/peers.ts";
+import { pairedIn } from "../../peers/peers.ts";
 import { HttpError } from "../../../core/util.ts";
 import { automaticNames, backendProgram, commonBackendAliases } from "../backends/backend-names.ts";
 import { cachedMachineLoginState } from "../accounts/machine-login.ts";

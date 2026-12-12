@@ -7,7 +7,7 @@ import { rmSync } from "node:fs";
 import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan, sqlitePlan } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
-import { canReadRun } from "../src/auth/permissions.ts";
+import { canReadRun } from "../src/kernel/identity/permissions.ts";
 import { addMaterials } from "../src/context/items/work/materials.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { itemProgress, runProgress, progressPage, states } from "../src/loops/chat/progress.ts";

@@ -10,7 +10,7 @@ import { operationRuleSchema, type CommandRule, type OperationRule } from "../..
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { activeUser, findUser, larkOpenIdOf, nameForOthers, OWNER } from "../../../core/users.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { askNotice, cancelAsk, createAsk, getAsk, markAskSent, registerAskHandler, type Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -222,7 +222,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     if (preNote && markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) void refreshCard(app, preNote.id);
     record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
     if (rule.approver === "run" && approver.userId !== OWNER) {
-      const { notify } = await import("../../../core/notify.ts");
+      const { notify } = await import("../../asks/notify.ts");
       notify(app, { title: `运行提名 ${approver.name} 审批命令`, body: truncate(commandLine(command, args), 300), link: runId ? `#/runs/${runId}` : "#/", urgency: "silent" });
     }
   } else approverName = (safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)?.context) as GateContext).approverName;
@@ -566,7 +566,7 @@ async function openAsk(
   const sending = sendCard(app, ask.id, context, c.runId).catch(async (e: Error) => {
     console.warn(`[omem] 命令审批卡片没发出去：${e.message}`);
     // Without its card the approver would not hear of it: a notification leading to the web instead.
-    const { notify } = await import("../../../core/notify.ts");
+    const { notify } = await import("../../asks/notify.ts");
     try { notify(app, { askId: ask.id, userId: ask.userId, title: "有操作等你批准", body: askNotice(ask), link: `#/ui/${ask.id}` }); } catch { /* The web still lists it. */ }
   });
   if (c.grant.egressFallback === undefined && !c.grant.browser) await sending;

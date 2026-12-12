@@ -7,11 +7,11 @@ import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { saveFlow } from "../src/loops/flows/definitions.ts";
 import { startFlow } from "../src/loops/flows/engine.ts";
-import { emitPluginSignal } from "../src/plugins/signals.ts";
+import { emitPluginSignal } from "../src/kernel/modules/plugins/catalog/signals.ts";
 import { attachOmemEvents, dispatchOmemEvent, reviewFinished } from "../src/loops/rules/omem-events.ts";
 import { listFirings, saveRule } from "../src/loops/rules/store.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { closeVault } from "../src/auth/vault.ts";
+import { closeVault } from "../src/kernel/identity/vault.ts";
 import { testApp } from "./helpers.ts";
 
 let app: App;

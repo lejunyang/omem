@@ -13,8 +13,8 @@ import { prepareRun } from "../src/kernel/agent/run/runner.ts";
 import { createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { run } from "../src/core/db.ts";
-import { memberToolAccess } from "../src/auth/tools.ts";
-import { ROUTE_RULES } from "../src/auth/routes.ts";
+import { memberToolAccess } from "../src/kernel/identity/tools.ts";
+import { ROUTE_RULES } from "../src/kernel/identity/routes.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 function appWith(...ids: string[]) {

@@ -8,7 +8,7 @@ import { actingFor } from "../../rules/acting.ts";
 import { z } from "zod";
 import { snapshotArgs, handoffArgs } from "../protos/proto-args.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 
 const def = moduleDef("uidesign");
 

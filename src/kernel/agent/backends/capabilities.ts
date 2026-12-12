@@ -1,4 +1,4 @@
-import { modelDisplayName } from "../../../core/ai-keys.ts";
+import { modelDisplayName } from "../ai/ai-keys.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { one } from "../../../core/db.ts";

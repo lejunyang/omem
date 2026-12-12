@@ -3,7 +3,7 @@ import { join, resolve, relative, isAbsolute } from "node:path";
 import type { App } from "../../core/app.ts";
 import { all, run } from "../../core/db.ts";
 import { gitAsync, resolveRef } from "../../core/git.ts";
-import { managedCheckout } from "../../core/repositories.ts";
+import { managedCheckout } from "../../kernel/base/repositories.ts";
 import { getSpace, type Space } from "../../core/spaces.ts";
 import { json, now } from "../../core/util.ts";
 import { baselineRef, codeIndexConfig } from "../../context/sources/code/code-baseline.ts";

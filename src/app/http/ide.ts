@@ -37,7 +37,7 @@ export async function registerIdeRoutes(server: FastifyInstance, app: App) {
     // A peer's web VS Code through this node (`omem peer open` of a peer reached via this one):
     // forwarded raw like /ide itself; the auth hook above already let only the owner in.
     const relay = async (req: FastifyRequest, reply: FastifyReply) => {
-      const { tunnelHttp } = await import("../../core/peer-tunnel.ts");
+      const { tunnelHttp } = await import("../../kernel/peers/peer-tunnel.ts");
       const hops = Number(req.headers["x-omem-hops"] ?? 0);
       if (hops > 3) throw new HttpError(508, "设备转发层数过多");
       const { id } = req.params as { id: string };

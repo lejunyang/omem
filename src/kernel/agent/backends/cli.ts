@@ -4,8 +4,8 @@ import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from ".
 import { accountOf } from "../sandbox/sandbox.ts";
 import { cutSegment, replyFromSegments, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
-import { keyEnv } from "../../../core/ai-keys.ts";
-import { registerRelayClient } from "../../../core/ai-relay-addr.ts";
+import { keyEnv } from "../ai/ai-keys.ts";
+import { registerRelayClient } from "../ai/ai-relay-addr.ts";
 import { backendProgram } from "./backend-names.ts";
 import { codexNoPluginPrefetch } from "./codex-launch.ts";
 import { launchSwitches } from "./catalog.ts";

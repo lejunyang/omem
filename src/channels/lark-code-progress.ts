@@ -8,7 +8,7 @@ import { getRun } from "../kernel/agent/run/runs.ts";
 import { type CodeTask, isLater, isTaskWork, recordedTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../loops/coding/tasks/code-tasks.ts";
 import { findSpace } from "../core/spaces.ts";
 import { localStamp, truncate, webBase, webLink } from "../core/util.ts";
-import { mark, syncSpan } from "../core/loop-monitor.ts";
+import { mark, syncSpan } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../loops/coding/review/review.ts";
 import { buildCard, sendLark, updateLarkCard, larkClient, type CardBlock } from "./lark-send.ts";
 

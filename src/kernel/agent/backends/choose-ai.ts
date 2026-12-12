@@ -2,12 +2,12 @@ import { workRepos, backendEligibilityReason } from "./backend-eligibility.ts";
 
 import { routeGroups } from "../route-groups.ts";
 import { profilesFor, groupItems, policyScope, policyReason, scopedProfiles, pickOf, type PolicyScope } from "../prompt/ai-policy.ts";
-import { builtinGroups, type AiGroup } from "../../../core/ai-policy-schema.ts";
+import { builtinGroups, type AiGroup } from "../ai/ai-policy-schema.ts";
 import { runClasses, type RunClass } from "../run/run-classes.ts";
-import { modelDisplayName } from "../../../core/ai-keys.ts";
+import { modelDisplayName } from "../ai/ai-keys.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
-import { decide, decisionReady, describeDecision } from "../../../core/decision.ts";
+import { decide, decisionReady, describeDecision } from "../../asks/decision.ts";
 import { truncate } from "../../../core/util.ts";
 import { choosableProfiles, downReason, excluded, excludedReason, limitOf, perDayOf, usedOf, usedToday } from "./capacity.ts";
 import { effortsFor, fitEffort, probeFor } from "../../../loops/improve/probe.ts";

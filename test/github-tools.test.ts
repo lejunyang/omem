@@ -4,13 +4,13 @@ import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { auditLog } from "../src/auth/permissions.ts";
-import { setAuthFetchForTests } from "../src/auth/providers.ts";
-import { deleteConnection, findConnection, storeConnection } from "../src/auth/vault.ts";
+import { auditLog } from "../src/kernel/identity/permissions.ts";
+import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
+import { deleteConnection, findConnection, storeConnection } from "../src/kernel/identity/vault.ts";
 import { rungOf, setRung } from "../src/kernel/asks/approval-ladder.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { TOOL_GROUPS, expandTools } from "../src/agents/tool-help.ts";
-import { loadPlugins, setPluginEnabled } from "../src/plugins/registry.ts";
+import { loadPlugins, setPluginEnabled } from "../src/kernel/modules/plugins/registry.ts";
 import { accessProblem } from "../plugins/github/access.ts";
 import { cleanLog, cutLog } from "../plugins/github/actions.ts";
 import { verdictOf } from "../plugins/github/checks.ts";
@@ -99,7 +99,7 @@ describe("插件声明分组", () => {
   it("分组要以插件 id 开头，不能占别人的组；声明的档位只种一次", async () => {
     const { mkdirSync, writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");
-    const { forgetPlugin, trustPlugin } = await import("../src/plugins/registry.ts");
+    const { forgetPlugin, trustPlugin } = await import("../src/kernel/modules/plugins/registry.ts");
     const write = (id: string, group: string) => {
       const dir = join(app.home, "plugins", id);
       mkdirSync(dir, { recursive: true });
@@ -274,7 +274,7 @@ describe("权限不够", () => {
   it("成员缺 scope：发带链接的通知，授权回来后原会话接着做", async () => {
     const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const { createRun } = await import("../src/kernel/agent/run/runs.ts");
-    const { connectionGranted } = await import("../src/auth/connect-wait.ts");
+    const { connectionGranted } = await import("../src/kernel/identity/connections/connect-wait.ts");
     createUser(app, { name: "小王", id: "wang" });
     connect(["read:user"], "wang");
     const thread = createThread(app, { spaceId: "personal-wang", channel: "web", userId: "wang" });
@@ -301,7 +301,7 @@ describe("权限不够", () => {
   it("本人缺 scope 也一样接着做；组织限制给 GitHub 的页面，不登记等授权", async () => {
     const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const { createRun } = await import("../src/kernel/agent/run/runs.ts");
-    const { connectionGranted } = await import("../src/auth/connect-wait.ts");
+    const { connectionGranted } = await import("../src/kernel/identity/connections/connect-wait.ts");
     // Scopes of the same account add up (vault.ts): start over with only reading.
     deleteConnection(app, findConnection(app, "owner", "connect-github")!.id);
     connect(["read:user"]);

@@ -17,7 +17,7 @@ import { ownTurn, turnLine } from "../../kernel/tools/turn.ts";
 import { notOwnersBusiness } from "./lark.ts";
 import type { App } from "../../core/app.ts";
 import { citeText } from "../../context/sources/links/cite-anchors.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 
 /**
  * upsert_item for_user: a group several people here are in, or a document several of them can read, is

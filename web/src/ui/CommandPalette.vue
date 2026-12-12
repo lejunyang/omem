@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiCheckbox from "./UiCheckbox.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { idQuery } from "../../../src/core/id-query";
+import { idQuery } from "../../../src/kernel/base/id-query";
 import { useRouter } from "vue-router";
 import { get, post, type Hit, type IdHit } from "../api";
 import { openCitation, sourceKindLabel, state } from "../store";

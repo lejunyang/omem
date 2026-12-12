@@ -6,7 +6,7 @@ import { actingMember } from "../acting.ts";
 import { runThread, space } from "../../../kernel/tools/scope.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
-import { modelDisplayName } from "../../../core/ai-keys.ts";
+import { modelDisplayName } from "../../../kernel/agent/ai/ai-keys.ts";
 import { wikiSpace } from "../../../kernel/tools/turn.ts";
 
 export function registerNominateDistillTool() {

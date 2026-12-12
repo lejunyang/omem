@@ -8,7 +8,7 @@ import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";
 import { createThread, getThread, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { createUser } from "../src/core/users.ts";
-import { savePeers } from "../src/core/peers.ts";
+import { savePeers } from "../src/kernel/peers/peers.ts";
 import { memberAi } from "../src/kernel/agent/accounts/member-ai.ts";
 import { takeSteering } from "../src/loops/chat/steer.ts";
 import { testApp } from "./helpers.ts";

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { configSchema } from "../../../src/core/config.ts";
-import { runPeerCommand } from "../../../src/core/peer-exec.ts";
+import { runPeerCommand } from "../../../src/kernel/peers/peer-exec.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { dreamFolders, dreamFoldersText, markDreamFolders } from "../../../src/context/memory/dream-consolidate.ts";
 import { __testHandlers, addRunEvent, createRun, runEvents, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";

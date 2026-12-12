@@ -158,7 +158,7 @@ function holdReason(s: AnswerState, set: ReturnType<typeof answerSettings>, from
  */
 async function gate(app: App, row: Meeting, l: AnswerLine, calls: string[], via: "chat" | "spoken", context: string): Promise<{ go: boolean; why: string } | null> {
   if (!app.config.ai.decision.gatekeeper) return null;
-  const { decide, decisionReady, describeDecision } = await import("../core/decision.ts");
+  const { decide, decisionReady, describeDecision } = await import("../kernel/asks/decision.ts");
   if (!decisionReady(app)) return null;
   try {
     const r = await decide(
@@ -330,7 +330,7 @@ async function postAnswer(app: App, meetingId: string, bot: string, a: Omit<Sent
   const m = await meetings();
   await m.sendMeetingMessage(app, meetingId, bot, a.answer);
   await save(app, meetingId, (x) => void x.sent.push({ ...a, at: now(), via }));
-  const { audit } = await import("../auth/permissions.ts");
+  const { audit } = await import("../kernel/identity/permissions.ts");
   audit(app, OWNER, "lark.meeting-answer", meetingId, { via, bot, asker: a.asker, question: a.question, answer: a.answer, run: a.runId });
 }
 

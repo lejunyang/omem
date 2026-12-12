@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { captureSpace } from "../../core/capture-space.ts";
+import { captureSpace } from "../../kernel/identity/capture-space.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { createThread, getThread } from "../../kernel/agent/session/threads.ts";

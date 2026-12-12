@@ -99,7 +99,7 @@ export function registerRunGitRoutes(server: FastifyInstance, app: App) {
       if (!secret) { reply.header("WWW-Authenticate", 'Basic realm="omem"'); throw new HttpError(401, "需要本轮 Git 凭据"); }
       // Validate credentials before looking up a workspace, including a retired ticket after cleanup.
       const write = service === "git-receive-pack";
-      const identity = await (await import("../../../auth/cloud-identity.ts")).authenticateCloudIdentity(app, String(req.headers["x-omem-identity"] ?? "")).catch(() => undefined);
+      const identity = await (await import("../../identity/login/cloud-identity.ts")).authenticateCloudIdentity(app, String(req.headers["x-omem-identity"] ?? "")).catch(() => undefined);
       let grant;
       try { grant = authorizeCloudGit(app, secret, id, write, undefined, identity); }
       catch (error) {

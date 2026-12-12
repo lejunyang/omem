@@ -32,11 +32,11 @@ function decision(r: DiffResult) {
   };
   if (/\bsource_locations\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '已知定位表水位与投影变化', cause: 'INSERT OR IGNORE 的冲突候选消耗 PG 序列；SQLite 的后续 rowid 可更小。旧投影按业务不消费自身 rowid 单列，新完整投影同时增加同步列；按 origin_space/uri 配对后只剩 rowid',
-    action: '定位与同步继续按 origin_space/uri、source_id，保留完整原始投影差异及序列契约；正式差分以自然键建立记录对应。依据 src/context/sources/intake/archive.ts:189、src/core/pull-data.ts:77',
+    action: '定位与同步继续按 origin_space/uri、source_id，保留完整原始投影差异及序列契约；正式差分以自然键建立记录对应。依据 src/context/sources/intake/archive.ts:189、src/kernel/peers/pull-data.ts:77',
   };
   if (/\bsource_routes\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '已知路由表水位与投影变化', cause: '同 source_id 的冲突忽略或更新消耗 PG 候选 rowid；旧投影按不消费自身 rowid 单列，新完整投影增加同步列。同步键按 source_id 配对，路由普通列相同',
-    action: '路由及同步按 source_id 定位；保留完整原始投影差异和序列下界，模式、原因与决策字段保持严格比较。依据 src/context/sources/store.ts:188、src/context/sources/intake/archive.ts:187、src/core/pull-data.ts:76',
+    action: '路由及同步按 source_id 定位；保留完整原始投影差异和序列下界，模式、原因与决策字段保持严格比较。依据 src/context/sources/store.ts:188、src/context/sources/intake/archive.ts:187、src/kernel/peers/pull-data.ts:76',
   };
   return diffDecision(r);
 }

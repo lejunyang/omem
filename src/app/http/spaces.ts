@@ -1,12 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { cloneRepository, initRepository } from "../../core/repositories.ts";
+import { cloneRepository, initRepository } from "../../kernel/base/repositories.ts";
 import { scheduleSpaceSync } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { HttpError, slugify } from "../../core/util.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, addMember, OWNER } from "../../core/users.ts";
 import { spaceGuide, writeSpaceGuide } from "../../context/wiki/store.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -71,7 +71,7 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     if (b.parent && !can(app, who(req), "space.manage", b.parent)) throw new HttpError(403, `不能管理空间 ${b.parent}`);
     return spaceView(setSpaceParent(app, id, b.parent || null), req);
   });
-  server.get("/api/spaces/:id/repo-suggestions", async (req) => (await import("../../core/space-repos.ts")).repoSuggestions(app, (req.params as { id: string }).id));
+  server.get("/api/spaces/:id/repo-suggestions", async (req) => (await import("../../kernel/identity/space-repos.ts")).repoSuggestions(app, (req.params as { id: string }).id));
   server.get("/api/spaces/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     return { ...spaceView(getSpace(app, id), req), guide: spaceGuide(app, id), content: await spaceContent(app, id) };

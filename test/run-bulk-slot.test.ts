@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { tooFull } from "../src/kernel/agent/session/background-sessions.ts";
 import { addRunEvent } from "../src/kernel/agent/run/runs.ts";
-import { toolLatency } from "../src/core/peer-exec.ts";
+import { toolLatency } from "../src/kernel/peers/peer-exec.ts";
 import { testApp } from "./helpers.ts";
 
 it("gives the bulk digest one slot of its own, so new material and the heartbeat never wait behind it", async () => {

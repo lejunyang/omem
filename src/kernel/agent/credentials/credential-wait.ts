@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all, iterate, one, run, tx } from "../../../core/db.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { activeUser, findUser, userName } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";
 import type { AiPick } from "../backends/choose-ai.ts";

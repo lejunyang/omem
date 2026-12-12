@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/intake/attention.ts";

@@ -7,7 +7,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
+import { ensureDefaultSchedules, listSchedules } from "../src/kernel/runs/scheduler.ts";
 import { addSourceNote, noteFactor, noteReviewCandidates, noteStrength, noteText, reviewQueue, reviewSourceNote, sourceNotes, type NoteStatus } from "../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { startServer } from "../src/app/http/server.ts";

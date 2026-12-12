@@ -1,11 +1,11 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, prepareConfigSave, saveConfig, type AgentProfile, type Config } from "../../../core/config.ts";
-import { classPolicySchema, classSchema, policySchema } from "../../../core/ai-policy-schema.ts";
+import { classPolicySchema, classSchema, policySchema } from "../ai/ai-policy-schema.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { withinTx } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import type { ViewComponent } from "../../asks/ui-blocks.ts";
 import { createAsk, registerAskAction } from "../../asks/asks.ts";
 import { createRun, getRun, runUser, setRunOutput, type RunContext } from "../run/runs.ts";

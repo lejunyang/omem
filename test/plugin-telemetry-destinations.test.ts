@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { all } from "../src/core/db.ts";
-import { forgetPlugin, getPlugin, loadPlugins, manifestSchema } from "../src/plugins/registry.ts";
-import { describeTelemetry } from "../src/plugins/telemetry.ts";
-import { telemetryGrant } from "../src/plugins/telemetry-schema.ts";
-import { trustState, setTrust } from "../src/plugins/trust.ts";
+import { forgetPlugin, getPlugin, loadPlugins, manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
+import { describeTelemetry } from "../src/kernel/modules/plugins/telemetry/telemetry.ts";
+import { telemetryGrant } from "../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
+import { trustState, setTrust } from "../src/kernel/modules/plugins/trust.ts";
 let app: ReturnType<typeof testApp>;
 beforeEach(async () => {
   app = testApp();

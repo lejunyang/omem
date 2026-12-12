@@ -3,11 +3,11 @@ import { embeddingStatus } from "./vectors/embeddings.ts";
 import { rerankStatus } from "./rerank.ts";
 import type { App } from "../../core/app.ts";
 import { OWNER } from "../../core/users.ts";
-import { readableSourceIds } from "../../auth/visibility.ts";
-import { capabilityAccess } from "../../auth/capabilities.ts";
+import { readableSourceIds } from "../../kernel/identity/visibility.ts";
+import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { untilAbort } from "../../core/util.ts";
-import { embedders, retrievers, rerankers, type RegisteredReranker } from "../../plugins/process-hooks.ts";
-import type { CallContext, RetrievalKind, RetrievalRef } from "../../plugins/types.ts";
+import { embedders, retrievers, rerankers, type RegisteredReranker } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
+import type { CallContext, RetrievalKind, RetrievalRef } from "../../kernel/modules/plugins/types.ts";
 import type { Hit, HitType, SearchOptions } from "./search.ts";
 
 type Status = { lastMs: number; lastError: string | null };
@@ -28,7 +28,7 @@ async function invoke<T>(app: App, entry: Entry, userId: string, space: string, 
     recent.set(entry, { lastMs: Math.round(performance.now() - start), lastError: error });
     if (first) {
       try {
-        const { notify } = await import("../../core/notify.ts");
+        const { notify } = await import("../../kernel/asks/notify.ts");
         notify(app, { title: `检索提供者调用失败：${entry.def.label}`, body: error, urgency: "later", plain: true });
       } catch (error) {
         console.warn("[omem] 检索失败提醒未送达", error);

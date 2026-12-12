@@ -11,7 +11,7 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { overlayScript } from "../../../src/loops/uidesign/comment-overlay.ts";
 import { getComment, handOffComments, listComments, PATCH_HINT } from "../../../src/loops/uidesign/comments.ts";

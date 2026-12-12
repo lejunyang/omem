@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
-import { flowReviewOn } from "../../core/member-assist.ts";
+import { flowReviewOn } from "../../kernel/identity/member-assist.ts";
 import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { getItem } from "../../context/items/store.ts";
@@ -238,7 +238,7 @@ export function saveReview(app: App, itemId: string, how: FlowEnd) {
  * Only the owner's items get a coach run on the definition (coachIfDue): a member cannot change a shared one.
  */
 async function tellMember(app: App, userId: string, r: FlowReview) {
-  const { notify } = await import("../../core/notify.ts");
+  const { notify } = await import("../../kernel/asks/notify.ts");
   const lines = reviewText(r, app.config.timezone).split("\n");
   notify(app, {
     userId, title: `「${truncate(r.title, 30)}」的流程「${truncate(r.flowName, 20)}」${HOW[r.how]}`,

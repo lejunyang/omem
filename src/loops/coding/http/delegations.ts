@@ -1,4 +1,4 @@
-import { spacesWithCapability } from "../../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { listAgentSpecs, readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
@@ -14,8 +14,8 @@ import { all, one } from "../../../core/db.ts";
 import { saveConfig } from "../../../core/config.ts";
 import { businessOf, findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { requestReviewAudience } from "../../../auth/routes.ts";
-import { audit, canAccessRun, canReadRun, requirePerm } from "../../../auth/permissions.ts";
+import { requestReviewAudience } from "../../../kernel/identity/routes.ts";
+import { audit, canAccessRun, canReadRun, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { queueCodeWork } from "../code-delegate.ts";
@@ -35,7 +35,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     if (who(req) !== OWNER && !canReadRun(app, who(req), id)) throw new HttpError(403, "看不了这次运行");
     if (who(req) !== OWNER) requirePerm(app, who(req), "share.external");
-    const { shareReview } = await import("../../../core/shares.ts");
+    const { shareReview } = await import("../../../kernel/identity/shares.ts");
     const s = await shareReview(app, id, who(req));
     audit(app, who(req), "share.review", id, { share: s.id });
     return s;

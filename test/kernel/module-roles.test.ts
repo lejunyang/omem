@@ -8,7 +8,7 @@ import { loadRole } from "../../src/kernel/agent/run/runner.ts";
 import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { roleGroupOf, upkeepRoles } from "../../src/core/config.ts";
-import { defaultSchedule, ensureDefaultSchedules, listSchedules, scheduleLabels, triggerSchedule } from "../../src/core/scheduler.ts";
+import { defaultSchedule, ensureDefaultSchedules, listSchedules, scheduleLabels, triggerSchedule } from "../../src/kernel/runs/scheduler.ts";
 import { modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import { sceneOf } from "../../src/loops/insights/scenes.ts";
 import { testApp } from "../helpers.ts";

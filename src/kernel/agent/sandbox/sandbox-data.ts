@@ -1,7 +1,7 @@
 import { dirname, join, relative, sep } from "node:path";
-import { restrictedSourceFilter } from "../../../auth/visibility.ts";
-import { spacesWithCapability } from "../../../auth/capabilities.ts";
-import { canReadRun } from "../../../auth/permissions.ts";
+import { restrictedSourceFilter } from "../../identity/visibility.ts";
+import { spacesWithCapability } from "../../identity/capabilities.ts";
+import { canReadRun } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { listSpaces } from "../../../core/spaces.ts";

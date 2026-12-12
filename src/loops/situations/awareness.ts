@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { decide, decisionReady } from "../../core/decision.ts";
+import { decide, decisionReady } from "../../kernel/asks/decision.ts";
 import { OWNER } from "../../core/users.ts";
 import { now, truncate } from "../../core/util.ts";
 import { getContext } from "../../channels/listen.ts";

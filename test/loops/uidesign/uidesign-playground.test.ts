@@ -11,7 +11,7 @@ import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { setLintSpecForTests } from "../../../src/loops/uidesign/lint.ts";
 import { promoteProto } from "../../../src/loops/uidesign/protos/promote.ts";

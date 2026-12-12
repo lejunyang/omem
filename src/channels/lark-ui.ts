@@ -301,7 +301,7 @@ async function uploadImage(url: string, bot?: string | null, app?: App): Promise
   let image: Buffer;
   const stored = STORED_IMAGE.exec(url);
   if (stored) {
-    const { storedPath } = await import("../core/stored-files.ts");
+    const { storedPath } = await import("../kernel/db/stored-files.ts");
     const file = app ? storedPath(app, stored[1]) : null;
     if (!file) throw new Error("图片文件不见了");
     image = readFileSync(file);

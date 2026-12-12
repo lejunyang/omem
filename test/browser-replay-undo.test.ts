@@ -11,7 +11,7 @@ import { judgeBrowser, judgeSchema } from "../src/remote/browser-bridge-gate.ts"
 import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 import { run as dbRun } from "../src/core/db.ts";
-import { listNotifications } from "../src/core/notify.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { gateOperation } from "../src/kernel/agent/commands/command-gate.ts";
 
 function fixture() {

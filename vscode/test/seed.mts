@@ -17,7 +17,7 @@ import { addTask, recordCheckpoint, setWorkState, updateTask } from "../../src/l
 import { createDesign, submitRevision } from "../../src/loops/designs/store.ts";
 import { run as sql } from "../../src/core/db.ts";
 import { boot } from "../../src/main.ts";
-import { addPeer } from "../../src/core/peers.ts";
+import { addPeer } from "../../src/kernel/peers/peers.ts";
 import { createApiToken, OWNER } from "../../src/core/users.ts";
 
 const home = process.argv[2] ?? mkdtempSync(join(tmpdir(), "omem-vscode-"));

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { stopRequested } from "../kernel/agent/run/runs.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import type { App, AppEvent } from "../core/app.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import { OWNER } from "../core/users.ts";
 import { one } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";

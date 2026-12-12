@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { resolveAuth } from "../../../auth/http.ts";
+import { resolveAuth } from "../../../kernel/identity/http.ts";
 import type { App } from "../../../core/app.ts";
 import { getSpace, updateSpace } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";

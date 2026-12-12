@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
-import { LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../auth/features.ts";
+import { LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../kernel/identity/features.ts";
 import { asRuleLarkUser, type RuleLarkUser } from "../auth/lark-user.ts";
 import { all, one, run, stmt } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { notify } from "../kernel/asks/notify.ts";
 import { HttpError, json, newId } from "../core/util.ts";
 import { asOwner } from "./lark-auth.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";

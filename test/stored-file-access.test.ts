@@ -3,7 +3,7 @@ import { addRunEvent, createRun } from "../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { saveAttachment } from "../src/kernel/agent/run/attachments.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
-import { setVisibility } from "../src/auth/visibility.ts";
+import { setVisibility } from "../src/kernel/identity/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, createApiToken, addMember, removeMember } from "../src/core/users.ts";

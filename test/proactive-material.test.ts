@@ -7,7 +7,7 @@ import { ownerEdits, previousReport, scheduleWeeklyReport, weekLabel, weeklyPath
 import { DEFAULT_CONTEXT_ID, defaultContext, saveContext } from "../src/channels/listen.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
+import { ensureDefaultSchedules, listSchedules } from "../src/kernel/runs/scheduler.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { recordFiring } from "../src/loops/rules/store.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";

@@ -15,8 +15,8 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, OWNER } from "../src/core/users.ts";
-import { ciProviders } from "../src/plugins/process-hooks.ts";
-import type { CiStatus } from "../src/plugins/types.ts";
+import { ciProviders } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import type { CiStatus } from "../src/kernel/modules/plugins/types.ts";
 import { testApp } from "./helpers.ts";
 
 type App = ReturnType<typeof testApp>;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { one, run } from "../src/core/db.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { modelDisplayName } from "../src/core/ai-keys.ts";
+import { modelDisplayName } from "../src/kernel/agent/ai/ai-keys.ts";
 import { aiUsageText } from "../src/kernel/agent/types.ts";
 import { loadProbedModelNames, saveProbe } from "../src/loops/improve/probe.ts";
 import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";

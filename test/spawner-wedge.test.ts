@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { execFileAsync, setSpawnerTimingForTests, spawnerStats, stopSpawner, type ExecError } from "../src/core/spawner.ts";
+import { execFileAsync, setSpawnerTimingForTests, spawnerStats, stopSpawner, type ExecError } from "../src/kernel/runs/spawner.ts";
 
 // A file of its own: each stuck helper counts as a crash, and three in a row switch to running commands directly.
 const node = process.execPath;

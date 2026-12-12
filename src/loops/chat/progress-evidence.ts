@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
-import { capabilityAccess } from "../../auth/capabilities.ts";
-import { readableSourceIds } from "../../auth/visibility.ts";
+import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
+import { readableSourceIds } from "../../kernel/identity/visibility.ts";
 import { visibleRuns, type Reader } from "./progress-runs.ts";
 
 export type EvidenceTarget = { kind: "source" | "design" | "run" | "object"; id: string; title: string };

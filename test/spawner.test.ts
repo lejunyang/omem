@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { execFileAsync, spawnerStats, stopSpawner, type ExecError } from "../src/core/spawner.ts";
+import { execFileAsync, spawnerStats, stopSpawner, type ExecError } from "../src/kernel/runs/spawner.ts";
 
 const node = process.execPath;
 const direct = promisify(execFile);

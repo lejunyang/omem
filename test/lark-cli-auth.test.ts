@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => ({ exec: vi.fn(), token: vi.fn(), clients: [] as Record<string, unknown>[] }));
 // lark-cli runs through the spawner helper (core/spawner.ts), which answers like promisify(execFile).
-vi.mock("../src/core/spawner.ts", () => ({ execFileAsync: calls.exec }));
+vi.mock("../src/kernel/runs/spawner.ts", () => ({ execFileAsync: calls.exec }));
 vi.mock("@larksuiteoapi/node-sdk", () => ({
   Domain: { Feishu: "feishu", Lark: "lark" }, LoggerLevel: { fatal: "fatal" },
   Client: class {

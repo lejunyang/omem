@@ -8,7 +8,7 @@ import { queueStandaloneFix, workRuns } from "../src/loops/coding/review/review-
 import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { createAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
-import { loadPlugins } from "../src/plugins/registry.ts";
+import { loadPlugins } from "../src/kernel/modules/plugins/registry.ts";
 import { packStoredVectors } from "../src/context/search/vectors/vectors.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";

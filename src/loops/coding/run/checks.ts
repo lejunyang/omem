@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { killPid } from "../../../core/procs.ts";
+import { killPid } from "../../../kernel/base/procs.ts";
 import type { App } from "../../../core/app.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
 import { all } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { stripAnsi } from "../../../core/util.ts";

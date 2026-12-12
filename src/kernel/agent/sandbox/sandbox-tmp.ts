@@ -3,7 +3,7 @@ import { constants, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync
 import { chmod, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256 } from "../../../core/util.ts";
-import { execFileAsync } from "../../../core/spawner.ts";
+import { execFileAsync } from "../../runs/spawner.ts";
 import type { App } from "../../../core/app.ts";
 import { workRootOf } from "../../../loops/coding/tasks/code-tasks.ts";
 import { getRun } from "../run/runs.ts";

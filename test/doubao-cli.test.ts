@@ -21,7 +21,7 @@ import { addMessage, createThread, threadMessages } from "../src/kernel/agent/se
 import { runCodeTask } from "../src/loops/coding/code.ts";
 import { addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { createUser, addMember } from "../src/core/users.ts";
-import { saveRole } from "../src/auth/permissions.ts";
+import { saveRole } from "../src/kernel/identity/permissions.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import * as reviews from "../src/loops/coding/review/review-chain.ts";
 import * as runner from "../src/kernel/agent/run/runner.ts";

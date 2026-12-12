@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { App } from "../../src/core/app.ts";
-import type { ProviderField, ProviderIdentity, ProviderTokens } from "../../src/auth/providers.ts";
-import type { PluginApi, PluginConnector } from "../../src/plugins/types.ts";
+import type { ProviderField, ProviderIdentity, ProviderTokens } from "../../src/kernel/identity/connections/providers.ts";
+import type { PluginApi, PluginConnector } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
  * One description of a platform (from Nango's catalog, nango.ts, or written here, china.ts) turned

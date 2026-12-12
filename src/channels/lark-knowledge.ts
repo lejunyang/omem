@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { notify } from "../kernel/asks/notify.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedSpaces } from "../core/spaces.ts";
 import { HttpError, json, now, slugify } from "../core/util.ts";
 import { runRole } from "../kernel/agent/run/runner.ts";

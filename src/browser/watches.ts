@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../core/users.ts";
-import { isOwner } from "../auth/permissions.ts";
+import { isOwner } from "../kernel/identity/permissions.ts";
 import { getSpace } from "../core/spaces.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { redactUrl } from "../remote/redact.ts";

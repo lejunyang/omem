@@ -2,7 +2,7 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { OWNER, scopeFor, userName } from "../../../core/users.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { ruleVisible, ruleSummary } from "../visibility.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -67,7 +67,7 @@ export function registerIgnoreNotificationRuleTool() {
       example: z.string().optional().describe("触发这条规则的原始通知标题，便于审计"),
     }),
     handler: async (ctx, a) => {
-      const { addIgnoreRule } = await import("../../../core/notify-lessons.ts");
+      const { addIgnoreRule } = await import("../../../kernel/asks/notify-lessons.ts");
       const r = addIgnoreRule(ctx.app, a.rule, a.example ?? "");
       return `已记录免提醒规则：${r.rule}（以后这类只留在应用内通知，不再推送）。`;
     },

@@ -5,7 +5,7 @@ import type { App } from "../../core/app.ts";
 import type { ToolContext } from "./context.ts";
 import { OWNER } from "../../core/users.ts";
 import { extensions } from "../modules/extension-points.ts";
-import { trimTools } from "../../auth/tools.ts";
+import { trimTools } from "../identity/tools.ts";
 
 export type HostTool = Tool;
 

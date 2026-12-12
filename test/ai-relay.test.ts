@@ -3,16 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
-import { classifyError } from "../src/core/ai-errors.ts";
-import { keyEnv, setKey, setModelListFetchForTests, useKeyHome } from "../src/core/ai-keys.ts";
-import { answerRelay, registerRelayClient, relayToken, useRelayBase } from "../src/core/ai-relay-addr.ts";
-import { aiRateLimitStats, AI_MINUTE } from "../src/core/ai-rate-limit.ts";
-import { onKeyModels, relayFailure, relayStats, setRelayFetchForTests, setRelayWaitForTests } from "../src/core/ai-relay.ts";
+import { classifyError } from "../src/kernel/agent/ai/ai-errors.ts";
+import { keyEnv, setKey, setModelListFetchForTests, useKeyHome } from "../src/kernel/agent/ai/ai-keys.ts";
+import { answerRelay, registerRelayClient, relayToken, useRelayBase } from "../src/kernel/agent/ai/ai-relay-addr.ts";
+import { aiRateLimitStats, AI_MINUTE } from "../src/kernel/agent/ai/ai-rate-limit.ts";
+import { onKeyModels, relayFailure, relayStats, setRelayFetchForTests, setRelayWaitForTests } from "../src/kernel/agent/ai/ai-relay.ts";
 import { configSchema, keyedProfiles } from "../src/core/config.ts";
 import { downReason, outOfQuotaUntil } from "../src/kernel/agent/backends/capacity.ts";
 import { codexErrorReply } from "../src/kernel/agent/acp/acp.ts";
 import { isRetryableAgentError } from "../src/kernel/agent/run/runner.ts";
-import { decide, decisionOrder, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
+import { decide, decisionOrder, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { testApp, readyHome } from "./helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
@@ -384,7 +384,7 @@ it("keeps a decision model away as long as its error says", async () => {
     expect((await decide(app, "材料", { type: "yesno", instructions: "要不要看" }))?.by).toMatch(/jev-latest/);
     // Out until the owner's midnight, not the usual five minutes.
     expect(decisionOrder(app).map((s) => s.provider)).toEqual(["j", "cf"]);
-    const { relayStats } = await import("../src/core/ai-relay.ts");
+    const { relayStats } = await import("../src/kernel/agent/ai/ai-relay.ts");
     expect(relayStats(app, "cf")?.last).toMatchObject({ kind: "daily", code: "3036" });
   } finally {
     app.db.close();

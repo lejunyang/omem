@@ -22,11 +22,11 @@ import { digest } from "../../kernel/agent/commands/operation-policy.ts";
 import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normalizedInvites } from "../../adapters/channels/lark/tools/invites.ts";
 import { ownerOnly, featureGate, larkCommand, commandFeature, ownerDocGate } from "../../adapters/channels/lark/tools/documents.ts";
 import { held } from "../../kernel/tools/approval.ts";
-import { readerChats, readerAccess } from "../../auth/chat-readers.ts";
+import { readerChats, readerAccess } from "../../kernel/identity/chat-readers.ts";
 import { requireBoardLarkMessages, boardLarkCommand } from "../../agents/board-lark-read.ts";
 import { getSource } from "../../context/sources/store.ts";
-import { requireReadable } from "../../auth/visibility.ts";
-import { storedPath } from "../../core/stored-files.ts";
+import { requireReadable } from "../../kernel/identity/visibility.ts";
+import { storedPath } from "../../kernel/db/stored-files.ts";
 import { noteRuleWrite, recordIdsIn } from "../../loops/rules/own-writes.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { isLarkImportUrl } from "../../context/sources/import.ts";
@@ -34,7 +34,7 @@ import type { App } from "../../core/app.ts";
 import { withBot } from "../../core/bot-context.ts";
 import { asRuleLarkUser, asLarkUser } from "../../auth/lark-user.ts";
 import { commandPath } from "../../channels/lark-cli-tools.ts";
-import { audit } from "../../auth/permissions.ts";
+import { audit } from "../../kernel/identity/permissions.ts";
 import { larkActor } from "../../channels/lark-cli.ts";
 
 export { registerLarkReactTool, registerRequestCommandApprovalTool } from "../../adapters/channels/lark/tools/delivery.ts";
@@ -70,7 +70,7 @@ export async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
   // Whose item it would be: the owner's, or a member's (their own 整理, or for_user from a group read once for everyone).
   const who = ctx.userId ?? OWNER;
   if (who !== OWNER) {
-    const { readerChats } = await import("../../auth/chat-readers.ts");
+    const { readerChats } = await import("../../kernel/identity/chat-readers.ts");
     const mine = readerChats(ctx.app, who);
     for (const chat of chats)
       if (mine.has(chat) || one(ctx.app.db, "select 1 from sources where space_id = ? and origin_key = ? and deleted_at is null", personalSpaceId(who), `lark:chat:${chat}`)) return;

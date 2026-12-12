@@ -180,7 +180,7 @@ export async function scanNewAssistant(app: App, userId: string, input: { name?:
   const agent = input.agent || "assistant";
   checkAgent(app, agent);
   const { registerLarkBot } = await import("../../channels/lark-setup.ts");
-  const { notify } = await import("../../core/notify.ts");
+  const { notify } = await import("../../kernel/asks/notify.ts");
   return await new Promise((resolve) => {
     registerLarkBot({ name: input.name?.trim() || undefined, onQr: (url, expires) => resolve({ url, expiresInMinutes: Math.round(expires / 60) }) })
       .then(async (creds) => {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createAsk, registerAskAction } from "../kernel/asks/asks.ts";
 import { currentRules, decide, saveOperationRules, type Operation } from "../kernel/agent/commands/operation-policy.ts";
 import { parsedBody } from "../kernel/agent/commands/http-gate.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import type { App } from "../core/app.ts";
 import { jsonPattern, operationRuleSchema, type OperationRule } from "../core/config.ts";
 import { OWNER } from "../core/users.ts";

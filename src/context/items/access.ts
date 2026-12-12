@@ -1,5 +1,5 @@
-import { can } from "../../auth/permissions.ts";
-import { capabilityAccess } from "../../auth/capabilities.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";

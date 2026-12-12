@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { audit, can } from "../../../auth/permissions.ts";
+import { audit, can } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces, findUser, OWNER } from "../../../core/users.ts";
@@ -10,7 +10,7 @@ import { changeFilter, displayName, linePeopleView, memberDetail, memberEnded, m
 import { addPerson, followedLines, isShared, managesLine, personOn, removePerson, setLineOwner, sharedRootOf, updatePerson } from "../members/people.ts";
 import { undoJoin } from "../members/shared-lines.ts";
 import { accountProblem, assistView, lineRoutine, membersAssist, setLineRoutine } from "../members/member-routine.ts";
-import { setAssist, setSelfAssist, todayAtFor, type AssistPatch } from "../../../core/member-assist.ts";
+import { setAssist, setSelfAssist, todayAtFor, type AssistPatch } from "../../../kernel/identity/member-assist.ts";
 import { buildToday, todayText } from "../today.ts";
 // Its answer handler (member-progress) must be in place before any answer comes in.
 import "../members/member-progress.ts";
@@ -18,7 +18,7 @@ import { pendingActions, pendingView } from "../pending.ts";
 import { chatName } from "../../../loops/chat/owner-now.ts";
 import { itemContext, listContexts } from "../../../channels/listen.ts";
 import { CHANGE_COLS, CHANGE_TYPES, changeLite, lineTimeline, refTargets, textTargets, type ChangeLite } from "../changes/changes.ts";
-import { yieldsOf } from "../../../core/handling.ts";
+import { yieldsOf } from "../../../kernel/runs/handling.ts";
 import { endedLines, endReason, guardsOf, setLinePhase } from "../changes/lifecycle.ts";
 import { decideNext, NEXT_KINDS, nextOf, type NextKind, type NextLite } from "./lines.ts";
 import { materialViews } from "./materials.ts";

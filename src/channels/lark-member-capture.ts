@@ -1,10 +1,10 @@
 import { scheduleIngest } from "../kernel/agent/jobs.ts";
-import { usableFeatures } from "../auth/connections.ts";
+import { usableFeatures } from "../kernel/identity/connections/connections.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
 import { findUser, larkOpenIdOf, personalSpaceId, userName } from "../core/users.ts";
-import { findConnection, listConnections } from "../auth/vault.ts";
+import { findConnection, listConnections } from "../kernel/identity/vault.ts";
 import type { App } from "../core/app.ts";
-import { captureSpace, sharedCopyFor } from "../core/capture-space.ts";
+import { captureSpace, sharedCopyFor } from "../kernel/identity/capture-space.ts";
 import { one, run } from "../core/db.ts";
 import { json } from "../core/util.ts";
 import { larkCli } from "./lark-cli.ts";

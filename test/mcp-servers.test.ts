@@ -13,8 +13,8 @@ import { agentSpecSchema, readAgentSpec } from "../src/kernel/agent/prompt/specs
 import { prepareRun } from "../src/kernel/agent/run/runner.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { readKeys } from "../src/core/ai-keys.ts";
-import { ROUTE_RULES } from "../src/auth/routes.ts";
+import { readKeys } from "../src/kernel/agent/ai/ai-keys.ts";
+import { ROUTE_RULES } from "../src/kernel/identity/routes.ts";
 const apps: ReturnType<typeof testApp>[] = [];
 function setup() { const app = testApp(); apps.push(app); return app; }
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });

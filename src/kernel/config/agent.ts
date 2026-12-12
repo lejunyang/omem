@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
-import { classSchema, emptyGroups, groupsSchema, policySchema } from "../../core/ai-policy-schema.ts";
+import { classSchema, emptyGroups, groupsSchema, policySchema } from "../agent/ai/ai-policy-schema.ts";
 
 /**
  * What a cloud backend may be allowed to call over HTTP: a few read tools, and the tools a study stage

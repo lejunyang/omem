@@ -11,7 +11,7 @@ import { addMessage, createThread, threadMessages, updateThread } from "../src/k
 import { expandTools } from "../src/agents/tool-help.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { one, run } from "../src/core/db.ts";
-import { listNotifications } from "../src/core/notify.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { newId } from "../src/core/util.ts";
 import { boot } from "../src/main.ts";
 import { testApp, readyHome } from "./helpers.ts";

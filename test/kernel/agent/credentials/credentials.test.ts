@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { all, run } from "../../../../src/core/db.ts";
 import { createApiToken } from "../../../../src/core/users.ts";
-import { connectionSecrets, listConnections } from "../../../../src/auth/vault.ts";
+import { connectionSecrets, listConnections } from "../../../../src/kernel/identity/vault.ts";
 import { accountHome, accountState, checkAccount, ensureAccountHome, loggedIn, removeAccount, saveToken, withAccount } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { canonical } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
@@ -14,7 +14,7 @@ import { sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
 import { allCredentials, checkCredential, credentialHold, credentialInstallDirs, expireCommandCredential, logoutCredential, myCredentials, registerCredential, refreshCredential, startCredentialLogin, setCredentialSharing, selectedCredential, tickCredentialChecks, tickCredentialRefreshes } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
-import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../../../../src/plugins/registry.ts";
+import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 
 posixIt("SDK 契约、按人持有和 provide：凭据不进库、接口或日志", async () => {
   add();

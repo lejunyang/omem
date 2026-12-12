@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { runKinds } from "../src/kernel/agent/run/run-kinds.ts";
 import { classIds, internalKinds, runClass, runClasses } from "../src/kernel/agent/run/run-classes.ts";
-import { policySchema } from "../src/core/ai-policy-schema.ts";
+import { policySchema } from "../src/kernel/agent/ai/ai-policy-schema.ts";
 import { chooseAI } from "../src/kernel/agent/backends/choose-ai.ts";
 import { groupPick, inHours, matchesSelector, policyReason, policyScope } from "../src/kernel/agent/prompt/ai-policy.ts";
 import { validateExecution } from "../src/kernel/agent/execution.ts";

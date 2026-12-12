@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { artifactFile, listArtifacts } from "../src/kernel/agent/run/artifacts.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { crc32, encodeQr, qrByteCapacity, qrInternals, qrPng, qrSvg, type QrLevel } from "../src/core/qr.ts";
+import { crc32, encodeQr, qrByteCapacity, qrInternals, qrPng, qrSvg, type QrLevel } from "../src/kernel/base/media/qr.ts";
 import { testApp } from "./helpers.ts";
 
 /**
@@ -373,7 +373,7 @@ describe("make_qr", () => {
   });
 
   it("is a tool of the media group that anyone with the assistant may use", async () => {
-    const { toolCapability } = await import("../src/auth/tools.ts");
+    const { toolCapability } = await import("../src/kernel/identity/tools.ts");
     const { TOOL_GROUPS, expandTools } = await import("../src/agents/tool-help.ts");
     expect(TOOL_GROUPS.find((g) => g.tools.includes("make_qr"))?.id).toBe("media");
     expect(toolCapability("make_qr")).toBe("ask.send");
@@ -381,7 +381,7 @@ describe("make_qr", () => {
     expect(toolCapability("generate_image")).toBe("owner");
     expect(expandTools(["group:media"])).toContain("make_qr");
     // A member's run keeps make_qr and loses generate_image.
-    const { trimTools } = await import("../src/auth/tools.ts");
+    const { trimTools } = await import("../src/kernel/identity/tools.ts");
     const { createUser } = await import("../src/core/users.ts");
     const app = testApp();
     createUser(app, { id: "lin", name: "小林", role: "observer" });

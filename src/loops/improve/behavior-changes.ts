@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { findRule, saveRule, deleteRule } from "../rules/store.ts";
@@ -12,7 +12,7 @@ import { contextRevision, getContext, restoreContextRevision } from "../../chann
 import { playbookPath } from "../../channels/listen-cases.ts";
 import { workUri, writeWorkFile } from "../../context/sources/work.ts";
 import { deleteSource } from "../../context/sources/store.ts";
-import type { RunTrigger } from "../../core/run-trigger.ts";
+import type { RunTrigger } from "../../kernel/runs/run-trigger.ts";
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import { forgetSkillCache, listSkillFiles, readSkillFile, splitFrontmatter } from "../../kernel/agent/prompt/specs.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps, type BrowserSteps } from "../../remote/browser-steps.ts";

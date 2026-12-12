@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
-import { decide, decisionReady } from "../../../src/core/decision.ts";
+import { decide, decisionReady } from "../../../src/kernel/asks/decision.ts";
 import { answerAsk, createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";

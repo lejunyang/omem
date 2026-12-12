@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { addPeer, invite, peerJson } from "../src/core/peers.ts";
+import { addPeer, invite, peerJson } from "../src/kernel/peers/peers.ts";
 import { PEER_DENY, peerToolNames } from "../src/kernel/agent/host/peer-agent.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 import { toolList } from "../src/agents/tools.ts";

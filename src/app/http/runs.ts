@@ -1,4 +1,4 @@
-import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -8,11 +8,11 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
-import { can, canAccessRun, runAudience, canReadRun, runReadableSpaces } from "../../auth/permissions.ts";
+import { can, canAccessRun, runAudience, canReadRun, runReadableSpaces } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
 import { itemsOfRun } from "../../context/items/work/materials.ts";
-import { bearerToken as bearer } from "../../auth/http.ts";
+import { bearerToken as bearer } from "../../kernel/identity/http.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerRunRoutes(server: FastifyInstance, app: App) {
@@ -48,7 +48,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.get("/api/runs/ais", async (req) => ({ backends: runAis(app, { visibleTo: runAudience(app, who(req)) }) }));
   // People behind recent runs (the run page's “触发人” filter); someone other than the owner sees those of their own runs.
   server.get("/api/runs/triggerers", async (req) => {
-    const { triggerers } = await import("../../core/run-trigger.ts");
+    const { triggerers } = await import("../../kernel/runs/run-trigger.ts");
     return { people: triggerers(app, { visibleTo: runReadableSpaces(app, who(req)) === null ? undefined : who(req) }) };
   });
   // Coding work, one entry per delegation or branch review (src/agents/code-works.ts): the run page's “编码” view.

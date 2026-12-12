@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance, HTTPMethods } from "fastify";
-import { saveRole } from "../src/auth/permissions.ts";
+import { saveRole } from "../src/kernel/identity/permissions.ts";
 import { addMember, createApiToken, createUser, getUser, linkIdentity } from "../src/core/users.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autostartPlan } from "../src/core/autostart.ts";
+import { autostartPlan } from "../src/kernel/base/autostart.ts";
 
 const base = { home: "/data/my omem", node: "/opt/node/bin/node", entry: "/opt/omem/dist/src/cli.js", path: "/opt/node/bin:/usr/bin", userHome: "/home/u", user: "u" };
 

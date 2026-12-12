@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { setTarForTests, untar } from "../src/core/pull-transfer.ts";
+import { setTarForTests, untar } from "../src/kernel/peers/pull-transfer.ts";
 
 /** Unpacking a pulled snapshot (core/pull-transfer.ts). */
 describe("unpacking a snapshot", () => {

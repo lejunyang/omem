@@ -9,14 +9,14 @@ import { previewRoute, startPreview, stopPreview } from "../../../src/kernel/pre
 import { createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { setAuthFetchForTests } from "../../../src/auth/providers.ts";
-import { storeConnection } from "../../../src/auth/vault.ts";
+import { setAuthFetchForTests } from "../../../src/kernel/identity/connections/providers.ts";
+import { storeConnection } from "../../../src/kernel/identity/vault.ts";
 import { run } from "../../../src/core/db.ts";
 import { commitLibrary } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../../../src/core/users.ts";
 import { now } from "../../../src/core/util.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { checkFindings, getCheck, listChecks, updateFindings } from "../../../src/loops/uidesign/checks.ts";
 import { findPairs, pageKey, parseBaseline } from "../../../src/loops/uidesign/compare-check.ts";
 import { registerUiDesignCompareRoutes } from "../../../src/loops/uidesign/http/compare.ts";

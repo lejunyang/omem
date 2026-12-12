@@ -1,4 +1,4 @@
-import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { presentHits } from "../../context/search/present.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -6,7 +6,7 @@ import { indexBranch } from "../../loops/coding/branch/worktree-index.ts";
 import type { App } from "../../core/app.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
-import { hitFilter, visibleHits } from "../../auth/visibility.ts";
+import { hitFilter, visibleHits } from "../../kernel/identity/visibility.ts";
 import { browserContext, browserContextSchema } from "../../context/search/browser/browser-context.ts";
 import { search } from "../../context/search/search.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -18,7 +18,7 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
   // An id pasted into search (the run id under a Feishu answer, src:/mem:/msg:, an item…): what it names.
   server.get("/api/lookup", async (req) => {
     const o = q(z.object({ id: z.string() }), req.query);
-    const { lookupId } = await import("../../core/lookup.ts");
+    const { lookupId } = await import("../../kernel/base/lookup.ts");
     return { hits: lookupId(app, o.id, who(req)) };
   });
   server.get("/api/search", async (req) => {

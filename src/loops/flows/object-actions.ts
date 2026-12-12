@@ -2,13 +2,13 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
-import { audit } from "../../auth/permissions.ts";
-import { toolAllowed } from "../../auth/tools.ts";
+import { audit } from "../../kernel/identity/permissions.ts";
+import { toolAllowed } from "../../kernel/identity/tools.ts";
 import { rungOf, setRung } from "../../kernel/asks/approval-ladder.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { getItem } from "../../context/items/store.ts";
-import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../plugins/objects.ts";
-import type { PluginObjectAction } from "../../plugins/types.ts";
+import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../kernel/modules/plugins/catalog/objects.ts";
+import type { PluginObjectAction } from "../../kernel/modules/plugins/types.ts";
 import { actionsFor, assertObjectItem, linkedItems, objectId, objectRow, objectView, refreshObject, timed } from "./plugins/objects.ts";
 
 /**

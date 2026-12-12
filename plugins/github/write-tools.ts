@@ -1,4 +1,4 @@
-import type { PluginApi, PluginConnection } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 import { GitHubError, gh, hub, issueRef, needWrite, refused, repoRef, type Hub } from "./api.ts";
 
 /**

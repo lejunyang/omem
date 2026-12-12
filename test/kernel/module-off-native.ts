@@ -10,7 +10,7 @@ import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { setModule } from "../../src/app/cli-modules.ts";
 import { createSpace, updateSpace } from "../../src/core/spaces.ts";
-import { findPlugin } from "../../src/plugins/registry.ts";
+import { findPlugin } from "../../src/kernel/modules/plugins/registry.ts";
 import { briefArgs, listBriefs, submitBrief } from "../../src/loops/uidesign/briefs.ts";
 import { listProtos, protoVersions, startProto, versionOptions } from "../../src/loops/uidesign/protos/index.ts";
 

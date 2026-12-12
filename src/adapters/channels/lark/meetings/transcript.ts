@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { captureSpace } from "../../../../core/capture-space.ts";
+import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { HttpError, json } from "../../../../core/util.ts";
 import { upsertSource } from "../../../../context/sources/store.ts";

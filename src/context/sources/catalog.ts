@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
-import { syncSpan } from "../../core/loop-monitor.ts";
+import { syncSpan } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, scheduleNodeLevelsLater, sourceRow, type Level } from "./intake/attention.ts";
 import { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, type WikiRow, type WikiData, nodeTitle, ROW_SQL, toRow, isWikiUri, nodeOrder, type Chat, type Ctx, addToChat, tokensOf, placeRow, chatsOf } from "./catalog/placement.ts";
 import { addLeaves, patchCatalog, sourcesUnder } from "./catalog/patch.ts";

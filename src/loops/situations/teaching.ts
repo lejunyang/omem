@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { decide, decisionReady } from "../../core/decision.ts";
+import { decide, decisionReady } from "../../kernel/asks/decision.ts";
 import { all, one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, truncate } from "../../core/util.ts";

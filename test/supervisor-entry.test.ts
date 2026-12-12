@@ -11,7 +11,7 @@ import { one } from "../src/core/db.ts";
 import { expandTools } from "../src/agents/tool-help.ts";
 import { peerToolNames } from "../src/kernel/agent/host/peer-agent.ts";
 import { getLongTask } from "../src/loops/supervise/long-tasks.ts";
-import { setKey } from "../src/core/ai-keys.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 
 function entries() {
   const app = testApp();

@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
-import { pluginSettings, savePluginSettings, settingFieldSchema } from "../src/plugins/settings.ts";
-import { readSettingsRecord } from "../src/plugins/store.ts";
-import { telemetryRedactor } from "../src/plugins/telemetry-redact.ts";
-import { packPlugin } from "../src/plugins/pack.ts";
+import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
+import { pluginSettings, savePluginSettings, settingFieldSchema } from "../src/kernel/modules/plugins/settings.ts";
+import { readSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
+import { telemetryRedactor } from "../src/kernel/modules/plugins/telemetry/telemetry-redact.ts";
+import { packPlugin } from "../src/kernel/modules/plugins/pack.ts";
 import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../src/agents/tools.ts";
 

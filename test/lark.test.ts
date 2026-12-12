@@ -190,7 +190,7 @@ describe("feishu bot messaging", () => {
     app.config.lark.ownerOpenId = "ou_owner";
     const { rememberPerson } = await import("../src/channels/lark-people.ts");
     const { createAsk, getAsk } = await import("../src/kernel/asks/asks.ts");
-    const { listNotifications } = await import("../src/core/notify.ts");
+    const { listNotifications } = await import("../src/kernel/asks/notify.ts");
     rememberPerson(app, { name: "小林", botOpenId: "ou_lin" });
     rememberPerson(app, { name: "本人", botOpenId: "ou_owner" });
     const ask = createAsk(app, { runId: null, conversationId: null, kind: "suggestion", question: "",

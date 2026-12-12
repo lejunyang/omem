@@ -2,13 +2,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { connect, createSecureServer, type ClientHttp2Session } from "node:http2";
 import { once } from "node:events";
-import { EVENT_BUFFER_BYTES } from "../src/server/event-stream.ts";
+import { EVENT_BUFFER_BYTES } from "../src/kernel/http/event-stream.ts";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { startServer } from "../src/app/http/server.ts";
-import { ensureSelfSigned, http2Compat } from "../src/server/secure.ts";
+import { ensureSelfSigned, http2Compat } from "../src/kernel/http/secure.ts";
 import { testApp } from "./helpers.ts";
 
 // The optional HTTPS listener (src/server/secure.ts): HTTP/2 for browsers, HTTP/1.1 and WebSocket

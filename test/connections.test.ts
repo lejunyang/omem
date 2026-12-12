@@ -3,16 +3,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
-import { accessToken, disconnect, renewConnections } from "../src/auth/connections.ts";
-import { grantedFeatures, scopesFor } from "../src/auth/features.ts";
+import { accessToken, disconnect, renewConnections } from "../src/kernel/identity/connections/connections.ts";
+import { grantedFeatures, scopesFor } from "../src/kernel/identity/features.ts";
 import { larkProvider } from "../src/auth/lark.ts";
 import { asLarkUser, larkCliAs } from "../src/auth/lark-user.ts";
 import { asOwner } from "../src/channels/lark-auth.ts";
 import { personalLibrary } from "../src/channels/lark-wiki.ts";
-import { setAuthFetchForTests } from "../src/auth/providers.ts";
-import { findConnection, storeConnection } from "../src/auth/vault.ts";
+import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
+import { findConnection, storeConnection } from "../src/kernel/identity/vault.ts";
 import { larkCli, LarkScopeError, setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { captureSpace } from "../src/core/capture-space.ts";
+import { captureSpace } from "../src/kernel/identity/capture-space.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../src/core/users.ts";
@@ -121,7 +121,7 @@ describe("connections", async () => {
   });
 
   it("the peer command `connections` lists without tokens and checks a refresh against Feishu", async () => {
-    const { runPeerCommand } = await import("../src/core/peer-exec.ts");
+    const { runPeerCommand } = await import("../src/kernel/peers/peer-exec.ts");
     storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["calendar"]), accessToken: "at_old", refreshToken: "rt_ok", expiresIn: 60, refreshExpiresIn: 604800 });
     const list = (await runPeerCommand(app, "connections", {})) as any;
     const ann = list.connections.find((c: { user: string }) => c.user === "ann");
@@ -364,7 +364,7 @@ describe("connections", async () => {
   it("a member without Feishu gets a link with what is missing ticked; once granted, the conversation goes on by itself", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
     const { createRun } = await import("../src/kernel/agent/run/runs.ts");
-    const { connectionGranted } = await import("../src/auth/connect-wait.ts");
+    const { connectionGranted } = await import("../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     createUser(app, { name: "小吴", id: "wu" });
     const thread = createThread(app, { spaceId: "personal-wu", channel: "lark", userId: "wu" });
@@ -389,7 +389,7 @@ describe("connections", async () => {
   it("offers the full sheets feature to a connected member and resumes on the required scope", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
     const { createRun } = await import("../src/kernel/agent/run/runs.ts");
-    const { connectionGranted } = await import("../src/auth/connect-wait.ts");
+    const { connectionGranted } = await import("../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const userId = "sheet-reader", spaceId = "personal-sheet-reader";
     createUser(app, { name: "小许", id: userId });
@@ -429,7 +429,7 @@ describe("connections", async () => {
 
   it("uses the relevant member feature for other CLI domains and leaves uncatalogued scopes specific", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
-    const { setFeatureOff } = await import("../src/auth/connections.ts");
+    const { setFeatureOff } = await import("../src/kernel/identity/connections/connections.ts");
     const userId = "cli-reader", spaceId = "personal-cli-reader";
     createUser(app, { name: "小何", id: userId });
     storeConnection(app, { userId, provider: "lark", accountId: "on_he", accountName: "小何", scopes: ["offline_access"], accessToken: "at_he", refreshToken: "rt_ok", expiresIn: 7200 });
@@ -466,7 +466,7 @@ describe("connections", async () => {
   it("offers the read-only docs feature for a doc fetch and resumes old waits with the new scope", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
     const { createRun } = await import("../src/kernel/agent/run/runs.ts");
-    const { connectionGranted } = await import("../src/auth/connect-wait.ts");
+    const { connectionGranted } = await import("../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const userId = "doc-reader", spaceId = "personal-doc-reader";
     createUser(app, { name: "小林", id: userId });
@@ -506,7 +506,7 @@ describe("connections", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
     const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { createThread } = await import("../src/kernel/agent/session/threads.ts");
-    const { connectionGranted } = await import("../src/auth/connect-wait.ts");
+    const { connectionGranted } = await import("../src/kernel/identity/connections/connect-wait.ts");
     const userId = "comment-reader", spaceId = "personal-comment-reader", scope = "docs:document.comment:read";
     const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set([scope]));
     onTestFinished(() => { enabled.mockRestore(); setLarkCliForTests(null); });
@@ -587,7 +587,7 @@ describe("connections", async () => {
   it("requests one combined card before copying a Wiki doc and resumes legacy copy waits", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
     const { createRun } = await import("../src/kernel/agent/run/runs.ts");
-    const { connectionGranted } = await import("../src/auth/connect-wait.ts");
+    const { connectionGranted } = await import("../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const userId = "wiki-copier", spaceId = "personal-wiki-copier";
     createUser(app, { name: "小李", id: userId });
@@ -643,7 +643,7 @@ describe("connections", async () => {
     setLarkCliForTests(async (args, _cwd, as) => (calls.push({ args, as }), { ok: true, data: { chats: [] } }));
     expect(await captureForMember(app, "ann")).toBe(0);
     expect(calls.some((c) => c.args.includes("+chat-list"))).toBe(false);
-    const { setChatCapture } = await import("../src/auth/connections.ts");
+    const { setChatCapture } = await import("../src/kernel/identity/connections/connections.ts");
     setChatCapture(app, "ann", { group: true, p2p: true });
     setLarkCliForTests(async (args, _cwd, as) => {
       calls.push({ args, as });
@@ -696,7 +696,7 @@ describe("connections", async () => {
 
   it("marks whom a space is read for as “本人”: the member in their own space, the owner in a team space", async () => {
     const { captureForMember } = await import("../src/channels/lark-member-capture.ts");
-    const { setChatCapture } = await import("../src/auth/connections.ts");
+    const { setChatCapture } = await import("../src/kernel/identity/connections/connections.ts");
     app.config.lark.ownerOpenId = "ou_owner";
     createSpace(app, { id: "proj-b", name: "项目 B" });
     addMember(app, "proj-b", "ann", "editor");
@@ -733,7 +733,7 @@ describe("connections", async () => {
   });
 
   it("lets a colleague who is not a user grant their own Feishu from a link only they can complete", async () => {
-    const { grantLink, guestUserId } = await import("../src/auth/grants.ts");
+    const { grantLink, guestUserId } = await import("../src/kernel/identity/connections/grants.ts");
     // The fake Feishu says the authorizing person is ou_ann: a link made for someone else is refused.
     const other = new URL(grantLink(app, { openId: "ou_someone", name: "小周" }));
     expect(other.origin).toBe("http://omem.test");

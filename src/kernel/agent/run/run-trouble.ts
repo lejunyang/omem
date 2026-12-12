@@ -1,8 +1,8 @@
-import { recordIncident } from "../../../core/incidents.ts";
-import { troubleSignature } from "../../../core/incident-text.ts";
+import { recordIncident } from "../../base/diagnostics/incidents.ts";
+import { troubleSignature } from "../../base/diagnostics/incident-text.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
-import { notifyRecurring } from "../../../core/notify.ts";
+import { notifyRecurring } from "../../asks/notify.ts";
 import { userName } from "../../../core/users.ts";
 import { truncate } from "../../../core/util.ts";
 
@@ -28,7 +28,7 @@ const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unaut
 
 const OMEM_NOTICE = /\[omem\](?:(?!\\n).)*/g;
 
-export { troubleSignature } from "../../../core/incident-text.ts";
+export { troubleSignature } from "../../base/diagnostics/incident-text.ts";
 
 function textOf(type: string, data: unknown): { text: string; command?: string } | null {
   const d = (data ?? {}) as { status?: string; output?: unknown; text?: unknown; title?: unknown };

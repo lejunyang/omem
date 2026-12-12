@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks";
 import type { App } from "../../../core/app.ts";
-import { chatBinding } from "../../../core/capture-space.ts";
+import { chatBinding } from "../../../kernel/identity/capture-space.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";

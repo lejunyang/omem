@@ -112,7 +112,7 @@ async function download(app: App, path: string, messageId: string | undefined, n
   if (key && messageId) {
     try {
       const { messageResourceFile } = await import("./lark-messages.ts");
-      const { storedPath } = await import("../core/stored-files.ts");
+      const { storedPath } = await import("../kernel/db/stored-files.ts");
       const { readFileSync } = await import("node:fs");
       const file = await messageResourceFile(app, messageId, key);
       const at = file && storedPath(app, file);
@@ -280,14 +280,14 @@ export async function chatSource(app: App, userId: string, chatId: string): Prom
 
 /** The login page asking for “拉人进群” on omem's own app (it also connects someone not connected yet). */
 async function inviteLink(app: App) {
-  return (await import("../auth/connect-wait.ts")).connectLink(app, ["chat-invite"]);
+  return (await import("../kernel/identity/connections/connect-wait.ts")).connectLink(app, ["chat-invite"]);
 }
 
 /** Whether this person's own Feishu identity may add members (the owner's lark-cli login always may). */
 async function mayInvite(app: App, userId: string) {
   if (userId === OWNER) return true;
-  const { findConnection } = await import("../auth/vault.ts");
-  const { usableFeatures } = await import("../auth/connections.ts");
+  const { findConnection } = await import("../kernel/identity/vault.ts");
+  const { usableFeatures } = await import("../kernel/identity/connections/connections.ts");
   const c = findConnection(app, userId, "lark");
   return !!c && usableFeatures(app, c).includes("chat-invite");
 }
@@ -418,7 +418,7 @@ async function answerInPlace(app: App, userId: string, h: { instruction: string;
   if (!src.canHere) throw new HttpError(src.kind === "p2p" ? 400 : 403, `选不了“当前群聊”：${src.why ?? "认不出这个会话"}`);
   if (!src.botIn) {
     const { inviteOwnBot } = await import("./lark-invite.ts");
-    const { audit } = await import("../auth/permissions.ts");
+    const { audit } = await import("../kernel/identity/permissions.ts");
     const { asLarkUser } = await import("../auth/lark-user.ts");
     try {
       await asLarkUser(app, userId, () => inviteOwnBot(app, chatId));
@@ -474,7 +474,7 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
         : "",
   ].filter((x) => x !== "").join("\n");
   // In place, the turn belongs to that group's space, as when it is captured; otherwise to the person's usual one.
-  const spaceId = h.here ? (await import("../core/capture-space.ts")).captureSpace(app, h.chatId, userId) : userId === OWNER ? app.config.lark.defaultSpace || undefined : undefined;
+  const spaceId = h.here ? (await import("../kernel/identity/capture-space.ts")).captureSpace(app, h.chatId, userId) : userId === OWNER ? app.config.lark.defaultSpace || undefined : undefined;
   const r = await receive(app, {
     channel: botChannel("main"),
     chatId: h.chatId,
@@ -493,7 +493,7 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
   // @-ing the bot (mentions.ts takenElsewhere reads `addressed`), and the handling says who took them.
   if (userId === OWNER) {
     const { markAddressed } = await import("../loops/rules/store.ts");
-    const { noteHandling } = await import("../core/handling.ts");
+    const { noteHandling } = await import("../kernel/runs/handling.ts");
     for (const id of h.from.ids.filter((x): x is string => !!x)) {
       markAddressed(app, `lark:${id}`);
       noteHandling(app, { event: id, actor: "direct", decision: "taken", by: OWNER, runId: r.runId ?? null, reason: "本人用消息快捷操作交给了助手" });

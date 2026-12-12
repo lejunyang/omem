@@ -13,12 +13,12 @@ import { listAgentSpecs, readAgentSpec, readRaw, findAgentSpec, saveAgentSpec, d
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS } from "../../src/agents/tool-help.ts";
 import { toolList } from "../../src/agents/tools.ts";
 import { REVIEW_TOOLS } from "../../src/loops/coding/review/review.ts";
-import { capabilityCatalog } from "../../src/auth/capabilities.ts";
-import { ROUTE_RULES } from "../../src/auth/routes.ts";
+import { capabilityCatalog } from "../../src/kernel/identity/capabilities.ts";
+import { ROUTE_RULES } from "../../src/kernel/identity/routes.ts";
 import { all, one } from "../../src/core/db.ts";
-import { pullTables } from "../../src/core/pull-data.ts";
+import { pullTables } from "../../src/kernel/peers/pull-data.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
-import { findPlugin, loadPlugins, setPluginEnabled } from "../../src/plugins/registry.ts";
+import { findPlugin, loadPlugins, setPluginEnabled } from "../../src/kernel/modules/plugins/registry.ts";
 import { registeredRoutes, startServer } from "../../src/app/http/server.ts";
 
 const closed = { modules: { disabled: ["uidesign", "mocks"] } };

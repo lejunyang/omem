@@ -105,7 +105,7 @@ export async function checkMachineLogin(app: App, backend: string, tell = false)
 
 async function tellVerify(app: App, m: MachineLogin) {
   try {
-    const { notify } = await import("../../../core/notify.ts");
+    const { notify } = await import("../../asks/notify.ts");
     notify(app, {
       title: `${m.name} 要你先打开一个链接处理`,
       body: [`${m.name} 登录完了，但登录检查没通过：它给了一个要你本人打开的链接（常见的是账号提供方要求先验证账号）。用刚才登录的同一个账号打开，处理完到 设置 → AI 点“检查”。`, `它说：${m.error ?? ""}`, `链接：${m.verifyUrl}`].join("\n\n"),

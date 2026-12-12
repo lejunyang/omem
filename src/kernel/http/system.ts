@@ -10,15 +10,15 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- peers
   // Diagnostics and a fixed set of commands for other devices (owner only), a consistent
   // snapshot for `omem peer pull`, and forwarding to peers this instance can reach.
-  server.get("/api/diag", async () => (await import("../../core/peer-exec.ts")).diag(app));
+  server.get("/api/diag", async () => (await import("../peers/peer-exec.ts")).diag(app));
   // The service's own health (core/health.ts): the owner's, like diag; the data page's 服务状态.
   server.get("/api/incidents", async (req) => {
-    const { incidentQuery, listIncidents } = await import("../../core/incidents.ts");
+    const { incidentQuery, listIncidents } = await import("../base/diagnostics/incidents.ts");
     return listIncidents(app, q(incidentQuery, req.query));
   });
   server.get("/api/health", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能看服务状态");
-    return (await import("../../core/health.ts")).healthReport(app);
+    return (await import("../base/diagnostics/health.ts")).healthReport(app);
   });
   // Desktop and browser control (ai-auto-desktop's `aad`): is it installed, which version; install or update it through osdk.
   server.get("/api/desktop", async () => {
@@ -32,7 +32,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   });
   // Disk usage of the data directory (settings → 占用); the scan runs in a child process.
   const storageView = async (req: FastifyRequest, scan = false) => {
-    const m = await import("../../core/storage.ts");
+    const m = await import("../db/storage.ts");
     if (scan) void m.startStorageScan(app);
     const state = m.storageStatus(app);
     if (who(req) === OWNER) return state;
@@ -44,7 +44,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   server.post("/api/storage/scan", async req => storageView(req, true));
   // Compressing stored media with ffmpeg (settings → 占用): install and detect ffmpeg, start or stop a job.
   const mediaState = async () => {
-    const m = await import("../../core/media.ts");
+    const m = await import("../base/media/media.ts");
     return { ffmpeg: m.ffmpegStatus(), overview: m.mediaOverview(app), compressed: m.compressedSummary(app), job: m.mediaJobState(app), settings: app.config.media, cpus: (await import("node:os")).cpus().length };
   };
   const mediaOwner = (req: FastifyRequest) => {
@@ -52,7 +52,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   };
   server.get("/api/media", async req => {
     if (who(req) === OWNER) return mediaState();
-    const { ffmpegStatus } = await import("../../core/media.ts");
+    const { ffmpegStatus } = await import("../base/media/media.ts");
     const { ffmpeg, ffprobe, encoders } = ffmpegStatus();
     return { ffmpeg: { ffmpeg, ffprobe, encoders }, settings: app.config.media };
   });
@@ -60,7 +60,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
     mediaOwner(req);
     const { commandExists } = await import("../agent/host/spawn.ts");
     if (!commandExists("osdk")) throw new HttpError(400, "这台机器没有 osdk：先装 osdk，或自己装 ffmpeg 放进 PATH");
-    void (await import("../../core/media.ts")).startFfmpegInstall();
+    void (await import("../base/media/media.ts")).startFfmpegInstall();
     return mediaState();
   });
   server.post("/api/media/compress", async (req) => {
@@ -76,7 +76,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
       retryFailed: z.boolean().default(false),
     }), req.body);
     try {
-      (await import("../../core/media.ts")).startMediaJob(app, o);
+      (await import("../base/media/media.ts")).startMediaJob(app, o);
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
     }
@@ -84,18 +84,18 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/media/stop", async (req) => {
     mediaOwner(req);
-    (await import("../../core/media.ts")).stopMediaJob();
+    (await import("../base/media/media.ts")).stopMediaJob();
     return mediaState();
   });
   server.post("/api/media/resume", async (req) => {
     mediaOwner(req);
-    if (!(await import("../../core/media.ts")).resumeMediaJob(app, { stopped: true })) throw new HttpError(409, "没有可以继续的压缩，或者还没有 ffmpeg");
+    if (!(await import("../base/media/media.ts")).resumeMediaJob(app, { stopped: true })) throw new HttpError(409, "没有可以继续的压缩，或者还没有 ffmpeg");
     return mediaState();
   });
   server.post("/api/media/delete-originals", async (req) => {
     mediaOwner(req);
     try {
-      return { ...(await import("../../core/media.ts")).deleteCompressedOriginals(app), ...(await mediaState()) };
+      return { ...(await import("../base/media/media.ts")).deleteCompressedOriginals(app), ...(await mediaState()) };
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
     }

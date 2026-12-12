@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { telemetryGrant } from "../../plugins/telemetry-schema.ts";
+import { telemetryGrant } from "../modules/plugins/telemetry/telemetry-schema.ts";
 import { modulesSchema } from "../modules/switch.ts";
 import { systemZone, validZone } from "../../core/util.ts";
 import { databaseSchema } from "../../core/sql-driver/config.ts";

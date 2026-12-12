@@ -89,7 +89,7 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
         return;
       }
       if (a === "enable" || a === "disable") {
-        const auto = await import("../../core/autostart.ts");
+        const auto = await import("../../kernel/base/autostart.ts");
         if (a === "disable") {
           const r = auto.disableAutostart(home());
           console.log(r.removed.length ? `已取消开机自启（删除 ${r.removed.join("、")}）。服务本身没有停，需要的话 omem service stop。` : "没有设置过开机自启。");
@@ -107,7 +107,7 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
       const s = await manageService(home(), a as "start");
       console.log(formatService(s));
       if (a === "status") {
-        try { for (const l of (await import("../../core/health.ts")).healthLines(open())) console.log(l); }
+        try { for (const l of (await import("../../kernel/base/diagnostics/health.ts")).healthLines(open())) console.log(l); }
         catch (e) { console.log(`服务状态：没拿到（${(e as Error).message}）`); }
       }
       if ((a === "start" || a === "restart") && !s.healthy && !s.starting) process.exitCode = 1;
@@ -120,7 +120,7 @@ export function cloudToolsCommand(program: Command, { open, runningServer }: Cli
       const app = open();
       const base = await runningServer(app);
       if (!base) throw new Error("请先启动本机 omem 服务");
-      const { issueProbeTicket } = await import("../../auth/cloud-probe-ticket.ts");
+      const { issueProbeTicket } = await import("../../kernel/identity/login/cloud-probe-ticket.ts");
       const token = app.config.token || issueProbeTicket(app);
       const res = await fetch(base + "/api/cloud-tools/probe", { method: "POST", redirect: "error", headers: {
         "content-type": "application/json", authorization: "Bearer " + token,

@@ -1,7 +1,7 @@
 import { missTasks, type MissContext } from "../../context/wiki/miss-leads.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { listIgnoreRules, deleteIgnoreRule } from "../../core/notify-lessons.ts";
+import { listIgnoreRules, deleteIgnoreRule } from "../../kernel/asks/notify-lessons.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
 import { answerAsk } from "../../kernel/asks/asks.ts";

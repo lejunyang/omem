@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
-import { clearBearerCache, registerAuthenticator } from "../src/auth/authenticators.ts";
-import { cloudIdentityChallenge, cloudWhoami } from "../src/auth/cloud-identity.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
+import { clearBearerCache, registerAuthenticator } from "../src/kernel/identity/login/authenticators.ts";
+import { cloudIdentityChallenge, cloudWhoami } from "../src/kernel/identity/login/cloud-identity.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
 import { updateUser } from "../src/core/users.ts";
 import { resolveRemote } from "../src/remote-client.ts";
 import { testApp } from "./helpers.ts";

@@ -1,5 +1,5 @@
 import { githubCi } from "./ci.ts";
-import type { CallContext, PlatformDoc, PluginApi, PluginConnection, ReviewProvider, ThreadState } from "../../src/plugins/types.ts";
+import type { CallContext, PlatformDoc, PluginApi, PluginConnection, ReviewProvider, ThreadState } from "../../src/kernel/modules/plugins/types.ts";
 import { day, FEATURES, HEADERS, issueRef, repoRef } from "./api.ts";
 import { commitChecks, VERDICT_LABEL } from "./checks.ts";
 import { registerCiTools } from "./ci-tools.ts";

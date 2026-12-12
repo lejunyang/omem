@@ -8,7 +8,7 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import type {} from "../../kernel/tools/module-hooks.ts";
 

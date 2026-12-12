@@ -404,14 +404,14 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
   return { child, row: pick, hello };
 }
 
-export async function configureHost(app: App, child: HostedChild, profile: AgentProfile, token: string | undefined, relayEvent: (text: string) => void, signal?: AbortSignal, taken?: Attached, relayOptions?: import("../../../core/ai-relay-addr.ts").RelayOptions) {
+export async function configureHost(app: App, child: HostedChild, profile: AgentProfile, token: string | undefined, relayEvent: (text: string) => void, signal?: AbortSignal, taken?: Attached, relayOptions?: import("../ai/ai-relay-addr.ts").RelayOptions) {
   const { toolContextForToken } = await import("../../../agents/tools.ts");
   const { backendHosts, egressPolicy } = await import("../egress/egress-policy.ts");
   const ctx = token && toolContextForToken(app, token);
   if (ctx) child.setPolicy(egressPolicy(ctx, backendHosts(profile), signal));
   const relay = taken?.hello.relayToken;
   if (relay && taken.row.relay_hash === sha(relay)) {
-    const { restoreRelayClient } = await import("../../../core/ai-relay-addr.ts");
+    const { restoreRelayClient } = await import("../ai/ai-relay-addr.ts");
     const close = restoreRelayClient(profile.id, relay, relayEvent, relayOptions);
     child.once("exit", close);
   }

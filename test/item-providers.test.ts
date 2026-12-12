@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { storeConnection } from "../src/auth/vault.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { migrateItemProviders } from "../src/context/items/provider-schema.ts";
 import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { all } from "../src/core/db.ts";
@@ -9,11 +9,11 @@ import { configureTarget, decideProviderWrite, providerState, syncTarget } from 
 import { getItem, itemEvents, upsertItem } from "../src/context/items/store.ts";
 import { writeParent } from "../src/context/items/tree.ts";
 import { decideCandidate } from "../src/context/items/work/auto.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { deliverPluginEvents } from "../src/plugins/event-delivery.ts";
-import { replaceSubscriptions } from "../src/plugins/event-store.ts";
-import type { ExternalItem, ItemProvider, PluginEventV1, Subscription } from "../src/plugins/types.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { deliverPluginEvents } from "../src/kernel/modules/plugins/hooks/event-delivery.ts";
+import { replaceSubscriptions } from "../src/kernel/modules/plugins/hooks/event-store.ts";
+import type { ExternalItem, ItemProvider, PluginEventV1, Subscription } from "../src/kernel/modules/plugins/types.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 

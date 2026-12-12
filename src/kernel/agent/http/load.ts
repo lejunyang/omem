@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { configSchema, networkPolicySchema, saveConfig } from "../../../core/config.ts";
 import { HttpError } from "../../../core/util.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { q, who, ownerOnly } from "../../http/request.ts";
 

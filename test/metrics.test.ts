@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { metricProviders } from "../src/plugins/process-hooks.ts";
+import { metricProviders } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import type { MetricProvider } from "../packages/plugin-sdk/server.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";

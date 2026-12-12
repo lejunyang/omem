@@ -1,4 +1,4 @@
-import { telemetryRunStatus } from "../plugins/telemetry-runs.ts";
+import { telemetryRunStatus } from "../kernel/modules/plugins/telemetry/telemetry-runs.ts";
 import { EventEmitter } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -6,9 +6,9 @@ import { loadConfig, omemHome, type Config } from "./config.ts";
 import { dbBackend, type Db } from "./db.ts";
 import { openDatabase } from "./database.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
-import { registerCommandHost } from "./protected-commands.ts";
-import { useKeyHome } from "./ai-keys.ts";
-import { recordIncident } from "./incidents.ts";
+import { registerCommandHost } from "../kernel/base/protected-commands.ts";
+import { useKeyHome } from "../kernel/agent/ai/ai-keys.ts";
+import { recordIncident } from "../kernel/base/diagnostics/incidents.ts";
 import { syncModules } from "../kernel/modules/host.ts";
 import "../app/module-code.ts";
 

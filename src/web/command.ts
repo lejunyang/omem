@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { withinTx, run } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
-import { can } from "../auth/permissions.ts";
+import { can } from "../kernel/identity/permissions.ts";
 import { createRun } from "../kernel/agent/run/runs.ts";
 import { queueAgentRound, type AgentWork } from "../context/work/agent-work.ts";
 import { startLongTask } from "../loops/supervise/long-tasks.ts";

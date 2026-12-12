@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { hostMatches } from "../kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import { OWNER } from "../core/users.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../kernel/asks/asks.ts";
 import { signalDecision, waitDecision } from "../kernel/agent/commands/command-gate.ts";

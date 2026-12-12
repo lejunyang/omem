@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, configSchema, saveConfig, type AgentProfile } from "../../../core/config.ts";
 import { HttpError } from "../../../core/util.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { accountEntry, ensurePrivateDir, type AccountEntry } from "./accounts.ts";
 import { sourceOf } from "../backends/capacity.ts";
 import { baseSource } from "../backends/catalog.ts";

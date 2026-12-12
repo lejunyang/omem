@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { registerLongTaskRoutes } from "../src/server/long-tasks-http.ts";
+import { registerLongTaskRoutes } from "../src/loops/supervise/long-tasks-http.ts";
 import * as runner from "../src/kernel/agent/run/runner.ts";
 import "../src/kernel/agent/jobs.ts";
 import { __testHandlers as handlers, setRunOutput } from "../src/kernel/agent/run/runs.ts";

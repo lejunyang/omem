@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { App } from "../src/core/app.ts";
 import { configSchema } from "../src/core/config.ts";
 import { all } from "../src/core/db.ts";
-import { judgeSqlDriver } from "../src/core/health.ts";
+import { judgeSqlDriver } from "../src/kernel/base/diagnostics/health.ts";
 import { driverStatus, upgradeDriver } from "../src/core/sql-driver/setup.ts";
 
 const dirs: string[] = [];

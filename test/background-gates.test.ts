@@ -4,7 +4,7 @@ import { __testHandlers, createRun } from "../src/kernel/agent/run/runs.ts";
 import * as runner from "../src/kernel/agent/run/runner.ts";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
-import { withTrigger } from "../src/core/run-trigger.ts";
+import { withTrigger } from "../src/kernel/runs/run-trigger.ts";
 import { addSourceNote } from "../src/context/sources/intake/attention.ts";
 import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";

@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError } from "../../../core/util.ts";
 
 /**

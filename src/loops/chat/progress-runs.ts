@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
-import { deviceLabels } from "../../core/peers.ts";
+import { deviceLabels } from "../../kernel/peers/peers.ts";
 import { all } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
-import { runAudience } from "../../auth/permissions.ts";
-import { runPredicate } from "../../auth/run-scope.ts";
+import { runAudience } from "../../kernel/identity/permissions.ts";
+import { runPredicate } from "../../kernel/identity/run-scope.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
 
 export type Usage = { input: number; output: number; cached?: number; runs: number; missing: number };

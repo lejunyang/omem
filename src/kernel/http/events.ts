@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { eventStreamWriter } from "../../server/event-stream.ts";
+import { eventStreamWriter } from "./event-stream.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { can, canAccessRun, canReadRun } from "../../auth/permissions.ts";
+import { can, canAccessRun, canReadRun } from "../identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { visibleRunEvent } from "../agent/run/run-writes.ts";
 import { who } from "./request.ts";

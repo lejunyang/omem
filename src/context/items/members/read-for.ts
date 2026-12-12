@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, nameForOthers, personalSpaceId } from "../../../core/users.ts";
 import { readOnceKey } from "../../sources/intake/doc-copies.ts";

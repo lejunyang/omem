@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { canWrite, normalEmail, OWNER } from "../../core/users.ts";
-import { isOwner } from "../../auth/permissions.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../work/work-state.ts";

@@ -10,7 +10,7 @@ import { injectionScore } from "../../../context/sources/guard.ts";
 import type { CommandTask } from "../backends/ai-command.ts";
 import { expandShortcut, reviewReply, runCommand } from "../../../loops/chat/commands.ts";
 import { createRun, getRun, queuedInLane, runUser, stopRequested, updateQueuedRun, type Run } from "../run/runs.ts";
-import { larkBy, userBy } from "../../../core/run-trigger.ts";
+import { larkBy, userBy } from "../../runs/run-trigger.ts";
 import { overDailyLimit } from "../../../loops/chat/assistants.ts";
 import { moveHome, runOfLarkMessage } from "../host/home.ts";
 import { addMessage, createThread, findThread, resolveThread, updateThread, type Thread, type ThreadAddress, type ThreadMessage } from "./threads.ts";

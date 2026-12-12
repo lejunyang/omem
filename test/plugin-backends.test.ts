@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
-import { forgetPlugin, loadPlugins, manifestSchema, reloadPlugin, setPluginEnabled, trustPlugin } from "../src/plugins/registry.ts";
+import { forgetPlugin, loadPlugins, manifestSchema, reloadPlugin, setPluginEnabled, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
 import { catalogEntry, launchConfigEnv, pluginBackendStatus } from "../src/kernel/agent/backends/catalog.ts";
 import { allProfiles } from "../src/core/config.ts";
 import { backendAvailable } from "../src/kernel/agent/backends/availability.ts";
@@ -14,7 +14,7 @@ import { sessionCleanup } from "../src/kernel/agent/session/session-cleanup.ts";
 import { archiveSession } from "../src/kernel/agent/session/session-archive.ts";
 import { one } from "../src/core/db.ts";
 import { deleteAcpSession, openAcp } from "../src/kernel/agent/acp/acp.ts";
-import { setTrust, trustState } from "../src/plugins/trust.ts";
+import { setTrust, trustState } from "../src/kernel/modules/plugins/trust.ts";
 
 describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {
   const app = testApp(), dir = join(app.home,"plugins","backendkit");

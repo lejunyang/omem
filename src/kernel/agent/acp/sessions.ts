@@ -9,7 +9,7 @@ import { launch, stop } from "../host/spawn.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { isQuotaMessage } from "../backends/capacity.ts";
 import { agentRunError } from "../types.ts";
-import { keyEnv } from "../../../core/ai-keys.ts";
+import { keyEnv } from "../ai/ai-keys.ts";
 
 /**
  * A failed turn: JSON-RPC errors say why in `data` (Codex answers "Internal error" with

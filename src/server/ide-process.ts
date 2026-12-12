@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { commandLine, killPid } from "../core/procs.ts";
+import { commandLine, killPid } from "../kernel/base/procs.ts";
 
 /**
  * The serve-web behind /ide (ide-web.ts) as a process of its own: started through a launcher that

@@ -1,13 +1,13 @@
 import { createAsk, lapseAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
-import { findConnection } from "../../auth/vault.ts";
+import { findConnection } from "../../kernel/identity/vault.ts";
 import { z } from "zod";
-import { can, requirePerm } from "../../auth/permissions.ts";
+import { can, requirePerm } from "../../kernel/identity/permissions.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { itemProviders } from "../../plugins/process-hooks.ts";
-import type { CallContext, ExternalItem, ItemProvider } from "../../plugins/types.ts";
+import { itemProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
+import type { CallContext, ExternalItem, ItemProvider } from "../../kernel/modules/plugins/types.ts";
 import { writeParent } from "./tree.ts";
 import { addItemEvent, getItem, onItemStatus, upsertItem } from "./store.ts";
 

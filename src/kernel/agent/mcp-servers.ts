@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { keyOf, setKey } from "../../core/ai-keys.ts";
+import { keyOf, setKey } from "./ai/ai-keys.ts";
 import { saveConfig } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
 import type { McpServerSpec } from "./prompt/specs.ts";

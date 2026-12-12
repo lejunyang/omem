@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { notify } from "../kernel/asks/notify.ts";
 import { json } from "../core/util.ts";
 import { accessibleSpaces, OWNER } from "../core/users.ts";
-import { hasStoredFile } from "../core/stored-files.ts";
+import { hasStoredFile } from "../kernel/db/stored-files.ts";
 import { larkCli } from "./lark-cli.ts";
 import { clearWikiLocationCache } from "./lark-wiki.ts";
 import { type LarkDocMeta, normalizeDocUrl } from "../adapters/channels/lark/docs/content.ts";

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { manifestSchema } from "../src/plugins/registry.ts";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
 
 it("checks every process capability against its declaration", () => {
   const api = registerProcessHooks(manifestSchema.parse({ id: "demo", name: "示例", permissions: { events: ["item.status"] } }), []);

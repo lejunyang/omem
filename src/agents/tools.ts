@@ -5,7 +5,7 @@ import { HttpError } from "../core/util.ts";
 import { writeSpace } from "../kernel/tools/scope.ts";
 import { upsertSource } from "../context/sources/store.ts";
 import { OWNER, userName, wordingForOthers, scopeFor, canWrite, activeUser, findUser } from "../core/users.ts";
-import { addWatch, syncWatches, removeWatch, listWatches } from "../plugins/platforms.ts";
+import { addWatch, syncWatches, removeWatch, listWatches } from "../kernel/modules/plugins/catalog/platforms.ts";
 import { type OperationWho, type Operation, digest, fingerprint, decide, auditOperation, operationWho } from "../kernel/agent/commands/operation-policy.ts";
 import type { OperationRule } from "../core/config.ts";
 import { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity } from "../app/agent-tools.ts";
@@ -18,10 +18,10 @@ import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
 import { issuesText, meant, checkArgNames, argNamesText } from "../kernel/tools/tool-args.ts";
-import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
+import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
-import { memberToolAccess } from "../auth/tools.ts";
-import { mark } from "../core/loop-monitor.ts";
+import { memberToolAccess } from "../kernel/identity/tools.ts";
+import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { actingFor } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
 import { one } from "../core/db.ts";
@@ -30,7 +30,7 @@ import { homeOf, moveHome } from "../kernel/agent/host/home.ts";
 import { preSendCheck, afterToolCall, ownerNews } from "../loops/chat/awareness.ts";
 import { situationOfRun, situationChatScope } from "../loops/situations/chat.ts";
 import { addRunEvent, runUser } from "../kernel/agent/run/runs.ts";
-import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
+import { isHostBug, noteToolBug } from "../kernel/base/diagnostics/tool-bugs.ts";
 import { takeBranchSyncSteering } from "../loops/coding/branch/code-round-sync.ts";
 import { sayAllowed, takeSayNudge } from "../loops/chat/say.ts";
 import { takeCodeSteering } from "../loops/coding/code-steer.ts";
@@ -201,7 +201,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     return { text: `工具 ${name} 不可用：omem 没有这个工具${near ? `，是不是 ${near}？` : "。"}能用的工具和做法用 omem_help 看。`, isError: true };
   }
   if (ctx.plugin && ["search", "list_sources", "read_source"].includes(name)) {
-    const { pluginSourceSpaces } = await import("../plugins/registry.ts");
+    const { pluginSourceSpaces } = await import("../kernel/modules/plugins/registry.ts");
     const selected = pluginSourceSpaces(ctx.app, ctx.plugin, ctx.userId ?? OWNER);
     if (selected) {
       const ceiling = ctx.sourceSpaces ?? ctx.spaces;
@@ -293,7 +293,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     return held(ctx, name, parsed.data);
   // A memory, note or page written into a mirror of another node's space is written on its home (core/mesh-write.ts).
   if (tool.write && MIRROR_FORWARDED.has(name)) {
-    const { forwardToHome } = await import("../core/mesh-write.ts");
+    const { forwardToHome } = await import("../kernel/peers/mesh-write.ts");
     const there = await forwardToHome(ctx.app, ctx, name, parsed.data as Record<string, unknown>);
     if (there) return there;
   }

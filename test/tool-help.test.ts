@@ -5,7 +5,7 @@ import { testApp } from "./helpers.ts";
 import { callTool, mcpTools, toolList, type ToolContext } from "../src/agents/tools.ts";
 import { CORE_TOOLS, DIRECT_ALL, describeParams, expandTools, MERGED_TOOLS, omemSkillDir, ROLE_TOOLS, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 import { agentToolEnv, toolArgs } from "../src/agents/tool-cli.ts";
-import { toolCapability } from "../src/auth/tools.ts";
+import { toolCapability } from "../src/kernel/identity/tools.ts";
 import { remember } from "../src/context/memory/store.ts";
 
 const ctxFor = (tools: string[] | null): ToolContext => ({ app: testApp(), runId: null, spaceId: "personal", spaces: null, tools: tools && new Set(tools), actor: "agent", userId: "owner" });

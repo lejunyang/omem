@@ -8,7 +8,7 @@ import { OWNER } from "../../../core/users.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
 import { space } from "../../../kernel/tools/scope.ts";
-import { initRepository, repositoryRoot, cloneRepository, remoteKeys, sameRepository } from "../../../core/repositories.ts";
+import { initRepository, repositoryRoot, cloneRepository, remoteKeys, sameRepository } from "../../../kernel/base/repositories.ts";
 import { all } from "../../../core/db.ts";
 
 // ---------------------------------------------------------------- read tools
