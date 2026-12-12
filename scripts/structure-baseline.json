@@ -2,8 +2,7 @@
   "dirLimit": 25,
   "fileLimit": 800,
   "dirs": {
-    "docs/v2": 78,
-    "test": 720
+    "docs/v2": 78
   },
   "files": {},
   "owner": {
