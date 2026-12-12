@@ -19,11 +19,16 @@ export function registerPluginChannel(app: App, p: LoadedPlugin, def: PluginChan
     unboundHint: (senderId) => `这个机器人还没有绑定主人。请在 设置 → 插件 → ${p.manifest.name} 填主人在这个平台上的 id：${senderId}`,
     async send(to, text) {
       try { await def.send({ chatId: to.chatId, topicId: to.topicId }, text); state.lastError = null; }
-      catch (e) { state.lastError = e instanceof Error ? e.message : String(e); console.warn(`[omem] 插件渠道 ${id} 发送失败：${state.lastError}`); }
+      catch (e) {
+        state.lastError = e instanceof Error ? e.message : String(e);
+        console.warn(`[omem] 插件渠道 ${id} 发送失败：${state.lastError}`);
+        throw e;
+      }
       // PluginChannel does not return a platform message id, even on success.
       return null;
     },
-    sendFailed: () => state.lastError !== null,
+    // send already recorded it; let the registry stop without failing the thread delivery or notice.
+    onSendError() {},
     direct(userId) {
       const chatId = (userId === "owner" ? owner() : "") || identitiesOf(app, userId).find((i) => i.channel === id)?.external_id;
       return chatId ? { channel: id, chatId, kind: "p2p" } : null;
