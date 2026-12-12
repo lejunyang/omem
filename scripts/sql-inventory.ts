@@ -340,7 +340,26 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       }
       return [];
     }
-    const location = (node: ts.Node): Location => ({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 + baseLine, function: enclosingFunction(node), ...embedded ? { embedded: true } : {} });
+    // Historical migrations are spread into one version sequence. Follow named imports without
+    // executing the module. Keep each unresolved spread as a visible entry, as for dynamic SQL.
+    function migrationItems(node: ts.Expression, seen = new Set<ts.Node>()): ts.Expression[] | undefined {
+      if (seen.has(node)) return;
+      const next = new Set(seen).add(node);
+      if (ts.isIdentifier(node)) {
+        const value = initializer(node);
+        return value && migrationItems(value, next);
+      }
+      if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node))
+        return migrationItems(node.expression, next);
+      if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(element =>
+        ts.isSpreadElement(element) ? migrationItems(element.expression, next) ?? [element] : [element]);
+    }
+    const location = (node: ts.Node): Location => {
+      const origin = node.getSourceFile();
+      const line = origin.getLineAndCharacterOfPosition(node.getStart(origin)).line + 1;
+      if (origin !== source) return { file: slash(relative(root, origin.fileName)), line, function: enclosingFunction(node) };
+      return { file, line: line + baseLine, function: enclosingFunction(node), ...embedded ? { embedded: true } : {} };
+    };
     function direct(node: ts.Node, kind: DirectKind, replacement: string) {
       if (file === "src/core/db.ts") return;
       const at = location(node);
@@ -383,7 +402,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         }
       }
       if (ts.isVariableDeclaration(node) && node.name.getText(source) === "migrations" && node.initializer && ts.isArrayLiteralExpression(node.initializer)) {
-        node.initializer.elements.forEach((element, i) => add(element, "migration", element, i + 1));
+        migrationItems(node.initializer)!.forEach((element, i) => add(element, "migration", element, i + 1));
       }
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
@@ -434,7 +453,8 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     visit(source);
   }
   for (const file of files) scan(program.getSourceFile(file)!, slash(relative(root, file)));
-  result.statements.sort((a, b) => a.file.localeCompare(b.file, "en") || a.line - b.line);
+  // A migration may now come from a different file than its predecessor. Keep version order.
+  result.statements.sort((a, b) => (a.migration ?? 0) - (b.migration ?? 0) || a.file.localeCompare(b.file, "en") || a.line - b.line);
   result.literals.sort((a, b) => a.file.localeCompare(b.file, "en") || a.line - b.line || a.column - b.column);
   return result;
 }

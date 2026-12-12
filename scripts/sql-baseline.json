@@ -190,7 +190,7 @@
         "src/channels/listen.ts": 1,
         "src/channels/owner-notification-knowledge.ts": 1,
         "src/channels/watch-trial.ts": 1,
-        "src/core/db.ts": 39,
+        "src/core/db.ts": 28,
         "src/core/file-refs.ts": 1,
         "src/core/handling.ts": 3,
         "src/core/health.ts": 2,
@@ -322,7 +322,12 @@
         "src/wiki/questions.ts": 5,
         "src/wiki/store.ts": 4,
         "src/wiki/upkeep.ts": 1,
-        "src/wiki/verify.ts": 1
+        "src/wiki/verify.ts": 1,
+        "src/kernel/db/migrations/0026-0065.ts": 2,
+        "src/kernel/db/migrations/0111-0147.ts": 1,
+        "src/kernel/db/migrations/0150-0183.ts": 6,
+        "src/kernel/db/migrations/0202-0221.ts": 1,
+        "src/kernel/db/migrations/0223-0279.ts": 1
       }
     },
     "json": {
@@ -347,7 +352,7 @@
         "src/browser/watch-results.ts": 1,
         "src/channels/lark-code-progress.ts": 1,
         "src/channels/lark-work-progress.ts": 1,
-        "src/core/db.ts": 2,
+        "src/kernel/db/migrations/0150-0183.ts": 2,
         "src/core/message-origins.ts": 1,
         "src/core/notify-reactions.ts": 1,
         "src/loops/flows/engine.ts": 3,
@@ -489,7 +494,14 @@
         "src/channels/notify-read.ts": 5,
         "src/channels/owner-notification-knowledge.ts": 1,
         "src/channels/watch-trial.ts": 3,
-        "src/core/db.ts": 42,
+        "src/kernel/db/migrations/0001-0025.ts": 2,
+        "src/kernel/db/migrations/0026-0065.ts": 8,
+        "src/kernel/db/migrations/0066-0110.ts": 5,
+        "src/kernel/db/migrations/0111-0147.ts": 3,
+        "src/kernel/db/migrations/0150-0183.ts": 12,
+        "src/kernel/db/migrations/0191-0200.ts": 3,
+        "src/kernel/db/migrations/0202-0221.ts": 5,
+        "src/kernel/db/migrations/0223-0279.ts": 4,
         "src/core/decision-log.ts": 2,
         "src/core/file-refs.ts": 1,
         "src/core/mesh.ts": 1,
@@ -661,7 +673,9 @@
         "src/channels/lark-code-progress.ts": 1,
         "src/channels/listen-http.ts": 1,
         "src/channels/listen.ts": 1,
-        "src/core/db.ts": 7,
+        "src/kernel/db/migrations/0150-0183.ts": 2,
+        "src/kernel/db/migrations/0202-0221.ts": 1,
+        "src/kernel/db/migrations/0223-0279.ts": 4,
         "src/core/file-refs.ts": 3,
         "src/core/media.ts": 1,
         "src/core/message-origins.ts": 2,
@@ -763,7 +777,7 @@
       "count": 6,
       "files": {
         "src/agents/turn-focus.ts": 1,
-        "src/core/db.ts": 1,
+        "src/kernel/db/migrations/0150-0183.ts": 1,
         "src/core/shares.ts": 1,
         "src/remote/grants.ts": 1,
         "src/search/search-log.ts": 1,
@@ -781,7 +795,7 @@
       "files": {
         "src/agents/long-tasks.ts": 1,
         "src/agents/runs.ts": 1,
-        "src/core/db.ts": 1,
+        "src/kernel/db/migrations/0066-0110.ts": 1,
         "src/core/notify.ts": 1,
         "src/items/work.ts": 1,
         "src/search/asks-backfill.ts": 1
@@ -824,7 +838,8 @@
         "src/channels/lark-bot.ts": 4,
         "src/channels/lark-code-progress.ts": 2,
         "src/channels/lark-work-progress.ts": 1,
-        "src/core/db.ts": 4,
+        "src/kernel/db/migrations/0001-0025.ts": 2,
+        "src/kernel/db/migrations/0150-0183.ts": 2,
         "src/core/message-origins.ts": 1,
         "src/core/notify-reactions.ts": 3,
         "src/core/notify.ts": 5,
@@ -877,7 +892,8 @@
         "src/agents/behavior-changes.ts": 2,
         "src/agents/long-tasks.ts": 1,
         "src/channels/lark-bot.ts": 1,
-        "src/core/db.ts": 3,
+        "src/kernel/db/migrations/0001-0025.ts": 1,
+        "src/kernel/db/migrations/0026-0065.ts": 2,
         "src/core/notify.ts": 3,
         "src/loops/flows/engine.ts": 1,
         "src/items/materials.ts": 1,
@@ -896,7 +912,10 @@
         "src/agents/progress-runs.ts": 1,
         "src/agents/session-cleanup.ts": 2,
         "src/agents/supervisor.ts": 1,
-        "src/core/db.ts": 7,
+        "src/kernel/db/migrations/0001-0025.ts": 1,
+        "src/kernel/db/migrations/0150-0183.ts": 2,
+        "src/kernel/db/migrations/0191-0200.ts": 2,
+        "src/kernel/db/migrations/0202-0221.ts": 2,
         "src/core/pull-repos.ts": 1,
         "src/core/storage-scan.ts": 1,
         "src/evals/cases.ts": 1,
@@ -911,7 +930,8 @@
     "json_valid": {
       "count": 3,
       "files": {
-        "src/core/db.ts": 2,
+        "src/kernel/db/migrations/0001-0025.ts": 1,
+        "src/kernel/db/migrations/0026-0065.ts": 1,
         "src/data/omem-usage.ts": 1
       }
     },
@@ -925,7 +945,7 @@
         "src/agents/behavior-changes.ts": 1,
         "src/agents/code-works.ts": 1,
         "src/auth/run-scope.ts": 1,
-        "src/core/db.ts": 1,
+        "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/core/message-origins.ts": 1,
         "src/loops/flows/engine.ts": 1,
         "src/loops/insights/learning-digest.ts": 1,
@@ -976,7 +996,10 @@
       "count": 13,
       "files": {
         "src/channels/listen.ts": 1,
-        "src/core/db.ts": 8,
+        "src/kernel/db/migrations/0001-0025.ts": 2,
+        "src/kernel/db/migrations/0026-0065.ts": 4,
+        "src/kernel/db/migrations/0066-0110.ts": 1,
+        "src/kernel/db/migrations/0202-0221.ts": 1,
         "src/loops/flows/blocker-facts.ts": 1,
         "src/items/store.ts": 1,
         "src/server/http.ts": 1,
@@ -989,7 +1012,7 @@
         "src/agents/drift.ts": 1,
         "src/agents/replay.ts": 1,
         "src/agents/supervisor.ts": 1,
-        "src/core/db.ts": 1,
+        "src/kernel/db/migrations/0150-0183.ts": 1,
         "src/core/health.ts": 1,
         "src/data/omem-usage.ts": 1,
         "src/search/browser-context-query.ts": 1
@@ -1030,7 +1053,7 @@
       "files": {
         "src/agents/run-scope.ts": 1,
         "src/channels/lark-code-progress.ts": 1,
-        "src/core/db.ts": 1,
+        "src/kernel/db/migrations/0026-0065.ts": 1,
         "src/core/sql-dialect/index.ts": 1,
         "src/situations/teaching.ts": 1
       }
@@ -1077,7 +1100,11 @@
         "src/channels/lark-send.ts": 1,
         "src/channels/lark-wiki.ts": 1,
         "src/channels/listen-coach.ts": 2,
-        "src/core/db.ts": 7,
+        "src/kernel/db/migrations/0001-0025.ts": 2,
+        "src/kernel/db/migrations/0026-0065.ts": 1,
+        "src/kernel/db/migrations/0150-0183.ts": 2,
+        "src/kernel/db/migrations/0202-0221.ts": 1,
+        "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/core/decision-log.ts": 1,
         "src/core/notify-outcome.ts": 1,
         "src/core/peer-exec.ts": 1,
@@ -1130,7 +1157,8 @@
         "src/channels/lark-watch.ts": 2,
         "src/channels/lark-wiki.ts": 1,
         "src/channels/watch-trial.ts": 1,
-        "src/core/db.ts": 4,
+        "src/kernel/db/migrations/0026-0065.ts": 2,
+        "src/kernel/db/migrations/0223-0279.ts": 2,
         "src/core/decision-log.ts": 1,
         "src/core/file-refs.ts": 2,
         "src/core/handling.ts": 1,
@@ -1169,7 +1197,8 @@
         "src/agents/hosted.ts": 1,
         "src/agents/outcome-review.ts": 2,
         "src/agents/reply-outcomes.ts": 1,
-        "src/core/db.ts": 2,
+        "src/kernel/db/migrations/0026-0065.ts": 1,
+        "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/core/file-refs.ts": 1,
         "src/core/media.ts": 3,
         "src/core/mesh.ts": 1,
@@ -1254,7 +1283,7 @@
         "src/channels/watch-trial.ts": 1,
         "src/kernel/peers/cli/peers.ts": 1,
         "src/core/capture-space.ts": 1,
-        "src/core/db.ts": 1,
+        "src/kernel/db/migrations/0150-0183.ts": 1,
         "src/core/federation.ts": 2,
         "src/core/handling.ts": 1,
         "src/core/health.ts": 2,
@@ -1389,7 +1418,8 @@
         "src/channels/lark-knowledge.ts": 1,
         "src/channels/lark-people.ts": 3,
         "src/channels/lark-personal.ts": 1,
-        "src/core/db.ts": 4,
+        "src/kernel/db/migrations/0001-0025.ts": 1,
+        "src/kernel/db/migrations/0026-0065.ts": 3,
         "src/core/decision-log.ts": 1,
         "src/core/file-refs.ts": 8,
         "src/core/pull-data.ts": 6,
@@ -1437,7 +1467,9 @@
         "src/auth/stored-files.ts": 1,
         "src/channels/lark-docs.ts": 1,
         "src/channels/lark-messages.ts": 1,
-        "src/core/db.ts": 3,
+        "src/kernel/db/migrations/0150-0183.ts": 1,
+        "src/kernel/db/migrations/0202-0221.ts": 1,
+        "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/core/file-refs.ts": 1,
         "src/core/pull-data.ts": 1,
         "src/core/sql-dialect/index.ts": 1,
@@ -1476,7 +1508,8 @@
     "fts5": {
       "count": 3,
       "files": {
-        "src/core/db.ts": 2,
+        "src/kernel/db/migrations/0001-0025.ts": 1,
+        "src/kernel/db/migrations/0026-0065.ts": 1,
         "src/search/sqlite-text-index.ts": 1
       }
     },
@@ -1490,7 +1523,11 @@
     "create trigger": {
       "count": 15,
       "files": {
-        "src/core/db.ts": 13,
+        "src/kernel/db/migrations/0026-0065.ts": 3,
+        "src/kernel/db/migrations/0066-0110.ts": 3,
+        "src/kernel/db/migrations/0150-0183.ts": 2,
+        "src/kernel/db/migrations/0202-0221.ts": 2,
+        "src/kernel/db/migrations/0223-0279.ts": 3,
         "src/core/file-refs.ts": 1,
         "src/situations/schema.ts": 1
       }
@@ -1498,7 +1535,8 @@
     "create view": {
       "count": 4,
       "files": {
-        "src/core/db.ts": 2,
+        "src/kernel/db/migrations/0150-0183.ts": 1,
+        "src/kernel/db/migrations/0191-0200.ts": 1,
         "src/core/file-refs.ts": 2
       }
     },
@@ -1553,7 +1591,7 @@
     "collate nocase": {
       "count": 4,
       "files": {
-        "src/core/db.ts": 1,
+        "src/kernel/db/migrations/0202-0221.ts": 1,
         "src/core/sql-dialect/index.ts": 1,
         "src/search/browser-context-query.ts": 2
       }
@@ -1561,10 +1599,18 @@
     "partial-index": {
       "count": 83,
       "files": {
-        "src/core/db.ts": 80,
+        "src/core/db.ts": 1,
         "src/core/file-refs.ts": 1,
         "src/plugins/hook-schema.ts": 1,
-        "src/situations/schema.ts": 1
+        "src/situations/schema.ts": 1,
+        "src/kernel/db/migrations/0001-0025.ts": 1,
+        "src/kernel/db/migrations/0026-0065.ts": 8,
+        "src/kernel/db/migrations/0066-0110.ts": 13,
+        "src/kernel/db/migrations/0111-0147.ts": 7,
+        "src/kernel/db/migrations/0150-0183.ts": 21,
+        "src/kernel/db/migrations/0191-0200.ts": 6,
+        "src/kernel/db/migrations/0202-0221.ts": 11,
+        "src/kernel/db/migrations/0223-0279.ts": 12
       }
     },
     "other-sqlite": {
@@ -1582,7 +1628,7 @@
         "src/agents/replay-skills.ts": 1,
         "src/agents/reply-outcomes.ts": 1,
         "src/agents/review-sync.ts": 2,
-        "src/core/db.ts": 22,
+        "src/core/db.ts": 3,
         "src/core/file-refs.ts": 5,
         "src/core/media.ts": 3,
         "src/core/mesh.ts": 1,
@@ -1617,7 +1663,14 @@
         "src/sources/store.ts": 2,
         "src/sources/work.ts": 3,
         "src/wiki/distill.ts": 2,
-        "src/wiki/store.ts": 1
+        "src/wiki/store.ts": 1,
+        "src/kernel/db/migrations/0001-0025.ts": 3,
+        "src/kernel/db/migrations/0026-0065.ts": 9,
+        "src/kernel/db/migrations/0066-0110.ts": 1,
+        "src/kernel/db/migrations/0111-0147.ts": 2,
+        "src/kernel/db/migrations/0150-0183.ts": 1,
+        "src/kernel/db/migrations/0202-0221.ts": 1,
+        "src/kernel/db/migrations/0223-0279.ts": 2
       }
     }
   }
