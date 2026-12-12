@@ -52,6 +52,7 @@ import { briefSchema } from "./pre-check.ts";
 import { designBodySchema } from "../loops/designs/types.ts";
 import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
+import { refs } from "../kernel/tools/refs.ts";
 import { def, tools, type Tool } from "../kernel/tools/registry.ts";
 import { canRead, codeSpace, inScope, runThread, space, writeSpace } from "../kernel/tools/scope.ts";
 // Tools that live with their module register themselves on import (docs/v2/restructure.md §4).
@@ -90,8 +91,6 @@ import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireRea
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp, sameJson } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
-import { createCard } from "../loops/learn/cards.ts";
-import { getGoal, goalSummary, listGoals, upsertGoal } from "../loops/learn/goals.ts";
 import { inAnsweredChat, validateItemRefs } from "../items/evidence.ts";
 import { readerAccess, readerAccessNow, readerChats, readerConversation, readerSeesLines, readerSources } from "../auth/chat-readers.ts";
 import { currentFinding, FINDING_KINDS, findingChain, listFindings, noteLocalRead, PERSON_ROLES, recordFinding, requireReadBefore, reviseFinding, type Finding, type ReadRange, type Writer as FindingWriter } from "../sources/findings.ts";
@@ -150,6 +149,7 @@ import { isTaped, LIVE_TOOLS, recordTool } from "../evals/tape.ts";
 import { reportSchema as supervisorReportSchema } from "./supervisor-schema.ts";
 import type { SearchOptions } from "../search/search.ts";
 import { registerProfileChangeTools } from "../loops/improve/tools/proposals.ts";
+import { registerLearningTools, registerLearningProgress } from "../loops/learn/tools/index.ts";
 
 export type { ToolContext };
 
@@ -2667,8 +2667,6 @@ def({
 
 // --------------------------------------------------------------- write tools
 
-const refs = z.array(z.string()).optional().describe("来源引用，如 src:<材料id>#L10-L20、mem:<记忆id>、msg:<消息id>");
-
 def({
   name: "correct_page",
   description: "本人指出 Wiki 页面的一个错误时使用：记下哪里不对和应该是什么，安排修改这页、排查同空间的同类错误，并让以后的核对记住。不用于 Agent 自己的疑问。",
@@ -4302,53 +4300,7 @@ def({
   },
 });
 
-function learningGoal(ctx: ToolContext, id: string) {
-  const goal = getGoal(ctx.app, id);
-  if (goal.userId !== (ctx.userId ?? OWNER) || !canRead(ctx, goal.spaceId)) throw new HttpError(404, "学习目标不存在");
-  return goal;
-}
-
-def({
-  name: "create_card",
-  description: "创建一张复习卡片（间隔重复）。正面是问题/提示，背面是答案/解释；一卡一知识点。属于某个学习目标时带上 goal。",
-  write: true,
-  schema: z.object({ front: z.string(), back: z.string(), source_refs: refs, space: z.string().optional(), goal: z.string().optional().describe("学习目标 id") }),
-  handler: (ctx, a) => {
-    const goal = a.goal ? learningGoal(ctx, a.goal) : null;
-    const r = createCard(ctx.app, { spaceId: writeSpace(ctx, goal?.spaceId ?? a.space), front: a.front, back: a.back, sourceRefs: a.source_refs, userId: goal?.userId ?? ctx.userId ?? "owner", goalId: goal?.id ?? null });
-    return r.created ? `已创建卡片 ${r.card.id}` : `已有相同卡片 ${r.card.id}`;
-  },
-});
-
-def({
-  name: "set_learning_goal",
-  description:
-    "新建或修改学习目标（本人说“我想学/想练 X”时）：学什么、材料放在哪个空间、每天几张新卡、几点提醒复习。之后每天会从该空间的新材料出卡，到点提醒复习，复习也能在聊天里用 /review 进行。",
-  write: true,
-  schema: z.object({
-    id: z.string().optional().describe("修改已有目标时填"),
-    title: z.string().optional().describe("如“英语：开会和写邮件的常用表达”"),
-    detail: z.string().optional().describe("具体想达到什么、偏好什么样的卡片"),
-    space: z.string().optional().describe("材料所在空间；没有合适的就先用 list_spaces 看，通常是 learning 类空间"),
-    daily_new: z.number().int().min(0).max(100).optional(),
-    remind_at: z.string().optional().describe("每天提醒复习的时间 HH:MM（本人时区）"),
-    status: z.enum(["active", "paused", "done"]).optional(),
-  }),
-  handler: (ctx, a) => {
-    const existing = a.id ? learningGoal(ctx, a.id) : null;
-    if (existing) writeSpace(ctx, existing.spaceId);
-    const g = upsertGoal(ctx.app, a.id, {
-      title: a.title,
-      detail: a.detail,
-      spaceId: existing && !a.space ? undefined : writeSpace(ctx, a.space),
-      dailyNew: a.daily_new,
-      remindAt: a.remind_at,
-      status: a.status,
-      userId: a.id ? undefined : (ctx.userId ?? "owner"),
-    });
-    return `学习目标 ${g.id}「${g.title}」：空间 ${g.spaceId}，每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒（${g.status}）。`;
-  },
-});
+registerLearningTools();
 
 def({
   name: "generate_image",
@@ -4412,16 +4364,7 @@ def({
   },
 });
 
-def({
-  name: "learning_progress",
-  description: "查看学习目标的进度：卡片数、已掌握、到期、近 30 天复习次数与记住率、连续天数、反复忘记的卡。",
-  schema: z.object({ goal: z.string().optional() }),
-  handler: (ctx, a) => {
-    const goals = a.goal ? [learningGoal(ctx, a.goal)] : listGoals(ctx.app, { userId: ctx.userId ?? OWNER, status: "all" }).filter(g => canRead(ctx, g.spaceId));
-    if (!goals.length) return "还没有学习目标。本人想学什么时可以用 set_learning_goal 建一个。";
-    return goals.map((g) => `- ${g.id} [${g.status}] ${goalSummary(ctx.app, g).text}（每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒）`).join("\n");
-  },
-});
+registerLearningProgress();
 
 // ---- Feishu bot messaging ---------------------------------------------------------
 
