@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { deleteSkillFile, listSkillFiles, readSkill, readSkillFile, saveSkill, saveSkillFile } from "../src/agents/specs.ts";
-import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { deleteSkillFile, listSkillFiles, readSkill, readSkillFile, saveSkill, saveSkillFile } from "../../../src/agents/specs.ts";
+import { startServer } from "../../../src/server/http.ts";
+import { testApp } from "../../helpers.ts";
 
 describe("skill directory editor", () => {
   it("reads and edits nested files, preserves the entry and records file deletion", async () => {

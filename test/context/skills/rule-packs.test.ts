@@ -2,12 +2,12 @@ import { copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import YAML from "yaml";
-import { currentRules, decide, saveOperationRules } from "../src/agents/operation-policy.ts";
-import { listRulePacks } from "../src/agents/rule-packs.ts";
-import { createApiToken, createUser, setUserRole } from "../src/core/users.ts";
-import { loadPlugins } from "../src/plugins/registry.ts";
-import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { currentRules, decide, saveOperationRules } from "../../../src/agents/operation-policy.ts";
+import { listRulePacks } from "../../../src/context/skills/rule-packs.ts";
+import { createApiToken, createUser, setUserRole } from "../../../src/core/users.ts";
+import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { startServer } from "../../../src/server/http.ts";
+import { testApp } from "../../helpers.ts";
 
 describe("owner-managed operation rule packs", () => {
   const app = testApp();
@@ -16,7 +16,7 @@ describe("owner-managed operation rule packs", () => {
   const plugin = join(plugins, "release");
   const file = join(skills, "operation-rules.yaml");
   const base = "/api/security/rule-packs";
-  const fixture = new URL("./fixtures/rule-packs/operation-rules.yaml", import.meta.url);
+  const fixture = new URL("../../fixtures/rule-packs/operation-rules.yaml", import.meta.url);
   let server: Awaited<ReturnType<typeof startServer>>;
   beforeAll(async () => {
     for (const dir of [skills, plugin]) {

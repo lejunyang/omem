@@ -1,21 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { evolutionDetail, listEvolution } from "../src/agents/evolution.ts";
-import { findPersonalSkill, personalSkillByAgent, personalSkillLines, savePersonalSkill } from "../src/agents/personal-skills.ts";
-import { applyProposal, rejectProposal } from "../src/agents/proposals.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { personalSkillUse } from "../src/agents/skill-promote.ts";
-import { findSkill, saveSkill, spaceSkillNames } from "../src/agents/specs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
-import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { all, one } from "../src/core/db.ts";
-import { fileHistory } from "../src/core/git.ts";
-import { setAssist } from "../src/core/member-assist.ts";
-import { createSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
-import { addMember, createUser, OWNER, personalSpaceId } from "../src/core/users.ts";
-import { contentVersion, recordChoice } from "../src/items/choices.ts";
-import { importText } from "../src/sources/import.ts";
-import type { App } from "../src/core/app.ts";
-import { testApp } from "./helpers.ts";
+import { evolutionDetail, listEvolution } from "../../../src/agents/evolution.ts";
+import { findPersonalSkill, personalSkillByAgent, personalSkillLines, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
+import { applyProposal, rejectProposal } from "../../../src/agents/proposals.ts";
+import { createRun } from "../../../src/agents/runs.ts";
+import { personalSkillUse } from "../../../src/context/skills/skill-promote.ts";
+import { findSkill, saveSkill, spaceSkillNames } from "../../../src/agents/specs.ts";
+import { addMessage, createThread } from "../../../src/agents/threads.ts";
+import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
+import { all, one } from "../../../src/core/db.ts";
+import { fileHistory } from "../../../src/core/git.ts";
+import { setAssist } from "../../../src/core/member-assist.ts";
+import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, OWNER, personalSpaceId } from "../../../src/core/users.ts";
+import { contentVersion, recordChoice } from "../../../src/items/choices.ts";
+import { importText } from "../../../src/sources/import.ts";
+import type { App } from "../../../src/core/app.ts";
+import { testApp } from "../../helpers.ts";
 
 /** 小王 and 小林, members; 小王 edits 项目 A, nobody but the owner reads 项目 B. Everyone may have skills of their own. */
 function team() {

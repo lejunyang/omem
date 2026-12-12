@@ -11,7 +11,7 @@ import { activeUser, findUser, listUsers, nameForOthers, OWNER, userName } from 
 import { HttpError, now } from "../core/util.ts";
 import { audit } from "../auth/permissions.ts";
 import { deleteConnection, connectionSecrets, findConnection, listConnections, storeConnection } from "../auth/vault.ts";
-import { writeAccountEntries } from "./agent-skills.ts";
+import { writeAccountEntries } from "../context/skills/agent-skills.ts";
 import { loginMethod, loginMethodsFor, type AgentLoginContext, type AgentLoginMethod } from "./agent-logins.ts";
 import { backendAvailable } from "./availability.ts";
 import { outOfQuotaUntil, sourceOf } from "./capacity.ts";

@@ -2031,7 +2031,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
 // ---- operation rules and two rule packs (设置 → 安全, shot security-rules) ------------------------
 {
   const { saveOperationRules } = await import("../src/agents/operation-policy.ts");
-  const { enableRulePack, listRulePacks } = await import("../src/agents/rule-packs.ts");
+  const { enableRulePack, listRulePacks } = await import("../src/context/skills/rule-packs.ts");
   const skill = (name: string, description: string, pack: object) => {
     const dir = join(app.libraryDir, "_skills", name);
     mkdirSync(dir, { recursive: true });
@@ -2369,8 +2369,8 @@ let evolutionCompare = "";
 // skills of his own — one with a template under references/, one turned off — used in a few runs; he offered
 // one to the shop space and it waits on 进化; 小吴 proposed a change to the team's weekly-report.
 {
-  const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/agents/personal-skills.ts");
-  const { notePersonalSkillRead } = await import("../src/agents/skill-promote.ts");
+  const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/context/skills/personal-skills.ts");
+  const { notePersonalSkillRead } = await import("../src/context/skills/skill-promote.ts");
   const { createProposal } = await import("../src/agents/proposals.ts");
   // 建自己的技能 is one of 成员的助手's switches (members.assist, src/auth/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
   app.config.members.assist.people[xiaolin.id] = { ...app.config.members.assist.people[xiaolin.id], skills: true };

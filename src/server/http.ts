@@ -15,7 +15,7 @@ import { storedFileReadable } from "../auth/stored-files.ts";
 import { itemAccess, itemScope, requireItem, writableParents } from "../items/access.ts";
 import { randomUUID as operationId } from "node:crypto";
 import { currentRules, digest, enforcedBy, executableName, saveOperationRules } from "../agents/operation-policy.ts";
-import { disableRulePack, enableRulePack, listRulePacks } from "../agents/rule-packs.ts";
+import { disableRulePack, enableRulePack, listRulePacks } from "../context/skills/rule-packs.ts";
 import { networkInterfacesView, networkPoliciesView, pollNetworkPolicies, refreshNetworkPolicies, stopNetworkPolicies } from "../agents/network-policy.ts";
 import { lessonInput, listLessons, saveLesson, removeLesson } from "../agents/code-lessons.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../agents/tool-help.ts";
@@ -32,7 +32,7 @@ import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { symbolRelations } from "../sources/callgraph.ts";
 import { agentSpecSchema, splitFrontmatter, deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, DEFAULT_SPEC_TOOLS, deleteAgentSpec, deleteSkill, listAgentSpecs, listSkills, readAgentSpec, readRaw, readSkill, saveAgentSpec, setSkillStatus, saveRaw, saveSkill } from "../agents/specs.ts";
-import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../agents/personal-skills.ts";
+import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../context/skills/personal-skills.ts";
 import { listMcpServers, saveMcpServer, deleteMcpServer } from "../agents/mcp-servers.ts";
 import { testMcpServer } from "../agents/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../agents/builtin-roles.ts";
@@ -1640,7 +1640,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, "owner", z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
   server.post("/api/my/skills/:name/share", async (req) => {
     const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
-    return (await import("../agents/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);
+    return (await import("../context/skills/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);
   });
   server.put("/api/agents/:name", async (req) => {
     const name = (req.params as { name: string }).name;
@@ -1680,7 +1680,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.get("/api/skills", async req => {
     // Bodies stay out of the list: with the agents' skills taken over there are hundreds.
-    const { loadSkillGroups, skillEnabled } = await import("../agents/skill-groups.ts");
+    const { loadSkillGroups, skillEnabled } = await import("../context/skills/skill-groups.ts");
     const groups = loadSkillGroups(app);
     const manage = can(app, who(req), "agents.manage");
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
@@ -1706,19 +1706,19 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (who(req as never) !== OWNER) throw new HttpError(403, "只有本人能管理 Agent 自带的技能");
   };
   server.get("/api/skill-groups", async () => {
-    const m = await import("../agents/agent-skills.ts");
+    const m = await import("../context/skills/agent-skills.ts");
     return { groups: m.listSkillGroups(app), takeOver: m.takeOverStatus(app) };
   });
-  server.get("/api/skill-groups/:id", async (req) => (await import("../agents/agent-skills.ts")).readSkillGroup(app, (req.params as { id: string }).id));
+  server.get("/api/skill-groups/:id", async (req) => (await import("../context/skills/agent-skills.ts")).readSkillGroup(app, (req.params as { id: string }).id));
   server.put("/api/skill-groups/:id", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ title: z.string().max(80).optional(), description: z.string().max(2000).optional(), enabled: z.boolean().optional() }), req.body);
-    return (await import("../agents/agent-skills.ts")).organizeSkills(app, { groups: [{ id: (req.params as { id: string }).id, ...b }] }, "user");
+    return (await import("../context/skills/agent-skills.ts")).organizeSkills(app, { groups: [{ id: (req.params as { id: string }).id, ...b }] }, "user");
   });
   server.put("/api/skill-groups", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ skills: z.array(z.object({ name: z.string(), group: z.string().nullable().optional(), purpose: z.string().max(80).nullable().optional(), enabled: z.boolean().optional() })).max(1000) }), req.body);
-    return (await import("../agents/agent-skills.ts")).organizeSkills(app, { skills: b.skills }, "user");
+    return (await import("../context/skills/agent-skills.ts")).organizeSkills(app, { skills: b.skills }, "user");
   });
   server.put("/api/agent-skills/settings", async (req) => {
     ownerSkills(req);
@@ -1726,7 +1726,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, ...b } });
     saveConfig(next, app.home);
     Object.assign(app.config, next);
-    const m = await import("../agents/agent-skills.ts");
+    const m = await import("../context/skills/agent-skills.ts");
     // Turned on: the first sweep right away, not at the next tick.
     if (b.takeOver) await m.tickAgentSkills(app);
     return m.takeOverStatus(app);
@@ -1734,19 +1734,19 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/agent-skills/sweep", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ dryRun: z.boolean().optional() }), req.body ?? {});
-    return (await import("../agents/agent-skills.ts")).sweepNow(app, b);
+    return (await import("../context/skills/agent-skills.ts")).sweepNow(app, b);
   });
   // The skill organizer (roles/skill-organizer.md) now: the skills waiting for it, or one whole group again.
   server.post("/api/agent-skills/organize", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ group: z.string().optional() }), req.body ?? {});
-    const r = await (await import("../agents/agent-skills.ts")).queueSkillOrganize(app, b);
+    const r = await (await import("../context/skills/agent-skills.ts")).queueSkillOrganize(app, b);
     return { runId: r.id };
   });
   server.post("/api/agent-skills/restore", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ backup: z.string().optional() }), req.body ?? {});
-    const r = (await import("../agents/agent-skills.ts")).restoreAgentSkills(app, b.backup);
+    const r = (await import("../context/skills/agent-skills.ts")).restoreAgentSkills(app, b.backup);
     if (app.config.agentSkills.takeOver) {
       const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, takeOver: false } });
       saveConfig(next, app.home);
@@ -1793,7 +1793,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const userId = personalSkillEditor(req);
     // One their assistant wrote and they threw away: it is not written again by itself for a while (tools.ts save_skill scope=personal).
     const own = readPersonalSkill(app, userId, req.params.name);
-    const byAgent = (await import("../agents/personal-skills.ts")).personalSkillByAgent(app, userId, req.params.name);
+    const byAgent = (await import("../context/skills/personal-skills.ts")).personalSkillByAgent(app, userId, req.params.name);
     deletePersonalSkill(app, userId, req.params.name, "user");
     if (byAgent) {
       const { contentVersion, recordChoice } = await import("../items/choices.ts");
@@ -1807,7 +1807,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   // 数据页: who has skills of their own and how much they are used, what is worth offering to the team now, and what was offered.
   server.get("/api/skills/personal-stats", async () => {
-    const m = await import("../agents/skill-promote.ts");
+    const m = await import("../context/skills/skill-promote.ts");
     const shares = all<{ status: string; n: number }>(app.db, "select status, count(*) n from profile_proposals where kind = 'share' group by status");
     return { people: m.personalSkillStats(app).filter((p) => p.skills > 0), hints: await m.promoteHints(app), shares: Object.fromEntries(shares.map((s) => [s.status, s.n])) };
   });

@@ -719,7 +719,7 @@ async function restore(app: App, { target, files }: Change) {
     }
     reconcileSkillBrowserRules(app, target.id, data);
   }
-  if (target.kind === "skill-groups") (await import("./agent-skills.ts")).refreshAgentEntries(app);
+  if (target.kind === "skill-groups") (await import("../context/skills/agent-skills.ts")).refreshAgentEntries(app);
 }
 
 registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {

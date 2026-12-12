@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { seedBundledTaskRules } from "../src/agents/rule-packs.ts";
+import { seedBundledTaskRules } from "../src/context/skills/rule-packs.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { readSkill, seedBuiltinSkills } from "../src/agents/specs.ts";
 import { ASSIGNED_SWEEP_RULE, assignedInput, notifyAssignedSweep, syncAssigned } from "../src/items/assigned-sweep.ts";
