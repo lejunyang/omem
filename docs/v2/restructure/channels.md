@@ -257,3 +257,346 @@
 | 导航只剩开着的 | 网页里 `sources`、`intake`、`rules`、`members`、`insights`、`profiles` 的前端库都提到飞书，哪些页面和设置卡要按 `modulesOff` 收起，这次没逐个看 |
 | Telegram 能用提问卡 | 提问只有飞书 sink，Telegram 只能拿到带编号的文本 |
 | 通知发到 Telegram 的成员 | 已经可以：`identitiesOf(…).find(i => i.channel === "telegram")`（`telegram.ts:32`），本人走 `telegram.ownerChatId` |
+
+## 第二部分：契约草案
+
+### 2.1 要点
+
+- **渠道实例**是一个机器人或一个账号（飞书主机器人、`lark.bots` 里的一个、一个 Telegram 机器人、一个插件渠道）。它的 `id` 就是今天 `conversations.channel` 的值（`lark`、`lark:<bot>`、`telegram`、`onebot`、`<插件>-<id>`），不改数据。
+- **会话地址**是实例里的一个群、私聊或话题。业务代码只拿地址和用户 id，不碰飞书的 open_id、chat_id 前缀、`withBot`。
+- **契约收的是宿主已有的五处登记**（2.1 节表里的 `registerThreadSender`、`addNotificationSink`、`addAskSink`、`addViewSink`、`registerChannelOwner`）。实例登记一次，宿主替它接这五处；旧的登记函数保留给过渡期，最后一波改成内部函数。
+- **提问卡传 `Ask`**：内核的 `Ask`（`kernel/asks/asks.ts:27`）已经是“问题、选项、状态、上下文”，表单和展示在 `AskUi`（`kernel/asks/ui-blocks.ts:171`）。契约直接用它，不另造卡片结构。飞书的卡片构建（`CardSpec`、`buildCard`）留在飞书适配里。
+- **业务卡片改成提问**：今天 17 种业务直接发的飞书卡改成带 `handler` 的提问；飞书用“按 handler 的渲染器”画出和今天一样的卡，别的渠道用通用画法。
+- **能力按需声明**：发文本、认人、找私聊是必需；其余按能力声明，没有时宿主按 2.3 节退化。
+
+### 2.2 类型草案
+
+放在 `src/kernel/channels/contract.ts`（只有类型）和 `registry.ts`（登记和宿主流程）。内核只依赖自己。
+
+```ts
+// src/kernel/channels/contract.ts
+import type { Ask } from "../asks/asks.ts";
+import type { Notification, NotifyUrgency } from "../asks/notify.ts";
+import type { ViewComponent } from "../asks/ui-blocks.ts";
+import type { Thread } from "../agent/session/threads.ts";
+
+/** 会话地址。channel 是渠道实例 id，和 conversations.channel 同值。 */
+export type ChatAddress = {
+  channel: string;
+  chatId: string;
+  kind: "p2p" | "group";
+  topicId?: string;
+  /** 回在这条消息下面（飞书引用回复、Telegram reply_parameters）。 */
+  replyTo?: string;
+};
+
+/** 渠道发出的一条消息：以后改它、在它下面开话题都用它。 */
+export type SentRef = { channel: string; chatId: string; messageId: string; topicId?: string };
+
+/** purpose 由渠道自己记账用（飞书写进 lark_sent），宿主不解释。 */
+export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string };
+
+export type ChannelCaps = {
+  /** 提问卡：有按钮。forms：能在卡上填表；edit：回答、失效后能改卡。 */
+  asks?: { forms: boolean; edit: boolean };
+  /** 能改自己发过的消息：进度消息、通知的 replaces。 */
+  edit?: boolean;
+  topics?: boolean;
+  files?: { image: boolean; file: boolean };
+  /** send：能给消息加表情；read：能读到某人对消息的表情。 */
+  reactions?: { send: boolean; read: boolean };
+  /** 能查某人读没读。 */
+  readState?: boolean;
+  /** 能列群成员。 */
+  members?: boolean;
+};
+
+export type ChannelInstance = {
+  id: string;
+  /** 哪一家：lark / telegram / onebot / 插件 id。identities.channel 仍按 id 记。 */
+  provider: string;
+  label: string;
+  /** 单条文本的上限，宿主按它切分（chunkMessage）。 */
+  maxLength: number;
+  caps: ChannelCaps;
+  /** 配置里写的主人在这个渠道上的外部 id。取代 core/users.ts configuredOwner 按渠道名写死的三行。 */
+  owner?(): string | undefined;
+
+  // ---- 必需
+  /** 发一段 Markdown（含 src:/mem: 引用已由宿主改好）。@名字 由渠道换成真正的 @。 */
+  send(to: ChatAddress, markdown: string, meta: SendMeta): Promise<SentRef | null>;
+  /** 某个用户在这个渠道的私聊；渠道不认识他就 null。取代 larkOpenIdOf / larkOwnerOpenId 的业务用法。 */
+  direct(userId: string): ChatAddress | null;
+
+  // ---- 按 caps 提供
+  edit?(ref: SentRef, markdown: string): Promise<void>;
+  /** 画一个提问。返回 null 表示这次不画，宿主退到文本或通知（今天 addAskSink 的 show 返回 false）。 */
+  asks?: { show(ask: Ask, to: ChatAddress): Promise<SentRef | null>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void> };
+  /** 推一条通知；n.replaces 指向的旧通知，渠道有 edit 就改那条。 */
+  notice?(n: Notification, to: ChatAddress, urgency: NotifyUrgency): Promise<SentRef | null>;
+  /** 画展示块（show）；没有就退成 viewText。 */
+  view?(components: ViewComponent[], to: ChatAddress): Promise<boolean>;
+  /** 进度消息：改同一条。没有就只发开始和结果。 */
+  progress?(to: ChatAddress, runId: string): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
+  openTopic?(at: SentRef, title: string): Promise<ChatAddress>;
+  upload?(to: ChatAddress, file: { path: string; kind: "image" | "file" }, meta: SendMeta): Promise<SentRef | null>;
+  readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;
+  reactionsBy?(ref: SentRef, userId: string): Promise<string[] | null>;
+  chat?(chatId: string): Promise<{ name: string; kind: "p2p" | "group"; members?: ChatMember[] } | null>;
+  /** 会话里这一轮能往哪儿发、群聊要带的提示。取代 adapters/channels/lark/session.ts 的 larkScope、groupReplyNote。 */
+  thread?: { scope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean }; notes?(t: Thread, group: boolean): string };
+  stop?(): void | Promise<void>;
+};
+
+export type ChatMember = { userId: string | null; externalId: string; name: string; bot: boolean };
+
+/** 简单渠道收到的一条消息（Telegram、OneBot、插件渠道走宿主的收消息流程；飞书保留自己的）。 */
+export type InboundMessage = {
+  address: ChatAddress;
+  messageId: string;
+  senderId: string;
+  senderName?: string;
+  text: string;
+  /** 私聊，或群里 @ 了 / 回复了机器人。 */
+  addressed: boolean;
+  quote?: { messageId?: string; sender?: string; text?: string };
+};
+```
+
+宿主对外的读法（`registry.ts`）：
+
+```ts
+/** 模块 start() 里调。按 App 分开存（WeakMap<App, Map<id, ChannelInstance>>），返回撤销函数。 */
+export function registerChannel(app: App, inst: ChannelInstance): () => void;
+export function channelOf(app: App, id: string): ChannelInstance | null;
+export function channelList(app: App): ChannelInstance[];
+/** 发到地址；按 maxLength 切分，引用按渠道改写（resolveCitations）。实例不在就返回 null。 */
+export function sendTo(app: App, to: ChatAddress, markdown: string, meta?: SendMeta): Promise<SentRef | null>;
+/** 某人能收消息的地方：先看 prefer 指定的实例，再按登记顺序找第一个 direct 不为空的。 */
+export function reach(app: App, userId: string, prefer?: string): ChatAddress | null;
+/** 简单渠道收消息：认人 → replyClaims → answerFromChannel → send。从 registerPluginChannel 的 receive 抽出来。 */
+export function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessage): Promise<void>;
+```
+
+`registerChannel` 里做的事和今天各渠道自己做的一样：`registerThreadSender(inst.id, …)`、有 `notice` 就 `addNotificationSink`（按 `reach` 找收件人的地址）、有 `asks` 就 `addAskSink`、有 `view` 就 `addViewSink`、有 `owner` 就 `registerChannelOwner`。`setPushChannel(app, inst.id, true)` 也在这里，所以“这台设备有没有能推到手机的渠道”（`pushesToOwner`）按实例算。
+
+#### 渠道事件
+
+飞书适配今天直接调 `loops/rules/engine.ts` 的 `dispatchRuleEvent(s)`（`lark-personal.ts:213`、`docs/lark-doc-events.ts:471,647`、`meetings/join.ts:169`）。改成发事件：
+
+```ts
+// src/kernel/channels/events.ts（只有类型）
+/** 今天的 RuleEvent（loops/rules/types.ts:376）原样搬进内核；rules/types.ts 改成从这里再导出。 */
+export type ChannelEvent = { key: string; kind: "message" | "chat-new" | "meeting" | "doc"; at: string; chat?: …; sender?: …; message?: …; meeting?: …; doc?: …; change?: … };
+// core/app.ts 的 AppEvent 加一项：{ type: "channel-events"; events: ChannelEvent[] }
+```
+
+规则在加载时订阅 `channel-events`，转给 `dispatchRuleEvents`。`schedule`、`object`、`omem` 三种事件不是渠道发的，留在规则自己的类型里。
+
+### 2.3 能力和退化
+
+方案第 8 节的表按盘点修正如下。“谁要”指第一部分 2.2 节里的调用方。
+
+| 能力 | 谁要 | 没有时宿主怎么办 | 飞书 | Telegram | 插件渠道 / OneBot |
+| --- | --- | --- | --- | --- | --- |
+| 发文本、收文本 | 全部 | 必需 | 有 | 有 | 有 |
+| 认人（外部 id → 用户） | 全部 | 必需 | 有 | 有 | 有 |
+| 找某人的私聊（`direct`） | 通知、提问、规则失败、升级 | 必需；找不到的人只进网页通知 | 有（机器人见过的人） | 只对私聊过机器人的人 | 有（按 `identities`） |
+| 提问卡：按钮、回答 | 提问、审批、全部业务卡 | 退成带编号选项的文本，回数字作答（`askText`，已有） | 有 | 有（内联按钮） | 无 |
+| 提问卡：表单 | 带 `fields` 的提问 | 文本里给网页链接（`uiLink`，已有） | 有 | 无 | 无 |
+| 改卡 / 改消息 | 回答后的卡、通知的 `replaces`、进度 | 回答结果发一条新消息；`replaces` 的通知不再推（今天各 sink 的做法） | 有 | 有 | 无 |
+| 进度消息 | 回复进度、编码进度 | 只发开始和结果 | 有（卡片 + 思考气泡） | 可做（正在输入 + 改消息） | 无 |
+| 话题 | 另开话题、话题里回复 | 回复发在主会话 | 有 | 论坛超级群 | 插件可传 `topicId` |
+| 文件、图片 | 截图上卡、`lark_send_file` | 文件退成链接，图片不发 | 有 | 有 | 无 |
+| 表情：发 | “处理中”表情 | 不发 | 有 | 有（每条一个） | 无 |
+| 表情：读、已读 | 通知闸门（本人看过就不推）、运行反馈 | 当作“不知道”，照常推（`notify-gate.ts` 已是这个语义） | 有 | 读表情要管理员；已读无 | 无 |
+| 群信息、列群成员 | 关注、规则“群里有哪些机器人”、成员是否在群 | 按名单判断的功能在这个渠道不可用；群名用 chatId | 有 | 没有列全体成员 | 无 |
+| 会话发送范围、群聊提示 | 会话准备工具和提示词 | 发送范围 = 只能回当前会话；不加提示 | 有 | 用缺省 | 用缺省 |
+
+不进契约的（只有飞书有，留在飞书模块）：建群、拉人进群、以本人身份发消息、会议机器人、文档事件、消息快捷操作、多机器人接力、访客把关、私聊指令。见 2.9 节。
+
+### 2.4 提问卡和业务卡片
+
+**契约传什么**：`Ask` 本身。现在 `AskUi` 已经能表达业务卡要的大部分东西：
+
+| 业务卡要的 | `AskUi` / `Ask` 里对应的 | 缺的 |
+| --- | --- | --- |
+| 标题、副标题、状态标签 | `ui.head`（`CardHead`，含 `tag.tone`） | — |
+| 正文（和给 Agent 的问题分开） | `ui.body` | — |
+| 选项按钮 | `options`（`style: "default"` 表示不突出） | — |
+| 表单 | `ui.fields`（`UiField`，含 date、choice、multi、toggle……） | 飞书的 `person` 选人字段（`CardField` 的 `person`），没有用户 id 形态的对应 |
+| 旁路按钮（暂停长任务等，不回答问题） | `ui.actions` | — |
+| 跳转链接 | `ui.links` | — |
+| 展示内容（表格、图） | `ui.view` | — |
+| 谁能回答 | `answerers`（`recipients.ts` 的 `addressAsk`，按决定权算） | 今天的 `Interaction.allowed` 是飞书 open_id，里面有没有非用户（群里的同事），按 purpose 逐个核对（第四部分） |
+| 发到哪里 | 今天只看 `conversationId` 和收件人私聊（`lark-asks.ts` 的 `targetFor`） | **要加**：`context.deliverTo?: ChatAddress`，业务卡常发到指定群或成员私聊 |
+| 只让一个人看到（飞书 ephemeral） | 没有 | 留作飞书扩展：渲染器自己决定 |
+| 不进网页的提问列表 | `context.notificationOnly`（`listAsks` 已排除，`asks.ts` 约 150 行） | — |
+
+**怎么改**：每种业务卡做三步，一种一个小改动。
+
+1. **环节**：用 `registerAskHandler(<handler>, …)` 登记回答后的处理（就是今天的 `decideXxx`），发卡改成建提问：`question`、`options`、`ui`、`context`（原 `payload`）、`deliverTo`。
+2. **飞书适配**：在 `cards/renderers/<handler>.ts` 放这张卡的画法（从环节搬过来的 `buildCard` 代码），登记到飞书内部的渲染表 `askRenderers`。`lark-asks.ts` 的 `askCard` 先查这张表，查不到用通用画法。卡面和今天一样。
+3. **删旧路**：删掉 `lark-actions.ts` 里这个 purpose 的分支和环节里对 `lark-send.ts` 的引入。
+
+Telegram 和其他渠道拿到的是同一个 `Ask`，用通用画法：标题 + 正文 + 按钮，表单退成链接。
+
+**回答经谁**：渠道收到点击后调 `answerAsk(app, id, { choice | text | approved | value, by })`（已有）。权限检查、`deferEffects`、处理者都在内核，飞书不再反向引入环节。
+
+**通知卡同理**：`Notification` 已经是结构化的（`need`、`ask`、`did`、`options`、`digest`、`view`、`images`、`replaces`）。`context/items/item-notification.ts` 的 `notificationCard`、`itemNotificationCard`、`flowProgressCard`、`itemDigestCard` 只被飞书调用，整段搬进飞书适配。它用到的事项辅助（`refName`、`namedCitations`）留在 `context/items`，飞书从那里引入（见第四部分关于 L3 引入 L1 的建议）。
+
+### 2.5 宿主流程
+
+| 时机 | 做什么 |
+| --- | --- |
+| 模块 `start()` | 渠道模块建实例、`registerChannel(app, inst)`。关着的模块不调 `start`，实例不存在 |
+| 收到消息（简单渠道） | 渠道调 `receiveMessage`：`resolveIdentity` → 不是用户且是私聊、实例没绑主人：回一句绑定提示（今天插件渠道和 Telegram 的话术） → `extensions("replyClaims")` → `answerFromChannel` → `sendTo` |
+| 收到消息（飞书） | 保留 `bot/lark-bot.ts` 自己的流程（规则让开、关注、访客、有人找你、回复认领的先后很细），只把它对环节的直接调用换成事件和扩展点（2.2、2.9 节） |
+| 会话补发 | `deliverToThread` 不变，按 `t.channel` 找登记的发送函数 |
+| 提问 | `asks.ts` 的 `show`：先按 `context.deliverTo` 或会话找实例，调 `inst.asks.show`；没有 `asks` 能力或返回 null，退到 `askText` / 网页通知（已有逻辑，改成看能力，不再看 `channel !== "web"` 这类写死的判断，约 288 行） |
+| 通知 | `notify` 照旧写库，`deliver` 遍历 sink；`registerChannel` 接的 sink 按 `reach(app, n.userId, n.channelHint)` 找地址再调 `inst.notice` |
+| 进度 | `jobs.ts` 的回复轮问会话所在实例有没有 `progress`，有就开，没有就不开 |
+| 关闭 | 模块的停止函数调 `inst.stop` 和撤销函数 |
+
+### 2.6 身份规则在契约里的位置
+
+- **内核只认识一条**：以某人的身份做事要他本人同意，表达成 `Decision` 的 `{ action: "identity.use"; ownerId }`（已有）。提问的 `answerers` 由它算出，不在名单里的人答不了。
+- **`larkApprover` 换掉**：`answerAsk` 里的 `context.larkApprover`（`asks.ts:511`）是“只有这次用飞书身份的成员能批”，改成建提问时用 `decision: { action: "identity.use", ownerId: <成员> }`，内核按 `answerPolicy` 拦。行为一样，内核不再出现飞书。
+- **`grants.ts` 搬走**：`guestUserId = lark:<open_id>`、`ADD_MEMBER` 权限都是飞书的，整份搬进飞书模块的 `identity/`。内核的连接表照旧存，`provider` 是 `lark`。
+- **例外清单留在飞书模块**：第一部分第 5 节表里的每一条，搬完以后都在 `src/adapters/channels/lark/` 下，措辞从“本人”改成“连接的主人”。环节里只剩“请渠道做某事”的调用（比如 `MentionChannel.reply.send`），怎么以谁的身份做由飞书决定。
+- **守卫**：加一条结构测试，`--as user`、`+chat-create`、`+messages-send` 这类 lark-cli 写命令只能出现在 `src/adapters/channels/lark/` 下。今天 `loops/rules/forward.ts` 和 `loops/mentions/mention-reply.ts` 各一处，搬走后清零。
+
+### 2.7 飞书拆三份：一个模块，三个目录
+
+**建议一个模块 `lark`**，目录按三份分：
+
+```text
+src/adapters/channels/lark/
+  module.ts          清单（只引入类型和常量）
+  module/            清单部件：tools.ts、http.ts、access.ts、data.ts、start.ts、hooks.ts（照设计模块的写法）
+  channel/           bot/ cards/ messages/（发送部分） identity/ 里的认人和拉人、session.ts、tools/delivery|invites|history
+  platform/          docs/ knowledge/ doc-events/ meetings/ personal/ lark-messages.ts 的存消息、http/、tools/knowledge|administration
+  identity/          auth/、lark-cli*.ts、identity/ 里的登录和凭据确认、tools/documents、grants.ts（从内核搬来）
+  roles/             kb-scout.md
+```
+
+| 选项 | 好处 | 代价 |
+| --- | --- | --- |
+| **一个模块三个目录（建议）** | 一个开关、一段配置；三份互相调用不用经 `api.ts`；场景 A 只要关一个 | 不能只开平台不开渠道 |
+| 三个模块 | 能单独开关 | 三份互相依赖很重（机器人收消息要存消息、认人要连接、采集要发卡），`requires` 会连成一串，实际也只能一起开；配置段拆三份，现有 `lark.*` 键要迁 |
+
+现在没有“只开飞书平台、不开飞书渠道”的使用者，所以先一个模块。目录分开以后要拆也只是改清单。
+
+**跟着模块开关走的东西**
+
+| 项 | 现在 | 放到清单的哪里 |
+| --- | --- | --- |
+| 工具 28 个 | 内核 `def`，`app/agent-tools.ts` 登记 | 改 `moduleDef("lark")`，登记函数随 `src/app/module-code.ts` 加载；`app/tools/lark.ts` 搬进 `module/tools.ts` 或 `channel/tools/` |
+| 工具分组 4 组 | `src/agents/tool-help.ts:92-95` | 清单 `toolGroups`；`lark_wiki_crawl` 留在 `collect` 组的写法见第四部分；`lark_send` 从 `CORE_TOOLS` 移到清单的 `toolMarks`（要加一种“常驻”标记，或者由角色说明直接列） |
+| 配置段 `lark.*` | 核心 `kernel/config/channels.ts` | 清单 `config: { schema, section }`，`moduleConfig(app, "lark", schema)` 读；过渡期见 2.8 节 |
+| 权限项 | 飞书没有自己的权限项，路由用 `settings.channels.view`、`settings.knowledge.view` 和 `owner` | 不新增；路由规则随 `routes.rules` 走 |
+| 接口 | `app/http/lark.ts`、`channel`/`platform` 下的 `http/capture.ts`；规则在 `kernel/identity/routes.ts`、`routes/knowledge.ts` | 清单 `routes.register` 和 `routes.rules`；旧地址照写进 `legacy` |
+| 命令行 | `app/cli/lark.ts` | 清单 `cli` |
+| 安装向导 | `app/setup/channels.ts` 的飞书部分 | 先留在组装层，按 `moduleEnabled("lark")` 隐藏（清单没有向导字段，第四部分） |
+| 角色 | `kb-scout` 在 `role-catalog.ts:54` | 清单 `roles`；`gatekeeper`、`guest` 留在 `loops/chat`（访客是对话环节的角色，飞书只是唯一的入口） |
+| 运行种类 | `guest`、`lark-command`、`lark-resource-parse`、`curate` 在 `kernel/agent/jobs.ts` | 清单 `runKinds` |
+| 定时 | 6 种，`main.ts` 登记、`scheduler.ts` 的 `DEFAULTS` | 清单 `schedules` |
+| 启动 | `main.ts` 的机器人、轮询、恢复任务 | 清单 `start({ app, background })` |
+| 拉取 | `kernel/peers/pull.ts:115` 的设备表里有 `lark_cursors`、`lark_meetings`、`lark_meeting_lines`、`lark_doc_subscriptions` | 清单 `pull.device` |
+| 迁移 | 全部 `lark_*` 表在核心迁移链 | 不动（第 12 节第 9 条）；新表走模块自己的链 |
+| 多设备命令 | `kernel/peers/peer-exec.ts` 的 `lark-*` 固定命令 | 新扩展点 `peerCommands`（仍是固定清单加参数校验，只是由模块声明） |
+| 登录方式 | `login.ts:12` 副作用引入 | `start()` 里 `registerLoginProvider`；`providers.ts` 的 `connectable` 不再写死 `"lark"` |
+| 飞书的功能和权限名 | `kernel/identity/features.ts` 的 `LARK_*` | 用已有的 `overrideFeatures("lark", …)`（`features.ts:103`）由模块登记；能不能覆盖全部用法没确认（第四部分） |
+| 有人找你的飞书渠道 | `jobs.ts:58` 副作用引入 | `start()` 里 `registerMentionChannel` |
+
+Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只有配置段和 `start()`。缺省都开着，是否真启动仍看各自的 `enabled`，和今天一样。
+
+### 2.8 配置段怎么移出核心
+
+`lark.*` 在核心配置结构里，43 个渠道外文件读它。一次移走会让这些文件都编译不过。分两步：
+
+1. **过渡期**：`lark` 键留在核心 `configSchema`，模块清单的 `config.section` 指向同一个分区。关着模块时设置页不显示、接口改它返回 400（第 1 期 M4 已有的语义）。业务层的读法随各批替换搬进飞书模块或换成扩展点。
+2. **最后一步**：业务层不再读 `app.config.lark` 以后（用 `grep` 和一条结构测试确认），把 schema 从 `kernel/config/channels.ts` 移到模块，`Config` 类型里没有 `lark`。`config.json` 里的值原样留着，核心解析时保留模块顶层键（M4 已做到）。
+
+场景 A 的“启动不读飞书配置”到第二步才算做到。第一步时关着模块，核心解析会给 `lark` 填缺省值，但没有代码去读。
+
+### 2.9 业务层怎么去掉直连
+
+按第一部分 1.1 节的类别。“办法”四种：**契约**（换成 `sendTo` / `reach` / 实例能力）、**事件**（`channel-events`）、**扩展点**（环节声明，飞书模块登记）、**搬家**（这段代码本来就该在飞书模块或环节里）。
+
+| 类别 | 文件数 | 办法 | 具体 | 能机械替换 |
+| --- | ---: | --- | --- | --- |
+| 发文本 | 14 | 契约；两处搬家 | `sendLark` / `deliverLark` → `sendTo`；`withBot(botOfChannel(ch), …)` 由地址里的实例 id 代替。`forward.ts` 建群、`mention-reply.ts` 带署名回复搬进飞书 | 高：12 个是一对一替换 |
+| 发或改卡片 | 17 | 改成提问 + 飞书渲染器；通知卡搬家 | 2.4 节的三步；`item-notification.ts` 整份搬；`member-run-ai.ts` 的登录卡、`credential-confirm.ts` 的凭据卡改成提问或通知 | 低：每种卡要重写发卡处 |
+| 收卡片回答 | 7 | 同上 | `recordInteraction` 删掉，回调走 `answerAsk` | 低 |
+| 文件或图片 | 6 | 搬家；契约 | 组装层和 `peer-exec` 随模块走；`lark-resource-parse` 进清单 `runKinds`；截图上卡随通知卡搬 | 高 |
+| 表情 | 7 | 契约 + 扩展点 | 通知闸门用 `readState` / `reactionsBy`；运行反馈（`profile-jobs.ts`、`profiles.ts`、`gaps.ts`）用新扩展点 `runFeedback`（`ofRun(app, runId)`、`stats(app, userId, since)`），飞书登记今天 `lark-feedback.ts` 的实现 | 中 |
+| 话题 | 1 | 契约 | `openLarkTopic` → `inst.openTopic` | 高 |
+| 认人 | 13 | 契约 | `larkOwnerOpenId` / `ownerOpenId` 找本人私聊 → `reach(app, userId)`；`resolveMention` 处理 `@名字` → 由 `send` 负责（飞书已经在 `setMentionResolver` 里统一做）；`ownerOpenId` 用来判断“这条是本人发的”的（`rules/context.ts`、`fast.ts`）随读历史搬家 | 中：找私聊的高，判断发送人的跟着读历史走 |
+| 群成员或群信息 | 11 | 契约；扩展点 | `is_in_chat`、`groupName` → `inst.chat(chatId)`；关注用的 `seedContext`、规则的 `chatBots` 是飞书特有，放进环节声明的扩展点（下面） | 中 |
+| 拉人建群 | 5 | 扩展点 | 规则动作 `invite-bot`、`forward` 的“回到触发会话（私聊）”、`capture`、`meeting-bot` 由规则声明 `ruleActions` 扩展点，飞书登记执行函数；跟进的 `botAddFailure` 随发送一起由渠道报错 | 中 |
+| 读消息历史和已读 | 12 | 搬家；契约 | `rules/context.ts` 的 `fromCli`、`rules/fast.ts`（本人搜索的每分钟检查）搬进飞书，规则声明 `ruleContext` 扩展点取“话题里说过什么”；`work-state-job.ts` 的 `messageText` 换成读材料行；`citations.ts` 补消息位置搬进飞书，内核经扩展点 `citationPositions` 调；已读走 `readState` | 中 |
+| 平台 | 12 | 扩展点；搬家 | `context/sources/import.ts` → 新扩展点 `sourceImporters`（`match(url)`、`import(app, url, opts)`）；规则的文档、会议触发走 `channel-events`；`kernel/identity/http.ts` 的 `docCaptureOf` 是个人设置里的飞书文档过滤，接口搬进模块路由；`jobs.ts` 的 `readsSince` 经 `brief` 的参数传入（已经是注入的写法）改由模块登记 | 中 |
+| 身份和 lark-cli | 14 | 扩展点；搬家 | 沙箱挂 lark-cli（`command-executor.ts`、`command-mounts.ts`）→ 扩展点 `commandMounts`；`command-trouble.ts` 的 `ownerLoginGone` → 扩展点 `loginTroubles`；登录方式在 `start()` 登记；组装层随模块 | 高 |
+| 机器人身份 | 13 | 契约 | `withBot` 由实例自己带；`larkBotInfo` 判断“能不能推”（`notifier.ts` 的 `larkReachable`）→ `reach`；成员助手开机器人（`loops/chat/assistants.ts`）是飞书特有，搬进模块，对话环节经扩展点 `assistantChannels` 列出 | 中 |
+| 配置和安装向导 | 6 | 搬家 | `rules/permissions.ts` 的飞书检查 → 扩展点 `permissionChecks`；`visibility.ts` 的 `feishuBase` 随文档权限搬进模块；向导见 2.7 节 | 高 |
+| 进度和思考气泡 | 3 | 契约；事件 | 回复进度 → `inst.progress`；编码进度卡今天已由飞书 `registerCodeProgress(app)` 监听运行事件，`code.ts:116` 的直接调用改成发 `app.events` 事件 | 高 |
+| 访客 | 6 | 扩展点 | `guestSpaces`、`emptyGuestSpace` 是空间逻辑，搬进 `loops/chat`，读的配置 `lark.guests.spaces` 经扩展点 `guestPolicy` 由飞书给；`guest` 运行进清单；跟进的 `takeSituationGuestAsk`、`answersHumanGroupAsk` 同一个扩展点 | 中 |
+| 关注和群聊采集 | 10 | 搬家（两个方向） | `prefilterBatch`、`watchBatchLimit` 是关注环节的逻辑，从 `lark-watch.ts` 搬回 `loops/intake`；`watchChat`、`captureChatNow` 是飞书采集，环节经扩展点 `watchChannels`（照 `MentionChannel` 的写法，由 `loops/intake` 声明）调 | 中 |
+| 其它 | 5 | 契约；搬家 | `larkScope`、`groupReplyNote` → `inst.thread`；私聊指令、`lark-mentions` 登记进 `start()`；工具登记随模块 | 高 |
+
+**扩展点放在哪**：照第 1 期的做法，类型用 `declare module` 写在走它的路径旁边（规则的在 `src/loops/rules/extension-points.ts`，关注的在 `src/loops/intake/extension-points.ts`，内核的在 `src/kernel/channels/` 下）。飞书模块登记处理者时要引入这些类型：环节声明的扩展点被适配引入，在分层规则里算“适配引入环节”。这一点要本人定（第四部分），建议把“适配可以引入它实现的扩展点的类型文件”写进分层规则。
+
+**机械替换的比例**（按文件，64 个）：
+
+| 程度 | 文件数 | 占比 | 是哪些 |
+| --- | ---: | ---: | --- |
+| 一对一替换或整段搬家 | 约 29 | 45% | 组装层 5 个、`peer-exec`、`command-*` 4 个、`login.ts`、`runs.ts`、`notifier.ts`、`citations.ts`、`identity/http.ts`、`visibility.ts`、`code.ts`、`front-separate.ts`、`failure.ts`、`reconcile.ts`、`listen-member.ts`、`listen-http.ts`、`to-listen.ts`、`demos.ts`、`situations/tools.ts`、`work-state-job.ts`、`import.ts` |
+| 要新扩展点、调用处小改 | 约 20 | 30% | 规则 5 个（`actions`、`forward`、`engine`、`context`、`fast`、`permissions` 里的一部分）、关注 3 个、访客 4 个、反馈 3 个、`notify-gate`、`notify-read`、`jobs.ts`、`sessions.ts`、`assistants.ts`、`commands.ts`、两个豆包文件 |
+| 卡片改提问，要逐个重写 | 约 15 | 25% | `script`、`probes`、`first-look`、`mention-reply`、`mention-card`、`watch-trial`、`meeting-answers`、`listen-meetings`、`long-task-card`、`supervisor-report`、`command-gate`、`credential-confirm`、`member-run-ai`、`item-notification`（搬家但要换入口）、`escalations` |
+
+### 2.10 Telegram 做第二个实现
+
+**算检验了契约**（必须做）：
+
+| 能力 | 做法 | 用哪条测试证明 |
+| --- | --- | --- |
+| 收发文本、认人、绑主人提示 | 改走 `registerChannel` + `receiveMessage`，行为和今天一样 | 新写 `test/adapters/channels/telegram/telegram.test.ts`，假的 Bot API（拦 `fetch`） |
+| 提问卡 | `asks.show`：标题 + 正文 + `inline_keyboard`，`callback_data` 写 `a:<askId>:<序号>`；审批两个按钮；带表单的退成链接 | 同上：点按钮 → `answerAsk` → 卡被改成“已回答” |
+| 改卡 | `revised` / `closed` 用 `editMessageText` + 去掉按钮；通知的 `replaces` 改原消息 | 同上 |
+| 话题 | 地址的 `topicId` ↔ `message_thread_id` | 同上 |
+| 退化 | 没有 `members`、`readState`：通知闸门照推、按名单的功能报不可用 | 同上 |
+| 回调必须应答 | 每个 `callback_query` 都 `answerCallbackQuery`，失败也应答 | 同上 |
+
+**可以不做**：文件上传、表情（发和读）、进度消息、读历史、建群、群成员、MarkdownV2 格式（先发纯文本，`plainCitations` 已经能去掉内部引用）。`getUpdates` 的 `allowed_updates` 加上 `callback_query`。
+
+**插件渠道**同一波并进契约（`registerPluginChannel` 改成建一个只有 `send` / `direct` / `owner` 的实例），`PluginChannel` 类型和插件 SDK 不变。OneBot 同样改走 `registerChannel`，群消息写材料的逻辑留在它自己的文件里。
+
+### 2.11 飞书特有的能力留作扩展
+
+| 能力 | 留在哪 | 怎么接到宿主 |
+| --- | --- | --- |
+| 审批卡、命令审批卡的样式（“本次运行一律批准”、橙色头） | `cards/renderers/` 下按 handler 的渲染器 | 宿主只建提问；渲染器查表 |
+| 多机器人（`lark.bots`、接力 `botRelay`、成员助手） | `channel/bot/lark-bots.ts` | 每个机器人登记一个实例（`lark:<bot>`），宿主当成不同实例 |
+| 消息快捷操作（把一条消息交给 omem） | `bot/lark-message-action.ts` | 收到后调宿主的建会话、建事项等已有入口 |
+| 会议（入会、会中回答、转写） | `platform/meetings/`、`lark-meetings.ts` | 会议事件走 `channel-events`；入会卡、代答卡改成提问 + 渲染器 |
+| 只给一个人看的卡（ephemeral） | 渲染器自己决定 | — |
+| 建群、拉人、以本人身份写 | `identity/lark-invite.ts`、`forward` 建群、带署名回复 | 规则的 `ruleActions`、有人找你的 `MentionChannel.reply` |
+| 访客把关 | `channel/bot/lark-guest.ts` | `guest` 运行种类、`guestPolicy` 扩展点 |
+| 网页应用侧栏打开（`lark.webApp`） | 飞书渲染器写按钮链接时自己换成 AppLink | 内核的 `uiLink` 只给网页地址；`larkAppLink` 从 `asks.ts` 搬走 |
+| 思考气泡 | `cards/lark-cot.ts`、`lark-agent-cot.ts` | 作为 `progress` 的飞书实现 |
+
+### 2.12 复用了什么、新加了什么
+
+| 契约项 | 复用 | 为什么不能直接复用 / 新加的理由 |
+| --- | --- | --- |
+| 渠道实例 | 插件渠道的 `send(to, text)`、`maxLength`、`owner`、宿主替它接四处（`catalog/channels.ts`） | `PluginChannel` 只有文本，按插件 id 前缀命名；契约要能力声明、提问、改消息。插件 SDK 的类型不动，宿主内部把它转成实例 |
+| 提问卡 | `Ask`、`AskUi`、`addAskSink`、`answerAsk`、`askText`、`uiLink` | 只加 `context.deliverTo`。没有复用 `Notifier.ask` 的 `OutAsk`：它是给进程外插件的扁平投递格式（没有 `ui.head`、`actions`），宿主侧用 `Ask` 更全 |
+| 通知 | `Notification`、`addNotificationSink`、`setPushChannel` | 不变；`registerChannel` 替实例接 |
+| 进程插件出口 `Notifier` | 不动 | 它是“发到外部系统、答案回来”的单向出口，有可靠投递队列；渠道实例要会话和收消息。两者并存：一个用户可以同时有飞书私聊和一个出口 |
+| 认人 | `resolveIdentity`、`identities` 表、`registerChannelOwner` | `configuredOwner` 改成只看登记的 `owner()`，删掉按渠道名的三行 |
+| 回复认领 | `replyClaims` 扩展点 | 不变，`receiveMessage` 也调它 |
+| 有人找你 | `MentionChannel` | 不变；回复实现搬进飞书 |
+| 模块清单 | `runKinds`、`schedules`、`routes`、`config`、`roles`、`toolGroups`、`pull`、`start`、`cli`、`extends` | 不加清单字段。多设备命令、沙箱挂载、来源导入、规则动作都做成扩展点，不进清单 |
+| 平台包 | 不用 | 飞书文档、知识库的读取量大（`docs/` + `knowledge/` 约 4,000 行），搬到 `registerPlatform` 的读取器不是第 5 期的目标；只加 `sourceImporters` 让材料导入不再直接引入飞书 |
+| 连接 | `registerLoginProvider`、`connections.ts`、`overrideFeatures` | 飞书登录改由模块登记；本人的 lark-cli 仍在连接之外 |
