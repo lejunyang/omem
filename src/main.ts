@@ -39,7 +39,7 @@ registerScheduleKind("repo-sync", (app) => void import("./sources/code-index.ts"
 registerScheduleKind("memory-review", (app) => scheduleMemoryReview(app));
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
 registerScheduleKind("wiki-resolve", (app) => void import("./wiki/verify.ts").then((m) => m.resolveNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间处理 Wiki 未决问题失败：${(e as Error).message}`); }));
-registerScheduleKind("digest", (app) => import("./agents/digest.ts").then((m) => m.tickDigestJobs(app)));
+registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").then((m) => m.tickDigestJobs(app)));
 registerScheduleKind("memory-organize", (app) => scheduleMemoryOrganize(app));
 registerScheduleKind("item-sweep", (app) => {
   void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
@@ -51,14 +51,14 @@ registerScheduleKind("miss-scout", app => void import("./wiki/distill.ts").then(
   m.queueLeads(app, true);
   await m.scheduleScout(app, Date.now(), { only: "miss-scout", force: true });
 }).catch(e => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 没搜到问题的核查排队失败", e); }));
-registerScheduleKind("learning-digest", (app) => void import("./insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`); }));
+registerScheduleKind("learning-digest", (app) => void import("./loops/insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`); }));
 registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项清点失败：", e.message); }));
 registerScheduleKind("profile-review", (app) => {
-  const reviews = import("./agents/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
+  const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
   void import("./agents/proposals.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
   // People's own skills worth offering to the team (agents/skill-promote.ts): told once each.
-  void import("./agents/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
+  void import("./context/skills/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
   return reviews;
 });
 // Nightly replay, after the profile reviews (agents/replay.ts); nothing runs until replay-judge has an AI.
@@ -163,7 +163,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   const { seedBuiltinSkills } = await import("./agents/specs.ts");
   const { packageRoot } = await import("./setup.ts");
   seedBuiltinSkills(app, packageRoot());
-  (await import("./agents/rule-packs.ts")).seedBundledTaskRules(app, packageRoot());
+  (await import("./context/skills/rule-packs.ts")).seedBundledTaskRules(app, packageRoot());
   const { seedBuiltinFlows } = await import("./flows/definitions.ts");
   seedBuiltinFlows(app, packageRoot());
   const { attachFlows } = await import("./flows/engine.ts");
@@ -319,11 +319,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       let last = 0;
       const tick = () => {
         // Skills that arrived or changed go to the skill organizer once they settle (agentSkills.autoOrganize).
-        import("./agents/agent-skills.ts").then((m) => m.scheduleSkillOrganize(app)).catch((e) => console.warn("[omem] 安排整理技能分组失败：", e.message));
+        import("./context/skills/agent-skills.ts").then((m) => m.scheduleSkillOrganize(app)).catch((e) => console.warn("[omem] 安排整理技能分组失败：", e.message));
         const every = app.config.agentSkills.everyMinutes * 60_000;
         if (!app.config.agentSkills.takeOver || Date.now() - last < every - 5_000) return;
         last = Date.now();
-        import("./agents/agent-skills.ts").then((m) => m.tickAgentSkills(app)).catch((e) => console.warn("[omem] 收取 Agent 自带的技能失败：", e.message));
+        import("./context/skills/agent-skills.ts").then((m) => m.tickAgentSkills(app)).catch((e) => console.warn("[omem] 收取 Agent 自带的技能失败：", e.message));
       };
       setTimeout(tick, 15_000).unref();
       setInterval(tick, 60_000).unref();

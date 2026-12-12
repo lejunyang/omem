@@ -12,7 +12,7 @@ import { followLinks, followOfRun } from "./evolution-follow.ts";
 import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, shareWhere, type ProposalKind, type SkillShare } from "./proposals.ts";
 import { loadRole } from "./runner.ts";
 import { findAgentSpec, findSkill } from "./specs.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 /**
  * 进化: every way omem changes how it works from what it saw — in one list, whatever table the

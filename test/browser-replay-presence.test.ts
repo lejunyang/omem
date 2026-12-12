@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { currentRules, saveOperationRules } from "../src/agents/operation-policy.ts";
 import { saveSkill } from "../src/agents/specs.ts";
-import type { ToolContext } from "../src/agents/tools.ts";
+import type { ToolContext } from "../src/kernel/tools/context.ts";
 import type { OperationRule } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";

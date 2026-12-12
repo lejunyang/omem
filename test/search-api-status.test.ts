@@ -10,7 +10,7 @@ import { upsertSource } from "../src/sources/store.ts";
 import { embedPending, resetEmbedder, EMBEDDING_TEST_TEXT } from "../src/search/embeddings.ts";
 import { RERANK_TEST_QUERY, RERANK_TEST_DOCUMENTS, setRerankerForTests } from "../src/search/rerank.ts";
 import { configSchema, loadConfig, saveConfig } from "../src/core/config.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { all, run } from "../src/core/db.ts";
 

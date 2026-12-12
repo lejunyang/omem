@@ -19,7 +19,7 @@ import { BROWSER_STEPS_FILE, validateBrowserSteps, type BrowserSteps } from "../
 import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 import { cancelAsk, conversationOfRun, createAsk, lapseAsk, registerAskHandler, reviseAsk, uiLink } from "./asks.ts";
 import { closeRevised, followedFor } from "./evolution-follow.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { contentVersion, recordChoice } from "../items/choices.ts";
 
 export const BEHAVIOR_CHANGE = "behavior-change";
@@ -719,7 +719,7 @@ async function restore(app: App, { target, files }: Change) {
     }
     reconcileSkillBrowserRules(app, target.id, data);
   }
-  if (target.kind === "skill-groups") (await import("./agent-skills.ts")).refreshAgentEntries(app);
+  if (target.kind === "skill-groups") (await import("../context/skills/agent-skills.ts")).refreshAgentEntries(app);
 }
 
 registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {

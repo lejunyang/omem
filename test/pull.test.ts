@@ -9,7 +9,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal } from "../src/core/pull.ts";
 import { createSpace, ensurePersonalSpace, getSpace } from "../src/core/spaces.ts";
 import { upsertItem } from "../src/items/store.ts";
-import { remember, supersede } from "../src/memory/store.ts";
+import { remember, supersede } from "../src/context/memory/store.ts";
 import { search } from "../src/search/search.ts";
 import { appendToSource, upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";

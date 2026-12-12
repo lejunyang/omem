@@ -2,7 +2,7 @@ import { openSqliteFile, sqliteOne, all } from "./core/db.ts";
 import type { App } from "./core/app.ts";
 import { json } from "./core/util.ts";
 import { upsertItem } from "./items/store.ts";
-import { remember } from "./memory/store.ts";
+import { remember } from "./context/memory/store.ts";
 import { upsertSource, type SourceKind } from "./sources/store.ts";
 
 /**

@@ -4,7 +4,7 @@
  * (`/api/browser/bridge`, a `read` task with `probe`), and answers the tree and a screenshot of the
  * visible part. Logins and real data are the owner's own.
  */
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { compMatchers, type CollectOptions } from "./probe/collect.ts";
 import { ProbeError, probeFromResult } from "./probe-server.ts";
 import type { Probe, Spec } from "./types.ts";

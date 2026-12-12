@@ -6,7 +6,7 @@ import { keyedHome } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { listAgentSpecs } from "./specs.ts";
-import { personalSkillsDir } from "./personal-skills.ts";
+import { personalSkillsDir } from "../context/skills/personal-skills.ts";
 import { OWNER } from "../core/users.ts";
 import { listRoleStates } from "./builtin-roles.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";

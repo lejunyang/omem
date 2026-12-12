@@ -5,7 +5,7 @@ import { runCommand } from "../src/agents/commands.ts";
 import { createThread, getThread } from "../src/agents/threads.ts";
 import { runClass } from "../src/agents/run-classes.ts";
 import { isSearchAnswer } from "../src/search/search-log.ts";
-import { recallPurpose } from "../src/memory/recall-stats.ts";
+import { recallPurpose } from "../src/context/memory/recall-stats.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

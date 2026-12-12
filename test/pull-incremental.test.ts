@@ -12,7 +12,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { importText } from "../src/sources/import.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
 import { moveSource } from "../src/sources/archive.ts";

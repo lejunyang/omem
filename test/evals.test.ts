@@ -18,7 +18,7 @@ import { evalRetrieval } from "../src/evals/retrieval.ts";
 import { compareConfigs, evalTools, getEval, NEVER, parseConfig, scoringPoints } from "../src/evals/run.ts";
 import { canonical, commandKey, HEAD_KEEP, LIVE_TOOLS, NO_DATA, parseTape, plainCommand, readTape, recordCommand, recordTool, sweepTapes, tapeFromEvents, tapePath, TapeReplay, toolKey, type TapeEntry } from "../src/evals/tape.ts";
 import { answerMessageIds, previewCase } from "../src/evals/turns.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { deleteSource, upsertSource } from "../src/sources/store.ts";
 import { deletePage, writePage } from "../src/wiki/store.ts";

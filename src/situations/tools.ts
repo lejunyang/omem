@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { getRun, runUser } from "../agents/runs.ts";
 import { findThread } from "../agents/threads.ts";
 import { all, one, withinTx } from "../core/db.ts";

@@ -10,7 +10,8 @@ import { OWNER } from "../core/users.ts";
 import { commandDeclarations, protectedCommandLabels } from "./credential-registry.ts";
 import { executableName } from "./operation-policy.ts";
 import { under } from "./own-sandbox.ts";
-import { onToolTokenRevoked, type ToolContext } from "./tools.ts";
+import { onToolTokenRevoked } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 const STDOUT_LIMIT = 40_000;
 const STDERR_LIMIT = 10_000;

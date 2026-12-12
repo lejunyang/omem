@@ -6,7 +6,7 @@ import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import "../src/agents/jobs.ts";
 import { __testHandlers, createRun, getRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/items/store.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { one, run } from "../src/core/db.ts";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";

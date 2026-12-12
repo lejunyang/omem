@@ -18,7 +18,7 @@ import { vectorIndex } from "../search/vectors.ts";
 import { searchLatency } from "../search/trace.ts";
 import { readProcessStats } from "../search/read-process.ts";
 import { spawnerStats } from "./spawner.ts";
-import { insights, insightFilters } from "../insights/insights.ts";
+import { insights, insightFilters } from "../loops/insights/insights.ts";
 
 /**
  * What another device may ask this instance to do (`POST /api/peer/exec`, owner only):
@@ -695,7 +695,7 @@ export const peerCommands: Record<string, Command> = {
     description: "存量整理任务的进度（分级 / 精读，每个任务做了多少、当前批次）",
     schema: z.object({ all: z.boolean().default(false) }),
     run: async (app, a) => {
-      const d = await import("../agents/digest.ts");
+      const d = await import("../context/memory/digest.ts");
       return d.digestStatusText(app, d.listDigestJobs(app, { all: a.all }));
     },
   },
@@ -716,12 +716,12 @@ export const peerCommands: Record<string, Command> = {
   "memories-stats": {
     description: "按模型的记忆质量统计",
     schema: z.object({ days: z.number().int().min(1).max(365).default(30) }),
-    run: async (app, a) => (await import("../memory/quality.ts")).memoryQualityStats(app, a.days),
+    run: async (app, a) => (await import("../context/memory/quality.ts")).memoryQualityStats(app, a.days),
   },
   rejections: {
     description: "最近被写入检查拒绝的记忆",
     schema: z.object({ limit: z.number().int().min(1).max(200).default(30) }),
-    run: async (app, a) => (await import("../memory/quality.ts")).recentRejections(app, a.limit),
+    run: async (app, a) => (await import("../context/memory/quality.ts")).recentRejections(app, a.limit),
   },
   runs: {
     description: "最近的运行",

@@ -53,7 +53,7 @@ const probes: Record<string, Probe> = {
   // settings is jsonb: the condition reads its compact text, in the index as in the query.
   spaces_with_skills: { from: "src/agents/specs.ts", whole: true,
     sql: `select id, settings from spaces where instr(settings, '"skills"') > 0`, params: [] },
-  spaces_with_mock_sites: { from: "src/mocks/sites.ts", whole: true,
+  spaces_with_mock_sites: { from: "src/loops/mocks/sites.ts", whole: true,
     sql: `select s.id space, rule.value->>'repo' repo
          from spaces s indexed by spaces_with_mock_sites, json_each(s.settings,'$.sites') rule
          where json_type(s.settings,'$.sites')='array' and s.kind!='worktree'`, params: [] },
@@ -128,7 +128,7 @@ const probes: Record<string, Probe> = {
     sql: "select id from runs where json_extract(input, '$.itemId') = ?", params: ["i1"] },
   runs_work_conversation: { from: "src/agents/agent-work.ts",
     sql: "select output from runs where json_extract(output,'$.agentWork.workConversationId') = ? and json_extract(output,'$.agentWork.askRunId') = id order by created_at desc limit 1", params: ["c1"] },
-  runs_insights: { from: "src/insights/pairing.ts",
+  runs_insights: { from: "src/loops/insights/pairing.ts",
     sql: "select id,json_extract(output,'$.pairing.double') double_info from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'", params: ["2026-12-01", "2026-12-09"] },
   runs_continue_from: { from: "src/agents/ask-expiry.ts",
     sql: "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?)", params: ["r1", "r1"], with: ["runs_pkey"] },

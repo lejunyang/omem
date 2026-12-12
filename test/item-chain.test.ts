@@ -4,7 +4,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
-import { createDesign, submitRevision } from "../src/designs/store.ts";
+import { createDesign, submitRevision } from "../src/loops/designs/store.ts";
 import { CHAIN_MAX, itemChain } from "../src/items/chain.ts";
 import { addLocalMaterials } from "../src/items/materials.ts";
 import { setParent } from "../src/items/parent.ts";

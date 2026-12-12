@@ -16,7 +16,7 @@ import { rememberReport } from "./command-learning.ts";
 import { addRunEvent, getRun } from "./runs.ts";
 import { credentialMethod } from "./credential-registry.ts";
 import type { App } from "../core/app.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 export const LOGIN_KINDS = { no_login: "unauthenticated", expired: "expired", denied: "denied" } as const;
 export const KIND_TEXT = { unauthenticated: "没登录", expired: "登录过期", denied: "没有权限" } as const;

@@ -1,5 +1,5 @@
 import type { PluginObject, PluginObjectAction } from "./types.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 /** Both in-process definitions and IPC proxies use this registry. */
 export type RegisteredObject = Omit<PluginObject, "match"> & { plugin: string; match(url: string): string | null | Promise<string | null> };

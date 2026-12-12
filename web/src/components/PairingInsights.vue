@@ -9,7 +9,7 @@ import ShareChart from "./charts/ShareChart.vue";
 import { CHECK_ITEMS, DOUBLE_REASON, PAIR_STATES, loadPairDisplay, pairDisplay, type DoubleReason, type PairState } from "../lib/pairing";
 
 /**
- * 数据 → omem 自己 → 回答 → Pair (`GET /api/insights/pairing`, src/insights/pairing.ts; only the owner):
+ * 数据 → omem 自己 → 回答 → Pair (`GET /api/insights/pairing`, src/loops/insights/pairing.ts; only the owner):
  * one part per kind. 帮查: rounds with and without it, what became of its notes, the wait of 查完再发.
  * 交卷检查: pass rate, which items had gaps, how often the answer changed. 盯着: looks, verdicts, the
  * owner's choices, skipped looks. 双答: merges, conflicts, what was left to the owner, fallbacks. Every part

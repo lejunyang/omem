@@ -10,7 +10,7 @@ import { checkedOutAt, identity } from "./code-branch.ts";
 import { checkCommandOf, repositoryCommand, worktreesOf, type Check } from "./code.ts";
 import { addRunEvent, getRun, setRunOutput, type Run } from "./runs.ts";
 import { findThread } from "./threads.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 
 export type ImproveGoal = {

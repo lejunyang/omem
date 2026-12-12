@@ -3,7 +3,7 @@ import { all, one } from "../core/db.ts";
 import type { AcpHandle } from "./acp.ts";
 import { addRunEvent, setRunOutput, stopRequested } from "./runs.ts";
 import { findThread } from "./threads.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 // Warn before the five-minute wait common in long turns; checks after that can be less frequent.
 export const SAY_FIRST_MS = 4 * 60_000;

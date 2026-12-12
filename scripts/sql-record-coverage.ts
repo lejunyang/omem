@@ -35,15 +35,16 @@ export function rankTests(root: string, points: SqlEntry[]): TestReach[] {
   };
   const counts = new Map<string, number>();
   for (const point of points) counts.set(resolve(root, point.file), (counts.get(resolve(root, point.file)) ?? 0) + 1);
-  return readdirSync(join(root, "test")).filter(name => name.endsWith(".test.ts")).map(name => {
-    const file = join(root, "test", name), direct = imports(file), reached = new Set<string>();
+  const tests = readdirSync(join(root, "test"), { recursive: true, withFileTypes: true });
+  return tests.filter(entry => entry.isFile() && entry.name.endsWith(".test.ts")).map(entry => {
+    const file = join(entry.parentPath, entry.name), direct = imports(file), reached = new Set<string>();
     const visit = (target: string) => {
       if (reached.has(target)) return;
       reached.add(target);
       for (const next of imports(target)) visit(next);
     };
     direct.forEach(visit);
-    return { file: `test/${name}`, direct: direct.reduce((n, f) => n + (counts.get(f) ?? 0), 0),
+    return { file: relative(root, file).replaceAll("\\", "/"), direct: direct.reduce((n, f) => n + (counts.get(f) ?? 0), 0),
       reachable: [...reached].reduce((n, f) => n + (counts.get(f) ?? 0), 0),
       modules: [...reached].filter(f => counts.has(f)).map(f => relative(root, f).replaceAll("\\", "/")).sort() };
   }).sort((a, b) => b.direct - a.direct || b.reachable - a.reachable || a.file.localeCompare(b.file));

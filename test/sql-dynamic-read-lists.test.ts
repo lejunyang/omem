@@ -11,7 +11,7 @@ import { createThread } from "../src/agents/threads.ts";
 import { listTaskTypes } from "../src/agents/task-types.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { researchTasks } from "../src/web/research.ts";
-import { reviewTask } from "../src/agents/profile-jobs.ts";
+import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
 import { search } from "../src/search/search.ts";
 import * as readProcess from "../src/search/read-process.ts";
 import * as textIndex from "../src/search/text-index.ts";

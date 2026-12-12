@@ -24,6 +24,23 @@ it("候选排序沿静态导入和 re-export 走过循环，跳过类型导入�
     expect(ranked[0].modules).toEqual(["src/a.ts", "src/b.ts"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+it("模块里的测试与顶层同名时，按相对路径分别统计并列出它经夹具访问的源码", () => {
+  const root = mkdtempSync(join(tmpdir(), "sql-coverage-"));
+  try {
+    const dir = join(root, "test/loops/studies");
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src/store.ts"), "export const n = 1;");
+    writeFileSync(join(root, "test/store.test.ts"), 'import "../src/store.ts";');
+    writeFileSync(join(dir, "fixture.ts"), 'import "../../../src/store.ts";');
+    writeFileSync(join(dir, "store.test.ts"), 'import "./fixture.ts";');
+    const ranked = rankTests(root, [point("src/store.ts", "select 1")]);
+    expect(ranked).toEqual([
+      { file: "test/store.test.ts", direct: 1, reachable: 1, modules: ["src/store.ts"] },
+      { file: "test/loops/studies/store.test.ts", direct: 0, reachable: 1, modules: ["src/store.ts"] },
+    ]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 it("总覆盖率保留历史分母，骨架估计和位置确认分开", () => {
   const statements = [point("src/a.ts", "select ${…}"), { ...point("src/core/db.ts", "${…}", "migration"), function: "openDb" }];
   const coverage = recordingCoverage({ version: 2, filesScanned: 2, sqlExports: [], functions: { sync: 0, async: 0 }, statements,

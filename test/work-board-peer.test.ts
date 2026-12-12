@@ -11,8 +11,8 @@ import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { importText } from "../src/sources/import.ts";
 import { moveSource } from "../src/sources/archive.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
-import { organizeSkills } from "../src/agents/agent-skills.ts";
-import { listMemories } from "../src/memory/store.ts";
+import { organizeSkills } from "../src/context/skills/agent-skills.ts";
+import { listMemories } from "../src/context/memory/store.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { __testHandlers, getRun, setRunOutput, addRunEvent, startWorker, stopWorker, waitForRun, trackAbort } from "../src/agents/runs.ts";
 import { readBoard, maintainBoards } from "../src/agents/work-board.ts";
@@ -26,8 +26,8 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { refreshWork } from "../src/agents/agent-work.ts";
 import { selectDevice, workCommand, workDevices } from "../src/agents/work-device.ts";
-import { PEER_LOST_MS } from "../src/studies/remote.ts";
-import { MAX_EVIDENCE_FILE } from "../src/studies/remote-host.ts";
+import { PEER_LOST_MS } from "../src/loops/studies/remote.ts";
+import { MAX_EVIDENCE_FILE } from "../src/loops/studies/remote-host.ts";
 
 it("remote 起在对方，用对方的库、只读工具和目录；产物、用量、设备进度回本机",async () => {
   const f = await setup(); importText(f.there,"personal",{title:"设备材料",text:"设备材料：项目 A 的检查安排。"});

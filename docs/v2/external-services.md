@@ -163,7 +163,7 @@ PostgreSQL 上 JSON 列用原生 jsonb，读 JSON 不用再把文本解析一遍
 
 **键的顺序**：jsonb 按键长、再按字节排对象的键，去掉重复键（留最后一个），数字按 numeric 规范化。读回的对象和写进去的顺序可能不同，所以代码里拿读回的 JSON 和新构造的对象比时用 `sameJson`，要稳定文本（哈希、比对）时用 `stableJson`（键排好序）。
 
-**效果**：`test/search-log-insights.test.ts` 的夹具（六万条检索记录、每条 10 个结果），Windows 本机 PostgreSQL 16.16，三次取中位数；本机同时有别的测试在跑，数字偏大。
+**效果**：`test/loops/insights/search-log-insights.test.ts` 的夹具（六万条检索记录、每条 10 个结果），Windows 本机 PostgreSQL 16.16，三次取中位数；本机同时有别的测试在跑，数字偏大。
 
 | 查询 | 改前（text） | 改后（jsonb） | SQLite |
 | --- | ---: | ---: | ---: |
@@ -371,7 +371,7 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | `src/items/requirements.ts:154` | 需求 FTS 映射 |
 | `src/items/store.ts:140` | 新事项事件的引用锚点 |
 | `src/items/update-proposals.ts:37` | 新事项事件的引用锚点 |
-| `src/memory/store.ts:97` | 记忆 FTS 映射 |
+| `src/context/memory/store.ts:97` | 记忆 FTS 映射 |
 | `src/plugins/event-store.ts:30` | 事件序号传给交付记录 |
 | `src/sources/attention.ts:412` | 新标注 id 返回给调用方 |
 | `src/sources/store.ts:198`（句柄）、`:201`（执行） | 片段 id 传给 FTS |
@@ -436,7 +436,7 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 | 捕获路径 | 查实行为 | 处理 |
 | --- | --- | --- |
 | `src/agents/auto-follow.ts:25` / `:32` | withinTx 回调捕获 startLongTask 的 HttpError；设置/业务校验失败时保留原工作方式。SQL 约束错误会重新抛出 | 当前契约保留，SQL 异常整体回滚；以后新增可继续的 SQL 错误必须放到保存点内 |
-| `src/mocks/proposals.ts:148` / `:162` | tx 中捕获纯内存 applyChanges 的 HttpError，转换成 MockConflict 后抛出 | 整体回滚，当前不需要保存点 |
+| `src/loops/mocks/proposals.ts:148` / `:162` | tx 中捕获纯内存 applyChanges 的 HttpError，转换成 MockConflict 后抛出 | 整体回滚，当前不需要保存点 |
 | `src/agents/supervisor-report.ts:416` | 回放中 PG 递归错误后继续执行的段；SQLite 原调用没有失败。继续执行来自离线差分通道，不是应用吞掉 SQL 错误 | 翻译递归收敛后复验；正式驱动错误要抛出，让 tx 回滚，不能重演回放通道的继续策略 |
 | `test/fixtures/sql-pg-diff.fixture.ts` 的故障夹具 | 唯一约束失败被测试捕获，同一事务最后提交 | 显式保存点可恢复语句；不把该测试行为当作应用约定 |
 
