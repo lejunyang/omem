@@ -5,7 +5,7 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { findSpace, getSpace, listSpaces } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";
 import { roleTools } from "../../../kernel/agent/prompt/builtin-roles.ts";
-import { toolAllowed } from "../../../kernel/identity/tools.ts";
+import { memberToolAccess } from "../../../kernel/identity/tools.ts";
 import { HttpError, json, newId, now, sha256 } from "../../../core/util.ts";
 import { createRun, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
@@ -213,9 +213,10 @@ export function ingestReads(app: App, s: { deletedAt?: string | null; spaceId: s
  * ingest role in use has classify_source (an owner's own copy of the role written before it did has
  * not) and the person it reads for may use it.
  */
-export function ingestJudges(app: App, spaceId: string) {
-  if (!roleTools(app, "ingest").tools.includes("classify_source")) return false;
-  return toolAllowed(app, memberOfSpace(app, spaceId) ?? OWNER, "classify_source");
+export function ingestJudges(app: App, spaceId: string, userId = spaceJobUser(app, spaceId)) {
+  if (!userId || !roleTools(app, "ingest").tools.includes("classify_source")) return false;
+  const access = memberToolAccess(app, userId, { spaces: [spaceId], writable: [spaceId] });
+  return !("deniedCapability" in access("classify_source"));
 }
 
 /**
