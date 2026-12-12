@@ -714,13 +714,9 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
   const enqueue = () => {
     let first: ReturnType<typeof createRun> | null = null;
     for (const [space, ids] of groups) {
-      // One waiting run per space takes whatever comes next, however it came (the note only says
-      // where the material is from, kept per source once they differ) and however much: the lane is
-      // serial, so a second waiting run only made the same space wait twice. It reads a batch when it
-      // starts and leaves the rest to the next one (takeIngestBatch). A member's personal space is
-      // read for that member: their items, their notices, their “本人”.
-      const user = memberOfSpace(app, space);
-      let r = queuedIngest(app, space, user);
+      // One waiting run per person and space. Keep each source's note when origins differ.
+      const userId = ingestUser(app, space);
+      let r = queuedIngest(app, space, userId);
       let due = r ? one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", r.id)?.not_before ?? null : null;
       for (const id of ids) {
         const start = startOf.get(id) ?? 1;
@@ -736,7 +732,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
           if (sooner) due = soon;
         } else {
           const notBefore = chats.has(id) && chatBacklogSmall(app, id, start) ? new Date(Date.now() + app.config.ingest.chatWaitMinutes * 60_000).toISOString() : soon;
-          r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, ...(user ? { userId: user } : {}),
+          r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, userId,
             title: "整理新材料（1）", input: { sourceIds: [id], sourceStarts: { [id]: start }, note } });
           due = notBefore;
         }
@@ -779,17 +775,13 @@ function partOf(input: IngestInput, ids: string[]): IngestInput {
   return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, ...(notes ? { sourceNotes: notes } : {}) };
 }
 
-/**
- * The one run waiting to read this space's new material, or null. When there are more (a restart put
- * a cut-off run back in the queue beside the one that had taken what came meanwhile, or a run went
- * back to wait for its AI), the later ones are folded into the oldest: the lane would run that one
- * first anyway. Runs in a member's personal space are that member's, also those queued before it
- * went by whose space it is (user_id empty).
- */
-function queuedIngest(app: App, space: string, user: string | null) {
-  const who = user ?? OWNER;
+/** Automatic capture and old unassigned rows belong to the personal space's user or the instance. */
+const ingestUser = (app: App, space: string) => memberOfSpace(app, space) ?? OWNER;
+
+/** Fold a restarted or delayed batch into the oldest waiting run for the same person and space. */
+function queuedIngest(app: App, space: string, userId: string) {
   const rows = all<{ id: string }>(app.db,
-    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, who, who);
+    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, ingestUser(app, space), userId);
   if (!rows.length) return null;
   const target = getRun(app, rows[0].id);
   if (rows.length === 1) return target;
@@ -810,26 +802,22 @@ function queuedIngest(app: App, space: string, user: string | null) {
 
 /** After a restart: a space whose cut-off run went back to the queue beside a waiting one keeps one. */
 export function foldQueuedIngest(app: App) {
-  const keys = all<{ space_id: string }>(app.db,
-    "select distinct space_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
-  for (const { space_id } of keys) tx(app.db, () => queuedIngest(app, space_id, memberOfSpace(app, space_id)));
+  const keys = all<{ space_id: string; user_id: string | null }>(app.db,
+    "select distinct space_id,user_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
+  for (const { space_id, user_id } of keys) tx(app.db, () => queuedIngest(app, space_id, user_id ?? ingestUser(app, space_id)));
 }
 registerRequeueHook(foldQueuedIngest);
 
-/**
- * When an ingest run starts: whose it is (a member's personal space is read for that member, also
- * when the run was queued before that was recorded), and the first INGEST_BATCH sources of what it
- * took while it waited. The rest goes ahead of anything newer in the space's waiting run (made when
- * there is none), which the lane starts once this one ends: nothing is dropped, and the space still
- * has one run waiting.
- */
+/** Take the first batch. Leftovers precede any newer material for this person. */
 function takeIngestBatch(ctx: RunContext): IngestInput {
   const app = ctx.app, id = ctx.run.id, space = ctx.run.spaceId!;
   return tx(app.db, () => {
-    const user = memberOfSpace(app, space);
-    if (user && one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id !== user) {
-      const scope = scopeFor(app, user, null);
-      run(app.db, "update runs set user_id = ?, scope = ? where id = ?", user, scope === null ? null : JSON.stringify(scope), id);
+    const recorded = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)!.user_id;
+    const userId = recorded ?? (ctx.run.parentId ? runUser(app, ctx.run.parentId) : ingestUser(app, space));
+    requirePerm(app, userId, "space.read", space);
+    if (recorded === null) {
+      const scope = scopeFor(app, userId, Array.isArray(ctx.run.input.spaces) ? ctx.run.input.spaces as string[] : null);
+      run(app.db, "update runs set user_id = ?, scope = ? where id = ?", userId, scope === null ? null : JSON.stringify(scope), id);
     }
     const input = getRun(app, id).input as IngestInput;
     const ids = input.sourceIds ?? [];
@@ -840,13 +828,13 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
     // What it works on is what it reads now (run-scope.ts).
     run(app.db, "delete from run_scope where run_id = ? and via = 'input'", id);
     recordRunStart(app, id);
-    const waiting = queuedIngest(app, space, user);
+    const waiting = queuedIngest(app, space, userId);
     if (waiting) {
       const starts = waiting.input.sourceStarts as Record<string, number> | undefined;
       for (const s of waiting.input.sourceIds as string[]) rest = addToBatch(rest, s, starts?.[s] ?? 1, noteOf(waiting.input, s));
       updateQueuedRun(app, waiting.id, { input: rest, title: ingestTitle(rest), notBefore: now() });
     } else {
-      createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore: now(), ...(user ? { userId: user } : {}), title: ingestTitle(rest), input: rest });
+      createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore: now(), userId, title: ingestTitle(rest), input: rest });
     }
     ctx.event("status", { text: `这一批读前 ${INGEST_BATCH} 份，其余 ${ids.length - INGEST_BATCH} 份留给这个空间的下一批` });
     return readOnce(ctx, mine);
@@ -1099,7 +1087,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {
-      kind: "ingest-shadow",
+      kind: "ingest-shadow", userId: user,
       spaceId: ctx.run.spaceId!,
       title: `对比：${c.profile}${c.model ? ` · ${c.model}` : ""}${c.effort ? ` · ${c.effort}` : ""}`,
       input: { task, profile: c.profile, model: c.model, effort: c.effort },
@@ -1152,6 +1140,7 @@ async function knownNearMaterial(app: App, spaceId: string, sourceIds: string[],
 }
 
 registerHandler("ingest-shadow", async (ctx) => {
+  requirePerm(ctx.app, runUser(ctx.app, ctx.run.id), "space.read", ctx.run.spaceId);
   const { task, profile, model, effort } = ctx.run.input as { task: string; profile: string; model?: string; effort?: string };
   const r = await runRole(ctx.app, {
     role: "ingest",
@@ -1432,38 +1421,40 @@ export async function sweepItems(app: App) {
   const out: { expired: string[]; settle: string | null; members?: Record<string, string> } = { expired, settle: null };
   for (const userId of people) {
     if (one(app.db, "select 1 from runs where kind = 'item-settle' and status in ('queued','running') and coalesce(user_id, ?) = ?", OWNER, userId)) continue;
-    const owner = userId === OWNER;
-    const base = { kind: "item-settle" as const, spaceId: personalSpaceId(userId), ...(owner ? {} : { userId }) };
     const cs = (await handledCandidates(app, { userId })).slice(0, SETTLE_BATCH);
     // Nothing handled elsewhere to judge: look at what expires tomorrow, once each.
     const due = cs.length ? [] : expiringForReview(app, { userId, limit: SETTLE_BATCH });
-    const settle = cs.length
-      ? createRun(app, { ...base, title: `看看哪些事项已经办了（${cs.length}）`,
-        input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) } })
-      : due.length ? createRun(app, { ...base, title: `到期前看一眼（${due.length}）`, input: { expiring: due.map((d) => d.item.id), task: expiringTask(app, due) } })
-      : null;
-    if (settle && owner) out.settle = settle.id;
-    else if (settle) out.members = { ...out.members, [userId]: settle.id };
+    if (!cs.length && !due.length) continue;
+    const settle = createRun(app, {
+      kind: "item-settle", userId, spaceId: personalSpaceId(userId),
+      title: cs.length ? `看看哪些事项已经办了（${cs.length}）` : `到期前看一眼（${due.length}）`,
+      input: cs.length
+        ? { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) }
+        : { expiring: due.map((d) => d.item.id), task: expiringTask(app, due) },
+    });
+    if (userId === OWNER) out.settle = settle.id;
+    else out.members = { ...out.members, [userId]: settle.id };
   }
   return out;
 }
 
 /** Whose items an item-settle run looks at, for its task: nothing for the owner's own. */
-function itemsOfNote(ctx: RunContext) {
-  const user = runUser(ctx.app, ctx.run.id);
+function itemsOfNote(ctx: RunContext, user: string) {
   if (user === OWNER) return "";
   const name = nameForOthers(ctx.app, user);
   return `\n\n这些是 ${name} 的事项：下面说的“本人”是 ${name}（聊天里标“（本人）”的发言人）。只按 ${name} 自己的话和动作判断；结论只记在事项上，不发消息。`;
 }
 
 registerHandler("item-settle", async (ctx) => {
+  const userId = runUser(ctx.app, ctx.run.id), space = ctx.run.spaceId ?? personalSpaceId(userId);
+  requirePerm(ctx.app, userId, "space.read", space);
   if (typeof ctx.run.input.situationTeaching === "string") {
     const { findItem } = await import("../items/store.ts");
     const { teachingTask } = await import("../situations/teaching.ts");
     const item = findItem(ctx.app, ctx.run.input.situationTeaching);
-    const task = item?.userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
+    const task = item?.userId === userId && userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
     if (!item || !task) return { quiet: true };
-    const known = await itemRunContext(ctx.app, [item.id], OWNER, null);
+    const known = await itemRunContext(ctx.app, [item.id], userId, null);
     const r = await agent(ctx, ITEM_ROLE, item.spaceId, known ? `${task}\n\n${known}` : task, null);
     return { ...quietOf(ctx, r.text), quiet: true };
   }
@@ -1472,13 +1463,13 @@ registerHandler("item-settle", async (ctx) => {
   if (expiring?.length) {
     const { markExpiryReviewed } = await import("../items/expiry.ts");
     for (const id of expiring) markExpiryReviewed(ctx.app, id, ctx.run.id);
-    const known = await itemRunContext(ctx.app, expiring, runUser(ctx.app, ctx.run.id), null);
-    const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。${itemsOfNote(ctx)}\n\n${String(ctx.run.input.task ?? "")}${known ? `\n\n${known}` : ""}`, null);
+    const known = await itemRunContext(ctx.app, expiring, userId, null);
+    const r = await agent(ctx, ITEM_ROLE, space, `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。${itemsOfNote(ctx, userId)}\n\n${String(ctx.run.input.task ?? "")}${known ? `\n\n${known}` : ""}`, null);
     return { ...quietOf(ctx, r.text), quiet: true, reviewed: expiring.length };
   }
   const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number; findings?: string[] }[] };
-  const known = await itemRunContext(ctx.app, checks.map((c) => c.id), runUser(ctx.app, ctx.run.id), null);
-  const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `这些事项还开着，之后有了可能说明它已经办了的动静：${itemsOfNote(ctx)}\n\n${task}${known ? `\n\n${known}` : ""}`, null);
+  const known = await itemRunContext(ctx.app, checks.map((c) => c.id), userId, null);
+  const r = await agent(ctx, ITEM_ROLE, space, `这些事项还开着，之后有了可能说明它已经办了的动静：${itemsOfNote(ctx, userId)}\n\n${task}${known ? `\n\n${known}` : ""}`, null);
   // Judged once: the same lines and findings do not come back; a later reply of the owner's does. What
   // this run corrected of them is its own judgment, not new evidence.
   const { markChecked } = await import("../items/expiry.ts");
