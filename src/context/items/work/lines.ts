@@ -5,7 +5,7 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, truncate, zonedParts } from "../../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
-import { createRun, getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { CODE_STARTERS } from "../../../agents/tool-help.ts";
 import type { RefTarget } from "../changes/changes.ts";
 import { validateItemRefs } from "./evidence.ts";
@@ -79,8 +79,6 @@ export function getNext(app: App, id: string): NextLite {
 }
 
 // ------------------------------------------------------------------ the line's state
-
-const runUser = (app: App, runId: string) => one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from runs where id = ?", runId)?.u ?? OWNER;
 
 /** The line a run looks at (`lineState` in its input), checked: running, top-level, its person's. */
 function lineOfRun(app: App, runId: string) {

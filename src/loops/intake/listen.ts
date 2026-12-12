@@ -6,7 +6,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { captureSpace } from "../../kernel/identity/capture-space.ts";
-import { findUser, OWNER, personalSpaceId } from "../../core/users.ts";
+import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../../kernel/agent/session/threads.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
@@ -291,8 +292,11 @@ export type ContextInput = {
   userId?: string;
 };
 
+/** An update keeps the stored account. A new item context belongs to its item. */
+type SaveContextInput = ContextInput & ({ id: string } | { userId: string } | { kind: "item"; itemId: string });
+
 /** Create or update a 关注; its conversation, posting scope and the chat index follow. */
-export function saveContext(app: App, input: ContextInput, chatName: (chatId: string) => string = (id) => id): ListenContext {
+export function saveContext(app: App, input: SaveContextInput, chatName: (chatId: string) => string = (id) => id): ListenContext {
   const prev = input.id ? getContext(app, input.id) : null;
   const kind = prev?.kind ?? input.kind;
   const chats = kind === "situation" ? [] : [...new Set(input.chats ?? prev?.chats ?? [])];
@@ -362,7 +366,14 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
   const status = input.status ?? prev?.status ?? "active";
   const itemId = input.itemId ?? prev?.itemId ?? null;
   // A matter's 关注 is the person's whose matter it is (a member's line too); the others keep theirs.
-  const userId = kind === "item" && itemId ? one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from items where id = ?", itemId)?.u ?? prev?.userId ?? OWNER : prev?.userId ?? input.userId ?? OWNER;
+  let userId = prev?.userId ?? input.userId;
+  if (kind === "item" && itemId) {
+    const item = one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from items where id = ?", itemId);
+    if (!item) throw new HttpError(404, "关注的事项不存在");
+    userId = item.u;
+  }
+  if (!userId?.trim()) throw new HttpError(400, "新建关注需要指定用户");
+  if (!prev && !activeUser(findUser(app, userId))) throw new HttpError(403, "关注需要有效的用户账号");
   withinTx(app.db, () => {
     run(
       app.db,
@@ -497,7 +508,7 @@ export async function expireContexts(app: App, at = now()) {
 
 /** The built-in “someone looks for you”: its brief, cases and lessons hang on this row. */
 export function defaultContext(app: App): ListenContext {
-  return getContext(app, DEFAULT_CONTEXT_ID) ?? saveContext(app, { kind: "default", name: "有人找你" });
+  return getContext(app, DEFAULT_CONTEXT_ID) ?? saveContext(app, { kind: "default", userId: hostAccount(app).userId, name: "有人找你" });
 }
 
 /** A matter's 关注, made when needed (a flow starts, the owner turns it on). */
@@ -520,6 +531,7 @@ export function migrateWatches(app: App) {
     const listen: ListenKnobs["listen"] = w.on === "mention" ? "addressed" : "relevant";
     const ctx = saveContext(app, {
       kind: "place",
+      userId: hostAccount(app).userId,
       name: conv?.title || r.chat_id,
       chats: [r.chat_id],
       spec: w.spec,

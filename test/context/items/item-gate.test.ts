@@ -128,7 +128,7 @@ describe("items the assistant makes on its own", () => {
   it("without a decision model: the owner's own words or a 关注 make it an item, anything else the assistant follows by itself", async () => {
     const app = fixture();
     const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_a", title: "项目 A 退款群", text: "[2026-11-19 10:00] 小王: 接口文档发你了 (om_a1)\n[2026-11-19 10:05] 我（本人）: 好，周五前我看完回你 (om_a2)" });
-    saveContext(app, { kind: "place", name: "项目 A 退款群", chats: ["oc_a"] });
+    saveContext(app, { userId: "owner", kind: "place", name: "项目 A 退款群", chats: ["oc_a"] });
     setOwnerInChatForTests("oc_a", true);
     const ctx = ctxFor(app, ingestRun(app).id);
     const own = await callTool(ctx, "upsert_item", { title: "周五前看完接口文档", kind: "todo", why: `本人答应了小王（src:${chat.id}#L2）`, follow: "盯到本人回了小王为止", source_refs: [`src:${chat.id}#L2`] });

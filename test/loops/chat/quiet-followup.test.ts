@@ -55,7 +55,7 @@ describe("unresolved quiet runs", () => {
     },
   );
   it("also notifies for a watched conversation without a rule", async () => {
-    const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A" });
+    const watch = saveContext(app, { userId: "owner", kind: "place", chats: ["oc_watch"], name: "项目 A" });
     const messageId = addMessage(app, watch.conversationId!, "user", "页面仍然打不开", null, { speaker: "小王", chatId: "oc_watch", externalId: "om_watch", larkPosition: 7 });
     const id = createRun(app, { userId: "owner", kind: "ask", title: "看这批消息", input: { conversationId: watch.conversationId, messageIds: [messageId] } }).id;
     await quiet(id, "unresolved");
@@ -86,7 +86,7 @@ describe("unresolved quiet runs", () => {
     checkQuietFollowup(app, id);
     expect(listNotifications(app, "owner")).toHaveLength(0);
     await cancelWake(app, wake.id, "owner");
-    const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A" });
+    const watch = saveContext(app, { userId: "owner", kind: "place", chats: ["oc_watch"], name: "项目 A" });
     run(app.db, `insert into listen_problems(id,context_id,chat_id,topic_id,title,state,recheck_at,run_id,created_at,updated_at)
       values('lp_test',?,'oc_watch','','打不开','open',?,?,datetime('now'),datetime('now'))`, watch.id, new Date(Date.now() + 3600_000).toISOString(), id);
     checkQuietFollowup(app, id);

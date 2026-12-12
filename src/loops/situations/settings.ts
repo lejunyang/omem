@@ -114,7 +114,7 @@ export async function saveSituation(app: App, userId: string, input: SituationIn
 }
 
 function persist(app: App, userId: string, desired: ContextInput, compiled: StartRule, manual: boolean) {
-  const c = saveContext(app, desired);
+  const c = saveContext(app, { ...desired, userId });
   saveRule(app, { ...compiled, id: situationRuleId(c.id), temporary: undefined, name: c.name.slice(0, 60), description: c.recognize || c.name,
     // Ownership and execution space belong to the follow-up, not the event's group.
     spaceId: undefined, conversationId: undefined, enabled: activeSituation(c), actions: [{ type: "context", context: c.id }],

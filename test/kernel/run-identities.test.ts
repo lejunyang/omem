@@ -3,6 +3,9 @@ import type { FastifyRequest } from "fastify";
 import { who } from "../../src/kernel/http/request.ts";
 import { invite } from "../../src/kernel/peers/peers.ts";
 import { requireHostAccount } from "../../src/kernel/identity/space-jobs.ts";
+import { saveContext, listContexts } from "../../src/loops/intake/listen.ts";
+import { upsertItem } from "../../src/context/items/store.ts";
+import { submitLineState } from "../../src/context/items/work/lines.ts";
 import { takeOverRun } from "../../src/loops/chat/awareness.ts";
 import { receive } from "../../src/kernel/agent/session/inbox.ts";
 import "../../src/kernel/agent/jobs.ts";
@@ -74,6 +77,38 @@ describe("成员发起的运行", () => {
     expect(getRun(app, child.id).status).toBe("queued");
     takeOverRun(app, { runId: null, userId }, child.id);
     expect(getRun(app, child.id).output?.takenOverBy).toBe(userId);
+  });
+
+  it("新关注必须有归属，更新沿用原账号，找不到的事项不能记到本人名下", () => {
+    const app = memberApp();
+    const place = { kind: "place" as const, chats: ["oc_room"] };
+    const before = listContexts(app).length;
+    expect(() => saveContext(app, { ...place, userId: "" })).toThrow("新建关注需要指定用户");
+    expect(() => saveContext(app, { ...place, id: "ctx-missing" })).toThrow("新建关注需要指定用户");
+    expect(() => saveContext(app, { kind: "item", itemId: "missing" })).toThrow("关注的事项不存在");
+    expect(listContexts(app)).toHaveLength(before);
+    const member = saveContext(app, { ...place, userId });
+    const update = saveContext(app, { id: member.id, kind: "place", status: "paused" });
+    expect(update.userId).toBe(userId);
+    updateUser(app, userId, { disabled: true });
+    expect(() => saveContext(app, { ...place, userId })).toThrow("关注需要有效的用户账号");
+  });
+
+  it("成员事项的关注会话和旧工作线子运行都沿用原成员", () => {
+    const app = memberApp();
+    const item = (userId: string) => upsertItem(app, undefined, { userId, spaceId, kind: "line", title: "项目进度" }, "user");
+    const line = item(userId);
+    const ctx = saveContext(app, { kind: "item", itemId: line.id, spaceId });
+    expect(ctx.userId).toBe(userId);
+    expect(one<{ user_id: string }>(app.db, "select user_id from conversations where id=?", ctx.conversationId)?.user_id).toBe(userId);
+    const parent = createRun(app, { kind: "work-state", userId, spaceId, title: "归工作线" });
+    const child = (lineState: string) => {
+      const r = createRun(app, { kind: "agent", userId, spaceId, title: "看进度", input: { lineState }, parentId: parent.id });
+      run(app.db, "update runs set status='running', user_id=null where id=?", r.id);
+      return r.id;
+    };
+    expect(() => submitLineState(app, child(line.id), { now: "进度已核对" })).not.toThrow();
+    expect(() => submitLineState(app, child(item("owner").id), { now: "进度已核对" })).toThrow("不是这条线本人的运行");
   });
 
   it("新运行必须写明发起人，父运行和输入里的用户不能补这个字段", () => {

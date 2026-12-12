@@ -439,6 +439,7 @@ export function registerLarkFileAndWatchTools() {
         ctx.app,
         {
           id: prev?.id,
+          userId: item?.userId ?? ctx.userId,
           kind,
           name: a.name ?? (!prev && item ? item.title : undefined),
           chats: item ? chats : chats.length ? (prev && !a.chats ? [...new Set([...prev.chats, ...chats])] : chats) : undefined,

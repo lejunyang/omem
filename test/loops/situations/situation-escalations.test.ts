@@ -16,7 +16,7 @@ afterEach(() => setLarkClient(null));
 const scene: Escalation = { id: "manual", scene: "要产品判断", reason: "manual", role: "产品", steps: [{ kind: "command", text: "/demo-product" }, { kind: "invite", people: ["小林"] }, { kind: "mention", people: ["小王"] }], waitMinutes: 2 };
 async function setup() {
   const app = testApp();
-  const c = saveContext(app, { kind: "situation", name: "项目 A", note: "调查问题", knobs: { instanceKey: "chat", escalations: [scene], batchMinutes: 0 } });
+  const c = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题", knobs: { instanceKey: "chat", escalations: [scene], batchMinutes: 0 } });
   await routeSituation(app, c, { kind: "message", key: "start", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, message: { id: "start", text: "问题", type: "text", mentionsBot: false, mentionsOwner: false } }, "rule");
   const i = listSituations(app, "owner", { contextId: c.id })[0];
   const r = one<{ id: string }>(app.db, "select id from runs where lane=?", i.conversationId)!;

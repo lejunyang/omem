@@ -411,7 +411,7 @@ describe("关注：帮你回复", () => {
   it("looks at once without waiting for the batch, merges a burst, and takes answered messages out of the batch", async () => {
     useClient();
     setOwnerInChatForTests("oc_listen", true);
-    const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_listen"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, probes: ["uid"], firstTo: "chat" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_listen"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, probes: ["uid"], firstTo: "chat" } });
     await route("om_l1", "UID 21 打不开");
     await route("om_l2", "还是不行 [answered]");
     const [look] = looksIn(c.id);
@@ -433,7 +433,7 @@ describe("关注：帮你回复", () => {
   it("quiet takes the messages out of the batch without a card, and the conversation says so", async () => {
     useClient();
     setOwnerInChatForTests("oc_listen_q", true);
-    const c = saveContext(app, { kind: "place", name: "值班群静", chats: ["oc_listen_q"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群静", chats: ["oc_listen_q"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral" } });
     await route("om_lq1", "小李 joined the group [quiet]", "oc_listen_q");
     const [look] = looksIn(c.id);
     const [batch] = batchOf(c.conversationId!);
@@ -451,7 +451,7 @@ describe("关注：帮你回复", () => {
     useClient();
     const chat = "oc_watch_continue";
     setOwnerInChatForTests(chat, true);
-    const context = saveContext(app, { kind: "place", name: "项目 A 值班", chats: [chat], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "none", listen: "all", batchMinutes: 10, firstLook: true, probes: ["uid"], firstTo: "ephemeral", perDay: 1 } });
+    const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A 值班", chats: [chat], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "none", listen: "all", batchMinutes: 10, firstLook: true, probes: ["uid"], firstTo: "ephemeral", perDay: 1 } });
     await route("om_watch_continue", "UID 28 导出失败 [answered]", chat);
     const [look] = looksIn(context.id);
     const [old] = batchOf(context.conversationId!);
@@ -486,7 +486,7 @@ describe("关注：帮你回复", () => {
   it("escalate runs the batch now with both results; a batch already on the messages answers alone", async () => {
     useClient();
     setOwnerInChatForTests("oc_listen2", true);
-    const c = saveContext(app, { kind: "place", name: "值班群二", chats: ["oc_listen2"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, probes: ["uid"], firstTo: "dm" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群二", chats: ["oc_listen2"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, probes: ["uid"], firstTo: "dm" } });
     await route("om_m1", "UID 31 报错 [escalate]", "oc_listen2");
     const [look] = looksIn(c.id);
     updateQueuedRun(app, look.id, { notBefore: now() });
@@ -513,7 +513,7 @@ describe("关注：帮你回复", () => {
   it("steps aside when the chat was answered since the message came, or a draft of the 关注's still waits there", async () => {
     useClient();
     setOwnerInChatForTests("oc_listen3", true);
-    const c = saveContext(app, { kind: "place", name: "值班群三", chats: ["oc_listen3"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群三", chats: ["oc_listen3"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral" } });
     const looks = () => looksIn(c.id);
     // A reply went into the group after the message came in (the owner sent a waiting draft): no first look on top of it.
     await route("om_n1", "UID 51 怎么处理 [answered]", "oc_listen3");
@@ -546,7 +546,7 @@ describe("关注：帮你回复", () => {
     useClient();
     const chat = "oc_listen_cap";
     setOwnerInChatForTests(chat, true);
-    const c = saveContext(app, { kind: "place", name: "值班群上限", chats: [chat], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral", perDay: 1 } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群上限", chats: [chat], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral", perDay: 1 } });
     await route("om_cap1", "UID 61 打不开 [answered]", chat);
     const [first] = looksIn(c.id);
     // The chat was answered meanwhile: the look steps aside, without a model, and that costs nothing of the day's.
@@ -571,7 +571,7 @@ describe("关注：帮你回复", () => {
     useClient();
     const chat = "oc_listen_burst";
     setOwnerInChatForTests(chat, true);
-    const c = saveContext(app, { kind: "place", name: "值班群连发", chats: [chat], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群连发", chats: [chat], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10, firstLook: true, firstTo: "ephemeral" } });
     await route("om_burst1", "UID 71 打不开", chat);
     const [first] = looksIn(c.id);
     // It is looking (not queued any more): what comes now waits for a look of its own.
@@ -591,7 +591,7 @@ describe("关注：帮你回复", () => {
   });
 
   it("a 关注 without it batches as before", async () => {
-    const c = saveContext(app, { kind: "place", name: "普通群", chats: ["oc_plain"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10 } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "普通群", chats: ["oc_plain"], brief: { ...BRIEF, at: now(), confirmedAt: now() }, knobs: { reply: "draft", listen: "all", batchMinutes: 10 } });
     await route("om_p1", "UID 41 打不开", "oc_plain");
     expect(looksIn(c.id)).toHaveLength(0);
     expect(batchOf(getContext(app, c.id)!.conversationId!)).toHaveLength(1);

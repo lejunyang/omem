@@ -11,7 +11,7 @@ afterEach(() => { setDecisionFetchForTests(null); for (const app of apps.splice(
 
 it("screens a watched group's batch with the decision model: chatter is skipped, an @ always goes through, and it can be turned off", async () => {
   const app = testApp(); apps.push(app);
-  const ctx = saveContext(app, { kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
+  const ctx = saveContext(app, { userId: "owner", kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
   const conv = { id: ctx.conversationId! };
   const chatter = [{ text: "稍等，重新部署中", meta: { speaker: "小王" } }];
   // No decision model: nothing screened.
@@ -46,7 +46,7 @@ it("gives the decision model the context: the owner's words here, rules on the g
   const { addMessage } = await import("../../../src/kernel/agent/session/threads.ts");
   const { saveRule } = await import("../../../src/loops/rules/store.ts");
   const { OWNER } = await import("../../../src/core/users.ts");
-  const ctx = saveContext(app, { kind: "place", name: "项目 A 答疑群", chats: ["oc_help"], note: "帮群里的人解答接口问题", knobs: { reply: "auto", batchMinutes: 5 } });
+  const ctx = saveContext(app, { userId: "owner", kind: "place", name: "项目 A 答疑群", chats: ["oc_help"], note: "帮群里的人解答接口问题", knobs: { reply: "auto", batchMinutes: 5 } });
   const conv = { id: ctx.conversationId! };
   addMessage(app, conv.id, "user", "退款相关的问题都帮他们查一下", null, {});
   addMessage(app, conv.id, "user", "这个接口返回 403 是怎么回事", null, { speaker: "小王" });
@@ -70,7 +70,7 @@ it("gives Feishu's own lines a speaker, so a batch with them is still screened a
   const { mayStayQuiet } = await import("../../../src/loops/chat/quiet.ts");
   const { getRun } = await import("../../../src/kernel/agent/run/runs.ts");
   const { one } = await import("../../../src/core/db.ts");
-  const ctx = saveContext(app, { kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
+  const ctx = saveContext(app, { userId: "owner", kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
   await routeWatchedMessages(app, "oc_ops", "项目 A 值班群", [
     { id: "om_s1", time: String(Date.now()), sender: "小王", text: "/solve" },
     { id: "om_s2", time: String(Date.now()), sender: "", text: "工单机器人 updated the group name." },
