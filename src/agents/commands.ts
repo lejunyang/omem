@@ -81,7 +81,7 @@ type Command = {
 };
 
 const chatKey = (t: Thread) => (t.key ?? "").split("#")[0];
-
+const commandUser = (inb: Inbound) => inb.userId ?? OWNER;
 const commands: Record<string, Command> = {
   help: {
     usage: "/help [all]",
@@ -407,7 +407,7 @@ const commands: Record<string, Command> = {
     chain: "sets",
     usage: "/as <档案名|off> [任务]",
     help: "让某个 Agent 档案接管本会话；带任务时只交给它做这一件事",
-    run: ({ app, thread, args }) => {
+    run: ({ app, thread, args, inb }) => {
       const [name, ...rest] = args.trim().split(/\s+/);
       if (!name) return `当前回答者：${thread.settings.spec ?? "助理"}。可用档案：${listAgentSpecs(app).map((a) => a.name).join(", ") || "（还没有）"}`;
       if (name === "off") {
@@ -421,7 +421,7 @@ const commands: Record<string, Command> = {
       if (spec.status !== "active") return refuse(`档案 ${name} 还是草稿，先 /approve agent ${name}。`);
       const task = rest.join(" ");
       if (task) {
-        const r = createRun(app, { kind: "agent", spaceId: spec.space ?? thread.spaceId, title: `${spec.name}：${truncate(task, 50)}`, input: { spec: spec.name, task, threadId: thread.id } });
+        const r = createRun(app, { kind: "agent", spaceId: spec.space ?? thread.spaceId, userId: commandUser(inb), title: `${spec.name}：${truncate(task, 50)}`, input: { spec: spec.name, task, threadId: thread.id } });
         return `已交给 ${spec.name}（${r.id}），完成后结果会发回这里。`;
       }
       updateThread(app, thread.id, { settings: { spec: spec.name } });
@@ -842,7 +842,7 @@ export function parseCommandChain(app: App, text: string, userId?: string): { st
  * and the one reply says what took effect and what did not.
  */
 async function runChain(app: App, thread: Thread, steps: ChainStep[], task: string, inb: Inbound): Promise<CommandResult> {
-  const userId = inb.userId ?? OWNER;
+  const userId = commandUser(inb);
   const isOpener = (s: ChainStep) => s.kind === "command" && commands[s.name].chain === "opens";
   const openers = steps.filter(isOpener);
   const none = "这条消息里的命令都没有执行。";

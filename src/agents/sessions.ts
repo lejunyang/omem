@@ -202,7 +202,7 @@ export function maybeSummarize(app: App, threadId: string, minNew = 10) {
   if (fresh.length < minNew) return null;
   const lane = `summary:${threadId}`;
   if (runsInLane(app, lane).length) return null;
-  return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId: t.spaceId, lane, input: { threadId } });
+  return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId: t.spaceId, userId: t.userId, lane, input: { threadId } });
 }
 
 /** Where this thread's agent may post through the Feishu bot. */
