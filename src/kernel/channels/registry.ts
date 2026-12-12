@@ -149,7 +149,7 @@ export function reach(app: App, userId: string, prefer?: string): ChatAddress | 
 export async function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessage): Promise<void> {
   const to = m.address;
   const group = to.kind === "group";
-  if (!live(app, inst) || !m.text || (group && !m.addressed)) return;
+  if (!live(app, inst) || (!m.text && !m.allowEmptyText) || (group && !m.addressed)) return;
   const userId = resolveIdentity(app, inst.id, m.senderId);
   if (!userId) {
     if (!group && !inst.owner?.()) await post(app, inst, to, inst.unboundHint?.(m.senderId) ?? `这个机器人还没有绑定主人。请在设置里填主人在这个平台上的 id：${m.senderId}`, {});

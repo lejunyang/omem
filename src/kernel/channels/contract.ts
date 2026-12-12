@@ -98,6 +98,8 @@ export type InboundMessage = {
   senderId: string;
   senderName?: string;
   text: string;
+  /** Accept empty text after the adapter's filtering (for example a mention with no other text). Default: ignore it. */
+  allowEmptyText?: boolean;
   /** A private message, or one in a group that mentions or replies to the bot. */
   addressed: boolean;
   /** The message this one replies to; a module may claim replies under its own messages (replyClaims). */
