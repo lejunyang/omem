@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentProfile } from "../src/core/config.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { selectedMemberAccount } from "../src/agents/accounts.ts";
-import { runAccount } from "../src/agents/run-account.ts";
+import { recordRunAI, runAccount } from "../src/agents/run-account.ts";
+import { createRun } from "../src/agents/runs.ts";
+import { runSubjects } from "../src/kernel/identity/run-subjects.ts";
 import { payerCandidates, spaceWorkPayer } from "../src/agents/space-payer.ts";
 import { testApp } from "./helpers.ts";
 
@@ -61,6 +63,13 @@ describe("background work in a member's personal space", () => {
     expect(r.note).toContain("用他自己的 TraeX");
     expect(r.skipped.join()).toContain("Claude");
     expect(runAccount(app, r.list[0], "owner")).toMatchObject({ holder: member.id, borrowed: true });
+    const job = createRun(app, { kind: "distill", spaceId: space, title: "核对", userId: "owner" });
+    recordRunAI(app, job.id, r.list[0], false);
+    expect(runSubjects(app, job.id)).toEqual({ beneficiaryId: "owner", identityId: "owner", payerId: member.id });
+    recordRunAI(app, job.id, key, false);
+    expect(runSubjects(app, job.id).payerId).toBe(member.id);
+    recordRunAI(app, job.id, r.list[1], true);
+    expect(runSubjects(app, job.id).payerId).toBe("owner");
 
     // Not logged in anywhere, the owner's quota unknown or high: only the backend nobody logs in to.
     logins.clear(); used.clear(); used.set("claude", 80);

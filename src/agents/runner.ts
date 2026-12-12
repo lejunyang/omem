@@ -80,7 +80,8 @@ import { ownCommandWorkspace, ownRun } from "./own-run.ts";
 import { applyGrants } from "./sandbox-grants.ts";
 import { workspaceMounts } from "./workspaces.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
-import { runAccount } from "./run-account.ts";
+import { recordRunAI } from "./run-account.ts";
+export { recordRunAI } from "./run-account.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "./sandbox.ts";
 import { currentRules } from "./operation-policy.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
@@ -508,14 +509,6 @@ export function readableSpaces(app: App, input: Pick<RoleRunInput, "spaceId" | "
   const allowed = scopeFor(app, OWNER, input.readScope ?? null);
   const open = (id: string) => !allowed || allowed.includes(id);
   return [...new Set([...scoped, ...relatedSpaces(app, input.spaceId).map(r => r.space).filter(open), ...(input.alsoRead ?? []).filter(open)])];
-}
-
-export function recordRunAI(app: App, runId: string | null, profile: AgentProfile, replace: boolean) {
-  if (!runId) return;
-  const account = runAccount(app, profile, runUser(app, runId));
-  const modelName = profile.model ? modelDisplayName(profile.model) : undefined;
-  const ai = JSON.stringify({ profile: profile.id, model: profile.model ?? undefined, ...(modelName && modelName !== profile.model ? { modelName } : {}), effort: profile.effort ?? undefined, ...(account ? { account } : {}) });
-  run(app.db, replace ? "update runs set ai = ?, profile_id = ? where id = ?" : "update runs set ai = coalesce(ai, ?), profile_id = coalesce(profile_id, ?) where id = ?", ai, profile.id, runId);
 }
 
 function accountProfile(app: App, input: Parameters<typeof resolveRunProfile>[1] & { userId?: string }) {

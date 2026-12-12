@@ -496,7 +496,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   if (situation) {
     const { situationMember } = await import("../situations/settings.ts");
     const member = situationMember(app, situation.contextId);
-    if (member) setActing(ctx.run.id, member, true);
+    if (member) setActing(app, ctx.run.id, member, true);
   }
   const resolved = contextForTurn(ctx, t, messages, userId);
   const approvedStep = !!ctx.run.input.itemStepApproval;
