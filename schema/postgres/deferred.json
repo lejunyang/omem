@@ -807,7 +807,7 @@
       "references": [
         {
           "file": "src/agents/code-chain.ts",
-          "line": 353,
+          "line": 388,
           "static": false
         },
         {
@@ -1511,7 +1511,7 @@
       "references": [
         {
           "file": "src/agents/code-auto-follow.ts",
-          "line": 82,
+          "line": 84,
           "static": true
         },
         {
@@ -1977,7 +1977,7 @@
       "references": [
         {
           "file": "src/agents/code-auto-follow.ts",
-          "line": 59,
+          "line": 61,
           "static": true
         },
         {
@@ -2387,7 +2387,7 @@
   "unresolvedRowidReferences": [
     {
       "file": "src/agents/code-auto-follow.ts",
-      "line": 59,
+      "line": 61,
       "sql": "select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id\n      from runs r join runs c on c.id=case r.kind when 'code' then r.id when 'review' then json_extract(r.input,'$.codeRunId')\n        when 'ask' then case json_extract(r.input,'$.handoff.kind') when 'code-tasks' then json_extract(r.input,'$.handoff.workId') end end\n      where r.status in ('queued','running') and c.kind='code'\n      union\n      select coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict\n      where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in\n        ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',\n         'paused','changes-requested','sync-conflict')\n      -- A previous round can still carry its waiting verdict after the work advanced or was discarded.\n      and not exists (select 1 from runs n where n.kind='code'\n        and json_extract(n.input,'$.continueFrom')=coalesce(json_extract(c.input,'$.continueFrom'),c.id)\n        and ((n.created_at,n.rowid)>(c.created_at,c.rowid)\n          or json_extract(n.output,'$.discardedAt') is not null or json_extract(n.output,'$.appliedAt') is not null))"
     },
     {

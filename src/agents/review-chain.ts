@@ -1,4 +1,5 @@
-import { createWorkerAsk } from "./supervisor-code.ts";
+import { createWorkerAsk, longTaskForRun } from "./supervisor-code.ts";
+import { reviewAnswerGuard, requireCodeUser } from "../loops/coding/review-decisions.ts";
 import { groupItems, policyScope, policyReason } from "./ai-policy.ts";
 import { lessonsText, previousLessonMaterial } from "./code-lessons.ts";
 import type { ViewComponent } from "./ui-blocks.ts";
@@ -9,7 +10,7 @@ import { notify } from "../core/notify.ts";
 import { one } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { createAsk, registerAskHandler, setAskResult, type Ask } from "./asks.ts";
-import { type CodeChain, queueNextCodeRound, maxCodeRounds, reportConversation, saveCodeChain, setChainAwaitingUser } from "./code-chain.ts";
+import { type CodeChain, codeChainFor, queueNextCodeRound, maxCodeRounds, reportConversation, saveCodeChain, setChainAwaitingUser } from "./code-chain.ts";
 import { codeDiffView, ignoredText, isBranchReview, isOthersReview, worktreesOf, type Check, type CodeInput, type IgnoredFiles, type PeerReviewer } from "./code.ts";
 import { checkCommandOf } from "./code.ts";
 import type { RoundReview } from "./code-steer.ts";
@@ -70,7 +71,7 @@ export function codeRunOf(app: App, runId: string | null): Run | null {
 
 const fence = (lang: string, body: string) => "```" + lang + "\n" + body + "\n```";
 const chainOf = (app: App, r: Run) => {
-  const c = (r.output as Out).codeChain;
+  const c = r.output.codeChain ? codeChainFor(app, r) : null;
   return c ? ((getRun(app, c.askRunId).output.codeChain as CodeChain | undefined) ?? c) : null;
 };
 const roundOf = (r: Run) => (r.input as { round?: number }).round ?? 1;
@@ -527,12 +528,12 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   if (ask) setRunOutput(app, run.id, { reviewAskId: ask.id });
   else {
     const { workForChild } = await import("./agent-work.ts");
-    const work = workForChild(app, run);
+    const work = chain?.separate ? null : workForChild(app, run);
     // Told by someone else already — the item's flow shows it on its stage card, the assistant that
     // asked reports it in its conversation — it only goes into the web's list.
     const relayed = others && (!!chain || await flowTakesResult(app, input.itemId));
     notify(app, {
-      title,
+      title, userId: runUser(app, run.id),
       body: digest,
       link: `#/runs/${run.id}`,
       runId: run.id,
@@ -639,14 +640,12 @@ export function askPlan(app: App, run: Run, chain: CodeChain | null, plan: Revie
   const tiers = reviewTiers(app).filter((t) => t.id !== plan.tier);
   const labels = new Map(reviewChecks(app).map((c) => [c.name, c.label]));
   const options = [{ label: "按计划开始评审" }, ...tiers.slice(0, 4).map((t) => ({ label: `改用「${t.name}」档` }))];
-  // What the coder did, so the card says more than “done”.
   const out = run.output as Out;
   // How big the change is weighs on the tier to pick; a check is only named when it failed.
   const repos = (out.repos ?? []).filter((r) => r.diffStat);
   const change = repos.map((r) => `${repos.length > 1 ? `${r.space} ` : ""}${changeSize(r.diffStat)}`).join("；");
   const failed = failedChecks(run);
   const coded = isBranchReview(run) ? "" : [change && `**改动**：${change}`, failed && `**检查没通过**：${failed}`, out.coderSummary && `**编码 Agent 的说明**：${truncate(out.coderSummary.trim(), 600)}`].filter(Boolean).join("\n");
-  // The plan as component blocks (docs/v2/interactive-ui.md): a table on the web and in the Feishu card, text elsewhere.
   const blocks = new Map(reviewChecks(app).map((c) => [c.name, c.blocks]));
   const view: ViewComponent[] = [
     ...(coded ? [{ type: "markdown" as const, text: coded }] : []),
@@ -655,7 +654,7 @@ export function askPlan(app: App, run: Run, chain: CodeChain | null, plan: Revie
     ...(plan.reasons.length ? [{ type: "markdown" as const, text: `**理由**：${plan.reasons.join("；")}` }] : []),
   ];
   return createAsk(app, {
-    runId: run.id,
+    runId: run.id, userId: runUser(app, run.id),
     conversationId: chain ? reportConversation(app, chain) : null,
     question: `「${truncate(run.title, 40)}」${isBranchReview(run) ? "分支已检出" : "第 1 轮编码完成"}，按下面的计划评审。开始评审吗？也可以直接回一句补充要求。\n\n${reviewCardLinks(app, run)}`,
     options,
@@ -684,7 +683,7 @@ function askRetry(app: App, run: Run, chain: CodeChain | null, failed: { name: s
   const partial = o.partial && !all;
   const labels = partial ? [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL, RETRY_NO] : ["重试评审", RETRY_NO];
   return createAsk(app, {
-    runId: run.id,
+    runId: run.id, userId: runUser(app, run.id),
     conversationId: chain ? reportConversation(app, chain) : null,
     question: [
       `「${truncate(run.title, 40)}」的评审${all ? "没有完成" : `有 ${failed.length} 项没有完成，其余已出结论`}，自动重试一次后仍然失败。要重试吗？`,
@@ -707,7 +706,7 @@ async function onRetryAnswer(app: App, ask: Ask, ctx: { codeRunId: string; faile
   const only = ctx.failed?.length && picked !== RETRY_ALL ? ctx.failed : undefined;
   const run = getRun(app, ctx.codeRunId);
   setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : {}) }, parentId: run.id });
+  createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : {}) }, parentId: run.id, userId: runUser(app, run.id) });
 }
 
 /** How many problems a card names; the rest are on the web page. */
@@ -860,7 +859,7 @@ export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title:
     : null;
   const digest = view ? d.digest.split("\n").filter((l) => !/^\d+\. \[/.test(l) && !l.startsWith("……另有")).join("\n") : d.digest;
   return createAsk(app, {
-    runId: run.id,
+    runId: run.id, userId: runUser(app, run.id),
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
     question: `**${d.title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${hint}`,
     options: labels.map((label) => ({ label })),
@@ -877,7 +876,7 @@ export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: s
   const branch = ((getRun(app, String(run.input.continueFrom ?? run.id)).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
   const labels = [branch ? CONFIRM : APPLY, DISCARD];
   return createAsk(app, {
-    runId: run.id,
+    runId: run.id, userId: runUser(app, run.id),
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
     question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? "改动已经按修改项提交在工作分支上；确认后推到 origin，归还工作区。还要改就直接说，或在网页上加修改项。" : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
     options: labels.map((label) => ({ label })),
@@ -893,8 +892,7 @@ async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels
   const name = workTitle(app, run.id) || run.title;
   const round = roundText(run);
   const link = `#/runs/${run.id}`;
-  // What came of the click is written on the card that was clicked. A separate message is for what
-  // did not go as asked; what went through only leaves a line in the web's list.
+    // The clicked card holds the result. Separate messages are for failures.
   const done = (result: string, title: string) => {
     setAskResult(app, ask.id, result);
     notify(app, { userId: ask.userId, runId: run.id, title, body: result, link, urgency: "silent" });
@@ -943,7 +941,7 @@ function escalate(app: App, run: Run, chain: CodeChain, lead: LeadResult, digest
     { label: "先停下，我来调整" },
   ];
   return createWorkerAsk(app, {
-    runId: run.id,
+    runId: run.id, userId: runUser(app, run.id),
     conversationId: reportConversation(app, chain),
     question: [
       `「${truncate(run.title, 40)}」第 ${lead.round} 轮评审后停了下来：${STOP_LABEL[lead.stop!]}。怎么继续？`,
@@ -1036,7 +1034,7 @@ export function peerSubmitted(app: App, codeRunId: string) {
   const pending = plan.checks.filter((c) => !reviewFor(app, run.id, round, c));
   if (pending.length) return `还差：${pending.join("、")}。`;
   setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  const r = createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id }, parentId: run.id });
+  const r = createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id }, parentId: run.id, userId: runUser(app, run.id) });
   return `评审项都交齐了，已开始汇总（运行 ${r.id}），结论会通知本人。`;
 }
 
@@ -1052,7 +1050,7 @@ async function onPlanAnswer(app: App, ask: Ask, ctx: { codeRunId: string; tiers:
   }
   if (chain) setChainAwaitingUser(app, chain, false);
   setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: ask.choice === null ? ask.answer ?? undefined : undefined }, parentId: run.id });
+  createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: ask.choice === null ? ask.answer ?? undefined : undefined }, parentId: run.id, userId: runUser(app, run.id) });
 }
 
 async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels: string[] }) {
@@ -1075,14 +1073,16 @@ async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; 
   queueNextCodeRound(app, chain, task, { manual: true, resumeSessionId: (run.output as Out).coderSessionId });
 }
 
-registerAskHandler("review-plan", (app, ask, ctx) => onPlanAnswer(app, ask, ctx as { codeRunId: string; tiers: string[] }));
-registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }));
-registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }));
-registerAskHandler("review-escalation",(app, ask, ctx) => onEscalationAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }));
+const guardReviewAnswer = reviewAnswerGuard(longTaskForRun);
+registerAskHandler("review-plan", (app, ask, ctx) => onPlanAnswer(app, ask, ctx as { codeRunId: string; tiers: string[] }), guardReviewAnswer);
+registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }), guardReviewAnswer);
+registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), guardReviewAnswer);
+registerAskHandler("review-escalation",(app, ask, ctx) => onEscalationAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), guardReviewAnswer);
 
 // A confirmed plan reviews in a run of its own; the coding run it reviews keeps the results.
 registerHandler("review", async (ctx) => {
   const { codeRunId, note, splitOnly, revise, only, execution } = ctx.run.input as { codeRunId: string; note?: string; splitOnly?: boolean; revise?: boolean; only?: string[]; execution?: Execution };
+  requireCodeUser(ctx.app, getRun(ctx.app, codeRunId), runUser(ctx.app, ctx.run.id));
   if (splitOnly) {
     await splitChangePoints(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, revise, execution });
     return { changePoints: true };
