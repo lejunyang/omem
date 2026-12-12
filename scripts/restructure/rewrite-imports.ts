@@ -41,6 +41,18 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
 
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
   const edits: { start: number; end: number; path: string }[] = [];
+  const pathHelpers = new Set<string>();
+  if (before !== after && source.includes("import.meta.dirname")) {
+    for (const statement of sf.statements) {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
+          !["node:path", "path"].includes(statement.moduleSpecifier.text)) continue;
+      const names = statement.importClause?.namedBindings;
+      if (!names || !ts.isNamedImports(names)) continue;
+      for (const spec of names.elements) {
+        if (["join", "resolve"].includes((spec.propertyName ?? spec.name).text)) pathHelpers.add(spec.name.text);
+      }
+    }
+  }
   function rewrite(node: ts.Node | undefined, url = false) {
     if (!node) return;
     if (ts.isConditionalExpression(node)) {
@@ -48,16 +60,21 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
       rewrite(node.whenFalse, url);
       return;
     }
-    if (!ts.isStringLiteralLike(node)) return;
-    const path = node.text.split(/[?#]/, 1)[0];
+    // A template URL may point into a shared resource directory. Only rebase a complete
+    // static directory prefix, leaving substitutions and the rest of the URL intact.
+    const head = url && ts.isTemplateExpression(node) ? node.head : undefined;
+    if (head && (!head.text.endsWith("/") || /[?#]/.test(head.text) || head.rawText !== head.text)) return;
+    const literal = head ?? (ts.isStringLiteralLike(node) ? node : undefined);
+    if (!literal) return;
+    const path = literal.text.split(/[?#]/, 1)[0];
     if (!path || (url ? /^(?:\/|[a-z][\w+.-]*:)/i.test(path) : !/^\.\.?\//.test(path))) return;
     const oldTarget = posix.join(before, path);
-    const target = destination(oldTarget, moved) ?? oldTarget;
+    const target = path.endsWith("/") ? oldTarget : destination(oldTarget, moved) ?? oldTarget;
     if (posix.relative(before, oldTarget) === posix.relative(after, target)) return;
     let next = posix.relative(after, target) || ".";
     if (!/^\.\.?(?:\/|$)/.test(next)) next = "./" + next;
     if (path.endsWith("/")) next += "/";
-    edits.push({ start: node.getStart(sf) + 1, end: node.end - 1, path: next + node.text.slice(path.length) });
+    edits.push({ start: literal.getStart(sf) + 1, end: literal.end - (head ? 2 : 1), path: next + literal.text.slice(path.length) });
   }
 
   function visit(node: ts.Node) {
@@ -66,6 +83,9 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
     else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) rewrite(node.argument.literal);
     else if (ts.isExternalModuleReference(node)) rewrite(node.expression);
     else if (ts.isCallExpression(node) && loadsModule(node.expression)) rewrite(node.arguments[0]);
+    else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && pathHelpers.has(node.expression.text) &&
+      node.arguments[0] && importMeta(node.arguments[0], "dirname") && node.arguments[1] &&
+      ts.isStringLiteralLike(node.arguments[1])) rewrite(node.arguments[1], true);
     else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "URL" &&
       node.arguments?.[1] && importMeta(node.arguments[1], "url")) rewrite(node.arguments[0], true);
     ts.forEachChild(node, visit);
