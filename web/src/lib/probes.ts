@@ -46,7 +46,7 @@ export async function detectProbe(id: string, refresh = false): Promise<Probe | 
   return probes.data[id];
 }
 
-/** The modes that mean 完全访问 (src/agents/acp.ts MODE_ALIASES["full-access"]). */
+/** The modes that mean 完全访问 (src/kernel/agent/acp/options.ts MODE_ALIASES["full-access"]). */
 const FULL_MODES = ["agent-full-access", "full-access", "bypassPermissions", "bypass_permissions", "danger-full-access", "yolo"];
 
 /**
