@@ -1,7 +1,8 @@
 import { afterEach, expect, it } from "vitest";
 import { answerAsk, getAsk, listAsks } from "../../src/kernel/asks/asks.ts";
 import { listEvolution } from "../../src/loops/improve/evolution.ts";
-import { applyProposal, expireProposals, rejectProposal } from "../../src/kernel/proposals/proposals.ts";
+import { applyProposal, rejectProposal } from "../../src/context/profiles/proposals/apply.ts";
+import { expireProposals } from "../../src/loops/improve/proposals/expiry.ts";
 import { findSkill, skillsOutsideScope, spaceSkillNames } from "../../src/kernel/agent/prompt/specs.ts";
 import { findPersonalSkill, savePersonalSkill } from "../../src/context/skills/personal-skills.ts";
 import { proposeShare } from "../../src/context/skills/skill-share.ts";

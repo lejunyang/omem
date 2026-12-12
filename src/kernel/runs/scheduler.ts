@@ -110,18 +110,39 @@ export function registerScheduleKind(kind: string, runner: Runner) {
 const coreCount = DEFAULTS.length;
 const inactive = new Set<string>();
 onModuleSync(enabled => {
+  const core = DEFAULTS.slice(0, coreCount);
+  const previousKinds = new Set(DEFAULTS.slice(coreCount).map(d => d.kind));
+  const registered = new Set([...runners.keys()].filter(kind => !previousKinds.has(kind)));
+  const ids = new Map(core.map(d => [d.id, "核心"]));
+  const kinds = new Map(core.map(d => [d.kind, "核心"]));
+  const adopted = new Map<string, string>();
+  for (const m of modules()) {
+    for (const name of m.adopts?.schedules ?? []) {
+      if (core.some(d => d.id === name || d.kind === name)) throw new Error(`模块 ${m.id} 接管的定时任务仍在核心清单里：${name}`);
+      if (!m.schedules?.some(s => s.id === name || s.kind === name)) throw new Error(`模块 ${m.id} 接管的定时任务未声明：${name}`);
+      const owner = adopted.get(name);
+      if (owner && owner !== m.id) throw new Error(`模块 ${m.id} 与模块 ${owner} 接管的定时任务重复：${name}`);
+      adopted.set(name, m.id);
+    }
+    for (const s of m.schedules ?? []) {
+      const owns = m.adopts?.schedules?.some(name => name === s.id || name === s.kind);
+      const owner = ids.get(s.id) ?? kinds.get(s.kind);
+      if (owner || (registered.has(s.kind) && !owns)) throw new Error(`模块 ${m.id} 的定时任务与 ${owner ?? "核心处理者"} 重复：${s.id} / ${s.kind}`);
+      ids.set(s.id, m.id);
+      kinds.set(s.kind, m.id);
+    }
+  }
   for (const d of DEFAULTS.splice(coreCount)) {
     runners.delete(d.kind);
     delete scheduleLabels[d.kind];
   }
   inactive.clear();
-  const ids = new Set(DEFAULTS.map(d => d.id));
-  const kinds = new Set([...DEFAULTS.map(d => d.kind), ...runners.keys()]);
   for (const m of modules()) for (const s of m.schedules ?? []) {
-    if (kinds.has(s.kind) || ids.has(s.id)) throw new Error(`模块 ${m.id} 的定时任务重复：${s.id} / ${s.kind}`);
-    ids.add(s.id);
-    kinds.add(s.kind);
-    if (!enabled.includes(m)) { inactive.add(s.kind); continue; }
+    if (!enabled.includes(m)) {
+      inactive.add(s.kind);
+      if (m.adopts?.schedules?.some(name => name === s.id || name === s.kind)) runners.delete(s.kind);
+      continue;
+    }
     DEFAULTS.push(s);
     scheduleLabels[s.kind] = s.label;
     registerScheduleKind(s.kind, s.run);
