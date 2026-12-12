@@ -1,14 +1,12 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
-import { HttpError, newId, now, stableJson, truncate } from "../../core/util.ts";
+import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "../agent/prompt/builtin-roles.ts";
-import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter, spaceSkillNames } from "../agent/prompt/specs.ts";
-import { deletePersonalSkill, findPersonalSkill, mayOwnSkills, personalSkillVersion, teamHasName } from "../../context/skills/personal-skills.ts";
+import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter } from "../agent/prompt/specs.ts";
 import { registerAskAction } from "../asks/handlers.ts";
 import { decisionMakers } from "../identity/decisions.ts";
-import { authorizeShare, checkShare, closeShareReview, remindShareReview, SHARE_ALL, shareDecision, shareWhere } from "./share-review.ts";
-import { findSpace, updateSpace } from "../../core/spaces.ts";
+import { applyShare, authorizeShare, closeShareReview, prepareShare, remindShareReview, notifyShareRejection, SHARE_ALL, shareDecision, shareWhere, shareSchema, shareChange, offeredVersion } from "../../context/skills/share/apply.ts";
 import { fileHistory } from "../../core/git.ts";
 import { notify } from "../asks/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../../loops/improve/behavior-changes.ts";
@@ -33,26 +31,11 @@ export const proposalContent = {
   /** `from`: a member's change to a team skill (save_skill by someone who does not manage skills): they hear what became of it. `attach: false`: adopted, it is not mounted on `target`. */
   skill: z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), description: z.string().trim().min(1), body: z.string().trim().min(1), attach: z.boolean().optional(), from: z.string().optional() }),
   settings: z.object({ add_tools: z.array(z.string()).default([]), remove_tools: z.array(z.string()).default([]), add_skills: z.array(z.string()).default([]), remove_skills: z.array(z.string()).default([]) }),
-  /**
-   * A person's own skill offered to the team (skill-share.ts, docs/v2/context/personal-skills.md 第 5 节): the team's
-   * version of it as they confirmed it, whose it is (`from`, and its name among their own skills), and where
-   * it would go (`to`: a space's id, or SHARE_ALL for the whole library). Its `target` is the main assistant:
-   * it is not a change of one profile.
-   */
-  share: z.object({
-    from: z.string().min(1), source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
-    description: z.string().trim().min(1), body: z.string().trim().min(1), references: z.record(z.string().regex(/^references\/.+\.md$/), z.string()).default({}),
-    to: z.string().min(1), note: z.string().trim().max(500).default(""),
-    sourceVersion: z.string().optional(),
-  }),
+  share: shareSchema,
 };
 export type ProposalKind = keyof typeof proposalContent;
 export type SkillShare = z.infer<typeof proposalContent.share>;
-// JSONB can reorder the fields. A private edit alone doesn't change the team's decision.
-const offeredVersion = ({ sourceVersion: _, ...offer }: SkillShare) => contentVersion(stableJson(offer));
-export { SHARE_ALL, shareWhere };
-/** What whoever adopts a shared skill may change first: its name, its text, where it goes. */
-export const shareChange = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), description: z.string().trim().min(1), body: z.string().trim().min(1), to: z.string().min(1) }).partial();
+export { SHARE_ALL, shareWhere, shareChange };
 
 export function profileExists(app: App, name: string) {
   return isBuiltinRole(name) || !!findAgentSpec(app, name);
@@ -108,9 +91,7 @@ export function applyProposal(app: App, id: string, by: string, change?: z.infer
   let content = JSON.parse(p.body);
   if (askId && p.kind !== "share") throw new HttpError(409, "技能提议不匹配");
   if (p.kind === "share") {
-    authorizeShare(app, id, proposalContent.share.parse(content), by, askId);
-    const edits = shareChange.parse(change ?? {});
-    content = proposalContent.share.parse({ ...content, ...Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined)) });
+    content = prepareShare(app, id, content, by, change, askId);
   }
   applyProposalContent(app, p.target, p.kind, content, p.id, by);
   run(app.db, "update profile_proposals set body=?, status='applied', resolved_at=?, resolved_by=? where id=?", JSON.stringify(content), now(), by, id);
@@ -135,20 +116,7 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
     if (s.attach !== false) attachSkills(app, target, [s.name], []);
     if (s.from && adopted) notify(app, { userId: s.from, title: `你对团队技能「${s.name}」提的改动被采纳了`, body: "新的做法已经生效。", urgency: "later" });
   } else if (kind === "share") {
-    const s = proposalContent.share.parse(content);
-    if (!by || !decisionMakers(app, shareDecision(s.to)).includes(by)) throw new HttpError(403, "你不能决定这个目标的团队技能");
-    checkShare(app, s);
-    if (!mayOwnSkills(app, s.from)) throw new HttpError(403, "提议人已经不能使用个人技能");
-    const original = findPersonalSkill(app, s.from, s.source);
-    if (!original || personalSkillVersion(app, original) !== s.sourceVersion)
-      throw new HttpError(409, "个人技能已更改或无法确认原版本，请提议人重新提交");
-    if (teamHasName(app, s.name)) throw new HttpError(409, `团队里已经有名为 ${s.name} 的技能或分组，请换个名字`);
-    const space = s.to === SHARE_ALL ? null : findSpace(app, s.to);
-    saveSkill(app, { name: s.name, description: s.description, body: s.body, files: s.references, status: "active", ...(adopted ? { adopted } : {}) }, "user");
-    if (space && !spaceSkillNames(space.settings).includes(s.name)) updateSpace(app, space.id, { settings: { ...space.settings, skills: [...spaceSkillNames(space.settings), s.name] } });
-    // One copy: the person's own goes once the team has it.
-    deletePersonalSkill(app, s.from, s.source, "user");
-    if (adopted) notify(app, { userId: s.from, title: `你提给团队的技能「${s.name}」被采纳了`, body: `现在是${shareWhere(app, s.to)}的技能，你自己那份已经收掉；以后想改它的做法，照常和助手说。`, urgency: "later" });
+    applyShare(app, content, adopted, by);
   } else {
     const s = proposalContent.settings.parse(content);
     attachSkills(app, target, s.add_skills, s.remove_skills);
@@ -184,9 +152,7 @@ export function rejectProposal(app: App, id: string, by: string, reason?: string
   }
   if (p.kind === "share") {
     if (!askId) closeShareReview(app, id, "提议未采纳");
-    // The person who offered it hears what became of it; their own skill stays theirs.
-    const s = proposalContent.share.safeParse(JSON.parse(p.body));
-    if (s.success) notify(app, { userId: s.data.from, title: `你提给团队的技能「${s.data.name}」没有被采纳`, body: [reason?.trim() && `${userName(app, by)}说：${reason.trim()}`, "它还是你自己的技能，照常能用；内容改过之后可以再提。"].filter(Boolean).join("\n"), urgency: "later" });
+    notifyShareRejection(app, JSON.parse(p.body), by, reason);
   }
   return { ok: true };
 }

@@ -6,8 +6,8 @@ import { can } from "../../kernel/identity/permissions.ts";
 import { mayOwnSkills, personalSkillVersion, readPersonalSkill, readPersonalSkillFile, teamHasName } from "./personal-skills.ts";
 import { applyProposalContent, createProposal, proposalContent } from "../../kernel/proposals/proposals.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
-import { checkShare, checkShareTarget, requestShareReview, SHARE_ALL, shareDecision, shareWhere } from "../../kernel/proposals/share-review.ts";
-export { shareRefsOutside } from "../../kernel/proposals/share-review.ts";
+import { checkShare, checkShareTarget, requestShareReview, SHARE_ALL, shareDecision, shareWhere } from "./share/review.ts";
+export { shareRefsOutside } from "./share/review.ts";
 
 /**
  * A person's own skill offered to the team (docs/v2/context/personal-skills.md 第 5 节). What goes to the team is
