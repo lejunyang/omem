@@ -5,7 +5,7 @@ import { createSpace, deleteSpace, getSpace, spaceContent } from "../src/core/sp
 import { addMember, createUser } from "../src/core/users.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { closeReadProcess, readProcess, SearchTimeout } from "../src/search/read-process.ts";
 import { resolveDesignSources } from "../src/designs/assess.ts";
 import { setDocPublicityForTests, syncDocPublic, syncMemberDocAccess } from "../src/auth/lark-readers-sync.ts";

@@ -21,7 +21,7 @@ import { packageVersion } from "./core/version.ts";
 import { createSpace, ensurePersonalSpace, findSpace, getSpace, kindLabel, listSpaces, relatedIds, relatedSpaces, relateSpaces, setSpaceParent, spaceForDir, unrelateSpaces, updateSpace } from "./core/spaces.ts";
 import { initRepository } from "./core/repositories.ts";
 import { listItems, upsertItem } from "./items/store.ts";
-import { listMemories } from "./memory/store.ts";
+import { listMemories } from "./context/memory/store.ts";
 import { decisionCommands } from "./cli-decision.ts";
 import { modulesCommands } from "./app/cli-modules.ts";
 import { modules } from "./kernel/modules/host.ts";
@@ -1502,7 +1502,7 @@ program
   .option("--stop <job>", "停止任务")
   .action(async (sp: string | undefined, o) => {
     const app = open();
-    const d = await import("./agents/digest.ts");
+    const d = await import("./context/memory/digest.ts");
     const control = o.pause ? ["paused", o.pause] : o.resume ? ["active", o.resume] : o.stop ? ["stopped", o.stop] : null;
     const pace = { parallel: o.parallel, batch: o.batch, chars: o.chars, after: o.after };
     if (o.pace) d.updateDigestJob(app, o.pace, pace);

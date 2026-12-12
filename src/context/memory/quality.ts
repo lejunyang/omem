@@ -1,8 +1,8 @@
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { json, newId, now } from "../core/util.ts";
-import { queryTerms } from "../search/tokenize.ts";
-import { textIndex } from "../search/text-index.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { json, newId, now } from "../../core/util.ts";
+import { queryTerms } from "../../search/tokenize.ts";
+import { textIndex } from "../../search/text-index.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
 
 /**

@@ -6,7 +6,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { getMemory, memoryHistory, remember, supersede } from "../src/memory/store.ts";
+import { getMemory, memoryHistory, remember, supersede } from "../src/context/memory/store.ts";
 import { textIndex } from "../src/search/text-index.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { pageContext, readPage, writePage } from "../src/wiki/store.ts";

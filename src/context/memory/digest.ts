@@ -1,17 +1,17 @@
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
-import { getSpace } from "../core/spaces.ts";
-import { HttpError, json, newId, now, truncate } from "../core/util.ts";
-import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/attention.ts";
-import { catalog, nodePath, sourcesUnder } from "../sources/catalog.ts";
-import { chatFacts, factLine } from "../sources/chat-brief.ts";
-import { executionSchema, type Execution } from "./execution.ts";
-import { quietReason } from "./quiet.ts";
-import { runRole } from "./runner.ts";
-import { createRun, getRun, registerHandler } from "./runs.ts";
-import { readAgentSpec } from "./specs.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { notify } from "../../core/notify.ts";
+import { getSpace } from "../../core/spaces.ts";
+import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
+import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../../sources/attention.ts";
+import { catalog, nodePath, sourcesUnder } from "../../sources/catalog.ts";
+import { chatFacts, factLine } from "../../sources/chat-brief.ts";
+import { executionSchema, type Execution } from "../../agents/execution.ts";
+import { quietReason } from "../../agents/quiet.ts";
+import { runRole } from "../../agents/runner.ts";
+import { createRun, getRun, registerHandler } from "../../agents/runs.ts";
+import { readAgentSpec } from "../../agents/specs.ts";
 
 /**
  * Working through material already stored, in batches, by a job the owner (or the assistant on the

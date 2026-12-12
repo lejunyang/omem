@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 import { Command } from "commander";
 import { App } from "./core/app.ts";
 import { ensurePersonalSpace } from "./core/spaces.ts";
-import { listMemories, retract } from "./memory/store.ts";
-import { checkMemory, memoryQualityStats, recentRejections } from "./memory/quality.ts";
+import { listMemories, retract } from "./context/memory/store.ts";
+import { checkMemory, memoryQualityStats, recentRejections } from "./context/memory/quality.ts";
 import { omemHome } from "./core/config.ts";
 
 /**

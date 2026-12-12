@@ -21,8 +21,8 @@ const { existsSync, readFileSync } = await import("node:fs");
 const { join } = await import("node:path");
 const { App } = await import("../src/core/app.ts");
 const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-const { remember } = await import("../src/memory/store.ts");
-const { passiveRecall, RERANK_PREFILTER } = await import("../src/memory/passive.ts");
+const { remember } = await import("../src/context/memory/store.ts");
+const { passiveRecall, RERANK_PREFILTER } = await import("../src/context/memory/passive.ts");
 const { embedPending, embedPendingMemories } = await import("../src/search/embeddings.ts");
 
 const args = process.argv.slice(2);

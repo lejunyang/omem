@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { one } from "../src/core/db.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { passiveBlock, passiveRecall, sameTopicPairs } from "../src/memory/passive.ts";
-import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { recallStats, recordRecalls } from "../src/memory/recall-stats.ts";
-import { remember, updateMemoryText } from "../src/memory/store.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
-import { fakeEmbedder, testApp } from "./helpers.ts";
+import { one } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { passiveBlock, passiveRecall, sameTopicPairs } from "../../../src/context/memory/passive.ts";
+import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
+import { recallStats, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
+import { remember, updateMemoryText } from "../../../src/context/memory/store.ts";
+import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/search/embeddings.ts";
+import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 async function setup() {
   const app = testApp();
@@ -59,7 +59,7 @@ describe("passive recall", () => {
     const before = one<{ n: number }>(app.db, "select count(*) n from memories where embedding is not null")!.n;
     await embedPending(app);
     expect(one<{ n: number }>(app.db, "select count(*) n from memories where embedding is not null")?.n).toBe(before);
-    const { modelChange, replaceIndex } = await import("../src/search/embedding-index.ts");
+    const { modelChange, replaceIndex } = await import("../../../src/search/embedding-index.ts");
     const preview = modelChange(app, app.config)!;
     expect(preview.clear).toBe(before);
     replaceIndex(app, preview.to);

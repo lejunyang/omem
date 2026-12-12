@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ask } from "../src/agents/jobs.ts";
 import { runEvents, waitForRun } from "../src/agents/runs.ts";
-import { listMemories } from "../src/memory/store.ts";
+import { listMemories } from "../src/context/memory/store.ts";
 import { importText } from "../src/sources/import.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";

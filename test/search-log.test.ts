@@ -6,7 +6,7 @@ import { testApp, readyHome } from "./helpers.ts";
 import { dropFailure, failWrites } from "./db-backends.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { search, type Hit } from "../src/search/search.ts";
 import { beginSearchLog, finishSearchLog, isSearchAnswer, pruneSearchLog, recordSearch, recordSearchOpen, type SearchResult } from "../src/search/search-log.ts";

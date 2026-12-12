@@ -35,9 +35,9 @@ import { retargetToolToken, revokeToolToken, toolContextForToken } from "./tools
 import { injectSayNudge, sayAllowed } from "./say.ts";
 import { isAgentRunError, replyOf, sessionPrompt, type AgentEvent } from "./types.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, progressMessages, refreshWork } from "./agent-work.ts";
-import { passiveBlock, passiveRecall } from "../memory/passive.ts";
+import { passiveBlock, passiveRecall } from "../context/memory/passive.ts";
 import { skillBlock, suggestSkills } from "./skill-suggest.ts";
-import { recordRecalls } from "../memory/recall-stats.ts";
+import { recordRecalls } from "../context/memory/recall-stats.ts";
 import { WAKE_NOTE } from "./wakes.ts";
 import { answerRelay } from "../core/ai-relay-addr.ts";
 import { sessionCleanup } from "./session-cleanup.ts";

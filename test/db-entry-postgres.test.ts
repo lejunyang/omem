@@ -15,7 +15,7 @@ import { initPostgres } from "../src/core/sql-driver/setup.ts";
 import { baselineVersion, migrateSchema, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, MIGRATION_GENERATOR } from "../src/core/sql-driver/schema.ts";
 import { importText } from "../src/sources/import.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { remember, getMemory } from "../src/memory/store.ts";
+import { remember, getMemory } from "../src/context/memory/store.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { queryText } from "../src/search/text-index.ts";
 import { queryTerms } from "../src/search/tokenize.ts";

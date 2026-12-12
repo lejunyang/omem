@@ -4,7 +4,7 @@ import { all, one, run } from "../core/db.ts";
 import { roleNames } from "../core/config.ts";
 import { notify } from "../core/notify.ts";
 import { json } from "../core/util.ts";
-import { similarity } from "../memory/quality.ts";
+import { similarity } from "../context/memory/quality.ts";
 import { embedQuery } from "../search/embeddings.ts";
 import { applyProposal, rejectProposal, proposalContent } from "./proposals.ts";
 import { findSkill, listAgentSpecs, skillEditedByOwner, skillHeld } from "./specs.ts";

@@ -21,7 +21,7 @@ import { truncate, webBase, webLink } from "../core/util.ts";
 import { upsertItem } from "../items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../learn/cards.ts";
 import { accessibleSpaces, nameForOthers, OWNER, userName } from "../core/users.ts";
-import { remember } from "../memory/store.ts";
+import { remember } from "../context/memory/store.ts";
 import { search } from "../search/search.ts";
 import type { Inbound } from "./inbox.ts";
 import { cancelRun, createRun, listRuns, runsInLane } from "./runs.ts";

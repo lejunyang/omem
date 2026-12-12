@@ -7,7 +7,7 @@ import { asksBackfillCommand } from "../src/cli-asks.ts";
 import { all } from "../src/core/db.ts";
 import { ensureDefaultSchedules } from "../src/core/scheduler.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { testApp, writeHomeConfig } from "./helpers.ts";
 
 it("passes the object limit and space through the command, including the default 20 and daily cap", async () => {

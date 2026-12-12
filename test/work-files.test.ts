@@ -4,7 +4,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { createThread } from "../src/agents/threads.ts";
 import { one, run } from "../src/core/db.ts";
 import { upsertItem } from "../src/items/store.ts";
-import { shortcomings, shortcomingsText } from "../src/memory/gaps.ts";
+import { shortcomings, shortcomingsText } from "../src/context/memory/gaps.ts";
 import { fireScheduledRule } from "../src/rules/engine.ts";
 import { listFirings, saveRule } from "../src/rules/store.ts";
 import { deleteSource, getSource, sourceText } from "../src/sources/store.ts";

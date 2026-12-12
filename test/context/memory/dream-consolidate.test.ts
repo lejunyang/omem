@@ -3,24 +3,24 @@ import { mkdtempSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { App } from "../src/core/app.ts";
-import { one, run } from "../src/core/db.ts";
-import { configSchema } from "../src/core/config.ts";
-import { runPeerCommand } from "../src/core/peer-exec.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { dreamFolders, dreamFoldersText, markDreamFolders } from "../src/agents/dream-consolidate.ts";
-import { __testHandlers, addRunEvent, createRun, runEvents, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import * as runner from "../src/agents/runner.ts";
-import { findSkill, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus } from "../src/agents/specs.ts";
-import { skillCandidates } from "../src/agents/replay-skills.ts";
-import { recentChanges } from "../src/agents/behavior-changes.ts";
-import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { boot } from "../src/main.ts";
-import { testApp, readyHome } from "./helpers.ts";
+import type { App } from "../../../src/core/app.ts";
+import { one, run } from "../../../src/core/db.ts";
+import { configSchema } from "../../../src/core/config.ts";
+import { runPeerCommand } from "../../../src/core/peer-exec.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { dreamFolders, dreamFoldersText, markDreamFolders } from "../../../src/context/memory/dream-consolidate.ts";
+import { __testHandlers, addRunEvent, createRun, runEvents, stopWorker, waitForRun } from "../../../src/agents/runs.ts";
+import * as runner from "../../../src/agents/runner.ts";
+import { findSkill, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus } from "../../../src/agents/specs.ts";
+import { skillCandidates } from "../../../src/agents/replay-skills.ts";
+import { recentChanges } from "../../../src/agents/behavior-changes.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { boot } from "../../../src/main.ts";
+import { testApp, readyHome } from "../../helpers.ts";
 
 // The feature tests do not create commits, even in their disposable libraries.
-vi.mock("../src/core/git.ts", async (original) => ({
-  ...await original<typeof import("../src/core/git.ts")>(), ensureLibraryRepo: vi.fn(), commitLibrary: vi.fn(),
+vi.mock("../../../src/core/git.ts", async (original) => ({
+  ...await original<typeof import("../../../src/core/git.ts")>(), ensureLibraryRepo: vi.fn(), commitLibrary: vi.fn(),
 }));
 
 const apps: App[] = [];

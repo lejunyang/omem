@@ -132,9 +132,9 @@ import { refExcerpt } from "../items/evidence.ts";
 import { getItem, ITEM_KINDS, itemEvents, listItems, upsertItem } from "../items/store.ts";
 import { queueCodeWork } from "../agents/code-delegate.ts";
 import { addMaterials, itemsOfRun, materialViews, removeMaterials, workItem, type MaterialView } from "../items/materials.ts";
-import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../memory/store.ts";
-import { memoryQualityStats, recentRejections } from "../memory/quality.ts";
-import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../memory/folders.ts";
+import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../context/memory/store.ts";
+import { memoryQualityStats, recentRejections } from "../context/memory/quality.ts";
+import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../context/memory/folders.ts";
 import { search } from "../search/search.ts";
 import { searchProviderStatus } from "../search/providers.ts";
 import { testReranker, rerankStatus } from "../search/rerank.ts";
@@ -1075,24 +1075,24 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.get("/api/digest-jobs", async (req) => {
     const o = q(z.object({ all: z.coerce.boolean().optional() }), req.query);
-    const d = await import("../agents/digest.ts");
+    const d = await import("../context/memory/digest.ts");
     return d.listDigestJobs(app, { all: o.all }).map((j) => ({ ...j, ...d.countDigest(app, j), inflight: d.inflightCount(app, j.id), label: j.body.title ?? d.describeJob(j) }));
   });
   server.post("/api/digest-jobs", async (req) => {
     ownerOnly(req);
-    return (await import("../agents/digest.ts")).createDigestJob(app, req.body);
+    return (await import("../context/memory/digest.ts")).createDigestJob(app, req.body);
   });
   server.post("/api/digest-jobs/:id/:action", async (req) => {
     ownerOnly(req);
     const p = req.params as { id: string; action: string };
     const status = ({ pause: "paused", resume: "active", stop: "stopped" } as const)[p.action as "pause"];
     if (!status) throw new HttpError(404, "未知操作");
-    return (await import("../agents/digest.ts")).setDigestStatus(app, p.id, status);
+    return (await import("../context/memory/digest.ts")).setDigestStatus(app, p.id, status);
   });
   // Pace of a job: batches at a time, sources and characters per batch.
   server.put("/api/digest-jobs/:id", async (req) => {
     ownerOnly(req);
-    return (await import("../agents/digest.ts")).updateDigestJob(app, (req.params as { id: string }).id, req.body);
+    return (await import("../context/memory/digest.ts")).updateDigestJob(app, (req.params as { id: string }).id, req.body);
   });
   server.get("/api/agents/session-cleanup/failures", async () => {
     const { failedSessionCleanups } = await import("../agents/session-cleanup.ts");
@@ -2066,20 +2066,20 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Recall/effectiveness accounting for memory governance.
   server.get("/api/memory-recall-stats", async (req) => {
     const o = q(z.object({ space: z.string().optional(), includeInactive: z.coerce.boolean().optional(), sort: z.enum(["recalls", "never", "unused", "recent"]).optional() }), req.query);
-    const { recallStats, memoriesWithRecall } = await import("../memory/recall-stats.ts");
+    const { recallStats, memoriesWithRecall } = await import("../context/memory/recall-stats.ts");
     return { stats: recallStats(app, { spaceId: o.space, includeInactive: o.includeInactive }), memories: memoriesWithRecall(app, { spaceId: o.space, sort: o.sort }) };
   });
   // Shortcomings seen in daily use (answers that found nothing, corrections, failures…); owner only.
   server.get("/api/shortcomings", async (req) => {
     const days = Number((req.query as { days?: string }).days ?? 7) || 7;
-    const { shortcomings } = await import("../memory/gaps.ts");
+    const { shortcomings } = await import("../context/memory/gaps.ts");
     return shortcomings(app, { since: new Date(Date.now() - days * 86400_000).toISOString(), limit: 20 });
   });
   // The nightly dream: whether it is on, when it last looked, and how many digest experiences wait to be merged.
   server.get("/api/dream/status", async () => {
     const s = listSchedules(app).find((x) => x.id === "dream") ?? null;
     const last = one<{ id: string; status: string; created_at: string; finished_at: string | null }>(app.db, "select id, status, created_at, finished_at from runs where kind = 'dream' order by created_at desc limit 1") ?? null;
-    const { digestExperienceCount } = await import("../memory/digest-merge.ts");
+    const { digestExperienceCount } = await import("../context/memory/digest-merge.ts");
     return {
       enabled: !!s?.enabled,
       cron: s?.cron ?? null,
@@ -2141,7 +2141,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ asks: z.array(z.string()) }), req.body);
     const before = getMemory(app, id);
-    const { replaceMemoryAsks } = await import("../memory/store.ts");
+    const { replaceMemoryAsks } = await import("../context/memory/store.ts");
     const saved = replaceMemoryAsks(app, id, b.asks);
     audit(app, who(req), "memory.asks", saved.id, { before: (before.asks ?? []).length, after: (saved.asks ?? []).length });
     return { asks: saved.asks ?? [] };

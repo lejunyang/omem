@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../core/app.ts";
 import { run, one } from "../core/db.ts";
 import { now } from "../core/util.ts";
-import { recallPurpose } from "../memory/recall-stats.ts";
+import { recallPurpose } from "../context/memory/recall-stats.ts";
 import { extractLinks } from "../wiki/store.ts";
 import type { Hit } from "./search.ts";
 import { searchRun } from "./trace.ts";
