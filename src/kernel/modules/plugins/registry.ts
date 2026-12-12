@@ -57,12 +57,12 @@ export { manifestSchema, type PluginManifest, type LoadedPlugin, PLUGIN_TOOLS } 
 const plugins = new Map<string, LoadedPlugin>();
 
 const here = dirname(fileURLToPath(import.meta.url));
-/** Package root, both from source (src/plugins) and the build (dist/src/plugins). */
+/** The package holds builtin manifests in plugins/ for both source and compiled runs. */
 function packageRoot() {
   for (const c of [resolve(here, "../../../.."), resolve(here, "../../../../..")]) if (existsSync(join(c, "plugins")) && existsSync(join(c, "package.json"))) return c;
   return resolve(here, "../../../..");
 }
-const built = /[\\/]dist[\\/]src[\\/]plugins$/.test(here);
+const built = import.meta.url.endsWith(".js");
 export const builtinPluginsDir = () => join(packageRoot(), "plugins");
 export const dataPluginsDir = (app: App) => join(app.home, "plugins");
 
