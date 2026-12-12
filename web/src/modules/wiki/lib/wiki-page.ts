@@ -1,0 +1,263 @@
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { get, onServerEvent, post, type Run } from "../../../api";
+import type { StalePage, Upkeep } from "../../../components/WikiAttention.vue";
+import WikiTree from "../../../components/WikiTree.vue";
+import type { CheckRecord } from "../../../components/WikiChecks.vue";
+import type { WikiQuestion } from "../../../components/WikiQuestions.vue";
+import { promptDialog } from "../../../lib/dialog";
+import type { NavNode } from "../../../lib/wikiTree";
+import { state, toast } from "../../../store";
+
+export function useWikiPage() {
+  type PageSummary = { slug: string; title: string; summary: string; kind: string; updatedAt: string; staleSources: number };
+  type PageData = {
+    id: string;
+    spaceId: string;
+    slug: string;
+    meta: { title: string; summary?: string; kind?: string; updated?: string; asks?: string[] };
+    body: string;
+    updatedAt: string;
+    context: {
+      backlinks: { spaceId: string; slug: string; title: string }[];
+      sources: { sourceId: string; uri: string; title: string; lineStart: number | null; lineEnd: number | null; stale: boolean; grew?: boolean; deleted: boolean }[];
+      missingLinks: string[];
+      history: { hash: string; at: string; message: string }[];
+    };
+    checks?: CheckRecord[];
+    audit?: { at: string; verdict: string };
+    /** Only for those who may write the Wiki. */
+    questions?: WikiQuestion[];
+  };
+
+  const route = useRoute();
+  const router = useRouter();
+  const space = computed(() => (route.params.space as string) || state.space);
+  const slug = computed(() => {
+    const s = route.params.slug;
+    return Array.isArray(s) ? s.join("/") : s || "";
+  });
+  const nav = ref<NavNode[]>([]);
+  const pages = ref<PageSummary[]>([]);
+  const aliases = ref<string[]>([]);
+  const stalePageList = ref<StalePage[]>([]);
+  const upkeep = ref<Upkeep | null>(null);
+  const page = ref<PageData | null>(null);
+  const notFound = ref(false);
+  /** A person card (`personal` → `people/…`, written by work-state): its shared profile goes under it. */
+  const personCard = computed(() => space.value === "personal" && !!page.value?.slug.startsWith("people/") && page.value.slug.split("/").length === 2);
+  const toc = ref<{ id: string; text: string; level: number }[]>([]);
+  const filter = ref("");
+  const runs = ref<Run[]>([]);
+  const editing = ref(false);
+  const draft = ref({ title: "", summary: "", body: "", kind: "" });
+  const rewriteOpen = ref(false);
+  const rewriteNote = ref("");
+  const planOpen = ref(false);
+  const newOpen = ref(false);
+  const newPage = ref({ title: "", question: "", outline: "", slug: "", folder: "", kind: "guide" });
+  const planFocus = ref("");
+  const navOpen = ref(false);
+  const version = ref<{ hash: string; diff: string } | null>(null);
+  // Open questions of the space's pages (writers only: readers get a 403 and see nothing).
+  const questionCount = ref(0);
+  const lapsedCount = ref(0);
+  const questionsOpen = ref(route.query.questions === "1");
+  watch(() => route.query.questions, (v) => v === "1" && (questionsOpen.value = true));
+  let questionLoad = 0;
+  async function loadQuestionCount() {
+    const seq = ++questionLoad;
+    const selected = space.value;
+    try {
+      const r = await get<{ counts: Record<string, number>; lapsed: number }>(`/api/wiki/${selected}/questions`);
+      if (seq !== questionLoad || selected !== space.value) return;
+      questionCount.value = Object.values(r.counts).reduce((a, b) => a + b, 0);
+      lapsedCount.value = r.lapsed;
+    } catch {
+      if (seq !== questionLoad || selected !== space.value) return;
+      questionCount.value = 0;
+      lapsedCount.value = 0;
+    }
+  }
+  watch(space, loadQuestionCount, { immediate: true });
+  function openQuestionPage(slug: string) {
+    questionsOpen.value = false;
+    void router.push(`/wiki/${space.value}/${slug}`);
+  }
+  function closeQuestions() {
+    questionsOpen.value = false;
+    void loadQuestionCount();
+    if (route.query.questions) void router.replace({ query: {} });
+  }
+  async function correctPage() {
+    const selected = space.value, target = page.value;
+    if (!target) return;
+    const answer = await promptDialog("这页有错", {
+      message: `指出《${target.meta.title}》的一处错误。助理会修改这页，排查同类错误，以后的核对也会记住。`,
+      fields: [{ id: "wrong", label: "哪里不对", value: "", required: true, maxLength: 4000 }, { id: "right", label: "应该是什么", value: "", required: true, maxLength: 4000 }],
+      okText: "指正并排查",
+    });
+    if (!answer) return;
+    await post(`/api/wiki/${selected}/corrections`, { slug: target.slug, ...answer });
+    toast("已安排修改和同类排查");
+  }
+
+  if (!route.params.space) router.replace(`/wiki/${state.space}`);
+  else if (route.params.space !== state.space && state.spaces.some((x) => x.id === route.params.space)) state.space = route.params.space as string;
+  watch(
+    () => state.space,
+    (s) => {
+      if (s !== route.params.space) router.push(`/wiki/${s}`);
+    },
+  );
+
+  const spaceLoading = ref(true);
+  const pageLoading = ref(false);
+  let spaceSeq = 0, pageSeq = 0, spaceWatchSeq = 0;
+  async function loadSpace() {
+    const seq = ++spaceSeq, selected = space.value;
+    const r = await get<{ nav: NavNode[]; pages: PageSummary[]; aliases: string[]; stalePages: StalePage[]; upkeep: Upkeep }>(`/api/wiki/${space.value}`);
+    if (seq !== spaceSeq || selected !== space.value) return;
+    nav.value = r.nav;
+    pages.value = r.pages;
+    aliases.value = r.aliases;
+    stalePageList.value = r.stalePages;
+    upkeep.value = r.upkeep;
+    const active = (await get<{ runs: Run[] }>(`/api/runs?space=${selected}&limit=30`)).runs.filter((x) => x.kind.startsWith("wiki-") && ["queued", "running"].includes(x.status));
+    if (seq === spaceSeq && selected === space.value) runs.value = active;
+  }
+  async function loadPage() {
+    const seq = ++pageSeq, selected = space.value;
+    const current = () => seq === pageSeq && selected === space.value;
+    editing.value = false;
+    version.value = null;
+    notFound.value = false;
+    const target = slug.value || (pages.value.some((p) => p.slug === "index") ? "index" : "");
+    if (!target) { page.value = null; pageLoading.value = false; return; }
+    if (!page.value || page.value.slug !== target) pageLoading.value = true;
+    try {
+      const result = await get<PageData>(`/api/wiki/${selected}/page/${target}`);
+      if (!current()) return;
+      page.value = result;
+      // A page that moved opens at its new path.
+      if (slug.value && page.value.slug !== slug.value) void router.replace(`/wiki/${space.value}/${page.value.slug}`);
+    } catch {
+      if (!current()) return;
+      page.value = null;
+      notFound.value = true;
+    } finally {
+      if (current()) pageLoading.value = false;
+    }
+  }
+  watch(
+    space,
+    async () => {
+      const selected = space.value, seq = ++spaceWatchSeq;
+      ++pageSeq;
+      page.value = null;
+      spaceLoading.value = true;
+      try {
+        await loadSpace();
+      } finally {
+        if (seq === spaceWatchSeq && selected === space.value) spaceLoading.value = false;
+      }
+      if (seq === spaceWatchSeq && selected === space.value) await loadPage();
+    },
+    { immediate: true },
+  );
+  watch(slug, loadPage);
+
+  // A busy instance sends many page and run events (any run, any space): reload the tree at most once a few seconds.
+  let reload: ReturnType<typeof setTimeout> | null = null;
+  const reloadSpace = () => (reload ??= setTimeout(() => ((reload = null), void loadSpace()), 3000));
+  const off = onServerEvent((e) => {
+    if (e.type === "changed" && e.entity === "page" && e.spaceId === space.value) {
+      reloadSpace();
+      if (page.value && e.id === page.value.id && !editing.value) void loadPage();
+    }
+    if (e.type === "run") reloadSpace();
+  });
+  onBeforeUnmount(() => (off(), reload && clearTimeout(reload)));
+
+  function onRendered(el: HTMLElement) {
+    toc.value = [...el.querySelectorAll<HTMLElement>("h2, h3")].map((h) => ({ id: h.id, text: h.textContent ?? "", level: h.tagName === "H2" ? 2 : 3 }));
+  }
+  function jump(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // Old paths of moved pages count as existing, so a link to one is not shown as missing.
+  const slugs = computed(() => [...pages.value.map((p) => p.slug), ...aliases.value]);
+  const currentSlug = computed(() => page.value?.slug ?? "");
+  const hasHome = computed(() => pages.value.some((p) => p.slug === "index"));
+  const staleSources = computed(() => page.value?.context.sources.filter((s) => s.stale || s.deleted) ?? []);
+  const titles = computed(() => Object.fromEntries(pages.value.map((p) => [p.slug, p.title])));
+  const pageStale = computed(() => !!page.value && stalePageList.value.some((p) => p.slug === page.value!.slug));
+  type Folder = { path: string; title: string; slug?: string; count: number; depth: number };
+  const folders = computed(() => {
+    const out: Folder[] = [];
+    const walk = (ns: NavNode[], depth: number) => {
+      for (const n of ns) {
+        if (n.folder === undefined) continue;
+        out.push({ path: n.folder, title: n.title, slug: n.slug, count: n.count ?? 0, depth });
+        walk(n.children, depth + 1);
+      }
+    };
+    walk(nav.value, 0);
+    return out;
+  });
+  // The folders above the page: a name, linked when the folder has an index page of its own.
+  const crumbs = computed(() => {
+    const parts = currentSlug.value.split("/").slice(0, -1);
+    return parts.map((_, i) => {
+      const path = parts.slice(0, i + 1).join("/");
+      const f = folders.value.find((x) => x.path === path);
+      return { title: f?.title ?? parts[i], slug: f?.slug };
+    });
+  });
+  const topFolders = computed(() => nav.value.filter((n) => n.folder !== undefined));
+  const topPages = computed(() => nav.value.filter((n) => n.folder === undefined && n.slug));
+  const tree = ref<InstanceType<typeof WikiTree>>();
+  function showFolder(path: string) {
+    navOpen.value = true;
+    tree.value?.openFolder(path);
+  }
+
+  /**
+   * Page kinds this space can use (`GET /api/wiki/kinds`): the built-in ones and those plugins add,
+   * each with when to use it. A page whose plugin kind is gone keeps the kind's name as it was.
+   */
+  type PageKind = { kind: string; label: string; describe: string; plugin: string | null; hasTemplate: boolean; /** With `templates=1` (an older server leaves it out). */ template?: string | null };
+  const kinds = ref<PageKind[]>([]);
+  let kindsSeq = 0;
+  watch(space, async (s) => {
+    const seq = ++kindsSeq;
+    try {
+      const list = await get<PageKind[]>(`/api/wiki/kinds?space=${encodeURIComponent(s)}&templates=1`);
+      if (seq === kindsSeq) kinds.value = list;
+    } catch {
+      if (seq === kindsSeq) kinds.value = [];
+    }
+  }, { immediate: true });
+  const kindOf = (k?: string) => (k ? kinds.value.find((x) => x.kind === k) : undefined);
+  const kindLabel = (k?: string) => kindOf(k)?.label ?? k ?? "";
+  function kindOptions(current?: string) {
+    const list = kinds.value.map((k) => ({ value: k.kind, label: k.label, hint: k.plugin ? `${k.describe}（插件 ${k.plugin}）` : k.label === k.describe ? k.kind : k.describe }));
+    if (current && !kinds.value.some((k) => k.kind === current)) list.push({ value: current, label: current, hint: "插件已停用，照原样保留" });
+    return list;
+  }
+  /** The kind's template, offered only into an empty body (it never replaces what is written). */
+  const draftTemplate = computed(() => (draft.value.body.trim() ? "" : kindOf(draft.value.kind)?.template ?? ""));
+  function useTemplate() {
+    if (draft.value.body.trim() || !draftTemplate.value) return;
+    draft.value.body = draftTemplate.value;
+  }
+
+  return {
+    router, space, slug, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
+    draft, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
+    lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, spaceLoading, pageLoading, loadSpace,
+    loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
+    topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,
+  };
+}

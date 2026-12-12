@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { del, get, onServerEvent, patch, post, type Memory, type MemoryFolder, type MemoryQuality } from "../api";
+import { get, onServerEvent, type Memory } from "../api";
 import MemoryCard from "../components/MemoryCard.vue";
 import MemoryText from "../components/MemoryText.vue";
-import MemoryFolderTree, { type FolderSelection } from "../components/MemoryFolderTree.vue";
+import MemoryFolderTree from "../components/MemoryFolderTree.vue";
 import Icon from "../components/Icon.vue";
 import UiSegmented from "../components/UiSegmented.vue";
 import VirtualList from "../components/VirtualList.vue";
 import { useCiteMarks } from "../lib/cite-marks";
 import UiSelect from "../components/UiSelect.vue";
-import { confirmDialog, promptDialog } from "../lib/dialog";
-import { fmtTime, memoryKindLabel, openCitation, relTime, runKindLabel, state, statusLabel, toast } from "../store";
+import { fmtTime, memoryKindLabel, openCitation, relTime, runKindLabel, state, statusLabel } from "../store";
+import { useMemoryFolders } from "../modules/memory/lib/memory-folders";
+import { useMemoryEditor } from "../modules/memory/lib/memory-editor";
+import { useMemoryReports } from "../modules/memory/lib/memory-reports";
 
 const tab = ref<"list" | "quality" | "recall" | "gaps">("list");
 const memories = ref<Memory[]>([]);
@@ -24,10 +26,6 @@ const scope = ref<"space" | "all">("all");
 const review = ref("");
 const tag = ref("");
 const tags = ref<{ tag: string; n: number }[]>([]);
-const adding = ref(false);
-const form = ref({ kind: "fact", subject: "", content: "", tags: "", folder: "" });
-const editing = ref<string | null>(null);
-const editText = ref("");
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 const kindOptions = computed(() => Object.entries(memoryKindLabel).map(([value, label]) => ({ value, label })));
@@ -45,102 +43,11 @@ const codeLabel: Record<string, string> = {
   empty: "空",
 };
 
-// ---- folders ----------------------------------------------------------------------
-const folders = ref<MemoryFolder[]>([]);
-const unfiled = ref<Record<string, number>>({});
-const sel = ref<FolderSelection>({ space: null, folder: undefined });
-const treeOpen = ref(false);
-const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
-const treeSpaces = computed(() => (scope.value === "space" ? [{ id: state.space, name: spaceName(state.space) }] : state.spaces.map((s) => ({ id: s.id, name: s.name }))));
-const treeTotal = computed(() => folders.value.filter((f) => !f.path.includes("/")).reduce((a, f) => a + f.total, 0) + Object.values(unfiled.value).reduce((a, n) => a + n, 0));
-async function loadFolders() {
-  const r = await get<{ folders: MemoryFolder[]; unfiled: Record<string, number> }>(`/api/memory-folders${scope.value === "space" ? `?space=${state.space}` : ""}`).catch(() => null);
-  if (r) (folders.value = r.folders), (unfiled.value = r.unfiled);
-}
-/** The space new folders and memories go to: the selected one, else the current space. */
-const targetSpace = computed(() => sel.value.space ?? state.space);
-const currentFolder = computed(() => (sel.value.space && typeof sel.value.folder === "string" ? folders.value.find((f) => f.spaceId === sel.value.space && f.path === sel.value.folder) ?? null : null));
-const selLabel = computed(() => {
-  const { space, folder } = sel.value;
-  if (!space) return "全部记忆";
-  if (folder === null) return "未归档";
-  return folder ? folder.split("/").pop()! : spaceName(space);
-});
-function select(s: FolderSelection) {
-  sel.value = s;
-  treeOpen.value = false;
-}
-async function newFolder() {
-  const parent = sel.value.space === targetSpace.value && typeof sel.value.folder === "string" ? sel.value.folder : "";
-  const name = await promptDialog("新建目录", { message: parent ? `建在「${parent}」下面。用 / 分隔可以一次建几层。` : `建在「${spaceName(targetSpace.value)}」的顶层。用 / 分隔可以一次建几层。`, placeholder: "如：项目A、生活/出行", okText: "下一步" });
-  if (!name?.trim()) return;
-  const description = await promptDialog("这个目录放什么？", { message: "一句话说明，助理归档时按它判断；可以留空。", placeholder: "如：项目 A 的发布、环境与值班约定", okText: "建好" });
-  if (description === null) return;
-  const r = await post<{ path: string }>("/api/memory-folders", { space: targetSpace.value, path: parent ? `${parent}/${name}` : name, description });
-  await loadFolders();
-  select({ space: targetSpace.value, folder: r.path });
-}
-async function describeFolder() {
-  const f = currentFolder.value;
-  if (!f) return;
-  const v = await promptDialog("目录说明", { message: `「${f.path}」放哪一类记忆。助理归档时按它判断。`, value: f.description, okText: "保存" });
-  if (v === null) return;
-  await patch("/api/memory-folders", { space: f.spaceId, path: f.path, description: v });
-  void loadFolders();
-}
-async function renameFolder() {
-  const f = currentFolder.value;
-  if (!f) return;
-  const v = await promptDialog("改名或移动目录", { message: "写完整路径。改成已有的目录会把两个合并。", value: f.path, okText: "保存" });
-  if (!v?.trim() || v.trim() === f.path) return;
-  const r = await patch<{ path: string }>("/api/memory-folders", { space: f.spaceId, path: f.path, to: v });
-  await loadFolders();
-  select({ space: f.spaceId, folder: r.path });
-}
-async function removeFolder() {
-  const f = currentFolder.value;
-  if (!f) return;
-  const parent = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
-  if (!(await confirmDialog(`删除目录「${f.path}」？`, { message: `其中的 ${f.total} 条记忆和子目录移到${parent ? `「${parent}」` : "顶层（记忆变为未归档）"}，记忆本身不会删除。`, okText: "删除", danger: true }))) return;
-  await del(`/api/memory-folders?space=${encodeURIComponent(f.spaceId)}&path=${encodeURIComponent(f.path)}`);
-  await loadFolders();
-  select({ space: f.spaceId, folder: parent || undefined });
-}
-async function organize() {
-  const r = await post<{ id: string }>("/api/memory-folders/organize", { space: targetSpace.value });
-  toast(`已开始整理「${spaceName(targetSpace.value)}」的记忆目录，完成后这里会更新`, "ok", `#/runs/${r.id}`);
-}
-
-// Moving: a picker per memory, or drag cards onto the tree.
-const moving = ref<Memory | null>(null);
-const moveTo = ref("");
-const moveNew = ref("");
-const moveOptions = computed(() => [{ value: "", label: "未归档" }, ...folders.value.filter((f) => f.spaceId === moving.value?.spaceId).map((f) => ({ value: f.path, label: f.path, hint: `${f.total} 条` }))]);
-function startMove(m: Memory) {
-  moving.value = m;
-  moveTo.value = m.folder;
-  moveNew.value = "";
-}
-async function moveMemories(space: string, ids: string[], folder: string) {
-  const r = await post<{ moved: number }>("/api/memory-folders/move", { space, ids, folder });
-  if (r.moved) toast(`已移到「${folder || "未归档"}」`, "ok");
-  void loadFolders();
-}
-async function confirmMove() {
-  const m = moving.value;
-  if (!m) return;
-  moving.value = null;
-  await moveMemories(m.spaceId, [m.id], moveNew.value.trim() || moveTo.value);
-}
-function drag(e: DragEvent, m: Memory) {
-  e.dataTransfer?.setData("application/x-omem-memories", m.id);
-  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-}
-function onTreeDrop(d: { space: string; folder: string; ids: string[] }) {
-  const ids = d.ids.filter((id) => memories.value.find((m) => m.id === id)?.spaceId === d.space);
-  if (!ids.length) return toast("只能在同一个空间里移动", "error");
-  void moveMemories(d.space, ids, d.folder);
-}
+const {
+  folders, unfiled, sel, treeOpen, spaceName, treeSpaces, treeTotal, loadFolders, targetSpace, currentFolder,
+  selLabel, select, newFolder, describeFolder, renameFolder, removeFolder, organize, moving, moveTo, moveNew,
+  moveOptions, startMove, confirmMove, drag, onTreeDrop, rows,
+} = useMemoryFolders(scope, memories);
 
 let loadSeq = 0;
 async function load() {
@@ -188,136 +95,14 @@ const off = onServerEvent((e) => {
   }
 });
 onBeforeUnmount(() => off());
+const {
+  adding, form, editing, editText, add, startEdit, supersede, editTags, retract,
+} = useMemoryEditor(sel, targetSpace, loadTags, loadFolders);
 
-/** Memories grouped by the folder they sit in, named relative to the selected folder; its own come first, not filed last. */
-const groups = computed(() => {
-  const base = typeof sel.value.folder === "string" ? sel.value.folder : "";
-  const spaces = new Set(memories.value.map((m) => m.spaceId));
-  const spaceRank = (id: string) => state.spaces.findIndex((s) => s.id === id);
-  const map = new Map<string, { key: string; label: string; rank: [number, number, string]; ms: Memory[] }>();
-  for (const m of memories.value) {
-    const rel = !m.folder ? "" : base && m.folder.startsWith(base + "/") ? m.folder.slice(base.length + 1) : m.folder === base ? "" : m.folder;
-    const own = !!m.folder && m.folder === base;
-    const label = (spaces.size > 1 ? `${spaceName(m.spaceId)} · ` : "") + (!m.folder ? "未归档" : own ? selLabel.value : rel);
-    const key = JSON.stringify([m.spaceId, m.folder]);
-    const g = map.get(key) ?? { key, label, rank: [spaceRank(m.spaceId), !m.folder ? 2 : own ? 0 : 1, rel] as [number, number, string], ms: [] };
-    g.ms.push(m);
-    map.set(key, g);
-  }
-  return [...map.values()].sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2].localeCompare(b.rank[2], "zh-Hans-CN"));
-});
-/** Folders and their memories as one flat list, so long lists render only what is on screen. */
-const rows = computed(() => groups.value.flatMap((g) => [{ kind: "group" as const, key: `g:${g.key}`, label: g.label }, ...g.ms.map((m) => ({ kind: "memory" as const, key: m.id, m }))]));
-const splitTags = (s: string) => s.split(/[,，\s]+/).map((t) => t.replace(/^#/, "").trim()).filter(Boolean);
-
-watch(adding, (open) => {
-  if (open) form.value.folder = sel.value.space === targetSpace.value && typeof sel.value.folder === "string" ? sel.value.folder : "";
-});
-async function add() {
-  if (!form.value.content.trim()) return;
-  await post("/api/memories", { kind: form.value.kind, subject: form.value.subject, content: form.value.content, tags: splitTags(form.value.tags), folder: form.value.folder, space: targetSpace.value });
-  form.value = { kind: "fact", subject: "", content: "", tags: "", folder: "" };
-  adding.value = false;
-  toast("已记住", "ok");
-  void loadTags();
-  void loadFolders();
-}
-function startEdit(m: Memory) {
-  editing.value = m.id;
-  editText.value = m.content;
-}
-async function supersede(m: Memory) {
-  if (editText.value.trim() === m.content) return void (editing.value = null);
-  await post(`/api/memories/${m.id}/supersede`, { content: editText.value, reason: "本人更正" });
-  editing.value = null;
-  toast("已更正，旧版本保留在演变记录中", "ok");
-}
-async function editTags(m: Memory) {
-  const v = await promptDialog("标签", { message: "用逗号或空格分隔，留空清除。", value: (m.tags ?? []).join(" "), okText: "保存" });
-  if (v === null) return;
-  await patch(`/api/memories/${m.id}`, { tags: splitTags(v) });
-  void loadTags();
-}
-async function retract(m: Memory) {
-  const reason = await promptDialog("撤回这条记忆？", { message: m.content, value: "不再准确", placeholder: "撤回原因（可选）", okText: "撤回", danger: true });
-  if (reason === null) return;
-  await del(`/api/memories/${m.id}?reason=${encodeURIComponent(reason)}`);
-}
-
-// ---- quality --------------------------------------------------------------------
-const quality = ref<MemoryQuality | null>(null);
-const days = ref(30);
-async function loadQuality() {
-  quality.value = await get<MemoryQuality>(`/api/memory-quality?days=${days.value}`);
-}
-watch(tab, (t) => t === "quality" && loadQuality());
-watch(days, loadQuality);
-const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
-
-// ---- recall effectiveness --------------------------------------------------------
-type RecallViaStats = { shown: number; used: number; memories: number; runs: number };
-type RecallStats = { standing: number; upkeepRecalls: number; byVia: Record<"passive" | "lesson" | "recall", RecallViaStats>; total: number; recalled: number; neverRecalled: number; totalRecalls: number; usedRecalls: number; distinctRecalls: number; distinctUsed: number; passiveRecalls: number; passiveUsed: number };
-type RecallRow = { id: string; spaceId: string; kind: string; subject: string; content: string; status: string; agent: string | null; updatedAt: string; recalls: number; used: number; lastRecalledAt: string | null };
-const recall = ref<{ stats: RecallStats; memories: RecallRow[] } | null>(null);
-const recallSort = ref<"recalls" | "never" | "unused" | "recent">("recalls");
-async function loadRecall() {
-  const p = new URLSearchParams({ sort: recallSort.value });
-  if (scope.value === "space") p.set("space", state.space);
-  recall.value = await get(`/api/memory-recall-stats?${p}`);
-}
-watch(tab, (t) => t === "recall" && loadRecall());
-watch(recallSort, loadRecall);
-const effectiveness = (m: RecallRow) => (m.recalls ? Math.round((m.used / m.recalls) * 100) : null);
-// ---- shortcomings seen in daily use ----------------------------------------------------
-type Gaps = {
-  failedRuns: { kind: string; n: number; lastError: string; lastRunId: string }[];
-  notFound: { messageId: string; question: string; answer: string; at: string }[];
-  corrections: { messageId: string; said: string; answer: string; at: string }[];
-  rejectedWrites: { n: number; codes: Record<string, number> };
-  retracted: { id: string; content: string; note: string }[];
-  passive: { shown: number; used: number };
-  reactions?: { negative: { messageId: string; runId: string | null; emoji: string; actorKind: string; at: string; answer: string }[]; positive: number };
-};
-const gaps = ref<Gaps | null>(null);
-const gapDays = ref(7);
-async function loadGaps() {
-  gaps.value = await get<Gaps>(`/api/shortcomings?days=${gapDays.value}`);
-  dream.value = await get<Dream>("/api/dream/status").catch(() => null);
-}
-// The nightly dream that works through these signals (src/agents/jobs.ts "dream").
-type Dream = { enabled: boolean; cron: string | null; next: string | null; lastDreamAt: string | null; lastRun: { id: string; status: string; at: string } | null; digestExperiences: number };
-const dream = ref<Dream | null>(null);
-const DREAM_HINT = "omem.memory.dreamHintSeen";
-const dreamHintSeen = ref((() => {
-  try {
-    return localStorage.getItem(DREAM_HINT) === "1";
-  } catch {
-    return false;
-  }
-})());
-function hideDreamHint() {
-  dreamHintSeen.value = true;
-  try {
-    localStorage.setItem(DREAM_HINT, "1");
-  } catch {}
-}
-const dreaming = ref(false);
-async function dreamNow() {
-  dreaming.value = true;
-  try {
-    await post("/api/schedules/dream/run");
-    toast("已开始整理，完成后在“运行”里看报告", "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  } finally {
-    dreaming.value = false;
-  }
-}
-watch(tab, (t) => t === "gaps" && loadGaps());
-watch(gapDays, loadGaps);
-const gapsEmpty = computed(() => !!gaps.value && !gaps.value.notFound.length && !gaps.value.corrections.length && !gaps.value.failedRuns.length && !gaps.value.retracted.length && !gaps.value.rejectedWrites.n && !gaps.value.reactions?.negative.length);
-const actorLabel: Record<string, string> = { owner: "你", member: "其他用户", guest: "访客" };
-const verdictClass = (v: string | null) => (v === "keep" ? "ok" : v === "retract" ? "danger" : v === "rewrite" ? "warn" : "");
+const {
+  quality, days, loadQuality, pct, recall, recallSort, effectiveness, gaps, gapDays, dream, dreamHintSeen,
+  hideDreamHint, dreaming, dreamNow, gapsEmpty, actorLabel, verdictClass,
+} = useMemoryReports(tab, scope);
 </script>
 
 <template>
