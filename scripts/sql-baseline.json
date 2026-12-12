@@ -329,9 +329,9 @@
         "src/web/research.ts": 1,
         "src/wiki/checks.ts": 5,
         "src/wiki/coverage.ts": 2,
-        "src/wiki/distill.ts": 5,
+        "src/wiki/distill.ts": 1,
         "src/wiki/questions.ts": 5,
-        "src/wiki/store.ts": 4,
+        "src/wiki/store.ts": 2,
         "src/wiki/upkeep.ts": 1,
         "src/wiki/verify.ts": 1,
         "src/kernel/db/migrations/0026-0065.ts": 2,
@@ -341,7 +341,9 @@
         "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/loops/flows/engine/questions.ts": 1,
         "src/loops/flows/engine/view.ts": 1,
-        "src/loops/flows/follow/sources.ts": 8
+        "src/loops/flows/follow/sources.ts": 8,
+        "src/context/wiki/distill/nominations.ts": 4,
+        "src/context/wiki/pages/storage.ts": 2
       }
     },
     "json": {
@@ -618,7 +620,9 @@
         "src/situations/teaching.ts": 4,
         "src/sources/archive.ts": 1,
         "src/sources/attention.ts": 2,
-        "src/sources/catalog.ts": 1,
+        "src/context/sources/catalog/placement.ts": 1,
+        "src/context/wiki/distill/nominations.ts": 3,
+        "src/context/wiki/distill/tasks.ts": 1,
         "src/sources/chat-brief.ts": 1,
         "src/sources/chat-copies.ts": 1,
         "src/sources/code-baseline.ts": 1,
@@ -636,7 +640,7 @@
         "src/loops/studies/fix-queue.ts": 1,
         "src/web/research.ts": 1,
         "src/wiki/coverage.ts": 2,
-        "src/wiki/distill.ts": 10,
+        "src/wiki/distill.ts": 6,
         "src/wiki/miss-leads.ts": 2,
         "src/wiki/miss-scout.ts": 1,
         "src/wiki/questions.ts": 2,
@@ -804,10 +808,12 @@
         "src/sources/work.ts": 1,
         "src/web/research.ts": 1,
         "src/wiki/coverage.ts": 2,
-        "src/wiki/distill.ts": 14,
+        "src/wiki/distill.ts": 7,
         "src/wiki/generate.ts": 1,
         "src/wiki/miss-leads.ts": 6,
-        "src/wiki/miss-scout.ts": 1
+        "src/wiki/miss-scout.ts": 1,
+        "src/context/wiki/distill/nominations.ts": 6,
+        "src/context/wiki/distill/tasks.ts": 1
       }
     },
     "json_tree": {
@@ -1226,8 +1232,9 @@
         "src/sources/doc-links.ts": 1,
         "src/sources/kb-home.ts": 1,
         "src/sources/store.ts": 1,
-        "src/wiki/distill.ts": 5,
-        "src/wiki/store.ts": 1
+        "src/wiki/distill.ts": 4,
+        "src/context/wiki/distill/nominations.ts": 1,
+        "src/context/wiki/pages/storage.ts": 1
       }
     },
     "insert or replace": {
@@ -1258,7 +1265,7 @@
         "src/sources/duplicates.ts": 1,
         "src/sources/work.ts": 1,
         "src/wiki/distill.ts": 1,
-        "src/wiki/store.ts": 1
+        "src/context/wiki/pages/storage.ts": 1
       }
     },
     "on conflict": {
@@ -1414,9 +1421,9 @@
         "src/sources/store.ts": 2,
         "src/loops/studies/scope.ts": 1,
         "src/web/service.ts": 2,
-        "src/wiki/distill.ts": 1,
+        "src/context/wiki/distill/nominations.ts": 1,
+        "src/context/wiki/pages/storage.ts": 1,
         "src/wiki/migrate.ts": 1,
-        "src/wiki/store.ts": 1,
         "src/wiki/upkeep.ts": 1,
         "src/wiki/verify.ts": 2,
         "src/loops/flows/engine/advance.ts": 1
@@ -1628,8 +1635,10 @@
         "src/search/embeddings.ts": 3,
         "src/search/search.ts": 1,
         "src/web/research.ts": 1,
-        "src/wiki/distill.ts": 4,
-        "src/wiki/miss-leads.ts": 1
+        "src/wiki/distill.ts": 2,
+        "src/wiki/miss-leads.ts": 1,
+        "src/context/wiki/distill/nominations.ts": 1,
+        "src/context/wiki/distill/tasks.ts": 1
       }
     },
     "collate nocase": {
@@ -1707,7 +1716,7 @@
         "src/sources/store.ts": 2,
         "src/sources/work.ts": 3,
         "src/wiki/distill.ts": 2,
-        "src/wiki/store.ts": 1,
+        "src/context/wiki/pages/storage.ts": 1,
         "src/kernel/db/migrations/0001-0025.ts": 3,
         "src/kernel/db/migrations/0026-0065.ts": 9,
         "src/kernel/db/migrations/0066-0110.ts": 1,

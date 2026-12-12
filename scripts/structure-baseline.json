@@ -55,9 +55,6 @@
     "src/plugins/registry.ts": 993,
     "src/server/ide-web.ts": 857,
     "src/setup.ts": 1043,
-    "src/sources/catalog.ts": 1232,
-    "src/wiki/distill.ts": 1032,
-    "src/wiki/store.ts": 809,
     "test/code-loop.test.ts": 1486,
     "test/credential-execution.test.ts": 1331,
     "test/credentials.test.ts": 1000,
@@ -83,7 +80,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 381
+    "files": 382
   },
   "channelImports": [
     "src/agents/assistants.ts",
