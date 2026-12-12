@@ -2420,19 +2420,19 @@ let demoEval = "";
     recordTool(app, runId, "read_source", { source }, { text: "（原文）", isError: false }, 12, false);
   };
   const c1 = await collectCase(app, asked("部分发货的订单，退款金额怎么算？", `只退已发货的行，订单级优惠按各行实付比例分摊，尾差归最后一行（[需求](src:${prd}#L7-L9)）。`, (id) => read(id, prd, "部分发货 退款金额")),
-    { by: "owner", reference: "只算已发货的行；订单级优惠按实付比例分摊到行，尾差归最后一行。", rubric: ["说明只退已发货的行", "说明优惠按实付比例分摊", "说明尾差归最后一行"], tags: ["退款口径"] });
+    { userId: "owner", by: "owner", reference: "只算已发货的行；订单级优惠按实付比例分摊到行，尾差归最后一行。", rubric: ["说明只退已发货的行", "说明优惠按实付比例分摊", "说明尾差归最后一行"], tags: ["退款口径"] });
   const c2 = await collectCase(app, asked("退款金额 12.345 元会怎么处理？", `会四舍五入到两位小数（[需求](src:${prd}#L10-L10)）。`, (id) => read(id, prd, "退款金额 精度"), "不对，超出精度是直接报错，不四舍五入。"),
-    { by: "assistant", signal: "correction", tags: ["本人纠正"] });
+    { userId: "owner", by: "assistant", signal: "correction", tags: ["本人纠正"] });
   const c3 = await collectCase(app, asked("订单 1024 现在退到哪一步了？", `已经退了两行，第三行未发货走取消（[方案](src:${tech}#L3-L4)）。`, (id) => {
     read(id, tech, "订单 退款 进度");
     recordCommand(app, id, { command: "shopctl", args: ["refund", "show", "--order", "1024"], code: 0, stdout: "order 1024\nline 1 refunded 40.00\nline 2 refunded 49.90\nline 3 not shipped\n", stderr: "" });
-  }), { by: "owner", reference: "两行已退，第三行未发货，走取消流程。", rubric: ["说出两行已退", "说出第三行未发货、走取消"], tags: ["退款口径", "要查线上"] });
-  const c4 = await collectCase(app, asked("满减券在部分退款时怎么分摊？", `按各行实付金额比例分摊（[需求](src:${prd}#L8-L8)）。`, (id) => read(id, prd, "满减 分摊")), { by: "assistant", signal: "negative", tags: ["负面表情"] });
+  }), { userId: "owner", by: "owner", reference: "两行已退，第三行未发货，走取消流程。", rubric: ["说出两行已退", "说出第三行未发货、走取消"], tags: ["退款口径", "要查线上"] });
+  const c4 = await collectCase(app, asked("满减券在部分退款时怎么分摊？", `按各行实付金额比例分摊（[需求](src:${prd}#L8-L8)）。`, (id) => read(id, prd, "满减 分摊")), { userId: "owner", by: "assistant", signal: "negative", tags: ["负面表情"] });
   // An older answer: its outside lookup is only in the run's events, cut short, so it cannot be answered again.
   const c5 = await collectCase(app, asked("测试群上周对回放结果是怎么说的？", "测试群里说回放脚本在测试环境跑通了，差额订单还有两笔没对上。", (id) => {
     addRunEvent(app, id, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "in_progress", input: { command: ["im", "+chat-messages-list", "--chat-id", "oc_demo_refund_qa"] } });
     addRunEvent(app, id, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "completed", output: `…${"[11-18 10:00] 小李: 回放脚本在测试环境跑通了\n".repeat(120)}` });
-  }), { by: "owner", tags: ["要查线上"] });
+  }), { userId: "owner", by: "owner", tags: ["要查线上"] });
   const days = (n: number) => new Date(Date.now() - n * 86400_000).toISOString();
   [c1, c2, c3, c4, c5].forEach((c, i) => run(app.db, "update eval_cases set created_at = ? where id = ?", days(9 - 2 * i), c.id));
   run(app.db, "insert into kv(key, value) values('eval_collect_last', ?) on conflict(key) do update set value = excluded.value", JSON.stringify({ at: days(0.4), added: [c2.id, c4.id], retired: 0, swept: 0 }));
@@ -2522,7 +2522,7 @@ let demoEval = "";
 }
 // The brief written before the card: its first paragraph.
 await attachBrief(app, `今天最要紧的是回小李：上月退款单的回放用哪个月的数据，他排在推送之后等你一句话。已备好：对账单里金额对不上的 3 单查过了，都是满减按整单比例分摊的旧路径（[差异表](#/items/${refundLine.id})）。`);
-await sendToday(app);
+await sendToday(app, undefined, "owner");
 
 // ---- 豆包云端 (docs/v2/kernel/external-access.md “豆包按人探测和运行票”, doubao-cloud-backend.md): a round that ran
 // in the cloud (commands not approved here, its Git exchange kept a commit aside, two documents it made),

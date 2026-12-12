@@ -222,12 +222,12 @@ describe("工作线：现状和下一步", () => {
     const auto = all<{ id: string; input: string }>(app.db, "select id, input from runs where json_extract(input, '$.lineNextAuto') = 1 order by created_at");
     expect(auto.map((r) => JSON.parse(r.input).lineNext).sort()).toEqual([read.id, data.id].sort());
     const morning = new Date("2026-11-20T00:00:00Z"); // 08:00 where the owner is: not yet
-    expect(lineNextDue(app, morning)).toBeNull();
-    const ask = lineNextDue(app, new Date("2026-11-20T02:00:00Z"))!;
+    expect(lineNextDue(app, morning, "owner")).toBeNull();
+    const ask = lineNextDue(app, new Date("2026-11-20T02:00:00Z"), "owner")!;
     // Only what waits for the owner, each as its question.
     expect(ask.ui!.fields!.map((f) => f.id).sort()).toEqual([code.id, budget.id].sort());
     expect(ask.ui!.fields!.find((f) => f.id === budget.id)!.label).toBe("「示例商城 · 退款改造」对账重跑要再加 50 元预算，加吗？");
-    expect(lineNextDue(app, new Date("2026-11-20T05:00:00Z"))).toBeNull();
+    expect(lineNextDue(app, new Date("2026-11-20T05:00:00Z"), "owner")).toBeNull();
     await answerAsk(app, ask.id, { value: { [code.id]: "就这么做", [budget.id]: "不用" }, by: "owner" });
     const runs = all<{ id: string; lane: string; input: string }>(app.db, "select id, lane, input from runs where json_extract(input, '$.lineNext') is not null order by created_at");
     expect(runs).toHaveLength(3);
@@ -344,7 +344,7 @@ describe("工作线：接口", () => {
     await chat(app, line.id, "oc_line");
     expect((await server.inject({ method: "PUT", url: `/api/items/${req.id}/parent`, payload: { parent: line.id } })).statusCode).toBe(200);
     await startFlow(app, req.id, "demo", owner);
-    await ownerAction(app, req.id, "code", "done", "本人做完了");
+    await ownerAction(app, req.id, "code", "done", "本人做完了", "owner");
     await startFlow(app, started.id, "demo", owner);
     const r = running(app, "agent", { lineState: line.id });
     submitLineState(app, r.id, { now: "截至今天，编码做完", next: [{ text: "补测试", why: "", refs: [], kind: "code" }] });

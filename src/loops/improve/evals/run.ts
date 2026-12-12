@@ -341,7 +341,7 @@ registerHandler("eval", async (ctx) => {
 registerHandler("eval-arm", async () => { throw new Error("评测在服务重启时中断"); });
 registerHandler("eval-judge", async () => { throw new Error("评测在服务重启时中断"); });
 
-export type StartInput = { set?: string; caseIds?: string[]; configs: Omit<EvalConfig, "key">[]; title?: string; userId?: string };
+export type StartInput = { set?: string; caseIds?: string[]; configs: Omit<EvalConfig, "key">[]; title?: string; userId: string };
 
 /** Starts an evaluation: the cases (a set, or the ones named) × the configurations. One evaluation runs at a time. */
 export function startEval(app: App, input: StartInput) {

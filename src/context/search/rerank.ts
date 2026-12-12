@@ -3,7 +3,6 @@ import { searchPost } from "./api.ts";
 import type { Config } from "../../core/config.ts";
 import { loadLocalModel } from "./vectors/embeddings.ts";
 import { pluginScores, selectedReranker, pluginHitFilter, type RerankCandidate, type SharedSearchAccess } from "./providers.ts";
-import { OWNER } from "../../core/users.ts";
 import { readProcess } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
 import { modelSource, onnxThreads, prepareLocalModel } from "./local-models.ts";
@@ -103,7 +102,7 @@ export async function apiScores(app: App, cfg: Config["rerank"], query: string, 
 const lastCall = new WeakMap<App, { selected: string; lastMs: number; lastError: string | null }>();
 /** Each provider scores the entire candidate list in input order. Only plugins have a local fallback. */
 export async function rerankScores(app: App, query: string, candidates: RerankCandidate[],
-  { timeoutMs, userId = OWNER, shared, config: cfg = app.config.rerank }: { timeoutMs?: number; userId?: string; shared?: SharedSearchAccess; config?: Config["rerank"] } = {}) {
+  { timeoutMs, userId, shared, config: cfg = app.config.rerank }: { timeoutMs?: number; userId: string; shared?: SharedSearchAccess; config?: Config["rerank"] }) {
   if (!cfg.enabled || !candidates.length || !query.trim()) return { scores: null, provider: null };
   const started = Date.now();
   const budget = Math.min(timeoutMs ?? Infinity, cfg.timeoutMs);
@@ -209,12 +208,12 @@ export function rerankStatus(app: App) {
 
 export const RERANK_TEST_QUERY = "哪个句子说明今天的天气？";
 export const RERANK_TEST_DOCUMENTS = ["今天晴朗，适合散步。", "图书馆每周一开放。", "明天可能下雨。", "这是一次接口检测。"];
-export async function testReranker(app: App, cfg: Config["rerank"]) {
+export async function testReranker(app: App, cfg: Config["rerank"], userId: string) {
   const entry = cfg.provider.startsWith("plugin:") ? rerankers.get(cfg.provider.slice(7)) : undefined;
   if (cfg.provider.startsWith("plugin:") && !entry) throw new Error("重排提供者不可用");
   const spaceId = entry?.spaces[0] ?? "personal";
   const candidates = RERANK_TEST_DOCUMENTS.map((text, i) => ({ id: String(i), type: "memory" as const, spaceId, text }));
-  const { scores, provider } = await rerankScores(app, RERANK_TEST_QUERY, candidates, { config: { ...cfg, enabled: true } });
+  const { scores, provider } = await rerankScores(app, RERANK_TEST_QUERY, candidates, { userId, config: { ...cfg, enabled: true } });
   if (!scores || provider !== cfg.provider) throw new Error(lastCall.get(app)?.lastError ?? "重排提供者未返回分数");
   return scores.map((score, index) => ({ index, score })).sort((a, b) => b.score - a.score);
 }

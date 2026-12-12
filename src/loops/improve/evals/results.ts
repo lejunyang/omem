@@ -92,7 +92,7 @@ export type ResultView = { config: string; status: string; health: string; healt
 export type CaseRow = { caseId: string; title: string; question: string; reference: boolean; addedBy: string; deleted: boolean; results: Record<string, ResultView>; pairs: { a: string; b: string; verdict: string; agree: boolean; reason: string }[] };
 
 /** One evaluation with every case's results under each configuration. */
-export function getEval(app: App, id: string, userId = OWNER) {
+export function getEval(app: App, id: string, userId: string) {
   const r = one<EvalRow>(app.db, "select * from eval_runs where id = ? and user_id = ?", id, userId);
   if (!r) throw new HttpError(404, `没有这次评测：${id}`);
   const configs = json<EvalConfig[]>(r.configs, []);
@@ -125,7 +125,7 @@ export type CompareRow = { caseId: string; title: string; better: "a" | "b" | "t
  * there is one, else the scores), and the rubric points they differ on. Only within one evaluation:
  * across evaluations the library differs.
  */
-export function compareConfigs(app: App, id: string, a: string, b: string, userId = OWNER) {
+export function compareConfigs(app: App, id: string, a: string, b: string, userId: string) {
   const e = getEval(app, id, userId);
   if (a === b || !e.configs.some((c) => c.key === a) || !e.configs.some((c) => c.key === b)) throw new HttpError(400, `要对照这次评测里的两个不同配置（${e.configs.map((c) => c.key).join("、")}）`);
   const rows: CompareRow[] = e.rows.map((row) => {

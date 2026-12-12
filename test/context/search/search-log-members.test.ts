@@ -38,7 +38,7 @@ describe("search logs the member's final tool results", () => {
     const source = upsertSource(app, { spaceId: "team", kind: "doc", uri: "policy", title: "报销制度材料", text: "报销制度：提交凭据。" });
     const memory = remember(app, { spaceId: "team", kind: "fact", content: "报销制度要留凭据", createdBy: "user" });
     await writePage(app, "team", "policy", { meta: { title: "报销制度页面", kind: "page" }, body: "报销制度：提交凭据。" });
-    const raw = await search(app, "报销制度", { spaces: ["team"] });
+    const raw = await search(app, "报销制度", { userId: "owner", spaces: ["team"] });
     expect(new Set(raw.map(h => h.type))).toEqual(new Set(["page", "memory", "chunk"]));
     const returned = await searchRun.run(ctx.runId!, () => callTool(ctx, "search", { query: "报销制度", space: "team" }));
     expect(returned.isError, returned.text).toBe(false);

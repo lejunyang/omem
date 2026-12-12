@@ -183,7 +183,7 @@ registerAskHandler("code-sync", async (app, ask, ctx) => {
 });
 
 /** Queue a round that moves the unapplied work onto the target branch's latest commit. */
-export async function queueMoveToTarget(app: App, runId: string, userId = OWNER, mode: "merge" | "rebase" = "merge") {
+export async function queueMoveToTarget(app: App, runId: string, userId: string, mode: "merge" | "rebase" = "merge") {
   const run = latestRound(app, runId);
   if (isBranchReview(run)) throw new HttpError(400, "分支评审没有要移动的改动");
   const tasks = await import("../tasks/code-tasks.ts");
@@ -193,11 +193,11 @@ export async function queueMoveToTarget(app: App, runId: string, userId = OWNER,
 }
 
 /** Queue a round that merges or rebases the work branch onto another branch (conflicts to the coding Agent). */
-export async function queueSyncRound(app: App, runId: string, sync: { onto: string; mode: "merge" | "rebase" }, userId = OWNER) {
+export async function queueSyncRound(app: App, runId: string, sync: { onto: string; mode: "merge" | "rebase" }, userId: string) {
   return requestCodeSync(app, runId, sync, userId);
 }
 
-export async function requestCodeSync(app: App, runId: string, sync: BranchSync, userId = OWNER) {
+export async function requestCodeSync(app: App, runId: string, sync: BranchSync, userId: string) {
   const run = latestRound(app, runId);
   if (isBranchReview(run)) throw new HttpError(400, "分支评审没有工作分支");
   const root = String(run.input.continueFrom ?? run.id);

@@ -31,7 +31,7 @@ afterEach(async () => {
   await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
   for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true }); }
 });
-const finish = (app: App, id: string, stage = "work") => ownerAction(app, id, stage, "done", "已经核验");
+const finish = (app: App, id: string, stage = "work") => ownerAction(app, id, stage, "done", "已经核验", "owner");
 
 describe("流程轮次", () => {
   it("默认手动：三轮保留结果，只做一次的阶段不重做，不能重叠，停止后不开新轮", async () => {
@@ -50,7 +50,7 @@ describe("流程轮次", () => {
     expect(view.rounds.map((r) => r.round)).toEqual([3, 2, 1]);
     expect(view.rounds[2].stages[1]).toMatchObject({ state: "done", doneAt: expect.any(String), note: "已经核验", evidence: [] });
     expect(stageLog(app, id).some((l) => l.round === 2 && l.toState === "doing")).toBe(true);
-    await stopFlow(app, id); await expect(startRound(app, id, owner)).rejects.toThrow("进行中");
+    await stopFlow(app, id, "owner"); await expect(startRound(app, id, owner)).rejects.toThrow("进行中");
   });
   it("只返回最近十轮，历史阶段的依据与备注不受新轮影响", async () => {
     const { app, id } = await setup([work()], { repeat: { from: "work" } });
@@ -103,7 +103,7 @@ describe("档位、预算与升档", () => {
     expect(getRun(a.app, a.s().by!).input.execution).toEqual({ profile: "test-model", model: "small", effort: "low", source: "flow", reason: "流程「示例探索」的「work」阶段指定" });
     const b = await setup([work({ ai: "strong" })]);
     expect(getRun(b.app, b.s().by!).input).toMatchObject({ ownAI: true });
-    await advance(b.app, b.id); await ownerAction(b.app, b.id, "work", "reopen", "再核验"); await advance(b.app, b.id);
+    await advance(b.app, b.id); await ownerAction(b.app, b.id, "work", "reopen", "再核验", "owner"); await advance(b.app, b.id);
     expect(stageLog(b.app, b.id).filter((l) => l.note === "档位 strong 没有配置，用了默认的 AI")).toHaveLength(1);
   });
   it("流程指定的 AI 失败时不尝试更贵的 fallback", async () => {
@@ -182,7 +182,7 @@ describe("档位、预算与升档", () => {
     if (mode === "terminal") expect(getRun(app, s().by!).input.task).toContain("材料不足以定论");
     await expect(reportStage(app, id, "work", { state: "done", note: "旧结果", evidence: [old] }, { actor: "assistant", runId: old })).rejects.toThrow("当前阶段");
     await reportStage(app, id, "work", { state: "blocked", unsure: true, note: "仍拿不准" }, { actor: "assistant", runId: s().by! }); expect(s().state).toBe("blocked");
-    await ownerAction(app, id, "work", "reopen", "再核对一次");
+    await ownerAction(app, id, "work", "reopen", "再核对一次", "owner");
     expect(s().control.escalations).toBe(1); expect(getRun(app, s().by!).input.execution).toMatchObject({ model: "small" });
     await reportStage(app, id, "work", { state: "blocked", unsure: true, note: "仍然不确定" }, { actor: "assistant", runId: s().by! }); expect(s().state).toBe("blocked");
     await finish(app, id); await startRound(app, id, owner); expect(s()).toMatchObject({ state: "doing", attempt: 1 }); expect(s().control.escalations ?? 0).toBe(0);

@@ -66,7 +66,7 @@ describe("a repository indexed from its baseline", () => {
     const { local } = remoteRepo({ "records.jsonl": '{"title":"baseline"}', "guide.md": "guide" });
     createSpace(app, { id: "formats", name: "格式", kind: "repo", rootPath: local });
     writeFileSync(join(local, "records.jsonl"), "uncommitted");
-    const sync = () => syncDirectorySpace(app, "formats");
+    const sync = () => syncDirectorySpace(app, "formats", undefined, "owner");
     const read = (uri: string) => readSource(app, findSourceByUri(app, "formats", uri)!.id);
     const undo: (() => void)[] = [];
     const install = (version: string) => registerProcessHooks(manifestSchema.parse({
@@ -126,7 +126,7 @@ describe("a repository indexed from its baseline", () => {
     expect(textOf("shop", "src/refund.ts")!.text).toContain("mainline");
     expect(textOf("shop", "src/order.ts")!.text).not.toContain("uncommittedTotal");
     expect(textOf("shop", "src/scratch.ts")).toBeUndefined();
-    expect((await search(app, "featureOnlyRule", { spaces: ["shop"] })).some((h) => h.snippet.includes("featureOnlyRule"))).toBe(false);
+    expect((await search(app, "featureOnlyRule", { userId: "owner", spaces: ["shop"] })).some((h) => h.snippet.includes("featureOnlyRule"))).toBe(false);
     // Same source id: citations keep working.
     expect(textOf("shop", "src/refund.ts")!.id).toBe(refundId);
   });
@@ -185,8 +185,8 @@ describe("a repository indexed from its baseline", () => {
     // The feature commit is the only change on the branch relative to the baseline it left.
     expect(idx.files).toBe(1);
     // Searching everything: no branch index.
-    expect((await search(app, "featureOnlyRule")).some((h) => h.spaceId === idx.space)).toBe(false);
-    expect((await search(app, "featureOnlyRule", { spaces: ["shop"] })).some((h) => h.snippet.includes("featureOnlyRule"))).toBe(false);
+    expect((await search(app, "featureOnlyRule", { userId: "owner" })).some((h) => h.spaceId === idx.space)).toBe(false);
+    expect((await search(app, "featureOnlyRule", { userId: "owner", spaces: ["shop"] })).some((h) => h.snippet.includes("featureOnlyRule"))).toBe(false);
     // Naming the branch: its version stands in for the repository's.
     const onBranch = await callTool(ctxFor(), "search", { query: "refundPolicy", space: "shop", branch: "feature/refund" });
     expect(onBranch.text).toContain(idx.space);
@@ -210,7 +210,7 @@ describe("a repository indexed from its baseline", () => {
     expect(mine.text).toContain("src/delegated.ts");
     const theirs = await callTool(ctxFor(), "search", { query: "delegatedOnlyName", space: "shop" });
     expect(theirs.text).not.toContain("src/delegated.ts");
-    expect((await search(app, "delegatedOnlyName")).some((h) => h.spaceId === wt)).toBe(false);
+    expect((await search(app, "delegatedOnlyName", { userId: "owner" })).some((h) => h.spaceId === wt)).toBe(false);
   });
 
   it("expires overlays: applied delegations at once, sha indexes after days unused, followed branches stay", async () => {

@@ -25,16 +25,16 @@ const noise = doc("lark:tpl", "周报模板", "# 退款\n（待填写）退款�
 
 describe("how much a source matters", () => {
   it("ranks focus up, reference down, and leaves ignore out of search", async () => {
-    const before = (await search(app, "退款金额", { spaces: ["proj"] })).map((h) => h.sourceId);
+    const before = (await search(app, "退款金额", { userId: "owner", spaces: ["proj"] })).map((h) => h.sourceId);
     expect(before).toContain(noise);
     setAttention(app, [noise], "ignore", "owner");
     setAttention(app, [old], "reference", "agent");
     setAttention(app, [current], "focus", "agent");
-    const hits = await search(app, "退款金额", { spaces: ["proj"] });
+    const hits = await search(app, "退款金额", { userId: "owner", spaces: ["proj"] });
     expect(hits.map((h) => h.sourceId)).not.toContain(noise);
     expect(hits[0].sourceId).toBe(current);
     expect(hits.find((h) => h.sourceId === old)?.attention).toBe("reference");
-    expect((await search(app, "退款金额", { spaces: ["proj"], includeIgnored: true })).map((h) => h.sourceId)).toContain(noise);
+    expect((await search(app, "退款金额", { userId: "owner", spaces: ["proj"], includeIgnored: true })).map((h) => h.sourceId)).toContain(noise);
     expect(levelCounts(app, null, "proj")).toEqual({ focus: 1, normal: 0, reference: 1, ignore: 1 });
   });
 
@@ -48,7 +48,7 @@ describe("how much a source matters", () => {
 
   it("notes say which part is outdated and what to read instead; search and read_source carry them", async () => {
     addSourceNote(app, { sourceId: old, lineStart: 4, lineEnd: 4, kind: "outdated", note: "现在组长审批即可", ref: `src:${current}#L3-L3`, by: "agent" });
-    const hit = (await search(app, "财务复核", { spaces: ["proj"] })).find((h) => h.sourceId === old)!;
+    const hit = (await search(app, "财务复核", { userId: "owner", spaces: ["proj"] })).find((h) => h.sourceId === old)!;
     expect(hit.notes?.[0]).toContain("已过时");
     expect(hit.notes?.[0]).toContain(`src:${current}`);
     const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };

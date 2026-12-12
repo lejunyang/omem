@@ -108,7 +108,7 @@ describe("evaluation scouts over fake ACP", () => {
     run(app.db, "update messages set created_at=? where id=?", old, msg);
     const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
     run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
-    caseId = (await collectCase(app, asked.id, { by: "owner", rubric: ["按新做法处理"] })).id;
+    caseId = (await collectCase(app, asked.id, { userId: "owner", by: "owner", rubric: ["按新做法处理"] })).id;
   });
   afterAll(async () => {
     stopWorker(); await server?.close(); app?.db.close();
@@ -118,10 +118,10 @@ describe("evaluation scouts over fake ACP", () => {
   const evaluate = async (pair: object) => {
     writeFileSync(planFile, JSON.stringify({ pair: { read: source, ...pair } }));
     rmSync(`${planFile}.answers`, { force: true });
-    const started = startEval(app, { caseIds: [caseId], configs: [{ label: "关闭", pairing: { mode: "off" } }, { label: "帮查", pairing: { mode: "scout" } }] });
+    const started = startEval(app, { userId: "owner", caseIds: [caseId], configs: [{ label: "关闭", pairing: { mode: "off" } }, { label: "帮查", pairing: { mode: "scout" } }] });
     const done = await waitForRun(app, started.runId);
     expect(done.error).toBeNull();
-    return getEval(app, started.id);
+    return getEval(app, started.id, "owner");
   };
   it("scores the final revised answer, compares off/scout, and never writes live notes", async () => {
     // The scout notes after both arms answered: the run's first search starts the search process and can outlast a fixed delay.
@@ -133,7 +133,7 @@ describe("evaluation scouts over fake ACP", () => {
     expect(b.pairing?.[0].usage).toEqual({ input: 20, output: 5, cached: 4, reported: 1, missing: 0 });
     expect(b.usage).toEqual({ input: 220, output: 25, cached: 24, reported: 3, missing: 0 });
     expect(e.summary?.configs[1]).toMatchObject({ usage: b.usage, pairing: { notes: 1, beforeAnswer: 0, cited: 1, adopted: 1, changed: 1, usage: b.pairing?.[0].usage } });
-    expect(compareConfigs(app, e.id, "A", "B").tally.b).toBe(1);
+    expect(compareConfigs(app, e.id, "A", "B", "owner").tally.b).toBe(1);
     expect(one<{ n: number }>(app.db, "select count(*) n from pair_notes")!.n).toBe(0);
     expect(one(app.db, "select id from runs where parent_id=? and kind='pair-scout'", b.runId)).toBeTruthy();
   }, 60_000);
@@ -165,13 +165,13 @@ describe("evaluation scouts over fake ACP", () => {
     recordTool(app, asked.id, "read_source", { source: frozen }, { text: "按新做法处理。", isError: false }, 1, false);
     const profile = { tool: "read_profile", args: { subject: "person:people/小王" } };
     for (const text of ["第一次画像", "第二次画像"]) recordTool(app, asked.id, profile.tool, profile.args, { text, isError: false }, 1, false);
-    const c = await collectCase(app, asked.id, { by: "owner", rubric: ["按新做法处理"] });
+    const c = await collectCase(app, asked.id, { userId: "owner", by: "owner", rubric: ["按新做法处理"] });
     upsertSource(app, { spaceId: "personal", uri, title: "项目 A 冻结约定", kind: "doc", text: "提问之后改过的内容。" });
     expect(loadFrozen(app, c.id).pack.sourceStanding(app, frozen)).toBe("frozen");
     writeFileSync(planFile, JSON.stringify({ calls: [profile], pair: { read: frozen, calls: [profile], workerDelay: 2000 } }));
-    const started = startEval(app, { caseIds: [c.id], configs: [{ label: "帮查", pairing: { mode: "scout" } }] });
+    const started = startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "帮查", pairing: { mode: "scout" } }] });
     expect((await waitForRun(app, started.runId)).error).toBeNull();
-    const b = getEval(app, started.id).rows[0].results.A;
+    const b = getEval(app, started.id, "owner").rows[0].results.A;
     expect(b).toMatchObject({ status: "done", score: 1, misses: [], frozenUsed: [], pairing: [{ status: "done", revised: false, notes: [{ beforeAnswer: true, cited: true }] }] });
     expect(b.answer).toContain("read_profile=第一次画像");
     expect(b.answer).not.toContain("第二次画像");
@@ -183,9 +183,9 @@ describe("evaluation scouts over fake ACP", () => {
   }, 60_000);
   it("keeps every default result field identical to an explicit off configuration", async () => {
     writeFileSync(planFile, "{}");
-    const started = startEval(app, { caseIds: [caseId], configs: [{ label: "默认" }, { label: "关闭", pairing: { mode: "off" } }] });
+    const started = startEval(app, { userId: "owner", caseIds: [caseId], configs: [{ label: "默认" }, { label: "关闭", pairing: { mode: "off" } }] });
     await waitForRun(app, started.runId);
-    const e = getEval(app, started.id);
+    const e = getEval(app, started.id, "owner");
     const { runId: _a, ms: _b, config: _c, ...plain } = e.rows[0].results.A;
     const { runId: _d, ms: _e, config: _f, usage: _g, ...off } = e.rows[0].results.B;
     expect(plain).toEqual(off);
@@ -209,7 +209,7 @@ describe("evaluation scouts over fake ACP", () => {
     expect(response.statusCode).toBe(200);
     const started = response.json();
     await waitForRun(app, started.runId);
-    const e = getEval(app, started.id);
+    const e = getEval(app, started.id, "owner");
     const scout = e.rows[0].results.A.pairing![0];
     expect(one<{ profile_id: string }>(app.db, "select profile_id from runs where id=?", scout.runId)?.profile_id).toBe("fake-scout");
     expect(e.configDetails[0].pairing).toEqual({ mode: "scout", ai: { profile: "fake-scout" } });
@@ -230,11 +230,11 @@ describe("evaluation scouts over fake ACP", () => {
       run(app.db, "update runs set status='done',created_at=?,output=? where id=?", at, JSON.stringify({ answer: "旧做法" }), r.id);
       ids.push(r.id);
     }
-    const c = await collectCase(app, ids[0], { by: "owner", scope: "session", rubric: ["按新做法处理"] });
+    const c = await collectCase(app, ids[0], { userId: "owner", by: "owner", scope: "session", rubric: ["按新做法处理"] });
     writeFileSync(planFile, JSON.stringify({ pair: { read: source, delay: 1500 } }));
-    const started = startEval(app, { caseIds: [c.id], configs: [{ label: "", pairing: { mode: "scout" } }] });
+    const started = startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "", pairing: { mode: "scout" } }] });
     await waitForRun(app, started.runId);
-    const e = getEval(app, started.id);
+    const e = getEval(app, started.id, "owner");
     expect(e.rows[0].results.A).toMatchObject({ turns: 2 });
     expect(e.rows[0].results.A.pairing).toHaveLength(1);
     expect(e.summary?.configs[0].pairing?.runs).toBe(1);
@@ -283,14 +283,14 @@ describe("evaluation scouts over fake ACP", () => {
       } finally { active--; }
     });
     try {
-      const started = startEval(app, { caseIds: [caseId], configs: [
+      const started = startEval(app, { userId: "owner", caseIds: [caseId], configs: [
         { label: "帮查一", pairing: { mode: "scout", ai: { profile: "fake" } } },
         { label: "帮查二", pairing: { mode: "scout", ai: { profile: "fake" } } },
         { label: "帮查三", pairing: { mode: "scout", ai: { profile: "fake" } } },
         { label: "关闭", pairing: { mode: "off" } },
       ] });
       expect((await waitForRun(app, started.runId)).error).toBeNull();
-      const e = getEval(app, started.id);
+      const e = getEval(app, started.id, "owner");
       expect(starts).toHaveLength(3);
       expect(starts[2] - starts[0]).toBeGreaterThanOrEqual(1400);
       for (const key of ["A", "B", "C"]) expect(e.rows[0].results[key]).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "done", notes: [] }] });

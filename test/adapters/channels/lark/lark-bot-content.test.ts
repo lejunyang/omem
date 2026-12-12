@@ -70,9 +70,9 @@ describe("reference excerpts", () => {
       text: ["[2026-10-19 07:00] 小王: 你在吗 (om_1)", "[2026-10-19 07:02] 小王: 整理一份《差旅报销制度》的说明 ⏎ a. 适用范围 (om_2)"].join("\n"),
     });
     const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/plan", title: "发布计划", text: "第一行\n周五发版" });
-    expect(refExcerpt(app, `src:${chat.id}#L2-L2`)).toMatchObject({ title: "与 小王 的私聊", text: "小王: 整理一份《差旅报销制度》的说明 a. 适用范围" });
-    expect(refExcerpt(app, "src:missing#L1")).toBeNull();
-    const md = notificationOrigins(app, [`src:${doc.id}#L2-L2`, `src:${chat.id}#L1-L1`, `src:${chat.id}#L2-L2`]);
+    expect(refExcerpt(app, `src:${chat.id}#L2-L2`, undefined, "owner")).toMatchObject({ title: "与 小王 的私聊", text: "小王: 整理一份《差旅报销制度》的说明 a. 适用范围" });
+    expect(refExcerpt(app, "src:missing#L1", undefined, "owner")).toBeNull();
+    const md = notificationOrigins(app, [`src:${doc.id}#L2-L2`, `src:${chat.id}#L1-L1`, `src:${chat.id}#L2-L2`], "owner");
     // One link per final URL, labelled with the title, followed by the excerpts.
     expect(md).toContain("- [发布计划](https://example.com/plan)：「周五发版」");
     expect(md.match(/applink\.feishu\.cn/g)).toHaveLength(1);

@@ -290,7 +290,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
     hints: { 本人此刻: "本人在场听到、看到的内容不用再提醒", "最近 24 小时已经告诉过本人的": "关于下面这些事项，最新的在前，括号里是本人的反应。说过的不再说；要再提，写清和上次相比变了什么", 本人近况: "本人这几周在推进的事：判断一条新材料和本人有没有关系、急不急时参照" },
   });
   // New chat lines, 整理's findings on them, and the chats and people the watched items involve (heartbeat-material.ts).
-  const patrol = (await import("../../../loops/supervise/heartbeat-material.ts")).patrolMaterial(app, fresh, last, watching.map((i) => i.id));
+  const patrol = (await import("../../../loops/supervise/heartbeat-material.ts")).patrolMaterial(app, fresh, last, watching.map((i) => i.id), { userId, scope: spaces });
   const toldTitles = new Set((await import("../../../loops/chat/owner-now.ts")).toldOwner(app, watching.map((i) => i.id)).map((t) => `${t.at} ${t.title}`));
   const others = sent.filter((n) => !toldTitles.has(`${n.at} ${n.title}`));
   const task = [

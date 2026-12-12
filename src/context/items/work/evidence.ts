@@ -1,8 +1,9 @@
 import { can } from "../../../kernel/identity/permissions.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { readerAccess, readerSeesLines } from "../../../kernel/identity/chat-readers.ts";
-import { accessibleSpaces, OWNER, personalSpaceId } from "../../../core/users.ts";
+import { accessibleSpaces, canReadConversation, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 
 /**
@@ -52,32 +53,45 @@ export function validateItemRefs(app: App, refs: string[], userId: string, scope
   }
 }
 
+/** Read the same range for the label and the excerpt. A chat reader may see only some lines. */
+function citedLines(app: App, userId: string, ref: string) {
+  const m = /^src:([A-Za-z0-9_-]+)(?:#L([1-9]\d*)(?:-L?([1-9]\d*))?)?$/.exec(ref);
+  if (!m) return null;
+  const s = one<{ title: string; kind: string; text: string; space_id: string }>(app.db, "select title, kind, text, space_id from sources where id = ? and deleted_at is null", m[1]);
+  if (!s) return null;
+  const lines = s.text.split("\n");
+  const from = Number(m[2] ?? 1);
+  const to = m[2] ? Number(m[3] ?? m[2]) : Math.min(lines.length, 3);
+  if (from > to || to > lines.length) return null;
+  if (sourceVisible(app, userId, m[1]) !== true) {
+    const access = readerAccess(app, userId, m[1]);
+    if (!access || !readerSeesLines(access, from, to)) return null;
+  }
+  return { title: s.title, kind: s.kind, spaceId: s.space_id, lines: lines.slice(from - 1, to), numbered: !!m[2] };
+}
+
 /**
  * A short readable excerpt for a reference, so a reader sees what it says before opening it:
  * the cited lines of a source (chat lines without their time and message id), a memory, or a
- * conversation message. Null when the reference no longer resolves.
+ * conversation message. Null when the reference is unavailable to this reader.
  */
-export function refExcerpt(app: App, ref: string, max = 60, userId = "owner"): { title: string; text: string; spaceId: string } | null {
-  const m = /^(src|mem|msg):([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(ref);
-  if (!m) return null;
+export function refExcerpt(app: App, ref: string, max = 60, userId: string): { title: string; text: string; spaceId: string } | null {
+  const m = /^(mem|msg):([A-Za-z0-9_-]+)$/.exec(ref);
   const clip = (s: string) => {
     const t = s.replace(/\s+/g, " ").trim();
     return t.length > max ? `${t.slice(0, max)}…` : t;
   };
-  if (m[1] === "mem") {
+  if (m?.[1] === "mem") {
     const r = one<{ text: string; space_id: string }>(app.db, "select content as text, space_id from memories where id = ?", m[2]);
     return r && can(app, userId, "memories.view", r.space_id) ? { title: "记忆", text: clip(r.text), spaceId: r.space_id } : null;
   }
-  if (m[1] === "msg") {
-    const r = one<{ text: string; role: string; space_id: string }>(app.db, "select m.text, m.role, c.space_id from messages m join conversations c on c.id = m.conversation_id where m.id = ? and (? = 'owner' or c.user_id = ?)", m[2], userId, userId);
-    return r && can(app, userId, "conversations.view") ? { title: r.role === "user" ? "本人说" : "助理说", text: clip(r.text), spaceId: r.space_id } : null;
+  if (m?.[1] === "msg") {
+    const r = one<{ text: string; role: string; space_id: string; user_id: string }>(app.db, "select m.text, m.role, c.space_id, c.user_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[2]);
+    return r && canReadConversation(app, userId, r) && can(app, userId, "conversations.view") ? { title: r.role === "user" ? "本人说" : "助理说", text: clip(r.text), spaceId: r.space_id } : null;
   }
-  const s = one<{ title: string; kind: string; text: string; space_id: string }>(app.db, "select title, kind, text, space_id from sources where id = ? and deleted_at is null", m[2]);
+  const s = citedLines(app, userId, ref);
   if (!s) return null;
-  const lines = s.text.split("\n");
-  const from = m[3] ? Math.max(1, Number(m[3])) : 1;
-  const to = Math.min(lines.length, m[4] ? Number(m[4]) : m[3] ? from : Math.min(lines.length, 3));
-  const picked = lines.slice(from - 1, to).map((l) =>
+  const picked = s.lines.map((l) =>
     s.kind === "chat"
       ? l
           .replace(/^\[[^\]]*\]\s*/, "") // [2026-10-19 07:02 · 话题 …]
@@ -85,21 +99,23 @@ export function refExcerpt(app: App, ref: string, max = 60, userId = "owner"): {
           .replace(/ ⏎ /g, " ")
       : l,
   );
-  return { title: s.title, text: clip(picked.join(" ")), spaceId: s.space_id };
+  return { title: s.title, text: clip(picked.join(" ")), spaceId: s.spaceId };
 }
 
 /** Who said it where, which document, what record: the words a citation of `ref` is shown with. */
-export function refName(app: App, ref: string): string {
-  const ex = refExcerpt(app, ref, 200);
-  if (!ex) return "原文";
-  if (ref.startsWith("mem:")) return "记下的记忆";
-  if (ref.startsWith("msg:")) return ex.title === "本人说" ? "你之前说的" : "助手之前说的";
-  const kind = one<{ kind: string; text: string }>(app.db, "select kind, text from sources where id = ?", /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? "");
+export function refName(app: App, ref: string, userId: string): string | null {
+  if (!ref.startsWith("src:")) {
+    const ex = refExcerpt(app, ref, 200, userId);
+    if (!ex) return null;
+    if (ref.startsWith("mem:")) return "记下的记忆";
+    return ex.title === "本人说" ? "你之前说的" : "助手之前说的";
+  }
+  const ex = citedLines(app, userId, ref);
+  if (!ex) return null;
   const title = truncate(ex.title.replace(/[[\]]/g, " ").trim(), 24);
-  if (kind?.kind !== "chat") return `《${title}》`;
+  if (ex.kind !== "chat") return `《${title}》`;
   // A chat line reads `[time · topic] 小王: …` (the owner as `名字（本人）`).
-  const m = /#L(\d+)(?:-L?(\d+))?$/.exec(ref);
-  const lines = m ? kind.text.split("\n").slice(Number(m[1]) - 1, Number(m[2] ?? m[1])) : [];
+  const lines = ex.numbered ? ex.lines : [];
   const who = [...new Set(lines.map((l) => /^\[[^\]]*\]\s*([^:：\n]{1,30}?)\s*[:：]/.exec(l.trim())?.[1]?.trim()).filter((x): x is string => !!x).map((x) => (/（本人）$/.test(x) ? "你" : x)))];
   return who.length ? `${who.slice(0, 2).join("、")}${who.length > 2 ? "等" : ""}在「${title}」说的` : `「${title}」里的消息`;
 }

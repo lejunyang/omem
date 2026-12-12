@@ -1,3 +1,4 @@
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { connect } from "node:net";
@@ -22,7 +23,7 @@ export const PROFILE_NAME = /^[\p{L}\p{N}_-]{1,40}$/u;
 const META = ".omem-profile.json";
 const ALIASES = ".omem-aliases.json";
 
-export function profilesRoot(app: App, userId: string = OWNER) {
+export function profilesRoot(app: App, userId: string) {
   return userId === OWNER ? join(app.home, "remote", "profiles") : join(app.home, "remote", "profiles", `@${userId}`);
 }
 
@@ -65,8 +66,7 @@ const listNames = (root: string) =>
   existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith("@")).map((d) => d.name) : [];
 
 /** Every root that holds profiles: the owner's and each person's under it. */
-function allRoots(app: App) {
-  const owner = profilesRoot(app);
+function allRoots(owner: string) {
   if (!existsSync(owner)) return [];
   return [owner, ...readdirSync(owner, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.startsWith("@")).map((d) => join(owner, d.name))];
 }
@@ -288,8 +288,10 @@ export async function renameProfile(app: App, userId: string, name: string, to: 
 export async function sweepExpired(app: App, sessions: (userId: string) => Set<string>) {
   const removed: string[] = [];
   const nowIso = new Date().toISOString();
-  for (const root of allRoots(app)) {
-    const userId = root === profilesRoot(app) ? OWNER : root.slice(root.lastIndexOf("@") + 1);
+  const { userId: ownerId } = hostAccount(app);
+  const owner = profilesRoot(app, ownerId);
+  for (const root of allRoots(owner)) {
+    const userId = root === owner ? ownerId : root.slice(root.lastIndexOf("@") + 1);
     for (const name of listNames(root)) {
       const dir = join(root, name);
       const { expiresAt } = readMeta(dir);
@@ -297,7 +299,7 @@ export async function sweepExpired(app: App, sessions: (userId: string) => Set<s
       if (await busy(dir, name, sessions(userId))) continue;
       try {
         await deleteProfile(app, userId, name, sessions(userId));
-        removed.push(userId === OWNER ? name : `@${userId}/${name}`);
+        removed.push(userId === ownerId ? name : `@${userId}/${name}`);
       } catch { /* in use after all */ }
     }
   }

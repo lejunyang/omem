@@ -312,7 +312,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
  * The memories of the 关注's person (the owner, or the member whose 关注 it is) closest to the groups and
  * the batch (instructions and lessons included), a few lines: his personal space and the 关注's space.
  */
-export async function memoriesFor(app: App, text: string, { spaceId, userId = OWNER }: Pick<ListenContext, "spaceId"> & { userId?: string }, batch: { meta: Record<string, unknown> }[], limit = 5) {
+export async function memoriesFor(app: App, text: string, { spaceId, userId }: Pick<ListenContext, "spaceId" | "userId">, batch: { meta: Record<string, unknown> }[], limit = 5) {
   try {
     const { nearMemories } = await import("../../../../context/memory/passive.ts");
     const sourceSpaces = app.config.embeddings.provider.startsWith("plugin:") ? watchSourceSpaces(app, spaceId, batch) : undefined;

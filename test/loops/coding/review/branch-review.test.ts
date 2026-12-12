@@ -60,13 +60,13 @@ describe("branches of a repository space", () => {
     expect(idx).toMatchObject({ baseRef: "main", files: 2, deleted: 1, refreshed: true });
     const spaces = ["shop-api", idx.space];
     // The branch's copy stands in for the repository's: changed and deleted files come from the branch.
-    const refund = await search(app, "refundAmount", { spaces });
+    const refund = await search(app, "refundAmount", { userId: "owner", spaces });
     expect(refund.filter((h) => h.uri === "refund.ts").map((h) => h.spaceId)).toEqual([idx.space]);
-    expect((await search(app, "legacyRefundRule", { spaces })).filter((h) => h.uri === "legacy.ts")).toEqual([]);
-    expect((await search(app, "shippedOnly", { spaces })).some((h) => h.spaceId === idx.space && h.uri === "lines.ts")).toBe(true);
+    expect((await search(app, "legacyRefundRule", { userId: "owner", spaces })).filter((h) => h.uri === "legacy.ts")).toEqual([]);
+    expect((await search(app, "shippedOnly", { userId: "owner", spaces })).some((h) => h.spaceId === idx.space && h.uri === "lines.ts")).toBe(true);
     // Files the branch did not touch, and the repository on its own, are unchanged.
-    expect((await search(app, "mainOnlyChange", { spaces })).some((h) => h.spaceId === "shop-api")).toBe(true);
-    expect((await search(app, "legacyRefundRule", { spaces: ["shop-api"] })).some((h) => h.uri === "legacy.ts")).toBe(true);
+    expect((await search(app, "mainOnlyChange", { userId: "owner", spaces })).some((h) => h.spaceId === "shop-api")).toBe(true);
+    expect((await search(app, "legacyRefundRule", { userId: "owner", spaces: ["shop-api"] })).some((h) => h.uri === "legacy.ts")).toBe(true);
     // Unchanged branch: nothing is re-read.
     expect((await indexBranch(app, "shop-api", "feature/refund")).refreshed).toBe(false);
   });
@@ -103,7 +103,7 @@ describe("branches of a repository space", () => {
     const moved = await indexBranch(app, "shop-api", "tmp/old");
     expect(moved.refreshed).toBe(true);
     expect(moved.commit).not.toBe(first.commit);
-    expect((await search(app, "movedOn", { spaces: ["shop-api", moved.space] })).some((h) => h.spaceId === moved.space)).toBe(true);
+    expect((await search(app, "movedOn", { userId: "owner", spaces: ["shop-api", moved.space] })).some((h) => h.spaceId === moved.space)).toBe(true);
     const oldId = sourceAt(moved.space, "refund.ts")!.id;
     git("branch", "-q", "-D", "tmp/old");
     await sweepWorktreeSpaces(app);
@@ -184,7 +184,7 @@ describe("reviewing an existing branch", () => {
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
       const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "评审", input: { conversationId: t.id } });
-      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false }, ask.id);
+      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false }, ask.id, "owner");
       codeChainFor(app, r);
       const out = await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -207,7 +207,7 @@ describe("reviewing an existing branch", () => {
       expect(patch).not.toContain("mainOnlyChange");
       // Reviewers searched the branch: its index stands in for the repository's copies.
       expect(done.indexedSpaces).toHaveLength(1);
-      expect((await search(app, "legacyRefundRule", { spaces: ["shop-api", ...done.indexedSpaces] })).filter((h) => h.uri === "legacy.ts")).toEqual([]);
+      expect((await search(app, "legacyRefundRule", { userId: "owner", spaces: ["shop-api", ...done.indexedSpaces] })).filter((h) => h.uri === "legacy.ts")).toEqual([]);
 
       await expect(applyCodeRun(app, r.id)).rejects.toThrow(/分支评审/);
       const ctx: ToolContext = { userId: "owner", app, runId: ask.id, spaceId: "shop-api", spaces: null, tools: null, actor: "agent" };
@@ -237,7 +237,7 @@ describe("reviewing an existing branch", () => {
       const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "prd-refund.md", title: "退款需求", text: "# 退款\n\n只退未发货的行。\n" });
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款需求", kind: "todo" }, "user");
       await addMaterials(app, item.id, [{ kind: "source", ref: `src:${doc.id}#L1-L3`, note: "需求原文" }], "owner", "user");
-      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, itemId: item.id });
+      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, itemId: item.id }, undefined, "owner");
       expect(itemMaterials(app, item.id).map((m) => `${m.kind}:${m.ref}`).sort()).toEqual([`repo:shop-api#feature/refund`, `run:${r.id}`, `source:${doc.id}`].sort());
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -268,7 +268,7 @@ describe("reviewing an existing branch", () => {
       const { decisionsBrief, setFindingDecision, workRuns } = await import("../../../../src/loops/coding/review/review-fix.ts");
       const { reviewsOf } = await import("../../../../src/loops/coding/review/review.ts");
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款需求（修改）", kind: "todo" }, "user");
-      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, itemId: item.id });
+      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, itemId: item.id }, undefined, "owner");
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
       const findings = reviewsOf(app, [r.id]).flatMap((x) => x.findings);
@@ -313,7 +313,7 @@ describe("reviewing an existing branch", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const { listAsks, answerAsk } = await import("../../../../src/kernel/asks/asks.ts");
-      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false });
+      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false }, undefined, "owner");
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
       const [card] = listAsks(app, { runId: r.id, status: "pending" });
@@ -355,7 +355,7 @@ describe("reviewing an existing branch", () => {
       const { listAsks } = await import("../../../../src/kernel/asks/asks.ts");
       const { listNotifications } = await import("../../../../src/kernel/asks/notify.ts");
       const { isOthersReview } = await import("../../../../src/loops/coding/code.ts");
-      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", task: "评审小王的退款改动", title: "评审：小王的退款改动", fetch: false });
+      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", task: "评审小王的退款改动", title: "评审：小王的退款改动", fetch: false }, undefined, "owner");
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
       const done = getRun(app, r.id);
@@ -393,9 +393,9 @@ describe("reviewing an existing branch", () => {
       cancelRun(app, fix.id);
       discardCodeRun(app, r.id);
       // Whoever starts the review can say so outright, whatever the commits look like; a re-review keeps it.
-      const said = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, othersWork: true });
+      const said = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, othersWork: true }, undefined, "owner");
       expect(isOthersReview(said)).toBe(true);
-      const mine = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", fetch: false, othersWork: false });
+      const mine = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", fetch: false, othersWork: false }, undefined, "owner");
       expect(isOthersReview(mine)).toBe(false);
       cancelRun(app, said.id);
       cancelRun(app, mine.id);
@@ -411,7 +411,7 @@ describe("reviewing an existing branch", () => {
     app.config.review.tiers[0].checks = ["reviewer"];
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false });
+      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false }, undefined, "owner");
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
       const reviews = async () => (await (await fetch(`${app.baseUrl}/api/runs/${r.id}/reviews`)).json()) as { rounds: { changePoints: { id: string }[] | null }[] };
@@ -577,7 +577,7 @@ describe("reviewing an existing branch", () => {
       const { reviewsOf } = await import("../../../../src/loops/coding/review/review.ts");
       const { openPrior, rereviewText } = await import("../../../../src/loops/coding/review/rereview.ts");
       const item = upsertItem(app, undefined, { spaceId: "shop-api", title: "退款需求的评审", kind: "todo" }, "user");
-      const first = createBranchReview(app, { repos: ["shop-api"], branch: "feature/rr", task: "评审退款分支", fetch: false, itemId: item.id });
+      const first = createBranchReview(app, { repos: ["shop-api"], branch: "feature/rr", task: "评审退款分支", fetch: false, itemId: item.id }, undefined, "owner");
       await exec(first);
       run(app.db, "update runs set status = 'done' where id = ?", first.id);
       const findings = reviewsOf(app, [first.id]).flatMap((r) => r.findings);
@@ -623,7 +623,7 @@ describe("reviewing an existing branch", () => {
       git("checkout", "-q", "feature/rr");
       commit({ "refund.ts": "export const rewritten = 1;\n" }, "重写");
       git("checkout", "-q", start);
-      const third = createBranchReview(app, { repos: ["shop-api"], branch: "feature/rr", fetch: false, rereviewOf: second.id, previousTips: (getRun(app, second.id).output as { worktrees: { space: string; tip: string }[] }).worktrees.reduce((m, w) => ({ ...m, [w.space]: w.tip }), {}) });
+      const third = createBranchReview(app, { repos: ["shop-api"], branch: "feature/rr", fetch: false, rereviewOf: second.id, previousTips: (getRun(app, second.id).output as { worktrees: { space: string; tip: string }[] }).worktrees.reduce((m, w) => ({ ...m, [w.space]: w.tip }), {}) }, undefined, "owner");
       expect(openPrior(app, third.id).map((f) => f.title).sort()).toEqual(["命名可以更具体", "可以补一条测试", "复审时发现的新问题"].sort());
       const tip = git("rev-parse", "feature/rr").trim();
       expect(rereviewText(app, third.id, [{ space: "shop-api", path: dir, tip }])).toContain("历史被改写");

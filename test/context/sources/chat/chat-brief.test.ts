@@ -7,7 +7,7 @@ import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun, getRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { createUser } from "../../../../src/core/users.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
 import { setAttention } from "../../../../src/context/sources/intake/attention.ts";
@@ -75,7 +75,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
     // No record yet of what 整理 read: the cited lines are named, the rest is left to the original.
     expect(brief).toContain("整理结果引用了第 31–35 行（共 36 行），但没有整理读过哪些行的记录");
     // Once a finished run's reading is recorded, what it read counts as covered and the rest is named.
-    markIngestRead(app, team.id, 30, 35);
+    markIngestRead(app, team.id, 30, 35, "owner");
     expect(chatBrief(app, [team.id], { userId: "owner", scope: ["proj"] })).toContain("整理读过第 30–35 行（共 36 行）；第 1–29、36 行整理没读过");
     // What 整理 does not cover says so: a chat it skips by its level, a chat it has not organized.
     expect(brief).toContain(`### 材料 ${quiet.id}「茶水间」（群 oc_quiet）\n关注程度是“忽略”，整理不读它`);
@@ -85,6 +85,12 @@ describe("downstream runs read the chat's findings and profile", async () => {
     // Another space's run, or a person who may not read the project, gets nothing of it.
     expect(chatBrief(app, [team.id], { userId: "owner", scope: ["elsewhere"] })).toBe("");
     expect(chatBrief(app, [team.id], { userId: "wang", scope: null })).toBe("");
+    const member = createUser(app, { id: "brief-reader", name: "小林" });
+    addMember(app, "proj", member.id, "reader");
+    markIngestRead(app, team.id, 7, 12, member.id);
+    const theirs = chatBrief(app, [team.id], { userId: member.id, scope: ["proj"] });
+    expect(theirs).toContain("整理读过第 7–12 行");
+    expect(theirs).not.toContain("整理读过第 30–35 行");
     expect(organizedChats(app, ["proj"])).toEqual({ ids: [team.id], without: 2 });
     expect(sourceIdsIn(`src:${team.id}#L31-L32`, "materials:README.md", `看 src:${doc.id}`)).toEqual([team.id, doc.id]);
   });

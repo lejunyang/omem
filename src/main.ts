@@ -66,7 +66,7 @@ registerScheduleKind("profile-review", (app) => {
   return reviews;
 });
 // Nightly replay, after the profile reviews (agents/replay.ts); nothing runs until replay-judge has an AI.
-registerScheduleKind("replay", (app) => void import("./loops/improve/replay.ts").then((m) => m.scheduleReplays(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`); }));
+registerScheduleKind("replay", (app) => void import("./loops/improve/replay.ts").then((m) => m.scheduleReplays(app, {}, hostAccount(app).userId)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`); }));
 // The evaluation set's nightly collection (evals/cases.ts): no model, the questions the owner corrected or reacted badly to.
 registerScheduleKind("eval-collect", (app) => void import("./loops/improve/evals/cases.ts").then((m) => m.collectNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 评测集收题失败：${(e as Error).message}`); }));
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).

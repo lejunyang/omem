@@ -488,7 +488,7 @@ async function end(app: App, id: string, note: string, how: FlowEnd, reconcile?:
     try { (await import("../../../context/items/changes/lifecycle.ts")).flowCompleted(app, id); } catch (e) { console.warn(`[omem] 工作线没有进入观察：${(e as Error).message}`); }
   }
 }
-export function stopFlow(app: App, id: string, userId = "owner") {
+export function stopFlow(app: App, id: string, userId: string) {
   return serial(app, id, async () => {
     await stopFlowNow(app, id, userId);
     return flowView(app, id);

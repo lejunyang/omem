@@ -98,7 +98,7 @@ describe("remote operation", () => {
   });
 
   it("keeps each person's long-lived browser profiles apart", () => {
-    expect(profileDir(app, "工作")).toBe(join(app.home, "remote", "profiles", "工作"));
+    expect(profileDir(app, "工作", "owner")).toBe(join(app.home, "remote", "profiles", "工作"));
     expect(profileDir(app, "工作", "wang")).toBe(join(app.home, "remote", "profiles", "@wang", "工作"));
     expect(() => profileDir(app, "../x", "wang")).toThrow();
   });

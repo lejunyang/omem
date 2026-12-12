@@ -1,3 +1,4 @@
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { privateStudyUser, studyRunUser } from "../study-user.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,7 +153,7 @@ const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
 
 /** The task an arm gets: the question as it was asked, with the conversation before it. `extra`: what an evaluation's configuration adds (skills given with the task, a note). */
 export async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate, extra?: string) {
-  const userId = privateStudyUser(), when = localTime(app, q.asOf);
+  const userId = hostAccount(app).userId, when = localTime(app, q.asOf);
   const note = extra ?? (axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined);
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
   // What the original run was given unasked: memories close to the question (memory/passive.ts), as

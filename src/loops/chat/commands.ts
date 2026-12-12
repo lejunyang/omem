@@ -404,7 +404,7 @@ const commands: Record<string, Command> = {
       const goal = args.trim();
       if (!goal || goal === "结束") {
         if (goal === "结束") return commands["演示结束"].run({ app, thread, args: "", inb });
-        const d = demos.currentDemo(app);
+        const d = demos.currentDemo(app, inb.userId);
         return d ? `正在演示「${d.goal}」（${d.id}${d.context ? `，关注「${d.context.name}」` : ""}），${demoCounts(d)}。做完发 /演示结束。` : "现在没有在演示。用法：/演示 要教什么（例如 /演示 值班群里有人报退款失败时怎么查）";
       }
       const L = await import("../intake/listen.ts");
@@ -424,7 +424,7 @@ const commands: Record<string, Command> = {
     run: async ({ app, args, inb }) => {
       if (inb.userId !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
       const demos = await import("../../adapters/remote/demos.ts");
-      const d = demos.currentDemo(app);
+      const d = demos.currentDemo(app, inb.userId);
       if (!d) return "现在没有在演示。";
       const organize = parseDemoOrganize(args, !!(d.context || d.item));
       if (!organize) return "用法：/演示结束 [技能|经验|不整理]";

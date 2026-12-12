@@ -103,13 +103,13 @@ const activeRow = (app: App, userId: string) =>
   one<{ id: string }>(app.db, "select id from conversations where channel = ? and user_id = ? and json_extract(settings, '$.demo.stoppedAt') is null and json_extract(settings, '$.demo.startedAt') is not null order by created_at desc limit 1", DEMO_CHANNEL, userId);
 
 /** The demonstration going on now, or null. */
-export function currentDemo(app: App, userId = OWNER): DemoView | null {
+export function currentDemo(app: App, userId: string): DemoView | null {
   if (userId !== OWNER) return null;
   const r = activeRow(app, userId);
   return r ? view(app, getThread(app, r.id)) : null;
 }
 
-export function getDemo(app: App, id: string, userId = OWNER): DemoView {
+export function getDemo(app: App, id: string, userId: string): DemoView {
   return view(app, demoThread(app, id, userId));
 }
 
@@ -156,7 +156,7 @@ export function startDemo(app: App, userId: string, input: { goal: string; conte
 // ------------------------------------------------------------------------------------- the timeline
 
 /** A recording made during the demonstration (the extension's import with `demoId`, or one found at the stop). */
-export function attachRecording(app: App, demoId: string, r: Recording, at?: number | string | null, userId = OWNER) {
+export function attachRecording(app: App, demoId: string, r: Recording, at: number | string | null | undefined, userId: string) {
   const t = demoThread(app, demoId, userId);
   const s = r.summary;
   const ext = fromExtension(r);

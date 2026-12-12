@@ -1,6 +1,6 @@
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { canAccessRun } from "../../../kernel/identity/permissions.ts";
 import type { RunAudience } from "../../../kernel/identity/run-scope.ts";
-import { privateStudyUser } from "../study-user.ts";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile, ReplayAxis } from "../../../core/config.ts";
 import { all, one } from "../../../core/db.ts";
@@ -41,7 +41,7 @@ export function replayStatus(app: App) {
   const judge = judgeChoice(app);
   const schedule = one<{ enabled: number; cron: string; last_run_at: string | null }>(app.db, "select enabled, cron, last_run_at from schedules where id = 'replay'");
   let assistant: AgentProfile | null = null;
-  try { assistant = resolveRunProfile(app, { userId: privateStudyUser(), actor: { role: "assistant" } }); } catch {}
+  try { assistant = resolveRunProfile(app, { userId: hostAccount(app).userId, actor: { role: "assistant" } }); } catch {}
   const since = new Date(Date.now() - 28 * 86400_000).toISOString();
   const counts = all<{ verdict: string; n: number }>(app.db, "select coalesce(verdict, 'running') verdict, count(*) n from replays where at > ? group by verdict", since);
   const agree = one<{ n: number; a: number }>(app.db, "select count(*) n, coalesce(sum(json_extract(judge, '$.agree') = 1), 0) a from replays where at > ? and json_extract(judge, '$.by') = 'judge'", since)!;

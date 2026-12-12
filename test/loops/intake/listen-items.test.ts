@@ -73,7 +73,7 @@ describe("事情型关注", () => {
     // A matter's space does not decide where its group is kept.
     expect(one<{ settings: string }>(app.db, "select settings from chat_settings where channel='lark-watch' and chat_id='oc_shop'")!.settings).not.toContain("spaceId");
     expect(findThread(app, c.conversationId!)).toMatchObject({ channel: "listen", key: c.id });
-    await stopFlow(app, item.id);
+    await stopFlow(app, item.id, "owner");
     expect(getContext(app, c.id)!.status).toBe("paused");
     expect(followAnchor(app, item.id)).toBeNull();
     // Started again: the same 关注 is back.

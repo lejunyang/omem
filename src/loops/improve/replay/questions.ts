@@ -1,3 +1,4 @@
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { precedingMessages, type HistoryMessage as Message } from "../study-user.ts";
 import { attachmentText } from "../../../kernel/agent/run/attachments.ts";
 import type { App } from "../../../core/app.ts";
@@ -6,7 +7,6 @@ import { modelFamily } from "../../../kernel/agent/backends/families.ts";
 import { all, one } from "../../../core/db.ts";
 import { userName } from "../../../core/users.ts";
 import { json } from "../../../core/util.ts";
-import { privateStudyUser } from "../study-user.ts";
 import { backendAvailable } from "../../../kernel/agent/backends/availability.ts";
 import { sourceOf } from "../../../kernel/agent/backends/capacity.ts";
 import { normalizeModel } from "../../../kernel/agent/backends/models.ts";
@@ -42,8 +42,9 @@ export function judgeChoice(app: App, role: "replay-judge" | "eval-judge" = "rep
   const byBackend = app.config.agents.roleModels[role] ?? {};
   if (!agent && !Object.values(byBackend).some((m) => m.model)) return { chosen: false };
   try {
-    const profile = resolveRunProfile(app, { userId: privateStudyUser(), actor: { role } });
-    if (!backendAvailable(profile, app.home, app, privateStudyUser())) return { chosen: true, profile, error: `${role} 选的后端 ${profile.id} 现在不可用` };
+    const { userId } = hostAccount(app);
+    const profile = resolveRunProfile(app, { userId, actor: { role } });
+    if (!backendAvailable(profile, app.home, app, userId)) return { chosen: true, profile, error: `${role} 选的后端 ${profile.id} 现在不可用` };
     return { chosen: true, profile };
   } catch (e) {
     return { chosen: true, error: (e as Error).message };

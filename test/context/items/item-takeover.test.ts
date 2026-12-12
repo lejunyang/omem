@@ -82,7 +82,7 @@ it("一批立即接手一次，只读结果写回；本人步骤只进待处理�
   expect(ask.question).toContain(`出处：[原文1](${t.ref})`);
   expect(ask.question).not.toMatch(/(^|\s)src:/m);
   expect(await pendingActions(t.app, "owner")).toEqual(expect.arrayContaining([expect.objectContaining({ title: owner.step, askId: ask.id })]));
-  expect((await buildToday(t.app))?.question).toContain(owner.step);
+  expect((await buildToday(t.app, undefined, "owner"))?.question).toContain(owner.step);
   expect((await t.report(inspection, c.steps[0].id, { done: true })).isError).toBe(false);
   expect(stepViews(t.app, c.id)[0]).toMatchObject({ status: "done", refs: [t.ref] });
   expect(lineTimeline(t.app, t.item.id).find(x => x.id === c.id)?.detail).toContain("部署记录已核对");

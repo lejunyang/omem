@@ -127,7 +127,7 @@ describe("by: person", () => {
   });
   it("事项主人和本人可以代他做完，记下是谁代的", async () => {
     const { app, item, s } = await started([{ id: "a", name: "联调", by: { person: "小王" } }]);
-    await ownerAction(app, item.id, "a", "done");
+    await ownerAction(app, item.id, "a", "done", undefined, "owner");
     expect(s("a").state).toBe("done");
     expect(lastLog(app, item.id, "a")).toMatchObject({ actor: "owner", note: "本人代小王做完了" });
     // A member's own item: its owner does it for the person; 本人 may too.

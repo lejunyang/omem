@@ -311,7 +311,7 @@ describe("replay: choosing questions", () => {
 
   it("does not run without a judge the owner chose, and says why", async () => {
     expect(judgeChoice(app).chosen).toBe(false);
-    const r = await scheduleReplays(app);
+    const r = await scheduleReplays(app, {}, "owner");
     expect(r).toEqual({ skipped: JUDGE_NOT_CHOSEN, runs: [] });
     expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'replay_last'")!.value).skipped).toBe(JUDGE_NOT_CHOSEN);
     expect(listRuns(app, { kind: "replay" })).toHaveLength(0);
@@ -382,7 +382,7 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
       profiles: [...original.profiles, fixture], ownSandbox: { mode: "require", writable: [], hidden: [] }, fullAccess: "sandboxed" };
     try {
       const q = pastAsk(app, "材料约定了什么", "请查看原文", { ai: { profile: "fake" } });
-      const scheduled = await scheduleReplays(app, { runId: q.runId, axis: "R1" });
+      const scheduled = await scheduleReplays(app, { runId: q.runId, axis: "R1" }, "owner");
       const done = await waitForRun(app, scheduled.runs[0]);
       const judges = listRuns(app, { parentId: done.id }).filter(r => r.kind === "replay-judge");
       expect(judges).toHaveLength(2);
@@ -403,7 +403,7 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
     expect(original.status).toBe("done");
     const toolsOf = (answer: unknown) => Number(/^tools=(\d+);/.exec(String(answer))?.[1]);
     const memoriesBefore = one<{ n: number }>(app.db, "select count(*) n from memories")!.n;
-    const r = await scheduleReplays(app, { runId: runId!, axis: "R1" });
+    const r = await scheduleReplays(app, { runId: runId!, axis: "R1" }, "owner");
     expect(r.skipped).toBeNull();
     const done = await waitForRun(app, r.runs[0]);
     expect(done.error).toBeNull();
@@ -449,7 +449,7 @@ describe("K1 end to end over ACP", async () => {
 
   async function replay(question = "退款对账如何核对") {
     const base = pastAsk(app, question, "原回答");
-    const scheduled = await scheduleReplays(app, { runId: base.runId, axis: "K1" });
+    const scheduled = await scheduleReplays(app, { runId: base.runId, axis: "K1" }, "owner");
     const task = await waitForRun(app, scheduled.runs[0]);
     expect(task.error).toBeNull();
     expect(task.status).toBe("done");

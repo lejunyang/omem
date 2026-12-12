@@ -137,7 +137,7 @@ describe("the catalog of a space", () => {
     setAttention(app, [b], "reference", "owner");
     expect(levelOf(app, b, true)).toMatchObject({ level: "reference", inherited: false });
     // Search and counts use the effective level; later archives of the chat inherit it.
-    expect((await search(app, "退款单", { spaces: ["proj"] })).map((h) => h.sourceId)).not.toContain(a);
+    expect((await search(app, "退款单", { userId: "owner", spaces: ["proj"] })).map((h) => h.sourceId)).not.toContain(a);
     const c = chat(3);
     catalogChanged(app, "proj");
     applyNodeLevels(app, "proj");

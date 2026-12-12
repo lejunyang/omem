@@ -99,7 +99,7 @@ describe("web selection and boundaries", () => {
     }
   });
   it("settings expose key hints, usage and quota; settings mutations are owner routes", async () => {
-    const app = appWith("exa"); const api = Fastify(); registerWebRoutes(api, app);
+    const app = appWith("exa"); const api = Fastify(); registerWebRoutes(api, app, () => "owner");
     const r = await api.inject({ method: "PUT", url: "/api/web/providers/exa/key", payload: { key: "secret-for-search" } }); expect(r.statusCode).toBe(200);
     expect(JSON.stringify(webSettings(app))).not.toContain("secret-for-search");
     expect(readFileSync(join(app.home, "secrets", "web-keys.json"), "utf8")).toContain("secret-for-search");

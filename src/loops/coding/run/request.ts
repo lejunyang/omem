@@ -8,7 +8,6 @@ import { findSpace } from "../../../core/spaces.ts";
 import { truncate } from "../../../core/util.ts";
 import { setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
-import { OWNER } from "../../../core/users.ts";
 import { linkRunToItem, workItem } from "../../../context/items/work/materials.ts";
 import { worktreesOf, homeSpace, codeRepos } from "./worktrees.ts";
 
@@ -162,7 +161,7 @@ export type BranchReviewRequest = {
 } & Pick<CodeInput, "reviewTier" | "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips" | "othersWork">;
 
 /** Queue a review of existing branches: a `code` run without the coding round (runCodeTask). */
-export function createBranchReview(app: App, req: BranchReviewRequest, parentId?: string | null, userId = OWNER) {
+export function createBranchReview(app: App, req: BranchReviewRequest, parentId: string | null | undefined, userId: string) {
   if (req.peerReviewer) requireReviewModel(req.peerReviewer.model, app.config.review.excludedModels);
   const ids = [...new Set(req.repos)];
   const scoped = workItem(app, req.itemId, ids);

@@ -67,7 +67,7 @@ export async function correctionCandidates(app: App, correction: Correction, at 
      order by (substr(w.slug, 1, ?) = ? and instr(substr(w.slug, ?), '/') = 0) desc, w.at desc, w.id desc limit ?`,
     correction.space_id, new Date(at - 90 * 86400_000).toISOString(), correction.slug, correction.pipeline,
     folder.length, folder, folder.length + 1, limit);
-  const hits = await search(app, correction.wrong, { spaces: [correction.space_id], types: ["page"], limit: 20 });
+  const hits = await search(app, correction.wrong, { userId: correction.by, spaces: [correction.space_id], types: ["page"], limit: 20 });
   return [...new Set([...same.map((p) => p.slug), ...hits.filter((h) => h.type === "page" && h.spaceId === correction.space_id).map((h) => h.path)])]
     .filter((slug) => slug !== correction.slug)
     .sort((a, b) => Number(directory(b) === folder) - Number(directory(a) === folder))

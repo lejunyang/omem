@@ -269,7 +269,7 @@ async function samples(): Promise<Record<string, Card>> {
       createAsk(app, { userId: "owner", runId: null, conversationId: null, context: { handler: "situation-teach" }, options: [{ label: "可以" }, { label: "改一改" }, { label: "不用" }],
         question: teachQuestion("对账差异排查", { note: "对账有差异时先查清再找本人", recognize: "财务说对账对不上", steps: ["导出两边的流水", "按订单号对齐", "列出只在一边的"], until: "列出差异清单", gist: "把两边流水对齐找出差异" }) });
       await attachBrief(app, "今天先定回放要不要加预算：财务周四要看 10 月的对账结果。小王问的测试账号我查到上周已经开好，回复草稿放在项目 A 的线上了。");
-      const today = await sendToday(app);
+      const today = await sendToday(app, undefined, "owner");
       if (today) cards["today"] = askCard(app, today);
     }
     // A long task's own card to the owner (long-task-card.ts): where it stands, what waits on them, and pause / end.

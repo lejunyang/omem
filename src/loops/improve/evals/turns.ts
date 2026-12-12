@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
-import { OWNER, scopeFor } from "../../../core/users.ts";
+import { scopeFor } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { questionOf, type Question, type RunRow } from "../replay.ts";
 import { exampleRun, ownsExample, type HistoryRow } from "../study-user.ts";
@@ -41,7 +41,7 @@ export function answerMessageIds(app: App, runIds: string[]): Set<string> {
 }
 
 /** Walk in run order, skipping absorbed messages. Any other non-question run is a boundary. */
-export function caseQuestions(app: App, id: string, opts: CaseRange = {}, userId = OWNER): { anchor: Question; questions: Question[]; segment: Question[]; suggested: [number, number] } {
+export function caseQuestions(app: App, id: string, opts: CaseRange = {}, userId: string): { anchor: Question; questions: Question[]; segment: Question[]; suggested: [number, number] } {
   const r = resolveCaseRun(app, id, userId);
   const spaces = scopeFor(app, userId, null);
   if (spaces && !spaces.includes(r.space_id ?? "personal")) throw new HttpError(404, `没有这次运行：${id}`);

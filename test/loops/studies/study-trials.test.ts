@@ -103,7 +103,7 @@ describe("试验运行与预算", () => {
   });
   it("停止流程取消当前试验，队列保留且旧运行不能再交", async () => {
     const f = await setup(); await select(f, 2); const id = f.s("try").by!, t = f.s("try").control.trialId!;
-    await stopFlow(f.app, f.item.id); expect(getRun(f.app, id).status).toBe("cancelled"); expect(trials(f.app, f.item.id).map((t) => t.state)).toEqual(["queued", "queued"]);
+    await stopFlow(f.app, f.item.id, "owner"); expect(getRun(f.app, id).status).toBe("cancelled"); expect(trials(f.app, f.item.id).map((t) => t.state)).toEqual(["queued", "queued"]);
     await expect(reportTrial(f.app, { trial: t, result: "passed", summary: "迟到的结果" }, { actor: "assistant", runId: id, userId: "owner" })).rejects.toThrow();
   });
   it("运行结束事件接着排下一个，不另起轮询器", async () => {
@@ -117,7 +117,7 @@ describe("试验运行与预算", () => {
     const f = await setup(); await select(f, 2); const old = f.s("try").by!;
     await reopenStage(f.app, f.item.id, "try", "换一个测试环境", [], owner);
     expect(getRun(f.app, old).status).toBe("cancelled"); expect(trials(f.app, f.item.id).map((t) => t.state)).toEqual(["running", "queued"]); expect(f.s("try").by).not.toBe(old);
-    const current = f.s("try").by!; await ownerAction(f.app, f.item.id, "try", "skip", "本轮先停下");
+    const current = f.s("try").by!; await ownerAction(f.app, f.item.id, "try", "skip", "本轮先停下", "owner");
     expect(getRun(f.app, current).status).toBe("cancelled"); expect(trials(f.app, f.item.id).every((t) => t.state === "queued")).toBe(true);
   });
   it("零个试验预算直接完成并保留队列", async () => {
