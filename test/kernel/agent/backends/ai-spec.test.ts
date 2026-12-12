@@ -126,7 +126,7 @@ it("我的命令：/名字 换成代表的内容再执行，访客不展开；�
   expect(getRun(app, r.runId!).title).toBe("补充一下这篇文档");
   const daily = await send("/日报只写重点");
   expect(getRun(app, daily.runId!).title).toContain("把今天的进展整理成日报 只写重点");
-  const guest = await receive(app, { conversationId, asker: "访客", text: "/neon 你好" });
+  const guest = await receive(app, { userId: "owner", conversationId, asker: "访客", text: "/neon 你好" });
   expect(getRun(app, guest.runId!).input.turnAi).toBeUndefined();
   const { startServer } = await import("../../../../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
@@ -193,7 +193,7 @@ it("只写模型名也能选：/opus、/deepseek，限于命令本身", async ()
 });
 it("本人点名、成员点名及默认值保存分别校验", async () => {
   const room = { channel: "lark", chatId: "demo", isGroup: true };
-  const group = (text: string, userId?: string) => receive(app, { ...room, text, userId });
+  const group = (text: string, userId = "owner") => receive(app, { ...room, text, userId });
   createUser(app, { id: "member", name: "成员" });
   app.config.agents.policy.deny = ["backend:claude"];
   const named = await group("/claude opus5.5 high");
@@ -224,10 +224,10 @@ it.skipIf(process.platform === "win32")("组名和后端名同样检查成员账
   expect(parseAiSpec(app, "/强", { userId: "member" }).ai?.profile).toBe("claude");
 });
 it("访客和材料不能替本人点名；话题只修改新话题", async () => {
-  const guest = await receive(app, { conversationId, asker: "访客", text: "/claude opus5.5" });
+  const guest = await receive(app, { userId: "owner", conversationId, asker: "访客", text: "/claude opus5.5" });
   expect(guest.thread.settings.profile).toBeUndefined();
   expect(getRun(app, guest.runId!).input.turnAi).toBeUndefined();
-  const r = await receive(app, { channel: "lark", chatId: "chat", text: "/topic codex astra xhigh 任务描述", openTopic: async () => ({ topicId: "topic", messageId: "msg" }) });
+  const r = await receive(app, { userId: "owner", channel: "lark", chatId: "chat", text: "/topic codex astra xhigh 任务描述", openTopic: async () => ({ topicId: "topic", messageId: "msg" }) });
   expect(r.thread.settings).toMatchObject({ isolatedTopic: true, ownerNamedAi: true, profile: "codex", model: "gpt-6.12-astra", effort: "xhigh" });
   expect(getRun(app, r.runId!).title).toBe("任务描述");
   expect((await send("/help")).reply).not.toContain("/todo");

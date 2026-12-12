@@ -356,7 +356,7 @@ describe("moving on when a backend breaks down", () => {
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const turn = async (text: string) => {
-        const { runId } = await receive(app, { channel: "web", chatId: "down", text, mergeMs: 0 });
+        const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "down", text, mergeMs: 0 });
         const r = await waitForRun(app, runId!);
         expect(r.error).toBeNull();
         return { r, texts: runEvents(app, runId!).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text ?? "")) };
@@ -399,7 +399,7 @@ describe("moving on when a backend breaks down", () => {
       const profile = allProfiles(app.config).find(p => p.id === "hot")!;
       await refreshQuota(app, profile, 0);
       expect(loadAvoid(app, profile)).toContain("133%");
-      const { runId } = await receive(app, { channel: "web", chatId: "load-fallback", text: "你好", mergeMs: 0 });
+      const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "load-fallback", text: "你好", mergeMs: 0 });
       const result = await waitForRun(app, runId!);
       expect(result.error).toBeNull();
       expect(result.profileId).toBe(expected);
@@ -424,7 +424,7 @@ describe("moving on when a backend breaks down", () => {
     ] } }));
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
-      const { runId } = await receive(app, { channel: "web", chatId: "cli-down", text: "你好", mergeMs: 0 });
+      const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "cli-down", text: "你好", mergeMs: 0 });
       const r = await waitForRun(app, runId!);
       expect(r.error).toBeNull();
       expect(r.profileId).toBe("spare");
@@ -447,8 +447,8 @@ it("本人用 /agent 给当前会话点名时照用，并记录越过的规则",
   }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   try {
-    await receive(app, { channel: "web", chatId: "named", text: "/agent named", mergeMs: 0 });
-    const { runId } = await receive(app, { channel: "web", chatId: "named", text: "你好", mergeMs: 0 });
+    await receive(app, { userId: "owner", channel: "web", chatId: "named", text: "/agent named", mergeMs: 0 });
+    const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "named", text: "你好", mergeMs: 0 });
     const result = await waitForRun(app, runId!);
     expect(result.error).toBeNull();
     expect(result.ai?.profile).toBe("named");

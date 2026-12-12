@@ -54,8 +54,8 @@ export type Inbound = Partial<ThreadAddress> & {
   hold?: boolean;
   /** Extra input for the turn this message starts (a member's 关注: his routine account order). */
   runInput?: Record<string, unknown>;
-  /** Who sent it (resolved from the channel identity); the owner by default. */
-  userId?: string;
+  /** The sender resolved by the channel, even when another user opened the thread. */
+  userId: string;
   /** For watched chats: the person who actually wrote it (not a user of omem). */
   speaker?: string;
   /** Kept on the stored message (a plugin page's submission: meta.submission). Never an answer to an open ask. */
@@ -87,7 +87,8 @@ export type Received = { thread: Thread; messageId: string | null; runId: string
 export const isFollowOptOut = (text: string) => /^(不用跟进|别跟了)[。！!]?$/u.test(text.trim());
 
 export async function receive(app: App, inb: Inbound, selected?: CommandTask): Promise<Received> {
-  const userId = inb.userId ?? OWNER;
+  const { userId } = inb;
+  if (typeof userId !== "string" || !userId.trim()) throw new HttpError(400, "接收消息需要明确发送人");
   const item = inb.itemId ? requireReadableItem(app, inb.itemId, userId) : undefined;
   let thread: Thread;
   let started: Received["started"] = null;

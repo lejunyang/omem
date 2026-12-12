@@ -48,7 +48,7 @@ describe("an ACP agent of another device", () => {
     expect(profile.args.slice(-4)).toEqual(["peer", "acp", "device", "fake"]);
 
     importText(laptop.app, "personal", { title: "约定", text: "每周四下午三点和小王同步项目A进度。" });
-    const { runId } = await ask(laptop.app, { text: "和小王什么时候同步" });
+    const { runId } = await ask(laptop.app, { userId: "owner", text: "和小王什么时候同步" });
     const run = await waitForRun(laptop.app, runId!);
     expect(run.error).toBeNull();
     // The search and the memory happened here, on the laptop's library.

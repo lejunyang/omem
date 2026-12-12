@@ -35,7 +35,7 @@ describe("open asks lapse when nobody waits for them any more", () => {
       const host = createAsk(app, { runId: ended, question: "评审计划要确认吗？", options: [{ label: "确认" }], context: { handler: "review-plan" } });
       const held = createAsk(app, { runId: working, question: "还在做的那一轮问的", options: [{ label: "好" }] });
       // The newest question takes the message as its answer; the older one of an ended run lapses.
-      await receive(app, { conversationId: t.id, text: "先不管周报了，帮我查一下退款单 A-1 的状态" });
+      await receive(app, { userId: "owner", conversationId: t.id, text: "先不管周报了，帮我查一下退款单 A-1 的状态" });
       expect(getAsk(app, held.id).status).toBe("answered");
       const lapsed = getAsk(app, old.id);
       expect(lapsed).toMatchObject({ status: "cancelled", lapsed: expect.stringContaining("接着说了别的") });

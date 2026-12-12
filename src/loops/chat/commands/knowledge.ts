@@ -4,7 +4,7 @@ import { relatedIds } from "../../../core/spaces.ts";
 import { truncate, webBase, webLink } from "../../../core/util.ts";
 import { upsertItem } from "../../../context/items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../../learn/cards.ts";
-import { accessibleSpaces, OWNER } from "../../../core/users.ts";
+import { accessibleSpaces, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { remember } from "../../../context/memory/store.ts";
 import { search } from "../../../context/search/search.ts";
 import { updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
@@ -46,7 +46,7 @@ export const knowledgeCommands: Record<string, Command> = {
     help: "直接记一条记忆（不经过助理）",
     run: ({ app, thread, args, inb }) => {
       if (!args.trim()) return "用法：/remember 内容";
-      const m = remember(app, { spaceId: thread.spaceId, kind: "fact", content: args.trim(), createdBy: "user", sourceRefs: [`conv:${thread.id}`], userId: inb.userId && inb.userId !== OWNER ? inb.userId : null });
+      const m = remember(app, { spaceId: thread.spaceId, kind: "fact", content: args.trim(), createdBy: "user", sourceRefs: [`conv:${thread.id}`], userId: inb.userId !== OWNER ? inb.userId : null });
       return `已记住（${m.id}）。`;
     },
   },
@@ -55,7 +55,7 @@ export const knowledgeCommands: Record<string, Command> = {
     help: "直接记一条待办",
     run: ({ app, thread, args, inb }) => {
       if (!args.trim()) return "用法：/todo 事项";
-      const i = upsertItem(app, undefined, { spaceId: thread.spaceId, kind: "todo", title: args.trim(), sourceRefs: [`conv:${thread.id}`], userId: inb.userId ?? OWNER }, "user");
+      const i = upsertItem(app, undefined, { spaceId: thread.spaceId, kind: "todo", title: args.trim(), sourceRefs: [`conv:${thread.id}`], userId: inb.userId }, "user");
       return `已加待办（${i.id}）。`;
     },
   },
@@ -64,10 +64,10 @@ export const knowledgeCommands: Record<string, Command> = {
     help: "直接检索知识库（不经过助理）",
     run: async ({ app, thread, args, inb }) => {
       if (!args.trim()) return "用法：/search 关键词";
-      const own = inb.userId && inb.userId !== OWNER ? `personal-${inb.userId}` : "personal";
-      const allowed = accessibleSpaces(app, inb.userId ?? OWNER);
+      const own = personalSpaceId(inb.userId);
+      const allowed = accessibleSpaces(app, inb.userId);
       const related = relatedIds(app, thread.spaceId).filter((id) => !allowed || allowed.includes(id));
-      const hits = await search(app, args.trim(), { userId: inb.userId ?? OWNER, spaces: [...new Set([thread.spaceId, ...related, own])], limit: 8 });
+      const hits = await search(app, args.trim(), { userId: inb.userId, spaces: [...new Set([thread.spaceId, ...related, own])], limit: 8 });
       return hits.length
         ? hits.map((h, i) => `${i + 1}. ${h.spaceId !== thread.spaceId && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.type === "memory" ? `记忆 ${h.id}` : `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}`}\n   ${truncate(h.snippet.replace(/\s+/g, " "), 120)}`).join("\n")
         : "没有命中。";
@@ -83,7 +83,7 @@ export const knowledgeCommands: Record<string, Command> = {
         updateThread(app, thread.id, { settings: { review: null } });
         return `已结束复习，本次复习了 ${done} 张。`;
       }
-      return nextCard(app, thread, inb.userId ?? OWNER, arg || undefined, 0);
+      return nextCard(app, thread, inb.userId, arg || undefined, 0);
     },
   },
   复盘: {

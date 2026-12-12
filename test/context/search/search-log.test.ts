@@ -135,7 +135,7 @@ describe("search log", () => {
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       await writePage(app, "personal", "guide", { meta: { title: "报销制度", kind: "page" }, body: "报销制度：提交凭据。" });
-      const r = await receive(app, { channel: "web", chatId: "search", text: "查报销制度", mergeMs: 0 });
+      const r = await receive(app, { userId: "owner", channel: "web", chatId: "search", text: "查报销制度", mergeMs: 0 });
       const done = await waitForRun(app, r.runId!);
       expect(done.error).toBeNull();
       // Completion bookkeeping is in the worker's finally, immediately after done is published.

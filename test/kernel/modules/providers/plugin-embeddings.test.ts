@@ -146,10 +146,10 @@ function watchSearchFixture() {
 it.each(["规则转入项目消息", "补充消息来源不明", "沿用上轮项目原话", "全部来自个人空间"])("关注助手主动搜索：%s", async mode => {
   const { app, embed, query, watch, conversationId, search } = watchSearchFixture();
   if (mode === "沿用上轮项目原话") {
-    const prior = await receive(app, { channel: "listen", conversationId, speaker: "项目成员", text: query, meta: { sourceSpaces: ["allowed"] } });
+    const prior = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "项目成员", text: query, meta: { sourceSpaces: ["allowed"] } });
     app.db.prepare("update runs set status='done' where id=?").run(prior.runId);
   }
-  const first = await receive(app, { channel: "listen", conversationId, speaker: "成员",
+  const first = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员",
     text: mode === "全部来自个人空间" ? query : "跟进退款问题", meta: { sourceSpaces: ["personal"] } });
   const runId = first.runId!;
   if (mode === "规则转入项目消息") {
@@ -161,7 +161,7 @@ it.each(["规则转入项目消息", "补充消息来源不明", "沿用上轮�
     expect(result).toMatchObject({ ok: true, runId });
   } else if (mode === "补充消息来源不明") {
     app.db.prepare("update runs set status='running' where id=?").run(runId);
-    await receive(app, { channel: "listen", conversationId, speaker: "成员", text: query, externalMessageId: "legacy-message" });
+    await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text: query, externalMessageId: "legacy-message" });
     expect(takeSteering(app, runId)).toContain(query);
   }
   expect(threadMessages(app, conversationId).some(message => message.text.includes(query))).toBe(true);
@@ -173,7 +173,7 @@ it.each(["个人材料", "项目材料", "混合更新", "旧问题", "未知消
   const { app, embed, query, watch, search } = watchSearchFixture();
   let conversationId = watch.conversationId!;
   const message = (text: string, meta: Record<string, unknown>) =>
-    receive(app, { channel: "listen", conversationId, speaker: "成员", text, meta });
+    receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text, meta });
   const done = (id: string) => app.db.prepare("update runs set status='done' where id=?").run(id);
   const personal = { sourceSpaces: ["personal"] };
   const firstMeta = mode === "未知消息" ? {} : mode === "混合更新" || mode === "项目材料" ? { sourceSpaces: ["allowed"] } : personal;
@@ -222,7 +222,7 @@ it.each(["read_source", "read_conversation"])("个人关注用 %s 读取另一�
   if (tool === "read_conversation") persistChatMessages(app, { chatId: "project-group", name: "项目群", spaceId: "allowed",
     messages: [{ message_id: externalId, create_time: String(Date.now()), msg_type: "text", content: { text: query } }] });
 
-  const current = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: "查另一条关注提到的函数", meta: { sourceSpaces: ["personal"] } });
+  const current = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text: "查另一条关注提到的函数", meta: { sourceSpaces: ["personal"] } });
   const ctx = { userId: "owner", app, runId: current.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set([tool]) };
   const read = await callTool(ctx, tool, tool === "read_source" ? { source: "msg:" + id } : { conversation: other.conversationId });
   expect(read.isError).toBe(false);
@@ -250,7 +250,7 @@ it.each(["个人消息", "来源不明的消息", "来源不明的摘要"])("显
   app.db.prepare("update messages set created_at=? where id=?").run("2026-01-01T00:00:00.000Z", earlier);
   addMessage(app, other.conversationId!, "user", query, null, mode === "来源不明的消息" ? {} : { sourceSpaces: ["personal"] });
   if (mode === "来源不明的摘要") updateThread(app, other.conversationId!, { summary: "旧会话摘要" });
-  const current = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: "只查最新消息", meta: { sourceSpaces: ["personal"] } });
+  const current = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text: "只查最新消息", meta: { sourceSpaces: ["personal"] } });
   const ctx = { userId: "owner", app, runId: current.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["read_conversation"]) };
   const read = await callTool(ctx, "read_conversation", { conversation: other.conversationId, limit: 1 });
   expect(read.text).toContain(query);
@@ -261,11 +261,11 @@ it.each(["个人消息", "来源不明的消息", "来源不明的摘要"])("显
 
 it("新会话带入旧问题正文后，主动搜索沿用问题来源", async () => {
   const { app, watch, embed, query, search, conversationId } = watchSearchFixture();
-  const first = await receive(app, { channel: "listen", conversationId, text: query, speaker: "成员", meta: { sourceSpaces: ["allowed"] } });
+  const first = await receive(app, { userId: "owner", channel: "listen", conversationId, text: query, speaker: "成员", meta: { sourceSpaces: ["allowed"] } });
   await trackProblem(app, first.runId!, { title: "核对时限", state: "open", known: query, done_when: "核对完成" });
   const fresh = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
   saveContext(app, { kind: watch.kind, id: watch.id, conversationId: fresh.id });
-  const next = await receive(app, { channel: "listen", conversationId: fresh.id, text: "看看进展", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
+  const next = await receive(app, { userId: "owner", channel: "listen", conversationId: fresh.id, text: "看看进展", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
   expect(await watchedNote(app, next.thread, threadMessages(app, fresh.id))).toContain("已查清：" + query);
   embed.mockClear();
   await search(next.runId!);
@@ -280,7 +280,7 @@ it("本人从网页写给个人关注的话保留来源，后续个人搜索可�
     expect(response.statusCode).toBe(200);
     expect(threadMessages(app, conversationId)[0].meta.sourceSpaces).toEqual(["personal"]);
     app.db.prepare("update runs set status='done' where id=?").run(response.json().runId);
-    const next = await receive(app, { channel: "listen", conversationId, text: "继续查", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
+    const next = await receive(app, { userId: "owner", channel: "listen", conversationId, text: "继续查", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
     await search(next.runId!);
     expect(embed.mock.calls.map(([texts]) => texts)).toEqual([[query]]);
   } finally {
@@ -293,7 +293,7 @@ it.each(["仅操作记录", "读取会话", "读取消息", "会议纪要"])("�
   const log = "（本人让我进会旁听会议「例会」）";
   noteInContext(app, watch, log);
   if (mode === "会议纪要") noteMeetingRun(app, { meetingId: "example", contextId: watch.id, topic: "例会", final: true }, "meeting-run", query);
-  const next = await receive(app, { channel: "listen", conversationId, text: "继续查", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
+  const next = await receive(app, { userId: "owner", channel: "listen", conversationId, text: "继续查", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
   const messages = threadMessages(app, conversationId);
   const anchor = messages.find(m => m.id === next.messageId)!;
   expect(coldContext(app, next.thread, anchor, [], true)).not.toContain(log);
@@ -309,7 +309,7 @@ it.each(["仅操作记录", "读取会话", "读取消息", "会议纪要"])("�
 
 it.each(["项目消息", "个人消息", "来源不明的消息", "旧摘要"])("关注冷启动注入的摘要含%s", async mode => {
   const { app, embed, query, conversationId, search } = watchSearchFixture();
-  const first = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: "继续调查", meta: { sourceSpaces: ["personal"] } });
+  const first = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text: "继续调查", meta: { sourceSpaces: ["personal"] } });
   const [anchor] = threadMessages(app, conversationId);
   app.db.prepare("update messages set created_at=? where id=?").run("2026-01-01T00:00:00.000Z", anchor.id);
   const summary = "需要核对 " + query;
@@ -343,12 +343,12 @@ it.each(["项目消息", "个人消息", "来源不明的消息", "旧摘要"])(
 
 it("关注实时补入在等待确认和并队失败后都按已交付材料授权", async () => {
   const { app, embed, query, conversationId, search } = watchSearchFixture();
-  const first = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: "继续调查", meta: { sourceSpaces: ["personal"] } });
+  const first = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text: "继续调查", meta: { sourceSpaces: ["personal"] } });
   const runId = first.runId!;
   const [anchor] = threadMessages(app, conversationId);
   app.db.prepare("update messages set created_at=? where id=?").run("2026-01-01T00:00:00.000Z", anchor.id);
   app.db.prepare("update runs set status='running' where id=?").run(runId);
-  const extra = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: query, meta: { sourceSpaces: ["allowed"] } });
+  const extra = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text: query, meta: { sourceSpaces: ["allowed"] } });
   expect(await injectSteering(app, runId, async text => {
     expect(text).toContain(query);
     cancelRun(app, extra.runId!);
@@ -374,7 +374,7 @@ it.each(["personal", "allowed"])("关注的历史背景采用群消息的归档�
   const [background] = threadMessages(app, conversationId);
   expect(background.text).toContain(query);
   expect(background.meta).toMatchObject({ externalIds: ["archived-message"], sourceSpaces: [spaceId] });
-  const first = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: "查一下背景中的问题", meta: { sourceSpaces: ["personal"] } });
+  const first = await receive(app, { userId: "owner", channel: "listen", conversationId, speaker: "成员", text: "查一下背景中的问题", meta: { sourceSpaces: ["personal"] } });
   await search(first.runId!);
   expect(embed.mock.calls.map(([texts]) => texts)).toEqual(spaceId === "personal" ? [[query]] : []);
 });

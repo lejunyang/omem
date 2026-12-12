@@ -177,7 +177,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     run(app.db, "delete from kv where key = 'heartbeat_at'");
     const hb = await waitForRun(app, createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" }).id);
     expect(hb.status).toBe("done");
-    const r = await ask(app, { text: "这周我该先做什么？" });
+    const r = await ask(app, { userId: "owner", text: "这周我该先做什么？" });
     await waitForRun(app, r.runId!);
     const log = readFileSync(prompts, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string);
     expect(log.find((p) => p.includes("关注/等待中的事项"))).toContain("本人近况（本人这几周在推进的事");

@@ -398,7 +398,7 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
 
   it("replays an answered question: a baseline and an R1 variant, checked and judged, nothing written", async () => {
     importText(app, "personal", { title: "约定", text: "每周四下午三点和小王同步项目A进度。" });
-    const { runId } = await ask(app, { text: "和小王什么时候同步" });
+    const { runId } = await ask(app, { userId: "owner", text: "和小王什么时候同步" });
     const original = await waitForRun(app, runId!);
     expect(original.status).toBe("done");
     const toolsOf = (answer: unknown) => Number(/^tools=(\d+);/.exec(String(answer))?.[1]);

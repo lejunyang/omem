@@ -227,7 +227,7 @@ describe("recall scope over ACP", () => {
       const shared = memory(app, "项目 A 周二发布前跑回归测试，先核对版本。", { createdBy: "agent" });
       run(app.db, "update memories set review_verdict = 'keep' where id = ?", shared.id);
       await vectors(app); app.config.memory.passive.threshold = 0.5;
-      const first = await receive(app, { channel: "web", text: "项目 A 周二发布前跑回归测试？", mergeMs: 0 });
+      const first = await receive(app, { userId: "owner", channel: "web", text: "项目 A 周二发布前跑回归测试？", mergeMs: 0 });
       const result = await waitForRun(app, first.runId!);
       expect(result.error).toBeNull();
       const echo = JSON.parse((result.output as { answer: string }).answer);

@@ -127,7 +127,7 @@ describe("owner's conversation review", async () => {
     expect((await callTool(base, "read_run", { run: a, call: 1 })).text).toContain("录像输出的开头\n\n错误输出：\n缺少权限");
     expect((await callTool(base, "read_run", { run_id: a, call: 2 })).text).toContain("运行事件留下的错误");
     for (const text of ["看看哪一步走偏了", "我补充一下时间"]) {
-      const r = await receive(app, { conversationId: review.id, text });
+      const r = await receive(app, { userId: "owner", conversationId: review.id, text });
       expect((await waitForRun(app, r.runId!)).status).toBe("done");
       const prompt = JSON.parse(readFileSync(promptLog, "utf8").trim().split("\n").at(-1)!);
       expect(prompt).toContain('先用 read_skill(name="conversation-review")');

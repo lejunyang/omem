@@ -121,15 +121,25 @@ describe("成员发起的运行", () => {
     }
   });
 
+  it("缺少发送人时拒绝在已有会话里下命令，也不自动创建会话", async () => {
+    const app = memberApp();
+    const t = createThread(app, { userId, channel: "web", spaceId });
+    // @ts-expect-error 模拟未传发送人的旧入口。
+    await expect(receive(app, { conversationId: t.id, text: "/todo 新任务" })).rejects.toThrow(/发送人/);
+    await expect(receive(app, { userId: " ", conversationId: "unknown", text: "整理问题" })).rejects.toThrow(/发送人/);
+    expect(one(app.db, "select id from conversations where id='unknown'")).toBeUndefined();
+    expect(listRuns(app)).toHaveLength(0);
+  });
+
   it("/as 单次交办按当前消息的发起人归属，即使会话由另一个人创建", async () => {
     const app = memberApp();
     saveAgentSpec(app, { name: "sample", description: "整理示例", prompt: "整理项目说明。" }, "user");
-    for (const [creator, sender] of [["owner", userId], [userId, undefined]] as const) {
+    for (const [creator, sender] of [["owner", userId], [userId, "owner"]] as const) {
       const thread = createThread(app, { userId: creator, channel: "web", spaceId });
       const sent = await receive(app, { conversationId: thread.id, userId: sender, text: "/as sample 整理项目说明" });
       const task = listRuns(app, { kind: "agent" }).find(r => r.input.threadId === thread.id)!;
       expect(sent.reply).toContain(task.id);
-      expectUser(app, task.id, sender ?? "owner");
+      expectUser(app, task.id, sender);
     }
   });
 });

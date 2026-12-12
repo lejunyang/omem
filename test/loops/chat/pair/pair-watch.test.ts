@@ -73,7 +73,7 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
   let time = manualClock(); setPairWatchClockForTests(app, time.clock);
   const active: { runId: string; conversationId: string }[] = [];
   afterEach(async () => {
-    for (const r of active.splice(0)) { stopPair(app, r.conversationId); await receive(app, { conversationId: r.conversationId, text: "/stop", channel: "web" }); await waitForRun(app, r.runId); }
+    for (const r of active.splice(0)) { stopPair(app, r.conversationId); await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" }); await waitForRun(app, r.runId); }
     Object.assign(app.config.pairing.watch, { enabled: true, askOwner: false, maxLooks: 4, afterMinutes: 5, afterToolCalls: 40, everyMinutes: 5 });
     time = manualClock(); setPairWatchClockForTests(app, time.clock);
   });
@@ -81,7 +81,7 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
   const go = (key: string, part: string) => writeFileSync(join(home, `${key}.${part}.go`), "");
   const ready = (key: string, part: string) => vi.waitFor(() => expect(existsSync(join(home, `${key}.${part}.ready`))).toBe(true), { timeout: 15_000 });
   const begin = async (key: string, suffix = "") => {
-    const r = await ask(app, { text: `核对项目 A 的退款 @pair ${key} @work-gate ${suffix}` });
+    const r = await ask(app, { userId: "owner", text: `核对项目 A 的退款 @pair ${key} @work-gate ${suffix}` });
     active.push({ runId: r.runId!, conversationId: r.conversationId }); await ready(key, "work"); return { ...r, runId: r.runId! };
   };
   const children = (id: string) => all<{ id: string; status: string }>(app.db, "select id,status from runs where parent_id=? and kind='pair-watch' order by rowid", id);
@@ -227,8 +227,8 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     const key = `end-${mode}`, r = await begin(key); time.advance(300_000); await ready(key, "watch-1");
     const child = children(r.runId)[0];
     if (mode === "answer") { go(key, "work"); await waitForRun(app, r.runId); }
-    else if (mode === "stop") await receive(app, { conversationId: r.conversationId, text: "/stop", channel: "web" });
-    else { const next = await ask(app, { conversationId: r.conversationId, text: "继续核对退款 @pair next" }); go(key, "work"); await waitForRun(app, next.runId!); }
+    else if (mode === "stop") await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
+    else { const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续核对退款 @pair next" }); go(key, "work"); await waitForRun(app, next.runId!); }
     expect((await waitForRun(app, child.id)).status).toBe("cancelled");
     expect(time.count()).toBe(0); expect(pairLooks(app, r.runId)[0].delivered_at).toBeNull();
   });

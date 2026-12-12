@@ -65,7 +65,7 @@ describe("check after generation through fake ACP and MCP", async () => {
   const ready = (key: string, part = "check") => vi.waitFor(() => expect(existsSync(join(home, `${key}.${part}.ready`))).toBe(true), { timeout: 15_000 });
   const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "check-refund", title: "退款规则", text: "项目 A 退款需要七天。" });
   const begin = async (key: string, suffix = "", long = true) => {
-    const r = await ask(app, { text: `项目 A 退款要多久？ @pair ${key} @ref src:${source.id} ${long ? "@long" : ""} ${suffix}` });
+    const r = await ask(app, { userId: "owner", text: `项目 A 退款要多久？ @pair ${key} @ref src:${source.id} ${long ? "@long" : ""} ${suffix}` });
     threads.push(r.conversationId); return r;
   };
   const children = (id: string, kind = "pair-check") => app.db.prepare("select id,status,output from runs where parent_id=? and kind=?").all(id, kind) as { id: string; status: string; output: string }[];
@@ -119,7 +119,7 @@ describe("check after generation through fake ACP and MCP", async () => {
     expect(pairChecks(app, r.runId!).find(g => g.result === "no")).toMatchObject({ severity: "minor", state: "dropped", changed: null });
   });
   it("waits for the original Feishu receipt before sending a check supplement", async () => {
-    const r = await ask(app, { channel: "lark", text: `项目 A 退款要多久 @pair check-receipt @long` });
+    const r = await ask(app, { userId: "owner", channel: "lark", text: `项目 A 退款要多久 @pair check-receipt @long` });
     threads.push(r.conversationId);
     await waitForRun(app, r.runId!); await ready("check-receipt"); go("check-receipt");
     await waitForRun(app, children(r.runId!)[0].id);
@@ -190,13 +190,13 @@ describe("check after generation through fake ACP and MCP", async () => {
   });
   it("stop cancels a check after the original answer", async () => {
     const r = await begin("stop-check"); await waitForRun(app, r.runId!); await ready("stop-check");
-    await receive(app, { conversationId: r.conversationId, text: "/stop", channel: "web" });
+    await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
     expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled");
     expect(children(r.runId!, "pair-followup")).toEqual([]);
   });
   it("a new question stops the old check", async () => {
     const r = await begin("old-check"); await waitForRun(app, r.runId!); await ready("old-check");
-    const next = await ask(app, { conversationId: r.conversationId, text: "继续查账单 @pair new-check @long @check-pass" });
+    const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续查账单 @pair new-check @long @check-pass" });
     await waitForRun(app, next.runId!); await ready("new-check"); go("new-check");
     expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled"); await settled(next.runId!);
   });
