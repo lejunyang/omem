@@ -64,7 +64,7 @@ import { registerTabPlanRoutes } from "../remote/browser-tabs-plan.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
 import { registerDesignRoutes } from "../loops/designs/http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
-import { registerFlowRoutes, itemFlowSummaries } from "../flows/http.ts";
+import { registerFlowRoutes, itemFlowSummaries } from "../loops/flows/http.ts";
 import { registerLongTaskRoutes } from "./long-tasks-http.ts";
 import { registerStudyRoutes } from "../loops/studies/http.ts";
 import { actCodeGit, codeGitActionSchema, readCodeGit } from "../agents/code-git.ts";
@@ -2329,22 +2329,22 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return startReqSplit(app, { itemId: id, space: target, note: b.note, userId: who(req) });
   });
   server.get("/api/items/:id/objects", async (req) => {
-    const { itemObjects } = await import("../flows/plugin-objects.ts");
+    const { itemObjects } = await import("../loops/flows/plugins/objects.ts");
     return itemObjects(app, (req.params as { id: string }).id, who(req));
   });
   server.post("/api/items/:id/objects", async (req) => {
-    const { attachObject } = await import("../flows/plugin-objects.ts");
+    const { attachObject } = await import("../loops/flows/plugins/objects.ts");
     const { url } = q(z.object({ url: z.string().trim().min(1).max(4000) }), req.body);
     return attachObject(app, (req.params as { id: string }).id, url, who(req));
   });
   server.delete("/api/items/:id/objects/:object", async (req) => {
-    const { detachObject } = await import("../flows/plugin-objects.ts");
+    const { detachObject } = await import("../loops/flows/plugins/objects.ts");
     const p = req.params as { id: string; object: string };
     return detachObject(app, p.id, p.object, who(req));
   });
   // A button on an object's card: the person started it, so it runs now as them (no approval card).
   server.post("/api/items/:id/objects/:object/actions/:action", async (req) => {
-    const { runObjectAction } = await import("../flows/object-actions.ts");
+    const { runObjectAction } = await import("../loops/flows/object-actions.ts");
     const p = req.params as { id: string; object: string; action: string };
     return runObjectAction(app, p.id, p.object, p.action, who(req));
   });

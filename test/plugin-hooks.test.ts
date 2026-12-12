@@ -9,7 +9,7 @@ import { closeVault } from "../src/auth/vault.ts";
 import { auditLog } from "../src/auth/permissions.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
 import { upsertItem } from "../src/items/store.ts";
-import { attachObject } from "../src/flows/plugin-objects.ts";
+import { attachObject } from "../src/loops/flows/plugins/objects.ts";
 import { pluginHook, registerHook } from "../src/plugins/hooks.ts";
 import { HOOK_ACCEPT_MS } from "../src/plugins/hook-accept.ts";
 import { HOOK_HEADER_MAX, HOOK_PER_MINUTE } from "../src/plugins/hook-request.ts";

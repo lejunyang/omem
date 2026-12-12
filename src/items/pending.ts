@@ -7,7 +7,7 @@ import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes.ts";
 import type { Item } from "./store.ts";
 import { contentVersion, fingerprint, mayPropose } from "./choices.ts";
-import { personStagesFor } from "../flows/people.ts";
+import { personStagesFor } from "../loops/flows/people.ts";
 
 export type PendingAction = {
   id: string;

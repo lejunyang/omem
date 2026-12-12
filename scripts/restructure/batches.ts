@@ -71,4 +71,19 @@ export const batches: Record<string, [string, string][]> = {
       "uidesign-playground", "uidesign-preview-mock", "uidesign-probe", "uidesign-promote", "uidesign-protos",
       "uidesign-spec-scopes", "uidesign-spec", "uidesign-stats", "uidesign-tweak", "uidesign-walk"),
   ],
+  flows: [
+    ["src/flows/", "src/loops/flows/"],
+    ["src/flows/follow.ts", "src/loops/flows/follow/index.ts"],
+    ...["budget", "evidence", "findings", "places"].map(
+      (name): [string, string] => [`src/flows/follow-${name}.ts`, `src/loops/flows/follow/${name}.ts`]),
+    ...["gates", "objects", "runner", "signals"].map(
+      (name): [string, string] => [`src/flows/plugin-${name}.ts`, `src/loops/flows/plugins/${name}.ts`]),
+    ...["card", "notice", "retry"].map(
+      (name): [string, string] => [`src/flows/stage-${name}.ts`, `src/loops/flows/stages/${name}.ts`]),
+    ["test/flow-plugin-fixture.ts", "test/loops/flows/flow-plugin-fixture.ts"],
+    ...tests("loops/flows", "flow-blocker-review", "flow-board", "flow-commits", "flow-follow", "flow-gates",
+      "flow-objects", "flow-person", "flow-plugin-worker", "flow-plugin", "flow-reconcile", "flow-review",
+      "flow-rounds", "flow-signals", "flow-stage-choices", "flow-stage-notice", "flow-stagekit", "flow-timing",
+      "flow-web", "flows-http", "flows"),
+  ],
 };

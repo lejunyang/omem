@@ -12,8 +12,8 @@ import { getContext, itemContext, saveContext } from "../src/channels/listen.ts"
 import { lineStateTask } from "../src/channels/listen-assist.ts";
 import { itemDigestCard } from "../src/channels/item-notification.ts";
 import { defineMetric, getMetric } from "../src/data/metrics.ts";
-import { saveFlow } from "../src/flows/definitions.ts";
-import { ownerAction, startFlow } from "../src/flows/engine.ts";
+import { saveFlow } from "../src/loops/flows/definitions.ts";
+import { ownerAction, startFlow } from "../src/loops/flows/engine.ts";
 import { addChange } from "../src/items/changes.ts";
 import { itemExpiry, keepItem } from "../src/items/expiry.ts";
 import { ASKS_PER_DAY, askLineEnd, endLine, lineEndCases, lineLifecycleDue, wrapUpTask } from "../src/items/lifecycle.ts";

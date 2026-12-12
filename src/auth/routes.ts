@@ -10,7 +10,7 @@ import { aliasTarget } from "../sources/duplicates.ts";
 import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
 import { readerAccessNow } from "./chat-readers.ts";
-import { holdsStage } from "../flows/people.ts";
+import { holdsStage } from "../loops/flows/people.ts";
 
 /**
  * What each API route needs (docs/v2/multi-user.md, “在哪里检查”), checked in one place after the

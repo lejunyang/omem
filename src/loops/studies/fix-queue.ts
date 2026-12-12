@@ -94,7 +94,7 @@ export function attachFixQueue(app: App) {
   if (attached.has(app)) return;
   attached.add(app);
   const tick = async (ids: string[]) => {
-    const { studyOperation } = await import("../../flows/engine.ts");
+    const { studyOperation } = await import("../flows/engine.ts");
     for (const id of ids) {
       try { getItem(app, id); await studyOperation(app, id, () => tickFixQueue(app, id)); }
       catch (e) { console.warn(`[omem] 研究的修改队列推进失败：${(e as Error).message}`); }

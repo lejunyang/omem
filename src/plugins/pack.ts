@@ -13,7 +13,7 @@ import { expandTools } from "../agents/tool-help.ts";
 import { listMcpServers } from "../agents/mcp-servers.ts";
 import { getRule, listRules } from "../rules/store.ts";
 import { ruleInputSchema } from "../rules/types.ts";
-import { listFlows, readFlow } from "../flows/definitions.ts";
+import { listFlows, readFlow } from "../loops/flows/definitions.ts";
 import { builtinPluginsDir, dataPluginsDir, manifestSchema } from "./registry.ts";
 import { portableRule } from "./contributions.ts";
 
