@@ -17,6 +17,7 @@ export type PendingAction = {
   label: string;
   title: string;
   itemId?: string; lineId?: string; lineTitle?: string; askId?: string;
+  proposal?: { kind: "item.update"; id: string };
   href: string; count?: number; createdAt: string; deadline?: string;
 };
 
@@ -119,7 +120,7 @@ export async function pendingView(app: App, userId: string) {
   // An item opens on its work page for whoever may open the work pages (their own lines there), else on 事项.
   const workPage = userId === OWNER || !!capabilityAccess(app, userId).range("work.view")?.length;
   function add(via: PendingAction["via"], key: string, group: PendingAction["group"], label: string, title: string, createdAt: string,
-    extra: Partial<Pick<PendingAction, "itemId" | "lineId" | "lineTitle" | "askId" | "href" | "count" | "deadline">> = {}) {
+    extra: Partial<Pick<PendingAction, "itemId" | "lineId" | "lineTitle" | "askId" | "href" | "count" | "deadline" | "proposal">> = {}) {
     actions.push({ id: `${via}:${key}`, via, group, label, title: titleOf(title), createdAt,
       href: extra.itemId ? `#/${workPage ? "work" : "items"}/${encodeURIComponent(extra.itemId)}` : "#/work", ...extra });
   }
@@ -157,7 +158,7 @@ export async function pendingView(app: App, userId: string) {
     `select p.id,p.item_id itemId,p.note,p.created_at at from item_update_proposals p join items i on i.id=p.item_id
      where p.status='pending' and p.user_id=? and ${itemOwner} and ${visible("p.from_space")} and ${visible("i.space_id")}
      order by p.created_at desc limit 100`, userId, userId);
-  for (const p of updates) add("item-update", p.id, "propose", "更新", p.note, p.at, { itemId: p.itemId });
+  for (const p of updates) add("item-update", p.id, "propose", "更新", p.note, p.at, { itemId: p.itemId, proposal: { kind: "item.update", id: p.id } });
 
   const itemIds = [...new Set(actions.map(a => a.itemId).filter(Boolean))];
   const roots = new Map(rows<{ seed: string; id: string; title: string }>(`, ancestors(seed,id,title,parent,depth) as (

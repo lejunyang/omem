@@ -3,6 +3,7 @@ import type { App } from "../../core/app.ts";
 /** 种类由提供方声明，内核不维护具体种类名单。 */
 export type ContextId = string;
 export type ContextScope = "personal" | "space" | "library";
+export type Slot = "environment" | "task" | "cold" | "turn";
 export type Budget = { unit: "chars" | "items"; max: number; setting?: string };
 
 export type Condition = {
@@ -17,7 +18,10 @@ export type Condition = {
 
 export type Injection = {
   id: string;
-  slot: "environment" | "task" | "cold" | "turn";
+  /** 非空且不重复，一个逻辑 ID 只声明一次。 */
+  slots: readonly Slot[];
+  /** 每槽的 payload 名，键恰好覆盖 slots。 */
+  inputs: Readonly<Partial<Record<Slot, string>>>;
   order: number;
   condition?: Condition;
   budgets?: readonly Budget[];
@@ -25,14 +29,18 @@ export type Injection = {
   group?: string;
 };
 
-export type ContextDeclaration = {
+/** 声明迁移后删除。保留已登记的单槽声明，不参与新绑定契约。 */
+export type LegacyInjection = Omit<Injection, "slots" | "inputs"> & { slot: Slot };
+
+/** 旧声明和读取方迁移后，默认形状改为 Injection。 */
+export type ContextDeclaration<I extends Injection | LegacyInjection = LegacyInjection> = {
   id: ContextId;
   label: string;
   switchable: boolean;
   /** 支持的存储归属，不授予访问权限。 */
   scopes: readonly ContextScope[];
   storage: { tables?: readonly string[]; files?: readonly string[] };
-  read: { tools?: readonly string[]; search: boolean; injections: readonly Injection[] };
+  read: { tools?: readonly string[]; search: boolean; injections: readonly I[] };
   write: { tools: readonly string[]; check?: string; review?: string };
   /** 实现的定位名，登记表不按名字调用实现。 */
   origin: { refs: readonly string[]; reader: string };
@@ -52,11 +60,12 @@ export type ConsumerDeclaration = {
 };
 
 export type ContextContribution = {
-  context?: readonly ContextDeclaration[];
+  context?: readonly ContextDeclaration<Injection | LegacyInjection>[];
   consumers?: readonly ConsumerDeclaration[];
 };
 
-export type InjectionInput = {
+export type InjectionInput<S extends Slot = Slot> = {
+  slot: S;
   app: App;
   runId: string | null;
   beneficiary: string;
@@ -67,15 +76,11 @@ export type InjectionInput = {
   task?: string;
 };
 
-/** environment / cold 槽的同步实现。 */
-export type SyncInjectionPort = {
-  render(input: InjectionInput): string;
+/** 专有输入由提供方扩展；environment / cold 强制同步。 */
+export type InjectionPort<I extends InjectionInput = InjectionInput> = {
+  mode: I["slot"] extends "environment" | "cold" ? "sync" : "sync" | "async";
+  render: (input: I) => I["slot"] extends "environment" | "cold"
+    ? string : string | Promise<string>;
 };
 
-/** task / turn 槽允许异步取数，也接受同步实现。 */
-export type AsyncInjectionPort = {
-  render(input: InjectionInput): string | Promise<string>;
-};
-
-export type InjectionPort = SyncInjectionPort | AsyncInjectionPort;
-export type InjectionPredicate = (input: InjectionInput) => boolean;
+export type InjectionPredicate<I extends InjectionInput = InjectionInput> = (input: I) => boolean;
