@@ -130,7 +130,6 @@
     "kernel:http>loops:intake": 2,
     "kernel:http>loops:learn": 2,
     "kernel:http>loops:mentions": 3,
-    "kernel:http>loops:mocks": 4,
     "kernel:http>loops:rules": 12,
     "kernel:http>loops:situations": 2,
     "kernel:http>loops:studies": 2,
@@ -267,7 +266,7 @@
     "loops:uidesign>adapters:remote": 3,
     "loops:uidesign>loops:coding": 23,
     "loops:uidesign>loops:intake": 1,
-    "loops:uidesign>loops:mocks": 4,
+    "loops:uidesign>loops:mocks": 2,
     "loops:uidesign>loops:rules": 1,
     "loops:uidesign>loops:situations": 2
   }

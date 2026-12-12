@@ -2,14 +2,12 @@ import { createApp } from "vue";
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from "vue-router";
 import App from "./App.vue";
 import { setNavigation } from "./api";
-import { preloadWhenIdle, preloadable } from "./preload";
+import { preloadWhenIdle, view } from "./preload";
+import { moduleRoutes } from "./modules";
+import { moduleOn } from "./lib/caps";
 import { compositionGuard } from "./lib/composition";
 import { state, toast } from "./store";
 import "./styles.css";
-
-// `pattern` is the router pattern; `key` is the nav base used for hover/idle preloading.
-const view = (pattern: string, loader: () => Promise<unknown>, key = pattern.replace(/^(\/[^/:]*).*$/, "$1")): RouteRecordRaw =>
-  ({ path: pattern, component: preloadable(key, loader) } as unknown as RouteRecordRaw);
 
 const routes: RouteRecordRaw[] = [
   view("/quality", () => import("./views/Quality.vue")),
@@ -42,12 +40,7 @@ const routes: RouteRecordRaw[] = [
       ? { path: `/code/${to.query.work}`, query: typeof to.query.tab === "string" ? { tab: to.query.tab } : {} }
       : { path: `/code/reqs${to.params.id ? `/${String(to.params.id)}` : ""}`, query: to.query }),
   },
-  // 设计 (docs/v2/ui-design.md): design specs, the design assistant's briefs, prototypes and interface checks, one tab each (components/UiDesignTabs.vue).
-  view("/uidesign/specs/:id?", () => import("./views/UiDesignSpecs.vue"), "/uidesign"),
-  view("/uidesign/briefs/:id?", () => import("./views/UiDesignBriefs.vue"), "/uidesign/briefs"),
-  view("/uidesign/protos/:id?", () => import("./views/UiDesignProtos.vue"), "/uidesign/protos"),
-  view("/uidesign/checks/:id?", () => import("./views/UiDesignChecks.vue"), "/uidesign/checks"),
-  { path: "/uidesign", redirect: "/uidesign/specs" },
+  ...moduleRoutes,
   view("/memory", () => import("./views/Memory.vue")),
   view("/sources/kb", () => import("./views/KnowledgeBases.vue"), "/sources/kb"),
   view("/sources/:id?", () => import("./views/Sources.vue"), "/sources"),
@@ -89,6 +82,7 @@ const router = createRouter({
 
 // 进化 was a tab of the Agent page: its old address, in notifications and links kept from before, goes to the page.
 router.beforeEach((to) => {
+  if (typeof to.meta.module === "string" && !moduleOn(to.meta.module)) return { path: "/", replace: true };
   if (to.path !== "/agents" || to.query.tab !== "evolution") return true;
   const { tab: _tab, ...rest } = to.query;
   return { path: "/evolution", query: rest, replace: true };
@@ -99,7 +93,7 @@ setNavigation((to) => void router.isReady().then(() => router.replace(to)));
 // After the first view has settled, pull every other chunk at idle; a share link or a login page
 // (opened by someone who may never see the app) does not.
 const BARE_START = /^\/(share\/|login|cli-login)/;
-router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/uidesign", "/uidesign/briefs", "/uidesign/protos", "/uidesign/checks", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/evolution", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
+router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/evolution", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
 
 // After the service is updated, chunks the open page knows by their old names are gone. Opening a
 // view that needs one reloads once (the new index points at the new chunks); a part of a page that

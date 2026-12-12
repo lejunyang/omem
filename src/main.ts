@@ -225,7 +225,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // pushed before that was recorded (channels/notify-read.ts): cleared at start, not one by one later.
     const { sweepStaleAsks } = await import("./agents/ask-expiry.ts");
     const s = sweepStaleAsks(app);
-    if (s.message + s.work + s.item + s.stale) console.log(`[omem] 失效的提问：本人已接着说了别的 ${s.message}，交办已结束 ${s.work}，事项已关闭 ${s.item}，太久没回答 ${s.stale}`);
+    if (s.message + s.work + s.item + s.stale + s.module) console.log(`[omem] 失效的提问：本人已接着说了别的 ${s.message}，交办已结束 ${s.work}，事项已关闭 ${s.item}，太久没回答 ${s.stale}，模块已关闭 ${s.module}`);
     // The assistant's own changes to its ways stand unless taken back in a week (agents/behavior-changes.ts).
     const kept = (await import("./agents/behavior-changes.ts")).settleOldChanges(app);
     if (kept) console.log(`[omem] ${kept} 条助手改动的通知过了撤回期，改动留下`);
@@ -277,9 +277,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     void import("./core/wal-checkpoint.ts").then((m) => m.startWalCheckpoints(app)).catch((e) => console.warn("[omem] 启动后台 WAL 检查点失败：", (e as Error).message));
     // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).
     void import("./core/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
-    // Prototype versions take each scene's screenshot and page tree with the host's headless browser (uidesign/probe-server.ts).
-    void Promise.all([import("./uidesign/protos.ts"), import("./uidesign/probe-server.ts")])
-      .then(([p, s]) => p.setSceneCapture(s.sceneCaptureFor(app))).catch((e) => console.warn("[omem] 注册页面快照失败：", (e as Error).message));
     // Temporary directories a restart interrupted (a snapshot half built, an export): nobody else removes them.
     void import("./core/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
     restartScheduler(app);

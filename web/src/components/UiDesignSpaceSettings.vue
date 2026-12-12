@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { get } from "../api";
+import { moduleOn } from "../lib/caps";
 import { globLines, linesGlob, previewNames, setUd, type SpecEntry, type SpecScopeSetting, type UdSettings } from "../lib/uidesign";
 import { state } from "../store";
 import HelpText from "./HelpText.vue";
@@ -106,7 +107,7 @@ const groundCommands = computed(() => previewNames(state.spaces.find((s) => s.id
 
 const mocks = ref<{ id: string; name: string; space: string }[]>([]);
 onMounted(() => {
-  if (isRepo.value) void get<{ sets: { id: string; name: string; space: string }[] }>("/api/mocks").then((r) => (mocks.value = r.sets)).catch(() => {});
+  if (isRepo.value && moduleOn("mocks")) void get<{ sets: { id: string; name: string; space: string }[] }>("/api/mocks").then((r) => (mocks.value = r.sets)).catch(() => {});
 });
 const mockOptions = computed(() => {
   const cur = ud.value.previewMock?.set;
@@ -164,14 +165,16 @@ const mockOptions = computed(() => {
         <label class="field"><span>转正时加的检查命令</span><input :value="proto.promote?.check ?? ''" class="input mono" placeholder="pnpm build && node scripts/no-mock-in-dist.js" @change="set(['repoProto', 'promote', 'check'], ($event.target as HTMLInputElement).value)" /><span class="hint">和上面的检查命令连成一条，用来确认线上产物里没有 Mock 和演示代码。</span></label>
       </template>
 
-      <div class="grid2">
-        <div class="field">
-          <span>预览转发层的 Mock 集</span>
-          <UiSelect :model-value="ud.previewMock?.set ?? ''" :options="mockOptions" :search-at="8" aria-label="预览转发层的 Mock 集" @update:model-value="(v) => set(['previewMock', 'set'], v)" />
+      <template v-if="moduleOn('mocks')">
+        <div class="grid2">
+          <div class="field">
+            <span>预览转发层的 Mock 集</span>
+            <UiSelect :model-value="ud.previewMock?.set ?? ''" :options="mockOptions" :search-at="8" aria-label="预览转发层的 Mock 集" @update:model-value="(v) => set(['previewMock', 'set'], v)" />
+          </div>
+          <label class="field"><span>选场景的地址参数</span><input :value="ud.previewMock?.param ?? ''" class="input mono" placeholder="__mock" :disabled="!ud.previewMock?.set" @change="set(['previewMock', 'param'], ($event.target as HTMLInputElement).value)" /></label>
         </div>
-        <label class="field"><span>选场景的地址参数</span><input :value="ud.previewMock?.param ?? ''" class="input mono" placeholder="__mock" :disabled="!ud.previewMock?.set" @change="set(['previewMock', 'param'], ($event.target as HTMLInputElement).value)" /></label>
-      </div>
-      <span class="hint">仓库没有自己的 Mock 运行时、页面请求和页面同源时用：预览按地址里的场景直接回 Mock 集里的变体，没配场景的请求照常转给开发服务。</span>
+        <span class="hint">仓库没有自己的 Mock 运行时、页面请求和页面同源时用：预览按地址里的场景直接回 Mock 集里的变体，没配场景的请求照常转给开发服务。</span>
+      </template>
 
       <label class="field"><span>只改样式的交办可以改的路径（一行一个）</span><textarea :value="globLines(ud.fixPaths)" class="textarea mono" rows="3" placeholder="src/**/*.vue&#10;src/styles/**" @change="set(['fixPaths'], linesGlob(($event.target as HTMLTextAreaElement).value))" /><span class="hint">检查页“交给修复”按这些路径限住改动，改了别处的那一轮整轮作废。不填就不能在这个仓库交给修复。</span></label>
     </template>

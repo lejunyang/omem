@@ -7,6 +7,8 @@ import { OWNER } from "../core/users.ts";
 import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../items/choices.ts";
 import { stageCardUi } from "../flows/stage-card.ts";
+import { askActions, askHandlers, disabledAskModule } from "../kernel/asks/handlers.ts";
+export { isImmediateAsk, registerAskAction, registerAskHandler } from "../kernel/asks/handlers.ts";
 
 /** Marks a line of a tool's result that is for the agent (how to go on), not for the owner reading the approval's outcome. */
 export const AGENT_NOTE = "（给 Agent）";
@@ -486,26 +488,6 @@ export function isAwaited(id: string) {
 type Executor = (app: App, ask: Ask, context: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>;
 let executor: Executor | null = null;
 /** tools.ts registers how an approved call runs (kept apart to avoid an import cycle). */
-/**
- * Asks the host itself put to the owner (a review plan to confirm, a stopped review to decide):
- * the answer runs a registered handler instead of going back to an agent as a message.
- */
-type AskHandler = (app: App, ask: Ask, context: Record<string, unknown>) => Promise<void>;
-type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) => void;
-type AnswerScope = (app: App, context: Record<string, unknown>, answer: () => Promise<Ask>) => Promise<Ask>;
-/** A small receipt or state change that must commit with the answer. The handler still delivers it. */
-type AnswerCommit = (app: App, ask: Ask, context: Record<string, unknown>) => string | undefined;
-const askHandlers = new Map<string, { handle: AskHandler; guard?: AskGuard; scope?: AnswerScope; commit?: AnswerCommit }>();
-/** Small deterministic actions commit with the answer, before acknowledging the click. */
-const askActions = new Map<string, (app: App, ask: Ask, context: Record<string, unknown>) => string>();
-export function registerAskAction(name: string, action: (app: App, ask: Ask, context: Record<string, unknown>) => string) {
-  askActions.set(name, action);
-}
-export const isImmediateAsk = (ask: Ask) => !!ask.handler && askActions.has(ask.handler);
-export function registerAskHandler(name: string, handle: AskHandler, guard?: AskGuard, scope?: AnswerScope, commit?: AnswerCommit) {
-  askHandlers.set(name, { handle, guard, scope, commit });
-}
-
 export function setApprovalExecutor(e: Executor) {
   executor = e;
 }
@@ -526,6 +508,11 @@ export async function answerAsk(app: App, id: string, input: AnswerInput): Promi
     throw new HttpError(403, "这个提问交给了发起编码交办的助手");
   if (context.larkApprover && (input.by !== before.userId || input.by !== context.larkApprover))
     throw new HttpError(403, "只有这次使用飞书身份的成员能批准");
+  const off = disabledAskModule(before.handler);
+  if (off && (before.status === "pending" || before.lapsedAs === "模块已关闭")) {
+    lapseAsk(app, id, `模块 ${off} 已关闭`, "模块已关闭");
+    throw new HttpError(409, `模块 ${off} 已关闭，这张卡不能再回答`);
+  }
   const scope = before.handler && askHandlers.get(before.handler)?.scope;
   // An answer tied to a flow must be saved and acted on under the same item lock.
   if (scope) return scope(app, context, () => recordAnswer(app, getAsk(app, id), context, { ...input, deferEffects: false }));

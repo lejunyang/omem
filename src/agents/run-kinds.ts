@@ -10,4 +10,6 @@ export const runKinds = [
   "listen-coach", "outcome-review", "distill", "distill-scout", "file-scout", "miss-scout", "asks-backfill", "problem-follow", "item-deadline-check",
   "first-look", "probe", "supervise", "tab-plan", "listen-triage",
 ] as const;
-export type RunKind = (typeof runKinds)[number];
+export interface ModuleRunKinds {}
+export type CoreRunKind = (typeof runKinds)[number];
+export type RunKind = CoreRunKind | keyof ModuleRunKinds;

@@ -24,6 +24,8 @@ import { keepPromptTexts } from "./prompt-log.ts";
 import { beginSearchLog, finishSearchLog } from "../search/search-log.ts";
 import { searchRun } from "../search/trace.ts";
 import { ANSWER_PRIORITY, setDefaultAiPriority } from "../core/ai-rate-limit.ts";
+import { disabledRunModule, hasDisabledRuns, handlers, type RunContext } from "../kernel/runs/handlers.ts";
+export { registerHandler, type RunContext, type RunHandler } from "../kernel/runs/handlers.ts";
 
 import type { RunKind } from "./run-kinds.ts";
 export type { RunKind } from "./run-kinds.ts";
@@ -431,13 +433,6 @@ export function runEvents(app: App, runId: string, afterSeq = 0) {
 
 // ---- queue --------------------------------------------------------------
 
-export type RunContext = {
-  app: App;
-  run: Run;
-  signal: AbortSignal;
-  event(type: string, data: unknown): void;
-  output(data: Record<string, unknown>): void;
-};
 /** Ask the worker to put this same durable run back in the queue, without occupying a slot. */
 export class ResumeRunAt extends Error {
   at: string;
@@ -450,8 +445,6 @@ export class ResumeRunAt extends Error {
 }
 /** The account login may succeed while this attempt is returning to the queue. */
 export class ResumeAfterAiLogin extends ResumeRunAt {}
-type Handler = (ctx: RunContext) => Promise<Record<string, unknown> | void>;
-const handlers = new Map<string, Handler>();
 const controllers = new Map<string, AbortController>();
 /**
  * Kinds that may be someone's answer: a conversation turn that a person's own message started (an
@@ -534,10 +527,6 @@ let started = false;
 const heartbeats = new Map<string, number>();
 const INTERACTIVE_STALL_MS = 30 * 60_000;
 
-export function registerHandler(kind: RunKind, handler: Handler) {
-  handlers.set(kind, handler);
-}
-
 /**
  * The service is stopping (a restart, an upgrade): runs that fail from now on failed because their
  * agent sessions are being closed, not on their own. They stay running, and the next start puts them
@@ -618,6 +607,8 @@ export function startWorker(app: App) {
   for (const hook of requeueHooks) {
     try { hook(app); } catch (e) { console.warn(`[omem] 重启后合并排队的运行失败：${(e as Error).message}`); }
   }
+  // Include deferred runs and blocked lanes, even if the module is back on by the time they are due.
+  if (hasDisabledRuns()) for (const row of all<Pick<Row, "id" | "kind" | "input">>(app.db, "select id, kind, input from runs where status='queued'")) cancelIfDisabled(app, row);
   // Agent hosts still holding a turn wait for their run to take it back; those of runs that ended go (hosted.ts).
   const sweepHosts = () => void import("./hosted.ts").then(m => m.sweepAgentHosts(app)).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
   sweepHosts();
@@ -752,16 +743,22 @@ function watchStalls(app: App) {
   }
 }
 
+function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input">) {
+  const off = disabledRunModule(row, id => one<Pick<Row, "kind" | "input">>(app.db, "select kind, input from runs where id = ?", id));
+  if (off) finishQueued(app, getRun(app, row.id), "cancelled", `模块 ${off} 已关闭`);
+  return !!off;
+}
+
 function kick(app: App) {
   if (!started || stopping) return;
   for (;;) {
     const next = nextRunnable(app);
     if (!next) return;
+    if (cancelIfDisabled(app, next)) continue;
     const cls = classOf(next);
     const handler = handlers.get(next.kind);
     if (!handler) {
-      run(app.db, "update runs set status='failed', error=?, finished_at=? where id=?", `没有处理器：${next.kind}`, now(), next.id);
-      app.emit({ type: "run", runId: next.id, status: "failed" });
+      finishQueued(app, toRun(next), "failed", `没有处理器：${next.kind}`);
       continue;
     }
     // Atomic claim: several processes (server, CLI) may share one library.
@@ -896,6 +893,17 @@ export function cancelRun(app: App, id: string) {
   return getRun(app, id);
 }
 
+function finishQueued(app: App, r: Run, status: "cancelled" | "failed", error: string | null) {
+  const { id } = r;
+  if (!run(app.db, "update runs set status=?,error=?,finished_at=? where id=? and status='queued'", status, error, now(), id).changes) return;
+  if (status === "failed") addRunEvent(app, id, "error", { message: error });
+  if (r.kind === "code") trySettleCodeChain(app, id);
+  if (r.kind === "review" && typeof r.input.codeRunId === "string") trySettleCodeChain(app, r.input.codeRunId);
+  if (r.input.boardTaskId) queueMicrotask(() => settleWorkRound(app, r));
+  settleWikiWrite(app, r);
+  app.emit({ type: "run", runId: id, status });
+}
+
 /** The queue transition is synchronous. Flow actions also await cancellation of the external job. */
 export function stopRun(app: App, id: string, failure?: string) {
   cancelBrowserRun(app, id);
@@ -903,15 +911,7 @@ export function stopRun(app: App, id: string, failure?: string) {
   if ((r.status === "running" || r.status === "queued") && (r.input.boardDevice as import("./work-device.ts").BoardDevice | undefined)?.mode === "remote") {
     cancelBoard(app, String(r.input.agentWorkId), String(r.input.boardTaskId), id);
   } else if (r.status === "queued") {
-    const status = failure ? "failed" : "cancelled";
-    run(app.db, "update runs set status=?,error=?,finished_at=? where id=?", status, failure ?? null, now(), id);
-    if (failure) addRunEvent(app,id,"error",{message:failure});
-    if (r.kind === "code") trySettleCodeChain(app, id);
-    // A confirmed review plan ran on its own: the coding run it reviewed now has its result.
-    if (r.kind === "review" && typeof r.input.codeRunId === "string") trySettleCodeChain(app, r.input.codeRunId);
-    if (r.input.boardTaskId) queueMicrotask(() => settleWorkRound(app, r));
-    settleWikiWrite(app, r);
-    app.emit({ type: "run", runId: id, status });
+    finishQueued(app, r, failure ? "failed" : "cancelled", failure ?? null);
   } else controllers.get(id)?.abort(failure ? new RunFailure(failure) : undefined);
   if (r.kind === "flow-runner" && ["queued", "running"].includes(r.status))
     return import("../flows/plugin-runner.ts").then(m => m.cancelRunnerJob(app,r))

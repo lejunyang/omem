@@ -4,6 +4,8 @@ import { useRoute, useRouter } from "vue-router";
 import { state } from "../store";
 import { hasPerm, settingsAnywhere, settingsArea, settingsKey } from "../lib/caps";
 import { provideSettings } from "./settings/ctx";
+import { moduleSettings } from "../modules";
+import type { SettingsTab as Tab } from "../modules/types";
 import Skeleton from "../components/Skeleton.vue";
 import UiSegmented from "../components/UiSegmented.vue";
 import ApprovalSettings from "../components/ApprovalSettings.vue";
@@ -21,7 +23,6 @@ const LearnedTroubles = defineAsyncComponent(() => import("../components/Learned
  * the middle (each a component in views/settings/, loaded when first opened), its cards on the right.
  * The configuration is loaded once here and shared with the tabs (settings/ctx.ts).
  */
-type Tab = "spaces" | "connect" | "search" | "storage" | "notify" | "reply" | "advance" | "review" | "schedules" | "agents" | "plugins" | "lark" | "members" | "peers" | "shares" | "security" | "commands" | "about";
 const NAV: { label: string; tabs: [Tab, string][] }[] = [
   { label: "知识", tabs: [["spaces", "空间"], ["connect", "采集"], ["search", "检索与记忆"], ["storage", "占用"]] },
   { label: "助手", tabs: [["notify", "通知与打扰"], ["reply", "代你回复"], ["advance", "推进工作"], ["review", "自检与复盘"], ["schedules", "定时任务"]] },
@@ -43,7 +44,7 @@ const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
   storage: { keys: ["media"], legacy: true },
   notify: { keys: ["notify", "agents.progress"] },
   reply: { keys: ["mentions", "firstLook", "lark.guests", "lark.commands", "lark.invite", "replies"] },
-  advance: { keys: ["agents.autoAdvance", "flows", "agents.design", "agents.codeCi", "items", "studies", "uidesign"] },
+  advance: { keys: ["agents.autoAdvance", "flows", "agents.design", "agents.codeCi", "items", "studies"] },
   review: { keys: ["quality", "replay", "pairing"] },
   schedules: { keys: ["timezone", "heartbeat", "workState"] },
   agents: { keys: ["agents", "ai", "concurrency", "interactiveConcurrency"], legacy: true },
@@ -62,7 +63,8 @@ function offered(t: Tab) {
   if (owner.value || t === "about" || t === "commands") return true;
   const { keys, legacy } = TAB_KEYS[t];
   if (legacy && !hasPerm("settings.manage")) return false;
-  return keys.some((k) => settingsKey(k).view) || (t === "security" && hasPerm("users.manage")) || (t === "members" && settingsArea("members", "view"));
+  const extra = moduleSettings().filter(s => s.tab === t).flatMap(s => s.keys);
+  return [...keys, ...extra].some((k) => settingsKey(k).view) || (t === "security" && hasPerm("users.manage")) || (t === "members" && settingsArea("members", "view"));
 }
 const shownNav = computed(() => NAV.map((g) => ({ ...g, tabs: g.tabs.filter(([t]) => offered(t)) })).filter((g) => g.tabs.length));
 /** Only the members, the trail and one's own look (whoever manages members): the page says so. */
@@ -97,7 +99,7 @@ const VIEWS: Partial<Record<Tab, ReturnType<typeof defineAsyncComponent>>> = {
 const CARDS: Record<string, Tab> = {
   mentions: "reply", "first-look": "reply", others: "reply", guests: "reply", commands: "reply", invite: "reply", "reply-check": "reply", "reply-outcome": "reply",
   "notify-times": "notify", "notify-outlets": "notify", "item-push": "notify", progress: "notify",
-  "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "uidesign-lint": "advance", "study-envs": "advance", "item-expiry": "advance", "item-sync": "advance",
+  "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "study-envs": "advance", "item-expiry": "advance", "item-sync": "advance",
   audit: "review", replay: "review", pairing: "review",
   backends: "agents", "default-ai": "agents", fallback: "agents", "ai-say": "agents", "ai-rules": "agents", "ai-groups": "agents",
   "memory-quality": "search", rerank: "search", embeddings: "search", "passive-memory": "search", "run-context": "search", "search-providers": "search", "asks-backfill": "search", "distill-limits": "search", citations: "search",
@@ -116,7 +118,8 @@ function target(q: typeof route.query): { tab: Tab; card: string | null } {
   const raw = typeof q.card === "string" ? q.card : typeof q.focus === "string" ? q.focus : null;
   const card = raw && RENAMED[raw] ? RENAMED[raw] : raw;
   const asked = typeof q.tab === "string" && TABS.value.includes(q.tab as Tab) ? (q.tab as Tab) : null;
-  if (card && CARDS[card] && TABS.value.includes(CARDS[card])) return { tab: CARDS[card], card };
+  const linked = card && (CARDS[card] ?? moduleSettings().find(s => s.cards.includes(card))?.tab);
+  if (linked && TABS.value.includes(linked)) return { tab: linked, card };
   // The AI sub-sections (?section=decision) are in 后端与模型.
   if (!asked && typeof q.section === "string" && TABS.value.includes("agents")) return { tab: "agents", card: null };
   return { tab: asked ?? TABS.value[0] ?? "about", card };

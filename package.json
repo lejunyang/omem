@@ -72,6 +72,7 @@
     "dist/drivers/postgres/baseline-check.json",
     "flows/library/*.yaml",
     "dist/src/**/*.js",
+    "dist/src/**/roles/*.md",
     "dist/schema/postgres/columns.json",
     "schema/postgres/*.sql",
     "schema/postgres/migrations/*.sql",

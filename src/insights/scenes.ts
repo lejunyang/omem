@@ -1,8 +1,8 @@
-import type { RunKind } from "../agents/runs.ts";
+import type { CoreRunKind } from "../agents/run-kinds.ts";
 
 export const scenes = ["问答", "排查", "编码", "评审", "文档与知识", "会议", "提醒与跟进", "整理（后台）", "其他"] as const;
 export type Scene = typeof scenes[number];
-/** 固定口径；未知的新类型必须先补这张表。档案和角色只细分通用 Agent 运行。 */
+/** 核心运行逐项归类。模块和历史上不认识的类型归入「其他」。 */
 export const sceneTable = {
   "tab-plan": "问答", "pair-scout": "整理（后台）", "pair-check": "整理（后台）", "pair-watch": "整理（后台）", "pair-second": "问答", "pair-followup": "问答",
   ask: "问答", front: "问答", guest: "问答", "peer-agent": "问答", "lark-command": "问答", tutor: "问答",
@@ -16,7 +16,7 @@ export const sceneTable = {
   dream: "整理（后台）", sync: "整理（后台）", curate: "整理（后台）", "memory-review": "整理（后台）", "memory-organize": "整理（后台）", "skill-organize": "整理（后台）",
   "role-merge": "整理（后台）", "profile-review": "整理（后台）", "flow-review": "整理（后台）", triage: "整理（后台）", digest: "整理（后台）",
   replay: "整理（后台）", "replay-arm": "整理（后台）", "replay-judge": "整理（后台）", eval: "整理（后台）", "eval-arm": "整理（后台）", "eval-judge": "整理（后台）", "kb-scout": "整理（后台）", "quality-audit": "整理（后台）", "listen-coach": "整理（后台）", "listen-triage": "整理（后台）", "outcome-review": "整理（后台）", "distill-scout": "整理（后台）", "file-scout": "整理（后台）", "miss-scout": "整理（后台）", "asks-backfill": "整理（后台）",
-} satisfies Record<RunKind, Scene>;
+} satisfies Record<CoreRunKind, Scene>;
 
 export const profileScenes: Record<string, Scene> = {
   "wiki-writer": "文档与知识", writer: "文档与知识", distiller: "文档与知识", summarizer: "文档与知识",
@@ -33,5 +33,5 @@ export function sceneOf(r: { kind: string; spec?: string | null; roles?: string 
     if (r.spec && profileScenes[r.spec]) return profileScenes[r.spec];
     for (const role of (r.roles ?? "").split("|")) if (profileScenes[role]) return profileScenes[role];
   }
-  return sceneTable[r.kind as RunKind] ?? "其他";
+  return Object.hasOwn(sceneTable, r.kind) ? sceneTable[r.kind as CoreRunKind] : "其他";
 }

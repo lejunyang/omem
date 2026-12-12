@@ -183,23 +183,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/browser/bridge/files/:token": "owner",
   "POST /api/browser/bridge/presence": "owner",
   "POST /api/browser/bridge/result": "owner",
-  "GET /api/browser/site": "self",
-  "POST /api/spaces/:id/sites": "owner",
-  "DELETE /api/spaces/:id/sites": "owner",
-  "POST /api/mocks/assist": cap("ask.send", "global"),
-  "GET /api/mocks/:id/conversation": cap("ask.send", "global"),
-  "GET /api/mocks/conversation": cap("ask.send", "global"),
-  "GET /api/mocks": "self",
-  "GET /api/mocks/:id": s("space.read", "mock:p.id"),
-  "POST /api/mocks": cap("sources.edit", "b.space"),
-  "PUT /api/mocks/:id": cap("sources.edit", "mock:p.id"),
-  "DELETE /api/mocks/:id": cap("sources.edit", "mock:p.id"),
-  "GET /api/mocks/:id/revisions": s("space.read", "mock:p.id"),
-  "POST /api/mocks/:id/revert": cap("sources.edit", "mock:p.id"),
-
-  "GET /api/mocks/:id/proposals": s("space.read", "mockDraft:p.id"),
-  "POST /api/mocks/:id/proposals/:pid/accept": cap("sources.edit", "mockDraft:p.id"),
-  "POST /api/mocks/:id/proposals/:pid/reject": cap("sources.edit", "mockDraft:p.id"),
 
   // sources
   "GET /api/sources": cap("sources.view", "q.space"),
@@ -771,17 +754,24 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
 /** Only enabled modules' public routes bypass the login hook; core routes keep their own checks. */
 export const modulePublicRoutes = new Set<string>();
 const moduleRules = new Set<string>();
+const moduleLookups = new Map<string, (app: App, through: string, value: string) => Promise<string | null>>();
 onModuleSync((enabled) => {
-  for (const m of modules()) for (const key of Object.keys(m.routes?.rules ?? {})) {
+  const seen = new Set(Object.keys(ROUTE_RULES).filter(k => !moduleRules.has(k)));
+  for (const m of modules()) for (const [key, rule] of Object.entries(m.routes?.rules ?? {})) {
+    if (seen.has(key)) throw new Error(`模块 ${m.id} 的接口规则重复：${key}`);
+    seen.add(key);
+    if (rule !== "public" && m.routes?.legacy?.includes(key) && /^(GET|POST|PUT|PATCH|DELETE) \/api\/[^*\s]+$/.test(key)) continue;
     if (!/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|\*) \S+$/.test(key) || !key.split(" ")[1].startsWith(`/api/${m.id}/`))
       throw new Error(`模块 ${m.id} 的接口规则必须在 /api/${m.id}/ 下：${key}`);
   }
   for (const key of moduleRules) delete ROUTE_RULES[key];
   moduleRules.clear();
+  moduleLookups.clear();
   modulePublicRoutes.clear();
   for (const m of enabled) for (const [key, rule] of Object.entries(m.routes?.rules ?? {})) {
     ROUTE_RULES[key] = rule;
     moduleRules.add(key);
+    if (m.routes?.spaceOf) moduleLookups.set(key, m.routes.spaceOf);
     if (rule === "public") {
       modulePublicRoutes.add(key);
       if (key.startsWith("GET ")) modulePublicRoutes.add(key.replace(/^GET /, "HEAD "));
@@ -790,7 +780,7 @@ onModuleSync((enabled) => {
 });
 
 /** The space a rule's `at` points to for this request. */
-function locate(app: App, req: FastifyRequest, at: string): string | null {
+async function locate(app: App, req: FastifyRequest, at: string): Promise<string | null> {
   const [through, where] = at.includes(":") ? at.split(":") : [null, at];
   const [from, key] = where.split(".");
   const bag = (from === "p" ? req.params : from === "q" ? req.query : req.body) as Record<string, unknown> | null;
@@ -799,10 +789,8 @@ function locate(app: App, req: FastifyRequest, at: string): string | null {
   if (!through) return value;
   if (through === "src") return one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", aliasTarget(app, value) ?? value)?.space_id ?? null;
   if (through === "mem") return one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", value)?.space_id ?? null;
-  if (through === "mockDraft") return one<{ space_id: string }>(app.db,
-    "select space_id from mock_proposals where set_id=? limit 1", value)?.space_id
-    ?? one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value)?.space_id ?? null;
-  if (through === "mock") return one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value)?.space_id ?? null;
+  const lookup = moduleLookups.get(routeKey(req));
+  if (lookup) return lookup(app, through, value);
   if (through === "metric") return one<{space_id:string}>(app.db,"select space_id from metrics where id=? or name=? order by created_at limit 1",value,value)?.space_id ?? null;
   const table = { req: "req_nodes", design: "designs", item: "items" }[through as "req" | "design" | "item"];
   if (table) return one<{ space_id: string }>(app.db, `select space_id from ${table} where id=?`, value)?.space_id ?? null;
@@ -884,7 +872,7 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
     const { id, stage } = req.params as { id?: string; stage?: string };
     if (id && stage && holdsStage(app, id, stage, userId, routeKey(req).endsWith("/record"))) return;
   }
-  const space = locate(app, req, rule.at);
+  const space = await locate(app, req, rule.at);
   // Metadata writes hide inaccessible targets just like their detail reads.
   if ("s" in rule && rule.visible && (!space || !can(app, userId, rule.visible, space))) throw new HttpError(404, "要找的内容不存在");
   if ("cap" in rule && rule.cap === "flows.view" && rule.at === "item:p.id") {

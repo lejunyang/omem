@@ -5,10 +5,12 @@
 import type { Command } from "commander";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
+import type { RunHandler } from "../../agents/runs.ts";
 import type { RouteRule } from "../../auth/routes.ts";
 import type { Section } from "../../auth/settings-sections.ts";
 import type { App } from "../../core/app.ts";
 import type { Table } from "../../core/pull-data.ts";
+import type { Schedule } from "../../core/scheduler.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
 
 export type ModuleManifest = {
@@ -18,28 +20,40 @@ export type ModuleManifest = {
   description?: string;
   /** Other built-in modules this one needs. One of them off turns this one off too. */
   requires?: string[];
-  /** The bundled plugin (plugins/<id>) that carries its agent profiles and skills; not loaded while the module is off. Not read yet. */
+  /** The bundled plugin whose profiles and skills come with this module. */
   plugin?: string;
+  /** Pending cards and runs still belong to their module even after a restart with it disabled. */
+  askHandlers?: string[];
+  runInputKeys?: string[];
+  roles?: { name: string; file: URL; group: string; upkeep?: boolean }[];
+  runKinds?: Record<string, RunHandler>;
+  schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
   /** The groups its tools are in (tool-help.ts TOOL_GROUPS): `capability` is a capability or permission name, `doc` the page skills/omem/references/<doc>.md. */
   toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];
-  /** Tool names with a mark only core tools had: `handIn` a role's hand-in tools (listed directly, not given out with the group), `startsCode` starters of coding or review rounds; `review` (tools review checks may use) is not read yet. */
+  /** Hand-in tools are only granted directly. Starters can launch coding or review. Review checks may use the tools marked for review. */
   toolMarks?: { handIn?: string[]; startsCode?: string[]; review?: string[] };
   /** Capabilities, keys starting with `<id>.`; values as in auth/capabilities.ts. */
   capabilities?: Record<string, readonly ["global" | "space", string, string]>;
   /** HTTP routes under `/api/<id>/` and their permission rules. */
-  routes?: { rules: Record<string, RouteRule>; register(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string): void | Promise<void> };
-  /** Instance settings under the top-level key `<id>`. Not read yet. */
+  routes?: {
+    rules: Record<string, RouteRule>;
+    /** Exact method and path of existing, authenticated routes outside the module prefix. */
+    legacy?: string[];
+    spaceOf?(app: App, through: string, value: string): Promise<string | null>;
+    register(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string): void | Promise<void>;
+  };
+  /** Instance settings under the top-level key `<id>`. */
   config?: { schema: z.ZodObject; section: Section };
-  /** The key `<id>` of a space's settings: called when the value changes, returns the cleaned value or throws. Not read yet. */
+  /** The key `<id>` of a space's settings: called when the value changes, returns the cleaned value or throws. */
   spaceSettings?: { normalize(next: unknown, prev: unknown): unknown };
-  /** The module's own migrations, from version 1, append only. Not read yet. */
+  /** The module's own migrations, from version 1, append only. */
   migrations?: readonly string[];
-  /** Its tables in a pull between devices; `device`: tables that stay on this device. Not read yet. */
+  /** Its tables in a pull between devices; `device`: tables that stay on this device. */
   pull?: { tables?: Table[]; device?: string[] };
   /** Handlers for the extension points of the core paths. */
   extends?: { [K in keyof ExtensionPoints]?: ExtensionPoints[K][] };
   /** Called once after start-up, before runs begin; awaited when asynchronous; the returned function runs at shutdown. */
   start?(ctx: { app: App; background: boolean }): void | (() => void) | Promise<void | (() => void)>;
-  /** Sub-commands of the omem command line. Not read yet. */
+  /** Sub-commands of the omem command line. */
   cli?(program: Command, open: () => App): void;
 };

@@ -13,13 +13,9 @@ import MonoLine from "../../components/MonoLine.vue";
 import RepoLessons from "../../components/RepoLessons.vue";
 import UiCheckbox from "../../components/UiCheckbox.vue";
 import UiSelect from "../../components/UiSelect.vue";
-import UiDesignSpaceSettings from "../../components/UiDesignSpaceSettings.vue";
+import ModuleSlot from "../../modules/ModuleSlot.vue";
 
-/**
- * 设置 → 知识 → 空间: the spaces on the left (business spaces with their repositories under them, then
- * standalone repositories; members' personal spaces folded), the chosen one's settings on the right.
- * ＋ opens a new space in the same place. `?space=<id>` opens one (from pages that need one of its settings).
- */
+// ?space=<id> opens a space from a page that needs its settings.
 const route = useRoute();
 
 // ---- the list ----
@@ -508,10 +504,12 @@ onMounted(() => {
             <RepoLessons v-if="editing.kind === 'repo' && (!state.me || state.me.role === 'owner')" :key="editing.id" :space="editing.id" />
           </div>
 
-          <div v-if="editing.kind !== 'personal' && editing.kind !== 'worktree'" class="sp-sec">
-            <h4>界面设计</h4>
-            <UiDesignSpaceSettings :key="editing.id" :settings="editing.settings" :kind="editing.kind" :space-id="editing.id" :parent-id="editing.parentId" />
-          </div>
+          <ModuleSlot v-if="editing.kind !== 'personal' && editing.kind !== 'worktree'" place="space-settings" v-slot="{ component, title }">
+            <div class="sp-sec">
+              <h4>{{ title }}</h4>
+              <component :is="component" :key="editing.id" :settings="editing.settings" :kind="editing.kind" :space-id="editing.id" :parent-id="editing.parentId" />
+            </div>
+          </ModuleSlot>
 
           <div class="sp-sec">
             <h4>自动整理</h4>

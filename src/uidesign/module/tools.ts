@@ -14,5 +14,6 @@ export const tools: Partial<ModuleManifest> = {
     // The design assistant hands in its brief (briefs.ts), the prototyper its versions and delivery note (protos.ts): only their profiles name these.
     handIn: ["uidesign_brief", "uidesign_proto_snapshot", "uidesign_proto_handoff"],
     startsCode: ["uidesign_proto_promote", "uidesign_fix"],
+    review: ["uidesign_spec", "uidesign_lint", "uidesign_findings", "uidesign_probe", "uidesign_check"],
   },
 };

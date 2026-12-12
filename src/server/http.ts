@@ -60,12 +60,8 @@ import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, 
 import { itemProviders } from "../plugins/process-hooks.ts";
 import { registerArtifactRoutes } from "./artifact-http.ts";
 import { registerBrowserBridge } from "../remote/browser-bridge-http.ts";
-import { registerSiteRoutes } from "../mocks/sites.ts";
 import { registerTabPlanRoutes } from "../remote/browser-tabs-plan.ts";
-import { registerMockAssistRoute } from "../mocks/assist.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
-import { registerMockRoutes } from "../mocks/http.ts";
-import { MockConflict } from "../mocks/store.ts";
 import { registerDesignRoutes } from "./design-http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
 import { registerFlowRoutes, itemFlowSummaries } from "../flows/http.ts";
@@ -238,7 +234,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (status >= 500) console.error(error);
     // A member reading a refusal: “本人” there is the owner, by name.
     const message = error instanceof HttpError && (req as { userId?: string }).userId !== OWNER ? wordingForOthers(app, error.message) : error.message;
-    reply.status(status).send({ error: message, ...(error instanceof MockConflict ? { revision: error.revision } : {}) });
+    reply.status(status).send({ ...(error instanceof HttpError && error.responseFields), error: message });
   });
 
   // API auth (src/auth/http.ts): a token, a login session, or this machine (the owner, unless a
@@ -2583,11 +2579,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   attachPreviewUpgrade(app, server.server);
   registerArtifactRoutes(server, app, who);
   registerDesignRoutes(server, app, who);
-  registerMockRoutes(server, app, who);
   registerBrowserBridge(server, app);
   registerBrowserWatchRoutes(server, app, who);
-  registerSiteRoutes(server, app, who);
-  registerMockAssistRoute(server, app, who);
   registerTabPlanRoutes(server, app, who);
   // Each person's own AI accounts (docs/v2/agent-accounts.md).
   registerAgentAccountRoutes(server, app, who);

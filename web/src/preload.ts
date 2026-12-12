@@ -6,7 +6,7 @@
  *   route chunk is prefetched at idle (the SPA shell is tiny, this is cheap).
  * - Hovering (or focusing) a nav link prefetches that route immediately.
  */
-import type { RouteLocationRaw } from "vue-router";
+import type { RouteLocationRaw, RouteRecordRaw } from "vue-router";
 
 type Loader = () => Promise<unknown>;
 const loaders = new Map<string, Loader>();
@@ -28,6 +28,10 @@ export function preloadable(path: string, loader: Loader) {
   registerPreload(path, loader);
   return loader;
 }
+
+// The router pattern and the nav base used for hover/idle preloading may differ.
+export const view = (pattern: string, loader: Loader, key = pattern.replace(/^(\/[^/:]*).*$/, "$1")): RouteRecordRaw =>
+  ({ path: pattern, component: preloadable(key, loader) } as unknown as RouteRecordRaw);
 
 export function preloadWhenIdle(paths: RouteLocationRaw[] = []) {
   const go = () => {
