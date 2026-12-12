@@ -23,7 +23,7 @@ it("watch switch saves infer custom, explicit custom stays custom and new preset
   expect(configSchema.parse(settingsPatch(next, { pairing: { watch: { afterMinutes: 10 } } })).pairing.watch).toMatchObject({ enabled: true, afterMinutes: 10, maxLooks: 4 });
 });
 it("watch commands affect its switch and full presets turn it off", async () => {
-  const app = testApp(), thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const app = testApp(), thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel: "web", userId: "owner" });
   try {
     await command("/pair 检查"); await command("/pair 盯着");

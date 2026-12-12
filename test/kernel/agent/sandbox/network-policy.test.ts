@@ -293,7 +293,7 @@ it.each([false, true])("stops an ACP role attempt (pooled=%s) and hands complete
 
 it("switches a live conversation turn after TUN loss and keeps the replacement for the next turn", async () => {
   const { app } = await fixture();
-  const t = createThread(app, { channel: "web", spaceId: "personal" });
+  const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
   addMessage(app, t.id, "user", "继续处理材料");
   const run = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "网络中断对话", input: { conversationId: t.id } });
   let connected!: () => void;

@@ -230,8 +230,8 @@ describe("front desk during a live ask", async () => {
     createSpace(app, { id: "front-project", name: "项目 A" });
     const member = createUser(app, { id: "front-member", name: "小王" });
     addMember(app, "front-project", member.id, "editor");
-    const thread = createThread(app, { channel: "web", spaceId: "front-project" });
-    const listen = createThread(app, { channel: "listen", spaceId: "front-project" });
+    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "front-project" });
+    const listen = createThread(app, { userId: "owner", channel: "listen", spaceId: "front-project" });
     const markRunning = (conversationId: string, meta: Record<string, unknown> = {}, input: Record<string, unknown> = {}) => {
       const messageId = addMessage(app, conversationId, "user", "查受限材料", null, meta);
       const r = createRun(app, { userId: "owner", kind: "ask", title: "进行中的原请求", lane: conversationId, input: { conversationId, messageIds: [messageId], ...input }, notBefore: future });
@@ -262,8 +262,8 @@ describe("front desk during a live ask", async () => {
       run(app.db, "update runs set status='running', started_at=? where id=?", new Date().toISOString(), r.id);
       return r.id;
     };
-    const quiet = createThread(app, { channel: "web", spaceId: "personal" });
-    const busy = createThread(app, { channel: "web", spaceId: "personal" });
+    const quiet = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+    const busy = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
     const wake = markRunning(quiet.id, { wake: true });
     const answer = markRunning(busy.id, { answer: true });
     const runs: string[] = [];

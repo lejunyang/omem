@@ -63,7 +63,7 @@ describe("temporary AI choices", () => {
 
   it("persists choices for ordinary delegation and independent work rounds", async () => {
     const app = fixture();
-    const t = createThread(app, { channel: "web", spaceId: "personal" });
+    const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
     const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "任务", input: { conversationId: t.id } });
     const ctx = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     expect((await callTool(ctx, "run_agent", { name: "specialist", task: "分析", execution: choice })).isError).toBe(false);
@@ -118,7 +118,7 @@ describe("temporary AI choices", () => {
     const app = fixture();
     const requested = { profile: "second", source: "user", reason: "换到另一个后端" };
     app.config.agents.roleModels.assistant = { second: { model: "m2", effort: "low" } };
-    const thread = createThread(app, { channel: "lark", spaceId: "personal" });
+    const thread = createThread(app, { userId: "owner", channel: "lark", spaceId: "personal" });
     const original = createRun(app, { userId: "owner", kind: "ask", title: "换到另一个后端", spaceId: "personal", lane: thread.id, input: { conversationId: thread.id, messageIds: ["msg-switch"] } });
     const start = (id: string, ai: NonNullable<typeof original.ai>) =>
       app.db.prepare("update runs set status = 'running', ai = ? where id = ?").run(JSON.stringify(ai), id);
@@ -163,7 +163,7 @@ describe("temporary AI choices", () => {
   it("uses the assistant role without creating a profile and retains the caller's limits", async () => {
     const app = fixture(); const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const t = createThread(app, { channel: "web", spaceId: "personal" });
+      const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
       const parent = createRun(app, { userId: "owner", kind: "ask", title: "临时任务", spaceId: "personal", input: { conversationId: t.id } });
       const result = await callTool({ app, runId: parent.id, spaceId: "personal", spaces: ["personal"], tools: new Set(["run_agent", "search"]), actor: "agent", larkChats: ["chat-a"] }, "run_agent", { name: "assistant", task: "核对", execution: choice });
       expect(result.isError).toBe(false);
@@ -183,7 +183,7 @@ describe("temporary AI choices", () => {
     for (const p of app.config.agents.profiles) p.env = { FAKE_MODE: "thread", FAKE_TRAE: "1" };
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const t = createThread(app, { channel: "web", spaceId: "personal" });
+      const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
       const parent = createRun(app, { userId: "owner", kind: "ask", title: "工作", spaceId: "personal", input: { conversationId: t.id } });
       const first = startAgentWork(app, { assistantScope: ownerScope, askRunId: parent.id, rootConversationId: t.id, spaceId: "personal", title: "工作", agent: "specialist", task: "第一轮", startMessage: "核对", execution: choice });
       async function finish(id: string) {
@@ -202,7 +202,7 @@ describe("temporary AI choices", () => {
   }, 60000);
 
   it("carries coding and review choices to later rounds independently", () => {
-    const app = fixture(); const t = createThread(app, { channel: "web", spaceId: "personal" });
+    const app = fixture(); const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
     const parent = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "编码", input: { conversationId: t.id } });
     const review = { ...choice, profile: "first", model: "m2", effort: "low" };
     const first = createRun(app, { userId: runUser(app, parent.id), kind: "code", spaceId: "personal", title: "编码", input: { task: "修改", execution: choice, reviewExecution: review }, parentId: parent.id });

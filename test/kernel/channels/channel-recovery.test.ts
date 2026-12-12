@@ -86,7 +86,7 @@ it("resumes channel turns without a live adapter waiter and retries their saved 
 
 it("drops a recovered reply its channel never takes after a day, keeping it in the conversation", async () => {
   const app = testApp();
-  const t = { thread: createThread(app, { channel: "no-sender-test", key: "room", spaceId: "personal" }) };
+  const t = { thread: createThread(app, { userId: "owner", channel: "no-sender-test", key: "room", spaceId: "personal" }) };
   // No sender for this channel (a watched group, a plugin's block): queued, tried again later.
   expect(await deliverToThread(app, t.thread.id, "结论", { recoverReply: true })).toBe(false);
   const [row] = all<{ key: string; value: string }>(app.db, "select key, value from kv where key glob 'recovered-reply:*'");

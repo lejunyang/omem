@@ -32,7 +32,7 @@ it("holds background cards until morning, sends live questions and approvals, sk
     createAsk(app, { runId: null, kind: "approval", question: "批准？" });
     createAsk(app, { runId: null, question: "确认关卡？", context: { handler: "flow-stage" } });
     createAsk(app, { runId: null, question: "五点前确认？", context: { deadline: "2026-04-01T05:00:00+08:00" } });
-    const thread = createThread(app, { channel: "lark", key: "oc_example", spaceId: "personal" });
+    const thread = createThread(app, { userId: "owner", channel: "lark", key: "oc_example", spaceId: "personal" });
     addMessage(app, thread.id, "user", "接着说");
     createAsk(app, { runId: null, conversationId: thread.id, question: "接着选哪一项？" });
     await expect.poll(() => post.mock.calls.length).toBe(5);

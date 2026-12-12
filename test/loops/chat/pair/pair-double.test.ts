@@ -27,7 +27,7 @@ import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
 
 it("disabled double gate has no queries or timers even with a request marker", () => {
-  const app = testApp(), t = createThread(app, { channel: "web", spaceId: "personal" });
+  const app = testApp(), t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
   const msgs: ThreadMessage[] = [{ id: "question", createdAt: new Date().toISOString(), role: "user", text: "项目 A", meta: { pairDouble: true } }];
   const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers(); const timers = vi.getTimerCount();
   for (let i = 0; i < 100; i++) expect(doubleSettings(app, t, "ask", {}, msgs, "owner")).toBeNull();
@@ -89,7 +89,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     expect(pairDouble(app, r.runId!).result).toBe("merged");
   });
   it("one-shot consumes one question, cancellation clears it and ordinary questions spawn no Pair", async () => {
-    const t = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
+    const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
     await receive(app, { conversationId: t.id, channel: "web", text: "/pair 双答" });
     const r = await ask(app, { conversationId: t.id, text: "项目 A 退款多久？ @pair next-question @agree" }); await ready("next-question"); go("next-question"); await waitForRun(app, r.runId!);
     expect(children(r.runId!, "pair-second")).toHaveLength(1);
@@ -227,7 +227,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     const merged = await waitForRun(app, next.runId!); expect(merged.output.answer).toContain("最终回答："); expect((merged.output.pairing as { line: string }).line).toContain("没有摘要");
   });
   it("a prior session contributes the identical history snapshot to both new answers", async () => {
-    const t = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
+    const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
     const before = await ask(app, { conversationId: t.id, text: "项目 A 的退款范围限定普通订单 @pair prior-history" }); await waitForRun(app, before.runId!);
     const r = await begin("history-double", "@agree", t.id); await ready("history-double"); go("history-double"); await waitForRun(app, r.runId!);
     const ts = turns("history-double"), first = ts.find(t => !t.second && !t.merge), second = ts.find(t => t.second);
@@ -260,7 +260,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     } finally { clearOutOfQuota(app, profile.id); }
   });
   it("armed direct question consumes the pending request too", async () => {
-    const t = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
+    const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
     await receive(app, { conversationId: t.id, channel: "web", text: "/pair 双答" });
     const r = await begin("armed-direct", "@agree", t.id); await ready("armed-direct"); go("armed-direct"); await waitForRun(app, r.runId!);
     const next = await ask(app, { conversationId: t.id, text: "继续核对账单 @pair after-direct" }); await waitForRun(app, next.runId!);
@@ -304,7 +304,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     const calls = readFileSync(join(home, "pair-tools.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s));
     expect(calls.find(c => c.key === "member-double" && c.second && c.name === "read_source").result.isError).toBe(true);
     go("member-double"); await waitForRun(app, r.runId!);
-    const group = createThread(app, { channel: "lark", spaceId: "personal", settings: { group: true } }); threads.push(group.id);
+    const group = createThread(app, { userId: "owner", channel: "lark", spaceId: "personal", settings: { group: true } }); threads.push(group.id);
     const filtered = await receive(app, { conversationId: group.id, channel: "lark", text: "/pair 双答 项目 A 退款多久？" }); expect(filtered.runId).toBeNull();
   });
   it("scout follows only the first answer and late notes enter the one merge", async () => {

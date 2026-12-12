@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, stmt } from "../../core/db.ts";
 import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { can } from "./permissions.ts";
+import { hostAccount } from "./space-jobs.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { json } from "../../core/util.ts";
 import { chatSettings } from "../agent/session/threads.ts";
@@ -47,7 +48,7 @@ export function ownerCaptureSpaces(app: App, chatIds: string[]): Map<string, str
  * (`capture.route`), otherwise their own personal space — someone else's capture of a shared private
  * chat never lands in the owner's personal space.
  */
-export function captureSpace(app: App, chatId?: string, userId: string = OWNER): string {
+export function captureSpace(app: App, chatId: string | undefined, userId: string): string {
   if (chatId) {
     const bound = chatBinding(app, chatId);
     if (bound && can(app, userId, "capture.route", bound)) return bound;
@@ -56,7 +57,12 @@ export function captureSpace(app: App, chatId?: string, userId: string = OWNER):
   }
   if (userId !== OWNER) return personalSpaceId(userId);
   const def = app.config.lark.capture.space;
-  return findSpace(app, def) ? def : "personal";
+  return findSpace(app, def) ? def : personalSpaceId(userId);
+}
+
+/** The installation's collection, meeting rules and incoming inbox share one account. */
+export function hostCaptureSpace(app: App, chatId?: string) {
+  return captureSpace(app, chatId, hostAccount(app).userId);
 }
 
 /** Being able to administer someone else's personal space does not make it a
@@ -76,7 +82,7 @@ export function messageSourceSpaces(app: App, messages: { id?: string; chatId?: 
     const stored = id && archived.get(id);
     if (stored) return stored;
     if (!chatId) return undefined;
-    const space = bindings.get(chatId) ?? captureSpace(app, chatId);
+    const space = bindings.get(chatId) ?? hostCaptureSpace(app, chatId);
     bindings.set(chatId, space);
     return [space];
   });

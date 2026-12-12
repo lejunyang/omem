@@ -86,7 +86,7 @@ describe("feishu /model card actions", () => {
     const app = testApp();
     app.config.agents.profiles.push({ id: "traex", name: "TraeX", transport: "acp", command: "traex", args: [], env: {}, idleTimeoutMs: 0 });
     app.config.agents.default = "traex";
-    const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_g" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_g" });
     saveProbe(app, "traex", { at: new Date().toISOString(), agent: "traex", models: ["gpt-6.1-sol", "gpt-fast"], efforts: ["low", "medium", "high"] });
     recordModelCard(app, t.id, "om_card");
 
@@ -103,7 +103,7 @@ describe("feishu /model card actions", () => {
 
   it("someone other than the owner cannot change the conversation's AI from the card", async () => {
     const app = testApp();
-    const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_g", settings: { model: "gpt-6.1-sol" } });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_g", settings: { model: "gpt-6.1-sol" } });
     recordModelCard(app, t.id, "om_member");
     const r = await handleCardAction(app, {
       operator: { open_id: "ou_someone" },
@@ -116,7 +116,7 @@ describe("feishu /model card actions", () => {
 
   it("restores defaults from the off button without queuing an agent turn", async () => {
     const app = testApp();
-    const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_g", settings: { model: "gpt-6.1-sol", effort: "low" } });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_g", settings: { model: "gpt-6.1-sol", effort: "low" } });
     recordModelCard(app, t.id, "om_off");
     const r = await handleCardAction(app, {
       operator: { open_id: "ou_owner" },

@@ -35,7 +35,7 @@ describe("scheduled rule destinations", () => {
   it("fails legacy rules with no destination instead of privately answering with contradictory instructions", async () => {
     const app = testApp();
     try {
-      const t = createThread(app, { channel: "web", spaceId: "personal" });
+      const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
       const r = saveRule(app, { ...input, conversationId: t.id });
       const result = await runActions(app, { ...r, conversationId: undefined }, tick, "定时");
       expect(result[0]).toMatchObject({ ok: false, detail: expect.stringContaining("缺少投递会话") });
@@ -46,7 +46,7 @@ describe("scheduled rule destinations", () => {
   it("retains the selected bot for a scheduled group conversation", async () => {
     const app = testApp();
     try {
-      const t = createThread(app, { channel: "lark:helper", key: "oc_group", spaceId: "personal" });
+      const t = createThread(app, { userId: "owner", channel: "lark:helper", key: "oc_group", spaceId: "personal" });
       const r = saveRule(app, { ...input, conversationId: t.id });
       const result = await runActions(app, r, tick, "定时");
       expect(getRun(app, result[0].runId!).input).toMatchObject({ threadId: t.id, lark: { chats: ["oc_group"], bot: "helper" } });

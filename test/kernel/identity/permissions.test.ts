@@ -377,7 +377,7 @@ describe("roles and permissions", async () => {
     const saved = listRules(app).find(r => r.name === "成员通知")!;
     expect(saved.conversationId).toBeFalsy();
     expect(saved.conditions).toMatchObject({ value: "project-a" });
-    const ownerThread = createThread(app, { channel: "web", spaceId: "team" });
+    const ownerThread = createThread(app, { userId: "owner", channel: "web", spaceId: "team" });
     for (const target of ["current", ownerThread.id]) expect((await save({ conversationId: target })).text).toMatch(/只有主人/);
     expect((await save({ trigger: { event: "schedule", cron: "0 9 * * *" }, actions: [{ type: "agent", reply: "auto" }] })).text).toMatch(/先选发到哪个会话/);
     await put("observer", [{ capability: "wiki.view", scope_kind: "space", scope_id: "team", effect: "deny" }, { capability: "wiki.view", scope_kind: "global", effect: "allow" }]);

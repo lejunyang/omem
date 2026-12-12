@@ -117,7 +117,7 @@ it("checks the work owner before moving a topic and queues specialists with the 
 it("成员在飞书里的一轮和它交办出去的助手任务交付手段一致：能把文件发回这个会话，能用他自己的飞书登录写", async () => {
   const userId = createUser(app, { id: "deliverer", name: "小王" }).id;
   addMember(app, spaceId, userId, "contributor");
-  const t = createThread(app, { channel: "web", spaceId });
+  const t = createThread(app, { userId: "owner", channel: "web", spaceId });
   const parent = createRun(app, { kind: "ask", title: "导出表格", spaceId, userId, input: { conversationId: t.id } }).id;
   const prepared = prepareRun(app, { actor: { role: "assistant" }, userId, spaceId, spaces: [spaceId], runId: parent, profile, lark: { chats: ["oc_example"] }, scene: { chat: true } });
   try {

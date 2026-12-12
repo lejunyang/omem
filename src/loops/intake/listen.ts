@@ -403,7 +403,7 @@ function ensureConversation(app: App, ctx: ListenContext) {
     updateThread(app, t.id, { title: ctx.name, settings: { ...rest, ...settings } as never });
     return t.id;
   }
-  const userId = ctx.itemId ? one<{ user_id: string }>(app.db, "select user_id from items where id=?", ctx.itemId)?.user_id : ctx.userId !== OWNER ? ctx.userId : undefined;
+  const userId = ctx.itemId ? one<{ user_id: string }>(app.db, "select user_id from items where id=?", ctx.itemId)?.user_id ?? ctx.userId : ctx.userId;
   const created = createThread(app, { spaceId, userId, channel: LISTEN_CHANNEL, key: ctx.id, title: ctx.name, settings: settings as never });
   run(app.db, "update listen_contexts set conversation_id = ? where id = ?", created.id, ctx.id);
   return created.id;

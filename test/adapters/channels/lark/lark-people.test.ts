@@ -99,7 +99,7 @@ describe("people across Feishu apps", () => {
     const app = testApp();
     rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
     const sent = fakeBot({ "wang@example.com": "u_wang" }, { members: [{ member_id: B, name: "小王" }] });
-    createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
+    createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     expect((await callTool(ctx, "lark_send", { chat_id: "oc_g", text: "@小王 发布清单好了吗", mentions: ["小王"] })).text).toMatch(/已发送/);
     expect(JSON.parse(sent[0].data.content).text).toBe(`<at user_id="${B}">小王</at> 发布清单好了吗`);

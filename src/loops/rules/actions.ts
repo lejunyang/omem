@@ -121,7 +121,7 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
       const r = createRun(app, {
         kind: "rule-fire",
         userId,
-        spaceId: rule.spaceId ?? (e.chat ? chatSpace(app, e.chat.id) : e.doc?.space ?? e.object?.space ?? e.omem?.space ?? personal),
+        spaceId: rule.spaceId ?? (e.chat ? chatSpace(app, e.chat.id, userId) : e.doc?.space ?? e.object?.space ?? e.omem?.space ?? personal),
         title: `规则「${rule.name}」：${minutesText(a.minutes)}后接着做`,
         input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key: e.key, event: e, actions: rest, reason, ...(extra.discussion ? { discussion: extra.discussion } : {}), ...(extra.outputs?.length ? { outputs: extra.outputs } : {}) },
         notBefore: new Date(Date.now() + a.minutes * 60_000).toISOString(),
@@ -139,7 +139,7 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
       const r = createRun(app, {
         kind: "rule-fire",
         userId,
-        spaceId: rule.spaceId ?? (e.chat ? chatSpace(app, e.chat.id) : personal),
+        spaceId: rule.spaceId ?? (e.chat ? chatSpace(app, e.chat.id, userId) : personal),
         title: `规则「${rule.name}」：等「${a.name || a.chatId}」的新消息（${a.minutes} 分钟内）`,
         input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key: e.key, event: e, wait: a, actions: rest, reason, since },
       });
@@ -238,7 +238,7 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
       return (await import("./forward.ts")).forwardAction(app, rule, a, e, outputsOf(extra, 1500));
     case "probe": {
       const { userId, spaceId } = ruleAccount(app, rule);
-      const [p] = await runProbes(app, { names: [a.name], event: e as unknown as Record<string, unknown>, texts: [e.awaited?.text, e.message?.text, e.change?.text].filter((x): x is string => !!x), spaceId: rule.spaceId ?? (chatId ? chatSpace(app, chatId) : e.doc?.space ?? spaceId), userId, title: `规则「${rule.name}」` });
+      const [p] = await runProbes(app, { names: [a.name], event: e as unknown as Record<string, unknown>, texts: [e.awaited?.text, e.message?.text, e.change?.text].filter((x): x is string => !!x), spaceId: rule.spaceId ?? (chatId ? chatSpace(app, chatId, userId) : e.doc?.space ?? spaceId), userId, title: `规则「${rule.name}」` });
       if (!p.skipped) extra.outputs?.push({ from: "probe", name: p.name, ok: p.ok, text: p.output, ms: p.ms, runId: p.runId });
       return { action: "probe", ok: !!p.skipped || p.ok, detail: p.skipped ? `预查「${p.name}」：${p.skipped}` : `预查「${p.name}」${p.ok ? "完成" : p.timedOut ? "超时" : "失败"}（${p.ms} 毫秒），结果交给后面的动作`, ...(p.runId ? { runId: p.runId } : {}) };
     }
@@ -413,7 +413,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
   if (origin && origin.userId !== userId) throw new HttpError(403, "只能投递到本人的会话");
   const larkOrigin = !!origin && (["lark", "lark-watch"].includes(origin.channel) || origin.channel.startsWith("lark:"));
   const chatId = e.chat?.id ?? (larkOrigin ? origin!.key?.split("#")[0] : undefined);
-  const space = a.space ?? spec.space ?? rule.spaceId ?? e.object?.space ?? e.omem?.space ?? (chatId ? chatSpace(app, chatId) : e.doc?.space ?? personal);
+  const space = a.space ?? spec.space ?? rule.spaceId ?? e.object?.space ?? e.omem?.space ?? (chatId ? chatSpace(app, chatId, userId) : e.doc?.space ?? personal);
   // A deep run is its own turn in the rule's lane. The first look already took this trigger.
   const lane = ruleLane(rule.id, e.chat?.id);
   const slot = pre ? { lane, triggers: [triggerOf(e)] } : joinLane(app, rule, a, e, lane, userId, space);
@@ -431,7 +431,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
     if (a.merge !== false && a.mergeReply === "separate" && reply !== "none" && e.message) replyAt = { chatId, messageId: e.message.id, inThread: a.ownTopic || !!topicId };
     else if (a.ownTopic && reply !== "none" && e.message && !topicId) replyAt = { chatId, messageId: e.message.id };
     else if (reply !== "none") {
-      const t = resolveThread(app, { channel: e.bot && e.bot !== "main" ? `lark:${e.bot}` : "lark", chatId, topicId, isGroup: e.chat?.kind === "group", title: e.chat?.name, spaceId: rule.spaceId ?? chatSpace(app, chatId), userId }).thread;
+      const t = resolveThread(app, { channel: e.bot && e.bot !== "main" ? `lark:${e.bot}` : "lark", chatId, topicId, isGroup: e.chat?.kind === "group", title: e.chat?.name, spaceId: rule.spaceId ?? chatSpace(app, chatId, userId), userId }).thread;
       if (e.message) updateThread(app, t.id, { settings: { ...t.settings, lastMessageId: e.message.id, lastTopicId: topicId } });
       threadId = t.id;
     }
@@ -548,7 +548,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
   const chatId = e.chat?.id;
   if (!chatId || !e.message) throw new HttpError(400, "静默排查需要具体的群消息");
   const { userId } = ruleAccount(app, rule);
-  const space = a.space ?? spec.space ?? rule.spaceId ?? chatSpace(app, chatId);
+  const space = a.space ?? spec.space ?? rule.spaceId ?? chatSpace(app, chatId, userId);
   // A followed topic keeps its own lane (context.ts); a new trigger joins the rule's run in this chat.
   const slot = follow ? null : joinLane(app, rule, a, e, ruleLane(rule.id, chatId), userId, space);
   if (slot && "joined" in slot) return slot.joined;

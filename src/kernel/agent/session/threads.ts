@@ -1,6 +1,7 @@
 import { emitTelemetry } from "../../modules/plugins/telemetry/telemetry.ts";
 import { telemetryMessageScope } from "../../modules/plugins/telemetry/telemetry-context.ts";
 import { captureSpace } from "../../identity/capture-space.ts";
+import { personalSpaceId } from "../../../core/users.ts";
 import { plainAgentMarkup } from "../../base/agent-markup.ts";
 import { noteReply } from "../../../loops/chat/reply-outcomes.ts";
 import type { App } from "../../../core/app.ts";
@@ -207,7 +208,8 @@ export function setChatSettings(app: App, channel: string, chatId: string, patch
   return next;
 }
 
-export function createThread(app: App, input: { spaceId: string; channel: string; key?: string | null; title?: string; parentId?: string | null; settings?: ThreadSettings; id?: string; userId?: string }) {
+export function createThread(app: App, input: { spaceId: string; channel: string; key?: string | null; title?: string; parentId?: string | null; settings?: ThreadSettings; id?: string; userId: string }) {
+  if (!input.userId?.trim()) throw new HttpError(400, "新建会话需要明确发起人");
   const id = input.id ?? newId("c");
   const at = now();
   run(
@@ -223,7 +225,7 @@ export function createThread(app: App, input: { spaceId: string; channel: string
     "active",
     input.parentId ?? null,
     JSON.stringify(input.settings ?? {}),
-    input.userId ?? "owner",
+    input.userId,
   );
   return getThread(app, id);
 }
@@ -236,7 +238,7 @@ export type ThreadAddress = {
   isGroup?: boolean;
   spaceId?: string;
   title?: string;
-  userId?: string;
+  userId: string;
 };
 
 /**
@@ -255,12 +257,13 @@ export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; 
   }
   const mode = cs.mode ?? (addr.topicId ? "topic" : "chat");
   const key = mode === "topic" && addr.topicId ? `${addr.chatId}#${addr.topicId}` : addr.chatId;
-  const spaceId = cs.spaceId ?? addr.spaceId ?? (["lark", "lark-watch"].includes(addr.channel) ? captureSpace(app, addr.chatId) : "personal");
   // An isolated work topic waiting for its first reply has the chat's delivery key, but does not own the chat.
   const chatOnly = key === addr.chatId ? " and json_extract(settings, '$.isolatedTopic') is not 1" : "";
   const row = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ? and status = 'active'${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
   const settings: ThreadSettings = { ...(cs.spec ? { spec: cs.spec } : {}), ...(cs.lark ? { lark: cs.lark } : {}) };
   if (!row) {
+    const lark = addr.channel === "lark" || addr.channel === "lark-watch" || addr.channel.startsWith("lark:");
+    const spaceId = cs.spaceId ?? addr.spaceId ?? (lark ? captureSpace(app, addr.chatId, addr.userId) : personalSpaceId(addr.userId));
     // A pinned "/resume" may have re-attached an archived thread to this key; otherwise start fresh.
     const prev = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ?${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
     return { thread: createThread(app, { spaceId, channel: addr.channel, key, title: addr.title, parentId: prev?.id ?? null, settings, userId: addr.userId }), started: "new" };

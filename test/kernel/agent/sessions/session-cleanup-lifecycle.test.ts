@@ -151,11 +151,11 @@ it("lets a delegation left open go after a week without a run in it", async () =
 
 it("sweeps replaced chat sessions after restart while retaining current and archived conversations", async () => {
   const { app, keep, done, deleted } = setup();
-  const thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const r = createRun(app, { userId: "owner", title: "会话清理验收", kind: "ask", input: { conversationId: thread.id } }); done(r.id);
   await keep(r.id, "old"); await keep(r.id, "current");
   updateThread(app, thread.id, { agentSession: "current" });
-  const archived = createThread(app, { spaceId: "personal", channel: "web" });
+  const archived = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   updateThread(app, archived.id, { agentSession: "archived" });
   run(app.db, "update conversations set status='archived' where id=?", archived.id);
   await keep(r.id, "archived");

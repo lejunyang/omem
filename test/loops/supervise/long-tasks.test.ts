@@ -28,7 +28,7 @@ const input = { spaceId: "personal", userId: "owner", goal: "  核对两处接�
 describe("长任务存储和授权", () => {
   it("保留原话，创建关联事项和独立会话，立即叫醒一次", () => {
     const app = setup();
-    const parent = createThread(app, { spaceId: "personal", channel: "web" });
+    const parent = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
     const task = startLongTask(app, { ...input, threadId: parent.id });
     expect(task).toMatchObject({ status: "draft", goal: input.goal, ai: { profile: "demo" }, budget: { dailyWakes: 40 } });
     expect(getItem(app, task.itemId)).toMatchObject({ kind: "watch", detail: input.goal });
@@ -43,14 +43,14 @@ describe("长任务存储和授权", () => {
 
   it("飞书子会话等话题创建期间，主群消息仍进入发起会话", () => {
     const app = setup();
-    const parent = createThread(app, { spaceId: "personal", channel: "lark", key: "group", settings: { lastMessageId: "om_request" } });
+    const parent = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "group", settings: { lastMessageId: "om_request" } });
     setChatSettings(app, "lark", "group", { mode: "chat" });
     const task = startLongTask(app, { ...input, threadId: parent.id });
     updateThread(app, parent.id, { settings: { lastMessageId: "om_next" } });
     expect(getThread(app, task.threadId).settings.lastMessageId).toBe("om_request");
-    expect(resolveThread(app, { channel: "lark", chatId: "group" }).thread.id).toBe(parent.id);
+    expect(resolveThread(app, { userId: "owner", channel: "lark", chatId: "group" }).thread.id).toBe(parent.id);
     run(app.db, "update conversations set external_id='group#topic' where id=?", task.threadId);
-    expect(resolveThread(app, { channel: "lark", chatId: "group", topicId: "topic" }).thread.id).toBe(task.threadId);
+    expect(resolveThread(app, { userId: "owner", channel: "lark", chatId: "group", topicId: "topic" }).thread.id).toBe(task.threadId);
   });
 
   it("草案暂停再继续仍需确认，补充按原话追加，修改预算保留其余上限", async () => {

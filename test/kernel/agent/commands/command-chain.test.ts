@@ -23,7 +23,7 @@ beforeEach(() => {
   app.config.agents.default = "codex";
   for (const [id, models] of [["codex", ["gpt-6.1-sol"]], ["claude", ["claude-opus-5-5"]]] as const)
     saveProbe(app, id, { at: new Date().toISOString(), agent: id, models: [...models], efforts: ["low", "medium", "high"] });
-  createThread(app, { id: conversationId, spaceId: "personal", channel: "web" });
+  createThread(app, { userId: "owner", id: conversationId, spaceId: "personal", channel: "web" });
 });
 afterEach(() => app.db.close());
 

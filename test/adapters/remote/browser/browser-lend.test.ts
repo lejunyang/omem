@@ -68,7 +68,7 @@ const write = (session: string, url = "https://release.example.com/api/publish")
 
 it("审批卡发给资料主人：四个选项，只有主人能回答，不借时说清楚，同一次运行不再发第二张", async () => {
   const { app, ctx, args, lendAsk } = fixture();
-  const thread = createThread(app, { title: "写个周报", key: "web#1", channel: "web", spaceId: "personal" });
+  const thread = createThread(app, { userId: "owner", title: "写个周报", key: "web#1", channel: "web", spaceId: "personal" });
   run(app.db, "update runs set input = ? where id = 'run-a'", JSON.stringify({ conversationId: thread.id }));
   const pending = borrowProfile(ctx, args);
   const ask = await lendAsk();

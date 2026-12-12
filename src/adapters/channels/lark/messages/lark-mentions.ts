@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { saveConfig } from "../../../../core/config.ts";
 import { all, one } from "../../../../core/db.ts";
-import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
+import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { truncate } from "../../../../core/util.ts";
 import { addressed } from "../../../../loops/rules/store.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../../../../loops/mentions/channel.ts";
@@ -114,7 +114,7 @@ const lark: MentionChannel = {
   label: "飞书",
   messages: storedMessages,
   spaceOf: (app, chatId, messageId) =>
-    one<{ space_id: string }>(app.db, "select s.space_id from lark_messages m join sources s on s.id = m.source_id where m.message_id = ? and s.deleted_at is null", messageId)?.space_id ?? captureSpace(app, chatId),
+    one<{ space_id: string }>(app.db, "select s.space_id from lark_messages m join sources s on s.id = m.source_id where m.message_id = ? and s.deleted_at is null", messageId)?.space_id ?? hostCaptureSpace(app, chatId),
   chatOf: (app, messageId) => {
     const m = one<{ chat_id: string; source_id: string | null }>(app.db, "select chat_id, source_id from lark_messages where message_id = ?", messageId);
     if (!m) return null;

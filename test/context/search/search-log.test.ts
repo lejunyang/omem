@@ -98,7 +98,7 @@ describe("search log", () => {
     await callTool(ctx, "read_source", { source: source.id });
     await callTool(ctx, "read_source", { source: `mem:${mem.id}` });
     expect(new Set(JSON.parse(log(app).opened))).toEqual(new Set(["page:personal/guide", `mem:${mem.id}`, `src:${source.id}`]));
-    const thread = resolveThread(app, { channel: "web", chatId: "test", spaceId: "personal" });
+    const thread = resolveThread(app, { userId: "owner", channel: "web", chatId: "test", spaceId: "personal" });
     addMessage(app, thread.thread.id, "assistant", `[[guide]] [制度](src:${source.id}#L1-L1) [记忆](mem:${mem.id})`, r.id);
     finishSearchLog(app, r.id);
     expect(new Set(JSON.parse(log(app).cited))).toEqual(new Set(["page:personal/guide", `mem:${mem.id}`, `src:${source.id}`]));

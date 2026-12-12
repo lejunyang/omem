@@ -41,7 +41,7 @@ function fake(choice: string, probability = 0.9) {
 }
 /** A question in a conversation and the run that answered it `hours` ago. */
 function answered(app: App, hours = 8, kind: "ask" | "guest" | "heartbeat" = "ask", input: Record<string, unknown> = {}) {
-  const conversationId = createThread(app, { spaceId: "personal", channel: "web", title: "虚构会话" }).id;
+  const conversationId = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", title: "虚构会话" }).id;
   const question = addMessage(app, conversationId, "user", "退款改造什么时候上线？");
   const r = createRun(app, { userId: "owner", kind, title: "虚构问答", input: { conversationId, ...input } });
   const answer = addMessage(app, conversationId, "assistant", "周四上线，依据是排期表。", r.id);

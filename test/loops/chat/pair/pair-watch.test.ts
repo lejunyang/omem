@@ -40,7 +40,7 @@ it("manual clock detects callbacks rescheduled at the same time", () => {
   expect(() => time.advance(0)).toThrow("定时回调在同一时间反复重排");
 });
 it("watch disabled does not query, create timers or runs", () => {
-  const app = testApp(), t = createThread(app, { spaceId: "personal", channel: "web" });
+  const app = testApp(), t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers(); const count = vi.getTimerCount();
   try {
     const msgs = [{ role: "user", text: "项目 A 退款要多久？", meta: {} }] as ThreadMessage[];
@@ -49,7 +49,7 @@ it("watch disabled does not query, create timers or runs", () => {
   } finally { vi.useRealTimers(); prepare.mockRestore(); app.db.close(); }
 }, 60_000);
 it("only watches ordinary answers and filters member and channel", () => {
-  const app = testApp(), t = createThread(app, { spaceId: "personal", channel: "web" });
+  const app = testApp(), t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   t.settings.pairing = { watch: { enabled: true } };
   const msgs = [{ role: "user", text: "项目 A 退款要多久？", meta: {} }] as ThreadMessage[];
   const pick = (kind = "ask", input = {}, user = "owner") => watchSettings(app, t, kind, input, msgs, user);
