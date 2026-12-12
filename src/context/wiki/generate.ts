@@ -15,6 +15,8 @@ export function generateWiki(app: App, input: {
   spaceId: string;
   focus?: string;
   autoWrite?: boolean;
+  /** Automatic maintenance must still belong to the space owner at execution. */
+  auto?: boolean;
   sourceSpaces?: string[];
   userId: string;
   parentId?: string | null;
@@ -69,7 +71,7 @@ export function generateWiki(app: App, input: {
   }
   return createRun(app, {
     kind: "wiki-plan", spaceId, title: "规划 Wiki 目录", userId, parentId: input.parentId,
-    input: { focus, sourceIds: input.sourceIds, autoWrite: input.autoWrite ?? true, readSpaces, ai: input.ai },
+    input: { focus, sourceIds: input.sourceIds, ...(input.auto && { auto: true }), autoWrite: input.autoWrite ?? true, readSpaces, ai: input.ai },
   });
 }
 

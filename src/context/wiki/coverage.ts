@@ -1,6 +1,9 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { getSpace, listSpaces } from "../../core/spaces.ts";
+import { can, isOwner } from "../../kernel/identity/permissions.ts";
+import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
+import { readableSourceQuery } from "../../kernel/identity/visibility.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { effectiveLevel, levelSql } from "../sources/intake/attention.ts";
 import { citeCounts } from "../sources/links/cites.ts";
@@ -18,9 +21,25 @@ const important = `s.space_id = ? and s.kind in ('doc','web','note') and s.delet
     and n.kind in ('exclude','wrong') and n.stale_at is null and n.status != 'rejected' and (n.by = 'owner' or n.status = 'confirmed'))`;
 const uncited = "not exists (select 1 from page_cites pc where pc.source_id = s.id)";
 
-export function coverage(app: App, spaceId: string) {
+/** Reuse the same read scope for one request's totals and ranked candidates. */
+export function coverageFor(app: App, spaceId: string, userId: string) {
+  if (!can(app, userId, "sources.view", spaceId)) return null;
+  const allowed = isOwner(app, userId) ? null : readableSourceQuery(app, userId, spaceId);
+  const where = {
+    sql: allowed ? `${important} and s.id in (${allowed.sql})` : important,
+    params: [spaceId, ...(allowed?.params ?? [])],
+  };
+  return {
+    totals: () => coverage(app, where),
+    uncovered: (limit: number) => uncovered(app, where, limit),
+  };
+}
+
+type CoverageFilter = { sql: string; params: (string | number)[] };
+
+function coverage(app: App, where: CoverageFilter) {
   return one<{ total: number; covered: number }>(app.db,
-    `select count(*) total, coalesce(sum(case when ${uncited} then 0 else 1 end), 0) covered from sources s where ${important}`, spaceId)!;
+    `select count(*) total, coalesce(sum(case when ${uncited} then 0 else 1 end), 0) covered from sources s where ${where.sql}`, ...where.params)!;
 }
 
 export type Uncovered = {
@@ -29,14 +48,14 @@ export type Uncovered = {
 };
 
 /** No source text, runs or chunks: indexed links/cites and one set pass over item references. */
-export function uncovered(app: App, spaceId: string, limit: number): Uncovered[] {
+function uncovered(app: App, where: CoverageFilter, limit: number): Uncovered[] {
   if (limit <= 0) return [];
   const at = Date.now();
   const rows = all<{ id: string; title: string; uri: string; meta: string; updated_at: string; attention: string | null; attention_by: string | null; node_level: string | null; node_level_by: string | null }>(app.db,
     `select s.id, s.title, s.uri, s.meta, s.updated_at, s.attention, s.attention_by, s.node_level, s.node_level_by
-     from sources s where ${important} and ${uncited} and not exists
+     from sources s where ${where.sql} and ${uncited} and not exists
      (select 1 from wiki_coverage_tries t where t.space_id = s.space_id and t.source_id = s.id and t.at > ?)`,
-    spaceId, new Date(at - RETRY_DAYS * DAY).toISOString());
+    ...where.params, new Date(at - RETRY_DAYS * DAY).toISOString());
   if (!rows.length) return [];
   const ids = JSON.stringify(rows.map((r) => r.id));
   // Both the /wiki/ node token and the underlying /docx/ token can name the same original.
@@ -70,19 +89,31 @@ export function uncovered(app: App, spaceId: string, limit: number): Uncovered[]
 }
 
 /** Manual runs use the same candidates, retry window and per-space cap; autoOrganize gates nightly runs only. */
-export function runCoverage(app: App, opts: { spaceId?: string; userId: string }) {
+export function runCoverage(app: App, opts: { nightly: true } | { spaceId: string; userId: string }) {
   const { nightly, perSpace } = app.config.wiki.coverage;
-  const spaces = opts.spaceId ? [getSpace(app, opts.spaceId)] : listSpaces(app).filter((s) => s.settings.autoOrganize !== false);
-  if (opts.spaceId && ['repo', 'worktree'].includes(spaces[0].kind)) throw new HttpError(400, "代码空间不运行重点文档补写");
-  const budget = opts.spaceId ? perSpace : nightly;
+  const auto = "nightly" in opts;
+  const spaces = auto ? listSpaces(app).filter(s => s.settings.autoOrganize !== false) : [getSpace(app, opts.spaceId)];
+  if (!auto && ["repo", "worktree"].includes(spaces[0].kind)) throw new HttpError(400, "代码空间不运行重点文档补写");
+  const budget = auto ? nightly : perSpace;
   if (!budget || !perSpace) return [];
-  const chosen = spaces.filter((s) => !['repo', 'worktree'].includes(s.kind)).flatMap((s) =>
-    uncovered(app, s.id, perSpace).map((doc) => ({ ...doc, spaceId: s.id })))
+  const chosen = spaces.filter(s => !["repo", "worktree"].includes(s.kind)).flatMap(({ id: spaceId }) => {
+    const userId = auto ? spaceJobUser(app, spaceId) : opts.userId;
+    const reader = userId && can(app, userId, "wiki.write", spaceId) ? coverageFor(app, spaceId, userId) : null;
+    if (!userId || !reader) {
+      if (!auto) throw new HttpError(403, "补写需要查看材料和写入 Wiki 的权限");
+      return [];
+    }
+    return reader.uncovered(perSpace).map(doc => ({ ...doc, spaceId, userId }));
+  })
     .sort((a, b) => b.score - a.score || b.updatedAt.localeCompare(a.updatedAt) || a.sourceId.localeCompare(b.sourceId)).slice(0, budget);
-  const groups = new Map<string, string[]>();
-  for (const doc of chosen) groups.set(doc.spaceId, [...(groups.get(doc.spaceId) ?? []), doc.sourceId]);
-  return [...groups].map(([spaceId, sourceIds]) => tx(app.db, () => {
-    const generation = generateWiki(app, { spaceId, sourceIds, userId: opts.userId, autoWrite: true,
+  const groups = new Map<string, { userId: string; sourceIds: string[] }>();
+  for (const doc of chosen) {
+    const group = groups.get(doc.spaceId) ?? { userId: doc.userId, sourceIds: [] };
+    group.sourceIds.push(doc.sourceId);
+    groups.set(doc.spaceId, group);
+  }
+  return [...groups].map(([spaceId, { userId, sourceIds }]) => tx(app.db, () => {
+    const generation = generateWiki(app, { spaceId, sourceIds, userId, autoWrite: true, auto,
       focus: "把这几份重点文档的内容写进 Wiki：已有讲这件事的页面就补进去并引用它，没有再建新页面。只规划这些材料涉及的内容。" });
     for (const id of sourceIds) run(app.db, "insert into wiki_coverage_tries(space_id,source_id,at,generation_id) values(?,?,?,?)", spaceId, id, now(), generation.id);
     return { spaceId, sourceIds, generationId: generation.id };
