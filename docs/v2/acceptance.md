@@ -5431,6 +5431,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-14 | 数据口径批次交给写作 | 任务里有“提名的一方写的草稿”和“你复核”，写作角色不用从头调查 | `test/context/wiki/distill.test.ts` |
 | ds-15 | 上线后第一次巡检 | 每份已有的工作文件一条 `file` 线索，同时排出 3 个“核查工作文件”运行；之后新写的工作文件不再排 | `test/context/wiki/distill.test.ts` |
 | ds-16 | 核查一份计划：提名改它自己，再提名补一份口径条目；其余交 nothing；另两个运行失败 | 两条提名都带这份的线索；失败运行的线索回到队列，`tries` 不变、`failures` 加一，失败 5 次标“核查运行失败了 5 次” | `test/context/wiki/distill.test.ts` |
+| ds-account | 在成员个人空间核查工作文件、提名案例并排队写页。中途移走文件、停用账号，或把子运行换成本机账号 | 核查、规划和写页都归成员。越权时停止，其他有效账号仍能排队。 | `test/kernel/identity/space-maintenance.test.ts` |
+| ds-sweep | 让成员或单空间任务做全库回扫。给旧查数记录留空空间，再删掉其中一条的原运行 | 受限回扫被拒。旧记录按原回答的受益人核查，找不到原运行的跳过。 | `test/kernel/identity/space-maintenance.test.ts` |
 
 ## 大空间向量图索引（2026-12-10）
 

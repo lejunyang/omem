@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { OWNER } from "../../core/users.ts";
+import { hostAccount, isLibraryJob, requireLibraryJob } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
@@ -119,7 +119,8 @@ const TELL_AFTER = 12 * HOUR;
  */
 export function sweepJudge(app: App): { name: string; ai: string; blocked: string | null } {
   try {
-    const p = accountFor(app, OWNER, resolveRunProfile(app, { actor: { role: "outcome-reviewer" } }));
+    const { userId } = hostAccount(app);
+    const p = accountFor(app, userId, resolveRunProfile(app, { actor: { role: "outcome-reviewer" }, userId }));
     const ai = [p.id, p.model].filter(Boolean).join(" · ");
     const quota = quotaAvoid(app, p);
     const blocked = !backendAvailable(p, app.home) ? "后端没有装好"
@@ -164,7 +165,9 @@ function jobGoing(app: App, at: number) {
 export function scheduleOutcomeReview(app: App, at = Date.now(), finishing = "") {
   const cfg = app.config.replies.outcome;
   if (!cfg.enabled || !cfg.review.enabled || !sweepOpen(app, at)) return [];
-  if (one(app.db, "select 1 from runs where kind = 'outcome-review' and status in ('queued','running') and id != ? limit 1", finishing)) return [];
+  const account = hostAccount(app);
+  if (all<{ id: string }>(app.db, "select id from runs where kind = 'outcome-review' and status in ('queued','running') and id != ?", finishing)
+    .some(job => isLibraryJob(app, job, account))) return [];
   if (sweepJob(app) && !jobGoing(app, at)) run(app.db, "delete from kv where key = ?", JOB_KEY);
   const job = sweepJob(app);
   // Tasks swept before a kind of nomination existed are read for nominations (wiki/distill.ts), a few
@@ -192,7 +195,7 @@ export function scheduleOutcomeReview(app: App, at = Date.now(), finishing = "")
   if (judge.blocked) { judgeBlocked(app, judge, pendingAnswers(app, at).length, at); return []; }
   run(app.db, "delete from kv where key = ?", BLOCKED_KEY);
   const places = new Set(picks.map(placeOf)).size;
-  return [createRun(app, { kind: "outcome-review", spaceId: "personal", userId: OWNER, title: `回扫回答（${places} 个会话，${picks.length} 次回答）`, input: { picks: picks.map((p): BatchPick => ({ runId: p.run_id })) } })];
+  return [createRun(app, { kind: "outcome-review", spaceId: account.spaceId, userId: account.userId, title: `回扫回答（${places} 个会话，${picks.length} 次回答）`, input: { picks: picks.map((p): BatchPick => ({ runId: p.run_id })) } })];
 }
 
 /** The answers a sweep run was given (its input). */
@@ -463,13 +466,16 @@ function recountTask(app: App, id: string) {
 
 registerHandler("outcome-review", async (ctx: RunContext) => {
   const app = ctx.app;
+  const { userId, spaceId } = requireLibraryJob(app, ctx.run);
   const backfill = (ctx.run.input as { nominate?: string[] }).nominate;
   if (Array.isArray(backfill)) {
     const ids = backfill.filter((id) => !!one(app.db, "select 1 from reply_tasks where id = ? and nominated_at is null", id));
     if (!ids.length) return { quiet: true, summary: "这些件都已经看过了" };
-    const spaces = [...new Set(["personal", ...all<{ space_id: string | null }>(app.db, "select distinct r.space_id from reply_outcomes o join runs r on r.id = o.run_id where o.task_id in (select value from json_each(?))", JSON.stringify(ids)).map((r) => r.space_id).filter((s): s is string => !!s)])];
+    const spaces = [...new Set([spaceId, ...all<{ space_id: string | null }>(app.db, "select distinct r.space_id from reply_outcomes o join runs r on r.id = o.run_id where o.task_id in (select value from json_each(?))", JSON.stringify(ids)).map((r) => r.space_id).filter((s): s is string => !!s)])];
     const { runRole } = await import("../../kernel/agent/run/runner.ts");
-    const r = await runRole(app, { role: "outcome-reviewer", spaceId: "personal", spaces, ownAI: true, fixedAI: true, task: backfillTask(app, ids), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), denyTools: ["review_reply_outcomes"] });
+    requireLibraryJob(app, ctx.run);
+    const r = await runRole(app, { role: "outcome-reviewer", spaceId, spaces, ownAI: true, fixedAI: true, task: backfillTask(app, ids), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), denyTools: ["review_reply_outcomes"] });
+    requireLibraryJob(app, ctx.run);
     run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
     // Read once whatever came of it: a task not nominated was not worth it.
     const after = await afterSweep(app, ctx.run.id, ids);
@@ -479,9 +485,11 @@ registerHandler("outcome-review", async (ctx: RunContext) => {
   }
   const live = batchOf(ctx.run.input).filter((p) => !!one(app.db, "select 1 from reply_outcomes where run_id = ? and swept_at is null", p.runId));
   if (!live.length) return { quiet: true, summary: "这一段的回答都已经回扫过了" };
-  const spaces = [...new Set(["personal", ...live.map((p) => one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", p.runId)?.space_id).filter((s): s is string => !!s)])];
+  const spaces = [...new Set([spaceId, ...live.map((p) => one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", p.runId)?.space_id).filter((s): s is string => !!s)])];
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
-  const r = await runRole(app, { role: "outcome-reviewer", spaceId: "personal", spaces, ownAI: true, fixedAI: true, task: reviewTask(app, live), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+  requireLibraryJob(app, ctx.run);
+  const r = await runRole(app, { role: "outcome-reviewer", spaceId, spaces, ownAI: true, fixedAI: true, task: reviewTask(app, live), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+  requireLibraryJob(app, ctx.run);
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   const left = live.filter((p) => !!one(app.db, "select 1 from reply_outcomes where run_id = ? and swept_at is null", p.runId)).map((p) => p.runId);
   // Not handed in: tried again in a later stretch; after that, left with the first pass's label.

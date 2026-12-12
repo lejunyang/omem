@@ -14,7 +14,7 @@ import { codeSpaces, refreshCodeIndexes } from "./checks.ts";
 export function wikiWriter(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
   const userId = runUser(ctx.app, ctx.run.id);
-  if ((ctx.run.input.auto || ctx.run.input.nightly) && spaceJobUser(ctx.app, spaceId) !== userId)
+  if ((ctx.run.input.auto || ctx.run.input.nightly || ctx.run.input.distillEvidence) && spaceJobUser(ctx.app, spaceId) !== userId)
     throw new HttpError(403, "这次自动维护不属于当前空间的主人");
   requirePerm(ctx.app, userId, "wiki.write", spaceId);
   return userId;
@@ -27,8 +27,10 @@ export async function prepareWikiReading(ctx: RunContext, requested: string[], s
   const spaceId = run.spaceId!;
   const before = runReadScope(app, run.id, requested);
   const indexes = await refreshCodeIndexes(app, codeSpaces(app, spaceId, before), text => ctx.event("status", { text }), undefined, userId);
-  requirePerm(app, userId, "wiki.write", spaceId);
+  if (wikiWriter(ctx) !== userId) throw new HttpError(403, "写作账号已变化");
   const readSpaces = runReadScope(app, run.id, before);
+  if (run.input.distillEvidence && readSpaces.length !== requested.length)
+    throw new HttpError(403, "提名的原始材料已不可读");
   if (sourceIds?.length && !refsVisible(app, userId, sourceIds.map(id => `src:${id}`), readSpaces))
     throw new HttpError(403, "所选材料已不可读");
   return { userId, readSpaces, indexes };

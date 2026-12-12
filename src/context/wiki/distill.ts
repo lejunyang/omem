@@ -3,8 +3,12 @@ import { queueMissLeads, missReadAccess, skipUnreadableMissLeads } from "./miss-
 import type { App } from "../../core/app.ts";
 import type { RoleName } from "../../core/config.ts";
 import { all, one, run, tx } from "../../core/db.ts";
-import { OWNER } from "../../core/users.ts";
-import { json, newId, now, truncate } from "../../core/util.ts";
+import { hostAccount, requireSpaceJob, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
+import { runReadScope, runSpaceLimit, runSubjects } from "../../kernel/identity/run-subjects.ts";
+import { personalSpaceId } from "../../core/users.ts";
+import { can, requirePerm } from "../../kernel/identity/permissions.ts";
+import { sourceVisible } from "../../kernel/identity/visibility.ts";
+import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, registerHandler, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { pageExists } from "./store.ts";
 import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
@@ -105,6 +109,13 @@ const FILES_KEY = "distill_file_leads_at";
 /** A run that failed this often (the AI broke off, not the check saying nothing) gives its leads up. */
 const MAX_FAILURES = 5;
 
+/** Old lookups without a space stay with the person the answer was for. */
+function lookupSpace(app: App, q: { space_id: string | null; run_id: string }) {
+  if (q.space_id) return q.space_id;
+  if (!one(app.db, "select 1 from runs where id=?", q.run_id)) return null;
+  return personalSpaceId(runSubjects(app, q.run_id).beneficiaryId);
+}
+
 /**
  * Leads nobody with the context has looked into, queued for the checks rather than nominated as they
  * are: definitions 整理 found in documents (always), data lookups the sweep recorded before nominations
@@ -126,10 +137,11 @@ export function queueLeads(app: App, misses = false) {
   let n = 0;
   const add = (kind: string, ref: string, space: string, object: string) =>
     Number(run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)", newId("dl"), kind, ref, space, truncate(object, 120), at).changes);
-  for (const q of all<{ id: string; space_id: string | null; sources: string; question: string }>(app.db,
-    `select q.id, q.space_id, q.sources, q.question from data_queries q where q.at >= ? and q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)
+  for (const q of all<{ id: string; space_id: string | null; run_id: string; sources: string; question: string }>(app.db,
+    `select q.id, q.space_id, q.run_id, q.sources, q.question from data_queries q where q.at >= ? and q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)
        and not exists(select 1 from distill_leads l where l.kind = 'query' and l.ref_id = q.id)`, from, cutover)) {
-    n += add("query", q.id, q.space_id ?? "personal", json<string[]>(q.sources, [])[0] ?? q.question);
+    const space = lookupSpace(app, q);
+    if (space) n += add("query", q.id, space, json<string[]>(q.sources, [])[0] ?? q.question);
   }
   for (const f of all<{ id: string; space_id: string; topic: string | null }>(app.db,
     `select f.id, s.space_id, f.topic from source_findings f join sources s on s.id = f.source_id where f.kind = 'definition' and f.superseded_at is null and f.retracted = 0 and f.created_at >= ?
@@ -183,18 +195,26 @@ export async function scheduleScout(app: App, at = Date.now(), opts: { only?: st
     for (let i = busy; i < lim.parallel && today < cap && left > 0; i++, today++) {
       const next = () => one<{ id: string; space_id: string; userId: string | null; scope: string | null }>(app.db, `select id,space_id,json_extract(miss,'$.userId') userId,
         (select scope from runs where id=ref_id) scope from distill_leads indexed by distill_leads_open
-        where outcome is null and run_id is null and kind in (select value from json_each(?)) and (? = 'null' or id in (select value from json_each(?))) order by created_at, ref_id limit 1`, kinds, selected, selected);
+        where outcome is null and run_id is null and kind in (select value from json_each(?)) and (? = 'null' or id in (select value from json_each(?)))
+          and exists(select 1 from spaces sp join users u on u.id=sp.owner_id
+            where sp.id=distill_leads.space_id and u.status='active' and u.disabled_at is null)
+        order by created_at, ref_id limit 1`, kinds, selected, selected);
       let first = next();
       while (first && miss && !missReadAccess(app, first.userId!, first.space_id, first.scope).readable) {
         skipUnreadableMissLeads(app, [first.id]);
         first = next();
       }
-      if (!first || await roleBlocked(app, s.role)) break;
+      if (!first) break;
+      const userId = spaceJobUser(app, first.space_id);
+      if (!userId || !can(app, userId, "space.read", first.space_id) || await roleBlocked(app, s.role, userId)) break;
+      if (spaceJobUser(app, first.space_id) !== userId || !can(app, userId, "space.read", first.space_id)) continue;
       const ids = all<{ id: string }>(app.db, `select id from distill_leads where outcome is null and run_id is null and space_id = ?
         and kind in (select value from json_each(?)) and (? = 'null' or id in (select value from json_each(?)))
         and (? <> 'miss-scout' or (json_extract(miss,'$.userId') = ? and (select scope from runs where id=ref_id) is ?))
         order by case when kind <> 'miss' then object end, created_at, ref_id limit ?`, first.space_id, kinds, selected, selected, s.kind, first.userId, first.scope, Math.min(lim.batch, left)).map((r) => r.id);
-      const r = createRun(app, { kind: s.kind, spaceId: first.space_id, userId: OWNER, title: s.title(ids.length), input: { leads: ids } });
+      const spaces = miss ? missReadAccess(app, first.userId!, first.space_id, first.scope).readScope : [first.space_id];
+      if (!ids.length || (spaces && !spaces.includes(first.space_id))) continue;
+      const r = createRun(app, { kind: s.kind, spaceId: first.space_id, userId, title: s.title(ids.length), input: { leads: ids, ...(spaces ? { spaces } : {}) } });
       run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
       made.push(r);
       left -= ids.length;
@@ -224,22 +244,37 @@ async function scout(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const ids = (ctx.run.input as { leads?: string[] }).leads ?? [];
-  const leads = all<{ id: string; kind: string; ref_id: string; userId: string; scope: string | null }>(app.db, `select id,kind,ref_id,
+  const leads = all<{ id: string; kind: string; ref_id: string; space_id: string; userId: string; scope: string | null }>(app.db, `select id,kind,ref_id,space_id,
     json_extract(miss,'$.userId') userId,(select scope from runs where id=ref_id) scope from distill_leads
     where id in (select value from json_each(?)) and run_id = ? and outcome is null order by object, created_at`, JSON.stringify(ids), ctx.run.id);
   if (!leads.length) return { quiet: true, summary: "这些线索都已经有结论了" };
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
-  const role = SCOUTS.find((s) => s.kind === ctx.run.kind)!.role;
+  const { role, leads: kinds } = SCOUTS.find((s) => s.kind === ctx.run.kind)!;
   const first = leads[0];
+  if (leads.some(l => l.space_id !== space || !kinds.includes(l.kind) || (ctx.run.kind === "miss-scout" &&
+      (l.kind !== "miss" || l.userId !== first.userId || l.scope !== first.scope))))
+    throw new HttpError(403, "核查线索的空间、提问人或原始范围不一致");
   const access = ctx.run.kind === "miss-scout" ? missReadAccess(app, first.userId, space, first.scope) : { readScope: [space], readable: true };
   // 排批后、模型启动前权限也可能收回；此时正常结案，避免把访问拒绝当 AI 失败重排。
   if (!access.readable) {
     skipUnreadableMissLeads(app, leads.map(l => l.id));
     return { quiet: true, summary: "原提问人已读不到这个空间" };
   }
-  const { readScope } = access;
+  const { userId } = requireSpaceJob(app, ctx.run);
+  const readScope = access.readScope ? runReadScope(app, ctx.run.id, access.readScope) : runSpaceLimit(app, ctx.run.id);
+  for (const lead of leads) {
+    if (lead.kind === "query") {
+      const q = one<{ space_id: string | null; run_id: string }>(app.db, "select space_id,run_id from data_queries where id=?", lead.ref_id);
+      if (q && lookupSpace(app, q) !== space) throw new HttpError(403, "查数记录不属于这次核查的空间");
+    }
+    if (lead.kind !== "file" && lead.kind !== "finding") continue;
+    const source = lead.kind === "file" ? lead.ref_id
+      : one<{ source_id: string }>(app.db, "select source_id from source_findings where id=?", lead.ref_id)?.source_id;
+    if (source && (!one(app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", source, space)
+        || sourceVisible(app, userId, source) !== true)) throw new HttpError(403, "核查材料已移走或不可见");
+  }
   const alsoRead = readScope ?? all<{ id: string }>(app.db, "select id from spaces").map(s => s.id);
-  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: scoutTask(app, space, leads, ctx.run.kind), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
+  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: scoutTask(app, space, leads, ctx.run.kind), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
   const after = all<{ outcome: string | null }>(app.db, "select outcome from distill_leads where id in (select value from json_each(?))", JSON.stringify(ids));
   const count = (o: string) => after.filter((l) => l.outcome === o).length;
   return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), notKnowledge: count("not_knowledge"), nothing: count("nothing"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
@@ -251,16 +286,17 @@ registerHandler("miss-scout", scout);
 // ---------------------------------------------------------------- batches
 
 /** Whether the Wiki writer's AI can take a batch now (quota, breakdown, room): it is not swapped for another. */
-export const writerBlocked = (app: App) => roleBlocked(app, "wiki-writer");
+export const writerBlocked = (app: App, userId?: string) => roleBlocked(app, "wiki-writer", userId);
 
 /** Whether a role's AI can take a run now. */
-export async function roleBlocked(app: App, role: RoleName): Promise<string | null> {
+export async function roleBlocked(app: App, role: RoleName, user?: string): Promise<string | null> {
   try {
     const { resolveRunProfile } = await import("../../kernel/agent/run/runner.ts");
     const { accountFor } = await import("../../kernel/agent/accounts/accounts.ts");
     const { quotaAvoid } = await import("../../kernel/agent/accounts/quota.ts");
     const { downReason, excludedReason, hasRoom } = await import("../../kernel/agent/backends/capacity.ts");
-    const p = accountFor(app, OWNER, resolveRunProfile(app, { actor: { role } }));
+    const userId = user ?? hostAccount(app).userId;
+    const p = accountFor(app, userId, resolveRunProfile(app, { actor: { role }, userId }));
     const quota = quotaAvoid(app, p);
     return excludedReason(app, p) ?? downReason(app, p) ?? (quota ? `额度快用完了（${quota}）` : hasRoom(app, p) ? null : "并行的名额满了");
   } catch (e) {
@@ -286,8 +322,13 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
     .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
     .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at))
     .map(({ key, rs }) => [key, rs] as const);
-  if (!ready.length) return null;
-  const [key, rs] = ready[0];
+  const next = ready.find(([, rows]) => {
+    const space = rows[0].space_id;
+    const userId = spaceJobUser(app, space);
+    return userId && can(app, userId, groupOf(rows[0].kind) === "page" ? "wiki.write" : "space.read", space);
+  });
+  if (!next) return null;
+  const [key, rs] = next;
   const [space, group] = key.split("\u0000");
   // Same topic together, the corrected first in each topic: they are what most needs keeping.
   const sorted = [...rs].sort((a, b) => a.topic.localeCompare(b.topic) || b.corrected - a.corrected || a.created_at.localeCompare(b.created_at));
@@ -308,9 +349,11 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= limits(app).writing.runsPerDay) return scouts;
   const next = nextBatch(app, at);
   if (!next) return scouts;
-  if (await writerBlocked(app)) return scouts;
+  const userId = spaceJobUser(app, next.space);
+  if (!userId || await writerBlocked(app, userId) || userId !== spaceJobUser(app, next.space) ||
+      !can(app, userId, "space.read", next.space)) return scouts;
   const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : next.group === "file" ? "工作文件" : "数据口径";
-  const r = createRun(app, { kind: "distill", spaceId: next.space, userId: OWNER, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
+  const r = createRun(app, { kind: "distill", spaceId: next.space, userId, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
   run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
   return [...scouts, r];
 }
@@ -322,11 +365,23 @@ registerHandler("distill", async (ctx: RunContext) => {
   const list = rowsOf(app, ids).filter((n) => n.status === "pending");
   if (!list.length) return { quiet: true, summary: "这批提名都已经有结论了" };
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
-  const readSpaces = readSpacesFor(app, space, list);
+  const { userId } = requireSpaceJob(app, ctx.run);
+  if (list.some(n => n.space_id !== space || (n.batch_run && n.batch_run !== ctx.run.id)))
+    throw new HttpError(403, "提名已换空间或不属于本批");
+  const readable = (material: NominationRow[]) => {
+    if (requireSpaceJob(app, ctx.run).userId !== userId) throw new HttpError(403, "提名写作账号已变化");
+    if (group === "page") requirePerm(app, userId, "wiki.write", space);
+    const requested = readSpacesFor(app, space, material);
+    const allowed = runReadScope(app, ctx.run.id, requested);
+    if (allowed.length !== requested.length) throw new HttpError(403, "提名的原始材料已不可读");
+    return allowed;
+  };
+  const readSpaces = readable(list);
   const on = (e: { type: string }) => ctx.event(e.type, e);
   let summary = "";
   if (group === "page") {
-    const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
+    const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
+    readable(list);
     summary = r.text.trim();
     // Pages the plan names, each written and checked by the usual writing run, with the nominations settled into it.
     const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string }[] }>(one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}", {}).plan ?? []);
@@ -336,13 +391,14 @@ registerHandler("distill", async (ctx: RunContext) => {
       into.set(slug, [...(into.get(slug) ?? []), n]);
     }
     const briefs = [...plan, ...[...into].filter(([slug]) => !plan.some((p) => p.slug === slug)).map(([slug, ns]) => briefFor(ns[0], slug))].slice(0, limits(app).writing.pagesPerBatch);
-    const written = new Set(all<{ input: string }>(app.db, "select input from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id).map(r => json<{ brief?: { slug?: string } }>(r.input, {}).brief?.slug));
+    const written = new Set(all<{ input: string }>(app.db, "select input from runs where parent_id = ? and space_id=? and user_id=? and kind = 'wiki-write' limit 1000", ctx.run.id, space, userId).map(r => json<{ brief?: { slug?: string } }>(r.input, {}).brief?.slug));
     for (const b of briefs) {
       if (written.has(b.slug)) continue;
       const ns = into.get(b.slug) ?? [];
       const material = ns.length ? ns : list;
-      const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId: OWNER,
-        input: { brief: b, readSpaces: readSpacesFor(app, space, material), distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自回扫和事项收尾的提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
+      const allowed = readable(material);
+      const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,
+        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自回扫和事项收尾的提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
       run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else {
@@ -351,7 +407,8 @@ registerHandler("distill", async (ctx: RunContext) => {
     const task = method ? methodTask(app, space, list) : group === "data" ? dataTask(app, space, list) : group === "file" ? fileTask(app, space, list) : experienceTask(app, space, list);
     const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : files ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
     const scope = method ? { investigationTools: [...tools, "search", "read_source"] } : { denyTools: NO_METHOD_TOOLS };
-    const r = await runRole(app, { role: "wiki-writer", stageKey: "distill/write", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
+    const r = await runRole(app, { role: "wiki-writer", stageKey: "distill/write", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
+    readable(list);
     summary = r.text.trim();
   }
   // What the batch left without a word goes back to wait once more, then to the owner.
@@ -468,5 +525,6 @@ export function backfillRun(app: App, at = Date.now()) {
   if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'outcome-review' and json_extract(input, '$.nominate') is not null and created_at >= ?", since)?.n ?? 0) >= limits(app).backfill.runsPerDay) return null;
   const ids = backfillPending(app);
   if (!ids.length) return null;
-  return createRun(app, { kind: "outcome-review", spaceId: "personal", userId: OWNER, title: `回扫提名（补以前的 ${ids.length} 件）`, input: { nominate: ids } });
+  const { userId, spaceId } = hostAccount(app);
+  return createRun(app, { kind: "outcome-review", userId, spaceId, title: `回扫提名（补以前的 ${ids.length} 件）`, input: { nominate: ids } });
 }
