@@ -3,29 +3,19 @@
 // to the assistant; a Telegram user's id is also their private chat id, which is where notifications go.
 import type { App } from "../../../core/app.ts";
 import { identitiesOf } from "../../../core/users.ts";
-import { truncate } from "../../../core/util.ts";
 import type { Notification } from "../../../kernel/asks/notify.ts";
 import { chunkMessage } from "../../../kernel/channels/common.ts";
 import type { ChannelInstance, ChatAddress, SentRef } from "../../../kernel/channels/contract.ts";
 import { registerChannel } from "../../../kernel/channels/registry.ts";
-import { telegramApi, topicParams, type TelegramApi } from "./api.ts";
+import { editText, telegramApi, TG_MAX, topicParams, type TelegramApi } from "./api.ts";
+import { telegramAsks } from "./asks.ts";
 import { pollTelegram } from "./bot.ts";
 import { keepNoticeRef, noticeRef } from "./refs.ts";
 
 const ID = "telegram";
-/** Under the Bot API's 4,096 characters per message. */
-const MAX = 3900;
+const MAX = TG_MAX;
 
-/** Change a message's text (and its buttons: none unless given). Unchanged text is not an error. */
-export async function editText(api: TelegramApi, ref: SentRef, text: string, markup?: unknown) {
-  try {
-    await api("editMessageText", { chat_id: ref.chatId, message_id: Number(ref.messageId), text: truncate(text, MAX), disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) });
-  } catch (e) {
-    if (!/message is not modified/i.test((e as Error).message)) throw e;
-  }
-}
-
-function telegramInstance(app: App, api: TelegramApi, stop: () => void): ChannelInstance {
+function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
   const cfg = app.config.telegram;
   const send = async (to: ChatAddress, text: string): Promise<SentRef> => {
     const m = (await api("sendMessage", {
@@ -39,7 +29,7 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void): Channel
     provider: "telegram",
     label: "Telegram",
     maxLength: MAX,
-    caps: { edit: true, topics: true },
+    caps: { asks: { forms: false, edit: true }, edit: true, topics: true },
     owner: () => cfg.ownerChatId,
     unboundHint: (senderId) => `这个机器人还没有绑定主人。请在 omem 配置中设置 telegram.ownerChatId 为 ${senderId}，然后重启服务。`,
     send,
@@ -74,7 +64,9 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void): Channel
     },
     stop,
   };
-  return inst;
+  const { asks, onCallback } = telegramAsks(app, inst, api);
+  inst.asks = asks;
+  return { inst, onCallback };
 }
 
 export async function startTelegram(app: App) {
@@ -84,8 +76,8 @@ export async function startTelegram(app: App) {
   const api = telegramApi(token);
   let stopped = false;
   let undo = () => {};
-  const inst = telegramInstance(app, api, () => { stopped = true; undo(); });
+  const { inst, onCallback } = telegramInstance(app, api, () => { stopped = true; undo(); });
   undo = registerChannel(app, inst);
-  void pollTelegram(app, inst, api, async () => {}, () => stopped);
+  void pollTelegram(app, inst, api, onCallback, () => stopped);
   console.log("[omem] Telegram 机器人已启动");
 }
