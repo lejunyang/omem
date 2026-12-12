@@ -221,6 +221,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | GET agents/load | AI | agents.manage → view | 当前负载和近期统计，省略账号额度 |
 | GET plugins、plugins/:id；PUT plugins/:id/settings、plugins/:id/icon | AI | 读仍对登录用户开放，写由 settings.manage → edit | 列表、详情和改图标响应保留展示字段和权限摘要。服务清单和服务命令返回空数组，省略本机目录。插件偏好属于当前用户 |
 | GET lark/bot-check、desktop | 渠道 | settings.manage、desktop.control → view | 机器人的缺失权限及事件。桌面工具返回安装状态 |
+| POST lark/bot-check/:ref/scan | 渠道 | 当前助手的主人 | 成员在账号页更新自己的应用，无需取得渠道管理权。生成扫码链接和保存凭据时都检查归属 |
 | GET lark/captured、lark/wiki-crawls | 知识 | settings.manage → view | 采集会话只列有权查看材料的最近 500 条，返回 chatId、name、spaceId、kind、lastMessageAt。爬取省略入口、错误和队列细节 |
 | GET search/providers | 知识 | settings.manage → view | 提供者标识、名称、插件和延迟 |
 | GET storage、media；POST storage/scan | 知识 | 原路由 settings.manage，处理函数限本人 → view / edit | 扫描时间、数据库与文件分类统计。省略目录、文件明细、日志。媒体返回工具状态和配置 |

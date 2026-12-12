@@ -112,13 +112,18 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   });
   // The bot apps' permissions and event subscriptions (lark-bot-check.ts), and fixing them by scan.
   server.get("/api/lark/bot-check", async req => {
-    const bots = await (await import("../bot/lark-bot-check.ts")).checkLarkBots(app);
-    return { bots: who(req) === OWNER ? bots : bots.map(({ ref, name, scopes, events }) => ({
-      ref, name, scopes: { missing: scopes.missing, unknown: scopes.unknown }, events: { missing: events.missing },
-    })) };
+    const { checkLarkBots, scanTarget } = await import("../bot/lark-bot-check.ts");
+    const userId = who(req);
+    const bots = await checkLarkBots(app);
+    return { bots: bots.map(b => {
+      const { ref, name, scopes, events } = b;
+      const canScan = scanTarget(app, ref, userId) === b.appId;
+      if (userId === OWNER) return { ...b, canScan };
+      return { ref, name, canScan, scopes: { missing: scopes.missing, unknown: scopes.unknown }, events: { missing: events.missing } };
+    }) };
   });
   server.post("/api/lark/bot-check/:ref/scan", async (req) => {
     const ref = q(z.object({ ref: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/) }), req.params).ref;
-    return (await import("../bot/lark-bot-check.ts")).updateLarkBotByScan(app, ref);
+    return (await import("../bot/lark-bot-check.ts")).updateLarkBotByScan(app, ref, who(req));
   });
 }

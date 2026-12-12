@@ -136,7 +136,6 @@ export const ownerControls: Record<string, string[]> = {
   "auth": [
     "PUT /api/auth/providers/:id/app",
     "POST /api/lark/user-permissions",
-    "POST /api/lark/bot-check/:ref/scan",
   ],
   "node": [
     "GET /api/diag",

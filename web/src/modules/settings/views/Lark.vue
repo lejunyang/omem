@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { get, post } from "../../../api";
+import { get } from "../../../api";
+import LarkBotScan from "../components/LarkBotScan.vue";
 import { state, toast } from "../../../store";
 import { useSettings } from "../lib/ctx";
 import AssistantsSettings from "../components/AssistantsSettings.vue";
@@ -30,20 +31,20 @@ const webBase = computed(() => String(config.value?.webUrl ?? "").replace(/\/+$/
 type BotEvent = { name: string; label: string; optional?: boolean };
 type BotCheck = {
   ref: string;
-  appId: string;
+  canScan: boolean;
+  appId?: string;
   name?: string;
   error?: string;
   scopes: { missing: string[]; unknown: boolean; link: string | null };
   members?: { missing: string[]; features: string[]; link: string | null };
   docs?: { missing: string[]; link: string | null };
   doubao?: { missing: string[]; optional: string[]; link: string | null; authorized: boolean };
-  events: { subscribed: string[] | null; missing: BotEvent[]; unpublished: string[]; mode: string | null; link: string };
-  callbacks: { subscribed: string[] | null; missing: { name: string; label: string }[] };
+  events: { subscribed: string[] | null; missing: BotEvent[]; unpublished?: string[]; mode: string | null; link: string };
+  callbacks?: { subscribed: string[] | null; missing: { name: string; label: string }[] };
   reactionsQuiet: { days: number; botMessages: number; reactions: number; everReceived: boolean; quiet: boolean };
 };
 const botCheck = ref<BotCheck[] | null>(null);
 const botChecking = ref(false);
-const scanLinks = ref<Record<string, string>>({});
 async function checkBots() {
   botChecking.value = true;
   try {
@@ -52,21 +53,6 @@ async function checkBots() {
     toast((e as Error).message, "error");
   } finally {
     botChecking.value = false;
-  }
-}
-async function scanBot(ref_: string) {
-  try {
-    const r = await post<{ url?: string; error?: string }>(`/api/lark/bot-check/${ref_}/scan`, {});
-    if (r.url) {
-      // The link is shown only when the browser blocked the new tab.
-      const opened = window.open(r.url, "_blank");
-      if (opened) {
-        opened.opener = null;
-        toast("在打开的页面里用飞书扫码确认，确认后会收到通知", "ok");
-      } else scanLinks.value = { ...scanLinks.value, [ref_]: r.url };
-    } else toast(r.error ?? "没有拿到扫码链接", "error");
-  } catch (e) {
-    toast((e as Error).message, "error");
   }
 }
 const required = (b: BotCheck) => b.events.missing.filter((e) => !e.optional);
@@ -104,12 +90,13 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
     </SetCard>
 
     <SetCard v-if="config.lark.appId" id="set-lark-check" title="机器人权限与事件">
-      <template #help>omem 用到的应用权限（机器人的、成员连接飞书的）、事件订阅和卡片回调。缺什么都点“扫码更新”，在飞书里确认后一次补齐；之后在开发者后台发布新版本才生效，再点“检查”看结果。在后台手动加的权限同样要发布新版本才算开通。</template>
+      <template #help>omem 用到的应用权限（机器人的、成员连接飞书的）、事件订阅和卡片回调。主机器人由实例主人扫码更新。成员的助手由成员在账号页扫码。之后在开发者后台发布新版本才生效，再点“检查”看结果。在后台手动加的权限同样要发布新版本才算开通。</template>
       <template #aside><button class="btn sm" :disabled="botChecking" @click="checkBots">{{ botChecking ? "检查中…" : "检查" }}</button></template>
       <div v-for="b in botCheck ?? []" :key="b.ref" class="set-pad bot">
         <div class="row wrap">
           <strong>{{ b.name ?? b.ref }}</strong><span class="muted small mono">{{ b.appId }}</span><span class="spacer" />
-          <button class="btn sm" @click="scanBot(b.ref)">扫码更新</button>
+          <LarkBotScan v-if="b.canScan" :bot-ref="b.ref" />
+          <span v-else class="muted small">由助手的主人扫码更新</span>
         </div>
         <p v-if="b.error" class="small warn-text">{{ b.error }}</p>
         <dl class="checks small">
@@ -151,14 +138,13 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
             <template v-else-if="required(b).length">缺 {{ required(b).map((e) => e.label).join("、") }}<div class="muted mono break">{{ required(b).map((e) => e.name).join("、") }}</div></template>
             <span v-else class="badge accent">已订阅</span>
             <span v-if="b.events.subscribed !== null && optional(b).length" class="muted">（可选，未订阅：{{ optional(b).map((e) => e.label).join("、") }}）</span>
-            <div v-if="b.events.unpublished.length" class="warn-text">已订阅但线上版本还没有：{{ b.events.unpublished.join("、") }}，发布新版本后生效</div>
+            <div v-if="b.events.unpublished?.length" class="warn-text">已订阅但线上版本还没有：{{ b.events.unpublished.join("、") }}，发布新版本后生效</div>
           </dd>
-          <template v-if="b.callbacks.missing.length">
+          <template v-if="b.callbacks?.missing.length">
             <dt>卡片回调</dt>
             <dd class="warn-text">未订阅：{{ b.callbacks.missing.map((c) => `${c.label}（${c.name}）`).join("、") }}</dd>
           </template>
         </dl>
-        <a v-if="scanLinks[b.ref]" class="small" :href="scanLinks[b.ref]" target="_blank" rel="noopener">浏览器拦下了扫码页面，点这里打开（确认后会收到通知）</a>
       </div>
     </SetCard>
 

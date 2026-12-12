@@ -337,6 +337,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/replays": cap("settings.assistant.view"),
   "PUT /api/schedules/:id": cap("settings.assistant.edit"),
   "GET /api/lark/bot-check": cap("settings.channels.view"),
+  "POST /api/lark/bot-check/:ref/scan": "self",
   "GET /api/lark/captured": cap("settings.knowledge.view"),
   "GET /api/lark/wiki-crawls": cap("settings.knowledge.view"),
   "GET /api/search/providers": cap("settings.knowledge.view"),
