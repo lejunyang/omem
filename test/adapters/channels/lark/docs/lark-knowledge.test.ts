@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../../../src/agents/tools.ts";
 import { createRun, listRuns } from "../../../../../src/kernel/agent/run/runs.ts";
@@ -80,9 +81,11 @@ const docs = (prefix: string, space: string, n: number, extra: Record<string, No
 });
 
 beforeEach(() => setKbThrottleForTests(0));
-afterEach(() => {
+afterEach(async () => {
   setLarkCliForTests(null);
   resetLarkAuthForTests();
+  // Give the worker a chance to report results between synchronous database fixtures.
+  await setImmediate();
 });
 
 const scout = (app: ReturnType<typeof testApp>, kbIds: string[], spaces: string[] | null = null): ToolContext => {
