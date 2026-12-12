@@ -95,7 +95,10 @@ const compiled = RULES.flatMap(([layer, module, patterns]) => patterns.split(/\s
 /** The layer and module of a file under src/, or null when nothing claims it. */
 export function placeOf(file: string): Place | null {
   // The target layout names its own place.
-  const m = /^src\/(kernel|context|loops)\/([^/]+)\//.exec(file) ?? /^src\/(adapters)\/([^/]+\/[^/]+)\//.exec(file);
+  // Channels and backends have a provider name. Standalone adapters keep the same
+  // module at every depth, including their tools/ and http/ subdirectories.
+  const m = /^src\/(kernel|context|loops)\/([^/]+)\//.exec(file)
+    ?? /^src\/(adapters)\/(remote|web-search|[^/]+\/[^/]+)\//.exec(file);
   if (m) return { layer: m[1] as Layer, module: m[2] };
   if (file.startsWith("src/app/")) return { layer: "app", module: "app" };
   const r = compiled.find((c) => c.re.test(file));
