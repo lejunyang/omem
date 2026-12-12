@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
-import { OWNER, scopeFor, userName } from "../../../core/users.ts";
+import { OWNER, userName } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { ruleVisible, ruleSummary } from "../visibility.ts";
+import { ruleScope, ruleVisible, ruleSummary } from "../visibility.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -20,11 +20,11 @@ export function registerListRulesTool() {
       // Which spaces' rules: this conversation's (and global ones), one named space, or every space this run reads.
       const one = a.space && a.space !== "all" ? space(ctx, a.space) : null;
       const inScope = (r: { spaceId?: string }) => (a.space === "all" ? !r.spaceId || canRead(ctx, r.spaceId) : one ? r.spaceId === one : !r.spaceId || r.spaceId === ctx.spaceId);
-      // Anyone but the owner sees only rules of spaces they can open whose conditions name nothing outside them.
-      const mine = ctx.userId !== OWNER ? new Set(scopeFor(ctx.app, ctx.userId, ctx.spaces)) : null;
-      if (mine && !can(ctx.app, ctx.userId, "rules.edit"))
+      // A global rule may still name a private space inside a condition.
+      const mine = ruleScope(ctx.app, ctx.userId, ctx.spaces);
+      if (!can(ctx.app, ctx.userId, "rules.edit"))
         return JSON.stringify(listRules(ctx.app).filter(r => !r.temporary && inScope(r) && ruleVisible(r, mine)).map(ruleSummary));
-      const rules = listRules(ctx.app).filter(r => inScope(r) && (!mine || ruleVisible(r, mine)));
+      const rules = listRules(ctx.app).filter(r => inScope(r) && ruleVisible(r, mine));
       const where = (id?: string) => (id ? `空间 ${findSpace(ctx.app, id)?.name ?? id}（${id}）` : "全局");
       return rules.length
         ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  ${where(r.spaceId)} · 触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`).join("\n")

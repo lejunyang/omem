@@ -53,7 +53,7 @@ describe("meetings the owner joins", () => {
     const stored = one<{ plan: string }>(app.db, "select plan from lark_meetings where meeting_id = 'sized'")!;
     expect(JSON.parse(stored.plan)).toMatchObject({ confirm: shouldAsk, confirmationReason: expect.stringContaining(shouldAsk ? "先发卡片" : "直接拉") });
     expect(listFirings(app, rule.id)[0].results[0].detail).toContain(shouldAsk ? "满足确认条件" : "不满足确认条件");
-    const preview = await testRule(app, rule);
+    const preview = await testRule(app, "owner", rule);
     expect(preview.matches).toHaveLength(1);
     expect(preview.matches[0]).toMatchObject({ sender: `在会 ${count} 人`, action: expect.stringContaining(shouldAsk ? "先发卡片" : "直接拉") });
     // Trying the rule never sends a card or joins a meeting.
@@ -79,7 +79,7 @@ describe("meetings the owner joins", () => {
     expect(calls).toEqual([]);
     expect(cards).toHaveLength(1);
     expect(JSON.stringify(cards[0])).toContain("在会人数未知");
-    const preview = await testRule(app, rule);
+    const preview = await testRule(app, "owner", rule);
     expect(preview.matches[0]).toMatchObject({ sender: "在会人数未知", action: expect.stringContaining("在会人数未知，先发卡片") });
     const e: RuleEvent = { key: "u", kind: "meeting", at: "", via: "test", meeting: { id: "unknown", title: "评审", participants: [], participantCount: null } };
     expect(await evaluate({ field: "meeting.participantCount", op: "lte", value: "29" }, eventReader(e))).toBe(false);
@@ -362,7 +362,7 @@ describe("meetings started in a group", () => {
     expect(bot.joins()).toHaveLength(1);
     expect(all(app.db, "select meeting_id from lark_meetings")).toHaveLength(1);
     // Trying the rules: the group rule sees it, the owner's-meetings rule (no group) does too now that the owner is in.
-    expect((await testRule(app, groups)).matches[0].chat).toContain("项目 A 群");
+    expect((await testRule(app, "owner", groups)).matches[0].chat).toContain("项目 A 群");
   });
 
   it("without the id from the number: keyed by the number, asked on a card, and renamed once the bot's join says the id", async () => {

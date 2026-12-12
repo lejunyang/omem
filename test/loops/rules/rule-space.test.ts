@@ -5,7 +5,7 @@ import { addMessage, createThread } from "../../../src/kernel/agent/session/thre
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, personalSpaceId, scopeFor } from "../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, linkIdentity, personalSpaceId, scopeFor } from "../../../src/core/users.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { getRule, listRules, saveRule } from "../../../src/loops/rules/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -113,6 +113,23 @@ describe("成员让助手建规则", () => {
     expect(getRule(app, rule.id).enabled).toBe(false);
   });
 
+  it("系统主人不能查看个人空间时，收不到启用卡，旧卡也不能用", async () => {
+    const app = fixture();
+    const { ctx, home } = memberTurn(app);
+    const create = (name: string) => callTool(ctx, "save_rule", { description: "退款时通知", name, space: home, enabled: true, rule: notice });
+    const first = await create("个人提醒");
+    expect(first.isError, first.text).toBe(false);
+    const [ask] = listAsks(app, { runId: ctx.runId! });
+    expect(ask).toMatchObject({ userId: "owner", handler: "rule-enable" });
+    app.config.members.ownerSeesPersonal = false;
+    await expect(answerAsk(app, ask.id, { choice: 0, by: "owner" })).rejects.toThrow("不能访问");
+    const next = await create("另一条提醒");
+    expect(next.isError, next.text).toBe(false);
+    expect(next.text).toContain("规则保持停用");
+    expect(listAsks(app, { runId: ctx.runId! }).map(a => a.id)).toEqual([ask.id]);
+    expect(listRules(app).filter(r => r.spaceId === home).map(r => r.enabled)).toEqual([false, false]);
+  });
+
   it("成员不能把规则放进他访问不到的空间", async () => {
     const app = fixture();
     const { ctx } = memberTurn(app);
@@ -167,7 +184,39 @@ describe("成员让助手建规则", () => {
   });
 });
 
+const spaceCondition = (space: string) => ({
+  ...notice, trigger: { event: "omem", omemTypes: ["run.done"] },
+  conditions: { any: [{ not: { field: "omem.space", op: "in", value: [space] } }] },
+});
+
 describe("列规则和网页保存", () => {
+  it("关掉查看成员个人空间后，原工具上下文也不能列出或改写涉及该空间的规则", async () => {
+    const app = fixture();
+    const person = createUser(app, { id: "reader", name: "小林" });
+    const hidden = saveRule(app, { ...spaceCondition(personalSpaceId(person.id)), name: "个人提醒", description: "跟进" } as never);
+    const visible = saveRule(app, { ...spaceCondition("project-a"), name: "项目提醒", description: "跟进" } as never);
+    const ctx = ownerTurn(app);
+    expect((await callTool(ctx, "list_rules", { space: "all" })).text).toContain(hidden.id);
+    app.config.members.ownerSeesPersonal = false;
+    const list = (await callTool(ctx, "list_rules", { space: "all" })).text;
+    expect(list).toContain(visible.id);
+    expect(list).not.toContain(hidden.id);
+    const change = await callTool(ctx, "save_rule", { id: hidden.id, name: "改名", description: "更新", rule: notice });
+    expect(change.isError).toBe(true);
+    expect(getRule(app, hidden.id).name).toBe("个人提醒");
+  });
+
+  it("查看和保存都按本次运行范围检查嵌套条件", async () => {
+    const app = fixture();
+    const outside = spaceCondition("project-b");
+    const other = saveRule(app, { ...outside, name: "其他项目", description: "跟进" } as never);
+    const ctx = ownerTurn(app, { spaceId: "project-a", spaces: ["project-a"] });
+    expect((await callTool(ctx, "list_rules", { space: "all" })).text).not.toContain(other.id);
+    const out = await callTool(ctx, "save_rule", { name: "新提醒", description: "跟进", rule: outside });
+    expect(out.isError).toBe(true);
+    expect(listRules(app).some(r => r.name === "新提醒")).toBe(false);
+  });
+
   it("list_rules：不给 space 只列当前空间和全局的；给空间或 all 能找到别的空间里的规则，带所在空间", async () => {
     const app = fixture();
     const inA = saveRule(app, { name: "退款改造的提醒", description: "a", ...notice, spaceId: "project-a" } as never);
@@ -199,6 +248,32 @@ describe("列规则和网页保存", () => {
     expect((await callTool(ctx, "list_rules", { space: "project-b" })).isError).toBe(true);
   });
 
+  it("成员试用规则只抽查自己的会话，从可读时间开始", async () => {
+    const app = fixture();
+    const { id } = memberTurn(app);
+    linkIdentity(app, id, "lark", "ou_reader");
+    const headers = { authorization: `Bearer ${createApiToken(app, id, "test")}` };
+    const at = Date.now() - 10_000;
+    run(app.db, "insert into lark_chat_members(chat_id,user_id,since_ms,listed_at) values(?,?,?,?)", "oc_group", id, at, new Date().toISOString());
+    const message = (mid: string, chat: string, time: number) =>
+      run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,resources,reactions,mentions) values(?,?,?,?,?,?,?,?,?,?)",
+        mid, chat, "小林", "app", "text", "退款", time, "{}", "[]", "[]");
+    message("om_earlier", "oc_group", at - 1);
+    message("om_allowed", "oc_group", at);
+    message("om_elsewhere", "oc_other", at + 1);
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const sample = async (chatId?: string) => (await server.inject({ method: "POST", url: "/api/rules/test", headers,
+        payload: { chatId, rule: { name: "测试", description: "提醒", ...notice } } })).json();
+      expect(await sample()).toMatchObject({ checked: 1, matches: [{ messageId: "om_allowed" }] });
+      expect(await sample("oc_other")).toMatchObject({ checked: 0, matches: [] });
+      run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", "oc_group", id);
+      expect(await sample("oc_group")).toMatchObject({ checked: 0, matches: [] });
+    } finally {
+      await server.close();
+    }
+  });
+
   it("成员经网页保存规则：放不进他不在的空间，也改不了那里的规则", async () => {
     const app = fixture();
     const { id } = memberTurn(app);
@@ -212,9 +287,21 @@ describe("列规则和网页保存", () => {
       const hidden = await server.inject({ method: "PUT", url: `/api/rules/${inB.id}`, headers, payload: { ...payload, spaceId: "project-a" } });
       expect(hidden.statusCode).toBe(404);
       expect(getRule(app, inB.id)).toMatchObject({ spaceId: "project-b", name: "示例商城的提醒" });
+      const disguised = await server.inject({ method: "POST", url: "/api/rules", headers, payload: { ...payload, id: inB.id, spaceId: "project-a" } });
+      expect(disguised.statusCode).toBe(404);
+      const scoped = await server.inject({ method: "POST", url: "/api/rules", headers,
+        payload: { ...payload, ...spaceCondition("project-b"), spaceId: "project-a" } });
+      expect(scoped.statusCode).toBe(403);
+      const crossSpace = await server.inject({ method: "POST", url: "/api/rules", headers,
+        payload: { ...payload, spaceId: "project-a", actions: [{ type: "agent", space: "project-b" }] } });
+      expect(crossSpace.statusCode).toBe(403);
+      const removed = await server.inject({ method: "DELETE", url: `/api/rules/${inB.id}`, headers });
+      expect(removed.statusCode).toBe(404);
+      expect(getRule(app, inB.id).spaceId).toBe("project-b");
       const inside = await server.inject({ method: "POST", url: "/api/rules", headers, payload: { ...payload, spaceId: "project-a" } });
       expect(inside.statusCode).toBe(200);
       expect(inside.json()).toMatchObject({ spaceId: "project-a", enabled: false });
+      expect((await server.inject({ method: "DELETE", url: `/api/rules/${inside.json().id}`, headers })).statusCode).toBe(200);
     } finally {
       await server.close();
     }
