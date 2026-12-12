@@ -303,7 +303,7 @@ type InjectionPredicate<I extends InjectionInput> = (input: I) => boolean;
 
 声明登记允许早于实现绑定。C0 提供 sealContextBindings，J0 在 context-code 先登记声明、再加载所有提供方绑定，最后调用一次 seal；App/工具入口完成这条链后才可运行注入。seal 检查每个注入 ID 的 renderer、每个 condition.predicate ID 均已绑定，inputName 一致，environment/cold 不绑定异步实现；缺失、重复或不匹配直接报错。host/sync 只重算有效集合，不重新绑定。C0 测 seal 前后与未绑定 ID，J0 从正式入口验证 seal 已执行。
 
-input 第一版只保留 beneficiary（运行归属）和旧 renderer 实际需要的输入，不加任何缺省“主人”。identity/payer 等第 3 期定稿且有 renderer 使用时再加；writable 只供 prepare 的 trimTools 裁剪工具，留在 prepare 自己的参数中，不进入注入端口。依据：`src/kernel/agent/run/prepare.ts` 的 `prepareRun`（约 275–306）。
+公共 input 只保留 beneficiary（运行归属）和共享输入，不加缺省“主人”；旧 renderer 的其他输入放在提供方 payload。identity/payer 等第 3 期定稿且有 renderer 使用时再加。writable 同时用于 trimTools 的工具裁剪和 issueToolToken 的写空间限制，继续留在 prepare 的参数/局部状态中，两处传递均保留，不进入 InjectionInput。依据：`src/kernel/agent/run/prepare.ts` 的 `prepareRun`（303 行计算 writable、306 行传给 trimTools、466 行传给 issueToolToken）。
 
 InjectionInput 只是公共基类。每个槽/提供方扩展它，调用点按声明的 input 名字显式传 payload，不能把它强转成只有公共字段的对象。focus、thread 去重、replay view、工作仓库等专有类型留在原入口或提供方；声明登记表不依赖 App 实现，`App` 只作为端口的类型导入。
 
