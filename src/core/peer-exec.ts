@@ -12,6 +12,7 @@ import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "./sche
 import { REPLAY_AXES, roleNames } from "./config.ts";
 import { desktopControl } from "./tools.ts";
 import { HttpError } from "./util.ts";
+import { OWNER } from "./users.ts";
 import { memoryHistory, memoryNow } from "./memory-watch.ts";
 import { loopStats, timed } from "./loop-monitor.ts";
 import { vectorIndex } from "../search/vectors.ts";
@@ -863,16 +864,15 @@ export const peerCommands: Record<string, Command> = {
       return { ok: true, output: tail, restarting: a.restart };
     },
   },
-  // Re-sync a repository/directory space (checks out submodules of omem's own clones first).
   syncSpace: {
     description: "立即同步一个关联目录的空间（会先拉取 omem 克隆仓库的子模块，可能很久）",
     schema: z.object({ space: z.string() }),
-    run: async (app, a) => {
+    run: async (app, a, caller) => {
       const { scheduleSpaceSync } = await import("../agents/jobs.ts");
       const { getSpace } = await import("./spaces.ts");
       const s = getSpace(app, a.space);
       if (!s.rootPath) throw new HttpError(400, "这个空间没有关联目录");
-      const run = scheduleSpaceSync(app, s.id);
+      const run = scheduleSpaceSync(app, s.id, caller?.user ?? OWNER);
       return { runId: run.id, title: run.title };
     },
   },

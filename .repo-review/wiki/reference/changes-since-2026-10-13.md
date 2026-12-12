@@ -35,7 +35,7 @@ updated: 2026-12-12
 - **依赖方向**（`scripts/structure-layers.ts`、`test/structure/layers.test.ts`）：`RULES` 给 `src` 下每个文件定层和模块；下层引入上层、环节之间或适配之间直接引入，按模块对计数，只减不增。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`，没有归属的文件报错。
 - **体量和写死的东西**（`scripts/structure-inventory.ts`、`test/structure/inventory.test.ts`）：目录直接文件数上限 25、源文件上限 800 行、`OWNER` 标识符总数、渠道之外引入渠道实现的文件清单，都带基线。
 - **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。
-- **成员发起的运行归谁？** 单页写作、手动巡检和整理记忆按请求人归属，`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
+- **成员发起的运行归谁？** 单页写作、手动巡检、整理记忆和同步目录按请求人归属。切分支和换目录会先检查能否编辑材料，同步后的巡检另查 Wiki 写入权（`test/kernel/space-sync-identities.test.ts`）。`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
 - **谁能把角色和档案交给模型？** 合并内置角色和复盘档案都会读到私有内容。只有本人能发起，执行前还要核对运行归属。命令行和网页共用合并任务，通知带运行 ID。验收见 `test/context/profiles/private-jobs.test.ts`。
 - **“本人”的盘点** 见 `docs/v2/restructure/owner.md`，包括显式 `OWNER` 的分类和只给本人的 262 条接口规则。搬迁后用 `node scripts/restructure/identity-inventory.ts` 按语句匹配原复核记录，同时查找 SQL、权限函数、个人空间和运行参数里的隐式身份。结果和待复核项见 `docs/v2/restructure/identity.md`。
 - **工具可以写在模块里了**：登记表在 `src/kernel/tools/registry.ts`（`def`、`tools`、`Tool`），空间范围函数在 `src/kernel/tools/scope.ts`；设计模块的 `uidesign_*`、`figma_canvas_*` 共 20 个工具搬到 `src/uidesign/tools/`，行为不变。新工具写在所属模块的 `tools/` 下；旧工具用 `scripts/restructure/move-tools.ts` 搬。`OWNER` 的守卫改成只数使用处，拆文件不影响它。

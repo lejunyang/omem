@@ -12,7 +12,7 @@ import { labelOutcomes, outcomeLine, outcomeStats } from "../core/notify-outcome
 import { activeUser, canWrite, listUsers, nameForOthers, OWNER, personalSpaceId, scopeFor, userName } from "../core/users.ts";
 import { firedBySchedule } from "../core/run-trigger.ts";
 import { noteReviewCandidates, NOTE_LABELS } from "../sources/attention.ts";
-import { can } from "../auth/permissions.ts";
+import { can, requirePerm } from "../auth/permissions.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../sources/archive.ts";
 import { memberOfSpace, teamSpacesFor } from "../sources/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../sources/chat-copies.ts";
@@ -1565,7 +1565,7 @@ function sourceMap(app: App, spaceId: string, maxLines = 120) {
 registerHandler("wiki-plan", async (ctx) => {
   const spaceId = ctx.run.spaceId!;
   const { focus, autoWrite = true, readSpaces, sourceIds } = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[] };
-  const userId = one<{ user_id: string | null }>(ctx.app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? OWNER;
+  const userId = runUser(ctx.app, ctx.run.id);
   if (!can(ctx.app, userId, "wiki.write", spaceId)) throw new Error("无权写入目标空间的 Wiki");
   const allowed = scopeFor(ctx.app, userId, null);
   const sources = (readSpaces ?? [spaceId]).filter(id => !allowed || allowed.includes(id));
@@ -1645,6 +1645,7 @@ export function staleBrief(app: App, pageId: string, uris: string) {
 
 registerHandler("wiki-lint", async (ctx) => {
   const spaceId = ctx.run.spaceId!;
+  requirePerm(ctx.app, runUser(ctx.app, ctx.run.id), "wiki.write", spaceId);
   syncWiki(ctx.app, spaceId);
   // An automatic check names the pages it chose (a batch); a manual one looks at all of them.
   const { pages, recheck: requested } = ctx.run.input as { pages?: string[]; recheck?: { page: string; note: string }[] };
@@ -1708,21 +1709,19 @@ registerHandler("wiki-organize", async (ctx) => {
 // --------------------------------------------------------------------- sync
 
 registerHandler("sync", async (ctx) => {
-  const spaceId = ctx.run.spaceId!;
+  const spaceId = ctx.run.spaceId!, userId = runUser(ctx.app, ctx.run.id);
+  requirePerm(ctx.app, userId, "sources.edit", spaceId);
   const sub = await syncSubmodules(ctx.app, spaceId, (text) => ctx.event("status", { text }));
-  const report = await syncDirectorySpace(ctx.app, spaceId, (done, total) => ctx.event("status", { text: `同步 ${done}/${total}` }), runUser(ctx.app, ctx.run.id));
+  requirePerm(ctx.app, userId, "sources.edit", spaceId);
+  const report = await syncDirectorySpace(ctx.app, spaceId, (done, total) => ctx.event("status", { text: `同步 ${done}/${total}` }), userId);
   ctx.event("status", { text: `新增 ${report.created}，更新 ${report.updated}，移除 ${report.removed}，未变 ${report.unchanged}` });
   const space = getSpace(ctx.app, spaceId);
-  if ((report.updated || report.removed) && listPages(ctx.app, spaceId).length && space.settings.autoLint !== false && stalePages(ctx.app, spaceId).length)
+  if ((report.updated || report.removed) && space.settings.autoLint !== false && can(ctx.app, userId, "wiki.write", spaceId) && listPages(ctx.app, spaceId).length && stalePages(ctx.app, spaceId).length)
     createRun(ctx.app, { kind: "wiki-lint", spaceId, title: "检查受影响页面", parentId: ctx.run.id });
   return { created: report.created, updated: report.updated, removed: report.removed, unchanged: report.unchanged, skipped: report.skipped.length, ...(sub ? { submodules: sub } : {}) };
 });
 
-/**
- * Before indexing a repository space: check out its submodules when omem cloned it, and keep
- * their state on the space (settings.submodules) so the assistant and the web page can say
- * which ones are indexed and why others are not.
- */
+/** Check out submodules of managed clones before indexing. Keep their status on the space for the assistant and web page. */
 export async function syncSubmodules(app: App, spaceId: string, onProgress?: (text: string) => void) {
   const s = getSpace(app, spaceId);
   if (!s.rootPath) return null;
@@ -2147,10 +2146,11 @@ import "./review-chain.ts";
 // Owner questions of task-driven delegations are answered through cards too.
 import "./code-loop.ts";
 
-export function scheduleSpaceSync(app: App, spaceId: string) {
+export function scheduleSpaceSync(app: App, spaceId: string, userId: string) {
+  requirePerm(app, userId, "sources.edit", spaceId);
   const s = getSpace(app, spaceId);
   updateSpace(app, spaceId, { settings: { ...s.settings, syncRequestedAt: now() } });
-  return createRun(app, { kind: "sync", spaceId, title: `同步 ${s.name}` });
+  return createRun(app, { kind: "sync", spaceId, userId, title: `同步 ${s.name}` });
 }
 
 // A rule that waits to see whether anyone responds: its time is up (rules/engine.ts).
