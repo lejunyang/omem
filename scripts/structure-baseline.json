@@ -53,8 +53,6 @@
     "src/core/peer-exec.ts": 896,
     "src/core/sql-dialect/index.ts": 1026,
     "src/evals/run.ts": 811,
-    "src/loops/flows/engine.ts": 1973,
-    "src/loops/flows/follow/index.ts": 959,
     "src/loops/uidesign/comment-overlay.ts": 910,
     "src/loops/uidesign/protos/index.ts": 1095,
     "src/mentions/mentions.ts": 916,
@@ -90,7 +88,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 287
+    "files": 288
   },
   "channelImports": [
     "src/agents/assistants.ts",
