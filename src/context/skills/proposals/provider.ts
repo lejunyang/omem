@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import type { App } from "../../../core/app.ts";
-import { all, one, type SqlParams } from "../../../core/db.ts";
+import { all, one } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
@@ -17,12 +17,6 @@ type Row = {
   review_id: string | null; review_context: string | null;
 };
 type Review = { shareProposal: string; shareVersion: string; answerPolicy: { users: string[] } };
-
-// Join the pending credentials in the same bounded read; the parsed id remains authoritative.
-const selectShare = `select p.id,p.title,p.body,p.status,p.run_id,p.created_at,p.resolved_at,p.resolved_by,
-  a.id as review_id,a.context as review_context from profile_proposals p left join asks a
-  on a.status='pending' and replace(a.context,' ','') like '%"shareProposal":"' || p.id || '"%'
-  where p.target='assistant' and p.kind='share'`;
 
 function reviewOf(row: Row) {
   const context = row.review_context ? JSON.parse(row.review_context) as Review : null;
@@ -57,7 +51,10 @@ function adapt(row: Row, s: SkillShare, caller: ProposalCaller): Proposal {
 }
 
 function readRow(app: App, id: string, caller: ProposalCaller) {
-  const row = one<Row>(app.db, `${selectShare} and p.id=?`, id);
+  const row = one<Row>(app.db, `select p.id,p.title,p.body,p.status,p.run_id,p.created_at,p.resolved_at,p.resolved_by,
+    a.id as review_id,a.context as review_context from profile_proposals p left join asks a
+    on a.status='pending' and replace(a.context,' ','') like '%"shareProposal":"' || p.id || '"%'
+    where p.kind='share' and p.id=?`, id);
   if (!row) throw new HttpError(404, "没有这份技能分享提议");
   const share = shareSchema.parse(JSON.parse(row.body));
   if (!visibility(app, caller)(row, share)) throw new HttpError(403, "你不能查看这份技能分享提议");
@@ -74,19 +71,20 @@ function current(app: App, proposal: Proposal, caller: ProposalCaller) {
 }
 
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
-  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 200) throw new HttpError(400, "提议每页条数须为 1–200");
+  // Merged lists request one extra entry beyond their public limit of 200.
+  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 201) throw new HttpError(400, "提议提供方每批条数须为 1–201");
   if (query.kind && query.kind !== "skill.share") return { entries: [], next: null };
   const visible = visibility(app, caller), entries: Proposal[] = [];
   let cursor = query.cursor ? decodeProposalCursor(query.cursor) : null;
   for (;;) {
-    const where: string[] = [], params: SqlParams = [];
-    if (query.state) { where.push("p.status=?"); params.push(query.state); }
-    if (cursor) {
-      where.push("(p.created_at < ? or (p.created_at = ? and (? < 'skill.share' or (? = 'skill.share' and p.id > ?))))");
-      params.push(cursor.createdAt, cursor.createdAt, cursor.kind, cursor.kind, cursor.id);
-    }
-    const rows = all<Row>(app.db, `${selectShare}${where.length ? ` and ${where.join(" and ")}` : ""}
-      order by p.created_at desc,p.id limit 200`, ...params);
+    // Fixed SQL keeps the original-table adapter portable; credentials are read with each batch.
+    const rows = all<Row>(app.db, `select p.id,p.title,p.body,p.status,p.run_id,p.created_at,p.resolved_at,p.resolved_by,
+      a.id as review_id,a.context as review_context from profile_proposals p left join asks a
+      on a.status='pending' and replace(a.context,' ','') like '%"shareProposal":"' || p.id || '"%'
+      where p.kind='share' and (? is null or p.status=?)
+      and (? is null or p.created_at < ? or (p.created_at=? and (? < 'skill.share' or (?='skill.share' and p.id > ?))))
+      order by p.created_at desc,p.id limit 200`, query.state ?? null, query.state ?? null,
+    cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.kind ?? null, cursor?.kind ?? null, cursor?.id ?? null);
     for (const row of rows) {
       const share = shareSchema.parse(JSON.parse(row.body));
       if (!visible(row, share)) continue;
