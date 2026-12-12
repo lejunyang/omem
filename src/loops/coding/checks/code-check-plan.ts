@@ -4,7 +4,7 @@ import { HttpError, truncate } from "../../../core/util.ts";
 import { repositoryCommand, worktreesOf, type Check } from "../code.ts";
 import { checkCommandOf, checkHistoryOf as history, requireCheckEvidence, type CheckEvidence as Evidence } from "./code-check-state.ts";
 import { gitDirOf, listTasks, retryTask, taskLabel, workRootOf } from "../tasks/code-tasks.ts";
-import { getRun, setRunOutput, type Run } from "../../../agents/runs.ts";
+import { getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { workDirOf } from "../branch/workspaces.ts";
 
 export type RepositoryCheckChoice = { space: string; mode: "full" | "focused" | "skip"; commands?: string[]; covers?: string[]; reruns_failure?: boolean; reason: string };

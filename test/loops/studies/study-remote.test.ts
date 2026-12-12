@@ -18,11 +18,11 @@ import { advance, flowReminders, startFlow, stopFlow } from "../../../src/loops/
 import { getStage, itemFlow } from "../../../src/loops/flows/store.ts";
 import { getItem } from "../../../src/context/items/store.ts";
 import { startTrial } from "../../../src/loops/studies/trials.ts";
-import { answerAsk } from "../../../src/agents/asks.ts";
-import { getRun, setRunOutput, __testHandlers } from "../../../src/agents/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds } from "../../../src/agents/artifacts.ts";
-import { seedBuiltinSkills } from "../../../src/agents/specs.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import { answerAsk } from "../../../src/kernel/asks/asks.ts";
+import { getRun, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { artifactInbox, artifactPath, artifactsByIds } from "../../../src/kernel/agent/run/artifacts.ts";
+import { seedBuiltinSkills } from "../../../src/kernel/agent/prompt/specs.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { proposeDirections, readLedger, studyView } from "../../../src/loops/studies/service.ts";
 import { trials } from "../../../src/loops/studies/store.ts";

@@ -9,12 +9,12 @@ import { HttpError, json, localStamp, newId, now, truncate } from "../../../core
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { armTask, checkArm, childRun, finishChild, removeLater, sameFamily, type ArmCheck, type Question } from "../replay.ts";
 import type { RunView } from "../replay-view.ts";
-import { runRole } from "../../../agents/runner.ts";
-import { addRunEvent, createRun, registerHandler, type RunContext } from "../../../agents/runs.ts";
+import { runRole } from "../../../kernel/agent/run/runner.ts";
+import { addRunEvent, createRun, registerHandler, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { PAIR_TOOLS } from "../../chat/pair/pair-scout.ts";
-import { quickRoleAI } from "../../../agents/quick-role-ai.ts";
+import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import { EvalPair, EvalSlots, costEvent, latestUsage, emptyUsage, sumUsage, type PairCost, type EvalUsage } from "./pairing.ts";
-import { replyOf, type AgentEvent } from "../../../agents/types.ts";
+import { replyOf, type AgentEvent } from "../../../kernel/agent/types.ts";
 import { caseHealth, getCase, loadFrozen, noteHealth, resolveSet, type EvalCase, type Health } from "./cases.ts";
 import type { FrozenPack } from "./frozen.ts";
 import { answerMessageIds, type EvalTurn } from "./turns.ts";

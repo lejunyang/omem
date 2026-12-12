@@ -1,9 +1,9 @@
-import { cancelAsk, createAsk, registerAskHandler } from "../../../agents/asks.ts";
-import { receive } from "../../../agents/inbox.ts";
-import { runRole } from "../../../agents/runner.ts";
-import { createRun, getRun, registerHandler, ResumeRunAt, type Run } from "../../../agents/runs.ts";
-import { createThread } from "../../../agents/threads.ts";
-import { replyOf } from "../../../agents/types.ts";
+import { cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
+import { receive } from "../../../kernel/agent/session/inbox.ts";
+import { runRole } from "../../../kernel/agent/run/runner.ts";
+import { createRun, getRun, registerHandler, ResumeRunAt, type Run } from "../../../kernel/agent/run/runs.ts";
+import { createThread } from "../../../kernel/agent/session/threads.ts";
+import { replyOf } from "../../../kernel/agent/types.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { itemPushOn } from "../../../core/item-push.ts";

@@ -6,8 +6,8 @@ import { notify } from "../../core/notify.ts";
 import { json } from "../../core/util.ts";
 import { similarity } from "../../context/memory/quality.ts";
 import { embedQuery } from "../../context/search/vectors/embeddings.ts";
-import { applyProposal, rejectProposal, proposalContent } from "../../agents/proposals.ts";
-import { findSkill, listAgentSpecs, skillEditedByOwner, skillHeld } from "../../agents/specs.ts";
+import { applyProposal, rejectProposal, proposalContent } from "../../kernel/proposals/proposals.ts";
+import { findSkill, listAgentSpecs, skillEditedByOwner, skillHeld } from "../../kernel/agent/prompt/specs.ts";
 
 export type SkillCandidate = { id: string; name: string; description: string; text: string; owners: string[] };
 

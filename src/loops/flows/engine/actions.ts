@@ -1,12 +1,12 @@
 import { followStudy, isStudy, cancelTrials, isTrials, isFixes, cancelFixReruns, pushSummary } from "./studies.ts";
-import { policyScope } from "../../../agents/ai-policy.ts";
+import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { finishStage } from "../plugins/gates.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
-import type { Ask } from "../../../agents/asks.ts";
-import { validateExecution } from "../../../agents/execution.ts";
+import type { Ask } from "../../../kernel/asks/asks.ts";
+import { validateExecution } from "../../../kernel/agent/execution.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { hasRunner, runnerApproved, retainItemRunnerGrant, parseFlow, type FlowStage, budgetSchema } from "../definitions.ts";
 import { findObject } from "../objects.ts";

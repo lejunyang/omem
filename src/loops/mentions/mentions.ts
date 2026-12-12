@@ -2,7 +2,7 @@ import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { chatMessagesOf, notify } from "../../core/notify.ts";
 import { now, truncate } from "../../core/util.ts";
-import { createRun, getRun, queuedInLane, registerHandler, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../../agents/runs.ts";
+import { createRun, getRun, queuedInLane, registerHandler, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../core/run-trigger.ts";
 import { ruleClaim, rulesJudging } from "../rules/store.ts";
@@ -457,7 +457,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
           });
         } catch (e) {
           // No reminder, no card to answer it on.
-          if (ask) (await import("../../agents/asks.ts")).cancelAsk(app, ask.id, "提醒没有发出");
+          if (ask) (await import("../../kernel/asks/asks.ts")).cancelAsk(app, ask.id, "提醒没有发出");
           console.warn(`[omem] 有人找你的提醒没有发出：${(e as Error).message}`);
         }
       }

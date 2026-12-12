@@ -5,7 +5,7 @@ import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { notify, type Notification } from "../../../src/core/notify.ts";
-import { createRun, getRun } from "../../../src/agents/runs.ts";
+import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";

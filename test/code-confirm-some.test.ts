@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyCodeRun } from "../src/loops/coding/code.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";

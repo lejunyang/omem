@@ -4,7 +4,7 @@ import { all } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import { runAudience } from "../../auth/permissions.ts";
 import { runPredicate } from "../../auth/run-scope.ts";
-import type { Run } from "../../agents/runs.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
 
 export type Usage = { input: number; output: number; cached?: number; runs: number; missing: number };
 export type ProgressAttempt = { runId: string; status: Run["status"]; startedAt?: string; endedAt?: string; queuedMs: number; runMs?: number; usage: Usage; local: boolean; device: string; deviceName?: string; mode?: "borrow" | "remote"; access?: "read" | "write"; remoteRunId?: string; remoteUrl?: string; deadline?: string; lateAt?: string };

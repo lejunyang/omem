@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { operationWho } from "../src/agents/operation-policy.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { operationWho } from "../src/kernel/agent/commands/operation-policy.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { memberToolAccess, setPluginToolCapabilities, forgetPluginToolCapabilities } from "../src/auth/tools.ts";
 import { all } from "../src/core/db.ts";
@@ -140,8 +140,8 @@ it("静默排查的规则也带上以谁的身份运行", async () => {
 });
 
 it("命令判定拿到调用者自己的插件设置，插件全局配置仍是本人的", async () => {
-  const { registerCredential, credentialMethod } = await import("../src/agents/credential-registry.ts");
-  const { judgeCredential } = await import("../src/agents/credentials.ts");
+  const { registerCredential, credentialMethod } = await import("../src/kernel/agent/credentials/credential-registry.ts");
+  const { judgeCredential } = await import("../src/kernel/agent/credentials/credentials.ts");
   const values: Record<string, Record<string, string>> = { owner: { reply: "owner", shared: "本人配的名单" }, ann: { reply: "bot", shared: "" } };
   const drop = registerCredential("fixture", { id: "judged", name: "示例登录", login: async () => ({ user: "demo" }),
     provides: { commands: [{ name: "sample-judged", readOnly: [{ subcommand: ["show"] }], state: [".judged"] }] } },

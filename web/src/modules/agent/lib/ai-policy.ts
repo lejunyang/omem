@@ -1,6 +1,6 @@
 import { reactive, ref } from "vue";
 import { ApiError, get } from "../../../api";
-import { modelFamily } from "../../../../../src/agents/families";
+import { modelFamily } from "../../../../../src/kernel/agent/backends/families";
 import type { QuotaView } from "./quota-load";
 
 /**

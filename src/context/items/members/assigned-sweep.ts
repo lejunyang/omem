@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, withinTx } from "../../../core/db.ts";
 import { can } from "../../../auth/permissions.ts";

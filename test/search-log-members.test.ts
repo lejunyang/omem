@@ -11,7 +11,7 @@ import { search } from "../src/context/search/search.ts";
 import { searchRun } from "../src/context/search/trace.ts";
 import { beginSearchLog, type SearchResult } from "../src/context/search/search-log.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });

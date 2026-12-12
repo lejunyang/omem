@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
@@ -8,11 +8,11 @@ import { setLarkClient } from "../src/channels/lark-send.ts";
 import { issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { followedTopic, setDiscussionForTests, type Said } from "../src/loops/rules/context.ts";
 import { dispatchRuleEvent, fireAfterWait, fireScheduledRule, testRule } from "../src/loops/rules/engine.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { deleteRule, getRule, listFirings, saveRule } from "../src/loops/rules/store.ts";
 import type { Condition, RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 
 const msg = (over: Partial<RuleEvent["message"]> = {}, chat = { id: "oc_alerts", name: "项目 A 报警群", kind: "group" as const }, sender: RuleEvent["sender"] = { name: "小王", email: "wang@example.com", kind: "bot" }): RuleEvent => ({
   key: `lark:${over.id ?? "om_1"}`,

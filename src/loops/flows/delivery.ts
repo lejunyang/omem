@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { localStamp } from "../../core/util.ts";
-import { addRunEvent, getRun } from "../../agents/runs.ts";
+import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
 import { addItemEvent, type Item } from "../../context/items/store.ts";
 
 export function recordFlowPush(app: App, runId: string, actor: string) {

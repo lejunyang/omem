@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setImmediate } from "node:timers/promises";
-import { scheduleIngest } from "../src/agents/jobs.ts";
-import { __testHandlers, getRun, listRuns, runUser, type Run } from "../src/agents/runs.ts";
+import { scheduleIngest } from "../src/kernel/agent/jobs.ts";
+import { __testHandlers, getRun, listRuns, runUser, type Run } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";

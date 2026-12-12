@@ -1,7 +1,7 @@
 import { BlockList, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { networkInterfaces } from "node:os";
-import { startProxy, type Destination } from "../agents/egress-proxy.ts";
+import { startProxy, type Destination } from "../kernel/agent/egress/egress-proxy.ts";
 import { HttpError } from "../core/util.ts";
 
 /**

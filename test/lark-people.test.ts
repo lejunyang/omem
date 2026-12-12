@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { cleanUpLarkIds, formatLine, learnPeople, sourceMessages, storeMessages } from "../src/channels/lark-messages.ts";

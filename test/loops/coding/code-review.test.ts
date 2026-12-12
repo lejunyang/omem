@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { auditLog, saveRole } from "../../../src/auth/permissions.ts";
-import { answerAsk, createAsk, listAsks } from "../../../src/agents/asks.ts";
+import { answerAsk, createAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { worktreesOf } from "../../../src/loops/coding/code.ts";
 import { addTask, lastRound, listCheckpoints, listTasks, setWorkState, updateTask, waitingText, workState } from "../../../src/loops/coding/tasks/code-tasks.ts";
@@ -13,8 +13,8 @@ import { settleTask, taskReview } from "../../../src/loops/coding/code-loop.ts";
 import * as agentTools from "../../../src/agents/tools.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { recordReview, roundFindings } from "../../../src/loops/coding/review/review.ts";
-import { addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/agents/runs.ts";
-import { createThread } from "../../../src/agents/threads.ts";
+import { addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createUser, addMember, OWNER } from "../../../src/core/users.ts";
@@ -351,7 +351,7 @@ describe("a delegation driven by tasks", () => {
       expect(carryTasks(app, third.id, [old.id])).toEqual({ todo: [], later: [] });
       // One that waited on the owner there: delegated by the assistant, it goes to the assistant first, and the old card lapses.
       const { setWorkState } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
-      const { createAsk, getAsk } = await import("../../../src/agents/asks.ts");
+      const { createAsk, getAsk } = await import("../../../src/kernel/asks/asks.ts");
       const asked = addTask(app, third.id, { title: "证据挂回事项", kind: "build", state: "owner", question: "编码 Agent 没有 write_file", options: ["补开"] }, "coder");
       const card = createAsk(app, { runId: third.id, conversationId: null, question: "要补开吗", options: [{ label: "补开" }] });
       setWorkState(app, third.id, { asks: { [String(asked.seq)]: card.id } });

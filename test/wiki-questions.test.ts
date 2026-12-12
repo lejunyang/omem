@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { createRun, getRun, listRuns } from "../src/agents/runs.ts";
+import "../src/kernel/agent/jobs.ts";
+import { createRun, getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { git } from "../src/core/git.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -8,7 +8,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { HEADING, migratePage, migrateState, migrateUnresolved, queueMigration, splitUnresolved } from "../src/context/wiki/migrate.ts";
 import { addQuestions, getQuestion, listQuestions, questionCounts, READER_LIMIT, retireQuestionAsks } from "../src/context/wiki/questions.ts";
-import { createAsk, getAsk } from "../src/agents/asks.ts";
+import { createAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { pageContext, readPage, writePage } from "../src/context/wiki/store.ts";
 import { getGeneration, recheckPages, recordCheck, settleWikiRun, startGeneration } from "../src/context/wiki/verify.ts";
 import { testApp } from "./helpers.ts";

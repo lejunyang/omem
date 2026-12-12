@@ -3,7 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
-import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../agents/runs.ts";
+import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
 import { execScript, runtimeCommand } from "../script.ts";
 import { PROBE_KEY } from "./probe-key.ts";
 

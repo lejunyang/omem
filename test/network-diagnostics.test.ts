@@ -8,7 +8,7 @@ import { tmpdir, networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { ensureSelfSigned } from "../src/server/secure.ts";
-import { networkRequest } from "../src/agents/network-request.ts";
+import { networkRequest } from "../src/kernel/agent/egress/network-request.ts";
 
 const cleanups: (() => void | Promise<unknown>)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
@@ -41,7 +41,7 @@ it.skipIf(!hasOpenssl)("uses real HTTPS for DoH failover, merges queries, honors
   const code = `
     import { Resolver } from 'node:dns/promises';
     import { networkPolicySchema } from ${JSON.stringify(new URL("../src/core/config.ts", import.meta.url).href)};
-    import { resolveProbeIpv6 } from ${JSON.stringify(new URL("../src/agents/network-diagnostics.ts", import.meta.url).href)};
+    import { resolveProbeIpv6 } from ${JSON.stringify(new URL("../src/kernel/agent/egress/network-diagnostics.ts", import.meta.url).href)};
     Resolver.prototype.resolve6 = async () => { throw new Error('fixture: AAAA suppressed'); };
     const p = networkPolicySchema.parse({ id:'integration', name:'integration', backends:['test'], probe:{ url:'https://probe.example.com/trace' }, ipv6:{enabled:true, doh:[${JSON.stringify(`https://127.0.0.1:${port}/limited`)},${JSON.stringify(`https://127.0.0.1:${port}/fallback`)}]} });
     const signal = AbortSignal.timeout(10000);
@@ -82,7 +82,7 @@ it.skipIf(!hasOpenssl || !hasIpv6)("preserves SNI and TLS certificate checks ove
   });
   const proxyPort = await listen(proxy);
   const code = `
-    import { networkRequest } from ${JSON.stringify(new URL("../src/agents/network-request.ts", import.meta.url).href)};
+    import { networkRequest } from ${JSON.stringify(new URL("../src/kernel/agent/egress/network-request.ts", import.meta.url).href)};
     const proxy = {type:'proxy',url:'http://127.0.0.1:${proxyPort}'};
     const signal = AbortSignal.timeout(5000);
     const good = await networkRequest(proxy,'https://probe.example.test:${targetPort}/trace',signal,{address:'::1'});

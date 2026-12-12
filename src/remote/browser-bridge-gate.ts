@@ -1,10 +1,10 @@
 import { redactedBodyPaths } from "./browser-bridge-redact.ts";
 import { z } from "zod";
 import type { ToolContext } from "../kernel/tools/context.ts";
-import { cancelAsk } from "../agents/asks.ts";
-import { gateOperation, type Decision } from "../agents/command-gate.ts";
-import { browserRuleWatch, parsedBody } from "../agents/http-gate.ts";
-import { digest } from "../agents/operation-policy.ts";
+import { cancelAsk } from "../kernel/asks/asks.ts";
+import { gateOperation, type Decision } from "../kernel/agent/commands/command-gate.ts";
+import { browserRuleWatch, parsedBody } from "../kernel/agent/commands/http-gate.ts";
+import { digest } from "../kernel/agent/commands/operation-policy.ts";
 import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";

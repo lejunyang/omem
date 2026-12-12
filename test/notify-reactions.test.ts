@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
-import { askModel } from "../src/agents/oneshot.ts";
-import { approvalStreak, reportDone, rungOf, setRung } from "../src/agents/approval-ladder.ts";
+import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
+import { approvalStreak, reportDone, rungOf, setRung } from "../src/kernel/asks/approval-ladder.ts";
 import { onLarkReaction, recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
@@ -12,7 +12,7 @@ import { handleNegativeNotification } from "../src/core/notify-reactions.ts";
 import { listIgnoreRules } from "../src/core/notify-lessons.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/agents/oneshot.ts")>(), askModel: vi.fn() }));
+vi.mock("../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));
 
 let app: ReturnType<typeof testApp>;
 const rule = "项目 A 群里没有点名本人、也没有期限的日常进度播报不再提醒";

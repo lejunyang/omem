@@ -1,7 +1,7 @@
 import { useProcessZone } from "../../core/util.ts";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { cancelRun, getRun, waitForAnswerRun, waitForRun, type Run } from "../../agents/runs.ts";
+import { cancelRun, getRun, waitForAnswerRun, waitForRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { App, type AppEvent } from "../../core/app.ts";
 import { omemHome } from "../../core/config.ts";
 import { ensurePersonalSpace } from "../../core/spaces.ts";
@@ -123,7 +123,7 @@ export function cliRuntime(program: Command) {
     const r = opts.answer ? await waitForAnswerRun(app, runId, id => { awaiting = id; }) : await waitForRun(app, runId);
     if (opts.answer && (front || r.id !== runId) && typeof r.output.answer === "string") process.stdout.write(r.output.answer);
     if (opts.children) {
-      const { listRuns } = await import("../../agents/runs.ts");
+      const { listRuns } = await import("../../kernel/agent/run/runs.ts");
       for (const child of listRuns(app, { parentId: runId, limit: 200 }).reverse()) {
         process.stderr.write(`\x1b[2m等待：${child.title}\x1b[0m\n`);
         const c = await waitForRun(app, child.id);

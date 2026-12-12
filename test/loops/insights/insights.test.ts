@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
-import { runKinds } from "../../../src/agents/run-kinds.ts";
+import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";

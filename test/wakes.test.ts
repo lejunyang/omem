@@ -1,15 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { saveAgentSpec } from "../src/agents/specs.ts";
-import { __testHandlers, createRun, getRun, queueReason, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
+import { __testHandlers, createRun, getRun, queueReason, startWorker, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
+import { addMessage, createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { expireTemporaryRules, fireWake, pendingWakes, returnChildReport, wakeTime, type WakeInput } from "../src/loops/supervise/wakes.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
 import { listRules, saveRule } from "../src/loops/rules/store.ts";
 import type { RuleEvent } from "../src/loops/rules/types.ts";
-import { renderMessages } from "../src/agents/sessions.ts";
+import { renderMessages } from "../src/kernel/agent/session/sessions.ts";
 import { testApp } from "./helpers.ts";
 
 /** A conversation with a run of the assistant (or of a profile) in it. */

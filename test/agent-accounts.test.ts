@@ -2,24 +2,24 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { accountBlocked, accountEntry, accountFor, accountHome, accountRun, ensureAccountHome, loggedIn as loggedInNow, saveToken, stopAccountLogins, withAccount } from "../src/agents/accounts.ts";
+import { accountBlocked, accountEntry, accountFor, accountHome, accountRun, ensureAccountHome, loggedIn as loggedInNow, saveToken, stopAccountLogins, withAccount } from "../src/kernel/agent/accounts/accounts.ts";
 import { accountSkillDirs } from "../src/context/skills/agent-skills.ts";
-import { markOutOfQuota, outOfQuotaList, outOfQuotaUntil } from "../src/agents/capacity.ts";
+import { markOutOfQuota, outOfQuotaList, outOfQuotaUntil } from "../src/kernel/agent/backends/capacity.ts";
 import { probeFor, saveProbe, userProbe } from "../src/loops/improve/probe.ts";
 import { auditLog } from "../src/auth/permissions.ts";
 import { listConnections, storeConnection } from "../src/auth/vault.ts";
-import { accountCatalog } from "../src/agents/catalog.ts";
-import { noteRateLimit, quotaAvoid, quotaKey, quotaKind, quotaOf } from "../src/agents/quota.ts";
-import * as sandbox from "../src/agents/sandbox.ts";
-import { prepareRun, runRole } from "../src/agents/runner.ts";
-import { createRun, runEvents, stopWorker } from "../src/agents/runs.ts";
-import { accountOf, accountTag, bwrapArgs, detectSandbox, installRoot, PROBE_ARGS, sandboxEnv, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { accountCatalog } from "../src/kernel/agent/backends/catalog.ts";
+import { noteRateLimit, quotaAvoid, quotaKey, quotaKind, quotaOf } from "../src/kernel/agent/accounts/quota.ts";
+import * as sandbox from "../src/kernel/agent/sandbox/sandbox.ts";
+import { prepareRun, runRole } from "../src/kernel/agent/run/runner.ts";
+import { createRun, runEvents, stopWorker } from "../src/kernel/agent/run/runs.ts";
+import { accountOf, accountTag, bwrapArgs, detectSandbox, installRoot, PROBE_ARGS, sandboxEnv, setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { allProfiles, configSchema, loadConfig } from "../src/core/config.ts";
 import { all, one as sqlOne, run as sqlRun } from "../src/core/db.ts";
-import { recoverSessionCleanup, sessionCleanup } from "../src/agents/session-cleanup.ts";
+import { recoverSessionCleanup, sessionCleanup } from "../src/kernel/agent/session/session-cleanup.ts";
 import { createApiToken, createUser, OWNER, personalSpaceId } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
@@ -188,7 +188,7 @@ describe("accounts of members", async () => {
   });
 
   it("tells a member once a day to log in to a backend whose owner login his turn borrowed", async () => {
-    const { remindOwnAiLogin } = await import("../src/agents/accounts.ts");
+    const { remindOwnAiLogin } = await import("../src/kernel/agent/accounts/accounts.ts");
     const sent = () => all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '用你自己的%'");
     const before = sent().length;
     // The member reads the owner by name (here the Feishu login's) and where the page is: the person icon at the bottom left.

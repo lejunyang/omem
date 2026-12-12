@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
-import { commandExists } from "../agents/spawn.ts";
+import { commandExists } from "../kernel/agent/host/spawn.ts";
 
 /**
  * External programs omem calls (uv for Docling and the judge's Python side,

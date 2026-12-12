@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { fieldsSchema, viewSchema, checkFields, checkView } from "../../../agents/ui-blocks.ts";
+import { fieldsSchema, viewSchema, checkFields, checkView } from "../../../kernel/asks/ui-blocks.ts";
 import { findUser, OWNER, accessibleSpaces } from "../../../core/users.ts";
 import { one, all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { checkBrief } from "../brief.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { createWorkerAsk } from "../supervisor-code.ts";
 import { askOption, ASK_WAIT_MAX, fillPages, fillImages, toOptions } from "../../../kernel/tools/display.ts";
 
@@ -41,7 +41,7 @@ export function registerAskUserTool() {
         await fillImages(ctx, a.view);
         if (a.fields?.length && a.view.some((c) => c.type === "page")) throw new HttpError(400, "交互页和 fields 不能放在同一个提问里：要么让页面用 omem.submit 交回选择，要么用表单");
       }
-      const { cancelAsk, createAsk, describeAnswer, waitForAnswer } = await import("../../../agents/asks.ts");
+      const { cancelAsk, createAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
       // A form asked again in the same run (a retried turn, a corrected form) replaces the one not yet filled in.
       if (a.fields?.length && ctx.runId) for (const old of all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) cancelAsk(ctx.app, old.id);
       const ui = a.fields || a.view ? { ...(a.fields ? { fields: a.fields } : {}), ...(a.view ? { view: a.view } : {}), ...(a.submit_label ? { submitLabel: a.submit_label } : {}) } : null;
@@ -50,7 +50,7 @@ export function registerAskUserTool() {
       let context: Record<string, unknown> | undefined;
       if (a.to) {
         // Asking someone else: only in a turn of the person's own conversation, of someone who can see its space.
-        const { conversationOfRun } = await import("../../../agents/asks.ts");
+        const { conversationOfRun } = await import("../../../kernel/asks/asks.ts");
         const conversationId = conversationOfRun(ctx.app, ctx.runId);
         const conv = conversationId ? one<{ user_id: string; space_id: string }>(ctx.app.db, "select user_id, space_id from conversations where id = ?", conversationId) : undefined;
         if (!conv || conv.user_id !== me || !ctx.runId || getRun(ctx.app, ctx.runId).kind !== "ask") throw new HttpError(400, "只有在本人自己的对话里、回答本人的这一轮才能去问别人");

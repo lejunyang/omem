@@ -11,10 +11,10 @@ import { now } from "../../../src/core/util.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { answerAsk } from "../../../src/agents/asks.ts";
-import { createRun, getRun, trackAbort, __testHandlers } from "../../../src/agents/runs.ts";
-import { artifactInbox } from "../../../src/agents/artifacts.ts";
-import { seedBuiltinSkills } from "../../../src/agents/specs.ts";
+import { answerAsk } from "../../../src/kernel/asks/asks.ts";
+import { createRun, getRun, trackAbort, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { artifactInbox } from "../../../src/kernel/agent/run/artifacts.ts";
+import { seedBuiltinSkills } from "../../../src/kernel/agent/prompt/specs.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { writeWorkFile } from "../../../src/context/sources/work.ts";
@@ -27,7 +27,7 @@ import { proposeDirections, readLedger, reportTrial, studyView } from "../../../
 import { startServer } from "../../../src/app/http/server.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/core/pull.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { putScope, scopeView } from "../../../src/loops/studies/scope.ts";
 
 describe("试验运行与预算", () => {
@@ -129,7 +129,7 @@ describe("试验运行与预算", () => {
     const profile = agentProfileSchema.parse({ id: "study-ai", transport: "acp", command: "node", model: "sample" });
     f.app.config.agents.profiles.push(profile);
     await select(f, 1); const id = f.s("try").by!;
-    const { markOutOfQuota } = await import("../../../src/agents/capacity.ts");
+    const { markOutOfQuota } = await import("../../../src/kernel/agent/backends/capacity.ts");
     markOutOfQuota(f.app, profile, "usage limit; try again tomorrow");
     await terminal(f, "failed", "额度用完"); expect(f.s("try").waitingOn).toBe("time"); expect(trials(f.app, f.item.id)[0].state).toBe("queued");
     expect(all(f.app.db, "select id from runs where kind='study-trial'")).toHaveLength(1); expect(getRun(f.app, id).input.execution).toMatchObject({ profile: "study-ai" });
@@ -159,7 +159,7 @@ describe("试验运行与预算", () => {
     const profile = agentProfileSchema.parse({ id: "study-ai", transport: "acp", command: "node", model: "sample" }); f.app.config.agents.profiles.push(profile);
     await select(f, 2); const id = f.s("try").by!;
     run(f.app.db, "update runs set started_at=? where id=?", new Date(Date.now() - 120000).toISOString(), id);
-    (await import("../../../src/agents/capacity.ts")).markOutOfQuota(f.app, profile, "usage limit; try again tomorrow");
+    (await import("../../../src/kernel/agent/backends/capacity.ts")).markOutOfQuota(f.app, profile, "usage limit; try again tomorrow");
     await terminal(f, "failed", "usage limit reached");
     expect(f.s("try").state).toBe("done"); expect(trials(f.app, f.item.id).map((t) => t.state)).toEqual(["reported", "queued"]);
   });

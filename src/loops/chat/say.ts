@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import type { AcpHandle } from "../../agents/acp.ts";
-import { addRunEvent, setRunOutput, stopRequested } from "../../agents/runs.ts";
-import { findThread } from "../../agents/threads.ts";
+import type { AcpHandle } from "../../kernel/agent/acp/acp.ts";
+import { addRunEvent, setRunOutput, stopRequested } from "../../kernel/agent/run/runs.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 
 // Warn before the five-minute wait common in long turns; checks after that can be less frequent.
@@ -31,7 +31,7 @@ export function runningSayTurn(app: App, runId: string) {
 
 export async function say(ctx: ToolContext, text: string) {
   // Load the channel path before checking the quota, so parallel calls can't both take the slot.
-  const { deliverToThread } = await import("../../agents/inbox.ts");
+  const { deliverToThread } = await import("../../kernel/agent/session/inbox.ts");
   const { app, runId } = ctx;
   const turn = runId && sayAllowed(ctx) ? runningSayTurn(app, runId) : null;
   if (!runId || !turn) return "这一轮不能发中途消息，直接把结论写进最后的回答。";

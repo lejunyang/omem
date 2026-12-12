@@ -4,7 +4,7 @@ import { audit } from "../auth/permissions.ts";
 import { notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
-import { getRun, setRunOutput } from "../agents/runs.ts";
+import { getRun, setRunOutput } from "../kernel/agent/run/runs.ts";
 import type { MentionInfo, Replied } from "../loops/mentions/channel.ts";
 import { mentionOf } from "../loops/mentions/mentions.ts";
 import { DROP_REASONS, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "../loops/mentions/reply-learn.ts";
@@ -382,8 +382,8 @@ async function doubaoReply(app: App, runId: string, m: MentionInfo, text: string
  */
 function follow(app: App, runId: string, chatId: string, topicId: string | null, title: string, messageId: string, text: string) {
   void (async () => {
-    const { resolveThread, addMessage } = await import("../agents/threads.ts");
-    const { moveHome } = await import("../agents/home.ts");
+    const { resolveThread, addMessage } = await import("../kernel/agent/session/threads.ts");
+    const { moveHome } = await import("../kernel/agent/host/home.ts");
     const { captureSpace } = await import("../core/capture-space.ts");
     const t = resolveThread(app, { channel: "lark", chatId, topicId: topicId ?? undefined, isGroup: true, title, spaceId: captureSpace(app, chatId), userId: OWNER }).thread;
     // No run on the message: the reply's outcome is followed in the chat (lark_sent), not counted again here.

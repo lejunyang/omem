@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, run } from "../src/core/db.ts";
-import { createThread } from "../src/agents/threads.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { ruleGroups, ruleGroupConversation } from "../src/loops/rules/destinations.ts";
 import { saveRule } from "../src/loops/rules/store.ts";
 import { runActions } from "../src/loops/rules/actions.ts";

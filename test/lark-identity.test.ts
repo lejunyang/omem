@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { contextLines } from "../src/channels/lark-bots.ts";
 import { readChatHistory } from "../src/channels/lark-bot-history.ts";

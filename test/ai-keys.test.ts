@@ -6,8 +6,8 @@ import { boot } from "../src/main.ts";
 import { categoryStatus, defaultFor, findAnthropicUrl, keyEnv, keyedHome, listModelEntries, modelChoices, modelDisplayName, noteModelAccess, tryBackendModel, newestOf, readKeys, refreshModels, setKey, setModelListFetchForTests, testProvider, useKeyHome, withKeyedUser } from "../src/core/ai-keys.ts";
 import { AI_MINUTE } from "../src/core/ai-rate-limit.ts";
 import { allProfiles, configSchema, keyedModelEnv, keyedProfiles, providerFormats } from "../src/core/config.ts";
-import { backendAvailable } from "../src/agents/availability.ts";
-import { backendHosts } from "../src/agents/egress-policy.ts";
+import { backendAvailable } from "../src/kernel/agent/backends/availability.ts";
+import { backendHosts } from "../src/kernel/agent/egress/egress-policy.ts";
 import { cachedProbe, probeProfile, saveProbe } from "../src/loops/improve/probe.ts";
 import { testApp, readyHome } from "./helpers.ts";
 

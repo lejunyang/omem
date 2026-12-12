@@ -4,8 +4,8 @@ import { setKey } from "../src/core/ai-keys.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { decisionReport, decisionReportText, replayDecisions } from "../src/core/decision-log.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
-import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
-import { routeGroups } from "../src/agents/route-groups.ts";
+import { addRunEvent, createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { routeGroups } from "../src/kernel/agent/route-groups.ts";
 import { testApp } from "./helpers.ts";
 
 let app: ReturnType<typeof testApp>;

@@ -6,7 +6,7 @@ import { HttpError } from "../../../core/util.ts";
 import { claimSchema } from "../claim-schema.ts";
 import { stepReportSchema } from "../../../context/items/changes/change-step-store.ts";
 import { inlineStages } from "../inline.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { one } from "../../../core/db.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 import { held } from "../../../kernel/tools/approval.ts";

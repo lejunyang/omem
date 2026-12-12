@@ -3,7 +3,7 @@ import type { App } from "./app.ts";
 import { workDateSchema, type HolidaySource, type NetworkPolicy } from "./config.ts";
 import { all, run, tx, stmt } from "./db.ts";
 import { HttpError, now, sha256, zonedParts } from "./util.ts";
-import { networkRequest } from "../agents/network-request.ts";
+import { networkRequest } from "../kernel/agent/egress/network-request.ts";
 import { registerScheduleKind } from "./scheduler.ts";
 
 export type HolidayDay = { date: string; off: boolean; name: string | null; sources: string[] };

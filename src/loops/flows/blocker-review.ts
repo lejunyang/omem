@@ -4,7 +4,7 @@ import { json, localStamp, truncate } from "../../core/util.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { decisionReady } from "../../core/decision.ts";
 import { decideSceneMany, describeScene, type SceneResult } from "../../core/decision-log.ts";
-import { addRunEvent, createRun, registerHandler, runUser, type RunContext } from "../../agents/runs.ts";
+import { addRunEvent, createRun, registerHandler, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import type { Item } from "../../context/items/store.ts";
 import { describeStage } from "./definitions.ts";

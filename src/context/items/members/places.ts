@@ -5,7 +5,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, withinTx } from "../../../core/db.ts";
 import { json, truncate } from "../../../core/util.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
-import { chatName, conclusionOf, scopeOf } from "../../../agents/run-scope.ts";
+import { chatName, conclusionOf, scopeOf } from "../../../kernel/agent/run/run-scope.ts";
 import { itemScope } from "../access.ts";
 import { prepareMaterials } from "../work/materials.ts";
 import { chatFollowChoices, materialChat } from "../work/chat-follow-state.ts";

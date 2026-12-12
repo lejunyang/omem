@@ -11,7 +11,7 @@ import { listFirings, saveRule, getRule } from "../../../../src/loops/rules/stor
 import { testRule } from "../../../../src/loops/rules/engine.ts";
 import { meetingConfirmation } from "../../../../src/loops/rules/listen/meeting.ts";
 import type { Condition, RuleEvent } from "../../../../src/loops/rules/types.ts";
-import { createThread } from "../../../../src/agents/threads.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 
 describe("meeting rule conditions", () => {
   it("reads the meeting's title, number and participants; counts compare as numbers", async () => {

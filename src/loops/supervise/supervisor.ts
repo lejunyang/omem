@@ -3,17 +3,17 @@ import { allProfiles, type AgentProfile } from "../../core/config.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { canWrite } from "../../core/users.ts";
 import { HttpError, now, truncate, zonedParts, zoneMidnight } from "../../core/util.ts";
-import { memberAccountPlan } from "../../agents/accounts.ts";
-import { aiLoginWait, type AiLoginWait } from "../../agents/credential-wait.ts";
-import { selectMemberRunAccount } from "../../agents/member-run-ai.ts";
-import { backendAvailable } from "../../agents/availability.ts";
-import { downReason, excludedReason, hasRoom, isQuotaMessage, outOfQuotaUntil } from "../../agents/capacity.ts";
-import { isAgentRunError } from "../../agents/types.ts";
-import { policyScope } from "../../agents/ai-policy.ts";
-import { validateExecution, type Execution } from "../../agents/execution.ts";
+import { memberAccountPlan } from "../../kernel/agent/accounts/accounts.ts";
+import { aiLoginWait, type AiLoginWait } from "../../kernel/agent/credentials/credential-wait.ts";
+import { selectMemberRunAccount } from "../../kernel/agent/accounts/member-run-ai.ts";
+import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
+import { downReason, excludedReason, hasRoom, isQuotaMessage, outOfQuotaUntil } from "../../kernel/agent/backends/capacity.ts";
+import { isAgentRunError } from "../../kernel/agent/types.ts";
+import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
+import { validateExecution, type Execution } from "../../kernel/agent/execution.ts";
 import { followAiLabel, getLongTask, type LongTask } from "./long-tasks.ts";
-import { createRun, getRun, queuedInLane, ResumeRunAt, updateQueuedRun, type RunContext } from "../../agents/runs.ts";
-import { getThread } from "../../agents/threads.ts";
+import { createRun, getRun, queuedInLane, ResumeRunAt, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
 
 /** `owner`: the owner themself asked for this round (their words, an answer, 继续, “现在跟进一轮”). */
 type WakeEvent = { note: string; drift: boolean; owner?: boolean };
@@ -311,7 +311,7 @@ async function waitForAi(ctx: RunContext, task: LongTask, why: string, kind: AiW
   if (block && task.status === "active") scheduleSupervisorTimer(ctx.app, task, "check",
     new Date(Math.max(Date.parse(block.until ?? "") || 0, Date.now() + ctx.app.config.longTasks.checkMinutes * minute)).toISOString());
   if (state.stalled?.why !== why) {
-    const { deliverToThread } = await import("../../agents/inbox.ts");
+    const { deliverToThread } = await import("../../kernel/agent/session/inbox.ts");
     await deliverToThread(ctx.app, task.threadId, text, { runId: ctx.run.id });
   }
   (await import("./supervisor-report.ts")).tellOwner(ctx.app, task.id);
@@ -322,7 +322,7 @@ async function ensureTopic(app: App, task: LongTask) {
   const thread = getThread(app, task.threadId);
   if (!thread.channel.startsWith("lark") || thread.key?.includes("#") || !thread.parentId) return;
   const anchor = thread.settings.lastMessageId;
-  if (anchor) await (await import("../../agents/inbox.ts")).deliverToThread(app, task.threadId, `跟进中 · ${task.goal}`, { openTopicFrom: anchor });
+  if (anchor) await (await import("../../kernel/agent/session/inbox.ts")).deliverToThread(app, task.threadId, `跟进中 · ${task.goal}`, { openTopicFrom: anchor });
 }
 
 /** A followed study's findings that wait on a decision: judged, handed over to be fixed, or neither yet. */
@@ -458,11 +458,11 @@ async function followRound(ctx: RunContext) {
   const resume = previous && previous.stage === state.stage && previous.ai.profile === task.ai.profile &&
     previous.ai.model === task.ai.model && previous.ai.effort === task.ai.effort ? previous.id : undefined;
   if (previous && !resume) {
-    const { retireRecordedSession } = await import("../../agents/session-cleanup.ts");
+    const { retireRecordedSession } = await import("../../kernel/agent/session/session-cleanup.ts");
     await retireRecordedSession(app, previous.id, e => ctx.event(e.type, e));
     patchSupervisorState(app, task.id, { session: null });
   }
-  const { runRole, isRetryableAgentError, isBackendDown } = await import("../../agents/runner.ts");
+  const { runRole, isRetryableAgentError, isBackendDown } = await import("../../kernel/agent/run/runner.ts");
   const result = await runRole(app, { role: "supervisor", stageKey: "supervise/round", task: prompt, runId: ctx.run.id, userId: task.userId, spaceId: task.spaceId,
     spaces: [task.spaceId], readScope: [task.spaceId], fullAccess: false, profileId: task.ai.profile, persistSession: true,
     // Each try waits its own window for a slot; a round that keeps waiting goes back to the queue (waitForAi "slot").
@@ -486,7 +486,7 @@ async function followRound(ctx: RunContext) {
   const keep = result.sessionId && !stopped(getLongTask(app, task.id)) && (!state.stage || state.stage === stage) && !(limit && (result.contextUsage?.used ?? 0) > limit);
   patchSupervisorState(app, task.id, { session: keep ? { id: result.sessionId!, stage, ai: task.ai } : null });
   if (result.sessionId && !keep) {
-    const { retireRecordedSession } = await import("../../agents/session-cleanup.ts");
+    const { retireRecordedSession } = await import("../../kernel/agent/session/session-cleanup.ts");
     await retireRecordedSession(app, result.sessionId, event => ctx.event(event.type, event));
   }
   return { ai: result.ai, sessionId: result.sessionId, contextUsage: result.contextUsage };

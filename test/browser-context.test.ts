@@ -18,7 +18,7 @@ import * as searching from "../src/context/search/search.ts";
 import * as embeddings from "../src/context/search/vectors/embeddings.ts";
 import * as providers from "../src/context/search/providers.ts";
 import * as reranking from "../src/context/search/rerank.ts";
-import * as jobs from "../src/agents/jobs.ts";
+import * as jobs from "../src/kernel/agent/jobs.ts";
 import { clipSchema, saveClip } from "../src/context/sources/intake/clips.ts";
 import { pgMode, testHome } from "./helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { applyShellGate, gateFiles, SHELL_GATE_BLOCK, withBlock } from "../src/agents/shell-gate.ts";
+import { applyShellGate, gateFiles, SHELL_GATE_BLOCK, withBlock } from "../src/kernel/agent/commands/shell-gate.ts";
 
 describe("shell gate block", () => {
   it("adds once, updates in place and removes cleanly", () => {

@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { prepareRun } from "../src/agents/runner.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { declineRelation, dependsOn, relationCandidates, packageName } from "../src/core/space-candidates.ts";
 import { createSpace, relatedIds, relatedSpaces, relateSpaces, spaceForDir, unrelateSpaces } from "../src/core/spaces.ts";

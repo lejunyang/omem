@@ -3,11 +3,11 @@ import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import { helpText, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadRole, prepareRun, runRole, toolSections } from "../src/agents/runner.ts";
+import { loadRole, prepareRun, runRole, toolSections } from "../src/kernel/agent/run/runner.ts";
 import { remember } from "../src/context/memory/store.ts";
 import type { App } from "../src/core/app.ts";
 import { run as runSql } from "../src/core/db.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema, roleNames } from "../src/core/config.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
@@ -58,8 +58,8 @@ describe("what the instructions carry", () => {
   it("checks the owner's role copy on load and renders both parts of an agent profile", async () => {
     const app = testApp();
     app.baseUrl = "http://127.0.0.1:1";
-    const { customizeRole, saveRoleOverride } = await import("../src/agents/builtin-roles.ts");
-    const { readAgentSpec, saveAgentSpec } = await import("../src/agents/specs.ts");
+    const { customizeRole, saveRoleOverride } = await import("../src/kernel/agent/prompt/builtin-roles.ts");
+    const { readAgentSpec, saveAgentSpec } = await import("../src/kernel/agent/prompt/specs.ts");
     const { revokeToolToken } = await import("../src/agents/tools.ts");
     const original = customizeRole(app, "coder");
     const extra = "\n## 仅交谈\n<!-- when: chat -->\n正文";

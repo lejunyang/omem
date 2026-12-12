@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { artifactInbox } from "../src/agents/artifacts.ts";
-import { saveAttachment } from "../src/agents/attachments.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { artifactInbox } from "../src/kernel/agent/run/artifacts.ts";
+import { saveAttachment } from "../src/kernel/agent/run/attachments.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { runSendFile, type ToolContext } from "../src/agents/tools.ts";
 import { createUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";

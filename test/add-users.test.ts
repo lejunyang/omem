@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { all, one } from "../src/core/db.ts";

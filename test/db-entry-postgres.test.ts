@@ -16,7 +16,7 @@ import { baselineVersion, migrateSchema, missingMigrationScripts, POSTGRES_FIRST
 import { importText } from "../src/context/sources/import.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { remember, getMemory } from "../src/context/memory/store.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { queryText } from "../src/context/search/text-index.ts";
 import { queryTerms } from "../src/context/search/tokenize.ts";
 import { readProcessPids } from "../src/context/search/read-process.ts";

@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { addAskSink, cancelHostAsks, getAsk, ROUND_ASKS } from "../src/agents/asks.ts";
+import "../src/kernel/agent/jobs.ts";
+import { addAskSink, cancelHostAsks, getAsk, ROUND_ASKS } from "../src/kernel/asks/asks.ts";
 import { codeChainFor, type CodeChain } from "../src/loops/coding/tasks/code-chain.ts";
 import { confirmHold, HOLD_MS, releaseHeldConfirms } from "../src/loops/coding/code-confirm-hold.ts";
 import { askConfirm } from "../src/loops/coding/review/review-chain.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
 import { OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";

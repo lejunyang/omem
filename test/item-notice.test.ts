@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { notify } from "../src/core/notify.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/context/items/store.ts";

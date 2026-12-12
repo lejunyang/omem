@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 import "../src/channels/lark-mentions.ts";
-import { answerAsk, getAsk } from "../src/agents/asks.ts";
-import { askModel } from "../src/agents/oneshot.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
+import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { onLarkReaction, recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { loadConfig } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -15,7 +15,7 @@ import { noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered } fro
 import { afterRefusal, draftStreak, endReplyRest, refusalStreak, REST_AFTER, REST_DAYS, replyRest, replyRests, suggestReplyPromotion } from "../src/loops/mentions/reply-ladder.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/agents/oneshot.ts")>(), askModel: vi.fn() }));
+vi.mock("../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));
 
 let app: ReturnType<typeof testApp>;
 beforeEach(() => { app = testApp(); vi.mocked(askModel).mockReset().mockResolvedValue(JSON.stringify({ rule: "项目 A 群的日常播报不再提醒" })); });

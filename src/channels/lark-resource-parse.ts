@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
 import { json } from "../core/util.ts";
-import { createRun, type RunContext } from "../agents/runs.ts";
+import { createRun, type RunContext } from "../kernel/agent/run/runs.ts";
 import { importFile } from "../context/sources/import.ts";
 import { upsertSource } from "../context/sources/store.ts";
 import type { ResourceRef } from "./lark-messages.ts";
@@ -51,7 +51,7 @@ export async function parseLarkResource(ctx: RunContext) {
     const imported = await importFile(app, spaceId, join(app.filesDir, file), `lark:${chatId}/${messageId}/${key}/${name ?? file}`, ctx.signal, true);
     ctx.signal.throwIfAborted();
     if (!imported) throw new Error("附件暂不支持内容解析，原文件已保存");
-    const { scheduleIngest } = await import("../agents/jobs.ts");
+    const { scheduleIngest } = await import("../kernel/agent/jobs.ts");
     const latest = current();
     if (!latest) return { skipped: "附件已变化", quiet: true };
     // Keep citation line numbers stable when linking the parsed source to its original message.

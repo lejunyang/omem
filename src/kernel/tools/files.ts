@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, copyFileSync } from "node:fs";
 import type { ToolContext } from "./context.ts";
 import { HttpError } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../agent/run/runs.ts";
 
 /**
  * An artifact address (/api/artifacts/<id>.<key>/<file>, what make_qr and other tools return) as the file
@@ -13,7 +13,7 @@ import { getRun } from "../../agents/runs.ts";
 export async function runArtifactFile(ctx: ToolContext, path: string): Promise<string | null> {
   const m = /^(?:https?:\/\/[^/]+)?\/api\/artifacts\/([a-z0-9]+\.[\w-]+)\/([^?#\s]+)$/.exec(path.trim());
   if (!m) return null;
-  const art = await import("../../agents/artifacts.ts");
+  const art = await import("../agent/run/artifacts.ts");
   const found = ctx.runId ? art.artifactFile(ctx.app, m[1], m[2]) : null;
   const workId = found && ctx.runId ? await art.workOf(ctx.app, ctx.runId) : null;
   if (!found || (found.artifact.runId !== ctx.runId && !(workId && found.artifact.workId === workId))) throw new HttpError(404, `找不到这次运行的产物 ${path}`);
@@ -35,7 +35,7 @@ export async function runSendFile(ctx: ToolContext, path: string): Promise<strin
   if (!box && user === OWNER) return path;
   const { realpathSync, statSync } = await import("node:fs");
   const { posix, relative, resolve: resolvePath } = await import("node:path");
-  const { under } = await import("../../agents/own-sandbox.ts");
+  const { under } = await import("../agent/sandbox/own-sandbox.ts");
   const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };
   const places = "本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件，或 /api/files/ 下你能读的文件";
   const stored = /^\/api\/files\/([a-f0-9]{16}\.[a-z0-9]+)$/.exec(path.trim());
@@ -84,7 +84,7 @@ export function runVisibleFile(ctx: ToolContext, path: string, name = basename(p
  * own artifacts folder. Outside a delegation only the folder.
  */
 export async function artifactRoots(ctx: ToolContext): Promise<string[]> {
-  const art = await import("../../agents/artifacts.ts");
+  const art = await import("../agent/run/artifacts.ts");
   const runId = ctx.runId!;
   const roots = [art.artifactInbox(ctx.app, runId)];
   const me = getRun(ctx.app, runId);

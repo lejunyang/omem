@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { codexArgs } from "../src/agents/cli.ts";
-import { codexAcpEnv } from "../src/agents/codex-launch.ts";
+import { codexArgs } from "../src/kernel/agent/backends/cli.ts";
+import { codexAcpEnv } from "../src/kernel/agent/backends/codex-launch.ts";
 import type { AgentProfile } from "../src/core/config.ts";
 
 const profile: AgentProfile = { id: "codex-cli", name: "Codex (CLI)", transport: "codex-cli", command: "codex", args: [], env: {}, idleTimeoutMs: 600_000 };

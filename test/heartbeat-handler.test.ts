@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createRun, runEvents, waitForRun } from "../src/agents/runs.ts";
+import { createRun, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { addNotificationSink, notify } from "../src/core/notify.ts";
 import { one, run } from "../src/core/db.ts";

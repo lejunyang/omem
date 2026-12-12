@@ -5,7 +5,7 @@ import { all, one } from "../../../core/db.ts";
 import { refreshDefaultBaseRef, fetchBranchAsync, git, gitAsync, resolveRef } from "../../../core/git.ts";
 import { findSpace, type Space } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 import { leaseWorkspace, workDirOf } from "./workspaces.ts";

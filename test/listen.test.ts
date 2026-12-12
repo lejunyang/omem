@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { listRuns } from "../src/agents/runs.ts";
-import { watchedNote } from "../src/agents/sessions.ts";
-import { findThread, setChatSettings, threadMessages, createThread, addMessage } from "../src/agents/threads.ts";
+import { listRuns } from "../src/kernel/agent/run/runs.ts";
+import { watchedNote } from "../src/kernel/agent/session/sessions.ts";
+import { findThread, setChatSettings, threadMessages, createThread, addMessage } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
@@ -165,7 +165,7 @@ describe("「关注」", () => {
 
   it("keeps a quiet batch as a case, files cases into scenes with listen-coach, and learns from the owner's own replies", async () => {
     const app = testApp();
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { coachDue, collectOwnerReplies } = await import("../src/channels/listen-coach.ts");
     const { playbookPath } = await import("../src/channels/listen-cases.ts");
     const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });

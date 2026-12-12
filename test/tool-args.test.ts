@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createThread } from "../src/agents/threads.ts";
-import { meant } from "../src/agents/tool-args.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
+import { meant } from "../src/kernel/tools/tool-args.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { judgeTools } from "../src/core/health.ts";

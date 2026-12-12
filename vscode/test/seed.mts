@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { App } from "../../src/core/app.ts";
 import { createSpace, ensurePersonalSpace } from "../../src/core/spaces.ts";
-import { createRun, setRunOutput } from "../../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
 import { recordReview } from "../../src/loops/coding/review/review.ts";
 import { addTask, recordCheckpoint, setWorkState, updateTask } from "../../src/loops/coding/tasks/code-tasks.ts";
 import { createDesign, submitRevision } from "../../src/loops/designs/store.ts";

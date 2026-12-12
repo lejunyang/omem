@@ -1,8 +1,8 @@
-import { listAgentSpecs } from "../../agents/specs.ts";
+import { listAgentSpecs } from "../../kernel/agent/prompt/specs.ts";
 import { cachedProbe } from "../../loops/improve/probe.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { listAgentProfiles, resolveRunProfile } from "../../agents/runner.ts";
+import { listAgentProfiles, resolveRunProfile } from "../../kernel/agent/run/runner.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { saveConfig } from "../../core/config.ts";

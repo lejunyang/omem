@@ -6,7 +6,7 @@ import { createApiToken, pairedTokens } from "../src/core/users.ts";
 import { all } from "../src/core/db.ts";
 import { runPeerCommand } from "../src/core/peer-exec.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { workCommand } from "../src/context/work/work-device.ts";
 import { readBoard } from "../src/context/work/work-board.ts";
 

@@ -9,7 +9,7 @@ import { lastSkip, mayListen, memberKnobs, observableChats, requireListen, requi
 import { HttpError, json, now, truncate } from "../core/util.ts";
 import { descendantIds } from "../context/items/tree.ts";
 import { getItem } from "../context/items/store.ts";
-import { findThread } from "../agents/threads.ts";
+import { findThread } from "../kernel/agent/session/threads.ts";
 import { playbookOf, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
 import { escalationsSchema } from "../loops/situations/escalation-schema.ts";

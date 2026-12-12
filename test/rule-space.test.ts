@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

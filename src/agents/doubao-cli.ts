@@ -4,10 +4,10 @@ import { closeSync, existsSync, openSync, statSync, mkdirSync, mkdtempSync, read
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { AgentProfile } from "../core/config.ts";
-import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, resolveCommand, stop, touchWhileBusy } from "./spawn.ts";
-import { accountOf } from "./sandbox.ts";
-import { under } from "./own-sandbox.ts";
-import { aiUsageText, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";
+import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, resolveCommand, stop, touchWhileBusy } from "../kernel/agent/host/spawn.ts";
+import { accountOf } from "../kernel/agent/sandbox/sandbox.ts";
+import { under } from "../kernel/agent/sandbox/own-sandbox.ts";
+import { aiUsageText, type AgentEvent, type AgentRequest, type AgentResult } from "../kernel/agent/types.ts";
 import { boundToolCommand } from "./tool-cli.ts";
 
 /**
@@ -244,7 +244,7 @@ export async function runDoubaoCli(profile: AgentProfile, req: AgentRequest, emi
     const extra = [file, toolsDir].filter((path): path is string => !!path && !box?.hidden.some(hidden => under(path, hidden)));
     const ownSandbox = box ? { ...box, plan: { ...box.plan, ro: [...box.plan.ro, ...extra] } } : box;
     const { args, permission } = doubaoCommand(profile, req, prompt, doubaoFeatures(profile).cwdOption);
-    const child = await (await import("./egress-run.ts")).launchRun(profile, { ...req, ownSandbox }, (sandbox, box) => emptyStdin(stdin => launch(exe, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox: box, env: withoutRunToken({ ...profile.env, ...req.mcp?.env, ...req.env }), stdin, sandbox })));
+    const child = await (await import("../kernel/agent/egress/egress-run.ts")).launchRun(profile, { ...req, ownSandbox }, (sandbox, box) => emptyStdin(stdin => launch(exe, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox: box, env: withoutRunToken({ ...profile.env, ...req.mcp?.env, ...req.env }), stdin, sandbox })));
     emit({ type: "status", text: aiUsageText(profile, permission === "always_allow" ? "完全访问" : "风险审批", req.selection) });
     emit({ type: "status", text: "豆包 CLI 在本机执行，整轮结束后才输出回复；过程里只看得到它调用的 omem 工具" });
     if (req.runId) shellToolRuns.add(req.runId);
@@ -476,7 +476,7 @@ export function localConversationOf(profile: AgentProfile, sessionId: string, ho
 const LOOKUP_TIMEOUT_MS = 150_000;
 
 async function conversationOf(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal): Promise<string | null> {
-  const { findAcpSession } = await import("./acp.ts");
+  const { findAcpSession } = await import("../kernel/agent/acp/acp.ts");
   const session = await doubaoRetry(() => findAcpSession(doubaoAcpProfile(profile), sessionId, cwd, signal, LOOKUP_TIMEOUT_MS), signal);
   if (!session) return null;
   const at = session.updatedAt ? Date.parse(session.updatedAt) : NaN;

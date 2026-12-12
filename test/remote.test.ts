@@ -3,7 +3,7 @@ import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readSkill, readSkillFile } from "../src/agents/specs.ts";
+import { readSkill, readSkillFile } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import type { App } from "../src/core/app.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";

@@ -9,12 +9,12 @@ import { now } from "../src/core/util.ts";
 import { addPeer, invite } from "../src/core/peers.ts";
 import { saveConfig } from "../src/core/config.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun, setRunOutput, addRunEvent } from "../src/agents/runs.ts";
+import { createRun, setRunOutput, addRunEvent } from "../src/kernel/agent/run/runs.ts";
 import { readBoard, pollBoardPeers } from "../src/context/work/work-board.ts";
 import { closeAcpServing } from "../src/core/peer-acp.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 
 const apps: App[] = [], servers: FastifyInstance[] = [];
 afterEach(async () => {

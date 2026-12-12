@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { commandLine, freePort, killPid, reachable } from "../core/procs.ts";
 import { HttpError } from "../core/util.ts";
-import { resolveCommand } from "../agents/spawn.ts";
+import { resolveCommand } from "../kernel/agent/host/spawn.ts";
 
 /**
  * Plugin services (docs/v2/plugins.md): a process a plugin keeps running beside omem — something

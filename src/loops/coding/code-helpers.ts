@@ -1,20 +1,20 @@
-import { commitWorktree, receivedMemberHead, inspectUnreceivedMemberGit } from "../../agents/member-git.ts";
+import { commitWorktree, receivedMemberHead, inspectUnreceivedMemberGit } from "../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { all, run as sql } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
-import type { Execution } from "../../agents/execution.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 import { addWorktree, recordHostCommand, shell } from "./code.ts";
 import { unmerged, resolveConflicts } from "./branch/code-sync.ts";
 import { identity } from "./branch/code-branch.ts";
 import { commitsByTask, commitTaskNumbers, getTask, taskLabel, taskText, updateTask, workRootOf, type CodeTask } from "./tasks/code-tasks.ts";
-import { runRole } from "../../agents/runner.ts";
-import { addRunEvent, createRun, flushRunText, getRun, isStopping, listRuns, runUser, setRunOutput, type Run, type RunContext } from "../../agents/runs.ts";
+import { runRole } from "../../kernel/agent/run/runner.ts";
+import { addRunEvent, createRun, flushRunText, getRun, isStopping, listRuns, runUser, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { getSpace, type Space } from "../../core/spaces.ts";
-import { replyOf } from "../../agents/types.ts";
-import { retireRecordedSession } from "../../agents/session-cleanup.ts";
+import { replyOf } from "../../kernel/agent/types.ts";
+import { retireRecordedSession } from "../../kernel/agent/session/session-cleanup.ts";
 import type { WorktreeRef } from "./branch/worktree-index.ts";
 import { listWorkspaces, releaseWorkspace, setupCommandFor, setupDone, setupKey } from "./branch/workspaces.ts";
 

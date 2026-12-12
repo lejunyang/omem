@@ -1520,7 +1520,7 @@
           "static": true
         },
         {
-          "file": "src/agents/inbox.ts",
+          "file": "src/kernel/agent/session/inbox.ts",
           "line": 414,
           "static": true
         },
@@ -1976,11 +1976,6 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/agents/runs.ts",
-          "line": 391,
-          "static": false
-        },
-        {
           "file": "src/context/sources/intake/archive.ts",
           "line": 258,
           "static": true
@@ -1989,6 +1984,11 @@
           "file": "src/context/sources/jobs/ingest.ts",
           "line": 200,
           "static": true
+        },
+        {
+          "file": "src/kernel/agent/run/runs.ts",
+          "line": 391,
+          "static": false
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
@@ -2062,7 +2062,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/agents/runs.ts",
+          "file": "src/kernel/agent/run/runs.ts",
           "line": 281,
           "static": true
         }
@@ -2386,11 +2386,6 @@
   ],
   "unresolvedRowidReferences": [
     {
-      "file": "src/agents/runs.ts",
-      "line": 391,
-      "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
-    },
-    {
       "file": "src/context/items/provider-schema.ts",
       "line": 32,
       "sql": "\n      insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot,dismissed,revision,error)\n        select l.item_id,t.id,t.provider,t.user_id,t.subjects,l.external_key,l.synced_at,l.snapshot,l.dismissed,json_extract(l.snapshot,'$.revision'),w.error\n        from item_provider_links l join item_provider_targets t on t.id=l.target_id\n        left join legacy_provider_writes w on w.item_id=l.item_id order by l.rowid\n        on conflict(provider,user_id,subjects,external_key) do nothing;\n      insert into item_provider_writes select w.* from legacy_provider_writes w join external_item_links l on l.item_id=w.item_id;\n      drop table legacy_provider_writes;\n      drop table item_provider_links;\n    "
@@ -2479,6 +2474,11 @@
       "file": "src/core/sql-driver/import-sqlite.ts",
       "line": 666,
       "sql": "select rowid as k0, ${…} from ${…} where rowid >= ? order by rowid limit 1"
+    },
+    {
+      "file": "src/kernel/agent/run/runs.ts",
+      "line": 391,
+      "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
       "file": "src/loops/coding/code-auto-follow.ts",

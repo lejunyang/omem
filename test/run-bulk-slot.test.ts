@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../src/agents/runs.ts";
-import { tooFull } from "../src/agents/background-sessions.ts";
-import { addRunEvent } from "../src/agents/runs.ts";
+import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { tooFull } from "../src/kernel/agent/session/background-sessions.ts";
+import { addRunEvent } from "../src/kernel/agent/run/runs.ts";
 import { toolLatency } from "../src/core/peer-exec.ts";
 import { testApp } from "./helpers.ts";
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import type { AgentProfile } from "../src/core/config.ts";
-import { acquire, backendUsedOf, disabledReason, excluded, excludedReason, hasRoom, holdForRun, limitOf, loadReport, releaseRun, sourceOf, usedOf } from "../src/agents/capacity.ts";
+import { acquire, backendUsedOf, disabledReason, excluded, excludedReason, hasRoom, holdForRun, limitOf, loadReport, releaseRun, sourceOf, usedOf } from "../src/kernel/agent/backends/capacity.ts";
 
 const fakeApp = (perModel: number, limits: { profile: string; model?: string; max: number }[] = []) =>
   ({ config: { agents: { capacity: { perModel, limits } } }, db: { prepare: () => ({ get: () => undefined }) } }) as unknown as App;

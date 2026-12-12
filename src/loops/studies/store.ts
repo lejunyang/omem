@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
-import { cancelRun } from "../../agents/runs.ts";
+import { cancelRun } from "../../kernel/agent/run/runs.ts";
 import { atomic, itemFlow, type ItemFlow } from "../flows/store.ts";
 import type { Proposal, FindingInput, TrialReport, ReviseStudyFinding } from "./schema.ts";
 import { cleanupStudyWorkspaces } from "./workspace.ts";

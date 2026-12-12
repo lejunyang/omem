@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scheduleIngest, scheduleMemoryReview, scheduleNoteReview } from "../src/agents/jobs.ts";
-import { __testHandlers, createRun } from "../src/agents/runs.ts";
-import * as runner from "../src/agents/runner.ts";
+import { scheduleIngest, scheduleMemoryReview, scheduleNoteReview } from "../src/kernel/agent/jobs.ts";
+import { __testHandlers, createRun } from "../src/kernel/agent/run/runs.ts";
+import * as runner from "../src/kernel/agent/run/runner.ts";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
 import { withTrigger } from "../src/core/run-trigger.ts";

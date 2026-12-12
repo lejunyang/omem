@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { receive } from "../src/agents/inbox.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { createLoginLink } from "../src/auth/login.ts";
 import { registerLoginProvider, setAuthFetchForTests } from "../src/auth/providers.ts";
 import { all, one, run } from "../src/core/db.ts";

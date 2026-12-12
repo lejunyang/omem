@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { countsAsUnread, listNotifications, markPushed, markQuiet, notify, setNotificationCard } from "../src/core/notify.ts";
 import { backfillPushed, markCardRead, syncNotificationReads } from "../src/channels/notify-read.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { testApp } from "./helpers.ts";

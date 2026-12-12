@@ -1,14 +1,14 @@
 import { stopPair } from "../pair/pair-scout.ts";
-import { applyAiSpec, checkCommandPick } from "../../../agents/ai-command.ts";
-import { parseAiSpec } from "../../../agents/ai-spec.ts";
+import { applyAiSpec, checkCommandPick } from "../../../kernel/agent/backends/ai-command.ts";
+import { parseAiSpec } from "../../../kernel/agent/prompt/ai-spec.ts";
 import type { App } from "../../../core/app.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import { truncate } from "../../../core/util.ts";
 import { accessibleSpaces, nameForOthers, OWNER } from "../../../core/users.ts";
-import { cancelRun, runsInLane } from "../../../agents/runs.ts";
-import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "../../../agents/sessions.ts";
-import { personSessions } from "../../../agents/person-sessions.ts";
-import { archiveThread, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../agents/threads.ts";
+import { cancelRun, runsInLane } from "../../../kernel/agent/run/runs.ts";
+import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "../../../kernel/agent/session/sessions.ts";
+import { personSessions } from "../../../kernel/agent/session/person-sessions.ts";
+import { archiveThread, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
 import { refuse, type Command, chatKey } from "./types.ts";
 
 /** /stop stops the whole lane; a front reply may stop only the turn it was asked about. */
@@ -88,7 +88,7 @@ export const sessionCommands: Record<string, Command> = {
     usage: "/stop",
     help: "停止本会话正在运行和排队的任务",
     run: async ({ app, thread, inb }) => {
-      const { isTurnAuthor, turnPerson } = await import("../../../agents/turn-others.ts");
+      const { isTurnAuthor, turnPerson } = await import("../../../kernel/agent/session/turn-others.ts");
       const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId ?? OWNER;
       const lane = runsInLane(app, thread.id);
       const paired = !inb.asker && !inb.speaker && person !== OWNER && stopPair(app, thread.id, person);

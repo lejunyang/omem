@@ -9,7 +9,7 @@ import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow, type FlowStage } from "../../../src/loops/flows/definitions.ts";
 import { advance, startFlow, reportStage } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { getRun, setRunOutput } from "../../../src/agents/runs.ts";
+import { getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { putScope } from "../../../src/loops/studies/scope.ts";
 import { chooseDirection, proposeDirections, reportTrial } from "../../../src/loops/studies/service.ts";
 import { directions, recordFinding, trials } from "../../../src/loops/studies/store.ts";

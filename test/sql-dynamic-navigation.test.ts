@@ -7,7 +7,7 @@ import { presentHits } from "../src/context/search/present.ts";
 import type { Hit } from "../src/context/search/search.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { pendingMetrics } from "../src/context/items/pending.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

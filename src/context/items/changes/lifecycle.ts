@@ -1,8 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, json, now, truncate, zonedParts } from "../../../core/util.ts";
-import { cancelAsk, createAsk, registerAskHandler, type Ask } from "../../../agents/asks.ts";
-import { createRun, runsInLane } from "../../../agents/runs.ts";
+import { cancelAsk, createAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
+import { createRun, runsInLane } from "../../../kernel/agent/run/runs.ts";
 import { getContext, itemContext, saveContext } from "../../../channels/listen.ts";
 import { lineStateDenied } from "../../../channels/listen-assist.ts";
 import { addChange } from "./changes.ts";

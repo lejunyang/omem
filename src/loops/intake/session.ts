@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
 import { localStamp } from "../../core/util.ts";
 import { OWNER, userName } from "../../core/users.ts";
-import type { ResolvedTurn } from "../../agents/turn-context.ts";
-import type { RunContext } from "../../agents/runs.ts";
-import type { ThreadMessage } from "../../agents/threads.ts";
+import type { ResolvedTurn } from "../../kernel/agent/session/turn-context.ts";
+import type { RunContext } from "../../kernel/agent/run/runs.ts";
+import type { ThreadMessage } from "../../kernel/agent/session/threads.ts";
 import { renderMessages } from "../../kernel/agent/session/history.ts";
 
 type LoadWatch = () => Promise<{

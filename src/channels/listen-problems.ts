@@ -4,7 +4,7 @@ import { all, one, run } from "../core/db.ts";
 import { mergeOrigins, recordWatchMaterial, type Origins } from "../core/message-origins.ts";
 import { readWatchOrigins } from "../context/search/read-process.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
-import { createRun, getRun, registerHandler } from "../agents/runs.ts";
+import { createRun, getRun, registerHandler } from "../kernel/agent/run/runs.ts";
 import { addChange } from "../context/items/changes/changes.ts";
 import { contextOfConversation, defaultContext, DEFAULT_CONTEXT_ID, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 
@@ -265,7 +265,7 @@ export async function problemsDue(app: App, at = now()) {
       continue;
     }
     if (!c.conversationId) continue;
-    const { receive } = await import("../agents/inbox.ts");
+    const { receive } = await import("../kernel/agent/session/inbox.ts");
     // The 关注's person looks again: a member's own 关注 runs as him, within what he may run now (listen-member.ts).
     const { listenRunInput, memberRunBlock, noteSkip } = await import("./listen-member.ts");
     const block = memberRunBlock(app, c, { joining: false });

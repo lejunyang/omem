@@ -5,8 +5,8 @@ import { all, one } from "../core/db.ts";
 import { OWNER, personalSpaceId } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { audit } from "../auth/permissions.ts";
-import { createRun, getRun, runsInLane, setRunOutput, stopRequested, stopRun, type RunContext } from "../agents/runs.ts";
-import { quickRoleAI } from "../agents/quick-role-ai.ts";
+import { createRun, getRun, runsInLane, setRunOutput, stopRequested, stopRun, type RunContext } from "../kernel/agent/run/runs.ts";
+import { quickRoleAI } from "../kernel/agent/backends/quick-role-ai.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { browserId } from "./browser-bridge.ts";
 import { tabPlanProblems, tabPlanSchema, tabSnapshotSchema, type TabPlan, type TabSnapshot } from "./browser-tabs-contract.ts";
@@ -70,7 +70,7 @@ export const submitTabPlanTool = {
 };
 
 export async function runTabPlan(ctx: RunContext) {
-  const { runRole } = await import("../agents/runner.ts");
+  const { runRole } = await import("../kernel/agent/run/runner.ts");
   const ai = await quickRoleAI(ctx.app, "tab-organizer");
   const input = ctx.run.input as { snapshot: TabSnapshot; instruction?: string; work: { id: string; title: string }[] };
   const task = ["请整理这次标签页清单，用 submit_tab_plan 交方案。", "", "本人附话：" + JSON.stringify(input.instruction ?? ""),

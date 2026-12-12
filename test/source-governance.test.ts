@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMessage, ensureConversation } from "../src/agents/threads.ts";
+import { addMessage, ensureConversation } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

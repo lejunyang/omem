@@ -112,7 +112,7 @@ export async function addPairNote(app: App, rec: PairRecord, input: { ref: strin
     rec.pending.push(queueRunSteering(app, rec.runId, text, () => {
       run(app.db, "update pair_notes set state='delivered',delivered_at=? where id=?", now(), id);
     }));
-    const { steerLiveTurn } = await import("../../../agents/sessions.ts");
+    const { steerLiveTurn } = await import("../../../kernel/agent/session/sessions.ts");
     await steerLiveTurn(app, rec.conversationId);
   }
   return "已记下提醒；送达后会记送达时间，答完才到的留给补查。";

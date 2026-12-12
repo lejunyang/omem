@@ -26,7 +26,7 @@ import { getSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, truncate } from "../../core/util.ts";
 import { can } from "../../auth/permissions.ts";
-import { getRun, setRunOutput } from "../../agents/runs.ts";
+import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "../coding/branch/workspaces.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import { fixPathsOf, inProtoPaths } from "./protos/repo-proto.ts";
@@ -117,7 +117,7 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
   const paths = fixPathsOf(repo);
   if (!paths?.length) throw new HttpError(400, `仓库空间 ${repo.name}（${repo.id}）还没有配 uidesign.fixPaths（只改样式的交办可以改的路径，如 src/**/*.vue、src/styles/**）：没配的仓库不能用这个工具`);
   if (a.userId !== OWNER) {
-    const { sandboxSupport } = await import("../../agents/sandbox.ts");
+    const { sandboxSupport } = await import("../../kernel/agent/sandbox/sandbox.ts");
     const sb = sandboxSupport();
     if (!sb.ok) throw new HttpError(403, `成员发起的只改样式的交办要在沙箱里跑，这台机器不能把成员的运行放进沙箱（${sb.reason ?? "没有可用的沙箱"}），请本人发起`);
   }

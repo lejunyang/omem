@@ -1,12 +1,12 @@
 import { activeSituationsNote, OWNER_WORDS } from "../situations/awareness.ts";
-import type { ResolvedTurn, TurnContext } from "../../agents/turn-context.ts";
+import type { ResolvedTurn, TurnContext } from "../../kernel/agent/session/turn-context.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
-import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, type Run, type RunContext } from "../../agents/runs.ts";
+import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { mayStayQuiet, quietReason } from "./quiet.ts";
-import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "../../agents/run-scope.ts";
+import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "../../kernel/agent/run/run-scope.ts";
 import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../../context/items/members/places.ts";
 import { chatOfUri } from "../../channels/chat-uri.ts";
 

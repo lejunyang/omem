@@ -4,8 +4,8 @@ import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { actingMember } from "../acting.ts";
 import { runThread, space } from "../../../kernel/tools/scope.ts";
-import { findThread } from "../../../agents/threads.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { findThread } from "../../../kernel/agent/session/threads.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { modelDisplayName } from "../../../core/ai-keys.ts";
 import { wikiSpace } from "../../../kernel/tools/turn.ts";
 

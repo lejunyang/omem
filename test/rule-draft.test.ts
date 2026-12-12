@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askModel } from "../src/agents/oneshot.ts";
+import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
 import { draftRule } from "../src/loops/rules/compile.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/agents/oneshot.ts")>(), askModel: vi.fn() }));
+vi.mock("../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
   for (const app of apps.splice(0)) app.db.close();

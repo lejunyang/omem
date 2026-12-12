@@ -4,14 +4,14 @@ import { all, one } from "../../core/db.ts";
 import { listIgnoreRules, deleteIgnoreRule } from "../../core/notify-lessons.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
-import { answerAsk } from "../../agents/asks.ts";
+import { answerAsk } from "../../kernel/asks/asks.ts";
 import { beforeBehavior, behaviorChangeView, noteBehavior, ORIGINS, originOf, recentChanges, targetLink, textComparison } from "./behavior-changes.ts";
-import { isBuiltinRole } from "../../agents/builtin-roles.ts";
+import { isBuiltinRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { saveLesson } from "../coding/code-lessons.ts";
 import { followLinks, followOfRun } from "./evolution-follow.ts";
-import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, shareWhere, type ProposalKind, type SkillShare } from "../../agents/proposals.ts";
-import { loadRole } from "../../agents/runner.ts";
-import { findAgentSpec, findSkill } from "../../agents/specs.ts";
+import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, shareWhere, type ProposalKind, type SkillShare } from "../../kernel/proposals/proposals.ts";
+import { loadRole } from "../../kernel/agent/run/runner.ts";
+import { findAgentSpec, findSkill } from "../../kernel/agent/prompt/specs.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 
 /**

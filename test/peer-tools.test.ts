@@ -5,11 +5,11 @@ import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 import { addPeer, invite, peerJson } from "../src/core/peers.ts";
-import { PEER_DENY, peerToolNames } from "../src/agents/peer-agent.ts";
+import { PEER_DENY, peerToolNames } from "../src/kernel/agent/host/peer-agent.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 import { toolList } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { listRuns, runEvents } from "../src/agents/runs.ts";
+import { listRuns, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { listMemories } from "../src/context/memory/store.ts";
 import { all } from "../src/core/db.ts";
 

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { receive, registerThreadSender } from "../src/agents/inbox.ts";
-import { getRun, waitForRun } from "../src/agents/runs.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
-import { findThread, threadMessages } from "../src/agents/threads.ts";
+import { receive, registerThreadSender } from "../src/kernel/agent/session/inbox.ts";
+import { getRun, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
+import { findThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { forgetJsapiTicketForTests, handleMessageAction, jsapiSignature } from "../src/channels/lark-message-action.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { scopesFor } from "../src/auth/features.ts";

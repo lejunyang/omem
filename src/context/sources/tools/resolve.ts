@@ -13,7 +13,7 @@ import { can } from "../../../auth/permissions.ts";
 import { canonicalSourceId } from "../links/duplicates.ts";
 import { readProcess } from "../../search/read-process.ts";
 import { type ReadRange, noteLocalRead } from "../findings.ts";
-import { addRunEvent } from "../../../agents/runs.ts";
+import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 
 export function renderMessageSource(ctx: ToolContext, id: string): string {
   const m = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string; meta: string; space_id: string }>(ctx.app.db,

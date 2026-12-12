@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import type { App } from "../core/app.ts";
 import { parsePortRange } from "../core/config.ts";
-import { directListeners, noteDirectBusy, noteDirectListening, onPreviewsChanged, useDirectRange } from "../agents/previews.ts";
+import { directListeners, noteDirectBusy, noteDirectListening, onPreviewsChanged, useDirectRange } from "../kernel/preview/previews.ts";
 import { noteDirectPorts } from "./origin.ts";
 import { closeServer, listenOn, previewServer } from "./preview-open.ts";
 

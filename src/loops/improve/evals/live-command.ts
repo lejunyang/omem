@@ -1,9 +1,9 @@
 import { isAbsolute, win32 } from "node:path";
-import { commandGate } from "../../../agents/command-gate.ts";
-import { evaluationExecution } from "../../../agents/credential-execution.ts";
-import { credentialArgs, credentialCommand } from "../../../agents/credential-outcome.ts";
-import { credentialReadOnly, describeCall, noteOperationFactHit } from "../../../agents/operation-facts.ts";
-import { addRunEvent } from "../../../agents/runs.ts";
+import { commandGate } from "../../../kernel/agent/commands/command-gate.ts";
+import { evaluationExecution } from "../../../kernel/agent/credentials/credential-execution.ts";
+import { credentialArgs, credentialCommand } from "../../../kernel/agent/credentials/credential-outcome.ts";
+import { credentialReadOnly, describeCall, noteOperationFactHit } from "../../../kernel/agent/commands/operation-facts.ts";
+import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER } from "../../../core/users.ts";
 import { now } from "../../../core/util.ts";

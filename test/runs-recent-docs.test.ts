@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { countRuns, createRun, listRuns } from "../src/agents/runs.ts";
+import { countRuns, createRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { all, run } from "../src/core/db.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { captureRecentDocs } from "../src/channels/lark-personal.ts";

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { executionSchema, validateExecution } from "../../../agents/execution.ts";
+import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { policyScope } from "../../../agents/ai-policy.ts";
+import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { codeSpace, space, inScope, canRead } from "../../../kernel/tools/scope.ts";
 import { OWNER } from "../../../core/users.ts";
 import { resolveRef } from "../../../core/git.ts";
@@ -12,7 +12,7 @@ import { normalizeBranchSync } from "../../../loops/coding/branch/code-round-syn
 import { reviewAIsSchema, syncSchema, validateReviewChoice, checkedBranchSync, reviewAIsOf } from "../../../loops/coding/tools/reviews.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 import { readableDesign } from "../../../loops/designs/tools/read.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 
 export function registerDelegateCodeTool() {
   def({

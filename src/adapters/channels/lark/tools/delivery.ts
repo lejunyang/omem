@@ -151,7 +151,7 @@ export function registerRequestCommandApprovalTool() {
       const calls = a.commands ?? [{ command: a.command!, args: a.args ?? [], cwd: a.cwd }];
       const chat = await larkGuard(ctx, { chat_id: a.chat_id, reply_to: a.reply_to, in_thread: a.in_thread });
       if (!chat) throw new HttpError(400, "审批卡片要发在群里或私聊里");
-      const { requestCommandApproval } = await import("../../../../agents/command-gate.ts");
+      const { requestCommandApproval } = await import("../../../../kernel/agent/commands/command-gate.ts");
       return requestCommandApproval(ctx, { calls, chatId: chat,
         target: a.reply_to ? { replyTo: a.reply_to, inThread: a.in_thread } : { chatId: chat },
         approvers: a.approvers, mentions: a.mentions, title: a.title, summary: a.summary, expireHours: a.expire_hours });

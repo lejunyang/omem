@@ -2,8 +2,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { ask } from "../src/agents/jobs.ts";
-import { runEvents, waitForRun } from "../src/agents/runs.ts";
+import { ask } from "../src/kernel/agent/jobs.ts";
+import { runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { listMemories } from "../src/context/memory/store.ts";
 import { importText } from "../src/context/sources/import.ts";
 import { boot } from "../src/main.ts";
@@ -34,9 +34,9 @@ describe("agent loop over ACP + MCP bridge", async () => {
   }, 60000);
 
   it("lets one agent consult another: a visible child run, answered inline, that cannot hand work on", async () => {
-    const { saveAgentSpec } = await import("../src/agents/specs.ts");
+    const { saveAgentSpec } = await import("../src/kernel/agent/prompt/specs.ts");
     const { callTool } = await import("../src/agents/tools.ts");
-    const { createRun, getRun, listRuns } = await import("../src/agents/runs.ts");
+    const { createRun, getRun, listRuns } = await import("../src/kernel/agent/run/runs.ts");
     saveAgentSpec(app, { name: "db-expert", description: "数据库问题", prompt: "回答数据库相关问题。" }, "user");
     const parent = createRun(app, { kind: "agent", spaceId: "personal", title: "调查", input: { spec: "x", task: "t", inline: true } });
     // Keep the worker away from the stand-in parent.
@@ -49,8 +49,8 @@ describe("agent loop over ACP + MCP bridge", async () => {
     expect((child.input as { consultOf?: string }).consultOf).toBe(parent.id);
     expect(String((getRun(app, child.id).output as { answer?: string }).answer)).toMatch(/^tools=/);
     // Specs (and the main assistant) may consult; a consulted run is denied consulting and handing work on.
-    const { prepareRun } = await import("../src/agents/runner.ts");
-    const { readAgentSpec } = await import("../src/agents/specs.ts");
+    const { prepareRun } = await import("../src/kernel/agent/run/runner.ts");
+    const { readAgentSpec } = await import("../src/kernel/agent/prompt/specs.ts");
     const { toolContextForToken } = await import("../src/agents/tools.ts");
     const toolsOf = (deny?: string[]) => toolContextForToken(app, prepareRun(app, { actor: { spec: readAgentSpec(app, "db-expert") }, spaceId: "personal", runId: null, denyTools: deny }).token)!.tools!;
     expect(toolsOf().has("ask_agent")).toBe(true);

@@ -9,9 +9,9 @@ import { answerRelay, registerRelayClient, relayToken, useRelayBase } from "../s
 import { aiRateLimitStats, AI_MINUTE } from "../src/core/ai-rate-limit.ts";
 import { onKeyModels, relayFailure, relayStats, setRelayFetchForTests, setRelayWaitForTests } from "../src/core/ai-relay.ts";
 import { configSchema, keyedProfiles } from "../src/core/config.ts";
-import { downReason, outOfQuotaUntil } from "../src/agents/capacity.ts";
-import { codexErrorReply } from "../src/agents/acp.ts";
-import { isRetryableAgentError } from "../src/agents/runner.ts";
+import { downReason, outOfQuotaUntil } from "../src/kernel/agent/backends/capacity.ts";
+import { codexErrorReply } from "../src/kernel/agent/acp/acp.ts";
+import { isRetryableAgentError } from "../src/kernel/agent/run/runner.ts";
 import { decide, decisionOrder, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
 import { testApp, readyHome } from "./helpers.ts";
 

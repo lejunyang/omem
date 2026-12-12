@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun, waitForRun } from "../src/agents/runs.ts";
+import { createRun, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { one, run } from "../src/core/db.ts";
 import { addMaterials } from "../src/context/items/work/materials.ts";
 import { upsertItem } from "../src/context/items/store.ts";

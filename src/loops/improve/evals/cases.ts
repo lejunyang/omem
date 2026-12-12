@@ -5,7 +5,7 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { sourceText } from "../../../context/sources/store.ts";
-import { gatePaths } from "../../../agents/command-gate.ts";
+import { gatePaths } from "../../../kernel/agent/commands/command-gate.ts";
 import { questionOf, signalOf, SIGNAL_LABEL, type RunRow } from "../replay.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../replay-view.ts";
 import { toolList } from "../../../agents/tools.ts";

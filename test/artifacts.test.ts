@@ -3,14 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { artifactFile, artifactInbox, attachPath, collectInbox, listArtifacts } from "../src/agents/artifacts.ts";
+import "../src/kernel/agent/jobs.ts";
+import { artifactFile, artifactInbox, attachPath, collectInbox, listArtifacts } from "../src/kernel/agent/run/artifacts.ts";
 import { codeChainFor, trySettleCodeChain } from "../src/loops/coding/tasks/code-chain.ts";
 import { addTask, listTasks } from "../src/loops/coding/tasks/code-tasks.ts";
 import { codeHistory } from "../src/loops/coding/code-history.ts";
 import { briefSchema, savePreCheck, preCheckLine, preCheckOf, preCheckText } from "../src/loops/coding/checks/pre-check.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

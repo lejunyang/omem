@@ -1,5 +1,5 @@
 import { randomUUID as operationId } from "node:crypto";
-import { currentRules, enforcedBy, saveOperationRules } from "../../../agents/operation-policy.ts";
+import { currentRules, enforcedBy, saveOperationRules } from "../commands/operation-policy.ts";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { sep } from "node:path";
@@ -7,11 +7,11 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { tx } from "../../../core/db.ts";
-import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../../../agents/operation-facts.ts";
+import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../commands/operation-facts.ts";
 import { protectedCommandsSchema } from "../../../core/protected-commands.ts";
-import { declaredPaths } from "../../../agents/credential-registry.ts";
+import { declaredPaths } from "../credentials/credential-registry.ts";
 import { legacyCommand, migrateCommands, operationRulesSchema, commandRuleSchema, egressSchema, ownSandboxSchema, fullAccessMode, saveConfig } from "../../../core/config.ts";
-import { approverChoices, commandGateDir } from "../../../agents/command-gate.ts";
+import { approverChoices, commandGateDir } from "../commands/command-gate.ts";
 import { HttpError } from "../../../core/util.ts";
 import { audit } from "../../../auth/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -19,29 +19,29 @@ import { q, authOf, who } from "../../http/request.ts";
 
 export function registerSecurityRoutes(server: FastifyInstance, app: App) {
   // conformance: the sandbox conformance matrix's last result (agents/sandbox-conformance.ts) and whether it is of the current fingerprint.
-  server.get("/api/security/sandbox", async () => ({ ...(await import("../../../agents/own-run.ts")).sandboxStatus(app),
-    conformance: (await import("../../../agents/sandbox-conformance.ts")).conformanceStatus(app) }));
+  server.get("/api/security/sandbox", async () => ({ ...(await import("../run/own-run.ts")).sandboxStatus(app),
+    conformance: (await import("../sandbox/sandbox-conformance.ts")).conformanceStatus(app) }));
   server.post("/api/security/sandbox/conformance", async req => {
-    const { namedReport, runConformance } = await import("../../../agents/sandbox-conformance.ts");
+    const { namedReport, runConformance } = await import("../sandbox/sandbox-conformance.ts");
     const report = await runConformance(app, { force: true });
     audit(app, who(req), "sandbox.conformance.run", "security", { fingerprint: report.fingerprint, available: report.available });
     // Just run on the current fingerprint: not stale.
     return { ...namedReport(report), stale: false };
   });
   server.get("/api/security/sandbox/grants", async () => {
-    const { listGrants } = await import("../../../agents/sandbox-grants.ts");
+    const { listGrants } = await import("../sandbox/sandbox-grants.ts");
     return { grants: listGrants(app) };
   });
   server.delete("/api/security/sandbox/grants/:id", async req => {
     const { id } = req.params as { id: string };
-    const { revokeGrant } = await import("../../../agents/sandbox-grants.ts");
+    const { revokeGrant } = await import("../sandbox/sandbox-grants.ts");
     const grant = revokeGrant(app, who(req), id);
     return { grant };
   });
   server.delete("/api/security/sandbox/layers/:identity", async req => {
     const { identity } = req.params as { identity: string };
-    const { homeStore, clearHomeLayer } = await import("../../../agents/sandbox-home.ts");
-    const { canonical } = await import("../../../agents/own-sandbox.ts");
+    const { homeStore, clearHomeLayer } = await import("../sandbox/sandbox-home.ts");
+    const { canonical } = await import("../sandbox/own-sandbox.ts");
     clearHomeLayer(homeStore(canonical(app.home), canonical(homedir()), identity));
     audit(app, who(req), "sandbox.layer.clear", identity);
     return { ok: true };
@@ -50,8 +50,8 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     const { fullAccess, confirmAll, ...settings } = q(ownSandboxSchema.extend({
       fullAccess: fullAccessMode, confirmAll: z.boolean().optional(),
     }), req.body);
-    const { normalizeSandbox } = await import("../../../agents/own-sandbox.ts");
-    const { sandboxStatus } = await import("../../../agents/own-run.ts");
+    const { normalizeSandbox } = await import("../sandbox/own-sandbox.ts");
+    const { sandboxStatus } = await import("../run/own-run.ts");
     let ownSandbox;
     try {
       // The mode can still be saved on a machine without the sandbox (it travels with the config); its directories cannot be checked there.
@@ -74,7 +74,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     Object.assign(app.config, next);
     audit(app, who(req), "sandbox.settings", "security", { ...next.agents.ownSandbox, fullAccess: next.agents.fullAccess });
     // The sandbox settings are part of the conformance matrix's fingerprint: run it again for the new ones.
-    const conformance = await import("../../../agents/sandbox-conformance.ts");
+    const conformance = await import("../sandbox/sandbox-conformance.ts");
     void conformance.refreshConformance(app).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message));
     return { ...status, conformance: conformance.conformanceStatus(app) };
   });
@@ -98,7 +98,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     audit(app, who(req), "command.protected.settings", "security", { commands: commands.map(c => c.name) });
     return { commands: app.config.security.protectedCommands };
   });
-  server.get("/api/security/egress", async () => (await import("../../../agents/egress-run.ts")).egressStatus(app));
+  server.get("/api/security/egress", async () => (await import("../egress/egress-run.ts")).egressStatus(app));
   server.put("/api/security/egress", async req => {
     const egress = q(egressSchema.strict(), req.body);
     const next = { ...app.config, security: { ...app.config.security, egress } };

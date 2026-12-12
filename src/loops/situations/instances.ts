@@ -5,8 +5,8 @@ import { decide } from "../../core/decision.ts";
 import { OWNER, accessibleSpaces, canWrite } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, zonedParts } from "../../core/util.ts";
 import { getContext, LISTEN_CHANNEL, larkScopeOf, type ListenContext } from "../../channels/listen.ts";
-import { createThread, findThread, updateThread } from "../../agents/threads.ts";
-import { cancelRun } from "../../agents/runs.ts";
+import { createThread, findThread, updateThread } from "../../kernel/agent/session/threads.ts";
+import { cancelRun } from "../../kernel/agent/run/runs.ts";
 import { findItem, isClosed, upsertItem } from "../../context/items/store.ts";
 import { addLocalMaterials, addMaterials } from "../../context/items/work/materials.ts";
 import { evaluate, eventReader } from "../rules/conditions.ts";
@@ -89,7 +89,7 @@ function makeInstance(app: App, c: ListenContext, about: string, refs: string[],
 }
 
 export async function deliverSituation(app: App, i: SituationInstance, c: ListenContext, text: string, meta: Record<string, unknown> = {}, closing = false) {
-  const { receive } = await import("../../agents/inbox.ts");
+  const { receive } = await import("../../kernel/agent/session/inbox.ts");
   const current = requireInstance(app, i.userId, i.id);
   if (current.status !== "active" || (!closing && current.closingRun)) return null;
   const t = findThread(app, i.conversationId);

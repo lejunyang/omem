@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdte
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { builtinSkillState, listSkills, readSkill, resetBuiltinSkill, saveSkill, seedBuiltinSkills } from "../src/agents/specs.ts";
+import { builtinSkillState, listSkills, readSkill, resetBuiltinSkill, saveSkill, seedBuiltinSkills } from "../src/kernel/agent/prompt/specs.ts";
 import { commitLibrary, git } from "../src/core/git.ts";
 import { agentPathDirs, desktopControl, installOptions, installSpec, installTool, toolCommand, toolStatus, withAgentPath } from "../src/core/tools.ts";
 import { summarizeProbe } from "../src/setup.ts";

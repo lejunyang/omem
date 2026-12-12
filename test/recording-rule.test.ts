@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { httpWatch } from "../src/agents/http-gate.ts";
-import { currentRules, decide, saveOperationRules } from "../src/agents/operation-policy.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { httpWatch } from "../src/kernel/agent/commands/http-gate.ts";
+import { currentRules, decide, saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import { callTool, contextToolNames, type ToolContext } from "../src/agents/tools.ts";
 import { createUser } from "../src/core/users.ts";
 import { askCard } from "../src/channels/lark-asks.ts";

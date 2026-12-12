@@ -1,9 +1,9 @@
 import { one } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { allProfiles } from "../core/config.ts";
-import { findThread, updateThread } from "../agents/threads.ts";
-import { releaseThreadSession } from "../agents/sessions.ts";
-import { resolveModelOption } from "../agents/models.ts";
+import { findThread, updateThread } from "../kernel/agent/session/threads.ts";
+import { releaseThreadSession } from "../kernel/agent/session/sessions.ts";
+import { resolveModelOption } from "../kernel/agent/backends/models.ts";
 import { buildCard, type CardSpec } from "./lark-send.ts";
 import { effortsFor, type ProbeInfo } from "../loops/improve/probe.ts";
 

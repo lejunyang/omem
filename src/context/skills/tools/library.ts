@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER, scopeFor, userName, nameForOthers } from "../../../core/users.ts";
 import { mayOwnSkills, listPersonalSkills, findPersonalSkill, readPersonalSkillFile } from "../personal-skills.ts";
-import { skillsOutsideScope, findAgentSpec, listSkills, skillUsable, findSkill, readSkill, readSkillFile } from "../../../agents/specs.ts";
+import { skillsOutsideScope, findAgentSpec, listSkills, skillUsable, findSkill, readSkill, readSkillFile } from "../../../kernel/agent/prompt/specs.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { notePersonalSkillRead } from "../skill-promote.ts";

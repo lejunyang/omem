@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { buildCard, reactLark, sendLark, unreactLark, updateLarkCard } from "./lark-send.ts";
 
-import { getRun, setRunOutput } from "../agents/runs.ts";
+import { getRun, setRunOutput } from "../kernel/agent/run/runs.ts";
 import { cotEvent, cotFailedFor, startCot } from "./lark-cot.ts";
 
 /** One card message carries this much of an answer; the rest follows as messages. */

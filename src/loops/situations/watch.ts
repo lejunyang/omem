@@ -172,7 +172,7 @@ async function deliverHits(app: App, instanceId: string, ids: string[]) {
       if (copies.length) hits.push({ ...r, sources: copies.map(s => s.id) });
     }
     if (!hits.length) return 0;
-    const { chatName } = await import("../../agents/run-scope.ts");
+    const { chatName } = await import("../../kernel/agent/run/run-scope.ts");
     const shown = hits.slice(-MAX_LINES);
     const lines = shown.map(h => {
       const found = watch.filter(id => mentions(h.content, id));

@@ -20,7 +20,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { config } from "./module/data.ts";
 import { git } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import { fileKind } from "./check/scan.ts";
 import { all } from "../../core/db.ts";

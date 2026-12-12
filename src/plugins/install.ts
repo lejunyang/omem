@@ -7,7 +7,7 @@ import type { App } from "../core/app.ts";
 import { killPid } from "../core/procs.ts";
 import { HttpError, now, sha256 } from "../core/util.ts";
 import { forgetPluginHooks } from "./hooks.ts";
-import { retireCredentialPlugin } from "../agents/credential-registry.ts";
+import { retireCredentialPlugin } from "../kernel/agent/credentials/credential-registry.ts";
 import { readLinks } from "./links.ts";
 import { builtinPluginsDir, dataPluginsDir, manifestSchema, type PluginManifest } from "./registry.ts";
 

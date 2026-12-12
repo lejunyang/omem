@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
+import "../src/kernel/agent/jobs.ts";
 import { recordReview, type LeadResult } from "../src/loops/coding/review/review.ts";
 import { conclusionText, reviewDigest } from "../src/loops/coding/review/review-chain.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

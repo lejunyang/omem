@@ -1,15 +1,15 @@
 import { recordIncident } from "../core/incidents.ts";
-import { parseAiCommand } from "../agents/ai-command.ts";
+import { parseAiCommand } from "../kernel/agent/backends/ai-command.ts";
 import { commandNames, expandShortcut, parseCommand } from "../loops/chat/commands.ts";
-import { noteTopicRoot } from "../agents/home.ts";
+import { noteTopicRoot } from "../kernel/agent/host/home.ts";
 import { isApp, persistChatMessages, type LarkMessage } from "./lark-messages.ts";
 import { resourceKeys } from "./lark-resource-keys.ts";
 import { queueMention } from "./lark-mentions.ts";
 import { chatSpace } from "./lark-personal.ts";
 import * as lark from "@larksuiteoapi/node-sdk";
-import { scheduleIngest } from "../agents/jobs.ts";
-import { isFollowOptOut, retryChannelReply } from "../agents/inbox.ts";
-import { addRunEvent, getRun } from "../agents/runs.ts";
+import { scheduleIngest } from "../kernel/agent/jobs.ts";
+import { isFollowOptOut, retryChannelReply } from "../kernel/agent/session/inbox.ts";
+import { addRunEvent, getRun } from "../kernel/agent/run/runs.ts";
 import type { App } from "../core/app.ts";
 import { one, run } from "../core/db.ts";
 import { addNotificationSink, setPushChannel } from "../core/notify.ts";
@@ -19,7 +19,7 @@ import { findSourceByUri, sourceText } from "../context/sources/store.ts";
 import { answerFromChannel, resolveCitations } from "./common.ts";
 import { registerCodeProgress } from "./lark-code-progress.ts";
 import { registerLarkAsks } from "./lark-asks.ts";
-import { showSuggestions } from "../agents/asks.ts";
+import { showSuggestions } from "../kernel/asks/asks.ts";
 import { answerOnCard, setTurnCard, startReplyProgress, turnCard } from "./lark-progress.ts";
 import { closeStaleBubbles, finishCot } from "./lark-cot.ts";
 import { showThinking, watchAgentBubbles } from "./lark-agent-cot.ts";
@@ -532,7 +532,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           },
           onCard: async (card) => {
             const { sendLark } = await import("./lark-send.ts");
-            const { resolveThread } = await import("../agents/threads.ts");
+            const { resolveThread } = await import("../kernel/agent/session/threads.ts");
             const { newId } = await import("../core/util.ts");
             const sent = await sendLark({ chatId: m.chatId, replyTo: m.messageId, inThread: !!m.topicId }, { card }).catch(() => null);
             if (sent) {

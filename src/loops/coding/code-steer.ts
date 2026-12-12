@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, localStamp } from "../../core/util.ts";
-import { addRunEvent, cancelRun, getRun, setRunOutput, updateQueuedRun, type Run } from "../../agents/runs.ts";
+import { addRunEvent, cancelRun, getRun, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
 import type { QuotaWait } from "./code-recovery.ts";
-import type { Execution } from "../../agents/execution.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 import { isTaskWork, renewBudget, workRootOf } from "./tasks/code-tasks.ts";
 import { OWNER } from "../../core/users.ts";
 
@@ -17,7 +17,7 @@ import { OWNER } from "../../core/users.ts";
 
 /** The owner's choice for a round's review and the rounds after it: a tier (lighter than before is fine), the exact checks, no requirement split, another model each round. */
 /** `ais`: the AI per review check, `review-lead` or `split` from this round on (review.ts namedReviewAI). */
-export type RoundReview = { tier?: string; checks?: string[]; split?: boolean; rotate?: boolean; ais?: Record<string, import("../../agents/execution.ts").Execution> };
+export type RoundReview = { tier?: string; checks?: string[]; split?: boolean; rotate?: boolean; ais?: Record<string, import("../../kernel/agent/execution.ts").Execution> };
 export type CodeNote = { id: string; text: string; at: string; by: string; deliveredAt?: string; acceptedInRound?: boolean; item?: string };
 
 const notesOf = (r: Run) => ((r.output.notes ?? []) as CodeNote[]);

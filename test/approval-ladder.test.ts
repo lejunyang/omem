@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
-import { approvalStreak, reportDone, resetApprovalStreak, rungOf, setRung, suggestPromotion } from "../src/agents/approval-ladder.ts";
-import { answerAsk, createAsk, getAsk } from "../src/agents/asks.ts";
+import { approvalStreak, reportDone, resetApprovalStreak, rungOf, setRung, suggestPromotion } from "../src/kernel/asks/approval-ladder.ts";
+import { answerAsk, createAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
 import { testApp } from "./helpers.ts";

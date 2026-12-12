@@ -2,9 +2,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createRun, getRun, INTERRUPT_GRACE_MS, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
-import { addMessage, createThread, threadMessages, updateThread } from "../src/agents/threads.ts";
+import { createRun, getRun, INTERRUPT_GRACE_MS, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
+import { addMessage, createThread, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

@@ -9,12 +9,12 @@ import { appendToSource, sourceText, upsertSource } from "../../../src/context/s
 import { upsertItem, getItem } from "../../../src/context/items/store.ts";
 import { addMaterials } from "../../../src/context/items/work/materials.ts";
 import { recordChange } from "../../../src/context/items/changes/changes.ts";
-import { createThread, addMessage } from "../../../src/agents/threads.ts";
-import { createRun, getRun, listRuns, __testHandlers } from "../../../src/agents/runs.ts";
-import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
+import { createThread, addMessage } from "../../../src/kernel/agent/session/threads.ts";
+import { createRun, getRun, listRuns, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../../../src/agents/tools.ts";
-import { loadRole } from "../../../src/agents/runner.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import * as engine from "../../../src/loops/flows/engine.ts";
 import { startFlow, stopFlow, flowView, flowReminders, ownerAction } from "../../../src/loops/flows/engine.ts";

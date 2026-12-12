@@ -1,17 +1,17 @@
 import { ROLE_TOOLS, TOOL_GROUPS } from "../../agents/tool-help.ts";
 import { existsSync } from "node:fs";
-import { agentSpecSchema, splitFrontmatter, DEFAULT_SPEC_TOOLS, deleteAgentSpec, listAgentSpecs, readAgentSpec, readRaw, saveAgentSpec, saveRaw } from "../../agents/specs.ts";
-import { listMcpServers, saveMcpServer, deleteMcpServer } from "../../agents/mcp-servers.ts";
-import { testMcpServer } from "../../agents/mcp-test.ts";
-import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../../agents/builtin-roles.ts";
+import { agentSpecSchema, splitFrontmatter, DEFAULT_SPEC_TOOLS, deleteAgentSpec, listAgentSpecs, readAgentSpec, readRaw, saveAgentSpec, saveRaw } from "../../kernel/agent/prompt/specs.ts";
+import { listMcpServers, saveMcpServer, deleteMcpServer } from "../../kernel/agent/mcp-servers.ts";
+import { testMcpServer } from "../../kernel/agent/mcp-test.ts";
+import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { profileDetail } from "../../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews } from "../../loops/improve/probe.ts";
-import { applyProposal, attachSkills, profileExists, rejectProposal } from "../../agents/proposals.ts";
+import { applyProposal, attachSkills, profileExists, rejectProposal } from "../../kernel/proposals/proposals.ts";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { listAgentProfiles, loadRole, profileFor } from "../../agents/runner.ts";
-import { createRun } from "../../agents/runs.ts";
+import { listAgentProfiles, loadRole, profileFor } from "../../kernel/agent/run/runner.ts";
+import { createRun } from "../../kernel/agent/run/runs.ts";
 import { toolList } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { roleGroups, saveConfig } from "../../core/config.ts";
@@ -144,7 +144,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     return (await import("../../loops/improve/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
   });
   // A person's skill offered to the team may be adopted with another name, text or place, and declined with a word for them.
-  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, "owner", (await import("../../agents/proposals.ts")).shareChange.parse(req.body ?? {})));
+  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, "owner", (await import("../../kernel/proposals/proposals.ts")).shareChange.parse(req.body ?? {})));
   server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, "owner", z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
   server.post("/api/my/skills/:name/share", async (req) => {
     const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
@@ -205,12 +205,12 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
   // ACP registry was added at (agents/registry-update.ts): installed and newest version, and the install or
   // upgrade job running in the background (`?quick=1` skips asking for the newest version).
   server.get("/api/agents/:id/adapter", async (req) => {
-    const { adapterStatus, hasAdapter, adapterJob, canInstall } = await import("../../agents/adapter.ts");
+    const { adapterStatus, hasAdapter, adapterJob, canInstall } = await import("../../kernel/agent/backends/adapter.ts");
     const id = (req.params as { id: string }).id;
     const owner = who(req) === OWNER;
     const job = owner ? adapterJob(id) : null;
     if ((req.query as { quick?: string }).quick) return { id, job, canInstall: owner && canInstall(app, id) };
-    const reg = await import("../../agents/registry-update.ts");
+    const reg = await import("../../kernel/agent/backends/registry-update.ts");
     const npmAdapter = hasAdapter(app, id), fromRegistry = !npmAdapter && reg.isRegistryBackend(app, id);
     if (!npmAdapter && !fromRegistry) return { id, package: null, job, canInstall: owner && canInstall(app, id) };
     const status = fromRegistry ? await reg.registryStatus(app, id, !!(req.query as { fresh?: string }).fresh) : await adapterStatus(app, id);
@@ -219,28 +219,28 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     return { id, package: pkg, version, latest, upgradable };
   });
   server.post("/api/agents/:id/adapter/upgrade", async (req) => {
-    const { upgradeBackend } = await import("../../agents/registry-update.ts");
+    const { upgradeBackend } = await import("../../kernel/agent/backends/registry-update.ts");
     const b = q(z.object({ version: z.string().max(40).optional() }), req.body ?? {});
     return { job: await upgradeBackend(app, (req.params as { id: string }).id, b.version) };
   });
   // This machine's own login to a backend (agents/machine-login.ts): state, start, the pasted code, cancel.
   // `:id` is the account backend (an ACP agent and its CLI fallback share it). Owner only (route rules).
   server.get("/api/agents/:id/machine-login", async (req) => {
-    const m = await import("../../agents/machine-login.ts");
+    const m = await import("../../kernel/agent/accounts/machine-login.ts");
     const id = (req.params as { id: string }).id;
     return (req.query as { check?: string }).check ? m.checkMachineLogin(app, id) : m.machineLogin(app, id);
   });
-  server.post("/api/agents/:id/machine-login", async (req) => (await import("../../agents/machine-login.ts")).startMachineLogin(app, (req.params as { id: string }).id));
+  server.post("/api/agents/:id/machine-login", async (req) => (await import("../../kernel/agent/accounts/machine-login.ts")).startMachineLogin(app, (req.params as { id: string }).id));
   server.post("/api/agents/:id/machine-login/input", async (req) => {
     const b = q(z.object({ text: z.string().min(1).max(4000) }), req.body ?? {});
-    return (await import("../../agents/machine-login.ts")).sendMachineLoginInput(app, (req.params as { id: string }).id, b.text);
+    return (await import("../../kernel/agent/accounts/machine-login.ts")).sendMachineLoginInput(app, (req.params as { id: string }).id, b.text);
   });
-  server.delete("/api/agents/:id/machine-login", async (req) => (await import("../../agents/machine-login.ts")).cancelMachineLogin(app, (req.params as { id: string }).id));
+  server.delete("/api/agents/:id/machine-login", async (req) => (await import("../../kernel/agent/accounts/machine-login.ts")).cancelMachineLogin(app, (req.params as { id: string }).id));
   // Another login of the owner's for a backend (agents/login-slots.ts): `:id` is the backend's source; removing takes `<source>#<n>`.
-  server.post("/api/agents/:id/logins", async (req) => (await import("../../agents/login-slots.ts")).addLogin(app, (req.params as { id: string }).id, who(req)));
-  server.delete("/api/agents/:id/logins", async (req) => (await import("../../agents/login-slots.ts")).removeLogin(app, (req.params as { id: string }).id, who(req)));
+  server.post("/api/agents/:id/logins", async (req) => (await import("../../kernel/agent/accounts/login-slots.ts")).addLogin(app, (req.params as { id: string }).id, who(req)));
+  server.delete("/api/agents/:id/logins", async (req) => (await import("../../kernel/agent/accounts/login-slots.ts")).removeLogin(app, (req.params as { id: string }).id, who(req)));
   server.post("/api/agents/:id/install", async (req) => {
-    const { installAdapter } = await import("../../agents/adapter.ts");
+    const { installAdapter } = await import("../../kernel/agent/backends/adapter.ts");
     return { job: await installAdapter(app, (req.params as { id: string }).id) };
   });
 
@@ -271,7 +271,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
 
   // Official ACP registry: agents beyond the built-in catalog, runnable via npx / uvx / a downloaded binary.
   server.get("/api/agent-registry", async () => {
-    const { fetchRegistry, registryOptions } = await import("../../agents/catalog.ts");
+    const { fetchRegistry, registryOptions } = await import("../../kernel/agent/backends/catalog.ts");
     const { registryAlias } = await import("../../setup.ts");
     const have = new Set(listAgentProfiles(app).filter((p) => p.installed).map((p) => p.id));
     return (await fetchRegistry()).map((a) => ({
@@ -286,7 +286,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     }));
   });
   server.post("/api/agent-registry/:id", async (req) => {
-    const { fetchRegistry } = await import("../../agents/catalog.ts");
+    const { fetchRegistry } = await import("../../kernel/agent/backends/catalog.ts");
     const { addRegistryAgent } = await import("../../setup.ts");
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ via: z.enum(["npx", "uvx", "binary"]).optional() }), req.body ?? {});

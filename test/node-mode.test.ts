@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { __testHandlers as handlers, createRun, getRun, startWorker, stopWorker } from "../src/agents/runs.ts";
+import { __testHandlers as handlers, createRun, getRun, startWorker, stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { backupOnly, scheduleHeld } from "../src/core/node-mode.ts";
 import { catchUpSchedules, nextRuns, registerScheduleKind, upsertSchedule } from "../src/core/scheduler.ts";

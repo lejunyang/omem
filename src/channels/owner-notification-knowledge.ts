@@ -1,4 +1,4 @@
-import { chatOfConversation, scopeOf } from "../agents/run-scope.ts";
+import { chatOfConversation, scopeOf } from "../kernel/agent/run/run-scope.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { decisionReady } from "../core/decision.ts";

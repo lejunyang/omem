@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ask } from "../../agents/jobs.ts";
+import { ask } from "../../kernel/agent/jobs.ts";
 import { can } from "../../auth/permissions.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";

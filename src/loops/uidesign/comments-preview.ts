@@ -12,7 +12,7 @@
  */
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
-import { registerPreviewHtmlHook, registerPreviewRequestHook, type PreviewHookReply, type PreviewHookRequest, type PreviewViewer } from "../../agents/preview-hooks.ts";
+import { registerPreviewHtmlHook, registerPreviewRequestHook, type PreviewHookReply, type PreviewHookRequest, type PreviewViewer } from "../../kernel/preview/preview-hooks.ts";
 import { userName } from "../../core/users.ts";
 import { overlayScript } from "./comment-overlay.ts";
 import { addComment, commentView, listComments, protoByPreview, protoSceneOf, updateComment, versionScenes, type Commenter } from "./comments.ts";

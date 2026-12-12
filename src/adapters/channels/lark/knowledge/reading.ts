@@ -307,7 +307,7 @@ export async function digestPending(app: App, opts: { limit?: number; kb?: strin
     take.set(id, take.get(id)! + more);
     left -= more;
   }
-  const { scheduleIngest } = await import("../../../../agents/jobs.ts");
+  const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
   const handed = new Map<string, number>();
   for (const [id, n] of take) {
     if (!n) continue;

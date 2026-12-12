@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAsk, getAsk } from "../src/agents/asks.ts";
+import { createAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

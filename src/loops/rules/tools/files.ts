@@ -7,7 +7,7 @@ import { HttpError, now } from "../../../core/util.ts";
 import { matterSpace } from "../../../context/sources/intake/homing.ts";
 import { one } from "../../../core/db.ts";
 import { sourceRoute } from "../../../context/sources/intake/archive.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { ownTurn, turnLine } from "../../../kernel/tools/turn.ts";
 
 export function registerWriteFileTool() {

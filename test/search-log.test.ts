@@ -12,10 +12,10 @@ import { search, type Hit } from "../src/context/search/search.ts";
 import { beginSearchLog, finishSearchLog, isSearchAnswer, pruneSearchLog, recordSearch, recordSearchOpen, type SearchResult } from "../src/context/search/search-log.ts";
 import { searchRun } from "../src/context/search/trace.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { addMessage, resolveThread } from "../src/agents/threads.ts";
-import { createRun, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { receive } from "../src/agents/inbox.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { addMessage, resolveThread } from "../src/kernel/agent/session/threads.ts";
+import { createRun, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { boot } from "../src/main.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

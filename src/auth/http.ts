@@ -1,4 +1,4 @@
-import { maybeSendCredentialOnboarding } from "../agents/credentials.ts";
+import { maybeSendCredentialOnboarding } from "../kernel/agent/credentials/credentials.ts";
 import { ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
 import { capabilityAccess, capabilityCatalog, ASSIST_CAPABILITIES, assistKey, capabilityLabel, declaredCapability, isCapability, memberCapabilities, type Capability, type Override } from "./capabilities.ts";
 import { setAssist } from "../core/member-assist.ts";
@@ -551,7 +551,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     if (b.loginAny !== undefined) audit(app, who(req), "user.login-any", id, { on: b.loginAny });
     if (b.disabled) revokeUserSessions(app, id);
     // Their own AI accounts go too (agents/accounts.ts): enabled again, they log in again.
-    if (b.disabled) await (await import("../agents/accounts.ts")).removeAllAccounts(app, id, who(req));
+    if (b.disabled) await (await import("../kernel/agent/accounts/accounts.ts")).removeAllAccounts(app, id, who(req));
     return userView(app, u.id);
   });
   server.delete("/api/users/:id/sessions", async (req) => {

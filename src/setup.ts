@@ -4,7 +4,7 @@ import { cpus } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkbox, confirm, input, number, select } from "@inquirer/prompts";
-import { commandExists } from "./agents/spawn.ts";
+import { commandExists } from "./kernel/agent/host/spawn.ts";
 import type { App } from "./core/app.ts";
 import { saveConfig, type Config } from "./core/config.ts";
 import { run } from "./core/db.ts";

@@ -1,17 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { autoFollowFor, ensureAutoFollow } from "../src/loops/supervise/auto-follow.ts";
-import { receive } from "../src/agents/inbox.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { changeLongTask, getLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { editAutoBrief, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { settingsPatch } from "../src/auth/settings-sections.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { conversationMessages, createThread } from "../src/agents/threads.ts";
+import { conversationMessages, createThread } from "../src/kernel/agent/session/threads.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { onLarkSent, setLarkClient, setMentionResolver } from "../src/channels/lark-send.ts";
-import { setChatSettings } from "../src/agents/threads.ts";
+import { setChatSettings } from "../src/kernel/agent/session/threads.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

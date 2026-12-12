@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
-import { checkView, viewSchema } from "../agents/ui-blocks.ts";
+import { checkView, viewSchema } from "../kernel/asks/ui-blocks.ts";
 import { pluginObjectKind } from "./objects.ts";
 import { pluginContext } from "./blocks.ts";
 import type { PluginBlock, PluginSlot, PluginSlotContext, PluginSlotPlace } from "./types.ts";

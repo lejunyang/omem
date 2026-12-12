@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { shownArgv } from "../src/agents/command-args.ts";
-import { withEntry } from "../src/agents/command-gate.ts";
+import { shownArgv } from "../src/kernel/agent/commands/command-args.ts";
+import { withEntry } from "../src/kernel/agent/commands/command-gate.ts";
 
 it("an approval card shows the call itself, with what looks secret masked", () => {
   const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4aWFvd2FuZyJ9.c2lnbmF0dXJlLXZhbHVl";

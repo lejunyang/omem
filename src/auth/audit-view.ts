@@ -1,5 +1,5 @@
 import { chatName } from "../loops/chat/owner-now.ts";
-import { currentRules } from "../agents/operation-policy.ts";
+import { currentRules } from "../kernel/agent/commands/operation-policy.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { OWNER, userName } from "../core/users.ts";

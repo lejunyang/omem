@@ -2,7 +2,7 @@ import type { FastifyRequest } from "fastify";
 import type { App } from "../core/app.ts";
 import { findUser, OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
-import type { PeerAgentScope } from "../agents/peer-agent.ts";
+import type { PeerAgentScope } from "../kernel/agent/host/peer-agent.ts";
 import { bearerToken, resolveAuth } from "./http.ts";
 import { can } from "./permissions.ts";
 
@@ -69,7 +69,7 @@ export function externalCaller(app: App, req: FastifyRequest): PeerAgentScope | 
 
 /** The tool backend for such a caller: list and call, each call recorded in the session's run. */
 export async function externalToolBackend(app: App, scope: PeerAgentScope) {
-  const { peerToolCall, peerTools } = await import("../agents/peer-agent.ts");
+  const { peerToolCall, peerTools } = await import("../kernel/agent/host/peer-agent.ts");
   return {
     list: async () => peerTools(app, scope),
     call: async (name: string, args: unknown) => {

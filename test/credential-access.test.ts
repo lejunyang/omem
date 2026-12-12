@@ -1,9 +1,9 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { accountHome } from "../src/agents/accounts.ts";
-import { recordAccess, whoCan } from "../src/agents/credential-access.ts";
-import { precheckCredential, registerCredential } from "../src/agents/credentials.ts";
-import { credentialMethod } from "../src/agents/credential-registry.ts";
+import { accountHome } from "../src/kernel/agent/accounts/accounts.ts";
+import { recordAccess, whoCan } from "../src/kernel/agent/credentials/credential-access.ts";
+import { precheckCredential, registerCredential } from "../src/kernel/agent/credentials/credentials.ts";
+import { credentialMethod } from "../src/kernel/agent/credentials/credential-registry.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";

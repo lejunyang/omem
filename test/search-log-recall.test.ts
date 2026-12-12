@@ -13,9 +13,9 @@ import { searchRun } from "../src/context/search/trace.ts";
 import { beginSearchLog, type SearchResult } from "../src/context/search/search-log.ts";
 import { searchFunnel } from "../src/loops/insights/search-funnel.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { receive } from "../src/agents/inbox.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { createRun, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { boot } from "../src/main.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentProfile } from "../src/core/config.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
-import { selectedMemberAccount } from "../src/agents/accounts.ts";
-import { runAccount } from "../src/agents/run-account.ts";
-import { payerCandidates, spaceWorkPayer } from "../src/agents/space-payer.ts";
+import { selectedMemberAccount } from "../src/kernel/agent/accounts/accounts.ts";
+import { runAccount } from "../src/kernel/agent/accounts/run-account.ts";
+import { payerCandidates, spaceWorkPayer } from "../src/kernel/agent/accounts/space-payer.ts";
 import { testApp } from "./helpers.ts";
 
 /** Who is logged in to what, and the owner's quota per backend: set by each test. */
 const logins = new Set<string>();
 const used = new Map<string, number>();
-vi.mock("../src/agents/accounts.ts", async (load) => {
-  const real = await load<typeof import("../src/agents/accounts.ts")>();
+vi.mock("../src/kernel/agent/accounts/accounts.ts", async (load) => {
+  const real = await load<typeof import("../src/kernel/agent/accounts/accounts.ts")>();
   return {
     ...real,
     accountEntryFor: (_app: unknown, p: AgentProfile) => p.keyRef || p.transport === "doubao" ? null : { id: p.id, name: p.name ?? p.id },
@@ -19,8 +19,8 @@ vi.mock("../src/agents/accounts.ts", async (load) => {
       ? { kind: "ready", profile: { ...p, home: `/members/${userId}` } } : { kind: "blocked", reason: "没登录" },
   };
 });
-vi.mock("../src/agents/quota.ts", async (load) => ({
-  ...await load<typeof import("../src/agents/quota.ts")>(),
+vi.mock("../src/kernel/agent/accounts/quota.ts", async (load) => ({
+  ...await load<typeof import("../src/kernel/agent/accounts/quota.ts")>(),
   quotaOf: (_app: unknown, p: AgentProfile) => used.has(p.id) ? { windows: [{ name: "7d", usedPercent: used.get(p.id)! }] } : null,
   quotaAvoid: () => null,
 }));

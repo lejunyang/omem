@@ -13,8 +13,8 @@ import {
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { type TreeFilter, treeChildren, nodePath, catalog } from "../catalog.ts";
 import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
-import { addRunEvent } from "../../../agents/runs.ts";
-import { executionSchema, validateExecution } from "../../../agents/execution.ts";
+import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
+import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { checkProfile } from "../../../kernel/tools/turn.ts";
 
 export function registerSourceOutlineTool() {

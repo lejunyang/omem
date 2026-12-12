@@ -3,7 +3,7 @@ import { audit } from "../../auth/permissions.ts";
 import { all, one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { now } from "../../core/util.ts";
-import { createAsk, registerAskHandler, type Ask } from "../../agents/asks.ts";
+import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { mentionChannel, type MentionChannel, type MentionInfo } from "./channel.ts";
 import { REFUSALS } from "./reply-learn.ts";
 

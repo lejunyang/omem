@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { executionSchema, validateExecution, type Execution } from "../../../agents/execution.ts";
+import { executionSchema, validateExecution, type Execution } from "../../../kernel/agent/execution.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { policyScope } from "../../../agents/ai-policy.ts";
+import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { queueBranchSync, normalizeBranchSync } from "../../../loops/coding/branch/code-round-sync.ts";
-import { getRun, runUser } from "../../../agents/runs.ts";
+import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { codeSpace } from "../../../kernel/tools/scope.ts";
-import { findThread } from "../../../agents/threads.ts";
+import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { syncSchema, roundReviewSchema, checkedBranchSync, roundReviewOf } from "../../../loops/coding/tools/reviews.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { checkSupervisorBasis } from "../../../loops/supervise/supervisor-code.ts";
@@ -198,7 +198,7 @@ export function registerCodeSteeringTools() {
       const { stopCodeWork } = await import("../../../loops/coding/code-steer.ts");
       const r = stopCodeWork(ctx.app, target.id, supervisor ? [a.reason, "跟进依据：" + a.basis].filter(Boolean).join("\n") : a.reason ?? "", supervisor ? "supervisor" : "owner");
       if (supervisor && r.stopped.length) {
-        const { waitForRun } = await import("../../../agents/runs.ts");
+        const { waitForRun } = await import("../../../kernel/agent/run/runs.ts");
         await Promise.all(r.stopped.map(id => waitForRun(ctx.app, id)));
       }
       return r.stopped.length ? `已停下 ${r.stopped.join("、")}；工作区保留，不会自动续轮。` : `${r.runId} 没有在进行或排队的编码和评审，不用停。`;

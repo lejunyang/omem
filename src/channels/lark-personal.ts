@@ -2,13 +2,13 @@ import { captureSpace as chatSpace, sharedCopyFor } from "../core/capture-space.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scheduleIngest } from "../agents/jobs.ts";
+import { scheduleIngest } from "../kernel/agent/jobs.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { json, now } from "../core/util.ts";
 import type { CapturePolicy } from "../core/config.ts";
-import { chatSettings } from "../agents/threads.ts";
+import { chatSettings } from "../kernel/agent/session/threads.ts";
 import { importFile, importUrl } from "../context/sources/import.ts";
 import { findSourceByUri, upsertSource } from "../context/sources/store.ts";
 import { larkCli } from "./lark-cli.ts";

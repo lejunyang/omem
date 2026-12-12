@@ -13,11 +13,11 @@ import { playbookPath } from "../../channels/listen-cases.ts";
 import { workUri, writeWorkFile } from "../../context/sources/work.ts";
 import { deleteSource } from "../../context/sources/store.ts";
 import type { RunTrigger } from "../../core/run-trigger.ts";
-import { addMessage, findThread } from "../../agents/threads.ts";
-import { forgetSkillCache, listSkillFiles, readSkillFile, splitFrontmatter } from "../../agents/specs.ts";
+import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
+import { forgetSkillCache, listSkillFiles, readSkillFile, splitFrontmatter } from "../../kernel/agent/prompt/specs.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps, type BrowserSteps } from "../../remote/browser-steps.ts";
 import { reconcileSkillBrowserRules } from "../../remote/browser-skill-rules.ts";
-import { cancelAsk, conversationOfRun, createAsk, lapseAsk, registerAskHandler, reviseAsk, uiLink } from "../../agents/asks.ts";
+import { cancelAsk, conversationOfRun, createAsk, lapseAsk, registerAskHandler, reviseAsk, uiLink } from "../../kernel/asks/asks.ts";
 import { closeRevised, followedFor } from "./evolution-follow.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { contentVersion, recordChoice } from "../../context/items/choices.ts";
@@ -732,7 +732,7 @@ registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {
     result = "本人撤回了这次改动。";
     run(app.db, "update asks set context=json_set(context,'$.undone','owner') where id=?", ask.id);
     const refs = (ctx.proposals as ReviewRef[] | undefined) ?? [];
-    if (refs.length) (await import("../../agents/proposals.ts")).reviewChangeUndone(app, refs, change.target.id);
+    if (refs.length) (await import("../../kernel/proposals/proposals.ts")).reviewChangeUndone(app, refs, change.target.id);
     // The assistant's own idea for a skill, taken back: it does not make the same one again by itself (tools.ts save_skill, proposals.ts applyReviewSkill).
     // Remembered by name for a skill it made, by text for a text it changed; a change of other files only is not remembered.
     const version = change.target.kind === "skill" && !change.explicit ? (created(change) ? null : skillVersion(change)) : undefined;

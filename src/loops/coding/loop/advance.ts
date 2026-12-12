@@ -1,12 +1,12 @@
 import { checkTaskDuration } from "../../improve/drift.ts";
 import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
 import type { App } from "../../../core/app.ts";
-import type { Execution } from "../../../agents/execution.ts";
+import type { Execution } from "../../../kernel/agent/execution.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notify } from "../../../core/notify.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
-import { cancelAsk, createAsk, registerAskHandler, releaseAsk, setAskResult, type Ask } from "../../../agents/asks.ts";
+import { cancelAsk, createAsk, registerAskHandler, releaseAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { codeAssistantFor, codeChainFor, queueNextCodeRound, reportConversation, saveCodeChain, wakeAssistantForTasks, type CodeChain } from "../tasks/code-chain.ts";
 import { addCodeNote, endQuotaWait, latestRound, pendingNotes, roundStage } from "../code-steer.ts";
 import { assertStageCoverage, checkEvidenceText, runStageChecks } from "../checks/code-check-plan.ts";
@@ -22,7 +22,7 @@ import { confirmHold, releaseHeldConfirms } from "../code-confirm-hold.ts";
 import { autoConfirms } from "../checks/code-ci.ts";
 import { queueStandaloneFix } from "../review/review-fix.ts";
 import { independenceWarnings } from "../review/review.ts";
-import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "../../../agents/runs.ts";
+import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { designDigest } from "../../designs/work.ts";
 import { roundOf, hostFindings } from "./checks.ts";
 

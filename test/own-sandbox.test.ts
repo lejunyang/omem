@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { normalizeSandbox, ownMounts, ownSandboxEnv } from "../src/agents/own-sandbox.ts";
-import { bwrapArgs } from "../src/agents/sandbox.ts";
-import { mountTargets } from "../src/agents/command-mounts.ts";
+import { normalizeSandbox, ownMounts, ownSandboxEnv } from "../src/kernel/agent/sandbox/own-sandbox.ts";
+import { bwrapArgs } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { mountTargets } from "../src/kernel/agent/commands/command-mounts.ts";
 
 it("normalizes grants and rejects ancestors, private data and system roots", () => {
   const dirs = (...writable: string[]) => normalizeSandbox({ mode: "prefer", writable, hidden: [] }, "/home/me", "/store/data", p => p);

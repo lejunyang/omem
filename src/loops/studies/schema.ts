@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { evidenceTextSchema } from "../../agents/artifacts.ts";
+import { evidenceTextSchema } from "../../kernel/agent/run/artifacts.ts";
 
 const text = (max = 4000) => z.string().trim().min(1).max(max);
 export const resultSchema = z.enum(["passed", "failed", "blocked", "unclear"]);

@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
 import { all, one, withinTx } from "../../core/db.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { answerAsk, createAsk, describeAnswer, getAsk, lapseAsk, registerAskHandler, type Ask } from "../../agents/asks.ts";
+import { answerAsk, createAsk, describeAnswer, getAsk, lapseAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { codeAssistantFor, wakeAssistantForCodeQuestions } from "./tasks/code-chain.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 
 /** Both the main coder and its delegated helpers ask through the same coding work. */
 export function codeRoundForQuestion(app: App, runId: string | null) {

@@ -9,11 +9,11 @@ import { notify } from "../../core/notify.ts";
 import { ownTurn, checkProfile, ownProfile } from "../../kernel/tools/turn.ts";
 import { browserStepsSchema, BROWSER_STEPS_FILE, validateBrowserSteps } from "../../remote/browser-steps.ts";
 import { can } from "../../auth/permissions.ts";
-import { findSkill, skillHeld, skillEditedByOwner, saveSkill, findAgentSpec, saveAgentSpec } from "../../agents/specs.ts";
+import { findSkill, skillHeld, skillEditedByOwner, saveSkill, findAgentSpec, saveAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { one } from "../../core/db.ts";
 import { upkeepRoles } from "../../core/config.ts";
-import { updateRoleMeta } from "../../agents/builtin-roles.ts";
-import { addRunEvent } from "../../agents/runs.ts";
+import { updateRoleMeta } from "../../kernel/agent/prompt/builtin-roles.ts";
+import { addRunEvent } from "../../kernel/agent/run/runs.ts";
 import { hiddenSkills } from "../../context/skills/tools/library.ts";
 
 export function registerOrganizeSkillsTool() {
@@ -98,7 +98,7 @@ export function registerSaveSkillTool() {
         if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).length)
           throw new HttpError(400, "给团队技能提改动只能改说明和正文：去掉 files、agent、attach、from_recording、browser_steps、recording_requests");
         if (!ownTurn(ctx)) throw new HttpError(403, `给团队技能提改动要${whose}在自己的对话里说。这次是后台运行：在回复或报告里写清想改哪里`);
-        const { createProposal } = await import("../../agents/proposals.ts");
+        const { createProposal } = await import("../../kernel/proposals/proposals.ts");
         const title = truncate((a.change_effect?.trim() || a.description).replace(/\s+/g, " ").trim(), 160);
         const id = createProposal(ctx.app, { target: "assistant", kind: "skill", title, reason: [`${whose} 提的改动。`, a.change_reason?.trim()].filter(Boolean).join("\n\n"),
           content: { name: a.name, description: a.description, body: a.body, attach: false, from: me }, runId: ctx.runId ?? null });
@@ -136,7 +136,7 @@ export function registerSaveSkillTool() {
           const prev = findSkill(ctx.app, a.name);
           if (prev && skillHeld(ctx.app, a.name)) throw new HttpError(409, `本人停用了技能 ${a.name}，没有改它。${ask}`);
           if (prev && upkeepRoles.has(ctx.role ?? "") && skillEditedByOwner(ctx.app, a.name)) {
-            const { OWNER_EDITED, holdSkillForOwner } = await import("../../agents/proposals.ts");
+            const { OWNER_EDITED, holdSkillForOwner } = await import("../../kernel/proposals/proposals.ts");
             if (fileNames.length) throw new HttpError(409, `技能 ${a.name} 的正文是本人亲手写或改过的，没有直接换；带附带文件的改动留不成建议，在报告里写清想改哪里、为什么，由本人决定。`);
             const target = a.agent ? checkProfile(ctx, a.agent) : "assistant";
             const id = holdSkillForOwner(ctx.app, { target, name: a.name, description: a.description, body: a.body, effect: a.change_effect, why: a.change_reason, runId: ctx.runId });

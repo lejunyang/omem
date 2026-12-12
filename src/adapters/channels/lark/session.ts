@@ -1,7 +1,7 @@
 import { all } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
-import type { Actor } from "../../../agents/runner.ts";
-import type { Thread, ThreadMessage } from "../../../agents/threads.ts";
+import type { Actor } from "../../../kernel/agent/run/runner.ts";
+import type { Thread, ThreadMessage } from "../../../kernel/agent/session/threads.ts";
 
 /** Where this thread's agent may post through the Feishu bot. */
 export function larkScope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean; bot?: string } {

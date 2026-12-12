@@ -7,8 +7,8 @@ import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { deviceLabels, findPeer, nodeId } from "../../core/peers.ts";
 import { addWorkMessage, enqueueCoordination, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
-import { addRunEvent, cancelRun, getRun, setRunOutput, type Run } from "../../agents/runs.ts";
-import type { Execution } from "../../agents/execution.ts";
+import { addRunEvent, cancelRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 
 const active = "('pending','running','rejected')";
 type Attempt = { runId: string; status: Run["status"]; queuedAt: string; startedAt: string | null; finishedAt: string | null; result: string | null; device: string; mode?: BoardDevice["mode"]; access?: BoardDevice["access"]; deadline?: string; key?: string; remoteRunId?: string; remoteUrl?: string; lateAt?: string };

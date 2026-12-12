@@ -1,7 +1,7 @@
 import { until } from "./pair-wait.ts";
 import { startPairDouble } from "./pair-double.ts";
 import { doubleRequestAllowed } from "./pair-double-request.ts";
-import type { Actor } from "../../../agents/runner.ts";
+import type { Actor } from "../../../kernel/agent/run/runner.ts";
 import type { AgentProfile, PairDoubleSettings } from "../../../core/config.ts";
 import { startPairWatch, pairWatchClock } from "./pair-watch.ts";
 import type { App, AppEvent } from "../../../core/app.ts";
@@ -11,13 +11,13 @@ import { now, truncate } from "../../../core/util.ts";
 import { recordIncident } from "../../../core/incidents.ts";
 import { isSearchAnswer, recordSearchCites } from "../../../context/search/search-log.ts";
 import { searchRun } from "../../../context/search/trace.ts";
-import { addRunEvent, createRun, getRun, registerHandler, setRunOutput, trackAbort, waitForRun, type RunContext } from "../../../agents/runs.ts";
-import { releaseRun } from "../../../agents/capacity.ts";
-import { runRole } from "../../../agents/runner.ts";
-import { quickRoleAI } from "../../../agents/quick-role-ai.ts";
+import { addRunEvent, createRun, getRun, registerHandler, setRunOutput, trackAbort, waitForRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { releaseRun } from "../../../kernel/agent/backends/capacity.ts";
+import { runRole } from "../../../kernel/agent/run/runner.ts";
+import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import { quietReason } from "../quiet.ts";
-import { renderMessages, threadTurn } from "../../../agents/sessions.ts";
-import { threadMessages, type Thread, type ThreadMessage } from "../../../agents/threads.ts";
+import { renderMessages, threadTurn } from "../../../kernel/agent/session/sessions.ts";
+import { threadMessages, type Thread, type ThreadMessage } from "../../../kernel/agent/session/threads.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { bindPairReader, closePairRecord, deliverLateNotes, finishPairWork, openPairRecord, pairNotes, pairSummary, observePairRevision, type PairRecord } from "./pair-notes.ts";
 import { checkSummary, deliverCheckGaps, pairChecks } from "./pair-checks.ts";
@@ -294,7 +294,7 @@ registerHandler("pair-followup", async ctx => {
   try {
     const answer = await revise(p, { ...ctx, signal: AbortSignal.any([ctx.signal, p.controller.signal]) }, original);
     if (answer === original || p.stopped || p.controller.signal.aborted) return { quiet: true };
-    const { deliverToThread, replyAddress } = await import("../../../agents/inbox.ts");
+    const { deliverToThread, replyAddress } = await import("../../../kernel/agent/session/inbox.ts");
     saveSummary(p);
     ctx.output({ pairing: pairMeta(p) });
     await deliverToThread(ctx.app, p.rec.conversationId, answer, { runId: ctx.run.id, pairing: pairMeta(p), replyTo: p.messages.map(m => m.id), pairFollowup: true, ...replyAddress(p.messages) });

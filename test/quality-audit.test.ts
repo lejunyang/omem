@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { all, one, run, type SqlParams } from "../src/core/db.ts";
 import { levelCandidates, levelEvidence, type LevelCandidate } from "../src/context/sources/quality/levels.ts";
 import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";

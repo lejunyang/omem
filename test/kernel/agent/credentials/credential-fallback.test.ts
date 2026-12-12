@@ -2,14 +2,14 @@ import { name, kind, args, resource, app, server, token, runId, ownerHome, drop,
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { accountHome } from "../../../../src/agents/accounts.ts";
-import { commandGateDir } from "../../../../src/agents/command-gate.ts";
-import { UNKNOWN_FALLBACK_LIMIT, credentialExecution } from "../../../../src/agents/credential-execution.ts";
-import { knownAccess } from "../../../../src/agents/credential-access.ts";
-import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/agents/credentials.ts";
+import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { commandGateDir } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { UNKNOWN_FALLBACK_LIMIT, credentialExecution } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
+import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
-import { executedCommands } from "../../../../src/agents/command-record.ts";
+import { executedCommands } from "../../../../src/kernel/agent/commands/command-record.ts";
 import { endActing, setActing } from "../../../../src/loops/rules/acting.ts";
 
 const unknownText = "viewer account cannot inspect project 123";
@@ -169,7 +169,7 @@ it("本人重跑被中止时保留成员的输出与退出码", async () => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 250);
   try {
-    const { credentialCommand } = await import("../../../../src/agents/credential-outcome.ts");
+    const { credentialCommand } = await import("../../../../src/kernel/agent/credentials/credential-outcome.ts");
     const out = await credentialExecution(toolContextForToken(app, token)!, credentialCommand(name, argv)!, argv,
       () => true, controller.signal, false, app.home, false, true);
     expect(out && "execution" in out && out.execution?.code).toBe(9);

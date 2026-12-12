@@ -1,10 +1,10 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { answerAsk, getAsk } from "../src/agents/asks.ts";
+import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { behindLanding, confirmBranchRun, landingBranch } from "../src/loops/coding/branch/code-branch.ts";
 import { askConfirm } from "../src/loops/coding/review/review-chain.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { run as sql } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";

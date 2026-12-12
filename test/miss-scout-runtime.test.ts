@@ -7,7 +7,7 @@ import { testApp, readyHome, writeHomeConfig } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { __testHandlers as handlers, createRun, getRun, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { __testHandlers as handlers, createRun, getRun, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace, relateSpaces } from "../src/core/spaces.ts";
@@ -18,10 +18,10 @@ import { writePage } from "../src/context/wiki/store.ts";
 import { scheduleScout, settleScouts } from "../src/context/wiki/distill.ts";
 import { queueMissLeads } from "../src/context/wiki/miss-leads.ts";
 import { planMissScout, scheduleMissScout } from "../src/context/wiki/miss-scout.ts";
-import { loadRole, prepareRun } from "../src/agents/runner.ts";
+import { loadRole, prepareRun } from "../src/kernel/agent/run/runner.ts";
 import { boot } from "../src/main.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 
 const apps: App[] = [];
 const fake = (env: Record<string, string> = {}) => agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,

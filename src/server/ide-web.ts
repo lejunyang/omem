@@ -5,7 +5,7 @@ import { request, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
-import { resolveCommand } from "../agents/spawn.ts";
+import { resolveCommand } from "../kernel/agent/host/spawn.ts";
 import { findProcesses, freePort, killPid, reachable } from "../core/procs.ts";
 import { alive, clearIdeProcess, isRecordedServeWeb, launchDetached, readIdeProcess, writeIdeProcess, type IdeProcess } from "./ide-process.ts";
 import { nameForOthers, OWNER, userForToken } from "../core/users.ts";

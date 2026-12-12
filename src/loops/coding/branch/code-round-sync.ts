@@ -2,8 +2,8 @@ import type { App } from "../../../core/app.ts";
 import { withinTx } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, newId, sameJson } from "../../../core/util.ts";
-import { projectMemberSync, receiveMemberGit } from "../../../agents/member-git.ts";
-import { addRunEvent, getRun, setRunOutput, type Run } from "../../../agents/runs.ts";
+import { projectMemberSync, receiveMemberGit } from "../../../kernel/agent/git/member-git.ts";
+import { addRunEvent, getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { conflictReport, dropSyncStash, finishSync, hasSyncStash, markedConflicts, pushSyncStash, rollbackSync, settleDiffBase, stageResolvedConflicts, syncInProgress, syncWorktree, unmerged, type Resolver, type SyncRequest, type SyncState, type SyncStep } from "./code-sync.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 

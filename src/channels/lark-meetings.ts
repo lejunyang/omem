@@ -5,7 +5,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { notify, releaseLater } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { json, now, truncate } from "../core/util.ts";
-import { createRun } from "../agents/runs.ts";
+import { createRun } from "../kernel/agent/run/runs.ts";
 import { assistantScope } from "../loops/rules/actions.ts";
 import { larkCli, larkCliCommand } from "./lark-cli.ts";
 import { ownerContextText } from "../loops/chat/owner-now.ts";
@@ -619,7 +619,7 @@ export async function meetingEnded(app: App, id: string, why: string) {
   const done = getRow(app, id)!;
   const src = writeSource(app, done);
   if (src) {
-    const { scheduleIngest } = await import("../agents/jobs.ts");
+    const { scheduleIngest } = await import("../kernel/agent/jobs.ts");
     scheduleIngest(app, done.space_id ?? captureSpace(app), [src.id], "会议记录");
   }
   if (plan.spec) startAgent(app, getRow(app, id)!, plan, { final: true });
@@ -643,7 +643,7 @@ async function mergeMinutes(app: App, row: Row) {
   const m = archived || await minutesText(token, row.topic);
   const minutes = m.text.replace(/^# [^\n]*(?:\n+|$)/, "").trim();
   if (!minutes) return;
-  const { scheduleIngest } = await import("../agents/jobs.ts");
+  const { scheduleIngest } = await import("../kernel/agent/jobs.ts");
   const fresh = getRow(app, row.meeting_id)!;
   if (fresh.minutes_token) return;
   const src = writeSource(app, fresh, minutes);

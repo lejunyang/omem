@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
-import type { PreparedRun } from "../../../agents/runner.ts";
-import { addRunEvent } from "../../../agents/runs.ts";
+import type { PreparedRun } from "../run/runner.ts";
+import { addRunEvent } from "../run/runs.ts";
 import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
 import { skillBlock, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { recordRecalls } from "../../../context/memory/recall-stats.ts";

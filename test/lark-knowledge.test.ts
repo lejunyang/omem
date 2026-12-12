@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun, listRuns } from "../src/agents/runs.ts";
+import { createRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { importLarkDocument } from "../src/channels/lark-docs.ts";

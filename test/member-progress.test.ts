@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { answerAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { toolAllowed } from "../src/auth/tools.ts";
 import type { App } from "../src/core/app.ts";

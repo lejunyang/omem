@@ -1,19 +1,19 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
-import { stopWorker } from "../src/agents/runs.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { applyEffects, checkArm, combine, crossCheck, JUDGE_NOT_CHOSEN, judgeChoice, modelStep, replayDigest, resolveEffect, scheduleReplays, selectQuestions, touchedBy } from "../src/loops/improve/replay.ts";
 import { axisApplies, precheck, questionOf } from "../src/loops/improve/replay.ts";
 import { fittingSkills, skillCandidates, skillTally } from "../src/loops/improve/replay-skills.ts";
-import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../src/agents/specs.ts";
-import { createProposal, expireProposals } from "../src/agents/proposals.ts";
+import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../src/kernel/agent/prompt/specs.ts";
+import { createProposal, expireProposals } from "../src/kernel/proposals/proposals.ts";
 import { profileDetail } from "../src/context/profiles/profiles.ts";
 import { setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 import { visibleLines, visibleMemories, type RunView } from "../src/loops/improve/replay-view.ts";
-import { createRun, getRun, listRuns, runEvents, waitForRun } from "../src/agents/runs.ts";
-import { addMessage, ensureConversation } from "../src/agents/threads.ts";
+import { createRun, getRun, listRuns, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, ensureConversation } from "../src/kernel/agent/session/threads.ts";
 import { callTool } from "../src/agents/tools.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -360,7 +360,7 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
     }),
   );
   const { boot } = await import("../src/main.ts");
-  const { ask } = await import("../src/agents/jobs.ts");
+  const { ask } = await import("../src/kernel/agent/jobs.ts");
   const { importText } = await import("../src/context/sources/import.ts");
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   cleanupApps.push(app);

@@ -1,6 +1,6 @@
 import { ClientSideConnection, type McpServer, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import type { AgentProfile } from "../../../core/config.ts";
-import type { AgentEvent } from "../../../agents/types.ts";
+import type { AgentEvent } from "../types.ts";
 import type { AcpOpenOptions } from "./types.ts";
 
 export function optionValues(option: SessionConfigOption): string[] {  if (option.type !== "select") return [];

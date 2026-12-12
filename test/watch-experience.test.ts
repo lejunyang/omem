@@ -1,9 +1,9 @@
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
-import { addMessage, threadMessages } from "../src/agents/threads.ts";
-import { watchedNote } from "../src/agents/sessions.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
+import { addMessage, threadMessages } from "../src/kernel/agent/session/threads.ts";
+import { watchedNote } from "../src/kernel/agent/session/sessions.ts";
 import { watchChat } from "../src/channels/lark-watch.ts";
 import { contextsOfChat } from "../src/channels/listen.ts";
 import { directExperience, recordCase, watchExperience } from "../src/channels/watch-trial.ts";

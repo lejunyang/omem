@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { capabilityAccess } from "../../auth/capabilities.ts";
 import { all } from "../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
-import { toAsk } from "../../agents/asks.ts";
+import { toAsk } from "../../kernel/asks/asks.ts";
 import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes/changes.ts";
 import type { Item } from "./store.ts";

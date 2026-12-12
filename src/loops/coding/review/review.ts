@@ -1,16 +1,16 @@
 import { bumpLessonRefs } from "../code-lessons.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { reviewProfileAllowed } from "../../../agents/models.ts";
-import { excluded } from "../../../agents/capacity.ts";
+import { reviewProfileAllowed } from "../../../kernel/agent/backends/models.ts";
+import { excluded } from "../../../kernel/agent/backends/capacity.ts";
 import { allProfiles, defaultReviewTiers, excludedReviewModelsSchema } from "../../../core/config.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { anchorHolder, dropReviewAnchors, findingHolder } from "../../../context/sources/links/cite-anchors.ts";
 import { leafMatches } from "../../rules/conditions.ts";
-import { isBuiltinRole } from "../../../agents/builtin-roles.ts";
-import { findAgentSpec, listAgentSpecs } from "../../../agents/specs.ts";
-import { independence, type AI, type Independence } from "../../../agents/families.ts";
+import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
+import { findAgentSpec, listAgentSpecs } from "../../../kernel/agent/prompt/specs.ts";
+import { independence, type AI, type Independence } from "../../../kernel/agent/backends/families.ts";
 import { modules, onModuleSync } from "../../../kernel/modules/sync.ts";
 
 /**
@@ -151,7 +151,7 @@ export const tierSchema = z.object({
  * single `reviewExecution`. Named choices win over rotation and the cross-family pick.
  */
 export const REVIEW_AI_PARTS = ["review-lead", "split"] as const;
-export function namedReviewAI(input: { studyFindingId?: string; reviewExecutions?: Record<string, import("../../../agents/execution.ts").Execution>; reviewExecution?: import("../../../agents/execution.ts").Execution; roundReview?: { ais?: Record<string, import("../../../agents/execution.ts").Execution> } }, part: string) {
+export function namedReviewAI(input: { studyFindingId?: string; reviewExecutions?: Record<string, import("../../../kernel/agent/execution.ts").Execution>; reviewExecution?: import("../../../kernel/agent/execution.ts").Execution; roundReview?: { ais?: Record<string, import("../../../kernel/agent/execution.ts").Execution> } }, part: string) {
   return input.roundReview?.ais?.[part] ?? input.reviewExecutions?.[part] ?? (input.studyFindingId || part === "reviewer" || part === "split" ? input.reviewExecution : undefined);
 }
 
@@ -307,7 +307,7 @@ export async function refineReviewPlan(app: App, plan: ReviewPlan, change: { tas
   ].filter(Boolean).join("\n\n");
   let answer: { tier?: string | null; checks?: string[]; reason?: string } | null = null;
   try {
-    const { jsonIn } = await import("../../../agents/oneshot.ts");
+    const { jsonIn } = await import("../../../kernel/agent/backends/oneshot.ts");
     answer = jsonIn(await ask(prompt));
   } catch {
     answer = null;
@@ -345,7 +345,7 @@ export async function estimateReview(app: App, task: string, ask: (prompt: strin
     `## 档位（从重到轻）\n\n${tiers.map((t) => `- ${t.id}（${t.name}）：${t.checks.length} 项评审${t.guide ? `；本人说明：${t.guide}` : ""}${t.when ? "；有按改动大小的条件" : t.guide?.trim() ? "；只按说明判断" : "；兜底档"}`).join("\n")}`,
   ].join("\n\n");
   try {
-    const { jsonIn } = await import("../../../agents/oneshot.ts");
+    const { jsonIn } = await import("../../../kernel/agent/backends/oneshot.ts");
     const a = jsonIn<{ tier?: string; reason?: string }>(await ask(prompt));
     const t = tiers.find((x) => x.id === a?.tier);
     return t ? { tier: t.id, tierName: t.name, reason: (a?.reason ?? "").slice(0, 300) } : null;

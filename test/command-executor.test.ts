@@ -4,17 +4,17 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
 import { startServer } from "../src/app/http/server.ts";
-import { prepareRun } from "../src/agents/runner.ts";
-import { launch, stop } from "../src/agents/spawn.ts";
-import { registerCredential } from "../src/agents/credential-registry.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
+import { launch, stop } from "../src/kernel/agent/host/spawn.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credential-registry.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
-import { launchRun } from "../src/agents/egress-run.ts";
-import { egressSupport, sandboxSupport } from "../src/agents/sandbox.ts";
+import { launchRun } from "../src/kernel/agent/egress/egress-run.ts";
+import { egressSupport, sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { remoteGit } from "../src/agents/git-command.ts";
-import { memberSshArgs } from "../src/agents/command-executor.ts";
-import { accountEntry, accountRun, ensureAccountHome } from "../src/agents/accounts.ts";
+import { remoteGit } from "../src/kernel/agent/git/git-command.ts";
+import { memberSshArgs } from "../src/kernel/agent/commands/command-executor.ts";
+import { accountEntry, accountRun, ensureAccountHome } from "../src/kernel/agent/accounts/accounts.ts";
 import { createUser, OWNER, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
@@ -235,11 +235,11 @@ esac
 }, 45000);
 
 it.skipIf(!support.ok).each(["本人登记", "凭据插件"])("%s 的成员命令仅恢复本账号的声明目录和变量", async source => {
-  const { localAccount, ensureAccountHome } = await import("../src/agents/accounts.ts");
+  const { localAccount, ensureAccountHome } = await import("../src/kernel/agent/accounts/accounts.ts");
   const { issueToolToken } = await import("../src/agents/tools.ts");
   const { createUser } = await import("../src/core/users.ts");
   const { agentToolEnv } = await import("../src/agents/tool-cli.ts");
-  const { commandGateDir } = await import("../src/agents/command-gate.ts");
+  const { commandGateDir } = await import("../src/kernel/agent/commands/command-gate.ts");
   const app = testApp();
   const root = mkdtempSync(join(tmpdir(), "member-command-"));
   const home = join(root, "owner"), cwd = join(root, "work"), bin = join(root, "bin");
@@ -438,7 +438,7 @@ it.skipIf(!support.ok).each(["本人沙箱", "成员自有账号"])("%s：受保
   const member = kind === "成员自有账号";
   const user = member ? createUser(app, { id: "member", name: "示例成员", role: "member" }).id : OWNER;
   if (member) ensureAccountHome(app, user);
-  const { localAccount } = await import("../src/agents/accounts.ts");
+  const { localAccount } = await import("../src/kernel/agent/accounts/accounts.ts");
   const base = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
   const account = member ? localAccount(app, user, base.id) : undefined;
   const profile = { ...base, ownAccount: account };

@@ -1,10 +1,10 @@
 import { rmSync } from "node:fs";
 import { expect, it } from "vitest";
 import { all } from "../src/core/db.ts";
-import { registerCredential } from "../src/agents/credentials.ts";
-import { credentialOutcome } from "../src/agents/credential-outcome.ts";
-import { addRunEvent, createRun } from "../src/agents/runs.ts";
-import { flushTroubles, markSandboxedRun, sandboxTrouble, troubleSignature, undeclaredDenial, unmarkSandboxedRun } from "../src/agents/run-trouble.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credentials.ts";
+import { credentialOutcome } from "../src/kernel/agent/credentials/credential-outcome.ts";
+import { addRunEvent, createRun } from "../src/kernel/agent/run/runs.ts";
+import { flushTroubles, markSandboxedRun, sandboxTrouble, troubleSignature, undeclaredDenial, unmarkSandboxedRun } from "../src/kernel/agent/run/run-trouble.ts";
 import { testApp } from "./helpers.ts";
 
 const failed = (output: string, title = "sh -c true") => ({ type: "tool", id: "t1", title, status: "failed", output });

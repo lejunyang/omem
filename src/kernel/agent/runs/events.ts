@@ -1,11 +1,11 @@
 import { telemetryRunEvent } from "../../../plugins/telemetry-runs.ts";
 import { redactRecordedJwts } from "../../../remote/redact.ts";
-import { noteRunEvent } from "../../../agents/run-trouble.ts";
-import { noteCommandGateEvent } from "../../../agents/command-gate-watch.ts";
+import { noteRunEvent } from "../run/run-trouble.ts";
+import { noteCommandGateEvent } from "../commands/command-gate-watch.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
-import { keepPromptTexts } from "../../../agents/prompt-log.ts";
+import { keepPromptTexts } from "../prompt/prompt-log.ts";
 
 // ---- events -------------------------------------------------------------
 

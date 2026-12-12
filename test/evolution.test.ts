@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { actOnEvolution, evolutionDetail, listEvolution, readChange, reviseTopic } from "../src/loops/improve/evolution.ts";
-import { createProposal } from "../src/agents/proposals.ts";
-import { loadRole } from "../src/agents/runner.ts";
-import { findSkill, saveSkill } from "../src/agents/specs.ts";
-import { renderMessages } from "../src/agents/sessions.ts";
-import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
+import { createProposal } from "../src/kernel/proposals/proposals.ts";
+import { loadRole } from "../src/kernel/agent/run/runner.ts";
+import { findSkill, saveSkill } from "../src/kernel/agent/prompt/specs.ts";
+import { renderMessages } from "../src/kernel/agent/session/sessions.ts";
+import { addMessage, createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { addIgnoreRule, listIgnoreRules } from "../src/core/notify-lessons.ts";

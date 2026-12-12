@@ -1,7 +1,7 @@
-import type { CommandTask } from "../../../agents/ai-command.ts";
+import type { CommandTask } from "../../../kernel/agent/backends/ai-command.ts";
 import type { App } from "../../../core/app.ts";
-import type { Inbound } from "../../../agents/inbox.ts";
-import type { Thread } from "../../../agents/threads.ts";
+import type { Inbound } from "../../../kernel/agent/session/inbox.ts";
+import type { Thread } from "../../../kernel/agent/session/threads.ts";
 
 /** `chained`: one of several commands written together (`/opus5.5 /topic 问题`), see `runCommand`. */
 export type Ctx = { app: App; thread: Thread; args: string; inb: Inbound; chained?: boolean };

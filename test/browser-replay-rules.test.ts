@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
-import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
-import { gateOperation } from "../src/agents/command-gate.ts";
-import { currentRules, decide, saveOperationRules } from "../src/agents/operation-policy.ts";
+import { answerAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { gateOperation } from "../src/kernel/agent/commands/command-gate.ts";
+import { currentRules, decide, saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { deleteSkill, deleteSkillFile, readSkillFile, saveSkill, saveSkillFile } from "../src/agents/specs.ts";
+import { deleteSkill, deleteSkillFile, readSkillFile, saveSkill, saveSkillFile } from "../src/kernel/agent/prompt/specs.ts";
 import { operationRulesSchema } from "../src/core/config.ts";
 import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";

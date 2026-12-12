@@ -9,13 +9,13 @@ import type { RoleName } from "../src/core/config.ts";
 type Call = { role: RoleName; runId: string; task: string; addTools?: string[]; denyTools?: string[]; tools?: Set<string>; system?: string; investigationTools?: string[] };
 const calls: Call[] = [];
 let act: (app: App, call: Call, tool: (name: string, args: unknown) => Promise<string>) => Promise<void> = async () => {};
-vi.mock("../src/agents/runner.ts", async (orig) => ({
-  ...(await orig<typeof import("../src/agents/runner.ts")>()),
+vi.mock("../src/kernel/agent/run/runner.ts", async (orig) => ({
+  ...(await orig<typeof import("../src/kernel/agent/run/runner.ts")>()),
   runRole: vi.fn(async (app: App, input: Call & { spaceId: string; spaces?: string[] | null; alsoRead?: string[] }) => {
     const { callTool, issueToolToken, revokeToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
-    const { getRun } = await import("../src/agents/runs.ts");
+    const { getRun } = await import("../src/kernel/agent/run/runs.ts");
     const kind = getRun(app, input.runId).kind;
-    const prep = kind === "distill" ? (await orig<typeof import("../src/agents/runner.ts")>()).prepareRun(app, {
+    const prep = kind === "distill" ? (await orig<typeof import("../src/kernel/agent/run/runner.ts")>()).prepareRun(app, {
       ...input, actor: { role: input.role }, scene: { kind, chat: false },
     }) : undefined;
     const spaces = [...new Set([input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])])];
@@ -29,7 +29,7 @@ vi.mock("../src/agents/runner.ts", async (orig) => ({
   }),
 }));
 
-const { __testHandlers: handlers, createRun, getRun } = await import("../src/agents/runs.ts");
+const { __testHandlers: handlers, createRun, getRun } = await import("../src/kernel/agent/run/runs.ts");
 const { all, one, run } = await import("../src/core/db.ts");
 const { createSpace } = await import("../src/core/spaces.ts");
 const { createUser } = await import("../src/core/users.ts");
@@ -42,7 +42,7 @@ const { writeWorkFile, expireWorkFiles, fileWorkRecords, undoWorkRecords, proces
 const { definitionKey, dataActive, findDefinition, listDefinitions } = await import("../src/context/metrics/definitions.ts");
 const distill = await import("../src/context/wiki/distill.ts");
 const { scheduleOutcomeReview } = await import("../src/loops/improve/outcome-review.ts");
-const { sceneWords, toolSections } = await import("../src/agents/instruction-sections.ts");
+const { sceneWords, toolSections } = await import("../src/kernel/agent/prompt/instruction-sections.ts");
 const { testApp } = await import("./helpers.ts");
 const { readFileSync } = await import("node:fs");
 const { roleFile } = await import("../src/kernel/agent/role-catalog.ts");

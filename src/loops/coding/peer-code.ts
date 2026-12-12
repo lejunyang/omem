@@ -1,4 +1,4 @@
-import { requireReviewModel } from "../../agents/models.ts";
+import { requireReviewModel } from "../../kernel/agent/backends/models.ts";
 import { lessonsText } from "./code-lessons.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { getSpace } from "../../core/spaces.ts";
 import { HttpError, stripAnsi, truncate } from "../../core/util.ts";
 import { materialsBrief } from "../../context/items/work/materials.ts";
 import type { CodeInput } from "./code.ts";
-import { getRun, runUser, type Run } from "../../agents/runs.ts";
+import { getRun, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "./branch/workspaces.ts";
 import { changeBase } from "./branch/code-branch.ts";
 
@@ -155,7 +155,7 @@ export type WorkspaceAction = {
 /** Where an outside Agent's delegation takes hand-ins (report_tests): the current round and the folders it may hand in from. */
 export async function peerHandIn(app: App, runId: string, caller: string) {
   const work = peerWork(app, runId, caller);
-  const art = await import("../../agents/artifacts.ts");
+  const art = await import("../../kernel/agent/run/artifacts.ts");
   const round = work.last.id;
   const multi = work.worktrees.length > 1;
   const roots = [art.artifactInbox(app, round), ...(multi ? [join(app.runsDir, work.root.id, "work")] : []), ...work.worktrees.map((w) => workDirOf(w))];
@@ -177,7 +177,7 @@ export async function peerWorkspace(app: App, runId: string, caller: string, a: 
       const item = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, runUser(app, root.id))}` : "";
       // What the business and its repositories say about how they work: their SPACE.md and the skills mounted on them.
       const { spaceGuide } = await import("../../context/wiki/store.ts");
-      const { spaceSkillsText } = await import("../../agents/specs.ts");
+      const { spaceSkillsText } = await import("../../kernel/agent/prompt/specs.ts");
       const home = root.spaceId ? getSpace(app, root.spaceId) : null;
       const spaces = [...(home ? [home] : []), ...worktrees.filter((w) => w.space !== home?.id).map((w) => getSpace(app, w.space))];
       const guides = spaces.map((sp) => ({ sp, text: spaceGuide(app, sp.id).trim() })).filter((g) => g.text).map((g) => `## ${g.sp.name}（${g.sp.id}）的说明（SPACE.md）\n\n${g.text}`).join("\n\n");
@@ -263,7 +263,7 @@ ${String(work.last.input.task ?? "")}` : "";
       const job: Job = { id: `${a.command}-${n}`, command, started: Date.now(), done: false, code: null, output: "" };
       jobs.set(root.id, [...list.slice(-9), job]);
       // Screenshots and reports the command writes to OMEM_ARTIFACTS become the round's artifacts.
-      const art = await import("../../agents/artifacts.ts");
+      const art = await import("../../kernel/agent/run/artifacts.ts");
       const round = work.last.id;
       const finished = runShell(command, workDirOf(w), job, 30 * 60_000, { OMEM_ARTIFACTS: art.artifactInbox(app, round) }).then(async () => {
         const taken = await art.collectInbox(app, round, { source: "command", by: `peer:${caller}`, caption: `命令 ${command}` }).catch((e: Error) => ({ made: [], skipped: [e.message] }));
@@ -275,7 +275,7 @@ ${String(work.last.input.task ?? "")}` : "";
     }
     case "attach": {
       if (!a.path) throw new HttpError(400, "attach 要给 path（工作区里的文件或报告目录）");
-      const art = await import("../../agents/artifacts.ts");
+      const art = await import("../../kernel/agent/run/artifacts.ts");
       const round = work.last.id;
       const roots = [art.artifactInbox(app, round), ...(multi ? [join(app.runsDir, root.id, "work")] : []), ...worktrees.map((w) => workDirOf(w))];
       const r = await art.attachPath(app, round, a.path, roots, { caption: a.caption, source: "agent", by: `peer:${caller}` });

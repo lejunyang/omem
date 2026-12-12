@@ -13,7 +13,7 @@ import { POSTGRES_SEED, readSchemaState } from "../src/core/sql-driver/schema.ts
 import { convertValue, foreignKeyOrder, importSqlite, ImportError, ImportStopped, INIT_SEED, jsonProblem, mentions, REPORT_FILE, sameValue, type ImportReport } from "../src/core/sql-driver/import-sqlite.ts";
 import { importText } from "../src/context/sources/import.ts";
 import { remember, getMemory } from "../src/context/memory/store.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { queryText } from "../src/context/search/text-index.ts";
 import { queryTerms } from "../src/context/search/tokenize.ts";
 import { closeReadProcess } from "../src/context/search/read-process.ts";

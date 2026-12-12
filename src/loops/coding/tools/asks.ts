@@ -11,7 +11,7 @@ export function registerAskControlTools() {
     description: `接着等本人对 ask_user 提问（或待批准操作）的回答，每次最多 ${ASK_WAIT_MAX} 秒，没等到可以再调用。`,
     schema: z.object({ ask_id: z.string(), wait_seconds: z.number().int().min(1).max(ASK_WAIT_MAX).optional() }),
     handler: async (ctx, a) => {
-      const { getAsk, describeAnswer, waitForAnswer } = await import("../../../agents/asks.ts");
+      const { getAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
       const ask = getAsk(ctx.app, a.ask_id);
       if (ask.userId !== (ctx.userId ?? OWNER) && ask.askedBy !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不是这次运行提的问题");
       const { codeQuestionWork, codeRoundForQuestion } = await import("../code-questions.ts");
@@ -35,7 +35,7 @@ export function registerAskControlTools() {
       reason: z.string().max(200).optional().describe("一句话说明为什么不再需要（会显示在失效的卡片上），默认“提问的 Agent 已撤回”"),
     }),
     handler: async (ctx, a) => {
-      const { conversationOfRun, getAsk, lapseAsk } = await import("../../../agents/asks.ts");
+      const { conversationOfRun, getAsk, lapseAsk } = await import("../../../kernel/asks/asks.ts");
       const ask = getAsk(ctx.app, a.ask_id);
       const me = ctx.userId ?? OWNER;
       // Its own question, or one asked earlier in the conversation this run works in, of this person or on their behalf.

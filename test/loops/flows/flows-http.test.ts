@@ -9,7 +9,7 @@ import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/core/pull.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
@@ -19,9 +19,9 @@ import { advance, ownerAction, reportStage, startFlow, startRound, studyOperatio
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { createRun, getRun, startWorker, stopWorker } from "../../../src/agents/runs.ts";
-import { saveAgentSpec, saveSkill } from "../../../src/agents/specs.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import { createRun, getRun, startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec, saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { recordTests } from "../../../src/context/items/work/req-tests.ts";
 
 const raw = "id: demo\nname: 示例流程\nstages:\n  - id: check\n    name: 核验\n    note: 核验材料后再交付。\n    by: wait\n    gate: confirm\n";

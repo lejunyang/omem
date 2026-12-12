@@ -7,7 +7,7 @@ import { one, run, tx } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
-import { listMcpServers, saveMcpServer } from "../agents/mcp-servers.ts";
+import { listMcpServers, saveMcpServer } from "../kernel/agent/mcp-servers.ts";
 import { listRules, saveRule } from "../loops/rules/store.ts";
 import { addFlowIfMissing, flowExists } from "../loops/flows/definitions.ts";
 import { ruleInputSchema } from "../loops/rules/types.ts";

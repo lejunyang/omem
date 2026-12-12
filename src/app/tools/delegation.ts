@@ -2,22 +2,22 @@ import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { one } from "../../core/db.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { delegatableRole } from "../../agents/builtin-roles.ts";
+import { delegatableRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { WORK_BOARD_TOOLS, CODE_STARTERS, ROLE_TOOLS } from "../../agents/tool-help.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { toolList } from "../../kernel/tools/catalog.ts";
-import { validateExecution, executionSchema } from "../../agents/execution.ts";
-import { createRun, getRun, runUser, setRunOutput } from "../../agents/runs.ts";
+import { validateExecution, executionSchema } from "../../kernel/agent/execution.ts";
+import { createRun, getRun, runUser, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { writeSpace, space, inScope } from "../../kernel/tools/scope.ts";
 import { type AgentWork, openWorkTopic, refreshWork, workInConversation, createAgentWork } from "../../context/work/agent-work.ts";
-import { replyAnchor } from "../../agents/home.ts";
-import { groupPick, policyScope } from "../../agents/ai-policy.ts";
+import { replyAnchor } from "../../kernel/agent/host/home.ts";
+import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { canReadRun, canAccessRun } from "../../auth/permissions.ts";
 import { longTaskForRun } from "../../loops/supervise/supervisor-code.ts";
 import { def } from "../../kernel/tools/registry.ts";
-import { readAgentSpec, findAgentSpec } from "../../agents/specs.ts";
+import { readAgentSpec, findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { dispatchBoard, readBoard, reviewBoard, cancelBoard } from "../../context/work/work-board.ts";
-import { getThread } from "../../agents/threads.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
 
 /** A coordination turn (agents reported back) may hand out a next round only so many times in a row. */
 async function autoTurnGuard(ctx: ToolContext, work: import("../../context/work/agent-work.ts").AgentWork) {

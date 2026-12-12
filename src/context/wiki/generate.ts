@@ -4,8 +4,8 @@ import { can } from "../../auth/permissions.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { all } from "../../core/db.ts";
-import { createRun } from "../../agents/runs.ts";
-import type { Execution } from "../../agents/execution.ts";
+import { createRun } from "../../kernel/agent/run/runs.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 import { listPages } from "./store.ts";
 import { startGeneration } from "./verify.ts";
 

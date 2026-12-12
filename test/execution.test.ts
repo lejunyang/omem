@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
-import { executionArgs, validateExecution, type Execution } from "../src/agents/execution.ts";
-import { prepareRun, runRole } from "../src/agents/runner.ts";
-import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
+import { executionArgs, validateExecution, type Execution } from "../src/kernel/agent/execution.ts";
+import { prepareRun, runRole } from "../src/kernel/agent/run/runner.ts";
+import { readAgentSpec, saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createRun, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { startAgentWork, refreshWork, queueAgentRound, saveWork } from "../src/context/work/agent-work.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { sameJson } from "../src/core/util.ts";
 import { cachedProbe, saveProbe } from "../src/loops/improve/probe.ts";
 import { startServer } from "../src/app/http/server.ts";
@@ -86,7 +86,7 @@ describe("temporary AI choices", () => {
     const r = await runRole(app, { role: "wiki-writer", spaceId: "personal", task: "写", runId: write.id });
     expect(r.ai).toMatchObject({ profile: "second", model: "m3", effort: "xhigh" });
     expect(getRun(app, write.id).ai).toEqual({ profile: "second", model: "m3", effort: "xhigh", account: { holder: "owner" } }); // shown with the run
-    const { queueReason } = await import("../src/agents/runs.ts");
+    const { queueReason } = await import("../src/kernel/agent/run/runs.ts");
     expect(queueReason(app, getRun(app, plan.id))).toMatch(/等后台任务空位：同时最多 [0-9]+ 个/);
     const later = createRun(app, { kind: "wiki-lint", spaceId: "personal", title: "稍后", notBefore: new Date(Date.now() + 3600_000).toISOString() });
     expect(queueReason(app, later)).toMatch(/^定时/);
@@ -101,7 +101,7 @@ describe("temporary AI choices", () => {
     const retried = listRuns(app, { parentId: plan.id }).find((x) => x.title === "写作 2" && x.status === "queued")!;
     expect(retried.input.ai).toEqual(other);
     // A conversation turn: the conversation itself moves to the new AI, so the turn queued again runs on it.
-    const { createThread, findThread } = await import("../src/agents/threads.ts");
+    const { createThread, findThread } = await import("../src/kernel/agent/session/threads.ts");
     const conv = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
     const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "换个 AI 再试", input: { conversationId: conv.id, messageIds: [] } });
     app.db.prepare("update runs set status = 'failed' where id = ?").run(turn.id);
@@ -237,7 +237,7 @@ describe("temporary AI choices", () => {
       saveProbe(app, "second", { at: new Date().toISOString(), agent: "second", models: ["removed-model"], efforts: [] });
       // The last probe listed a model the backend no longer has: its models are detected again at once, and
       // the run fails saying the model is gone instead of waiting for a catalog that will not bring it back.
-      const { setCatalogRetryForTests } = await import("../src/agents/acp.ts");
+      const { setCatalogRetryForTests } = await import("../src/kernel/agent/acp/acp.ts");
       const waits = setCatalogRetryForTests({ named: [60_000], other: [60_000] });
       try {
         const started = Date.now();

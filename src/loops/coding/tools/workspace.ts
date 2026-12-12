@@ -2,7 +2,7 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { getRun, runUser } from "../../../agents/runs.ts";
+import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
 import { assertBranchSyncIdle } from "../branch/code-round-sync.ts";
 import { findSpace, updateSpace } from "../../../core/spaces.ts";

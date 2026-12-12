@@ -3,8 +3,8 @@ import { App } from "../src/core/app.ts";
 import { testApp } from "./helpers.ts";
 import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
-import { createThread, getThread, updateThread } from "../src/agents/threads.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createThread, getThread, updateThread } from "../src/kernel/agent/session/threads.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
 import { flushCodeProgress, retryCodeProgress, registerCodeProgress, settleCodeChain, startCodeProgress } from "../src/channels/lark-code-progress.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
@@ -277,7 +277,7 @@ it("shows a cancelled run as awaiting handling even if its review was already ap
 
 it("the card shows the state only; the coder's process stays out of it (that is the thinking bubbles')", async () => {
   const { ask, code } = fixture();
-  const { addRunEvent } = await import("../src/agents/runs.ts");
+  const { addRunEvent } = await import("../src/kernel/agent/run/runs.ts");
   addRunEvent(app, code.id, "status", { text: "已在工作区开始编码" });
   for (let i = 0; i < 20; i++) addRunEvent(app, code.id, "text", { text: `模型输出片段${i}` });
   addRunEvent(app, code.id, "tool", { title: "运行 pnpm test" });

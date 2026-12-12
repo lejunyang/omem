@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { parseCommand, parseDemoOrganize, runCommand } from "../src/loops/chat/commands.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { demoLessonsDir, playbookOf } from "../src/channels/listen-cases.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { all, one, run } from "../src/core/db.ts";

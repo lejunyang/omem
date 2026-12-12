@@ -5,8 +5,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetReaders } from "../src/auth/chat-readers.ts";
 import { scopesFor } from "../src/auth/features.ts";
 import { storeConnection } from "../src/auth/vault.ts";
-import { getRun, stopWorker } from "../src/agents/runs.ts";
-import { threadMessages } from "../src/agents/threads.ts";
+import { getRun, stopWorker } from "../src/kernel/agent/run/runs.ts";
+import { threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
@@ -180,7 +180,7 @@ describe("成员的观察，同一个群只分诊一次", () => {
     expect((await callTool(handler, "lark_card", { chat_id: "oc_cap", title: "卡", blocks: [{ markdown: "x" }] })).text).toContain("不可用");
     expect(posted).toHaveLength(1);
     // The run gets the reply tool only as his own 关注's turn; a member's other runs do not have it.
-    const { prepareRun } = await import("../src/agents/runner.ts");
+    const { prepareRun } = await import("../src/kernel/agent/run/runner.ts");
     const toolsOf = (lark: { chats: string[]; draft?: boolean; ownWatch?: boolean }, runId: string | null) =>
       toolContextForToken(app, prepareRun(app, { actor: { role: "assistant" }, spaceId: personalSpaceId("ann"), runId, userId: "ann", lark }).token)!.tools!;
     expect(toolsOf({ chats: ["oc_cap"], draft: true, ownWatch: true }, r.id).has("lark_send")).toBe(true);

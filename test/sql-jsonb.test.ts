@@ -6,7 +6,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { all, one, run, type Db } from "../src/core/db.ts";
 import { translate } from "../src/core/sql-dialect/index.ts";
 import { compactJson, jsonbSafe } from "../src/core/sql-driver/values.ts";
-import { addRunEvent, createRun } from "../src/agents/runs.ts";
+import { addRunEvent, createRun } from "../src/kernel/agent/run/runs.ts";
 import { dbBackend } from "../src/core/db.ts";
 import { sameJson, stableJson } from "../src/core/util.ts";
 import columns from "../schema/postgres/columns.json" with { type: "json" };

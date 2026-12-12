@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { startFix, workRuns } from "../src/loops/coding/review/review-fix.ts";
 import { run } from "../src/core/db.ts";
 

@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
-import { runCli } from "../src/agents/cli.ts";
+import { runCli } from "../src/kernel/agent/backends/cli.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import type { AgentEvent } from "../src/agents/types.ts";
+import type { AgentEvent } from "../src/kernel/agent/types.ts";
 
 it("codex exec --json: its reasoning, each step's start and end, and the reply", async () => {
   const profile = agentProfileSchema.parse({ id: "cli", transport: "codex-cli", command: process.execPath, args: [resolve("test/fake-codex-cli.ts")] });

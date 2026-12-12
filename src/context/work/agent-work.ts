@@ -1,4 +1,4 @@
-import type { Execution } from "../../agents/execution.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 import type { App } from "../../core/app.ts";
 import { followAgentWork } from "../../loops/coding/code-auto-follow.ts";
 import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
@@ -7,8 +7,8 @@ import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { longTaskForRun, workBudgetStop } from "../../loops/supervise/supervisor-code.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
-import { addMessage, createThread, getThread } from "../../agents/threads.ts";
-import { createRun, getRun, runUser, queuedInLane, updateQueuedRun, type Run } from "../../agents/runs.ts";
+import { addMessage, createThread, getThread } from "../../kernel/agent/session/threads.ts";
+import { createRun, getRun, runUser, queuedInLane, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
 
 /**
  * Multi-agent work handed off by the main assistant. It is one conversation (a Feishu topic, or
@@ -373,7 +373,7 @@ export async function openWorkTopic(app: App, work: AgentWork, anchorMessageId: 
   if (work.larkKey?.includes("#")) return work;
   const root = getThread(app, work.rootConversationId);
   if (!(root.channel === "lark" || root.channel.startsWith("lark:")) || !root.key) return work;
-  const { deliverToThread } = await import("../../agents/inbox.ts");
+  const { deliverToThread } = await import("../../kernel/agent/session/inbox.ts");
   await deliverToThread(
     app,
     work.workConversationId,

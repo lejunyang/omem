@@ -1,10 +1,10 @@
 import { afterEach, expect, it } from "vitest";
-import { createRun, getRun } from "../src/agents/runs.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { all, dbBackend } from "../src/core/db.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
 import { testApp } from "./helpers.ts";
-import { resumeExecution, validateExecution, type Execution } from "../src/agents/execution.ts";
+import { resumeExecution, validateExecution, type Execution } from "../src/kernel/agent/execution.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";
 import { ruleAI } from "../src/loops/rules/actions.ts";
 import { saveRule, type RuleSaveInput } from "../src/loops/rules/store.ts";

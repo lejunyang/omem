@@ -8,11 +8,11 @@ import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { memoriesFor, routeWatchedMessages, seedContext } from "../src/channels/lark-watch.ts";
-import { addMessage, createThread, findThread, setChatSettings, threadMessages, updateThread } from "../src/agents/threads.ts";
-import { coldContext, watchedNote } from "../src/agents/sessions.ts";
+import { addMessage, createThread, findThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
+import { coldContext, watchedNote } from "../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { receive } from "../src/agents/inbox.ts";
-import { __testHandlers, cancelRun, createRun, getRun } from "../src/agents/runs.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { __testHandlers, cancelRun, createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { injectSteering, takeSteering } from "../src/loops/chat/steer.ts";
 import { closeReadProcess } from "../src/context/search/read-process.ts";
 import { noteMeetingRun } from "../src/channels/listen-meetings.ts";
@@ -320,11 +320,11 @@ it.each(["项目消息", "个人消息", "来源不明的消息", "旧摘要"])(
     const messageId = addMessage(app, conversationId, "user", query, null, meta);
     const reply = "我会核对退款时限。";
     addMessage(app, conversationId, "assistant", reply, null, { agent: "fake", session: "fresh", replyTo: [messageId] });
-    const summarizer = vi.spyOn(await import("../src/agents/runner.ts"), "runRole").mockResolvedValue({
+    const summarizer = vi.spyOn(await import("../src/kernel/agent/run/runner.ts"), "runRole").mockResolvedValue({
       text: summary, agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" },
     });
     cleanup.push(() => summarizer.mockRestore());
-    await import("../src/agents/jobs.ts");
+    await import("../src/kernel/agent/jobs.ts");
     const run = createRun(app, { kind: "thread-summary", spaceId: "personal", title: "整理关注", input: { threadId: conversationId } });
     await __testHandlers.get("thread-summary")!({ app, run, signal: new AbortController().signal, event() {}, output() {} });
     expect(summarizer.mock.calls[0][1].task).toContain(query);

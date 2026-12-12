@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../src/core/config.ts";
-import { acquire } from "../src/agents/capacity.ts";
-import { claudeRateLimitEvent, noteRateLimit, parseClaudeUsage, parseCodexRateLimits, parseResetText, perDayLeft, quotaAvoid, quotaEvents, quotaView } from "../src/agents/quota.ts";
-import type { AgentEvent } from "../src/agents/types.ts";
+import { acquire } from "../src/kernel/agent/backends/capacity.ts";
+import { claudeRateLimitEvent, noteRateLimit, parseClaudeUsage, parseCodexRateLimits, parseResetText, perDayLeft, quotaAvoid, quotaEvents, quotaView } from "../src/kernel/agent/accounts/quota.ts";
+import type { AgentEvent } from "../src/kernel/agent/types.ts";
 import { testApp } from "./helpers.ts";
 
 const p = (id: string, model?: string, extra: Partial<AgentProfile> = {}): AgentProfile => ({ id, transport: "acp", command: id, args: [], env: {}, idleTimeoutMs: 1000, model, ...extra });

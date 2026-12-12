@@ -7,8 +7,8 @@ import { gitAsync } from "../../core/git.ts";
 import { findSpace, listSpaces } from "../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../../core/users.ts";
 import { HttpError, json, now } from "../../core/util.ts";
-import { cancelAsk } from "../../agents/asks.ts";
-import { createRun, getRun, registerHandler, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
+import { cancelAsk } from "../../kernel/asks/asks.ts";
+import { createRun, getRun, registerHandler, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import type { AppliedTarget } from "../coding/code.ts";
 import { addItemEvent, getItem } from "../../context/items/store.ts";
@@ -244,7 +244,7 @@ async function checkNow(app: App, at: Date) {
 
 registerHandler("commit-claim", async (ctx) => {
   currentBatch(ctx.app, ctx.run);
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const result = await runRole(ctx.app, { role: "commit-claim", spaceId: ctx.run.spaceId!, spaces: ctx.run.input.spaces as string[] | undefined, userId: runUser(ctx.app, ctx.run.id), runId: ctx.run.id, task: String(ctx.run.input.task), signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   await finishCommitClaim(ctx.app, ctx.run);
   return { quiet: true, text: result.text };

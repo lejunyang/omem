@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { getRun, waitForRun } from "../../../src/agents/runs.ts";
-import { coldContext } from "../../../src/agents/sessions.ts";
-import { getThread } from "../../../src/agents/threads.ts";
+import { getRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { coldContext } from "../../../src/kernel/agent/session/sessions.ts";
+import { getThread } from "../../../src/kernel/agent/session/threads.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { queueMention } from "../../../src/channels/lark-mentions.ts";
 import { replyToAsker, type MentionInfo } from "../../../src/loops/mentions/mentions.ts";

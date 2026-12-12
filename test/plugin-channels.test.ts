@@ -4,14 +4,14 @@ import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
-import { deliverToThread } from "../src/agents/inbox.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
+import { deliverToThread } from "../src/kernel/agent/session/inbox.ts";
 import { one } from "../src/core/db.ts";
 import { notify } from "../src/core/notify.ts";
 import { createUser, linkIdentity, resolveIdentity } from "../src/core/users.ts";
 import { describePlugin, forgetPlugin, getPlugin, reloadPlugin, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
 import { savePluginSettings } from "../src/plugins/settings.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 
 type Fixture = { receive: (m: Record<string, unknown>) => Promise<void>; sent: { to: { chatId: string; topicId?: string }; text: string }[]; fail: boolean; closed?: number };
 const fixture = () => (globalThis as unknown as { pluginChannelFixture: Fixture }).pluginChannelFixture;

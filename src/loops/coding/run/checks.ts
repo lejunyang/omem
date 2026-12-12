@@ -5,7 +5,7 @@ import { audit } from "../../../auth/permissions.ts";
 import { all } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { stripAnsi } from "../../../core/util.ts";
-import { addRunEvent, getRun, runUser, type Run } from "../../../agents/runs.ts";
+import { addRunEvent, getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { workDirOf } from "../branch/workspaces.ts";
 import { changeBase } from "../branch/code-branch.ts";
@@ -64,8 +64,8 @@ export function recordHostCommand(app: App, run: Run, space: string, operation: 
 /** One execution path for repository checks and improvement measurements, including command rules. */
 export async function repositoryCommand(app: App, run: Run, wt: WorktreeRef, command: string, signal: AbortSignal, timeoutMs?: number): Promise<Check> {
   const base = wt.commits ? changeBase(wt.path, wt) : git(wt.path, ["rev-parse", "HEAD"]).stdout.trim();
-  const { artifactInbox, collectInbox, takenText } = await import("../../../agents/artifacts.ts");
-  const { commandGateDir, withGatePath } = await import("../../../agents/command-gate.ts");
+  const { artifactInbox, collectInbox, takenText } = await import("../../../kernel/agent/run/artifacts.ts");
+  const { commandGateDir, withGatePath } = await import("../../../kernel/agent/commands/command-gate.ts");
   const { issueToolToken, revokeToolToken } = await import("../../../agents/tools.ts");
   const userId = recordHostCommand(app, run, wt.space, "check");
   const gate = commandGateDir(app);

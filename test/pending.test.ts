@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { saveSkill } from "../src/agents/specs.ts";
+import { saveSkill } from "../src/kernel/agent/prompt/specs.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { pendingActions, type PendingAction } from "../src/context/items/pending.ts";

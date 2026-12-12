@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { artifactPath, listArtifacts } from "../src/agents/artifacts.ts";
-import { prepareRun } from "../src/agents/runner.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { saveSkill, skillIndex } from "../src/agents/specs.ts";
+import { artifactPath, listArtifacts } from "../src/kernel/agent/run/artifacts.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { saveSkill, skillIndex } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { KEEP_ARTIFACTS, testState, testsOf, testsText } from "../src/context/items/work/req-tests.ts";

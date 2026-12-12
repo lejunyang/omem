@@ -1,13 +1,13 @@
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
+import "../src/kernel/agent/jobs.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
-import { startWorker, stopWorker } from "../src/agents/runs.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
+import { startWorker, stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { getContext } from "../src/channels/listen.ts";
 import { findRule, saveRule } from "../src/loops/rules/store.ts";
 import { SITUATION_RULE_NAME_MIGRATION } from "../src/loops/situations/schema.ts";

@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run as exec, withinTx } from "../../core/db.ts";
 import { HttpError, now, truncate, localStamp } from "../../core/util.ts";
-import { addMessage, findThread } from "../../agents/threads.ts";
-import { homeFor } from "../../agents/home.ts";
-import { cancelRun, createRun, getRun, queuedInLane, registerHandler, updateQueuedRun } from "../../agents/runs.ts";
+import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
+import { homeFor } from "../../kernel/agent/host/home.ts";
+import { cancelRun, createRun, getRun, queuedInLane, registerHandler, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
 
 /**
  * Wake-ups an agent sets for itself or for another agent: "look again in 20 minutes", "when someone
@@ -120,7 +120,7 @@ export function fireWake(app: App, w: WakeInput, trigger?: string): { runId?: st
       : addMessage(app, conversationId, "assistant", body, null, { wake: { note: w.note, setAt: w.setAt, trigger: trigger ?? null }, record: true });
     // A turn still running there takes the note at once when its agent takes words mid-turn, else at
     // its next tool call (steer.ts); the queued turn is only for when it ends first.
-    const steer = () => void import("../../agents/sessions.ts").then((m) => m.steerLiveTurn(app, conversationId)).catch((e) => console.warn("[omem] 唤醒交给进行中的一轮失败：", (e as Error).message));
+    const steer = () => void import("../../kernel/agent/session/sessions.ts").then((m) => m.steerLiveTurn(app, conversationId)).catch((e) => console.warn("[omem] 唤醒交给进行中的一轮失败：", (e as Error).message));
     const waiting = queuedInLane(app, conversationId, "ask");
     if (waiting) {
       const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];

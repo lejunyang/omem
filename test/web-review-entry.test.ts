@@ -88,7 +88,7 @@ it("冷启动后打开角色和档案表单，已选插件后端显示来源和�
   const { testApp } = await import("./helpers.ts");
   const { App: Host } = await import("../src/core/app.ts");
   const { saveConfig } = await import("../src/core/config.ts");
-  const { saveAgentSpec } = await import("../src/agents/specs.ts");
+  const { saveAgentSpec } = await import("../src/kernel/agent/prompt/specs.ts");
   const { startServer } = await import("../src/app/http/server.ts");
   const saved = testApp(), id = "removed:worker";
   saved.config.agents.roles.assistant = id;

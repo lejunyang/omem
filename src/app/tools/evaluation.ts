@@ -2,10 +2,10 @@ import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
 import { OWNER } from "../../core/users.ts";
 import { actingMember } from "../../loops/rules/acting.ts";
-import { runUser, getRun } from "../../agents/runs.ts";
+import { runUser, getRun } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { space, runThread } from "../../kernel/tools/scope.ts";
-import { findThread } from "../../agents/threads.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
 
 export function registerCollectEvalCaseTool() {
   def({

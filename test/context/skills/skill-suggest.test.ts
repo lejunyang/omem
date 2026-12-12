@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareRun } from "../../../src/agents/runner.ts";
+import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { prepareSkillVectors, skillBlock, skillSuggestReady, suggestSkills } from "../../../src/context/skills/skill-suggest.ts";
-import { saveSkill } from "../../../src/agents/specs.ts";
+import { saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
 import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";

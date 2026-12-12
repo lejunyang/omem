@@ -2,7 +2,7 @@ import { slugify } from "../../core/util.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { ask, scheduleIngest } from "../../agents/jobs.ts";
+import { ask, scheduleIngest } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { createSpace, findSpace, getSpace, kindLabel, listSpaces, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { initRepository } from "../../core/repositories.ts";
@@ -77,7 +77,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
       const app = open();
       await loadImportFormats(app);
       if (o.exclude) updateSpace(app, id, { settings: { ...getSpace(app, id).settings, exclude: o.exclude } });
-      const { syncSubmodules } = await import("../../agents/jobs.ts");
+      const { syncSubmodules } = await import("../../kernel/agent/jobs.ts");
       const sub = await syncSubmodules(app, id, (t) => console.log(t));
       const r = await syncDirectorySpace(app, id);
       console.log(`新增 ${r.created}，更新 ${r.updated}，移除 ${r.removed}，未变 ${r.unchanged}${sub ? `；子模块 ${sub.ready}/${sub.total} 已检出` : ""}`);
@@ -167,7 +167,7 @@ export function syncCommand(program: Command, { open, loadImportFormats }: CliRu
       await loadImportFormats(app);
       for (const s of listSpaces(app))
         if (s.rootPath) {
-          const { syncSubmodules } = await import("../../agents/jobs.ts");
+          const { syncSubmodules } = await import("../../kernel/agent/jobs.ts");
           const sub = await syncSubmodules(app, s.id, (t) => console.log(`${s.id}: ${t}`));
           const r = await syncDirectorySpace(app, s.id);
           console.log(`${s.id}: 新增 ${r.created}，更新 ${r.updated}，移除 ${r.removed}${sub ? `；子模块 ${sub.ready}/${sub.total} 已检出` : ""}`);

@@ -219,7 +219,7 @@ if (process.argv.includes("--runs")) {
   const { join } = await import("node:path");
   const { App } = await import("../src/core/app.ts");
   const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-  const { listRuns, countRuns } = await import("../src/agents/runs.ts");
+  const { listRuns, countRuns } = await import("../src/kernel/agent/run/runs.ts");
   const { lookupId } = await import("../src/core/lookup.ts");
   const at = process.argv.indexOf("--count");
   const count = at < 0 ? 20000 : Number(process.argv[at + 1]);
@@ -251,7 +251,7 @@ if (process.argv.includes("--requirements")) {
   const { join } = await import("node:path");
   const { App } = await import("../src/core/app.ts");
   const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-  const { createRun, setRunOutput } = await import("../src/agents/runs.ts");
+  const { createRun, setRunOutput } = await import("../src/kernel/agent/run/runs.ts");
   const { saveReqs } = await import("../src/context/items/work/requirements.ts");
   const { addLocalMaterials } = await import("../src/context/items/work/materials.ts");
   const { upsertItem } = await import("../src/context/items/store.ts");

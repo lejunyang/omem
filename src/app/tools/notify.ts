@@ -8,7 +8,7 @@ import { inScope } from "../../kernel/tools/scope.ts";
 import { HttpError } from "../../core/util.ts";
 import { itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
 import { nameIds, notify } from "../../core/notify.ts";

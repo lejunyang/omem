@@ -5,7 +5,7 @@ import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { spacesWithCapability } from "../../../auth/capabilities.ts";
 import { can, isOwner, spacesWith } from "../../../auth/permissions.ts";
 import { visibleHits } from "../../../auth/visibility.ts";
-import { skillsOutsideScope } from "../../../agents/specs.ts";
+import { skillsOutsideScope } from "../../../kernel/agent/prompt/specs.ts";
 import { browserContentQuery, normalizeBrowserUrl } from "./browser-url.ts";
 import { readProcess } from "../read-process.ts";
 import { presentHits } from "../present.ts";

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
-import { scheduleMemoryOrganize } from "../../../src/agents/jobs.ts";
-import { listRuns } from "../../../src/agents/runs.ts";
+import { scheduleMemoryOrganize } from "../../../src/kernel/agent/jobs.ts";
+import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { listFolders, folderTreeText, unfiledCount } from "../../../src/context/memory/folders.ts";
 import { getMemory, listMemories, remember } from "../../../src/context/memory/store.ts";
 import { testApp } from "../../helpers.ts";

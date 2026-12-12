@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
 import { botOfChannel } from "../core/bot-context.ts";
 import { identitiesOf, larkOpenIdOf } from "../core/users.ts";
-import type { AccountLoginReply } from "../agents/accounts.ts";
-import type { Thread } from "../agents/threads.ts";
+import type { AccountLoginReply } from "../kernel/agent/accounts/accounts.ts";
+import type { Thread } from "../kernel/agent/session/threads.ts";
 import { buildCard, larkClientFor, sendEphemeral, sendLark, type CardBlock } from "./lark-send.ts";
 
 export type LoginDestination = { thread?: Thread; replyTo?: string; inThread?: boolean; userId: string; senderId?: string };

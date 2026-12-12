@@ -1,6 +1,6 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
-import { agentRunError, type AgentEvent } from "../../../agents/types.ts";
+import { agentRunError, type AgentEvent } from "../types.ts";
 import type { PromptQueue } from "./watch.ts";
 
 // Provider queue text shown as a normal message by some CLIs (traex included).

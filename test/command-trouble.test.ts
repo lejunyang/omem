@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { accountHome } from "../src/agents/accounts.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
-import { flushTroubles } from "../src/agents/run-trouble.ts";
-import { pathAccess, sandboxView } from "../src/agents/sandbox-access.ts";
-import { addRunEvent, createRun } from "../src/agents/runs.ts";
+import { accountHome } from "../src/kernel/agent/accounts/accounts.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { commandGateDir, gatePaths } from "../src/kernel/agent/commands/command-gate.ts";
+import { flushTroubles } from "../src/kernel/agent/run/run-trouble.ts";
+import { pathAccess, sandboxView } from "../src/kernel/agent/sandbox/sandbox-access.ts";
+import { addRunEvent, createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
 import { toolCapability } from "../src/auth/tools.ts";

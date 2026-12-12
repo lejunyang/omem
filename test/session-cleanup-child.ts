@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { App } from "../src/core/app.ts";
-import { runBackend } from "../src/agents/dispatch.ts";
+import { runBackend } from "../src/kernel/agent/run/dispatch.ts";
 import { allProfiles } from "../src/core/config.ts";
 
 // Exit immediately after the CLI reports its id: the turn's finally block never runs.

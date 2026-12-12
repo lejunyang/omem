@@ -4,8 +4,8 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { checkMemory, memoryQualityStats, unreviewedMemories } from "../../../src/context/memory/quality.ts";
 import { getMemory, listMemories, remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { createRun } from "../../../src/agents/runs.ts";
-import { readAgentSpec, saveAgentSpec } from "../../../src/agents/specs.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { readAgentSpec, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { testApp } from "../../helpers.ts";
 
 const ctxFor = (app: ReturnType<typeof testApp>, extra: Record<string, unknown> = {}) =>

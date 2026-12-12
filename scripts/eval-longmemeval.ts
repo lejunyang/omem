@@ -26,7 +26,7 @@ const { spawn } = await import("node:child_process");
 const { boot } = await import("../src/main.ts");
 const { createSpace, findSpace } = await import("../src/core/spaces.ts");
 const { upsertSource } = await import("../src/context/sources/store.ts");
-const { runRole } = await import("../src/agents/runner.ts");
+const { runRole } = await import("../src/kernel/agent/run/runner.ts");
 
 const args = process.argv.slice(2);
 const opt = (name: string, fallback: string) => {

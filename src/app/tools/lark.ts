@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { getRun, addRunEvent } from "../../agents/runs.ts";
+import { getRun, addRunEvent } from "../../kernel/agent/run/runs.ts";
 import { HttpError, newId, now, sameJson, localStamp } from "../../core/util.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER, personalSpaceId, nameForOthers, userName, larkOpenIdOf, identityOwner, activeUser, findUser } from "../../core/users.ts";
@@ -18,7 +18,7 @@ import { type LarkTargetArgs, larkGuard, larkDelivery, deliveryNote, larkTarget,
 import { runSendFile, runVisibleFile } from "../../kernel/tools/files.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../../loops/improve/behavior-changes.ts";
 import { getItem } from "../../context/items/store.ts";
-import { digest } from "../../agents/operation-policy.ts";
+import { digest } from "../../kernel/agent/commands/operation-policy.ts";
 import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normalizedInvites } from "../../adapters/channels/lark/tools/invites.ts";
 import { ownerOnly, featureGate, larkCommand, commandFeature, ownerDocGate } from "../../adapters/channels/lark/tools/documents.ts";
 import { held } from "../../kernel/tools/approval.ts";
@@ -28,7 +28,7 @@ import { getSource } from "../../context/sources/store.ts";
 import { requireReadable } from "../../auth/visibility.ts";
 import { storedPath } from "../../core/stored-files.ts";
 import { noteRuleWrite, recordIdsIn } from "../../loops/rules/own-writes.ts";
-import { findThread } from "../../agents/threads.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
 import { isLarkImportUrl } from "../../context/sources/import.ts";
 import type { App } from "../../core/app.ts";
 import { withBot } from "../../core/bot-context.ts";

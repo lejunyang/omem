@@ -1,8 +1,8 @@
-import { askUrgency } from "../agents/ask-urgency.ts";
+import { askUrgency } from "../kernel/asks/ask-urgency.ts";
 import { briefParts } from "../loops/supervise/brief.ts";
-import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, markAskSent, uiLink, type Ask } from "../agents/asks.ts";
+import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, markAskSent, uiLink, type Ask } from "../kernel/asks/asks.ts";
 import { cardImages, viewCardBlocks, viewColor, viewFullyDrawn, viewSummary, viewTarget, type CardImage } from "./lark-ui.ts";
-import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../agents/ui-blocks.ts";
+import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../kernel/asks/ui-blocks.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { deliveryPlan, inQuietHours } from "../core/notify.ts";

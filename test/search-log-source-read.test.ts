@@ -9,7 +9,7 @@ import { beginSearchLog, recordSearch } from "../src/context/search/search-log.t
 import { searchMisses } from "../src/loops/insights/search-funnel.ts";
 import { searchRun } from "../src/context/search/trace.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });

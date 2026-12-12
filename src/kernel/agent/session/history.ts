@@ -3,12 +3,12 @@ import { all, one } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { truncate } from "../../../core/util.ts";
 import { userName } from "../../../core/users.ts";
-import type { Actor } from "../../../agents/runner.ts";
-import { findAgentSpec } from "../../../agents/specs.ts";
-import { describeThread, findThread, handedReportAgent, threadMessages, type Thread, type ThreadMessage } from "../../../agents/threads.ts";
+import type { Actor } from "../run/runner.ts";
+import { findAgentSpec } from "../prompt/specs.ts";
+import { describeThread, findThread, handedReportAgent, threadMessages, type Thread, type ThreadMessage } from "./threads.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, progressMessages, refreshWork } from "../../../context/work/agent-work.ts";
-import { personOfMessage, type PersonSession } from "../../../agents/person-sessions.ts";
-import { attachmentText } from "../../../agents/attachments.ts";
+import { personOfMessage, type PersonSession } from "./person-sessions.ts";
+import { attachmentText } from "../run/attachments.ts";
 
 export function threadActor(app: App, t: Thread): { actor: Actor; label: string } {
   if (!t.settings.conversationReview && t.settings.spec) {

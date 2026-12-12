@@ -24,7 +24,7 @@ function decision(r: DiffResult) {
   };
   if (/\bprofile_proposals\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '已知自增水位与投影变化', cause: '同标题提案的 ON CONFLICT UPDATE 消耗 PG 候选行号，SQLite 不消耗；三条提案的 rowid 为 1/2/3 与 1/3/4。旧投影按业务不消费 rowid 单列，新投影同时含独立生成的同步列，先按完整原始投影报不同；同步列契约通过后只剩 rowid',
-    action: '业务按提案 id 定位，列表按 created_at 排序，保留既有不消费 rowid 的判定依据；本轮仍列完整投影差异和序列下界，提案正文及状态严格比较。依据 src/agents/proposals.ts:48、src/agents/profiles.ts:31',
+    action: '业务按提案 id 定位，列表按 created_at 排序，保留既有不消费 rowid 的判定依据；本轮仍列完整投影差异和序列下界，提案正文及状态严格比较。依据 src/kernel/proposals/proposals.ts:48、src/agents/profiles.ts:31',
   };
   if (/\blark_messages\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '消息游标行号对应', cause: 'message_id 冲突更新消耗 PG 候选 rowid，后续消息分配值与 SQLite 不同；旧投影已有 rowid 差异，新投影增加同步列。同步键按 message_id 配对，隐藏 rowid 的不同仍严格报告',

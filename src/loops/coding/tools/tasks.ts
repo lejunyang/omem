@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { getRun, setRunOutput } from "../../../agents/runs.ts";
+import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { one } from "../../../core/db.ts";
@@ -39,7 +39,7 @@ export function registerAttachArtifactTool() {
     }),
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(400, "attach_artifact 只能在运行里用");
-      const art = await import("../../../agents/artifacts.ts");
+      const art = await import("../../../kernel/agent/run/artifacts.ts");
       const { parseTaskRef } = await import("../tasks/code-tasks.ts");
       const task = a.task === undefined ? null : parseTaskRef(a.task);
       if (a.req && !one(ctx.app.db, "select 1 from req_nodes where id = ?", a.req)) throw new HttpError(400, `没有需求点 ${a.req}（用 req_read / req_tree 看 id）`);

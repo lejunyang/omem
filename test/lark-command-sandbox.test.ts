@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { prepareRun } from "../src/agents/runner.ts";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
-import { launch } from "../src/agents/spawn.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import * as lark from "../src/channels/lark-cli-path.ts";
 import { agentProfileSchema } from "../src/core/config.ts";

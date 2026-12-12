@@ -6,7 +6,7 @@ import { one, run } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, truncate, webLink } from "../../core/util.ts";
-import { createRun, getRun, setRunOutput } from "../../agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { noteYield } from "../../core/handling.ts";
 import { mentionChannel, MENTION_FOLLOW_MS, type MentionChannel, type MentionInfo, type MentionMessage, type Replied, type ReplyMode } from "./channel.ts";
 import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";

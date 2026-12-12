@@ -7,7 +7,7 @@ import { embedPendingAsks, embedPendingMemories, resetEmbedder, setEmbedderForTe
 import { replaceIndex, vectorCounts } from "../src/context/search/vectors/embedding-index.ts";
 import { search } from "../src/context/search/search.ts";
 import { nearMemories } from "../src/context/memory/passive.ts";
-import { lessonIdsForTask } from "../src/agents/runner.ts";
+import { lessonIdsForTask } from "../src/kernel/agent/run/runner.ts";
 import { createSpace } from "../src/core/spaces.ts";
 
 const ask = "按钮按下毫无反应";

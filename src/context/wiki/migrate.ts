@@ -13,7 +13,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { json, now } from "../../core/util.ts";
-import { createRun, registerHandler } from "../../agents/runs.ts";
+import { createRun, registerHandler } from "../../kernel/agent/run/runs.ts";
 import { addQuestions, refsIn } from "./questions.ts";
 import { pageExists, readPage, rewritePageBody } from "./store.ts";
 

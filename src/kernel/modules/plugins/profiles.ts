@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
 import { commitLibrary } from "../../../core/git.ts";
-import { agentSpecSchema, canUpdateSeededSkill, splitFrontmatter, type AgentSpec } from "../../../agents/specs.ts";
+import { agentSpecSchema, canUpdateSeededSkill, splitFrontmatter, type AgentSpec } from "../../agent/prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { toolList } from "../../../agents/tools.ts";
 import { type LoadedPlugin, PLUGIN_TOOLS } from "./manifest.ts";

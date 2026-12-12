@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { createRun } from "../../../agents/runs.ts";
+import { createRun } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";

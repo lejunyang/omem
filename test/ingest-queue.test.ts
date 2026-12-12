@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { foldQueuedIngest, INGEST_BATCH, scheduleIngest } from "../src/agents/jobs.ts";
-import * as runner from "../src/agents/runner.ts";
-import { __testHandlers, cancelRun, createRun, getRun, listRuns } from "../src/agents/runs.ts";
+import { foldQueuedIngest, INGEST_BATCH, scheduleIngest } from "../src/kernel/agent/jobs.ts";
+import * as runner from "../src/kernel/agent/run/runner.ts";
+import { __testHandlers, cancelRun, createRun, getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { createUser } from "../src/core/users.ts";
 import { run, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

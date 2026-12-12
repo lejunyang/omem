@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { scheduleMemoryReview, staleBrief } from "../src/agents/jobs.ts";
+import { scheduleMemoryReview, staleBrief } from "../src/kernel/agent/jobs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

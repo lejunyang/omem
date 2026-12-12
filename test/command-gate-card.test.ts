@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { createAsk } from "../src/agents/asks.ts";
+import { createAsk } from "../src/kernel/asks/asks.ts";
 import { registerLarkAsks } from "../src/channels/lark-asks.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { listNotifications } from "../src/core/notify.ts";

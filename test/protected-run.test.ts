@@ -2,13 +2,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { commandGateDir } from "../src/agents/command-gate.ts";
-import { setOperationFact } from "../src/agents/operation-facts.ts";
-import { createRun, runEvents } from "../src/agents/runs.ts";
-import { prepareRun, protectedCommandsNote } from "../src/agents/runner.ts";
+import { commandGateDir } from "../src/kernel/agent/commands/command-gate.ts";
+import { setOperationFact } from "../src/kernel/agent/commands/operation-facts.ts";
+import { createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
+import { prepareRun, protectedCommandsNote } from "../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { registerCredential } from "../src/agents/credential-registry.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credential-registry.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

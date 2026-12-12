@@ -17,11 +17,11 @@ import { isRestricted } from "../../../auth/visibility.ts";
 import { knownKind, checkKind } from "../../../plugins/formats.ts";
 import { keepOwnerSection } from "../../work/work-state.ts";
 import { OWNER } from "../../../core/users.ts";
-import { setRunOutput, getRun } from "../../../agents/runs.ts";
+import { setRunOutput, getRun } from "../../../kernel/agent/run/runs.ts";
 import { getMemory } from "../../memory/store.ts";
-import { executionSchema, validateExecution } from "../../../agents/execution.ts";
+import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
-import { policyScope } from "../../../agents/ai-policy.ts";
+import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 
 export function registerPageReadTools() {
   def({

@@ -5,13 +5,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { addTask, recordCheckpoint, updateTask } from "../src/loops/coding/tasks/code-tasks.ts";
 import { taskReview } from "../src/loops/coding/code-loop.ts";
 import { reviewFor, recordReview } from "../src/loops/coding/review/review.ts";
 import { reviewHeadsOf } from "../src/loops/coding/review/review-resume.ts";
 import { roundCommitFiles, settleRound } from "../src/loops/coding/branch/code-branch.ts";
-import * as runner from "../src/agents/runner.ts";
+import * as runner from "../src/kernel/agent/run/runner.ts";
 
 afterEach(() => vi.restoreAllMocks());
 const identity = ["-c", "user.name=Example", "-c", "user.email=example@example.com"];

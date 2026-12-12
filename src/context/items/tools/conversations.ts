@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { listThreads, describeThread, findThread, threadMessages, handedReportAgent } from "../../../agents/threads.ts";
+import { listThreads, describeThread, findThread, threadMessages, handedReportAgent } from "../../../kernel/agent/session/threads.ts";
 import { HttpError, localStamp, truncate } from "../../../core/util.ts";
 import { inAnsweredChat } from "../work/evidence.ts";
 import { runThread } from "../../../kernel/tools/scope.ts";

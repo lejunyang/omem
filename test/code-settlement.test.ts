@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { codeChainFor, settleCodeChain, trySettleCodeChain } from "../src/loops/coding/tasks/code-chain.ts";
-import { cancelRun, createRun, getRun, registerHandler, startWorker, waitForRun } from "../src/agents/runs.ts";
+import { cancelRun, createRun, getRun, registerHandler, startWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 
 const app = testApp();
 let warn: ReturnType<typeof vi.spyOn>;

@@ -6,15 +6,15 @@ import { parallelTaskHint } from "../src/loops/coding/code-helpers.ts";
 import { taskReview } from "../src/loops/coding/code-loop.ts";
 import { recoveryBrief } from "../src/loops/coding/code-recovery.ts";
 import { addTask, listTasks, updateTask } from "../src/loops/coding/tasks/code-tasks.ts";
-import * as dispatch from "../src/agents/dispatch.ts";
-import { addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { runRole } from "../src/agents/runner.ts";
+import * as dispatch from "../src/kernel/agent/run/dispatch.ts";
+import { addRunEvent, createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { run as sql } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { testApp } from "./helpers.ts";
 
 describe("逐项交付和阶段检查", () => {

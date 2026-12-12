@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { truncate } from "../core/util.ts";
 import { readFileSync } from "node:fs";
-import { changeText, LOCAL_HOST, metricTone, viewText, type Tone, type ViewComponent } from "../agents/ui-blocks.ts";
+import { changeText, LOCAL_HOST, metricTone, viewText, type Tone, type ViewComponent } from "../kernel/asks/ui-blocks.ts";
 import { resolveCitationsSync } from "./common.ts";
 import { botOfChannel } from "../core/bot-context.ts";
 import { cardText, larkClientFor, type CardBlock, type Target } from "./lark-send.ts";

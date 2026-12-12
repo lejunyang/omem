@@ -7,11 +7,11 @@ import { appendToSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { recordChange } from "../src/context/items/changes/changes.ts";
 import { answeredDirectly, routeWatchedMessages, watchChat } from "../src/channels/lark-watch.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
-import { resolveTurn } from "../src/agents/turn-context.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
+import { resolveTurn } from "../src/kernel/agent/session/turn-context.ts";
 import { awarenessNote } from "../src/loops/chat/awareness.ts";
 import { testApp } from "./helpers.ts";
 

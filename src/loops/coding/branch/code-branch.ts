@@ -1,4 +1,4 @@
-import { renameMemberGit } from "../../../agents/member-git.ts";
+import { renameMemberGit } from "../../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
@@ -6,8 +6,8 @@ import { fetchBranch, fetchBranchAsync, git, gitAsync } from "../../../core/git.
 import { findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
-import { cancelHostAsks, ROUND_ASKS } from "../../../agents/asks.ts";
-import { getRun, reviveReviewedRun, runUser, setRunOutput } from "../../../agents/runs.ts";
+import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
+import { getRun, reviveReviewedRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
 import { checkCommandOf, requireCheckEvidence } from "../checks/code-check-state.ts";
 import { releaseWorkspace, workDirOf } from "./workspaces.ts";

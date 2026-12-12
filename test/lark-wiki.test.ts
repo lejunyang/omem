@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
@@ -11,9 +11,9 @@ import { rememberPerson } from "../src/channels/lark-people.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { continueCrawl, crawlLoop, getCrawl, startCrawl, wikiLocation, clearWikiLocationCache } from "../src/channels/lark-wiki.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
-import { receive } from "../src/agents/inbox.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { askCard } from "../src/channels/lark-asks.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { matchesArchive, saveArchiveRule } from "../src/context/sources/intake/archive.ts";
@@ -353,7 +353,7 @@ describe("feishu docs written as the owner", () => {
   it("for a colleague's doc, sends them a link once and then adds the bot as an editor with their grant", async () => {
     await import("../src/auth/lark-user.ts");
     const { storeConnection } = await import("../src/auth/vault.ts");
-    const { addMessage } = await import("../src/agents/threads.ts");
+    const { addMessage } = await import("../src/kernel/agent/session/threads.ts");
     const app = testApp();
     app.config.approvals.waitSeconds = 0;
     app.config.lark.appId = "cli_own_bot";

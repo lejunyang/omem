@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { catalog, nodePath, sourcesUnder, type Catalog } from "../catalog.ts";
 import { LEVEL_LABELS, type Level } from "../intake/attention.ts";
-import { getRun, setRunOutput, type RunContext } from "../../../agents/runs.ts";
+import { getRun, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
 
@@ -81,7 +81,7 @@ export function levelEvidence(app: App, c: LevelCandidate) {
 }
 
 export async function auditLevel(ctx: RunContext, c: LevelCandidate) {
-  const { runRole } = await import("../../../agents/runner.ts");
+  const { runRole } = await import("../../../kernel/agent/run/runner.ts");
   setRunOutput(ctx.app, ctx.run.id, { levelCheck: null, levelTarget: { spaceId: c.spaceId, target: c.target } });
   let got: LevelCheck | null = null;
   let ai = "";

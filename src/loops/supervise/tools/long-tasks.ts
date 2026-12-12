@@ -7,7 +7,7 @@ import { runThread, space, inScope, writeSpace } from "../../../kernel/tools/sco
 import { getLongTask, longTaskInThread, startLongTaskSchema, startLongTask, changeLongTask } from "../long-tasks.ts";
 import { OWNER, canWrite } from "../../../core/users.ts";
 import { itemAccess } from "../../../context/items/access.ts";
-import { findThread } from "../../../agents/threads.ts";
+import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { longTaskText } from "../supervisor-command.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
 

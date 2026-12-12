@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { configSchema, pairCheckSchema } from "../../../../src/core/config.ts";
 import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
-import { createThread, getThread } from "../../../../src/agents/threads.ts";
+import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { testApp } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

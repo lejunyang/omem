@@ -58,7 +58,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/media/ffmpeg/install", async (req) => {
     mediaOwner(req);
-    const { commandExists } = await import("../../agents/spawn.ts");
+    const { commandExists } = await import("../agent/host/spawn.ts");
     if (!commandExists("osdk")) throw new HttpError(400, "这台机器没有 osdk：先装 osdk，或自己装 ffmpeg 放进 PATH");
     void (await import("../../core/media.ts")).startFfmpegInstall();
     return mediaState();

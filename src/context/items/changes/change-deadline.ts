@@ -1,4 +1,4 @@
-import { cancelAsk } from "../../../agents/asks.ts";
+import { cancelAsk } from "../../../kernel/asks/asks.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notifyChange } from "./change-notice.ts";

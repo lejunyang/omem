@@ -8,11 +8,11 @@ import { queryTerms, terms } from "../../context/search/tokenize.ts";
 import { textIndex } from "../../context/search/text-index.ts";
 import { checkSlug } from "../../context/wiki/store.ts";
 import { asOfContent } from "../improve/replay-view.ts";
-import { callList, callPreview } from "../../agents/run-calls.ts";
+import { callList, callPreview } from "../../kernel/agent/run/run-calls.ts";
 import { caseQuestions } from "../improve/evals/turns.ts";
 import { loadSkillGroups, skillEnabled } from "../../context/skills/skill-groups.ts";
-import { listSkills, skillUsable } from "../../agents/specs.ts";
-import { createThread, findThread } from "../../agents/threads.ts";
+import { listSkills, skillUsable } from "../../kernel/agent/prompt/specs.ts";
+import { createThread, findThread } from "../../kernel/agent/session/threads.ts";
 
 export type ConversationReview = { conversationId: string; runIds: string[] };
 export type ReviewRange = { runId?: string; from?: string; to?: string };

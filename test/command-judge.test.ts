@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { CredentialCommand } from "../packages/plugin-sdk/credential.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { commandGate, commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
-import { registerCredential } from "../src/agents/credential-registry.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { acpPermission } from "../src/agents/acp-permission.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { commandGate, commandGateDir, gatePaths } from "../src/kernel/agent/commands/command-gate.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credential-registry.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { acpPermission } from "../src/kernel/agent/acp/acp-permission.ts";
 import { testApp } from "./helpers.ts";
 
 it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审批及判定失败", async () => {

@@ -4,11 +4,11 @@ import { z } from "zod";
 import { def } from "./registry.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
-import { viewSchema, checkView } from "../../agents/ui-blocks.ts";
+import { viewSchema, checkView } from "../asks/ui-blocks.ts";
 import { newId, now, HttpError } from "../../core/util.ts";
 import type { ToolContext } from "./context.ts";
 import { runArtifactFile, artifactRoots } from "./files.ts";
-import { addRunEvent } from "../../agents/runs.ts";
+import { addRunEvent } from "../agent/run/runs.ts";
 
 /** Kept in step with ui-pages.ts PAGE_MAX (imported lazily there). */
 const PAGE_MAX_CHARS = 300_000;
@@ -34,7 +34,7 @@ export function registerDisplayTools() {
     schema: z.object({ options: z.array(askOption).min(1).max(3), question: z.string().optional().describe("一句话说明要本人选什么（可省）") }),
     handler: async (ctx, a) => {
       if (ctx.shadow) return "（对比运行）不附建议按钮。";
-      const { createAsk, conversationOfRun } = await import("../../agents/asks.ts");
+      const { createAsk, conversationOfRun } = await import("../asks/asks.ts");
       if (!conversationOfRun(ctx.app, ctx.runId)) return "这次运行不在对话里，没有地方放按钮；把建议写在回答里即可。";
       if (one(ctx.app.db, "select 1 from asks where run_id = ? and status = 'pending' and json_extract(context, '$.handler') = 'rule-enable'", ctx.runId))
         return "本轮规则已有宿主的启用确认卡片，不再附建议按钮。其他后续建议写在回答正文里即可。";
@@ -56,7 +56,7 @@ export function registerDisplayTools() {
       checkView(a.components);
       await fillPages(ctx, a.components);
       await fillImages(ctx, a.components);
-      const { conversationOfRun, nudgePlugin } = await import("../../agents/asks.ts");
+      const { conversationOfRun, nudgePlugin } = await import("../asks/asks.ts");
       const conversationId = conversationOfRun(ctx.app, ctx.runId);
       if (!conversationId) return "这次运行不在对话里，没有地方展示；把内容写在回答里即可。";
       const id = newId("uv");
@@ -93,8 +93,8 @@ export function registerDisplayTools() {
         if (statSync(found).size > PAGE_MAX_CHARS * 3) throw new HttpError(400, "文件太大");
         html = readFileSync(found, "utf8");
       }
-      const { conversationOfRun } = await import("../../agents/asks.ts");
-      const { savePage } = await import("../../agents/ui-pages.ts");
+      const { conversationOfRun } = await import("../asks/asks.ts");
+      const { savePage } = await import("../asks/ui-pages.ts");
       const saved = savePage(ctx.app, { pageId: a.page_id, title: a.title, html, runId: ctx.runId, conversationId: conversationOfRun(ctx.app, ctx.runId), userId: ctx.userId ?? OWNER });
       return `已存交互页 ${saved.id}（第 ${saved.version} 版）。用 show({components:[{type:"page", id:"${saved.id}"}]}) 给本人看，或放进 ask_user 的 view 让本人在页面里选（页面里调用 omem.submit）。页面在沙箱里，不能联网。`;
     },
@@ -102,8 +102,8 @@ export function registerDisplayTools() {
 }
 
 /** Pages a view points to must be this person's; their titles ride along for text and cards. */
-export async function fillPages(ctx: ToolContext, view: import("../../agents/ui-blocks.ts").ViewComponent[]) {
-  const { getPage } = await import("../../agents/ui-pages.ts");
+export async function fillPages(ctx: ToolContext, view: import("../asks/ui-blocks.ts").ViewComponent[]) {
+  const { getPage } = await import("../asks/ui-pages.ts");
   for (const c of view) if (c.type === "page") c.title = getPage(ctx.app, c.id, ctx.userId ?? OWNER, c.version).title;
 }
 
@@ -147,7 +147,7 @@ async function runImageFile(ctx: ToolContext, path: string): Promise<string> {
  * generate_image's (files/<hash>.<ext>), recorded on the run so whoever may read the run may open it,
  * and shown by omem's own address (/api/files/…); a Feishu card uploads the file itself (lark-ui.ts).
  */
-export async function fillImages(ctx: ToolContext, view: import("../../agents/ui-blocks.ts").ViewComponent[]) {
+export async function fillImages(ctx: ToolContext, view: import("../asks/ui-blocks.ts").ViewComponent[]) {
   for (const c of view) {
     if (c.type !== "image" || !c.path) continue;
     if (!ctx.runId) throw new HttpError(400, "图片的 path 只在运行里可用");
@@ -155,7 +155,7 @@ export async function fillImages(ctx: ToolContext, view: import("../../agents/ui
     const buf = readFileSync(file);
     const kind = imageKind(buf.subarray(0, 12));
     if (!kind) throw new HttpError(400, `${c.path} 不是 png / jpg / gif / webp 图片`);
-    const { saveAttachment } = await import("../../agents/attachments.ts");
+    const { saveAttachment } = await import("../agent/run/attachments.ts");
     const saved = saveAttachment(ctx.app, buf, `${basename(file).replace(/\.[^.]*$/, "")}.${kind}`, `image/${kind === "jpg" ? "jpeg" : kind}`, ctx.userId ?? OWNER);
     const url = `/api/files/${saved.name}`;
     addRunEvent(ctx.app, ctx.runId, "image", { name: saved.name, url, via: "show", ...(c.caption ? { caption: c.caption } : {}) });

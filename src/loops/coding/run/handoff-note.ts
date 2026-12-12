@@ -1,7 +1,7 @@
 import { hostToldOwner } from "../tasks/code-chain.ts";
 import { listTasks, waitingText } from "../tasks/code-tasks.ts";
 import type { App } from "../../../core/app.ts";
-import type { ThreadMessage } from "../../../agents/threads.ts";
+import type { ThreadMessage } from "../../../kernel/agent/session/threads.ts";
 import { renderMessages } from "../../../kernel/agent/session/history.ts";
 
 export type Handoff = { kind: string; runId?: string; workId?: string };

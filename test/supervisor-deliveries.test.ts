@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler } from "../src/agents/asks.ts";
+import { addRunEvent, createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler } from "../src/kernel/asks/asks.ts";
 import { getLongTask, startLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { checkSupervisorTimer, patchSupervisorState, wakeSupervisor } from "../src/loops/supervise/supervisor.ts";
 import { deliveriesForOwner, submitSupervisorReport, supervisorProgressText } from "../src/loops/supervise/supervisor-report.ts";

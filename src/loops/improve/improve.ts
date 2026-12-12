@@ -8,8 +8,8 @@ import { HttpError, newId, now } from "../../core/util.ts";
 import { codeChainFor, codeChainRounds } from "../coding/tasks/code-chain.ts";
 import { checkedOutAt, identity } from "../coding/branch/code-branch.ts";
 import { checkCommandOf, repositoryCommand, worktreesOf, type Check } from "../coding/code.ts";
-import { addRunEvent, getRun, setRunOutput, type Run } from "../../agents/runs.ts";
-import { findThread } from "../../agents/threads.ts";
+import { addRunEvent, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 

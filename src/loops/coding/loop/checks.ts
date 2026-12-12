@@ -7,7 +7,7 @@ import { addTask, followDepth, getTask, listTasks, SIMPLIFY_LINES, retryTask, re
 import { checkScope, verifyGroup } from "../branch/code-overlap.ts";
 import type { RoundContext } from "../review/review-chain.ts";
 import { checkLabel } from "../review/review.ts";
-import type { Run } from "../../../agents/runs.ts";
+import type { Run } from "../../../kernel/agent/run/runs.ts";
 
 export const roundOf = (r: Run) => Number((r.input as { round?: number }).round ?? 1);
 

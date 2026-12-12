@@ -87,7 +87,7 @@ async function setupMoreLarkBots(app: App) {
   const cfg = app.config.lark;
   if (cfg.bots.length) out(`  其他机器人：${cfg.bots.map((b) => `${b.id}（${b.agent}${b.enabled ? "" : "，已停用"}）`).join("、")}；回答者在网页设置 → 渠道里改`);
   while (await confirm({ message: "添加机器人：再绑定一个飞书机器人，由某个 Agent 档案回答？", default: false })) {
-    const { listAgentSpecs } = await import("../../agents/specs.ts");
+    const { listAgentSpecs } = await import("../../kernel/agent/prompt/specs.ts");
     const agent = await select({
       message: "由谁回答",
       choices: [{ value: "assistant", name: "主助手角色（独立的会话）" }, ...listAgentSpecs(app).map((s) => ({ value: s.name, name: s.name, description: s.description }))],

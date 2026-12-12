@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { listAgentSpecs, saveAgentSpec, findAgentSpec } from "../../../agents/specs.ts";
-import { listRoleStates } from "../../../agents/builtin-roles.ts";
+import { listAgentSpecs, saveAgentSpec, findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
+import { listRoleStates } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../behavior-changes.ts";
 import { classSchema, specAiSchema } from "../../../core/ai-policy-schema.ts";
 

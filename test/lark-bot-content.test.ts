@@ -4,7 +4,7 @@ import { notificationOrigins } from "../src/channels/common.ts";
 import { refExcerpt } from "../src/context/items/work/evidence.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { addRunEvent, getRun, setRunOutput, ResumeRunAt, type Run, type RunContext } from "../../../agents/runs.ts";
+import { addRunEvent, getRun, setRunOutput, ResumeRunAt, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { untilAbort } from "../../../core/util.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { stageRunners } from "../../../plugins/process-hooks.ts";

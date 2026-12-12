@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { afterEach, expect, it } from "vitest";
-import { answerAsk, listAsks, waitForAnswer } from "../src/agents/asks.ts";
+import { answerAsk, listAsks, waitForAnswer } from "../src/kernel/asks/asks.ts";
 import { callTool, registerTool, unregisterTools, type ToolContext } from "../src/agents/tools.ts";
 import type { OperationRule } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";

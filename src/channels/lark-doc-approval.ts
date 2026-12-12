@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { truncate } from "../core/util.ts";
-import { getAsk, type Ask } from "../agents/asks.ts";
+import { getAsk, type Ask } from "../kernel/asks/asks.ts";
 import { wikiNode } from "./lark-wiki.ts";
 
 export type DocEditScope = { documents: string[]; commands: string[] };

@@ -1,8 +1,8 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { staleDays, sweepStaleAsks } from "../src/agents/ask-expiry.ts";
-import { cancelAsk, createAsk, getAsk, waitForAnswer } from "../src/agents/asks.ts";
+import { staleDays, sweepStaleAsks } from "../src/kernel/asks/ask-expiry.ts";
+import { cancelAsk, createAsk, getAsk, waitForAnswer } from "../src/kernel/asks/asks.ts";
 import { one, run } from "../src/core/db.ts";
 import { notifiers } from "../src/plugins/process-hooks.ts";
 import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";

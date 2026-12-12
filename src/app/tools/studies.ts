@@ -8,7 +8,7 @@ import { HttpError } from "../../core/util.ts";
 import { cloudPathHint, checkEvidencePaths } from "../../context/sources/tools/resolve.ts";
 import { flowRefs } from "../../loops/designs/tools/objects.ts";
 import { OWNER } from "../../core/users.ts";
-import { attachText, deleteArtifacts } from "../../agents/artifacts.ts";
+import { attachText, deleteArtifacts } from "../../kernel/agent/run/artifacts.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { one } from "../../core/db.ts";
 

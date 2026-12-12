@@ -1,5 +1,5 @@
 import { stepBrief, stepViews } from "../context/items/changes/change-step-store.ts";
-import type { itemFocus } from "../agents/turn-context.ts";
+import type { itemFocus } from "../kernel/agent/session/turn-context.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, truncate, zonedParts } from "../core/util.ts";

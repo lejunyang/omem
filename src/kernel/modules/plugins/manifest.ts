@@ -1,7 +1,7 @@
 import { telemetryDeclaration } from "../../../plugins/telemetry-schema.ts";
 import { pluginBackendSchema } from "../../../plugins/backends.ts";
 import { z } from "zod";
-import type { AgentSpec } from "../../../agents/specs.ts";
+import type { AgentSpec } from "../../agent/prompt/specs.ts";
 import type { PluginEnv } from "../../../plugins/blocks.ts";
 import { serviceSchema, streamSchema } from "../../../plugins/services.ts";
 import { settingFieldSchema } from "../../../plugins/settings.ts";

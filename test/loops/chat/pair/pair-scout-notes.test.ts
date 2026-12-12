@@ -3,8 +3,8 @@ import { openPairRecord, closePairRecord, finishPairWork, pairNotes, pairProgres
 import { beginSearchLog, recordSearch, recordSearchOpen, recordSearchCites } from "../../../../src/context/search/search-log.ts";
 import { searchRun } from "../../../../src/context/search/trace.ts";
 import { takeSteering, injectSteering } from "../../../../src/loops/chat/steer.ts";
-import { addRunEvent, createRun } from "../../../../src/agents/runs.ts";
-import { createThread } from "../../../../src/agents/threads.ts";
+import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";

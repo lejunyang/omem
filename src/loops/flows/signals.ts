@@ -7,7 +7,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { codePatches, type AppliedTarget } from "../coding/code.ts";
 import { workState } from "../coding/tasks/code-tasks.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";

@@ -1,13 +1,13 @@
 import { scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
 import { recordIncident, installIncidentHandlers } from "./core/incidents.ts";
-import "./agents/jobs.ts";
+import "./kernel/agent/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./loops/improve/outcome-review.ts";
 import "./context/wiki/distill.ts";
 import "./loops/improve/evals/run.ts";
-import { learningTick, scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./agents/jobs.ts";
-import { addRunEvent, createRun, listRuns, startWorker } from "./agents/runs.ts";
-import { startSessionCleanup } from "./agents/session-cleanup.ts";
+import { learningTick, scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
+import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/run/runs.ts";
+import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
 import { App } from "./core/app.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./core/scheduler.ts";
@@ -56,7 +56,7 @@ registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) =
 registerScheduleKind("profile-review", (app) => {
   const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
-  void import("./agents/proposals.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
+  void import("./kernel/proposals/proposals.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
   // People's own skills worth offering to the team (agents/skill-promote.ts): told once each.
   void import("./context/skills/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
   return reviews;
@@ -138,7 +138,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   ensureDefaultSchedules(app);
   (await import("./channels/lark-docs.ts")).migrateMissingDocReaders(app);
   // Built-in roles copied only to attach a skill follow the source again (builtin-roles.ts).
-  const { simplifyRoleCopies } = await import("./agents/builtin-roles.ts");
+  const { simplifyRoleCopies } = await import("./kernel/agent/prompt/builtin-roles.ts");
   for (const n of simplifyRoleCopies(app)) console.log(`[omem] 内置角色 ${n} 只多挂了技能或工具：改成叠加设置，以后跟着源码更新`);
   for (const s of listSpaces(app)) syncWiki(app, s.id);
   // Once: the old template's “还没查清” sections leave the pages for their open questions (wiki/migrate.ts).
@@ -160,7 +160,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (ci.adoptRepoSyncDefault(app)) console.log("[omem] 打开了每小时同步代码仓库（之前关着、从没运行过）");
     void ci.expireOverlays(app).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`));
   }
-  const { seedBuiltinSkills } = await import("./agents/specs.ts");
+  const { seedBuiltinSkills } = await import("./kernel/agent/prompt/specs.ts");
   const { packageRoot } = await import("./setup.ts");
   seedBuiltinSkills(app, packageRoot());
   (await import("./context/skills/rule-packs.ts")).seedBundledTaskRules(app, packageRoot());
@@ -223,7 +223,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   {
     // What piled up before questions lapsed by themselves (agents/ask-expiry.ts), and notifications
     // pushed before that was recorded (channels/notify-read.ts): cleared at start, not one by one later.
-    const { sweepStaleAsks } = await import("./agents/ask-expiry.ts");
+    const { sweepStaleAsks } = await import("./kernel/asks/ask-expiry.ts");
     const s = sweepStaleAsks(app);
     if (s.message + s.work + s.item + s.stale + s.module) console.log(`[omem] 失效的提问：本人已接着说了别的 ${s.message}，交办已结束 ${s.work}，事项已关闭 ${s.item}，太久没回答 ${s.stale}，模块已关闭 ${s.module}`);
     // The assistant's own changes to its ways stand unless taken back in a week (agents/behavior-changes.ts).
@@ -231,12 +231,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (kept) console.log(`[omem] ${kept} 条助手改动的通知过了撤回期，改动留下`);
     // Once: reviews' skill proposals still waiting take effect the way new ones do, told in one notice (agents/proposals.ts).
     try {
-      const adopted = (await import("./agents/proposals.ts")).adoptPendingReviewSkills(app);
+      const adopted = (await import("./kernel/proposals/proposals.ts")).adoptPendingReviewSkills(app);
       if (adopted && adopted.applied + adopted.left) console.log(`[omem] 复盘提的技能改动：${adopted.applied} 条直接生效，${adopted.left} 条仍等本人定`);
     } catch (e) { console.warn(`[omem] 处理待定的复盘技能改动失败：${(e as Error).message}`); }
     // Once: the drafts agents wrote while skills still waited for a replay or `/approve` are switched on, told in one notice (agents/proposals.ts).
     try {
-      const drafts = (await import("./agents/proposals.ts")).adoptDraftSkills(app);
+      const drafts = (await import("./kernel/proposals/proposals.ts")).adoptDraftSkills(app);
       if (drafts && drafts.applied + drafts.left) console.log(`[omem] 存量的技能草稿：${drafts.applied} 个启用，${drafts.left} 个没有动`);
     } catch (e) { console.warn(`[omem] 启用存量的技能草稿失败：${(e as Error).message}`); }
     const { backfillPushed } = await import("./channels/notify-read.ts");
@@ -269,7 +269,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   if (opts.background !== false) {
     startMemoryWatch();
     // The sandbox conformance matrix (agents/sandbox-conformance.ts): once a few minutes after startup when no run is going, again when its fingerprint moves.
-    void import("./agents/sandbox-conformance.ts").then(m => m.scheduleConformance(app)).catch(e => console.warn("[omem] 沙箱兼容矩阵没有排上：" + e.message));
+    void import("./kernel/agent/sandbox/sandbox-conformance.ts").then(m => m.scheduleConformance(app)).catch(e => console.warn("[omem] 沙箱兼容矩阵没有排上：" + e.message));
     // diag.heapSampling: where the V8 heap goes, while the owner has it on (core/heap-sampling.ts).
     void import("./core/heap-sampling.ts").then((m) => m.startHeapSampling(app));
     startLoopMonitor();
@@ -281,7 +281,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     void import("./core/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
     restartScheduler(app);
     // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends here and on paired devices.
-    void import("./agents/quota.ts").then((m) => m.startQuotaWatch(app));
+    void import("./kernel/agent/accounts/quota.ts").then((m) => m.startQuotaWatch(app));
     // The cards of paired nodes (core/mesh.ts): looked at every ten minutes.
     (await import("./core/mesh.ts")).startMesh(app);
     // Devices this one keeps a connection open to so they can call it back (core/peer-back.ts).
@@ -299,9 +299,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
         if (checking) return;
         checking = true;
         try {
-          const m = await import("./agents/accounts.ts");
+          const m = await import("./kernel/agent/accounts/accounts.ts");
           await m.tickAgentLogins(app);
-          const credentials = await import("./agents/credentials.ts");
+          const credentials = await import("./kernel/agent/credentials/credentials.ts");
           await credentials.tickCredentialRefreshes(app);
           await credentials.tickCredentialChecks(app);
         } catch (e) { console.warn("[omem] 检查账号与凭据失败：", (e as Error).message); }
@@ -401,7 +401,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     });
     // Prompt texts no turn has used for a while (agents/prompt-log.ts).
     setInterval(() => {
-      void import("./agents/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
+      void import("./kernel/agent/prompt/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
       void import("./context/search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
       void import("./loops/chat/pair/pair-notes.ts").then(m => m.prunePairNotes(app)).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
     }, 3600_000).unref();

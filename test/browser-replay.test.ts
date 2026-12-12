@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { callTool, contextToolNames, type ToolContext } from "../src/agents/tools.ts";
-import { saveSkill, setSkillStatus } from "../src/agents/specs.ts";
+import { saveSkill, setSkillStatus } from "../src/kernel/agent/prompt/specs.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";

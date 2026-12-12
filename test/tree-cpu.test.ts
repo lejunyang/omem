@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { touchWhileBusy, treeCpuTicks } from "../src/agents/spawn.ts";
+import { touchWhileBusy, treeCpuTicks } from "../src/kernel/agent/host/spawn.ts";
 
 describe("进程树的 CPU 活动", () => {
   it.skipIf(process.platform !== "linux")("子进程一直在算时保持看门狗，安静下来就不再续", async () => {

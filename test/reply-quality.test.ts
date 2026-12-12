@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { reviseHollow } from "../src/loops/chat/reply-check.ts";
 import { replyProblem, reviseNote } from "../src/loops/chat/reply-quality.ts";
-import { addRunEvent, createRun, getRun } from "../src/agents/runs.ts";
+import { addRunEvent, createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

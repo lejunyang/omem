@@ -1,7 +1,7 @@
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { expect, it } from "vitest";
 import { agentProfileSchema, cloudToolsSchema } from "../src/core/config.ts";
-import { checkCloudAddress, cloudAccess, cloudAddress, confirmProbe, probeCloud, probeReceipt } from "../src/agents/cloud-probe.ts";
+import { checkCloudAddress, cloudAccess, cloudAddress, confirmProbe, probeCloud, probeReceipt } from "../src/kernel/agent/backends/cloud-probe.ts";
 import { testApp } from "./helpers.ts";
 
 it("requires a confirmed callback and an independently returned receipt", async () => {

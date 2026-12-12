@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createRun, getRun, registerHandler, startWorker, waitForRun } from "../src/agents/runs.ts";
+import { createRun, getRun, registerHandler, startWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 it("starts conversations beyond 100 waiting background jobs and background jobs beyond busy conversations", async () => {

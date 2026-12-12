@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { callTool, contextToolNames, type ToolContext } from "../src/agents/tools.ts";
-import { loadRole } from "../src/agents/runner.ts";
+import { loadRole } from "../src/kernel/agent/run/runner.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";

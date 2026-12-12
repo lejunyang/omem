@@ -1,4 +1,4 @@
-import { quotaCommandSchema } from "../agents/quota-command.ts";
+import { quotaCommandSchema } from "../kernel/agent/accounts/quota-command.ts";
 import { z } from "zod";
 import { accountSpecSchema, agentProfileSchema } from "../core/config.ts";
 
