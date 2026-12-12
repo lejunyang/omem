@@ -10,7 +10,7 @@ import { flaggedMetrics, listenDigest } from "../chat/proactive.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { createRun, listRuns, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { hostAccount, isHostJob, requireHostJob } from "../../kernel/identity/space-jobs.ts";
-import { personalContextSpaces } from "../../kernel/identity/personal-context.ts";
+import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
 

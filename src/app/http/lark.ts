@@ -8,7 +8,7 @@ import { all, one } from "../../core/db.ts";
 import { saveConfig } from "../../core/config.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, runAudience } from "../../kernel/identity/permissions.ts";
 import { readerAccessNow } from "../../kernel/identity/chat-readers.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { getSource } from "../../context/sources/store.ts";
@@ -126,7 +126,7 @@ export function registerLarkRoutes(server: FastifyInstance, app: App) {
   // Reactions on what the bots sent, by profile and model (lark-feedback.ts).
   server.get("/api/feedback/stats", async (req) => {
     const days = q(z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }), req.query ?? {}).days;
-    return (await import("../../adapters/channels/lark/cards/lark-feedback.ts")).feedbackStats(app, days);
+    return (await import("../../adapters/channels/lark/cards/lark-feedback.ts")).feedbackStats(app, days, runAudience(app, who(req)));
   });
 }
 

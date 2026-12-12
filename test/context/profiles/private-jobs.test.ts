@@ -4,10 +4,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { roleOverrideText, roleSourceText, saveRoleOverride } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import * as oneshot from "../../../src/kernel/agent/backends/oneshot.ts";
 import { __testHandlers, createRun, getRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
-import "../../../src/context/profiles/profile-jobs.ts";
+import { reviewTask, scheduleProfileReview } from "../../../src/context/profiles/profile-jobs.ts";
+import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { remember } from "../../../src/context/memory/store.ts";
 import { saveRole } from "../../../src/kernel/identity/permissions.ts";
-import { all, one } from "../../../src/core/db.ts";
-import { createApiToken, createUser } from "../../../src/core/users.ts";
+import { all, one, run } from "../../../src/core/db.ts";
+import { createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -25,6 +28,50 @@ function conflict(app: Fixture) {
 function execute(app: Fixture, run: Run) {
   return __testHandlers.get(run.kind)!({ app, run, signal: new AbortController().signal, event() {}, output() {} });
 }
+
+it("档案专属记忆、使用次数和复盘材料按原空间筛选，隐藏的运行不占名额", async () => {
+  const app = testApp();
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const member = createUser(app, { id: "reader", name: "成员" }).id;
+    const name = "code-review";
+    saveAgentSpec(app, { name, description: "评审代码", prompt: "按约定评审。" }, "user");
+    const secret = "成员的个人笔记";
+    const record = (userId: string, title: string, n: number) => {
+      const spaceId = personalSpaceId(userId);
+      const t = createThread(app, { userId, spaceId, channel: "web" });
+      const memory = remember(app, { spaceId, kind: "fact", agent: name, content: title });
+      for (let i = 0; i < n; i++) {
+        const r = createRun(app, { userId, kind: "agent", spaceId, title, input: { spec: name, threadId: t.id, spaces: [spaceId] } });
+        const at = new Date().toISOString();
+        run(app.db, "update runs set status='done', finished_at=?, output=? where id=?", at, JSON.stringify({ answer: title }), r.id);
+        run(app.db, "insert into memory_recalls(memory_id,run_id,at) values(?,?,?)", memory.id, r.id, at);
+      }
+      return t;
+    };
+    const mine = record("owner", "本人的评审", 1);
+    addMessage(app, mine.id, "user", "成员补充的消息", null, { userId: member });
+    record(member, secret, 13);
+    const read = async () => (await server.inject({ url: "/api/agents/" + name })).json();
+    expect((await read()).usage.runs30d).toEqual({ done: 14 });
+    const old = scheduleProfileReview(app, name);
+    app.config.members.ownerSeesPersonal = false;
+    const detail = await read();
+    expect(detail.usage).toMatchObject({ runs30d: { done: 1 }, recalls30d: 1 });
+    expect(detail.memories.map((m: { content: string }) => m.content)).toEqual(["本人的评审"]);
+    expect(JSON.stringify(detail)).not.toContain(secret);
+    const review = reviewTask(app, name, "2000-01-01");
+    expect(review.runs).toBe(1);
+    expect(review.task).toContain("本人的评审");
+    expect(review.task).not.toContain(secret);
+    expect(review.task).not.toContain("成员补充的消息");
+    await expect(execute(app, old)).rejects.toMatchObject({ status: 403 });
+    const next = scheduleProfileReview(app, name);
+    expect(next.id).not.toBe(old.id);
+    app.config.members.ownerSeesPersonal = true;
+    expect(reviewTask(app, name, "2000-01-01", next.id).task).not.toContain(secret);
+  } finally { await server.close(); app.db.close(); }
+});
 
 it("档案管理权限不含把私有正文和复盘材料交给模型的权限", async () => {
   const app = testApp();

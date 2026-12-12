@@ -2,6 +2,7 @@ import { pairAnswerSent } from "../../../../loops/chat/pair/pair-scout.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { json, now, sha256, truncate } from "../../../../core/util.ts";
+import { visibleRuns, type RunAudience } from "../../../../kernel/identity/run-scope.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { notificationForReaction, queueNegativeNotification } from "../../../../kernel/asks/notify-reactions.ts";
 import { noteReply } from "../../../../loops/chat/reply-outcomes.ts";
@@ -198,14 +199,15 @@ export function runModelLabel(ai: string | null) {
  * Reactions on bot messages in the last `days`, by profile (agent spec or built-in role) and by
  * model (`runs.ai`); the owner's, registered users' and guests' apart.
  */
-export function feedbackStats(app: App, days = 30) {
+export function feedbackStats(app: App, days = 30, viewer?: RunAudience) {
+  const visible = visibleRuns(viewer, "r");
   const since = new Date(Date.now() - days * 86400_000).toISOString();
   const rows = all<{ polarity: Polarity; actor_kind: ActorKind; kind: string | null; roles: string | null; spec: string | null; ai: string | null }>(
     app.db,
     `select f.polarity, f.actor_kind, r.kind, r.roles, json_extract(r.input, '$.spec') spec, r.ai
        from feedback f left join runs r on r.id = f.run_id
-      where f.on_bot = 1 and f.removed_at is null and f.at > ? and f.actor_kind != 'bot'`,
-    since,
+      where f.on_bot = 1 and f.removed_at is null and f.at > ? and f.actor_kind != 'bot' and ${visible.sql}`,
+    since, ...visible.params,
   );
   const byProfile = new Map<string, FeedbackRow>();
   const byModel = new Map<string, FeedbackRow>();

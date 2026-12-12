@@ -1,3 +1,5 @@
+import { canAccessRun } from "../../../kernel/identity/permissions.ts";
+import type { RunAudience } from "../../../kernel/identity/run-scope.ts";
 import { privateStudyUser } from "../study-user.ts";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile, ReplayAxis } from "../../../core/config.ts";
@@ -142,14 +144,15 @@ export function replayDreamText(app: App, memoryIds: string[]) {
 }
 
 /** What the coach is told about a profile's replays (its runs that were replayed, the last 28 days). */
-export function replayCoachText(app: App, profile: string) {
+export function replayCoachText(app: App, profile: string, viewer?: RunAudience) {
   const since = new Date(Date.now() - 28 * 86400_000).toISOString();
   const rows = all<ReplayRow>(
     app.db,
     `select r.* from replays r join runs b on b.id = r.base_run_id where r.at > ? and r.verdict in ('win', 'loss', 'tie') and (${profile === "assistant" ? "b.kind = 'ask'" : "b.kind = 'agent' and json_extract(b.input, '$.spec') = ?"}) order by r.at desc limit 20`,
     since,
     ...(profile === "assistant" ? [] : [profile]),
-  );
+  ).filter(r => !viewer || [r.base_run_id, r.task_run_id, r.baseline_run_id, r.arm_run_id]
+    .every(id => !id || canAccessRun(app, viewer.userId, id, "runs.view", viewer)));
   if (!rows.length) return "";
   return rows.map((r) => {
     const v = toView(app, r);

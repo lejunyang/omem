@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { OWNER_WORDS, recentUserMessages } from "../../kernel/identity/personal-context.ts";
+import { OWNER_WORDS, recentUserMessages } from "../../kernel/identity/context-ownership.ts";
 import { negativeReactions, positiveReactionCount } from "../../adapters/channels/lark/cards/lark-feedback.ts";
 
 /**

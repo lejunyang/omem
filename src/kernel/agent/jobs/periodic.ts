@@ -5,7 +5,7 @@ import { studyBrief } from "../../../loops/studies/study-brief.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../asks/notify-outcome.ts";
 import { activeUser, listUsers, nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { hostAccount, requireHostJob } from "../../identity/space-jobs.ts";
-import { personalContextSpaces, recentUserMessages } from "../../identity/personal-context.ts";
+import { personalContextSpaces, recentUserMessages } from "../../identity/context-ownership.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notify, releaseLater } from "../../asks/notify.ts";
