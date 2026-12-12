@@ -67,10 +67,9 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     const { catalog } = await import("../../context/sources/catalog.ts");
     return { ...overview, recent: overview.recent.map((a) => ({ ...a, title: a.category === "level" ? (a.target.startsWith("level-source:") ? one<{ title: string }>(app.db, "select title from sources where id = ?", a.target.slice(13))?.title : catalog(app, a.spaceId).nodes.get(a.target.slice(11))?.title) : one<{ title: string }>(app.db, "select title from pages where space_id = ? and slug = ?", a.spaceId, a.target)?.title })) };
   });
-  server.post("/api/quality/audit", async () => {
-    const { scheduleAudit } = await import("../../context/sources/quality/audit.ts");
-    const active = one(app.db, "select 1 from runs where kind = 'quality-audit' and status in ('queued','running') limit 1");
-    const queued = scheduleAudit(app);
-    return queued ? { runId: queued.id } : { runId: null, reason: !app.config.quality.audit.enabled ? "disabled" : active ? "already under way" : "nothing to audit" };
+  server.post("/api/quality/audit", async (req) => {
+    const { scheduleAudit, auditUnderway } = await import("../../context/sources/quality/audit.ts");
+    const queued = scheduleAudit(app, who(req));
+    return queued ? { runId: queued.id } : { runId: null, reason: !app.config.quality.audit.enabled ? "disabled" : auditUnderway(app) ? "already under way" : "nothing to audit" };
   });
 }
