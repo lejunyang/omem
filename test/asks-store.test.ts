@@ -9,7 +9,7 @@ import { search } from "../src/search/search.ts";
 import { textIndex } from "../src/search/text-index.ts";
 import { terms } from "../src/search/tokenize.ts";
 import { addPageAsks, parsePage, readPage, replacePageAsks, serializePage, syncWiki, writePage } from "../src/wiki/store.ts";
-import { getMemory, remember, supersede, updateMemoryText } from "../src/memory/store.ts";
+import { getMemory, remember, supersede, updateMemoryText } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
 
 const opts = { commit: false };

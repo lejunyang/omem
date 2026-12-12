@@ -17,7 +17,7 @@ import { addMessage, ensureConversation } from "../src/agents/threads.ts";
 import { callTool } from "../src/agents/tools.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { remember, retract, supersede } from "../src/memory/store.ts";
+import { remember, retract, supersede } from "../src/context/memory/store.ts";
 import { setAttention } from "../src/sources/attention.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { fakeEmbedder, readyHome, testApp as makeTestApp } from "./helpers.ts";

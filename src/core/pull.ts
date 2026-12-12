@@ -10,7 +10,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { reindexMemory } from "../memory/store.ts";
+import { reindexMemory } from "../context/memory/store.ts";
 import { reindexReq } from "../items/requirements.ts";
 import { reindexSource } from "../sources/store.ts";
 import { refTables } from "../sources/duplicates.ts";

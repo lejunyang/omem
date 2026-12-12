@@ -10,7 +10,7 @@ import { search } from "../src/search/search.ts";
 import { addSourceNote, setAttention, sourceNotes } from "../src/sources/attention.ts";
 import { aliasTarget, findDuplicateDocs, mergeDuplicateDocs } from "../src/sources/duplicates.ts";
 import { getSource, readSource, upsertSource } from "../src/sources/store.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { testApp } from "./helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";

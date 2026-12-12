@@ -6,7 +6,7 @@ import { stopWorker } from "../src/agents/runs.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { pendingAsks } from "../src/search/asks-backfill.ts";
 

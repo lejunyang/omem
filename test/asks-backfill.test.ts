@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { addMemoryAsks, remember } from "../src/memory/store.ts";
+import { addMemoryAsks, remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { askCandidates, backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";

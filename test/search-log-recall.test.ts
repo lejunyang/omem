@@ -7,7 +7,7 @@ import { failWrites } from "./db-backends.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../src/core/users.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { search } from "../src/search/search.ts";
 import { searchRun } from "../src/search/trace.ts";
 import { beginSearchLog, type SearchResult } from "../src/search/search-log.ts";

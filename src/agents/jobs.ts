@@ -56,15 +56,15 @@ import { addMessage, getThread, handedReportAgent, threadMessages, updateThread 
 import { addRunEvent, createRun, getRun, listRuns, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, updateQueuedRun, type RunContext } from "./runs.ts";
 import { recordRunStart } from "./run-scope.ts";
 import { aiLoginWait } from "./credential-wait.ts";
-import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../memory/quality.ts";
-import { getMemory } from "../memory/store.ts";
+import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../context/memory/quality.ts";
+import { getMemory } from "../context/memory/store.ts";
 import { relationCandidates } from "../core/space-candidates.ts";
-import { nearMemories, sameTopicPairs } from "../memory/passive.ts";
+import { nearMemories, sameTopicPairs } from "../context/memory/passive.ts";
 import { expireWorkFiles } from "../sources/work.ts";
 import { expireTemporaryRules } from "./wakes.ts";
-import { hasShortcomings, shortcomings, shortcomingsText } from "../memory/gaps.ts";
-import { digestMergeText } from "../memory/digest-merge.ts";
-import { dreamFolders, dreamFoldersText, markDreamFolders } from "./dream-consolidate.ts";
+import { hasShortcomings, shortcomings, shortcomingsText } from "../context/memory/gaps.ts";
+import { digestMergeText } from "../context/memory/digest-merge.ts";
+import { dreamFolders, dreamFoldersText, markDreamFolders } from "../context/memory/dream-consolidate.ts";
 // Also registers the kb-scout handler (channels/lark-knowledge.ts).
 import { readsSince } from "../channels/lark-knowledge.ts";
 import "./profile-jobs.ts";
@@ -78,7 +78,7 @@ import "../wiki/verify.ts";
 import "../wiki/migrate.ts";
 import "./wakes.ts";
 import "./supervisor-report.ts";
-import { broughtBy } from "./digest.ts";
+import { broughtBy } from "../context/memory/digest.ts";
 // The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
 import "./work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
@@ -1359,7 +1359,7 @@ registerHandler("memory-organize", async (ctx) => {
     input.after ?? "",
     ORGANIZE_BATCH,
   );
-  const { listFolders, folderTreeText } = await import("../memory/folders.ts");
+  const { listFolders, folderTreeText } = await import("../context/memory/folders.ts");
   const crowded = listFolders(app, spaceId).filter((f) => f.count > CROWDED_FOLDER);
   const last = lastOrganized(app, spaceId);
   const reshape = !last || last < new Date(Date.now() - RESHAPE_DAYS * 86_400_000).toISOString();

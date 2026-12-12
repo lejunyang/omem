@@ -1,7 +1,7 @@
-import type { App } from "../core/app.ts";
-import { upkeepRoles } from "../core/config.ts";
-import { all, one, run } from "../core/db.ts";
-import { now } from "../core/util.ts";
+import type { App } from "../../core/app.ts";
+import { upkeepRoles } from "../../core/config.ts";
+import { all, one, run } from "../../core/db.ts";
+import { now } from "../../core/util.ts";
 
 /**
  * Recall accounting for memories: every time a memory is put in front of an agent it is logged,

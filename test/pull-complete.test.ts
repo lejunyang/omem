@@ -22,7 +22,7 @@ import { backfillPulledRepositories } from "../src/core/pull-repos.ts";
 import { pullTables } from "../src/core/pull-data.ts";
 import { modules } from "../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../src/core/spaces.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { appendToSource, upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";

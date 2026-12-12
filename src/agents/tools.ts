@@ -102,9 +102,9 @@ import { ancestorIds, MAX_DEPTH } from "../items/tree.ts";
 import { ITEM_KINDS, listItems, upsertItem, getItem, itemEvents, findItem, addItemEvent } from "../items/store.ts";
 import { lineStateSchema, NEXT_KINDS, proposeSchema } from "../items/line-schemas.ts";
 import { metricViewSchema } from "../data/metrics.ts";
-import { getMemory, listMemories, memoryHistory, remember, retract, supersede, type MemoryKind } from "../memory/store.ts";
-import { ensureFolder, folderProblems, folderTreeText, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../memory/folders.ts";
-import { checkMemory, formatProblems, logRejection, markReviewed, similarMemories, type MemoryProblem } from "../memory/quality.ts";
+import { getMemory, listMemories, memoryHistory, remember, retract, supersede, type MemoryKind } from "../context/memory/store.ts";
+import { ensureFolder, folderProblems, folderTreeText, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../context/memory/folders.ts";
+import { checkMemory, formatProblems, logRejection, markReviewed, similarMemories, type MemoryProblem } from "../context/memory/quality.ts";
 import { defaultBaseRef, fetchBranchAsync, git, listBranches, resolveRef } from "../core/git.ts";
 import { embeddingSpaces } from "../search/embeddings.ts";
 import { recordReadMessages } from "../core/message-origins.ts";
@@ -630,7 +630,7 @@ def({
     const found = hits.flatMap((h) => (h.type === "memory" ? [h.id] : []));
     if (found.length && !ctx.view)
       try {
-        const { recordRecalls } = await import("../memory/recall-stats.ts");
+        const { recordRecalls } = await import("../context/memory/recall-stats.ts");
         recordRecalls(ctx.app, found, { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
       } catch { /* accounting only */ }
     // A memory's citations as they read now (sources/cite-anchors.ts), as recall gives them; a replay arm reads them as they stood.
@@ -1085,7 +1085,7 @@ def({
     after: z.string().optional().describe("等这个整理任务做完再开始（如先分级、再精读同一批材料）"),
   }),
   handler: async (ctx, a) => {
-    const d = await import("./digest.ts");
+    const d = await import("../context/memory/digest.ts");
     if (a.action === "status") return d.digestStatusText(ctx.app, a.job_id ? [d.getDigestJob(ctx.app, a.job_id)] : d.listDigestJobs(ctx.app).filter((j) => !ctx.spaces || ctx.spaces.includes(j.spaceId)));
     if (a.action !== "start") {
       if (!a.job_id) throw new HttpError(400, "缺 job_id");
@@ -2258,7 +2258,7 @@ def({
     // A replay arm's recalls are its own business (replay.ts reads them), not the memory's usage.
     if (!view)
       try {
-        const { recordRecalls } = await import("../memory/recall-stats.ts");
+        const { recordRecalls } = await import("../context/memory/recall-stats.ts");
         recordRecalls(ctx.app, mems.map((m) => m.id), { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
         if (!ctx.shadow) for (const m of query ? mems.slice(0, 10) : mems) recordSearchOpen(ctx.app, ctx.runId, `mem:${m.id}`);
       } catch {}
@@ -2910,7 +2910,7 @@ def({
     if (a.target.startsWith("mem:")) {
       const old = getMemory(ctx.app, a.target.slice(4));
       writeSpace(ctx, old.spaceId);
-      const { addMemoryAsks } = await import("../memory/store.ts");
+      const { addMemoryAsks } = await import("../context/memory/store.ts");
       const { checkMissAskTarget, noteMissAsk } = await import("../wiki/miss-scout.ts");
       const lead = ctx.runId ? checkMissAskTarget(ctx.app, ctx.runId, a.lead, a.target, old.spaceId) : null;
       const m = addMemoryAsks(ctx.app, old.id, a.asks);
@@ -2975,7 +2975,7 @@ def({
     // Near neighbours first: the writer decides whether this restates, corrects or differs from
     // what is already there. Only agents are stopped; the owner writes as they like.
     if (ctx.actor === "agent" && can(ctx.app, ctx.userId ?? OWNER, "memories.view", spaceId)) {
-      const { memoriesNearWrite } = await import("../memory/passive.ts");
+      const { memoriesNearWrite } = await import("../context/memory/passive.ts");
       const near = (await memoriesNearWrite(ctx.app, { spaceId, content: a.content, subject: a.subject, agent: agentForMemory })).filter((x) => !a.distinct_from?.includes(x.id));
       if (near.length) {
         const subjects = [...new Set(near.map((x) => x.subject).filter(Boolean))];

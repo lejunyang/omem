@@ -9,7 +9,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addItemEvent, itemEvents, upsertItem } from "../src/items/store.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { holderAnchors, type Anchor } from "../src/sources/cite-anchors.ts";
 import { citeBackfillDone, citeBackfillReport, resumeCiteBackfill, setBackfillSliceForTests, startCiteBackfill } from "../src/sources/cite-backfill.ts";

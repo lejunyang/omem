@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { run } from "../src/core/db.ts";
-import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { scheduleMemoryOrganize } from "../src/agents/jobs.ts";
-import { listRuns } from "../src/agents/runs.ts";
-import { listFolders, folderTreeText, unfiledCount } from "../src/memory/folders.ts";
-import { getMemory, listMemories, remember } from "../src/memory/store.ts";
-import { testApp } from "./helpers.ts";
+import { run } from "../../../src/core/db.ts";
+import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
+import { scheduleMemoryOrganize } from "../../../src/agents/jobs.ts";
+import { listRuns } from "../../../src/agents/runs.ts";
+import { listFolders, folderTreeText, unfiledCount } from "../../../src/context/memory/folders.ts";
+import { getMemory, listMemories, remember } from "../../../src/context/memory/store.ts";
+import { testApp } from "../../helpers.ts";
 
 const agentCtx = (app: ReturnType<typeof testApp>) =>
   toolContextForToken(app, issueToolToken({ runId: "r_test", spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" }))!;
