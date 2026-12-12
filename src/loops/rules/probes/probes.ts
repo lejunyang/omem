@@ -264,7 +264,7 @@ export async function proposeProbe(app: App, from: { runId: string | null; conve
   // Checked before it reaches the owner: a proposal that cannot be saved is no proposal.
   probeInputSchema.parse({ ...p, timeoutSec: p.timeout_sec });
   runtimeCommand(p.runtime);
-  const { buildCard } = await import("../../../channels/lark-send.ts");
+  const { buildCard } = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   const { ownerCard } = await import("../../../channels/watch-trial.ts");
   const sent = await ownerCard(app, null, buildCard(proposalCard(p) as never), "probe-proposal", { proposal: p, at: now() }, from.conversationId ?? null, from.runId);
   if (from.runId) addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });

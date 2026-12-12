@@ -6,7 +6,7 @@ import { handlingOf, noteYield, replyHolder, REPLY_ORDER, yieldTo } from "../src
 import { appendToSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { recordChange } from "../src/context/items/changes/changes.ts";
-import { answeredDirectly, routeWatchedMessages, watchChat } from "../src/channels/lark-watch.ts";
+import { answeredDirectly, routeWatchedMessages, watchChat } from "../src/adapters/channels/lark/messages/lark-watch.ts";
 import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";

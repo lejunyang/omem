@@ -45,14 +45,14 @@ export async function targetChat(app: App, label: string, to: Target, person?: {
     const bots = await chatBots(app, to.chatId);
     if (bots?.some((b) => b.appId === appId)) return { chatId: to.chatId, note: "" };
     // Not there, or the list could not be read: adding it again does no harm.
-    await (await import("../../channels/lark-watch.ts")).inviteOwnBot(app, to.chatId);
+    await (await import("../../adapters/channels/lark/messages/lark-watch.ts")).inviteOwnBot(app, to.chatId);
     return { chatId: to.chatId, note: `，已用你的身份把机器人拉进「${to.name || to.chatId}」` };
   }
   const made = one<{ value: string }>(app.db, "select value from kv where key = ?", groupKey(to.chatId))?.value;
   if (made) return { chatId: made, note: "" };
   const other = person ? { sender_id: person.id, sender_name: person.name } : otherOf(app, to.chatId);
   if (!other) throw new HttpError(400, `私聊「${to.name || to.chatId}」里还没采集到对方的消息，不知道该拉谁进群`);
-  const { larkCli } = await import("../../channels/lark-cli.ts");
+  const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
   const name = truncate(`${label}：${to.name || other.sender_name}`, 60);
   const created = await larkCli(["im", "+chat-create", "--as", "user", "--name", name, "--users", other.sender_id, "--bots", appId, "--format", "json"], 60_000);
   const chatId = String(created?.data?.chat_id ?? created?.chat_id ?? "");
@@ -65,7 +65,7 @@ export async function targetChat(app: App, label: string, to: Target, person?: {
 export async function forwardAction(app: App, rule: Rule, a: ForwardAction, e: RuleEvent, got = "") {
   const text = () => forwardText(e, a.note) + (got ? `\n\n**前面的步骤拿到的**\n${got}` : "");
   if (!e.message) throw new HttpError(400, "这次触发没有消息可转发");
-  const { sendLark } = await import("../../channels/lark-send.ts");
+  const { sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   // The same message forwarded twice (a retry, a second capture) is posted once.
   const what = e.awaited?.id ?? e.message.id;
   const uuidFor = (chatId: string) => createHash("sha256").update(`${rule.id}:${what}:${chatId}`).digest("hex").slice(0, 32);

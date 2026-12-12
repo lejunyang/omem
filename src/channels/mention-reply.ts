@@ -9,7 +9,7 @@ import type { MentionInfo, Replied } from "../loops/mentions/channel.ts";
 import { mentionOf } from "../loops/mentions/mentions.ts";
 import { DROP_REASONS, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "../loops/mentions/reply-learn.ts";
 import { afterRefusal, endReplyRest, suggestReplyPromotion } from "../loops/mentions/reply-ladder.ts";
-import type { CardBlock, CardSpec } from "./lark-send.ts";
+import type { CardBlock, CardSpec } from "../adapters/channels/lark/messages/lark-send.ts";
 
 /**
  * Answering the person who looked for the owner on Feishu (docs/v2/mentions.md “回复对方”; the tool
@@ -78,7 +78,7 @@ function draftBlocks(app: App, m: MentionInfo, text: string, withHead: boolean):
 
 /** The draft card: the reminder on top when it carries one, the reply to send, then the message itself and what the assistant looked up as a line of links (apart from the buttons that send or drop). */
 export async function draftCard(app: App, runId: string, m: MentionInfo, text: string, head?: DraftHead) {
-  const { buildCard } = await import("./lark-send.ts");
+  const { buildCard } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const { mentionLinkBlock, mentionLinks } = await import("./mention-card.ts");
   const links = mentionLinkBlock(mentionLinks(app, runId));
   return head
@@ -93,7 +93,7 @@ export async function draftCard(app: App, runId: string, m: MentionInfo, text: s
  * Returns the interaction's id and the card's message id.
  */
 export async function draftMentionReply(app: App, runId: string, m: MentionInfo, text: string, head?: DraftHead, to?: Record<string, unknown>) {
-  const { recordInteraction, sendLark, larkOwnerOpenId } = await import("./lark-send.ts");
+  const { recordInteraction, sendLark, larkOwnerOpenId } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const owner = larkOwnerOpenId(app, "main");
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
   if (!to && !owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发草稿卡片");
@@ -149,7 +149,7 @@ function effectBlocks(effect: { line: string }): CardBlock[] {
  */
 async function withUndo(app: App, payload: DraftPayload, m: MentionInfo, shown: { messageId: string; bot?: string | null } | undefined, rested: boolean, card: CardSpec): Promise<CardSpec> {
   if (!rested || !shown?.messageId) return card;
-  const { recordInteraction, larkOwnerOpenId } = await import("./lark-send.ts");
+  const { recordInteraction, larkOwnerOpenId } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const owner = larkOwnerOpenId(app, "main");
   recordInteraction(app, { messageId: shown.messageId, chatId: null, conversationId: null, runId: payload.runId, purpose: "mention-reply-rest", allowed: owner ? [owner] : [], payload: { runId: payload.runId, channel: m.channel ?? "lark", kind: m.chatKind, card }, ...(shown.bot ? { bot: shown.bot } : {}) });
   return { ...card, blocks: [...card.blocks, { buttons: [{ text: "还是继续拟", value: "keep-drafting" }] }] };
@@ -159,14 +159,14 @@ async function withUndo(app: App, payload: DraftPayload, m: MentionInfo, shown: 
 export async function keepDrafting(app: App, payload: { channel?: string; kind?: string; card?: CardSpec }) {
   const kind = payload.kind === "p2p" ? "p2p" : "group";
   const ended = endReplyRest(app, payload.channel, kind);
-  const { buildCard } = await import("./lark-send.ts");
+  const { buildCard } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const base = payload.card ?? { title: "没有回复", color: "grey", blocks: [] };
   return buildCard({ ...base, blocks: [...base.blocks, { note: ended ? `已改回：${kind === "p2p" ? "私聊" : "群"}里找你的消息照常拟回复` : "已经在照常拟回复" }] });
 }
 
 /** The owner answered the draft card (lark-actions.ts). Returns the card to show instead. `note`: their sentence on what was wrong. */
 export async function decideMentionReply(app: App, payload: DraftPayload, send: boolean, edited: string | null, by: string, reason: string | null = null, shown?: { messageId: string; bot?: string | null }, note: string | null = null) {
-  const { buildCard: build, decidedBlocks } = await import("./lark-send.ts");
+  const { buildCard: build, decidedBlocks } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const buildCard = (spec: { title: string; color: string; blocks: CardBlock[] }) => build(withHead(payload, spec));
   const m = mentionOf(app, payload.runId);
   const text = (edited ?? payload.text).trim();
@@ -201,7 +201,7 @@ export async function decideMentionReply(app: App, payload: DraftPayload, send: 
     const settle = async (card: Record<string, unknown>) => {
       if (!shown?.messageId) return false;
       try {
-        await (await import("./lark-send.ts")).updateLarkCard(shown.messageId, card, shown.bot);
+        await (await import("../adapters/channels/lark/messages/lark-send.ts")).updateLarkCard(shown.messageId, card, shown.bot);
         return true;
       } catch (e) {
         console.warn(`[omem] 回复结果没有写回卡片：${(e as Error).message}`);
@@ -255,10 +255,10 @@ export async function settleAnsweredDrafts(app: App, chatId?: string) {
     if (!c.message_id) continue;
     const payload = JSON.parse(c.payload) as DraftPayload;
     const effect = dropEffect(app, m, "self", null);
-    const { buildCard } = await import("./lark-send.ts");
+    const { buildCard } = await import("../adapters/channels/lark/messages/lark-send.ts");
     const card = buildCard(await withUndo(app, payload, m, { messageId: c.message_id, bot: c.bot }, effect.rested, await answeredSpec(app, c.run_id, m, payload, said, effect)));
     try {
-      await (await import("./lark-send.ts")).updateLarkCard(c.message_id, card, c.bot);
+      await (await import("../adapters/channels/lark/messages/lark-send.ts")).updateLarkCard(c.message_id, card, c.bot);
     } catch (e) {
       console.warn(`[omem] 你已经自己回了，但草稿卡片没能改：${(e as Error).message}`);
     }
@@ -269,7 +269,7 @@ export async function settleAnsweredDrafts(app: App, chatId?: string) {
 /** The draft card once the owner answered there themselves: grey, what they wrote, what was found folded, the draft not sent, what it does from now on. */
 export async function answeredSpec(app: App, runId: string, m: MentionInfo, payload: DraftPayload, said: { text: string }, effect: { line: string }): Promise<CardSpec> {
   const { mentionLinkBlock, mentionLinks } = await import("./mention-card.ts");
-  const { cardText } = await import("./lark-send.ts");
+  const { cardText } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const cardQuote = (text: string) => `「${cardText(truncate(text.replace(/\s+/g, " ").trim(), 80))}」`;
   return {
     title: payload.head?.title || "你已经自己回了",
@@ -296,7 +296,7 @@ export async function sendMentionReply(app: App, runId: string, text: string, by
   if (prev?.via && !fromDraft) throw new HttpError(409, "这次已经回复过对方");
   const cfg = app.config.lark;
   if (!cfg.enabled || !cfg.appId) throw new HttpError(400, "没有配置飞书机器人，没法回复");
-  const { sendLark } = await import("./lark-send.ts");
+  const { sendLark } = await import("../adapters/channels/lark/messages/lark-send.ts");
   let r: Replied;
   let note = "";
   if (m.chatKind === "group") {
@@ -318,8 +318,8 @@ export async function sendMentionReply(app: App, runId: string, text: string, by
   } else if (viaDoubao(app, m)) {
     return doubaoReply(app, runId, m, text, by);
   } else {
-    const { larkCli } = await import("./lark-cli.ts");
-    const { larkMarkdown } = await import("./lark-markdown.ts");
+    const { larkCli } = await import("../adapters/channels/lark/lark-cli.ts");
+    const { larkMarkdown } = await import("../adapters/channels/lark/cards/lark-markdown.ts");
     const body = larkMarkdown(`${text}\n\n${cfg.commands.signature}`.trim());
     const v = await larkCli(["im", "+messages-send", "--as", "user", "--chat-id", m.chatId, "--markdown", body, "--idempotency-key", `omem-m-${runId}`.slice(0, 50), "--format", "json"], 60_000);
     r = { via: "signed", by, at: new Date().toISOString(), messageId: String(v?.data?.message_id ?? v?.message_id ?? "") || null, chatId: m.chatId, where: `以你的身份在和 ${m.senderName} 的私聊里（带署名）` };

@@ -148,7 +148,7 @@ async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { k
   const out: string[] = [];
   if (reason !== "denied" && program === "lark-cli" && last.holder === OWNER) {
     // omem's own Feishu reads use the same login: ask for it again as they do (lark-auth.ts watchOwnerLogin).
-    const done = (await import("../../../channels/lark-cli.ts")).ownerLoginGone();
+    const done = (await import("../../../adapters/channels/lark/lark-cli.ts")).ownerLoginGone();
     if (done) return [`已按 lark-cli ${KIND_TEXT[reason]}处理：${done}`, dropped].filter(Boolean).join("\n");
   }
   if (reason === "denied") {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TAB_LAST_APPLY_KEY, normalizeStoredTabs, tabStorageList, type StoredTab, type TabStash, type TabApplyResult } from "../../shared/tabs/tab-tidy.ts";
 import { getStorageItems, setStorageItems, type StorageAreaLike } from "../../shared/extension-storage.ts";
-import { tabApplyResultSchema } from "../../../../src/remote/browser-tabs-contract.ts";
+import { tabApplyResultSchema } from "../../../../src/adapters/remote/browser/browser-tabs-contract.ts";
 
 const stashRefSchema = z.object({ stashId: z.string().min(1), tabIndex: z.number().int().nonnegative() });
 export interface TabLastApply {

@@ -3,7 +3,7 @@ import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
 import { listItems } from "../items/store.ts";
-import { messageText } from "../../channels/lark-messages.ts";
+import { messageText } from "../../adapters/channels/lark/messages/lark-messages.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
 import { listCodeWorks } from "../../loops/coding/tasks/code-works.ts";
 import { chatName } from "../../loops/chat/owner-now.ts";

@@ -1,5 +1,5 @@
 import { setPairWatchClockForTests } from "../../../../src/loops/chat/pair/pair-watch.ts";
-import { DOUBAO_SCOPES, saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/agents/doubao.ts";
+import { DOUBAO_SCOPES, saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { confirmProbe, probeCloud } from "../../../../src/kernel/agent/backends/cloud-probe.ts";
 import { fakeCloudReceipt } from "../../../fake-cloud-probe.ts";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";

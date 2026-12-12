@@ -3,7 +3,7 @@ import { truncate } from "../../../../core/util.ts";
 
 /** A Feishu API call as one bot; the error carries Feishu's code. */
 export async function botCall(ref: string, method: "GET" | "POST", url: string, opts: { data?: unknown; params?: Record<string, unknown> } = {}) {
-  const { larkClientFor } = await import("../../../../channels/lark-send.ts");
+  const { larkClientFor } = await import("../messages/lark-send.ts");
   let r: { code?: number; msg?: string; data?: any };
   try {
     r = await larkClientFor(ref).request({ method, url, ...opts });

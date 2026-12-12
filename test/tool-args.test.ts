@@ -3,7 +3,7 @@ import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { meant } from "../src/kernel/tools/tool-args.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { judgeTools } from "../src/kernel/base/diagnostics/health.ts";
 import { isHostBug, noteToolBug, recentToolBugs, resetToolBugsForTests, takeToolBugWindow, TOOL_BUGS_BAD } from "../src/kernel/base/diagnostics/tool-bugs.ts";
 import { HttpError } from "../src/core/util.ts";

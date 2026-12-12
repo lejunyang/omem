@@ -8,7 +8,7 @@ import { capabilityAccess } from "../src/kernel/identity/capabilities.ts";
 import { run } from "../src/core/db.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { createApiToken, createUser, setUserRole } from "../src/core/users.ts";
-import { guardedBrowserEnv, refusedAddress, stopBrowserGuard } from "../src/remote/browser-guard.ts";
+import { guardedBrowserEnv, refusedAddress, stopBrowserGuard } from "../src/adapters/remote/bridge/browser-guard.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

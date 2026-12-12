@@ -54,14 +54,14 @@ function memberOpenIds(app: App) {
 
 async function listMembers(app: App, chatId: string) {
   if (listerForTests) return listerForTests(chatId);
-  const { larkCli, larkCliAsBot } = await import("../channels/lark-cli.ts");
+  const { larkCli, larkCliAsBot } = await import("../adapters/channels/lark/lark-cli.ts");
   const args = ["im", "+chat-members-list", "--chat-id", chatId, "--member-types", "user", "--page-all", "--format", "json"];
   const read = (v: { data?: { users?: { member_id: string }[]; truncations?: unknown[] } }, via: "cli" | "bot") =>
     ({ ids: (v.data?.users ?? []).map((u) => u.member_id), complete: !(v.data?.truncations ?? []).length, via });
   try {
     return read(await larkCli([...args, "--as", "user"], 60_000), "cli");
   } catch { /* the owner is not in it: the bot may be */ }
-  const { readLarkSecrets } = await import("../channels/lark-setup.ts");
+  const { readLarkSecrets } = await import("../adapters/channels/lark/lark-setup.ts");
   const appId = app.config.lark.appId;
   const secret = appId ? readLarkSecrets(app.home)[appId] : undefined;
   if (!appId || !secret?.appSecret) return null;
@@ -77,7 +77,7 @@ async function historyStart(app: App, userId: string, chatId: string): Promise<n
   const { listConnections } = await import("../kernel/identity/vault.ts");
   if (!listConnections(app, userId).some((c) => c.provider === "lark" && c.status === "active")) return null;
   try {
-    const { larkCli } = await import("../channels/lark-cli.ts");
+    const { larkCli } = await import("../adapters/channels/lark/lark-cli.ts");
     const { asLarkUser } = await import("./lark-user.ts");
     const v = await asLarkUser(app, userId, () => larkCli(["im", "+chat-messages-list", "--chat-id", chatId, "--order", "asc", "--page-size", "1", "--as", "user", "--format", "json"], 60_000));
     const first = (v?.data?.messages ?? [])[0] as { message_id?: string } | undefined;
@@ -142,7 +142,7 @@ export function setDocPublicityForTests(fn: Publicity | null) {
 
 async function linkShare(token: string, type: string) {
   if (publicityForTests) return publicityForTests(token, type);
-  const { larkCli } = await import("../channels/lark-cli.ts");
+  const { larkCli } = await import("../adapters/channels/lark/lark-cli.ts");
   const v = await larkCli(["drive", "permission.public", "get", "--params", JSON.stringify({ token, type }), "--as", "user", "--format", "json"], 60_000);
   return (v?.data?.permission_public?.link_share_entity as string | undefined) ?? null;
 }

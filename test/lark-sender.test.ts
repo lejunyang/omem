@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type * as lark from "@larksuiteoapi/node-sdk";
 import { testApp } from "./helpers.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { larkSenderNames } from "../src/channels/lark-sender.ts";
-import { isApp, storeMessages } from "../src/channels/lark-messages.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { larkSenderNames } from "../src/adapters/channels/lark/identity/lark-sender.ts";
+import { isApp, storeMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import { saveRule, listFirings } from "../src/loops/rules/store.ts";
 import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
 import type { RuleEvent } from "../src/loops/rules/types.ts";

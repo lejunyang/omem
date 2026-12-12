@@ -16,9 +16,9 @@ import { createThread, resolveThread, setChatSettings } from "../src/kernel/agen
 import { captureSpace } from "../src/kernel/identity/capture-space.ts";
 import { runActions } from "../src/loops/rules/actions.ts";
 import { getRule, saveRule } from "../src/loops/rules/store.ts";
-import { persistChatMessages } from "../src/channels/lark-messages.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { importLarkDocument } from "../src/channels/lark-docs.ts";
+import { persistChatMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { importLarkDocument } from "../src/adapters/channels/lark/docs/lark-docs.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 function setup() {

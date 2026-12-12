@@ -3,10 +3,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { testApp } from "./helpers.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { backfillStatus, backfillTick, requestBackfill } from "../src/channels/lark-personal.ts";
-import { historyScan } from "../src/channels/lark-history.ts";
-import { fillResourcesStatus, missingResources, storeMessages } from "../src/channels/lark-messages.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { backfillStatus, backfillTick, requestBackfill } from "../src/adapters/channels/lark/lark-personal.ts";
+import { historyScan } from "../src/adapters/channels/lark/messages/lark-history.ts";
+import { fillResourcesStatus, missingResources, storeMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 
 const selected = "oc_resume_selected";
 const stamp = Date.now() - 10 * 86400_000;

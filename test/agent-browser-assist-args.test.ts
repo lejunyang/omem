@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { attachAgentPage, closeSession } from "../src/remote/sessions.ts";
-import { cachedProbe } from "../src/remote/settings.ts";
+import { attachAgentPage, closeSession } from "../src/adapters/remote/sessions.ts";
+import { cachedProbe } from "../src/adapters/remote/settings.ts";
 import { testApp } from "./helpers.ts";
 
 // An agent's page starts `aad assist` at once (it holds the page's request gate). Started with the codecs on

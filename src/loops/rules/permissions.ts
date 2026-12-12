@@ -35,8 +35,8 @@ export async function rulePermissions(app: App, rule: Pick<Rule, "trigger" | "ac
 }
 
 async function checkCli(app: App, out: PermissionReport) {
-  const { larkCli } = await import("../../channels/lark-cli.ts");
-  const { larkCliState, larkScopeLink, larkEventLink } = await import("../../channels/lark-setup.ts");
+  const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
+  const { larkCliState, larkScopeLink, larkEventLink } = await import("../../adapters/channels/lark/lark-setup.ts");
   const state = await larkCliState();
   if (!state.appId) {
     out.issues.push({ who: "lark-cli", problem: "lark-cli 还没有配置应用：运行 omem setup → 渠道 → 飞书个人采集，或在运行 omem 的电脑上执行 lark-cli config init" });
@@ -56,7 +56,7 @@ async function checkCli(app: App, out: PermissionReport) {
   if (offMissing.length) {
     out.issues.push({ who: `lark-cli 的应用（${state.appId}）`, problem: "应用没有开通会议事件权限（用户身份）", scopes: offMissing, link: larkScopeLink(state.appId, offMissing, state.brand, "user"), linkText: "去开发者后台开通" });
   } else {
-    const { userScopes, requestUserScopes } = await import("../../channels/lark-auth.ts");
+    const { userScopes, requestUserScopes } = await import("../../adapters/channels/lark/identity/lark-auth.ts");
     const have = await userScopes(true);
     const missing = have ? CLI_USER_SCOPES.filter((s) => !have.has(s)) : [];
     if (missing.length) {
@@ -69,7 +69,7 @@ async function checkCli(app: App, out: PermissionReport) {
     else out.notes.push("读不到 lark-cli 登录已授权的权限，没法确认会议事件权限。");
   }
   // The events themselves are subscribed in the app's console; whether that is done shows once the stream is up.
-  const { meetingWatchStatus } = await import("../../channels/lark-meetings.ts");
+  const { meetingWatchStatus } = await import("../../adapters/channels/lark/lark-meetings.ts");
   const w = meetingWatchStatus();
   const subscribe = `应用要在“事件与回调”里订阅 ${CLI_EVENTS.join("、")}（用户身份事件），并用长连接接收`;
   if (w.listening) out.ok.push("正在接收你入会的事件");
@@ -91,7 +91,7 @@ export const MEETING_ID_SCOPES = ["vc:meeting.meetingid:read", "vc:meeting:reado
 const GROUP_MSG_SCOPE = "im:message.group_msg";
 
 async function checkBot(app: App, ref: string, answer: boolean, out: PermissionReport, group = false) {
-  const { larkAppSecret, larkAppScopes, larkScopeLink } = await import("../../channels/lark-setup.ts");
+  const { larkAppSecret, larkAppScopes, larkScopeLink } = await import("../../adapters/channels/lark/lark-setup.ts");
   const cfg = app.config.lark;
   const extra = ref === "main" ? null : cfg.bots.find((b) => b.id === ref);
   const appId = ref === "main" ? cfg.appId : extra?.appId;
@@ -120,8 +120,8 @@ async function checkBot(app: App, ref: string, answer: boolean, out: PermissionR
  * subscribed now (a refusal says what to do: Feishu sends edits only to the document's managers).
  */
 async function docPermissions(app: App, rule: Pick<Rule, "trigger"> & { spaceId?: string }, out: PermissionReport) {
-  const { checkLarkBots } = await import("../../channels/lark-bot-check.ts");
-  const { larkBotInfo } = await import("../../channels/lark-send.ts");
+  const { checkLarkBots } = await import("../../adapters/channels/lark/bot/lark-bot-check.ts");
+  const { larkBotInfo } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const main = (await checkLarkBots(app).catch(() => [])).find((b) => b.ref === "main");
   if (!main) {
     out.issues.push({ who: "主机器人", problem: "还没有绑定飞书机器人：omem setup → 渠道 → 飞书机器人" });
@@ -140,7 +140,7 @@ async function docPermissions(app: App, rule: Pick<Rule, "trigger"> & { spaceId?
     out.notes.push("机器人还没连上，规则启用、服务连上机器人后再检查一次，就会订阅列出的文档。");
     return out;
   }
-  const { subscribeRuleDocs } = await import("../../channels/lark-doc-events.ts");
+  const { subscribeRuleDocs } = await import("../../adapters/channels/lark/docs/lark-doc-events.ts");
   for (const d of await subscribeRuleDocs(app, rule.trigger.docs, rule.spaceId)) {
     if (d.ok) out.ok.push(`已订阅「${d.title || d.link}」的变化`);
     else out.issues.push({ who: d.title ? `文档「${d.title}」` : d.link, problem: `订阅不了，先每 ${rule.trigger.pollMinutes ?? 30} 分钟用你的登录查一次更新（不是即时的）：${d.error ?? "订阅失败"}` });

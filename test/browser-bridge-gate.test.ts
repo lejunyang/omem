@@ -3,8 +3,8 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { answerAsk } from "../src/kernel/asks/asks.ts";
 import { saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import { all, run } from "../src/core/db.ts";
-import { browserBridge } from "../src/remote/browser-bridge.ts";
-import { bridgeWatch, browserPending, judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
+import { browserBridge } from "../src/adapters/remote/bridge/browser-bridge.ts";
+import { bridgeWatch, browserPending, judgeBrowser } from "../src/adapters/remote/bridge/browser-bridge-gate.ts";
 import { testApp } from "./helpers.ts";
 
 function fixture() {

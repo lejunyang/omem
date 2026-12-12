@@ -3,7 +3,7 @@
 import { accessSync, closeSync, constants, openSync, readSync, existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { larkCliInstallation } from "../../../channels/lark-cli-path.ts";
+import { larkCliInstallation } from "../../../adapters/channels/lark/lark-cli-path.ts";
 
 function entryHeader(file: string) {
   const fd = openSync(file, "r");

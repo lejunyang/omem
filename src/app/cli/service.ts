@@ -12,7 +12,7 @@ export function webCommand(program: Command, open: () => App) {
     .description("用已填写的密钥搜一次或读取正文，计入用量")
     .action(async (provider: string) => {
       const app = open();
-      try { console.log(JSON.stringify(await (await import("../../web/service.ts")).testWebProvider(app, provider), null, 2)); }
+      try { console.log(JSON.stringify(await (await import("../../adapters/web-search/service.ts")).testWebProvider(app, provider), null, 2)); }
       finally { app.db.close(); }
     });
 }

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
 import { getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { noteRuleWrite, recordIdsIn } from "../src/loops/rules/own-writes.ts";
-import { clearFieldSchemasForTests, flushDocEventsForTests, lineDiff, mentionsIn, onDocEvent, pollRuleDocs, subscribedSourceIds, docEventsArrive } from "../src/channels/lark-doc-events.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { clearFieldSchemasForTests, flushDocEventsForTests, lineDiff, mentionsIn, onDocEvent, pollRuleDocs, subscribedSourceIds, docEventsArrive } from "../src/adapters/channels/lark/docs/lark-doc-events.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { createUser } from "../src/core/users.ts";

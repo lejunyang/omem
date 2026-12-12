@@ -153,8 +153,8 @@ async function yieldsToGroupQuestion(app: App, e: RuleEvent, key: string) {
   const { claimingSituation } = await import("./chat.ts");
   if (claimingSituation(app, e.chat.id)) return true;
   if (e.message.botWillAnswer === false) return false;
-  const { answersHumanGroupAsk } = await import("../../channels/lark-guest.ts");
-  const { larkUser } = await import("../../channels/lark-bots.ts");
+  const { answersHumanGroupAsk } = await import("../../adapters/channels/lark/bot/lark-guest.ts");
+  const { larkUser } = await import("../../adapters/channels/lark/bot/lark-bots.ts");
   return answersHumanGroupAsk(app, e.sender.kind === "owner" ? OWNER : larkUser(app, { open_id: e.sender.id }, e.bot));
 }
 

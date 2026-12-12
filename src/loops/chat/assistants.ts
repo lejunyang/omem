@@ -47,7 +47,7 @@ function todayRuns(app: App, id: string) {
 }
 
 async function botNames() {
-  const { larkBotInfo } = await import("../../channels/lark-send.ts");
+  const { larkBotInfo } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   return (ref: string) => larkBotInfo(ref)?.name ?? null;
 }
 
@@ -120,7 +120,7 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
   if (input.appId === app.config.lark.appId || app.config.lark.bots.some((b) => b.appId === input.appId)) throw new HttpError(409, "这个飞书应用已经绑定在一个助手上");
   const agent = input.agent || "assistant";
   checkAgent(app, agent);
-  const { checkLarkApp, saveLarkSecret } = await import("../../channels/lark-setup.ts");
+  const { checkLarkApp, saveLarkSecret } = await import("../../adapters/channels/lark/lark-setup.ts");
   // The secret is checked against Feishu before anything is saved; its bot name is the default name.
   const check = await checkLarkApp(input.appId, input.appSecret.trim()).catch((e) => {
     throw new HttpError(400, `飞书不认这组 App ID 和 Secret：${(e as Error).message.slice(0, 160)}`);
@@ -136,7 +136,7 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
   };
   save(app, [...app.config.lark.bots, bot]);
   if (app.config.lark.enabled) {
-    const { startLarkBot } = await import("../../channels/lark-bot.ts");
+    const { startLarkBot } = await import("../../adapters/channels/lark/bot/lark-bot.ts");
     await startLarkBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
   }
   return (await listAssistants(app)).find((a) => a.id === id)!;
@@ -158,7 +158,7 @@ export async function updateAssistant(app: App, userId: string, id: string, patc
   };
   save(app, app.config.lark.bots.map((x) => (x.id === id ? next : x)));
   if (patch.enabled && !b.enabled && app.config.lark.enabled) {
-    const { startLarkBot } = await import("../../channels/lark-bot.ts");
+    const { startLarkBot } = await import("../../adapters/channels/lark/bot/lark-bot.ts");
     await startLarkBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
   }
   return (await listAssistants(app)).find((a) => a.id === id)!;
@@ -179,7 +179,7 @@ export function removeAssistant(app: App, userId: string, id: string) {
 export async function scanNewAssistant(app: App, userId: string, input: { name?: string; description?: string; agent?: string }): Promise<{ url: string; expiresInMinutes: number } | { error: string }> {
   const agent = input.agent || "assistant";
   checkAgent(app, agent);
-  const { registerLarkBot } = await import("../../channels/lark-setup.ts");
+  const { registerLarkBot } = await import("../../adapters/channels/lark/lark-setup.ts");
   const { notify } = await import("../../kernel/asks/notify.ts");
   return await new Promise((resolve) => {
     registerLarkBot({ name: input.name?.trim() || undefined, onQr: (url, expires) => resolve({ url, expiresInMinutes: Math.round(expires / 60) }) })

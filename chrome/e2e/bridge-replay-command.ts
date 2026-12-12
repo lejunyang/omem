@@ -99,7 +99,7 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
     }
     const output = await result(task.taskId);
     // 用宿主真正的结果归一化核对每个场景，避免假服务接受了扩展自己发明的字段。
-    const { normalizeReplayResult } = await import("../../src/remote/browser-replay.ts");
+    const { normalizeReplayResult } = await import("../../src/adapters/remote/browser/browser-replay.ts");
     const normalized = normalizeReplayResult(task, output);
     assert.equal(normalized.result?.skill, "order-save");
     if (["complete", "pending-allow", "pause"].includes(mode)) {

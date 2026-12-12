@@ -8,9 +8,9 @@ import { injectSayNudge, SAY_AGAIN_MS, SAY_FIRST_MS, sayNudgeDue } from "../src/
 import { coldContext, nudgeLiveTurns, releaseAll, sinceLastTurn } from "../src/kernel/agent/session/sessions.ts";
 import { conversationMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { setupLarkBot } from "../src/channels/lark-bot.ts";
-import { setCotSdk } from "../src/channels/lark-cot.ts";
-import { setLarkBotClient } from "../src/channels/lark-send.ts";
+import { setupLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { setCotSdk } from "../src/adapters/channels/lark/cards/lark-cot.ts";
+import { setLarkBotClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { boot } from "../src/main.ts";
 import { upsertSource } from "../src/context/sources/store.ts";

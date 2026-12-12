@@ -4,9 +4,9 @@ import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { createThread, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
-import { registerLarkAsks } from "../src/channels/lark-asks.ts";
-import { rememberPerson } from "../src/channels/lark-people.ts";
-import { buildCard, setLarkClient } from "../src/channels/lark-send.ts";
+import { registerLarkAsks } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { rememberPerson } from "../src/adapters/channels/lark/identity/lark-people.ts";
+import { buildCard, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

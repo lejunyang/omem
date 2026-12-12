@@ -5,7 +5,7 @@ import { json } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { backendCapabilities, backendCloudLevel, runsProtectedCommands } from "./capabilities.ts";
 import { runClasses, type RunClass } from "../run/run-classes.ts";
-import { doubaoAuthorizationReason, doubaoTokenSource } from "../../../agents/doubao-auth.ts";
+import { doubaoAuthorizationReason, doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 
 /** Defaults widen with confirmed capabilities; an explicit list stays authoritative. */
 export function doubaoAllowedClasses(profile: Pick<AgentProfile, "allowClasses">, level = 0): string[] {

@@ -3,7 +3,7 @@ import { testApp } from "./helpers.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
 import { readerAccess } from "../src/kernel/identity/chat-readers.ts";
-import { persistChatMessages } from "../src/channels/lark-messages.ts";
+import { persistChatMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { beginSearchLog, recordSearch } from "../src/context/search/search-log.ts";
 import { searchMisses } from "../src/loops/insights/search-funnel.ts";

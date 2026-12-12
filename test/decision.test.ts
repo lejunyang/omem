@@ -7,7 +7,7 @@ import { readyHome } from "./helpers.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { decide, decisionReady, judgeYesNo, setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { aiJudge } from "../src/loops/rules/compile.ts";
-import { decisionGate } from "../src/channels/lark-guest.ts";
+import { decisionGate } from "../src/adapters/channels/lark/bot/lark-guest.ts";
 import type { App } from "../src/core/app.ts";
 import type { Rule, RuleEvent } from "../src/loops/rules/types.ts";
 

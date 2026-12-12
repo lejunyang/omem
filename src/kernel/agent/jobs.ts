@@ -29,7 +29,7 @@ import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, 
 import { aiLoginWait } from "./credentials/credential-wait.ts";
 import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
 // Also registers the kb-scout handler (channels/lark-knowledge.ts).
-import { readsSince } from "../../channels/lark-knowledge.ts";
+import { readsSince } from "../../adapters/channels/lark/docs/lark-knowledge.ts";
 import "../../context/profiles/profile-jobs.ts";
 import "../../loops/coding/tasks/req-split.ts";
 // Assessing someone else's technical design (designs/assess.ts).
@@ -51,7 +51,7 @@ import "../../context/wiki/corrections.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../../loops/mentions/mentions.ts";
 // The Feishu channel of 有人找你 (runs queued before a restart find it registered).
-import "../../channels/lark-mentions.ts";
+import "../../adapters/channels/lark/messages/lark-mentions.ts";
 // Review rounds after a confirmed plan, and the owner's answers to review asks.
 import "../../loops/coding/review/review-chain.ts";
 // Owner questions of task-driven delegations are answered through cards too.
@@ -68,10 +68,10 @@ export { sweepItems, itemDigestDue, sendItemDigests, dreamSince, DREAM_STOCK_BAT
 export { stalePages, staleBrief, syncSubmodules, scheduleSpaceSync, type PageBrief } from "../../context/wiki/jobs/pages.ts";
 export { learningTick } from "../../loops/learn/jobs/cards.ts";
 
-registerHandler("tab-plan", async ctx => (await import("../../remote/browser-tabs-plan.ts")).runTabPlan(ctx));
+registerHandler("tab-plan", async ctx => (await import("../../adapters/remote/browser/browser-tabs-plan.ts")).runTabPlan(ctx));
 
 registerHandler("supervise", async ctx => (await import("../../loops/supervise/supervisor.ts")).runSupervisor(ctx));
-registerHandler("lark-resource-parse", async ctx => (await import("../../channels/lark-resource-parse.ts")).parseLarkResource(ctx));
+registerHandler("lark-resource-parse", async ctx => (await import("../../adapters/channels/lark/docs/lark-resource-parse.ts")).parseLarkResource(ctx));
 
 // ---------------------------------------------------------------- conversations
 
@@ -104,10 +104,10 @@ registerHandler("ask", async ctx => {
   const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
   const [chatId, topic] = (thread.key ?? "").split("#");
   if (!chatId || !topic || !thread.settings.lastMessageId) return runAsk(ctx);
-  const { startReplyProgress } = await import("../../channels/lark-progress.ts");
+  const { startReplyProgress } = await import("../../adapters/channels/lark/cards/lark-progress.ts");
   const { botOfChannel, withBot } = await import("../../core/bot-context.ts");
-  const { finishCot } = await import("../../channels/lark-cot.ts");
-  const { showThinking } = await import("../../channels/lark-agent-cot.ts");
+  const { finishCot } = await import("../../adapters/channels/lark/cards/lark-cot.ts");
+  const { showThinking } = await import("../../adapters/channels/lark/cards/lark-agent-cot.ts");
   const { messagesById } = await import("../../loops/chat/live-progress.ts");
   const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
   return withBot(botOfChannel(thread.channel), async () => {
@@ -163,7 +163,7 @@ async function answerTurn(ctx: RunContext) {
   }
   // A watched group's batch: the decision model screens it first (channels/lark-watch.ts prefilterBatch).
   if (msgs.every((m) => typeof m.meta.speaker === "string")) {
-    const { prefilterBatch } = await import("../../channels/lark-watch.ts");
+    const { prefilterBatch } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
     const skipped = await prefilterBatch(ctx.app, input.conversationId, msgs, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) });
     if (skipped) {
       ctx.event("status", { text: `预筛：这一批不用看（${skipped}）` });
@@ -480,7 +480,7 @@ async function runAgentTask(ctx: RunContext) {
     // A wake-up's process bubble is held until now: drop it when there is nothing to say, else
     // show it before the reply below.
     const quiet = !!quietReason(ctx.app, ctx.run.id);
-    await (await import("../../channels/lark-cot.ts")).endCot(ctx.app, ctx.run.id, { ok: true, quiet });
+    await (await import("../../adapters/channels/lark/cards/lark-cot.ts")).endCot(ctx.app, ctx.run.id, { ok: true, quiet });
     if (quiet) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   }
   if (silent || meeting || getRun(ctx.app, ctx.run.id).output.ruleFailure) {
@@ -497,7 +497,7 @@ async function runAgentTask(ctx: RunContext) {
     if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
-      const { sendLark } = await import("../../channels/lark-send.ts");
+      const { sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
       const { resolveCitations } = await import("../../channels/common.ts");
       await sendLark({ replyTo: replyAt.messageId, inThread: replyAt.inThread !== false, bot: lark?.bot, runId: ctx.run.id }, { markdown: await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId }) });
     }
@@ -546,7 +546,7 @@ registerHandler("ai-policy-draft", async ctx => (await import("./prompt/ai-polic
 registerHandler("archive-rule-draft", draftArchiveRule);
 registerHandler("ingest", ctx => runIngest(ctx, {
   handedToMentions, replyLine,
-  guests: () => import("../../channels/lark-guest.ts"),
+  guests: () => import("../../adapters/channels/lark/bot/lark-guest.ts"),
   findings: () => import("../../loops/flows/follow/findings.ts"),
   places: () => import("../../loops/flows/follow/places.ts"),
 }));
@@ -563,7 +563,7 @@ registerHandler("wiki-organize", organizeWiki);
 registerHandler("sync", syncSpace);
 registerHandler("heartbeat", ctx => heartbeat(ctx, {
   offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies,
-  deferredAsks: () => import("../../channels/lark-asks.ts"),
+  deferredAsks: () => import("../../adapters/channels/lark/cards/lark-asks.ts"),
 }));
 registerHandler("dream", dream);
 registerHandler("brief", ctx => brief(ctx, readsSince));
@@ -573,7 +573,7 @@ registerHandler("brief", ctx => brief(ctx, readsSince));
 registerHandler("curate", async (ctx) => {
   const { direction } = ctx.run.input as { direction?: string };
   if (!direction?.trim()) return { quiet: true, summary: "还没有设置筛选方向" };
-  const { previewUnsubscribed } = await import("../../channels/lark-personal.ts");
+  const { previewUnsubscribed } = await import("../../adapters/channels/lark/lark-personal.ts");
   const chats = await previewUnsubscribed(ctx.app);
   if (!chats.length) return { quiet: true, summary: "没有新的候选群" };
   const task = [
@@ -615,6 +615,6 @@ registerHandler("peer-agent", async () => ({ ended: "服务重启，会话结束
 // review queued by an older omem just ends.
 registerHandler("speaking-review", async () => ({ ended: "口语练习已并入英语学习插件，由陪练评价；这条旧的评价运行不再执行" }));
 
-registerHandler("guest", async (ctx) => (await import("../../channels/lark-guest.ts")).guestRun(ctx));
+registerHandler("guest", async (ctx) => (await import("../../adapters/channels/lark/bot/lark-guest.ts")).guestRun(ctx));
 
-registerHandler("lark-command", async (ctx) => (await import("../../channels/lark-commands.ts")).commandRun(ctx));
+registerHandler("lark-command", async (ctx) => (await import("../../adapters/channels/lark/bot/lark-commands.ts")).commandRun(ctx));

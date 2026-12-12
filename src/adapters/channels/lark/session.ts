@@ -33,4 +33,4 @@ export function groupReplyNote(t: Thread, messages: ThreadMessage[], actor: Acto
   ].filter(Boolean).join("\n") : "";
 }
 
-export const loadLarkWatch = () => import("../../../channels/lark-watch.ts");
+export const loadLarkWatch = () => import("./messages/lark-watch.ts");

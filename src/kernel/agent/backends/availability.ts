@@ -1,5 +1,5 @@
 import type { AgentProfile } from "../../../core/config.ts";
-import { doubaoTokenExists } from "../../../agents/doubao.ts";
+import { doubaoTokenExists } from "../../../adapters/backends/doubao/doubao.ts";
 import { commandExists } from "../host/spawn.ts";
 import { backOnly, pairedIn } from "../../peers/peers.ts";
 import { backOnline } from "../../peers/peer-back.ts";
@@ -7,7 +7,7 @@ import { keyOf } from "../ai/ai-keys.ts";
 import { pluginBackendStatus } from "./catalog.ts";
 import type { App } from "../../../core/app.ts";
 import { OWNER } from "../../../core/users.ts";
-import { doubaoTokenSource } from "../../../agents/doubao-auth.ts";
+import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 
 const available = new Map<string, boolean>();
 /** Look for the commands again (after an adapter was installed, upgraded or broke halfway: agents/adapter.ts). */

@@ -10,7 +10,7 @@ import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRu
 import { run as sql } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { eventSummary } from "./compile.ts";
-import { decidedBlocks } from "../../channels/lark-send.ts";
+import { decidedBlocks } from "../../adapters/channels/lark/messages/lark-send.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
 
 /**
@@ -83,7 +83,7 @@ export async function scriptNow(app: App, rule: Rule, a: ScriptAction, e: RuleEv
 
 /** Who approves: the owner, the person named on the rule, or the one the model reads off the event. */
 async function approverFor(app: App, a: ScriptAction, e: RuleEvent, reason: string): Promise<Approver> {
-  const { larkOwnerOpenId } = await import("../../channels/lark-send.ts");
+  const { larkOwnerOpenId } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const owner = (why: string): Approver => {
     const id = larkOwnerOpenId(app, "main");
     if (!id) throw new HttpError(400, "主机器人还不知道你是谁，没法发审批卡片");
@@ -99,7 +99,7 @@ async function approverFor(app: App, a: ScriptAction, e: RuleEvent, reason: stri
     why = `模型判断：${picked.reason}`;
   }
   if (!who) return owner("没有写审批人，改由本人批准");
-  const { resolveMention } = await import("../../channels/lark-people.ts");
+  const { resolveMention } = await import("../../adapters/channels/lark/identity/lark-people.ts");
   try {
     const p = await resolveMention(app, who);
     if ("all" in p) return owner("审批人不能是所有人，改由本人批准");
@@ -144,7 +144,7 @@ export function scriptCard(input: ScriptInput, state?: "approved" | "declined" |
 }
 
 async function sendApprovalCard(app: App, rule: Rule, runId: string, input: ScriptInput, approver: Approver) {
-  const { buildCard, recordInteraction, sendLark } = await import("../../channels/lark-send.ts");
+  const { buildCard, recordInteraction, sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const sent = await sendLark({ userId: approver.id, userIdType: approver.idType, bot: "main" }, { card: buildCard(scriptCard(input) as never) });
   recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: null, runId, purpose: "rule-script", allowed: [approver.id], payload: { runId }, bot: "main" });
   if (approver.name !== "本人") notify(app, { title: `规则「${rule.name}」的脚本等 ${approver.name} 批准`, body: approver.why, link: `#/runs/${runId}`, urgency: "silent" });

@@ -18,7 +18,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { saveFlow } from "../src/loops/flows/definitions.ts";
 import { startFlow, stopFlow } from "../src/loops/flows/engine.ts";
 import { finishFollow, followAnchor, followContexts, noteItemChange } from "../src/loops/flows/follow/index.ts";
-import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
+import { routeWatchedMessages } from "../src/adapters/channels/lark/messages/lark-watch.ts";
 import { chatListened, getContext, itemContext, saveContext } from "../src/channels/listen.ts";
 import { itemStateText, migrateItemContexts, setItemListening } from "../src/channels/listen-items.ts";
 import { runActions } from "../src/loops/rules/actions.ts";

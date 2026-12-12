@@ -106,8 +106,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/channels/lark-feedback.ts:58",
-        "src/channels/lark-feedback.ts:121"
+        "src/adapters/channels/lark/cards/lark-feedback.ts:58",
+        "src/adapters/channels/lark/cards/lark-feedback.ts:121"
       ],
       "why": "按message_id关联反馈，汇总按at过滤，不消费自身rowid"
     },
@@ -145,8 +145,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/channels/lark-messages.ts:403",
-        "src/channels/lark-messages.ts:604"
+        "src/adapters/channels/lark/messages/lark-messages.ts:403",
+        "src/adapters/channels/lark/messages/lark-messages.ts:604"
       ],
       "why": "按source_id/message_id关联，按line排序，不消费自身rowid"
     },

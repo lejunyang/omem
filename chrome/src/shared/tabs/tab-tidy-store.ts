@@ -2,7 +2,7 @@ import { getStorageItems, setStorageItems, setStorageItemsAndVerify, type Storag
 import { TAB_SETTINGS_KEY, TAB_STASH_KEY, TAB_CLOSED_KEY, TAB_PROPOSAL_KEY, TAB_SNAPSHOTS_KEY,
   normalizeTabSettings, normalizeTabStash, normalizeClosedTabs, normalizeTabProposal, tabStorageList,
   closedTabSchema, CLOSED_TTL, type TabSettings, type TabStash, type ClosedTab, type TabProposal } from "./tab-tidy.ts";
-import { tabSnapshotSchema } from "../../../../src/remote/browser-tabs-contract.ts";
+import { tabSnapshotSchema } from "../../../../src/adapters/remote/browser/browser-tabs-contract.ts";
 import type { TabSnapshotRecord } from "../../background/tabs/tab-tidy-snapshot.ts";
 
 /** Chrome 读回对象时会重排键；核对值和数组顺序，不能把键序变化误报为写失败。 */

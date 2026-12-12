@@ -11,8 +11,8 @@ import { createApiToken, createUser } from "../src/core/users.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { currentDemo } from "../src/remote/demos.ts";
-import { createRecording, recordingDir, updateRecording } from "../src/remote/recordings.ts";
+import { currentDemo } from "../src/adapters/remote/demos.ts";
+import { createRecording, recordingDir, updateRecording } from "../src/adapters/remote/recording/recordings.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
 
 /**

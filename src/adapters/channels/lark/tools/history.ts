@@ -28,7 +28,7 @@ export function registerLarkChatHistoryTool() {
         chat = a.chat_id;
       }
       if (!chat) throw new HttpError(400, "这次运行不在飞书群里；本人的运行可以用 chat_id 指定群");
-      const { chatRecordSpace, readChatHistory } = await import("../../../../channels/lark-bot-history.ts");
+      const { chatRecordSpace, readChatHistory } = await import("../bot/lark-bot-history.ts");
       // Another chat's record must be in a space this run reads. The run's own chat it reads anyway: a member
       // asking in a group kept under the owner's (or another member's) personal space sees these messages in
       // Feishu already. Those lines are given without `src:` references the run could not open.
@@ -39,7 +39,7 @@ export function registerLarkChatHistoryTool() {
       const conv = guest ? null : runThread(ctx);
       const channel = conv ? one<{ channel: string }>(ctx.app.db, "select channel from conversations where id = ?", conv)?.channel : undefined;
       const bot = guest ? (r!.input.bot as string | undefined) ?? "main" : botOfChannel(channel);
-      const { larkClientFor } = await import("../../../../channels/lark-send.ts");
+      const { larkClientFor } = await import("../messages/lark-send.ts");
       const page = await readChatHistory(ctx.app, larkClientFor(bot), { chatId: chat, topicId: a.topic_id, cursor: a.cursor, limit: a.limit });
       if (!page.lines.length) return page.note ?? "没有更早的消息";
       return [

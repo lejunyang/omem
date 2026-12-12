@@ -806,12 +806,12 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/channels/lark-doc-approval.ts",
+          "file": "src/adapters/channels/lark/docs/lark-doc-approval.ts",
           "line": 32,
           "static": true
         },
         {
-          "file": "src/channels/lark-doc-approval.ts",
+          "file": "src/adapters/channels/lark/docs/lark-doc-approval.ts",
           "line": 66,
           "static": true
         },
@@ -1413,17 +1413,17 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/channels/lark-people.ts",
+          "file": "src/adapters/channels/lark/identity/lark-people.ts",
           "line": 43,
           "static": false
         },
         {
-          "file": "src/channels/lark-people.ts",
+          "file": "src/adapters/channels/lark/identity/lark-people.ts",
           "line": 64,
           "static": true
         },
         {
-          "file": "src/channels/lark-people.ts",
+          "file": "src/adapters/channels/lark/identity/lark-people.ts",
           "line": 65,
           "static": true
         }
@@ -1520,6 +1520,11 @@
           "static": true
         },
         {
+          "file": "src/adapters/remote/demos.ts",
+          "line": 269,
+          "static": true
+        },
+        {
           "file": "src/kernel/agent/session/inbox.ts",
           "line": 414,
           "static": true
@@ -1593,11 +1598,6 @@
           "file": "src/loops/situations/teaching.ts",
           "line": 21,
           "static": false
-        },
-        {
-          "file": "src/remote/demos.ts",
-          "line": 269,
-          "static": true
         }
       ]
     },

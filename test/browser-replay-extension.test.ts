@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { replayResultSchema, normalizeReplayResult } from "../src/remote/browser-replay.ts";
-import type { BrowserTask } from "../src/remote/browser-bridge.ts";
+import { replayResultSchema, normalizeReplayResult } from "../src/adapters/remote/browser/browser-replay.ts";
+import type { BrowserTask } from "../src/adapters/remote/bridge/browser-bridge.ts";
 import { interruptedReplay, limitReplayResult, replayFailure, replayProgress, replayTaskFields } from "../chrome/src/shared/bridge/bridge-replay.ts";
 import { ActuatorError } from "../chrome/src/shared/actuator/actuator.ts";
 import type { BridgeTaskState } from "../chrome/src/shared/bridge/bridge-messages.ts";

@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
-import { readLarkSecrets } from "../channels/lark-setup.ts";
-import { larkActor, larkCli, setLarkCredentials } from "../channels/lark-cli.ts";
+import { readLarkSecrets } from "../adapters/channels/lark/lark-setup.ts";
+import { larkActor, larkCli, setLarkCredentials } from "../adapters/channels/lark/lark-cli.ts";
 import { HttpError } from "../core/util.ts";
 import { OWNER, userName } from "../core/users.ts";
 import { consented } from "../loops/rules/run-as.ts";

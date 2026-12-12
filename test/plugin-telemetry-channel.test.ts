@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all } from "../src/core/db.ts";
-import { startLarkBot } from "../src/channels/lark-bot.ts";
-import { saveLarkSecret } from "../src/channels/lark-setup.ts";
+import { startLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { saveLarkSecret } from "../src/adapters/channels/lark/lark-setup.ts";
 const callbacks = vi.hoisted(() => ({ value: null as null | { onReconnecting(): void; onReconnected(): void; onError(e: Error): void } }));
 vi.mock("@larksuiteoapi/node-sdk", async original => {
   const actual = await original<Record<string, unknown>>();

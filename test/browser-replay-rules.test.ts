@@ -5,7 +5,7 @@ import { currentRules, decide, saveOperationRules } from "../src/kernel/agent/co
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { deleteSkill, deleteSkillFile, readSkillFile, saveSkill, saveSkillFile } from "../src/kernel/agent/prompt/specs.ts";
 import { operationRulesSchema } from "../src/core/config.ts";
-import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
+import { BROWSER_STEPS_FILE } from "../src/adapters/remote/browser/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 import { startServer } from "../src/app/http/server.ts";
 

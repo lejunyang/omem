@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { listRuns } from "../src/kernel/agent/run/runs.ts";
-import { docCaptureOf, setDocCapture } from "../src/channels/lark-doc-filter.ts";
+import { docCaptureOf, setDocCapture } from "../src/adapters/channels/lark/docs/lark-doc-filter.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";

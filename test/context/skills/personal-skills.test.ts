@@ -9,8 +9,8 @@ import { fileHistory } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createApiToken, createUser, OWNER } from "../../../src/core/users.ts";
 import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
-import { BROWSER_STEPS_FILE } from "../../../src/remote/browser-steps.ts";
-import { profilesRoot, renameProfile } from "../../../src/remote/profiles.ts";
+import { BROWSER_STEPS_FILE } from "../../../src/adapters/remote/browser/browser-steps.ts";
+import { profilesRoot, renameProfile } from "../../../src/adapters/remote/profiles.ts";
 import { testApp } from "../../helpers.ts";
 
 const sample = (name: string) => ({ name, description: "整理周报", body: "先按项目分段" });

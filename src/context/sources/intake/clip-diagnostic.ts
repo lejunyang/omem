@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { HttpError } from "../../../core/util.ts";
-import { REDACTED, redactUrl, sensitiveKey } from "../../../remote/redact.ts";
+import { REDACTED, redactUrl, sensitiveKey } from "../../../adapters/remote/recording/redact.ts";
 
 const str = (limit: number) => z.string().max(limit);
 const time = z.number().nonnegative().max(8.64e15);

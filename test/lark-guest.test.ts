@@ -5,21 +5,21 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { prepareRun } from "../src/kernel/agent/run/runner.ts";
 import { all, one } from "../src/core/db.ts";
 import { createRun, getRun, waitForRun } from "../src/kernel/agent/run/runs.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { toolContextForToken } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { parseCommand, pollOwnerCommands } from "../src/channels/lark-commands.ts";
-import { askAsGuest, guestSpaces, waitGuest } from "../src/channels/lark-guest.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { parseCommand, pollOwnerCommands } from "../src/adapters/channels/lark/bot/lark-commands.ts";
+import { askAsGuest, guestSpaces, waitGuest } from "../src/adapters/channels/lark/bot/lark-guest.ts";
 import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
 import { claimedByRule, listFirings, markAddressed, saveRule } from "../src/loops/rules/store.ts";
 import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
+import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/adapters/backends/doubao/doubao.ts";
 import { setDoubaoVerifyDelaysForTests } from "../src/channels/doubao-send.ts";
-import { saveLarkSecret } from "../src/channels/lark-setup.ts";
+import { saveLarkSecret } from "../src/adapters/channels/lark/lark-setup.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 

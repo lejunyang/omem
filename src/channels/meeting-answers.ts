@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
-import { decidedBlocks, type CardBlock } from "./lark-send.ts";
+import { decidedBlocks, type CardBlock } from "../adapters/channels/lark/messages/lark-send.ts";
 
 /**
  * The bot speaking in a meeting (a meeting rule, docs/v2/rules.md “在会里回答和主动查”). Two ways in:
@@ -79,7 +79,7 @@ export function answerState(row: Pick<Meeting, "answers">): AnswerState {
 }
 
 async function meetings() {
-  return import("./lark-meetings.ts");
+  return import("../adapters/channels/lark/lark-meetings.ts");
 }
 
 async function save(app: App, id: string, change: (s: AnswerState) => void) {
@@ -231,7 +231,7 @@ type Started = { runId: string; result: Promise<{ answer?: string; why: string }
 /** The guest role, in the guest's reach (lark-guest.ts): the gatekeeper there decides first. */
 async function startGuest(app: App, row: Meeting, l: AnswerLine, via: "chat" | "spoken", context: string): Promise<Started> {
   {
-    const { askAsGuest, waitGuest } = await import("./lark-guest.ts");
+    const { askAsGuest, waitGuest } = await import("../adapters/channels/lark/bot/lark-guest.ts");
     const r = askAsGuest(app, {
       chatId: `meeting:${row.meeting_id}`,
       chatType: "group",
@@ -396,7 +396,7 @@ export function draftAnswerCard(d: DraftPayload, state?: DraftState, decided?: {
 }
 
 async function draftCard(app: App, d: DraftPayload) {
-  const send = await import("./lark-send.ts");
+  const send = await import("../adapters/channels/lark/messages/lark-send.ts");
   const owner = send.larkOwnerOpenId(app, "main");
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
   if (!owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发卡片");

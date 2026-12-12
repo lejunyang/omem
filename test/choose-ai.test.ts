@@ -7,7 +7,7 @@ import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { agentProfileSchema, allProfiles } from "../src/core/config.ts";
 import { chooseAI, type ChoiceRecord } from "../src/kernel/agent/backends/choose-ai.ts";
 import { policyScope } from "../src/kernel/agent/prompt/ai-policy.ts";
-import { DOUBAO_SCOPES, saveDoubaoToken } from "../src/agents/doubao.ts";
+import { DOUBAO_SCOPES, saveDoubaoToken } from "../src/adapters/backends/doubao/doubao.ts";
 import { closeVault, storeConnection } from "../src/kernel/identity/vault.ts";
 import { setFeatureOff } from "../src/kernel/identity/connections/connections.ts";
 import { downReason, noteFailure } from "../src/kernel/agent/backends/capacity.ts";

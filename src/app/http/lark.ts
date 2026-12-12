@@ -21,7 +21,7 @@ export function registerLarkMessageRoutes(server: FastifyInstance, app: App) {
   // Chat sources captured from Feishu: messages with quotes, images and reactions for a chat-like view.
   server.get("/api/sources/:id/messages", async (req) => {
     const o = q(z.object({ from: z.coerce.number().optional(), to: z.coerce.number().optional() }), req.query);
-    const { sourceMessages } = await import("../../channels/lark-messages.ts");
+    const { sourceMessages } = await import("../../adapters/channels/lark/messages/lark-messages.ts");
     const id = (req.params as { id: string }).id;
     const user = who(req);
     // One of their chats filed elsewhere (auth/chat-readers.ts): from where their Feishu history starts, no earlier quotes.
@@ -39,7 +39,7 @@ export function registerLarkMessageRoutes(server: FastifyInstance, app: App) {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人可以读取飞书消息资源");
     const { mid, key } = req.params as { mid: string; key: string };
     if (!/^om_[\w-]{4,80}$/.test(mid) || !/^(?:img|file)_[\w-]{4,120}$/.test(key)) throw new HttpError(400, "bad id");
-    const { messageResourceFile } = await import("../../channels/lark-messages.ts");
+    const { messageResourceFile } = await import("../../adapters/channels/lark/messages/lark-messages.ts");
     const file = await messageResourceFile(app, mid, key);
     if (!file) throw new HttpError(404, "读不到这个资源（可能已过期或没有权限）");
     // Served here, not redirected: a redirect would drop the token the browser sent in the query.
@@ -48,20 +48,20 @@ export function registerLarkMessageRoutes(server: FastifyInstance, app: App) {
 }
 
 export function registerLarkFolderRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/archive/folders", async () => (await import("../../channels/lark-docs.ts")).refreshProgress(app));
+  server.get("/api/archive/folders", async () => (await import("../../adapters/channels/lark/docs/lark-docs.ts")).refreshProgress(app));
   server.post("/api/archive/folders", async req => {
     const b = q(z.object({ space: z.string() }), req.body);
     getSpace(app, b.space);
-    return (await import("../../channels/lark-docs.ts")).refreshInBackground(app, { space: b.space, metadataOnly: true });
+    return (await import("../../adapters/channels/lark/docs/lark-docs.ts")).refreshInBackground(app, { space: b.space, metadataOnly: true });
   });
 }
 
 export function registerLarkWatchRoutes(server: FastifyInstance, app: App) {
   // Groups being watched (set_chat_watch): listed with the wake-ups, can be stopped.
-  server.get("/api/watches", async (req) => (who(req) === OWNER ? (await import("../../channels/lark-watch.ts")).listWatches(app) : []));
+  server.get("/api/watches", async (req) => (who(req) === OWNER ? (await import("../../adapters/channels/lark/messages/lark-watch.ts")).listWatches(app) : []));
   server.delete("/api/watches/:chatId", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人可以取消关注");
-    await (await import("../../channels/lark-watch.ts")).unwatchChat(app, (req.params as { chatId: string }).chatId);
+    await (await import("../../adapters/channels/lark/messages/lark-watch.ts")).unwatchChat(app, (req.params as { chatId: string }).chatId);
     return { ok: true };
   });
 }
@@ -77,7 +77,7 @@ export function registerRuleOptionsRoutes(server: FastifyInstance, app: App) {
   };
   server.get("/api/rule-options", async () => {
     const { FIELDS, OPS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS } = await import("../../loops/rules/types.ts");
-    const { larkBotInfo } = await import("../../channels/lark-send.ts");
+    const { larkBotInfo } = await import("../../adapters/channels/lark/messages/lark-send.ts");
     const { ruleGroups } = await import("../../loops/rules/destinations.ts");
     return {
       fields: FIELDS,
@@ -126,20 +126,20 @@ export function registerLarkRoutes(server: FastifyInstance, app: App) {
   // Reactions on what the bots sent, by profile and model (lark-feedback.ts).
   server.get("/api/feedback/stats", async (req) => {
     const days = q(z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }), req.query ?? {}).days;
-    return (await import("../../channels/lark-feedback.ts")).feedbackStats(app, days);
+    return (await import("../../adapters/channels/lark/cards/lark-feedback.ts")).feedbackStats(app, days);
   });
 }
 
 export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
   // Knowledge-base crawls (lark-wiki.ts): progress, continue, stop.
   server.get("/api/lark/wiki-crawls", async req => {
-    const crawls = (await import("../../channels/lark-wiki.ts")).listCrawls(app);
+    const crawls = (await import("../../adapters/channels/lark/docs/lark-wiki.ts")).listCrawls(app);
     const spaces = accessibleSpaces(app, who(req));
     return { crawls: who(req) === OWNER ? crawls : crawls.filter(c => !spaces || spaces.includes(c.spaceId))
       .map(({ id, spaceId, status, read, failed, queued, docs }) => ({ id, spaceId, status, read, failed, queued, docs })) };
   });
   server.post("/api/lark/wiki-crawls/:id/:op", async (req) => {
-    const w = await import("../../channels/lark-wiki.ts");
+    const w = await import("../../adapters/channels/lark/docs/lark-wiki.ts");
     const { id, op } = req.params as { id: string; op: string };
     if (op === "stop") return w.stopCrawl(app, id);
     if (op === "continue") return w.continueCrawl(app, id);
@@ -148,18 +148,18 @@ export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
   // Knowledge bases the owner can see (lark-knowledge.ts): list with proposals and progress, discover, read, decide, settings.
   server.get("/api/lark/kb", async (req) => {
     const o = q(z.object({ status: z.enum(["new", "proposed", "later", "mapped", "ignored", "gone", "all"]).optional() }), req.query ?? {});
-    const k = await import("../../channels/lark-knowledge.ts");
+    const k = await import("../../adapters/channels/lark/docs/lark-knowledge.ts");
     const strays = await (await import("../../context/sources/intake/kb-home.ts")).kbStrayCounts(app);
     return { ...k.knowledgeOverview(app), kbs: k.listKnowledgeBases(app, { status: o.status ?? "all" }).map((kb) => ({ ...kb, strays: strays.get(kb.id) ?? null })), origin: k.knowledgeOrigin(app) };
   });
   server.post("/api/lark/kb/discover", async (req) => {
     ownerOnly(req);
-    return (await import("../../channels/lark-knowledge.ts")).startDiscovery(app);
+    return (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).startDiscovery(app);
   });
   server.post("/api/lark/kb/read", async (req) => {
     ownerOnly(req);
     const b = q(z.object({ limit: z.number().int().min(1).max(500).optional() }), req.body ?? {});
-    return (await import("../../channels/lark-knowledge.ts")).startReading(app, b);
+    return (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).startReading(app, b);
   });
   server.put("/api/lark/kb/settings", async (req) => {
     ownerOnly(req);
@@ -177,25 +177,25 @@ export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
     saveConfig(next, app.home);
     Object.assign(app.config, next);
     // A changed direction brings the knowledge bases put aside back to the scout.
-    if (changed) (await import("../../channels/lark-knowledge.ts")).directionChanged(app);
+    if (changed) (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).directionChanged(app);
     return { settings: app.config.lark.knowledge };
   });
   // What was read and waits goes to understanding now (all of it, or `limit`; one knowledge base with `kb`).
   server.post("/api/lark/kb/digest", async (req) => {
     ownerOnly(req);
     const b = q(z.object({ limit: z.number().int().min(1).max(5000).optional(), kb: z.string().max(80).optional() }), req.body ?? {});
-    return (await import("../../channels/lark-knowledge.ts")).digestPending(app, b);
+    return (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).digestPending(app, b);
   });
   // Pages that could not be read: one knowledge base's, with the reasons; and queueing them again (every mapped one, or `kb`).
   server.get("/api/lark/kb/:id/failures", async (req) => {
     ownerOnly(req);
     const o = q(z.object({ limit: z.coerce.number().int().min(1).max(1000).optional() }), req.query ?? {});
-    return (await import("../../channels/lark-knowledge.ts")).listFailures(app, (req.params as { id: string }).id, o);
+    return (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).listFailures(app, (req.params as { id: string }).id, o);
   });
   server.post("/api/lark/kb/retry", async (req) => {
     ownerOnly(req);
-    const k = await import("../../channels/lark-knowledge.ts");
-    const { FAILURE_KINDS } = await import("../../channels/lark-wiki.ts");
+    const k = await import("../../adapters/channels/lark/docs/lark-knowledge.ts");
+    const { FAILURE_KINDS } = await import("../../adapters/channels/lark/docs/lark-wiki.ts");
     const b = q(z.object({ kb: z.string().max(80).optional(), kinds: z.array(z.enum(FAILURE_KINDS)).max(FAILURE_KINDS.length).optional() }), req.body ?? {});
     return k.retryFailures(app, b);
   });
@@ -223,6 +223,6 @@ export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/lark/kb/:id", async (req) => {
     ownerOnly(req);
-    return (await import("../../channels/lark-knowledge.ts")).kbAction(app, (req.params as { id: string }).id, req.body);
+    return (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).kbAction(app, (req.params as { id: string }).id, req.body);
   });
 }

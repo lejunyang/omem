@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { createThread, getThread, updateThread } from "../src/kernel/agent/session/threads.ts";
-import { releaseTopicRoot } from "../src/channels/lark-bot.ts";
-import { onLarkSent, sendLark, setLarkClient } from "../src/channels/lark-send.ts";
+import { releaseTopicRoot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { onLarkSent, sendLark, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 afterEach(() => { setLarkClient(null); onLarkSent(null); });

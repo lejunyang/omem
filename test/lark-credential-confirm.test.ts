@@ -3,11 +3,11 @@ import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { confirmCredential } from "../src/kernel/agent/credentials/credential-confirm.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { registerLarkAsks } from "../src/channels/lark-asks.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { rememberPerson } from "../src/channels/lark-people.ts";
-import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { registerLarkAsks } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { rememberPerson } from "../src/adapters/channels/lark/identity/lark-people.ts";
+import { recordInteraction, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one } from "../src/core/db.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
@@ -138,7 +138,7 @@ it.each([true, false])("群卡延迟更新只使用回调 token，有 token=%s",
   const response = new Promise<{ toast: string; card: Record<string, unknown> }>(resolve => {
     finish = () => resolve({ toast: "已处理", card: { schema: "2.0" } });
   });
-  const handle = vi.spyOn(await import("../src/channels/lark-asks.ts"), "handleAskAction").mockReturnValueOnce(response);
+  const handle = vi.spyOn(await import("../src/adapters/channels/lark/cards/lark-asks.ts"), "handleAskAction").mockReturnValueOnce(response);
   try {
     const ack = await handleCardAction(app, { operator: { open_id: openId }, context: { open_message_id: messageId },
       ...(hasToken ? { token: "fixture-callback" } : {}), action: { value: { action: "ask:0" } } });

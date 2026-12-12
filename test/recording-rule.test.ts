@@ -4,10 +4,10 @@ import { httpWatch } from "../src/kernel/agent/commands/http-gate.ts";
 import { currentRules, decide, saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import { callTool, contextToolNames, type ToolContext } from "../src/agents/tools.ts";
 import { createUser } from "../src/core/users.ts";
-import { askCard } from "../src/channels/lark-asks.ts";
-import { importRecording, importSchema } from "../src/remote/import.ts";
-import { readRecording } from "../src/remote/recordings.ts";
-import { draftOperationRule, proposalSchema, proposeOperationRule } from "../src/remote/operation-rule.ts";
+import { askCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { importRecording, importSchema } from "../src/adapters/remote/import.ts";
+import { readRecording } from "../src/adapters/remote/recording/recordings.ts";
+import { draftOperationRule, proposalSchema, proposeOperationRule } from "../src/adapters/remote/operation-rule.ts";
 import { testApp } from "./helpers.ts";
 
 const host = "shop.example.test";

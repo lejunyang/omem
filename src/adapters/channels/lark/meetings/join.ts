@@ -7,8 +7,8 @@ import { HttpError, json, now } from "../../../../core/util.ts";
 import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { meetingConfirmation } from "../../../../loops/rules/listen/meeting.ts";
 import type { RuleAction, RuleEvent } from "../../../../loops/rules/types.ts";
-import { larkCli } from "../../../../channels/lark-cli.ts";
-import { decidedBlocks, larkBotInfo } from "../../../../channels/lark-send.ts";
+import { larkCli } from "../lark-cli.ts";
+import { decidedBlocks, larkBotInfo } from "../messages/lark-send.ts";
 import { type Person, type Row, str, resolveMeetingId, botCall, type NormEvent, fetchEvents, person, sample, log, findKey } from "./api.ts";
 
 export const JOINED = "vc.meeting.participant_meeting_joined_v1";
@@ -226,7 +226,7 @@ export function meetingCard(app: App, row: Pick<Row, "meeting_id" | "topic" | "m
     plan.importShared && (plan.record || plan.spec) ? "导入会上共享的文档" : "",
     plan.leaveWithOwner ? "你离会时机器人一起离开" : "",
   ].filter(Boolean);
-  const blocks: import("../../../../channels/lark-send.ts").CardBlock[] = [
+  const blocks: import("../messages/lark-send.ts").CardBlock[] = [
     { fields: [{ label: "会议", value: row.topic || "（无标题）" }, { label: "会议号", value: row.meeting_no ?? "—" }, { label: "人数", value: `${people.length ? `在会 ${countOf(people)}` : "在会人数未知"} · ${row.invited !== null && row.invited !== undefined ? `会邀 ${row.invited}` : "会邀未知"}` }, { label: "规则", value: plan.ruleName }] },
     ...(row.chat_name ? [{ markdown: `在群「${row.chat_name}」里由${row.started_by ? ` ${row.started_by} ` : "有人"}发起${away ? "，**你不在会上**" : ""}` }] : []),
     { markdown: `**拉进会的机器人**：${botNames(app, plan.bots).join("、")}${doing.length ? `\n**之后**：${doing.join("；")}` : ""}` },
@@ -246,7 +246,7 @@ export function meetingCard(app: App, row: Pick<Row, "meeting_id" | "topic" | "m
 }
 
 async function askOwner(app: App, row: Row, plan: MeetingPlan) {
-  const { buildCard, recordInteraction, sendLark, larkOwnerOpenId } = await import("../../../../channels/lark-send.ts");
+  const { buildCard, recordInteraction, sendLark, larkOwnerOpenId } = await import("../messages/lark-send.ts");
   const owner = larkOwnerOpenId(app, "main");
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
   if (!owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发确认卡片");
@@ -367,7 +367,7 @@ export async function botInvitedToMeeting(app: App, ref: string, data: Invite): 
   const id = str(data.meeting?.id);
   const no = str(data.meeting?.meeting_no);
   if (!id || !no) return "邀请里没有会议号";
-  const { larkOwnerOpenId } = await import("../../../../channels/lark-send.ts");
+  const { larkOwnerOpenId } = await import("../messages/lark-send.ts");
   const inviterId = openIdOf(data.inviter?.id);
   const byOwner = !!inviterId && inviterId === larkOwnerOpenId(app, ref);
   const inviter = byOwner ? "你" : (data.inviter?.user_name ?? "别人");

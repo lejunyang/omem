@@ -9,7 +9,7 @@ import { pendingView } from "../src/context/items/pending.ts";
 import { requestSplit } from "../src/loops/coding/review/review-chain.ts";
 import { run } from "../src/core/db.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { settleCodeChain } from "../src/channels/lark-code-progress.ts";
+import { settleCodeChain } from "../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

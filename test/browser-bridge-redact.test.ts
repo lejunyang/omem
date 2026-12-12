@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { redactedBodyPaths } from "../src/remote/browser-bridge-redact.ts";
-import { redactBody } from "../src/remote/redact.ts";
+import { redactedBodyPaths } from "../src/adapters/remote/bridge/browser-bridge-redact.ts";
+import { redactBody } from "../src/adapters/remote/recording/redact.ts";
 import { redactedBodyPaths as extensionPaths } from "../chrome/src/shared/bridge/bridge-redaction.ts";
 import { redactBody as extensionBody } from "../chrome/src/shared/recording/recording.ts";
 

@@ -1,4 +1,4 @@
-import { cardText } from "../../../channels/lark-send.ts";
+import { cardText } from "../../../adapters/channels/lark/messages/lark-send.ts";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
@@ -120,7 +120,7 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
     const thread = conversation ? findThread(app, conversation) : null;
     const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
-    const { credentialChatOf, remindHolderInGroup } = await import("../../../channels/lark-credential-confirm.ts");
+    const { credentialChatOf, remindHolderInGroup } = await import("../../../adapters/channels/lark/identity/lark-credential-confirm.ts");
     // The source group is offered, never forced: the holder presses 进入群聊 to be added (joinCredentialChat).
     const chat = credentialChatOf(thread);
     const ui = { ...(authorization?.url ? { links: [{ text: "登录授权", url: authorization.url }] } : {}),

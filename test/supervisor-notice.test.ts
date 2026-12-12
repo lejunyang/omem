@@ -8,10 +8,10 @@ import { flushSupervisorPush, submitSupervisorReport, sweepRepeatedQuestions, te
 import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
 import { resolveCitationsSync } from "../src/channels/citations.ts";
 import { notificationCard } from "../src/channels/item-notification.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
-import { askCard } from "../src/channels/lark-asks.ts";
-import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { larkNotificationOutlet } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { askCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { recordInteraction, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { addNotificationSink, listNotifications, notificationHistory } from "../src/kernel/asks/notify.ts";

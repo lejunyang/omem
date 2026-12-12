@@ -11,7 +11,7 @@ import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { createUser } from "../src/core/users.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
-import { recordLarkSent } from "../src/channels/lark-feedback.ts";
+import { recordLarkSent } from "../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { askerOf, backfillReplies, labelReplies, noteReply, replyLine, replyOutcome, replyOutcomeText, reviseReply } from "../src/loops/chat/reply-outcomes.ts";
 import { signalOf } from "../src/loops/improve/replay.ts";
 import { clearInsightsCache, insights } from "../src/loops/insights/insights.ts";

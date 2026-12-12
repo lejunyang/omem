@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { atAsker } from "../src/channels/mention-reply.ts";
-import { realMentions } from "../src/channels/lark-people.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { realMentions } from "../src/adapters/channels/lark/identity/lark-people.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -37,7 +37,7 @@ it("an @ already put in front is not followed by the same name again as plain te
 
 it("sendLark turns @名字 into real mentions for every path, and leaves code and emails alone", async () => {
   const app = testApp(); apps.push(app);
-  const { sendLark, setMentionResolver } = await import("../src/channels/lark-send.ts");
+  const { sendLark, setMentionResolver } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
   const sent: string[] = [];
   setLarkClient({ im: {
     chatMembers: { get: async () => ({ code: 0, data: { items: [{ member_id: "ou_yq", name: "杨祺" }], has_more: false } }) },
@@ -56,7 +56,7 @@ it("sendLark turns @名字 into real mentions for every path, and leaves code an
 
 it("cards too: @名字 in a card's Markdown, when sent and when the card is updated (the answer written into a progress card)", async () => {
   const app = testApp(); apps.push(app);
-  const { sendLark, updateLarkCard, buildCard, setMentionResolver } = await import("../src/channels/lark-send.ts");
+  const { sendLark, updateLarkCard, buildCard, setMentionResolver } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
   const { run } = await import("../src/core/db.ts");
   const posted: string[] = [];
   setLarkClient({ im: {
@@ -83,7 +83,7 @@ it("cards too: @名字 in a card's Markdown, when sent and when the card is upda
 
 it("a card update Lark refuses for frequency is tried again instead of leaving the card stale", async () => {
   const app = testApp(); apps.push(app);
-  const { updateLarkCard, buildCard, cardRetryWaits } = await import("../src/channels/lark-send.ts");
+  const { updateLarkCard, buildCard, cardRetryWaits } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
   const waits = cardRetryWaits.splice(0, cardRetryWaits.length, 1, 1);
   let tries = 0;
   const limited = () => Object.assign(new Error("Request failed with status code 400"), { response: { data: { code: 230020 } } });

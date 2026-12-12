@@ -2,12 +2,12 @@ import { captureSpace, messageSourceSpaces } from "../../kernel/identity/capture
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
-import { recordBrowserWatchResult } from "../../browser/watch-results.ts";
+import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
 import { runActions } from "./actions.ts";
 import { aiJudge, eventSummary } from "./compile.ts";
 import { describe, evaluate, eventReader, type ChatBot } from "./conditions.ts";
 import { meetingConfirmation } from "./listen/meeting.ts";
-import { linkIsDoc } from "../../channels/lark-doc-events.ts";
+import { linkIsDoc } from "../../adapters/channels/lark/docs/lark-doc-events.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, unfollowTopic, type Followed } from "./context.ts";
 import { addressed, claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
@@ -297,12 +297,12 @@ export async function chatBots(app: App, chatId: string): Promise<ChatBot[] | nu
   if (c && Date.now() - c.at < 24 * 3600_000) return c.bots;
   let out: ChatBot[] | null = null;
   try {
-    const { larkCli } = await import("../../channels/lark-cli.ts");
+    const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
     const v = await larkCli(["im", "+chat-members-list", "--chat-id", chatId, "--member-types", "bot", "--page-all", "--as", "user", "--format", "json"], 60_000);
     const bots: { app_id?: string; name?: string; bot_name?: string }[] = v?.data?.bots ?? v?.bots ?? [];
     out = bots.map((b) => ({ appId: b.app_id ? String(b.app_id) : undefined, name: String(b.name ?? b.bot_name ?? "") })).filter((b) => b.name || b.appId);
     // Names of bots seen in the owner's groups: `lark_invite` takes a bot by name from these.
-    (await import("../../channels/lark-invite.ts")).rememberBots(app, out);
+    (await import("../../adapters/channels/lark/identity/lark-invite.ts")).rememberBots(app, out);
   } catch {
     out = null;
   }
@@ -358,7 +358,7 @@ export async function testRule(app: App, input: RuleInput, opts: { chatId?: stri
     ...(opts.chatId ? [opts.chatId] : []),
     Math.min(opts.limit ?? 500, 2000),
   );
-  const { ownerOpenId } = await import("../../channels/lark-personal.ts");
+  const { ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
   const owner = rows.length ? await ownerOpenId().catch(() => undefined) : undefined;
   const matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string }[] = [];
   let aiTried = 0;
@@ -381,7 +381,7 @@ export async function testRule(app: App, input: RuleInput, opts: { chatId?: stri
 
 /** A meeting rule tried on the meetings omem saw recently (the owner joined, or started in a bot's group; no model, nothing fired). */
 async function testMeetingRule(app: App, rule: Rule | ReturnType<typeof ruleInputSchema.parse>) {
-  const { recentMeetingEvents } = await import("../../channels/lark-meetings.ts");
+  const { recentMeetingEvents } = await import("../../adapters/channels/lark/lark-meetings.ts");
   const events = recentMeetingEvents(app, 30);
   const matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string; action?: string }[] = [];
   const action = rule.actions.find((a) => a.type === "meeting-bot");

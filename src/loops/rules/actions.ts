@@ -224,7 +224,7 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
     case "invite-bot": {
       const id = needChat();
       // Done as the owner, because the owner configured this rule: omem's own bot only.
-      await (await import("../../channels/lark-watch.ts")).inviteOwnBot(app, id);
+      await (await import("../../adapters/channels/lark/messages/lark-watch.ts")).inviteOwnBot(app, id);
       return { action: "invite-bot", ok: true, detail: `已把机器人加进 ${e.chat?.name ?? id}` };
     }
     case "forward":
@@ -236,14 +236,14 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
     }
     case "capture": {
       const id = needChat();
-      const { captureChatNow } = await import("../../channels/lark-personal.ts");
+      const { captureChatNow } = await import("../../adapters/channels/lark/lark-personal.ts");
       const n = await captureChatNow(app, id, e.chat?.name ?? id);
       return { action: "capture", ok: true, detail: `已设为与本人有关并采集（${n} 条新消息）` };
     }
     case "watch": {
       const id = needChat();
       readAgentSpec(app, a.spec);
-      const { watchChat } = await import("../../channels/lark-watch.ts");
+      const { watchChat } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
       await watchChat(app, id, { spec: a.spec, on: a.on, pattern: a.pattern, reply: a.reply, note: `规则「${rule.name}」` });
       return { action: "watch", ok: true, detail: `之后的${a.on === "all" ? "消息" : a.on === "mention" ? " @ 消息" : "关键词消息"}交给 ${a.spec}（回复：${a.reply}）` };
     }
@@ -256,7 +256,7 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
       return { action: "wake", ok: !r.skipped, detail: r.skipped ?? `已唤醒 ${a.target.spec ?? "会话里的助理"}`, runId: r.runId };
     }
     case "meeting-bot": {
-      const { meetingAction } = await import("../../channels/lark-meetings.ts");
+      const { meetingAction } = await import("../../adapters/channels/lark/lark-meetings.ts");
       const detail = await meetingAction(app, { ...a, ruleId: rule.id, ruleName: rule.name, ruleDescription: rule.description, ruleSpace: rule.spaceId }, e);
       return { action: "meeting-bot", ok: true, detail };
     }

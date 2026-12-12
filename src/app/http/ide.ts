@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { IDE_BASE, IdeNotReady, attachIdeUpgrade, ensureIdeWeb, ideCli, ideFolder, newIdeSession, proxyIde } from "../../server/ide-web.ts";
+import { IDE_BASE, IdeNotReady, attachIdeUpgrade, ensureIdeWeb, ideCli, ideFolder, newIdeSession, proxyIde } from "../../adapters/remote/ide/ide-web.ts";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";

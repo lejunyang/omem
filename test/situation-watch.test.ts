@@ -4,7 +4,7 @@ import { all, one } from "../src/core/db.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import type { ToolContext } from "../src/kernel/tools/context.ts";
-import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
+import { persistChatMessages, type LarkMessage } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import { itemMaterials } from "../src/context/items/work/materials.ts";
 import { findItem } from "../src/context/items/store.ts";
 import { saveSituation } from "../src/loops/situations/settings.ts";

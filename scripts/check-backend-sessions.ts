@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { ClientSideConnection, ndJsonStream } from "@agentclientprotocol/sdk";
 import { accountOnlyCatalog, acpCatalog, catalogProfile, type CatalogEntry } from "../src/kernel/agent/backends/catalog.ts";
-import { doubaoAcpProfile, doubaoExecutable } from "../src/agents/doubao-cli.ts";
+import { doubaoAcpProfile, doubaoExecutable } from "../src/adapters/backends/doubao/doubao-cli.ts";
 import { ownRun } from "../src/kernel/agent/run/own-run.ts";
 import { launch, resolveCommand, stop } from "../src/kernel/agent/host/spawn.ts";
 import { App } from "../src/core/app.ts";

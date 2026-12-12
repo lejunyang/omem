@@ -3,8 +3,8 @@ import { z } from "zod";
 import { expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { readSkillFile, saveSkill, saveSkillFile } from "../src/kernel/agent/prompt/specs.ts";
-import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "../src/remote/browser-steps.ts";
-import { readRecording, verifySkillBrowserSteps } from "../src/remote/recordings.ts";
+import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "../src/adapters/remote/browser/browser-steps.ts";
+import { readRecording, verifySkillBrowserSteps } from "../src/adapters/remote/recording/recordings.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 
 it("步骤文件和 JSON Schema 一致", () => {

@@ -13,7 +13,7 @@ import { actCodeGit, readCodeGit } from "../../../src/loops/coding/branch/code-g
 import { setWorkState } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { askConfirm } from "../../../src/loops/coding/review/review-chain.ts";
-import { askCard } from "../../../src/channels/lark-asks.ts";
+import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { describeStage, parseFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";

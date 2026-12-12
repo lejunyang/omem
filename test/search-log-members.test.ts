@@ -3,7 +3,7 @@ import { testApp } from "./helpers.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
-import { persistChatMessages } from "../src/channels/lark-messages.ts";
+import { persistChatMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { writePage } from "../src/context/wiki/store.ts";

@@ -1,4 +1,4 @@
-import { cancelBrowserRun } from "../../../remote/browser-bridge.ts";
+import { cancelBrowserRun } from "../../../adapters/remote/bridge/browser-bridge.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "../../../context/work/work-board.ts";
 import { releaseRun } from "../backends/capacity.ts";
 import { withBot } from "../../../core/bot-context.ts";

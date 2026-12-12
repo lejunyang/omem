@@ -12,8 +12,8 @@ import { getItem, itemEvents, upsertItem, reminderSourceRefs } from "../src/cont
 import { upsertSource, deleteSource } from "../src/context/sources/store.ts";
 import { notificationOrigins } from "../src/channels/common.ts";
 import { itemDigestCard, itemNotificationCard } from "../src/channels/item-notification.ts";
-import { getInteraction, recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
+import { getInteraction, recordInteraction, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

@@ -10,8 +10,8 @@ import { webLink } from "../../../../core/util.ts";
 import { botOfChannel, withBot } from "../../../../core/bot-context.ts";
 import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../../../../kernel/asks/notify.ts";
 import { quietHandledNotification } from "../../../../channels/notify-gate.ts";
-import { postNotificationAsk } from "../../../../channels/lark-asks.ts";
-import { buildCard, sendLark, type Target } from "../../../../channels/lark-send.ts";
+import { postNotificationAsk } from "../cards/lark-asks.ts";
+import { buildCard, sendLark, type Target } from "../messages/lark-send.ts";
 import { kv } from "./messages.ts";
 
 export function larkNotificationOutlet(app: App) {
@@ -49,16 +49,16 @@ export function larkNotificationOutlet(app: App) {
     let m: ReturnType<typeof mentionOf> = null;
     try { m = mentionOf(app, n.runId); } catch { return false; }
     if (!m || m.chatKind !== "group" || (m.channel && m.channel !== "lark")) return false;
-    const { ownerInChatKnown } = await import("../../../../channels/lark-guest.ts");
+    const { ownerInChatKnown } = await import("./lark-guest.ts");
     if ((await ownerInChatKnown(app, m.chatId).catch(() => null)) === false) return false;
-    const { larkOwnerOpenId, sendEphemeral } = await import("../../../../channels/lark-send.ts");
+    const { larkOwnerOpenId, sendEphemeral } = await import("../messages/lark-send.ts");
     const owner = larkOwnerOpenId(app, "main");
     if (!owner) return false;
     try {
       const ask = withAsk && n.askId ? (await import("../../../../kernel/asks/asks.ts")).getAsk(app, n.askId) : null;
       if (ask && ask.status !== "pending") return false;
       const sent = ask
-        ? await (await import("../../../../channels/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title)
+        ? await (await import("../cards/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title)
         : await sendEphemeral(m.chatId, owner, notificationCard(app, n, images), "main");
       setNotificationCard(app, n.id, sent.messageId, "main");
       return true;
@@ -76,7 +76,7 @@ export function larkNotificationOutlet(app: App) {
     const earlier = n.replaces ? notificationCardOf(app, n.replaces) : null;
     const images = n.images?.length ? await cardImages(app, n) : [];
     if (earlier) {
-      const { updateLarkCard, recordInteraction } = await import("../../../../channels/lark-send.ts");
+      const { updateLarkCard, recordInteraction } = await import("../messages/lark-send.ts");
       try {
         await updateLarkCard(earlier.messageId, notificationCard(app, n, images), earlier.bot);
         setNotificationCard(app, n.id, earlier.messageId, earlier.bot);
@@ -141,7 +141,7 @@ export function larkNotificationOutlet(app: App) {
     const card = notificationCard(app, n, images);
     if (n.digest) {
       // Item digest: each button keeps or reopens one item; the card stays usable for the others.
-      const { recordInteraction } = await import("../../../../channels/lark-send.ts");
+      const { recordInteraction } = await import("../messages/lark-send.ts");
       const sent = await sendLark(target, { card });
       recordInteraction(app, { messageId: sent.messageId, chatId: ("chatId" in target ? target.chatId : null) ?? null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { digest: true, itemIds: [...n.digest.closed, ...n.digest.soon, ...(n.digest.candidates ?? [])], effectIds: n.digest.effects ?? [], notificationId: n.id, userId: n.userId } });
       markPushed(app, n.id, "lark", sent.messageId);
@@ -150,7 +150,7 @@ export function larkNotificationOutlet(app: App) {
     if (n.entity === "item" && n.entityId) {
       // Actionable item card: 已处理 / 忽略 resolve the item directly, no agent turn. Kept as the
       // notification's card, so a newer state (`replaces`: a flow's progress) edits it instead of pinging.
-      const { recordInteraction } = await import("../../../../channels/lark-send.ts");
+      const { recordInteraction } = await import("../messages/lark-send.ts");
       const sent = await sendLark(target, { card });
       recordInteraction(app, { messageId: sent.messageId, chatId: ("chatId" in target ? target.chatId : null) ?? null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: n.entityId, notificationId: n.id, userId: n.userId } });
       setNotificationCard(app, n.id, sent.messageId, notifyConversation(n)?.bot);

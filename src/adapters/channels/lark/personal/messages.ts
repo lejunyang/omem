@@ -1,8 +1,8 @@
 import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
-import { larkCli } from "../../../../channels/lark-cli.ts";
-import { flattenReplies, timeMs, type LarkMessage } from "../../../../channels/lark-messages.ts";
+import { larkCli } from "../lark-cli.ts";
+import { flattenReplies, timeMs, type LarkMessage } from "../messages/lark-messages.ts";
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 

@@ -56,7 +56,7 @@ export async function botInGroup(chatId: string): Promise<boolean> {
   if (botCheckForTests) inChat = await botCheckForTests(chatId).catch(() => false);
   else {
     try {
-      const { larkClientFor } = await import("./lark-send.ts");
+      const { larkClientFor } = await import("../adapters/channels/lark/messages/lark-send.ts");
       const m = (await larkClientFor("main").request({ method: "GET", url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/is_in_chat` })) as { code?: number; data?: { is_in_chat?: boolean } };
       inChat = !m?.code && m?.data?.is_in_chat === true;
     } catch {
@@ -84,7 +84,7 @@ export type ObservableChat = { id: string; name: string; via: "capture" | "bot" 
  * too. Private chats never. At most MAX_CANDIDATES of the second kind are asked about (each is a question to Feishu).
  */
 export async function observableChats(app: App, userId: string): Promise<ObservableChat[]> {
-  const { groupName } = await import("./lark-watch.ts");
+  const { groupName } = await import("../adapters/channels/lark/messages/lark-watch.ts");
   const out = new Map<string, ObservableChat>();
   for (const id of capturedChats(app, userId)) if (knownGroup(app, id)) out.set(id, { id, name: groupName(app, id), via: "capture" });
   const theirs = [...readerChats(app, userId).keys()].filter((id) => !out.has(id)).slice(0, MAX_CANDIDATES);

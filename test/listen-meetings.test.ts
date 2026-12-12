@@ -1,10 +1,10 @@
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { groupMeetingStarted, meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../src/channels/lark-meetings.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { groupMeetingStarted, meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../src/adapters/channels/lark/lark-meetings.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { casesText, nearCases, playbookPath } from "../src/channels/listen-cases.ts";
 import { ownerMeetingsWanted } from "../src/channels/listen-meetings.ts";
 import { DEFAULT_CONTEXT_ID, getContext, saveContext } from "../src/channels/listen.ts";

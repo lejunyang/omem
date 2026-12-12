@@ -5,10 +5,10 @@ import { cancelRun, createRun, getRun, listRuns, setRunOutput, startWorker, upda
 import { release } from "../src/channels/listen-first-look.ts";
 import { threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
-import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { setOwnerInChatForTests } from "../src/adapters/channels/lark/bot/lark-guest.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
+import { routeWatchedMessages } from "../src/adapters/channels/lark/messages/lark-watch.ts";
 import { getContext, saveContext } from "../src/channels/listen.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { agentProfileSchema } from "../src/core/config.ts";

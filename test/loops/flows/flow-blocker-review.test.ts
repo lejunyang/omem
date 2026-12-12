@@ -20,7 +20,7 @@ import { reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { queueReconcile } from "../../../src/loops/flows/reconcile.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { setLarkClient } from "../../../src/channels/lark-send.ts";
+import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];

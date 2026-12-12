@@ -9,7 +9,7 @@ import { ResumeAfterAiLogin, addRunEvent, setRunOutput } from "../run/runs.ts";
 import { canStartLogin, startCredentialLogin } from "../credentials/credentials.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { loginMethodsFor } from "./agent-logins.ts";
-import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../../../channels/lark-ai-login.ts";
+import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../../../adapters/channels/lark/identity/lark-ai-login.ts";
 import { disabledReason, downReason, excluded, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
 import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";

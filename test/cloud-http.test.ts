@@ -12,7 +12,7 @@ import { issueProbeTicket } from "../src/kernel/identity/login/cloud-probe-ticke
 import { App } from "../src/core/app.ts";
 import { cloudToolNames, loadConfig, saveConfig } from "../src/core/config.ts";
 import { expect, it, vi } from "vitest";
-import * as doubao from "../src/agents/doubao.ts";
+import * as doubao from "../src/adapters/backends/doubao/doubao.ts";
 import * as capabilities from "../src/kernel/agent/backends/capabilities.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { runBackend } from "../src/kernel/agent/run/dispatch.ts";

@@ -10,14 +10,14 @@ import fastifyCompress from "@fastify/compress";
 import Fastify, { type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { attachPluginStreams, registerHookRoutes, registerPluginRoutes } from "../../kernel/modules/plugins/http.ts";
-import { detachIdeWeb } from "../../server/ide-web.ts";
-import { attachRemoteUpgrade, closeRemote, registerRemoteRoutes } from "../../remote/http.ts";
+import { detachIdeWeb } from "../../adapters/remote/ide/ide-web.ts";
+import { attachRemoteUpgrade, closeRemote, registerRemoteRoutes } from "../../adapters/remote/http.ts";
 import { attachPreviewUpgrade, registerPreviewRoutes } from "../../kernel/preview/preview-http.ts";
 import { startPreviewPort, stopPreviewPort } from "../../kernel/preview/preview-open.ts";
 import { registerArtifactRoutes } from "../../kernel/http/artifact-http.ts";
-import { registerBrowserBridge } from "../../remote/browser-bridge-http.ts";
-import { registerTabPlanRoutes } from "../../remote/browser-tabs-plan.ts";
-import { registerBrowserWatchRoutes } from "../../browser/http.ts";
+import { registerBrowserBridge } from "../../adapters/remote/bridge/browser-bridge-http.ts";
+import { registerTabPlanRoutes } from "../../adapters/remote/browser/browser-tabs-plan.ts";
+import { registerBrowserWatchRoutes } from "../../adapters/remote/watch/http.ts";
 import { registerDesignRoutes } from "../../loops/designs/http.ts";
 import { registerAgentAccountRoutes } from "../../kernel/agent/agent-accounts-http.ts";
 import { registerFlowRoutes } from "../../loops/flows/http.ts";
@@ -216,7 +216,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerFederationRoutes(server, app, who);
   registerCodeIndexRoutes(server, app, who);
   registerWorkHoursRoutes(server, app);
-  (await import("../../web/routes.ts")).registerWebRoutes(server, app, who);
+  (await import("../../adapters/web-search/routes.ts")).registerWebRoutes(server, app, who);
   registerRunGitRoutes(server, app);
   // Plugin callbacks from outside (plugins/hooks.ts): the secret in the path, no login.
   await registerHookRoutes(server, app);

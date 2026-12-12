@@ -3,7 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { one } from "../../../core/db.ts";
 import { commandDeclarations } from "../credentials/credential-registry.ts";
-import { doubaoFeatures } from "../../../agents/doubao-cli.ts";
+import { doubaoFeatures } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { OWNER } from "../../../core/users.ts";
 type CloudCapability = { mode?: "header" | "url"; level?: number; commands: boolean };
 let cloudCapability: (app: App, profile: AgentProfile, userId: string) => CloudCapability = () => ({ commands: false });

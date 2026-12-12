@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
-import { negativeReactions, positiveReactionCount } from "../../channels/lark-feedback.ts";
+import { negativeReactions, positiveReactionCount } from "../../adapters/channels/lark/cards/lark-feedback.ts";
 
 /**
  * Shortcomings visible in daily use, collected without a model: runs that failed, answers that

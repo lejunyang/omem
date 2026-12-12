@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { countsAsUnread, listNotifications, markPushed, markQuiet, notify, setNotificationCard } from "../src/kernel/asks/notify.ts";
 import { backfillPushed, markCardRead, syncNotificationReads } from "../src/channels/notify-read.ts";
-import { recordInteraction } from "../src/channels/lark-send.ts";
+import { recordInteraction } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { testApp } from "./helpers.ts";
 
 const unreadOf = (app: ReturnType<typeof testApp>) => listNotifications(app, 50).filter((n) => n.unread).map((n) => n.title).sort();

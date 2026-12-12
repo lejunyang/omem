@@ -6,7 +6,7 @@ import UiInput from "../../shared/ui/controls/UiInput.vue";
 import UiNotice from "../../shared/ui/feedback/UiNotice.vue";
 import type { UserStateContext } from "../../shared/user-state/use-user-state-context";
 import { userStateProfileMatchesUrl, type UserStateProfile } from "../../shared/user-state/user-state-profiles";
-import type { LoginKeep } from "../../../../src/remote/browser-login-contract.ts";
+import type { LoginKeep } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import LoginKeyPicker from "./LoginKeyPicker.vue";
 import { openAssistantSites } from "../login-links";
 import {

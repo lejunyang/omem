@@ -4,7 +4,7 @@ import { listMemories } from "../memory/store.ts";
 import { isBuiltinRole, roleHistory, roleOverrideText, roleSourceText, roleState } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { skillTally, skillDisplayTally } from "../../loops/improve/replay-skills.ts";
 import { loadRole } from "../../kernel/agent/run/runner.ts";
-import { feedbackStats } from "../../channels/lark-feedback.ts";
+import { feedbackStats } from "../../adapters/channels/lark/cards/lark-feedback.ts";
 import { agentSpecHistory, listSkills, readAgentSpec, readSkill } from "../../kernel/agent/prompt/specs.ts";
 
 /**

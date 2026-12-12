@@ -5,7 +5,7 @@ import { callTool, contextToolNames, type ToolContext } from "../src/agents/tool
 import { loadRole } from "../src/kernel/agent/run/runner.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";
+import { browserBridge, type BrowserTask } from "../src/adapters/remote/bridge/browser-bridge.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { testApp } from "./helpers.ts";
 

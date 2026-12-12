@@ -2,7 +2,7 @@ import { sqliteFunction, all, type Db } from "../../../core/db.ts";
 import type { SQLInputValue } from "node:sqlite";
 import { browserHostRanges, browserHostname, normalizeBrowserUrl } from "./browser-url.ts";
 
-import type { BrowserWatch, WatchState } from "../../../browser/watches.ts";
+import type { BrowserWatch, WatchState } from "../../../adapters/remote/watch/watches.ts";
 
 export type BrowserWatchContext = { type: "watch"; id: string; title: string; label: string; url: string; locator: BrowserWatch["locator"]; condition: string; intervalMinutes: number; spaceId: string; ruleId: string; state: WatchState; paused: boolean; lastChangedAt: string | null };
 export type BrowserSource = { type: "source"; id: string; ref: string; title: string; kind: string; spaceId: string; updatedAt: string };

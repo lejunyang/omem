@@ -5,10 +5,10 @@ import { saveSkill } from "../src/kernel/agent/prompt/specs.ts";
 import type { ToolContext } from "../src/kernel/tools/context.ts";
 import type { OperationRule } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
-import { browserBridge } from "../src/remote/browser-bridge.ts";
-import { judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
-import { replayArguments } from "../src/remote/browser-replay.ts";
-import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
+import { browserBridge } from "../src/adapters/remote/bridge/browser-bridge.ts";
+import { judgeBrowser } from "../src/adapters/remote/bridge/browser-bridge-gate.ts";
+import { replayArguments } from "../src/adapters/remote/browser/browser-replay.ts";
+import { BROWSER_STEPS_FILE } from "../src/adapters/remote/browser/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 
 it.each([

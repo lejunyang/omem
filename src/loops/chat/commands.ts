@@ -296,7 +296,7 @@ const commands: Record<string, Command> = {
       const parts = args.trim().split(/\s+/).filter(Boolean);
       const chatId = parts[0]?.startsWith("oc_") ? parts.shift()! : thread.channel === "lark" ? chatKey(thread) : "";
       if (!chatId) return "在飞书群里发这个命令，或写上群 id：/watch oc_xxx 档案名 …";
-      const { watchChat, unwatchChat } = await import("../../channels/lark-watch.ts");
+      const { watchChat, unwatchChat } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
       const { contextsOfChat } = await import("../../channels/listen.ts");
       const spec = parts[0];
       if (!spec) {
@@ -362,7 +362,7 @@ const commands: Record<string, Command> = {
     run: async ({ app, thread, args, inb }) => {
       if (inb.asker || inb.speaker) return "请在本人或成员自己的会话里发起调研。";
       if (!args) return "用法：/调研 <问题>";
-      const { startResearchLongTask } = await import("../../web/command.ts");
+      const { startResearchLongTask } = await import("../../adapters/web-search/command.ts");
       const { task } = startResearchLongTask(app, thread, inb.userId ?? OWNER, args);
       return `已交给调研角色，[查看进度](${webLink(app, `#/ask/${task.threadId}`)})。结论和报告会回到本会话。`;
     },
@@ -398,7 +398,7 @@ const commands: Record<string, Command> = {
     help: "开始一次演示：之后在 Chrome 扩展里选中页面上的内容、录制，和你在飞书里发的消息都记进这次演示，/演示结束 后交给助手整理（在关注的群里发会连上那个关注）；不带内容看现在的演示",
     run: async ({ app, thread, args, inb }) => {
       if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
-      const demos = await import("../../remote/demos.ts");
+      const demos = await import("../../adapters/remote/demos.ts");
       const goal = args.trim();
       if (!goal || goal === "结束") {
         if (goal === "结束") return commands["演示结束"].run({ app, thread, args: "", inb });
@@ -421,7 +421,7 @@ const commands: Record<string, Command> = {
     help: "结束现在的演示，交给助手整理成技能或经验（不整理：只结束）",
     run: async ({ app, args, inb }) => {
       if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
-      const demos = await import("../../remote/demos.ts");
+      const demos = await import("../../adapters/remote/demos.ts");
       const d = demos.currentDemo(app);
       if (!d) return "现在没有在演示。";
       const organize = parseDemoOrganize(args, !!(d.context || d.item));
@@ -668,7 +668,7 @@ export function lastMessages(app: App, threadId: string, n = 5) {
 
 // /model card for Feishu (built from the thread's current model state).
 async function modelCardCommand(c: Ctx) {
-  const { modelCard } = await import("../../channels/lark-model-card.ts");
+  const { modelCard } = await import("../../adapters/channels/lark/bot/lark-model-card.ts");
   return modelCard(c.app, c.thread.id);
 }
 

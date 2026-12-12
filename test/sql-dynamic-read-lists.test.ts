@@ -10,7 +10,7 @@ import { startServer } from "../src/app/http/server.ts";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { listTaskTypes } from "../src/kernel/agent/run/task-types.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
-import { researchTasks } from "../src/web/research.ts";
+import { researchTasks } from "../src/adapters/web-search/research.ts";
 import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
 import { search } from "../src/context/search/search.ts";
 import * as readProcess from "../src/context/search/read-process.ts";

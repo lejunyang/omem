@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "vitest";
 import { captureChoice, pendingCapture } from "../src/kernel/identity/login/login.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { docCaptureOf, docSkipper, parseDocRule, setDocCapture } from "../src/channels/lark-doc-filter.ts";
-import { captureRecentDocs } from "../src/channels/lark-personal.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { docCaptureOf, docSkipper, parseDocRule, setDocCapture } from "../src/adapters/channels/lark/docs/lark-doc-filter.ts";
+import { captureRecentDocs } from "../src/adapters/channels/lark/lark-personal.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";

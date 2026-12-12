@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "vitest";
 import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { all, dbBackend } from "../src/core/db.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { recordInteraction } from "../src/channels/lark-send.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { recordInteraction } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 import { resumeExecution, validateExecution, type Execution } from "../src/kernel/agent/execution.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";

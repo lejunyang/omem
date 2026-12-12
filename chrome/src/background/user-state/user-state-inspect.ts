@@ -1,4 +1,4 @@
-import { loginIdentitySchema, loginOriginMatches, loginStateResultSchema } from "../../../../src/remote/browser-login-contract.ts";
+import { loginIdentitySchema, loginOriginMatches, loginStateResultSchema } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import type { UserStateProfile } from "../../shared/user-state/user-state-profiles.ts";
 import { userStateProfileMatchesUrl } from "../../shared/user-state/user-state-profiles.ts";
 import { loadAssistantSites } from "../../shared/bridge/assistant-sites.ts";

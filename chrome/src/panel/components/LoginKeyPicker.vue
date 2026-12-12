@@ -4,7 +4,7 @@ import UiBadge from "../../shared/ui/feedback/UiBadge.vue";
 import UiButton from "../../shared/ui/controls/UiButton.vue";
 import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
 import { KEEP_AREAS, keepFromSelection, keepSize, pickKey, type KeepArea, type PickRow } from "../login-settings-view";
-import type { LoginKeep } from "../../../../src/remote/browser-login-contract.ts";
+import type { LoginKeep } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 
 /**
  * “只存选中的几项”的勾选框：按 Cookie / localStorage / sessionStorage 三组列出键名，值只显示长度。

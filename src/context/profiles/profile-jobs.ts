@@ -11,7 +11,7 @@ import { loadRole, runRole } from "../../kernel/agent/run/runner.ts";
 import { createRun, registerHandler, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { listAgentSpecs, readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
-import { runReactions, runReactionsText } from "../../channels/lark-feedback.ts";
+import { runReactions, runReactionsText } from "../../adapters/channels/lark/cards/lark-feedback.ts";
 import { replayCoachText } from "../../loops/improve/replay.ts";
 import { casesText, playbookOf, type CaseLite } from "../../channels/listen-cases.ts";
 import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../channels/listen.ts";

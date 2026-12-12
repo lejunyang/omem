@@ -7,7 +7,7 @@ import { PAGE_CSP, pageDocument } from "../src/kernel/asks/ui-pages.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
-import { askCard } from "../src/channels/lark-asks.ts";
+import { askCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

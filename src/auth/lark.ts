@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { larkAppScopes, larkAppSecret, readLarkSecrets } from "../channels/lark-setup.ts";
+import { larkAppScopes, larkAppSecret, readLarkSecrets } from "../adapters/channels/lark/lark-setup.ts";
 import { authFetch, GrantRejected, registerLoginProvider, type ProviderIdentity, type ProviderTokens } from "../kernel/identity/connections/providers.ts";
 
 /**

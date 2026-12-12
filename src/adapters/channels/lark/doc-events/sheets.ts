@@ -33,8 +33,8 @@ export function rowText(header: string[], row: string[]) {
 
 /** All worksheets of a spreadsheet as rows, read with the owner's lark-cli like a document is. */
 async function readSheets(token: string): Promise<SheetsCopy> {
-  const { larkCli } = await import("../../../../channels/lark-cli.ts");
-  const { csvRows, sheetCsv } = await import("../../../../channels/lark-docs.ts");
+  const { larkCli } = await import("../lark-cli.ts");
+  const { csvRows, sheetCsv } = await import("../docs/lark-docs.ts");
   const v = await larkCli(["api", "GET", `/open-apis/sheets/v3/spreadsheets/${encodeURIComponent(token)}/sheets/query`, "--as", "user"], 30_000);
   const list = ((v?.data ?? v)?.sheets ?? []) as { sheet_id?: string; title?: string; resource_type?: string }[];
   const out: SheetsCopy = { sheets: {} };

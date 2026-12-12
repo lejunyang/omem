@@ -4,7 +4,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { sendItemDigests, sweepItems } from "../src/kernel/agent/jobs.ts";
 import { createRun, getRun, listRuns, runUser } from "../src/kernel/agent/run/runs.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/context/items/changes/expiry.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/context/items/store.ts";
 import { chatOpenItems } from "../src/context/sources/profiles.ts";

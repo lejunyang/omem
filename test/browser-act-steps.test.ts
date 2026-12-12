@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { actuatorStep, draftBrowserSteps, validateBrowserSteps } from "../src/remote/browser-steps.ts";
-import { replayArguments } from "../src/remote/browser-replay.ts";
-import type { RecordingEvidence } from "../src/remote/recording-evidence.ts";
+import { actuatorStep, draftBrowserSteps, validateBrowserSteps } from "../src/adapters/remote/browser/browser-steps.ts";
+import { replayArguments } from "../src/adapters/remote/browser/browser-replay.ts";
+import type { RecordingEvidence } from "../src/adapters/remote/recording/recording-evidence.ts";
 
 const locator = { css: "#target" };
 const point = { x: 20.5, y: 40 };

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { all, one, run } from "../src/core/db.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { pollFastRules, textWords, waitMatches, waitThenAct } from "../src/loops/rules/fast.ts";
 import { saveRule } from "../src/loops/rules/store.ts";
 import { runActions, WAIT_LOOKBACK_MS } from "../src/loops/rules/actions.ts";

@@ -14,7 +14,7 @@ import { boot } from "../../../../src/main.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
 import { createUser, addMember } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { recordLarkSent } from "../../../../src/channels/lark-feedback.ts";
+import { recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 
 it("checks disabled have no queries, promises, timers or runs", () => {
   const app = testApp();

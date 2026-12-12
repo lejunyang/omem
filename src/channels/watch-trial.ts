@@ -5,7 +5,7 @@ import { audit } from "../kernel/identity/permissions.ts";
 import { larkOpenIdOf, OWNER, userName } from "../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { addMessage, type WatchBrief } from "../kernel/agent/session/threads.ts";
-import type { Content, Delivery, Interaction, Target } from "./lark-send.ts";
+import type { Content, Delivery, Interaction, Target } from "../adapters/channels/lark/messages/lark-send.ts";
 import { contextOfConversation, getContext, requireContext, saveContext, type ListenContext } from "./listen.ts";
 
 /**
@@ -71,10 +71,10 @@ function chatName(app: App, chatId: string) {
 
 /** A card only the owner sees: ephemeral in that group when they are in it, else in their private chat. */
 export async function ownerCard(app: App, chatId: string | null, card: Record<string, unknown>, purpose: Interaction["purpose"], payload: Record<string, unknown>, conversationId: string | null, runId: string | null = null) {
-  const send = await import("./lark-send.ts");
+  const send = await import("../adapters/channels/lark/messages/lark-send.ts");
   const owner = send.larkOwnerOpenId(app, "main");
   let messageId: string | undefined;
-  const { ownerInChat } = await import("./lark-guest.ts");
+  const { ownerInChat } = await import("../adapters/channels/lark/bot/lark-guest.ts");
   if (owner && chatId && (await ownerInChat(app, chatId).catch(() => false))) messageId = (await send.sendEphemeral(chatId, owner, card, null).catch(() => null))?.messageId;
   const inGroup = !!messageId;
   if (!messageId) {
@@ -92,7 +92,7 @@ export async function ownerCard(app: App, chatId: string | null, card: Record<st
  */
 export async function personCard(app: App, userId: string, chatId: string | null, card: Record<string, unknown>, purpose: Interaction["purpose"], payload: Record<string, unknown>, conversationId: string | null, runId: string | null = null) {
   if (userId === OWNER) return ownerCard(app, chatId, card, purpose, payload, conversationId, runId);
-  const send = await import("./lark-send.ts");
+  const send = await import("../adapters/channels/lark/messages/lark-send.ts");
   const openId = larkOpenIdOf(app, userId);
   if (!openId) throw new HttpError(400, `主机器人还不知道${userName(app, userId)}是谁（他还没在飞书里和机器人说过话），没法发只给他看的卡片`);
   const { messageId } = await send.sendLark({ userId: openId, bot: "main", runId, purpose: "card" }, { card });
@@ -236,13 +236,13 @@ function briefCardSpec(c: ListenContext, revised: boolean) {
 export async function askBrief(app: App, contextId: string, revised: boolean) {
   const c = getContext(app, contextId);
   if (!c?.brief) return null;
-  const { buildCard } = await import("./lark-send.ts");
+  const { buildCard } = await import("../adapters/channels/lark/messages/lark-send.ts");
   return personCard(app, c.userId, c.chats[0] ?? null, buildCard(briefCardSpec(c, revised) as never), "watch-brief", { contextId, at: c.brief.at }, c.conversationId);
 }
 
 /** The owner confirmed (maybe edited) the brief, or stopped the 关注. Returns the card to show instead. */
 export async function decideBrief(app: App, p: { contextId: string; at: string }, act: string, form: Record<string, unknown> | null, by: string) {
-  const { buildCard, decidedBlocks } = await import("./lark-send.ts");
+  const { buildCard, decidedBlocks } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const decided = { by, at: now(), timeZone: app.config.timezone };
   const c = getContext(app, p.contextId);
   if (!c || c.status !== "active") return buildCard({ title: "已经不关注了", color: "grey", blocks: decidedBlocks({ ...decided, verdict: "这张卡片过期了" }) });
@@ -318,7 +318,7 @@ export async function draftWatchReply(app: App, d: { contextId: string; chatId: 
   const ask = a ? `${a.who ? `${a.who}：` : ""}${a.text}` : undefined;
   const caseId = recordCase(app, c, { chatId: d.chatId, chatName: chatName(app, d.chatId), runId: d.runId, asker: a?.who, ask: a?.text ?? "", replyTo: d.target.replyTo, draft: text });
   const sentInRow = streak(app, c);
-  const { buildCard } = await import("./lark-send.ts");
+  const { buildCard } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const card = buildCard({
     title: `在「${chatName(app, d.chatId)}」回复吗？`,
     color: "orange",
@@ -346,7 +346,7 @@ function streak(app: App, c: ListenContext) {
 
 /** The owner answered a draft card. Returns the card to show instead. */
 export async function decideWatchDraft(app: App, p: WatchDraft, act: string, edited: string | null, by: string) {
-  const { buildCard, decidedBlocks, deliverLark } = await import("./lark-send.ts");
+  const { buildCard, decidedBlocks, deliverLark } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const decided = { by, at: now(), timeZone: app.config.timezone };
   const c = getContext(app, p.contextId);
   const conv = c?.conversationId ?? null;
@@ -375,7 +375,7 @@ export async function maybeAskPromotion(app: App, contextId: string) {
   if (!c || c.userId !== OWNER || c.knobs.reply !== "draft" || streak(app, c) < c.knobs.promoteAfter) return false;
   if (!c.knobs.wantsAuto && c.knobs.promoteAskedAt && Date.now() - Date.parse(c.knobs.promoteAskedAt) < ASK_AGAIN_MS) return false;
   saveContext(app, { id: c.id, kind: c.kind, knobs: { promoteAskedAt: now() } });
-  const { buildCard } = await import("./lark-send.ts");
+  const { buildCard } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const card = buildCard({
     title: `关注「${c.name}」的回复以后直接发吗？`,
     color: "blue",
@@ -390,7 +390,7 @@ export async function maybeAskPromotion(app: App, contextId: string) {
 }
 
 export async function decidePromotion(app: App, p: { contextId: string }, act: string, by: string) {
-  const { buildCard, decidedBlocks } = await import("./lark-send.ts");
+  const { buildCard, decidedBlocks } = await import("../adapters/channels/lark/messages/lark-send.ts");
   const c = getContext(app, p.contextId);
   const decided = { by, at: now(), timeZone: app.config.timezone };
   if (!c) return buildCard({ title: "已经不关注了", color: "grey", blocks: decidedBlocks({ ...decided, verdict: "这张卡片过期了" }) });

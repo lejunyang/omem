@@ -5,13 +5,13 @@ import { all, one, run } from "../src/core/db.ts";
 import { notify } from "../src/kernel/asks/notify.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/context/items/store.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
-import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
-import "../src/channels/lark-mentions.ts";
+import { persistChatMessages, type LarkMessage } from "../src/adapters/channels/lark/messages/lark-messages.ts";
+import "../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { handFound } from "../src/loops/mentions/mentions.ts";
 import { citationProblem } from "../src/context/items/notice.ts";
 import { itemNotificationCard, namedCitations } from "../src/channels/item-notification.ts";
-import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
+import { recordInteraction, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
 import { nextRunDone } from "../src/context/items/work/lines.ts";
 import { testApp } from "./helpers.ts";
 

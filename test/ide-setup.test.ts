@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { languagePacks, packFor, rewriteWorkbench, translateMessages, workbenchNls } from "../src/server/ide-locale.ts";
-import { engineAllows, installOmemExtension, listedExtensions, readJsonc, reusableExtensions, reuseExtensions, reuseSources, seedMachineSettings, targetPlatform } from "../src/server/ide-setup.ts";
-import { folderOfIdeUrl, ideFolder, trustWorkbench } from "../src/server/ide-web.ts";
+import { languagePacks, packFor, rewriteWorkbench, translateMessages, workbenchNls } from "../src/adapters/remote/ide/ide-locale.ts";
+import { engineAllows, installOmemExtension, listedExtensions, readJsonc, reusableExtensions, reuseExtensions, reuseSources, seedMachineSettings, targetPlatform } from "../src/adapters/remote/ide/ide-setup.ts";
+import { folderOfIdeUrl, ideFolder, trustWorkbench } from "../src/adapters/remote/ide/ide-web.ts";
 
 const COMMIT = "a".repeat(40);
 const tmp = () => mkdtempSync(join(tmpdir(), "omem-ide-setup-"));

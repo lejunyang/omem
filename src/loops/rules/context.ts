@@ -22,9 +22,9 @@ export function setDiscussionForTests(fn: typeof cliOverride) {
 
 async function fromCli(app: App, chatId: string, topicId: string | null, sinceMs: number): Promise<Said[]> {
   if (cliOverride) return cliOverride(chatId, topicId, sinceMs);
-  const { larkCli } = await import("../../channels/lark-cli.ts");
-  const { flattenReplies, isApp, messageText, parentOf, timeMs } = await import("../../channels/lark-messages.ts");
-  const { ownerOpenId } = await import("../../channels/lark-personal.ts");
+  const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
+  const { flattenReplies, isApp, messageText, parentOf, timeMs } = await import("../../adapters/channels/lark/messages/lark-messages.ts");
+  const { ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
   const args = topicId
     ? ["im", "+threads-messages-list", "--thread", topicId, "--order", "desc"]
     : ["im", "+chat-messages-list", "--chat-id", chatId, "--order", "desc", "--start", iso(sinceMs), "--end", iso(Date.now() + 60_000)];

@@ -5,7 +5,7 @@ import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { setRunOutput } from "../src/kernel/agent/run/runs.ts";
-import { askCard } from "../src/channels/lark-asks.ts";
+import { askCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
 import { run } from "../src/core/db.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { notify } from "../src/kernel/asks/notify.ts";

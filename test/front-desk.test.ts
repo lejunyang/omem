@@ -12,9 +12,9 @@ import { releaseAll, sinceLastTurn } from "../src/kernel/agent/session/sessions.
 import { addMessage, conversationMessages, createThread, getThread, setChatSettings } from "../src/kernel/agent/session/threads.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { answerFromChannel } from "../src/channels/common.ts";
-import { setupLarkBot } from "../src/channels/lark-bot.ts";
-import { setCotSdk } from "../src/channels/lark-cot.ts";
-import { setLarkBotClient } from "../src/channels/lark-send.ts";
+import { setupLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { setCotSdk } from "../src/adapters/channels/lark/cards/lark-cot.ts";
+import { setLarkBotClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { run } from "../src/core/db.ts";
 import { addMember, createApiToken, createUser, updateUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";

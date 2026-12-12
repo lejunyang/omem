@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { ResolvedInvite } from "../../../../channels/lark-invite.ts";
+import type { ResolvedInvite } from "../identity/lark-invite.ts";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
 import { ownTurn } from "../../../../kernel/tools/turn.ts";
@@ -32,7 +32,7 @@ export async function inviteHere(ctx: ToolContext, resolved: ResolvedInvite[]): 
   const chat = runGroupChat(ctx);
   if (!chat || !ownTurn(ctx)) return null;
   if (!resolved.every((r) => r.chatId === chat && r.people.length && !r.bots.length)) return null;
-  const inv = await import("../../../../channels/lark-invite.ts");
+  const inv = await import("../identity/lark-invite.ts");
   const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, bot: ctx.larkBot, ownerIdentity: false, requestedBy: ctx.userId ?? OWNER });
   const done = inv.describeOutcomes(outcomes.map((o) => ({ ...o, left: [] })));
   const rest = resolved.map((r, i) => ({ ...r, people: r.people.filter((p) => outcomes[i].leftOpenIds.includes(p.openId)) })).filter((r) => r.people.length);
@@ -75,7 +75,7 @@ async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolea
     Promise.all(chats.map(async (id) => {
       if (!/^oc_[\w-]+$/.test(id)) return false;
       try {
-        const m = await (await import("../../../../channels/lark-cli.ts")).larkCli(["api", "GET", `/open-apis/im/v1/chats/${id}/members/is_in_chat`, "--as", "user"], 60_000);
+        const m = await (await import("../lark-cli.ts")).larkCli(["api", "GET", `/open-apis/im/v1/chats/${id}/members/is_in_chat`, "--as", "user"], 60_000);
         return (m?.data ?? m)?.is_in_chat === true;
       } catch {
         return false;
@@ -89,7 +89,7 @@ async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolea
  * straight in as for the owner.
  */
 async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
-  const inv = await import("../../../../channels/lark-invite.ts");
+  const inv = await import("../identity/lark-invite.ts");
   const requester = ctx.userId!;
   let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
   const hasPeople = resolved.some((r) => r.people.length > 0);
@@ -116,7 +116,7 @@ async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
 }
 
 async function memberInviteAsOwner(ctx: ToolContext, a: InviteArgs) {
-  const inv = await import("../../../../channels/lark-invite.ts");
+  const inv = await import("../identity/lark-invite.ts");
   let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
   const requester = ctx.userId!;
   // Running after the owner's OK (the approval executor marks who answered).
@@ -165,7 +165,7 @@ export function registerLarkChatCreateTool() {
       if (!ctx.app.config.lark.enabled || !ctx.app.config.lark.appId) throw new HttpError(400, "没有配置 omem 的飞书机器人（lark.appId），没法建群");
       const requester = ctx.userId ?? OWNER;
       const bot = ctx.larkBot || "main";
-      const inv = await import("../../../../channels/lark-invite.ts");
+      const inv = await import("../identity/lark-invite.ts");
       // People are looked up in the owner's directory, as for lark_invite; the group itself is the bot's.
       const resolved = await asLarkUser(ctx.app, OWNER, () => inv.resolveNewChat(ctx.app, { name: a.name, description: a.description, people: a.people, bots: a.bots }, requester, bot), ctx.runId);
       const normalized = {
@@ -193,7 +193,7 @@ export function registerLarkChatCreateTool() {
       let note = "";
       if (a.message) {
         try {
-          const { sendLark } = await import("../../../../channels/lark-send.ts");
+          const { sendLark } = await import("../messages/lark-send.ts");
           await sendLark({ chatId: o.chatId, bot }, { markdown: a.message });
           note = "\n已在群里发了 message。";
         } catch (e) {

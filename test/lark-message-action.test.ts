@@ -5,11 +5,11 @@ import { receive, registerThreadSender } from "../src/kernel/agent/session/inbox
 import { getRun, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { findThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
-import { forgetJsapiTicketForTests, handleMessageAction, jsapiSignature } from "../src/channels/lark-message-action.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { forgetJsapiTicketForTests, handleMessageAction, jsapiSignature } from "../src/adapters/channels/lark/bot/lark-message-action.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { scopesFor } from "../src/kernel/identity/features.ts";
 import { storeConnection } from "../src/kernel/identity/vault.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
@@ -171,7 +171,7 @@ describe("Feishu message action", () => {
       if (args[1] === "chat.members") return { data: {} };
       throw new Error("no lark-cli in tests");
     });
-    const src = await (await import("../src/channels/lark-message-action.ts")).chatSource(app, "owner", "oc_src");
+    const src = await (await import("../src/adapters/channels/lark/bot/lark-message-action.ts")).chatSource(app, "owner", "oc_src");
     expect(src).toMatchObject({ kind: "group", botIn: false, canHere: true, botOpenId: "ou_bot" });
     const r = await handleMessageAction(app, "owner", { messages: picked, instruction: "回复他：已经在查了", deliver: "here" });
     // The owner's login added omem's own bot, and that is on record.
@@ -187,14 +187,14 @@ describe("Feishu message action", () => {
     expect(findThread(app, r.conversationId)!.key).toBe("oc_src");
     // A group the owner is not in (only reachable through the API): no bringing the bot in from there.
     setLarkCliForTests(async (args) => (args[0] === "api" ? { data: { is_in_chat: false } } : { data: { chat_mode: "group", name: "别的群" } }));
-    expect(await (await import("../src/channels/lark-message-action.ts")).chatSource(app, "owner", "oc_far")).toMatchObject({ kind: "group", canHere: false, why: expect.stringContaining("你不在这个群里") });
+    expect(await (await import("../src/adapters/channels/lark/bot/lark-message-action.ts")).chatSource(app, "owner", "oc_far")).toMatchObject({ kind: "group", canHere: false, why: expect.stringContaining("你不在这个群里") });
   });
 
   it("offers the group to a member only when the bot is there and they are in it", async () => {
     const u = createUser(app, { name: "小王" });
     linkIdentity(app, u.id, "lark", WANG);
     fakeBot(calls, { botIn: ["oc_src"], members: { oc_src: [WANG] }, messageChat: { om_2: "oc_other" } });
-    const mod = await import("../src/channels/lark-message-action.ts");
+    const mod = await import("../src/adapters/channels/lark/bot/lark-message-action.ts");
     expect(await mod.chatSource(app, u.id, "oc_src")).toMatchObject({ kind: "group", botIn: true, canHere: true });
     // The bot is not in oc_elsewhere and the owner need not be: the member's own connection says what it is.
     expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: null, canHere: false, why: expect.stringContaining("连上自己的飞书"), authorize: expect.stringContaining("features=chat-invite") });

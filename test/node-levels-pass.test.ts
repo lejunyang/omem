@@ -3,7 +3,7 @@ import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import * as catalogModule from "../src/context/sources/catalog.ts";
 import { scheduleNodeLevels, setNodeLevel } from "../src/context/sources/intake/attention.ts";
-import { recordWikiNodes } from "../src/channels/lark-wiki.ts";
+import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 

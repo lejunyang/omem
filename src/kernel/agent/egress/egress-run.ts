@@ -125,7 +125,7 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
       return proxy;
     }
     // A member's desktop browser must retain its local-address guard even if an HTTP rule allows it.
-    const guard = req.desktop && ctx.userId !== OWNER ? await import("../../../remote/browser-guard.ts") : undefined;
+    const guard = req.desktop && ctx.userId !== OWNER ? await import("../../../adapters/remote/bridge/browser-guard.ts") : undefined;
     const source = req.source ?? "agent", member = operationWho(ctx).member;
     const denials = new Map<string, Denial>();
     // The run hears of a refused host at once, not only in the summary written when the proxy closes.

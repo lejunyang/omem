@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { OWNER } from "../../../core/users.ts";
 import { runBrowserProfilesRoot } from "../accounts/accounts.ts";
-import { clearStaleLock, clearStaleLocks } from "../../../remote/profiles.ts";
+import { clearStaleLock, clearStaleLocks } from "../../../adapters/remote/profiles.ts";
 import { canonical, under } from "../sandbox/own-sandbox.ts";
 import { launchRun, runDenials } from "../egress/egress-run.ts";
 import { browserRefusalText, refusedBrowserUrl } from "../egress/egress-policy.ts";
@@ -201,7 +201,7 @@ const line = (fd: number, text: string) => JSON.stringify([fd, Buffer.from(text)
 
 export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts, call: Call, start: Start,
   input: IncomingMessage, output: ServerResponse, signal: AbortSignal) {
-  const lending = await import("../../../remote/lending.ts");
+  const lending = await import("../../../adapters/remote/lending.ts");
   const refused = lending.refusedOpen(ctx, call.args) ?? await refusedNavigation(ctx, call.args);
   signal.throwIfAborted();
   if (refused) {

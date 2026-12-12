@@ -331,7 +331,7 @@ export async function importUrl(app: App, spaceId: string, url: string, opts: { 
   const name = basename(new URL(url).pathname);
   const parser = pickParser(parsers.list, order, name, special || builtinFile(name), undefined, url);
   if (special && !parser) {
-    const { importLarkDocument } = await import("../../channels/lark-docs.ts");
+    const { importLarkDocument } = await import("../../adapters/channels/lark/docs/lark-docs.ts");
     return importLarkDocument(app, spaceId, url, { depth: opts.depth, archive: opts.archive, skip: opts.skip });
   }
   const res = await fetch(url, { headers: { "user-agent": "omem/0.2 (+personal knowledge capture)" }, signal: AbortSignal.timeout(30_000) });

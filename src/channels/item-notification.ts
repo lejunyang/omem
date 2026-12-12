@@ -3,7 +3,7 @@ import { one } from "../core/db.ts";
 import type { Notification, NotifyNeed } from "../kernel/asks/notify.ts";
 import { resolveCitationsSync } from "./common.ts";
 import { citationUrl } from "./citations.ts";
-import { buildCard, cardText, uploadLark, type CardBlock, type CardButton } from "./lark-send.ts";
+import { buildCard, cardText, uploadLark, type CardBlock, type CardButton } from "../adapters/channels/lark/messages/lark-send.ts";
 import { refName } from "../context/items/work/evidence.ts";
 import { FEEDBACK } from "../context/items/notice.ts";
 import { truncate } from "../core/util.ts";

@@ -68,7 +68,7 @@ export async function ruleToContext(app: App, ruleId: string): Promise<RuleToCon
     backlog: "off",
   };
   const L = await import("../../../channels/listen.ts");
-  const { groupName, seedContext } = await import("../../../channels/lark-watch.ts");
+  const { groupName, seedContext } = await import("../../../adapters/channels/lark/messages/lark-watch.ts");
   const existing = L.listContexts(app, { kind: "place", userId: "owner" }).find((c) => c.spec === spec && c.chats.length === chats.length && chats.every((x) => c.chats.includes(x)));
   const task = action.type === "agent" && action.task.trim() ? `\n要做的：${action.task.trim()}` : "";
   const ctx = L.saveContext(app, {
