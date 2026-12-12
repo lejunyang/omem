@@ -1550,33 +1550,33 @@
           "static": true
         },
         {
-          "file": "src/agents/replay.ts",
-          "line": 164,
-          "static": true
-        },
-        {
-          "file": "src/agents/replay.ts",
-          "line": 167,
-          "static": true
-        },
-        {
-          "file": "src/agents/replay.ts",
-          "line": 169,
-          "static": true
-        },
-        {
-          "file": "src/agents/replay.ts",
-          "line": 183,
-          "static": true
-        },
-        {
-          "file": "src/agents/replay.ts",
-          "line": 186,
-          "static": true
-        },
-        {
           "file": "src/agents/say.ts",
           "line": 44,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/replay/questions.ts",
+          "line": 105,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/replay/questions.ts",
+          "line": 108,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/replay/questions.ts",
+          "line": 110,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/replay/questions.ts",
+          "line": 124,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/replay/questions.ts",
+          "line": 127,
           "static": true
         },
         {
@@ -2017,7 +2017,7 @@
         },
         {
           "file": "src/agents/runs.ts",
-          "line": 690,
+          "line": 391,
           "static": false
         },
         {
@@ -2063,7 +2063,7 @@
       "references": [
         {
           "file": "src/agents/runs.ts",
-          "line": 580,
+          "line": 281,
           "static": true
         }
       ]
@@ -2392,7 +2392,7 @@
     },
     {
       "file": "src/agents/runs.ts",
-      "line": 690,
+      "line": 391,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {

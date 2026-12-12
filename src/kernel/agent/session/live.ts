@@ -1,0 +1,133 @@
+import { selectedCredential } from "../../../agents/credentials.ts";
+import { one } from "../../../core/db.ts";
+import type { App } from "../../../core/app.ts";
+import { truncate } from "../../../core/util.ts";
+import { userName } from "../../../core/users.ts";
+import type { AcpHandle } from "../../../agents/acp.ts";
+import type { PreparedRun } from "../../../agents/runner.ts";
+import { createRun, runsInLane } from "../../../agents/runs.ts";
+import { findThread, type guestSender, threadMessages, type Thread } from "../../../agents/threads.ts";
+import { revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
+import { injectSayNudge, sayAllowed } from "../../../agents/say.ts";
+import { personSessions, type PersonSession } from "../../../agents/person-sessions.ts";
+import { accountTag } from "../../../agents/sandbox.ts";
+
+/** `person`: whose agent session the process holds (person-sessions.ts); null for a turn no one person owns. */
+/** `turn`: the run whose turn the process is on now, which says how its requests wait in an API key's queue (ai-relay-addr.ts answerRelay). */
+export type Live = { threadId: string; person: string | null; key: string; handle: AcpHandle; token: string; timer?: NodeJS.Timeout; lastUsed: number; busy: boolean; turn: { runId: string } };
+/** One live process per thread: another person's turn releases it and resumes or starts their own session. */
+export const live = new Map<string, Live>();
+export const liveFor = (threadId: string, person: string | null) => {
+  const l = live.get(threadId);
+  return l && person && l.person === person ? l : undefined;
+};
+
+export function release(threadId: string) {
+  const l = live.get(threadId);
+  if (!l) return;
+  live.delete(threadId);
+  clearTimeout(l.timer);
+  l.handle.close();
+  revokeToolToken(l.token);
+}
+
+export function releaseAll() {
+  for (const id of [...live.keys()]) release(id);
+}
+
+export function liveSessionInfo(threadId: string) {
+  const l = live.get(threadId);
+  return l ? { agent: l.handle.agent, sessionId: l.handle.sessionId, idleSeconds: Math.round((Date.now() - l.lastUsed) / 1000), busy: l.busy } : null;
+}
+export function releaseThreadSession(threadId: string) {
+  release(threadId);
+}
+
+/**
+ * New words for a conversation whose turn is running: hand them to the agent at once when it takes
+ * words mid-turn (codex-acp steering), instead of at the turn's next omem tool call (steer.ts).
+ * False when there is no such turn, the agent cannot, or the words belong to someone else's turn.
+ */
+export async function steerLiveTurn(app: App, threadId: string) {
+  const l = live.get(threadId);
+  if (!l?.busy || !l.handle.alive()) return false;
+  const running = one<{ id: string }>(app.db, "select id from runs where lane = ? and kind = 'ask' and status = 'running' limit 1", threadId);
+  if (!running) return false;
+  const { injectSteering } = await import("../../../agents/steer.ts");
+  const ctx = toolContextForToken(app, l.token);
+  return injectSteering(app, running.id, text => l.handle.steer(text), !!ctx && ctx.runId === running.id && sayAllowed(ctx));
+}
+
+/**
+ * Try the active ACP prompts on the worker's minute tick. Other backends get the note at a tool call.
+ * Not while the agent runs a command: words arriving then made Claude Code move the command to the
+ * background, and the turn later ended to wait on it. The next tick after the command, or the next omem
+ * tool result, carries the reminder instead.
+ */
+export async function nudgeLiveTurns(app: App) {
+  await Promise.all([...live.values()].map(async l => {
+    if (!l.busy || !l.handle.alive() || l.handle.runningCommand?.()) return;
+    const ctx = toolContextForToken(app, l.token);
+    if (ctx?.runId && sayAllowed(ctx)) await injectSayNudge(app, ctx.runId, text => l.handle.steer(text));
+  }));
+}
+
+export function keepAlive(app: App, l: Live) {
+  clearTimeout(l.timer);
+  l.lastUsed = Date.now();
+  const minutes = app.config.sessions.liveMinutes;
+  if (minutes <= 0) return release(l.threadId);
+  l.timer = setTimeout(() => {
+    release(l.threadId);
+    maybeSummarize(app, l.threadId, 3);
+  }, minutes * 60_000);
+  l.timer.unref();
+  // Least recently used goes first when too many are open.
+  const max = app.config.sessions.maxLive;
+  const idle = [...live.values()].filter((x) => !x.busy).sort((a, b) => a.lastUsed - b.lastUsed);
+  while (live.size > max && idle.length) {
+    const victim = idle.shift()!;
+    release(victim.threadId);
+    maybeSummarize(app, victim.threadId, 3);
+  }
+}
+
+/** Queue a summary refresh when enough has happened since the last one. */
+export function maybeSummarize(app: App, threadId: string, minNew = 10) {
+  const t = findThread(app, threadId);
+  if (!t) return null;
+  const fresh = threadMessages(app, threadId, { after: t.summaryAt, limit: minNew + 1 }).filter((m) => !m.meta.command);
+  if (fresh.length < minNew) return null;
+  const lane = `summary:${threadId}`;
+  if (runsInLane(app, lane).length) return null;
+  return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId: t.spaceId, userId: t.userId, lane, input: { threadId } });
+}
+
+export function sessionForTurn(app: App, t: Thread, guestSenderId: ReturnType<typeof guestSender>, userId: string, space: string) {
+  // A turn answering a colleague in a group (ownerPresent gated / free) runs with the guest setting.
+  const guestTurn = guestSenderId !== undefined;
+  // Whose agent session this turn continues (person-sessions.ts): never another person's. A colleague
+  // is told apart by their Feishu id; several unidentified askers get no session to come back to.
+  const person = guestTurn ? (guestSenderId ? `guest:${guestSenderId}` : null) : userId;
+  const stored = person ? personSessions(app, t).find((e) => e.person === person) : undefined;
+  // A session made while the person's turns ran in another space (access changed) is not continued.
+  const mine = stored && (!stored.state.space || stored.state.space === space) ? stored : undefined;
+  const maxTurns = app.config.sessions.maxTurns;
+  const who = guestTurn ? "提问的同事" : userId === "owner" ? "本人" : userName(app, userId);
+  return { guestTurn, person, stored, mine, maxTurns, who };
+}
+
+export function sessionKeys(mine: PersonSession | undefined, label: string, userId: string, specified: boolean, approvedStep: boolean) {
+  // Tool tokens are scoped to the sender, so each person gets their own agent session.
+  // A member's own account (agents/accounts.ts) is part of the key: a session never continues under another account.
+  const keyOf = ({ profile: p, cwd }: PreparedRun) => {
+    const use = selectedCredential(p);
+    // A continuation on the confirmed model still belongs to the session opened with its input name.
+    const model = mine?.state.model && mine.state.model === p.model && mine.key.split("|")[0] === p.id ? mine.key.split("|")[3] : p.model;
+    return `${p.id}|${label}|${cwd}|${model ?? ""}|${p.effort ?? ""}${userId === "owner" ? "" : `|${userId}`}${accountTag(p) ? `|${accountTag(p)}` : ""}${use ? `|credential:${use.kind}` : ""}${specified ? "|member-specified" : ""}${approvedStep ? "|item-step" : ""}`;
+  };
+  const liveKey = (selected: PreparedRun) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.backendFull ? "|backend-full" : ""}${selected.acpWritable ? "|write" : ""}`;
+  const cloudKey = (selected: PreparedRun) => ["http", "cloud-cli"].includes(selected.capabilities.omemAccess)
+    ? "|http:" + [selected.capabilities.cloudHttp, ...selected.tools].join(",") : "";
+  return { keyOf, liveKey, cloudKey };
+}

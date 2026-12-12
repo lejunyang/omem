@@ -1,0 +1,157 @@
+import type { App } from "../../../core/app.ts";
+import type { AgentProfile, ReplayAxis } from "../../../core/config.ts";
+import { all, one } from "../../../core/db.ts";
+import { json, truncate } from "../../../core/util.ts";
+import { resolveRunProfile } from "../../../agents/runner.ts";
+import type { ArmCheck } from "./arms.ts";
+import { AXIS_LABEL, VERDICT_LABEL, JUDGE_NOT_CHOSEN, judgeChoice, sameFamily, type AI } from "./questions.ts";
+
+export type ReplayRow = { id: string; task_run_id: string | null; signal: string; task_type: string | null; axis: ReplayAxis; variant: string; as_of: string; base_run_id: string; baseline_run_id: string | null; arm_run_id: string | null; touched: string; checks: string; verdict: string | null; judge: string; cost: string; status: string; at: string; finished_at: string | null };
+
+// ------------------------------------------------------------------ reading the results
+
+export type ReplayView = {
+  id: string; at: string; finishedAt: string | null; status: string; signal: string; axis: string; axisLabel: string; verdict: string | null; verdictLabel: string;
+  taskType: string | null; question: string; reason: string; by: string | null; agree: boolean | null; sameFamily: boolean; baseRunId: string; runId: string | null;
+  checks: { baseline: string[]; variant: string[] }; effects: { id: string; effect: string; targetKind: string; targetId: string | null; note: string; status: string }[];
+};
+
+function toView(app: App, r: ReplayRow): ReplayView {
+  const v = json<{ question?: string; skillName?: string }>(r.variant, {});
+  const j = json<{ reason?: string; by?: string; agree?: boolean; sameFamily?: boolean }>(r.judge, {});
+  const c = json<{ baseline?: ArmCheck; variant?: ArmCheck }>(r.checks, {});
+  const issues = (x?: ArmCheck) => [...(x?.leaks ?? []), ...(x?.problems ?? [])];
+  return {
+    id: r.id, at: r.at, finishedAt: r.finished_at, status: r.status, signal: r.signal, axis: r.axis, axisLabel: `${AXIS_LABEL[r.axis] ?? r.axis}${v.skillName ? `「${v.skillName}」` : ""}`, verdict: r.verdict, verdictLabel: VERDICT_LABEL[r.verdict ?? ""] ?? "进行中",
+    taskType: r.task_type, question: v.question ?? "", reason: j.reason ?? "", by: j.by ?? null, agree: j.agree ?? null, sameFamily: !!j.sameFamily, baseRunId: r.base_run_id, runId: r.task_run_id,
+    checks: { baseline: issues(c.baseline), variant: issues(c.variant) },
+    effects: all<{ id: string; effect: string; target_kind: string; target_id: string | null; note: string; status: string }>(app.db, "select id, effect, target_kind, target_id, note, status from replay_effects where replay_id = ? order by at", r.id).map((e) => ({ id: e.id, effect: e.effect, targetKind: e.target_kind, targetId: e.target_id, note: e.note, status: e.status })),
+  };
+}
+
+export function listReplays(app: App, opts: { limit?: number; since?: string } = {}): ReplayView[] {
+  return all<ReplayRow>(app.db, `select * from replays ${opts.since ? "where at > ?" : ""} order by at desc limit ?`, ...(opts.since ? [opts.since] : []), Math.min(opts.limit ?? 30, 200)).map((r) => toView(app, r));
+}
+
+/** For the settings page, the Agent page and `peer call <id> replays`: is it on, who judges, what happened last. */
+export function replayStatus(app: App) {
+  const judge = judgeChoice(app);
+  const schedule = one<{ enabled: number; cron: string; last_run_at: string | null }>(app.db, "select enabled, cron, last_run_at from schedules where id = 'replay'");
+  let assistant: AgentProfile | null = null;
+  try { assistant = resolveRunProfile(app, { actor: { role: "assistant" } }); } catch {}
+  const since = new Date(Date.now() - 28 * 86400_000).toISOString();
+  const counts = all<{ verdict: string; n: number }>(app.db, "select coalesce(verdict, 'running') verdict, count(*) n from replays where at > ? group by verdict", since);
+  const agree = one<{ n: number; a: number }>(app.db, "select count(*) n, coalesce(sum(json_extract(judge, '$.agree') = 1), 0) a from replays where at > ? and json_extract(judge, '$.by') = 'judge'", since)!;
+  return {
+    enabled: !!schedule?.enabled,
+    cron: schedule?.cron ?? null,
+    lastRunAt: schedule?.last_run_at ?? null,
+    judge: judge.chosen && judge.profile ? { profile: judge.profile.id, model: judge.profile.model ?? null, effort: judge.profile.effort ?? null, error: judge.error ?? null, sameFamilyAsAssistant: !!assistant && sameFamily(app, judge.profile, assistant) } : null,
+    notice: !judge.chosen ? JUDGE_NOT_CHOSEN : judge.error ?? null,
+    last: json<Record<string, unknown> | null>(one<{ value: string }>(app.db, "select value from kv where key = 'replay_last'")?.value, null),
+    max: app.config.replay.max,
+    days28: { verdicts: Object.fromEntries(counts.map((c) => [c.verdict, c.n])), judged: agree.n, agreed: agree.a },
+    pendingEffects: one<{ n: number }>(app.db, "select count(*) n from replay_effects where status = 'pending'")!.n,
+  };
+}
+
+/**
+ * Routing evidence for list_ai_backends: model-axis replays of the last 28 days per model, by task type
+ * and the model it was compared with (wins / ties / losses from that model's side, context peak ratio).
+ * Fewer than 3 comparisons are left out.
+ */
+export function replayModelEvidence(app: App): Map<string, { type: string; vs: string; w: number; t: number; l: number; tokens: number | null }[]> {
+  const since = new Date(Date.now() - 28 * 86400_000).toISOString();
+  const rows = all<{ verdict: string; task_type: string | null; variant: string; cost: string; base_ai: string | null }>(
+    app.db,
+    `select r.verdict, r.task_type, r.variant, r.cost, b.ai base_ai from replays r left join runs b on b.id = r.baseline_run_id
+      where r.at > ? and r.axis in ('A1', 'A2') and r.verdict in ('win', 'loss', 'tie')`,
+    since,
+  );
+  const groups = new Map<string, { key: string; type: string; vs: string; w: number; t: number; l: number; ratios: number[] }>();
+  const add = (model: string, vs: string, type: string, result: "w" | "t" | "l", ratio: number | null) => {
+    const k = `${model}#${type}#${vs}`;
+    const g = groups.get(k) ?? { key: model, type, vs, w: 0, t: 0, l: 0, ratios: [] };
+    g[result]++;
+    if (ratio !== null && Number.isFinite(ratio)) g.ratios.push(ratio);
+    groups.set(k, g);
+  };
+  const label = (a: AI) => `${a.profile}|${a.model ?? ""}`;
+  for (const r of rows) {
+    const variant = json<{ ai?: AI }>(r.variant, {}).ai;
+    const base = json<AI | null>(r.base_ai, null);
+    if (!variant || !base) continue;
+    const cost = json<{ baseline?: { peak?: number }; variant?: { peak?: number } }>(r.cost, {});
+    const ratio = cost.baseline?.peak && cost.variant?.peak ? cost.variant.peak / cost.baseline.peak : null;
+    const type = r.task_type ?? "未标";
+    const vs = (a: AI) => [a.profile, a.model, a.effort].filter(Boolean).join(" · ");
+    add(label(variant), vs(base), type, r.verdict === "win" ? "w" : r.verdict === "loss" ? "l" : "t", ratio);
+    add(label(base), vs(variant), type, r.verdict === "win" ? "l" : r.verdict === "loss" ? "w" : "t", ratio ? 1 / ratio : null);
+  }
+  const out = new Map<string, { type: string; vs: string; w: number; t: number; l: number; tokens: number | null }[]>();
+  for (const g of groups.values()) {
+    if (g.w + g.t + g.l < 3) continue;
+    const tokens = g.ratios.length ? Math.round((g.ratios.reduce((a, b) => a + b, 0) / g.ratios.length) * 100) / 100 : null;
+    out.set(g.key, [...(out.get(g.key) ?? []), { type: g.type, vs: g.vs, w: g.w, t: g.t, l: g.l, tokens }]);
+  }
+  return out;
+}
+
+/**
+ * The “昨晚复盘” section of the 9:30 item digest: one line per replay since the last digest, then the
+ * suggestions waiting for the owner (each with adopt / ignore buttons). Null when no replay ran.
+ */
+export function replayDigest(app: App, since: string): { text: string; effects: { id: string; label: string }[] } | null {
+  const rows = all<ReplayRow>(app.db, "select * from replays where finished_at > ? and status in ('done', 'failed') order by at", since);
+  if (!rows.length) return null;
+  const views = rows.map((r) => toView(app, r));
+  const decided = views.filter((v) => v.verdict && v.verdict !== "failed");
+  const lines = decided.length && decided.every((v) => v.verdict === "tie")
+    ? [`${decided.length} 题都持平${views.length > decided.length ? `（另有 ${views.length - decided.length} 题没跑完）` : ""}`]
+    : views.map((v) => `- 「${truncate(v.question, 40)}」· ${v.axisLabel} · ${v.verdictLabel}${v.reason ? `：${truncate(v.reason, 60)}` : v.checks.baseline.length || v.checks.variant.length ? `：${truncate([...v.checks.baseline.map((x) => `基线 ${x}`), ...v.checks.variant.map((x) => `变体 ${x}`)][0], 60)}` : ""}`);
+  const pending = views.flatMap((v) => v.effects.filter((e) => e.status === "pending").map((e) => ({ id: e.id, label: `${e.targetId ? `${e.targetId}：` : ""}${e.note}` })));
+  const done = views.flatMap((v) => v.effects.filter((e) => e.status === "applied"));
+  return {
+    text: [
+      `**昨晚复盘（${views.length} 题）**`,
+      lines.join("\n"),
+      done.length ? `已自动处理：${done.length} 项（记忆重新复核、帮上忙的计数、页面检查、空间关联候选）` : "",
+      pending.length ? `**需要你决定（${pending.length}）**\n${pending.map((p) => `- ${truncate(p.label, 120)}`).join("\n")}` : "",
+    ].filter(Boolean).join("\n"),
+    effects: pending,
+  };
+}
+
+/** For the dreamer and memory review: how often replays found a memory helpful (it was taken away and the answer got worse). */
+export function helpedCounts(app: App, ids: string[]): Map<string, number> {
+  if (!ids.length) return new Map();
+  return new Map(all<{ target_id: string; n: number }>(app.db, "select target_id, count(*) n from replay_effects where target_kind = 'memory' and effect = 'helped' and target_id in (select value from json_each(?)) group by target_id", JSON.stringify(ids)).map((r) => [r.target_id, r.n]));
+}
+
+/** What the dreamer is told about replays: memories that helped, whether digest-written experience keeps misleading. */
+export function replayDreamText(app: App, memoryIds: string[]) {
+  const since = new Date(Date.now() - 28 * 86400_000).toISOString();
+  const helped = helpedCounts(app, memoryIds);
+  const noise = one<{ n: number }>(app.db, "select count(*) n from replay_effects where effect = 'digest-noise' and at > ?", since)!.n;
+  const parts = [
+    helped.size ? `夜间复盘里帮上过忙的记忆（去掉后答得更差；合并重复时优先保留它们）：${[...helped].map(([id, n]) => `${id}（${n} 次）`).join("、")}` : "",
+    noise >= 2 ? `近 28 天的夜间复盘里，去掉存量整理（digest）写的经验记忆后有 ${noise} 次答得更好：这批经验噪声大，优先归并或撤回重复、空泛的。` : "",
+  ].filter(Boolean);
+  return parts.join("\n\n");
+}
+
+/** What the coach is told about a profile's replays (its runs that were replayed, the last 28 days). */
+export function replayCoachText(app: App, profile: string) {
+  const since = new Date(Date.now() - 28 * 86400_000).toISOString();
+  const rows = all<ReplayRow>(
+    app.db,
+    `select r.* from replays r join runs b on b.id = r.base_run_id where r.at > ? and r.verdict in ('win', 'loss', 'tie') and (${profile === "assistant" ? "b.kind = 'ask'" : "b.kind = 'agent' and json_extract(b.input, '$.spec') = ?"}) order by r.at desc limit 20`,
+    since,
+    ...(profile === "assistant" ? [] : [profile]),
+  );
+  if (!rows.length) return "";
+  return rows.map((r) => {
+    const v = toView(app, r);
+    return `- ${v.id}（${v.taskType ?? "未标题型"}）「${truncate(v.question, 60)}」：${v.axisLabel} → ${v.verdictLabel}${v.reason ? `：${truncate(v.reason, 100)}` : ""}`;
+  }).join("\n");
+}
