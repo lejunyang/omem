@@ -312,9 +312,9 @@ inputs 的键必须与 slots 一致，每个值是该槽的 payload 名。提供
 
 种类、工具和消费者元信息可以先声明。read.injections 只纳入本批能完成绑定的段，不增加 pending/migrated 状态。声明文件可先产出，正式加载必须把注入声明与各槽绑定同批接入。
 
-C0 提供严格的 sealContextBindings。J0 等 F0/S0/H0/L0、M0/K0/W0 与 D0 完成，context-code 先登记本批声明、再加载全部首批绑定，最后调用一次 seal；App/工具入口完成这条链后才可运行注入。未迁移的旧段没有注入声明，不参与 seal，仍沿用原入口。
+C0 提供严格的 sealContextBindings。F0/S0/H0 已提交的是旧契约声明，J0 在 C0 定稿、三份声明分支及 L0/M0/K0/W0/D0 交付后统一迁移声明，再装载首批绑定。context-code 先登记与首批表一致的声明、再加载全部首批绑定，最后调用一次 seal；App/工具入口完成这条链后才可运行注入。后续旧段从首批 read.injections 移除，继续沿用原入口。
 
-seal 检查 slots 非空且不重复、inputs 恰好覆盖声明槽；每个 `(injectionId, slot)` 的 renderer 和引用的 `(predicateId, slot)` 均已绑定且 inputName 一致。environment/cold 强制同步，类型化绑定拒绝异步函数，seal 检查端口 mode 并拒绝同步槽的 async 绑定；缺失、同键重复或不匹配直接报错。host/sync 只重算有效集合，不重新绑定。C0 测已声明槽缺 renderer/predicate 必失败、旧段不在 read.injections 时不参与 seal；J0 从正式入口验证本批登记与绑定一起加载后启动通过。
+seal 检查 slots 非空且不重复、inputs 恰好覆盖声明槽；每个 `(injectionId, slot)` 的 renderer 和引用的 `(predicateId, slot)` 均已绑定且 inputName 一致。声明槽集合与 renderer 绑定槽集合必须相等，绑定到未声明 ID/槽的孤儿 renderer 也失败。environment/cold 强制同步，类型化绑定拒绝异步函数，seal 检查端口 mode 并拒绝同步槽的 async 绑定；缺失、同键重复或不匹配直接报错。host/sync 只重算有效集合，不重新绑定。C0 测已声明槽缺 renderer/predicate 必失败、旧段不在 read.injections 时不参与 seal；J0 从正式入口验证本批登记与绑定一起加载后启动通过。
 
 公共 input 只保留 beneficiary（运行归属）和共享输入，不加缺省“主人”；旧 renderer 的其他输入放在提供方 payload。identity/payer 等第 3 期定稿且有 renderer 使用时再加。writable 同时用于 trimTools 的工具裁剪和 issueToolToken 的写空间限制，继续留在 prepare 的参数/局部状态中，两处传递均保留，不进入 InjectionInput。依据：`src/kernel/agent/run/prepare.ts` 的 `prepareRun`（303 行计算 writable、306 行传给 trimTools、466 行传给 issueToolToken）。
 
@@ -334,10 +334,16 @@ beneficiary 表示交付归属，不能替换旧取数用户。P0 按 `prepareRu
 | workStateBrief → `work.summary` | `context/work/injection.ts`；stamp 和工作页更新条件不变 | `["cold", "turn"]`；普通主人对话、无 item、workState.inject；briefChars=500 | sessions 构造 userId、personalTurn/ownerTurn、resolved.context.item、brief/stamp、canResume/workStateSeen；入口维护 stamp（`sessions.ts:305–312`） |
 | peopleChatsContext → `people.context` | `context/sources/` 内先提取注入部件；共享组合预算继续按原函数分配 | `["task", "cold"]`；reader 可见性、maxChats/maxPeople 不变；默认 2400，入口覆盖 1800/1500/1200 | sessions 和各任务调用方构造 chats/people、reader/userId/guest/scope、heading/lines/maxChars；不从 beneficiary 重建 reader（`sessions.ts:313–320`、`sources/run-context.ts` 的 peopleChatsContext） |
 | focusBlock → `items.focus` 组合 | renderer/纯组合函数在 `context/items/injection.ts`；turn-focus 保留取数编排和旧返回值，入口仍控制首次/hash/20 轮 | `["turn"]`；focus 且 personalTurn；共享 1800 chars，子预算见 1.3 | sessions 传 Focus/userId；turn-focus 将事项/线/阶段/取舍和各提供方的指标/案例/playbook 子段构造为显式 payload，items 只接标题、详情和有序子段文本/预算（`sessions.ts:308`、`turn-focus.ts:40–95`） |
-| case/playbook/仓库经验 → `cases.near`、`cases.playbook`、`repo.lessons` | H0 只声明种类与工具/维护元信息；N18/N14 同批加入注入声明和 task/turn 绑定，再切原入口；第一波沿用旧段 | `["task", "turn"]`；原 context/角色限定、nearCases 6 items、playbook 各入口 chars、review.lessons.max=30 | intake/coding 的原任务入口构造案例命中、playbook/仓库范围、角色与旧预算；提供方类型保留原函数参数，按 1.3 所列调用点接入 |
+| 近似案例 → `cases.near` | J0 移除 H0 的首批注入；N18 同批登记/绑定后切原入口 | `["task", "turn"]`；分诊取 12 后过滤、最多 6，关注最多 6；条件与标题逐入口保留 | task：`loops/mentions/triage.ts` 的 triageMaterial（153、173）；turn：`loops/intake/session.ts` 的 watchedMaterial/directWatchExperience（22、70、102–108）经 `session/sessions.ts:328–331,365–367` 拼入消息；`watch-trial.ts` 的 watchExperience/directExperience（173–205）保留查询与权限 |
+| 经验文件 → `cases.playbook` | J0 移除 H0 的首批注入；N18 同批登记/绑定后切原入口 | `["task", "turn"]`；分诊 2500、处理/会议 3000、关注 4000 chars，不统一入口预算 | task：triageMaterial（`triage.ts:154,174`）、startHandling（`handling.ts:237`）、listenMeetingHead（`listen-meetings.ts:196–204`，由 `adapters/channels/lark/lark-meetings.ts:480` 拼入 task）；turn：watchedMaterial/directWatchExperience（`session.ts:22,69,102–108`）沿同一会话链进入消息 |
+| 仓库经验 → `repo.lessons` | J0 移除 H0 的首批注入；N14 只登记/绑定 task，再切原入口 | `["task"]`；code/review 原范围与 review.lessons.max=30；保持每次构造任务正文时的查询时点 | `loops/coding/code-lessons.ts` 的 lessonsText/previousLessonMaterial（129、147）；`code.ts:463,548,576`、`peer-code.ts:193`、reviewContext（`review/context.ts:146`）、leadTask（`review/review-chain.ts:338`）、runCheck/lookRuling（`branch/code-overlap.ts:113,579`）。这些属于任务正文，现有会话没有 repo.lessons turn 入口 |
 | 材料片段/整理发现/需求 → 只登记读写关系 | 由原入口构造 task 提供，保持行号、引用和标注 | 不重复拷贝一次 task；登记这些直接读取，旧任务正文不换序 | digest/ingest/wiki/coding 等原任务入口传已读材料、发现/需求与行号；登记读写而不二次渲染 task（1.4 对应行） |
 | SPACE.md/related/commands/routing/mesh/current time/common/role | 留内核的固定槽 | 不登记为可关知识；逐字兼容时也纳入输出对比 | prepareRun 保留旧局部变量与 role/spec/replay.roleText，不转为知识端口（`prepare.ts:207–210,411–418,435–437`） |
 | awareness / handoff / wake / sinceLastTurn / sceneGuide | 留会话与运行的控制文本；从知识取来的跟进摘要可按种类绑定 | 不能关案例或事项时删掉“你收到新消息”的运行控制语义 | runner/sessions 保留原控制状态，知识子段单独传给所属端口，控制正文继续原样拼接（1.3 对应行） |
+
+cases.near/playbook 的上述迁移行限定 N18 要替换的独立注入段。其他材料读取保留在所属入口：`src/context/profiles/profile-jobs.ts` 的 reviewTask（175、188）把案例/1500 chars 的经验写进复盘 task；`src/loops/intake/listen-coach.ts` 的 coachTask（94、110）带整理样本和 12000 chars 的已有经验。它们登记读写关系，不因此新增 cases.near 的注入槽。
+
+持续跟进的 `src/loops/situations/prompt.ts` 中 situationPrompt（32–36）在 turn 带 3500 chars 经验，仍归 N16 的组合入口；飞书初筛的 `src/adapters/channels/lark/messages/lark-watch.ts` 中 prefilterBatch（281–282）带 4000 chars 经验和回复决定，交第 5 期保持原调用。N18 不编辑这两个入口，不借首批 seal 扩大跨模块交办范围。
 
 首批声明与绑定逐项归属如下；J0 以这一表为完整加载集合。表 2.2 的后续迁移目标不会自动进入 read.injections。focus 专有子段使用独立 ID，避免把尚未绑定的 cases.near/playbook 登记进首批。
 
@@ -350,13 +356,29 @@ beneficiary 表示交付归属，不能替换旧取数用户。P0 按 `prepareRu
 | H0 skills | `skills.mounted`、`skills.index`、`skills.personal` environment；`skills.suggest` task/turn | K0：`context/skills/injection.ts` |
 | H0 agents | `agents.index` environment | K0：新 `kernel/agent/prompt/injection.ts`，调用原 agentIndex |
 | H0 cases | `cases.focus` turn，group=focus | W0：`loops/intake/focus-injection.ts`；只供 items.focus 组合，保留关注文字/经验路径同一块的 200 chars 预算 |
-| H0 后续种类 | `cases.near`、`cases.playbook`、`repo.lessons` 不写入首批 read.injections；对应种类的工具/维护元信息保留，消费者由 L0 声明 | N18 负责前两段，N14 负责 repo.lessons；各自同批登记/绑定 task 和 turn，并接原入口 |
+| H0 后续种类 | `cases.near`、`cases.playbook`、`repo.lessons` 不写入首批 read.injections；对应种类的工具/维护元信息保留，消费者由 L0 声明 | N18 同批登记/绑定 cases.near、cases.playbook 的 task/turn；N14 同批登记/绑定 repo.lessons 的 task；各自接原入口 |
+
+分支改写由 J0 统一完成，下表是已有产物到首批清单的交接差异。F0/S0/H0 保留为旧契约产物，不把它们当成已符合首批表的声明。J0 只改声明形状、注入集合和相关声明断言；M0/K0/W0 分别提供绑定与专有输入，业务取数留在原层。
+
+| 已有分支 / 提交与出处 | J0 改写后的首批声明 |
+| --- | --- |
+| `feat/context-facts@e1a8d0d89`，`src/context/memory/context.ts` 的 contextDeclarations（12、21–30） | memory.lessons 改为 slots=[environment] 加 inputs；两条 memory.passive 合为一个逻辑 ID，slots=[task,turn]，inputs 分别对应 M0 的逐槽 payload |
+| 同分支，`src/context/sources/context.ts` 的 contextDeclarations（12、48–56） | 删除 sources.task 注入，保留材料的直接读取关系与原任务正文；两条 people.context 合为一个逻辑 ID，slots=[task,cold] 加 W0 的逐槽 inputs |
+| 同分支，`src/context/metrics/context.ts` 的 contextDeclarations（19–20） | metrics 的空 injections 补 metrics.focus，slots=[turn]、group=focus，加 W0 的 inputs；只由原焦点组合调用，不在消息中再追加一份 |
+| `feat/context-state@69ebb40b9`，`src/context/work/context.ts` 的 contextDeclarations（14–15） | 两条 work.summary 合为一个逻辑 ID，slots=[cold,turn] 加 W0 的逐槽 inputs；原 stamp、条件与预算保留 |
+| 同分支，`src/context/items/context.ts` 的 contextDeclarations（14–23） | items.focus 改为 slots=[turn] 加 W0 的 inputs，保留 focus 共享预算与组合职责 |
+| `feat/context-guides@aa3964d44`，`src/context/skills/context.ts` 的 contextDeclarations（16–26） | skills.mounted/index/personal 各改 slots=[environment] 加 inputs；skills.suggest 补 turn，单个 ID 的 slots=[task,turn] 加 K0 的逐槽 inputs |
+| 同分支，`src/kernel/agent/prompt/context.ts` 的 contextDeclarations（16–20） | agents.index 改 slots=[environment] 加 K0 的 inputs；主助手、无 spec 和目录条件保留 |
+| 同分支，`src/loops/intake/context.ts` 的 contextDeclarations（13–24） | 删除 cases.near/cases.playbook 的首批注入，保留 cases 种类、工具与维护元信息；补 cases.focus，slots=[turn]、group=focus，加 W0 的 inputs |
+| 同分支，`src/loops/coding/context.ts` 的 contextDeclarations（12–16） | 删除 repo.lessons 的首批注入，保留 repo-lessons 种类、工具与维护元信息；N14 后续只恢复 task 声明与绑定 |
+
+这三个提交是本表核对的版本；旧 `feat/context-state@d7db8c194` 之后的补交仍保留上述单槽声明。开工时按实际交付提交复核全量声明，只有首批表列出的 ID/槽可以进入首批 read.injections；没有注入的种类保持空数组。输入名按提供方实际绑定逐槽填齐。C0 保留逻辑 ID 重复失败、孤儿绑定失败和严格 seal，不加旧 slot/重复 ID 兼容，也不加 pending 状态。
 
 K0 对 agents.index 的 predicate 保留 roleName=assistant、无 spec、有 agentUse 的原条件，renderer 只调用原 agentIndex。prepare 的顺序、标题和空段处理由 P0 原样接入；不搬档案加载、目录读取或身份判断。agentIndex 已是导出的格式函数，若要补纯函数导出也仅由 K0 编辑 specs.ts。
 
 依据：`src/kernel/agent/run/prepare.ts:403–405,435–437`、`src/kernel/agent/prompt/specs.ts` 的 agentIndex（581–585）。
 
-各槽的 inputs 名字由对应提供方定义，如 memory.passive 的 task/turn 分别用 PassiveTaskInput/PassiveTurnInput。budget 声明点名现有设置，入口覆盖值、条件和输出标题随该槽 payload 保留；不为共用 ID 统一两槽预算。以下逐槽对照纳入 P0，案例/仓库经验两槽随 N18/N14 验证。
+各槽的 inputs 名字由对应提供方定义，如 memory.passive 的 task/turn 分别用 PassiveTaskInput/PassiveTurnInput。budget 声明点名现有设置，入口覆盖值、条件和输出标题随该槽 payload 保留；不为共用 ID 统一两槽预算。以下首批逐槽对照纳入 P0；案例的 task/turn 随 N18 验证，仓库经验的 task 随 N14 验证。
 
 | 逻辑 ID | 每个槽必须保留的差异与旧入口依据 |
 | --- | --- |
@@ -364,7 +386,9 @@ K0 对 agents.index 的 predicate 保留 roleName=assistant、无 spec、有 age
 | `skills.suggest` | task 用 taskSkillHints/taskWithHints；turn 用 skillsForTurn/recalledForTurn。保留“这次任务”/默认消息标题、各自 read_skill/withTools 条件、limit=4、120 chars、向量 readiness 和 told/seen；`run/prepare.ts:561–570`、`session/recall.ts:15–28,47–48` |
 | `work.summary` | cold 经 ownerCold/coldContext；turn 只在 briefNew 时重发并使用原“会话开始后重新整理过”标题。两槽沿用 briefChars=500、ownerTurn/无 item/inject、withTools 文本与 stamp/canResume 条件；`session/sessions.ts:305–312,342,367–368` |
 | `people.context` | task 保留各 jobs/整理/分诊入口的 reader、标题和预算；cold 保留 chatId/groupReader 与 1800 chars。默认 2400、各入口 1800/1500/1200、maxChats/maxPeople 原样传入，成员可见范围逐槽核对；`kernel/agent/jobs.ts:547–550`、`session/sessions.ts:313–320`、`context/sources/run-context.ts:30–44` |
-| `cases.near`、`cases.playbook`、`repo.lessons` | task/turn 分别保留原入口的范围、角色、标题和预算；N18/N14 同提交登记两槽并绑定，在旧入口逐字对照后切换。调用点与预算见 1.3；不提前纳入 P0 |
+| `cases.near` | N18 分别验证 task 的分诊过滤/6 条上限，以及 turn 的关注批量与直接 @ 输入、guest/可见空间条件；沿表 2.2 的真实调用点保留标题和去重，声明/绑定同提交接入后逐字对照 |
+| `cases.playbook` | N18 分别验证 task 的分诊 2500、处理/会议 3000，以及 turn 的关注批量/直接 @ 4000 chars；只替换各原调用点，不根据 cases.near 的槽推导遗漏入口；声明/绑定同提交接入后逐字对照 |
+| `repo.lessons` | N14 只验证 task：编码、冲突、远程工作区、评审/复看正文保留仓库范围、30 条上限与查询时点；任务续轮仍算 task，不新增 turn 绑定。声明/绑定同提交接入后逐字对照，出处见表 2.2 |
 
 M0 保留 lessons.ts 的实现，prepare/runner 继续调用 standingLessons/lessonsOfTask，结果作为 told 传给 memory 的 renderer。RunView 经原 replay.view 输入留在 kernel 查询侧；专有输入需要其类型时从 kernel 的 ReplayArm 引用，不从 context 直接引入 loops/improve。renderer 沿用 LessonSet.text/ids/recallNote，不重新应用回放过滤或查询。依据：`lessons.ts:12,23–43,80–147`、`prepare.ts:386–389`、`runner.ts:288`。
 
@@ -378,7 +402,7 @@ focus 的跨层接缝由 W0 闭合：items 的纯组合输入只有标题、详�
 | 指标 | 新 `context/metrics/focus-injection.ts` 提取 flaggedOnLine 查询/格式化并绑定提供方子段；turn-focus 显式传已过滤的 ids/spaces | 指标文本，预算 235；查询/七点基线/最多 3 项不变（`turn-focus.ts:18–37,78`） |
 | 关注案例、playbook 路径与材料引用 | 新 `loops/intake/focus-injection.ts` 保留 playbookPath 和原 sources 查询/可见性判定，绑定提供方子段；turn-focus 传 listen、item.spaceId、已算好的 spaces | 关注文本、playbook 路径/材料引用，预算 200；items 只组合文本（`turn-focus.ts:81–88`、`intake/listen-cases.ts` 的 playbookPath） |
 
-子段按 §2.2 的提供方绑定机制接入；metrics.focus 与 cases.focus 的 turn 声明及条件分别由 F0/H0 提供，J0 加载 W0 产出的绑定后 seal。子段标为 focus 组合成员，只由原组合入口调用一次，不再独立追加到 message。turn-focus 在原调用位置取子段，不让 items 再调用上层取数。
+子段按 §2.2 的提供方绑定机制接入；J0 在 F0/H0 的已有声明中分别补 metrics.focus 与 cases.focus 的 turn 槽、条件和 inputs，再加载 W0 产出的绑定后 seal。子段标为 focus 组合成员，只由原组合入口调用一次，不再独立追加到 message。turn-focus 在原调用位置取子段，不让 items 再调用上层取数。
 
 W0 的 layers 验收比较 context→loops 各边与原基线，不能用已有 items→intake 的存量边抵销新增引用；`scripts/structure-layers.ts` 的 allowed（114–122）只允许 context 引入 kernel/context。
 
@@ -519,8 +543,8 @@ channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少�
 | 波次 | 可以并行的组 | 前置条件 |
 | --- | --- | --- |
 | 1a，现在可开工 | C0 增量补多槽/inputName/seal；G0 沿用已落地回执 | 两者不改同一文件，也不调用对方的新 API；P0 在第 3/5 期合入后的基线重采 |
-| 1b，声明 | F0 事实；S0 状态；H0 指南；L0 消费者矩阵 | C0；每组只登记自己的目录，字段均从 1.1–1.4 抄核，不改行为 |
-| 1c，生成与守卫 | V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能与档案目录 renderer；W0 工作/人物/焦点 renderer；J0 最后装载并 seal | 声明组；V0 只读生产文件；renderer 文件独占，J0 等首批每个 (ID,slot) 的绑定产出；cases.near/playbook 与 repo.lessons 未登记注入 |
+| 1b，声明 | F0 事实；S0 状态；H0 指南的旧契约产物已提交；L0 消费者矩阵 | C0；三份已有声明按 §2.2 交接清单移交 J0，不重做分支历史；L0 只登记消费者 |
+| 1c，生成与守卫 | V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能与档案目录 renderer；W0 工作/人物/焦点 renderer；J0 统一迁移声明、装载并 seal | C0 定稿及三份声明分支；提供方按首批目标产出绑定，J0 等 L0/M0/K0/W0/D0 后迁移，不提前 seal；cases.near/playbook 与 repo.lessons 从首批注入移除 |
 | 1d，入口切换 | P0 运行/会话入口；E0 旧登记接管兼容 | P0 只切首批已声明且已绑定段，等 G0/J0/M0/K0/W0；E0 与 P0 文件不重叠，可以并行 |
 | 2a，专项 | X0 跨环节端口；N1 学习；N2 洞察；N5 评测/回放；N3 研究、N4 方案等 X0 后并行 | 第一波通过；R1 统一集成这批共享登记 |
 | 2b，知识 | N6 页面、N7 记忆、N8 技能、N9 指标/口径、N10 事项/线/需求、N11 工作、N12 档案统计；A0 有效集合、B0 共享读写边界、R2 集成 | 2a 稳定，主体期相关归属收尾；B0 等 A0/N6–N10，R2 等 B0 与各 N 项 |
@@ -539,13 +563,13 @@ channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少�
 
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
-| C0 / 400–650 | 定 ContextDeclaration/ConsumerDeclaration、泛型注入/predicate 端口和无依赖登记表；增量修改现有 `kernel/modules/context-types.ts`、`context-registry.ts`，`manifest.ts` 的 context/consumers/adopts 字段；提供 sealContextBindings；`test/kernel/modules/context-registry.test.ts` 的增量用例 | 不改 host/sync 行为、App、prepare、任何领域代码或开关 | 假提供方登记、重复 ID、未知硬依赖、成环、共享种类；共享读工具聚合两种类；slots 非空/不重复、inputs 精确覆盖、逻辑 ID 重复失败；同 ID 不同槽合法、同 (ID,slot) 重复失败；声明先登记/后逐槽绑定/seal，任一已声明槽缺 renderer/所引用 predicate、inputName/同步槽不匹配失败；未纳入 read.injections 的旧段不参与 seal；原 module-routes/module-roles/module-config 通过；无前置 |
+| C0 / 400–650 | 定 ContextDeclaration/ConsumerDeclaration、泛型注入/predicate 端口和无依赖登记表；增量修改现有 `kernel/modules/context-types.ts`、`context-registry.ts`，`manifest.ts` 的 context/consumers/adopts 字段；提供 sealContextBindings；`test/kernel/modules/context-registry.test.ts` 的增量用例 | 不改 host/sync 行为、App、prepare、任何领域代码或开关 | 假提供方登记、重复 ID、未知硬依赖、成环、共享种类；共享读工具聚合两种类；slots 非空/不重复、inputs 精确覆盖、逻辑 ID 重复失败；同 ID 不同槽合法、同 (ID,slot) 重复失败；声明先登记/后逐槽绑定/seal，任一已声明槽缺 renderer/所引用 predicate、inputName/同步槽不匹配失败；未声明 ID/槽的孤儿 renderer 失败；未纳入 read.injections 的旧段不参与 seal；原 module-routes/module-roles/module-config 通过；无前置 |
 | G0 / 350–750 | 保留从旧入口生成 system/message fixtures 的函数与 ACP 回执；新 `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures，记录初始提交供 P0 重采 | 不改生产文件、prompt-budget、角色正文，不把旧基准用新算法重算 | 先验证旧入口；逐个覆盖 2.2 状态分支，点名 spec/replay、成员/board/shadow、passive recall 的预计算与去重、focus 子段与 hash；生成函数可在 P0 重跑。原 prompt-budget/instructions/threads 通过；无前置 |
-| F0 / 350–650 | 材料/聊天/人物、页面、记忆、口径/指标声明；read.injections 只含 memory.lessons/passive、people.context、metrics.focus，绑定分别由 M0/W0 提供；新 `context/{sources,wiki,memory,metrics}/context.ts`，`context/search/context.ts` 登记核心检索支撑及维护元信息 | 不改存储/索引、tools、jobs、main、app/context-list | 声明形状、存储与工具归属测试 `test/context/context-facts.test.ts`；现有 `context/wiki`、`context/memory/passive-recall.test.ts`、`context/metrics/metrics.test.ts` 不改就过；依赖 C0 |
-| S0 / 300–650 | 事项/线/需求、工作近况、流程及核心待决声明；read.injections 只含 work.summary/items.focus，绑定由 W0 提供；新 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` | 不改创建运行、身份/设置、固定个人页、流程状态机 | `test/context/context-state.test.ts` 检查同表分类与必需边；原 requirements、read-item-timeline、work-state、flows 测试通过；依赖 C0 |
-| H0 / 300–650 | 技能、档案/统计、案例、仓库经验声明；首批注入只含 skills.*、agents.index 和 cases.focus，由 K0/W0 绑定；cases.near/playbook、repo.lessons 仅种类/工具/维护元信息，注入延后 N18/N14；新 `context/{skills,profiles}/context.ts`、`loops/intake/context.ts`、`loops/coding/context.ts`、`kernel/agent/prompt/context.ts` | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表 | `test/context/context-guides.test.ts`，原 profiles、skill-suggest、编码经验相关测试通过；依赖 C0 |
+| F0 / 350–650，已有旧契约产物 | 保留 `feat/context-facts@e1a8d0d89` 的事实声明；J0 按 §2.2 分支改写表合并 memory.passive/people.context 的多槽与 inputs，删除 sources.task、补 metrics.focus；memory.lessons 也改为 slots+inputs。`context/{sources,wiki,memory,metrics}/context.ts`、`context/search/context.ts` 的存储/工具元信息保留，绑定由 M0/W0 提供 | 不改存储/索引、tools、jobs、main、app/context-list；移交后本组不再编辑 J0 的声明文件 | 原声明形状/存储/工具测试 `test/context/context-facts.test.ts` 的旧注入断言由 J0 迁移；现有 `context/wiki`、`context/memory/passive-recall.test.ts`、`context/metrics/metrics.test.ts` 不改就过；旧产物已提交，新契约由 J0 集成验证 |
+| S0 / 300–650，已有旧契约产物 | 保留 `feat/context-state@69ebb40b9` 的状态声明；J0 按 §2.2 分支改写表合并 work.summary 的多槽与 inputs，items.focus 改为 slots+inputs；已有 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` 保留；绑定由 W0 提供 | 不改创建运行、身份/设置、固定个人页、流程状态机；移交后本组不再编辑 J0 的声明文件 | `test/context/context-state.test.ts` 的旧注入断言由 J0 迁移，同表分类与必需边断言保留；原 requirements、read-item-timeline、work-state、flows 不改就过；旧产物已提交，新契约由 J0 集成验证 |
+| H0 / 300–650，已有旧契约产物 | 保留 `feat/context-guides@aa3964d44` 的指南声明；J0 按 §2.2 分支改写表补齐 skills.suggest turn、全部首批 slots+inputs，移除 cases.near/playbook、repo.lessons 首批注入并补 cases.focus；已有 `context/{skills,profiles}/context.ts`、`loops/{intake,coding}/context.ts`、`kernel/agent/prompt/context.ts` 保留；K0/W0 提供首批绑定，旧段由 N18/N14 后续同批登记/绑定 | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表；移交后本组不再编辑 J0 的声明文件 | `test/context/context-guides.test.ts` 的旧注入断言由 J0 迁移；原 profiles、skill-suggest、编码经验相关测试不改就过；旧产物已提交，新契约由 J0 集成验证 |
 | L0 / 400–750 | 1.4 的 15 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts；明确包含 `loops/uidesign/consumers.ts`、`loops/mocks/consumers.ts`，各自 `module.ts` 只加 consumers 声明引入与字段 | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件，不改两个模块的其他清单内容 | `test/structure/context-consumers.test.ts` 只测声明形状与矩阵覆盖，uidesign/mocks 的 manifest 各含自己的 consumers，未列入 coreConsumers；实际 registry 登记次数由 J0 验证；原 role-groups/tool-help/module-roles/module-off 通过；依赖 C0 |
-| J0 / 300–550 | 静态组装声明与绑定入口；新 `app/context-list.ts` 引入 moduleList，展平 manifest.context/consumers 与核心声明，唯一登记；新 context-code 由 module-code 引入，先加载声明，再加载 M0/K0（含 prompt/injection）/W0 首批绑定，最后严格逐槽 seal | 不改 registry、host/sync、prepare/session、模块开关、业务取数；不让清单加载实现，不新增 kernel→app 引入 | 新 context-loading 在独立进程分别加载 registry/module-list/module-code，并经 App.open/工具正式入口验证核心声明、seal、uidesign/mocks 的消费者 ID 在 registry 恰好各出现一次；重复加载/同步不增加登记，关闭后声明仍在；首批每个声明槽有 renderer/引用 predicate，缺任何一个必失败；未登记的旧案例/经验不参与 seal、仍从原入口输出；登记与绑定同批加载后 App.open 启动通过；inputName 不匹配或同步槽异步绑定失败；原 esm/module-code-boundaries/layers 通过；依赖 C0/F0/S0/H0/L0/M0/K0/W0/D0 |
+| J0 / 550–800，超限按下文拆 Jm | 唯一集成责任人：先按 §2.2 改写已有 `src/context/memory/context.ts`、`src/context/sources/context.ts`、`src/context/metrics/context.ts`、`src/context/work/context.ts`、`src/context/items/context.ts`、`src/context/skills/context.ts`、`src/kernel/agent/prompt/context.ts`、`src/loops/intake/context.ts`、`src/loops/coding/context.ts`；只迁移形状/注入集合。同步 `test/context/context-{facts,state,guides}.test.ts` 的契约断言；新 `src/app/context-list.ts` 唯一登记，`src/app/context-code.ts` 由 `src/app/module-code.ts` 引入，加载提供方绑定后严格逐槽 seal | 不改 registry、host/sync、prepare/session、模块开关、业务取数；不实现 M0/K0/W0 的 renderer；不让清单加载实现，不新增 kernel→app 引入 | 先核对三份分支声明与首批表逐项一致，再测声明槽=绑定槽、孤儿 renderer/重复逻辑 ID 失败、inputs/predicate/inputName 与同步槽；新 `test/kernel/modules/context-loading.test.ts` 独立进程加载 registry/module-list/module-code，再经 App.open/工具正式入口验证 seal、uidesign/mocks 消费者各一次；重复加载/同步不增登记，关闭后声明仍在，旧案例/经验继续输出；原 esm/module-code-boundaries/layers 及三个提供方声明测试通过；依赖 C0 定稿、F0/S0/H0 实际交付分支、L0/M0/K0/W0/D0，完成后交 P0 作同提交逐字对照 |
 | V0 / 450–800 | 静态读写扫描与守卫；按 read.tools/write.tools 聚合映射检查消费者覆盖；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、共享读工具缺一个种类声明、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
 | D0 / 300–550 | 旧工具/场景注释转 Condition，按 (predicateId,slot) 使用绑定判定；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准，不另加 matches 通路 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable；无 predicate、两槽不同 payload 的绑定 true/false、静态条件 false 不调用 predicate/renderer、缺当前槽 predicate 拒绝；G0 字节一致；依赖 C0/F0/S0/H0 |
 | M0 / 350–700 | 新 `context/memory/injection.ts` 按 (ID,slot) 绑定 LessonSet 的 environment 和 passive 的 task/turn render 与专有 predicate，相关绑定测试；`kernel/agent/run/lessons.ts` 保留查询/回放实现，只允许必要的输入/结果类型导出 | 不改 prepare/runner/sessions、memory SQL/quality/review、排序阈值；不搬 asOfContent/memoryWhere 或直接引入 loops/improve；不做重导出适配 | 逐槽 inputName/类型匹配、task/turn 不串 predicate；G0 的普通/spec/replay、预计算记忆及 passive 两槽标题/条件字节基准，原 passive-recall/prompt-budget 通过；layers 不新增 context→loops 边；依赖 C0/F0/G0；不与主体期 lessons 同批合并 |
@@ -553,6 +577,14 @@ channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少�
 | W0 / 350–750 | work.summary cold/turn、people.context task/cold 独立绑定与 items 焦点组合；新 `context/{work,sources,items}/injection.ts`、`context/metrics/focus-injection.ts`、`loops/intake/focus-injection.ts` 及绑定测试；改 `kernel/agent/session/turn-focus.ts` 保留编排、传子段 payload 和旧返回形状 | 不改 sessions、声明文件、work-state 存储、人物权限、阶段算法；不把 playbookPath/flows/intake 导入 context，不平摊 focus 预算 | 原 work-state/`test/threads.test.ts` 不改就过；G0 的 work cold/turn、people task/cold 各自条件/预算和标题，focus 全子段、hash/blocks/stamp/成员字节对照；layers 不新增 context:*>loops:* 边；依赖 C0/S0/F0/H0/G0；主体稳定后切入口 |
 | P0 / 450–800 | 第 3/5 期合入后先重采 G0 同提交基准，再按表 2.2 的首批集合构造显式专有 payload、只切换已经声明且逐槽绑定的段；不切 cases.near/playbook、repo.lessons；`kernel/agent/run/{prepare,runner}.ts`、`session/{sessions,recall}.ts`，新 context-entrypoints 测试 | 不改 G0 生成函数或用新 renderer 写期望；保留未登记案例/经验旧入口；不改主体三个人、取数 userId/own/recall.userId、工具裁剪、会话重用、渠道、旧模板/角色；不碰 renderer | 按当前 slot 筛选/构造输入，spec/replay、成员/board/shadow、focus 与同基线旧输出逐字相同；passive task/turn 的“这次任务”/“这条消息”、skills.suggest 两槽、work cold/turn、people task/cold 的条件/文本/实际预算逐槽对照；agents.index 及未迁移案例/经验原文均保留，专有字段真实从入口传入；原 prompt-budget/instructions/threads/passive-recall/skill-suggest/prompt-log 通过；依赖 G0/J0/renderers/V0/D0、第 3/5 期稳定 |
 | E0 / 400–750 | 接管旧角色/运行/定时名；`agent/role-catalog.ts`、`runs/{handlers,scheduler}.ts` 实现 C0 的 adopts；新 `test/kernel/module-adopts.test.ts` | 不改 manifest、run-kinds 值、不改历史数据/配置、asks recipients、main/jobs 业务函数 | 原名/顺序/upkeep/DEFAULTS 缺省不变，关闭不落回 core、重开原记录恢复、双接管失败；原 module-roles/module-off/module-config、role-groups 通过；依赖 C0，P0 可并行 |
+
+J0 的声明文件清单与 §2.2 的分支改写表一一对应。三份声明分支交付后，这九份已有 context.ts 和三个新声明测试的注入契约断言全部移交 J0；同波 F0/S0/H0、L0/M0/K0/W0/D0 不再编辑它们。提供方用首批目标契约的独立用例交绑定，J0 将改写后的声明与绑定一起接入，全量检查在这一完整集合上运行。三个声明测试只更新本期新增的契约断言，已有业务测试不改断言。
+
+J0 先比对分支声明与首批 ID/槽/inputs 清单，再校验声明槽和绑定槽完全相等，随后经 App.open 与工具正式入口验加载。P0 在第 3/5 期合入后的同一候选提交中重采旧输出，与新入口逐字比较；沿用 G0 的旧生成函数，比较覆盖未迁移旧段。J0 的启动回执和 P0 的逐字回执共同完成首批集成验收，J0 不依赖 P0，也不提前接 seal。
+
+若开工核算声明迁移加组装超过 800 行，先串行拆 **Jm 声明迁移（300–500 行）**。Jm 只拥有 J0 行列出的九份 context.ts 和 `test/context/context-{facts,state,guides}.test.ts`，验收首批集合、逐槽 inputs、去重与后续旧段移除，依赖 C0 定稿、三份声明分支及 M0/K0/W0 的输入契约。Jm 不改 app、绑定实现或业务算法，不单独接正式加载与 seal。
+
+采用 Jm 时，J0 回到 300–550 行，只动 `src/app/context-list.ts`、`src/app/context-code.ts`、`src/app/module-code.ts` 和 `test/kernel/modules/context-loading.test.ts`，依赖 Jm 及 L0/M0/K0/W0/D0。Jm 提交后才轮到 J0，热点表中九份声明和三个声明测试的所有权相应全部转给 Jm，J0 不再编辑；完整集合与正式入口验收仍归 J0。这一交接同时落实 T24/T28 的已定选择，不再另开兼容方案。
 
 第一波完成时新增的开关仍不对用户开放，登记的 kind/consumer 默认全部有效。既有 modules.disabled 对设计/Mock 的行为照常；新增声明不能让原来关着的模块变开。未迁移段没有注入声明，继续走原入口；已声明段的每个槽必须完成绑定。P0 按段替换原调用，同一段只拼一次；第一波不接管案例/经验的独立旧入口。
 
@@ -588,11 +620,11 @@ X0 使用实际存在的 `loops/flows/definitions.ts`、`objects.ts`、`plugins/
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
 | N13 flows / 450–800 | 流程定义、阶段工具/角色/运行、监听和 X0 端口归入模块 | 不改状态机/旧定义/三个人、studies/designs/coding | 原 flows/flows、flow-gates、flow-person、flow-reconcile；新 module-flows-off，数据和已失效卡保留、不执行阶段；依赖 X0/N10/E0 |
-| N14 coding / 500–800 | 编码工具/角色/任务/CI/工作区入口登记，经验提供方与接口；在 `loops/coding/context.ts` 加 repo.lessons task/turn 声明，新 `loops/coding/injection.ts` 绑定两槽；同提交只替换 `loops/coding/{code,peer-code}.ts`、`review/context.ts`、`branch/code-overlap.ts` 中的原经验输出调用 | 不改交办循环/回退/评审、flow 实现、全局权限与路由 | 旧编码/评审/任务测试原样通过；新 module-coding-off，无工作区/CI/续轮，读材料/需求仍可；repo.lessons 声明/两槽绑定一起加载后 seal 通过，按原入口同基线逐字比较后切换，条件/预算不变；依赖 X0/E0、第 3 期运行身份稳定 |
+| N14 coding / 500–800 | 编码工具/角色/任务/CI/工作区入口登记，经验提供方与接口；在 `loops/coding/context.ts` 加 repo.lessons 的 slots=[task]/inputs 声明，新 `loops/coding/injection.ts` 只绑定 task；同提交只替换 `loops/coding/{code,peer-code}.ts`、`review/{context,review-chain}.ts`、`branch/code-overlap.ts` 中的原经验输出调用 | 不改交办循环/回退/评审、flow 实现、全局权限与路由；不新增 repo.lessons turn 入口 | 旧编码/评审/任务测试原样通过；新 module-coding-off，无工作区/CI/续轮，读材料/需求仍可；repo.lessons task 声明/绑定一起加载后 seal 通过，原编码/冲突/远程工作区/评审/复看任务同基线逐字比较后切换，条件/预算不变；依赖 X0/E0、第 3 期运行身份稳定 |
 | N15 rules / 400–750 | 业务规则工具/任务/快速轮询与事件注册 | 不改安全操作规则、身份换人、渠道适配 | 原规则与 acting 测试；新 module-rules-off 停业务触发，命令/HTTP 审批仍生效；依赖第 5 期、A0 |
 | N16 situations / 350–700 | 跟进会话认领、状态、任务、loop 与注入 | 不改 chat 引擎、成员同意逻辑、渠道 | 原 situations 测试；新 module-situations-off 不再认领消息/续轮，对话继续；依赖第 3/5 期、A0 |
 | N17 mentions / 350–700 | 分诊/处理/结果与送达登记 | 不改渠道协议、代发授权、身份；triage.ts/handling.ts 的注入调用归 N18，本项不编辑这两个文件 | 原 mentions 测试；新 module-mentions-off 无代答/草稿/新案例，消息由普通入口处理；依赖第 3/5 期 |
-| N18 intake / 450–800 | 关注/旁听/案例维护与工具/触发，独占本目录；在 `loops/intake/context.ts` 加 cases.near/playbook task/turn 声明，新 `loops/intake/injection.ts` 绑定两槽；同提交只替换 `loops/intake/{watch-trial,session,listen-meetings}.ts` 和 `loops/mentions/{triage,handling}.ts` 中的原案例/经验文本调用 | 不关 sources 手动导入、metric 提供方、不改渠道 | 原 `test/loops/intake/`；新 module-intake-off 停关注/案例维护，材料导入继续；cases.near/playbook 声明/各槽绑定一起加载后 seal 通过，原入口同基线字节对照，focus 专有 ID 不重复登记；依赖第 5 期/N9 |
+| N18 intake / 450–800 | 关注/旁听/案例维护与工具/触发，独占本目录；按 §2.2 的真实调用清单分别加 cases.near 的 task/turn、cases.playbook 的 task/turn 与逐槽 inputs，新 `loops/intake/injection.ts` 逐槽绑定；同提交只替换 `loops/intake/{watch-trial,session,listen-meetings}.ts` 和 `loops/mentions/{triage,handling}.ts` 中的原案例/经验文本调用 | 不关 sources 手动导入、metric 提供方、不改渠道；不从一个案例 ID 的槽推导另一个 ID 的调用集合 | 原 `test/loops/intake/`；新 module-intake-off 停关注/案例维护，材料导入继续；分别验分诊案例过滤、处理/会议 playbook、关注批量与直接 @ 的两段文本和预算；声明/各槽绑定一起加载后 seal 通过，真实入口同基线字节对照，focus 专有 ID 不重复登记；依赖第 5 期/N9 |
 | N19 supervise / 350–750 | 简报/周报/长任务跟进独立消费者和工具/运行登记 | 不整体关闭复合 heartbeat；不改编码/研究 | 原 `test/loops/supervise/` 的长任务测试；周报的独立旧测试没查到，新增 weekly-report-module 验证原文本与定时接入；新 module-supervise-off 无长任务/周报，已启用种类维护仍运行；依赖 N13/N14、R2 |
 | R3 / 500–800 | 集成 N13–N19，清除其启动、任务、路由、权限、分组与 pull 的旧登记 | 不改上述目录、消息协议、身份或 UI | 原 module-off/ESM 与各目录旧测试；完整有效集合能仅开材料/页面/记忆；依赖 N 项、第 5 期 |
 
@@ -602,7 +634,7 @@ N18/N14 分别拥有后续注入的声明、绑定和原入口替换，原条件
 
 N18 是“只改本目录”的一处明确范围例外：mentions 的两个文件只替换注入调用，使用内核绑定端口，不直接引入 intake/injection.ts；这两份文件只归 N18。原参数形状留在调用方或下层边界，不借迁移增加环节间直接依赖。
 
-R3 独占 app/context-code.ts 的加载登记，把已验证的后续声明与绑定一起接入后再 seal。N 项用包含声明/绑定的独立进程从原任务/会话入口比对旧输出，R3 重跑正式加载回归。repo.lessons 原调用依据：`src/loops/coding/code.ts:463,548,576`、`peer-code.ts:193`、`review/context.ts:146`、`branch/code-overlap.ts:113`。
+R3 独占 app/context-code.ts 的加载登记，把已验证的后续声明与绑定一起接入后再 seal。N18 从原 task/turn 入口逐项对照，N14 从原 task 入口对照，R3 重跑正式加载回归。repo.lessons 原调用依据：`src/loops/coding/code.ts:463,548,576`、`peer-code.ts:193`、reviewContext（`review/context.ts:146`）、leadTask（`review/review-chain.ts:338`）、runCheck/lookRuling（`branch/code-overlap.ts:113,579`）。
 
 ### 3.4 最后一波：网页、预设与启动验收
 
@@ -629,13 +661,15 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `kernel/modules/{host,sync,context-registry}.ts` | C0 只拥有 registry，host/sync 不改 | A0 | 数据目录同步维持单入口，避免第 3 期配置范围变化期间切换 |
 | `app/{module-list,module-code,agent-tools}.ts` | J0 仅 module-code | R1 / R2 / R3 | 第 5 期渠道登记合入后按现状撤旧路径 |
 | `app/{context-list,context-code}.ts` | J0；context-list 引入 moduleList 展平 context/consumers，加核心声明，唯一登记；context-code 等 M0/K0/W0 完成，加载首批全部绑定后 seal | R1 / R2 迁移已模块化的声明与绑定；R3 同批接入 N18/N14 的后续注入声明/绑定 | host/sync 只读 registry 重算有效集合，保持 kernel→app 基线不增 |
+| `src/context/memory/context.ts`、`src/context/sources/context.ts`、`src/context/metrics/context.ts`、`src/context/work/context.ts`、`src/context/items/context.ts`、`src/context/skills/context.ts`、`src/kernel/agent/prompt/context.ts`、`src/loops/intake/context.ts`、`src/loops/coding/context.ts` | F0/S0/H0 已有产物交付后全部移交 J0，其他同波交办不编辑；若拆 Jm，这九份文件全部归 Jm，J0 只集成 | context 的各 N 项接管所属声明；intake/coding 后续注入分别归 N18/N14 | 只改声明形状/集合，不搬业务；迁移全部完成再由 J0 正式加载，严格 seal |
+| `test/context/context-{facts,state,guides}.test.ts`、新 `test/kernel/modules/context-loading.test.ts` | 三个声明测试在分支交付后由 J0 迁移注入契约断言，loading 归 J0；若拆 Jm，三个声明测试全归 Jm，loading 仍归 J0 | 各 N 项扩展自己声明的开关测试，集成回归归 R1/R2/R3 | 业务测试断言保持原样；先比对首批声明，再校验绑定与正式入口；无并行共享所有权 |
 | `loops/{uidesign,mocks}/consumers.ts`、各自 `module.ts` 的 consumers 字段 | L0 独占声明形状；J0 不编辑，只展平 manifest 并测 registry 恰好各一次 | R1 只核对已有启用集合，无整目录搬迁 | 不列入 coreConsumers，不在 syncModules 二次登记 |
 | `main.ts`、`kernel/agent/jobs.ts` | 不改 | R1 / R2 / R3 | 第 3 期创建运行归属、第 5 期启动/渠道迁移热点；集成项排在对应期已过检提交后 |
 | `core/config.ts`、`kernel/config/{knowledge,work,agent}.ts`、设置分区 | 不改 | R1 / R2 / R3；A0 新开关只用新 schema 文件，由 R2 接入 | 第 3 期 setting-levels 归属它，不借种类关闭改变个人/空间/实例覆盖规则 |
 | `kernel/identity/{routes,capabilities}.ts`、HTTP 组装入口 | 不改 | R1 / R2 / R3 | 第 3 期决定权/资源权限优先；N 只把原规则做成清单贡献，接管时逐条核对 |
 | `agent/role-catalog.ts`、`runs/{handlers,scheduler}.ts` | E0 | R1 / R2 / R3 只撤核心旧声明，复用 adopts | 旧名字不能批量改，创建运行身份仍归主体期 |
 | `agent/prompt/instruction-sections.ts` | D0 | 不改 | 只统一条件解析，不改变主体或渠道场景输入 |
-| `context/{work,sources,items}/injection.ts`、`context/metrics/focus-injection.ts`、`loops/intake/focus-injection.ts`、`kernel/agent/session/turn-focus.ts` | W0 独占组合、子段绑定与取数适配；F0/H0 只编辑各自声明，J0 只加载绑定 | R2/R3 按已确认快照接入，不另搬 focus 到 work | sessions 归 P0，W0 不编辑；items 不依赖 loops，主体/渠道变动后重采焦点基准 |
+| `context/{work,sources,items}/injection.ts`、`context/metrics/focus-injection.ts`、`loops/intake/focus-injection.ts`、`kernel/agent/session/turn-focus.ts` | W0 独占组合、子段绑定与取数适配；声明交付后由 J0（或 Jm）迁移，W0 不编辑声明；J0 只加载 W0 的绑定实现 | R2/R3 按已确认快照接入，不另搬 focus 到 work | sessions 归 P0，W0 不编辑；items 不依赖 loops，主体/渠道变动后重采焦点基准 |
 | `agents/tool-help.ts`、`kernel/peers/pull-data.ts` | 不改 | R1 / R2 / R3 | 分组/权限名称和拉取项保留，不改数据 |
 | `agent/run/{prepare,runner,lessons}.ts`、`agent/session/{sessions,recall}.ts` | M0 只可补 lessons 的输入/结果类型导出，保留实现；其余 P0 构造 payload 和切入口 | R2 只给已迁边界有效集合，不再改拼接模板 | 主体期直接重叠，排到其入口稳定后；P0 不调整三个人、账号与空间，回放查询端口另开交办 |
 | `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures | G0 独占生成函数与初始回执；G0 完成后 P0 只重采 fixtures | 不改 | P0 在第 3/5 期合入后的同一基线取旧输出，再比新输出 |
@@ -643,7 +677,7 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `context/work/{work-state,work-state-job}.ts`、`sources/{profiles,run-context}.ts` | 声明/renderer 用新文件，原实现不动 | N11 拥有原近况；sources 的人物身份实现不在 B0 范围 | 固定个人页、成员画像访问、身份映射归第 3/5 期，不同时重写 |
 | `context/search/`、`app/tools/search.ts` | F0 只新增 context.ts 声明，原边界不动 | 2b 由 B0 独占候选读取/scan/显式 ID 与工具边界；R2 只在自己的登记文件接入 | 不改变渠道或主体权限，先过滤种类再沿用原权限 |
 | `context/sources/{store,work}.ts`、`context/sources/tools/{resolve,files,catalog}.ts` | 不改 | 2b 由 B0 独占读/写/分类边界，N6–N12/R2 不编辑 | 第 3/5 期完成材料/身份边界后再接种类过滤，不动人物映射 |
-| `loops/intake/{context,injection}.ts`、`loops/coding/{context,injection}.ts` | H0 只声明种类/工具/维护；cases.focus 子段另归 W0 | 2c：N18/N14 各自独占后续注入声明/绑定与原调用点替换，R3 独占 app 加载；不重做 focus | 原调用点涉及其他环节时在交办中逐项列出、只替换注入调用；先等第 3/5 期稳定 |
+| `loops/intake/injection.ts`、`loops/coding/injection.ts` | 不加载后续旧段绑定；H0 的 context.ts 改写归上面的 J0/Jm 独占行；cases.focus 子段另归 W0 | 2c：N18/N14 各自独占后续声明/绑定与原调用点替换，R3 独占 app 加载；N14 只接 task，不重做 focus | 原调用点涉及其他环节时在交办中逐项列出、只替换注入调用；先等第 3/5 期稳定 |
 | `loops/mentions/{triage,handling}.ts` | 不改，P0 保留其旧案例/经验注入 | 2c：N18 独占注入调用替换；N17/R3 不编辑这两个文件 | 等第 3/5 期稳定；只换文本调用，权限与代发条件原样保留 |
 | `loops/flows` 与 `loops/coding` 交接文件 | 不改 | X0 在 N 项前，N13/N14 不再重做 X0 | 不动第 3 期 FlowActor 和运行主体；渠道发送交第 5 期 |
 | `web/`、预设入口 | 不改 | 不改 | 第三波 U0 独占网页逐项开关，Q0 独占预设、`app/cli-context.ts`、`app/http/context.ts` 和 `cli-main.ts`、`app/http/server.ts` 的新增登记，以及 `kernel/identity/routes.ts` 的新入口规则；有效集合字段冻结后再画界面 |
