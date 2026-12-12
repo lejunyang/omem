@@ -908,15 +908,17 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：B11、M1（飞书工具已搬进模块）。**和第 3 期重叠**：`asks.ts`、`src/agents/tools.ts`、`kernel/tools/approval.ts`。
 
 **Z1 场景 A 端到端**（约 400 行）
-- **目标**：一个端到端测试：`modules.disabled: ["lark"]`、配置里没有 `lark` 键、Telegram 开着（假 Bot API），经真实的 `boot` 路径起服务。
-- **只动**：新建 `test/scenarios/channel-a.test.ts`（必要的假 Bot API 放 `test/fake-telegram.ts`）。
+- **目标**：一个端到端测试：`modules.disabled: ["lark"]`、Telegram 开着（假 Bot API），经真实的 `boot` 路径在单独的进程里起服务（写法照 `test/kernel/module-off-native.ts`）。配置里放一段类型不对的 `lark`（比如 `appId: 123`），用来证明没人解析它。
+- **只动**：新建 `test/scenarios/channel-a.test.ts`、它起的子进程脚本 `test/scenarios/channel-a-native.ts`（必要的假 Bot API 放 `test/fake-telegram.ts`）。
 - **验收**（全部在这一个测试里）：
   - 本人在 Telegram 私聊发问，`test/fake-acp-agent.ts` 回答，回复发回同一私聊。
   - Agent 调 `ask_user` 带三个选项，Telegram 收到按钮卡；点第二个，Agent 拿到选择，卡被改成“已回答”。
   - 带 `fields` 的提问退成文本加网页链接。
   - 一条 `notify` 发到本人的 Telegram 私聊。
-  - 工具表里没有 `lark_*`，`/api/lark/*` 返回 404，`listSchedules` 里没有 `lark-*`，没有 `kb-scout` 角色，登录页没有飞书，`omem lark` 执行时拒绝。
-  - 进程里没有加载 `src/adapters/channels/lark/` 下的任何文件（看 ESM 加载记录，做法同 `test/kernel/module-off-native.ts`）。
+  - **不暴露**：工具表里没有 `lark_*`，四个飞书分组展开为空；`/api/lark/*` 返回 404；`listSchedules` 里没有 `lark-*`；`roleNames` 里没有 `kb-scout`；登录页没有飞书，`POST /api/auth/lark/app` 返回“没有这个登录方式”；`omem lark` 执行时拒绝。
+  - **不启动**：飞书清单的 `start` 没被调：`channelList(app)` 里只有 `telegram`，没有 `lark` 实例，“有人找你”的渠道里没有飞书，`pushesToOwner(app)` 为假。
+  - **不解析配置**：服务照常起来；`app.config` 里那段 `lark` 原样保留，没有经飞书的 schema 解析（`moduleConfig` 对关着的模块直接抛错，`kernel/modules/config.ts` 约 6–10 行，没有代码调到它）。
+  - **注意**：进程会加载飞书目录下的清单 `module.ts`，以及 `src/app/module-code.ts` 静态引入的飞书工具登记文件（它们再引入飞书的实现）。这符合方案第 4 节“关掉一个模块”的定义（不注册、不启动、配置段不读），Z1 不断言飞书目录零加载。要做到零加载，得先把 `module-code.ts` 改成按启用集合动态加载，那是另一件事（4.2 节）。
 - **依赖**：全部。
 
 ### 3.3 热点文件归属表
@@ -1028,6 +1030,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 第 8 节 | 没提到已有的出口 | 提问和通知已经有内核的 sink（`addAskSink`、`addNotificationSink`），进程插件已有 `Notifier` 出口，“有人找你”已有 `MentionChannel`，回复认领已有 `replyClaims`。契约在这些已有接口上收拢 |
 | 第 8 节、第 11 节 | 飞书拆三份 | 一个模块、三个目录（2.7 节） |
 | 第 3 节分层 | L3 只能依赖 L0 和它实现的接口 | 两处做不到：平台采集要写材料（今天平台包的宿主代码 `platforms.ts` 就引入了 `context/sources/store.ts`），飞书要实现环节声明的扩展点。建议改成“L3 可以引入 L1，可以引入环节的扩展点类型文件（`channel-points.ts`）”，并在 `structure-layers.ts` 的 `allowed` 里体现 |
+| 第 11 节场景 A、第 4 节 | “飞书模块关着时不注册任何东西” | 按第 4 节的定义验收：不注册、不启动、配置段不读。现在的模块骨架是静态清单（`src/app/module-list.ts`）加静态的模块代码表（`src/app/module-code.ts`），关着的模块的清单和工具登记文件仍会被加载，只是被过滤掉。要连文件都不加载，需要先把模块代码改成按启用集合动态加载，单独排期，不放进第 5 期 |
 | 第 11 节场景 A | 启动不读飞书配置 | 到 L1（配置段移出核心）才做到；在那之前关着模块时核心解析仍会填 `lark` 缺省值，只是没有代码读 |
 | 第 14 节 | 渠道清单是唯一的渠道守卫 | 补三项：直接查 `lark_*` 表的文件、读 `config.lark` 的文件、lark-cli 写命令只在飞书目录（D1） |
 | — | — | `kernel/asks/notify.ts` 的 `registerNotificationGate` / `channelAllows` 没有人登记也没有人调，可以删 |
