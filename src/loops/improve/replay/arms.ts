@@ -9,13 +9,13 @@ import { now, truncate, localStamp } from "../../../core/util.ts";
 import { NOT_FOUND } from "../../../context/memory/gaps.ts";
 import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
-import { READ_ONLY_TOOLS } from "../../../agents/peer-agent.ts";
+import { READ_ONLY_TOOLS } from "../../../kernel/agent/host/peer-agent.ts";
 import { TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "../replay-view.ts";
-import { lessonIdsForTask, runRole } from "../../../agents/runner.ts";
-import { addRunEvent, createRun, flushRunText, setRunOutput, type RunContext } from "../../../agents/runs.ts";
-import type { AgentSpec } from "../../../agents/specs.ts";
+import { lessonIdsForTask, runRole } from "../../../kernel/agent/run/runner.ts";
+import { addRunEvent, createRun, flushRunText, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import type { AgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import type { SkillCandidate } from "../replay-skills.ts";
-import { replyOf, type AgentEvent } from "../../../agents/types.ts";
+import { replyOf, type AgentEvent } from "../../../kernel/agent/types.ts";
 import { CONTEXT_TURNS, type Question, type AI } from "./questions.ts";
 
 /** What a replay arm may use: the read-only tools minus those that read runs (the original answer, the owner's correction). */

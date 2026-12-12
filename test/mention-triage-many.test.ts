@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { all } from "../src/core/db.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";

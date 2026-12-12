@@ -2,10 +2,10 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
-import { createThread, updateThread } from "../src/agents/threads.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
+import { createThread, updateThread } from "../src/kernel/agent/session/threads.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { newId } from "../src/core/util.ts";
 import { one, run } from "../src/core/db.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
@@ -189,8 +189,8 @@ describe("answers in groups and where thinking bubbles go", async () => {
   }, 60_000);
 
   it("a meeting's conclusion goes to the private chat itself, not the topic the owner last wrote in", async () => {
-    const { deliverToThread } = await import("../src/agents/inbox.ts");
-    const { getThread } = await import("../src/agents/threads.ts");
+    const { deliverToThread } = await import("../src/kernel/agent/session/inbox.ts");
+    const { getThread } = await import("../src/kernel/agent/session/threads.ts");
     const t = createThread(app, { channel: "lark", key: "oc_owner_dm", spaceId: "personal", userId: "owner" });
     updateThread(app, t.id, { settings: { lastMessageId: "om_in_other_task", lastTopicId: "omt_other_task" } });
     await deliverToThread(app, t.id, "会议结论：下周二上线", { topLevel: true });
@@ -200,7 +200,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
   }, 30_000);
 
   it("a meeting run (it carries the rule that brought the bot in) posts its conclusion in the private chat itself", async () => {
-    const { waitForRun } = await import("../src/agents/runs.ts");
+    const { waitForRun } = await import("../src/kernel/agent/run/runs.ts");
     const t = createThread(app, { channel: "lark", key: "oc_owner_dm2", spaceId: "personal", userId: "owner" });
     // The main stream last replied to a message that is now another task's topic root.
     updateThread(app, t.id, { settings: { lastMessageId: "om_old_root", lastTopicId: null } });
@@ -243,7 +243,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
   it("a rule's agent that stays quiet posts nothing, and its bubble does not stay", async () => {
     saveAgentSpec(app, { name: "alert-checker", description: "看告警", agent: "quiet", prompt: "看告警是不是新的" }, "user");
     const r = createRun(app, { kind: "agent", spaceId: "personal", title: "看告警", input: { spec: "alert-checker", task: "看这条告警", rule: { id: "rule_alert", name: "告警" }, replyAt: { chatId: "oc_team", messageId: "om_alert" }, lark: { chats: ["oc_team"] } } });
-    const { waitForRun } = await import("../src/agents/runs.ts");
+    const { waitForRun } = await import("../src/kernel/agent/run/runs.ts");
     const done = await waitForRun(app, r.id);
     expect(done.output).toMatchObject({ quiet: true, stayQuiet: "同一个告警已经在处理" });
     expect(answerTo("om_alert")).toBeUndefined();

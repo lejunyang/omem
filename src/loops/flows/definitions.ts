@@ -1,6 +1,6 @@
-import { policyScope, groupItems } from "../../agents/ai-policy.ts";
-import { findAgentSpec } from "../../agents/specs.ts";
-import { validateExecution } from "../../agents/execution.ts";
+import { policyScope, groupItems } from "../../kernel/agent/prompt/ai-policy.ts";
+import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { validateExecution } from "../../kernel/agent/execution.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";

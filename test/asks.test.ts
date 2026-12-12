@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler, settleAsks, showSuggestions } from "../src/agents/asks.ts";
-import { receive } from "../src/agents/inbox.ts";
+import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler, settleAsks, showSuggestions } from "../src/kernel/asks/asks.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createThread, threadMessages } from "../src/agents/threads.ts";
+import { createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { ANSWER_WAIT_MS, handleAskAction, askCard } from "../src/channels/lark-asks.ts";
 import { testApp } from "./helpers.ts";
@@ -73,7 +73,7 @@ describe("asking the owner", () => {
 
   it("a question the host acts on is not answered by whatever the owner says next in the chat", async () => {
     const { app, thread, runId } = working("done");
-    const { registerAskHandler } = await import("../src/agents/asks.ts");
+    const { registerAskHandler } = await import("../src/kernel/asks/asks.ts");
     const handled: string[] = [];
     registerAskHandler("test-hosted", async (_app, a) => void handled.push(a.answer ?? ""));
     const ask = createAsk(app, { runId, conversationId: thread.id, question: "评审结束，怎么办？", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "test-hosted" } });

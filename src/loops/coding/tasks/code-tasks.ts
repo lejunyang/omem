@@ -2,8 +2,8 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { HttpError, truncate, localStamp } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
-import { getRun, runUser } from "../../../agents/runs.ts";
-import { lapseAsk } from "../../../agents/asks.ts";
+import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
+import { lapseAsk } from "../../../kernel/asks/asks.ts";
 import { type TaskState, type CodeTask, isLater, ASSISTANT_RETRIES } from "./state.ts";
 import { taskLabel, workState, listTasks, getTask, addTask, updateTask, deferTask, lastRound } from "./store.ts";
 

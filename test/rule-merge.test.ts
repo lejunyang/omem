@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { __testHandlers, addRunEvent, flushRunText, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { __testHandlers, addRunEvent, flushRunText, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { takeSteering, triggerNote } from "../src/loops/chat/steer.ts";
 import { all, run } from "../src/core/db.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
@@ -12,7 +12,7 @@ import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
 import { listFirings, saveRule } from "../src/loops/rules/store.ts";
 import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
-import { recoverSessionCleanup } from "../src/agents/session-cleanup.ts";
+import { recoverSessionCleanup } from "../src/kernel/agent/session/session-cleanup.ts";
 
 const alert = (id: string, text: string, chat = "oc_alerts"): RuleEvent => ({
   key: `lark:${id}`,

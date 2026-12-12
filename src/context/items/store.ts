@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { enqueuePluginEvent } from "../../plugins/event-store.ts";
-import { lapseItemAsks } from "../../agents/ask-expiry.ts";
+import { lapseItemAsks } from "../../kernel/asks/ask-expiry.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";

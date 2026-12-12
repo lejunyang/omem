@@ -1,10 +1,10 @@
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
-import { httpGate, httpScope } from "../src/agents/http-gate.ts";
-import { saveOperationRules } from "../src/agents/operation-policy.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { answerAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { httpGate, httpScope } from "../src/kernel/agent/commands/http-gate.ts";
+import { saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { issueToolToken, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, OWNER, updateUser } from "../src/core/users.ts";

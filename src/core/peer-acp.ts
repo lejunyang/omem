@@ -1,4 +1,4 @@
-import { beginNetworkAttempt } from "../agents/network-policy.ts";
+import { beginNetworkAttempt } from "../kernel/agent/egress/network-policy.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { request as httpRequest, type IncomingMessage } from "node:http";
@@ -10,7 +10,7 @@ import { allProfiles } from "./config.ts";
 import { nodeId } from "./peers.ts";
 import { OWNER } from "./users.ts";
 import { packageVersion } from "./version.ts";
-import { commandGateDir } from "../agents/command-gate.ts";
+import { commandGateDir } from "../kernel/agent/commands/command-gate.ts";
 import { agentToolEnv } from "../agents/tool-cli.ts";
 import { connectOption, peerRoute } from "./peer-tunnel.ts";
 
@@ -93,9 +93,9 @@ export function servableAgent(app: App, id: string) {
 /** The upgrade is authenticated as the owner or a member with a lending grant. */
 export async function serveAcp(app: App, req: IncomingMessage, socket: Duplex, head: Buffer, authenticatedUser: string) {
   const { issueToolToken, revokeToolToken } = await import("../agents/tools.ts");
-  const { launch, stop } = await import("../agents/spawn.ts");
-  const { backendAvailable } = await import("../agents/availability.ts");
-  const { mcpBridge } = await import("../agents/runner.ts");
+  const { launch, stop } = await import("../kernel/agent/host/spawn.ts");
+  const { backendAvailable } = await import("../kernel/agent/backends/availability.ts");
+  const { mcpBridge } = await import("../kernel/agent/run/runner.ts");
   const url = new URL(req.url ?? "/", "http://x");
   const profile = servableAgent(app, url.searchParams.get("agent") ?? "");
   if (!profile || !backendAvailable(profile, app.home)) return void socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");

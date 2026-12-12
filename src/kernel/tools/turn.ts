@@ -1,6 +1,6 @@
 import type { ToolContext } from "./context.ts";
-import { findAgentSpec } from "../../agents/specs.ts";
-import { isBuiltinRole } from "../../agents/builtin-roles.ts";
+import { findAgentSpec } from "../agent/prompt/specs.ts";
+import { isBuiltinRole } from "../agent/prompt/builtin-roles.ts";
 import { HttpError } from "../../core/util.ts";
 import { OWNER, personalSpaceId, findUser } from "../../core/users.ts";
 import { writeSpace, space, runThread } from "./scope.ts";

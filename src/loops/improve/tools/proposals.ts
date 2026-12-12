@@ -22,7 +22,7 @@ export function registerProfileChangeTools() {
       settings: z.object({ add_tools: z.array(z.string()).optional(), remove_tools: z.array(z.string()).optional(), add_skills: z.array(z.string()).optional(), remove_skills: z.array(z.string()).optional() }).optional().describe("kind=settings"),
     }),
     handler: async (ctx, a) => {
-      const { createProposal, applyReviewSkill } = await import("../../../agents/proposals.ts");
+      const { createProposal, applyReviewSkill } = await import("../../../kernel/proposals/proposals.ts");
       const content = a.kind === "prompt" ? { prompt: a.prompt } : a.kind === "skill" ? a.skill : a.settings;
       if (!content) throw new HttpError(400, `kind=${a.kind} 需要对应的 ${a.kind} 参数`);
       // An agent's skill change is in use at once, whoever proposes it (a profile's review, the assistant in a conversation): the owner's standing word. Told, and taken back from its notice.

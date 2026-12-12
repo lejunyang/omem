@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { getRun, type Run } from "../../../agents/runs.ts";
+import { getRun, type Run } from "../../../kernel/agent/run/runs.ts";
 import { truncate } from "../../../core/util.ts";
 import type { FirstLookInput, LookMessage, Outcome } from "./first-look.ts";
 import { probesText, type ProbeResult } from "../probes/probes.ts";

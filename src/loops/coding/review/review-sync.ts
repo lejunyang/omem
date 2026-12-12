@@ -7,9 +7,9 @@ import { reviewProviders } from "../../../plugins/process-hooks.ts";
 import { pluginObjectKind } from "../../../plugins/objects.ts";
 import type { DiffAnchor, ThreadState } from "../../../plugins/types.ts";
 import { itemAccess } from "../../../context/items/access.ts";
-import { createAsk, cancelAsk, cancelHostAsks, registerAskHandler } from "../../../agents/asks.ts";
+import { createAsk, cancelAsk, cancelHostAsks, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { enqueuePluginEvent } from "../../../plugins/event-store.ts";
-import { addRunEvent, getRun } from "../../../agents/runs.ts";
+import { addRunEvent, getRun } from "../../../kernel/agent/run/runs.ts";
 import type { FindingRow } from "./review.ts";
 
 export type ReviewExternal = Partial<ThreadState> & { url?: string; ref?: string; revision?: string; object?: string; provider?: string;

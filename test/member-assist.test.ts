@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { accountHome, memberAccountUseOf, selectedMemberAccount } from "../src/agents/accounts.ts";
-import { listAsks } from "../src/agents/asks.ts";
-import * as dispatch from "../src/agents/dispatch.ts";
-import { routinePlan, routineUses, selectMemberRunAccount } from "../src/agents/member-run-ai.ts";
-import { noteRateLimit } from "../src/agents/quota.ts";
-import { runRole } from "../src/agents/runner.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { accountHome, memberAccountUseOf, selectedMemberAccount } from "../src/kernel/agent/accounts/accounts.ts";
+import { listAsks } from "../src/kernel/asks/asks.ts";
+import * as dispatch from "../src/kernel/agent/run/dispatch.ts";
+import { routinePlan, routineUses, selectMemberRunAccount } from "../src/kernel/agent/accounts/member-run-ai.ts";
+import { noteRateLimit } from "../src/kernel/agent/accounts/quota.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { getContext, saveContext } from "../src/channels/listen.ts";
 import { allProfiles, memberAssistValues } from "../src/core/config.ts";
 import { exec, migrations, one, run } from "../src/core/db.ts";
@@ -24,8 +24,8 @@ import { memberTodayDue } from "../src/context/items/today.ts";
 import { testApp } from "./helpers.ts";
 import { queryPlan } from "./db-backends.ts";
 
-vi.mock("../src/agents/quota.ts", async (load) => ({
-  ...await load<typeof import("../src/agents/quota.ts")>(),
+vi.mock("../src/kernel/agent/accounts/quota.ts", async (load) => ({
+  ...await load<typeof import("../src/kernel/agent/accounts/quota.ts")>(),
   refreshQuota: vi.fn(async () => null),
   afterTurn: vi.fn(),
 }));

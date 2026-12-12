@@ -1,14 +1,14 @@
-import { availableLogin, usableCredential } from "../../../agents/credentials.ts";
-import type { DescribedOperation } from "../../../agents/operation-facts.ts";
-import { digest, executableName, type Operation } from "../../../agents/operation-policy.ts";
+import { availableLogin, usableCredential } from "../credentials/credentials.ts";
+import type { DescribedOperation } from "../commands/operation-facts.ts";
+import { digest, executableName, type Operation } from "../commands/operation-policy.ts";
 import type { App } from "../../../core/app.ts";
 import type { CommandRule, OperationRule } from "../../../core/config.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { now, truncate, webLink } from "../../../core/util.ts";
 import { findUser, nameForOthers, OWNER } from "../../../core/users.ts";
 import { audit } from "../../../auth/permissions.ts";
-import { addRunEvent } from "../../../agents/runs.ts";
-import type { Ask } from "../../../agents/asks.ts";
+import { addRunEvent } from "../run/runs.ts";
+import type { Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { commandLine, type Approver, type Remember, withEntry, rememberLabel } from "./policy.ts";
 
@@ -327,7 +327,7 @@ export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) 
  * calls a rule or the plugin holds (writes) stay.
  */
 export async function releaseGuestCards(app: App, runId: string) {
-  const { answerAsk } = await import("../../../agents/asks.ts");
+  const { answerAsk } = await import("../../asks/asks.ts");
   const waiting = all<{ id: string; context: string }>(app.db, `select id, context from asks where status='pending' and run_id=?
     and json_extract(context,'$.handler')='command-gate' and json_extract(context,'$.ruleId') like 'guest/%'`, runId);
   let released = 0;

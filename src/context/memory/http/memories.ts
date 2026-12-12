@@ -1,7 +1,7 @@
 import { spacesWithCapability } from "../../../auth/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { createRun, listRuns } from "../../../agents/runs.ts";
+import { createRun, listRuns } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { listSchedules, nextRuns } from "../../../core/scheduler.ts";

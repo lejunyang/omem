@@ -38,11 +38,11 @@ type Probe = {
 const probes: Record<string, Probe> = {
   asks_browser_pending: { from: "src/remote/browser-bridge-gate.ts",
     sql: "select id from asks where status='pending' and json_type(context,'$.browser')='object' and json_extract(context,'$.browser.browserId')=? order by created_at", params: ["b1"] },
-  asks_egress_pending: { from: "src/agents/egress-run.ts", whole: true,
+  asks_egress_pending: { from: "src/kernel/agent/egress/egress-run.ts", whole: true,
     sql: `select id as askId, run_id as runId,
       json_extract(context,'$.command') as target,created_at as at from asks indexed by asks_egress_pending where status='pending'
       and json_type(context,'$.egressFallback') is not null order by created_at desc limit 64`, params: [] },
-  ai_choice_at: { from: "src/agents/ai-policy.ts",
+  ai_choice_at: { from: "src/kernel/agent/prompt/ai-policy.ts",
     sql: `select r.kind, json_extract(e.data,'$.choice.class') classId, count(*) count
     from run_events e join runs r on r.id=e.run_id
     where e.type='status' and json_type(e.data,'$.choice')='object' and e.at>=?
@@ -51,7 +51,7 @@ const probes: Record<string, Probe> = {
     sql: `select seq,json_extract(data,'$.input') input,json_extract(data,'$.output') output,json_extract(data,'$.cached') cached
     from run_events where run_id=? and type='usage' and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`, params: ["r1"] },
   // settings is jsonb: the condition reads its compact text, in the index as in the query.
-  spaces_with_skills: { from: "src/agents/specs.ts", whole: true,
+  spaces_with_skills: { from: "src/kernel/agent/prompt/specs.ts", whole: true,
     sql: `select id, settings from spaces where instr(settings, '"skills"') > 0`, params: [] },
   spaces_with_mock_sites: { from: "src/loops/mocks/sites.ts", whole: true,
     sql: `select s.id space, rule.value->>'repo' repo
@@ -59,13 +59,13 @@ const probes: Record<string, Probe> = {
          where json_type(s.settings,'$.sites')='array' and s.kind!='worktree'`, params: [] },
   supervised_pending_asks: { from: "src/loops/supervise/supervisor.ts",
     sql: "select count(*) from asks where status='pending' and json_extract(context,'$.supervisorTaskId')=?", params: ["t1"] },
-  asks_operation_expiry: { from: "src/agents/command-gate.ts",
+  asks_operation_expiry: { from: "src/kernel/agent/commands/command-gate.ts",
     sql: "select id from asks where status = 'pending' and json_extract(context, '$.handler') = 'command-gate' and json_extract(context, '$.expiresAt') < ?", params: ["2026-12-09T00:00:00.000Z"] },
-  asks_operation_run: { from: "src/agents/command-gate.ts",
+  asks_operation_run: { from: "src/kernel/agent/commands/command-gate.ts",
     sql: `select 1 from asks where json_extract(context,'$.runKey') = ? and
       json_extract(context,'$.scope') = 'run' and status='answered' and approved=1 and json_extract(context,'$.grantUntil') > ?
       and exists(select 1 from runs where id=? and status='running') limit 1`, params: ["k", "2026-12-09T00:00:00.000Z", "r1"] },
-  asks_operation_target: { from: "src/agents/command-gate.ts",
+  asks_operation_target: { from: "src/kernel/agent/commands/command-gate.ts",
     sql: `select id from asks where json_extract(context,'$.key')=? and json_extract(context,'$.chain')=?
       and status='answered' and approved=1 and coalesce(json_extract(context,'$.scope'),'once')='once'
       and json_extract(context,'$.grantUntil') > ? order by answered_at desc limit 1`, params: ["k", "c", "2026-12-09T00:00:00.000Z"] },
@@ -124,13 +124,13 @@ const probes: Record<string, Probe> = {
     sql: "select id from runs where kind='peer-work' and json_extract(input,'$.pair')=? and json_extract(input,'$.request.key')=?", params: ["p", "k"] },
   progress_board_item: { from: "src/loops/chat/progress.ts",
     sql: "select id from runs indexed by progress_board_item where json_extract(output,'$.turnContext.item.id')=? and json_extract(output,'$.agentWork.askRunId')=id", params: ["i1"] },
-  progress_runs_item: { from: "src/agents/ask-expiry.ts",
+  progress_runs_item: { from: "src/kernel/asks/ask-expiry.ts",
     sql: "select id from runs where json_extract(input, '$.itemId') = ?", params: ["i1"] },
   runs_work_conversation: { from: "src/context/work/agent-work.ts",
     sql: "select output from runs where json_extract(output,'$.agentWork.workConversationId') = ? and json_extract(output,'$.agentWork.askRunId') = id order by created_at desc limit 1", params: ["c1"] },
   runs_insights: { from: "src/loops/insights/pairing.ts",
     sql: "select id,json_extract(output,'$.pairing.double') double_info from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'", params: ["2026-12-01", "2026-12-09"] },
-  runs_continue_from: { from: "src/agents/ask-expiry.ts",
+  runs_continue_from: { from: "src/kernel/asks/ask-expiry.ts",
     sql: "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?)", params: ["r1", "r1"], with: ["runs_pkey"] },
   sources_page_url: { from: "src/context/search/browser/browser-context-query.ts",
     sql: `select id, title, kind, space_id, updated_at, visibility, json_extract(meta, '$.pageUrl') address from sources indexed by sources_page_url
@@ -149,7 +149,7 @@ const probes: Record<string, Probe> = {
  * structure); the reason says why, and the query shows it: once it can use the index, move it to probes.
  */
 const unused: Record<string, Probe & { reason: string }> = {
-  credential_ask_expiry: { from: "src/agents/credential-confirm.ts",
+  credential_ask_expiry: { from: "src/kernel/agent/credentials/credential-confirm.ts",
     reason: "部分索引的条件只有 handler='credential-confirm'，到期查询按两种 handler 取，两种库都用不上",
     sql: `select id, json_extract(context,'$.handler') h from asks where status='pending'
     and json_extract(context,'$.handler') in ('credential-confirm','credential-owner-write') and json_extract(context,'$.expiresAt')<=? limit 200`, params: ["2026-12-09T00:00:00.000Z"] },

@@ -1,7 +1,7 @@
 import { it, expect } from "vitest";
-import { addRunEvent, createRun } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
-import { saveAttachment } from "../src/agents/attachments.ts";
+import { addRunEvent, createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
+import { saveAttachment } from "../src/kernel/agent/run/attachments.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { setVisibility } from "../src/auth/visibility.ts";
 import { run } from "../src/core/db.ts";

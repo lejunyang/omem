@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../../core/util.ts";
 
 export function registerMeetingSuggestTool() {

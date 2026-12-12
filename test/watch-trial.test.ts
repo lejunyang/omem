@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRun, listRuns } from "../src/agents/runs.ts";
-import { findThread, threadMessages } from "../src/agents/threads.ts";
+import { createRun, listRuns } from "../src/kernel/agent/run/runs.ts";
+import { findThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, one } from "../src/core/db.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
@@ -9,7 +9,7 @@ import { setLarkClient } from "../src/channels/lark-send.ts";
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { contextsOfChat, getContext } from "../src/channels/listen.ts";
 import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, noteQuiet, shortenCheckedOnce } from "../src/channels/watch-trial.ts";
-import { addRunEvent } from "../src/agents/runs.ts";
+import { addRunEvent } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

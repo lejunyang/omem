@@ -1,4 +1,4 @@
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { listRules } from "../src/loops/rules/store.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { setVisibility } from "../src/auth/visibility.ts";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createRun, stopWorker } from "../src/agents/runs.ts";
+import { createRun, stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { capabilityKeys } from "../src/auth/capabilities.ts";
 import { can, canReadRun, saveRole, spacesWith } from "../src/auth/permissions.ts";
@@ -165,7 +165,7 @@ describe("roles and permissions", async () => {
   });
 
   it("projects write events in history and the live stream", async () => {
-    const {addRunEvent} = await import("../src/agents/runs.ts");
+    const {addRunEvent} = await import("../src/kernel/agent/run/runs.ts");
     const user = "event-observer";
     createUser(app,{id:user,name:"用户",role:"observer"});
     addMember(app,"team",user,"reader");
@@ -264,11 +264,11 @@ describe("roles and permissions", async () => {
     sqlRun(app.db,"insert into conversations(id,space_id,user_id,created_at,updated_at) values('demo-question','team',?,'','')",id);
     const r = createRun(app,{kind:"ask",title:"询问",spaceId:"team",userId:id,input:{conversationId:"demo-question"}});
     sqlRun(app.db, "update runs set status='done' where id=?", r.id);
-    const {createAsk, markAskSent} = await import("../src/agents/asks.ts");
+    const {createAsk, markAskSent} = await import("../src/kernel/asks/asks.ts");
     const ask = (props: Partial<Parameters<typeof createAsk>[1]> = {}) => createAsk(app,{runId:r.id,userId:id,question:"选哪一天？",...props}).id;
     const post = (path: string, body: object = {}) => as(id,path,{method:"POST",body:JSON.stringify(body)});
     // An answer goes into the conversation as the next turn: stubbed, or it would start whatever agent this machine has installed.
-    const delivered = vi.spyOn(await import("../src/agents/inbox.ts"), "receive").mockResolvedValue({ thread: {}, messageId: null, runId: null, merged: false, reply: null, started: null } as never);
+    const delivered = vi.spyOn(await import("../src/kernel/agent/session/inbox.ts"), "receive").mockResolvedValue({ thread: {}, messageId: null, runId: null, merged: false, reply: null, started: null } as never);
     expect((await post("/api/asks/"+ask()+"/answer",{text:"周一"})).status).toBe(200);
     expect(delivered).toHaveBeenCalledWith(app, expect.objectContaining({ conversationId: "demo-question", userId: id, fromAsk: true }));
     expect((await post("/api/asks/"+ask()+"/dismiss")).status).toBe(200);

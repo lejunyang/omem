@@ -7,7 +7,7 @@ import { dueCards, getCard, reviewCard, studyStats } from "../../learn/cards.ts"
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { remember } from "../../../context/memory/store.ts";
 import { search } from "../../../context/search/search.ts";
-import { updateThread, type Thread } from "../../../agents/threads.ts";
+import { updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
 import type { Command } from "./types.ts";
 
 function nextCard(app: App, thread: Thread, userId: string, goalId: string | undefined, done: number): string {

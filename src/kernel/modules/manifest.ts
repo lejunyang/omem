@@ -5,7 +5,7 @@
 import type { Command } from "commander";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
-import type { RunHandler } from "../../agents/runs.ts";
+import type { RunHandler } from "../agent/run/runs.ts";
 import type { RouteRule } from "../../auth/routes.ts";
 import type { Section } from "../../auth/settings-sections.ts";
 import type { App } from "../../core/app.ts";

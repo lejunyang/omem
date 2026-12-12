@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertOwnRange, changeBase, planBranch, withDiffBase } from "../src/loops/coding/branch/code-branch.ts";
 import { finishSync, settleDiffBase, syncWorktree } from "../src/loops/coding/branch/code-sync.ts";
 import { addTask, getTask, recordCheckpoint, scheduleWorkRevert, settleCodingRound, updateTask } from "../src/loops/coding/tasks/code-tasks.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../src/loops/coding/branch/worktree-index.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, getSpace } from "../src/core/spaces.ts";

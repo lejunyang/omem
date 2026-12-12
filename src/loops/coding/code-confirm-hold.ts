@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { heldAsks, releaseAsk } from "../../agents/asks.ts";
+import { heldAsks, releaseAsk } from "../../kernel/asks/asks.ts";
 import { codeAssistantFor } from "./tasks/code-chain.ts";
 import { workRuns } from "./review/review-fix.ts";
-import { getRun, type Run } from "../../agents/runs.ts";
+import { getRun, type Run } from "../../kernel/agent/run/runs.ts";
 
 /**
  * A finished delegation's confirm card (“交办完成”, code-loop.ts) is held back for a moment when

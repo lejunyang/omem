@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRun, getRun, listRuns } from "../src/agents/runs.ts";
+import { createRun, getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { triggerers, withTrigger } from "../src/core/run-trigger.ts";
 import { testApp } from "./helpers.ts";

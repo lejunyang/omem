@@ -8,7 +8,7 @@ import { truncate } from "../../core/util.ts";
  * the context it was made in (also after this run has ended); refused, the reason goes back.
  */
 export async function held(ctx: ToolContext, name: string, args: Record<string, unknown>, question?: string, extraContext?: Record<string, unknown>, rule?: OperationRule, larkApprover?: string): Promise<{ text: string; isError: boolean }> {
-  const { createAsk, describeAnswer, waitForAnswer } = await import("../../agents/asks.ts");
+  const { createAsk, describeAnswer, waitForAnswer } = await import("../asks/asks.ts");
   const { app, tools: allowed, ...rest } = ctx;
   const requester = ctx.userId ?? OWNER;
   const delegated = larkApprover !== undefined && larkApprover !== requester;

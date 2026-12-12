@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
 import { startServer } from "../src/app/http/server.ts";
-import { prepareRun } from "../src/agents/runner.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { testApp } from "./helpers.ts";
 

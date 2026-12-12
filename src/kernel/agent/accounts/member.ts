@@ -4,12 +4,12 @@ import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER } from "../../../core/users.ts";
-import { backendAvailable } from "../../../agents/availability.ts";
-import { outOfQuotaUntil, sourceOf } from "../../../agents/capacity.ts";
-import { quotaOf, quotaPressure } from "../../../agents/quota.ts";
-import { accountOf, sandboxSupport } from "../../../agents/sandbox.ts";
-import { credentialKindsForBackend } from "../../../agents/credential-registry.ts";
-import { credentialUse, selectCredential, selectedCredential } from "../../../agents/credentials.ts";
+import { backendAvailable } from "../backends/availability.ts";
+import { outOfQuotaUntil, sourceOf } from "../backends/capacity.ts";
+import { quotaOf, quotaPressure } from "./quota.ts";
+import { accountOf, sandboxSupport } from "../sandbox/sandbox.ts";
+import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
+import { credentialUse, selectCredential, selectedCredential } from "../credentials/credentials.ts";
 import { type AccountEntry, SAFE_ID, accountEntryFor, accountPolicy, accountHome, ensureAccountHome, localAccount, accountRun, loggedIn } from "./state.ts";
 
 // ---------------------------------------------------------------- choosing the account of a run
@@ -94,7 +94,7 @@ export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile
   if (!entry || loggedIn(app, userId, entry.id) || !claimAiLoginReminder(app, userId, entry.id)) return;
   const methods = credentialKindsForBackend(entry.id);
   if (methods.length) {
-    const { inviteCredential } = await import("../../../agents/credentials.ts");
+    const { inviteCredential } = await import("../credentials/credentials.ts");
     for (const m of methods) inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, covered: true });
     return;
   }

@@ -7,7 +7,7 @@ import { all, one, run, tx } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import type { Check } from "./code.ts";
 
 export const lessonInput = z.object({

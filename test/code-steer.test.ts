@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
 import { addCodeNote, setRoundReview, stopCodeWork, takeCodeSteering } from "../src/loops/coding/code-steer.ts";
 import { startFix } from "../src/loops/coding/review/review-fix.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { all, run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

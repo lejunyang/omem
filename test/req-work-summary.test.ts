@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { addLocalMaterials } from "../src/context/items/work/materials.ts";
 import { itemWork } from "../src/context/items/work/work.ts";
 import { upsertItem } from "../src/context/items/store.ts";

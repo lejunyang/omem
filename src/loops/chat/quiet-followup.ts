@@ -5,8 +5,8 @@ import { OWNER } from "../../core/users.ts";
 import { now, sha256, truncate } from "../../core/util.ts";
 import { externalUrl } from "../../channels/citations.ts";
 import { contextOfRun } from "../../channels/watch-trial.ts";
-import { hasRunningInScope, scopeOf } from "../../agents/run-scope.ts";
-import { getRun, runUser, type Run } from "../../agents/runs.ts";
+import { hasRunningInScope, scopeOf } from "../../kernel/agent/run/run-scope.ts";
+import { getRun, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { pendingWakes } from "../supervise/wakes.ts";
 
 /** Follow explicit parent links, including timed and message wakes back to their setter. */

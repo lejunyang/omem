@@ -1,4 +1,4 @@
-import { logCleanupError, pruneSandboxTmp } from "../../../agents/sandbox-tmp.ts";
+import { logCleanupError, pruneSandboxTmp } from "../sandbox/sandbox-tmp.ts";
 import { labelDecisions } from "../../../core/decision-log.ts";
 import { studyBrief } from "../../../loops/studies/study-brief.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../../core/notify-outcome.ts";
@@ -12,9 +12,9 @@ import { itemLessons } from "../../../context/items/work/auto.ts";
 import { deliverDueReminders } from "../../../context/items/reminders.ts";
 import { ITEM_ROLE, itemRunContext } from "../../../context/items/item-role.ts";
 import { listItems, UTC } from "../../../context/items/store.ts";
-import { replyOf } from "../../../agents/types.ts";
+import { replyOf } from "../types.ts";
 import { studyStats } from "../../../loops/learn/cards.ts";
-import { createRun, runUser, type RunContext } from "../../../agents/runs.ts";
+import { createRun, runUser, type RunContext } from "../run/runs.ts";
 import { relationCandidates } from "../../../core/space-candidates.ts";
 import { sameTopicPairs } from "../../../context/memory/passive.ts";
 import { expireWorkFiles } from "../../../context/sources/work.ts";
@@ -215,10 +215,10 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
     console.warn(`[omem] 指标：${(e as Error).message}`);
   }
   // Command approvals past their time (their timers do not survive a restart).
-  (await import("../../../agents/credential-confirm.ts")).expireCredentialAsks(app);
-  await (await import("../../../agents/command-gate.ts")).expireCommandAsks(app);
+  (await import("../credentials/credential-confirm.ts")).expireCredentialAsks(app);
+  await (await import("../commands/command-gate.ts")).expireCommandAsks(app);
   // Questions nobody waits for any more lapse; notifications the owner read in Feishu count as read.
-  (await import("../../../agents/ask-expiry.ts")).sweepStaleAsks(app);
+  (await import("../../asks/ask-expiry.ts")).sweepStaleAsks(app);
   await (await import("../../../channels/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
   await (await deferredAsks()).releaseDeferredAsks(app);

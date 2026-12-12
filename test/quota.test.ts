@@ -2,17 +2,17 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { receive } from "../src/agents/inbox.ts";
-import { runEvents, waitForRun } from "../src/agents/runs.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
-import { getThread, updateThread } from "../src/agents/threads.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
+import { getThread, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { boot } from "../src/main.ts";
-import { clearOutOfQuota, dailyCapReached, excluded, isQuotaMessage, markOutOfQuota, outOfQuotaList, perDayOf, quotaResetAt, usedToday } from "../src/agents/capacity.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { clearOutOfQuota, dailyCapReached, excluded, isQuotaMessage, markOutOfQuota, outOfQuotaList, perDayOf, quotaResetAt, usedToday } from "../src/kernel/agent/backends/capacity.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
-import { isRetryableAgentError, runRole } from "../src/agents/runner.ts";
+import { isRetryableAgentError, runRole } from "../src/kernel/agent/run/runner.ts";
 import { allProfiles } from "../src/core/config.ts";
-import type { AgentEvent } from "../src/agents/types.ts";
+import type { AgentEvent } from "../src/kernel/agent/types.ts";
 import { testApp, readyHome } from "./helpers.ts";
 
 describe("usage quota", () => {

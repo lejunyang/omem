@@ -19,8 +19,8 @@ export function registerAccountRoutes(server: FastifyInstance, app: App) {
     revokeShare(app, (req.params as { id: string }).id, who(req));
     return { ok: true };
   });
-  server.get("/api/me/sessions/settings", async req => (await import("../../../agents/turn-others.ts")).sessionOthersSettings(app, who(req)));
-  server.put("/api/me/sessions/settings", async req => (await import("../../../agents/turn-others.ts")).saveSessionOthers(app, who(req), req.body));
+  server.get("/api/me/sessions/settings", async req => (await import("../../agent/session/turn-others.ts")).sessionOthersSettings(app, who(req)));
+  server.put("/api/me/sessions/settings", async req => (await import("../../agent/session/turn-others.ts")).saveSessionOthers(app, who(req), req.body));
 
   server.get("/api/me", async (req) => {
     const u = getUser(app, who(req));

@@ -1,6 +1,6 @@
-import { maybeSendCredentialOnboarding } from "../agents/credentials.ts";
-import { receive, type Inbound } from "../agents/inbox.ts";
-import { getRun, waitForAnswerRun } from "../agents/runs.ts";
+import { maybeSendCredentialOnboarding } from "../kernel/agent/credentials/credentials.ts";
+import { receive, type Inbound } from "../kernel/agent/session/inbox.ts";
+import { getRun, waitForAnswerRun } from "../kernel/agent/run/runs.ts";
 import type { App } from "../core/app.ts";
 import { notify } from "../core/notify.ts";
 import { nameForOthers, OWNER } from "../core/users.ts";

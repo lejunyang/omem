@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { notifyRecurring } from "../../core/notify.ts";
-import { getRun, runUser, setRunOutput } from "../../agents/runs.ts";
+import { getRun, runUser, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { sendLark } from "../../channels/lark-send.ts";
 import { HttpError } from "../../core/util.ts";
 

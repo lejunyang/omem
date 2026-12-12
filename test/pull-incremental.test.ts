@@ -8,7 +8,7 @@ import { addPeer, invite } from "../src/core/peers.ts";
 import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/core/pull.ts";
 import { readManifest } from "../src/core/pull-repos.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";

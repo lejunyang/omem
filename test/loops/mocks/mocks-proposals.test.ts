@@ -6,8 +6,8 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { getMockSet, listMockSets } from "../../../src/loops/mocks/store.ts";
 import type { AppEvent } from "../../../src/core/app.ts";
-import { createRun } from "../../../src/agents/runs.ts";
-import { createThread } from "../../../src/agents/threads.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 
 describe("Mock 提议", () => {
   const app = testApp();

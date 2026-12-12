@@ -1,4 +1,4 @@
-import { createAsk, lapseAsk, registerAskHandler } from "../../agents/asks.ts";
+import { createAsk, lapseAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
 import { findConnection } from "../../auth/vault.ts";
 import { z } from "zod";
 import { can, requirePerm } from "../../auth/permissions.ts";

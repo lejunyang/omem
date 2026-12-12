@@ -551,7 +551,7 @@ export async function larkReplyComment(app: App, input: { messageId: string; par
   const images: CommentImage[] = [];
   const holder = p.runId ?? p.holderRunId;
   if (holder && input.images?.length) {
-    const { attachBytes } = await import("../../agents/artifacts.ts");
+    const { attachBytes } = await import("../../kernel/agent/run/artifacts.ts");
     for (const img of input.images.slice(0, 6)) {
       try {
         const art = await attachBytes(app, holder, img.data, img.name, { source: "check", by: "host", caption: `原型「${p.title}」第 ${at.version} 版的批注图片` });
@@ -568,7 +568,7 @@ export async function larkReplyComment(app: App, input: { messageId: string; par
 export async function storeCommentImage(app: App, p: UiProto, data: Uint8Array, name: string): Promise<{ id: string; url: string } | null> {
   const holder = p.runId ?? p.holderRunId;
   if (!holder) return null;
-  const { attachBytes } = await import("../../agents/artifacts.ts");
+  const { attachBytes } = await import("../../kernel/agent/run/artifacts.ts");
   const art = await attachBytes(app, holder, data, name, { source: "check", by: "host", caption: `原型「${p.title}」的批注截图` });
   return { id: art.id, url: art.url };
 }

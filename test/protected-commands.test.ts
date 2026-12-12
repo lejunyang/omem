@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { accountEntry, accountRun } from "../src/agents/accounts.ts";
-import { ownRun } from "../src/agents/own-run.ts";
-import { sandboxCommand, sandboxSupport } from "../src/agents/sandbox.ts";
-import { commandGateDir } from "../src/agents/command-gate.ts";
+import { accountEntry, accountRun } from "../src/kernel/agent/accounts/accounts.ts";
+import { ownRun } from "../src/kernel/agent/run/own-run.ts";
+import { sandboxCommand, sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { commandGateDir } from "../src/kernel/agent/commands/command-gate.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
 import { createApiToken, createUser, OWNER } from "../src/core/users.ts";

@@ -1,14 +1,14 @@
-import type { Execution } from "../../agents/execution.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 import type { App } from "../../core/app.ts";
 import type { RoleName } from "../../core/config.ts";
 import { run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
-import { runRole, type RoleRunInput } from "../../agents/runner.ts";
-import { addRunEvent, answeringNow, createRun, flushRunText, holdAnswering, setRunOutput } from "../../agents/runs.ts";
-import type { AgentSpec } from "../../agents/specs.ts";
+import { runRole, type RoleRunInput } from "../../kernel/agent/run/runner.ts";
+import { addRunEvent, answeringNow, createRun, flushRunText, holdAnswering, setRunOutput } from "../../kernel/agent/run/runs.ts";
+import type { AgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import type { RunTrigger } from "../../core/run-trigger.ts";
-import type { AgentResult } from "../../agents/types.ts";
-import { replyOf } from "../../agents/types.ts";
+import type { AgentResult } from "../../kernel/agent/types.ts";
+import { replyOf } from "../../kernel/agent/types.ts";
 
 /** What a consulted agent cannot do: ask on, or hand work out. */
 const NO_HANDOFF = ["ask_agent", "ask_reviewer", "run_agent", "delegate_code", "review_branch", "continue_code_run"];

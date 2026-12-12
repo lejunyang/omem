@@ -3,7 +3,7 @@ import { resourceKeys } from "../../../../channels/lark-resource-keys.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scheduleIngest } from "../../../../agents/jobs.ts";
+import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { importFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";

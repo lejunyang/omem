@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { one } from "../src/core/db.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { DOUBAO_SCOPES, checkDoubaoApp, doubaoAccessToken, doubaoModels, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
-import type { AgentEvent } from "../src/agents/types.ts";
-import { runBackend } from "../src/agents/dispatch.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { threadTurn } from "../src/agents/sessions.ts";
-import { addMessage, createThread, getThread, threadMessages } from "../src/agents/threads.ts";
+import type { AgentEvent } from "../src/kernel/agent/types.ts";
+import { runBackend } from "../src/kernel/agent/run/dispatch.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { threadTurn } from "../src/kernel/agent/session/sessions.ts";
+import { addMessage, createThread, getThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { testApp } from "./helpers.ts";
 
@@ -678,7 +678,7 @@ describe("doubao backend", () => {
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u", expiresAt: future(), savedAt: "" });
     setDoubaoFetchForTests(async () => new Response(JSON.stringify({ code: 429001, msg: "rate limited", data: null }), { status: 429 }));
     const err = await runDoubao(profile, { cwd: app.home, prompt: "hi" }, () => {}, { home: app.home, app: botApp }).catch((e) => e);
-    const { isRetryableAgentError } = await import("../src/agents/runner.ts");
+    const { isRetryableAgentError } = await import("../src/kernel/agent/run/runner.ts");
     expect(isRetryableAgentError(err)).toBe(true);
   });
 });

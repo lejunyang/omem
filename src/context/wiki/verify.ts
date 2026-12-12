@@ -24,8 +24,8 @@ import { notify } from "../../core/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, registerHandler, setRunOutput, type Run, type RunContext } from "../../agents/runs.ts";
-import { registerAskHandler } from "../../agents/asks.ts";
+import { createRun, getRun, registerHandler, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { registerAskHandler } from "../../kernel/asks/asks.ts";
 import type { RoleName } from "../../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
@@ -120,7 +120,7 @@ export function pageChecks(app: App, spaceId: string, slug: string): CheckRecord
 // ---------------------------------------------------------------- one page
 
 async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; distillEvidence?: boolean; hostSlot?: string }) {
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const r = await runRole(ctx.app, {
     role: name,
     hostSlot: opts.hostSlot,

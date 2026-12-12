@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { acpCatalog, catalogProfile, referencedPluginProfiles, upgradeProfileArgs } from "../agents/catalog.ts";
+import { acpCatalog, catalogProfile, referencedPluginProfiles, upgradeProfileArgs } from "../kernel/agent/backends/catalog.ts";
 import { omemHome } from "./home.ts";
 import { markSecretsChanged } from "./secret-revision.ts";
 import { databaseSelection } from "./sql-driver/config.ts";

@@ -13,17 +13,17 @@ import { reviewMetrics } from "../src/loops/coding/code.ts";
 import { planReview } from "../src/loops/coding/review/review.ts";
 import { askPlan } from "../src/loops/coding/review/review-chain.ts";
 import { addTask, getTask, setWorkState, toAssistant } from "../src/loops/coding/tasks/code-tasks.ts";
-import { createAsk, getAsk } from "../src/agents/asks.ts";
+import { createAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { followStudy } from "../src/loops/studies/auto-follow.ts";
 import { createAgentWork, onWorkRunSettled, queueAgentRound } from "../src/context/work/agent-work.ts";
 import { changeLongTask } from "../src/loops/supervise/long-tasks.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, queuedInLane, setRunOutput } from "../src/agents/runs.ts";
-import { retryRun } from "../src/agents/retry.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, queuedInLane, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { retryRun } from "../src/kernel/agent/run/retry.ts";
 import { workNote } from "../src/loops/coding/code-loop.ts";
 import { supervisorFacts, supervisorUsage } from "../src/loops/supervise/supervisor.ts";
 import { createWorkerAsk, longTaskForRun } from "../src/loops/supervise/supervisor-code.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { conversationMessages, createThread } from "../src/agents/threads.ts";
+import { conversationMessages, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { dispatchBoard, readBoard, settleBoardRun } from "../src/context/work/work-board.ts";
 
@@ -180,7 +180,7 @@ it("仅剩排队协调轮时重启，原消息由跟进 AI 接手", async () => 
   app.config.longTasks.auto.agentWork = true;
   backfillCodeFollow(app);
   const task = autoFollowFor(app, "agentWork", work.askRunId)!;
-  await import("../src/agents/jobs.ts");
+  await import("../src/kernel/agent/jobs.ts");
   const output = await __testHandlers.get("ask")!({ app, run: getRun(app, pending), signal: new AbortController().signal,
     event() {}, output() {} });
   expect(output).toMatchObject({ quiet: true, supervisedBy: task.id });

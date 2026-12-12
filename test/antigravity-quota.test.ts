@@ -2,8 +2,8 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseAntigravityUsage, readAntigravityQuota } from "../src/agents/antigravity-quota.ts";
-import { quotaAvoid, quotaView, refreshQuota } from "../src/agents/quota.ts";
+import { parseAntigravityUsage, readAntigravityQuota } from "../src/kernel/agent/accounts/antigravity-quota.ts";
+import { quotaAvoid, quotaView, refreshQuota } from "../src/kernel/agent/accounts/quota.ts";
 import { builtinProfiles } from "../src/core/config.ts";
 import { testApp } from "./helpers.ts";
 

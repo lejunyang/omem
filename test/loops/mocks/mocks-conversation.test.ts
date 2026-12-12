@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ask } from "../../../src/agents/jobs.ts";
-import { addMessage, createThread } from "../../../src/agents/threads.ts";
+import { ask } from "../../../src/kernel/agent/jobs.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
@@ -10,8 +10,8 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 
-vi.mock("../../../src/agents/jobs.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../../../src/agents/jobs.ts")>(), ask: vi.fn(),
+vi.mock("../../../src/kernel/agent/jobs.ts", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../src/kernel/agent/jobs.ts")>(), ask: vi.fn(),
 }));
 
 describe("读取 Mock 当前对话", async () => {

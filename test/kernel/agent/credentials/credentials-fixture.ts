@@ -5,8 +5,8 @@ import { App } from "../../../../src/core/app.ts";
 import { testApp } from "../../../helpers.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { closeVault } from "../../../../src/auth/vault.ts";
-import { setSandboxSupportForTests } from "../../../../src/agents/sandbox.ts";
-import { registerCredential, stopCredentialLogins } from "../../../../src/agents/credentials.ts";
+import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { registerCredential, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { forgetPlugin } from "../../../../src/plugins/registry.ts";
 

@@ -4,7 +4,7 @@ import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
 import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
 import { notify } from "../src/core/notify.ts";
 import { run } from "../src/core/db.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { recordReview } from "../src/loops/coding/review/review.ts";
-import { addRunEvent, createRun } from "../src/agents/runs.ts";
+import { addRunEvent, createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree } from "../src/loops/coding/branch/worktree-index.ts";
 import { all, one, run } from "../src/core/db.ts";

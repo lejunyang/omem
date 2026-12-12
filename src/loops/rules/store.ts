@@ -1,12 +1,12 @@
-import { policyScope } from "../../agents/ai-policy.ts";
+import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
-import { getThread } from "../../agents/threads.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
 import { all, one, run } from "../../core/db.ts";
 import { deleteSchedule, upsertSchedule } from "../../core/scheduler.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { readAgentSpec } from "../../agents/specs.ts";
-import { validateExecution } from "../../agents/execution.ts";
+import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { validateExecution } from "../../kernel/agent/execution.ts";
 import { fieldsOf } from "./conditions.ts";
 import { checkWaitRule } from "./fast.ts";
 import { ruleInputSchema, type Rule, type RuleAction, type RuleInput, type Temporary } from "./types.ts";

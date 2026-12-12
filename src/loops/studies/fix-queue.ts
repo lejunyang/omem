@@ -6,7 +6,7 @@ import { getItem } from "../../context/items/store.ts";
 import { can } from "../../auth/permissions.ts";
 import { canWrite } from "../../core/users.ts";
 import { codeWork } from "../coding/tasks/code-works.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { assertOwner, findings, markFixedByChange, type Finding } from "./store.ts";
 import { studyScope } from "./scope.ts";
 import { queueFindingFix } from "./fix.ts";

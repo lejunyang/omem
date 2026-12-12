@@ -2,10 +2,10 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../src/core/app.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { ownMounts, ownSandboxEnv } from "../src/agents/own-sandbox.ts";
-import { bwrapArgs, omemInstallDir, sandboxCommand, setSandboxSupportForTests, type WorkspaceMounts } from "../src/agents/sandbox.ts";
-import { executorMounts, EXECUTOR_SCRATCH, type CommandSandbox } from "../src/agents/command-executor.ts";
-import { credentialMaskPlan, environmentLoginPaths } from "../src/agents/mount-plan.ts";
+import { ownMounts, ownSandboxEnv } from "../src/kernel/agent/sandbox/own-sandbox.ts";
+import { bwrapArgs, omemInstallDir, sandboxCommand, setSandboxSupportForTests, type WorkspaceMounts } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { executorMounts, EXECUTOR_SCRATCH, type CommandSandbox } from "../src/kernel/agent/commands/command-executor.ts";
+import { credentialMaskPlan, environmentLoginPaths } from "../src/kernel/agent/sandbox/mount-plan.ts";
 
 vi.hoisted(() => vi.resetModules());
 
@@ -14,10 +14,10 @@ vi.hoisted(() => vi.resetModules());
 const fixture = vi.hoisted(() => ({ install: "/mount-fixture/opt/a/b/c/install/omem", node: "/mount-fixture/opt/a/b/c/runtime/node/bin/node" }));
 vi.mock("node:url", async importOriginal => {
   const url = await importOriginal<typeof import("node:url")>();
-  const agents = url.fileURLToPath(new URL("../src/agents/", import.meta.url));
+  const agents = url.fileURLToPath(new URL("../src/kernel/agent/", import.meta.url));
   return { ...url, fileURLToPath: (...a: Parameters<typeof url.fileURLToPath>) => {
     const p = url.fileURLToPath(...a);
-    return p.startsWith(agents) ? fixture.install + "/src/agents/" + p.slice(agents.length) : p;
+    return p.startsWith(agents) ? fixture.install + "/src/kernel/agent/" + p.slice(agents.length) : p;
   } };
 });
 

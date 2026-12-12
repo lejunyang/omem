@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { conversationMessages } from "../../../agents/jobs.ts";
-import { frontLane, workingTurn } from "../../../agents/inbox.ts";
-import { runsInLane } from "../../../agents/runs.ts";
+import { conversationMessages } from "../../../kernel/agent/jobs.ts";
+import { frontLane, workingTurn } from "../../../kernel/agent/session/inbox.ts";
+import { runsInLane } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";

@@ -1,11 +1,11 @@
-import { quickRoleAI } from "../../../agents/quick-role-ai.ts";
+import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run as sql } from "../../../core/db.ts";
 import { noteHandling } from "../../../core/handling.ts";
 import { notify } from "../../../core/notify.ts";
 import { larkOpenIdOf, OWNER } from "../../../core/users.ts";
 import { now, sameJson, truncate } from "../../../core/util.ts";
-import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../../../agents/runs.ts";
+import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { eventSummary } from "../compile.ts";
 import { continuedMaterial, evidenceLines, OWNER_CONTINUED, splitFirstLookText } from "./first-look-material.ts";
 import { fenced, probesText, runProbes, type ProbeResult } from "../probes/probes.ts";
@@ -167,7 +167,7 @@ async function look(ctx: RunContext, input: FirstLookInput, messages: LookMessag
   try {
     const ai = await firstLookAI(app);
     ctx.event("status", { text: `帮你回复：${ai.why}` });
-    const { runRole } = await import("../../../agents/runner.ts");
+    const { runRole } = await import("../../../kernel/agent/run/runner.ts");
     const res = await runRole(app, { role: "first-look", task: lookTask(input, messages, results, lookContext(app, input, messages, r.spaceId ?? "personal")), runId: r.id, spaceId: r.spaceId ?? "personal", ...(input.spaces !== undefined ? { spaces: input.spaces } : {}), signal: controller.signal, userId: input.userId, profileId: ai.profileId, model: ai.model, effort: ai.effort, onEvent: (e) => ctx.event(e.type, e) });
     const h = handed();
     if (!h) return { outcome: "escalate", text: "", by: "host", reason: "快模型没有交结论", partial: partialWork(app, r.id), ai: res.ai };
@@ -736,7 +736,7 @@ export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: Rul
   if (!e.chat || !e.message) return null;
   if (ruleLooksToday(app, rule.id) >= RULE_FIRST_LOOKS_PER_DAY) return null;
   const { captureSpace } = await import("../../../core/capture-space.ts");
-  const { createRun } = await import("../../../agents/runs.ts");
+  const { createRun } = await import("../../../kernel/agent/run/runs.ts");
   const input: FirstLookInput = {
     source: "rule",
     userId: OWNER,

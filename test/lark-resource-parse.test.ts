@@ -7,7 +7,7 @@ import { historyPage, historyScan } from "../src/channels/lark-history.ts";
 import { keepResources, missingResources, persistChatMessages, storeMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { parseLarkResource } from "../src/channels/lark-resource-parse.ts";
 import { resourceKeys } from "../src/channels/lark-resource-keys.ts";
-import { createRun, getRun, type RunContext } from "../src/agents/runs.ts";
+import { createRun, getRun, type RunContext } from "../src/kernel/agent/run/runs.ts";
 import { doclingScript, convertDocument } from "../src/context/sources/import.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { updateSpace } from "../src/core/spaces.ts";

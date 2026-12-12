@@ -8,11 +8,11 @@ import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/
 import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { addMaterials } from "../src/context/items/work/materials.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, listRuns } from "../src/agents/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import * as runner from "../src/agents/runner.ts";
-import "../src/agents/jobs.ts";
+import * as runner from "../src/kernel/agent/run/runner.ts";
+import "../src/kernel/agent/jobs.ts";
 import { saveFlow } from "../src/loops/flows/definitions.ts";
 import { startFlow } from "../src/loops/flows/engine.ts";
 import { finishFollow, followContexts, followView, itemsFollowing, noteItemChange } from "../src/loops/flows/follow/index.ts";

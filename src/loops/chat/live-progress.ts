@@ -4,9 +4,9 @@ import { all, one } from "../../core/db.ts";
 import { HttpError, json, truncate } from "../../core/util.ts";
 import { progressText, runProgress } from "./progress.ts";
 import { runForest, visibleRuns, type Forest, type Reader } from "./progress-runs.ts";
-import { flushRunText, type Run } from "../../agents/runs.ts";
+import { flushRunText, type Run } from "../../kernel/agent/run/runs.ts";
 import { OWNER } from "../../core/users.ts";
-import type { ThreadMessage } from "../../agents/threads.ts";
+import type { ThreadMessage } from "../../kernel/agent/session/threads.ts";
 
 export function messagesById(app: App, conversationId: string, ids: unknown) {
   return all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select id, role, text, created_at createdAt, meta

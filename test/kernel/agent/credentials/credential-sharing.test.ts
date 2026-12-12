@@ -7,13 +7,13 @@ import { queryPlan } from "../../../db-backends.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { connectionSecrets, listConnections } from "../../../../src/auth/vault.ts";
-import { accountHome, localAccount, ensureAccountHome, withAccount } from "../../../../src/agents/accounts.ts";
+import { accountHome, localAccount, ensureAccountHome, withAccount } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { agentProfileSchema, allProfiles } from "../../../../src/core/config.ts";
-import { canonical } from "../../../../src/agents/own-sandbox.ts";
-import { sandboxStatus } from "../../../../src/agents/own-run.ts";
-import { setSandboxSupportForTests } from "../../../../src/agents/sandbox.ts";
-import { allCredentials, checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, setCredentialSharing, selectedCredential, tickCredentialChecks } from "../../../../src/agents/credentials.ts";
-import { requireCredential, retireCredentialPlugin } from "../../../../src/agents/credential-registry.ts";
+import { canonical } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
+import { sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
+import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { allCredentials, checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, setCredentialSharing, selectedCredential, tickCredentialChecks } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { requireCredential, retireCredentialPlugin } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { loadPlugins, setPluginEnabled, trustPlugin } from "../../../../src/plugins/registry.ts";
 import { codeHash, setTrust, trustState } from "../../../../src/plugins/trust.ts";
@@ -174,11 +174,11 @@ it("插件必须声明权限并信任进程内运行；隔离方式解释原因"
 });
 
 posixIt("出借按自己、本人、最近使用的成员选，逐后端覆盖全局规则", async () => {
-  const { withAccount } = await import("../../../../src/agents/accounts.ts");
-  const { credentialSucceeded, selectedCredential, setCredentialSharing } = await import("../../../../src/agents/credentials.ts");
-  const { accountOf } = await import("../../../../src/agents/sandbox.ts");
-  const { recordIsolation } = await import("../../../../src/agents/runner.ts");
-  const { createRun, runEvents } = await import("../../../../src/agents/runs.ts");
+  const { withAccount } = await import("../../../../src/kernel/agent/accounts/accounts.ts");
+  const { credentialSucceeded, selectedCredential, setCredentialSharing } = await import("../../../../src/kernel/agent/credentials/credentials.ts");
+  const { accountOf } = await import("../../../../src/kernel/agent/sandbox/sandbox.ts");
+  const { recordIsolation } = await import("../../../../src/kernel/agent/run/runner.ts");
+  const { createRun, runEvents } = await import("../../../../src/kernel/agent/run/runs.ts");
   const profile = allProfiles(app.config).find(p => p.id === "traex")!;
   const choose = (id = "ann") => withAccount(app, id, profile);
   expect(choose()).toBe(profile);
@@ -219,10 +219,10 @@ posixIt("出借按自己、本人、最近使用的成员选，逐后端覆盖�
 });
 
 posixIt("CLI 续接成功后即使最近使用时间写入失败也只执行一次", async () => {
-  const cli = await import("../../../../src/agents/cli.ts");
-  const { threadTurn } = await import("../../../../src/agents/sessions.ts");
-  const { createRun } = await import("../../../../src/agents/runs.ts");
-  const { createThread } = await import("../../../../src/agents/threads.ts");
+  const cli = await import("../../../../src/kernel/agent/backends/cli.ts");
+  const { threadTurn } = await import("../../../../src/kernel/agent/session/sessions.ts");
+  const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
+  const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
   const { personalSpaceId } = await import("../../../../src/core/users.ts");
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fixture", transport: "claude-cli", command: process.execPath,
@@ -245,11 +245,11 @@ posixIt("CLI 续接成功后即使最近使用时间写入失败也只执行一�
 });
 
 posixIt("隔离会话恢复失败换出借人时，启动、审计、最近使用和后续会话都跟随新的持有", async () => {
-  const acp = await import("../../../../src/agents/acp.ts");
-  const dispatch = await import("../../../../src/agents/dispatch.ts");
-  const { releaseThreadSession, threadTurn } = await import("../../../../src/agents/sessions.ts");
-  const { createRun } = await import("../../../../src/agents/runs.ts");
-  const { createThread, getThread } = await import("../../../../src/agents/threads.ts");
+  const acp = await import("../../../../src/kernel/agent/acp/acp.ts");
+  const dispatch = await import("../../../../src/kernel/agent/run/dispatch.ts");
+  const { releaseThreadSession, threadTurn } = await import("../../../../src/kernel/agent/session/sessions.ts");
+  const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
+  const { createThread, getThread } = await import("../../../../src/kernel/agent/session/threads.ts");
   const { personalSpaceId } = await import("../../../../src/core/users.ts");
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fixture", transport: "acp", command: process.execPath,

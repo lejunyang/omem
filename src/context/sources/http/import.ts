@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { scheduleIngest } from "../../../agents/jobs.ts";
+import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { importFile, importText, importUrl } from "../import.ts";

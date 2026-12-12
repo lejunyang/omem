@@ -7,12 +7,12 @@ import { readyHome } from "./helpers.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, createApiToken } from "../src/core/users.ts";
-import { createThread, getThread, threadMessages } from "../src/agents/threads.ts";
-import { __testHandlers, cancelRun, createRun, getRun, runUser, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { createThread, getThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
+import { __testHandlers, cancelRun, createRun, getRun, runUser, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { maintainBoards, readBoard } from "../src/context/work/work-board.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 
 describe("协同任务板", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-board-"));

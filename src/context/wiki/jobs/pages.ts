@@ -8,7 +8,7 @@ import { json, now } from "../../../core/util.ts";
 import { syncDirectorySpace } from "../../sources/import.ts";
 import { folderOverview, listPages, organizeNeeds, pageExists, staleDetail, syncWiki } from "../store.ts";
 import { citeChanges, citeChangesText } from "../../sources/links/cite-anchors.ts";
-import { createRun, runUser, type RunContext } from "../../../agents/runs.ts";
+import { createRun, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 
 // --------------------------------------------------------------------- wiki

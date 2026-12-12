@@ -1,17 +1,17 @@
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
-import type { AI } from "../../../agents/families.ts";
-import { independence } from "../../../agents/families.ts";
+import type { AI } from "../../../kernel/agent/backends/families.ts";
+import { independence } from "../../../kernel/agent/backends/families.ts";
 import { codingCandidateFloor } from "../../coding/code-recovery.ts";
-import { groupProfiles, groupItems, inHours, policyReason, policyScope } from "../../../agents/ai-policy.ts";
-import { backendCapabilities } from "../../../agents/capabilities.ts";
-import { cloudAccess } from "../../../agents/cloud-probe.ts";
-import { backendAvailable } from "../../../agents/availability.ts";
-import { downReason, hasRoom, queueProfileOf, excluded, outOfQuotaUntil, dailyCapReached } from "../../../agents/capacity.ts";
-import { quotaPressure } from "../../../agents/quota.ts";
-import { memberAccountPlan } from "../../../agents/accounts.ts";
-import { memberRunOrder } from "../../../agents/member-run-ai.ts";
-import { resolveRunProfile } from "../../../agents/runner.ts";
+import { groupProfiles, groupItems, inHours, policyReason, policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
+import { backendCapabilities } from "../../../kernel/agent/backends/capabilities.ts";
+import { cloudAccess } from "../../../kernel/agent/backends/cloud-probe.ts";
+import { backendAvailable } from "../../../kernel/agent/backends/availability.ts";
+import { downReason, hasRoom, queueProfileOf, excluded, outOfQuotaUntil, dailyCapReached } from "../../../kernel/agent/backends/capacity.ts";
+import { quotaPressure } from "../../../kernel/agent/accounts/quota.ts";
+import { memberAccountPlan } from "../../../kernel/agent/accounts/accounts.ts";
+import { memberRunOrder } from "../../../kernel/agent/accounts/member-run-ai.ts";
+import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
 
 export function watchAI(app: App, worker: AI | null, userId: string):
   { profile: AgentProfile } | { skip: "no-ai" | "capacity" | "quota"; reason: string } {

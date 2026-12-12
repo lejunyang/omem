@@ -1,13 +1,13 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runAcp, setCommandLookForTests } from "../src/agents/acp.ts";
-import { setCommandProbeForTests } from "../src/agents/command-activity.ts";
-import { isBackendDown, isRetryableAgentError, noteBreakdown } from "../src/agents/runner.ts";
-import { downReason } from "../src/agents/capacity.ts";
+import { runAcp, setCommandLookForTests } from "../src/kernel/agent/acp/acp.ts";
+import { setCommandProbeForTests } from "../src/kernel/agent/commands/command-activity.ts";
+import { isBackendDown, isRetryableAgentError, noteBreakdown } from "../src/kernel/agent/run/runner.ts";
+import { downReason } from "../src/kernel/agent/backends/capacity.ts";
 import { testApp } from "./helpers.ts";
-import { idleTimeoutFor } from "../src/agents/spawn.ts";
+import { idleTimeoutFor } from "../src/kernel/agent/host/spawn.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import type { AgentEvent } from "../src/agents/types.ts";
+import type { AgentEvent } from "../src/kernel/agent/types.ts";
 
 const fake = (env: Record<string, string>, idleTimeoutMs = 1500) =>
   agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env }, idleTimeoutMs });
@@ -51,7 +51,7 @@ describe("agent stalls and provider queue", () => {
   }, 20_000);
 
   it("splits notices off the start of a chunk only", async () => {
-    const { splitNotices } = await import("../src/agents/acp.ts");
+    const { splitNotices } = await import("../src/kernel/agent/acp/acp.ts");
     expect(splitNotices("Warning: x\n  detail\n好的", true)).toEqual({ notices: ["Warning: x\ndetail"], rest: "好的" });
     expect(splitNotices("Warning: 模型自己说的", false)).toEqual({ notices: [], rest: "Warning: 模型自己说的" });
     expect(splitNotices("Warning: Model metadata for `m9` not found.", false).notices).toHaveLength(1);
@@ -157,7 +157,7 @@ describe("agent stalls and provider queue", () => {
   }, 20_000);
 
   it("waits for an effort option the agent lists late when the run named the level, and gives up after the wait", async () => {
-    const { setEffortWaitForTests } = await import("../src/agents/acp.ts");
+    const { setEffortWaitForTests } = await import("../src/kernel/agent/acp/acp.ts");
     const strict = { cwd: process.cwd(), prompt: "hi", strictSelection: { model: true, effort: true } };
     const late: Record<string, string>[] = [{ FAKE_LATE_EFFORT: "1800" }, { FAKE_LATE_EFFORT: "1800", FAKE_LATE_EFFORT_ANNOUNCE: "1" }];
     for (const env of late) {
@@ -183,7 +183,7 @@ describe("agent stalls and provider queue", () => {
   }, 60_000);
 
   it("opens a fresh session after a wait when the agent lists less than it is known to have", async () => {
-    const { setCatalogRetryForTests, setEffortWaitForTests } = await import("../src/agents/acp.ts");
+    const { setCatalogRetryForTests, setEffortWaitForTests } = await import("../src/kernel/agent/acp/acp.ts");
     const { saveProbe } = await import("../src/loops/improve/probe.ts");
     const { testApp } = await import("./helpers.ts");
     const app = testApp();
@@ -231,7 +231,7 @@ describe("agent stalls and provider queue", () => {
   }, 90_000);
 
   it("starts the backend on the named model and level where its catalog entry says how, and takes a session already on the level", async () => {
-    const { launchConfigEnv } = await import("../src/agents/catalog.ts");
+    const { launchConfigEnv } = await import("../src/kernel/agent/backends/catalog.ts");
     const codex = { id: "codex", command: "codex-acp", env: {} as Record<string, string> };
     expect(JSON.parse(launchConfigEnv(codex, { model: "m2", effort: "high" }).CODEX_CONFIG)).toEqual({ model: "m2", model_reasoning_effort: "high" });
     expect(launchConfigEnv(codex, { model: "m2", effort: null })).toEqual({ CODEX_CONFIG: '{"model":"m2"}' });
@@ -261,7 +261,7 @@ describe("agent stalls and provider queue", () => {
   }, 60_000);
 
   it("does not start a closed watchdog again on later activity", async () => {
-    const { idleWatchdog } = await import("../src/agents/spawn.ts");
+    const { idleWatchdog } = await import("../src/kernel/agent/host/spawn.ts");
     let fired = 0;
     const w = idleWatchdog(50, () => fired++);
     w.close();
@@ -281,7 +281,7 @@ describe("agent stalls and provider queue", () => {
   }, 60_000);
 
   it("moves a saved profile still on an earlier default command line to the current one", async () => {
-    const { upgradeProfileArgs } = await import("../src/agents/catalog.ts");
+    const { upgradeProfileArgs } = await import("../src/kernel/agent/backends/catalog.ts");
     const old = agentProfileSchema.parse({ id: "traex", transport: "acp", command: "traex", args: ["acp", "serve"] });
     expect(upgradeProfileArgs(old).args).toEqual(["acp", "serve", "-c", "features.headless_queue_status=true"]);
     const own = { ...old, args: ["acp", "serve", "-p", "work"] };

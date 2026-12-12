@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Command } from "commander";
-import { listAgentProfiles } from "../../agents/runner.ts";
-import { createRun } from "../../agents/runs.ts";
+import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
+import { createRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { configPath } from "../../core/config.ts";
 import type { CliRuntime } from "./runtime.ts";
@@ -12,7 +12,7 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .command("list", { isDefault: true })
     .description("列出内置角色和自定义状态")
     .action(async () => {
-      const { listRoleStates } = await import("../../agents/builtin-roles.ts");
+      const { listRoleStates } = await import("../../kernel/agent/prompt/builtin-roles.ts");
       for (const r of listRoleStates(open())) console.log(`${r.customized ? (r.sourceChanged ? "△" : "✎") : " "} ${r.name.padEnd(16)} ${r.description}`);
       console.log("\n✎ 已自定义（知识库 _roles/ 下）；△ 自定义之后源码有更新：omem roles merge <名> 或 omem roles reset <名>");
     });
@@ -21,7 +21,7 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("把源码版本复制到知识库，之后在网页 Agent 页或该文件里改")
     .action(async (name: string) => {
       const app = open();
-      const { customizeRole } = await import("../../agents/builtin-roles.ts");
+      const { customizeRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
       customizeRole(app, name);
       console.log(`已复制到 ${app.libraryDir}/_roles/${name}.md`);
     });
@@ -29,7 +29,7 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .command("reset <name>")
     .description("恢复为源码版本（自定义的内容留在知识库 Git 历史里）")
     .action(async (name: string) => {
-      const { resetRole } = await import("../../agents/builtin-roles.ts");
+      const { resetRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
       resetRole(open(), name);
       console.log(`${name} 已恢复为源码版本`);
     });
@@ -37,7 +37,7 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .command("merge <name>")
     .description("把源码的更新合并进自定义版本；有冲突时交给模型合并（后台运行）")
     .action(async (name: string) => {
-      const { mergeRole } = await import("../../agents/builtin-roles.ts");
+      const { mergeRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
       const app = open();
       const r = mergeRole(app, name);
       if (!r.conflicts) return void console.log(`${name} 已合并，没有冲突`);
@@ -54,7 +54,7 @@ export function agentCommands(program: Command, open: () => App) {
     .option("--all", "也列出未安装的")
     .action(async (o) => {
       const app = open();
-      const { catalogEntry, installHint } = await import("../../agents/catalog.ts");
+      const { catalogEntry, installHint } = await import("../../kernel/agent/backends/catalog.ts");
       const all = listAgentProfiles(app);
       for (const p of all.filter((p) => p.installed))
         console.log(p.transport === "doubao" ? `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} 豆包 OpenAPI（omem doubao status）` : `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} ${p.command} ${p.args.join(" ")}${p.model ? `  model=${p.model}` : ""}${p.effort ? ` effort=${p.effort}` : ""}`);
@@ -72,7 +72,7 @@ export function agentCommands(program: Command, open: () => App) {
     .command("registry")
     .description("列出官方 ACP 注册表中的 Agent 及本机可用的运行方式")
     .action(async () => {
-      const { fetchRegistry, registryOptions, platformKey } = await import("../../agents/catalog.ts");
+      const { fetchRegistry, registryOptions, platformKey } = await import("../../kernel/agent/backends/catalog.ts");
       const list = await fetchRegistry();
       for (const a of list) {
         const ways = registryOptions(a).map((o) => `${o.kind}${o.available ? "" : "(缺)"}`).join(" / ") || `无 ${platformKey()} 版本`;
@@ -87,10 +87,10 @@ export function agentCommands(program: Command, open: () => App) {
     .option("--default", "设为默认 Agent")
     .action(async (id: string, o) => {
       const app = open();
-      const { catalogEntry, catalogProfile, npxProfile, fetchRegistry } = await import("../../agents/catalog.ts");
+      const { catalogEntry, catalogProfile, npxProfile, fetchRegistry } = await import("../../kernel/agent/backends/catalog.ts");
       const { addRegistryAgent } = await import("../../setup.ts");
       const { saveConfig } = await import("../../core/config.ts");
-      const { commandExists } = await import("../../agents/spawn.ts");
+      const { commandExists } = await import("../../kernel/agent/host/spawn.ts");
       const { spawnSync } = await import("node:child_process");
       const e = catalogEntry(id);
       let p;

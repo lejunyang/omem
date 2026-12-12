@@ -5,12 +5,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { delimiter, join, resolve } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { commandGateDir } from "../src/agents/command-gate.ts";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
-import { commandGateCheck, watchCommandGate } from "../src/agents/command-gate-watch.ts";
-import { registerCredential } from "../src/agents/credential-registry.ts";
-import { addRunEvent, createRun, runEvents, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { addMessage, ensureConversation } from "../src/agents/threads.ts";
+import { commandGateDir } from "../src/kernel/agent/commands/command-gate.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { commandGateCheck, watchCommandGate } from "../src/kernel/agent/commands/command-gate-watch.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credential-registry.ts";
+import { addRunEvent, createRun, runEvents, startWorker, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, ensureConversation } from "../src/kernel/agent/session/threads.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import type { App } from "../src/core/app.ts";
 import { commandRuleSchema } from "../src/core/config.ts";

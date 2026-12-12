@@ -5,16 +5,16 @@ import type { App } from "../src/core/app.ts";
 import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { accountEntry, ensureAccountHome } from "../src/agents/accounts.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { accountEntry, ensureAccountHome } from "../src/kernel/agent/accounts/accounts.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/quota.ts", async load => ({
-  ...await load<typeof import("../src/agents/quota.ts")>(),
+vi.mock("../src/kernel/agent/accounts/quota.ts", async load => ({
+  ...await load<typeof import("../src/kernel/agent/accounts/quota.ts")>(),
   quotaProfiles: vi.fn(async () => []),
 }));
 

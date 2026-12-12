@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { answerAsk } from "../src/agents/asks.ts";
-import { saveOperationRules } from "../src/agents/operation-policy.ts";
+import { answerAsk } from "../src/kernel/asks/asks.ts";
+import { saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import { all, run } from "../src/core/db.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
 import { bridgeWatch, browserPending, judgeBrowser } from "../src/remote/browser-bridge-gate.ts";

@@ -4,13 +4,13 @@ import { notify } from "../../core/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
-import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../agents/asks.ts";
+import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { CODE_HANDOFF_DENY, reportConversation, type CodeChain } from "../coding/tasks/code-chain.ts";
 import { listTasks, taskLabel, type CodeTask } from "../coding/tasks/code-tasks.ts";
 import type { PreCheck } from "../coding/checks/pre-check.ts";
-import { addRunEvent, createRun, getRun, requeueRun, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
-import { getThread } from "../../agents/threads.ts";
-import type { AskUi, UiField } from "../../agents/ui-blocks.ts";
+import { addRunEvent, createRun, getRun, requeueRun, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
+import type { AskUi, UiField } from "../../kernel/asks/ui-blocks.ts";
 import { designLine, designMarkdown } from "./render.ts";
 import { anchorAnswer } from "../../context/sources/links/cite-anchors.ts";
 import {

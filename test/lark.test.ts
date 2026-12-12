@@ -3,9 +3,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
-import { createThread, findThread, threadMessages } from "../src/agents/threads.ts";
+import { createRun, listRuns, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
+import { createThread, findThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
@@ -97,8 +97,8 @@ describe("feishu bot messaging", () => {
   });
 
   it("converts a rule agent's first topic reply while retaining internal citations in its run", async () => {
-    const { __testHandlers: handlers } = await import("../src/agents/runs.ts");
-    await import("../src/agents/jobs.ts");
+    const { __testHandlers: handlers } = await import("../src/kernel/agent/run/runs.ts");
+    await import("../src/kernel/agent/jobs.ts");
     const app = testApp();
     app.baseUrl = "http://127.0.0.1:1"; // The fixed ACP reply does not call tools.
     const client = fakeClient();
@@ -189,7 +189,7 @@ describe("feishu bot messaging", () => {
     const app = testApp();
     app.config.lark.ownerOpenId = "ou_owner";
     const { rememberPerson } = await import("../src/channels/lark-people.ts");
-    const { createAsk, getAsk } = await import("../src/agents/asks.ts");
+    const { createAsk, getAsk } = await import("../src/kernel/asks/asks.ts");
     const { listNotifications } = await import("../src/core/notify.ts");
     rememberPerson(app, { name: "小林", botOpenId: "ou_lin" });
     rememberPerson(app, { name: "本人", botOpenId: "ou_owner" });

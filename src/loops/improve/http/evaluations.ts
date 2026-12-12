@@ -46,8 +46,8 @@ export async function registerEvaluationRoutes(server: FastifyInstance, app: App
     return { ...evalStatus(app), lastCollect: collectStatus(app) };
   });
   server.get("/api/evals/options", async () => {
-    const [{ resolveRunProfile }, { roleHistory }, { listSkills }] = await Promise.all([import("../../../agents/runner.ts"), import("../../../agents/builtin-roles.ts"), import("../../../agents/specs.ts")]);
-    const { backendAvailable } = await import("../../../agents/availability.ts");
+    const [{ resolveRunProfile }, { roleHistory }, { listSkills }] = await Promise.all([import("../../../kernel/agent/run/runner.ts"), import("../../../kernel/agent/prompt/builtin-roles.ts"), import("../../../kernel/agent/prompt/specs.ts")]);
+    const { backendAvailable } = await import("../../../kernel/agent/backends/availability.ts");
     let assistant: { profile: string; model?: string; effort?: string } | null = null;
     try { const p = resolveRunProfile(app, { actor: { role: "assistant" } }); assistant = { profile: p.id, model: p.model, effort: p.effort }; } catch {}
     return {

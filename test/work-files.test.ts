@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { one, run } from "../src/core/db.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { shortcomings, shortcomingsText } from "../src/context/memory/gaps.ts";

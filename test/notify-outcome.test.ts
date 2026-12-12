@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
-import { askModel } from "../src/agents/oneshot.ts";
-import { reportDone, rungOf, setRung } from "../src/agents/approval-ladder.ts";
+import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
+import { reportDone, rungOf, setRung } from "../src/kernel/asks/approval-ladder.ts";
 import { one, run } from "../src/core/db.ts";
 import { labelOutcomes, outcomeBreakdown, outcomeLine, outcomeStats } from "../src/core/notify-outcome.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
@@ -14,7 +14,7 @@ import { listNotifications, setNotificationCard } from "../src/core/notify.ts";
 import { handleNegativeNotification } from "../src/core/notify-reactions.ts";
 import { listIgnoreRules } from "../src/core/notify-lessons.ts";
 
-vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/agents/oneshot.ts")>(), askModel: vi.fn() }));
+vi.mock("../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));
 
 let app: ReturnType<typeof testApp>;
 const old = () => new Date(Date.now() - 72 * 3600_000).toISOString();

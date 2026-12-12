@@ -102,8 +102,8 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
       if (component === "shell-gate") {
         // Agent shells (bash -lc / zsh -lc …) re-read the owner's startup files; keep omem's command wrappers first there.
         if (process.platform === "win32") return console.log("Windows 不需要：命令垫片按 PATH 生效，没有登录 shell 的启动文件。");
-        const { applyShellGate, gateFiles, probeShellGate } = await import("../../agents/shell-gate.ts");
-        const { gatePaths } = await import("../../agents/command-gate.ts");
+        const { applyShellGate, gateFiles, probeShellGate } = await import("../../kernel/agent/commands/shell-gate.ts");
+        const { gatePaths } = await import("../../kernel/agent/commands/command-gate.ts");
         const { homedir } = await import("node:os");
         const files = gateFiles(homedir());
         if (!files.length) return console.log("这台机器上没有找到 bash 或 zsh。");

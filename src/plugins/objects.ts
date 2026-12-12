@@ -124,7 +124,7 @@ async function auditedCall(plugin: string, tool: string, ctx: ToolContext, args:
     });
     // The run shows it too, among its steps: what was written where, done or refused.
     if (ctx.runId) {
-      const { addRunEvent } = await import("../agents/runs.ts");
+      const { addRunEvent } = await import("../kernel/agent/run/runs.ts");
       addRunEvent(ctx.app, ctx.runId, "status", { text: `${tool}${error ? " 没写成" : " 已写入"}：${said.length > 160 ? `${said.slice(0, 159)}…` : said}`, write: { plugin, tool, ok: !error } });
     }
   } catch (e) {

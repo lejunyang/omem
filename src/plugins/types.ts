@@ -319,7 +319,7 @@ export type PluginApi = import("../../packages/plugin-sdk/server.ts").ProcessApi
    * `logout` when they leave. A plugin in the data directory declares the backend in
    * `permissions.agentLogin`; only code trusted to run inside omem.
    */
-  agentLogin(def: import("../agents/agent-logins.ts").AgentLoginDef): void;
+  agentLogin(def: import("../kernel/agent/accounts/agent-logins.ts").AgentLoginDef): void;
   /**
    * One authorization per person that provides several AI backends and command-line tools
    * (docs/v2/credentials.md): `login` leads the person through signing in, omem keeps the hold,
@@ -329,7 +329,7 @@ export type PluginApi = import("../../packages/plugin-sdk/server.ts").ProcessApi
   supportsMemberCommandEnv?: true;
   supportsCommandDescribe?: true;
   acceptsCommandLoginEnv?(key: string): boolean;
-  credential(def: import("../agents/credential-registry.ts").CredentialDef): void;
+  credential(def: import("../kernel/agent/credentials/credential-registry.ts").CredentialDef): void;
   /**
    * The owner's values of this plugin's settings (manifest `settings`, 设置 → 插件), defaults filled in;
    * read it when needed (not once at load) so a change takes effect without reloading. Code running

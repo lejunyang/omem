@@ -6,9 +6,9 @@ import { captureSpace as chatSpace, archivedMessageSpaces } from "../../core/cap
 import { OWNER } from "../../core/users.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../../agents/runs.ts";
-import { readAgentSpec } from "../../agents/specs.ts";
-import { getThread, resolveThread, updateThread } from "../../agents/threads.ts";
+import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
+import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { getThread, resolveThread, updateThread } from "../../kernel/agent/session/threads.ts";
 import { listWorkFiles, workFileLines } from "../../context/sources/work.ts";
 import { eventSummary } from "./compile.ts";
 import type { Followed } from "./context.ts";
@@ -176,7 +176,7 @@ const minutesText = (m: number) => (m % 1440 === 0 ? `${m / 1440} 天` : m % 60 
 
 /** A check in the middle of a rule: the model answers the owner's question about this event, yes or no. */
 async function checkStep(app: App, rule: Rule, question: string, e: RuleEvent, reason: string, done: ActionResult[], discussion?: string, outputs = "") {
-  const { askModel, jsonIn } = await import("../../agents/oneshot.ts");
+  const { askModel, jsonIn } = await import("../../kernel/agent/backends/oneshot.ts");
   const prompt = [
     "规则执行到一步需要判断。只输出 JSON：{\"yes\": true/false, \"reason\": \"一句中文理由\"}。不确定时 yes 为 false。",
     "",
@@ -319,7 +319,7 @@ async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type
   }
   const where = m && e.chat ? `\n（飞书消息 ${m.id}${m.topicId ? `，话题 ${m.topicId}` : ""}，${e.chat.kind === "p2p" ? "私聊" : "群"}「${e.chat.name}」 ${e.chat.id}${c.chats.includes(e.chat.id) ? "" : "，不是这个关注的群，不能在那里回复"}）` : "";
   const text = [`规则「${rule.name}」交给这个关注：${eventSummary(e, 8000)}`, `本人的规则：${rule.description}`, reason ? `判断：${reason}` : ""].filter(Boolean).join("\n") + where;
-  const { receive } = await import("../../agents/inbox.ts");
+  const { receive } = await import("../../kernel/agent/session/inbox.ts");
   const r = await receive(app, {
     conversationId,
     channel: LISTEN_CHANNEL,

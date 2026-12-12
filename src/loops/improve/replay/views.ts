@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import type { AgentProfile, ReplayAxis } from "../../../core/config.ts";
 import { all, one } from "../../../core/db.ts";
 import { json, truncate } from "../../../core/util.ts";
-import { resolveRunProfile } from "../../../agents/runner.ts";
+import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
 import type { ArmCheck } from "./arms.ts";
 import { AXIS_LABEL, VERDICT_LABEL, JUDGE_NOT_CHOSEN, judgeChoice, sameFamily, type AI } from "./questions.ts";
 

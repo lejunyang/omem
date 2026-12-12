@@ -2,9 +2,9 @@ import { join } from "node:path";
 import { git } from "../src/core/git.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
-import * as runs from "../src/agents/runs.ts";
-import { addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
+import * as runs from "../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { answerAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { createWorkerAsk } from "../src/loops/supervise/supervisor-code.ts";
 import { addTask, taskForFinding, updateTask } from "../src/loops/coding/tasks/code-tasks.ts";
 import { addressed } from "../src/loops/rules/store.ts";
@@ -13,12 +13,12 @@ import { onLarkSent, setLarkBotClient, setLarkClient, setMentionResolver } from 
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import Fastify from "fastify";
 import { registerLongTaskRoutes } from "../src/server/long-tasks-http.ts";
-import { reattachThread, setChatSettings, updateThread } from "../src/agents/threads.ts";
+import { reattachThread, setChatSettings, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { type LongTask, changeLongTask, confirmLongTaskBrief, getLongTask, startLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { wakeSupervisor, checkSupervisorTimer, patchSupervisorState, runSupervisor, supervisorState } from "../src/loops/supervise/supervisor.ts";
 import { flushSupervisorPush, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
 import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
-import { deliverToThread, receive } from "../src/agents/inbox.ts";
+import { deliverToThread, receive } from "../src/kernel/agent/session/inbox.ts";
 import { pendingWakes } from "../src/loops/supervise/wakes.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../src/core/users.ts";
@@ -26,9 +26,9 @@ import { run, all, one } from "../src/core/db.ts";
 import { zonedParts } from "../src/core/util.ts";
 import { testApp } from "./helpers.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
-import * as dispatch from "../src/agents/dispatch.ts";
-import * as runner from "../src/agents/runner.ts";
-import { agentRunError } from "../src/agents/types.ts";
+import * as dispatch from "../src/kernel/agent/run/dispatch.ts";
+import * as runner from "../src/kernel/agent/run/runner.ts";
+import { agentRunError } from "../src/kernel/agent/types.ts";
 import type { App } from "../src/core/app.ts";
 
 const draftReport = reportSchema.parse({
@@ -57,7 +57,7 @@ describe("长任务跟进", () => {
     const root = createRun(app, { kind: "code", title: "分步滚轮", input: { longTaskId: task.id }, userId: "owner" });
     const other = createRun(app, { kind: "code", title: "别的交办", input: {}, userId: "owner" });
     const { createDesign } = await import("../src/loops/designs/store.ts");
-    const { createAsk } = await import("../src/agents/asks.ts");
+    const { createAsk } = await import("../src/kernel/asks/asks.ts");
     const { plansForOwner, supervisorProgressText } = await import("../src/loops/supervise/supervisor-report.ts");
     const mine = createDesign(app, { spaceId: "personal", title: "分步滚轮的方案", origin: "own", workId: root.id, userId: "owner" });
     const theirs = createDesign(app, { spaceId: "personal", title: "别的方案", origin: "own", workId: other.id, userId: "owner" });
@@ -68,7 +68,7 @@ describe("长任务跟进", () => {
     expect(text).toContain("等你确认的方案");
     expect(text).toContain("分步滚轮的方案");
     expect(text).not.toContain("别的方案");
-    const { cancelAsk } = await import("../src/agents/asks.ts");
+    const { cancelAsk } = await import("../src/kernel/asks/asks.ts");
     cancelAsk(app, ask.id, "已确认");
     expect(supervisorProgressText(app, task, draftReport)).not.toContain("等你确认的方案");
   });

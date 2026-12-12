@@ -7,8 +7,8 @@ import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import { captureSpace } from "../core/capture-space.ts";
 import { findUser, OWNER, personalSpaceId } from "../core/users.ts";
-import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../agents/threads.ts";
-import { findAgentSpec } from "../agents/specs.ts";
+import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../kernel/agent/session/threads.ts";
+import { findAgentSpec } from "../kernel/agent/prompt/specs.ts";
 
 /**
  * 「关注」: what the assistant keeps an eye on, with a context of its own. Three anchors, one model:

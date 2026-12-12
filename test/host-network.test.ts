@@ -6,8 +6,8 @@ import { Readable, Writable } from "node:stream";
 import { ClientSideConnection, ndJsonStream } from "@agentclientprotocol/sdk";
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { claimHost, recordHost, startHosted, type HostedChild } from "../src/agents/hosted.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { claimHost, recordHost, startHosted, type HostedChild } from "../src/kernel/agent/host/hosted.ts";
 
 it("keeps the egress stream in the host while omem is away, and asks the new omem about later requests", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-network-host-"));

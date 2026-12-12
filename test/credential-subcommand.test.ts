@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { registerCredential } from "../src/agents/credentials.ts";
-import { credentialCommand } from "../src/agents/credential-outcome.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credentials.ts";
+import { credentialCommand } from "../src/kernel/agent/credentials/credential-outcome.ts";
 import { testApp } from "./helpers.ts";
 
 const drops: (() => void)[] = [];

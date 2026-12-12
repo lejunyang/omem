@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { run } from "../core/db.ts";
 import { json, newId, now, truncate } from "../core/util.ts";
-import { addMessage, findThread } from "../agents/threads.ts";
+import { addMessage, findThread } from "../kernel/agent/session/threads.ts";
 import type { RuleAction } from "../loops/rules/types.ts";
 import type { MeetingPlan } from "./lark-meetings.ts";
 import type { CardBlock, CardSpec } from "./lark-send.ts";

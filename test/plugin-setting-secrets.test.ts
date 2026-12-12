@@ -8,7 +8,7 @@ import { pluginSettings, savePluginSettings, settingFieldSchema } from "../src/p
 import { readSettingsRecord } from "../src/plugins/store.ts";
 import { telemetryRedactor } from "../src/plugins/telemetry-redact.ts";
 import { packPlugin } from "../src/plugins/pack.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../src/agents/tools.ts";
 
 let app: ReturnType<typeof testApp>;

@@ -6,7 +6,7 @@ import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, resolveRef } from "..
 import { businessOf, childSpaces, findSpace, getSpace, type Space } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { ReviewMetrics } from "../review/review.ts";
-import { getRun, type Run } from "../../../agents/runs.ts";
+import { getRun, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { leaseWorkspace, releaseWorkspace } from "../branch/workspaces.ts";
 import { changeBase, withDiffBase } from "../branch/code-branch.ts";

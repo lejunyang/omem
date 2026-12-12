@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { testApp } from "./helpers.ts";
-import { answerAsk } from "../src/agents/asks.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { addMessage, createThread, getThread } from "../src/agents/threads.ts";
+import { answerAsk } from "../src/kernel/asks/asks.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread, getThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";

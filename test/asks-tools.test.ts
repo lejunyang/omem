@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";

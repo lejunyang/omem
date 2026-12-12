@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { answerAsk, describeAnswer, getAsk, listAsks, showSuggestions } from "../src/agents/asks.ts";
+import { answerAsk, describeAnswer, getAsk, listAsks, showSuggestions } from "../src/kernel/asks/asks.ts";
 import { readFileSync } from "node:fs";
-import { changeText, checkView, metricTone, metricTrend, normalizeAnswers, viewSchema, viewText, type UiField, type ViewComponent } from "../src/agents/ui-blocks.ts";
+import { changeText, checkView, metricTone, metricTrend, normalizeAnswers, viewSchema, viewText, type UiField, type ViewComponent } from "../src/kernel/asks/ui-blocks.ts";
 import { ACCENT, cardImages, chartSpec, SEQ, SERIES } from "../src/channels/lark-ui.ts";
 import { buildCard } from "../src/channels/lark-send.ts";
 import { stageCardUi } from "../src/loops/flows/stages/card.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createThread, threadMessages } from "../src/agents/threads.ts";
+import { createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
 import { askCard, handleAskAction, viewCard } from "../src/channels/lark-asks.ts";
 import { startServer } from "../src/app/http/server.ts";
@@ -86,7 +86,7 @@ describe("component blocks", () => {
     const { app, thread, ctx } = working();
     await callTool(ctx, "ask_user", { question: "怎么上线？", fields: plan, wait_seconds: 0 });
     const ask = listAsks(app, { conversationId: thread.id })[0];
-    const { answerFromMessage } = await import("../src/agents/asks.ts");
+    const { answerFromMessage } = await import("../src/kernel/asks/asks.ts");
     run(app.db, "update asks set shown_at = ? where id = ?", new Date().toISOString(), ask.id);
     await answerFromMessage(app, thread.id, "先别上线，下周再说", "owner");
     expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", answer: "先别上线，下周再说", value: null });

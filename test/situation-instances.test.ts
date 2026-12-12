@@ -3,12 +3,12 @@ import { testApp } from "./helpers.ts";
 import { queryPlan } from "./db-backends.ts";
 import { all, run } from "../src/core/db.ts";
 import { getContext, saveContext } from "../src/channels/listen.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { saveSituation } from "../src/loops/situations/settings.ts";
 import { closeDueSituations, endSituationSignal, finishSituation, listSituations, requireInstance, routeSituation, startSituation, touchSituation } from "../src/loops/situations/instances.ts";
 import type { RuleEvent } from "../src/loops/rules/types.ts";
 
-vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
+vi.mock("../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
 vi.mock("../src/core/decision.ts", () => ({ decide: vi.fn() }));
 import { decide } from "../src/core/decision.ts";
 
@@ -112,7 +112,7 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     const [i] = listSituations(app, "owner", { contextId: c.id });
     const at = Date.now();
     run(app.db, "update situation_instances set quiet_until=? where id=?", new Date(at - 1000).toISOString(), i.id);
-    const { receive } = await import("../src/agents/inbox.ts");
+    const { receive } = await import("../src/kernel/agent/session/inbox.ts");
     let entered!: () => void, release!: () => void;
     const waiting = new Promise<void>(resolve => { entered = resolve; });
     const held = new Promise<void>(resolve => { release = resolve; });

@@ -9,7 +9,7 @@ import { setKey } from "../src/core/ai-keys.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { decideScene, decisionReport, describeScene, labelDecisions, recordDecisionSweep, replayDecisions, type DecisionRow, type DecisionScene } from "../src/core/decision-log.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests, type DecisionQuestion } from "../src/core/decision.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";

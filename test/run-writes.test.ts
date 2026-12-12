@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { runWrites } from "../src/agents/run-writes.ts";
-import { addRunEvent, createRun, getRun } from "../src/agents/runs.ts";
+import { runWrites } from "../src/kernel/agent/run/run-writes.ts";
+import { addRunEvent, createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
 import { testApp } from "./helpers.ts";

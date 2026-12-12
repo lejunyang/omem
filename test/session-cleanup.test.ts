@@ -7,14 +7,14 @@ import { createApiToken, createUser, setUserRole } from "../src/core/users.ts";
 import { App } from "../src/core/app.ts";
 import { all, migrations, run } from "../src/core/db.ts";
 import { DatabaseSync } from "node:sqlite";
-import { sessionCleanup, recoverSessionCleanup } from "../src/agents/session-cleanup.ts";
+import { sessionCleanup, recoverSessionCleanup } from "../src/kernel/agent/session/session-cleanup.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 import { agentProfileSchema, saveConfig } from "../src/core/config.ts";
 import { keepSession } from "../src/loops/coding/branch/code-overlap.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 
 const opened: App[] = [];

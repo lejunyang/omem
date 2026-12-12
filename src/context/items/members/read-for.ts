@@ -5,7 +5,7 @@ import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, nameForOthers, personalSpaceId } from "../../../core/users.ts";
 import { readOnceKey } from "../../sources/intake/doc-copies.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { addRunEvent, getRun, setRunOutput } from "../../../agents/runs.ts";
+import { addRunEvent, getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { itemAccess } from "../access.ts";
 import { mayFollow, sharedLine } from "./people.ts";
 import { findItem, isClosed, type Item } from "../store.ts";

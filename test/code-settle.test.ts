@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { settleCodeWorks } from "../src/loops/coding/branch/code-branch.ts";
 import { addTask, listTasks } from "../src/loops/coding/tasks/code-tasks.ts";
 import { listCodeWorks } from "../src/loops/coding/tasks/code-works.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";

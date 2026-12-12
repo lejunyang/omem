@@ -3,7 +3,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { canReadRun } from "../../../auth/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { designBodySchema } from "../../../loops/designs/types.ts";
 import { requireItem } from "../../../context/items/access.ts";

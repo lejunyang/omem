@@ -10,7 +10,7 @@ export function registerAccessTools() {
     name: "who_can",
     description: "查询资源的权限记录、得知时间和申请链接。成员可查自己及向自己开放凭据的持有人。",
     schema: z.object({ resource: z.string().trim().min(1).max(1024), kind: z.string().min(1).max(200).optional() }),
-    handler: async (ctx, args) => JSON.stringify(await (await import("../../agents/credential-access.ts")).whoCan(ctx.app, ctx.userId ?? OWNER, ctx.runId, args.resource, args.kind)),
+    handler: async (ctx, args) => JSON.stringify(await (await import("../agent/credentials/credential-access.ts")).whoCan(ctx.app, ctx.userId ?? OWNER, ctx.runId, args.resource, args.kind)),
   });
 
   def({
@@ -25,7 +25,7 @@ export function registerAccessTools() {
       resource: z.string().trim().max(1024).optional().describe("没权限时碰的是哪个资源，照输出里的说法"),
       why: z.string().trim().min(2).max(400),
     }),
-    handler: async (ctx, a) => (await import("../../agents/command-trouble.ts")).reportCommandTrouble(ctx, a),
+    handler: async (ctx, a) => (await import("../agent/commands/command-trouble.ts")).reportCommandTrouble(ctx, a),
   });
 
   def({
@@ -38,7 +38,7 @@ export function registerAccessTools() {
       stdin: z.string().max(1_000_000).optional(),
       timeout_sec: z.number().int().min(1).max(1800).default(600),
     }),
-    handler: async (ctx, a) => (await import("../../agents/protected-run.ts")).runProtectedCommand(ctx, a),
+    handler: async (ctx, a) => (await import("../agent/sandbox/protected-run.ts")).runProtectedCommand(ctx, a),
   });
 
   def({

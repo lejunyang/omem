@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { independence, modelFamily, reviewerFor } from "../src/agents/families.ts";
+import { independence, modelFamily, reviewerFor } from "../src/kernel/agent/backends/families.ts";
 
 it("reads the maker from the model's name, else from the backend's id", () => {
   expect(modelFamily({ profile: "codex", model: "gpt-6.1-sol" })).toBe("openai");

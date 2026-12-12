@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import { describe, expect, it } from "vitest";
-import { listAgentSpecs, readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
+import { listAgentSpecs, readAgentSpec, saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { roleGroupOf, roleGroups, roleNames } from "../src/core/config.ts";
 import { testApp } from "./helpers.ts";
 

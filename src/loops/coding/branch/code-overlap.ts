@@ -12,15 +12,15 @@ import {
   getTask, headsAt, lastRound, listTasks, setWorkState, tasksFromRuling, isLater, taskLabel, taskList, taskText, thirdFixText, updateTask, workRootOf, workState,
   type CodeTask, type LookState,
 } from "../tasks/code-tasks.ts";
-import type { Execution } from "../../../agents/execution.ts";
+import type { Execution } from "../../../kernel/agent/execution.ts";
 import { reviewContext, taskCheckBrief, TASK_RULING, crossFamilyExecution } from "../review/review-chain.ts";
 import { checkBrief, checkLabel, independenceWarnings, isLook, namedReviewAI, lookBase, lookName, recordReview, reviewChecks, reviewPickAllowed, reviewFor, roundFindings, SEVERITY_LABEL, type LeadResult, type ReviewPlan } from "../review/review.ts";
-import { runRole } from "../../../agents/runner.ts";
-import { addRunEvent, createRun, flushRunText, getRun, isStopping, runUser, setRunOutput, trackAbort, type Run, type RunContext } from "../../../agents/runs.ts";
+import { runRole } from "../../../kernel/agent/run/runner.ts";
+import { addRunEvent, createRun, flushRunText, getRun, isStopping, runUser, setRunOutput, trackAbort, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { stageResult } from "../tasks/stage-results.ts";
-import { readAgentSpec } from "../../../agents/specs.ts";
-import { replyOf, type AgentEvent } from "../../../agents/types.ts";
-import { retireRecordedSession } from "../../../agents/session-cleanup.ts";
+import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
+import { replyOf, type AgentEvent } from "../../../kernel/agent/types.ts";
+import { retireRecordedSession } from "../../../kernel/agent/session/session-cleanup.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 import { reviewWorkspace, workDirOf } from "./workspaces.ts";
 
@@ -230,7 +230,7 @@ export async function verifyGroup(app: App, o: { run: Run; check: string; tasks:
     return;
   }
   // What the coder handed in for each task (screenshots, reports): the files, for a check that reads images.
-  const art = await import("../../../agents/artifacts.ts");
+  const art = await import("../../../kernel/agent/run/artifacts.ts");
   const shots = (await art.listArtifacts(app, rootId)).filter((a) => a.task !== null);
   const parts = o.tasks.map((t) => {
     const said = t.notes.filter((n) => n.kind === "coder").at(-1)?.text;

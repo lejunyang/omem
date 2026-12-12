@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
-import { createRun } from "../../agents/runs.ts";
+import { createRun } from "../../kernel/agent/run/runs.ts";
 import { chatAnsweredSince, looksToday } from "../../channels/listen-first-look.ts";
 import { noteYield } from "../../core/handling.ts";
 import type { ListenContext } from "../../channels/listen.ts";

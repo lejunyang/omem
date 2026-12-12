@@ -4,10 +4,10 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { ownRun } from "../src/agents/own-run.ts";
-import { clearHomeLayer, homeLayers, homeStore, homeSubmounts, layersWork, overlaySupport } from "../src/agents/sandbox-home.ts";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
-import { launch } from "../src/agents/spawn.ts";
+import { ownRun } from "../src/kernel/agent/run/own-run.ts";
+import { clearHomeLayer, homeLayers, homeStore, homeSubmounts, layersWork, overlaySupport } from "../src/kernel/agent/sandbox/sandbox-home.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { testApp } from "./helpers.ts";
 

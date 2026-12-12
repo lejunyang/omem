@@ -7,7 +7,7 @@ import { webKey } from "./keys.ts";
 import { boundedText, isPlainHttpUrl, publicFetch, WebError } from "./http.ts";
 import type { Capability, ReadResult, SearchInput, WebProvider } from "./types.ts";
 import { htmlToText } from "../context/sources/import.ts";
-import { addRunEvent } from "../agents/runs.ts";
+import { addRunEvent } from "../kernel/agent/run/runs.ts";
 
 export const READ_LIMIT = 60_000;
 export function checkBlockTerms(app: App, text: string) {

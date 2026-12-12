@@ -1,4 +1,4 @@
-import { policyScope } from "../../agents/ai-policy.ts";
+import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { getItem, type Item } from "../../context/items/store.ts";
@@ -7,7 +7,7 @@ import { canWrite } from "../../core/users.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { git } from "../../core/git.ts";
 import { getSpace } from "../../core/spaces.ts";
-import { validateExecution, type Execution } from "../../agents/execution.ts";
+import { validateExecution, type Execution } from "../../kernel/agent/execution.ts";
 
 /** The AI the study's code changes are written with, and the one that reviews them; unset takes omem's defaults for coding and review. */
 export type FixAI = { coder?: { profile: string; model?: string; effort?: string }; reviewer?: { profile: string; model?: string; effort?: string } };

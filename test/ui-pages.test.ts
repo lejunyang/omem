@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describeAnswer, getAsk, listAsks } from "../src/agents/asks.ts";
-import { artifactInbox } from "../src/agents/artifacts.ts";
-import { PAGE_CSP, pageDocument } from "../src/agents/ui-pages.ts";
+import { describeAnswer, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { artifactInbox } from "../src/kernel/agent/run/artifacts.ts";
+import { PAGE_CSP, pageDocument } from "../src/kernel/asks/ui-pages.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
 import { askCard } from "../src/channels/lark-asks.ts";
 import { startServer } from "../src/app/http/server.ts";

@@ -2,10 +2,10 @@
 import "../../src/main.ts";
 import assert from "node:assert/strict";
 import { callTool, toolList, type ToolContext } from "../../src/agents/tools.ts";
-import { prepareRun } from "../../src/agents/runner.ts";
-import { createRun, getRun, type Run } from "../../src/agents/runs.ts";
-import { createThread } from "../../src/agents/threads.ts";
-import { saveAgentSpec } from "../../src/agents/specs.ts";
+import { prepareRun } from "../../src/kernel/agent/run/runner.ts";
+import { createRun, getRun, type Run } from "../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../src/kernel/agent/session/threads.ts";
+import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { startHandling } from "../../src/loops/mentions/mentions.ts";
 import { registerMentionChannel, type MentionChannel, type MentionMessage } from "../../src/loops/mentions/channel.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";

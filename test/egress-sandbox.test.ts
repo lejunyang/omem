@@ -3,13 +3,13 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { egressSupport } from "../src/agents/sandbox.ts";
-import { launch } from "../src/agents/spawn.ts";
-import { launchRun, egressStatus } from "../src/agents/egress-run.ts";
+import { egressSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
+import { launchRun, egressStatus } from "../src/kernel/agent/egress/egress-run.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
-import { catalogProfile } from "../src/agents/catalog.ts";
-import { mcpBridge } from "../src/agents/runner.ts";
-import { createRun, runEvents } from "../src/agents/runs.ts";
+import { catalogProfile } from "../src/kernel/agent/backends/catalog.ts";
+import { mcpBridge } from "../src/kernel/agent/run/runner.ts";
+import { createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
@@ -70,8 +70,8 @@ it.skipIf(!support.ok)("真实 bubblewrap 中 curl 直连失败、按规则访�
 }, 20000);
 
 it.skipIf(!support.ok)("本人沙箱可经本轮代理访问允许的地址 " + (support.reason ?? ""), async () => {
-  const { ownRun } = await import("../src/agents/own-run.ts");
-  const { egressRequested } = await import("../src/agents/sandbox.ts");
+  const { ownRun } = await import("../src/kernel/agent/run/own-run.ts");
+  const { egressRequested } = await import("../src/kernel/agent/sandbox/sandbox.ts");
   const app = testApp();
   const cwd = join(app.home, "workspaces", "fixture");
   mkdirSync(cwd, { recursive: true });

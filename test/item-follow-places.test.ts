@@ -12,7 +12,7 @@ import { addMaterials, itemMaterials, removeMaterials } from "../src/context/ite
 import { lineTimeline } from "../src/context/items/changes/changes.ts";
 import { itemContext, saveContext } from "../src/channels/listen.ts";
 import { itemChatsPatch, setItemListening } from "../src/channels/listen-items.ts";
-import { createRun, getRun, listRuns } from "../src/agents/runs.ts";
+import { createRun, getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { followContexts, finishFollow, followLimit, followView } from "../src/loops/flows/follow/index.ts";
 import { EMPTY_BATCHES, settleIngestBatch } from "../src/loops/flows/follow/places.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";

@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { updateThread, type Thread } from "../../../agents/threads.ts";
+import { updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
 
 /** Synchronous gate; ordinary questions with double disabled never touch the database. */
 export function doubleRequestAllowed(app: App, thread: Thread, userId: string) {

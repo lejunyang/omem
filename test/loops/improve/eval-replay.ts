@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { getRun, listRuns, waitForRun } from "../../../src/agents/runs.ts";
+import { getRun, listRuns, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { caseDir, collectCase, getCase, updateCase } from "../../../src/loops/improve/evals/cases.ts";
 import { evalRetrieval } from "../../../src/loops/improve/evals/retrieval.ts";
@@ -49,7 +49,7 @@ export function registerEvalReplay() {
       }),
     );
     const { boot } = await import("../../../src/main.ts");
-    const { ask } = await import("../../../src/agents/jobs.ts");
+    const { ask } = await import("../../../src/kernel/agent/jobs.ts");
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     cleanupApps.push(app);
     afterAll(async () => { await server.close(); });
@@ -147,8 +147,8 @@ export function registerEvalReplay() {
     }, 180000);
 
     it("a configuration can carry another version of the assistant's instructions, give a skill with the task and leave one out", async () => {
-      const { saveSkill } = await import("../../../src/agents/specs.ts");
-      const { roleSourceText } = await import("../../../src/agents/builtin-roles.ts");
+      const { saveSkill } = await import("../../../src/kernel/agent/prompt/specs.ts");
+      const { roleSourceText } = await import("../../../src/kernel/agent/prompt/builtin-roles.ts");
       saveSkill(app, { name: "checklist", description: "回答前先核对原文", body: "先核对原文再回答。", status: "active" });
       saveSkill(app, { name: "old-way", description: "旧的同步约定查法", body: "直接凭印象回答。", status: "active" });
       const { resolveConfigs } = await import("../../../src/loops/improve/evals/run.ts");

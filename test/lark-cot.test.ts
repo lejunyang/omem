@@ -211,7 +211,7 @@ it("recognizes business-response content limits and logs cleanup failures separa
 
 it("recalls a broken bubble without reporting task failure or cooling down the next turn", async () => {
   const { testApp } = await import("./helpers.ts");
-  const { createRun, getRun } = await import("../src/agents/runs.ts");
+  const { createRun, getRun } = await import("../src/kernel/agent/run/runs.ts");
   const real = testApp();
   const r = createRun(real, { kind: "agent", title: "处理消息", input: {} });
   real.db.prepare("update runs set status='running' where id=?").run(r.id);

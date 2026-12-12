@@ -1,9 +1,9 @@
-import type { DesktopViewer } from "../agents/desktop-executor.ts";
+import type { DesktopViewer } from "../kernel/agent/commands/desktop-executor.ts";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import WebSocket from "ws";
-import { addRunEvent } from "../agents/runs.ts";
+import { addRunEvent } from "../kernel/agent/run/runs.ts";
 import type { App } from "../core/app.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";

@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
-import { createAsk, registerAskHandler, type Ask } from "../../agents/asks.ts";
-import { getRun, setRunOutput } from "../../agents/runs.ts";
+import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { noteHandling } from "../../core/handling.ts";
 import { OWNER } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";

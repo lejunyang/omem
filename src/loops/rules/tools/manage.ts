@@ -7,7 +7,7 @@ import { ruleVisible, ruleSummary } from "../visibility.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
-import { runUser, getRun, addRunEvent } from "../../../agents/runs.ts";
+import { runUser, getRun, addRunEvent } from "../../../kernel/agent/run/runs.ts";
 
 export function registerListRulesTool() {
   def({
@@ -94,7 +94,7 @@ export function registerProposeProbeTool() {
     }),
     handler: async (ctx, a) => {
       if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的助手可以提议预查");
-      const { conversationOfRun } = await import("../../../agents/asks.ts");
+      const { conversationOfRun } = await import("../../../kernel/asks/asks.ts");
       return (await import("../probes/probes.ts")).proposeProbe(ctx.app, { runId: ctx.runId, conversationId: ctx.runId ? conversationOfRun(ctx.app, ctx.runId) : null }, a);
     },
   });

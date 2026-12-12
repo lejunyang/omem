@@ -3,13 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import "../../../src/agents/jobs.ts";
-import { answerAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { listTasks } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { codeWork } from "../../../src/loops/coding/tasks/code-works.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/agents/runs.ts";
-import { createThread } from "../../../src/agents/threads.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { App } from "../../../src/core/app.ts";
 import { all, run } from "../../../src/core/db.ts";

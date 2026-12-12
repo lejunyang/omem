@@ -2,13 +2,13 @@ import { packageVersion } from "../../../core/version.ts";
 import { ClientSideConnection, ndJsonStream } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
 import type { AgentProfile } from "../../../core/config.ts";
-import { archiveSession } from "../../../agents/session-archive.ts";
-import { launchSwitches, requirePluginBackend } from "../../../agents/catalog.ts";
-import { codexAcpEnv } from "../../../agents/codex-launch.ts";
-import { launch, stop } from "../../../agents/spawn.ts";
-import { accountOf } from "../../../agents/sandbox.ts";
-import { isQuotaMessage } from "../../../agents/capacity.ts";
-import { agentRunError } from "../../../agents/types.ts";
+import { archiveSession } from "../session/session-archive.ts";
+import { launchSwitches, requirePluginBackend } from "../backends/catalog.ts";
+import { codexAcpEnv } from "../backends/codex-launch.ts";
+import { launch, stop } from "../host/spawn.ts";
+import { accountOf } from "../sandbox/sandbox.ts";
+import { isQuotaMessage } from "../backends/capacity.ts";
+import { agentRunError } from "../types.ts";
 import { keyEnv } from "../../../core/ai-keys.ts";
 
 /**

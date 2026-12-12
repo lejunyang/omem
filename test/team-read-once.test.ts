@@ -1,8 +1,8 @@
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scheduleIngest } from "../src/agents/jobs.ts";
-import * as runner from "../src/agents/runner.ts";
-import { __testHandlers, getRun, listRuns } from "../src/agents/runs.ts";
+import { scheduleIngest } from "../src/kernel/agent/jobs.ts";
+import * as runner from "../src/kernel/agent/run/runner.ts";
+import { __testHandlers, getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { forgetReaders } from "../src/auth/chat-readers.ts";
 import type { App } from "../src/core/app.ts";

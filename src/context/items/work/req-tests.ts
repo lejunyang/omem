@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
-import { deleteArtifacts, type Artifact } from "../../../agents/artifacts.ts";
+import { deleteArtifacts, type Artifact } from "../../../kernel/agent/run/artifacts.ts";
 
 /**
  * Test results (docs/v2/requirements.md “测试结果”): what a run's agent ran against requirement and

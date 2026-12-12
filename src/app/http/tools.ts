@@ -1,28 +1,28 @@
 import { noteLiveToolInput } from "../../loops/chat/live-progress.ts";
-import { digest, executableName } from "../../agents/operation-policy.ts";
+import { digest, executableName } from "../../kernel/agent/commands/operation-policy.ts";
 import { shellToolRuns } from "../../agents/doubao-cli.ts";
 import { join } from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { createMcpServer } from "../../agents/mcp-server.ts";
-import { addRunEvent, getRun } from "../../agents/runs.ts";
+import { createMcpServer } from "../../kernel/tools/mcp-server.ts";
+import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
 import { callTool, contextToolNames, mcpTools, onToolTokenRevoked, outsideCommandTurn, toolContextForToken } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { sameCommandIdentity, executionPermit, pendingExecution } from "../../agents/command-executor.ts";
-import { approvedExecution, credentialExecution, lendResource, memberExecution, ownerFallback, prepareUnknownRetry, readOnlyCall } from "../../agents/credential-execution.ts";
-import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../../agents/credential-outcome.ts";
-import { commandGate, gateBurst } from "../../agents/command-gate.ts";
-import { sawCommandGate } from "../../agents/command-gate-watch.ts";
+import { sameCommandIdentity, executionPermit, pendingExecution } from "../../kernel/agent/commands/command-executor.ts";
+import { approvedExecution, credentialExecution, lendResource, memberExecution, ownerFallback, prepareUnknownRetry, readOnlyCall } from "../../kernel/agent/credentials/credential-execution.ts";
+import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../../kernel/agent/credentials/credential-outcome.ts";
+import { commandGate, gateBurst } from "../../kernel/agent/commands/command-gate.ts";
+import { sawCommandGate } from "../../kernel/agent/commands/command-gate-watch.ts";
 import { isTaped, recordCommand } from "../../loops/improve/evals/tape.ts";
 import { TAPE_BODY_LIMIT, tapeFilesSchema } from "../../loops/improve/evals/tape-files.ts";
 import { liveCommand } from "../../loops/improve/evals/live-command.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError } from "../../core/util.ts";
 import { loopbackIp, viaProxy } from "../../server/origin.ts";
 import { bearerToken, bearerToken as bearer } from "../../auth/http.ts";
-import { cloudRequest, cloudUsage, revokeCloud } from "../../agents/cloud-tools.ts";
-import { cloudBackendStatus, cloudAddress, cloudAddressHint, checkCloudAddress, confirmProbe, probeCloud, probeReceipt } from "../../agents/cloud-probe.ts";
+import { cloudRequest, cloudUsage, revokeCloud } from "../../kernel/agent/backends/cloud-tools.ts";
+import { cloudBackendStatus, cloudAddress, cloudAddressHint, checkCloudAddress, confirmProbe, probeCloud, probeReceipt } from "../../kernel/agent/backends/cloud-probe.ts";
 import { externalCaller, externalToolBackend } from "../../auth/external-tools.ts";
 import { checkBearer } from "../../auth/authenticators.ts";
 import { toolRelay } from "../../core/peer-acp.ts";
@@ -175,14 +175,14 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     // …and also when it succeeds, when a report about this very command waits for proof (command-learning.ts).
     const b = req.body as { command?: string; args?: string[] };
     const watchOk = "watch" in watch && ctx && typeof b.command === "string" && Array.isArray(b.args) &&
-      (await import("../../agents/command-trouble.ts")).watchSuccess(ctx, b.command, b.args) ? { watchOk: true } : {};
+      (await import("../../kernel/agent/commands/command-trouble.ts")).watchSuccess(ctx, b.command, b.args) ? { watchOk: true } : {};
     return { ...out, ...taped, ...watch, ...watchOk };
   });
   server.post("/api/command-gate/failed", async req => {
     const ctx = gateCaller(req);
     const b = q(z.object({ command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), cwd: z.string().max(4000).default(""),
       code: z.number().int(), output: z.string().max(COMMAND_OUTPUT_LIMIT).default("") }), req.body);
-    return (await import("../../agents/command-trouble.ts")).commandFailed(ctx, b);
+    return (await import("../../kernel/agent/commands/command-trouble.ts")).commandFailed(ctx, b);
   });
   server.post("/api/command-gate/tape", { bodyLimit: TAPE_BODY_LIMIT, onRequest: async req => { gateCaller(req); } }, async req => {
     const ctx = gateCaller(req);
@@ -346,7 +346,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     if (!ctx.browserProfilesRoot || !ctx.runId) throw new HttpError(403, "只有本机受管运行可以登记浏览器");
     const b = q(z.object({ profile: z.string().regex(/^[\p{L}\p{N}_-]{1,40}$/u), pageId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(), req.body);
     const { registerAgentBrowser } = await import("../../remote/agent-browser.ts");
-    const viewer = ctx.commandSandbox && (await import("../../agents/desktop-executor.ts")).desktopViewer(bearer(req));
+    const viewer = ctx.commandSandbox && (await import("../../kernel/agent/commands/desktop-executor.ts")).desktopViewer(bearer(req));
     if (ctx.commandSandbox && !viewer) throw new HttpError(409, "请先在本轮桌面执行器打开浏览器");
     const token = bearer(req);
     // A profile someone lent to this run (remote/lending.ts) registers under its alias, from its owner's real directory.
@@ -356,13 +356,13 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId,
       onRunEnd: release => onToolTokenRevoked(token, release), ...(lent ? { lent } : {}) });
   });
-  server.get("/api/operation-gate/http", async (req) => (await import("../../agents/http-gate.ts")).httpScope(app, gateCaller(req)));
+  server.get("/api/operation-gate/http", async (req) => (await import("../../kernel/agent/commands/http-gate.ts")).httpScope(app, gateCaller(req)));
   server.post("/api/operation-gate/http", async (req) => {
     const ctx = gateCaller(req);
     const b = q(z.object({
       method: z.string().min(1).max(20), url: z.string().min(1).max(8192), body: z.string().max(70_000).optional(), bodyTruncated: z.boolean().optional(),
       contentType: z.string().max(200).optional(), page: z.object({ url: z.string().max(8192).optional(), title: z.string().max(500).optional() }).optional(), session: z.string().max(200).optional(),
     }), req.body);
-    return (await import("../../agents/http-gate.ts")).httpGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
+    return (await import("../../kernel/agent/commands/http-gate.ts")).httpGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
   });
 }

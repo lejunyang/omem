@@ -174,7 +174,7 @@ export function stagesText(app: App, p: UiProto): string {
 
 /** A skill's text from the library (built-in plugins seed theirs there); null when it is not there. */
 async function skillText(app: App, name: string): Promise<string | null> {
-  const { findSkill } = await import("../../../agents/specs.ts");
+  const { findSkill } = await import("../../../kernel/agent/prompt/specs.ts");
   try {
     return findSkill(app, name)?.body ?? null;
   } catch {
@@ -332,7 +332,7 @@ export async function settleProtoPromotion(app: App, id: string): Promise<UiProt
     const ev = checkHistoryOf(app, w.rootId).find((e) => e.space === p.repoSpaceId && e.full === p.promote!.checkCommand && e.mode !== "skip");
     if (ev) gate = { command: p.promote.promoteCheck, ok: ev.passed, commit: ev.head, runId: w.latestId, at: now() };
     else {
-      const { getRun } = await import("../../../agents/runs.ts");
+      const { getRun } = await import("../../../kernel/agent/run/runs.ts");
       for (const round of [...w.roundList].reverse()) {
         const c = ((getRun(app, round.id).output.repos ?? []) as { space: string; check?: { command: string; code: number; commit?: string } | null }[])
           .find((x) => x.space === p.repoSpaceId)?.check;

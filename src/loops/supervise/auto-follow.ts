@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { addMessage, getThread } from "../../agents/threads.ts";
+import { addMessage, getThread } from "../../kernel/agent/session/threads.ts";
 import { followAiLabel, getLongTask, startLongTask, type FollowKind, type LongTask } from "./long-tasks.ts";
 
 /** `explicit`: the owner asked for it, so neither the auto switches nor an earlier "不用跟进" stop it, and errors surface. */
@@ -55,7 +55,7 @@ function queueThreadNotice(app: App, threadId: string, text: string, meta: Recor
   app.emit({ type: "conversation", conversationId: threadId });
   if (thread.channel !== "web" && thread.channel !== "cli") {
     run(app.db, "insert into kv(key,value) values(?,?)", `recovered-reply:${messageId}`, JSON.stringify({ threadId, messageId, at: now() }));
-    void import("../../agents/inbox.ts").then(m => m.flushRecoveredReplies(app)).catch(e => console.warn("[omem] 发送跟进提示失败", e));
+    void import("../../kernel/agent/session/inbox.ts").then(m => m.flushRecoveredReplies(app)).catch(e => console.warn("[omem] 发送跟进提示失败", e));
   }
   return messageId;
 }

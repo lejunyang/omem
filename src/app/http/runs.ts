@@ -3,14 +3,14 @@ import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { codeDiffView, codeFolders } from "../../loops/coding/code.ts";
-import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser } from "../../agents/runs.ts";
+import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, canAccessRun, runAudience, canReadRun, runReadableSpaces } from "../../auth/permissions.ts";
 import { OWNER } from "../../core/users.ts";
-import { runWrites, visibleRunEvent, writeVisible } from "../../agents/run-writes.ts";
+import { runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
 import { itemsOfRun } from "../../context/items/work/materials.ts";
 import { bearerToken as bearer } from "../../auth/http.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -111,7 +111,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.get("/api/runs/:id/prompts/:seq", async (req) => {
     const { id, seq } = req.params as { id: string; seq: string };
     if (who(req) !== OWNER && runUser(app, id) !== who(req)) throw new HttpError(403, "只有本人和这次运行为之工作的人能看提示词原文");
-    const found = (await import("../../agents/prompt-log.ts")).promptOfEvent(app, id, Number(seq));
+    const found = (await import("../../kernel/agent/prompt/prompt-log.ts")).promptOfEvent(app, id, Number(seq));
     if (!found) throw new HttpError(404, "这次运行没有这条提示词记录");
     return found;
   });
@@ -141,15 +141,15 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   // Kinds of task (agents/task-types.ts): the sweep defines them as they come up; the owner keeps the list.
   server.get("/api/task-types", async (req) => {
     const o = q(z.object({ all: z.string().optional() }), req.query);
-    return (await import("../../agents/task-types.ts")).listTaskTypes(app, { all: o.all === "1" });
+    return (await import("../../kernel/agent/run/task-types.ts")).listTaskTypes(app, { all: o.all === "1" });
   });
   server.post("/api/task-types", async (req) => {
     const b = q(z.object({ name: z.string().min(2).max(40), parent: z.string().max(40).optional(), description: z.string().max(200).default(""), spaces: z.array(z.string()).max(50).optional() }), req.body);
-    return (await import("../../agents/task-types.ts")).defineTaskType(app, { ...b, by: "owner" });
+    return (await import("../../kernel/agent/run/task-types.ts")).defineTaskType(app, { ...b, by: "owner" });
   });
   server.put("/api/task-types/:id", async (req) => {
     const b = q(z.object({ name: z.string().min(2).max(40).optional(), description: z.string().max(200).optional(), parent: z.string().max(40).nullable().optional(), spaces: z.array(z.string()).max(50).optional(), status: z.enum(["active", "dropped"]).optional(), mergeInto: z.string().optional(), note: z.string().max(200).nullable().optional() }), req.body);
-    return (await import("../../agents/task-types.ts")).updateTaskType(app, (req.params as { id: string }).id, b);
+    return (await import("../../kernel/agent/run/task-types.ts")).updateTaskType(app, (req.params as { id: string }).id, b);
   });
   server.get("/api/code/:id/improve", async (req) => {
     const { improvementOf } = await import("../../loops/improve/improve.ts");

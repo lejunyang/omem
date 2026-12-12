@@ -206,7 +206,7 @@ export function listSessions(app: App, plugin: string, userId: string) {
 }
 
 export async function createSession(app: App, input: { plugin: string; agent: string; spaceId: string; userId: string; title?: string }) {
-  const { createThread } = await import("../agents/threads.ts");
+  const { createThread } = await import("../kernel/agent/session/threads.ts");
   const t = createThread(app, { spaceId: input.spaceId, channel: pluginChannel(input.plugin), title: input.title ?? "", settings: { spec: input.agent }, userId: input.userId });
   return { id: t.id };
 }
@@ -262,7 +262,7 @@ export function sessionView(app: App, env: PluginEnv, conversationId: string, us
 
 export async function sendMessage(app: App, input: { plugin: string; conversationId: string; userId: string; text: string; meta?: Record<string, unknown> }) {
   const t = sessionThread(app, input.plugin, input.conversationId, input.userId);
-  const { receive } = await import("../agents/inbox.ts");
+  const { receive } = await import("../kernel/agent/session/inbox.ts");
   const r = await receive(app, { conversationId: t.id, channel: t.channel, userId: input.userId, text: input.text, ...(input.meta ? { meta: input.meta } : {}) });
   return { messageId: r.messageId, runId: r.runId, reply: r.reply };
 }
@@ -274,7 +274,7 @@ export async function submitBlock(app: App, env: PluginEnv, input: { blockId: st
   if (ask) {
     if (!ask.conversation_id || ask.user_id !== input.userId) throw new HttpError(404, `没有内容块 ${input.blockId}`);
     sessionThread(app, env.id, ask.conversation_id, input.userId);
-    const { answerAsk } = await import("../agents/asks.ts");
+    const { answerAsk } = await import("../kernel/asks/asks.ts");
     const a = input.answers as { value?: Record<string, unknown>; text?: string; choice?: number };
     const done = await answerAsk(app, input.blockId, { value: a.value, text: typeof a.text === "string" ? a.text : undefined, choice: typeof a.choice === "number" ? a.choice : undefined, by: input.userId });
     return { result: { answer: done.answer }, runId: null };

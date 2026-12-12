@@ -1,5 +1,5 @@
-import { ask } from "../agents/jobs.ts";
-import { addMessage, createThread, findThread, getThread, updateThread, type Thread, type ThreadSettings } from "../agents/threads.ts";
+import { ask } from "../kernel/agent/jobs.ts";
+import { addMessage, createThread, findThread, getThread, updateThread, type Thread, type ThreadSettings } from "../kernel/agent/session/threads.ts";
 import { demoLessonsDir } from "../channels/listen-cases.ts";
 import { getContext, requireContext } from "../channels/listen.ts";
 import type { App } from "../core/app.ts";

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { prepareRun } from "../../../src/agents/runner.ts";
-import { cancelRun, createRun, getRun, stopRun, waitForRun } from "../../../src/agents/runs.ts";
+import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
+import { cancelRun, createRun, getRun, stopRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import type { AppEvent } from "../../../src/core/app.ts";
 import { toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";

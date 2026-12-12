@@ -352,7 +352,7 @@ async function tellChange(app: App, m: Metric, lines: string[], itemId?: string,
     const { getContext } = await import("../../channels/listen.ts");
     const c = getContext(app, m.contextId);
     if (c?.conversationId) {
-      const { addMessage } = await import("../../agents/threads.ts");
+      const { addMessage } = await import("../../kernel/agent/session/threads.ts");
       addMessage(app, c.conversationId, "user", `（指标变化）${body}`, null, { command: true, metric: m.id });
     }
   }
@@ -761,7 +761,7 @@ async function queueAgentMetrics(app: App, agentMetrics: Metric[], at: number) {
   const created: string[] = [];
   const bySpace = new Map<string, Metric[]>();
   for (const m of agentMetrics) bySpace.set(m.spaceId, [...(bySpace.get(m.spaceId) ?? []), m]);
-  return import("../../agents/runs.ts").then(({ createRun, runsInLane }) => {
+  return import("../../kernel/agent/run/runs.ts").then(({ createRun, runsInLane }) => {
     for (const [space, ms] of bySpace) {
       const lane = `metric-collect:${space}`;
       if (runsInLane(app, lane).length) continue;

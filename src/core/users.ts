@@ -43,7 +43,7 @@ export type UserSettings = {
   lineRoutine?: boolean;
   /** What a member switched for themselves of what the owner gives them (core/member-assist.ts): push, daily card. */
   assist?: { push?: boolean; today?: boolean };
-  memberAi?: import("../agents/member-ai.ts").MemberAi;
+  memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;
 };
 export type User = {
   id: string;

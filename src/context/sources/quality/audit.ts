@@ -4,7 +4,7 @@ import { notify } from "../../../core/notify.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
-import { createRun, registerHandler, type RunContext } from "../../../agents/runs.ts";
+import { createRun, registerHandler, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
 import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../../wiki/verify.ts";

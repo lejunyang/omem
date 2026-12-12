@@ -7,9 +7,9 @@ import { listMetrics, metricsSummary } from "../../context/metrics/metrics.ts";
 import { workUri } from "../../context/sources/work.ts";
 import { listCodeWorks } from "../coding/tasks/code-works.ts";
 import { flaggedMetrics, listenDigest } from "../chat/proactive.ts";
-import { runRole } from "../../agents/runner.ts";
-import { createRun, listRuns, type RunContext } from "../../agents/runs.ts";
-import { replyOf } from "../../agents/types.ts";
+import { runRole } from "../../kernel/agent/run/runner.ts";
+import { createRun, listRuns, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { replyOf } from "../../kernel/agent/types.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
 
 /**

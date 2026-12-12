@@ -16,7 +16,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
-import { lapseAsk } from "../../agents/asks.ts";
+import { lapseAsk } from "../../kernel/asks/asks.ts";
 
 export type QuestionStatus = "open" | "needs-owner" | "asked" | "answered" | "resolved" | "dropped" | "lapsed";
 export type WikiQuestion = {

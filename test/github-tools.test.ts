@@ -7,7 +7,7 @@ import { createUser } from "../src/core/users.ts";
 import { auditLog } from "../src/auth/permissions.ts";
 import { setAuthFetchForTests } from "../src/auth/providers.ts";
 import { deleteConnection, findConnection, storeConnection } from "../src/auth/vault.ts";
-import { rungOf, setRung } from "../src/agents/approval-ladder.ts";
+import { rungOf, setRung } from "../src/kernel/asks/approval-ladder.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { TOOL_GROUPS, expandTools } from "../src/agents/tool-help.ts";
 import { loadPlugins, setPluginEnabled } from "../src/plugins/registry.ts";
@@ -22,7 +22,7 @@ import { testApp } from "./helpers.ts";
  * happens when the connection lacks a scope — the person is asked, and the conversation goes on.
  */
 const received: { conversationId: string; text: string; userId?: string }[] = [];
-vi.mock("../src/agents/inbox.ts", async (orig) => ({ ...(await orig<Record<string, unknown>>()), receive: async (_app: unknown, m: { conversationId: string; text: string; userId?: string }) => { received.push(m); } }));
+vi.mock("../src/kernel/agent/session/inbox.ts", async (orig) => ({ ...(await orig<Record<string, unknown>>()), receive: async (_app: unknown, m: { conversationId: string; text: string; userId?: string }) => { received.push(m); } }));
 
 type Call = { url: string; method: string; body: string; headers: Headers };
 const calls: Call[] = [];
@@ -76,7 +76,7 @@ describe("分组", () => {
 
 describe("跟进角色", () => {
   it("只拿到看 PR、看检查、看失败日志三个只读工具；插件停用时工具和那一节说明都没有", async () => {
-    const { prepareRun } = await import("../src/agents/runner.ts");
+    const { prepareRun } = await import("../src/kernel/agent/run/runner.ts");
     const { revokeToolToken } = await import("../src/agents/tools.ts");
     app.baseUrl = "http://127.0.0.1:1";
     const prepare = () => {
@@ -272,8 +272,8 @@ describe("权限不够", () => {
   });
 
   it("成员缺 scope：发带链接的通知，授权回来后原会话接着做", async () => {
-    const { createThread } = await import("../src/agents/threads.ts");
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../src/auth/connect-wait.ts");
     createUser(app, { name: "小王", id: "wang" });
     connect(["read:user"], "wang");
@@ -299,8 +299,8 @@ describe("权限不够", () => {
   });
 
   it("本人缺 scope 也一样接着做；组织限制给 GitHub 的页面，不登记等授权", async () => {
-    const { createThread } = await import("../src/agents/threads.ts");
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../src/auth/connect-wait.ts");
     // Scopes of the same account add up (vault.ts): start over with only reading.
     deleteConnection(app, findConnection(app, "owner", "connect-github")!.id);

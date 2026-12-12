@@ -5,7 +5,7 @@ import { git } from "../../core/git.ts";
 import { truncate } from "../../core/util.ts";
 import { listTasks, stateLabel, taskLabel, taskText } from "./tasks/code-tasks.ts";
 import { notesText, type CodeNote } from "./code-steer.ts";
-import { getRun, type Run } from "../../agents/runs.ts";
+import { getRun, type Run } from "../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "./branch/worktree-index.ts";
 import { workDirOf } from "./branch/workspaces.ts";
 

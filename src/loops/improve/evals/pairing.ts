@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
-import type { AgentEvent } from "../../../agents/types.ts";
+import type { AgentEvent } from "../../../kernel/agent/types.ts";
 
 export const evalPairingSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("off") }).strict(),

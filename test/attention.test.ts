@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
+import "../src/kernel/agent/jobs.ts";
 import { broughtBy, countDigest, createDigestJob, getDigestJob, listDigestJobs, ownerChoices, queueNextBatch, setDigestStatus, updateDigestJob } from "../src/context/memory/digest.ts";
-import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

@@ -1,6 +1,6 @@
-import { receive } from "../agents/inbox.ts";
-import type { Execution } from "../agents/execution.ts";
-import { addMessage, findThread } from "../agents/threads.ts";
+import { receive } from "../kernel/agent/session/inbox.ts";
+import type { Execution } from "../kernel/agent/execution.ts";
+import { addMessage, findThread } from "../kernel/agent/session/threads.ts";
 import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
 import { json, sameJson } from "../core/util.ts";
@@ -94,7 +94,7 @@ async function askChoice(app: App, inter: Interaction, name: string | undefined,
   const askId = (inter.payload as { askId?: unknown }).askId;
   if (inter.purpose !== "ask" || typeof askId !== "string") return null;
   try {
-    const { getAsk } = await import("../agents/asks.ts");
+    const { getAsk } = await import("../kernel/asks/asks.ts");
     const ask = getAsk(app, askId);
     const n = /^opt_(\d+)/.exec(name ?? "")?.[1] ?? /^ask:(\d+)$/.exec(String(value?.action ?? ""))?.[1];
     return (n !== undefined ? ask.options[Number(n)]?.label : null) ?? (ask.question || null);
@@ -277,7 +277,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   }
   if (inter.purpose === "command-gate") {
     // A command held by the command rules, waiting for its approver (agents/command-gate.ts).
-    const { decideCommandCard } = await import("../agents/command-gate.ts");
+    const { decideCommandCard } = await import("../kernel/agent/commands/command-gate.ts");
     const act = String(value?.action ?? "");
     const approve = ["approve", "run", "always", "effect-read", "effect-write"].includes(act);
     try {
@@ -557,7 +557,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
 /** Starts the agent that posted a card again with the click as its next step; null when the card has no such run. */
 async function resumeAgentFromCard(app: App, inter: { id: string; runId: string | null }, messageId: string, desc: string, opName: string, operator: string) {
   if (!inter.runId) return null;
-  const { createRun, getRun, addRunEvent } = await import("../agents/runs.ts");
+  const { createRun, getRun, addRunEvent } = await import("../kernel/agent/run/runs.ts");
   let prev;
   try { prev = getRun(app, inter.runId); } catch { return null; }
   const input = prev.input as { spec?: string; task?: string; triggers?: unknown; moreTriggers?: unknown; resumeSessionId?: unknown; execution?: Execution; rule?: { id: string }; silent?: unknown; handoff?: { from: string } };
@@ -584,7 +584,7 @@ async function resumeAgentFromCard(app: App, inter: { id: string; runId: string 
       originalTask,
     ].filter(x => x !== "").join("\n");
   }
-  const { resumeExecution } = await import("../agents/execution.ts");
+  const { resumeExecution } = await import("../kernel/agent/execution.ts");
   const continued = resumeExecution(app, execution, OWNER);
   const task = [
     "# 卡片操作",

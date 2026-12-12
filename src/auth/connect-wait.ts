@@ -113,7 +113,7 @@ export function connectionGranted(app: App, userId: string, provider: string) {
   save(app, userId, all.filter((w) => !ready.includes(w)));
   const label = labelOf(provider);
   for (const w of ready) {
-    void import("../agents/inbox.ts")
+    void import("../kernel/agent/session/inbox.ts")
       .then(({ receive }) => receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, userId)}已在${label}完成授权。接着做刚才因为没有授权没做成的事（${w.reason}），做完照常回复。`, userId, fromAsk: true }))
       .catch((e) => console.warn(`[omem] 授权后接着做没有开始：${(e as Error).message}`));
   }

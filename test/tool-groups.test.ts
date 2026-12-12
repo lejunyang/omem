@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { parseRoleText } from "../src/agents/builtin-roles.ts";
-import { loadRole } from "../src/agents/runner.ts";
+import { parseRoleText } from "../src/kernel/agent/prompt/builtin-roles.ts";
+import { loadRole } from "../src/kernel/agent/run/runner.ts";
 import { expandTools, ROLE_TOOLS, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 
 it("expands tool groups, never with a role's own hand-in tools, and takes out what is excluded", () => {

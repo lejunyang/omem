@@ -41,7 +41,7 @@ const openProduction: OpenProduction = async (app, p) => {
   const { repoProtoOf, sceneAddress, sceneValue } = await import("./protos/repo-proto.ts");
   const cfg = repoProtoOf(getSpace(app, p.repoSpaceId));
   if (!cfg?.command) return { error: "仓库的原型约定里没有预览命令（uidesign.repoProto.command）" };
-  const { previewRoute, startPreview, stopPreview } = await import("../../agents/previews.ts");
+  const { previewRoute, startPreview, stopPreview } = await import("../../kernel/preview/previews.ts");
   let id: string;
   try {
     id = startPreview(app, { run: p.promote.runId, space: p.repoSpaceId, name: cfg.command }).id;

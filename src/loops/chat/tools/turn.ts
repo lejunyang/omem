@@ -3,7 +3,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { pairMergeSchema } from "../pair/pair-doubles.ts";
 import { pairVerdictSchema } from "../pair/pair-checks.ts";
 import { pairLookSchema } from "../pair/pair-looks.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { scopeFor, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { canAccessRun } from "../../../auth/permissions.ts";

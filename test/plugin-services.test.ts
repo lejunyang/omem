@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { findAgentSpec } from "../src/agents/specs.ts";
+import { findAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken, toolList } from "../src/agents/tools.ts";
 import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
 import { serviceStatus, stopPluginServices } from "../src/plugins/services.ts";

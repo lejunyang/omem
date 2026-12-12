@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
-import { getRun, setRunOutput } from "../../../agents/runs.ts";
+import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { knownKind } from "../../../plugins/formats.ts";
 import { LEVELS } from "../../sources/intake/attention.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";

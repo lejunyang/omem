@@ -10,7 +10,7 @@ export async function queryBrowserContext(db: Db, job: BrowserContextJob) {
   if (!job.skills) return result;
   const candidates = queryBrowserSkills(db, job.url, job.scope.userId);
   if (!candidates.length) return result;
-  const { readRaw, splitFrontmatter } = await import("../../../agents/specs.ts");
+  const { readRaw, splitFrontmatter } = await import("../../../kernel/agent/prompt/specs.ts");
   const outside = new Set(job.outsideSkills);
   const app = { libraryDir: job.libraryDir } as App;
   const groups = loadSkillGroups(app);

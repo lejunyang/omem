@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { accessToken, disconnect, renewConnections } from "../src/auth/connections.ts";
 import { grantedFeatures, scopesFor } from "../src/auth/features.ts";
 import { larkProvider } from "../src/auth/lark.ts";
@@ -363,9 +363,9 @@ describe("connections", async () => {
 
   it("a member without Feishu gets a link with what is missing ticked; once granted, the conversation goes on by itself", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../src/auth/connect-wait.ts");
-    const { createThread } = await import("../src/agents/threads.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     createUser(app, { name: "小吴", id: "wu" });
     const thread = createThread(app, { spaceId: "personal-wu", channel: "lark", userId: "wu" });
     const r = createRun(app, { kind: "agent", spaceId: "personal-wu", title: "改文档", input: { conversationId: thread.id }, userId: "wu" });
@@ -388,9 +388,9 @@ describe("connections", async () => {
 
   it("offers the full sheets feature to a connected member and resumes on the required scope", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../src/auth/connect-wait.ts");
-    const { createThread } = await import("../src/agents/threads.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const userId = "sheet-reader", spaceId = "personal-sheet-reader";
     createUser(app, { name: "小许", id: userId });
     const thread = createThread(app, { spaceId, channel: "lark", userId });
@@ -465,9 +465,9 @@ describe("connections", async () => {
 
   it("offers the read-only docs feature for a doc fetch and resumes old waits with the new scope", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../src/auth/connect-wait.ts");
-    const { createThread } = await import("../src/agents/threads.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const userId = "doc-reader", spaceId = "personal-doc-reader";
     createUser(app, { name: "小林", id: userId });
     const thread = createThread(app, { spaceId, channel: "lark", userId });
@@ -504,8 +504,8 @@ describe("connections", async () => {
 
   it("requests only comment read access, even when the CLI names only the old Drive scope", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
-    const { createRun } = await import("../src/agents/runs.ts");
-    const { createThread } = await import("../src/agents/threads.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const { connectionGranted } = await import("../src/auth/connect-wait.ts");
     const userId = "comment-reader", spaceId = "personal-comment-reader", scope = "docs:document.comment:read";
     const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set([scope]));
@@ -586,9 +586,9 @@ describe("connections", async () => {
 
   it("requests one combined card before copying a Wiki doc and resumes legacy copy waits", async () => {
     const { callTool } = await import("../src/agents/tools.ts");
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../src/auth/connect-wait.ts");
-    const { createThread } = await import("../src/agents/threads.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const userId = "wiki-copier", spaceId = "personal-wiki-copier";
     createUser(app, { name: "小李", id: userId });
     const thread = createThread(app, { spaceId, channel: "lark", userId });

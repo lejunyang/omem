@@ -1,18 +1,18 @@
 import { expect, it, vi } from "vitest";
 
 const seen: { addTools?: string[]; task?: string }[] = [];
-vi.mock("../src/agents/runner.ts", async (orig) => ({
-  ...(await orig<typeof import("../src/agents/runner.ts")>()),
+vi.mock("../src/kernel/agent/run/runner.ts", async (orig) => ({
+  ...(await orig<typeof import("../src/kernel/agent/run/runner.ts")>()),
   runRole: vi.fn(async (_app: unknown, input: { addTools?: string[]; task?: string }) => {
     seen.push({ addTools: input.addTools, task: input.task });
     return { text: "做完了", profileId: "fake", agent: "fake" };
   }),
 }));
 
-const { __testHandlers: handlers, createRun, getRun } = await import("../src/agents/runs.ts");
-await import("../src/agents/jobs.ts");
-const { createThread } = await import("../src/agents/threads.ts");
-const { saveAgentSpec } = await import("../src/agents/specs.ts");
+const { __testHandlers: handlers, createRun, getRun } = await import("../src/kernel/agent/run/runs.ts");
+await import("../src/kernel/agent/jobs.ts");
+const { createThread } = await import("../src/kernel/agent/session/threads.ts");
+const { saveAgentSpec } = await import("../src/kernel/agent/prompt/specs.ts");
 const { testApp } = await import("./helpers.ts");
 
 it("a round's run gets the tools lent to it, minus what the run is denied, and is told so", async () => {

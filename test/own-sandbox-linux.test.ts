@@ -6,14 +6,14 @@ import { expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { agentProfileSchema, keyedProfiles } from "../src/core/config.ts";
-import { prepareRun, mcpBridge } from "../src/agents/runner.ts";
+import { prepareRun, mcpBridge } from "../src/kernel/agent/run/runner.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
-import { openAcp } from "../src/agents/acp.ts";
-import { bwrapArgs, sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { ownRun, sandboxStatus } from "../src/agents/own-run.ts";
-import { launch } from "../src/agents/spawn.ts";
-import { ownMounts } from "../src/agents/own-sandbox.ts";
-import { resolveCommand } from "../src/agents/spawn.ts";
+import { openAcp } from "../src/kernel/agent/acp/acp.ts";
+import { bwrapArgs, sandboxSupport, setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { ownRun, sandboxStatus } from "../src/kernel/agent/run/own-run.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
+import { ownMounts } from "../src/kernel/agent/sandbox/own-sandbox.ts";
+import { resolveCommand } from "../src/kernel/agent/host/spawn.ts";
 
 const support = sandboxSupport();
 for (const real of [false, true]) {
@@ -135,7 +135,7 @@ it.skipIf(!support.ok)("默认登录文件和插件状态不会随工作区挂�
   const home = mkdtempSync(join(tmpdir(), "fixture-home-"));
   vi.stubEnv("HOME", home);
   const app = testApp();
-  const { registerCredential } = await import("../src/agents/credential-registry.ts");
+  const { registerCredential } = await import("../src/kernel/agent/credentials/credential-registry.ts");
   const unregister = registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "example" }),
     provides: { commands: [{ name: "sample", state: [".cache/sample"] }] } });
   try {

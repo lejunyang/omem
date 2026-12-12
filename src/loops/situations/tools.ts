@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { getRun, runUser } from "../../agents/runs.ts";
-import { findThread } from "../../agents/threads.ts";
+import { getRun, runUser } from "../../kernel/agent/run/runs.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
 import { all, one, withinTx } from "../../core/db.ts";
 import { activeUser, findUser, listUsers, OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";

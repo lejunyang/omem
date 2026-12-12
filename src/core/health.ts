@@ -13,7 +13,7 @@ import { localStamp } from "./util.ts";
 import { defineMetric, getMetric } from "../context/metrics/metrics.ts";
 import { readCrashes, readProcessPids } from "../context/search/read-process.ts";
 import { SLOW_SEARCH_MS, takeSearchWindow } from "../context/search/trace.ts";
-import { rowAnswer } from "../agents/runs.ts";
+import { rowAnswer } from "../kernel/agent/run/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "./run-setup.ts";
 import { driverStatus } from "./sql-driver/setup.ts";

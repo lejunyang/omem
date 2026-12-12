@@ -2,9 +2,9 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { nameForOthers } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { cancelAsk } from "../../agents/asks.ts";
-import { applicationUrl } from "../../agents/credential-access.ts";
-import { addRunEvent } from "../../agents/runs.ts";
+import { cancelAsk } from "../../kernel/asks/asks.ts";
+import { applicationUrl } from "../../kernel/agent/credentials/credential-access.ts";
+import { addRunEvent } from "../../kernel/agent/run/runs.ts";
 
 /**
  * Learning from the agent's reports about failed commands (report_command_trouble): when what happened next

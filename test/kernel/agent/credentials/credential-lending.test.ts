@@ -4,16 +4,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { answerAsk, listAsks } from "../../../../src/agents/asks.ts";
-import { accountHome } from "../../../../src/agents/accounts.ts";
-import { commandGate } from "../../../../src/agents/command-gate.ts";
-import { ownerLendLine } from "../../../../src/agents/credential-execution.ts";
-import { noteOwnerLent, takeOwnerLent } from "../../../../src/agents/credential-outcome.ts";
-import { digest } from "../../../../src/agents/operation-policy.ts";
-import { knownAccess } from "../../../../src/agents/credential-access.ts";
-import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/agents/credentials.ts";
-import { credentialWaits } from "../../../../src/agents/credential-wait.ts";
-import { createRun } from "../../../../src/agents/runs.ts";
+import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { commandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { ownerLendLine } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
+import { noteOwnerLent, takeOwnerLent } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
+import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
 
@@ -229,7 +229,7 @@ it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登�
     expect(all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(1);
     // A command no credential plugin declares, in the sandbox's executor: the refusal says only declared
     // commands switch to his own login, and how to get one for the rest.
-    const { executionPermit } = await import("../../../../src/agents/command-executor.ts");
+    const { executionPermit } = await import("../../../../src/kernel/agent/commands/command-executor.ts");
     const boxed = { app, actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set<string>(),
       commandSandbox: { profile: {}, workspace: { ro: [], rw: [] } } } as unknown as Parameters<typeof executionPermit>[0];
     for (const fallback of [true, false]) {
@@ -241,7 +241,7 @@ it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登�
 });
 
 it("回答不是 omem 用户的同事：执行器只在本人批准过这一次后才用本人的登录运行插件命令", async () => {
-  const { executionPermit } = await import("../../../../src/agents/command-executor.ts");
+  const { executionPermit } = await import("../../../../src/kernel/agent/commands/command-executor.ts");
   const guest = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: null, role: "assistant", runId, spaceId: "personal", spaces: [], tools: new Set() });
   try {
     const boxed = { app, actor: "agent", userId: "owner", commandHomeUser: null, role: "assistant", runId, spaceId: "personal", spaces: [], tools: new Set<string>(),
@@ -326,7 +326,7 @@ it.skipIf(!linuxSandbox)("插件的 outcome 认出纯文字的没权限：和声
 });
 
 it("成员的运行说明里写明这些命令用谁的登录由 omem 决定，主人的运行里不写", async () => {
-  const { commandLoginNote } = await import("../../../../src/agents/credential-execution.ts");
+  const { commandLoginNote } = await import("../../../../src/kernel/agent/credentials/credential-execution.ts");
   expect(commandLoginNote(app, "owner")).toBe("");
   expect(commandLoginNote(app, "reader")).toContain(name);
   expect(commandLoginNote(app, "reader")).not.toContain("接着查");
@@ -490,7 +490,7 @@ it("交回 Agent 的输出是完整的：超过两万字节照样全给，超过
   expect(result.execution?.code, JSON.stringify(result).slice(0, 500)).toBe(0);
   const stdout = Buffer.from(result.execution.stdout, "base64").toString();
   expect(stdout).toBe("a".repeat(300000) + "end");
-  const { collect } = await import("../../../../src/agents/credential-execution.ts");
+  const { collect } = await import("../../../../src/kernel/agent/credentials/credential-execution.ts");
   const child = spawn(process.execPath, ["-e", 'process.stdout.write("b".repeat(5000) + "tail"); process.stderr.write("warn\\n")']);
   const { execution, output } = await collect(child, new AbortController().signal, 1000);
   expect(Buffer.from(execution.stdout, "base64").toString()).toBe("b".repeat(996) + "tail");

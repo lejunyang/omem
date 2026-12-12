@@ -1,11 +1,11 @@
 import type { App } from "../../core/app.ts";
 import { one, withinTx } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
-import { answerAsk, createAsk, getAsk } from "../../agents/asks.ts";
+import { answerAsk, createAsk, getAsk } from "../../kernel/asks/asks.ts";
 import { routeCodeQuestion } from "../coding/code-questions.ts";
 import { getLongTask, longTaskInThread, type LongTask } from "./long-tasks.ts";
-import { fieldsText } from "../../agents/ui-blocks.ts";
-import { createRun, runUser } from "../../agents/runs.ts";
+import { fieldsText } from "../../kernel/asks/ui-blocks.ts";
+import { createRun, runUser } from "../../kernel/agent/run/runs.ts";
 import { followCodePlan } from "../coding/code-auto-follow.ts";
 import { autoFollowFor } from "./auto-follow.ts";
 import { supervisorHours, supervisorRounds, wakeSupervisor } from "./supervisor.ts";

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cancelRun, createRun, getRun, waitForRun } from "../../../src/agents/runs.ts";
+import { cancelRun, createRun, getRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { setDecisionFetchForTests } from "../../../src/core/decision.ts";
 import { notify } from "../../../src/core/notify.ts";
@@ -12,7 +12,7 @@ import { mentionLinks } from "../../../src/channels/mention-card.ts";
 import { attachRuleReturns, returnFromRule } from "../../../src/loops/mentions/rule-return.ts";
 import { notificationCard } from "../../../src/channels/item-notification.ts";
 import { askCard } from "../../../src/channels/lark-asks.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { dispatchRuleEvent, forgetChatBots } from "../../../src/loops/rules/engine.ts";
 import { deleteRule, endJudging, recordFiring, ruleClaim, saveRule, startJudging } from "../../../src/loops/rules/store.ts";
 import { routeWatchedMessages } from "../../../src/channels/lark-watch.ts";

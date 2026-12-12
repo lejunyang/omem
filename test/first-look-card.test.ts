@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { createRun, getRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, listRuns, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { claimSteering } from "../src/loops/chat/steer.ts";
-import { threadMessages } from "../src/agents/threads.ts";
+import { threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";

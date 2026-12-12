@@ -179,7 +179,7 @@ export async function sendViaDoubao(app: App, input: { body: string; to: DoubaoR
   let sessionId: string | null = null;
   let text = "";
   let error: string | undefined;
-  const { runBackend } = await import("../agents/dispatch.ts");
+  const { runBackend } = await import("../kernel/agent/run/dispatch.ts");
   try {
     const signal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000);
     const r = await runBackend(app, profile, { cwd: app.home, runId: input.runId ?? null, prompt: doubaoSendPrompt(input.to, body), signal }, (e) => {

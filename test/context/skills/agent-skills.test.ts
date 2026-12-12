@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { agentSkillDirs, groupHub, listSkillGroups, organizeSkills, restoreAgentSkills, sweepAgentSkills, writeAgentEntries } from "../../../src/context/skills/agent-skills.ts";
 import { loadSkillGroups, saveSkillGroups } from "../../../src/context/skills/skill-groups.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
-import { deleteSkill, readSkill, saveSkill, skillIndex } from "../../../src/agents/specs.ts";
+import { deleteSkill, readSkill, saveSkill, skillIndex } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { testApp } from "../../helpers.ts";
 

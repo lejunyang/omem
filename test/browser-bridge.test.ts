@@ -70,7 +70,7 @@ it("通道只接受本人的 bearer 令牌", async () => {
 });
 it("替换和断开的轮询不领取新任务，取消运行后旧令牌不能再排队", async () => {
   const { app, bridge, read } = fixture();
-  const { stopRun, trackAbort } = await import("../src/agents/runs.ts");
+  const { stopRun, trackAbort } = await import("../src/kernel/agent/run/runs.ts");
   const old = bridge.poll("home", true);
   const abandoned = new AbortController();
   const closed = bridge.poll("home", false, abandoned.signal);

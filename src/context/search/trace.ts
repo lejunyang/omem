@@ -2,7 +2,7 @@ import { recordIncident } from "../../core/incidents.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../core/app.ts";
-import { addRunEvent } from "../../agents/runs.ts";
+import { addRunEvent } from "../../kernel/agent/run/runs.ts";
 
 export const searchRun = new AsyncLocalStorage<string>();
 type Stage = { ms: number; rows?: number; status: "ok" | "timeout" | "error" };

@@ -3,9 +3,9 @@ import { botOfChannel, withBot } from "../core/bot-context.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { truncate, webBase, webLink } from "../core/util.ts";
-import { getRun, type Run } from "../agents/runs.ts";
+import { getRun, type Run } from "../kernel/agent/run/runs.ts";
 import { findPeer, nodeId } from "../core/peers.ts";
-import { findThread } from "../agents/threads.ts";
+import { findThread } from "../kernel/agent/session/threads.ts";
 import { progressMessages, refreshWork, workInConversation, type AgentWork } from "../context/work/agent-work.ts";
 import { buildCard, sendLark, updateLarkCard } from "./lark-send.ts";
 

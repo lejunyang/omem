@@ -7,8 +7,8 @@ import { canWrite, OWNER } from "../../core/users.ts";
 import { HttpError, now, sameSecret, sha256, truncate } from "../../core/util.ts";
 import { nodeId } from "../../core/peers.ts";
 import { can } from "../../auth/permissions.ts";
-import { cancelRun, createRun, getRun, type RunContext } from "../../agents/runs.ts";
-import { backendLimitOf, backendUsedOf, excluded, limitOf, usedOf } from "../../agents/capacity.ts";
+import { cancelRun, createRun, getRun, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { backendLimitOf, backendUsedOf, excluded, limitOf, usedOf } from "../../kernel/agent/backends/capacity.ts";
 import { workAgentSpec } from "./work-device.ts";
 
 export type WorkCaller = { user: string; token: string; workPair?: string };
@@ -76,7 +76,7 @@ function checkScope(app: App, pair: string, target: z.infer<typeof scope>, remot
 async function inventory(app: App, args: { target?: z.infer<typeof scope>; remote?: boolean }, caller?: WorkCaller) {
   const pair = pairing(app, caller);
   if (args.target) checkScope(app, pair, args.target, !!args.remote);
-  const { listAgentProfiles } = await import("../../agents/runner.ts");
+  const { listAgentProfiles } = await import("../../kernel/agent/run/runner.ts");
   const backends = listAgentProfiles(app).filter(p => p.installed && !p.peer && p.transport === "acp" && !excluded(app, p)).map(p => ({
     id: p.id, name: p.name ?? p.id, free: Math.max(0, Math.min(limitOf(app,p) - usedOf(app,p), (backendLimitOf(app,p) ?? Infinity) - backendUsedOf(app,p))),
   }));
@@ -109,12 +109,12 @@ export async function runIncomingWork(ctx: RunContext) {
   if (remaining <= 0) throw new Error("任务期限已过");
   const space = getSpace(app, req.space);
   const spec = workAgentSpec(app, req.agent, space.id);
-  const { runRole, listAgentProfiles, resolveRunProfile } = await import("../../agents/runner.ts");
+  const { runRole, listAgentProfiles, resolveRunProfile } = await import("../../kernel/agent/run/runner.ts");
   const preferred = resolveRunProfile(app, { actor: spec ? { spec } : { role: "assistant" } });
   const available = listAgentProfiles(app).filter(p => p.installed && !p.peer && p.transport === "acp" && !excluded(app,p));
   const backend = available.find(p => p.id === preferred.id) ?? available[0];
   if (!backend) throw new Error("接活设备没有可用的 ACP 后端");
-  const { validateExecution } = await import("../../agents/execution.ts");
+  const { validateExecution } = await import("../../kernel/agent/execution.ts");
   let execution;
   try { execution = validateExecution(app, { profile: backend.id, model: req.model, effort: req.effort, source: "auto", reason: "派单的模型偏好" }); } catch { /* Use this device's own defaults. */ }
   const result = await runRole(app, { role: "assistant", spec, execution, profileId: backend.id, ownAI: true, boardAccess: req.access,

@@ -5,7 +5,7 @@ import { loadConfig, saveConfig } from "../src/core/config.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
 import { judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";

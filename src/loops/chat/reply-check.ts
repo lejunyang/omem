@@ -1,7 +1,7 @@
 import { one } from "../../core/db.ts";
 import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { replyProblem, reviseNote, type ReplyContext } from "./reply-quality.ts";
-import { getRun, isStopping, setRunOutput, type RunContext } from "../../agents/runs.ts";
+import { getRun, isStopping, setRunOutput, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../coding/tasks/stage-results.ts";
 
 /** Tools that arrange for the turn to come back: after one of them “我去看看” is a true statement. */

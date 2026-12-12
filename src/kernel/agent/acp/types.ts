@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import type { AgentEvent, AgentProbe, AgentRequest, AgentResult, SessionCleanup } from "../../../agents/types.ts";
+import type { AgentEvent, AgentProbe, AgentRequest, AgentResult, SessionCleanup } from "../types.ts";
 
 export type AcpOpenOptions = {
   ownSandbox?: AgentRequest["ownSandbox"];
@@ -32,7 +32,7 @@ export type AcpOpenOptions = {
    * its roles or checks. One a host already holds for it is taken back instead of starting a new one.
    */
   host?: { runId: string; slot: string };
-  attached?: import("../../../agents/hosted.ts").Attached;
+  attached?: import("../host/hosted.ts").Attached;
 };
 
 /**

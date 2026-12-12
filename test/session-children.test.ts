@@ -5,10 +5,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/core/app.ts";
 import { agentProfileSchema, saveConfig } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
-import { runBackend } from "../src/agents/dispatch.ts";
-import { disposableChildren } from "../src/agents/session-children.ts";
-import { recoverSessionCleanup, sessionCleanup } from "../src/agents/session-cleanup.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { runBackend } from "../src/kernel/agent/run/dispatch.ts";
+import { disposableChildren } from "../src/kernel/agent/session/session-children.ts";
+import { recoverSessionCleanup, sessionCleanup } from "../src/kernel/agent/session/session-cleanup.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 const opened: App[] = [];

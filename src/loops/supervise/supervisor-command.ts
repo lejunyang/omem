@@ -1,11 +1,11 @@
 import type { App } from "../../core/app.ts";
-import { parseAiSpec, type AiSpec } from "../../agents/ai-spec.ts";
+import { parseAiSpec, type AiSpec } from "../../kernel/agent/prompt/ai-spec.ts";
 import { canWrite, OWNER } from "../../core/users.ts";
 import { itemAccess } from "../../context/items/access.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { changeLongTask, followAiLabel, longTaskInThread, startLongTask, type LongTask } from "./long-tasks.ts";
-import type { Thread } from "../../agents/threads.ts";
-import type { Inbound } from "../../agents/inbox.ts";
+import type { Thread } from "../../kernel/agent/session/threads.ts";
+import type { Inbound } from "../../kernel/agent/session/inbox.ts";
 
 const usage = "/跟进 [后端或组名 [模型] [强度]] 任务";
 

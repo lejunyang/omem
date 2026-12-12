@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { configSchema, loadConfig, mergeConfig, saveConfig } from "../src/core/config.ts";
-import { groupItems } from "../src/agents/ai-policy.ts";
+import { groupItems } from "../src/kernel/agent/prompt/ai-policy.ts";
 import { settingsPatch } from "../src/auth/settings-sections.ts";
 
 it("merges only what changed since loading", () => {

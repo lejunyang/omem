@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { deleteAgentSpec, findAgentSpec, listAgentSpecs, listSkills, readRaw, saveAgentSpec } from "../src/agents/specs.ts";
+import { deleteAgentSpec, findAgentSpec, listAgentSpecs, listSkills, readRaw, saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { mergeLibrary } from "../src/core/pull.ts";
-import { prepareRun } from "../src/agents/runner.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { listRules } from "../src/loops/rules/store.ts";
 import { savePluginSettings } from "../src/plugins/settings.ts";

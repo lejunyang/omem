@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_BYTES } from "../../../agents/attachments.ts";
+import { MAX_ATTACHMENT_BYTES } from "../../agent/run/attachments.ts";
 import { createReadStream, existsSync, readdirSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -33,13 +33,13 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
   server.get("/api/peer/tools", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能使用设备的工具接口");
     const o = q(peerScope.extend({ spaces: z.string().optional(), readOnly: z.string().optional() }), req.query);
-    const { peerTools } = await import("../../../agents/peer-agent.ts");
+    const { peerTools } = await import("../../agent/host/peer-agent.ts");
     return { node: (await import("../../../core/peers.ts")).nodeId(app), tools: peerTools(app, { ...o, spaces: o.spaces?.split(",").filter(Boolean), readOnly: o.readOnly === "1" || o.readOnly === "true" }) };
   });
   server.post("/api/peer/tool", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能使用设备的工具接口");
     const b = q(peerScope.extend({ session: z.string().min(1).max(80), name: z.string().max(80), args: z.unknown().optional() }), req.body);
-    const { peerToolCall } = await import("../../../agents/peer-agent.ts");
+    const { peerToolCall } = await import("../../agent/host/peer-agent.ts");
     const { name, args, ...scope } = b;
     return { node: (await import("../../../core/peers.ts")).nodeId(app), ...(await peerToolCall(app, scope, name, args)) };
   });

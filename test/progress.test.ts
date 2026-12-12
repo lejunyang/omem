@@ -12,8 +12,8 @@ import { addMaterials } from "../src/context/items/work/materials.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { itemProgress, runProgress, progressPage, states } from "../src/loops/chat/progress.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
-import { createThread } from "../src/agents/threads.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { addTask, takeTasks, updateTask } from "../src/loops/coding/tasks/code-tasks.ts";
 import { recordReview, findingSchema } from "../src/loops/coding/review/review.ts";
 import { readBoard } from "../src/context/work/work-board.ts";
@@ -125,7 +125,7 @@ describe("进度投影", () => {
     }
     takeTasks(app, "lead", "lead");
     for (const seq of [1, 2]) updateTask(app, "lead", seq, { coderRun: `helper${seq}` });
-    const review = vi.spyOn(await import("../src/agents/runner.ts"), "runRole").mockResolvedValue({
+    const review = vi.spyOn(await import("../src/kernel/agent/run/runner.ts"), "runRole").mockResolvedValue({
       text: "核对输入范围。", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" },
     });
     try {

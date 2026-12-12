@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { getRun, listRuns, startWorker, waitForRun, type Run } from "../src/agents/runs.ts";
-import { scheduleIngest } from "../src/agents/jobs.ts";
-import { setChatSettings } from "../src/agents/threads.ts";
+import "../src/kernel/agent/jobs.ts";
+import { getRun, listRuns, startWorker, waitForRun, type Run } from "../src/kernel/agent/run/runs.ts";
+import { scheduleIngest } from "../src/kernel/agent/jobs.ts";
+import { setChatSettings } from "../src/kernel/agent/session/threads.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

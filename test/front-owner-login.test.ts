@@ -1,11 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { listAsks } from "../src/agents/asks.ts";
-import { commandGate } from "../src/agents/command-gate.ts";
-import { registerCredential } from "../src/agents/credentials.ts";
-import type { CredentialCommand } from "../src/agents/credential-registry.ts";
+import { listAsks } from "../src/kernel/asks/asks.ts";
+import { commandGate } from "../src/kernel/agent/commands/command-gate.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credentials.ts";
+import type { CredentialCommand } from "../src/kernel/agent/credentials/credential-registry.ts";
 import { frontWork, useOwnerLogin } from "../src/loops/chat/front-desk.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { createUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
@@ -50,7 +50,7 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
     judge.mockReturnValue({ action: "approve", approver: "caller", reason: "写入" });
     const held = commandGate(app, ctx, { command: name, args: ["update", "a"], cwd: app.home });
     await vi.waitFor(() => expect(pending()).toHaveLength(1), { timeout: 5000 });
-    const { answerAsk } = await import("../src/agents/asks.ts");
+    const { answerAsk } = await import("../src/kernel/asks/asks.ts");
     await answerAsk(app, pending()[0]!.id, { by: "owner", approved: false });
     expect((await held).decision).toBe("deny");
     // The owner's own turn has nothing to lend.

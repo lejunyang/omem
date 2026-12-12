@@ -7,7 +7,7 @@ import { managedCheckout } from "../../core/repositories.ts";
 import { getSpace, type Space } from "../../core/spaces.ts";
 import { json, now } from "../../core/util.ts";
 import { baselineRef, codeIndexConfig } from "../../context/sources/code/code-baseline.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { worktreesOf } from "../coding/code.ts";
 import { codeWork } from "../coding/tasks/code-works.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";

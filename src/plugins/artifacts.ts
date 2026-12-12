@@ -20,7 +20,7 @@ export async function savePluginArtifact(app: App, call: { userId: string; runId
   if (input.data.byteLength > MAX_PLUGIN_ARTIFACT) throw new HttpError(413, `${name} 有 ${(input.data.byteLength / 1024 / 1024).toFixed(1)} MB，超过 ${MAX_PLUGIN_ARTIFACT / 1024 / 1024} MB 上限`);
   const caption = typeof input.caption === "string" ? input.caption.slice(0, 500) : "";
   if (call.runId) {
-    const { getRun } = await import("../agents/runs.ts");
+    const { getRun } = await import("../kernel/agent/run/runs.ts");
     let exists = true;
     try {
       getRun(app, call.runId);
@@ -28,14 +28,14 @@ export async function savePluginArtifact(app: App, call: { userId: string; runId
       exists = false;
     }
     if (exists) {
-      const { attachBytes, artifactPath } = await import("../agents/artifacts.ts");
+      const { attachBytes, artifactPath } = await import("../kernel/agent/run/artifacts.ts");
       const a = await attachBytes(app, call.runId, input.data, name, { caption, source: "agent", by: call.userId });
       return { id: a.id, kind: "artifact", name: a.name, mime: a.mime, size: a.size, url: `${webBase(app) ?? ""}${a.url}`, path: artifactPath(app, a) };
     }
   }
-  const { saveAttachment } = await import("../agents/attachments.ts");
+  const { saveAttachment } = await import("../kernel/agent/run/attachments.ts");
   const { storedPath } = await import("../core/stored-files.ts");
-  const { mimeOf } = await import("../agents/artifacts.ts");
+  const { mimeOf } = await import("../kernel/agent/run/artifacts.ts");
   const saved = saveAttachment(app, Buffer.from(input.data.buffer, input.data.byteOffset, input.data.byteLength), name, mimeOf(name), call.userId);
   return { id: `file:${saved.name}`, kind: "file", name: saved.filename, mime: mimeOf(saved.name), size: saved.size, url: `${webBase(app) ?? ""}/api/files/${saved.name}`, path: storedPath(app, saved.name) ?? undefined };
 }

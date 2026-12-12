@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import YAML from "yaml";
-import { currentRules, decide, saveOperationRules } from "../../../src/agents/operation-policy.ts";
+import { currentRules, decide, saveOperationRules } from "../../../src/kernel/agent/commands/operation-policy.ts";
 import { listRulePacks } from "../../../src/context/skills/rule-packs.ts";
 import { createApiToken, createUser, setUserRole } from "../../../src/core/users.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";

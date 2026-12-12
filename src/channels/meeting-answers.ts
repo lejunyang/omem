@@ -259,7 +259,7 @@ async function startGuest(app: App, row: Meeting, l: AnswerLine, via: "chat" | "
 /** The main assistant, with the owner's reach; it posts nothing itself (its last words are the answer). */
 async function startAssistant(app: App, row: Meeting, set: ReturnType<typeof answerSettings>, bot: Bot, l: AnswerLine, via: "chat" | "spoken", context: string): Promise<Started> {
   {
-    const { createRun, waitForRun, getRun } = await import("../agents/runs.ts");
+    const { createRun, waitForRun, getRun } = await import("../kernel/agent/run/runs.ts");
     const { assistantScope } = await import("../loops/rules/actions.ts");
     const scope = meetingScope(assistantScope("assistant", row.space_id ?? "personal", { chats: [], draft: false }));
     const task = [

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { createAsk, registerAskAction } from "../agents/asks.ts";
-import { currentRules, decide, saveOperationRules, type Operation } from "../agents/operation-policy.ts";
-import { parsedBody } from "../agents/http-gate.ts";
+import { createAsk, registerAskAction } from "../kernel/asks/asks.ts";
+import { currentRules, decide, saveOperationRules, type Operation } from "../kernel/agent/commands/operation-policy.ts";
+import { parsedBody } from "../kernel/agent/commands/http-gate.ts";
 import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { jsonPattern, operationRuleSchema, type OperationRule } from "../core/config.ts";

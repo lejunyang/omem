@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "../src/agents/jobs.ts";
+import "../src/kernel/agent/jobs.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
 import { activeBranchSync, openBranchSyncRound, roundSyncReport, runQueuedBranchSync, takeBranchSyncSteering } from "../src/loops/coding/branch/code-round-sync.ts";
 import { hasSyncStash, syncInProgress } from "../src/loops/coding/branch/code-sync.ts";
 import { worktreesOf } from "../src/loops/coding/code.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import type { WorktreeRef } from "../src/loops/coding/branch/worktree-index.ts";
 import { run as sql } from "../src/core/db.ts";

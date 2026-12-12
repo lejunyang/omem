@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { OWNER, larkOpenIdOf, userName } from "../core/users.ts";
 import { HttpError, truncate } from "../core/util.ts";
-import type { Attachment } from "../agents/attachments.ts";
+import type { Attachment } from "../kernel/agent/run/attachments.ts";
 
 /**
  * Feishu's message action (消息快捷操作, docs/v2/lark-message-action.md): someone picks messages in a
@@ -96,7 +96,7 @@ function resourcePath(url: unknown): string | null {
 const keyOf = (path: string) => /\/((?:img|file)_[\w-]+)(?:[?/]|$)/.exec(path)?.[1] ?? null;
 
 async function download(app: App, path: string, messageId: string | undefined, name: string, userId: string): Promise<Omit<Attachment, "label"> | string> {
-  const { saveAttachment, MAX_ATTACHMENT_BYTES } = await import("../agents/attachments.ts");
+  const { saveAttachment, MAX_ATTACHMENT_BYTES } = await import("../kernel/agent/run/attachments.ts");
   try {
     const { larkClientFor } = await import("./lark-send.ts");
     const res = (await larkClientFor("main").request({ method: "GET", url: path, responseType: "arraybuffer", timeout: 60_000 })) as unknown;
@@ -457,7 +457,7 @@ function openingCard(instruction: string, count: number, from: ReturnType<typeof
 }
 
 async function handOver(app: App, userId: string, h: { chatId: string; chatName: string | null; isGroup: boolean; here?: { who: string; joined: boolean }; opening: string; instruction: string; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
-  const { receive } = await import("../agents/inbox.ts");
+  const { receive } = await import("../kernel/agent/session/inbox.ts");
   const { botChannel } = await import("./lark-bots.ts");
   const context = [
     `本人在飞书里选中了这 ${h.lines.length} 条消息，用快捷操作交给你（原文，按时间先后）：`,
@@ -516,7 +516,7 @@ async function showProgress(app: App, chatId: string, messageId: string, runId: 
   try {
     const { startReplyProgress } = await import("./lark-progress.ts");
     const { showThinking } = await import("./lark-agent-cot.ts");
-    const { waitForAnswerRun } = await import("../agents/runs.ts");
+    const { waitForAnswerRun } = await import("../kernel/agent/run/runs.ts");
     const { withBot } = await import("../core/bot-context.ts");
     await withBot("main", async () => {
       const progress = startReplyProgress(app, { chatId, messageId, inThread: false }, runId, { bubble: showThinking(app, userId === OWNER), fallbackCard: false });

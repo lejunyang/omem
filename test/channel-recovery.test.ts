@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { receive, registerThreadSender, flushRecoveredReplies, deliverToThread } from "../src/agents/inbox.ts";
-import { getRun, waitForRun } from "../src/agents/runs.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
-import { createThread, threadMessages } from "../src/agents/threads.ts";
+import { receive, registerThreadSender, flushRecoveredReplies, deliverToThread } from "../src/kernel/agent/session/inbox.ts";
+import { getRun, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
+import { createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { boot } from "../src/main.ts";

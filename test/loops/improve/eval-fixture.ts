@@ -1,8 +1,8 @@
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, vi } from "vitest";
-import { createRun, stopWorker } from "../../../src/agents/runs.ts";
-import { addMessage, ensureConversation } from "../../../src/agents/threads.ts";
+import { createRun, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { addMessage, ensureConversation } from "../../../src/kernel/agent/session/threads.ts";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";

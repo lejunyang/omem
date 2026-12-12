@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { __testHandlers as handlers, createRun, getRun, startWorker } from "../src/agents/runs.ts";
-import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { __testHandlers as handlers, createRun, getRun, startWorker } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, workContext, workDeliveryTarget, workInConversation, type AgentWork } from "../src/context/work/agent-work.ts";
-import { deliverCoordination } from "../src/agents/jobs.ts";
-import { cutSegment, KEEPS_REPLY_TOGETHER, replyFromSegments } from "../src/agents/types.ts";
+import { deliverCoordination } from "../src/kernel/agent/jobs.ts";
+import { cutSegment, KEEPS_REPLY_TOGETHER, replyFromSegments } from "../src/kernel/agent/types.ts";
 import { localPathLinks } from "../src/channels/common.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { all, run } from "../src/core/db.ts";
-import type { RunContext } from "../src/agents/runs.ts";
+import type { RunContext } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 /**

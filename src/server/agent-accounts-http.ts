@@ -1,4 +1,4 @@
-import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "../agents/credentials.ts";
+import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "../kernel/agent/credentials/credentials.ts";
 import type { RequestAuth } from "../auth/http.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -7,10 +7,10 @@ import { allProfiles, configSchema, saveConfig } from "../core/config.ts";
 import { findUser, OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { audit, isOwner } from "../auth/permissions.ts";
-import { accountEntry, allAccounts, checkAccount, isAiMember, myAccounts, readMyQuota, removeAccount, saveToken, sendLoginInput, startLogin } from "../agents/accounts.ts";
-import { sandboxSupport } from "../agents/sandbox.ts";
-import { memberAi, setMemberAi } from "../agents/member-ai.ts";
-import { backendAvailable } from "../agents/availability.ts";
+import { accountEntry, allAccounts, checkAccount, isAiMember, myAccounts, readMyQuota, removeAccount, saveToken, sendLoginInput, startLogin } from "../kernel/agent/accounts/accounts.ts";
+import { sandboxSupport } from "../kernel/agent/sandbox/sandbox.ts";
+import { memberAi, setMemberAi } from "../kernel/agent/accounts/member-ai.ts";
+import { backendAvailable } from "../kernel/agent/backends/availability.ts";
 
 /**
  * Each person's own AI accounts over HTTP (docs/v2/agent-accounts.md). `/api/me/…` always acts on the

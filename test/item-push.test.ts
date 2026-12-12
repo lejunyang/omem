@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { changedSettings } from "../src/auth/settings-sections.ts";
 import type { App } from "../src/core/app.ts";
 import { configSchema, moveOldSettings } from "../src/core/config.ts";

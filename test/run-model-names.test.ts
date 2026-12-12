@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { one, run } from "../src/core/db.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { modelDisplayName } from "../src/core/ai-keys.ts";
-import { aiUsageText } from "../src/agents/types.ts";
+import { aiUsageText } from "../src/kernel/agent/types.ts";
 import { loadProbedModelNames, saveProbe } from "../src/loops/improve/probe.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
-import { recordRunAI } from "../src/agents/runner.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
+import { recordRunAI } from "../src/kernel/agent/run/runner.ts";
 import { testApp } from "./helpers.ts";
 
 const names = { "71110001": "GPT 6.2 Sol", "71110002": "GPT 6.1 Sol" };

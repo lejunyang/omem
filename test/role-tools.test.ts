@@ -1,11 +1,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { applyProposal, createProposal } from "../src/agents/proposals.ts";
+import { applyProposal, createProposal } from "../src/kernel/proposals/proposals.ts";
 import { skillCandidates } from "../src/loops/improve/replay-skills.ts";
-import { roleState, roleTools, setRoleTools } from "../src/agents/builtin-roles.ts";
-import { handInTools, loadRole, prepareRun } from "../src/agents/runner.ts";
-import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus, skillHeld } from "../src/agents/specs.ts";
+import { roleState, roleTools, setRoleTools } from "../src/kernel/agent/prompt/builtin-roles.ts";
+import { handInTools, loadRole, prepareRun } from "../src/kernel/agent/run/runner.ts";
+import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus, skillHeld } from "../src/kernel/agent/prompt/specs.ts";
 import { expandTools } from "../src/agents/tool-help.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { testApp } from "./helpers.ts";

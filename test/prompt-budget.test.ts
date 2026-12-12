@@ -2,13 +2,13 @@ import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";
 import { agentProfileSchema, roleNames, type RoleName } from "../src/core/config.ts";
-import type { RunKind } from "../src/agents/runs.ts";
+import type { RunKind } from "../src/kernel/agent/run/runs.ts";
 import { FRONT_TOOLS } from "../src/loops/chat/front-desk.ts";
 import { DIRECT_ALL } from "../src/agents/tool-help.ts";
-import { prepareRun, type PreparedRun } from "../src/agents/runner.ts";
-import { seedBuiltinSkills } from "../src/agents/specs.ts";
+import { prepareRun, type PreparedRun } from "../src/kernel/agent/run/runner.ts";
+import { seedBuiltinSkills } from "../src/kernel/agent/prompt/specs.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
-import { agentSpecSchema } from "../src/agents/specs.ts";
+import { agentSpecSchema } from "../src/kernel/agent/prompt/specs.ts";
 import { itemRoleTools } from "../src/context/items/item-role.ts";
 import { testApp } from "./helpers.ts";
 
@@ -207,7 +207,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
 }, 60_000);
 
 it("bounds the HTTP instructions for each cloud role including every allowed tool", async () => {
-  const { confirmProbe, probeCloud } = await import("../src/agents/cloud-probe.ts");
+  const { confirmProbe, probeCloud } = await import("../src/kernel/agent/backends/cloud-probe.ts");
   const app = testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.webUrl = "https://8.8.8.8";

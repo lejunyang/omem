@@ -377,7 +377,7 @@ export function renderReport(report: FullReport): string {
   }
   const dynamic = results.filter(r => !r.entry.static);
   lines.push("", `动态执行点总数 ${dynamic.length}；其中 SQLite 专用 ${dynamic.filter(r => r.category === "sqlite-only").length}，其余 ${dynamic.filter(r => r.category !== "sqlite-only").length}。静态 SQL 片段与动态完整语句可以同属一条执行链，清单不把它们去重。`, "",
-    "SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片段拼入完整 UPDATE；清单同时列出静态片段和动态执行入口。第一轮把这些片段归为 incomplete-sql；第二轮转到录制的完整语句检查，覆盖与未覆盖数见上表。", "");
+    "SQL 片段例子：src/kernel/agent/session/session-cleanup.ts 的 update 把传入的 SET 片段拼入完整 UPDATE；清单同时列出静态片段和动态执行入口。第一轮把这些片段归为 incomplete-sql；第二轮转到录制的完整语句检查，覆盖与未覆盖数见上表。", "");
   for (const category of categories) {
     const group = results.filter(r => r.category === category); if (!group.length) continue;
     lines.push("", `## ${label[category]}`, "", "| 原因 / 规则 | 条数 | 文件数 | 处理办法 |", "| --- | ---: | ---: | --- |");

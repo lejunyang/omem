@@ -1,18 +1,18 @@
 import { saveDoubaoToken } from "../src/agents/doubao.ts";
 
-import { threadTurn } from "../src/agents/sessions.ts";
-import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
+import { threadTurn } from "../src/kernel/agent/session/sessions.ts";
+import { addMessage, createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
-import "../src/agents/jobs.ts";
-import { __testHandlers, createRun, getRun } from "../src/agents/runs.ts";
+import "../src/kernel/agent/jobs.ts";
+import { __testHandlers, createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { one, run } from "../src/core/db.ts";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
-import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
-import { runRole } from "../src/agents/runner.ts";
-import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
+import { confirmProbe, probeCloud } from "../src/kernel/agent/backends/cloud-probe.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
+import { agentRunError, type AgentEvent } from "../src/kernel/agent/types.ts";
 import { testApp } from "./helpers.ts";
 
 it.each(["model", "effort"] as const)("a role caller can require its selected %s at the backend request boundary", async key => {

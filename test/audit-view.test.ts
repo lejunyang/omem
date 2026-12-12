@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { saveOperationRules } from "../src/agents/operation-policy.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { auditRows } from "../src/auth/audit-view.ts";
 import { audit } from "../src/auth/permissions.ts";
 import { createSpace } from "../src/core/spaces.ts";

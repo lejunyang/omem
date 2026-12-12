@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { listRuns } from "../../agents/runs.ts";
+import { listRuns } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { listNotifications } from "../../core/notify.ts";

@@ -4,7 +4,7 @@ import { one, all } from "../../../../core/db.ts";
 import { writeSpace, space, runThread } from "../../../../kernel/tools/scope.ts";
 import { OWNER, requireMembershipSpace, identityOwner } from "../../../../core/users.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { getRun } from "../../../../agents/runs.ts";
+import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 
 export function registerLarkAdministrationTools() {

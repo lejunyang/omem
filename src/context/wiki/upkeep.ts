@@ -13,7 +13,7 @@
  */
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { createRun } from "../../agents/runs.ts";
+import { createRun } from "../../kernel/agent/run/runs.ts";
 import { json } from "../../core/util.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { kindList } from "../../plugins/formats.ts";

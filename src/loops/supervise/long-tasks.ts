@@ -7,12 +7,12 @@ import { canWrite } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { itemAccess } from "../../context/items/access.ts";
 import { addItemEvent, upsertItem } from "../../context/items/store.ts";
-import { groupPick, policyScope } from "../../agents/ai-policy.ts";
-import { validateExecution } from "../../agents/execution.ts";
-import { setRunOutput } from "../../agents/runs.ts";
+import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
+import { validateExecution } from "../../kernel/agent/execution.ts";
+import { setRunOutput } from "../../kernel/agent/run/runs.ts";
 import type { SupervisorReport } from "./supervisor-schema.ts";
 import { scheduleSupervisorTimer, supervisorState, wakeSupervisor } from "./supervisor.ts";
-import { createThread, getThread } from "../../agents/threads.ts";
+import { createThread, getThread } from "../../kernel/agent/session/threads.ts";
 
 const verbatim = z.string().max(32000).refine(s => !!s.trim(), "内容不能为空");
 const lines = z.array(z.string().min(1).max(2000)).max(100);
@@ -170,7 +170,7 @@ function requireOpen(task: LongTask) {
 export async function changeLongTask(app: App, id: string, command: LongTaskCommand): Promise<LongTask> {
   const task = saveLongTaskChange(app, id, command);
   if (command.action === "detach") {
-    const { restoreWorkerQuestions } = await import("../../agents/asks.ts");
+    const { restoreWorkerQuestions } = await import("../../kernel/asks/asks.ts");
     if (task.sourceKind === "study" && task.sourceId) {
       const { resumeStudyWithoutFollow } = await import("../studies/auto-follow.ts");
       resumeStudyWithoutFollow(app, task.sourceId);

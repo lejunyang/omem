@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ToolContext } from "./context.ts";
-import { closeDesktopExecutor } from "../../agents/desktop-executor.ts";
+import { closeDesktopExecutor } from "../agent/commands/desktop-executor.ts";
 import type { App } from "../../core/app.ts";
 import { sameSecret } from "../../core/util.ts";
 

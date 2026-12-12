@@ -1,8 +1,8 @@
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { answerAsk, getAsk } from "../src/agents/asks.ts";
-import { createRun, runUser, setRunOutput } from "../src/agents/runs.ts";
-import { addScope } from "../src/agents/run-scope.ts";
+import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
+import { createRun, runUser, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { addScope } from "../src/kernel/agent/run/run-scope.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../src/context/items/changes/deadline-check.ts";

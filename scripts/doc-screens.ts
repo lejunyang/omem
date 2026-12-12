@@ -14,10 +14,10 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Page } from "playwright";
-import { addMessage, createThread } from "../src/agents/threads.ts";
-import { createAsk } from "../src/agents/asks.ts";
-import { savePage } from "../src/agents/ui-pages.ts";
-import { findAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
+import { createAsk } from "../src/kernel/asks/asks.ts";
+import { savePage } from "../src/kernel/asks/ui-pages.ts";
+import { findAgentSpec, saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createSession, pluginContext } from "../src/plugins/blocks.ts";
 import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
@@ -33,12 +33,12 @@ import { registerFormats } from "../src/plugins/formats.ts";
 import type { PluginManifest } from "../src/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
 import { recordReview } from "../src/loops/coding/review/review.ts";
-import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
+import { addRunEvent, createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { pairingLine } from "../src/loops/chat/pair/pair-labels.ts";
 import { App } from "../src/core/app.ts";
 import { memberAssistValues, networkPolicySchema } from "../src/core/config.ts";
-import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/agents/credentials.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/kernel/agent/credentials/credentials.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { audit } from "../src/auth/permissions.ts";
@@ -55,7 +55,7 @@ import { setParent } from "../src/context/items/parent.ts";
 import { parseFlow } from "../src/loops/flows/definitions.ts";
 import { proposeFlow, startFlow } from "../src/loops/flows/engine.ts";
 import { saveGateChecks } from "../src/loops/flows/plugins/gates.ts";
-import { answerAsk } from "../src/agents/asks.ts";
+import { answerAsk } from "../src/kernel/asks/asks.ts";
 import { changeStage } from "../src/loops/flows/store.ts";
 import { createDesign, getDesign, setConcernState, submitRevision } from "../src/loops/designs/store.ts";
 import { recordReqStatus, saveReqs } from "../src/context/items/work/requirements.ts";
@@ -1048,7 +1048,7 @@ for (const [i, d] of delivery.stages.entries()) {
 let longWork = "";
 {
   const { addTask, updateTask } = await import("../src/loops/coding/tasks/code-tasks.ts");
-  const { artifactInbox, collectInbox } = await import("../src/agents/artifacts.ts");
+  const { artifactInbox, collectInbox } = await import("../src/kernel/agent/run/artifacts.ts");
   const { crc32, deflateSync } = await import("node:zlib");
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const codex = { profile: "codex", model: "gpt-6.2-sol", effort: "high" };
@@ -1948,7 +1948,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
 {
   const { createAgentWork } = await import("../src/context/work/agent-work.ts");
   const { dispatchBoard, reviewBoard, settleBoardRun } = await import("../src/context/work/work-board.ts");
-  const { getRun } = await import("../src/agents/runs.ts");
+  const { getRun } = await import("../src/kernel/agent/run/runs.ts");
   const scope = { userId: "owner", spaces: ["shop"], denyTools: [], lark: { chats: null } };
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const work = createAgentWork(app, { askRunId: boardAsk.id, rootConversationId: boardThread.id, spaceId: "shop", title: "核对上月退款单的三处差异", startMessage: "核对上月退款单的三处差异" });
@@ -2030,7 +2030,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
 
 // ---- operation rules and two rule packs (设置 → 安全, shot security-rules) ------------------------
 {
-  const { saveOperationRules } = await import("../src/agents/operation-policy.ts");
+  const { saveOperationRules } = await import("../src/kernel/agent/commands/operation-policy.ts");
   const { enableRulePack, listRulePacks } = await import("../src/context/skills/rule-packs.ts");
   const skill = (name: string, description: string, pack: object) => {
     const dir = join(app.libraryDir, "_skills", name);
@@ -2313,7 +2313,7 @@ const stale = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title:
 upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没有新进展（待办的默认期限），最后一次进展在 11 月 3 日。有新进展会重新打开，也可以在事项页恢复。" }, "agent");
 // Last night's profile review proposed two changes for the assistant; the metrics proposed above wait too.
 {
-  const { createProposal } = await import("../src/agents/proposals.ts");
+  const { createProposal } = await import("../src/kernel/proposals/proposals.ts");
   createProposal(app, { target: "assistant", kind: "settings", title: "问退款单时能直接搜材料", reason: "最近三次问退款单，本人都补了一句“去对账单里查”", content: { add_tools: ["scan"] }, runId: null });
   createProposal(app, { target: "assistant", kind: "prompt", title: "回答退款金额前先对一遍分摊口径", reason: "两次把满减按整单比例算错，本人纠正过", content: { prompt: "回答退款金额前，先读《退款改造需求》里的分摊口径，再算。" }, runId: null });
 }
@@ -2322,10 +2322,10 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
 // by. Made quietly: the notifications of other shots stay as they are.
 let evolutionCompare = "";
 {
-  const { applyReviewSkill, createProposal } = await import("../src/agents/proposals.ts");
+  const { applyReviewSkill, createProposal } = await import("../src/kernel/proposals/proposals.ts");
   const { beforeBehavior, noteBehavior } = await import("../src/loops/improve/behavior-changes.ts");
   const { actOnEvolution } = await import("../src/loops/improve/evolution.ts");
-  const { saveSkill } = await import("../src/agents/specs.ts");
+  const { saveSkill } = await import("../src/kernel/agent/prompt/specs.ts");
   const { addIgnoreRule } = await import("../src/core/notify-lessons.ts");
   const actor = (kind: "profile-review" | "ask", title: string, input: Record<string, unknown> = {}) => ({ app, runId: createRun(app, { kind, spaceId: "personal", title, input }).id, actor: "agent" as const });
   const ago = (id: string | null | undefined, days: number, table = "asks") => { if (id) run(app.db, `update ${table} set created_at = ? where id = ?`, new Date(Date.now() - days * 86400_000).toISOString(), id); };
@@ -2371,7 +2371,7 @@ let evolutionCompare = "";
 {
   const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/context/skills/personal-skills.ts");
   const { notePersonalSkillRead } = await import("../src/context/skills/skill-promote.ts");
-  const { createProposal } = await import("../src/agents/proposals.ts");
+  const { createProposal } = await import("../src/kernel/proposals/proposals.ts");
   // 建自己的技能 is one of 成员的助手's switches (members.assist, src/auth/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
   app.config.members.assist.people[xiaolin.id] = { ...app.config.members.assist.people[xiaolin.id], skills: true };
   const standup = "## 什么时候用\n\n每天早上整理站会要说的三件事。\n\n## 步骤\n\n1. 读昨天自己的事项和交办，列出做完的\n2. 列今天要做的，最多三条\n3. 卡住的事单独一段，写清在等谁\n\n## 格式\n\n照 `references/站会模板.md` 写，每段不超过两行。";
@@ -2497,7 +2497,7 @@ let demoEval = "";
     double: { ...app.config.pairing.double, enabled: false } };
   saveConfig(app.config, home);
   const label = (ai: { profile: string; model?: string; effort?: string }) => [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
-  const picks: [import("../src/agents/run-kinds.ts").RunKind, string, { profile: string; model?: string; effort?: string }, number][] = [
+  const picks: [import("../src/kernel/agent/run/run-kinds.ts").RunKind, string, { profile: string; model?: string; effort?: string }, number][] = [
     ["ingest", "routine", { profile: "traex", model: "deepseek-v4.1-flash", effort: "medium" }, 41],
     ["ingest", "routine", { ...sol, effort: "low" }, 17],
     ["thread-summary", "routine", { profile: "antigravity", model: "gemini-4-neon" }, 6],

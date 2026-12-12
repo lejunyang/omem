@@ -1,7 +1,7 @@
-import { credentialCommand } from "../../../agents/credential-outcome.ts";
-import { judgeCredential } from "../../../agents/credentials.ts";
-import { describeCall, describedCall, type DescribedOperation } from "../../../agents/operation-facts.ts";
-import { decide, operationWho, type Operation } from "../../../agents/operation-policy.ts";
+import { credentialCommand } from "../credentials/credential-outcome.ts";
+import { judgeCredential } from "../credentials/credentials.ts";
+import { describeCall, describedCall, type DescribedOperation } from "../commands/operation-facts.ts";
+import { decide, operationWho, type Operation } from "../commands/operation-policy.ts";
 import type { App } from "../../../core/app.ts";
 import type { CommandRule, OperationRule } from "../../../core/config.ts";
 import { all } from "../../../core/db.ts";

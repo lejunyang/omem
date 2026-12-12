@@ -7,11 +7,11 @@ import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/intake/attention.ts";
 import { catalog, nodePath, sourcesUnder } from "../sources/catalog.ts";
 import { chatFacts, factLine } from "../sources/intake/chat-brief.ts";
-import { executionSchema, type Execution } from "../../agents/execution.ts";
+import { executionSchema, type Execution } from "../../kernel/agent/execution.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
-import { runRole } from "../../agents/runner.ts";
-import { createRun, getRun, registerHandler } from "../../agents/runs.ts";
-import { readAgentSpec } from "../../agents/specs.ts";
+import { runRole } from "../../kernel/agent/run/runner.ts";
+import { createRun, getRun, registerHandler } from "../../kernel/agent/run/runs.ts";
+import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
 /**
  * Working through material already stored, in batches, by a job the owner (or the assistant on the

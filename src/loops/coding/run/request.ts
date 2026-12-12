@@ -1,12 +1,12 @@
 import { createCodeRound } from "../../supervise/supervisor-code.ts";
-import { requireReviewModel } from "../../../agents/models.ts";
+import { requireReviewModel } from "../../../kernel/agent/backends/models.ts";
 import type { BranchSync } from "../branch/code-round-sync.ts";
-import type { Execution } from "../../../agents/execution.ts";
+import type { Execution } from "../../../kernel/agent/execution.ts";
 import type { App } from "../../../core/app.ts";
 import { git } from "../../../core/git.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { truncate } from "../../../core/util.ts";
-import { setRunOutput, type Run } from "../../../agents/runs.ts";
+import { setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { OWNER } from "../../../core/users.ts";
 import { linkRunToItem, workItem } from "../../../context/items/work/materials.ts";

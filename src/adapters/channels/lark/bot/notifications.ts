@@ -1,7 +1,7 @@
-import { replyAnchor } from "../../../../agents/home.ts";
+import { replyAnchor } from "../../../../kernel/agent/host/home.ts";
 import { isMentionRun, mentionOf } from "../../../../loops/mentions/mentions.ts";
 import { cardImages, notificationCard } from "../../../../channels/item-notification.ts";
-import { setRunOutput } from "../../../../agents/runs.ts";
+import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../../../../core/notify.ts";
@@ -55,7 +55,7 @@ export function larkNotificationOutlet(app: App) {
     const owner = larkOwnerOpenId(app, "main");
     if (!owner) return false;
     try {
-      const ask = withAsk && n.askId ? (await import("../../../../agents/asks.ts")).getAsk(app, n.askId) : null;
+      const ask = withAsk && n.askId ? (await import("../../../../kernel/asks/asks.ts")).getAsk(app, n.askId) : null;
       if (ask && ask.status !== "pending") return false;
       const sent = ask
         ? await (await import("../../../../channels/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title)

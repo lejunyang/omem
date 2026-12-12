@@ -1,9 +1,9 @@
 import { TAPE_FILE_SCRIPT } from "../../../loops/improve/evals/tape-files.ts";
 import { pathToFileURL } from "node:url";
-import { standardCommandLogins } from "../../../agents/own-sandbox.ts";
-import { remoteGit } from "../../../agents/git-command.ts";
-import { commandDeclarations, type CredentialCommand } from "../../../agents/credential-registry.ts";
-import { commandArgsMatch, currentRules } from "../../../agents/operation-policy.ts";
+import { standardCommandLogins } from "../sandbox/own-sandbox.ts";
+import { remoteGit } from "../git/git-command.ts";
+import { commandDeclarations, type CredentialCommand } from "../credentials/credential-registry.ts";
+import { commandArgsMatch, currentRules } from "../commands/operation-policy.ts";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { App } from "../../../core/app.ts";

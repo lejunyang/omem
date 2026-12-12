@@ -19,8 +19,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { cancelAsk, conversationOfRun, createAsk, registerAskHandler, type Ask, type AskOption } from "../../agents/asks.ts";
-import { localOnlyUrl, type ViewComponent } from "../../agents/ui-blocks.ts";
+import { cancelAsk, conversationOfRun, createAsk, registerAskHandler, type Ask, type AskOption } from "../../kernel/asks/asks.ts";
+import { localOnlyUrl, type ViewComponent } from "../../kernel/asks/ui-blocks.ts";
 
 export type BriefCovered = "yes" | "choice" | "no";
 /**
@@ -240,7 +240,7 @@ async function tellRound(app: App, b: UiBrief, text: string, title: string) {
     const c = getContext(app, i.contextId);
     if (c && await deliverSituation(app, i, c, text, { attended: true, ...(i.chatId ? { chatId: i.chatId } : {}) })) return;
   }
-  const { receive } = await import("../../agents/inbox.ts");
+  const { receive } = await import("../../kernel/agent/session/inbox.ts");
   await receive(app, { conversationId: b.conversationId, text, userId: b.requester, fromAsk: true });
 }
 

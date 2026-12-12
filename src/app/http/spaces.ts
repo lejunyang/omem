@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { cloneRepository, initRepository } from "../../core/repositories.ts";
-import { scheduleSpaceSync } from "../../agents/jobs.ts";
+import { scheduleSpaceSync } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";

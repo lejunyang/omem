@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { userName, nameForOthers, OWNER, scopeFor } from "../../core/users.ts";
 import { def } from "../../kernel/tools/registry.ts";

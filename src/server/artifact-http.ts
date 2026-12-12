@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { artifactCounts, artifactFile, deleteArtifacts, listArtifacts, workOf } from "../agents/artifacts.ts";
+import { artifactCounts, artifactFile, deleteArtifacts, listArtifacts, workOf } from "../kernel/agent/run/artifacts.ts";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";

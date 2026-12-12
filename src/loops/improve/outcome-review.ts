@@ -3,15 +3,15 @@ import { all, one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
 import { notify } from "../../core/notify.ts";
-import { accountFor } from "../../agents/accounts.ts";
-import { backendAvailable } from "../../agents/availability.ts";
-import { downReason, excludedReason, hasRoom } from "../../agents/capacity.ts";
-import { quotaAvoid } from "../../agents/quota.ts";
+import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
+import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
+import { downReason, excludedReason, hasRoom } from "../../kernel/agent/backends/capacity.ts";
+import { quotaAvoid } from "../../kernel/agent/accounts/quota.ts";
 import { ASKER_KINDS, askerOf, exchange, judgeOf, messageKey, reactions, registerPastReplies, replyOutcome, sweepReply, turnSpeaker, unsweepReplies, type OutcomeRow } from "../chat/reply-outcomes.ts";
-import { chatName } from "../../agents/run-scope.ts";
-import { resolveRunProfile } from "../../agents/runner.ts";
-import { createRun, registerHandler, type RunContext } from "../../agents/runs.ts";
-import { defineTaskType, resolveTaskType, taskTypesText } from "../../agents/task-types.ts";
+import { chatName } from "../../kernel/agent/run/run-scope.ts";
+import { resolveRunProfile } from "../../kernel/agent/run/runner.ts";
+import { createRun, registerHandler, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { defineTaskType, resolveTaskType, taskTypesText } from "../../kernel/agent/run/task-types.ts";
 import { afterSweep, backfillRun, backfillTask } from "../../context/wiki/distill.ts";
 
 /**
@@ -468,7 +468,7 @@ registerHandler("outcome-review", async (ctx: RunContext) => {
     const ids = backfill.filter((id) => !!one(app.db, "select 1 from reply_tasks where id = ? and nominated_at is null", id));
     if (!ids.length) return { quiet: true, summary: "这些件都已经看过了" };
     const spaces = [...new Set(["personal", ...all<{ space_id: string | null }>(app.db, "select distinct r.space_id from reply_outcomes o join runs r on r.id = o.run_id where o.task_id in (select value from json_each(?))", JSON.stringify(ids)).map((r) => r.space_id).filter((s): s is string => !!s)])];
-    const { runRole } = await import("../../agents/runner.ts");
+    const { runRole } = await import("../../kernel/agent/run/runner.ts");
     const r = await runRole(app, { role: "outcome-reviewer", spaceId: "personal", spaces, ownAI: true, fixedAI: true, task: backfillTask(app, ids), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), denyTools: ["review_reply_outcomes"] });
     run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
     // Read once whatever came of it: a task not nominated was not worth it.
@@ -480,7 +480,7 @@ registerHandler("outcome-review", async (ctx: RunContext) => {
   const live = batchOf(ctx.run.input).filter((p) => !!one(app.db, "select 1 from reply_outcomes where run_id = ? and swept_at is null", p.runId));
   if (!live.length) return { quiet: true, summary: "这一段的回答都已经回扫过了" };
   const spaces = [...new Set(["personal", ...live.map((p) => one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", p.runId)?.space_id).filter((s): s is string => !!s)])];
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const r = await runRole(app, { role: "outcome-reviewer", spaceId: "personal", spaces, ownAI: true, fixedAI: true, task: reviewTask(app, live), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   const left = live.filter((p) => !!one(app.db, "select 1 from reply_outcomes where run_id = ? and swept_at is null", p.runId)).map((p) => p.runId);

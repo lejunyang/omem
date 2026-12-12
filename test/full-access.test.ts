@@ -1,18 +1,18 @@
-import { runAccess } from "../src/agents/own-sandbox.ts";
+import { runAccess } from "../src/kernel/agent/sandbox/own-sandbox.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { openAcp, pickMode } from "../src/agents/acp.ts";
-import { claudeArgs, codexArgs } from "../src/agents/cli.ts";
+import { openAcp, pickMode } from "../src/kernel/agent/acp/acp.ts";
+import { claudeArgs, codexArgs } from "../src/kernel/agent/backends/cli.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
+import { readAgentSpec, saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { getRule, saveRule } from "../src/loops/rules/store.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
-import { prepareRun, runRole } from "../src/agents/runner.ts";
+import { prepareRun, runRole } from "../src/kernel/agent/run/runner.ts";
 import { revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { aiUsageText } from "../src/agents/types.ts";
-import { roleOverlay, setRoleFullAccess, updateRoleMeta } from "../src/agents/builtin-roles.ts";
+import { aiUsageText } from "../src/kernel/agent/types.ts";
+import { roleOverlay, setRoleFullAccess, updateRoleMeta } from "../src/kernel/agent/prompt/builtin-roles.ts";
 
 describe("完全访问", () => {
   it("picks each backend's full-access mode, and the command-line flags of the fallbacks", () => {

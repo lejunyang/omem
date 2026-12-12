@@ -1,16 +1,16 @@
-import { groupItems, groupPick, policyScope } from "../../../agents/ai-policy.ts";
-import { hasHostTools } from "../../../agents/capabilities.ts";
+import { groupItems, groupPick, policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
+import { hasHostTools } from "../../../kernel/agent/backends/capabilities.ts";
 import { finishStage } from "../plugins/gates.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
-import { cancelAsk } from "../../../agents/asks.ts";
-import { stopRun, createRun, getRun, registerHandler } from "../../../agents/runs.ts";
-import { validateExecution, executionArgs } from "../../../agents/execution.ts";
-import { dailyCapReached, outOfQuotaUntil } from "../../../agents/capacity.ts";
+import { cancelAsk } from "../../../kernel/asks/asks.ts";
+import { stopRun, createRun, getRun, registerHandler } from "../../../kernel/agent/run/runs.ts";
+import { validateExecution, executionArgs } from "../../../kernel/agent/execution.ts";
+import { dailyCapReached, outOfQuotaUntil } from "../../../kernel/agent/backends/capacity.ts";
 import { roleNames, type RoleName } from "../../../core/config.ts";
 import { userBy } from "../../../core/run-trigger.ts";
-import { findAgentSpec } from "../../../agents/specs.ts";
+import { findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
 import { addLocalMaterials, materialsBrief } from "../../../context/items/work/materials.ts";
 import { itemPlaces } from "../../../context/items/members/places.ts";
@@ -99,7 +99,7 @@ export async function stageAI(app: App, f: ItemFlow, d: FlowStage, s: StageRow, 
   }
   if (!pick) return { s, execution: undefined, waitUntil: null };
   const execution = validateExecution(app, { ...pick, source: "flow", reason: `流程「${f.definition.name}」的「${d.name}」阶段指定` }, undefined, false, scope)!;
-  const { resolveRunProfile } = await import("../../../agents/runner.ts");
+  const { resolveRunProfile } = await import("../../../kernel/agent/run/runner.ts");
   const profile = resolveRunProfile(app, { actor: spec ? { spec } : { role: role! }, ...executionArgs(execution) });
   if (needsHost && !hasHostTools(profile)) throw new HttpError(400, `这一段需要本机工作区或本机命令，请把指定的后端 ${profile.id} 换成本机后端`);
   const actual = validateExecution(app, { ...execution, model: profile.model, effort: profile.effort }, undefined, false, scope)!;
@@ -316,8 +316,8 @@ export async function prepareStage(ctx: Parameters<Parameters<typeof registerHan
     if (flow.endedAt || current.control.runId !== ctx.run.id || current.state !== "doing") return false;
     // Enqueue may wake a worker while the item queue is still preparing its workspace.
     Object.assign(input, getRun(ctx.app, ctx.run.id).input);
-    const held = (await import("../../../agents/hosted.ts")).heldHost(ctx.app, { runId: ctx.run.id, slot: "flow/agent" });
-    const cloud = (await import("../../../agents/dispatch.ts")).pendingCloudTurn(ctx.app, ctx.run.id, "flow/agent");
+    const held = (await import("../../../kernel/agent/host/hosted.ts")).heldHost(ctx.app, { runId: ctx.run.id, slot: "flow/agent" });
+    const cloud = (await import("../../../kernel/agent/run/dispatch.ts")).pendingCloudTurn(ctx.app, ctx.run.id, "flow/agent");
     if (held || cloud || (getRun(ctx.app, ctx.run.id).output.stageResults as Record<string, unknown> | undefined)?.["flow/agent"]) return true;
     const d = definition(flow, stageId), at = new Date();
     try {

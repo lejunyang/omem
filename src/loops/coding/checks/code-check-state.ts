@@ -3,7 +3,7 @@ import { all } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { Check } from "../code.ts";
-import type { Run } from "../../../agents/runs.ts";
+import type { Run } from "../../../kernel/agent/run/runs.ts";
 
 export type CheckEvidence = { space: string; full: string; head: string; passed: boolean; baseline?: string; mode: "full" | "focused" | "skip"; reason: string; checks: Check[]; summary: string };
 

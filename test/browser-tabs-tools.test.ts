@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { all, run } from "../src/core/db.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";
 import { tabSnapshotText } from "../src/remote/browser-tabs-plan.ts";
 import type { TabSnapshot, TabPlan, TabApplyResult } from "../src/remote/browser-tabs-contract.ts";

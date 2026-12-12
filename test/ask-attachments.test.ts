@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { renderMessages } from "../src/agents/sessions.ts";
-import { threadMessages } from "../src/agents/threads.ts";
+import { renderMessages } from "../src/kernel/agent/session/sessions.ts";
+import { threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

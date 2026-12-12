@@ -5,16 +5,16 @@ import { saveSituation } from "../src/loops/situations/settings.ts";
 import { listSituations, routeSituation } from "../src/loops/situations/instances.ts";
 import { claimSituationQuestion } from "../src/loops/situations/chat.ts";
 import { saveContext } from "../src/channels/listen.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { addMessage } from "../src/agents/threads.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage } from "../src/kernel/agent/session/threads.ts";
 import { askAsGuest } from "../src/channels/lark-guest.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
-import { receive } from "../src/agents/inbox.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
 
-vi.mock("../src/agents/inbox.ts", () => ({ registerThreadSender: vi.fn(), receive: vi.fn(async (app, input) => {
+vi.mock("../src/kernel/agent/session/inbox.ts", () => ({ registerThreadSender: vi.fn(), receive: vi.fn(async (app, input) => {
   const id = addMessage(app, input.conversationId, "user", input.text, null, { ...input.meta, ...(input.speaker ? { speaker: input.speaker } : {}) });
   return { runId: createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId, messageIds: [id] } }).id };
 }) }));

@@ -1,10 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { attemptNote, lastSession, retryRun } from "../src/agents/retry.ts";
-import { addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { attemptNote, lastSession, retryRun } from "../src/kernel/agent/run/retry.ts";
+import { addRunEvent, createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
-import { resolveThread } from "../src/agents/threads.ts";
+import { resolveThread } from "../src/kernel/agent/session/threads.ts";
 import { testApp } from "./helpers.ts";
 
 const fail = (app: ReturnType<typeof testApp>, id: string, error: string) => run(app.db, "update runs set status = 'failed', error = ? where id = ?", error, id);

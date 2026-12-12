@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createAsk } from "../src/agents/asks.ts";
+import { createAsk } from "../src/kernel/asks/asks.ts";
 import { hostToldOwner, reportedSince } from "../src/loops/coding/tasks/code-chain.ts";
 import { mayStayQuiet } from "../src/loops/chat/quiet.ts";
-import { getRun } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { WAKE_NOTE } from "../src/loops/supervise/wakes.ts";
 import { one, run } from "../src/core/db.ts";
 import { notify } from "../src/core/notify.ts";

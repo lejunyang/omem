@@ -2,8 +2,8 @@ import { request } from "node:http";
 import type { App } from "../../../core/app.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { truncate } from "../../../core/util.ts";
-import type { PreviewRoute } from "../../../agents/previews.ts";
-import type { PreviewShare } from "../../../agents/preview-access.ts";
+import type { PreviewRoute } from "../../../kernel/preview/previews.ts";
+import type { PreviewShare } from "../../../kernel/preview/preview-access.ts";
 import { checkProbe } from "../check/page-rules.ts";
 import { carryStatus, recordCheck } from "../checks.ts";
 import { repoProtoOf, sceneAddress, sceneValue, type RepoProto } from "./repo-proto.ts";
@@ -44,7 +44,7 @@ export const QUICK_MS = 10 * 60_000;
 export async function protoConventions(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">): Promise<RepoProto | null> {
   const repo = getSpace(app, p.repoSpaceId);
   if (p.carrier !== "page") return repoProtoOf(repo);
-  const { previewCommands } = await import("../../../agents/previews.ts");
+  const { previewCommands } = await import("../../../kernel/preview/previews.ts");
   const { pageConventions, playgroundOfProto } = await import("./playground.ts");
   return pageConventions(p.id, playgroundOfProto(app, p), previewCommands(repo.settings));
 }
@@ -93,8 +93,8 @@ function fetchLocal(host: string, port: number, path: string): Promise<{ status?
 export const errorsOf = (fs: Finding[]) => fs.filter((f) => f.level === "error").length;
 
 export async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotArgs["scenes"], seq: number, runId: string): Promise<ProtoScene[]> {
-  const { previewRoute } = await import("../../../agents/previews.ts");
-  const { previewShare } = await import("../../../agents/preview-access.ts");
+  const { previewRoute } = await import("../../../kernel/preview/previews.ts");
+  const { previewShare } = await import("../../../kernel/preview/preview-access.ts");
   // Where people open it: by path on the preview port, or on its own port (agents/preview-access.ts).
   const share = p.previewId ? previewShare(app, p.previewId) : null;
   let route: PreviewRoute = p.previewId ? previewRoute(app, p.previewId) : { state: "unknown" };
@@ -133,7 +133,7 @@ export async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: Sn
       try {
         const c = await capture(`http://${host}:${route.port}${address}`, { scene: s.name, protoId: p.id, version: seq, path: s.path });
         if (c.shot) {
-          const { attachBytes } = await import("../../../agents/artifacts.ts");
+          const { attachBytes } = await import("../../../kernel/agent/run/artifacts.ts");
           const art = await attachBytes(app, runId, c.shot.data, c.shot.name ?? `${p.id}-v${seq}-${s.name}.png`, { source: "check", by: "host", caption: `原型「${p.title}」第 ${seq} 版 · ${s.title ?? s.name}` });
           scene.shot = { id: art.id, url: art.url };
         }
@@ -215,8 +215,8 @@ export function sceneLink(share: PreviewShare | null, path: string, scene: strin
  */
 export async function withSceneLinks<P extends UiProto & { versions: ProtoVersion[] }>(app: App, p: P, reqHost?: string): Promise<P> {
   if (!p.previewId || p.status === "dropped") return p;
-  const { adoptDirectPort } = await import("../../../agents/previews.ts");
-  const { previewShare } = await import("../../../agents/preview-access.ts");
+  const { adoptDirectPort } = await import("../../../kernel/preview/previews.ts");
+  const { previewShare } = await import("../../../kernel/preview/preview-access.ts");
   adoptDirectPort(app, p.previewId);
   const share = previewShare(app, p.previewId, reqHost);
   const cfg = await protoConventions(app, p).catch(() => null);

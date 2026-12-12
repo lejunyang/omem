@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { sha256 } from "../src/core/util.ts";
 import { knowledgeQuery, knowledgeGaps, missCandidates, queueMissLeads } from "../src/context/wiki/miss-leads.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";

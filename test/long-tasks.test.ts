@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { changeLongTask, confirmLongTaskBrief, getLongTask, longTaskInThread, saveLongTaskReport, startLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
 import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
-import { createThread, getThread, resolveThread, setChatSettings, updateThread } from "../src/agents/threads.ts";
+import { createThread, getThread, resolveThread, setChatSettings, updateThread } from "../src/kernel/agent/session/threads.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { mergeLibrary } from "../src/core/pull.ts";

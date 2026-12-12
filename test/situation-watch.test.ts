@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, one } from "../src/core/db.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { itemMaterials } from "../src/context/items/work/materials.ts";
@@ -13,9 +13,9 @@ import { updateFromTurn } from "../src/loops/situations/tools.ts";
 import { cleanWatch, flushWatchSignals, mentions } from "../src/loops/situations/watch.ts";
 import type { RuleEvent } from "../src/loops/rules/types.ts";
 
-vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
+vi.mock("../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
 vi.mock("../src/core/decision.ts", () => ({ decide: vi.fn(), decisionReady: vi.fn(() => false) }));
-import { receive } from "../src/agents/inbox.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
 
 afterEach(() => vi.clearAllMocks());
 type App = ReturnType<typeof testApp>;

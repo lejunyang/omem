@@ -4,8 +4,8 @@ import { HttpError, truncate } from "../../../core/util.ts";
 import { materialSpaces, materialsBrief } from "../../../context/items/work/materials.ts";
 import { ownerCorrections, reqTree } from "../../../context/items/work/requirements.ts";
 import { getItem } from "../../../context/items/store.ts";
-import { runRole } from "../../../agents/runner.ts";
-import { createRun, registerHandler, runUser } from "../../../agents/runs.ts";
+import { runRole } from "../../../kernel/agent/run/runner.ts";
+import { createRun, registerHandler, runUser } from "../../../kernel/agent/run/runs.ts";
 
 /**
  * “拆需求点” (docs/v2/requirements.md): the req-splitter role reads an item's materials and writes the

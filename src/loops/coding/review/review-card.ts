@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { webLink } from "../../../core/util.ts";
 import { worktreesOf } from "../code.ts";
-import { getRun, type Run } from "../../../agents/runs.ts";
+import { getRun, type Run } from "../../../kernel/agent/run/runs.ts";
 
 export function reviewCardLinks(app: App, run: Run) {
   const root = typeof run.input.continueFrom === "string" ? getRun(app, run.input.continueFrom) : run;

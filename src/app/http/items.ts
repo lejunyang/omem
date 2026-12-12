@@ -83,7 +83,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/items-expiry/sweep", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能立即收尾");
-    const { sweepItems } = await import("../../agents/jobs.ts");
+    const { sweepItems } = await import("../../kernel/agent/jobs.ts");
     const { settleCodeWorks } = await import("../../loops/coding/branch/code-branch.ts");
     return { ...(await sweepItems(app)), code: await settleCodeWorks(app) };
   });
@@ -162,7 +162,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     const works = (await import("../../loops/coding/tasks/code-works.ts")).listCodeWorks(app, { roots: work.map((w) => w.rootId), ended: true, visibleTo: runAudience(app, who(req), "code.work.view") });
     // Test results (items/req-tests.ts): the latest of each test, then earlier ones, with their kept artifacts.
     const rt = await import("../../context/items/work/req-tests.ts");
-    const { artifactsByIds } = await import("../../agents/artifacts.ts");
+    const { artifactsByIds } = await import("../../kernel/agent/run/artifacts.ts");
     const results = rt.testsOf(app, [d.node.id], 60).get(d.node.id) ?? [];
     const shots = new Map(artifactsByIds(app, [...new Set(results.flatMap((r) => r.artifacts))]).map((a) => [a.id, a]));
     const testResults = results.map((r) => ({ ...r, artifacts: r.artifacts.flatMap((id) => shots.get(id) ?? []) }));

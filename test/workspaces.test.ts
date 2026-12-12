@@ -7,7 +7,7 @@ import { branchWorktree, settleRound } from "../src/loops/coding/branch/code-bra
 import { codeFolders, codeRunsAt, discardCodeRun, runCodeTask, worktreesOf } from "../src/loops/coding/code.ts";
 import { queueStandaloneFix } from "../src/loops/coding/review/review-fix.ts";
 import { ideUrl } from "../web/src/modules/coding/lib/ide.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { leaseWorkspace, listWorkspaces, managedSlot, MAX_POOL, releaseWorkspace, setupCommandFor, setupDone, setupKey, workDirOf } from "../src/loops/coding/branch/workspaces.ts";
 import { run as sql } from "../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../src/core/spaces.ts";

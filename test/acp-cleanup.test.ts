@@ -2,9 +2,9 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { openAcp } from "../src/agents/acp.ts";
+import { openAcp } from "../src/kernel/agent/acp/acp.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { retireSession } from "../src/agents/dispatch.ts";
+import { retireSession } from "../src/kernel/agent/run/dispatch.ts";
 import { testApp } from "./helpers.ts";
 import { all } from "../src/core/db.ts";
 import { spawnSync } from "node:child_process";
@@ -15,7 +15,7 @@ it("survives late stdout after the ACP reader cancels an oversized message", () 
   const agent = `process.stdin.resume(); process.stdout.on('error', () => process.exit(0));
     let left = 34 * 1024 * 1024;
     const more = () => { if (left <= 0) return; left -= 65536; process.stdout.write('x'.repeat(65536)); setImmediate(more); }; more();`;
-  const script = `import { openAcp } from './src/agents/acp.ts';
+  const script = `import { openAcp } from './src/kernel/agent/acp/acp.ts';
     const p = { id: 'broken', transport: 'acp', command: process.execPath, args: ['-e', ${JSON.stringify(agent)}], env: {}, idleTimeoutMs: 5000 };
     try { const h = await openAcp(p, { cwd: process.cwd() }); h.close(); process.exitCode = 2; }
     catch { await new Promise(ok => setTimeout(ok, 100)); console.log('closed cleanly'); }`;

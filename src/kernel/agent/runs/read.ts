@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { withFollowUp, type RunTrigger } from "../../../core/run-trigger.ts";
-import type { RunKind } from "../../../agents/run-kinds.ts";
+import type { RunKind } from "../run/run-kinds.ts";
 
 export type RunStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type Run = {
@@ -20,7 +20,7 @@ export type Run = {
   output: Record<string, unknown>;
   profileId: string | null;
   /** Backend, model and effort the run used (its first successful Agent call). */
-  ai: { profile: string; model?: string; effort?: string; account?: import("../../../agents/run-account.ts").RunAccount } | null;
+  ai: { profile: string; model?: string; effort?: string; account?: import("../accounts/run-account.ts").RunAccount } | null;
   parentId: string | null;
   error: string | null;
   createdAt: string;

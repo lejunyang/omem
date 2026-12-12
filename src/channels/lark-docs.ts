@@ -241,7 +241,7 @@ export function refreshInBackground(app: App, opts: { space?: string; limit?: nu
     .then(async (s) => {
       if (!s) return;
       if (stopRequested) return saveRefresh(app, null);
-      const { scheduleIngest } = await import("../agents/jobs.ts");
+      const { scheduleIngest } = await import("../kernel/agent/jobs.ts");
       const changed = Object.entries(s.changed).filter(([, ids]) => ids.length);
       for (const [spaceId, ids] of changed) scheduleIngest(app, spaceId, ids, "飞书文档有新内容或新链接的文档");
       lastResult = { ...s, todo: [], finishedAt: new Date().toISOString() };
@@ -394,7 +394,7 @@ export function checkInBackground(app: App, opts: { force?: boolean } = {}) {
   checking = checkLarkDocs(app, { ...opts, progress: (x) => Object.assign(p, x) })
     .then(async (r) => {
       if (!r.changed.length) return;
-      const { scheduleIngest } = await import("../agents/jobs.ts");
+      const { scheduleIngest } = await import("../kernel/agent/jobs.ts");
       for (const c of r.changed) scheduleIngest(app, c.spaceId, c.ids, "飞书文档有更新");
     })
     .catch((e) => {

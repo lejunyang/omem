@@ -2,13 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { openAcp, pickMode } from "../src/agents/acp.ts";
-import { accountOnlyCatalog, acpCatalog, extraWritableArgs, launchSwitches, npxProfile, ownMemoryOff, platformKey, registryOptions, type RegistryAgent } from "../src/agents/catalog.ts";
+import { openAcp, pickMode } from "../src/kernel/agent/acp/acp.ts";
+import { accountOnlyCatalog, acpCatalog, extraWritableArgs, launchSwitches, npxProfile, ownMemoryOff, platformKey, registryOptions, type RegistryAgent } from "../src/kernel/agent/backends/catalog.ts";
 import { agentProfileSchema, builtinProfiles, allProfiles, configSchema } from "../src/core/config.ts";
-import { ownRun } from "../src/agents/own-run.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { ownRun } from "../src/kernel/agent/run/own-run.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { testApp } from "./helpers.ts";
-import { codexArgs } from "../src/agents/cli.ts";
+import { codexArgs } from "../src/kernel/agent/backends/cli.ts";
 
 describe("ACP agent catalog", () => {
   it("a saved backend running a built-in entry's program takes its place and shares its source", () => {

@@ -4,8 +4,8 @@ import type { App } from "../../../core/app.ts";
 import { git, gitAsync } from "../../../core/git.ts";
 import { getSpace, type Space } from "../../../core/spaces.ts";
 import { now, sha256 } from "../../../core/util.ts";
-import type { WorkspaceMounts } from "../../../agents/sandbox.ts";
-import { memberGitMount } from "../../../agents/member-git.ts";
+import type { WorkspaceMounts } from "../../../kernel/agent/sandbox/sandbox.ts";
+import { memberGitMount } from "../../../kernel/agent/git/member-git.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 
 /**

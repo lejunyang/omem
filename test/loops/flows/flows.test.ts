@@ -4,15 +4,15 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
 import { decide, decisionReady } from "../../../src/core/decision.ts";
-import { answerAsk, createAsk, getAsk } from "../../../src/agents/asks.ts";
-import { createRun, getRun, setRunOutput } from "../../../src/agents/runs.ts";
+import { answerAsk, createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
 import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { flowSchema, flowsFor, listFlows, parseFlow, readFlow, removeFlow, saveFlow, seedBuiltinFlows } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, flowStageCards, flowView, ownerAction, reopenStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { changeStage, getStage, itemFlow, progress, stageLog } from "../../../src/loops/flows/store.ts";
-import { artifactInbox, collectInbox } from "../../../src/agents/artifacts.ts";
+import { artifactInbox, collectInbox } from "../../../src/kernel/agent/run/artifacts.ts";
 
 describe("流程定义", () => {
   it("填默认前提，允许显式并行，拒绝向后或循环前提及重复 id", () => {
@@ -149,7 +149,7 @@ describe("阶段推进", () => {
     const { app, item, s } = await setup([stage("a"), stage("b"), stage("c", { gate: "confirm" })], { autoAdvance: 20 });
     await done(app, item.id, "a");
     // What the counting version left behind: "b" asked to start because of the count.
-    const { stopRun } = await import("../../../src/agents/runs.ts");
+    const { stopRun } = await import("../../../src/kernel/agent/run/runs.ts");
     stopRun(app, s("b").control.runId!);
     const ask = createAsk(app, { runId: null, userId: "owner", question: "「b」等你确认开始", options: [{ label: "开始" }, { label: "先别做" }, { label: "跳过这一段" }], allowText: true, context: { handler: "flow-stage", itemId: item.id, stageId: "b", startedAt: itemFlow(app, item.id)!.startedAt, round: 1, kind: "gate" } });
     run(app.db, "update item_stages set state='gated',ask_id=?,waiting_on='owner',control=? where item_id=? and stage_id='b'", ask.id, JSON.stringify({ question: "gate", gateLimit: true }), item.id);

@@ -3,11 +3,11 @@ import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { fileAt } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
-import { backendAvailable } from "../../../agents/availability.ts";
-import { roleSourceText } from "../../../agents/builtin-roles.ts";
+import { backendAvailable } from "../../../kernel/agent/backends/availability.ts";
+import { roleSourceText } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { judgeChoice, REPLAY_TOOLS } from "../replay.ts";
-import { resolveRunProfile, roleFromText } from "../../../agents/runner.ts";
-import { readSkill } from "../../../agents/specs.ts";
+import { resolveRunProfile, roleFromText } from "../../../kernel/agent/run/runner.ts";
+import { readSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { toolList } from "../../../agents/tools.ts";
 import { evalPairingSchema, type EvalPairing } from "./pairing.ts";
 

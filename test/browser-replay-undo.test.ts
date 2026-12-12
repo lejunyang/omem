@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
-import { currentRules } from "../src/agents/operation-policy.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { findSkill, readSkillFile, saveSkill } from "../src/agents/specs.ts";
+import { answerAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { currentRules } from "../src/kernel/agent/commands/operation-policy.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { findSkill, readSkillFile, saveSkill } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";
 import { judgeBrowser, judgeSchema } from "../src/remote/browser-bridge-gate.ts";
@@ -12,7 +12,7 @@ import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 import { run as dbRun } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
-import { gateOperation } from "../src/agents/command-gate.ts";
+import { gateOperation } from "../src/kernel/agent/commands/command-gate.ts";
 
 function fixture() {
   const f = replayFixture();

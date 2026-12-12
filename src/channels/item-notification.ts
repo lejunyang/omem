@@ -8,7 +8,7 @@ import { refName } from "../context/items/work/evidence.ts";
 import { FEEDBACK } from "../context/items/notice.ts";
 import { truncate } from "../core/util.ts";
 import { mentionNotificationCard } from "./mention-card.ts";
-import { artifactPath, artifactsByIds } from "../agents/artifacts.ts";
+import { artifactPath, artifactsByIds } from "../kernel/agent/run/artifacts.ts";
 import { currentBot } from "../core/bot-context.ts";
 import { webLink } from "../core/util.ts";
 import { PROGRESS_TAIL } from "../loops/flows/store.ts";

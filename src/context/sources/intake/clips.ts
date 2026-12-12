@@ -3,7 +3,7 @@ import { OWNER } from "../../../core/users.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { ask, scheduleIngest } from "../../../agents/jobs.ts";
+import { ask, scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { hasStoredFile, markStoredFileAdded } from "../../../core/stored-files.ts";

@@ -2,14 +2,14 @@ import type { App } from "../../core/app.ts";
 import { one, run as exec } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";
 import { OWNER } from "../../core/users.ts";
-import { createAsk, registerAskHandler, setAskResult } from "../../agents/asks.ts";
+import { createAsk, registerAskHandler, setAskResult } from "../../kernel/asks/asks.ts";
 import { HttpError, json, localStamp, truncate, webLink } from "../../core/util.ts";
-import { isQuotaMessage, outOfQuotaList } from "../../agents/capacity.ts";
+import { isQuotaMessage, outOfQuotaList } from "../../kernel/agent/backends/capacity.ts";
 import type { QuotaWait } from "./code-recovery.ts";
 import { roundText, workRootOf, workTitle } from "./tasks/code-tasks.ts";
-import { isBackendDown, isRetryableAgentError } from "../../agents/runner.ts";
-import type { Run } from "../../agents/runs.ts";
-import { isAgentRunError } from "../../agents/types.ts";
+import { isBackendDown, isRetryableAgentError } from "../../kernel/agent/run/runner.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
+import { isAgentRunError } from "../../kernel/agent/types.ts";
 
 /**
  * A coding round stopped on an error. What the owner is told is why, in a sentence, and what happens
@@ -208,7 +208,7 @@ const RETRY_HANDLER = "code-stop-retry";
 registerAskHandler(RETRY_HANDLER, async (app, ask, ctx) => {
   if (ask.choice !== 0) return;
   try {
-    const next = await (await import("../../agents/retry.ts")).retryRun(app, String(ctx.codeRunId), ask.userId);
+    const next = await (await import("../../kernel/agent/run/retry.ts")).retryRun(app, String(ctx.codeRunId), ask.userId);
     setAskResult(app, ask.id, `已接着做：[新的一轮](${webLink(app, `#/runs/${next.id}`)})`);
   } catch (e) {
     setAskResult(app, ask.id, `没能重试：${(e as Error).message}`);

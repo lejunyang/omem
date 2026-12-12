@@ -2,12 +2,12 @@ import type { App } from "../../core/app.ts";
 import { git } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { createAsk, getAsk, type Ask } from "../../agents/asks.ts";
+import { createAsk, getAsk, type Ask } from "../../kernel/asks/asks.ts";
 import { codeChainFor, reportConversation } from "./tasks/code-chain.ts";
 import { assertBranchSyncIdle } from "./branch/code-round-sync.ts";
 import { commitsByTask, getTask, listCheckpoints, listTasks, recordCheckpoint, taskLabel, updateTask, type CodeTask } from "./tasks/code-tasks.ts";
 import { worktreesOf } from "./code.ts";
-import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
+import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "./branch/workspaces.ts";
 
 export const PARTIAL_PUSH = "确认并推送";

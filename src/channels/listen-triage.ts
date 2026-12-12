@@ -4,8 +4,8 @@ import { larkBy } from "../core/run-trigger.ts";
 import { findSpace } from "../core/spaces.ts";
 import { listUsers, OWNER, personalSpaceId, userName } from "../core/users.ts";
 import { json, now, truncate } from "../core/util.ts";
-import { createRun, getRun, queuedInLane, registerHandler, runUser, updateQueuedRun, type RunContext } from "../agents/runs.ts";
-import { addMessage, findThread } from "../agents/threads.ts";
+import { createRun, getRun, queuedInLane, registerHandler, runUser, updateQueuedRun, type RunContext } from "../kernel/agent/run/runs.ts";
+import { addMessage, findThread } from "../kernel/agent/session/threads.ts";
 import { contextOfConversation, type ListenContext } from "./listen.ts";
 import { listenRunInput, memberRunBlock, noteSkip } from "./listen-member.ts";
 import { briefText } from "./watch-trial.ts";
@@ -137,7 +137,7 @@ async function decide(ctx: RunContext, input: TriageInput, groups: Group[]): Pro
     return triageForTests({ contexts: groups.map((g) => g.c), messages: [...seen.values()] });
   }
   try {
-    const { runRole } = await import("../agents/runner.ts");
+    const { runRole } = await import("../kernel/agent/run/runner.ts");
     const userId = runUser(app, r.id);
     await runRole(app, { role: "listen-triage", task: task(app, input, groups), runId: r.id, spaceId: r.spaceId ?? personalSpaceId(userId), signal: ctx.signal, userId, onEvent: (e) => ctx.event(e.type, e) });
   } catch (e) {
@@ -185,7 +185,7 @@ export async function runListenTriage(ctx: RunContext) {
       decided.push(v ? { ...v, g, by: "triage" } : { context: g.c.id, handle: true, reason: verdicts ? "分诊没有说到它，照常处理" : "分诊没有交结果，照常处理", g, by: "host" });
     }
   }
-  const { queueTurn } = await import("../agents/inbox.ts");
+  const { queueTurn } = await import("../kernel/agent/session/inbox.ts");
   const handed: string[] = [];
   for (const d of decided) {
     const { c, rows } = d.g;

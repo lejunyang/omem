@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { stagePlugin } from "./flow-plugin-fixture.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/plugins/registry.ts";
-import { createRun, registerHandler, getRun, startWorker, stopWorker, updateQueuedRun } from "../../../src/agents/runs.ts";
+import { createRun, registerHandler, getRun, startWorker, stopWorker, updateQueuedRun } from "../../../src/kernel/agent/run/runs.ts";
 import { itemProgress } from "../../../src/loops/chat/progress.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";

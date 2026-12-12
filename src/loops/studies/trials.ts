@@ -1,5 +1,5 @@
 import { autoFollowFor } from "../supervise/auto-follow.ts";
-import { registerAskHandler } from "../../agents/asks.ts";
+import { registerAskHandler } from "../../kernel/asks/asks.ts";
 import { studyOperation } from "../flows/engine.ts";
 import { checkStudyGate, studyGate } from "./auto-follow.ts";
 import { finishStage } from "../flows/plugins/gates.ts";
@@ -7,8 +7,8 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { userBy } from "../../core/run-trigger.ts";
-import { cancelRun, createRun, getRun } from "../../agents/runs.ts";
-import type { Execution } from "../../agents/execution.ts";
+import { cancelRun, createRun, getRun } from "../../kernel/agent/run/runs.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 import type { Item } from "../../context/items/store.ts";
 import type { FlowStage } from "../flows/definitions.ts";
 import { changeStage, getStage, type ItemFlow, type StageControl, type StageRow } from "../flows/store.ts";

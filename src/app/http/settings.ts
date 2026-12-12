@@ -1,16 +1,16 @@
 import { groupsSchema, policySchema } from "../../core/ai-policy-schema.ts";
-import { policyBackends, policyUsage, validatePolicy } from "../../agents/ai-policy.ts";
-import { classIds, runClasses } from "../../agents/run-classes.ts";
+import { policyBackends, policyUsage, validatePolicy } from "../../kernel/agent/prompt/ai-policy.ts";
+import { classIds, runClasses } from "../../kernel/agent/run/run-classes.ts";
 import { embeddingId, modelChange, replaceIndex, retainedIndexPreview } from "../../context/search/vectors/embedding-index.ts";
 import { resumeEmbedding } from "../../context/search/vectors/embeddings.ts";
 import { changedSettings, sectionByPath, sections, settingsPatch, settingsView, ownerSettings, type Section } from "../../auth/settings-sections.ts";
 import { capabilityAccess } from "../../auth/capabilities.ts";
-import { pollNetworkPolicies } from "../../agents/network-policy.ts";
+import { pollNetworkPolicies } from "../../kernel/agent/egress/network-policy.ts";
 import { toolAlwaysApproves } from "../../agents/tools.ts";
 import { cachedProbeViews } from "../../loops/improve/probe.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { listAgentProfiles } from "../../agents/runner.ts";
+import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { toolList } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { forgetRelayErrors, keyPaused, relayRequest, relayStats } from "../../core/ai-relay.ts";
@@ -64,7 +64,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       ...(visible("security") && { approvalTools: toolList().map(t => ({ name: t.name, description: t.description, always: toolAlwaysApproves(t.name) })) }),
     };
   });
-  const { validateCommandNames } = await import("../../agents/ai-spec.ts");
+  const { validateCommandNames } = await import("../../kernel/agent/prompt/ai-spec.ts");
   const { commandNames } = await import("../../loops/chat/commands.ts");
   server.put("/api/settings", async (req, reply) => {
     const zone = (req.body as { timezone?: unknown } | null)?.timezone;
@@ -191,7 +191,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   // on agents.profiles, shortcuts on commands), which checks the names against each other.
   server.get("/api/commands", async (req) => {
     const { builtinCommands } = await import("../../loops/chat/commands.ts");
-    const { commandConflicts } = await import("../../agents/ai-spec.ts");
+    const { commandConflicts } = await import("../../kernel/agent/prompt/ai-spec.ts");
     const configured = new Set(app.config.agents.profiles.map(p => p.id));
     const aliases = new Map(allProfiles(app.config).map(p => [p.id, p.aliases ?? []]));
     const owner = who(req) === OWNER;
@@ -265,7 +265,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   });
 
   server.post("/api/ai/policy/propose", async req => {
-    const { startPolicyDraft, policyText } = await import("../../agents/ai-policy-proposal.ts");
+    const { startPolicyDraft, policyText } = await import("../../kernel/agent/prompt/ai-policy-proposal.ts");
     const { text } = q(z.object({ text: policyText }).strict(), req.body);
     return { runId: startPolicyDraft(app, text).id };
   });
@@ -304,7 +304,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const r: { ok: boolean; detail: string; anthropicUrl?: string } = await testProvider(p, key);
     if (!r.ok) return r;
     // Checked and fine: its backends are used again (a spent quota or a refused key the relay noted is over).
-    const { clearOutOfQuota } = await import("../../agents/capacity.ts");
+    const { clearOutOfQuota } = await import("../../kernel/agent/backends/capacity.ts");
     clearOutOfQuota(app, `key:${p.id}`);
     forgetRelayErrors(app, p.id);
     (await import("../../core/decision.ts")).clearDecisionPause(p.id);

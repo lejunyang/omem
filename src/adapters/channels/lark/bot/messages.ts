@@ -1,7 +1,7 @@
 import { pairingLine, type PairDisplay } from "../../../../loops/chat/pair/pair-labels.ts";
 import { modelDisplayName } from "../../../../core/ai-keys.ts";
 import { resourceKeys } from "../../../../channels/lark-resource-keys.ts";
-import { getRun } from "../../../../agents/runs.ts";
+import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { resolveCitations } from "../../../../channels/common.ts";

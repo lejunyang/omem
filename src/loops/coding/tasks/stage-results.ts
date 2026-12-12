@@ -1,5 +1,5 @@
-import type { RunContext } from "../../../agents/runs.ts";
-import { getRun, setRunOutput } from "../../../agents/runs.ts";
+import type { RunContext } from "../../../kernel/agent/run/runs.ts";
+import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 
 /** Keys name a stage of this run, including its batch/round when there is more than one. */
 export async function stageResult<T>(ctx: Pick<RunContext, "app" | "run" | "event" | "signal">, key: string, label: string, work: () => Promise<T>): Promise<T> {

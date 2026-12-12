@@ -1,20 +1,20 @@
 import { doubaoRunCredential } from "../../agents/doubao-auth.ts";
 
-import { withNetworkPolicy } from "../../agents/network-policy.ts";
+import { withNetworkPolicy } from "../../kernel/agent/egress/network-policy.ts";
 import type { AgentProfile } from "../../core/config.ts";
-import { commandExists } from "../../agents/spawn.ts";
-import { runAcp } from "../../agents/acp.ts";
+import { commandExists } from "../../kernel/agent/host/spawn.ts";
+import { runAcp } from "../../kernel/agent/acp/acp.ts";
 import { probeDoubaoCli } from "../../agents/doubao-cli.ts";
 import { all, one, run, tx, type Db } from "../../core/db.ts";
 import type { App } from "../../core/app.ts";
 import { allProfiles, listedModelsOf } from "../../core/config.ts";
 import { rememberModelNames } from "../../core/ai-keys.ts";
 import { OWNER } from "../../core/users.ts";
-import { sessionCleanup } from "../../agents/session-cleanup.ts";
-import { accountFor } from "../../agents/accounts.ts";
-import { accountOf } from "../../agents/sandbox.ts";
+import { sessionCleanup } from "../../kernel/agent/session/session-cleanup.ts";
+import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
+import { accountOf } from "../../kernel/agent/sandbox/sandbox.ts";
 import { doubaoCliModelSource, doubaoModels } from "../../agents/doubao.ts";
-import { sameModel } from "../../agents/models.ts";
+import { sameModel } from "../../kernel/agent/backends/models.ts";
 
 /**
  * The models and effort levels an ACP backend actually offers. Probes open
@@ -240,7 +240,7 @@ export function userProbe(app: App, userId: string | undefined, profileId: strin
 
 /** Probe each installed profile of this backend with one user's own account, and keep what it found under that account. */
 export async function probeAccount(app: App, userId: string, backend: string) {
-  const { accountProfiles } = await import("../../agents/accounts.ts");
+  const { accountProfiles } = await import("../../kernel/agent/accounts/accounts.ts");
   for (const p of accountProfiles(app, userId, backend)) {
     const probe = await probeProfile(p, app);
     if (!probe.error) saveProbe(app, p.id, probe, userId);

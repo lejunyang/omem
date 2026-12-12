@@ -4,14 +4,14 @@ import type { FastifyInstance } from "fastify";
 import { testApp } from "../../helpers.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createUser, createApiToken } from "../../../src/core/users.ts";
-import { answerAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
+import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { upsertItem, itemEvents } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { ownerAction, startFlow } from "../../../src/loops/flows/engine.ts";
 import { gateGrants } from "../../../src/loops/flows/gates.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { getRun } from "../../../src/agents/runs.ts";
+import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 
 const apps: ReturnType<typeof testApp>[] = [], servers: FastifyInstance[] = [];
 const definition = (stages = [{ id: "check", name: "核验", by: "wait", gate: "confirm" }]) => JSON.stringify({ id: "demo", name: "示例交付", stages });
@@ -94,7 +94,7 @@ it("授权后轮到就直接开始，不因为连着自己开始了几段再问�
   app.config.flows.autoAdvance = 1;
   const second = await next(); expect(getStage(app, second, "check").state).toBe("doing");
   const { reportStage } = await import("../../../src/loops/flows/engine.ts");
-  const { createRun } = await import("../../../src/agents/runs.ts");
+  const { createRun } = await import("../../../src/kernel/agent/run/runs.ts");
   const evidence = createRun(app, { kind: "agent", title: "依据", spaceId: "personal" }).id;
   await reportStage(app, second, "check", { state: "done", note: "核验完成", evidence: [evidence] }, { actor: "assistant" });
   // A stage that starts by itself starts, however many did before it.

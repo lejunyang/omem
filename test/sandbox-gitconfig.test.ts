@@ -3,10 +3,10 @@ import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { ownMounts } from "../src/agents/own-sandbox.ts";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
-import { sandboxGitConfig } from "../src/agents/sandbox-gitconfig.ts";
-import { launch } from "../src/agents/spawn.ts";
+import { ownMounts } from "../src/kernel/agent/sandbox/own-sandbox.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { sandboxGitConfig } from "../src/kernel/agent/sandbox/sandbox-gitconfig.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
 
 const roots: string[] = [];
 function fixture() {

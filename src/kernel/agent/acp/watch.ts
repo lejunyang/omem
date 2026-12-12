@@ -1,9 +1,9 @@
 import { modelDisplayName } from "../../../core/ai-keys.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { idleWatchdog } from "../../../agents/spawn.ts";
-import { commandProgressed, probeCommand, type CommandActivity } from "../../../agents/command-activity.ts";
-import { noteQueueAbandoned, queuePolicyOf, type QueuePolicy } from "../../../agents/capacity.ts";
-import { agentRunError, type AgentEvent } from "../../../agents/types.ts";
+import { idleWatchdog } from "../host/spawn.ts";
+import { commandProgressed, probeCommand, type CommandActivity } from "../commands/command-activity.ts";
+import { noteQueueAbandoned, queuePolicyOf, type QueuePolicy } from "../backends/capacity.ts";
+import { agentRunError, type AgentEvent } from "../types.ts";
 import type { AcpOpenOptions } from "./types.ts";
 
 /** Most silence allowed while the agent runs a command that keeps working (profile `commandIdleTimeoutMs` overrides). */

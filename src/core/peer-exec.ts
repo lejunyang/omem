@@ -98,14 +98,14 @@ export async function diag(app: App) {
       reactions: (await import("../channels/lark-feedback.ts")).reactionEventsQuiet(app),
     })),
     // Members' own AI accounts need bubblewrap on Linux (agents/sandbox.ts); without it they borrow the owner's.
-    part("成员账号隔离", () => import("../agents/accounts.ts").then((m) => m.isolationStatus(app))),
+    part("成员账号隔离", () => import("../kernel/agent/accounts/accounts.ts").then((m) => m.isolationStatus(app))),
     // Nightly replay (agents/replay.ts): on or off, the judge, the last night; details with `replays`.
     part("夜间重放", () => import("../loops/improve/replay.ts").then((m) => { const s = m.replayStatus(app); return { enabled: s.enabled, judge: s.judge, notice: s.notice, last: s.last, pendingEffects: s.pendingEffects }; })),
     // The hourly health numbers and open alerts (core/health.ts): the same as the data page's 服务状态.
     part("服务状态", () => import("./health.ts").then((m) => { const r = m.healthReport(app); return { status: r.status, alerts: r.alerts, lastHours: r.hours.slice(-3), sources: r.sources.slice(0, 5), searchStages: r.searchStages.slice(0, 5) }; })),
-    part("命令拦截", () => import("../agents/command-gate-watch.ts").then(m => m.commandGateCheck(app))),
+    part("命令拦截", () => import("../kernel/agent/commands/command-gate-watch.ts").then(m => m.commandGateCheck(app))),
     // The sandbox conformance matrix's last result in one line (agents/sandbox-conformance.ts); each check is in `conformance` of GET /api/security/sandbox.
-    part("沙箱兼容矩阵", () => import("../agents/sandbox-conformance.ts").then(m => m.conformanceSummary(app))),
+    part("沙箱兼容矩阵", () => import("../kernel/agent/sandbox/sandbox-conformance.ts").then(m => m.conformanceSummary(app))),
   ]);
   return {
     node: nodeId(app),
@@ -532,7 +532,7 @@ export const peerCommands: Record<string, Command> = {
       const media = Object.values(JSON.parse(src?.meta ?? "{}").media ?? {}) as string[];
       if (a.ingest) {
         const ids = [...(r.status !== "unchanged" ? [r.id] : []), ...r.related];
-        if (ids.length) (await import("../agents/jobs.ts")).scheduleIngest(app, a.space, ids, "远程导入的飞书文档");
+        if (ids.length) (await import("../kernel/agent/jobs.ts")).scheduleIngest(app, a.space, ids, "远程导入的飞书文档");
       }
       // What still points at Feishu: file links and DocxXML media tags (local images are <img src="omem-file:…">).
       const leftover = /\]\(https?:\/\/[\w.-]+\/file\/[^)]*\)|<img\s(?![^>]*omem-file:)[^>]*>|<(?:whiteboard|source|sheet|cite|synced_reference)\s[^>]*>/g;
@@ -614,13 +614,13 @@ export const peerCommands: Record<string, Command> = {
   runs: {
     description: "最近的运行",
     schema: z.object({ kind: z.string().max(40).optional(), status: z.string().max(20).optional(), limit: z.number().int().min(1).max(200).default(30) }),
-    run: async (app, a) => (await import("../agents/runs.ts")).listRuns(app, { kind: a.kind, status: a.status, limit: a.limit, includeQuiet: true }),
+    run: async (app, a) => (await import("../kernel/agent/run/runs.ts")).listRuns(app, { kind: a.kind, status: a.status, limit: a.limit, includeQuiet: true }),
   },
   run: {
     description: "一次运行的详情和最后的事件",
     schema: z.object({ id, events: z.number().int().min(0).max(500).default(60) }),
     run: async (app, a) => {
-      const m = await import("../agents/runs.ts");
+      const m = await import("../kernel/agent/run/runs.ts");
       const events = m.runEvents(app, a.id);
       return { run: m.getRun(app, a.id), events: events.slice(-a.events) };
     },
@@ -658,8 +658,8 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ id: z.string().regex(/^[a-z0-9-]{1,40}$/), version: z.string().regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/).optional() }),
     // A company mirror may lag behind: src/agents/adapter.ts installs from the public registry, into the prefix in use, then probes again.
     run: async (app, a) => {
-      const m = await import("../agents/adapter.ts");
-      await (await import("../agents/registry-update.ts")).upgradeBackend(app, a.id, a.version);
+      const m = await import("../kernel/agent/backends/adapter.ts");
+      await (await import("../kernel/agent/backends/registry-update.ts")).upgradeBackend(app, a.id, a.version);
       return m.waitForAdapterJob(a.id);
     },
   },
@@ -756,7 +756,7 @@ export const peerCommands: Record<string, Command> = {
     description: "立即同步一个关联目录的空间（会先拉取 omem 克隆仓库的子模块，可能很久）",
     schema: z.object({ space: z.string() }),
     run: async (app, a) => {
-      const { scheduleSpaceSync } = await import("../agents/jobs.ts");
+      const { scheduleSpaceSync } = await import("../kernel/agent/jobs.ts");
       const { getSpace } = await import("./spaces.ts");
       const s = getSpace(app, a.space);
       if (!s.rootPath) throw new HttpError(400, "这个空间没有关联目录");

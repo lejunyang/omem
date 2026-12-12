@@ -537,7 +537,7 @@ async function flush(app: App, token: string, p: Pending): Promise<RuleEvent[]> 
       title = after?.title ?? title;
       ({ added, removed } = lineDiff(before, after?.text ?? before));
       if (r.status !== "unchanged" || r.related.length) {
-        const { scheduleIngest } = await import("../agents/jobs.ts");
+        const { scheduleIngest } = await import("../kernel/agent/jobs.ts");
         scheduleIngest(app, source.space_id, [...new Set([r.id, ...r.related])], "飞书文档有改动");
       }
     } else if (sub?.link) {

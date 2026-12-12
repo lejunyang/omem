@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { evolutionDetail, listEvolution } from "../../../src/loops/improve/evolution.ts";
 import { findPersonalSkill, personalSkillByAgent, personalSkillLines, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
-import { applyProposal, rejectProposal } from "../../../src/agents/proposals.ts";
-import { createRun } from "../../../src/agents/runs.ts";
+import { applyProposal, rejectProposal } from "../../../src/kernel/proposals/proposals.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { personalSkillUse } from "../../../src/context/skills/skill-promote.ts";
-import { findSkill, saveSkill, spaceSkillNames } from "../../../src/agents/specs.ts";
-import { addMessage, createThread } from "../../../src/agents/threads.ts";
+import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { fileHistory } from "../../../src/core/git.ts";

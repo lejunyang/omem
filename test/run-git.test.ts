@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { cleanStaleRunGit, closeRunGit, importRunGit, openRunGit } from "../src/agents/run-git.ts";
+import { cleanStaleRunGit, closeRunGit, importRunGit, openRunGit } from "../src/kernel/agent/git/run-git.ts";
 import { App } from "../src/core/app.ts";
 import { run } from "../src/core/db.ts";
-import { runEvents, createRun, getRun } from "../src/agents/runs.ts";
+import { runEvents, createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { commit, git, gitFixture, hasGit } from "./run-git-helpers.ts";
 
 it.skipIf(!hasGit)("isolates refs, enforces the hook and imports only clean fast-forwards", async () => {

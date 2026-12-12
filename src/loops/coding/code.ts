@@ -1,7 +1,7 @@
-import { receiveMemberGit } from "../../agents/member-git.ts";
+import { receiveMemberGit } from "../../kernel/agent/git/member-git.ts";
 import { activeBranchSync, hasBranchSyncRequests, openBranchSyncRound, queueBranchSync, roundSyncReport, runQueuedBranchSync, takeBranchSyncSteering, type BranchSync } from "./branch/code-round-sync.ts";
 import { checkLessons, lessonsText } from "./code-lessons.ts";
-import { executionArgs } from "../../agents/execution.ts";
+import { executionArgs } from "../../kernel/agent/execution.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { toolAllowed } from "../../auth/tools.ts";
@@ -12,17 +12,17 @@ import type { CodeSyncConflict } from "./tasks/code-chain.ts";
 import { codeQuestionAnswers } from "./code-questions.ts";
 import { findSpace, type Space } from "../../core/spaces.ts";
 import { localStamp, truncate } from "../../core/util.ts";
-import { resolveRunProfile, runRole } from "../../agents/runner.ts";
+import { resolveRunProfile, runRole } from "../../kernel/agent/run/runner.ts";
 import type { ReviewEstimate, ReviewPlan } from "./review/review.ts";
-import { getRun, ResumeRunAt, runUser, setRunOutput, type Run, type RunContext } from "../../agents/runs.ts";
+import { getRun, ResumeRunAt, runUser, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { indexWorktree, type WorktreeRef } from "./branch/worktree-index.ts";
 import { setupCommandFor, setupDone, setupKey, workDirOf } from "./branch/workspaces.ts";
 import { branchWorktree, changeBase, planBranch, settleRound, temporaryWorkBranch, siblingsText } from "./branch/code-branch.ts";
-import { replyOf } from "../../agents/types.ts";
+import { replyOf } from "../../kernel/agent/types.ts";
 import { markNotesDelivered, notesText, pendingNotes, type RoundReview } from "./code-steer.ts";
 import { codingAttemptOf, priorCodingRun, recoveryBrief, type CodingAI } from "./code-recovery.ts";
 import { OWNER } from "../../core/users.ts";
-import { retireRecordedSession } from "../../agents/session-cleanup.ts";
+import { retireRecordedSession } from "../../kernel/agent/session/session-cleanup.ts";
 import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import { shell, type Check, recordHostCommand, repositoryCommand } from "./run/checks.ts";
@@ -118,7 +118,7 @@ export async function runCodeTask(ctx: RunContext) {
   ctx.output({ worktrees });
 
   const askForReview = async (prompt: string, timeoutMs: number) => {
-    const { askModel } = await import("../../agents/oneshot.ts");
+    const { askModel } = await import("../../kernel/agent/backends/oneshot.ts");
     return askModel(app, prompt, { userId: owner, signal: ctx.signal, timeoutMs, codeReview: true });
   };
 
@@ -156,7 +156,7 @@ export async function runCodeTask(ctx: RunContext) {
   // Started again after a restart, its coder having finished before it (the summary and the AI are kept).
   const ranBefore = !retried && typeof run.output.coderSummary === "string" && !!run.output.coderAI && !run.output.gitOnly;
   let coderTask = retried
-    ? `${(await import("../../agents/retry.ts")).attemptNote(app, retried.id)}\n\n工作区里保留了它已经做的改动（git status / git diff 查看）。\n\n# 任务\n\n${input.task}${itemBrief}${where}`
+    ? `${(await import("../../kernel/agent/run/retry.ts")).attemptNote(app, retried.id)}\n\n工作区里保留了它已经做的改动（git status / git diff 查看）。\n\n# 任务\n\n${input.task}${itemBrief}${where}`
     : continueFrom
     ? `# 上一轮评审要求修改
 
@@ -483,7 +483,7 @@ ${input.task}
     };
     /** A weaker model took the round over for a spent quota or a full queue (runner.ts `quotaSwitch`): said once per model. */
     const switchedTo = new Set<string>();
-    const onCoderEvent = (e: import("../../agents/types.ts").AgentEvent) => {
+    const onCoderEvent = (e: import("../../kernel/agent/types.ts").AgentEvent) => {
       ctx.event(e.type, { ...e, phase: "coder" });
       // Its first tool call: the model is working, so the quota is back.
       if (e.type === "tool" && waited) void goingAgain().catch(() => {});

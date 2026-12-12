@@ -5,7 +5,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { tx, one } from "../../../core/db.ts";
 import { longTaskForRun, checkSupervisorBasis } from "../../../loops/supervise/supervisor-code.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { taskRound } from "../../../loops/coding/tools/tasks.ts";
 import { assertBranchSyncIdle, abortBranchSyncForBlock } from "../../../loops/coding/branch/code-round-sync.ts";
 import { codeSpace, space } from "../../../kernel/tools/scope.ts";
@@ -95,7 +95,7 @@ export function registerTaskPlanTools() {
         checks.push(result);
       }
       // Screenshots and reports it left in OMEM_ARTIFACTS while doing it are this task's.
-      const art = await import("../../../agents/artifacts.ts");
+      const art = await import("../../../kernel/agent/run/artifacts.ts");
       const taken = await art.collectInbox(ctx.app, actor, { task: seq, source: "agent", by: "coder", keep: true });
       t.updateTask(ctx.app, rootId, seq, { state: task.verifier ? "verify" : "done" }, { by: "coder", kind: "coder", text: `${a.summary}${a.validation ? `\n验证：${a.validation}` : ""}` });
       for (const result of checks) if (result.note) t.updateTask(ctx.app, rootId, seq, {}, { by: "host", kind: "host", text: result.note });
@@ -139,7 +139,7 @@ export function registerReportTestsTool() {
       item: z.string().optional().describe("流程里一次验证几件事项时必填：这批结果属于哪件（事项 id），每件分开交"),
     }),
     handler: async (ctx, a) => {
-      const art = await import("../../../agents/artifacts.ts");
+      const art = await import("../../../kernel/agent/run/artifacts.ts");
       const rt = await import("../../../context/items/work/req-tests.ts");
       let runId: string;
       let roots: string[];

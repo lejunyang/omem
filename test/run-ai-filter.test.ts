@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRun, listRuns, runAis } from "../src/agents/runs.ts";
+import { createRun, listRuns, runAis } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 
