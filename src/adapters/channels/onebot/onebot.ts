@@ -1,10 +1,9 @@
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
-import { addNotificationSink } from "../../../kernel/asks/notify.ts";
 import { appendToSource, sourceText } from "../../../context/sources/store.ts";
-import { registerThreadSender } from "../../../kernel/agent/session/inbox.ts";
-import { identitiesOf, resolveIdentity } from "../../../core/users.ts";
-import { answerFromChannel, chunkMessage } from "../../../kernel/channels/common.ts";
+import { identitiesOf } from "../../../core/users.ts";
+import type { ChannelInstance, ChatAddress } from "../../../kernel/channels/contract.ts";
+import { receiveMessage, registerChannel, sendTo } from "../../../kernel/channels/registry.ts";
 
 /**
  * OneBot v11 channel over a forward WebSocket. QQ (NapCat, LLOneBot, Lagrange)
@@ -44,30 +43,42 @@ export async function startOneBot(app: App) {
   const token = cfg.tokenEnv ? process.env[cfg.tokenEnv] : undefined;
   let ws: WebSocket | null = null;
   let seq = 0;
-  const call = (action: string, params: Record<string, unknown>) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ action, params, echo: String(++seq) }));
-  const sendPrivate = (userId: string | number, text: string) => chunkMessage(text, 3000).forEach((part) => call("send_private_msg", { user_id: Number(userId), message: part }));
-  const sendGroup = (groupId: number, text: string) => chunkMessage(text, 3000).forEach((part) => call("send_group_msg", { group_id: groupId, message: part }));
-
-  registerThreadSender("onebot", async (thread, text) => {
-    const [kind, id] = (thread.key ?? "").split(":");
-    if (kind === "group") sendGroup(Number(id), text);
-    else if (kind === "private") sendPrivate(id, text);
-  });
-
-  addNotificationSink((n) => {
-    // In-app only (it reaches a sink only as the newer state of a card, and there is no card to edit here).
-    if (n.urgency === "silent") return;
-    const to = n.userId === "owner" ? cfg.ownerUserId : identitiesOf(app, n.userId).find((i) => i.channel === "onebot")?.external_id;
-    if (to) sendPrivate(to, `${n.title}\n${n.body}`);
-  });
-
+  let stopped = false;
+  let reconnect: NodeJS.Timeout | undefined;
   const pending = new Map<string, NodeJS.Timeout>();
+  const call = (action: string, params: Record<string, unknown>) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ action, params, echo: String(++seq) }));
+  const inst: ChannelInstance = {
+    id: "onebot", provider: "onebot", label: cfg.name, maxLength: 3000, caps: {},
+    owner: () => cfg.ownerUserId,
+    unboundHint: (id) => `这个机器人还没有绑定主人。请在 omem 配置中设置 onebot.ownerUserId 为 ${id}，然后重启服务。`,
+    emptyAnswer: null,
+    onTurnError: (error) => { console.warn("[omem] OneBot 消息处理失败", error); return null; },
+    send: async (to, text) => {
+      const [kind, id] = to.chatId.split(":");
+      if (kind === "group") call("send_group_msg", { group_id: Number(id), message: text });
+      else if (kind === "private") call("send_private_msg", { user_id: Number(id), message: text });
+      return null;
+    },
+    direct: (userId) => {
+      const id = userId === "owner" ? cfg.ownerUserId : identitiesOf(app, userId).find((i) => i.channel === "onebot")?.external_id;
+      return id ? { channel: "onebot", chatId: `private:${id}`, kind: "p2p" } : null;
+    },
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      undo();
+      clearTimeout(reconnect);
+      for (const timer of pending.values()) clearTimeout(timer);
+      pending.clear();
+      ws?.close();
+    },
+  };
+  const undo = registerChannel(app, inst);
+
   const handle = async (e: MessageEvent) => {
     if (e.post_type !== "message") return;
     const text = plain(e);
     if (!text) return;
-    const userId = resolveIdentity(app, "onebot", e.user_id);
-    const fromOwner = !!userId;
     if (e.message_type === "group" && e.group_id) {
       const spaceId = cfg.groupSpaces[String(e.group_id)] ?? cfg.defaultSpace;
       const at = new Date((e.time ?? Date.now() / 1000) * 1000).toISOString().slice(0, 16).replace("T", " ");
@@ -88,27 +99,26 @@ export async function startOneBot(app: App) {
         }, 5 * 60_000),
       );
       const mentionsBot = Array.isArray(e.message) && e.message.some((s) => s.type === "at" && String(s.data.qq) === String(e.self_id));
-      if (fromOwner && mentionsBot) {
+      if (mentionsBot) {
         const lines = sourceText(app, r.id).split("\n").filter(Boolean);
         lines.pop();
-        const answer = await answerFromChannel(app, {
-          channel: "onebot",
-          chatId: `group:${e.group_id}`,
-          isGroup: true,
+        await receiveMessage(app, inst, {
+          address: { channel: "onebot", chatId: `group:${e.group_id}`, kind: "group" },
+          senderId: String(e.user_id), addressed: true, allowEmptyText: true,
           text: text.replace(/@\d+/g, "").trim(),
           spaceId,
           context: lines.slice(-15).join("\n"),
-          userId: userId!,
         });
-        if (answer !== null) sendGroup(e.group_id, answer);
       }
       return;
     }
     if (e.message_type === "private") {
-      if (!cfg.ownerUserId) return sendPrivate(e.user_id!, `这个机器人还没有绑定主人。请在 omem 配置中设置 onebot.ownerUserId 为 ${e.user_id}，然后重启服务。`);
-      if (!fromOwner) return;
-      const answer = await answerFromChannel(app, { channel: "onebot", chatId: `private:${e.user_id}`, text, spaceId: userId === "owner" ? cfg.defaultSpace : undefined, userId: userId! });
-      if (answer !== null) sendPrivate(e.user_id!, answer);
+      const senderId = String(e.user_id);
+      const address: ChatAddress = { channel: "onebot", chatId: `private:${senderId}`, kind: "p2p" };
+      // OneBot asks even registered members to bind an owner before accepting private messages.
+      if (!cfg.ownerUserId) return sendTo(app, address, inst.unboundHint!(senderId));
+      const owner = senderId === cfg.ownerUserId || identitiesOf(app, "owner").some((i) => i.channel === "onebot" && i.external_id === senderId);
+      await receiveMessage(app, inst, { address, senderId, addressed: true, text, spaceId: owner ? cfg.defaultSpace : undefined });
     }
   };
 
@@ -121,7 +131,7 @@ export async function startOneBot(app: App) {
         handle(e).catch((err) => console.warn("[omem] OneBot 消息处理失败", err));
       } catch {}
     };
-    ws.onclose = () => setTimeout(connect, 10_000);
+    ws.onclose = () => { if (!stopped) reconnect = setTimeout(connect, 10_000); };
     ws.onerror = () => ws?.close();
   };
   connect();

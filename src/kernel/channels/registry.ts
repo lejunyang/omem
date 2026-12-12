@@ -36,7 +36,12 @@ async function post(app: App, inst: ChannelInstance, to: ChatAddress, text: stri
   let ref: SentRef | null = null;
   for (const part of chunkMessage(text, inst.maxLength)) {
     if (!live(app, inst)) return null;
-    ref = await inst.send(to, part, meta);
+    try { ref = await inst.send(to, part, meta); }
+    catch (e) {
+      if (!inst.onSendError) throw e;
+      inst.onSendError(e);
+      return null;
+    }
   }
   return ref;
 }
@@ -144,7 +149,7 @@ export function reach(app: App, userId: string, prefer?: string): ChatAddress | 
 export async function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessage): Promise<void> {
   const to = m.address;
   const group = to.kind === "group";
-  if (!live(app, inst) || !m.text || (group && !m.addressed)) return;
+  if (!live(app, inst) || (!m.text && !m.allowEmptyText) || (group && !m.addressed)) return;
   const userId = resolveIdentity(app, inst.id, m.senderId);
   if (!userId) {
     if (!group && !inst.owner?.()) await post(app, inst, to, inst.unboundHint?.(m.senderId) ?? `这个机器人还没有绑定主人。请在设置里填主人在这个平台上的 id：${m.senderId}`, {});
@@ -164,6 +169,12 @@ export async function receiveMessage(app: App, inst: ChannelInstance, m: Inbound
       channel: inst.id, chatId: to.chatId, topicId: to.topicId, isGroup: group, text: m.text, externalMessageId: m.messageId, userId,
       ...(m.quote ? { quote: m.quote } : {}), ...(m.spaceId ? { spaceId: m.spaceId } : {}), ...(m.context ? { context: m.context } : {}),
     });
-    if (answer !== null) await post(app, inst, to, answer || "（没有回答）", {});
-  } catch (e) { await post(app, inst, to, `处理失败：${(e as Error).message}`, {}); }
+    if (answer !== null) {
+      const text = answer || (inst.emptyAnswer === undefined ? "（没有回答）" : inst.emptyAnswer);
+      if (text !== null) await post(app, inst, to, text, {});
+    }
+  } catch (e) {
+    const text = inst.onTurnError ? inst.onTurnError(e) : `处理失败：${(e as Error).message}`;
+    if (text !== null) await post(app, inst, to, text, {});
+  }
 }
