@@ -1,11 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { dirname, join } from "node:path";
-import { promisify } from "node:util";
-import { gzip } from "node:zlib";
 import type { App } from "../core/app.ts";
 import { resolveCommand } from "../agents/spawn.ts";
 import { findProcesses, freePort, killPid, reachable } from "../core/procs.ts";
@@ -14,9 +12,16 @@ import { nameForOthers, OWNER, userForToken } from "../core/users.ts";
 import { cookies, SESSION_COOKIE, sessionFor } from "../auth/sessions.ts";
 import { truncate } from "../core/util.ts";
 import { sameOrigin, trustedLocal } from "./origin.ts";
-import { NLS_ROUTE, packFor, rewriteWorkbench, translateMessages, workbenchNls } from "./ide-locale.ts";
+import { NLS_ROUTE, packFor, rewriteWorkbench, translateMessages } from "./ide-locale.ts";
 import { completeServer, DEFAULT_UPDATE_URL, downloadServer, latestServer, pruneServers, type ServerDownload } from "./ide-download.ts";
-import { extensionDigest, findExtensionSource, installOmemExtension, listedExtensions, OMEM_EXTENSION, readJsonc, reusableExtensions, reuseExtensions, reuseSources, seedMachineSettings, typescriptTranspiler } from "./ide-setup.ts";
+import {
+  extensionDigest, findExtensionSource, installOmemExtension, listedExtensions, OMEM_EXTENSION, readJsonc, reusableExtensions, reuseExtensions, reuseSources,
+  seedMachineSettings, typescriptTranspiler,
+} from "./ide-setup.ts";
+import { IDE_BASE, PLAIN_SCRIPT, VSDA_ROUTE, folderOfIdeUrl, trustWorkbench, withPlainContext, plainContextScript, serveVsda, deny } from "../adapters/remote/ide/workbench.ts";
+import { DOWNLOAD_ROUTE, ideWaitingPage, safeNls, serveNls, STATIC, PACKABLE, IMMUTABLE, gzipAsync, acceptsGzip, packedPath, servePacked, storePacked } from "../adapters/remote/ide/assets.ts";
+
+export { IDE_BASE, ideFolder, folderOfIdeUrl, trustWorkbench, withPlainContext, decryptVsda } from "../adapters/remote/ide/workbench.ts";
 
 /**
  * Web VS Code under /ide (docs/v2/ide.md): the official `code serve-web`, started on first use on a
@@ -27,7 +32,7 @@ import { extensionDigest, findExtensionSource, installOmemExtension, listedExten
  * machine, so never for members or guests. serve-web runs outside omem's process tree and outlives
  * omem's restarts (ide-process.ts); `omem service stop` stops it.
  */
-export const IDE_BASE = "/ide";
+
 const COOKIE = "omem_ide";
 
 /** The serve-web this omem uses (started by it or by an earlier omem, ide-process.ts), and its data directory. */
@@ -49,18 +54,6 @@ let updateTimer: ReturnType<typeof setTimeout> | null = null;
 /** Between two checks for a newer server build; a check happens a while after serve-web starts. */
 const UPDATE_EVERY_MS = 24 * 3600_000;
 const UPDATE_DELAY_MS = 60_000;
-/** The waiting page's own route under /ide: the download's progress (GET), a retry (POST). */
-const DOWNLOAD_ROUTE = "/__omem/server-download";
-/**
- * A plain http:// address other than localhost (the server's LAN IP) is not a secure context: the
- * browser has no `crypto.subtle`, which VS Code uses to decrypt the vsda module it signs its connection
- * with, so the page opened and then said “Unauthorized client refused”. On such a page a script
- * (PLAIN_SCRIPT, put right after the page's configuration) leaves VS Code's own decryption out (an
- * empty `serverLicense`, the key it decrypts with) and fetches the module from VSDA_ROUTE, decrypted here.
- */
-const PLAIN_SCRIPT = "/__omem/plain-context.js";
-const VSDA_ROUTE = "/__omem/vsda.wasm";
-const plainVsda = new Map<string, Buffer>();
 
 /** No server build yet: omem is downloading one and the page shows how far it is. */
 export class IdeNotReady extends Error {}
@@ -314,100 +307,6 @@ export function detachIdeWeb() {
   sessions.clear();
 }
 
-/** A local path as the web client's `folder` query takes it: forward slashes, `/c:/…` for a Windows drive. */
-export function ideFolder(path: string) {
-  const p = path.replace(/\\/g, "/");
-  return /^[a-zA-Z]:/.test(p) ? `/${p[0].toLowerCase()}${p.slice(1)}` : p;
-}
-
-/** The local path in a workbench URL's `folder` query (ideFolder's form back), or null. */
-export function folderOfIdeUrl(url: string) {
-  const q = url.indexOf("?");
-  const folder = q < 0 ? null : new URLSearchParams(url.slice(q + 1)).get("folder");
-  if (!folder) return null;
-  return /^\/[a-zA-Z]:/.test(folder) ? folder.slice(1) : folder;
-}
-
-/**
- * The workbench page with workspace trust turned off: VS Code then treats the folder as trusted
- * without asking. Only for a coding delegation's own folder (its worktree or where it was applied):
- * the trust VS Code remembers lives in the browser and goes by path, so every new worktree asked again.
- */
-export function trustWorkbench(html: string) {
-  return html.replace(/(&quot;|")enableWorkspaceTrust\1:true/, "$1enableWorkspaceTrust$1:false");
-}
-
-/** The workbench page with PLAIN_SCRIPT after its base-URL meta (both metas exist when it runs, before the workbench reads them). */
-export function withPlainContext(html: string) {
-  const tag = `<script src="${IDE_BASE}${PLAIN_SCRIPT}"></script>`;
-  for (const id of ["vscode-workbench-web-base-url", "vscode-workbench-web-configuration"]) {
-    const meta = new RegExp(`<meta id="${id}"[^>]*>`);
-    if (meta.test(html)) return html.replace(meta, (m) => m + tag);
-  }
-  return html;
-}
-
-/** Runs in the browser; does nothing in a secure context (https, localhost), where VS Code decrypts by itself. */
-function plainContextScript() {
-  return `(() => {
-  if (window.isSecureContext) return;
-  const config = document.getElementById("vscode-workbench-web-configuration");
-  const base = document.getElementById("vscode-workbench-web-base-url")?.getAttribute("data-settings") ?? "";
-  const commit = /stable-([0-9a-f]{40})/.exec(base)?.[1];
-  if (!config || !commit) return;
-  try {
-    const settings = JSON.parse(config.getAttribute("data-settings"));
-    settings.productConfiguration = Object.assign({}, settings.productConfiguration, { serverLicense: [] });
-    config.setAttribute("data-settings", JSON.stringify(settings));
-  } catch (e) {
-    console.warn("[omem] http 地址下没能调整网页版 VS Code 的配置", e);
-    return;
-  }
-  const plain = ${JSON.stringify(IDE_BASE + VSDA_ROUTE)} + "?commit=" + commit;
-  const original = window.fetch;
-  window.fetch = function (input, init) {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input && input.url;
-    if (typeof url === "string" && /\\/node_modules(?:\\.asar)?\\/vsda\\/rust\\/web\\/vsda_bg\\.wasm(?:[?#]|$)/.test(url))
-      return original.call(this, plain, { cache: "no-store", credentials: "same-origin" });
-    return original.apply(this, arguments);
-  };
-})();
-`;
-}
-
-/**
- * vsda's WebAssembly as VS Code decrypts it in the browser (AES-256-CBC, keys and IVs taken in turn
- * from the build's `serverLicense`), for a page without `crypto.subtle`.
- */
-export function decryptVsda(serverDir: string) {
-  const product = JSON.parse(readFileSync(join(serverDir, "product.json"), "utf8")) as { serverLicense?: string[] };
-  const key = Buffer.from((product.serverLicense ?? []).join("\n"), "utf8");
-  let data = readFileSync(join(serverDir, "node_modules", "vsda", "rust", "web", "vsda_bg.wasm"));
-  const KEY = 32, IV = 16;
-  for (let n = 0; n + KEY + IV < key.length; n += KEY + IV) {
-    const d = createDecipheriv("aes-256-cbc", key.subarray(n + IV, n + IV + KEY), key.subarray(n, n + IV));
-    data = Buffer.concat([d.update(data), d.final()]);
-  }
-  if (data.subarray(0, 4).toString("hex") !== "0061736d") throw new Error("解密后不是 WebAssembly");
-  return data;
-}
-
-function serveVsda(app: App, req: IncomingMessage, res: import("node:http").ServerResponse) {
-  const commit = new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("commit") ?? "";
-  if (!/^[0-9a-f]{40}$/.test(commit)) return deny(res, 400, "commit 不对");
-  let body = plainVsda.get(commit);
-  if (!body) {
-    try {
-      body = decryptVsda(join(app.home, "ide", "cli", "serve-web", commit));
-    } catch (e) {
-      return deny(res, 404, `没有这个版本的 vsda：${(e as Error).message}`);
-    }
-    plainVsda.set(commit, body);
-  }
-  res.writeHead(200, { "content-type": "application/wasm", "content-length": String(body.length), "cache-control": "no-store" });
-  res.end(body);
-}
-
 async function isCodeFolder(app: App, url: string) {
   const folder = folderOfIdeUrl(url);
   if (!folder) return false;
@@ -458,11 +357,6 @@ function upstreamHeaders(req: IncomingMessage) {
   out.host = `127.0.0.1:${port}`;
   return out;
 }
-
-const deny = (res: { writeHead: (s: number, h: Record<string, string>) => void; end: (b: string) => void }, status: number, text: string) => {
-  res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
-  res.end(text);
-};
 
 /** An HTTP request under /ide (the raw request; its body not read yet). */
 export async function proxyIde(app: App, req: IncomingMessage, res: import("node:http").ServerResponse) {
@@ -550,144 +444,6 @@ export async function proxyIde(app: App, req: IncomingMessage, res: import("node
   req.pipe(up);
 }
 
-/**
- * Shown while there is no server build to run: omem's download with its progress (or, with omem's
- * download turned off, serve-web's own, which shows none), entered by itself once ready.
- */
-function ideWaitingPage() {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>准备 VS Code</title>
-<style>body{font:15px/1.7 system-ui;margin:24px;max-width:680px;overflow-wrap:anywhere;color-scheme:light dark}button{font:inherit;padding:6px 16px;cursor:pointer}pre{white-space:pre-wrap}progress{width:100%;height:10px}</style>
-<h1 style="font-size:22px">正在准备网页版 VS Code</h1>
-<p>首次使用需要下载服务端；所有项目共用，已有完整版本会直接复用，新版本以后在后台下载。准备好了会自动进入。</p>
-<progress id="bar" hidden></progress>
-<p id="status" role="status">正在检查……</p><pre id="error" hidden></pre><button id="retry" hidden>重新下载</button>
-<script>
-const route = '${IDE_BASE}${DOWNLOAD_ROUTE}';
-const status = document.getElementById('status');
-const error = document.getElementById('error');
-const retry = document.getElementById('retry');
-const bar = document.getElementById('bar');
-let started = Date.now();
-let timer;
-let last = null;
-const mb = (n) => (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + ' MB';
-const waited = () => Math.floor((Date.now() - started) / 1000);
-function stop(message, detail = '') {
-  clearTimeout(timer);
-  bar.hidden = true;
-  status.textContent = message;
-  error.textContent = detail;
-  error.hidden = !detail;
-  retry.hidden = false;
-}
-function show(d) {
-  const version = d.version ? ' ' + d.version : '';
-  if (d.state === 'checking') { bar.hidden = false; bar.removeAttribute('value'); return '正在查询最新的服务端版本……'; }
-  if (d.state === 'extracting') { bar.hidden = false; bar.removeAttribute('value'); return '已下载' + version + '（' + mb(d.received) + '），正在解压……'; }
-  bar.hidden = false;
-  const now = Date.now();
-  const speed = last && now > last.at ? (d.received - last.received) / ((now - last.at) / 1000) : 0;
-  last = { at: now, received: d.received };
-  const rate = speed > 0 ? '，' + mb(speed) + '/s' : '';
-  if (!d.total) { bar.removeAttribute('value'); return '正在下载服务端' + version + '：已下载 ' + mb(d.received) + rate; }
-  bar.max = d.total; bar.value = d.received;
-  const left = speed > 0 ? '，约 ' + Math.max(1, Math.round((d.total - d.received) / speed)) + ' 秒' : '';
-  return '正在下载服务端' + version + '：' + mb(d.received) + ' / ' + mb(d.total) + '（' + Math.floor(d.received * 100 / d.total) + '%' + rate + left + '）';
-}
-async function check() {
-  if (waited() >= 1800) return stop('准备超过 30 分钟。下载可能较慢或已中断，可稍后重新检查。');
-  try {
-    const state = await (await fetch(route, {cache: 'no-store', signal: AbortSignal.timeout(15000)})).json();
-    const d = state.download;
-    if (!state.ready && d && d.purpose === 'first' && d.state === 'error') return stop('下载 VS Code 服务端失败。', d.error || '');
-    if (!state.ready && d && d.purpose === 'first' && d.state !== 'ready') {
-      status.textContent = show(d);
-      timer = setTimeout(check, 1000);
-      return;
-    }
-    // A build is here, or serve-web downloads one itself (no progress to show then).
-    const response = await fetch(location.href, {cache: 'no-store', headers: {accept: 'text/html'}, signal: AbortSignal.timeout(30000)});
-    if (response.status === 200) { location.reload(); return; }
-    if (response.status !== 202) return stop('准备失败（HTTP ' + response.status + '）', await response.text());
-    bar.hidden = false; bar.removeAttribute('value');
-    status.textContent = '已等待 ' + waited() + ' 秒，服务端仍在准备中……';
-    timer = setTimeout(check, 3000);
-  } catch (e) { stop('检查连接失败，请重新检查。', e.message); }
-}
-retry.onclick = async () => {
-  started = Date.now(); last = null; retry.hidden = true; error.hidden = true;
-  status.textContent = '正在重新下载……';
-  await fetch(route, {method: 'POST', cache: 'no-store'}).catch(() => {});
-  check();
-};
-timer = setTimeout(check, 300);
-</script></html>`;
-}
-
-/** The interface strings omem built for a server build and language; null (English) when it cannot. */
-function safeNls(app: App, commit: string, locale: string) {
-  try {
-    return workbenchNls(join(app.home, "ide"), commit, locale);
-  } catch {
-    return null;
-  }
-}
-
-async function serveNls(app: App, commit: string, locale: string, req: IncomingMessage, res: import("node:http").ServerResponse) {
-  const built = safeNls(app, commit, decodeURIComponent(locale));
-  if (!built) return deny(res, 404, "没有这一版的界面翻译");
-  // Rebuilt when the language pack changes: asked again each time, sent again only when it did.
-  const st = statSync(built.file);
-  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
-  const head = { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", etag, vary: "accept-encoding" };
-  if (req.headers["if-none-match"] === etag) return void res.writeHead(304, head).end();
-  const body = readFileSync(built.file);
-  if (!acceptsGzip(req)) return void res.writeHead(200, head).end(body);
-  const packed = await gzipAsync(body);
-  res.writeHead(200, { ...head, "content-encoding": "gzip", "content-length": String(packed.length) });
-  res.end(packed);
-}
-
-// ---- serve-web's static files: compressed once, kept for the build ---------------------------
-// serve-web sends them uncompressed (workbench.js alone is over 20 MB), slow through `omem peer
-// open` and a middle node. Under /ide/stable-<commit>/static/ a file never changes within a build:
-// gzipped once into <home>/ide/gzip/<commit>/ and served from there, `immutable` for the browser.
-const STATIC = /^\/stable-([0-9a-f]{40})\/static\/[^?#]+$/;
-const PACKABLE = /^(text\/|application\/(javascript|json|xml|wasm)|image\/svg)/;
-const IMMUTABLE = "public, max-age=31536000, immutable";
-const gzipAsync = promisify(gzip);
-const acceptsGzip = (req: IncomingMessage) => /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
-const packedPath = (app: App, commit: string, url: string) => join(app.home, "ide", "gzip", commit, createHash("sha1").update(url).digest("hex"));
-let prunedFor = "";
-
-function servePacked(file: string, res: import("node:http").ServerResponse) {
-  let type: string;
-  let body: Buffer;
-  try {
-    type = (JSON.parse(readFileSync(`${file}.json`, "utf8")) as { type: string }).type;
-    body = readFileSync(`${file}.gz`);
-  } catch {
-    return false;
-  }
-  res.writeHead(200, { "content-type": type, "content-encoding": "gzip", "content-length": String(body.length), "cache-control": IMMUTABLE, vary: "accept-encoding" });
-  res.end(body);
-  return true;
-}
-
-/** The body first, its type last: a file with a type is complete. Other builds' files go. */
-function storePacked(commit: string, file: string, body: Buffer, type: string) {
-  try {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.gz.tmp`, body);
-    renameSync(`${file}.gz.tmp`, `${file}.gz`);
-    writeFileSync(`${file}.json`, JSON.stringify({ type }));
-    if (prunedFor === commit) return;
-    prunedFor = commit;
-    const root = dirname(dirname(file));
-    for (const d of readdirSync(root)) if (d !== commit) rmSync(join(root, d), { recursive: true, force: true });
-  } catch { /* served uncached next time */ }
-}
-
 /** WebSocket upgrades under /ide go straight to serve-web, with the same check. */
 export function attachIdeUpgrade(app: App, server: Server) {
   ownServer = server;
@@ -714,7 +470,6 @@ export function attachIdeUpgrade(app: App, server: Server) {
 }
 
 // ---- state, for diagnosing the web VS Code on a machine (peer command `ide`) --------------------
-
 const readObject = (file: string) => (readJsonc(file) ?? null) as Record<string, any> | null;
 
 const subdirs = (path: string) => (existsSync(path) ? readdirSync(path, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : []);
