@@ -123,6 +123,22 @@ import("../loops/demo/jobs/start.ts?raw#part");`);
     ].join("\n"));
   });
 
+  it("新调用方用常量拼接动态引入时保留拼接、注释和查询参数", () => {
+    const source = [
+      'import("../src/old/" + /* web */ "hook.ts?raw");',
+      'vi.mock("../src/old/" /* mock */ + "hook.ts");',
+      'import("../src/old/" + name);',
+      'log("../src/old/" + "hook.ts");',
+    ];
+    const changed = rewriteImports("test/new.test.ts", source.join("\n"), moved);
+    expect(changed).toBe([
+      'import("../src/loops/demo/jobs/" + /* web */ "start.ts?raw");',
+      'vi.mock("../src/loops/demo/jobs/" /* mock */ + "start.ts");',
+      ...source.slice(2),
+    ].join("\n"));
+    expect(rewriteImports("test/new.test.ts", changed, moved)).toBe(changed);
+  });
+
   it("不猜运行时计算的路径", () => {
     const source = "import(`./jobs/${name}.ts`); import(path); fetch('./api.ts');";
     expect(rewriteImports("src/old/api.ts", source, moved)).toBe(source);
