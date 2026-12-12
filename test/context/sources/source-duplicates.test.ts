@@ -6,6 +6,7 @@ import { importLarkDocument } from "../../../src/adapters/channels/lark/docs/lar
 import { clearWikiLocationCache } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { prepareShare, readShare } from "../../../src/kernel/identity/shares.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { addSourceNote, setAttention, sourceNotes } from "../../../src/context/sources/intake/attention.ts";
 import { aliasTarget, findDuplicateDocs, mergeDuplicateDocs } from "../../../src/context/sources/links/duplicates.ts";
@@ -53,7 +54,8 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     expect((await callTool(ctx, "read_source", { source: `src:${docx}#L2` })).text).toContain(`材料 ${wiki}`);
     expect(one<{ source_refs: string }>(app.db, "select source_refs from memories where id = ?", mem.id)!.source_refs).toContain(docx);
     app.config.webUrl = "https://omem.example.com";
-    const share = prepareShare(app, { refs: [{ ref: `src:${docx}#L2-L3`, label: "退款方案" }] });
+    const runId = createRun(app, { kind: "ask", userId: "owner", title: "退款方案" }).id;
+    const share = prepareShare(app, { runId, refs: [{ ref: `src:${docx}#L2-L3`, label: "退款方案" }] });
     share!.save();
     expect(readShare(app, share!.url.split("/").pop()!)?.items[0]).toMatchObject({ kind: "source", lines: expect.arrayContaining(["退款按已发货行计算。"]) });
     // Search finds only the wiki copy; merging again finds nothing; the docx row is a tombstone with its text.
