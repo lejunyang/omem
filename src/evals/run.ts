@@ -5,7 +5,8 @@ import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import { fileAt } from "../core/git.ts";
-import { OWNER } from "../core/users.ts";
+import { OWNER, personalSpaceId } from "../core/users.ts";
+import { privateStudyUser, studyRunUser } from "../loops/improve/study-user.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
 import { canonicalSourceId } from "../sources/duplicates.ts";
 import { backendAvailable } from "../agents/availability.ts";
@@ -273,7 +274,7 @@ export async function originalResolution(app: App, c: EvalCase): Promise<number 
     return n >= 1 && n <= c.turns.length ? n : undefined;
   };
   const signal = AbortSignal.timeout(90_000);
-  const result = await judgeCall(app, { signal }, { kind: "eval-judge", role: "eval-judge", title: `原问答查到的轮次：${c.title}`, spaceId: c.spaceId, input: { caseId: c.id, mode: "original-resolution" }, profile: judge.profile, prompt, output: (text) => ({ resolvedAt: read(text) }) })
+  const result = await judgeCall(app, { signal, userId: c.userId }, { kind: "eval-judge", role: "eval-judge", title: `原问答查到的轮次：${c.title}`, spaceId: c.spaceId, input: { caseId: c.id, mode: "original-resolution" }, profile: judge.profile, prompt, output: (text) => ({ resolvedAt: read(text) }) })
     .catch((e) => { if (!signal.aborted) throw e; return null; });
   return read(result?.text ?? null);
 }
@@ -409,11 +410,11 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
         const a = app.config.agents;
         const chosen = cfg.pairing?.mode === "scout" && cfg.pairing.ai ? { profileId: cfg.pairing.ai.profile, model: cfg.pairing.ai.model, effort: cfg.pairing.ai.effort }
           : a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length ? {} : await quickRoleAI(app, "pair-scout");
-        const res = await slots.run(signal, () => {
+        await slots.run(signal, () => {
           const scoutDeadline = AbortSignal.timeout(app.config.pairing.scout.budgetSeconds * 1000);
           scoutSignal = AbortSignal.any([signal, scoutDeadline]);
           return runRole(app, {
-            role: "pair-scout", runId: scoutId, userId: OWNER, spaceId: c.spaceId,
+            role: "pair-scout", runId: scoutId, userId: c.userId, spaceId: c.spaceId,
             ...chosen, fullAccess: false, lark: { chats: [] }, reuseSession: false, cwd,
             investigationTools: PAIR_TOOLS, requiredTools: ["pair_progress", "pair_note"], shadow: { parentRunId: id },
             replay: { view: { ...view, tape: new TapeReplay(shared.tape, replayIgnoreOptions), frozen: pack.fork(), evalTools: { result: (name, args, out) => pair.read(name, args, out, true), pairTool: (name, args) => pair.tool(name, args) } }, tools: [...PAIR_TOOLS] },
@@ -421,7 +422,6 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
             signal: scoutSignal, onEvent: e => { costEvent(cost, e); addRunEvent(app, scoutId, e.type, e); },
           });
         });
-        run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, scoutId);
       } catch (e) {
         cost.status = scoutSignal.aborted ? "timeout" : "failed";
         cost.error = scoutSignal.aborted ? "超过帮查或评测臂时限" : (e as Error).message;
@@ -449,7 +449,7 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
             profileId: ai.profile,
             model: ai.model,
             effort: ai.effort,
-            userId: OWNER,
+            userId: c.userId,
             lark: { chats: [] },
             shadow: { parentRunId: id },
             replay: { view, tools: evalTools(), ...(cfg.role?.text ? { roleText: cfg.role.text } : {}) },
@@ -485,7 +485,6 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
       pair.cite(answer);
     }
     if (res.contextUsage) peak = Math.max(peak, res.contextUsage.used);
-    run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, id);
     finishChild(app, id, null, { answer, ai: res.ai, misses: tape.misses.length - missedBefore, live: tape.live.length - liveBefore, frozenUsed: [...pack.used] });
     return done(answer, null);
   } catch (e) {
@@ -598,6 +597,7 @@ registerHandler("eval", async (ctx) => {
   const evalId = String((ctx.run.input as { evalId?: string }).evalId ?? "");
   const row = one<EvalRow>(app.db, "select * from eval_runs where id = ?", evalId);
   if (!row) throw new Error(`没有这次评测：${evalId}`);
+  if (row.user_id !== studyRunUser(app, ctx.run.id)) throw new HttpError(403, "评测任务和题集不属于同一用户");
   const judge = evalJudge(app);
   if (!judge.profile) {
     run(app.db, "update eval_runs set status = 'failed', summary = ?, finished_at = ? where id = ?", JSON.stringify({ error: judge.error }), now(), evalId);
@@ -638,7 +638,7 @@ export type StartInput = { set?: string; caseIds?: string[]; configs: Omit<EvalC
 
 /** Starts an evaluation: the cases (a set, or the ones named) × the configurations. One evaluation runs at a time. */
 export function startEval(app: App, input: StartInput) {
-  const userId = input.userId ?? OWNER;
+  const userId = privateStudyUser(input.userId);
   const judge = evalJudge(app);
   if (!judge.profile) throw new HttpError(400, judge.error ?? EVAL_JUDGE_NOT_CHOSEN);
   const cases = input.caseIds?.length ? input.caseIds.map((id) => getCase(app, id, userId)) : resolveSet(app, input.set ?? "default", userId);
@@ -649,7 +649,7 @@ export function startEval(app: App, input: StartInput) {
   const setSpec = input.caseIds?.length ? `${cases.length} 道选中的题` : input.set?.trim() || "default";
   const title = truncate(input.title?.trim() || `${configs.map((c) => c.label).join(" vs ")}`, 120);
   run(app.db, "insert into eval_runs(id, user_id, title, set_spec, case_ids, configs, status, created_at) values(?,?,?,?,?,?,?,?)", id, userId, title, setSpec, JSON.stringify(cases.map((c) => c.id)), JSON.stringify(configs), "queued", now());
-  const task = createRun(app, { kind: "eval", spaceId: "personal", title: truncate(`评测：${title}`, 80), input: { evalId: id }, lane: "eval" });
+  const task = createRun(app, { kind: "eval", spaceId: personalSpaceId(userId), userId, title: truncate(`评测：${title}`, 80), input: { evalId: id }, lane: "eval" });
   run(app.db, "update eval_runs set task_run_id = ? where id = ?", task.id, id);
   return { id, runId: task.id, cases: cases.length, configs };
 }
