@@ -1,6 +1,7 @@
 import { createCodeRound, longTaskForRun, workBudgetStop } from "./supervisor-code.ts";
 import type { App } from "../core/app.ts";
 import { all, one, withinTx } from "../core/db.ts";
+import { activeUser, findUser } from "../core/users.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { createRun, getRun, runUser, type Run } from "./runs.ts";
 
@@ -10,21 +11,28 @@ import { createRun, getRun, runUser, type Run } from "./runs.ts";
  * stay), and an agent run is told what the failed attempt already did (a message it already
  * posted is not posted again). Other runs are queued again with the same input.
  */
-export async function retryRun(app: App, id: string, userId?: string): Promise<Run & { continued?: boolean }> {
+export async function retryRun(app: App, id: string, expectedUserId?: string): Promise<Run & { continued?: boolean }> {
   const r = getRun(app, id);
+  // A stop card can confirm who this run was for. It cannot reassign its workspace or session.
+  const userId = runUser(app, id);
+  if (expectedUserId !== undefined && expectedUserId !== userId) throw new HttpError(403, "重试必须属于原运行的用户");
+  if (!activeUser(findUser(app, userId))) throw new HttpError(403, "原运行的用户已停用");
+  if (r.kind === "ask" && typeof r.input.userId === "string" && r.input.userId !== userId)
+    throw new HttpError(403, "提问与原运行必须属于同一用户");
+  if (r.kind === "code" && typeof r.input.continueFrom === "string" && runUser(app, r.input.continueFrom) !== userId)
+    throw new HttpError(403, "编码续轮与原交办必须属于同一用户");
   if (r.input.itemStepApproval) throw new HttpError(409, "已确认的外部操作不能重试；请先只读核对结果");
   if (r.input.boardTaskId) throw new HttpError(409, "任务板子任务请用 work_review 退回重做，以便保留验收和尝试记录");
   // A coding round waiting in the queue for a spent quota: going on means trying now (code-steer.ts).
   if (r.kind === "code" && r.status === "queued" && r.output.quotaWait && (await import("./code-steer.ts")).endQuotaWait(app, r.id)) return { ...getRun(app, r.id), continued: true };
   if (r.status === "queued" || r.status === "running") throw new HttpError(409, "这次运行还没结束");
-  const owner = userId ?? runUser(app, id);
   if (r.kind === "code") {
-    const continued = await continueCode(app, r, owner);
+    const continued = await continueCode(app, r, userId);
     if (continued) return { ...continued, continued: true };
     // A failure before checkout has no worktree to continue, but its retry still uses the same budget.
     const task = longTaskForRun(app, r.id);
     const input = task ? { ...r.input, longTaskId: task.id, retryOf: r.id } : r.input;
-    return createCodeRound(app, { kind: "code", spaceId: r.spaceId, title: r.title, input, parentId: r.parentId, lane: r.lane, userId: owner });
+    return createCodeRound(app, { kind: "code", spaceId: r.spaceId, title: r.title, input, parentId: r.parentId, lane: r.lane, userId });
   }
   if (r.kind === "agent") {
     // Only work rounds and silent investigations keep their session; others start a new one.
@@ -33,11 +41,11 @@ export async function retryRun(app: App, id: string, userId?: string): Promise<R
     return withinTx(app.db, () => {
       const task = r.input.agentWorkId ? longTaskForRun(app, r.id) : null;
       if (task) {
-        if (owner !== task.userId) throw new HttpError(403, "工作运行与跟进必须属于同一用户");
+        if (userId !== task.userId) throw new HttpError(403, "工作运行与跟进必须属于同一用户");
         const stop = workBudgetStop(app, task);
         if (stop) throw new HttpError(409, stop);
       }
-      return { ...createRun(app, { kind: r.kind, spaceId: r.spaceId, title: r.title, input, parentId: r.parentId, lane: r.lane, userId: owner }), continued: true };
+      return { ...createRun(app, { kind: r.kind, spaceId: r.spaceId, title: r.title, input, parentId: r.parentId, lane: r.lane, userId }), continued: true };
     });
   }
   // A chat question (Feishu, a group) is answered by the channel adapter that awaited the first run;
@@ -45,7 +53,7 @@ export async function retryRun(app: App, id: string, userId?: string): Promise<R
   const chatAsk = r.kind === "ask" && typeof r.input.conversationId === "string" &&
     !!one(app.db, "select 1 from conversations where id = ? and channel not in ('web','cli')", r.input.conversationId);
   const input = chatAsk ? { ...r.input, recoverReply: true } : r.input;
-  return createRun(app, { kind: r.kind, spaceId: r.spaceId, title: r.title, input, parentId: r.parentId, lane: r.lane, ...(owner ? { userId: owner } : {}) });
+  return createRun(app, { kind: r.kind, spaceId: r.spaceId, title: r.title, input, parentId: r.parentId, lane: r.lane, userId });
 }
 
 /** The latest agent session a run opened (ACP reports it as soon as it is open), coding phase first. */
@@ -79,7 +87,7 @@ export function attemptNote(app: App, runId: string) {
 }
 
 /** A coding run continues in its worktrees: another round of the same chain, or of the same work. */
-async function continueCode(app: App, r: Run, owner?: string): Promise<Run | null> {
+async function continueCode(app: App, r: Run, userId: string): Promise<Run | null> {
   const rootId = String(r.input.continueFrom ?? r.id);
   const root = getRun(app, rootId);
   if (root.output.appliedAt || root.output.discardedAt) return null;
@@ -100,7 +108,7 @@ async function continueCode(app: App, r: Run, owner?: string): Promise<Run | nul
     title: r.title,
     input: { ...r.input, ...extraInput, continueFrom: rootId, ...(session ? { resumeSessionId: session } : {}), sync: undefined, syncOnly: undefined, syncResume: undefined, moveToTarget: undefined },
     parentId: r.parentId,
-    ...(owner ? { userId: owner } : {}),
+    userId,
   });
 }
 
