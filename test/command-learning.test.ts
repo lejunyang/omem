@@ -14,7 +14,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 // A command line whose refusals the plugin does not recognize: plain text around a JSON preview, the reason in a

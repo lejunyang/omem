@@ -65,7 +65,7 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
 import { recordFiring, saveRule } from "../src/rules/store.ts";
 import { saveProbe } from "../src/rules/probes.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/sources/attention.ts";
 import { recordWikiNodes } from "../src/channels/lark-wiki.ts";

@@ -7,7 +7,7 @@ import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { ensureSelfSigned, http2Compat } from "../src/server/secure.ts";
 import { testApp } from "./helpers.ts";
 

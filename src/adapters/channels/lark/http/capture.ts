@@ -1,0 +1,124 @@
+import { spacesWithCapability } from "../../../../auth/capabilities.ts";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { App } from "../../../../core/app.ts";
+import { all } from "../../../../core/db.ts";
+import { findSpace } from "../../../../core/spaces.ts";
+import { HttpError } from "../../../../core/util.ts";
+import { restrictedSourceFilter } from "../../../../auth/visibility.ts";
+import { OWNER } from "../../../../core/users.ts";
+import { q, who } from "../../../../kernel/http/request.ts";
+
+export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
+  // Feishu message action (docs/v2/lark-message-action.md): the /lark/ page signs its JSSDK calls here, then hands the picked messages over.
+  server.post("/api/lark/jsapi-sign", async (req) => {
+    const b = q(z.object({ url: z.string().min(1).max(4000) }), req.body);
+    return (await import("../../../../channels/lark-message-action.ts")).jsapiSignature(app, b.url);
+  });
+  // Whether the picked messages are in a group, and whether “当前群聊” can be offered there.
+  server.post("/api/lark/message-action/source", async (req) => {
+    const b = q(z.object({ chatId: z.string().min(1).max(200) }), req.body);
+    return (await import("../../../../channels/lark-message-action.ts")).chatSource(app, who(req), b.chatId);
+  });
+  server.post("/api/lark/message-action", async (req) => {
+    const message = z.object({
+      messageType: z.string().max(40),
+      sender: z.object({ name: z.string().max(200).optional(), open_id: z.string().max(200).optional() }).optional(),
+      createTime: z.number().optional(),
+      support: z.boolean().optional(),
+      content: z.string().max(200_000).optional(),
+      status: z.boolean().optional(),
+      openChatId: z.string().max(200).optional(),
+      openMessageId: z.string().max(200).optional(),
+    });
+    const b = q(z.object({ messages: z.array(message).min(1).max(20), instruction: z.string().trim().min(1).max(4000), deliver: z.enum(["dm", "group", "here"]), groupName: z.string().max(60).optional(), inviteSenders: z.boolean().optional() }), req.body);
+    return (await import("../../../../channels/lark-message-action.ts")).handleMessageAction(app, who(req), b);
+  });
+
+  // ------------------------------------------------------------ lark personal
+  server.get("/api/lark/chats", async () => {
+    const { listLarkChats, capturePolicyFor } = await import("../../../../channels/lark-personal.ts");
+    return { chats: (await listLarkChats(app)).map((c) => ({ ...c, policy: capturePolicyFor(app, c) })) };
+  });
+  // Chats capture has read, with kind, mute state and what is done with them.
+  server.get("/api/lark/captured", async req => {
+    const { capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const user = who(req);
+    const policies = app.config.lark.capture.policies;
+    if (user === OWNER) return { chats: capturedChats(app), policies };
+    const scope = spacesWithCapability(app, user, "sources.view");
+    const filter = restrictedSourceFilter(app, user);
+    const chats = all(app.db, `select c.chat_id chatId, sources.title name, sources.space_id spaceId, c.kind,
+        case when c.last_time>0 then strftime('%Y-%m-%dT%H:%M:%fZ',c.last_time/1000.0,'unixepoch') end lastMessageAt
+      from sources join lark_cursors c on c.chat_id=substr(sources.uri,6)
+      where sources.space_id in (select value from json_each(?)) and sources.kind='chat'
+        and sources.deleted_at is null and sources.uri like 'lark:%' and ${filter.sql}
+      order by c.last_time desc,c.chat_id limit 500`, JSON.stringify(scope), ...filter.params);
+    return { chats, policies };
+  });
+  // History before the first read, a few pages per poll into monthly archive sources.
+  server.post("/api/lark/chats/:id/backfill", async (req) => {
+    const { requestBackfill } = await import("../../../../channels/lark-personal.ts");
+    const b = q(z.object({ days: z.number().int().min(0).max(3650), ingest: z.boolean().default(false) }), req.body);
+    return requestBackfill(app, (req.params as { id: string }).id, b.days, b.ingest);
+  });
+  // Images and files of saved messages that were never downloaded.
+  server.post("/api/lark/fill-files", async (req) => {
+    const { fillResourcesInBackground } = await import("../../../../channels/lark-messages.ts");
+    const b = q(z.object({ chatIds: z.array(z.string()).max(500).optional() }), req.body ?? {});
+    return fillResourcesInBackground(app, b.chatIds);
+  });
+  server.get("/api/lark/fill-files", async () => (await import("../../../../channels/lark-messages.ts")).fillResourcesStatus());
+  server.put("/api/lark/chats/:id/policy", async (req) => {
+    const { setCapturePolicy, capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const b = q(z.object({ policy: z.enum(["ingest", "involved", "store", "skip"]).nullable() }), req.body);
+    const id = (req.params as { id: string }).id;
+    setCapturePolicy(app, id, b.policy);
+    return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
+  });
+  // Always read this chat and organize it (into `spaceId`, or where it goes now), or stop.
+  server.put("/api/lark/chats/:id/subscription", async (req) => {
+    const { setSubscribed, capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const b = q(z.object({ subscribed: z.boolean(), name: z.string().max(500), spaceId: z.string().optional() }), req.body);
+    if (b.spaceId && !findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
+    const id = (req.params as { id: string }).id;
+    setSubscribed(app, { chatId: id, name: b.name }, b.subscribed, b.spaceId);
+    return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
+  });
+  // Which space this chat's capture goes to from now on.
+  server.put("/api/lark/chats/:id/space", async (req) => {
+    const { setChatSpace, capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const b = q(z.object({ spaceId: z.string() }), req.body);
+    if (!findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
+    const id = (req.params as { id: string }).id;
+    setChatSpace(app, id, b.spaceId);
+    return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
+  });
+  server.post("/api/lark/poll", async () => {
+    const { pollLark } = await import("../../../../channels/lark-personal.ts");
+    return pollLark(app);
+  });
+  // What the owner's lark-cli login lacks for reading knowledge bases and writing docs; POST starts a login for it.
+  server.get("/api/lark/user-permissions", async () => {
+    const { missingUserScopes, cliUser } = await import("../../../../channels/lark-auth.ts");
+    return { user: await cliUser(), ...(await missingUserScopes(["wiki-read", "doc-write"])) };
+  });
+  server.post("/api/lark/user-permissions", async (req) => {
+    const { missingUserScopes, requestUserScopes } = await import("../../../../channels/lark-auth.ts");
+    const b = q(z.object({ scopes: z.array(z.string().regex(/^[a-z:._]+$/)).max(30).optional() }), req.body ?? {});
+    const scopes = b.scopes ?? (await missingUserScopes(["wiki-read", "doc-write"])).missing.map((m) => m.anyOf[0]);
+    if (!scopes.length) return { url: null };
+    return requestUserScopes(app, scopes, "在设置页补齐授权：");
+  });
+  // The bot apps' permissions and event subscriptions (lark-bot-check.ts), and fixing them by scan.
+  server.get("/api/lark/bot-check", async req => {
+    const bots = await (await import("../../../../channels/lark-bot-check.ts")).checkLarkBots(app);
+    return { bots: who(req) === OWNER ? bots : bots.map(({ ref, name, scopes, events }) => ({
+      ref, name, scopes: { missing: scopes.missing, unknown: scopes.unknown }, events: { missing: events.missing },
+    })) };
+  });
+  server.post("/api/lark/bot-check/:ref/scan", async (req) => {
+    const ref = q(z.object({ ref: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/) }), req.params).ref;
+    return (await import("../../../../channels/lark-bot-check.ts")).updateLarkBotByScan(app, ref);
+  });
+}

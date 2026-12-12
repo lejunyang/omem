@@ -14,7 +14,7 @@ import { peerCommands } from "../src/core/peer-exec.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
 import { qualityOverview, scheduleAudit } from "../src/quality/audit.ts";
-import { registeredRoutes, startServer } from "../src/server/http.ts";
+import { registeredRoutes, startServer } from "../src/app/http/server.ts";
 import { importText } from "../src/sources/import.ts";
 import { levelOf, reviewQueue, setAttention, setNodeLevel } from "../src/sources/attention.ts";
 import { levelCandidates } from "../src/quality/levels.ts";

@@ -22,7 +22,7 @@ import { forgetPlugin, getPlugin, loadPlugins, setPluginEnabled, trustPlugin, un
 import { pluginStore } from "../../../src/plugins/store.ts";
 import type { PluginApi, PluginObject } from "../../../src/plugins/types.ts";
 import type { PluginObject as SdkObject } from "../../../packages/plugin-sdk/objects.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import github, { pullRequestMatch } from "../../../plugins/github/server.ts";
 import { testApp } from "../../helpers.ts";
 

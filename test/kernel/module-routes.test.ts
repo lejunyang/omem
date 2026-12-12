@@ -14,7 +14,7 @@ import { extensions, modules, setModulesForTests, syncModules } from "../../src/
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import type {} from "../../src/kernel/tools/module-hooks.ts";
 import { boot } from "../../src/main.ts";
-import { registeredRoutes, startServer } from "../../src/server/http.ts";
+import { registeredRoutes, startServer } from "../../src/app/http/server.ts";
 
 declare module "../../src/auth/capabilities.ts" {
   interface ModuleCapabilities { "sample.use": true }

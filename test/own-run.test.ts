@@ -15,7 +15,7 @@ import { createUser, createApiToken } from "../src/core/users.ts";
 import { setRoleFullAccess } from "../src/agents/builtin-roles.ts";
 import { agentSpecSchema, saveAgentSpec } from "../src/agents/specs.ts";
 import { launch } from "../src/agents/spawn.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan } from "./db-backends.ts";
 import { keyedHome, useKeyHome, withKeyedUser } from "../src/core/ai-keys.ts";

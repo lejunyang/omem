@@ -5,7 +5,7 @@ import { saveOperationRules } from "../src/agents/operation-policy.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
 import { browserPending, judgeBrowser, judgeSchema } from "../src/remote/browser-bridge-gate.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createApiToken } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

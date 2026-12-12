@@ -11,7 +11,7 @@ import { setKey } from "../src/core/ai-keys.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { manifestSchema } from "../src/plugins/registry.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { packPlugin } from "../src/plugins/pack.ts";
 import { savePluginSettings, settingFieldSchema } from "../src/plugins/settings.ts";
 import { installPlugin, removeInstalled } from "../src/plugins/install.ts";

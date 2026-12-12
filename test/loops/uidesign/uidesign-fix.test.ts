@@ -14,7 +14,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { checkFindings, recordCheck } from "../../../src/loops/uidesign/checks.ts";
 import { lintSources } from "../../../src/loops/uidesign/check/source-lint.ts";
 import { registerUiDesignFixRoutes } from "../../../src/loops/uidesign/http/fix.ts";

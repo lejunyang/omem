@@ -29,7 +29,7 @@ import { prepareRun, runRole } from "../src/agents/runner.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { agentToolEnv } from "../src/agents/tool-cli.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 
 const fake: AgentProfile = { id: "doubao-cli", transport: "doubao-cli", command: process.execPath, args: [resolve("test/fake-doubao-cli.ts")], env: {}, idleTimeoutMs: 60_000 };
 

@@ -1,0 +1,62 @@
+import type { FastifyInstance } from "fastify";
+import { eventStreamWriter } from "../../server/event-stream.ts";
+import type { App, AppEvent } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import { can, canAccessRun, canReadRun } from "../../auth/permissions.ts";
+import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { visibleRunEvent } from "../../agents/run-writes.ts";
+import { who } from "./request.ts";
+
+export function registerEventRoutes(server: FastifyInstance, app: App) {
+  // ------------------------------------------------------------------- events
+  /**
+   * What someone other than the owner hears of the live events: runs they may read, their own
+   * notifications, asks and plugin sessions, changes in spaces they can read.
+   */
+  const eventFilter = (userId: string) => {
+    const readable = (id: string) => canReadRun(app, userId, id);
+    return (e: AppEvent) => {
+      if (e.type === "remote-grant-ended") return e.userId === userId;
+      if (e.type === "changed" && e.entity === "browser-watch") return userId === OWNER;
+      if (userId === OWNER) return true;
+      if (e.type === "work") return readable(e.workId);
+      if (e.type === "run" || e.type === "run-event") return readable(e.runId);
+      if (e.type === "notification") return can(app, userId, "notifications.view") && one<{ user_id: string }>(app.db, "select user_id from notifications where id = ?", e.id)?.user_id === userId;
+      if (e.type === "ask") return one<{ user_id: string }>(app.db, "select user_id from asks where id = ?", e.id)?.user_id === userId;
+      if (e.type === "plugin" || e.type === "conversation") return one<{ user_id: string }>(app.db, "select user_id from conversations where id = ?", e.conversationId)?.user_id === userId;
+      if (e.type === "changed") {
+        const space = e.spaceId ?? (e.entity === "space" ? e.id : null);
+        return !space || (accessibleSpaces(app, userId) ?? []).includes(space);
+      }
+      return false;
+    };
+  };
+  server.get("/api/events", async (req, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
+    const write = eventStreamWriter(res, () => {
+      clearInterval(ping);
+      app.events.off("event", listener);
+    });
+    const runFilter = (req.query as { run?: string }).run;
+    const shown = eventFilter(who(req));
+    const listener = (e: AppEvent) => {
+      // omem's own events for rules (rules/omem-events.ts) stay in the process.
+      if (e.type === "omem") return;
+      if (runFilter && !("runId" in e && e.runId === runFilter)) return;
+      if (!shown(e)) return;
+      if (e.type === "run-event" && who(req) !== OWNER) {
+        const kind = one<{kind:string}>(app.db,"select kind from runs where id=?",e.runId)?.kind;
+        const showReview = kind !== "code" && kind !== "review" || canAccessRun(app, who(req), e.runId, "code.review.view");
+        const event = visibleRunEvent(app, who(req), e.event, showReview);
+        write(`data: ${JSON.stringify({ ...e, event })}\n\n`);
+        return;
+      }
+      write(`data: ${JSON.stringify(e)}\n\n`);
+    };
+    app.events.on("event", listener);
+    const ping = setInterval(() => write(": ping\n\n"), 20000);
+    write(": connected\n\n");
+  });
+}

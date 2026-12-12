@@ -18,7 +18,7 @@ import { commitLibrary, git } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../../../src/core/users.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { carryStatus, checkFindings, listChecks, recordCheck, updateFindings } from "../../../src/loops/uidesign/checks.ts";
 import { registerUiDesignCheckRoutes } from "../../../src/loops/uidesign/http/checks.ts";
 import { FINISH_LINT_HOLDS, finishTarget, UNPASSED_MARK } from "../../../src/loops/uidesign/finish-lint.ts";

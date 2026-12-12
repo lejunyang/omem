@@ -6,7 +6,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { decideProposal, proposeMockChange } from "../../../src/loops/mocks/proposals.ts";
 import { saveMockSet } from "../../../src/loops/mocks/store.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 

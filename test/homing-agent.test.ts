@@ -8,7 +8,7 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { now } from "../src/core/util.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { adoptPending, REJUDGE, sourceRoute } from "../src/sources/archive.ts";
 import { collectRecheck, sweepHoming } from "../src/sources/homing.ts";
 import { noteDocLinks } from "../src/sources/doc-links.ts";

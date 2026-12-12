@@ -16,7 +16,7 @@ import { parsePortRange } from "../src/core/config.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { noteDirectPorts, previewSibling, sameOrigin } from "../src/server/origin.ts";
 import { rewriteDirectLocation } from "../src/server/preview-open.ts";
 import { directReplacements, hostRewriter, isTextual, rewriteHosts } from "../src/server/preview-rewrite.ts";

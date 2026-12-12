@@ -17,7 +17,7 @@ import { levelOf, nextRating, normalize, pickFromBank, snapshot, wordAccuracy, t
 import { commitLibrary, ensureLibraryRepo } from "../src/core/git.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 async function englishApp() {

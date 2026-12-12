@@ -19,7 +19,7 @@ import { describePlugin, forgetPlugin, getPlugin, loadPlugins, trustPlugin, untr
 import { pluginStore } from "../src/plugins/store.ts";
 import type { PluginHook as SdkHook } from "../packages/plugin-sdk/objects.ts";
 import { listFirings, saveRule } from "../src/rules/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 import { dropFailure, failWrites } from "./db-backends.ts";
 

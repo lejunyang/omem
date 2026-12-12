@@ -1,0 +1,103 @@
+import { lessonInput, listLessons, saveLesson, removeLesson } from "../../../agents/code-lessons.ts";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { createBranchReview } from "../../../agents/code.ts";
+import { branchIndexes, dropWorktreeSpace, indexBranch } from "../../../agents/worktree-index.ts";
+import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, listBranches } from "../../../core/git.ts";
+import { checkoutBranch } from "../../../core/repositories.ts";
+import { scheduleSpaceSync } from "../../../agents/jobs.ts";
+import type { App } from "../../../core/app.ts";
+import { all } from "../../../core/db.ts";
+import { getSpace } from "../../../core/spaces.ts";
+import { HttpError } from "../../../core/util.ts";
+import { scopeFor } from "../../../core/users.ts";
+import { getItem } from "../../../items/store.ts";
+import { q, who } from "../../../kernel/http/request.ts";
+
+export function registerWorkspaceRoutes(server: FastifyInstance, app: App) {
+  server.get("/api/spaces/:id/lessons", async req => {
+    const space = (req.params as { id: string }).id;
+    const lessons = listLessons(app, space);
+    const ids = [...new Set(lessons.flatMap(l => l.evidence.map(e => e.run)))];
+    const titles = new Map<string, string>();
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = ids.slice(i, i + 100);
+      for (const r of all<{ id: string; title: string }>(app.db, `select id,title from runs where id in (${batch.map(() => "?").join(",")}) limit 100`, ...batch)) titles.set(r.id, r.title);
+    }
+    return lessons.map(l => ({ ...l, evidence: l.evidence.map(e => ({ ...e, title: titles.get(e.run) ?? e.run })) }));
+  });
+  server.post("/api/spaces/:id/lessons", async req => saveLesson(app, (req.params as { id: string }).id, lessonInput.parse(req.body)));
+  server.put("/api/spaces/:id/lessons/:lesson", async req => {
+    const p = req.params as { id: string; lesson: string };
+    const body = lessonInput.extend({ state: z.enum(["proposed", "on", "off"]) }).parse(req.body);
+    return saveLesson(app, p.id, { ...body, id: p.lesson });
+  });
+  server.delete("/api/spaces/:id/lessons/:lesson", async req => {
+    const p = req.params as { id: string; lesson: string }; removeLesson(app, p.id, p.lesson); return { ok: true };
+  });
+  server.get("/api/spaces/:id/workspaces", async (req) => {
+    const { listWorkspaces } = await import("../../../agents/workspaces.ts");
+    return listWorkspaces(app, getSpace(app, (req.params as { id: string }).id));
+  });
+  // Another checkout of the same repository becomes the space's directory (delegations start and apply there).
+  server.post("/api/spaces/:id/relink", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ path: z.string().trim().min(1), discard: z.boolean().optional() }), req.body);
+    const { relinkRepoSpace } = await import("../../../agents/repo-relink.ts");
+    const r = await relinkRepoSpace(app, id, b.path, { discard: b.discard });
+    if (r.done) scheduleSpaceSync(app, id);
+    return r;
+  });
+}
+
+export function registerBranchRoutes(server: FastifyInstance, app: App) {
+  // ------------------------------------------------------------------- branches of a repository space
+  const repoFor = (req: { params: unknown }, userId: string) => {
+    const s = getSpace(app, (req.params as { id: string }).id);
+    if (!(scopeFor(app, userId, [s.id]) ?? [s.id]).includes(s.id)) throw new HttpError(403, `不能访问空间 ${s.id}`);
+    if (!s.rootPath || !isGitRepo(s.rootPath)) throw new HttpError(400, `空间 ${s.id} 没有关联 Git 仓库`);
+    return s as typeof s & { rootPath: string };
+  };
+  // Which branch the repository's own directory has checked out (delegations cut their work from it).
+  server.put("/api/spaces/:id/branches", async (req) => {
+    const s = repoFor(req, who(req));
+    const b = q(z.object({ current: z.string().trim().min(1).max(200) }), req.body);
+    const r = checkoutBranch(s.rootPath, b.current);
+    if (r.previous !== r.current) scheduleSpaceSync(app, s.id);
+    return r;
+  });
+  server.get("/api/spaces/:id/branches", async (req) => {
+    const s = repoFor(req, who(req));
+    const o = q(z.object({ fetch: z.coerce.boolean().optional() }), req.query);
+    if (o.fetch) await fetchBranchAsync(s.rootPath, "*");
+    return {
+      current: git(s.rootPath, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim(),
+      base: defaultBaseRef(s.rootPath),
+      branches: listBranches(s.rootPath),
+      indexed: branchIndexes(app, s.id).map((x) => ({ space: x.id, branch: x.settings.branch, baseRef: x.settings.baseRef, commit: x.settings.commit, updatedAt: x.updatedAt })),
+    };
+  });
+  server.post("/api/spaces/:id/branches/index", async (req) => {
+    const s = repoFor(req, who(req));
+    const b = q(z.object({ branch: z.string().min(1), base: z.string().optional(), fetch: z.boolean().optional() }), req.body);
+    return indexBranch(app, s.id, b.branch, { base: b.base, fetch: b.fetch });
+  });
+  server.delete("/api/spaces/:id/branches/index", async (req) => {
+    const s = repoFor(req, who(req));
+    const o = q(z.object({ branch: z.string().min(1) }), req.query);
+    void dropWorktreeSpace(app, branchIndexes(app, s.id).find((x) => x.settings.branch === o.branch)?.id ?? "");
+    return { ok: true };
+  });
+  server.post("/api/review-branch", async (req) => {
+    const ai = z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() });
+    const b = q(z.object({ space: z.string().optional(), repos: z.array(z.string()).min(1), branch: z.string().min(1), branches: z.record(z.string(), z.string()).optional(), base: z.string().optional(), task: z.string().optional(), title: z.string().optional(), fetch: z.boolean().optional(), othersWork: z.boolean().optional(), reviewTier: z.string().optional(), readSpaces: z.array(z.string()).optional(), itemId: z.string().optional(), reviewAis: z.record(z.string(), ai).optional() }), req.body);
+    const userId = who(req);
+    const wanted = [...b.repos, ...(b.space ? [b.space] : []), ...(b.readSpaces ?? [])];
+    const allowed = scopeFor(app, userId, wanted) ?? wanted;
+    for (const id of wanted) if (!allowed.includes(id)) throw new HttpError(403, `不能访问空间 ${id}`);
+    if (b.itemId && getItem(app, b.itemId).userId !== userId) throw new HttpError(403, "不能使用他人的事项");
+    const { validateExecution } = await import("../../../agents/execution.ts");
+    const reviewExecutions = b.reviewAis ? Object.fromEntries(Object.entries(b.reviewAis).map(([k, v]) => [k, validateExecution(app, { ...v, source: "user", reason: "本人发起分支评审时指定" })!])) : undefined;
+    return createBranchReview(app, { ...b, reviewExecutions }, null, userId);
+  });
+}

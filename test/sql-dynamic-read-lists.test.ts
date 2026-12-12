@@ -6,7 +6,7 @@ import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../src/core/app.ts";
 import { createUser, createApiToken, addMember } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { listTaskTypes } from "../src/agents/task-types.ts";
 import { upsertSource } from "../src/sources/store.ts";

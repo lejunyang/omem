@@ -11,7 +11,7 @@ import { organizeText } from "../src/remote/http.ts";
 import { DEFAULT_SETTINGS, clipboardFiles, viewerArgs } from "../src/remote/settings.ts";
 import { getRecording, readRecording } from "../src/remote/recordings.ts";
 import { profileDir } from "../src/remote/sessions.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { WebSocketServer } from "ws";
 import { testApp } from "./helpers.ts";
 

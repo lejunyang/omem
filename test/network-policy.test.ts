@@ -12,7 +12,7 @@ import { all } from "../src/core/db.ts";
 import { threadTurn, releaseAll } from "../src/agents/sessions.ts";
 import { createThread, addMessage, threadMessages, getThread } from "../src/agents/threads.ts";
 import { recoverSessionCleanup, sessionCleanup } from "../src/agents/session-cleanup.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createUser, createApiToken, setUserRole } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

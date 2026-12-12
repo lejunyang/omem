@@ -25,7 +25,7 @@ import { addMaterials } from "../src/items/materials.ts";
 import { setParent } from "../src/items/parent.ts";
 import { getItem, upsertItem } from "../src/items/store.ts";
 import { rootOf } from "../src/items/tree.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { appendToSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";

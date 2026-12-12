@@ -49,7 +49,7 @@ export const DOUBAO_TOOL_NOTE =
 /**
  * Runs on the Doubao CLI right now. It prints nothing until the turn is over, so the omem tools it
  * calls through `omem tool` are what shows of its work: the tool endpoint records each as a step
- * (`tool` events) for these runs (server/http.ts).
+ * (`tool` events) for these runs (app/http/tools.ts).
  */
 export const shellToolRuns = new Set<string>();
 

@@ -24,7 +24,7 @@ import { all, run } from "../src/core/db.ts";
 import { git as repoGit } from "../src/core/git.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { createUser, addMember, OWNER } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 /** Run a queued run's handler the way the worker does, and mark it finished. */

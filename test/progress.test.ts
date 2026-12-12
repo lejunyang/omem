@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, createApiToken, addMember } from "../src/core/users.ts";

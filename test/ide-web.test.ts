@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { decryptVsda, detachIdeWeb, ideFolder, stopIdeWeb, updateIdeServer, withPlainContext } from "../src/server/ide-web.ts";
 import { ideProcessFile, readIdeProcess, stopIdeProcess, writeIdeProcess } from "../src/server/ide-process.ts";
 import { serverFiles, serverPlatform } from "../src/server/ide-download.ts";

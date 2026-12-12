@@ -12,7 +12,7 @@ import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput 
 import { createThread } from "../src/agents/threads.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { snapshot } from "../src/channels/lark-code-progress.ts";
 import { testApp } from "./helpers.ts";
 

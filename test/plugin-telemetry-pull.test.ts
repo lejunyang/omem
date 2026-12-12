@@ -8,7 +8,7 @@ import { all, run } from "../src/core/db.ts";
 import { loadConfig, saveConfig } from "../src/core/config.ts";
 import { mergeLibrary, overwriteLocal } from "../src/core/pull.ts";
 import { findPlugin, manifestSchema, readPluginManifests } from "../src/plugins/registry.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { savePeers } from "../src/core/peers.ts";
 import { App } from "../src/core/app.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";

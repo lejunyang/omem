@@ -13,7 +13,7 @@ import { reviewContext, setReviewRetryDelayForTests } from "../src/agents/review
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { all, run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { isSourceFile } from "../src/sources/chunk.ts";
 import { testApp } from "./helpers.ts";
 

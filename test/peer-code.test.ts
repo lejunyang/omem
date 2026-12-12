@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import "../src/agents/jobs.ts";
 import { discardCodeRun, worktreesOf } from "../src/agents/code.ts";
 import { fileAt, workPatches, WORKTREE } from "../src/agents/code-tasks.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";

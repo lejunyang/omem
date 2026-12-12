@@ -7,7 +7,7 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 afterEach(() => setLarkCliForTests(null));

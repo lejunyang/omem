@@ -9,7 +9,7 @@ import { upsertItem } from "../../../src/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { ownerAction, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { flowBoard, itemFlowSummaries } from "../../../src/loops/flows/http.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 const apps: ReturnType<typeof testApp>[] = [], servers: FastifyInstance[] = [];
 function setup(stages: object[]) {

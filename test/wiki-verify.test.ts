@@ -7,7 +7,7 @@ import { createRun, listRuns, startWorker, stopWorker } from "../src/agents/runs
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all } from "../src/core/db.ts";
 import { createSpace, relateSpaces, updateSpace } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { importText } from "../src/sources/import.ts";
 import { pageExists, readPage } from "../src/wiki/store.ts";
 import { getGeneration, pageChecks, reportText, startGeneration } from "../src/wiki/verify.ts";

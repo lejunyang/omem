@@ -20,7 +20,7 @@ import { collectCase } from "../src/evals/cases.ts";
 import { LiveCommandCache, replayIgnoreOptions } from "../src/evals/live-command.ts";
 import { compareConfigs, getEval, startEval, summaryLine } from "../src/evals/run.ts";
 import { commandKey, NO_DATA, readTape, recordCommand, TapeReplay } from "../src/evals/tape.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/core/git.ts", async original => ({ ...await original<typeof import("../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));

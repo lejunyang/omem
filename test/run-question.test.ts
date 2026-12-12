@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { receive } from "../src/agents/inbox.ts";
 import { getRun } from "../src/agents/runs.ts";
 import { getThread } from "../src/agents/threads.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

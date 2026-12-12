@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { shellToolRuns } from "../src/agents/doubao-cli.ts";
 import { createRun, runEvents } from "../src/agents/runs.ts";
 import { issueToolToken } from "../src/agents/tools.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

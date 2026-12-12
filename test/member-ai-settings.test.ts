@@ -10,7 +10,7 @@ import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/agents/quota.ts", async load => ({

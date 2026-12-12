@@ -120,7 +120,7 @@ it.skipIf(!support.ok)("重复收取的报告只对本人和获准成员可读 "
 it.skipIf(!support.ok)("受保护的命令装在数据目录里时，只读视图给它留挂载点，运行照常启动 " + (support.reason ?? ""), async () => {
   const { prepareRun } = await import("../src/agents/runner.ts");
   const { revokeToolToken } = await import("../src/agents/tools.ts");
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const home = mkdtempSync(join(tmpdir(), "data-gate-"));
   const app = testApp(join(home, ".omem"));
   const cwd = join(home, "project"), tools = join(app.home, "service", "tools", "sample-1");

@@ -10,7 +10,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { addSourceNote, noteFactor, noteReviewCandidates, noteStrength, noteText, reviewQueue, reviewSourceNote, sourceNotes, type NoteStatus } from "../src/sources/attention.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

@@ -12,7 +12,7 @@ import { allProfiles } from "../src/core/config.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { describePlugin, forgetPlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
 import type { AgentLoginDef as SdkLoginDef } from "../packages/plugin-sdk/agent-login.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 /**

@@ -11,7 +11,7 @@ import { ownerAction, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { studyPush, studyPushSchema } from "../../../src/loops/studies/push.ts";
 import { putScope, studyScope } from "../../../src/loops/studies/scope.ts";
 import { studyView } from "../../../src/loops/studies/service.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { studyFixture, git } from "./study-fixture.ts";
 
 const fixtures: Awaited<ReturnType<typeof studyFixture>>[] = [];

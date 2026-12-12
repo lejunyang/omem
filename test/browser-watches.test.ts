@@ -5,7 +5,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { closeVault } from "../src/auth/vault.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 import { attachOmemEvents, dispatchOmemEvent } from "../src/rules/omem-events.ts";
 import { deleteRule, getRule, listFirings, listRules, saveRule } from "../src/rules/store.ts";

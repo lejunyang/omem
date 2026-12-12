@@ -33,7 +33,7 @@ import { getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts"
 import { closeDirection, confirmDirection, direction, directions, findings, idleRounds, recordFinding, saveProposals, trial, trials, reconcile, type Trial } from "../../../src/loops/studies/store.ts";
 import { coverage, capabilitiesPath, planningMaterials } from "../../../src/loops/studies/materials.ts";
 import { proposeDirections, readLedger, recordFollowTrial, reportTrial, studyView } from "../../../src/loops/studies/service.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { git } from "../../../src/core/git.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/core/pull.ts";
 import { appendToSource } from "../../../src/sources/store.ts";

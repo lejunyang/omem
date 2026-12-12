@@ -5,7 +5,7 @@ import { testApp } from "./helpers.ts";
 import { configSchema } from "../src/core/config.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { memoriesFor, routeWatchedMessages, seedContext } from "../src/channels/lark-watch.ts";
 import { addMessage, createThread, findThread, setChatSettings, threadMessages, updateThread } from "../src/agents/threads.ts";

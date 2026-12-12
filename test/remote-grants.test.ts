@@ -13,7 +13,7 @@ import { createSession } from "../src/auth/sessions.ts";
 import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser, personalSpaceId, updateUser } from "../src/core/users.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 describe("browser session grants", () => {

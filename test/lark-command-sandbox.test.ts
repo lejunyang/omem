@@ -9,7 +9,7 @@ import { launch } from "../src/agents/spawn.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import * as lark from "../src/channels/lark-cli-path.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const support = sandboxSupport();

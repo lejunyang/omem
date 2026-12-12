@@ -13,7 +13,7 @@ import type { WorktreeRef } from "../src/agents/worktree-index.ts";
 import { run as sql } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => {

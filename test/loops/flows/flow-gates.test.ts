@@ -10,7 +10,7 @@ import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { ownerAction, startFlow } from "../../../src/loops/flows/engine.ts";
 import { gateGrants } from "../../../src/loops/flows/gates.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { getRun } from "../../../src/agents/runs.ts";
 
 const apps: ReturnType<typeof testApp>[] = [], servers: FastifyInstance[] = [];
