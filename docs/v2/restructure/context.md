@@ -360,6 +360,27 @@ cases.near/playbook 的上述迁移行限定 N18 要替换的独立注入段。�
 | H0 cases | `cases.focus` turn，group=focus | W0：`loops/intake/focus-injection.ts`；只供 items.focus 组合，保留关注文字/经验路径同一块的 200 chars 预算 |
 | H0 后续种类 | `cases.near`、`cases.playbook`、`repo.lessons` 不写入首批 read.injections；对应种类的工具/维护元信息保留，消费者由 L0 声明 | N18 同批登记/绑定 cases.near、cases.playbook 的 task/turn；N14 同批登记/绑定 repo.lessons 的 task；各自接原入口 |
 
+首批各槽的 input 名：
+
+| ID | 槽 | input 名 | 由哪个绑定交办提供 |
+| --- | --- | --- | --- |
+| `memory.lessons` | `environment` | `LessonsInput` | M0 |
+| `memory.passive` | `task` | `PassiveTaskInput` | M0 |
+| `memory.passive` | `turn` | `PassiveTurnInput` | M0 |
+| `people.context` | `task` | `PeopleContextTaskInput` | W0 |
+| `people.context` | `cold` | `PeopleContextColdInput` | W0 |
+| `metrics.focus` | `turn` | `MetricsFocusTurnInput` | W0 |
+| `work.summary` | `cold` | `WorkSummaryColdInput` | W0 |
+| `work.summary` | `turn` | `WorkSummaryTurnInput` | W0 |
+| `items.focus` | `turn` | `ItemsFocusTurnInput` | W0 |
+| `skills.mounted` | `environment` | `SkillsMountedEnvironmentInput` | K0 |
+| `skills.index` | `environment` | `SkillsIndexEnvironmentInput` | K0 |
+| `skills.personal` | `environment` | `SkillsPersonalEnvironmentInput` | K0 |
+| `skills.suggest` | `task` | `SkillsSuggestTaskInput` | K0 |
+| `skills.suggest` | `turn` | `SkillsSuggestTurnInput` | K0 |
+| `agents.index` | `environment` | `AgentsIndexEnvironmentInput` | K0 |
+| `cases.focus` | `turn` | `CasesFocusTurnInput` | W0 |
+
 分支改写由 J0 统一完成，下表是已有产物到首批清单的交接差异。F0/S0/H0 保留为旧契约产物，不把它们当成已符合首批表的声明。J0 只改声明形状、注入集合和相关声明断言；M0/K0/W0 分别提供绑定与专有输入，业务取数留在原层。
 
 | 已有分支 / 提交与出处 | J0 改写后的首批声明 |

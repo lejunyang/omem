@@ -16,8 +16,12 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
   {
     id: "metrics", label: "指标", switchable: true,
     scopes: ["personal", "space"], storage: { tables: ["metrics", "metric_points"] },
-    // 焦点中的指标段仍由 items.focus 组合提供；本期不再登记另一份焦点注入。
-    read: { tools: ["metric_read"], search: false, injections: [] },
+    // 只供 items.focus 的原组合入口调用，不在消息中单独追加。
+    read: { tools: ["metric_read"], search: false, injections: [{
+      id: "metrics.focus", slots: ["turn"], inputs: { turn: "MetricsFocusTurnInput" }, order: 10,
+      condition: { when: [["chat"]], predicate: "metrics.focus" }, group: "focus",
+      budgets: [{ unit: "chars", max: 235 }],
+    }] },
     write: { tools: ["metric_define", "metric_record"], check: "defineMetric", review: "judgeMetricProposal" },
     origin: { refs: ["src:<id>#Lx-Ly", "run:<id>"], reader: "readMetric" },
     version: ["latest", "append"], maintenance: ["heartbeat"], promotion: [],

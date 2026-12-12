@@ -22,7 +22,6 @@ import {
 import type { ContextDeclaration } from "../../../src/kernel/modules/context-types.ts";
 import { contextDeclarations as cases } from "../../../src/loops/intake/context.ts";
 import { contextDeclarations as repoLessons } from "../../../src/loops/coding/context.ts";
-import { WATCH_EXPERIENCE } from "../../../src/loops/intake/watch-trial.ts";
 import { testApp } from "../../helpers.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -60,38 +59,37 @@ describe("H0 指南声明", () => {
     expect(guides.every(d => d.switchable)).toBe(true);
   });
 
-  it("注入 ID 只归属一个种类，同一种类可跨槽复用", () => {
-    expect(Object.fromEntries(guides.map(d => [d.id, [...new Set(d.read.injections.map(i => i.id))]]))).toEqual({
+  it("首批注入按逻辑 ID 唯一声明，后续案例和仓库经验保留种类元信息", () => {
+    expect(Object.fromEntries(guides.map(d => [d.id, d.read.injections.map(i => i.id)]))).toEqual({
       skills: ["skills.mounted", "skills.index", "skills.personal", "skills.suggest"],
-      agents: ["agents.index"], cases: ["cases.near", "cases.playbook"], "repo-lessons": ["repo.lessons"],
+      agents: ["agents.index"], cases: ["cases.focus"], "repo-lessons": [],
     });
-    const owners = new Map<string, string>();
-    for (const d of guides) {
-      for (const i of d.read.injections) {
-        expect(owners.get(i.id) ?? d.id, i.id).toBe(d.id);
-        owners.set(i.id, d.id);
-      }
-      expect(new Set(d.read.injections.map(i => `${i.id}:${i.slot}`)).size).toBe(d.read.injections.length);
-    }
-    expect(skills[0].read.injections.map(i => i.slot)).toEqual(["environment", "environment", "environment", "task", "turn"]);
-    expect(agents[0].read.injections[0]).toMatchObject({ slot: "environment", condition: { tools: [["run_agent", "ask_agent"]] } });
+    expect(new Set(injections.map(i => i.id)).size).toBe(injections.length);
+    expect(skills[0].read.injections.map(i => [i.slots, i.inputs])).toEqual([
+      [["environment"], { environment: "SkillsMountedEnvironmentInput" }],
+      [["environment"], { environment: "SkillsIndexEnvironmentInput" }],
+      [["environment"], { environment: "SkillsPersonalEnvironmentInput" }],
+      [["task", "turn"], { task: "SkillsSuggestTaskInput", turn: "SkillsSuggestTurnInput" }],
+    ]);
+    expect(skills[0].read.injections.map(i => i.order)).toEqual([10, 20, 30, 20]);
+    expect(agents[0].read.injections[0]).toMatchObject({
+      slots: ["environment"], inputs: { environment: "AgentsIndexEnvironmentInput" }, order: 40,
+      condition: { tools: [["run_agent", "ask_agent"]], predicate: "agents.index" },
+    });
     expect(skills[0].read.injections.every(i => i.condition?.tools?.[0].includes("read_skill"))).toBe(true);
     for (const d of guides) for (const i of d.read.injections) {
       if (i.condition?.predicate) expect(i.condition.predicate).toMatch(new RegExp(`^${d.id}\\.`));
     }
+    expect(repoLessons[0]).toMatchObject({
+      storage: { tables: ["repo_lessons"] }, read: { tools: [], search: false, injections: [] },
+      write: { tools: ["propose_repo_lesson"] },
+    });
+    expect(cases[0].write.tools).toEqual(["write_page", "write_file", "submit_playbook"]);
   });
 
-  it.each(["skills.suggest", "cases.near", "cases.playbook"])("%s 分别声明 task 和 turn", (id) => {
-    expect(injections.filter(i => i.id === id).map(i => i.slot).sort()).toEqual(["task", "turn"]);
-  });
-
-  it.each([
-    { slot: "task", ids: ["cases.near", "cases.playbook"] },
-    { slot: "turn", ids: ["cases.playbook", "cases.near"] },
-  ])("案例 $slot 槽保留原入口顺序", ({ slot, ids }) => {
-    const ordered = cases[0].read.injections.filter(i => i.slot === slot).sort((a, b) => a.order - b.order);
-    expect(ordered.map(i => i.id)).toEqual(ids);
-    expect(ordered[0].order).toBeLessThan(ordered[1].order);
+  it("skills.suggest 用一个逻辑 ID 声明 task 和 turn", () => {
+    expect(injections.filter(i => i.id === "skills.suggest")).toHaveLength(1);
+    expect(injections.find(i => i.id === "skills.suggest")!.slots).toEqual(["task", "turn"]);
   });
 
   it("读写和条件中的每个工具名都在实际工具清单里", () => {
@@ -198,23 +196,15 @@ describe("H0 指南声明", () => {
     expect(skillBlock([{ name: "sample", description: "字".repeat(chars + 1), score: 1 }])).toContain(`- sample：${"字".repeat(chars)}…`);
   });
 
-  it("案例预算与关注入口一致，仓库经验预算沿用配置默认值", () => {
-    for (const injection of cases[0].read.injections.filter(i => i.id === "cases.near")) {
-      expect(injection.budgets).toEqual([{ unit: "items", max: WATCH_EXPERIENCE.cases }]);
-    }
-    for (const injection of cases[0].read.injections.filter(i => i.id === "cases.playbook")) {
-      expect(injection.budgets).toEqual([{ unit: "chars", max: WATCH_EXPERIENCE.playbook }]);
-    }
-    expect(repoLessons[0].read.injections[0].budgets).toEqual([{ unit: "items", max: configSchema.parse({}).review.lessons!.max, setting: "review.lessons.max" }]);
-  });
-
-  it("repo.lessons 的 when 仅匹配真实的 code 和 review 运行种类", () => {
-    const condition = repoLessons[0].read.injections[0].condition!;
-    expect(condition.when).toEqual([["code"], ["review"]]);
-    expect(condition.predicate).toBeUndefined();
-    for (const word of condition.when!.flat()) expect(runKinds).toContain(word);
-    const accepted = runKinds.filter(kind => condition.when!.some(row => row.every(word => word.startsWith("!") ? kind !== word.slice(1) : kind === word)));
-    expect(accepted).toEqual(["code", "review"]);
+  it("cases.focus 保留关注组合的槽、条件和 200 字预算", () => {
+    expect(cases[0].read.injections).toEqual([{
+      id: "cases.focus", slots: ["turn"], inputs: { turn: "CasesFocusTurnInput" }, order: 20,
+      condition: { when: [["chat"]], predicate: "cases.focus" }, group: "focus",
+      budgets: [{ unit: "chars", max: 200 }],
+    }]);
+    const focus = readFileSync("src/kernel/agent/session/turn-focus.ts", "utf8");
+    expect(focus).toMatch(/block\("关注",[\s\S]+?, 200\);/);
+    expect(repoLessons[0].read.injections).toEqual([]);
   });
 
   it.each(providers)("$file 只有类型导入与 contextDeclarations 声明", ({ file }) => {
