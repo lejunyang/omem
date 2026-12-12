@@ -16,7 +16,7 @@ import { useMemoryReports } from "../lib/memory-reports";
 
 const tab = ref<"list" | "quality" | "recall" | "gaps">("list");
 const memories = ref<Memory[]>([]);
-/** Memories whose cited originals changed or are gone get a mark (docs/v2/cite-anchors.md §5). */
+/** Memories whose cited originals changed or are gone get a mark (docs/v2/context/cite-anchors.md §5). */
 const citeMarks = useCiteMarks(() => memories.value.filter((m) => m.status === "active").map((m) => `mem:${m.id}`));
 const loading = ref(false);
 const q = ref("");

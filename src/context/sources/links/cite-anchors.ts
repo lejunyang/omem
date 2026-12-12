@@ -20,7 +20,7 @@ function canonicalSourceId(app: App, id: string): string {
 }
 
 /**
- * Citation anchors (docs/v2/cite-anchors.md): every `src:<id>#La-Lb` a material cites is recorded with
+ * Citation anchors (docs/v2/context/cite-anchors.md): every `src:<id>#La-Lb` a material cites is recorded with
  * the passage it pointed at, so that when the source changes the citation can be followed: the passage
  * still there (`same`), moved (`cur_start` / `cur_end`), changed (not found any more) or gone (the
  * source deleted). The material's own text is never rewritten; readers translate it (`citeText`).
@@ -318,7 +318,7 @@ export function anchorHolder(app: App, holder: string | null | undefined): numbe
 export type Backfilled = { ref: string; sourceId: string; a: number; b: number } & (Added | Skipped);
 
 /**
- * Anchor the citations of a material written before anchors existed (cite-backfill.ts, docs/v2/cite-anchors.md §7).
+ * Anchor the citations of a material written before anchors existed (cite-backfill.ts, docs/v2/context/cite-anchors.md §7).
  * Nothing happens to a material that has anchors already (null): run again, it adds nothing twice. Code
  * citations are read at the commit `asOf` gives when it can, so a passage that moved or changed since
  * says so; anything else is anchored as it is now. A profile fact whose passage changed is marked stale
@@ -491,7 +491,7 @@ export function citeView(app: App, r: Anchor) {
 export type CiteCounts = { moved: number; changed: number; gone: number };
 
 /**
- * How many of each material's citations moved, changed or are gone (a list's marks, docs/v2/cite-anchors.md §5),
+ * How many of each material's citations moved, changed or are gone (a list's marks, docs/v2/context/cite-anchors.md §5),
  * counting only citations of spaces in `spaces` (null: every space). Materials with none are left out. One query.
  */
 export function anchorSummary(app: App, holders: string[], spaces: string[] | null): Record<string, CiteCounts> {

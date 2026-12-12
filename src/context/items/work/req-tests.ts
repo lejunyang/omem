@@ -4,7 +4,7 @@ import { json, newId, now, truncate } from "../../../core/util.ts";
 import { deleteArtifacts, type Artifact } from "../../../kernel/agent/run/artifacts.ts";
 
 /**
- * Test results (docs/v2/requirements.md “测试结果”): what a run's agent ran against requirement and
+ * Test results (docs/v2/context/requirements.md “测试结果”): what a run's agent ran against requirement and
  * test points, and how it went. omem knows no test framework: the project's own way of running its
  * tests (a skill on the space, the repository's scripts) tells the agent how to run them and turn
  * their output into `report_tests`; the host only checks the ids, keeps the rows and the artifacts

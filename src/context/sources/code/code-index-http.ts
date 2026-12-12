@@ -10,7 +10,7 @@ import { codeIndexConfig, type CodeIndexConfig } from "./code-baseline.ts";
 import { checkHookToken, codeIndexView, createHookToken, hookTokenInfo, notifyCodeChange, refreshRepoSpaces, revokeHookToken } from "./code-index.ts";
 
 /**
- * Routes for repository code indexes (docs/v2/code-index.md): a space's baseline and followed
+ * Routes for repository code indexes (docs/v2/context/code-index.md): a space's baseline and followed
  * branches, “立即同步”, and the change notification another system calls when a repository got a
  * push (its own token: it can trigger a fetch and nothing else). What each needs is in src/auth/routes.ts.
  */

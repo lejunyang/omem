@@ -1,5 +1,5 @@
 /**
- * The shared shapes of the interface-design work (docs/v2/ui-design.md): a design spec as it is read
+ * The shared shapes of the interface-design work (docs/v2/loops/ui-design.md): a design spec as it is read
  * from `library/_uidesign/<name>/`, a page (or a Figma frame) read as a tree with its computed styles,
  * and a finding. The checkers are pure functions over these; nothing here touches the database.
  */

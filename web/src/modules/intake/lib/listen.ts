@@ -21,7 +21,7 @@ export type ListenKnobs = {
   assist?: "off" | "suggest" | "act";
   batchMinutes: number;
   prefilter?: boolean;
-  /** 快速通道 (docs/v2/first-look.md): look first with a fast model, the probes before it, where its first message goes. */
+  /** 快速通道 (docs/v2/loops/first-look.md): look first with a fast model, the probes before it, where its first message goes. */
   firstLook?: boolean;
   probes?: string[];
   firstTo?: "chat" | "dm" | "ephemeral";
@@ -54,7 +54,7 @@ export type ListenView = {
   expiresAt: string | null;
   summaryAt?: string | null;
   stats: { cases: number; corrections: number; ownReplies: number; lastCase: string | null };
-  /** Whose it is (a member's own 关注, docs/v2/team-work.md 第 3 节), and whether the viewer only reads it (the owner a member's). */
+  /** Whose it is (a member's own 关注, docs/v2/context/team-work.md 第 3 节), and whether the viewer only reads it (the owner a member's). */
   userId?: string;
   person?: string;
   readonly?: boolean;

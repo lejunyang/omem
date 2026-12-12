@@ -81,7 +81,7 @@ const GROUPS: { value: Group; label: string }[] = [
 ];
 /**
  * 持续跟进 proposals are suggestions, which `waiting.asks` leaves out (they belong under a reply), yet they wait
- * for the owner here too (docs/v2/situations.md “怎么教”): fetched one by one from the pending list.
+ * for the owner here too (docs/v2/loops/situations.md “怎么教”): fetched one by one from the pending list.
  */
 const extra = ref<Ask[]>([]);
 watch(() => (props.pending ?? []).filter((p) => p.via === "ask" && p.label === "持续跟进" && p.askId && !askIds.value.has(p.askId)).map((p) => p.askId).join(","), async (ids) => {

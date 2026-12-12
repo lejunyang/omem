@@ -5,7 +5,7 @@ import { findSpace, spaceFamily } from "../../core/spaces.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 
 /**
- * What omem knows about files before they are changed (docs/v2/pre-check.md): the requirement
+ * What omem knows about files before they are changed (docs/v2/loops/coding/pre-check.md): the requirement
  * points they implement, the delegations that changed them, the review findings raised on them and
  * the last commits. Looked up once by the host, read by the check before coding (business-analyst)
  * and by the history review after it (review-history), so both start from the same facts.

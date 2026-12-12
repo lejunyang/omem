@@ -11,7 +11,7 @@ import { SPEC_NAME, scopeTakes, spaceScopesSetting, type SpecScope, type SpecWhe
 import { DEFAULT_TOLERANCE, type ComponentEntry, type Pattern, type RuleException, type RuleSetting, type Spec, type Tokens, type Tolerance } from "./types.ts";
 
 /**
- * Design specs (docs/v2/ui-design.md §4): one directory per spec under `library/_uidesign/<name>/`,
+ * Design specs (docs/v2/loops/ui-design.md §4): one directory per spec under `library/_uidesign/<name>/`,
  * versioned with the library's Git, picked for a space by its setting `uidesign.spec` (a repository
  * space without one follows the business space it belongs to). `uidesign.specs` names other specs for
  * some folders or pages of the same space (a repository with a desktop and a mobile front end).
@@ -323,7 +323,7 @@ function mergeTokens(base: Tokens, own: TokensFile): Tokens {
 }
 
 /**
- * One spec on top of what it extends. The rules (docs/v2/ui-design.md §4):
+ * One spec on top of what it extends. The rules (docs/v2/loops/ui-design.md §4):
  * - tokens key by key: a color, shadow or line height by its name; a scale (space, radius, font
  *   size and weight, modes) as a whole when the spec gives it;
  * - components by `name`: the spec's fields over the base entry's, `overrides` appended;

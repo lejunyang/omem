@@ -22,7 +22,7 @@ import {
 import { fmtTime, openCitation, relTime, state, toast } from "../../../store";
 
 /**
- * One design (docs/v2/coding-plan.md §5): the facts, the overall table, the gaps and the concerns on
+ * One design (docs/v2/loops/coding/coding-plan.md §5): the facts, the overall table, the gaps and the concerns on
  * the whole first; then the requirement points on the left and the decision cards on the right. A
  * card shows one line per field until it is opened; opened it has the contract snippets, the tables,
  * the rejected approaches, the question, the concerns and, after coding or a branch review, where it
@@ -89,7 +89,7 @@ function sourceLabel(s: string) {
   return s;
 }
 const workRun = computed(() => detail.value?.work?.rootId);
-/** This version of the design as a material citing originals (docs/v2/cite-anchors.md): its citations open with it. */
+/** This version of the design as a material citing originals (docs/v2/context/cite-anchors.md): its citations open with it. */
 const holder = computed(() => (detail.value?.revision ? `design:${detail.value.id}@${detail.value.revision}` : undefined));
 const refOpen = (r: string) => refAction(r, workRun.value, holder.value);
 /** This version's citations whose originals changed or are gone: a mark beside the version. */

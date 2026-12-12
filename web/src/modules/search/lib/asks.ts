@@ -1,7 +1,7 @@
 import { get, put, type Memory } from "../../../api.ts";
 
 /**
- * 问法 on a Wiki page or a memory (docs/v2/asks.md): the ways someone would ask what it answers. The
+ * 问法 on a Wiki page or a memory (docs/v2/context/asks.md): the ways someone would ask what it answers. The
  * server keeps 4–80 characters each, drops repeats and one equal to the title, and keeps at most 8 on a
  * page and 5 on a memory; the editor checks the same here so nothing is dropped without a word.
  */

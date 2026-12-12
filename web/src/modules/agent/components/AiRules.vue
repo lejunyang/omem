@@ -11,7 +11,7 @@ import SetGate from "../../settings/components/SetGate.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 
 /**
- * 设置 → 后端与模型 → 规则 (docs/v2/ai-policy.md): a sentence to change the rules, the categories of
+ * 设置 → 后端与模型 → 规则 (docs/v2/kernel/ai-policy.md): a sentence to change the rules, the categories of
  * runs with what each may use, and the AI groups the rules name. The groups start from the old tiers
  * and candidates until they are saved once (lib/ai-policy.ts effectiveGroups).
  */

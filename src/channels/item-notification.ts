@@ -225,7 +225,7 @@ function originUrl(app: App, n: Notification): string | null {
 export type NoticeAnswered = { by?: string; said: string };
 
 /**
- * An item notice (docs/v2/item-maintenance.md “事项通知”), in sections: the conclusion as the title and
+ * An item notice (docs/v2/context/item-maintenance.md “事项通知”), in sections: the conclusion as the title and
  * its state as a tag; 要你做 with the next steps as buttons (decide / act); the text with its citations
  * named after the sentences they support; what the assistant already did (short, or folded); a line
  * of links (the message itself, the item, what the assistant looked up); and a feedback list instead of

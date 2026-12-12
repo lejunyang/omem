@@ -1,5 +1,5 @@
 /**
- * @omem-ai/cli: the light client for a remote omem (docs/v2/remote-clients.md). `omem tool` and
+ * @omem-ai/cli: the light client for a remote omem (docs/v2/app/remote-clients.md). `omem tool` and
  * `omem mcp` against `--url` / `--remote` / `OMEM_URL`, plus `omem login`, `omem open` and
  * `omem remote`. Same commands and the same `~/.omem/client.json` as the full app (@omem-ai/app);
  * no local library, no server, no agents. Bundled into one file with no dependencies (vite.config.ts).

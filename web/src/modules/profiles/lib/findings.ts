@@ -1,7 +1,7 @@
 import { refLabel } from "../../work/lib/work.js";
 
 /**
- * 整理结果与画像 (docs/v2/source-findings.md) as the pages show them: what a few lines of a chat said
+ * 整理结果与画像 (docs/v2/context/source-findings.md) as the pages show them: what a few lines of a chat said
  * (`GET /api/findings`) and what is known about a chat or a person (`GET /api/profiles`). The server
  * gives each reader only what every cited source lets them see; marking one wrong is a retraction that
  * keeps the old one (`POST …/retract`). Loading and marking are in lib/findings-api.ts.

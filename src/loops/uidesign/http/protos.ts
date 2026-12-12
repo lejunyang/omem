@@ -11,7 +11,7 @@ import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, withSc
 import { promoteProto, protoStages, recordStage, settleProtoPromotion } from "../protos/promote.ts";
 
 /**
- * Prototypes for the web (docs/v2/ui-design.md §6): the list and one prototype with its versions, only
+ * Prototypes for the web (docs/v2/loops/ui-design.md §6): the list and one prototype with its versions, only
  * in the spaces the person may read; confirming (whoever started it or the brief's designer) and giving
  * one up (whoever started it, or the owner); turning a confirmed one into production code (whoever may
  * delegate coding there) and confirming its completion stages by hand. The prototype page itself is a

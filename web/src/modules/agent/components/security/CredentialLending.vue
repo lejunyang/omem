@@ -9,7 +9,7 @@ import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 
 /**
- * 设置 → 安全 → 凭据的出借 (docs/v2/credentials.md “接口和设置”): how members' credentials are lent
+ * 设置 → 安全 → 凭据的出借 (docs/v2/kernel/credentials.md “接口和设置”): how members' credentials are lent
  * (`credentials.lending`), whether the owner's login answers when a member's own gives nothing
  * (`credentials.ownerFallback`), whether the owner's identity may pull a holder into the asking group
  * (`credentials.confirm.inviteAsOwner`), and what a member's run does on a backend they have not logged

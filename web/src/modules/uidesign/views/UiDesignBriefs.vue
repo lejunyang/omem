@@ -14,7 +14,7 @@ import { BRIEF_STATUS, COVERED, durationText, udPath, udSpaces, type BriefStatus
 import { relTime, state } from "../../../store";
 
 /**
- * 设计 → 简报 (docs/v2/ui-design.md §5): what the design assistant handed the designer — the background,
+ * 设计 → 简报 (docs/v2/loops/ui-design.md §5): what the design assistant handed the designer — the background,
  * the flow, the states, whether the spec covers it — and what the designer decided. The current space's
  * briefs (with its repositories'), newest first; one opened beside the list (`/uidesign/briefs/<id>`).
  */

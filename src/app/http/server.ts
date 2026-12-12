@@ -248,11 +248,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerRunRoutes(server, app);
 
   await registerIdeRoutes(server, app);
-  // Remote operation (docs/v2/remote.md): a browser page or the desktop of this machine through aad.
+  // Remote operation (docs/v2/adapters/remote.md): a browser page or the desktop of this machine through aad.
   await registerRemoteRoutes(server, app, who);
   attachRemoteUpgrade(app, server.server);
   server.addHook("onClose", async () => closeRemote(app));
-  // Previews of a delegation's workspace (docs/v2/preview.md): routes and the port tunnel.
+  // Previews of a delegation's workspace (docs/v2/loops/coding/preview.md): routes and the port tunnel.
   registerPreviewRoutes(server, app, who);
   attachPreviewUpgrade(app, server.server);
   registerArtifactRoutes(server, app, who);
@@ -260,14 +260,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerBrowserBridge(server, app);
   registerBrowserWatchRoutes(server, app, who);
   registerTabPlanRoutes(server, app, who);
-  // Each person's own AI accounts (docs/v2/agent-accounts.md).
+  // Each person's own AI accounts (docs/v2/kernel/agent-accounts.md).
   registerAgentAccountRoutes(server, app, who);
   registerFlowRoutes(server, app, who);
   // Work lines (items/work-http.ts): the work page, a line's page, parents, next steps, refresh.
   (await import("../../context/items/work/work-http.ts")).registerWorkRoutes(server, app, who);
   // 「关注」(channels/listen-http.ts): 连接 → 飞书会话.
   (await import("../../channels/listen-http.ts")).registerListenRoutes(server, app, who);
-  // 预查库 and 快速通道 (rules/probes-http.ts, docs/v2/first-look.md).
+  // 预查库 and 快速通道 (rules/probes-http.ts, docs/v2/loops/first-look.md).
   (await import("../../loops/rules/probes/probes-http.ts")).registerProbeRoutes(server, app, who);
   // Metrics (src/data/): an item's numbers, omem's own use.
   (await import("../../context/metrics/http.ts")).registerMetricRoutes(server, app, who);

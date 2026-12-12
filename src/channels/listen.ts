@@ -74,7 +74,7 @@ export type ListenKnobs = {
   /** false: every batch goes to the handler unscreened. */
   prefilter?: boolean;
   /**
-   * 快速通道 (docs/v2/first-look.md, channels/listen-first-look.ts): each message is looked at as it comes
+   * 快速通道 (docs/v2/loops/first-look.md, channels/listen-first-look.ts): each message is looked at as it comes
    * — screened, the `probes` run, a fast model's first look — and the batch runs at once only when that
    * asks to look deeper. `firstTo`: where the first look's message goes; unset, settings `firstLook.to`.
    */
@@ -252,7 +252,7 @@ export function contextOfConversation(app: App, conversationId: string | null | 
 
 /**
  * Where the handler may post: its groups (none when it only reads), as drafts unless replies are direct.
- * A member's 关注 only ever drafts (docs/v2/team-work.md 第 3 节): the draft goes to him, the bot posts it.
+ * A member's 关注 only ever drafts (docs/v2/context/team-work.md 第 3 节): the draft goes to him, the bot posts it.
  */
 export function larkScopeOf(c: ListenContext, situationChat?: string | null) {
   const chats = c.kind === "situation" ? (situationChat ? [situationChat] : []) : c.chats;

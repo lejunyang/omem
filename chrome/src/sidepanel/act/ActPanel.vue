@@ -17,7 +17,7 @@ import type { DemoContext } from "../use-demo";
 import type { OmemContext } from "../use-omem";
 import { openSitesAdmin, showTab, useBridge } from "./use-bridge";
 
-// 侧边栏的「操作」页（设计稿 side-act-*，设计说明 3.4，方案 docs/v2/browser-extension.md 第三节「本人看得见、停得下」、第四节）：
+// 侧边栏的「操作」页（设计稿 side-act-*，设计说明 3.4，方案 docs/v2/adapters/browser-extension.md 第三节「本人看得见、停得下」、第四节）：
 // 从上到下：在不在场 → 等你处理（登录框、验证码）→ 正在做的任务 → 等你批准 → 最近的记录。
 // 状态全在后台（background/bridge/bridge-service.ts），经壳里的 provideBridge 收广播；这里只画和发命令（暂停、继续、停下、批准、拒绝）。
 // 导航角标：等批准 + 等登录的数（提醒色）；助手正在操作、没有要你动手的时候一个蓝点。

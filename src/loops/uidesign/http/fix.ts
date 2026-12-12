@@ -5,7 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import { startFix } from "../fix.ts";
 
 /**
- * The style-only delegation over omem's API (docs/v2/ui-design.md §7): what a check page's “改这些”
+ * The style-only delegation over omem's API (docs/v2/loops/ui-design.md §7): what a check page's “改这些”
  * button calls. Same as the tool `uidesign_fix`: who may (the owner, a member with `uidesign.fix` on the
  * repository), the paths, the sandbox and the branch are checked in startFix.
  */

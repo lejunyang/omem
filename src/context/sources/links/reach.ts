@@ -7,7 +7,7 @@ import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { homeSpaces, PRIORITY, queueRecheck, yielder } from "../intake/homing.ts";
 
 /**
- * Whether the readers of a space can open what its Wiki pages cite (docs/v2/archive-routing.md §5).
+ * Whether the readers of a space can open what its Wiki pages cite (docs/v2/loops/archive-routing.md §5).
  * A reader is anyone with `space.read` there; a cited source is out of reach for a reader who may
  * not see it (its space, or the source's own visibility). Read-only; the Wiki check and the web use it.
  *

@@ -18,7 +18,7 @@ import UiDesignComments from "./UiDesignComments.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * One prototype (docs/v2/ui-design.md §6, §7): where it stands and its four completion stages, the
+ * One prototype (docs/v2/loops/ui-design.md §6, §7): where it stands and its four completion stages, the
  * versions (each with its note, checks and scenes), the picked version and scene — its screenshot, the
  * preview opened with a one-time ticket, a link for people without an account — the comments there, and
  * the delivery package once a version is confirmed. Buttons follow what the server says the viewer may do.

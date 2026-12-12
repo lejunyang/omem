@@ -17,7 +17,7 @@ const props = defineProps<{
   detail: Pick<ListenDetail, "playbook" | "cases" | "coaching">;
   /** Someone else's 关注 (the owner reading a member's): read only. */
   readonly?: boolean;
-  /** Whether 重新整理 is offered: the coach files the owner's own 关注 only (not a member's yet, docs/v2/team-work.md 第 3 节). */
+  /** Whether 重新整理 is offered: the coach files the owner's own 关注 only (not a member's yet, docs/v2/context/team-work.md 第 3 节). */
   canCoach?: boolean;
 }>();
 const emit = defineEmits<{ changed: [] }>();

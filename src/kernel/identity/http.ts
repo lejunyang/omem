@@ -27,7 +27,7 @@ import { canLogIn, enabledProviders, loginProvider, loginProviders, offeredConne
 import { clearSessionCookie, cookies, createSession, lastSeen, liftRestriction, listSessions, revokeSession, revokeSessionHash, revokeUserSessions, SESSION_COOKIE, sessionCookie, sessionFor } from "./login/sessions.ts";
 
 /**
- * Who a request is (docs/v2/multi-user.md): a bearer token (CLI, paired devices, outside agents), a
+ * Who a request is (docs/v2/kernel/multi-user.md): a bearer token (CLI, paired devices, outside agents), a
  * login session cookie (a browser on another machine), or this machine itself (the owner, unless a
  * token is configured). With logging in on, a request a reverse proxy forwarded is not this machine.
  */
@@ -406,7 +406,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     audit(app, who(req), "connection.remove", who(req), { provider });
     return { ok: true };
   });
-  // ---------------------------------------------- the command line (docs/v2/remote-clients.md)
+  // ---------------------------------------------- the command line (docs/v2/app/remote-clients.md)
   // `omem login <地址>`: a code for the browser to allow; the command line polls with its secret.
   server.post("/api/auth/cli/start", async (req) => {
     const { client } = parse(z.object({ client: z.string().max(80).default("") }), req.body);
@@ -498,7 +498,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       }))
       .sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending"));
   });
-  // An account made ahead of time by email (docs/v2/remote-clients.md §7.1): whoever later comes with
+  // An account made ahead of time by email (docs/v2/app/remote-clients.md §7.1): whoever later comes with
   // that email (Feishu, an authenticator plugin) gets it, with the spaces and role set here.
   server.post("/api/users", async (req) => {
     const b = parse(

@@ -9,7 +9,7 @@ export type CloudLevel = 0 | 1 | 2 | 3;
 /** Who the sandbox said it was (`omem whoami --probe`), checked against the Doubao token's owner. */
 export type CloudIdentity = { source: string; authenticator: string; userId: string; expiresAt: string | null; reason: string | null };
 /**
- * One probe (src/agents/cloud-probe.ts `Probe`, docs/v2/external-access.md “豆包按人探测和运行票”). The
+ * One probe (src/agents/cloud-probe.ts `Probe`, docs/v2/kernel/external-access.md “豆包按人探测和运行票”). The
  * level fields are absent from an older server: then only `mode` says anything.
  */
 export type CloudProbe = {

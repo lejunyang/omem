@@ -27,7 +27,7 @@ export function registerSaveRuleTool() {
       name: z.string().optional(),
       enabled: z.boolean().optional().describe("成员可停用已启用的规则，启用须由系统主人确认"),
       space: z.string().optional().describe("规则属于哪个空间（list_spaces 查 id）：管哪个业务的群、文档、仓库就建在那个业务空间，只和本人自己有关的建在个人空间。不填时改规则沿用原空间、新建用本会话的空间；改规则时填别的空间就是把它挪过去"),
-      rule: z.record(z.string(), z.unknown()).optional().describe("可选：完整结构 {trigger, conditions, judge, actions}，格式见 docs/v2/rules.md；不填由模型生成"),
+      rule: z.record(z.string(), z.unknown()).optional().describe("可选：完整结构 {trigger, conditions, judge, actions}，格式见 docs/v2/loops/rules.md；不填由模型生成"),
     }),
     handler: async (ctx, a) => {
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "规则只能由主助手替本人设");

@@ -7,7 +7,7 @@ import { OWNER } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 
 /**
- * A space has one home (docs/v2/mesh.md §5). A mirror of another node's space is read-only here:
+ * A space has one home (docs/v2/kernel/mesh.md §5). A mirror of another node's space is read-only here:
  * what a tool would write into it is written on the home instead and comes back with the next sync —
  * so the two never hold different versions of the same thing. The home offline, the write waits in
  * the outbox (`fed_outbox`) and is sent again when the mirrors are synced; a write the home refuses

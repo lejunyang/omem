@@ -3,7 +3,7 @@
  *
  * A model reviewing its own maker's code shares its habits: what it wrote without noticing, it reads
  * without noticing. So a review counts as independent only when coder and reviewer are known to come
- * from different makers (docs/v2/review.md). The maker is read from the model's name; a backend
+ * from different makers (docs/v2/loops/coding/review.md). The maker is read from the model's name; a backend
  * whose model is not named (its default) goes by the backend's id. Names nobody recognises are
  * `null`: such a review is neither called independent nor the same.
  */

@@ -371,7 +371,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           <button v-if="space?.rootPath" class="btn ghost sm icon" title="同步关联目录" aria-label="同步关联目录" @click="sync"><Icon name="refresh" :size="15" /></button>
           <button class="btn ghost sm icon" title="保存材料" aria-label="保存材料" @click="state.capture = true"><Icon name="plus" :size="15" /></button>
         </div>
-        <!-- The way back from a repository to its business space (docs/v2/coding-work.md 第 4 节); a business space lists its repositories in the tree. -->
+        <!-- The way back from a repository to its business space (docs/v2/loops/coding/coding-work.md 第 4 节); a business space lists its repositories in the tree. -->
         <button v-if="space?.kind === 'repo' && parentSpace" type="button" class="back small" :title="`回到${parentSpace.name}的材料目录`" @click="state.space = parentSpace.id">
           <Icon name="left" :size="13" /><span class="muted">属于</span><span class="ellipsis">{{ parentSpace.name }}</span>
         </button>

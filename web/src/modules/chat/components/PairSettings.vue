@@ -13,7 +13,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 助手 → 自检与复盘 → Pair (`pairing`, docs/v2/pairing.md): a second agent beside the answering
+ * 设置 → 助手 → 自检与复盘 → Pair (`pairing`, docs/v2/loops/pairing.md): a second agent beside the answering
  * one. One preset (关 / 省 / 稳 / 自定义) decides 帮查 and 交卷检查; 盯着 and 双答 are never in a preset
  * and only open under 自定义. Each kind is one row with its switch, its own fields folded under it.
  * Which AI the first three use is their role on the Agent page; 双答 picks its second AI here.

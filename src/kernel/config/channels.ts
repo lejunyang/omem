@@ -26,7 +26,7 @@ export const channelsFields = {
       /**
        * The main bot's app has the web app ability (网页应用) with `<webUrl>/lark/` as its home page:
        * links to forms and pages in Feishu then open in its sidebar, signed in without a login page
-       * (docs/v2/interactive-ui.md, “飞书网页应用入口”).
+       * (docs/v2/kernel/interactive-ui.md, “飞书网页应用入口”).
        */
       webApp: z.boolean().default(false),
       /** open_id of the owner; only the owner may command the bot. */
@@ -283,14 +283,14 @@ export const channelsFields = {
     })
     .default({ enabled: false, tokenEnv: "OMEM_TELEGRAM_TOKEN", defaultSpace: "personal" }),
   /**
-   * 有人找你 (src/mentions/mentions.ts, docs/v2/mentions.md): someone @-ing the owner in a group, or
+   * 有人找你 (src/mentions/mentions.ts, docs/v2/loops/mentions.md): someone @-ing the owner in a group, or
    * writing to them one-to-one (`p2p`), on any chat channel — for what no rule took. Free checks first
    * (after `delayMinutes`: read, reacted, answered, or a watch already on it); then one small judgement
    * (the mention-triage role, on the decision model; `noDecision` without one): ignore, a short
    * reminder, or handle — the main assistant (or an Agent 档案) reads up and tells the owner, the short
    * reminder going out when it fails or runs past `timeoutMinutes`. `guidance`: the owner's words for
    * the triage. `perDay`: triages and handlings a day, past which the short reminder goes out.
-   * `firstLook` (帮你回复, docs/v2/first-look.md): before a handling, the fast first look (role first-look,
+   * `firstLook` (帮你回复, docs/v2/loops/first-look.md): before a handling, the fast first look (role first-look,
    * the cheap tier) tries to answer within its budget. An answer reaches the owner as the reminder with the
    * reply drafted under it, a question for the owner as a reminder, nothing to say as nothing; only what it
    * cannot answer goes on to the handling, with what it found. It counts as the handling it may replace.
@@ -368,7 +368,7 @@ export const channelsFields = {
     })
     .default(() => ({ outlets: {}, outletAskGrants: {}, onlyUnread: true, learnFromReactions: true, firstNudgeDelayMinutes: 30, quietStart: 22, quietEnd: 9, laterTimes: ["09:30", "13:30", "18:30"], today: { enabled: true, at: "09:30" }, itemPush: { owner: true } })),
   /**
-   * The fast path (docs/v2/first-look.md): where a first look's message goes when a rule action or a
+   * The fast path (docs/v2/loops/first-look.md): where a first look's message goes when a rule action or a
    * 关注 does not say — the triggering chat, the owning user's private chat with the bot, or a card in
    * the group only that user sees (falls back to the private chat when it cannot be sent).
    */

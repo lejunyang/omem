@@ -1,5 +1,5 @@
 /**
- * 插件上报 (docs/v2/plugin-telemetry.md): the words for what a plugin may receive, shared by the plugin card
+ * 插件上报 (docs/v2/kernel/plugin-telemetry.md): the words for what a plugin may receive, shared by the plugin card
  * (components/PluginTelemetry), its trust dialog, the member's account page and the error records.
  */
 export type TelemetryLevel = "metrics" | "meta" | "content";

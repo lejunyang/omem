@@ -2,7 +2,7 @@ import type { PlatformDoc, PluginConnection } from "../../src/kernel/modules/plu
 import { FigmaError, figmaJson, fileKey, nodeId, nodeLink } from "./api.ts";
 
 /**
- * A Figma file read page by page (docs/v2/connectors.md): each page one source, written as its top
+ * A Figma file read page by page (docs/v2/adapters/connectors.md): each page one source, written as its top
  * frames, each with its text in reading order (rows by position, cells joined with ` | `), the larger
  * type as headings, links kept, and the comments pinned on it. Only text, links and comments: sizes
  * and colours stay with `figma_node`.

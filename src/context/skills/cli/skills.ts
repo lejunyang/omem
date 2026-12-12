@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import type { App } from "../../../core/app.ts";
 
 export function skillCommands(program: Command, open: () => App) {
-  const skillsCmd = program.command("skills").description("技能分组，以及接管 Codex、Claude Code、TraeX 等 Agent 自带的技能目录（docs/v2/agent-skills.md）");
+  const skillsCmd = program.command("skills").description("技能分组，以及接管 Codex、Claude Code、TraeX 等 Agent 自带的技能目录（docs/v2/context/agent-skills.md）");
   skillsCmd
     .command("status", { isDefault: true })
     .description("各 Agent 的技能目录、接管开关、上次收取和分组")

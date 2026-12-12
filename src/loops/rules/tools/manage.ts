@@ -75,7 +75,7 @@ export function registerIgnoreNotificationRuleTool() {
 }
 
 export function registerProposeProbeTool() {
-  // ---- 快速通道 (docs/v2/first-look.md): probes and the first look's hand-in --------------------------
+  // ---- 快速通道 (docs/v2/loops/first-look.md): probes and the first look's hand-in --------------------------
 
   def({
     name: "propose_probe",

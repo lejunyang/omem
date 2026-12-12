@@ -230,7 +230,7 @@ export function sessionView(app: App, env: PluginEnv, conversationId: string, us
     return { id: s.id, kind: s.kind, status: s.status, data, answers: s.answers, result: s.result, runId: r.run_id, createdAt: s.createdAt };
   });
   // The agent's questions (ask_user) and views (show) in this session are drawn as blocks too
-  // (docs/v2/interactive-ui.md): kind "ask" and "view", rendered by packages/plugin-sdk/blocks.ts.
+  // (docs/v2/kernel/interactive-ui.md): kind "ask" and "view", rendered by packages/plugin-sdk/blocks.ts.
   const asks = all<{ id: string; run_id: string | null; question: string; options: string; allow_text: number; ui: string | null; status: string; answer: string | null; value: string | null; created_at: string }>(
     app.db,
     "select id, run_id, question, options, allow_text, ui, status, answer, value, created_at from asks where conversation_id = ? and kind = 'question' order by created_at",

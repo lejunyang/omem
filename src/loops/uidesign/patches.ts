@@ -1,5 +1,5 @@
 /**
- * Style patches (docs/v2/ui-design.md §7, “先改后写”): on the preview page a person picks an element,
+ * Style patches (docs/v2/loops/ui-design.md §7, “先改后写”): on the preview page a person picks an element,
  * tweaks its spacing, type, colors, radius or size in the overlay's panel and sees it at once; the set
  * of changes is kept as a comment of its own (`uidesign_comments.patch`, source `preview`) with a
  * sentence written for people (“撤回按钮：上内边距 12 → 8，文字颜色换成 text.secondary”). When the

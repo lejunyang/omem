@@ -86,7 +86,7 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
 
 /**
  * What 整理 (ingest) found in a chat that wants the owner — someone asking them to do or decide
- * something, a matter stuck on them — goes the way someone looking for them goes (docs/v2/mentions.md
+ * something, a matter stuck on them — goes the way someone looking for them goes (docs/v2/loops/mentions.md
  * “整理发现的”): the same free checks (rules first, read or answered meanwhile, taken by a watch or the
  * bot), the same triage and daily limits, the same handling that looks into it first, settles what it
  * can and puts to the owner only what is theirs, on the same card. Each message once: messages this

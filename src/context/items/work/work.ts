@@ -7,7 +7,7 @@ import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts
 import { findReq, reqPath } from "./requirements.ts";
 
 /**
- * The coding done for an item, seen from the requirement tree (docs/v2/requirements.md): an item's
+ * The coding done for an item, seen from the requirement tree (docs/v2/context/requirements.md): an item's
  * `req` materials mark the part of the tree it is about, its `run` materials the delegations and
  * branch reviews done for it. A node shows the work of every item whose part contains it or lies
  * under it; one work is a delegation (or branch review) with all its rounds.

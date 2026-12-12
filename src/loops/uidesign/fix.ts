@@ -1,5 +1,5 @@
 /**
- * The style-only delegation (docs/v2/ui-design.md §7, §10): after a walkthrough, the styles and
+ * The style-only delegation (docs/v2/loops/ui-design.md §7, §10): after a walkthrough, the styles and
  * component props on a development branch are fixed without the full coding loop. It is an ordinary
  * delegation (agents/code.ts) with its switches set: no check before coding, no design, the lightest
  * review tier gone through once for the whole batch; its task says only styles and props change, and

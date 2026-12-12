@@ -8,7 +8,7 @@ import { fmtTime, relTime } from "../../../store";
 import Markdown from "../../../ui/Markdown.vue";
 
 /**
- * A delegation's 评审 tab (docs/v2/coding-work.md): every round's stage review, newest first. One under
+ * A delegation's 评审 tab (docs/v2/loops/coding/coding-work.md): every round's stage review, newest first. One under
  * way shows each check's state (queued, running, passed, wants changes), the AI it runs on and how many
  * problems it raised so far; a finished one its conclusion and problems, each leading to the task it
  * became. Verifications of single tasks while the coder works on are listed apart (修改项验证).

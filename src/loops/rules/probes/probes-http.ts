@@ -6,7 +6,7 @@ import { HttpError } from "../../../core/util.ts";
 import { deleteProbe, listProbes, probeInputSchema, requireProbe, saveProbe, tryProbe, PROBE_TIMEOUT_MAX } from "./probes.ts";
 
 /**
- * The web side of 预查库 and 快速通道 (docs/v2/first-look.md, “HTTP 接口”). Whoever reads rules sees the
+ * The web side of 预查库 and 快速通道 (docs/v2/loops/first-look.md, “HTTP 接口”). Whoever reads rules sees the
  * probes' names and what they find (to pick them in a rule or a 关注); the code, saving, deleting and
  * trial runs are the owner's (src/auth/routes.ts, and checked again here).
  */

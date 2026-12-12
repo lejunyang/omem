@@ -18,7 +18,7 @@ import { casesText, nearCases, playbookOf } from "../../channels/listen-cases.ts
 import { defaultContext } from "../../channels/listen.ts";
 
 /**
- * The triage of a message looking for the owner (docs/v2/mentions.md): one small judgement — ignore,
+ * The triage of a message looking for the owner (docs/v2/loops/mentions.md): one small judgement — ignore,
  * a short reminder, or handle (and by whom) — on material the host gathers in one go, small enough for
  * a decision model: the message and the talk around it, who sent it, what may be related (titles and
  * one line each, from one search), who could take it, and the owner's own words. The criteria are the
@@ -49,7 +49,7 @@ export type Triage = {
 
 export type TriageInput = { chatId: string; chatName: string; chatKind: "p2p" | "group"; topicId: string | null; spaceId: string; messages: MentionMessage[] };
 
-/** Limits on what the triage reads (docs/v2/mentions.md “材料”). */
+/** Limits on what the triage reads (docs/v2/loops/mentions.md “材料”). */
 export const LIMITS = { around: 15, aroundChars: 3000, message: 800, items: 5, hits: 6, handlers: 12 };
 
 const ACTIONS: Record<TriageAction, string> = {

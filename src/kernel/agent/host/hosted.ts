@@ -1,5 +1,5 @@
 /**
- * Agent turns that live on through a restart of omem (docs/v2/restart-hold.md).
+ * Agent turns that live on through a restart of omem (docs/v2/kernel/restart-hold.md).
  *
  * A run's ACP agent is started under an agent host (agent-host.ts), a small detached process that
  * owns the agent's stdio and serves it on a socket under the data directory. omem speaks ACP through

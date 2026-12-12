@@ -27,7 +27,7 @@ import { useListenForm } from "../lib/listen-form";
  * one), then its cases and memories.
  * `id` + `embedded`: one 关注 inside a work line's page (views/WorkDetail.vue, its 关注设置 tab): no title
  * and no groups (the line's page has its own, and its 人和群 tab edits them), only 设置 and 经验和案例.
- * A member with 观察自己的群 opens his own here (docs/v2/team-work.md 第 3 节): the groups he may watch,
+ * A member with 观察自己的群 opens his own here (docs/v2/context/team-work.md 第 3 节): the groups he may watch,
  * replies only as drafts to him; the owner reads a member's (`readonly`) without the settings or the switches.
  */
 const props = defineProps<{ id?: string; embedded?: boolean }>();

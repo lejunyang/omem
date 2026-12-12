@@ -19,7 +19,7 @@ import type { WorktreeRef } from "./branch/worktree-index.ts";
 import { listWorkspaces, releaseWorkspace, setupCommandFor, setupDone, setupKey } from "./branch/workspaces.ts";
 
 /**
- * Parallel coding inside a round (docs/v2/coding-loop.md §4.2). The round's coder (the lead) hands
+ * Parallel coding inside a round (docs/v2/loops/coding/coding-loop.md §4.2). The round's coder (the lead) hands
  * independent groups of its tasks to helpers (`dispatch_tasks`). Each helper is a coder in a
  * workspace of its own — a pool slot when one is free, so dependencies are already there — checked
  * out where the work branch is when it is dispatched, committing each task (`Omem-Task`); its run is

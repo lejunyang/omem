@@ -23,7 +23,7 @@ import { protectedFirst, runsProtectedCommands } from "./capabilities.ts";
  * against the task, the time, each model's load and each account's plan quota.
  *
  * Who chooses, per kind of run (`routing.choose`): the decision model when one is configured (a
- * second or so, docs/v2/ai-models.md); with `always`, the general model when there is none. With no
+ * second or so, docs/v2/kernel/ai-models.md); with `always`, the general model when there is none. With no
  * candidates, or choice off, the run keeps its own AI. Whatever is chosen goes first and the run's
  * own AI and fallbacks follow it (runner.ts failoverProfiles), so a wrong pick costs no more than
  * the run would have anyway.

@@ -6,7 +6,7 @@ import { HttpError, sha256 } from "../../../core/util.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../../agent/ai/ai-request.ts";
 
 /**
- * Image generation (settings → AI → 图片生成, docs/v2/ai-models.md): OpenAI's Images API,
+ * Image generation (settings → AI → 图片生成, docs/v2/kernel/ai-models.md): OpenAI's Images API,
  * `POST {base}/images/generations` → `data[0].b64_json`. The picture is kept like any stored file
  * (files/<sha16>.png, served at /api/files/<name>), so it can go into a Wiki page or be sent to
  * Feishu with lark_send_file.

@@ -1,7 +1,7 @@
 import { DOUBAO_SCOPES } from "../../adapters/backends/doubao/doubao-scopes.ts";
 
 /**
- * What a person can turn on for a connected platform, and the scopes each asks for (docs/v2/multi-user.md,
+ * What a person can turn on for a connected platform, and the scopes each asks for (docs/v2/kernel/multi-user.md,
  * “飞书提供方”). Feishu grants scopes incrementally: turning a feature on sends the person to the
  * authorization page with just its scopes, and the new token carries everything granted before. Scopes
  * must first be enabled for the app in the developer console (all of them, once); `offline_access` is

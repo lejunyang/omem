@@ -7,7 +7,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import { fmtTime, state } from "../../../store";
 
 /**
- * Every item whose flow is running, by the stage it is at (docs/v2/flows.md §7): one section per
+ * Every item whose flow is running, by the stage it is at (docs/v2/loops/flows.md §7): one section per
  * flow, one lane per stage in the flow's own order. The lanes are the flow strip laid out sideways.
  * The work page's 按阶段 view (views/Work.vue); `/board` opens it there.
  */

@@ -6,7 +6,7 @@ import { join } from "node:path";
  * Login and interactive shells re-read the owner's startup files, and those often put another directory
  * (a version manager's bin, ~/.local/bin) in front of PATH. An agent that runs `bash -lc …` or `zsh -lc …`
  * outside the sandbox then finds the real command before omem's wrapper, so command rules, approvals and
- * the evaluation tape all miss it (docs/v2/command-gate.md). `omem setup shell-gate` writes one marked
+ * the evaluation tape all miss it (docs/v2/kernel/command-gate.md). `omem setup shell-gate` writes one marked
  * block at the end of the files each shell reads last; it only acts where omem set OMEM_COMMAND_GATE, so
  * the owner's own terminals keep their PATH. Running it again replaces the block in place.
  */

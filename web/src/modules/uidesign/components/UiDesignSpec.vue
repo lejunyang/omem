@@ -17,7 +17,7 @@ import UiDesignSpecFiles from "./UiDesignSpecFiles.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * One design spec (docs/v2/ui-design.md §4) as merged with what it extends: its tokens, components and
+ * One design spec (docs/v2/loops/ui-design.md §4) as merged with what it extends: its tokens, components and
  * custom blocks, page patterns and rules, each marked with the spec it comes from; the proposals waiting
  * on it; and its own files, which whoever has `uidesign.spec.edit` edits here. A spec that does not read
  * says which file and field, and opens on its files.

@@ -12,7 +12,7 @@
  *    to the owner, with the day's other non-urgent things. What nobody could find out waits on its
  *    page as an open question (questions.ts): nobody is asked.
  *
- * The host's own checks on every write are in checks.ts. docs/v2/wiki-verify.md.
+ * The host's own checks on every write are in checks.ts. docs/v2/context/wiki-verify.md.
  */
 import { cleanAsks } from "../search/asks.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";

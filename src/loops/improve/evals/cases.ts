@@ -15,7 +15,7 @@ import { FrozenPack, type FrozenMemory, type FrozenPage, type FrozenSource } fro
 import { parseTape, readTape, replayable, sweepTapes, tapeFromEvents, unreplayable, type TapeEntry } from "./tape.ts";
 
 /**
- * The evaluation set's cases (docs/v2/evals.md): a question the owner asked the assistant, kept with
+ * The evaluation set's cases (docs/v2/loops/evals.md): a question the owner asked the assistant, kept with
  * what a later re-run cannot get back by itself.
  *
  * A case is one row (eval_cases: the question, the conversation before it, the reference answer and

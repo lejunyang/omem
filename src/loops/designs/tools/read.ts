@@ -10,7 +10,7 @@ import { OWNER } from "../../../core/users.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 
-// ---- designs (src/designs, docs/v2/coding-plan.md) ------------------------------------------------
+// ---- designs (src/designs, docs/v2/loops/coding/coding-plan.md) ------------------------------------------------
 
 /** A design this run may read (its space in the read scope). */
 export async function readableDesign(ctx: ToolContext, id: string) {

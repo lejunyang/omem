@@ -16,7 +16,7 @@ import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 安全 → 云端后端调工具 (src/agents/cloud-tools.ts, cloud-probe.ts, docs/v2/external-access.md):
+ * 设置 → 安全 → 云端后端调工具 (src/agents/cloud-tools.ts, cloud-probe.ts, docs/v2/kernel/external-access.md):
  * a cloud backend without MCP may call a few read-only tools over this omem's public HTTPS address, with
  * a short credential per run. Off by default. Each backend is probed, the owner confirms the result,
  * then it can be named. Only the owner, signed in with a token or a session: a page opened straight on

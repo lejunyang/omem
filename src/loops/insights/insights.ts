@@ -672,7 +672,7 @@ function personName(app: App, key: string) {
   if (key.startsWith("user:")) return userName(app, key.slice(5));
   const at = key.indexOf(":");
   if (at <= 0) return key;
-  // Feishu people by the name (and email) seen there, whoever looks (docs/v2/reply-sweep.md).
+  // Feishu people by the name (and email) seen there, whoever looks (docs/v2/loops/reply-sweep.md).
   if (["lark", "bot", "name"].includes(key.slice(0, at))) { const a = askerOf(app, key); return a.kind === "owner" ? "你" : a.name; }
   return `${({ web: "网页", mcp: "外部 Agent" } as Record<string, string>)[key.slice(0, at)] ?? key.slice(0, at)}用户 …${key.slice(at + 1).slice(-4)}`;
 }

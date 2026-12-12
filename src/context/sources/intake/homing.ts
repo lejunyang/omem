@@ -14,7 +14,7 @@ import { getSource, sourceText } from "../store.ts";
 import { moveWorkFile } from "../work.ts";
 
 /**
- * Material leaving the owner's personal space (docs/v2/archive-routing.md). The host gathers facts
+ * Material leaving the owner's personal space (docs/v2/loops/archive-routing.md). The host gathers facts
  * about where a source belongs — where it sits in a Feishu knowledge base and where its siblings went,
  * which chats linked it, which pages, items and memories of other spaces cite it, what the owner
  * marked it — and hands them to the archivist with the source; the archivist decides. A source the

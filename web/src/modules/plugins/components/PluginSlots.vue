@@ -4,7 +4,7 @@ import { get, onServerEvent, onServerResync } from "../../../api";
 import PluginSlot, { type SlotEntry } from "./PluginSlot.vue";
 
 /**
- * Plugin blocks placed on this page (docs/v2/flows.md §8, “界面插槽”): the item panel, under the selected
+ * Plugin blocks placed on this page (docs/v2/loops/flows.md §8, “界面插槽”): the item panel, under the selected
  * flow stage, or the today page. Nothing shows when no plugin puts anything here; a plugin turned off or
  * no longer trusted drops out on the next load.
  */

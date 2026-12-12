@@ -10,7 +10,7 @@ import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } fr
 import { testApp } from "../../../helpers.ts";
 
 /**
- * A plugin brings a platform to connect (docs/v2/multi-user.md, “插件扩展”): its provider and features
+ * A plugin brings a platform to connect (docs/v2/kernel/multi-user.md, “插件扩展”): its provider and features
  * register with its code, its tools call the platform as the person using them, and only at its API.
  */
 describe("plugin connectors", async () => {

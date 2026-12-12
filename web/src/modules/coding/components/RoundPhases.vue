@@ -10,7 +10,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 /**
- * A coding round's 活动 (docs/v2/coding-work.md): what it went through in order — 编码 (with the
+ * A coding round's 活动 (docs/v2/loops/coding/coding-work.md): what it went through in order — 编码 (with the
  * checks verifying finished tasks beside it), 宿主检查, 阶段评审, and 编码 again when review feedback
  * comes back within the round. The stretch it is in now is open; earlier ones are a line each (what
  * tasks, how long). Opened, a stretch shows the host's lines, the check's result, the stage review's

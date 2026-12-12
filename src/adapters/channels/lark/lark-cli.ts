@@ -17,7 +17,7 @@ export function setLarkCliForTests(fn: Override | null) {
 }
 
 /**
- * Whose Feishu a lark-cli call is (docs/v2/multi-user.md, “继续用 lark-cli”). Everything done for one
+ * Whose Feishu a lark-cli call is (docs/v2/kernel/multi-user.md, “继续用 lark-cli”). Everything done for one
  * person runs inside `larkActor.run({ app, userId }, …)` (src/auth/lark-user.ts asLarkUser — every tool
  * call does): lark-cli then runs with that person's own token (LARKSUITE_CLI_USER_ACCESS_TOKEN), so code
  * written against lark-cli works for anyone who connected Feishu and never falls back to the owner's

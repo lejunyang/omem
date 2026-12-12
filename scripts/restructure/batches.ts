@@ -3,6 +3,7 @@
 import { webFiles } from "./web-files.ts";
 import { sourceFiles } from "./source-files.ts";
 import { testFiles } from "./test-files.ts";
+import { designDocs } from "./design-docs.ts";
 import { chrome } from "./chrome-batches.ts";
 
 function tests(module: string, ...names: string[]): [string, string][] {
@@ -25,6 +26,7 @@ export const batches: Record<string, [string, string][]> = {
   "web-files": webFiles,
   ...sourceFiles,
   "test-files": testFiles,
+  "design-docs": designDocs,
   chrome,
   "test-suites": [
     ...tests("loops/coding", "code-loop"),

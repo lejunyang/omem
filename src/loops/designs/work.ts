@@ -20,7 +20,7 @@ import {
 import { KIND_LABELS } from "./types.ts";
 
 /**
- * A delegation and its design (docs/v2/coding-plan.md §3): whether the delegation writes one first,
+ * A delegation and its design (docs/v2/loops/coding/coding-plan.md §3): whether the delegation writes one first,
  * the design stage between the check before coding and the coder, waiting for the owner (or the
  * assistant) to confirm it, coding from it, and the change description a delegation without one
  * hands in at the end. The state lives in the database — the design's status, the first run's

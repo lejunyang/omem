@@ -11,7 +11,7 @@ import { currentRules, decide, digest, field, fingerprint, hostMatches, operatio
 import { ownAddresses, privateAddress, type Destination, type Refusal } from "./egress-proxy.ts";
 import type { ToolContext } from "../../tools/context.ts";
 
-/** The built-in rule for private addresses no rule speaks for (docs/v2/command-gate.md). */
+/** The built-in rule for private addresses no rule speaks for (docs/v2/kernel/command-gate.md). */
 export const PRIVATE_RULE = "内网地址需要显式放行";
 
 export function backendHosts(profile: AgentProfile) {
@@ -63,7 +63,7 @@ export function egressVerdict(ctx: ToolContext, d: Destination, source: "agent" 
 
 /**
  * A member's run is about to open `raw` in a browser in its desktop executor, whose proxy is going to refuse
- * it (a company site on a private address, docs/v2/command-gate.md): why, and who can change it. Asks no one
+ * it (a company site on a private address, docs/v2/kernel/command-gate.md): why, and who can change it. Asks no one
  * and writes nothing; a host that does not resolve, or a verdict the proxy may change on what it sees, is
  * left to the proxy. The owner's runs are left to the proxy too.
  */

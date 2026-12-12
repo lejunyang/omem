@@ -7,7 +7,7 @@ import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 
 /**
- * Run artifacts over HTTP (docs/v2/artifacts.md). The list follows the run's permission (route
+ * Run artifacts over HTTP (docs/v2/loops/coding/artifacts.md). The list follows the run's permission (route
  * rules); a file is served by its key, so a test report's own files load by relative URL from a
  * sandboxed page that sends no cookie, and so does `omem peer open` without the token's help.
  */

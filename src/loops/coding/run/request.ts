@@ -15,7 +15,7 @@ import { worktreesOf, homeSpace, codeRepos } from "./worktrees.ts";
 export type CodeInput = {
   studyFindingId?: string;
   execution?: Execution;
-  /** Review tier the owner named, and checks to add (docs/v2/review.md). */
+  /** Review tier the owner named, and checks to add (docs/v2/loops/coding/review.md). */
   reviewTier?: string;
   reviewChecks?: string[];
   /** Checks review-lead asked to re-run this round (the others are not affected by the fixes). */
@@ -86,7 +86,7 @@ export type CodeInput = {
   peerCoder?: PeerReviewer;
   peerFinished?: boolean;
   /**
-   * Driven by tasks instead of rounds (docs/v2/coding-loop.md, code-tasks.ts / code-loop.ts): the
+   * Driven by tasks instead of rounds (docs/v2/loops/coding/coding-loop.md, code-tasks.ts / code-loop.ts): the
    * coder works task by task, each check verifies what it raised, review-lead picks what to review;
    * `maxRounds` is the budget the owner gave (else the coder estimates one, under the cap).
    */

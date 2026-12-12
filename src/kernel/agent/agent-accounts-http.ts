@@ -13,7 +13,7 @@ import { memberAi, setMemberAi } from "./accounts/member-ai.ts";
 import { backendAvailable } from "./backends/availability.ts";
 
 /**
- * Each person's own AI accounts over HTTP (docs/v2/agent-accounts.md). `/api/me/…` always acts on the
+ * Each person's own AI accounts over HTTP (docs/v2/kernel/agent-accounts.md). `/api/me/…` always acts on the
  * caller's own account folder, so a member can never reach another's; the overview, the rules and
  * removing a member's login are the owner's (src/auth/routes.ts).
  */

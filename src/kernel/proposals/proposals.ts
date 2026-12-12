@@ -31,7 +31,7 @@ export const proposalContent = {
   skill: z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), description: z.string().trim().min(1), body: z.string().trim().min(1), attach: z.boolean().optional(), from: z.string().optional() }),
   settings: z.object({ add_tools: z.array(z.string()).default([]), remove_tools: z.array(z.string()).default([]), add_skills: z.array(z.string()).default([]), remove_skills: z.array(z.string()).default([]) }),
   /**
-   * A person's own skill offered to the team (skill-share.ts, docs/v2/personal-skills.md 第 5 节): the team's
+   * A person's own skill offered to the team (skill-share.ts, docs/v2/context/personal-skills.md 第 5 节): the team's
    * version of it as they confirmed it, whose it is (`from`, and its name among their own skills), and where
    * it would go (`to`: a space's id, or SHARE_ALL for the whole library). Its `target` is the main assistant:
    * it is not a change of one profile.

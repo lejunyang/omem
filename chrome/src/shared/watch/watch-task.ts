@@ -29,7 +29,7 @@ export interface WatchChange {
 }
 
 /**
- * omem 对最近一次变化的处理结果（`GET /api/browser/watches` 每项的 `lastResult`，docs/v2/browser-extension.md 第五节）。
+ * omem 对最近一次变化的处理结果（`GET /api/browser/watches` 每项的 `lastResult`，docs/v2/adapters/browser-extension.md 第五节）。
  * 时间换成毫秒；`changedAt` 是扩展上报的变化时间，`at` 是结果写入的时间。
  */
 export type WatchResultStatus = "processed" | "no_rule" | "skipped" | "error";

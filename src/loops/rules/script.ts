@@ -14,7 +14,7 @@ import { decidedBlocks } from "../../adapters/channels/lark/messages/lark-send.t
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
 
 /**
- * A rule's script (action `script`, docs/v2/rules.md): code the owner wrote, run on this machine as a
+ * A rule's script (action `script`, docs/v2/loops/rules.md): code the owner wrote, run on this machine as a
  * run of its own (kind rule-script) so it is logged like everything else. The event goes in as JSON on
  * stdin and in OMEM_EVENT — never pasted into the code — and the process gets a small environment of
  * its own, not omem's (no app secrets or tokens). With an approval the run waits for someone to press

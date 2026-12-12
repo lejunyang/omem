@@ -542,7 +542,7 @@ export const v1To25: readonly string[] = [
   `
   update runs set status = 'cancelled', finished_at = coalesce(finished_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) where kind = 'agent-followup' and status in ('queued', 'running');
   `,
-  // Rules (docs/v2/rules.md): when an event matches, run the actions; each firing is logged and
+  // Rules (docs/v2/loops/rules.md): when an event matches, run the actions; each firing is logged and
   // each event handled once per rule.
   `
   create table rules (

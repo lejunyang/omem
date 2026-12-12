@@ -5,7 +5,7 @@ import type { RemoteGrant } from "./remote-grants";
 import type { Ref } from "vue";
 
 /**
- * Remote operation (docs/v2/remote.md): a browser page or the desktop of the machine omem runs on,
+ * Remote operation (docs/v2/adapters/remote.md): a browser page or the desktop of the machine omem runs on,
  * shown through aad's viewer, with a recording that the assistant beside it turns into a skill.
  */
 export type Session = { id: string; kind: "browser" | "desktop"; title: string; createdAt: string; browser: { name: string; url: string | null; profile: string | null } | null; window: string | null; recording: string | null; viewers: number; src?: string; guarded?: boolean;

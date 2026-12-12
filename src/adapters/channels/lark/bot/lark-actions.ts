@@ -339,7 +339,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     }
   }
   if (inter.purpose === "probe-proposal" || inter.purpose === "first-look") {
-    // 快速通道 (docs/v2/first-look.md): a proposed probe (保存 / 不要), or a first look's card (发给大家 / 不用查了 / 不用了,
+    // 快速通道 (docs/v2/loops/first-look.md): a proposed probe (保存 / 不要), or a first look's card (发给大家 / 不用查了 / 不用了,
     // and its box: which way to look, submitted with 接着查).
     const form = action.form_value ? (typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value) as Record<string, unknown> | null : null;
     const direction = form && typeof form.direction === "string" ? form.direction : "";

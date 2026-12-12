@@ -5,7 +5,7 @@ import { spacesWithCapability } from "./capabilities.ts";
 import { askFeishuAbout } from "./visibility.ts";
 
 /**
- * Feishu material read beyond the space it is filed in (docs/v2/multi-user.md “按飞书权限放开”): what
+ * Feishu material read beyond the space it is filed in (docs/v2/kernel/multi-user.md “按飞书权限放开”): what
  * someone can see in Feishu they can find in omem, though it is stored once, in one space.
  *
  * - A chat: they are in it. Its images and files go with it (`chatAttachments`). A group's members as Feishu last listed them (`lark_chat_members`, kept up

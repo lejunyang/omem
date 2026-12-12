@@ -27,7 +27,7 @@ export function askPlan(app: App, run: Run, chain: CodeChain | null, plan: Revie
   const change = repos.map((r) => `${repos.length > 1 ? `${r.space} ` : ""}${changeSize(r.diffStat)}`).join("；");
   const failed = failedChecks(run);
   const coded = isBranchReview(run) ? "" : [change && `**改动**：${change}`, failed && `**检查没通过**：${failed}`, out.coderSummary && `**编码 Agent 的说明**：${truncate(out.coderSummary.trim(), 600)}`].filter(Boolean).join("\n");
-  // The plan as component blocks (docs/v2/interactive-ui.md): a table on the web and in the Feishu card, text elsewhere.
+  // The plan as component blocks (docs/v2/kernel/interactive-ui.md): a table on the web and in the Feishu card, text elsewhere.
   const blocks = new Map(reviewChecks(app).map((c) => [c.name, c.blocks]));
   const view: ViewComponent[] = [
     ...(coded ? [{ type: "markdown" as const, text: coded }] : []),

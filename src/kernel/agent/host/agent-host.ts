@@ -1,6 +1,6 @@
 /**
  * An agent host: a small process that owns one ACP agent's stdin and stdout, so the agent lives on
- * while omem restarts (docs/v2/restart-hold.md). omem talks ACP to the agent through it over a local
+ * while omem restarts (docs/v2/kernel/restart-hold.md). omem talks ACP to the agent through it over a local
  * socket (agents/hosted.ts). When omem goes away in the middle of a turn, the host keeps the agent
  * running: it records what the agent says during the turn, holds what the agent asks of omem (a
  * permission) and the tool calls it makes, and gives all of it to the omem that comes back. If none

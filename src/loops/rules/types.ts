@@ -2,7 +2,7 @@ import { COMMAND_TIMEOUT_SEC } from "../../core/util.ts";
 import { z } from "zod";
 
 /**
- * Rules: "when this happens, have this done". See docs/v2/rules.md.
+ * Rules: "when this happens, have this done". See docs/v2/loops/rules.md.
  *
  * Conditions are a small JSON language the host evaluates itself — what a rule "compiled to
  * code" means here. The model may write them from the owner's words; it never writes a program
@@ -193,7 +193,7 @@ export const actionSchema = z.discriminatedUnion("type", [
      */
     runAsFor: z.enum(["owner", "member"]).optional().transform((v) => (v === "member" ? v : undefined)),
     /**
-     * 快速通道 (rules/first-look.ts, docs/v2/first-look.md): `firstLook` runs the named `probes`, then a
+     * 快速通道 (rules/first-look.ts, docs/v2/loops/first-look.md): `firstLook` runs the named `probes`, then a
      * fast model, and this agent only when that asks to look deeper. `firstTo`: where the first look's
      * message goes (the chat, the owner's private chat, a card in the group only the owner sees);
      * unset, settings `firstLook.to`.

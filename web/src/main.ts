@@ -68,7 +68,7 @@ const routes: RouteRecordRaw[] = [
   view("/account", () => import("./modules/members/views/Account.vue")),
   // Logging in (src/auth): like a share link, shown without the app frame.
   view("/login", () => import("./modules/members/views/Login.vue")),
-  // `omem login <地址>` asks here (docs/v2/remote-clients.md); also without the app frame.
+  // `omem login <地址>` asks here (docs/v2/app/remote-clients.md); also without the app frame.
   view("/cli-login", () => import("./modules/members/views/CliLogin.vue")),
   // A read-only share link (no token, no app frame): App.vue renders it alone.
   view("/share/:token/:item?", () => import("./modules/share/views/Share.vue"), "/share"),

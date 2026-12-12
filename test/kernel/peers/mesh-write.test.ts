@@ -13,7 +13,7 @@ import { readyHome } from "../../helpers.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 
 /**
- * The owner's two devices (docs/v2/mesh.md §5): the server is the home of a space, the laptop keeps a
+ * The owner's two devices (docs/v2/kernel/mesh.md §5): the server is the home of a space, the laptop keeps a
  * synced mirror of it. What the laptop writes into the mirror is written on the home and comes back.
  */
 describe("a space has one home: writes into its mirror go there", async () => {

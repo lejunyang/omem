@@ -8,7 +8,7 @@ import { listFindings, refsVisible } from "./findings.ts";
 import { canonicalSubject, personIds, personKey, profileFacts, subjectName, type ProfileFact } from "./profiles.ts";
 
 /**
- * Who works on what (docs/v2/source-findings.md, 人和事对上): read from the shared facts and the
+ * Who works on what (docs/v2/context/source-findings.md, 人和事对上): read from the shared facts and the
  * findings, never written here. A person's `works_on` facts may point at the owner's item or work line
  * (profile_facts.item_id); findings name the people of each thing they record. Both are read as the
  * reader may see them (every cited source visible, in the run's spaces; the item readable), so a

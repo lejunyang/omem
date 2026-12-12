@@ -20,7 +20,7 @@ import UiSelect from "../../../../ui/UiSelect.vue";
 
 /**
  * 设置 → 安全 → 运行的沙箱 and 完全访问 (src/agents/own-run.ts `sandboxStatus`, own-sandbox.ts `runAccess`,
- * docs/v2/agent-accounts.md “本人的运行进沙箱”): whether the owner's runs on this machine go into a
+ * docs/v2/kernel/agent-accounts.md “本人的运行进沙箱”): whether the owner's runs on this machine go into a
  * sandbox (the home directory copy-on-write per identity, or read-only where this machine cannot, login files
  * hidden, other writes only to the listed places, commands
  * that need a login run by the executor outside it), which kinds of run go in, which directories are added

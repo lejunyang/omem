@@ -60,7 +60,7 @@ export type Ask = {
   answeredBy: string | null;
   /** The host acts on the answer (review and coding decisions); free text in the chat does not answer it. */
   handler: string | null;
-  /** A form and what to look at (docs/v2/interactive-ui.md). */
+  /** A form and what to look at (docs/v2/kernel/interactive-ui.md). */
   ui: AskUi | null;
   /** The form's checked answers. */
   value: Record<string, unknown> | null;

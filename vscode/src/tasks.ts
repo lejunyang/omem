@@ -4,7 +4,7 @@ import type { Current } from "./current";
 import { changeEntry, OPEN_ALL_UP_TO, type ChangedFile, type ChangedFiles } from "./changes";
 
 /**
- * A delegation driven by tasks (docs/v2/coding-loop.md) in the 修改项 view: where it stands and its
+ * A delegation driven by tasks (docs/v2/loops/coding/coding-loop.md) in the 修改项 view: where it stands and its
  * budget, the questions waiting for the owner, each task with where it came from and how its
  * verification went, and the checkpoints. A task's change, one checkpoint's step or everything since
  * the owner last looked opens in VS Code's multi-file diff, both sides read from omem (`omem-rev:`),

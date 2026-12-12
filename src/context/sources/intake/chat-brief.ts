@@ -9,7 +9,7 @@ import { chatFactLines, factText } from "../run-context.ts";
 import { getSource, ingestReadRanges, sourceLineCount } from "../store.ts";
 
 /**
- * What a run that is not 整理 is told about the chats it works from (docs/v2/source-findings.md,
+ * What a run that is not 整理 is told about the chats it works from (docs/v2/context/source-findings.md,
  * 第二期): the chat's profile and the findings 整理 already wrote, each with the lines it cites, and
  * which lines no finding covers. The run decides from these what it needs and reads only those lines
  * (`read_source`); the whole chat is read once, by 整理. Nothing here judges: lines no finding cites

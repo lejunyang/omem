@@ -1,5 +1,5 @@
 /**
- * A page snapshot as layers for omem's Figma plugin to draw (docs/v2/ui-design.md §9.3, “按原型生成
+ * A page snapshot as layers for omem's Figma plugin to draw (docs/v2/loops/ui-design.md §9.3, “按原型生成
  * 图层”). Pure: a `Probe` and the spec in, a `CanvasLayer` tree out.
  *
  * - a node recognized as a library component whose spec entry has a Figma key becomes an instance of

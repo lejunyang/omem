@@ -9,7 +9,7 @@ import { queueReturned, type MentionRunInput } from "./mentions.ts";
  * triage, after it, while a handling or a fast look was at it). The rule's run then tells the owner
  * what there is to tell — unless it fails or is cancelled, which would leave the owner with neither.
  * So when a rule's run ends that way, the messages this flow left to that rule come back to it and
- * are handled as if no rule had taken them (docs/v2/mentions.md “规则没做完”). Nothing is polled: the
+ * are handled as if no rule had taken them (docs/v2/loops/mentions.md “规则没做完”). Nothing is polled: the
  * check hangs on the run's own end (the `run` event every ended run sends), and reads what is already
  * recorded — the step aside (handled_messages `yield:mention`) and which event the run was for (its
  * input, or the firing that started it).

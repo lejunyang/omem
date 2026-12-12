@@ -1,7 +1,7 @@
 /**
  * 设置 → 设备 → 接别的设备派来的活（components/AcceptWorkSettings.vue）：`node.acceptWork` 是这台的档位，
  * `node.acceptWorkFrom` 按配对令牌的标识（`GET /api/peers` 的 paired[].id）单独设。服务端把 `node` 浅合并，
- * `acceptWorkFrom` 整份替换（docs/v2/mesh.md 4.6），所以改一个来源要交完整的映射，改全局档位不带它。
+ * `acceptWorkFrom` 整份替换（docs/v2/kernel/mesh.md 4.6），所以改一个来源要交完整的映射，改全局档位不带它。
  */
 export type AcceptWork = "off" | "read" | "write";
 export type SourceChoice = AcceptWork | "inherit";

@@ -1,6 +1,6 @@
 import type { Artifact } from "../../runs/components/RunArtifacts.vue";
 
-/** A study's ledger as the item page shows it (docs/v2/studies.md): directions, the trials run for them, and findings. */
+/** A study's ledger as the item page shows it (docs/v2/loops/studies.md): directions, the trials run for them, and findings. */
 export type TrialResult = "passed" | "failed" | "blocked" | "unclear";
 export type StudyTrial = {
   id: string; directionId: string; round: number; seq: number; object: string; check: string; env: string;

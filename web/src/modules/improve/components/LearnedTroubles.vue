@@ -7,7 +7,7 @@ import { toast } from "../../../store";
 import SetCard from "../../settings/components/SetCard.vue";
 
 /**
- * What omem learned from the agent's reports about failed commands (docs/v2/credentials.md “从报告里学”): one
+ * What omem learned from the agent's reports about failed commands (docs/v2/kernel/credentials.md “从报告里学”): one
  * credential plugin's examples under its card in 设置 → 插件 (`plugin`), or those of commands no plugin owns in
  * 设置 → 安全 (no `plugin`). One row each: the program and command, why it failed, the output it rests on (one
  * line, expandable), how often it was used; the owner may delete one. Nothing shows while there are none. With

@@ -13,7 +13,7 @@ import { listenRunInput } from "./listen-member.ts";
 import { pullFromTriage } from "./listen-triage.ts";
 
 /**
- * A 「关注」 with the fast path on (knob `firstLook`, docs/v2/first-look.md). Its messages still join the
+ * A 「关注」 with the fast path on (knob `firstLook`, docs/v2/loops/first-look.md). Its messages still join the
  * batch as before (lark-watch.ts routeWatchedMessages), and each also queues a first look that does not
  * wait for the batch window: messages of the same group arriving within LISTEN_MERGE_MS are looked at
  * together (one queued first look per 关注 and group takes the newcomers; one already running is not

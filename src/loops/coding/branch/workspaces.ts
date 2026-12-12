@@ -9,7 +9,7 @@ import { memberGitMount } from "../../../kernel/agent/git/member-git.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 
 /**
- * Workspaces for delegated coding (docs/v2/ide.md). A new worktree per delegation has no
+ * Workspaces for delegated coding (docs/v2/adapters/ide.md). A new worktree per delegation has no
  * dependencies installed, so omem keeps a few long-lived worktrees per repository under
  * `<data>/workspaces/<space>/<n>` and lends them to runs: made on first need, up to MAX_POOL, and
  * when all are taken an idle one (its run not running, clean, its HEAD on some branch) is taken

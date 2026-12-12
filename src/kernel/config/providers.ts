@@ -40,7 +40,7 @@ export function keyBackendsOf(pr: { kind: string; baseUrl?: string; anthropicUrl
 
 export const providersFields = {
   /**
-   * Models omem calls itself over HTTP, besides the agents (docs/v2/ai-models.md): API-key providers
+   * Models omem calls itself over HTTP, besides the agents (docs/v2/kernel/ai-models.md): API-key providers
    * (keys in secrets/ai-keys.json, never here) and what each category uses. A provider of kind openai
    * or anthropic can also run Codex / Claude Code with its key as separate backends (`backends`).
    */

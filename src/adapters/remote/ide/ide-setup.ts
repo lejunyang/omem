@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { compareVersions } from "./ide-locale.ts";
 
 /**
- * What omem puts into the web VS Code's server before serve-web starts (docs/v2/ide.md):
+ * What omem puts into the web VS Code's server before serve-web starts (docs/v2/adapters/ide.md):
  *
  * - the repo's own VS Code extension (`vscode/`), built from source and kept at the repo's version;
  * - settings the owner already has on this machine (Remote-SSH's machine settings, else the desktop

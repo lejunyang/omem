@@ -4,7 +4,7 @@ import { truncate } from "../../core/util.ts";
 import { checkSlug, deletePage, movePages, pageExists, readPage, writePage } from "../wiki/store.ts";
 
 /**
- * The owner's work state (docs/v2/work-state.md). Work goes on for days or weeks; the runs that
+ * The owner's work state (docs/v2/context/work-state.md). Work goes on for days or weeks; the runs that
  * decide what to tell the owner need more than “this hour”. The host gathers facts only — the chats
  * the owner spoke in, documents opened, coding, open items, meetings, what the owner asked omem —
  * and the role work-state writes them up each night as a Wiki page the owner can read and edit

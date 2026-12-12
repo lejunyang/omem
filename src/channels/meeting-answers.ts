@@ -5,7 +5,7 @@ import { HttpError, json, now, truncate } from "../core/util.ts";
 import { decidedBlocks, type CardBlock } from "../adapters/channels/lark/messages/lark-send.ts";
 
 /**
- * The bot speaking in a meeting (a meeting rule, docs/v2/rules.md “在会里回答和主动查”). Two ways in:
+ * The bot speaking in a meeting (a meeting rule, docs/v2/loops/rules.md “在会里回答和主动查”). Two ways in:
  *
  * - **Asked** (`answer`): a line in the meeting chat — or, with `answerSpoken`, a spoken sentence —
  *   that names one of omem's bots in the meeting or one of the rule's `answerNames` (“助理”). The

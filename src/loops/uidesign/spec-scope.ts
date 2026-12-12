@@ -1,5 +1,5 @@
 /**
- * Several design specs in one space (docs/v2/ui-design.md §4.2): the space setting `uidesign.specs`
+ * Several design specs in one space (docs/v2/loops/ui-design.md §4.2): the space setting `uidesign.specs`
  * names other specs for some folders or pages, beside the default `uidesign.spec`. This file is the
  * setting's format and how a place (a file, a page at a viewport width) is matched; which space's
  * setting applies and the specs themselves are in spec.ts. Nothing here reads files or the database.

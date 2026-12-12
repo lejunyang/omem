@@ -6,7 +6,7 @@ import { listPeers, nodeId, peerJson } from "./peers.ts";
 import { sharesFor, peerRead } from "./federation.ts";
 
 /**
- * Several omem working together (docs/v2/mesh.md): each node tells the others who it is and what it
+ * Several omem working together (docs/v2/kernel/mesh.md): each node tells the others who it is and what it
  * has — its assistants, the Agent profiles others may ask, the spaces it shares, the AI it lends —
  * and lets them ask one of its Agents a question. What a caller gets depends on who it is: one of the
  * owner's own devices (the owner's token) sees and may ask everything; another person's server (a

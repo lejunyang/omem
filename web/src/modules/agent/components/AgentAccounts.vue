@@ -11,7 +11,7 @@ import QuotaLoad from "./QuotaLoad.vue";
 import type { QuotaView } from "../lib/quota-load";
 
 /**
- * 我的 AI 账号 (docs/v2/agent-accounts.md): the backends a person can log in to with their own
+ * 我的 AI 账号 (docs/v2/kernel/agent-accounts.md): the backends a person can log in to with their own
  * account; their runs on them then use it. Each backend lists its own login and the login methods
  * plugins bring for it. Shown only where the machine can start the sandbox. Above them, the
  * credentials (components/CredentialList): a backend one of them supplies says so and is logged in

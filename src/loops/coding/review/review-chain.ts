@@ -28,7 +28,7 @@ export { askPlan, REVIEW_RETRY_DELAY_MS, setReviewRetryDelayForTests, conclusion
 export { peerReviewTask, acceptPeerSubmission, peerSubmitted } from "./external.ts";
 
 /**
- * One review round of a coding delegation (docs/v2/review.md §4): the planned checks run in their
+ * One review round of a coding delegation (docs/v2/loops/coding/review.md §4): the planned checks run in their
  * own sessions; with a lead, review-lead rules on the findings (merge, accept / reject), writes the
  * change request and names what to re-review; the host then queues the next coding round, or stops
  * and asks the owner (round limit, no convergence, a stalemate, a disagreement on the approach).

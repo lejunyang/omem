@@ -10,7 +10,7 @@ import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 
 /**
- * The data page's 知识用上了没有, from the search log (docs/v2/learning-loop.md, B): for pages, memories
+ * The data page's 知识用上了没有, from the search log (docs/v2/loops/learning-loop.md, B): for pages, memories
  * and data definitions how many exist, were returned by a search while answering, were opened and were
  * cited (`GET /api/insights/search-funnel`); those written over 14 days ago and never returned, each page
  * or memory with its 问法 a click away; and for the owner the searches after which nothing was opened,

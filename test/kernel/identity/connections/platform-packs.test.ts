@@ -16,7 +16,7 @@ import { htmlToMarkdown } from "../../../../src/context/sources/html.ts";
 import { testApp } from "../../../helpers.ts";
 
 /**
- * Platform packs (docs/v2/connectors.md): a platform's own features and scopes, readers that turn its
+ * Platform packs (docs/v2/adapters/connectors.md): a platform's own features and scopes, readers that turn its
  * things into Markdown sources, and watches kept in sync from where they stopped.
  */
 type Call = { url: string; method: string; body: string; headers: Headers };
@@ -50,7 +50,7 @@ describe("platform packs", async () => {
     // `projects:read` is deprecated at Figma: an app made today cannot be given it, and asking for it fails the whole authorization.
     expect(asked).toContain("folders:read");
     expect(asked).not.toContain("projects:read");
-    // Writing is only comments and dev resources, each its own feature (docs/v2/ui-design.md §9.2); never variables.
+    // Writing is only comments and dev resources, each its own feature (docs/v2/loops/ui-design.md §9.2); never variables.
     expect(asked.filter((s) => !s.endsWith(":read"))).toEqual(["file_comments:write", "file_dev_resources:write"]);
     // The owner is told which scopes to give the app on the platform's side.
     const fields = setAppConfig(app, "connect-figma", { clientId: "fid", clientSecret: "fsec" });

@@ -7,7 +7,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * How flows behave on their own (docs/v2/flows.md, docs/v2/studies.md): reading an item's chats and
+ * How flows behave on their own (docs/v2/loops/flows.md, docs/v2/loops/studies.md): reading an item's chats and
  * documents while its flow runs, offering to stop asking at a gate the owner keeps agreeing to, and
  * the places a study's trials may run in.
  */

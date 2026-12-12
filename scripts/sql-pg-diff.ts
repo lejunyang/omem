@@ -633,7 +633,7 @@ async function main(args:string[]) {
     if(jsonAt>=0){if(!args[jsonAt+1])throw new Error("--json 需要临时输出路径");writeFileSync(args[jsonAt+1],JSON.stringify({results,reads,tests,snapshots:manifests.length,durationMs:performance.now()-start,skipped:[...excludedTables(schema)]}),{mode:0o600});}
     const reportAt=args.indexOf("--report");
     if(reportAt>=0&&!args[reportAt+1])throw new Error("--report 需要输出路径");
-    writeFileSync(reportAt>=0?args[reportAt+1]:join(root,"docs/v2/sql-pg-diff-report.md"),renderDiffReport(results,tests,manifests.length,performance.now()-start,[...excludedTables(schema)]));
+    writeFileSync(reportAt>=0?args[reportAt+1]:join(root,"docs/v2/kernel/db/sql-pg-diff-report.md"),renderDiffReport(results,tests,manifests.length,performance.now()-start,[...excludedTables(schema)]));
     console.log(JSON.stringify({snapshots:manifests.length,reads:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,reads.filter(r=>r.category===c).length])),distinct:new Set(results.filter(r=>r.phase==='call'&&r.category!=='out-of-scope').map(r=>r.sql)).size,calls:results.filter(r=>r.phase==='call').length,tables:results.filter(r=>r.phase==='table').length,sequences:results.filter(r=>r.phase==='sequence').length,categories:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,results.filter(r=>r.category===c).length])),durationMs:performance.now()-start},null,2));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }

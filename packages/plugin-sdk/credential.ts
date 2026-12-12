@@ -1,5 +1,5 @@
 /**
- * Credentials (docs/v2/credentials.md, phase 1): one authorization per person that provides several
+ * Credentials (docs/v2/kernel/credentials.md, phase 1): one authorization per person that provides several
  * AI backends and command-line tools. Declared in `register(api)`:
  *
  *     api.credential({

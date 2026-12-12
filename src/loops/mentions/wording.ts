@@ -4,7 +4,7 @@ import { truncate, webLink } from "../../core/util.ts";
 import type { MentionInfo } from "./channel.ts";
 
 /**
- * How a 有人找你 reminder reads for the owner (docs/v2/mentions.md “提醒的样子”). The host puts the
+ * How a 有人找你 reminder reads for the owner (docs/v2/loops/mentions.md “提醒的样子”). The host puts the
  * title together: who, where, then the one-line point the handler handed in on its own (never the
  * first line of its answer, which carried drafts, separators and half a citation into titles). The
  * body is the handler's text, with what plainly is not for the owner taken out: a separator or a

@@ -460,12 +460,12 @@ async function main(args: string[]) {
   const recordAt = args.indexOf("--record");
   if (recordAt >= 0 && !args[recordAt + 1]) throw new Error("--record 需要录制文件路径");
   const report = await fullCheck(tools, root, args.includes("--jsonb"), recordAt >= 0 ? args[recordAt + 1] : undefined);
-  writeFileSync(join(root, "docs/v2/sql-pg-report.md"), renderReport(report));
+  writeFileSync(join(root, "docs/v2/kernel/db/sql-pg-report.md"), renderReport(report));
   if (report.recording) {
     const points = [...report.recording.coverage.points, ...report.recording.coverage.fragments].filter(p => !p.ids.length);
     const lines = ["# PostgreSQL 动态 SQL 待补录制", "", "由 node scripts/sql-pg-check.ts --record <文件> 生成。静态片段与动态调用可能属于同一执行链，分开计数。历史初始化由正式基线替代，其他点供补测试或手工核对。", "", "| 文件:行 | 函数 | 类型 | 骨架 |", "| --- | --- | --- | --- |"];
     for (const p of points) lines.push(`| ${p.entry.file}:${p.entry.line} | ${p.entry.function ?? ""} | ${p.entry.static ? "静态片段" : p.entry.origin === "migration" || p.entry.function === "openDb" ? "历史初始化" : "动态"} | ${escape(p.entry.sql).slice(0, 180)} |`);
-    writeFileSync(join(root, "docs/v2/sql-pg-uncovered.md"), lines.join("\n") + "\n");
+    writeFileSync(join(root, "docs/v2/kernel/db/sql-pg-uncovered.md"), lines.join("\n") + "\n");
   }
   const jsonAt = args.indexOf("--json"); if (jsonAt >= 0) { if (!args[jsonAt + 1]) throw new Error("--json 需要路径"); writeFileSync(args[jsonAt + 1], JSON.stringify(report, null, 2)); }
   console.log(JSON.stringify({ version: report.version, date: report.date, durationMs: report.durationMs, total: report.results.length, categories: Object.fromEntries(Object.keys(label).map(c => [c, report.results.filter(r => r.category === c).length])), recording: report.recording ? { dynamic: report.recording.coverage.points.length, covered: report.recording.coverage.points.filter(p => p.ids.length).length, additional: report.recording.results.length, categories: Object.fromEntries(Object.keys(label).map(c => [c, report.recording!.results.filter(r => r.category === c).length])) } : undefined, jsonb: report.jsonb ? { columns: report.jsonb.columns, before: report.jsonb.before, after: report.jsonb.after, gained: report.jsonb.gained, lost: report.jsonb.lost, schemaErrors: report.jsonb.schemaErrors } : undefined }, null, 2));

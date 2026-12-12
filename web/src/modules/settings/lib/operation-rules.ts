@@ -4,7 +4,7 @@ import { get } from "../../../api";
 export type SelectOption<T> = { value: T; label: string; hint?: string; group?: string };
 
 /**
- * The owner's operation rules (src/core/config.ts `operationRuleSchema`, docs/v2/command-gate.md) as the
+ * The owner's operation rules (src/core/config.ts `operationRuleSchema`, docs/v2/kernel/command-gate.md) as the
  * settings page shows them: types, how a rule reads in one line, and the choices of a rule's scope.
  */
 export type JsonPattern = { jsonPath: string; regex: string };

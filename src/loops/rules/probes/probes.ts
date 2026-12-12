@@ -8,7 +8,7 @@ import { execScript, runtimeCommand } from "../script.ts";
 import { PROBE_KEY } from "./probe-key.ts";
 
 /**
- * 预查库 (docs/v2/first-look.md): short read-only scripts the owner keeps by name — “查这个 UID 的账号状态”,
+ * 预查库 (docs/v2/loops/first-look.md): short read-only scripts the owner keeps by name — “查这个 UID 的账号状态”,
  * “看这个接口最近的报错数” — that run before an agent looks at a message, so the fast first look (and the
  * deeper run after it) starts with the facts in hand. Each probe has a name, one line on what it finds,
  * an optional regular expression (no match on the message: the probe is skipped; its groups go to the

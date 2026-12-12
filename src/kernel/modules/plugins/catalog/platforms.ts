@@ -11,7 +11,7 @@ import { deleteSource, findSourceByUri, upsertSource } from "../../../../context
 import type { PlatformDoc, PlatformReader, PlatformWatch, PluginPlatform } from "../types.ts";
 
 /**
- * Platform packs (docs/v2/connectors.md): plugins that give a connected platform its features (each with
+ * Platform packs (docs/v2/adapters/connectors.md): plugins that give a connected platform its features (each with
  * its scopes) and readers (one thing on the platform → a source). People keep things in sync with
  * watches: a reader and a target (a Figma project, a GitHub repository's issues), a space, and the
  * reader's position; the `platform-sync` schedule brings each watch up to date as the person who

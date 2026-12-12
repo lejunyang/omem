@@ -4,7 +4,7 @@ import { accessSync, constants } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 
 /**
- * Starting an agent for one user's own account (docs/v2/agent-accounts.md): inside bubblewrap,
+ * Starting an agent for one user's own account (docs/v2/kernel/agent-accounts.md): inside bubblewrap,
  * with the user's account folder as HOME. The system and the programs are visible read-only; the
  * service's own HOME, omem's data folder and /tmp are replaced by empty ones, so the agent (and every
  * command it runs) sees neither the owner's logins nor another user's account folder. Read-only again

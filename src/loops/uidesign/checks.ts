@@ -1,5 +1,5 @@
 /**
- * Interface checks kept as records (docs/v2/ui-design.md §8.5): one row per check — a source check of
+ * Interface checks kept as records (docs/v2/loops/ui-design.md §8.5): one row per check — a source check of
  * a coding task or a run (`uidesign_lint`), a page check of a probe (`uidesign_check`), later a
  * comparison against a baseline — and its findings beside it, each with a status people change in
  * batches (open / fixed / ignored, with a note).

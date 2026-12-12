@@ -48,7 +48,7 @@ async function loopbackProxy(upstream: string, headersFor: (req: IncomingMessage
 
 // Exercise the documented map over sockets with a loopback upstream and rewritten Host.
 function publicIngress(upstream: string) {
-  const doc = readFileSync(new URL("../../../../docs/v2/external-access.md", import.meta.url), "utf8");
+  const doc = readFileSync(new URL("../../../../docs/v2/kernel/external-access.md", import.meta.url), "utf8");
   const map = doc.split('$cloud_tools_allowed {')[1].split("}")[0];
   const allow = [...map.matchAll(/"~(.+)" 1;/g)].map(m => new RegExp(m[1]));
   return loopbackProxy(upstream, req => {

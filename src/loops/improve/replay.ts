@@ -36,7 +36,7 @@ export { AXIS_LABEL, VERDICT_LABEL, JUDGE_NOT_CHOSEN, judgeChoice, sameFamily, t
 export { type ReplayView, listReplays, replayStatus, replayModelEvidence, replayDigest, helpedCounts, replayDreamText, replayCoachText } from "./replay/views.ts";
 
 /**
- * Nightly replay (docs/v2/replay.md): a past question is answered again as of the time it was asked,
+ * Nightly replay (docs/v2/loops/replay.md): a past question is answered again as of the time it was asked,
  * twice — a baseline re-run with the profile and settings unchanged, and a variant that changes one
  * axis (how information gets in: retrieval, source levels, memories, the Wiki; or the model). Both
  * arms are ordinary runs that only read (replay-view.ts decides what they see); deterministic checks
@@ -367,7 +367,7 @@ function addEffect(app: App, replayId: string, e: { targetKind: string; targetId
 }
 
 /**
- * What a decided replay changes (docs/v2/replay.md §五). By themselves: memories that misled go back
+ * What a decided replay changes (docs/v2/loops/replay.md §五). By themselves: memories that misled go back
  * to review, memories that helped are counted, pages that misled get a wiki check, related spaces
  * become candidates for the dreamer. Source levels, rules and imports wait for the owner.
  */

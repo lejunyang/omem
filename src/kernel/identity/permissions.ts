@@ -7,7 +7,7 @@ import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now, slugify } from "../../core/util.ts";
 
 /**
- * Roles and permissions (docs/v2/multi-user.md, “角色与权限”). A permission is an action; global
+ * Roles and permissions (docs/v2/kernel/multi-user.md, “角色与权限”). A permission is an action; global
  * ones do not depend on a space, space ones apply to one space. Every user has one global role, and
  * one space role in each space they are a member of. A user may do P in space S when their global
  * role grants `P@*` (every space but other people's personal ones) or their role in S grants P. The

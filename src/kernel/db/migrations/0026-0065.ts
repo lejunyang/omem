@@ -23,7 +23,7 @@ export const v26To65: readonly string[] = [
    create table source_moves(id integer primary key autoincrement, source_id text not null, from_space text not null, to_space text not null, reason text not null, at text not null);`,
   `alter table archive_rules drop column priority;
    update archive_rules set body = json_remove(body, '$.priority');`,
-  // Structured code review (docs/v2/review.md): one row per check per round, findings under it.
+  // Structured code review (docs/v2/loops/coding/review.md): one row per check per round, findings under it.
   `create table reviews(id text primary key, code_run_id text not null references runs(id) on delete cascade, round integer not null default 1,
      check_name text not null, tier text, profile_id text, model text, effort text, verdict text not null, summary text not null default '',
      status text not null default 'done', created_at text not null);
@@ -305,7 +305,7 @@ export const v26To65: readonly string[] = [
   create table source_aliases (alias_id text primary key, source_id text not null, reason text not null, detail text not null default '{}', created_at text not null);
   create index source_aliases_target on source_aliases(source_id);
   `,
-  // Nightly replay (src/agents/replay.ts, docs/v2/replay.md): one past question answered again as of
+  // Nightly replay (src/agents/replay.ts, docs/v2/loops/replay.md): one past question answered again as of
   // its time, a baseline re-run against one variant that changes a single axis, deterministic checks,
   // a blind judge in both orders; what the result changes (memory re-review, suggestions) in replay_effects.
   `
@@ -495,7 +495,7 @@ export const v26To65: readonly string[] = [
   `alter table review_findings add column fixed_by text;`,
   // A finding's first wording after it was re-described (review-fix.ts reviseFinding).
   `alter table review_findings add column revised text;`,
-  // A delegation driven by tasks instead of rounds (docs/v2/coding-loop.md): each task has its own
+  // A delegation driven by tasks instead of rounds (docs/v2/loops/coding/coding-loop.md): each task has its own
   // commits and verification; checkpoints record the work branch after each round of coding.
   `create table code_tasks (
      id integer primary key autoincrement,
@@ -548,7 +548,7 @@ export const v26To65: readonly string[] = [
   `update code_tasks set state = 'assistant', origin = json_remove(origin, '$.blocked', '$.escalated')
      where state = 'owner' and json_extract(origin, '$.blocked') = 1 and json_extract(origin, '$.escalated') is null;
    update code_tasks set origin = json_remove(origin, '$.blocked', '$.escalated') where json_extract(origin, '$.blocked') is not null;`,
-  // Logging in (src/auth, docs/v2/multi-user.md): a person signs in with a provider (Feishu first) and
+  // Logging in (src/auth, docs/v2/kernel/multi-user.md): a person signs in with a provider (Feishu first) and
   // gets a session cookie. users: pending until the owner approves; identities: the login id (Feishu
   // union_id) and per-app aliases (open_ids, which differ per app). Sessions, OAuth states, invites and
   // one-time login links are this device's own.
@@ -631,7 +631,7 @@ export const v26To65: readonly string[] = [
    );
    alter table runs add column scope text;   -- JSON array of space ids, null: everything (the owner's)
    update space_members set role = 'manager' where role = 'owner';`,
-  // Several people capturing the same things (docs/v2/multi-user.md, “多用户采集与去重”): a source's
+  // Several people capturing the same things (docs/v2/kernel/multi-user.md, “多用户采集与去重”): a source's
   // platform identity (origin_key: lark:chat:<chat_id>, lark:doc:<document id>, …) so copies in different
   // spaces are known to be one thing; who else could see a source (source_viewers) when a capture found
   // it already in a space they read; and a message's line in each chat source it is part of — the same
@@ -659,7 +659,7 @@ export const v26To65: readonly string[] = [
    create index lark_message_lines_message on lark_message_lines(message_id);
    insert or ignore into lark_message_lines(source_id, message_id, line)
      select source_id, message_id, line from lark_messages where source_id is not null and line is not null and source_id in (select id from sources);`,
-  // Sharing with other omem servers (src/core/federation.ts, docs/v2/multi-user.md “多服务连接”): what
+  // Sharing with other omem servers (src/core/federation.ts, docs/v2/kernel/multi-user.md “多服务连接”): what
   // each server's service account may see (peer_shares), what changed per space for those who sync
   // (change_log, kept by triggers), and here the other servers' spaces subscribed to, with the ids
   // their sources, pages and memories have in this server's mirror spaces (peer_aliases).

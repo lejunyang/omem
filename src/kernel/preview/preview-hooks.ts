@@ -1,11 +1,11 @@
 import type { IncomingHttpHeaders } from "node:http";
 
 /**
- * Hooks of the preview port's forwarding (server/preview-open.ts, docs/v2/preview.md). Two kinds,
+ * Hooks of the preview port's forwarding (server/preview-open.ts, docs/v2/loops/coding/preview.md). Two kinds,
  * none registered by default:
  *
  * - **request**: before a request goes to the dev server, a hook may answer it itself (a mock of
- *   the forwarding layer, docs/v2/ui-design.md 6.1). The first hook that returns a reply wins; the
+ *   the forwarding layer, docs/v2/loops/ui-design.md 6.1). The first hook that returns a reply wins; the
  *   dev server never sees the request. HTTP only: WebSocket upgrades always go through.
  * - **html**: a page the dev server returns (GET, 200, `text/html`) gets each hook's snippet inserted
  *   right after `<head>` (an annotation script, ui-design.md 7). A compressed page (gzip, deflate, br)

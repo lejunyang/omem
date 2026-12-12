@@ -74,7 +74,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/me": "self",
   "GET /api/me/sessions/settings": "self",
   "PUT /api/me/sessions/settings": "self",
-  // Each person's own AI accounts (docs/v2/agent-accounts.md): the handlers act on the caller's own only.
+  // Each person's own AI accounts (docs/v2/kernel/agent-accounts.md): the handlers act on the caller's own only.
   "GET /api/me/agent-accounts": "self",
   "PUT /api/me/agent-accounts/settings": "self",
   "POST /api/me/agent-accounts/:backend/login": "self",
@@ -203,7 +203,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/review-options": cap("settings.assistant.view"),
   "GET /api/ide/cli": CODE,
   "GET /api/ide/open": CODE,
-  // Previews of a delegation's workspace (docs/v2/preview.md): the owner's commands and servers.
+  // Previews of a delegation's workspace (docs/v2/loops/coding/preview.md): the owner's commands and servers.
   "GET /api/runs/:id/previews": "owner",
   "GET /api/runs/:id/artifacts": RUN,
   "DELETE /api/runs/:id/artifacts/:artifact": cap("runs.operate", "run:p.id"),
@@ -245,7 +245,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/learn/goals": "owner",
   "POST /api/learn/generate": "owner",
   "GET /api/home": "owner",
-  // 预查库 (rules/probes.ts, docs/v2/first-look.md): names and what each finds for whoever reads rules; the code, changes and trial runs are the owner's.
+  // 预查库 (rules/probes.ts, docs/v2/loops/first-look.md): names and what each finds for whoever reads rules; the code, changes and trial runs are the owner's.
   "GET /api/probes": cap("rules.view"), "GET /api/probes/:name": "owner", "PUT /api/probes/:name": "owner", "DELETE /api/probes/:name": "owner",
   "POST /api/probes/try": "owner", "POST /api/probes/:name/try": "owner", "GET /api/first-look/options": cap("rules.view"),
   // Skill groups and the agents' own skill folders (agents/agent-skills.ts): the owner's machine.
@@ -292,7 +292,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   ),
 
   // 关注: the owner's own, and a member's own with 观察自己的群 (listen.own); the handlers keep each to theirs
-  // and let the owner read a member's (channels/listen-http.ts, docs/v2/team-work.md 第 3 节).
+  // and let the owner read a member's (channels/listen-http.ts, docs/v2/context/team-work.md 第 3 节).
   "GET /api/listen": "self",
   "GET /api/listen/chats": "self",
   "GET /api/listen/shared-lines": "self",
@@ -364,7 +364,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   ),
   "GET /api/desktop": cap("settings.channels.view"),
   "POST /api/desktop/install": g("desktop.control"),
-  // remote operation (docs/v2/remote.md): each person's own sessions and recordings
+  // remote operation (docs/v2/adapters/remote.md): each person's own sessions and recordings
   "GET /api/remote": "self",
   "GET /api/remote/grant-candidates": "self",
   "GET /api/remote/screens": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)

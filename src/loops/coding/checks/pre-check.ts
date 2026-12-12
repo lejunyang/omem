@@ -6,7 +6,7 @@ import { getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.t
 import { namedReviewAI } from "../review/review.ts";
 
 /**
- * The check before coding (docs/v2/pre-check.md). Before the first round of a new delegation codes,
+ * The check before coding (docs/v2/loops/coding/pre-check.md). Before the first round of a new delegation codes,
  * `business-analyst` looks at what the change will touch — callers, shared interfaces and types,
  * other pages on the same component or endpoint, related requirement points — and at what went wrong
  * there before (memories, case pages, past findings, the files' history: code_history), and hands
@@ -33,7 +33,7 @@ export const briefSchema = z.object({
   design: z.object({
     needed: z.boolean().describe("true：编码前要先写方案交本人确认"),
     why: z.string().max(400).describe("一句话：满足了哪一条，或为什么不用"),
-  }).optional().describe("要不要先写方案（docs/v2/coding-plan.md §3）：要改现有的分工或接口、有两种以上说得通且影响别的模块的做法、任务要求重构收敛统一，满足任一条就要"),
+  }).optional().describe("要不要先写方案（docs/v2/loops/coding/coding-plan.md §3）：要改现有的分工或接口、有两种以上说得通且影响别的模块的做法、任务要求重构收敛统一，满足任一条就要"),
 });
 export type Brief = z.infer<typeof briefSchema>;
 export type PreCheck = Brief & { at: string; by: { profile: string; model?: string; effort?: string } | null };

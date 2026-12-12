@@ -22,7 +22,7 @@ import {
   storePageContext
 } from "../shared/here/page-context";
 
-// 侧边栏顶部「这一页」的查询（设计在仓库 docs/v2/browser-extension.md 第六节）：
+// 侧边栏顶部「这一页」的查询（设计在仓库 docs/v2/adapters/browser-extension.md 第六节）：
 // - 只在侧边栏开着时查：侧边栏打开时经 PAGE_CONTEXT_PORT 连过来，带上窗口和连接；连接断了就是关了。
 // - 切到一个网页并停留 3 秒后查一次；快速翻过的标签页不查（计时器被下一次切换取消）。
 // - 同一个规范化地址 15 分钟内只查一次，结果存 chrome.storage.session（最多 200 个，浏览器关掉就清）。

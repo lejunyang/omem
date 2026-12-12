@@ -66,7 +66,7 @@ export const manifestSchema = z.object({
   services: z.array(serviceSchema).default([]),
   /** WebSockets to a service that the plugin's page may open (through the shell, as the owner). */
   streams: z.array(streamSchema).default([]),
-  /** Platforms its tools act on as the person using them (docs/v2/multi-user.md, “插件扩展”): the page says when one is not connected. */
+  /** Platforms its tools act on as the person using them (docs/v2/kernel/multi-user.md, “插件扩展”): the page says when one is not connected. */
   connectors: z.array(z.object({ provider: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/), features: z.array(z.string()).default([]) })).default([]),
   /**
    * What its code will do, shown before the owner trusts it (docs/v2/plugins.md, “第三方插件”): tools that
@@ -93,7 +93,7 @@ export const manifestSchema = z.object({
       connectors: z.array(z.string()).default([]),
       platforms: z.array(z.string()).default([]),
       authenticators: z.array(z.string()).default([]),
-      /** Backends it brings a login method for (`api.agentLogin`, docs/v2/agent-accounts.md §6): it writes credentials into members' account folders. */
+      /** Backends it brings a login method for (`api.agentLogin`, docs/v2/kernel/agent-accounts.md §6): it writes credentials into members' account folders. */
       credential: z.boolean().default(false),
       agentLogin: z.array(z.string()).default([]),
     })

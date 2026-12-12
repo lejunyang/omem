@@ -10,9 +10,9 @@ import { loginProvider } from "./providers.ts";
 import { isShareable } from "./shareable-providers.ts";
 
 /**
- * Sharing a connection with members (docs/v2/ui-design.md §9.2): the person who connected a platform
+ * Sharing a connection with members (docs/v2/loops/ui-design.md §9.2): the person who connected a platform
  * may let others use it, everyone or the members they list, the way a credential's holder lends it
- * (docs/v2/credentials.md, “出借设置”). Only for platforms whose pack says so (`shareable`, the Figma
+ * (docs/v2/kernel/credentials.md, “出借设置”). Only for platforms whose pack says so (`shareable`, the Figma
  * pack): a connection that can write as its owner elsewhere (Feishu) is never shared this way.
  *
  * A member who has not connected the platform gets a shared one through the plugin's

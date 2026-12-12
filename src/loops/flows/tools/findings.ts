@@ -15,7 +15,7 @@ import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
 import { CHAT_ASPECTS, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../context/sources/profiles.ts";
 
-// ------------------------------------------------------------------ 整理结果与画像 (docs/v2/source-findings.md)
+// ------------------------------------------------------------------ 整理结果与画像 (docs/v2/context/source-findings.md)
 
 const findingPerson = z.object({ id: z.string().trim().min(1).describe("飞书 open_id"), name: z.string().optional().describe("名字；宿主按 open_id 查得到就用查到的"), role: z.enum(PERSON_ROLES).describe("driver 推进的 / asker 提出的 / decider 拍板的 / helper 处理的") });
 

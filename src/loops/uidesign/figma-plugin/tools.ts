@@ -1,5 +1,5 @@
 /**
- * The assistant's tools on the caller's own Figma canvas (docs/v2/ui-design.md §9.3, group
+ * The assistant's tools on the caller's own Figma canvas (docs/v2/loops/ui-design.md §9.3, group
  * `figma-canvas`): they go through the Figma plugin the caller paired and has open (channel.ts), so
  * they live in the host and not in the Figma platform pack: only the host knows whose plugin is open.
  * Nobody reaches another person's canvas: a call always goes to the plugins of `ctx.userId`.

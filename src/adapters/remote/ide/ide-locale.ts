@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from "node:path";
 
 /**
- * The web VS Code's interface language (docs/v2/ide.md).
+ * The web VS Code's interface language (docs/v2/adapters/ide.md).
  *
  * VS Code's interface strings are one array indexed by position (`out/nls.messages.json`, keys in
  * `out/nls.keys.json`), different in every build. For a browser that is not in English, serve-web's

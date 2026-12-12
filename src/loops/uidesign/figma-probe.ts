@@ -1,5 +1,5 @@
 /**
- * A Figma node as a baseline (docs/v2/ui-design.md §8.4): the host reads one node with the caller's
+ * A Figma node as a baseline (docs/v2/loops/ui-design.md §8.4): the host reads one node with the caller's
  * Figma connection (their own, or one shared with them) and turns it into the same tree a page is read
  * into, with the built-in Figma plugin's own pure functions (plugins/figma/probe.ts). Used when
  * `uidesign_check` is given `baseline: "figma:<file>:<node>"`; the plugin's `figma_node` keeps the

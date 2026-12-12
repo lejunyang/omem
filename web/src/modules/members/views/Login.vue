@@ -7,7 +7,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import { promptDialog } from "../../../lib/dialog";
 
 /**
- * Logging in (src/auth, docs/v2/multi-user.md): the providers the owner turned on, an invite's note,
+ * Logging in (src/auth, docs/v2/kernel/multi-user.md): the providers the owner turned on, an invite's note,
  * and the two states between logging in and using omem — waiting for approval, and an account that
  * has to bind the primary provider first. Shown without the app frame.
  */

@@ -9,7 +9,7 @@ import { can, isOwner, spacesWith } from "./permissions.ts";
 import { authFetch } from "./connections/providers.ts";
 
 /**
- * Who may see a source beyond its space (docs/v2/multi-user.md, “材料级可见性”):
+ * Who may see a source beyond its space (docs/v2/kernel/multi-user.md, “材料级可见性”):
  *
  * - `restricted`: only the people recorded in source_viewers, the space's managers and the owner — a
  *   private chat put into a project space, say.

@@ -11,7 +11,7 @@ import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { baselineParserKey, baselineRef, baselineRefAsync, codeIndexConfig, codeIndexState, hasOrigin, hasOriginAsync, patchState, usesBaseline, usesBaselineAsync, workKeyOf } from "./code-baseline.ts";
 
 /**
- * Keeping repository spaces' code indexes current (docs/v2/code-index.md): fetch each repository
+ * Keeping repository spaces' code indexes current (docs/v2/context/code-index.md): fetch each repository
  * once (several spaces may be folders of one repository), sync a space only when its baseline moved
  * (or, for a space still read from its directory, when HEAD or the working tree changed), refresh
  * the work branches it follows, and let temporary overlays (branch and delegation indexes) expire.

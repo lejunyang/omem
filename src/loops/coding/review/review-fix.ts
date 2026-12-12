@@ -16,7 +16,7 @@ import { workOwner } from "../tasks/code-tasks.ts";
 import { OWNER } from "../../../core/users.ts";
 
 /**
- * What the owner does with a review's findings (docs/v2/review.md §6): each one is fixed now
+ * What the owner does with a review's findings (docs/v2/loops/coding/review.md §6): each one is fixed now
  * (`fix`), left for later (`later`), or not changed at all (`wontfix`, with the business reason).
  * Later reviews of the same work are told about the last two so they stop raising them, and a
  * `wontfix` reason is a decision on the item's timeline. A fix starts from the chosen findings plus

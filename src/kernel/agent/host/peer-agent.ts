@@ -68,7 +68,7 @@ export function peerToolNames(opts: { readOnly?: boolean } = {}) {
 
 export type PeerAgentScope = {
   /**
-   * Whose credential the call came with (docs/v2/remote-clients.md): the owner (a paired device, or
+   * Whose credential the call came with (docs/v2/app/remote-clients.md): the owner (a paired device, or
    * the owner's own token over `--url`) or someone else using `omem tool` / `omem mcp` remotely.
    */
   userId?: string;

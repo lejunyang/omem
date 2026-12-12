@@ -7,7 +7,7 @@ import type { TapeReplay } from "./evals/tape.ts";
 import type { LiveCommandCache } from "./evals/live-command.ts";
 
 /**
- * What a replay arm sees (agents/replay.ts, docs/v2/replay.md “回到当时”). The tools, the lessons in
+ * What a replay arm sees (agents/replay.ts, docs/v2/loops/replay.md “回到当时”). The tools, the lessons in
  * the instructions and passive recall read the library through it:
  *
  * - `asOf`: memories as they stood then (the supersede chain, nothing written later), sources that

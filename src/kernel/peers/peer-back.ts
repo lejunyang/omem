@@ -8,7 +8,7 @@ import { findPeer, listPeers, nodeId, savePeers, type Peer } from "./peers.ts";
 import { trustedLocal } from "../http/origin.ts";
 
 /**
- * Calling back (docs/v2/mesh.md §1.2): a device that can reach another one but cannot be reached
+ * Calling back (docs/v2/kernel/mesh.md §1.2): a device that can reach another one but cannot be reached
  * from it (a laptop behind NAT, a node only reachable `via` another) keeps a connection open to it,
  * and through it the other device calls this one like any paired device: `peer call`, `ask_agent`,
  * this one's ACP agents as a `peer` backend, its web pages.

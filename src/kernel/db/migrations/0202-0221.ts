@@ -141,7 +141,7 @@ export const v202To221: readonly string[] = [
    );
    create index conversation_sessions_session on conversation_sessions(agent_session);
    create index conversation_sessions_person on conversation_sessions(person);`,
-  // The evaluation set (src/evals, docs/v2/evals.md): questions kept as cases, each with a stable id,
+  // The evaluation set (src/evals, docs/v2/loops/evals.md): questions kept as cases, each with a stable id,
   // its frozen evidence and tool recordings under <home>/evals/<id>/; an evaluation runs a set of
   // cases under one or more configurations side by side and keeps each answer's score.
   `create table eval_cases (

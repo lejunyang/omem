@@ -262,7 +262,7 @@ export function buildCard(spec: CardSpec): Record<string, unknown> {
     else if ("image" in b) elements.push({ tag: "img", img_key: b.image, alt: plain(b.alt ?? "") });
     else if ("element" in b) elements.push(b.element);
     else if ("fields" in b)
-      // Pairs on the same light grey surface as metric tiles and callouts (docs/v2/lark-cards.md).
+      // Pairs on the same light grey surface as metric tiles and callouts (docs/v2/adapters/lark-cards.md).
       elements.push({
         tag: "column_set",
         flex_mode: "bisect",

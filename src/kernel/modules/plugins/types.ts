@@ -66,7 +66,7 @@ export type PluginContext = {
   /** Put a block in one of this user's sessions of this plugin without an agent turn (drawn from a question bank, say). */
   present(kind: string, data: unknown, conversationId: string): string;
   /**
-   * This user's connection to a platform (docs/v2/multi-user.md, “插件扩展”), or null when they have not
+   * This user's connection to a platform (docs/v2/kernel/multi-user.md, “插件扩展”), or null when they have not
    * connected it. `fetch` goes to the provider's `apiBase` only, with their token; the plugin never sees it.
    */
   connection(provider: string): Promise<PluginConnection | null>;
@@ -130,7 +130,7 @@ export type PlatformReader = {
   changes?(c: PluginConnection, id: string, cursor: string | null): Promise<{ items: { kind: string; id: string; cursor?: string }[]; cursor: string | null; gone?: { kind: string; id: string }[] }>;
 };
 /**
- * A platform pack (docs/v2/connectors.md): what a connected platform can do beyond its authorization.
+ * A platform pack (docs/v2/adapters/connectors.md): what a connected platform can do beyond its authorization.
  * `provider` is the connector it builds on (`connect-figma`); `features` replace the connector's, each
  * asking for its own scopes; readers turn the platform's things into sources and keep watches in sync.
  */
@@ -238,7 +238,7 @@ export type PluginTool<S extends z.ZodObject = z.ZodObject> = {
 };
 
 /**
- * What a tool call was refused for that the person can fix (docs/v2/connectors.md, “权限不够”):
+ * What a tool call was refused for that the person can fix (docs/v2/adapters/connectors.md, “权限不够”):
  * `features` / `scopes` of `provider` to authorize (the link opens the login page with them ticked,
  * and once the authorization comes back the conversation goes on by itself), or `link`: a page on the
  * platform itself for what authorizing again cannot fix (an organization that restricts the app).
@@ -268,11 +268,11 @@ export type PluginBlock<S extends z.ZodObject = z.ZodObject> = {
   presented?: (data: z.infer<S>, blockId: string) => string;
   /** In a slot (`api.slot`): what it shows there, read as the person looking, in the item's space; must pass `schema`. */
   load?: (ctx: PluginContext, slot: PluginSlotContext) => z.infer<S> | Promise<z.infer<S>>;
-  /** How omem's own pages draw it in a slot: display components (docs/v2/interactive-ui.md), no `page`. */
+  /** How omem's own pages draw it in a slot: display components (docs/v2/kernel/interactive-ui.md), no `page`. */
   view?: (data: z.infer<S>) => PluginSlotView;
 };
 
-/** Where a block can sit on omem's own pages (docs/v2/flows.md §8, “界面插槽”). */
+/** Where a block can sit on omem's own pages (docs/v2/loops/flows.md §8, “界面插槽”). */
 export type PluginSlotPlace = "item.panel" | "flow.stage" | "today";
 /**
  * When a slot shows; not for `today`. `object`: one of this plugin's object kinds — on `item.panel` linked
@@ -308,12 +308,12 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
   connector(def: PluginConnector): void;
   /**
    * Recognize a bearer credential omem did not issue (an organization's JWT) and say who it is
-   * (docs/v2/remote-clients.md §6). Its id must start with `<plugin id>-` and, for a plugin in the
+   * (docs/v2/app/remote-clients.md §6). Its id must start with `<plugin id>-` and, for a plugin in the
    * data directory, be declared in `permissions.authenticators`; only code trusted to run inside omem.
    */
   authenticator(def: import("../../identity/login/authenticators.ts").Authenticator): void;
   /**
-   * A way for members to log in to a backend with their own account (docs/v2/agent-accounts.md §6):
+   * A way for members to log in to a backend with their own account (docs/v2/kernel/agent-accounts.md §6):
    * `login` leads the person through signing in and writes the credentials where `ctx.env` points;
    * omem shows the link and code, keeps `ctx.secret` per person, calls `refresh` before `expiresAt` and
    * `logout` when they leave. A plugin in the data directory declares the backend in
@@ -322,7 +322,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
   agentLogin(def: import("../../agent/accounts/agent-logins.ts").AgentLoginDef): void;
   /**
    * One authorization per person that provides several AI backends and command-line tools
-   * (docs/v2/credentials.md): `login` leads the person through signing in, omem keeps the hold,
+   * (docs/v2/kernel/credentials.md): `login` leads the person through signing in, omem keeps the hold,
    * refreshes it before `expiresAt`, calls `provide` and mounts what `provides` declares. A plugin in
    * the data directory declares `permissions.credential: true`; only code trusted to run inside omem.
    */
