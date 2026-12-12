@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { MockInterface } from "../../../shared/mock-set";
-import { fromLabel, groupInterfaces, interfaceTitle, nextId, VARIANT_KIND_LABEL, variantKind, variantTag } from "../../../shared/mock-view";
+import type { MockInterface } from "../../../shared/mock/mock-set";
+import { fromLabel, groupInterfaces, interfaceTitle, nextId, VARIANT_KIND_LABEL, variantKind, variantTag } from "../../../shared/mock/panel/mock-view";
 import { confirmDialog } from "../../../shared/ui/dialog";
-import UiButton from "../../../shared/ui/UiButton.vue";
-import UiEmpty from "../../../shared/ui/UiEmpty.vue";
-import UiInput from "../../../shared/ui/UiInput.vue";
+import UiButton from "../../../shared/ui/controls/UiButton.vue";
+import UiEmpty from "../../../shared/ui/feedback/UiEmpty.vue";
+import UiInput from "../../../shared/ui/controls/UiInput.vue";
 import { type MockEditor, pathMatches, type RealResponse } from "../../use-mock-editor";
 import MockMatchEditor from "./MockMatchEditor.vue";
 import MockVariantEditor from "./MockVariantEditor.vue";

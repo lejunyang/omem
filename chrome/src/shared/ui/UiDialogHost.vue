@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { cancelTopDialog, closeDialog, dialogs } from "./dialog";
-import UiButton from "./UiButton.vue";
-import UiInput from "./UiInput.vue";
+import UiButton from "./controls/UiButton.vue";
+import UiInput from "./controls/UiInput.vue";
 
 // 画 confirmDialog / promptDialog（dialog.ts）。每个用 shared/ui 的页面放一个，放在最外层。
 // 只画最上面那个；打开时焦点进输入框或确定按钮，Tab 在框里转，Esc 和点遮罩是取消，关上后焦点还回去（dialog.ts）。

@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { MOCK_CHANGED, mockLibrary, type MockLibraryCommands } from "../shared/mock-messages";
-import { mockContentSchema } from "../shared/mock-set";
-import type { MockSetSummary } from "../shared/mock-sync-types";
-import { exportFileName, issueTarget, snapshotFromImport } from "../shared/mock-view";
+import { MOCK_CHANGED, mockLibrary, type MockLibraryCommands } from "../shared/mock/mock-messages";
+import { mockContentSchema } from "../shared/mock/mock-set";
+import type { MockSetSummary } from "../shared/mock/mock-sync-types";
+import { exportFileName, issueTarget, snapshotFromImport } from "../shared/mock/panel/mock-view";
 import { confirmDialog } from "../shared/ui/dialog";
-import UiBadge from "../shared/ui/UiBadge.vue";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiIcon from "../shared/ui/UiIcon.vue";
-import UiNotice from "../shared/ui/UiNotice.vue";
-import UiSelect from "../shared/ui/UiSelect.vue";
-import UiSkeleton from "../shared/ui/UiSkeleton.vue";
+import UiBadge from "../shared/ui/feedback/UiBadge.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiIcon from "../shared/ui/icons/UiIcon.vue";
+import UiNotice from "../shared/ui/feedback/UiNotice.vue";
+import UiSelect from "../shared/ui/controls/UiSelect.vue";
+import UiSkeleton from "../shared/ui/feedback/UiSkeleton.vue";
 import type { OmemContext } from "../sidepanel/use-omem";
 
 // 管理页「Mock 集」（稿子 admin-mocks）：本人能读到的全部集（omem 上的，和只在这台浏览器的本地集）。
 // 本地集能“存到 omem”（选空间）；每个集能导出成 JSON、删除；导入 JSON 先按同一份 schema 校验，通过了建成本地集。
-// 后台在 background/mock-library-service.ts（omem-mock:library），不跟着哪个标签页；编辑内容在 DevTools 的 omem 面板。
+// 后台在 background/mock/mock-library-service.ts（omem-mock:library），不跟着哪个标签页；编辑内容在 DevTools 的 omem 面板。
 
 const props = defineProps<{ omem: OmemContext }>();
 const rows = ref<MockSetSummary[]>([]);

@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { siteUsage } from "../shared/bridge-view";
-import { useBridgeState } from "../shared/use-bridge-state";
-import UiBadge from "../shared/ui/UiBadge.vue";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiInput from "../shared/ui/UiInput.vue";
-import UiNotice from "../shared/ui/UiNotice.vue";
+import { siteUsage } from "../shared/bridge/bridge-view";
+import { useBridgeState } from "../shared/bridge/use-bridge-state";
+import UiBadge from "../shared/ui/feedback/UiBadge.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiInput from "../shared/ui/controls/UiInput.vue";
+import UiNotice from "../shared/ui/feedback/UiNotice.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 import type { OmemContext } from "../sidepanel/use-omem";
 import HostListEditor from "./HostListEditor.vue";
 import type { AdminSettings } from "./use-admin-settings";
 
 // 管理页「允许助手使用的站点」（设计稿 admin-sites-*，方案 docs/v2/browser-extension.md 第四节「站点名单」「审的是写请求」「本人在不在场」）。
-// 名单就是功能的开关：空的时候后台不向 omem 登记、不领任务；加了站点就登记（background/bridge-service.ts）。
+// 名单就是功能的开关：空的时候后台不向 omem 登记、不领任务；加了站点就登记（background/bridge/bridge-service.ts）。
 // 这里照后台的状态说清楚现在是哪种（关着 / 已登记 / 连不上 omem），每个站点后面写最近用过几次（后台最近 50 条记录里的写请求判定）。
 // 第二张卡是这台浏览器：在 omem 里叫什么（可改，改了重新登记）、怎么算在场、在场也要问的写请求链到 omem 的操作规则。
 // 稿子里每个站点“能做什么”的下拉、“你不在时借这台浏览器的登录”开关、后台标签页上限都没有后台设置，这次不放。

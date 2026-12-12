@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { StatusFilter, TypeFilter } from "../../shared/network-filters";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiCountDot from "../../shared/ui/UiCountDot.vue";
-import UiExtraIcon from "../../shared/ui/UiExtraIcon.vue";
-import UiSegmented from "../../shared/ui/UiSegmented.vue";
-import UiSelect from "../../shared/ui/UiSelect.vue";
+import type { StatusFilter, TypeFilter } from "../../shared/network/network-filters";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiCountDot from "../../shared/ui/feedback/UiCountDot.vue";
+import UiExtraIcon from "../../shared/ui/icons/UiExtraIcon.vue";
+import UiSegmented from "../../shared/ui/controls/UiSegmented.vue";
+import UiSelect from "../../shared/ui/controls/UiSelect.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
 // 网络页的工具条（设计说明第 8 节那一行）：留 记录中、清空、筛选输入、筛选方案、类型、状态、保留日志；

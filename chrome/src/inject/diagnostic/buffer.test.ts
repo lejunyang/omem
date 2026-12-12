@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { installRuntimeBuffer } from "./buffer.ts";
-import { loadDiagnosticConsole, saveDiagnosticConsole, DIAGNOSTIC_CONSOLE_STORAGE_KEY } from "../../shared/diagnostic-console.ts";
+import { loadDiagnosticConsole, saveDiagnosticConsole, DIAGNOSTIC_CONSOLE_STORAGE_KEY } from "../../shared/diagnostics/diagnostic-console.ts";
 
 class SampleNode { nodeName = "BUTTON"; }
 class SampleError extends Event {

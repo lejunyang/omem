@@ -5,18 +5,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type Frame, type Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { UserStateMessage, UserStateMessageResponse } from "../src/shared/user-state-messages.ts";
+import type { UserStateMessage, UserStateMessageResponse } from "../src/shared/user-state/user-state-messages.ts";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY as activeKey,
   USER_STATE_PROFILE_STORAGE_KEY as profilesKey,
   createUserStateProfile,
   originsFromMatchPatterns,
   type UserStateProfile
-} from "../src/shared/user-state-profiles.ts";
+} from "../src/shared/user-state/user-state-profiles.ts";
 import { loginHost, startLoginSite } from "./fixtures/user-state-login.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 import { waitCondition as until } from "./wait-condition.ts";
-import type { LoginStateResult, LoginSwitchResult } from "../src/shared/user-state-settings.ts";
+import type { LoginStateResult, LoginSwitchResult } from "../src/shared/user-state/user-state-settings.ts";
 import { installDevtoolsStub, openExtensionPanel, showPanelPage } from "./panel-page.ts";
 
 type Scenario = "switch" | "tabs" | "restart" | "assistant" | "panel";

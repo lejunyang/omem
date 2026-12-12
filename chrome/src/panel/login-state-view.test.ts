@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createUserStateProfile } from "../shared/user-state-profiles";
+import { createUserStateProfile } from "../shared/user-state/user-state-profiles";
 import { groupProfilesBySite, savedOn, sitePatternFor, storedKeyRows } from "./login-state-view";
 
 const profile = (id: string, patterns: string[]) => createUserStateProfile({ id, name: id, matchPatterns: patterns, now: 1 });

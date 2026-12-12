@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { redactedBodyPaths } from "../src/remote/browser-bridge-redact.ts";
 import { redactBody } from "../src/remote/redact.ts";
-import { redactedBodyPaths as extensionPaths } from "../chrome/src/shared/bridge-redaction.ts";
-import { redactBody as extensionBody } from "../chrome/src/shared/recording.ts";
+import { redactedBodyPaths as extensionPaths } from "../chrome/src/shared/bridge/bridge-redaction.ts";
+import { redactBody as extensionBody } from "../chrome/src/shared/recording/recording.ts";
 
 it("宿主与扩展都保留字面对象键边界，点号、括号、引号和转义字符不会变成嵌套路径", () => {
   const keys = ["amount.secret", "amount[0].secret", 'amount."secret"', "amount\\secret", "amount secret", "凭据.secret"];

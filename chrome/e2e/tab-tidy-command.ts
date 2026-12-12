@@ -3,7 +3,7 @@ import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 import { waitCondition } from "./wait-condition.ts";
-import type { TabPlan, TabSnapshot, TabProposal, TabApplyResult, TabStash, ClosedTab } from "../src/shared/tab-tidy.ts";
+import type { TabPlan, TabSnapshot, TabProposal, TabApplyResult, TabStash, ClosedTab } from "../src/shared/tabs/tab-tidy.ts";
 
 /** 用扩展页面发 UI 消息，所有网页与 omem 都是本地假服务；不需要未交付的标签页界面。 */
 const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "late-title-encoded-stash" | "late-title-encoded-undo" | "late-title-active" | "windows" | "restore-window"], void> = async (ctx, scenario) => {

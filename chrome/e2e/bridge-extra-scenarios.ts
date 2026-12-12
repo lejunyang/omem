@@ -3,8 +3,8 @@ import { restartWorker } from "./watch-browser-commands.ts";
 import assert from "node:assert/strict";
 import type { BrowserContext, Page } from "playwright";
 import type { startBridgeFixture } from "./bridge-fixture.ts";
-import type { ActuatorStep, BrowserResult } from "../src/shared/bridge-protocol.ts";
-import type { BridgeReply } from "../src/shared/bridge-messages.ts";
+import type { ActuatorStep, BrowserResult } from "../src/shared/bridge/bridge-protocol.ts";
+import type { BridgeReply } from "../src/shared/bridge/bridge-messages.ts";
 
 type Fixture = Awaited<ReturnType<typeof startBridgeFixture>>;
 /** 登录接管与暂停都从扩展公开消息驱动，不直接调用后台实现。 */

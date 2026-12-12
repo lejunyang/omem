@@ -1,5 +1,5 @@
-import { DIAGNOSTIC_READY, DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_ON, DIAGNOSTIC_CONSOLE_OFF } from "../shared/diagnostic-console";
-import { DIAGNOSTIC_CONSOLE_CHANGED } from "../shared/diagnostic-messages";
+import { DIAGNOSTIC_READY, DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_ON, DIAGNOSTIC_CONSOLE_OFF } from "../shared/diagnostics/diagnostic-console";
+import { DIAGNOSTIC_CONSOLE_CHANGED } from "../shared/diagnostics/diagnostic-messages";
 
 declare global {
   interface Window { __omemDiagnosticBridge?: boolean }

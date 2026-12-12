@@ -1,7 +1,7 @@
 import { captureVisible } from "./capture-visible.ts";
-import { cropBox, MAX_CANVAS_SIDE, type PickRecord, pickTitle } from "../shared/pick";
-import { isPickMessageType, type PickCommitPayload, type PickMessage, type PickResponse, type PickStartMode } from "../shared/pick-messages";
-import { addPickRecord, broadcastPickChanged } from "../shared/pick-store";
+import { cropBox, MAX_CANVAS_SIDE, type PickRecord, pickTitle } from "../shared/pick/pick";
+import { isPickMessageType, type PickCommitPayload, type PickMessage, type PickResponse, type PickStartMode } from "../shared/pick/pick-messages";
+import { addPickRecord, broadcastPickChanged } from "../shared/pick/pick-store";
 
 // 「选择」（代码里叫 pick）的后台部分：注入页面界面、截图（captureVisibleTab 或 CDP）、裁剪 / 拼接、存进 IndexedDB。
 

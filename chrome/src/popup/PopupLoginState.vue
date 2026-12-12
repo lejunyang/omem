@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiExtraIcon from "../shared/ui/UiExtraIcon.vue";
-import UiNotice from "../shared/ui/UiNotice.vue";
-import UiSelect from "../shared/ui/UiSelect.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiExtraIcon from "../shared/ui/icons/UiExtraIcon.vue";
+import UiNotice from "../shared/ui/feedback/UiNotice.vue";
+import UiSelect from "../shared/ui/controls/UiSelect.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
-import { useUserStateContext } from "../shared/use-user-state-context";
-import { userStateProfileMatchesUrl } from "../shared/user-state-profiles";
+import { useUserStateContext } from "../shared/user-state/use-user-state-context";
+import { userStateProfileMatchesUrl } from "../shared/user-state/user-state-profiles";
 import type { PopupTab } from "./use-popup-page";
 
 // popup 的「登录态」一行：只切换和停用（设计说明第 10 节第 2 条：popup 不给“新建”）。档案的编辑在 DevTools 的「登录态」页。

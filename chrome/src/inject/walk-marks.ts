@@ -1,12 +1,12 @@
-// 走查清单在页面上的标记（侧边栏「选择」页的「走查」分段，sidepanel/use-walk.ts）：点一条问题，页面上把那个元素
+// 走查清单在页面上的标记（侧边栏「选择」页的「走查」分段，sidepanel/walk/use-walk.ts）：点一条问题，页面上把那个元素
 // 框出来、滚到看得见，下面一句话写是什么问题；清单里悬停时临时框一下（不滚动），移开回到点中的那条。
 // ISOLATED world 的内容脚本，用 overlay-kit 的 highlightElement（和「选择」、助手在操作的高亮同一种画法）：
 // 宿主是 omem-walk-marks，截图时藏（data-capture="hide"），录制和「选择」按 omem- 前缀认出来，点在上面不记、不选。
 //
 // 什么时候撤：页面上按 Esc；侧边栏关了——画的时候连一个 omem-walk-marks 端口到扩展页面（侧边栏的走查页在听），
 // 侧边栏关了端口就断，断了就撤（没有侧边栏在听时端口立刻断，标记也不会留下）。
-import { createOverlay, type FollowHandle, highlightElement, rectOf } from "./overlay-kit";
-import { locateProbeElement } from "./walk-locate";
+import { createOverlay, type FollowHandle, highlightElement, rectOf } from "./overlay/overlay-kit";
+import { locateProbeElement } from "./overlay/walk-locate";
 
 export const WALK_MARKS_PORT = "omem-walk-marks";
 

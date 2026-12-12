@@ -1,7 +1,7 @@
 import { getRequestContent } from "./devtools-api";
-import { clipBody, devtoolsType, redactHeaders, redactUrl, type RecordedRequest, wantsBody } from "../shared/recording";
-import { RECORD_CHANGED_MESSAGE, type RecordStateResponse } from "../shared/recording-messages";
-import type { DevtoolsRequest } from "../shared/network";
+import { clipBody, devtoolsType, redactHeaders, redactUrl, type RecordedRequest, wantsBody } from "../shared/recording/recording";
+import { RECORD_CHANGED_MESSAGE, type RecordStateResponse } from "../shared/recording/recording-messages";
+import type { DevtoolsRequest } from "../shared/network/network";
 
 // 录制时 DevTools 开着：把这个标签页完成的请求连同请求体、响应体送给后台，和 webRequest 记的合并。
 // 跑在 devtools_page（DevTools 一打开就加载，不用切到 omem 面板）。不用调试器：读的是 DevTools 自己的 HAR。
