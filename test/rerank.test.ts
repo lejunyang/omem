@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { passiveRecall } from "../src/memory/passive.ts";
-import { remember } from "../src/memory/store.ts";
+import { passiveRecall } from "../src/context/memory/passive.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
 import { rerankScores, rerankStatus, setRerankerForTests } from "../src/search/rerank.ts";
 import { search } from "../src/search/search.ts";

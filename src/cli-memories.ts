@@ -4,12 +4,12 @@ import { resolve } from "node:path";
 import { Command } from "commander";
 import { App } from "./core/app.ts";
 import { ensurePersonalSpace } from "./core/spaces.ts";
-import { listMemories, retract } from "./memory/store.ts";
-import { checkMemory, memoryQualityStats, recentRejections } from "./memory/quality.ts";
+import { listMemories, retract } from "./context/memory/store.ts";
+import { checkMemory, memoryQualityStats, recentRejections } from "./context/memory/quality.ts";
 import { omemHome } from "./core/config.ts";
 
 /**
- * Memory maintenance. The same write-time checks the tools apply (src/memory/quality.ts)
+ * Memory maintenance. The same write-time checks the tools apply (src/context/memory/quality.ts)
  * can be run over what is already stored; the hourly memory-review run handles the rest.
  */
 export const memoriesCommand = new Command("memories").description("查看、检查和清理记忆").option("--home <dir>", "数据目录（默认 ~/.omem）");

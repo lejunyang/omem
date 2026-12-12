@@ -10,7 +10,7 @@ import { ROLE_TOOLS, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 import { toolList } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { listRuns, runEvents } from "../src/agents/runs.ts";
-import { listMemories } from "../src/memory/store.ts";
+import { listMemories } from "../src/context/memory/store.ts";
 import { all } from "../src/core/db.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];

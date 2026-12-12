@@ -4,7 +4,7 @@ import { evaluationExecution } from "../agents/credential-execution.ts";
 import { credentialArgs, credentialCommand } from "../agents/credential-outcome.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit } from "../agents/operation-facts.ts";
 import { addRunEvent } from "../agents/runs.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { OWNER } from "../core/users.ts";
 import { now } from "../core/util.ts";
 import type { TapeLiveCall } from "./tape.ts";

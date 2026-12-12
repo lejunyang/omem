@@ -608,7 +608,7 @@ ${input.task}
   // The design (designs/work.ts): written and confirmed before a new delegation's first round codes,
   // when it is worth one; the round ends while it waits. Coding goes by an approved own design or
   // someone else's taken as the baseline; without one the coder hands in a change description.
-  const dw = await import("../designs/work.ts");
+  const dw = await import("../loops/designs/work.ts");
   if (!continueFrom && !retried && !ranBefore && !skipCoder && !gitOnly && !input.peerCoder && !input.branches && !input.syncResume) {
     const stage = await dw.designStage(app, { run, task: [`${input.task}${itemBrief}`, pre ? pc.preCheckText(pre, "design") : ""].filter(Boolean).join("\n\n"), spaces, cwd, signal: ctx.signal, event: ctx.event, pre });
     if (stage.wait) {

@@ -20,7 +20,7 @@ const PROVIDED: Record<string, { from: string; type?: boolean }> = {
   def: { from: "src/kernel/tools/registry.ts" },
   tools: { from: "src/kernel/tools/registry.ts" },
   Tool: { from: "src/kernel/tools/registry.ts", type: true },
-  ToolContext: { from: "src/agents/tools.ts", type: true },
+  ToolContext: { from: "src/kernel/tools/context.ts", type: true },
   space: { from: "src/kernel/tools/scope.ts" },
   canRead: { from: "src/kernel/tools/scope.ts" },
   inScope: { from: "src/kernel/tools/scope.ts" },

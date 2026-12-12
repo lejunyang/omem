@@ -7,7 +7,7 @@ import { upsertSource } from "../src/sources/store.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { savePeers } from "../src/core/peers.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { roleSourceText, saveRoleOverride } from "../src/agents/builtin-roles.ts";
 import { createProposal } from "../src/agents/proposals.ts";
 import { saveRole } from "../src/auth/permissions.ts";

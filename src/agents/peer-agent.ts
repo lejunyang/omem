@@ -7,7 +7,8 @@ import { trimTools } from "../auth/tools.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { ROLE_TOOLS, TOOL_GROUPS, WORK_BOARD_TOOLS } from "./tool-help.ts";
 import { addRunEvent, createRun, flushRunText, getRun, setRunOutput } from "./runs.ts";
-import { callTool, dropUnavailable, mcpTools, toolList, type ToolContext } from "./tools.ts";
+import { callTool, dropUnavailable, mcpTools, toolList } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 /**
  * An outside Agent working on this instance's data from another device: the Claude Code on a

@@ -10,7 +10,7 @@ import { actingFor } from "../rules/acting.ts";
 import { toolCommand } from "../core/tools.ts";
 import { egressSupport } from "./sandbox.ts";
 import { audit } from "../auth/permissions.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 export type HttpSource = NonNullable<Extract<OperationRule["match"], { kind: "http" }>["source"]>;
 export type Operation =

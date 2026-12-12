@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { listItems } from "../src/items/store.ts";
-import { listMemories } from "../src/memory/store.ts";
+import { listMemories } from "../src/context/memory/store.ts";
 import { importV1 } from "../src/migrate-v1.ts";
 import { listSources } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";

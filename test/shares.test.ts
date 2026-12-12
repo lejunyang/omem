@@ -4,7 +4,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { listShares, readShare, revokeShare } from "../src/core/shares.ts";
 import { resolveCardCitations, resolveCitations, resolveCitationsNow } from "../src/channels/citations.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { startServer } from "../src/server/http.ts";

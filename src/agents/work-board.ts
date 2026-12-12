@@ -295,7 +295,7 @@ async function pollPeer(app: App, p: Poll) {
     run(app.db,`update agent_work_tasks set status='running', attempts=json_set(attempts,'$[#-1].status','running','$[#-1].startedAt',?) where run_id=?`,result.startedAt,p.run_id);
   }
   if (!result.finishedAt) return;
-  const { collectPeerEvidence } = await import("../studies/remote.ts");
+  const { collectPeerEvidence } = await import("../loops/studies/remote.ts");
   const { taken, notes } = await collectPeerEvidence(app,p.run_id,p.device,result);
   if (!current(app,p) || now() >= p.deadline) { recordLate(app,p); return; }
   const answer = [result.error || result.answer,...taken.made.map(a => `[${a.name}](${a.url})`),...notes].filter(Boolean).join("\n");
@@ -307,7 +307,7 @@ async function pollPeer(app: App, p: Poll) {
 export async function pollBoardPeers(app: App) {
   // Checked before taking the write lock: this runs every 2 seconds and is nearly always empty.
   if (!one(app.db, "select 1 from board_peer_polls where next_at<=? limit 1", now())) return;
-  const { PEER_LOST_MS } = await import("../studies/remote.ts");
+  const { PEER_LOST_MS } = await import("../loops/studies/remote.ts");
   const batch = tx(app.db, () => {
     const due = all<Poll>(app.db,"select * from board_peer_polls where next_at<=? order by next_at limit 4",now());
     for (const p of due) run(app.db,"update board_peer_polls set next_at=? where run_id=?",new Date(Date.now()+60000).toISOString(),p.run_id);

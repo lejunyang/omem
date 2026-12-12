@@ -112,8 +112,8 @@ describe("coding an outside Agent on another device does itself", () => {
     expect(committed.patch).toContain("+++ b/lines.test.ts");
     expect(fileAt(app, worktreesOf(app, runId), "shop-api", "lines.test.ts", committed.to!)!.toString()).toBe("// shipped lines\n");
     // A design over a work with no tasks: a decision's change is its files' part of the whole change.
-    const { createDesign, getDesign, submitRevision } = await import("../src/designs/store.ts");
-    const { designDiff } = await import("../src/designs/changes.ts");
+    const { createDesign, getDesign, submitRevision } = await import("../src/loops/designs/store.ts");
+    const { designDiff } = await import("../src/loops/designs/changes.ts");
     const dsg = createDesign(app, { spaceId: "shop-api", title: "退款按行算", origin: "external", repos: ["shop-api"], workId: runId });
     submitRevision(app, dsg.id, { decisions: [{ kind: "change", title: "只退未发货的行", files: ["refund.ts"] }], outside: ["shop-api/lines.test.ts"] });
     const part = await designDiff(app, getDesign(app, dsg.id), "D1");

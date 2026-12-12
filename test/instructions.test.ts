@@ -3,7 +3,7 @@ import { helpText, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadRole, prepareRun, runRole, toolSections } from "../src/agents/runner.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import type { App } from "../src/core/app.ts";
 import { run as runSql } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";

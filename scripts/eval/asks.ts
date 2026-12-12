@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { App } from "../../src/core/app.ts";
 import { upsertSource } from "../../src/sources/store.ts";
 import { writePage, addPageAsks } from "../../src/wiki/store.ts";
-import { remember, addMemoryAsks } from "../../src/memory/store.ts";
+import { remember, addMemoryAsks } from "../../src/context/memory/store.ts";
 import { search } from "../../src/search/search.ts";
 
 type Fixture = { id: string; type: "page" | "memory"; title: string; text: string; asks: string[]; queries: string[] };

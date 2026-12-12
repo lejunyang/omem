@@ -35,7 +35,6 @@ const who = (req: { headers: Record<string, unknown> }) => String(req.headers["x
 registerUiDesignStatsRoutes(web, app, who);
 registerUiDesignCheckRoutes(web, app, who);
 
-const iso = (daysAgo: number, h = 0) => new Date(Date.now() - daysAgo * 86_400_000 - h * 3_600_000).toISOString();
 function brief(id: string, space: string, covered: string, overturned: boolean, leadMin: number | null, at: string) {
   run(app.db, `insert into uidesign_briefs(id,space_id,run_id,conversation_id,chat_id,asked_by,item_id,designer,requester,title,covered,pattern,decide,body,status,ask_id,overturned,decision,asked_at,lead_ms,created_at,updated_at,decided_at)
     values(?,?,null,null,null,'客服小周',null,'lin','owner',?,?,null,null,'{}','answered',null,?,null,null,?,?,?,null)`, id, space, id, covered, overturned ? 1 : 0, leadMin === null ? null : leadMin * 60_000, at, at);
@@ -57,6 +56,8 @@ describe("界面设计的统计", () => {
   });
 
   it("数简报、原型和检查；业务空间连同它的仓库算，时间段外和读不到的空间不算", async () => {
+    const base = Date.now();
+    const iso = (daysAgo: number, h = 0) => new Date(base - daysAgo * 86_400_000 - h * 3_600_000).toISOString();
     brief("b1", "shopbiz", "yes", false, 4, iso(1));
     brief("b2", "shopbiz", "yes", true, 10, iso(2));
     brief("b3", "shopweb", "choice", false, 30, iso(3));

@@ -27,7 +27,7 @@ import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { answerAsk, createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { askCard, viewCard } from "../src/channels/lark-asks.ts";
-import { designConfirmation } from "../src/designs/work.ts";
+import { designConfirmation } from "../src/loops/designs/work.ts";
 import { recordReview, type LeadResult } from "../src/agents/review.ts";
 import { askConfirm, askDone, reviewDigest } from "../src/agents/review-chain.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
@@ -38,7 +38,7 @@ import { reportSchema } from "../src/agents/supervisor-schema.ts";
 import { longTaskCard } from "../src/channels/long-task-card.ts";
 import { run } from "../src/core/db.ts";
 import { upsertItem } from "../src/items/store.ts";
-import type { Design } from "../src/designs/store.ts";
+import type { Design } from "../src/loops/designs/store.ts";
 
 type Card = Record<string, unknown>;
 

@@ -18,7 +18,7 @@ import { quickRoleAI } from "./quick-role-ai.ts";
 import { quietReason } from "./quiet.ts";
 import { renderMessages, threadTurn } from "./sessions.ts";
 import { threadMessages, type Thread, type ThreadMessage } from "./threads.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { bindPairReader, closePairRecord, deliverLateNotes, finishPairWork, openPairRecord, pairNotes, pairSummary, observePairRevision, type PairRecord } from "./pair-notes.ts";
 import { checkSummary, deliverCheckGaps, pairChecks } from "./pair-checks.ts";
 import { PAIR_LABELS, pairingLine } from "./pair-labels.ts";

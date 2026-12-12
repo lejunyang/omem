@@ -1,6 +1,6 @@
 /**
  * Designs as the web page shows them (docs/v2/coding-plan.md §2, §5, §6.4). The types and labels follow
- * src/designs/types.ts (the web cannot import src/): keep the two in step.
+ * src/loops/designs/types.ts (the web cannot import src/): keep the two in step.
  */
 export type DecisionKind = "add" | "change" | "remove" | "refactor";
 export type Table = { head: string[]; rows: string[][] };
@@ -71,7 +71,7 @@ export const STATUS_LABELS: Record<DesignStatus, string> = { drafting: "在写",
 export const STATUS_CLS: Record<DesignStatus, string> = { drafting: "", review: "accent", approved: "ok", assessed: "ok", recorded: "" };
 export const DONE_LABELS: Record<"yes" | "partly" | "no", { text: string; cls: string }> = { yes: { text: "做了", cls: "ok" }, partly: { text: "部分", cls: "warn" }, no: { text: "没做", cls: "danger" } };
 
-/** The fields of each kind in display order (src/designs/types.ts DECISION_FIELDS). */
+/** The fields of each kind in display order (src/loops/designs/types.ts DECISION_FIELDS). */
 export const DECISION_FIELDS: Record<DecisionKind, { key: string; label: string }[]> = {
   add: [
     { key: "entry", label: "入口" },

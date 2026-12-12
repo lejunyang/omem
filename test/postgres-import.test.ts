@@ -12,7 +12,7 @@ import { postgresDriver } from "../src/core/sql-driver/open.ts";
 import { POSTGRES_SEED, readSchemaState } from "../src/core/sql-driver/schema.ts";
 import { convertValue, foreignKeyOrder, importSqlite, ImportError, ImportStopped, INIT_SEED, jsonProblem, mentions, REPORT_FILE, sameValue, type ImportReport } from "../src/core/sql-driver/import-sqlite.ts";
 import { importText } from "../src/sources/import.ts";
-import { remember, getMemory } from "../src/memory/store.ts";
+import { remember, getMemory } from "../src/context/memory/store.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { queryText } from "../src/search/text-index.ts";
 import { queryTerms } from "../src/search/tokenize.ts";

@@ -9,7 +9,7 @@ import { upsertSource } from "../src/sources/store.ts";
 import { setVisibility, sourceVisible } from "../src/auth/visibility.ts";
 import * as authProviders from "../src/auth/providers.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { searchLatency, searchRun } from "../src/search/trace.ts";
 import { browserContext } from "../src/search/browser-context.ts";
 import { browserHostRanges, browserContentQuery, normalizeBrowserUrl } from "../src/search/browser-url.ts";

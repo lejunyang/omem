@@ -9,7 +9,7 @@ import { gateOperation, type Decision } from "./command-gate.ts";
 import { parsedBody } from "./http-gate.ts";
 import { currentRules, decide, digest, field, fingerprint, hostMatches, operationWho, ruleApplies, type Operation, type OperationWho } from "./operation-policy.ts";
 import { ownAddresses, privateAddress, type Destination, type Refusal } from "./egress-proxy.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 /** The built-in rule for private addresses no rule speaks for (docs/v2/command-gate.md). */
 export const PRIVATE_RULE = "内网地址需要显式放行";

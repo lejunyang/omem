@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
-import { reviewTask } from "../src/agents/profile-jobs.ts";
+import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { summarizeCheck } from "../src/channels/lark-bot-check.ts";
@@ -11,7 +11,7 @@ import { checkLarkApp, eventKeys, LARK_BOT_ADDONS } from "../src/channels/lark-s
 import { FEATURES } from "../src/auth/features.ts";
 import { onLarkSent, sendLark, setLarkBotClient } from "../src/channels/lark-send.ts";
 import { ownerReactions, reactionsBy } from "../src/channels/notify-gate.ts";
-import { shortcomings, shortcomingsText } from "../src/memory/gaps.ts";
+import { shortcomings, shortcomingsText } from "../src/context/memory/gaps.ts";
 import { testApp } from "./helpers.ts";
 
 /** A bot client: records posts; any other SDK call answers with an empty success. */

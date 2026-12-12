@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { runWrites } from "../src/agents/run-writes.ts";
 import { addRunEvent, createRun, getRun } from "../src/agents/runs.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { writeWorkFile } from "../src/sources/work.ts";
 import { testApp } from "./helpers.ts";
 

@@ -9,7 +9,7 @@ import { mergeLibrary } from "../src/core/pull.ts";
 import { upsertSource, deleteSource, purgeSource, purgeSources, reindexSource } from "../src/sources/store.ts";
 import { mergeSources } from "../src/sources/duplicates.ts";
 import { writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../src/wiki/store.ts";
-import { remember, updateMemoryText, replaceMemoryAsks, supersede, retract, reindexMemory } from "../src/memory/store.ts";
+import { remember, updateMemoryText, replaceMemoryAsks, supersede, retract, reindexMemory } from "../src/context/memory/store.ts";
 import { saveReqs, reindexReq } from "../src/items/requirements.ts";
 import { rebuildAsksIndexBatch } from "../src/search/asks-index.ts";
 import { search, type SearchOptions } from "../src/search/search.ts";
@@ -177,7 +177,7 @@ describe("TextIndex boundary", () => {
         expect(actual.map(({ id, score, rank }) => ({ id, score, rank }))).toEqual(original);
         expect(await queryText(app, "compatibility", c.kind, c.args)).toEqual(actual);
       }
-      const { similarMemories } = await import("../src/memory/quality.ts");
+      const { similarMemories } = await import("../src/context/memory/quality.ts");
       const neighbors = similarMemories(app, ["personal"], "退款 refundPayment ", "退款");
       expect(neighbors.length).toBeGreaterThan(0);
       expect(Object.keys(neighbors[0]).sort()).toEqual(["content", "id", "score", "space_id"]);

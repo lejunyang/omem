@@ -2,7 +2,7 @@ import type { OperationRule } from "../core/config.ts";
 import type { App } from "../core/app.ts";
 import { gateOperation, type Decision } from "./command-gate.ts";
 import { currentRules, digest, operationWho, ruleApplies } from "./operation-policy.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 /**
  * Where the HTTP operation rules are acted on (docs/v2/command-gate.md, “网页请求”): a browser session

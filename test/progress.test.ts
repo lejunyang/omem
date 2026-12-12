@@ -17,7 +17,7 @@ import { getRun } from "../src/agents/runs.ts";
 import { addTask, takeTasks, updateTask } from "../src/agents/code-tasks.ts";
 import { recordReview, findingSchema } from "../src/agents/review.ts";
 import { readBoard } from "../src/agents/work-board.ts";
-import { saveProposals, confirmDirection } from "../src/studies/store.ts";
+import { saveProposals, confirmDirection } from "../src/loops/studies/store.ts";
 
 const owner = { user: "owner" };
 const at = "2026-01-01T09:00:00.000Z";

@@ -1,0 +1,86 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { batches } from "../../scripts/restructure/batches.ts";
+import { expandMoves, moveModule } from "../../scripts/restructure/move-module.ts";
+
+const rules: [string, string][] = [
+  ["src/demo/", "src/loops/demo/"],
+  ["src/server/entry.ts", "src/loops/demo/http.ts"],
+  ["test/demo.test.ts", "test/loops/demo/demo.test.ts"],
+];
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "omem-move-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  function put(file: string, source: string) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), source);
+  }
+  const get = (file: string) => readFileSync(join(root, file), "utf8");
+  git("init", "-q");
+  put("src/demo/api.ts", 'import "../other.ts";');
+  put("src/demo/jobs/run.ts", 'import "../api.ts";');
+  put("src/server/entry.ts", 'export * from "../demo/api.ts";');
+  put("src/other.ts", 'import "./server/entry.ts";');
+  put("test/demo.test.ts", 'import "../src/demo/jobs/run.ts";');
+  put("test/esm.test.ts", 'const paths = ["./src/demo/api.ts", "src/other.ts"];');
+  put("scripts/sql-baseline.json", '{"src/demo/api.ts": 3}');
+  put("vscode/seed.mts", 'import "../src/demo/api.ts";');
+  put("web/src/Example.vue", '<script setup lang="ts">import "../../src/demo/api.ts";</script>');
+  git("add", ".");
+  return { root, git, put, get };
+}
+
+describe("按模块搬迁", () => {
+  it("在途分支合入后，已搬的源码和测试不能回到旧位置", () => {
+    const paths = execFileSync("git", ["ls-files", "-z", "src", "test"], { encoding: "utf8" });
+    const tracked = new Set(paths.split("\0"));
+    const moves = expandMoves(tracked, Object.values(batches).flat());
+    const pending = [...moves.keys()].filter(file => tracked.has(file));
+    expect(pending, "运行 node scripts/restructure/move-module.ts --all --dry 查看待搬迁文件").toEqual([]);
+  });
+
+  it("预览不写文件，执行用 git mv，并同步夹具、运行入口与清单，重跑只修新增引用", () => {
+    const { root, git, put, get } = fixture();
+    try {
+      const dry = moveModule(root, rules, true);
+      expect(dry.moves).toHaveLength(4);
+      expect(existsSync(join(root, "src/loops"))).toBe(false);
+      expect(get("src/other.ts")).toBe('import "./server/entry.ts";');
+      expect(moveModule(root, rules, false)).toEqual(dry);
+      expect(git("ls-files", "src/demo")).toBe("");
+      expect(get("src/loops/demo/http.ts")).toBe('export * from "./api.ts";');
+      expect(get("src/loops/demo/api.ts")).toBe('import "../../other.ts";');
+      expect(get("src/loops/demo/jobs/run.ts")).toBe('import "../api.ts";');
+      expect(get("test/loops/demo/demo.test.ts")).toBe('import "../../../src/loops/demo/jobs/run.ts";');
+      expect(get("src/other.ts")).toBe('import "./loops/demo/http.ts";');
+      expect(get("scripts/sql-baseline.json")).toBe('{"src/loops/demo/api.ts": 3}');
+      expect(get("test/esm.test.ts")).toContain('"./src/loops/demo/api.ts"');
+      expect(get("vscode/seed.mts")).toContain('"../src/loops/demo/api.ts"');
+      expect(get("web/src/Example.vue")).toContain('"../../src/loops/demo/api.ts"');
+      expect(moveModule(root, rules, false)).toEqual({ moves: [], edits: [] });
+      put("src/new.ts", 'import "./demo/api.ts"; import "./server/entry.ts";');
+      git("add", "src/new.ts");
+      expect(moveModule(root, rules, false)).toEqual({ moves: [], edits: ["src/new.ts"] });
+      expect(get("src/new.ts")).toBe('import "./loops/demo/api.ts"; import "./loops/demo/http.ts";');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it("在第一处写入前拒绝覆盖已有文件，包括未跟踪的文件", () => {
+    const { root, put, get } = fixture();
+    try {
+      put("test/loops/demo/demo.test.ts", "existing");
+      expect(() => moveModule(root, rules, false)).toThrow("目标已存在");
+      expect(get("test/loops/demo/demo.test.ts")).toBe("existing");
+      expect(get("src/demo/api.ts")).toBe('import "../other.ts";');
+      expect(get("src/other.ts")).toBe('import "./server/entry.ts";');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it("拒绝清单路径冲突和越界", () => {
+    expect(() => expandMoves(new Set(["src/demo/api.ts", "src/loops/demo/api.ts"]), rules)).toThrow("目标已存在");
+    expect(() => expandMoves(new Set(["src/demo/http.ts", "src/server/entry.ts"]), rules)).toThrow("重复");
+    expect(() => expandMoves(new Set(), [["src/demo/", "src/../../outside/"]])).toThrow("无效路径");
+  });
+});

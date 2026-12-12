@@ -10,7 +10,7 @@ import { closeDesktopExecutor } from "./desktop-executor.ts";
 import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
 import { scopeText } from "../uidesign/spec.ts";
-import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
+import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool } from "../remote/browser-tools.ts";
 import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
 import { submitTabPlanTool } from "../remote/browser-tabs-plan.ts";
 import { loginProposeTool, loginStateTool, loginSwitchTool } from "../remote/browser-login-tools.ts";
@@ -49,13 +49,14 @@ import { longTaskText } from "./supervisor-command.ts";
 import { changeLongTask, getLongTask, longTaskInThread, startLongTask, startLongTaskSchema } from "./long-tasks.ts";
 import { executionArgs, executionSchema, validateExecution, type Execution } from "./execution.ts";
 import { briefSchema } from "./pre-check.ts";
-import { designBodySchema } from "../designs/types.ts";
+import { designBodySchema } from "../loops/designs/types.ts";
 import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts";
-/** Kept in step with ui-pages.ts PAGE_MAX (imported lazily there). */
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { def, tools, type Tool } from "../kernel/tools/registry.ts";
 import { canRead, codeSpace, inScope, runThread, space, writeSpace } from "../kernel/tools/scope.ts";
 // Tools that live with their module register themselves on import (docs/v2/restructure.md §4).
 import "../app/module-code.ts";
+/** Kept in step with ui-pages.ts PAGE_MAX (imported lazily there). */
 const PAGE_MAX_CHARS = 300_000;
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -71,7 +72,7 @@ import { createSpace, findSpace, kindLabel, listSpaces, relatedIds, relatedSpace
 import { cloneRepository, initRepository, remoteKeys, repositoryRoot, sameRepository } from "../core/repositories.ts";
 import { accessibleSpaces, activeUser, identityOwner, findUser, larkOpenIdOf, requireMembershipSpace, OWNER, canWrite, nameForOthers, personalSpaceId, scopeFor, userName, wordingForOthers } from "../core/users.ts";
 import type { ResolvedInvite } from "../channels/lark-invite.ts";
-import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
+import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../loops/studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
 import { memberToolAccess, trimTools } from "../auth/tools.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
@@ -89,8 +90,8 @@ import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireRea
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp, sameJson } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
-import { createCard } from "../learn/cards.ts";
-import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
+import { createCard } from "../loops/learn/cards.ts";
+import { getGoal, goalSummary, listGoals, upsertGoal } from "../loops/learn/goals.ts";
 import { inAnsweredChat, validateItemRefs } from "../items/evidence.ts";
 import { readerAccess, readerAccessNow, readerChats, readerConversation, readerSeesLines, readerSources } from "../auth/chat-readers.ts";
 import { currentFinding, FINDING_KINDS, findingChain, listFindings, noteLocalRead, PERSON_ROLES, recordFinding, requireReadBefore, reviseFinding, type Finding, type ReadRange, type Writer as FindingWriter } from "../sources/findings.ts";
@@ -101,9 +102,9 @@ import { ancestorIds, MAX_DEPTH } from "../items/tree.ts";
 import { ITEM_KINDS, listItems, upsertItem, getItem, itemEvents, findItem, addItemEvent } from "../items/store.ts";
 import { lineStateSchema, NEXT_KINDS, proposeSchema } from "../items/line-schemas.ts";
 import { metricViewSchema } from "../data/metrics.ts";
-import { getMemory, listMemories, memoryHistory, remember, retract, supersede, type MemoryKind } from "../memory/store.ts";
-import { ensureFolder, folderProblems, folderTreeText, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../memory/folders.ts";
-import { checkMemory, formatProblems, logRejection, markReviewed, similarMemories, type MemoryProblem } from "../memory/quality.ts";
+import { getMemory, listMemories, memoryHistory, remember, retract, supersede, type MemoryKind } from "../context/memory/store.ts";
+import { ensureFolder, folderProblems, folderTreeText, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../context/memory/folders.ts";
+import { checkMemory, formatProblems, logRejection, markReviewed, similarMemories, type MemoryProblem } from "../context/memory/quality.ts";
 import { defaultBaseRef, fetchBranchAsync, git, listBranches, resolveRef } from "../core/git.ts";
 import { embeddingSpaces } from "../search/embeddings.ts";
 import { recordReadMessages } from "../core/message-origins.ts";
@@ -129,8 +130,8 @@ import { say, sayAllowed, takeSayNudge } from "./say.ts";
 import { abortBranchSyncForBlock, assertBranchSyncIdle, checkSyncBranch, normalizeBranchSync, queueBranchSync, syncBranchTool, takeBranchSyncSteering, type BranchSync } from "./code-round-sync.ts";
 import { afterToolCall, isBackgroundNotification, ownerNews, preSendCheck } from "./awareness.ts";
 import { homeOf, moveHome, replyAnchor } from "./home.ts";
-import { findPersonalSkill, listPersonalSkills, mayOwnSkills, readPersonalSkillFile, savePersonalSkill } from "./personal-skills.ts";
-import { notePersonalSkillRead } from "./skill-promote.ts";
+import { findPersonalSkill, listPersonalSkills, mayOwnSkills, readPersonalSkillFile, savePersonalSkill } from "../context/skills/personal-skills.ts";
+import { notePersonalSkillRead } from "../context/skills/skill-promote.ts";
 import { findAgentSpec, findSkill, listAgentSpecs, listSkills, readSkillFile, skillsOutsideScope, skillUsable, readAgentSpec, readSkill, saveAgentSpec, saveSkill, skillEditedByOwner, skillHeld } from "./specs.ts";
 import { delegatableRole, isBuiltinRole, listRoleStates, updateRoleMeta } from "./builtin-roles.ts";
 import { describeThread, findThread, getThread, handedReportAgent, listThreads, threadMessages, updateThread } from "./threads.ts";
@@ -144,91 +145,12 @@ import { assignedInput, assignedToolInput, syncAssigned } from "../items/assigne
 import { CODE_STARTERS, WORK_BOARD_TOOLS, WEB_TOOL_NAMES, helpText, MERGED_TOOLS, metaSchemas, ROLE_TOOLS, TOOL_GROUPS, splitDirect } from "./tool-help.ts";
 import { pluginStore } from "../plugins/store.ts";
 import { docEditDecision, docPreview, wikiWriteDecision, WIKI_WRITE_OPERATIONS, type DocEditScope, type WikiWriteOperation, type WikiWriteScope, type WikiWriteTarget } from "../channels/lark-doc-approval.ts";
-import { asOfContent, cached, filterHits, memoryWhere, sourceHidden, sourceRows, TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "./replay-view.ts";
+import { asOfContent, cached, filterHits, memoryWhere, sourceHidden, sourceRows, TIME_CUT_KINDS, visibleLines, visibleMemories } from "./replay-view.ts";
 import { isTaped, LIVE_TOOLS, recordTool } from "../evals/tape.ts";
 import { reportSchema as supervisorReportSchema } from "./supervisor-schema.ts";
 import type { SearchOptions } from "../search/search.ts";
 
-export type ToolContext = {
-  browser?: BrowserOrigin;
-  /** The request came from a sandbox with no access to this host's files. */
-  via?: "cloud-http";
-  /** The token this context was looked up by: a tool that runs a protected command for the agent (run_protected_command) runs it as this run, through the command gate. */
-  token?: string;
-  /** Host-only identity of the ACP prompt currently using this token and the command wrappers. */
-  commandTurn?: string;
-  /**
-   * The token's commands run in prompts (an ACP session with the command gate): a declared command with no
-   * `commandTurn` then comes from the backend itself between turns (a CLI checking its plugin sources at start).
-   */
-  commandTurns?: boolean;
-  /** Account whose HOME the local process sees. Defaults to the machine login. */
-  commandHomeUser?: string | null;
-  commandSandbox?: import("./command-executor.ts").CommandSandbox;
-  /** Host-selected directory for browsers opened locally by this run. */
-  browserProfilesRoot?: string;
-  app: App;
-  itemStepOperation?: { id: string; recheck: boolean };
-  runId: string | null;
-  /** Default space for tools that take an optional `space`. */
-  spaceId: string;
-  /** Spaces the caller may read; null = all. */
-  spaces: string[] | null;
-  /** Selected material spaces at the start of a plugin turn, for source tools only. */
-  sourceSpaces?: string[];
-  /** Spaces the caller may write, when narrower than `spaces` (related spaces are read-only). */
-  writable?: string[];
-  /** Cross-device board writes include memories, pages and items only. */
-  boardAccess?: "read" | "write";
-  /** A task received from a peer. Its tool token owns the authorized chat continuations. */
-  incomingWork?: { chatPages: Map<string, string> };
-  /** Skills explicitly assigned to the actor of a cross-device board run. */
-  profileSkills?: string[];
-  /** Item discovery only; never grants ordinary read or write tool access. */
-  itemDiscoverySpaces?: string[] | null;
-  tools: Set<string> | null;
-  actor: "agent" | "user";
-  /** Whose run this is; defaults to the owner. Items, preferences and cards are per user. */
-  userId?: string;
-  /** Feishu chats this run may post into through the bot; null = any, [] or absent = none. */
-  larkChats?: string[] | null;
-  /** Provenance of what the model produced. */
-  agentProfile?: string;
-  model?: string | null;
-  effort?: string | null;
-  /** Posts become drafts the owner approves before they are sent. */
-  larkDraft?: boolean;
-  /** Posts go out as this one of lark.bots (its conversations); the main bot otherwise. */
-  larkBot?: string;
-  /** Feishu messages may buzz people (urgent) / go to some members only (private): rules that allow it, the owner's own runs. */
-  larkPowers?: { urgent: boolean; private: boolean };
-  /** This call was approved by the owner (a held call running after the OK): do not hold it again. */
-  approved?: boolean;
-  /** Who answered that approval (set by the approval executor only). */
-  approvedBy?: string;
-  /** Feishu user for this call, saved with the approval so replay uses the same identity. */
-  larkUserId?: string;
-  /** A document approval by the member whose identity this rule is using. */
-  larkApproved?: boolean;
-  /** Single-invocation rule approval. A tool can still require its own confirmation. */
-  operationGrant?: { key: string; expiresAt: number; approver: string; resolved?: { from: unknown; target: string } };
-  /** A person pressed an object's action button on this item's page (src/flows/object-actions.ts): the call is about that item and object. */
-  objectAction?: { item: string; object: string };
-  /** Built-in role of the run (ingest, dreamer…); background roles must cite sources for memories. */
-  role?: string;
-  /** Agent spec running, if any: its experience/preference memories are its own. */
-  spec?: string;
-  /** A review check running under another name than its role or spec (a second look, `<check>@复看`). */
-  check?: string;
-  /** Comparison run: writes are recorded for grading, never applied. */
-  shadow?: { parentRunId: string | null };
-  /** The plugin whose agent is running (docs/v2/plugins.md): plugin_query / plugin_put work on its records. */
-  plugin?: string;
-  /** A replay arm: what it may see as of the question's time (agents/replay-view.ts). */
-  view?: RunView;
-  /** An outside Agent on a paired device (peer-agent.ts): review_branch makes it the reviewer. */
-  peer?: { caller: string; session: string };
-};
+export type { ToolContext };
 
 /**
  * The profile a run learns as: its agent spec, or its built-in role (the reviewer, the coder…).
@@ -708,7 +630,7 @@ def({
     const found = hits.flatMap((h) => (h.type === "memory" ? [h.id] : []));
     if (found.length && !ctx.view)
       try {
-        const { recordRecalls } = await import("../memory/recall-stats.ts");
+        const { recordRecalls } = await import("../context/memory/recall-stats.ts");
         recordRecalls(ctx.app, found, { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
       } catch { /* accounting only */ }
     // A memory's citations as they read now (sources/cite-anchors.ts), as recall gives them; a replay arm reads them as they stood.
@@ -1163,7 +1085,7 @@ def({
     after: z.string().optional().describe("等这个整理任务做完再开始（如先分级、再精读同一批材料）"),
   }),
   handler: async (ctx, a) => {
-    const d = await import("./digest.ts");
+    const d = await import("../context/memory/digest.ts");
     if (a.action === "status") return d.digestStatusText(ctx.app, a.job_id ? [d.getDigestJob(ctx.app, a.job_id)] : d.listDigestJobs(ctx.app).filter((j) => !ctx.spaces || ctx.spaces.includes(j.spaceId)));
     if (a.action !== "start") {
       if (!a.job_id) throw new HttpError(400, "缺 job_id");
@@ -1840,8 +1762,8 @@ def({
   description: "列出技能（可复用的做法：步骤、格式、检查清单）。分组里的技能只列分组，group=分组名 列出这一组的技能、用途和是否启用。",
   schema: z.object({ include_drafts: z.boolean().optional(), group: z.string().optional().describe("列出这一组的全部技能（含停用的）") }),
   handler: async (ctx, a) => {
-    const { loadSkillGroups, skillEnabled } = await import("./skill-groups.ts");
-    const { listSkillGroups, readSkillGroup } = await import("./agent-skills.ts");
+    const { loadSkillGroups, skillEnabled } = await import("../context/skills/skill-groups.ts");
+    const { listSkillGroups, readSkillGroup } = await import("../context/skills/agent-skills.ts");
     const hidden = hiddenSkills(ctx);
     const state = loadSkillGroups(ctx.app, hidden);
     if (a.group) {
@@ -1865,8 +1787,8 @@ def({
     const hidden = hiddenSkills(ctx);
     if (hidden?.has(a.name)) throw new HttpError(404, `没有名为 ${a.name} 的技能`);
     if (!findSkill(ctx.app, a.name)) {
-      const { loadSkillGroups } = await import("./skill-groups.ts");
-      const { groupHub } = await import("./agent-skills.ts");
+      const { loadSkillGroups } = await import("../context/skills/skill-groups.ts");
+      const { groupHub } = await import("../context/skills/agent-skills.ts");
       const hub = groupHub(ctx.app, a.name, loadSkillGroups(ctx.app, hidden));
       if (hub) {
         const text = hub.files[a.file ?? "SKILL.md"];
@@ -1902,7 +1824,7 @@ def({
     groups: z.array(z.object({ id: z.string(), title: z.string().optional(), description: z.string().optional(), enabled: z.boolean().optional() })).max(50).optional(),
   }),
   handler: async (ctx, a) => {
-    const { organizeSkills } = await import("./agent-skills.ts");
+    const { organizeSkills } = await import("../context/skills/agent-skills.ts");
     const target = { kind: "skill-groups", id: "skill-groups" } as const;
     const before = beforeBehavior(ctx, target);
     const r = organizeSkills(ctx.app, { skills: a.skills, groups: a.groups }, ctx.role === "skill-organizer" ? "organizer" : ctx.actor);
@@ -2187,7 +2109,7 @@ def({
     if (!me) throw new HttpError(403, "这次运行不能提个人技能");
     const whose = me === OWNER ? "本人" : userName(ctx.app, me);
     if (!ownTurn(ctx)) throw new HttpError(403, `提给团队要${whose}在自己的对话里说。这次是后台运行：在回复或报告里建议他提`);
-    const { proposeShare } = await import("./skill-share.ts");
+    const { proposeShare } = await import("../context/skills/skill-share.ts");
     const r = proposeShare(ctx.app, me, { source: a.name, to: a.to, name: a.new_name, description: a.description, body: a.body, note: a.note }, ctx.runId ?? null);
     return r.applied ? `技能 ${r.name} 已经是${r.where}的团队技能，${whose}自己那份收掉了。`
       : `已把技能 ${r.name} 提给${r.where}（提议 ${r.id}）：等${nameForOthers(ctx.app, OWNER)}或管理员采纳，采不采纳都会通知${whose}；采纳前它还是${whose}自己的技能，照常能用。`;
@@ -2336,7 +2258,7 @@ def({
     // A replay arm's recalls are its own business (replay.ts reads them), not the memory's usage.
     if (!view)
       try {
-        const { recordRecalls } = await import("../memory/recall-stats.ts");
+        const { recordRecalls } = await import("../context/memory/recall-stats.ts");
         recordRecalls(ctx.app, mems.map((m) => m.id), { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
         if (!ctx.shadow) for (const m of query ? mems.slice(0, 10) : mems) recordSearchOpen(ctx.app, ctx.runId, `mem:${m.id}`);
       } catch {}
@@ -2988,7 +2910,7 @@ def({
     if (a.target.startsWith("mem:")) {
       const old = getMemory(ctx.app, a.target.slice(4));
       writeSpace(ctx, old.spaceId);
-      const { addMemoryAsks } = await import("../memory/store.ts");
+      const { addMemoryAsks } = await import("../context/memory/store.ts");
       const { checkMissAskTarget, noteMissAsk } = await import("../wiki/miss-scout.ts");
       const lead = ctx.runId ? checkMissAskTarget(ctx.app, ctx.runId, a.lead, a.target, old.spaceId) : null;
       const m = addMemoryAsks(ctx.app, old.id, a.asks);
@@ -3053,7 +2975,7 @@ def({
     // Near neighbours first: the writer decides whether this restates, corrects or differs from
     // what is already there. Only agents are stopped; the owner writes as they like.
     if (ctx.actor === "agent" && can(ctx.app, ctx.userId ?? OWNER, "memories.view", spaceId)) {
-      const { memoriesNearWrite } = await import("../memory/passive.ts");
+      const { memoriesNearWrite } = await import("../context/memory/passive.ts");
       const near = (await memoriesNearWrite(ctx.app, { spaceId, content: a.content, subject: a.subject, agent: agentForMemory })).filter((x) => !a.distinct_from?.includes(x.id));
       if (near.length) {
         const subjects = [...new Set(near.map((x) => x.subject).filter(Boolean))];
@@ -3347,45 +3269,45 @@ def({
   name: "propose_directions", description: "定方向阶段交零到三个方向，宿主对账去重后请本人选；空数组是正常结果，note 写原因。每个试验的 features 填它覆盖的功能清单二级标题原文，覆盖情况按它统计。", write: true, schema: proposalSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    return (await import("../studies/service.ts")).proposeDirections(ctx.app, a, flowActor(ctx));
+    return (await import("../loops/studies/service.ts")).proposeDirections(ctx.app, a, flowActor(ctx));
   },
 });
 def({
   name: "trial_report", description: "只交这个试验的结果：passed / failed / blocked / unclear；拿不准标 unsure。把证据正文直接填 evidence_text；evidence 填 src: 引用或宿主 $OMEM_ARTIFACTS 里的文件路径。findings 只是候选，由小结归并。", write: true, schema: trialReportSchema,
   handler: async (ctx, a) => {
     // A trial another of the owner's devices sent here (studies/remote-host.ts): kept with the run, fetched by that device.
-    const remote = await import("../studies/remote-host.ts");
+    const remote = await import("../loops/studies/remote-host.ts");
     if (remote.isPeerTrialRun(ctx.app, ctx.runId)) return remote.reportPeerTrial(ctx.app, ctx.runId!, a, flowActor(ctx).actor);
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
     if (ctx.via === "cloud-http" && a.evidence?.some(ref => !ref.startsWith("src:"))) throw new HttpError(400, cloudPathHint);
     await flowRefs(ctx, (a.evidence ?? []).filter((r) => r.startsWith("src:")));
-    return (await import("../studies/service.ts")).reportTrial(ctx.app, a, flowActor(ctx));
+    return (await import("../loops/studies/service.ts")).reportTrial(ctx.app, a, flowActor(ctx));
   },
 });
 def({
   name: "study_push", description: "将本试验工作区的 HEAD 推到研究登记的远端和固定分支前缀，必须干净，不能强推。", write: true, schema: studyPushSchema,
   handler: async (ctx, a) => {
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     const item = flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
+    return (await import("../flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
   },
 });
 def({
   name: "read_ledger", description: "读方向编号、目标与试验计数，以及试验摘要、证据、候选与正式发现。可按方向、对象、结果和轮次查询，定方向阶段禁止读取。", schema: ledgerSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "read");
-    return (await import("../studies/service.ts")).readLedger(ctx.app, a, ctx.runId);
+    return (await import("../loops/studies/service.ts")).readLedger(ctx.app, a, ctx.runId);
   },
 });
 def({
   name: "record_finding", description: "把有复现依据的试验归并成发现。repro 是 Markdown 正文，分“条件 / 现象 / 为什么是问题 / 建议”几段，命令和输出放代码块，可以放 read_ledger 给出的图片。额外的文本证据填 evidence_text，宿主会把产物链接附在发现后面。遇到相近标题先读：same_as 合并到已有发现，distinct_from 列明确不同的已有发现 id；至少一个本研究有结果的试验。", write: true, schema: recordFindingSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    (await import("../studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
+    (await import("../loops/studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
     const { studyOperation } = await import("../flows/engine.ts");
     const { itemFlow } = await import("../flows/store.ts");
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     return studyOperation(ctx.app, a.item, async () => {
       const flow = itemFlow(ctx.app, a.item);
       if (!flow || flow.endedAt || !store.isStudy(flow)) throw new HttpError(409, "事项没有进行中的研究流程。用 upsert_item 的 id 和 note 给普通事项记发现，或直接回复本人。");
@@ -3402,7 +3324,7 @@ def({
   name: "record_follow_trial", description: "跟进研究时用：把你在本长任务里用 run_agent 派出、已经结束的试验运行（补跑、计划外的真实项目）记成研究的试验。先读运行报告核实结果，summary 写条件、命令、期望和实际、关键输出。这一轮的小结已写完会重开，由小结归并成发现；一次运行只记一次。", write: true, schema: followTrialSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "supervisor" || !ctx.runId) throw new HttpError(403, "只有跟进角色可以补记研究的试验");
-    return (await import("../studies/service.ts")).recordFollowTrial(ctx.app, ctx.runId, a);
+    return (await import("../loops/studies/service.ts")).recordFollowTrial(ctx.app, ctx.runId, a);
   },
 });
 /** The study's follow-up acts on its own study only, while it is following and has not reported this round. */
@@ -3421,7 +3343,7 @@ def({
   name: "revise_study_finding",description: "改一条研究发现：重写标题或正文（Markdown，分条件 / 现象 / 为什么是问题 / 建议几段，第一次改时宿主留原文）、改类型，或改状态（confirmed 认可、rejected 不算、later 以后再说、fixed 已改好，reason 写依据，比如修复的提交或交办）。本人在对话里要改时只改本人明确要改的；跟进研究时可以判定新发现的状态（不改标题正文、不标已改好），reason 写核对的依据。", write: true, schema: reviseStudyFindingSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     if (ctx.role === "supervisor") {
       await followedStudy(ctx, a.item, false);
       if (a.title || a.repro || a.kind || !a.state || a.state === "fixed") throw new HttpError(400, "跟进只判定状态（confirmed / rejected / later），改正文或标已改好由本人做");
@@ -3437,10 +3359,10 @@ def({
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
     if (ctx.role === "supervisor") await followedStudy(ctx, a.item, true);
-    const q = await import("../studies/fix-queue.ts");
+    const q = await import("../loops/studies/fix-queue.ts");
     return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
       if (a.ai) {
-        const scope = await import("../studies/scope.ts");
+        const scope = await import("../loops/studies/scope.ts");
         const current = scope.studyScope(ctx.app, a.item).fixAI;
         scope.putScope(ctx.app, a.item, { fixAI: { coder: a.ai.coder ?? current.coder, reviewer: a.ai.reviewer ?? current.reviewer } }, ctx.userId ?? OWNER);
       }
@@ -3453,8 +3375,8 @@ def({
 def({
   name: "close_direction", description: "结束（done）或放弃（dropped）方向。方向 id 来自 read_ledger 的“方向”一节，必须写结论，未做完的试验跳过。", write: true, schema: closeDirectionSchema,
   handler: async (ctx, a) => {
-    const store = await import("../studies/store.ts");
-    const study = await import("../studies/service.ts");
+    const store = await import("../loops/studies/store.ts");
+    const study = await import("../loops/studies/service.ts");
     const d = store.findDirection(ctx.app, a.direction);
     const flow = !d && ctx.runId ? study.runStage(ctx.app, ctx.runId).f : null;
     const itemId = d?.item_id ?? flow?.itemId;
@@ -3490,7 +3412,7 @@ async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {
       continue;
     }
     if (ref.startsWith("design:")) {
-      const d = (await import("../designs/store.ts")).getDesign(ctx.app, ref.slice(7));
+      const d = (await import("../loops/designs/store.ts")).getDesign(ctx.app, ref.slice(7));
       if (d.userId !== (ctx.userId ?? OWNER) || allowed && !allowed.includes(d.spaceId)) throw new HttpError(403, "不能引用该方案");
     } else {
       const id = ref.replace(/^(?:run:|code-work:)/, "");
@@ -7442,7 +7364,7 @@ def({
       parentId: ctx.runId,
       userId: ctx.userId ?? OWNER,
     });
-    if (baseline) (await import("../designs/store.ts")).setDesignWork(ctx.app, baseline.id, r.id);
+    if (baseline) (await import("../loops/designs/store.ts")).setDesignWork(ctx.app, baseline.id, r.id);
     // Pushed and confirmed before, more to do now: what the earlier delegations there left carries on.
     let carried = "";
     if (r.input.taskMode && onBranch) {
@@ -7546,7 +7468,7 @@ def({
     const ids = [...new Set(repoSpaces.map((r) => space(ctx, r)))];
     const itemId = a.item_id ? itemFor(ctx, a.item_id) : undefined;
     // The design the branch is held against: the one named, else the item's latest that says how it should be done.
-    const ds = await import("../designs/store.ts");
+    const ds = await import("../loops/designs/store.ts");
     let against = a.design_id ? await readableDesign(ctx, a.design_id) : null;
     if (against && against.origin === "derived") throw new HttpError(400, `方案 ${against.id} 是变更说明，不能拿来对照；对照别人的方案或自己的方案`);
     if (against && !against.revision) throw new HttpError(409, `方案 ${against.id} 还没有内容（评估或写方案还没完成）`);
@@ -7831,7 +7753,7 @@ def({
     // Waiting for its design to be confirmed: going on means coding without waiting (designs/work.ts).
     if (last.output.verdict === "awaiting-design") {
       if (ctx.role === "supervisor") throw new HttpError(403, "方案在等本人确认，请在报告中说明");
-      const { skipDesign } = await import("../designs/work.ts");
+      const { skipDesign } = await import("../loops/designs/work.ts");
       skipDesign(ctx.app, last.id, ctx.userId ?? OWNER, task);
       return `交办 ${last.id} 不再等方案确认，现在开始编码（方案保留着，只作参考，不再是这次交办的基线；这段话交给编码 Agent）。要按方案改就别用这个，用 settle_design 转达本人的确认或意见。`;
     }
@@ -8820,7 +8742,7 @@ def({
     const named = [...new Set(findings.map((f) => f.decision).filter((x): x is string => !!x))];
     if (named.length) {
       const { workRootOf } = await import("./code-tasks.ts");
-      const d = (await import("../designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
+      const d = (await import("../loops/designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
       const bad = named.filter((id) => !d?.body.decisions.some((x) => x.id === id));
       if (bad.length) throw new HttpError(400, d ? `方案 ${d.id} 没有决定 ${bad.join("、")}；有的是 ${d.body.decisions.map((x) => x.id).join("、")}` : "这次评审没有方案，decision 不用填");
     }
@@ -8869,7 +8791,7 @@ def({
     const r = ctx.peer ? acceptPeerSubmission(ctx.app, a.run_id!, ctx.peer.caller, undefined, ctx.model) : codeRunOf(ctx.app, ctx.runId);
     if (!r) throw new HttpError(400, "submit_change_points 只能在交办编码或分支评审的评审里使用");
     if (a.decisions) {
-      const { attributeBranch } = await import("../designs/changes.ts");
+      const { attributeBranch } = await import("../loops/designs/changes.ts");
       return attributeBranch(ctx.app, r, a.decisions);
     }
     if (!a.change_points?.length) throw new HttpError(400, "传 change_points（需求拆分），或对照方案时传 decisions");
@@ -8923,10 +8845,10 @@ def({
     const plan = (r?.output as { reviewPlan?: import("./review.ts").ReviewPlan } | undefined)?.reviewPlan;
     if (!r || ctx.role !== "review-lead" || !plan) throw new HttpError(400, "rule_review 只能在交办编码的评审负责人运行里使用");
     // Checked before anything is recorded: the decisions and concerns it names are the design's.
-    let design: import("../designs/store.ts").Design | null = null;
+    let design: import("../loops/designs/store.ts").Design | null = null;
     if (a.decisions?.length) {
       const { workRootOf } = await import("./code-tasks.ts");
-      design = (await import("../designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
+      design = (await import("../loops/designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
       if (!design || design.origin === "derived") throw new HttpError(400, "这次评审没有对照方案，decisions 不用填");
       const ids = new Set(design.body.decisions.map((x) => x.id));
       const concerns = new Set([...(design.body.concerns ?? []), ...design.body.decisions.flatMap((x) => x.concerns ?? [])].map((c) => c.id));
@@ -8978,7 +8900,7 @@ def({
     const owner = Object.fromEntries(a.rulings.filter((x) => x.owner).map((x) => [String(x.id), x.owner!]));
     setRunOutput(ctx.app, r.id, { reviewLeadDraft: { round, verdict: a.verdict, summary: a.summary, changeRequest: a.change_request ?? "", rerun: a.rerun ?? [], escalation: a.escalation, ...(Object.keys(owner).length ? { owner } : {}), ...(Object.keys(follows).length ? { follows } : {}), ...(Object.keys(goals).length ? { goals } : {}) } });
     if (design && a.decisions?.length) {
-      const ds = await import("../designs/store.ts");
+      const ds = await import("../loops/designs/store.ts");
       for (const x of a.decisions) {
         ds.setDecisionAfter(ctx.app, design.id, x.id, { done: x.done, deviation: x.deviation, by: "review-lead" });
         for (const c of x.concerns ?? []) ds.setConcernState(ctx.app, design.id, c.id, { state: c.state, note: c.note, by: "review-lead" });
@@ -9024,7 +8946,7 @@ def({
     const t = await import("./code-tasks.ts");
     const named = a.tasks.filter((x) => x.decision);
     if (named.length) {
-      const { goesBy } = await import("../designs/work.ts");
+      const { goesBy } = await import("../loops/designs/work.ts");
       const d = goesBy(ctx.app, rootId);
       if (!d) throw new HttpError(400, "这次交办没有照方案实现，decision 不用填");
       const bad = [...new Set(named.map((x) => x.decision!).filter((id) => !d.body.decisions.some((y) => y.id === id)))];
@@ -9092,10 +9014,10 @@ def({
     // What departed from the design, or could be simpler, goes onto the decision the task is under.
     let after = "";
     if (a.deviation?.trim() || a.simpler?.trim()) {
-      const { goesBy } = await import("../designs/work.ts");
+      const { goesBy } = await import("../loops/designs/work.ts");
       const d = goesBy(ctx.app, rootId);
       if (d && task.origin.decision && d.body.decisions.some((x) => x.id === task.origin.decision)) {
-        (await import("../designs/store.ts")).setDecisionAfter(ctx.app, d.id, task.origin.decision, { deviation: a.deviation, simpler: a.simpler, by: "coder", label: t.taskLabel(seq), append: true });
+        (await import("../loops/designs/store.ts")).setDecisionAfter(ctx.app, d.id, task.origin.decision, { deviation: a.deviation, simpler: a.simpler, by: "coder", label: t.taskLabel(seq), append: true });
         after = `；${a.deviation?.trim() ? "偏差" : ""}${a.deviation?.trim() && a.simpler?.trim() ? "和" : ""}${a.simpler?.trim() ? "更简单的做法" : ""}记在 ${task.origin.decision} 上`;
       } else after = "；这一项没有挂在方案的决定上，偏差只留在这一项的说明里";
       t.updateTask(ctx.app, rootId, seq, {}, { by: "coder", kind: "coder", text: [a.deviation?.trim() ? `偏差：${a.deviation.trim()}` : "", a.simpler?.trim() ? `更简单的做法：${a.simpler.trim()}` : ""].filter(Boolean).join("\n") });
@@ -9247,14 +9169,14 @@ def({
 
 /** A design this run may read (its space in the read scope). */
 async function readableDesign(ctx: ToolContext, id: string) {
-  const { getDesign } = await import("../designs/store.ts");
+  const { getDesign } = await import("../loops/designs/store.ts");
   const d = getDesign(ctx.app, id);
   if (!canRead(ctx, d.spaceId)) throw new HttpError(403, `本次任务不能访问方案 ${id} 所在的空间 ${d.spaceId}`);
   return d;
 }
 /** The design a run is about: one bound to it, else the one its delegation or branch review is based on. */
 async function designOfRunId(ctx: ToolContext, runId: string) {
-  const s = await import("../designs/store.ts");
+  const s = await import("../loops/designs/store.ts");
   if (!canReadRun(ctx.app, ctx.userId ?? OWNER, runId)) throw new HttpError(404, "找不到运行");
   const r = getRun(ctx.app, runId);
   const bound = (r.input as { designId?: string }).designId;
@@ -9274,7 +9196,7 @@ def({
   schema: designBodySchema.extend({ note: z.string().max(1000).optional().describe("这一版改了什么（第一版不用写）") }),
   handler: async (ctx, a) => {
     const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
-    const s = await import("../designs/store.ts");
+    const s = await import("../loops/designs/store.ts");
     // Bound by the run (an assessment), else the design of the delegation or branch review it works for.
     let designId = me ? (me.input as { designId?: string }).designId : undefined;
     const { codeRunOf } = await import("./review-chain.ts");
@@ -9291,7 +9213,7 @@ def({
       throw new HttpError(400, `这次${code && !(code.input as { branches?: unknown }).branches ? "交办照方案" : "评审对照方案"} ${target.id} 做，不交变更说明：${code && (code.input as { branches?: unknown }).branches ? "拆分用 submit_change_points 的 decisions 把文件归到决定上" : "偏差和更简单的做法写在 finish_task 里"}`);
     const { note, ...body } = a;
     const { submitRevision } = s;
-    const { designLine } = await import("../designs/render.ts");
+    const { designLine } = await import("../loops/designs/render.ts");
     const d = submitRevision(ctx.app, designId, body, { runId: me.id, note });
     return `已收下方案 ${d.id} 第 ${d.revision} 版：${designLine(d)}。决定 ${d.body.decisions.map((x) => x.id).join("、")}${(d.body.concerns?.length || d.body.decisions.some((x) => x.concerns?.length)) ? "；意见编号见 read_design" : ""}。`;
   },
@@ -9308,8 +9230,8 @@ def({
     brief: z.boolean().optional().describe("true：每栏只要一句话"),
   }),
   handler: async (ctx, a) => {
-    const s = await import("../designs/store.ts");
-    const { designMarkdown } = await import("../designs/render.ts");
+    const s = await import("../loops/designs/store.ts");
+    const { designMarkdown } = await import("../loops/designs/render.ts");
     let d;
     if (a.design_id) d = await readableDesign(ctx, a.design_id);
     else if (a.run_id) d = await readableDesign(ctx, (await designOfRunId(ctx, a.run_id)).id);
@@ -9345,7 +9267,7 @@ def({
     const item = a.item_id ? getItem(ctx.app, itemFor(ctx, a.item_id)) : null;
     const target = writeSpace(ctx, a.space ?? item?.spaceId);
     const repos = [...new Set((a.repo_spaces ?? []).map((id) => space(ctx, id)))];
-    const as = await import("../designs/assess.ts");
+    const as = await import("../loops/designs/assess.ts");
     const sources = await as.resolveDesignSources(ctx.app, a.sources, { userId: ctx.userId ?? OWNER, spaces: ctx.spaces });
     if (a.design_id) await readableDesign(ctx, a.design_id);
     const { design, run: r } = await as.startAssessment(ctx.app, {
@@ -9371,7 +9293,7 @@ def({
     note: z.string().max(1000).optional().describe("concern：为什么（怎么解决的、为什么不再成立）"),
   }),
   handler: async (ctx, a) => {
-    const s = await import("../designs/store.ts");
+    const s = await import("../loops/designs/store.ts");
     const d = await readableDesign(ctx, a.design_id);
     inScope(ctx, d.spaceId, "方案");
     if (d.userId && d.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能处理本人的方案");
@@ -9381,7 +9303,7 @@ def({
     if (a.action === "concern") {
       if (!a.concern || !a.state) throw new HttpError(400, "concern 要写 concern（意见 id）和 state");
       const after = s.setConcernState(ctx.app, d.id, a.concern, { state: a.state, note: a.note, by: byOwner ? "owner" : "assistant" });
-      const { designLine } = await import("../designs/render.ts");
+      const { designLine } = await import("../loops/designs/render.ts");
       return `已把 ${a.concern} 标为 ${a.state}。现在：${designLine(after)}`;
     }
     if (a.action === "answer") {

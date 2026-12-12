@@ -5,7 +5,7 @@ import { logCleanupError, pruneSandboxTmp } from "./sandbox-tmp.ts";
 import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../core/message-origins.ts";
 import { kindBrief } from "../plugins/formats.ts";
 import { labelDecisions } from "../core/decision-log.ts";
-import { studyBrief } from "./study-brief.ts";
+import { studyBrief } from "../loops/studies/study-brief.ts";
 import { labelReplies, replyLine } from "./reply-outcomes.ts";
 import { releaseLater } from "../core/notify.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../core/notify-outcome.ts";
@@ -50,35 +50,35 @@ import { retireRecordedSession } from "./session-cleanup.ts";
 import { maybeSummarize, threadTurn } from "./sessions.ts";
 import { readAgentSpec } from "./specs.ts";
 import { describeFlags, guardSource } from "../sources/guard.ts";
-import { learningProgress, studyStats } from "../learn/cards.ts";
-import { getGoal, listGoals, localClock, upsertGoal } from "../learn/goals.ts";
+import { learningProgress, studyStats } from "../loops/learn/cards.ts";
+import { getGoal, listGoals, localClock, upsertGoal } from "../loops/learn/goals.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread } from "./threads.ts";
 import { addRunEvent, createRun, getRun, listRuns, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, updateQueuedRun, type RunContext } from "./runs.ts";
 import { recordRunStart } from "./run-scope.ts";
 import { aiLoginWait } from "./credential-wait.ts";
-import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../memory/quality.ts";
-import { getMemory } from "../memory/store.ts";
+import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../context/memory/quality.ts";
+import { getMemory } from "../context/memory/store.ts";
 import { relationCandidates } from "../core/space-candidates.ts";
-import { nearMemories, sameTopicPairs } from "../memory/passive.ts";
+import { nearMemories, sameTopicPairs } from "../context/memory/passive.ts";
 import { expireWorkFiles } from "../sources/work.ts";
 import { expireTemporaryRules } from "./wakes.ts";
-import { hasShortcomings, shortcomings, shortcomingsText } from "../memory/gaps.ts";
-import { digestMergeText } from "../memory/digest-merge.ts";
-import { dreamFolders, dreamFoldersText, markDreamFolders } from "./dream-consolidate.ts";
+import { hasShortcomings, shortcomings, shortcomingsText } from "../context/memory/gaps.ts";
+import { digestMergeText } from "../context/memory/digest-merge.ts";
+import { dreamFolders, dreamFoldersText, markDreamFolders } from "../context/memory/dream-consolidate.ts";
 // Also registers the kb-scout handler (channels/lark-knowledge.ts).
 import { readsSince } from "../channels/lark-knowledge.ts";
-import "./profile-jobs.ts";
+import "../context/profiles/profile-jobs.ts";
 import "./req-split.ts";
 // Assessing someone else's technical design (designs/assess.ts).
-import "../designs/assess.ts";
+import "../loops/designs/assess.ts";
 // A delegation's design: confirming it (the card's answer) and going on to code once it is (designs/work.ts).
-import "../designs/work.ts";
+import "../loops/designs/work.ts";
 // Wiki: investigating open questions (wiki-resolve) and the one-time move of old “还没查清” sections (wiki-migrate).
 import "../wiki/verify.ts";
 import "../wiki/migrate.ts";
 import "./wakes.ts";
 import "./supervisor-report.ts";
-import { broughtBy } from "./digest.ts";
+import { broughtBy } from "../context/memory/digest.ts";
 // The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
 import "./work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
@@ -1359,7 +1359,7 @@ registerHandler("memory-organize", async (ctx) => {
     input.after ?? "",
     ORGANIZE_BATCH,
   );
-  const { listFolders, folderTreeText } = await import("../memory/folders.ts");
+  const { listFolders, folderTreeText } = await import("../context/memory/folders.ts");
   const crowded = listFolders(app, spaceId).filter((f) => f.count > CROWDED_FOLDER);
   const last = lastOrganized(app, spaceId);
   const reshape = !last || last < new Date(Date.now() - RESHAPE_DAYS * 86_400_000).toISOString();
@@ -1389,8 +1389,8 @@ registerHandler("memory-organize", async (ctx) => {
 registerHandler("skill-organize", async (ctx) => {
   const app = ctx.app;
   const input = ctx.run.input as { group?: string; round?: number };
-  const m = await import("./agent-skills.ts");
-  const { loadSkillGroups } = await import("./skill-groups.ts");
+  const m = await import("../context/skills/agent-skills.ts");
+  const { loadSkillGroups } = await import("../context/skills/skill-groups.ts");
   const job = m.skillOrganizeTask(app, input);
   if (!job) return { quiet: true, summary: "没有要整理的技能" };
   const before = loadSkillGroups(app);

@@ -12,7 +12,7 @@ import { openLarkTopic, setLarkClient } from "../src/channels/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
 import { answerAsk, createAsk } from "../src/agents/asks.ts";
 import { answerFromChannel } from "../src/channels/common.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
 import { boot } from "../src/main.ts";
 import { fakeEmbedder, readyHome } from "./helpers.ts";

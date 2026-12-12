@@ -59,7 +59,7 @@ function saveLessonFloor(e: Event) {
 function saveSkillSuggest(patch: Record<string, unknown>) {
   void saveConfig({ agents: { skillSuggest: { ...config.value.agents.skillSuggest, ...patch } } }, "已保存技能说明的设置");
 }
-/** 提示该提给团队的个人技能 (src/agents/skill-promote.ts): the nightly look, how much use counts and how alike is alike. */
+/** 提示该提给团队的个人技能 (src/context/skills/skill-promote.ts): the nightly look, how much use counts and how alike is alike. */
 function saveSkillPromote(patch: Record<string, unknown>) {
   void saveConfig({ agents: { skillPromote: { ...config.value.agents.skillPromote, ...patch } } }, "已保存个人技能的提示设置");
 }

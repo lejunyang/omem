@@ -1,7 +1,7 @@
 import type { MockContent, MockInterface, MockJson, MockVariant } from "./mock-set.ts";
-import { atPath, isObject, readBody } from "../../../src/mocks/match.ts";
+import { atPath, isObject, readBody } from "../../../src/loops/mocks/match.ts";
 
-export { matchMockInterface } from "../../../src/mocks/match.ts";
+export { matchMockInterface } from "../../../src/loops/mocks/match.ts";
 
 type Bindings = Record<string, string>;
 

@@ -13,7 +13,7 @@ import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace, relateSpaces } from "../src/core/spaces.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { now, sha256 } from "../src/core/util.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { scheduleScout, settleScouts } from "../src/wiki/distill.ts";
 import { queueMissLeads } from "../src/wiki/miss-leads.ts";
