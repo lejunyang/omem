@@ -20,7 +20,7 @@ import { queueMissLeads } from "../src/wiki/miss-leads.ts";
 import { planMissScout, scheduleMissScout } from "../src/wiki/miss-scout.ts";
 import { loadRole, prepareRun } from "../src/agents/runner.ts";
 import { boot } from "../src/main.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 
 const apps: App[] = [];

@@ -110,7 +110,7 @@ posixIt("一步里有要复制的文字时也在账号页做；问题随登录�
 
 posixIt("答案只能从本人的网页会话提交：令牌（含本人的）不行，别人的会话碰不到他的登录", async () => {
   add();
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const session = (user: string) => ({ cookie: `${SESSION_COOKIE}=${createSession(app, user, { via: "lark" }).token}` });

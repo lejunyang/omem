@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { __testHandlers, addRunEvent, flushRunText, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
 import { takeSteering, triggerNote } from "../src/agents/steer.ts";
 import { all, run } from "../src/core/db.ts";

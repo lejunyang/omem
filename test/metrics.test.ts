@@ -88,7 +88,7 @@ describe("metrics", () => {
       plugin: "sample", spaces: [], def: { id: "requests", label: "请求计数", querySchema: z.number().int(), collect },
       context: (_app, userId, spaceId, signal) => ({ userId, spaceId, signal, connection: async () => null }),
     });
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       expect((await server.inject("/api/metrics/providers")).json()).toContainEqual(expect.objectContaining({
@@ -191,7 +191,7 @@ describe("metrics", () => {
     await recordPoints(app, counts.id, [{ value: 3, at: day(1), dims: { 端: "PC" } }, { value: 4, at: day(1), dims: { 端: "手机" } }, { value: 5, at: day(0), dims: { 端: "PC" } }, { value: 1, at: day(0), dims: { 端: "手机" } }]);
     const rate = defineMetric(app, { name: "完成率", unit: "%", query: "埋点：完成率，按端", view: { kind: "compare", compareBy: "端", focus: "手机" } });
     await recordPoints(app, rate.id, [{ value: 70, at: day(0), dims: { 端: "PC" } }, { value: 50, at: day(0), dims: { 端: "手机" } }]);
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const list = (await server.inject({ method: "GET", url: "/api/metrics" })).json() as { id: string; spark: number[]; figure: string | null; groups: number }[];
@@ -208,7 +208,7 @@ describe("metrics", () => {
     const a = defineMetric(app, { name: "接口报错率", unit: "%", query: "监控：报错率", why: "上线后有没有更容易出错", schedule: "daily" }, by);
     const b = defineMetric(app, { name: "页面曝光", unit: "次", query: "埋点：曝光", why: "有没有人看", schedule: "daily" }, by);
     const c = defineMetric(app, { name: "提交数", unit: "单", query: "订单库：提交数", why: "量追上了没有", schedule: "daily" }, by);
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const kept = (await server.inject({ method: "POST", url: "/api/metrics/decide", payload: { ids: [a.id, b.id], status: "active" } })).json();
@@ -229,7 +229,7 @@ describe("metrics", () => {
     const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "迁移" } as never, "user");
     const m = defineMetric(app, { name: "新平台流量占比", unit: "%", query: "BI：新旧平台 PV 占比", itemId: item.id });
     await recordPoints(app, m.id, [{ value: 20, at: day(1) }, { value: 35, at: day(0) }]);
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const list = (await server.inject({ method: "GET", url: `/api/metrics?item=${item.id}` })).json();
@@ -286,7 +286,7 @@ describe("where metrics come from and what the owner decides", () => {
     await callTool(bg, "metric_define", { name: "入口曝光 PV", why: "新入口有没有被看到", query: "埋点平台：entry_expose 的 PV", item: item.id, schedule: "daily" });
     const kept = getMetric(app, "退款接口报错率")!;
     const dropped = getMetric(app, "入口曝光 PV")!;
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const list = (await server.inject({ method: "GET", url: `/api/metrics?item=${item.id}` })).json() as { id: string; status: string; why: string; nextAt: string | null }[];
@@ -349,7 +349,7 @@ describe("where metrics come from and what the owner decides", () => {
     expect([...pie.labels].sort()).toEqual(["新", "旧"].sort());
     defineMetric(app, { id: m.id, name: m.name, view: { kind: "number" } });
     expect(readMetric(app, m.id).charts).toEqual([]);
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const listed = (await server.inject({ method: "GET", url: "/api/metrics" })).json()[0];
@@ -391,7 +391,7 @@ describe("where metrics come from and what the owner decides", () => {
     writeWorkFile(app, { spaceId: "personal", path: "数据/报表/退款构成.md", title: "退款构成", text: `# 退款构成\n\n${chart}`, links: { item: req.id } });
     writeWorkFile(app, { spaceId: "personal", path: "笔记/上线一周.md", title: "上线一周", text: `结论\n\n${chart}`, links: { item: line.id } });
     writeWorkFile(app, { spaceId: "personal", path: "笔记/别的.md", title: "别的", text: "没有图" });
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const files = (await server.inject({ method: "GET", url: "/api/metrics/files" })).json() as { path: string; kind: string; charts: boolean }[];
@@ -438,7 +438,7 @@ describe("metrics on the data page", () => {
     expect(one(app.db, "select link from notifications where title like '%退款接口报错率%'")).toMatchObject({ link: `#/work/${req.id}` });
     writeWorkFile(app, { spaceId: "personal", path: "数据/数据源目录.md", title: "数据源目录", text: "# 目录" });
     writeWorkFile(app, { spaceId: "personal", path: "观测/退款改造.md", title: "退款改造", text: "# 计划", links: { item: line.id } });
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const list = (await server.inject({ method: "GET", url: "/api/metrics" })).json() as { name: string; itemTitle: string | null; lineId: string | null; lineTitle: string | null; source: string }[];

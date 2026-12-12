@@ -11,7 +11,7 @@ import * as runner from "../src/agents/runner.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { all, run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 describe("coding rounds and the agent session", () => {

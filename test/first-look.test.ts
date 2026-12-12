@@ -22,7 +22,7 @@ import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudget
 import { getProbe, listProbes, matchProbe, runProbes, saveProbe } from "../src/rules/probes.ts";
 import { saveRule } from "../src/rules/store.ts";
 import type { RuleEvent } from "../src/rules/types.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 /**

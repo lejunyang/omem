@@ -15,7 +15,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { beginCommandTurn, callTool, issueToolToken, revokeToolToken, toolContextForToken, trackCommandTurns } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 // A company command line in the shape of the case that started this: plain-text errors, a JSON preview spread

@@ -5,7 +5,7 @@ import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan } from "./db-backends.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { embedPending, resetEmbedder, EMBEDDING_TEST_TEXT } from "../src/search/embeddings.ts";
 import { RERANK_TEST_QUERY, RERANK_TEST_DOCUMENTS, setRerankerForTests } from "../src/search/rerank.ts";

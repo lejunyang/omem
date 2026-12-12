@@ -14,7 +14,7 @@ import { loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
 import { toolCapability } from "../src/auth/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, updateUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const posixIt = it.runIf(process.platform !== "win32");

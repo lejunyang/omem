@@ -11,7 +11,7 @@ import { createRun, runEvents } from "../src/agents/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { run } from "../src/core/db.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { commit, git, gitFixture, hasGit } from "./run-git-helpers.ts";
 

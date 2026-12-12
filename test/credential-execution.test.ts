@@ -18,7 +18,7 @@ import { sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox
 import { issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 import { executedCommands } from "../src/agents/command-record.ts";
 import { endActing, setActing } from "../src/rules/acting.ts";

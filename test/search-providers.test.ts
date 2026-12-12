@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
 import { manifestSchema } from "../src/plugins/registry.ts";
 import { searchProviderStatus } from "../src/search/providers.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { search } from "../src/search/search.ts";
 import { readProcess } from "../src/search/read-process.ts";
 import { callTool } from "../src/agents/tools.ts";

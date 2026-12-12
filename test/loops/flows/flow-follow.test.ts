@@ -19,7 +19,7 @@ import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import * as engine from "../../../src/loops/flows/engine.ts";
 import { startFlow, stopFlow, flowView, flowReminders, ownerAction } from "../../../src/loops/flows/engine.ts";
 import { followContexts, followLimit, finishFollow, noteItemChange, recentChanges, settleChange } from "../../../src/loops/flows/follow/index.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
 import { mentionDeniedTools, mentionTools, type MentionInfo } from "../../../src/mentions/mentions.ts";
 import { testApp } from "../../helpers.ts";

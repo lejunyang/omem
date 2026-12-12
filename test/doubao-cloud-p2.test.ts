@@ -17,7 +17,7 @@ import { createRun, getRun, runEvents } from "../src/agents/runs.ts";
 import { backendCapabilities, protectedFirst, runsProtectedCommands } from "../src/agents/capabilities.ts";
 import { backendEligibilityReason, doubaoAllowedClasses } from "../src/agents/backend-eligibility.ts";
 import { prepareRun } from "../src/agents/runner.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { chooseAI } from "../src/agents/choose-ai.ts";
 import { policyScope } from "../src/agents/ai-policy.ts";
 import { agentSpecSchema } from "../src/agents/specs.ts";

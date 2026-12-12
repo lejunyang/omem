@@ -9,7 +9,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { createThread, threadMessages } from "../src/agents/threads.ts";
 import { run } from "../src/core/db.ts";
 import { askCard, handleAskAction, viewCard } from "../src/channels/lark-asks.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

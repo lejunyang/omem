@@ -8,7 +8,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { createThread } from "../src/agents/threads.ts";
 import { run } from "../src/core/db.ts";
 import { askCard } from "../src/channels/lark-asks.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 function working(channel = "web") {

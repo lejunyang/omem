@@ -12,7 +12,7 @@ import { storedModel, vectorCounts } from "../src/search/embedding-index.ts";
 import { pack } from "../src/search/vector-codec.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 
 const close: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn(); vi.unstubAllEnvs(); });

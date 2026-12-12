@@ -12,7 +12,7 @@ import { BuildNeeded, buildPlan, installPlugin } from "../src/plugins/install.ts
 import { linkPlugin, readLinks, unlinkPlugin, watchLinkedPlugins, watchTree } from "../src/plugins/links.ts";
 import { describePlugin, findPlugin, forgetPlugin, getPlugin, loadPlugins, manifestSchema, reloadLinked, trustPlugin } from "../src/plugins/registry.ts";
 import { trustState } from "../src/plugins/trust.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 /**

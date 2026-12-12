@@ -19,7 +19,7 @@ import { all, one } from "../../src/core/db.ts";
 import { pullTables } from "../../src/core/pull-data.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
 import { findPlugin, loadPlugins, setPluginEnabled } from "../../src/plugins/registry.ts";
-import { registeredRoutes, startServer } from "../../src/server/http.ts";
+import { registeredRoutes, startServer } from "../../src/app/http/server.ts";
 
 const closed = { modules: { disabled: ["uidesign", "mocks"] } };
 const design = /^(uidesign_|figma_canvas_)/;

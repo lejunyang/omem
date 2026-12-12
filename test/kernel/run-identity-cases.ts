@@ -9,7 +9,7 @@ import { addMessage, createThread } from "../../src/agents/threads.ts";
 import { all, one } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { accessibleSpaces, addMember, createApiToken, createUser } from "../../src/core/users.ts";
-import { startServer } from "../../src/server/http.ts";
+import { startServer } from "../../src/app/http/server.ts";
 
 const actions = [
   ["/api/wiki/team/write", { slug: "demo", title: "项目说明", question: "项目 A 是什么？" }],

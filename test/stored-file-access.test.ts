@@ -8,7 +8,7 @@ import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, createApiToken, addMember, removeMember } from "../src/core/users.ts";
 import { deleteSource, upsertSource } from "../src/sources/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 it("用材料、聊天上传者或运行的当前权限读取文件，包括压缩副本和历史附件", async () => {

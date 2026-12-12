@@ -13,7 +13,7 @@ import { addPeer, openPeerUi } from "../src/core/peers.ts";
 import { splice, tunnelConnect } from "../src/core/peer-tunnel.ts";
 import { Duplex } from "node:stream";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

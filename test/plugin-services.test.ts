@@ -6,7 +6,7 @@ import { callTool, issueToolToken, toolContextForToken, toolList } from "../src/
 import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
 import { serviceStatus, stopPluginServices } from "../src/plugins/services.ts";
 import { trustState } from "../src/plugins/trust.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 /** A plugin in the data directory with code: a server.ts (tools, one held for approval) and an echo service with a stream. */

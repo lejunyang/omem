@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import "../../../src/agents/jobs.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { one } from "../../../src/core/db.ts";

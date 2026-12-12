@@ -19,7 +19,7 @@ import { revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { run } from "../src/core/db.ts";
 import { borrowProfile, lendsFor } from "../src/remote/lending.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

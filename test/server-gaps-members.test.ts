@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
 import { saveAgentSpec, readAgentSpec, saveSkill, readSkill, setPluginSpecSource } from "../src/agents/specs.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 
 it("无管理权成员可看列表，逐项不可改删，删除接口拒绝且内容仍在", async () => {
   const app=testApp();

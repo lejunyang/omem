@@ -11,7 +11,7 @@ import { deleteMcpServer, listMcpServers, mcpServersFor, saveMcpServer } from ".
 import { listRoleStates, setRoleMcp } from "../src/agents/builtin-roles.ts";
 import { agentSpecSchema, readAgentSpec } from "../src/agents/specs.ts";
 import { prepareRun } from "../src/agents/runner.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { readKeys } from "../src/core/ai-keys.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";

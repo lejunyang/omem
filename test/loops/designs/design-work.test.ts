@@ -18,7 +18,7 @@ import { OWNER } from "../../../src/core/users.ts";
 import { designChanges, designDiff } from "../../../src/loops/designs/changes.ts";
 import { createDesign, decideDesign, designForWork, getDesign, setDesignWork, submitRevision } from "../../../src/loops/designs/store.ts";
 import { designDigest, designStage } from "../../../src/loops/designs/work.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };

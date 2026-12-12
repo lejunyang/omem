@@ -9,7 +9,7 @@ import { commandGateDir } from "../src/agents/command-gate.ts";
 import { registerCredential } from "../src/agents/credentials.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const name = "acme-output";

@@ -14,7 +14,7 @@ import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
 import { deliverPluginEvents } from "../src/plugins/event-delivery.ts";
 import { replaceSubscriptions } from "../src/plugins/event-store.ts";
 import type { ExternalItem, ItemProvider, PluginEventV1, Subscription } from "../src/plugins/types.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 const ext = { key: "a", url: "https://example.org/items/a", title: "检查库存", status: "open", revision: "1", updatedAt: "2026-11-01T00:00:00Z" };

@@ -8,7 +8,7 @@ import type { App } from "../src/core/app.ts";
 import { run as runSql } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { agentProfileSchema, roleNames } from "../src/core/config.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
 import { fakeEmbedder, testApp } from "./helpers.ts";
 

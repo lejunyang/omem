@@ -19,7 +19,7 @@ import { embedPending, embedPendingMemories, embedPendingAsks } from "./search/e
 import { readProcess } from "./search/read-process.ts";
 import { startMemoryWatch } from "./core/memory-watch.ts";
 import { mark, startLoopMonitor } from "./core/loop-monitor.ts";
-import { startServer } from "./server/http.ts";
+import { startServer } from "./app/http/server.ts";
 import { syncWiki } from "./wiki/store.ts";
 
 registerScheduleKind("asks-backfill", (app, s) => { scheduleAsksBackfill(app, { spaceId: s.spaceId ?? undefined }); });

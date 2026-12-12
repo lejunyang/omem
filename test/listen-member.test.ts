@@ -78,7 +78,7 @@ describe("成员的观察，同一个群只分诊一次", () => {
   });
 
   it("关注页：成员要有“观察自己的群”，只看得到、改得了自己的；本人只能看成员的", async () => {
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     const tokens = { ann: createApiToken(app, "ann", "test"), bob: createApiToken(app, "bob", "test") };
     const as = (who: "ann" | "bob" | null, method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: unknown) =>

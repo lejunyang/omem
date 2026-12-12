@@ -8,7 +8,7 @@ import { git } from "../src/core/git.ts";
 import { run as sql } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 let app: ReturnType<typeof testApp>, root: string, path: string, remote: string, id: string;

@@ -10,7 +10,7 @@ import { createRun, getRun, runEvents, runUser } from "../src/agents/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

@@ -8,7 +8,7 @@ import { all, run } from "../src/core/db.ts";
 import { now } from "../src/core/util.ts";
 import { addPeer, invite } from "../src/core/peers.ts";
 import { saveConfig } from "../src/core/config.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, setRunOutput, addRunEvent } from "../src/agents/runs.ts";

@@ -14,7 +14,7 @@ import { saveRole } from "../src/auth/permissions.ts";
 import { configSchema } from "../src/core/config.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
 import { ownerControls, ownerSettings, settingSections } from "../src/auth/settings-sections.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 
 it("maps every schema key including optional settings, and reserves identity and host controls", () => {
   expect(Object.keys(settingSections).sort()).toEqual(Object.keys(configSchema.shape).sort());

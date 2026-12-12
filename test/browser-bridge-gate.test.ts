@@ -114,7 +114,7 @@ it("工具立即拿到 askId；结束运行撤销任务及审批", async () => {
   expect(await judge({ taskId, askId: pending.askId })).toMatchObject({ decision: "deny" });
 });
 it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手可领取 %s 的最终结果", async scenario => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const { createApiToken } = await import("../src/core/users.ts");
   const { app, bridge } = fixture();
   run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('turn','ask','running','','{}',?)", new Date().toISOString());

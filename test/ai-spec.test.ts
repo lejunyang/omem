@@ -110,7 +110,7 @@ it("匹配方式可调：只写模型名的宽严、拼写纠正；几个后端�
   expect(pick("/gemini-4-neon")).toEqual({ profile: other, model: "gemini-4-neon" });
   expect(commandConflicts(app).find(c => c.word === "gemini")).toMatchObject({ current: "gemini", preferred: "gemini" });
   expect(parseAiSpec(app, "/agy").ai?.profile).toBe("antigravity");
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const res = await server.inject({ method: "PUT", url: "/api/settings", payload: { commands: { ...app.config.commands, prefer: { gemini: "missing" } } } });
@@ -128,7 +128,7 @@ it("我的命令：/名字 换成代表的内容再执行，访客不展开；�
   expect(getRun(app, daily.runId!).title).toContain("把今天的进展整理成日报 只写重点");
   const guest = await receive(app, { conversationId, asker: "访客", text: "/neon 你好" });
   expect(getRun(app, guest.runId!).input.turnAi).toBeUndefined();
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const save = (name: string) => server.inject({ method: "PUT", url: "/api/settings", payload: { commands: { shortcuts: [{ name, text: "/agy" }] } } });
@@ -273,7 +273,7 @@ it("本机和设备同用 Claude 时给出其他入口，并可按设备名限�
 });
 
 it("设置保存别名和组名时检查命令、组与其他后端，拒绝后仍保留上次配置", async () => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const setAlias = (alias: string) => server.inject({ method: "PUT", url: "/api/settings", payload: { agents: {

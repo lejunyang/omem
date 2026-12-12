@@ -11,7 +11,7 @@ import { run } from "../src/core/db.ts";
 import { addIgnoreRule, listIgnoreRules } from "../src/core/notify-lessons.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { newId, now } from "../src/core/util.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 describe("进化: one list of what changed how the assistant works", () => {

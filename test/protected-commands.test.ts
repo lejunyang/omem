@@ -9,7 +9,7 @@ import { commandGateDir } from "../src/agents/command-gate.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
 import { createApiToken, createUser, OWNER } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 it("本人登记、修改、清除受保护命令，持久化和沙箱垫片随设置更新", async () => {

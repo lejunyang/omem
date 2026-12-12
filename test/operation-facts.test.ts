@@ -14,7 +14,7 @@ import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser, OWNER } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const plugin = "fixture:account";

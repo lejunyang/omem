@@ -170,7 +170,7 @@ describe("open questions", () => {
   });
 
   it("are shown to those who may write the Wiki, not in what readers get", async () => {
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const pageRes = (await server.inject({ method: "GET", url: "/api/wiki/biz/page/guides/limit" })).json();
@@ -189,7 +189,7 @@ it("filters lapsed questions, exposes page reads and reopens only a lapsed quest
   const id = addQuestions(app, "biz", "idle-page", [{ question: "原口径还需要追吗？" }], { source: "writer" })[0];
   run(app.db, "update wiki_questions set status = 'lapsed', note = '这页 45 天没有被读到，问题不再追' where id = ?", id);
   run(app.db, "insert into page_reads(space_id,slug,day,n) values('biz','idle-page',?,3)", new Date().toISOString().slice(0, 10));
-  const server = await (await import("../src/server/http.ts")).startServer(app, { port: 0, quiet: true });
+  const server = await (await import("../src/app/http/server.ts")).startServer(app, { port: 0, quiet: true });
   try {
     const list = (await server.inject({ method: "GET", url: "/api/wiki/biz/questions" })).json();
     expect(list.questions.some((q: { id: string }) => q.id === id)).toBe(false);

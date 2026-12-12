@@ -22,7 +22,7 @@ import { adoptDraftSkills, adoptPendingReviewSkills, applyProposal, createPropos
 import { pendingActions, pendingProfileProposals } from "../src/items/pending.ts";
 import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 describe("Agent behavior changes", () => {

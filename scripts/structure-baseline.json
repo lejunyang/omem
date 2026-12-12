@@ -56,7 +56,6 @@
     "src/loops/uidesign/protos/index.ts": 1095,
     "src/mentions/mentions.ts": 916,
     "src/plugins/registry.ts": 993,
-    "src/server/http.ts": 4993,
     "src/server/ide-web.ts": 857,
     "src/setup.ts": 1043,
     "src/sources/catalog.ts": 1232,
@@ -87,7 +86,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 351
+    "files": 381
   },
   "channelImports": [
     "src/agents/assistants.ts",
@@ -109,6 +108,7 @@
     "src/agents/turn-others.ts",
     "src/agents/work-state-job.ts",
     "src/app/cli/lark.ts",
+    "src/app/http/lark.ts",
     "src/app/tools/lark.ts",
     "src/auth/http.ts",
     "src/auth/lark-readers-sync.ts",
@@ -134,7 +134,6 @@
     "src/rules/probes.ts",
     "src/rules/script.ts",
     "src/rules/to-listen.ts",
-    "src/server/http.ts",
     "src/setup.ts",
     "src/situations/chat.ts",
     "src/situations/escalations.ts",

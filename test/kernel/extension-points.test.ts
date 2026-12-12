@@ -38,7 +38,7 @@ import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.t
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { pluginContext, type PluginEnv } from "../../src/plugins/blocks.ts";
 import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/plugins/registry.ts";
-import { startServer } from "../../src/server/http.ts";
+import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 
 // The stand-in for the repository's modules. The list is loaded before a test file runs (opening a

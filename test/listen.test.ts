@@ -221,7 +221,7 @@ describe("「关注」", () => {
 
   it("serves 关注 to the web: list with the default one, detail, create, update, correct a case, coach by hand", async () => {
     const app = testApp();
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const list = (await server.inject({ method: "GET", url: "/api/listen" })).json();

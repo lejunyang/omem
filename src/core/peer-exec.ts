@@ -164,7 +164,7 @@ export async function diag(app: App) {
   ]);
   return {
     node: nodeId(app),
-    // Devices compare versions as text (server/http.ts): a version that could not be read is null.
+    // Devices compare versions as text (kernel/peers/http/routes.ts): a version that could not be read is null.
     version: typeof version === "string" ? version : null,
     runtime: { node: process.version, platform: `${process.platform}-${process.arch}`, pid: process.pid, uptimeSec: Math.round(process.uptime()), rssMb: Math.round(process.memoryUsage().rss / 1024 / 1024) },
     memory,

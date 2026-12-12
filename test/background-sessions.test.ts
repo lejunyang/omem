@@ -11,7 +11,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const cleanups: (() => Promise<unknown>)[] = [];

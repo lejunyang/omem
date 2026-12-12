@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { storeConnection, closeVault } from "../src/auth/vault.ts";
 import { recordIncident } from "../src/core/incidents.ts";

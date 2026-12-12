@@ -20,7 +20,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, setUserRole } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { registeredRoutes } from "../src/server/http.ts";
+import { registeredRoutes } from "../src/app/http/server.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { migrations, run as sqlRun } from "../src/core/db.ts";

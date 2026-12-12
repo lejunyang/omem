@@ -117,7 +117,7 @@ it("平台先结束讨论时撤回尚未确认的结束卡",async () => {
 it("网页可读状态、请求发布、结束及立即刷新，成员和 Agent 工具均不能确认外部写入",async () => {
   provider();
   done();
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const { createUser, createApiToken } = await import("../src/core/users.ts");
   const { toolList } = await import("../src/agents/tools.ts");
   const server = await startServer(app,{ port:0, quiet:true });

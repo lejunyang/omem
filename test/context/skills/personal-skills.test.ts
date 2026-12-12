@@ -190,7 +190,7 @@ it("finds profile references in the caller's nested skill files without exposing
 });
 
 it("isolates personal skill HTTP reads and keeps writes and take-back owner-only until capability integration", async () => {
-  const { startServer } = await import("../../../src/server/http.ts");
+  const { startServer } = await import("../../../src/app/http/server.ts");
   const app = testApp();
   createUser(app, { id: "xiaowang", name: "小王" });
   createUser(app, { id: "xiaolin", name: "小林", role: "admin" });

@@ -18,7 +18,7 @@ import { flowStageCards, flowView, ownerAction, recordStage, reportStage, startF
 import { getStage, stageLog } from "../../../src/loops/flows/store.ts";
 import { personLabel, personStagesFor } from "../../../src/loops/flows/people.ts";
 import { flowBoard } from "../../../src/loops/flows/http.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 /**
  * Flow stages handed to a named person (docs/v2/team-work.md 5.2, docs/v2/flows.md “谁来承担”):

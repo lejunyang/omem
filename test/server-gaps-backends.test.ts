@@ -4,7 +4,7 @@ import { testApp } from "./helpers.ts";
 import { allProfiles } from "../src/core/config.ts";
 import { declarePluginBackends, registerPluginBackends } from "../src/agents/catalog.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 
 const cleanup: (() => Promise<unknown> | void)[]=[];
 afterEach(async () => {for(const fn of cleanup.splice(0).reverse()) await fn();});

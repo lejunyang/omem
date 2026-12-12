@@ -5,7 +5,7 @@ import { run, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, addMember, createApiToken } from "../../../src/core/users.ts";
 import { searchFunnel, searchMisses, searchMissSummary } from "../../../src/loops/insights/search-funnel.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const from = "2026-12-01T00:00:00.000Z", to = "2026-12-06T00:00:00.000Z";

@@ -1,0 +1,265 @@
+import { itemRunSummary } from "../../items/places.ts";
+import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { itemAccess, itemScope, requireItem, writableParents } from "../../items/access.ts";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../../items/providers.ts";
+import { itemProviders } from "../../plugins/process-hooks.ts";
+import { itemFlowSummaries } from "../../loops/flows/http.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { getSpace } from "../../core/spaces.ts";
+import { HttpError } from "../../core/util.ts";
+import { sourceReadable } from "../../auth/visibility.ts";
+import { runAudience, canReadRun } from "../../auth/permissions.ts";
+import { accessibleSpaces, canWrite, OWNER, personalSpaceId } from "../../core/users.ts";
+import { refExcerpt } from "../../items/evidence.ts";
+import { ITEM_KINDS, itemEvents, listItems, upsertItem } from "../../items/store.ts";
+import { addMaterials, materialViews, removeMaterials, type MaterialView } from "../../items/materials.ts";
+import { q, who } from "../../kernel/http/request.ts";
+
+export function registerItemRoutes(server: FastifyInstance, app: App) {
+  // -------------------------------------------------------------------- items
+  const itemBody = z.object({
+    space: z.string().optional(),
+    kind: z.enum(ITEM_KINDS).optional(),
+    parent: z.string().nullable().optional(),
+    title: z.string().optional(),
+    detail: z.string().optional(),
+    status: z.enum(["open", "waiting", "snoozed", "done", "cancelled", "expired"]).optional(),
+    priority: z.number().int().min(1).max(3).optional(),
+    dueAt: z.string().nullable().optional(),
+    remindAt: z.string().nullable().optional(),
+    waitingOn: z.string().nullable().optional(),
+    note: z.string().optional(),
+  });
+  server.get("/api/item-sync", async (req) => {
+    const user = who(req);
+    const spaces = accessibleSpaces(app, user);
+    const providers = [...itemProviders].filter(([, entry]) => !entry.spaces.length || !spaces || entry.spaces.some(s => spaces.includes(s)))
+      .map(([id, entry]) => ({ id, label: entry.def.label, statuses: entry.def.statuses, writable: !!entry.def.setStatus, targetHint: entry.def.targetHint ?? null }));
+    return { providers, targets: targetsOf(app, user) };
+  });
+  server.put("/api/item-sync", async (req) => configureTarget(app, who(req), q(targetInput, req.body)));
+  server.post("/api/item-sync/:id/pull", async (req) => syncTarget(app, who(req), (req.params as { id: string }).id));
+  server.post("/api/items/:id/writeback", async (req) => {
+    const b = q(z.object({ writeId: z.string(), confirm: z.boolean() }), req.body);
+    return decideProviderWrite(app, who(req), (req.params as { id: string }).id, b.writeId, b.confirm);
+  });
+  server.get("/api/items", async (req) => {
+    const o = q(z.object({ space: z.string().optional(), status: z.string().optional(), kind: z.string().optional(), q: z.string().optional() }), req.query);
+    const { itemExpiry } = await import("../../items/expiry.ts");
+    const items = listItems(app, { spaceId: o.space, status: o.status ?? "active", kind: o.kind, q: o.q, ...itemScope(app, who(req)) });
+    const flowSpaces = spacesWithCapability(app,who(req),"flows.view");
+    const flows = itemFlowSummaries(app, items.filter(i => !flowSpaces || flowSpaces.includes(i.spaceId)).map(i => i.id));
+    // A candidate shows why the assistant made it and who did (items/auto.ts).
+    const { autoInfo, creatorLabel } = await import("../../items/auto-cases.ts");
+    return items.map((item) => {
+      const i = { ...item, flow: flows.get(item.id) ?? null };
+      const a = item.status === "candidate" ? autoInfo(app, item.id) : null;
+      const e = itemExpiry(app, i);
+      return { ...i, ...(e ? { expiresAt: e.at, expiryText: e.text } : {}), ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}) };
+    });
+  });
+  // Items close themselves (src/items/expiry.ts): the rules, the backlog waiting for review, and "keep".
+  server.get("/api/items-expiry", async (req) => {
+    const { backlogApplied, dueItems, expirySince } = await import("../../items/expiry.ts");
+    const scope = itemScope(app, who(req));
+    const row = (d: Awaited<ReturnType<typeof dueItems>>[number]) => ({ id: d.item.id, title: d.item.title, kind: d.item.kind, spaceId: d.item.spaceId, lastActivity: d.lastActivity, expiresAt: d.expiry.at, expiryText: d.expiry.text });
+    const due = dueItems(app, { ...scope, withinDays: 3 });
+    return {
+      settings: app.config.items,
+      since: expirySince(app),
+      backlogApplied: backlogApplied(app),
+      backlog: due.filter((d) => d.backlog).map(row),
+      soon: due.filter((d) => !d.backlog).map(row),
+    };
+  });
+  server.post("/api/items-expiry/backlog", async (req) => {
+    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能处理积压");
+    const b = q(z.object({ keep: z.array(z.string()).default([]) }), req.body);
+    const { applyBacklog } = await import("../../items/expiry.ts");
+    return { expired: applyBacklog(app, b.keep) };
+  });
+  server.post("/api/items-expiry/sweep", async (req) => {
+    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能立即收尾");
+    const { sweepItems } = await import("../../agents/jobs.ts");
+    const { settleCodeWorks } = await import("../../agents/code-branch.ts");
+    return { ...(await sweepItems(app)), code: await settleCodeWorks(app) };
+  });
+  server.post("/api/items/:id/keep", async (req) => {
+    const id = (req.params as { id: string }).id;
+    requireItem(app, id, who(req), "operate");
+    const { keepItem } = await import("../../items/expiry.ts");
+    checkProviderEdit(app, who(req), id);
+    return keepItem(app, id, "user");
+  });
+  // A candidate the assistant made on its own (items/auto.ts): kept (opens) or not (cancelled). The same as the daily card's buttons.
+  server.post("/api/items/:id/candidate", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ keep: z.boolean() }), req.body);
+    const { decideCandidate } = await import("../../items/auto.ts");
+    return decideCandidate(app, id, b.keep, who(req), "web");
+  });
+  // 需求 → 发现 → 方案 → 交付, read-only from the links already stored (items/chain.ts).
+  server.get("/api/items/:id/chain", async (req) => (await import("../../items/chain.ts")).itemChain(app, (req.params as { id: string }).id, who(req)));
+  server.get("/api/items/:id", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const item = requireItem(app, id, who(req), "read");
+    const mine = item.userId === who(req);
+    const synced = mine ? providerState(app, who(req), id) : null;
+    const external = synced && externalView(synced);
+    // A readable excerpt per reference, only from spaces this reader may see.
+    const allowed = spacesWithCapability(app, who(req), "sources.view");
+    const excerpts: Record<string, { title: string; text: string }> = {};
+    // The timeline entries' own references get one too: the page names their originals under each entry.
+    const events = itemEvents(app, id);
+    for (const ref of new Set([...item.sourceRefs, ...events.flatMap((e) => e.sourceRefs.filter((r) => r.startsWith("src:")))])) {
+      const sourceId = /^src:([\w-]+)/.exec(ref)?.[1];
+      if (sourceId && !(await sourceReadable(app, who(req), sourceId))) continue;
+      const ex = refExcerpt(app, ref, 120, who(req));
+      if (ex && (!allowed || allowed.includes(ex.spaceId))) excerpts[ref] = { title: ex.title, text: ex.text };
+    }
+    const { listWorkFiles } = await import("../../sources/work.ts");
+    const files = listWorkFiles(app, { item: id, spaces: allowed, userId: who(req) });
+    const { itemExpiry } = await import("../../items/expiry.ts");
+    // Where the work goes on and what runs for it now (items/places.ts): only for the item's own person.
+    const { itemPlaces, itemRuns } = await import("../../items/places.ts");
+    const { autoInfo, creatorLabel } = await import("../../items/auto-cases.ts");
+    const a = autoInfo(app, id);
+    // One round of a 情境 (situations/instances.ts): the page says which and links to it.
+    const situation = mine ? (await import("../../situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
+    return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events, excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
+  });
+  // Requirement trees (items/requirements.ts, docs/v2/requirements.md): read by space, written as a
+  // batch of operations by the owner (confirmed at once), split from an item by the req-splitter role.
+  const readableSpace = (req: { headers: unknown }, id: string) => {
+    const allowed = accessibleSpaces(app, who(req as never));
+    if (allowed && !allowed.includes(id)) throw new HttpError(403, `不能访问空间 ${id}`);
+    return id;
+  };
+  server.get("/api/requirements", async (req) => {
+    const o = q(z.object({ space: z.string(), removed: z.coerce.boolean().optional() }), req.query);
+    const { reqTree, reqStatuses } = await import("../../items/requirements.ts");
+    const spaceId = readableSpace(req, getSpace(app, o.space).id);
+    const nodes = reqTree(app, spaceId, { removed: o.removed });
+    const states = reqStatuses(app, nodes.map((n) => n.id));
+    const links = all<{ node: string; n: number }>(app.db, `select node, count(*) n from (select from_id node from req_links union all select to_id node from req_links) where node in (select id from req_nodes where space_id = ?) group by node`, spaceId);
+    const linkCount = new Map(links.map((l) => [l.node, l.n]));
+    const work = (await import("../../items/work.ts")).reqWorkMarks(app, spaceId, who(req));
+    const rt = await import("../../items/req-tests.ts");
+    const tests = rt.testsOf(app, nodes.map((n) => n.id), 20);
+    return { nodes: nodes.map((n) => ({ ...n, state: states.get(n.id) ?? null, testState: rt.testState(tests.get(n.id) ?? []), links: linkCount.get(n.id) ?? 0, work: work.get(n.id) ?? null })) };
+  });
+  server.get("/api/requirements/:id", async (req) => {
+    const { reqDetail } = await import("../../items/requirements.ts");
+    const d = reqDetail(app, (req.params as { id: string }).id);
+    readableSpace(req, d.node.spaceId);
+    const allowed = spacesWithCapability(app, who(req), "requirements.view");
+    // The delegations and branch reviews done for the items this node belongs to (items/work.ts).
+    const work = (await import("../../items/work.ts")).reqWork(app, d.node.id, who(req));
+    // The same entries as the run page's “编码” view (src/agents/code-works.ts), with the item each was done for.
+    const works = (await import("../../agents/code-works.ts")).listCodeWorks(app, { roots: work.map((w) => w.rootId), ended: true, visibleTo: runAudience(app, who(req), "code.work.view") });
+    // Test results (items/req-tests.ts): the latest of each test, then earlier ones, with their kept artifacts.
+    const rt = await import("../../items/req-tests.ts");
+    const { artifactsByIds } = await import("../../agents/artifacts.ts");
+    const results = rt.testsOf(app, [d.node.id], 60).get(d.node.id) ?? [];
+    const shots = new Map(artifactsByIds(app, [...new Set(results.flatMap((r) => r.artifacts))]).map((a) => [a.id, a]));
+    const testResults = results.map((r) => ({ ...r, artifacts: r.artifacts.flatMap((id) => shots.get(id) ?? []) }));
+    // The work items this node is a material of (their chain starts here: items/chain.ts), the ones this reader may read.
+    const { itemAccess } = await import("../../items/access.ts");
+    const items = all<{ id: string; title: string; user_id: string | null; space_id: string }>(app.db, "select i.id, i.title, i.user_id, i.space_id from item_materials m join items i on i.id = m.item_id where m.kind = 'req' and m.ref = ? and i.status not in ('cancelled') order by i.updated_at desc limit 20", d.node.id)
+      .filter((i) => itemAccess(app, who(req), { userId: i.user_id ?? OWNER, spaceId: i.space_id }, "read")).map((i) => ({ id: i.id, title: i.title }));
+    return { ...d, links: d.links.filter((l) => !l.other || !allowed || allowed.includes(l.other.spaceId)), work, works, items, testState: rt.testState(results), testResults };
+  });
+  server.post("/api/requirements", async (req) => {
+    const { reqOpSchema, saveReqs } = await import("../../items/requirements.ts");
+    const b = q(z.object({ space: z.string(), ops: z.array(reqOpSchema).min(1).max(200) }), req.body);
+    const user = who(req);
+    return saveReqs(app, b.ops, { by: "user", label: "本人" }, {
+      canWrite: (id) => {
+        readableSpace(req, id);
+        if (!canWrite(app, user, id)) throw new HttpError(403, `无权修改空间 ${id}`);
+      },
+      canRead: (id) => void readableSpace(req, id),
+      defaultSpace: getSpace(app, b.space).id,
+    });
+  });
+  server.post("/api/items/:id/split-requirements", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ space: z.string().optional(), note: z.string().max(4000).optional() }), req.body ?? {});
+    const item = requireItem(app, id, who(req), "write");
+    const target = b.space ? getSpace(app, b.space).id : item.spaceId;
+    readableSpace(req, target);
+    if (!canWrite(app, who(req), target)) throw new HttpError(403, `无权修改空间 ${target}`);
+    const { startReqSplit } = await import("../../agents/req-split.ts");
+    return startReqSplit(app, { itemId: id, space: target, note: b.note, userId: who(req) });
+  });
+  server.get("/api/items/:id/objects", async (req) => {
+    const { itemObjects } = await import("../../loops/flows/plugins/objects.ts");
+    return itemObjects(app, (req.params as { id: string }).id, who(req));
+  });
+  server.post("/api/items/:id/objects", async (req) => {
+    const { attachObject } = await import("../../loops/flows/plugins/objects.ts");
+    const { url } = q(z.object({ url: z.string().trim().min(1).max(4000) }), req.body);
+    return attachObject(app, (req.params as { id: string }).id, url, who(req));
+  });
+  server.delete("/api/items/:id/objects/:object", async (req) => {
+    const { detachObject } = await import("../../loops/flows/plugins/objects.ts");
+    const p = req.params as { id: string; object: string };
+    return detachObject(app, p.id, p.object, who(req));
+  });
+  // A button on an object's card: the person started it, so it runs now as them (no approval card).
+  server.post("/api/items/:id/objects/:object/actions/:action", async (req) => {
+    const { runObjectAction } = await import("../../loops/flows/object-actions.ts");
+    const p = req.params as { id: string; object: string; action: string };
+    return runObjectAction(app, p.id, p.object, p.action, who(req));
+  });
+  const materialBody = z.object({ kind: z.enum(["source", "conversation", "repo", "space", "run", "req", "object"]), ref: z.string().min(1), branch: z.string().optional(), base: z.string().optional(), label: z.string().optional(), note: z.string().optional() });
+  server.post("/api/items/:id/materials", async (req) => {
+    const b = q(z.object({ materials: z.array(materialBody).min(1) }), req.body);
+    return addMaterials(app, (req.params as { id: string }).id, b.materials, who(req), "user");
+  });
+  server.delete("/api/items/:id/materials/:mid", async (req) => {
+    const p = req.params as { id: string; mid: string };
+    return { removed: removeMaterials(app, p.id, [Number(p.mid)], who(req), "user") };
+  });
+  server.post("/api/items", async (req) => {
+    const { parent, ...b } = q(itemBody, req.body);
+    // Hung under a line from the start: items/tree.ts checks it is the same person's and the levels.
+    const userId = who(req), spaceId = b.space ?? personalSpaceId(userId);
+    if (!itemAccess(app, userId, { userId, spaceId }, "write")) throw new HttpError(403, "不能在这个空间创建事项");
+    writableParents(app, userId, null, parent);
+    const made = upsertItem(app, undefined, { ...b, spaceId, userId }, "user");
+    return parent ? (await import("../../items/parent.ts")).setParent(app, made.id, parent, "user") : made;
+  });
+  server.patch("/api/items/:id", async (req) => {
+    const { parent, ...b } = q(itemBody, req.body);
+    const id = (req.params as { id: string }).id;
+    checkProviderEdit(app, who(req), id);
+    const { checkParent } = await import("../../items/tree.ts");
+    const { setParent } = await import("../../items/parent.ts");
+    const content = Object.keys(b).some(key => !["status", "note"].includes(key)) || parent !== undefined;
+    const before = requireItem(app, id, who(req), content ? "write" : "operate");
+    if (content && (b.status || b.note)) requireItem(app, id, who(req), "operate");
+    writableParents(app, who(req), before.parentId, parent);
+    if (parent) checkParent(app, id, parent);
+    const updated = upsertItem(app, id, b, "user");
+    return parent !== undefined ? setParent(app, id, parent, "user") : updated;
+  });
+}
+
+/** A material as the item page lists it; runs carry their kind, status and review verdict. */
+function materialForPage(app: App, userId: string) {
+  return (m: MaterialView) => {
+    if (m.kind !== "run" || !m.readable || m.missing) return m;
+    const r = one<{ kind: string; status: string; output: string; input: string; created_at: string }>(app.db, "select kind, status, output, input, created_at from runs where id = ?", m.ref);
+    if (!r) return m;
+    // A delegation that went several rounds reads as its latest round.
+    const first = JSON.parse(r.output) as { codeChain?: { rounds: string[] } };
+    const lastId = first.codeChain?.rounds.at(-1);
+    const last = lastId && lastId !== m.ref && canReadRun(app, userId, lastId) ? one<{ id: string; kind: string; status: string; output: string }>(app.db, "select id, kind, status, output from runs where id = ?", lastId) : null;
+    const { verdict, summary } = itemRunSummary(app, userId, last?.id ?? m.ref, last?.kind ?? r.kind, last ? JSON.parse(last.output) : first);
+    return { ...m, run: { kind: r.kind, status: last?.status ?? r.status, verdict, summary, branchReview: !!(JSON.parse(r.input) as { branches?: unknown }).branches, createdAt: r.created_at } };
+  };
+}

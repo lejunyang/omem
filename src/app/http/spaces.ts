@@ -1,0 +1,95 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { cloneRepository, initRepository } from "../../core/repositories.ts";
+import { scheduleSpaceSync } from "../../agents/jobs.ts";
+import type { App } from "../../core/app.ts";
+import { all } from "../../core/db.ts";
+import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
+import { HttpError, slugify } from "../../core/util.ts";
+import { can } from "../../auth/permissions.ts";
+import { accessibleSpaces, addMember, OWNER } from "../../core/users.ts";
+import { spaceGuide, writeSpaceGuide } from "../../wiki/store.ts";
+import { q, who } from "../../kernel/http/request.ts";
+
+export function registerSpaceRoutes(server: FastifyInstance, app: App) {
+  // ------------------------------------------------------------------- spaces
+  const spaceView = (space: ReturnType<typeof getSpace>, req: FastifyRequest) => who(req) === OWNER ? space
+    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess, sites: space.settings.sites } };
+  server.get("/api/spaces", async (req) => {
+    const counts = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from sources where deleted_at is null group by space_id").map((r) => [r.space_id, r.n]));
+    const pages = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from pages group by space_id").map((r) => [r.space_id, r.n]));
+    const allowed = accessibleSpaces(app, who(req));
+    return listSpaces(app)
+      .filter((s) => allowed === null || allowed.includes(s.id))
+      .map((s) => ({ ...spaceView(s, req), sources: counts.get(s.id) ?? 0, pages: pages.get(s.id) ?? 0, related: relatedSpaces(app, s.id).filter((r) => allowed === null || allowed.includes(r.space)) }));
+  });
+  // Related spaces: the owner adds or removes; removing one an agent added keeps it from coming back.
+  server.post("/api/spaces/:id/related", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ space: z.string().min(1), note: z.string().optional() }), req.body);
+    relateSpaces(app, id, b.space, { note: b.note, origin: "owner" });
+    return relatedSpaces(app, id);
+  });
+  server.delete("/api/spaces/:id/related/:other", async (req) => {
+    const { id, other } = req.params as { id: string; other: string };
+    unrelateSpaces(app, id, other, "owner");
+    return relatedSpaces(app, id);
+  });
+  server.post("/api/spaces", async (req) => {
+    const b = q(z.object({ id: z.string().optional(), name: z.string().trim().min(1), kind: z.enum(["personal", "project", "repo", "learning", "topic"]).optional(), description: z.string().optional(), rootPath: z.string().trim().optional(), parent: z.string().optional(), init: z.boolean().optional() }), req.body);
+    // A repository added under a business space (its settings' 添加仓库): managing that space is what it takes.
+    if (b.parent && !can(app, who(req), "space.manage", b.parent)) throw new HttpError(403, `不能管理空间 ${b.parent}`);
+    // Both local directories and remote clones grant filesystem access on this machine.
+    if ((b.rootPath || b.init) && !can(app, who(req), "code.delegate")) throw new HttpError(403, "关联仓库或本机目录要有交办编码的权限");
+    if (b.kind === "personal" && who(req) !== OWNER) throw new HttpError(403, "个人空间由 omem 建");
+    if (b.init) {
+      // A new empty repository: rootPath is where (absolute) or its name; by default the space's id under repos/.
+      if (b.kind && b.kind !== "repo") throw new HttpError(400, "新建仓库只用于代码仓库空间");
+      const id = slugify(b.id || b.name);
+      if (id.startsWith("_")) throw new HttpError(400, "空间 id 不能以下划线开头（知识库保留给 Agent 档案和技能）");
+      if (findSpace(app, id)) throw new HttpError(409, `空间已存在：${id}`);
+      b.rootPath = initRepository(app, b.rootPath || id);
+      b.kind = "repo";
+    } else if (b.kind === "repo" && b.rootPath && /^(?:[a-z][a-z\d+.-]*:\/\/|[^/\\\s]+@[^/\\\s]+:|ext::)/i.test(b.rootPath)) {
+      // Validate the space before doing network work; cloneRepository validates the transport.
+      const id = slugify(b.id || b.name);
+      if (id.startsWith("_")) throw new HttpError(400, "空间 id 不能以下划线开头（知识库保留给 Agent 档案和技能）");
+      if (findSpace(app, id)) throw new HttpError(409, `空间已存在：${id}`);
+      b.rootPath = await cloneRepository(app, b.rootPath);
+      if (listSpaces(app).some((s) => s.rootPath === b.rootPath)) throw new HttpError(409, "这个仓库目录已关联空间，请使用已有空间");
+    }
+    const s = createSpace(app, { ...b, parentId: b.parent || null });
+    // Whoever made it (other than the owner) manages it.
+    if (who(req) !== OWNER) addMember(app, s.id, who(req), "manager");
+    if (s.rootPath) scheduleSpaceSync(app, s.id);
+    return spaceView(s, req);
+  });
+  // A repository under a business space, or taken out of one (docs/v2/coding-work.md 第 4 节).
+  server.post("/api/spaces/:id/parent", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ parent: z.string().nullable() }), req.body);
+    if (b.parent && !can(app, who(req), "space.manage", b.parent)) throw new HttpError(403, `不能管理空间 ${b.parent}`);
+    return spaceView(setSpaceParent(app, id, b.parent || null), req);
+  });
+  server.get("/api/spaces/:id/repo-suggestions", async (req) => (await import("../../core/space-repos.ts")).repoSuggestions(app, (req.params as { id: string }).id));
+  server.get("/api/spaces/:id", async (req) => {
+    const id = (req.params as { id: string }).id;
+    return { ...spaceView(getSpace(app, id), req), guide: spaceGuide(app, id), content: await spaceContent(app, id) };
+  });
+  // Only a space that holds nothing (core/spaces.ts deleteSpace says what is in the way).
+  server.delete("/api/spaces/:id", async (req) => deleteSpace(app, (req.params as { id: string }).id));
+  server.patch("/api/spaces/:id", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ name: z.string().optional(), description: z.string().optional(), settings: z.record(z.string(), z.unknown()).optional(), guide: z.string().optional() }), req.body);
+    // A mirror is set up by subscribing (core/federation.ts); a space's manager who is not the owner
+    // changes only who may read its Feishu documents (src/auth/visibility.ts).
+    if (b.settings && "mirror" in b.settings) throw new HttpError(400, "镜像空间由关注其他服务的空间时设置");
+    const extra = Object.keys(b.settings ?? {}).filter((k) => k !== "larkAccess");
+    if (who(req) !== OWNER && extra.length) throw new HttpError(403, `只有 omem 的主人能改这些设置：${extra.join("、")}`);
+    if (b.guide !== undefined) writeSpaceGuide(app, id, b.guide);
+    // What the last sync found is omem's to write: a page saving the settings it loaded earlier must not roll it back.
+    if (b.settings) delete b.settings.codeIndexState;
+    return spaceView(updateSpace(app, id, { name: b.name, description: b.description, settings: b.settings ? { ...getSpace(app, id).settings, ...b.settings } : undefined }), req);
+  });
+  server.post("/api/spaces/:id/sync", async (req) => scheduleSpaceSync(app, (req.params as { id: string }).id));
+}

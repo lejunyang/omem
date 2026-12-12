@@ -4,7 +4,7 @@ import { prepareRun, runRole } from "../src/agents/runner.ts";
 import { createRun, markRestarted } from "../src/agents/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { one, run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const cleanups: (() => Promise<unknown>)[] = [];

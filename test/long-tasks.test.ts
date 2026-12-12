@@ -11,7 +11,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { dueItems, itemExpiry } from "../src/items/expiry.ts";
 import { getItem, itemEvents } from "../src/items/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 const opened: App[] = [];

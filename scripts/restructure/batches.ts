@@ -13,6 +13,9 @@ function web(module: string, ...files: string[]): [string, string][] {
 }
 
 export const batches: Record<string, [string, string][]> = {
+  "http-server": [
+    ["src/server/http.ts", "src/app/http/server.ts"],
+  ],
   memory: [
     ["src/memory/", "src/context/memory/"],
     ["src/agents/digest.ts", "src/context/memory/digest.ts"],

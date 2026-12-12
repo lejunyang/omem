@@ -18,7 +18,7 @@ import { loadPlugins } from "../../../src/plugins/registry.ts";
 import { onProtoStage, promoteProto, recordStage, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
 import { confirmProto, getProto } from "../../../src/loops/uidesign/protos/index.ts";
 import { registerUiDesignProtoRoutes } from "../../../src/loops/uidesign/http/protos.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import type { ProtoStageRecord } from "../../../src/loops/uidesign/protos/index.ts";
 import { testApp } from "../../helpers.ts";
 
