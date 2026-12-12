@@ -797,23 +797,31 @@ export type LegacyCard = {
 export function registerLegacyCard(card: LegacyCard): () => void;
 /** 飞书模块 start 里、startLarkBot 之前调；可以重复调。 */
 export function migrateLegacyCards(app: App): { moved: number; kept: number; failed: number };
+/** 同一张旧卡（context.legacyCard）有几条提问时留一条、作废其余、改绑卡片记录；启动时和点卡时调。 */
+export function settleLegacyCard(app: App, cardId: string): void;
 ```
 
 `create` 的 `context` 里要有 `handler`（`asks.ts` 按 `context.handler` 认处理者，约 384 行）。迁移器再补两项：`notificationOnly: true`（`createAsk` 见到它就不发卡、不进网页列表，约 210 行，和第三波的新卡一样）、`legacyCard: <interaction id>`。
 
 #### 换绑一张卡怎么做
 
-`migrateLegacyCards` 逐行处理 `status = 'open'`、`message_id` 不为空、`purpose` 已登记的记录，按 `created_at` 排。每一行在一个 `tx`（`core/db.ts`）里做完：
+`migrateLegacyCards` 分两段：先去重，再逐行换绑。
 
-1. 读这一行，算 `allowedUsers`，调 `convert`。返回 null 记 `kept`，不改任何东西。
-2. 检查 handler 已在 `askHandlers` 里（`kernel/asks/handlers.ts` 约 22 行），并且它所属的模块没关（`disabledAskModule` 为空）。不满足也记 `kept`，日志写出 handler 名。
-3. 先按 `json_extract(context, '$.legacyCard') = <这一行的 id>` 查已有的提问（别的设备换绑过、`asks` 先同步回来时会有）：
-   - 有：复用它，不再建。有几条时留 `created_at` 最早的一条，其余还 pending 的用 `lapseAsk`（`asks.ts` 约 408 行）作废，原因写“同一张旧卡的重复提问”。复用的那条已经答过或失效也照样绑上，之后点卡得到“已经处理过了”。
-   - 没有：`create` 时调 `createAsk`；`existing` 时确认那个提问还 pending。
+**第一段：去掉同一张旧卡的重复提问**（不看 `purpose`，每次启动都做）。找出 `context.legacyCard` 相同、不止一条的提问，每组调一次 `settleLegacyCard(app, cardId)`。它在一个 `tx` 里做三件事：
 
-   查和建在同一个 `tx` 里。`tx` 缺省是 `begin immediate`（`core/db.ts` 约 229–236 行），拿到写锁才开始，所以另一个连接（比如拉数据）在这期间写不进 `asks`，查完到建完之间不会冒出同一张卡的提问。
-4. 比对新提问的回答名单（上面第 2 条的算法）和 `allowedUsers`，不等就抛错回滚。
-5. `update card_interactions set purpose = 'ask', payload = json_set(payload, '$.askId', ?, '$.legacyPurpose', ?) where id = ? and purpose = ? and status = 'open'`，改到的行数不是 1 就抛错回滚。payload 原有的键（`notificationId`、`itemId` 等，别处在读）都留着。
+- 选保留的一条：按 `created_at`、再按 `id` 排第一的。两台设备拿到的是同一组提问，选出来的也是同一条。
+- 其余还 pending 的用 `lapseAsk`（`asks.ts` 约 408 行）作废，原因写“同一张旧卡的重复提问”。
+- 指向被作废提问的 `card_interactions`（`purpose = 'ask'`、`payload.askId` 是它）改成指向保留的那条。
+
+**第二段：逐行换绑**。处理 `status = 'open'`、`message_id` 不为空、`purpose` 已登记的记录，按 `created_at` 排。每一行在一个 `tx`（`core/db.ts`）里做完：
+
+1. 读这一行，算 `allowedUsers`。
+2. 按 `json_extract(context, '$.legacyCard') = <这一行的 id>` 查已有的提问（别的设备换绑过、`asks` 先拉回来时会有；第一段做完后最多一条）。
+   - **有**：不调 `convert`，准备复用它。检查它的 handler 已登记、所属模块没关，回答名单和 `allowedUsers` 相同（算法同上面“谁能答一样”）。任何一项不满足就记 `kept`，这张卡留在旧分支上，日志写出原因。复用的那条已经答过或失效也照样绑上，之后点卡得到“已经处理过了”。
+   - **没有**：调 `convert`，返回 null 记 `kept`。再检查 handler 已在 `askHandlers` 里（`kernel/asks/handlers.ts` 约 22 行）、所属模块没关（`disabledAskModule` 为空），不满足记 `kept`。`create` 时调 `createAsk`，`existing` 时确认那个提问还 pending；最后比对提问的回答名单和 `allowedUsers`，不等就抛错回滚。
+3. `update card_interactions set purpose = 'ask', payload = json_set(payload, '$.askId', ?, '$.legacyPurpose', ?) where id = ? and purpose = ? and status = 'open'`，改到的行数不是 1 就抛错回滚。payload 原有的键（`notificationId`、`itemId` 等，别处在读）都留着。
+
+查和建在同一个 `tx` 里。`tx` 缺省是 `begin immediate`（`core/db.ts` 约 229–236 行），拿到写锁才开始。拉数据（`omem` 的 peers 拉取，`kernel/peers/cli/peers.ts` 约 84 行调 `mergeLibrary`）可以在服务运行时从另一个进程合并，写 `asks` 也要等这把锁，所以查完到建完之间不会冒出同一张卡的提问。
 
 一行抛错只回滚这一行，记 `failed`、打日志，接着处理下一行；下次启动再试。三个数打一行日志，和 `main.ts` 里别的一次性迁移一样。整个过程不发飞书请求：卡面还是原来那张，`id`、`message_id` 不变。
 
@@ -825,12 +833,14 @@ export function migrateLegacyCards(app: App): { moved: number; kept: number; fai
 #### 两条路不会都执行
 
 - **一张卡只在一条路上**：`purpose` 是旧名走旧分支，是 `ask` 走提问。建提问和改这一行在同一个事务里，改行带 `purpose = 旧名 and status = 'open'` 条件，要么都成、要么都不成。
-- **换绑和点击不交错**：换绑只在飞书模块的 `start` 里做，排在 `startLarkBot` 建长连接之前（M2 的启动顺序）。迁移是同步的；连接建好之前收不到点击。点击路径不做换绑，重试只在下次启动。
+- **换绑和点击不交错**：换绑只在飞书模块的 `start` 里做，排在 `startLarkBot` 建长连接之前（M2 的启动顺序）。迁移是同步的；连接建好之前收不到点击。点击路径只做去重（把已是 `ask` 的卡改绑到保留的提问），不换绑旧 purpose 的卡；换绑的重试只在下次启动。
 - **提问只答一次**：网页和旧按钮同时答，`answerAsk` 在事务里查 `status = 'pending'`（`asks.ts` `recordAnswer` 约 548–556 行），后到的得到“已经处理过了”，handler 只跑一次。
 - **重复启动**：换过的行 `purpose` 已是 `ask`，第二次不会被选中，不会多建提问。
-- **别的设备换绑过**：多设备拉数据（`kernel/peers/pull-data.ts`）判断 `card_interactions` 哪边新看 `coalesce(handled_at, created_at)`（约 50 行），换绑不改这两列，所以可能出现提问已经拉回来、卡片记录还是旧名的情况。第 3 步按 `legacyCard` 先查，复用那条提问，只做换绑，不会再建一条。
-- **不加唯一索引**：给 `asks` 的 `context.legacyCard` 加唯一索引，两台设备各自换绑过同一张卡时会各有一条提问（id 不同），拉数据插第二条会撞索引，整次拉取失败。这种情况交给第 3 步：留最早的一条，作废其余的。
-- **登记先于换绑**：转换器写在 `hooks/<名>.ts`，随飞书模块代码加载（M1 的 `hooks/index.ts`），早于 `start`。handler 由业务文件顶层的 `registerAskHandler` 登记，转换器从同一个文件引入这一种卡的建提问函数，引入时 handler 就登记好了；第 2 步再兜一次。
+- **别的设备换绑过、本机还没换**：拉数据判断 `card_interactions` 哪边新看 `coalesce(handled_at, created_at)`（`pull-data.ts` 约 50 行），换绑不改这两列，所以可能出现提问已经拉回来、卡片记录还是旧名的情况。第二段第 2 步按 `legacyCard` 先查，复用那条提问，不再建。
+- **两台设备都换绑过**：各自有一条提问，`id` 不同。拉数据按 `id` 把对方那条插进来；卡片记录两边的 `coalesce(handled_at, created_at)` 相等，`pull.ts` 约 371–376 行的更新条件是严格大于，不会覆盖，本机的卡仍指向本机那条。这时第二段不会再处理这张卡，靠第一段去重：两台设备按同一规则选同一条保留，作废另一条，卡改绑到保留的那条。
+- **拉数据发生在服务运行中**：去重除了启动时做，点卡时也做。`bot/actions/ask.ts` 遇到带 `legacyPurpose` 的行，先调一次 `settleLegacyCard(app, 这一行的 id)`（同步、一个事务），再重新读这一行，用它指向的提问回答。所以拉回来的重复提问最晚在下一次点这张卡时被收掉。注意：两台设备先后当机器人、中间没拉过数据时，两边各自答了自己那条，处理函数会各跑一次；这和今天任何一条提问在两台没同步的设备上各答一次是同一种情况，本设计不额外处理。网页列表里看不到这些提问（`notificationOnly`），只有拿到 `#/ui/<id>` 链接才能答被作废前的那条。
+- **不加唯一索引**：给 `asks` 的 `context.legacyCard` 加唯一索引，两台设备都换绑过同一张卡时，拉数据插对方那条会撞索引，整次拉取失败。这种重复交给上面的去重。
+- **登记先于换绑**：转换器写在 `hooks/<名>.ts`，随飞书模块代码加载（M1 的 `hooks/index.ts`），早于 `start`。handler 由业务文件顶层的 `registerAskHandler` 登记，转换器从同一个文件引入这一种卡的建提问函数，引入时 handler 就登记好了；第二段第 2 步再兜一次。
 - **模块关着**：飞书模块关着时 `start` 不调，旧卡原样留着，机器人也不收点击；打开后的第一次启动再换。
 
 #### 留在旧回调上的卡
@@ -983,7 +993,7 @@ export function migrateLegacyCards(app: App): { moved: number; kept: number; fai
 - **依赖**：F1、K1（两者都改 `instance.ts` 或 `lark-asks.ts`，F2 等它们合进再开）。
 
 **R1 旧卡换绑的登记点和执行器**（约 450 行，第二波后段）
-- **目标**：2.13 节的 `cards/legacy-cards.ts`：`registerLegacyCard`、`migrateLegacyCards`（逐行事务；同一事务里先按 `context.legacyCard` 复用已有提问、多条时作废多余的，没有才建；条件更新；比对回答名单；一行失败不影响别的行；三个数打一行日志）。`bot/actions/ask.ts` 接旧按钮：行上有 `legacyPurpose`、点击不是提问卡的格式（名字不是 `opt_N`、`approve`、`reject`，值不是 `ask:N`、`long-task:…`，没有提问字段的表单）时，先经登记的 `click` 换格式，再交给 `handleAskAction`。2.13 节表里的两处只读查询（`pending.ts`、`listen-first-look.ts`）改成同时认 `purpose = 'ask'` 且提问的 `context.handler` 是原名的卡。这一项不登记任何真实的转换器，第三波才登记，所以合进后线上什么都不换绑。
+- **目标**：2.13 节的 `cards/legacy-cards.ts`：`registerLegacyCard`、`migrateLegacyCards`（先按 `legacyCard` 去重，不看 purpose；再逐行事务换绑：先查已有提问，有就核对 handler 和回答名单后复用、不调 `convert`，没有才 `convert` 并建；条件更新；一行失败不影响别的行；三个数打一行日志）、`settleLegacyCard`。`bot/actions/ask.ts` 接旧按钮：行上有 `legacyPurpose` 时先调 `settleLegacyCard` 再重新读这一行；点击不是提问卡的格式（名字不是 `opt_N`、`approve`、`reject`，值不是 `ask:N`、`long-task:…`，没有提问字段的表单）时，先经登记的 `click` 换格式，再交给 `handleAskAction`。2.13 节表里的两处只读查询（`pending.ts`、`listen-first-look.ts`）改成同时认 `purpose = 'ask'` 且提问的 `context.handler` 是原名的卡。这一项不登记任何真实的转换器，第三波才登记，所以合进后线上什么都不换绑。
 - **只动**：新建 `adapters/channels/lark/cards/legacy-cards.ts`；`bot/actions/ask.ts`（只加旧按钮换格式的一段）；`src/context/items/pending.ts`、`src/loops/intake/listen-first-look.ts`（只改各自那一条查询的条件）；新建 `test/adapters/channels/lark/legacy-cards.test.ts`。
 - **不动**：`module/start.ts`（M2 调它）、`lark-asks.ts`、`lark-send.ts`、`asks.ts`、`hooks/*`。
 - **验收**：`test/adapters/channels/lark/lark-answers.test.ts`、`cards/lark-asks-delivery.test.ts`、`test/loops/intake/watch-trial.test.ts`、`test/loops/rules/first-look.test.ts`、`first-look-card.test.ts`（这两个引入了 `listen-first-look.ts`）、`test/context/items/pending.test.ts` 不改就过。新测试用测试里登记的假 purpose 和假 handler，不依赖任何业务：
@@ -991,7 +1001,10 @@ export function migrateLegacyCards(app: App): { moved: number; kept: number; fai
   - 经 `actOnCard`（真实回调入口）点旧按钮：`click` 被调、handler 跑一次、提问 answered、`answered_by` 是点的人；不在 `allowed` 里的人点，提示和今天一样；网页先答、再点旧按钮，得到“已经处理过了”，handler 仍只跑一次。
   - `convert` 返回 null、handler 没登记、回答名单和 `allowedUsers` 不等这三种：记录原样，没有提问，点击进假 purpose 的旧分支。
   - `convert` 第一次抛错：这一行不变，同一批的另一行照换；第二次调换好，总共两条提问。
-  - 模拟别的设备换绑过：先插一条 `context.legacyCard` 是这条记录的 pending 提问，记录仍是旧 purpose，调两次 `migrateLegacyCards`：仍只有这一条提问，`convert` 没被调，记录换绑到它（`payload.askId` 是它的 id）。再插两条同一 `legacyCard` 的 pending 提问：换绑到最早的一条，另一条变成失效，原因是“同一张旧卡的重复提问”。已有的那条已经答过时，照样绑上，点旧按钮得到“已经处理过了”，handler 不跑。
+  - 别的设备换绑过、本机还没换：先插一条 `context.legacyCard` 是这条记录、回答名单和 `allowed` 相同的 pending 提问，记录仍是旧 purpose，调两次 `migrateLegacyCards`：仍只有这一条提问，`convert` 没被调，记录换绑到它（`payload.askId` 是它的 id）。已有的那条已经答过时，照样绑上，点旧按钮得到“已经处理过了”，handler 不跑。
+  - 复用的提问权限对不上：已有提问的回答名单比 `allowed` 多一个人（或少一个人），调两次：记录原样仍是旧 purpose，计入 `kept`，没有新建提问，点击进旧分支、权限照旧。handler 没登记时同样不换绑。
+  - 两台设备都换绑过：记录已是 `ask`、指向提问 A；再插一条同一 `legacyCard`、`created_at` 更早的 pending 提问 B（模拟拉回来的）。调 `migrateLegacyCards`：A 变成失效，原因是“同一张旧卡的重复提问”，记录改指 B；再调一次没有变化。换一个顺序（B 比 A 晚）时保留 A、作废 B，记录不变。`created_at` 相同时按 `id` 选，两个库里各跑一遍选出同一条。
+  - 运行中拉回重复提问：同上插好 B 后不重启，直接经 `actOnCard` 点旧按钮：先完成去重，由 B 回答，handler 只跑一次，A 已失效。
   - `listen-first-look.ts`、`pending.ts` 的查询：换绑过的 `watch-draft` 假卡仍算“有等确认的草稿”，计数和换绑前一样。
 - **依赖**：M1（`hooks/index.ts` 加载顺序）、K1（渲染表，回答后的卡由它画）、K2（`bot/actions/ask.ts`）。
 
@@ -1029,7 +1042,9 @@ export function migrateLegacyCards(app: App): { moved: number; kept: number; fai
 | 失败能再试 | 处理函数第一次抛错，再点一次 | 和今天旧分支一样卡还能点，第二次成功 |
 | 还原不了的留在旧分支 | 插一条还原不了的旧记录（缺键的 payload，或 `allowed` 里有换不出用户的 open_id）→ 启动两次 → 点旧按钮 | 没有新提问；记录的 `purpose`、`payload`、`status` 原样；点击进旧分支，权限、效果、回的卡和今天一样，处理函数只跑一次 |
 | 换绑失败下次再试 | 让本批的 `convert` 第一次启动时抛错 → 启动 → 再启动 | 第一次后记录原样、同批别的记录照换；第二次后换好，提问总数等于记录数 |
-| 别的设备换绑过 | 插一条能还原的旧记录，再插一条 `context.legacyCard` 是它的 pending 提问（照本批转换器建出的样子，模拟拉数据带回来）→ 启动 → 再启动 | 两次后仍只有这一条提问；记录换绑到它（`purpose` 是 `ask`，`payload.askId` 是它的 id）；点旧按钮由它回答，处理函数只跑一次 |
+| 别的设备换绑过 | 插一条能还原的旧记录，再插一条 `context.legacyCard` 是它的 pending 提问（照本批转换器建出的样子，模拟拉数据带回来）→ 启动 → 再启动 | 两次后仍只有这一条提问；记录换绑到它（`purpose` 是 `ask`，`payload.askId` 是它的 id）；点旧按钮由它回答，权限和今天一样，处理函数只跑一次 |
+| 复用的提问权限对不上 | 同上，但拉回来的提问回答名单和 `allowed` 换出的用户不同 → 启动两次 | 不换绑：记录原样，点击进旧分支，权限和效果同今天 |
+| 两台设备都换绑过 | 先启动一次完成换绑，再插一条同一 `legacyCard`、`created_at` 更早的 pending 提问 → 再启动 | 只剩更早那条 pending，另一条失效；记录指向更早那条；点旧按钮处理函数只跑一次 |
 | 不按 purpose 查丢卡 | 本批 purpose 出现在 2.13 节“按 purpose 查卡片”表里的，换绑后跑那处查询 | 结果和换绑前一样 |
 
 **B15 的兼容和验收**
@@ -1157,7 +1172,7 @@ export function migrateLegacyCards(app: App): { moved: number; kept: number; fai
 
 - **`Interaction.allowed` 里有没有非用户**：17 种业务卡的 `allowed` 是飞书 open_id。改成提问后谁能答由 `answerPolicy`（用户 id）决定。`draft`、`first-look`、`watch-*` 这几种发在群里的卡，`allowed` 里有没有群里的同事（不是 omem 用户）没逐个核对。有的话要给提问加“渠道外部 id 也能答”，B2、B7、B9 开工前先查。
 - **旧卡每种能还原到什么程度**：2.13 节表里“要核对”一列都没核对完：各种 purpose 历史上写过哪些 `payload` 形状、`command-gate` 的三种批准怎么放进提问的回答、`supervisor` 的七个操作能不能都做成 `ui.actions`、处理失败后提问能不能再答。核对不了的那一种不换绑，留在旧回调上，行为不变。
-- **多设备拉数据的反方向**：提问已在、卡片记录还是旧名的情况，由 R1 第 3 步按 `legacyCard` 复用（2.13 节）。反过来，卡片记录拉回来时已经是 `ask`、对应的提问没拉回来（`asks` 按 `sync_updated_at` 判新旧，`pull-data.ts` 约 66 行），点卡时 `getAsk` 找不到提问。拉数据是不是两张表一起拉、会不会只到一半，没核对；R1 开工前确认，需要时在 `bot/actions/ask.ts` 里对找不到提问的换绑卡提示“这张卡片已经失效”。
+- **多设备拉数据的反方向**：提问已在、卡片记录还是旧名的情况，由 R1 第二段第 2 步按 `legacyCard` 复用，两台设备都换绑过的由第一段去重（2.13 节）。反过来，卡片记录拉回来时已经是 `ask`、对应的提问没拉回来（`asks` 按 `sync_updated_at` 判新旧，`pull-data.ts` 约 66 行），点卡时 `getAsk` 找不到提问。拉数据是不是两张表一起拉、会不会只到一半，没核对；R1 开工前确认，需要时在 `bot/actions/ask.ts` 里对找不到提问的换绑卡提示“这张卡片已经失效”。
 - **迁移事务里的遥测**：`createAsk` 在事务里会发 `ask.opened` 遥测（`asks.ts` 约 208 行），这一行回滚后遥测已经发出。只影响统计，R1 可以接受或在迁移时跳过，没定。
 - **`lark_send` 在 `CORE_TOOLS` 里**：模块关着时 `CORE_TOOLS` 里写着一个不存在的工具，`contextToolNames` 会不会出错没跑。M1 要先验证，必要时清单加一种“常驻”标记。
 - **`overrideFeatures` 够不够**：`kernel/identity/features.ts` 的 `LARK_*` 常量还被 `connect-wait.ts` 的旧权限名兼容逻辑用到（约 22–23、110–112 行），改由模块登记后这段兼容放在哪没定。
