@@ -21,7 +21,7 @@ describe("unresolved quiet runs", () => {
   const make = (messageId = "om_test", input = {}, parentId?: string) => createRun(app, { userId: parentId ? runUser(app, parentId) : "owner", kind: "agent", title: "复查项目 A", input: { rule: { name: "定时检查" }, triggers: [{ messageId, summary: "页面仍然打不开" }], ...input }, parentId }).id;
   const quiet = async (id: string, state?: "nothing-new" | "resolved" | "unresolved") => {
     run(app.db, "update runs set status='done' where id=?", id);
-    const result = await callTool({ app, runId: id, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "stay_quiet", { reason: "查过仍未恢复", ...(state ? { state } : {}) });
+    const result = await callTool({ userId: runUser(app, id), app, runId: id, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "stay_quiet", { reason: "查过仍未恢复", ...(state ? { state } : {}) });
     expect(result.isError, result.text).toBe(false);
   };
   it("keeps the old default and does not notify for resolved or nothing-new", async () => {

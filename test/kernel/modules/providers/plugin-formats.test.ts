@@ -20,7 +20,7 @@ import { readPage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 const app = testApp();
-const ctx: ToolContext = { app, actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: null };
+const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: null };
 const dir = join(app.home, "documents");
 const payload = JSON.stringify({ title: "directoryrecord", body: "第一行\n第二行" });
 let server: Awaited<ReturnType<typeof startServer>>;

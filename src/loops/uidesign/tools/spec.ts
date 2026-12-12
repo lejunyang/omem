@@ -5,7 +5,6 @@ import { all } from "../../../core/db.ts";
 import { spaceSpecs, pickSpaceSpec, specNameFor, scopeText, specExists, readSpec } from "../spec.ts";
 import { specText } from "../spec-text.ts";
 import { specProposalInput, proposeSpecChange } from "../spec-proposals.ts";
-import { OWNER } from "../../../core/users.ts";
 
 const def = moduleDef("uidesign");
 
@@ -50,7 +49,7 @@ def({
   description: "提议改这个空间的设计规范（不会直接改）：change.kind 是 component（组件对照）、custom-block（项目自有的块）、override（某组件允许的样式覆盖）、exception（规则例外）、pattern（页面模式）、rule（规则开关和参数）或 token（path 如 color.primary、space）。每条带 reason 和 evidence（材料引用）。有“改设计规范”权限的人接受后才写进规范文件并提交。",
   handler: (ctx, a) => {
     const id = space(ctx, a.space);
-    const p = proposeSpecChange(ctx.app, { space: id, spec: a.spec, change: a.change }, { userId: ctx.userId ?? OWNER, runId: ctx.runId, conversationId: runThread(ctx) });
+    const p = proposeSpecChange(ctx.app, { space: id, spec: a.spec, change: a.change }, { userId: ctx.userId, runId: ctx.runId, conversationId: runThread(ctx) });
     return `已记下提议 ${p.id}：规范 ${p.spec} 的 ${p.file}（${p.target}）。等有“改设计规范”权限的人接受后才生效。`;
   },
 });

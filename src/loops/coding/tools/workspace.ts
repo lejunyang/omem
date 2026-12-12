@@ -23,7 +23,7 @@ export function registerCodeWorkspaceTools() {
       spaces: z.array(z.string()).optional().describe("交办改了几个仓库、本人只要推其中一部分时传：要推送的仓库空间 id；没列的仓库不压缩、不推送，分支原样保留"),
     }),
     handler: async (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "确认交办只对本人开放");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "确认交办只对本人开放");
       const r = getRun(ctx.app, a.run_id);
       const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
       for (const id of repos) inScope(ctx, id, "代码");
@@ -54,7 +54,7 @@ export function registerCodeWorkspaceTools() {
     schema: z.object({ space: z.string(), name: z.string().min(1).max(200) }),
     handler: async (ctx, a) => {
       inScope(ctx, a.space, "工作分支");
-      if (ctx.role !== "coder" || !ctx.runId || runUser(ctx.app, ctx.runId) !== (ctx.userId ?? OWNER))
+      if (ctx.role !== "coder" || !ctx.runId || runUser(ctx.app, ctx.runId) !== ctx.userId)
         throw new HttpError(403, "只有本轮主编码可以命名工作分支");
       assertBranchSyncIdle(ctx.app, ctx.runId);
       return JSON.stringify((await import("../branch/code-branch.ts")).nameCodingBranch(ctx.app, ctx.runId, a.space, a.name));
@@ -74,7 +74,7 @@ export function registerCodeWorkspaceTools() {
       message: z.string().max(10000).optional().describe("squash：压缩后的提交信息"),
     }),
     handler: async (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
       const r = getRun(ctx.app, a.run_id);
       const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
       for (const id of repos) inScope(ctx, id, "代码");
@@ -103,7 +103,7 @@ export function registerCodeWorkspaceTools() {
       if (a.confirm && !a.run_ids?.length) throw new HttpError(400, "confirm 时要传 run_ids：先不带 confirm 列出清单，本人同意哪些就传哪些");
       const spaces = a.space ? [space(ctx, a.space)] : ctx.spaces;
       const { cleanupCandidates, cleanItems } = await import("../code-cleanup.ts");
-      const userId = ctx.userId && ctx.userId !== OWNER ? ctx.userId : null;
+      const userId = ctx.userId !== OWNER ? ctx.userId : null;
       const found = cleanupCandidates(ctx.app, { userId, spaces: spaces ? new Set(spaces) : null, runIds: a.run_ids, receivers: a.receivers });
       for (const s of new Set(found.items.map((i) => i.space))) inScope(ctx, s, "代码");
       const label = { discard: "没应用的交办", receiver: "已应用交办的接收工作区", stray: "遗留工作区" } as const;
@@ -144,8 +144,8 @@ export function registerCodeWorkspaceTools() {
     description: "读取已应用编码运行的接收工作区 Git 状态、已暂存 diff、未暂存文件、提交/推送记录。按 run_id 和仓库 space 定位，不接受任意目录。远端领先/落后数来自本地缓存，不会 fetch。提交只包含暂存区；先检查这些内容，再用返回的 state 调用 code_git_action。",
     schema: z.object({ run_id: z.string(), space: z.string() }),
     handler: (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
-      if (!(scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces) ?? [a.space]).includes(a.space)) throw new HttpError(403, "本次不能读取该仓库");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
+      if (!(scopeFor(ctx.app, ctx.userId, ctx.spaces) ?? [a.space]).includes(a.space)) throw new HttpError(403, "本次不能读取该仓库");
       return JSON.stringify(readCodeGit(ctx.app, a.run_id, a.space));
     },
   });
@@ -156,7 +156,7 @@ export function registerCodeWorkspaceTools() {
     write: true,
     schema: codeGitActionSchema.extend({ run_id: z.string() }),
     handler: async (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
       inScope(ctx, a.space, "代码提交");
       return JSON.stringify(await actCodeGit(ctx.app, a.run_id, a, ctx.runId ? `agent:${ctx.runId}` : ctx.actor));
     },
@@ -175,7 +175,7 @@ export function registerCodeWorkspaceTools() {
     }),
     handler: async (ctx, a) => {
       const m = await import("../checks/code-ci.ts");
-      const user = ctx.userId ?? OWNER;
+      const user = ctx.userId;
       const target = a.run_id ? { runId: a.run_id.replace(/^run:/, "") } : a.space && a.branch ? { space: space(ctx, a.space), branch: a.branch } : null;
       if (!target) throw new HttpError(400, "给 run_id，或者 space 和 branch");
       const spaces = scopeFor(ctx.app, user, ctx.spaces);
@@ -245,7 +245,7 @@ export function registerCodeReviewTaskTools() {
     schema: lessonInput.extend({ space: z.string().min(1), findings: z.array(z.number().int().positive()).max(30).optional(), note: z.string().max(500).optional() }),
     handler: (ctx, a) => {
       const target = writeSpace(ctx, a.space);
-      const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.writable ?? ctx.spaces);
+      const allowed = scopeFor(ctx.app, ctx.userId, ctx.writable ?? ctx.spaces);
       if (allowed && !allowed.includes(target)) throw new HttpError(403, "本次不能修改该仓库空间");
       return JSON.stringify(proposeLesson(ctx.app, ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "assistant", { ...a, space: target, runId: ctx.runId }));
     },

@@ -354,7 +354,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     const { lendForAlias, LENT_ROOT } = await import("../../adapters/remote/lending.ts");
     const lend = lendForAlias(ctx, b.profile);
     const lent = lend && { id: lend.id, lender: lend.lender, mode: lend.mode, dir: lend.dir, launchDir: join(LENT_ROOT, lend.alias) };
-    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId,
+    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId, runId: ctx.runId, spaceId: ctx.spaceId,
       onRunEnd: release => onToolTokenRevoked(token, release), ...(lent ? { lent } : {}) });
   });
   server.get("/api/operation-gate/http", async (req) => (await import("../../kernel/agent/commands/http-gate.ts")).httpScope(app, gateCaller(req)));

@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { accessibleSpaces } from "../../core/users.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { toolAllowed } from "../../kernel/identity/tools.ts";
@@ -48,7 +48,7 @@ export type ActionTarget = { key: string | null; object: string | null; items: s
  * (an agent may act on something not linked to any item); it is audited without an object.
  */
 export async function actionTarget(ctx: ToolContext, def: RegisteredObject, action: PluginObjectAction, args: Record<string, unknown>): Promise<ActionTarget> {
-  const app = ctx.app, user = ctx.userId ?? OWNER;
+  const app = ctx.app, user = ctx.userId;
   if (ctx.objectAction) return { key: objectRow(app, ctx.objectAction.object)?.key ?? null, object: ctx.objectAction.object, items: [ctx.objectAction.item] };
   const value = args[action.arg ?? "key"];
   if (typeof value !== "string" || !value.trim()) return { key: null, object: null, items: [] };
@@ -72,7 +72,7 @@ export async function actionTarget(ctx: ToolContext, def: RegisteredObject, acti
 
 /** After the tool ran (or failed): the audit row, and the object read again. Returns a note for an agent. */
 export async function afterAction(ctx: ToolContext, def: RegisteredObject, action: PluginObjectAction, target: ActionTarget, result: { ok: boolean; text: string }) {
-  const app = ctx.app, user = ctx.userId ?? OWNER;
+  const app = ctx.app, user = ctx.userId;
   try {
     audit(app, user, "object.action", target.object ?? `${def.kind}:${target.key ?? ""}`, {
       by: ctx.actor,

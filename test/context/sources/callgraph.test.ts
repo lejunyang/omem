@@ -79,7 +79,7 @@ describe("call graph", () => {
     expect(e).toContain("pkg/core.py#run -> pkg/core.py#helper");
     expect(e).toContain("pkg/core.py#Engine.go -> pkg/core.py#Engine.step");
 
-    const ctx = { app, runId: null, spaceId: "py", spaces: null, tools: null, actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: null, spaceId: "py", spaces: null, tools: null, actor: "agent" as const };
     const text = (await callTool(ctx, "find_symbol", { name: "run", space: "py" })).text;
     expect(text).toMatch(/被调用（已解析 1）/);
     expect(text).toMatch(/app\.py:\d+ 在 main 中/);
@@ -352,7 +352,7 @@ describe("scan", () => {
     for (let i = 1; i <= 30; i++)
       upsertSource(app, { spaceId: "personal", kind: "chat", uri: `s${i}.md`, title: `s${i}`, text: `hello\nI went to the gym today (${i})\nbye`, meta: { date: `2026-01-${String(i).padStart(2, "0")}` } });
     importText(app, "personal", { title: "x", text: "Yoga class on Monday" });
-    const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const all30 = (await callTool(ctx, "scan", { terms: ["GYM", "yoga"] })).text;
     expect(all30).toMatch(/31 个材料共 31 行命中/);
     const ranged = (await callTool(ctx, "scan", { terms: ["gym"], since: "2026-01-10", until: "2026-01-19" })).text;

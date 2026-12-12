@@ -52,7 +52,7 @@ function push(dir: string, files: Record<string, string>, message = "change") {
 }
 
 const textOf = (space: string, uri: string) => one<{ id: string; text: string; deleted_at: string | null }>(app.db, "select id, text, deleted_at from sources where space_id = ? and uri = ?", space, uri);
-const ctxFor = (over: Partial<ToolContext> = {}): ToolContext => ({ app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent", ...over });
+const ctxFor = (over: Partial<ToolContext> = {}): ToolContext => ({ userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent", ...over });
 
 describe("a repository indexed from its baseline", () => {
   const { local, other } = remoteRepo({

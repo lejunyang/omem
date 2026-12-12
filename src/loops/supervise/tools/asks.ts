@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { fieldsSchema, viewSchema, checkFields, checkView } from "../../../kernel/asks/ui-blocks.ts";
-import { findUser, OWNER, accessibleSpaces } from "../../../core/users.ts";
+import { findUser, accessibleSpaces } from "../../../core/users.ts";
 import { one, all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { checkBrief } from "../brief.ts";
@@ -26,7 +26,7 @@ export function registerAskUserTool() {
     }),
     handler: async (ctx, a) => {
       if (ctx.shadow) return "（对比运行）不向本人提问，按你认为最合理的选择继续。";
-      if (ctx.userId && findUser(ctx.app, ctx.userId)?.role === "observer") {
+      if (findUser(ctx.app, ctx.userId)?.role === "observer") {
         const ownChat = ctx.runId && one(ctx.app.db, `select 1 from runs r join conversations c
         on c.id=coalesce(json_extract(r.input,'$.conversationId'),json_extract(r.input,'$.threadId'))
         where r.id=? and r.kind='ask' and c.user_id=? and r.user_id=c.user_id`, ctx.runId, ctx.userId);
@@ -45,7 +45,7 @@ export function registerAskUserTool() {
       // A form asked again in the same run (a retried turn, a corrected form) replaces the one not yet filled in.
       if (a.fields?.length && ctx.runId) for (const old of all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) cancelAsk(ctx.app, old.id);
       const ui = a.fields || a.view ? { ...(a.fields ? { fields: a.fields } : {}), ...(a.view ? { view: a.view } : {}), ...(a.submit_label ? { submitLabel: a.submit_label } : {}) } : null;
-      const me = ctx.userId ?? OWNER;
+      const me = ctx.userId;
       let target = me;
       let context: Record<string, unknown> | undefined;
       if (a.to) {

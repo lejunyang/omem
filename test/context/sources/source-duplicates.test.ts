@@ -50,7 +50,7 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     // Old ids resolve: getSource / readSource, read_source, citations in memories, share snapshots.
     expect(getSource(app, docx).id).toBe(wiki);
     expect(readSource(app, docx, 2, 2).text).toBe("退款按已发货行计算。");
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
     expect((await callTool(ctx, "read_source", { source: `src:${docx}#L2` })).text).toContain(`材料 ${wiki}`);
     expect(one<{ source_refs: string }>(app.db, "select source_refs from memories where id = ?", mem.id)!.source_refs).toContain(docx);
     app.config.webUrl = "https://omem.example.com";
@@ -95,7 +95,7 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     const hits = (await search(app, "报警 大盘 发布", { spaces: ["personal"] })).filter((h) => h.type === "chunk");
     expect(hits).toHaveLength(1);
     expect(hits[0].sameAs?.map((s) => s.sourceId).sort()).toEqual(ids.filter((id) => id !== hits[0].sourceId).sort());
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
     expect((await callTool(ctx, "search", { query: "报警 大盘 发布" })).text).toContain("另有 2 份相同内容");
     run(app.db, "select 1");
   });

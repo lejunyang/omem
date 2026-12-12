@@ -18,7 +18,7 @@ export function registerAttachObjectTool() {
     schema: z.object({ item: z.string(), url: z.string().trim().min(1).max(4000) }),
     handler: async (ctx, a) => {
       flowItem(ctx, a.item, "write");
-      return JSON.stringify(await (await import("../plugins/objects.ts")).attachObject(ctx.app, a.item, a.url, ctx.userId ?? OWNER, ctx.actor));
+      return JSON.stringify(await (await import("../plugins/objects.ts")).attachObject(ctx.app, a.item, a.url, ctx.userId, ctx.actor));
     },
   });
 }
@@ -38,7 +38,7 @@ export function registerFlowTools() {
   def({
     name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。",
     write: true, schema: z.object({ yaml: z.string().max(60000) }), handler: async (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有主人能启用共享流程定义");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "只有主人能启用共享流程定义");
       const ask = (await import("../engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
       return `流程草稿等本人确认：${ask.id}`;
     },
@@ -48,7 +48,7 @@ export function registerFlowTools() {
     name: "claim_commits", description: "本次运行的提交确定属于哪件没结束的事项：运行结束时直接挂上去（仓库分支加进材料、时间线记一笔），不问本人也不通知。拿不准、对不上、或者只是做完的独立修复，不用这个工具，用 stay_quiet。只给 commit-claim 角色交结果。",
     write: true, schema: claimSchema,
     handler: async (ctx, a) => {
-      if (ctx.role !== "commit-claim" || !ctx.runId || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人 commit-claim 运行能交结果");
+      if (ctx.role !== "commit-claim" || !ctx.runId || ctx.userId !== OWNER) throw new HttpError(403, "只有本人 commit-claim 运行能交结果");
       flowItem(ctx, a.item, "write");
       return JSON.stringify(claimCommits(ctx.app, ctx.runId, a));
     },
@@ -96,7 +96,7 @@ export function registerReadFlowReviewsTool() {
     name: "read_flow_reviews", description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
     schema: z.object({ flow: z.string().optional(), item: z.string().optional(), limit: z.number().int().min(1).max(20).optional() }), handler: async (ctx, a) => {
       const { listReviews } = await import("../review.ts");
-      const reviews = listReviews(ctx.app, { userId: ctx.userId ?? OWNER, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
+      const reviews = listReviews(ctx.app, { userId: ctx.userId, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
       return JSON.stringify({ reviews, ...(reviews.length ? {} : { note: "没有可读的流程回顾：流程结束时才会有" }) });
     },
   });
@@ -115,7 +115,7 @@ export function registerAskMemberProgressTool() {
       question: z.string().trim().min(2).max(300).describe("问什么，一两句，直接对 ta 说（用“你”，不要写“替本人”“本人”），写清要知道的那一点，不要写成催促"),
     }),
     handler: async (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的运行能替本人向成员要进展");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的运行能替本人向成员要进展");
       const m = await import("../../../context/items/members/member-progress.ts");
       let who = a.member;
       if (!who) {

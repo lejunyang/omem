@@ -143,7 +143,7 @@ describe("background Feishu notifications about what the owner already knows", (
       createRun(app, { userId: "owner", kind: "ask", title: "本人要求的结果", input: { conversationId: t.id, messageIds: [m] } }),
     ];
     for (const r of inputs) {
-      const res = await callTool({ app, actor: "agent", spaceId: "personal", spaces: null, tools: null, runId: r.id },
+      const res = await callTool({ userId: "owner", app, actor: "agent", spaceId: "personal", spaces: null, tools: null, runId: r.id },
         "notify", { title: r.title, body: "APP-12345 已恢复。" });
       expect(res.isError, res.text).toBe(false);
     }

@@ -49,7 +49,7 @@ describe("a delegation driven by tasks", () => {
       const t1 = taskForFinding(app, r.id, f1, "review-lead");
       const t2 = taskForFinding(app, r.id, f2, "review-lead");
       const coding = (seq: number) => updateTask(app, r.id, seq, { state: "coding", coderRun: r.id });
-      const ctx: ToolContext = { app, runId: r.id, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
+      const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
       const dispute = (seq: number, reason: string) => callTool(ctx, "report_task", { task: `T${seq}`, kind: "disputed", reason });
       const { recordVerification } = await import("../../../src/loops/coding/code-loop.ts");
 
@@ -102,7 +102,7 @@ describe("a delegation driven by tasks", () => {
         { severity: "major", title: "T2 没改好：空订单还会报错", detail: "", suggestion: "判空", evidence: [], confidence: "high" },
       ] });
       const [again, back] = roundFindings(app, r.id, 2);
-      const ctx = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-lead" } as ToolContext;
+      const ctx = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-lead" } as ToolContext;
       const rule = (rulings: unknown[]) => callTool(ctx, "rule_review", { rulings, verdict: "revise", summary: "合并重复的问题" });
       const refused = await rule([{ id: back.id, decision: "merge", task: `T${done.seq}` }]);
       expect(refused).toMatchObject({ isError: true });
@@ -138,7 +138,7 @@ describe("a delegation driven by tasks", () => {
         { severity: "minor", title: "金额舍入错了一分", detail: "", suggestion: "四舍五入到分", evidence: [], confidence: "high" },
       ] });
       const [race, again, cent] = roundFindings(app, r.id, 2);
-      const ctx = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-lead" } as ToolContext;
+      const ctx = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-lead" } as ToolContext;
       const rule = (rulings: unknown[]) => callTool(ctx, "rule_review", { rulings, verdict: "revise", summary: "只改需求要的" });
       expect((await rule([{ id: race.id, decision: "defer" }])).text).toContain("以后再做要写");
       expect((await rule([{ id: race.id, decision: "defer", note: "只有一个调用方，碰不到" }, { id: again.id, decision: "accept", follows: `T${t3.seq}` }, { id: cent.id, decision: "accept" }])).isError).toBe(false);
@@ -172,7 +172,7 @@ describe("a delegation driven by tasks", () => {
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "主页模板", input: { task: "切换模板", repos: ["personal"], taskMode: true, round: 1 }, userId: OWNER });
       setRunOutput(app, r.id, { reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["review-business"], maxRounds: 6, metrics: {}, reasons: [] } });
       run(app.db, "insert into sources(id, space_id, kind, uri, title, text, hash, captured_at, updated_at) values('s0prdaaaabbbbccccdddd', 'personal', 'doc', 'prd', '应用模版 PRD', '', 'h', '2026-11-05', '2026-11-05')");
-      const ctx = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-business" } as ToolContext;
+      const ctx = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-business" } as ToolContext;
       const finding = (detail: string) => ({ severity: "major", title: "往返切换后未提交内容被带回", detail, suggestion: "切换时丢弃草稿" });
       // Three characters dropped from the middle of the id, as a model did.
       const bad = await callTool(ctx, "submit_review", { verdict: "changes_requested", summary: "有问题", findings: [finding("PRD 要求未提交内容不保留 [PRD](src:s0prdaaaacccdddd#L156-L156)")] });
@@ -276,7 +276,7 @@ describe("a delegation driven by tasks", () => {
         { severity: "major", title: "空订单退款为负", detail: "", suggestion: "判空", evidence: [], confidence: "high" },
       ] });
       const [f] = roundFindings(app, r.id, 2);
-      const ctx = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-lead" } as ToolContext;
+      const ctx = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-lead" } as ToolContext;
       const rule = (decision: string, note: string) => callTool(ctx, "rule_review", { rulings: [{ id: f.id, decision, note }], verdict: "revise", summary: "改" });
       expect((await rule("defer", "以为碰不到")).isError).toBe(false);
       expect((await rule("accept", "订单列表里就有空订单")).isError).toBe(false);

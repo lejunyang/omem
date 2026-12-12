@@ -112,7 +112,7 @@ it.each([
 
 it("选择不用或指定有误时不增加规则；无录制的草稿标出核对范围和动作", async () => {
   const { app, input } = fixture();
-  const ctx: ToolContext = { app, actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: null };
+  const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: null };
   const tool = "propose_operation_rule";
   expect((await callTool(ctx, tool, { ...input, request_id: "req-5" })).isError).toBe(true);
   expect(listAsks(app)).toHaveLength(0);

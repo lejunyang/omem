@@ -4,7 +4,6 @@ import {
   findingChain, currentFinding, requireReadBefore, reviseFinding,
 } from "../../../context/sources/findings.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { OWNER } from "../../../core/users.ts";
 import { itemScope } from "../../../context/items/access.ts";
 import { truncate, localStamp, HttpError } from "../../../core/util.ts";
 import { routeItemProgress } from "../../../context/items/tools/proposals.ts";
@@ -23,7 +22,7 @@ const lineRefs = z.array(z.string()).min(1).max(20).describe("引用，src:<材�
 
 /** Who writes, as sources/findings.ts records it: the run's profile or role, or the person. */
 function findingWriter(ctx: ToolContext): FindingWriter {
-  const userId = ctx.userId ?? OWNER;
+  const userId = ctx.userId;
   return {
     userId, runId: ctx.runId, by: ctx.actor === "user" ? `user:${userId}` : (ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "agent"), scope: ctx.spaces,
     itemScope: itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null,
@@ -50,7 +49,7 @@ async function findingToItem(ctx: ToolContext, itemId: string, kind: string, sum
 /** A finding said the whole chat is about its item: the chat goes among the item's materials (loops/flows/follow/places.ts). */
 async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: string | undefined) {
   if (!itemId) return "whole_chat 要和 item_id 一起用，没有挂群";
-  const userId = ctx.userId ?? OWNER;
+  const userId = ctx.userId;
   const item = findItem(ctx.app, itemId);
   const readable = itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
   if (!item || item.userId !== userId || (readable && !readable.includes(item.spaceId))) return "没有挂群：不能发现该事项";
@@ -105,7 +104,7 @@ export function registerFindingTools() {
     }),
     handler: (ctx, a) => {
       if (!a.item_id && !a.source && !a.chat_id) throw new HttpError(400, "给 item_id、source 或 chat_id 之一");
-      const userId = ctx.userId ?? OWNER;
+      const userId = ctx.userId;
       const list = listFindings(ctx.app, userId, { item: a.item_id, source: a.source?.replace(/^src:/, "").replace(/#.*$/, ""), chat: a.chat_id, since: a.since, before: a.before, limit: a.limit ?? 50, scope: ctx.spaces });
       if (!list.length) return "没有整理结果（或你看不到它们引用的材料）。";
       return list.map((f) => {
@@ -182,7 +181,7 @@ export function registerFindingTools() {
     description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用材料的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
     schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
     handler: (ctx, a) => {
-      const p = readProfile(ctx.app, ctx.userId ?? OWNER, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
+      const p = readProfile(ctx.app, ctx.userId, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
       const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
       if (!p.facts.length) return `${head}：还没有你能看到的画像事实。`;
       return `${head}\n${p.facts.map((f) => citeText(ctx.app, `pf:${f.id}`, `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`)).join("\n")}`;

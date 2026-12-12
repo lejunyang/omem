@@ -26,7 +26,7 @@ export function registerSourceOutlineTool() {
     handler: async (ctx, a) => {
       const id = await resolveSource(ctx, a.source, a.space);
       const s = getSource(ctx.app, id);
-      await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
+      await requireReadable(ctx.app, ctx.userId, id);
       const o = sourceOutline(ctx.app, id);
       const lines = [`材料 ${s.id} · ${s.uri}`];
       if (o.symbols.length) lines.push(...o.symbols.map((y) => `- ${y.kind} ${y.qname}  L${y.line_start}-${y.line_end}${y.exported ? " (export)" : ""}  ${truncate(y.signature, 120)}`));
@@ -79,9 +79,9 @@ export function registerAttentionTools() {
     }),
     handler: async (ctx, a) => {
       const by = ctx.actor === "user" ? "owner" : "agent";
-      if ((ctx.userId ?? OWNER) !== OWNER) {
+      if (ctx.userId !== OWNER) {
         if (a.ids?.length !== 1 || a.under || a.chat_id || a.title_contains || a.wiki_path_contains) throw new HttpError(403, "成员只能按材料 ID 调整一份材料的关注程度");
-        await requireReadable(ctx.app, ctx.userId!, a.ids[0]);
+        await requireReadable(ctx.app, ctx.userId, a.ids[0]);
         inScope(ctx, getSource(ctx.app, a.ids[0]).spaceId, "材料", "sources.edit");
       }
       if (a.under) {
@@ -120,7 +120,7 @@ export function registerAttentionTools() {
     }),
     handler: async (ctx, a) => {
       const id = await resolveSource(ctx, a.source);
-      await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
+      await requireReadable(ctx.app, ctx.userId, id);
       const s = getSource(ctx.app, id);
       inScope(ctx, s.spaceId, "材料标注", "sources.edit");
       const by = ctx.actor === "user" ? "owner" : "agent";
@@ -151,7 +151,7 @@ export function registerAttentionTools() {
         const rules = listAttentionRules(ctx.app);
         return rules.length ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（停用）"}${r.name} → ${LEVEL_LABELS[r.level]}：${JSON.stringify(r.conditions)}`).join("\n") : "还没有关注程度规则。";
       }
-      if (ctx.userId && ctx.userId !== OWNER) throw new HttpError(403, "只有本人能改关注程度规则");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人能改关注程度规则");
       if (a.action === "delete") {
         if (!a.id) throw new HttpError(400, "缺 id");
         deleteAttentionRule(ctx.app, a.id);

@@ -115,7 +115,7 @@ describe("tools", () => {
     const app = testApp();
     createSpace(app, { id: "secret", name: "secret" });
     const s = importText(app, "secret", { title: "s", text: "机密内容" });
-    const ctx = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: new Set(["read_source", "search"]), actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: new Set(["read_source", "search"]), actor: "agent" as const };
     expect((await callTool(ctx, "read_source", { source: s.id })).isError).toBe(true);
     expect((await callTool(ctx, "search", { query: "机密", space: "secret" })).text).toMatch(/不能访问/);
     expect((await callTool(ctx, "remember", { content: "x", kind: "fact" })).text).toMatch(/不可用/);

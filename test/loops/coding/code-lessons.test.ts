@@ -97,7 +97,7 @@ describe("repository lessons", () => {
     const qualified = finding(app, multi.id, "查询没有空间", "accepted", "other/src/store.ts");
     expect(() => proposeLesson(app, "coach", { space: "demo", text: convention, findings: [qualified] })).toThrow("不属于");
 
-    const ctx: ToolContext = { app, runId: review.id, spaceId: "demo", spaces: ["demo", "other"], writable: ["other"], tools: new Set(["propose_repo_lesson"]), actor: "agent", role: "review-lead" };
+    const ctx: ToolContext = { userId: "owner", app, runId: review.id, spaceId: "demo", spaces: ["demo", "other"], writable: ["other"], tools: new Set(["propose_repo_lesson"]), actor: "agent", role: "review-lead" };
     expect((await callTool(ctx, "propose_repo_lesson", { space: "demo", text: convention })).isError).toBe(true);
     ctx.writable = ["demo"];
     expect((await callTool(ctx, "propose_repo_lesson", { space: "demo", text: convention, findings: [f] })).isError).toBe(false);

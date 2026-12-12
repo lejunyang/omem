@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { git } from "../../core/git.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { canWrite, OWNER, scopeFor } from "../../core/users.ts";
+import { canWrite, scopeFor } from "../../core/users.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { codeChainFor, codeChainRounds } from "../coding/tasks/code-chain.ts";
 import { checkedOutAt, identity } from "../coding/branch/code-branch.ts";
@@ -45,7 +45,7 @@ export function improvementOf(app: App, runId: string) {
 
 /** Same delegation and conversation-owner checks as continue_code_run, plus this call's space scope. */
 export function improveDelegation(ctx: ToolContext, id: string, write = true) {
-  const app = ctx.app, user = ctx.userId ?? OWNER, seed = getRun(app, id);
+  const app = ctx.app, user = ctx.userId, seed = getRun(app, id);
   let rounds = codeChainRounds(app, seed.kind === "code" ? seed.parentId ?? id : id).filter((r) => r.kind === "code");
   if (seed.kind === "code") rounds = rounds.filter((r) => String(r.input.continueFrom ?? r.id) === String(seed.input.continueFrom ?? seed.id));
   const last = rounds.at(-1);
@@ -133,7 +133,7 @@ export async function startImprove(ctx: ToolContext, input: Start) {
     if (clean(wt) !== head) throw new HttpError(409, "度量命令改了提交，不能建立基线");
     const at = now(), id = newId("ig");
     run(app.db, `insert into improve_goals(id,run_id,space_id,name,metric_command,direction,target,min_gain,max_rounds,until,protect,baseline,best,head,state,created_by,created_at,updated_at)
-      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'running',?,?,?)`, id, delegation.root, wt.space, input.name, input.metric_command, input.direction, input.target ?? null, input.min_gain ?? 0.01, input.max_rounds ?? 6, until, JSON.stringify(input.protect ?? []), result.value, result.value, head, ctx.userId ?? OWNER, at, at);
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'running',?,?,?)`, id, delegation.root, wt.space, input.name, input.metric_command, input.direction, input.target ?? null, input.min_gain ?? 0.01, input.max_rounds ?? 6, until, JSON.stringify(input.protect ?? []), result.value, result.value, head, ctx.userId, at, at);
     const goal = improveGoal(app, id);
     if (targetReached(goal)) finish(app, goal, "done", "达到目标");
     app.emit({ type: "changed", entity: "code-task", id: delegation.root });

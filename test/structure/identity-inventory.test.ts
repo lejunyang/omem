@@ -160,7 +160,21 @@ describe("运行归属只减不增", () => {
     expect(defaults("src/loops/chat/session.ts")).toEqual([]);
   });
 
-  it("src 下创建运行要给用户，内核函数不能缺省为本人", () => {
+  it("工具调用不能回退到本人，比较账号和旧记录兼容不受影响", () => {
+    const source = parse(`
+      import { OWNER as host } from "./users.ts";
+      const caller = ctx.userId ?? host;
+      const user = gate.ctx.userId || "owner";
+      const login = ctx.larkUserId ?? ctx.userId ?? OWNER;
+      const ok = ctx.userId !== OWNER;
+      const old = record.userId ?? OWNER;
+      const home = ctx.commandHomeUser ?? OWNER;
+    `);
+    const defaults = scanImplicit(source, file).findings.filter(f => f.type === "caller-default");
+    expect(defaults.map(f => f.line)).toEqual([3, 4, 5]);
+  });
+
+  it("src 下创建运行和工具调用要给用户，内核函数不能缺省为本人", () => {
     expect(checkRunIdentities(process.cwd()).errors).toEqual([]);
   }, 60_000);
 });

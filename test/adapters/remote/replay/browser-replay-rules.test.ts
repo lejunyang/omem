@@ -13,7 +13,7 @@ function fixture() {
   const f = replayFixture();
   const name = 'save-order';
   const save = (data=f.data) => saveSkill(f.app,{name,description:'保存订单',body:'填写并保存',files:{[BROWSER_STEPS_FILE]:JSON.stringify(data)}});
-  const ctx: ToolContext = {app:f.app,runId:null,actor:'agent',role:'assistant',spaceId:'personal',spaces:null,tools:null};
+  const ctx: ToolContext = {userId: "owner", app:f.app,runId:null,actor:'agent',role:'assistant',spaceId:'personal',spaces:null,tools:null};
   const gate = (skill?: string, path='/orders/1234/save', presence=false) => gateOperation(f.app,ctx,
     {kind:'http',source:'browser',method:'POST',url:`https://${f.site}${path}`},
     {browser:{browserId:'desk',present:presence,requestKey:Math.random().toString(),expiresAt:Date.now()+60_000,skill}});

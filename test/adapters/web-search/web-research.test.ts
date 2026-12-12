@@ -85,7 +85,7 @@ describe("persistent research tasks", () => {
       expect("deniedCapability" in memberToolAccess(app, "member-a")("web_research")).toBe(members !== "all");
     }
     expect(() => researchStatus(app, task.id, "member-a")).toThrow("找不到");
-    const ctx = { app, runId: origin.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: origin.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     for (const role of ["guest", "gatekeeper"]) expect((await callTool({ ...ctx, role }, "web_research", { question: "q" })).isError).toBe(true);
   });
   it("rejects other users' origins and inaccessible origin, conversation or report spaces before sending", async () => {

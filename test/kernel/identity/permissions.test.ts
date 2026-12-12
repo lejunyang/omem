@@ -635,6 +635,7 @@ describe("roles and permissions", async () => {
     expect(toolAllowed(app, "ann", "save_rule")).toBe(false);
     expect(toolAllowed(app, "cat", "save_rule")).toBe(true);
     expect(toolAllowed(app, "owner", "delegate_code")).toBe(true);
+    expect(toolAllowed(app, "", "delegate_code")).toBe(false);
     const token = issueToolToken({ runId: null, spaceId: "team", spaces: ["team"], tools: null, actor: "agent", userId: "ann" });
     const ctx = toolContextForToken(app, token)!;
     expect((await callTool(ctx, "save_rule", {})).text).toMatch(/没有这项权限/);

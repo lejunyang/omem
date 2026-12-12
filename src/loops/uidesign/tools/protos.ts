@@ -20,11 +20,11 @@ def({
   handler: async (ctx, a) => {
     if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 Agent 的运行里交简报");
     if (a.item_id) {
-      const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
+      const item = requireItem(ctx.app, a.item_id, ctx.userId, "read");
       space(ctx, item.spaceId);
     }
     // The designer: the member a rule's run works for after act_as (runAsFor member), else the run's own person.
-    const requester = ctx.userId ?? OWNER;
+    const requester = ctx.userId;
     const spaceId = space(ctx);
     // The repository the ways are prototyped in: one this run may work in (the scope check), like uidesign_proto_start.
     const protoRepo = a.prototype_in ? space(ctx, a.prototype_in) : undefined;
@@ -48,9 +48,9 @@ def({
   }),
   handler: async (ctx, a) => {
     const repo = space(ctx, a.repo_space);
-    if (a.item_id) requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
+    if (a.item_id) requireItem(ctx.app, a.item_id, ctx.userId, "read");
     const { startProto } = await import("../protos/index.ts");
-    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId ?? OWNER, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx), carrier: a.carrier, options: a.options });
+    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx), carrier: a.carrier, options: a.options });
     return `已发起原型 ${proto.id}（分支 ${proto.branch}），处理者的运行 ${runId}。每交一版，场景链接、检查结果和“确认这一版”的卡片会发到这个会话；要改什么用 uidesign_proto_continue(proto="${proto.id}", request=…)，看进度用 uidesign_proto_status(proto="${proto.id}")。`;
   },
 });
@@ -67,12 +67,12 @@ def({
   handler: async (ctx, a) => {
     if (a.comments) {
       const { handOffComments } = await import("../comments.ts");
-      const r = handOffComments(ctx.app, ctx.userId ?? OWNER, a.proto, a.request);
+      const r = handOffComments(ctx.app, ctx.userId, a.proto, a.request);
       return `已把 ${r.comments.length} 条批注（${r.comments.map((c) => `#${c.seq}`).join("、")}）作为一批交给原型「${r.proto.title}」的处理者（运行 ${r.runId}），改完会交第 ${r.proto.version + 1} 版，版本消息里会列出改了哪些、没改哪些。`;
     }
     if (!a.request) throw new HttpError(400, "写清要改什么（request），或者用 comments=true 按批注改");
     const { continueProto } = await import("../protos/index.ts");
-    const { proto, runId } = continueProto(ctx.app, ctx.userId ?? OWNER, a.proto, a.request);
+    const { proto, runId } = continueProto(ctx.app, ctx.userId, a.proto, a.request);
     return `已交给原型「${proto.title}」的处理者（运行 ${runId}），改完会交第 ${proto.version + 1} 版。`;
   },
 });
@@ -123,7 +123,7 @@ def({
       addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_proto_comments", args: { update: a.update.map((u) => ({ comment: u.comment, status: u.status })) }, result: `${a.update.length} 条` });
       return lines.join("\n");
     }
-    return comments.commentsText(ctx.app, ctx.userId ?? OWNER, a.proto, { version: a.version, status: a.status });
+    return comments.commentsText(ctx.app, ctx.userId, a.proto, { version: a.version, status: a.status });
   },
 });
 
@@ -133,7 +133,7 @@ def({
   schema: z.object({ proto: z.string().min(1).max(80), key_link: z.boolean().optional() }),
   handler: async (ctx, a) => {
     const { protoStatusText } = await import("../protos/index.ts");
-    return protoStatusText(ctx.app, ctx.userId ?? OWNER, a.proto, { keyLink: a.key_link });
+    return protoStatusText(ctx.app, ctx.userId, a.proto, { keyLink: a.key_link });
   },
 });
 
@@ -148,7 +148,7 @@ def({
   }),
   handler: async (ctx, a) => {
     if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起原型转正");
-    const user = ctx.userId ?? OWNER;
+    const user = ctx.userId;
     if (user !== OWNER && !can(ctx.app, user, "code.delegate")) throw new HttpError(403, "没有交办编码的权限（code.delegate），转成正式代码是一次交办");
     const { readProto } = await import("../protos/index.ts");
     codeSpace(ctx, readProto(ctx.app, user, a.proto).repoSpaceId);

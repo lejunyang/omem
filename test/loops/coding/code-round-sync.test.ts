@@ -49,7 +49,7 @@ describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => 
     const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: task, input: { conversationId: thread.id } });
     const round = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop", title: task, input: { repos: ["shop"], task, design: "never", reviewTier: "test" }, parentId: ask.id });
     const chain = codeChainFor(app, round)!;
-    const caller: ToolContext = { app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+    const caller: ToolContext = { userId: "owner", app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     return { round, caller, chain };
   }
 

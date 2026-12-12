@@ -334,7 +334,7 @@ export async function startSandbox(
         write: t.write,
         available: t.whenConnected ? opts.connected : undefined,
         // After act_as in a rule run, the plugin sees the member it works for (acting.ts).
-        handler: withObjectActions(plugin.id, t.name, (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId ?? OWNER, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId ?? OWNER) } }, ctx).then(String); }),
+        handler: withObjectActions(plugin.id, t.name, (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, ctx).then(String); }),
       },
       { approval: t.approval },
     );

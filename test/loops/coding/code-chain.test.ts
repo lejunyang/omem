@@ -100,7 +100,7 @@ describe("delegated coding chains", () => {
     }
     settleCodeChain(app, chain.lastCodeRunId!);
     expect(getRun(app, ask.id).output.codeChain).toMatchObject({ awaitingUser: true, waitReason: "auto-limit" });
-    const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const results = await Promise.all(["修复评审的问题", "补充退款验证"].map(task => callTool(ctx, "continue_code_run", { run_id: chain.lastCodeRunId, task })));
     expect(results.every(result => !result.isError)).toBe(true);
     expect(results.filter(result => result.text.includes("已交给第 4 轮"))).toHaveLength(1);
@@ -123,7 +123,7 @@ describe("delegated coding chains", () => {
     codeChainFor(app, getRun(app, code.id));
     const shown: string[] = [];
     app.events.on("outlet-ask", a => shown.push(a.id));
-    const coder = { app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const coder = { userId: "owner", app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const asked = await callTool(coder, "ask_user", { question: "要保留旧入口吗？", wait_seconds: 0 });
     expect(asked).toMatchObject({ isError: false, text: expect.stringContaining("已交给助手跟进") });
     const id = asked.text.match(/ask\w+/)![0];
@@ -143,7 +143,7 @@ describe("delegated coding chains", () => {
   it("merges a queued work turn into the result with all unanswered questions, including a finished coder's ask", async () => {
     const { app, code, ask } = fixture();
     codeChainFor(app, getRun(app, code.id));
-    const coder = { app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const coder = { userId: "owner", app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const turns = () => listRuns(app, { kind: "ask" }).filter(r => r.input.handoff);
     const first = await callTool(coder, "ask_user", { question: "退款是否兼容旧订单？", wait_seconds: 0 });
     expect(turns()).toHaveLength(1);
@@ -167,7 +167,7 @@ describe("delegated coding chains", () => {
   it("waits for the running handoff before handing off the terminal result", async () => {
     const { app, code } = fixture();
     codeChainFor(app, getRun(app, code.id));
-    const coder = { app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const coder = { userId: "owner", app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const turns = () => listRuns(app, { kind: "ask" }).filter(r => r.input.handoff);
     await callTool(coder, "ask_user", { question: "保留原入口吗？", wait_seconds: 0 });
     const [handoff] = turns();
@@ -186,7 +186,7 @@ describe("delegated coding chains", () => {
     codeChainFor(app, getRun(app, code.id));
     const other = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     const unrelated = createThread(app, { spaceId: "personal", channel: "cli", userId: "owner" });
-    const caller = (conversationId: string) => ({ app, runId: createRun(app, { userId: "owner", kind: "ask", title: "问答", input: { conversationId } }).id, role: "assistant", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const });
+    const caller = (conversationId: string) => ({ userId: "owner", app, runId: createRun(app, { userId: "owner", kind: "ask", title: "问答", input: { conversationId } }).id, role: "assistant", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const });
     const legacy = createAsk(app, { runId: code.id, question: "旧提问", context: { afterReply: true } });
     expect((await callTool(caller(unrelated.id), "withdraw_ask", { ask_id: legacy.id })).isError).toBe(true);
     expect(followOwner(app, code.id, other.id, "owner")).toBe(true);

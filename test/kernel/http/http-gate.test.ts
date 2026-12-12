@@ -15,7 +15,7 @@ afterEach(async () => { for (const s of servers.splice(0)) await s.close(); });
 function fixture() {
   const app = testApp();
   run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('rtest','ask','running','操作网页','{}',?)", new Date().toISOString());
-  const ctx: ToolContext = { app, runId: "rtest", spaceId: "personal", spaces: null, tools: null, actor: "agent" };
+  const ctx: ToolContext = { userId: "owner", app, runId: "rtest", spaceId: "personal", spaces: null, tools: null, actor: "agent" };
   const rules = () => saveOperationRules(app, [
     { id: "open", revision: 1, enabled: true, action: "allow", match: { kind: "http", host: "api.example.com", methods: ["POST"], pathRegex: "^/v1/refunds/preview$" } },
     { id: "refund", revision: 1, enabled: true, title: "退款接口不让 Agent 调", action: "deny", match: { kind: "http", host: "api.example.com", methods: ["post"], pathRegex: "^/v1/refunds" } },

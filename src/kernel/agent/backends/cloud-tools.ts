@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
-import { activeUser, findUser, OWNER, scopeFor } from "../../../core/users.ts";
+import { activeUser, findUser, scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { searchRun } from "../../../context/search/trace.ts";
 import { addRunEvent, runUser, getRun, setRunOutput, isStopping } from "../run/runs.ts";
@@ -54,7 +54,7 @@ function revoke(g: Grant, reason: string) {
   if (!live && !removed) return;
   retired.set(g.hash, Date.now());
   if (retired.size > 500) retired.delete(retired.keys().next().value!);
-  audit(g.ctx.app, g.ctx.userId ?? OWNER, "cloud-tools.revoke", g.runId, { reason });
+  audit(g.ctx.app, g.ctx.userId, "cloud-tools.revoke", g.runId, { reason });
 }
 export function revokeCloud(app: App, session?: string) {
   let count = 0;
@@ -70,7 +70,7 @@ export function revokeCloud(app: App, session?: string) {
     const key = row.key.slice("cloud-tools:grant:".length);
     run(app.db, "delete from kv where key=?", row.key);
     retired.set(key, Date.now());
-    audit(app, value.ctx.userId ?? OWNER, "cloud-tools.revoke", value.runId, { reason: session ? "清理会话" : "全部作废" });
+    audit(app, value.ctx.userId, "cloud-tools.revoke", value.runId, { reason: session ? "清理会话" : "全部作废" });
     count++;
   }
   while (retired.size > 500) retired.delete(retired.keys().next().value!);
@@ -94,8 +94,8 @@ const signedPath = (g: Grant, secret: string) => `${g.access.url}/api/tools/turn
 
 /** Backend-owned issuance; Git remains none unless an integration explicitly requests it. */
 export function issueCloudCredential(app: App, profile: AgentProfile, ctx: ToolContext, options: { git?: CloudGitAccess; session?: string } = {}) {
-  if (ctx.runId && runUser(app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "凭据与运行身份不匹配");
-  const access = cloudAccess(app, profile, undefined, ctx.userId ?? OWNER);
+  if (ctx.runId && runUser(app, ctx.runId) !== ctx.userId) throw new HttpError(403, "凭据与运行身份不匹配");
+  const access = cloudAccess(app, profile, undefined, ctx.userId);
   if (!ctx.runId || !access.mode) throw new HttpError(403, access.reason ?? "缺少对应的云端运行");
   if (!one(app.db, "select 1 from runs where id=? and status='running'", ctx.runId)) throw new HttpError(403, "运行已结束");
   return issue(app, profile, ctx, access, options);
@@ -130,7 +130,7 @@ function issue(app: App, profile: AgentProfile, ctx: ToolContext, access: Access
   registerCloudLifecycle(app);
   watched.get(app)!.add(g.runId);
   const secret = rotate(g);
-  audit(app, ctx.userId ?? OWNER, "cloud-tools.issue", g.runId, { backend: profile.id, tools: [...g.ctx.tools!], spaces: ctx.spaces, expires: g.expires, git: g.git });
+  audit(app, ctx.userId, "cloud-tools.issue", g.runId, { backend: profile.id, tools: [...g.ctx.tools!], spaces: ctx.spaces, expires: g.expires, git: g.git });
   return { secret, grant: g, release: () => revoke(g, "本轮结束") };
 }
 
@@ -177,9 +177,9 @@ function credential(app: App, secret: string) {
 
 /** L1 uses its run ticket; L2 adds independent identity to the shared live run binding. */
 export function validateCloudGitIdentity(app: App, g: Grant, space?: string, identity?: BearerIdentity) {
-  if ((g.access.level ?? 0) >= 2 && (!identity || identity.userId !== (g.ctx.userId ?? OWNER) ||
+  if ((g.access.level ?? 0) >= 2 && (!identity || identity.userId !== g.ctx.userId ||
     identity.expiresAt !== null && identity.expiresAt <= Date.now() || identity.provider !== g.access.identity?.authenticator)) throw new HttpError(403, "运行票与独立身份不匹配：需要本轮用户的有效身份凭据");
-  const userId = g.ctx.userId ?? OWNER;
+  const userId = g.ctx.userId;
   if (!activeUser(findUser(app, userId)) || runUser(app, g.runId) !== userId) throw new HttpError(403, "凭据与运行身份不匹配或成员已停用");
   const spaces = scopeFor(app, userId, g.ctx.spaces);
   if (space !== undefined && spaces && !spaces.includes(space)) throw new HttpError(403, "仓库不在本轮可访问空间内");
@@ -200,7 +200,7 @@ export function authorizeCloudGit(app: App, secret: string, runId: string, write
     catch (error) {
       if (!g.probe && !g.failure) {
         g.failure = (error as Error).message;
-        cloudFailure(app, g.profile, g.ctx.userId ?? OWNER, g.runId, g.failure);
+        cloudFailure(app, g.profile, g.ctx.userId, g.runId, g.failure);
         g.stop?.();
       }
       throw error;
@@ -217,18 +217,18 @@ export function authorizeCloudGit(app: App, secret: string, runId: string, write
 
 export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContext, req: AgentRequest,
   emit: (e: AgentEvent) => void, execute: (req: AgentRequest, emit: (e: AgentEvent) => void) => Promise<AgentResult>) {
-  const access = cloudAccess(app, profile, undefined, ctx.userId ?? OWNER);
+  const access = cloudAccess(app, profile, undefined, ctx.userId);
   if (!ctx.runId || req.runId !== ctx.runId || !access.mode) throw new Error(access.reason ?? "缺少对应的云端运行");
   try { await checkCloudAddress(app, access.url); }
   catch {
-    cloudFailure(app, profile, ctx.userId ?? OWNER, ctx.runId, "回调地址不可用");
+    cloudFailure(app, profile, ctx.userId, ctx.runId, "回调地址不可用");
     if (req.cloudGit || req.codeReview || ctx.role === "coder") throw new HttpError(403, "云端编码或评审的回调地址不可用");
     emit({ type: "status", text: "回调地址不可用，本轮只使用已有材料" });
     return execute({ ...req, system: req.system?.replace(/\n\n## 云端工具[\s\S]*?(?=\n\n---|$)/, ""),
       capabilities: { ...req.capabilities!, cloudHttp: false, omemAccess: "none" }, mcp: undefined, extraMcp: undefined }, emit);
   }
   req.signal?.throwIfAborted();
-  if (cloudAccess(app, profile, undefined, ctx.userId ?? OWNER).mode !== access.mode) throw new HttpError(403, "云端权限已变化");
+  if (cloudAccess(app, profile, undefined, ctx.userId).mode !== access.mode) throw new HttpError(403, "云端权限已变化");
   const cfg = app.config.agents.cloudTools;
   const slot = req.hostSlot ?? "conversation";
   const previous = getRun(app, ctx.runId).output;
@@ -288,7 +288,7 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
       if (event.type !== "text" && event.type !== "thought") emit(JSON.parse(sanitized(JSON.stringify(event))));
     });
     if (g.failure) return fallback();
-    cloudTurnSucceeded(app, profile, ctx.userId ?? OWNER);
+    cloudTurnSucceeded(app, profile, ctx.userId);
     const clean: AgentResult = JSON.parse(sanitized(JSON.stringify(result)));
     if (clean.text) emit({ type: "text", text: clean.text });
     return clean;
@@ -320,7 +320,7 @@ function current(g: Grant) {
   if (one<{ status: string }>(app.db, "select status from runs where id=?", g.runId)?.status === "queued") throw new HttpError(503, "运行正在接回，请稍后重试");
   const profile = allProfiles(app.config).find(p => p.id === g.profile.id);
   if (!g.probe && !profile) throw new HttpError(403, "后端已移除，本轮授权结束");
-  const access = g.probe ? g.access : cloudAccess(app, profile!, undefined, g.ctx.userId ?? OWNER);
+  const access = g.probe ? g.access : cloudAccess(app, profile!, undefined, g.ctx.userId);
   if (g.probe && Date.now() >= g.expires) throw new HttpError(403, "探测凭据已过期");
   if (g.failure || !grants.has(g.hash) || access.url !== g.access.url || access.mode !== g.access.mode || access.level !== g.access.level || access.probeId !== g.access.probeId ||
     !one(app.db, "select 1 from runs where id=? and status='running'", g.runId))
@@ -347,7 +347,7 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
       if (error instanceof HttpError && error.status === 503) throw error;
       if (!g.failure) {
         g.failure = (error as Error).message;
-        cloudFailure(app, g.profile, g.ctx.userId ?? OWNER, g.runId, g.failure);
+        cloudFailure(app, g.profile, g.ctx.userId, g.runId, g.failure);
       }
       g.stop?.();
       throw error;
@@ -363,7 +363,7 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
   const next = mode === "url" ? signedPath(g, rotate(g)) : undefined;
   run(app.db, `insert into cloud_tool_usage(run_id,calls,at) values(?,1,?) on conflict(run_id)
     do update set calls=calls+1,at=excluded.at`, g.runId, new Date().toISOString());
-  const user = g.ctx.userId ?? OWNER;
+  const user = g.ctx.userId;
   const tools = (g.access.level ?? 0) >= 2 ? new Set(g.ctx.tools) : new Set(app.config.agents.cloudTools.tools.filter(t => g.ctx.tools?.has(t)));
   const id = randomUUID();
   const input = JSON.stringify(args ?? {});

@@ -27,7 +27,7 @@ it("旧调用只带运行编号时，登录等待仍归借用 AI 的成员", asy
   addMember(app, "proj", "reader");
   const thread = createThread(app, { userId: "reader", channel: "web", spaceId: "personal-reader" });
   const job = createRun(app, { userId: "reader", kind: "ask", spaceId: thread.spaceId, title: "读取", input: { conversationId: thread.id } });
-  const ctx = { app, runId: job.id, actor: "agent" as const, commandHomeUser: "owner", spaceId: thread.spaceId, spaces: [], tools: new Set<string>() };
+  const ctx = { userId: "reader", app, runId: job.id, actor: "agent" as const, commandHomeUser: "owner", spaceId: thread.spaceId, spaces: [], tools: new Set<string>() };
   expect(borrowedAiLogin(ctx)).toBe(true);
   expect(reportable(ctx)).toBe(false);
   expect(guestCredential({ ...ctx, commandHomeUser: null }, name, args)).toBeUndefined();

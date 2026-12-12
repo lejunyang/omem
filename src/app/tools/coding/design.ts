@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
-import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { def } from "../../../kernel/tools/registry.ts";
@@ -14,7 +13,7 @@ import { readableDesign } from "../../../loops/designs/tools/read.ts";
 /** The design a run is about: one bound to it, else the one its delegation or branch review is based on. */
 async function designOfRunId(ctx: ToolContext, runId: string) {
   const s = await import("../../../loops/designs/store.ts");
-  if (!canReadRun(ctx.app, ctx.userId ?? OWNER, runId)) throw new HttpError(404, "找不到运行");
+  if (!canReadRun(ctx.app, ctx.userId, runId)) throw new HttpError(404, "找不到运行");
   const r = getRun(ctx.app, runId);
   const bound = (r.input as { designId?: string }).designId;
   if (typeof bound === "string") return s.getDesign(ctx.app, bound);
@@ -74,8 +73,8 @@ export function registerDesignDraftTools() {
       if (a.design_id) d = await readableDesign(ctx, a.design_id);
       else if (a.run_id) d = await readableDesign(ctx, (await designOfRunId(ctx, a.run_id)).id);
       else if (a.item_id) {
-        const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
-        if (!canRead(ctx, item.spaceId) || item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能读这个事项");
+        const item = requireItem(ctx.app, a.item_id, ctx.userId, "read");
+        if (!canRead(ctx, item.spaceId) || item.userId !== ctx.userId) throw new HttpError(403, "不能读这个事项");
         const list = s.designsOfItem(ctx.app, item.id).filter((x) => canRead(ctx, x.spaceId));
         if (!list.length) throw new HttpError(404, `事项 ${item.id} 上没有方案`);
         d = list[0];

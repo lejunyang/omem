@@ -43,7 +43,7 @@ describe("coding an outside Agent on another device does itself", () => {
     // No backend at all: anything that asked a model here would fail.
     app.config.agents.default = "no-such-backend";
     app.config.review = { tiers: [{ id: "light", name: "轻量", guide: "", when: null, checks: ["reviewer"], maxRounds: 2, lead: false, confirmPlan: false }], rereviewAllEvery: 2, checks: {} };
-    const peerCtx = (caller: string): ToolContext => ({ app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "编码" } });
+    const peerCtx = (caller: string): ToolContext => ({ userId: "owner", app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "编码" } });
     const ctx = peerCtx("laptop");
     expect((await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "x", execution: { profile: "codex", reason: "y" } })).text).toMatch(/它自己做/);
     const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", branch: "feat/refund" });

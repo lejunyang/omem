@@ -164,7 +164,7 @@ describe("Git operations on applied code", { timeout: 60000 }, () => {
   });
 
   it("shares API/tool behavior and enforces owner, scope, and write permissions", async () => {
-    const ctx: ToolContext = { app, actor: "agent", runId: null, spaceId: "shop", spaces: ["shop"], tools: null };
+    const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: null, spaceId: "shop", spaces: ["shop"], tools: null };
     const args = { run_id: id, space: "shop", action: "commit", message: "工具提交", expected_state: status().state };
     expect((await callTool({ ...ctx, spaces: [] }, "code_git_status", args)).isError).toBe(true);
     expect((await callTool({ ...ctx, writable: [] }, "code_git_action", args)).isError).toBe(true);

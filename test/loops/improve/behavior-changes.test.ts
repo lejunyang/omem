@@ -31,7 +31,7 @@ describe("Agent behavior changes", () => {
   afterEach(() => app.db.close());
   const notices = () => listNotifications(app, "owner").filter((n) => n.askId && getAsk(app, n.askId).handler === "behavior-change");
   const pending = () => notices().filter((n) => getAsk(app, n.askId!).status === "pending");
-  const ctxFor = (input: Record<string, unknown> = {}, kind: Parameters<typeof createRun>[1]["kind"] = "ask"): ToolContext => ({ app, runId: createRun(app, { userId: "owner", kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
+  const ctxFor = (input: Record<string, unknown> = {}, kind: Parameters<typeof createRun>[1]["kind"] = "ask"): ToolContext => ({ userId: "owner", app, runId: createRun(app, { userId: "owner", kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
   /** The one thing a notice offers: 撤回. */
   const click = (askId: string, choice = 0, by = "owner") => answerAsk(app, askId, { choice, by });
   const tool = async (ctx: ToolContext, name: string, args: object) => {

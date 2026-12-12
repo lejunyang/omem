@@ -78,7 +78,7 @@ describe("delegated coding across repositories", () => {
     expect(await search(app, "refundBadge", { spaces: ["shop-web"] })).toEqual([]);
 
     // Agents may read them, never write into them.
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const refused = await callTool(ctx, "remember", { content: "退款状态由订单服务返回", kind: "fact", space: worktreeSpaceId(id, "shop-web") });
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/只能读/);

@@ -10,7 +10,7 @@ function fixture() {
   const app = testApp();
   const [rule] = saveOperationRules(app,[{id:"write",revision:1,enabled:true,action:"approve",match:{kind:"command",executable:"acme"},approval:{waitSeconds:1}}]);
   run(app.db,"insert into runs(id,kind,status,title,input,created_at) values('rtest','ask','running','test','{}',?)",new Date().toISOString());
-  const ctx: ToolContext = {app,runId:"rtest",spaceId:"personal",spaces:null,tools:null,actor:"agent"};
+  const ctx: ToolContext = {userId: "owner", app,runId:"rtest",spaceId:"personal",spaces:null,tools:null,actor:"agent"};
   const invoke = (cwd="/a", member="owner", argv=["write"]) => gateOperation(app,{...ctx,userId:member},{kind:"command",executable:"acme",argv,cwd});
   const ask = async () => {
     await new Promise(r => setTimeout(r,20));

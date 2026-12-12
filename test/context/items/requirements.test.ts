@@ -92,7 +92,7 @@ describe("requirement trees", () => {
   });
 
   it("is read and written through tools inside the caller's spaces", async () => {
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: ["shop"], tools: null, actor: "agent", agentProfile: "req-splitter" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: ["shop"], tools: null, actor: "agent", agentProfile: "req-splitter" };
     const tree = await callTool(ctx, "req_tree", {});
     expect(tree.text).toMatch(/\[系统 q\w+\] 示例商城后台/);
     const sys = reqTree(app, "shop")[0];

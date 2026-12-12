@@ -194,7 +194,7 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
 
   it("dreamer 提炼的技能直接生效并挂到内置角色，不改仓库角色文件；旧写法的 draft 参数不再存成草稿", async () => {
     const app = setup();
-    const result = await callTool({ app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "dreamer" },
+    const result = await callTool({ userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "dreamer" },
       "save_skill", { name: "code-check", description: "项目 A 检查步骤", body: "先核对输入再执行检查。", draft: true, agent: "coder" });
     expect(result.isError).toBe(false); expect(result.text).toContain("已经生效");
     expect(runner.loadRole("coder", app).skills).toContain("code-check");
@@ -204,7 +204,7 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
 
   it("dreamer 能跨档案分页读完整目录，仍按空间限制且看不到别的档案", async () => {
     const app = setup(); const ids = seed(app, 205); seed(app, 3, "coder");
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", role: "dreamer" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", role: "dreamer" };
     const first = await callTool(ctx, "recall", { agent: "investigator", folder: "工作/排查" });
     expect(first.isError).toBe(false); expect(first.text).toContain("offset=200"); expect(first.text).not.toContain("coder 专用");
     const rest = await callTool(ctx, "recall", { agent: "investigator", folder: "工作/排查", offset: 200 });

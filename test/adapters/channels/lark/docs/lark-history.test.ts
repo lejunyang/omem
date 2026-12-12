@@ -181,7 +181,7 @@ describe("remote-evidence history traversal",()=>{
   it("lets the assistant set the pace and reports overall progress",async()=>{
     const {app}=setup();
     const { callTool } = await import("../../../../../src/agents/tools.ts");
-    const r=await callTool({app,runId:null,spaceId:"personal",spaces:null,tools:null,actor:"user"},"set_lark_backfill",{pages_per_minute:120,concurrency:4});
+    const r=await callTool({userId: "owner", app,runId:null,spaceId:"personal",spaces:null,tools:null,actor:"user"},"set_lark_backfill",{pages_per_minute:120,concurrency:4});
     expect(r.isError).toBe(false);
     expect(app.config.lark.capture.backfill).toMatchObject({pagesPerMinute:120,concurrency:4});
     expect(r.text).toContain("要回溯 1 个会话");

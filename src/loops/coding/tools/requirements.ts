@@ -2,7 +2,6 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
-import { OWNER } from "../../../core/users.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 
 export function registerSplitRequirementsTool() {
@@ -19,7 +18,7 @@ export function registerSplitRequirementsTool() {
       const item = getItem(ctx.app, itemFor(ctx, a.item_id));
       const target = writeSpace(ctx, a.space ?? item.spaceId);
       const { startReqSplit } = await import("../tasks/req-split.ts");
-      const r = startReqSplit(ctx.app, { itemId: item.id, space: target, note: a.note, userId: ctx.userId ?? OWNER, parentId: ctx.runId });
+      const r = startReqSplit(ctx.app, { itemId: item.id, space: target, note: a.note, userId: ctx.userId, parentId: ctx.runId });
       return `已开始拆需求点（运行 ${r.id}）：写进空间 ${target} 的需求树，完成后在需求页确认；进度用 read_run 看。`;
     },
   });

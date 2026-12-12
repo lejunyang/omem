@@ -96,7 +96,7 @@ export const connectedTo = (plugin: string, providers: () => string[] = () => []
 function asPlugin(env: PluginEnv, call: ToolContext) {
   // After act_as in a rule run, plugin code sees the member the run works for (rules/acting.ts).
   const ctx = asActing(call);
-  const userId = ctx.userId ?? OWNER;
+  const userId = ctx.userId;
   return {
     ...pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
     // A connection shared with them is noted on the call, so the audit of a write names its owner too (objects.ts).
@@ -224,7 +224,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       const audited = p.source === "builtin" && !!t.write;
       // A credential plugin's tool may act with the caller's login of its own credential (an access request, say).
       const withLogin = (ctx: ToolContext) => manifest.permissions.credential
-        ? { ...asPlugin(p.env, ctx), credential: (id: string) => toolCredentialContext(ctx.app, asActing(ctx).userId ?? OWNER, `${manifest.id}:${id}`) }
+        ? { ...asPlugin(p.env, ctx), credential: (id: string) => toolCredentialContext(ctx.app, asActing(ctx).userId, `${manifest.id}:${id}`) }
         : asPlugin(p.env, ctx);
       registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
       p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });

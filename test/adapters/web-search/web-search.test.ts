@@ -82,7 +82,7 @@ describe("web selection and boundaries", () => {
     expect(String(f.mock.calls.at(-1)![0])).toBe("https://example.com/final");
   });
   it("hides disabled search and denies guest/gatekeeper including direct calls", async () => {
-    const app = appWith(); const ctx = { app, spaceId: "personal", spaces: null, runId: null, tools: null, actor: "agent" as const };
+    const app = appWith(); const ctx = { userId: "owner", app, spaceId: "personal", spaces: null, runId: null, tools: null, actor: "agent" as const };
     expect(contextToolNames(ctx).has("web_search")).toBe(false); expect(contextToolNames(ctx).has("web_read")).toBe(true);
     for (const role of ["guest", "gatekeeper"] as const) {
       expect(contextToolNames({ ...ctx, role }).has("web_read")).toBe(false);

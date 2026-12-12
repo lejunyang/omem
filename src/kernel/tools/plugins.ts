@@ -3,7 +3,6 @@ import type { ToolContext } from "./context.ts";
 import { HttpError, truncate, localStamp } from "../../core/util.ts";
 import { def } from "./registry.ts";
 import { pluginStore } from "../modules/plugins/store.ts";
-import { OWNER } from "../../core/users.ts";
 
 // ------------------------------------------------------------------ plugins
 
@@ -24,7 +23,7 @@ export function registerPluginTools() {
       since: z.string().optional().describe("只要这个时间（ISO）以后创建的"),
     }),
     handler: (ctx, a) => {
-      const store = pluginStore(ctx.app, pluginOf(ctx), ctx.userId ?? OWNER, ctx.spaceId);
+      const store = pluginStore(ctx.app, pluginOf(ctx), ctx.userId, ctx.spaceId);
       if (a.key) {
         const data = store.get(a.collection, a.key);
         return data ? JSON.stringify(data, null, 1) : `${a.collection} 里没有 ${a.key}`;
@@ -41,7 +40,7 @@ export function registerPluginTools() {
     schema: z.object({ collection: z.string(), key: z.string().optional(), data: z.record(z.string(), z.unknown()) }),
     write: true,
     handler: (ctx, a) => {
-      const key = pluginStore(ctx.app, pluginOf(ctx), ctx.userId ?? OWNER, ctx.spaceId).put(a.collection, a.key, a.data);
+      const key = pluginStore(ctx.app, pluginOf(ctx), ctx.userId, ctx.spaceId).put(a.collection, a.key, a.data);
       return `已写入 ${a.collection}/${key}`;
     },
   });

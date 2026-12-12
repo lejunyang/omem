@@ -100,7 +100,7 @@ it("工具立即拿到 askId；结束运行撤销任务及审批", async () => {
   const { app, bridge, judge } = fixture();
   run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('r1','ask','running','','{}',?)", new Date().toISOString());
   bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:act"] });
-  const tool = bridge.send({ app, actor: "agent", tools: null, spaces: null, spaceId: "personal", runId: "r1" }, "desk", "act", { steps: [] }, 3);
+  const tool = bridge.send({ userId: "owner", app, actor: "agent", tools: null, spaces: null, spaceId: "personal", runId: "r1" }, "desk", "act", { steps: [] }, 3);
   const { taskId } = (await bridge.poll("desk", false)).tasks[0]!;
   const progress = { stoppedAt: "save", steps: [{ id: "edit", ok: true }] };
   const pending = await judge({ taskId, runId: "r1", progress });
@@ -124,7 +124,7 @@ it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手�
   const post = (path: string, payload: object) => server.inject({ url: "/api/" + path, method: "POST", headers, payload });
   try {
     expect((await get("watch")).json()).toEqual({ revision: expect.any(String), watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
-    const ctx: ToolContext = { app, actor: "agent", role: "assistant", tools: null, spaces: null, spaceId: "personal", runId: "turn" };
+    const ctx: ToolContext = { userId: "owner", app, actor: "agent", role: "assistant", tools: null, spaces: null, spaceId: "personal", runId: "turn" };
     bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:fetch", "bridge-v1:act"] });
     const target = { url: "https://shop.example.test/orders", tabId: 42 };
     const steps = [{ id: "save", description: "保存", action: "click", locator: { css: "#save" } }, { id: "summary", description: "读取摘要", action: "extract" }];

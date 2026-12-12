@@ -183,7 +183,7 @@ describe("moving pages", () => {
     page(app, "p", "页", `[引用](src:${src.id}#L1-L1)`);
     upsertSource(app, { spaceId: "personal", kind: "doc", uri: "e.md", title: "e", text: "v2\n" });
     expect(staleDetail(app, "personal").map((s) => s.slug)).toEqual(["p"]);
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
     const out = await callTool(ctx, "move_page", { moves: [{ from: "p", to: "docs/p" }], reason: "归类" });
     expect(out.isError).toBe(false);
     expect(out.text).toContain("docs/p");

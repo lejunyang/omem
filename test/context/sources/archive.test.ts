@@ -43,7 +43,7 @@ describe("source archiving", () => {
     const invalid = { ...rule, conditions: { field: "kind", op: "equals", value: "document" } };
     expect(() => saveArchiveRule(app, invalid)).toThrow("doc");
     const r = createRun(app, { userId: "owner", kind: "archive-rule-draft", spaceId: "personal", title: "归档草稿" });
-    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archive-rule-writer" };
+    const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archive-rule-writer" };
     expect((await callTool(ctx, "propose_archive_rule", invalid)).isError).toBe(true);
     expect(getRun(app, r.id).output.rule).toBeUndefined();
     expect((await callTool(ctx, "propose_archive_rule", { ...invalid, conditions: { field: "kind", op: "in", value: ["doc", "note"] } })).isError).toBe(false);
@@ -160,7 +160,7 @@ describe("source archiving", () => {
     expect(getSource(app, a.id).spaceId).toBe("personal");
     expect(scheduleIngest(app, "personal", [a.id, b.id])).toBeNull();
     expect(sourceRoute(app, a.id)?.ingest).toBe(1);
-    const ctx: ToolContext = { app, runId: runs[0].id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
+    const ctx: ToolContext = { userId: "owner", app, runId: runs[0].id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
     expect((await callTool(ctx, "classify_source", { source_id: a.id, hash: getSource(app, a.id).hash, space: "project-a", reason: "项目目标一致" })).isError).toBe(false);
     const ingest = scheduleIngest(app, "personal", [a.id]);
     expect(ingest?.spaceId).toBe("project-a");
@@ -197,7 +197,7 @@ describe("source archiving", () => {
     adoptPending(app, 0);
     const runId = listRuns(app, { kind: "archive" })[0].id;
     const args = { source_id: a.id, hash: getSource(app, a.id).hash, space: "project-a", reason: "相关" };
-    const ctx: ToolContext = { app, runId, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", role: "archivist" };
+    const ctx: ToolContext = { userId: "owner", app, runId, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", role: "archivist" };
     expect((await callTool(ctx, "classify_source", args)).isError).toBe(true);
     expect((await callTool({ ...ctx, spaces: null, role: "assistant" }, "classify_source", args)).isError).toBe(true);
     const outside = upsertSource(app, { ...material, archive: false, uri: "outside" });

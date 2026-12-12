@@ -105,7 +105,7 @@ describe("the owner's say", async () => {
     const ids = ["x", "y", "z"].map((x) => kept(app, `doc/${x}`));
     run(app.db, "update runs set input = ? where id = ?", JSON.stringify({ sourceIds: ids }), r.id);
     run(app.db, "update source_routes set pending = 1 where source_id in (?,?,?)", ...ids);
-    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
+    const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
     for (const id of ids) {
       const res = await callTool(ctx, "classify_source", { source_id: id, hash: getSource(app, id).hash, space: "personal", verdict: "unsure", candidates: ["project-a", "project-b"], reason: "两个项目都提到" });
       expect(res.isError).toBe(false);
@@ -125,7 +125,7 @@ describe("the owner's say", async () => {
     // No 整理 holds it (nothing asked for one): the 归属判断 run takes it.
     adoptPending(app, 0);
     const r = listRuns(app, { kind: "archive" })[0];
-    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
+    const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
     expect((await callTool(ctx, "classify_source", { source_id: s.id, hash: getSource(app, s.id).hash, space: "project-a", verdict: "business", reason: "讲项目 A 的接口" })).isError).toBe(false);
     expect(getSource(app, s.id).spaceId).toBe("personal");
     expect(homingOverview(app).undecided[0]).toMatchObject({ id: s.id, verdict: "proposed", suggested: ["project-a"] });
@@ -139,7 +139,7 @@ describe("working files follow the work", async () => {
     const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "对账", input: { itemId: item.id } });
     expect(matterSpace(app, r.id, "personal")).toMatchObject({ space: "project-a" });
     const earlier = writeWorkFile(app, { spaceId: "personal", path: "recon/progress", text: "第一批" });
-    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" };
+    const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" };
     const res = await callTool(ctx, "write_file", { path: "recon/progress", content: "第二批", mode: "append" });
     expect(res.text).toContain("跟着事项「退款对账」");
     expect(getSource(app, earlier.id)).toMatchObject({ spaceId: "project-a" });

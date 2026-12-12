@@ -407,7 +407,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
     };
     const tool = (id: string, name: string, args: Record<string, unknown>) => {
       const turn = listRuns(app, { kind: "ask" }).find(r => r.parentId === ask.id && r.input.handoff)!;
-      return callTool({ app, runId: turn.id, role: "assistant", actor: "agent", spaceId: "personal", spaces: null, tools: null }, name, { run_id: id, ...args });
+      return callTool({ userId: "owner", app, runId: turn.id, role: "assistant", actor: "agent", spaceId: "personal", spaces: null, tools: null }, name, { run_id: id, ...args });
     };
     return { thread, ask, finish, tool };
   };

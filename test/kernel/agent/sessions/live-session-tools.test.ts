@@ -1,7 +1,11 @@
 import { afterEach, expect, it } from "vitest";
-import { aliasToolToken, callTool, issueToolToken, retargetToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
+import { aliasToolToken, callTool, contextToolNames, issueToolToken, retargetToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { CODE_HANDOFF_DENY } from "../../../../src/loops/coding/tasks/code-chain.ts";
 import { testApp } from "../../../helpers.ts";
+import { createUser } from "../../../../src/core/users.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { modelOnlyContext } from "../../../../src/kernel/tools/tokens.ts";
+import { operationWho } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 
 const issued: string[] = [];
 afterEach(() => { for (const t of issued.splice(0)) revokeToolToken(t); });
@@ -11,6 +15,23 @@ const token = (tools: string[]) => {
   return t;
 };
 const refused = "本次运行未开放";
+
+it("没有工具令牌的模型请求也按发起人检查，不按付费账号", async () => {
+  const app = testApp();
+  try {
+    const userId = createUser(app, { id: "author", name: "小林" }).id;
+    const run = createRun(app, { kind: "ask", title: "整理说明", userId });
+    const ctx = modelOnlyContext(app, "sample", run.id, "owner");
+    expect(operationWho(ctx)).toMatchObject({ member: userId, runId: run.id });
+    expect(ctx.spaces).toEqual([]);
+    expect(contextToolNames(ctx).size).toBe(0);
+    expect(modelOnlyContext(app, "sample", null, userId).userId).toBe(userId);
+    expect(modelOnlyContext(app, "sample", null).userId).toBe("owner");
+    const missing = { ...ctx, userId: "", tools: null };
+    expect(contextToolNames(missing).size).toBe(0);
+    expect(await callTool(missing, "list_spaces", {})).toMatchObject({ isError: true, text: expect.stringContaining("缺少使用人") });
+  } finally { app.db.close(); }
+});
 
 it("复用工具令牌要同一个账号，并按新一轮的空间和群权限办事", () => {
   const app = testApp();

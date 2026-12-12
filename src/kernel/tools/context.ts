@@ -40,8 +40,8 @@ export interface ToolContext {
   itemDiscoverySpaces?: string[] | null;
   tools: Set<string> | null;
   actor: "agent" | "user";
-  /** Whose run this is; defaults to the owner. Items, preferences and cards are per user. */
-  userId?: string;
+  /** The authenticated caller. Items, preferences and cards are per user, including calls without a run. */
+  userId: string;
   /** Feishu chats this run may post into through the bot; null = any, [] or absent = none. */
   larkChats?: string[] | null;
   /** Provenance of what the model produced. */

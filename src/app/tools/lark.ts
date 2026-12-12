@@ -68,7 +68,7 @@ export async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
     chats.add(chat);
   }
   // Whose item it would be: the owner's, or a member's (their own 整理, or for_user from a group read once for everyone).
-  const who = ctx.userId ?? OWNER;
+  const who = ctx.userId;
   if (who !== OWNER) {
     const { readerChats } = await import("../../kernel/identity/chat-readers.ts");
     const mine = readerChats(ctx.app, who);
@@ -96,15 +96,15 @@ export function registerRefreshItemNotificationTool() {
       if (!inter?.messageId || inter.conversationId || inter.status === "done") throw new HttpError(400, "需要未处理的独立事项通知卡片");
       if (ctx.larkChats !== null && (!inter.chatId || !ctx.larkChats?.includes(inter.chatId))) throw new HttpError(403, "本次任务不能更新此飞书会话的卡片");
       const n = one<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; context: string }>(ctx.app.db, "select * from notifications where id=?", String(inter.payload.notificationId ?? ""));
-      if (!n || n.user_id !== (ctx.userId ?? OWNER)) throw new HttpError(403, "通知不属于本人");
+      if (!n || n.user_id !== ctx.userId) throw new HttpError(403, "通知不属于本人");
       const context = JSON.parse(n.context);
       if (!context.entityId || context.entityId !== inter.payload.itemId) throw new HttpError(409, "通知与交互关联不一致，先修复关联");
-      const item = requireItem(ctx.app, context.entityId, ctx.userId ?? OWNER, "write");
+      const item = requireItem(ctx.app, context.entityId, ctx.userId, "write");
       inScope(ctx, item.spaceId, "事项卡片");
       if (item.userId !== n.user_id) throw new HttpError(403, "事项用户不匹配");
       validateItemRefs(ctx.app, context.sourceRefs ?? [], n.user_id, ctx.spaces);
       const audit = newId("ir");
-      run(ctx.app.db, "insert into item_repairs(id,at,user_id,run_id,reason,snapshot) values(?,?,?,?,?,?)", audit, now(), ctx.userId ?? OWNER, ctx.runId, a.reason, JSON.stringify({ notification: n, interaction: inter, operation: "refresh-card" }));
+      run(ctx.app.db, "insert into item_repairs(id,at,user_id,run_id,reason,snapshot) values(?,?,?,?,?,?)", audit, now(), ctx.userId, ctx.runId, a.reason, JSON.stringify({ notification: n, interaction: inter, operation: "refresh-card" }));
       run(ctx.app.db, "update card_interactions set status='expired' where id=?", inter.id);
       await updateLarkCard(inter.messageId, itemNotificationCard(ctx.app, { ...context, id: n.id, at: n.at, title: n.title, body: n.body, link: n.link, readAt: null, userId: n.user_id }));
       // A callback or another repair may have changed it while the request was in flight.
@@ -125,7 +125,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   const lastQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
   const situationQuestion = t.reply_to && lastQuestion ? situationQuestionOfRun(ctx.app, ctx.runId, t.reply_to) : lastQuestion;
   if (lastQuestion && !situationQuestion) throw new HttpError(403, "只能回复本轮接管的提问消息");
-  const questionInstance = situationQuestion && situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+  const questionInstance = situationQuestion && situationOfRun(ctx.app, ctx.runId, ctx.userId);
   if (situationQuestion && questionInstance?.chatId) {
     if ((t.chat_id && t.chat_id !== questionInstance.chatId) || t.user_id) throw new HttpError(403, "这次提问只能回复在绑定群里");
     t = { ...t, chat_id: questionInstance.chatId, reply_to: situationQuestion.messageId, in_thread: !!situationQuestion.topicId };
@@ -199,14 +199,14 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   const watched = listening && listening.chats.includes(chat!) ? listening : null;
   const textual = !("card" in content) && !("image" in content) && !("file" in content);
   // A member's run in a 关注 (his own, channels/listen-member.ts): only a text reply in its groups, as a draft card to him.
-  const memberWatch = (ctx.userId ?? OWNER) !== OWNER ? trial.contextOfRun(ctx.app, ctx.runId) : null;
+  const memberWatch = ctx.userId !== OWNER ? trial.contextOfRun(ctx.app, ctx.runId) : null;
   if (memberWatch && (!watched || !textual || memberWatch.userId !== ctx.userId))
     throw new HttpError(403, "成员的关注只能在它的群里回复文字，先作为草稿给他确认");
   if (watched) {
     const why = trial.claimReply(ctx.app, watched, target.replyTo);
     if (why) throw new HttpError(409, why);
   }
-  const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+  const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId);
   if (situation) {
     const { chats, draft } = situationChatScope(ctx.app, situation);
     if (!chat || !chats.includes(chat)) throw new HttpError(403, "本次任务不能往这个飞书会话发消息：这一次的群或回复档已改");
@@ -267,7 +267,7 @@ export function registerLarkSendTool() {
     handler: async (ctx, a) => {
       if (!a.text && !a.markdown) throw new HttpError(400, "需要 text 或 markdown");
       return larkPost(ctx, a, a.markdown ? { markdown: a.markdown, title: a.title } : { text: a.text! }).catch(error => {
-        if (!situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER)) throw error;
+        if (!situationOfRun(ctx.app, ctx.runId, ctx.userId)) throw error;
         throw situationSendError(error, !ctx.tools || ctx.tools.has("lark_invite"));
       });
     },
@@ -375,7 +375,7 @@ export function registerLarkFileAndWatchTools() {
       remove: z.boolean().optional().describe("不再关注（本人说不用关注了时）"),
     }),
     handler: async (ctx, a) => {
-      if ((ctx.userId ?? "owner") !== "owner") throw new HttpError(403, "只有本人可以设置关注");
+      if (ctx.userId !== "owner") throw new HttpError(403, "只有本人可以设置关注");
       const L = await import("../../loops/intake/listen.ts");
       const I = await import("../../loops/intake/listen-items.ts");
       // A work item under a line is followed in the line's 关注 (items/tree.ts).
@@ -504,9 +504,9 @@ export function registerLarkInviteTool() {
       bots_seen_in: z.array(z.string()).max(10).optional().describe("要拉的机器人已经在的群（oc_…），从这些群的成员里认出机器人的名字"),
     }),
     handler: async (ctx, a) => {
-      const requester = ctx.userId ?? OWNER;
+      const requester = ctx.userId;
       if (requester !== OWNER) return memberInvite(ctx, a);
-      const situationInvite = allowSituationInvite(ctx.app, ctx.runId, ctx.userId ?? OWNER, a);
+      const situationInvite = allowSituationInvite(ctx.app, ctx.runId, ctx.userId, a);
       if (situationInvite === "bot") {
         if (a.invites[0].bots?.length) throw new HttpError(400, "升级邀请只接受名单中的真人");
         const i = situationOfRun(ctx.app, ctx.runId, OWNER)!;
@@ -520,7 +520,7 @@ export function registerLarkInviteTool() {
       if (total > INVITE_MAX_MEMBERS) throw new HttpError(400, `一次最多拉 ${INVITE_MAX_MEMBERS} 个成员（这次 ${total} 个）：分几次调用`);
       const inv = await import("../../adapters/channels/lark/identity/lark-invite.ts");
       let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
-      allowSituationInvite(ctx.app, ctx.runId, ctx.userId ?? OWNER, a);
+      allowSituationInvite(ctx.app, ctx.runId, ctx.userId, a);
       const hasPeople = resolved.some((r) => r.people.length > 0);
       const ownAppId = ctx.app.config.lark.appId;
       const onlySelf = !hasPeople && resolved.every((r) => r.bots.every((b) => b.appId === ownAppId));
@@ -538,7 +538,7 @@ export function registerLarkInviteTool() {
         }
         // What the owner approves are ids: the held call runs again on exactly these.
         const normalized = normalizedInvites(resolved, a.reason);
-        const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", ctx.userId ?? OWNER, JSON.stringify(normalized));
+        const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", ctx.userId, JSON.stringify(normalized));
         if (pending) return `${prefix}同样的拉人请求正在等本人批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
         const question = inv.inviteQuestion(resolved, a.reason);
         // The card shows the whole list: well within a Feishu card's size (about 30 KB) and a Markdown block's 20k characters.
@@ -583,7 +583,7 @@ async function messageFileText(ctx: ToolContext, messageId: string, key?: string
     // The chat's attachment, filed in a space this run does not read: the run is in that chat, or Feishu says its user is.
     const ofChat = !canRead(ctx, s.spaceId) && (ctx.larkChats?.includes(f.chatId) || (reader && readerAccess(ctx.app, reader, f.sourceId)));
     if (!ofChat) {
-      await requireReadable(ctx.app, ctx.userId ?? OWNER, f.sourceId);
+      await requireReadable(ctx.app, ctx.userId, f.sourceId);
       if (!canRead(ctx, s.spaceId)) throw new HttpError(403, "附件材料不在本次任务能读的空间内");
     } else if (s.visibility === "restricted") throw new HttpError(403, "附件材料被设为受限，不能读");
     const original = (s.meta as { original?: string }).original;
@@ -675,7 +675,7 @@ export function registerRetryCodeProgressTool() {
       const latest = getRun(ctx.app, chain.lastCodeRunId!);
       for (const id of [latest.spaceId!, ...((latest.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
       const thread = findThread(ctx.app, chain.conversationId);
-      if (thread?.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能恢复本人发起的编码交办");
+      if (thread?.userId !== ctx.userId) throw new HttpError(403, "只能恢复本人发起的编码交办");
       const { retryCodeProgress } = await import("../../adapters/channels/lark/cards/lark-code-progress.ts");
       return JSON.stringify(await retryCodeProgress(ctx.app, chain.askRunId));
     },
@@ -724,7 +724,7 @@ export async function toolRuleApprover(app: App, entry = "owner") {
 
 export function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Record<string, unknown>) {
   const { app, runId } = ctx;
-  const owner = ctx.userId ?? OWNER;
+  const owner = ctx.userId;
   const citationRead = LARK_TOOL_IDENTITIES[tool.name] === "bot-with-user-read";
   const userId = ctx.larkUserId ?? (citationRead ? ruleLarkMember(ctx) : null) ?? owner;
   const invoke = () => withBot(ctx.larkBot, () => tool.handler(ctx, args));
