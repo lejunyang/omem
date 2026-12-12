@@ -448,7 +448,7 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 | 1c，生成与守卫 | J0 装载；V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能 renderer；W0 工作/人物 renderer | 声明组；V0 只读生产文件，三个 renderer 各有独占路径 |
 | 1d，入口切换 | P0 运行/会话入口；E0 旧登记接管兼容 | P0 等 G0/J0/renderers；E0 与 P0 文件不重叠，可以并行 |
 | 2a，专项 | X0 跨环节端口；N1 学习；N2 洞察；N5 评测/回放；N3 研究、N4 方案等 X0 后并行 | 第一波通过；R1 统一集成这批共享登记 |
-| 2b，知识 | N6 页面、N7 记忆、N8 技能、N9 指标/口径、N10 事项/线/需求、N11 工作、N12 档案统计 | 2a 稳定，主体期相关归属收尾；R2 集成，A0 实现种类有效集合 |
+| 2b，知识 | N6 页面、N7 记忆、N8 技能、N9 指标/口径、N10 事项/线/需求、N11 工作、N12 档案统计；A0 有效集合、B0 共享读写边界、R2 集成 | 2a 稳定，主体期相关归属收尾；B0 等 A0/N6–N10，R2 等 B0 与各 N 项 |
 | 2c，其余环节 | N13 流程、N14 编码、N15 规则、N16 跟进、N17 代答、N18 关注采集；N19 简报/长任务 | 渠道期端口稳定；各目录独立，R3 集成；必需输入与循环都能关 |
 | 3，预设和交付 | U0 网页；Q0 模板/CLI；Q1 场景包；Z0 三套启动验收 | 有效集合及全部需关闭路径通过；Z0 等 Q0/U0 和第 5 期 |
 
@@ -502,9 +502,9 @@ X0 先把跨环节返回值、认领与阶段操作变成现有 ExtensionPoints 
 | N11 work / 350–650 | work-state、人物卡、成员/设备工作视图登记 | 不再重做个人空间路径/身份；不改 items/people/shared-lines | 原 work-state、成员工作相关测试；新 module-work-off 无近况和夜间写页，事项线仍用；依赖主体收尾/W0 |
 | N12 profiles / 300–650 | 档案统计/复盘和 profile-review、role-merge 登记；可选统计通过扩展贡献 | 不关内置角色解析，不改 skills/feedback/replay 实现 | 原 profiles/private-jobs/profile-quality；新 module-profiles-off，当前 assistant 继续加载、不做复盘，关闭统计不读其他个人信息；依赖 H0/主体/第 4 期 |
 | A0 / 450–800 | 实现 context 有效快照与关闭语义；`kernel/modules/{host,sync,context-registry}.ts`、新 `context-state.ts`，核心种类设置 schema、有效集合测试 | 不改知识内容、表、身份、预设；不改 shared search 分类实现 | 关种类必需链/可选消费者、写目标、模块关闭、再开、数据目录/CLI/MCP 同集合；原 module-* 原样通过；依赖各提供方声明和 E0，先在测试开关 |
-| R2 / 500–800 | 集成 N6–N12，按快照分拆 heartbeat、主启动维护与索引分类注册 | 不修改 N 领域算法、身份和预设；不遗漏启动前触发 | 新 context-off-native 经 App/boot/真实工具入口验证；原 module-off/pull/config、threads 通过；依赖 N6–N12/A0，第 3 期稳定 |
+| R2 / 500–800 | 集成 N6–N12，按快照分拆 heartbeat、主启动维护与索引分类注册 | 不修改 N 领域算法、身份和预设；不遗漏启动前触发 | 新 context-off-native 经 App/boot/真实工具入口验证；原 module-off/pull/config、threads 通过；依赖 N6–N12/A0/B0，第 3 期稳定 |
 
-2b 的 sources/search 共用读写工具仍须闭合。另开 **B0（450–800 行）**：只动 `context/sources` 的读/写/分类边界、`context/search` 的候选读取/scan/显式 ID 范围，`app/tools/search.ts` 只接通边界。不改排序、向量模型、分词或数据库；依赖 A0/N6–N10。旧检索/引用/原始材料测试原样通过，新 `test/context/search/context-off.test.ts` 在候选前过滤，覆盖“关闭者占满 top K”“显式 ID”“口径 work 子类”“line 共用工具”“向插件发送候选”。如确实改了检索结果集，按仓库既有公开集 nDCG@10 做对照并报告数字，不用几道手写题替代。
+2b 的 sources/search 共用读写工具仍须闭合。另开 **B0（450–800 行）**：独占 `context/sources/{store,work}.ts`、`context/sources/tools/{resolve,files,catalog}.ts` 的读/写/分类边界，以及 `context/search` 的候选读取/scan/显式 ID 范围；独占 `app/tools/search.ts`，它只接通边界。N6–N12 和 R2 不编辑这些文件。不改排序、向量模型、分词或数据库；依赖 A0/N6–N10。旧检索/引用/原始材料测试原样通过，新 `test/context/search/context-off.test.ts` 在候选前过滤，覆盖“关闭者占满 top K”“显式 ID”“口径 work 子类”“line 共用工具”“向插件发送候选”。如确实改了检索结果集，按仓库既有公开集 nDCG@10 做对照并报告数字，不用几道手写题替代。
 
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
@@ -553,7 +553,9 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `agent/run/{prepare,runner,lessons}.ts`、`agent/session/{sessions,recall}.ts` | lessons 先 M0，其余 P0 | R2 只给已迁边界有效集合，不再改拼接模板 | 主体期直接重叠，排到其入口稳定后；P0 不调整三个人、账号与空间 |
 | `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures | G0 独占生成函数与初始回执；G0 完成后 P0 只重采 fixtures | 不改 | P0 在第 3/5 期合入后的同一基线取旧输出，再比新输出 |
 | `agent/prompt/specs.ts` | K0 独占纯技能格式；档案部分不动 | N8 只改已独立技能实现，剩余旧登记 R2 | 主体个人技能/私有档案权限、提议期 profile 适配稳定后切换 |
-| `context/work/{work-state,work-state-job}.ts`、`sources/{profiles,run-context}.ts` | 声明/renderer 用新文件，原实现不动 | N11 / B0 分别拥有原近况与分类边界 | 固定个人页、成员画像访问、身份映射归第 3/5 期，不同时重写 |
+| `context/work/{work-state,work-state-job}.ts`、`sources/{profiles,run-context}.ts` | 声明/renderer 用新文件，原实现不动 | N11 拥有原近况；sources 的人物身份实现不在 B0 范围 | 固定个人页、成员画像访问、身份映射归第 3/5 期，不同时重写 |
+| `context/search/`、`app/tools/search.ts` | F0 只新增 context.ts 声明，原边界不动 | 2b 由 B0 独占候选读取/scan/显式 ID 与工具边界；R2 只在自己的登记文件接入 | 不改变渠道或主体权限，先过滤种类再沿用原权限 |
+| `context/sources/{store,work}.ts`、`context/sources/tools/{resolve,files,catalog}.ts` | 不改 | 2b 由 B0 独占读/写/分类边界，N6–N12/R2 不编辑 | 第 3/5 期完成材料/身份边界后再接种类过滤，不动人物映射 |
 | `loops/flows` 与 `loops/coding` 交接文件 | 不改 | X0 在 N 项前，N13/N14 不再重做 X0 | 不动第 3 期 FlowActor 和运行主体；渠道发送交第 5 期 |
 | `web/`、预设入口 | 不改 | 不改 | 第三波 U0 独占网页逐项开关，Q0 独占预设、`app/cli-context.ts`、`app/http/context.ts` 和 `cli-main.ts`、`app/http/server.ts` 的新增登记，以及 `kernel/identity/routes.ts` 的新入口规则；有效集合字段冻结后再画界面 |
 | `kernel/identity/decisions.ts`、`kernel/asks/recipients.ts`、`kernel/config/setting-levels.ts` | 全部不改 | 全部不改 | 由第 3 期独占；本期只消费它们的结果 |
