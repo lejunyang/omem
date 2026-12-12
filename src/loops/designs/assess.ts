@@ -15,7 +15,7 @@ import { designLine, designMarkdown } from "./render.ts";
 import { createDesign, getDesign, setDesignStatus, updateDesign, type Design } from "./store.ts";
 
 /**
- * Following someone else's technical design (docs/v2/coding-plan.md §4.1): the `tech-designer` role reads
+ * Following someone else's technical design (docs/v2/loops/coding/coding-plan.md §4.1): the `tech-designer` role reads
  * the document and the code, extracts what the author decided and assesses it, and hands in an
  * `external` design; the owner gets a notification, and the conversation it was asked from gets the
  * result. A newer version of the document is assessed again on the same design.

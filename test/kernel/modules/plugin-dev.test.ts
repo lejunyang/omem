@@ -16,7 +16,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 
 /**
- * Developing a plugin (docs/v2/flows.md §8, “安装”): `omem plugin link` reads a directory where it is,
+ * Developing a plugin (docs/v2/loops/flows.md §8, “安装”): `omem plugin link` reads a directory where it is,
  * trusted by directory, loaded again when it changes, this device only; a package from source is built
  * only after the owner has seen and confirmed the exact commands.
  */

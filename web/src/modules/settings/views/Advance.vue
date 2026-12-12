@@ -49,7 +49,7 @@ async function saveOnQuota(v: string) {
   await saveConfig({ agents: { ...config.value.agents, autoAdvance: { ...cur, codeOnQuota: v } } }, ON_QUOTA[v].saved);
   void load();
 }
-/** agents.design (docs/v2/coding-plan.md §3): whether delegations write a design first, and who confirms it. */
+/** agents.design (docs/v2/loops/coding/coding-plan.md §3): whether delegations write a design first, and who confirms it. */
 async function saveDesign(patch: { mode?: string; confirm?: string }) {
   const cur = config.value.agents?.design ?? { mode: "auto", confirm: "owner" };
   const next = { ...cur, ...patch };

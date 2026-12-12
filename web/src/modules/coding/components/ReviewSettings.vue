@@ -16,7 +16,7 @@ import { hasCap, hasPerm } from "../../../lib/caps";
 import { toast } from "../../../store";
 
 /**
- * Agent page → 评审 (docs/v2/review.md): review tiers in matching order and the review checks.
+ * Agent page → 评审 (docs/v2/loops/coding/review.md): review tiers in matching order and the review checks.
  * A tier picks the checks for a change; a check is a built-in review role or an agent spec.
  * Everything is saved together (config.review).
  */

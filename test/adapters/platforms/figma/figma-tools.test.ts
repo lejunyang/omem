@@ -17,7 +17,7 @@ import type { Probe, ProbeNode } from "../../../../src/loops/uidesign/types.ts";
 import { testApp } from "../../../helpers.ts";
 
 /**
- * The Figma tools of the interface-design work (docs/v2/ui-design.md §9): nodes as the page tree,
+ * The Figma tools of the interface-design work (docs/v2/loops/ui-design.md §9): nodes as the page tree,
  * renders kept as artifacts, variables and styles as tokens, components with their variants.
  * Figma is a fake answering the host's fetch.
  */

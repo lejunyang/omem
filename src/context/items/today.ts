@@ -342,7 +342,7 @@ export async function morningDue(app: App, at = new Date()) {
 const minuteOf = (hhmm: string) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm); return m ? Number(m[1]) * 60 + Number(m[2]) : 9 * 60 + 30; };
 
 /**
- * Heartbeat: each member's own card (docs/v2/team-work.md 第 1 节) when the owner gives it to them and they
+ * Heartbeat: each member's own card (docs/v2/context/team-work.md 第 1 节) when the owner gives it to them and they
  * keep it (`today` in core/member-assist.ts), at their time, once a day, to their private chat with the bot.
  * Their steps that wait for their word, their own steps to do, what is due, their lines that moved; no brief,
  * no reviews. Not bound to Feishu: nothing is sent, the work page reads it (GET /api/work/today).

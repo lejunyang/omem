@@ -21,7 +21,7 @@ import { useMockAssist } from "./use-mock-assist";
 import type { OmemContext } from "../use-omem";
 import { useWebTab } from "../use-web-tab";
 
-// 侧边栏的「Mock」页（稿子 side-mock-*，方案 docs/v2/browser-extension.md 第八节，设计说明 3.3）：
+// 侧边栏的「Mock」页（稿子 side-mock-*，方案 docs/v2/adapters/browser-extension.md 第八节，设计说明 3.3）：
 // 顶上是这个标签页的总开关、用哪个集、复制复现链接；下面是场景卡（场景、维度、开关、流程、临时覆盖）、
 // 命中记录、“把这一页现在的接口存成一个场景”，底部固定“和助手说”。接口和变体的编辑在 DevTools 的 omem 面板。
 // 运行状态都在后台（omem-mock:command），这里读 state、发 mutation；页面看得见时开着采样，切走或换标签页时关掉旧页的。

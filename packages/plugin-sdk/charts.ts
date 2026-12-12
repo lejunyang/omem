@@ -10,7 +10,7 @@ export { type ChartSeries, type ChartSpec, type MetricItem, type MetricGroup, ty
 export { ensureChartStyle, setChartMotion } from "./charts/dom.ts";
 
 /**
- * omem's charts and figures, drawn without a framework (docs/v2/interactive-ui.md, “图表的样子”).
+ * omem's charts and figures, drawn without a framework (docs/v2/kernel/interactive-ui.md, “图表的样子”).
  * One drawing for every place that shows a chart: component blocks (blocks.ts, so agents' `show`
  * and plugin pages), and omem's own pages through the thin Vue components in
  * web/src/components/charts/. Feishu cards cannot run this; src/channels/lark-ui.ts builds a VChart

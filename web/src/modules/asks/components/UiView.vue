@@ -5,7 +5,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import UiPage from "./UiPage.vue";
 
 /**
- * Display components an agent handed in (docs/v2/interactive-ui.md): drawn by the same renderer as
+ * Display components an agent handed in (docs/v2/kernel/interactive-ui.md): drawn by the same renderer as
  * plugin pages (packages/plugin-sdk/blocks.ts); Markdown goes through omem's own component so
  * citations open in the drawer.
  */

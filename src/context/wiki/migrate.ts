@@ -7,7 +7,7 @@
  * same or a higher level, or the end of the page. Each list item (or paragraph) becomes one question,
  * with the `src:` references it had. A page without such a heading is not touched. Running it again
  * finds nothing left to move, so a run cut short simply goes on: progress is counted in kv.
- * docs/v2/wiki-verify.md §6.
+ * docs/v2/context/wiki-verify.md §6.
  */
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";

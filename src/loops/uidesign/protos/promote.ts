@@ -1,5 +1,5 @@
 /**
- * Turning a confirmed prototype into production code (docs/v2/ui-design.md §6.5): an ordinary
+ * Turning a confirmed prototype into production code (docs/v2/loops/ui-design.md §6.5): an ordinary
  * delegation (checks and review in full) whose task the host writes from the delivery package, and
  * the prototype's completion in four stages, each with who, when and on what grounds:
  *

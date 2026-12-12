@@ -5,7 +5,7 @@ import type { Current } from "./current";
 /**
  * Review findings as comment threads on the code, the owner's 改 / 暂不改 / 不改 on each, questions
  * asked in a thread on a selection, and fix points; the 修改单 view lists findings and fix points and
- * starts the fix (docs/v2/ide.md). Thread contextValue: `finding` / `finding-<decision>`, `draft`
+ * starts the fix (docs/v2/adapters/ide.md). Thread contextValue: `finding` / `finding-<decision>`, `draft`
  * (new, nothing sent), `asked`, `fixpoint`.
  */
 type FindingThread = { finding: Finding; check: string; thread: vscode.CommentThread | null; uri: vscode.Uri | null };

@@ -11,7 +11,7 @@ import { loadSkillGroups } from "./skill-groups.ts";
 import { findSkill } from "../../kernel/agent/prompt/specs.ts";
 
 /**
- * A person's own skill offered to the team (docs/v2/personal-skills.md 第 5 节). What goes to the team is
+ * A person's own skill offered to the team (docs/v2/context/personal-skills.md 第 5 节). What goes to the team is
  * the version the person confirmed: its text with what is only theirs taken out, by them or by their
  * assistant. It waits as a proposal (proposals.ts, kind `share`) for whoever manages skills; adopted, it
  * becomes a team skill — of one space, or of the whole library — and the person's own copy goes.

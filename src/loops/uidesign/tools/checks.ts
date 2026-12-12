@@ -83,7 +83,7 @@ def({
   },
 });
 
-// Checks kept as records (docs/v2/ui-design.md §8.5, loops/uidesign/checks.ts): a page check of a probe, and the findings people work through.
+// Checks kept as records (docs/v2/loops/ui-design.md §8.5, loops/uidesign/checks.ts): a page check of a probe, and the findings people work through.
 def({
   name: "uidesign_check",
   description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。给了 baseline 时再和基准逐层对照（组件、样式、布局关系、尺寸，不比像素），另存一次对照检查。基准可以是页面快照句柄、Figma 节点（figma:<文件 key>:<节点 id>，以你的 Figma 连接读）或确认过的原型版本的场景（proto:<原型 id>[:<版本>]:<场景>）。同一个对象再查时，忽略过的问题仍是忽略。空间按页面用几份规范（uidesign.specs，比如移动端 H5 单独一份）时按快照的页面地址和视口宽度选，结果第一行写用的是哪份；spec 可以指定其中一份。",
@@ -178,7 +178,7 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   return { url: sceneAddress(previewBasePath(p.previewId), scene.path, sceneValue(scene), cfg?.sceneParam), scene: scene.name, note: `原型「${p.title}」第 ${seq} 版 · ${scene.title ?? scene.name}${note}：` };
 }
 
-// Page snapshots (docs/v2/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
+// Page snapshots (docs/v2/loops/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
 def({
   name: "uidesign_probe",
   description: "把一个页面读成带计算样式的节点树（页面快照）并截一张可见区域的图，存下来交给 uidesign_check 做页面检查。via=browser：在本人自己的 Chrome 里（扩展，登录态和真实数据都在，页面要开着、站点在扩展名单里）；via=server：宿主用无界面浏览器打开（只能开 omem 的预览地址 /pv/<预览>/… 和本机开发服务）。不给 via 时，本人在场且扩展连着用 browser，否则 server。返回节点数、认出的组件、截图和快照句柄。",

@@ -13,7 +13,7 @@ import { rootOf } from "../tree.ts";
 
 /**
  * The assistant asks a member, for the owner, how one of the owner's lines or items is going
- * (`ask_member_progress`, docs/v2/multi-user.md “成员的线”). The host checks who may be asked, makes one
+ * (`ask_member_progress`, docs/v2/kernel/multi-user.md “成员的线”). The host checks who may be asked, makes one
  * question that belongs to the member (their 等我的 on the web; their private chat with omem's bot when
  * they have a Feishu identity: the bot's identity, never the owner's), and keeps one open question per
  * item and person: asking again revises it. The answer, word for word, becomes a change of the item

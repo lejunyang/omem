@@ -30,7 +30,7 @@ import { auditLevel, levelCandidates } from "./levels.ts";
  *   audited (up to `strictMax` a night) until the share is back. The owner gets one message: the
  *   figures, the wrong pages, and any change of flags.
  *
- * docs/v2/quality.md.
+ * docs/v2/context/quality.md.
  */
 
 /** How far back a run's wrong page or the owner's correction sends its other pages to the front. */

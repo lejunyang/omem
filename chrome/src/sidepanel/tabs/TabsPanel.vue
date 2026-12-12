@@ -14,7 +14,7 @@ import type { DemoContext } from "../use-demo";
 import type { OmemContext } from "../use-omem";
 import { useTabs } from "./use-tabs";
 
-// 侧边栏的「标签页」页（方案 docs/v2/browser-extension.md 第十节，后台约定 chrome/docs/changes/tab-tidy/design.md）。从上到下三块：
+// 侧边栏的「标签页」页（方案 docs/v2/adapters/browser-extension.md 第十节，后台约定 chrome/docs/changes/tab-tidy/design.md）。从上到下三块：
 // 1. 快捷动作：三条本地规则（带数量，不连 omem 也能用）和「让助手整理」（可附一句话，等待时能取消）；
 // 2. 方案（TabsPlan）：本地规则、本人让助手整理、助手在对话里提的，改名、勾选后点「应用」；应用后是结果（TabsOutcome）和撤销；
 // 3. 收起来的、最近关掉的（TabsLibrary）。

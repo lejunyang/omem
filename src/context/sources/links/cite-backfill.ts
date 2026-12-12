@@ -6,7 +6,7 @@ import { json, now } from "../../../core/util.ts";
 import { addRepairedAnchor, backfillHolder, holderClass, type AsOf, type Backfilled, type CiteState } from "./cite-anchors.ts";
 
 /**
- * Anchors for materials written before citation anchors existed (docs/v2/cite-anchors.md §7, §13).
+ * Anchors for materials written before citation anchors existed (docs/v2/context/cite-anchors.md §7, §13).
  *
  * Every kind of holder is gone through in a fixed order, by key; a material that has anchors already
  * is left alone, so the job can run again and adds nothing twice. Code citations of a repository's
@@ -483,7 +483,7 @@ export function startCiteBackfill(app: App, opts: { fresh?: boolean } = {}): { s
 
 /**
  * At startup: started once if it never finished, and continued if a restart cut it short. A finished one
- * whose run did not have every kind there is now (kinds added since, docs/v2/cite-anchors.md §15) goes
+ * whose run did not have every kind there is now (kinds added since, docs/v2/context/cite-anchors.md §15) goes
  * through just those, keeping the report of the others. A failed or stopped one waits for the owner.
  */
 export function resumeCiteBackfill(app: App) {

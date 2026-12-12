@@ -118,7 +118,7 @@ const STATE: Record<State, { text: string; tone: string }> = {
 };
 const ACTION: Record<Action, string> = { undo: "撤回", adopt: "采纳", reject: "不要" };
 /**
- * Someone's skill offered to the team (proposals of kind `share`, docs/v2/personal-skills.md 第 5 节) and a
+ * Someone's skill offered to the team (proposals of kind `share`, docs/v2/context/personal-skills.md 第 5 节) and a
  * member's change to a team skill: declining them may carry a word for that person, and an offered skill
  * may be taken in changed (改一下再采纳). The list knows the first by its label, the second by its detail.
  */

@@ -5,7 +5,7 @@ import { OWNER, findUser } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";
 
 /**
- * A member's documents becoming team knowledge (docs/v2/archive-routing.md, “成员的文档”).
+ * A member's documents becoming team knowledge (docs/v2/loops/archive-routing.md, “成员的文档”).
  *
  * What a member's own Feishu connection reads lands in their personal space. A document there that
  * belongs to a team's business is filed into that team's space the way the owner's material is: the

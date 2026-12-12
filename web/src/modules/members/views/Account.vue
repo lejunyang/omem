@@ -553,7 +553,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 
       <RunAsConsents />
 
-      <!-- 插件上报 (docs/v2/plugin-telemetry.md): which plugins the owner lets receive this member's runs. -->
+      <!-- 插件上报 (docs/v2/kernel/plugin-telemetry.md): which plugins the owner lets receive this member's runs. -->
       <template v-if="telemetry.length">
         <h2 class="section-title">这些插件会收到你的运行数据</h2>
         <div class="card pad stack tight">

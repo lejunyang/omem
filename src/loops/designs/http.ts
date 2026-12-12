@@ -13,7 +13,7 @@ import { decideDesign, designRevisions, designSummary, getDesign, listDesigns, s
 import { CONCERN_STATES } from "./types.ts";
 
 /**
- * Designs over HTTP (docs/v2/coding-plan.md §6.4): list and read them in the spaces the person may
+ * Designs over HTTP (docs/v2/loops/coding/coding-plan.md §6.4): list and read them in the spaces the person may
  * read; start an assessment of someone else's design; the owner's (or a writer's) confirmation of an
  * own design and the state of a concern.
  */

@@ -11,7 +11,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiView from "../../asks/components/UiView.vue";
 
 /**
- * One plugin block in a slot (docs/v2/flows.md §8, “界面插槽”): its content is read on its own, so a
+ * One plugin block in a slot (docs/v2/loops/flows.md §8, “界面插槽”): its content is read on its own, so a
  * plugin that fails, is slow or draws something odd shows its error here and nowhere else.
  */
 const props = defineProps<{ entry: SlotEntry; space?: string; version?: number }>();

@@ -568,7 +568,7 @@ function main(args: string[]) {
     for (const note of comparison.decreases) console.warn(note);
     for (const error of comparison.errors) console.error(error);
     if (comparison.errors.length) process.exitCode = 1;
-  } else if (!args.includes("--update-baseline")) writeFileSync(join(root, "docs/v2/sql-inventory.md"), renderMarkdown(inventory));
+  } else if (!args.includes("--update-baseline")) writeFileSync(join(root, "docs/v2/kernel/db/sql-inventory.md"), renderMarkdown(inventory));
   if (jsonPath) writeFileSync(resolve(jsonPath), JSON.stringify(inventory, null, 2) + "\n");
   console.log(`SQL ${inventory.statements.length}；静态 ${inventory.statements.filter(e => e.static).length}；动态 ${inventory.statements.filter(e => !e.static).length}；连接 ${inventory.connections.length}`);
 }

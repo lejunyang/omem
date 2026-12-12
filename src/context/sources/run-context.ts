@@ -9,7 +9,7 @@ import { chatOpenItems, chatProfile, personKey, profileFacts, subjectName, type 
 
 /**
  * 人物和群的上下文: what a run is told about the chats and the people its work involves, made in one
- * place so every run that needs it gets the same kind of text (docs/v2/source-findings.md “第三期：涉及的群和人”).
+ * place so every run that needs it gets the same kind of text (docs/v2/context/source-findings.md “第三期：涉及的群和人”).
  *
  * Given the chats and people of a run (from its scope, an item's materials and places, the sources a
  * task names: the `subjectsOf…` helpers) and who reads it (`ContextReader`: the run's person, the spaces

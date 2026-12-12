@@ -1,5 +1,5 @@
 /**
- * What the citation drawer says about a citation opened from a material (docs/v2/cite-anchors.md §5),
+ * What the citation drawer says about a citation opened from a material (docs/v2/context/cite-anchors.md §5),
  * from the `cite` that `GET /api/sources/:id?holder=…` returns (src/sources/cite-anchors.ts `citeView`).
  */
 export type CiteState = "same" | "moved" | "changed" | "gone";

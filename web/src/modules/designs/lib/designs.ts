@@ -1,5 +1,5 @@
 /**
- * Designs as the web page shows them (docs/v2/coding-plan.md §2, §5, §6.4). The types and labels follow
+ * Designs as the web page shows them (docs/v2/loops/coding/coding-plan.md §2, §5, §6.4). The types and labels follow
  * src/loops/designs/types.ts (the web cannot import src/): keep the two in step.
  */
 export type DecisionKind = "add" | "change" | "remove" | "refactor";

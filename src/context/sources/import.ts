@@ -209,7 +209,7 @@ export async function syncDirectorySpace(app: App, spaceId: string, onProgress?:
 export async function syncDirectoryLocally(app: App, spaceId: string, onProgress?: (done: number, total: number) => Promise<void>, parsers = fileParsers(app, spaceId, OWNER)): Promise<ImportReport> {
   let space = getSpace(app, spaceId);
   if (!space.rootPath) throw new HttpError(400, "这个空间没有关联目录");
-  // A repository indexed from its baseline commit, not the working tree (code-baseline.ts, docs/v2/code-index.md).
+  // A repository indexed from its baseline commit, not the working tree (code-baseline.ts, docs/v2/context/code-index.md).
   const baseline = await import("./code/code-baseline.ts");
   if (baseline.usesBaseline(space)) {
     if (!baseline.codeIndexConfig(space).mode) space = updateSpace(app, spaceId, { settings: { ...space.settings, codeIndex: { ...baseline.codeIndexConfig(space), mode: "baseline" } } });

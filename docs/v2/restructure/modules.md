@@ -222,7 +222,7 @@
 | `chrome/src`（`walk.ts`、`ui-probe.ts`、`pick-proto.ts`、侧栏 `WalkPanel.vue`……）、`packages/figma-plugin/src` | 调 `/api/uidesign/walk`、`/protos/…`、`/comment-target`、`/figma-plugin/*` | 外部客户端 | 接口不变。模块关着时这些请求得到 404，没确认扩展和 Figma 插件怎么提示 |
 | `test/` | 27 个 `uidesign-*` / `figma-*` 测试和 2 个夹具目录；`pull-complete.test.ts`；`fake-acp-agent.ts` 的 `FAKE_MODE=uidesign` / `uidesign-fix`；`preview-direct.test.ts` 引入 `sceneLink`；`prompt-budget.test.ts` 只是注释 | 测试 | 第 1 期不改（验收要求原有测试不改就过）；新增一个“关着启动”的测试 |
 | `scripts/doc-screens.ts` 约 73、2556 行，`doc-screens-uidesign.ts` | 文档截图的演示数据 | 脚本 | 不动；模块默认开着 |
-| `site/features/uidesign.md` 等、`docs/v2/ui-design.md` | 用户文档、设计文档 | 文档 | 不动 |
+| `site/features/uidesign.md` 等、`docs/v2/loops/ui-design.md` | 用户文档、设计文档 | 文档 | 不动 |
 
 ### 2.2 它向外依赖了谁
 

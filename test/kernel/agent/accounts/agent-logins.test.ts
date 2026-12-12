@@ -16,7 +16,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
 /**
- * Login methods plugins bring for members' own AI accounts (docs/v2/agent-accounts.md §6): a fake
+ * Login methods plugins bring for members' own AI accounts (docs/v2/kernel/agent-accounts.md §6): a fake
  * plugin that "signs in" by writing a credentials file where the backend's env points, keeps a refresh
  * secret, refreshes and logs out. Runs in this process, so globalThis tells the test what it saw.
  */

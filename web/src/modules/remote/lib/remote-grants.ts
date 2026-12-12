@@ -1,5 +1,5 @@
 /**
- * Handing one remote browser session to a member (src/remote/grants.ts, docs/v2/remote.md
+ * Handing one remote browser session to a member (src/remote/grants.ts, docs/v2/adapters/remote.md
  * “把会话交给成员”): who can be given it, how long it lasts, and what to say when it ends.
  */
 export type GrantMode = "view" | "operate";

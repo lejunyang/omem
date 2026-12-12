@@ -7,7 +7,7 @@ import type { Plugin } from "./plugin-details";
 export function usePluginInstall(source: Ref<string>, busy: Ref<boolean>, load: () => Promise<void>) {
   // ------------------------------------------------------------------ install, update, remove, enable
 
-  /** A package from source (docs/v2/flows.md §8): what the server would run, shown before anything of it runs. */
+  /** A package from source (docs/v2/loops/flows.md §8): what the server would run, shown before anything of it runs. */
   type BuildPlan = { id: string; source: string; missing: string[]; commands: string[]; scripts: Record<string, string>; key: string };
   type Installed = { id: string; version: string; replaced: boolean; buildLog?: string };
   /** Install or update; when the package must be built first, ask with the exact commands, then ask the server again with that plan. */

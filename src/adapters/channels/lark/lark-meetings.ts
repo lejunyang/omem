@@ -27,7 +27,7 @@ export { MeetingEnded } from "./meetings/api.ts";
 export { sendMeetingMessage, sendMeetingReaction, meetingLine, meetingLinesText } from "./meetings/transcript.ts";
 
 /**
- * The owner's meetings, for rules triggered by "I joined a meeting" (docs/v2/rules.md).
+ * The owner's meetings, for rules triggered by "I joined a meeting" (docs/v2/loops/rules.md).
  *
  * - Knowing the owner joined: lark-cli's user-identity event `vc.meeting.participant_meeting_joined_v1`
  *   (a long-running `event consume`), and `…_ended_v1` for the end. While the consumer is not up,

@@ -2,7 +2,7 @@ export const v223To279: readonly string[] = [
   // 无集的 Mock 对话也能按当前对话取提议，不扫描其他集的历史。
   `create index mock_proposals_conversation on mock_proposals(conversation_id,status,id);`,
   // What 整理 found in a batch, line by line, and what it learned about chats and people
-  // (docs/v2/source-findings.md; sources/findings.ts, sources/profiles.ts). A correction is a new row:
+  // (docs/v2/context/source-findings.md; sources/findings.ts, sources/profiles.ts). A correction is a new row:
   // the old one gets superseded_at / superseded_by; a retraction is a row with retracted = 1.
   `create table source_findings (
      id text primary key,                      -- sf…
@@ -394,7 +394,7 @@ export const v223To279: readonly string[] = [
      primary key (origin_key, version)
    );
    create index source_reads_run on source_reads(run_id);`,
-  // A line several people follow (items/people.ts, docs/v2/team-work.md 第 5 节): one row per person on a
+  // A line several people follow (items/people.ts, docs/v2/context/team-work.md 第 5 节): one row per person on a
   // top-level item — their role in a sentence, the changes they care about, and the line's word on what is
   // theirs (`part`, written by the look at the line only when it changed). `muted`: they get no notices.
   `create table item_people (
@@ -466,7 +466,7 @@ export const v223To279: readonly string[] = [
    );
    create index uidesign_spec_proposals_spec on uidesign_spec_proposals(spec, status, created_at);
    create index uidesign_spec_proposals_space on uidesign_spec_proposals(space_id, status, created_at);`,
-  // Previews opened by path on the preview port (agents/preview-access.ts, docs/v2/preview.md): what a
+  // Previews opened by path on the preview port (agents/preview-access.ts, docs/v2/loops/coding/preview.md): what a
   // preview id was started from, so a link still opens it after it stopped for being idle or omem
   // restarted; and the key links people made for those who have no account.
   `create table preview_records (

@@ -8,7 +8,7 @@ import { capAnywhere } from "../../../lib/caps";
 
 /**
  * Under a person card (`personal` → `people/<名字>-<邮箱前缀>`, views/Wiki.vue): the shared profile
- * 整理 wrote about them (docs/v2/source-findings.md) — role and team, what they work on, where they are
+ * 整理 wrote about them (docs/v2/context/source-findings.md) — role and team, what they work on, where they are
  * a key person — each with the lines it rests on and “有误”. Shows nothing on a page that is no card
  * or whose person is not known.
  */

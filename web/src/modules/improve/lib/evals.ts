@@ -1,4 +1,4 @@
-/** Types and wording shared by the evaluation-set components (src/evals, docs/v2/evals.md). */
+/** Types and wording shared by the evaluation-set components (src/evals, docs/v2/loops/evals.md). */
 import { fmtTime } from "../../../store";
 
 export type RubricPoint = { id: number; text: string };

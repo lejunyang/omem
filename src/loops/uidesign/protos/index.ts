@@ -1,5 +1,5 @@
 /**
- * Prototypes made in a business repository (docs/v2/ui-design.md §6.1, §6.5): a branch `proto/<id>`
+ * Prototypes made in a business repository (docs/v2/loops/ui-design.md §6.1, §6.5): a branch `proto/<id>`
  * cut from the repository's main line in a leased workspace, changed by the profile
  * `uidesign-prototyper` on the real pages, looked at through the repository's own preview command
  * (its mock scenes picked in the address). Each version the prototyper hands in is committed, kept to

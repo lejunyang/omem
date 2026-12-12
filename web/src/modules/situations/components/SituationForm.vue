@@ -8,7 +8,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * What a 持续跟进 rule does when it fires (docs/v2/situations.md), under its action on the rules page:
+ * What a 持续跟进 rule does when it fires (docs/v2/loops/situations.md), under its action on the rules page:
  * what the owner cares about each time, who handles it, in which space, what may go to this time's
  * group, and 快速通道's three settings. The rule's name, on / off and trigger are the rule's own fields.
  */

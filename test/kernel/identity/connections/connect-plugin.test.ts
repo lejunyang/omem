@@ -11,7 +11,7 @@ import { loadPlugins } from "../../../../src/kernel/modules/plugins/registry.ts"
 import { testApp } from "../../../helpers.ts";
 
 /**
- * The built-in connect plugin (docs/v2/connectors.md): Nango's catalog and the platforms written here
+ * The built-in connect plugin (docs/v2/adapters/connectors.md): Nango's catalog and the platforms written here
  * become connectors; identities can be bound, capabilities only keep a token; agents read through a
  * connection and keep what they read as sources.
  */

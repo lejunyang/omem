@@ -14,7 +14,7 @@ import { SITUATION_RULE_NAME_MIGRATION } from "../../../src/loops/situations/sch
 import { requireSituation, saveSituation, situationRuleId } from "../../../src/loops/situations/settings.ts";
 
 /**
- * A 持续跟进 rule edited as a rule (docs/v2/situations.md): the rules page sets its trigger and conditions
+ * A 持续跟进 rule edited as a rule (docs/v2/loops/situations.md): the rules page sets its trigger and conditions
  * directly, a new sentence leaves hand-set conditions alone until regenerated, name and on / off are the
  * same on both sides, and nobody but the owner can change it.
  */

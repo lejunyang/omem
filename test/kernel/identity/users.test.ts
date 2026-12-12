@@ -77,7 +77,7 @@ describe("users: identities, spaces, per-user turns and API", async () => {
     expect(accessibleSpaces(app, "wang")).toContain("wang-notes");
     // Runs: only their own (and those they may read).
     expect(((await fetch(`${base}/api/runs`, { headers: h }).then((r) => r.json())) as { runs: { userId?: string }[] }).runs.every((r) => !r.userId || r.userId === "wang")).toBe(true);
-    // Settings: a member reads only the lending policy that applies to their credentials (docs/v2/credentials.md).
+    // Settings: a member reads only the lending policy that applies to their credentials (docs/v2/kernel/credentials.md).
     const settings = await fetch(`${base}/api/settings`, { headers: h });
     expect(settings.status).toBe(200);
     const config = ((await settings.json()) as { config: Record<string, unknown> }).config;

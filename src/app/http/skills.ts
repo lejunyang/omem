@@ -44,7 +44,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     const { body: _b, files: _f, ...s } = resetBuiltinSkill(app, (await import("../../setup.ts")).packageRoot(), (req.params as { name: string }).name);
     return s;
   });
-  // The agents' own skill folders and the groups (agents/agent-skills.ts, docs/v2/agent-skills.md).
+  // The agents' own skill folders and the groups (agents/agent-skills.ts, docs/v2/context/agent-skills.md).
   const ownerSkills = (req: { headers: Record<string, unknown> }) => {
     if (who(req as never) !== OWNER) throw new HttpError(403, "只有本人能管理 Agent 自带的技能");
   };

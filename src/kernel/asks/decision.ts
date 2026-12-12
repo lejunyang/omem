@@ -7,7 +7,7 @@ import type { Config } from "../../core/config.ts";
 import { baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
 /**
- * The decision model (docs/v2/ai-models.md): bounded judgments — one of a few options, or yes/no —
+ * The decision model (docs/v2/kernel/ai-models.md): bounded judgments — one of a few options, or yes/no —
  * with a probability for each, from whichever API settings → AI → 决策 names. The three APIs differ
  * in shape; this sends named questions together and reads the answers back:
  *
@@ -20,7 +20,7 @@ import { baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, ty
  *   Cloudflare's `{result, success}`. Clef and Clef-flash also read `images`; Clef-omni `audio` and
  *   `videos` too (data URLs, `DecisionInput.media`).
  * - StartLux-Decision (the local judge, same shape as Jev): yes/no asked as a two-way choice, which
- *   the evaluation found more reliable for it (docs/v2/judge-models.md).
+ *   the evaluation found more reliable for it (docs/v2/context/judge-models.md).
  *
  * Decision models give no reasons: the "reason" a caller records is the choice and its probability.
  */

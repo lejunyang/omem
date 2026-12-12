@@ -8,8 +8,8 @@ import { cardText, larkClientFor, type CardBlock, type Target } from "../message
 import { one } from "../../../../core/db.ts";
 
 /**
- * Display components in a Feishu card (docs/v2/interactive-ui.md, “卡片里直接画”), drawn with the
- * card's own elements in one quiet style (docs/v2/lark-cards.md): metrics as tiles on a light grey
+ * Display components in a Feishu card (docs/v2/kernel/interactive-ui.md, “卡片里直接画”), drawn with the
+ * card's own elements in one quiet style (docs/v2/adapters/lark-cards.md): metrics as tiles on a light grey
  * surface, a conclusion or risk on the same grey with a coloured icon, options side by side, tables
  * with a grey header, charts (VChart) in the same series colours as the web. Colour only marks values and
  * states, always with an arrow, icon or word beside it. A card takes at most five tables and five

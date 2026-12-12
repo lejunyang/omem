@@ -13,7 +13,7 @@ import { getItem, toItem, type Item, type ItemRow } from "../store.ts";
 import { chatOfUri } from "../../../channels/chat-uri.ts";
 
 /**
- * One piece of work in several places (docs/v2/awareness.md §3): an item is linked to the
+ * One piece of work in several places (docs/v2/loops/awareness.md §3): an item is linked to the
  * conversations and group chats it goes on in. The link is an item material — `conversation` for an
  * omem conversation, `source` for a captured chat no conversation stands for — so the item page, the
  * reviews and delegations of the item and `materials_remove` all see the same thing. A run that

@@ -22,7 +22,7 @@ export type NotifyUrgency = "normal" | "urgent" | "silent" | "later";
 export type NotifyTone = "warning" | "done";
 
 /**
- * What a notification about an item asks of the owner (docs/v2/item-maintenance.md “事项通知”): the
+ * What a notification about an item asks of the owner (docs/v2/context/item-maintenance.md “事项通知”): the
  * agent hands in facts and its judgement, the host decides whether to ping and how the card reads.
  * `decide`: only the owner can choose (a sign-off, an approval) — pushed, with the choices as buttons;
  * `act`: only the owner can do it (be there, answer in person, use a permission only they have) — pushed;

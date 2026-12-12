@@ -5,7 +5,7 @@ import { bearerLogin } from "./login.ts";
 import type { ProviderIdentity } from "../connections/providers.ts";
 
 /**
- * Authenticator plugins (docs/v2/remote-clients.md §6): a bearer credential omem did not issue (an
+ * Authenticator plugins (docs/v2/app/remote-clients.md §6): a bearer credential omem did not issue (an
  * organization's JWT, read from an environment variable or a command on someone's computer) that a
  * plugin can check. The plugin verifies it and says who it is; omem maps that to an account like a
  * login (src/auth/login.ts bearerLogin) and never keeps the credential. How a credential is checked

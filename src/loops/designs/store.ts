@@ -8,7 +8,7 @@ import {
 } from "./types.ts";
 
 /**
- * Designs and their versions (docs/v2/coding-plan.md §6.1). The host keeps decision ids (D<n>) and
+ * Designs and their versions (docs/v2/loops/coding/coding-plan.md §6.1). The host keeps decision ids (D<n>) and
  * concern ids (C<n>) stable from version to version, checks each version by where the design comes
  * from (§2.1), and moves the status; what the decisions say is the designer's.
  */

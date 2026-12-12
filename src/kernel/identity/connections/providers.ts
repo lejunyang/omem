@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 
 /**
- * Login providers (docs/v2/multi-user.md): a platform a person proves who they are with. Each is an
+ * Login providers (docs/v2/kernel/multi-user.md): a platform a person proves who they are with. Each is an
  * OAuth 2 authorization-code flow with PKCE; what the provider says about the person comes from a
  * server-side call with the token it gave (`whoami`), never from the browser. Feishu is built in
  * (`lark.ts`); others are registered the same way (later by plugins). Identities live in
@@ -37,7 +37,7 @@ export type ProviderIdentity = {
   /** The same person under other ids of this channel (Feishu: the open_id in this app). */
   aliases?: { externalId: string; appId?: string | null }[];
   /**
-   * Emails the provider vouches for, best first (docs/v2/remote-clients.md §7): someone new whose
+   * Emails the provider vouches for, best first (docs/v2/app/remote-clients.md §7): someone new whose
    * email is on exactly one account made ahead of time gets that account instead of a new one.
    * Feishu: the enterprise mailbox, then the email the tenant's admin entered.
    */
@@ -67,7 +67,7 @@ export type LoginProvider = {
   unavailable(app: App): string | null;
   /**
    * Scopes asked for with every login and bind, beyond who the person is: what `whoami` reads to
-   * recognize an account made ahead of time (Feishu: the email fields, docs/v2/remote-clients.md §7.4).
+   * recognize an account made ahead of time (Feishu: the email fields, docs/v2/app/remote-clients.md §7.4).
    */
   identityScopes?: string[];
   /**

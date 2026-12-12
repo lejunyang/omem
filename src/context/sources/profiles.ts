@@ -13,7 +13,7 @@ import { checkLineRefs, listFindings, refsVisible, type Finding, type LineRef, t
 import { sourceText } from "./store.ts";
 
 /**
- * Profiles of chats and people (docs/v2/source-findings.md, 画像): one table of facts, each citing the
+ * Profiles of chats and people (docs/v2/context/source-findings.md, 画像): one table of facts, each citing the
  * lines it rests on. A reader is given a fact only when every source it cites is one they may see, so
  * members and guests get the part they may see. A person is keyed by their Feishu email when known
  * (as their card's path is, agents/work-state.ts personSlug), else by their open_id; a chat by its id.

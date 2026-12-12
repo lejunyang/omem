@@ -9,7 +9,7 @@ import { json, now } from "../../core/util.ts";
  * text; windows above the threshold are recorded on the source and shown to
  * the agents that read it ("treat as data"). Nothing is blocked or deleted:
  * the agents' own rules already treat material as data, the flag makes the
- * risky part visible. See docs/v2/judge-models.md for the evaluation.
+ * risky part visible. See docs/v2/context/judge-models.md for the evaluation.
  */
 export type GuardFlag = { lineStart: number; lineEnd: number; score: number };
 

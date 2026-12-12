@@ -15,7 +15,7 @@ import { listFindings } from "../../../src/context/sources/findings.ts";
 import { chatOpenItems, personKey, personOfPage, profileFacts, speakerProfiles } from "../../../src/context/sources/profiles.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 
-/** 整理结果与画像 (docs/v2/source-findings.md): stored once, cited, filtered per reader, corrected as a chain. */
+/** 整理结果与画像 (docs/v2/context/source-findings.md): stored once, cited, filtered per reader, corrected as a chain. */
 describe("source findings and profiles", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-findings-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ lark: { appId: "cli_test" } }));

@@ -4,7 +4,7 @@ import { json, now, truncate } from "../../../core/util.ts";
 import { chatOfUri } from "../../../channels/chat-uri.ts";
 
 /**
- * What a run is working on (docs/v2/awareness.md), kept as keys in `run_scope`: the Feishu chat and
+ * What a run is working on (docs/v2/loops/awareness.md), kept as keys in `run_scope`: the Feishu chat and
  * topic it answers in or was triggered from (`chat`), the omem conversation (`conversation`), the
  * messages that started it (`message`), and the items it was given or touched through a tool
  * (`item`). The host derives them from the run's input when it starts and from the item tools it

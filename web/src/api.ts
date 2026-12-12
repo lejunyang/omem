@@ -188,7 +188,7 @@ export type Ask = {
   result: string | null;
   shownAt: string | null;
   createdAt: string;
-  /** A form and what to look at (docs/v2/interactive-ui.md). */
+  /** A form and what to look at (docs/v2/kernel/interactive-ui.md). */
   ui?: {
     fields?: UiField[];
     view?: ViewComponent[];
@@ -255,7 +255,7 @@ export type Memory = {
   runId?: string | null;
   agent?: string | null;
   tags?: string[];
-  /** 问法: how someone would ask what this memory answers (docs/v2/asks.md), at most 5. */
+  /** 问法: how someone would ask what this memory answers (docs/v2/context/asks.md), at most 5. */
   asks?: string[];
   reviewedAt?: string | null;
   reviewVerdict?: string | null;

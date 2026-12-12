@@ -1,7 +1,7 @@
 /**
  * An account's quota and its models' load as the quota view gives them (src/agents/quota.ts `quotaView`;
  * `GET /api/agents/load` quota[], `GET /api/ai/policy` backends[].quota, a member's own account), and the
- * few words the pages say about them (docs/v2/ai-models.md “软额度与模型负载”). Pure.
+ * few words the pages say about them (docs/v2/kernel/ai-models.md “软额度与模型负载”). Pure.
  *
  * A soft quota (TraeX's daily one) can be used up and still be used, at a lower queue priority. Load is
  * per model; a reading older than `loadMaxAgeMinutes` comes with null values and `loadStale`, and is

@@ -11,7 +11,7 @@ import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 
 /**
- * A run's artifacts (docs/v2/artifacts.md): screenshots, recordings, test reports and logs the
+ * A run's artifacts (docs/v2/loops/coding/artifacts.md): screenshots, recordings, test reports and logs the
  * coding Agent, the checks and the host's commands handed in, by task on a delegation. A page
  * (an HTML file, a report folder) opens in a sandboxed frame: it cannot reach omem's origin.
  */

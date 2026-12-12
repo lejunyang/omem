@@ -1,7 +1,7 @@
 import { Transform } from "node:stream";
 
 /**
- * Body and header rewriting for a preview's own port (server/preview-direct.ts, docs/v2/preview.md):
+ * Body and header rewriting for a preview's own port (server/preview-direct.ts, docs/v2/loops/coding/preview.md):
  * development setups write their own address into what they serve (`http://localhost:5555/` as the asset
  * prefix, a micro-frontend's entry at `http://localhost:5556`). On the preview's port those become the
  * address the browser reached: the main port's `<host>:<own port>`, another port of the preview

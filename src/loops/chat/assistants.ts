@@ -6,7 +6,7 @@ import { HttpError } from "../../core/util.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
 /**
- * Assistants (docs/v2/mesh.md §7): each is someone's — the owner's main assistant (the main bot), and
+ * Assistants (docs/v2/kernel/mesh.md §7): each is someone's — the owner's main assistant (the main bot), and
  * the bots of `lark.bots`, which belong to the owner or to a member (`userId`). An assistant has a name
  * and a line about what it is for (what others, and other nodes, know it by), the Agent profile that
  * answers, and optionally a daily limit the owner sets. A member's assistant runs as that member: the

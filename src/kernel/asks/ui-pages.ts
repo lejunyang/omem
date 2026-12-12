@@ -3,7 +3,7 @@ import { all, one, run } from "../../core/db.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 
 /**
- * Interactive pages (docs/v2/interactive-ui.md, “交互页”): a single HTML file an agent writes — a
+ * Interactive pages (docs/v2/kernel/interactive-ui.md, “交互页”): a single HTML file an agent writes — a
  * clickable prototype, a few ways to compare, a small simulation — shown in a sandboxed frame next
  * to its reply or question. Each `ui_page` call with the same id adds a version.
  *

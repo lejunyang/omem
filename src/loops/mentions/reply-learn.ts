@@ -6,7 +6,7 @@ import { now, truncate } from "../../core/util.ts";
 import { mentionChannel, type MentionChannel, type MentionInfo, type MentionMessage } from "./channel.ts";
 
 /**
- * What the owner does when someone looks for them (docs/v2/mentions.md “学本人怎么回”). Each message
+ * What the owner does when someone looks for them (docs/v2/loops/mentions.md “学本人怎么回”). Each message
  * that reached this flow is one sample (`reply_samples`): what was asked, what the handler drafted,
  * what the owner did with the draft (sent, changed, not sent and why), and what the owner wrote there
  * themselves afterwards — or that they wrote nothing. The host only keeps these facts and shows the

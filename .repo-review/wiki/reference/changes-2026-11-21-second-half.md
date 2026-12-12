@@ -106,7 +106,7 @@ updated: 2026-11-24
 
 ## 2026-11-21 · 云端后端按运行读取材料
 
-本人可为指定云端后端启用少数只读工具，先探测公网回执，再确认。凭据限一次运行的成员、空间、名单、时长和次数。运行页显示调用，审计记录签发与作废。从 `src/agents/cloud-probe.ts` 看探测和准入，从 `src/agents/cloud-tools.ts` 看凭据与调用。[配置和接口](../../../docs/v2/external-access.md#云端后端调只读工具)。
+本人可为指定云端后端启用少数只读工具，先探测公网回执，再确认。凭据限一次运行的成员、空间、名单、时长和次数。运行页显示调用，审计记录签发与作废。从 `src/agents/cloud-probe.ts` 看探测和准入，从 `src/agents/cloud-tools.ts` 看凭据与调用。[配置和接口](../../../docs/v2/kernel/external-access.md#云端后端调只读工具)。
 
 ## 空间成员和对象详情（11-21）
 
@@ -342,7 +342,7 @@ updated: 2026-11-24
 
 多仓库运行在准备阶段收集分配的工作树、快照、核对过的产物目录及后端状态目录，再应用隐藏与只读规则。启动参数、运行状态和 Agent 当轮说明共用这份挂载计划；设置接口的默认示例也经过相同的状态目录校验。Git links/pointers、只读工作树与可写快照沿用原规则。回归覆盖 `test/own-run.test.ts`、`test/workspace-mounts.test.ts` 和 `test/own-sandbox-linux.test.ts`。
 
-从 `src/agents/own-run.ts` 看本地运行选择，从 `own-sandbox.ts` 看挂载和后端模式。工作区及 ACP 写权限按角色保留，`GET/PUT /api/security/sandbox` 供本人检查和保存设置。配置组合及使用范围见 [本人的运行进沙箱](../../../docs/v2/agent-accounts.md#本人的运行进沙箱)。
+从 `src/agents/own-run.ts` 看本地运行选择，从 `own-sandbox.ts` 看挂载和后端模式。工作区及 ACP 写权限按角色保留，`GET/PUT /api/security/sandbox` 供本人检查和保存设置。配置组合及使用范围见 [本人的运行进沙箱](../../../docs/v2/kernel/agent-accounts.md#本人的运行进沙箱)。
 
 ## 整机诊断仅本人可读（2026-11-21）
 

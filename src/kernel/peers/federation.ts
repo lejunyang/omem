@@ -12,7 +12,7 @@ import { getMemory, remember, retract, type MemoryKind } from "../../context/mem
 import { keptHere, keptHereIds } from "../identity/visibility.ts";
 
 /**
- * Sharing between omem servers (docs/v2/multi-user.md, “多服务连接”).
+ * Sharing between omem servers (docs/v2/kernel/multi-user.md, “多服务连接”).
  *
  * Serving: another server pairs as a *service account* (users.kind = service, no personal space, no
  * login), with grants per space (`peer_shares`): `query` lets it search and read, `sync` also lets it

@@ -10,7 +10,7 @@ import { getItem } from "../../context/items/store.ts";
 import { fromExtension, getRecording, kindLabel, updateRecording, type Recording } from "./recording/recordings.ts";
 
 /**
- * A demonstration (演示, docs/v2/remote.md「演示」): the owner shows how they handle a piece of work
+ * A demonstration (演示, docs/v2/adapters/remote.md「演示」): the owner shows how they handle a piece of work
  * instead of explaining it. It is one conversation (channel `demo`) with a goal and maybe a 关注 or an
  * item, active from start to stop. Meanwhile what the owner does lands in it in time order, as
  * messages without a turn: recordings from their Chrome (import with `demoId`), picks (clips with

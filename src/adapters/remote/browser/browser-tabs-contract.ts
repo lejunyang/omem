@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // 整理标签页：omem 和扩展共用的形状。扩展直接引用这个文件（和登录态的约定一样），
-// 所以这里只放类型、校验和不依赖运行环境的小函数。设计见 docs/v2/browser-extension.md 第十节。
+// 所以这里只放类型、校验和不依赖运行环境的小函数。设计见 docs/v2/adapters/browser-extension.md 第十节。
 
 export const TABS_CAPABILITY = "bridge-v1:tabs";
 

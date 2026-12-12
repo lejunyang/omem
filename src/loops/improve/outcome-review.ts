@@ -15,7 +15,7 @@ import { defineTaskType, resolveTaskType, taskTypesText } from "../../kernel/age
 import { afterSweep, backfillRun, backfillTask } from "../../context/wiki/distill.ts";
 
 /**
- * The sweep of answers (docs/v2/reply-sweep.md): every answer a day old is read once more, by the role
+ * The sweep of answers (docs/v2/loops/reply-sweep.md): every answer a day old is read once more, by the role
  * outcome-reviewer with a stronger model, together with the rest of its conversation. One run reads a
  * stretch of one or a few conversations — the answers in order with what people said between and after
  * them — and hands in, for that stretch: the tasks (one person's requests for one goal), each answer's

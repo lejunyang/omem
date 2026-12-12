@@ -12,7 +12,7 @@ import { findItem, isClosed, type Item } from "../store.ts";
 
 /**
  * What one 整理 does for the other people in a group it reads once for everyone, or who can read a
- * document it reads once (docs/v2/team-work.md 第 6 节; agents/jobs.ts readOnce, upsert_item for_user):
+ * document it reads once (docs/v2/context/team-work.md 第 6 节; agents/jobs.ts readOnce, upsert_item for_user):
  * where their items go, what they may hang under, what the run is told about their items, and the one
  * notice each of them gets when the run is done. The person read for needs no setting of their own.
  */

@@ -25,7 +25,7 @@ const props = defineProps<{ context: UserStateContext; inspectedUrl: string; tab
 const ctx = props.context;
 
 /**
- * 刚做完的动作：出对应的提示（docs/v2/browser-extension.md 第九节验证时留给界面的两句话）。
+ * 刚做完的动作：出对应的提示（docs/v2/adapters/browser-extension.md 第九节验证时留给界面的两句话）。
  * 只管本人在这一页点的切换：助手经通道切换时后台自己刷新被操作的标签页，不出这条。
  */
 const done = ref<{ kind: "applied"; name: string } | { kind: "disabled" } | null>(null);

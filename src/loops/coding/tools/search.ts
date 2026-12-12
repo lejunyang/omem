@@ -16,7 +16,7 @@ export async function branchSpaces(ctx: ToolContext, requested: string | null | 
   return { spaces: [repo, idx.space], idx };
 }
 
-/** Overlays searched without naming a branch: only this run's own delegation's or branch review's (docs/v2/code-index.md). */
+/** Overlays searched without naming a branch: only this run's own delegation's or branch review's (docs/v2/context/code-index.md). */
 export const runOverlays = (ctx: ToolContext) => (ctx.runId ? runOverlaySpaces(ctx.app, ctx.runId).filter((id) => canRead(ctx, id)) : []);
 
 export function registerFindSymbolTool() {
@@ -26,7 +26,7 @@ export function registerFindSymbolTool() {
       "代码导航：按名称（或 Class.method）找定义，以及谁调用它、它调用了谁。已按导入关系解析到具体定义的列在“已解析”，只能按名称匹配的（可能同名误报）单独列出。",
     schema: z.object({ name: z.string(), space: z.string().optional(), branch: z.string().optional().describe("看某个分支上的定义（space 填仓库空间）") }),
     handler: async (ctx, a) => {
-      // Without a branch: the repositories' baselines, plus this run's own delegation (docs/v2/code-index.md).
+      // Without a branch: the repositories' baselines, plus this run's own delegation (docs/v2/context/code-index.md).
       const ov = a.branch ? { spaces: (await branchSpaces(ctx, a.space, a.branch)).spaces, exclude: [] as string[], overlays: [] as string[] } : withOverlays(ctx.app, spacesFor(ctx, a.space), runOverlays(ctx));
       const sp = ov.spaces;
       const filter = sp ? `and y.space_id in (${sp.map(() => "?").join(",")})` : ov.exclude.length ? `and y.space_id not in (${ov.exclude.map(() => "?").join(",")})` : "";

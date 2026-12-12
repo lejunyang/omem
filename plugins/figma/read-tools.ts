@@ -9,7 +9,7 @@ import { needFeature } from "./write-tools.ts";
 const DESIGN = { id: "design", label: "读设计稿" };
 
 /**
- * Reading a design for the interface-design work (docs/v2/ui-design.md §9.1, group `figma`): nodes as
+ * Reading a design for the interface-design work (docs/v2/loops/ui-design.md §9.1, group `figma`): nodes as
  * the same tree a page is read into, frames rendered to images kept on the run, variables and styles
  * as a spec's tokens, and the published components with their variants. As the caller, with their
  * Figma connection.

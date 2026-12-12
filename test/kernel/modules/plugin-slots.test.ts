@@ -21,7 +21,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 /**
- * Slots (docs/v2/flows.md §8, “界面插槽”): a fake plugin puts display blocks on the item panel, under a
+ * Slots (docs/v2/loops/flows.md §8, “界面插槽”): a fake plugin puts display blocks on the item panel, under a
  * flow stage and on the today page; what each shows is read as the person looking, in the item's space.
  */
 let app: App;

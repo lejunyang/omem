@@ -17,7 +17,7 @@ import { readyHome } from "../../helpers.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { getSource, upsertSource } from "../../../src/context/sources/store.ts";
 
-/** Sources seen by fewer people than their space (docs/v2/multi-user.md “材料级可见性”). */
+/** Sources seen by fewer people than their space (docs/v2/kernel/multi-user.md “材料级可见性”). */
 describe("who may see a source", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-vis-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ lark: { appId: "cli_test" } }));

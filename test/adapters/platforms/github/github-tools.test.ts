@@ -17,7 +17,7 @@ import { verdictOf } from "../../../../plugins/github/checks.ts";
 import { testApp } from "../../../helpers.ts";
 
 /**
- * The built-in GitHub plugin's everyday tools (docs/v2/connectors.md, “GitHub”): its tools split into
+ * The built-in GitHub plugin's everyday tools (docs/v2/adapters/connectors.md, “GitHub”): its tools split into
  * groups, the rungs they start on, the audit of every write, the logs behind a redirect, and what
  * happens when the connection lacks a scope — the person is asked, and the conversation goes on.
  */

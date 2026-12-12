@@ -8,7 +8,7 @@ import { CHANGE_TYPES } from "../changes/change-step-store.ts";
 import { addItemEvent, findItem, isClosed, type Item } from "../store.ts";
 
 /**
- * The people on a line several of them follow (docs/v2/team-work.md 第 5 节, `item_people`): one row per
+ * The people on a line several of them follow (docs/v2/context/team-work.md 第 5 节, `item_people`): one row per
  * person on a top-level item, with their role in a sentence (产品 / 研发 / 测试, free words) and the changes
  * they care about (`focus`). A line in a shared space with anyone on it is a shared line (共同的线): its
  * person (`items.user_id`) is its 主人, the one who made it — the owner may hand it to someone else; the

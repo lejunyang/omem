@@ -31,7 +31,7 @@ vi.mock("../../../src/kernel/agent/accounts/quota.ts", async (load) => ({
 }));
 
 /**
- * Team work, phase 1 (docs/v2/team-work.md 第 1、2 节): what the owner gives the members' assistants — the
+ * Team work, phase 1 (docs/v2/context/team-work.md 第 1、2 节): what the owner gives the members' assistants — the
  * routine on their lines and whose AI it runs on, in order, under a daily cap; push and the daily card,
  * which a member may turn off; the review when a flow on their item ends.
  */

@@ -15,7 +15,7 @@ import VirtualList from "../../../ui/VirtualList.vue";
 import MetricRow from "../../../ui/charts/MetricRow.vue";
 
 /**
- * 评测集 (src/evals, docs/v2/evals.md): questions the owner asked, kept as cases with the evidence
+ * 评测集 (src/evals, docs/v2/loops/evals.md): questions the owner asked, kept as cases with the evidence
  * their answer stood on and what the outside lookups returned; evaluations answer them again under
  * one or more configurations side by side. Two lists — the cases and the evaluations — each opening
  * in place: a case in a side sheet, an evaluation as the comparison view.

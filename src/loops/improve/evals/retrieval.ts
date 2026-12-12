@@ -7,7 +7,7 @@ import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts"
 import { getCase, loadFrozen, resolveSet, type EvalCase } from "./cases.ts";
 
 /**
- * Retrieval on the owner's own questions, without running an agent (docs/v2/evals.md “检索评测”).
+ * Retrieval on the owner's own questions, without running an agent (docs/v2/loops/evals.md “检索评测”).
  * What a case's original answer cited is that question's standard evidence; this asks today's index
  * the question (as of its time) and measures where that evidence lands: nDCG@10, Recall@10/50 and
  * MRR@10, computed as scripts/eval-retrieval.ts does on public data. It is the cheap first look

@@ -25,7 +25,7 @@ const busy = ref(false);
 
 /**
  * Shared lines already reading the chosen groups (GET /api/listen/shared-lines): joining one as a follower
- * brings its changes by your focus, so the group is not read a second time (docs/v2/team-work.md 5.2).
+ * brings its changes by your focus, so the group is not read a second time (docs/v2/context/team-work.md 5.2).
  */
 type SharedLine = { lineId: string; title: string; following: boolean; chats: string[] };
 const shared = ref<SharedLine[]>([]);

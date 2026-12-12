@@ -6,7 +6,7 @@ import { batchPeople, chatOpenItems, chatProfile, lastFindings, mistakeLine, pro
 import { itemsFollowing } from "../../../loops/flows/follow/index.ts";
 
 /**
- * What 整理 is given about a chat besides its new lines (docs/v2/source-findings.md): the chat's
+ * What 整理 is given about a chat besides its new lines (docs/v2/context/source-findings.md): the chat's
  * profile and what it still lacks (purpose, kind), the people of this batch with the subject to write
  * them under (those with no profile yet too), what was once written wrong about the chat or them, the
  * open items the chat is tied to and the last findings of the chat, each as the run's person may see

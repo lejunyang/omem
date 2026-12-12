@@ -8,7 +8,7 @@ import { ingestRead, noteIngestRead, type IngestReads } from "../../../context/s
 import { descendantIds } from "../../../context/items/tree.ts";
 
 /**
- * 事项跟进读整理结果 (docs/v2/source-findings.md, 第二期): what 整理 already read of an item's chats and
+ * 事项跟进读整理结果 (docs/v2/context/source-findings.md, 第二期): what 整理 already read of an item's chats and
  * documents reaches the follow-up as the findings it wrote about the item, not as the lines again.
  * Here: which lines an ingest run finished reading (so the follow-up knows what is covered), whether
  * one is still on its way, and the item's new findings since its cursor.

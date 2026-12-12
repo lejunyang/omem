@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Nightly replay (src/agents/replay.ts, docs/v2/replay.md). Signals a past run shows, and the axes a
+ * Nightly replay (src/agents/replay.ts, docs/v2/loops/replay.md). Signals a past run shows, and the axes a
  * variant arm may change: retrieval (R1 deep search, R2 related spaces, R3 a research profile), source
  * levels (S1 focus+reference only, S2 ignore too), memories (M1 without the ones the run touched, M2
  * none, M3 without digest-written experience), the Wiki (W1 no pages, W2 pages first), the model
@@ -51,9 +51,9 @@ const memberAssistShape = {
   uses: z.array(z.enum(MEMBER_ACCOUNT_USES)).min(1).max(3).refine((u) => new Set(u).size === u.length, "账号来源不能重复"),
   /** At most this many such runs a day for the person. */
   perDay: z.number().int().min(0).max(200),
-  /** Their own 关注 (stored now; phase 2 of docs/v2/team-work.md uses it). */
+  /** Their own 关注 (stored now; phase 2 of docs/v2/context/team-work.md uses it). */
   listen: z.boolean(),
-  /** Their own skills, read only by their own runs (agents/personal-skills.ts, docs/v2/personal-skills.md). */
+  /** Their own skills, read only by their own runs (agents/personal-skills.ts, docs/v2/context/personal-skills.md). */
   skills: z.boolean(),
   /** Their own morning card (items/today.ts), at `todayAt` (null: the owner's `notify.today.at`). */
   today: z.boolean(),
@@ -80,7 +80,7 @@ export type MemberAssistOverride = z.infer<typeof memberAssistOverride>;
 
 export const workFields = {
   /**
-   * Code review after a delegation (docs/v2/review.md): ordered tiers, the first whose condition
+   * Code review after a delegation (docs/v2/loops/coding/review.md): ordered tiers, the first whose condition
    * matches the change decides which review checks run; checks are built-in review roles or agent
    * specs. Conditions use the rule condition shape and are validated in src/agents/review.ts.
    */
@@ -119,7 +119,7 @@ export const workFields = {
     })
     .default(() => ({ tiers: defaultReviewTiers(), checks: {}, lessons: { auto: true, max: 30 }, rereviewAllEvery: 2, rotation: [], crossFamily: "prefer" as const })),
   /**
-   * What the owner turns on for the members' assistants (docs/v2/team-work.md 第 1、2 节, core/member-assist.ts):
+   * What the owner turns on for the members' assistants (docs/v2/context/team-work.md 第 1、2 节, core/member-assist.ts):
    * a default for every member and an override per member (`people`, by user id; a key left out follows the
    * default). Owner only. A member may turn `push` and `today` off (or back on) for themselves in their own
    * settings, except where the owner's override for them says off.
@@ -140,7 +140,7 @@ export const workFields = {
     .object({ gate: z.enum(["off", "decision"]).default("decision"), sweepHours: z.number().min(1).max(72).default(12) })
     .default({ gate: "decision", sweepHours: 12 }),
   /**
-   * Nightly replay (docs/v2/replay.md): the scheduled job `replay` (off by default) picks `max` past
+   * Nightly replay (docs/v2/loops/replay.md): the scheduled job `replay` (off by default) picks `max` past
    * questions a night and answers each again as of its time, a baseline re-run against one variant.
    * No token limits: the owner sets how many questions; each arm is an ordinary run with its usual
    * time limit. The judge is the built-in role replay-judge, whose AI the owner must choose first.
@@ -227,7 +227,7 @@ export const workFields = {
     watchDays: z.number().int().min(1).max(60).default(14),
   }).default(() => ({ watchDays: 14 })),
   /**
-   * The owner's work state (docs/v2/work-state.md): the nightly `work-state` job hands the role of
+   * The owner's work state (docs/v2/context/work-state.md): the nightly `work-state` job hands the role of
    * that name `days` of facts (chats the owner spoke in, documents, coding, items, meetings, asks)
    * and rewrites the page personal/state/work, then updates up to `people` person cards
    * (personal/people/*) of those with new messages. `inject`: a summary of up to `briefChars` goes

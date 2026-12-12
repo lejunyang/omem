@@ -45,7 +45,7 @@ export type PreCheck = {
   regressions?: { text: string; how?: string; reqs?: string[]; auto: boolean }[];
   questions?: string[];
 };
-/** The design the work is based on (docs/v2/coding-plan.md §6.4). */
+/** The design the work is based on (docs/v2/loops/coding/coding-plan.md §6.4). */
 export type WorkDesign = { id: string; origin: DesignOrigin; status: DesignStatus; revision: number; counts: DesignCounts };
 export type CodeWorkDetail = CodeWork & { task: string; roundList: WorkRound[]; points: { id: string; title: string; status: string | null; at: string | null }[]; artifacts?: number; preCheck?: PreCheck | null; design?: WorkDesign | null };
 

@@ -4,7 +4,7 @@ import { designMarkdown } from "./render.ts";
 import { getDesign, type Design } from "./store.ts";
 
 /**
- * The owner's own design, before coding (docs/v2/coding-plan.md §3): `tech-designer` investigates in the
+ * The owner's own design, before coding (docs/v2/loops/coding/coding-plan.md §3): `tech-designer` investigates in the
  * delegation's workspace (read-only) and hands in the design with submit_design, which writes into
  * the design the run is bound to (`run.input.designId`). When it is called, how the owner confirms
  * and how coding goes on afterwards is the delegation's business; this only runs the role.

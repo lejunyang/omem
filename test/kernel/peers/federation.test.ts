@@ -14,7 +14,7 @@ import { remember } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 
-/** Two servers (docs/v2/multi-user.md “多服务连接”): A shares a space with B, B searches and mirrors it. */
+/** Two servers (docs/v2/kernel/multi-user.md “多服务连接”): A shares a space with B, B searches and mirrors it. */
 describe("sharing between servers", async () => {
   const homeA = mkdtempSync(join(tmpdir(), "omem-fed-a-"));
   const homeB = mkdtempSync(join(tmpdir(), "omem-fed-b-"));

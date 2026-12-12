@@ -107,7 +107,7 @@ function checkedTarget(app: App, id: string) {
 
 type Package = { version?: string; scripts?: Record<string, unknown>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
 /**
- * A package from source (docs/v2/flows.md §8, “安装”): a `build` script, and a file its manifest points at
+ * A package from source (docs/v2/loops/flows.md §8, “安装”): a `build` script, and a file its manifest points at
  * that is not there yet — `server` (dist/server.js) or a service's script. `commands` are exactly what will
  * run, `scripts` what `npm run build` runs of the package's own; `key` stands for both, so a confirmation
  * covers what was shown and nothing else.

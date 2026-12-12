@@ -8,7 +8,7 @@ import { getRun } from "./runs.ts";
 import { z } from "zod";
 
 /**
- * Run artifacts (docs/v2/artifacts.md): screenshots, recordings, test reports and logs a run hands
+ * Run artifacts (docs/v2/loops/coding/artifacts.md): screenshots, recordings, test reports and logs a run hands
  * in, kept under <home>/artifacts/<id>/ so they outlive the workspace, and shown on the run (on a
  * delegation: by task). They come in two ways:
  *

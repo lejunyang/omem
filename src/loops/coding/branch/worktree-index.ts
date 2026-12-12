@@ -189,7 +189,7 @@ export async function indexBranch(app: App, repoId: string, branch: string, opts
   if (repo.kind === "worktree" || !root || !existsSync(root) || (opts.refs == null && !(await gitAsync(root, ["rev-parse", "--git-dir"])).ok)) throw new HttpError(400, `空间 ${repoId} 没有关联 Git 仓库`);
   const id = branchSpaceId(repo.id, branch);
   const before = findSpace(app, id)?.settings as WorktreeSettings | undefined;
-  // Compared with the repository's baseline when it has one (docs/v2/code-index.md), else origin's default branch.
+  // Compared with the repository's baseline when it has one (docs/v2/context/code-index.md), else origin's default branch.
   const baseRef = opts.base ?? before?.baseRef ?? await repoBaseline(repo, opts.refs) ?? await defaultBaseRefAsync(root, opts.refs);
   if (!baseRef) throw new HttpError(400, `${repoId} 找不到默认分支（main / master），请指定 base`);
   if (opts.fetch) {
@@ -373,7 +373,7 @@ export function worktreeSpacesOf(app: App, runId: string): Space[] {
 /**
  * The worktree indexes this run belongs with: it is a round of a delegation or branch review, or a
  * run started under one (a review check, a helper). Searches of such a run include them; others see
- * only the repositories' baselines (docs/v2/code-index.md).
+ * only the repositories' baselines (docs/v2/context/code-index.md).
  */
 export function runOverlaySpaces(app: App, runId: string | null | undefined): string[] {
   const out = new Set<string>();

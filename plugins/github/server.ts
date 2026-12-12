@@ -12,7 +12,7 @@ export { failedRunSummary } from "./actions.ts";
 export { commitChecks, verdictOf } from "./checks.ts";
 
 /**
- * GitHub (docs/v2/connectors.md): an issue or pull request with its discussion, a file at a branch,
+ * GitHub (docs/v2/adapters/connectors.md): an issue or pull request with its discussion, a file at a branch,
  * and a repository watched by the issues and pull requests updated since the last time; tools for
  * everyday development (read-tools.ts, write-tools.ts, ci-tools.ts), the pull request as an object
  * on items, and line comments as a review provider. Only registration lives here.

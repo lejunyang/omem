@@ -9,7 +9,7 @@ import { canWrite } from "../../core/users.ts";
 import { anchorHolder } from "./links/cite-anchors.ts";
 
 /**
- * 整理结果 (docs/v2/source-findings.md): what a few lines of one source said, written once by the
+ * 整理结果 (docs/v2/context/source-findings.md): what a few lines of one source said, written once by the
  * 整理 run that read them, so other runs read these instead of the whole batch again. Each one cites
  * its lines (`src:<id>#L起-L止`), checked when written; a reader sees one only when every cited
  * source is one they may see. The chat and thread come from the cited lines (lark_messages), never
@@ -322,7 +322,7 @@ export async function retractFindingAs(app: App, id: string, userId: string, rea
 
 /**
  * A correction must come from reading the source again, not from the finding itself
- * (docs/v2/source-findings.md): the host checks that this run read the cited lines with read_source.
+ * (docs/v2/context/source-findings.md): the host checks that this run read the cited lines with read_source.
  * read_source notes each read on its run (`source-read` run events, agents/tools.ts); a `tool` event
  * of the agent's own that shows a read_source call with its arguments counts too. A call with no run
  * (`omem mcp` or `omem tool` on this machine) is remembered in this process for a while instead, so

@@ -4,7 +4,7 @@ import type { App } from "../../core/app.ts";
 export const MENTION_FOLLOW_MS = 30 * 60_000;
 
 /**
- * What a chat channel tells 有人找你 (docs/v2/mentions.md “渠道”). The flow itself — the free
+ * What a chat channel tells 有人找你 (docs/v2/loops/mentions.md “渠道”). The flow itself — the free
  * checks, the wait for rules and the ingest run, the daily limits, the triage, the handling and its
  * fallbacks — is the same for every channel (mentions.ts, triage.ts); a channel only knows its own
  * messages, who read them, what took them, and how an answer to the asker goes out. Feishu is the

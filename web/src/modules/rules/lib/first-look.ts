@@ -2,7 +2,7 @@ import { get } from "../../../api";
 import { modelLabel } from "../../agent/lib/model-names";
 
 /**
- * 快速通道 on the web (docs/v2/first-look.md): the probe library (预查库, src/rules/probes.ts), the
+ * 快速通道 on the web (docs/v2/loops/first-look.md): the probe library (预查库, src/rules/probes.ts), the
  * first look's three settings on a rule's agent action and on a 关注, and how a first-look run's stages
  * read. Shared by the rules page, the 关注 pages, the settings card and the runs page.
  */

@@ -6,7 +6,7 @@ import UiCheckbox from "../ui/UiCheckbox.vue";
 import UiSegmented from "../ui/UiSegmented.vue";
 
 /**
- * Feishu's message action (docs/v2/lark-message-action.md): opened from “更多 → omem” on picked
+ * Feishu's message action (docs/v2/adapters/lark-message-action.md): opened from “更多 → omem” on picked
  * messages. Feishu puts a trigger code in the address (`bdp_launch_query`); with a signed
  * `h5sdk.config` the JSSDK turns it into the messages. The person adds a line of what to do and where
  * the result goes; the host hands it to the assistant in their private chat with the bot, a new group,

@@ -7,7 +7,7 @@ import { findItem } from "../../../context/items/store.ts";
 // Loaded at startup: the briefs' ask handler must be there when a designer answers after a restart.
 import { listBriefs, readBrief, type UiBrief } from "../briefs.ts";
 
-/** The design assistant's briefs for the web (docs/v2/ui-design.md §5): only the spaces the person may read. */
+/** The design assistant's briefs for the web (docs/v2/loops/ui-design.md §5): only the spaces the person may read. */
 export function registerUiDesignRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const query = z.object({
     space: z.string().max(80).optional(),

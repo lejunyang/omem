@@ -51,11 +51,11 @@ export const v66To110: readonly string[] = [
   // all runs and parsed each one's input. Queries must keep the expression exactly as written here.
   `create index runs_continue_from on runs(json_extract(input, '$.continueFrom'));
    create index runs_parent on runs(parent_id);`,
-  // A repository can belong to a business space (docs/v2/coding-work.md 第 4 节): searched, delegated
+  // A repository can belong to a business space (docs/v2/loops/coding/coding-work.md 第 4 节): searched, delegated
   // and reviewed as part of it. It stays a space of its own underneath (files, symbols, worktrees).
   `alter table spaces add column parent_id text references spaces(id);
    create index spaces_parent on spaces(parent_id) where parent_id is not null;`,
-  // What someone did in a remote browser page or window (docs/v2/remote.md): the files stay in `dir`,
+  // What someone did in a remote browser page or window (docs/v2/adapters/remote.md): the files stay in `dir`,
   // the steps that replay it among them; an agent turns one into a skill.
   `create table remote_recordings (
      id text primary key,
@@ -98,7 +98,7 @@ export const v66To110: readonly string[] = [
   // pollRuleDocs): when it was last looked at, and Feishu's last edit time then.
   `alter table lark_doc_subscriptions add column polled_at text;
    alter table lark_doc_subscriptions add column modified_ms integer;`,
-  // Which model answers a rule's AI checks (docs/v2/ai-models.md): the decision model first, or the general one.
+  // Which model answers a rule's AI checks (docs/v2/kernel/ai-models.md): the decision model first, or the general one.
   `alter table rules add column judge_with text not null default 'decision';`,
   // Voice conversations kept after the call (core/voice.ts); a practice links its review run.
   `create table voice_sessions (
@@ -153,7 +153,7 @@ export const v66To110: readonly string[] = [
   );
   create index run_artifacts_work on run_artifacts(work_id, created_at);
   create index run_artifacts_run on run_artifacts(run_id);`,
-  // Component blocks (docs/v2/interactive-ui.md): a question's form and what to look at (asks.ui),
+  // Component blocks (docs/v2/kernel/interactive-ui.md): a question's form and what to look at (asks.ui),
   // the checked answers (asks.value); views an agent shows under its reply (ui_views).
   `alter table asks add column ui text;
   alter table asks add column value text;
@@ -221,7 +221,7 @@ export const v66To110: readonly string[] = [
     at text not null,
     primary key (space_a, space_b)
   );`,
-  // Using a remote omem from one's own computer (docs/v2/remote-clients.md): `omem login` asks in the
+  // Using a remote omem from one's own computer (docs/v2/app/remote-clients.md): `omem login` asks in the
   // browser and gets an API token for this client; tokens say which client holds them; emails are
   // compared in lower case (accounts made ahead of time are claimed by email).
   `
@@ -265,7 +265,7 @@ export const v66To110: readonly string[] = [
   create index symbols_any_name on symbols(name);`,
   // How often cleaning a backend session has failed: retries back off, and give up in the end.
   `alter table session_cleanup add column attempts integer not null default 0`,
-  // Designs (src/designs, docs/v2/coding-plan.md): a set of decisions on an item or in a space — the
+  // Designs (src/designs, docs/v2/loops/coding/coding-plan.md): a set of decisions on an item or in a space — the
   // owner's own (written before coding, confirmed by the owner), someone else's technical design as
   // assessed, or a change description written after the code. `body` is the current version; every
   // version handed in is kept in design_revisions.
@@ -297,10 +297,10 @@ export const v66To110: readonly string[] = [
     run_id text, note text not null default '', at text not null,
     primary key (design_id, revision)
   );`,
-  // A review finding names the design's decision it is about (docs/v2/coding-plan.md §3); `decision`
+  // A review finding names the design's decision it is about (docs/v2/loops/coding/coding-plan.md §3); `decision`
   // is the owner's fix / later / wontfix and stays as it is.
   `alter table review_findings add column design_decision text;`,
-  // What each run is working on (src/agents/run-scope.ts, docs/v2/awareness.md): the Feishu chat and
+  // What each run is working on (src/agents/run-scope.ts, docs/v2/loops/awareness.md): the Feishu chat and
   // topic it answers in or was triggered from, the conversation, the messages that started it, and the
   // items it was given or touched. Derived by the host, never stated by the model; runs that share a
   // key see each other, and the owner's words in their scope are checked before they post.
@@ -315,7 +315,7 @@ export const v66To110: readonly string[] = [
     primary key (run_id, kind, key, topic)
   );
   create index run_scope_key on run_scope(kind, key);`,
-  // Material leaving the owner's personal space (src/sources/homing.ts, docs/v2/archive-routing.md):
+  // Material leaving the owner's personal space (src/sources/homing.ts, docs/v2/loops/archive-routing.md):
   // how each move was made (manual | rule | binding | ai | follow) and the facts it was made on; the
   // archivist's verdict on what it kept (personal | unsure | proposed) with the spaces it considered;
   // the queue of sources to be judged again and the evidence each one was last judged with.
@@ -326,7 +326,7 @@ export const v66To110: readonly string[] = [
    create table archive_recheck (source_id text primary key, reason text not null, priority integer not null default 1, queued_at text not null);
    create index archive_recheck_order on archive_recheck(priority, queued_at);
    create table archive_evidence (source_id text primary key, fingerprint text not null, at text not null);`,
-  // Open questions of a Wiki page (src/wiki/questions.ts, docs/v2/wiki-verify.md): what the writer was not
+  // Open questions of a Wiki page (src/wiki/questions.ts, docs/v2/context/wiki-verify.md): what the writer was not
   // sure of, kept out of the page. Investigated by an agent; what it cannot settle waits on the page for whoever uses it next.
   `create table wiki_questions (
     id text primary key,

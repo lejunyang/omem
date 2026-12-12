@@ -9,7 +9,7 @@ import { capAnywhere, hasCap } from "../../../lib/caps";
 import { fmtTime, toast } from "../../../store";
 
 /**
- * 整理结果 of a chat or an item (docs/v2/source-findings.md), newest first: what a few lines said, of
+ * 整理结果 of a chat or an item (docs/v2/context/source-findings.md), newest first: what a few lines said, of
  * what kind, about which topic and item, who was in it, with the lines cited right after the sentence.
  * “有误” marks one wrong (it leaves the list); “更早的” pages back by time. The server leaves out the
  * ones that cite something this person may not see.

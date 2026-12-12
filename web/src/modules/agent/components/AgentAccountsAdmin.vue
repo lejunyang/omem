@@ -8,7 +8,7 @@ import SetRow from "../../settings/components/SetRow.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * The owner's side of members' own AI accounts (docs/v2/agent-accounts.md): per backend, whether a
+ * The owner's side of members' own AI accounts (docs/v2/kernel/agent-accounts.md): per backend, whether a
  * member who has not logged in borrows the owner's login; who logged in to what (no tokens), with a
  * way to log someone out. Above them, whether this machine can isolate a member's runs at all and
  * what happens to a run that cannot be (`agents.accountIsolation`: run it and note it, or do not run it).

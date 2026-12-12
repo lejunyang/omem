@@ -1,5 +1,5 @@
 /**
- * The source check at `finish_task` (docs/v2/ui-design.md §8.1 “交任务时”): when a coding task changed
+ * The source check at `finish_task` (docs/v2/loops/ui-design.md §8.1 “交任务时”): when a coding task changed
  * interface files (style sheets, components: `fileKind`) in a repository whose space has a design spec,
  * the host checks the lines the task changed before the task counts as done.
  *

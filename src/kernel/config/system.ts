@@ -106,7 +106,7 @@ export const systemFields = {
   remoteGrants: z.object({ defaultHours: z.number().positive().max(8760).default(2), maxHours: z.number().positive().max(8760).default(24) }).default({ defaultHours: 2, maxHours: 24 }),
   shares: z.object({ expiryDays: z.number().int().min(0).max(3650).default(0) }).default({ expiryDays: 0 }),
   /**
-   * Other people logging in (src/auth, docs/v2/multi-user.md). Off: the page asks for a token as
+   * Other people logging in (src/auth, docs/v2/kernel/multi-user.md). Off: the page asks for a token as
    * before. On: a browser on another machine gets the login page; this machine and paired devices
    * stay the owner without logging in, but a request that came through a reverse proxy is not this
    * machine. Every provider in `providers` can log in and create accounts (pending until approved,
@@ -183,7 +183,7 @@ export const systemFields = {
     })
     .default({ web: {} }),
   /**
-   * Previews of a delegation's workspace (docs/v2/preview.md): stopped after this long with no connection.
+   * Previews of a delegation's workspace (docs/v2/loops/coding/preview.md): stopped after this long with no connection.
    * `port`: a separate listener that opens previews by path (`/pv/<id>/`) for members and key links; it
    * has no omem API, so a previewed page cannot use its viewer's omem login. Unset: that way is off.
    * `host`: the host name in the links (else the one the omem page was reached by); `url`: the whole

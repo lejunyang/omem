@@ -12,7 +12,7 @@ import { pageParam } from "../../../lib/route";
 import { state } from "../../../store";
 
 /**
- * 编码 → 交办 (docs/v2/coding-work.md): every delegation and branch review, one row each grouped by
+ * 编码 → 交办 (docs/v2/loops/coding/coding-work.md): every delegation and branch review, one row each grouped by
  * whom it waits on (CodeWorkList), and the one opened (CodeWork). `/code/<run>` is any round of it;
  * a run that is not coding work goes to the run page. The tab of the open work is `?tab=`.
  */

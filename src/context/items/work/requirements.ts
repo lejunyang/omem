@@ -7,7 +7,7 @@ import { terms } from "../../search/tokenize.ts";
 import { textIndex } from "../../search/text-index.ts";
 
 /**
- * Requirement trees (docs/v2/requirements.md): what a business space is supposed to do, kept for good
+ * Requirement trees (docs/v2/context/requirements.md): what a business space is supposed to do, kept for good
  * and searchable, so a delegation codes against it, a review checks against it and a later question
  * ("why does refund work this way?") finds it with its history.
  *

@@ -12,7 +12,7 @@ import { Workbench } from "./review";
 import { TaskItem, Tasks } from "./tasks";
 
 /**
- * omem in VS Code (docs/v2/ide.md): delegations and their progress, review findings on the code,
+ * omem in VS Code (docs/v2/adapters/ide.md): delegations and their progress, review findings on the code,
  * questions and fix points on a selection, starting a fix or a new delegation, and a task-driven
  * delegation's tasks and checkpoints (tasks.ts). Everything goes through omem's HTTP API, as the
  * web page does.
@@ -155,7 +155,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await started(next, "已开始修改");
   });
 
-  // A task-driven delegation's tasks and checkpoints (docs/v2/coding-loop.md).
+  // A task-driven delegation's tasks and checkpoints (docs/v2/loops/coding/coding-loop.md).
   const taskOf = (arg: unknown) => (arg instanceof TaskItem && arg.node.kind === "task" ? arg.node.task : null);
   const cpOf = (arg: unknown) => (arg instanceof TaskItem && arg.node.kind === "checkpoint" ? arg.node.cp : null);
   cmd("omem.task.diff", async (arg) => {

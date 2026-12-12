@@ -1,5 +1,5 @@
 /**
- * 个人技能 (docs/v2/personal-skills.md): what the skill page's “我的”, the “提给团队” dialog, the evolution
+ * 个人技能 (docs/v2/context/personal-skills.md): what the skill page's “我的”, the “提给团队” dialog, the evolution
  * page's share card and the data page's block compute. Pure: the pages fetch, this turns answers and the
  * address into what they show.
  */

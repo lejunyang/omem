@@ -6,7 +6,7 @@ import { OWNER, userName } from "../../core/users.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 
 /**
- * Whether a reply helped, read from what people said after it (docs/v2/reply-outcomes.md).
+ * Whether a reply helped, read from what people said after it (docs/v2/loops/reply-outcomes.md).
  *
  * Emoji are rare, so they cannot be the only sign. Every reply an answering run sends — a message
  * in a conversation (threads.ts), a message a bot posts in Feishu as an answer (lark-feedback.ts)
@@ -29,7 +29,7 @@ export const REPLY_LABELS = {
   unrelated: "看不出",
   silent: "没人接话",
   unjudged: "没判",
-  // Before the sweep (docs/v2/reply-sweep.md) “asked to add” and “went on from it” were one label; old rows keep it.
+  // Before the sweep (docs/v2/loops/reply-sweep.md) “asked to add” and “went on from it” were one label; old rows keep it.
   followup: "被追问",
 } as const;
 export type ReplyLabel = keyof typeof REPLY_LABELS;
@@ -73,7 +73,7 @@ export type ReplyOutcome = {
   /** The nightly second reading (outcome-review.ts): agreed with the first label, or changed it. */
   checked: { verdict: "confirmed" | "revised"; label: ReplyLabel; by: string; why: string; pick: string; at: string } | null;
   evidence: FollowUp[];
-  /** The sweep's reading (docs/v2/reply-sweep.md): the task it belongs to and what was missing. */
+  /** The sweep's reading (docs/v2/loops/reply-sweep.md): the task it belongs to and what was missing. */
   taskId: string | null; missing: string | null; swept: boolean;
   /** The judge: the model whose sweep read this answer (`judgeOf`), null before the sweep or when it gave none. */
   judge: string | null;
@@ -222,7 +222,7 @@ export function backfillReplies(app: App, days = 7): number {
 }
 
 /**
- * For a sweep further back than replies were noted (docs/v2/reply-sweep.md): answers since `since` that
+ * For a sweep further back than replies were noted (docs/v2/loops/reply-sweep.md): answers since `since` that
  * have no row yet are noted now, already marked 没判 so the first pass leaves them to the sweep.
  */
 export function registerPastReplies(app: App, since: string): number {

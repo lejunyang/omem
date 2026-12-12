@@ -110,6 +110,6 @@ omem plugin unlink journal          # 去掉链接，目录不动
 ## 补充说明与进阶设置
 
 - **不写代码的插件**：只有档案、技能、规则时不需要信任，装上就能用。已经配好的空间、档案和技能可以在 **设置 → 插件 → 打成场景包** 直接导出，见 [插件与场景包](./plugins)。
-- **插件上报**：清单写 `permissions.telemetry`（要哪几类事件、什么级别、发到哪里），代码用 `api.telemetry` 订阅。授权默认关闭，由你在插件卡片上打开；事件字段和投递方式见 [插件上报协议](https://github.com/lejunyang/omem/blob/main/docs/v2/plugin-telemetry.md)。
+- **插件上报**：清单写 `permissions.telemetry`（要哪几类事件、什么级别、发到哪里），代码用 `api.telemetry` 订阅。授权默认关闭，由你在插件卡片上打开；事件字段和投递方式见 [插件上报协议](https://github.com/lejunyang/omem/blob/main/docs/v2/kernel/plugin-telemetry.md)。
 - **公司内部系统**：内部平台的连接器、命令和技能写成数据目录里的私有插件（`~/.omem/plugins/<id>/`），不要放进公开仓库。
 - **可运行的例子**：仓库的 [`examples/plugins`](https://github.com/lejunyang/omem/tree/main/examples/plugins) 有流程插件、凭据插件、文件格式和通知出口的例子；全部字段和边界见 [插件设计文档](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md)。

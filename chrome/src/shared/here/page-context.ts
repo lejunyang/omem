@@ -5,7 +5,7 @@ import { matchesAnyHost } from "../host-patterns";
 
 // 侧边栏顶部的「这一页」：当前标签页的地址在 omem 里有什么（材料、Wiki、技能、相近的页面和记忆）。
 // 接口是 omem 的 POST /api/browser/context（仓库 src/search/browser-context.ts，返回形状见
-// docs/v2/browser-extension.md 第六节）。查询由后台的 background/context-service.ts 做；
+// docs/v2/adapters/browser-extension.md 第六节）。查询由后台的 background/context-service.ts 做；
 // 这里只放消息、storage 键和纯函数（地址规范化、该不该查、缓存、计数、链到 omem 网页的地址），单元测试在 page-context.test.ts。
 
 /** 侧边栏开着时连到后台的长连接：后台据此知道哪个窗口开着侧边栏，侧边栏关掉连接就断。 */
@@ -80,7 +80,7 @@ export function isSearchResultPage(raw: string | undefined): boolean {
 /**
  * 该不该查：侧边栏关着（又没开“侧边栏关着也查”）、不是网页、无痕窗口、本人排除的站点、搜索结果页、没连上 omem、
  * 地址太长、本人没同意过这个站点都不查（返回原因）；能查返回 null。
- * 侧边栏开着才查是默认（docs/v2/browser-extension.md 第六节）：查询会把看过的地址发给 omem。
+ * 侧边栏开着才查是默认（docs/v2/adapters/browser-extension.md 第六节）：查询会把看过的地址发给 omem。
  * 顺序有讲究：原有的原因在前，“没同意”放最后，这样只有真的会查的时候才问本人（没连上、排除的站点、搜索页不问）；
  * 排除名单在同意之前判断，所以排除永远赢过 allowed / allowAll。“侧边栏关着也查”同样要先同意过。
  * settings 不带时等于默认设置（不排除站点、搜索结果页不查、没同意过任何站点）。

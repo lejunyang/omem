@@ -32,7 +32,7 @@ import { PEER_LOST_MS, PEER_RETRY_MS } from "../../../src/loops/studies/remote.t
 import { startServer } from "../../../src/app/http/server.ts";
 
 /**
- * A trial handed to another of the owner's devices (docs/v2/studies.md §6): two apps in one process,
+ * A trial handed to another of the owner's devices (docs/v2/loops/studies.md §6): two apps in one process,
  * the device a real HTTP server; its Agent is a stand-in for runRole that reports through the real tool.
  */
 const apps: App[] = [], servers: FastifyInstance[] = [], dirs: string[] = [];

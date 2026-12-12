@@ -10,7 +10,7 @@ import { getSource, sourceText } from "../store.ts";
 
 /**
  * Where new material belongs is judged by the 整理 that reads it, in the same reading
- * (docs/v2/archive-routing.md, “整理时一起判断归属”). Material settings and archive rules do not place
+ * (docs/v2/loops/archive-routing.md, “整理时一起判断归属”). Material settings and archive rules do not place
  * waits in the batch of the space it landed in; the run is told which ones and the host's evidence
  * for them, and judges each with classify_source before writing anything about it. What it keeps is
  * read on as usual; what it files into another space is not written about here — the host hands it

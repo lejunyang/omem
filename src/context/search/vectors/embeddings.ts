@@ -177,7 +177,7 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
     ...(e.spaces ?? []), batch,
   );
   if (!rows.length) return 0;
-  // Text already embedded elsewhere (another copy of the same chat or document, docs/v2/multi-user.md):
+  // Text already embedded elsewhere (another copy of the same chat or document, docs/v2/kernel/multi-user.md):
   // its vector is copied instead of asking the model again.
   const twin = stmt(app.db, "select embedding from chunks where length(text) = ? and substr(text, 1, 80) = ? and embedding is not null and text = ? and (case when path != '' then path else title end) = ? and id != ? limit 1");
   const known = new Map<number, Float32Array>();

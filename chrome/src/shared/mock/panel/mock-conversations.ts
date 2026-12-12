@@ -4,7 +4,7 @@ import type { MockProposal } from "../mock-sync-types.ts";
 
 // 侧边栏 Mock 页“和助手说”的当前对话：omem 对同一个人、同一个集有一段“当前对话”（`POST /api/mocks/assist` 返回的
 // conversationId，`fresh:true` 另起一段），对话内容以 omem 为准（`GET /api/mocks/:id/conversation`，没有集时
-// `GET /api/mocks/conversation?conversationId=`，docs/v2/browser-extension.md 第八节）。
+// `GET /api/mocks/conversation?conversationId=`，docs/v2/adapters/browser-extension.md 第八节）。
 // 这里存的 `omem.mock.conversations`（chrome.storage.local）只是缓存：
 // - 当前是哪一段对话（assist 成功后后台记下；提议按对话 id 认是不是这一段的）；
 // - 上次从 omem 读到的消息：侧边栏打开、还没取到接口之前先显示，离线或接口失败时继续显示。取到以后整份换成接口的。

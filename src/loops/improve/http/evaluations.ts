@@ -26,7 +26,7 @@ export async function registerEvaluationRoutes(server: FastifyInstance, app: App
     const p = q(z.object({ id: z.string().regex(/^re[0-9a-z]{6,40}$/), action: z.enum(["adopt", "ignore"]) }), req.params);
     return (await import("../replay.ts")).resolveEffect(app, p.id, p.action);
   });
-  // The evaluation set (src/evals, docs/v2/evals.md): the owner's cases, evaluations of them under
+  // The evaluation set (src/evals, docs/v2/loops/evals.md): the owner's cases, evaluations of them under
   // one or more configurations, and the retrieval measure on their evidence. All the owner's.
   const { evalPairingSchema } = await import("../evals/pairing.ts");
   const evalConfigSchema = z.object({

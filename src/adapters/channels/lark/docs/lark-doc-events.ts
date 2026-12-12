@@ -11,7 +11,7 @@ export { rowText, rowChanges, lineDiff, mentionsIn } from "../doc-events/sheets.
 export { type CellValue, clearFieldSchemasForTests, cellText } from "../doc-events/records.ts";
 
 /**
- * Feishu document events through omem's bot (docs/v2/rules.md “文档变化”): the bot subscribes to a
+ * Feishu document events through omem's bot (docs/v2/loops/rules.md “文档变化”): the bot subscribes to a
  * document (`POST /drive/v1/files/:token/subscribe`) and hears of its edits, multidimensional-table
  * record and field changes; comments that @ the bot or answer it come without subscribing. Each change
  * becomes a rule event (kind `doc`) with what changed, who changed it and whom it @-mentions.

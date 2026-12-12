@@ -13,7 +13,7 @@ import { forgetFirstLookOptions, PROBE_SAMPLE, RUNTIME_HINT, RUNTIMES, msText, t
 import { fmtTime, relTime, state, toast } from "../../../store";
 
 /**
- * 预查库 (docs/v2/first-look.md): short read-only scripts the owner keeps by name and a rule or a 关注
+ * 预查库 (docs/v2/loops/first-look.md): short read-only scripts the owner keeps by name and a rule or a 关注
  * runs before its first look (or as a rule's 预查 step). The same list-and-detail page as the rules: the
  * probes on the left, one probe's editor and a trial run on the right. Reading the list is for whoever
  * reads rules; the code, saving, deleting and trying are the owner's (the server checks it too).

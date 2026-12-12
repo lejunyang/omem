@@ -15,7 +15,7 @@ import { upsertItem } from "../../../../src/context/items/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 /**
- * ask_member_progress (docs/v2/multi-user.md “成员的线”): the assistant asks a member, for the owner,
+ * ask_member_progress (docs/v2/kernel/multi-user.md “成员的线”): the assistant asks a member, for the owner,
  * how a line is going; the answer becomes a change of the line.
  */
 function setup() {

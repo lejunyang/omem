@@ -6,7 +6,7 @@ import { addComment, commentView, getComment, handOffComments, listComments, pre
 import { readProto } from "../protos/index.ts";
 
 /**
- * Comments on a prototype over omem's own API (docs/v2/ui-design.md §7): the list, adding one (from the
+ * Comments on a prototype over omem's own API (docs/v2/loops/ui-design.md §7): the list, adding one (from the
  * web without a place on the page, or from the browser extension with the element and its styles),
  * changing one, handing the open ones to the prototyper (“按批注改”), and finding the prototype a page
  * of the extension's tab belongs to. All keep to the spaces the person may read (comments.ts).

@@ -131,7 +131,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     const situation = mine ? (await import("../../loops/situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
     return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events, excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
   });
-  // Requirement trees (items/requirements.ts, docs/v2/requirements.md): read by space, written as a
+  // Requirement trees (items/requirements.ts, docs/v2/context/requirements.md): read by space, written as a
   // batch of operations by the owner (confirmed at once), split from an item by the req-splitter role.
   const readableSpace = (req: { headers: unknown }, id: string) => {
     const allowed = accessibleSpaces(app, who(req as never));

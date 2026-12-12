@@ -11,7 +11,7 @@ import { readFile, readPage, renderPage, type FigmaComment, type FigmaNode } fro
 import { testApp } from "../../../helpers.ts";
 
 /**
- * A Figma file kept page by page (plugins/figma/pages.ts, docs/v2/connectors.md): frames with their
+ * A Figma file kept page by page (plugins/figma/pages.ts, docs/v2/adapters/connectors.md): frames with their
  * text in reading order, headings by size, links, comments on their page; a watched file yields its
  * pages when it changed and the source of the whole file kept before goes.
  */

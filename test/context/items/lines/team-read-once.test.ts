@@ -19,7 +19,7 @@ import { appendToSource, upsertSource } from "../../../../src/context/sources/st
 import { testApp } from "../../../helpers.ts";
 
 /**
- * 团队协作第 3a 期 (docs/v2/team-work.md 第 6 节): one 整理 of a group or a document for everyone who is
+ * 团队协作第 3a 期 (docs/v2/context/team-work.md 第 6 节): one 整理 of a group or a document for everyone who is
  * in it or can read it, what is theirs written to their name; a group several items follow read once by
  * their follow-ups too.
  */

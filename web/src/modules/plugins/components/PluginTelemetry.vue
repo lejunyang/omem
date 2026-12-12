@@ -12,7 +12,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 插件上报 on a plugin's card (docs/v2/plugin-telemetry.md 五): one line that is always there (level, domains,
+ * 插件上报 on a plugin's card (docs/v2/kernel/plugin-telemetry.md 五): one line that is always there (level, domains,
  * scope, the last 24 hours' counts), and the grant under it (PUT /api/plugins/:id/telemetry, the whole object
  * each time). Raising to the content level or adding a content category asks first and sends `confirmContent`.
  */

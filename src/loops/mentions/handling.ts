@@ -19,7 +19,7 @@ import { mentionTitle, pointText } from "./wording.ts";
 
 /**
  * Someone looking for the owner: a person @-ing them in a group, or writing to them one-to-one
- * (docs/v2/mentions.md). The default for such messages no rule took. Three steps, each costing more
+ * (docs/v2/loops/mentions.md). The default for such messages no rule took. Three steps, each costing more
  * than the one before, each only when the one before says so:
  *
  * 1. Free checks (no model). Each message once (handled_messages, `<channel>-mention`), whichever

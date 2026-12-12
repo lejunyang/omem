@@ -1,6 +1,6 @@
 /**
  * The owner's runs in a sandbox on this machine, and the one switch for 完全访问 (`GET` / `PUT
- * /api/security/sandbox`, src/agents/own-run.ts `sandboxStatus`, docs/v2/agent-accounts.md “本人的运行进沙箱”).
+ * /api/security/sandbox`, src/agents/own-run.ts `sandboxStatus`, docs/v2/kernel/agent-accounts.md “本人的运行进沙箱”).
  * The server answers with the saved settings (paths already expanded), whether this machine can isolate a
  * run, and what an example run would be allowed to write. Pure: the card hands over what the server said.
  */

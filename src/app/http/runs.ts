@@ -120,7 +120,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ label: z.string(), why: z.string().max(400).optional() }), req.body);
     return (await import("../../loops/chat/reply-outcomes.ts")).reviseReply(app, (req.params as { id: string }).id, b.label, "本人", b.why?.trim() || "本人在运行页改的");
   });
-  // The sweep of answers (agents/outcome-review.ts, docs/v2/reply-sweep.md): how far it is, and the owner
+  // The sweep of answers (agents/outcome-review.ts, docs/v2/loops/reply-sweep.md): how far it is, and the owner
   // starting it further back (a trial stretch first, `reset` to read a range again, `rejudge` to read again
   // only what another judge than the role's AI read) or stopping that.
   server.get("/api/replies/sweep", async () => (await import("../../loops/improve/outcome-review.ts")).sweepStatus(app));

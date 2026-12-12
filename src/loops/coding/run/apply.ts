@@ -82,7 +82,7 @@ function applyTargets(app: App, runId: string): ApplyTarget[] {
 }
 
 /**
- * Folders an editor can open for a coding run (docs/v2/ide.md): its worktrees while they exist (a
+ * Folders an editor can open for a coding run (docs/v2/adapters/ide.md): its worktrees while they exist (a
  * reused slot by its own path), and where the change landed once applied.
  */
 export function codeFolders(app: App, runId: string): { space: string; path: string; kind: "work" | "applied"; branch: string | null }[] {
@@ -102,7 +102,7 @@ export function codeFolders(app: App, runId: string): { space: string; path: str
 
 /**
  * The delegations whose folder (worktree, reused slot or applied target) `folder` is, newest first,
- * with their rounds: how an editor opened on that folder finds its run (docs/v2/ide.md).
+ * with their rounds: how an editor opened on that folder finds its run (docs/v2/adapters/ide.md).
  */
 export function codeRunsAt(app: App, folder: string, userId: string | null) {
   const norm = (p: string) => {

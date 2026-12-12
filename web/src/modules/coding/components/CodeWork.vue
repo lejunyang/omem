@@ -39,7 +39,7 @@ import { fmtTime, openCitation, relTime, state, statusLabel, toast } from "../..
 import { useRoute, useRouter } from "vue-router";
 
 /**
- * One delegation or branch review (编码 → 交办, docs/v2/coding-work.md): what it is for, where it
+ * One delegation or branch review (编码 → 交办, docs/v2/loops/coding/coding-work.md): what it is for, where it
  * stands, what comes next and its branches at the top; then 概览 (tasks, the owner's questions, the
  * review), 需求点, 变更, 评审, 活动 (every round and what happened in it) and 分支, all available while
  * it still codes. A work based on a design has 方案 (DesignView) in place of 需求点 and 变更. `runId`
@@ -286,7 +286,7 @@ const roundChecks = computed(() => (rv.current.value ? checkRows(rv.current.valu
 const phaseNow = computed(() => (latest.value && busy.value ? work.value?.phase ?? null : null));
 const localTab = ref<WorkTab>("overview");
 const tab = computed<WorkTab>({ get: () => props.tab ?? localTab.value, set: (t) => { localTab.value = t; emit("update:tab", t); } });
-// A work with a design shows it in place of 需求点 and 变更 (docs/v2/coding-plan.md §5); a change
+// A work with a design shows it in place of 需求点 and 变更 (docs/v2/loops/coding/coding-plan.md §5); a change
 // description written after the code sits beside them.
 const design = computed(() => work.value?.design ?? null);
 const designWaits = computed(() => design.value?.origin === "own" && design.value.status === "review");

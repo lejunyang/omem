@@ -17,7 +17,7 @@ import { readSpec } from "../spec.ts";
 import { DEFAULT_TOLERANCE, type ProbeNode, type Spec } from "../types.ts";
 
 /**
- * Interface checks and their findings for the web (docs/v2/ui-design.md §8.5): lists, one check with its
+ * Interface checks and their findings for the web (docs/v2/loops/ui-design.md §8.5): lists, one check with its
  * findings, batch status changes. Everything keeps to the spaces the person may read; changing a status
  * needs only that the finding's space is readable.
  *

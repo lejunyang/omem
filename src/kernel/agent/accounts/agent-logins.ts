@@ -1,5 +1,5 @@
 /**
- * Login methods plugins bring for a backend (docs/v2/agent-accounts.md §6, `api.agentLogin`): a
+ * Login methods plugins bring for a backend (docs/v2/kernel/agent-accounts.md §6, `api.agentLogin`): a
  * company's own sign-in that ends with the backend's credentials written into a member's account
  * folder. The plugin decides how credentials are obtained and in what form; omem calls it in its own
  * process (never in the sandbox: it only writes files), shows the link and code to the person, keeps

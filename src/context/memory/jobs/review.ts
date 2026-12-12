@@ -66,7 +66,7 @@ export function scheduleMemoryReview(app: App) {
     add(r.space_id, r.n, one<{ at: string | null }>(app.db, "select min(created_at) at from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and space_id = ?", r.space_id)?.at ?? null);
   for (const r of all<{ space_id: string; n: number; oldest: string | null }>(app.db, "select space_id, count(*) n, min(at) oldest from shadow_writes where verdict is null and tool in ('remember','supersede') and space_id is not null group by space_id"))
     add(r.space_id, r.n, r.oldest);
-  // Memories whose cited passage changed (docs/v2/cite-anchors.md §4), within the day's allowance. Chosen
+  // Memories whose cited passage changed (docs/v2/context/cite-anchors.md §4), within the day's allowance. Chosen
   // here and named in the run's input, so runs queued together cannot overrun the allowance.
   const cited = new Map<string, string[]>();
   for (const c of citedForReview(app, cfg.citedPerDay - citedToday(app))) {

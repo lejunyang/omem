@@ -27,7 +27,7 @@ const SOON_MS = 24 * 3600_000;
 /**
  * A deadline the assistant settled from what was said (a meeting, a flow's follow-up): the item's due
  * date changes and the change is on its timeline. The owner is told on the item's notice list without a
- * ping (docs/v2/item-maintenance.md “事项通知”); only a deadline moved earlier that is now less than a
+ * ping (docs/v2/context/item-maintenance.md “事项通知”); only a deadline moved earlier that is now less than a
  * day away is put to them, as something to act on.
  */
 export function decidedDeadline(app: App, c: Deadline, runId?: string) {

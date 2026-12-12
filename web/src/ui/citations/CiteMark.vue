@@ -8,7 +8,7 @@ import Skeleton from "../Skeleton.vue";
 
 /**
  * A small mark on a material in a list (a memory, a design, a review finding) whose citations' originals
- * changed or are gone since it was written (docs/v2/cite-anchors.md §5). Its tooltip says how many.
+ * changed or are gone since it was written (docs/v2/context/cite-anchors.md §5). Its tooltip says how many.
  * With `holder`, a click opens a popover listing those citations (`GET /api/cite-anchors?holder=`), each
  * opening the citation drawer at what changed; `openLabel` adds a link in its head that opens the material
  * itself (`open`). Without `holder`, a click is `open`.

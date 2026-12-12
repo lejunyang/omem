@@ -3,7 +3,7 @@ import { promptDialog } from "../../../lib/dialog";
 import { toast } from "../../../store";
 import type { Finding, Profile } from "./findings";
 
-/** Reading 整理结果 and profiles, and marking one wrong (docs/v2/source-findings.md; the shapes are in lib/findings.ts). */
+/** Reading 整理结果 and profiles, and marking one wrong (docs/v2/context/source-findings.md; the shapes are in lib/findings.ts). */
 
 export async function loadFindings(q: { chat?: string; item?: string; source?: string }, opts: { limit?: number; before?: string } = {}) {
   const p = new URLSearchParams();

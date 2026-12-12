@@ -7,7 +7,7 @@ import { getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { attributeFiles, designForWork, type Design } from "./store.ts";
 
 /**
- * Where each decision landed in the code (docs/v2/coding-plan.md §2.4, §6.4 `changes` / `outside`),
+ * Where each decision landed in the code (docs/v2/loops/coding/coding-plan.md §2.4, §6.4 `changes` / `outside`),
  * from what the host has, not what a model says. A delegation: the tasks under each decision (an own
  * or someone else's design: the tasks naming it; a change description: the tasks it lists), their
  * commits and the files and lines those commits touch; the tasks under none are outside the design.

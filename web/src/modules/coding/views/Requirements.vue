@@ -20,7 +20,7 @@ import { fmtTime, relTime, state, toast } from "../../../store";
 import { pageParam } from "../../../lib/route";
 
 /**
- * 编码 → 需求: a space's requirement tree (src/items/requirements.ts, docs/v2/requirements.md): system →
+ * 编码 → 需求: a space's requirement tree (src/items/requirements.ts, docs/v2/context/requirements.md): system →
  * module → page → feature, test points under features. Each node shows its history (corrections and
  * business changes with their reasons), links to other businesses, its state in the latest review, its
  * test results and the delegations done for it (they open under 交办). What an Agent wrote waits here

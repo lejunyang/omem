@@ -1,6 +1,6 @@
 /**
  * Open questions of Wiki pages: what a writer or the checker was not sure of. They are kept here,
- * not in the page — readers see only what holds. docs/v2/wiki-verify.md §5.
+ * not in the page — readers see only what holds. docs/v2/context/wiki-verify.md §5.
  *
  * Status: `open` (nobody has looked yet) → an agent investigates (`wiki-resolve`, or a later writing
  * run of the page) → `resolved` (it found the answer and wrote it into the page) or `needs-owner` (it

@@ -4,7 +4,7 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, now, truncate } from "../../../core/util.ts";
 
 /**
- * The kinds of task the sweep sorts answers into (docs/v2/reply-sweep.md “任务类型”). Data, not code: a
+ * The kinds of task the sweep sorts answers into (docs/v2/loops/reply-sweep.md “任务类型”). Data, not code: a
  * new library has none; the sweep defines one when nothing in the list fits (marked as its own), the owner
  * renames, merges, moves or drops them, and what the owner did is never undone by the sweep. Two levels:
  * a kind can sit under another (报警排查 under 问题排查), and counts roll up to the upper one.

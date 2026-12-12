@@ -22,7 +22,7 @@ import { checkoutManaged, releaseManaged } from "./workspace.ts";
 import { trialTask } from "./trials.ts";
 
 /**
- * The other side of a trial handed to another device (remote.ts, docs/v2/studies.md §6): one of the
+ * The other side of a trial handed to another device (remote.ts, docs/v2/loops/studies.md §6): one of the
  * owner's own devices asks this one to run one trial. Only that, and only for the owner's token —
  * not a command line, not another person's server. This device finds its own checkout of the
  * repository by its remote address, puts the commit the owner's direction was confirmed on into a

@@ -20,7 +20,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 安全 → 操作规则 (docs/v2/command-gate.md): what an agent has to ask about, may not do, or may
+ * 设置 → 安全 → 操作规则 (docs/v2/kernel/command-gate.md): what an agent has to ask about, may not do, or may
  * do and is only recorded. One row per rule in the order they apply (the first that matches decides,
  * none matching lets it through); a row opens into its editor. The list is saved as a whole
  * (PUT /api/security/operation-rules); rules from a pack keep what they match, only their scope and
@@ -65,7 +65,7 @@ const DEFAULTS: Record<Kind, () => Match> = {
   file: () => ({ kind: "file", operations: ["write", "delete"], pathRegex: "" }),
   tool: () => ({ kind: "tool", name: "" }),
 };
-/** Where an HTTP request comes from (`match.source`, docs/v2/command-gate.md); absent: from anywhere. */
+/** Where an HTTP request comes from (`match.source`, docs/v2/kernel/command-gate.md); absent: from anywhere. */
 const SOURCES = [
   { value: "any", label: "任何来源" },
   { value: "agent", label: "Agent 直接发的", hint: "沙箱里的 Agent 进程经出网代理发出的请求" },

@@ -1,5 +1,5 @@
 /**
- * What the person using the page may do, by capability (src/auth/capabilities.ts, docs/v2/multi-user.md
+ * What the person using the page may do, by capability (src/auth/capabilities.ts, docs/v2/kernel/multi-user.md
  * “成员能力”): `caps` are the global ones, `spaceCaps` where each space-scoped one holds ("*" is every
  * space), `ownSpaceCaps` the same for items and runs counting the person's own. The owner can do
  * everything; before `/api/me` arrives the page is the owner's on this machine, as everywhere else.

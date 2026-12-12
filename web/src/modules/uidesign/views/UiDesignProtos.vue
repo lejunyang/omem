@@ -12,7 +12,7 @@ import { CARRIER, PROTO_STATUS, stageCount, STAGES, udPath, udSpaces, type Proto
 import { relTime, state } from "../../../store";
 
 /**
- * 设计 → 原型 (docs/v2/ui-design.md §6): the prototypes of the current space (with its repositories'),
+ * 设计 → 原型 (docs/v2/loops/ui-design.md §6): the prototypes of the current space (with its repositories'),
  * last changed first: where each is, its version and how far toward production; one opened beside the
  * list (`/uidesign/protos/<id>`, UiDesignProto).
  */

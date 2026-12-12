@@ -26,7 +26,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 /**
- * 快速通道 (docs/v2/first-look.md) through the real ACP + MCP path: the first look is the fake agent in
+ * 快速通道 (docs/v2/loops/first-look.md) through the real ACP + MCP path: the first look is the fake agent in
  * FAKE_MODE=first-look (test/fake-acp-agent.ts), handing in with first_look_outcome over the bridge.
  */
 const app = testApp();

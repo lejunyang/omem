@@ -12,7 +12,7 @@ import { bearerToken } from "../identity/http.ts";
 import { trustedLocal } from "../http/origin.ts";
 
 /**
- * Previews over HTTP (docs/v2/preview.md): starting, watching and stopping them, and the raw
+ * Previews over HTTP (docs/v2/loops/coding/preview.md): starting, watching and stopping them, and the raw
  * stream to one of a preview's ports that `omem peer open` pipes a browser connection into.
  * Owner only, like web VS Code: the command is the owner's and the server shows the workspace.
  */

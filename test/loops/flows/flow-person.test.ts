@@ -21,7 +21,7 @@ import { flowBoard } from "../../../src/loops/flows/http.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
 /**
- * Flow stages handed to a named person (docs/v2/team-work.md 5.2, docs/v2/flows.md “谁来承担”):
+ * Flow stages handed to a named person (docs/v2/context/team-work.md 5.2, docs/v2/loops/flows.md “谁来承担”):
  * `by: { person }` waits on them, `gate: { person }` is theirs to let start; the item's owner and 本人
  * can still act for them, and the record says who did.
  */

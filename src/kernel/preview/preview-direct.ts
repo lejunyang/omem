@@ -6,7 +6,7 @@ import { noteDirectPorts } from "../http/origin.ts";
 import { closeServer, listenOn, previewServer } from "./preview-open.ts";
 
 /**
- * Each preview's own port (`preview.ports`, docs/v2/preview.md “给别人看”): for projects whose dev
+ * Each preview's own port (`preview.ports`, docs/v2/loops/coding/preview.md “给别人看”): for projects whose dev
  * server does not take a base path (asset addresses written as `http://localhost:<port>/`, a router
  * base fixed in code, micro-frontends fetching each other by port). A preview whose command does not
  * set OMEM_PREVIEW_BASE gets a port of the range (agents/previews.ts `allocateDirect`); that port serves

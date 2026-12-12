@@ -9,7 +9,7 @@ import { archiveEvidenceFor, homingOverview, sweepHoming } from "../../../../src
 import { sqliteOnly, testApp } from "../../../helpers.ts";
 
 /**
- * The nightly “从个人空间归位” check on a library the size of a real one (docs/v2/archive-routing.md
+ * The nightly “从个人空间归位” check on a library the size of a real one (docs/v2/loops/archive-routing.md
  * §7): 3000 kept personal documents, 12 000 other sources, 3000 items and memories, 1000 pages with
  * 20 000 citations, 60 000 messages. The check must leave the event loop free (no synchronous step
  * longer than a few hundred milliseconds) and finish in reasonable time.

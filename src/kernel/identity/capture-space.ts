@@ -41,7 +41,7 @@ export function ownerCaptureSpaces(app: App, chatIds: string[]): Map<string, str
   );
 }
 /**
- * Where a chat's capture goes. `userId`: whose capture it is (docs/v2/multi-user.md, “采集进哪个空间”):
+ * Where a chat's capture goes. `userId`: whose capture it is (docs/v2/kernel/multi-user.md, “采集进哪个空间”):
  * a binding or an existing copy of the chat counts only in a space that person may capture into
  * (`capture.route`), otherwise their own personal space — someone else's capture of a shared private
  * chat never lands in the owner's personal space.
@@ -77,7 +77,7 @@ export function messageSourceSpaces(app: App, messages: { id?: string; chatId?: 
 /**
  * Someone other than the owner capturing a thing (by origin_key) that already has a copy in a shared
  * space they read: it is not stored again for them; they are recorded as able to see it
- * (source_viewers, docs/v2/multi-user.md “采集前先查”). Returns that copy, or null.
+ * (source_viewers, docs/v2/kernel/multi-user.md “采集前先查”). Returns that copy, or null.
  */
 export function sharedCopyFor(app: App, userId: string, originKey: string, evidence: string) {
   if (userId === OWNER) return null;

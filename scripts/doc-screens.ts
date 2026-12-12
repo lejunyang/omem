@@ -310,7 +310,7 @@ const mem = [
   { kind: "preference", subject: "评审", content: "评审退款相关改动时先看金额精度和尾差处理", sourceRefs: [], folder: "工作习惯" },
 ] as const;
 for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "personal" : "shop", kind: m.kind as never, subject: m.subject, content: m.content, sourceRefs: [...m.sourceRefs], folder: m.folder, createdBy: "agent", ...("asks" in m ? { asks: [...m.asks] } : {}) });
-// ---- citation anchors (docs/v2/cite-anchors.md §5): a memory whose cited code moved, one whose passage changed,
+// ---- citation anchors (docs/v2/context/cite-anchors.md §5): a memory whose cited code moved, one whose passage changed,
 // and a review finding (a record) whose cited passage changed, for the drawer's status line and the lists' marks.
 {
   const shareV1 = ["// 订单优惠按已发货行分摊", "export function share(lines, discount) {", "  const paid = lines.reduce((s, l) => s + l.paid, 0);", "  const parts = lines.map((l) => Math.floor((discount * l.paid) / paid));", "  const rest = discount - parts.reduce((s, p) => s + p, 0);", "  parts[parts.length - 1] += rest;", "  return parts;", "}", "", "export function cents(amount) {", "  if (Math.round(amount * 100) !== amount * 100) throw new Error(\"金额超过两位小数\");", "  return Math.round(amount * 100);", "}"];
@@ -334,7 +334,7 @@ addItemEvent(app, item.id, "note", "交办编码完成第 1 轮，评审要求�
 upsertItem(app, undefined, { spaceId: "shop", kind: "waiting", title: "等小李确认满减券的分摊口径", waitingOn: "小李", priority: 2, sourceRefs: [`src:${chat}#L2-L2`] }, "agent");
 upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "周五和小王对发货状态接口", priority: 2 }, "agent");
 
-// Anchors on an answer and on item timeline entries (docs/v2/cite-anchors.md §15): the replay notes they
+// Anchors on an answer and on item timeline entries (docs/v2/context/cite-anchors.md §15): the replay notes they
 // cite gain two header lines and one changed result afterwards. Seeded only with --serve so the
 // existing shots of the item and the answer stay as they are.
 function seedCiteAnswers() {
@@ -655,7 +655,7 @@ const ticketDir = join(home, "plugins", "ticketsync");
 mkdirSync(ticketDir, { recursive: true });
 writeFileSync(join(ticketDir, "plugin.yaml"), ["id: ticketsync", "name: 示例工单同步", "description: 把示例工单系统里分给你的工单同步成事项。", "icon: inbox", "permissions: { write: true }"].join("\n"));
 writeFileSync(join(ticketDir, "server.mjs"), "export default function register() {}\n");
-// 插件上报 (docs/v2/plugin-telemetry.md): a fictional monitoring plugin that declares runs, tools and errors
+// 插件上报 (docs/v2/kernel/plugin-telemetry.md): a fictional monitoring plugin that declares runs, tools and errors
 // up to the content level, members' runs included; its card shows the grant and the last 24 hours' counts.
 const meterDir = join(home, "plugins", "opsmeter");
 mkdirSync(meterDir, { recursive: true });
@@ -870,7 +870,7 @@ await callTool(journal.ctx, "ask_user", { question: "今天", wait_seconds: 0, f
 await callTool(journal.ctx, "show", { components: [{ type: "chart", title: "这周每天的专注时长", unit: "小时", kind: "bar", labels: ["周一", "周二", "周三", "周四", "周五"], series: [{ name: "计划", values: [5, 5, 4, 5, 4] }, { name: "实际", values: [3.5, 4.5, 2, 4, 3] }] }] });
 journal.done();
 
-// A question with a form and a view under the reply that asked it (docs/v2/interactive-ui.md).
+// A question with a form and a view under the reply that asked it (docs/v2/kernel/interactive-ui.md).
 const rollout = createThread(app, { channel: "web", spaceId: "shop", title: "退款改造怎么上线", userId: "owner" });
 addMessage(app, rollout.id, "user", "退款改造下周上线，比较一下两种上线方式，方案和规则让我一次定完。");
 addMessage(app, rollout.id, "assistant", "按过去两周的退款数据比了一下，灰度影响的订单少得多。方式和三条退款规则请在下面一次定完。", "r_rollout_demo");
@@ -1289,7 +1289,7 @@ setParent(app, exportFix.id, refundLine.id);
 upsertItem(app, exportFix.id, { status: "done" }, "user");
 const qaChat = upsertSource(app, { spaceId: "shop", kind: "chat", uri: "lark:oc_demo_refund_qa", title: "退款改造测试群", text: "[11-18 10:00] 小李: 回放脚本在测试环境跑通了", meta: { chatId: "oc_demo_refund_qa", chatMode: "group" } }).id;
 await addMaterials(app, refundLine.id, [{ kind: "source", ref: qaChat }], "owner");
-// 整理结果与画像 (docs/v2/source-findings.md): what 整理 noted from the two groups' lines, the discussion
+// 整理结果与画像 (docs/v2/context/source-findings.md): what 整理 noted from the two groups' lines, the discussion
 // group's profile and 小王's shared profile under his person card. Seeded only with --serve so the
 // existing shots of the sources, work and personal Wiki pages stay as they are.
 async function seedFindings() {
@@ -1560,7 +1560,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
   }
 }
 
-// ---- Pair · 帮查 (docs/v2/pairing.md): the data page's block, and one answer with the line under it --
+// ---- Pair · 帮查 (docs/v2/loops/pairing.md): the data page's block, and one answer with the line under it --
 // The month's ask runs above are ordinary turns; the partner was switched on twelve days ago and ran
 // beside most of them since. Notes in every state, a few 查完再发 waits, and some rounds without usage.
 let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
@@ -1760,7 +1760,7 @@ let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
   }
 }
 
-// ---- the search log behind 知识用上了没有 (#/insights, docs/v2/learning-loop.md B) ----------------
+// ---- the search log behind 知识用上了没有 (#/insights, docs/v2/loops/learning-loop.md B) ----------------
 // Searches made while answering in the last ten days (recording "started" then): what came back, what
 // was opened and cited; a few pages, memories and a data definition written weeks ago and never found;
 // searches after which nothing was opened, some tied to tasks that went badly. Reuses the month's runs.
@@ -2365,7 +2365,7 @@ let evolutionCompare = "";
   }
   addIgnoreRule(app, "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
 }
-// ---- 个人技能 (shots skills-mine, evolution-share; docs/v2/personal-skills.md): 小林 has 建自己的技能 and three
+// ---- 个人技能 (shots skills-mine, evolution-share; docs/v2/context/personal-skills.md): 小林 has 建自己的技能 and three
 // skills of his own — one with a template under references/, one turned off — used in a few runs; he offered
 // one to the shop space and it waits on 进化; 小吴 proposed a change to the team's weekly-report.
 {
@@ -2522,7 +2522,7 @@ let demoEval = "";
 await attachBrief(app, `今天最要紧的是回小李：上月退款单的回放用哪个月的数据，他排在推送之后等你一句话。已备好：对账单里金额对不上的 3 单查过了，都是满减按整单比例分摊的旧路径（[差异表](#/items/${refundLine.id})）。`);
 await sendToday(app);
 
-// ---- 豆包云端 (docs/v2/external-access.md “豆包按人探测和运行票”, doubao-cloud-backend.md): a round that ran
+// ---- 豆包云端 (docs/v2/kernel/external-access.md “豆包按人探测和运行票”, doubao-cloud-backend.md): a round that ran
 // in the cloud (commands not approved here, its Git exchange kept a commit aside, two documents it made),
 // and probes of the built-in Doubao profile: the owner's confirmed L2 with an L3 result waiting, 小林's L2
 // waiting. Cloud tools are off in the demo, so the level in effect reads 0 with the reason why.

@@ -26,7 +26,7 @@ export {
 export { ruleDispute, askReviewer } from "./loop/disputes.ts";
 
 /**
- * What happens after a coding round of a delegation driven by tasks (docs/v2/coding-loop.md §4):
+ * What happens after a coding round of a delegation driven by tasks (docs/v2/loops/coding/coding-loop.md §4):
  *
  * 1. each finished task that came from a finding goes back to the check that raised it, in that
  *    check's own session, which says fixed / not fixed / broke something / withdrawn — mostly while

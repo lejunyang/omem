@@ -4,7 +4,7 @@ import { findUser, listUsers, OWNER, updateUser } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 
 /**
- * What the owner turns on for the members' assistants (docs/v2/team-work.md 第 1、2 节): one structure in
+ * What the owner turns on for the members' assistants (docs/v2/context/team-work.md 第 1、2 节): one structure in
  * `members.assist`, a default for every member and an override per member. Only the owner changes it.
  *
  * - `routine`, `uses`, `perDay`: the routine work on a member's own lines and whose AI it runs on

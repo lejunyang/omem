@@ -19,7 +19,7 @@ import { ancestorIds, descendantIds, lineLike, MAX_DEPTH, rootOf } from "../tree
 import { childrenOf, flowLite, type Child, type ItemLite, type Line } from "../work/work-http.ts";
 
 /**
- * The work page for someone other than the owner (docs/v2/multi-user.md “成员的线”): the lines they
+ * The work page for someone other than the owner (docs/v2/kernel/multi-user.md “成员的线”): the lines they
  * may read, whole, and their own “等我的”.
  *
  * Which lines: their own (in the spaces where they may read their own items), and the owner's lines in

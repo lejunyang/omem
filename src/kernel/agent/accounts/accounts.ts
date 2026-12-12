@@ -25,7 +25,7 @@ export { isAiMember, isolationStatus, MY_AI_ACCOUNTS, accountBlocked, claimAiLog
 export { clean, checkFailure, cliOf } from "./native.ts";
 
 /**
- * Each omem user's own AI accounts (docs/v2/agent-accounts.md). A member logs in to a backend once
+ * Each omem user's own AI accounts (docs/v2/kernel/agent-accounts.md). A member logs in to a backend once
  * here (device code, QR code, a pasted token, or a login method a plugin brings); their runs on it
  * then start in a sandbox whose HOME is their account folder `<data>/accounts/<user>/home`. Not
  * logged in: the owner's rule for that backend (`agents.accounts`) says whether they borrow the
@@ -256,7 +256,7 @@ export function sendLoginInput(app: App, userId: string, backend: string, text: 
   return { ok: true };
 }
 
-/** What a plugin's method gets for one person (docs/v2/agent-accounts.md §6). */
+/** What a plugin's method gets for one person (docs/v2/kernel/agent-accounts.md §6). */
 function pluginContext(app: App, userId: string, entry: AccountEntry, m: AgentLoginMethod, signal: AbortSignal): AgentLoginContext {
   const provider = SECRET_PROVIDER(entry.id, m.key);
   return {

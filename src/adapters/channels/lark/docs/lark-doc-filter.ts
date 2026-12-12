@@ -8,7 +8,7 @@ import { larkCli } from "../lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
 
 /**
- * Which Feishu documents a person lets omem keep on its own (docs/v2/multi-user.md, “文档采集的范围”):
+ * Which Feishu documents a person lets omem keep on its own (docs/v2/kernel/multi-user.md, “文档采集的范围”):
  * the documents they opened lately (lark-personal.ts captureRecentDocs), the documents those link to
  * or list as child pages, and for the owner the documents linked in captured chats. Each person keeps
  * their own list (`settings.larkDocs`): single documents, a knowledge-base page with everything under

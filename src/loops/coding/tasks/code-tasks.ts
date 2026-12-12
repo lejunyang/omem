@@ -21,7 +21,7 @@ export { type Patch, WORKTREE, workPatches, fileAt } from "./patches.ts";
 export { scheduleRevert, scheduleWorkRevert, revertLabel, revertsCleanly, applyReverts } from "./reverts.ts";
 
 /**
- * A delegation driven by tasks instead of rounds (docs/v2/coding-loop.md): the work is a list of
+ * A delegation driven by tasks instead of rounds (docs/v2/loops/coding/coding-loop.md): the work is a list of
  * tasks (T1, T2…), each with what “done” means, its own commits (`Omem-Task: T3` in the message)
  * and its own verification by the check that raised it. Rounds remain as batches: each coding round
  * takes the tasks still to do, and its checkpoint records the work branch afterwards, so any task

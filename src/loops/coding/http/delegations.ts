@@ -24,7 +24,7 @@ import { readRunFile, type RunFile } from "../../../kernel/agent/run/run-file.ts
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerCodeRoutes(server: FastifyInstance, app: App) {
-  // The delegations an editor opened on `folder` belongs to (the VS Code extension, docs/v2/ide.md).
+  // The delegations an editor opened on `folder` belongs to (the VS Code extension, docs/v2/adapters/ide.md).
   server.get("/api/code-runs/at", async (req) => {
     const { folder } = q(z.object({ folder: z.string().min(1) }), req.query);
     return { runs: codeRunsAt(app, folder, who(req) === OWNER ? null : who(req)) };
@@ -124,7 +124,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     discardCodeRun(app, (req.params as { id: string }).id);
     return { ok: true };
   });
-  // ---- delegations driven by tasks (docs/v2/coding-loop.md; agents/code-tasks.ts, code-loop.ts)
+  // ---- delegations driven by tasks (docs/v2/loops/coding/coding-loop.md; agents/code-tasks.ts, code-loop.ts)
   server.get("/api/runs/:id/tasks", async (req) => {
     const id = (req.params as { id: string }).id;
     const t = await import("../tasks/code-tasks.ts");
@@ -281,7 +281,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     return r;
   });
 
-  // ------------------------------------------------------------------- code review (docs/v2/review.md)
+  // ------------------------------------------------------------------- code review (docs/v2/loops/coding/review.md)
   server.get("/api/review-tiers", async () => {
     const { reviewTiers } = await import("../review/review.ts");
     return { tiers: reviewTiers(app).map(({ id, name, checks }) => ({ id, name, checkCount: checks.length })) };

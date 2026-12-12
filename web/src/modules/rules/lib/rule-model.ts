@@ -2,7 +2,7 @@ import type { Condition } from "../components/RuleConditions.vue";
 import type { FirstLookFields as FirstLook } from "./first-look";
 
 /**
- * Rules: "when this happens, have this done" (docs/v2/rules.md). The owner's words are the rule;
+ * Rules: "when this happens, have this done" (docs/v2/loops/rules.md). The owner's words are the rule;
  * conditions are what the host evaluates, the model writes them and judges what they cannot say.
  */
 export type Reply = "none" | "draft" | "auto";

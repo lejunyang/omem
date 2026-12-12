@@ -7,7 +7,7 @@ import { bearerToken, resolveAuth } from "./http.ts";
 import { can } from "./permissions.ts";
 
 /**
- * Tools for someone's own Agent on their own computer (docs/v2/remote-clients.md): `omem tool --url`
+ * Tools for someone's own Agent on their own computer (docs/v2/app/remote-clients.md): `omem tool --url`
  * and `omem mcp --url` call `/api/tools` and `/mcp` with the person's credential (an API token, or
  * one an authenticator plugin recognizes) instead of a run's token. The tools are those a paired
  * device's Agent gets (agents/peer-agent.ts), cut to what this person may do and read, and every

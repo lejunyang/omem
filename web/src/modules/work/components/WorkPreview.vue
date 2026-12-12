@@ -5,7 +5,7 @@ import { relTime, toast } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
 
 /**
- * “预览” for a coding delegation (docs/v2/preview.md): run a repository's preview command in the
+ * “预览” for a coding delegation (docs/v2/loops/coding/preview.md): run a repository's preview command in the
  * delegation's workspace and open its ports here on the same port numbers. Behind `omem peer open`
  * the local process forwards them; on omem's own machine they are local already.
  */

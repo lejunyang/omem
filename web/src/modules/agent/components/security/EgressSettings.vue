@@ -12,7 +12,7 @@ import Skeleton from "../../../../ui/Skeleton.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 
 /**
- * 设置 → 安全 → 出网代理 (src/agents/egress-run.ts, docs/v2/command-gate.md “出网代理”): members' sandboxed
+ * 设置 → 安全 → 出网代理 (src/agents/egress-run.ts, docs/v2/kernel/command-gate.md “出网代理”): members' sandboxed
  * runs reach the network only through a proxy on this machine, which judges each host by the operation
  * rules (HTTP kind). The owner's: the whole setting is saved at once (`PUT /api/security/egress`), and
  * below it which hosts recent runs reached and what was refused. A server without it (404) shows nothing.

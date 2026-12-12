@@ -1,5 +1,5 @@
 /**
- * The host's headless page snapshot (docs/v2/ui-design.md §8.3): with nobody at a browser (a
+ * The host's headless page snapshot (docs/v2/loops/ui-design.md §8.3): with nobody at a browser (a
  * prototype's version, a review), omem opens a page itself through ai-auto-desktop's headless browser
  * (`aad mcp` → `browser_open`), sets the viewport, runs the page script (probe/collect.ts) over the
  * browser's debugging port and takes a screenshot. The host calls it directly; it is not an agent's

@@ -7,10 +7,10 @@ import { pluginContext } from "./blocks.ts";
 import type { PluginBlock, PluginSlot, PluginSlotContext, PluginSlotPlace } from "../types.ts";
 
 /**
- * Slots (docs/v2/flows.md §8, “界面插槽”): a plugin's display block shown on omem's own pages — the item
+ * Slots (docs/v2/loops/flows.md §8, “界面插槽”): a plugin's display block shown on omem's own pages — the item
  * panel, under a flow stage, the today page — instead of only on the plugin's page. The block says what
  * it shows (`load`, read as the person looking, in the item's space) and how omem draws it (`view`: the
- * display components of docs/v2/interactive-ui.md). Slots are declared by code running inside omem and
+ * display components of docs/v2/kernel/interactive-ui.md). Slots are declared by code running inside omem and
  * go away with it (turned off, trust withdrawn, unloaded). The host never branches on a plugin's name.
  */
 export const SLOT_PLACES: readonly PluginSlotPlace[] = ["item.panel", "flow.stage", "today"];

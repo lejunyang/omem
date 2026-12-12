@@ -7,7 +7,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import { dayKey, fromWallDate } from "../../../lib/time";
 
 /**
- * A question's fields (ask_user `fields`, docs/v2/interactive-ui.md) with omem's own controls.
+ * A question's fields (ask_user `fields`, docs/v2/kernel/interactive-ui.md) with omem's own controls.
  * `values` is filled in place; the server checks it again when the answer is sent.
  */
 const props = defineProps<{ fields: UiField[]; values: Record<string, unknown>; idPrefix: string }>();

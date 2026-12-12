@@ -7,7 +7,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import { state, toast } from "../../../store";
 
 /**
- * “跟进一份技术方案” (docs/v2/coding-plan.md §4.1): someone else's design document, the repositories
+ * “跟进一份技术方案” (docs/v2/loops/coding/coding-plan.md §4.1): someone else's design document, the repositories
  * to check it against, its author and what the owner cares about → `POST /api/designs`, which starts
  * the designer on it; then its page. The document must already be an original (search it here, paste
  * `src:…`, or the link it was saved from).

@@ -6,7 +6,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 快速通道's three settings (docs/v2/first-look.md): look first with a fast model, which probes to run
+ * 快速通道's three settings (docs/v2/loops/first-look.md): look first with a fast model, which probes to run
  * before it, and where its first message goes. On a rule's 交给 Agent action, in a 关注's settings and in
  * a 持续跟进 rule's. `where`: what the deeper run is there (the rule's agent, the 关注's batch) for the one-line help.
  * Emits the whole set on every change; `firstTo` left out means the setting (设置 → 代你回复 → 快速通道).

@@ -7,7 +7,7 @@ import type { TapeFile } from "./tape-files.ts";
 import { redactRecordedJwts } from "../../../adapters/remote/recording/redact.ts";
 
 /**
- * The recording of what a question-answering run called (docs/v2/evals.md “工具录像”): every omem
+ * The recording of what a question-answering run called (docs/v2/loops/evals.md “工具录像”): every omem
  * tool call with its full arguments, and every command that went through the command gate with what
  * it printed. It is written next to the run (`runs/<run>/tape.jsonl`, kept KEEP_DAYS) so that a run
  * collected into the evaluation set later has something to freeze; run_events only keep the end of

@@ -5,7 +5,7 @@ import { relTime } from "../../../store";
 import Markdown from "../../../ui/Markdown.vue";
 
 /**
- * The check before coding (docs/v2/pre-check.md): what the change touches, what went wrong there
+ * The check before coding (docs/v2/loops/coding/pre-check.md): what the change touches, what went wrong there
  * before, what to test again afterwards. The coder planned its tasks with it; the reviews check
  * against it.
  */

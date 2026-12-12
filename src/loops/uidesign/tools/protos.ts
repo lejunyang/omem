@@ -14,7 +14,7 @@ const def = moduleDef("uidesign");
 
 def({
   name: "uidesign_brief",
-  description: "设计助理交简报：把群里一个界面问题问清楚、对照规范后交一次（docs/v2/ui-design.md 第 5 节）。covered=yes 规范覆盖，设计同学收到带“不对，我来看”的知会，你可以按 answer 在群里答；choice 给两到四种做法，设计同学在卡片上选；no 只整理背景，设计同学回复要定的那一点。设计同学是这次运行为谁做的那个人（为成员做的规则里是那位成员），他的选择或回复会回到这个会话，你再回群里。choice 时填 prototype_in（业务仓库的空间 id），宿主在那个仓库里把几种做法并排做成一个原型：做好后卡片换成带预览链接和截图的，这个会话收到一条 [原型] 消息，设计同学选定后原型收敛成那一种。同一件事改了再交，传同样的 title，旧的那张卡片会收回。",
+  description: "设计助理交简报：把群里一个界面问题问清楚、对照规范后交一次（docs/v2/loops/ui-design.md 第 5 节）。covered=yes 规范覆盖，设计同学收到带“不对，我来看”的知会，你可以按 answer 在群里答；choice 给两到四种做法，设计同学在卡片上选；no 只整理背景，设计同学回复要定的那一点。设计同学是这次运行为谁做的那个人（为成员做的规则里是那位成员），他的选择或回复会回到这个会话，你再回群里。choice 时填 prototype_in（业务仓库的空间 id），宿主在那个仓库里把几种做法并排做成一个原型：做好后卡片换成带预览链接和截图的，这个会话收到一条 [原型] 消息，设计同学选定后原型收敛成那一种。同一件事改了再交，传同样的 title，旧的那张卡片会收回。",
   write: true,
   schema: briefArgs,
   handler: async (ctx, a) => {
@@ -32,7 +32,7 @@ def({
   },
 });
 
-// Prototypes in a business repository (docs/v2/ui-design.md §6.1, loops/uidesign/protos/index.ts).
+// Prototypes in a business repository (docs/v2/loops/ui-design.md §6.1, loops/uidesign/protos/index.ts).
 def({
   name: "uidesign_proto_start",
   description: "在业务仓库的真实页面上做一个原型：宿主从主干开分支 proto/<原型 id>，租工作区、用仓库的预览命令带 Mock 起开发服务，交给原型处理者（档案 uidesign-prototyper）去改。仓库空间要先在设置里配好原型约定（uidesign.repoProto），没配时会说缺什么。每交一版，结果和确认卡片回到这个会话。之后的修改要求用 uidesign_proto_continue，进度用 uidesign_proto_status。要比较几种做法时给 options（两到四种）：处理者把它们并排做在一个原型里，用地址参数切，版本消息按做法列出链接和截图；这样的一版不能确认，选定后用 uidesign_proto_continue 让处理者只留那一种。",

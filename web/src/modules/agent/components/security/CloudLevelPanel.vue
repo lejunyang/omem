@@ -6,7 +6,7 @@ import { confirmDialog } from "../../../../lib/dialog";
 import { LEVEL_TEXT, confirmCloudProbe, confirmable, pendingProbe, probeFacts, type CloudLevel, type CloudProbe, type CloudProfileStatus } from "../../lib/security/cloud-tools";
 
 /**
- * One cloud backend's level for one person (docs/v2/external-access.md “豆包按人探测和运行票”): the
+ * One cloud backend's level for one person (docs/v2/kernel/external-access.md “豆包按人探测和运行票”): the
  * level in effect (L0–L3) and the latest probe beside it, with 探测 and 确认. The owner's card uses
  * `/api/cloud-tools` (optionally for someone else, `userId`); a member's account page `/api/me/cloud-tools`.
  * From L2 up the server's `confirmation` is shown word for word before confirming.

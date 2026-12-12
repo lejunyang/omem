@@ -56,7 +56,7 @@ omem 要解决的是人和 Agent 之间的 context。现在的代码能做到这
 ### 1.5 提议和晋升各做各的
 
 - **六张提议表**：`item_update_proposals`、`profile_proposals`、`mock_proposals`、`distill_nominations`、`command_trouble_proposals`、`uidesign_spec_proposals`，各有各的状态和采纳逻辑。
-- **个人技能晋升**是第七套，基于文件（`docs/v2/personal-skills.md`）。
+- **个人技能晋升**是第七套，基于文件（`docs/v2/context/personal-skills.md`）。
 - **约 15 个 `propose_*` 工具**各自对着其中一套；记忆、Wiki 页、口径、材料没有“个人 → 团队”的通路。
 
 ### 1.6 重复度
@@ -85,7 +85,7 @@ omem 要解决的是人和 Agent 之间的 context。现在的代码能做到这
 
 - 不重写，不停下功能开发等重构。
 - 不改表名和已有数据；历史迁移链原样保留。
-- 不把一方模块拆出仓库，不做多租户和组织层级，不做 Wiki 页级权限（`multi-user.md` 的既有决定）。
+- 不把一方模块拆出仓库，不做多租户和组织层级，不做 Wiki 页级权限（`kernel/multi-user.md` 的既有决定）。
 - 不把渠道抽象成各家能力的最小公约数。
 
 ## 3. 分层

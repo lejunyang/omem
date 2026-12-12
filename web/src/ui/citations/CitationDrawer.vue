@@ -37,7 +37,7 @@ const asDocument = computed(() => !!source.value && !raw.value && readsAsDocumen
 // A chat reads as a chat (senders, replies, images), as on its original's page.
 const asChat = computed(() => !!source.value && !raw.value && source.value.source.kind === "chat");
 /**
- * A citation opened from a material (`holder`): where its passage is now (docs/v2/cite-anchors.md §5).
+ * A citation opened from a material (`holder`): where its passage is now (docs/v2/context/cite-anchors.md §5).
  * `purged`: the original is gone from the index altogether, only what was cited is left.
  */
 const cite = ref<CiteView | null>(null);
@@ -177,7 +177,7 @@ const title = computed(() => {
       </header>
       <!-- Text here can be quoted into a run page's question or next fix (Runs.vue). -->
       <div class="body" data-quotable data-lines :data-ask-label="title">
-        <!-- Before the chain below (its own v-if). The citation's passage when the original changed or is gone: what was cited (docs/v2/cite-anchors.md §5). -->
+        <!-- Before the chain below (its own v-if). The citation's passage when the original changed or is gone: what was cited (docs/v2/context/cite-anchors.md §5). -->
         <template v-if="!loading && !error && cite && notice">
           <div class="cite-note" :class="notice.tone" role="status">
             <Icon :name="notice.tone === 'info' ? 'info' : 'alert'" :size="15" />

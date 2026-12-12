@@ -34,7 +34,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ choice: z.number().int().min(0).nullable().optional(), text: z.string().optional(), value: z.record(z.string(), z.unknown()).optional(), approved: z.boolean().optional() }), req.body);
     return answerAsk(app, id, { ...b, by: who(req) });
   });
-  // Views an agent showed under its replies (`show`, docs/v2/interactive-ui.md).
+  // Views an agent showed under its replies (`show`, docs/v2/kernel/interactive-ui.md).
   server.get("/api/ui/views", async (req) => {
     const conversation = (req.query as { conversation?: string }).conversation;
     if (!conversation) throw new HttpError(400, "要给出 conversation");

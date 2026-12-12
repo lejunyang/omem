@@ -19,7 +19,7 @@ export {
 } from "./worktrees.ts";
 
 /**
- * Delegations on a work branch (docs/v2/ide.md “工作分支与工作区”): each repository gets a branch
+ * Delegations on a work branch (docs/v2/adapters/ide.md “工作分支与工作区”): each repository gets a branch
  * the coding Agent commits to, round by round, in a lent workspace. Between rounds the workspace is
  * detached, so the branch can be checked out anywhere (the owner's main directory, to run it); a
  * round on a branch checked out elsewhere commits on a detached HEAD and fast-forwards that
@@ -464,7 +464,7 @@ const SETTLE_AFTER_MS = 3600_000;
 const SETTLE_ASKS = [...ROUND_ASKS, "work-deliver", "code-task", "code-sync"];
 
 /**
- * Work the owner finished elsewhere, settled hourly so it stops waiting on them (docs/v2/coding-work.md):
+ * Work the owner finished elsewhere, settled hourly so it stops waiting on them (docs/v2/loops/coding/coding-work.md):
  * - its branch is on origin with everything it committed, pushed by hand (not by omem's “推送”, which
  *   keeps the work open): it counts as confirmed, and what it left carries on to the next delegation
  *   on the branch, as after a confirm;

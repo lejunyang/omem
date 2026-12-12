@@ -49,7 +49,7 @@ export type Plugin = {
   installed: { source: string; version: string; installedAt: string } | null;
   /** AI backends it declares (docs/v2/plugins.md 声明式 ACP 后端): the command is code, read before trusting. */
   backends?: { id: string; name: string; command: string; args: string[] }[];
-  /** 插件上报 (docs/v2/plugin-telemetry.md): null when it declares none; only the owner gets it. */
+  /** 插件上报 (docs/v2/kernel/plugin-telemetry.md): null when it declares none; only the owner gets it. */
   telemetry?: PluginTelemetryState | null;
   permissions: { telemetry?: TelemetryDeclared; flow?: { signal?: boolean; run?: boolean; gate?: boolean }; tools: { name: string; write: boolean; approval: boolean }[]; writes: boolean; hostTools: string[]; providers: string[]; platforms: string[]; agentLogin?: string[]; credential?: boolean; uses: string[]; services: string[]; space: string | null };
 };

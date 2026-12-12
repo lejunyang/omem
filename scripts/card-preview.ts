@@ -1,5 +1,5 @@
 /**
- * Look at omem's Feishu cards without Feishu (docs/v2/lark-cards.md, “怎么看卡片画出来的样子”):
+ * Look at omem's Feishu cards without Feishu (docs/v2/adapters/lark-cards.md, “怎么看卡片画出来的样子”):
  *   node scripts/card-preview.ts [outDir] [--only=name,name] [--json=card.json ...]
  *   node scripts/card-preview.ts --site [--only=name]   (redraws site/public/screens/lark-card-*.png)
  *
@@ -166,7 +166,7 @@ async function samples(): Promise<Record<string, Card>> {
       { type: "fold", title: "完整检查记录", text: "1. 接口兼容：通过\n2. 开关：通过\n3. 对账：未覆盖\n4. 监控：已加按行退款的告警" },
     ] });
 
-    // 有人找你 (docs/v2/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
+    // 有人找你 (docs/v2/loops/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
     {
       const { persistChatMessages } = await import("../src/adapters/channels/lark/messages/lark-messages.ts");
       const { createRun } = await import("../src/kernel/agent/run/runs.ts");
@@ -210,7 +210,7 @@ async function samples(): Promise<Record<string, Card>> {
         links: await cardLinks(app, decide),
       }), { title: decideTitle });
 
-      // 事项通知 (docs/v2/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
+      // 事项通知 (docs/v2/context/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
       const { itemNotificationCard } = await import("../src/channels/item-notification.ts");
       const item = upsertItem(app, undefined, { title: "退款改造：测试账号加回白名单", sourceRefs: [ref("om_demo1"), ref("om_demo2")] });
       const looked = createRun(app, { kind: "heartbeat", title: "巡检", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() }).id;

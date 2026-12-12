@@ -1,5 +1,5 @@
 /**
- * What a run's artifacts are for the person looking (docs/v2/artifacts.md): screenshots, recordings,
+ * What a run's artifacts are for the person looking (docs/v2/loops/coding/artifacts.md): screenshots, recordings,
  * reports and test results are worth opening; logs, scripts, data exports and intermediate files are
  * kept but folded away. Decided by the artifact's kind and the file's extension only.
  */

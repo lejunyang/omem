@@ -32,7 +32,7 @@ export {
 } from "./results.ts";
 
 /**
- * An evaluation (docs/v2/evals.md): a set of cases answered again under one or more configurations,
+ * An evaluation (docs/v2/loops/evals.md): a set of cases answered again under one or more configurations,
  * side by side.
  *
  * Each arm is a replay arm (agents/replay.ts) with two additions. It reads today's library as of the

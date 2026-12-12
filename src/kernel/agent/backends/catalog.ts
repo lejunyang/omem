@@ -86,7 +86,7 @@ export type CatalogEntry = {
    */
   skills?: { read: string[]; write: string };
   /**
-   * Each omem user can run this backend with an account of their own (docs/v2/agent-accounts.md):
+   * Each omem user can run this backend with an account of their own (docs/v2/kernel/agent-accounts.md):
    * the user's account folder is the HOME of a sandbox the agent starts in (agents/sandbox.ts). Only
    * backends with this field take part; everything that differs between them is written here.
    */
