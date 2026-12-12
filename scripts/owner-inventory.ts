@@ -168,7 +168,7 @@ const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind
   { file: "src/channels/owner-notification-knowledge.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[94, 53]] },
   { file: "src/channels/watch-trial.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[104, 77]] },
   { file: "src/channels/watch-trial.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[94, 18], [192, 32], [195, 98], [309, 48], [375, 26], [397, 20]] },
-  { file: "src/cli-main.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[532, 29]] },
+  { file: "src/kernel/peers/cli/peers.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[261, 31]] },
   { file: "src/core/capture-space.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[50, 50]] },
   { file: "src/core/capture-space.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[58, 18], [83, 18]] },
   { file: "src/core/federation.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[57, 18]] },

@@ -1252,7 +1252,7 @@
         "src/channels/listen.ts": 1,
         "src/channels/notify-read.ts": 1,
         "src/channels/watch-trial.ts": 1,
-        "src/cli-main.ts": 1,
+        "src/kernel/peers/cli/peers.ts": 1,
         "src/core/capture-space.ts": 1,
         "src/core/db.ts": 1,
         "src/core/federation.ts": 2,
@@ -1512,7 +1512,7 @@
     "vacuum": {
       "count": 5,
       "files": {
-        "src/cli-main.ts": 1,
+        "src/app/cli/service.ts": 1,
         "src/core/pull-data.ts": 1,
         "src/core/pull-snapshot.ts": 1,
         "src/core/sql-dialect/index.ts": 1,

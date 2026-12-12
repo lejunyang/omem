@@ -1,0 +1,78 @@
+import { missScoutCommand } from "../../cli-miss-scout.ts";
+import { generateWiki } from "../../wiki/generate.ts";
+import type { Command } from "commander";
+import type { PageBrief } from "../../agents/jobs.ts";
+import { createRun } from "../../agents/runs.ts";
+import { asksBackfillCommand } from "../../cli-asks.ts";
+import { listPages, readPage, syncWiki } from "../../wiki/store.ts";
+import type { CliRuntime } from "./runtime.ts";
+
+export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
+  const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
+  asksBackfillCommand(wiki.command("asks-backfill"), open, runJob);
+  missScoutCommand(wiki.command("miss-scout"), open, runJob);
+  wiki
+    .command("plan <space>")
+    .description("调查空间并规划目录，随后逐页写作")
+    .option("-f, --focus <text>", "重点或用户")
+    .option("--no-write", "只规划不写")
+    .action(async (sp, o) => {
+      const r = await runJob((app) => generateWiki(app, { spaceId: sp, focus: o.focus, autoWrite: o.write }), { stream: false, children: true });
+      console.log((r.output as { summary?: string }).summary ?? "");
+    });
+  wiki
+    .command("write <space> <slug>")
+    .description("写/重写一页")
+    .requiredOption("--title <title>")
+    .requiredOption("-q, --question <text>", "用户问题")
+    .option("--outline <text>", "讲解路线", "")
+    .option("--entry <paths...>", "调查入口")
+    .action(async (sp, slug, o) => {
+      const brief: PageBrief = { slug, title: o.title, kind: "guide", question: o.question, outline: o.outline, entry_points: o.entry ?? [] };
+      const r = await runJob((app) => createRun(app, { kind: "wiki-write", spaceId: sp, title: `写作：${o.title}`, input: { brief } }), { stream: false });
+      console.log((r.output as { summary?: string }).summary ?? "");
+    });
+  wiki
+    .command("lint <space>")
+    .description("检查并修正引用材料已变化的页面")
+    .action(async (sp) => {
+      const r = await runJob((app) => createRun(app, { kind: "wiki-lint", spaceId: sp, title: "检查受影响页面" }), { stream: false });
+      console.log((r.output as { summary?: string }).summary ?? "");
+    });
+  wiki
+    .command("move <space> <from> <to>")
+    .description("移动或改名一页；整个目录写成 cases/ kb/cases/（旧路径的链接会自动指到新位置）")
+    .action(async (sp, from, to) => {
+      const { movePages } = await import("../../wiki/store.ts");
+      const r = movePages(open(), sp, [{ from, to }], { actor: "user" });
+      console.log(`已移动 ${r.moved.length} 页，改了 ${r.linksFixed} 个页面里的链接。`);
+    });
+  wiki
+    .command("organize <space>")
+    .description("把顶层散落、挤在一个目录里的页面整理进合适的目录（wiki-organizer 角色）")
+    .action(async (sp) => {
+      const r = await runJob((app) => createRun(app, { kind: "wiki-organize", spaceId: sp, title: "整理 Wiki 目录" }), { stream: false });
+      console.log((r.output as { summary?: string }).summary ?? "");
+    });
+  wiki
+    .command("export <space> <dir>")
+    .description("把 Wiki 导出成普通 Markdown 目录（页面互链、材料引用改成仓库内相对链接，适合提交到仓库或在 GitHub 上看）")
+    .option("--repo-root <dir>", "引用材料所在的仓库根目录（默认是空间关联的目录）")
+    .action(async (sp, dir, o) => {
+      const { exportWiki } = await import("../../wiki/store.ts");
+      const r = exportWiki(open(), sp, dir, { repoRoot: o.repoRoot });
+      console.log(`已导出 ${r.pages} 页到 ${r.outDir}，${r.links} 处材料引用改成了相对链接。`);
+    });
+  wiki
+    .command("show <space> [slug]")
+    .description("列出页面或打印一页")
+    .action((sp, slug) => {
+      const app = open();
+      syncWiki(app, sp);
+      if (!slug) for (const p of listPages(app, sp)) console.log(`${p.slug.padEnd(32)} ${p.title}${p.staleSources ? `  (${p.staleSources} 个引用材料已变化)` : ""}`);
+      else {
+        const p = readPage(app, sp, slug);
+        console.log(`# ${p.meta.title}\n\n${p.body}`);
+      }
+    });
+}
