@@ -8,7 +8,7 @@ import { isQuotaMessage, outOfQuotaList } from "./capacity.ts";
 import type { QuotaWait } from "./code-recovery.ts";
 import { roundText, workRootOf, workTitle } from "./code-tasks.ts";
 import { isBackendDown, isRetryableAgentError } from "./runner.ts";
-import type { Run } from "./runs.ts";
+import { runUser, type Run } from "./runs.ts";
 import { isAgentRunError } from "./types.ts";
 
 /**
@@ -216,7 +216,9 @@ registerAskHandler(RETRY_HANDLER, async (app, ask, ctx) => {
 }, (app, ask, ctx, by, answer) => {
   if (by !== ask.userId && by !== OWNER) throw new HttpError(403, "只有交办的人能重试");
   if (answer.choice !== 0) return;
-  const r = one<{ status: string }>(app.db, "select status from runs where id = ?", String(ctx.codeRunId));
+  const id = String(ctx.codeRunId);
+  const r = one<{ status: string }>(app.db, "select status from runs where id = ? and kind = 'code'", id);
   if (!r) throw new HttpError(404, "这一轮已经不在了");
+  if (id !== ask.runId || runUser(app, id) !== ask.userId) throw new HttpError(403, "重试卡片与原交办不符");
   if (r.status === "queued" || r.status === "running") throw new HttpError(409, "这一轮还没完全停下，稍等再点");
 });
