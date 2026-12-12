@@ -3,7 +3,9 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { scopeFor } from "../../core/users.ts";
+import { can, canReadRun, requirePerm } from "./permissions.ts";
+import { activeAssignment, runSpaceLimit, runUser } from "./run-subjects.ts";
 import { readPage } from "../../context/wiki/store.ts";
 import { keptHere } from "./visibility.ts";
 
@@ -48,17 +50,27 @@ function webBase(app: App) {
   return app.config.webUrl?.trim().replace(/\/+$/, "") || null;
 }
 
-/** Spaces a share made for this run may copy from: what the run itself could read. */
-export function shareScope(app: App, runId?: string | null): string[] | null {
-  if (!runId) return accessibleSpaces(app, OWNER);
-  const r = one<{ kind: string; input: string; user_id: string | null }>(app.db, "select kind, input, user_id from runs where id = ?", runId);
-  if (!r) return accessibleSpaces(app, OWNER);
-  // A guest answer (someone who is not a user) read only the spaces its run recorded.
-  if (r.kind === "guest") return json<{ spaces?: string[] }>(r.input, {}).spaces ?? [];
-  return accessibleSpaces(app, r.user_id ?? OWNER);
-}
-
 const inScope = (scope: string[] | null, space: string) => scope === null || scope.includes(space);
+const intersect = (scope: string[] | null, limit: string[] | null) => limit === null ? scope : limit.filter(s => inScope(scope, s));
+
+/** A delayed delivery cannot re-use a past delegation or fall back to the initiator. */
+export function citationAccess(app: App, runId: string) {
+  const row = one<{ kind: string; input: string; space_id: string | null; user_id: string | null; beneficiary_id: string | null; identity_id: string | null }>(app.db,
+    "select kind,input,space_id,user_id,beneficiary_id,identity_id from runs where id=?", runId);
+  if (!row) return null;
+  const user = row.user_id ?? runUser(app, runId);
+  const live = activeAssignment(runId);
+  const userId = live?.beneficiaryId ?? user;
+  const reader = live?.identityId ?? user;
+  if ((row.beneficiary_id ?? user) !== userId || (row.identity_id ?? user) !== reader) return null;
+  let scope = runSpaceLimit(app, runId);
+  if (userId !== user) scope = scopeFor(app, userId, scope);
+  // Guest runs and older rows can carry the only copy of their limit in input.
+  const spaces = json<{ spaces?: unknown }>(row.input, {}).spaces;
+  if (Array.isArray(spaces)) scope = intersect(scope, spaces.filter((s): s is string => typeof s === "string"));
+  else if (row.kind === "guest") return null;
+  return { userId, reader, scope, space: row.space_id, grant: live?.grantId };
+}
 
 /** Internal references inside shared text are not followable: keep their words only. */
 export function stripRefs(md: string) {
@@ -158,11 +170,12 @@ function snapshot(app: App, scope: string[] | null, ref: string, runSpace: strin
  * address to link to, or nothing could be shared (missing, or outside what the run could read).
  * The links are known before saving so the caller can number what it shows; `save` writes it.
  */
-export function prepareShare(app: App, input: { refs: ShareRef[]; runId?: string | null; origin?: string; userId?: string }) {
+export function prepareShare(app: App, input: { refs: ShareRef[]; runId: string; origin?: string }) {
   const base = webBase(app);
   if (!base || !input.refs.length) return null;
-  const scope = shareScope(app, input.runId);
-  const runSpace = input.runId ? (one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", input.runId)?.space_id ?? null) : null;
+  const access = citationAccess(app, input.runId);
+  if (!access || !can(app, access.userId, "share.external")) return null;
+  const { userId, space: runSpace, scope, grant } = access;
   const items: ShareItem[] = [];
   const index = new Map<string, number>();
   for (const r of input.refs) {
@@ -180,6 +193,9 @@ export function prepareShare(app: App, input: { refs: ShareRef[]; runId?: string
     link: (ref: string) => (index.has(ref) ? `${url}/${index.get(ref)}` : null),
     /** Write it; `marks` are the numbers the message shows for these refs, `title` its first line. */
     save(marks: Map<string, number> = new Map(), title = "") {
+      const current = citationAccess(app, input.runId);
+      if (!current || current.userId !== userId || current.grant !== grant || !can(app, userId, "share.external") ||
+          (current.scope && (!scope || scope.some(s => !inScope(current.scope, s))))) throw new HttpError(403, "这次分享的权限已变更");
       for (const [ref, i] of index) if (marks.has(ref)) items[i].mark = marks.get(ref);
       const id = newId("sh");
       const days = app.config.shares.expiryDays;
@@ -188,7 +204,7 @@ export function prepareShare(app: App, input: { refs: ShareRef[]; runId?: string
       run(
         app.db,
         "insert into shares(id, token_hash, user_id, run_id, origin, title, items, created_at, expires_at) values(?,?,?,?,?,?,?,?,?)",
-        id, hash(token), input.userId ?? OWNER, input.runId ?? null, input.origin ?? "", title.slice(0, 120), JSON.stringify(items), created, expires,
+        id, hash(token), userId, input.runId, input.origin ?? "", title.slice(0, 120), JSON.stringify(items), created, expires,
       );
       return id;
     },
@@ -208,9 +224,17 @@ const CODE_CONTEXT = 12, CODE_LINES = 240, MAX_EVIDENCE = 120;
  * read (never a restricted source). A citation in the text becomes `#ev-<n>`, the copied item n; one
  * that cannot be copied keeps its words only. A snapshot like any share: no run, no transcript; revocable.
  */
-export async function shareReview(app: App, runId: string, userId = OWNER) {
+export async function shareReview(app: App, runId: string, userId: string, limit: string[] | null = null) {
   const base = webBase(app);
   if (!base) throw new HttpError(400, "omem 没有配置对外网址（设置 → 设备 → 网页地址），分享链接打不开");
+  function allowed(id: string) {
+    requirePerm(app, userId, "share.external");
+    if (!canReadRun(app, userId, id)) throw new HttpError(403, "看不了这次运行");
+    const access = citationAccess(app, id);
+    if (!access || (access.space && !inScope(limit, access.space))) throw new HttpError(403, "本次任务不能分享这次评审");
+    return scopeFor(app, userId, intersect(access.scope, limit));
+  }
+  const rootScope = allowed(runId);
   const r = one<{ id: string; kind: string; title: string; output: string; input: string; finished_at: string | null; created_at: string; space_id: string | null }>(app.db, "select id, kind, title, output, input, finished_at, created_at, space_id from runs where id = ?", runId);
   if (!r || r.kind !== "code") throw new HttpError(404, "没有这次评审");
   const out = json<{ codeChain?: { rounds: string[] }; reviewLead?: { summary?: string } }>(r.output, {});
@@ -224,12 +248,12 @@ export async function shareReview(app: App, runId: string, userId = OWNER) {
     `select severity, title, detail, suggestion, file_path, line, state, merged_into, decision, decision_note, resolution from review_findings where review_id in (${reviews.map(() => "?").join(",")}) and merged_into is null and state in ('open', 'accepted') order by case severity when 'blocker' then 0 when 'major' then 1 when 'minor' then 2 else 3 end, id`, ...reviews.map((x) => x.id));
 
   // ---- evidence: copied once per place, numbered from 1 (0 is the review itself)
-  const scope = accessibleSpaces(app, userId);
+  const scope = last === runId ? rootScope : intersect(rootScope, allowed(last));
   const { readRunFile } = await import("../agent/run/run-file.ts");
   const files = new Map<string, Promise<{ path: string; lines: string[] } | null>>();
   const fileOf = (path: string) => {
     if (!files.has(path)) files.set(path, readRunFile(app, last, { path }, userId).then((f) => {
-      if (f.size > 2 * 1024 * 1024) return null;
+      if (!inScope(scope, f.space) || (f.sourceId && keptHere(app, f.sourceId)) || f.size > 2 * 1024 * 1024) return null;
       const bytes = f.bytes();
       return bytes.subarray(0, 8000).includes(0) ? null : { path: `${f.space}/${f.path}`, lines: bytes.toString("utf8").split(/\r?\n/) };
     }).catch(() => null));
@@ -286,6 +310,8 @@ export async function shareReview(app: App, runId: string, userId = OWNER) {
   const input = json<{ branches?: Record<string, string | { branch: string; base?: string }>; base?: string }>(r.input, {});
   const branches = Object.entries(input.branches ?? {}).map(([repo, b]) => typeof b === "string" ? { repo, branch: b, base: input.base ?? null } : { repo, branch: b.branch, base: b.base ?? input.base ?? null });
   const summary = await linked(lastOut.reviewLead?.summary ?? "");
+  const current = last === runId ? allowed(runId) : intersect(allowed(runId), allowed(last));
+  if (current && (!scope || scope.some(s => !current.includes(s)))) throw new HttpError(403, "这次分享的权限已变更");
   const item: ShareItem = { i: 0, label: r.title, kind: "review", title: r.title, verdict: findings.some((f) => f.decision === "fix") ? "changes-requested" : "approved", summary, branches, findings, at: r.finished_at ?? r.created_at };
   const token = randomBytes(32).toString("base64url");
   const id = newId("sh");
@@ -313,8 +339,8 @@ export function readShare(app: App, token: string) {
 export type ShareSummary = { id: string; runId: string | null; messageId: string | null; origin: string; title: string; labels: string[]; createdAt: string; expiresAt: string | null; revokedAt: string | null; expired: boolean; views: number; viewedAt: string | null };
 type Row = { id: string; run_id: string | null; message_id: string | null; origin: string; title: string; items: string; created_at: string; expires_at: string | null; revoked_at: string | null; views: number; viewed_at: string | null; labels: string | null };
 
-/** The owner's shares, newest first (never the token: it is not kept). */
-export function listShares(app: App, userId = OWNER, limit = 200): ShareSummary[] {
+/** This account's shares, newest first (never the token: it is not kept). */
+export function listShares(app: App, userId: string, limit = 200): ShareSummary[] {
   return all<Row>(app.db, "select *, (select json_group_array(json_extract(j.value, '$.label')) from json_each(shares.items) j) labels from shares where user_id = ? order by created_at desc limit ?", userId, limit).map((r) => ({
     id: r.id,
     runId: r.run_id,
@@ -332,7 +358,7 @@ export function listShares(app: App, userId = OWNER, limit = 200): ShareSummary[
 }
 
 /** Revoke: the link stops working and its copied content is dropped. */
-export function revokeShare(app: App, id: string, userId = OWNER) {
+export function revokeShare(app: App, id: string, userId: string) {
   const r = one<{ id: string }>(app.db, "select id from shares where id = ? and user_id = ?", id, userId);
   if (!r) throw new HttpError(404, "分享不存在");
   run(app.db, "update shares set revoked_at = coalesce(revoked_at, ?), items = '[]' where id = ?", now(), id);

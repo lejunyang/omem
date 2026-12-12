@@ -3,7 +3,8 @@ import { larkActing } from "../../adapters/channels/lark/lark-cli.ts";
 import { all, one, run } from "../../core/db.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { json, webBase } from "../../core/util.ts";
-import { prepareShare, type ShareRef } from "../identity/shares.ts";
+import { citationAccess, prepareShare, type ShareRef } from "../identity/shares.ts";
+import { sourceVisible } from "../identity/visibility.ts";
 
 /**
  * Citations in messages that leave omem (Feishu, Telegram, QQ). Other apps cannot open omem's own
@@ -78,18 +79,39 @@ export function externalUrl(uri: string): string | null {
 /** `message`: the omem message cited (`msg:`), which keeps the Feishu position when lark_messages has no row (the bot's own chats). */
 type LarkTarget = { chat: string; messageId: string | null; message?: string };
 
+/** Apply the run's limits before resolving a direct address or looking up a chat position. */
+function citationFilter(app: App, runId?: string | null) {
+  let access: ReturnType<typeof citationAccess> | undefined;
+  return (ref: string, reader?: string) => {
+    if (!runId) return true;
+    if (access === undefined) access = citationAccess(app, runId);
+    if (!access || (reader && access.reader !== reader)) return false;
+    const { scope, userId } = access;
+    const m = /^(src|msg):([A-Za-z0-9_-]+)/.exec(ref);
+    if (!m) return true;
+    if (m[1] === "src") {
+      const id = canonicalSourceId(app, m[2]);
+      const row = one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
+      return !!row && (!scope || scope.includes(row.space_id)) && sourceVisible(app, userId, id) === true;
+    }
+    const row = one<{ space_id: string }>(app.db, "select c.space_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
+    return !!row && (!scope || scope.includes(row.space_id));
+  };
+}
+
 /** The Feishu message behind a reference, when there is one. */
 function larkTarget(app: App, ref: string): LarkTarget | null {
   let m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L(\d+))?)?$/.exec(ref);
   if (m) {
-    const s = one<{ uri: string }>(app.db, "select uri from sources where id = ?", m[1]);
+    const id = canonicalSourceId(app, m[1]);
+    const s = one<{ uri: string }>(app.db, "select uri from sources where id = ? and deleted_at is null", id);
     const chat = s ? /^lark:(oc_[A-Za-z0-9]+)/.exec(s.uri)?.[1] : null;
     if (!chat) return null;
     if (!m[2]) return { chat, messageId: null };
     // Lines of this copy of the chat (each person may have their own), else the first copy kept on the row.
     const row =
-      one<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line between ? and ? order by line limit 1", m[1], Number(m[2]), Number(m[3] ?? m[2])) ??
-      one<{ message_id: string }>(app.db, "select message_id from lark_messages where source_id = ? and line between ? and ? order by line limit 1", m[1], Number(m[2]), Number(m[3] ?? m[2]));
+      one<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line between ? and ? order by line limit 1", id, Number(m[2]), Number(m[3] ?? m[2])) ??
+      one<{ message_id: string }>(app.db, "select message_id from lark_messages where source_id = ? and line between ? and ? order by line limit 1", id, Number(m[2]), Number(m[3] ?? m[2]));
     return { chat, messageId: row?.message_id ?? null };
   }
   m = /^msg:([A-Za-z0-9_-]+)$/.exec(ref);
@@ -153,17 +175,20 @@ const failedAt = new WeakMap<App, Map<string, number>>();
  * them, or arrived through the bot): one read-only lark-cli call, at most every few minutes when
  * it fails. Without it those citations open the chat instead of the message.
  */
-export async function prefetchLarkPositions(app: App, mds: string[]) {
+export async function prefetchLarkPositions(app: App, mds: string[], runId?: string | null) {
   const reader = larkActing()?.userId ?? "owner";
   if (app.config.lark.capture.mode === "off" || Date.now() - (failedAt.get(app)?.get(reader) ?? 0) < 10 * 60_000) return;
   const ids = new Set<string>();
+  const allowed = citationFilter(app, runId);
   // Cited omem messages by their Feishu id: the bot's own chats have no lark_messages row to hold the position.
   const messages = new Map<string, string>();
   for (const md of mds)
     for (const m of md.matchAll(CITE)) {
       const raw = m[2] ?? m[5];
       if (!raw || !/^(src|msg):/.test(raw)) continue;
-      const t = larkTarget(app, normalize(raw));
+      const ref = normalize(raw);
+      if (!allowed(ref, reader)) continue;
+      const t = larkTarget(app, ref);
       if (t?.messageId && larkPosition(app, t) === null) {
         ids.add(t.messageId);
         if (t.message) messages.set(t.messageId, t.message);
@@ -229,6 +254,7 @@ function originOf(app: App, chatId?: string) {
 
 /** Several pieces of one message (a card's Markdown blocks): numbered together, one share. */
 export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions = {}): string[] {
+  const allowed = citationFilter(app, opts.runId);
   const pieces = mds.map((md) => splitCode(md ?? ""));
   // Pass 1: find citations, decide trailing or inline, and where each goes.
   const perPiece: Entry[][][] = pieces.map((segs) =>
@@ -241,7 +267,7 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
         const raw = m[2] ?? (m[3] !== undefined ? `wiki:${m[3].trim()}` : m[5]);
         const label = m[1] !== undefined ? m[1].trim() || null : m[3] !== undefined ? (m[4] ?? m[3].split(/[:/]/).pop() ?? m[3]).trim() : null;
         const ref = normalize(raw!);
-        const t = target(app, ref, opts.chatId);
+        const t = allowed(ref) ? target(app, ref, opts.chatId) : { url: null, shareable: false };
         out.push({ seg: si, start, end, ref, label, trailing: isTrailing(seg.text, start, end, label, out.at(-1) ?? null), url: t.url, shareable: t.shareable });
       }
       return out;
@@ -291,7 +317,7 @@ export function resolveCitationsSync(app: App, md: string, opts: CiteOptions = {
 
 /** One message's Markdown with its citations made usable outside omem (see the top of this file). */
 export async function resolveCitations(app: App, md: string, opts: CiteOptions = {}): Promise<string> {
-  await prefetchLarkPositions(app, [md]);
+  await prefetchLarkPositions(app, [md], opts.runId);
   return resolveCitationsNow(app, [md], opts)[0];
 }
 
@@ -309,7 +335,7 @@ export async function resolveCardCitations(app: App, card: Record<string, unknow
     }
   };
   collect(card);
-  await prefetchLarkPositions(app, texts);
+  await prefetchLarkPositions(app, texts, opts.runId);
   const done = resolveCitationsNow(app, texts, opts);
   let i = 0;
   const rebuild = (value: unknown): unknown => {
