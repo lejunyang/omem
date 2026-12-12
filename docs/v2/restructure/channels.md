@@ -1048,3 +1048,4 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 7 | 飞书文档是否迁到平台接口 | 第 5 期不迁 / 第 5 期迁 | **不迁**，只加 `sourceImporters` |
 | 8 | Telegram、OneBot 是否各做模块、缺省开 | 做模块缺省开 / 不做模块 | **做模块缺省开**，是否启动仍看各自的 `enabled`，和今天一样 |
 | 9 | 访客模式归属 | 留飞书扩展，经 `guestPolicy` / 现在就做成通用 | **留飞书扩展**。只有飞书有“群里的同事 @ 机器人”的入口 |
+| 10 | 飞书和 Telegram 同开时，会话在 Telegram 上的宿主提问发到哪（3.4 节） | 照旧发飞书：Telegram 对带 `handler` 的提问返回 false / 改发到 Telegram 会话 | **照旧发飞书**。行为不变是默认；只开 Telegram 时这类提问退成文本，场景 A 的 `ask_user` 不带 `handler`，不受影响 |
