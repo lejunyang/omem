@@ -190,15 +190,25 @@ describe("渠道注册表", () => {
     expect(channelOf(app, "fake-reset")).toBeNull();
   });
 
-  it("声明 sendFailed 时中途失败停止分段，没声明时 null 引用仍继续发送", async () => {
+  it("声明 onSendError 时中途失败停止分段，默认异常仍抛出且 null 引用仍继续发送", async () => {
     for (const stop of [false, true]) {
       const { inst } = textChannel(app, `fake-failure-${stop}`, { maxLength: 4 });
       const parts: string[] = [];
-      inst.send = async (_to, text) => { parts.push(text); return null; };
-      if (stop) inst.sendFailed = () => parts.length === 2;
+      const error = new Error("示例发送失败");
+      inst.send = async (_to, text) => { parts.push(text); if (parts.length === 2) throw error; return null; };
+      if (stop) inst.onSendError = vi.fn();
       register(app, inst);
-      expect(await sendTo(app, { channel: inst.id, chatId: "room", kind: "p2p" }, "aaaabbbbcccc")).toBeNull();
-      expect(parts).toEqual(stop ? ["aaaa", "bbbb"] : ["aaaa", "bbbb", "cccc"]);
+      const to: ChatAddress = { channel: inst.id, chatId: "room", kind: "p2p" };
+      const sending = sendTo(app, to, "aaaabbbbcccc");
+      if (stop) {
+        await expect(sending).resolves.toBeNull();
+        expect(inst.onSendError).toHaveBeenCalledWith(error);
+      } else await expect(sending).rejects.toBe(error);
+      expect(parts).toEqual(["aaaa", "bbbb"]);
+      parts.length = 0;
+      inst.send = async (_to, text) => { parts.push(text); return null; };
+      expect(await sendTo(app, to, "aaaabbbbcccc")).toBeNull();
+      expect(parts).toEqual(["aaaa", "bbbb", "cccc"]);
     }
   });
 
@@ -232,6 +242,21 @@ describe("渠道注册表", () => {
     await settle();
     expect(close).toHaveBeenCalledTimes(1);
     expect(channelOf(app, to.channel)).toBeNull();
+  });
+
+  it("插件并发发送时，一条成功消息不会让另一条失败消息继续分段", async () => {
+    const p = { manifest: { id: "fake-concurrent", name: "示例插件" }, channels: [], env: { settings: () => ({}) } } as unknown as LoadedPlugin;
+    const parts: string[] = [];
+    const channel = registerPluginChannel(app, p, {
+      id: "chat", label: "示例渠道", maxLength: 4,
+      send: async (_to, text) => { parts.push(text); if (text === "aaaa") throw new Error("示例发送失败"); },
+    });
+    undos.push(() => channel.stop());
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const to: ChatAddress = { channel: channel.state.id, chatId: "room", kind: "p2p" };
+    await Promise.all([sendTo(app, to, "aaaabbbb"), sendTo(app, to, "恢复")]);
+    expect(parts).toEqual(["aaaa", "恢复"]);
+    expect(channel.state.lastError).toBeNull();
   });
 });
 

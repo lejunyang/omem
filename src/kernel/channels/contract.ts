@@ -63,8 +63,8 @@ export type ChannelInstance = {
    * fallback pass the text as is, like the text channels do today.
    */
   send(to: ChatAddress, markdown: string, meta: SendMeta): Promise<SentRef | null>;
-  /** The last send failed and remaining parts should stop. Left out: send every part, even after a null ref. */
-  sendFailed?(): boolean;
+  /** Handle a send exception and stop remaining parts. Left out: the exception propagates to the caller. */
+  onSendError?(error: unknown): void;
   /** A user's private chat on this instance, or null when it does not know them. */
   direct(userId: string): ChatAddress | null;
 

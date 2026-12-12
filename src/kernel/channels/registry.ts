@@ -36,8 +36,12 @@ async function post(app: App, inst: ChannelInstance, to: ChatAddress, text: stri
   let ref: SentRef | null = null;
   for (const part of chunkMessage(text, inst.maxLength)) {
     if (!live(app, inst)) return null;
-    ref = await inst.send(to, part, meta);
-    if (inst.sendFailed?.()) return null;
+    try { ref = await inst.send(to, part, meta); }
+    catch (e) {
+      if (!inst.onSendError) throw e;
+      inst.onSendError(e);
+      return null;
+    }
   }
   return ref;
 }
