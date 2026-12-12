@@ -555,7 +555,7 @@ export function redactDiffResults<T extends DiffResult>(results:T[]):T[] {
     return typeof value==='string'?redactReportPaths(value):value;
   }));
 }
-const DEFAULT_TESTS=["test/miss-scout.test.ts","test/pending.test.ts","test/rules.test.ts","test/sql-pg-diff-cases.test.ts"];
+const DEFAULT_TESTS=["test/context/wiki/miss-scout.test.ts","test/context/items/pending.test.ts","test/loops/rules/rules.test.ts","test/kernel/db/postgres/sql-pg-diff-cases.test.ts"];
 async function runTests(root:string, directory:string, tests:string[]) {
   const config=join(directory,"vitest.config.mts"),testTmp=join(directory,"test-tmp");mkdirSync(testTmp,{mode:0o700});
   const url=(p:string)=>pathToFileURL(join(root,p)).href;
