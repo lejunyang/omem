@@ -9,7 +9,7 @@ import { addMessage, createThread, threadMessages } from "../../../src/kernel/ag
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { run } from "../../../src/core/db.ts";
 import { addIgnoreRule, listIgnoreRules } from "../../../src/kernel/asks/notify-lessons.ts";
-import { createApiToken, createUser } from "../../../src/core/users.ts";
+import { createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { newId, now } from "../../../src/core/util.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
@@ -59,17 +59,33 @@ describe("进化: one list of what changed how the assistant works", () => {
     expect(() => evolutionDetail(app, "proposal:none")).toThrow("没有这条记录");
 
     // Acting goes through each source's own handling.
-    await expect(actOnEvolution(app, `proposal:${prompt}`, "undo")).rejects.toThrow("不能这样处理");
-    await actOnEvolution(app, of("change:", "go-review").id, "undo");
+    await expect(actOnEvolution(app, `proposal:${prompt}`, "undo", "owner")).rejects.toThrow("不能这样处理");
+    await actOnEvolution(app, of("change:", "go-review").id, "undo", "owner");
     expect(findSkill(app, "go-review")).toBeNull();
-    await actOnEvolution(app, `proposal:${prompt}`, "reject");
-    await actOnEvolution(app, `proposal:${tried}`, "adopt");
+    await actOnEvolution(app, `proposal:${prompt}`, "reject", "owner");
+    await actOnEvolution(app, `proposal:${tried}`, "adopt", "owner");
     expect(findSkill(app, "audit")).toMatchObject({ status: "active" });
-    await actOnEvolution(app, `notify-rule:${rule.id}`, "undo");
+    await actOnEvolution(app, `notify-rule:${rule.id}`, "undo", "owner");
     expect(listIgnoreRules(app)).toHaveLength(0);
     const after = listEvolution(app);
     expect(after.summary).toEqual({ applied: 3, undone: 1, pending: 0 });
     expect(after.entries.find((e) => e.id === `proposal:${prompt}`)).toMatchObject({ state: "rejected", actions: [] });
+  });
+
+  it("隐藏个人空间时，列表、直链和操作都不能读出那次运行的建议", async () => {
+    const userId = createUser(app, { id: "member", name: "成员" }).id;
+    const spaceId = personalSpaceId(userId);
+    const source = createRun(app, { userId, kind: "ask", title: "私人草稿", spaceId, input: { spaces: [spaceId] } });
+    const id = "proposal:" + createProposal(app, { target: "reviewer", kind: "prompt", title: "私人建议",
+      reason: "从个人空间整理", content: { prompt: "检查证据及上下文，先报告阻塞问题。" }, runId: source.id });
+    expect(evolutionDetail(app, id).entry.runs).toEqual([source.id]);
+    await expect(actOnEvolution(app, id, "reject", userId)).rejects.toMatchObject({ status: 403 });
+    app.config.members.ownerSeesPersonal = false;
+    expect(listEvolution(app).entries.map(e => e.id)).not.toContain(id);
+    expect(() => evolutionDetail(app, id)).toThrow("没有这条记录");
+    await expect(actOnEvolution(app, id, "adopt", "owner")).rejects.toMatchObject({ status: 404 });
+    app.config.members.ownerSeesPersonal = true;
+    expect(evolutionDetail(app, id).entry.state).toBe("pending");
   });
 
   it("is the owner's: a member is refused", async () => {
@@ -123,7 +139,7 @@ describe("进化: one list of what changed how the assistant works", () => {
     await callTool(ctx(), "save_skill", { name: "other", description: "别的", body: "别的做法", attach: false });
     expect(listEvolution(app).entries.find((e) => e.object.name === "other")).toMatchObject({ follows: null });
     // Taking the follow-up back leaves the first change in use.
-    await actOnEvolution(app, next.id, "undo");
+    await actOnEvolution(app, next.id, "undo", "owner");
     expect(findSkill(app, "notes")!.body).toBe("按主题记");
     expect(listEvolution(app).entries.find((e) => e.id === next.id)).toMatchObject({ state: "undone", revise: false });
     // What the assistant has no tool for is not offered.

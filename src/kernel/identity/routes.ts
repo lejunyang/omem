@@ -253,7 +253,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // Skill groups and the agents' own skill folders (agents/agent-skills.ts): the owner's machine.
   "PUT /api/skill-groups": "owner", "PUT /api/skill-groups/:id": "owner",
   // 进化 (agents/evolution.ts): what changed how the assistant works, with the owner's 撤回 / 采纳 / 不要.
-  "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner", "POST /api/evolution/:id/:action": "owner",
+  "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner",
+  // The action handler admits only the named reviewers of a shared skill, or the holder of the private feed.
+  "POST /api/evolution/:id/:action": "self",
   // 评测集 (src/evals): the owner's cases, their frozen material, evaluations and the retrieval measure.
   "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": "owner", "POST /api/evals/cases": "owner", "GET /api/evals/cases/preview": "owner", "GET /api/evals/cases/:id": "owner", "GET /api/evals/cases/:id/frozen": "owner",
   "PATCH /api/evals/cases/:id": "owner", "DELETE /api/evals/cases/:id": "owner", "GET /api/evals/runs": "owner", "POST /api/evals/runs": "owner", "GET /api/evals/runs/:id": "owner",

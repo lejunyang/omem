@@ -166,9 +166,10 @@
 | `GET /api/my/skills`、`GET /api/my/skills/:name`、`GET /api/my/skills/:name/file` | 自己 | 列表（带 `limits`、`allowed`）、全文、附带文件 |
 | `PUT /api/my/skills/:name`、`PUT …/status`、`DELETE …` | 自己，要 `skills.own` | 新建和修改、启停、删除 |
 | `POST /api/my/skills/:name/share` | 自己 | 提给团队 |
-| `POST /api/skills/:name/take-back` | 本人 | 团队技能收回成个人的 |
+| `POST /api/skills/:name/take-back` | 本机账号且有 `agents.manage` | 把未挂载的团队技能移到自己的个人目录。仍有不可见的空间在用时也不能移动 |
 | `GET /api/members/:id/skills[/:name]` | 本人 | 看成员的个人技能 |
 | `POST /api/asks/:id/answer` | 仍有权限的原收件人 | 在提议卡采纳或拒绝 |
+| `POST /api/evolution/:id/:action` | 技能分享由仍有权限的原收件人决定，其他记录限本人 | `proposal:<提议编号>` 可采纳或拒绝。不能临时改内容或目标，也不授予进化列表和详情的读取权限 |
 | `POST /api/profile-proposals/:id/apply\|reject` | `agents.manage`，技能分享还须通过提议权限检查 | 采纳（可带改动）、不采纳（可带原因） |
 | `GET /api/skills/personal-stats` | 本人 | 各人的个人技能数和用量、现在成立的提示、提给团队的各状态数 |
 
