@@ -1,0 +1,153 @@
+import { z } from "zod";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { type BranchSync, checkSyncBranch, syncBranchTool } from "../../../agents/code-round-sync.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
+import { codeSpace, space } from "../../../kernel/tools/scope.ts";
+import { findSpace } from "../../../core/spaces.ts";
+import { def } from "../../../kernel/tools/registry.ts";
+import { runUser, getRun } from "../../../agents/runs.ts";
+import { OWNER } from "../../../core/users.ts";
+import { executionSchema, type Execution, validateExecution } from "../../../agents/execution.ts";
+import { policyScope } from "../../../agents/ai-policy.ts";
+import { canReadRun, requirePerm } from "../../../auth/permissions.ts";
+import { fetchBranchAsync, listBranches, git, defaultBaseRef } from "../../../core/git.ts";
+import { branchIndexes } from "../../../agents/worktree-index.ts";
+
+/** Git work before coding (src/agents/code-sync.ts). */
+const branchSyncFields = {
+  pull: z.boolean().optional().describe("先拉取目标分支在 origin 上的新提交（能快进就快进，分叉了按 mode 合并或变基）"),
+  onto: z.string().trim().min(1).max(250).optional().describe("合并或变基到这个分支的最新提交（如 main）；不填则拉取目标分支"),
+  mode: z.enum(["merge", "rebase"]).optional().describe("merge（默认，产生合并提交）或 rebase"),
+  fetch: z.boolean().optional().describe("先从 origin 拉取（默认 true）"),
+  space: z.string().optional().describe("只同步交办中的这个仓库；主编码的多仓库同步须指定仓库"),
+};
+
+export const syncSchema = z.strictObject(branchSyncFields).refine((x) => x.pull !== false || x.onto, "pull=false 时须指定 onto");
+
+export function checkedBranchSync(ctx: ToolContext, repos: string[], request: BranchSync) {
+  if (request.space && !repos.includes(request.space)) throw new HttpError(400, "space 只能指定这次交办里的仓库");
+  const spaces = request.space ? [request.space] : repos;
+  for (const id of spaces) {
+    codeSpace(ctx, id);
+    const root = findSpace(ctx.app, id)?.rootPath;
+    if (!root) throw new HttpError(400, `${id} 没有登记的仓库目录`);
+    checkSyncBranch(root, request.onto);
+  }
+  return spaces;
+}
+
+export function registerSyncBranchTool() {
+  def({
+    name: "sync_branch",
+    description: "主编码 Agent 请宿主拉取、合并或变基此次交办的工作分支，不推送。本人有待同步请求时用 request_id。冲突改完用 continue: true；删文件或二进制冲突需宿主暂存时在 resolved 里列出。解决不了用 abort: true 恢复同步前，不要做依赖这次同步的修改。",
+    write: true,
+    schema: z.strictObject({
+      ...branchSyncFields,
+      request_id: z.string().optional(),
+      continue: z.boolean().optional(),
+      abort: z.boolean().optional(),
+      resolved: z.array(z.string()).max(500).optional(),
+    }).refine(a => {
+      const action = Number(!!a.request_id) + Number(!!a.continue) + Number(!!a.abort);
+      return action <= 1 && (!a.resolved || a.continue) && (action ? a.onto === undefined && a.pull === undefined && a.mode === undefined && a.fetch === undefined : a.pull !== false || !!a.onto);
+    }, "开始同步、执行待同步请求、继续和中止须分开调用"),
+    handler: (ctx, a) => {
+      if (ctx.role !== "coder" || !ctx.runId || runUser(ctx.app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只有本轮主编码可以同步工作分支");
+      return syncBranchTool(ctx.app, ctx.runId, a, id => { codeSpace(ctx, id); });
+    },
+  });
+}
+
+/** The review a delegation's rounds get from now on (code-steer.ts RoundReview). */
+/** The AI per part of a review (review.ts namedReviewAI): a check's name, `review-lead`, or `split`. */
+export const reviewAIsSchema = z.record(z.string(), executionSchema).optional().describe("按评审项指定 AI：键是评审项名（reviewer 功能、review-business 业务、review-arch 架构…，或专项评审的档案名）、review-lead（评审负责人）、split（需求拆分），值同 execution；没写的按评审设置。本人点名某项用哪个模型时用");
+
+export async function reviewAIsOf(ctx: ToolContext, raw: Record<string, Execution> | undefined) {
+  if (!raw || !Object.keys(raw).length) return undefined;
+  if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 发起的评审由它自己做，不能指定这台机器的评审 AI");
+  const { reviewChecks, REVIEW_AI_PARTS } = await import("../../../agents/review.ts");
+  const known = new Set([...reviewChecks(ctx.app).map((c) => c.name), ...REVIEW_AI_PARTS]);
+  const unknown = Object.keys(raw).filter((k) => !known.has(k));
+  if (unknown.length) throw new HttpError(400, `review_executions 里没有这些评审项：${unknown.join("、")}；可选：${[...known].join("、")}`);
+  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, validateExecution(ctx.app, v, ctx.userId, false, policyScope(ctx.app, "review"))!]));
+}
+
+export const roundReviewSchema = {
+  review_tier: z.string().optional().describe("这一轮起用的评审档位（id 或名字，如“轻”）；可以比上一轮轻，本人说“从简 / 只做最简评审”时用最轻的那档"),
+  review_checks: z.array(z.string()).optional().describe("这一轮起只做这些评审项（档案名，如 reviewer 是功能评审）；不传按档位"),
+  split: z.boolean().optional().describe("false：这一轮起不再拆需求（变更点沿用之前的）"),
+  rotate_models: z.boolean().optional().describe("true：之后每轮各评审项换用评审设置里轮换列表中的下一个模型（多轮看到不同的意见）；false：一直用各自档案的模型。不传按档位设置"),
+  review_executions: reviewAIsSchema,
+};
+
+export async function roundReviewOf(ctx: ToolContext, a: { review_tier?: string; review_checks?: string[]; split?: boolean; rotate_models?: boolean; review_executions?: Record<string, Execution> }) {
+  if (a.review_tier === undefined && a.review_checks === undefined && a.split === undefined && a.rotate_models === undefined && !a.review_executions) return undefined;
+  const ais = await reviewAIsOf(ctx, a.review_executions);
+  if (a.rotate_models && !ctx.app.config.review.rotation?.length) throw new HttpError(400, "评审设置里还没有轮换用的模型列表（Agent 页 → 评审 → 档位 → 多轮换模型）");
+  await validateReviewChoice(ctx, a.review_tier, a.review_checks);
+  return { ...(a.review_tier ? { tier: a.review_tier } : {}), ...(a.review_checks ? { checks: a.review_checks } : {}), ...(a.split !== undefined ? { split: a.split } : {}), ...(a.rotate_models !== undefined ? { rotate: a.rotate_models } : {}), ...(ais ? { ais } : {}) };
+}
+
+export async function validateReviewChoice(ctx: ToolContext, tier?: string, checks?: string[]) {
+  const { reviewTiers, reviewChecks } = await import("../../../agents/review.ts");
+  if (tier && !reviewTiers(ctx.app).some((t) => t.id === tier || t.name === tier)) throw new HttpError(400, `没有评审档位 ${tier}；可选：${reviewTiers(ctx.app).map((t) => t.name).join("、")}`);
+  const unknown = (checks ?? []).filter((c) => !reviewChecks(ctx.app).some((x) => x.name === c));
+  if (unknown.length) throw new HttpError(400, `没有评审项 ${unknown.join("、")}；可选：${reviewChecks(ctx.app).map((x) => `${x.name}（${x.label}）`).join("、")}`);
+}
+
+export function registerShareReviewTool() {
+  def({
+    name: "share_review",
+    description: "把一次评审（分支评审或交办的评审）的结论做成只读分享链接，发给 omem 之外的人看（写分支的同事、别的评审人）：链接里是分享那一刻的结论、评审负责人的总结和每个问题（级别、文件和行、说明、建议、本人定的改 / 暂不改 / 不改），没有评审过程和别的材料；不用登录就能打开，本人可以在 设置 → 分享 里撤销。本人要你把评审发给某人看时用；只在本人要求时分享。",
+    write: true,
+    schema: z.object({ run_id: z.string().describe("评审所在的编码交办或分支评审的运行 id") }),
+    handler: async (ctx, a) => {
+      const r = getRun(ctx.app, a.run_id);
+      if (r.spaceId) space(ctx, r.spaceId);
+      const user = ctx.userId ?? OWNER;
+      if (user !== OWNER) {
+        if (!canReadRun(ctx.app, user, r.id)) throw new HttpError(403, "看不了这次运行");
+        requirePerm(ctx.app, user, "share.external");
+      }
+      const { shareReview } = await import("../../../core/shares.ts");
+      const sh = await shareReview(ctx.app, r.id, user);
+      return `分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和本人的决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}本人可以在 设置 → 分享 里撤销。`;
+    },
+  });
+}
+
+export function registerBranchHistoryTools() {
+  def({
+    name: "list_branches",
+    description: "列出代码仓库空间的分支（本地和 origin 上的，按最近提交排序），以及已经建了检索索引的分支。查某个分支上的代码用 search / find_symbol 的 branch 参数。",
+    schema: z.object({ space: z.string(), query: z.string().optional().describe("按名字筛选"), fetch: z.boolean().optional().describe("先从 origin 拉取全部分支（git fetch origin）") }),
+    handler: async (ctx, a) => {
+      const id = space(ctx, a.space);
+      const root = findSpace(ctx.app, id)!.rootPath;
+      if (!root) throw new HttpError(400, `空间 ${id} 没有关联 Git 仓库`);
+      if (a.fetch) await fetchBranchAsync(root, "*");
+      const list = listBranches(root).filter((b) => !a.query || b.name.toLowerCase().includes(a.query.toLowerCase())).slice(0, 60);
+      const indexed = branchIndexes(ctx.app, id);
+      return [
+        `${id} 当前检出：${git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim()}；默认基线：${defaultBaseRef(root) ?? "（无）"}`,
+        ...list.map((b) => `- ${b.name}  ${b.commit.slice(0, 8)}  ${b.at.slice(0, 10)}  ${truncate(b.subject, 80)}`),
+        indexed.length ? `\n已建索引的分支：\n${indexed.map((s) => `- ${s.settings.branch}（空间 ${s.id}，${String(s.settings.commit ?? "").slice(0, 8)}，相对 ${s.settings.baseRef}）`).join("\n")}` : "",
+      ].filter(Boolean).join("\n") || "（没有分支）";
+    },
+  });
+
+  def({
+    name: "code_history",
+    description: "查代码仓库里一些文件的历史：它们实现的需求点、改过它们的交办、在它们上面提过的评审问题、最近的提交。改之前看这里以前出过什么问题，评审时看这次有没有重犯。一次最多 20 个文件；业务空间下有几个仓库时路径写 仓库id/路径。",
+    schema: z.object({
+      space: z.string().describe("代码仓库空间，或挂着仓库的业务空间"),
+      paths: z.array(z.string().min(1).max(500)).min(1).max(20).describe("仓库里的相对路径"),
+      limit: z.number().int().min(1).max(20).optional().describe("每类最多列几条，默认 6"),
+    }),
+    handler: async (ctx, a) => {
+      const id = space(ctx, a.space);
+      const { codeHistory } = await import("../../../agents/code-history.ts");
+      return codeHistory(ctx.app, { space: id, paths: a.paths, spaces: ctx.spaces, limit: a.limit });
+    },
+  });
+}

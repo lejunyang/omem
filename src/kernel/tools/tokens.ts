@@ -1,0 +1,100 @@
+import { randomBytes } from "node:crypto";
+import type { ToolContext } from "./context.ts";
+import { closeDesktopExecutor } from "../../agents/desktop-executor.ts";
+import type { App } from "../../core/app.ts";
+import { sameSecret } from "../../core/util.ts";
+
+// --------------------------------------------------------------- tool tokens
+
+const tokens = new Map<string, Omit<ToolContext, "app">>();
+
+export function issueToolToken(ctx: Omit<ToolContext, "app">) {
+  const token = "ot_" + randomBytes(18).toString("base64url");
+  // A context copied from another token's lookup carries that token; this one is its own.
+  if ("token" in ctx) { const { token: _old, ...rest } = ctx; ctx = rest; }
+  tokens.set(token, ctx);
+  return token;
+}
+
+/** A live agent session keeps its token; each turn points it at the current run. */
+/**
+ * A live session keeps the token it was opened with. `turn`: the token prepared for the turn now using
+ * it: that turn's tool set applies (a handoff turn cannot start rounds, the owner's next message can),
+ * not the set of whichever turn happened to open the session.
+ */
+export function retargetToolToken(token: string, runId: string | null, turn?: string) {
+  const ctx = tokens.get(token);
+  if (!ctx) return;
+  if (ctx.runId !== runId || (turn && turn !== token)) closeDesktopExecutor(token);
+  ctx.runId = runId;
+  const next = turn && turn !== token ? tokens.get(turn) : undefined;
+  if (next) {
+    ctx.browser = next.browser;
+    ctx.browserProfilesRoot = next.browserProfilesRoot;
+    ctx.tools = next.tools;
+    ctx.sourceSpaces = next.sourceSpaces;
+  }
+}
+
+export function trackCommandTurns(token: string) {
+  const ctx = tokens.get(token);
+  if (ctx) ctx.commandTurns = true;
+}
+
+/** A declared command the backend ran itself, outside any of the agent's turns (see `commandTurns`). */
+export const outsideCommandTurn = (ctx: ToolContext) => !!ctx.commandTurns && !ctx.commandTurn;
+
+export function beginCommandTurn(token: string) {
+  const ctx = tokens.get(token);
+  if (!ctx) return;
+  const turn = randomBytes(18).toString("base64url");
+  ctx.commandTurn = turn;
+  return () => { if (ctx.commandTurn === turn) { closeDesktopExecutor(token); delete ctx.commandTurn; } };
+}
+
+const tokenCleanups = new Map<string, Set<() => void>>();
+
+export function onToolTokenRevoked(token: string, close: () => void) {
+  const set = tokenCleanups.get(token) ?? new Set();
+  tokenCleanups.set(token,set);
+  set.add(close);
+  return () => { set.delete(close); if (!set.size) tokenCleanups.delete(token); };
+}
+
+/** Older tokens that stand for a token of this process (an agent that lived through a restart, agents/hosted.ts). */
+const aliases = new Map<string, Set<string>>();
+
+/**
+ * Let `alias` (the token an agent process was launched with before omem restarted) act as `token`
+ * (the one this process prepared for the same turn): the same context, revoked together.
+ */
+export function aliasToolToken(alias: string, token: string) {
+  const ctx = tokens.get(token);
+  if (!ctx || alias === token) return false;
+  tokens.set(alias, ctx);
+  const set = aliases.get(token) ?? new Set<string>();
+  aliases.set(token, set);
+  set.add(alias);
+  return true;
+}
+
+export function revokeToolToken(token: string) {
+  tokens.delete(token);
+  for (const close of tokenCleanups.get(token) ?? []) close();
+  const older = aliases.get(token);
+  aliases.delete(token);
+  for (const alias of older ?? []) revokeToolToken(alias);
+}
+
+/** Tests: a second App in the same process starts without the first one's tokens, as a restarted omem would. */
+export function forgetToolTokensForTests() {
+  tokens.clear();
+  aliases.clear();
+}
+
+export function toolContextForToken(app: App, token: string): ToolContext | null {
+  const ctx = tokens.get(token);
+  if (ctx) return { app, ...ctx, token };
+  if (app.internalToken && sameSecret(token, app.internalToken)) return { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" };
+  return null;
+}

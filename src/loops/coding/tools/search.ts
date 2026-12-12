@@ -1,0 +1,78 @@
+import { z } from "zod";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { space, canRead } from "../../../kernel/tools/scope.ts";
+import { indexBranch, runOverlaySpaces } from "../../../agents/worktree-index.ts";
+import { def } from "../../../kernel/tools/registry.ts";
+import { withOverlays, shadowedFiles } from "../../../search/search.ts";
+import { all } from "../../../core/db.ts";
+import { truncate } from "../../../core/util.ts";
+import { codeVersions } from "../../../sources/code-index.ts";
+import { spacesFor } from "../../../kernel/tools/turn.ts";
+
+/** A repository space and its index of `branch` (created or refreshed), to search the code as it is on that branch. */
+export async function branchSpaces(ctx: ToolContext, requested: string | null | undefined, branch: string) {
+  const repo = space(ctx, requested);
+  const idx = await indexBranch(ctx.app, repo, branch);
+  return { spaces: [repo, idx.space], idx };
+}
+
+/** Overlays searched without naming a branch: only this run's own delegation's or branch review's (docs/v2/code-index.md). */
+export const runOverlays = (ctx: ToolContext) => (ctx.runId ? runOverlaySpaces(ctx.app, ctx.runId).filter((id) => canRead(ctx, id)) : []);
+
+export function registerFindSymbolTool() {
+  def({
+    name: "find_symbol",
+    description:
+      "代码导航：按名称（或 Class.method）找定义，以及谁调用它、它调用了谁。已按导入关系解析到具体定义的列在“已解析”，只能按名称匹配的（可能同名误报）单独列出。",
+    schema: z.object({ name: z.string(), space: z.string().optional(), branch: z.string().optional().describe("看某个分支上的定义（space 填仓库空间）") }),
+    handler: async (ctx, a) => {
+      // Without a branch: the repositories' baselines, plus this run's own delegation (docs/v2/code-index.md).
+      const ov = a.branch ? { spaces: (await branchSpaces(ctx, a.space, a.branch)).spaces, exclude: [] as string[], overlays: [] as string[] } : withOverlays(ctx.app, spacesFor(ctx, a.space), runOverlays(ctx));
+      const sp = ov.spaces;
+      const filter = sp ? `and y.space_id in (${sp.map(() => "?").join(",")})` : ov.exclude.length ? `and y.space_id not in (${ov.exclude.map(() => "?").join(",")})` : "";
+      const filterParams = sp ?? ov.exclude;
+      const shadow = shadowedFiles(ctx.app, sp, ov.overlays);
+      type Def = { id: number; source_id: string; space_id: string; uri: string; qname: string; kind: string; line_start: number; line_end: number; signature: string };
+      // By name and by qualified name as two indexed lookups: `name = ? or qname = ?` in one query
+      // scanned every symbol of the spaces (a code space has a million).
+      const lookup = (column: "name" | "qname") => all<Def>(
+        ctx.app.db,
+        `select y.id, y.source_id, y.space_id, s.uri, y.qname, y.kind, y.line_start, y.line_end, y.signature from symbols y join sources s on s.id = y.source_id where y.${column} = ? ${filter} and s.deleted_at is null order by y.id limit 20`,
+        a.name,
+        ...filterParams,
+      );
+      const seen = new Set<number>();
+      const defs = [...lookup("name"), ...lookup("qname")]
+        .sort((x, y) => x.id - y.id)
+        .filter((d) => !seen.has(d.id) && seen.add(d.id) && !shadow.get(d.space_id)?.has(d.uri))
+        .slice(0, 20);
+      type R = { source_id: string; uri: string; from_qname: string; line: number; kind: string; qualifier: string | null; to_qname: string | null; to_uri: string | null; to_name: string };
+      const sel = `select r.source_id, s.uri, r.from_qname, r.line, r.kind, r.qualifier, r.to_qname, r.to_name, t.uri as to_uri from code_refs r join sources s on s.id = r.source_id left join sources t on t.id = r.to_source_id`;
+      const at = (r: R) => `${r.uri}:${r.line} 在 ${r.from_qname || "(模块顶层)"} 中`;
+      const out = [`定义（${defs.length}）：`, ...defs.map((d) => `- ${d.kind} ${d.qname} @ ${d.uri}:${d.line_start}-${d.line_end} [${d.source_id}]\n  ${truncate(d.signature, 160)}`)];
+      for (const d of defs.slice(0, 5)) {
+        const callers = all<R>(ctx.app.db, `${sel} where r.to_source_id = ? and r.to_qname = ? and r.kind = 'call' and s.deleted_at is null limit 40`, d.source_id, d.qname);
+        const callees = all<R>(ctx.app.db, `${sel} where r.source_id = ? and r.from_qname = ? and r.kind = 'call' order by r.line limit 60`, d.source_id, d.qname);
+        const importers = all<R>(ctx.app.db, `${sel} where r.to_source_id = ? and r.kind = 'import' and s.deleted_at is null limit 30`, d.source_id);
+        out.push(`\n## ${d.qname}（${d.uri}）`);
+        out.push(`被调用（已解析 ${callers.length}）：`, ...callers.map((r) => `- ${at(r)}${r.qualifier ? `（${r.qualifier}.${r.to_name}）` : ""}`));
+        const inner = callees.filter((r) => r.to_qname);
+        const outer = callees.filter((r) => !r.to_qname);
+        out.push(`调用（已解析 ${inner.length}）：`, ...inner.map((r) => `- ${r.to_qname} @ ${r.to_uri}（第 ${r.line} 行）`));
+        if (outer.length) out.push(`调用（外部或未解析）：${outer.map((r) => (r.qualifier ? `${r.qualifier}.` : "") + r.to_name).join(", ")}`);
+        if (importers.length) out.push(`导入此文件的模块：${[...new Set(importers.map((r) => r.uri))].join(", ")}`);
+      }
+      const short = a.name.split(".").pop()!;
+      const loose = all<R>(
+        ctx.app.db,
+        `${sel} where r.to_name = ? and r.kind = 'call' and r.to_qname is null ${filter.replace(/y\./g, "r.")} and s.deleted_at is null limit 40`,
+        short,
+        ...filterParams,
+      );
+      if (loose.length) out.push(`\n仅按名称匹配的调用（未能解析，可能是同名或动态调用，${loose.length}）：`, ...loose.map((r) => `- ${at(r)}${r.qualifier ? `（${r.qualifier}.${r.to_name}）` : ""}`));
+      const versions = codeVersions(ctx.app, defs.map((d) => d.space_id));
+      if (versions.length) out.push(`\n代码来自：\n${versions.join("\n")}`);
+      return out.join("\n");
+    },
+  });
+}
