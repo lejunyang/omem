@@ -71,7 +71,7 @@ export function autoFollowInOrigin(app: App, threadId: string, userId: string) {
 /** Adopt active work once at service start, before its ordinary handoff cards are reconciled. */
 export async function backfillAutoFollow(app: App) {
   const { backfillCodeFollow } = await import("./code-auto-follow.ts");
-  const { backfillStudyFollow } = await import("../studies/auto-follow.ts");
+  const { backfillStudyFollow } = await import("../loops/studies/auto-follow.ts");
   backfillCodeFollow(app);
   await backfillStudyFollow(app);
 }

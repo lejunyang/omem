@@ -1,12 +1,12 @@
-import type { App } from "../core/app.ts";
-import type { AppEvent } from "../core/app.ts";
-import { all, run } from "../core/db.ts";
-import { HttpError, now } from "../core/util.ts";
-import { getItem } from "../items/store.ts";
-import { can } from "../auth/permissions.ts";
-import { canWrite } from "../core/users.ts";
-import { codeWork } from "../agents/code-works.ts";
-import { getRun } from "../agents/runs.ts";
+import type { App } from "../../core/app.ts";
+import type { AppEvent } from "../../core/app.ts";
+import { all, run } from "../../core/db.ts";
+import { HttpError, now } from "../../core/util.ts";
+import { getItem } from "../../items/store.ts";
+import { can } from "../../auth/permissions.ts";
+import { canWrite } from "../../core/users.ts";
+import { codeWork } from "../../agents/code-works.ts";
+import { getRun } from "../../agents/runs.ts";
 import { assertOwner, findings, markFixedByChange, type Finding } from "./store.ts";
 import { studyScope } from "./scope.ts";
 import { queueFindingFix } from "./fix.ts";
@@ -94,7 +94,7 @@ export function attachFixQueue(app: App) {
   if (attached.has(app)) return;
   attached.add(app);
   const tick = async (ids: string[]) => {
-    const { studyOperation } = await import("../flows/engine.ts");
+    const { studyOperation } = await import("../../flows/engine.ts");
     for (const id of ids) {
       try { getItem(app, id); await studyOperation(app, id, () => tickFixQueue(app, id)); }
       catch (e) { console.warn(`[omem] 研究的修改队列推进失败：${(e as Error).message}`); }

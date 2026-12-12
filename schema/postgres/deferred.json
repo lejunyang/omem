@@ -2199,7 +2199,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/studies/scope.ts",
+          "file": "src/loops/studies/scope.ts",
           "line": 20,
           "static": true
         }
@@ -2220,7 +2220,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/studies/store.ts",
+          "file": "src/loops/studies/store.ts",
           "line": 15,
           "static": true
         }
@@ -2231,7 +2231,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/studies/store.ts",
+          "file": "src/loops/studies/store.ts",
           "line": 17,
           "static": true
         }
@@ -2242,12 +2242,12 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/studies/push.ts",
+          "file": "src/loops/studies/push.ts",
           "line": 25,
           "static": true
         },
         {
-          "file": "src/studies/push.ts",
+          "file": "src/loops/studies/push.ts",
           "line": 28,
           "static": true
         }

@@ -1,17 +1,17 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { all, run } from "../src/core/db.ts";
-import { createApiToken, createUser, addMember } from "../src/core/users.ts";
-import { getRun, __testHandlers } from "../src/agents/runs.ts";
-import * as runner from "../src/agents/runner.ts";
-import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { expandTools } from "../src/agents/tool-help.ts";
-import { ownerAction, stopFlow } from "../src/flows/engine.ts";
-import { studyPush, studyPushSchema } from "../src/studies/push.ts";
-import { putScope, studyScope } from "../src/studies/scope.ts";
-import { studyView } from "../src/studies/service.ts";
-import { startServer } from "../src/server/http.ts";
+import { all, run } from "../../../src/core/db.ts";
+import { createApiToken, createUser, addMember } from "../../../src/core/users.ts";
+import { getRun, __testHandlers } from "../../../src/agents/runs.ts";
+import * as runner from "../../../src/agents/runner.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { expandTools } from "../../../src/agents/tool-help.ts";
+import { ownerAction, stopFlow } from "../../../src/flows/engine.ts";
+import { studyPush, studyPushSchema } from "../../../src/loops/studies/push.ts";
+import { putScope, studyScope } from "../../../src/loops/studies/scope.ts";
+import { studyView } from "../../../src/loops/studies/service.ts";
+import { startServer } from "../../../src/server/http.ts";
 import { studyFixture, git } from "./study-fixture.ts";
 
 const fixtures: Awaited<ReturnType<typeof studyFixture>>[] = [];

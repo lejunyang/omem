@@ -26,8 +26,8 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { refreshWork } from "../src/agents/agent-work.ts";
 import { selectDevice, workCommand, workDevices } from "../src/agents/work-device.ts";
-import { PEER_LOST_MS } from "../src/studies/remote.ts";
-import { MAX_EVIDENCE_FILE } from "../src/studies/remote-host.ts";
+import { PEER_LOST_MS } from "../src/loops/studies/remote.ts";
+import { MAX_EVIDENCE_FILE } from "../src/loops/studies/remote-host.ts";
 
 it("remote 起在对方，用对方的库、只读工具和目录；产物、用量、设备进度回本机",async () => {
   const f = await setup(); importText(f.there,"personal",{title:"设备材料",text:"设备材料：项目 A 的检查安排。"});

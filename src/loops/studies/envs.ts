@@ -1,7 +1,7 @@
-import type { App } from "../core/app.ts";
-import { HttpError } from "../core/util.ts";
-import { findPeer } from "../core/peers.ts";
-import type { FlowStage } from "../flows/definitions.ts";
+import type { App } from "../../core/app.ts";
+import { HttpError } from "../../core/util.ts";
+import { findPeer } from "../../core/peers.ts";
+import type { FlowStage } from "../../flows/definitions.ts";
 import { studyScope } from "./scope.ts";
 
 export type StudyEnv = { id: string; name: string; note: string; thirdParty: boolean; ai?: FlowStage["ai"]; peer?: string };
@@ -24,7 +24,7 @@ export function envMaterials(app: App, item: string) {
  * recorded as unable to run, with why).
  */
 export async function checkEnvPeers(app: App, next: StudyEnv[], before: StudyEnv[] = app.config.studies.envs) {
-  const { knownCards } = await import("../core/mesh.ts");
+  const { knownCards } = await import("../../core/mesh.ts");
   for (const e of next) {
     if (!e.peer || before.some((b) => b.id === e.id && b.peer === e.peer)) continue;
     if (!findPeer(app, e.peer)) throw new HttpError(400, `执行环境「${e.name}」的设备 ${e.peer} 没有配对：先在 设置 → 设备 里添加它`);

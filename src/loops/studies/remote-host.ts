@@ -1,22 +1,22 @@
-import { groupPick, policyScope } from "../agents/ai-policy.ts";
-import { hasHostTools } from "../agents/capabilities.ts";
+import { groupPick, policyScope } from "../../agents/ai-policy.ts";
+import { hasHostTools } from "../../agents/capabilities.ts";
 import { existsSync, readFileSync } from "node:fs";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import { HttpError, truncate } from "../core/util.ts";
-import { OWNER } from "../core/users.ts";
-import { nodeId } from "../core/peers.ts";
-import { gitAsync } from "../core/git.ts";
-import { remoteKey } from "../core/repositories.ts";
-import { getSpace, listSpaces, type Space } from "../core/spaces.ts";
-import { roleNames, type RoleName } from "../core/config.ts";
-import { cancelRun, createRun, getRun, registerHandler, setRunOutput, type RunContext, type RunStatus } from "../agents/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../agents/artifacts.ts";
-import { validateExecution } from "../agents/execution.ts";
-import { findAgentSpec, readSkill, skillUsable } from "../agents/specs.ts";
-import { workDirOf } from "../agents/workspaces.ts";
+import type { App } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import { HttpError, truncate } from "../../core/util.ts";
+import { OWNER } from "../../core/users.ts";
+import { nodeId } from "../../core/peers.ts";
+import { gitAsync } from "../../core/git.ts";
+import { remoteKey } from "../../core/repositories.ts";
+import { getSpace, listSpaces, type Space } from "../../core/spaces.ts";
+import { roleNames, type RoleName } from "../../core/config.ts";
+import { cancelRun, createRun, getRun, registerHandler, setRunOutput, type RunContext, type RunStatus } from "../../agents/runs.ts";
+import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../agents/artifacts.ts";
+import { validateExecution } from "../../agents/execution.ts";
+import { findAgentSpec, readSkill, skillUsable } from "../../agents/specs.ts";
+import { workDirOf } from "../../agents/workspaces.ts";
 import { resultSchema, type TrialReport } from "./schema.ts";
 import { checkoutManaged, releaseManaged } from "./workspace.ts";
 import { trialTask } from "./trials.ts";
@@ -210,7 +210,7 @@ async function runPeerTrial(ctx: RunContext) {
         ...notes,
       ],
     }) + skill;
-    const { runRole } = await import("../agents/runner.ts");
+    const { runRole } = await import("../../agents/runner.ts");
     try {
       const result = await runRole(app, {
         role: builtin ? name as RoleName : "assistant", spec: spec?.status === "active" ? spec : undefined, execution, ownAI: !!req.tier && !execution,

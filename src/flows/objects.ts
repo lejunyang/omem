@@ -4,7 +4,7 @@ import { now } from "../core/util.ts";
 import { codeWork, type CodeWorkDetail } from "../agents/code-works.ts";
 import { designFeedback, designForWork, designsOfItem } from "../loops/designs/store.ts";
 import { addItemEvent, type Item } from "../items/store.ts";
-import { continuing } from "../studies/store.ts";
+import { continuing } from "../loops/studies/store.ts";
 import { pluginObjectKind } from "../plugins/objects.ts";
 import { findPluginObject } from "./plugin-objects.ts";
 import { codeRework } from "./code-rework.ts";
