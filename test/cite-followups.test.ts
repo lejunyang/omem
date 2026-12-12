@@ -42,7 +42,7 @@ describe("wiki pages follow their anchors", () => {
     expect(stale("flows/refund")).toBe(1);
     expect(pageContext(app, "shop", "flows/refund").sources[0].stale).toBe(true);
     expect(pagesToCheck(app, "shop", Date.now() + 3_600_000).map((p) => p.slug)).toEqual(["flows/refund"]);
-    const brief = staleBrief(app, `shop/flows/refund`, "src/refund.ts");
+    const brief = staleBrief(app, `shop/flows/refund`, "src/refund.ts", "owner");
     expect(brief).toContain(`src:${id}#L2-L4`);
     expect(brief).toContain("引用时");
     expect(brief).toContain("if (order.paid)");

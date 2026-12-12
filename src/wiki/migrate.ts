@@ -12,8 +12,9 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { commitLibrary } from "../core/git.ts";
-import { json, now } from "../core/util.ts";
-import { createRun, registerHandler } from "../agents/runs.ts";
+import { OWNER } from "../core/users.ts";
+import { HttpError, json, now } from "../core/util.ts";
+import { createRun, registerHandler, runUser } from "../agents/runs.ts";
 import { addQuestions, refsIn } from "./questions.ts";
 import { pageExists, readPage, rewritePageBody } from "./store.ts";
 
@@ -107,9 +108,11 @@ export function migrateUnresolved(app: App, opts: { limit?: number; after?: stri
 }
 
 registerHandler("wiki-migrate", async (ctx) => {
+  const userId = runUser(ctx.app, ctx.run.id);
+  if (userId !== OWNER) throw new HttpError(403, "旧页面迁移只允许实例启动");
   const r = migrateUnresolved(ctx.app);
   // Not done yet: the next batch is its own run (a restart in between goes on from `last`).
-  if (!r.done) createRun(ctx.app, { kind: "wiki-migrate", title: "迁移旧页面的“还没查清”（续）", parentId: ctx.run.parentId ?? ctx.run.id });
+  if (!r.done) createRun(ctx.app, { kind: "wiki-migrate", userId, title: "迁移旧页面的“还没查清”（续）", parentId: ctx.run.parentId ?? ctx.run.id });
   return { quiet: r.moved === 0, summary: `看了 ${r.looked} 页，移出 ${r.moved} 页的“还没查清”；累计 ${r.state.pages} 页、${r.state.questions} 个未决问题${r.done ? "，已全部完成" : ""}`, ...r.state };
 });
 
@@ -121,5 +124,5 @@ export function queueMigration(app: App) {
     saveState(app, { pages: 0, questions: 0, looked: 0, done: true, startedAt: now(), updatedAt: now() });
     return null;
   }
-  return createRun(app, { kind: "wiki-migrate", title: "迁移旧页面的“还没查清”到未决问题" });
+  return createRun(app, { kind: "wiki-migrate", userId: OWNER, title: "迁移旧页面的“还没查清”到未决问题" });
 }
