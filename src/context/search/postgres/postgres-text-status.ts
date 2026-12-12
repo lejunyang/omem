@@ -1,4 +1,4 @@
-import { databaseSelection } from "../../../core/sql-driver/config.ts";
+import { databaseSelection } from "../../../kernel/db/sql-driver/config.ts";
 import type { App } from "../../../core/app.ts";
 import { recordIncident } from "../../../kernel/base/diagnostics/incidents.ts";
 import type { TextRankingSelection } from "./postgres-text-ranking.ts";

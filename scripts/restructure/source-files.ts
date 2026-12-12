@@ -3,6 +3,12 @@ function group(from: string, to: string, ...files: string[]): [string, string][]
 }
 
 export const sourceFiles: Record<string, [string, string][]> = {
+  "db-driver": [
+    ...group("core", "kernel/db", "database.ts", "file-refs.ts", "file-refs-worker.ts", "sql-record.ts", "sql-values.ts", "sqlite-file.ts"),
+    ...group("core/sql-dialect", "kernel/db/sql-dialect",
+      "compat.sql", "index.ts", "lexer.ts", "recursive.ts", "shape.ts", "update-ignore.ts"),
+    ["src/core/sql-driver/", "src/kernel/db/sql-driver/"],
+  ],
   "channel-clients": [
     ...group("auth", "adapters/channels/lark/auth", "lark.ts", "lark-readers-sync.ts", "lark-user.ts"),
     ...group("core", "adapters/channels/lark", "bot-context.ts"),

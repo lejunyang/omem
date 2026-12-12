@@ -2,14 +2,14 @@ import { expect, it } from 'vitest';
 import { readFileSync, existsSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { all, exec, openDb, sqliteFunction, type Db } from '../../../../src/core/db.ts';
-import { encodeValue, compareRows, type ValueRow } from '../../../../src/core/sql-values.ts';
-import { translate } from '../../../../src/core/sql-dialect/index.ts';
+import { encodeValue, compareRows, type ValueRow } from '../../../../src/kernel/db/sql-values.ts';
+import { translate } from '../../../../src/kernel/db/sql-dialect/index.ts';
 import { findPostgres, withPostgres, type PgInstance } from '../../../../scripts/sql-pg-check.ts';
 import { inspectSchema, quoteName, type CheckSchema } from '../../../../scripts/sql-pg-schema.ts';
 import { importSnapshot, parsePgRows, syncDefaultColumns, affectedTables } from '../../../../scripts/sql-pg-diff.ts';
 import { triggerValueComparison, derivedIdentityRows } from '../../../../scripts/sql-pg-trigger-values.ts';
 import { triggerCases } from '../../../fixtures/sql-pg-triggers.fixture.ts';
-import { sqliteErrorKind } from '../../../../src/core/sql-record.ts';
+import { sqliteErrorKind } from '../../../../src/kernel/db/sql-record.ts';
 
 const tools = findPostgres();
 const skip = !tools || process.getuid?.() === 0;

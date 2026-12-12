@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { App } from "../../core/app.ts";
 import { all, dbBackend, one } from "../../core/db.ts";
-import { databaseTarget } from "../../core/database.ts";
+import { databaseTarget } from "../db/database.ts";
 import { OWNER } from "../../core/users.ts";
 import { canReadRun } from "./permissions.ts";
 import { sourceReadable } from "./visibility.ts";
@@ -12,7 +12,7 @@ function ensureFileRefs(app: App) {
   const active = backfills.get(app);
   if (active) return active;
   if (!one(app.db, "select 1 from stored_file_backfill limit 1")) return;
-  const entry = new URL(import.meta.url.endsWith(".ts") ? "../../core/file-refs-worker.ts" : "../../core/file-refs-worker.js", import.meta.url);
+  const entry = new URL(import.meta.url.endsWith(".ts") ? "../db/file-refs-worker.ts" : "../db/file-refs-worker.js", import.meta.url);
   const job = new Promise<void>((resolve, reject) => {
     const worker = new Worker(entry, { workerData: dbBackend(app.db) === "postgres" ? databaseTarget(app) : join(app.home, "omem.db") });
     worker.once("error", reject);

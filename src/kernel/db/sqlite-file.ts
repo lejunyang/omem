@@ -1,4 +1,4 @@
-import { openSqliteFile, sqliteExec, sqliteOne, all, type Db } from "./db.ts";
+import { openSqliteFile, sqliteExec, sqliteOne, all, type Db } from "../../core/db.ts";
 
 /** File inspection uses a separate read-only connection, with no migrations. */
 export function sqliteReadOnlyQuery(path: string, sql: string) {

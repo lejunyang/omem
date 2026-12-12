@@ -1,4 +1,4 @@
-import baseline from "../../../schema/postgres/columns.json" with { type: "json" };
+import baseline from "../../../../schema/postgres/columns.json" with { type: "json" };
 import { REPLACE_MARKER, type TableShape, type Translation } from "../sql-dialect/index.ts";
 import { tokenize, isCode, word, identifier, type Token } from "../sql-dialect/lexer.ts";
 import type { OutputContract } from "./values.ts";

@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { migrations } from "../db.ts";
+import { migrations } from "../../../core/db.ts";
 import type { PostgresDriver } from "./index.ts";
 import { WRITER_LOCK_KEY } from "./index.ts";
-import { modules } from "../../kernel/modules/host.ts";
-import { MODULE_VERSIONS_TABLE } from "../../kernel/modules/migrations.ts";
-export { MODULE_VERSIONS_TABLE } from "../../kernel/modules/migrations.ts";
-import type { TextRanking } from "../../context/search/postgres/postgres-text-ranking.ts";
+import { modules } from "../../modules/host.ts";
+import { MODULE_VERSIONS_TABLE } from "../../modules/migrations.ts";
+export { MODULE_VERSIONS_TABLE } from "../../modules/migrations.ts";
+import type { TextRanking } from "../../../context/search/postgres/postgres-text-ranking.ts";
 
 /**
  * PostgreSQL structure versions. A PostgreSQL database records which SQLite migration count its
@@ -24,13 +24,13 @@ export const requiredVersion = () => migrations.length;
 export const INIT_COMMAND = "omem setup database --init";
 export const MIGRATE_COMMAND = "omem setup database --migrate";
 export const MIGRATION_GENERATOR = "node scripts/sql-pg-migration.ts";
-/** Progress of `omem setup database --import-sqlite` (core/sql-driver/import-sqlite.ts); present only while an import is unfinished. */
+/** Progress of `omem setup database --import-sqlite` (kernel/db/sql-driver/import-sqlite.ts); present only while an import is unfinished. */
 export const IMPORT_PROGRESS_TABLE = "omem_import_progress";
 export const IMPORT_COMMAND = "omem setup database --import-sqlite";
 
-/** Source checkout: <root>/schema/postgres; built package: dist/src/core/sql-driver → <root>/schema/postgres. */
+/** Source checkout: <root>/schema/postgres; built package: dist/src/kernel/db/sql-driver → <root>/schema/postgres. */
 export function schemaDir(): string {
-  for (const url of [new URL("../../../schema/postgres/", import.meta.url), new URL("../../../../schema/postgres/", import.meta.url)]) {
+  for (const url of [new URL("../../../../schema/postgres/", import.meta.url), new URL("../../../../../schema/postgres/", import.meta.url)]) {
     const dir = fileURLToPath(url);
     if (existsSync(join(dir, "baseline.sql"))) return dir;
   }

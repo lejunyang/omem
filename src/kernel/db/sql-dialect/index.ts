@@ -1,12 +1,12 @@
 import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
-import baselineColumns from "../../../schema/postgres/columns.json" with { type: "json" };
+import baselineColumns from "../../../../schema/postgres/columns.json" with { type: "json" };
 import { outputShape } from "./shape.ts";
 import { recursiveTerms } from "./recursive.ts";
 import { updateIgnore } from "./update-ignore.ts";
-import { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext, type Parameter, type Translation, RULES } from "../../kernel/db/sql-dialect/rules.ts";
-import { type Part, lit, nameSql, decode, partsOf, closing, splitArgs, atomStart, atomEnd, expressionRules } from "../../kernel/db/sql-dialect/expressions.ts";
+import { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext, type Parameter, type Translation, RULES } from "./rules.ts";
+import { type Part, lit, nameSql, decode, partsOf, closing, splitArgs, atomStart, atomEnd, expressionRules } from "./expressions.ts";
 
-export { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext, type Parameter, type Rule, type Translation, RULES } from "../../kernel/db/sql-dialect/rules.ts";
+export { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext, type Parameter, type Rule, type Translation, RULES } from "./rules.ts";
 
 export { tokenize } from "./lexer.ts";
 

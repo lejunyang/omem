@@ -3,11 +3,11 @@ import { dirname } from "node:path";
 import { backfillPulledRepositories, PULLED_REPOSITORIES_MIGRATION } from "../kernel/peers/pull-repos.ts";
 import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIGRATION, SITUATION_SPEAKER_MIGRATION, SITUATION_WATCH_MIGRATION } from "../loops/situations/schema.ts";
 import { migrateItemProviders } from "../context/items/provider-schema.ts";
-import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "./file-refs.ts";
+import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "../kernel/db/file-refs.ts";
 import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../kernel/modules/plugins/hooks/hook-schema.ts";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
 import { noteSync, sqlName } from "../kernel/base/diagnostics/loop-monitor.ts";
-import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "./sql-record.ts";
+import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "../kernel/db/sql-record.ts";
 import { migrateModules } from "../kernel/modules/migrations.ts";
 import { v1To25 } from "../kernel/db/migrations/0001-0025.ts";
 import { FILL_WIKI_NODES, v26To65 } from "../kernel/db/migrations/0026-0065.ts";
@@ -64,7 +64,7 @@ export const migrations: readonly string[] = [
  */
 export type Db = DatabaseSync;
 export type DbBackend = "sqlite" | "postgres";
-/** The synchronous facade an external backend provides (core/sql-driver/index.ts). */
+/** The synchronous facade an external backend provides (kernel/db/sql-driver/index.ts). */
 type DriverExecution = {
   stmt(sql: string): SqlStatement; exec(sql: string): void;
   readonly inTx: boolean;
@@ -222,7 +222,7 @@ export function withinTx<T>(db: Db, fn: () => T): T {
 
 export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immediate" } = {}): T {
   const driver = executionDrivers.get(db);
-  // The facade times its own BEGIN (with the writer lock) and COMMIT (core/sql-driver/index.ts `timing`).
+  // The facade times its own BEGIN (with the writer lock) and COMMIT (kernel/db/sql-driver/index.ts `timing`).
   if (driver) return driver.tx(fn, options);
   // Both can hold the main thread: waiting for another process's write lock (busy_timeout, up to
   // 5 s), and the commit's sync to disk. Timed so a stall names them.

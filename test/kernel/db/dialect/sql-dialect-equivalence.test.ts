@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rmSync } from "node:fs";
 import { all, run, type Db } from "../../../../src/core/db.ts";
-import { translate } from "../../../../src/core/sql-dialect/index.ts";
+import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
 import { pgMode, sqliteTestApp, testApp } from "../../../helpers.ts";
 
 type App = ReturnType<typeof testApp>;

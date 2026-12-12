@@ -1,5 +1,5 @@
 import { dbBackend, one } from "../../core/db.ts";
-import { sqliteFreeBytes, sqliteCompact } from "../../core/sqlite-file.ts";
+import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Command } from "commander";

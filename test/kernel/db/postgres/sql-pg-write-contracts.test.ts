@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { findPostgres, withPostgres, type PgInstance } from "../../../../scripts/sql-pg-check.ts";
-import { inspectDriver } from "../../../../src/core/sql-driver/dependencies.ts";
-import { PostgresDriver } from "../../../../src/core/sql-driver/index.ts";
-import { SqlDriverError } from "../../../../src/core/sql-driver/errors.ts";
+import { inspectDriver } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
+import { PostgresDriver } from "../../../../src/kernel/db/sql-driver/index.ts";
+import { SqlDriverError } from "../../../../src/kernel/db/sql-driver/errors.ts";
 import { all, exec, openDb, openSqliteFile, run, sqlDriverDb, type Db, type SqlParams } from "../../../../src/core/db.ts";
-import { translate, type TableShape } from "../../../../src/core/sql-dialect/index.ts";
+import { translate, type TableShape } from "../../../../src/kernel/db/sql-dialect/index.ts";
 
 // Write contracts one and two, and REPLACE, checked as "SQLite and PostgreSQL give the same answer".
 const tools = findPostgres(), installation = process.env.OMEM_SQL_DRIVER_DIR;

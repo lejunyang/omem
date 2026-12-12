@@ -5,8 +5,8 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { PostgresDriver } from "../src/core/sql-driver/index.ts";
-import { translate } from "../src/core/sql-dialect/index.ts";
+import { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
+import { translate } from "../src/kernel/db/sql-dialect/index.ts";
 
 const dir = process.env.OMEM_TEST_PG_DEBUG!;
 mkdirSync(dir, { recursive: true });

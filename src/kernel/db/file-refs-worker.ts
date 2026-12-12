@@ -1,4 +1,4 @@
-import { openSqliteFile, sqliteExec, type Db } from "./db.ts";
+import { openSqliteFile, sqliteExec, type Db } from "../../core/db.ts";
 import { workerData } from "node:worker_threads";
 import { backfillFileRefs } from "./file-refs.ts";
 import { openPostgresDb } from "./sql-driver/open.ts";

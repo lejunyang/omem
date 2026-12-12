@@ -49,7 +49,7 @@ const inventories = new Set([
   "scripts/owner-inventory.ts", "scripts/sql-pg-diff-batches.ts", "scripts/sql-baseline.json",
   "scripts/sql-inventory.ts", "scripts/sql-pg-check.ts", "scripts/sql-pg-known.json",
   "scripts/sql-write-contracts.ts", "scripts/sql-pg-schema.ts", "src/core/sql-record.ts",
-  "test/sql-driver.test.ts", "test/sql-shape.test.ts", "test/sql-pg-check.test.ts",
+  "test/sql-driver.test.ts", "test/sql-driver-dependencies.test.ts", "test/sql-shape.test.ts", "test/sql-pg-check.test.ts",
   "test/sql-pg-diff-write.test.ts", "test/sql-pg-diff.test.ts", "test/sql-pg-round5.test.ts",
   "scripts/structure-baseline.json", "schema/postgres/deferred.json",
   "test/kernel/module-routes.test.ts", "test/omem-cli.test.ts", "test/agent-host.test.ts",
