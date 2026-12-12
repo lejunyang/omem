@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
 import { execScript, runtimeCommand } from "../script.ts";
@@ -151,7 +153,7 @@ async function runOne(app: App, probeName: string, o: Parameters<typeof runProbe
     title: truncate(`预查「${p.name}」${o.title ? `：${o.title}` : ""}`, 80),
     input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, captures: m.captures, matched: m.text ? truncate(m.text, 300) : null },
     parentId: o.parentId ?? null,
-    userId: o.userId ?? OWNER,
+    userId: o.userId ?? (o.parentId ? runUser(app, o.parentId) : hostAccount(app).userId),
   });
   return execute(app, r, p, event, o.signal);
 }
@@ -201,10 +203,11 @@ export function orphanProbe(r: Run) {
 
 /** Try a probe (saved or not yet) on a sample event: what it prints and how long it took. Owner only, checked by the caller. */
 export async function tryProbe(app: App, input: ProbeInput, event: Record<string, unknown>, texts: string[]) {
-  const p = { ...probeInputSchema.parse(input), createdBy: OWNER, createdAt: now(), updatedAt: now() } satisfies Probe;
+  const { userId, spaceId } = hostAccount(app);
+  const p = { ...probeInputSchema.parse(input), createdBy: userId, createdAt: now(), updatedAt: now() } satisfies Probe;
   const m = matchProbe(p, texts);
   if (!m.matched) return { matched: false, captures: {}, ok: false, output: "", stderr: "", exitCode: null, timedOut: false, ms: 0, runId: null };
-  const r = createRun(app, { kind: "probe", spaceId: "personal", title: truncate(`试跑预查「${p.name}」`, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, captures: m.captures, trial: true }, userId: OWNER });
+  const r = createRun(app, { kind: "probe", spaceId, title: truncate(`试跑预查「${p.name}」`, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, captures: m.captures, trial: true }, userId });
   const res = await execute(app, r, p, { ...event, captures: m.captures });
   const out = getRun(app, r.id).output as { stdout?: string; stderr?: string };
   return { matched: true, captures: m.captures, ok: res.ok, output: out.stdout ?? "", stderr: out.stderr ?? "", exitCode: res.exitCode ?? null, timedOut: !!res.timedOut, ms: res.ms, runId: r.id };

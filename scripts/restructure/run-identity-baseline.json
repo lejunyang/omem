@@ -1,8 +1,6 @@
 {
   "missing | askAsGuest | guest": 1,
-  "missing | consider | rule-fire": 1,
   "missing | pollOwnerCommands | lark-command": 1,
   "missing | queueResourceParsing | lark-resource-parse": 1,
-  "missing | runActions | rule-fire": 2,
   "missing | scheduleScout | kb-scout": 1
 }

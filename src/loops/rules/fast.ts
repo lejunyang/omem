@@ -1,5 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
+import { ruleAccount } from "./account.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import { notify } from "../../kernel/asks/notify.ts";
@@ -15,8 +17,19 @@ import type { Condition, Rule, RuleAction, RuleEvent } from "./types.ts";
  */
 export async function pollFastRules(app: App) {
   const { listRules } = await import("./store.ts");
-  const rules = listRules(app, { enabledOnly: true }).filter((r) => r.trigger.event === "message" && r.trigger.fast);
-  if (!rules.length || polling.has(app)) return 0;
+  if (polling.has(app)) return 0;
+  const rules = listRules(app, { enabledOnly: true }).filter(r => {
+    if (r.trigger.event !== "message" || !r.trigger.fast) return false;
+    try {
+      ruleAccount(app, r);
+      return true;
+    } catch (err) {
+      // A stale message wake should not stop unrelated rules from receiving events.
+      if (err instanceof HttpError && err.status === 403) return false;
+      throw err;
+    }
+  });
+  if (!rules.length) return 0;
   polling.add(app);
   try {
     const { fetchMessages, ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
@@ -92,29 +105,33 @@ export function waitMatches(a: Pick<WaitAction, "contains" | "matches">, text: s
  * matching message stamped at or after `since` (the trigger minute less a short look-back, actions.ts) arrives; the newest one wins or time is up; then the actions after the step run with
  * it as `awaited`.
  */
-export async function waitThenAct(app: App, input: { ruleId: string; key: string; event: RuleEvent; wait: WaitAction; actions: RuleAction[]; reason?: string; since: number }, signal?: AbortSignal) {
-  const { listRules } = await import("./store.ts");
-  const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === input.ruleId);
-  if (!rule) return { summary: "规则已停用或删除，没有执行" };
+export async function waitThenAct(app: App, input: { ruleId: string; key: string; event: RuleEvent; wait: WaitAction; actions: RuleAction[]; reason?: string; since: number }, signal?: AbortSignal, waiting?: Run) {
+  const { findRule } = await import("./store.ts");
+  const rule = findRule(app, input.ruleId);
+  if (!rule?.enabled) return { summary: "规则已停用或删除，没有执行" };
+  const { userId } = ruleAccount(app, rule, waiting);
   const { fetchMessages, ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
   const owner = await ownerOpenId();
   // The wait runs from the trigger, not from the look-back start.
   const until = Math.max(Date.parse(input.event.at) || 0, input.since) + input.wait.minutes * 60_000;
   const name = input.wait.name || input.wait.chatId;
   while (!signal?.aborted) {
+    const current = findRule(app, input.ruleId);
+    if (!current?.enabled) return { summary: "规则已停用或删除，没有执行" };
+    ruleAccount(app, current, waiting);
     const got = (await fetchMessages(["+chat-messages-list", "--chat-id", input.wait.chatId, "--order", "asc"], input.since - 1000, Date.now() + 1000, { pages: 1 }).catch(() => [] as LarkMessage[]))
       .filter((m) => m.msg_type !== "system" && m.sender?.id !== owner && timeMs(m.create_time) >= input.since && waitMatches(input.wait, messageText(m)))
       .sort((x, y) => timeMs(y.create_time) - timeMs(x.create_time))[0];
     if (got) {
       const awaited = { chatId: input.wait.chatId, chatName: name, id: got.message_id, text: messageText(got), sender: got.sender?.name ?? "?", at: new Date(timeMs(got.create_time)).toISOString() };
       const { fireAfterWait } = await import("./engine.ts");
-      return fireAfterWait(app, rule.id, input.key, { ...input.event, awaited }, { actions: input.actions, reason: input.reason });
+      return fireAfterWait(app, rule.id, input.key, { ...input.event, awaited }, { actions: input.actions, reason: input.reason }, waiting);
     }
     if (Date.now() >= until) break;
     await new Promise((r) => setTimeout(r, Math.min(10_000, Math.max(1000, until - Date.now()))));
   }
   if (signal?.aborted) throw new HttpError(499, "CANCELLED");
-  if (input.wait.onTimeout === "notify") notify(app, { title: `规则「${rule.name}」`, body: `等了 ${input.wait.minutes} 分钟，「${name}」没有新的${input.wait.contains ? `含“${input.wait.contains}”的` : ""}消息，后面的动作没有做。`, link: `#/rules?id=${rule.id}` });
+  if (input.wait.onTimeout === "notify") notify(app, { userId, title: `规则「${rule.name}」`, body: `等了 ${input.wait.minutes} 分钟，「${name}」没有新的${input.wait.contains ? `含“${input.wait.contains}”的` : ""}消息，后面的动作没有做。`, link: `#/rules?id=${rule.id}` });
   return { summary: `${input.wait.minutes} 分钟内「${name}」没有符合的新消息，后面的动作没有做` };
 }
 
