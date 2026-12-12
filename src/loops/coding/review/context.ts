@@ -13,7 +13,7 @@ import { runRole, resolveRunProfile, type Actor } from "../../../kernel/agent/ru
 import { reviewProfileAllowed } from "../../../kernel/agent/backends/models.ts";
 import { backendEligibilityReason, workRepos } from "../../../kernel/agent/backends/backend-eligibility.ts";
 import { reviewerFor } from "../../../kernel/agent/backends/families.ts";
-import { cachedProbe, effortsFor } from "../../improve/probe.ts";
+import { userProbe, effortsFor } from "../../improve/probe.ts";
 import { backendAvailable } from "../../../kernel/agent/backends/availability.ts";
 import { excluded, downReason } from "../../../kernel/agent/backends/capacity.ts";
 import { quotaAvoid } from "../../../kernel/agent/accounts/quota.ts";
@@ -283,21 +283,22 @@ export type TaskReviewOptions = {
 /** Only replaces a check's own AI. Rotation and owner choices are resolved by the caller first. */
 export function crossFamilyExecution(app: App, codeRunId: string, actor: Actor): Execution | undefined {
   if ((app.config.review.crossFamily ?? "prefer") === "off") return undefined;
-  const own = resolveRunProfile(app, { actor });
+  const userId = runUser(app, codeRunId);
+  const own = resolveRunProfile(app, { userId, actor });
   const profiles = allProfiles(app.config);
   const scope = policyScope(app, "review", undefined, "spec" in actor ? actor.spec : undefined);
   const repositoryCount = workRepos(app, codeRunId).length;
   const others = !app.config.agents.routing.automatic ? [] : [...(app.config.review.rotation ?? []), ...groupItems(app, "candidates")].flatMap((c) => {
     const p = profiles.find((p) => p.id === c.profile);
-    if (!p || !backendAvailable(p, app.home, app, runUser(app, codeRunId))) return [];
+    if (!p || !backendAvailable(p, app.home, app, userId)) return [];
     const model = c.model || p.model;
     const wanted = c.effort || (model === p.model ? p.effort : undefined);
     // A level the model's detected list leaves out (or a model detected with none) would refuse the run: its default instead.
-    const probe = cachedProbe(app, p.id), levels = model ? effortsFor(probe, model) : [];
+    const probe = userProbe(app, userId, p.id), levels = model ? effortsFor(probe, model) : [];
     const listed = !!model && !!probe?.effortsByModel && Object.hasOwn(probe.effortsByModel, model);
     const effort = wanted && (levels.length ? levels.includes(wanted) : !listed) ? wanted : undefined;
     const resolved = { ...p, model, effort };
-    if (backendEligibilityReason(app, resolved, { classId: "review", userId: runUser(app, codeRunId), repositoryCount }) || policyReason(scope, resolved) || !reviewProfileAllowed(resolved, app.config.review.excludedModels) || excluded(app, resolved) || downReason(app, resolved) || quotaAvoid(app, resolved)) return [];
+    if (backendEligibilityReason(app, resolved, { classId: "review", userId, repositoryCount }) || policyReason(scope, resolved) || !reviewProfileAllowed(resolved, app.config.review.excludedModels) || excluded(app, resolved) || downReason(app, resolved) || quotaAvoid(app, resolved)) return [];
     return [{ profile: p.id, model, effort }];
   });
   const { pick } = reviewerFor(coderAI(app, codeRunId), { profile: own.id, model: own.model }, others);

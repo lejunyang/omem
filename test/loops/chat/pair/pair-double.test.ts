@@ -151,8 +151,8 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     try {
       const probe = await probeCloud(app, cloud.id, async (_app, _profile, req) => ({
         text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "test", stopReason: "end_turn",
-      }));
-      confirmProbe(app, cloud.id, probe.id);
+      }), "owner");
+      confirmProbe(app, cloud.id, probe.id, "owner");
       app.config.pairing.double.ai = { profile: cloud.id, model: cloud.model, effort: cloud.effort };
       const r = await begin("cloud-effort-unavailable");
       const result = await waitForRun(app, r.runId!);

@@ -86,7 +86,7 @@ describe("choosing the AI before a run", () => {
       app.config.agents.routing.candidates = [{ profile: cloud.id, when: "写作" }];
       const scope = policyScope(app, undefined, undefined, { class: why.startsWith("class") ? "agents" : "chat" });
       const records: ChoiceRecord[] = [];
-      expect(await chooseAI(app, { scope, current, scene: "tasks", who: "assistant", task: "任务",
+      expect(await chooseAI(app, { userId: "owner", scope, current, scene: "tasks", who: "assistant", task: "任务",
         accepts: why.includes("tools") ? p => p.id !== cloud.id : undefined,
         onRecord: r => records.push(r),
       })).toBeNull();
@@ -111,7 +111,7 @@ describe("choosing the AI before a run", () => {
       app.config.agents.routing.candidates = [{ profile: local.id, when: "任务" }];
       const bodies = withDecision(app, () => ({ answers: [{ type: "choice", name: "q", choice: "c1", probabilities: [] }] }));
       const records: ChoiceRecord[] = [];
-      const result = await chooseAI(app, { scope: policyScope(app, undefined, undefined, { class: "agents" }), current, scene: "tasks", who: "assistant", task: "任务",
+      const result = await chooseAI(app, { userId: "owner", scope: policyScope(app, undefined, undefined, { class: "agents" }), current, scene: "tasks", who: "assistant", task: "任务",
         accepts: p => p.id === local.id, onRecord: r => records.push(r),
       });
       expect(result?.order.map(p => p.id)).toEqual([local.id]);

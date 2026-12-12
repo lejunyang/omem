@@ -23,8 +23,8 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
   const probe = await probeCloud(app, profile.id, async (_app, _p, req) => {
     const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
     return { text: fakeCloudReceipt(app, nonce, mode), agent: "test", stopReason: "end_turn" };
-  });
-  confirmProbe(app, profile.id, probe.id);
+  }, "owner");
+  confirmProbe(app, profile.id, probe.id, "owner");
   createSpace(app, { id: "team", name: "项目 A" });
   createUser(app, { id: "reader", name: "用户" });
   addMember(app, "team", "reader", "reader");

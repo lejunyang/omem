@@ -5,7 +5,7 @@ import { listMcpServers, saveMcpServer, deleteMcpServer } from "../../kernel/age
 import { testMcpServer } from "../../kernel/agent/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { profileDetail, canReadProfileDetails } from "../../context/profiles/profiles.ts";
-import { cachedProbe, cachedProbeViews } from "../../loops/improve/probe.ts";
+import { cachedProbe, cachedProbeViews, userProbe } from "../../loops/improve/probe.ts";
 import { applyProposal, attachSkills, profileExists, rejectProposal } from "../../kernel/proposals/proposals.ts";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -67,14 +67,15 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     return canReadProfileDetails(who(req)) ? roles : roles.map(({ name, description, group }) => ({ name, description, group }));
   });
   // What a profile form offers: backends, omem tools (and which write), the default tool set of a spec.
-  server.get("/api/profile-options", async () => {
-    const profiles = listAgentProfiles(app);
+  server.get("/api/profile-options", async (req) => {
+    const userId = who(req);
+    const profiles = listAgentProfiles(app, userId);
     return {
       // The cached probe rides along so the form need not ask again (probe once, or "重新检测").
-      backends: profiles.filter(p => p.pluginBackend?.available !== false).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: cachedProbe(app, p.id) })),
+      backends: profiles.filter(p => p.pluginBackend?.available !== false).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: userProbe(app, userId, p.id) })),
       unavailableBackends: profiles.filter(p => p.pluginBackend?.available === false).map(({id,name,pluginBackend}) => ({id,name,pluginBackend})),
       globalDefaultBackend: app.config.agents.default || profiles.find((p) => p.installed)?.id || "",
-      defaultBackend: (() => { try { return profileFor(app, "assistant").id; } catch { return ""; } })(),
+      defaultBackend: (() => { try { return profileFor(app, "assistant", userId).id; } catch { return ""; } })(),
       tools: toolList().map((t) => ({ name: t.name, description: t.description.split(/[。\n]/)[0], write: !!t.write, roleOnly: ROLE_TOOLS.includes(t.name) })),
       // The groups a profile's `tools` may name (`group:<id>`); a whole group never brings the roleOnly ones (tool-help.ts expandTools).
       toolGroups: TOOL_GROUPS.map((g) => ({ id: g.id, label: g.label, tools: g.tools })),
@@ -95,7 +96,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const name = (req.params as { name: string }).name;
     if (!isBuiltinRole(name)) throw new HttpError(400, "未知内置角色");
     const b = q(z.object({ agent: z.string(), profile: z.string().min(1), model: z.string(), effort: z.string() }), req.body);
-    const profiles = listAgentProfiles(app);
+    const profiles = listAgentProfiles(app, who(req));
     if (!profiles.some((p) => p.id === b.profile) || (b.agent && !profiles.some((p) => p.id === b.agent))) throw new HttpError(400, "后端不存在");
     const next = structuredClone(app.config);
     if (b.agent) next.agents.roles[name] = b.agent; else delete next.agents.roles[name];
@@ -194,7 +195,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     if (userId !== OWNER) return { agent: id, ...(cachedProbeViews(app, [id], userId).get(id) ?? { models: [], efforts: [] }), cached: true, readOnly: true };
     const cached = p.keyModels ? null : cachedProbe(app, id);
     if (cached && !body?.refresh) return { ...cached, cached: true };
-    const probe = await probeProfile(p, app);
+    const probe = await probeProfile(p, app, userId);
     if (!probe.error) saveProbe(app, id, probe);
     return probe;
   });
@@ -268,10 +269,10 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
   });
 
   // Official ACP registry: agents beyond the built-in catalog, runnable via npx / uvx / a downloaded binary.
-  server.get("/api/agent-registry", async () => {
+  server.get("/api/agent-registry", async (req) => {
     const { fetchRegistry, registryOptions } = await import("../../kernel/agent/backends/catalog.ts");
     const { registryAlias } = await import("../../setup.ts");
-    const have = new Set(listAgentProfiles(app).filter((p) => p.installed).map((p) => p.id));
+    const have = new Set(listAgentProfiles(app, who(req)).filter((p) => p.installed).map((p) => p.id));
     return (await fetchRegistry()).map((a) => ({
       id: a.id,
       name: a.name,
@@ -294,6 +295,6 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     const profile = await addRegistryAgent(agent, next, app.home, b.via);
     saveConfig(next, app.home);
     Object.assign(app.config, next);
-    return { profile, agents: listAgentProfiles(app) };
+    return { profile, agents: listAgentProfiles(app, who(req)) };
   });
 }

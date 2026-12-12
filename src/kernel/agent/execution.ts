@@ -21,10 +21,10 @@ export const executionSchema = z.object({
 });
 export type Execution = z.infer<typeof executionSchema>;
 
-function executionContext(app: App, backend: AgentProfile, e: Execution, userId?: string, ownAccountOnly = false) {
+function executionContext(app: App, backend: AgentProfile, e: Execution, userId: string, ownAccountOnly = false) {
   const candidate = { ...backend, model: e.model ?? backend.model };
-  const plan = userId && isAiMember(app, userId) ? memberAccountPlan(app, userId, candidate, ownAccountOnly) : null;
-  const probe = plan ? plan.kind === "ready" ? probeFor(app, plan.profile) : null : userProbe(app, userId, e.profile);
+  const plan = isAiMember(app, userId) ? memberAccountPlan(app, userId, candidate, ownAccountOnly) : null;
+  const probe = plan ? plan.kind === "ready" ? probeFor(app, plan.profile, userId) : null : userProbe(app, userId, e.profile);
   const listed = e.model && probe?.models.length ? resolveModelOption(e.model, probe.models) : { matched: true, value: e.model };
   // A model the backend has renamed since is listed under its new ID.
   const renamed = !listed.matched && e.model && probe ? renamedModel(app, probe, e.model, probe.models) : null;
@@ -33,7 +33,7 @@ function executionContext(app: App, backend: AgentProfile, e: Execution, userId?
 }
 
 /** Only continuations may drop a model removed since the original run; other validation stays strict. */
-export function resumeExecution(app: App, execution?: Execution, userId?: string): { execution?: Execution; note?: string } {
+export function resumeExecution(app: App, execution: Execution | undefined, userId: string): { execution?: Execution; note?: string } {
   if (!execution?.model) return { execution };
   const backend = allProfiles(app.config).find(p => p.id === execution.profile);
   if (!backend || executionContext(app, backend, execution, userId).model.matched) return { execution };
@@ -43,21 +43,21 @@ export function resumeExecution(app: App, execution?: Execution, userId?: string
 
 /** A member's group can still use a backend after the owner's quota runs out. */
 export function memberLoginGroupPick(app: App, id: string, userId: string, scope?: PolicyScope) {
-  return groupPick(app, id, scope, true, p => {
-    if (!backendAvailable(p, app.home)) return false;
+  return groupPick(app, id, userId, scope, true, p => {
+    if (!backendAvailable(p, app.home, app, userId)) return false;
     const plan = memberAccountPlan(app, userId, p, false, true);
     return plan.kind === "login" || (plan.kind === "ready" && !excluded(app, plan.profile));
   });
 }
 
 /** `userId`: whose run it is: a member logged in to the backend is checked against their own account's models. */
-export function validateExecution(app: App, choice?: Execution, userId?: string, recorded = false, scope: PolicyScope | null | undefined = policyScope(app, "agent"), ownerNamed = false, ownAccountOnly = false): Execution | undefined {
+export function validateExecution(app: App, choice: Execution | undefined, userId: string, recorded = false, scope: PolicyScope | null | undefined = policyScope(app, "agent"), ownerNamed = false, ownAccountOnly = false): Execution | undefined {
   if (!choice) return undefined;
   const e = executionSchema.parse(choice);
   if (e.source === "auto" && !app.config.agents.routing.automatic) throw new HttpError(403, "已关闭助手自主选型；使用档案默认值，只有本人明确指定才能临时更换");
   if (app.config.agents.groups.some(g => g.id === e.profile)) {
-    const pick = scope?.classId === "supervise" && userId && isAiMember(app, userId)
-      ? memberLoginGroupPick(app, e.profile, userId, scope) : groupPick(app, e.profile, scope ?? undefined);
+    const pick = scope?.classId === "supervise" && isAiMember(app, userId)
+      ? memberLoginGroupPick(app, e.profile, userId, scope) : groupPick(app, e.profile, userId, scope ?? undefined);
     if (!pick) throw new HttpError(400, "AI 组 " + e.profile + " 没有符合规则的可用后端");
     Object.assign(e, pick);
   }

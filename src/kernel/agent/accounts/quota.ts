@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { one, run } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { catalogEntry } from "../backends/catalog.ts";
@@ -328,7 +329,7 @@ export function parseClaudeUsage(text: string, now = new Date()): { plan?: strin
 
 async function readClaude(app: App, p: AgentProfile, signal?: AbortSignal): Promise<{ plan?: string; windows: QuotaWindow[] }> {
   const { listAgentProfiles } = await import("../run/runner.ts");
-  const found = p.transport === "acp" ? p : listAgentProfiles(app).find((q) => q.transport === "acp" && q.installed && sourceOf(q) === sourceOf(p) && !q.keyRef);
+  const found = p.transport === "acp" ? p : listAgentProfiles(app, accountOf(p)?.userId ?? hostAccount(app).userId).find((q) => q.transport === "acp" && q.installed && sourceOf(q) === sourceOf(p) && !q.keyRef);
   if (!found) throw new Error("读 Claude 额度要装 claude-agent-acp");
   // A user's own account keeps it: read in their sandbox, from their account folder (never the data folder).
   const account = accountOf(p);
@@ -406,7 +407,7 @@ export async function refreshLoads(app: App, profiles: AgentProfile[]) {
 export async function quotaProfiles(app: App) {
   const { choosableProfiles } = await import("../backends/capacity.ts");
   const seen = new Set<string>();
-  return choosableProfiles(app).filter((p) => {
+  return choosableProfiles(app, hostAccount(app).userId).filter((p) => {
     if (!quotaKind(p) || p.keyRef || seen.has(sourceOf(p))) return false;
     seen.add(sourceOf(p));
     return true;

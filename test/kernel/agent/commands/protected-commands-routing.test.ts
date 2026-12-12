@@ -166,7 +166,7 @@ it("the chooser's ranking is kept, with the backends that can run them moved ahe
   app.config.ai.decision = { provider: "d", model: "", fallback: "general", gatekeeper: true };
   setKey(app.home, "d", "key-1");
   setDecisionFetchForTests((async () => new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice: "c1", probabilities: [{ value: "keep", probability: 0.2 }, { value: "c1", probability: 0.8 }] }] }))) as unknown as typeof fetch);
-  const choose = (protectedCommands: boolean) => chooseAI(app, { scene: "tasks", scope: policyScope(app, "triage", "triager"), task: "看一下这条消息", who: "triager", current: local, protectedCommands });
+  const choose = (protectedCommands: boolean) => chooseAI(app, { userId: "owner", scene: "tasks", scope: policyScope(app, "triage", "triager"), task: "看一下这条消息", who: "triager", current: local, protectedCommands });
   const plain = await choose(false);
   expect(plain?.pick?.profile).toBe("dbcli");
   const steered = await choose(true);

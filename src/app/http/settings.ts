@@ -46,7 +46,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const visible = (s: Section) => (!section || s === section) && access.view(s);
     const credentialPolicy = (!section || section === "security") && (access.memberCredentials || access.view("security"));
     if (!credentialPolicy && !sections.some(visible)) throw new HttpError(403, "没有查看设置的权限");
-    const profiles = visible("ai") || visible("assistant") || visible("knowledge") ? listAgentProfiles(app) : [];
+    const profiles = visible("ai") || visible("assistant") || visible("knowledge") ? listAgentProfiles(app, who(req)) : [];
     const readOnlyProbes = visible("ai") && access.owner ? null : cachedProbeViews(app, profiles.map(p => p.id), who(req));
     return {
       ...((visible("ai") || visible("assistant") || visible("knowledge")) && { unavailableBackends: profiles.filter(p => p.pluginBackend?.available === false).map(({id,name,pluginBackend}) => ({id,name,pluginBackend})) }),
@@ -202,7 +202,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       shortcuts: app.config.commands.shortcuts,
       match: app.config.commands.match,
       prefer: app.config.commands.prefer,
-      conflicts: commandConflicts(app),
+      conflicts: commandConflicts(app, who(req)),
       ...(owner ? { privateChat: { enabled: app.config.lark.commands.enabled, ai: app.config.lark.commands.ai, group: app.config.lark.commands.group } } : {}),
     };
   });

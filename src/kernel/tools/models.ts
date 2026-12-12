@@ -3,7 +3,7 @@ import { def } from "./registry.ts";
 import { executionSchema, validateExecution, type Execution, executionArgs } from "../agent/execution.ts";
 import { getRun, listRuns, stopRequested, createRun, runUser, setRunOutput, cancelRun } from "../agent/run/runs.ts";
 import { canAccessRun } from "../identity/permissions.ts";
-import { OWNER } from "../../core/users.ts";
+import { beneficiaryFor } from "../identity/run-subjects.ts";
 import { HttpError } from "../../core/util.ts";
 import { findAgentSpec } from "../agent/prompt/specs.ts";
 import { policyScope } from "../agent/prompt/ai-policy.ts";
@@ -25,16 +25,17 @@ export function registerSwitchRunAiTool() {
     handler: async (ctx, a) => {
       const [{ threadActor, releaseThreadSession }, { resolveRunProfile }] = await Promise.all([import("../agent/session/sessions.ts"), import("../agent/run/runner.ts")]);
       const root = getRun(ctx.app, a.run_id);
+      const caller = beneficiaryFor(ctx);
       const allowed = ctx.writable ?? ctx.spaces;
-      const visible = (r: { id: string; spaceId: string | null }) => (!r.spaceId || !allowed || allowed.includes(r.spaceId)) && canAccessRun(ctx.app, ctx.userId ?? OWNER, r.id, "runs.operate");
+      const visible = (r: { id: string; spaceId: string | null }) => (!r.spaceId || !allowed || allowed.includes(r.spaceId)) && canAccessRun(ctx.app, caller, r.id, "runs.operate");
       if (!visible(root)) throw new HttpError(403, "不能访问该运行的空间");
       if (root.kind === "code" || root.kind === "review") throw new HttpError(400, "编码交办换 AI 用 continue_code_run 的 execution / review_execution");
       const targets = [root, ...(a.with_children === false ? [] : listRuns(ctx.app, { parentId: root.id, limit: 500 }).filter((r) => visible(r) && r.kind !== "code" && r.kind !== "review"))];
       const rootSpec = typeof root.input.spec === "string" ? findAgentSpec(ctx.app, root.input.spec) : null;
-      const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, root.kind, undefined, rootSpec ?? undefined))!;
+      const execution = validateExecution(ctx.app, a.execution, runUser(ctx.app, root.id), false, policyScope(ctx.app, root.kind, undefined, rootSpec ?? undefined))!;
       for (const target of targets) {
         const spec = typeof target.input.spec === "string" ? findAgentSpec(ctx.app, target.input.spec) : null;
-        validateExecution(ctx.app, execution, ctx.userId, false, policyScope(ctx.app, target.kind, undefined, spec ?? undefined));
+        validateExecution(ctx.app, execution, runUser(ctx.app, target.id), false, policyScope(ctx.app, target.kind, undefined, spec ?? undefined));
       }
       if (targets.some(r => r.input.boardTaskId && ["queued", "running", "failed"].includes(r.status)))
         throw new HttpError(409, "任务板子任务换 AI 请用 work_review 退回并指定 execution；只切换发起运行可传 with_children=false");
@@ -55,12 +56,13 @@ export function registerSwitchRunAiTool() {
         const conv = r.kind === "ask" ? findThread(ctx.app, String((r.input as { conversationId?: string }).conversationId ?? "")) : null;
         if (conv) {
           const { actor } = threadActor(ctx.app, conv);
-          const resolveChoice = (choice: Execution) => resolveRunProfile(ctx.app, { actor, ...executionArgs(choice) });
+          const userId = runUser(ctx.app, r.id);
+          const resolveChoice = (choice: Execution) => resolveRunProfile(ctx.app, { userId, actor, ...executionArgs(choice) });
           const target = resolveChoice(execution);
           const matches = (choice: { profile: string; model?: string; effort?: string }) =>
             choice.profile === target.id && choice.model === target.model && choice.effort === target.effort;
           const configured = conv.settings.profile === target.id
-            ? resolveRunProfile(ctx.app, { actor, profileId: target.id, model: conv.settings.model ?? undefined, effort: conv.settings.effort ?? undefined })
+            ? resolveRunProfile(ctx.app, { userId, actor, profileId: target.id, model: conv.settings.model ?? undefined, effort: conv.settings.effort ?? undefined })
             : null;
           const alreadySet = configured && matches({ profile: configured.id, model: configured.model, effort: configured.effort });
           const alreadyRunning = r.status === "running" && r.ai && matches(r.ai);

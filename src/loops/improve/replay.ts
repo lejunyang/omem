@@ -168,9 +168,9 @@ export function modelStep(app: App, base: AI, dir: -1 | 1): AI | null {
 /** The AI the original run used (what the baseline re-runs on). */
 export function baseAI(app: App, q: Question): AI {
   const ai = json<AI | null>(q.run.ai, null);
-  if (ai?.profile && allProfiles(app.config).some((p) => p.id === ai.profile && backendAvailable(p, app.home))) return ai;
+  if (ai?.profile && allProfiles(app.config).some((p) => p.id === ai.profile && backendAvailable(p, app.home, app, privateStudyUser()))) return ai;
   const spec = q.spec ? findAgentSpec(app, q.spec) : null;
-  const p = resolveRunProfile(app, { actor: spec ? { spec } : { role: "assistant" } });
+  const p = resolveRunProfile(app, { userId: privateStudyUser(), actor: spec ? { spec } : { role: "assistant" } });
   return { profile: p.id, model: p.model, effort: p.effort };
 }
 
@@ -503,7 +503,7 @@ registerHandler("replay", async (ctx) => {
   const lessons = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view: baseView, tools: REPLAY_TOOLS } }).catch(() => [] as string[]);
   const excluded = [...new Set([...touched.memories, ...lessons])];
   const research = axis === "R3" ? researchProfiles(app)[0] : null;
-  const variantAI = axis === "A1" ? modelStep(app, ai, -1) : axis === "A2" ? modelStep(app, ai, 1) : research ? (() => { const p = resolveRunProfile(app, { actor: { spec: research } }); return { profile: p.id, model: p.model, effort: p.effort }; })() : ai;
+  const variantAI = axis === "A1" ? modelStep(app, ai, -1) : axis === "A2" ? modelStep(app, ai, 1) : research ? (() => { const p = resolveRunProfile(app, { userId: privateStudyUser(), actor: { spec: research } }); return { profile: p.id, model: p.model, effort: p.effort }; })() : ai;
   if (!variantAI) throw new Error(`${axis} 没有可换的模型`);
   const view: RunView = {
     asOf: q.asOf,

@@ -42,9 +42,9 @@ const accountScope = (p: AgentProfile) => {
 const slotKeyOf = (p: AgentProfile) => accountScope(p) + keyOf(p);
 
 /** Resolve a configured name against cached choices, before a session confirms the model ID. */
-export function queueProfileOf(app: App, p: AgentProfile): AgentProfile {
+export function queueProfileOf(app: App, p: AgentProfile, userId?: string): AgentProfile {
   if (!p.model) return p;
-  const known = probeFor(app, p);
+  const known = probeFor(app, p, userId);
   if (!known || known.error) return p;
   const names = new Map(Object.entries(known.modelNames ?? {}).map(([id, name]) => [name, id]));
   const chosen = resolveModelChoice(p.model, known.models, names);
@@ -480,7 +480,7 @@ const label = (p: { id: string; model?: string }) => `${p.id}${p.model ? ` · ${
  * Profiles worth offering as a choice: installed, and not a CLI fallback whose ACP agent of the
  * same source is installed (the two share one account; ACP has sessions and tools).
  */
-export function choosableProfiles(app: App, userId?: string) {
+export function choosableProfiles(app: App, userId: string) {
   const installed = allProfiles(app.config).filter((p) => backendAvailable(p, app.home, app, userId));
   const acpSources = new Set(installed.filter((p) => p.transport === "acp").map(sourceOf));
   return installed.filter((p) => p.transport === "acp" || p.transport === "doubao" || !acpSources.has(sourceOf(p)));

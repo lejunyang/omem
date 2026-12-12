@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution, type Execution } from "../../../kernel/agent/execution.ts";
-import { OWNER } from "../../../core/users.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { queueBranchSync, normalizeBranchSync } from "../../../loops/coding/branch/code-round-sync.ts";
@@ -41,7 +41,8 @@ export function registerCodeSteeringTools() {
       ...roundReviewSchema,
     }),
     handler: async (ctx, a) => {
-      const by = ctx.role === "supervisor" ? "supervisor" : ctx.userId ?? OWNER;
+      const userId = beneficiaryFor(ctx);
+      const by = ctx.role === "supervisor" ? "supervisor" : userId;
       if (ctx.role === "supervisor") {
         const target = supervisedRound(ctx, a.run_id, a.basis);
         // Once stop_code_run has released the checkout, an immediate correction starts work there again.
@@ -50,8 +51,8 @@ export function registerCodeSteeringTools() {
         if (a.apply_first) throw new HttpError(403, "应用交办涉及推送，请在报告中交给本人确认");
         if (a.task) a = { ...a, task: a.task + "\n\n跟进依据：" + a.basis };
       }
-      const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "code"));
-      const reviewExecution = validateExecution(ctx.app, a.review_execution, ctx.userId, false, policyScope(ctx.app, "review"));
+      const execution = validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "code"));
+      const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
       if (a.onto_latest_target && !a.apply_first && !a.fix?.length && !a.later?.length && !a.wontfix?.length) {
         const { latestRound, roundStage } = await import("../../../loops/coding/code-steer.ts");
         const round = latestRound(ctx.app, a.run_id);
@@ -67,7 +68,7 @@ export function registerCodeSteeringTools() {
             const note = loop.ownerNote(ctx.app, round.id, a.task, by, { asTask: true });
             return `已登记同步到目标分支和 ${note?.task.title ?? "本人补充"}，接手后先同步再改（${note?.next?.id ?? round.id}）。${switched}`;
           }
-          const next = await (await import("../../../loops/coding/code.ts")).queueMoveToTarget(ctx.app, round.id, ctx.userId ?? OWNER, sync.mode);
+          const next = await (await import("../../../loops/coding/code.ts")).queueMoveToTarget(ctx.app, round.id, userId, sync.mode);
           return [`已安排同步到目标分支（${next.id}）。`, a.task?.trim() ? await messageRound(ctx, a) : "", switched].filter(Boolean).join("\n");
         }
       }
@@ -85,7 +86,7 @@ export function registerCodeSteeringTools() {
         }
         const root = String(round.input.continueFrom ?? round.id);
         const before = JSON.stringify(getRun(ctx.app, root).output.branchSyncRequests);
-        const next = await requestCodeSync(ctx.app, round.id, a.sync, ctx.userId ?? OWNER);
+        const next = await requestCodeSync(ctx.app, round.id, a.sync, userId);
         const duplicate = before === JSON.stringify(getRun(ctx.app, root).output.branchSyncRequests);
         const message = `${duplicate ? "同样的同步已登记，没有重复添加" : "已登记待同步请求"}（${next.id}）：${next.input.syncOnly ? "没有待做的项，只同步" : stage === "coding" ? "编码 Agent 下次调用 omem 工具时收到，先同步再做依赖它的修改" : "交给接手的编码会话，先同步再做依赖它的修改"}。`;
         return a.task?.trim() ? `${message}\n${await messageRound(ctx, a)}` : message;
@@ -113,12 +114,12 @@ export function registerCodeSteeringTools() {
       const chain = codeChainFor(ctx.app, last) ?? (last.output as { codeChain?: import("../../../loops/coding/tasks/code-chain.ts").CodeChain }).codeChain ?? null;
 
       for (const id of [last.spaceId!, ...((last.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
-      if ((chain ? findThread(ctx.app, chain.conversationId)?.userId : runUser(ctx.app, last.id)) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能继续本人发起的编码交办");
+      if ((chain ? findThread(ctx.app, chain.conversationId)?.userId : runUser(ctx.app, last.id)) !== userId) throw new HttpError(403, "只能继续本人发起的编码交办");
       // Waiting for its design to be confirmed: going on means coding without waiting (designs/work.ts).
       if (last.output.verdict === "awaiting-design") {
         if (ctx.role === "supervisor") throw new HttpError(403, "方案在等本人确认，请在报告中说明");
         const { skipDesign } = await import("../../../loops/designs/work.ts");
-        skipDesign(ctx.app, last.id, ctx.userId ?? OWNER, task);
+        skipDesign(ctx.app, last.id, userId, task);
         return `交办 ${last.id} 不再等方案确认，现在开始编码（方案保留着，只作参考，不再是这次交办的基线；这段话交给编码 Agent）。要按方案改就别用这个，用 settle_design 转达本人的确认或意见。`;
       }
       // A failed round may have no session of its own: resume the latest one that has.
@@ -139,7 +140,7 @@ export function registerCodeSteeringTools() {
       const extraInput = a.onto_latest_target ? { moveToTarget: true, moveToTargetMode: a.onto_latest_target_mode ?? "merge" } : a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, ...(gitOnly ? { syncOnly: true } : {}) } : undefined;
       const roundReview = await roundReviewOf(ctx, a);
       if (a.apply_first) await (await import("../../../loops/coding/code.ts")).applyCodeRun(ctx.app, last.id, { keepWorking: true });
-      const next = queueNextCodeRound(ctx.app, chain, task, { resumeSessionId: execution ? undefined : sessionId, manual: true, handOffBy: !extraInput && !a.apply_first && !execution && !reviewExecution && !roundReview ? ctx.userId ?? OWNER : undefined, execution, reviewExecution, roundReview, extraInput });
+      const next = queueNextCodeRound(ctx.app, chain, task, { resumeSessionId: execution ? undefined : sessionId, manual: true, handOffBy: !extraInput && !a.apply_first && !execution && !reviewExecution && !roundReview ? userId : undefined, execution, reviewExecution, roundReview, extraInput });
       if (!next) throw new HttpError(409, "原交办记录不完整，无法继续；请查看 read_run");
       if (next.handedOff) return followingRound(next.run);
       return `已在原交办会话安排第 ${next.chain.round} 轮 ${next.run.id}：同样的工作区和编码会话，完成后自动检查、评审并通知。`;
@@ -219,7 +220,8 @@ export function registerCodeSteeringTools() {
       const r = getRun(ctx.app, a.run_id);
       for (const id of [r.spaceId!, ...((r.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
       const { requestSplit } = await import("../../../loops/coding/review/review-chain.ts");
-      const split = await requestSplit(ctx.app, r.id, { note: a.request, revise: true, userId: ctx.userId ?? OWNER, execution: validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "req-split")) });
+      const userId = beneficiaryFor(ctx);
+      const split = await requestSplit(ctx.app, r.id, { note: a.request, revise: true, userId, execution: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "req-split")) });
       return `已安排${(split.input as { revise?: boolean }).revise ? "重新整理需求拆分" : "需求拆分"}，运行 ${split.id}；完成后在运行页的“变更”里看，进度用 read_run 查看。`;
     },
   });
@@ -238,7 +240,7 @@ async function fixFindings(ctx: ToolContext, a: ContinueArgs, execution: Executi
     if (!a.fix?.length && !a.task?.trim()) return `已记下：${(a.later ?? []).length} 个暂不改，${(a.wontfix ?? []).length} 个不改。没有要改的，没有开始修改。`;
     const { othersReviewOf } = await import("../../../loops/coding/code.ts");
     if (othersReviewOf(ctx.app, getRun(ctx.app, String(r.input.continueFrom ?? r.id)))) throw new HttpError(409, "这是对别人分支的评审，只出结论：问题告诉作者，由作者改，不在这条分支上动代码。本人明确说要自己接手改这条分支时，用 delegate_code 传 from_branch 另起一次交办。");
-    const next = await startFix(ctx.app, r.id, { findingIds: a.fix ?? [], text: a.task, actor: ctx.actor, review, execution, reviewExecution, applyFirst: a.apply_first }, ctx.userId ?? OWNER);
+    const next = await startFix(ctx.app, r.id, { findingIds: a.fix ?? [], text: a.task, actor: ctx.actor, review, execution, reviewExecution, applyFirst: a.apply_first }, beneficiaryFor(ctx));
     return `已开始修改，运行 ${next.id}（${next.title}）：改 ${(a.fix ?? []).length} 个问题${a.task?.trim() ? "和补充的要求" : ""}，暂不改 ${(a.later ?? []).length} 个，不改 ${(a.wontfix ?? []).length} 个。完成后会检查、评审并通知。`;
 }
 
@@ -246,7 +248,7 @@ async function fixFindings(ctx: ToolContext, a: ContinueArgs, execution: Executi
 function steerable(ctx: ToolContext, runId: string) {
   const r = getRun(ctx.app, runId);
   for (const id of [r.spaceId!, ...((r.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
-  if (runUser(ctx.app, r.id) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能调整本人发起的编码交办");
+  if (runUser(ctx.app, r.id) !== beneficiaryFor(ctx)) throw new HttpError(403, "只能调整本人发起的编码交办");
   return r;
 }
 
@@ -270,7 +272,7 @@ function revisionHandoff(made: NonNullable<ReturnType<typeof import("../../../lo
 /** continue_code_run with when=now: the owner's words to the round in progress (code-steer.ts addCodeNote). */
 async function messageRound(ctx: ToolContext, a: ContinueArgs) {
   if (!a.task?.trim()) throw new HttpError(400, "when=now 要写 task：交给编码 Agent 的话");
-    const by = ctx.role === "supervisor" ? "supervisor" : ctx.userId ?? OWNER;
+    const by = ctx.role === "supervisor" ? "supervisor" : beneficiaryFor(ctx);
     steerable(ctx, a.run_id);
     let joinedItem: string | undefined;
     if (a.item_id) {

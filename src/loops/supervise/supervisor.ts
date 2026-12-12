@@ -282,7 +282,7 @@ function followAiBlock(app: App, task: LongTask): { why: string; until?: string 
   }
   const profile = allProfiles(app.config).find(p => p.id === task.ai.profile);
   const selected: AgentProfile | undefined = profile && { ...profile, ...task.ai };
-  if (!selected || !backendAvailable(selected, app.home)) return { why: "后端不可用" };
+  if (!selected || !backendAvailable(selected, app.home, app, task.userId)) return { why: "后端不可用" };
   const why = excludedReason(app, selected);
   return why ? { why, until: outOfQuotaUntil(app, selected) ?? undefined } : null;
 }
@@ -404,7 +404,7 @@ async function followRound(ctx: RunContext) {
     if (error instanceof HttpError) return waitForAi(ctx, task, error.message);
     throw error;
   }
-  if (!selected || !backendAvailable(selected, app.home)) return waitForAi(ctx, task, "后端不可用");
+  if (!selected || !backendAvailable(selected, app.home, app, task.userId)) return waitForAi(ctx, task, "后端不可用");
   const plan = memberAccountPlan(app, task.userId, selected, !!waiting, true);
   if (plan.kind === "ready") selected = plan.profile;
   else if (plan.kind === "login" || waiting) {

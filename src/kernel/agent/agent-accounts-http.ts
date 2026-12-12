@@ -71,7 +71,7 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     const id = who(req);
     return { ...myAccounts(app, id), ...(isAiMember(app, id) ? {
       ai: memberAi(app, id),
-      profiles: allProfiles(app.config).filter(p => backendAvailable(p, app.home)).map(p => ({ id: p.id, name: p.name ?? p.id })),
+      profiles: allProfiles(app.config).filter(p => backendAvailable(p, app.home, app, id)).map(p => ({ id: p.id, name: p.name ?? p.id })),
     } : {}) };
   });
   server.put("/api/me/agent-accounts/settings", async req => setMemberAi(app, who(req), req.body));

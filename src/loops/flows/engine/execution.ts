@@ -91,18 +91,19 @@ export async function stageAI(app: App, f: ItemFlow, d: FlowStage, s: StageRow, 
   if (!role && !spec) throw new HttpError(400, `没有 Agent 档案 ${name}`);
   const scope = policyScope(app, "flow-stage", name, spec ?? undefined);
   const needsHost = localStage(d) || !!(spec?.cwd || spec?.writes);
-  const pick = typeof choice === "string" ? groupPick(app, choice, scope, true, needsHost ? hasHostTools : undefined) : choice;
+  const userId = getItem(app, f.itemId).userId;
+  const pick = typeof choice === "string" ? groupPick(app, choice, userId, scope, true, needsHost ? hasHostTools : undefined) : choice;
   if (!pick && typeof choice === "string" && groupItems(app, choice).length)
     throw new HttpError(400, "流程指定的组 " + choice + (needsHost ? " 没有符合规则的本机后端" : " 没有符合规则的后端"));
   if (choice && !pick && !s.control.tierFallback?.includes(String(choice))) {
     s = changeStage(app, f.itemId, d.id, s.state, { control: { ...s.control, tierFallback: [...s.control.tierFallback ?? [], String(choice)] } }, host, `档位 ${choice} 没有配置，用了默认的 AI`);
   }
   if (!pick) return { s, execution: undefined, waitUntil: null };
-  const execution = validateExecution(app, { ...pick, source: "flow", reason: `流程「${f.definition.name}」的「${d.name}」阶段指定` }, undefined, false, scope)!;
+  const execution = validateExecution(app, { ...pick, source: "flow", reason: `流程「${f.definition.name}」的「${d.name}」阶段指定` }, userId, false, scope)!;
   const { resolveRunProfile } = await import("../../../kernel/agent/run/runner.ts");
-  const profile = resolveRunProfile(app, { actor: spec ? { spec } : { role: role! }, ...executionArgs(execution) });
+  const profile = resolveRunProfile(app, { userId, actor: spec ? { spec } : { role: role! }, ...executionArgs(execution) });
   if (needsHost && !hasHostTools(profile)) throw new HttpError(400, `这一段需要本机工作区或本机命令，请把指定的后端 ${profile.id} 换成本机后端`);
-  const actual = validateExecution(app, { ...execution, model: profile.model, effort: profile.effort }, undefined, false, scope)!;
+  const actual = validateExecution(app, { ...execution, model: profile.model, effort: profile.effort }, userId, false, scope)!;
   const until = outOfQuotaUntil(app, profile, at);
   const daily = dailyCapReached(app, profile, at.getTime());
   return { s, execution: actual, waitUntil: until ?? (daily ? nextRoundAt(at, app.config.timezone, "day") : null) };

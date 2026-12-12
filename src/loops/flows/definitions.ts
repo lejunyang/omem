@@ -1,5 +1,6 @@
 import { policyScope, groupItems } from "../../kernel/agent/prompt/ai-policy.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -193,7 +194,7 @@ export function parseFlowForSave(app: App, raw: string) {
       if (typeof choice === "string" && !app.config.agents.groups.some(g => g.id === choice)) throw new HttpError(400, "不认识的 AI 组：" + choice);
       if (!scope?.use.length && !scope?.deny.length) continue;
       if (typeof choice === "string" && !groupItems(app, choice).length) continue;
-      validateExecution(app, { ...(typeof choice === "string" ? { profile: choice } : choice), source: "flow", reason: stage.name }, undefined, false, scope);
+      validateExecution(app, { ...(typeof choice === "string" ? { profile: choice } : choice), source: "flow", reason: stage.name }, hostAccount(app).userId, false, scope);
     }
   }
   return parsed;

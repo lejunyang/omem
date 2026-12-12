@@ -195,8 +195,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const needsCommands = !guestTurn && prefersProtectedCommands(app, { classId: scope?.classId, situation: !!situation, parentRunId: ctx.run.parentId });
   const steerCommands = needsCommands && !pinned && !memberOrder && !login;
   const commandsReady = (p: AgentProfile) => runsProtectedCommands(p, app, userId, !ctx.run.input.protectedCommandWrite) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home, app, userId);
-  const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }), app, userId, !ctx.run.input.protectedCommandWrite)
-    && failoverProfiles(app, actor, resolveRunProfile(app, { actor, userId }), undefined, member ? userId : undefined, scope ?? null).some(commandsReady);
+  const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, userId, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }), app, userId, !ctx.run.input.protectedCommandWrite)
+    && failoverProfiles(app, actor, resolveRunProfile(app, { actor, userId }), undefined, userId, scope ?? null).some(commandsReady);
   // The AI is chosen when the person's own session starts; their later turns keep it (memberAuto / auto).
   const rolledOver = !!mine?.session && mine.turns >= maxTurns;
   if (!pinned && !memberOrder && ((!mine?.session || rolledOver) && !liveFor(threadId, person) || classChanged || keptWithoutCommands)) {
@@ -212,7 +212,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     if (t.channel === "listen" && t.settings.autoClass !== classNow) updateThread(app, threadId, { settings: { autoClass: classNow } });
     if (pick) own = current;
   } else if (pinned && !promptOverride && (!mine?.session || specified || turnAi)) {
-    const p = resolveRunProfile(app, { actor, profileId: choice.profile, model: choice.model, effort: choice.effort });
+    const p = resolveRunProfile(app, { actor, userId, profileId: choice.profile, model: choice.model, effort: choice.effort });
     ctx.event("status", choiceEvent({ ai: pickOf(p), class: scope?.classId, scope: scope?.groups.map(g => g.name), scene: "conversation", outcome: "skipped", current: aiLabel({ profile: p.id, model: p.model, effort: p.effort }), reason: login ? "继续等待登录前的 AI 选择" : specified ? "成员指定了 AI" : turnAi ? "本人为这一轮指定了 AI" : "这个会话用 /model 或会话设置指定了 AI" }));
   } else if (auto) own = resolveRunProfile(app, { actor, userId });
   const watched = messages.some((m) => typeof m.meta.speaker === "string");
@@ -233,7 +233,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     if (mergeAI) throw new Error(reason);
     if (hard) ctx.event("status", { text: `跳过后端 ${raw.id}：${hard}` });
     if (!hard && (specified || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never"))) throw new Error(reason);
-    const next = scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true).find(accepts);
+    const next = scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true, userId).find(accepts);
     if (!next && scope?.strict) await waitForPolicy(app, scope, ctx.run.id);
     if (!next) throw new Error(reason);
     // The AI this person kept in the conversation cannot be used now: say why it changes.
@@ -242,7 +242,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
   }
   if (steerCommands && !runsProtectedCommands(raw, app, userId, !ctx.run.input.protectedCommandWrite)) {
-    const next = distinctProfiles([...(chosen?.order ?? []), ...failoverProfiles(app, actor, raw, own, member ? userId : undefined, scope ?? null)]).find(commandsReady);
+    const next = distinctProfiles([...(chosen?.order ?? []), ...failoverProfiles(app, actor, raw, own, userId, scope ?? null)]).find(commandsReady);
     if (next) {
       ctx.event("status", { text: `本次需要内部命令行，${aiLabel(pickOf(raw))} 执行不了，改用 ${aiLabel(pickOf(next))}` });
       raw = next;
@@ -255,7 +255,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     }
   }
   if (!memberOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home, app, userId))) {
-    const next = scopedProfiles(app, scope, []).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home, app, userId));
+    const next = scopedProfiles(app, scope, [], false, userId).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home, app, userId));
     if (!next) await waitForPolicy(app, scope, ctx.run.id);
     if (next) {
       raw = next;
@@ -417,10 +417,10 @@ ${WAKE_NOTE}`
   };
   const writeCount = () => one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", ctx.run.id)!.n;
   const memberRetry = (p: AgentProfile) => selectMemberRunAccount(app, resolveRunProfile(app, {
-    actor, profileId: p.id, model: p.model, effort: p.effort,
+    actor, userId, profileId: p.id, model: p.model, effort: p.effort,
   }), memberOptions);
   const canSwitchAccount = (p: AgentProfile) => member && selectedMemberAccount(p)?.holder === "owner" && selectedMemberAccount(p)?.use !== "shared" && !ctx.signal.aborted && !promptOverride && !writeCount();
-  const fallback = memberOrder ? memberOrderCandidates(app, userId, memberOrder) : failoverProfiles(app, actor, prep.profile, own, member ? userId : undefined, scope ?? null);
+  const fallback = memberOrder ? memberOrderCandidates(app, userId, memberOrder) : failoverProfiles(app, actor, prep.profile, own, userId, scope ?? null);
   const chain = distinctProfiles([prep.profile, ...(chosen?.order ?? []), ...fallback]).flatMap((p, i) => {
     if (eligibility(p)) return [];
     if (i === 0) return [p];
@@ -447,7 +447,7 @@ ${WAKE_NOTE}`
   let refused: string | undefined;
   const noteRefused = (e: unknown) => { if (isAgentRunError(e) && e.kind === "refused") refused = e.message; };
   let firstReplacement: AgentProfile | undefined;
-  if (prep.profile.transport !== "acp" && !avoidPrimary && !queueUnavailableReason(app, queueProfileOf(app, prep.profile))) {
+  if (prep.profile.transport !== "acp" && !avoidPrimary && !queueUnavailableReason(app, queueProfileOf(app, prep.profile, userId))) {
     // CLI agents and Doubao: no live process, but their own sessions (files / the Doubao session) can be resumed.
     try {
       checkAccount(prep);
@@ -524,7 +524,7 @@ ${WAKE_NOTE}`
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;
     ordered = true;
-    const r = await fallbackOrder(app, { scope, scene: "conversation", who: label, from: chain[0], why, options: chain.slice(from), userId: member ? userId : undefined, signal: ctx.signal });
+    const r = await fallbackOrder(app, { scope, scene: "conversation", who: label, from: chain[0], why, options: chain.slice(from), userId, signal: ctx.signal });
     chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order, app, userId, !ctx.run.input.protectedCommandWrite) : r.order));
     orderBy = r.by;
     orderReason = r.reason;
@@ -533,7 +533,7 @@ ${WAKE_NOTE}`
   let curPrep = prep;
   let answer: string | null = null;
   const usable = (i: number): boolean => {
-    if (queueUnavailableReason(app, queueProfileOf(app, chain[i]))) return false;
+    if (queueUnavailableReason(app, queueProfileOf(app, chain[i], userId))) return false;
     if (pressureRank(app, chain[i]) === 2 && chain.slice(i + 1).some((p, k) => !skip(p) && pressureRank(app, p) < 2 && usable(i + 1 + k))) return false;
     return avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
       : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p));

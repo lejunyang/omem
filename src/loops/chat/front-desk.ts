@@ -309,7 +309,7 @@ export async function runFrontDesk(ctx: RunContext) {
     app.events.on("event", watch);
     if (!current.some(r => active(getRun(app, r.id)))) over.abort();
     try {
-      const { profileId, model, effort, why } = await quickRoleAI(app, "front-desk");
+      const { profileId, model, effort, why } = await quickRoleAI(app, "front-desk", userId);
       ctx.event("status", { text: `前台回应：${why}` });
       const result = await runRole(app, { role: "front-desk", runId: front.id, userId, spaces: requested,
         readScope: guestTurn ? requested ?? undefined : undefined, guestTurn, guestSenderId: guestSenderId ?? undefined,

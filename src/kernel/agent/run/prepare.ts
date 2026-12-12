@@ -77,17 +77,18 @@ export function commonGuide(tools: Set<string>, capabilities = backendCapabiliti
   return capabilities.omemAccess === "shell-bridge" ? DOUBAO_TOOL_NOTE + "\n\n" + body : body;
 }
 
-export function listAgentProfiles(app: App, userId = OWNER) {
+export function listAgentProfiles(app: App, userId: string) {
   const profiles = allProfiles(app.config);
   const references = new Set(listAgentSpecs(app, { includeDrafts: true }).flatMap(s => s.agent ?? []));
   for (const p of referencedPluginProfiles(references)) if (!profiles.some(e => e.id === p.id)) profiles.push(p);
   return profiles.map((p) => {
     const network = { networkReason: networkReason(app, p), pluginBackend: pluginBackendStatus(p) };
-    if (p.transport === "doubao") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : "omem doubao auth（设备码授权，omem doubao status 查权限）" };
-    if (p.transport === "doubao-cli") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : DOUBAO_CLI_INSTALL };
+    const installed = backendAvailable(p, app.home, app, userId);
+    if (p.transport === "doubao") return { ...p, ...network, installed, install: installed ? undefined : "omem doubao auth（设备码授权，omem doubao status 查权限）" };
+    if (p.transport === "doubao-cli") return { ...p, ...network, installed, install: installed ? undefined : DOUBAO_CLI_INSTALL };
     const e = catalogEntry(p.id);
     // `installable`: a catalog npm package settings can install from the page (agents/adapter.ts).
-    return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: e && e.command === p.command ? installHint(e) : undefined, ...(e?.npm && e.command === p.command && { installable: true }) };
+    return { ...p, ...network, installed, install: e && e.command === p.command ? installHint(e) : undefined, ...(e?.npm && e.command === p.command && { installable: true }) };
   });
 }
 
@@ -402,7 +403,7 @@ export function prepareRun(
   // Only what this run can do with them: an assistant run by a rule may consult but not hand work over.
   const agentUse = tools.has("run_agent") ? "可用 run_agent 交给它们" : tools.has("ask_agent") ? "这次运行不能交办，需要它们的专长时用 ask_agent 请教" : "";
   const agents = roleName === "assistant" && !spec && agentUse ? agentIndex(app) : "";
-  const routing = !guest && DELEGATING.some((t) => tools.has(t)) ? routingGuide(app, profile) : "";
+  const routing = !guest && DELEGATING.some((t) => tools.has(t)) ? routingGuide(app, profile, userId) : "";
   // HTTP sessions have no MCP help or shell bridge to discover replacements for tools mentioned in mixed sections.
   const unavailable = access?.mode ? new Set([...toolList().map(t => t.name), "omem_call", "omem_help"].filter(name => !tools.has(name))) : undefined;
   const searchTools = ["search", "scan", "find_symbol"].filter(t => tools.has(t)).join("、");
@@ -537,12 +538,12 @@ const DELEGATING = ["run_agent", "ask_agent", "delegate_code", "review_branch", 
  * The owner's routing candidates, for a run that delegates. Without them in view the assistant
  * never looked them up (list_ai_backends) and every delegation used the profile default.
  */
-function routingGuide(app: App, profile: AgentProfile) {
+function routingGuide(app: App, profile: AgentProfile, userId: string) {
   const r = app.config.agents.routing;
   if (!r.automatic) return "";
   const candidates = routingCandidates(app);
   const ai = (c: { profile: string; model?: string; effort?: string }) => [c.profile, c.model, c.effort].filter(Boolean).join(" / ");
-  const cloud = choosableProfiles(app).some(p => backendCapabilities(p).where === "cloud");
+  const cloud = choosableProfiles(app, userId).some(p => backendCapabilities(p).where === "cloud");
   // What changes during a session (load, the time) is not written here: these instructions are sent
   // once per session. The time opens every turn; the load comes from list_ai_backends.
   return [

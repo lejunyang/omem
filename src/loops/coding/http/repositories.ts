@@ -99,7 +99,7 @@ export function registerBranchRoutes(server: FastifyInstance, app: App) {
     for (const id of wanted) if (!allowed.includes(id)) throw new HttpError(403, `不能访问空间 ${id}`);
     if (b.itemId && getItem(app, b.itemId).userId !== userId) throw new HttpError(403, "不能使用他人的事项");
     const { validateExecution } = await import("../../../kernel/agent/execution.ts");
-    const reviewExecutions = b.reviewAis ? Object.fromEntries(Object.entries(b.reviewAis).map(([k, v]) => [k, validateExecution(app, { ...v, source: "user", reason: "本人发起分支评审时指定" })!])) : undefined;
+    const reviewExecutions = b.reviewAis ? Object.fromEntries(Object.entries(b.reviewAis).map(([k, v]) => [k, validateExecution(app, { ...v, source: "user", reason: "本人发起分支评审时指定" }, userId)!])) : undefined;
     return createBranchReview(app, { ...b, reviewExecutions }, null, userId);
   });
 }

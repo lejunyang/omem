@@ -11,12 +11,19 @@ import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { agentSpecSchema } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { candidateProfiles, chooseAI } from "../../../../src/kernel/agent/backends/choose-ai.ts";
 import { policyBackends, policyScope } from "../../../../src/kernel/agent/prompt/ai-policy.ts";
+import { askModel } from "../../../../src/kernel/agent/backends/oneshot.ts";
+import { confirmProbe, probeCloud } from "../../../../src/kernel/agent/backends/cloud-probe.ts";
+import { parseAiCommand } from "../../../../src/kernel/agent/backends/ai-command.ts";
+import { doubleAI } from "../../../../src/loops/chat/pair/pair-double-ai.ts";
+import { watchAI } from "../../../../src/loops/chat/pair/pair-watch-ai.ts";
+import { fakeCloudReceipt } from "../../../fake-cloud-probe.ts";
 import * as dispatch from "../../../../src/kernel/agent/run/dispatch.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { recoverSessionCleanup } from "../../../../src/kernel/agent/session/session-cleanup.ts";
-import { probeProfile } from "../../../../src/loops/improve/probe.ts";
+import { probeProfile, saveProbe } from "../../../../src/loops/improve/probe.ts";
+import { validateExecution } from "../../../../src/kernel/agent/execution.ts";
 
 const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
 const local = agentProfileSchema.parse({ id: "local", transport: "acp", command: process.execPath });
@@ -63,19 +70,88 @@ it("availability and candidates follow the run's user even without an owner toke
   expect(candidateProfiles(app, undefined, OWNER)).toEqual([]);
 });
 
+it("uses the member's grant for commands and short calls without a run id", async () => {
+  const app = setup();
+  const userId = "user-a";
+  createUser(app, { id: userId, name: "用户 A" });
+  app.config.agents.profiles = [cloud];
+  app.config.agents.default = cloud.id;
+  connect(app, userId);
+  const selected = (account: string) => {
+    const parsed = parseAiCommand(app, "/cloud", account);
+    return parsed && typeof parsed !== "string" ? parsed.spec.ai?.profile : undefined;
+  };
+  expect(selected(userId)).toBe(cloud.id);
+  expect(selected(OWNER)).toBeUndefined();
+  ownerToken(app);
+  const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "完成", agent: "fake", stopReason: "end_turn" });
+  expect(await askModel(app, "判断", { userId })).toBe("完成");
+  expect(backend.mock.calls[0][1].id).toBe(cloud.id);
+  expect(backend.mock.calls[0][2].userId).toBe(userId);
+  setFeatureOff(app, userId, "lark", "doubao", true);
+  backend.mockClear();
+  await askModel(app, "判断", { userId });
+  expect(backend.mock.calls.some(([, p]) => p.id === cloud.id)).toBe(false);
+  expect(selected(userId)).toBeUndefined();
+  expect(selected(OWNER)).toBe(cloud.id);
+});
+
+it("validates cloud model choices against the caller's cache, without carrying a model across accounts", () => {
+  const app = setup();
+  const userId = "user-a";
+  createUser(app, { id: userId, name: "用户 A" });
+  app.config.agents.profiles = [cloud];
+  connect(app, userId);
+  ownerToken(app);
+  const catalog = (model: string) => ({ at: new Date().toISOString(), agent: "demo", models: [model], efforts: [] });
+  saveProbe(app, cloud.id, catalog("model-a"), userId);
+  saveProbe(app, cloud.id, catalog("model-b"));
+  const check = (id: string, model: string) => validateExecution(app,
+    { profile: cloud.id, source: "user", model, reason: "指定" }, id, false, null);
+  expect(check(userId, "model-a")?.model).toBe("model-a");
+  expect(check(OWNER, "model-b")?.model).toBe("model-b");
+  expect(() => check(userId, "model-b")).toThrow("检测结果");
+  expect(() => check(OWNER, "model-a")).toThrow("检测结果");
+});
+
+it("checks both pair roles with the member's own cloud grant even when the installation has no token", async () => {
+  const app = setup();
+  const userId = "user-a";
+  createUser(app, { id: userId, name: "用户 A" });
+  connect(app, userId);
+  const worker = { ...local, model: "gpt-5" };
+  const partner = { ...cloud, model: "claude-opus", allowClasses: ["pair" as const] };
+  app.config.agents.profiles = [worker, partner];
+  app.config.agents.groups = [{ id: "standard", name: "标准", items: [{ profile: worker.id }, { profile: partner.id }] }];
+  app.config.webUrl = "http://127.0.0.1:4317";
+  Object.assign(app.config.agents.cloudTools, { enabled: true, privateAddress: true, credentialIn: "message", backends: [partner.id], tools: ["pair_progress", "pair_look"] });
+  const probe = await probeCloud(app, partner.id, async (_app, _profile, req) => ({
+    text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "test", stopReason: "end_turn",
+  }), OWNER);
+  confirmProbe(app, partner.id, probe.id, OWNER);
+  app.config.pairing.double.ai = { profile: partner.id };
+  app.config.agents.roles["pair-watcher"] = partner.id;
+  const choose = () => [doubleAI(app, worker, { role: "assistant" }, userId),
+    watchAI(app, { profile: worker.id, model: worker.model }, userId)];
+  for (const choice of choose()) expect(choice).toMatchObject({ profile: { id: partner.id } });
+  ownerToken(app);
+  setFeatureOff(app, userId, "lark", "doubao", true);
+  for (const choice of choose()) expect(choice).toMatchObject({ skip: "no-ai" });
+});
+
 it("cloud classes have known defaults, explicit empty means none, and local profiles remain unrestricted", () => {
   const app = setup(); ownerToken(app);
   expect(doubaoAllowedClasses(cloud)).toEqual(["chat", "writing", "lint", "routine"]);
   expect(backendEligibilityReason(app, cloud, { userId: "owner", classId: policyScope(app, "replay-arm")?.classId })).toBeTruthy();
   expect(backendEligibilityReason(app, cloud, { userId: "owner", classId: "chat" })).toBeUndefined();
-  expect(backendEligibilityReason(app, cloud, { classId: "watch" })).toContain("不接");
-  expect(backendEligibilityReason(app, cloud, { classId: "writing" })).toBeUndefined();
-  expect(backendEligibilityReason(app, { ...cloud, allowClasses: [] }, { classId: "chat" })).toContain("不接");
-  expect(backendEligibilityReason(app, local, { classId: "coding" })).toBeUndefined();
-  expect(backendEligibilityReason(app, { ...local, allowClasses: ["chat"] }, { classId: "coding" })).toContain("不接");
+  expect(backendEligibilityReason(app, cloud, { userId: "owner", classId: "watch" })).toContain("不接");
+  expect(backendEligibilityReason(app, cloud, { userId: "owner", classId: "writing" })).toBeUndefined();
+  expect(backendEligibilityReason(app, { ...cloud, allowClasses: [] }, { userId: "owner", classId: "chat" })).toContain("不接");
+  expect(backendEligibilityReason(app, local, { userId: "owner", classId: "coding" })).toBeUndefined();
+  expect(backendEligibilityReason(app, { ...local, allowClasses: ["chat"] }, { userId: "owner", classId: "coding" })).toContain("不接");
   expect(agentProfileSchema.safeParse({ ...cloud, allowClasses: ["unknown"] }).success).toBe(false);
   app.config.agents.profiles = [cloud];
-  expect(policyBackends(app).find(p => p.id === cloud.id)).toMatchObject({ allowClasses: doubaoAllowedClasses(cloud), allowClassesDefault: true });
+  expect(policyBackends(app, "owner").find(p => p.id === cloud.id)).toMatchObject({ allowClasses: doubaoAllowedClasses(cloud), allowClassesDefault: true });
 });
 
 it("automatic choice sees no forbidden cloud candidate", async () => {
@@ -83,7 +159,7 @@ it("automatic choice sees no forbidden cloud candidate", async () => {
   app.config.agents.profiles = [cloud, local];
   app.config.agents.groups.push({ id: "group-a", name: "示例组", items: [{ profile: cloud.id }, { profile: local.id }] });
   app.config.agents.policy.classes.watch = { use: ["group-a"], deny: [], strict: true, order: "fixed", said: [] };
-  const chosen = await chooseAI(app, { scene: "tasks", task: "巡检", who: "heartbeat", current: cloud, scope: policyScope(app, "heartbeat") });
+  const chosen = await chooseAI(app, { userId: "owner", scene: "tasks", task: "巡检", who: "heartbeat", current: cloud, scope: policyScope(app, "heartbeat") });
   expect(chosen?.order.map(p => p.id)).toEqual([local.id]);
 });
 

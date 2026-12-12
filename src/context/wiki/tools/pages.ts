@@ -19,6 +19,7 @@ import { keepOwnerSection } from "../../work/work-state.ts";
 import { OWNER } from "../../../core/users.ts";
 import { setRunOutput, getRun } from "../../../kernel/agent/run/runs.ts";
 import { getMemory } from "../../memory/store.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
@@ -377,9 +378,10 @@ export function registerGenerateWikiTool() {
       execution: executionSchema.optional().describe("规划和每页写作用的 AI 的临时选择；已经在跑的 Wiki 要换 AI 用 switch_run_ai"),
     }),
     handler: (ctx, a) => {
+      const userId = beneficiaryFor(ctx);
       const r = generateWiki(ctx.app, {
-        spaceId: wikiSpace(ctx, a.space), focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "wiki-write")), pages: a.pages,
-        userId: ctx.userId, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces,
+        spaceId: wikiSpace(ctx, a.space), focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "wiki-write")), pages: a.pages,
+        userId, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces,
       });
       const writes = (r as { writeRuns?: string[] }).writeRuns;
       if (writes) return `已安排修改 ${writes.length} 页，写作运行 ${writes.join("、")}，写入空间 ${r.spaceId}。用 read_run 查看；目前尚未完成。`;

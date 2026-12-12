@@ -25,8 +25,8 @@ async function httpFixture() {
   const probe = await probeCloud(app, profile.id, async (_app, _profile, req) => {
     const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
     return { text: fakeCloudReceipt(app, nonce, "header"), agent: "test", stopReason: "end_turn" };
-  });
-  confirmProbe(app, profile.id, probe.id);
+  }, "owner");
+  confirmProbe(app, profile.id, probe.id, "owner");
   const ctx = { app, actor: "agent" as const, runId: id, userId: "owner", spaceId: "repo", spaces: ["repo"], tools: new Set(["read_source"]) };
   const read = issueCloudCredential(app, profile, ctx, { git: "read" });
   const write = issueCloudCredential(app, profile, ctx, { git: "write" });

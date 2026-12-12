@@ -1,4 +1,6 @@
 import type { App } from "../../core/app.ts";
+import { ruleAccount } from "./account.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { askModel, jsonIn } from "../../kernel/agent/backends/oneshot.ts";
 import { listAgentSpecs } from "../../kernel/agent/prompt/specs.ts";
 import { cachedProbe } from "../improve/probe.ts";
@@ -36,10 +38,11 @@ const ACTIONS = `动作（按顺序执行，至少一个）：
 
 export async function draftRule(app: App, description: string, current?: Partial<RuleInput>, situationId?: string): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
   const specs = listAgentSpecs(app).map((s) => `- ${s.name}：${s.description}`).join("\n") || "（还没有 Agent 档案）";
-  const contexts = listContexts(app, { activeOnly: true, userId: "owner" }).filter((c) => c.kind === "place" || c.kind === "item").slice(0, 60)
+  const { userId } = hostAccount(app);
+  const contexts = listContexts(app, { activeOnly: true, userId }).filter((c) => c.kind === "place" || c.kind === "item").slice(0, 60)
     .map((c) => `- ${c.id}：「${truncate(c.name, 40)}」（${c.kind === "item" ? "一件事" : `${c.chats.length} 个群`}）${c.note ? `：${truncate(c.note, 80)}` : ""}`).join("\n") || "（还没有关注）";
   const botName = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value;
-  const backends = listAgentProfiles(app).filter((p) => p.installed).map((p) => {
+  const backends = listAgentProfiles(app, userId).filter((p) => p.installed).map((p) => {
     const models = cachedProbe(app, p.id)?.models ?? [];
     return `- ${p.id}${p.model ? `（默认模型 ${p.model}）` : ""}${models.length ? `：可选模型 ${models.slice(0, 12).join("、")}` : ""}`;
   }).join("\n") || "（没有可用的后端）";
@@ -83,7 +86,7 @@ export async function draftRule(app: App, description: string, current?: Partial
     "- 未指定专用档案的任务交给 assistant（主助手），不选择第一个或最接近的档案。本人点名的档案不存在时不要替换，改用 notify 提示缺档案。定时任务允许 reply=auto 发回创建时的会话。",
     "- 本人说“交给某某关注”“放进某某那个关注里处理”，而上面列出了这个关注时，动作用 context（写它的 id）；本人没点名关注就不用 context，点名的关注不在列表里时不要猜，改用 notify 提示没有这个关注。",
   ].join("\n");
-  const out = await askModel(app, prompt, { timeoutMs: 120_000 });
+  const out = await askModel(app, prompt, { userId, timeoutMs: 120_000 });
   const response = jsonIn<Record<string, unknown>>(out);
   const raw = response?.rule && typeof response.rule === "object" && !Array.isArray(response.rule) ? response.rule as Record<string, unknown> : response;
   if (!raw) return { error: "模型没有给出可用的规则，请换个说法或手动填写" };
@@ -149,7 +152,7 @@ export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = "
       : "",
   ].join("\n");
   const general = async () => {
-    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { timeoutMs: 60_000 }));
+    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { userId: ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
     return v && typeof v.match === "boolean" ? { yes: v.match, reason: String(v.reason ?? "") } : null;
   };
   const { judgeYesNo } = await import("../../kernel/asks/decision.ts");

@@ -104,7 +104,7 @@ export function parseConfig(text: string): Omit<EvalConfig, "key"> {
 const aiLabel = (a: EvalAI) => [a.profile, a.model, a.effort].filter(Boolean).join(" · ");
 
 /** The configurations as they will run: keys A, B…, the AI, role text and skill texts resolved now, so every case of the evaluation gets the same. */
-export function resolveConfigs(app: App, input: Omit<EvalConfig, "key">[]): EvalConfig[] {
+export function resolveConfigs(app: App, input: Omit<EvalConfig, "key">[], userId: string): EvalConfig[] {
   if (!input.length) input = [{ label: "" }];
   if (input.length > MAX_CONFIGS) throw new HttpError(400, `一次评测最多 ${MAX_CONFIGS} 个配置`);
   return input.map((c, i) => {
@@ -114,15 +114,15 @@ export function resolveConfigs(app: App, input: Omit<EvalConfig, "key">[]): Eval
     if (pairing?.mode === "scout" && pairing.ai) {
       const p = allProfiles(app.config).find(x => x.id === pairing.ai!.profile);
       if (!p) throw new HttpError(400, `没有这个帮查后端：${pairing.ai.profile}`);
-      if (!backendAvailable(p, app.home)) throw new HttpError(400, `帮查后端 ${pairing.ai.profile} 现在不可用`);
+      if (!backendAvailable(p, app.home, app, userId)) throw new HttpError(400, `帮查后端 ${pairing.ai.profile} 现在不可用`);
     }
     let ai = c.ai;
     if (ai) {
       const p = allProfiles(app.config).find((x) => x.id === ai!.profile);
       if (!p) throw new HttpError(400, `没有这个后端：${ai.profile}`);
-      if (!backendAvailable(p, app.home)) throw new HttpError(400, `后端 ${ai.profile} 现在不可用`);
+      if (!backendAvailable(p, app.home, app, userId)) throw new HttpError(400, `后端 ${ai.profile} 现在不可用`);
     } else {
-      const p = resolveRunProfile(app, { actor: { role: "assistant" } });
+      const p = resolveRunProfile(app, { userId, actor: { role: "assistant" } });
       ai = { profile: p.id, ...(p.model ? { model: p.model } : {}), ...(p.effort ? { effort: p.effort } : {}) };
     }
     let role = c.role;

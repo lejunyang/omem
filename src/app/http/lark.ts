@@ -1,5 +1,5 @@
 import { listAgentSpecs } from "../../kernel/agent/prompt/specs.ts";
-import { cachedProbe } from "../../loops/improve/probe.ts";
+import { userProbe } from "../../loops/improve/probe.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { listAgentProfiles, resolveRunProfile } from "../../kernel/agent/run/runner.ts";
@@ -75,7 +75,7 @@ export function registerRuleOptionsRoutes(server: FastifyInstance, app: App) {
       return "";
     }
   };
-  server.get("/api/rule-options", async () => {
+  server.get("/api/rule-options", async (req) => {
     const { FIELDS, OPS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS } = await import("../../loops/rules/types.ts");
     const { larkBotInfo } = await import("../../adapters/channels/lark/messages/lark-send.ts");
     const { ruleGroups } = await import("../../loops/rules/destinations.ts");
@@ -94,11 +94,11 @@ export function registerRuleOptionsRoutes(server: FastifyInstance, app: App) {
       ],
       // `agent`: the backend each one runs on when a rule does not pick one (shown as the default).
       specs: [
-        { name: "assistant", description: "主助手：未指定专用档案的日常任务", agent: defaultBackendOf(() => resolveRunProfile(app, { actor: { role: "assistant" } }).id) },
-        ...listAgentSpecs(app).map((s) => ({ name: s.name, description: s.description, agent: defaultBackendOf(() => resolveRunProfile(app, { actor: { spec: s } }).id) })),
+        { name: "assistant", description: "主助手：未指定专用档案的日常任务", agent: defaultBackendOf(() => resolveRunProfile(app, { userId: who(req), actor: { role: "assistant" } }).id) },
+        ...listAgentSpecs(app).map((s) => ({ name: s.name, description: s.description, agent: defaultBackendOf(() => resolveRunProfile(app, { userId: who(req), actor: { spec: s } }).id) })),
       ],
       // The AI a rule's agent action may be pinned to (AiDefaults on the rules page).
-      backends: listAgentProfiles(app).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: cachedProbe(app, p.id) })),
+      backends: listAgentProfiles(app, who(req)).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: userProbe(app, who(req), p.id) })),
       chats: all<{ chat_id: string; name: string; chat_mode: string | null }>(app.db, "select chat_id, name, chat_mode from lark_cursors where chat_id like 'oc_%' and name != '' order by updated_at desc limit 300"),
       conversations: all(app.db, "select id,title,channel,space_id,external_id from conversations where user_id = ? order by updated_at desc limit 300", OWNER),
       botReady: !!app.config.lark.appId,

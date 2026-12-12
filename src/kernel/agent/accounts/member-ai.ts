@@ -29,7 +29,7 @@ export function setMemberAi(app: App, userId: string, patch: unknown): MemberAi 
     if (!profile || !backendAvailable(profile, app.home, app, userId)) throw new HttpError(400, "所选后端不可用：" + next.profile);
   }
   if (next.profile || next.model || next.effort) {
-    const effective = resolveRunProfile(app, { actor: { role: "assistant" }, profileId: next.profile, model: next.model, effort: next.effort });
+    const effective = resolveRunProfile(app, { userId, actor: { role: "assistant" }, profileId: next.profile, model: next.model, effort: next.effort });
     const conflict = policyReason(policyScope(app, "ask"), effective);
     if (conflict) throw new HttpError(400, conflict);
   }

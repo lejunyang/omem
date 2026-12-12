@@ -122,7 +122,7 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
       try {
         const a = app.config.agents;
         const chosen = cfg.pairing?.mode === "scout" && cfg.pairing.ai ? { profileId: cfg.pairing.ai.profile, model: cfg.pairing.ai.model, effort: cfg.pairing.ai.effort }
-          : a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length ? {} : await quickRoleAI(app, "pair-scout");
+          : a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length ? {} : await quickRoleAI(app, "pair-scout", c.userId);
         await slots.run(signal, () => {
           const scoutDeadline = AbortSignal.timeout(app.config.pairing.scout.budgetSeconds * 1000);
           scoutSignal = AbortSignal.any([signal, scoutDeadline]);
@@ -351,7 +351,7 @@ export function startEval(app: App, input: StartInput) {
   const cases = input.caseIds?.length ? input.caseIds.map((id) => getCase(app, id, userId)) : resolveSet(app, input.set ?? "default", userId);
   if (!cases.length) throw new HttpError(400, "这个题集里没有题");
   if (cases.length > MAX_CASES) throw new HttpError(400, `一次评测最多 ${MAX_CASES} 题，这里有 ${cases.length} 题：用标签或筛选分几次跑`);
-  const configs = resolveConfigs(app, input.configs);
+  const configs = resolveConfigs(app, input.configs, userId);
   const id = newId("ev");
   const setSpec = input.caseIds?.length ? `${cases.length} 道选中的题` : input.set?.trim() || "default";
   const title = truncate(input.title?.trim() || `${configs.map((c) => c.label).join(" vs ")}`, 120);

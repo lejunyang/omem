@@ -32,12 +32,12 @@ it("起步、故障接手和交办保存共用同一条排除规则，strict 限
   app.config.agents.policy = policySchema.parse({ classes: { routine: { use: ["cheap"], deny: ["model:gemini"], order: "fixed", strict: true } } });
   app.config.agents.fallback = [{ profile: "other" }];
   const scope = policyScope(app, "ingest");
-  expect(groupPick(app, "cheap", scope)?.profile).toBe("small");
-  const result = await chooseAI(app, { scope, scene: "tasks", who: "ingest", task: "整理", current: blocked });
+  expect(groupPick(app, "cheap", "owner", scope)?.profile).toBe("small");
+  const result = await chooseAI(app, { userId: "owner", scope, scene: "tasks", who: "ingest", task: "整理", current: blocked });
   expect(result?.pick?.profile).toBe("small");
-  expect(failoverProfiles(app, { role: "ingest" }, blocked).map(p => p.id)).toEqual(["small"]);
+  expect(failoverProfiles(app, { role: "ingest" }, blocked, undefined, "owner").map(p => p.id)).toEqual(["small"]);
   expect(policyReason(scope, outside)).toContain("只用 cheap");
-  expect(() => validateExecution(app, { profile: "large", source: "user", reason: "规则指定" }, undefined, false, scope)).toThrow("日常整理 不用 model:gemini");
+  expect(() => validateExecution(app, { profile: "large", source: "user", reason: "规则指定" }, "owner", false, scope)).toThrow("日常整理 不用 model:gemini");
   app.db.close();
 });
 
@@ -94,9 +94,9 @@ it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同�
   app.config.agents.capacity.limits = [{ profile: "alpha", model: "sol", max: 2 }, { profile: "beta", model: "sol", max: 4 }];
   const { resolveRunProfile } = await import("../../../../src/kernel/agent/run/runner.ts");
   // The quota of the strong one is unknown: not used; beta has more free room than alpha.
-  expect(resolveRunProfile(app, { actor: { role: "review-lead" } }).id).toBe("beta");
+  expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } }).id).toBe("beta");
   // A run's own named backend still wins.
-  expect(resolveRunProfile(app, { actor: { role: "review-lead" }, profileId: "gamma" }).id).toBe("gamma");
+  expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" }, profileId: "gamma" }).id).toBe("gamma");
   // Known and ample: the strong one first; nearly spent: not used at all.
   const { run } = await import("../../../../src/core/db.ts");
   const later = new Date(Date.now() + 86400000).toISOString();
@@ -105,11 +105,11 @@ it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同�
   const { catalogEntry } = await import("../../../../src/kernel/agent/backends/catalog.ts");
   if (catalogEntry("claude")?.quota) {
     setQuota(20);
-    expect(resolveRunProfile(app, { actor: { role: "review-lead" } })).toMatchObject({ id: "strongcli", model: "big" });
+    expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } })).toMatchObject({ id: "strongcli", model: "big" });
     setQuota(97);
-    expect(resolveRunProfile(app, { actor: { role: "review-lead" } }).id).toBe("beta");
+    expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } }).id).toBe("beta");
   }
   // Moving on: the group's other usable items before the role's own backend.
-  const order = failoverProfiles(app, { role: "review-lead" }, resolveRunProfile(app, { actor: { role: "review-lead" } })).map(p => p.id);
+  const order = failoverProfiles(app, { role: "review-lead" }, resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } }), undefined, "owner").map(p => p.id);
   expect(order.slice(0, 2)).toEqual(["beta", "alpha"]);
 });

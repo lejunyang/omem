@@ -135,7 +135,7 @@ function startReader(p: PairTurn, role: "pair-scout" | "pair-checker", task: str
     try {
       const a = p.app.config.agents;
       const chosen = a.roleGroups[role] || a.policy.classes.pair?.use.length || (p.rec.userId !== "owner" && a.members.order.length > 0)
-        ? {} : await quickRoleAI(p.app, role);
+        ? {} : await quickRoleAI(p.app, role, p.rec.userId);
       signal.throwIfAborted();
       await runRole(p.app, { role, runId: child.id, userId: p.rec.userId, spaceId: p.rec.spaceId, spaces: p.rec.spaces,
         readScope: p.rec.spaces ?? undefined, investigationTools: isCheck ? CHECK_TOOLS : PAIR_TOOLS,

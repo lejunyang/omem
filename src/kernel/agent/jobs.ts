@@ -387,7 +387,7 @@ async function runAgentTask(ctx: RunContext) {
     if (work) {
       const prev = [...work.rounds].reverse().find((x) => x.agent === name && x.runId !== ctx.run.id && x.status === "done");
       const previous = prev ? getRun(ctx.app, prev.runId) : undefined;
-      const expected = resolveRunProfile(ctx.app, { actor: spec ? { spec } : { role }, ...executionArgs(execution) });
+      const expected = resolveRunProfile(ctx.app, { userId: runUser(ctx.app, ctx.run.id), actor: spec ? { spec } : { role }, ...executionArgs(execution) });
       const ai = { profile: expected.id, model: expected.model, effort: expected.effort };
       const compatible = previous?.output.ai ? sameJson(previous.output.ai, ai) : previous?.profileId === expected.id && !previous.input.execution && !execution;
       resumeSessionId = compatible && sameJson(previous?.input.assistantScope, assistantScope) ? previous?.output.sessionId as string | undefined : undefined;

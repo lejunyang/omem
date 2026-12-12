@@ -13,19 +13,19 @@ function lowest(efforts: string[]) {
  * owner set one; else the cheap tier at a low effort; else the default backend at its lowest effort.
  * No model is named here: what a backend offers comes from its last detection.
  */
-export async function quickRoleAI(app: App, role: "first-look" | "front-desk" | "tab-organizer" | "pair-scout" | "pair-checker"): Promise<{ profileId: string; model?: string; effort?: string; why: string }> {
+export async function quickRoleAI(app: App, role: "first-look" | "front-desk" | "tab-organizer" | "pair-scout" | "pair-checker", userId: string): Promise<{ profileId: string; model?: string; effort?: string; why: string }> {
   const { profileFor } = await import("../run/runner.ts");
-  const { cachedProbe, effortsFor } = await import("../../../loops/improve/probe.ts");
+  const { userProbe, effortsFor } = await import("../../../loops/improve/probe.ts");
   const a = app.config.agents;
-  if (a.roles[role] || a.roleModels[role]) return { profileId: profileFor(app, role).id, why: "按设置里给角色指定的 AI" };
-  const cheap = groupPick(app, "cheap", policyScope(app, role));
+  if (a.roles[role] || a.roleModels[role]) return { profileId: profileFor(app, role, userId).id, why: "按设置里给角色指定的 AI" };
+  const cheap = groupPick(app, "cheap", userId, policyScope(app, role));
   if (cheap) {
-    const efforts = effortsFor(cachedProbe(app, cheap.profile), cheap.model);
+    const efforts = effortsFor(userProbe(app, userId, cheap.profile), cheap.model);
     const effort = efforts.includes("low") ? "low" : cheap.effort ?? (efforts.length ? lowest(efforts) : undefined);
     return { profileId: cheap.profile, ...(cheap.model ? { model: cheap.model } : {}), ...(effort ? { effort } : {}), why: "便宜档，低 effort" };
   }
-  const p = profileFor(app, role);
-  const efforts = effortsFor(cachedProbe(app, p.id), p.model);
+  const p = profileFor(app, role, userId);
+  const efforts = effortsFor(userProbe(app, userId, p.id), p.model);
   const effort = efforts.length ? lowest(efforts) : undefined;
   return { profileId: p.id, ...(effort ? { effort } : {}), why: "默认后端的最低 effort" };
 }

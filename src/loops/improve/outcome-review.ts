@@ -123,7 +123,7 @@ export function sweepJudge(app: App): { name: string; ai: string; blocked: strin
     const p = accountFor(app, userId, resolveRunProfile(app, { actor: { role: "outcome-reviewer" }, userId }));
     const ai = [p.id, p.model].filter(Boolean).join(" · ");
     const quota = quotaAvoid(app, p);
-    const blocked = !backendAvailable(p, app.home) ? "后端没有装好"
+    const blocked = !backendAvailable(p, app.home, app, userId) ? "后端没有装好"
       : excludedReason(app, p) ?? downReason(app, p) ?? (quota ? `额度快用完了（${quota}）` : hasRoom(app, p) ? null : "并行的名额满了");
     return { name: judgeOf(ai) ?? p.id, ai: [p.id, judgeOf(ai)].filter(Boolean).join(" · "), blocked };
   } catch (e) {
