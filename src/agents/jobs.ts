@@ -52,7 +52,7 @@ import { readAgentSpec } from "./specs.ts";
 import { describeFlags, guardSource } from "../sources/guard.ts";
 import { learningProgress, studyStats } from "../loops/learn/cards.ts";
 import { getGoal, listGoals, localClock, upsertGoal } from "../loops/learn/goals.ts";
-import { addMessage, getThread, handedReportAgent, threadMessages, updateThread } from "./threads.ts";
+import { addMessage, getThread, handedReportAgent, messagesById, threadMessages, updateThread } from "./threads.ts";
 import { addRunEvent, createRun, getRun, listRuns, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, updateQueuedRun, type RunContext } from "./runs.ts";
 import { recordRunStart } from "./run-scope.ts";
 import { aiLoginWait } from "./credential-wait.ts";
@@ -188,7 +188,6 @@ registerHandler("ask", async ctx => {
   const { botOfChannel, withBot } = await import("../core/bot-context.ts");
   const { finishCot } = await import("../channels/lark-cot.ts");
   const { showThinking } = await import("../channels/lark-agent-cot.ts");
-  const { messagesById } = await import("./live-progress.ts");
   const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
   return withBot(botOfChannel(thread.channel), async () => {
     const progress = startReplyProgress(ctx.app, { chatId, messageId: thread.settings.lastMessageId!, inThread: true }, ctx.run.id,

@@ -11,7 +11,7 @@ import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
 import { findRule } from "../rules/store.ts";
 import { workInConversation } from "./agent-work.ts";
 import { FRONT_AFTER_MS, flushRecoveredReplies, queueTurn, retryChannelReply, replyAddress, workingTurn, type Inbound } from "./inbox.ts";
-import { interimProgress, liveProgress, messagesById, seesProgress, workTreeText } from "./live-progress.ts";
+import { interimProgress, liveProgress, seesProgress, workTreeText } from "./live-progress.ts";
 import { longTaskInThread } from "./long-tasks.ts";
 import { runForest, type Reader } from "./progress-runs.ts";
 import { quickRoleAI } from "./quick-role-ai.ts";
@@ -19,7 +19,7 @@ import { addRunEvent, cancelRun, getRun, isAnswer, isStopping, runUser, setRunOu
 import { releaseGuestCards } from "./command-gate.ts";
 import { runRole } from "./runner.ts";
 import { renderMessages, steerLiveTurn, threadActor } from "./sessions.ts";
-import { addMessage, getThread, guestSender, type Thread } from "./threads.ts";
+import { addMessage, getThread, guestSender, messagesById, type Thread } from "./threads.ts";
 import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "./turn-others.ts";
 
 // Keep the cold prompt small enough for the cheap tier; older detail yields to the current turn.

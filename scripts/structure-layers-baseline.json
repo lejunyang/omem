@@ -76,7 +76,7 @@
     "kernel:agent>context:sources": 22,
     "kernel:agent>context:wiki": 9,
     "kernel:agent>context:work": 10,
-    "kernel:agent>loops:chat": 28,
+    "kernel:agent>loops:chat": 26,
     "kernel:agent>loops:coding": 29,
     "kernel:agent>loops:designs": 2,
     "kernel:agent>loops:flows": 6,
