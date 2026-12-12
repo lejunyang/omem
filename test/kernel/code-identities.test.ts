@@ -5,6 +5,7 @@ import { followCodePlan } from "../../src/loops/coding/code-auto-follow.ts";
 import { codeChainFor, codeChainRounds, trySettleCodeChain } from "../../src/loops/coding/tasks/code-chain.ts";
 import { planReview } from "../../src/loops/coding/review/review.ts";
 import { askConfirm, askDone, askPlan, peerSubmitted } from "../../src/loops/coding/review/review-chain.ts";
+import { requireCodeUser, reviewAddress } from "../../src/loops/coding/review-decisions.ts";
 import { __testHandlers, createRun, getRun, runUser, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
 import { longTaskForRun } from "../../src/loops/supervise/supervisor-code.ts";
 import { createThread, getThread } from "../../src/kernel/agent/session/threads.ts";
@@ -61,6 +62,34 @@ it("决定前撤掉仓库范围或编码授权都会阻止原卡生效，不能�
   await expect(answerAsk(app, card.id, { by: "dev", choice: 0 })).rejects.toMatchObject({ status: 403 });
   expect(getAsk(app, card.id).status).toBe("pending");
   expect(reviews()).toHaveLength(0);
+});
+
+it("只改样式的授权限于原仓库、原发起人和受约束的轮次，答卡前再查一次", async () => {
+  const { app, code, plan } = setup();
+  setUserRole(app, "dev", "member");
+  createSpace(app, { id: "web", name: "页面", kind: "repo", rootPath: app.runsDir, parentId: "shop" });
+  const at = new Date().toISOString();
+  run(app.db, `insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at)
+    values('dev','uidesign.fix','space','web','allow',?,'owner',?)`, at, at);
+  const start = createRun(app, {
+    kind: "code", spaceId: "shop", title: "调整页面", userId: "dev",
+    input: { repos: ["web"], uidesignFix: { by: "dev", repo: "web", paths: ["styles/**"] } },
+  });
+  const next = (repos: string[], userId = "dev") => createRun(app, {
+    kind: "code", spaceId: "shop", title: "继续调整", userId, input: { continueFrom: start.id, repos },
+  });
+  expect(requireCodeUser(app, start)).toBe("dev");
+  expect(requireCodeUser(app, next(["web"]))).toBe("dev");
+  expect(() => requireCodeUser(app, code)).toThrow(/权限/);
+  expect(() => reviewAddress(app, next(["web", "shop"]))).toThrow(/授权/);
+  expect(() => reviewAddress(app, next(["web"], "owner"))).toThrow(/授权/);
+  const card = askPlan(app, start, null, plan);
+  expect(card.answerers).toEqual(["dev"]);
+  run(app.db, "delete from member_capability_overrides where user_id='dev' and capability='uidesign.fix'");
+  await expect(answerAsk(app, card.id, { by: "dev", choice: 0 })).rejects.toMatchObject({ status: 403 });
+  expect(getAsk(app, card.id).status).toBe("pending");
+  expect(() => requireCodeUser(app, next(["web"]))).toThrow(/权限/);
+  expect(all(app.db, "select id from runs where kind='review' and parent_id=?", start.id)).toHaveLength(0);
 });
 
 it("旧重试卡要核对原交办用户，重新评审和设备交齐后的汇总都保留该用户", async () => {

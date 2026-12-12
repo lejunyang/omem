@@ -45,7 +45,7 @@ Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHom
 - **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。
 - **为谁做、用谁的登录和 AI 账号？** 第 280 版用 `runs.beneficiary_id`、`identity_id`、`payer_id` 分开记，原用户仍在 `user_id`。换人须有本轮授权，重启不会恢复旧授权。付费人跟随主模型账号，远端代跑留空。升级与重排见 `test/kernel/run-subjects.test.ts`。
 - **规则转交的工作算谁的？** 替成员做时，档案、编码和评审归成员。只借登录时归本人。转交档案时不把本人的原任务、完全访问权限和临时指定的 AI 交给成员。验收见 `test/kernel/delegated-identities.test.ts`。
-- **谁能决定是否继续评审或应用？** 交办用户要有编码权限，仍能访问相关空间。原任务和新任务分属两个人时，编码报告留在交办用户的会话。筛选决定人的顺序和撤权检查见 `test/kernel/decisions.test.ts` 和 `test/kernel/code-identities.test.ts`。
+- **谁能决定是否继续评审或应用？** 交办用户仍须能访问相关空间。普通交办查编码权限，只改样式的交办查原仓库的样式授权。原任务和新任务分属两个人时，编码报告留在交办用户的会话。见 `test/kernel/decisions.test.ts` 和 `test/kernel/code-identities.test.ts`。
 - **谁能批准这次交办？** 规则替成员交办，成员在本次授权期间能批准。换过身份再换回来，旧卡也已失效。多人提问保存发卡时的名单，网页答卡和延迟执行时再查权限。多位管理者共用一条提问，其他收件人从第 281 版起按用户建索引（`src/kernel/asks/recipients.ts`）。
 - **成员发起的运行归谁？** 单页写作、手动巡检、整理记忆和同步目录按请求人归属。切分支和换目录会先检查能否编辑材料，同步后的巡检另查 Wiki 写入权（`test/kernel/space-sync-identities.test.ts`）。`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
 - **另一台设备拉到多人提问后还能答吗？** 只带回提问历史和收件人索引。待处理的副本仍会取消，原设备答完后再拉能看到结果，撤权后不再列出。见 `test/kernel/peers/pull-complete.test.ts`。
