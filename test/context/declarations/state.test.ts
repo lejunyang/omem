@@ -98,6 +98,17 @@ describe("状态类种类声明", () => {
     for (const d of declarations.filter(d => d.id !== "asks")) expect(d.switchable).toBe(true);
   });
 
+  it("会后整理同时登记事项时间线、工作线和关联确认待决", () => {
+    expect(contextKindsForTool("meeting_outcomes", "write")).toEqual(["items", "lines", "asks"]);
+  });
+
+  it("流程工具按调用链登记待决写入，包含启动和重开时推进产生的卡片", () => {
+    for (const tool of ["flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile"]) {
+      expect(contextKindsForTool(tool, "write"), tool).toEqual(["items", "lines", "flows", "asks"]);
+    }
+    expect(contextKindsForTool("save_flow", "write")).toEqual(["flows", "asks"]);
+  });
+
   it("焦点只在事项声明组合，预算沿用设置，近况覆盖冷启动和续轮", () => {
     const app = sqliteTestApp();
     try {
