@@ -46,6 +46,18 @@ function expectUser(app: ReturnType<typeof testApp>, id: string, user: string) {
 }
 
 describe("成员发起的运行", () => {
+  it("新运行必须写明发起人，父运行和输入里的用户不能补这个字段", () => {
+    const app = memberApp();
+    const parent = createRun(app, { kind: "agent", title: "发起请教", userId, spaceId });
+    const rows = () => one<{ n: number }>(app.db, "select count(*) n from runs")!.n;
+    const before = rows();
+    for (const missing of [undefined, null, "", "  "]) {
+      expect(() => createRun(app, { title: "未写发起人", kind: "agent", parentId: parent.id, input: { userId },
+        userId: missing as string })).toThrow("需要明确发起人");
+    }
+    expect(rows()).toBe(before);
+  });
+
   it("只读成员不能排队，编辑成员能读自己的运行，范围不含未授权的项目", async () => {
     const app = setup();
     const rows = await inspectRunIdentities(app);

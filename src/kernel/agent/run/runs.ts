@@ -9,7 +9,7 @@ import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
 import { all, one, run, tx, withinTx } from "../../../core/db.ts";
-import { json, newId, now, localStamp } from "../../../core/util.ts";
+import { HttpError, json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
 import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
 export { runUser } from "../../identity/run-subjects.ts";
@@ -42,17 +42,18 @@ export function createRun(
     /** Do not start before this time (lets a burst of messages merge into one run). */
     notBefore?: string | null;
     /** Who asked for it (for per-user history and limits). */
-    userId?: string | null;
+    userId: string;
     /** How it came about and who was behind it; left out, read from the input or taken over from the parent run (core/run-trigger.ts). */
     trigger?: RunTrigger | null;
   },
 ) {
+  const { userId } = input;
+  if (typeof userId !== "string" || !userId.trim()) throw new HttpError(400, "创建运行需要明确发起人");
   const id = newId("r");
-  // The spaces it can read at most (src/kernel/identity/permissions.ts canReadRun: who else may read the run). Null: everything, the owner's.
+  // Snapshot the maximum readable scope before the worker or a child can run.
   const asked = Array.isArray(input.input?.spaces) ? (input.input!.spaces as string[]) : null;
-  const userId = input.userId ?? (input.parentId ? runUser(app, input.parentId) : null);
-  const scope = scopeFor(app, userId ?? "owner", asked);
-  const trigger = triggerFor(app, { ...input, userId });
+  const scope = scopeFor(app, userId, asked);
+  const trigger = triggerFor(app, input);
   run(
     app.db,
     "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,lane,not_before,user_id,beneficiary_id,identity_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -215,12 +216,13 @@ const classOf = (r: { kind: string; input: string }): Cls => (rowAnswer(r) ? "in
 const INTERACTIVE_TOTAL_PEOPLE = 3;
 const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency * INTERACTIVE_TOTAL_PEOPLE : cls === "bulk" ? bulkSlots(app) : app.config.concurrency);
 function inList(s: Set<string>) { return [...s].map((k) => `'${k}'`).join(","); }
-/** Answers of this person running now (a run without a user is the owner's), for showing why one waits. */
-const runningFor = (app: App, userId: string) => one<{ n: number }>(app.db,
-  `select count(*) n from runs where status = 'running' and ${answerSql()} and coalesce(user_id, 'owner') = ?`, userId)!.n;
+// Older child runs may only carry a parent. Resolve them the same way as their handler.
+const personOf = (app: App, row: Pick<Row, "id" | "user_id">) => row.user_id ?? runUser(app, row.id);
+const runningFor = (app: App, userId: string) => all<Pick<Row, "id" | "user_id">>(app.db,
+  `select id,user_id from runs where status = 'running' and ${answerSql()} and (user_id = ? or user_id is null)`, userId)
+  .filter(row => personOf(app, row) === userId).length;
 /** Answers this worker runs, by person: like `active`, what decides whether one more may start. */
 const activeBy = new Map<string, number>();
-const personOf = (row: { user_id?: string | null }) => row.user_id ?? "owner";
 const classSql = (cls: Cls, t = "") => (cls === "interactive" ? answerSql(t) : cls === "bulk" ? `${t}kind in (${inList(BULK)})` : `not ${answerSql(t)} and ${t}kind not in (${inList(BULK)})`);
 /** Where a queued run stands in its class: answers, then the runs a person may have been waiting on (a wake-up, a 持续跟进 turn), then the rest. */
 const rankSql = (t = "") => `case when ${answerSql(t)} then 0 when ${t}kind in (${inList(PERSONAL)}) then 1 else 2 end`;
@@ -351,7 +353,7 @@ export function queueReason(app: App, r: Run): string | null {
   }
   const cls = classOf(row);
   if (cls === "interactive") {
-    const user = row.user_id ?? "owner", mine = runningFor(app, user), each = app.config.interactiveConcurrency;
+    const user = personOf(app, row), mine = runningFor(app, user), each = app.config.interactiveConcurrency;
     if (mine >= each) return `等${userName(app, user)}自己的对话空位：每人同时最多 ${each} 个，正在运行 ${mine} 个`;
   }
   const limit = limitOf(app, cls);
@@ -371,14 +373,14 @@ const boardSlot = `(json_extract(q.input,'$.boardTaskId') is null or (
   and exists (select 1 from agent_work_tasks t where t.run_id=q.id and t.deadline_at>?)
 ))`;
 
-function claimRun(app: App, row: Row) {
+function claimRun(app: App, row: Row, person: string) {
   const input = JSON.parse(row.input);
   const at = now();
   if (!input.boardTaskId)
-    return run(app.db, "update runs set status='running',started_at=?,beneficiary_id=user_id,identity_id=user_id where id=? and status='queued'", at, row.id).changes === 1;
+    return run(app.db, "update runs set status='running',started_at=?,beneficiary_id=?,identity_id=? where id=? and status='queued'", at, person, person, row.id).changes === 1;
   const claimed = tx(app.db, () => {
-    const changed = run(app.db, `update runs as q set status='running',started_at=?,beneficiary_id=user_id,identity_id=user_id
-      where id=? and status='queued' and ${boardSlot}`, at, row.id, app.config.agents.workBoard.concurrency, at).changes;
+    const changed = run(app.db, `update runs as q set status='running',started_at=?,beneficiary_id=?,identity_id=?
+      where id=? and status='queued' and ${boardSlot}`, at, person, person, row.id, app.config.agents.workBoard.concurrency, at).changes;
     if (!changed) return false;
     run(app.db, `update agent_work_tasks set status='running',updated_at=?,
       attempts=json_set(attempts,'$[#-1].status','running','$[#-1].startedAt',?) where run_id=?`, at, at, row.id);
@@ -400,7 +402,7 @@ function nextRunnable(app: App): Row | undefined {
          or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))
        and ${boardSlot}
        and (${open.map((c) => `(${classSql(c, "q.")})`).join(" or ")})
-       and (not ${answerSql("q.")} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))
+       and (not ${answerSql("q.")} or q.user_id is null or q.user_id not in (select value from json_each(?)))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'
          and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))
@@ -419,7 +421,7 @@ function nextRunnable(app: App): Row | undefined {
     }
     const cls = classOf(c);
     if (active[cls] >= limitOf(app, cls)) continue;
-    if (cls === "interactive" && (activeBy.get(personOf(c)) ?? 0) >= app.config.interactiveConcurrency) continue;
+    if (cls === "interactive" && (activeBy.get(personOf(app, c)) ?? 0) >= app.config.interactiveConcurrency) continue;
     return c;
   }
   return undefined;
@@ -467,12 +469,12 @@ function kick(app: App) {
       continue;
     }
     // Atomic claim: several processes (server, CLI) may share one library.
-    if (!claimRun(app, next)) continue;
+    const person = personOf(app, next);
+    if (!claimRun(app, next, person)) continue;
     app.emit({ type: "run", runId: next.id, status: "running" });
     // What it works on (the chat, conversation, messages and items its input names), for the runs beside it.
     recordRunStart(app, next.id);
     active[cls]++;
-    const person = personOf(next);
     if (cls === "interactive") activeBy.set(person, (activeBy.get(person) ?? 0) + 1);
     if (cls === "interactive" || WAITED_KINDS.has(next.kind)) answering.add(next.id);
     heartbeats.set(next.id, Date.now());
@@ -488,7 +490,7 @@ function kick(app: App) {
     };
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
-    beginSearchLog(app, { ...r, userId: next.user_id ?? "owner" });
+    beginSearchLog(app, { ...r, userId: person });
     withBot("main", () => searchRun.run(r.id, async () => handler(ctx)))
       .finally(() => releaseAssignment(r.id))
       .then((out) => {
