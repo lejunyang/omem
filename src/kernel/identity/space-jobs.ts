@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
+import { runUser } from "./run-subjects.ts";
 
 /** Unattended maintenance uses the space's recorded owner. A missing space grants no fallback. */
 export function spaceJobUser(app: App, spaceId: string) {
@@ -19,5 +20,19 @@ export function hostAccount(app: App) {
 export function requireHostAccount(app: App, userId: string) {
   const account = hostAccount(app);
   if (account.userId !== userId) throw new HttpError(403, "只有这台机器的主人能操作");
+  return account;
+}
+
+/** Old personal schedules can have a null user or space. A retry in a member's name or in a
+ * project must never consume the installation's private files, login or last-run cursors. */
+export function isHostJob(app: App, job: { id: string }, account = hostAccount(app)) {
+  const row = one<{ user_id: string | null; space_id: string | null }>(app.db, "select user_id, space_id from runs where id=?", job.id);
+  return !!row && (row.space_id === null || row.space_id === account.spaceId)
+    && (row.user_id ?? runUser(app, job.id)) === account.userId;
+}
+
+export function requireHostJob(app: App, job: { id: string }) {
+  const account = hostAccount(app);
+  if (!isHostJob(app, job, account)) throw new HttpError(403, "这项个人任务只供本机账号在自己的个人空间运行");
   return account;
 }

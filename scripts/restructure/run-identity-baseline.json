@@ -8,13 +8,7 @@
   "missing | queueMentions | mention": 1,
   "missing | queueResourceParsing | lark-resource-parse": 1,
   "missing | queueReturned | mention": 1,
-  "missing | registerScheduleKind(brief) | brief": 1,
-  "missing | registerScheduleKind(dream) | dream": 1,
-  "missing | registerScheduleKind(heartbeat) | heartbeat": 1,
-  "missing | registerScheduleKind(lark-curate) | curate": 1,
-  "missing | registerScheduleKind(work-state) | work-state": 1,
   "missing | runActions | rule-fire": 2,
   "missing | scheduleAudit | quality-audit": 1,
-  "missing | scheduleScout | kb-scout": 1,
-  "missing | scheduleWeeklyReport | brief": 1
+  "missing | scheduleScout | kb-scout": 1
 }

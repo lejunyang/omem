@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, truncate } from "../../core/util.ts";
 import { SAME_TOPIC } from "./passive.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 
 /**
  * The bulk digest (src/context/memory/digest.ts) wrote an experience memory for nearly every original it
@@ -13,7 +14,9 @@ import { SAME_TOPIC } from "./passive.ts";
 export type DigestGroup = { memories: { id: string; content: string; spaceId: string; sourceId: string | null }[]; sources: { id: string; title: string }[] };
 
 export function digestExperienceCount(app: App) {
-  return one<{ n: number }>(app.db, "select count(*) n from memories m join runs r on r.id = m.run_id where m.status = 'active' and m.kind = 'experience' and r.kind = 'digest'")!.n;
+  return one<{ n: number }>(app.db,
+    `select count(*) n from memories m join runs r on r.id = m.run_id where m.status = 'active' and m.kind = 'experience'
+       and r.kind = 'digest' and m.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)`, hostAccount(app).userId)!.n;
 }
 
 export function digestMergeGroups(app: App, opts: { groups?: number; perGroup?: number; threshold?: number } = {}): DigestGroup[] {
@@ -23,7 +26,8 @@ export function digestMergeGroups(app: App, opts: { groups?: number; perGroup?: 
   const rows = all<{ id: string; space_id: string; content: string; source_refs: string; embedding: Uint8Array | null; agent: string | null }>(
     app.db,
     `select m.id, m.space_id, m.content, m.source_refs, m.embedding, m.agent from memories m join runs r on r.id = m.run_id
-      where m.status = 'active' and m.kind = 'experience' and r.kind = 'digest' order by m.created_at`,
+      where m.status = 'active' and m.kind = 'experience' and r.kind = 'digest' and m.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by m.created_at`,
+    hostAccount(app).userId,
   ).map((r) => ({ ...r, source: json<string[]>(r.source_refs, []).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]).find(Boolean) ?? null }));
   const vec = (r: (typeof rows)[number]) => (r.embedding ? new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4) : null);
   const clusters: (typeof rows)[] = [];

@@ -1,5 +1,6 @@
 import { runPredicate, type RunAudience } from "../../../kernel/identity/run-scope.ts";
 import { preCheckOf, type PreCheck } from "../checks/pre-check.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { json, localStamp, now } from "../../../core/util.ts";
@@ -108,6 +109,8 @@ export type WorkFilter = {
   limit?: number;
   /** Someone other than the owner: their own work and the work in spaces they may read. */
   visibleTo?: RunAudience;
+  /** Personal reports include the work done for this person, even when they can see more. */
+  forUserId?: string;
 };
 
 function workPredicate(viewer: RunAudience) {
@@ -119,6 +122,10 @@ function workPredicate(viewer: RunAudience) {
 export function listCodeWorks(app: App, f: WorkFilter = {}): CodeWork[] {
   const where = ["kind = 'code'", "json_extract(input, '$.continueFrom') is null"];
   const params: (string | number)[] = [];
+  if (f.forUserId) {
+    where.push("coalesce(beneficiary_id,user_id,?)=?");
+    params.push(hostAccount(app).userId, f.forUserId);
+  }
   if (f.spaces?.length) {
     const marks = f.spaces.map(() => "?").join(",");
     where.push(`(space_id in (${marks}) or exists (select 1 from json_each(coalesce(json_extract(input, '$.repos'), '[]')) j where j.value in (${marks})))`);
