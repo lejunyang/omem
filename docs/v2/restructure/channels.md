@@ -429,7 +429,7 @@ export type ChannelInstance = {
   edit?(ref: SentRef, markdown: string): Promise<void>;
   /** 画一个提问。返回 null 表示这次不画，宿主退到文本或通知（今天 addAskSink 的 show 返回 false）。 */
   asks?: { show(ask: Ask, to: ChatAddress): Promise<SentRef | null>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void> };
-  /** 推一条通知；n.replaces 指向的旧通知，渠道有 edit 就改那条。 */
+  /** 推一条通知；n.replaces 指向的旧通知，渠道有 edit 就改那条。不提供时注册表用 direct + send 发“标题\n正文”（见下）。 */
   notice?(n: Notification, to: ChatAddress, urgency: NotifyUrgency): Promise<SentRef | null>;
   /** 画展示块（show）；没有就退成 viewText。 */
   view?(components: ViewComponent[], to: ChatAddress): Promise<boolean>;
@@ -475,7 +475,12 @@ export function reach(app: App, userId: string, prefer?: string): ChatAddress | 
 export function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessage): Promise<void>;
 ```
 
-`registerChannel` 里做的事和今天各渠道自己做的一样，五处登记各自返回撤销函数（`addAskSink`、`addViewSink` 今天没有，C1 补上），注册表把它们合成一个返回：`registerThreadSender(inst.id, …)`、有 `notice` 就 `addNotificationSink`（按 `reach` 找收件人的地址）、有 `asks` 就 `addAskSink`、有 `view` 就 `addViewSink`、有 `owner` 就 `registerChannelOwner`。`setPushChannel(app, inst.id, true)` 也在这里，所以“这台设备有没有能推到手机的渠道”（`pushesToOwner`）按实例算。
+`registerChannel` 里做的事和今天各渠道自己做的一样，五处登记各自返回撤销函数（`addAskSink`、`addViewSink` 今天没有，C1 补上），注册表把它们合成一个返回：`registerThreadSender(inst.id, …)`、`addNotificationSink`、有 `asks` 就 `addAskSink`、有 `view` 就 `addViewSink`、有 `owner` 就 `registerChannelOwner`。
+
+- **通知的收件地址**：每个实例的 sink 只发到自己渠道里的 `inst.direct(n.userId)`，找不到就不发。不跨实例挑一个，和今天一样：飞书、Telegram、插件渠道都开着时，各自给认得的人发一份。
+- **实例没有 `notice` 时**：注册表用这个实例的 `direct` 和 `send` 发 `标题\n正文`，`n.urgency === "silent"` 的不发（静默通知只会作为替换旧卡的新状态到 sink，文本渠道没有卡可改），不静默的替换通知照常发成新的一条。这就是今天插件渠道、Telegram、OneBot 各写了一遍的同一段（`catalog/channels.ts` 约 30–35 行、`telegram.ts` 约 27–33 行、`onebot.ts` 约 57–62 行），收进注册表后只剩一份。
+- **只收自己 App 的**：`addNotificationSink`、`addAskSink`、`addViewSink` 的处理者今天是进程全局的，注册表包一层，只处理登记时那个 App 的通知、提问和展示。
+- **`setPushChannel` 不由注册表调**：今天只有飞书机器人连上后调它（`bot/lark-bot.ts` 约 160 行）。注册表替每个实例都调，会让只开 Telegram 或插件渠道的设备也被当成“能推到本人手机”，`peer-backup.ts` 就不再转给别的设备。飞书实例照旧自己调。
 
 #### 渠道事件
 
@@ -501,7 +506,7 @@ export type ChannelEvent = { key: string; kind: "message" | "chat-new" | "meetin
 | 找某人的私聊（`direct`） | 通知、提问、规则失败、升级 | 必需；找不到的人只进网页通知 | 有（机器人见过的人） | 只对私聊过机器人的人 | 有（按 `identities`） |
 | 提问卡：按钮、回答 | 提问、审批、全部业务卡 | 退成带编号选项的文本，回数字作答（`askText`，已有） | 有 | 有（内联按钮） | 无 |
 | 提问卡：表单 | 带 `fields` 的提问 | 文本里给网页链接（`uiLink`，已有） | 有 | 无 | 无 |
-| 改卡 / 改消息 | 回答后的卡、通知的 `replaces`、进度 | 回答结果发一条新消息；`replaces` 的通知不再推（今天各 sink 的做法） | 有 | 有 | 无 |
+| 改卡 / 改消息 | 回答后的卡、通知的 `replaces`、进度 | 回答结果发一条新消息；静默的替换通知不发，不静默的发成新的一条（今天文本 sink 的做法） | 有 | 有 | 无 |
 | 进度消息 | 回复进度、编码进度 | 只发开始和结果 | 有（卡片 + 思考气泡） | 可做（正在输入 + 改消息） | 无 |
 | 话题 | 另开话题、话题里回复 | 回复发在主会话 | 有 | 论坛超级群 | 插件可传 `topicId` |
 | 文件、图片 | 截图上卡、`lark_send_file` | 文件退成链接，图片不发 | 有 | 有 | 无 |
@@ -551,7 +556,7 @@ Telegram 和其他渠道拿到的是同一个 `Ask`，用通用画法：标题 +
 | 收到消息（飞书） | 保留 `bot/lark-bot.ts` 自己的流程（规则让开、关注、访客、有人找你、回复认领的先后很细），只把它对环节的直接调用换成事件和扩展点（2.2、2.9 节） |
 | 会话补发 | `deliverToThread` 不变，按 `t.channel` 找登记的发送函数 |
 | 提问 | `asks.ts` 的 `show`：先按 `context.deliverTo` 或会话找实例，调 `inst.asks.show`；没有 `asks` 能力或返回 null，退到 `askText` / 网页通知（已有逻辑，改成看能力，不再看 `channel !== "web"` 这类写死的判断，约 288 行） |
-| 通知 | `notify` 照旧写库，`deliver` 遍历 sink；`registerChannel` 接的 sink 按 `reach(app, n.userId, n.channelHint)` 找地址再调 `inst.notice` |
+| 通知 | `notify` 照旧写库，`deliver` 遍历 sink；`registerChannel` 接的 sink 按 `inst.direct(n.userId)` 找这个实例里的地址，有 `notice` 调它，没有就发文本（2.2 节） |
 | 进度 | `jobs.ts` 的回复轮问会话所在实例有没有 `progress`，有就开，没有就不开 |
 | 关闭 | 模块的停止函数调 `inst.stop` 和撤销函数 |
 
@@ -667,7 +672,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 
 **可以不做**：文件上传、表情（发和读）、进度消息、读历史、建群、群成员、MarkdownV2 格式（先发纯文本，`plainCitations` 已经能去掉内部引用）。`getUpdates` 的 `allowed_updates` 加上 `callback_query`。
 
-**插件渠道**同一波并进契约（`registerPluginChannel` 改成建一个只有 `send` / `direct` / `owner` 的实例），`PluginChannel` 类型和插件 SDK 不变。OneBot 同样改走 `registerChannel`，群消息写材料的逻辑留在它自己的文件里。
+**插件渠道**同一波并进契约（`registerPluginChannel` 改成建一个只有 `send` / `direct` / `owner` 的实例，通知由注册表的文本缺省发，2.2 节），`PluginChannel` 类型和插件 SDK 不变。OneBot 同样改走 `registerChannel`，群消息写材料的逻辑留在它自己的文件里。
 
 ### 2.11 飞书特有的能力留作扩展
 
@@ -689,7 +694,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | --- | --- | --- |
 | 渠道实例 | 插件渠道的 `send(to, text)`、`maxLength`、`owner`、宿主替它接四处（`catalog/channels.ts`） | `PluginChannel` 只有文本，按插件 id 前缀命名；契约要能力声明、提问、改消息。插件 SDK 的类型不动，宿主内部把它转成实例 |
 | 提问卡 | `Ask`、`AskUi`、`addAskSink`、`answerAsk`、`askText`、`uiLink` | 只加 `context.deliverTo`。没有复用 `Notifier.ask` 的 `OutAsk`：它是给进程外插件的扁平投递格式（没有 `ui.head`、`actions`），宿主侧用 `Ask` 更全 |
-| 通知 | `Notification`、`addNotificationSink`、`setPushChannel` | 不变；`registerChannel` 替实例接 |
+| 通知 | `Notification`、`addNotificationSink` | 不变；`registerChannel` 替实例接。实例没有 `notice` 时由注册表发文本，收的是三个文本渠道今天重复的那段；`setPushChannel` 留给飞书自己调 |
 | 进程插件出口 `Notifier` | 不动 | 它是“发到外部系统、答案回来”的单向出口，有可靠投递队列；渠道实例要会话和收消息。两者并存：一个用户可以同时有飞书私聊和一个出口 |
 | 认人 | `resolveIdentity`、`identities` 表、`registerChannelOwner` | `configuredOwner` 改成只看登记的 `owner()`，删掉按渠道名的三行 |
 | 回复认领 | `replyClaims` 扩展点 | 不变，`receiveMessage` 也调它 |
@@ -724,7 +729,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **目标**：2.2 节的 `contract.ts`、`registry.ts`。`registerChannel` 替实例接 `registerThreadSender`、`addNotificationSink`、`addAskSink`、`addViewSink`、`registerChannelOwner`，返回的撤销函数把五处都撤掉；`asks.ts` 的 `addAskSink`（约 167 行）、`addViewSink`（约 355 行）今天只往全局数组里推、没有撤销，改成照 `addNotificationSink` 返回幂等的撤销函数（从数组里删掉这一个，调两次不出错），调用方不用改；`sendTo` 切分和改写引用；`reach`；`receiveMessage`（从 `catalog/channels.ts` 的 `receive` 抽出来，行为一样）。
 - **只动**：新建 `src/kernel/channels/contract.ts`、`src/kernel/channels/registry.ts`、`test/kernel/channels/registry.test.ts`；`src/kernel/asks/asks.ts` 只改 `addAskSink`、`addViewSink` 两个函数的返回值。
 - **不动**：`asks.ts` 的其余部分、`notify.ts`、`inbox.ts`、`core/users.ts`、任何渠道实现。
-- **验收**：新测试用假实例验证五处都接上；撤销后再建提问、再展示，假实例的 `asks.show`、`view` 都不再被调用，撤销函数调两次不出错；两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
+- **验收**：新测试用假实例验证五处都接上；只有 `send`、`direct`、`owner` 的假实例：非静默通知发到本人（`owner()`）和在 `identities` 里绑了这个渠道的成员的私聊，静默的不发，不静默的替换通知发成新的一条，另一个 App 的通知不进来；带 `notice` 的假实例走它自己的 `notice`；撤销后再建提问、再展示，假实例的 `asks.show`、`view` 都不再被调用，撤销函数调两次不出错；两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
 - **依赖**：无。`asks.ts` 和第 3 期重叠，但 C1 只改两个登记函数的返回值，不碰第 3 期在改的建提问、回答和缺省用户那几段，可以现在开工；合并冲突时以第 3 期的版本为准再加回这两处返回值。
 
 **D1 渠道相关的结构守卫**（约 300 行）
@@ -735,10 +740,10 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：无。
 
 **C2 插件渠道和 OneBot 并进契约**（约 300 行）
-- **目标**：`registerPluginChannel` 改成建一个实例（`send`、`direct`、`owner`，没有其它能力）再 `registerChannel`；收消息走 `receiveMessage`。OneBot 同样改走 `registerChannel`，群消息写材料的逻辑留在原文件。`PluginChannel` 类型和插件 SDK 不变。
+- **目标**：`registerPluginChannel` 改成建一个实例（`send`、`direct`、`owner`，没有其它能力）再 `registerChannel`；两个实例都不提供 `notice`，通知由注册表的文本缺省发，删掉各自的 `addNotificationSink`，`direct` 照今天的收件人：本人用 `owner()`（OneBot 是 `onebot.ownerUserId`），成员查 `identities`；收消息走 `receiveMessage`。OneBot 同样改走 `registerChannel`，群消息写材料的逻辑留在原文件。`PluginChannel` 类型和插件 SDK 不变。
 - **只动**：`src/kernel/modules/plugins/catalog/channels.ts`、`src/adapters/channels/onebot/onebot.ts`、`src/kernel/channels/common.ts`（只删搬走的重复代码）。
 - **不动**：`telegram.ts`、`core/users.ts`。
-- **验收**：`test/kernel/modules/providers/plugin-channels.test.ts`、`test/loops/uidesign/figma-plugin-channel.test.ts`、`test/kernel/channels/channels.test.ts`（OneBot）、`test/threads.test.ts` 不改就过。
+- **验收**：`test/kernel/modules/providers/plugin-channels.test.ts`（含“通知给本人或成员的私聊”那条，约 69–80 行）、`test/loops/uidesign/figma-plugin-channel.test.ts`、`test/kernel/channels/channels.test.ts`（OneBot）、`test/threads.test.ts` 不改就过。
 - **依赖**：C1。
 
 **C3 Telegram 走契约，做提问卡、改卡、话题**（约 600 行）
