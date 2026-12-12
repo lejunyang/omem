@@ -4,6 +4,8 @@ import { HttpError, now, truncate } from "../../../core/util.ts";
 import { isBuiltinRole, updateRoleMeta } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter } from "../../../kernel/agent/prompt/specs.ts";
 import { fileHistory } from "../../../core/git.ts";
+import { canAccessRun, runAudience } from "../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { notifyHost } from "../../../kernel/asks/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../behavior-changes.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -111,7 +113,9 @@ export function adoptPendingReviewSkills(app: App) {
     `select p.id, p.target, p.title, coalesce(p.reason, '') reason, p.body, p.run_id, p.created_at from profile_proposals p
      where p.kind = 'skill' and p.status = 'pending' and exists (select 1 from runs r where r.id = p.run_id and r.kind = 'profile-review') order by p.created_at, p.id`);
   const groups = new Map<string, typeof rows>();
+  const { userId } = hostAccount(app), viewer = runAudience(app, userId);
   for (const p of rows) {
+    if (viewer && p.run_id && !canAccessRun(app, userId, p.run_id, "runs.view", viewer)) continue;
     const s = proposalContent.skill.safeParse(JSON.parse(p.body));
     if (s.success) groups.set(s.data.name, [...(groups.get(s.data.name) ?? []), p]);
   }

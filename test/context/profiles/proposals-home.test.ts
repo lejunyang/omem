@@ -2,7 +2,10 @@ import { execFileSync } from "node:child_process";
 import { afterEach, expect, it } from "vitest";
 import { profileProposalKind } from "../../../src/context/profiles/proposals/provider.ts";
 import { findProposalKind } from "../../../src/kernel/proposals/registry.ts";
-import { createUser } from "../../../src/core/users.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { pendingProfileProposals } from "../../../src/context/items/pending.ts";
+import { skillCandidates } from "../../../src/loops/improve/replay-skills.ts";
+import { applyProposal, rejectProposal } from "../../../src/context/profiles/proposals/apply.ts";
 import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { applyReviewSkill } from "../../../src/loops/improve/proposals/learning.ts";
 import { expireProposals } from "../../../src/loops/improve/proposals/expiry.ts";
@@ -86,6 +89,37 @@ it("复盘技能在七天内撤回时恢复正文、卸载并拒绝原提议，�
 });
 
 const caller = (userId: string) => ({ userId, runId: null });
+it("关掉查看成员个人空间后，档案提议按原运行的全部范围复核，旧详情也不能代办", async () => {
+  const app = setup();
+  const member = createUser(app, { id: "editor", name: "成员" });
+  const original = createRun(app, { kind: "profile-review", userId: "owner", spaceId: "personal", title: "历史复盘",
+    input: { spaces: ["personal", personalSpaceId(member.id)] } });
+  const visible = createProposal(app, { target: "assistant", kind: "prompt", title: "公开说明", reason: "核对", content: { prompt: "先查材料" }, runId: null });
+  run(app.db, "update profile_proposals set created_at=? where id=?", ago(1), visible);
+  const hidden = createProposal(app, { target: "assistant", kind: "skill", title: "私有复盘", reason: "个人练习",
+    content: { name: "private-checks", description: "核对", body: "只供本轮复盘", attach: false }, runId: original.id });
+  const me = caller("owner");
+  const saved = await profileProposalKind.read(app, hidden, me);
+  expect(skillCandidates(app).map(s => s.id)).toContain("proposal:" + hidden);
+  expect(pendingProfileProposals(app, "owner").map(p => p.id)).toContain(hidden);
+  app.config.members.ownerSeesPersonal = false;
+  const page = await profileProposalKind.list(app, { limit: 1 }, me);
+  expect(page.entries.map(entry => entry.ref.id)).toEqual([visible]);
+  expect(page.next).toBeNull();
+  await expect(profileProposalKind.read(app, hidden, me)).rejects.toMatchObject({ status: 404 });
+  await expect(profileProposalKind.adopt!(app, saved.proposal, me)).rejects.toMatchObject({ status: 404 });
+  expect(() => applyProposal(app, hidden, me.userId)).toThrow(/不存在/);
+  expect(() => rejectProposal(app, hidden, me.userId)).toThrow(/不存在/);
+  expect(skillCandidates(app).map(s => s.id)).not.toContain("proposal:" + hidden);
+  expect(pendingProfileProposals(app, "owner").map(p => p.id)).not.toContain(hidden);
+  run(app.db, "update profile_proposals set created_at=? where id=?", ago(13), hidden);
+  expect((await expireProposals(app)).noticed).toBe(0);
+  expect(status(app, hidden)).toEqual({ status: "pending", resolved_by: null });
+  app.config.members.ownerSeesPersonal = true;
+  expect((await expireProposals(app)).noticed).toBe(1);
+  expect((await profileProposalKind.read(app, hidden, me)).proposal.ref.id).toBe(hidden);
+});
+
 it("provider 只导出、未自登记；成员仅看自己提的团队技能改动", async () => {
   const app = setup();
   createUser(app, { id: "editor", name: "小王", role: "member" });
