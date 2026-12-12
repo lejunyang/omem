@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { createRun, getRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { listItems, upsertItem } from "../../context/items/store.ts";
 import { listMemories } from "../../context/memory/store.ts";
 import type { CliRuntime } from "./runtime.ts";
@@ -87,15 +88,16 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .action(async (sp: string | undefined, o) => {
       const app = open();
       const d = await import("../../context/memory/digest.ts");
+      const { userId } = hostAccount(app);
       const control = o.pause ? ["paused", o.pause] : o.resume ? ["active", o.resume] : o.stop ? ["stopped", o.stop] : null;
       const pace = { parallel: o.parallel, batch: o.batch, chars: o.chars, after: o.after };
-      if (o.pace) d.updateDigestJob(app, o.pace, pace);
-      else if (control) d.setDigestStatus(app, control[1], control[0] as "active");
+      if (o.pace) d.updateDigestJob(app, userId, o.pace, pace);
+      else if (control) d.setDigestStatus(app, userId, control[1], control[0] as "active");
       else if (sp) {
         if (!o.mode) throw new Error("要整理时给出 --mode triage 或 --mode digest");
-        d.createDigestJob(app, { mode: o.mode, space: sp, title: o.title, goal: o.goal ?? "", agent: o.agent, ...pace, filter: { chat_id: o.chat, title_contains: o.titleContains, wiki_path_contains: o.wikiPath, kind: o.kind } });
+        d.createDigestJob(app, userId, { mode: o.mode, space: sp, title: o.title, goal: o.goal ?? "", agent: o.agent, ...pace, filter: { chat_id: o.chat, title_contains: o.titleContains, wiki_path_contains: o.wikiPath, kind: o.kind } });
       }
-      console.log(d.digestStatusText(app));
+      console.log(d.digestStatusText(app, d.digestsFor(app, userId)));
       if (sp && !control && !o.pace) console.log("\n任务在后台服务里一批一批地跑（定时任务 digest，每 10 分钟补排）。");
     });
 

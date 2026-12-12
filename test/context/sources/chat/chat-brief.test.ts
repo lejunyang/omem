@@ -136,16 +136,16 @@ describe("downstream runs read the chat's findings and profile", async () => {
     // Set by a run that is not 整理 (only read the head): graded again.
     const other = createRun(app, { kind: "ask", spaceId: "proj", title: "别的运行", notBefore: later });
     setAttention(app, [fresh.id], "reference", "agent", { runId: other.id, reason: "看标题像临时群" });
-    const plain = createDigestJob(app, { mode: "triage", space: "proj", filter: { kind: "chat" }, batch: 10 });
+    const plain = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { kind: "chat" }, batch: 10 });
     expect(getRun(app, plain.runId!).input.sourceIds).toEqual([fresh.id]);
     expect(countDigest(app, getDigestJob(app, plain.id)).total).toBe(1);
-    setDigestStatus(app, plain.id, "stopped");
+    setDigestStatus(app, "owner", plain.id, "stopped");
     await waitForRun(app, plain.runId!);
 
-    const goal = createDigestJob(app, { mode: "triage", space: "proj", filter: { kind: "chat" }, goal: "只留退款相关的群", batch: 10 });
+    const goal = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { kind: "chat" }, goal: "只留退款相关的群", batch: 10 });
     const batch = getRun(app, goal.runId!).input.sourceIds as string[];
     expect(batch.sort()).toEqual([team.id, fresh.id].sort());
-    setDigestStatus(app, goal.id, "stopped");
+    setDigestStatus(app, "owner", goal.id, "stopped");
     await waitForRun(app, goal.runId!);
     const prompt = promptLog().find((p) => p.includes("只留退款相关的群"))!;
     expect(prompt).toContain("整理读过后定的档：重点关注（本人参与的项目群）");

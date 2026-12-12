@@ -6,7 +6,6 @@
   "missing | problemsDue | problem-follow": 1,
   "missing | queueCoach | listen-coach": 1,
   "missing | queueMentions | mention": 1,
-  "missing | queueNextBatch | job.mode === \"triage\" ? \"triage\" : \"digest\"": 1,
   "missing | queueResourceParsing | lark-resource-parse": 1,
   "missing | queueReturned | mention": 1,
   "missing | registerScheduleKind(brief) | brief": 1,
