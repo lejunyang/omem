@@ -84,7 +84,7 @@ describe("passive recall", () => {
 });
 
 describe("looking at existing memories before writing", () => {
-  const agentCtx = (app: ReturnType<typeof testApp>) => toolContextForToken(app, issueToolToken({ runId: "r_w", spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  const agentCtx = (app: ReturnType<typeof testApp>) => toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_w", spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 
   it("stops a write that is close to an existing memory until the agent says it is a different thing", async () => {
     const { app, ids } = await setup();
@@ -102,7 +102,7 @@ describe("looking at existing memories before writing", () => {
     expect(ok.isError).toBeFalsy();
     // Unrelated memories go straight in; the owner is never stopped.
     expect((await callTool(ctx, "remember", { kind: "fact", content: "小李的工位在三楼东侧。" })).isError).toBeFalsy();
-    const owner = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
+    const owner = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
     expect((await callTool(owner, "remember", { kind: "fact", content: "项目 A 改到每周四下午发布，发布前跑回归测试和冒烟测试。" })).isError).toBeFalsy();
   });
 

@@ -77,7 +77,7 @@ describe("plugins with code: trust, services, streams", () => {
 
       // A tool marked for approval waits for the owner, whatever approvals.tools says.
       app.config.approvals.waitSeconds = 0;
-      const agent = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", plugin: "probe" }))!;
+      const agent = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", plugin: "probe" }))!;
       expect((await callTool(agent, "probe_click", { x: 3 })).text).toMatch(/需要本人批准/);
 
       // The tool reaches its service, which omem starts on first use.

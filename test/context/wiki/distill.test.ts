@@ -19,7 +19,7 @@ vi.mock("../../../src/kernel/agent/run/runner.ts", async (orig) => ({
       ...input, actor: { role: input.role }, scene: { kind, chat: false },
     }) : undefined;
     const spaces = [...new Set([input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])])];
-    const token = prep?.token ?? issueToolToken({ runId: input.runId, actor: "agent", role: input.role, spaceId: input.spaceId, spaces, tools: null, agentProfile: "strong", model: "model-x" });
+    const token = prep?.token ?? issueToolToken({ userId: "owner", runId: input.runId, actor: "agent", role: input.role, spaceId: input.spaceId, spaces, tools: null, agentProfile: "strong", model: "model-x" });
     const ctx = toolContextForToken(app, token)!;
     const call = { ...input, tools: prep?.tools, system: prep?.system };
     calls.push(call);
@@ -82,7 +82,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     task(app, { id: "rt1", sweepRun: sweep.id });
     task(app, { id: "rt2" });
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
-    const ctx = toolContextForToken(app, issueToolToken({ runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
     const first = await callTool(ctx, "nominate_distill", { task: "rt1", kind: "case", conclusion: "退款页 UV 要按 user_id 去重，按设备去重会多三成", why: "查了三轮才对", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" });
     expect(first.text).toContain("待写");
     await callTool(ctx, "nominate_distill", { task: "rt1", kind: "case", conclusion: "退款页 UV 按 user_id 去重；设备去重偏高", why: "查了三轮", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" });
@@ -96,7 +96,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(one(app.db, "select count(*) n from memories")).toEqual({ n: 0 });
     // Only the sweep names a task.
     const other = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问答" });
-    const asker = toolContextForToken(app, issueToolToken({ runId: other.id, actor: "agent", role: "assistant", spaceId: "personal", spaces: ["personal"], tools: null }))!;
+    const asker = toolContextForToken(app, issueToolToken({ userId: "owner", runId: other.id, actor: "agent", role: "assistant", spaceId: "personal", spaces: ["personal"], tools: null }))!;
     expect(await callTool(asker, "nominate_distill", { task: "rt1", kind: "case", conclusion: "随便提一个试试", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" })).toMatchObject({ isError: true });
   });
 
@@ -107,7 +107,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     createSpace(app, { id: "other", name: "项目 B" });
     const outside = createRun(app, { userId: "owner", kind: "ask", spaceId: "other", title: "另一空间" });
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
-    const ctx = toolContextForToken(app, issueToolToken({ runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
     const nomination = { task: "rt1", kind: "method", conclusion: "退款停在提交页 → 售后后台按订单号查 → 看 status=OPEN", detail: "现象：退款停在提交页；入口：售后后台按订单号查；信号：status=OPEN 表示还没提交成功" };
     expect(await callTool(ctx, "nominate_distill", nomination)).toMatchObject({ isError: true, text: expect.stringContaining("实际执行查询的 run:<id>") });
     for (const id of ["r-missing", outside.id]) {
@@ -518,7 +518,7 @@ describe("日常运行发现缺的或过时的就提名", () => {
     const entry = writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
     const ask = (title: string) => {
       const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title });
-      return { id: r.id, ctx: toolContextForToken(app, issueToolToken({ runId: r.id, actor: "agent", role: "assistant", spaceId: "shop", spaces: ["shop"], tools: null }))! };
+      return { id: r.id, ctx: toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, actor: "agent", role: "assistant", spaceId: "shop", spaces: ["shop"], tools: null }))! };
     };
     const a = ask("退款单数");
     const draft = "status 新增 PARTIAL（部分退款），计数时要算进已退款；按 refund_id 去重";

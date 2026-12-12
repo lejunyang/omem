@@ -1,16 +1,45 @@
 import { afterEach, expect, it } from "vitest";
-import { callTool, issueToolToken, retargetToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
+import { aliasToolToken, callTool, issueToolToken, retargetToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { CODE_HANDOFF_DENY } from "../../../../src/loops/coding/tasks/code-chain.ts";
 import { testApp } from "../../../helpers.ts";
 
 const issued: string[] = [];
 afterEach(() => { for (const t of issued.splice(0)) revokeToolToken(t); });
 const token = (tools: string[]) => {
-  const t = issueToolToken({ runId: "r-open", spaceId: "personal", spaces: null, tools: new Set(tools), actor: "agent" });
+  const t = issueToolToken({ userId: "owner", runId: "r-open", spaceId: "personal", spaces: null, tools: new Set(tools), actor: "agent" });
   issued.push(t);
   return t;
 };
 const refused = "本次运行未开放";
+
+it("复用工具令牌要同一个账号，并按新一轮的空间和群权限办事", () => {
+  const app = testApp();
+  try {
+    const issue = (userId: string, spaces: string[]) => {
+      const t = issueToolToken({ userId, spaceId: spaces[0], spaces, writable: spaces, actor: "agent",
+        larkChats: spaces.map(s => `oc_${s}`), runId: "r-open", tools: new Set(["read_source"]) });
+      issued.push(t);
+      return t;
+    };
+    const live = issue("editor", ["proj", "other"]);
+    expect(aliasToolToken("prior-session", live)).toBe(true);
+    expect(() => issue("", ["proj"])).toThrow("使用人");
+    expect(() => retargetToolToken(live, "r-cross", issue("owner", ["personal"]))).toThrow("跨账号");
+    const expired = issue("editor", ["other"]);
+    revokeToolToken(expired);
+    expect(() => retargetToolToken(live, "r-invalid", expired)).toThrow();
+    expect(toolContextForToken(app, live)).toMatchObject({ userId: "editor", runId: "r-open", spaces: ["proj", "other"] });
+    retargetToolToken(live, "r-next", issue("editor", ["other"]));
+    expect(toolContextForToken(app, live)).toMatchObject({ userId: "editor", runId: "r-next",
+      spaceId: "other", spaces: ["other"], writable: ["other"], larkChats: ["oc_other"] });
+    const limited = issueToolToken({ userId: "editor", spaceId: "proj", runId: "r-last", spaces: [], writable: [], tools: new Set(), actor: "agent" });
+    issued.push(limited);
+    retargetToolToken(live, "r-last", limited);
+    const alias = toolContextForToken(app, "prior-session");
+    expect(alias).toMatchObject({ userId: "editor", runId: "r-last", spaces: [], writable: [] });
+    expect(alias?.larkChats).toBeUndefined();
+  } finally { app.db.close(); }
+});
 
 it("会话续用时按这一轮的工具清单：交回编码结果的一轮不能续轮，本人接着说的一轮可以", async () => {
   const app = testApp();

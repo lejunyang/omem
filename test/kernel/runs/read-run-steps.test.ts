@@ -22,7 +22,7 @@ it("read_run shows what a run did: omem's answers to permission requests, each c
   addRunEvent(app, r.id, "text", { text: "账号查询仍在等命令执行许可" });
   flushRunText(app, r.id);
   run(app.db, "update runs set status = 'done' where id = ?", r.id);
-  const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
   const text = (await callTool(ctx, "read_run", { run_id: r.id })).text;
   expect(text).toContain("宿主允许操作：Run command（omem 当场回答");
   expect(text).toContain("query employee：完成");
@@ -46,7 +46,7 @@ it("read_run prefers tape previews and reads one recorded call by number, with o
   recordTool(app, r.id, "demo_query", { service: "svc.export.api", region: "region-a" }, { text: "API_HEAD" + "x".repeat(20_000) + "API_TAIL", isError: false }, 22, false);
   recordCommand(app, r.id, { command: "demo-cli", args: ["exports", "--since", "20m"], code: 7, stdout: "EXPORT_LIMIT", stderr: "too many rows" });
   for (let i = 0; i < 9; i++) recordTool(app, r.id, "list_items", { limit: i + 1 }, { text: "共 2 件", isError: false }, 1, false);
-  const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" }))!;
   const read = async (args: Record<string, unknown> = {}) => (await callTool(ctx, "read_run", { run_id: `run:${r.id}`, ...args })).text;
   const summary = await read();
   expect(summary).toContain("#1 demo_query {\"service\":\"svc.export.api\",\"region\":\"region-a\"} · 结果开头：API_HEAD");

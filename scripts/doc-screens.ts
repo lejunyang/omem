@@ -739,7 +739,7 @@ const pluginTurn = async (plugin: string, agent: string, spaceId: string, title:
   const { id: conversationId } = await createSession(app, { plugin, agent, spaceId, userId: "owner", title });
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values(?,?,?,?,?,?,?,?)", runId, "ask", spaceId, "running", title, JSON.stringify({ conversationId }), new Date().toISOString(), conversationId);
   const spec = findAgentSpec(app, agent)!;
-  const ctx = toolContextForToken(app, issueToolToken({ runId, spaceId, spaces: [spaceId], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: spec.plugin }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId, spaces: [spaceId], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: spec.plugin }))!;
   const done = () => run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", new Date().toISOString(), runId);
   return { conversationId, runId, ctx, done };
 };

@@ -55,7 +55,7 @@ describe("which runs may end saying nothing", () => {
   });
 
   it("the tool refuses a turn answering someone and records the reason where it may", async () => {
-    const ctxFor = (runId: string) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const ctxFor = (runId: string) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const answering = turn([{ role: "user" }]);
     const refused = await callTool(ctxFor(answering.id), "stay_quiet", { reason: "不想回" });
     expect(refused.isError).toBe(true);

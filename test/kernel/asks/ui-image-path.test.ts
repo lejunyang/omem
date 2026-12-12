@@ -21,7 +21,7 @@ function sandboxed() {
   const runId = `r_${Math.random().toString(36).slice(2, 10)}`;
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "ask", "personal", "running", "t", JSON.stringify({ conversationId: t.id }), new Date().toISOString());
   const privateTmp = mkdtempSync(join(tmpdir(), "omem-tmp-"));
-  const ctx = toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent",
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent",
     commandSandbox: { profile: {} as never, workspace: { ro: [], rw: [], privateTmp } } }))!;
   return { app, thread: t, runId, ctx, privateTmp };
 }

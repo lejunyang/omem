@@ -51,7 +51,7 @@ describe("doubao cli", () => {
     try {
       const results = await Promise.all(["one", "two"].map(async id => {
         createSpace(app, { id, name: `项目 ${id}` });
-        const token = issueToolToken({ runId: null, spaceId: id, spaces: [id], tools: new Set(["list_spaces"]), actor: "agent" });
+        const token = issueToolToken({ userId: "owner", runId: null, spaceId: id, spaces: [id], tools: new Set(["list_spaces"]), actor: "agent" });
         tokens.push(token);
         return runDoubaoCli({ ...fake, env: { FAKE_STALE_TOOLS: "1", FAKE_TOOL_PATHS: log } }, {
           cwd: app.home, prompt: "列出本轮空间", mcp: { url: "", baseUrl: app.baseUrl!, token, stdio: { command: "", args: [] }, env: agentToolEnv(app.home, app.baseUrl!, token) },
@@ -127,7 +127,7 @@ describe("doubao cli", () => {
   });
   it("说明里的工具名就是这一轮 MCP 列出的那些", () => {
     const app = testApp();
-    const token = issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: new Set(["read_source", "search"]), actor: "agent" });
+    const token = issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: new Set(["read_source", "search"]), actor: "agent" });
     const names = doubaoToolNames(app, { mcp: { url: "", baseUrl: "", token, stdio: { command: "", args: [] } } });
     expect(names).toEqual(expect.arrayContaining(["read_source", "search"]));
     expect(names).not.toContain("omem_help");

@@ -63,7 +63,7 @@ describe("「关注」", () => {
     // The place's handler is told the item leads, and cannot post a reply to that message.
     expect(await watchedNote(app, findThread(app, place.conversationId!)!, [inPlace])).toContain("由它们负责回复");
     const placeRun = listRuns(app, { kind: "ask" }).find((r) => r.input.conversationId === place.conversationId)!;
-    const handler = toolContextForToken(app, issueToolToken({ runId: placeRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_ops"], larkDraft: true }))!;
+    const handler = toolContextForToken(app, issueToolToken({ userId: "owner", runId: placeRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_ops"], larkDraft: true }))!;
     const r = await callTool(handler, "lark_send", { reply_to: "om_x", in_thread: true, markdown: "我来答" });
     expect(r.isError).toBe(true);
     expect(r.text).toContain("事项 A");
@@ -147,7 +147,7 @@ describe("「关注」", () => {
 
   it("set_chat_watch makes one 关注 of several groups, keeps a group in two, and pauses instead of deleting", async () => {
     const app = testApp();
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const brief = { handle: ["和需求有关的问题"], skip: [], valid: "有依据" };
     expect((await callTool(ctx, "set_chat_watch", { chat_id: "oc_a", chats: ["oc_b"], name: "需求 X", reply: "none", until: "never" })).text).toContain("2 个群");
     expect((await callTool(ctx, "set_chat_watch", { chat_id: "oc_b", chats: ["oc_c"], name: "需求 Y", reply: "draft", brief, until: "never" })).text).toContain("开始关注「需求 Y」");
@@ -171,7 +171,7 @@ describe("「关注」", () => {
     const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
     await routeWatchedMessages(app, "oc_ops", "值班群", [{ id: "om_q", time: now(), sender: "小王", text: "周会改到几点" }]);
     const batch = listRuns(app, { kind: "ask" })[0];
-    const handler = toolContextForToken(app, issueToolToken({ runId: batch.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const handler = toolContextForToken(app, issueToolToken({ userId: "owner", runId: batch.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     expect((await callTool(handler, "stay_quiet", { reason: "闲聊，和值班无关" })).isError).toBe(false);
     expect(one(app.db, "select decision, reason, ask, asker_name from reply_samples where context_id = ?", c.id)).toMatchObject({ decision: "quiet", reason: "闲聊，和值班无关", asker_name: "小王" });
 
@@ -198,7 +198,7 @@ describe("「关注」", () => {
     expect(coachDue(app)).toBe(1);
     expect(coachDue(app)).toBe(0);
     const coachRun = listRuns(app, { kind: "listen-coach" })[0];
-    const coach = toolContextForToken(app, issueToolToken({ runId: coachRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const coach = toolContextForToken(app, issueToolToken({ userId: "owner", runId: coachRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const out = await callTool(coach, "submit_playbook", {
       scenes: [{ name: "用户报页面打不开", when: "带 UID 说页面打不开", reply: "yes", check: "查 POI 过滤日志", answer: "先给结论再给日志链接", cases: ["rs_s0", "rs_own_om_mine"] }],
       case_scenes: [{ case: "rs_s1", scene: "用户报页面打不开" }],

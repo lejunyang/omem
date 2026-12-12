@@ -4981,7 +4981,9 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 他已在 账号 → 凭据 登录：在对话里让助手跑一条写子命令（提交、部署之类，请求体从 stdin 传、或读工作区里的补丁文件）。命令照常过操作规则，要审批的先等批准；执行时用的是他的登录，stdin 和工作区文件都读得到，结果交回对话；运行事件写明用了他自己的登录，审计（沙箱运行是 `command.execute`）的 `holder` 是他，凭据的“最近使用”记在他那份上。只读子命令同样用他的登录。他的登录报没权限时，申请链接给的是他，本人的登录不去试。
 - 他没登录：同一条写子命令不执行，助手说明他没有可用登录；他私聊收到登录链接，授权完成后对话自动接着做。打开“本人的登录兜底”再试一次，写命令仍不用本人的登录；只读子命令照旧先提醒他、再用本人的登录跑完。
 - 同一轮里跑 `gh` 这类标准登录的命令：拒绝说明写“凭据插件登记的命令会改用发起人自己的登录运行，gh 不是这类命令”，建议他接入自己的 AI 账号；不再出现“命令的登录不跟着借”。
-- 自动化覆盖：`test/kernel/agent/credentials/credential-execution.test.ts`、`test/kernel/agent/commands/command-executor.test.ts`。
+- 登录前撤回一处空间权限、取消原运行或归档会话。授权回调到达后，这条会话不再自动继续，其他等待中的有效会话照常继续。
+- 同一会话第二轮撤回群和写入权限，原令牌及其别名都只剩本轮权限。换账号的令牌无法接管旧会话。
+- 自动化覆盖见 `test/kernel/agent/credentials/credential-execution.test.ts`、`test/kernel/agent/commands/command-executor.test.ts`、`test/kernel/agent/sessions/live-session-tools.test.ts` 和 `test/kernel/identity/connections/login-resume.test.ts`。
 
 ### 豆包 CLI 启动即退出（2026-11-30）
 

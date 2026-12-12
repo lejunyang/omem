@@ -1,7 +1,7 @@
 import { credentialReadOnly, describeCall, describedCall, type DescribedOperation } from "../commands/operation-facts.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
+import { run } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
@@ -15,10 +15,11 @@ import { digest, executableName, field } from "../commands/operation-policy.ts";
 
 import type { ToolContext } from "../../tools/context.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
+import { beneficiaryFor, runBeneficiary } from "../../identity/run-subjects.ts";
 
 export function reportable(ctx: ToolContext) {
   return ctx.actor === "agent" && !!ctx.runId && !ctx.shadow && !ctx.boardAccess && !ctx.view && ctx.role !== "guest" && ctx.commandHomeUser !== null &&
-    (ctx.commandHomeUser ?? OWNER) === (ctx.userId ?? OWNER);
+    (ctx.commandHomeUser ?? OWNER) === beneficiaryFor(ctx);
 }
 
 /**
@@ -28,7 +29,7 @@ export function reportable(ctx: ToolContext) {
  */
 export function guestCredential(ctx: ToolContext, name: string, args: string[] = []) {
   if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || ctx.role === "guest" || ctx.shadow || ctx.view || ctx.boardAccess ||
-      (ctx.userId ?? OWNER) !== OWNER) return undefined;
+      beneficiaryFor(ctx) !== OWNER) return undefined;
   return credentialCommand(name, args);
 }
 
@@ -39,7 +40,7 @@ export function guestCredential(ctx: ToolContext, name: string, args: string[] =
  * read-only command with the owner fallback on may use the owner's.
  */
 export function borrowedAiLogin(ctx: ToolContext) {
-  const requester = ctx.userId ?? OWNER;
+  const requester = beneficiaryFor(ctx);
   return requester !== OWNER && ctx.commandHomeUser === OWNER && ctx.actor === "agent" && !!ctx.runId &&
     !ctx.shadow && !ctx.boardAccess && !ctx.view && ctx.role !== "guest";
 }
@@ -230,7 +231,7 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
   reported?: NonNullable<CommandOutcomeCall["reported"]>, description?: DescribedOperation | null) {
   const { method, command } = entry;
   if (!command.outcome) return null;
-  const member = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", call.runId)?.user_id ?? call.holder;
+  const member = runBeneficiary(app, call.runId);
   const input = { command: call.command, argv: [...call.args], cwd: call.cwd ?? "", member, runId: call.runId,
     code: call.code, output: call.output, holder: call.holder, ...(reported ? { reported } : {}) };
   const described = description === undefined ? await describeCall(app, entry, input) : description;
@@ -252,7 +253,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const record = (reason?: OutcomeReason) => rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
     code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
   const canAskOwner = remind && user !== OWNER && app.config.credentials.ownerFallback;
-  const member = command.describe ? one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? user : user;
+  const member = command.describe ? runBeneficiary(app, runId) : user;
   const call = { command: req.command, argv: req.args, cwd: req.cwd ?? "", member, runId };
   const described = !verdict && command.outcome ? await describeCall(app, entry, call) : undefined;
   // The plugin's code first; without an answer from it, the declared JSON fields.
@@ -289,7 +290,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   if (result.reason === "expired" || result.reason === "unauthenticated") {
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)
     // and the conversation goes on once it works (credential-wait.ts). Otherwise only a reminder.
-    const requester = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? user;
+    const requester = runBeneficiary(app, runId);
     if (alreadyResumed(app, user, method.kind, runId, requester)) return { ...result,
       notice: `${method.name}恢复后，命令仍报未认证。这项请求已停止自动续跑；请核对命令实际使用的登录环境。` };
     const renews = renewableLogin(user, method, credentialHold(app, user, method.kind));

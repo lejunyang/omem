@@ -18,7 +18,7 @@ function working(input: Record<string, unknown> = {}) {
   const t = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
   const runId = `r_${Math.random().toString(36).slice(2, 10)}`;
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "ask", "personal", "running", "t", JSON.stringify({ conversationId: t.id, ...input }), new Date().toISOString());
-  const ctx = toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
   return { app, thread: t, runId, ctx };
 }
 const message = (text: string, sender: RuleEvent["sender"] = { name: "小王", kind: "user" }): RuleEvent => ({

@@ -2,7 +2,8 @@ import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
 import { notify } from "../../asks/notify.ts";
 import { json, now, webLink } from "../../../core/util.ts";
-import { findUser, OWNER, userName } from "../../../core/users.ts";
+import { activeUser, findUser, OWNER, userName } from "../../../core/users.ts";
+import { canResumeLogin } from "../run-subjects.ts";
 import { featuresOf, grantedFeatures, LARK_COMMENT_READ_SCOPE, LARK_DOC_READ_SCOPE, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_COPY_SCOPE, scopesFor } from "../features.ts";
 import { loginProvider } from "./providers.ts";
 import { findConnection } from "../vault.ts";
@@ -51,7 +52,8 @@ export function connectLink(app: App, features: string[], scopes: string[] = [],
 export function needConnection(app: App, userId: string, runId: string | null | undefined, what: { provider?: string; features?: string[]; scopes?: string[]; requiredScopes?: string[]; reason: string }) {
   const provider = what.provider ?? "lark";
   const label = labelOf(provider);
-  const conversationId = runId ? one<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where id = ?", runId)?.c : null;
+  const chat = runId ? one<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where id = ?", runId)?.c : null;
+  const conversationId = chat && runId && canResumeLogin(app, userId, chat, runId) ? chat : null;
   const list = conversationId ? waiting(app, userId) : [];
   const pending = list.find((w) => w.conversationId === conversationId && providerOf(w) === provider);
   // Calls in one turn can add requirements. A new turn can be about a different task.
@@ -97,24 +99,31 @@ export function needOutsideAccess(app: App, userId: string, what: { provider: st
 export function connectionGranted(app: App, userId: string, provider: string) {
   // The owner's Feishu goes through lark-cli; their connection rows come and go with logging in.
   if (provider === "lark" && userId === OWNER) return;
-  if (userId !== OWNER && findUser(app, userId)?.status !== "active") return;
+  if (!activeUser(findUser(app, userId))) return;
   const all = waiting(app, userId);
   const list = all.filter((w) => providerOf(w) === provider);
   if (!list.length) return;
-  const c = findConnection(app, userId, provider);
-  if (!c || c.status !== "active") return;
-  const have = new Set(grantedFeatures(provider, c.scopes)), scopes = new Set(c.scopes);
-  const ready = list.filter((w) => w.features.every((f) => have.has(f)) && w.scopes.every((s) => {
-    if (s === LARK_LEGACY_DOC_SCOPE && w.reason === legacyRead) return scopes.has(LARK_DOC_READ_SCOPE) || scopes.has(s);
-    if (s === LARK_LEGACY_WIKI_SCOPE && w.reason === legacyCopy) return scopes.has(LARK_WIKI_COPY_SCOPE) || scopes.has(s);
-    if (s === "drive:drive" && w.reason === legacyComments) return scopes.has(LARK_COMMENT_READ_SCOPE) || scopes.has(s);
-    return scopes.has(s);
-  }));
+  const granted = (w: Waiting, c = findConnection(app, userId, provider)) => {
+    if (!c || c.status !== "active") return false;
+    const have = new Set(grantedFeatures(provider, c.scopes)), scopes = new Set(c.scopes);
+    return w.features.every((f) => have.has(f)) && w.scopes.every((s) => {
+      if (s === LARK_LEGACY_DOC_SCOPE && w.reason === legacyRead) return scopes.has(LARK_DOC_READ_SCOPE) || scopes.has(s);
+      if (s === LARK_LEGACY_WIKI_SCOPE && w.reason === legacyCopy) return scopes.has(LARK_WIKI_COPY_SCOPE) || scopes.has(s);
+      if (s === "drive:drive" && w.reason === legacyComments) return scopes.has(LARK_COMMENT_READ_SCOPE) || scopes.has(s);
+      return scopes.has(s);
+    });
+  };
+  const connection = findConnection(app, userId, provider);
+  const ready = list.filter(w => granted(w, connection));
+  if (!ready.length) return;
   save(app, userId, all.filter((w) => !ready.includes(w)));
   const label = labelOf(provider);
   for (const w of ready) {
     void import("../../agent/session/inbox.ts")
-      .then(({ receive }) => receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, userId)}已在${label}完成授权。接着做刚才因为没有授权没做成的事（${w.reason}），做完照常回复。`, userId, fromAsk: true }))
+      .then(({ receive }) => {
+        if (!canResumeLogin(app, userId, w.conversationId, w.runId) || !granted(w)) return;
+        return receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, userId)}已在${label}完成授权。接着做刚才因为没有授权没做成的事（${w.reason}），做完照常回复。`, userId, fromAsk: true });
+      })
       .catch((e) => console.warn(`[omem] 授权后接着做没有开始：${(e as Error).message}`));
   }
 }

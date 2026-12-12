@@ -68,7 +68,7 @@ describe("在跟的问题", () => {
     const app = testApp(); apps.push(app);
     const c = saveContext(app, { kind: "place", name: "值班", chats: ["oc_a"] });
     const turn = turnOf(app, c.conversationId!);
-    const tools = toolContextForToken(app, issueToolToken({ runId: turn, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const tools = toolContextForToken(app, issueToolToken({ userId: "owner", runId: turn, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const r = await callTool(tools, "track_problem", { ...waiting });
     expect(r.isError).toBe(false);
     expect(r.text).toContain("之后这个群的消息会带着这个问题的状态给你看");

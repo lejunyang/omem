@@ -32,7 +32,7 @@ async function tutorTurn(app: Awaited<ReturnType<typeof englishApp>>) {
   const runId = `r_${Math.random().toString(36).slice(2, 10)}`;
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values(?,?,?,?,?,?,?,?)", runId, "ask", "english", "running", "t", JSON.stringify({ conversationId }), new Date().toISOString(), conversationId);
   const spec = findAgentSpec(app, "english-tutor")!;
-  const ctx = toolContextForToken(app, issueToolToken({ runId, spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: spec.plugin }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: spec.plugin }))!;
   return { conversationId, runId, ctx };
 }
 
@@ -139,7 +139,7 @@ describe("plugins", () => {
     const app = await englishApp();
     run(app.db, "insert into conversations(id,space_id,channel,title,created_at,updated_at) values('c_lark','personal','lark','',?,?)", new Date().toISOString(), new Date().toISOString());
     run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values('r_web','ask','personal','running','t',?,?)", JSON.stringify({ conversationId: "c_lark" }), new Date().toISOString());
-    const lark = toolContextForToken(app, issueToolToken({ runId: "r_web", spaceId: "english", spaces: null, tools: null, actor: "agent", spec: "english-tutor", plugin: "english" }))!;
+    const lark = toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_web", spaceId: "english", spaces: null, tools: null, actor: "agent", spec: "english-tutor", plugin: "english" }))!;
     app.config.webUrl = "http://192.0.2.10:4317/";
     const moved = await callTool(lark, "english_quiz", quiz);
     const session = one<{ id: string; title: string; settings: string }>(app.db, "select id, title, settings from conversations where channel = 'plugin:english'")!;
@@ -147,7 +147,7 @@ describe("plugins", () => {
     expect(session).toMatchObject({ title: quiz.title });
     expect(JSON.parse(session.settings)).toEqual({ spec: "english-tutor" });
     expect(sessionView(app, getPlugin("english").env, session.id, "owner").blocks).toHaveLength(1);
-    const assistant = toolContextForToken(app, issueToolToken({ runId: "r_web", spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const assistant = toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_web", spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     expect((await callTool(assistant, "plugin_query", { collection: "attempts" })).text).toMatch(/只在插件的 Agent 运行里可用/);
     const { ctx } = await tutorTurn(app);
     expect((await callTool(ctx, "plugin_put", { collection: "notes", key: "goal", data: { text: "雅思 7" } })).text).toMatch(/已写入 notes\/goal/);
@@ -430,7 +430,7 @@ describe("plugins", () => {
     const one_ = (n: number, point: string, scene = "餐厅点餐") => ({ type: "cloze", text: `Item ${n} ___.`, answer: ["x"], skill: "vocab", level: "A2", points: [point] });
     const added = await callTool(ctx, "english_bank_add", { scene: "餐厅点餐", items: Array.from({ length: 10 }, (_, i) => one_(i, `word:w${i}`)) });
     expect(added.text).toMatch(/题库现在 10 题/);
-    const page = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "english", spaces: null, tools: new Set(["english_next"]), actor: "user", plugin: "english" }))!;
+    const page = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "english", spaces: null, tools: new Set(["english_next"]), actor: "user", plugin: "english" }))!;
     expect(JSON.parse((await callTool(page, "english_next", { session_id: conversationId, scene: "面试" })).text)).toEqual({ drawn: false, bank: 10 });
     const drawn = JSON.parse((await callTool(page, "english_next", { session_id: conversationId, scene: "餐厅点餐" })).text);
     expect(drawn).toMatchObject({ drawn: true, bank: 2 });

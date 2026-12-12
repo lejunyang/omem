@@ -74,7 +74,7 @@ describe("feishu bot messaging", () => {
     // Inline: the words link to the document. Trailing, with nothing to open (no run, so no share): left out.
     const md = `按[流程说明](src:${doc.id}#L1-L1)办理。[记忆](mem:m1) [缺失](src:missing)`;
     const expected = `按[流程说明](${uri})办理。`;
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     for (const content of [{ text: md }, { markdown: md }]) {
       expect((await callTool(ctx, "lark_send", { chat_id: "oc_g", ...content })).isError).toBe(false);
       expect(client.calls.at(-1)!.args.data.content).toContain(expected);
@@ -164,7 +164,7 @@ describe("feishu bot messaging", () => {
     setLarkClient(client);
     const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
 
     expect((await callTool(ctx, "lark_send", { chat_id: "oc_other", text: "hi" })).text).toMatch(/不能往这个飞书会话发消息/);
     expect((await callTool(ctx, "lark_react", { message_id: "om_g1", emoji: "OnIt" })).text).toBe("已加表情");
@@ -217,7 +217,7 @@ describe("feishu bot messaging", () => {
     rememberPerson(app, { name: "小王", cliOpenId: "ou_cli_wang", botOpenId: "ou_bot_wang", userId: "u_wang" });
     const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     const sent = await callTool(ctx, "lark_card", { chat_id: "oc_g", title: "审批", blocks: [{ buttons: [{ text: "批准", value: "approve" }] }], allowed: ["ou_cli_wang"] });
     const cardId = /已发送 (om_\d+)/.exec(sent.text)![1];
     // Stored as the id this bot sees, so the card's @ reaches 小王.
@@ -235,7 +235,7 @@ describe("feishu bot messaging", () => {
     setLarkClient(client);
     const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_p2p" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
     expect((await callTool(ctx, "lark_card", { title: "飞书授权", blocks: [{ markdown: "请打开链接完成授权" }] })).isError).toBe(false);
     expect(client.calls.find((c) => c.op === "create")!.args.data.receive_id).toBe("oc_p2p");
   });
@@ -248,7 +248,7 @@ describe("feishu bot messaging", () => {
     setLarkClient(client);
     const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_p2p" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
     const sent = await callTool(ctx, "lark_card", { title: "测试", blocks: [{ buttons: [{ text: "选项一", value: "test_option_1" }] }] });
     const cardId = /已发送 (om_\d+)/.exec(sent.text)![1];
     const r = await callTool(ctx, "lark_card", { message_id: cardId, title: "测试成功", blocks: [{ markdown: "按钮正常" }] });
@@ -262,7 +262,7 @@ describe("feishu bot messaging", () => {
     app.config.lark.ownerOpenId = "ou_owner";
     const client = fakeClient();
     setLarkClient(client);
-    const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"], larkDraft: true }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"], larkDraft: true }))!;
     expect((await callTool(ctx, "lark_send", { chat_id: "oc_g", markdown: "**已处理**" })).text).toMatch(/草稿/);
     const draft = client.calls.find((c) => c.op === "create")!;
     expect(draft.args.data.receive_id).toBe("ou_owner");
@@ -314,7 +314,7 @@ describe("watched chats", () => {
     app.config.lark.ownerOpenId = "ou_owner";
     // Bringing the bot in is lark_invite's (test/adapters/channels/lark/lark-invite.test.ts); set_chat_watch only sets the watch.
     const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     expect((await callTool(ctx, "set_chat_watch", { chat_id: "oc_proj", note: "有人问接口进度就帮我回", brief: { handle: ["问接口进度的"], skip: ["闲聊"], valid: "说得出哪天能联调" } })).text).toMatch(/开始关注「oc_proj」.*消息每 10 分钟一批交给 assistant/);
     const t = Date.now();
     await routeWatchedMessages(app, "oc_proj", "项目群", [{ id: "om_p1", time: String(t), sender: "小王", text: "接口今天能联调吗", topicId: "omt_a" }]);

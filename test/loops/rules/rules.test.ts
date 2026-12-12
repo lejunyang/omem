@@ -250,7 +250,7 @@ describe("rules that read the discussion", () => {
     // The agent asks in the topic for what it is missing: posting there makes it follow the topic.
     const calls: any[] = [];
     setLarkClient({ im: { message: { get: async () => ({ code: 0, data: { items: [{ chat_id: "oc_q" }] } }), reply: async (args: any) => (calls.push(args), { code: 0, data: { message_id: "om_bot", thread_id: "omt_t" } }) } } });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: first.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_q"] }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: first.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_q"] }))!;
     const sent = await callTool(ctx, "lark_send", { reply_to: "om_1", in_thread: true, text: "请贴一下报错的 trace id" });
     expect(sent.isError).toBe(false);
     expect(calls[0].data.reply_in_thread).toBe(true);

@@ -8,8 +8,8 @@ import { getMemory, listMemories, remember } from "../../../src/context/memory/s
 import { testApp } from "../../helpers.ts";
 
 const agentCtx = (app: ReturnType<typeof testApp>) =>
-  toolContextForToken(app, issueToolToken({ runId: "r_test", spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" }))!;
-const userCtx = (app: ReturnType<typeof testApp>) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
+  toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_test", spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" }))!;
+const userCtx = (app: ReturnType<typeof testApp>) => toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
 
 describe("memory folders", () => {
   it("files a memory on write: a new folder needs a description, look-alike or too-deep folders are refused", async () => {
