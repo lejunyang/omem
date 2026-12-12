@@ -3,9 +3,11 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, newId, now, sha256 } from "../../core/util.ts";
+import { accessibleSpaces } from "../../core/users.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import {
   checkSpecName, componentSchema, exceptionSchema, overrideSchema, patternSchema, patternText, readRawSpec, readSpec, readSpecFile, ruleSchema,
-  scopeText, SPEC_FILES, spaceSpecs, specChain, specExists, specNameFor, writeSpecFile, type Overlay, type RawSpec, type SpecWhere,
+  scopeText, SPEC_FILES, spaceSpecs, specChain, specExists, specNameFor, visibleSpecs, writeSpecFile, type Overlay, type RawSpec, type SpecWhere,
 } from "./spec.ts";
 import type { ComponentEntry } from "./types.ts";
 
@@ -156,6 +158,7 @@ const toProposal = (r: Row): SpecProposal => ({
   status: r.status as SpecProposal["status"], createdBy: r.created_by, runId: r.run_id, conversationId: r.conversation_id, createdAt: r.created_at,
   decidedBy: r.decided_by, decidedAt: r.decided_at, note: r.decision_note, commit: r.commit_hash,
 });
+export { type Row as SpecProposalRow, toProposal as specProposalFromRow };
 
 /**
  * Which spec a proposal from this space is for: any one the space can use (`uidesign.spec`,
@@ -214,9 +217,17 @@ export function getSpecProposal(app: App, id: string): SpecProposal {
   return toProposal(r);
 }
 
+/** Visibility of both the spec and the source space, as in the dedicated HTTP routes. */
+export function authorizeSpecProposal(app: App, p: Pick<SpecProposal, "spec" | "space">, user: string, edit = false) {
+  const readable = accessibleSpaces(app, user), specs = visibleSpecs(app, user);
+  if (readable && !readable.includes(p.space) || specs && !specs.has(p.spec)) throw new HttpError(404, "提议不存在");
+  if (edit && !can(app, user, "uidesign.spec.edit")) throw new HttpError(403, "你不能决定设计规范提议");
+}
+
 /** Accept (write the file, commit) or reject. Accepting after the item changed since the proposal: 409. */
 export function decideSpecProposal(app: App, id: string, user: string, accept: boolean, note?: string) {
   const p = getSpecProposal(app, id);
+  authorizeSpecProposal(app, p, user, true);
   if (p.status !== "pending") throw new HttpError(409, "提议已处理");
   let commit: string | null = null;
   if (accept) {

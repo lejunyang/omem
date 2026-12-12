@@ -3,6 +3,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { getSpace, siteRepository } from "../../core/spaces.ts";
 import { HttpError, newId, now, sha256 } from "../../core/util.ts";
+import { accessibleSpaces } from "../../core/users.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { mockContentSchema, mockFromSchema } from "./schema.ts";
 import { getMockSet, MockConflict, noteSchema, parseMock, publishMockSet, saveMockSet,
   snapshotSchema, type Snapshot } from "./store.ts";
@@ -144,9 +146,17 @@ export function previewProposal(app: App, setId: string, pid: string) {
   return { ...meta, changes: JSON.parse(changes) as Change[], result: JSON.parse(result) as Snapshot };
 }
 
+/** The same space visibility and capability as the dedicated HTTP decision routes. */
+export function authorizeMockProposal(app: App, space: string, user: string, edit = false) {
+  const spaces = accessibleSpaces(app, user);
+  if (spaces && !spaces.includes(space)) throw new HttpError(404, "提议不存在");
+  if (edit && !can(app, user, "sources.edit", space)) throw new HttpError(403, "你不能决定这个空间的 Mock 提议");
+}
+
 export function decideProposal(app: App, setId: string, pid: string, user: string, accept: boolean) {
   const outcome = tx(app.db, () => {
     const row = proposalRow(app, setId, pid);
+    authorizeMockProposal(app, row.space, user, true);
     if (row.status !== "pending") throw new HttpError(409, "提议已处理");
     let revision: number | undefined;
     if (accept) {
