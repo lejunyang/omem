@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, tx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
@@ -392,4 +392,15 @@ export async function afterSweep(app: App, runId: string, ids?: string[]) {
     pages += r.pages;
   }
   return { tasks: tasks.length, memories, pages };
+}
+
+/** The legacy HTTP endpoint and the provider use the same writing-queue decision. */
+export function decideNomination(app: App, id: string, b: { status: "pending" | "rejected"; space?: string; note?: string }) {
+  const n = one<{ status: string; space_id: string }>(app.db, "select status, space_id from distill_nominations where id = ?", id);
+  if (!n) throw new HttpError(404, "没有这条提名");
+  if (n.status !== "owner" && n.status !== "pending") throw new HttpError(409, "这条提名已经有结论了");
+  if (b.space && !one(app.db, "select 1 from spaces where id = ?", b.space)) throw new HttpError(404, `没有空间 ${b.space}`);
+  tx(app.db, () => run(app.db, "update distill_nominations set status = ?, space_id = ?, note = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
+    b.status, b.space ?? n.space_id, b.note ?? (b.status === "pending" ? "本人让写" : "本人否了"), new Date().toISOString(), id));
+  return one<NominationRow>(app.db, "select * from distill_nominations where id = ?", id);
 }
