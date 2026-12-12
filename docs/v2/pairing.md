@@ -125,8 +125,8 @@ pairing:
 
 | 位置 | 显示什么 | 组件 |
 | --- | --- | --- |
-| 设置 → 自检与复盘 | Pair 卡的“帮查”一行：开关（固定档时显示由档决定）、细项里的发法、两个时限、每轮条数、渠道、成员；只读的人同一张卡；用哪个 AI 链到 Agent 页的 `pair-scout` | `web/src/components/PairSettings.vue` |
-| 回答下面 | 消息 `meta.pairing` 有提醒时显示服务端拼好的 `line`（旧消息没有 `line` 时网页按 `pairingLine` 同样拼，`test/web-pairing.test.ts` 核对两边一致），查完再发还写多等了多久；只有帮查出声时链到帮查运行；`meta.pairFollowup` 的消息标“Pair 之后补的”或“Pair 复核后的更正” | `PairNoteLine.vue`、`web/src/lib/pairing.ts`、`views/Ask.vue` |
+| 设置 → 自检与复盘 | Pair 卡的“帮查”一行：开关（固定档时显示由档决定）、细项里的发法、两个时限、每轮条数、渠道、成员；只读的人同一张卡；用哪个 AI 链到 Agent 页的 `pair-scout` | `web/src/modules/chat/components/PairSettings.vue` |
+| 回答下面 | 消息 `meta.pairing` 有提醒时显示服务端拼好的 `line`（旧消息没有 `line` 时网页按 `pairingLine` 同样拼，`test/loops/chat/pair/web-pairing.test.ts` 核对两边一致），查完再发还写多等了多久；只有帮查出声时链到帮查运行；`meta.pairFollowup` 的消息标“Pair 之后补的”或“Pair 复核后的更正” | `PairNoteLine.vue`、`web/src/modules/chat/lib/pairing.ts`、`views/Ask.vue` |
 | 运行页 | 帮查运行按 `output.pairing.states` 列四种去向；父轮“后续任务”里每种 Pair 子运行写中文名 | `PairScoutSummary.vue`、`views/Runs.vue` |
 | 数据 → omem 自己 → 回答 | Pair 块的帮查部分：统计接口的数、去向构成、hold 等待和用量，缺报单列；只给本人 | `PairingInsights.vue` |
 
@@ -216,7 +216,7 @@ pairing:
 | 运行页 | 五项结果、缺口依据与严重程度，是否补答、是否有改，以及检查耗时；父轮显示检查子运行 | `GET /api/runs/:id` 的 `kind=pair-check`、`output.pairing.items / checked / gaps / must / checkRevised / checkChanged / checkElapsedMs / checkHoldMs` |
 | 数据页 | 检查轮数与通过率、五项缺口分布、must 占比、改答比例、等待、用量与缺报 | `/api/insights/pairing` 的 `checks`；只给本人 |
 
-网页已按上表接入（2026-12-06）：设置卡同一张管预设和四种，固定档时帮查与检查的开关只显示“某档开着 / 关着”，自定义才能单独拨；保存总是带整个 `pairing` 和明确的 `preset`（`web/src/lib/pairing.ts` 的 `pairingChange`）。名称取 `/api/pairing/display`，取不到时用同一套默认值（测试核对与 `PAIR_LABELS` 一致）。检查子运行结束时，问答页重读消息拿回填后的小字。运行页 `PairCheckSummary.vue` 列五项、缺口、依据和要紧程度。
+网页已按上表接入（2026-12-06）：设置卡同一张管预设和四种，固定档时帮查与检查的开关只显示“某档开着 / 关着”，自定义才能单独拨；保存总是带整个 `pairing` 和明确的 `preset`（`web/src/modules/chat/lib/pairing.ts` 的 `pairingChange`）。名称取 `/api/pairing/display`，取不到时用同一套默认值（测试核对与 `PAIR_LABELS` 一致）。检查子运行结束时，问答页重读消息拿回填后的小字。运行页 `PairCheckSummary.vue` 列五项、缺口、依据和要紧程度。
 
 ### 盯着（第三期，已实现）
 

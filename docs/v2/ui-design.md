@@ -844,7 +844,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 预览的路径转发、批注脚本、转发层 Mock | `src/server/preview-http.ts`、`src/agents/previews.ts` |
 | 扩展 | `chrome/`：页面快照、提给原型或走查、调值面板 |
 | Figma 插件 | 新包 `packages/figma-plugin`；宿主的配对、通道和工具在 `src/loops/uidesign/figma-plugin/` |
-| 网页 | `web/src/views/UiDesign*.vue`：规范、原型、检查三页 |
+| 网页 | `web/src/modules/uidesign/views/UiDesign*.vue`：规范、原型、检查三页 |
 
 表：`uidesign_spec_proposals`（规范的提议，A2 已建）、`uidesign_briefs`、`uidesign_protos`、`uidesign_proto_versions`、`uidesign_comments`、`uidesign_checks`、`uidesign_findings`、`uidesign_pairs`（节点对应关系）。都按空间限定，新表加进 `pull-data.ts`。
 
@@ -926,7 +926,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 
 ## 15. 网页（已实现，U，2026-12-10）
 
-侧栏“设计”（在“编码”下面，谁都有，内容按看的人能读的空间由服务端筛），列表列顶上四个标签，顺序跟着事情走：规范、简报、原型、检查。地址 `#/uidesign/<分栏>/<对象>`，换当前空间时列表跟着换，打开的那一个回到列表。页面在 `web/src/views/UiDesign*.vue`，详情和小块在 `web/src/components/UiDesign*.vue`，纯逻辑在 `web/src/lib/uidesign.ts`（`test/web-uidesign.test.ts`）。
+侧栏“设计”（在“编码”下面，谁都有，内容按看的人能读的空间由服务端筛），列表列顶上四个标签，顺序跟着事情走：规范、简报、原型、检查。地址 `#/uidesign/<分栏>/<对象>`，换当前空间时列表跟着换，打开的那一个回到列表。页面在 `web/src/modules/uidesign/views/UiDesign*.vue`，详情和小块在 `web/src/modules/uidesign/components/UiDesign*.vue`，纯逻辑在 `web/src/modules/uidesign/lib/uidesign.ts`（`test/loops/uidesign/web-uidesign.test.ts`）。
 
 | 页 | 做成了什么 | 用的接口 |
 | --- | --- | --- |
@@ -935,7 +935,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 原型 | 列表：状态、载体、第几版、完成度、发起人、事项。详情：四档完成度的细条；版本从新到旧，选一版一个场景看截图、页面检查摘要，“打开预览”先拿一次性的票再把 `t` 加到场景地址上，“复制给没有账号的人的链接”新建一把钥匙再把 `k` 加到场景地址上；这一版的检查四行，按这一版的运行能找到的检查记录链到检查页；批注；确认、放弃、转正、确认下一档；确认后显示交付包 | `GET /api/uidesign/protos?space=`、`/protos/:id`、`POST …/confirm`、`…/drop`、`…/promote`、`…/stage`、`GET/POST …/comments`、`POST /api/uidesign/comments/:id`、`POST …/comments/hand-off`、`POST /api/previews/:id/ticket`、`POST /api/previews/:id/keys`、`GET /api/uidesign/checks?run=` |
 | 检查 | 列表：种类、对象、结果、错误和提醒数、场景、规范。详情：按规则分组、组内按严重程度和位置排（`VirtualList`），源码问题能复制 `文件:行`，页面问题显示选择器；筛选状态、级别、规则；多选后标成已改、忽略（可勾“记成例外”，要写理由）、重新打开 | `GET /api/uidesign/checks?space=`、`/checks/:id`、`POST /api/uidesign/findings/status` |
 
-设置：空间设置里加一组“界面设计”（`web/src/components/UiDesignSpaceSettings.vue`）：设计规范；仓库空间的原型约定（预览命令从这个空间的预览命令里选，名字照服务端的读法 `previewNames`）和预览转发层的 Mock 集；业务空间的原型工作区。清空的项不存（`setUd`），随空间一起保存、由服务端校验。推进工作加卡片“交任务时查界面规范”（`uidesign.lintOnFinish`，`#/settings?card=uidesign-lint`）。
+设置：空间设置里加一组“界面设计”（`web/src/modules/uidesign/components/UiDesignSpaceSettings.vue`）：设计规范；仓库空间的原型约定（预览命令从这个空间的预览命令里选，名字照服务端的读法 `previewNames`）和预览转发层的 Mock 集；业务空间的原型工作区。清空的项不存（`setUd`），随空间一起保存、由服务端校验。推进工作加卡片“交任务时查界面规范”（`uidesign.lintOnFinish`，`#/settings?card=uidesign-lint`）。
 
 为页面补的字段（只加字段，不改行为）：
 
@@ -962,7 +962,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 检查 · 交给修复 | 多选后批量栏多“交给修复…”，和“忽略…”一样在下面展开：仓库空间（默认这次检查所在的）、要修的分支（默认检查对象所在交办在这个仓库的工作分支）、补一句。只交有文件位置的问题，其余写明不交。不能交时（服务端说的原因：没有 `uidesign.fix`、没配 `fixPaths`、成员这台机器进不了沙箱、没有关联 Git 目录；或选中的都没有文件位置）按钮不可点，批量栏下面写原因。发起后显示新分支和“看交办” | `GET /api/uidesign/checks/:id`（`fix`）、`POST /api/uidesign/fix` |
 | 原型 · 批注 | 样式补丁的那条带“样式补丁”标记，正文下面一块：只改这一个元素或改这一类（几个）、源码位置、每个属性“原值 → 新值”和 token（档位外的写“不在档位里”）；改好的状态写“已写回”；写不回的多一个“写不回”标记，原因写在补丁下面 | `GET /api/uidesign/protos/:id/comments`（`patch`） |
 | 原型 · 场景和转正后 | 场景的“页面检查”链到那次检查（`page.check`）；有快照时写“有页面快照”和它会作对照基准。完成度到 `migrated` 后，完成度下面一块“转正后的对照”：确认那一版的每个场景按对象 `proto:<id>#scene=<场景>@code` 取最新一次对照检查，写结果、错误和提醒数并链过去 | `GET /api/uidesign/checks?target=…&kind=compare&limit=1` |
-| 数据页 | 数据 → omem 自己 → 编码与流程 下面一块“界面设计”（`components/UiDesignInsights.vue`）：简报、原型、检查三排数，三份以上的简报画三种判断的占比；哪一部分这段时间没有就写一句，什么都没有时写“还没有界面设计的数据”。跟页面的时间段和空间筛选走 | `GET /api/uidesign/stats` |
+| 数据页 | 数据 → omem 自己 → 编码与流程 下面一块“界面设计”（`modules/uidesign/components/UiDesignInsights.vue`）：简报、原型、检查三排数，三份以上的简报画三种判断的占比；哪一部分这段时间没有就写一句，什么都没有时写“还没有界面设计的数据”。跟页面的时间段和空间筛选走 | `GET /api/uidesign/stats` |
 | 空间设置 | 仓库空间的“界面设计”一组加“只改样式的交办可以改的路径”（`uidesign.fixPaths`） | 随空间保存 |
 
 为页面补的接口（只读）：

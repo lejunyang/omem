@@ -1,5 +1,5 @@
 /**
- * Demo data for the 设计 pages (views/UiDesign*.vue), made up: 示例商城 · 退款改造. A team spec
+ * Demo data for the 设计 pages (modules/uidesign/views/UiDesign*.vue), made up: 示例商城 · 退款改造. A team spec
  * `acme-base` (the repository's example spec) and the shop's `shop-web` on top of it, a mobile spec
  * `shop-h5` the shop uses for its H5 folders and pages (`uidesign.specs`), two proposals, a
  * brief from the design assistant, a prototype in the repository with two versions, scenes and comments,

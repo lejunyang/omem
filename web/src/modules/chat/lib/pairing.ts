@@ -82,7 +82,7 @@ export const DOUBLE_REASON: Record<DoubleReason, string> = {
 // ---- the line under an answer ----------------------------------------------------------------------------
 /**
  * The line the server writes (`pairingLine(p, true)` in src/loops/chat/pair/pair-labels.ts), word for word, for a
- * message saved before the server put it in `line`. test/web-pairing.test.ts compares the two.
+ * message saved before the server put it in `line`. test/loops/chat/pair/web-pairing.test.ts compares the two.
  */
 export function composePairLine(p: PairMetaAll) {
   const name = pairDisplay.labels.name, lines: string[] = [];

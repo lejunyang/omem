@@ -422,7 +422,7 @@ budget: { trials: 8, minutes: 240 }   # 这一段这一轮最多做多少
 | `src/loops/studies/trials.ts` | 试验阶段的推进里接上：轮到写了设备的环境就派出去；之后每次推进去问一次结果；`cancelTrials` 同时请那台取消。任务文字抽成 `trialTask`，两边共用 |
 | `src/loops/studies/workspace.ts` | 抽出 `checkoutManaged`（借槽位或建独立 worktree，切到基线并清理）和 `releaseManaged`，本机试验和派来的试验用同一份 |
 | `src/loops/studies/envs.ts` | 环境多一个 `peer`；保存设置时 `checkEnvPeers` 校验；规划材料里写明哪个环境派给哪台设备 |
-| `web/src/components/FlowSettings.vue`、`ItemStudy.vue` | 设置里环境多一个“派给设备”；记录的试验写“在 X 上”、那边的运行 id |
+| `web/src/modules/flows/components/FlowSettings.vue`、`ItemStudy.vue` | 设置里环境多一个“派给设备”；记录的试验写“在 X 上”、那边的运行 id |
 
 **登记**：`studies.envs[]` 加 `peer: "<设备名>"`。`PUT /api/settings` 只校验新写或改了设备的条目：必须在已配对的设备里，名片上标着是别人的服务的拒绝。后来取消了配对的，不拦别的设置，轮到它的试验记“跑不了”并写原因。写了设备的环境，`ai` 只在是档位名时传过去，由那台按自己的 `agents.tiers` 选；写了具体后端的不传。
 
