@@ -32,7 +32,7 @@ describe("memories reach agents with their citations as they read now", () => {
     expect(found).toContain(`src:${id}#L5-L7`);
     expect(found).not.toContain(`src:${id}#L2-L4`);
 
-    const told = await lessonsForTask(app, { role: "assistant", spaceId: "shop", task: "退款怎么处理" });
+    const told = await lessonsForTask(app, { userId: "owner", role: "assistant", spaceId: "shop", task: "退款怎么处理" });
     expect(told).toContain(`经验 mem:${m.id}`);
     expect(told).toContain(`src:${id}#L5-L7`);
 
