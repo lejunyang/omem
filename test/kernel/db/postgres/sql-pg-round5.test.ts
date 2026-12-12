@@ -1,12 +1,12 @@
 import { expect, it, describe } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { all, exec, openSqliteFile } from '../../../../src/core/db.ts';
-import { recursiveTerms } from '../../../../src/core/sql-dialect/recursive.ts';
-import { translate } from '../../../../src/core/sql-dialect/index.ts';
+import { recursiveTerms } from '../../../../src/kernel/db/sql-dialect/recursive.ts';
+import { translate } from '../../../../src/kernel/db/sql-dialect/index.ts';
 import { inspectSchema } from '../../../../scripts/sql-pg-schema.ts';
 import { findPostgres, withPostgres, installSchema } from '../../../../scripts/sql-pg-check.ts';
 import { replayBatch, compareRows } from '../../../../scripts/sql-pg-diff.ts';
-import type { ValueRow } from '../../../../src/core/sql-values.ts';
+import type { ValueRow } from '../../../../src/kernel/db/sql-values.ts';
 
 it('递归种子分组且两种边走有索引的关联查询，预算放在物化入口', () => {
   const sql = recursiveTerms('with recursive t(id) as (select 1 union select 2 union select n.id from t cross join nodes n on n.parent=t.id where n.id>0 union select n.id from t cross join nodes n on n.retry=t.id limit 9) select * from t');
@@ -46,7 +46,7 @@ describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容�
     const db = openSqliteFile(':memory:');
     try {
       await withPostgres(tools!, async pg => {
-        await pg.psql(readFileSync('src/core/sql-dialect/compat.sql', 'utf8'), true);
+        await pg.psql(readFileSync('src/kernel/db/sql-dialect/compat.sql', 'utf8'), true);
         const actual = await replayBatch(pg, sqls.map(sql => ({ sql: translate(sql, 'postgres').sql, params: [] })));
         actual.forEach((r, i) => {
           expect(r.error, sqls[i]).toBeUndefined();
@@ -61,7 +61,7 @@ describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容�
     sqls.push("select julianday('2026-12-06T00:00:00.1236Z') as day");
     try {
       await withPostgres(tools!, async pg => {
-        await pg.psql(readFileSync('src/core/sql-dialect/compat.sql', 'utf8'), true);
+        await pg.psql(readFileSync('src/kernel/db/sql-dialect/compat.sql', 'utf8'), true);
         const actual = await replayBatch(pg, sqls.map(sql => ({ sql: translate(sql, 'postgres').sql, params: [] })));
         actual.forEach((r, i) => {
           expect(r.error, sqls[i]).toBeUndefined();

@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { App } from "../../../../src/core/app.ts";
-import { PostgresDriver } from "../../../../src/core/sql-driver/index.ts";
+import { PostgresDriver } from "../../../../src/kernel/db/sql-driver/index.ts";
 import { sqlDriverDb, one, run, tx } from "../../../../src/core/db.ts";
 import { PostgresTextSwitch } from "../../../../src/context/search/postgres/postgres-text-switch.ts";
 import type { TextRecord } from "../../../../src/context/search/text-index.ts";

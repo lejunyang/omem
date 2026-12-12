@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { openDb, type Db } from "./db.ts";
-import type { Config } from "./config.ts";
+import { openDb, type Db } from "../../core/db.ts";
+import type { Config } from "../../core/config.ts";
 import { openPostgresDb, selectedBackend } from "./sql-driver/open.ts";
 
 /**

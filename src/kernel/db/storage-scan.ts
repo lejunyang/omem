@@ -1,5 +1,5 @@
 import { sqliteOne, iterate, sqliteAll, one, all, openSqliteFile } from "../../core/db.ts";
-import { sqliteFreeBytes } from "../../core/sqlite-file.ts";
+import { sqliteFreeBytes } from "./sqlite-file.ts";
 import { lstatSync, readdirSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";

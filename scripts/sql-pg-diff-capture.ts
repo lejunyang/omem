@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { all, exec, one, openSqliteFile, run, type Db, type SqlParams } from "../src/core/db.ts";
-import { observeSqlResults, recordCall, withoutSqlRecording, type SqlInvocation } from "../src/core/sql-record.ts";
+import { observeSqlResults, recordCall, withoutSqlRecording, type SqlInvocation } from "../src/kernel/db/sql-record.ts";
 import { quoteName } from "./sql-pg-schema.ts";
-import { encodeValue, type SqlValue } from "../src/core/sql-values.ts";
+import { encodeValue, type SqlValue } from "../src/kernel/db/sql-values.ts";
 // Application migrations prepare the fixture; they belong before the test segment.
 const opening = vi.hoisted(()=>({depth:0}));
 vi.mock('../src/core/db.ts',async importOriginal=>{

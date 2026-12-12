@@ -6,13 +6,13 @@ import { Worker } from "node:worker_threads";
 import { App } from "../../../src/core/app.ts";
 import { loadConfig } from "../../../src/core/config.ts";
 import { all, dbBackend, inTx, migrations, one, openDb, run, sqliteAll, SqliteOnlyError, tx, type Db } from "../../../src/core/db.ts";
-import { databaseTarget } from "../../../src/core/database.ts";
+import { databaseTarget } from "../../../src/kernel/db/database.ts";
 import { ensurePersonalSpace, createSpace, spaceContent } from "../../../src/core/spaces.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { refTables } from "../../../src/context/sources/links/duplicates.ts";
-import { postgresDriver } from "../../../src/core/sql-driver/open.ts";
-import { initPostgres } from "../../../src/core/sql-driver/setup.ts";
-import { baselineVersion, migrateSchema, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, MIGRATION_GENERATOR } from "../../../src/core/sql-driver/schema.ts";
+import { postgresDriver } from "../../../src/kernel/db/sql-driver/open.ts";
+import { initPostgres } from "../../../src/kernel/db/sql-driver/setup.ts";
+import { baselineVersion, migrateSchema, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, MIGRATION_GENERATOR } from "../../../src/kernel/db/sql-driver/schema.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { remember, getMemory } from "../../../src/context/memory/store.ts";
@@ -138,7 +138,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
 
   it("runs the file-reference worker on its own connection", async () => {
     const code = await new Promise<number>((resolve, reject) => {
-      const worker = new Worker(new URL("../../../src/core/file-refs-worker.ts", import.meta.url), { workerData: databaseTarget(main) });
+      const worker = new Worker(new URL("../../../src/kernel/db/file-refs-worker.ts", import.meta.url), { workerData: databaseTarget(main) });
       worker.once("error", reject); worker.once("exit", resolve);
     });
     expect(code).toBe(0);

@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { SQLOutputValue } from "node:sqlite";
-import { openSqliteFile, sqliteAll, sqliteOne, sqlDriverDb, migrations, type Db, type SqlRow } from "../db.ts";
-import type { Config } from "../config.ts";
-import { App } from "../app.ts";
+import { openSqliteFile, sqliteAll, sqliteOne, sqlDriverDb, migrations, type Db, type SqlRow } from "../../../core/db.ts";
+import type { Config } from "../../../core/config.ts";
+import { App } from "../../../core/app.ts";
 import { postgresOptions } from "./config.ts";
 import { driverDirectory, driverRequire } from "./dependencies.ts";
 import { postgresDriver } from "./open.ts";
 import { IMPORT_PROGRESS_TABLE, readSchemaState, requiredVersion, SCHEMA_TABLE, INIT_COMMAND } from "./schema.ts";
-import { PostgresTextSwitch } from "../../context/search/postgres/postgres-text-switch.ts";
+import { PostgresTextSwitch } from "../../../context/search/postgres/postgres-text-switch.ts";
 
 /**
  * `omem setup database --import-sqlite [file]`: copy a SQLite data directory's database into a PostgreSQL

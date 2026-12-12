@@ -5,7 +5,7 @@ import { z } from "zod";
 import { acpCatalog, catalogProfile, referencedPluginProfiles, upgradeProfileArgs } from "../kernel/agent/backends/catalog.ts";
 import { omemHome } from "./home.ts";
 import { markSecretsChanged } from "../kernel/base/secret-revision.ts";
-import { databaseSelection } from "./sql-driver/config.ts";
+import { databaseSelection } from "../kernel/db/sql-driver/config.ts";
 import { decisionThresholdDefaults } from "../kernel/asks/decision-scenes.ts";
 import { relayUrl } from "../kernel/agent/ai/ai-relay-addr.ts";
 import { systemFields } from "../kernel/config/system.ts";

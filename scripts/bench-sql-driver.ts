@@ -2,8 +2,8 @@ import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findPostgres, withPostgres } from "./sql-pg-check.ts";
-import { inspectDriver } from "../src/core/sql-driver/dependencies.ts";
-import { PostgresDriver } from "../src/core/sql-driver/index.ts";
+import { inspectDriver } from "../src/kernel/db/sql-driver/dependencies.ts";
+import { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
 
 const distribution = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);

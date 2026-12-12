@@ -1,7 +1,7 @@
 /** Single versus four writers on an owned PostgreSQL cluster and public tokenized documents. */
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { readFileSync, writeFileSync } from "node:fs";
-import { PostgresDriver } from "../src/core/sql-driver/index.ts";
+import { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
 import { sqlDriverDb, all, one, exec } from "../src/core/db.ts";
 import { PostgresBm25TextIndex } from "../src/context/search/postgres/postgres-bm25-text-index.ts";
 import { withTextPostgres } from "./text-index-pg-experiment.ts";

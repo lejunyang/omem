@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { openSqliteFile, walFileBytes, walFrameBytes } from "../../core/db.ts";
-import { sqliteCheckpoint } from "../../core/sqlite-file.ts";
+import { sqliteCheckpoint } from "./sqlite-file.ts";
 
 /**
  * The WAL checkpointer's thread (started by core/wal-checkpoint.ts). Its own connection to the

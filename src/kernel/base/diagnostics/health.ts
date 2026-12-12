@@ -16,7 +16,7 @@ import { SLOW_SEARCH_MS, takeSearchWindow } from "../../../context/search/trace.
 import { rowAnswer } from "../../agent/run/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "../../runs/run-setup.ts";
-import { driverStatus } from "../../../core/sql-driver/setup.ts";
+import { driverStatus } from "../../db/sql-driver/setup.ts";
 import { walHealth } from "../../db/wal-checkpoint.ts";
 
 /**

@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { all, inTx, one, run } from "../../../src/core/db.ts";
-import { backfillFileRefs } from "../../../src/core/file-refs.ts";
+import { backfillFileRefs } from "../../../src/kernel/db/file-refs.ts";
 import { codeChainFor, settleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { queueStandaloneFix, workRuns } from "../../../src/loops/coding/review/review-fix.ts";
 import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";

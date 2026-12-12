@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { exec, openDb, openSqliteFile, run, sqliteExec, sqliteFilePath, sqliteFunction, sqliteOne, walFileBytes, walFrameBytes, type Db } from "../../../src/core/db.ts";
 import { healthReport } from "../../../src/kernel/base/diagnostics/health.ts";
-import { sqliteCheckpoint } from "../../../src/core/sqlite-file.ts";
+import { sqliteCheckpoint } from "../../../src/kernel/db/sqlite-file.ts";
 import { loopStats, resetLoopStats, startLoopMonitor, stopLoopMonitor } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
 import { startWalCheckpoints, stopWalCheckpoints, walCheckpointStatus, walCheckpointWorkerForTests, walHealth } from "../../../src/kernel/db/wal-checkpoint.ts";
 import { sqliteTestApp } from "../../helpers.ts";

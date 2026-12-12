@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { outputValue, reorderParameters, safeInteger } from "../../../../src/core/sql-driver/values.ts";
-import { driverError, SqlDriverError } from "../../../../src/core/sql-driver/errors.ts";
-import { sqliteErrorKind } from "../../../../src/core/sql-record.ts";
+import { outputValue, reorderParameters, safeInteger } from "../../../../src/kernel/db/sql-driver/values.ts";
+import { driverError, SqlDriverError } from "../../../../src/kernel/db/sql-driver/errors.ts";
+import { sqliteErrorKind } from "../../../../src/kernel/db/sql-record.ts";
 import { isHostBug } from "../../../../src/kernel/base/diagnostics/tool-bugs.ts";
-import { translate } from "../../../../src/core/sql-dialect/index.ts";
-import { PostgresDriver, type SyncBridge } from "../../../../src/core/sql-driver/index.ts";
-import { appendRowid, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory } from "../../../../src/core/sql-driver/metadata.ts";
-import type { Request, Response } from "../../../../src/core/sql-driver/types.ts";
+import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
+import { PostgresDriver, type SyncBridge } from "../../../../src/kernel/db/sql-driver/index.ts";
+import { appendRowid, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory } from "../../../../src/kernel/db/sql-driver/metadata.ts";
+import type { Request, Response } from "../../../../src/kernel/db/sql-driver/types.ts";
 
 const column = (oid: number) => ({ oid, type: String(oid), name: "value" });
 describe("driver values and parameters", () => {
@@ -84,7 +84,7 @@ const fakeDriver = (handler: (request: Request, bridge: SyncBridge) => Response)
 const result = (rows: (number | null)[][] = [[1]]) => ({ result: { columns: [column(23)], rows, affected: 1, command: "SELECT", transaction: "idle" as const }, transaction: "idle" as const });
 describe("synchronous facade", () => {
   it("loads native ESM without optional packages", () => {
-    expect(execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./src/core/sql-driver/index.ts'); console.log('loaded')"], { encoding: "utf8", env: { ...process.env, OMEM_SQL_DRIVER_DIR: "missing-driver" } }).trim()).toBe("loaded");
+    expect(execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./src/kernel/db/sql-driver/index.ts'); console.log('loaded')"], { encoding: "utf8", env: { ...process.env, OMEM_SQL_DRIVER_DIR: "missing-driver" } }).trim()).toBe("loaded");
   });
   it("get returns undefined for zero rows; columns use describe without execution", () => {
     const calls: string[] = []; const { driver } = fakeDriver(request => { calls.push(request.method); return request.method === "describe" ? { columns: [column(23)], transaction: "idle" } : result([]); });

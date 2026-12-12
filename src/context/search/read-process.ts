@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../../core/app.ts";
 import { dbBackend } from "../../core/db.ts";
-import { databaseTarget } from "../../core/database.ts";
+import { databaseTarget } from "../../kernel/db/database.ts";
 import type { Origins } from "../../kernel/base/message-origins.ts";
 import type { Config } from "../../core/config.ts";
 import { vectorChanges, type VectorChange } from "./vectors/vectors.ts";

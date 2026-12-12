@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { all, exec, run, one, openSqliteFile } from '../../../../src/core/db.ts';
-import { sqliteErrorKind, type SqlInvocation } from '../../../../src/core/sql-record.ts';
-import { summarizeRows } from '../../../../src/core/sql-values.ts';
+import { sqliteErrorKind, type SqlInvocation } from '../../../../src/kernel/db/sql-record.ts';
+import { summarizeRows } from '../../../../src/kernel/db/sql-values.ts';
 import { findPostgres, withPostgres, installSchema } from '../../../../scripts/sql-pg-check.ts';
 import { inspectSchema } from '../../../../scripts/sql-pg-schema.ts';
 import { diffWriteSegments, nextSqliteRowid, syncDefaultColumns, redactDiffResults, derivedTables, affectedTables } from '../../../../scripts/sql-pg-diff.ts';
@@ -48,7 +48,7 @@ describe.skipIf(!tools||process.getuid?.()===0)('实际双库分段写差分',()
       exec(db,ddl);if(seed)exec(db,seed);const schema=inspectSchema(db);db.close();
       const manifest:SqlSegment={snapshot:path,phase:'before',calls:sqls,transaction:false,foreignKeys:true,test:'冲突写入'};
       return await withPostgres(tools!,async pg=>{
-        await pg.psql(readFileSync(resolve('src/core/sql-dialect/compat.sql'),'utf8'),true);await installSchema(pg,schema.objects);
+        await pg.psql(readFileSync(resolve('src/kernel/db/sql-dialect/compat.sql'),'utf8'),true);await installSchema(pg,schema.objects);
         if(mutatePg)await pg.psql(mutatePg,true);
         const replayPg={...pg,psql:(sql:string,strict?:boolean)=>pg.psql(sql.includes('OMEM_WRITE_BEGIN_')?beforeReplayPg+sql:sql,strict)};
         return diffWriteSegments(replayPg,schema,nextCalls?[manifest,{...manifest,calls:nextCalls}]:[manifest],dir);
