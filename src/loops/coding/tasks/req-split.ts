@@ -8,7 +8,7 @@ import { runRole } from "../../../kernel/agent/run/runner.ts";
 import { createRun, registerHandler, runUser } from "../../../kernel/agent/run/runs.ts";
 
 /**
- * “拆需求点” (docs/v2/requirements.md): the req-splitter role reads an item's materials and writes the
+ * “拆需求点” (docs/v2/context/requirements.md): the req-splitter role reads an item's materials and writes the
  * requirement tree of a business space; what it writes waits for the owner's confirmation. The role is
  * the owner's to customize on the Agent page (its guide, its model, skills attached to it, e.g. one that
  * also creates the test cases on an internal test platform), so the host only gives it the item.

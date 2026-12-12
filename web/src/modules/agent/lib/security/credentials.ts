@@ -1,6 +1,6 @@
 /**
  * Credentials on the account page, the members page and 设置 → 安全 (src/agents/credentials.ts,
- * docs/v2/credentials.md): one authorization that supplies several AI backends and command-line tools,
+ * docs/v2/kernel/credentials.md): one authorization that supplies several AI backends and command-line tools,
  * one hold per person and kind, lent to whom its holder says. Pure: the pages pass in what the server
  * answered and the time.
  */

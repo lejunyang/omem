@@ -9,7 +9,7 @@ import Icon from "../../../ui/Icon.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * A space's interface-design settings (docs/v2/ui-design.md §4, §6): which design spec it uses
+ * A space's interface-design settings (docs/v2/loops/ui-design.md §4, §6): which design spec it uses
  * (`uidesign.spec`) and other specs for some folders or pages (`uidesign.specs`); for a repository, how prototypes are made in it (`uidesign.repoProto`) and the mock
  * set its preview answers from (`uidesign.previewMock`); for a business space, the prototype workspace
  * for standalone pages (`uidesign.playground`). Edits go into the space's settings being edited and are

@@ -1,7 +1,7 @@
 import type { ProbeNode } from "../../packages/plugin-sdk/probe.ts";
 
 /**
- * A Figma node tree as the same tree a page is read into (docs/v2/ui-design.md §8.3, `ProbeNode`), so
+ * A Figma node tree as the same tree a page is read into (docs/v2/loops/ui-design.md §8.3, `ProbeNode`), so
  * the rule checks and the comparison against a baseline run on a design frame with the same code as on
  * a page. Pure: the REST answer of /v1/files/:key/nodes in, the tree out.
  */

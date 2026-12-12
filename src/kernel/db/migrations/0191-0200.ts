@@ -25,7 +25,7 @@ export const v191To200: readonly string[] = [
          when r.status='failed' then 'failed'
        end outcome
      from decisions d left join runs r on r.id=d.ref where d.scene='route';`,
-  // The sweep of answers (agents/outcome-review.ts, docs/v2/reply-sweep.md): answers grouped into tasks,
+  // The sweep of answers (agents/outcome-review.ts, docs/v2/loops/reply-sweep.md): answers grouped into tasks,
   // the kinds of task (two levels, defined as they come up), and the data looked up for someone.
   `create table reply_tasks (
      id text primary key, place text not null, chat_id text, conversation_id text,

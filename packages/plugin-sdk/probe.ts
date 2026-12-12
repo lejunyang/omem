@@ -1,5 +1,5 @@
 /**
- * What a page probe and a spec's tokens look like (docs/v2/ui-design.md): a page, or a Figma frame, read
+ * What a page probe and a spec's tokens look like (docs/v2/loops/ui-design.md): a page, or a Figma frame, read
  * as a tree with its computed styles, and the values a color, a spacing or a type size may take. Plugins
  * build them (plugins/figma) and hand a probe to `ctx.saveProbe`; the host's design module checks them.
  * No imports here, so the host and plugins can share these without either importing the other.

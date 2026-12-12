@@ -4,7 +4,7 @@ import { chatMessagesOf, type NoticeFeedback, type NotifyNeed, type NotifyOption
 import { HttpError, truncate } from "../../core/util.ts";
 
 /**
- * What a background run hands in when it tells the owner about an item (docs/v2/item-maintenance.md
+ * What a background run hands in when it tells the owner about an item (docs/v2/context/item-maintenance.md
  * “事项通知”): the host checks the shape here, before anything is stored or pushed. The agent says
  * what it is (`need`), what the owner is to do (`ask`), what it already looked up and did (`did`) and
  * which next steps the owner can press (`options`); the host decides whether that pings and draws the card.

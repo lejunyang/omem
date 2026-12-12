@@ -1,5 +1,5 @@
 /**
- * HTTP for omem's Figma plugin (docs/v2/ui-design.md §9.3).
+ * HTTP for omem's Figma plugin (docs/v2/loops/ui-design.md §9.3).
  *
  * Two kinds of routes:
  * - the plugin's own channel (`pair`, `hello`, `poll`, `presence`, `result`): only a plugin token

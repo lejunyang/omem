@@ -86,7 +86,7 @@ function view(app: App, c: ListenContext, viewer = OWNER) {
   const s = caseStats(app, c);
   return {
     ...c,
-    // Whose it is; the owner reads a member's 关注 but does not change it (docs/v2/team-work.md 第 3 节).
+    // Whose it is; the owner reads a member's 关注 but does not change it (docs/v2/context/team-work.md 第 3 节).
     person: userName(app, c.userId),
     readonly: c.userId !== viewer,
     ...(c.kind === "situation" ? { ruleId: situationRuleId(c.id) } : {}),
@@ -163,7 +163,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人可以看和改关注");
   };
   /**
-   * Whose 关注 the caller may see and change (docs/v2/team-work.md 第 3 节): the owner his own, and every
+   * Whose 关注 the caller may see and change (docs/v2/context/team-work.md 第 3 节): the owner his own, and every
    * member's read-only; a member with 观察自己的群 his own only (someone else's is not there for him).
    */
   const caller = (req: FastifyRequest) => {
@@ -219,7 +219,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   });
 
   // Before making a 关注 of these groups: the shared lines already reading them that the caller may follow
-  // instead (items/shared-lines.ts sharedLinesForChats; docs/v2/team-work.md 5.2).
+  // instead (items/shared-lines.ts sharedLinesForChats; docs/v2/context/team-work.md 5.2).
   server.get("/api/listen/shared-lines", async (req) => {
     const userId = caller(req);
     const { chats } = parse(z.object({ chats: z.string().max(8000).optional() }), req.query);

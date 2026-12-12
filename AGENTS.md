@@ -21,14 +21,14 @@
 - 记忆更正用 supersede 保留版本链，不覆盖；事项变化写时间线。材料只保留最新版，聊天按追加，删除留墓碑。
 - 通用代码不得按项目名、目录名、群名或题集问法特判。分类与范围用空间、Agent 档案、监听规则等持久设置表达。
 - 不在仓库里接入公司或个人环境的内部系统：内部命令行、内部平台的接口和字段（工单、报警、发布、日志平台……）不写进代码、配置结构、文档或测试。要用它们，写成技能和插件，放在数据目录的 `library/_skills` 或私有插件里，都不进仓库。内部命令行工具的登录、命令声明、写操作的判定和相关技能由同一个私有插件提供。宿主提供通用的规则、判定入口和审批执行点。“遇到某类群 / 消息就做某事”用规则表达，不另写一条按场景硬编码的流程。
-- 可复用的做法沉淀为技能（`library/_skills/<名>/SKILL.md`，内置的放 `skills/library/` 首次启动播种；一个人自己的在 `library/_users/<用户>/skills/`，只进他自己的运行，经提议晋升为团队的，`docs/v2/personal-skills.md`），专门的处理者沉淀为 Agent 档案（`library/_agents/*.md`），不写死在代码里。
+- 可复用的做法沉淀为技能（`library/_skills/<名>/SKILL.md`，内置的放 `skills/library/` 首次启动播种；一个人自己的在 `library/_users/<用户>/skills/`，只进他自己的运行，经提议晋升为团队的，`docs/v2/context/personal-skills.md`），专门的处理者沉淀为 Agent 档案（`library/_agents/*.md`），不写死在代码里。
 
 ## Agent 与会话
 
 - 后端优先走 ACP（src/agents/acp.ts）。各家 Agent 的启动命令在 `src/agents/catalog.ts`；新增 Agent 只加目录条目，不在运行时按 Agent 名特判。差异按能力处理：session config options 与旧式 `session.models`、resume / load、HTTP 或 stdio MCP、权限模式别名（`pickMode`）。
 - `claude-cli` / `codex-cli` 是无 ACP 时的后备，能力是子集。
 - 会话（threads.ts / sessions.ts / inbox.ts）：每会话串行、会话间并行；对话与后台任务分开的并发槽；斜杠命令（commands.ts）不经过模型。改这里要保持 test/threads.test.ts 通过。
-- 搭档帮查（`src/loops/chat/pair/pair-scout.ts`）默认关，给普通回答补遗漏出处。前台继续接中途的话，跟进继续管长任务，彼此独立。配置、会话命令和两种发法见 `docs/v2/pairing.md`。
+- 搭档帮查（`src/loops/chat/pair/pair-scout.ts`）默认关，给普通回答补遗漏出处。前台继续接中途的话，跟进继续管长任务，彼此独立。配置、会话命令和两种发法见 `docs/v2/loops/pairing.md`。
 
 ## 渠道
 
@@ -82,7 +82,7 @@
 - **同名提交同步**：功能或使用方式实际变化时，在同一个提交里同步更新：`site/features/*.md` 或 `site/guide/*.md` 对应章节（只有大板块级变化才需动 `README.md`）、`docs/v2/status.md` 的实现状态表、`acceptance.md` 的验收项、`.repo-review/wiki/reference/changes-since-2026-10-13.md`；动了 omem 工具还要同步 `skills/omem/references/` 里对应的分组，动了网页设计约定同步 `.agents/skills/omem-design`。
 - **Wiki 生成质量**：Wiki 按用户问题组织，不按文件逐个生成。写作要求在 `src/context/wiki/roles/wiki-writer.md`、`src/context/wiki/roles/distiller.md`，页面写法在内置技能 `skills/library/wiki-writing`；改写作质量优先改角色说明和这个技能，其次才改代码。
 - **配套子包文档**：
-  - VS Code 插件在 `vscode/`（`pnpm install && pnpm --filter omem-vscode run build`；`node test/run.mjs` 在真实 VS Code 里测）。它只调 HTTP API，宿主改了运行、评审、问答、交办的接口要一起看它；设计在 `docs/v2/ide.md`。
+  - VS Code 插件在 `vscode/`（`pnpm install && pnpm --filter omem-vscode run build`；`node test/run.mjs` 在真实 VS Code 里测）。它只调 HTTP API，宿主改了运行、评审、问答、交办的接口要一起看它；设计在 `docs/v2/adapters/ide.md`。
   - Chrome 扩展在 `chrome/`（`omem-chrome`，`pnpm --filter omem-chrome run check`，e2e 用 `run test:e2e`）：默认不连 `chrome.debugger`，扩展约定在 `chrome/AGENTS.md`。
   - 文档站在 `site/`（VitePress，`omem-docs`，`pnpm --filter omem-docs run dev`；推到 main 后由 `.github/workflows/docs.yml` 发布到 GitHub Pages）。主题沿用 `web/src/styles.css` 的 token（`site/.vitepress/theme/custom.css`）。
 - **截图生成与更新**：`site/public/screens/*.png` 按功能命名，文档站和 README 共用。只有对应 UI 变化时才更新相应截图：`pnpm run build && node scripts/doc-screens.ts --only=<截图名,截图名>`，不要因提交而刷新未改界面的截图。脚本使用虚构的演示数据（示例商城 · 退款改造），严禁换成本机或常驻服务器的真实数据截图。
@@ -110,7 +110,7 @@
 
 ## 验证与交付
 
-- 新代码不要再加直接开数据库连接的地方；SQL 一律经 `src/core/db.ts` 的入口函数，不直接 `prepare` / `exec`。新的 SQL 尽量用标准写法；SQLite 特有写法的数量由 `test/sql-inventory.test.ts` 管着，原因见 `docs/v2/external-services.md`。
+- 新代码不要再加直接开数据库连接的地方；SQL 一律经 `src/core/db.ts` 的入口函数，不直接 `prepare` / `exec`。新的 SQL 尽量用标准写法；SQLite 特有写法的数量由 `test/sql-inventory.test.ts` 管着，原因见 `docs/v2/kernel/db/external-services.md`。
 - 重构期间的结构守卫（`docs/v2/restructure.md`），都是带基线的只减不增：
   - **依赖方向**（`test/structure/layers.test.ts`）：`src` 下每个文件属于内核、context、环节、适配、组装里的一层和一个模块，下层不引入上层，环节之间、适配之间不直接引入。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`；旧目录里的文件归属写在 `scripts/structure-layers.ts` 的 `RULES`。
   - **体量和写死的东西**（`test/structure/inventory.test.ts`）：一个目录直接放的源文件不超过 25 个，一个源文件不超过 800 行，`OWNER` 的引用数不增加（新代码写明为谁做、用谁的账号、谁能决定），渠道之外不直接引入某一家渠道的实现。

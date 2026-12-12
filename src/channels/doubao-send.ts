@@ -6,7 +6,7 @@ import { checkDoubaoApp, doubaoAccessToken, doubaoAppFor, doubaoApps, readDoubao
 import { isApp, type LarkMessage } from "../adapters/channels/lark/messages/lark-messages.ts";
 
 /**
- * A one-to-one Feishu message as the owner, sent by Doubao (docs/v2/mentions.md “经豆包发送”).
+ * A one-to-one Feishu message as the owner, sent by Doubao (docs/v2/loops/mentions.md “经豆包发送”).
  *
  * Where the owner's tenant does not let lark-cli send private messages as the owner, the Doubao
  * OpenAPI (a cloud session acting as the owner, agents/doubao.ts) can. It sees nothing of omem, so the

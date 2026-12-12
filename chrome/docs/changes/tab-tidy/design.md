@@ -2,7 +2,7 @@
 
 本人可用三条本地规则生成方案，也可把清单交给 omem。方案先展示，本人在扩展里勾选、改名后点应用。分组、收起、关掉都由扩展执行；自动收起是本人另行打开的每日设置。
 
-共用契约在 `src/remote/browser-tabs-contract.ts`，产品设计见 `docs/v2/browser-extension.md` 第十节。后台服务和共享消息先交付，界面（侧边栏「标签页」页、popup 入口、管理页设置）随后接上，见「界面」一节。
+共用契约在 `src/remote/browser-tabs-contract.ts`，产品设计见 `docs/v2/adapters/browser-extension.md` 第十节。后台服务和共享消息先交付，界面（侧边栏「标签页」页、popup 入口、管理页设置）随后接上，见「界面」一节。
 
 ## 模块
 

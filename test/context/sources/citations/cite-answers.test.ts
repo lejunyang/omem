@@ -16,7 +16,7 @@ import { citeBackfillDone, citeBackfillReport, resumeCiteBackfill, setBackfillSl
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp } from "../../../helpers.ts";
 
-// Answers (`msg:<id>`) and item timeline entries (`item-event:<sync_key>`) hold citations as records (docs/v2/cite-anchors.md §15).
+// Answers (`msg:<id>`) and item timeline entries (`item-event:<sync_key>`) hold citations as records (docs/v2/context/cite-anchors.md §15).
 
 const app = testApp();
 afterAll(() => app.db.close());

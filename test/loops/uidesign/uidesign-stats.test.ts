@@ -17,7 +17,7 @@ import type { Finding, Probe, ProbeNode } from "../../../src/loops/uidesign/type
 import { testApp } from "../../helpers.ts";
 
 /**
- * What the design pages read besides the lists (docs/v2/ui-design.md §15): the data page's numbers
+ * What the design pages read besides the lists (docs/v2/loops/ui-design.md §15): the data page's numbers
  * (`GET /api/uidesign/stats`), and on one check where a style-only delegation could go and, for a
  * comparison, its baseline and the node pairs it uses (`GET /api/uidesign/checks/:id`, `?pairs=1`).
  */

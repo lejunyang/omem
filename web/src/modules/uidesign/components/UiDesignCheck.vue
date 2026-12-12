@@ -17,7 +17,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 /**
- * One interface check (docs/v2/ui-design.md §8.5): its findings grouped by rule, errors first, each with
+ * One interface check (docs/v2/loops/ui-design.md §8.5): its findings grouped by rule, errors first, each with
  * where it is (`文件:行` to copy, or the element's selector), what was expected and found, the suggested
  * fix. Several can be picked and marked fixed, ignored (optionally written down as a spec exception,
  * which proposes one on the spec), opened again, or handed to a style-only delegation (交给修复,

@@ -47,7 +47,7 @@ onMounted(() => void get<{ replies: ReplyStats | null }>("/api/mentions").then((
 
 const off = computed(() => config.value?.mentions?.enabled === false);
 
-// 快速通道 (docs/v2/first-look.md): where a first look's first message goes by default, and which AI looks.
+// 快速通道 (docs/v2/loops/first-look.md): where a first look's first message goes by default, and which AI looks.
 const fl = ref<FirstLookOptions | null>(null);
 onMounted(() => void firstLookOptions(true).then((o) => (fl.value = o)).catch(() => {}));
 const FIRST_TO: { value: FirstTo; label: string }[] = [{ value: "dm", label: "私聊发给我" }, { value: "ephemeral", label: "群里只有我看得到" }, { value: "chat", label: "发到群里" }];

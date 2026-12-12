@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 
 /**
- * A case's frozen evidence (docs/v2/evals.md “证据包”): the sources, memories and Wiki pages the
+ * A case's frozen evidence (docs/v2/loops/evals.md “证据包”): the sources, memories and Wiki pages the
  * original answer cited or read, as they were when the case was collected. A re-run reads today's
  * library as of the question's time; this pack only stands in for what can no longer be read as it
  * was — a source that was removed or rewritten since, a page that changed, a memory that is gone.

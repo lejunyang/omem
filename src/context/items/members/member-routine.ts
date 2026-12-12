@@ -10,7 +10,7 @@ import { routineUseProblem } from "../../../kernel/agent/accounts/member-run-ai.
 import { sandboxSupport } from "../../../kernel/agent/sandbox/sandbox.ts";
 
 /**
- * The routine work on a member's own lines (docs/v2/team-work.md 第 1 节): the daily look at where a line
+ * The routine work on a member's own lines (docs/v2/context/team-work.md 第 1 节): the daily look at where a line
  * stands, the next steps the assistant does by itself, following what its groups said, a flow's takeover
  * and its check, the wrap-up after it ended. These start models, so whose quota pays is the question. The
  * owner's lines run as they always did; a member's run only when

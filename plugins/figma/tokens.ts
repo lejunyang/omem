@@ -2,7 +2,7 @@ import type { Tokens } from "../../packages/plugin-sdk/probe.ts";
 import { figmaColor, type FigmaNode } from "./probe.ts";
 
 /**
- * Figma variables and styles as the `tokens.json` of a design spec (docs/v2/ui-design.md §4): colors
+ * Figma variables and styles as the `tokens.json` of a design spec (docs/v2/loops/ui-design.md §4): colors
  * per mode, spacing, radius and type sizes as sorted steps without repeats. Pure functions over the
  * REST answers (/variables/local; /styles plus the style nodes), used by `figma_tokens`.
  */

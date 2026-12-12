@@ -635,7 +635,7 @@ export function persistChatMessages(app: App, input: PersistInput) {
 
 /** The chat's live source this capture writes to: the owner's goes on in the chat's existing copy wherever it is. */
 function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId" | "userId">) {
-  // Someone else's capture only in its own space (docs/v2/multi-user.md): another space may hold another
+  // Someone else's capture only in its own space (docs/v2/kernel/multi-user.md): another space may hold another
   // person's copy, neither read nor written here.
   const mine = !input.userId || input.userId === "owner";
   return one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, input.spaceId) ??

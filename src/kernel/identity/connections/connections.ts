@@ -9,7 +9,7 @@ import { apiBaseOf, authFetch, grantRejected, loginProvider, type ProviderIdenti
 import { connectionSecrets, deleteConnection, expireAccessToken, findConnection, listConnections, markConnection, replaceTokens, storeConnection, type Connection } from "../vault.ts";
 
 /**
- * Using a person's connection (docs/v2/multi-user.md, “连接器”): a current access token, refreshed
+ * Using a person's connection (docs/v2/kernel/multi-user.md, “连接器”): a current access token, refreshed
  * shortly before it runs out; a refresh token is used once and its successor written before anything
  * else uses it, so refreshes of one connection run one at a time. When refreshing fails the connection
  * waits for the person to authorize again (they are told once), instead of being retried.

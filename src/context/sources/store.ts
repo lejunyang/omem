@@ -98,7 +98,7 @@ export type UpsertInput = {
 export type UpsertResult = { id: string; status: "created" | "updated" | "unchanged" };
 
 /**
- * What a source is on its platform, whoever captured it into whichever space (docs/v2/multi-user.md,
+ * What a source is on its platform, whoever captured it into whichever space (docs/v2/kernel/multi-user.md,
  * “多用户采集与去重”): a Feishu chat, document, meeting, minutes or event by its own id, a web page by
  * its address. Null for what has no such identity (notes, uploads, code).
  */

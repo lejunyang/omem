@@ -10,7 +10,7 @@ import {
 } from "../spec.ts";
 
 /**
- * Design specs over HTTP (docs/v2/ui-design.md §4): list, read (own files and merged), write or delete
+ * Design specs over HTTP (docs/v2/loops/ui-design.md §4): list, read (own files and merged), write or delete
  * a file, import tokens, and decide proposals. Reading goes by the spaces a person can read (a spec
  * a readable space uses, and what it extends); changing a file or deciding need `uidesign.spec.edit`
  * (auth/routes.ts) and, for a spec that exists, that it is one the person can see.

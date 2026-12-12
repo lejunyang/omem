@@ -1,5 +1,5 @@
 /**
- * “走查这一页” from the browser extension's side panel (docs/v2/ui-design.md §8.6): a person opens a
+ * “走查这一页” from the browser extension's side panel (docs/v2/loops/ui-design.md §8.6): a person opens a
  * page, clicks once, and sees where it does not follow the design spec.
  *
  * One route, two steps, both `POST /api/uidesign/walk`:

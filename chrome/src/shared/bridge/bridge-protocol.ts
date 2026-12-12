@@ -1,4 +1,4 @@
-/** 与 docs/v2/browser-extension.md「扩展调用约定」一致；不引入宿主的 Node 依赖。 */
+/** 与 docs/v2/adapters/browser-extension.md「扩展调用约定」一致；不引入宿主的 Node 依赖。 */
 export interface ActuatorLocator { role?: string; name?: string; text?: string; css?: string }
 export interface ActuatorPoint { x: number; y: number }
 export interface ActuatorStep {

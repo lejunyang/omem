@@ -9,7 +9,7 @@ import { endpoints, isWrite, noiseNote } from "./requests.ts";
 import { draftBrowserSteps, validateBrowserSteps, verifyBrowserRecording } from "../browser/browser-steps.ts";
 
 /**
- * Recordings made in remote sessions (docs/v2/remote.md): what someone did in a browser page or a
+ * Recordings made in remote sessions (docs/v2/adapters/remote.md): what someone did in a browser page or a
  * window, kept under the data directory as aad wrote it, plus the steps that replay it. An agent
  * reads them through read_recording and turns one into a skill (save_skill from_recording).
  */

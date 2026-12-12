@@ -11,7 +11,7 @@ import { listenRunInput, memberRunBlock, noteSkip } from "./listen-member.ts";
 import { briefText } from "./watch-trial.ts";
 
 /**
- * 同一个群只分诊一次 (docs/v2/team-work.md 第 6 节). When the 关注 that take a group's message belong to
+ * 同一个群只分诊一次 (docs/v2/context/team-work.md 第 6 节). When the 关注 that take a group's message belong to
  * more than one person (the owner and a member, or several members), each still gets the message in its
  * own conversation (lark-watch.ts, stored without a turn), and the group's batch goes to one triage run
  * instead of one screening and one handling per 关注. The triage reads only each 关注's purpose and brief

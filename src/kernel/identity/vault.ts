@@ -8,7 +8,7 @@ import { newId, now } from "../../core/util.ts";
 import { markSecretsChanged } from "../base/secret-revision.ts";
 
 /**
- * Connections and their tokens (docs/v2/multi-user.md, “令牌保管”): who connected which platform,
+ * Connections and their tokens (docs/v2/kernel/multi-user.md, “令牌保管”): who connected which platform,
  * with what scopes, and the tokens — encrypted with AES-256-GCM under `secrets/vault.key`. Both live
  * in `secrets/vault.db`, outside the main database: they never go into a snapshot or a pull, so a
  * connection exists only on the machine where it was made, and only that machine acts with it.

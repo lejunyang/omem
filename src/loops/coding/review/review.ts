@@ -14,7 +14,7 @@ import { independence, type AI, type Independence } from "../../../kernel/agent/
 import { modules, onModuleSync } from "../../../kernel/modules/sync.ts";
 
 /**
- * Code review after a delegation (docs/v2/review.md, phase 1): ordered tiers pick which review
+ * Code review after a delegation (docs/v2/loops/coding/review.md, phase 1): ordered tiers pick which review
  * checks run for a change; each check is a built-in review role or an agent spec, runs in its own
  * session with read-only tools, and reports structured findings with submit_review.
  */
@@ -402,7 +402,7 @@ export const findingSchema = z.object({
 }).refine(f => !f.startLine || !!f.line && f.startLine <= f.line, "起始行应小于等于结束行");
 export type Finding = z.infer<typeof findingSchema>;
 /**
- * A requirement's change point and where the change implements it (docs/v2/review.md §6, “变更”):
+ * A requirement's change point and where the change implements it (docs/v2/loops/coding/review.md §6, “变更”):
  * what the requirement says, what the code does, and the line ranges, so the run page can go from
  * a change point to its code and back. `parent` nests points into a tree (a page or module and the
  * points under it), which a large requirement reads better as; a flat list leaves it out.

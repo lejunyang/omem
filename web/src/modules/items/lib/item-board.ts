@@ -53,7 +53,7 @@ export function useItemBoard() {
     if (detail.value?.item.id !== id) detail.value = null;
     const result = id ? await get<NonNullable<typeof detail.value>>(`/api/items/${id}`).catch(() => null) : null;
     if (seq === detailSeq && id === itemId.value) detail.value = result;
-    // The item's designs (own, someone else's, change descriptions): docs/v2/coding-plan.md §5.
+    // The item's designs (own, someone else's, change descriptions): docs/v2/loops/coding/coding-plan.md §5.
     const list = id ? await get<{ designs: DesignSummary[] }>(`/api/designs?item=${encodeURIComponent(id)}`).catch(() => null) : null;
     if (seq === detailSeq && id === itemId.value) designs.value = list?.designs ?? [];
   }
@@ -69,7 +69,7 @@ export function useItemBoard() {
   const mine = computed(() => !!detail.value && (!state.me || detail.value.item.userId === state.me.id));
   const canEdit = computed(() => detail.value?.can ? detail.value.can.edit : mine.value);
   const canOperate = computed(() => detail.value?.can ? detail.value.can.operate : mine.value);
-  /** A timeline entry's citations are held by `item-event:<syncKey>`: the drawer then says whether the cited lines moved or changed (docs/v2/cite-anchors.md §15). */
+  /** A timeline entry's citations are held by `item-event:<syncKey>`: the drawer then says whether the cited lines moved or changed (docs/v2/context/cite-anchors.md §15). */
   const eventHolder = (e: ItemEvent) => (e.syncKey ? `item-event:${e.syncKey}` : undefined);
   /** An entry's own references to originals that its text does not already cite (the item's references are listed above). */
   const eventRefs = (e: ItemEvent) => [...new Set(e.sourceRefs)].filter((r) => r.startsWith("src:") && !e.text.includes(r));

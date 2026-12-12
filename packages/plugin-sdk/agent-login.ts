@@ -1,5 +1,5 @@
 /**
- * Login methods for members' own AI accounts (docs/v2/agent-accounts.md §6): a plugin lets people log
+ * Login methods for members' own AI accounts (docs/v2/kernel/agent-accounts.md §6): a plugin lets people log
  * in to a backend (TraeX, Codex…) through its own sign-in, then writes the backend's credentials into
  * that person's account folder. Declared in `register(api)`:
  *

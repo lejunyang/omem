@@ -98,7 +98,7 @@ export const knowledgeFields = {
       afterHours: z.number().min(1).max(72).default(6),
       threshold: z.number().min(0).max(1).default(0.6),
       /**
-       * The sweep (agents/outcome-review.ts, docs/v2/reply-sweep.md): every answer a day old, up to `days`
+       * The sweep (agents/outcome-review.ts, docs/v2/loops/reply-sweep.md): every answer a day old, up to `days`
        * days back, is read again by the role outcome-reviewer with its conversation, `batch` answers to a
        * run, at most `max` answers a day (a job further back may allow more). Stretches start only from
        * `fromHour` to `toHour` in the owner's time zone (the small hours by default, when nobody waits for
@@ -115,7 +115,7 @@ export const knowledgeFields = {
     }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } })),
   }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } } })),
   /**
-   * Citation anchors (sources/cite-anchors.ts, docs/v2/cite-anchors.md). `codeSnapshot`: how records
+   * Citation anchors (sources/cite-anchors.ts, docs/v2/context/cite-anchors.md). `codeSnapshot`: how records
    * (design versions, review findings, chat findings) keep the code they cite. "text" stores the
    * passage (first 8 KB); "git" stores the commit it was read from (`git:<commit>:<path>`) and pins it
    * with `refs/omem/cited/<commit>`, falling back to text when the file at that commit is not exactly

@@ -9,7 +9,7 @@ import { sourceOf } from "../backends/capacity.ts";
 import { baseSource } from "../backends/catalog.ts";
 
 /**
- * More than one login of the same backend for the owner (docs/v2/agent-accounts.md “本人的多个账号”):
+ * More than one login of the same backend for the owner (docs/v2/kernel/agent-accounts.md “本人的多个账号”):
  * another backend `<base>-<n>` whose source is `<base>#<n>`, with a folder of its own under
  * `<data>/logins/<id>`. Only backends whose catalog entry keeps its login where environment variables
  * say (`account.env`) can have one: the variables point at that folder, HOME stays the owner's, so

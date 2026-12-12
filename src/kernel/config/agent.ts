@@ -80,7 +80,7 @@ const accountEnvValue = z.string().max(500).refine((v) => {
   return !v.includes("{home}") && !/^([\\/]|~|[A-Za-z]:[\\/])/.test(v) && !v.includes("$");
 }, "env 的值要么在 {home} 下（{home}/…），要么是普通值：不能写绝对路径、~ 或 ${…}（本机的安装放 mounts）");
 /**
- * Each omem user's own account of a backend (docs/v2/agent-accounts.md §2), the same fields as the
+ * Each omem user's own account of a backend (docs/v2/kernel/agent-accounts.md §2), the same fields as the
  * catalog's `account` (agents/catalog.ts AccountSpec). Unknown keys are refused.
  */
 export const accountSpecSchema = z
@@ -149,7 +149,7 @@ export const agentProfileSchema = z.object({
   /** Another login of the owner's (agents/login-slots.ts): the folder its `env` points the backend's login at. */
   loginDir: z.string().optional(),
   /**
-   * Each omem user can run it with an account of their own (docs/v2/agent-accounts.md §2), like the
+   * Each omem user can run it with an account of their own (docs/v2/kernel/agent-accounts.md §2), like the
    * catalog's backends: keyed by its source (`source`, else its id). Not for a device's agent or an API key.
    */
   account: accountSpecSchema.optional(),
@@ -217,7 +217,7 @@ export const agentFields = {
        * How far work goes on without the owner: `turns` is how many times the main assistant may hand
        * a multi-agent work on after the owner last spoke; `codeRounds` how many rounds a coding
        * delegation runs before the reviewer's requests wait for the owner. A delegation driven by
-       * tasks (docs/v2/coding-loop.md) gets its own budget (given when delegating, else the coder's
+       * tasks (docs/v2/loops/coding/coding-loop.md) gets its own budget (given when delegating, else the coder's
        * estimate), never more than `codeRoundsMax`, so a loop that does not converge still stops.
        * `taskLoop: false` starts new delegations the older way (rounds, tiers, plan confirmation).
        * `parallelCoders`: how many helpers the coder of a round may hand groups of tasks to (0: none).
@@ -294,7 +294,7 @@ export const agentFields = {
         pinnedFallback: z.enum(["unavailable", "never"]).default("unavailable"),
       }).default(() => ({ automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const })),
       /**
-       * Designs (docs/v2/coding-plan.md §3): `mode` whether a delegation first writes a design (`auto`:
+       * Designs (docs/v2/loops/coding/coding-plan.md §3): `mode` whether a delegation first writes a design (`auto`:
        * when the check before coding says so; `always`; `never`); `confirm` who confirms an own design
        * — the owner, or the assistant that delegated when no question in it waits on the owner.
        */
@@ -316,7 +316,7 @@ export const agentFields = {
       backendFullAccess: z.array(z.string().min(1)).default([]),
       accountIsolation: z.enum(["prefer", "require"]).default("prefer"),
       /**
-       * A turn of a run lives on through a restart of omem (docs/v2/restart-hold.md): its agent process
+       * A turn of a run lives on through a restart of omem (docs/v2/kernel/restart-hold.md): its agent process
        * runs under a small host process, and the omem that comes back takes the turn up where it is.
        * `minutes`: how long a host holds the turn for omem to come back before it stops the agent.
        */
@@ -339,7 +339,7 @@ export const agentFields = {
       /** Notify about frequently read or similar personal skills (agents/skill-promote.ts). */
       skillPromote: z.object({ enabled: z.boolean().default(true), usedRuns: z.number().int().min(1).max(100).default(5), usedDays: z.number().int().min(1).max(60).default(14), alike: z.number().min(0.5).max(0.99).default(0.86) }).default({ enabled: true, usedRuns: 5, usedDays: 14, alike: 0.86 }),
       /**
-       * Members' runs on a backend that can use their own account (docs/v2/agent-accounts.md), when
+       * Members' runs on a backend that can use their own account (docs/v2/kernel/agent-accounts.md), when
        * they have not logged in to it: `owner` borrows the owner's login (as before), `own` fails the
        * run and tells them to log in, `own-or-other` moves the run to another backend they are logged
        * in to or may borrow (the run's fallback order). Keyed by the account backend (catalog id:
@@ -409,7 +409,7 @@ export const agentFields = {
     })
     .default(() => ({ servers: {} })),
   /**
-   * The agents' own skill folders (src/context/skills/agent-skills.ts, docs/v2/agent-skills.md). `takeOver`
+   * The agents' own skill folders (src/context/skills/agent-skills.ts, docs/v2/context/agent-skills.md). `takeOver`
    * (off by default): every `everyMinutes` the skills other tools installed there move into the
    * library, grouped, and the folders keep only the omem guide and one hub per group that is on.
    * `extraDirs`: folders to take over besides the known agents' (taken from, never written to).

@@ -25,7 +25,7 @@ export function sharedFactLines(app: App, openId: string, limit = 8): string[] {
 }
 
 /**
- * The nightly write-up of the owner's work state (docs/v2/work-state.md): the facts the host
+ * The nightly write-up of the owner's work state (docs/v2/context/work-state.md): the facts the host
  * gathers for it (workFacts, peopleDue) and the run of the role work-state. What reads it back
  * (the summary, person cards) is in work-state.ts.
  */

@@ -3,7 +3,7 @@ import { jsonPathPattern } from "../base/json-path.ts";
 import { protectedCommandsSchema } from "../base/protected-commands.ts";
 
 /**
- * One command rule (docs/v2/command-gate.md). `approver`: `owner`, `user:<omem user id>`,
+ * One command rule (docs/v2/kernel/command-gate.md). `approver`: `owner`, `user:<omem user id>`,
  * `lark:<Feishu name or email>`, or `run` (the run names one of `approvers` in OMEM_APPROVER).
  */
 export const commandRuleSchema = z
@@ -99,7 +99,7 @@ export const securityFields = {
   /** Questions, suggestions and approvals nobody answered for this many days lapse (agents/ask-expiry.ts); 0 keeps them. */
   asks: z.object({ staleDays: z.number().int().min(0).max(365).default(7) }).default({ staleDays: 7 }),
   /**
-   * Commands an agent's processes may not run unchecked (docs/v2/command-gate.md): a wrapper of the
+   * Commands an agent's processes may not run unchecked (docs/v2/kernel/command-gate.md): a wrapper of the
    * same name in front of PATH asks omem first. Only the owner changes this (PUT /api/security/command-rules).
    */
   security: z.object({ protectedCommands: protectedCommandsSchema.optional(), egress: egressSchema.optional(), operationRules: operationRulesSchema.optional(), commandRules: z.array(commandRuleSchema).max(200).optional() }).default({}).transform(s => {

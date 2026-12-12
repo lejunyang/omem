@@ -14,7 +14,7 @@ import { getRun } from "../agent/run/runs.ts";
 import { setupCommandFor, setupDone, setupKey, workDirOf } from "../../loops/coding/branch/workspaces.ts";
 
 /**
- * Previews of a coding delegation's workspace (docs/v2/preview.md): the repository's preview
+ * Previews of a coding delegation's workspace (docs/v2/loops/coding/preview.md): the repository's preview
  * command runs in the workspace, omem finds the ports it and its children listen on, and the
  * owner's browser reaches them on the same port numbers (here, or forwarded by `omem peer open`).
  * One preview per repository at a time; it stops when nobody looks for a while, when the

@@ -1,5 +1,5 @@
 /**
- * Component blocks (docs/v2/interactive-ui.md), rendered without a framework so omem's web pages,
+ * Component blocks (docs/v2/kernel/interactive-ui.md), rendered without a framework so omem's web pages,
  * the shell's default plugin page and any plugin page draw them the same way:
  *
  * - `renderView`: display components (Markdown, heading, table, chart, metric, compare, timeline).
@@ -356,7 +356,7 @@ function chartBox(doc: Document, c: Extract<ViewComponent, { type: "chart" }>, o
 
 // ------------------------------------------------------------------ questions (plugin pages)
 
-/** Whether a field shows, given the values so far (docs/v2/interactive-ui.md, show_if). */
+/** Whether a field shows, given the values so far (docs/v2/kernel/interactive-ui.md, show_if). */
 export function fieldVisible(f: UiField, values: Record<string, unknown>) {
   if (!f.show_if) return true;
   const v = values[f.show_if.field];

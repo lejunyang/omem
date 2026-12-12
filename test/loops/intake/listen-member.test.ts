@@ -21,7 +21,7 @@ import { routineToday } from "../../../src/context/items/members/member-routine.
 import { testApp } from "../../helpers.ts";
 
 /**
- * Team work, phase 2 (docs/v2/team-work.md 第 3、6 节): a member's own 关注 — who may have one, which
+ * Team work, phase 2 (docs/v2/context/team-work.md 第 3、6 节): a member's own 关注 — who may have one, which
  * groups, that its runs are his and its replies only drafts to him through the bot — and a group read
  * by several people's 关注 triaged once per batch.
  */

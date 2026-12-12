@@ -1,5 +1,5 @@
 /**
- * The comments overlay put into a prototype's preview page (docs/v2/ui-design.md §7, served by
+ * The comments overlay put into a prototype's preview page (docs/v2/loops/ui-design.md §7, served by
  * comments-preview.ts as `/pv/<id>/__omem/comments.js`). Plain browser JavaScript, no framework, no
  * library: its look lives in a Shadow DOM so the page's styles do not reach it and its own do not
  * reach the page. A small button in the corner; opened, a side list of this version's comments

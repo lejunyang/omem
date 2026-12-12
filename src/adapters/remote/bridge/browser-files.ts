@@ -5,7 +5,7 @@ import { basename, extname } from "node:path";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
 
-// 助手在本人浏览器里“上传文件”时，文件从 omem 到扩展这一段（docs/v2/browser-extension.md「上传文件」）。
+// 助手在本人浏览器里“上传文件”时，文件从 omem 到扩展这一段（docs/v2/adapters/browser-extension.md「上传文件」）。
 // - 文件只能是这次运行看得到的（和 lark_send_file 同一个口径：runSendFile），不能借上传读这台机器上的任意文件。
 // - 任务参数里不放文件内容（poll 的回包会很大，运行记录里也不该有），只放一次性的下载地址：
 //   绑定交给哪台浏览器、10 分钟内有效、取一次就作废。只在内存里，服务重启后任务会报“取不到文件”，重派即可。

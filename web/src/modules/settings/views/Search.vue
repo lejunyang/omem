@@ -70,7 +70,7 @@ function saveReview(patch: Record<string, unknown>) {
   const memory = config.value.memory;
   void saveConfig({ memory: { ...memory, review: { ...memory.review, ...patch } } }, "已保存记忆复核设置");
 }
-/** How designs, review findings and chats' findings keep the code they cite (docs/v2/cite-anchors.md §9): the whole `citations` object, a PUT replaces it. */
+/** How designs, review findings and chats' findings keep the code they cite (docs/v2/context/cite-anchors.md §9): the whole `citations` object, a PUT replaces it. */
 function saveCodeSnapshot(v: "text" | "git") {
   void saveConfig({ citations: { ...config.value.citations, codeSnapshot: v } }, v === "git" ? "代码引用改为记 Git 引用" : "代码引用改为存原文");
 }

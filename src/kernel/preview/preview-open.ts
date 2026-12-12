@@ -13,7 +13,7 @@ import { notePreviewListener } from "../http/origin.ts";
 import { directReplacements, hostRewriter, isTextual, rewriteHosts } from "./preview-rewrite.ts";
 
 /**
- * The preview port (`preview.port`, docs/v2/preview.md “给别人看”): `/pv/<id>/…` goes to the
+ * The preview port (`preview.port`, docs/v2/loops/coding/preview.md “给别人看”): `/pv/<id>/…` goes to the
  * dev server of preview `<id>`, HTTP and WebSocket (hot reload) alike. Nothing else is served here, no
  * `/api` at all: the page is code an agent wrote, and the browser sends it whatever cookies its host
  * has (ports do not separate cookies), so omem's own cookies and the authorization header are taken

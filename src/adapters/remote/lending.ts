@@ -23,7 +23,7 @@ import { checkName, clearStaleLock, profileBusy, resolveName } from "./profiles.
 import { closeSession, lentSessions, openProfiles } from "./sessions.ts";
 
 /**
- * Lending a browser profile for one run (docs/v2/remote.md “借用别人的浏览器资料”). A run that needs a site
+ * Lending a browser profile for one run (docs/v2/adapters/remote.md “借用别人的浏览器资料”). A run that needs a site
  * someone else is logged in to asks that person (borrow_browser_profile); they answer on a card only they can
  * answer: not at all, read-only, writable with each write asked, or writable for the run. Approved, the run's
  * desktop executor mounts that one profile directory at `LENT_ROOT/<alias>` (desktop-executor.ts), inside the

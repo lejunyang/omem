@@ -57,7 +57,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/sources/parsers", async req => parserList(formatScope(app, req, "sources.view"), who(req)));
   // Marks on lists (designs, review findings, memories): per material, how many of its citations moved, changed or are gone,
-  // counting only citations of spaces this person may read originals of (docs/v2/cite-anchors.md §5).
+  // counting only citations of spaces this person may read originals of (docs/v2/context/cite-anchors.md §5).
   server.get("/api/cite-anchors/summary", async (req) => {
     const o = q(z.object({ holders: z.string().max(20000) }), req.query);
     const holders = o.holders.split(",").map((h) => h.trim()).filter(Boolean).slice(0, 300);
@@ -68,7 +68,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const o = q(z.object({ holder: z.string().min(1).max(500) }), req.query);
     return { holder: o.holder, cites: holderCiteList(app, o.holder, spacesWithCapability(app, who(req), "sources.view")) };
   });
-  // Anchors for materials written before anchors existed (docs/v2/cite-anchors.md §13): what the last run did; run it (again).
+  // Anchors for materials written before anchors existed (docs/v2/context/cite-anchors.md §13): what the last run did; run it (again).
   server.get("/api/cite-anchors/backfill", async () => (await import("../links/cite-backfill.ts")).citeBackfillReport(app));
   server.post("/api/cite-anchors/backfill", async (req) => {
     const o = q(z.object({ fresh: z.boolean().optional() }), req.body ?? {});
@@ -101,7 +101,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const citedBy = all<{ page_id: string; title: string }>(app.db, "select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ?", sid);
     return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
   });
-  // 整理结果与画像 (docs/v2/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
+  // 整理结果与画像 (docs/v2/context/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
   /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */
   const retractableBy = (userId: string) => {
     const spaces = new Map<string, boolean>();

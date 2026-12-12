@@ -176,7 +176,7 @@ export function moveOldSettings(raw: Record<string, any>) {
 
 /**
  * The members' push switch was `notify.itemPush.members` (their default) and `.people` (one per member)
- * until 2026-12-06; it is `push` in `members.assist` now (docs/v2/team-work.md 第 2 节). Carried over as it
+ * until 2026-12-06; it is `push` in `members.assist` now (docs/v2/context/team-work.md 第 2 节). Carried over as it
  * was: what is already set there wins; the old keys go either way. In place.
  */
 export function moveItemPush(raw: Record<string, any>) {

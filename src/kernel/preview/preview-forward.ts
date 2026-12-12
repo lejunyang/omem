@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { splice, tunnelConnect } from "../peers/peer-tunnel.ts";
 
 /**
- * The local end of a preview (docs/v2/preview.md), run by `omem peer open <id>`: for each of the
+ * The local end of a preview (docs/v2/loops/coding/preview.md), run by `omem peer open <id>`: for each of the
  * preview's ports, listen on the same port number here and pipe every connection through the
  * tunnel to that port on the peer. The browser sees `localhost:<port>` just as when the dev server
  * runs locally, so whatever the project hard-codes (asset hosts, sub-app entries, HMR ports) works.

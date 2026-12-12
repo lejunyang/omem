@@ -125,7 +125,7 @@ function footerOf(app: App, chain: CodeChain, latestId: string): CardBlock {
   return { note: `${link ? `[在网页看过程和改动](${link}) · ` : ""}交办标识：${chain.askRunId}` };
 }
 
-/** A delegation driven by tasks (docs/v2/coding-loop.md): how far its tasks are and what waits for the owner. */
+/** A delegation driven by tasks (docs/v2/loops/coding/coding-loop.md): how far its tasks are and what waits for the owner. */
 const TASK_MARK: Record<string, string> = TASK_STATE_LABEL;
 const PAUSED: Record<string, string> = { budget: "暂停：自动推进的轮数用完了，说“继续”再推进", owner: "你暂停了", "not-converging": "暂停：修改没有收敛", paused: "已暂停", polishing: "暂停：需求早已做完，评审还在一轮轮提问题" };
 function taskLines(tasks: CodeTask[]) {

@@ -1,7 +1,7 @@
 import { getStorageItems, type RuntimeLike, setStorageItems, type StorageAreaLike } from "../extension-storage";
 import { checkHostPattern, type HostPatternCheck, normalizeHostPatterns } from "../host-patterns";
 
-// 管理页「允许助手使用的站点」（仓库 docs/v2/browser-extension.md 第四节「站点名单」）：
+// 管理页「允许助手使用的站点」（仓库 docs/v2/adapters/browser-extension.md 第四节「站点名单」）：
 // 加进来就是同意助手在这个站点上读页面、用这台浏览器的登录；写请求另有审批（第四节「审的是写请求」）。
 // 默认空。管理页编辑，通道与执行器在每次任务和请求前检查；名单之外一律拒绝。
 

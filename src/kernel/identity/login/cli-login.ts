@@ -5,7 +5,7 @@ import { createApiToken, getUser } from "../../../core/users.ts";
 import { HttpError, now, sameSecret, sha256 } from "../../../core/util.ts";
 
 /**
- * `omem login <地址>` (docs/v2/remote-clients.md §4.2): the command line asks for a code, the person
+ * `omem login <地址>` (docs/v2/app/remote-clients.md §4.2): the command line asks for a code, the person
  * opens the page, logs in as usual (Feishu…) and allows this client; the command line, polling with
  * the secret only it has, then gets an API token of that person for this client. The code is shown
  * in the terminal and on the page so the person can see they are the same.

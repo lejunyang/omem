@@ -1,7 +1,7 @@
 import { ref, watch } from "vue";
 
 /**
- * Opening a coding run's folder in a desktop editor (docs/v2/ide.md). Which editor and the SSH
+ * Opening a coding run's folder in a desktop editor (docs/v2/adapters/ide.md). Which editor and the SSH
  * alias of each omem machine belong to the viewer's computer, so they are remembered here.
  */
 /** `web`: VS Code in the browser, served by omem under /ide (owner only). */

@@ -78,7 +78,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     if (relay) return relay;
     const ctx = toolContextForToken(app, bearer(req));
     if (!ctx) {
-      // Someone's own Agent on their own computer, with their credential (docs/v2/remote-clients.md).
+      // Someone's own Agent on their own computer, with their credential (docs/v2/app/remote-clients.md).
       await checkBearer(app, bearer(req));
       const caller = externalCaller(app, req);
       if (caller) return externalToolBackend(app, caller);

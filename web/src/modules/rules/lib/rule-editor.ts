@@ -62,7 +62,7 @@ export function useRuleEditor(follow: SituationFormValue) {
 
   // ---- 持续跟进 ------------------------------------------------------------------------------
   /*
-   * A rule whose action is 持续跟进 (docs/v2/situations.md): the trigger, conditions and judging are edited
+   * A rule whose action is 持续跟进 (docs/v2/loops/situations.md): the trigger, conditions and judging are edited
    * here like any rule's; the action is fixed, its settings (说明、处理者、空间、这一次的群里、快速通道) are the
    * follow-up's own (GET / PUT /api/listen/:contextId, kind situation). The one sentence (`description`) is a
    * way to generate the conditions; once they are set by hand, a new sentence leaves them alone.

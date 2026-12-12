@@ -1,5 +1,5 @@
 /**
- * The pure parts of the overlay's style panel (“调样式”, docs/v2/ui-design.md §7): which values a
+ * The pure parts of the overlay's style panel (“调样式”, docs/v2/loops/ui-design.md §7): which values a
  * property offers from the spec's tokens, and which token a value typed in is (or that it is off the
  * scale). Like comment-overlay.ts these are sent as their own source (`Function.toString`), so each
  * stands alone: no imports, no names from outside. Tested in test/loops/uidesign/uidesign-tweak.test.ts.

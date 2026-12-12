@@ -4,7 +4,7 @@ import { modelFamily } from "../../../../../src/kernel/agent/backends/families";
 import type { QuotaView } from "./quota-load";
 
 /**
- * AI rules and groups (docs/v2/ai-policy.md, `GET /api/ai/policy`): what the settings page, the
+ * AI rules and groups (docs/v2/kernel/ai-policy.md, `GET /api/ai/policy`): what the settings page, the
  * backend blocks and the profile form share. Rules are written with selectors (`backend:claude`,
  * `model:gemini`, `ai:codex · gpt-6.2-sol · high`, `key:<id>`) and group ids; nobody reads those here:
  * every one is said in words (`selectorText`, `refText`) and picked from choices.

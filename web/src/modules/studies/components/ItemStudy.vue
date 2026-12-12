@@ -17,7 +17,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * A study's ledger on the item page (docs/v2/studies.md): what it found, what it tried, the directions
+ * A study's ledger on the item page (docs/v2/loops/studies.md): what it found, what it tried, the directions
  * and how much of the feature list has been tried. `choosing`: the flow is waiting for the owner to
  * pick this round's direction, which is done here. `focus`: a direction or trial to open on (the progress view's link).
  */

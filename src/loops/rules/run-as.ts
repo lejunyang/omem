@@ -10,7 +10,7 @@ import { HttpError, now } from "../../core/util.ts";
 import type { Rule } from "./types.ts";
 
 /**
- * A rule's agent working as members (docs/v2/rules.md, “以成员身份运行”): the owner lists people on an
+ * A rule's agent working as members (docs/v2/loops/rules.md, “以成员身份运行”): the owner lists people on an
  * agent action (`runAs`); each is asked once — on a card in the group the rule was set up from, else in
  * their private chat with the bot — and only those who agreed can be switched to. In one run the agent
  * goes through them in turn with `act_as`: the commands a plugin declares (credential-registry.ts) then

@@ -130,7 +130,7 @@ export function askCard(app: App, ask: Ask, opts: { mention?: string | null; not
   if (opts.note) blocks.push({ fold: { title: "这一轮的说明", markdown: resolveCitationsSync(app, truncate(opts.note, 6000)) } });
   // Lending the owner's account is the host's question (credential-confirm.ts): the answer is not handed to the asker.
   if (ask.askedBy && ask.handler !== "credential-owner-write") blocks.unshift({ note: `${cardText(nameForOthers(app, ask.askedBy))} 的助手替 ta 问你，回答会交给 ta。` });
-  // What the agent showed with the question comes first, as text (docs/v2/interactive-ui.md).
+  // What the agent showed with the question comes first, as text (docs/v2/kernel/interactive-ui.md).
   if (ask.ui?.view?.length) {
     // An interactive page is used on the web: the card only links to the question's page.
     const link = uiLink(app, ask.id);
@@ -455,7 +455,7 @@ const CARD_FORM_MAX = 24_000;
 const CARD_CHECKLIST_MAX = 12;
 
 /**
- * A question's fields as card form fields (docs/v2/interactive-ui.md, “卡片里直接画”), or null when
+ * A question's fields as card form fields (docs/v2/kernel/interactive-ui.md, “卡片里直接画”), or null when
  * they do not fit a card. A card cannot hide a field by another's answer: a conditional field says
  * when it applies, is never marked required there, and the host drops it when it does not apply.
  */

@@ -1,5 +1,5 @@
 /**
- * Reading style values out of source files for the source check (docs/v2/ui-design.md §8.2), without a
+ * Reading style values out of source files for the source check (docs/v2/loops/ui-design.md §8.2), without a
  * parser dependency: a forgiving scanner for CSS, Less and SCSS (and `<style>` in Vue files), the
  * literal entries of inline styles and obvious style objects in JSX / TSX and Vue templates, and the
  * plain tags a template writes. What it cannot make sense of is skipped, never an error.

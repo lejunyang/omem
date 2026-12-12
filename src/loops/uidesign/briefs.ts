@@ -1,5 +1,5 @@
 /**
- * The design assistant's briefs (docs/v2/ui-design.md §5): what someone asked about an interface, what
+ * The design assistant's briefs (docs/v2/loops/ui-design.md §5): what someone asked about an interface, what
  * the assistant found out, and whether the spec already covers it. One `uidesign_brief` call keeps one
  * row and puts one card in front of the designer — the person the run works for (the member a rule
  * switched to with `runAsFor: member`, else the run's own person):

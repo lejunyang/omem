@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * A repository space's code index (docs/v2/code-index.md): read from a baseline commit or from the
+ * A repository space's code index (docs/v2/context/code-index.md): read from a baseline commit or from the
  * directory, which work branches it keeps indexed next to the baseline, where the index is now, and
  * “立即同步”. Saves on its own (PUT /api/spaces/:id/code-index); `config` hands the new setting back
  * so the settings form around it does not save an older one.

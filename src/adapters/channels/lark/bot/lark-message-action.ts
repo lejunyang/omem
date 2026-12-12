@@ -6,7 +6,7 @@ import { HttpError, truncate } from "../../../../core/util.ts";
 import type { Attachment } from "../../../../kernel/agent/run/attachments.ts";
 
 /**
- * Feishu's message action (消息快捷操作, docs/v2/lark-message-action.md): someone picks messages in a
+ * Feishu's message action (消息快捷操作, docs/v2/adapters/lark-message-action.md): someone picks messages in a
  * chat, chooses omem, and the web app's page (`/lark/`) gets them from the JSSDK
  * (`getBlockActionSourceDetail`, which needs a signed `h5sdk.config`). The page hands them over here
  * with a line of what to do; the turn runs in their private chat with the bot, in a new group the bot

@@ -6,7 +6,7 @@ import { now } from "../../core/util.ts";
 import { finalJson, spawnAad } from "./browser/aad.ts";
 
 /**
- * How remote sessions are shown (docs/v2/remote.md): each user's choices for `aad assist`'s picture,
+ * How remote sessions are shown (docs/v2/adapters/remote.md): each user's choices for `aad assist`'s picture,
  * kept on this machine, and which video codecs its ffmpeg can encode, checked once.
  */
 

@@ -17,7 +17,7 @@ import { markIngestRead, upsertSource } from "../../../../src/context/sources/st
 import { generateWiki } from "../../../../src/context/wiki/generate.ts";
 
 /**
- * 第二期 (docs/v2/source-findings.md): writing the Wiki, filing and grading read what 整理 already wrote
+ * 第二期 (docs/v2/context/source-findings.md): writing the Wiki, filing and grading read what 整理 already wrote
  * about a chat (its profile, its findings with the lines they cite) instead of the chat itself.
  */
 describe("downstream runs read the chat's findings and profile", async () => {

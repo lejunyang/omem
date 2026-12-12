@@ -15,7 +15,7 @@ import type { MentionInfo } from "../../mentions/channel.ts";
 import type { MentionLook } from "../../mentions/first-look.ts";
 
 /**
- * 快速通道 (docs/v2/first-look.md): a message a rule or a 「关注」 is set to look at fast goes through three
+ * 快速通道 (docs/v2/loops/first-look.md): a message a rule or a 「关注」 is set to look at fast goes through three
  * layers, each a step of one run of kind `first-look` (its own interactive slot, not behind background work):
  *
  * 1. 预查 — the probes named for it (rules/probes.ts), each a run of its own under this one;

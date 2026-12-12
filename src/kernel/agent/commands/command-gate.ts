@@ -23,7 +23,7 @@ export { matchCommandRule, commandLine, findMember, withEntry, approverChoices }
 export { type BrowserCheck, type Decision, signalDecision, waitDecision, releaseGuestCards } from "../command-gate/requests.ts";
 
 /**
- * Command rules (docs/v2/command-gate.md): before an agent's process runs a protected command, a
+ * Command rules (docs/v2/kernel/command-gate.md): before an agent's process runs a protected command, a
  * wrapper of the same name in front of its PATH asks omem (`POST /api/command-gate`), which lets
  * it through, refuses it, or holds it for someone's approval on a card or the web page.
  *

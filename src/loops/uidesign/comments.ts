@@ -1,5 +1,5 @@
 /**
- * Comments on a prototype (docs/v2/ui-design.md §7): people say what to change right on the page. Four
+ * Comments on a prototype (docs/v2/loops/ui-design.md §7): people say what to change right on the page. Four
  * ways in land in one table (`uidesign_comments`): the preview page's own overlay (comments-preview.ts,
  * a logged-in person or a key link's holder), the browser extension's “提给原型” (with the element's
  * computed styles), a reply under the version's message in Feishu (text and images, no place on the

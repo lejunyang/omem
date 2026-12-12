@@ -40,7 +40,7 @@ export function registerOrganizeSkillsTool() {
 
 /**
  * save_skill with scope=personal: the skill of the person this run is for, read by their own runs only
- * (docs/v2/personal-skills.md 第 3 节). Written on that person's word in their own conversation; a
+ * (docs/v2/context/personal-skills.md 第 3 节). Written on that person's word in their own conversation; a
  * background run for them leaves it to them. They are told, and one they deleted is not written again
  * within the month unless they ask.
  */
@@ -92,7 +92,7 @@ export function registerSaveSkillTool() {
         return savePersonalFromTool(ctx, a);
       }
       if (!manages) {
-        // A member's change to a team skill waits for whoever manages skills (docs/v2/personal-skills.md 5.4).
+        // A member's change to a team skill waits for whoever manages skills (docs/v2/context/personal-skills.md 5.4).
         const me = ctx.userId ?? OWNER, whose = userName(ctx.app, me), keeper = nameForOthers(ctx.app, OWNER);
         if (!findSkill(ctx.app, a.name) || hiddenSkills(ctx)?.has(a.name)) throw new HttpError(403, `团队技能只有${keeper}和管理员能新建。要存成${whose}自己的技能用 scope=personal，之后可以用 share_skill 提给团队`);
         if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).length)

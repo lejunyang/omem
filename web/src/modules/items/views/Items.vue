@@ -250,7 +250,7 @@ async function addNote() {
         <PluginSlots at="item.panel" :item-id="detail.item.id" :space="detail.item.spaceId" />
         <ItemPlaces :places="detail.places ?? []" :runs="detail.runs ?? []" />
         <ItemMaterials :item-id="detail.item.id" :materials="detail.materials ?? []" :readonly="!canEdit" @changed="loadDetail" />
-        <!-- What 整理 read in the chats about this item (docs/v2/source-findings.md), newest first; only once there is some. -->
+        <!-- What 整理 read in the chats about this item (docs/v2/context/source-findings.md), newest first; only once there is some. -->
         <section v-show="findingCount" class="item-findings" aria-labelledby="item-findings-title">
           <div id="item-findings-title" class="section-title">整理结果</div>
           <FindingList :key="detail.item.id" :item="detail.item.id" :hide-item="detail.item.id" empty="整理还没有把群里的消息关联到这件事。" @count="(n) => (findingCount = n)" />

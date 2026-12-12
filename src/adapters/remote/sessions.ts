@@ -18,7 +18,7 @@ import { cachedProbe, probeRunning, probeVideo, readSettings, viewerArgs } from 
 import { alivePort, checkName, clearStaleLock, closeBrowserAt, markNew, profilesRoot, resolveName } from "./profiles.ts";
 
 /**
- * Remote sessions (docs/v2/remote.md): a browser page or the desktop of this machine, shown and driven
+ * Remote sessions (docs/v2/adapters/remote.md): a browser page or the desktop of this machine, shown and driven
  * through `aad assist`, which omem forwards under /remote/<id>/ (http.ts). They live in memory and end
  * with omem, when closed, or after IDLE without anyone looking. Recordings are kept (recordings.ts).
  */

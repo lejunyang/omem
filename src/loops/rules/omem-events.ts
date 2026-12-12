@@ -5,7 +5,7 @@ import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-resu
 import type { OmemFacts, RuleEvent } from "./types.ts";
 
 /**
- * omem's own events as rule triggers (docs/v2/rules.md, “omem 里发生的事”): a run ended, a review
+ * omem's own events as rule triggers (docs/v2/loops/rules.md, “omem 里发生的事”): a run ended, a review
  * ended, a delegation was applied or discarded, a question was answered or lapsed, an item was made
  * or changed state, a flow stage moved, a plugin recorded a signal. They come from the process's event
  * bus (`app.events`: `run`, `ask`, and `omem` for the rest, sent where each happens) and go to

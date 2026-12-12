@@ -12,7 +12,7 @@ import { canLogIn, enabledProviders, loginProvider, type LoginProvider, type Pro
 import "../../../auth/lark.ts";
 
 /**
- * Logging in and binding (docs/v2/multi-user.md, “账号与登录”). A provider's identity maps to a
+ * Logging in and binding (docs/v2/kernel/multi-user.md, “账号与登录”). A provider's identity maps to a
  * user through `identities`; the first login of someone unknown creates an account — pending until
  * the owner approves (`auth.signup`), or straight in with an invite. Once `auth.primary` is set only
  * that provider logs in: an account without the primary identity gets a restricted session that can
@@ -155,7 +155,7 @@ export const hasPrimary = (app: App, userId: string) => {
 };
 
 /**
- * An account made ahead of time for this person (docs/v2/remote-clients.md §7.2): the one active
+ * An account made ahead of time for this person (docs/v2/app/remote-clients.md §7.2): the one active
  * account whose email is one the provider vouches for (best first) and that has no login identity of
  * this channel yet. Two such accounts: none is taken, the owner is told.
  */

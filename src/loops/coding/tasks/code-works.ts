@@ -8,7 +8,7 @@ import { designCounts, designForWork, type DesignCounts } from "../../designs/st
 import type { DesignOrigin, DesignStatus } from "../../designs/types.ts";
 
 /**
- * Coding work as the owner follows it (docs/v2/coding-work.md): one entry per delegation or branch
+ * Coding work as the owner follows it (docs/v2/loops/coding/coding-work.md): one entry per delegation or branch
  * review — its first run and every later round — with where it stands, who it waits on, what comes
  * next, its item and requirements, and its branches. The run page's “编码” view lists these and opens
  * one; the requirements page opens the same view. Read from projected columns only (never patches,

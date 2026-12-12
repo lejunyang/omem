@@ -13,7 +13,7 @@ import type { OmemContext } from "../use-omem";
 import { originOf, useWatch } from "./use-watch";
 import WatchItem from "./WatchItem.vue";
 
-// 侧边栏的「观察」页（设计稿 side-watch，方案 docs/v2/browser-extension.md 第五节）：
+// 侧边栏的「观察」页（设计稿 side-watch，方案 docs/v2/adapters/browser-extension.md 第五节）：
 // 分“这一页上的”和“别的页面”，一个任务一张卡（WatchItem）；数据、跟着标签页走、页面上的标记在 use-watch.ts。
 // 变了以后由 omem 那边的规则判断要不要通知本人：每张卡上的「规则」链到 omem 规则页上那条规则（改怎么通知）。
 // 导航角标：有失效、没权限这类要处理的用提醒色的数，否则这一页上有任务时一个蓝点。

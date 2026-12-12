@@ -1,9 +1,7 @@
 {
   "dirLimit": 25,
   "fileLimit": 800,
-  "dirs": {
-    "docs/v2": 78
-  },
+  "dirs": {},
   "files": {},
   "owner": {
     "total": 1872,

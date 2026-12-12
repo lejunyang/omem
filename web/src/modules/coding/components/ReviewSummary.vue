@@ -174,7 +174,7 @@ const filter = ref<"open" | "all">("open");
 const openCount = computed(() => allFindings.value.filter((f) => !quiet(f)).length);
 const quietCount = computed(() => allFindings.value.length - openCount.value);
 const filterOptions = computed(() => [{ value: "open" as const, label: `待处理 ${openCount.value}` }, { value: "all" as const, label: `全部 ${allFindings.value.length}` }]);
-/** Findings whose cited originals changed or are gone get a mark (docs/v2/cite-anchors.md §5); opening it shows the finding's citations. */
+/** Findings whose cited originals changed or are gone get a mark (docs/v2/context/cite-anchors.md §5); opening it shows the finding's citations. */
 const citeMarks = useCiteMarks(() => allFindings.value.map(findingHolder));
 const shown = computed(() => (filter.value === "all" ? allFindings.value : allFindings.value.filter((f) => !quiet(f))));
 const open = ref(new Set<number>());

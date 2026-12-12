@@ -5,7 +5,7 @@ import { freshLoads, loadHint, loadText, softSpent, type QuotaView } from "../li
 
 /**
  * Under an account's quota windows: a soft quota used up but still usable, and each model's load with
- * when it was read (docs/v2/ai-models.md “软额度与模型负载”). A stale reading shows no numbers.
+ * when it was read (docs/v2/kernel/ai-models.md “软额度与模型负载”). A stale reading shows no numbers.
  */
 const props = defineProps<{ quota: QuotaView; modelName?: (model: string) => string }>();
 const loads = computed(() => freshLoads(props.quota));

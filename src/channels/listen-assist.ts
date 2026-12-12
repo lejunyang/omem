@@ -169,7 +169,7 @@ async function peopleTask(app: App, line: Item, ids: string[]) {
 
 export async function lineStateTask(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", focus = itemFocus(app, item, "explicit")) {
   const tz = app.config.timezone;
-  // A shared line: only what is kept in its own space goes into what everyone on it reads (docs/v2/team-work.md 5.3).
+  // A shared line: only what is kept in its own space goes into what everyone on it reads (docs/v2/context/team-work.md 5.3).
   const shared = isShared(app, item);
   const inSpace = shared ? [item.spaceId] : undefined;
   const ids = [item.id, ...descendantIds(app, item.id, inSpace)];

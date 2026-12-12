@@ -28,7 +28,7 @@ import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
 
 /**
- * 团队协作第 3b 期 (docs/v2/team-work.md 第 5 节): a line several people follow in a shared space, its
+ * 团队协作第 3b 期 (docs/v2/context/team-work.md 第 5 节): a line several people follow in a shared space, its
  * people with their role and focus, the items that are the same matter put on it without asking, and what
  * changed sent to each by what they care about.
  */

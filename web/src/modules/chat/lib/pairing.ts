@@ -2,7 +2,7 @@ import { reactive } from "vue";
 import { get } from "../../../api";
 
 /**
- * Pair (docs/v2/pairing.md): what the server leaves on an answer (`meta.pairing` of the message,
+ * Pair (docs/v2/loops/pairing.md): what the server leaves on an answer (`meta.pairing` of the message,
  * `output.pairing` of the turn) and on each Pair run's own `output.pairing`, in words. Four kinds sit
  * side by side in one object: 帮查 (`scoutRunId`, `notes`…), 交卷检查 (`checkRunId`, `checked`, `items`…),
  * 盯着 (`looks`, `nudges`, `watchRunIds`…) and 双答 (`double`). `line` is the server's own sentence

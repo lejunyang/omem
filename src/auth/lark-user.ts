@@ -11,7 +11,7 @@ import { requirePerm } from "../kernel/identity/permissions.ts";
 import { needConnection } from "../kernel/identity/connections/connect-wait.ts";
 
 /**
- * Feishu as a person (docs/v2/multi-user.md, “继续用 lark-cli”): whatever runs inside `asLarkUser`
+ * Feishu as a person (docs/v2/kernel/multi-user.md, “继续用 lark-cli”): whatever runs inside `asLarkUser`
  * calls lark-cli with that person's own token from their connection (src/auth/connections.ts). Every
  * tool call runs inside it (agents/tools.ts), so a member's run reads and writes Feishu as the member,
  * and someone who has not connected Feishu gets a clear refusal — never the owner's login in their

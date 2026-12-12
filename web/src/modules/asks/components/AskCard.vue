@@ -10,7 +10,7 @@ import { toast } from "../../../store";
 /**
  * One question, set of suggested next steps or approval from an agent. A button answers at once;
  * the text box takes a free answer or a refusal's reason. Suggestions render compactly under the
- * reply they belong to. A question may carry a form and things to look at (docs/v2/interactive-ui.md):
+ * reply they belong to. A question may carry a form and things to look at (docs/v2/kernel/interactive-ui.md):
  * the form is sent as a whole, with an optional note.
  */
 /** `full`: opened on its own (a side sheet): nothing is clipped, and what opened it already says what kind it is. */

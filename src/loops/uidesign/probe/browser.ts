@@ -1,5 +1,5 @@
 /**
- * A page snapshot from the owner's own browser (docs/v2/ui-design.md §8.3): the extension runs the
+ * A page snapshot from the owner's own browser (docs/v2/loops/ui-design.md §8.3): the extension runs the
  * page script (probe/collect.ts) in a tab on its site list, through the assistant's browser channel
  * (`/api/browser/bridge`, a `read` task with `probe`), and answers the tree and a screenshot of the
  * visible part. Logins and real data are the owner's own.

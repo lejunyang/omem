@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * A design (docs/v2/coding-plan.md §2, §6.2): a set of decisions, each of one of four kinds with its
+ * A design (docs/v2/loops/coding/coding-plan.md §2, §6.2): a set of decisions, each of one of four kinds with its
  * own fields, plus the facts that shape it, a cross-decision behaviour table, where it departs from
  * what was asked, and concerns (an assessment). The same shape for the owner's own design (`own`),
  * someone else's technical design as extracted (`external`), and a description written after the

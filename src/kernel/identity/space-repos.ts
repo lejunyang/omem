@@ -3,7 +3,7 @@ import { all } from "../../core/db.ts";
 import { listSpaces } from "../../core/spaces.ts";
 
 /**
- * Which existing repositories probably belong to a business space (docs/v2/coding-work.md 4.4), for
+ * Which existing repositories probably belong to a business space (docs/v2/loops/coding/coding-work.md 4.4), for
  * the owner to confirm in the space's settings: a relation the owner made, delegations filed there
  * that changed the repository, items there that list it, a relation an agent made. Only repositories
  * that belong to no business space yet.

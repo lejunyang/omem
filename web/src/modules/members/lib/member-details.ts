@@ -82,7 +82,7 @@ export function useMemberDetails(users: Ref<User[] | null>, invites: Ref<Invite[
       if ((e as { status?: number }).status !== 404) routines.value = { ...routines.value, [u.id]: null };
     }
   });
-  // A member's own 关注 (观察自己的群, docs/v2/team-work.md 第 3 节), read-only for the owner: read when their row opens.
+  // A member's own 关注 (观察自己的群, docs/v2/context/team-work.md 第 3 节), read-only for the owner: read when their row opens.
   type MemberListens = { allowed: boolean; skipped: { at: string; reason: string } | null; contexts: { id: string; name: string; kind: string; status: string; groups: { name: string }[] }[] };
   const listens = ref<Record<string, MemberListens | null>>({});
   watch(openUser, async (id) => {

@@ -16,7 +16,7 @@ import { pageParam } from "../../../lib/route";
 import { state } from "../../../store";
 
 /**
- * 编码 → 方案 (docs/v2/coding-plan.md §5): every design the person may read, newest first — own
+ * 编码 → 方案 (docs/v2/loops/coding/coding-plan.md §5): every design the person may read, newest first — own
  * designs, someone else's assessed ones, and the change descriptions written after coding — with the
  * one opened beside the list (`/code/designs/<id>`, DesignView).
  */
@@ -58,7 +58,7 @@ onBeforeUnmount(() => { ++seq; off(); clearTimeout(timer); });
 const shown = computed(() => (origin.value ? designs.value.filter((d) => d.origin === origin.value) : designs.value));
 const originOptions = [{ value: "" as const, label: "全部" }, { value: "own" as const, label: "自己的" }, { value: "external" as const, label: "别人的" }, { value: "derived" as const, label: "变更说明" }];
 const spaceOptions = computed(() => [{ value: "", label: "所有空间" }, ...state.spaces.filter((s) => s.kind !== "worktree").map((s) => ({ value: s.id, label: s.name, indent: !!s.parentId }))]);
-/** Designs whose latest version cites originals that changed or are gone get a mark (docs/v2/cite-anchors.md §5). */
+/** Designs whose latest version cites originals that changed or are gone get a mark (docs/v2/context/cite-anchors.md §5). */
 const citeMarks = useCiteMarks(() => shown.value.map((d) => (d.revision ? `design:${d.id}@${d.revision}` : null)));
 const itemOf = (d: DesignSummary) => (d.itemId ? { id: d.itemId, title: items.value.get(d.itemId) ?? d.itemId } : null);
 </script>

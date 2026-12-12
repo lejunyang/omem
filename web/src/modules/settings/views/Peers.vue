@@ -12,7 +12,7 @@ import SetCard from "../components/SetCard.vue";
 import SetRow from "../components/SetRow.vue";
 
 /**
- * 设置 → 渠道与协作 → 设备: this omem's web address, who else may open previews (docs/v2/preview.md
+ * 设置 → 渠道与协作 → 设备: this omem's web address, who else may open previews (docs/v2/loops/coding/preview.md
  * “给别人看”), paired devices, sharing with other omem servers, desktop and browser control.
  */
 const { config, saveConfig } = useSettings();

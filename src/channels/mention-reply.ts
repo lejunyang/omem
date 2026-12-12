@@ -12,7 +12,7 @@ import { afterRefusal, endReplyRest, suggestReplyPromotion } from "../loops/ment
 import type { CardBlock, CardSpec } from "../adapters/channels/lark/messages/lark-send.ts";
 
 /**
- * Answering the person who looked for the owner on Feishu (docs/v2/mentions.md “回复对方”; the tool
+ * Answering the person who looked for the owner on Feishu (docs/v2/loops/mentions.md “回复对方”; the tool
  * and its checks are src/mentions/mentions.ts replyToAsker), only through what omem already does in
  * Feishu: in a group the bot replies in a topic under their message (the owner's identity only brings
  * omem's own bot in when it is not there); a private chat is answered in a group of the owner, them and

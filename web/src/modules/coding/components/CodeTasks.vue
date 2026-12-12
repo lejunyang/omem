@@ -13,7 +13,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import RunArtifacts from "../../runs/components/RunArtifacts.vue";
 
 /**
- * A delegation driven by tasks (docs/v2/coding-loop.md): where it stands and how much budget is left,
+ * A delegation driven by tasks (docs/v2/loops/coding/coding-loop.md): where it stands and how much budget is left,
  * the questions waiting for the owner (answering one never holds the rest), every task with where it
  * came from, how its verification went and its own change, and what changed since the owner last
  * looked. The owner can add a task, pause or go on, re-do, drop or revert a task at any time, go

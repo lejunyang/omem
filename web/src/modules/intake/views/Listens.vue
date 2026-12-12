@@ -7,7 +7,7 @@ import ListenContexts from "../components/ListenContexts.vue";
 
 /**
  * The 关注 page (/listen): the viewer's own 关注, each opening its page (views/ListenDetail.vue), and a
- * new one. A member reaches it with 观察自己的群 (docs/v2/team-work.md 第 3 节): his own only, the groups
+ * new one. A member reaches it with 观察自己的群 (docs/v2/context/team-work.md 第 3 节): his own only, the groups
  * he may watch, and why his 关注 last did not run. The owner keeps his under 设置 → 采集 too; members'
  * he reads in 设置 → 成员.
  */

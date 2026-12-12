@@ -5,7 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import { walkPage, WALK_PROBE_CHARS } from "../walk.ts";
 
 /**
- * “走查这一页” for the browser extension's side panel (docs/v2/ui-design.md §8.6, loops/uidesign/walk.ts):
+ * “走查这一页” for the browser extension's side panel (docs/v2/loops/ui-design.md §8.6, loops/uidesign/walk.ts):
  * without `probe` it says where the page would be checked and with what; with it, the page is checked
  * (and compared with `baseline`) and kept as checks. The extension signs in with the person's token;
  * everything keeps to the spaces they may read.

@@ -26,7 +26,7 @@ import {
 } from "../lib/member-details";
 
 /**
- * Settings → 成员 (src/auth, docs/v2/multi-user.md): whether other people can log in and with what,
+ * Settings → 成员 (src/auth, docs/v2/kernel/multi-user.md): whether other people can log in and with what,
  * who is waiting for approval, everyone's role, logins and spaces, invite links, roles and what
  * changed. This machine and the owner's paired devices never need to log in.
  */
@@ -47,7 +47,7 @@ const log = ref<Audit[]>([]);
 const showLog = ref(false);
 const form = ref({ role: "member", spaces: [] as { space: string; role: string }[], allowAny: false, note: "", days: "7" });
 const made = ref<string | null>(null);
-/** An account made ahead of time by email (docs/v2/remote-clients.md §7.1). */
+/** An account made ahead of time by email (docs/v2/app/remote-clients.md §7.1). */
 const ahead = ref({ name: "", email: "", role: "member", spaces: [] as { space: string; role: string }[], loginAny: false });
 const adding = ref<Record<string, string>>({});
 const draft = ref<{ id?: string; name: string; scope: "global" | "space"; description: string; permissions: string[] } | null>(null);

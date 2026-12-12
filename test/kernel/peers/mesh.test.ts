@@ -13,7 +13,7 @@ import { readyHome } from "../../helpers.ts";
 import { getSource } from "../../../src/context/sources/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 
-/** Two servers (docs/v2/mesh.md): B learns what A has from A's card and asks one of A's Agents. */
+/** Two servers (docs/v2/kernel/mesh.md): B learns what A has from A's card and asks one of A's Agents. */
 describe("several omem working together", async () => {
   const homeA = mkdtempSync(join(tmpdir(), "omem-mesh-a-"));
   const homeB = mkdtempSync(join(tmpdir(), "omem-mesh-b-"));

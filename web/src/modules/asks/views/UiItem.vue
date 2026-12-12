@@ -10,7 +10,7 @@ import UiView from "../components/UiView.vue";
 import { fmt } from "../../../lib/time";
 
 /**
- * One question or view on its own page (`#/ui/<id>`, docs/v2/interactive-ui.md): where a Feishu
+ * One question or view on its own page (`#/ui/<id>`, docs/v2/kernel/interactive-ui.md): where a Feishu
  * card or a text chat sends the person to fill in a form or see a table drawn. A change the assistant
  * made to how it works is read on the 进化 page, over its list (so closing it leaves the person there);
  * the Feishu web app has no such page and shows it here, with a link to the full site.

@@ -4,7 +4,7 @@ import { toolCommand } from "../../../core/tools.ts";
 import { HttpError } from "../../../core/util.ts";
 
 /**
- * The processes of ai-auto-desktop (`aad`) that remote operation runs (docs/v2/remote.md): one-off
+ * The processes of ai-auto-desktop (`aad`) that remote operation runs (docs/v2/adapters/remote.md): one-off
  * commands that answer JSON, long-lived ones (`assist`, `record`), and `aad mcp` spoken to over stdio.
  */
 

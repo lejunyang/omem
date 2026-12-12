@@ -1,5 +1,5 @@
 /**
- * What a run says about running in the cloud (docs/v2/external-access.md, docs/v2/doubao-cloud-backend.md
+ * What a run says about running in the cloud (docs/v2/kernel/external-access.md, docs/v2/adapters/doubao-cloud-backend.md
  * §4.4, §5.1): `run.output.cloudExecution` (a Doubao turn: its commands were not approved here),
  * `run.output.gitExchange` (the run's exchange repository and what came back into the workspace) and
  * `cloudArtifacts` on `GET /api/runs/:id` (documents and files the cloud made). Pure.

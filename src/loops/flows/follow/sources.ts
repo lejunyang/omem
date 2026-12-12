@@ -130,7 +130,7 @@ function groupFollowers(app: App, chat: string): Follower[] {
 
 /**
  * Several items (several people's, or one person's) following one group: its new lines are read once,
- * in one run of the item that leads it, which notes the changes of all of them (docs/v2/team-work.md
+ * in one run of the item that leads it, which notes the changes of all of them (docs/v2/context/team-work.md
  * 第 6 节). The lead is the item following the copy that reads the group first (sources/chat-copies.ts:
  * a team space's, the owner's, then members' in the order their accounts were made), of a person who may
  * start a follow-up run (the owner, or a member with their routine on); its run spends that person's quota.

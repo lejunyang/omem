@@ -8,7 +8,7 @@ import { HttpError, now, truncate } from "../../../core/util.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 
 /**
- * Reviewing someone's branch again (docs/v2/review.md “复审”): the branch moved, the author answered,
+ * Reviewing someone's branch again (docs/v2/loops/coding/review.md “复审”): the branch moved, the author answered,
  * the owner has more to say. A new branch review of the same branches carries what the earlier ones
  * left open; each check says of every one whether it is fixed, still there, or no longer applies
  * (`submit_review.prior`), and what nobody looked at is marked so. Findings keep their rows across

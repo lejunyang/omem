@@ -217,7 +217,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     ...(missing.length ? { missing: Object.fromEntries(missing.map((m) => [m.url, { title: m.title, error: m.error }])) } : {}),
   };
   // Someone else's capture of a document already kept in a shared space they read: one copy, and a note
-  // that they can see it (docs/v2/multi-user.md, “采集前先查”). The same revision reads the same for everyone.
+  // that they can see it (docs/v2/kernel/multi-user.md, “采集前先查”). The same revision reads the same for everyone.
   if (acting && doc.documentId && !one(app.db, "select 1 from sources where space_id = ? and uri = ?", spaceId, uri)) {
     const readable = accessibleSpaces(app, acting.userId) ?? [];
     // A copy carrying other files as its reader saw them (perReader) has its own key: not reused here.

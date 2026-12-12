@@ -15,7 +15,7 @@ import { objectMaterialBrief } from "../../../loops/flows/plugins/objects.ts";
 import { dropFollowLines, materialChat, setMaterialChatFollow } from "./chat-follow-state.ts";
 
 /**
- * What an item is about, kept with it (docs/v2/review.md §5.1): originals (documents, chats),
+ * What an item is about, kept with it (docs/v2/loops/coding/review.md §5.1): originals (documents, chats),
  * conversations with omem, repositories with a branch, whole spaces to read (a migration's source
  * repository), the delegations and reviews done for it, and the part of a space's requirement tree it
  * is about (`req`: a node and everything under it, items/requirements.ts). Reviews and delegations of

@@ -104,7 +104,7 @@ async function main(args:string[]) {
       rmSync(tmp,{recursive:true,force:true});
       if(n<DIFF_BATCHES.length-1)await setTimeout(3000);
     }
-    writeFileSync(join(root,'docs/v2/sql-pg-diff-report.md'),renderBatches(batches,check));
+    writeFileSync(join(root,'docs/v2/kernel/db/sql-pg-diff-report.md'),renderBatches(batches,check));
     const jsonAt=args.indexOf('--json');if(jsonAt>=0)writeFileSync(args[jsonAt+1],JSON.stringify({batches,durationMs:performance.now()-started}),{mode:0o600});
     console.log(JSON.stringify({files:batches.flatMap(b=>b.tests).length,segments:batches.reduce((n,b)=>n+b.snapshots,0),seconds:(performance.now()-started)/1000,uncoveredRules:ruleCoverage(batches.flatMap(b=>b.reads),batches.flatMap(b=>b.results)).filter(r=>!r.reads&&!r.writes).map(r=>r.rule)}));
   }finally{rmSync(directory,{recursive:true,force:true});}

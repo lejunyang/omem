@@ -17,7 +17,7 @@ import type { DemoContext } from "../use-demo";
 import { useDiagnostic } from "./use-diagnostic";
 import type { OmemContext } from "../use-omem";
 
-// 侧边栏的「诊断」页（设计稿 side-diag，方案 docs/v2/browser-extension.md 第一节）：
+// 侧边栏的「诊断」页（设计稿 side-diag，方案 docs/v2/adapters/browser-extension.md 第一节）：
 // 当前标签页攒下的报错和失败请求，按时间倒序；同一处报错合成一条带 ×N；点开看调用栈和出错处前后几行；
 // 不想带上的可以去掉、可以撤销；底部写一句话（可以不写），「问 omem」「存为材料」，演示中「记进演示」。
 // 数据和跟着标签页走在 use-diagnostic.ts，发送和发送后的显示和「选择」页共用（use-clip-send.ts）。

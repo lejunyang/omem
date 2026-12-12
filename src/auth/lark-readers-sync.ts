@@ -7,7 +7,7 @@ import { readProcess } from "../context/search/read-process.ts";
 
 /**
  * Keeps up who can see what in Feishu, for reading captured chats and documents beyond the space they
- * are filed in (auth/chat-readers.ts, docs/v2/multi-user.md “按飞书权限放开”). A batch every ten
+ * are filed in (auth/chat-readers.ts, docs/v2/kernel/multi-user.md “按飞书权限放开”). A batch every ten
  * minutes, oldest first, so a large library is covered over a day or two and then kept fresh:
  *
  * - group members, listed as the owner (lark-cli), or as the bot when the owner is not in the group;

@@ -10,7 +10,7 @@ import { accountProblem, routineRunInput, routineToday } from "../context/items/
 import { contextOfConversation, type ListenContext, type ListenKnobs } from "./listen.ts";
 
 /**
- * 成员的观察 (docs/v2/team-work.md 第 3 节): a member's own 关注.
+ * 成员的观察 (docs/v2/context/team-work.md 第 3 节): a member's own 关注.
  *
  * - Who may: the owner gives it (`listen.own`, the same switch as `members.assist.listen`, auth/capabilities.ts).
  * - Which groups: the groups he captures with his own Feishu connection, and the groups omem's bot is in

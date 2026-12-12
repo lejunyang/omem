@@ -57,7 +57,7 @@ recordReview(app, {
 });
 sql(app.db, "update runs set status = 'done', finished_at = ? where id = ?", new Date().toISOString(), r.id);
 
-// A task-driven delegation (docs/v2/coding-loop.md): T1 done in its own commit, T2 a question for the owner.
+// A task-driven delegation (docs/v2/loops/coding/coding-loop.md): T1 done in its own commit, T2 a question for the owner.
 const t = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款原因必填", input: { task: "退款原因必填", repos: ["shop-web"], taskMode: true } });
 const taskFolder = join(app.runsDir, t.id, "work", "shop-web");
 git(repo, "worktree", "add", "-q", "-b", `omem/${t.id}`, taskFolder, base);
@@ -73,7 +73,7 @@ addTask(app, t.id, { title: "原因选项从哪来", kind: "fix", state: "owner"
 recordCheckpoint(app, t.id, [taskWt], t.id, [1], "第 1 轮：T1");
 setWorkState(app, t.id, { budget: 3, until: 3 });
 sql(app.db, "update runs set status = 'done', finished_at = ? where id = ?", new Date().toISOString(), t.id);
-// The design that delegation codes from (docs/v2/coding-plan.md): T1 was done for its first decision.
+// The design that delegation codes from (docs/v2/loops/coding/coding-plan.md): T1 was done for its first decision.
 const dsg = createDesign(app, { spaceId: "shop-web", title: "退款原因必填的方案", origin: "external", author: "小王", repos: ["shop-web"], workId: t.id });
 submitRevision(app, dsg.id, { decisions: [
   { kind: "add", title: "提交退款时校验原因", fields: { entry: { brief: "退款表单的提交按钮" } }, concerns: [{ level: "risk", text: "旧版客户端不带原因字段，上线顺序没写" }] },

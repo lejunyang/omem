@@ -64,7 +64,7 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     if (s.rootPath) scheduleSpaceSync(app, s.id);
     return spaceView(s, req);
   });
-  // A repository under a business space, or taken out of one (docs/v2/coding-work.md 第 4 节).
+  // A repository under a business space, or taken out of one (docs/v2/loops/coding/coding-work.md 第 4 节).
   server.post("/api/spaces/:id/parent", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ parent: z.string().nullable() }), req.body);

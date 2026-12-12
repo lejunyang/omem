@@ -25,7 +25,7 @@ import type { WorktreeRef } from "./worktree-index.ts";
 import { reviewWorkspace, workDirOf } from "./workspaces.ts";
 
 /**
- * Review overlapping the coding of a task-driven delegation (docs/v2/coding-loop.md §13 第四阶段):
+ * Review overlapping the coding of a task-driven delegation (docs/v2/loops/coding/coding-loop.md §13 第四阶段):
  *
  * - a round's own tasks are verified while its coder codes on: once every task a check raised in
  *   this round is finished, that check verifies them; what is not fixed comes back to the coder in the

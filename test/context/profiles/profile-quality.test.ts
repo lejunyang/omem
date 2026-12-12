@@ -11,7 +11,7 @@ import { canonicalSubject, personKey, profileFacts, readProfile } from "../../..
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 
-/** Profiles written right (docs/v2/source-findings.md): the person is someone known and in the cited lines, one person one profile, one fact per slot, and what is over is past. */
+/** Profiles written right (docs/v2/context/source-findings.md): the person is someone known and in the cited lines, one person one profile, one fact per slot, and what is over is past. */
 describe("writing profiles that hold", async () => {
   const app = testApp();
   createSpace(app, { id: "proj", name: "项目 A" });

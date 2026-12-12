@@ -1,5 +1,5 @@
 /**
- * The second carrier of a prototype, a standalone page (docs/v2/ui-design.md §6.2): a page under
+ * The second carrier of a prototype, a standalone page (docs/v2/loops/ui-design.md §6.2): a page under
  * `protos/<prototype id>/` in the team's prototype workspace, a repository space named by the space
  * setting `uidesign.playground`. Data and state changes are written into the page (no mocks); each
  * state opens by an address parameter (`state` unless the setting names another). Everything else —

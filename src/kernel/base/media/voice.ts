@@ -6,7 +6,7 @@ import { HttpError, json, newId, now } from "../../../core/util.ts";
 import { requestWithAiLimit, settleAiUsage } from "../../agent/ai/ai-request.ts";
 
 /**
- * Voice (settings → AI → 语音, docs/v2/ai-models.md): the browser talks to OpenAI over WebRTC;
+ * Voice (settings → AI → 语音, docs/v2/kernel/ai-models.md): the browser talks to OpenAI over WebRTC;
  * omem gives it the session and runs the tools it asks for. Two APIs, one shape for the page:
  *
  * - Realtime (`gpt-realtime-*`): one speech model that calls tools itself. omem mints a short-lived

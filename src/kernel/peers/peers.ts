@@ -351,7 +351,7 @@ export async function openPeerUi(app: App, id: string, port = 0) {
   const pageFile = (req: import("node:http").IncomingMessage) => (req.method === "GET" || req.method === "HEAD") && pluginPageFile(req.url ?? "");
   const nullOrigin = (req: import("node:http").IncomingMessage) => req.headers.origin === "null" && (artifact(req) || pageFile(req));
   const refuse = (req: import("node:http").IncomingMessage) => !trustedLocal(nullOrigin(req) ? { headers: { ...req.headers, origin: undefined } } : req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled });
-  // Previews of the peer's workspaces on the same port numbers here (docs/v2/preview.md).
+  // Previews of the peer's workspaces on the same port numbers here (docs/v2/loops/coding/preview.md).
   const { PreviewForwards } = await import("../preview/preview-forward.ts");
   const forwards = new PreviewForwards(app, id);
   const local = async (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {

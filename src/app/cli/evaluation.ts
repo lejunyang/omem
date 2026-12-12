@@ -5,7 +5,7 @@ import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
 
 export function evaluationCommands(program: Command, { home, open, runningServer }: CliRuntime) {
-  const replay = program.command("replay").description("夜间复盘：回到提问时重答过去的问题，基线和只改一处的变体对比（docs/v2/replay.md）");
+  const replay = program.command("replay").description("夜间复盘：回到提问时重答过去的问题，基线和只改一处的变体对比（docs/v2/loops/replay.md）");
   replay
     .command("list", { isDefault: true })
     .description("状态（定时、replay-judge 的模型、上次结果）和最近的复盘")
@@ -50,7 +50,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       }
     });
 
-  const evals = program.command("eval").description("评测集：把问过的问题固定成题，用不同的模型、提示词、技能重跑并对比（docs/v2/evals.md）");
+  const evals = program.command("eval").description("评测集：把问过的问题固定成题，用不同的模型、提示词、技能重跑并对比（docs/v2/loops/evals.md）");
   /** Writes go through the running service when there is one (it holds the queue); reading uses the database directly. */
   async function evalApi<T>(local: App, method: string, path: string, body?: unknown): Promise<T | null> {
     const remote = await runningServer(local);

@@ -20,7 +20,7 @@ export const tunneled = (path: string) => /^\/ide(\/|\?|$)/.test(path) || /^\/re
  */
 export const PLUGIN_STREAM = /^\/api\/plugins\/[a-z][a-z0-9]{1,23}\/streams\/[a-z][a-z0-9-]{0,23}(\?|$)/;
 
-/** A preview's port as a raw byte stream (docs/v2/preview.md): `/api/previews/<id>/tcp?port=<n>`. */
+/** A preview's port as a raw byte stream (docs/v2/loops/coding/preview.md): `/api/previews/<id>/tcp?port=<n>`. */
 export const PREVIEW_TCP = /^\/api\/previews\/[^/?]+\/tcp(\?|$)/;
 
 /**

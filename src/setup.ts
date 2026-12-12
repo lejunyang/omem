@@ -292,7 +292,7 @@ const GUARD_FILES = ["*.gguf", "*.json", "merges.txt", "LICENSE", "NOTICE", "sta
 
 async function setupGuardSection(config: Config) {
   const g = config.guard;
-  out(`\n注入标记：${g.provider === "none" ? "未开启" : g.url ? `使用你自己的服务 ${g.url}` : `本地 StartLux（${g.modelDir ?? "未下载"}）`}。别人写的群聊、网页、文档入库时，用本地小模型标出像是写给 AI 的指令，提醒 Agent 只当材料看；不拦截、不删除。评测见 docs/v2/judge-models.md。`);
+  out(`\n注入标记：${g.provider === "none" ? "未开启" : g.url ? `使用你自己的服务 ${g.url}` : `本地 StartLux（${g.modelDir ?? "未下载"}）`}。别人写的群聊、网页、文档入库时，用本地小模型标出像是写给 AI 的指令，提醒 Agent 只当材料看；不拦截、不删除。评测见 docs/v2/context/judge-models.md。`);
   out("  omem 需要时自己启动判官（llama-server + 模型自带的 Python 服务，只监听本机），空闲 3 分钟后自动关闭，不用你常驻运行。");
   const choice = await select({
     message: "注入标记",

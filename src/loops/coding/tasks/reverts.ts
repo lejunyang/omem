@@ -23,7 +23,7 @@ export function scheduleRevert(app: App, rootId: string, seq: number, reason: st
 }
 
 /**
- * The owner takes back a stretch, a file or a hunk (the next round does it first, docs/v2/coding-loop.md §5).
+ * The owner takes back a stretch, a file or a hunk (the next round does it first, docs/v2/loops/coding/coding-loop.md §5).
  * Checked now so a mistake is refused at once: the checkpoint exists, the revision is a commit of
  * the repository, the patch is a Git diff of one of the work's repositories.
  */

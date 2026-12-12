@@ -15,7 +15,7 @@ import { docCaptureOf } from "./docs/lark-doc-filter.ts";
 import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } from "./lark-personal.ts";
 
 /**
- * Capture for the people who connected Feishu (docs/v2/multi-user.md, “多用户采集与去重”), with their
+ * Capture for the people who connected Feishu (docs/v2/kernel/multi-user.md, “多用户采集与去重”), with their
  * own token. Chats only when they turned capture on in the account page (`larkCapture`: group chats,
  * private chats or both; granting the messages features alone saves nothing), and only the kinds they
  * granted: their recently active chats go to their personal space, or to a space

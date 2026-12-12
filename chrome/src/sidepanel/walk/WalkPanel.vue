@@ -13,7 +13,7 @@ import { useWalk } from "./use-walk";
 import WalkFindingItem from "./WalkFindingItem.vue";
 import "./walk-panel.css";
 
-// 「选择」页的「走查」分段（仓库 docs/v2/ui-design.md §8.6）：一个主按钮“走查这一页”，下面是结果——
+// 「选择」页的「走查」分段（仓库 docs/v2/loops/ui-design.md §8.6）：一个主按钮“走查这一页”，下面是结果——
 // 顶上一行摘要（几个错误、几个提醒、查了多少元素、哪份规范），问题按规则分组；点一条在页面上框出元素，
 // 悬停临时框一下；每条可以忽略（可记成例外）、提给原型（原型预览页）、复制。
 // 状态和副作用在 use-walk.ts，纯函数在 shared/pick/walk.ts。每个标签页上一次的结果留着，页面刷新或地址变了提示重新走查。

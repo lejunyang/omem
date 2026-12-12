@@ -216,7 +216,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
 /**
  * A round a rule began (not one the owner started, not a signal merged in): one plain line on the
  * owner's notice list — which 持续跟进, set off by what, watching what. Not pushed: what the round finds
- * that is the owner's to decide or do comes as its own card (docs/v2/item-maintenance.md “事项通知”).
+ * that is the owner's to decide or do comes as its own card (docs/v2/context/item-maintenance.md “事项通知”).
  * Once per 持续跟进 in ten minutes.
  */
 const START_NOTICE_HOURS = 10 / 60;

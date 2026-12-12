@@ -14,7 +14,7 @@ import { noteDraft, noteHandling as noteSample, noteOwnerAnswered, ownerAnswered
 import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";
 
 /**
- * 帮你回复 for 有人找你 (setting `mentions.firstLook`, docs/v2/first-look.md “有人找你”): after the triage
+ * 帮你回复 for 有人找你 (setting `mentions.firstLook`, docs/v2/loops/first-look.md “有人找你”): after the triage
  * chose a handling, the fast first look (rules/first-look.ts, a run of kind first-look) goes first. It
  * reads what the triage gathered and answers within its budget:
  *

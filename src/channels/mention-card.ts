@@ -8,7 +8,7 @@ import { citationUrl, prefetchLarkPositions, resolveCitationsSync } from "./cita
 import { buildCard, type CardBlock, type CardButton } from "../adapters/channels/lark/messages/lark-send.ts";
 
 /**
- * The Feishu card of a 有人找你 reminder (docs/v2/mentions.md “提醒的样子”): what the reminder says,
+ * The Feishu card of a 有人找你 reminder (docs/v2/loops/mentions.md “提醒的样子”): what the reminder says,
  * then a button that opens the message itself in Feishu (the chat at that message), and — when the
  * assistant looked into it — one for what it found. A reminder with a reply to send or a decision to
  * make has its own card (mention-reply.ts, lark-asks.ts) and carries the same two as a line of links.

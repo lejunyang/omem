@@ -41,7 +41,7 @@ ROLE_TOOLS.push("pass_to_turn", "stop_turn", "start_separate", "hand_to_assistan
 for (const t of ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"]) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("sync_branch");
 CORE_TOOLS.add("sync_branch");
-// 整理 hands in what a batch said (docs/v2/source-findings.md); everything else reads them with read_findings.
+// 整理 hands in what a batch said (docs/v2/context/source-findings.md); everything else reads them with read_findings.
 ROLE_TOOLS.push("record_findings");
 CORE_TOOLS.add("record_findings");
 /**

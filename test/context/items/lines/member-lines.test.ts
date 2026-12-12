@@ -20,7 +20,7 @@ import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
 
 /**
- * A member's and an observer's work page (docs/v2/multi-user.md “成员的线”): the lines they may read, whole
+ * A member's and an observer's work page (docs/v2/kernel/multi-user.md “成员的线”): the lines they may read, whole
  * where they may read everything under them; their own lines; nothing of what they may not read, not
  * even in the numbers.
  */

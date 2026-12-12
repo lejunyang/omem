@@ -8,7 +8,7 @@ import type { MentionInfo } from "./channel.ts";
 
 /**
  * What a 有人找你 handling (or the fast look before it) leaves to the owner to decide, as a card with
- * the choices as buttons (docs/v2/mentions.md “要你定”). It is an ask the host acts on (agents/asks.ts
+ * the choices as buttons (docs/v2/loops/mentions.md “要你定”). It is an ask the host acts on (agents/asks.ts
  * `handler`), shown by the reminder's own notification (`notificationOnly`): one card, the reminder
  * with its buttons. A choice that has something to do after it (`then`), or the owner's own words,
  * starts the handling again with that as its next step (mentions.ts continueDecided) — in the same

@@ -303,7 +303,7 @@
 - `chrome/docs/changes/user-state-profiles/tasks.md`
 - `chrome/docs/changes/user-state-profiles/validation.md`
 - `docs/v2/acceptance.md`
-- `docs/v2/browser-extension.md`
+- `docs/v2/adapters/browser-extension.md`
 - `docs/v2/status.md`
 - `site/chrome-privacy.md`
 - `skills/omem/references/browser.md`

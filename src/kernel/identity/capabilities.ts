@@ -104,7 +104,7 @@ function presetGrants(role: string, permissions: string[], cap: Capability) {
 /**
  * Capabilities that are switches the owner keeps in `members.assist` (a default for every member, an
  * override per member; core/member-assist.ts) rather than grants of a role: 成员的观察 (`listen`,
- * docs/v2/team-work.md 第 3 节) and 自己的技能 (`skills`, docs/v2/personal-skills.md 第 2 节). The capability
+ * docs/v2/context/team-work.md 第 3 节) and 自己的技能 (`skills`, docs/v2/context/personal-skills.md 第 2 节). The capability
  * reads the setting and the capability table writes it (auth/http.ts): one setting, shown in both places.
  * The default reaches ordinary people, not read-only observers; an override the owner set for someone
  * holds whatever their preset.

@@ -4,7 +4,7 @@ import Icon from "../../../ui/Icon.vue";
 import { loadPairDisplay, pairDisplay, pairIcon, pairLine, pairLineShown, pairLink, pairParts, type PairMetaAll } from "../lib/pairing";
 
 /**
- * The one quiet line under an answer Pair ran beside (docs/v2/pairing.md): what 帮查 sent, what the
+ * The one quiet line under an answer Pair ran beside (docs/v2/loops/pairing.md): what 帮查 sent, what the
  * check found, what 盯着 said while it worked, how 双答 ended. The words are the server's (`line`);
  * nothing at all when no kind has anything to say. It links to the one Pair run that spoke, or to the
  * answer's own run (`turnRunId`), which lists every Pair run under it.

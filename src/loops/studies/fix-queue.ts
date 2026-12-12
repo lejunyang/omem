@@ -12,7 +12,7 @@ import { studyScope } from "./scope.ts";
 import { queueFindingFix } from "./fix.ts";
 
 /**
- * The study's own fix queue (docs/v2/studies.md “交给改”): the owner (on the page, or through the
+ * The study's own fix queue (docs/v2/loops/studies.md “交给改”): the owner (on the page, or through the
  * assistant) hands over several findings at once, whatever their round or kind, even after the flow's
  * rounds are over. The host delegates them one at a time, in the order handed over, with the AI the
  * study's scope names for coding and review; each change goes through omem's own review. A change

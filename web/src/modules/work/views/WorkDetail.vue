@@ -66,7 +66,7 @@ const route = useRoute(), router = useRouter();
 const id = pageParam("work");
 const d = ref<Detail | null>(null), error = ref(""), loading = ref(true);
 const metricCount = ref(0);
-/** Whether 整理 linked any lines to it (docs/v2/source-findings.md): its tab shows only then. */
+/** Whether 整理 linked any lines to it (docs/v2/context/source-findings.md): its tab shows only then. */
 const hasFindings = ref(false);
 const expanded = ref(false);
 /**

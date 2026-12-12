@@ -1,5 +1,5 @@
 /**
- * Comments on the preview page itself (docs/v2/ui-design.md §7): for a preview that belongs to a
+ * Comments on the preview page itself (docs/v2/loops/ui-design.md §7): for a preview that belongs to a
  * prototype, the forwarding layer puts the overlay's script into each page (an HTML hook) and answers
  * what the script asks under `/pv/<id>/__omem/` (a request hook), so the dev server never sees those
  * requests. Who is asking is who the preview's own cookie stands for (agents/preview-access.ts): a

@@ -13,7 +13,7 @@ import { deleteSource, upsertSource, type SourceKind } from "../store.ts";
 import { ensureGrammars } from "./treesitter.ts";
 
 /**
- * A repository space's code index read from one commit (docs/v2/code-index.md): the baseline, by
+ * A repository space's code index read from one commit (docs/v2/context/code-index.md): the baseline, by
  * default origin's default branch, instead of whatever the directory has checked out. Files come
  * out of Git (`ls-tree`, `cat-file --batch`), never the working tree, so a feature branch or
  * uncommitted changes in the directory do not end up as "the repository's code". A file is read

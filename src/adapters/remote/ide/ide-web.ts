@@ -24,7 +24,7 @@ import { DOWNLOAD_ROUTE, ideWaitingPage, safeNls, serveNls, STATIC, PACKABLE, IM
 export { IDE_BASE, ideFolder, folderOfIdeUrl, trustWorkbench, withPlainContext, decryptVsda } from "./workbench.ts";
 
 /**
- * Web VS Code under /ide (docs/v2/ide.md): the official `code serve-web`, started on first use on a
+ * Web VS Code under /ide (docs/v2/adapters/ide.md): the official `code serve-web`, started on first use on a
  * loopback port with a connection token only omem knows. omem proxies /ide (HTTP and WebSocket),
  * lets through only the owner (this machine without a configured token, or a session cookie the
  * owner got from `GET /api/ide/open`, the owner's login, or the owner's token from a forwarding

@@ -59,7 +59,7 @@ export async function memberInvite(ctx: ToolContext, a: InviteArgs) {
   const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);
   if (total > INVITE_MAX_MEMBERS) throw new HttpError(400, `一次最多拉 ${INVITE_MAX_MEMBERS} 个成员（这次 ${total} 个）：分几次调用`);
   // Groups the member is in themself: the bot acts for them as it does for the owner, with their own
-  // Feishu identity and their own OK (docs/v2/multi-user.md). Groups only the owner is in (“拉我进项目群”)
+  // Feishu identity and their own OK (docs/v2/kernel/multi-user.md). Groups only the owner is in (“拉我进项目群”)
   // stay the owner's: looked up, approved and added as the owner.
   const inGroups = await memberInGroups(ctx, a.invites.map((i) => i.chat_id));
   const mine = a.invites.filter((_, i) => inGroups[i]);

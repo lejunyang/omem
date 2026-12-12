@@ -9,7 +9,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 /**
- * Settings → 连接 → 其他平台 (docs/v2/connectors.md): the platforms omem can connect (Feishu and the
+ * Settings → 连接 → 其他平台 (docs/v2/adapters/connectors.md): the platforms omem can connect (Feishu and the
  * connect plugin's hundreds), searchable, in a scrolling list that draws only the rows in view. Each
  * row opens to say how it connects: an app the owner registers (callback URL, client id and secret)
  * or a key each member fills in on their account page; and whether members are offered it.

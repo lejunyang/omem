@@ -30,7 +30,7 @@ import type { Probe, ProbeNode } from "../../../src/loops/uidesign/types.ts";
 import { testApp } from "../../helpers.ts";
 
 /**
- * The comparison check wired up (docs/v2/ui-design.md §8.4): three kinds of baseline, statuses carried
+ * The comparison check wired up (docs/v2/loops/ui-design.md §8.4): three kinds of baseline, statuses carried
  * over, node pairs kept and used again, a prototype version's page checks kept as checks, and the
  * comparison after a prototype is migrated. Figma is a fake answering the host's fetch; the headless
  * browser and the scene capture are stubs.

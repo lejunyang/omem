@@ -10,7 +10,7 @@ import SetCard from "../../../settings/components/SetCard.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
 
 /**
- * 设置 → 成员 → 成员的凭据 (`GET /api/credentials/all`, docs/v2/credentials.md): who logged in to which
+ * 设置 → 成员 → 成员的凭据 (`GET /api/credentials/all`, docs/v2/kernel/credentials.md): who logged in to which
  * credential, until when, and who may borrow it — one line per person and kind, the ones expired or about
  * to be first; logging a member out of one (`DELETE /api/credentials/:user/:kind`). The owner's only (the
  * interface answers nobody else); nothing shows when no plugin registered a credential.

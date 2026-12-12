@@ -8,7 +8,7 @@ import { FEEDBACK } from "./notice.ts";
 import { addItemEvent, getItem, isClosed, upsertItem } from "./store.ts";
 
 /**
- * What the owner answers on an item notice's card (docs/v2/item-maintenance.md “事项通知”): a next step
+ * What the owner answers on an item notice's card (docs/v2/context/item-maintenance.md “事项通知”): a next step
  * (`options`, or their own words) sets the assistant going on it — a run of the main assistant on the
  * item, like a line's next step (items/lines.ts decideNext), whose result comes back as this card's
  * result; or a word on the notice itself from the feedback list. 这件事办完了 / 不用再跟这件事 settle the

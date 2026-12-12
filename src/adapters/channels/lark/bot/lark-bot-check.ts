@@ -26,7 +26,7 @@ export type BotCheck = {
   error?: string;
   scopes: { missing: string[]; unknown: boolean; link: string | null };
   /**
-   * The main app only (people connect their Feishu through it, docs/v2/multi-user.md): user-identity
+   * The main app only (people connect their Feishu through it, docs/v2/kernel/multi-user.md): user-identity
    * scopes of the connection features the app does not have yet, which a person turning that feature
    * on would meet as error 20027. Absent when the app's scopes could not be read.
    */

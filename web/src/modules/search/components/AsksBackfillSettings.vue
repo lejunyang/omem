@@ -8,7 +8,7 @@ import SetRow from "../../settings/components/SetRow.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 
 /**
- * 设置 → 检索与记忆 → 给旧知识补写问法: the nightly `asks-backfill` task (docs/v2/asks.md#旧知识补写),
+ * 设置 → 检索与记忆 → 给旧知识补写问法: the nightly `asks-backfill` task (docs/v2/context/asks.md#旧知识补写),
  * off by default. Its switch and its daily number of batches are the task's own (`PUT /api/schedules/asks-backfill`);
  * the same task is also listed under 定时任务.
  */

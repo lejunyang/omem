@@ -5,7 +5,7 @@ import { currentRules, digest, operationWho, ruleApplies } from "./operation-pol
 import type { ToolContext } from "../../tools/context.ts";
 
 /**
- * Where the HTTP operation rules are acted on (docs/v2/command-gate.md, “网页请求”): a browser session
+ * Where the HTTP operation rules are acted on (docs/v2/kernel/command-gate.md, “网页请求”): a browser session
  * an agent drives through aad pauses a page's request, asks here with the run's token, and sends it
  * only on `allow`. Two calls: which requests to ask about at all (so the browser intercepts as little
  * as it can), and one request's decision. The decision is the same gate as a command's: the rules in

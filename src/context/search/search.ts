@@ -87,7 +87,7 @@ export type SearchOptions = {
    * Branch or delegation indexes (spaces of kind worktree) this search may use besides those named
    * in `spaces`: a run's own delegation (worktree-index.ts runOverlaySpaces). They join only next to
    * their repository. Every other overlay stays out unless named: without `spaces` a search sees
-   * the repositories' baselines only, not every branch anyone indexed (docs/v2/code-index.md).
+   * the repositories' baselines only, not every branch anyone indexed (docs/v2/context/code-index.md).
    */
   overlays?: string[];
 };

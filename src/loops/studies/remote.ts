@@ -20,7 +20,7 @@ import { studyScope } from "./scope.ts";
 import type { PeerTrialRequest, PeerTrialResult } from "./remote-host.ts";
 
 /**
- * A trial handed to another of the owner's devices (docs/v2/studies.md §6): this side sends what to
+ * A trial handed to another of the owner's devices (docs/v2/loops/studies.md §6): this side sends what to
  * do and on which commit (POST /api/peer/trial, the run's id comes back at once), then the trials
  * stage's own tick asks for the result (GET /api/peer/trial/:id) until the run there has ended, and
  * writes the report and its evidence files into the ledger here. Only the owner's devices accept

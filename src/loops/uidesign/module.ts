@@ -1,4 +1,4 @@
-// The design module (docs/v2/ui-design.md): specs, briefs, prototypes, checks and the Figma canvas.
+// The design module (docs/v2/loops/ui-design.md): specs, briefs, prototypes, checks and the Figma canvas.
 // The manifest is put together from the parts in module/, one per kind of registration, so that work on
 // routes, settings or hooks does not meet in one file.
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";

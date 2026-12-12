@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 
 /**
  * Which TCP ports a process and what it started listen on, and how many connections they have
- * (docs/v2/preview.md). Linux reads /proc, macOS asks lsof, Windows netstat plus the process list.
+ * (docs/v2/loops/coding/preview.md). Linux reads /proc, macOS asks lsof, Windows netstat plus the process list.
  * The parsers are exported for tests; `scanPorts` is what callers use.
  */
 

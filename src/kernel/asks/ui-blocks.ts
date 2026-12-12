@@ -2,7 +2,7 @@ import { z } from "zod";
 import { HttpError, truncate } from "../../core/util.ts";
 
 /**
- * Component blocks (docs/v2/interactive-ui.md): what an agent puts in front of a person besides
+ * Component blocks (docs/v2/kernel/interactive-ui.md): what an agent puts in front of a person besides
  * text. Display components go under a reply (`show`) or above a question; input fields make a
  * question a form (`ask_user` with `fields`). The host validates them here, renders them on the web
  * (packages/plugin-sdk/blocks.ts, web/src/components/UiFields.vue) and falls back to text elsewhere.

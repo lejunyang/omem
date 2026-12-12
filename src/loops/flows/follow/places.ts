@@ -12,7 +12,7 @@ import { syncFollowGroups } from "../../../channels/listen-items.ts";
 import { initFollow } from "./index.ts";
 
 /**
- * Which chats an item follows is 整理's call (docs/v2/source-findings.md): a finding of an ingest run
+ * Which chats an item follows is 整理's call (docs/v2/context/source-findings.md): a finding of an ingest run
  * that says the whole chat is about the item (`whole_chat`: a chat made for it, the project's group)
  * puts the chat among the item's materials; a chat the assistant put there that the last
  * EMPTY_BATCHES batches of 整理 of it said nothing about the item is no longer followed. The owner's

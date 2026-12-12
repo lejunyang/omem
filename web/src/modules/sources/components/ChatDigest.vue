@@ -9,7 +9,7 @@ import type { ProfileFact } from "../../profiles/lib/findings";
 import { capAnywhere } from "../../../lib/caps";
 
 /**
- * Above a captured chat (views/Sources.vue): what 整理 knows about it (docs/v2/source-findings.md) —
+ * Above a captured chat (views/Sources.vue): what 整理 knows about it (docs/v2/context/source-findings.md) —
  * its profile (what it is for, what kind of group, the topics lately and who drives each; topics nobody
  * cited for a while fold under “较早的话题”) and its latest 整理结果. Only what this reader may see.
  * The whole block folds away (remembered in this browser) so the chat is one click from the top.

@@ -10,7 +10,7 @@ import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 
 /**
- * Long-lived browser profiles (docs/v2/remote.md "浏览器资料"): one directory each under a person's root
+ * Long-lived browser profiles (docs/v2/adapters/remote.md "浏览器资料"): one directory each under a person's root
  * (the owner's `remote/profiles`, anyone else's `remote/profiles/@<user>`). Beside Chromium's own files:
  * - `<profile>/.omem-profile.json`: `{ createdAt, expiresAt? }`; one with `expiresAt` is temporary and is
  *   deleted once past it and not in use (sweepExpired).

@@ -4,7 +4,7 @@ import type { Current } from "./current";
 import type { Patch, Tasks } from "./tasks";
 
 /**
- * The design the current work is based on (docs/v2/coding-plan.md), in the 方案 view: its decisions,
+ * The design the current work is based on (docs/v2/loops/coding/coding-plan.md), in the 方案 view: its decisions,
  * each with the files that landed under it and the concerns still open, and what was changed outside
  * every decision. A decision opens its own part of the change — the tasks done for it, or in a branch
  * review the files put under it — in the multi-file diff, both sides read from omem; one of its files

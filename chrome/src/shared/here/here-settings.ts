@@ -1,7 +1,7 @@
 import { getStorageItems, type RuntimeLike, setStorageItems, type StorageAreaLike } from "../extension-storage";
 import { checkHostPattern, normalizeHostPatterns } from "../host-patterns";
 
-// 「这一页」的设置（管理页「这一页和诊断」，仓库 docs/v2/browser-extension.md 第六节「什么时候查」）：
+// 「这一页」的设置（管理页「这一页和诊断」，仓库 docs/v2/adapters/browser-extension.md 第六节「什么时候查」）：
 // - background：侧边栏关着也查，有内容时在工具栏图标上标个数。默认关：开了以后本人看过的页面地址都会发给 omem。
 // - excluded：排除的站点（主机模式），这些站点上不查；排除永远赢过下面的同意。
 // - skipSearch：搜索结果页不查。默认开：搜索词常常是本人在想的事，地址里就带着，不该随手发出去。

@@ -12,7 +12,7 @@ import { forgetSkillCache, listSkills, readSkill } from "../../kernel/agent/prom
 import { omemSkillDir } from "../../agents/tool-help.ts";
 
 /**
- * Taking over the agents' own skill folders (docs/v2/agent-skills.md).
+ * Taking over the agents' own skill folders (docs/v2/context/agent-skills.md).
  *
  * Tools install their skills straight into ~/.claude/skills, ~/.agents/skills, ~/.trae/skills…, a
  * few hundred at a time, and every agent then carries every description: the CLI shortens or drops

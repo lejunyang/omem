@@ -3,7 +3,7 @@ import { openCitation } from "../store";
 /**
  * What clicking a reference opens: `src:<id>#L1-L9` the original at those lines, `mem:` a memory,
  * `msg:` a message, all in the citation drawer. With a run, `路径:行` (or `路径:起-止`) opens that
- * file of the run's repositories; without one it is not a link. `holder`: the material the reference is in (docs/v2/cite-anchors.md).
+ * file of the run's repositories; without one it is not a link. `holder`: the material the reference is in (docs/v2/context/cite-anchors.md).
  */
 export function refAction(r: string, runId?: string, holder?: string): (() => void) | null {
   const f = runId ? /^([\w@.~/-]+\.[\w]+)(?::(\d+)(?:-L?(\d+))?)?$/.exec(r.trim().replace(/^`|`$/g, "")) : null;

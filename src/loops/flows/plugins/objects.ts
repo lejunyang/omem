@@ -130,7 +130,7 @@ async function settle(app: App, r: ReadResult, extra: string[] = []) {
 }
 
 /**
- * The rule event of a state change (docs/v2/rules.md, “对象状态变化”): only for the items linked to it
+ * The rule event of a state change (docs/v2/loops/rules.md, “对象状态变化”): only for the items linked to it
  * in spaces the rules' owner can read. A change no such item sees reaches no rule.
  */
 async function objectRuleEvent(app: App, id: string, change: Change) {

@@ -5,7 +5,7 @@ import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { relTime } from "../../../store";
 
 /**
- * Things on other platforms that have a state and are linked to this item (docs/v2/flows.md §8): a
+ * Things on other platforms that have a state and are linked to this item (docs/v2/loops/flows.md §8): a
  * merge request, a pipeline, a deployment. A plugin says what kinds there are and reads them; the host
  * keeps the last state it saw, and a flow stage can wait for it.
  */

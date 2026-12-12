@@ -12,7 +12,7 @@ import type { PluginObjectAction } from "../../kernel/modules/plugins/types.ts";
 import { actionsFor, assertObjectItem, linkedItems, objectId, objectRow, objectView, refreshObject, timed } from "./plugins/objects.ts";
 
 /**
- * Actions on plugin objects (docs/v2/flows.md §8, “动作”): an object kind names some of its plugin's
+ * Actions on plugin objects (docs/v2/loops/flows.md §8, “动作”): an object kind names some of its plugin's
  * tools as buttons (merge, rerun the failed checks). The tool is the one thing that acts, whoever
  * starts it: the person on the item page (they pressed the button: it runs at once, no approval
  * card) or an agent (the tool's approval rung: ask every time / do it and tell me / don't ask).

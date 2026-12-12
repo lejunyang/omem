@@ -15,7 +15,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { WebSocketServer } from "ws";
 import { testApp } from "../../helpers.ts";
 
-// Remote operation (docs/v2/remote.md) against a fake aad (test/fake-aad.ts): the page's API, the
+// Remote operation (docs/v2/adapters/remote.md) against a fake aad (test/fake-aad.ts): the page's API, the
 // forwarded viewer and its WebSocket, recordings and the tools that read them.
 const fake = join(import.meta.dirname, "../../fake-aad.ts");
 const DEFAULT_VIEWER = ["--codecs", "auto", "--quality", "70", "--max-width", "1600"];

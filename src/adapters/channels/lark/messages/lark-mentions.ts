@@ -18,7 +18,7 @@ const repliedByContext = (app: App, chatId: string) => contextsOfChat(app, chatI
 import { draftMentionReply, replyHow, sendMentionReply, settleAnsweredDrafts } from "../../../../channels/mention-reply.ts";
 
 /**
- * 有人找你 on Feishu (docs/v2/mentions.md; the flow is src/mentions/mentions.ts): which captured
+ * 有人找你 on Feishu (docs/v2/loops/mentions.md; the flow is src/mentions/mentions.ts): which captured
  * messages look for the owner, what the flow reads about them (stored messages and their chat lines,
  * read state, the talk around them, the sender), what else takes them here (a watched chat, the bot
  * answering an @ of itself), and how an answer to the asker goes out (mention-reply.ts).

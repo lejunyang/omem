@@ -13,7 +13,7 @@ import { readyHome } from "../../helpers.ts";
 import { clientHeaders, jwtExpiry, readClient, remoteToolBackend, resolveRemote, writeClient } from "../../../src/remote-client.ts";
 
 /**
- * Using a remote omem from one's own computer (docs/v2/remote-clients.md): the tool routes take a
+ * Using a remote omem from one's own computer (docs/v2/app/remote-clients.md): the tool routes take a
  * person's own credential, `omem login` gets one in the browser, an authenticator plugin recognizes
  * an organization's credential, and accounts made ahead of time are claimed by email.
  */

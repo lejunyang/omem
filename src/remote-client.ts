@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { omemHome } from "./core/home.ts";
 
 /**
- * The client side of using a remote omem (docs/v2/remote-clients.md): `omem tool` and `omem mcp`
+ * The client side of using a remote omem (docs/v2/app/remote-clients.md): `omem tool` and `omem mcp`
  * with `--url` / `--remote` / `OMEM_URL` talk to that server's `/api/tools` with a credential, and
  * never open a local library. Saved remotes live in `~/.omem/client.json` (0600), apart from the
  * server's own config; nothing here pairs with the server.
@@ -203,7 +203,7 @@ export async function openBrowser(url: string) {
 }
 
 /**
- * `omem login <地址>` (docs/v2/remote-clients.md §4.2): ask for a code, let the person allow it in the
+ * `omem login <地址>` (docs/v2/app/remote-clients.md §4.2): ask for a code, let the person allow it in the
  * browser, poll until the token comes. `say` prints what the person needs to see.
  */
 export async function cliLogin(url: string, say: (line: string) => void, opts: { browser?: boolean; timeoutMs?: number } = {}) {

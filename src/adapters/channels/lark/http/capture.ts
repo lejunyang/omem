@@ -10,7 +10,7 @@ import { OWNER } from "../../../../core/users.ts";
 import { q, who } from "../../../../kernel/http/request.ts";
 
 export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
-  // Feishu message action (docs/v2/lark-message-action.md): the /lark/ page signs its JSSDK calls here, then hands the picked messages over.
+  // Feishu message action (docs/v2/adapters/lark-message-action.md): the /lark/ page signs its JSSDK calls here, then hands the picked messages over.
   server.post("/api/lark/jsapi-sign", async (req) => {
     const b = q(z.object({ url: z.string().min(1).max(4000) }), req.body);
     return (await import("../bot/lark-message-action.ts")).jsapiSignature(app, b.url);

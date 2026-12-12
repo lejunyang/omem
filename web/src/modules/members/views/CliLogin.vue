@@ -5,7 +5,7 @@ import { get, post } from "../../../api";
 import Skeleton from "../../../ui/Skeleton.vue";
 
 /**
- * `omem login <地址>` asks here (docs/v2/remote-clients.md §4.2): the person, logged in as usual,
+ * `omem login <地址>` asks here (docs/v2/app/remote-clients.md §4.2): the person, logged in as usual,
  * sees which computer asks and the code the terminal shows, and allows or refuses. Shown without the
  * app frame, like the login page; not logged in yet, the API sends the browser to log in and back.
  */

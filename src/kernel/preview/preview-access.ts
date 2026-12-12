@@ -7,7 +7,7 @@ import type { PreviewViewer } from "./preview-hooks.ts";
 import { directRange, getPreview, previewBasePath, previewRecord, previewSpace, usesPreviewBase, type PreviewView } from "./previews.ts";
 
 /**
- * Who may open a preview on the preview port (docs/v2/preview.md, “给别人看”), and the
+ * Who may open a preview on the preview port (docs/v2/loops/coding/preview.md, “给别人看”), and the
  * credentials for it. Nothing here is an omem login: the preview port never sees one.
  *
  * - **ticket**: a person logged in to omem who may see the preview's space asks for one (60 s, used

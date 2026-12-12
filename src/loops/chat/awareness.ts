@@ -11,7 +11,7 @@ import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../../
 import { chatOfUri } from "../../channels/chat-uri.ts";
 
 /**
- * Runs that know about each other and about the owner (docs/v2/awareness.md). Four pieces, all
+ * Runs that know about each other and about the owner (docs/v2/loops/awareness.md). Four pieces, all
  * decided by the host from what it already records (run_scope, lark_messages, messages, items):
  *
  * - awarenessNote: what a run is told when it starts — the other runs working on the same chat,

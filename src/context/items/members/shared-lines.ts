@@ -13,7 +13,7 @@ import { descendantIds } from "../tree.ts";
 import { theirItems } from "./read-for.ts";
 
 /**
- * Shared lines (共同的线, docs/v2/team-work.md 第 5 节): a line in a shared space that people follow
+ * Shared lines (共同的线, docs/v2/context/team-work.md 第 5 节): a line in a shared space that people follow
  * (items/people.ts). Each person's own items hang under it and stay theirs. This module puts items on one
  * and takes them off again, finds the items that are the same matter, and tells each person what they care
  * about.
@@ -392,7 +392,7 @@ export function sharedLinesOf(app: App, originKey: string): Item[] {
 
 /**
  * The open shared lines whose 关注 reads this group. For the 关注 page (第 2 期): a member making a 关注 of a
- * group a shared line already reads is offered to join that line instead (one 关注 per group, docs/v2/team-work.md 5.2).
+ * group a shared line already reads is offered to join that line instead (one 关注 per group, docs/v2/context/team-work.md 5.2).
  */
 export function sharedLinesReading(app: App, chatId: string): Item[] {
   const ids = all<{ item_id: string | null; chats: string }>(app.db, "select item_id, chats from listen_contexts where kind = 'item' and status = 'active' and exists (select 1 from json_each(listen_contexts.chats) where value = ?)", chatId);
@@ -403,7 +403,7 @@ export function sharedLinesReading(app: App, chatId: string): Item[] {
  * For someone about to make a 关注 of these groups (第 2 期's 关注 page): the shared lines already reading
  * any of them that this person may follow, with the groups each reads and whether they follow it already.
  * Joining one as a follower brings its changes to them by their focus, instead of a second 关注 reading the
- * same group (docs/v2/team-work.md 5.2 “观察只开一份”).
+ * same group (docs/v2/context/team-work.md 5.2 “观察只开一份”).
  */
 export function sharedLinesForChats(app: App, userId: string, chats: string[]) {
   const byLine = new Map<string, { lineId: string; title: string; following: boolean; chats: string[] }>();

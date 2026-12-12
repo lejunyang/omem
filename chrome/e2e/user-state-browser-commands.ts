@@ -345,7 +345,7 @@ async function verifyAssistant(context: BrowserContext, origin: string) {
 }
 
 /**
- * DevTools 登录态页的两样设定（docs/v2/browser-extension.md 第九节的界面部分）：在页面上勾“只存这几项”、加一个键名标签、
+ * DevTools 登录态页的两样设定（docs/v2/adapters/browser-extension.md 第九节的界面部分）：在页面上勾“只存这几项”、加一个键名标签、
  * 填身份探针并“试一下”；存下 A、换成 B 登录、在页面上切回 A，出“已切到”的提示并能刷新当前页，列表上显示现在是谁。
  * 面板以普通扩展页打开（panel-page.ts 的替身），被检查的就是登录站的那个真实标签页。
  */

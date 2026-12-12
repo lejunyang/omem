@@ -129,7 +129,7 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     const note = body(z.object({ note: z.string().max(4000).optional() }), req.body ?? {}).note ?? "";
     return view(app, id, who(req), await startRound(app, id, { actor: "owner", userId: who(req) }, new Date(), note));
   });
-  // The owner hands a running study to a long-task follow-up (docs/v2/supervisor.md).
+  // The owner hands a running study to a long-task follow-up (docs/v2/loops/supervisor.md).
   server.post("/api/items/:id/flow/follow", async (req) => { const id = itemId(req, true); return view(app, id, who(req), await followStudyNow(app, id, who(req))); });
   // The owner settles one change the follow-up found: fold it in, make it its own item, or leave it.
   server.post("/api/items/:id/flow/changes/:change", async (req) => {
