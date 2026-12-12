@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { batches } from "../../scripts/restructure/batches.ts";
 import { expandMoves, moveModule } from "../../scripts/restructure/move-module.ts";
 
 const rules: [string, string][] = [
@@ -34,6 +35,14 @@ function fixture() {
 }
 
 describe("按模块搬迁", () => {
+  it("在途分支合入后，已搬的源码和测试不能回到旧位置", () => {
+    const paths = execFileSync("git", ["ls-files", "-z", "src", "test"], { encoding: "utf8" });
+    const tracked = new Set(paths.split("\0"));
+    const moves = expandMoves(tracked, Object.values(batches).flat());
+    const pending = [...moves.keys()].filter(file => tracked.has(file));
+    expect(pending, "运行 node scripts/restructure/move-module.ts --all --dry 查看待搬迁文件").toEqual([]);
+  });
+
   it("预览不写文件，执行用 git mv，并同步夹具、运行入口与清单，重跑只修新增引用", () => {
     const { root, git, put, get } = fixture();
     try {
