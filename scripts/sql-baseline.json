@@ -544,7 +544,7 @@
         "src/core/notify-outcome.ts": 1,
         "src/core/notify-reactions.ts": 1,
         "src/core/notify.ts": 11,
-        "src/core/peer-exec.ts": 1,
+        "src/kernel/peers/tool-latency.ts": 1,
         "src/core/run-trigger.ts": 2,
         "src/core/shares.ts": 1,
         "src/core/space-repos.ts": 1,
@@ -1134,7 +1134,7 @@
         "src/agents/run-scope.ts": 1,
         "src/channels/lark-code-progress.ts": 1,
         "src/kernel/db/migrations/0026-0065.ts": 1,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/situations/teaching.ts": 1
       }
     },
@@ -1156,7 +1156,7 @@
     "ifnull": {
       "count": 1,
       "files": {
-        "src/core/sql-dialect/index.ts": 1
+        "src/kernel/db/sql-dialect/rules.ts": 1
       }
     },
     "iif": {
@@ -1187,9 +1187,9 @@
         "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/core/decision-log.ts": 1,
         "src/core/notify-outcome.ts": 1,
-        "src/core/peer-exec.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
+        "src/kernel/peers/tool-latency.ts": 1,
         "src/core/space-candidates.ts": 2,
-        "src/core/sql-dialect/index.ts": 1,
         "src/data/http.ts": 1,
         "src/loops/flows/follow/evidence.ts": 1,
         "src/items/chat-follow-state.ts": 1,
@@ -1214,7 +1214,7 @@
       "count": 4,
       "files": {
         "src/core/file-refs.ts": 2,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/core/sql-driver/import-sqlite.ts": 1
       }
     },
@@ -1245,7 +1245,7 @@
         "src/core/handling.ts": 1,
         "src/core/pull.ts": 1,
         "src/core/scheduler.ts": 1,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/loops/flows/definitions.ts": 1,
         "src/loops/flows/object-actions.ts": 1,
         "src/loops/flows/plugins/objects.ts": 1,
@@ -1284,7 +1284,7 @@
         "src/core/file-refs.ts": 1,
         "src/core/media.ts": 3,
         "src/core/mesh.ts": 1,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/core/storage.ts": 1,
         "src/loops/flows/commits.ts": 1,
         "src/loops/flows/definitions.ts": 2,
@@ -1386,7 +1386,7 @@
         "src/core/scheduler.ts": 1,
         "src/core/space-candidates.ts": 1,
         "src/core/spaces.ts": 2,
-        "src/core/sql-dialect/index.ts": 6,
+        "src/core/sql-dialect/index.ts": 3,
         "src/core/sql-dialect/lexer.ts": 1,
         "src/core/sql-driver/schema.ts": 1,
         "src/core/users.ts": 3,
@@ -1426,7 +1426,8 @@
         "src/plugins/hooks.ts": 1,
         "src/plugins/notifier.ts": 1,
         "src/plugins/platforms.ts": 1,
-        "src/plugins/registry.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 3,
+        "src/kernel/modules/plugins/profiles.ts": 1,
         "src/plugins/spaces.ts": 1,
         "src/plugins/store.ts": 2,
         "src/quality/audit.ts": 1,
@@ -1563,7 +1564,7 @@
         "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/core/file-refs.ts": 1,
         "src/core/pull-data.ts": 1,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/core/sql-dialect/lexer.ts": 1,
         "src/loops/flows/follow/places.ts": 1,
         "src/loops/flows/follow/sources.ts": 1,
@@ -1661,7 +1662,7 @@
         "src/agents/reply-outcomes.ts": 4,
         "src/agents/supervisor.ts": 4,
         "src/core/notify-outcome.ts": 1,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/core/sql-dialect/lexer.ts": 1,
         "src/core/sql-dialect/shape.ts": 1,
         "src/evals/pairing.ts": 1,
@@ -1685,7 +1686,7 @@
       "count": 4,
       "files": {
         "src/kernel/db/migrations/0202-0221.ts": 1,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/search/browser-context-query.ts": 2
       }
     },
@@ -1730,7 +1731,7 @@
         "src/core/pull-snapshot.ts": 7,
         "src/core/pull.ts": 2,
         "src/core/spaces.ts": 1,
-        "src/core/sql-dialect/index.ts": 1,
+        "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/core/sql-driver/import-sqlite.ts": 2,
         "src/core/sql-driver/schema.ts": 1,
         "src/core/storage-scan.ts": 4,
