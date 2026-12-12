@@ -1,11 +1,14 @@
 import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
+import { requireSpaceJob } from "../../../kernel/identity/space-jobs.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { outcomeLine, outcomeStats } from "../../../kernel/asks/notify-outcome.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
 import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
 import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
-import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "../intake/homing.ts";
+import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "../intake/homing.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../../core/db.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
@@ -321,7 +324,16 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
 }
 
 export async function runArchive(ctx: RunContext) {
-  const ids = (ctx.run.input.sourceIds ?? []) as string[];
+  const account = () => {
+    const { userId, spaceId } = requireSpaceJob(ctx.app, ctx.run);
+    requirePerm(ctx.app, userId, "source.write", spaceId);
+    return { userId, spaceId };
+  };
+  const { userId, spaceId } = account();
+  const spaces = runSpaceLimit(ctx.app, ctx.run.id);
+  const ids = ((ctx.run.input.sourceIds ?? []) as string[]).filter(id =>
+    one(ctx.app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, spaceId)
+    && sourceVisible(ctx.app, userId, id) === true);
   const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string; member?: string; stay?: string; allowed?: string[] }[] = [];
   let completed = false;
   try {
@@ -337,6 +349,11 @@ export async function runArchive(ctx: RunContext) {
         // Settings may have changed since collection. Deterministic rules still win.
         const p = prepareArchive(ctx.app, { ...s, text: sourceText(ctx.app, id), archive: true });
         if (p && p.mode !== "fallback") {
+          const to = p.input.spaceId;
+          if (to !== spaceId && ((spaces && !spaces.includes(to)) || !can(ctx.app, userId, "capture.route", to))) {
+            run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
+            continue;
+          }
           moveSource(ctx.app, id, p.input.spaceId, p.reason, p.mode, p.ruleId);
           continue;
         }
@@ -361,13 +378,16 @@ export async function runArchive(ctx: RunContext) {
     const evidence = archiveEvidenceFor(ctx.app, candidates.map((c) => c.id));
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
-      if (Object.keys(e).length) c.evidence = e;
+      if (spaces && c.allowed) c.allowed = c.allowed.filter(s => spaces.includes(s));
+      const shown = visibleEvidence(e, spaces);
+      if (Object.keys(shown).length) c.evidence = shown;
       noteJudged(ctx.app, c.id, e);
     }
-    const r = await agent(ctx, "archivist", ctx.run.spaceId!, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, null);
+    const r = await agent(ctx, "archivist", spaceId, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, spaces, spaces ?? undefined);
     completed = true;
     return { summary: r.text.trim() };
   } finally {
+    account();
     for (const { id, hash } of candidates) {
       if (sourceRoute(ctx.app, id)?.pending) run(ctx.app.db, "update source_routes set pending=0,decision_hash=? where source_id=? and exists(select 1 from sources where id=? and hash=?)", completed ? hash : null, id, id, hash);
     }

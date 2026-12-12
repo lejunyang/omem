@@ -786,12 +786,12 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 47,
+          "line": 50,
           "static": true
         },
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 70,
+          "line": 73,
           "static": true
         }
       ]
@@ -1305,7 +1305,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 286,
+          "line": 303,
           "static": true
         }
       ]
@@ -1485,7 +1485,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 289,
+          "line": 306,
           "static": true
         }
       ]
@@ -1673,7 +1673,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 282,
+          "line": 299,
           "static": true
         }
       ]
@@ -1982,12 +1982,12 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 263,
+          "line": 267,
           "static": true
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 193,
+          "line": 196,
           "static": true
         },
         {
