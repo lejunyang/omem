@@ -2,11 +2,23 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { runReadScope, runUser } from "./run-subjects.ts";
+import { runReadScope, runSpaceLimit, runUser } from "./run-subjects.ts";
 
 /** Unattended maintenance uses the space's recorded owner. A missing space grants no fallback. */
 export function spaceJobUser(app: App, spaceId: string) {
   return one<{ owner_id: string }>(app.db, "select owner_id from spaces where id=?", spaceId)?.owner_id ?? null;
+}
+
+/** A queued, unattended space job belongs to its original owner. Neither a
+ * space transfer nor an old default account is permission to read that batch. */
+export function requireSpaceJob(app: App, job: { id: string; spaceId: string | null }) {
+  const { spaceId } = job;
+  const row = one<{ user_id: string | null; space_id: string | null }>(app.db, "select user_id,space_id from runs where id=?", job.id);
+  if (!spaceId || row?.space_id !== spaceId) throw new HttpError(403, "自动维护的空间已变化");
+  const userId = row.user_id ?? runUser(app, job.id);
+  if (spaceJobUser(app, spaceId) !== userId || !runReadScope(app, job.id, [spaceId]).length)
+    throw new HttpError(403, "自动维护的账号或空间权限已变化");
+  return { userId, spaceId };
 }
 
 /** Legacy captures without an account can still be assigned to the holder of a personal space. */
@@ -50,5 +62,16 @@ export function isHostJob(app: App, job: { id: string }, account = hostAccount(a
 export function requireHostJob(app: App, job: { id: string }) {
   const account = hostAccount(app);
   if (!isHostJob(app, job, account)) throw new HttpError(403, "这项个人任务只供本机账号在自己的个人空间运行");
+  return account;
+}
+
+export function isLibraryJob(app: App, job: { id: string }, account = hostAccount(app)) {
+  return isHostJob(app, job, account) && runSpaceLimit(app, job.id) === null;
+}
+
+/** For instance-wide jobs that scan across spaces and advance a shared cursor. */
+export function requireLibraryJob(app: App, job: { id: string }) {
+  const account = hostAccount(app);
+  if (!isLibraryJob(app, job, account)) throw new HttpError(403, "这项任务只允许本机账号在全库范围运行");
   return account;
 }
