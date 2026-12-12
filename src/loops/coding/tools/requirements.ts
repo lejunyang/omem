@@ -18,7 +18,7 @@ export function registerSplitRequirementsTool() {
     handler: async (ctx, a) => {
       const item = getItem(ctx.app, itemFor(ctx, a.item_id));
       const target = writeSpace(ctx, a.space ?? item.spaceId);
-      const { startReqSplit } = await import("../../../agents/req-split.ts");
+      const { startReqSplit } = await import("../tasks/req-split.ts");
       const r = startReqSplit(ctx.app, { itemId: item.id, space: target, note: a.note, userId: ctx.userId ?? OWNER, parentId: ctx.runId });
       return `已开始拆需求点（运行 ${r.id}）：写进空间 ${target} 的需求树，完成后在需求页确认；进度用 read_run 看。`;
     },

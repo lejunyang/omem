@@ -4,8 +4,8 @@ import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
 import { run } from "../src/core/db.ts";
-import { saveProbe } from "../src/agents/probe.ts";
-import * as probe from "../src/agents/probe.ts";
+import { saveProbe } from "../src/loops/improve/probe.ts";
+import * as probe from "../src/loops/improve/probe.ts";
 import { startServer } from "../src/app/http/server.ts";
 
 it("只有知识查看权的成员读取后端列表及缓存，无缓存不启动，刷新与改设置仍拒绝",async () => {

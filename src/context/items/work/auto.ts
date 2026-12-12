@@ -71,7 +71,7 @@ async function activeListens(app: App) {
 
 /** The owner's own enabled rule the reason names, if any: what a rule of theirs asks for is theirs. */
 export async function namedRule(app: App, why: string): Promise<string | null> {
-  const { listRules } = await import("../../../rules/store.ts");
+  const { listRules } = await import("../../../loops/rules/store.ts");
   const w = norm(why);
   return listRules(app, { enabledOnly: true }).find((r) => r.createdBy === "user" && r.name.trim().length >= 4 && w.includes(norm(r.name)))?.name ?? null;
 }

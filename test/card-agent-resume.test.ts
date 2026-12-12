@@ -5,9 +5,9 @@ import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
 import { testApp } from "./helpers.ts";
 import { resumeExecution, validateExecution, type Execution } from "../src/agents/execution.ts";
-import { saveProbe } from "../src/agents/probe.ts";
-import { ruleAI } from "../src/rules/actions.ts";
-import { saveRule, type RuleSaveInput } from "../src/rules/store.ts";
+import { saveProbe } from "../src/loops/improve/probe.ts";
+import { ruleAI } from "../src/loops/rules/actions.ts";
+import { saveRule, type RuleSaveInput } from "../src/loops/rules/store.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });

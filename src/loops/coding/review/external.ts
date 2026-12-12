@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import type { PeerReviewer } from "../../../agents/code.ts";
-import { checkBrief, FINDING_FORMAT, reviewFor } from "../../../agents/review.ts";
+import type { PeerReviewer } from "../code.ts";
+import { checkBrief, FINDING_FORMAT, reviewFor } from "./review.ts";
 import { loadRole } from "../../../agents/runner.ts";
 import { requireReviewModel } from "../../../agents/models.ts";
 import { createRun, getRun, setRunOutput } from "../../../agents/runs.ts";

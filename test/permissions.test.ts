@@ -1,9 +1,9 @@
 import { createThread } from "../src/agents/threads.ts";
-import { listRules } from "../src/rules/store.ts";
+import { listRules } from "../src/loops/rules/store.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { setVisibility } from "../src/auth/visibility.ts";
-import { ruleVisible, ruleSummary } from "../src/rules/visibility.ts";
-import { ruleInputSchema } from "../src/rules/types.ts";
+import { ruleVisible, ruleSummary } from "../src/loops/rules/visibility.ts";
+import { ruleInputSchema } from "../src/loops/rules/types.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -173,7 +173,7 @@ describe("roles and permissions", async () => {
     await fetch(base+"/api/members/"+user+"/capabilities",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({preset:"observer",overrides:[{capability:"memories.view",scope_kind:"space",scope_id:"team",effect:"deny"}]})});
     const r=createRun(app,{kind:"ask",spaceId:"team",userId:"owner",title:"记录",input:{spaces:["team"]}});
     const memory = remember(app,{spaceId:"team",kind:"fact",content:"隐藏正文"});
-    const {saveRule} = await import("../src/rules/store.ts");
+    const {saveRule} = await import("../src/loops/rules/store.ts");
     const rule = saveRule(app,{name:"示例通知",description:"处理变化",spaceId:"team",conditions:{field:"chat.id",op:"equals",value:"demo"},actions:[{type:"script",runtime:"node",code:"// 隐藏脚本"}]},"user","owner");
     const ctrl=new AbortController();
     const reader=(await as(user,"/api/events?run="+r.id,{signal:ctrl.signal})).body!.getReader();

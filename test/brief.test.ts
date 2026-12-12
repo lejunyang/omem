@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { briefParts, briefProblem, checkBrief } from "../src/agents/brief.ts";
+import { briefParts, briefProblem, checkBrief } from "../src/loops/supervise/brief.ts";
 
 const wall = "已定位需要在后端服务处理，本仓库没有对应的修复位置。" + "新的请求日志里带了完整字段，但实际命中的是另一套环境的服务，收到的包里没有这个字段，返回了空输入的错误。".repeat(8);
 

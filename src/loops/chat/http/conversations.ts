@@ -26,7 +26,7 @@ export function registerConversationRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     const runId = z.string().trim().min(1).max(80).optional();
     const range = q(z.object({ runId, from: runId, to: runId }).strict(), req.body ?? {});
-    const { startConversationReview } = await import("../../../agents/conversation-review.ts");
+    const { startConversationReview } = await import("../conversation-review.ts");
     return { conversationId: startConversationReview(app, who(req), id, range).id };
   });
   server.delete("/api/conversations/:id", async (req) => {

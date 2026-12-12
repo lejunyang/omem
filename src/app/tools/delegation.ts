@@ -13,7 +13,7 @@ import { type AgentWork, openWorkTopic, refreshWork, workInConversation, createA
 import { replyAnchor } from "../../agents/home.ts";
 import { groupPick, policyScope } from "../../agents/ai-policy.ts";
 import { canReadRun, canAccessRun } from "../../auth/permissions.ts";
-import { longTaskForRun } from "../../agents/supervisor-code.ts";
+import { longTaskForRun } from "../../loops/supervise/supervisor-code.ts";
 import { def } from "../../kernel/tools/registry.ts";
 import { readAgentSpec, findAgentSpec } from "../../agents/specs.ts";
 import { dispatchBoard, readBoard, reviewBoard, cancelBoard } from "../../context/work/work-board.ts";
@@ -240,7 +240,7 @@ export function registerDelegationTools() {
     schema: z.object({ work_id: z.string().min(1).optional(), run_id: z.string().min(1).optional(), item_id: z.string().min(1).optional() })
       .refine(a => [a.work_id,a.run_id,a.item_id].filter(Boolean).length === 1, "指定一个 work_id、run_id 或 item_id"),
     handler: async (ctx, a) => {
-      const { boardForReader, itemProgress, runProgress, progressText } = await import("../../agents/progress.ts");
+      const { boardForReader, itemProgress, runProgress, progressText } = await import("../../loops/chat/progress.ts");
       const reader = { user: ctx.userId ?? OWNER, spaces: ctx.spaces };
       const root = a.work_id ?? a.run_id;
       if (ctx.role === "front-desk" && root && reader.user !== OWNER && runUser(ctx.app, root) !== reader.user) throw new HttpError(404, "找不到运行");
@@ -249,7 +249,7 @@ export function registerDelegationTools() {
         return JSON.stringify(boardForReader(ctx.app, a.work_id, reader));
       }
       if (ctx.role === "front-desk" && a.run_id) {
-        const { seesProgress, workTreeText } = await import("../../agents/live-progress.ts");
+        const { seesProgress, workTreeText } = await import("../../loops/chat/live-progress.ts");
         if (seesProgress(ctx.app, a.run_id, reader)) return workTreeText(ctx.app, a.run_id, reader) || "没有可见的进度";
       }
       return progressText(a.item_id ? itemProgress(ctx.app, a.item_id, reader) : runProgress(ctx.app, a.run_id!, reader));
@@ -264,7 +264,7 @@ export function registerDelegationTools() {
       if (a.decisions.some(d => d.decision === "redo")) await autoTurnGuard(ctx, work);
       const { selectDevice } = await import("../../context/work/work-device.ts");
       const board = ctx.role === "supervisor"
-        ? (await import("../../agents/progress.ts")).boardForReader(ctx.app, a.work_id, { user: ctx.userId ?? OWNER, spaces: ctx.spaces })
+        ? (await import("../../loops/chat/progress.ts")).boardForReader(ctx.app, a.work_id, { user: ctx.userId ?? OWNER, spaces: ctx.spaces })
         : readBoard(ctx.app, a.work_id);
       if (a.decisions.some(d => !board.tasks.some(t => t.id === d.task))) throw new HttpError(404, "找不到本板的块");
       const decisions = await Promise.all(a.decisions.map(async d => {
@@ -320,7 +320,7 @@ export function registerDelegationTools() {
       const conversationId = origin ? (JSON.parse(origin.input) as { conversationId?: string }).conversationId : undefined;
       if (!conversationId) throw new HttpError(400, "只能在一个会话里交办 Agent");
       if (ctx.role === "supervisor" && ctx.runId) {
-        const { checkSupervisorBasis } = await import("../../agents/supervisor-code.ts");
+        const { checkSupervisorBasis } = await import("../../loops/supervise/supervisor-code.ts");
         checkSupervisorBasis(ctx.app, ctx.runId, ctx.runId, a.basis);
         const { queueSupervisedAgent } = await import("../../context/work/agent-work.ts");
         const id = queueSupervisedAgent(ctx.app, ctx.runId, { agent: spec.name, task: a.task + "\n\n跟进依据：" + a.basis, execution, assistantScope, extraTools });
@@ -387,7 +387,7 @@ ${r.answer}${r.missed.length ? `
       if (spec.name === ctx.spec) throw new HttpError(400, "不能请教自己");
       // From another device the answer can take longer than a forwarded request waits: queue it like run_agent.
       if (ctx.peer) return peerDispatch(ctx, spec, a.question, execution);
-      const { consultAgent } = await import("../../agents/consult.ts");
+      const { consultAgent } = await import("../../loops/coding/consult.ts");
       return consultAgent(ctx.app, { spec, execution, question: a.question, askedBy: ctx.spec ?? "主助手", parentRunId: ctx.runId, spaceId: spec.space ?? ctx.spaceId, userId: ctx.userId });
     },
   });

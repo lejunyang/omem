@@ -10,7 +10,7 @@ import { memberLoginGroupPick } from "./execution.ts";
 import { groupPick } from "./ai-policy.ts";
 import { backendAvailable } from "./availability.ts";
 import { acpCatalog, installHint } from "./catalog.ts";
-import { userProbe } from "./probe.ts";
+import { userProbe } from "../loops/improve/probe.ts";
 
 export type AiPick = { profile: string; model?: string; effort?: string };
 export type AiSpec = {

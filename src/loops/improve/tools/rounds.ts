@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { improveText, startImprove, roundImprove, improveGoal, improveDelegation, improvementOf, improveRounds } from "../../../agents/improve.ts";
+import { improveText, startImprove, roundImprove, improveGoal, improveDelegation, improvementOf, improveRounds } from "../improve.ts";
 
 export function registerImprovementTools() {
   def({

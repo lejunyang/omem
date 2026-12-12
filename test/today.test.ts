@@ -14,11 +14,11 @@ import { decideNext, nextOf, submitLineState } from "../src/context/items/work/l
 import { setParent } from "../src/context/items/parent.ts";
 import { getItem, upsertItem } from "../src/context/items/store.ts";
 import { attachBrief, buildToday, morningDue, sendToday, TODAY_MAX, todayDue } from "../src/context/items/today.ts";
-import { teachQuestion } from "../src/situations/teaching.ts";
+import { teachQuestion } from "../src/loops/situations/teaching.ts";
 import { createProposal, expireProposals } from "../src/agents/proposals.ts";
 import * as runner from "../src/agents/runner.ts";
 import { __testHandlers } from "../src/agents/runs.ts";
-import { weekLabel, weeklyPath } from "../src/agents/weekly-report.ts";
+import { weekLabel, weeklyPath } from "../src/loops/supervise/weekly-report.ts";
 import { defineMetric, getMetric } from "../src/context/metrics/metrics.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
 import { testApp } from "./helpers.ts";

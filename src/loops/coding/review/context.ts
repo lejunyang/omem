@@ -1,25 +1,25 @@
 import { groupItems, policyScope, policyReason } from "../../../agents/ai-policy.ts";
-import { lessonsText } from "../../../agents/code-lessons.ts";
+import { lessonsText } from "../code-lessons.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { one } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import type { CodeChain } from "../../../agents/code-chain.ts";
-import { codeDiffView, ignoredText, isBranchReview, worktreesOf, type Check, type CodeInput, type IgnoredFiles, type PeerReviewer } from "../../../agents/code.ts";
-import { checkCommandOf } from "../../../agents/code.ts";
-import { namedReviewAI, reviewChecks, reviewFor, type ChangePoint, type LeadResult, type ReviewPlan, checkLabel, coderAI } from "../../../agents/review.ts";
+import type { CodeChain } from "../tasks/code-chain.ts";
+import { codeDiffView, ignoredText, isBranchReview, worktreesOf, type Check, type CodeInput, type IgnoredFiles, type PeerReviewer } from "../code.ts";
+import { checkCommandOf } from "../code.ts";
+import { namedReviewAI, reviewChecks, reviewFor, type ChangePoint, type LeadResult, type ReviewPlan, checkLabel, coderAI } from "./review.ts";
 import { runRole, resolveRunProfile, type Actor } from "../../../agents/runner.ts";
 import { reviewProfileAllowed } from "../../../agents/models.ts";
 import { backendEligibilityReason, workRepos } from "../../../agents/backend-eligibility.ts";
 import { reviewerFor } from "../../../agents/families.ts";
-import { cachedProbe, effortsFor } from "../../../agents/probe.ts";
+import { cachedProbe, effortsFor } from "../../improve/probe.ts";
 import { backendAvailable } from "../../../agents/availability.ts";
 import { excluded, downReason } from "../../../agents/capacity.ts";
 import { quotaAvoid } from "../../../agents/quota.ts";
 import type { Execution } from "../../../agents/execution.ts";
-import { workOwner, workRootOf } from "../../../agents/code-tasks.ts";
+import { workOwner, workRootOf } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, type Run } from "../../../agents/runs.ts";
-import { reviewWorkspace, workDirOf } from "../../../agents/workspaces.ts";
+import { reviewWorkspace, workDirOf } from "../branch/workspaces.ts";
 import { git } from "../../../core/git.ts";
 import { designDigest, designReviewText } from "../../designs/work.ts";
 
@@ -66,7 +66,7 @@ export const roundOf = (r: Run) => (r.input as { round?: number }).round ?? 1;
 export async function reviewContext(app: App, codeRunId: string, note?: string, opts: { since?: Record<string, string>; to?: Record<string, string>; dirs?: Record<string, string>; cwd?: string } = {}) {
   const run = getRun(app, codeRunId);
   const input = run.input as { task: string; reviewExecution?: import("../../../agents/execution.ts").Execution; repos?: string[]; readSpaces?: string[]; itemId?: string; contextItemId?: string; fromReview?: string; peerReviewer?: PeerReviewer };
-  const { decisionsBrief, workRuns } = await import("../../../agents/review-fix.ts");
+  const { decisionsBrief, workRuns } = await import("./review-fix.ts");
   const view = codeDiffView(app, codeRunId);
   const out = view.output as Out;
   const plan = out.reviewPlan;
@@ -117,7 +117,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   }).join("\n\n");
   const ignored = ignoredText(results);
   // The check before coding (pre-check.ts) and what the coding handed in (artifacts.ts), to check against.
-  const { preCheckOf, preCheckText } = await import("../../../agents/pre-check.ts");
+  const { preCheckOf, preCheckText } = await import("../checks/pre-check.ts");
   const checked = preCheckOf(app, root);
   const art = await import("../../../agents/artifacts.ts");
   const shots = branchReview ? [] : await art.listArtifacts(app, run.id);
@@ -127,7 +127,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   // The design the work goes by (designs/work.ts): findings name the decision they are about.
   const designText = designReviewText(app, root);
   // A re-review of a branch (rereview.ts): what changed since, what the earlier reviews left open.
-  const rereview = branchReview ? (await import("../../../agents/rereview.ts")).rereviewText(app, run.id, worktrees.map((w) => ({ space: w.space, path: workDirOf(w), tip: w.tip }))) : "";
+  const rereview = branchReview ? (await import("./rereview.ts")).rereviewText(app, run.id, worktrees.map((w) => ({ space: w.space, path: workDirOf(w), tip: w.tip }))) : "";
   const brief = [
     `## ${branchReview ? "需求与评审要求" : "原始需求"}\n\n${originalTask}`,
     input.task && input.task !== originalTask ? `## 本轮任务\n\n${input.task}` : "",
@@ -244,7 +244,7 @@ async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitCon
  * earlier review that has none, or (`revise`) reworking the points it has by the owner's note.
  */
 export async function requestSplit(app: App, runId: string, opts: { note?: string; revise?: boolean; userId: string; execution?: Execution }) {
-  const { workRuns } = await import("../../../agents/review-fix.ts");
+  const { workRuns } = await import("./review-fix.ts");
   const last = getRun(app, workRuns(app, runId).at(-1)!);
   if (last.kind !== "code" || !last.output.reviewPlan) throw new HttpError(400, "只有评审过的交办或分支评审能拆分需求");
   const revise = !!opts.revise && currentPoints(app, last).length > 0;

@@ -2,7 +2,7 @@ import { cancelBrowserRun } from "../remote/browser-bridge.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "../context/work/work-board.ts";
 import { releaseRun } from "./capacity.ts";
 import { withBot } from "../core/bot-context.ts";
-import { finishCodeAssistantTurn, trySettleCodeChain } from "./code-chain.ts";
+import { finishCodeAssistantTurn, trySettleCodeChain } from "../loops/coding/tasks/code-chain.ts";
 import { timed } from "../core/loop-monitor.ts";
 import { backupOnly } from "../core/node-mode.ts";
 import { recordRunStart } from "./run-scope.ts";
@@ -12,8 +12,8 @@ import { all, one, run, tx, withinTx } from "../core/db.ts";
 import { json, newId, now, localStamp } from "../core/util.ts";
 import { scopeFor, userName } from "../core/users.ts";
 import { triggerFor, type RunTrigger } from "../core/run-trigger.ts";
-import { offerReviewPublish } from "./review-sync.ts";
-import { emitOmem, runOutputFacts } from "../rules/omem-events.ts";
+import { offerReviewPublish } from "../loops/coding/review/review-sync.ts";
+import { emitOmem, runOutputFacts } from "../loops/rules/omem-events.ts";
 import { beginSearchLog, finishSearchLog } from "../context/search/search-log.ts";
 import { searchRun } from "../context/search/trace.ts";
 import { ANSWER_PRIORITY, setDefaultAiPriority } from "../core/ai-rate-limit.ts";
@@ -333,8 +333,8 @@ export function queueReason(app: App, r: Run): string | null {
   if (r.status !== "queued") return null;
   const row = one<Row>(app.db, "select * from runs where id = ?", r.id);
   if (!row) return null;
-  const end = r.kind === "wake" ? (r.input as import("./wakes.ts").WakeInput).onRunEnd : undefined;
-  if (end && end.expiresAt > now() && one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", end.runId)) return (r.input as import("./wakes.ts").WakeInput).childReport ? `等交办它的那一轮 ${end.runId} 结束` : `等编码轮次 ${end.runId} 结束`;
+  const end = r.kind === "wake" ? (r.input as import("../loops/supervise/wakes.ts").WakeInput).onRunEnd : undefined;
+  if (end && end.expiresAt > now() && one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", end.runId)) return (r.input as import("../loops/supervise/wakes.ts").WakeInput).childReport ? `等交办它的那一轮 ${end.runId} 结束` : `等编码轮次 ${end.runId} 结束`;
   const login = r.input.aiLoginWait as import("./credential-wait.ts").AiLoginWait | undefined;
   if (login && !login.ready && row.not_before && row.not_before > now()) return "等待成员登录 " + login.name;
   // A coding round put back for a spent quota (code-stops.ts quotaPlan).
@@ -506,7 +506,7 @@ function kick(app: App) {
         const quiet = status === "done" && out && (out as { quiet?: boolean }).quiet === true && (!INTERACTIVE.has(r.kind) || r.input.wake === true || !!r.input.mention || r.kind === "ask") ? 1 : 0;
         run(app.db, "update runs set status=?, quiet=?, finished_at=? where id=?", status, quiet, now(), r.id);
         if (status === "done" && one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.stayQuietState') = 'unresolved'", r.id)) {
-          void import("./quiet-followup.ts").then(({ checkQuietFollowup }) => checkQuietFollowup(app, r.id))
+          void import("../loops/chat/quiet-followup.ts").then(({ checkQuietFollowup }) => checkQuietFollowup(app, r.id))
             .catch((e) => console.warn(`[omem] 检查未恢复问题的后续失败：${(e as Error).message}`));
         }
         if (r.kind === "code") trySettleCodeChain(app, r.id);
@@ -555,7 +555,7 @@ function kick(app: App) {
         catch (e) { console.warn(`[omem] 编码交办接手轮收尾失败：${(e as Error).message}`); }
         // A confirm card held back while the assistant was still at the work (code-confirm-hold.ts) goes out now, if it still waits.
         if (r.kind === "ask" || r.kind === "wake" || r.kind === "code" || r.kind === "review")
-          void import("./code-confirm-hold.ts").then((m) => m.releaseHeldConfirms(app)).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
+          void import("../loops/coding/code-confirm-hold.ts").then((m) => m.releaseHeldConfirms(app)).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
         kick(app);
         // Answers that came in while it worked go to its conversation; its suggested next steps are shown.
         import("./asks.ts")

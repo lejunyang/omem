@@ -6,7 +6,7 @@ import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
 import { createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { accountHome } from "../src/agents/accounts.ts";
 import { commandGateDir } from "../src/agents/command-gate.ts";
-import { cancelPluginChangeAsks, decisiveExcerpt, deleteExample, learn, learnOwnerFallback, learnedExamples, linkPrefix, normalizeOutput, rememberReport } from "../src/agents/command-learning.ts";
+import { cancelPluginChangeAsks, decisiveExcerpt, deleteExample, learn, learnOwnerFallback, learnedExamples, linkPrefix, normalizeOutput, rememberReport } from "../src/loops/improve/command-learning.ts";
 import { knownAccess } from "../src/agents/credential-access.ts";
 import { credentialOutcome } from "../src/agents/credential-outcome.ts";
 import { registerCredential, stopCredentialLogins } from "../src/agents/credentials.ts";

@@ -13,7 +13,7 @@ import { disposableChildren } from "./session-children.ts";
 import { deleteDoubaoCliSession, doubaoFeatures } from "./doubao-cli.ts";
 import { deleteDoubaoSession, doubaoAppFor, doubaoApps, doubaoSessionStatus } from "./doubao.ts";
 import type { AgentEvent, AgentRequest, SessionCleanup } from "./types.ts";
-import { MENTION_FOLLOW_MS } from "../mentions/channel.ts";
+import { MENTION_FOLLOW_MS } from "../loops/mentions/channel.ts";
 import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPolicy } from "./network-policy.ts";
 import { recordedAccount } from "./accounts.ts";
 import { accountOf } from "./sandbox.ts";

@@ -16,7 +16,7 @@ import { packPlugin } from "../src/plugins/pack.ts";
 import { savePluginSettings, settingFieldSchema } from "../src/plugins/settings.ts";
 import { installPlugin, removeInstalled } from "../src/plugins/install.ts";
 import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../src/plugins/registry.ts";
-import { deleteRule, getRule, listRules, saveRule } from "../src/rules/store.ts";
+import { deleteRule, getRule, listRules, saveRule } from "../src/loops/rules/store.ts";
 
 const ids = new Set<string>();
 const apps: ReturnType<typeof openTestApp>[] = [];

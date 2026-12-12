@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
 import { OWNER } from "../../core/users.ts";
-import { actingMember } from "../../rules/acting.ts";
+import { actingMember } from "../../loops/rules/acting.ts";
 import { runUser, getRun } from "../../agents/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { space, runThread } from "../../kernel/tools/scope.ts";
@@ -29,7 +29,7 @@ export function registerCollectEvalCaseTool() {
       if (original.spaceId) space(ctx, original.spaceId);
       let bounds: { from?: string; to?: string } = {};
       if (a.scope === "session" && original.kind === "ask" && typeof original.input.conversationId === "string") {
-        const { conversationReviewSegment } = await import("../../agents/conversation-review.ts");
+        const { conversationReviewSegment } = await import("../../loops/chat/conversation-review.ts");
         const current = runThread(ctx);
         const review = current ? findThread(ctx.app, current)?.settings.conversationReview : undefined;
         if (review?.conversationId === original.input.conversationId && review.runIds.includes(id))
@@ -38,7 +38,7 @@ export function registerCollectEvalCaseTool() {
         const turns = conversationReviewSegment(ctx.app, original.input.conversationId, { runId: id, ...bounds });
         for (const t of turns) space(ctx, t.spaceId);
       }
-      const { collectCase } = await import("../../evals/cases.ts");
+      const { collectCase } = await import("../../loops/improve/evals/cases.ts");
       const options = { by: "assistant" as const, reference: a.reference, rubric: a.rubric, tags: a.tags, scope: a.scope, ...bounds };
       const c = await collectCase(ctx.app, id, options);
       return `已收进评测集：${c.id}${c.missing.length ? `（有材料缺失：${c.missing.join("；")}）` : ""}。`;

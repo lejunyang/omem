@@ -7,7 +7,7 @@ import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId, scopeFor } from "../src/core/users.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
-import { getRule, listRules, saveRule } from "../src/rules/store.ts";
+import { getRule, listRules, saveRule } from "../src/loops/rules/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

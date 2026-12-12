@@ -3,13 +3,13 @@ import "../src/agents/jobs.ts";
 import { __testHandlers, createRun, listRuns } from "../src/agents/runs.ts";
 import * as runner from "../src/agents/runner.ts";
 import { nightlyProfileReviews, reviewTask } from "../src/context/profiles/profile-jobs.ts";
-import { ownerEdits, previousReport, scheduleWeeklyReport, weekLabel, weeklyPath } from "../src/agents/weekly-report.ts";
+import { ownerEdits, previousReport, scheduleWeeklyReport, weekLabel, weeklyPath } from "../src/loops/supervise/weekly-report.ts";
 import { DEFAULT_CONTEXT_ID, defaultContext, saveContext } from "../src/channels/listen.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
-import { recordFiring } from "../src/rules/store.ts";
+import { recordFiring } from "../src/loops/rules/store.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
 import { testApp } from "./helpers.ts";
 

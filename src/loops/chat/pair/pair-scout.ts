@@ -15,7 +15,7 @@ import { addRunEvent, createRun, getRun, registerHandler, setRunOutput, trackAbo
 import { releaseRun } from "../../../agents/capacity.ts";
 import { runRole } from "../../../agents/runner.ts";
 import { quickRoleAI } from "../../../agents/quick-role-ai.ts";
-import { quietReason } from "../../../agents/quiet.ts";
+import { quietReason } from "../quiet.ts";
 import { renderMessages, threadTurn } from "../../../agents/sessions.ts";
 import { threadMessages, type Thread, type ThreadMessage } from "../../../agents/threads.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";

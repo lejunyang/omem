@@ -26,7 +26,7 @@ export function registerAiPolicyTools() {
     schema: z.object({ profile: z.string().optional(), refresh: z.boolean().optional() }),
     handler: async (ctx, a) => {
       const { listAgentProfiles } = await import("../../agents/runner.ts");
-      const { cachedProbe, probeFor, probeProfile, saveProbe } = await import("../../agents/probe.ts");
+      const { cachedProbe, probeFor, probeProfile, saveProbe } = await import("../../loops/improve/probe.ts");
       const { accountFor, memberBackendAccountView } = await import("../../agents/accounts.ts");
       const { accountOf } = await import("../../agents/sandbox.ts");
       // A member logged in to a backend sees their own account's models and quota (agents/accounts.ts).
@@ -46,7 +46,7 @@ export function registerAiPolicyTools() {
       const choosable = new Set(choosableProfiles(ctx.app, ctx.userId).map((p) => p.id));
       const stats = recentStats(ctx.app);
       // Nightly replay's single-variable comparisons of the last 28 days (replay.ts), n < 3 left out.
-      const replayed = (await import("../../agents/replay.ts")).replayModelEvidence(ctx.app);
+      const replayed = (await import("../../loops/improve/replay.ts")).replayModelEvidence(ctx.app);
       // Load per probed model: in use / limit (0 = the owner excluded it), and the last 7 days.
       const models = (p: (typeof backends)[number]) => {
         const probe = probeFor(ctx.app, mine(p));

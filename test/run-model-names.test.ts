@@ -3,7 +3,7 @@ import { one, run } from "../src/core/db.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { modelDisplayName } from "../src/core/ai-keys.ts";
 import { aiUsageText } from "../src/agents/types.ts";
-import { loadProbedModelNames, saveProbe } from "../src/agents/probe.ts";
+import { loadProbedModelNames, saveProbe } from "../src/loops/improve/probe.ts";
 import { createRun, getRun } from "../src/agents/runs.ts";
 import { recordRunAI } from "../src/agents/runner.ts";
 import { testApp } from "./helpers.ts";

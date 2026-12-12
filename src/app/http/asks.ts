@@ -68,7 +68,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
   // redrawn in place. A coding task's card keeps its record: the restated part is the task's question.
   server.post("/api/asks/:id/question", async (req) => {
     const { getAsk, reviseAsk } = await import("../../agents/asks.ts");
-    const { checkBrief } = await import("../../agents/brief.ts");
+    const { checkBrief } = await import("../../loops/supervise/brief.ts");
     const id = (req.params as { id: string }).id;
     const a = getAsk(app, id);
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个提问");
@@ -76,7 +76,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
     checkBrief(question, "问题");
     const c = one<{ handler: string | null; workId: string | null; seq: number | null }>(app.db, "select json_extract(context, '$.handler') handler, json_extract(context, '$.workId') workId, json_extract(context, '$.seq') seq from asks where id = ?", id);
     if (c?.handler === "code-task" && c.workId && c.seq) {
-      const t = await import("../../agents/code-tasks.ts");
+      const t = await import("../../loops/coding/tasks/code-tasks.ts");
       const task = t.updateTask(app, c.workId, c.seq, { question });
       return reviseAsk(app, id, t.ownerQuestionText(app, task));
     }
@@ -103,7 +103,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
     const a = getAsk(app, id);
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个内容");
     // A change the assistant made to how it works: the full before/after, already decoded and with keys left out.
-    const change = a.handler === "behavior-change" ? (await import("../../agents/behavior-changes.ts")).behaviorChangeView(app, id) : null;
+    const change = a.handler === "behavior-change" ? (await import("../../loops/improve/behavior-changes.ts")).behaviorChangeView(app, id) : null;
     return { type: "ask", ask: { ...a, draft: draftOf(app, id), ...(a.askedBy ? { askedByName: userName(app, a.askedBy) } : {}) }, ...(change ? { change } : {}) };
   });
 

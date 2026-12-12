@@ -36,7 +36,7 @@ export function registerReviewReplyOutcomesTool() {
     handler: async (ctx, a) => {
       if (ctx.role !== "outcome-reviewer") throw new HttpError(403, "只有 outcome-reviewer 能交回扫的结论");
       if (!ctx.runId) throw new HttpError(400, "review_reply_outcomes 只在回扫回答的运行里用");
-      const { submitTasks } = await import("../../../agents/outcome-review.ts");
+      const { submitTasks } = await import("../outcome-review.ts");
       // The model under the name it answers as: an endpoint ID would not say who judged.
       const by = [ctx.agentProfile, modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || "outcome-reviewer";
       return submitTasks(ctx.app, ctx.runId, by, a.tasks);

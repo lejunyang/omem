@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { branchSpaceId, indexBranch, runOverlaySpaces, worktreeSpacesOf } from "../src/agents/worktree-index.ts";
+import { branchSpaceId, indexBranch, runOverlaySpaces, worktreeSpacesOf } from "../src/loops/coding/branch/worktree-index.ts";
 import { all, one, run as sql } from "../src/core/db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
 import { search } from "../src/context/search/search.ts";

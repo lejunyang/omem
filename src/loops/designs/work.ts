@@ -5,9 +5,9 @@ import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../agents/asks.ts";
-import { CODE_HANDOFF_DENY, reportConversation, type CodeChain } from "../../agents/code-chain.ts";
-import { listTasks, taskLabel, type CodeTask } from "../../agents/code-tasks.ts";
-import type { PreCheck } from "../../agents/pre-check.ts";
+import { CODE_HANDOFF_DENY, reportConversation, type CodeChain } from "../coding/tasks/code-chain.ts";
+import { listTasks, taskLabel, type CodeTask } from "../coding/tasks/code-tasks.ts";
+import type { PreCheck } from "../coding/checks/pre-check.ts";
 import { addRunEvent, createRun, getRun, requeueRun, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
 import { getThread } from "../../agents/threads.ts";
 import type { AskUi, UiField } from "../../agents/ui-blocks.ts";
@@ -218,8 +218,8 @@ function askOwner(app: App, root: Run, d: Design, chain: CodeChain | null, note:
 /** A follow-up cannot confirm a plan: its progress card lists the plans waiting on the owner (supervisor-report.ts). */
 function refreshFollowCard(app: App, rootId: string) {
   void (async () => {
-    const task = (await import("../../agents/supervisor-code.ts")).longTaskForRun(app, rootId);
-    if (task?.status === "active") await (await import("../../agents/supervisor-report.ts")).refreshSupervisorCard(app, task.id);
+    const task = (await import("../supervise/supervisor-code.ts")).longTaskForRun(app, rootId);
+    if (task?.status === "active") await (await import("../supervise/supervisor-report.ts")).refreshSupervisorCard(app, task.id);
   })().catch((error) => addRunEvent(app, rootId, "warning", { message: `更新跟进的进度卡失败：${String(error)}` }));
 }
 

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { recheckAnswer } from "../src/agents/awareness.ts";
+import { recheckAnswer } from "../src/loops/chat/awareness.ts";
 
 it("continues a saved answer check and returns its completed answer on another restart", async () => {
   const first = testApp();

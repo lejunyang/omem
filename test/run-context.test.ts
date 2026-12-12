@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { patrolMaterial } from "../src/agents/heartbeat-material.ts";
+import { patrolMaterial } from "../src/loops/supervise/heartbeat-material.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { setVisibility } from "../src/auth/visibility.ts";
 import { run } from "../src/core/db.ts";
@@ -9,7 +9,7 @@ import { addMaterials } from "../src/context/items/work/materials.ts";
 import { itemRunContext } from "../src/context/items/item-role.ts";
 import { setParent } from "../src/context/items/parent.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { lookContext } from "../src/rules/first-look.ts";
+import { lookContext } from "../src/loops/rules/listen/first-look.ts";
 import { chatsOfSources, peopleChatsContext, readerFor, subjectsOfItems } from "../src/context/sources/run-context.ts";
 import { noteIngestRead, upsertSource } from "../src/context/sources/store.ts";
 import { writePage } from "../src/context/wiki/store.ts";

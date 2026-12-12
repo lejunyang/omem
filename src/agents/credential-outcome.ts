@@ -7,7 +7,7 @@ import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
 import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "./command-record.ts";
-import { commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "./command-learning.ts";
+import { commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../loops/improve/command-learning.ts";
 import type { CommandOutcomeCall } from "../../packages/plugin-sdk/credential.ts";
 import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
 import { reportTrouble, undeclaredDenial } from "./run-trouble.ts";

@@ -4,7 +4,7 @@ import { addRunEvent, createRun, flushRunText } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { recordCommand, recordTool } from "../src/evals/tape.ts";
+import { recordCommand, recordTool } from "../src/loops/improve/evals/tape.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

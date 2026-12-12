@@ -61,7 +61,7 @@ export function registerWriteFileTool() {
       }
       const runRule = ctx.runId ? (getRun(ctx.app, ctx.runId).input as { rule?: { id: string } }).rule?.id : undefined;
       const rule = a.rule ?? runRule;
-      if (a.rule) (await import("../../../rules/store.ts")).getRule(ctx.app, a.rule);
+      if (a.rule) (await import("../store.ts")).getRule(ctx.app, a.rule);
       const r = writeWorkFile(ctx.app, { spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, expires: a.expires === undefined ? undefined : a.expires, links: { item: a.item, rule }, runId: ctx.runId, process: a.process });
       const eventItem = r.created ? a.item ?? (ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined) : undefined;
       if (eventItem) (await import("../../../context/items/store.ts")).addItemEvent(ctx.app, eventItem, "note", `工作文件 ${r.uri}`, ctx.actor, [`src:${r.id}`], ctx.runId ?? undefined);

@@ -5,7 +5,7 @@ import { runImages } from "../../agents/artifacts.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { addItemEvent, getItem } from "../../context/items/store.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
-import { emitOmem } from "../../rules/omem-events.ts";
+import { emitOmem } from "../rules/omem-events.ts";
 import type { FlowDefinition } from "./definitions.ts";
 import type { Execution } from "../../agents/execution.ts";
 import { withdrawReconcileAsks } from "./reconcile.ts";

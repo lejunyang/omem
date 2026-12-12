@@ -1,5 +1,5 @@
 import "../../../src/agents/jobs.ts";
-import { trySettleCodeChain } from "../../../src/agents/code-chain.ts";
+import { trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../../../src/agents/runs.ts";
 import { run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";

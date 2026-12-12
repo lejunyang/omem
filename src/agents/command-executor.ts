@@ -30,7 +30,7 @@ import { stop } from "./spawn.ts";
 import { onToolTokenRevoked, toolContextForToken } from "./tools.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { larkCliInstallation } from "../channels/lark-cli-path.ts";
-import { actingAs } from "../rules/acting.ts";
+import { actingAs } from "../loops/rules/acting.ts";
 import { credentialMaskPlan, EXECUTOR_SCRATCH, privateTmpEnv, runDirectoryMountPlan, workspaceMountPlan } from "./mount-plan.ts";
 
 export type CommandSandbox = { profile: AgentProfile; workspace: WorkspaceMounts; own?: OwnSandbox };

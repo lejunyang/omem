@@ -12,7 +12,7 @@ import { callTool } from "../src/agents/tools.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
 import { resolveTurn } from "../src/agents/turn-context.ts";
-import { awarenessNote } from "../src/agents/awareness.ts";
+import { awarenessNote } from "../src/loops/chat/awareness.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

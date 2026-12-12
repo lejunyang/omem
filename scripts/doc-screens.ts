@@ -32,7 +32,7 @@ import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/plu
 import { registerFormats } from "../src/plugins/formats.ts";
 import type { PluginManifest } from "../src/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
-import { recordReview } from "../src/agents/review.ts";
+import { recordReview } from "../src/loops/coding/review/review.ts";
 import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
 import { pairingLine } from "../src/loops/chat/pair/pair-labels.ts";
 import { App } from "../src/core/app.ts";
@@ -63,8 +63,8 @@ import { recordTests } from "../src/context/items/work/req-tests.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
-import { recordFiring, saveRule } from "../src/rules/store.ts";
-import { saveProbe } from "../src/rules/probes.ts";
+import { recordFiring, saveRule } from "../src/loops/rules/store.ts";
+import { saveProbe } from "../src/loops/rules/probes/probes.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
@@ -1047,7 +1047,7 @@ for (const [i, d] of delivery.stages.entries()) {
 // whose decisions name feature points under two requirements of the same name.
 let longWork = "";
 {
-  const { addTask, updateTask } = await import("../src/agents/code-tasks.ts");
+  const { addTask, updateTask } = await import("../src/loops/coding/tasks/code-tasks.ts");
   const { artifactInbox, collectInbox } = await import("../src/agents/artifacts.ts");
   const { crc32, deflateSync } = await import("node:zlib");
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -1995,7 +1995,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
 // the flow's stage: a board still running, a delegation waiting for the owner to accept it (T2 done on the
 // second try), a review passed in its second round.
 {
-  const { addTask, takeTasks, updateTask } = await import("../src/agents/code-tasks.ts");
+  const { addTask, takeTasks, updateTask } = await import("../src/loops/coding/tasks/code-tasks.ts");
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const codex = (effort: string) => JSON.stringify({ profile: "codex", model: "gpt-6.2-sol", effort });
   run(app.db, "update runs set input=json_set(input,'$.itemId',?) where id=?", flowItem.id, boardAsk.id);
@@ -2323,8 +2323,8 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
 let evolutionCompare = "";
 {
   const { applyReviewSkill, createProposal } = await import("../src/agents/proposals.ts");
-  const { beforeBehavior, noteBehavior } = await import("../src/agents/behavior-changes.ts");
-  const { actOnEvolution } = await import("../src/agents/evolution.ts");
+  const { beforeBehavior, noteBehavior } = await import("../src/loops/improve/behavior-changes.ts");
+  const { actOnEvolution } = await import("../src/loops/improve/evolution.ts");
   const { saveSkill } = await import("../src/agents/specs.ts");
   const { addIgnoreRule } = await import("../src/core/notify-lessons.ts");
   const actor = (kind: "profile-review" | "ask", title: string, input: Record<string, unknown> = {}) => ({ app, runId: createRun(app, { kind, spaceId: "personal", title, input }).id, actor: "agent" as const });
@@ -2343,7 +2343,7 @@ let evolutionCompare = "";
   ago(first, 3);
   // 接着改: the owner opened a conversation from that entry; what was changed there is an entry of its own that names it.
   {
-    const { reviseTopic } = await import("../src/agents/evolution.ts");
+    const { reviseTopic } = await import("../src/loops/improve/evolution.ts");
     const talk = createThread(app, { spaceId: "personal", channel: "web", title: "接着改周报的写法" });
     addMessage(app, talk.id, "user", "接着改技能「weekly-report」（3 天前对话里的助手改的那次）：\n\n结论控制在三句以内，最后加一段下周计划。", null, { evolution: { id: `change:${first}`, ...reviseTopic(app, `change:${first}`) } });
     const follow = actor("ask", "和助手的对话", { conversationId: talk.id });
@@ -2396,9 +2396,9 @@ let evolutionCompare = "";
 // evaluation of them under two configurations, as its results would be stored (no agent runs here).
 let demoEval = "";
 {
-  const { recordCommand, recordTool } = await import("../src/evals/tape.ts");
-  const { collectCase } = await import("../src/evals/cases.ts");
-  const { summarize } = await import("../src/evals/run.ts");
+  const { recordCommand, recordTool } = await import("../src/loops/improve/evals/tape.ts");
+  const { collectCase } = await import("../src/loops/improve/evals/cases.ts");
+  const { summarize } = await import("../src/loops/improve/evals/run.ts");
   const asked = (question: string, answer: string, calls: (runId: string) => void, said?: string) => {
     // A conversation of its own: what the owner says next in it is read as the reaction to this answer.
     const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" }).id;
@@ -2466,7 +2466,7 @@ let demoEval = "";
 // the rules name, three categories with rules (one from a sentence the owner said), a role whose own
 // default the rule leaves out, a week of picks per category and the route decisions' outcomes.
 {
-  const { saveProbe } = await import("../src/agents/probe.ts");
+  const { saveProbe } = await import("../src/loops/improve/probe.ts");
   const { saveConfig } = await import("../src/core/config.ts");
   const at = new Date().toISOString();
   const daysAgo = (d: number, h = 0) => new Date(Date.now() - (d * 24 + h) * 3600_000).toISOString();

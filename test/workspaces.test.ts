@@ -3,12 +3,12 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { branchWorktree, settleRound } from "../src/agents/code-branch.ts";
-import { codeFolders, codeRunsAt, discardCodeRun, runCodeTask, worktreesOf } from "../src/agents/code.ts";
-import { queueStandaloneFix } from "../src/agents/review-fix.ts";
+import { branchWorktree, settleRound } from "../src/loops/coding/branch/code-branch.ts";
+import { codeFolders, codeRunsAt, discardCodeRun, runCodeTask, worktreesOf } from "../src/loops/coding/code.ts";
+import { queueStandaloneFix } from "../src/loops/coding/review/review-fix.ts";
 import { ideUrl } from "../web/src/modules/coding/lib/ide.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { leaseWorkspace, listWorkspaces, managedSlot, MAX_POOL, releaseWorkspace, setupCommandFor, setupDone, setupKey, workDirOf } from "../src/agents/workspaces.ts";
+import { leaseWorkspace, listWorkspaces, managedSlot, MAX_POOL, releaseWorkspace, setupCommandFor, setupDone, setupKey, workDirOf } from "../src/loops/coding/branch/workspaces.ts";
 import { run as sql } from "../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";

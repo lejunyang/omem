@@ -9,8 +9,8 @@ import { describeStage, parseFlow } from "../../../src/loops/flows/definitions.t
 import { createRun, getRun, __testHandlers } from "../../../src/agents/runs.ts";
 import { saveAgentSpec } from "../../../src/agents/specs.ts";
 import * as runner from "../../../src/agents/runner.ts";
-import { namedReviewAI } from "../../../src/agents/review.ts";
-import { itemProgress } from "../../../src/agents/progress.ts";
+import { namedReviewAI } from "../../../src/loops/coding/review/review.ts";
+import { itemProgress } from "../../../src/loops/chat/progress.ts";
 import { eligibleFixes, fixModelStage } from "../../../src/loops/studies/fixes.ts";
 import { findings, trials, recordFinding } from "../../../src/loops/studies/store.ts";
 import { studyView, readLedger, reportTrial } from "../../../src/loops/studies/service.ts";

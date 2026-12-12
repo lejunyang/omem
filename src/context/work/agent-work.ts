@@ -1,10 +1,10 @@
 import type { Execution } from "../../agents/execution.ts";
 import type { App } from "../../core/app.ts";
-import { followAgentWork } from "../../agents/code-auto-follow.ts";
-import { autoFollowFor } from "../../agents/auto-follow.ts";
-import { getLongTask } from "../../agents/long-tasks.ts";
-import { wakeSupervisor } from "../../agents/supervisor.ts";
-import { longTaskForRun, workBudgetStop } from "../../agents/supervisor-code.ts";
+import { followAgentWork } from "../../loops/coding/code-auto-follow.ts";
+import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
+import { getLongTask } from "../../loops/supervise/long-tasks.ts";
+import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
+import { longTaskForRun, workBudgetStop } from "../../loops/supervise/supervisor-code.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
 import { addMessage, createThread, getThread } from "../../agents/threads.ts";

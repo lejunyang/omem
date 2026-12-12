@@ -5,7 +5,7 @@ import { findThread, updateThread } from "../agents/threads.ts";
 import { releaseThreadSession } from "../agents/sessions.ts";
 import { resolveModelOption } from "../agents/models.ts";
 import { buildCard, type CardSpec } from "./lark-send.ts";
-import { effortsFor, type ProbeInfo } from "../agents/probe.ts";
+import { effortsFor, type ProbeInfo } from "../loops/improve/probe.ts";
 
 /**
  * The /model card: pick backend, model and effort for this Feishu chat/topic

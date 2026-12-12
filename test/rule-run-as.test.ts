@@ -12,8 +12,8 @@ import { createThread } from "../src/agents/threads.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
-import { actingAs, consented, decideRunAs, endActing, reaskRunAs, runAsOf, switchIdentity } from "../src/rules/run-as.ts";
-import { deleteRule, getRule, saveRule } from "../src/rules/store.ts";
+import { actingAs, consented, decideRunAs, endActing, reaskRunAs, runAsOf, switchIdentity } from "../src/loops/rules/run-as.ts";
+import { deleteRule, getRule, saveRule } from "../src/loops/rules/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

@@ -1,16 +1,16 @@
-import { createWorkerAsk } from "../../../agents/supervisor-code.ts";
+import { createWorkerAsk } from "../../supervise/supervisor-code.ts";
 import type { ViewComponent } from "../../../agents/ui-blocks.ts";
 import type { App } from "../../../core/app.ts";
 import { notify } from "../../../core/notify.ts";
 import { one } from "../../../core/db.ts";
 import { truncate } from "../../../core/util.ts";
 import { createAsk, setAskResult, type Ask } from "../../../agents/asks.ts";
-import { type CodeChain, reportConversation } from "../../../agents/code-chain.ts";
-import { isBranchReview } from "../../../agents/code.ts";
-import { reviewChecks, reviewTiers, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "../../../agents/review.ts";
-import { roundText, workTitle } from "../../../agents/code-tasks.ts";
+import { type CodeChain, reportConversation } from "../tasks/code-chain.ts";
+import { isBranchReview } from "../code.ts";
+import { reviewChecks, reviewTiers, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
+import { roundText, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, setRunOutput, type Run } from "../../../agents/runs.ts";
-import { reviewCardLinks } from "../../../agents/review-card.ts";
+import { reviewCardLinks } from "./review-card.ts";
 import { type Out, roundOf, currentPoints, designDigestOf } from "./context.ts";
 
 // ---- asking the owner ---------------------------------------------------------------------------
@@ -279,12 +279,12 @@ export async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string;
   };
   try {
     if (picked === FIX || (!picked && extra)) {
-      const { startFix } = await import("../../../agents/review-fix.ts");
+      const { startFix } = await import("./review-fix.ts");
       const next = await startFix(app, run.id, { findingIds: fixCandidates(app, run.id, roundOf(run)).map((f) => f.id), text: extra || undefined }, ask.userId);
       setAskResult(app, ask.id, `已开始修改（${roundText(next) || "新的一轮"}），改完会检查、评审，再告诉你。`);
     } else if (picked === APPLY || picked === CONFIRM) {
-      const { applyCodeRun, requestCodeSync } = await import("../../../agents/code.ts");
-      const behind = picked === CONFIRM ? (await import("../../../agents/code-branch.ts")).behindLanding(app, run.id) : [];
+      const { applyCodeRun, requestCodeSync } = await import("../code.ts");
+      const behind = picked === CONFIRM ? (await import("../branch/code-branch.ts")).behindLanding(app, run.id) : [];
       if (behind.length) {
         for (const b of behind) await requestCodeSync(app, run.id, { space: b.space, onto: b.onto, mode: "merge" }, ask.userId);
         const again = getRun(app, String(run.input.continueFrom ?? run.id)).input.taskMode ? "没冲突、检查通过会再发一张确认卡，到时再点确认。" : "同步完了在交办页上再确认。";
@@ -301,7 +301,7 @@ export async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string;
         await checkGitSignalsAfterPush(app).catch((err) => console.warn("[omem] 推送成功后检查流程信号失败", err));
       }
     } else if (picked === DISCARD) {
-      const { discardCodeRun } = await import("../../../agents/code.ts");
+      const { discardCodeRun } = await import("../code.ts");
       discardCodeRun(app, run.id);
       setAskResult(app, ask.id, "已丢弃，工作区已归还。");
     }

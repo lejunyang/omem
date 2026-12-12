@@ -7,7 +7,7 @@ import { getRun } from "../../../agents/runs.ts";
 import { scopeFor, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { canAccessRun } from "../../../auth/permissions.ts";
-import { say } from "../../../agents/say.ts";
+import { say } from "../say.ts";
 
 export function registerChatTurnTools() {
   def({
@@ -67,7 +67,7 @@ export function registerChatTurnTools() {
     description: "把和手头工作有关的消息交给工作轮。多个工作轮时填快照的 run_id。只转交一次。",
     schema: z.object({ run_id: z.string().optional() }),
     handler: async (ctx, a) => {
-      const { frontToolRun, passToTurn } = await import("../../../agents/front-desk.ts");
+      const { frontToolRun, passToTurn } = await import("../front-desk.ts");
       return passToTurn(ctx.app, frontToolRun(ctx), a.run_id);
     },
   });
@@ -77,7 +77,7 @@ export function registerChatTurnTools() {
     description: "只在明确要求停止时用。多个工作轮时填快照的 run_id。只停该轮，不停已派出的任务。",
     schema: z.object({ reason: z.string().trim().min(1).max(300), run_id: z.string().optional() }),
     handler: async (ctx, a) => {
-      const { frontToolRun, stopWorkingTurn } = await import("../../../agents/front-desk.ts");
+      const { frontToolRun, stopWorkingTurn } = await import("../front-desk.ts");
       return stopWorkingTurn(ctx.app, frontToolRun(ctx), a.reason, a.run_id);
     },
   });
@@ -87,8 +87,8 @@ export function registerChatTurnTools() {
     description: "另一件事而且不能当场答：用一句标题另开会话（飞书另开话题）并行做。成功后宿主会发指路消息，直接结束。",
     schema: z.object({ title: z.string().trim().min(1).max(100) }),
     handler: async (ctx, a) => {
-      const { frontToolRun } = await import("../../../agents/front-desk.ts");
-      return (await import("../../../agents/front-separate.ts")).startSeparate(ctx.app, frontToolRun(ctx), a.title);
+      const { frontToolRun } = await import("../front-desk.ts");
+      return (await import("../front-separate.ts")).startSeparate(ctx.app, frontToolRun(ctx), a.title);
     },
   });
 
@@ -97,7 +97,7 @@ export function registerChatTurnTools() {
     description: "本人在这条消息里要这一轮用自己的权限或登录（工作轮在替同事回答，或是成员自己的一轮）：替同事回答的，放行之后的命令并批准等着的卡片；成员的，之后的只读命令直接用本人的登录。只在本人明说时用；多个工作轮时填快照的 run_id。",
     schema: z.object({ run_id: z.string().optional() }),
     handler: async (ctx, a) => {
-      const { frontToolRun, useOwnerLogin } = await import("../../../agents/front-desk.ts");
+      const { frontToolRun, useOwnerLogin } = await import("../front-desk.ts");
       return useOwnerLogin(ctx.app, frontToolRun(ctx), a.run_id);
     },
   });
@@ -107,7 +107,7 @@ export function registerChatTurnTools() {
     description: "这条消息和规则无关，且本会话没有对话轮在运行：让主助手在这里答。转交后直接结束。",
     schema: z.object({}),
     handler: async (ctx) => {
-      const { frontToolRun, handToAssistant } = await import("../../../agents/front-desk.ts");
+      const { frontToolRun, handToAssistant } = await import("../front-desk.ts");
       return handToAssistant(ctx.app, frontToolRun(ctx));
     },
   });
@@ -123,7 +123,7 @@ export function registerChatTurnTools() {
       const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
       if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人这边的运行能改判回复的结果");
-      const { REPLY_LABELS, reviseReply } = await import("../../../agents/reply-outcomes.ts");
+      const { REPLY_LABELS, reviseReply } = await import("../reply-outcomes.ts");
       const o = reviseReply(ctx.app, a.run_id, a.label, ctx.actor === "user" ? "本人" : ctx.agentProfile ?? "Agent", a.why);
       return `已改判：${REPLY_LABELS[o.label!]}${o.first ? `（原先标的是 ${REPLY_LABELS[o.first.label]}）` : ""}`;
     },
@@ -142,7 +142,7 @@ export function registerTakeOverRunTool() {
       const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
       if ((r.spaceId && ctx.writable && !ctx.writable.includes(r.spaceId)) || !canAccessRun(ctx.app, ctx.userId ?? OWNER, r.id, "runs.operate")) throw new HttpError(403, "不能操作这个运行");
-      const { takeOverRun } = await import("../../../agents/awareness.ts");
+      const { takeOverRun } = await import("../awareness.ts");
       return takeOverRun(ctx.app, { runId: ctx.runId, userId: ctx.userId }, a.run_id);
     },
   });

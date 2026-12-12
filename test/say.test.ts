@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { flushRecoveredReplies, receive, registerThreadSender, retryChannelReply } from "../src/agents/inbox.ts";
 import { getRun, runEvents, setRunOutput, waitForRun } from "../src/agents/runs.ts";
-import { injectSayNudge, SAY_AGAIN_MS, SAY_FIRST_MS, sayNudgeDue } from "../src/agents/say.ts";
+import { injectSayNudge, SAY_AGAIN_MS, SAY_FIRST_MS, sayNudgeDue } from "../src/loops/chat/say.ts";
 import { coldContext, nudgeLiveTurns, releaseAll, sinceLastTurn } from "../src/agents/sessions.ts";
 import { conversationMessages } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";

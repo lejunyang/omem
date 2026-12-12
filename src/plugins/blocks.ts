@@ -129,7 +129,7 @@ export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spa
       app.emit({ type: "plugin", plugin: env.id, conversationId: "", settings: true });
       return values;
     },
-    runAs: async () => (c.runId ? (await import("../rules/run-as.ts")).runAsForRun(app, c.runId) : null),
+    runAs: async () => (c.runId ? (await import("../loops/rules/run-as.ts")).runAsForRun(app, c.runId) : null),
     materialSources: ids => {
       const selected = env.sourceSetting && settings()[env.sourceSetting];
       if (!ids.length || !Array.isArray(selected) || !selected.length) return new Map();

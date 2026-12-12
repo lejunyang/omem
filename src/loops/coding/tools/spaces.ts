@@ -16,7 +16,7 @@ import { all } from "../../../core/db.ts";
 /** Point a repository space at another checkout of the same repository (repo-relink.ts). */
 async function relinkSpace(ctx: ToolContext, id: string, root: string) {
   const s = findSpace(ctx.app, id)!;
-  const { relinkRepoSpace } = await import("../../../agents/repo-relink.ts");
+  const { relinkRepoSpace } = await import("../branch/repo-relink.ts");
   const r = await relinkRepoSpace(ctx.app, id, root);
   if (!r.done) throw new HttpError(409, `空间 ${id} 还有没应用的交办（${r.pending.map((p) => p.run).join("、")}），它们的工作区在原来的仓库里；先应用，或本人同意后用 clean_code_runs 丢弃再改`);
   const report = await syncDirectorySpace(ctx.app, id, undefined, ctx.userId ?? OWNER);

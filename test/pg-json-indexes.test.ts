@@ -57,7 +57,7 @@ const probes: Record<string, Probe> = {
     sql: `select s.id space, rule.value->>'repo' repo
          from spaces s indexed by spaces_with_mock_sites, json_each(s.settings,'$.sites') rule
          where json_type(s.settings,'$.sites')='array' and s.kind!='worktree'`, params: [] },
-  supervised_pending_asks: { from: "src/agents/supervisor.ts",
+  supervised_pending_asks: { from: "src/loops/supervise/supervisor.ts",
     sql: "select count(*) from asks where status='pending' and json_extract(context,'$.supervisorTaskId')=?", params: ["t1"] },
   asks_operation_expiry: { from: "src/agents/command-gate.ts",
     sql: "select id from asks where status = 'pending' and json_extract(context, '$.handler') = 'command-gate' and json_extract(context, '$.expiresAt') < ?", params: ["2026-12-09T00:00:00.000Z"] },
@@ -94,35 +94,35 @@ const probes: Record<string, Probe> = {
       and coalesce(json_extract(context, '$.urgency'), '') != 'silent'
       and json_extract(context, '$.replacedBy') is null and json_extract(context, '$.bundle') is null
     order by at limit ?`, params: ["2026-12-09T00:00:00.000Z", 300] },
-  review_thread_object: { from: "src/agents/review-sync.ts",
+  review_thread_object: { from: "src/loops/coding/review/review-sync.ts",
     sql: `select f.id from review_findings f where json_extract(f.external,'$.delivery')='published' and json_extract(f.external,'$.state') in ('open','replied')
       and json_extract(f.external,'$.object')=? order by coalesce(json_extract(f.external,'$.checkedAt'),''),f.id limit 20`, params: ["o1"] },
-  review_thread_due: { from: "src/agents/review-sync.ts",
+  review_thread_due: { from: "src/loops/coding/review/review-sync.ts",
     sql: `select f.id from review_findings f where json_extract(f.external,'$.delivery')='published' and json_extract(f.external,'$.state') in ('open','replied')
       and coalesce(json_extract(f.external,'$.checkedAt'),'')<? order by coalesce(json_extract(f.external,'$.checkedAt'),''),f.id limit 20`, params: ["2026-12-09T00:00:00.000Z"] },
   // These two join the run ids of a JSON list; on a test table PostgreSQL may read the small partial index
   // whole instead of once per round. The probe is the lookup each round makes, as SQLite runs it.
-  progress_code_takeovers: { from: "src/agents/progress.ts",
+  progress_code_takeovers: { from: "src/loops/chat/progress.ts",
     sql: "select e.run_id from run_events e where e.run_id=? and e.type='status' and json_extract(e.data,'$.text') glob '这一轮做 T*'", params: ["r1"] },
-  progress_review_checks: { from: "src/agents/progress.ts",
+  progress_review_checks: { from: "src/loops/chat/progress.ts",
     sql: "select 1 as hit from run_events where run_id=? and json_extract(data,'$.phase')='reviewer' and json_extract(data,'$.check')=?", params: ["r1", "c1"] },
   runs_routine: { from: "src/context/items/members/member-routine.ts",
     sql: "select count(*) n from runs where user_id = ? and created_at >= ? and json_extract(input, '$.routine') is not null", params: ["ann", "2026-12-09"] },
-  runs_eval_conversation: { from: "src/agents/code-chain.ts",
+  runs_eval_conversation: { from: "src/loops/coding/tasks/code-chain.ts",
     sql: `select id, input from runs where kind = 'ask' and status = 'done' and id != ? and json_extract(input, '$.conversationId') = ?
        and json_extract(input, '$.handoff') is null and finished_at > ? and coalesce(json_extract(output, '$.quiet'), 0) = 0 order by finished_at desc limit 5`, params: ["r0", "c1", "2026-12-09"] },
   guest_run_sender_at: { from: "src/channels/lark-guest.ts",
     sql: "select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=? limit ?", params: ["2026-12-09", "ou_1", 10] },
-  runs_done_code_verdict: { from: "src/agents/code-auto-follow.ts",
+  runs_done_code_verdict: { from: "src/loops/coding/code-auto-follow.ts",
     sql: `select c.id,coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict
       where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in
         ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',
          'paused','changes-requested','sync-conflict')`, params: [] },
-  supervised_code_rounds: { from: "src/agents/supervisor-branches.ts",
+  supervised_code_rounds: { from: "src/loops/supervise/supervisor-branches.ts",
     sql: "select id from runs where kind='code' and json_extract(input,'$.longTaskId')=? and json_extract(input,'$.continueFrom') is null", params: ["lt1"] },
   peer_work_attempt: { from: "src/context/work/peer-work.ts",
     sql: "select id from runs where kind='peer-work' and json_extract(input,'$.pair')=? and json_extract(input,'$.request.key')=?", params: ["p", "k"] },
-  progress_board_item: { from: "src/agents/progress.ts",
+  progress_board_item: { from: "src/loops/chat/progress.ts",
     sql: "select id from runs indexed by progress_board_item where json_extract(output,'$.turnContext.item.id')=? and json_extract(output,'$.agentWork.askRunId')=id", params: ["i1"] },
   progress_runs_item: { from: "src/agents/ask-expiry.ts",
     sql: "select id from runs where json_extract(input, '$.itemId') = ?", params: ["i1"] },

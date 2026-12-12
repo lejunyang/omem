@@ -17,9 +17,9 @@ import { advance, flowReminders, startFlow, stopFlow } from "../../../src/loops/
 import { getStage } from "../../../src/loops/flows/store.ts";
 import { answerAsk } from "../../../src/agents/asks.ts";
 import { createRun, getRun, __testHandlers, setRunOutput } from "../../../src/agents/runs.ts";
-import { runCodeTask, worktreesOf } from "../../../src/agents/code.ts";
-import { leaseWorkspaceAsync } from "../../../src/agents/workspaces.ts";
-import { cleanupCandidates } from "../../../src/agents/code-cleanup.ts";
+import { runCodeTask, worktreesOf } from "../../../src/loops/coding/code.ts";
+import { leaseWorkspaceAsync } from "../../../src/loops/coding/branch/workspaces.ts";
+import { cleanupCandidates } from "../../../src/loops/coding/code-cleanup.ts";
 import * as runner from "../../../src/agents/runner.ts";
 import { markOutOfQuota } from "../../../src/agents/capacity.ts";
 import { putScope } from "../../../src/loops/studies/scope.ts";

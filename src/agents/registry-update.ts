@@ -6,7 +6,7 @@ import { HttpError } from "../core/util.ts";
 import { adapterJob, startTask, type AdapterJob } from "./adapter.ts";
 import { forgetAvailability } from "./availability.ts";
 import { fetchRegistry, installRegistryBinary, platformKey, type RegistryAgent } from "./catalog.ts";
-import { probeProfile, saveProbe } from "./probe.ts";
+import { probeProfile, saveProbe } from "../loops/improve/probe.ts";
 
 /**
  * Backends added from the official ACP registry (settings → 添加 Agent → ACP 注册表) carry the version

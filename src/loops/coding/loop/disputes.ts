@@ -2,13 +2,13 @@ import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { getTask, taskLabel, toAssistant, toDecide, taskText, updateTask, workRootOf, TASK_STATE_LABEL, type CodeTask } from "../../../agents/code-tasks.ts";
-import { checkArgs, checkScope, keepSession, sessionOf, withCheck } from "../../../agents/code-overlap.ts";
-import { reviewContext, type RoundContext } from "../../../agents/review-chain.ts";
-import { namedReviewAI } from "../../../agents/review.ts";
+import { getTask, taskLabel, toAssistant, toDecide, taskText, updateTask, workRootOf, TASK_STATE_LABEL, type CodeTask } from "../tasks/code-tasks.ts";
+import { checkArgs, checkScope, keepSession, sessionOf, withCheck } from "../branch/code-overlap.ts";
+import { reviewContext, type RoundContext } from "../review/review-chain.ts";
+import { namedReviewAI } from "../review/review.ts";
 import { runRole } from "../../../agents/runner.ts";
 import { getRun, runUser, type Run } from "../../../agents/runs.ts";
-import { workDirOf } from "../../../agents/workspaces.ts";
+import { workDirOf } from "../branch/workspaces.ts";
 
 // ---- review-lead rules on a dispute ----------------------------------------------------------------
 const ARBITRATE_BRIEF = [
@@ -89,7 +89,7 @@ export async function askReviewer(app: App, codeRunId: string, actorRunId: strin
   const verifier = t.verifier;
   const { role, spec, ...args } = checkArgs(app, rootId, verifier, run);
   updateTask(app, rootId, seq, {}, { by: "coder", kind: "consult", text: `问${ctx.label(verifier)}：${truncate(question.trim(), 1500)}` });
-  const { consultAgent } = await import("../../../agents/consult.ts");
+  const { consultAgent } = await import("../consult.ts");
   let answer = "";
   // Its session takes one turn at a time: an answer waits for a verification it is doing.
   const reply = await withCheck(rootId, verifier, () => consultAgent(app, {

@@ -2,7 +2,7 @@ import { groupPick, policyScope, policyReason, type PolicyScope } from "./ai-pol
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { HttpError } from "../core/util.ts";
-import { effortsFor, probeFor, renamedModel, userProbe } from "./probe.ts";
+import { effortsFor, probeFor, renamedModel, userProbe } from "../loops/improve/probe.ts";
 import { isAiMember, memberAccountPlan } from "./accounts.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";

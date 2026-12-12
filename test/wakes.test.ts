@@ -3,12 +3,12 @@ import { saveAgentSpec } from "../src/agents/specs.ts";
 import { __testHandlers, createRun, getRun, queueReason, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
-import { expireTemporaryRules, fireWake, pendingWakes, returnChildReport, wakeTime, type WakeInput } from "../src/agents/wakes.ts";
+import { expireTemporaryRules, fireWake, pendingWakes, returnChildReport, wakeTime, type WakeInput } from "../src/loops/supervise/wakes.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { dispatchRuleEvent } from "../src/rules/engine.ts";
-import { listRules, saveRule } from "../src/rules/store.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
+import { listRules, saveRule } from "../src/loops/rules/store.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { renderMessages } from "../src/agents/sessions.ts";
 import { testApp } from "./helpers.ts";
 

@@ -3,7 +3,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { can } from "../../../auth/permissions.ts";
-import { ruleVisible, ruleSummary } from "../../../rules/visibility.ts";
+import { ruleVisible, ruleSummary } from "../visibility.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -15,8 +15,8 @@ export function registerListRulesTool() {
     description: "列出任务规则：原话、条件、动作、是否启用、命中次数、所在空间。不给 space 时列当前空间和全局的；要改或挪别的空间里的规则，先用 space 找到它的 id。",
     schema: z.object({ space: z.string().optional().describe("只列这个空间的规则（空间 id）；写 all 列这次能读的所有空间的规则") }),
     handler: async (ctx, a) => {
-      const { listRules } = await import("../../../rules/store.ts");
-      const { describe } = await import("../../../rules/conditions.ts");
+      const { listRules } = await import("../store.ts");
+      const { describe } = await import("../conditions.ts");
       // Which spaces' rules: this conversation's (and global ones), one named space, or every space this run reads.
       const one = a.space && a.space !== "all" ? space(ctx, a.space) : null;
       const inScope = (r: { spaceId?: string }) => (a.space === "all" ? !r.spaceId || canRead(ctx, r.spaceId) : one ? r.spaceId === one : !r.spaceId || r.spaceId === ctx.spaceId);
@@ -95,7 +95,7 @@ export function registerProposeProbeTool() {
     handler: async (ctx, a) => {
       if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的助手可以提议预查");
       const { conversationOfRun } = await import("../../../agents/asks.ts");
-      return (await import("../../../rules/probes.ts")).proposeProbe(ctx.app, { runId: ctx.runId, conversationId: ctx.runId ? conversationOfRun(ctx.app, ctx.runId) : null }, a);
+      return (await import("../probes/probes.ts")).proposeProbe(ctx.app, { runId: ctx.runId, conversationId: ctx.runId ? conversationOfRun(ctx.app, ctx.runId) : null }, a);
     },
   });
 }
@@ -111,7 +111,7 @@ export function registerRuleExecutionTools() {
     handler: async (ctx, a) => {
       if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 omem 的规则运行里报告失败");
       if (runUser(ctx.app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能报告本人的规则运行");
-      return (await import("../../../rules/failure.ts")).reportRuleFailure(ctx.app, ctx.runId, a.summary);
+      return (await import("../failure.ts")).reportRuleFailure(ctx.app, ctx.runId, a.summary);
     },
   });
 
@@ -124,7 +124,7 @@ export function registerRuleExecutionTools() {
       if (runUser(ctx.app, ctx.runId) !== OWNER || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的规则运行能换成成员的身份");
       const rule = (getRun(ctx.app, ctx.runId).input as { rule?: { id: string; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } }).rule;
       if (!rule?.runAs?.length && !rule?.runAsAnyone) throw new HttpError(403, "这条规则没有列“以谁的身份运行”");
-      const { switchIdentity } = await import("../../../rules/run-as.ts");
+      const { switchIdentity } = await import("../run-as.ts");
       const who = switchIdentity(ctx.app, ctx.runId, rule, a.user);
       const text = who ? `现在以${userName(ctx.app, who)}的身份做` : "换回本人的身份";
       addRunEvent(ctx.app, ctx.runId, "status", { text, actingAs: who });

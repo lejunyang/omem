@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { HttpError, json, truncate } from "../core/util.ts";
-import { plainCommand, readTape, toolKey, type TapeEntry } from "../evals/tape.ts";
+import { plainCommand, readTape, toolKey, type TapeEntry } from "../loops/improve/evals/tape.ts";
 import { basename } from "node:path";
 
 /**

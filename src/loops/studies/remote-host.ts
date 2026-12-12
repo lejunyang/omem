@@ -16,7 +16,7 @@ import { cancelRun, createRun, getRun, registerHandler, setRunOutput, type RunCo
 import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../agents/artifacts.ts";
 import { validateExecution } from "../../agents/execution.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../agents/specs.ts";
-import { workDirOf } from "../../agents/workspaces.ts";
+import { workDirOf } from "../coding/branch/workspaces.ts";
 import { resultSchema, type TrialReport } from "./schema.ts";
 import { checkoutManaged, releaseManaged } from "./workspace.ts";
 import { trialTask } from "./trials.ts";

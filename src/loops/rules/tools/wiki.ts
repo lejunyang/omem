@@ -2,7 +2,7 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
-import { actingMember } from "../../../rules/acting.ts";
+import { actingMember } from "../acting.ts";
 import { runThread, space } from "../../../kernel/tools/scope.ts";
 import { findThread } from "../../../agents/threads.ts";
 import { getRun } from "../../../agents/runs.ts";

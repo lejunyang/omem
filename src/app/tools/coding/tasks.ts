@@ -4,15 +4,15 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { tx, one } from "../../../core/db.ts";
-import { longTaskForRun, checkSupervisorBasis } from "../../../agents/supervisor-code.ts";
+import { longTaskForRun, checkSupervisorBasis } from "../../../loops/supervise/supervisor-code.ts";
 import { getRun } from "../../../agents/runs.ts";
 import { taskRound } from "../../../loops/coding/tools/tasks.ts";
-import { assertBranchSyncIdle, abortBranchSyncForBlock } from "../../../agents/code-round-sync.ts";
+import { assertBranchSyncIdle, abortBranchSyncForBlock } from "../../../loops/coding/branch/code-round-sync.ts";
 import { codeSpace, space } from "../../../kernel/tools/scope.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { git } from "../../../core/git.ts";
 import { artifactRoots } from "../../../kernel/tools/files.ts";
-import { checkBrief } from "../../../agents/brief.ts";
+import { checkBrief } from "../../../loops/supervise/brief.ts";
 import { OWNER } from "../../../core/users.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 
@@ -34,7 +34,7 @@ export function registerTaskPlanTools() {
     handler: async (ctx, a) => {
       const { run: r, rootId, helper } = await taskRound(ctx, "plan_tasks");
       if (helper) throw new HttpError(400, "编码助手只做分给它的项；要加修改项告诉编码负责人（在说明里写）");
-      const t = await import("../../../agents/code-tasks.ts");
+      const t = await import("../../../loops/coding/tasks/code-tasks.ts");
       const named = a.tasks.filter((x) => x.decision);
       if (named.length) {
         const { goesBy } = await import("../../../loops/designs/work.ts");
@@ -43,7 +43,7 @@ export function registerTaskPlanTools() {
         const bad = [...new Set(named.map((x) => x.decision!).filter((id) => !d.body.decisions.some((y) => y.id === id)))];
         if (bad.length) throw new HttpError(400, `方案 ${d.id} 没有决定 ${bad.join("、")}；有的是 ${d.body.decisions.map((y) => y.id).join("、")}`);
       }
-      const { followCodePlan } = await import("../../../agents/code-auto-follow.ts");
+      const { followCodePlan } = await import("../../../loops/coding/code-auto-follow.ts");
       const { made, taken, w } = tx(ctx.app.db, () => {
         const supervised = followCodePlan(ctx.app, rootId, a.tasks.length, a.rounds) ?? longTaskForRun(ctx.app, rootId);
         const inheritedGoal = getRun(ctx.app, rootId).input.goal as string | undefined;
@@ -54,7 +54,7 @@ export function registerTaskPlanTools() {
         const w = a.rounds ? t.estimateBudget(ctx.app, rootId, a.rounds) : t.workState(ctx.app, rootId);
         return { made, taken, w };
       });
-      const groups = (await import("../../../agents/code-helpers.ts")).parallelTaskHint(ctx.app, r.id, taken);
+      const groups = (await import("../../../loops/coding/code-helpers.ts")).parallelTaskHint(ctx.app, r.id, taken);
       return `已建 ${made.map((x) => `${t.taskLabel(x.seq)} ${x.title}`).join("；")}。预算：最多连续自动推进 ${w.budget} 个回合${w.budgetBy === "owner" ? "（本人给的）" : ""}。每项单独提交带 Omem-Task 行，做完用 finish_task。${groups ? `\n\n${groups}` : ""}`;
     },
   });
@@ -73,10 +73,10 @@ export function registerTaskPlanTools() {
     handler: async (ctx, a) => {
       const { rootId, actor, worktrees, helper } = await taskRound(ctx, "finish_task");
       assertBranchSyncIdle(ctx.app, actor);
-      const t = await import("../../../agents/code-tasks.ts");
+      const t = await import("../../../loops/coding/tasks/code-tasks.ts");
       if (a.checkpoint) {
         if (helper || a.task !== undefined || a.summary || a.validation || a.deviation || a.simpler) throw new HttpError(400, "中途检查点由主编码提交，只传 checkpoint");
-        const { offerCheckpoint } = await import("../../../agents/code-delivery.ts");
+        const { offerCheckpoint } = await import("../../../loops/coding/code-delivery.ts");
         const offer = offerCheckpoint(ctx.app, actor, rootId, a.checkpoint.map(proof => ({ ...proof, task: t.parseTaskRef(proof.task) })), space => codeSpace(ctx, space));
         return `检查点 ${offer.seq} 已交给本人确认（${offer.ask.id}），没有推送；本轮继续，不用等本人。`;
       }
@@ -84,8 +84,8 @@ export function registerTaskPlanTools() {
       const seq = t.parseTaskRef(a.task);
       const task = t.getTask(ctx.app, rootId, seq);
       if (task.coderRun !== actor || task.state !== "coding") throw new HttpError(400, `${t.taskLabel(seq)} 不是你这一轮在做的项（现在：${t.TASK_STATE_LABEL[task.state]}）`);
-      const { worktreesOf } = await import("../../../agents/code.ts");
-      const { identity } = await import("../../../agents/code-branch.ts");
+      const { worktreesOf } = await import("../../../loops/coding/code.ts");
+      const { identity } = await import("../../../loops/coding/branch/code-branch.ts");
       const committed = await t.commitTask(ctx.app, actor, rootId, seq, worktrees ?? worktreesOf(ctx.app, rootId), identity);
       if (!helper) t.attributeCommits(ctx.app, rootId, worktreesOf(ctx.app, rootId), seq);
       const checks = [];
@@ -100,7 +100,7 @@ export function registerTaskPlanTools() {
       t.updateTask(ctx.app, rootId, seq, { state: task.verifier ? "verify" : "done" }, { by: "coder", kind: "coder", text: `${a.summary}${a.validation ? `\n验证：${a.validation}` : ""}` });
       for (const result of checks) if (result.note) t.updateTask(ctx.app, rootId, seq, {}, { by: "host", kind: "host", text: result.note });
       // The round's own tasks are verified as they are finished, while it codes on (code-overlap.ts).
-      const started = !helper && task.verifier ? (await import("../../../agents/code-overlap.ts")).taskFinished(ctx.app, actor, seq) : false;
+      const started = !helper && task.verifier ? (await import("../../../loops/coding/branch/code-overlap.ts")).taskFinished(ctx.app, actor, seq) : false;
       const left = t.listTasks(ctx.app, rootId).filter((x) => x.coderRun === actor && x.state === "coding");
       // What departed from the design, or could be simpler, goes onto the decision the task is under.
       let after = "";
@@ -113,7 +113,7 @@ export function registerTaskPlanTools() {
         } else after = "；这一项没有挂在方案的决定上，偏差只留在这一项的说明里";
         t.updateTask(ctx.app, rootId, seq, {}, { by: "coder", kind: "coder", text: [a.deviation?.trim() ? `偏差：${a.deviation.trim()}` : "", a.simpler?.trim() ? `更简单的做法：${a.simpler.trim()}` : ""].filter(Boolean).join("\n") });
       }
-      const delivery = !helper ? (await import("../../../agents/code-delivery.ts")).partialDeliveryHint(ctx.app, getRun(ctx.app, actor), rootId) : "";
+      const delivery = !helper ? (await import("../../../loops/coding/code-delivery.ts")).partialDeliveryHint(ctx.app, getRun(ctx.app, actor), rootId) : "";
       return `已记下 ${t.taskLabel(seq)}${after}${checks.flatMap((result) => result.reply ? [`；${result.reply}`] : []).join("")}${committed.length ? "，工作区里没提交的改动已作为这一项提交" : ""}${taken.made.length || taken.skipped.length ? `；${art.takenText(taken)}` : ""}${task.verifier ? `，交给 ${task.verifier} 验证${started ? "（已经开始，你接着做别的项；没改好会在这一轮告诉你）" : ""}` : ""}。${left.length ? `这一轮还有：${left.map((x) => t.taskLabel(x.seq)).join("、")}` : "这一轮的项都做完了，写最后的说明。"}${delivery}`;
     },
   });
@@ -147,12 +147,12 @@ export function registerReportTestsTool() {
       let by: string;
       if (ctx.peer) {
         if (!a.run_id) throw new HttpError(400, "设备的外部 Agent 交测试结果要带 run_id");
-        const { peerHandIn } = await import("../../../agents/peer-code.ts");
-        const { workDirOf } = await import("../../../agents/workspaces.ts");
+        const { peerHandIn } = await import("../../../loops/coding/peer-code.ts");
+        const { workDirOf } = await import("../../../loops/coding/branch/workspaces.ts");
         const h = await peerHandIn(ctx.app, a.run_id, ctx.peer.caller);
         runId = h.round;
         roots = h.roots;
-        dirs = h.worktrees.map((w) => workDirOf(w as import("../../../agents/worktree-index.ts").WorktreeRef));
+        dirs = h.worktrees.map((w) => workDirOf(w as import("../../../loops/coding/branch/worktree-index.ts").WorktreeRef));
         by = `peer:${ctx.peer.caller}`;
       } else {
         if (!ctx.runId) throw new HttpError(400, "report_tests 只能在运行里用");
@@ -219,7 +219,7 @@ export function registerTaskReportTools() {
       checkBrief(a.reason, "reason ");
       checkBrief(a.question, "question ");
       const { run: r, rootId, actor } = await taskRound(ctx, "report_task");
-      const t = await import("../../../agents/code-tasks.ts");
+      const t = await import("../../../loops/coding/tasks/code-tasks.ts");
       const seq = t.parseTaskRef(a.task);
       const task = t.getTask(ctx.app, rootId, seq);
       if (task.coderRun !== actor || task.state !== "coding") throw new HttpError(400, `${t.taskLabel(seq)} 不是你这一轮在做的项`);
@@ -231,7 +231,7 @@ export function registerTaskReportTools() {
         const note = { by: "coder", kind: "coder" as const, text: `有异议：${a.reason}` };
         if (ruled) {
           const after = t.toDecide(ctx.app, rootId, seq, { question: `${t.taskLabel(seq)}「${task.title}」评审负责人裁决后，编码 Agent 仍认为问题不成立：${truncate(a.reason, 600)}`, options: ["照评审的意见改", "不改"], why: a.reason }, note);
-          if (after.state === "assistant") (await import("../../../agents/code-chain.ts")).wakeAssistantForTasks(ctx.app, rootId);
+          if (after.state === "assistant") (await import("../../../loops/coding/tasks/code-chain.ts")).wakeAssistantForTasks(ctx.app, rootId);
           return `${t.taskLabel(seq)} 评审负责人已经裁决过，这次交给${after.state === "assistant" ? "发起交办的助手（它定不了才问本人）" : "本人"}（这一项停着）。接着做别的项。`;
         }
         if (before) {
@@ -239,17 +239,17 @@ export function registerTaskReportTools() {
           return `${task.verifier} 看过你的异议后仍坚持，这一轮结束后由评审负责人裁决 ${t.taskLabel(seq)}。接着做别的项。`;
         }
         t.updateTask(ctx.app, rootId, seq, { state: "verify" }, note);
-        if (actor === r.id) (await import("../../../agents/code-overlap.ts")).taskFinished(ctx.app, actor, seq);
+        if (actor === r.id) (await import("../../../loops/coding/branch/code-overlap.ts")).taskFinished(ctx.app, actor, seq);
         return `已把 ${t.taskLabel(seq)} 的异议交给 ${task.verifier}，它会撤回或回应。接着做别的项。`;
       }
       // Held up, or objecting to a task no check raised (the assistant or the owner wrote it): the assistant looks first.
       if (a.kind === "blocked" || a.kind === "disputed") {
         if (a.kind === "blocked") abortBranchSyncForBlock(ctx.app, actor);
         const said = a.kind === "blocked" ? "被挡住了" : "认为这一项不该做";
-        const { lead, body } = (await import("../../../agents/brief.ts")).briefParts(a.reason);
+        const { lead, body } = (await import("../../../loops/supervise/brief.ts")).briefParts(a.reason);
         const after = t.toAssistant(ctx.app, rootId, seq, `编码 Agent ${said}：${lead}${body ? `\n\n${body}` : ""}`, { by: "coder", kind: "coder", text: `${said}：${a.reason}` });
         // Woken now, not when the work stops: it may settle this while the round goes on.
-        if (after.state === "assistant") (await import("../../../agents/code-chain.ts")).wakeAssistantForTasks(ctx.app, rootId);
+        if (after.state === "assistant") (await import("../../../loops/coding/tasks/code-chain.ts")).wakeAssistantForTasks(ctx.app, rootId);
         return `已把 ${t.taskLabel(seq)} 交给${after.state === "assistant" ? "发起交办的助手（它现在就来处理，处理不了才问本人）" : "本人"}，这一项先停着。接着做别的项。`;
       }
       const options = (a.options ?? []).map((o) => o.trim()).filter(Boolean);
@@ -257,7 +257,7 @@ export function registerTaskReportTools() {
         throw new HttpError(400, "要本人决定的写 question（要定什么、各自的影响）和两三个 options（可选的做法）。没有可选的做法、只是要别人做事（补字段、给接口、改环境）的，用 blocked");
       // The assistant looks first and asks the owner only what it cannot settle (toDecide).
       const after = t.toDecide(ctx.app, rootId, seq, { question: a.question!.trim(), options, why: a.reason }, { by: "coder", kind: "coder", text: `要本人决定：${a.reason}` });
-      if (after.state === "assistant") (await import("../../../agents/code-chain.ts")).wakeAssistantForTasks(ctx.app, rootId);
+      if (after.state === "assistant") (await import("../../../loops/coding/tasks/code-chain.ts")).wakeAssistantForTasks(ctx.app, rootId);
       return `已把 ${t.taskLabel(seq)} 交给${after.state === "assistant" ? "发起交办的助手（它定不了才问本人）" : "本人"}，这一项先停着。接着做别的项。`;
     },
   });
@@ -283,15 +283,15 @@ export function registerTaskReportTools() {
         const userId = ctx.userId ?? OWNER;
         if (a.action === "sync_abort" || a.action === "sync_retry" || a.action === "sync_owner") {
           if (a.action === "sync_owner") checkCodeOwnerQuestion(a.note, "需要本人处理的原因");
-          return (await import("../../../agents/code.ts")).settleCodeSync(ctx.app, { runId: a.run_id, callerId: ctx.runId, userId, action: a.action, note: a.note, resume: a.resume }, id => codeSpace(ctx, id));
+          return (await import("../../../loops/coding/code.ts")).settleCodeSync(ctx.app, { runId: a.run_id, callerId: ctx.runId, userId, action: a.action, note: a.note, resume: a.resume }, id => codeSpace(ctx, id));
         }
         if (!a.ask_id) throw new HttpError(400, "要填编码 Agent 的提问 id（ask_id）");
-        const { codeAssistantIn } = await import("../../../agents/code-chain.ts");
+        const { codeAssistantIn } = await import("../../../loops/coding/tasks/code-chain.ts");
         const r = getRun(ctx.app, a.run_id);
         const target = codeAssistantIn(ctx.app, ctx.runId, userId, r);
         if (!target) throw new HttpError(403, "只能处理这个会话的编码交办提问");
         if (r.spaceId) space(ctx, r.spaceId);
-        const { answerCodeQuestion, relayCodeQuestion } = await import("../../../agents/code-questions.ts");
+        const { answerCodeQuestion, relayCodeQuestion } = await import("../../../loops/coding/code-questions.ts");
         if (a.action === "answer_question") {
           await answerCodeQuestion(ctx.app, target.rootId, a.ask_id, a.note);
           return `已回答 ${a.ask_id}，编码 Agent 可以取到回答。`;
@@ -305,18 +305,18 @@ export function registerTaskReportTools() {
         if (a.action === "owner") throw new HttpError(400, "需要本人决定的问题请合并到 supervise_report 的 askOwner");
         a = { ...a, note: a.note + "\n\n跟进依据：" + a.basis };
       }
-      const t = await import("../../../agents/code-tasks.ts");
+      const t = await import("../../../loops/coding/tasks/code-tasks.ts");
       const rootId = t.workRootOf(ctx.app, a.run_id);
       if (t.workOwner(ctx.app, rootId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能处理本人的交办");
       if (a.action === "add") {
         if (!a.title?.trim()) throw new HttpError(400, "add 要写 title（这一项要做成什么）");
-        const made = (await import("../../../agents/code-loop.ts")).addAssistantTask(ctx.app, rootId, { title: a.title, doneWhen: a.note, ownerWords: ownerAskedThisTurn(ctx) }, ctx.role === "supervisor" ? "supervisor" : "assistant");
+        const made = (await import("../../../loops/coding/code-loop.ts")).addAssistantTask(ctx.app, rootId, { title: a.title, doneWhen: a.note, ownerWords: ownerAskedThisTurn(ctx) }, ctx.role === "supervisor" ? "supervisor" : "assistant");
         return `已新增 ${t.taskLabel(made.task.seq)}「${made.task.title}」${made.next ? `，第 ${made.next.input.round ?? "?"} 轮已排上（${made.next.id}）` : "，下一轮做"}。`;
       }
       if (a.task === undefined) throw new HttpError(400, `${a.action} 要填 task（修改项编号）`);
       const seq = t.parseTaskRef(a.task);
       if (a.action === "owner") checkBrief(a.question, "question ");
-      const next = (await import("../../../agents/code-loop.ts")).settleTask(ctx.app, rootId, seq, { action: a.action as "retry" | "skip" | "owner" | "later", text: a.note.trim(), ownerWords: ownerAskedThisTurn(ctx), question: a.question, options: a.options }, ctx.role === "supervisor" ? "supervisor" : "assistant");
+      const next = (await import("../../../loops/coding/code-loop.ts")).settleTask(ctx.app, rootId, seq, { action: a.action as "retry" | "skip" | "owner" | "later", text: a.note.trim(), ownerWords: ownerAskedThisTurn(ctx), question: a.question, options: a.options }, ctx.role === "supervisor" ? "supervisor" : "assistant");
       const label = t.taskLabel(seq);
       if (a.action === "owner") return `已把 ${label} 交给本人（发了卡片）。`;
       if (a.action === "later") return `${label} 记成以后再做${next ? `，第 ${next.input.round ?? "?"} 轮已排上（${next.id}）` : ""}。`;
@@ -346,13 +346,13 @@ export function registerRuleDisputeTool() {
       options: z.array(z.string().min(1).max(40)).max(4).optional().describe("owner：两三个可选的做法"),
     }),
     handler: async (ctx, a) => {
-      const { codeRunOf } = await import("../../../agents/review-chain.ts");
+      const { codeRunOf } = await import("../../../loops/coding/review/review-chain.ts");
       const r = codeRunOf(ctx.app, ctx.runId);
-      const t = await import("../../../agents/code-tasks.ts");
+      const t = await import("../../../loops/coding/tasks/code-tasks.ts");
       if (!r || ctx.role !== "review-lead" || !t.isTaskWork(ctx.app, r.id)) throw new HttpError(400, "rule_dispute 只能在按修改项推进的交办的评审负责人运行里使用");
       if (a.decision === "owner" && !a.question?.trim()) throw new HttpError(400, "交给本人要写 question");
       if (a.decision === "owner") checkBrief(a.question, "question ");
-      const { ruleDispute } = await import("../../../agents/code-loop.ts");
+      const { ruleDispute } = await import("../../../loops/coding/code-loop.ts");
       return ruleDispute(ctx.app, t.workRootOf(ctx.app, r.id), t.parseTaskRef(a.task), a);
     },
   });

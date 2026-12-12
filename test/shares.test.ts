@@ -197,7 +197,7 @@ describe("share links", () => {
 describe("sharing a review's conclusion", () => {
   it("copies the verdict, the standing findings and the owner's decisions, and nothing of the run", async () => {
     const { app, mem } = fixture();
-    const { recordReview } = await import("../src/agents/review.ts");
+    const { recordReview } = await import("../src/loops/coding/review/review.ts");
     const { shareReview } = await import("../src/core/shares.ts");
     run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, created_at, user_id) values('r_rev', 'code', 'personal', 'done', '评审退款分支', ?, ?, '2026-10-29T10:00:00Z', 'owner')",
       JSON.stringify({ branches: { shop: { branch: "origin/feat/refund", base: "origin/main" } }, readSpaces: ["personal"] }), JSON.stringify({ verdict: "awaiting-owner", reviewLead: { summary: "两处要改，见 [原话](src:abc123def#L1)" } }));

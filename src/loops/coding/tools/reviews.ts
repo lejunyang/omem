@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { type BranchSync, checkSyncBranch, syncBranchTool } from "../../../agents/code-round-sync.ts";
+import { type BranchSync, checkSyncBranch, syncBranchTool } from "../branch/code-round-sync.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { codeSpace, space } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
@@ -11,7 +11,7 @@ import { executionSchema, type Execution, validateExecution } from "../../../age
 import { policyScope } from "../../../agents/ai-policy.ts";
 import { canReadRun, requirePerm } from "../../../auth/permissions.ts";
 import { fetchBranchAsync, listBranches, git, defaultBaseRef } from "../../../core/git.ts";
-import { branchIndexes } from "../../../agents/worktree-index.ts";
+import { branchIndexes } from "../branch/worktree-index.ts";
 
 /** Git work before coding (src/agents/code-sync.ts). */
 const branchSyncFields = {
@@ -65,7 +65,7 @@ export const reviewAIsSchema = z.record(z.string(), executionSchema).optional().
 export async function reviewAIsOf(ctx: ToolContext, raw: Record<string, Execution> | undefined) {
   if (!raw || !Object.keys(raw).length) return undefined;
   if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 发起的评审由它自己做，不能指定这台机器的评审 AI");
-  const { reviewChecks, REVIEW_AI_PARTS } = await import("../../../agents/review.ts");
+  const { reviewChecks, REVIEW_AI_PARTS } = await import("../review/review.ts");
   const known = new Set([...reviewChecks(ctx.app).map((c) => c.name), ...REVIEW_AI_PARTS]);
   const unknown = Object.keys(raw).filter((k) => !known.has(k));
   if (unknown.length) throw new HttpError(400, `review_executions 里没有这些评审项：${unknown.join("、")}；可选：${[...known].join("、")}`);
@@ -89,7 +89,7 @@ export async function roundReviewOf(ctx: ToolContext, a: { review_tier?: string;
 }
 
 export async function validateReviewChoice(ctx: ToolContext, tier?: string, checks?: string[]) {
-  const { reviewTiers, reviewChecks } = await import("../../../agents/review.ts");
+  const { reviewTiers, reviewChecks } = await import("../review/review.ts");
   if (tier && !reviewTiers(ctx.app).some((t) => t.id === tier || t.name === tier)) throw new HttpError(400, `没有评审档位 ${tier}；可选：${reviewTiers(ctx.app).map((t) => t.name).join("、")}`);
   const unknown = (checks ?? []).filter((c) => !reviewChecks(ctx.app).some((x) => x.name === c));
   if (unknown.length) throw new HttpError(400, `没有评审项 ${unknown.join("、")}；可选：${reviewChecks(ctx.app).map((x) => `${x.name}（${x.label}）`).join("、")}`);
@@ -146,7 +146,7 @@ export function registerBranchHistoryTools() {
     }),
     handler: async (ctx, a) => {
       const id = space(ctx, a.space);
-      const { codeHistory } = await import("../../../agents/code-history.ts");
+      const { codeHistory } = await import("../code-history.ts");
       return codeHistory(ctx.app, { space: id, paths: a.paths, spaces: ctx.spaces, limit: a.limit });
     },
   });

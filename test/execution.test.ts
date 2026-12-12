@@ -6,10 +6,10 @@ import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createRun, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput } from "../src/agents/runs.ts";
 import { startAgentWork, refreshWork, queueAgentRound, saveWork } from "../src/context/work/agent-work.ts";
-import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
+import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { sameJson } from "../src/core/util.ts";
-import { cachedProbe, saveProbe } from "../src/agents/probe.ts";
+import { cachedProbe, saveProbe } from "../src/loops/improve/probe.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

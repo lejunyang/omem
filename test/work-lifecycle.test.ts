@@ -6,7 +6,7 @@ import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { sendItemDigests } from "../src/agents/jobs.ts";
-import { weeklyTask } from "../src/agents/weekly-report.ts";
+import { weeklyTask } from "../src/loops/supervise/weekly-report.ts";
 import { createRun, getRun, runsInLane } from "../src/agents/runs.ts";
 import { getContext, itemContext, saveContext } from "../src/channels/listen.ts";
 import { lineStateTask } from "../src/channels/listen-assist.ts";

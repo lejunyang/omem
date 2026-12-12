@@ -1,4 +1,4 @@
-import { listLessons, proposeLesson, previousLessonMaterial } from "../src/agents/code-lessons.ts";
+import { listLessons, proposeLesson, previousLessonMaterial } from "../src/loops/coding/code-lessons.ts";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

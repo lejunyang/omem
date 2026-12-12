@@ -8,9 +8,9 @@ import { findSpace } from "../core/spaces.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
 import { listMcpServers, saveMcpServer } from "../agents/mcp-servers.ts";
-import { listRules, saveRule } from "../rules/store.ts";
+import { listRules, saveRule } from "../loops/rules/store.ts";
 import { addFlowIfMissing, flowExists } from "../loops/flows/definitions.ts";
-import { ruleInputSchema } from "../rules/types.ts";
+import { ruleInputSchema } from "../loops/rules/types.ts";
 import type { LoadedPlugin } from "./registry.ts";
 
 const secretName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/);

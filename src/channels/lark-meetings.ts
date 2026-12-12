@@ -6,10 +6,10 @@ import { notify, releaseLater } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { json, now, truncate } from "../core/util.ts";
 import { createRun } from "../agents/runs.ts";
-import { assistantScope } from "../rules/actions.ts";
+import { assistantScope } from "../loops/rules/actions.ts";
 import { larkCli, larkCliCommand } from "./lark-cli.ts";
-import { ownerContextText } from "../agents/owner-now.ts";
-import { outcomesTask } from "../agents/meeting-outcomes.ts";
+import { ownerContextText } from "../loops/chat/owner-now.ts";
+import { outcomesTask } from "../loops/improve/meeting-outcomes.ts";
 import { answersText, MEETING_KINDS, meetingScope, suggestedText } from "./meeting-answers.ts";
 import { considerMeeting, groupMeetingWanted, listenMeetingHead, ownerMeetingsWanted, type ListenMeetingRun } from "./listen-meetings.ts";
 import {

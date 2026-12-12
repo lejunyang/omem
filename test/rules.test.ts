@@ -3,14 +3,14 @@ import { saveAgentSpec } from "../src/agents/specs.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
-import { describe as describeCond, evaluate, eventReader } from "../src/rules/conditions.ts";
+import { describe as describeCond, evaluate, eventReader } from "../src/loops/rules/conditions.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { followedTopic, setDiscussionForTests, type Said } from "../src/rules/context.ts";
-import { dispatchRuleEvent, fireAfterWait, fireScheduledRule, testRule } from "../src/rules/engine.ts";
+import { followedTopic, setDiscussionForTests, type Said } from "../src/loops/rules/context.ts";
+import { dispatchRuleEvent, fireAfterWait, fireScheduledRule, testRule } from "../src/loops/rules/engine.ts";
 import { createThread } from "../src/agents/threads.ts";
-import { deleteRule, getRule, listFirings, saveRule } from "../src/rules/store.ts";
-import type { Condition, RuleEvent } from "../src/rules/types.ts";
+import { deleteRule, getRule, listFirings, saveRule } from "../src/loops/rules/store.ts";
+import type { Condition, RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
 import { getRun } from "../src/agents/runs.ts";
 
@@ -294,8 +294,8 @@ describe("rules that read the discussion", () => {
 describe("a rule's own AI", () => {
   it("pins backend, model and effort on the runs it starts; an unknown backend or model is refused when saving", async () => {
     const { resolve } = await import("node:path");
-    const { saveProbe } = await import("../src/agents/probe.ts");
-    const { fireScheduledRule } = await import("../src/rules/engine.ts");
+    const { saveProbe } = await import("../src/loops/improve/probe.ts");
+    const { fireScheduledRule } = await import("../src/loops/rules/engine.ts");
     const app = testApp();
     for (const id of ["first", "second"]) app.config.agents.profiles.push({ id, name: id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: {}, idleTimeoutMs: 60000, model: "m1" });
     app.config.agents.default = "first";

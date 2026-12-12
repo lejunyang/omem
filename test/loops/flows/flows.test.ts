@@ -444,7 +444,7 @@ describe("只有本人能定的事", () => {
     expect(flowView(app, item.id).stages.find((x) => x.id === "a")!.links).toEqual(links);
     const card = getAsk(app, getStage(app, item.id, "a").askId!);
     expect(card.question).toContain("[埋点核对表](https://tenant.larkoffice.com/sheets/example)");
-    const { itemProgress } = await import("../../../src/agents/progress.ts");
+    const { itemProgress } = await import("../../../src/loops/chat/progress.ts");
     const task = itemProgress(app, item.id, { user: "owner" }).find((v) => v.kind === "flow")!.tasks.find((t) => t.id === "a")!;
     expect(task.outputs?.[0]).toEqual({ kind: "link", ref: links[0].url, label: "埋点核对表" });
     // A later report without links keeps them; an empty list clears them.

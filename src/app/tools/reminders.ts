@@ -10,7 +10,7 @@ import { canReadRun } from "../../auth/permissions.ts";
 import { inScope } from "../../kernel/tools/scope.ts";
 
 /** Where a wake-up set from this run goes back to, and who set it. */
-async function wakeOrigin(ctx: ToolContext, agent?: string): Promise<{ target: import("../../agents/wakes.ts").WakeTarget; setBy: { runId: string | null; agent: string } }> {
+async function wakeOrigin(ctx: ToolContext, agent?: string): Promise<{ target: import("../../loops/supervise/wakes.ts").WakeTarget; setBy: { runId: string | null; agent: string } }> {
   const input = (ctx.runId ? getRun(ctx.app, ctx.runId).input : {}) as { conversationId?: string; threadId?: string; spec?: string };
   const conversationId = input.conversationId ?? input.threadId;
   const setBy = { runId: ctx.runId, agent: input.spec ?? "助理" };
@@ -39,13 +39,13 @@ const wakeOnMessage = z.object({
 async function wakeOnMessageRule(ctx: ToolContext, note: string, agent: string | undefined, m: z.infer<typeof wakeOnMessage>) {
   if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的助理和 Agent 能设消息唤醒");
   if (!m.contains && !m.from && !m.mentions_owner) throw new HttpError(400, "至少给一个条件：contains、from 或 mentions_owner");
-  const { checkPending, wakeTime } = await import("../../agents/wakes.ts");
-  const { saveRule } = await import("../../rules/store.ts");
-  const { describe: describeCondition } = await import("../../rules/conditions.ts");
+  const { checkPending, wakeTime } = await import("../../loops/supervise/wakes.ts");
+  const { saveRule } = await import("../../loops/rules/store.ts");
+  const { describe: describeCondition } = await import("../../loops/rules/conditions.ts");
   const expiresAt = wakeTime(m.expires ?? "24h");
   const { target, setBy } = await wakeOrigin(ctx, agent);
   checkPending(ctx.app, target, setBy);
-  type Cond = import("../../rules/types.ts").Condition;
+  type Cond = import("../../loops/rules/types.ts").Condition;
   const conds: Cond[] = [{ field: "chat.id", op: "equals", value: m.chat_id }];
   if (m.contains) conds.push({ field: "message.text", op: "contains", value: m.contains });
   if (m.from) conds.push({ field: "sender.name", op: "contains", value: m.from });
@@ -89,10 +89,10 @@ export function registerWakeTools() {
     handler: async (ctx, a) => {
       if ([a.after, a.on_message, a.on_run_end].filter(Boolean).length !== 1) throw new HttpError(400, "after、on_message、on_run_end 三选一");
       const conversation = ctx.runId && getRun(ctx.app, ctx.runId).input.conversationId;
-      const instance = typeof conversation === "string" && (await import("../../situations/instances.ts")).instanceOfThread(ctx.app, conversation);
+      const instance = typeof conversation === "string" && (await import("../../loops/situations/instances.ts")).instanceOfThread(ctx.app, conversation);
       if (instance && (a.agent || a.on_message || a.on_run_end || instance.status !== "active" || instance.closingRun)) throw new HttpError(409, "持续跟进只能在窗口内唤醒本会话复查");
       if (a.on_message) return wakeOnMessageRule(ctx, a.note, a.agent, a.on_message);
-      const { scheduleWake, wakeTime, scheduleRoundWake } = await import("../../agents/wakes.ts");
+      const { scheduleWake, wakeTime, scheduleRoundWake } = await import("../../loops/supervise/wakes.ts");
       if (a.on_run_end) {
         const id = a.on_run_end.run_id;
         if (!canReadRun(ctx.app, ctx.userId ?? OWNER, id)) throw new HttpError(404, "没有可读的这个编码轮次");
@@ -137,7 +137,7 @@ export function registerWakeTools() {
     write: true,
     schema: z.object({ id: z.string().optional() }),
     handler: async (ctx, a) => {
-      const { cancelWake, pendingWakes } = await import("../../agents/wakes.ts");
+      const { cancelWake, pendingWakes } = await import("../../loops/supervise/wakes.ts");
       if (a.id) {
         cancelWake(ctx.app, a.id);
         return `已取消 ${a.id}`;

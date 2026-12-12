@@ -1,9 +1,9 @@
 import { owner, fixture, planned, definition, setup, select, terminal, result, summary, ctx, configureFollow } from "./study-round-fixture.ts";
-import { autoFollowFor, backfillAutoFollow } from "../../../src/agents/auto-follow.ts";
-import { changeLongTask, getLongTask } from "../../../src/agents/long-tasks.ts";
-import { supervisorFacts, supervisorHours } from "../../../src/agents/supervisor.ts";
-import { submitSupervisorReport } from "../../../src/agents/supervisor-report.ts";
-import { answerWorkerQuestion } from "../../../src/agents/supervisor-code.ts";
+import { autoFollowFor, backfillAutoFollow } from "../../../src/loops/supervise/auto-follow.ts";
+import { changeLongTask, getLongTask } from "../../../src/loops/supervise/long-tasks.ts";
+import { supervisorFacts, supervisorHours } from "../../../src/loops/supervise/supervisor.ts";
+import { submitSupervisorReport } from "../../../src/loops/supervise/supervisor-report.ts";
+import { answerWorkerQuestion } from "../../../src/loops/supervise/supervisor-code.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";

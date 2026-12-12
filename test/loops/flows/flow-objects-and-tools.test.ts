@@ -21,8 +21,8 @@ import { getStage } from "../../../src/loops/flows/store.ts";
 import { artifactInbox, collectInbox } from "../../../src/agents/artifacts.ts";
 import { recordTests } from "../../../src/context/items/work/req-tests.ts";
 import { findObject } from "../../../src/loops/flows/objects.ts";
-import { addTask, updateTask } from "../../../src/agents/code-tasks.ts";
-import { addCodeNote, markNotesDelivered } from "../../../src/agents/code-steer.ts";
+import { addTask, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
+import { addCodeNote, markNotesDelivered } from "../../../src/loops/coding/code-steer.ts";
 
 describe("对象与工具", () => {
   it("运行交 done 不越过对象状态规则；对象完成需要本人确认时另问本人", async () => {

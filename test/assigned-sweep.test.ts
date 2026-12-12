@@ -9,7 +9,7 @@ import { buildToday } from "../src/context/items/today.ts";
 import { getItem, itemEvents, listItems } from "../src/context/items/store.ts";
 import { listNotifications } from "../src/core/notify.ts";
 import { nextRuns } from "../src/core/scheduler.ts";
-import { deleteRule, getRule, saveRule } from "../src/rules/store.ts";
+import { deleteRule, getRule, saveRule } from "../src/loops/rules/store.ts";
 import { testApp } from "./helpers.ts";
 
 const root = resolve(".");

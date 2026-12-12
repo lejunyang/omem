@@ -28,7 +28,7 @@ function decision(r: DiffResult) {
   };
   if (/\blark_messages\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '消息游标行号对应', cause: 'message_id 冲突更新消耗 PG 候选 rowid，后续消息分配值与 SQLite 不同；旧投影已有 rowid 差异，新投影增加同步列。同步键按 message_id 配对，隐藏 rowid 的不同仍严格报告',
-    action: '保留 rowid 下界与单调分配；正式迁入保留原 rowid、对齐序列，跨库差分按 message_id 换算游标。doc-links 的增量扫描及 situations 的起始水位需带游标夹具复验，不能按未消费行号忽略。依据 src/channels/lark-messages.ts:256、src/context/sources/links/doc-links.ts:34、src/situations/watch.ts:107',
+    action: '保留 rowid 下界与单调分配；正式迁入保留原 rowid、对齐序列，跨库差分按 message_id 换算游标。doc-links 的增量扫描及 situations 的起始水位需带游标夹具复验，不能按未消费行号忽略。依据 src/channels/lark-messages.ts:256、src/context/sources/links/doc-links.ts:34、src/loops/situations/watch.ts:107',
   };
   if (/\bsource_locations\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '已知定位表水位与投影变化', cause: 'INSERT OR IGNORE 的冲突候选消耗 PG 序列；SQLite 的后续 rowid 可更小。旧投影按业务不消费自身 rowid 单列，新完整投影同时增加同步列；按 origin_space/uri 配对后只剩 rowid',

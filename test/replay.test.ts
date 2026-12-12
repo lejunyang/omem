@@ -4,14 +4,14 @@ import { stopWorker } from "../src/agents/runs.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { applyEffects, checkArm, combine, crossCheck, JUDGE_NOT_CHOSEN, judgeChoice, modelStep, replayDigest, resolveEffect, scheduleReplays, selectQuestions, touchedBy } from "../src/agents/replay.ts";
-import { axisApplies, precheck, questionOf } from "../src/agents/replay.ts";
-import { fittingSkills, skillCandidates, skillTally } from "../src/agents/replay-skills.ts";
+import { applyEffects, checkArm, combine, crossCheck, JUDGE_NOT_CHOSEN, judgeChoice, modelStep, replayDigest, resolveEffect, scheduleReplays, selectQuestions, touchedBy } from "../src/loops/improve/replay.ts";
+import { axisApplies, precheck, questionOf } from "../src/loops/improve/replay.ts";
+import { fittingSkills, skillCandidates, skillTally } from "../src/loops/improve/replay-skills.ts";
 import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../src/agents/specs.ts";
 import { createProposal, expireProposals } from "../src/agents/proposals.ts";
 import { profileDetail } from "../src/context/profiles/profiles.ts";
 import { setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
-import { visibleLines, visibleMemories, type RunView } from "../src/agents/replay-view.ts";
+import { visibleLines, visibleMemories, type RunView } from "../src/loops/improve/replay-view.ts";
 import { createRun, getRun, listRuns, runEvents, waitForRun } from "../src/agents/runs.ts";
 import { addMessage, ensureConversation } from "../src/agents/threads.ts";
 import { callTool } from "../src/agents/tools.ts";
@@ -274,7 +274,7 @@ describe("replay: checks, judge, effects", () => {
   });
 
   it("turns model-axis replays into routing evidence per model and task type (n < 3 left out)", async () => {
-    const { replayModelEvidence } = await import("../src/agents/replay.ts");
+    const { replayModelEvidence } = await import("../src/loops/improve/replay.ts");
     const add = (verdict: string, type: string) => {
       const arm = createRun(app, { kind: "replay-arm", spaceId: "personal", title: "基线" });
       run(app.db, "update runs set status = 'done', ai = ? where id = ?", JSON.stringify({ profile: "fake", model: "big" }), arm.id);

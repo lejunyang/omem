@@ -3,7 +3,7 @@ import { testApp } from "./helpers.ts";
 import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { createThread } from "../src/agents/threads.ts";
-import { codeChainFor, settleCodeChain, trySettleCodeChain } from "../src/agents/code-chain.ts";
+import { codeChainFor, settleCodeChain, trySettleCodeChain } from "../src/loops/coding/tasks/code-chain.ts";
 import { cancelRun, createRun, getRun, registerHandler, startWorker, waitForRun } from "../src/agents/runs.ts";
 
 const app = testApp();

@@ -1,4 +1,4 @@
-import { chatName } from "../agents/owner-now.ts";
+import { chatName } from "../loops/chat/owner-now.ts";
 import { currentRules } from "../agents/operation-policy.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";

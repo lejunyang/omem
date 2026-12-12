@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { App } from "../core/app.ts";
 import { legacyCommand, migrateCommands, operationRulesSchema, saveConfig, type OperationRule } from "../core/config.ts";
 import { OWNER } from "../core/users.ts";
-import { actingFor } from "../rules/acting.ts";
+import { actingFor } from "../loops/rules/acting.ts";
 import { toolCommand } from "../core/tools.ts";
 import { egressSupport } from "./sandbox.ts";
 import { audit } from "../auth/permissions.ts";

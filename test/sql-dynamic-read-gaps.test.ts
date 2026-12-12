@@ -12,7 +12,7 @@ import { listIncidents } from "../src/core/incidents.ts";
 import { createRun, runAis, reviewRounds, queueReason } from "../src/agents/runs.ts";
 import { createThread, listThreads } from "../src/agents/threads.ts";
 import { createUser, createApiToken, listApiTokens } from "../src/core/users.ts";
-import { listCases } from "../src/evals/cases.ts";
+import { listCases } from "../src/loops/improve/evals/cases.ts";
 import { pendingCandidates } from "../src/context/items/work/auto.ts";
 import { relationCandidates } from "../src/core/space-candidates.ts";
 import { nightlyQuestionCandidates } from "../src/context/wiki/questions.ts";

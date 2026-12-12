@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
-import { actOnEvolution, evolutionDetail, listEvolution, readChange, reviseTopic } from "../src/agents/evolution.ts";
+import { actOnEvolution, evolutionDetail, listEvolution, readChange, reviseTopic } from "../src/loops/improve/evolution.ts";
 import { createProposal } from "../src/agents/proposals.ts";
 import { loadRole } from "../src/agents/runner.ts";
 import { findSkill, saveSkill } from "../src/agents/specs.ts";

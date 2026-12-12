@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ask } from "../src/agents/jobs.ts";
-import { ownerContextParts } from "../src/agents/owner-now.ts";
+import { ownerContextParts } from "../src/loops/chat/owner-now.ts";
 import { createRun, waitForRun } from "../src/agents/runs.ts";
 import { OWNER } from "../src/core/users.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
@@ -18,8 +18,8 @@ import "../src/channels/lark-mentions.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { mentionChannel } from "../src/mentions/channel.ts";
-import { PEOPLE_CHATS, triageMaterial } from "../src/mentions/triage.ts";
+import { mentionChannel } from "../src/loops/mentions/channel.ts";
+import { PEOPLE_CHATS, triageMaterial } from "../src/loops/mentions/triage.ts";
 import { profileFacts } from "../src/context/sources/profiles.ts";
 import { personBrief } from "../src/context/sources/run-context.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
@@ -159,7 +159,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     expect(material.本人在这个会话里).toContain("发了 1 条消息");
     expect(material.本人给这个会话设的规则).toBeUndefined();
     // A rule naming the chat, and an earlier handling there, go in as well.
-    const { saveRule } = await import("../src/rules/store.ts");
+    const { saveRule } = await import("../src/loops/rules/store.ts");
     saveRule(app, { name: "讨论群评审", description: "讨论群里有人约评审就看日历", enabled: true, trigger: { event: "message" }, conditions: { all: [{ field: "chat.id", op: "equals", value: "oc_team" }] }, judge: "code", actions: [{ type: "notify" }] } as never, "user", OWNER);
     const handled = createRun(app, { kind: "agent", spaceId: "personal", title: "处理", input: { mention: { chatId: "oc_team" } } });
     run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ answer: "小李约了周三的评审，已经回复" }), handled.id);

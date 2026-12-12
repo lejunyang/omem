@@ -5,7 +5,7 @@ import { commandDeclarations, credentialMethods, protectedCommandLabels } from "
 import { sceneWords, toolSections, type InstructionScene } from "../../../agents/instruction-sections.ts";
 import { spacesWithCapability } from "../../../auth/capabilities.ts";
 import { meshNote } from "../../../core/mesh.ts";
-import { REVIEW_TOOLS } from "../../../agents/review.ts";
+import { REVIEW_TOOLS } from "../../../loops/coding/review/review.ts";
 import { acquireSandboxTmp } from "../../../agents/sandbox-tmp.ts";
 import { markSandboxedRun, unmarkSandboxedRun } from "../../../agents/run-trouble.ts";
 import { existsSync, readFileSync } from "node:fs";
@@ -46,7 +46,7 @@ import { addRunEvent, runUser } from "../../../agents/runs.ts";
 import { canonical, runAccess, under } from "../../../agents/own-sandbox.ts";
 import { ownCommandWorkspace, ownRun } from "../../../agents/own-run.ts";
 import { applyGrants } from "../../../agents/sandbox-grants.ts";
-import { workspaceMounts } from "../../../agents/workspaces.ts";
+import { workspaceMounts } from "../../../loops/coding/branch/workspaces.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "../../../agents/sandbox.ts";
 import { currentRules } from "../../../agents/operation-policy.ts";
 import { extensions } from "../../modules/extension-points.ts";

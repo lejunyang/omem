@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { configSchema, pairScoutSchema, roleGroups, upkeepRoles } from "../../../../src/core/config.ts";
 import { changedSettings, settingsPatch, settingsView } from "../../../../src/auth/settings-sections.ts";
-import { runCommand } from "../../../../src/agents/commands.ts";
+import { runCommand } from "../../../../src/loops/chat/commands.ts";
 import { createThread, getThread } from "../../../../src/agents/threads.ts";
 import { runClass } from "../../../../src/agents/run-classes.ts";
 import { isSearchAnswer } from "../../../../src/context/search/search-log.ts";

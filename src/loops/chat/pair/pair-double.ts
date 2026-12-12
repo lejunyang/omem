@@ -1,4 +1,4 @@
-import { quietReason } from "../../../agents/quiet.ts";
+import { quietReason } from "../quiet.ts";
 import { until } from "./pair-wait.ts";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile, PairDoubleSettings } from "../../../core/config.ts";

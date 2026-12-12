@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { sha256 } from "../core/util.ts";
 import { execFileAsync } from "../core/spawner.ts";
 import type { App } from "../core/app.ts";
-import { workRootOf } from "./code-tasks.ts";
+import { workRootOf } from "../loops/coding/tasks/code-tasks.ts";
 import { getRun } from "./runs.ts";
 
 const retention = 7 * 86400_000;

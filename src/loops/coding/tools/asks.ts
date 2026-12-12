@@ -14,7 +14,7 @@ export function registerAskControlTools() {
       const { getAsk, describeAnswer, waitForAnswer } = await import("../../../agents/asks.ts");
       const ask = getAsk(ctx.app, a.ask_id);
       if (ask.userId !== (ctx.userId ?? OWNER) && ask.askedBy !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不是这次运行提的问题");
-      const { codeQuestionWork, codeRoundForQuestion } = await import("../../../agents/code-questions.ts");
+      const { codeQuestionWork, codeRoundForQuestion } = await import("../code-questions.ts");
       const work = codeQuestionWork(ctx.app, ask.id);
       if (work) {
         const r = codeRoundForQuestion(ctx.app, ctx.runId);
@@ -42,8 +42,8 @@ export function registerAskControlTools() {
       const conversation = conversationOfRun(ctx.app, ctx.runId);
       const mine = ask.runId === ctx.runId || (!!conversation && ask.conversationId === conversation);
       const codeCard = ask.handler === "code-sync" || ask.handler === "code-question";
-      const { codeRoundForQuestion, originalCodeQuestion } = await import("../../../agents/code-questions.ts");
-      const { codeAssistantIn } = await import("../../../agents/code-chain.ts");
+      const { codeRoundForQuestion, originalCodeQuestion } = await import("../code-questions.ts");
+      const { codeAssistantIn } = await import("../tasks/code-chain.ts");
       const round = (!mine || codeCard) && ask.kind === "question" ? codeRoundForQuestion(ctx.app, ask.runId) : null;
       const delegation = round && codeAssistantIn(ctx.app, ctx.runId, me, round);
       if ((!mine && !delegation) || (ask.userId !== me && ask.askedBy !== me)) throw new HttpError(403, "只能撤回这次运行、会话或这个会话的编码交办里的提问");

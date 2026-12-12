@@ -10,13 +10,13 @@ import { requireItem } from "../../context/items/access.ts";
 import { inScope, runThread, writeSpace, canRead, codeSpace } from "../../kernel/tools/scope.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { manageSpaces, ownerAskedThisTurn, readerOf } from "../../kernel/tools/turn.ts";
-import { situationQuestionOfRun, situationOfRun, situationChatScope, situationSendError, allowSituationInvite } from "../../situations/chat.ts";
+import { situationQuestionOfRun, situationOfRun, situationChatScope, situationSendError, allowSituationInvite } from "../../loops/situations/chat.ts";
 import { getContext } from "../../channels/listen.ts";
-import { recordSituationMark } from "../../situations/marks.ts";
-import { actingFor, actingMember } from "../../rules/acting.ts";
+import { recordSituationMark } from "../../loops/situations/marks.ts";
+import { actingFor, actingMember } from "../../loops/rules/acting.ts";
 import { type LarkTargetArgs, larkGuard, larkDelivery, deliveryNote, larkTarget, cardBlock } from "../../adapters/channels/lark/tools/delivery.ts";
 import { runSendFile, runVisibleFile } from "../../kernel/tools/files.ts";
-import { changeWords, beforeBehavior, noteBehavior } from "../../agents/behavior-changes.ts";
+import { changeWords, beforeBehavior, noteBehavior } from "../../loops/improve/behavior-changes.ts";
 import { getItem } from "../../context/items/store.ts";
 import { digest } from "../../agents/operation-policy.ts";
 import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normalizedInvites } from "../../adapters/channels/lark/tools/invites.ts";
@@ -27,7 +27,7 @@ import { requireBoardLarkMessages, boardLarkCommand } from "../../agents/board-l
 import { getSource } from "../../context/sources/store.ts";
 import { requireReadable } from "../../auth/visibility.ts";
 import { storedPath } from "../../core/stored-files.ts";
-import { noteRuleWrite, recordIdsIn } from "../../rules/own-writes.ts";
+import { noteRuleWrite, recordIdsIn } from "../../loops/rules/own-writes.ts";
 import { findThread } from "../../agents/threads.ts";
 import { isLarkImportUrl } from "../../context/sources/import.ts";
 import type { App } from "../../core/app.ts";
@@ -245,7 +245,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   if (ctx.runId && chat && sent.threadId) {
     const input = (getRun(ctx.app, ctx.runId).input ?? {}) as { silent?: unknown; rule?: { id: string }; spec?: string; handoff?: { from: string; runId: string } };
     if (input.silent && input.rule && input.spec) {
-      const { followTopic } = await import("../../rules/context.ts");
+      const { followTopic } = await import("../../loops/rules/context.ts");
       // Handed over within a rule: replies go back to the agent the rule chose, which may hand on again.
       const owner = input.handoff ?? { from: input.spec, runId: ctx.runId };
       followTopic(ctx.app, { ruleId: input.rule.id, runId: owner.runId, spec: owner.from, chatId: chat, topicId: sent.threadId });
@@ -510,7 +510,7 @@ export function registerLarkInviteTool() {
       if (situationInvite === "bot") {
         if (a.invites[0].bots?.length) throw new HttpError(400, "升级邀请只接受名单中的真人");
         const i = situationOfRun(ctx.app, ctx.runId, OWNER)!;
-        const targets = await (await import("../../situations/escalations.ts")).inviteEscalationPeople(ctx.app, i, a.invites[0].people!, ctx.runId!);
+        const targets = await (await import("../../loops/situations/escalations.ts")).inviteEscalationPeople(ctx.app, i, a.invites[0].people!, ctx.runId!);
         return `已用机器人邀请${targets.map(p => p.name).join("、")}进这一次的群。`;
       }
       ownerOnly(ctx, "messages");
@@ -670,7 +670,7 @@ export function registerRetryCodeProgressTool() {
     schema: z.object({ run_id: z.string() }),
     handler: async (ctx, a) => {
       const r = getRun(ctx.app, a.run_id);
-      const chain = r.output.codeChain as import("../../agents/code-chain.ts").CodeChain | undefined;
+      const chain = r.output.codeChain as import("../../loops/coding/tasks/code-chain.ts").CodeChain | undefined;
       if (!chain?.larkKey) throw new HttpError(400, "该运行没有飞书编码进度链");
       const latest = getRun(ctx.app, chain.lastCodeRunId!);
       for (const id of [latest.spaceId!, ...((latest.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);

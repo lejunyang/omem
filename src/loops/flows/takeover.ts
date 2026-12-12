@@ -6,7 +6,7 @@ import { canWrite, OWNER } from "../../core/users.ts";
 import { itemFlowSpaces } from "./spaces.ts";
 import { HttpError, json, localStamp, now, truncate, sameJson } from "../../core/util.ts";
 import { createAsk, getAsk, registerAskAction, registerAskHandler } from "../../agents/asks.ts";
-import { ownerMoves } from "../../agents/awareness.ts";
+import { ownerMoves } from "../chat/awareness.ts";
 import { createRun, getRun, runsInLane, runUser, registerHandler, ResumeAfterAiLogin, setRunOutput, type RunContext } from "../../agents/runs.ts";
 import { addMessage } from "../../agents/threads.ts";
 import { itemFocus } from "../../agents/turn-context.ts";

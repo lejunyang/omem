@@ -10,7 +10,7 @@ import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { decide, decisionReady, describeDecision } from "../core/decision.ts";
 import { truncate } from "../core/util.ts";
 import { choosableProfiles, downReason, excluded, excludedReason, limitOf, perDayOf, usedOf, usedToday } from "./capacity.ts";
-import { effortsFor, fitEffort, probeFor } from "./probe.ts";
+import { effortsFor, fitEffort, probeFor } from "../loops/improve/probe.ts";
 import { isAiMember, memberAccountPlan, selectedMemberAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
 import { jsonIn } from "./oneshot.ts";

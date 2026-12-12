@@ -7,7 +7,7 @@ import { setKey } from "../../../../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../../../src/core/decision.ts";
 import { settleMeetingAnswersForTests } from "../../../../src/channels/meeting-answers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
-import { saveRule } from "../../../../src/rules/store.ts";
+import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 describe("answering in the meeting", () => {
@@ -346,7 +346,7 @@ describe("permissions for meeting rules", () => {
       if (args[0] === "auth" && args[1] === "scopes") return { appId: "cli_cli", userScopes: ["im:message:readonly"] };
       return { ok: true, data: {} };
     });
-    const { rulePermissions, permissionText } = await import("../../../../src/rules/permissions.ts");
+    const { rulePermissions, permissionText } = await import("../../../../src/loops/rules/permissions.ts");
     const rule = saveRule(app, { name: "p", description: "p", trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] });
     const p = await rulePermissions(app, rule);
     const cli = p.issues.find((i) => i.who.includes("cli_cli"));
@@ -369,7 +369,7 @@ describe("permissions for meeting rules", () => {
       json: async () => (String(url).includes("tenant_access_token") ? { code: 0, tenant_access_token: "t" } : { code: 0, data: { app: { scopes: scopes.map((scope) => ({ scope })) } } }),
     }));
     try {
-      const { rulePermissions } = await import("../../../../src/rules/permissions.ts");
+      const { rulePermissions } = await import("../../../../src/loops/rules/permissions.ts");
       const mine = { trigger: { event: "meeting" as const, once: "event" as const, waitMinutes: 0, unless: [] }, actions: [{ type: "meeting-bot" as const, bots: ["main"], confirm: true, record: true, spec: "", task: "", answer: false, answerFrom: "all" as const, answerMode: "draft" as const, answerMax: 5, answerSpoken: false, answerBy: "assistant" as const, answerNames: [], proactive: false, proactiveMax: 5, meetingKind: "auto" as const, importShared: true, leaveWithOwner: true, listen: "window" as const, listenEvery: 5, listenLines: 60, listenPrefilter: true, listenRollover: 8 }], enabled: true };
       // Only the owner's own meetings: nothing more is asked of the bot.
       const own = await rulePermissions(app, mine);

@@ -13,7 +13,7 @@ import { addMessage, createThread, getThread, threadMessages } from "../src/agen
 import { createRun } from "../src/agents/runs.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { cachedProbe, recordModelId, saveProbe } from "../src/agents/probe.ts";
+import { cachedProbe, recordModelId, saveProbe } from "../src/loops/improve/probe.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { candidateProfiles, chooseAI } from "../src/agents/choose-ai.ts";
 import { setKey } from "../src/core/ai-keys.ts";

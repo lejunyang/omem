@@ -1,9 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { settleCodeWorks } from "../src/agents/code-branch.ts";
-import { addTask, listTasks } from "../src/agents/code-tasks.ts";
-import { listCodeWorks } from "../src/agents/code-works.ts";
+import { settleCodeWorks } from "../src/loops/coding/branch/code-branch.ts";
+import { addTask, listTasks } from "../src/loops/coding/tasks/code-tasks.ts";
+import { listCodeWorks } from "../src/loops/coding/tasks/code-works.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";

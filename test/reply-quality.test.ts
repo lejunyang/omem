@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { reviseHollow } from "../src/agents/reply-check.ts";
-import { replyProblem, reviseNote } from "../src/agents/reply-quality.ts";
+import { reviseHollow } from "../src/loops/chat/reply-check.ts";
+import { replyProblem, reviseNote } from "../src/loops/chat/reply-quality.ts";
 import { addRunEvent, createRun, getRun } from "../src/agents/runs.ts";
 import { testApp } from "./helpers.ts";
 

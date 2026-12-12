@@ -9,7 +9,7 @@ import { acpCatalog } from "../src/agents/catalog.ts";
 import { pluginBackendSchema } from "../src/plugins/backends.ts";
 import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, pressureRank, queueReport, releaseRun } from "../src/agents/capacity.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { saveProbe } from "../src/loops/improve/probe.ts";
 import { chooseAI } from "../src/agents/choose-ai.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";

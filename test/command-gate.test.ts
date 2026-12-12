@@ -332,7 +332,7 @@ describe("command rules", () => {
   it("a rule's script runs with the wrappers in front of PATH and a token of its own", async () => {
     app.config.security.commandRules = [rule({ command: "acmectl", args: "^drop", action: "deny" })];
     const { createRun } = await import("../src/agents/runs.ts");
-    const { runScript } = await import("../src/rules/script.ts");
+    const { runScript } = await import("../src/loops/rules/script.ts");
     // Scripts run as .mjs.
     const code = `import { execFileSync } from "node:child_process";\nexecFileSync(${win ? `"acmectl drop users", { stdio: "inherit", shell: true }` : `"acmectl", ["drop", "users"], { stdio: "inherit" }`});`;
     const input = { ruleId: "rule_x", ruleName: "测试", runtime: "node", code, timeoutSec: 30, event: { type: "schedule" }, approval: { by: "none", status: "none" } };

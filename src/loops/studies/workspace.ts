@@ -8,10 +8,10 @@ import { getSpace, type Space } from "../../core/spaces.ts";
 import { json, now } from "../../core/util.ts";
 import { baselineRef, codeIndexConfig } from "../../context/sources/code/code-baseline.ts";
 import { getRun } from "../../agents/runs.ts";
-import { worktreesOf } from "../../agents/code.ts";
-import { codeWork } from "../../agents/code-works.ts";
-import type { WorktreeRef } from "../../agents/worktree-index.ts";
-import { leaseWorkspaceAsync, releaseWorkspaceAsync, workDirOf, MAX_POOL, managedSlot } from "../../agents/workspaces.ts";
+import { worktreesOf } from "../coding/code.ts";
+import { codeWork } from "../coding/tasks/code-works.ts";
+import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
+import { leaseWorkspaceAsync, releaseWorkspaceAsync, workDirOf, MAX_POOL, managedSlot } from "../coding/branch/workspaces.ts";
 import type { Direction } from "./store.ts";
 import { studyScope } from "./scope.ts";
 

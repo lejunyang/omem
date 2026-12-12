@@ -11,7 +11,7 @@ import { DEFAULT_CONTEXT_ID, getContext, saveContext } from "../src/channels/lis
 import { correctionsSinceBrief } from "../src/channels/watch-trial.ts";
 import { resetMeetingAnswersForTests } from "../src/channels/meeting-answers.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { saveRule } from "../src/rules/store.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

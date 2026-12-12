@@ -1,11 +1,11 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { allowedCheckCommand, assertStageCoverage, returnFailedTasks, reviewCheckFacts, runStageChecks } from "../src/agents/code-check-plan.ts";
-import { parallelTaskHint } from "../src/agents/code-helpers.ts";
-import { taskReview } from "../src/agents/code-loop.ts";
-import { recoveryBrief } from "../src/agents/code-recovery.ts";
-import { addTask, listTasks, updateTask } from "../src/agents/code-tasks.ts";
+import { allowedCheckCommand, assertStageCoverage, returnFailedTasks, reviewCheckFacts, runStageChecks } from "../src/loops/coding/checks/code-check-plan.ts";
+import { parallelTaskHint } from "../src/loops/coding/code-helpers.ts";
+import { taskReview } from "../src/loops/coding/code-loop.ts";
+import { recoveryBrief } from "../src/loops/coding/code-recovery.ts";
+import { addTask, listTasks, updateTask } from "../src/loops/coding/tasks/code-tasks.ts";
 import * as dispatch from "../src/agents/dispatch.ts";
 import { addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { runRole } from "../src/agents/runner.ts";
@@ -153,7 +153,7 @@ describe("逐项交付和阶段检查", () => {
       setRunOutput(app, r.id, { repos: [{ space: "project-a", check: null }] });
       return r;
     };
-    const { confirmAfterSync } = await import("../src/agents/code-loop.ts");
+    const { confirmAfterSync } = await import("../src/loops/coding/code-loop.ts");
     const rc = (id: string) => ({ runId: id, signal, event: vi.fn() });
     const conflicted = round();
     expect(await confirmAfterSync(app, conflicted.id, 2, rc(conflicted.id))).toMatchObject({ verdict: "synced", text: expect.stringContaining("2 处冲突") });

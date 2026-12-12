@@ -1,4 +1,4 @@
-import { createCodeRound, longTaskForRun, workBudgetStop } from "./supervisor-code.ts";
+import { createCodeRound, longTaskForRun, workBudgetStop } from "../loops/supervise/supervisor-code.ts";
 import type { App } from "../core/app.ts";
 import { all, one, withinTx } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
@@ -15,7 +15,7 @@ export async function retryRun(app: App, id: string, userId?: string): Promise<R
   if (r.input.itemStepApproval) throw new HttpError(409, "已确认的外部操作不能重试；请先只读核对结果");
   if (r.input.boardTaskId) throw new HttpError(409, "任务板子任务请用 work_review 退回重做，以便保留验收和尝试记录");
   // A coding round waiting in the queue for a spent quota: going on means trying now (code-steer.ts).
-  if (r.kind === "code" && r.status === "queued" && r.output.quotaWait && (await import("./code-steer.ts")).endQuotaWait(app, r.id)) return { ...getRun(app, r.id), continued: true };
+  if (r.kind === "code" && r.status === "queued" && r.output.quotaWait && (await import("../loops/coding/code-steer.ts")).endQuotaWait(app, r.id)) return { ...getRun(app, r.id), continued: true };
   if (r.status === "queued" || r.status === "running") throw new HttpError(409, "这次运行还没结束");
   const owner = userId ?? runUser(app, id);
   if (r.kind === "code") {
@@ -83,14 +83,14 @@ async function continueCode(app: App, r: Run, owner?: string): Promise<Run | nul
   const rootId = String(r.input.continueFrom ?? r.id);
   const root = getRun(app, rootId);
   if (root.output.appliedAt || root.output.discardedAt) return null;
-  const { worktreesOf } = await import("./code.ts");
+  const { worktreesOf } = await import("../loops/coding/code.ts");
   if (!worktreesOf(app, rootId).length) return null;
   const session = (r.output.coderSessionId as string | undefined) ?? lastSession(app, r.id, "coder");
   const extraInput = { retryOf: r.id };
-  const chain = r.output.codeChain as import("./code-chain.ts").CodeChain | undefined;
+  const chain = r.output.codeChain as import("../loops/coding/tasks/code-chain.ts").CodeChain | undefined;
   if (chain) {
     if (chain.lastCodeRunId !== r.id) throw new HttpError(409, "这一轮之后已经有新的一轮了：重试最新的那一轮");
-    const { queueNextCodeRound } = await import("./code-chain.ts");
+    const { queueNextCodeRound } = await import("../loops/coding/tasks/code-chain.ts");
     return queueNextCodeRound(app, chain, String(r.input.task ?? ""), { resumeSessionId: session, manual: true, extraInput })?.run ?? null;
   }
   // Not tied to a conversation (delegated from the web page): the same work, in its worktrees.

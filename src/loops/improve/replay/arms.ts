@@ -10,11 +10,11 @@ import { NOT_FOUND } from "../../../context/memory/gaps.ts";
 import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { READ_ONLY_TOOLS } from "../../../agents/peer-agent.ts";
-import { TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "../../../agents/replay-view.ts";
+import { TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "../replay-view.ts";
 import { lessonIdsForTask, runRole } from "../../../agents/runner.ts";
 import { addRunEvent, createRun, flushRunText, setRunOutput, type RunContext } from "../../../agents/runs.ts";
 import type { AgentSpec } from "../../../agents/specs.ts";
-import type { SkillCandidate } from "../../../agents/replay-skills.ts";
+import type { SkillCandidate } from "../replay-skills.ts";
 import { replyOf, type AgentEvent } from "../../../agents/types.ts";
 import { CONTEXT_TURNS, type Question, type AI } from "./questions.ts";
 

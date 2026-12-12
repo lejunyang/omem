@@ -310,7 +310,7 @@ export function detachIdeWeb() {
 async function isCodeFolder(app: App, url: string) {
   const folder = folderOfIdeUrl(url);
   if (!folder) return false;
-  const { codeRunsAt } = await import("../agents/code.ts");
+  const { codeRunsAt } = await import("../loops/coding/code.ts");
   try {
     return codeRunsAt(app, folder, null).length > 0;
   } catch {
