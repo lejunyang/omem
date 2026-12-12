@@ -1,4 +1,4 @@
-import type { ProviderIdentity } from "../../src/auth/providers.ts";
+import type { ProviderIdentity } from "../../src/kernel/identity/connections/providers.ts";
 import { get, type Who, type WhoInput } from "./engine.ts";
 
 /**

@@ -1,5 +1,5 @@
 import { recentMaterials, type LearnedExpression, type Material } from "./materials.ts";
-import type { PluginStore } from "../../src/plugins/types.ts";
+import type { PluginStore } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
  * The learner model of the English plugin. Everything here is deterministic: the host keeps

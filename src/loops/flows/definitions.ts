@@ -1,6 +1,6 @@
-import { policyScope, groupItems } from "../../agents/ai-policy.ts";
-import { findAgentSpec } from "../../agents/specs.ts";
-import { validateExecution } from "../../agents/execution.ts";
+import { policyScope, groupItems } from "../../kernel/agent/prompt/ai-policy.ts";
+import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { validateExecution } from "../../kernel/agent/execution.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -9,14 +9,14 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { HttpError, stableJson } from "../../core/util.ts";
-import type { Item } from "../../items/store.ts";
+import type { Item } from "../../context/items/store.ts";
 import { TOOL_GROUPS } from "../../agents/tool-help.ts";
 import { pruneGateGrants } from "./gates.ts";
-import { pluginObjectKind } from "../../plugins/objects.ts";
+import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 
 import { createHash } from "node:crypto";
 import { one, run } from "../../core/db.ts";
-import { flowSignals, stageRunners } from "../../plugins/process-hooks.ts";
+import { flowSignals, stageRunners } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { byPerson, checkFlowPeople, gatePerson, ITEM_OWNER } from "./people.ts";
 

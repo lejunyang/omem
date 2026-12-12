@@ -2,17 +2,17 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
-import { audit } from "../../auth/permissions.ts";
-import { toolAllowed } from "../../auth/tools.ts";
-import { rungOf, setRung } from "../../agents/approval-ladder.ts";
+import { audit } from "../../kernel/identity/permissions.ts";
+import { toolAllowed } from "../../kernel/identity/tools.ts";
+import { rungOf, setRung } from "../../kernel/asks/approval-ladder.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { getItem } from "../../items/store.ts";
-import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../plugins/objects.ts";
-import type { PluginObjectAction } from "../../plugins/types.ts";
+import { getItem } from "../../context/items/store.ts";
+import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../kernel/modules/plugins/catalog/objects.ts";
+import type { PluginObjectAction } from "../../kernel/modules/plugins/types.ts";
 import { actionsFor, assertObjectItem, linkedItems, objectId, objectRow, objectView, refreshObject, timed } from "./plugins/objects.ts";
 
 /**
- * Actions on plugin objects (docs/v2/flows.md §8, “动作”): an object kind names some of its plugin's
+ * Actions on plugin objects (docs/v2/loops/flows.md §8, “动作”): an object kind names some of its plugin's
  * tools as buttons (merge, rerun the failed checks). The tool is the one thing that acts, whoever
  * starts it: the person on the item page (they pressed the button: it runs at once, no approval
  * card) or an agent (the tool's approval rung: ask every time / do it and tell me / don't ask).

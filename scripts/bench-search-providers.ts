@@ -4,8 +4,8 @@ import { deepStrictEqual } from "node:assert";
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { search } from "../src/search/search.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { search } from "../src/context/search/search.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "../test/helpers.ts";
 
 const baseline: typeof search | undefined = process.argv[2]

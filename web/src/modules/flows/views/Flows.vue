@@ -8,12 +8,12 @@ import { doneOf, pluginOf, readStages, stagePluginParts, summarySignal, type Flo
 import FlowChecks from "../components/FlowChecks.vue";
 import FlowStageHooks from "../components/FlowStageHooks.vue";
 import FlowTabs from "../components/FlowTabs.vue";
-import Icon from "../../../components/Icon.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import { state, toast } from "../../../store";
 
 /**
- * Flows (docs/v2/flows.md) are made by talking: the owner says how a kind of work goes, the assistant
+ * Flows (docs/v2/loops/flows.md) are made by talking: the owner says how a kind of work goes, the assistant
  * asks what is unclear and drafts a definition (save_flow) the owner enables. This page starts that
  * conversation, lists drafts waiting for 启用, and shows each flow as stages; the YAML is there for
  * whoever wants to read or edit it, folded away.

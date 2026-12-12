@@ -1,4 +1,4 @@
-import { decodeUploadFiles, inputFiles, type FileChooser, type UploadFileData } from "../shared/upload-files.ts";
+import { decodeUploadFiles, inputFiles, type FileChooser, type UploadFileData } from "../shared/actuator/upload-files.ts";
 
 export type FileChooserCommand = { kind: "start"; taskId: string; expiresAt: number } | { kind: "current" } | { kind: "clear" } | { kind: "upload"; id: string; files: UploadFileData[] };
 export interface FileChooserReply { ok: boolean; chooser?: FileChooser; at?: number; error?: string }

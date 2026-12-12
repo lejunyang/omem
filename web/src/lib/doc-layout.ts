@@ -145,7 +145,7 @@ export function sizeTables(root: HTMLElement) {
 
 /**
  * A Feishu callout (`blockquote.doc-callout`): its emoji stands at the left, the text beside it.
- * Documents store the emoji as the first characters of the block (src/channels/lark-docs.ts).
+ * Documents store the emoji as the first characters of the block (src/adapters/channels/lark/docs/lark-docs.ts).
  */
 export function layoutCallouts(root: HTMLElement) {
   for (const box of root.querySelectorAll<HTMLElement>("blockquote.doc-callout")) {

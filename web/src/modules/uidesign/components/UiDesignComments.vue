@@ -4,11 +4,11 @@ import { authUrl, get, onServerEvent, post } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
 import { COMMENT_SOURCE, COMMENT_STATUS, commentsFor, patchRows, patchState, type CommentStatus, type UiComment } from "../lib/uidesign";
 import { relTime, toast } from "../../../store";
-import Markdown from "../../../components/Markdown.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Markdown from "../../../ui/Markdown.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 
 /**
- * The comments on one version and scene of a prototype (docs/v2/ui-design.md §7): number, who, what,
+ * The comments on one version and scene of a prototype (docs/v2/loops/ui-design.md §7): number, who, what,
  * pictures, how far it got and what the prototyper said. A comment without a place on the page can be
  * added here; whoever wrote one (or started the prototype) changes its status; “按批注改” hands the open
  * ones to the prototyper as one batch, not while it is still at work.

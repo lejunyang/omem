@@ -1,0 +1,85 @@
+import type { App } from "../../../core/app.ts";
+import { all, one, exec, sqlDriverDb } from "../../../core/db.ts";
+import { postgresTextCapabilities, resolvePostgresTextRanking } from "../../../context/search/postgres/postgres-text-ranking.ts";
+import { recordPostgresTextStatus } from "../../../context/search/postgres/postgres-text-status.ts";
+import type { PostgresTextState } from "../../../context/search/postgres/postgres-text-state.ts";
+import { recordIncident } from "../../base/diagnostics/incidents.ts";
+import type { Config } from "../../../core/config.ts";
+import { databaseSelection, postgresOptions } from "./config.ts";
+import { driverDirectory, inspectDriver, installDriver, type DriverCheck } from "./dependencies.ts";
+import { PostgresDriver } from "./index.ts";
+import { postgresDriver } from "./open.ts";
+import { initSchema, migrateSchema, readSchemaState, requiredVersion, type SchemaState } from "./schema.ts";
+import { choosePostgresTextRanking } from "../../../context/search/postgres/postgres-text-ranking.ts";
+import baselineCheck from "../../../../drivers/postgres/baseline-check.json" with { type: "json" };
+
+export function driverStatus(config: Pick<Config, "database">, home: string): DriverCheck | undefined {
+  if (databaseSelection(config.database).backend !== "postgres") return undefined;
+  // Health asks this while the service runs: a broken installation is reported, never thrown.
+  try { return inspectDriver(driverDirectory(home)); }
+  catch (error) { const message = (error as Error).message; return { ready: false, packages: [], problems: [message], message, command: "" }; }
+}
+/** Only an explicitly selected backend may trigger networking during upgrade/setup. */
+export function upgradeDriver(config: Pick<Config, "database">, home: string) {
+  const status = driverStatus(config, home);
+  if (!status || status.ready) return false;
+  installDriver(driverDirectory(home)); return true;
+}
+export function checkPostgres(config: Pick<Config, "database">, home: string) {
+  const { connection, deadlineMillis } = postgresOptions(config.database, home);
+  const driver = new PostgresDriver({ dir: driverDirectory(home), connection, deadlineMillis });
+  try {
+    const db = sqlDriverDb(driver);
+    const capabilities = postgresTextCapabilities(db);
+    const version = one<{version: string}>(db,"select version() as version")!.version;
+    const tables = new Set(all(db,`select tablename from pg_catalog.pg_tables where schemaname = 'public' and tablename in (${baselineCheck.tables.map(() => "?").join(",")}) limit ${baselineCheck.tables.length}`, ...baselineCheck.tables).map(row => row.tablename));
+    const functions = new Set(all(db,`select distinct p.proname from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where n.nspname = 'omem_compat' and p.proname in (${baselineCheck.functions.map(() => "?").join(",")}) limit ${baselineCheck.functions.length}`, ...baselineCheck.functions).map(row => row.proname));
+    const missingTables = baselineCheck.tables.filter(table => !tables.has(table));
+    const missingFunctions = baselineCheck.functions.filter(name => !functions.has(name));
+    return { version, missingTables, missingFunctions, capabilities, schema: readSchemaState(driver), required: requiredVersion() };
+  } finally { driver.close(); }
+}
+export function describeSchemaState(state: SchemaState, required = requiredVersion()): string {
+  if (state.kind === "empty") return "库是空的：运行 omem setup database --init 装表";
+  if (state.kind === "importing") return "正在从 SQLite 搬入，或上次没有搬完：运行 omem setup database --import-sqlite 接着搬";
+  if (state.kind === "foreign") return `库里有 ${state.tables} 张表，但没有 omem 的结构版本记录；初始化只在空库上做`;
+  if (state.version < required) return `结构版本 ${state.version}，这一版需要 ${required}：运行 omem setup database --migrate`;
+  if (state.version > required) return `结构版本 ${state.version}，比这一版 omem（${required}）新：先升级 omem`;
+  return `结构版本 ${state.version}，和这一版 omem 一致`;
+}
+/**
+ * Install the baseline into an empty database. The full-text ranking is chosen as the service would
+ * (vectors counted as available when an embedding provider is configured); a different choice at the
+ * first start rebuilds beside it.
+ */
+export function initPostgres(config: Pick<Config, "database" | "embeddings">, home: string) {
+  const driver = postgresDriver(home, config);
+  try {
+    const capabilities = postgresTextCapabilities(sqlDriverDb(driver));
+    const ranking = choosePostgresTextRanking(capabilities, config.embeddings.provider !== "none", config.database.postgres?.textRanking);
+    return { ...initSchema(driver, ranking.ranking), ranking };
+  } finally { driver.close(); }
+}
+/** Run the PostgreSQL scripts for the SQLite migrations after the database's version. */
+export function migratePostgres(config: Pick<Config, "database">, home: string) {
+  const driver = postgresDriver(home, config);
+  try { return migrateSchema(driver); } finally { driver.close(); }
+}
+
+/** Read-only startup probe for service status; no TextIndex or driver entry is installed. */
+export async function probePostgresTextRanking(app: App) {
+  let driver: PostgresDriver | undefined;
+  try {
+    const { connection, deadlineMillis } = postgresOptions(app.config.database, app.home);
+    driver = new PostgresDriver({ dir: driverDirectory(app.home), connection, deadlineMillis });
+    const db = sqlDriverDb(driver);
+    exec(db, "set default_transaction_read_only=on");
+    const capabilities = postgresTextCapabilities(db);
+    const selection = await resolvePostgresTextRanking(app, capabilities);
+    const state = one<{present:number}>(db, "select to_regclass('text_index_state') is not null present")!.present
+      ? one<PostgresTextState>(db, "select active,building,kind,cursor from text_index_state where singleton=1") : undefined;
+    recordPostgresTextStatus(app, { selection, state });
+  } catch (error) {
+    recordIncident(app, { area: "search", code: "postgres-text-probe", severity: "warn", message: `PostgreSQL 全文排序检测失败：${String(error)}`, fingerprint: "postgres-text-probe" });
+  } finally { driver?.close(); }
+}

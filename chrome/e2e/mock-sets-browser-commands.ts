@@ -3,9 +3,9 @@ import type { BrowserContext } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import { startOmem, connectSidepanel } from "./omem-browser-commands.ts";
 import { extensionPage, readStore } from "./record-browser-commands.ts";
-import type { MockContent } from "../src/shared/mock-set.ts";
-import { HOOK_EVENT_SCRIPT, HOOK_EVENT_SCRIPT_RESULT } from "../src/shared/page-hook-protocol.ts";
-import type { MockMutation } from "../src/shared/mock-messages.ts";
+import type { MockContent } from "../src/shared/mock/mock-set.ts";
+import { HOOK_EVENT_SCRIPT, HOOK_EVENT_SCRIPT_RESULT } from "../src/shared/network/page-hook-protocol.ts";
+import type { MockMutation } from "../src/shared/mock/mock-messages.ts";
 
 const content: MockContent = {
   interfaces: [{ id: "items", label: "列表", match: { method: "GET", path: "/api/items" }, variants: [

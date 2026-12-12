@@ -6,8 +6,8 @@ import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openDb } from "../src/core/db.ts";
-import { translate, RULES, type Translation } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
+import { translate, RULES, type Translation } from "../src/kernel/db/sql-dialect/index.ts";
+import { tokenize, isCode, word } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { collectInventory, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
 import { inspectSchema, schemaObjects, type CheckSchema, type SchemaObject } from "./sql-pg-schema.ts";
 import { readRecording, recordingCoverage, recordedEntry, type RecordingCoverage } from "./sql-record-check.ts";
@@ -252,7 +252,7 @@ export function errorKind(error: PgError): string {
 export function scopeReason(entry: SqlEntry, schema: CheckSchema, inventory?: Inventory): string | undefined {
   if (SQLITE_FILE_MODULES.some(m => m.file === entry.file)) return "SQLite 文件专用模块";
   if (inventory?.entryCalls.some(c => c.file === entry.file && c.line === entry.line && c.name.startsWith("sqlite"))) return "sqlite 专用入口";
-  if (entry.origin === "migration" || entry.file === "src/items/provider-schema.ts" && entry.function === "migrateItemProviders" || entry.file === "src/core/db.ts" && entry.function === "openDb") return "历史迁移";
+  if (entry.origin === "migration" || entry.file === "src/context/items/provider-schema.ts" && entry.function === "migrateItemProviders" || entry.file === "src/core/db.ts" && entry.function === "openDb") return "历史迁移";
   if (!entry.static) return "动态拼接";
   if (entry.sqlite.includes("create trigger") || tokenize(entry.sql).tokens.filter(isCode).some((t, n, code) => word(t) === "trigger" && ["create", "drop", "alter"].includes(word(code[n - 1])))) return "触发器";
   const identifiers = tokenize(entry.sql).tokens.filter(isCode).map(t => word(t) || (t.kind === "quoted" ? t.text.slice(1, -1).toLowerCase() : ""));
@@ -377,7 +377,7 @@ export function renderReport(report: FullReport): string {
   }
   const dynamic = results.filter(r => !r.entry.static);
   lines.push("", `动态执行点总数 ${dynamic.length}；其中 SQLite 专用 ${dynamic.filter(r => r.category === "sqlite-only").length}，其余 ${dynamic.filter(r => r.category !== "sqlite-only").length}。静态 SQL 片段与动态完整语句可以同属一条执行链，清单不把它们去重。`, "",
-    "SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片段拼入完整 UPDATE；清单同时列出静态片段和动态执行入口。第一轮把这些片段归为 incomplete-sql；第二轮转到录制的完整语句检查，覆盖与未覆盖数见上表。", "");
+    "SQL 片段例子：src/kernel/agent/session/session-cleanup.ts 的 update 把传入的 SET 片段拼入完整 UPDATE；清单同时列出静态片段和动态执行入口。第一轮把这些片段归为 incomplete-sql；第二轮转到录制的完整语句检查，覆盖与未覆盖数见上表。", "");
   for (const category of categories) {
     const group = results.filter(r => r.category === category); if (!group.length) continue;
     lines.push("", `## ${label[category]}`, "", "| 原因 / 规则 | 条数 | 文件数 | 处理办法 |", "| --- | ---: | ---: | --- |");
@@ -406,7 +406,7 @@ export function renderReport(report: FullReport): string {
   }
   lines.push("", "## 规则与兼容函数的选择", "", "| 规则 | 匹配 | 做法 | 语义注意 |", "| --- | --- | --- | --- |");
   for (const r of RULES) lines.push(`| ${r.name} | ${escape(r.match)} | ${escape(r.rewrite)} | ${escape(r.semantic ?? "固定语法映射")} |`);
-  lines.push("", "兼容函数见 src/core/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396；json_mutate/json_write 处理写路径、中间对象和数组尾部。JSON 写入参数有单独编码槽位，构造/聚合和时间仍用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
+  lines.push("", "兼容函数见 src/kernel/db/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396；json_mutate/json_write 处理写路径、中间对象和数组尾部。JSON 写入参数有单独编码槽位，构造/聚合和时间仍用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
     "## 后续接入", "", "PostgreSQL 普通表基线和 80 个 AFTER 触发器已交付。触发器时间、随机键及附件文本提取使用 omem_compat.now_ms、sync_key、json_text。13 组双库契约及扩大后的派生表差分见 sql-triggers-fts-plan.md、sql-pg-diff-report.md。生成 id 对应、JSON 输出类型、TextIndex、正式初始化、启动版本校验和升级脚本继续作为接入前置项；完成后再接 stmt/exec 和驱动。", "",
     "MySQL 方言工作仍预计一到两周；本次 PostgreSQL 编译率不能套用到 MySQL。时间预算先覆盖表结构决定和差分回归，再估接驱动的时间。", "",
     "MySQL 另需占位符、NULL 安全比较、JSON_TABLE、写入冲突和 RETURNING 适配；条件/表达式索引先定生成列方案。同步驱动并不会解决本次暴露的类型与语义差异。动态语句应记录真实生成骨架及参数类型，按输入组合跑，而非把插值当作固定 SQL。", "");
@@ -425,7 +425,7 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
   return withPostgres(tools, async pg => {
     const db = openDb(join(pg.dir, "fresh.sqlite")); let schema: CheckSchema;
     try { schema = inspectSchema(db); } finally { db.close(); }
-    await pg.psql(readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), true);
+    await pg.psql(readFileSync(join(root, "src/kernel/db/sql-dialect/compat.sql"), "utf8"), true);
     const schemaResults = await installSchema(pg, schema.objects);
     // Missing base tables would invalidate the type experiment; don't hide that failure.
     const baseErrors = schemaResults.filter(r => r.object.kind === "table" && (r.error || r.unsupported));
@@ -460,12 +460,12 @@ async function main(args: string[]) {
   const recordAt = args.indexOf("--record");
   if (recordAt >= 0 && !args[recordAt + 1]) throw new Error("--record 需要录制文件路径");
   const report = await fullCheck(tools, root, args.includes("--jsonb"), recordAt >= 0 ? args[recordAt + 1] : undefined);
-  writeFileSync(join(root, "docs/v2/sql-pg-report.md"), renderReport(report));
+  writeFileSync(join(root, "docs/v2/kernel/db/sql-pg-report.md"), renderReport(report));
   if (report.recording) {
     const points = [...report.recording.coverage.points, ...report.recording.coverage.fragments].filter(p => !p.ids.length);
     const lines = ["# PostgreSQL 动态 SQL 待补录制", "", "由 node scripts/sql-pg-check.ts --record <文件> 生成。静态片段与动态调用可能属于同一执行链，分开计数。历史初始化由正式基线替代，其他点供补测试或手工核对。", "", "| 文件:行 | 函数 | 类型 | 骨架 |", "| --- | --- | --- | --- |"];
     for (const p of points) lines.push(`| ${p.entry.file}:${p.entry.line} | ${p.entry.function ?? ""} | ${p.entry.static ? "静态片段" : p.entry.origin === "migration" || p.entry.function === "openDb" ? "历史初始化" : "动态"} | ${escape(p.entry.sql).slice(0, 180)} |`);
-    writeFileSync(join(root, "docs/v2/sql-pg-uncovered.md"), lines.join("\n") + "\n");
+    writeFileSync(join(root, "docs/v2/kernel/db/sql-pg-uncovered.md"), lines.join("\n") + "\n");
   }
   const jsonAt = args.indexOf("--json"); if (jsonAt >= 0) { if (!args[jsonAt + 1]) throw new Error("--json 需要路径"); writeFileSync(args[jsonAt + 1], JSON.stringify(report, null, 2)); }
   console.log(JSON.stringify({ version: report.version, date: report.date, durationMs: report.durationMs, total: report.results.length, categories: Object.fromEntries(Object.keys(label).map(c => [c, report.results.filter(r => r.category === c).length])), recording: report.recording ? { dynamic: report.recording.coverage.points.length, covered: report.recording.coverage.points.filter(p => p.ids.length).length, additional: report.recording.results.length, categories: Object.fromEntries(Object.keys(label).map(c => [c, report.recording!.results.filter(r => r.category === c).length])) } : undefined, jsonb: report.jsonb ? { columns: report.jsonb.columns, before: report.jsonb.before, after: report.jsonb.after, gained: report.jsonb.gained, lost: report.jsonb.lost, schemaErrors: report.jsonb.schemaErrors } : undefined }, null, 2));

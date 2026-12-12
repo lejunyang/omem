@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ask } from "../../../src/agents/jobs.ts";
-import { addMessage, getThread, threadMessages } from "../../../src/agents/threads.ts";
+import { ask } from "../../../src/kernel/agent/jobs.ts";
+import { addMessage, getThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { one } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
@@ -9,12 +9,12 @@ import { HttpError } from "../../../src/core/util.ts";
 import { registerMockAssistRoute } from "../../../src/loops/mocks/assist.ts";
 import { decideProposal, proposeMockChange } from "../../../src/loops/mocks/proposals.ts";
 import { saveMockSet } from "../../../src/loops/mocks/store.ts";
-import { browserBridge } from "../../../src/remote/browser-bridge.ts";
-import { browserOrigin } from "../../../src/remote/browser-tools.ts";
+import { browserBridge } from "../../../src/adapters/remote/bridge/browser-bridge.ts";
+import { browserOrigin } from "../../../src/adapters/remote/browser/browser-tools.ts";
 import { testApp } from "../../helpers.ts";
 
-vi.mock("../../../src/agents/jobs.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../../../src/agents/jobs.ts")>(),
+vi.mock("../../../src/kernel/agent/jobs.ts", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../src/kernel/agent/jobs.ts")>(),
   ask: vi.fn(),
 }));
 

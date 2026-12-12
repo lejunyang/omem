@@ -1,5 +1,5 @@
 import { type OmemConnection, resolveEndpoint } from "./connections";
-import type { ClipDiagnostic } from "./diagnostic-messages";
+import type { ClipDiagnostic } from "./diagnostics/diagnostic-messages";
 
 // 扩展调 omem 的接口。扩展页面对已授权的主机发请求不受跨域限制；凭据一律是 Bearer om_ 令牌，
 // 不靠 cookie：omem 对带 cookie 的写请求要求同源（防 CSRF），扩展的请求过不了这一关。

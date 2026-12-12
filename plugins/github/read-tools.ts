@@ -1,4 +1,4 @@
-import type { PluginApi } from "../../src/plugins/types.ts";
+import type { PluginApi } from "../../src/kernel/modules/plugins/types.ts";
 import { cut, day, gh, hub, issueRef, moreNote, pageQuery, repoRef, type Hub } from "./api.ts";
 import { checksText, commitChecks } from "./checks.ts";
 

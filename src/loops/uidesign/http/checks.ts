@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { compareProbes, type NodePair } from "../check/compare.ts";
 import { checkFindings, listChecks, listFindings, readCheck, updateFindings, type StoredFinding, type UiCheck } from "../checks.ts";
 import { findNode, findPairs, pageKey, resolvePairs, selectorPairs } from "../compare-check.ts";
@@ -17,7 +17,7 @@ import { readSpec } from "../spec.ts";
 import { DEFAULT_TOLERANCE, type ProbeNode, type Spec } from "../types.ts";
 
 /**
- * Interface checks and their findings for the web (docs/v2/ui-design.md §8.5): lists, one check with its
+ * Interface checks and their findings for the web (docs/v2/loops/ui-design.md §8.5): lists, one check with its
  * findings, batch status changes. Everything keeps to the spaces the person may read; changing a status
  * needs only that the finding's space is readable.
  *
@@ -85,7 +85,7 @@ async function fixView(app: App, userId: string, c: UiCheck): Promise<FixView> {
   const repos = listSpaces(app).filter((s) => s.kind === "repo" && (!readable || readable.includes(s.id))).slice(0, MAX_FIX_SPACES);
   let sandbox: string | null = null;
   if (userId !== OWNER) {
-    const { sandboxSupport } = await import("../../../agents/sandbox.ts");
+    const { sandboxSupport } = await import("../../../kernel/agent/sandbox/sandbox.ts");
     const sb = sandboxSupport();
     if (!sb.ok) sandbox = `成员发起的要在沙箱里跑，这台机器不能把成员的运行放进沙箱（${sb.reason ?? "没有可用的沙箱"}），请本人发起`;
   }

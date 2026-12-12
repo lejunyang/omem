@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
-import type { SqlRecording, SqlFrame, SqlEntryName } from "../src/core/sql-record.ts";
+import { tokenize, isCode, word, identifier } from "../src/kernel/db/sql-dialect/lexer.ts";
+import type { SqlRecording, SqlFrame, SqlEntryName } from "../src/kernel/db/sql-record.ts";
 import { kindOf, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
 
 export interface RecordedSql { id: string; sql: string; sites: Array<{ entry: SqlEntryName; frames: SqlFrame[] }> }

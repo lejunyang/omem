@@ -1,5 +1,5 @@
 /**
- * The declarative layer description omem's Figma plugin draws (docs/v2/ui-design.md §9.3): a tree of
+ * The declarative layer description omem's Figma plugin draws (docs/v2/loops/ui-design.md §9.3): a tree of
  * frames, texts, rectangles, ellipses, component instances (by key) and inline SVG, with colors and
  * numbers either written out or bound to a design variable by its key. The host never sends a script:
  * the plugin's executor (packages/figma-plugin/src/executor.ts) turns this tree into nodes.

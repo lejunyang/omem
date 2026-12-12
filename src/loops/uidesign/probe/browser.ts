@@ -1,5 +1,5 @@
 /**
- * A page snapshot from the owner's own browser (docs/v2/ui-design.md §8.3): the extension runs the
+ * A page snapshot from the owner's own browser (docs/v2/loops/ui-design.md §8.3): the extension runs the
  * page script (probe/collect.ts) in a tab on its site list, through the assistant's browser channel
  * (`/api/browser/bridge`, a `read` task with `probe`), and answers the tree and a screenshot of the
  * visible part. Logins and real data are the owner's own.
@@ -14,7 +14,7 @@ export const PROBE_CAPABILITY = "uidesign-probe-v1";
 
 /** A browser that could take the snapshot now: online, the owner at it, and an extension that knows how. */
 export async function probeBrowserReady(ctx: ToolContext): Promise<boolean> {
-  const { browserBridge } = await import("../../../remote/browser-bridge.ts");
+  const { browserBridge } = await import("../../../adapters/remote/bridge/browser-bridge.ts");
   return browserBridge(ctx.app).list().some((b) => b.presence && b.capabilities.includes(PROBE_CAPABILITY));
 }
 
@@ -36,8 +36,8 @@ export type BrowserProbeInput = { url?: string; tabId?: number; browserId?: stri
  * else the tab this conversation came from. Tabs off the site list are not seen.
  */
 export async function probeInBrowser(ctx: ToolContext, a: BrowserProbeInput): Promise<{ probe: Probe; shot: Uint8Array | null; shotNote?: string; tab: { tabId: number; url: string } }> {
-  const { browserBridge, offlineMessage } = await import("../../../remote/browser-bridge.ts");
-  const { getTabs } = await import("../../../remote/browser-tools.ts");
+  const { browserBridge, offlineMessage } = await import("../../../adapters/remote/bridge/browser-bridge.ts");
+  const { getTabs } = await import("../../../adapters/remote/browser/browser-tools.ts");
   const bridge = browserBridge(ctx.app);
   const browsers = bridge.list();
   if (!browsers.length) throw new ProbeError("browser", 409, offlineMessage);

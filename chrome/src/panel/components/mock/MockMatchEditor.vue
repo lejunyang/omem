@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { MockInterface, MockJson } from "../../../shared/mock-set";
-import { fromLabel } from "../../../shared/mock-view";
-import UiButton from "../../../shared/ui/UiButton.vue";
-import UiInput from "../../../shared/ui/UiInput.vue";
-import UiSelect from "../../../shared/ui/UiSelect.vue";
+import type { MockInterface, MockJson } from "../../../shared/mock/mock-set";
+import { fromLabel } from "../../../shared/mock/panel/mock-view";
+import UiButton from "../../../shared/ui/controls/UiButton.vue";
+import UiInput from "../../../shared/ui/controls/UiInput.vue";
+import UiSelect from "../../../shared/ui/controls/UiSelect.vue";
 import type { MockEditor } from "../../use-mock-editor";
 import MockPairs from "./MockPairs.vue";
 

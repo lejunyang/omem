@@ -7,21 +7,21 @@ import type { App } from "../../../src/core/app.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
-import { createRun } from "../../../src/agents/runs.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { upsertItem } from "../../../src/items/store.ts";
-import { requireItem } from "../../../src/items/access.ts";
-import { pendingView } from "../../../src/items/pending.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import { requireItem } from "../../../src/context/items/access.ts";
+import { pendingView } from "../../../src/context/items/pending.ts";
 import { describeStage, parseFlow, parseFlowForSave, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowStageCards, flowView, ownerAction, recordStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, stageLog } from "../../../src/loops/flows/store.ts";
 import { personLabel, personStagesFor } from "../../../src/loops/flows/people.ts";
 import { flowBoard } from "../../../src/loops/flows/http.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 /**
- * Flow stages handed to a named person (docs/v2/team-work.md 5.2, docs/v2/flows.md “谁来承担”):
+ * Flow stages handed to a named person (docs/v2/context/team-work.md 5.2, docs/v2/loops/flows.md “谁来承担”):
  * `by: { person }` waits on them, `gate: { person }` is theirs to let start; the item's owner and 本人
  * can still act for them, and the record says who did.
  */
@@ -117,7 +117,7 @@ describe("by: person", () => {
   });
   it("他每天的事项卡里列出流程里交给他的那一段", async () => {
     const { app, item } = await started([{ id: "a", name: "联调", by: { person: "小王" } }, { id: "b", name: "上线", by: "wait" }]);
-    const { buildToday } = await import("../../../src/items/today.ts");
+    const { buildToday } = await import("../../../src/context/items/today.ts");
     const card = await buildToday(app, new Date(), "xw");
     expect(card?.question).toContain("流程里交给你的");
     expect(card?.question).toContain("交给你做");

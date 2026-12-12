@@ -3,18 +3,18 @@
 // 「指出元素」时画一个暖色的高亮框，本人点一下就记下那个元素（这一下不传给页面），Esc 取消。
 // 只在顶层页面里记：iframe 里的操作不记（后台注入时没有 allFrames）。
 // 录制中页面上还有右下角的控制条（计时、步数、加标记、停止）和视口四周一圈细红框（设计稿 overlay-record），
-// 都用 overlay-kit.ts 画；管理页「其他」可以分别关掉（shared/record-overlay.ts）。它们不进步骤截图（后台截图前发
+// 都用 overlay-kit.ts 画；管理页「其他」可以分别关掉（shared/recording/record-overlay.ts）。它们不进步骤截图（后台截图前发
 // omem-record:capture 让这里藏起来），点在上面的也不记成本人的操作（isOverlayNode）。步骤序号气泡不画：会挡页面，还会被截进图里。
 import { brandSvg } from "../shared/brand";
-import { clipText, cssPath, type ElementLike } from "../shared/element-context";
-import { DEFAULT_RECORD_OVERLAY, formatElapsed, normalizeRecordOverlay, type RecordOverlaySettings } from "../shared/record-overlay";
-import { isSensitiveField, type StepAction, VALUE_LIMIT } from "../shared/recording";
-import { RECORD_CAPTURE_MESSAGE, RECORD_PAGE_STATE_MESSAGE, type RecordPageState } from "../shared/recording-messages";
+import { clipText, cssPath, type ElementLike } from "../shared/pick/element-context";
+import { DEFAULT_RECORD_OVERLAY, formatElapsed, normalizeRecordOverlay, type RecordOverlaySettings } from "../shared/recording/record-overlay";
+import { isSensitiveField, type StepAction, VALUE_LIMIT } from "../shared/recording/recording";
+import { RECORD_CAPTURE_MESSAGE, RECORD_PAGE_STATE_MESSAGE, type RecordPageState } from "../shared/recording/recording-messages";
 import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
-import { nearestHeading } from "./dom-context";
-import { createOverlay, esc, follow, icon, isOverlayNode, isTrustedClick, type Overlay, place } from "./overlay-kit";
-import { inflate, placeCallout } from "./overlay-place";
-import { RECORD_OVERLAY_CSS } from "./recorder-style";
+import { nearestHeading } from "./actuator/dom-context";
+import { createOverlay, esc, follow, icon, isOverlayNode, isTrustedClick, type Overlay, place } from "./overlay/overlay-kit";
+import { inflate, placeCallout } from "./overlay/overlay-place";
+import { RECORD_OVERLAY_CSS } from "./overlay/recorder-style";
 
 interface RecorderApi {
   start(): void;

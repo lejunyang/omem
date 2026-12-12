@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageAreaLike } from "../shared/extension-storage";
-import { DEFAULT_HERE_SETTINGS, type HereSettings } from "../shared/here-settings";
-import { PAGE_CONTEXT_DWELL_MS, PAGE_CONTEXT_TTL_MS, type PageContextStateMessage } from "../shared/page-context";
+import { DEFAULT_HERE_SETTINGS, type HereSettings } from "../shared/here/here-settings";
+import { PAGE_CONTEXT_DWELL_MS, PAGE_CONTEXT_TTL_MS, type PageContextStateMessage } from "../shared/here/page-context";
 import { type ContextServiceDeps, createContextService, type TabInfo } from "./context-service";
 
 /** 假的 chrome.storage.session（Promise 风格）。 */

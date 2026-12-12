@@ -1,6 +1,6 @@
 import type { BrowserContext } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import { DIAGNOSTIC_CONSOLE_STORAGE_KEY } from "../src/shared/diagnostic-console";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY } from "../src/shared/diagnostics/diagnostic-console";
 
 export const runDiagnosticBufferScenario: BrowserCommand<[string]> = async (commandContext, origin) => {
   const { context } = commandContext as unknown as { context: BrowserContext };

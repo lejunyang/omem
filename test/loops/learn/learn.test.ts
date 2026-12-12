@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { callTool, contextToolNames } from "../../../src/agents/tools.ts";
-import { peerToolContext } from "../../../src/agents/peer-agent.ts";
+import { peerToolContext } from "../../../src/kernel/agent/host/peer-agent.ts";
 import { createUser } from "../../../src/core/users.ts";
-import { learningTick } from "../../../src/agents/jobs.ts";
-import { receive } from "../../../src/agents/inbox.ts";
-import { listRuns } from "../../../src/agents/runs.ts";
+import { learningTick } from "../../../src/kernel/agent/jobs.ts";
+import { receive } from "../../../src/kernel/agent/session/inbox.ts";
+import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";
-import { listNotifications } from "../../../src/core/notify.ts";
+import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { createCard, learningProgress, reviewCard, studyStats } from "../../../src/loops/learn/cards.ts";
 import { getGoal, listGoals, upsertGoal } from "../../../src/loops/learn/goals.ts";
 import { testApp } from "../../helpers.ts";

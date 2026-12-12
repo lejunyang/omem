@@ -1,4 +1,4 @@
-import type { MockScriptInput, MockScriptOutput } from "./shared/mock-script";
+import type { MockScriptInput, MockScriptOutput } from "./shared/mock/mock-script";
 
 interface RunMockScriptMessage {
   type: "omem-mock:run-script";

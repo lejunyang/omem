@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import type { startBridgeFixture } from "./bridge-fixture.ts";
-import type { BrowserResult } from "../src/shared/bridge-protocol.ts";
+import type { BrowserResult } from "../src/shared/bridge/bridge-protocol.ts";
 import { readStore } from "./record-browser-commands.ts";
-import type { RecordedRequest } from "../src/shared/recording.ts";
+import type { RecordedRequest } from "../src/shared/recording/recording.ts";
 
 /** 使用真实 Mock 配置消息与录制存储，检查拒绝发生在 Mock 命中和正文采集之前。 */
 export async function coexistBridgeScenario(ext: Page, fixture: Awaited<ReturnType<typeof startBridgeFixture>>, tabId: number,

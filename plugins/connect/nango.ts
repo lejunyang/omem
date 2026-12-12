@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { ProviderField } from "../../src/auth/providers.ts";
+import type { ProviderField } from "../../src/kernel/identity/connections/providers.ts";
 import { needs, type Def } from "./engine.ts";
 
 /**

@@ -1,11 +1,11 @@
-import { loginIdentitySchema, loginOriginMatches } from "../../../src/remote/browser-login-contract.ts";
+import { loginIdentitySchema, loginOriginMatches } from "../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import { matchesAnyHost } from "../shared/host-patterns";
-import type { LoginIdentity, LoginKeep } from "../../../src/remote/browser-login-contract.ts";
-import type { LoginStateResult } from "../shared/user-state-settings";
-import type { UserStateProfile } from "../shared/user-state-profiles";
+import type { LoginIdentity, LoginKeep } from "../../../src/adapters/remote/bridge/browser-login-contract.ts";
+import type { LoginStateResult } from "../shared/user-state/user-state-settings";
+import type { UserStateProfile } from "../shared/user-state/user-state-profiles";
 
 // DevTools「登录态」页里两样设定的纯函数：“只存这几项”（档案的 keep）和“怎么看出现在是谁”（档案的 identity）。
-// 设定的保存走后台 omem-user-state:configure（和助手保存的是同一条路、同一份校验 src/remote/browser-login-contract.ts），
+// 设定的保存走后台 omem-user-state:configure（和助手保存的是同一条路、同一份校验 src/adapters/remote/bridge/browser-login-contract.ts），
 // 这里只管：勾选和 keep 互转、字段路径的写法、保存前先在界面上说清楚哪里不对、把后台的校验错误翻成人话。
 
 export type KeepArea = keyof LoginKeep;
@@ -119,7 +119,7 @@ export function removeKeepName(keep: LoginKeep, area: KeepArea, name: string): L
 }
 
 /**
- * 字段路径的写法和 omem 的操作规则同一套（src/core/json-path.ts）：从 $ 开始，`.名字`、`[数字]`、`["带点或空格的名字"]`。
+ * 字段路径的写法和 omem 的操作规则同一套（src/kernel/base/json-path.ts）：从 $ 开始，`.名字`、`[数字]`、`["带点或空格的名字"]`。
  * 本人常常直接写 data.user.name，这里替他补上开头的 `$.`；写成 [0].name 的补 `$`。
  */
 export function normalizeJsonPath(input: string): string {

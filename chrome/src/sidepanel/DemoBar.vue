@@ -2,11 +2,11 @@
 import { computed, ref, watch } from "vue";
 import { demoAbout, demoCountsText, demoElapsed, organizeChoices } from "../shared/demo";
 import type { RecordingTarget } from "../shared/omem-client";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiIcon from "../shared/ui/UiIcon.vue";
-import UiNotice from "../shared/ui/UiNotice.vue";
-import UiSelect from "../shared/ui/UiSelect.vue";
-import UiTextarea from "../shared/ui/UiTextarea.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiIcon from "../shared/ui/icons/UiIcon.vue";
+import UiNotice from "../shared/ui/feedback/UiNotice.vue";
+import UiSelect from "../shared/ui/controls/UiSelect.vue";
+import UiTextarea from "../shared/ui/controls/UiTextarea.vue";
 import type { DemoContext } from "./use-demo";
 import type { OmemContext } from "./use-omem";
 

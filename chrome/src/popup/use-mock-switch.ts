@@ -1,10 +1,10 @@
 import { computed, ref, type Ref } from "vue";
-import { useMockTab } from "../shared/use-mock-tab";
+import { useMockTab } from "../shared/mock/panel/use-mock-tab";
 import type { PopupTab } from "./use-popup-page";
 
 /**
  * popup 的 Mock 一行（设计说明第 2 节、稿子 popup）：这个标签页的总开关和场景下拉。只切换，不新建（第 10 节第 2 条）：
- * 没有集时写“这一页没有 Mock 集”，给“去侧边栏”。状态和侧边栏、DevTools 是同一份（shared/use-mock-tab.ts）。
+ * 没有集时写“这一页没有 Mock 集”，给“去侧边栏”。状态和侧边栏、DevTools 是同一份（shared/mock/panel/use-mock-tab.ts）。
  */
 export function useMockSwitch(tab: Ref<PopupTab | null>) {
   const tabId = computed(() => (tab.value?.web ? tab.value.id : null));

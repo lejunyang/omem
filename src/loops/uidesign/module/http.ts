@@ -1,6 +1,6 @@
 // The design module's HTTP routes and their permission rules.
-import type { Capability } from "../../../auth/capabilities.ts";
-import type { RouteRule } from "../../../auth/routes.ts";
+import type { Capability } from "../../../kernel/identity/capabilities.ts";
+import type { RouteRule } from "../../../kernel/identity/routes.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 
 const cap = (cap: Capability, at = "global"): RouteRule => ({ cap, at });

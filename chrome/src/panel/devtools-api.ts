@@ -1,9 +1,9 @@
-import type { IngestedResource } from "../shared/resource-search-messages";
+import type { IngestedResource } from "../shared/resources/resource-search-messages";
 import {
   type ContentResult,
   type DevtoolsRequest,
   normalizeContentResult
-} from "../shared/network";
+} from "../shared/network/network";
 
 export interface HarLog {
   entries?: DevtoolsRequest[];

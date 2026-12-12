@@ -5,18 +5,18 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import "../../../src/agents/jobs.ts";
-import { createPreviewKey, issueTicket } from "../../../src/agents/preview-access.ts";
-import { startWorker, stopWorker, waitForRun } from "../../../src/agents/runs.ts";
-import { releaseAll } from "../../../src/agents/sessions.ts";
-import { addMessage, createThread, threadMessages } from "../../../src/agents/threads.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import { createPreviewKey, issueTicket } from "../../../src/kernel/preview/preview-access.ts";
+import { startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
+import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { locate, lostPoint, overlayScript, selectorFor, stableClass, textStart, type ElLike } from "../../../src/loops/uidesign/comment-overlay.ts";
 import {
   addComment, getComment, handOffComments, larkReplyComment, listComments, noteVersionMessage, previewOfUrl, sceneFromPath,

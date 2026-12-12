@@ -4,19 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import "../../../src/agents/jobs.ts";
-import { previewRoute, startPreview, stopPreview } from "../../../src/agents/previews.ts";
-import { createRun, setRunOutput } from "../../../src/agents/runs.ts";
-import { createThread, threadMessages } from "../../../src/agents/threads.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import { previewRoute, startPreview, stopPreview } from "../../../src/kernel/preview/previews.ts";
+import { createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { setAuthFetchForTests } from "../../../src/auth/providers.ts";
-import { storeConnection } from "../../../src/auth/vault.ts";
+import { setAuthFetchForTests } from "../../../src/kernel/identity/connections/providers.ts";
+import { storeConnection } from "../../../src/kernel/identity/vault.ts";
 import { run } from "../../../src/core/db.ts";
 import { commitLibrary } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../../../src/core/users.ts";
 import { now } from "../../../src/core/util.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { checkFindings, getCheck, listChecks, updateFindings } from "../../../src/loops/uidesign/checks.ts";
 import { findPairs, pageKey, parseBaseline } from "../../../src/loops/uidesign/compare-check.ts";
 import { registerUiDesignCompareRoutes } from "../../../src/loops/uidesign/http/compare.ts";
@@ -30,7 +30,7 @@ import type { Probe, ProbeNode } from "../../../src/loops/uidesign/types.ts";
 import { testApp } from "../../helpers.ts";
 
 /**
- * The comparison check wired up (docs/v2/ui-design.md §8.4): three kinds of baseline, statuses carried
+ * The comparison check wired up (docs/v2/loops/ui-design.md §8.4): three kinds of baseline, statuses carried
  * over, node pairs kept and used again, a prototype version's page checks kept as checks, and the
  * comparison after a prototype is migrated. Figma is a fake answering the host's fetch; the headless
  * browser and the scene capture are stubs.

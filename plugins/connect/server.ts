@@ -1,12 +1,12 @@
 import { z } from "zod";
-import type { PluginApi, PluginContext } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginContext } from "../../src/kernel/modules/plugins/types.ts";
 import { CHINA } from "./china.ts";
 import { connector, type Def } from "./engine.ts";
 import { IDENTITIES } from "./identities.ts";
 import { nangoDefs } from "./nango.ts";
 
 /**
- * Connecting other platforms (docs/v2/connectors.md). Two kinds of connector come out of the same
+ * Connecting other platforms (docs/v2/adapters/connectors.md). Two kinds of connector come out of the same
  * descriptions: identities (the platform says who someone is, so it can log in or be bound) and
  * capabilities (a token or key to read with). Agents read through a connection with connect_request
  * and keep what matters as sources with connect_save; the token never reaches them.

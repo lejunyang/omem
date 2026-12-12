@@ -1,7 +1,7 @@
-import type { CallContext, CiCheck, CiProvider, CiStatus, PluginConnection } from "../../src/plugins/types.ts";
+import type { CallContext, CiCheck, CiProvider, CiStatus, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
- * CI on a pushed commit (the host's watch after a push, src/agents/code-ci.ts): check runs and commit
+ * CI on a pushed commit (the host's watch after a push, src/loops/coding/checks/code-ci.ts): check runs and commit
  * statuses together; when one failed, the failed GitHub Actions jobs, their failed steps and the parts of
  * their logs that went wrong.
  */

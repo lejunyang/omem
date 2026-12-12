@@ -34,8 +34,8 @@ flowchart TD
 
 - `App.open` 读 `config.json`、打开 `omem.db`，构造时建好 `library/`、`files/`、`runs/` 并对 `library/` 做 `git init`（[app.ts:28-49](../../../src/core/app.ts#L28-L49)）。
 - `syncWiki` 把磁盘上的页面文件同步进索引，所以手改 `library/` 里的 Markdown 重启后就能被搜到。
-- `startServer` 监听后把实际地址写进 `app.baseUrl`（[http.ts:527-531](../../../src/server/http.ts#L527-L531)）。这一步必须先于 `startWorker`：`prepareRun` 在 `baseUrl` 为空时直接报“omem 服务尚未启动，无法为 Agent 提供工具”（[runner.ts:148](../../../src/agents/runner.ts#L148)）。
-- `startWorker` 先把上次崩溃遗留的 `running` 改回 `queued`，再每 2 秒 `kick` 一次（[runs.ts:215-222](../../../src/agents/runs.ts#L215-L222)）。
+- `startServer` 监听后把实际地址写进 `app.baseUrl`（[http.ts:527-531](../../../src/app/http/server.ts#L527-L531)）。这一步必须先于 `startWorker`：`prepareRun` 在 `baseUrl` 为空时直接报“omem 服务尚未启动，无法为 Agent 提供工具”（[runner.ts:148](../../../src/kernel/agent/run/runner.ts#L148)）。
+- `startWorker` 先把上次崩溃遗留的 `running` 改回 `queued`，再每 2 秒 `kick` 一次（[runs.ts:215-222](../../../src/kernel/agent/run/runs.ts#L215-L222)）。
 - 只有 `background !== false` 才起调度器、向量化循环和渠道。向量化循环仅在 `embeddings.provider !== "none"` 时启动，3 秒后开始，每轮处理 32 个片段直到清空，之后每 30 秒再查一次。渠道（Telegram、OneBot、飞书）只在配置里 `enabled` 才动态 `import`，启动失败只打警告，不拖垮主进程。
 
 测试和 CLI 的临时服务都传 `background: false`，所以不会触发定时任务、向量化或渠道。这是 `boot` 能被测试直接调用的原因。
@@ -49,14 +49,14 @@ flowchart TD
 | `config.json` | 端口、Agent 配置、渠道、向量模型。`OMEM_PORT` 环境变量覆盖端口 |
 | `omem.db` | SQLite：材料、记忆、事项、`runs`、`run_events`、`schedules` 等 |
 | `library/` | 独立 Git 仓库。Wiki 页面、`_agents/`、`_skills/` 的文件，每次写入由 `commitLibrary` 提交 |
-| `files/` | 网页上传的文件（[http.ts:206](../../../src/server/http.ts#L206)） |
+| `files/` | 网页上传的文件（[http.ts:206](../../../src/app/http/server.ts#L206)） |
 | `runs/` | 按运行 id 分目录。从 `code.ts` 看，目前用于委托编码的工作区和 `changes.patch` |
 
 材料正文在 `omem.db` 里，不在 `library/`。个人配置、数据库、密钥不进仓库（[AGENTS.md](../../../AGENTS.md)）。想隔离实验，换一个 `OMEM_HOME` 或给 CLI 传 `--home <dir>`。
 
 ## 接上一个 Agent
 
-omem 自己不带模型，通过 `config.json` 里的 Agent 配置调外部程序。内置五个 profile：`codex`（`codex-acp`）、`traex`、`claude`（`claude-agent-acp`）走 ACP，`claude-cli`、`codex-cli` 直接调命令行（[config.ts:138-190](../../../src/core/config.ts#L138-L190)）。`omem agents` 列出它们并标出本机是否装了（✓/✗）。选择逻辑在 `profileFor`：先看 `agents.roles[角色]`，再看 `agents.default`，都没有就取第一个已安装的；一个都没有则报 503（[runner.ts:60-72](../../../src/agents/runner.ts#L60-L72)）。
+omem 自己不带模型，通过 `config.json` 里的 Agent 配置调外部程序。内置五个 profile：`codex`（`codex-acp`）、`traex`、`claude`（`claude-agent-acp`）走 ACP，`claude-cli`、`codex-cli` 直接调命令行（[config.ts:138-190](../../../src/core/config.ts#L138-L190)）。`omem agents` 列出它们并标出本机是否装了（✓/✗）。选择逻辑在 `profileFor`：先看 `agents.roles[角色]`，再看 `agents.default`，都没有就取第一个已安装的；一个都没有则报 503（[runner.ts:60-72](../../../src/kernel/agent/run/runner.ts#L60-L72)）。
 
 换默认 Agent 就在 `config.json` 里写 `agents.default`，或用 `omem setup` 向导。AGENTS.md 要求验证角色说明用 Codex（gpt-6.1-sol 或 luna，低 effort）或 Claude Code 跑一两个真实问题，不要批量生成知识。
 
@@ -66,16 +66,16 @@ omem 自己不带模型，通过 `config.json` 里的 Agent 配置调外部程�
 
 1. `ask` 命令调 `runJob`。`runJob` 先探测本机有没有正在跑的服务：请求 `http://127.0.0.1:<port>/api/settings`，并且返回的 `home` 与当前库一致才算（cli-main.ts:32-41）。
 2. 有服务：直接用它，并通过 `/api/events?run=<id>` 的 SSE 订阅事件。没有：在进程内用 `boot(home, { port: 0, quiet: true, background: false })` 起临时服务，监听 `app.events`（cli-main.ts:59-100）。
-3. `ask` 建一条 `runs` 记录（状态 `queued`），worker 领走。领取是 `update … where status='queued'` 的原子操作，所以 CLI 和服务同时开着也不会重复执行（[runs.ts:259-260](../../../src/agents/runs.ts#L259-L260)）。
-4. 处理器里 `runRole` 起 Agent 进程。ACP 客户端收到的每个 `sessionUpdate` 被翻译成事件：`agent_message_chunk` → `text`，`agent_thought_chunk` → `thought`，`tool_call`/`tool_call_update` → `tool`（完成或失败才再发一次），`plan` → `plan`（[acp.ts:93-120](../../../src/agents/acp.ts#L93-L120)）。`jobs.ts` 里的 `onEvent: (e) => ctx.event(e.type, e)` 把它们交给 `addRunEvent`（[jobs.ts:31](../../../src/agents/jobs.ts#L31)）。
-5. `addRunEvent` 写进 `run_events(run_id, seq, at, type, data)`，同时通过 `app.emit` 广播。`text` 和 `thought` 会先缓冲，1.5 秒或遇到别的事件时合并成一行落库；但每个增量仍立刻以 `text-delta` 广播，所以终端和网页是逐字出现的，数据库里却只有几行（[runs.ts:164-182](../../../src/agents/runs.ts#L164-L182)）。
-6. 失败时，状态记 `failed`，错误信息写进 `runs.error`，并追加一条 `error` 事件；被取消则记 `cancelled`，不留错误（[runs.ts:281-287](../../../src/agents/runs.ts#L281-L287)）。终端里按 Ctrl-C 会调用 `cancelRun`。
+3. `ask` 建一条 `runs` 记录（状态 `queued`），worker 领走。领取是 `update … where status='queued'` 的原子操作，所以 CLI 和服务同时开着也不会重复执行（[runs.ts:259-260](../../../src/kernel/agent/run/runs.ts#L259-L260)）。
+4. 处理器里 `runRole` 起 Agent 进程。ACP 客户端收到的每个 `sessionUpdate` 被翻译成事件：`agent_message_chunk` → `text`，`agent_thought_chunk` → `thought`，`tool_call`/`tool_call_update` → `tool`（完成或失败才再发一次），`plan` → `plan`（[acp.ts:93-120](../../../src/kernel/agent/acp/acp.ts#L93-L120)）。`jobs.ts` 里的 `onEvent: (e) => ctx.event(e.type, e)` 把它们交给 `addRunEvent`（[jobs.ts:31](../../../src/kernel/agent/jobs.ts#L31)）。
+5. `addRunEvent` 写进 `run_events(run_id, seq, at, type, data)`，同时通过 `app.emit` 广播。`text` 和 `thought` 会先缓冲，1.5 秒或遇到别的事件时合并成一行落库；但每个增量仍立刻以 `text-delta` 广播，所以终端和网页是逐字出现的，数据库里却只有几行（[runs.ts:164-182](../../../src/kernel/agent/run/runs.ts#L164-L182)）。
+6. 失败时，状态记 `failed`，错误信息写进 `runs.error`，并追加一条 `error` 事件；被取消则记 `cancelled`，不留错误（[runs.ts:281-287](../../../src/kernel/agent/run/runs.ts#L281-L287)）。终端里按 Ctrl-C 会调用 `cancelRun`。
 
 看这些数据有三个入口：
 
 - 终端：`omem ask` 自己的输出——文字走 stdout，工具调用和状态行以暗色走 stderr（cli-main.ts:43-47）。
-- `omem run <runId>`：只打印 `getRun` 的 JSON（状态、输入、输出、错误），**不含事件**（cli-main.ts:420-425）。要看事件序列，请求 `GET /api/runs/<id>`，它返回 `{ run, events, children, patch }`，`?after=<seq>` 只取新增（[http.ts:382-387](../../../src/server/http.ts#L382-L387)）；或直接查 `run_events` 表。
-- 网页“运行”页（`web/src/views/Runs.vue`）：列表来自 `/api/runs`，详情来自 `/api/runs/:id`，并订阅 SSE，收到 `run` 事件就重新加载。对话页里的 `RunActivity.vue` 用同一接口：先拉历史事件，再用 `seq` 去重接收实时事件，工具调用按 `id` 折叠成一行显示最新状态（[RunActivity.vue:14-60](../../../web/src/components/RunActivity.vue#L14-L60)）。
+- `omem run <runId>`：只打印 `getRun` 的 JSON（状态、输入、输出、错误），**不含事件**（cli-main.ts:420-425）。要看事件序列，请求 `GET /api/runs/<id>`，它返回 `{ run, events, children, patch }`，`?after=<seq>` 只取新增（[http.ts:382-387](../../../src/app/http/server.ts#L382-L387)）；或直接查 `run_events` 表。
+- 网页“运行”页（`web/src/views/Runs.vue`）：列表来自 `/api/runs`，详情来自 `/api/runs/:id`，并订阅 SSE，收到 `run` 事件就重新加载。对话页里的 `RunActivity.vue` 用同一接口：先拉历史事件，再用 `seq` 去重接收实时事件，工具调用按 `id` 折叠成一行显示最新状态（[RunActivity.vue:14-60](../../../web/src/modules/runs/components/RunActivity.vue#L14-L60)）。
 
 Agent 调的每个 omem 工具也能在这里看到，因为工具调用本身就是 ACP 的 `tool_call`。工具层的校验和写入记录见 [omem 源码 Wiki](../index.md) 里的 Agent 相关页面。
 
@@ -95,10 +95,10 @@ Agent 调的每个 omem 工具也能在这里看到，因为工具调用本身�
 
 `agent.test.ts` 的做法：
 
-1. 建临时 home，写 `config.json`，把 `agents.default` 指向一个 `acp` profile，命令是 `process.execPath`，参数是 fake agent 的路径（[agent.test.ts:13-16](../../../test/agent.test.ts#L13-L16)）。
+1. 建临时 home，写 `config.json`，把 `agents.default` 指向一个 `acp` profile，命令是 `process.execPath`，参数是 fake agent 的路径（[agent.test.ts:13-16](../../../test/kernel/agent/agent.test.ts#L13-L16)）。
 2. `boot(home, { port: 0, quiet: true, background: false })`，端口 0 让系统分配，避免冲突。
 3. `importText` 导入一条“每周四下午三点和小王同步项目A进度”，然后 `ask` 并 `waitForRun`。
-4. 断言：运行 `done` 且无错误；答案匹配 `/^tools=\d+; search=1\. 材料/`；记忆里出现 `FAKE: 和小王什么时候同步`；事件类型包含 `tool` 和 `text`（[agent.test.ts:20-39](../../../test/agent.test.ts#L20-L39)）。
+4. 断言：运行 `done` 且无错误；答案匹配 `/^tools=\d+; search=1\. 材料/`；记忆里出现 `FAKE: 和小王什么时候同步`；事件类型包含 `tool` 和 `text`（[agent.test.ts:20-39](../../../test/kernel/agent/agent.test.ts#L20-L39)）。
 
 fake agent 内部的路径：
 
@@ -118,7 +118,7 @@ sequenceDiagram
   F-->>H: tool_call、agent_message_chunk
 ```
 
-关键点：fake 在 `initialize` 里声明 `mcpCapabilities: { http: false }`（[fake-acp-agent.ts:20-26](../../../test/fake-acp-agent.ts#L20-L26)），宿主据此选择 stdio 方案：用 `OMEM_URL`、`OMEM_TOKEN` 两个环境变量启动 `src/mcp-bridge.ts`（[acp.ts:155-165](../../../src/agents/acp.ts#L155-L165)）。`newSession` 把宿主给的 `mcpServers` 存起来，`prompt` 时 fake 取出第一个并自己启动该子进程，当 MCP 客户端调 `search` 和 `remember`（[fake-acp-agent.ts:56-66](../../../test/fake-acp-agent.ts#L56-L66)）。桥接只是把调用转成对 `/api/tools` 的 HTTP 请求，带上每次运行签发的令牌，宿主再据令牌决定可用的工具和空间（[mcp-bridge.ts:11-26](../../../package.json)、[tools.ts:806-826](../../../src/agents/tools.ts#L806-L826)）。因此这个测试同时覆盖了工具权限那一层，而不只是 ACP。
+关键点：fake 在 `initialize` 里声明 `mcpCapabilities: { http: false }`（[fake-acp-agent.ts:20-26](../../../test/fake-acp-agent.ts#L20-L26)），宿主据此选择 stdio 方案：用 `OMEM_URL`、`OMEM_TOKEN` 两个环境变量启动 `src/mcp-bridge.ts`（[acp.ts:155-165](../../../src/kernel/agent/acp/acp.ts#L155-L165)）。`newSession` 把宿主给的 `mcpServers` 存起来，`prompt` 时 fake 取出第一个并自己启动该子进程，当 MCP 客户端调 `search` 和 `remember`（[fake-acp-agent.ts:56-66](../../../test/fake-acp-agent.ts#L56-L66)）。桥接只是把调用转成对 `/api/tools` 的 HTTP 请求，带上每次运行签发的令牌，宿主再据令牌决定可用的工具和空间（[mcp-bridge.ts:11-26](../../../package.json)、[tools.ts:806-826](../../../src/agents/tools.ts#L806-L826)）。因此这个测试同时覆盖了工具权限那一层，而不只是 ACP。
 
 另一个模式 `FAKE_MODE=thread`：不连工具，把宿主发来的提示里的角色、新消息、是否冷启动、是否有摘要、是否带了群上下文等回显成 JSON，`FAKE_DELAY` 可以人为拖延。群上下文那一项靠检查 prompt 里有没有“的上下文，”这几个字，所以改 `renderMessages` 的措辞时要同步这里（[fake-acp-agent.ts:50-55](../../../test/fake-acp-agent.ts#L50-L55)）。它用来测会话和线程逻辑，由 `threads.test.ts` 通过 profile 的 `env` 打开（[threads.test.ts:20](../../../test/threads.test.ts#L20)）。`channels.test.ts` 也用默认模式。
 

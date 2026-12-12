@@ -22,7 +22,7 @@ export type Mode = "local" | "direct" | "peer";
 
 export const MODE_LABEL: Record<Mode, string> = { local: "这台机器上的 omem", direct: "直接连接", peer: "本机配对的设备" };
 
-/** A pairing as `omem peer add` saved it (src/core/peers.ts). */
+/** A pairing as `omem peer add` saved it (src/kernel/peers/peers.ts). */
 export type Paired = { id: string; url: string; urls?: string[]; token: string; via?: string };
 
 /** omem's data directory here: `omem.home`, else OMEM_HOME, else ~/.omem (as the CLI decides). */
@@ -44,7 +44,7 @@ const cfg = () => vscode.workspace.getConfiguration("omem");
 const trim = (u: string) => u.trim().replace(/\/+$/, "");
 
 /**
- * Running inside omem's web VS Code (src/server/ide-web.ts): that omem's address and token, which it
+ * Running inside omem's web VS Code (src/adapters/remote/ide/ide-web.ts): that omem's address and token, which it
  * puts in the environment of the server the extension host runs in. The extension then uses it and
  * nothing else (see `mode`).
  */

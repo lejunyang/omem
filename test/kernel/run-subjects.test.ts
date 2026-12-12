@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createRun, getRun, registerHandler, requeueRun, startWorker, stopWorker, waitForRun } from "../../src/agents/runs.ts";
-import { recordRunAI } from "../../src/agents/run-account.ts";
+import { createRun, getRun, registerHandler, requeueRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
+import { recordRunAI } from "../../src/kernel/agent/accounts/run-account.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { migrations, one, openDb, run } from "../../src/core/db.ts";
 import { createUser } from "../../src/core/users.ts";
-import { activeAssignment, assignRun, runSubjects, runUser } from "../../src/kernel/identity/run-subjects.ts";
-import { actingFor, actingMember, beneficiaryFor, endActing } from "../../src/rules/acting.ts";
+import { activeAssignment, assignRun, beneficiaryFor, runSubjects, runUser } from "../../src/kernel/identity/run-subjects.ts";
+import { actingFor, actingMember, endActing } from "../../src/loops/rules/acting.ts";
 import { testApp } from "../helpers.ts";
 
 it("旧库不回填临时授权，缺少用户的历史子运行仍能沿父运行找到受益人", () => {

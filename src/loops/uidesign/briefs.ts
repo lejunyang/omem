@@ -1,5 +1,5 @@
 /**
- * The design assistant's briefs (docs/v2/ui-design.md §5): what someone asked about an interface, what
+ * The design assistant's briefs (docs/v2/loops/ui-design.md §5): what someone asked about an interface, what
  * the assistant found out, and whether the spec already covers it. One `uidesign_brief` call keeps one
  * row and puts one card in front of the designer — the person the run works for (the member a rule
  * switched to with `runAsFor: member`, else the run's own person):
@@ -19,8 +19,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { cancelAsk, conversationOfRun, createAsk, registerAskHandler, type Ask, type AskOption } from "../../agents/asks.ts";
-import { localOnlyUrl, type ViewComponent } from "../../agents/ui-blocks.ts";
+import { cancelAsk, conversationOfRun, createAsk, registerAskHandler, type Ask, type AskOption } from "../../kernel/asks/asks.ts";
+import { localOnlyUrl, type ViewComponent } from "../../kernel/asks/ui-blocks.ts";
 
 export type BriefCovered = "yes" | "choice" | "no";
 /**
@@ -115,7 +115,7 @@ export async function submitBrief(call: BriefCall, a: BriefArgs) {
   if (a.covered !== "choice" && a.options?.length) throw new HttpError(400, "只有 covered=choice 时给 options");
   if (a.covered !== "choice" && a.prototype_in) throw new HttpError(400, "只有 covered=choice 时填 prototype_in：有几种做法才并排做原型");
   if (a.options && new Set(a.options.map((o) => o.label)).size !== a.options.length) throw new HttpError(400, "options 里做法的名字不能重复");
-  const { situationOfRun } = await import("../../situations/chat.ts");
+  const { situationOfRun } = await import("../situations/chat.ts");
   const situation = situationOfRun(app, runId, requester);
   const conversationId = conversationOfRun(app, runId);
   const runAt = one<{ created_at: string }>(app.db, "select created_at from runs where id = ?", runId)?.created_at ?? null;
@@ -229,18 +229,18 @@ export function waitingOptions(app: App, id: string): string[] | null {
 /** Into the conversation the brief came from: a 持续跟进's round (not screened out), else that conversation, else a notice. */
 async function tellRound(app: App, b: UiBrief, text: string, title: string) {
   if (!b.conversationId) {
-    const { notify } = await import("../../core/notify.ts");
+    const { notify } = await import("../../kernel/asks/notify.ts");
     notify(app, { userId: b.requester, title, body: text, link: b.runId ? `#/runs/${b.runId}` : null });
     return;
   }
-  const { instanceOfThread, deliverSituation } = await import("../../situations/instances.ts");
+  const { instanceOfThread, deliverSituation } = await import("../situations/instances.ts");
   const i = instanceOfThread(app, b.conversationId);
   if (i && i.status === "active") {
-    const { getContext } = await import("../../channels/listen.ts");
+    const { getContext } = await import("../intake/listen.ts");
     const c = getContext(app, i.contextId);
     if (c && await deliverSituation(app, i, c, text, { attended: true, ...(i.chatId ? { chatId: i.chatId } : {}) })) return;
   }
-  const { receive } = await import("../../agents/inbox.ts");
+  const { receive } = await import("../../kernel/agent/session/inbox.ts");
   await receive(app, { conversationId: b.conversationId, text, userId: b.requester, fromAsk: true });
 }
 

@@ -61,7 +61,7 @@ While the side panel or DevTools panel is open and signed in, the extension also
 
 ## 3. Redaction before sending
 
-The rules live in `chrome/src/shared/recording.ts` and `chrome/src/shared/page-redaction.ts` and match the omem server's own redaction rules. Masked values are replaced with `[REDACTED]`.
+The rules live in `chrome/src/shared/recording/recording.ts` and `chrome/src/shared/recording/page-redaction.ts` and match the omem server's own redaction rules. Masked values are replaced with `[REDACTED]`.
 
 | What | How it is masked |
 | --- | --- |

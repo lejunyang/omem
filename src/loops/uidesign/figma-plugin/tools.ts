@@ -1,5 +1,5 @@
 /**
- * The assistant's tools on the caller's own Figma canvas (docs/v2/ui-design.md §9.3, group
+ * The assistant's tools on the caller's own Figma canvas (docs/v2/loops/ui-design.md §9.3, group
  * `figma-canvas`): they go through the Figma plugin the caller paired and has open (channel.ts), so
  * they live in the host and not in the Figma platform pack: only the host knows whose plugin is open.
  * Nobody reaches another person's canvas: a call always goes to the plugins of `ctx.userId`.
@@ -9,8 +9,8 @@
  */
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { addRunEvent } from "../../../agents/runs.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { figmaToProbe, type FigmaLibrary, type FigmaNode } from "../../../../plugins/figma/probe.ts";
@@ -90,7 +90,7 @@ export async function canvasSelection(ctx: ToolContext, a: z.infer<typeof select
   const images = (res.images as { id: string; png: string }[] | undefined) ?? [];
   for (const img of images.slice(0, 3)) {
     if (!ctx.runId || !/^[\w+/]+={0,2}$/.test(img.png)) continue;
-    const { attachBytes } = await import("../../../agents/artifacts.ts");
+    const { attachBytes } = await import("../../../kernel/agent/run/artifacts.ts");
     const art = await attachBytes(ctx.app, ctx.runId, Buffer.from(img.png, "base64"), `figma-${img.id.replace(/[^\w-]/g, "-")}.png`, { source: "check", by: "host", caption: `Figma 选中的图层 ${img.id}` });
     shots.push(art.url);
   }

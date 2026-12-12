@@ -1,0 +1,277 @@
+import { z } from "zod";
+
+// Search API providers receive query text and the passages being indexed or ranked.
+export const searchApiFields = {
+  // Any http(s) address: a model server on localhost or the LAN is as usual as a hosted one.
+  url: z.url({ protocol: /^https?$/ }).optional(),
+  keyRef: z.string().min(1).optional(),
+  apiKeyEnv: z.string().default("OPENAI_API_KEY"),
+  timeoutMs: z.number().int().min(1).max(120_000).default(5000),
+};
+
+const scoutLimits = (batch: number) => z.object({
+  /** 一次核查运行交多少条线索。 */
+  batch: z.number().int().min(1).max(50).default(batch),
+  /** 一天最多几次核查运行；0 是停掉。 */
+  perDay: z.number().int().min(0).max(500).default(60),
+  /** 同时最多几次。 */
+  parallel: z.number().int().min(1).max(8).default(3),
+}).default(() => ({ batch, perDay: 60, parallel: 3 }));
+export const distillLimitsSchema = z.object({
+  writing: z.object({
+    /** 一天最多几批写作；0 是停掉。 */
+    runsPerDay: z.number().int().min(0).max(200).default(8),
+    /** 一批最多几条提名（页面、经验、查法、工作文件）。 */
+    batch: z.number().int().min(1).max(50).default(10),
+    /** 口径类一批最多几条。 */
+    dataBatch: z.number().int().min(1).max(100).default(25),
+    /** 一批最多写几个页面，多出来的留给下一批。 */
+    pagesPerBatch: z.number().int().min(1).max(12).default(4),
+  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 4 })),
+  /** 按核查角色的运行类型：distill-scout 核查口径线索，file-scout 核查以前写的工作文件。 */
+  scouts: z.object({ "distill-scout": scoutLimits(20), "file-scout": scoutLimits(8) })
+    .default(() => ({ "distill-scout": { batch: 20, perDay: 60, parallel: 3 }, "file-scout": { batch: 8, perDay: 60, parallel: 3 } })),
+  /** 补提名：给以前的事回头提名。 */
+  backfill: z.object({
+    runsPerDay: z.number().int().min(0).max(100).default(6),
+    batch: z.number().int().min(1).max(50).default(15),
+  }).default(() => ({ runsPerDay: 6, batch: 15 })),
+});
+export type DistillLimits = z.infer<typeof distillLimitsSchema>;
+
+export const knowledgeFields = {
+  dream: z.object({
+    consolidate: z.object({
+      min: z.number().int().min(1).default(30),
+      perNight: z.number().int().min(0).default(2),
+    }).default(() => ({ min: 30, perNight: 2 })),
+    /**
+     * The nightly firing waits for enough new material (agents/jobs.ts "dream"): fewer than `minMemories`
+     * changed memories and `minSaid` things the owner said, and no shortcomings, digest experiences to
+     * merge or folders to consolidate, is left for a later night, until `maxWaitDays` since the last one.
+     * Running it by hand does not wait.
+     */
+    gate: z.object({
+      minMemories: z.number().int().min(1).max(200).default(10),
+      minSaid: z.number().int().min(1).max(200).default(15),
+      maxWaitDays: z.number().int().min(1).max(30).default(7),
+    }).default(() => ({ minMemories: 10, minSaid: 15, maxWaitDays: 7 })),
+  }).default(() => ({ consolidate: { min: 30, perNight: 2 }, gate: { minMemories: 10, minSaid: 15, maxWaitDays: 7 } })),
+  /**
+   * New lines in a chat (agents/jobs.ts scheduleIngest): a few short ones wait `chatWaitMinutes` to be
+   * read with whatever follows; `chatLines` lines or `chatChars` characters not yet read, a note with the
+   * request, or a document in the same batch has the batch read within half a minute.
+   */
+  ingest: z.object({
+    chatLines: z.number().int().min(1).max(500).default(15),
+    chatChars: z.number().int().min(1).max(20000).default(500),
+    chatWaitMinutes: z.number().int().min(1).max(240).default(15),
+  }).default(() => ({ chatLines: 15, chatChars: 500, chatWaitMinutes: 15 })),
+  /**
+   * Material leaving the owner's personal space (src/context/sources/intake/homing.ts): `autoMove` lets the archivist
+   * move what it judged to belong to a business space (off: its judgement waits for the owner);
+   * `nightly` caps how many sources the nightly check hands it again.
+   */
+  archive: z.object({
+    autoMove: z.boolean().default(true),
+    nightly: z.number().int().min(0).max(500).default(60),
+    /** Members' Feishu documents are filed into the team spaces they may capture into (sources/member-homing.ts); each member can turn their own off. */
+    members: z.boolean().default(true),
+  }).default({ autoMove: true, nightly: 60, members: true }),
+  /** Memory quality: write-time checks, cross-model review, side-by-side comparison. */
+  wiki: z.object({
+    /**
+     * 提名、核查和写作各自的批次上限（wiki/distill.ts）。默认值就是原来写死的数；
+     * 本人在 设置 → 检索与记忆 → “提名、核查与写作的批次” 里改。
+     */
+    distill: distillLimitsSchema.default(() => distillLimitsSchema.parse({})),
+    coverage: z.object({ nightly: z.number().int().min(0).default(3), perSpace: z.number().int().min(0).default(2) }).default(() => ({ nightly: 3, perSpace: 2 })),
+    corrections: z.object({ sweep: z.number().int().min(0).default(15) }).default(() => ({ sweep: 15 })),
+    questions: z.object({ nightly: z.number().int().min(0).default(20), expireDays: z.number().int().min(1).default(45) }).default(() => ({ nightly: 20, expireDays: 45 })),
+  }).default(() => ({ distill: distillLimitsSchema.parse({}), questions: { nightly: 20, expireDays: 45 }, coverage: { nightly: 3, perSpace: 2 }, corrections: { sweep: 15 } })),
+  /** A reply that says nothing (only an intent, an acknowledgement, a way out) goes back to the agent once before it is posted (agents/reply-check.ts). */
+  replies: z.object({
+    check: z.boolean().default(true),
+    /** Reading what was said after a reply to tell whether it helped (agents/reply-outcomes.ts). */
+    outcome: z.object({
+      enabled: z.boolean().default(true),
+      afterHours: z.number().min(1).max(72).default(6),
+      threshold: z.number().min(0).max(1).default(0.6),
+      /**
+       * The sweep (agents/outcome-review.ts, docs/v2/loops/reply-sweep.md): every answer a day old, up to `days`
+       * days back, is read again by the role outcome-reviewer with its conversation, `batch` answers to a
+       * run, at most `max` answers a day (a job further back may allow more). Stretches start only from
+       * `fromHour` to `toHour` in the owner's time zone (the small hours by default, when nobody waits for
+       * the judge's quota; may run over midnight; the same hour twice, or 0 to 24, is the whole day).
+       */
+      review: z.object({
+        enabled: z.boolean().default(true),
+        max: z.number().int().min(1).max(5000).default(200),
+        batch: z.number().int().min(1).max(40).default(15),
+        days: z.number().int().min(2).max(14).default(3),
+        fromHour: z.number().int().min(0).max(23).default(0),
+        toHour: z.number().int().min(0).max(24).default(7),
+      }).default(() => ({ enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 })),
+    }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } })),
+  }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } } })),
+  /**
+   * Citation anchors (sources/cite-anchors.ts, docs/v2/context/cite-anchors.md). `codeSnapshot`: how records
+   * (design versions, review findings, chat findings) keep the code they cite. "text" stores the
+   * passage (first 8 KB); "git" stores the commit it was read from (`git:<commit>:<path>`) and pins it
+   * with `refs/omem/cited/<commit>`, falling back to text when the file at that commit is not exactly
+   * the text cited (a delegation's worktree, uncommitted changes). Other sources always keep text.
+   */
+  citations: z.object({
+    codeSnapshot: z.enum(["text", "git"]).default("text"),
+  }).default(() => ({ codeSnapshot: "text" as const })),
+  notes: z.object({
+    /** The hourly firing waits for `minBatch` notes in a space, or `maxWaitHours` since its last review (or its oldest waiting note). */
+    review: z.object({
+      enabled: z.boolean().default(true),
+      batch: z.number().int().min(1).max(100).default(20),
+      minBatch: z.number().int().min(1).max(100).default(10),
+      maxWaitHours: z.number().min(1).max(168).default(24),
+    }).default(() => ({ enabled: true, batch: 20, minBatch: 10, maxWaitHours: 24 })),
+  }).default(() => ({ review: { enabled: true, batch: 20, minBatch: 10, maxWaitHours: 24 } })),
+  memory: z
+    .object({
+      /**
+       * Hard limit: longer than this is a document or summary, not a memory, and is rejected
+       * with advice to split it or write a page. Between longChars and maxChars it is stored
+       * and the reviewer checks whether it should be split.
+       */
+      maxChars: z.number().int().min(100).default(400),
+      longChars: z.number().int().min(60).default(180),
+      /**
+       * The cosine a preference or an experience must reach against a task to be told to its run
+       * (runner.ts taskLessons); below it none are told, however few that leaves. Lower than passive
+       * recall's gate: these are how the owner wants things done.
+       */
+      lessonFloor: z.number().min(0).max(1).default(0.55),
+      /** Bigram overlap above which a new memory counts as a duplicate of an existing one. */
+      duplicateThreshold: z.number().min(0.3).max(1).default(0.72),
+      review: z
+        .object({
+          /** Review new agent memories in batches (keep / rewrite / retract against the source). */
+          enabled: z.boolean().default(true),
+          /** Backend for the reviewer; best a different model from the writer. Empty = agents.roles["memory-reviewer"] or the default. */
+          profile: z.string().optional(),
+          model: z.string().optional(),
+          effort: z.string().optional(),
+          /** Memories per review run. */
+          batch: z.number().int().min(1).max(100).default(30),
+          /** The hourly firing waits for this many in a space, or `maxWaitHours` since its last review (or its oldest waiting one). */
+          minBatch: z.number().int().min(1).max(100).default(10),
+          maxWaitHours: z.number().min(1).max(168).default(24),
+          /**
+           * Memories sent back to review because a passage they cite in code or a document changed
+           * (or its source went; sources/cite-anchors.ts citedForReview): at most this many in 24 hours,
+           * reviewed with the new ones. 0 turns it off.
+           */
+          citedPerDay: z.number().int().min(0).max(500).default(20),
+        })
+        .default({ enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }),
+      /**
+       * Shadow runs: each ingest also runs with these backends/models; their writes are
+       * recorded, not applied, and graded by the same checks and reviewer for comparison.
+       */
+      compare: z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() })).default([]),
+      /**
+       * Passive recall: memories whose cosine to the owner's new chat message reaches the
+       * threshold are added to that turn (needs embeddings). Calibrated in docs/v2/evaluation.md.
+       */
+      passive: z
+        .object({
+          enabled: z.boolean().default(true),
+          threshold: z.number().min(0).max(1).default(0.6),
+          limit: z.number().int().min(1).max(20).default(5),
+        })
+        .default({ enabled: true, threshold: 0.6, limit: 5 }),
+    })
+    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
+  embeddings: z
+    .object({
+      provider: z.string().regex(/^(none|local|openai|api|plugin:[a-z0-9-]+:[a-z0-9-]+)$/).transform(p => p === "openai" ? "api" : p).default("none"),
+      /** local: model id or directory for transformers.js. openai: model name. */
+      model: z.string().default("Xenova/bge-small-zh-v1.5"),
+      /** bge-zh (query prefix + CLS), bge-m3 / bge (CLS), other (mean pooling). Inferred from the model name when absent. */
+      family: z.enum(["bge-zh", "bge-m3", "bge", "other"]).optional(),
+      ...searchApiFields,
+      dimensions: z.number().int().positive().max(65536).optional(),
+      batch: z.number().int().min(1).max(256).default(32),
+      /** local: keep onnxruntime's CPU memory arena (faster; holds the peak of the largest batch). false gives it back after each batch. */
+      memArena: z.boolean().optional(),
+    })
+    .default({ provider: "none", model: "Xenova/bge-small-zh-v1.5", batch: 32, timeoutMs: 5000, apiKeyEnv: "OPENAI_API_KEY" }),
+  search: z.object({
+    retrievers: z.array(z.object({
+      provider: z.string().min(1),
+      spaces: z.array(z.string().min(1)).optional(),
+      kinds: z.array(z.enum(["chunk", "page", "memory"])).optional(),
+      timeoutMs: z.number().int().min(1).max(15000).default(400),
+      limit: z.number().int().min(1).max(100).default(20),
+    })).max(32).refine(rows => new Set(rows.map(row => row.provider)).size === rows.length, "召回提供者重复").default([]),
+  }).default({ retrievers: [] }),
+  /**
+   * Reranking (search/rerank.ts): a cross-encoder reads the question with each of the first `top`
+   * fused hits and reorders them; passive recall keeps only memories it scores at least
+   * the threshold for the scoring provider. Local scores (transformers.js, ONNX) calibrated in docs/v2/evaluation.md.
+   */
+  rerank: z
+    .object({
+      enabled: z.boolean().default(false),
+      provider: z.string().regex(/^(local|api|plugin:[a-z0-9-]+:[a-z0-9-]+)$/).default("local"),
+      /** The external service receives the query and the top documents. */
+      api: z.object({ ...searchApiFields, model: z.string().min(1) }).optional(),
+      /** Model id or local directory (osdk `rerank-m3`). */
+      model: z.string().default("onnx-community/bge-reranker-v2-m3-ONNX"),
+      top: z.number().int().min(5).max(100).default(20),
+      /** Tokens of question + passage the model reads; longer passages are cut. */
+      maxTokens: z.number().int().min(128).max(1024).default(512),
+      /** onnxruntime threads; 0 = half the logical cores, at most 16 (search/local-models.ts onnxThreads). */
+      threads: z.number().int().min(0).max(256).default(0),
+      /** Past this the hits keep the fused order (the work stops at the next batch). */
+      timeoutMs: z.number().int().min(500).max(120_000).default(10_000),
+      passiveThreshold: z.number().min(0).max(1).default(0.5),
+      pluginPassiveThreshold: z.number().finite().optional(),
+    })
+    .default({ enabled: false, provider: "local", model: "onnx-community/bge-reranker-v2-m3-ONNX", top: 20, maxTokens: 512, threads: 0, timeoutMs: 10_000, passiveThreshold: 0.5 }),
+  documents: z
+    .object({
+      parserOrder: z.array(z.string()).optional(),
+      /** Command that prints Markdown for PDF/DOCX on stdout. {file} is replaced. */
+      converter: z.string().optional(),
+      /** Which built-in converters to try, in order. */
+      engines: z.array(z.enum(["docling", "pdftotext", "pandoc"])).default(["docling", "pdftotext", "pandoc"]),
+      /** Docling layout/table models (a directory prepared by `omem setup`); without it Docling reads DOCX only. */
+      doclingArtifacts: z.string().optional(),
+    })
+    .default({ engines: ["docling", "pdftotext", "pandoc"] }),
+  /**
+   * The nightly audit (quality/audit.ts): pages the agents wrote on their own (while taking material
+   * in, fixing pages after a source changed, distilling…) are sampled and read by the checker role.
+   * `max` pages a night, at most `perPipeline` from one kind of run, among those written in the last
+   * `lookbackDays`. A kind of run whose share of pages without factual findings over `days` days
+   * (with at least `minSamples` judged) falls below `threshold` has every page audited, up to
+   * `strictMax` a night, until the share is back. `fix`: which pages go back to a writer — those
+   * with factual findings (`wrong`), also those with writing findings only (`all`), or none (`off`).
+   */
+  quality: z
+    .object({
+      audit: z
+        .object({
+          enabled: z.boolean().default(true),
+          max: z.number().int().min(1).max(100).default(8),
+          levels: z.number().int().min(0).max(100).default(6),
+          perPipeline: z.number().int().min(1).max(50).default(3),
+          strictMax: z.number().int().min(1).max(100).default(12),
+          lookbackDays: z.number().int().min(1).max(30).default(3),
+          days: z.number().int().min(1).max(90).default(14),
+          minSamples: z.number().int().min(1).max(100).default(6),
+          threshold: z.number().min(0).max(1).default(0.8),
+          fix: z.enum(["off", "wrong", "all"]).default("wrong"),
+        })
+        .default(() => ({ enabled: true, max: 8, levels: 6, perPipeline: 3, strictMax: 12, lookbackDays: 3, days: 14, minSamples: 6, threshold: 0.8, fix: "wrong" as const })),
+    })
+    .default(() => ({ audit: { enabled: true, max: 8, levels: 6, perPipeline: 3, strictMax: 12, lookbackDays: 3, days: 14, minSamples: 6, threshold: 0.8, fix: "wrong" as const } })),
+};

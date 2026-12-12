@@ -8,8 +8,8 @@
         "eligibleIds"
       ],
       "evidence": [
-        "src/wiki/miss-leads.ts:97",
-        "src/wiki/miss-leads.ts:105"
+        "src/context/wiki/miss-leads.ts:97",
+        "src/context/wiki/miss-leads.ts:105"
       ],
       "why": "eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序",
       "excludedTables": []
@@ -22,7 +22,7 @@
       ],
       "evidence": [
         "schema/postgres/deferred.json",
-        "src/core/pull-data.ts"
+        "src/kernel/peers/pull-data.ts"
       ],
       "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
       "excludedTables": []
@@ -35,7 +35,7 @@
       ],
       "evidence": [
         "schema/postgres/deferred.json",
-        "src/core/pull-data.ts"
+        "src/kernel/peers/pull-data.ts"
       ],
       "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
       "excludedTables": []
@@ -48,7 +48,7 @@
       ],
       "evidence": [
         "schema/postgres/deferred.json",
-        "src/core/pull-data.ts"
+        "src/kernel/peers/pull-data.ts"
       ],
       "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
       "excludedTables": []
@@ -93,8 +93,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/agents/proposals.ts:44",
-        "src/agents/proposals.ts:65"
+        "src/kernel/proposals/proposals.ts:44",
+        "src/kernel/proposals/proposals.ts:65"
       ],
       "why": "按提案id定位，状态列表按created_at排序，不消费自身rowid"
     },
@@ -106,8 +106,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/channels/lark-feedback.ts:58",
-        "src/channels/lark-feedback.ts:121"
+        "src/adapters/channels/lark/cards/lark-feedback.ts:58",
+        "src/adapters/channels/lark/cards/lark-feedback.ts:121"
       ],
       "why": "按message_id关联反馈，汇总按at过滤，不消费自身rowid"
     },
@@ -119,8 +119,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/sources/archive.ts:109",
-        "src/core/pull-data.ts:77"
+        "src/context/sources/intake/archive.ts:109",
+        "src/kernel/peers/pull-data.ts:77"
       ],
       "why": "按origin_space/uri与source_id定位，同步用自然键，不消费自身rowid"
     },
@@ -132,8 +132,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/sources/archive.ts:107",
-        "src/core/pull-data.ts:76"
+        "src/context/sources/intake/archive.ts:107",
+        "src/kernel/peers/pull-data.ts:76"
       ],
       "why": "按source_id定位路由，同步用自然键，不消费自身rowid"
     },
@@ -145,8 +145,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/channels/lark-messages.ts:403",
-        "src/channels/lark-messages.ts:604"
+        "src/adapters/channels/lark/messages/lark-messages.ts:403",
+        "src/adapters/channels/lark/messages/lark-messages.ts:604"
       ],
       "why": "按source_id/message_id关联，按line排序，不消费自身rowid"
     },
@@ -158,9 +158,9 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "test/sql-pg-semantic-cases.test.ts:65",
-        "test/sql-pg-semantic-cases.test.ts:66",
-        "test/sql-pg-semantic-cases.test.ts:67",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:65",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:66",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:67",
         "scripts/sql-write-contracts.ts"
       ],
       "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
@@ -173,9 +173,9 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "test/sql-pg-semantic-cases.test.ts:65",
-        "test/sql-pg-semantic-cases.test.ts:66",
-        "test/sql-pg-semantic-cases.test.ts:67",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:65",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:66",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:67",
         "scripts/sql-write-contracts.ts"
       ],
       "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
@@ -188,9 +188,9 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "test/sql-pg-semantic-cases.test.ts:65",
-        "test/sql-pg-semantic-cases.test.ts:66",
-        "test/sql-pg-semantic-cases.test.ts:67",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:65",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:66",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:67",
         "scripts/sql-write-contracts.ts"
       ],
       "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
@@ -203,9 +203,9 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "test/sql-pg-semantic-cases.test.ts:65",
-        "test/sql-pg-semantic-cases.test.ts:66",
-        "test/sql-pg-semantic-cases.test.ts:67",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:65",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:66",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:67",
         "scripts/sql-write-contracts.ts"
       ],
       "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
@@ -218,9 +218,9 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "test/sql-pg-semantic-cases.test.ts:65",
-        "test/sql-pg-semantic-cases.test.ts:66",
-        "test/sql-pg-semantic-cases.test.ts:67",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:65",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:66",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:67",
         "scripts/sql-write-contracts.ts"
       ],
       "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
@@ -233,9 +233,9 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "test/sql-pg-semantic-cases.test.ts:65",
-        "test/sql-pg-semantic-cases.test.ts:66",
-        "test/sql-pg-semantic-cases.test.ts:67",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:65",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:66",
+        "test/kernel/db/postgres/sql-pg-semantic-cases.test.ts:67",
         "scripts/sql-write-contracts.ts"
       ],
       "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
@@ -248,8 +248,8 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/agents/credentials.ts:91",
-        "src/agents/credentials.ts:660"
+        "src/kernel/agent/credentials/credentials.ts:91",
+        "src/kernel/agent/credentials/credentials.ts:660"
       ],
       "why": "凭据按user_id/kind定位，检查队列按check_day排序；不消费自身rowid"
     },
@@ -261,7 +261,7 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/agents/credentials.ts:688"
+        "src/kernel/agent/credentials/credentials.ts:688"
       ],
       "why": "开通提醒只消费插入changes，以user_id去重；不消费自身rowid"
     }

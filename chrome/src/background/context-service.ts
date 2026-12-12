@@ -1,5 +1,5 @@
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY, normalizeConnections } from "../shared/connections";
-import { DEFAULT_HERE_SETTINGS, HERE_SETTINGS_STORAGE_KEY, type HereSettings, loadHereSettings, normalizeHereSettings, sitePatternOf } from "../shared/here-settings";
+import { DEFAULT_HERE_SETTINGS, HERE_SETTINGS_STORAGE_KEY, type HereSettings, loadHereSettings, normalizeHereSettings, sitePatternOf } from "../shared/here/here-settings";
 import { getStorageItems, type RuntimeLike, setStorageItems, type StorageAreaLike } from "../shared/extension-storage";
 import { requestFor } from "../shared/omem-client";
 import {
@@ -20,16 +20,16 @@ import {
   type PageContextStateMessage,
   type PageContextWatchMessage,
   storePageContext
-} from "../shared/page-context";
+} from "../shared/here/page-context";
 
-// 侧边栏顶部「这一页」的查询（设计在仓库 docs/v2/browser-extension.md 第六节）：
+// 侧边栏顶部「这一页」的查询（设计在仓库 docs/v2/adapters/browser-extension.md 第六节）：
 // - 只在侧边栏开着时查：侧边栏打开时经 PAGE_CONTEXT_PORT 连过来，带上窗口和连接；连接断了就是关了。
 // - 切到一个网页并停留 3 秒后查一次；快速翻过的标签页不查（计时器被下一次切换取消）。
 // - 同一个规范化地址 15 分钟内只查一次，结果存 chrome.storage.session（最多 200 个，浏览器关掉就清）。
 // - 非 http(s)、无痕窗口、没连上 omem、本人排除的站点、搜索结果页不查；这时侧边栏只显示地址。
-// - 本人没同意过的站点也不查（shared/here-settings.ts 的 allowed / allowAll）：状态带上 skip "consent" 和站点，侧边栏在原位问；
+// - 本人没同意过的站点也不查（shared/here/here-settings.ts 的 allowed / allowAll）：状态带上 skip "consent" 和站点，侧边栏在原位问；
 //   本人在询问上点了同意，设置一变（storage.onChanged）这个窗口不等 3 秒立刻查。“侧边栏关着也查”同样只查同意过的站点。
-// - 管理页打开“侧边栏关着也查”（shared/here-settings.ts）后，没开侧边栏的窗口也照样查，用当前选中的连接；
+// - 管理页打开“侧边栏关着也查”（shared/here/here-settings.ts）后，没开侧边栏的窗口也照样查，用当前选中的连接；
 //   开着这一项时，有内容就在工具栏图标上按标签页标个数（chrome.action.setBadgeText 带 tabId），没内容清掉。
 //   录制优先：录制中工具栏上是不带 tabId 的全局角标“REC”，带 tabId 的数会盖住它，所以录制中不标数、已标的清掉，
 //   录完再按各窗口最近一次的结果标回来。录不录看全局角标有没有字（deps.globalBadgeBusy），不读录制服务的内部状态。

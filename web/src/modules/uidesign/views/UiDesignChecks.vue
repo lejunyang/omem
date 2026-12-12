@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
 import { get, onServerEvent } from "../../../api";
-import Icon from "../../../components/Icon.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignCheck from "../components/UiDesignCheck.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
-import VirtualList from "../../../components/VirtualList.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 import { pageParam } from "../../../lib/route";
 import { CHECK_KIND, checkTarget, OUTCOME, udPath, udSpaces, type CheckKind, type UiCheck } from "../lib/uidesign";
 import { relTime, state } from "../../../store";
 
 /**
- * 设计 → 检查 (docs/v2/ui-design.md §8): the interface checks of the current space (with its
+ * 设计 → 检查 (docs/v2/loops/ui-design.md §8): the interface checks of the current space (with its
  * repositories'), newest first — source checks when a coding task is handed in, page checks of a
  * prototype's scenes or a page, comparisons against a baseline — and one opened beside the list
  * (`/uidesign/checks/<id>`, UiDesignCheck) with its findings to work through.

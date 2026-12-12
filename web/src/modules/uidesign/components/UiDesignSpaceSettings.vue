@@ -4,12 +4,12 @@ import { get } from "../../../api";
 import { moduleOn } from "../../../lib/caps";
 import { globLines, linesGlob, previewNames, setUd, type SpecEntry, type SpecScopeSetting, type UdSettings } from "../lib/uidesign";
 import { state } from "../../../store";
-import HelpText from "../../../components/HelpText.vue";
-import Icon from "../../../components/Icon.vue";
-import UiSelect from "../../../components/UiSelect.vue";
+import HelpText from "../../../ui/HelpText.vue";
+import Icon from "../../../ui/Icon.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * A space's interface-design settings (docs/v2/ui-design.md §4, §6): which design spec it uses
+ * A space's interface-design settings (docs/v2/loops/ui-design.md §4, §6): which design spec it uses
  * (`uidesign.spec`) and other specs for some folders or pages (`uidesign.specs`); for a repository, how prototypes are made in it (`uidesign.repoProto`) and the mock
  * set its preview answers from (`uidesign.previewMock`); for a business space, the prototype workspace
  * for standalone pages (`uidesign.playground`). Edits go into the space's settings being edited and are

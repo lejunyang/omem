@@ -1,4 +1,4 @@
-// The caller's own Figma canvas, through the omem Figma plugin they paired and have open (docs/v2/ui-design.md §9.3, figma-plugin/).
+// The caller's own Figma canvas, through the omem Figma plugin they paired and have open (docs/v2/loops/ui-design.md §9.3, figma-plugin/).
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { space } from "../../../kernel/tools/scope.ts";
 import * as args from "../figma-plugin/args.ts";

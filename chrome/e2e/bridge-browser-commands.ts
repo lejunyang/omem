@@ -5,7 +5,7 @@ import { bridgeWriteScenarios } from "./bridge-write-scenarios.ts";
 import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext, Page } from "playwright";
-import type { ActuatorStep, BrowserResult } from "../src/shared/bridge-protocol.ts";
+import type { ActuatorStep, BrowserResult } from "../src/shared/bridge/bridge-protocol.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 
 const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async commandContext => {

@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { testApp } from "../../../helpers.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
+import { getSource, readSource, sourceText } from "../../../../src/context/sources/store.ts";
+import { persistChatMessages, sourceMessages, type LarkMessage } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
+import { CHAT_ROLL, rollCandidates, rollChatSource, runChatRollMigration } from "../../../../src/adapters/channels/lark/messages/lark-chat-roll.ts";
+import { catalog } from "../../../../src/context/sources/catalog.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { OWNER } from "../../../../src/core/users.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import { ownerAlreadyHandled, ownerFollowUp } from "../../../../src/kernel/asks/notify-gate.ts";
+import { readChatHistory } from "../../../../src/adapters/channels/lark/bot/lark-bot-history.ts";
+
+const NOV = Date.UTC(2026, 10, 10, 2);
+const DEC = Date.UTC(2026, 11, 2, 2);
+const msg = (id: string, at: number, text = id): LarkMessage => ({ message_id: id, chat_id: "oc_roll", msg_type: "text", content: text, create_time: String(at), sender: { id: "ou_a", name: "小王" } });
+const save = (app: App, messages: LarkMessage[], extra: Partial<Parameters<typeof persistChatMessages>[1]> = {}) =>
+  persistChatMessages(app, { chatId: "oc_roll", spaceId: "personal", name: "滚动群", messages, ...extra });
+const lineOf = (app: App, id: string) => one<{ source_id: string; line: number }>(app.db, "select source_id, line from lark_messages where message_id = ?", id);
+
+describe("a busy chat's live source at a new month", () => {
+  const limit = CHAT_ROLL.lines;
+  afterEach(() => { CHAT_ROLL.lines = limit; });
+
+  it("is put aside whole: ids, lines and citations stay, new messages start a new live source", () => {
+    CHAT_ROLL.lines = 5;
+    const app = testApp();
+    const nov = Array.from({ length: 6 }, (_, i) => msg(`om_n${i}`, NOV + i * 1000));
+    const first = save(app, nov);
+    const live = first.id!;
+    const text = sourceText(app, live);
+    run(app.db, "update sources set attention = 'focus', attention_by = 'owner', visibility = 'restricted' where id = ?", live);
+    run(app.db, "insert into source_viewers(source_id, user_id, evidence, at) values(?, 'u_member', 'granted', '2026-11-11')", live);
+    const cited = readSource(app, live, 3, 4).text;
+
+    const r = save(app, [msg("om_d0", DEC)]);
+    expect(r.id).not.toBe(live);
+    const old = getSource(app, live);
+    expect(old.uri).toBe("lark:oc_roll@2026-11");
+    expect(old.meta).toMatchObject({ month: "2026-11", history: true, chatId: "oc_roll" });
+    expect(sourceText(app, live)).toBe(text);
+    expect(readSource(app, live, 3, 4).text).toBe(cited);
+    for (const [i, m] of nov.entries()) expect(lineOf(app, m.message_id)).toEqual({ source_id: live, line: i + 1 });
+    expect(sourceMessages(app, live).messages.map((m) => m.id)).toEqual(nov.map((m) => m.message_id));
+    expect(one<{ origin_key: string }>(app.db, "select origin_key from sources where id = ?", live)?.origin_key).toBe("lark:chat:oc_roll@2026-11");
+
+    const fresh = getSource(app, r.id!);
+    expect(fresh.uri).toBe("lark:oc_roll");
+    expect(fresh.meta).toMatchObject({ chatId: "oc_roll", appendedFrom: 1, lastMonth: "2026-12" });
+    expect(fresh.meta.month).toBeUndefined();
+    expect(fresh.capturedAt).toBe(old.capturedAt);
+    expect(fresh).toMatchObject({ attention: "focus", attentionBy: "owner", visibility: "restricted" });
+    expect(all(app.db, "select user_id from source_viewers where source_id = ?", r.id!)).toEqual([{ user_id: "u_member" }]);
+    expect(one(app.db, "select mode from source_routes where source_id = ?", r.id!)).toEqual(one(app.db, "select mode from source_routes where source_id = ?", live));
+    expect(sourceText(app, r.id!).split("\n")).toHaveLength(1);
+    expect(lineOf(app, "om_d0")).toEqual({ source_id: r.id, line: 1 });
+
+    // An edit of a November message goes back to its line in the source put aside.
+    save(app, [msg("om_n2", NOV + 2000, "改过的内容")]);
+    expect(sourceText(app, live).split("\n")[2]).toContain("改过的内容");
+    expect(sourceText(app, live).split("\n")).toHaveLength(6);
+    expect(sourceText(app, r.id!).split("\n")).toHaveLength(1);
+    // New messages keep appending to the new live source.
+    save(app, [msg("om_d1", DEC + 1000)]);
+    expect(lineOf(app, "om_d1")).toEqual({ source_id: r.id, line: 2 });
+    expect(getSource(app, r.id!).meta.appendedFrom).toBe(1);
+
+    // The catalog shows the month under the chat, the live source as the latest.
+    const titles = [...catalog(app, "personal").nodes.values()].filter((n) => n.sourceId === live || n.sourceId === r.id).map((n) => n.title).sort();
+    expect(titles).toEqual(["2026-11", "最近"]);
+  });
+
+  it("sends a batch's earlier month to the old source and takes the next free history address", () => {
+    CHAT_ROLL.lines = 5;
+    const app = testApp();
+    // A backfill already made November's history source.
+    save(app, [msg("om_back", NOV - 86400_000)], { archive: "2026-11" });
+    const live = save(app, Array.from({ length: 6 }, (_, i) => msg(`om_n${i}`, NOV + i * 1000))).id!;
+    const r = save(app, [msg("om_late", NOV + 60_000), msg("om_d0", DEC)]);
+    expect(getSource(app, live).uri).toBe("lark:oc_roll@2026-11~2");
+    expect(lineOf(app, "om_late")).toEqual({ source_id: live, line: 7 });
+    expect(lineOf(app, "om_d0")).toEqual({ source_id: r.id, line: 1 });
+    // Both got new lines for 整理 to read.
+    expect(r.written).toEqual([live, r.id]);
+    expect(one<{ origin_key: string }>(app.db, "select origin_key from sources where id = ?", live)?.origin_key).toBe("lark:chat:oc_roll@2026-11~2");
+    const titles = [...catalog(app, "personal").nodes.values()].filter((n) => n.sourceId && n.kind === "source").map((n) => n.title);
+    expect(titles).toEqual(expect.arrayContaining(["2026-11", "2026-11（2）", "最近"]));
+  });
+
+  it("leaves short chats as they are", () => {
+    const app = testApp();
+    const live = save(app, Array.from({ length: 6 }, (_, i) => msg(`om_n${i}`, NOV + i * 1000))).id!;
+    expect(save(app, [msg("om_d0", DEC)]).id).toBe(live);
+    expect(getSource(app, live).uri).toBe("lark:oc_roll");
+    expect(lineOf(app, "om_d0")).toEqual({ source_id: live, line: 7 });
+  });
+});
+
+describe("existing long chats", () => {
+  const limit = { ...CHAT_ROLL };
+  afterEach(() => Object.assign(CHAT_ROLL, limit));
+
+  it("are put aside a few at a time, and a pass picks up what is left", async () => {
+    Object.assign(CHAT_ROLL, { lines: 5, capLines: 8 });
+    const app = testApp();
+    const chat = (id: string, at: number[]) => persistChatMessages(app, { chatId: id, spaceId: "personal", name: id, messages: at.map((t, i) => ({ ...msg(`om_${id}_${i}`, t), chat_id: id })) }).id!;
+    // Quiet since November; long and spanning months though still written in December; short.
+    const quiet = chat("oc_quiet", Array.from({ length: 6 }, (_, i) => NOV + i));
+    const spanning = chat("oc_span", [...Array.from({ length: 5 }, (_, i) => NOV + i), ...Array.from({ length: 5 }, (_, i) => DEC + i)]);
+    chat("oc_short", [NOV, NOV + 1]);
+    expect((await rollCandidates(app, "2026-12")).sort()).toEqual([quiet, spanning].sort());
+
+    // As if an earlier pass was cut short after the first chat.
+    rollChatSource(app, quiet);
+    expect(await rollCandidates(app, "2026-12")).toEqual([spanning]);
+    expect(await runChatRollMigration(app, { month: "2026-12", pauseMs: 0, batch: 1 })).toBe(1);
+    expect(getSource(app, spanning).uri).toBe("lark:oc_span@2026-12");
+    expect(getSource(app, spanning).meta).toMatchObject({ month: "2026-12", fromMonth: "2026-11" });
+    expect(getSource(app, quiet).uri).toBe("lark:oc_quiet@2026-11");
+    expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'chat_roll_migration'")!.value).done).toBeTruthy();
+    expect(await runChatRollMigration(app, { month: "2026-12", pauseMs: 0 })).toBe(0);
+    // The next December message starts the new live source; the one put aside keeps its lines.
+    const next = persistChatMessages(app, { chatId: "oc_span", spaceId: "personal", name: "oc_span", messages: [{ ...msg("om_next", DEC + 99), chat_id: "oc_span" }] });
+    expect(next.id).not.toBe(spanning);
+    expect(sourceText(app, spanning).split("\n")).toHaveLength(10);
+    const titles = [...catalog(app, "personal").nodes.values()].filter((n) => n.sourceId === spanning).map((n) => n.title);
+    expect(titles).toEqual(["2026-11 至 2026-12"]);
+  });
+});
+
+describe("readers of a chat after it was put aside", () => {
+  const limit = CHAT_ROLL.lines;
+  afterEach(() => { CHAT_ROLL.lines = limit; });
+  const ME = "ou_me";
+  const mine = (id: string, at: number): LarkMessage => ({ ...msg(id, at), sender: { id: ME, name: "我" } });
+  const LATE_NOV = Date.UTC(2026, 10, 30, 15);
+  /** Five November lines with the question last (L5); the owner answers on December 1st, which rolls it. */
+  const rolled = (app: App) => {
+    const nov = [...Array.from({ length: 4 }, (_, i) => msg(`om_n${i}`, NOV + i * 1000)), msg("om_ask", LATE_NOV)];
+    const old = save(app, nov, { owner: ME }).id!;
+    const live = save(app, [mine("om_d0", Date.UTC(2026, 11, 1, 1))], { owner: ME }).id!;
+    expect(live).not.toBe(old);
+    return { old, live };
+  };
+
+  it("items that had the chat's source get the new live source as well", () => {
+    CHAT_ROLL.lines = 5;
+    const app = testApp();
+    const old = save(app, Array.from({ length: 6 }, (_, i) => msg(`om_n${i}`, NOV + i * 1000))).id!;
+    const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款对账", userId: OWNER }, "user");
+    run(app.db, "insert into item_materials(item_id, kind, ref, label, meta, added_by, created_at) values(?, 'source', ?, '滚动群', '{}', 'user', '2026-11-11')", item.id, old);
+    const live = save(app, [msg("om_d0", DEC)]).id!;
+    expect(all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'source' order by id", item.id).map((r) => r.ref)).toEqual([old, live]);
+  });
+
+  it("an owner's reply after the roll counts for a question in the source put aside", async () => {
+    CHAT_ROLL.lines = 5;
+    const app = testApp();
+    const { old, live } = rolled(app);
+    const signals = { read: false, reacted: false };
+    // The question cited from the source put aside (`lark:oc_roll@2026-11`), the answer in the live one.
+    expect(await ownerAlreadyHandled(app, { sourceRefs: [`src:${old}#L5`] }, signals)).toBe(true);
+    const follow = ownerFollowUp(app, [`src:${old}#L5`]);
+    expect(follow.lines.map((l) => l.ref)).toEqual([`src:${live}#L1`]);
+    // A December message nobody answered.
+    save(app, [msg("om_d1", DEC + 60_000)], { owner: ME });
+    expect(await ownerAlreadyHandled(app, { sourceRefs: [`src:${live}#L2`] }, signals)).toBe(false);
+  });
+
+  it("reading older history gives each line where it is", async () => {
+    CHAT_ROLL.lines = 5;
+    const app = testApp();
+    const { old, live } = rolled(app);
+    const api = (id: string, at: number) => ({ message_id: id, chat_id: "oc_roll", msg_type: "text", create_time: String(at), sender: { id: "ou_a", sender_type: "user" }, body: { content: JSON.stringify({ text: id }) } });
+    const client = { im: { message: { list: async () => ({ code: 0, data: { items: [api("om_d0", DEC), api("om_n1", NOV + 1000)], has_more: false } }) } } };
+    const page = await readChatHistory(app, client, { chatId: "oc_roll", chatName: "滚动群" });
+    expect(page.sourceId).toBe(live);
+    expect(page.lines.map((l) => [l.line, l.in ?? null])).toEqual([[2, old], [1, null]]);
+    expect(page.lines[0].text).toContain("om_n1");
+  });
+});

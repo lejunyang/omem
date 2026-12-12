@@ -3,7 +3,7 @@ import "../shared/ui/base.css";
 import "./panel-pages.css";
 import "./panel.css";
 import "./mock-editor.css";
-import { watchMockChanges } from "../shared/mock-connection.ts";
+import { watchMockChanges } from "../shared/mock/mock-connection.ts";
 import { createApp } from "vue";
 import App from "./App.vue";
 

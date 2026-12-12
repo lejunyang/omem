@@ -1,6 +1,6 @@
 import { def } from "../../../kernel/tools/registry.ts";
 import { z } from "zod";
-import { changeWords } from "../../../agents/behavior-changes.ts";
+import { changeWords } from "../behavior-changes.ts";
 import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 
@@ -22,7 +22,7 @@ export function registerProfileChangeTools() {
       settings: z.object({ add_tools: z.array(z.string()).optional(), remove_tools: z.array(z.string()).optional(), add_skills: z.array(z.string()).optional(), remove_skills: z.array(z.string()).optional() }).optional().describe("kind=settings"),
     }),
     handler: async (ctx, a) => {
-      const { createProposal, applyReviewSkill } = await import("../../../agents/proposals.ts");
+      const { createProposal, applyReviewSkill } = await import("../../../kernel/proposals/proposals.ts");
       const content = a.kind === "prompt" ? { prompt: a.prompt } : a.kind === "skill" ? a.skill : a.settings;
       if (!content) throw new HttpError(400, `kind=${a.kind} 需要对应的 ${a.kind} 参数`);
       // An agent's skill change is in use at once, whoever proposes it (a profile's review, the assistant in a conversation): the owner's standing word. Told, and taken back from its notice.
@@ -42,7 +42,7 @@ export function registerProfileChangeTools() {
     schema: z.object({ id: z.string().describe("记录编号，如 change:… 或 proposal:…（本人消息后面的说明里给出）") }),
     handler: async (ctx, a) => {
       if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "进化记录只有本人的运行可以读");
-      return (await import("../../../agents/evolution.ts")).readChange(ctx.app, a.id);
+      return (await import("../evolution.ts")).readChange(ctx.app, a.id);
     },
   });
 
@@ -61,7 +61,7 @@ export function registerProfileChangeTools() {
     }),
     handler: async (ctx, a) => {
       const { id, ...input } = a;
-      const r = (await import("../../../agents/evolution.ts")).reviseProposal(ctx, id.replace(/^proposal:/, ""), input);
+      const r = (await import("../evolution.ts")).reviseProposal(ctx, id.replace(/^proposal:/, ""), input);
       return `已按本人说的改好并用上（${r.target}）。这次改动已经记进进化页、告诉了本人，7 天内可以撤回；原提议标成已有新版本。`;
     },
   });

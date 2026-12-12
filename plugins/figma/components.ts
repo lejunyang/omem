@@ -1,6 +1,6 @@
 /**
  * A Figma library's published components as entries of a spec's `components.yaml` would use them
- * (docs/v2/ui-design.md §4, `ComponentEntry.figma`): a component set with its variant properties and
+ * (docs/v2/loops/ui-design.md §4, `ComponentEntry.figma`): a component set with its variant properties and
  * their values, or a component on its own. Pure: the REST answers of /components and /component_sets.
  */
 export type FigmaComponentMeta = {

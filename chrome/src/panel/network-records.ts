@@ -1,5 +1,5 @@
-import type { DevtoolsRequest, NetworkRecord } from "../shared/network";
-import { matchesAdvancedQuery, matchesStatus, matchesType, type StatusFilter, type TypeFilter } from "../shared/network-filters";
+import type { DevtoolsRequest, NetworkRecord } from "../shared/network/network";
+import { matchesAdvancedQuery, matchesStatus, matchesType, type StatusFilter, type TypeFilter } from "../shared/network/network-filters";
 
 type ExtendedDevtoolsRequest = DevtoolsRequest & {
   _resourceType?: string;

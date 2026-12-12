@@ -6,7 +6,7 @@ import { run } from "../../../src/core/db.ts";
 import { commitLibrary, git } from "../../../src/core/git.ts";
 import { createSpace, setSpaceParent, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { listSpecProposals } from "../../../src/loops/uidesign/spec-proposals.ts";
 import { loadSpec, readSpec, SpecError, specNameFor } from "../../../src/loops/uidesign/spec.ts";
 import { testApp } from "../../helpers.ts";

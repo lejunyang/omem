@@ -1,4 +1,4 @@
-/** What the page gets from /api/plugins/english (mirrors src/plugins/blocks.ts and ../server.ts). */
+/** What the page gets from /api/plugins/english (mirrors src/kernel/modules/plugins/catalog/blocks.ts and ../server.ts). */
 export type Audio = { text: string; lang?: string; rate?: number };
 /** Where a question, expression or scene came from (`src:<id>#L起-L止`, the source's title, one line in Chinese). */
 export type Material = { ref: string; title: string; summary: string };

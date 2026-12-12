@@ -1,34 +1,35 @@
 import { join, resolve } from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import type { App } from "../../../src/core/app.ts";
 import { one, run } from "../../../src/core/db.ts";
-import { createRun, getRun, listRuns, setRunOutput, __testHandlers } from "../../../src/agents/runs.ts";
-import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
+import { createRun, getRun, listRuns, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { getItem, upsertItem } from "../../../src/items/store.ts";
-import { addMaterials, addLocalMaterials } from "../../../src/items/materials.ts";
-import { addChange } from "../../../src/items/changes.ts";
-import { pendingActions } from "../../../src/items/pending.ts";
-import { appendToSource, upsertSource } from "../../../src/sources/store.ts";
+import { getItem, upsertItem } from "../../../src/context/items/store.ts";
+import { addMaterials, addLocalMaterials } from "../../../src/context/items/work/materials.ts";
+import { addChange } from "../../../src/context/items/changes/changes.ts";
+import { pendingActions } from "../../../src/context/items/pending.ts";
+import { appendToSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { listFlows, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, flowStageCards, flowView, reportStage, startFlow, ownerAction } from "../../../src/loops/flows/engine.ts";
 import { getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts";
 import { stageCardUi } from "../../../src/loops/flows/stages/card.ts";
 import { itemFollowLane, queueReconcile, reconcileReminder } from "../../../src/loops/flows/reconcile.ts";
 import { recordFlowPush } from "../../../src/loops/flows/delivery.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { startServer } from "../../../src/server/http.ts";
-import { setLarkClient } from "../../../src/channels/lark-send.ts";
-import { notificationCard } from "../../../src/channels/item-notification.ts";
-import { listNotifications } from "../../../src/core/notify.ts";
-import { askCard, handleAskAction } from "../../../src/channels/lark-asks.ts";
-import { setItemListening } from "../../../src/channels/listen-items.ts";
+import { startServer } from "../../../src/app/http/server.ts";
+import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { notificationCard } from "../../../src/context/items/item-notification.ts";
+import { listNotifications } from "../../../src/kernel/asks/notify.ts";
+import { askCard, handleAskAction } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { setItemListening } from "../../../src/loops/intake/listen-items.ts";
 import { attachObject } from "../../../src/loops/flows/plugins/objects.ts";
-import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/plugins/registry.ts";
-import { pluginStore } from "../../../src/plugins/store.ts";
+import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
+import { pluginStore } from "../../../src/kernel/modules/plugins/store.ts";
 import { testApp } from "../../helpers.ts";
 import type { InlineStart } from "../../../src/loops/flows/inline.ts";
 
@@ -59,7 +60,11 @@ afterEach(async () => {
   setLarkClient(null);
   vi.restoreAllMocks();
   await new Promise(setImmediate); await new Promise(setImmediate);
-  for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  for (const app of apps.splice(0)) {
+    app.db.close();
+    // Windows 上 taskkill 异步结束 ACP 子进程，退出前它仍可能占着工作目录。
+    await rm(app.home, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
 });
 
 it("安静的不排，材料变化和关联群新消息会排，同事项每六小时最多一次", async () => {

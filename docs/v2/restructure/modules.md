@@ -16,7 +16,7 @@
 | `src/module-list.ts` | `src/app/module-list.ts`（组装层；内核只有 `host.ts` 引入它） |
 | `src/core/extension-points.ts` 集中写全部登记点 | `src/kernel/modules/extension-points.ts` 只有空的 `ExtensionPoints` 接口；每个登记点在走它的核心路径旁边用 `declare module` 给接口加成员，几件并行的活不改同一个文件 |
 | `src/agents/tool-context.ts` | `src/kernel/tools/` 下的 `registry.ts` 管工具登记，`scope.ts` 管空间范围，`context.ts` 声明 `ToolContext`。浏览器和回放分别补充 `browser` 和 `view` 两个可选字段。 |
-| 工具写进清单的 `tools`，宿主 `registerTool` | 工具文件自己用 `moduleDef("<模块>")` 登记，`src/agents/tools.ts` 引入模块的 `tools/index.ts`；清单里只有分组（`toolGroups`，带工具名）和标记（`toolMarks`） |
+| 工具写进清单的 `tools`，宿主 `registerTool` | 工具文件自己用 `moduleDef("<模块>")` 登记，`src/app/module-code.ts` 引入模块的 `tools/index.ts`，常驻工具在 `src/app/agent-tools.ts` 组装；清单里只有分组（`toolGroups`，带工具名）和标记（`toolMarks`） |
 | 宿主直接改各张表 | 内核不引入内核之外的表：`tool-help.ts` 这类文件用 `onModuleSync` 登记“按启用集合重算自己”；`syncModules` 在构造 `App` 时调（正文 3.1 的做法） |
 | 扩展点的处理者都写在清单的 `extends` 里 | 清单的 `extends` 只放调用时才加载实现的处理者；要同步回答的由实现文件自己 `extend(模块, 登记点, 处理者)`（`src/kernel/modules/extension-points.ts`），和工具一样随模块的 `tools/index.ts` 加载 |
 | 各张表从宿主引入登记函数和模块表 | 各张表和核心路径不引入宿主，只引入 `src/kernel/modules/sync.ts`（模块表、`onModuleSync`）和 `extension-points.ts`（`extensions`、`extend`）；宿主只由组装处加载，模块表加载完后通知宿主（`announceModules`） |
@@ -166,7 +166,7 @@
 
 `src/uidesign` 有 12,338 行（含 `check/`、`probe/`、`figma-plugin/` 三个子目录）。它没有自己的内置角色、运行种类和定时任务：
 
-- **“角色”是插件档案**：设计助理、界面规范检查、原型处理者是内置插件 `plugins/uidesign` 的三个档案（`agents/assistant.md`、`checker.md`、`prototyper.md`），另带 5 个技能。这个插件没有服务端代码，清单 `tools:` 列了 29 个宿主工具名，其中 10 个是 `uidesign_*`。
+- **“角色”是插件档案**：设计助理、界面规范检查、原型处理者是内置插件 `src/loops/uidesign/plugin/` 的三个档案（`agents/assistant.md`、`checker.md`、`prototyper.md`），另带 5 个技能。这个插件没有服务端代码，清单 `tools:` 列了 29 个宿主工具名，其中 10 个是 `uidesign_*`。
 - **运行**：原型处理者跑 `kind: "agent"`、`input.uidesignProto`（`uidesign/protos.ts` 约 412 行）；只改样式的交办跑 `kind: "code"`、`input.uidesignFix`；界面规范检查是评审项（档案 frontmatter 里条件 `change.uiSpec`）。
 
 ### 2.1 认识它的地方（`src/uidesign` 之外）
@@ -210,7 +210,7 @@
 | `remote/browser-bridge.ts` 约 48 行 | 只是注释（快照大小） | 无 | 不动 |
 | `roles/coder.md` 第 3、33 行 | `tools:` 写了 `uidesign_lint`、`uidesign_spec`；“界面规范”一节带 `<!-- tools: uidesign_lint -->` | 角色 | 不用改：模块关着时 `prepareRun` 删掉没注册的工具名，这一节随之去掉（`runner.ts` 约 722 行）。注意：这是核心角色写着模块工具名，第 2 期考虑改成模块向角色“追加工具”的声明 |
 | `roles/assistant.md` 第 4 行 | 主助手的 `tools:` 写了 `group:figma-canvas`、`group:uidesign`、`group:uidesign-proto`、`group:uidesign-fix` | 角色 | 不改文件。跑的时候 `parseRole`（`runner.ts` 约 99–109 行）经 `expandTools` 展开，组不在就展开为空（`tool-help.ts` 约 150–160 行），再开就回来。注意：Agent 页和派活走的是另一条解析：`parseRoleText`（`builtin-roles.ts` 约 153 行）用 `roleMetaSchema`，它的 `tools` 对不认识的组报错（约 31–34 行）。组被撤掉后 `roleTools(app, "assistant")`（约 202 行）、`delegatableRole("assistant")`（约 66 行，`jobs.ts` 约 433 行和 `run_agent` 都调）、`listRoleStates` 读到主助手都会抛错。所以 `unknownGroups`（`tool-help.ts` 约 163 行）要把模块声明过的分组当成认识的，开关只影响展开结果 |
-| `plugins/uidesign/` | 三个档案、五个技能，清单列宿主工具名 | 角色（档案） | 模块清单 `plugin: "uidesign"`：模块关着时这个插件不加载（`loadPlugins` 已有 `include` 参数）。只排除加载不够：本人自定义过的副本在 `library/_agents`，见 3.5“档案和技能”。第 2 期把目录并进模块 |
+| `src/loops/uidesign/plugin/` | 三个档案、五个技能，清单列宿主工具名 | 角色（档案） | 模块清单 `plugin: "uidesign"`：模块关着时这个插件不加载（`loadPlugins` 已有 `include` 参数）。只排除加载不够：本人自定义过的副本在 `library/_agents`，见 3.5“档案和技能”。第 2 期把目录并进模块 |
 | `agents/specs.ts` 约 122–164、167、205 行 | `listAgentSpecs`、`findAgentSpec`、`readAgentSpec` 先读 `library/_agents` 的同名文件，不看它的 `plugin` 字段（约 79 行）所属的插件还在不在 | 角色（档案） | 三个读法按 `spec.plugin` 判断开关（3.5），`saveAgentSpec`、`deleteAgentSpec` 拒绝改被藏起来的档案 |
 | `plugins/figma/read-tools.ts`、`probe.ts`、`tokens.ts` | 类型引入 `src/uidesign/types.ts` | 插件上下文 | 类型移到 `packages/plugin-sdk` 后改引入 |
 | `skills/omem/SKILL.md` 约 94–95、120–123 行，`references/uidesign.md`、`references/code.md` 约 218 行 | 分组表四行和说明页 | 说明 | 不动。`test/tool-help.test.ts` 只检查“存在的分组都有说明行”，分组不在时多出的说明行不报错 |
@@ -222,7 +222,7 @@
 | `chrome/src`（`walk.ts`、`ui-probe.ts`、`pick-proto.ts`、侧栏 `WalkPanel.vue`……）、`packages/figma-plugin/src` | 调 `/api/uidesign/walk`、`/protos/…`、`/comment-target`、`/figma-plugin/*` | 外部客户端 | 接口不变。模块关着时这些请求得到 404，没确认扩展和 Figma 插件怎么提示 |
 | `test/` | 27 个 `uidesign-*` / `figma-*` 测试和 2 个夹具目录；`pull-complete.test.ts`；`fake-acp-agent.ts` 的 `FAKE_MODE=uidesign` / `uidesign-fix`；`preview-direct.test.ts` 引入 `sceneLink`；`prompt-budget.test.ts` 只是注释 | 测试 | 第 1 期不改（验收要求原有测试不改就过）；新增一个“关着启动”的测试 |
 | `scripts/doc-screens.ts` 约 73、2556 行，`doc-screens-uidesign.ts` | 文档截图的演示数据 | 脚本 | 不动；模块默认开着 |
-| `site/features/uidesign.md` 等、`docs/v2/ui-design.md` | 用户文档、设计文档 | 文档 | 不动 |
+| `site/features/uidesign.md` 等、`docs/v2/loops/ui-design.md` | 用户文档、设计文档 | 文档 | 不动 |
 
 ### 2.2 它向外依赖了谁
 
@@ -751,7 +751,7 @@ B1 + B2 + B3 + A3 + A4 + A5 ── E 关着启动的验收测试
 | 项 | 原因 | 以后的形状 |
 | --- | --- | --- |
 | 模块新增设置页分栏（不只是往已有栏里加键和卡） | `uidesign` 只往“高级”栏加一段 | 网页清单加 `settingsTabs` |
-| 把 `plugins/uidesign` 并进 `src/uidesign` | 只是搬目录，属于第 2 期 | 模块目录下 `plugin/`，`registry.ts` 的内置插件扫描加上模块目录 |
+| 把界面设计的插件并进模块 | 第 2 期已搬到 `src/loops/uidesign/plugin/` | 模块清单用 `pluginDir` 声明位置，插件宿主按 `plugin` 认出插件。关闭模块后仍保留这个插件名 |
 | `preview-mock.ts` 搬到 Mock、认站点上移到内核、`briefs.ts` 改走 `deliverToConversation` | 第 1 期验收不需要；Mock 和持续跟进还不是模块 | 见 2.2 的建议。注意：在这之前关掉 `uidesign` 会连带关掉预览的 Mock |
 
 ## 没确认的地方，和对 restructure.md 的修改建议

@@ -1,5 +1,5 @@
 /**
- * The source check (docs/v2/ui-design.md §8.2): style values in changed files against a design spec,
+ * The source check (docs/v2/loops/ui-design.md §8.2): style values in changed files against a design spec,
  * without a browser. Files and the spec in, findings out; nothing here reads files, Git or the database.
  *
  * Rules (each at its level in `spec.rules`; a rule not listed there, or `off`, is not checked):

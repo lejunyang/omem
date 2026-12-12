@@ -6,8 +6,8 @@ import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
  * in a shell), so 100 tool schemas do not sit in every session's context. Which tools a run
  * may use is still decided by its token (tools.ts callTool), whichever way it calls them.
  */
-import type { Capability } from "../auth/capabilities.ts";
-import type { GlobalPerm } from "../auth/permissions.ts";
+import type { Capability } from "../kernel/identity/capabilities.ts";
+import type { GlobalPerm } from "../kernel/identity/permissions.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +41,7 @@ ROLE_TOOLS.push("pass_to_turn", "stop_turn", "start_separate", "hand_to_assistan
 for (const t of ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"]) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("sync_branch");
 CORE_TOOLS.add("sync_branch");
-// 整理 hands in what a batch said (docs/v2/source-findings.md); everything else reads them with read_findings.
+// 整理 hands in what a batch said (docs/v2/context/source-findings.md); everything else reads them with read_findings.
 ROLE_TOOLS.push("record_findings");
 CORE_TOOLS.add("record_findings");
 /**
@@ -54,7 +54,7 @@ export const DIRECT_ALL = 30;
 /**
  * The tool set by what a run uses it for, small enough that a profile takes only the purposes it
  * needs (`group:read` without `group:curate`). Every tool is in exactly one group
- * (test/tool-help.test.ts); a new tool goes into the group of its purpose, or a new group when none
+ * (test/kernel/tools/tool-help.test.ts); a new tool goes into the group of its purpose, or a new group when none
  * fits, never a catch-all. `doc` is the reference page at skills/omem/references/<doc>.md (several
  * groups share one; plugin groups have none), what omem_help(<group>) returns.
  */

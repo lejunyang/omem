@@ -1,156 +1,58 @@
-import { createBridgeService } from "./background/bridge-service.ts";
+import { createBridgeService } from "./background/bridge/bridge-service.ts";
 import { restrictToTrustedContexts } from "./background/storage-access.ts";
-import { createBridgeGate } from "./background/bridge-gate.ts";
-import { createUploadSource } from "./background/upload-source.ts";
-import { createCdpInput, performAim } from "./background/cdp-input.ts";
-import { createActuatorService } from "./background/actuator-service.ts";
-import { createAgentCapsuleService } from "./background/agent-capsule-service.ts";
-import { matchMockInterface } from "./shared/mock-compile.ts";
-import { createMockTabService } from "./background/mock-tab-service.ts";
-import { createCdpMock, mockFetchPatterns } from "./background/mock-cdp.ts";
-import { scriptKey } from "./shared/mock-hook-wire.ts";
-import { createDiagnosticService } from "./background/diagnostic-service.ts";
-import { isDiagnosticMessageType, type DiagnosticMessage } from "./shared/diagnostic-messages.ts";
-import { createDeviceSimulatorService } from "./background/device-simulator-service";
-import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole } from "./shared/diagnostic-console";
+import { createBridgeGate } from "./background/bridge/bridge-gate.ts";
+import { createUploadSource } from "./background/actuator/upload-source.ts";
+import { createCdpInput, performAim } from "./background/actuator/cdp-input.ts";
+import { createActuatorService } from "./background/actuator/actuator-service.ts";
+import { createAgentCapsuleService } from "./background/actuator/agent-capsule-service.ts";
+import { matchMockInterface } from "./shared/mock/mock-compile.ts";
+import { createMockTabService } from "./background/mock/mock-tab-service.ts";
+import { createCdpMock, mockFetchPatterns } from "./background/mock/mock-cdp.ts";
+import { scriptKey } from "./shared/mock/mock-hook-wire.ts";
+import { createDiagnosticService } from "./background/diagnostics/diagnostic-service.ts";
+import { isDiagnosticMessageType, type DiagnosticMessage } from "./shared/diagnostics/diagnostic-messages.ts";
+import { createDeviceSimulatorService } from "./background/device/device-simulator-service";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole } from "./shared/diagnostics/diagnostic-console";
 import { syncPageHookRegistration } from "./background/page-hook-registration";
-import { clearSimulatorFallback, configureSimulatorFallback } from "./background/simulator-fallback";
+import { clearSimulatorFallback, configureSimulatorFallback } from "./background/device/simulator-fallback";
 import { createPickService } from "./background/pick-service";
-import { createRecordingService } from "./background/recording-service";
+import { createRecordingService } from "./background/recording/recording-service";
 import { createContextService } from "./background/context-service";
-import { createWatchService } from "./background/watch-service.ts";
-import { createWatchMarksService } from "./background/watch-marks.ts";
+import { createWatchService } from "./background/watch/watch-service.ts";
+import { createWatchMarksService } from "./background/watch/watch-marks.ts";
 import { createSidepanelService } from "./background/sidepanel-service";
 import { isSidepanelMessage } from "./shared/sidepanel";
-import {
-  CDP_MODE_STORAGE_KEY,
-  type CdpMode,
-  createCdpDisabledError,
-  isCdpDisabledError,
-  loadCdpMode,
-  normalizeCdpMode
-} from "./shared/cdp-mode";
+import { CDP_MODE_STORAGE_KEY, type CdpMode, createCdpDisabledError, loadCdpMode, normalizeCdpMode } from "./shared/network/cdp-mode";
 import { createTabOperationQueue } from "./background/tab-operation-queue";
-import { installMockLibrary } from "./background/mock-library-service.ts";
-import { handleUserStateCookieChange, handleUserStateMessage, observeUserStateTab } from "./background/user-state-service.ts";
-import { executeLoginStateTask } from "./background/login-state-task.ts";
-import { createTabTidyService } from "./background/tab-tidy-service.ts";
+import { installMockLibrary } from "./background/mock/mock-library-service.ts";
+import { handleUserStateCookieChange, handleUserStateMessage, observeUserStateTab } from "./background/user-state/user-state-service.ts";
+import { executeLoginStateTask } from "./background/user-state/login-state-task.ts";
+import { createTabTidyService } from "./background/tabs/tab-tidy-service.ts";
 import { createResourceSearchService } from "./background/resource-search-service";
-import { isUserStateMessage } from "./shared/user-state-messages";
-import { isResourceSearchMessage } from "./shared/resource-search-messages";
+import { isUserStateMessage } from "./shared/user-state/user-state-messages";
+import { isResourceSearchMessage } from "./shared/resources/resource-search-messages";
+import type { MockScriptInput, MockScriptOutput } from "./shared/mock/mock-script";
+import { type NetworkControlSettings, normalizeNetworkControlSettings, toCdpNetworkConditions } from "./shared/network/network-controls";
 import {
-  normalizeMockScriptResult,
-  type MockScriptInput,
-  type MockScriptOutput
-} from "./shared/mock-script";
+  normalizeDeviceEmulationSettings, normalizeDeviceProfile, toDeviceMetricsOverrideParams, toTouchEmulationParams, toUserAgentOverrideParams,
+  type AvailableViewportSize, type DeviceEmulationState,
+} from "./shared/device/device-emulation";
+import type { DeviceEmulationMessage, DeviceEmulationMessageResponse } from "./shared/device/device-emulation-messages";
+import { type MockMessage, type MessageResponse, isMockMessage, isDeviceEmulationRuntimeMessage, requiresNetworkControlDebugger, toMessageResponse } from "./background/network/messages.ts";
+import { runMockScript } from "./background/mock/offscreen.ts";
 import {
-  type NetworkControlSettings,
-  normalizeNetworkControlSettings,
-  toCdpNetworkConditions
-} from "./shared/network-controls";
-import type { InitiatorStackFrame, RequestInitiator } from "./shared/network";
-import {
-  normalizeDeviceEmulationSettings,
-  normalizeDeviceProfile,
-  toDeviceMetricsOverrideParams,
-  toTouchEmulationParams,
-  toUserAgentOverrideParams,
-  type AvailableViewportSize,
-  type DeviceEmulationState
-} from "./shared/device-emulation";
-import {
-  type DeviceEmulationMessage,
-  type DeviceEmulationMessageResponse
-} from "./shared/device-emulation-messages";
-
-interface MockMessage {
-  type:
-    | "omem-net:enable-cdp-observer"
-    | "omem-net:disable-cdp-observer"
-    | "omem-net:get-initiator"
-    | "omem-mock:get-status"
-    | "omem-net:set-network-controls";
-  tabId: number;
-  controls?: NetworkControlSettings;
-  method?: string;
-  url?: string;
-  pageUrl?: string;
-}
-
-interface MessageResponse {
-  ok: boolean;
-  error?: string;
-  debuggerUnavailable?: boolean;
-  cdpDisabled?: boolean;
-  recoveryHint?: string;
-  initiator?: RequestInitiator;
-  mocked?: boolean;
-  /** "cdp"：后台 Fetch 域在处理；"hook"：不用 CDP，由页面钩子处理。 */
-  mode?: "cdp" | "hook";
-}
-
-interface MockScriptRunResponse {
-  ok: boolean;
-  result?: MockScriptOutput;
-  error?: string;
-}
-
-interface FetchPausedEvent {
-  frameId?: string;
-  resourceType?: string;
-  requestId: string;
-  request: {
-    method: string;
-    url: string;
-    headers?: Record<string, string>;
-    postData?: string;
-  };
-  responseStatusCode?: number;
-  responseHeaders?: Array<{ name: string; value: string }>;
-}
-
-interface FetchBodyResult {
-  body?: string;
-  base64Encoded?: boolean;
-}
-
-interface NetworkRequestWillBeSentEvent {
-  request: {
-    method: string;
-    url: string;
-  };
-  type?: string;
-  documentURL?: string;
-  initiator?: RawCdpInitiator;
-}
-
-interface RawCdpInitiator {
-  type?: string;
-  url?: string;
-  lineNumber?: number;
-  columnNumber?: number;
-  stack?: {
-    callFrames?: Array<{
-      functionName?: string;
-      url?: string;
-      lineNumber?: number;
-      columnNumber?: number;
-    }>;
-    parent?: RawCdpInitiator["stack"];
-  };
-}
+  type FetchPausedEvent, type FetchBodyResult, type NetworkRequestWillBeSentEvent, tabInitiators, tabMockedRequests, decodeBody, encodeBase64, rememberInitiator,
+  rememberMockedRequest, requestKey,
+} from "./background/network/requests.ts";
+import { attachedTabs, detachDebugger, continueRequest, sendDebuggerCommand, createDebuggerError } from "./background/network/debugger.ts";
 
 // 令牌（omem.connections）在 storage.local：每次 worker 启动先把它关给内容脚本，原因和版本边界见 storage-access.ts。
 void restrictToTrustedContexts();
 
 const DEBUGGER_VERSION = "1.3";
-const MOCK_OFFSCREEN_URL = "mock-offscreen.html";
 const DEVTOOLS_PANEL_PORT_NAME = "omem-devtools-panel";
-const tabInitiators = new Map<number, Map<string, RequestInitiator>>();
 const tabNetworkControls = new Map<number, NetworkControlSettings>();
-const tabMockedRequests = new Map<number, Set<string>>();
 const tabDeviceEmulations = new Map<number, DeviceEmulationState>();
-const attachedTabs = new Set<number>();
 /** CDP 开着时助手任务所在的标签页：Fetch 在请求阶段拦下写请求交给 bridge-gate 的 networkAllows（在 Mock 之前）。 */
 const taskTabs = new Set<number>();
 const debuggerAttachments = new Map<number, Promise<void>>();
@@ -159,7 +61,6 @@ const simulatorService = createDeviceSimulatorService({ attachDebugger, sendDebu
 const observedTabs = new Set<number>();
 const deviceEmulationReplayTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const devtoolsPanelPorts = new Map<number, Set<chrome.runtime.Port>>();
-let creatingOffscreenDocument: Promise<void> | null = null;
 const resourceSearchService = createResourceSearchService({
   attachDebugger,
   sendDebuggerCommand,
@@ -585,36 +486,6 @@ async function handleDeviceEmulationMessage(
   return { ok: false, error: "Unknown device emulation message type." };
 }
 
-function isMockMessage(value: unknown): value is MockMessage {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const type = (value as { type?: unknown }).type;
-  return (
-    type === "omem-net:enable-cdp-observer" ||
-    type === "omem-net:disable-cdp-observer" ||
-    type === "omem-net:get-initiator" ||
-    type === "omem-mock:get-status" ||
-    type === "omem-net:set-network-controls"
-  );
-}
-
-function isDeviceEmulationRuntimeMessage(value: unknown): value is DeviceEmulationMessage {
-  // background 分发使用本地字符串判断，避免共享 UI 类型文件变化影响 service worker 是否能响应设备消息。
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-  const type = (value as { type?: unknown }).type;
-  return (
-    type === "omem-device:get-state" ||
-    type === "omem-device:set" ||
-    type === "omem-device:disable" ||
-    type === "omem-device:refresh" ||
-    type === "omem-device:viewport-changed"
-  );
-}
-
 async function applyNetworkControls(tabId: number, controls: NetworkControlSettings): Promise<void> {
   if (!requiresNetworkControlDebugger(controls) && !attachedTabs.has(tabId)) {
     return;
@@ -791,10 +662,6 @@ async function replayDeviceEmulationsInWindow(windowId: number): Promise<void> {
   }
 }
 
-function requiresNetworkControlDebugger(controls: NetworkControlSettings): boolean {
-  return controls.disableCache || controls.throttlingProfile !== "none";
-}
-
 async function handleFetchPaused(tabId: number, event: FetchPausedEvent, sessionId?: string): Promise<void> {
   // OOPIF 的 requestId 属于子 session，正文读取和继续响应必须送回同一 session。
   const send = <T = unknown>(method: string, params?: Record<string, unknown>) => sendDebuggerCommand<T>(tabId, method, params, sessionId);
@@ -828,45 +695,6 @@ async function handleFetchPaused(tabId: number, event: FetchPausedEvent, session
   }
 }
 
-async function runMockScript(rule: { script: string }, input: MockScriptInput): Promise<MockScriptOutput> {
-  await ensureMockOffscreenDocument();
-
-  const response = (await chrome.runtime.sendMessage({
-    type: "omem-mock:run-script",
-    id: crypto.randomUUID(),
-    script: rule.script,
-    input
-  })) as MockScriptRunResponse | undefined;
-
-  if (!response?.ok) {
-    throw new Error(response?.error ?? "Mock script failed.");
-  }
-
-  return normalizeMockScriptResult(response.result, {
-    status: input.response.status,
-    headers: input.response.headers,
-    body: input.response.body
-  });
-}
-
-async function ensureMockOffscreenDocument(): Promise<void> {
-  if (await chrome.offscreen.hasDocument()) {
-    return;
-  }
-
-  creatingOffscreenDocument ??= chrome.offscreen
-    .createDocument({
-      url: MOCK_OFFSCREEN_URL,
-      reasons: [chrome.offscreen.Reason.IFRAME_SCRIPTING],
-      justification: "Run omem mock scripts in an isolated sandbox iframe."
-    })
-    .finally(() => {
-      creatingOffscreenDocument = null;
-    });
-
-  await creatingOffscreenDocument;
-}
-
 async function attachDebugger(tabId: number): Promise<void> {
   await cdpModeReady;
   // 唯一的连接入口：CDP 关闭时一律拒绝，回复里带 cdpDisabled，界面显示「需要开启 CDP 增强」。
@@ -894,18 +722,6 @@ async function attachDebugger(tabId: number): Promise<void> {
   try { await attachment; } finally { debuggerAttachments.delete(tabId); }
 }
 
-async function detachDebugger(tabId: number): Promise<void> {
-  if (!attachedTabs.has(tabId)) {
-    return;
-  }
-  await new Promise<void>((resolve) => {
-    chrome.debugger.detach({ tabId }, () => {
-      attachedTabs.delete(tabId);
-      resolve();
-    });
-  });
-}
-
 async function maybeDetachDebugger(tabId: number): Promise<void> {
   const controls = tabNetworkControls.get(tabId);
   if (
@@ -921,158 +737,6 @@ async function maybeDetachDebugger(tabId: number): Promise<void> {
     return;
   }
   await detachDebugger(tabId);
-}
-
-async function continueRequest(tabId: number, requestId: string, sessionId?: string): Promise<void> {
-  await sendDebuggerCommand(tabId, "Fetch.continueRequest", { requestId }, sessionId);
-}
-
-async function sendDebuggerCommand<T = unknown>(
-  tabId: number,
-  method: string,
-  commandParams?: Record<string, unknown>,
-  sessionId?: string
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    // Chrome 125+ 支持 flat session；旧类型包未声明该字段，结构化变量保持 callback 兼容。
-    const target = sessionId ? { tabId, sessionId } : { tabId };
-    chrome.debugger.sendCommand(target, method, commandParams, (result) => {
-      const error = chrome.runtime.lastError;
-      if (error) {
-        reject(createDebuggerError(error.message));
-        return;
-      }
-      resolve(result as T);
-    });
-  });
-}
-
-function decodeBody(result: FetchBodyResult): string {
-  if (!result.body) {
-    return "";
-  }
-  if (!result.base64Encoded) {
-    return result.body;
-  }
-  const binary = atob(result.body);
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
-function encodeBase64(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary);
-}
-
-function rememberInitiator(tabId: number, event: NetworkRequestWillBeSentEvent): void {
-  const initiator = normalizeCdpInitiator(event.initiator);
-  if (!initiator) {
-    return;
-  }
-  const initiators = tabInitiators.get(tabId) ?? new Map<string, RequestInitiator>();
-  initiators.set(requestKey(event.request.method, event.request.url), initiator);
-  tabInitiators.set(tabId, initiators);
-}
-
-function rememberMockedRequest(tabId: number, method: string, url: string): void {
-  const mockedRequests = tabMockedRequests.get(tabId) ?? new Set<string>();
-  const key = requestKey(method, url);
-  mockedRequests.delete(key);
-  mockedRequests.add(key);
-  if (mockedRequests.size > 400) mockedRequests.delete(mockedRequests.values().next().value!);
-  tabMockedRequests.set(tabId, mockedRequests);
-}
-
-function normalizeCdpInitiator(initiator: RawCdpInitiator | undefined): RequestInitiator | null {
-  if (!initiator) {
-    return null;
-  }
-  return {
-    type: initiator.type ?? "unknown",
-    url: initiator.url ?? "",
-    lineNumber: toNullableNumber(initiator.lineNumber),
-    columnNumber: toNullableNumber(initiator.columnNumber),
-    stack: flattenStackFrames(initiator.stack)
-  };
-}
-
-function flattenStackFrames(stack: RawCdpInitiator["stack"] | undefined): InitiatorStackFrame[] {
-  if (!stack) {
-    return [];
-  }
-  return [
-    ...(stack.callFrames ?? []).map((frame) => ({
-      functionName: frame.functionName || "(anonymous)",
-      url: frame.url ?? "",
-      lineNumber: toNullableNumber(frame.lineNumber),
-      columnNumber: toNullableNumber(frame.columnNumber)
-    })),
-    ...flattenStackFrames(stack.parent)
-  ];
-}
-
-function requestKey(method: string, url: string): string {
-  return `${method.toUpperCase()} ${url}`;
-}
-
-function toNullableNumber(value: number | undefined): number | null {
-  return typeof value === "number" ? value : null;
-}
-
-function toMessageResponse(error: unknown): MessageResponse {
-  if (isCdpDisabledError(error)) {
-    return { ok: false, error: error.message, cdpDisabled: true };
-  }
-  if (isDebuggerUnavailableError(error)) {
-    return {
-      ok: false,
-      error: error.message,
-      debuggerUnavailable: true,
-      recoveryHint: debuggerRecoveryHint(error.message)
-    };
-  }
-
-  return {
-    ok: false,
-    error: error instanceof Error ? error.message : String(error)
-  };
-}
-
-function createDebuggerError(message: string | undefined): Error {
-  const error = new Error(message || "Debugger is unavailable.");
-  if (isDebuggerUnavailableMessage(error.message)) {
-    error.name = "DebuggerUnavailableError";
-  }
-  return error;
-}
-
-function isDebuggerUnavailableError(error: unknown): error is Error {
-  return error instanceof Error && error.name === "DebuggerUnavailableError";
-}
-
-function isDebuggerUnavailableMessage(message: string): boolean {
-  const normalized = message.toLowerCase();
-  return (
-    normalized.includes("another debugger") ||
-    normalized.includes("debugger is not attached") ||
-    normalized.includes("cannot access") ||
-    normalized.includes("user") ||
-    normalized.includes("canceled") ||
-    normalized.includes("cancelled")
-  );
-}
-
-function debuggerRecoveryHint(message: string): string {
-  const normalized = message.toLowerCase();
-  if (normalized.includes("another debugger")) {
-    return "请关闭其他正在调试该页面的工具或扩展，然后切回 DevTools 的「omem」面板重试。";
-  }
-
-  return "请在 chrome://extensions 重新加载「omem 助手」扩展，刷新被检查页面，重新打开 DevTools；Chrome 出现调试器访问提示时选择「允许」。";
 }
 
 async function detachAllDebuggers(): Promise<void> {

@@ -6,7 +6,7 @@
  * Env: OMEM_URL (e.g. http://127.0.0.1:4317), OMEM_TOKEN.
  */
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createMcpServer } from "./agents/mcp-server.ts";
+import { createMcpServer } from "./kernel/tools/mcp-server.ts";
 
 export async function runBridge(url = process.env.OMEM_URL ?? "http://127.0.0.1:4317", token = process.env.OMEM_TOKEN ?? "") {
   const headers = { "content-type": "application/json", authorization: `Bearer ${token}` };

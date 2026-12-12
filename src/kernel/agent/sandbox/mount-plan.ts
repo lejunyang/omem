@@ -1,0 +1,357 @@
+// Shared mount planning. Identity-specific permissions stay in the callers; this module composes
+// host-selected paths and serializes them with credential masks after all ordinary binds.
+import { existsSync, realpathSync, mkdirSync, lstatSync, opendirSync, readlinkSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Config } from "../../../core/config.ts";
+import type { OwnMountConfig } from "./own-sandbox.ts";
+import type { SandboxPlan, SandboxAccount, WorkspaceMounts } from "./sandbox.ts";
+import { commandMounts } from "../commands/command-mounts.ts";
+
+export const egressRelayPath = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "../egress/egress-relay.ts" : "../egress/egress-relay.js", import.meta.url));
+type Program = { file: string; prefix: string[] };
+
+/** Merge only already re-validated grants. Their scope/approval belongs to sandbox-grants.ts. */
+export function workspaceMountPlan(workspace?: Pick<WorkspaceMounts, "ro" | "rw">, grants?: { ro?: string[]; rw?: string[] }) {
+  return { ro: [...(workspace?.ro ?? []), ...(grants?.ro ?? [])], rw: [...(workspace?.rw ?? []), ...(grants?.rw ?? [])] };
+}
+
+export type RunDirectories = { runDir?: string; artifactDir?: string };
+
+/** Caller selects the directories; an executor never derives them from the command's environment/cwd. */
+export function runDirectoryMountPlan(dirs: RunDirectories, options: { artifactsFirst?: boolean; real?: (path: string) => string; createRun?: boolean } = {}) {
+  const rw: string[] = [], env: NodeJS.ProcessEnv = {};
+  const entries = options.artifactsFirst ? ["artifactDir", "runDir"] as const : ["runDir", "artifactDir"] as const;
+  for (const key of entries) {
+    const path = dirs[key];
+    if (!path) continue;
+    if (key === "runDir" && options.createRun) mkdirSync(path, { recursive: true, mode: 0o700 });
+    rw.push(options.real ? options.real(path) : path);
+    env[key === "runDir" ? "OMEM_RUN_DIR" : "OMEM_ARTIFACTS"] = path;
+  }
+  return { rw, env };
+}
+
+/** The executor keeps its own scratch inside the shared /tmp, so its temporary files stay private. */
+export const EXECUTOR_SCRATCH = "/tmp/.omem-executor-tmp";
+export const privateTmpEnv = (executor = false) => ({ TMPDIR: executor ? EXECUTOR_SCRATCH : "/tmp" });
+
+/** Gate first for owner launches. Member launches retain Node first and use wrapper bind mounts too. */
+export function commandPath(path: string | undefined, options: { gate?: string | null; nodeBin?: string }) {
+  if (options.nodeBin) return [options.nodeBin, ...(path ?? "").split(":").filter(p => p && p !== options.nodeBin)].join(":");
+  return options.gate ? options.gate + delimiter + (path ?? "") : path;
+}
+
+/** Combine login sources; executor masks only paths exposed by its explicit mounts, except hidden. */
+export function credentialMaskPlan(input: { login?: string[]; declared?: string[]; state?: string[]; hidden?: string[];
+  granted?: readonly string[]; roots?: string[]; unique?: boolean }) {
+  const paths = [...(input.login ?? []), ...(input.declared ?? []), ...(input.state ?? [])];
+  const candidates = input.unique ? [...new Set(paths)] : paths;
+  return [...(input.hidden ?? []), ...candidates.filter(path => !input.granted?.includes(path)
+    && (!input.roots || input.roots.some(root => under(path, root))))];
+}
+
+/** Owner login paths can be redirected by these existing variables; do not expand the env policy here. */
+export function environmentLoginPaths(env: NodeJS.ProcessEnv) {
+  const files = ["SSH_AUTH_SOCK", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "GOOGLE_APPLICATION_CREDENTIALS",
+    "CLOUDSDK_CONFIG", "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GNUPGHOME"]
+    .flatMap(key => env[key] || []);
+  if (env.KUBECONFIG) files.push(...env.KUBECONFIG.split(":").filter(Boolean));
+  return files.filter(p => p.startsWith("/") && !p.startsWith("/dev/"));
+}
+
+type Settings = Config["agents"]["ownSandbox"];
+export const under = (path: string, root: string) => path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
+
+// Resolve existing parents too: a directory added later must not turn an alias into a broad grant.
+export function canonical(path: string): string {
+  if (existsSync(path)) return realpathSync(path);
+  // A Windows drive path (a member's account folder on a Windows host) splits by its own rules; the sandbox's POSIX paths keep posix's.
+  const p = process.platform === "win32" && /^[A-Za-z]:[\\/]/.test(path) ? win32 : posix;
+  const parent = p.dirname(path);
+  return parent === path ? path : p.join(canonical(parent), p.basename(path));
+}
+
+export function normalizeSandbox(settings: Settings, home: string, data: string, real = canonical): Settings {
+  function paths(values: string[], writable: boolean) {
+    return [...new Set(values.map(value => {
+      const raw = value === "~" || value.startsWith("~/") ? posix.join(home, value.slice(1)) : value;
+      if (!posix.isAbsolute(raw) || /[\x00-\x1f]/.test(raw)) throw new Error("目录需要绝对路径或 ~/ 开头的路径");
+      const path = real(posix.resolve(raw));
+      if (path.length > 1024) throw new Error("规范化后的目录过长");
+      if ([real(home), real(data), "/tmp"].some(dir => under(dir, path)) ||
+          ["/proc", "/sys", "/dev"].some(dir => under(path, dir)) ||
+          (writable && (under(path, real(data)) || ["/usr", "/etc", "/var", "/run", "/opt", "/bin", "/lib", "/sbin", "/boot"].includes(path))))
+        throw new Error("不能配置这个沙箱目录：" + path);
+      return path;
+    }))];
+  }
+  return { ...settings, writable: paths(settings.writable, true), hidden: paths(settings.hidden, false),
+    ...(settings.loginPaths && { loginPaths: paths(settings.loginPaths, false) }) };
+}
+
+// Standard logins with an unambiguous CLI owner. Other commands can declare their state through a plugin.
+const sshLogin = [".ssh"];
+export const standardCommandLogins: ReadonlyMap<string, readonly string[]> = new Map([
+  ["ssh", sshLogin], ["scp", sshLogin], ["sftp", sshLogin],
+  ["gh", [".config/gh"]], ["glab", [".config/glab-cli"]],
+  ["aws", [".aws"]], ["az", [".azure"]], ["gcloud", [".config/gcloud"]], ["kubectl", [".kube"]],
+  ["docker", [".docker/config.json"]],
+  ["lark-cli", [".lark-cli", ".local/share/lark-cli"]],
+]);
+export const gitLoginPaths = [".ssh", ".gitconfig", ".config/git/config", ".git-credentials", ".config/git/credentials", ".netrc", ".config/gh"];
+export const defaultLoginPaths = [...new Set([
+  ...gitLoginPaths, ...[...standardCommandLogins.values()].flat(), ".gnupg", ".authinfo",
+  ".config/google-chrome", ".config/chromium", ".config/microsoft-edge", ".mozilla/firefox", ".config/mozilla/firefox",
+  ".terraform.d/credentials.tfrc.json", ".npmrc", ".pypirc",
+])].map(path => "~/" + path).concat(["/run/docker.sock", "/run/podman/podman.sock", "/run/systemd/private", "/run/dbus/system_bus_socket"]);
+
+/** The folder a program is installed in: the prefix holding its node_modules (or a pnpm store), else its own folder. */
+export function installRoot(file: string): string {
+  const parts = file.split("/");
+  const i = parts.findIndex((p) => p === "node_modules" || p === ".pnpm");
+  return i > 1 ? parts.slice(0, i).join("/") : dirname(file);
+}
+
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+/** The real path, also for a path that does not exist yet (its nearest existing parent is resolved). */
+function canonicalPath(p: string): string {
+  if (process.platform === "win32") return posix.normalize(p);
+  if (existsSync(p)) return realpathSync(p);
+  const parent = posix.dirname(p);
+  return parent === p ? p : posix.join(canonicalPath(parent), posix.basename(p));
+}
+
+/** omem's own install (the folder with its package.json), for the stdio MCP bridge and the `omem` shim. */
+export function omemInstallDir() {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 6; i++) {
+    if (existsSync(join(dir, "package.json"))) return dir;
+    dir = dirname(dir);
+  }
+  return resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+}
+
+/** Inputs are host-selected canonical paths. Extra hidden directories take precedence over every grant. */
+export function ownerMountPlan(box: OwnMountConfig, cwd: string, workspace?: WorkspaceMounts, artifacts?: string, program?: Program | null): WorkspaceMounts & { hide: string[]; masked?: string[]; work: WorkspaceMounts } {
+  const hide = [box.data, ...box.hidden, "/tmp"];
+  // Owner-approved grants (sandbox-grants.ts) ride alongside the settings' writable list; the bindable
+  // filters below drop anything hidden, and credential masks still land last in bwrapArgs.
+  const { ro, rw: workRw } = workspaceMountPlan({ ro: workspace?.ro ?? [], rw: box.writable }, { ro: box.grantRo, rw: box.grantRw });
+  // An arbitrary artifact path supplied to a launch is not a new write grant.
+  const dirs = { runDir: box.runDir, artifactDir: artifacts && canonical(artifacts) === box.artifactDir ? box.artifactDir : undefined };
+  workRw.push(...runDirectoryMountPlan(dirs).rw);
+  if (workspace) workRw.push(...workspace.rw);
+  if (!workspace || box.snapshot && under(cwd, box.snapshot)) {
+    const dest = box.readOnly && !(box.snapshot && under(cwd, box.snapshot)) ? ro : workRw;
+    if (cwd !== box.data) dest.push(cwd);
+  }
+  const state = [...box.state, ...(box.stateFiles ?? [])];
+  const rw = [...state, ...workRw];
+  const roots = [...ro, ...workRw].filter(path => ![box.data, box.home, "/tmp"].some(dir => under(dir, path)));
+  const protectedPaths = [...box.hidden, ...(box.masked ?? [])];
+  const visible = (path: string) => !protectedPaths.some(h => under(path, h));
+  const executable = program && canonical(program.file);
+  const runtime = [...box.runtime, ...(program && executable ? [program.file, executable, installRoot(executable), ...program.prefix.filter(isAbsolute)] : [])];
+  if (box.isolatedNetwork && runtime.some(path => [box.home, box.data, "/tmp"].some(dir => under(dir, path))))
+    throw new Error("后端运行目录过宽，不能挂入出网隔离沙箱");
+  ro.push(...(box.isolatedNetwork ? runtime.map(canonical) : runtime.filter(path => [box.data, "/tmp"].some(root => path !== root && under(path, root)) || rw.some(dir => under(path, dir)))));
+  // /tmp itself is private tmpfs, including when it is the working directory.
+  const bindable = (path: string) => path !== "/tmp" && visible(path);
+  const readOnly = ro.filter(bindable);
+  const writable = [...new Set(rw)].filter(p => bindable(p) && !readOnly.some(r => under(p, r)));
+  // What Git ignores in a read-only worktree (workspaces.ts ignoredDirs) is the one thing writable inside
+  // a read-only folder; never a folder holding HOME, the data folder or the whole root.
+  for (const p of workspace?.ignored ?? []) {
+    if (bindable(p) && p !== "/" && ![box.home, box.data].some(dir => under(dir, p)) && !writable.some(w => under(p, w))) writable.push(p);
+  }
+  const links = (workspace?.links ?? []).filter(link => visible(link.path) && visible(link.target));
+  const pointers = workspace?.pointers?.filter(pointer => visible(pointer.path));
+  const workRoots = roots.filter(path => bindable(path) && !state.some(dir => under(path, dir)));
+  const shared = (path: string) => workRoots.some(root => under(path, root)) && !state.some(dir => under(path, dir));
+  const sharedRo = [...readOnly.filter(shared), ...workRoots.filter(path => readOnly.some(root => under(path, root)))];
+  const work = { rw: writable.filter(shared), ro: [...new Set(sharedRo)], links, pointers,
+    runDirs: { runDir: dirs.runDir && writable.includes(dirs.runDir) ? dirs.runDir : undefined,
+      artifactDir: dirs.artifactDir && writable.includes(dirs.artifactDir) ? dirs.artifactDir : undefined } };
+  return { hide, masked: box.masked, ro: readOnly, rw: writable, work, pointers,
+    links: box.isolatedNetwork && homedir() !== box.home ? [...links, { path: homedir(), target: box.home }] : links };
+}
+
+/** A member uses his own writable account HOME; a borrowed account opens only its shared state. */
+export function accountMountPlan(resolved: Program, args: string[], runEnv: NodeJS.ProcessEnv, cwd: string, acct: SandboxAccount, workspace?: WorkspaceMounts) {
+  const hide = [...new Set([...acct.hide, homedir(), "/tmp"].filter((p) => isAbsolute(p) && existsSync(p)).map(real))];
+  const nodeBin = dirname(process.execPath);
+  const ro = new Set(acct.ro);
+  for (const p of [resolved.file, ...resolved.prefix.filter((a) => isAbsolute(a))]) {
+    ro.add(dirname(p));
+    ro.add(installRoot(real(p)));
+  }
+  ro.add(dirname(nodeBin));
+  ro.add(installRoot(real(process.execPath)));
+  ro.add(omemInstallDir());
+  const dependencies = join(omemInstallDir(), "node_modules");
+  if (acct.network && existsSync(dependencies)) ro.add(real(dependencies));
+  const absolute = [...ro].filter(p => isAbsolute(p));
+  const roList = acct.network ? [...new Set([...absolute, ...absolute.map(real)])] :
+    absolute.map(real).filter(p => hide.some(h => inside(p, h)));
+  const home = real(acct.home);
+  const { ro: workspaceRo, rw: work } = workspaceMountPlan(workspace ?? { ro: [], rw: [real(cwd)] });
+  const rw = acct.borrowed ? work.filter(p => !inside(home, p) && !inside(p, home)) : [home, ...(acct.network && home !== acct.home ? [acct.home] : []), ...work];
+  const privateDirs: string[] = [];
+  if (acct.borrowed) {
+    hide.push(home);
+    for (const rel of acct.borrowed.state) {
+      const path = resolve(home, rel);
+      if (!existsSync(path)) continue;
+      if (path === home || !inside(path, home) || realpathSync(path) !== path) throw new Error("出借状态目录越过账号目录或含符号链接");
+      rw.push(path);
+    }
+    for (const rel of acct.borrowed.dirs) {
+      const path = resolve(home, rel);
+      if (!inside(path, home)) throw new Error("出借运行目录越过账号目录");
+      if (path !== home && !rw.some(mount => inside(path, mount))) privateDirs.push(path);
+    }
+  }
+  // The run's scratch folder, where omem copies files it hands over during the run (message attachments,
+  // tools.ts runVisibleFile): omem's data folder is hidden here, so it is bound on its own.
+  // Keep the member's legacy artifacts-before-run ordering (and creation of scratch only).
+  rw.push(...runDirectoryMountPlan({ runDir: runEnv.OMEM_RUN_DIR, artifactDir: runEnv.OMEM_ARTIFACTS }, { artifactsFirst: true, real, createRun: true }).rw);
+  const plan: SandboxPlan = { privateTmp: workspace?.privateTmp, commandMounts: commandMounts(runEnv.OMEM_COMMAND_GATE, runEnv.PATH), masked: acct.masked, network: acct.network, hide, privateDirs, ro: [...roList, ...workspaceRo], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] };
+  return { plan, hide, nodeBin };
+}
+
+const depth = (p: string) => p.split("/").filter(Boolean).length;
+const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+
+/**
+ * Build the mount arguments and collect snapshot entries to pin at launch. Mounts go from the shallowest path to the deepest, so a
+ * folder inside a hidden one comes back on top of it and a hidden folder inside a read-only one
+ * (omem's data folder inside its checkout) stays hidden; at the same path writable wins. /tmp is
+ * always private.
+ */
+/** Where the private /tmp's folder also shows up in the sandbox, unless it lives under /tmp itself. */
+export function privateTmpAlias(privateTmp?: string) {
+  if (!privateTmp) return undefined;
+  const p = posix.normalize(privateTmp).replace(/\/+$/, "");
+  return p.startsWith("/") && !inside(p, "/tmp") ? p : undefined;
+}
+
+/** What `read` returns, or undefined when this user may not look (EACCES): such a path is out of a run's reach as well. */
+function unlessDenied<T>(read: () => T): T | undefined {
+  try { return read(); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EACCES") return undefined;
+    throw e;
+  }
+}
+
+export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
+  const pinned = new Set<string>();
+  const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
+  const ops = new Map<string, { path: string; kind: keyof typeof rank }>();
+  const add = (path: string, kind: keyof typeof rank) => {
+    const p = posix.normalize(path).replace(/\/+$/, "") || "/";
+    if (p === "/" || !p.startsWith("/")) return;
+    const old = ops.get(p);
+    if (!old || rank[kind] > rank[old.kind]) ops.set(p, { path: p, kind });
+  };
+  for (const p of plan.privateDirs ?? []) add(p, "dir");
+  for (const p of [...plan.hide, "/tmp"]) add(p, "tmpfs");
+  if (plan.overlay) add(plan.overlay.home, "overlay");
+  // External identity stores must also stay private to runs started before the first store exists.
+  if (!plan.network && !plan.minimalRoot && process.platform === "linux") {
+    const store = "/var/tmp/omem-home-" + process.getuid!();
+    if ([...plan.ro, ...plan.rw, ...(plan.pointers ?? []).map(p => p.source)].some(path => inside(path, store)))
+      throw new Error("不能挂载沙箱身份层的存储目录");
+    try {
+      mkdirSync(store, { recursive: true, mode: 0o700 });
+      const st = lstatSync(store);
+      add(st.isDirectory() && st.uid === process.getuid!() && !(st.mode & 0o077) ? store : "/var/tmp", "tmpfs");
+    } catch { add("/var/tmp", "tmpfs"); }
+  }
+  for (const p of plan.ro) add(p, "ro");
+  for (const p of plan.rw) add(p, "rw");
+  if (plan.workLayer) add(plan.workLayer, "layer");
+  // /proc/self/mountinfo names the folder behind the private /tmp. Codex-based backends (traex, codex)
+  // also mask their daemon folder at that name before running a command, so it has to exist there too.
+  const tmpAlias = privateTmpAlias(plan.privateTmp);
+  if (tmpAlias) add(tmpAlias, "rw");
+  // Project the existing names in a read-only parent. Newly created host logins stay
+  // outside the run, and no mountpoint has to be created in the real HOME.
+  // Real paths only: a login reached through a linked HOME would otherwise snapshot a parent whose
+  // entries resolve elsewhere, and the pinned mounts would (rightly) refuse to start.
+  const masked = [...new Set((plan.masked ?? []).map(canonicalPath))];
+  const credentials = masked.filter(path => !masked.some(parent => parent !== path && inside(path, parent)));
+  const snapshots = new Map<string, "ro" | "rw">();
+  const snapshotLinks: string[] = [];
+  for (const path of credentials) {
+    let parent = dirname(path);
+    while (!existsSync(parent)) parent = dirname(parent);
+    const mount = [...ops.values()].filter(op => inside(parent, op.path)).sort((a, b) => b.path.length - a.path.length)[0];
+    if (mount ? mount.kind !== "ro" && mount.kind !== "rw" : plan.network || plan.minimalRoot) continue;
+    if (parent === "/") throw new Error("根目录下的隐藏登录路径需要已存在的父目录");
+    snapshots.set(parent, mount?.kind === "rw" ? "rw" : "ro");
+  }
+  for (const [parent, access] of [...snapshots].sort(([a], [b]) => depth(a) - depth(b))) {
+    // A parent this user may not list (/run/podman is root's 0700 where podman runs as a system service)
+    // cannot be projected; the run is the same user, so it cannot list it either. A login inside it the
+    // user can still reach is masked on its own below; one it cannot reach needs no mask.
+    const dir = unlessDenied(() => opendirSync(parent));
+    if (!dir) continue;
+    ops.set(parent, { path: parent, kind: "tmpfs" });
+    try {
+      let count = 0;
+      for (let entry; (entry = dir.readSync());) {
+        if (++count > 4096) throw new Error("登录路径父目录条目过多，请指定专用的登录目录");
+        const path = join(parent, entry.name);
+        if (ops.has(path) || credentials.includes(path)) continue;
+        if (entry.isSymbolicLink()) snapshotLinks.push("--symlink", readlinkSync(path), path);
+        else { add(path, access); pinned.add(path); }
+      }
+    } finally { dir.closeSync(); }
+  }
+  const sorted = [...ops.values()].sort((a, b) => depth(a.path) - depth(b.path) || rank[a.kind] - rank[b.kind] || a.path.localeCompare(b.path));
+  const mounts = sorted.flatMap(({ kind, path }) => {
+    if (kind === "overlay") {
+      const layer = plan.overlay!;
+      return [...layer.sources.flatMap(src => ["--overlay-src", src]), "--overlay", layer.upper, layer.work, path];
+    }
+    if (kind === "layer") return ["--overlay-src", path, "--tmp-overlay", path];
+    if (kind === "dir") return ["--perms", "0700", "--dir", path];
+    if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];
+    if (kind === "tmpfs" && path === "/tmp" && plan.privateTmp) return ["--bind", plan.privateTmp, path];
+    if (kind === "tmpfs") return ["--tmpfs", path];
+    return [kind === "ro" ? "--ro-bind-try" : "--bind", path, path];
+  });
+  const links = (plan.links ?? []).flatMap(({ path, target }) => ["--symlink", target, path]);
+  const pointers = (plan.pointers ?? []).flatMap(p => ["--ro-bind", p.source, p.path]);
+  const binds = (plan.binds ?? []).flatMap(p => ["--bind", p.source, p.path]);
+  // Apply credential masks last, including inside writable caches or a mounted account HOME.
+  const configs = configFiles.filter(path => credentials.includes(path) && unlessDenied(() => statSync(path, { throwIfNoEntry: false }))?.isFile());
+  const masks = credentials.filter(path => !configs.includes(path)).flatMap(path => {
+    const stat = unlessDenied(() => statSync(path, { throwIfNoEntry: false }));
+    if (!stat) return [];
+    return stat.isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path];
+  });
+  const n = plan.network;
+  const ca = n?.bundle ? ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"]
+    .flatMap(key => ["--setenv", key, "/tmp/omem-ca.pem"]) : [];
+  const relay = n ? [process.execPath, egressRelayPath, String(n.callbackPort ?? 0)] : [];
+  // A read-only host root still exposes live filesystem sockets. Networked runs start with
+  // the runtime directories and explicit run mounts, leaving host service sockets outside.
+  const root = n || plan.minimalRoot ? ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].flatMap(p => ["--ro-bind-try", p, p]) : ["--ro-bind", "/", "/"];
+  const args = ["--die-with-parent", "--unshare-pid", "--unshare-user", ...root, "--proc", "/proc", "--dev", "/dev", ...mounts, ...pointers, ...binds, ...links, ...snapshotLinks, ...masks, ...(plan.commandMounts ?? []),
+    ...configs.flatMap((path, i) => ["--ro-bind-data", String(3 + i), path]),
+    ...[...snapshots].flatMap(([p, access]) => access === "ro" ? ["--remount-ro", p] : []),
+    ...(n ? ["--unshare-net", "--tmpfs", "/run", ...(n.secrets && existsSync(n.secrets) ? ["--tmpfs", n.secrets] : []), "--ro-bind", n.socket, "/tmp/omem-egress.sock", ...(n.bundle ? ["--ro-bind", n.bundle, "/tmp/omem-ca.pem"] : [])] : []),
+    ...ca, "--chdir", plan.cwd, "--", ...relay, plan.command, ...plan.args];
+  return { args, pinned, configs };
+}
+

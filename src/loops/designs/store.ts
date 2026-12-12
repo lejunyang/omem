@@ -1,14 +1,14 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { anchorHolder } from "../../sources/cite-anchors.ts";
+import { anchorHolder } from "../../context/sources/links/cite-anchors.ts";
 import {
   CODE_LINES_MAX, CONCERN_LEVELS, DECISION_FIELDS, DERIVED_FIELD, designBodySchema, EXPANDED_FIELDS, KIND_LABELS, emptyBody,
   type Concern, type ConcernLevel, type ConcernState, type Decision, type DesignBody, type DesignOrigin, type DesignStatus,
 } from "./types.ts";
 
 /**
- * Designs and their versions (docs/v2/coding-plan.md §6.1). The host keeps decision ids (D<n>) and
+ * Designs and their versions (docs/v2/loops/coding/coding-plan.md §6.1). The host keeps decision ids (D<n>) and
  * concern ids (C<n>) stable from version to version, checks each version by where the design comes
  * from (§2.1), and moves the status; what the decisions say is the designer's.
  */

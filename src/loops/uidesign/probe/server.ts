@@ -1,5 +1,5 @@
 /**
- * The host's headless page snapshot (docs/v2/ui-design.md §8.3): with nobody at a browser (a
+ * The host's headless page snapshot (docs/v2/loops/ui-design.md §8.3): with nobody at a browser (a
  * prototype's version, a review), omem opens a page itself through ai-auto-desktop's headless browser
  * (`aad mcp` → `browser_open`), sets the viewport, runs the page script (probe/collect.ts) over the
  * browser's debugging port and takes a screenshot. The host calls it directly; it is not an agent's
@@ -57,8 +57,8 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
   const bare = text.startsWith("/");
   const u = URL.parse(text, bare ? "http://preview.invalid" : undefined);
   if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password) throw new ProbeError("url", 400, `不是能打开的网页地址：${text.slice(0, 200)}`);
-  const { listPreviews, previewRoute, previewSpace } = await import("../../../agents/previews.ts");
-  const { canViewPreview, previewOrigin } = await import("../../../agents/preview-access.ts");
+  const { listPreviews, previewRoute, previewSpace } = await import("../../../kernel/preview/previews.ts");
+  const { canViewPreview, previewOrigin } = await import("../../../kernel/preview/preview-access.ts");
   const pv = PV.exec(u.pathname);
   const previewPort = app.config.preview?.port;
   const origin = previewOrigin(app);
@@ -76,7 +76,7 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
   }
   if (bare) throw new ProbeError("url", 400, "只给路径时要是预览的路径 /pv/<预览>/…");
   // A preview's own port (`preview.ports`): `/` is its main port, `/~<port>/…` another of its ports.
-  const { directRange, previewByDirectPort } = await import("../../../agents/previews.ts");
+  const { directRange, previewByDirectPort } = await import("../../../kernel/preview/previews.ts");
   const range = directRange(app);
   if (range && u.protocol === "http:" && portOf(u) >= range.from && portOf(u) <= range.to) {
     const id = previewByDirectPort(app, portOf(u));
@@ -156,7 +156,7 @@ async function cdpSession(wsUrl: string, signal: AbortSignal): Promise<Cdp> {
 
 /** aad's headless browser: `browser_open` on a temporary profile, then the page over its debugging port. */
 const aadBrowser: ProbeBrowser = async ({ url, viewport, expression, signal }) => {
-  const { AadMcp } = await import("../../../remote/aad.ts");
+  const { AadMcp } = await import("../../../adapters/remote/browser/aad.ts");
   // aad only opens a browser on a connection that may give input; nothing here sends any (no control_act).
   const mcp = await new AadMcp(["--allow-input"]).start();
   const stop = () => void mcp.close();
@@ -213,12 +213,12 @@ const aadBrowser: ProbeBrowser = async ({ url, viewport, expression, signal }) =
 // ---- the owner hears once that there is no snapshot -------------------------------------------------
 
 async function sayNoProbe(app: App) {
-  const { applyVerdicts } = await import("../../../core/health.ts");
+  const { applyVerdicts } = await import("../../../kernel/base/diagnostics/health.ts");
   // Opened once; it stays until a snapshot works again, without repeating.
   applyVerdicts(app, [{ kind: "page-probe", bad: true, title: ALERT_TITLE, body: `${NO_PROBE}。原型出版本时没有截图和页面检查，uidesign_probe 的 via=server 也用不了。` }], 1, { update: false });
 }
 async function sayProbeWorks(app: App) {
-  const { applyVerdicts, openAlerts } = await import("../../../core/health.ts");
+  const { applyVerdicts, openAlerts } = await import("../../../kernel/base/diagnostics/health.ts");
   if (openAlerts(app)["page-probe"]) applyVerdicts(app, [{ kind: "page-probe", bad: false, title: ALERT_TITLE, body: "" }], 1);
 }
 

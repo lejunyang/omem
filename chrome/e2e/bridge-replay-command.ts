@@ -4,8 +4,8 @@ import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 import { restartWorker } from "./watch-browser-commands.ts";
-import type { ActuatorStep, BrowserResult } from "../src/shared/bridge-protocol.ts";
-import type { BridgeState } from "../src/shared/bridge-messages.ts";
+import type { ActuatorStep, BrowserResult } from "../src/shared/bridge/bridge-protocol.ts";
+import type { BridgeState } from "../src/shared/bridge/bridge-messages.ts";
 
 export type ReplayScenario = "complete" | "expectation" | "missing" | "ambiguous" | "page_error" | "login" | "pending-allow" | "pending-deny" | "site" | "pause" | "stop" | "recovery" | "timeout";
 async function until(check: () => boolean | Promise<boolean>, ms = 20_000) {
@@ -99,7 +99,7 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
     }
     const output = await result(task.taskId);
     // 用宿主真正的结果归一化核对每个场景，避免假服务接受了扩展自己发明的字段。
-    const { normalizeReplayResult } = await import("../../src/remote/browser-replay.ts");
+    const { normalizeReplayResult } = await import("../../src/adapters/remote/browser/browser-replay.ts");
     const normalized = normalizeReplayResult(task, output);
     assert.equal(normalized.result?.skill, "order-save");
     if (["complete", "pending-allow", "pause"].includes(mode)) {

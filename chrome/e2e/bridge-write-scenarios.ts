@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import type { startBridgeFixture } from "./bridge-fixture.ts";
-import type { BrowserResult } from "../src/shared/bridge-protocol.ts";
+import type { BrowserResult } from "../src/shared/bridge/bridge-protocol.ts";
 
 /** 同一审批入口的不同页面发送路径都要验证失败语义，不能只验证 fetch。 */
 export async function bridgeWriteScenarios(ext: Page, page: Page, fixture: Awaited<ReturnType<typeof startBridgeFixture>>, tabId: number,

@@ -1,17 +1,17 @@
 import { afterEach, expect, it } from "vitest";
-import { answerAsk, getAsk, listAsks } from "../../src/agents/asks.ts";
-import { listEvolution } from "../../src/agents/evolution.ts";
-import { applyProposal, expireProposals, rejectProposal } from "../../src/agents/proposals.ts";
-import { findSkill, skillsOutsideScope, spaceSkillNames } from "../../src/agents/specs.ts";
+import { answerAsk, getAsk, listAsks } from "../../src/kernel/asks/asks.ts";
+import { listEvolution } from "../../src/loops/improve/evolution.ts";
+import { applyProposal, expireProposals, rejectProposal } from "../../src/kernel/proposals/proposals.ts";
+import { findSkill, skillsOutsideScope, spaceSkillNames } from "../../src/kernel/agent/prompt/specs.ts";
 import { findPersonalSkill, savePersonalSkill } from "../../src/context/skills/personal-skills.ts";
 import { proposeShare } from "../../src/context/skills/skill-share.ts";
 import { all, one, run } from "../../src/core/db.ts";
-import { setAssist } from "../../src/core/member-assist.ts";
+import { setAssist } from "../../src/kernel/identity/member-assist.ts";
 import { createSpace, getSpace } from "../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId, removeMember } from "../../src/core/users.ts";
-import { startServer } from "../../src/server/http.ts";
-import { pendingProfileProposals, pendingView } from "../../src/items/pending.ts";
-import { importText } from "../../src/sources/import.ts";
+import { startServer } from "../../src/app/http/server.ts";
+import { pendingProfileProposals, pendingView } from "../../src/context/items/pending.ts";
+import { importText } from "../../src/context/sources/import.ts";
 import { testApp } from "../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

@@ -1,11 +1,11 @@
 // Which spaces a tool call may read and write (docs/v2/restructure.md §4): shared by every module's tools.
-import { can } from "../../auth/permissions.ts";
-import type { Capability } from "../../auth/capabilities.ts";
+import { can } from "../identity/permissions.ts";
+import type { Capability } from "../identity/capabilities.ts";
 import { one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { overlayRepo } from "../../agents/worktree-index.ts";
+import { overlayRepo } from "../../loops/coding/branch/worktree-index.ts";
 import type { ToolContext } from "./context.ts";
 
 export function space(ctx: ToolContext, requested?: string | null) {

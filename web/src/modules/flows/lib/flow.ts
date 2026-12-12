@@ -12,7 +12,7 @@ export type FlowStage = {
   question: string | null; carrier: { kind: string; label: string; link?: string; runner?: { id: string; name: string } };
   /** What the stage follows. A plugin's object says its state in words and may carry a few fields. */
   object?: { title: string; status: string; link: string; statusLabel?: string; fields?: { label: string; value: string }[]; disabled?: boolean };
-  /** Rounds, model tier, timing and budget (docs/v2/studies.md): what the definition says, in words, and what has been used. */
+  /** Rounds, model tier, timing and budget (docs/v2/loops/studies.md): what the definition says, in words, and what has been used. */
   round?: number; waitUntil?: string | null; usedMinutes?: number; escalations?: number;
   budget?: { minutes?: number; trials?: number } | null; escalate?: { to: string; max: number } | null;
   actualAI?: { profile: string; model?: string; effort?: string } | null;
@@ -100,7 +100,7 @@ export type FlowDefinition = { id: string; name: string; description?: string; s
 /** A person a definition names, as the owner reads it before starting: `item-owner` is whoever the item belongs to. */
 export const personRef = (ref: string) => ref === "item-owner" ? "事项主人" : ref === "owner" ? "你" : ref;
 export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null; /** Gates of this flow the owner agreed to stop being asked at. */ grants?: { stage: string; grantedAt: string }[] };
-/** Something this item's chats and documents said after the flow began, as the follow-up run put it (docs/v2/flows.md). */
+/** Something this item's chats and documents said after the flow began, as the follow-up run put it (docs/v2/loops/flows.md). */
 export type FlowChange = {
   id: string; at: string; type: "scope" | "decision" | "deadline" | "blocker" | "info"; summary: string; detail: string | null;
   req: string | null; stages: string[]; refs: string[]; runId: string;
@@ -284,7 +284,7 @@ export function evidenceLink(ref: string) {
   if (item) return `#/work/${encodeURIComponent(item[1] ?? item[2])}`;
   return null;
 }
-/** A run: named with its prefix (any id), or a bare run id; an item likewise (src/items/changes.ts reads them the same way). */
+/** A run: named with its prefix (any id), or a bare run id; an item likewise (src/context/items/changes/changes.ts reads them the same way). */
 const RUN_REF = /^(?:(?:run|code-work):([\w-]+)|(r[0-9a-z]{15,30}))$/;
 const ITEM_REF = /^(?:item:([\w-]+)|(i[0-9a-z]{15,30}))$/;
 /** What such a link is, in a word (“方案 / 运行 / 事项”). */

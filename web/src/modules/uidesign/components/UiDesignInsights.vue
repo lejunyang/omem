@@ -3,10 +3,10 @@ import { computed, ref, watch } from "vue";
 import { get } from "../../../api";
 import { statsFigures, type UiDesignStats } from "../lib/uidesign";
 import { state } from "../../../store";
-import HelpText from "../../../components/HelpText.vue";
-import Skeleton from "../../../components/Skeleton.vue";
-import MetricRow from "../../../components/charts/MetricRow.vue";
-import ShareChart from "../../../components/charts/ShareChart.vue";
+import HelpText from "../../../ui/HelpText.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
+import MetricRow from "../../../ui/charts/MetricRow.vue";
+import ShareChart from "../../../ui/charts/ShareChart.vue";
 
 /**
  * 数据 → omem 自己 → 编码与流程 → 界面设计 (`GET /api/uidesign/stats`, src/loops/uidesign/stats.ts): for each

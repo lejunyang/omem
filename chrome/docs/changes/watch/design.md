@@ -89,4 +89,4 @@
 
 ## omem 对接
 
-`src/background/watch-omem.ts` 使用现有 Bearer 连接。它负责登记和对账、转换 ISO 8601 时间、解析列表的 `{ watches }`。检查状态 `ok`、`missing`、`invalid` 才上报。不变的内容只更新本地，每项相同状态的心跳 30 分钟至多一次；检查状态变化立即上报。完整 HTTP 约定见 [方案第五节](../../../../docs/v2/browser-extension.md#五观察页面上的一块)。
+`src/background/watch-omem.ts` 使用现有 Bearer 连接。它负责登记和对账、转换 ISO 8601 时间、解析列表的 `{ watches }`。检查状态 `ok`、`missing`、`invalid` 才上报。不变的内容只更新本地，每项相同状态的心跳 30 分钟至多一次；检查状态变化立即上报。完整 HTTP 约定见 [方案第五节](../../../../docs/v2/adapters/browser-extension.md#五观察页面上的一块)。

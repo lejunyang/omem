@@ -21,4 +21,4 @@ omem remote add|list|default|rm                      # 管理记下的远程地�
 
 `--space`、`--spaces`、`--read-only` 限定默认空间、可用空间和只读；`--session`、`--agent`、`--model`、`--effort` 登记到对方运行页上的会话和 Agent 信息。
 
-设计见仓库里的 docs/v2/remote-clients.md。
+设计见仓库里的 docs/v2/app/remote-clients.md。

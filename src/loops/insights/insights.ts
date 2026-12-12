@@ -6,11 +6,11 @@ import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
-import { runReadableSpaces } from "../../auth/permissions.ts";
-import { DECISION_SCENES } from "../../core/decision-scenes.ts";
+import { runReadableSpaces } from "../../kernel/identity/permissions.ts";
+import { DECISION_SCENES } from "../../kernel/asks/decision-scenes.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
-import { distillStats, KIND_LABELS } from "../../wiki/distill.ts";
-import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../../agents/reply-outcomes.ts";
+import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
+import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../chat/reply-outcomes.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import type { Breakdown, Metric, RecordRef, Section, Report } from "./types.ts";
 
@@ -672,7 +672,7 @@ function personName(app: App, key: string) {
   if (key.startsWith("user:")) return userName(app, key.slice(5));
   const at = key.indexOf(":");
   if (at <= 0) return key;
-  // Feishu people by the name (and email) seen there, whoever looks (docs/v2/reply-sweep.md).
+  // Feishu people by the name (and email) seen there, whoever looks (docs/v2/loops/reply-sweep.md).
   if (["lark", "bot", "name"].includes(key.slice(0, at))) { const a = askerOf(app, key); return a.kind === "owner" ? "你" : a.name; }
   return `${({ web: "网页", mcp: "外部 Agent" } as Record<string, string>)[key.slice(0, at)] ?? key.slice(0, at)}用户 …${key.slice(at + 1).slice(-4)}`;
 }

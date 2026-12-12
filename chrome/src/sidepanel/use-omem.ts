@@ -27,8 +27,8 @@ import {
   startLogin
 } from "../shared/omem-client";
 import { type DemoInfo, type DemoList, type DemoOrganize, normalizeDemo, normalizeDemoList } from "../shared/demo";
-import type { ImportRequest } from "../shared/recording";
-import type { WalkAnswer } from "../shared/walk";
+import type { ImportRequest } from "../shared/recording/recording";
+import type { WalkAnswer } from "../shared/pick/walk";
 
 export type ConnectionStatus = { state: "idle" } | { state: "checking" } | { state: "ok"; me: OmemMe } | { state: "error"; message: string; relogin: boolean };
 
@@ -300,7 +300,7 @@ export function useOmem() {
   }
 
   /**
-   * 「走查」（shared/walk.ts）：不带 probe 时问这一页按哪个空间、哪份规范查，带上页面快照（采集结果的 JSON 文本）时检查并存下。
+   * 「走查」（shared/pick/walk.ts）：不带 probe 时问这一页按哪个空间、哪份规范查，带上页面快照（采集结果的 JSON 文本）时检查并存下。
    * 快照最多 3 MB，经设备转发时也要传过去，所以等久一点。
    */
   async function walk(body: { url: string; space?: string; baseline?: string; probe?: string; width?: number }): Promise<WalkAnswer> {
@@ -367,7 +367,7 @@ export interface ProtoTarget {
   scene: string | null;
 }
 
-/** 「提给原型」发给 omem 的内容（shared/pick-proto.ts 整理，截图另转成 base64）。 */
+/** 「提给原型」发给 omem 的内容（shared/pick/pick-proto.ts 整理，截图另转成 base64）。 */
 export interface ProtoCommentRequest {
   body: string;
   pageUrl: string;

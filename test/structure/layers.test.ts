@@ -29,6 +29,9 @@ describe("分层与依赖方向", () => {
     expect(placeOf("src/context/wiki/pages/store.ts")).toEqual({ layer: "context", module: "wiki" });
     expect(placeOf("src/loops/coding/review/chain.ts")).toEqual({ layer: "loops", module: "coding" });
     expect(placeOf("src/adapters/channels/lark/cards.ts")).toEqual({ layer: "adapters", module: "channels/lark" });
+    expect(placeOf("src/adapters/remote/tools/browser.ts")).toEqual(placeOf("src/remote/browser-tools.ts"));
+    expect(placeOf("src/adapters/web-search/tools/search.ts")).toEqual(placeOf("src/web/service.ts"));
+    expect(placeOf("src/adapters/backends/doubao/cli/doubao.ts")).toEqual({ layer: "adapters", module: "backends/doubao" });
     expect(placeOf("src/app/cli.ts")).toEqual({ layer: "app", module: "app" });
     expect(placeOf("src/agents/code-loop.ts")).toEqual({ layer: "loops", module: "coding" });
     expect(placeOf("src/agents/codex-launch.ts")).toEqual({ layer: "kernel", module: "agent" });

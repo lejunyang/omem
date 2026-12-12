@@ -74,7 +74,7 @@ exclude = []
 kind = "other"
 family = "docling"
 
-# Members' own AI accounts (docs/v2/agent-accounts.md) start agents inside bubblewrap on Linux.
+# Members' own AI accounts (docs/v2/kernel/agent-accounts.md) start agents inside bubblewrap on Linux.
 # Declared only: `osdk pkg apply` (needs sudo) installs it; upgrades never run it. Without it the
 # feature stays hidden and members borrow the owner's backends.
 [sys.pkg]

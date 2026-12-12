@@ -13,14 +13,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const { App } = await import("../src/core/app.ts");
 const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-const { upsertSource } = await import("../src/sources/store.ts");
+const { upsertSource } = await import("../src/context/sources/store.ts");
 const { all, stmt } = await import("../src/core/db.ts");
-const { SQLiteTextIndex } = await import("../src/search/sqlite-text-index.ts");
-const { reindexTextBatch } = await import("../src/search/text-reindex.ts");
-const { queryTerms } = await import("../src/search/tokenize.ts");
+const { SQLiteTextIndex } = await import("../src/context/search/sqlite-text-index.ts");
+const { reindexTextBatch } = await import("../src/context/search/text-reindex.ts");
+const { queryTerms } = await import("../src/context/search/tokenize.ts");
 const { copyTextMainTables, withTextPostgres } = await import("./text-index-pg-experiment.ts");
 import type { App as AppType } from "../src/core/app.ts";
-import type { TextIndexBackend, TextKind, TextQuery, TextRecord } from "../src/search/text-index.ts";
+import type { TextIndexBackend, TextKind, TextQuery, TextRecord } from "../src/context/search/text-index.ts";
 
 const argv = process.argv.slice(2), opt = (key: string, fallback: string) => { const i = argv.indexOf(key); return i < 0 ? fallback : argv[i + 1]; };
 const [corpusPath, queriesPath] = argv;
@@ -55,8 +55,9 @@ let selected: TextIndexBackend = new SQLiteTextIndex(app.db), budget = 240;
 const experiment = globalThis as typeof globalThis & { textIndexExperimentQuery?: (_app: AppType, _stage: string, kind: TextKind, args: TextQuery) => unknown; textIndexExperimentBudget?: () => number };
 experiment.textIndexExperimentQuery = (_app, _stage, kind, args) => selected.query(kind, args);
 experiment.textIndexExperimentBudget = () => budget;
-const { search } = await import("../src/search/search.ts");
+const { search } = await import("../src/context/search/search.ts");
 if (hookedModules.size !== 2) throw new Error("评测全文适配没有加载，停止评测");
+if (rankExperiment && !rankExperiment.rankHooked) throw new Error("PostgreSQL 排序适配没有加载，停止评测");
 const uriOf = new Map(all<{ id: string; uri: string }>(app.db, "select id,uri from sources").map(r => [r.id, r.uri]));
 const dcg = (grades: number[]) => grades.reduce((sum, grade, i) => sum + (2 ** grade - 1) / Math.log2(i + 2), 0);
 async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
@@ -92,7 +93,7 @@ try {
   result.sqlite = [await evaluate("raw", 240), await evaluate("fusion", 240)];
   console.error("SQLite raw/fusion complete");
   if (sweep && argv.includes("--vector")) {
-    const { embedPending, embeddingHealth } = await import("../src/search/embeddings.ts");
+    const { embedPending, embeddingHealth } = await import("../src/context/search/vectors/embeddings.ts");
     app.config.embeddings = { ...app.config.embeddings, provider: "local", model: opt("--model", "Xenova/bge-small-zh-v1.5"), family: "bge-zh", batch: 16, memArena: false };
     const started = performance.now(); let embedded = 0, stopReason: string | null = null;
     for (;;) {
@@ -125,7 +126,7 @@ try {
     result.postgresVersion = (await pg.psql("show server_version", true)).stdout.trim();
     selected = index;
     if (rankExperiment) {
-      const { postgresOrQuery, PostgresTextIndex } = await import("../src/search/postgres-text-index.ts");
+      const { postgresOrQuery, PostgresTextIndex } = await import("../src/context/search/postgres/postgres-text-index.ts");
       const candidateSets = () => queries.map(q=> {
         const ids = all<{id:number}>(db,"select id from chunks_text where document @@ to_tsquery('simple', ?) order by id",postgresOrQuery(queryTerms(q.text))).map(r=>r.id);
         return {id:q.id,count:ids.length,sha256:createHash("sha256").update(JSON.stringify(ids)).digest("hex")};
@@ -204,7 +205,7 @@ try {
 } finally {
   rankExperiment?.closeRankHooks();
   hooks.deregister(); delete experiment.textIndexExperimentQuery; delete experiment.textIndexExperimentBudget;
-  const { closeReadProcess } = await import("../src/search/read-process.ts");
+  const { closeReadProcess } = await import("../src/context/search/read-process.ts");
   closeReadProcess(app);
   app.db.close();
 }

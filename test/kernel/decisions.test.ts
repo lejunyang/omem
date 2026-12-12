@@ -1,13 +1,13 @@
 import { afterEach, expect, it } from "vitest";
-import { createAsk, getAsk } from "../../src/agents/asks.ts";
-import { saveRole } from "../../src/auth/permissions.ts";
+import { createAsk, getAsk } from "../../src/kernel/asks/asks.ts";
+import { saveRole } from "../../src/kernel/identity/permissions.ts";
 import { all, run } from "../../src/core/db.ts";
-import { serviceAccount } from "../../src/core/federation.ts";
+import { serviceAccount } from "../../src/kernel/peers/federation.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId, removeMember, updateUser } from "../../src/core/users.ts";
 import { decisionMakers } from "../../src/kernel/identity/decisions.ts";
 import { askEventFor } from "../../src/kernel/asks/recipients.ts";
-import { startServer } from "../../src/server/http.ts";
+import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

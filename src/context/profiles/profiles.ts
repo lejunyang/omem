@@ -2,11 +2,11 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { listMemories } from "../memory/store.ts";
-import { isBuiltinRole, roleHistory, roleOverrideText, roleSourceText, roleState } from "../../agents/builtin-roles.ts";
-import { skillTally, skillDisplayTally } from "../../agents/replay-skills.ts";
-import { loadRole } from "../../agents/runner.ts";
-import { feedbackStats } from "../../channels/lark-feedback.ts";
-import { agentSpecHistory, listSkills, readAgentSpec, readSkill } from "../../agents/specs.ts";
+import { isBuiltinRole, roleHistory, roleOverrideText, roleSourceText, roleState } from "../../kernel/agent/prompt/builtin-roles.ts";
+import { skillTally, skillDisplayTally } from "../../loops/improve/replay-skills.ts";
+import { loadRole } from "../../kernel/agent/run/runner.ts";
+import { feedbackStats } from "../../adapters/channels/lark/cards/lark-feedback.ts";
+import { agentSpecHistory, listSkills, readAgentSpec, readSkill } from "../../kernel/agent/prompt/specs.ts";
 
 /** The library has one private copy. Managing a profile's summary grants no access to its text or learning history. */
 export function canReadProfileDetails(userId: string) {
