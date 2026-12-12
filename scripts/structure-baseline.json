@@ -50,7 +50,6 @@
     "src/channels/lark-knowledge.ts": 1096,
     "src/channels/lark-meetings.ts": 1416,
     "src/channels/lark-personal.ts": 871,
-    "src/core/db.ts": 3878,
     "src/core/peer-exec.ts": 896,
     "src/core/sql-dialect/index.ts": 1026,
     "src/evals/run.ts": 811,

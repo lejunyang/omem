@@ -1,0 +1,614 @@
+export const v1To25: readonly string[] = [
+  `
+  create table spaces (
+    id text primary key,
+    name text not null,
+    kind text not null default 'topic',      -- personal | project | repo | learning | topic（界面显示“通用”）
+    description text not null default '',
+    root_path text,                           -- repo spaces: working tree on disk
+    settings text not null default '{}',
+    created_at text not null,
+    updated_at text not null
+  );
+
+  create table sources (
+    id text primary key,
+    space_id text not null references spaces(id),
+    kind text not null,                       -- doc | code | chat | note | web | image | conversation
+    uri text not null,                        -- stable identity: relative path, url, chat id
+    title text not null,
+    mime text,
+    hash text not null,
+    text text not null,
+    meta text not null default '{}',
+    captured_at text not null,
+    updated_at text not null,
+    deleted_at text,
+    unique(space_id, uri)
+  );
+  create index sources_space on sources(space_id, kind, updated_at);
+
+  create table chunks (
+    id integer primary key,
+    source_id text not null references sources(id) on delete cascade,
+    space_id text not null,
+    ord integer not null,
+    kind text not null,                       -- section | symbol | window | message | file
+    title text not null default '',
+    path text not null default '',            -- heading path or qualified symbol
+    line_start integer not null,
+    line_end integer not null,
+    text text not null,
+    embedding blob
+  );
+  create index chunks_source on chunks(source_id, ord);
+  create virtual table chunks_fts using fts5(title, body, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 2");
+
+  create table symbols (
+    id integer primary key,
+    source_id text not null references sources(id) on delete cascade,
+    space_id text not null,
+    name text not null,
+    qname text not null,
+    kind text not null,
+    line_start integer not null,
+    line_end integer not null,
+    signature text,
+    exported integer not null default 0
+  );
+  create index symbols_name on symbols(space_id, name);
+  create table code_refs (
+    source_id text not null references sources(id) on delete cascade,
+    space_id text not null,
+    from_qname text not null,
+    to_name text not null,
+    kind text not null,                       -- import | call
+    line integer not null
+  );
+  create index code_refs_to on code_refs(space_id, to_name);
+
+  create table pages (
+    id text primary key,                      -- space/slug
+    space_id text not null,
+    slug text not null,
+    title text not null,
+    summary text not null default '',
+    kind text not null default 'page',
+    body text not null,
+    hash text not null,
+    updated_at text not null
+  );
+  create virtual table pages_fts using fts5(title, body, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 2");
+  create table page_rowids (rowid integer primary key, page_id text unique not null);
+  create table page_links (from_id text not null, to_id text not null, primary key(from_id, to_id));
+  create table page_cites (page_id text not null, source_id text not null, line_start integer, line_end integer, hash text);
+  create index page_cites_source on page_cites(source_id);
+
+  create table memories (
+    id text primary key,
+    space_id text not null,
+    kind text not null,                       -- fact | agreement | preference | experience | person | decision
+    subject text not null default '',
+    content text not null,
+    status text not null default 'active',    -- active | superseded | retracted
+    valid_from text,
+    valid_to text,
+    superseded_by text,
+    supersedes text,
+    source_refs text not null default '[]',
+    created_by text not null default 'agent', -- agent | user
+    created_at text not null,
+    updated_at text not null
+  );
+  create index memories_space on memories(space_id, status);
+  create virtual table memories_fts using fts5(subject, content, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 2");
+  create table memory_rowids (rowid integer primary key, memory_id text unique not null);
+
+  create table items (
+    id text primary key,
+    space_id text not null,
+    kind text not null,                       -- todo | waiting | reminder | watch | decision
+    title text not null,
+    detail text not null default '',
+    status text not null default 'open',      -- open | waiting | snoozed | done | cancelled
+    priority integer not null default 2,
+    due_at text,
+    remind_at text,
+    waiting_on text,
+    watch text,                               -- watch items: json {sources:[..], spaces:[..], query}
+    source_refs text not null default '[]',
+    created_at text not null,
+    updated_at text not null,
+    closed_at text
+  );
+  create index items_open on items(status, remind_at);
+  create table item_events (
+    id integer primary key,
+    item_id text not null references items(id) on delete cascade,
+    at text not null,
+    kind text not null,                       -- created | updated | note | status | reminded
+    text text not null,
+    source_refs text not null default '[]',
+    actor text not null default 'agent'
+  );
+
+  create table conversations (
+    id text primary key,
+    space_id text not null,
+    channel text not null default 'web',
+    title text not null default '',
+    external_id text,
+    created_at text not null,
+    updated_at text not null
+  );
+  create table messages (
+    id text primary key,
+    conversation_id text not null references conversations(id) on delete cascade,
+    role text not null,                       -- user | assistant
+    text text not null,
+    run_id text,
+    meta text not null default '{}',
+    created_at text not null
+  );
+  create index messages_conv on messages(conversation_id, created_at);
+
+  create table runs (
+    id text primary key,
+    kind text not null,
+    space_id text,
+    status text not null default 'queued',    -- queued | running | done | failed | cancelled
+    title text not null default '',
+    input text not null default '{}',
+    output text not null default '{}',
+    profile_id text,
+    parent_id text,
+    error text,
+    created_at text not null,
+    started_at text,
+    finished_at text
+  );
+  create index runs_status on runs(status, created_at);
+  create table run_events (
+    run_id text not null references runs(id) on delete cascade,
+    seq integer not null,
+    at text not null,
+    type text not null,                       -- text | tool | status | change | error
+    data text not null,
+    primary key(run_id, seq)
+  );
+
+  create table schedules (
+    id text primary key,
+    kind text not null,                       -- heartbeat | dream | lark-poll | wiki-lint
+    cron text not null,
+    space_id text,
+    config text not null default '{}',
+    enabled integer not null default 0,
+    last_run_at text
+  );
+
+  create table cards (
+    id text primary key,
+    space_id text not null,
+    front text not null,
+    back text not null,
+    source_refs text not null default '[]',
+    state text not null,                      -- serialized FSRS card
+    due_at text not null,
+    created_at text not null,
+    suspended integer not null default 0
+  );
+  create index cards_due on cards(space_id, suspended, due_at);
+  create table card_reviews (card_id text not null, at text not null, rating integer not null);
+
+  create table kv (key text primary key, value text not null);
+
+  create table notifications (
+    id text primary key,
+    at text not null,
+    title text not null,
+    body text not null default '',
+    link text,
+    read_at text
+  );
+  `,
+  // Cross-file call resolution: qualifier of `ns.fn()` calls, import bindings,
+  // and the resolved target symbol when the import chain can be followed.
+  `
+  alter table code_refs add column qualifier text;
+  alter table code_refs add column bindings text;
+  alter table code_refs add column to_source_id text;
+  alter table code_refs add column to_qname text;
+  create index code_refs_target on code_refs(to_source_id, to_qname);
+  create index code_refs_from on code_refs(source_id, from_qname);
+  -- force code files to be re-parsed on the next sync so refs get bindings
+  update sources set hash = '' where kind = 'code';
+  `,
+  // Conversations become threads: a channel key (chat, topic, thread), a live or
+  // resumable agent session, a rolling summary for cold starts, per-chat settings.
+  // Runs get a lane (one at a time per thread) and a not-before time (burst merge).
+  `
+  alter table conversations add column status text not null default 'active';
+  alter table conversations add column parent_id text;
+  alter table conversations add column summary text not null default '';
+  alter table conversations add column summary_at text;
+  alter table conversations add column settings text not null default '{}';
+  alter table conversations add column agent_profile text;
+  alter table conversations add column agent_session text;
+  alter table conversations add column agent_cwd text;
+  alter table conversations add column agent_turns integer not null default 0;
+  create index conversations_key on conversations(channel, external_id, status);
+  create table chat_settings (
+    channel text not null,
+    chat_id text not null,
+    settings text not null default '{}',
+    primary key(channel, chat_id)
+  );
+  alter table runs add column lane text;
+  alter table runs add column not_before text;
+  create index runs_lane on runs(lane, status);
+  `,
+  // Room for more than one person: users, their channel identities, space
+  // membership and per-user API tokens. Everything existing belongs to "owner".
+  `
+  create table users (
+    id text primary key,
+    name text not null,
+    role text not null default 'member',      -- owner | member
+    settings text not null default '{}',
+    created_at text not null,
+    disabled_at text
+  );
+  insert into users(id, name, role, created_at) values ('owner', '本人', 'owner', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+  create table identities (
+    channel text not null,                    -- lark | telegram | onebot | web …
+    external_id text not null,                -- open_id, Telegram user id, QQ number…
+    user_id text not null references users(id),
+    created_at text not null,
+    primary key(channel, external_id)
+  );
+  create table space_members (
+    space_id text not null,
+    user_id text not null,
+    role text not null default 'reader',      -- reader | editor | owner
+    primary key(space_id, user_id)
+  );
+  create table api_tokens (
+    token_hash text primary key,
+    user_id text not null,
+    label text not null default '',
+    created_at text not null,
+    last_used_at text
+  );
+  alter table spaces add column owner_id text not null default 'owner';
+  alter table conversations add column user_id text not null default 'owner';
+  alter table items add column user_id text not null default 'owner';
+  alter table memories add column user_id text;
+  alter table cards add column user_id text not null default 'owner';
+  alter table card_reviews add column user_id text not null default 'owner';
+  alter table runs add column user_id text;
+  alter table notifications add column user_id text not null default 'owner';
+  create index items_user on items(user_id, status);
+  create index conversations_user on conversations(user_id, updated_at);
+  create index cards_user on cards(user_id, suspended, due_at);
+  `,
+  // Learning goals: what someone is learning, how many new cards a day, when to remind.
+  `
+  create table learn_goals (
+    id text primary key,
+    user_id text not null default 'owner',
+    space_id text not null,
+    title text not null,
+    detail text not null default '',
+    daily_new integer not null default 10,
+    remind_at text not null default '20:30',     -- local HH:MM
+    status text not null default 'active',       -- active | paused | done
+    created_at text not null,
+    updated_at text not null,
+    last_fed_at text,
+    last_reminded_at text
+  );
+  alter table cards add column goal_id text;
+  `,
+  // Feishu: interactive cards the bot sent and who may act on them; per-chat
+  // capture cursors for the owner's messages; messages already handed to a handler.
+  `
+  create table card_interactions (
+    id text primary key,
+    channel text not null default 'lark',
+    message_id text,
+    chat_id text,
+    conversation_id text,
+    run_id text,
+    purpose text not null,                    -- agent | draft
+    allowed text not null default '[]',       -- open_ids allowed to act; [] = anyone in the chat
+    payload text not null default '{}',
+    status text not null default 'open',      -- open | done | expired
+    created_at text not null,
+    handled_at text,
+    handled_by text
+  );
+  create index card_interactions_msg on card_interactions(message_id);
+  create table lark_cursors (
+    chat_id text primary key,
+    name text not null default '',
+    chat_mode text not null default '',
+    last_time integer not null default 0,
+    last_ids text not null default '[]',
+    updated_at text
+  );
+  create table handled_messages (
+    channel text not null,
+    message_id text not null,
+    rule text not null default '',
+    run_id text,
+    at text not null,
+    primary key(channel, message_id)
+  );
+  `,
+  // Background runs that found nothing (heartbeat/dream/ingest "QUIET") are hidden
+  // from the run list by default; failures and runs that produced output still show.
+  `
+  alter table runs add column quiet integer not null default 0;
+  create index runs_quiet on runs(quiet, created_at);
+  `,
+  // Which backend/model/effort produced a memory, for evaluating model quality.
+  `
+  alter table memories add column agent_profile text;
+  alter table memories add column model text;
+  alter table memories add column effort text;
+  alter table memories add column run_id text;
+  `,
+  // Memory quality: write-time rejections, review verdicts, shadow (comparison) runs,
+  // and procedural memories scoped to one agent spec.
+  `
+  alter table memories add column reviewed_at text;
+  alter table memories add column review_verdict text;   -- keep | rewrite | retract
+  alter table memories add column review_note text;
+  alter table memories add column reviewed_by text;
+  alter table memories add column agent text;            -- agent spec name: only that spec (and the owner) sees it
+  alter table memories add column tags text not null default '[]';
+  update memories set reviewed_at = updated_at, review_verdict = 'keep', reviewed_by = 'legacy' where created_by = 'user';
+  create index memories_review on memories(reviewed_at, status);
+  create table memory_rejections (
+    id text primary key,
+    space_id text not null,
+    tool text not null,
+    kind text not null,
+    content text not null,
+    codes text not null default '[]',
+    run_id text,
+    agent_profile text,
+    model text,
+    effort text,
+    shadow integer not null default 0,
+    at text not null
+  );
+  create index memory_rejections_at on memory_rejections(at);
+  create table shadow_writes (
+    id text primary key,
+    run_id text not null,
+    parent_run_id text,
+    space_id text,
+    tool text not null,
+    args text not null default '{}',
+    agent_profile text,
+    model text,
+    effort text,
+    verdict text,
+    verdict_note text,
+    at text not null
+  );
+  create index shadow_writes_run on shadow_writes(parent_run_id, run_id);
+  alter table lark_cursors add column kind text not null default '';     -- p2p | bot | own-bot | group | topic | thread
+  alter table lark_cursors add column muted integer not null default 0;
+  alter table lark_cursors add column involved integer not null default 0;  -- the owner spoke or was @-mentioned here
+  `,
+  // Feishu messages kept structured next to the chat source text: replies/quotes, images and
+  // reactions render as a chat, and history can be backfilled into monthly archive sources.
+  `
+  create table lark_messages (
+    message_id text primary key,
+    chat_id text not null,
+    thread_id text,
+    parent_id text,
+    sender_id text,
+    sender_name text not null default '',
+    sender_kind text not null default 'user',   -- user | app | owner | system
+    msg_type text not null default 'text',
+    content text not null default '',
+    create_ms integer not null,
+    source_id text,                             -- chat source this message is a line of (null: only fetched as quoted context)
+    line integer,
+    archive text,                               -- YYYY-MM for backfilled history, null for live capture
+    resources text not null default '{}',       -- resource key -> { sourceId?, file?, name?, type }
+    reactions text not null default '[]'
+  );
+  create index lark_messages_chat on lark_messages(chat_id, create_ms);
+  create index lark_messages_source on lark_messages(source_id, line);
+  alter table lark_cursors add column oldest_ms integer;          -- earliest time already captured (live or backfilled)
+  alter table lark_cursors add column backfill_to_ms integer;     -- backfill history down to this time
+  alter table lark_cursors add column backfill_ingest integer not null default 0;
+  `,
+  // Spaces that belong together (a repo and the service it calls, a project and its repos):
+  // runs scoped to one space also read the related ones, and searches include them by default.
+  `
+  create table space_relations (
+    space_a text not null,                      -- the smaller id of the pair
+    space_b text not null,
+    note text not null default '',              -- how they relate, in a sentence
+    origin text not null default 'owner',       -- owner | agent
+    status text not null default 'active',      -- active | rejected (the owner removed it; agents do not add it again)
+    evidence text not null default '',          -- what an agent saw (shared citations, dependencies)
+    created_at text not null,
+    updated_at text not null,
+    primary key (space_a, space_b)
+  );
+  `,
+  // People seen in Feishu: open_ids differ per app (lark-cli vs the bot), so a person is matched by email,
+  // and the bot @-mentions by the tenant-wide user_id. Mentions of a message keep lark-cli's ids.
+  `
+  create table lark_people (
+    email text,
+    name text not null default '',
+    cli_open_id text unique,
+    bot_open_id text unique,
+    user_id text,
+    updated_at text not null
+  );
+  create unique index lark_people_email on lark_people(email) where email is not null;
+  create index lark_people_user on lark_people(user_id);
+  create index lark_people_name on lark_people(name);
+  alter table lark_messages add column mentions text not null default '[]';   -- [{ id (lark-cli open_id), name }]
+  `,
+  // Notification evidence is a snapshot, independent of the item's accumulated evidence.
+  `
+  alter table notifications add column context text not null default '{}';
+  create table item_repairs (
+    id text primary key, at text not null, user_id text not null, run_id text,
+    reason text not null, snapshot text not null
+  );
+  create table item_update_proposals (
+    id text primary key, item_id text not null references items(id), user_id text not null,
+    from_space text not null, run_id text, note text not null, source_refs text not null,
+    status text not null default 'pending', created_at text not null, applied_at text, resolution text, resolved_by text, resolved_run_id text
+  );
+  `,
+  // Feishu topic keys keep the thread id as Feishu sends it (omt_…). Work topics opened by omem
+  // used to drop the prefix, so the owner's replies in the topic became a second conversation:
+  // normalise the keys, then fold each later duplicate into the earliest conversation of the topic.
+  `
+  update conversations set external_id = substr(external_id, 1, instr(external_id, '#')) || 'omt_' || substr(external_id, instr(external_id, '#') + 1)
+    where channel = 'lark' and instr(external_id, '#') > 0 and substr(external_id, instr(external_id, '#') + 1, 4) != 'omt_';
+  create temp table topic_dupes as
+    select c.id as dupe, (select k.id from conversations k where k.channel = 'lark' and k.external_id = c.external_id and k.status = 'active' order by k.created_at limit 1) as keep
+    from conversations c
+    where c.channel = 'lark' and c.status = 'active' and instr(c.external_id, '#') > 0
+      and exists (select 1 from conversations o where o.channel = 'lark' and o.external_id = c.external_id and o.status = 'active' and o.created_at < c.created_at);
+  update messages set conversation_id = (select keep from topic_dupes where dupe = messages.conversation_id) where conversation_id in (select dupe from topic_dupes);
+  update conversations set status = 'archived', settings = json_set(coalesce(settings, '{}'), '$.mergedInto', (select keep from topic_dupes where dupe = conversations.id)) where id in (select dupe from topic_dupes);
+  drop table topic_dupes;
+  `,
+  // Turns asked in a merged duplicate belong to the conversation it was merged into.
+  `
+  update runs set input = json_set(input, '$.conversationId', (select json_extract(c.settings, '$.mergedInto') from conversations c where c.id = json_extract(runs.input, '$.conversationId')))
+    where json_extract(input, '$.conversationId') in (select id from conversations where json_extract(settings, '$.mergedInto') is not null);
+  update runs set lane = (select json_extract(c.settings, '$.mergedInto') from conversations c where c.id = runs.lane)
+    where lane in (select id from conversations where json_extract(settings, '$.mergedInto') is not null) and status not in ('queued', 'running');
+  `,
+  // Recall accounting: every time a memory is returned by recall, and whether the run used it.
+  // Lets the owner see which memories are effective vs never recalled.
+  `
+  create table memory_recalls (
+    id integer primary key autoincrement,
+    memory_id text not null,
+    run_id text,
+    agent_profile text,
+    agent_spec text,
+    used integer not null default 0,
+    at text not null
+  );
+  create index memory_recalls_mem on memory_recalls(memory_id, at);
+  `,
+  // Data fixes: a run that used a memory marked every earlier recall of it as used too, so
+  // recompute "used" per run; agent runs stored their whole narration a second time (fullText).
+  `
+  update memory_recalls set used = case when run_id is not null and (
+      exists (select 1 from runs r where r.id = memory_recalls.run_id and instr(coalesce(r.output, ''), memory_recalls.memory_id) > 0)
+      or exists (select 1 from messages m where m.run_id = memory_recalls.run_id and instr(m.text, memory_recalls.memory_id) > 0)
+      or exists (select 1 from run_events e where e.run_id = memory_recalls.run_id and e.type in ('tool-write', 'text') and instr(e.data, memory_recalls.memory_id) > 0)
+    ) then 1 else 0 end;
+  update runs set output = json_remove(output, '$.fullText') where kind = 'agent' and json_type(output, '$.fullText') is not null;
+  `,
+  // Changes a profile review proposes for an agent spec or built-in role (prompt, skill,
+  // settings); the owner applies or rejects them. Memories are written directly (checked and reviewed).
+  `
+  create table profile_proposals (
+    id text primary key,
+    target text not null,
+    kind text not null,
+    title text not null,
+    body text not null,
+    reason text not null default '',
+    status text not null default 'pending',
+    run_id text,
+    created_at text not null,
+    resolved_at text,
+    resolved_by text
+  );
+  create index profile_proposals_target on profile_proposals(target, status);
+  `,
+  // The digest step of multi-agent work is gone (the main assistant coordinates instead).
+  `
+  update runs set status = 'cancelled', finished_at = coalesce(finished_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) where kind = 'agent-followup' and status in ('queued', 'running');
+  `,
+  // Rules (docs/v2/rules.md): when an event matches, run the actions; each firing is logged and
+  // each event handled once per rule.
+  `
+  create table rules (
+    id text primary key,
+    name text not null,
+    description text not null,
+    enabled integer not null default 0,
+    trigger text not null,
+    conditions text,
+    judge text not null default 'code',
+    actions text not null,
+    created_by text not null default 'user',
+    created_at text not null,
+    updated_at text not null,
+    hits integer not null default 0,
+    last_fired_at text
+  );
+  create table rule_firings (
+    id integer primary key autoincrement,
+    rule_id text not null,
+    event_key text not null,
+    at text not null,
+    summary text not null default '',
+    judged_by text not null,
+    reason text not null default '',
+    results text not null default '[]'
+  );
+  create index rule_firings_rule on rule_firings(rule_id, at);
+  create table rule_handled (rule_id text not null, key text not null, at text not null, primary key (rule_id, key));
+  `,
+  `alter table lark_messages add column raw_content text;
+   create index lark_messages_chat_cursor on lark_messages(chat_id,create_ms,message_id);`,
+  // Background runs that said a sentence before QUIET were not recognized as quiet (jobs.ts isQuiet).
+  `update runs set quiet = 1
+    where quiet = 0 and status = 'done' and kind in ('heartbeat','wiki-lint','curate','memory-review','dream','profile-review')
+      and upper(rtrim(trim(coalesce(case when json_valid(output) then json_extract(output, '$.summary') end, '')), '。.!！*\`_ ' || char(10) || char(13))) like '%QUIET';`,
+  // Memory vectors for passive recall (the same model as chunks; cleared when it changes).
+  `alter table memories add column embedding blob;
+   alter table memory_recalls add column via text not null default 'recall';`,
+  // Questions, suggested next steps and approvals put to the owner (agents/asks.ts).
+  `create table asks (
+    id text primary key,
+    run_id text,
+    conversation_id text,
+    user_id text not null default 'owner',
+    kind text not null,
+    question text not null default '',
+    options text not null default '[]',
+    allow_text integer not null default 1,
+    tool text,
+    args text,
+    context text,
+    status text not null default 'pending',
+    answer text,
+    choice integer,
+    approved integer,
+    result text,
+    consumed integer not null default 0,
+    shown_at text,
+    created_at text not null,
+    answered_at text,
+    answered_by text
+  );
+  create index asks_conversation on asks(conversation_id, status);
+  create index asks_run on asks(run_id);
+  create index asks_pending on asks(status, created_at);`,
+  // Temporary rules an agent sets to be woken by an event (agents/wakes.ts): expiry, who set it.
+  `alter table rules add column temporary text;`,
+];
