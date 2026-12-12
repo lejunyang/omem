@@ -36,6 +36,7 @@ updated: 2026-12-12
 - **体量和写死的东西**（`scripts/structure-inventory.ts`、`test/structure/inventory.test.ts`）：目录直接文件数上限 25、源文件上限 800 行、`OWNER` 标识符总数、渠道之外引入渠道实现的文件清单，都带基线。
 - **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。
 - **为谁做、用谁的登录和 AI 账号？** 第 280 版用 `runs.beneficiary_id`、`identity_id`、`payer_id` 分开记，原用户仍在 `user_id`。换人须有本轮授权，重启不会恢复旧授权。付费人跟随主模型账号，远端代跑留空。升级与重排见 `test/kernel/run-subjects.test.ts`。
+- **规则转交的工作算谁的？** 替成员做时，档案、编码和评审归成员。只借登录时归本人。转交档案时不把本人的原任务、完全访问权限和临时指定的 AI 交给成员。验收见 `test/kernel/delegated-identities.test.ts`。
 - **成员发起的运行归谁？** 单页写作、手动巡检、整理记忆和同步目录按请求人归属。切分支和换目录会先检查能否编辑材料，同步后的巡检另查 Wiki 写入权（`test/kernel/space-sync-identities.test.ts`）。`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
 - **谁能把角色和档案交给模型？** 合并内置角色和复盘档案都会读到私有内容。只有本人能发起，执行前还要核对运行归属。命令行和网页共用合并任务，通知带运行 ID。验收见 `test/context/profiles/private-jobs.test.ts`。
 - **共享会话里的唤醒归谁？** 只借登录时归本人，为成员做时归设定当时的成员。名额和去重分人算，只有同一用户在同一空间的普通轮次能接收补充消息。换档案不借之前的会话或渠道权限，回传前再查发言权限。验收见 `test/kernel/wake-identities.test.ts`。
