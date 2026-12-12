@@ -242,6 +242,11 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     expect(index.search(main, new Float32Array([1, 0, 0, 0]), ["personal"], 3).map(h => h.chunkId)).toContain(embedded);
     // Done means done: a second run does not copy anything again.
     closeReadProcess(main); main.db.close();
+    // The readers exit asynchronously. Check the nonempty target only after PostgreSQL sees them leave.
+    await expect.poll(() => pg.psql(
+      "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend'",
+      database,
+    ).trim(), { timeout: 10_000 }).toBe("0");
     writeFileSync(join(dir, "config.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, "config.json"), "utf8")), database: config.database }));
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source })).rejects.toThrow(/已经有数据/);
   }, 300000);
