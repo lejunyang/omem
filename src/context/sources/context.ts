@@ -58,7 +58,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     },
     write: { tools: ["update_profile", "write_page"], check: "writeProfileFact" },
     origin: { refs: ["src:<id>#Lx-Ly", "[[personal:people/<名字>]]"], reader: "profileFacts" },
-    version: ["append", "git"], maintenance: ["ingest", "wiki-write", "work-state"], promotion: [],
+    version: ["supersede", "git"], maintenance: ["ingest", "wiki-write", "work-state"], promotion: [],
     requires: ["sources"],
   },
 ];
