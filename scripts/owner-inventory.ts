@@ -338,7 +338,7 @@ const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind
   { file: "src/loops/coding/http/delegations.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[36, 22], [37, 22], [74, 22], [108, 22], [378, 22]] },
   { file: "src/loops/improve/http/evaluations.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[14, 22]] },
   { file: "src/loops/learn/http/cards.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[52, 68]] },
-  { file: "src/server/ide-web.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[442, 80], [444, 38]] },
+  { file: "src/server/ide-web.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[341, 80], [343, 38]] },
   { file: "src/server/preview-http.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[23, 22], [108, 74]] },
   { file: "src/server/preview-http.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[67, 18], [68, 39], [70, 21]] },
   { file: "src/situations/awareness.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[72, 42]] },

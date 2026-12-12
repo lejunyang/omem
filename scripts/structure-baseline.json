@@ -20,9 +20,6 @@
   },
   "files": {
     "packages/plugin-sdk/charts.ts": 1189,
-    "src/evals/run.ts": 811,
-    "src/server/ide-web.ts": 857,
-    "src/setup.ts": 1043,
     "test/code-loop.test.ts": 1486,
     "test/credential-execution.test.ts": 1331,
     "test/credentials.test.ts": 1000,
@@ -39,7 +36,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 398
+    "files": 399
   },
   "channelImports": [
     "src/agents/assistants.ts",
@@ -62,6 +59,7 @@
     "src/agents/work-state-job.ts",
     "src/app/cli/lark.ts",
     "src/app/http/lark.ts",
+    "src/app/setup/channels.ts",
     "src/app/tools/lark.ts",
     "src/auth/http.ts",
     "src/auth/lark-readers-sync.ts",
@@ -87,7 +85,6 @@
     "src/rules/probes.ts",
     "src/rules/script.ts",
     "src/rules/to-listen.ts",
-    "src/setup.ts",
     "src/situations/chat.ts",
     "src/situations/escalations.ts",
     "src/situations/instances.ts",
