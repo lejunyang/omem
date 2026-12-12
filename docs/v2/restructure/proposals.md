@@ -199,6 +199,10 @@
 
 页面详情和过期统计也直接 join sources，采纳后的引用状态需一起接条目映射。出处：`src/context/wiki/pages/storage.ts` · `pageContext/listPages` · 262–290、322–330；`src/context/wiki/store.ts` · `confirmPage/staleDetail` · 360–394。
 
+**检索没有“额外放行原件”的参数**：`TextQuery.spaces` 限制空间，`TextVisibility.sourceIds` 再全局限制原件，两者取交集。向量召回也先按 spaces 取候选，search 再按 excluded 过滤。目标条目不能仅靠现有 sourceIds 穿过个人空间过滤；把原件空间加入 spaces 会扩大该空间其他材料的召回范围。
+
+依据：`src/context/search/text-index.ts` · `TextVisibility/TextQuery` · 12–22；`src/context/search/sqlite-text-index.ts` · `query` · 85–99；`src/context/search/postgres/postgres-text-read.ts` · `postgresTextRead` · 46–60；`src/context/search/vectors/embeddings.ts` · `vectorSearch` · 349–367；`src/context/search/search.ts` · `searchInner` 的 vector 分支 · 397–411。
+
 **口径版本以实现为准**：`definitions.ts` 顶部注释说“data directory 的 Git”，实际 `writeWorkFile`（90–124 行）只写 sources 并更新索引，没有文件写入或 commit。晋升与撤销按 DB 最新正文和提议保存的 before 设计，不能把注释当已有历史接口。
 
 **全库落点**：技能已有 `*` 和 `_skills`；记忆、Wiki、口径、材料均以 space_id 归属。现代码没有统一“全库 context”物理落点。`accessibleSpaces` 按现有读权限返回空间，不能用 `*` 冒充空间 id。出处：`src/core/users.ts` · `accessibleSpaces` · 154–156；`src/kernel/proposals/share-review.ts` · `SHARE_ALL/shareDecision` · 12–14。
@@ -374,11 +378,17 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | **页面引用索引** | `page_cites.source_id` 保存正文中的 entryId，hash 取授权读取的原件版本；普通引用仍存原件 id。读者可达性按 entry 目标空间和源限制检查，不能先换成 originalId。只有正文、行号与 cite_anchors 的版本跟踪使用 originalId；对外展示保留 entryId。当前 page_cites 无 sources 外键，可保留表名与旧行，出处：`src/kernel/db/migrations/0001-0025.ts` · 建表 · 84–85 |
 | **保存与复核** | `citeIssues` 和共享页预检先识别 entry，判断目标读者能否按条目授权读取；`citationReach` 用索引中的 entryId 判断读者，`citedExcerpts` 按当前核对者的条目授权取原件正文。共享线 `readableIn/copyIn` 返回目标空间合法 entry；撤销与原件删除分别提示，越权仍拒绝 |
 | **源权限** | 个人主人分享本地内容后，条目授权只及该原件。现有 restricted、外部来源权限、perReader 条件继续执行；分享不替外部平台授予文档访问权。来源未知或无分享权时保留 draft |
-| **检索** | 复用原 chunks/向量，通过有效 entry 将命中投射到可读目标空间；返回 entryId 和目标 space。SQL 过滤应在 LIMIT 前完成，避免只搜个人空间或泄漏计数。目标不复制 chunks 正文/向量 |
+| **检索** | 复用原 chunks/向量，给查询增加显式 entrySources 放行，仅包含已授权且目标在本次范围内的条目。LIMIT 前用“可读空间或获准原件”取候选，命中后投射为 entryId/目标空间；不把个人原件空间加入 spaces。全文/向量合并后同一原件 chunk 只计一次，目标不复制正文/向量 |
 | **追加与删除** | 推荐条目跟同一原件的最新版，分享时主人明确确认持续共享整份原件；仅想分享一句时走派生内容或公开摘录。原件删除，条目返回墓碑；撤销分享只关条目 |
 | **复用与再次晋升** | 空间→全库为同一 originalId 新建条目；再校验原分享范围与源限制，不能让空间管理者绕过原主人的分享范围。独立撤销一个条目不影响其他已获授权条目 |
 
 **持续共享是材料的新行为选择**。§7 只说同一原件，没有说明后续采集是否自动公开。推荐整个原件明确持续授权；放弃“仅靠当前 hash 永久可读”，现有 sources 只存最新正文，旧 hash 无处读取。若要冻结，需原件版本存储后再建指针，单列后续交办，不复制一份目标正文冒充原件。
+
+**检索过滤的最小契约**：在 `TextVisibility` 增加 `entrySources?: { originalId: string; entryId: string }[]`，经 `TextQuery.visibility` 传入；`vectorSearch` 及其 worker/索引同样接这份已授权映射。由 sources 的条目 API 根据调用者与目标 spaces 生成，HTTP/Agent 不能自行指定放行的原件。只用于材料 chunk，页面、记忆、需求的空间过滤保持原义。
+
+全文 SQL 的空间条件改为 `(space_id in (spaces) or source_id in (entryOriginals))`，无显式 spaces 时保留原 excludeSpaces 分支并同样追加原件放行。后面的 sourceKinds、sourceIds、删除/忽略等限制继续取交集；sourceIds 保持用户限定原件的含义。`spaces=[]` 且映射为空才返回空；显式空目标范围不生成条目映射。向量在取 top-k 前使用同等范围，search 的 excluded 仅对已授权条目命中放行，源限制仍执行。
+
+合并时先按 originalId+chunkId 去重，再展示目标条目。同一原件有多个可读条目时，优先本次显式目标，余下按目标空间/entryId 稳定选一条；普通原件也命中时仍只计一次。返回 sourceId 为 entryId、spaceId 为选中条目的目标，行号保持原件行号。放弃按条目分路再查询：本期选共享的显式映射接口，让全文、计数和向量使用同一过滤语义。
 
 ### 2.6 全库层的具体落点
 
@@ -562,12 +572,13 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 - **验收**：`test/kernel/run-identities.test.ts`、`test/kernel/asks/asks-settings-http.test.ts` 原断言通过；新测全库解析到真实空间、新成员/停用读授权、仅空间管理者不能采纳全库、原主人只授权某空间时禁止再次晋升。
 - **依赖**：P3；第 3 期设置/个人空间边界收尾；全库表示方式评审已定。
 
-#### P14a 材料检索与读取（约 450–650 行）
+#### P14a 材料检索与读取（约 650–800 行）
 
-- **目标**：命中投射到目标条目，保留原 chunks/向量和行号；HTTP/工具读取经条目授权，撤销后从检索移除。
-- **只动**：`src/context/search/{search,present,text-reindex}.ts` 与实际召回提供方；`src/app/tools/search.ts`；新 shared-entry 查询测试。
+- **目标**：落实 §2.5 的显式 entrySources 放行，LIMIT/top-k 前只增加授权原件，不扩大个人空间范围。命中投射到目标条目，保留原 chunks/向量和行号；HTTP/工具读取经条目授权，撤销后从检索移除。全文、向量与计数同一语义。
+- **只动，查询/全文**：`src/context/search/{text-index,sqlite-text-index,search,present,text-reindex}.ts`；`src/context/search/postgres/{postgres-text-read,postgres-text-index,postgres-bm25-text-index,postgres-pg-textsearch-index}.ts`。TextVisibility 增加 entrySources，TextQuery 经 visibility 传入；SQLite 与 PostgreSQL 公共过滤实现“空间或 entryOriginals”，三个 PG query 入口的空范围判断一起对齐。sourceIds 不充当额外放行，命中投射和 excluded 条目放行在 search.ts；所有原件删除/种类/可见性限制保留。
+- **只动，向量/读取**：`src/context/search/vectors/{embeddings,vectors}.ts`；`src/context/search/{read-process,read-worker}.ts` 的向量请求与执行；`src/app/tools/search.ts`；新 shared-entry 查询测试。vectorSearch 从当前线程到 worker 传同一映射，VectorIndex 在筛候选和 top-k 前放行指定原件的 chunk；不把整个个人空间传进普通 spaces。直接测试 embedder 与真实 worker 路径都覆盖。
 - **不要动**：P12 的条目权限规则、identity/visibility、页面复制策略、向量模型、旧表名、网页；引用与 pull 归 P14b。
-- **验收**：`test/context/memory/memory-recall-scope.test.ts`、`test/context/search/text-index/text-index.test.ts` 原断言通过。新测目标 search 返回 entryId、私有空间不进结果与计数、read_source 行号、撤销后索引消失、SQLite/PostgreSQL 同口径。
+- **验收**：`test/context/memory/memory-recall-scope.test.ts`、`test/context/search/text-index/{text-index,text-index-postgres,text-index-pg-bm25,text-index-pg-textsearch}.test.ts`、`test/context/search/{vectors,embeddings,search-process}.test.ts` 原断言通过。新测团队 search 返回 entryId/目标空间、同一条目从全文/向量命中只计一次、多条目及原件同时命中不重复、原件空间其他材料不出现且不进计数、sourceIds 仍限制结果、read_source 行号、撤销条目后不再命中；SQLite、PG 三个排序提供方与向量 worker 同口径。
 - **依赖**：P12；与 P10/P11 的目标可读引用用例合验。外部来源可见性仍按原规则，查询之前过滤。
 
 #### P14b 材料引用与跨设备映射（约 650–800 行）
@@ -608,7 +619,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | `context/metrics/definitions.ts/proposals/*`、sources/work.ts | P11 | P7 仅动 metrics/http，不碰此组 |
 | `context/sources/shared/*/http/shared-entries.ts/tools/resolve.ts` | P12 | `store.ts` 的 captureUserId/来源归属不动，复用原件 getter，在新目录实现条目读取 |
 | skill-promote.ts；`core/config.ts/users.ts`、设置 HTTP | P13a；P13b | 配置入口等设置与个人空间权限收尾，两单不争文件 |
-| search、`app/tools/search.ts` | P14a | 保持第 3 期传入用户，原 visibility 不改 |
+| search/text-index/sqlite-text-index、postgres/text-read 与三个索引提供方；vectors/embeddings/vectors、read-process/read-worker；app/tools/search.ts | P14a | 同一交办拥有所有查询路径；保持第 3 期传入用户，原 visibility 不改 |
 | sources/links 的 cite-anchors/duplicates/reach；wiki/checks.ts/tools/pages.ts；items/work/evidence.ts/members/shared-lines.ts；peers/pull-data.ts | P14b | P9/P10 完成后再改其 quality/storage/store/verify；P3b 先完成提议 pull，P14b 后接条目；复用第 3 期身份 |
 | improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
 | 场景 B 新 `test/e2e/proposals-team.test.ts`、专用演示 fixtures；`scripts/doc-screens.ts` 的场景数据/启动回执 | P16 | 最后落地，仅测试和演示支持，不补业务实现；不改 Vitest include |
