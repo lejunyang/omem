@@ -1,10 +1,11 @@
+import { z } from "zod";
 import { memberCapabilities } from "../capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
-import { globalPerms, spacesWith } from "../permissions.ts";
+import { globalPerms, requirePerm, spacesWith } from "../permissions.ts";
 import { listShares, readShare, revokeShare } from "../shares.ts";
 import { accessibleSpaces, getUser, nameForOthers, OWNER } from "../../../core/users.ts";
-import { authOf, who } from "../../http/request.ts";
+import { authOf, q, who } from "../../http/request.ts";
 
 export function registerAccountRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- shares
@@ -19,7 +20,12 @@ export function registerAccountRoutes(server: FastifyInstance, app: App) {
     revokeShare(app, (req.params as { id: string }).id, who(req));
     return { ok: true };
   });
-  server.get("/api/me/sessions/settings", async req => (await import("../../agent/session/turn-others.ts")).sessionOthersSettings(app, who(req)));
+  server.get("/api/me/sessions/settings", async req => {
+    const { space } = q(z.object({ space: z.string().min(1).optional() }), req.query);
+    const userId = who(req);
+    if (space) requirePerm(app, userId, "space.read", space);
+    return (await import("../../agent/session/turn-others.ts")).sessionOthersSettings(app, userId, space);
+  });
   server.put("/api/me/sessions/settings", async req => (await import("../../agent/session/turn-others.ts")).saveSessionOthers(app, who(req), req.body));
 
   server.get("/api/me", async (req) => {

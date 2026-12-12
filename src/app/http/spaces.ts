@@ -6,6 +6,7 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { HttpError, slugify } from "../../core/util.ts";
+import { spaceSettings } from "../../kernel/config/setting-levels.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, addMember, OWNER } from "../../core/users.ts";
 import { spaceGuide, writeSpaceGuide } from "../../context/wiki/store.ts";
@@ -14,7 +15,7 @@ import { q, who } from "../../kernel/http/request.ts";
 export function registerSpaceRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- spaces
   const spaceView = (space: ReturnType<typeof getSpace>, req: FastifyRequest) => who(req) === OWNER ? space
-    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess, sites: space.settings.sites } };
+    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess, sites: space.settings.sites, sessionOthers: space.settings.sessionOthers } };
   server.get("/api/spaces", async (req) => {
     const counts = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from sources where deleted_at is null group by space_id").map((r) => [r.space_id, r.n]));
     const pages = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from pages group by space_id").map((r) => [r.space_id, r.n]));
@@ -82,10 +83,16 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ name: z.string().optional(), description: z.string().optional(), settings: z.record(z.string(), z.unknown()).optional(), guide: z.string().optional() }), req.body);
     // A mirror is set up by subscribing (core/federation.ts); a space's manager who is not the owner
-    // changes only who may read its Feishu documents (src/kernel/identity/visibility.ts).
+    // can change document visibility and the space defaults declared in setting-levels.ts.
     if (b.settings && "mirror" in b.settings) throw new HttpError(400, "镜像空间由关注其他服务的空间时设置");
-    const extra = Object.keys(b.settings ?? {}).filter((k) => k !== "larkAccess");
+    const extra = Object.keys(b.settings ?? {}).filter((k) => k !== "larkAccess" && !Object.hasOwn(spaceSettings, k));
     if (who(req) !== OWNER && extra.length) throw new HttpError(403, `只有 omem 的主人能改这些设置：${extra.join("、")}`);
+    if (b.settings) for (const [key, spec] of Object.entries(spaceSettings)) {
+      if (!Object.hasOwn(b.settings, key)) continue;
+      const parsed = spec.schema.safeParse(b.settings[key]);
+      if (!parsed.success) throw new HttpError(400, `空间设置 ${key} 的值无效`);
+      b.settings[key] = parsed.data;
+    }
     if (b.guide !== undefined) writeSpaceGuide(app, id, b.guide);
     // What the last sync found is omem's to write: a page saving the settings it loaded earlier must not roll it back.
     if (b.settings) delete b.settings.codeIndexState;

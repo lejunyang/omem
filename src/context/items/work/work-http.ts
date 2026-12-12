@@ -10,6 +10,7 @@ import { changeFilter, displayName, linePeopleView, memberDetail, memberEnded, m
 import { addPerson, followedLines, isShared, managesLine, personOn, removePerson, setLineOwner, sharedRootOf, updatePerson } from "../members/people.ts";
 import { undoJoin } from "../members/shared-lines.ts";
 import { accountProblem, assistView, lineRoutine, membersAssist, setLineRoutine } from "../members/member-routine.ts";
+import { selfAssistSchema } from "../../../kernel/config/setting-levels.ts";
 import { setAssist, setSelfAssist, todayAtFor, type AssistPatch } from "../../../kernel/identity/member-assist.ts";
 import { buildToday, todayText } from "../today.ts";
 // Its answer handler (member-progress) must be in place before any answer comes in.
@@ -327,7 +328,7 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
   // What a member may switch for themselves: push to Feishu and the daily card, off (or back on unless the owner turned it off for them).
   server.put("/api/me/assist", async (req) => {
     if (who(req) === OWNER) throw new HttpError(400, "本人的推送和每天的卡在 设置 → 通知与打扰 里改");
-    const b = body(z.object({ push: z.boolean().nullable().optional(), today: z.boolean().nullable().optional() }).strict(), req.body);
+    const b = body(selfAssistSchema, req.body);
     setSelfAssist(app, who(req), b);
     audit(app, who(req), "member-assist.self", who(req), b);
     return assistView(app, who(req));

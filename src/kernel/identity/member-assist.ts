@@ -1,3 +1,4 @@
+import { resolveSetting, selfAssistSchema } from "../config/setting-levels.ts";
 import type { App } from "../../core/app.ts";
 import { configSchema, memberAssistOverride, memberAssistValues, saveConfig, type MemberAssist, type MemberAssistOverride } from "../../core/config.ts";
 import { findUser, listUsers, OWNER, updateUser } from "../../core/users.ts";
@@ -24,7 +25,7 @@ import { HttpError } from "../../core/util.ts";
 /** How the account sources read on pages and in reasons. */
 export const ACCOUNT_USE_LABEL = { own: "成员自己的账号", shared: "共享的 AI", owner: "本人的账号" } as const;
 
-export const SELF_KEYS = ["push", "today"] as const;
+export const SELF_KEYS = selfAssistSchema.keyof().options;
 export type SelfKey = (typeof SELF_KEYS)[number];
 export type SelfAssist = Partial<Record<SelfKey, boolean>>;
 
@@ -55,7 +56,7 @@ export const ownerSaysOff = (app: App, userId: string, key: SelfKey) => app.conf
 export function assistOn(app: App, userId: string, key: SelfKey): boolean {
   if (userId === OWNER) return key === "push" ? app.config.notify.itemPush.owner : app.config.notify.today?.enabled !== false;
   if (ownerSaysOff(app, userId, key)) return false;
-  return selfAssist(app, userId)[key] ?? ownerAssist(app, userId)[key];
+  return resolveSetting(`members.assist.${key}`, ownerAssist(app, userId)[key], { personal: selfAssist(app, userId)[key] }).value;
 }
 
 /** When the person's morning card goes: HH:mm in the owner's time zone. */
@@ -121,6 +122,7 @@ export function setSelfAssist(app: App, userId: string, patch: Partial<Record<Se
   if (userId === OWNER) throw new HttpError(400, "本人的推送和“今天”在 设置 → 通知与打扰 里改");
   const u = findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个人");
+  if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送和每日事项卡");
   const next: SelfAssist = { ...selfAssist(app, userId) };
   for (const k of SELF_KEYS) {
     const v = patch[k];
