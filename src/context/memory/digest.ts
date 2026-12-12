@@ -10,12 +10,16 @@ import { chatFacts, factLine } from "../sources/intake/chat-brief.ts";
 import { executionSchema, type Execution } from "../../kernel/agent/execution.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
-import { createRun, getRun, registerHandler } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, registerHandler, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { can, isOwner } from "../../kernel/identity/permissions.ts";
+import { runReadScope } from "../../kernel/identity/run-subjects.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { readableSourceIds, readableSourceQuery } from "../../kernel/identity/visibility.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
 /**
- * Working through material already stored, in batches, by a job the owner (or the assistant on the
- * owner's word) starts. New material is digested as it arrives (ingest); the backlog — months of
+ * Working through material already stored, in batches, on behalf of the person who started the
+ * job. New material is digested as it arrives (ingest); the backlog — months of
  * backfilled chats, a whole Feishu wiki imported at once — needs its own pace and order:
  *
  * - triage: an Agent (triager) reads titles, paths and the head of each source, and gives it a level
@@ -51,7 +55,7 @@ export const digestInput = z.object({
 });
 export type DigestInput = z.infer<typeof digestInput>;
 type JobRow = { id: string; space_id: string; mode: "triage" | "digest"; body: string; status: string; total: number; done: number; run_id: string | null; created_at: string; updated_at: string };
-export type DigestJob = Omit<JobRow, "body" | "space_id" | "run_id" | "created_at" | "updated_at"> & { spaceId: string; runId: string | null; createdAt: string; updatedAt: string; body: DigestInput & { failures?: number } };
+export type DigestJob = Omit<JobRow, "body" | "space_id" | "run_id" | "created_at" | "updated_at"> & { spaceId: string; runId: string | null; createdAt: string; updatedAt: string; body: DigestInput & { failures?: number; userId?: string } };
 
 const toJob = (r: JobRow): DigestJob => ({ id: r.id, spaceId: r.space_id, mode: r.mode, status: r.status, total: r.total, done: r.done, runId: r.run_id, createdAt: r.created_at, updatedAt: r.updated_at, body: json(r.body, {} as DigestInput) });
 
@@ -59,6 +63,37 @@ const TRIAGE_BATCH = 150;
 const DIGEST_CHARS = 150_000;
 const DIGEST_MAX = 40;
 const MAX_FAILURES = 3;
+
+// Legacy jobs always ran on the installation account. New jobs take the user from the authenticated
+// caller, never the submitted body. Pausing, restarting or changing pace cannot replace this user.
+const digestUser = (app: App, job: DigestJob) => job.body.userId ?? hostAccount(app).userId;
+
+function mayDigest(app: App, userId: string, space: string, mode: DigestInput["mode"]) {
+  return can(app, userId, "agents.manage") && can(app, userId, "space.read", space) &&
+    can(app, userId, "sources.view", space) && can(app, userId, "memory.write", space) &&
+    (mode !== "triage" || can(app, userId, "sources.edit", space));
+}
+
+function ownsJob(app: App, job: DigestJob, userId: string, spaces?: string[] | null) {
+  return (!spaces || spaces.includes(job.spaceId)) && digestUser(app, job) === userId && mayDigest(app, userId, job.spaceId, job.mode);
+}
+
+export function digestFor(app: App, userId: string, id: string, spaces?: string[] | null) {
+  const job = getDigestJob(app, id);
+  if (!ownsJob(app, job, userId, spaces)) throw new HttpError(404, `没有整理任务 ${id}`);
+  return job;
+}
+
+export function digestsFor(app: App, userId: string, opts: { all?: boolean; spaces?: string[] | null } = {}) {
+  // Apply the history limit to this person's jobs. Another person's recent activity cannot hide them.
+  const mine: DigestJob[] = [];
+  for (let offset = 0; mine.length < 100; offset += 100) {
+    const page = listDigestJobs(app, { all: opts.all, offset });
+    mine.push(...page.filter(job => ownsJob(app, job, userId, opts.spaces)));
+    if (page.length < 100) break;
+  }
+  return mine.slice(0, 100);
+}
 
 /**
  * A level 整理 (an ingest run) set after reading the source in full. Grading reads titles and the first
@@ -70,6 +105,12 @@ const BY_INGEST = "(s.attention_by = 'agent' and exists (select 1 from runs ar w
 function pendingSql(app: App, job: DigestJob, keepDone = false) {
   const f: SourceFilter = { ...job.body.filter, space: job.spaceId };
   const w = filterSql(f, null, app);
+  const userId = digestUser(app, job);
+  if (!isOwner(app, userId)) {
+    const visible = readableSourceQuery(app, userId, job.spaceId);
+    w.sql += ` and s.id in (${visible.sql})`;
+    w.params.push(...visible.params);
+  }
   const skip = job.mode === "digest" ? `(${levelSql()} is null or ${levelSql()} in ('focus'))`
     : `((s.attention_by is null or s.attention_by != 'owner')${(job.body.goal ?? "").trim() ? "" : ` and not ${BY_INGEST}`})`;
   return {
@@ -86,8 +127,10 @@ export function countDigest(app: App, job: DigestJob) {
   return { total: r.total, left: r.pending ?? 0 };
 }
 
-export function createDigestJob(app: App, input: unknown) {
-  const body = digestInput.parse(input);
+export function createDigestJob(app: App, userId: string, input: unknown) {
+  const body = { ...digestInput.parse(input), userId };
+  if (!mayDigest(app, userId, body.space, body.mode)) throw new HttpError(403, "无权整理这个空间的存量材料");
+  if (body.after) digestFor(app, userId, body.after);
   getSpace(app, body.space);
   if (body.agent) readAgentSpec(app, body.agent);
   const id = newId("dj");
@@ -111,12 +154,12 @@ export function inflightCount(app: App, jobId: string) {
   return inflight(app, jobId).length;
 }
 
-export function listDigestJobs(app: App, opts: { space?: string; all?: boolean } = {}) {
-  return all<JobRow>(app.db, `select * from digest_jobs where 1=1 ${opts.space ? "and space_id = ?" : ""} ${opts.all ? "" : "and status in ('active','paused')"} order by created_at desc limit 100`, ...(opts.space ? [opts.space] : [])).map(toJob);
+export function listDigestJobs(app: App, opts: { space?: string; all?: boolean; offset?: number } = {}) {
+  return all<JobRow>(app.db, `select * from digest_jobs where 1=1 ${opts.space ? "and space_id = ?" : ""} ${opts.all ? "" : "and status in ('active','paused')"} order by created_at desc, id desc limit 100 offset ?`, ...(opts.space ? [opts.space] : []), opts.offset ?? 0).map(toJob);
 }
 
-export function setDigestStatus(app: App, id: string, status: "active" | "paused" | "stopped") {
-  const job = getDigestJob(app, id);
+export function setDigestStatus(app: App, userId: string, id: string, status: "active" | "paused" | "stopped") {
+  const job = digestFor(app, userId, id);
   const body = status === "active" ? { ...job.body, failures: 0 } : job.body;
   run(app.db, "update digest_jobs set status = ?, body = ?, updated_at = ? where id = ?", status, JSON.stringify(body), now(), id);
   if (status === "active") queueNextBatch(app, id);
@@ -161,6 +204,11 @@ function nextBatch(app: App, job: DigestJob, taken: Set<string>) {
 export function queueNextBatch(app: App, id: string, finishing?: string) {
   const job = getDigestJob(app, id);
   if (job.status !== "active") return [];
+  const userId = digestUser(app, job);
+  if (!mayDigest(app, userId, job.spaceId, job.mode)) {
+    pauseForAccess(app, id);
+    return [];
+  }
   if (job.body.after) {
     const before = one<{ status: string }>(app.db, "select status from digest_jobs where id = ?", job.body.after);
     if (before && ["active", "paused"].includes(before.status)) return [];
@@ -176,6 +224,7 @@ export function queueNextBatch(app: App, id: string, finishing?: string) {
     for (const s of ids) taken.add(s);
     const r = createRun(app, {
       kind: job.mode === "triage" ? "triage" : "digest",
+      userId,
       spaceId: job.spaceId,
       title: `${job.mode === "triage" ? "分级" : "整理存量"}：${truncate(job.body.title ?? describeJob(job), 50)}（${done + 1}–${done + ids.length} / ${c.total}）`,
       input: { jobId: id, sourceIds: ids },
@@ -185,7 +234,7 @@ export function queueNextBatch(app: App, id: string, finishing?: string) {
   }
   if (!running.length && !queued.length) {
     run(app.db, "update digest_jobs set status = 'done', run_id = null, total = ?, done = ?, updated_at = ? where id = ?", c.total, c.total, now(), id);
-    notify(app, { title: `整理任务完成：${job.body.title ?? describeJob(job)}`, body: `共 ${c.total} 份材料`, link: "#/sources", urgency: "later" });
+    notify(app, { userId, title: `整理任务完成：${job.body.title ?? describeJob(job)}`, body: `共 ${c.total} 份材料`, link: "#/sources", urgency: "later" });
     // Jobs waiting for this one start now rather than at the next schedule tick.
     for (const j of listDigestJobs(app)) if (j.body.after === id) queueNextBatch(app, j.id);
     return [];
@@ -196,9 +245,13 @@ export function queueNextBatch(app: App, id: string, finishing?: string) {
 }
 
 /** Change a running job's pace: batches at a time, sources and characters per batch. */
-export function updateDigestJob(app: App, id: string, patch: unknown) {
+export function updateDigestJob(app: App, userId: string, id: string, patch: unknown) {
   const p = Object.fromEntries(Object.entries(digestInput.pick({ parallel: true, batch: true, chars: true, after: true }).partial().parse(patch)).filter(([, v]) => v !== undefined));
-  const job = getDigestJob(app, id);
+  const job = digestFor(app, userId, id);
+  if (typeof p.after === "string" && p.after) {
+    if (p.after === id) throw new HttpError(400, "整理任务不能等待自己");
+    digestFor(app, userId, p.after);
+  }
   run(app.db, "update digest_jobs set body = ?, updated_at = ? where id = ?", JSON.stringify({ ...job.body, ...p }), now(), id);
   queueNextBatch(app, id);
   return getDigestJob(app, id);
@@ -206,7 +259,9 @@ export function updateDigestJob(app: App, id: string, patch: unknown) {
 
 /** Every active job gets its next batch (the schedule; restarts and failed batches resume here). */
 export function tickDigestJobs(app: App) {
-  for (const j of listDigestJobs(app)) if (j.status === "active") queueNextBatch(app, j.id);
+  // A user's history page has a limit. Paused or newer jobs must not crowd older users out of scheduling.
+  const active = all<{ id: string }>(app.db, "select id from digest_jobs where status='active' order by created_at, id");
+  for (const j of active) queueNextBatch(app, j.id);
 }
 
 export function describeJob(job: DigestJob) {
@@ -277,7 +332,7 @@ function chatNotes(app: App, s: { id: string; kind: string; uri: string; meta: s
   return lines.length ? `\n${lines.join("\n")}` : "";
 }
 
-function sourceLines(app: App, ids: string[], head: number, spaceId?: string) {
+function sourceLines(app: App, ids: string[], head: number, includeContext: boolean, spaceId?: string) {
   const cat = spaceId ? catalog(app, spaceId) : null;
   return ids.map((id) => {
     const s = one<{ id: string; kind: string; title: string; uri: string; meta: string; attention: string | null; attention_by: string | null; node_level: string | null; node_level_by: string | null; updated_at: string; text: string }>(
@@ -291,9 +346,9 @@ function sourceLines(app: App, ids: string[], head: number, spaceId?: string) {
     const lv = effectiveLevel(s);
     const level = lv.level !== "normal" ? `，现在：${LEVEL_LABELS[lv.level]}${lv.by === "owner" ? "（本人定的）" : ""}${lv.inherited ? "（随目录）" : ""}` : "";
     const notes = sourceNotes(app, id);
-    const came = broughtBy(app, meta);
+    const came = includeContext ? broughtBy(app, meta) : "";
     const top = head ? `\n  开头：${truncate(s.text.slice(0, head).replace(/\s+/g, " "), head)}` : "";
-    const chat = head && s.kind === "chat" ? chatNotes(app, s) : "";
+    const chat = includeContext && head && s.kind === "chat" ? chatNotes(app, s) : "";
     return `- ${s.id} 〔${s.kind}〕${s.title}${where ? `（${where}）` : ""} · ${lines} 行 · 更新于 ${s.updated_at.slice(0, 10)}${came ? ` · ${came}` : ""}${level}${notes.length ? `\n  已有标注：${notes.map(noteText).join(" ")}` : ""}${chat}${top}`;
   }).filter(Boolean).join("\n");
 }
@@ -319,20 +374,60 @@ function sourceBodies(app: App, ids: string[], budget: number) {
   }).filter(Boolean).join("\n\n");
 }
 
-async function runBatch(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0], mode: "triage" | "digest") {
-  const { jobId, sourceIds } = ctx.run.input as { jobId: string; sourceIds: string[] };
+function pauseForAccess(app: App, id: string) {
+  run(app.db, "update digest_jobs set status='paused', run_id=null, updated_at=? where id=? and status='active'", now(), id);
+}
+
+function requireBatchUser(ctx: RunContext, job: DigestJob) {
+  const { app, run } = ctx;
+  const userId = digestUser(app, job);
+  if (run.kind !== job.mode || run.spaceId !== job.spaceId || runUser(app, run.id) !== userId)
+    throw new HttpError(403, "整理批次和任务归属不一致");
+  if (!mayDigest(app, userId, job.spaceId, job.mode) || !runReadScope(app, run.id, [job.spaceId]).length) {
+    pauseForAccess(app, job.id);
+    throw new HttpError(403, "整理权限已变化，任务已暂停");
+  }
+  return userId;
+}
+
+/** An id saved in a queued batch is not permission to send its body to a model. */
+function batchSources(app: App, userId: string, spaceId: string, ids: string[]) {
+  const allowed = isOwner(app, userId) ? null : readableSourceIds(app, userId, ids, spaceId);
+  const hashes = new Map<string, string>();
+  for (const id of ids) {
+    if (allowed && !allowed.has(id)) continue;
+    const source = one<{ hash: string }>(app.db, "select hash from sources where id=? and space_id=? and deleted_at is null", id, spaceId);
+    if (source) hashes.set(id, source.hash);
+  }
+  return hashes;
+}
+
+async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
+  const { jobId, sourceIds: requested } = ctx.run.input as { jobId: string; sourceIds: string[] };
   const job = getDigestJob(ctx.app, jobId);
+  const userId = requireBatchUser(ctx, job);
+  const hashes = batchSources(ctx.app, userId, job.spaceId, requested);
+  const sourceIds = [...hashes.keys()];
+  const includeContext = isOwner(ctx.app, userId);
   const b = job.body;
   const goal = b.goal ? `\n\n## 本人要的\n\n${b.goal}` : "";
   const forAgent = b.agent ? `\n\n## 经验写给谁\n\n这批材料的经验（遇到 X 先看 Y、某类问题的判断方法）写成 \`${b.agent}\` 的专属记忆：\`remember(kind="experience", agent="${b.agent}", …)\`；案例写成页面（\`cases/<主题>\`），记忆里链接到它。` : "";
-  const choices = mode === "triage" ? ownerChoices(ctx.app, job.spaceId) : "";
+  // Hand-picked examples, full folders, other documents and chat history may include private sources.
+  const choices = mode === "triage" && includeContext ? ownerChoices(ctx.app, job.spaceId) : "";
+  const folders = mode === "triage" && includeContext ? folderLines(ctx.app, job.spaceId, sourceIds) : "";
   const task = mode === "triage"
-    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}\n\n## 所在目录\n\n${folderLines(ctx.app, job.spaceId, sourceIds) || "（没有共同的目录）"}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, job.spaceId)}`
-    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS)}`;
+    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}${folders ? `\n\n## 所在目录\n\n${folders}` : ""}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, includeContext, includeContext ? job.spaceId : undefined)}`
+    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, includeContext)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS)}`;
   let ok = false;
   try {
+    if (!sourceIds.length) {
+      ok = true;
+      return { quiet: true, summary: "本批没有仍可读取的材料" };
+    }
     const r = await runRole(ctx.app, {
       role: mode === "triage" ? "triager" : "distiller",
+      userId,
+      readScope: [job.spaceId],
       stageKey: "digest/batch",
       execution: b.execution as Execution | undefined,
       spaceId: job.spaceId,
@@ -342,6 +437,7 @@ async function runBatch(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0
       signal: ctx.signal,
       onEvent: (e) => ctx.event(e.type, e),
     });
+    requireBatchUser(ctx, job);
     run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
     ok = true;
     const reason = quietReason(ctx.app, ctx.run.id);
@@ -349,9 +445,8 @@ async function runBatch(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0
   } finally {
     const at = now();
     if (ok) {
-      for (const id of sourceIds) {
-        const h = one<{ hash: string }>(ctx.app.db, "select hash from sources where id = ?", id);
-        if (h) run(ctx.app.db, "insert into digest_done(job_id, source_id, hash, at) values(?,?,?,?) on conflict(job_id, source_id) do update set hash = excluded.hash, at = excluded.at", jobId, id, h.hash, at);
+      for (const [id, hash] of batchSources(ctx.app, userId, job.spaceId, sourceIds)) {
+        if (hash === hashes.get(id)) run(ctx.app.db, "insert into digest_done(job_id, source_id, hash, at) values(?,?,?,?) on conflict(job_id, source_id) do update set hash = excluded.hash, at = excluded.at", jobId, id, hash, at);
       }
     }
     // Too many failures in a row pause the job (the model is out of quota, the backend is down…).
@@ -359,7 +454,7 @@ async function runBatch(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0
     const failures = ok ? 0 : (latest.body.failures ?? 0) + 1;
     const paused = failures >= MAX_FAILURES && latest.status === "active";
     run(ctx.app.db, "update digest_jobs set body = ?, status = ?, run_id = case when run_id = ? then null else run_id end, updated_at = ? where id = ?", JSON.stringify({ ...latest.body, failures }), paused ? "paused" : latest.status, ctx.run.id, at, jobId);
-    if (paused) notify(ctx.app, { title: `整理任务暂停：连续 ${failures} 批失败`, body: `${latest.body.title ?? describeJob(latest)}。看运行记录里的错误，处理后在材料页继续。`, link: `#/runs/${ctx.run.id}` });
+    if (paused) notify(ctx.app, { userId, title: `整理任务暂停：连续 ${failures} 批失败`, body: `${latest.body.title ?? describeJob(latest)}。看运行记录里的错误，处理后在材料页继续。`, link: `#/runs/${ctx.run.id}` });
     if (!ctx.signal.aborted) queueNextBatch(ctx.app, jobId, ctx.run.id);
   }
 }
@@ -368,7 +463,7 @@ registerHandler("triage", (ctx) => runBatch(ctx, "triage"));
 registerHandler("digest", (ctx) => runBatch(ctx, "digest"));
 
 /** A short status of the jobs, for tools and the CLI. */
-export function digestStatusText(app: App, jobs = listDigestJobs(app)) {
+export function digestStatusText(app: App, jobs: DigestJob[]) {
   if (!jobs.length) return "没有进行中的整理任务。";
   return jobs.map((j) => {
     const c = countDigest(app, j);

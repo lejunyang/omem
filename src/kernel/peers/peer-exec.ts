@@ -11,7 +11,7 @@ import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../run
 import { REPLAY_AXES, roleNames } from "../../core/config.ts";
 import { desktopControl } from "../../core/tools.ts";
 import { HttpError } from "../../core/util.ts";
-import { OWNER } from "../../core/users.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
 import { memoryHistory, memoryNow } from "../base/diagnostics/memory-watch.ts";
 import { loopStats, timed } from "../base/diagnostics/loop-monitor.ts";
 import { vectorIndex } from "../../context/search/vectors/vectors.ts";
@@ -583,9 +583,9 @@ export const peerCommands: Record<string, Command> = {
   "digest-status": {
     description: "存量整理任务的进度（分级 / 精读，每个任务做了多少、当前批次）",
     schema: z.object({ all: z.boolean().default(false) }),
-    run: async (app, a) => {
+    run: async (app, a, caller) => {
       const d = await import("../../context/memory/digest.ts");
-      return d.digestStatusText(app, d.listDigestJobs(app, { all: a.all }));
+      return d.digestStatusText(app, d.digestsFor(app, caller?.user ?? hostAccount(app).userId, { all: a.all }));
     },
   },
   "source-levels": {
@@ -760,7 +760,7 @@ export const peerCommands: Record<string, Command> = {
       const { getSpace } = await import("../../core/spaces.ts");
       const s = getSpace(app, a.space);
       if (!s.rootPath) throw new HttpError(400, "这个空间没有关联目录");
-      const run = scheduleSpaceSync(app, s.id, caller?.user ?? OWNER);
+      const run = scheduleSpaceSync(app, s.id, caller?.user ?? hostAccount(app).userId);
       return { runId: run.id, title: run.title };
     },
   },

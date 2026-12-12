@@ -2,6 +2,7 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { getSource, sourceOutline } from "../store.ts";
 import { requireReadable } from "../../../kernel/identity/visibility.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../../core/users.ts";
 import { truncate, HttpError } from "../../../core/util.ts";
 import { resolveSource } from "./resolve.ts";
@@ -175,12 +176,12 @@ export function registerAttentionTools() {
       action: z.enum(["start", "status", "pause", "resume", "stop", "pace"]).default("start"),
       job_id: z.string().optional(),
       mode: z.enum(["triage", "digest"]).optional(),
-      space: z.string().optional(),
+      space: z.string().optional().describe("要整理的空间 ID。整理整个项目时只用空间限定范围"),
       title: z.string().max(80).optional().describe("一句话说清整理什么，显示在进度和通知里"),
       goal: z.string().optional().describe("本人想从这批材料里得到什么：要哪类知识、关心哪些问题、哪些可以不管"),
       agent: z.string().optional().describe("经验写给哪个 Agent 档案（必须存在）"),
       chat_id: z.string().optional(),
-      title_contains: z.string().optional(),
+      title_contains: z.string().optional().describe("仅在用户要筛选材料标题时填写。标题必须包含这里的文字"),
       wiki_path_contains: z.string().optional(),
       kind: z.string().optional().describe("doc / chat / …"),
       level: z.enum(LEVELS).optional(),
@@ -192,19 +193,23 @@ export function registerAttentionTools() {
     }),
     handler: async (ctx, a) => {
       const d = await import("../../memory/digest.ts");
-      if (a.action === "status") return d.digestStatusText(ctx.app, a.job_id ? [d.getDigestJob(ctx.app, a.job_id)] : d.listDigestJobs(ctx.app).filter((j) => !ctx.spaces || ctx.spaces.includes(j.spaceId)));
+      const userId = beneficiaryFor(ctx);
+      const caller = { ...ctx, userId };
+      const own = (id: string) => d.digestFor(ctx.app, userId, id, ctx.spaces);
+      if (a.action === "status") return d.digestStatusText(ctx.app, a.job_id ? [own(a.job_id)] : d.digestsFor(ctx.app, userId, { spaces: ctx.spaces }));
+      if (a.after) own(a.after);
       if (a.action !== "start") {
         if (!a.job_id) throw new HttpError(400, "缺 job_id");
-        inScope(ctx, d.getDigestJob(ctx.app, a.job_id).spaceId, "整理任务");
-        if (a.action === "pace") return d.digestStatusText(ctx.app, [d.updateDigestJob(ctx.app, a.job_id, { parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after })]);
-        const j = d.setDigestStatus(ctx.app, a.job_id, a.action === "resume" ? "active" : a.action === "pause" ? "paused" : "stopped");
+        inScope(caller, own(a.job_id).spaceId, "整理任务");
+        if (a.action === "pace") return d.digestStatusText(ctx.app, [d.updateDigestJob(ctx.app, userId, a.job_id, { parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after })]);
+        const j = d.setDigestStatus(ctx.app, userId, a.job_id, a.action === "resume" ? "active" : a.action === "pause" ? "paused" : "stopped");
         return d.digestStatusText(ctx.app, [j]);
       }
       if (!a.mode) throw new HttpError(400, "缺 mode（triage 或 digest）");
-      const sp = writeSpace(ctx, a.space);
-      if (a.agent) checkProfile(ctx, a.agent);
-      const job = d.createDigestJob(ctx.app, {
-        mode: a.mode, space: sp, title: a.title, goal: a.goal ?? "", agent: a.agent, execution: validateExecution(ctx.app, a.execution, ctx.userId), parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after,
+      const sp = writeSpace(caller, a.space);
+      if (a.agent) checkProfile(caller, a.agent);
+      const job = d.createDigestJob(ctx.app, userId, {
+        mode: a.mode, space: sp, title: a.title, goal: a.goal ?? "", agent: a.agent, execution: validateExecution(ctx.app, a.execution, userId), parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after,
         filter: { chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, kind: a.kind, level: a.level },
       });
       return `已开整理任务 ${job.id}：${job.total} 份材料，已做过 ${job.done} 份。${job.status === "done" ? "没有要做的。" : `已排队 ${job.body.parallel ?? 1} 批，进度用 action=status 看。`}`;
