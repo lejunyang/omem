@@ -33,6 +33,6 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   origin: { refs: ["SKILL.md", "Git 历史", "src:<id>#L起-L止"], reader: "readSkill / readPersonalSkillFile" },
   version: ["git"],
   maintenance: ["skill-organize", "profile-review", "dream"],
-  // applyShare 总是写入实例 _skills；目标为某个空间时另加挂载，不创建空间内的技能副本。
-  promotion: [{ from: "personal", to: "library" }],
+  // share_skill 的现有通路可提给空间或全库；applyShare 都写实例 _skills，空间目标另加挂载。
+  promotion: [{ from: "personal", to: "space" }, { from: "personal", to: "library" }],
 }];
