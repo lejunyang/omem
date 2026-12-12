@@ -8,7 +8,8 @@ import { applyEffects, checkArm, combine, crossCheck, JUDGE_NOT_CHOSEN, judgeCho
 import { axisApplies, precheck, questionOf } from "../../../src/loops/improve/replay.ts";
 import { fittingSkills, skillCandidates, skillTally } from "../../../src/loops/improve/replay-skills.ts";
 import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../../../src/kernel/agent/prompt/specs.ts";
-import { createProposal, expireProposals } from "../../../src/kernel/proposals/proposals.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
+import { expireProposals } from "../../../src/loops/improve/proposals/expiry.ts";
 import { profileDetail } from "../../../src/context/profiles/profiles.ts";
 import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { visibleLines, visibleMemories, type RunView } from "../../../src/loops/improve/replay-view.ts";

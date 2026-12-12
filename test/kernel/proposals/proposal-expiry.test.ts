@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createProposal, expireProposals } from "../../../src/kernel/proposals/proposals.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
+import { expireProposals } from "../../../src/loops/improve/proposals/expiry.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 

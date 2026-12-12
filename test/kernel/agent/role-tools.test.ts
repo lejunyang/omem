@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { applyProposal, createProposal } from "../../../src/kernel/proposals/proposals.ts";
+import { applyProposal } from "../../../src/context/profiles/proposals/apply.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { skillCandidates } from "../../../src/loops/improve/replay-skills.ts";
 import { roleState, roleTools, setRoleTools } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { handInTools, loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";

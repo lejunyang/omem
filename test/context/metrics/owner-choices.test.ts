@@ -83,7 +83,8 @@ describe("本人取舍的统一记录", () => {
 
   it("复盘提的档案改动：说过不要的不再提，内容变了可以；以后再说的不进待处理", async () => {
     const app = fresh();
-    const { createProposal, rejectProposal } = await import("../../../src/kernel/proposals/proposals.ts");
+    const { createProposal } = await import("../../../src/context/profiles/proposals/store.ts");
+    const { rejectProposal } = await import("../../../src/context/profiles/proposals/apply.ts");
     const { pendingMetrics, pendingProfileProposals } = await import("../../../src/context/items/pending.ts");
     const input = { target: "assistant", kind: "prompt" as const, title: "回答先给结论", reason: "本人改过三次", content: { prompt: "先给结论。" }, runId: null };
     const id = createProposal(app, input);
