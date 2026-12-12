@@ -1,0 +1,131 @@
+import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts";
+
+// required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
+// 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
+export const consumers: readonly ConsumerDeclaration[] = [
+  // coach.md：复盘写记忆、档案/技能提议、流程、回复结果和仓库经验。
+  {
+    id: "improve.coach",
+    roles: ["coach"],
+    runs: ["agent"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
+      { kind: "flows", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
+      { kind: "cases", required: false }, { kind: "repo-lessons", required: false }, { kind: "people", required: false },
+      { kind: "work", required: false },
+    ],
+    writes: [
+      { kind: "memory", required: false }, { kind: "agents", required: false }, { kind: "skills", required: false },
+      { kind: "flows", required: false }, { kind: "cases", required: false }, { kind: "repo-lessons", required: false },
+    ],
+  },
+  // outcome-review.ts / wiki/distill.ts afterSweep：保存回复结果，并将已更正的记忆、页面送回复核。
+  {
+    id: "outcome-review",
+    roles: ["outcome-reviewer"],
+    runs: ["outcome-review"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: true }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "skills", required: false }, { kind: "cases", required: false },
+      { kind: "people", required: false }, { kind: "work", required: false },
+    ],
+    writes: [{ kind: "cases", required: true }, { kind: "memory", required: false }, { kind: "pages", required: false }],
+  },
+  // replay.ts judgeCall：无工具、输入冻结证据，评分写运行/回放记录。
+  {
+    id: "replay-judge",
+    roles: ["replay-judge"],
+    runs: ["replay-judge"],
+    reads: [
+      { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "cases", required: false }, { kind: "people", required: false },
+      { kind: "work", required: false },
+    ],
+    writes: [],
+  },
+  // evals/scoring.ts / judgeCall：无工具、按冻结输入判分，评分写评测/运行记录。
+  {
+    id: "eval-judge",
+    roles: ["eval-judge"],
+    runs: ["eval-judge"],
+    reads: [
+      { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "cases", required: false }, { kind: "people", required: false },
+      { kind: "work", required: false },
+    ],
+    writes: [],
+  },
+  // replay.ts applyEffects：调整记忆、事项和材料；关页的作用是排巡检而非直接改页。
+  {
+    id: "replay",
+    roles: [],
+    runs: ["replay"],
+    reads: [
+      { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
+      { kind: "cases", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+    ],
+    writes: [{ kind: "memory", required: false }, { kind: "items", required: false }, { kind: "sources", required: false }],
+  },
+  // replay/arms.ts：独立冻结视图，只读；某 arm 所需种类按该 arm 的变量再判。
+  {
+    id: "replay-arm",
+    roles: [],
+    runs: ["replay-arm"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
+    ],
+    writes: [],
+  },
+  // evals/run.ts：评测数据和运行结果不另造知识种类。
+  {
+    id: "eval",
+    roles: [],
+    runs: ["eval"],
+    reads: [
+      { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
+      { kind: "cases", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+    ],
+    writes: [],
+  },
+  // evals/run.ts：按冻结上下文运行回答，生产知识只读。
+  {
+    id: "eval-arm",
+    roles: [],
+    runs: ["eval-arm"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
+    ],
+    writes: [],
+  },
+  // evals/cases.ts：将原问答与引用材料收录成可复用评测案例。
+  {
+    id: "improve.eval-collect",
+    roles: [],
+    runs: [],
+    reads: [
+      { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "cases", required: false }, { kind: "people", required: false },
+      { kind: "work", required: false },
+    ],
+    writes: [{ kind: "cases", required: false }],
+  },
+  // prompt/ai-policy-proposal.ts：propose_ai_policy 起确认卡；AI 配置本身不另起知识种类。
+  {
+    id: "ai-policy-draft",
+    roles: ["ai-policy-writer"],
+    runs: ["ai-policy-draft"],
+    reads: [{ kind: "agents", required: false }, { kind: "skills", required: false }],
+    writes: [{ kind: "asks", required: true }],
+  },
+];
