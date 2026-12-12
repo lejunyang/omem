@@ -10,7 +10,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, identitiesOf, setUserRole, updateUser } from "../../../src/core/users.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
-import { clientHeaders, jwtExpiry, readClient, remoteToolBackend, resolveRemote, writeClient } from "../../../src/remote-client.ts";
+import { clientHeaders, jwtExpiry, readClient, remoteToolBackend, resolveRemote, writeClient } from "../../../src/app/cli/remote-client.ts";
 
 /**
  * Using a remote omem from one's own computer (docs/v2/app/remote-clients.md): the tool routes take a

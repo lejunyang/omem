@@ -14,7 +14,7 @@ import { ensurePersonalSpace } from "../../../../src/core/spaces.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { triage } from "../../../../src/loops/mentions/triage.ts";
-import { decisionCommands } from "../../../../src/cli-decision.ts";
+import { decisionCommands } from "../../../../src/app/cli/decision.ts";
 import { configSchema } from "../../../../src/core/config.ts";
 import { peerCommands } from "../../../../src/kernel/peers/peer-exec.ts";
 import { openHome } from "../../../helpers.ts";

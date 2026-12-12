@@ -26,7 +26,7 @@ const run = (args: string[], env: NodeJS.ProcessEnv) =>
 
 describe("@omem-ai/cli", async () => {
   it("imports nothing of the app but the remote client", () => {
-    const allowed = ["src/kernel/tools/mcp-server.ts", "src/agents/tool-cli.ts", "src/core/home.ts", "src/core/version.ts", "src/remote-client.ts", "src/remote-commands.ts", "packages/cli/src/main.ts"];
+    const allowed = ["src/kernel/tools/mcp-server.ts", "src/agents/tool-cli.ts", "src/core/home.ts", "src/core/version.ts", "src/app/cli/remote-client.ts", "src/app/cli/remote-commands.ts", "packages/cli/src/main.ts"];
     const seen = new Set<string>();
     const walk = (file: string) => {
       const rel = file.slice(root.length + 1).replaceAll("\\", "/");

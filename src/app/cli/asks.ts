@@ -1,7 +1,7 @@
 import { Command, InvalidArgumentError } from "commander";
-import type { App } from "./core/app.ts";
-import type { Run } from "./kernel/agent/run/runs.ts";
-import { planAsksBackfill, scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
+import type { App } from "../../core/app.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
+import { planAsksBackfill, scheduleAsksBackfill } from "../../context/search/asks/asks-backfill.ts";
 
 type RunBackfillJobs = (make: (app: App) => Run[] | { runId: null; reply: string }) => Promise<unknown>;
 
