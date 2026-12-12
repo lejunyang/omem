@@ -1,9 +1,9 @@
 import { afterEach, expect, it } from "vitest";
-import { configSchema, pairCheckSchema } from "../src/core/config.ts";
-import { settingsPatch } from "../src/auth/settings-sections.ts";
-import { runCommand } from "../src/agents/commands.ts";
-import { createThread, getThread } from "../src/agents/threads.ts";
-import { testApp } from "./helpers.ts";
+import { configSchema, pairCheckSchema } from "../../../../src/core/config.ts";
+import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
+import { runCommand } from "../../../../src/agents/commands.ts";
+import { createThread, getThread } from "../../../../src/agents/threads.ts";
+import { testApp } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });

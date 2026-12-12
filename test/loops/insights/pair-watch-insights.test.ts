@@ -1,4 +1,4 @@
-import { prunePairNotes } from "../../../src/agents/pair-notes.ts";
+import { prunePairNotes } from "../../../src/loops/chat/pair/pair-notes.ts";
 import { afterAll, expect, it, vi } from "vitest";
 import { run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
@@ -10,7 +10,7 @@ import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { workSnapshot } from "../../../src/agents/front-desk.ts";
 import { addMessage, createThread } from "../../../src/agents/threads.ts";
 import { createRun, getRun, setRunOutput } from "../../../src/agents/runs.ts";
-import { pairingLine } from "../../../src/agents/pair-labels.ts";
+import { pairingLine } from "../../../src/loops/chat/pair/pair-labels.ts";
 
 const app = testApp(), at = "2026-12-01T12:00:00.000Z", from = "2026-12-01T00:00:00.000Z", to = "2026-12-02T00:00:00.000Z";
 const server = await startServer(app, { port: 0, quiet: true });

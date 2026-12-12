@@ -9,7 +9,7 @@
     "chrome/src/sidepanel": 58,
     "docs/v2": 78,
     "roles": 60,
-    "src/agents": 254,
+    "src/agents": 241,
     "src/auth": 31,
     "src/channels": 76,
     "src/core": 97,
@@ -19,7 +19,7 @@
     "src/rules": 27,
     "src/search": 43,
     "src/sources": 42,
-    "test": 741,
+    "test": 729,
     "web/src/components": 264,
     "web/src/lib": 86,
     "web/src/views": 39

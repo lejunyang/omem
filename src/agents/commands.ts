@@ -1,6 +1,6 @@
-import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair-labels.ts";
-import { doubleRequestAllowed } from "./pair-double-request.ts";
-import { stopPair } from "./pair-scout.ts";
+import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "../loops/chat/pair/pair-labels.ts";
+import { doubleRequestAllowed } from "../loops/chat/pair/pair-double-request.ts";
+import { stopPair } from "../loops/chat/pair/pair-scout.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, parseAiCommand, type CommandTask } from "./ai-command.ts";
 import type { AiSpec } from "./ai-spec.ts";

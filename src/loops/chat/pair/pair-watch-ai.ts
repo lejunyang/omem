@@ -1,17 +1,17 @@
-import type { App } from "../core/app.ts";
-import { allProfiles, type AgentProfile } from "../core/config.ts";
-import type { AI } from "./families.ts";
-import { independence } from "./families.ts";
-import { codingCandidateFloor } from "./code-recovery.ts";
-import { groupProfiles, groupItems, inHours, policyReason, policyScope } from "./ai-policy.ts";
-import { backendCapabilities } from "./capabilities.ts";
-import { cloudAccess } from "./cloud-probe.ts";
-import { backendAvailable } from "./availability.ts";
-import { downReason, hasRoom, queueProfileOf, excluded, outOfQuotaUntil, dailyCapReached } from "./capacity.ts";
-import { quotaPressure } from "./quota.ts";
-import { memberAccountPlan } from "./accounts.ts";
-import { memberRunOrder } from "./member-run-ai.ts";
-import { resolveRunProfile } from "./runner.ts";
+import type { App } from "../../../core/app.ts";
+import { allProfiles, type AgentProfile } from "../../../core/config.ts";
+import type { AI } from "../../../agents/families.ts";
+import { independence } from "../../../agents/families.ts";
+import { codingCandidateFloor } from "../../../agents/code-recovery.ts";
+import { groupProfiles, groupItems, inHours, policyReason, policyScope } from "../../../agents/ai-policy.ts";
+import { backendCapabilities } from "../../../agents/capabilities.ts";
+import { cloudAccess } from "../../../agents/cloud-probe.ts";
+import { backendAvailable } from "../../../agents/availability.ts";
+import { downReason, hasRoom, queueProfileOf, excluded, outOfQuotaUntil, dailyCapReached } from "../../../agents/capacity.ts";
+import { quotaPressure } from "../../../agents/quota.ts";
+import { memberAccountPlan } from "../../../agents/accounts.ts";
+import { memberRunOrder } from "../../../agents/member-run-ai.ts";
+import { resolveRunProfile } from "../../../agents/runner.ts";
 
 export function watchAI(app: App, worker: AI | null, userId: string):
   { profile: AgentProfile } | { skip: "no-ai" | "capacity" | "quota"; reason: string } {

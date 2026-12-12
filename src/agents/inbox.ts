@@ -1,4 +1,4 @@
-import { consumeDoubleRequest } from "./pair-double-request.ts";
+import { consumeDoubleRequest } from "../loops/chat/pair/pair-double-request.ts";
 import type { App } from "../core/app.ts";
 import { requireReadableItem } from "../items/store.ts";
 import { messagePerson } from "./turn-others.ts";

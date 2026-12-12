@@ -1,16 +1,16 @@
-import type { App } from "../core/app.ts";
-import { allProfiles, type AgentProfile } from "../core/config.ts";
-import { independence } from "./families.ts";
-import { codingTierRank } from "./code-recovery.ts";
-import { groupProfiles, groupItems, inHours, policyReason } from "./ai-policy.ts";
-import { backendCapabilities } from "./capabilities.ts";
-import { cloudAccess } from "./cloud-probe.ts";
-import { backendAvailable } from "./availability.ts";
-import { downReason, hasRoom, queueProfileOf, excluded, outOfQuotaUntil, dailyCapReached } from "./capacity.ts";
-import { quotaPressure } from "./quota.ts";
-import { memberAccountPlan } from "./accounts.ts";
-import { memberRunOrder } from "./member-run-ai.ts";
-import { resolveRunProfile, actorScope, type Actor } from "./runner.ts";
+import type { App } from "../../../core/app.ts";
+import { allProfiles, type AgentProfile } from "../../../core/config.ts";
+import { independence } from "../../../agents/families.ts";
+import { codingTierRank } from "../../../agents/code-recovery.ts";
+import { groupProfiles, groupItems, inHours, policyReason } from "../../../agents/ai-policy.ts";
+import { backendCapabilities } from "../../../agents/capabilities.ts";
+import { cloudAccess } from "../../../agents/cloud-probe.ts";
+import { backendAvailable } from "../../../agents/availability.ts";
+import { downReason, hasRoom, queueProfileOf, excluded, outOfQuotaUntil, dailyCapReached } from "../../../agents/capacity.ts";
+import { quotaPressure } from "../../../agents/quota.ts";
+import { memberAccountPlan } from "../../../agents/accounts.ts";
+import { memberRunOrder } from "../../../agents/member-run-ai.ts";
+import { resolveRunProfile, actorScope, type Actor } from "../../../agents/runner.ts";
 
 /** The role stays the worker's; only the model changes. Never queue an optional second answer. */
 export function doubleAI(app: App, worker: AgentProfile, actor: Actor, userId: string):

@@ -1,5 +1,5 @@
 import { modules, onModuleSync } from "../kernel/modules/sync.ts";
-import { PAIR_LABELS } from "./pair-labels.ts";
+import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
 /**
  * How omem's tools are offered to agents. A run sees its frequently used tools as MCP tools
  * of their own; everything else it may use goes through omem_help / omem_call (or `omem tool`

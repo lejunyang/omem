@@ -86,4 +86,12 @@ export const batches: Record<string, [string, string][]> = {
       "flow-rounds", "flow-signals", "flow-stage-choices", "flow-stage-notice", "flow-stagekit", "flow-timing",
       "flow-web", "flows-http", "flows"),
   ],
+  pair: [
+    ...sources("agents", "loops/chat/pair", "pair-checks", "pair-double-ai", "pair-double-request",
+      "pair-double", "pair-doubles", "pair-labels", "pair-looks", "pair-notes", "pair-scout", "pair-signals",
+      "pair-wait", "pair-watch-ai", "pair-watch"),
+    ...tests("loops/chat/pair", "pair-check-notes", "pair-check-settings", "pair-check", "pair-double-settings",
+      "pair-double", "pair-scout-notes", "pair-scout-settings", "pair-scout", "pair-watch-ai", "pair-watch-settings",
+      "pair-watch-signals", "pair-watch"),
+  ],
 };
