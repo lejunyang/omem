@@ -1601,7 +1601,7 @@
         },
         {
           "file": "src/loops/situations/teaching.ts",
-          "line": 21,
+          "line": 25,
           "static": false
         }
       ]
@@ -2492,8 +2492,8 @@
     },
     {
       "file": "src/loops/situations/teaching.ts",
-      "line": 21,
-      "sql": "\n    with places as (\n      select c.id from item_materials im join conversations c on im.kind='conversation' and c.id=im.ref where im.item_id=? and c.user_id=?\n      union select c.id from item_materials im join sources s on im.kind='source' and s.id=im.ref\n        join conversations c on s.uri='lark:'||substr(c.external_id,1,instr(c.external_id||'#','#')-1)\n        where im.item_id=? and s.kind='chat' and c.user_id=? and (c.channel='lark' or c.channel glob 'lark:*')\n    ), turns as (\n      select r.id runId, m.id msgId, m.text said, m.created_at at,\n        (select a.text from messages a where a.run_id=r.id and a.role='assistant' and a.conversation_id=c.id order by a.rowid desc limit 1) did,\n        row_number() over(partition by r.id order by m.rowid desc) which\n      from runs r join messages m on m.run_id=r.id join conversations c on c.id=m.conversation_id\n      where r.kind='ask' and r.status='done' and coalesce(r.user_id,'owner')=? and c.user_id=? and m.created_at>=? and m.created_at<=?\n        and ${…} and length(trim(m.text))>0 and (c.id in (select id from places) or exists(select 1 from run_scope where run_id=r.id and kind='item' and key=?))\n    ) select runId,msgId,said,did,at,coalesce((select group_concat(name,'、') from (select distinct json_extract(data,'$.name') name from run_events\n      where run_id=runId and type in ('tool','tool-write') and json_extract(data,'$.name') not in ('omem_help','stay_quiet') limit 8)),'') actions\n    from turns where which=1 and did is not null and length(trim(did))>0 order by at desc limit 12"
+      "line": 25,
+      "sql": "\n    with places as (\n      select c.id from item_materials im join conversations c on im.kind='conversation' and c.id=im.ref where im.item_id=? and c.user_id=?\n      union select c.id from item_materials im join sources s on im.kind='source' and s.id=im.ref\n        join conversations c on s.uri='lark:'||substr(c.external_id,1,instr(c.external_id||'#','#')-1)\n        where im.item_id=? and s.kind='chat' and c.user_id=? and (c.channel='lark' or c.channel glob 'lark:*')\n    ), turns as (\n      select r.id runId, m.id msgId, m.text said, m.created_at at,\n        (select a.text from messages a where a.run_id=r.id and a.role='assistant' and a.conversation_id=c.id order by a.rowid desc limit 1) did,\n        row_number() over(partition by r.id order by m.rowid desc) which\n      from runs r join messages m on m.run_id=r.id join conversations c on c.id=m.conversation_id\n      where r.kind='ask' and r.status='done' and (r.user_id is null or r.user_id=?) and (r.beneficiary_id is null or r.beneficiary_id=?)\n        and c.user_id=? and m.created_at>=? and m.created_at<=?\n        and ${…} and length(trim(m.text))>0 and (c.id in (select id from places) or exists(select 1 from run_scope where run_id=r.id and kind='item' and key=?))\n    ) select runId,msgId,said,did,at,coalesce((select group_concat(name,'、') from (select distinct json_extract(data,'$.name') name from run_events\n      where run_id=runId and type in ('tool','tool-write') and json_extract(data,'$.name') not in ('omem_help','stay_quiet') limit 8)),'') actions\n    from turns where which=1 and did is not null and length(trim(did))>0 order by at desc limit 12"
     }
   ]
 }
