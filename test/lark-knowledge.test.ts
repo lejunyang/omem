@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, listRuns } from "../src/kernel/agent/run/runs.ts";
-import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { importLarkDocument } from "../src/channels/lark-docs.ts";
+import { resetLarkAuthForTests } from "../src/adapters/channels/lark/identity/lark-auth.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { importLarkDocument } from "../src/adapters/channels/lark/docs/lark-docs.ts";
 import {
   backfillFailures, digestPending, discoverKnowledgeBases, getKb, kbAction, knowledgeNightly, knowledgeOverview, listFailures, listKnowledgeBases, notifyProposals, pickForPace, proposeMapping,
   readKnowledgeDaily, readsSince, retryFailures, setKbThrottleForTests, splitBudget, tickKnowledgePace, walkSample,
-} from "../src/channels/lark-knowledge.ts";
-import { getCrawl, listCrawls } from "../src/channels/lark-wiki.ts";
+} from "../src/adapters/channels/lark/docs/lark-knowledge.ts";
+import { getCrawl, listCrawls } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { configSchema } from "../src/core/config.ts";
 import { listNotifications } from "../src/kernel/asks/notify.ts";

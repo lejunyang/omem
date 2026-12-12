@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { correlate, type RecordedStep } from "../src/remote/correlate.ts";
+import { correlate, type RecordedStep } from "../src/adapters/remote/recording/correlate.ts";
 
 const site = "https://example.test";
 const page_id = "tab-7";

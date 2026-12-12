@@ -36,7 +36,7 @@ type Probe = {
 };
 
 const probes: Record<string, Probe> = {
-  asks_browser_pending: { from: "src/remote/browser-bridge-gate.ts",
+  asks_browser_pending: { from: "src/adapters/remote/bridge/browser-bridge-gate.ts",
     sql: "select id from asks where status='pending' and json_type(context,'$.browser')='object' and json_extract(context,'$.browser.browserId')=? order by created_at", params: ["b1"] },
   asks_egress_pending: { from: "src/kernel/agent/egress/egress-run.ts", whole: true,
     sql: `select id as askId, run_id as runId,
@@ -69,10 +69,10 @@ const probes: Record<string, Probe> = {
     sql: `select id from asks where json_extract(context,'$.key')=? and json_extract(context,'$.chain')=?
       and status='answered' and approved=1 and coalesce(json_extract(context,'$.scope'),'once')='once'
       and json_extract(context,'$.grantUntil') > ? order by answered_at desc limit 1`, params: ["k", "c", "2026-12-09T00:00:00.000Z"] },
-  asks_deferred: { from: "src/channels/lark-asks.ts",
+  asks_deferred: { from: "src/adapters/channels/lark/cards/lark-asks.ts",
     sql: `select id from asks where status='pending'
     and json_extract(context,'$.deferredUntil') <= ? order by json_extract(context,'$.deferredUntil') limit 100`, params: ["2026-12-09T00:00:00.000Z"] },
-  card_ask_id: { from: "src/channels/lark-asks.ts",
+  card_ask_id: { from: "src/adapters/channels/lark/cards/lark-asks.ts",
     sql: "select id, message_id, bot, payload from card_interactions where purpose = 'ask' and status = 'open' and message_id is not null and chat_id = ? and json_extract(payload, '$.askId') = ? order by created_at desc limit 1", params: ["oc_1", "a1"] },
   progress_thread_item: { from: "src/context/items/changes/deadline-check.ts",
     sql: "select id from conversations where json_extract(settings,'$.itemId')=? and status='active'", params: ["i1"] },
@@ -111,7 +111,7 @@ const probes: Record<string, Probe> = {
   runs_eval_conversation: { from: "src/loops/coding/tasks/code-chain.ts",
     sql: `select id, input from runs where kind = 'ask' and status = 'done' and id != ? and json_extract(input, '$.conversationId') = ?
        and json_extract(input, '$.handoff') is null and finished_at > ? and coalesce(json_extract(output, '$.quiet'), 0) = 0 order by finished_at desc limit 5`, params: ["r0", "c1", "2026-12-09"] },
-  guest_run_sender_at: { from: "src/channels/lark-guest.ts",
+  guest_run_sender_at: { from: "src/adapters/channels/lark/bot/lark-guest.ts",
     sql: "select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=? limit ?", params: ["2026-12-09", "ou_1", 10] },
   runs_done_code_verdict: { from: "src/loops/coding/code-auto-follow.ts",
     sql: `select c.id,coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict

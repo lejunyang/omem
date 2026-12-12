@@ -7,10 +7,10 @@ import { claimSituationQuestion } from "../src/loops/situations/chat.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { addMessage } from "../src/kernel/agent/session/threads.ts";
-import { askAsGuest } from "../src/channels/lark-guest.ts";
+import { askAsGuest } from "../src/adapters/channels/lark/bot/lark-guest.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
-import { setupLarkBot } from "../src/channels/lark-bot.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
+import { setupLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
 import { receive } from "../src/kernel/agent/session/inbox.ts";
 

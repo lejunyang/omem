@@ -7,7 +7,7 @@ import { OWNER, userName, nameForOthers } from "../../core/users.ts";
 import { mayOwnSkills, findPersonalSkill, savePersonalSkill } from "../../context/skills/personal-skills.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { ownTurn, checkProfile, ownProfile } from "../../kernel/tools/turn.ts";
-import { browserStepsSchema, BROWSER_STEPS_FILE, validateBrowserSteps } from "../../remote/browser-steps.ts";
+import { browserStepsSchema, BROWSER_STEPS_FILE, validateBrowserSteps } from "../../adapters/remote/browser/browser-steps.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { findSkill, skillHeld, skillEditedByOwner, saveSkill, findAgentSpec, saveAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { one } from "../../core/db.ts";
@@ -112,12 +112,12 @@ export function registerSaveSkillTool() {
       const steps = a.browser_steps ?? files?.[BROWSER_STEPS_FILE];
       if (steps !== undefined) {
         const data = validateBrowserSteps(steps);
-        const { verifySkillBrowserSteps } = await import("../../remote/recordings.ts");
+        const { verifySkillBrowserSteps } = await import("../../adapters/remote/recording/recordings.ts");
         await verifySkillBrowserSteps(ctx.app, a.from_recording ?? data.recording, ctx.userId ?? OWNER, data);
         files = { ...files, [BROWSER_STEPS_FILE]: JSON.stringify(data, null, 2) };
       }
       if (a.from_recording) {
-        const { skillFilesOf } = await import("../../remote/recordings.ts");
+        const { skillFilesOf } = await import("../../adapters/remote/recording/recordings.ts");
         files = { ...await skillFilesOf(ctx.app, a.from_recording, ctx.userId ?? OWNER, a.recording_requests), ...files };
       }
       const targetSkill = { kind: "skill", id: a.name } as const;
@@ -147,7 +147,7 @@ export function registerSaveSkillTool() {
       const before = beforeBehavior(ctx, targetSkill, fileNames);
       const sk = saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: "active", runId: ctx.runId }, ctx.actor);
       noteBehavior(ctx, targetSkill, sk.name, before, a, fileNames);
-      if (a.from_recording) (await import("../../remote/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
+      if (a.from_recording) (await import("../../adapters/remote/recording/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
       // Skills are reusable global files; "belonging to" an agent means being listed in
       // that spec's frontmatter. Name the target when teaching as the main assistant;
       // inside a spec the new skill defaults onto that spec.

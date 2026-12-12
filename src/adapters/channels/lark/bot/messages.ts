@@ -1,13 +1,13 @@
 import { pairingLine, type PairDisplay } from "../../../../loops/chat/pair/pair-labels.ts";
 import { modelDisplayName } from "../../../../kernel/agent/ai/ai-keys.ts";
-import { resourceKeys } from "../../../../channels/lark-resource-keys.ts";
+import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { resolveCitations } from "../../../../channels/common.ts";
-import { sayCard, setTurnCard, turnCard } from "../../../../channels/lark-progress.ts";
-import { type Target, updateLarkCard } from "../../../../channels/lark-send.ts";
-import { larkPrivateChat, type GoneReplyPlace } from "../../../../channels/lark-send.ts";
+import { sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
+import { type Target, updateLarkCard } from "../messages/lark-send.ts";
+import { larkPrivateChat, type GoneReplyPlace } from "../messages/lark-send.ts";
 
 /** Events apps often subscribe to that omem reads another way; seen on a real bot during meetings and group changes. */
 export const QUIET_EVENTS = [

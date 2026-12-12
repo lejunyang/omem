@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { notifyRecurring } from "../../kernel/asks/notify.ts";
 import { getRun, runUser, setRunOutput } from "../../kernel/agent/run/runs.ts";
-import { sendLark } from "../../channels/lark-send.ts";
+import { sendLark } from "../../adapters/channels/lark/messages/lark-send.ts";
 import { HttpError } from "../../core/util.ts";
 
 /** One rule's failures, however it failed (the agent's own report, its script): repeats fold into one notification. */

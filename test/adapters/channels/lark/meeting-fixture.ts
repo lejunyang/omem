@@ -1,8 +1,8 @@
 import { afterEach } from "vitest";
 import { rmSync } from "node:fs";
-import { setLarkCliForTests } from "../../../../src/channels/lark-cli.ts";
-import { resetMeetingsForTests, setMeetingConsumerForTests } from "../../../../src/channels/lark-meetings.ts";
-import { setLarkClient } from "../../../../src/channels/lark-send.ts";
+import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { resetMeetingsForTests, setMeetingConsumerForTests } from "../../../../src/adapters/channels/lark/lark-meetings.ts";
+import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { resetMeetingAnswersForTests } from "../../../../src/channels/meeting-answers.ts";
 import type { Condition } from "../../../../src/loops/rules/types.ts";
 import { testApp } from "../../../helpers.ts";

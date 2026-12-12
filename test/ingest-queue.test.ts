@@ -6,7 +6,7 @@ import { createUser } from "../src/core/users.ts";
 import { run, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { appendToSource, getSource, upsertSource } from "../src/context/sources/store.ts";
-import { persistChatMessages } from "../src/channels/lark-messages.ts";
+import { persistChatMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

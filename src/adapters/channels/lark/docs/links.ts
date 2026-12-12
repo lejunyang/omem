@@ -25,9 +25,9 @@ export function docLinks(text: string, origin: string, self: string) {
 }
 
 /** A wiki page's child pages that are docs (other kinds stay where they are); errors leave the page without them. */
-export async function childPages(app: App, url: string, origin: string, max: number, node: import("../../../../channels/lark-wiki.ts").WikiNode | null): Promise<Link[]> {
+export async function childPages(app: App, url: string, origin: string, max: number, node: import("./lark-wiki.ts").WikiNode | null): Promise<Link[]> {
   try {
-    const { wikiChildren, nodeUrl, isReadableNode } = await import("../../../../channels/lark-wiki.ts");
+    const { wikiChildren, nodeUrl, isReadableNode } = await import("./lark-wiki.ts");
     if (!node?.hasChild || node.nodeType === "shortcut") return [];
     const { nodes } = await wikiChildren(app, node, max);
     return nodes.filter(isReadableNode).map((n) => ({ url: nodeUrl(origin, n), title: n.title }));

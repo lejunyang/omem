@@ -5,7 +5,7 @@ import { ACCOUNT_USE_LABEL, assistOn, ownerAssist, ownerSaysOff, selfAssist, set
 import { findUser, larkOpenIdOf, listUsers, OWNER } from "../../../core/users.ts";
 import { now, zoneMidnight, zonedParts } from "../../../core/util.ts";
 import { MY_AI_ACCOUNTS, accountEntries, loggedIn, type MemberAccountUse } from "../../../kernel/agent/accounts/accounts.ts";
-import { doubaoTokenSource } from "../../../agents/doubao-auth.ts";
+import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 import { routineUseProblem } from "../../../kernel/agent/accounts/member-run-ai.ts";
 import { sandboxSupport } from "../../../kernel/agent/sandbox/sandbox.ts";
 

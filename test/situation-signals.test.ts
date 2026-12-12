@@ -3,11 +3,11 @@ import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { injectSteering, takeSteering } from "../src/loops/chat/steer.ts";
 import { threadMessages } from "../src/kernel/agent/session/threads.ts";
-import { setupLarkBot } from "../src/channels/lark-bot.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";
-import { captureChatNow } from "../src/channels/lark-personal.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setupLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { setOwnerInChatForTests } from "../src/adapters/channels/lark/bot/lark-guest.ts";
+import { captureChatNow } from "../src/adapters/channels/lark/lark-personal.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { handlingOf } from "../src/kernel/runs/handling.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
@@ -210,7 +210,7 @@ describe("持续跟进的下一轮", () => {
     expect(question.meta.addressed).toBe(true);
     // The start's turn is done: one batch today, the 关注's limit. A routine signal alone waits for tomorrow;
     // a batch with the owner's words or a question goes on.
-    const { prefilterBatch } = await import("../src/channels/lark-watch.ts");
+    const { prefilterBatch } = await import("../src/adapters/channels/lark/messages/lark-watch.ts");
     const routine = messages.filter(m => m.meta.situationEvent === "lark:om_routine");
     expect(await prefilterBatch(app, i.conversationId, routine)).toMatch(/到了这个关注每天的上限（1）/);
     expect(await prefilterBatch(app, i.conversationId, [...routine, question])).toBeNull();

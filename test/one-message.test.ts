@@ -7,8 +7,8 @@ import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts
 import { WAKE_NOTE } from "../src/loops/supervise/wakes.ts";
 import { one, run } from "../src/core/db.ts";
 import { notify } from "../src/kernel/asks/notify.ts";
-import { alreadySaid, foldIntoAsk } from "../src/channels/lark-asks.ts";
-import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
+import { alreadySaid, foldIntoAsk } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { recordInteraction, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 /**

@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { readLarkSecrets } from "../../channels/lark-setup.ts";
+import { readLarkSecrets } from "../../adapters/channels/lark/lark-setup.ts";
 import { accessToken } from "./connections/connections.ts";
 import { can, isOwner, spacesWith } from "./permissions.ts";
 import { authFetch } from "./connections/providers.ts";

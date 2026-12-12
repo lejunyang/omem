@@ -4,7 +4,7 @@ import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { ANSWER_WAIT_MS, handleAskAction, askCard } from "../src/channels/lark-asks.ts";
+import { ANSWER_WAIT_MS, handleAskAction, askCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
 import { testApp } from "./helpers.ts";
 import { addTask, ownerQuestionText } from "../src/loops/coding/tasks/code-tasks.ts";
 

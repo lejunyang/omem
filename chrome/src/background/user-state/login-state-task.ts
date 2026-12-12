@@ -7,7 +7,7 @@ import type { TaskControl } from "../bridge/bridge-client.ts";
 import { awaitBridgeJudgment } from "../bridge/bridge-judgment.ts";
 import { actuatorDelay } from "../actuator/actuator-service.ts";
 import { executeUserStateTask } from "./user-state-service.ts";
-import { loginOperationUrl, type LoginAction } from "../../../../src/remote/browser-login-contract.ts";
+import { loginOperationUrl, type LoginAction } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 
 type Bridge = ReturnType<typeof createBridgeService>;
 

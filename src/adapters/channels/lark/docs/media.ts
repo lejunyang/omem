@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../../../core/app.ts";
 import { keepOriginal } from "../../../../context/sources/import.ts";
-import { larkCli } from "../../../../channels/lark-cli.ts";
-import { withExtension } from "../../../../channels/lark-messages.ts";
+import { larkCli } from "../lark-cli.ts";
+import { withExtension } from "../messages/lark-messages.ts";
 
 // ---- media ---------------------------------------------------------------------------
 const RATE_LIMITED = /rate|limit|frequen|too many|429|99991400/i;

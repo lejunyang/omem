@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { run, one } from "../src/core/db.ts";
-import { setupLarkBot } from "../src/channels/lark-bot.ts";
-import { buildCard, onLarkSent, sendLark, setLarkBotClient, setReplyFallback } from "../src/channels/lark-send.ts";
+import { setupLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { buildCard, onLarkSent, sendLark, setLarkBotClient, setReplyFallback } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 type Post = { to: string; inThread: boolean; text: string; id: string };

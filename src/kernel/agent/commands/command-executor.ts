@@ -29,7 +29,7 @@ import { remoteGit } from "../git/git-command.ts";
 import { stop } from "../host/spawn.ts";
 import { onToolTokenRevoked, toolContextForToken } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { larkCliInstallation } from "../../../channels/lark-cli-path.ts";
+import { larkCliInstallation } from "../../../adapters/channels/lark/lark-cli-path.ts";
 import { actingAs } from "../../../loops/rules/acting.ts";
 import { credentialMaskPlan, EXECUTOR_SCRATCH, privateTmpEnv, runDirectoryMountPlan, workspaceMountPlan } from "../sandbox/mount-plan.ts";
 

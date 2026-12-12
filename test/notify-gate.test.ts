@@ -15,7 +15,7 @@ describe("notify ignore rules", () => {
 });
 
 import { ownerAlreadyHandled } from "../src/channels/notify-gate.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 
 describe("notify gate: owner already handled", () => {

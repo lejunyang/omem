@@ -11,7 +11,7 @@ import { addTask, applyReverts, lastRound, listCheckpoints, listTasks, recordChe
 import { advanceWork, reviewAgain, settleTask, taskReview } from "../../../src/loops/coding/code-loop.ts";
 import { retryRun } from "../../../src/kernel/agent/run/retry.ts";
 import { identity } from "../../../src/loops/coding/branch/code-branch.ts";
-import { snapshot } from "../../../src/channels/lark-code-progress.ts";
+import { snapshot } from "../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import type { CodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { addRunEvent, createRun, getRun, ResumeRunAt, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";

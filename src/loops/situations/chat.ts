@@ -21,7 +21,7 @@ export async function claimSituationQuestion(app: App, q: { chatId: string; mess
   const instance = row && requireInstance(app, OWNER, row.id);
   if (!instance) return false;
   if (!q.userId) {
-    const { takeSituationGuestAsk } = await import("../../channels/lark-guest.ts");
+    const { takeSituationGuestAsk } = await import("../../adapters/channels/lark/bot/lark-guest.ts");
     if (!takeSituationGuestAsk(app, q.senderId, q.messageId)) return true;
   }
   const c = requireSituation(app, OWNER, instance.contextId);

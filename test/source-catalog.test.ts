@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { importLarkDocument, startRefresh } from "../src/channels/lark-docs.ts";
-import { clearWikiLocationCache, wikiChildren } from "../src/channels/lark-wiki.ts";
+import { resetLarkAuthForTests } from "../src/adapters/channels/lark/identity/lark-auth.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { importLarkDocument, startRefresh } from "../src/adapters/channels/lark/docs/lark-docs.ts";
+import { clearWikiLocationCache, wikiChildren } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { all, FILL_WIKI_NODES, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { search } from "../src/context/search/search.ts";

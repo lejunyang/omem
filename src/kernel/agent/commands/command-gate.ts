@@ -1,4 +1,4 @@
-import { redactBody } from "../../../remote/redact.ts";
+import { redactBody } from "../../../adapters/remote/recording/redact.ts";
 import { credentialCommand, guestCredential, noteOwnerLent } from "../credentials/credential-outcome.ts";
 import { answerOperationFact, credentialReadOnly, describeCall, noteOperationFactHit, operationFactText } from "./operation-facts.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
@@ -14,7 +14,7 @@ import { audit } from "../../identity/permissions.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { askNotice, cancelAsk, createAsk, getAsk, markAskSent, registerAskHandler, type Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { buildCard, cardText, closeInteraction, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard } from "../../../channels/lark-send.ts";
+import { buildCard, cardText, closeInteraction, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard } from "../../../adapters/channels/lark/messages/lark-send.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
 import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, waitDecision, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, runInfo, settled, tellRun } from "../command-gate/requests.ts";
 
@@ -48,7 +48,7 @@ async function resolveEntry(app: App, entry: string, why: string): Promise<Appro
   }
   const who = entry.slice(5).trim();
   try {
-    const { resolveMention } = await import("../../../channels/lark-people.ts");
+    const { resolveMention } = await import("../../../adapters/channels/lark/identity/lark-people.ts");
     const p = await resolveMention(app, who);
     if ("all" in p) return owner("审批人不能是所有人，改由本人批准");
     const { identityOwner } = await import("../../../core/users.ts");
@@ -398,8 +398,8 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
     `可以批准：${names}（卡片发在群里，一次批准这${commands.length > 1 ? ` ${commands.length} 条命令，每条` : "条命令，"}只放行一次）`].join("\n\n");
   const ask = createAsk(app, { runId, conversationId: null, userId: people.find((p) => p.userId === who.member)?.userId ?? people[0].userId, kind: "approval", question,
     options: [{ label: "批准" }], tool: "command", args: { commands: commands.map((p) => ({ command: p.command, args: p.shown, cwd: p.cwd })) }, context, allowText: true });
-  const { applyCardMentions } = await import("../../../channels/lark-people.ts");
-  const { larkPrivateChat } = await import("../../../channels/lark-send.ts");
+  const { applyCardMentions } = await import("../../../adapters/channels/lark/identity/lark-people.ts");
+  const { larkPrivateChat } = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   let card = buildCard(commandCard(app, context, runId) as never) as Record<string, unknown>;
   if (!larkPrivateChat(app, a.chatId)) card = applyCardMentions(card, mentions.map((p) => ({ userId: p.lark, name: p.name, email: null })));
   let sent: { messageId: string };

@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { cleanUpLarkIds, formatLine, learnPeople, sourceMessages, storeMessages } from "../src/channels/lark-messages.ts";
-import { applyCardMentions, applyMentions, learnCliPeople, peopleByCliIds, rememberPerson, resolveMention } from "../src/channels/lark-people.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { cleanUpLarkIds, formatLine, learnPeople, sourceMessages, storeMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
+import { applyCardMentions, applyMentions, learnCliPeople, peopleByCliIds, rememberPerson, resolveMention } from "../src/adapters/channels/lark/identity/lark-people.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one } from "../src/core/db.ts";
 import { withBot } from "../src/core/bot-context.ts";
-import { setLarkBotClient } from "../src/channels/lark-send.ts";
+import { setLarkBotClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { search } from "../src/context/search/search.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";

@@ -6,9 +6,9 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { checkView, viewSchema, type ViewComponent } from "../src/kernel/asks/ui-blocks.ts";
 import { one, run } from "../src/core/db.ts";
-import { viewCard } from "../src/channels/lark-asks.ts";
-import { cardImages } from "../src/channels/lark-ui.ts";
-import { setLarkBotClient } from "../src/channels/lark-send.ts";
+import { viewCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { cardImages } from "../src/adapters/channels/lark/cards/lark-ui.ts";
+import { setLarkBotClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 /** The smallest PNG header the host recognizes as a picture. */

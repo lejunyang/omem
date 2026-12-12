@@ -8,9 +8,9 @@ import { createThread, updateThread } from "../src/kernel/agent/session/threads.
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { newId } from "../src/core/util.ts";
 import { one, run } from "../src/core/db.ts";
-import { setupLarkBot } from "../src/channels/lark-bot.ts";
-import { setCotSdk } from "../src/channels/lark-cot.ts";
-import { setLarkBotClient } from "../src/channels/lark-send.ts";
+import { setupLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { setCotSdk } from "../src/adapters/channels/lark/cards/lark-cot.ts";
+import { setLarkBotClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 
@@ -174,7 +174,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
   }, 60_000);
 
   it("a message @-ing the bot in a watched chat is answered once, by the conversation it was asked in", async () => {
-    const { unwatchChat, watchChat, watchPurpose } = await import("../src/channels/lark-watch.ts");
+    const { unwatchChat, watchChat, watchPurpose } = await import("../src/adapters/channels/lark/messages/lark-watch.ts");
     const { saveContext } = await import("../src/channels/listen.ts");
     const watched = await watchChat(app, "oc_watched", { spec: "assistant", on: "all", reply: "auto" });
     saveContext(app, { id: watched.id, kind: "place", note: "有人要查审核单号就帮着查" });

@@ -7,7 +7,7 @@ import { sha256 } from "../src/core/util.ts";
 import { knowledgeQuery, knowledgeGaps, missCandidates, queueMissLeads } from "../src/context/wiki/miss-leads.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { askAsGuest } from "../src/channels/lark-guest.ts";
+import { askAsGuest } from "../src/adapters/channels/lark/bot/lark-guest.ts";
 
 const AT = "2026-12-05T02:00:00.000Z";
 const RECENT = "2026-12-04T02:00:00.000Z";

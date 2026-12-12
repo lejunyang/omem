@@ -6,7 +6,7 @@ import { activeUser, canWrite, findUser, getUser, identitiesOf, identityOwner, l
 import { HttpError, json, now, untilAbort, webLink } from "../../../../core/util.ts";
 import { addNotificationSink, deliveryPlan, withDeferredPush, markPushed, notify, type Notification } from "../../../asks/notify.ts";
 import { answerAsk, getAsk, type Ask } from "../../../asks/asks.ts";
-import { larkBotInfo } from "../../../../channels/lark-send.ts";
+import { larkBotInfo } from "../../../../adapters/channels/lark/messages/lark-send.ts";
 import { askUrgency } from "../../../asks/ask-urgency.ts";
 import { staleDays } from "../../../asks/ask-expiry.ts";
 import { saveConfig, type outletSettings } from "../../../../core/config.ts";

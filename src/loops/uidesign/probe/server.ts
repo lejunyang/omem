@@ -156,7 +156,7 @@ async function cdpSession(wsUrl: string, signal: AbortSignal): Promise<Cdp> {
 
 /** aad's headless browser: `browser_open` on a temporary profile, then the page over its debugging port. */
 const aadBrowser: ProbeBrowser = async ({ url, viewport, expression, signal }) => {
-  const { AadMcp } = await import("../../../remote/aad.ts");
+  const { AadMcp } = await import("../../../adapters/remote/browser/aad.ts");
   // aad only opens a browser on a connection that may give input; nothing here sends any (no control_act).
   const mcp = await new AadMcp(["--allow-input"]).start();
   const stop = () => void mcp.close();

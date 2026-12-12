@@ -13,7 +13,7 @@ import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { snapshot } from "../src/channels/lark-code-progress.ts";
+import { snapshot } from "../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import { testApp } from "./helpers.ts";
 
 /** Run a queued run's handler the way the worker does, and mark it finished. */

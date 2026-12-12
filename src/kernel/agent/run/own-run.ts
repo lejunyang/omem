@@ -18,7 +18,7 @@ import { sourceOf } from "../backends/capacity.ts";
 import { backendCapabilities } from "../backends/capabilities.ts";
 import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { resolveCommand } from "../host/spawn.ts";
-import { doubaoExecutable } from "../../../agents/doubao-cli.ts";
+import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { sandboxData } from "../sandbox/sandbox-data.ts";
 import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport } from "../sandbox/sandbox-home.ts";
 import { addRunEvent, runUser } from "./runs.ts";

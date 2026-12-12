@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordWikiNodes, type WikiNode } from "../src/channels/lark-wiki.ts";
+import { recordWikiNodes, type WikiNode } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { all } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { moveSource } from "../src/context/sources/intake/archive.ts";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { ToolContext } from "../src/kernel/tools/context.ts";
-import { issueUploadFiles, MAX_UPLOAD_FILE, takeUploadFile } from "../src/remote/browser-files.ts";
+import { issueUploadFiles, MAX_UPLOAD_FILE, takeUploadFile } from "../src/adapters/remote/bridge/browser-files.ts";
 import { createApiToken } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";

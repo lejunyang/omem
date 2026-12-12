@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { checkbox, confirm, input, select } from "@inquirer/prompts";
 import { acpCatalog, catalogProfile, fetchRegistry, installHint, installRegistryBinary, npxProfile, platformKey, registryOptions, type CatalogEntry, type RegistryAgent } from "../../kernel/agent/backends/catalog.ts";
 import { commandExists } from "../../kernel/agent/host/spawn.ts";
-import { doubaoTokenExists } from "../../agents/doubao.ts";
+import { doubaoTokenExists } from "../../adapters/backends/doubao/doubao.ts";
 import { builtinProfiles, roleNames, type AgentProfile, type Config } from "../../core/config.ts";
 import { out } from "./output.ts";
 

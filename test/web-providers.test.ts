@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { providers } from "../src/web/providers/index.ts";
-import { setWebFetchForTests } from "../src/web/http.ts";
+import { providers } from "../src/adapters/web-search/providers/index.ts";
+import { setWebFetchForTests } from "../src/adapters/web-search/http.ts";
 
 const fixtures: Record<string, unknown> = {
   anysearch: { code: 0, data: { results: [{ title: "Guide", url: "https://example.com", snippet: "Summary", published_at: "2026-12-01" }] } },

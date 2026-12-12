@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 import { answerAsk, createAsk, lapseAsk } from "../src/kernel/asks/asks.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
-import { registerLarkAsks, releaseDeferredAsks } from "../src/channels/lark-asks.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { registerLarkAsks, releaseDeferredAsks } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

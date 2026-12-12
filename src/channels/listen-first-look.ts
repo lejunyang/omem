@@ -118,7 +118,7 @@ export async function prepareListen(ctx: RunContext, input: FirstLookInput): Pro
     return { done: { skipped: `${answered}：交回这一批` } };
   }
   // Screened like a batch (lark-watch.ts prefilterBatch: only with a decision model, the day's limit always).
-  const { prefilterBatch } = await import("./lark-watch.ts");
+  const { prefilterBatch } = await import("../adapters/channels/lark/messages/lark-watch.ts");
   const batch = left.filter((x) => x.row).map((x) => ({ id: x.row!.id, text: x.row!.text, meta: JSON.parse(x.row!.meta) as Record<string, unknown> }));
   const skipped = batch.length ? await prefilterBatch(app, l.conversationId, batch, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) }) : null;
   if (skipped) {
@@ -239,7 +239,7 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
   const requested = "requested" in material ? material.requested : null;
   const { receive } = await import("../kernel/agent/session/inbox.ts");
   if (requested) {
-    const { watchBatchLimit } = await import("./lark-watch.ts");
+    const { watchBatchLimit } = await import("../adapters/channels/lark/messages/lark-watch.ts");
     const context = getContext(app, l.contextId);
     // The 关注 is still the one this look was started for: its person, its state, its conversation and its
     // groups (帮你回复 runs as the person whose 关注 it is).

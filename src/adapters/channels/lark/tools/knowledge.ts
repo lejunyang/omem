@@ -21,7 +21,7 @@ export function registerLarkKnowledgeTools() {
       batch: z.number().int().min(1).max(1000).optional(),
     }),
     handler: async (ctx, a) => {
-      const w = await import("../../../../channels/lark-wiki.ts");
+      const w = await import("../docs/lark-wiki.ts");
       const show = (c: ReturnType<typeof w.crawlSummary>) =>
         `${c.id}《${c.rootTitle ?? c.root}》${{ running: "进行中", paused: "已暂停", done: "已完成", stopped: "已停止" }[c.status]}：读了 ${c.read} 篇，待读 ${c.queued}，失败 ${c.failed}，没读 ${c.skipped}（层数 ${c.depth}，上限 ${c.maxDocs}${c.batch ? `，每批 ${c.batch}` : ""}，空间 ${c.spaceId}）${c.errors.length ? `\n  最近的错误：${c.errors.join("；")}` : ""}`;
       if (a.action === "status") {
@@ -64,10 +64,10 @@ export function registerLarkKnowledgeTools() {
       if (ctx.role !== "kb-scout" || !ctx.runId) throw new HttpError(403, "仅给知识库分类的角色可使用");
       const ids = (getRun(ctx.app, ctx.runId).input.kbIds as string[] | undefined) ?? [];
       if (!ids.includes(a.kb)) throw new HttpError(403, `知识库 ${a.kb} 不在本次任务里`);
-      const k = await import("../../../../channels/lark-knowledge.ts");
+      const k = await import("../docs/lark-knowledge.ts");
       let action = a.action;
       let target: string | undefined;
-      let fresh: import("../../../../channels/lark-knowledge.ts").NewSpace | undefined;
+      let fresh: import("../docs/lark-knowledge.ts").NewSpace | undefined;
       if (action === "map") {
         if (!a.space) throw new HttpError(400, "map 要填 space（已有空间的 id）");
         target = writeSpace(ctx, a.space);

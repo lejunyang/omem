@@ -8,7 +8,7 @@ export function doubaoCommands(program: Command, open: () => App) {
     .description("各飞书应用的豆包权限与本机授权状态")
     .action(async () => {
       const app = open();
-      const { doubaoStatus } = await import("../../../../agents/doubao.ts");
+      const { doubaoStatus } = await import("../doubao.ts");
       const s = await doubaoStatus(app.home, app.config);
       for (const a of s.apps) {
         const state = a.authorized ? "已授权，可用" : a.missing.length ? `缺权限：${a.missing.join("、")}` : "有权限，未授权（omem doubao auth）";
@@ -25,7 +25,7 @@ export function doubaoCommands(program: Command, open: () => App) {
     .option("--app <appId>", "经哪个机器人应用授权（默认 omem 的主机器人；只影响本人自己的令牌）")
     .action(async (o) => {
       const app = open();
-      const { authorizeDoubao, checkDoubaoApp, doubaoApps } = await import("../../../../agents/doubao.ts");
+      const { authorizeDoubao, checkDoubaoApp, doubaoApps } = await import("../doubao.ts");
       const apps = await doubaoApps(app.home, app.config);
       const target = o.app ? apps.find((a) => a.appId === o.app) : apps[0];
       if (!target) return console.log(o.app ? `omem 没有应用 ${o.app} 的 App Secret` : "omem 还没有绑定带 App Secret 的飞书应用：omem setup → 渠道 → 飞书机器人");

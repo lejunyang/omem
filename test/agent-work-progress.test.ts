@@ -5,11 +5,11 @@ import { addMessage, createThread, updateThread } from "../src/kernel/agent/sess
 import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { onlyMovedOn, queueAgentRound, refreshWork, startAgentWork, type AgentWork } from "../src/context/work/agent-work.ts";
 import { createAsk } from "../src/kernel/asks/asks.ts";
-import { showThinking, watchAgentBubbles } from "../src/channels/lark-agent-cot.ts";
-import { startReplyProgress } from "../src/channels/lark-progress.ts";
-import { finishCot, hasCot, setCotSdk } from "../src/channels/lark-cot.ts";
-import { flushWorkProgress, workProgressView } from "../src/channels/lark-work-progress.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { showThinking, watchAgentBubbles } from "../src/adapters/channels/lark/cards/lark-agent-cot.ts";
+import { startReplyProgress } from "../src/adapters/channels/lark/cards/lark-progress.ts";
+import { finishCot, hasCot, setCotSdk } from "../src/adapters/channels/lark/cards/lark-cot.ts";
+import { flushWorkProgress, workProgressView } from "../src/adapters/channels/lark/cards/lark-work-progress.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

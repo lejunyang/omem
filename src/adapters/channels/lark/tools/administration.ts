@@ -13,7 +13,7 @@ export function registerLarkAdministrationTools() {
     description: "列出本人飞书最近活跃的会话，以及哪些已被订阅采集（只读）。用于帮本人挑选要关注的群。",
     schema: z.object({}),
     handler: async (ctx) => {
-      const { listLarkChats, getSubscriptions, capturePolicyFor, CHAT_KIND_LABELS, POLICY_LABELS } = await import("../../../../channels/lark-personal.ts");
+      const { listLarkChats, getSubscriptions, capturePolicyFor, CHAT_KIND_LABELS, POLICY_LABELS } = await import("../lark-personal.ts");
       const subs = new Map(getSubscriptions(ctx.app).map((s) => [s.chatId, s]));
       const chats = await listLarkChats(ctx.app);
       return (
@@ -44,7 +44,7 @@ export function registerLarkAdministrationTools() {
       const pace = a.pages_per_minute !== undefined || a.concurrency !== undefined;
       if (a.days === undefined && !a.files && !pace) return "要回溯历史给 days，要补拉图片和附件给 files=true，要调速度给 pages_per_minute / concurrency。";
       if ((a.days !== undefined || a.files) && !a.chat_ids?.length) return "回溯或补拉要给 chat_ids。";
-      const m = await import("../../../../channels/lark-personal.ts");
+      const m = await import("../lark-personal.ts");
       const out: string[] = [];
       if (pace) {
         const { saveConfig } = await import("../../../../core/config.ts");
@@ -59,7 +59,7 @@ export function registerLarkAdministrationTools() {
         out.push(`已安排 ${a.chat_ids!.length} 个会话回溯${a.days ? `往前 ${a.days} 天` : "全部历史"}${a.ingest ? "，完成后整理" : "（只保存，可检索）"}。`);
       }
       if (a.files) {
-        const { fillResourcesInBackground } = await import("../../../../channels/lark-messages.ts");
+        const { fillResourcesInBackground } = await import("../messages/lark-messages.ts");
         const input = ctx.runId ? one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId)?.input : undefined;
         const r = fillResourcesInBackground(ctx.app, a.chat_ids!, input ? (JSON.parse(input) as { conversationId?: string }).conversationId : undefined);
         out.push(r.started ? `开始补拉 ${r.total} 个缺的图片和附件，完成后通知本人。` : `没有补拉：${r.reason}。`);
@@ -85,7 +85,7 @@ export function registerLarkAdministrationTools() {
     write: true,
     schema: z.object({ chat_id: z.string(), policy: z.enum(["ingest", "involved", "store", "skip", "default"]) }),
     handler: async (ctx, a) => {
-      const { setCapturePolicy, POLICY_LABELS } = await import("../../../../channels/lark-personal.ts");
+      const { setCapturePolicy, POLICY_LABELS } = await import("../lark-personal.ts");
       setCapturePolicy(ctx.app, a.chat_id, a.policy === "default" ? null : a.policy);
       return a.policy === "default" ? `会话 ${a.chat_id} 恢复默认采集方式` : `会话 ${a.chat_id} 的采集方式改为：${POLICY_LABELS[a.policy]}`;
     },
@@ -97,7 +97,7 @@ export function registerLarkAdministrationTools() {
     write: true,
     schema: z.object({ chat_id: z.string(), name: z.string(), subscribe: z.boolean(), space: z.string().optional() }),
     handler: async (ctx, a) => {
-      const { setSubscribed } = await import("../../../../channels/lark-personal.ts");
+      const { setSubscribed } = await import("../lark-personal.ts");
       setSubscribed(ctx.app, { chatId: a.chat_id, name: a.name }, a.subscribe, a.subscribe ? writeSpace(ctx, a.space) : undefined);
       return a.subscribe ? `已订阅「${a.name}」，采集到空间 ${space(ctx, a.space)}（需要在定时任务中开启飞书采集）` : `已取消订阅「${a.name}」`;
     },
@@ -126,7 +126,7 @@ export function registerLarkAdministrationTools() {
         return { id: found.id, role: s.role };
       });
       const { addMember, createUser, emailHolder, getUser, identityOwner, linkIdentity, updateUser } = await import("../../../../core/users.ts");
-      const { resolveMention } = await import("../../../../channels/lark-people.ts");
+      const { resolveMention } = await import("../identity/lark-people.ts");
       // The chat this turn is in: names are looked up among its members, as an @ would be.
       const conv = runThread(ctx);
       const ext = conv ? one<{ external_id: string | null; channel: string }>(ctx.app.db, "select external_id, channel from conversations where id = ?", conv) : undefined;
@@ -140,7 +140,7 @@ export function registerLarkAdministrationTools() {
           if (!email && p.userId.startsWith("ou_")) {
             // The directory's email, when the bot may read it (contact:user.email:readonly).
             try {
-              const { larkClient } = await import("../../../../channels/lark-send.ts");
+              const { larkClient } = await import("../messages/lark-send.ts");
               const res = await larkClient().contact.user.get({ path: { user_id: p.userId }, params: { user_id_type: "open_id" } });
               const u = (res as { data?: { user?: { enterprise_email?: string; email?: string } } }).data?.user;
               email = u?.enterprise_email || u?.email || null;
@@ -150,7 +150,7 @@ export function registerLarkAdministrationTools() {
           const user = existing ? getUser(ctx.app, existing) : createUser(ctx.app, { name: p.name, email: email ?? null });
           // An account added earlier by email takes the bot's open_id too: they are not a guest from the first message.
           if (p.userId.startsWith("ou_") && !identityOwner(ctx.app, "lark", p.userId)) linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: ctx.app.config.lark.appId ?? null, display: p.name });
-          const { rememberPerson } = await import("../../../../channels/lark-people.ts");
+          const { rememberPerson } = await import("../identity/lark-people.ts");
           rememberPerson(ctx.app, p.userId.startsWith("ou_") ? { botOpenId: p.userId, email, name: p.name } : { userId: p.userId, email, name: p.name });
           if (existing && email && !user.email && !emailHolder(ctx.app, email, user.id)) updateUser(ctx.app, user.id, { email });
           for (const s of spaces) addMember(ctx.app, s.id, user.id, s.role);

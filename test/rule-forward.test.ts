@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { one, run } from "../src/core/db.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { forgetChatBots } from "../src/loops/rules/engine.ts";
 import { forwardAction } from "../src/loops/rules/forward.ts";
 import { getRule, saveRule } from "../src/loops/rules/store.ts";

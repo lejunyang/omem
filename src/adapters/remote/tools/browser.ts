@@ -2,11 +2,11 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { OWNER } from "../../../core/users.ts";
 import { localStamp, HttpError } from "../../../core/util.ts";
-import { tabsTool, readTool, actTool, fetchTool, waitTool, replayTool } from "../../../remote/browser-tools.ts";
-import { tabsOverviewTool, tabsProposeTool } from "../../../remote/browser-tabs-tools.ts";
-import { submitTabPlanTool } from "../../../remote/browser-tabs-plan.ts";
-import { loginStateTool, loginProposeTool, loginSwitchTool } from "../../../remote/browser-login-tools.ts";
-import { proposalSchema as operationRuleProposal, proposeOperationRule } from "../../../remote/operation-rule.ts";
+import { tabsTool, readTool, actTool, fetchTool, waitTool, replayTool } from "../browser/browser-tools.ts";
+import { tabsOverviewTool, tabsProposeTool } from "../browser/browser-tabs-tools.ts";
+import { submitTabPlanTool } from "../browser/browser-tabs-plan.ts";
+import { loginStateTool, loginProposeTool, loginSwitchTool } from "../bridge/browser-login-tools.ts";
+import { proposalSchema as operationRuleProposal, proposeOperationRule } from "../operation-rule.ts";
 
 export function registerBrowserTools() {
   def({
@@ -14,7 +14,7 @@ export function registerBrowserTools() {
     description: "列出本人录制的操作（“远程”页面里的浏览器页面或桌面窗口，或本人用 Chrome 扩展在自己浏览器里录的）：编号、要做的事、步数、是否已整理成技能。",
     schema: z.object({ limit: z.number().int().min(1).max(50).optional() }),
     handler: async (ctx, a) => {
-      const { fromExtension, listRecordings } = await import("../../../remote/recordings.ts");
+      const { fromExtension, listRecordings } = await import("../recording/recordings.ts");
       const list = listRecordings(ctx.app, ctx.userId ?? OWNER, a.limit ?? 20);
       if (!list.length) return "还没有录制。";
       return list.map((r) => `- ${r.id}（${fromExtension(r) ? "Chrome 扩展" : r.kind === "browser" ? "浏览器" : "桌面"}，${localStamp(r.createdAt, ctx.app.config.timezone)}，${r.status}）${r.goal || "（没写要做的事）"}：${r.summary.actions ?? r.summary.replayable ?? 0} 个动作${r.summary.requests ? `，${r.summary.requests} 个请求` : ""}${r.skill ? `，已成技能 ${r.skill}` : ""}`).join("\n");
@@ -34,7 +34,7 @@ export function registerBrowserTools() {
       bodies: z.boolean().optional(),
       noise: z.boolean().optional(),
     }),
-    handler: async (ctx, a) => (await import("../../../remote/recordings.ts")).readRecording(ctx.app, a.id, ctx.userId ?? OWNER, a),
+    handler: async (ctx, a) => (await import("../recording/recordings.ts")).readRecording(ctx.app, a.id, ctx.userId ?? OWNER, a),
   });
 
   def(tabsTool);
@@ -71,7 +71,7 @@ export function registerBrowserTools() {
       sites: z.array(z.string().min(1).max(200)).min(1).max(10).describe("要去的网站（域名或网址）"),
       access: z.enum(["read", "write"]).optional().describe("只要看就写 read（默认），要提交、修改写 write；最后借成什么由主人决定"),
     }),
-    handler: async (ctx, a) => (await import("../../../remote/lending.ts")).borrowProfile(ctx, a),
+    handler: async (ctx, a) => (await import("../lending.ts")).borrowProfile(ctx, a),
   });
 
   def({

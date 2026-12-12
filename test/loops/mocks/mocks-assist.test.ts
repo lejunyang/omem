@@ -9,8 +9,8 @@ import { HttpError } from "../../../src/core/util.ts";
 import { registerMockAssistRoute } from "../../../src/loops/mocks/assist.ts";
 import { decideProposal, proposeMockChange } from "../../../src/loops/mocks/proposals.ts";
 import { saveMockSet } from "../../../src/loops/mocks/store.ts";
-import { browserBridge } from "../../../src/remote/browser-bridge.ts";
-import { browserOrigin } from "../../../src/remote/browser-tools.ts";
+import { browserBridge } from "../../../src/adapters/remote/bridge/browser-bridge.ts";
+import { browserOrigin } from "../../../src/adapters/remote/browser/browser-tools.ts";
 import { testApp } from "../../helpers.ts";
 
 vi.mock("../../../src/kernel/agent/jobs.ts", async importOriginal => ({

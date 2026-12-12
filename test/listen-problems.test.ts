@@ -6,7 +6,7 @@ import { __testHandlers, createRun, getRun } from "../src/kernel/agent/run/runs.
 import { findThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { watchedNote } from "../src/kernel/agent/session/sessions.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
+import { routeWatchedMessages } from "../src/adapters/channels/lark/messages/lark-watch.ts";
 import { chatListened, getContext, releaseAdopted, saveContext } from "../src/channels/listen.ts";
 import { followProblemMessages, problemsDue, problemsOf, problemsText, trackProblem } from "../src/channels/listen-problems.ts";
 import { coachTask } from "../src/channels/listen-coach.ts";

@@ -20,8 +20,8 @@ import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunO
 import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { getThread } from "../src/kernel/agent/session/threads.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { sendLark, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { closeVault } from "../src/kernel/identity/vault.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { allProfiles, configSchema } from "../src/core/config.ts";

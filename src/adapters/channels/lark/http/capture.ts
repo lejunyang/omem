@@ -13,12 +13,12 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   // Feishu message action (docs/v2/lark-message-action.md): the /lark/ page signs its JSSDK calls here, then hands the picked messages over.
   server.post("/api/lark/jsapi-sign", async (req) => {
     const b = q(z.object({ url: z.string().min(1).max(4000) }), req.body);
-    return (await import("../../../../channels/lark-message-action.ts")).jsapiSignature(app, b.url);
+    return (await import("../bot/lark-message-action.ts")).jsapiSignature(app, b.url);
   });
   // Whether the picked messages are in a group, and whether “当前群聊” can be offered there.
   server.post("/api/lark/message-action/source", async (req) => {
     const b = q(z.object({ chatId: z.string().min(1).max(200) }), req.body);
-    return (await import("../../../../channels/lark-message-action.ts")).chatSource(app, who(req), b.chatId);
+    return (await import("../bot/lark-message-action.ts")).chatSource(app, who(req), b.chatId);
   });
   server.post("/api/lark/message-action", async (req) => {
     const message = z.object({
@@ -32,17 +32,17 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
       openMessageId: z.string().max(200).optional(),
     });
     const b = q(z.object({ messages: z.array(message).min(1).max(20), instruction: z.string().trim().min(1).max(4000), deliver: z.enum(["dm", "group", "here"]), groupName: z.string().max(60).optional(), inviteSenders: z.boolean().optional() }), req.body);
-    return (await import("../../../../channels/lark-message-action.ts")).handleMessageAction(app, who(req), b);
+    return (await import("../bot/lark-message-action.ts")).handleMessageAction(app, who(req), b);
   });
 
   // ------------------------------------------------------------ lark personal
   server.get("/api/lark/chats", async () => {
-    const { listLarkChats, capturePolicyFor } = await import("../../../../channels/lark-personal.ts");
+    const { listLarkChats, capturePolicyFor } = await import("../lark-personal.ts");
     return { chats: (await listLarkChats(app)).map((c) => ({ ...c, policy: capturePolicyFor(app, c) })) };
   });
   // Chats capture has read, with kind, mute state and what is done with them.
   server.get("/api/lark/captured", async req => {
-    const { capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const { capturedChats } = await import("../lark-personal.ts");
     const user = who(req);
     const policies = app.config.lark.capture.policies;
     if (user === OWNER) return { chats: capturedChats(app), policies };
@@ -58,19 +58,19 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   });
   // History before the first read, a few pages per poll into monthly archive sources.
   server.post("/api/lark/chats/:id/backfill", async (req) => {
-    const { requestBackfill } = await import("../../../../channels/lark-personal.ts");
+    const { requestBackfill } = await import("../lark-personal.ts");
     const b = q(z.object({ days: z.number().int().min(0).max(3650), ingest: z.boolean().default(false) }), req.body);
     return requestBackfill(app, (req.params as { id: string }).id, b.days, b.ingest);
   });
   // Images and files of saved messages that were never downloaded.
   server.post("/api/lark/fill-files", async (req) => {
-    const { fillResourcesInBackground } = await import("../../../../channels/lark-messages.ts");
+    const { fillResourcesInBackground } = await import("../messages/lark-messages.ts");
     const b = q(z.object({ chatIds: z.array(z.string()).max(500).optional() }), req.body ?? {});
     return fillResourcesInBackground(app, b.chatIds);
   });
-  server.get("/api/lark/fill-files", async () => (await import("../../../../channels/lark-messages.ts")).fillResourcesStatus());
+  server.get("/api/lark/fill-files", async () => (await import("../messages/lark-messages.ts")).fillResourcesStatus());
   server.put("/api/lark/chats/:id/policy", async (req) => {
-    const { setCapturePolicy, capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const { setCapturePolicy, capturedChats } = await import("../lark-personal.ts");
     const b = q(z.object({ policy: z.enum(["ingest", "involved", "store", "skip"]).nullable() }), req.body);
     const id = (req.params as { id: string }).id;
     setCapturePolicy(app, id, b.policy);
@@ -78,7 +78,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   });
   // Always read this chat and organize it (into `spaceId`, or where it goes now), or stop.
   server.put("/api/lark/chats/:id/subscription", async (req) => {
-    const { setSubscribed, capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const { setSubscribed, capturedChats } = await import("../lark-personal.ts");
     const b = q(z.object({ subscribed: z.boolean(), name: z.string().max(500), spaceId: z.string().optional() }), req.body);
     if (b.spaceId && !findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
     const id = (req.params as { id: string }).id;
@@ -87,7 +87,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   });
   // Which space this chat's capture goes to from now on.
   server.put("/api/lark/chats/:id/space", async (req) => {
-    const { setChatSpace, capturedChats } = await import("../../../../channels/lark-personal.ts");
+    const { setChatSpace, capturedChats } = await import("../lark-personal.ts");
     const b = q(z.object({ spaceId: z.string() }), req.body);
     if (!findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
     const id = (req.params as { id: string }).id;
@@ -95,16 +95,16 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
   });
   server.post("/api/lark/poll", async () => {
-    const { pollLark } = await import("../../../../channels/lark-personal.ts");
+    const { pollLark } = await import("../lark-personal.ts");
     return pollLark(app);
   });
   // What the owner's lark-cli login lacks for reading knowledge bases and writing docs; POST starts a login for it.
   server.get("/api/lark/user-permissions", async () => {
-    const { missingUserScopes, cliUser } = await import("../../../../channels/lark-auth.ts");
+    const { missingUserScopes, cliUser } = await import("../identity/lark-auth.ts");
     return { user: await cliUser(), ...(await missingUserScopes(["wiki-read", "doc-write"])) };
   });
   server.post("/api/lark/user-permissions", async (req) => {
-    const { missingUserScopes, requestUserScopes } = await import("../../../../channels/lark-auth.ts");
+    const { missingUserScopes, requestUserScopes } = await import("../identity/lark-auth.ts");
     const b = q(z.object({ scopes: z.array(z.string().regex(/^[a-z:._]+$/)).max(30).optional() }), req.body ?? {});
     const scopes = b.scopes ?? (await missingUserScopes(["wiki-read", "doc-write"])).missing.map((m) => m.anyOf[0]);
     if (!scopes.length) return { url: null };
@@ -112,13 +112,13 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   });
   // The bot apps' permissions and event subscriptions (lark-bot-check.ts), and fixing them by scan.
   server.get("/api/lark/bot-check", async req => {
-    const bots = await (await import("../../../../channels/lark-bot-check.ts")).checkLarkBots(app);
+    const bots = await (await import("../bot/lark-bot-check.ts")).checkLarkBots(app);
     return { bots: who(req) === OWNER ? bots : bots.map(({ ref, name, scopes, events }) => ({
       ref, name, scopes: { missing: scopes.missing, unknown: scopes.unknown }, events: { missing: events.missing },
     })) };
   });
   server.post("/api/lark/bot-check/:ref/scan", async (req) => {
     const ref = q(z.object({ ref: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/) }), req.params).ref;
-    return (await import("../../../../channels/lark-bot-check.ts")).updateLarkBotByScan(app, ref);
+    return (await import("../bot/lark-bot-check.ts")).updateLarkBotByScan(app, ref);
   });
 }

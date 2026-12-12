@@ -4,8 +4,8 @@ import { createUser } from "../src/core/users.ts";
 import { all } from "../src/core/db.ts";
 import { closeVault, storeConnection } from "../src/kernel/identity/vault.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { DOUBAO_SCOPES } from "../src/agents/doubao.ts";
-import { askDoubaoMembers, doubaoMembers } from "../src/agents/doubao-members.ts";
+import { DOUBAO_SCOPES } from "../src/adapters/backends/doubao/doubao.ts";
+import { askDoubaoMembers, doubaoMembers } from "../src/adapters/backends/doubao/doubao-members.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) { closeVault(app.home); app.db.close(); } });

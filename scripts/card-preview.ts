@@ -26,7 +26,7 @@ import { chromium } from "playwright";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { answerAsk, createAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
-import { askCard, viewCard } from "../src/channels/lark-asks.ts";
+import { askCard, viewCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
 import { designConfirmation } from "../src/loops/designs/work.ts";
 import { recordReview, type LeadResult } from "../src/loops/coding/review/review.ts";
 import { askConfirm, askDone, reviewDigest } from "../src/loops/coding/review/review-chain.ts";
@@ -168,7 +168,7 @@ async function samples(): Promise<Record<string, Card>> {
 
     // 有人找你 (docs/v2/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
     {
-      const { persistChatMessages } = await import("../src/channels/lark-messages.ts");
+      const { persistChatMessages } = await import("../src/adapters/channels/lark/messages/lark-messages.ts");
       const { createRun } = await import("../src/kernel/agent/run/runs.ts");
       const { notify } = await import("../src/kernel/asks/notify.ts");
       const { notificationCard } = await import("../src/channels/item-notification.ts");
@@ -198,7 +198,7 @@ async function samples(): Promise<Record<string, Card>> {
       // The same card once decided: 不发 with 结论不对 and a sentence; or settled because the owner answered there first.
       const draftPayload = { runId: drafted, text: "好的，今天下午加回去，加完在群里说一声。", head: draftHead };
       cards["mention-dropped"] = await decideMentionReply(app, draftPayload, false, null, "小林", "wrong", undefined, "名单上周改过，先核对最新的");
-      cards["mention-answered"] = (await import("../src/channels/lark-send.ts")).buildCard(await answeredSpec(app, drafted, mention, draftPayload, { text: "好，下午加回去" }, { line: "给群里找你的消息拟的回复这次没用上，再有 4 次就先停 7 天不拟，只提醒你" }));
+      cards["mention-answered"] = (await import("../src/adapters/channels/lark/messages/lark-send.ts")).buildCard(await answeredSpec(app, drafted, mention, draftPayload, { text: "好，下午加回去" }, { line: "给群里找你的消息拟的回复这次没用上，再有 4 次就先停 7 天不拟，只提醒你" }));
 
       const decide = handling();
       const decideTitle = mentionTitle(mention, "测试账号要不要现在加回白名单", true);
@@ -230,7 +230,7 @@ async function samples(): Promise<Record<string, Card>> {
     // 帮你回复 (src/rules/first-look.ts): still looking, with the box to say which way; and answered.
     {
       const { firstLookCardSpec } = await import("../src/loops/rules/listen/first-look.ts");
-      const { buildCard } = await import("../src/channels/lark-send.ts");
+      const { buildCard } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
       const quote = { markdown: "**小王**：退款单 R2026120301 一直显示处理中，用户说钱没到，辛苦看下是卡在哪" };
       cards["first-look-escalate"] = buildCard(firstLookCardSpec({ title: "帮你回复：还在查", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "blue", blocks: [quote, { fold: { title: "背景和依据", markdown: "- 预查：退款单已提交到支付通道，状态 PROCESSING。\n- 还没看通道回调日志。" } }, { hr: true }, { markdown: "退款已经提交给支付通道，还没收到回调，我继续核。" }, { markdown: "**还在查**：查支付通道回调日志，看是没回调还是回调失败" }] }, { stop: true, dismiss: true, continueDeep: true }) as never);
       cards["first-look-answered"] = buildCard(firstLookCardSpec({ title: "帮你回复", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "green", blocks: [quote, { hr: true }, { markdown: "通道 12:05 回调失败（银行卡已注销），退款退回了余额，让用户在钱包里查。" }] }, { share: true, dismiss: true, continueDeep: true }, "小林 14:20 让接着查：再确认余额到账时间") as never);

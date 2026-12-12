@@ -1,8 +1,8 @@
-import { doubaoAuthorizationReason, doubaoRunCredential } from "../../../agents/doubao-auth.ts";
+import { doubaoAuthorizationReason, doubaoRunCredential } from "../../../adapters/backends/doubao/doubao-auth.ts";
 import { selectedMemberAccount } from "../accounts/accounts.ts";
 import { runUser } from "./runs.ts";
 import { agentRunError } from "../types.ts";
-import type { DoubaoCredential } from "../../../agents/doubao.ts";
+import type { DoubaoCredential } from "../../../adapters/backends/doubao/doubao.ts";
 
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
@@ -10,10 +10,10 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import { findAcpSession, runAcp } from "../acp/acp.ts";
 import { runCli } from "../backends/cli.ts";
-import { doubaoAppFor, doubaoApps, resumeDoubaoReply, runDoubao } from "../../../agents/doubao.ts";
+import { doubaoAppFor, doubaoApps, resumeDoubaoReply, runDoubao } from "../../../adapters/backends/doubao/doubao.ts";
 import { retireRecordedSession, sessionCleanup } from "../session/session-cleanup.ts";
 import { backendCapabilities } from "../backends/capabilities.ts";
-import { doubaoAcpNote, doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli, withoutRunToken } from "../../../agents/doubao-cli.ts";
+import { doubaoAcpNote, doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli, withoutRunToken } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { probeFor } from "../../../loops/improve/probe.ts";
 import { requireReviewModel, resolveModelOption, reviewProfileAllowed } from "../backends/models.ts";
 import { afterTurn, quotaEvents } from "../accounts/quota.ts";

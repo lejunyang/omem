@@ -2,8 +2,8 @@ import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { one } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
-import { checkDoubaoApp, doubaoAccessToken, doubaoAppFor, doubaoApps, readDoubaoTokens, type DoubaoApp } from "../agents/doubao.ts";
-import { isApp, type LarkMessage } from "./lark-messages.ts";
+import { checkDoubaoApp, doubaoAccessToken, doubaoAppFor, doubaoApps, readDoubaoTokens, type DoubaoApp } from "../adapters/backends/doubao/doubao.ts";
+import { isApp, type LarkMessage } from "../adapters/channels/lark/messages/lark-messages.ts";
 
 /**
  * A one-to-one Feishu message as the owner, sent by Doubao (docs/v2/mentions.md “经豆包发送”).
@@ -144,7 +144,7 @@ type Look = { state: "match"; messageId: string } | { state: "differs"; messageI
 
 /** Read the private chat (or the owner's sent one-to-one messages) since the send began. Read-only. */
 async function lookForIt(chatId: string | null, owner: string | undefined, body: string, since: number): Promise<Look> {
-  const { fetchMessages, messageText, timeMs } = await import("./lark-personal.ts");
+  const { fetchMessages, messageText, timeMs } = await import("../adapters/channels/lark/lark-personal.ts");
   let found: LarkMessage[];
   try {
     if (chatId) found = await fetchMessages(["+chat-messages-list", "--chat-id", chatId, "--order", "desc"], since, Date.now() + 60_000, { pages: 1 });
@@ -172,7 +172,7 @@ export async function sendViaDoubao(app: App, input: { body: string; to: DoubaoR
   const body = input.body.trim();
   if (!body) throw new HttpError(400, "没有要发的内容");
   if (body.includes(BEGIN) || body.includes(END)) throw new HttpError(400, "正文里有分隔标记，不经豆包发送");
-  const { ownerOpenId } = await import("./lark-personal.ts");
+  const { ownerOpenId } = await import("../adapters/channels/lark/lark-personal.ts");
   const owner = await ownerOpenId();
   const profile: AgentProfile = { id: "doubao-send", name: "豆包（代发私聊）", transport: "doubao", command: "doubao-openapi", args: [], env: { DOUBAO_APP_ID: ready.app.appId }, idleTimeoutMs: 120_000 };
   const since = Date.now() - 5_000;
@@ -219,7 +219,7 @@ export function doubaoOutcomeLine(d: DoubaoSent) {
 
 /** The owner's own check after deploying: a short message to themselves (manual only). */
 export async function doubaoSelfTest(app: App) {
-  const { cliUser } = await import("./lark-auth.ts");
+  const { cliUser } = await import("../adapters/channels/lark/identity/lark-auth.ts");
   const me = await cliUser();
   if (!me?.openId) throw new HttpError(400, "读不到本人的飞书身份（lark-cli 未登录），没法给自己发");
   const to = recipientOf(app, me.openId, me.name ?? "我自己", null);

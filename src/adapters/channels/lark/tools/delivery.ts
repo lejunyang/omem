@@ -32,7 +32,7 @@ export type LarkTargetArgs = z.infer<typeof larkTarget>;
 
 /** Which chat a target lands in, and whether this run may post there. */
 export async function larkGuard(ctx: ToolContext, t: LarkTargetArgs) {
-  const { larkClientFor } = await import("../../../../channels/lark-send.ts");
+  const { larkClientFor } = await import("../messages/lark-send.ts");
   const client = larkClientFor(ctx.larkBot);
   let chat = t.chat_id;
   if (t.reply_to) {
@@ -60,14 +60,14 @@ export async function larkGuard(ctx: ToolContext, t: LarkTargetArgs) {
 }
 
 /** Who an urgent / members-only message reaches, checked against what this run may do. */
-export async function larkDelivery(ctx: ToolContext, t: LarkTargetArgs, chat: string | null): Promise<import("../../../../channels/lark-send.ts").Delivery> {
+export async function larkDelivery(ctx: ToolContext, t: LarkTargetArgs, chat: string | null): Promise<import("../messages/lark-send.ts").Delivery> {
   if (!t.urgent?.length && !t.only_to?.length) return {};
   const allowed = ctx.larkPowers;
   if (t.urgent?.length && !allowed?.urgent) throw new HttpError(403, "这次任务不能加急：只有本人明确要求或规则允许加急时才可以。去掉 urgent 再发");
   if (t.only_to?.length && !allowed?.private) throw new HttpError(403, "这次任务不能发只给部分人看的消息：只有本人明确要求或规则允许时才可以。去掉 only_to 再发");
   if (t.urgent?.length && t.only_to?.length) throw new HttpError(400, "只给部分人看的消息不能加急：二选一");
   if (t.only_to?.length && !chat) throw new HttpError(400, "只给部分人看的消息要发在群里（chat_id 或群里的 reply_to）");
-  const { resolveMention } = await import("../../../../channels/lark-people.ts");
+  const { resolveMention } = await import("../identity/lark-people.ts");
   const people = async (list: string[]) => {
     const out = [];
     for (const who of list) {
@@ -80,7 +80,7 @@ export async function larkDelivery(ctx: ToolContext, t: LarkTargetArgs, chat: st
   return t.urgent?.length ? { urgent: await people(t.urgent) } : { onlyTo: await people(t.only_to!) };
 }
 
-export const deliveryNote = (d: import("../../../../channels/lark-send.ts").Delivery) =>
+export const deliveryNote = (d: import("../messages/lark-send.ts").Delivery) =>
   d.onlyTo?.length ? `（只给 ${d.onlyTo.map((p) => p.name).join("、")} 看）` : d.urgent?.length ? `（加急 ${d.urgent.map((p) => p.name).join("、")}）` : "";
 
 export function registerLarkReactTool() {
@@ -92,7 +92,7 @@ export function registerLarkReactTool() {
     handler: async (ctx, a) => {
       await larkGuard(ctx, { reply_to: a.message_id });
       if (ctx.larkDraft) return "草稿模式下不加表情。";
-      const { reactLark } = await import("../../../../channels/lark-send.ts");
+      const { reactLark } = await import("../messages/lark-send.ts");
       await reactLark(a.message_id, a.emoji ?? "OnIt", ctx.larkBot);
       return "已加表情";
     },

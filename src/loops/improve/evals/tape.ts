@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
 import type { TapeFile } from "./tape-files.ts";
-import { redactRecordedJwts } from "../../../remote/redact.ts";
+import { redactRecordedJwts } from "../../../adapters/remote/recording/redact.ts";
 
 /**
  * The recording of what a question-answering run called (docs/v2/evals.md “工具录像”): every omem

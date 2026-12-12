@@ -12,10 +12,10 @@ import { held } from "../../../../kernel/tools/approval.ts";
 import {
   type DocEditScope, type WikiWriteOperation, type WikiWriteTarget, docEditDecision, wikiWriteDecision,
   WIKI_WRITE_OPERATIONS, type WikiWriteScope, docPreview,
-} from "../../../../channels/lark-doc-approval.ts";
+} from "../docs/lark-doc-approval.ts";
 import { def } from "../../../../kernel/tools/registry.ts";
 import { all, one } from "../../../../core/db.ts";
-import { boardLarkDocument } from "../../../../agents/board-lark-read.ts";
+import { boardLarkDocument } from "../board-lark-read.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { runSendFile } from "../../../../kernel/tools/files.ts";
 import { AGENT_NOTE } from "../../../../kernel/asks/asks.ts";
@@ -92,7 +92,7 @@ export function registerLarkDocumentTools() {
     }),
     handler: async (ctx, a) => {
       ownerOnly(ctx, "doc-write");
-      const w = await import("../../../../channels/lark-doc-write.ts");
+      const w = await import("../docs/lark-doc-write.ts");
       const place = await w.docPlace(ctx.app, a.under);
       if (!place.node || place.node.nodeType !== "origin") throw new HttpError(400, "under 必须是实际的知识库节点，不能是云空间文档或快捷方式");
       const user = ctx.larkUserId ?? ctx.userId ?? OWNER;
@@ -129,7 +129,7 @@ export function registerLarkDocumentTools() {
     }),
     handler: async (ctx, a) => {
       ownerOnly(ctx, "docs");
-      const w = await import("../../../../channels/lark-doc-write.ts");
+      const w = await import("../docs/lark-doc-write.ts");
       const input = {
         doc: ctx.incomingWork ? boardLarkDocument(ctx, a.doc) : a.doc, scope: a.scope, keyword: a.keyword, startBlockId: a.start_block_id, endBlockId: a.end_block_id, maxDepth: a.max_depth,
         contextBefore: a.context_before, contextAfter: a.context_after, detail: a.detail, format: a.format,
@@ -157,7 +157,7 @@ export function registerLarkDocumentTools() {
     }),
     handler: async (ctx, a) => {
       ownerOnly(ctx, "doc-write");
-      const w = await import("../../../../channels/lark-doc-write.ts");
+      const w = await import("../docs/lark-doc-write.ts");
       const place = await w.placeFor(ctx.app, a.parent);
       // A missing image fails here, before the owner is asked to approve.
       const local = await docFiles(ctx, a.content);
@@ -189,8 +189,8 @@ export function registerLarkDocumentTools() {
       approval_docs: z.array(z.string().min(1)).min(1).max(20).optional().describe("首次审批时列出本次任务所有要编辑的文档链接，一次批准这些文档的后续编辑。只列本人要求修改的文档；不填只批准当前文档"),
     }),
     handler: async (ctx, a) => {
-      const w = await import("../../../../channels/lark-doc-write.ts");
-      const edit = { doc: a.doc, command: a.command, content: a.content, pattern: a.pattern, format: a.format, blockId: a.block_id, startBlockId: a.start_block_id, endBlockId: a.end_block_id, srcBlockIds: a.src_block_ids, revisionId: a.revision_id, files: [] as import("../../../../channels/lark-doc-write.ts").DocFile[] };
+      const w = await import("../docs/lark-doc-write.ts");
+      const edit = { doc: a.doc, command: a.command, content: a.content, pattern: a.pattern, format: a.format, blockId: a.block_id, startBlockId: a.start_block_id, endBlockId: a.end_block_id, srcBlockIds: a.src_block_ids, revisionId: a.revision_id, files: [] as import("../docs/lark-doc-write.ts").DocFile[] };
       w.checkUpdate(edit);
       // Local images and diagram files: copied next to the content (a missing one fails before any approval).
       ({ content: edit.content, files: edit.files } = await docFiles(ctx, edit.content));
@@ -242,7 +242,7 @@ export function registerLarkDocumentTools() {
     }),
     handler: async (ctx, a) => {
       ownerOnly(ctx, "doc-write");
-      const w = await import("../../../../channels/lark-doc-write.ts");
+      const w = await import("../docs/lark-doc-write.ts");
       w.checkCopyScopes(ctx.app);
       const from = await w.docPlace(ctx.app, a.doc);
       const to = await w.placeFor(ctx.app, a.target);
@@ -261,7 +261,7 @@ export function registerLarkDocumentTools() {
     schema: z.object({ doc: z.string().describe("要移动的文档或知识库页面链接"), target: z.string().describe("目标：知识库页面链接、云空间文件夹链接或 my_library") }),
     handler: async (ctx, a) => {
       ownerOnly(ctx, "doc-write");
-      const w = await import("../../../../channels/lark-doc-write.ts");
+      const w = await import("../docs/lark-doc-write.ts");
       const from = await w.docPlace(ctx.app, a.doc);
       const to = await w.placeFor(ctx.app, a.target);
       const wikiWrite = from.wiki && to.wiki ? { operation: "move" as const, targets: [from.wiki, to.wiki] } : undefined;
@@ -361,9 +361,9 @@ async function docCitations(ctx: ToolContext, content: string | undefined, markd
  */
 async function docFiles(ctx: ToolContext, content: string | undefined) {
   const at = /(\bpath\s*=\s*)(["'])@(?!@)([^"']+)\2/g;
-  if (!content || !content.match(at)) return { content, files: [] as import("../../../../channels/lark-doc-write.ts").DocFile[] };
+  if (!content || !content.match(at)) return { content, files: [] as import("../docs/lark-doc-write.ts").DocFile[] };
   const { statSync } = await import("node:fs");
-  const files: import("../../../../channels/lark-doc-write.ts").DocFile[] = [];
+  const files: import("../docs/lark-doc-write.ts").DocFile[] = [];
   const named = new Map<string, string>();
   for (const m of content.matchAll(at)) {
     const ref = m[3];

@@ -4,10 +4,10 @@ import { callTool, contextToolNames, type ToolContext } from "../src/agents/tool
 import { saveSkill, setSkillStatus } from "../src/kernel/agent/prompt/specs.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";
-import { judgeBrowser, judgeSchema } from "../src/remote/browser-bridge-gate.ts";
-import { replayArguments } from "../src/remote/browser-replay.ts";
-import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
+import { browserBridge, type BrowserTask } from "../src/adapters/remote/bridge/browser-bridge.ts";
+import { judgeBrowser, judgeSchema } from "../src/adapters/remote/bridge/browser-bridge-gate.ts";
+import { replayArguments } from "../src/adapters/remote/browser/browser-replay.ts";
+import { BROWSER_STEPS_FILE } from "../src/adapters/remote/browser/browser-steps.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 

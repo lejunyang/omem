@@ -6,8 +6,8 @@ import { forgetReaders, readerAccess, readerChats } from "../src/kernel/identity
 import { setChatMemberListerForTests, setDocPublicityForTests, syncChatMembers, syncDocPublic } from "../src/auth/lark-readers-sync.ts";
 import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { persistChatMessages } from "../src/channels/lark-messages.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { persistChatMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
 import { createApiToken, createUser, linkIdentity, personalSpaceId, updateUser } from "../src/core/users.ts";

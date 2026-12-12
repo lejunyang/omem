@@ -61,14 +61,14 @@ import { createDesign, getDesign, setConcernState, submitRevision } from "../src
 import { recordReqStatus, saveReqs } from "../src/context/items/work/requirements.ts";
 import { recordTests } from "../src/context/items/work/req-tests.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
 import { recordFiring, saveRule } from "../src/loops/rules/store.ts";
 import { saveProbe } from "../src/loops/rules/probes/probes.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
-import { recordWikiNodes } from "../src/channels/lark-wiki.ts";
+import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";

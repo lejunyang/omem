@@ -25,7 +25,7 @@ import { catalogEntry, installHint, pluginBackendStatus, referencedPluginProfile
 import { cloudAccess } from "../backends/cloud-probe.ts";
 import { cloudToolGuide } from "../backends/cloud-tools.ts";
 import { backendCapabilities, type BackendCapabilities } from "../backends/capabilities.ts";
-import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "../../../agents/doubao-cli.ts";
+import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { dropUnavailable, issueToolToken, onToolTokenRevoked, toolList } from "../../../agents/tools.ts";
 import { aiUsageText, type AgentEvent, type AgentRequest, type InstructionParts, type McpAccess } from "../types.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
@@ -201,7 +201,7 @@ export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: bo
 
 export function prepareRun(
   app: App,
-  input: { actor: Actor; noExtraMcp?: boolean; browser?: import("../../../remote/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string },
+  input: { actor: Actor; noExtraMcp?: boolean; browser?: import("../../../adapters/remote/browser/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string },
 ): PreparedRun {
   const userId = input.userId ?? runUser(app, input.runId);
   const spec = "spec" in input.actor ? input.actor.spec : null;

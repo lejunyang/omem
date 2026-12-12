@@ -1,5 +1,5 @@
 import { telemetryRunEvent } from "../../modules/plugins/telemetry/telemetry-runs.ts";
-import { redactRecordedJwts } from "../../../remote/redact.ts";
+import { redactRecordedJwts } from "../../../adapters/remote/recording/redact.ts";
 import { noteRunEvent } from "../run/run-trouble.ts";
 import { noteCommandGateEvent } from "../commands/command-gate-watch.ts";
 import type { App } from "../../../core/app.ts";

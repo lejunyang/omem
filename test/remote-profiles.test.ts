@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { clearStaleLock, profilesRoot, readAliases, readMeta, resolveName, sweepExpired } from "../src/remote/profiles.ts";
-import { profileDir } from "../src/remote/sessions.ts";
+import { clearStaleLock, profilesRoot, readAliases, readMeta, resolveName, sweepExpired } from "../src/adapters/remote/profiles.ts";
+import { profileDir } from "../src/adapters/remote/sessions.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

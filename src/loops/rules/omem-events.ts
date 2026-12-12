@@ -1,7 +1,7 @@
 import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { json, sha256, truncate } from "../../core/util.ts";
-import { recordBrowserWatchResult } from "../../browser/watch-results.ts";
+import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
 import type { OmemFacts, RuleEvent } from "./types.ts";
 
 /**

@@ -4,7 +4,7 @@ import { sessionOthersSchema, type SessionOthers } from "../../../core/config.ts
 import { all, one } from "../../../core/db.ts";
 import { accessibleSpaces, getUser, OWNER, personalSpaceId, updateUser, userName } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { guestSpaces } from "../../../channels/lark-guest.ts";
+import { guestSpaces } from "../../../adapters/channels/lark/bot/lark-guest.ts";
 import { messagesById } from "../../../loops/chat/live-progress.ts";
 import { personOfMessage } from "./person-sessions.ts";
 import { runUser, type Run } from "../run/runs.ts";

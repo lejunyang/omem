@@ -1,4 +1,4 @@
-import { doubaoRunCredential } from "../../../agents/doubao-auth.ts";
+import { doubaoRunCredential } from "../../../adapters/backends/doubao/doubao-auth.ts";
 import { runUser } from "../run/runs.ts";
 
 import { createHash } from "node:crypto";
@@ -10,8 +10,8 @@ import { json, now } from "../../../core/util.ts";
 import { PluginBackendUnavailable, requirePluginBackend, referencedPluginProfiles } from "../backends/catalog.ts";
 import { cleanupAcpSession } from "../acp/acp.ts";
 import { disposableChildren } from "./session-children.ts";
-import { deleteDoubaoCliSession, doubaoFeatures } from "../../../agents/doubao-cli.ts";
-import { deleteDoubaoSession, doubaoAppFor, doubaoApps, doubaoSessionStatus } from "../../../agents/doubao.ts";
+import { deleteDoubaoCliSession, doubaoFeatures } from "../../../adapters/backends/doubao/doubao-cli.ts";
+import { deleteDoubaoSession, doubaoAppFor, doubaoApps, doubaoSessionStatus } from "../../../adapters/backends/doubao/doubao.ts";
 import type { AgentEvent, AgentRequest, SessionCleanup } from "../types.ts";
 import { MENTION_FOLLOW_MS } from "../../../loops/mentions/channel.ts";
 import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPolicy } from "../egress/network-policy.ts";

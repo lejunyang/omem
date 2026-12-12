@@ -4,7 +4,7 @@ import type { App } from "../src/core/app.ts";
 type Request = { method: string; url: string; data?: any; params?: any };
 type Event = { event_type: string; content: string };
 const app = {} as App;
-let cot: typeof import("../src/channels/lark-cot.ts");
+let cot: typeof import("../src/adapters/channels/lark/cards/lark-cot.ts");
 let requests: Request[];
 let respond: (r: Request) => Promise<any>;
 let info: ReturnType<typeof vi.spyOn>;
@@ -53,7 +53,7 @@ beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   requests = [];
   respond = async (r) => accepted(r);
-  cot = await import("../src/channels/lark-cot.ts");
+  cot = await import("../src/adapters/channels/lark/cards/lark-cot.ts");
   cot.setCotSdk({ request: async (r) => { requests.push(structuredClone(r)); return respond(r); } });
 });
 afterEach(() => {
@@ -345,7 +345,7 @@ it("a bubble a restart left open is ended on the next start", async () => {
   expect(JSON.parse(String((db.prepare("select value from kv where key = 'lark_cot_open'").get() as { value: string }).value))).toHaveProperty("run_left");
   // A new process: the turn's state is gone, the record is not.
   vi.resetModules();
-  const next = await import("../src/channels/lark-cot.ts");
+  const next = await import("../src/adapters/channels/lark/cards/lark-cot.ts");
   next.setCotSdk({ request: async (r) => { requests.push(structuredClone(r)); return accepted(r); } });
   requests = [];
   await next.closeStaleBubbles(withDb);

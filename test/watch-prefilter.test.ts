@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
-import { prefilterBatch } from "../src/channels/lark-watch.ts";
+import { prefilterBatch } from "../src/adapters/channels/lark/messages/lark-watch.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { testApp } from "./helpers.ts";
 
@@ -65,7 +65,7 @@ it("gives the decision model the context: the owner's words here, rules on the g
 
 it("gives Feishu's own lines a speaker, so a batch with them is still screened and may stay quiet", async () => {
   const app = testApp(); apps.push(app);
-  const { routeWatchedMessages, SYSTEM_SPEAKER } = await import("../src/channels/lark-watch.ts");
+  const { routeWatchedMessages, SYSTEM_SPEAKER } = await import("../src/adapters/channels/lark/messages/lark-watch.ts");
   const { threadMessages } = await import("../src/kernel/agent/session/threads.ts");
   const { mayStayQuiet } = await import("../src/loops/chat/quiet.ts");
   const { getRun } = await import("../src/kernel/agent/run/runs.ts");

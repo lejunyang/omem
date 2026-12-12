@@ -1,8 +1,8 @@
 import { apps, at, setup } from "./meeting-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handleCardAction } from "../../../../src/channels/lark-actions.ts";
-import { setLarkCliForTests } from "../../../../src/channels/lark-cli.ts";
-import { meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../../src/channels/lark-meetings.ts";
+import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../../src/adapters/channels/lark/lark-meetings.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { settleMeetingAnswersForTests } from "../../../../src/channels/meeting-answers.ts";

@@ -4,7 +4,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { readSettingSecrets } from "./setting-secrets.ts";
-import { readWebKeys } from "../../../web/keys.ts";
+import { readWebKeys } from "../../../adapters/web-search/keys.ts";
 import { readKeys } from "../../agent/ai/ai-keys.ts";
 import { HttpError } from "../../../core/util.ts";
 import { findSpace, getSpace, listSpaces } from "../../../core/spaces.ts";

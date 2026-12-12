@@ -15,7 +15,7 @@ import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../src/kernel
 import { takeSteering } from "../src/loops/chat/steer.ts";
 import { fireAfterWait } from "../src/loops/rules/engine.ts";
 import type { RuleAction, RuleEvent } from "../src/loops/rules/types.ts";
-import { changedBrowserWatch, listBrowserWatches, saveBrowserWatch } from "../src/browser/watches.ts";
+import { changedBrowserWatch, listBrowserWatches, saveBrowserWatch } from "../src/adapters/remote/watch/watches.ts";
 
 let app: App;
 let server: Awaited<ReturnType<typeof startServer>>;

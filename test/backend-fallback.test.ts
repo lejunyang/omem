@@ -1,4 +1,4 @@
-import { saveDoubaoToken } from "../src/agents/doubao.ts";
+import { saveDoubaoToken } from "../src/adapters/backends/doubao/doubao.ts";
 
 import { threadTurn } from "../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
@@ -121,7 +121,7 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
   app.config.agents.fallback = [{ profile: "spare" }];
   Object.assign(app.config.agents.cloudTools, { enabled: true, credentialIn: "message", backends: ["cloud"] });
   // The probe is tied to the Doubao app and token it ran with: they come first.
-  const doubao = await import("../src/agents/doubao.ts");
+  const doubao = await import("../src/adapters/backends/doubao/doubao.ts");
   vi.spyOn(doubao, "doubaoApps").mockResolvedValue([{ appId: "fake", secret: "unused" }]);
   saveDoubaoToken(app.home, { appId: "fake", accessToken: "fake-token", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
   const probe = await probeCloud(app, "cloud", async (_app, _profile, req) => ({

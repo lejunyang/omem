@@ -3,7 +3,7 @@ import { telemetrySecrets } from "../../../identity/vault.ts";
 import { join } from "node:path";
 import type { App } from "../../../../core/app.ts";
 import { troubleSignature } from "../../../base/diagnostics/incident-text.ts";
-import { REDACTED, sensitiveKey } from "../../../../remote/redact.ts";
+import { REDACTED, sensitiveKey } from "../../../../adapters/remote/recording/redact.ts";
 import { secretRevision } from "../../../base/secret-revision.ts";
 
 type Redactor = (value: unknown, meta?: boolean, metrics?: boolean) => unknown;

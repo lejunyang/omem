@@ -10,9 +10,9 @@ import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { answerAsk, createAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { meetingLinks, outcomesTask } from "../src/loops/improve/meeting-outcomes.ts";
-import { resetMeetingsForTests, tickMeetings } from "../src/channels/lark-meetings.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { minutesSeen } from "../src/channels/lark-personal.ts";
+import { resetMeetingsForTests, tickMeetings } from "../src/adapters/channels/lark/lark-meetings.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { minutesSeen } from "../src/adapters/channels/lark/lark-personal.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

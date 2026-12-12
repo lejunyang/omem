@@ -373,7 +373,7 @@ export function resolveDest(input: Pick<FirstLookInput, "to" | "direct" | "chat"
 
 /** The user's id for this bot (open_ids are per app); the owner's is known per bot, a member's for the main bot. */
 function larkIdOf(app: App, userId: string, bot: string | undefined) {
-  return import("../../../channels/lark-send.ts").then((s) => (userId === OWNER ? s.larkOwnerOpenId(app, bot ?? "main") : !bot || bot === "main" ? larkOpenIdOf(app, userId) : undefined) ?? null);
+  return import("../../../adapters/channels/lark/messages/lark-send.ts").then((s) => (userId === OWNER ? s.larkOwnerOpenId(app, bot ?? "main") : !bot || bot === "main" ? larkOpenIdOf(app, userId) : undefined) ?? null);
 }
 
 type CardBody = { title: string; subtitle?: string; color: string; blocks: Record<string, unknown>[] };
@@ -399,7 +399,7 @@ function cardOf(body: CardBody, b: Buttons, note?: string) {
 }
 
 async function quoteBlock(input: FirstLookInput, messages: LookMessage[]) {
-  const { cardText } = await import("../../../channels/lark-send.ts");
+  const { cardText } = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   const last = messages.at(-1)!;
   return { markdown: `**${cardText(last.sender)}**：${cardText(truncate(last.text.replace(/\s+/g, " "), 300))}${messages.length > 1 ? `\n<font color='grey'>（连同前面 ${messages.length - 1} 条）</font>` : ""}` };
 }
@@ -432,7 +432,7 @@ async function firstBody(app: App, input: FirstLookInput, messages: LookMessage[
 
 /** Send a card to the user: in the group only they see, else their private chat with the bot. */
 async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body: CardBody, buttons: Buttons, payload: Omit<CardPayload, "body" | "buttons" | "ephemeral">, why: string[]) {
-  const send = await import("../../../channels/lark-send.ts");
+  const send = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   const userLark = await larkIdOf(app, input.userId, input.bot);
   const allowed = userLark ? [userLark] : [];
   if (to === "chat") {
@@ -446,7 +446,7 @@ async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body:
   if (to === "ephemeral") {
     if (!userLark) why.push("不知道本人在这个机器人里的 id，改私聊");
     else {
-      const known = input.userId === OWNER ? await import("../../../channels/lark-guest.ts").then((g) => g.ownerInChatKnown(app, input.chat!.id)).catch(() => null) : null;
+      const known = input.userId === OWNER ? await import("../../../adapters/channels/lark/bot/lark-guest.ts").then((g) => g.ownerInChatKnown(app, input.chat!.id)).catch(() => null) : null;
       if (known === false) why.push("本人不在这个群里，改私聊");
       else {
         try {
@@ -574,7 +574,7 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
   const to: Dest = !d || d.to === "none" ? resolveDest(input, "escalate").to : d.to;
   // A 关注's batch answering in the chat does so itself; to the user only, it comes here (also when the first was held back).
   if (input.listen && ((look.output.deep as { runId?: string } | undefined)?.runId !== deep.id || look.output.deepDelivered || !d || (d.to === "none" && !d.withheld) || to === "chat")) return;
-  const send = await import("../../../channels/lark-send.ts");
+  const send = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   const replyTo = d?.replyTo ?? input.messages.at(-1)!.id;
   let sent: { to: Dest | "none"; messageId: string | null } = { to: "none", messageId: null };
   if (answer) {
@@ -671,7 +671,7 @@ async function continueFirstLook(app: App, look: Run, input: FirstLookInput, by:
  * batch) is stopped; 不用了: the card is put away. Returns the card to show, and whether the card stays usable.
  */
 export async function decideCard(app: App, interactionId: string, payload: CardPayload, act: string, by: string, direction = ""): Promise<{ card: Record<string, unknown>; toast: string; keepOpen: boolean }> {
-  const send = await import("../../../channels/lark-send.ts");
+  const send = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   const look = getRun(app, payload.lookRunId);
   const input = look.input as unknown as FirstLookInput;
   const at = new Date().toLocaleString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", timeZone: app.config.timezone });

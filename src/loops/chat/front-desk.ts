@@ -6,7 +6,7 @@ import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../co
 import { audit } from "../../kernel/identity/permissions.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { guestSpaces, emptyGuestSpace } from "../../channels/lark-guest.ts";
+import { guestSpaces, emptyGuestSpace } from "../../adapters/channels/lark/bot/lark-guest.ts";
 import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
 import { findRule } from "../rules/store.ts";
 import { workInConversation } from "../../context/work/agent-work.ts";

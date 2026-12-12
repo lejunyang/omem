@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { listAssistants, overDailyLimit, removeAssistant, updateAssistant } from "../src/loops/chat/assistants.ts";
 import { receive } from "../src/kernel/agent/session/inbox.ts";
-import { botSender } from "../src/channels/lark-bots.ts";
+import { botSender } from "../src/adapters/channels/lark/bot/lark-bots.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";

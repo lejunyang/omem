@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mediaDownloadState, newMediaCost, noteMediaCost } from "../src/channels/lark-docs.ts";
+import { mediaDownloadState, newMediaCost, noteMediaCost } from "../src/adapters/channels/lark/docs/lark-docs.ts";
 
 describe("what a Feishu doc's media cost", () => {
   it("keeps a slow doc for the diagnosis and says it in the log; a quick one and a doc without media are not noted", () => {

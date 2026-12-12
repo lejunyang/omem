@@ -15,7 +15,7 @@ import { addMember, createUser, emailHolder, findUser, getUser, identitiesOf, li
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
 import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
 import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections/connections.ts";
-import { docCaptureOf, setDocCapture } from "../../channels/lark-doc-filter.ts";
+import { docCaptureOf, setDocCapture } from "../../adapters/channels/lark/docs/lark-doc-filter.ts";
 import { appView, setAppConfig } from "./login/apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../modules/plugins/catalog/platforms.ts";
 import { featuresOf, scopesFor } from "./features.ts";
