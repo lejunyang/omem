@@ -164,9 +164,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   const { packageRoot } = await import("./setup.ts");
   seedBuiltinSkills(app, packageRoot());
   (await import("./context/skills/rule-packs.ts")).seedBundledTaskRules(app, packageRoot());
-  const { seedBuiltinFlows } = await import("./flows/definitions.ts");
+  const { seedBuiltinFlows } = await import("./loops/flows/definitions.ts");
   seedBuiltinFlows(app, packageRoot());
-  const { attachFlows } = await import("./flows/engine.ts");
+  const { attachFlows } = await import("./loops/flows/engine.ts");
   attachFlows(app);
   // Groups watched the old way become 「关注」(channels/listen.ts).
   const moved = (await import("./channels/listen.ts")).migrateWatches(app);

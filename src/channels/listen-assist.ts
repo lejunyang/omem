@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, localStamp, now, truncate } from "../core/util.ts";
 import { itemFocus } from "../agents/turn-context.ts";
-import { itemFlow, itemStages } from "../flows/store.ts";
+import { itemFlow, itemStages } from "../loops/flows/store.ts";
 import { CODE_STARTERS } from "../agents/tool-help.ts";
 import { lineTimeline } from "../items/changes.ts";
 import { stepBrief } from "../items/change-step-store.ts";

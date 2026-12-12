@@ -18,7 +18,7 @@ import { tentativeAmong } from "./tentative.ts";
 import { todayMinute, todayOn } from "./today-time.ts";
 import { assignedForToday } from "./assigned-sweep.ts";
 import { descendantIds, rootOf } from "./tree.ts";
-import { personStagesFor } from "../flows/people.ts";
+import { personStagesFor } from "../loops/flows/people.ts";
 
 /**
  * 今天 (docs/v2/next.md “节奏”): one card in the morning, and only what the owner has to know or decide

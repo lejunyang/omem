@@ -76,7 +76,7 @@ const probes: Record<string, Probe> = {
     sql: "select id, message_id, bot, payload from card_interactions where purpose = 'ask' and status = 'open' and message_id is not null and chat_id = ? and json_extract(payload, '$.askId') = ? order by created_at desc limit 1", params: ["oc_1", "a1"] },
   progress_thread_item: { from: "src/items/deadline-check.ts",
     sql: "select id from conversations where json_extract(settings,'$.itemId')=? and status='active'", params: ["i1"] },
-  flow_runner_deadlines: { from: "src/flows/engine.ts",
+  flow_runner_deadlines: { from: "src/loops/flows/engine.ts",
     sql: `select s.item_id from item_stages s join item_flows f on f.item_id=s.item_id where state='doing' and f.ended_at is null
         and json_extract(control,'$.runnerDeadline') <= ? and json_extract(control,'$.reported') is not 1
         order by json_extract(control,'$.runnerDeadline') limit 32`, params: ["1765238400000"] },

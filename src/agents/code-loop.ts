@@ -539,9 +539,9 @@ export async function deliverWork(app: App, rootId: string, opts: { force?: bool
   const res = await deliverBranchWork(app, last.id, { force: opts.force, ...(seq !== undefined ? { exact: true, ...offeredHeads(app, rootId, seq) } : coding && reviewed ? { heads: reviewed.heads } : {}) });
   if (res.pushed.length) {
     setWorkState(app, rootId, { delivered: [...(w.delivered ?? []), { at: new Date().toISOString(), branches: res.pushed.map((p) => ({ space: p.space, branch: p.branch, head: p.head })) }] });
-    (await import("../flows/delivery.ts")).recordFlowPush(app, last.id, "owner");
+    (await import("../loops/flows/delivery.ts")).recordFlowPush(app, last.id, "owner");
     (await import("./code-ci.ts")).watchPushLater(app, { userId: workOwner(app, rootId), runId: last.id, pushed: res.pushed });
-    await (await import("../flows/signals.ts")).checkGitSignalsAfterPush(app).catch(err => console.warn("推送后核对流程信号失败", err));
+    await (await import("../loops/flows/signals.ts")).checkGitSignalsAfterPush(app).catch(err => console.warn("推送后核对流程信号失败", err));
   }
   return res;
 }

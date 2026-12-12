@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // Loaded first: the flow modules import each other in a cycle that a later first import of delivery.ts trips over.
-import "../src/flows/plugin-gates.ts";
+import "../src/loops/flows/plugins/gates.ts";
 import "../src/agents/jobs.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { afterWorkCompleted, checkWatch, getWatch, tickCiWatches, watchPush, watchesOfRoot } from "../src/agents/code-ci.ts";

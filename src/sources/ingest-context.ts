@@ -3,7 +3,7 @@ import { one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import { batchPeople, chatOpenItems, chatProfile, lastFindings, mistakeLine, profileMistakes, type ProfileFact } from "./profiles.ts";
-import { itemsFollowing } from "../flows/follow.ts";
+import { itemsFollowing } from "../loops/flows/follow/index.ts";
 
 /**
  * What 整理 is given about a chat besides its new lines (docs/v2/source-findings.md): the chat's

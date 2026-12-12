@@ -13,7 +13,7 @@ import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/
 import { itemEvents, upsertItem } from "../src/items/store.ts";
 import { addMaterials } from "../src/items/materials.ts";
 import { setItemListening } from "../src/channels/listen-items.ts";
-import { finishFollow, followContexts, followView } from "../src/flows/follow.ts";
+import { finishFollow, followContexts, followView } from "../src/loops/flows/follow/index.ts";
 import { docReaderOf } from "../src/sources/doc-copies.ts";
 import { appendToSource, upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";

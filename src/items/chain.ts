@@ -5,7 +5,7 @@ import { accessibleSpaces, OWNER } from "../core/users.ts";
 import { listCodeWorks, type CodeWork } from "../agents/code-works.ts";
 import { listDesigns, findDesign } from "../loops/designs/store.ts";
 import { STATUS_LABELS as DESIGN_STATUS, ORIGIN_LABELS } from "../loops/designs/types.ts";
-import { objectView } from "../flows/plugin-objects.ts";
+import { objectView } from "../loops/flows/plugins/objects.ts";
 import { fixVerified } from "../loops/studies/fix.ts";
 import { findings as studyFindings } from "../loops/studies/store.ts";
 import { requireItem } from "./access.ts";

@@ -11,7 +11,7 @@ import { mentionNotificationCard } from "./mention-card.ts";
 import { artifactPath, artifactsByIds } from "../agents/artifacts.ts";
 import { currentBot } from "../core/bot-context.ts";
 import { webLink } from "../core/util.ts";
-import { PROGRESS_TAIL } from "../flows/store.ts";
+import { PROGRESS_TAIL } from "../loops/flows/store.ts";
 import { longTaskCard } from "./long-task-card.ts";
 
 /** What a page link's button says: where it goes, in the owner's words. */

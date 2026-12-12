@@ -13,12 +13,12 @@ import { lineTimeline } from "../src/items/changes.ts";
 import { itemContext, saveContext } from "../src/channels/listen.ts";
 import { itemChatsPatch, setItemListening } from "../src/channels/listen-items.ts";
 import { createRun, getRun, listRuns } from "../src/agents/runs.ts";
-import { followContexts, finishFollow, followLimit, followView } from "../src/flows/follow.ts";
-import { EMPTY_BATCHES, settleIngestBatch } from "../src/flows/follow-places.ts";
+import { followContexts, finishFollow, followLimit, followView } from "../src/loops/flows/follow/index.ts";
+import { EMPTY_BATCHES, settleIngestBatch } from "../src/loops/flows/follow/places.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { chatOpenItems } from "../src/sources/profiles.ts";
-import { saveFlow } from "../src/flows/definitions.ts";
-import { startFlow } from "../src/flows/engine.ts";
+import { saveFlow } from "../src/loops/flows/definitions.ts";
+import { startFlow } from "../src/loops/flows/engine.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 const DAY = 86400_000;
