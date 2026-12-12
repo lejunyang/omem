@@ -54,7 +54,7 @@ registerScheduleKind("miss-scout", app => void import("./wiki/distill.ts").then(
 registerScheduleKind("learning-digest", (app) => void import("./insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`); }));
 registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项清点失败：", e.message); }));
 registerScheduleKind("profile-review", (app) => {
-  const reviews = import("./agents/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
+  const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
   void import("./agents/proposals.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
   // People's own skills worth offering to the team (agents/skill-promote.ts): told once each.

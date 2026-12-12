@@ -9,7 +9,7 @@ import { axisApplies, precheck, questionOf } from "../src/agents/replay.ts";
 import { fittingSkills, skillCandidates, skillTally } from "../src/agents/replay-skills.ts";
 import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../src/agents/specs.ts";
 import { createProposal, expireProposals } from "../src/agents/proposals.ts";
-import { profileDetail } from "../src/agents/profiles.ts";
+import { profileDetail } from "../src/context/profiles/profiles.ts";
 import { setEmbedderForTests } from "../src/search/embeddings.ts";
 import { visibleLines, visibleMemories, type RunView } from "../src/agents/replay-view.ts";
 import { createRun, getRun, listRuns, runEvents, waitForRun } from "../src/agents/runs.ts";

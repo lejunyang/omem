@@ -36,7 +36,7 @@ import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_L
 import { listMcpServers, saveMcpServer, deleteMcpServer } from "../agents/mcp-servers.ts";
 import { testMcpServer } from "../agents/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../agents/builtin-roles.ts";
-import { profileDetail } from "../agents/profiles.ts";
+import { profileDetail } from "../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews } from "../agents/probe.ts";
 import { applyProposal, attachSkills, profileExists, rejectProposal } from "../agents/proposals.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -1622,7 +1622,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/profiles/:name/review", async (req) => {
     const name = (req.params as { name: string }).name;
     if (!profileExists(app, name)) throw new HttpError(404, `没有 ${name}`);
-    const { scheduleProfileReview } = await import("../agents/profile-jobs.ts");
+    const { scheduleProfileReview } = await import("../context/profiles/profile-jobs.ts");
     return scheduleProfileReview(app, name);
   });
   // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.

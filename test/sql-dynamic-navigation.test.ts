@@ -8,7 +8,7 @@ import type { Hit } from "../src/search/search.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { pendingMetrics } from "../src/items/pending.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
-import { reviewTask } from "../src/agents/profile-jobs.ts";
+import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const fixture = () => { const app = testApp(); apps.push(app); return app; };

@@ -67,7 +67,7 @@ import { digestMergeText } from "../context/memory/digest-merge.ts";
 import { dreamFolders, dreamFoldersText, markDreamFolders } from "../context/memory/dream-consolidate.ts";
 // Also registers the kb-scout handler (channels/lark-knowledge.ts).
 import { readsSince } from "../channels/lark-knowledge.ts";
-import "./profile-jobs.ts";
+import "../context/profiles/profile-jobs.ts";
 import "./req-split.ts";
 // Assessing someone else's technical design (designs/assess.ts).
 import "../designs/assess.ts";

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
-import { reviewTask } from "../src/agents/profile-jobs.ts";
+import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { summarizeCheck } from "../src/channels/lark-bot-check.ts";
