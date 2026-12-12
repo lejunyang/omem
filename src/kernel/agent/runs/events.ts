@@ -1,0 +1,97 @@
+import { telemetryRunEvent } from "../../../plugins/telemetry-runs.ts";
+import { redactRecordedJwts } from "../../../remote/redact.ts";
+import { noteRunEvent } from "../../../agents/run-trouble.ts";
+import { noteCommandGateEvent } from "../../../agents/command-gate-watch.ts";
+import type { App } from "../../../core/app.ts";
+import { all, one, run } from "../../../core/db.ts";
+import { json, now } from "../../../core/util.ts";
+import { keepPromptTexts } from "../../../agents/prompt-log.ts";
+
+// ---- events -------------------------------------------------------------
+
+const seqs = new Map<string, number>();
+type TextBuffer = { type: string; text: string; tags: Record<string, unknown>; timer: NodeJS.Timeout };
+/** Per run, one buffer per stream: sessions running side by side in one run (a review's checks) tag their text and keep apart. */
+const textBuffers = new Map<string, Map<string, TextBuffer>>();
+
+function nextSeq(app: App, runId: string) {
+  let s = seqs.get(runId);
+  if (s === undefined) s = one<{ s: number | null }>(app.db, "select max(seq) s from run_events where run_id = ?", runId)?.s ?? 0;
+  s++;
+  seqs.set(runId, s);
+  return s;
+}
+
+function writeEvent(app: App, runId: string, type: string, data: unknown) {
+  const seq = nextSeq(app, runId);
+  const at = now();
+  run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)", runId, seq, at, type, JSON.stringify(data));
+  app.emit({ type: "run-event", runId, seq, event: { type, data, at } });
+  return seq;
+}
+
+export function flushRunText(app: App, runId: string) {
+  flushText(app, runId);
+}
+function flushText(app: App, runId: string, stream?: string) {
+  const bufs = textBuffers.get(runId);
+  if (!bufs) return;
+  for (const [key, b] of [...bufs]) {
+    if (stream !== undefined && key !== stream) continue;
+    clearTimeout(b.timer);
+    bufs.delete(key);
+    if (b.text) writeEvent(app, runId, b.type, { ...b.tags, text: b.text });
+  }
+  if (!bufs.size) textBuffers.delete(runId);
+}
+
+/** Streaming text is coalesced so a long answer is a handful of rows, not thousands. */
+export function addRunEvent(app: App, runId: string, type: string, data: unknown) {
+  if (type === "status" || type.startsWith("tool")) {
+    const raw = JSON.stringify(data);
+    if (raw?.includes("eyJ")) {
+      const safe = redactRecordedJwts(raw);
+      if (safe !== raw) data = JSON.parse(safe);
+    }
+  }
+  telemetryRunEvent(app, runId, type, data);
+  if (type === "text" || type === "thought") {
+    const { text, ...tags } = data as { text: string } & Record<string, unknown>;
+    delete tags.type;
+    const stream = JSON.stringify(tags);
+    // Live listeners still get each delta immediately.
+    const delta = () => app.emit({ type: "run-event", runId, seq: -1, event: { type: `${type}-delta`, data: { ...tags, text }, at: now() } });
+    const b = textBuffers.get(runId)?.get(stream);
+    if (b && b.type === type) {
+      b.text += text;
+      delta();
+      return;
+    }
+    flushText(app, runId, stream);
+    let bufs = textBuffers.get(runId);
+    if (!bufs) textBuffers.set(runId, (bufs = new Map()));
+    bufs.set(stream, { type, text, tags, timer: setTimeout(() => flushText(app, runId, stream), 1500) });
+    delta();
+    return;
+  }
+  flushText(app, runId);
+  // A turn's texts go to the prompt log; the event keeps where they are.
+  const seq = writeEvent(app, runId, type, type === "prompt" ? keepPromptTexts(app, data) : data);
+  try { noteRunEvent(app, runId, type, data); } catch (e) { console.warn("[omem] 检查运行问题失败", e); }
+  try { noteCommandGateEvent(app, runId, type, data); } catch (e) { console.warn("[omem] 检查命令拦截失败", e); }
+  return seq;
+}
+
+export function runEvents(app: App, runId: string, afterSeq = 0) {
+  flushText(app, runId);
+  return all<{ seq: number; at: string; type: string; data: string }>(app.db, "select seq, at, type, data from run_events where run_id = ? and seq > ? order by seq", runId, afterSeq).map((e) => ({
+    seq: e.seq,
+    at: e.at,
+    type: e.type,
+    data: json(e.data, {}),
+  }));
+}
+
+export function forgetRunSequence(runId: string) {
+  seqs.delete(runId);
+}

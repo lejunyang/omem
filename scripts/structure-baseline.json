@@ -27,9 +27,6 @@
     "chrome/src/background.ts": 1120,
     "chrome/src/shared/network-filters.ts": 837,
     "packages/plugin-sdk/charts.ts": 1189,
-    "src/agents/replay.ts": 1088,
-    "src/agents/runs.ts": 981,
-    "src/agents/sessions.ts": 1235,
     "src/auth/routes.ts": 907,
     "src/core/peer-exec.ts": 896,
     "src/core/sql-dialect/index.ts": 1026,
@@ -62,7 +59,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 397
+    "files": 398
   },
   "channelImports": [
     "src/agents/assistants.ts",

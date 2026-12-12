@@ -167,7 +167,7 @@ export type WatchExperience = { cases: string; playbook: string; lessons: string
 /**
  * What a 关注 has learned that bears on these words: the nearest cases (listen-cases.ts nearCases), the
  * coach's lessons (playbook) and the owner's latest decisions on its replies. One choice, one budget
- * (WATCH_EXPERIENCE), for its own batches (agents/sessions.ts watchedMaterial) and for someone @-ing the
+ * (WATCH_EXPERIENCE), for its own batches (loops/intake/session.ts watchedMaterial) and for someone @-ing the
  * bot in one of its groups (directExperience). `picked` is what was chosen, for the run.
  */
 export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }): Promise<WatchExperience> {
