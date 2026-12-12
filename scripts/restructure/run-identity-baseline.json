@@ -18,9 +18,6 @@
   "missing | registerScheduleKind(work-state) | work-state": 1,
   "missing | runActions | rule-fire": 2,
   "missing | scheduleAudit | quality-audit": 1,
-  "missing | scheduleMemoryOrganize | memory-organize": 1,
-  "missing | scheduleMemoryReview | memory-review": 1,
-  "missing | scheduleNoteReview | note-review": 1,
   "missing | scheduleScout | kb-scout": 1,
   "missing | scheduleWeeklyReport | brief": 1
 }

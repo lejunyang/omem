@@ -644,17 +644,28 @@ export function reviewQueue(app: App, spaceId: string, limit = 200) {
 }
 
 /** Agent notes eligible for independent review, ranking judgements and search impact first. */
-export function noteReviewCandidates(app: App, spaceId: string, limit: number) {
+export function noteReviewCandidates(app: App, spaceId: string, limit: number, visible?: (sourceId: string) => boolean) {
   // The text is read afterwards, and only for the few picked that kept no quote: sorting every pending
   // note with its source's whole text would read the library through.
-  return all<NoteRow & { title: string }>(app.db, `select n.*, s.title from source_notes n
-    join sources s on s.id = n.source_id left join source_note_hits h on h.note_id = n.id
-    where s.space_id = ? and s.deleted_at is null and n.by != 'owner' and n.status = 'pending'
-      and n.reviewed_at is null and n.stale_at is null
-    order by (n.kind in ('wrong','outdated','exclude')) desc, coalesce(h.n, 0) desc, n.created_at, n.id limit ?`, spaceId, limit)
-    .map((r) => {
-      const text = r.quote ? "" : one<{ text: string }>(app.db, "select text from sources where id = ?", r.source_id)?.text ?? "";
-      return { ...toNote(r), title: r.title, passage: (r.quote || (r.line_start === null ? text : passageOf(text, r.line_start, r.line_end ?? r.line_start))).slice(0, 600) };
-    });
+  type Candidate = NoteRow & { title: string };
+  const picked: Candidate[] = [];
+  // A restricted note at the top must not permanently block the next readable one.
+  const batch = Math.max(32, limit);
+  for (let offset = 0; picked.length < limit; offset += batch) {
+    const rows = all<Candidate>(app.db, `select n.*, s.title from source_notes n
+      join sources s on s.id = n.source_id left join source_note_hits h on h.note_id = n.id
+      where s.space_id = ? and s.deleted_at is null and n.by != 'owner' and n.status = 'pending'
+        and n.reviewed_at is null and n.stale_at is null
+      order by (n.kind in ('wrong','outdated','exclude')) desc, coalesce(h.n, 0) desc, n.created_at, n.id limit ? offset ?`, spaceId, batch, offset);
+    for (const r of rows) {
+      if (!visible || visible(r.source_id)) picked.push(r);
+      if (picked.length === limit) break;
+    }
+    if (rows.length < batch) break;
+  }
+  return picked.map((r) => {
+    const text = r.quote ? "" : one<{ text: string }>(app.db, "select text from sources where id = ?", r.source_id)?.text ?? "";
+    return { ...toNote(r), title: r.title, passage: (r.quote || (r.line_start === null ? text : passageOf(text, r.line_start, r.line_end ?? r.line_start))).slice(0, 600) };
+  });
 }
 

@@ -601,10 +601,10 @@ export type CiteChange = {
 };
 
 /** A material's citations whose passage changed or whose source is gone, with the passage as cited and what is at those lines now. */
-export function citeChanges(app: App, holder: string): CiteChange[] {
+export function citeChanges(app: App, holder: string, visible?: (sourceId: string) => boolean): CiteChange[] {
   const rows = all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state in ('changed','gone') order by source_id, line_start, line_end", holder);
   const texts = new Map<string, { uri: string; title: string; text: string | null } | null>();
-  return rows.map((r) => {
+  return rows.filter(r => !visible || visible(r.source_id)).map((r) => {
     if (!texts.has(r.source_id)) {
       const s = one<{ uri: string; title: string; text: string; deleted_at: string | null }>(app.db, "select uri, title, text, deleted_at from sources where id = ?", r.source_id);
       texts.set(r.source_id, s ? { uri: s.uri, title: s.title, text: s.deleted_at ? null : s.text.replace(/\r\n?/g, "\n") } : null);
