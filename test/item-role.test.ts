@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prepareRun } from "../src/agents/runner.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { agentProfileSchema, roleGroups, roleNames } from "../src/core/config.ts";
 import { ITEM_ROLE, itemRoleTools } from "../src/context/items/item-role.ts";

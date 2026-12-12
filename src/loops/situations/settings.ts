@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, withinTx } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError, newId, now, sha256, sameJson, stableJson } from "../../core/util.ts";
-import { cancelAsk, createAsk, registerAskAction } from "../../agents/asks.ts";
+import { cancelAsk, createAsk, registerAskAction } from "../../kernel/asks/asks.ts";
 import { getContext, removeContext, saveContext, type ContextInput, type ListenContext } from "../../channels/listen.ts";
 import { deleteRule, findRule, saveRule } from "../rules/store.ts";
 import { currentChatIn } from "../rules/conditions.ts";

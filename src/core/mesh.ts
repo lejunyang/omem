@@ -63,7 +63,7 @@ export async function nodeCard(app: App, caller: string): Promise<NodeCard> {
     const { listAssistants } = await import("../loops/chat/assistants.ts");
     card.assistants = (await listAssistants(app)).filter((a) => a.enabled).map((a) => ({ name: a.name, owner: a.userName, description: a.description, agent: a.agent }));
   }
-  const { listAgentSpecs } = await import("../agents/specs.ts");
+  const { listAgentSpecs } = await import("../kernel/agent/prompt/specs.ts");
   const specs = listAgentSpecs(app).filter((s) => s.status === "active");
   const asked = new Map(grants.filter((g) => g.kind === "agent").map((g) => [g.name, g.daily]));
   const agents = specs.filter((s) => own || asked.has(s.name)).map((s) => ({ name: s.name, description: s.description, skills: (s.skills ?? []).slice(0, 12), daily: asked.get(s.name) ?? null }));
@@ -73,7 +73,7 @@ export async function nodeCard(app: App, caller: string): Promise<NodeCard> {
   if (spaces.length) card.spaces = own ? spaces.slice(0, 60) : spaces;
   const { allProfiles } = await import("./config.ts");
   const lent = new Map(grants.filter((g) => g.kind === "ai").map((g) => [g.name, g.daily]));
-  const { backendAvailable } = await import("../agents/availability.ts");
+  const { backendAvailable } = await import("../kernel/agent/backends/availability.ts");
   // What can be opened from elsewhere: this node's own ACP backends (core/peer-acp.ts servableAgent),
   // the ones installed here: the catalog lists every Agent omem knows how to start.
   const ai = allProfiles(app.config).filter((p) => !p.peer && p.transport === "acp" && (own || lent.has(p.id)) && backendAvailable(p, app.home))
@@ -153,12 +153,12 @@ export async function fedAsk(app: App, caller: string, input: { agent: string; q
     const used = one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'agent' and json_extract(input, '$.fedAsk.node') = ? and json_extract(input, '$.fedAsk.agent') = ? and created_at > ?", caller, input.agent, today(app))?.n ?? 0;
     if (used >= grant.daily) throw new HttpError(429, `今天请教 ${input.agent} 的次数用完了（每天 ${grant.daily} 次）`);
   }
-  const { findAgentSpec } = await import("../agents/specs.ts");
+  const { findAgentSpec } = await import("../kernel/agent/prompt/specs.ts");
   const spec = input.agent === "assistant" ? undefined : findAgentSpec(app, input.agent);
   if (input.agent !== "assistant" && (!spec || spec.status !== "active")) throw new HttpError(404, `没有 Agent 档案 ${input.agent}`);
   const spaces = sharesFor(app, caller).map((s) => s.space);
   if (!own && !spaces.length) throw new HttpError(403, "没有共享给你的空间，Agent 没有资料可查");
-  const { peerToolNames } = await import("../agents/peer-agent.ts");
+  const { peerToolNames } = await import("../kernel/agent/host/peer-agent.ts");
   const { toolList } = await import("../agents/tools.ts");
   const readOnly = peerToolNames({ readOnly: true });
   for (const t of ["peer_search", "peer_read"]) readOnly.delete(t);

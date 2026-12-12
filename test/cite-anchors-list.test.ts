@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { lessonsForTask } from "../src/agents/runner.ts";
+import { lessonsForTask } from "../src/kernel/agent/run/runner.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";

@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { prepareRun, runRole } from "../src/agents/runner.ts";
+import { prepareRun, runRole } from "../src/kernel/agent/run/runner.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { startAgentWork, refreshWork } from "../src/context/work/agent-work.ts";
-import { createThread } from "../src/agents/threads.ts";
-import { saveAgentSpec, saveSkill } from "../src/agents/specs.ts";
-import { createRun, getRun, runEvents, runUser } from "../src/agents/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
+import { saveAgentSpec, saveSkill } from "../src/kernel/agent/prompt/specs.ts";
+import { createRun, getRun, runEvents, runUser } from "../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";

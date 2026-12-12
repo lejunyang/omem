@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { branchSpaceId, indexBranch, runOverlaySpaces, worktreeSpacesOf } from "../src/loops/coding/branch/worktree-index.ts";
 import { all, one, run as sql } from "../src/core/db.ts";

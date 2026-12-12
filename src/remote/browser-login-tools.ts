@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { hostMatches } from "../agents/operation-policy.ts";
+import { hostMatches } from "../kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { audit } from "../auth/permissions.ts";
 import { OWNER } from "../core/users.ts";
-import { cancelAsk, createAsk, registerAskHandler } from "../agents/asks.ts";
-import { signalDecision, waitDecision } from "../agents/command-gate.ts";
+import { cancelAsk, createAsk, registerAskHandler } from "../kernel/asks/asks.ts";
+import { signalDecision, waitDecision } from "../kernel/agent/commands/command-gate.ts";
 import {
   LOGIN_STATE_CAPABILITY, loginIdentitySchema, loginKeepSchema, loginOriginMatches, loginSitesSchema,
   loginStateResultSchema, loginSettingsSchema, loginSwitchResultSchema, type LoginSettings,

@@ -6,18 +6,18 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema, allProfiles } from "../src/core/config.ts";
-import { registerCredential } from "../src/agents/credential-registry.ts";
-import * as commandExecutor from "../src/agents/command-executor.ts";
-import * as commandGate from "../src/agents/command-gate.ts";
-import { prepareRun } from "../src/agents/runner.ts";
-import { launchRun } from "../src/agents/egress-run.ts";
-import { launch } from "../src/agents/spawn.ts";
+import { registerCredential } from "../src/kernel/agent/credentials/credential-registry.ts";
+import * as commandExecutor from "../src/kernel/agent/commands/command-executor.ts";
+import * as commandGate from "../src/kernel/agent/commands/command-gate.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
+import { launchRun } from "../src/kernel/agent/egress/egress-run.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
-import { sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { sandboxSupport, setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import {
   CONFORMANCE_CHECKS, conformanceFailures, conformanceFingerprint, conformancePlans, conformanceProbePath, conformanceStatus, conformanceSummary,
   hostChecks, newConformanceScratch, realConformanceDeps, runConformance, type ConformanceDeps, type ConformanceFailure, type Verdict,
-} from "../src/agents/sandbox-conformance.ts";
+} from "../src/kernel/agent/sandbox/sandbox-conformance.ts";
 import { all, run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

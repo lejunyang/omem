@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ask } from "../../agents/jobs.ts";
+import { ask } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
@@ -14,7 +14,7 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ text: z.string(), space: z.string().optional(), conversationId: z.string().optional(), itemId: z.string().min(1).optional(), evolution: z.string().min(3).max(200).optional(), attachments: z.array(attachmentSchema).optional() }), req.body);
     const userId = who(req);
     if (b.space && userId !== OWNER && !(accessibleSpaces(app, userId) ?? []).includes(b.space)) throw new HttpError(403, `不能访问空间 ${b.space}`);
-    const { checkAttachments } = await import("../../agents/attachments.ts");
+    const { checkAttachments } = await import("../../kernel/agent/run/attachments.ts");
     const attachments = checkAttachments(app, b.attachments ?? [], userId);
     const text = b.text.trim() || attachments.map((a) => `[${a.label}]`).join(" ");
     if (!text) throw new HttpError(400, "消息是空的");
@@ -26,7 +26,7 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
   });
   // Files pasted or dropped into the chat box: kept with the stored originals, sent with the next message (agents/attachments.ts).
   server.post("/api/ask/attachments", async (req) => {
-    const { saveAttachment } = await import("../../agents/attachments.ts");
+    const { saveAttachment } = await import("../../kernel/agent/run/attachments.ts");
     const saved = [];
     for await (const part of req.files()) saved.push(saveAttachment(app, await part.toBuffer(), part.filename, part.mimetype, who(req)));
     if (!saved.length) throw new HttpError(400, "没有收到文件");

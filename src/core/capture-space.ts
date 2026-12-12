@@ -4,7 +4,7 @@ import { OWNER, personalSpaceId } from "./users.ts";
 import { can } from "../auth/permissions.ts";
 import { findSpace } from "./spaces.ts";
 import { json } from "./util.ts";
-import { chatSettings } from "../agents/threads.ts";
+import { chatSettings } from "../kernel/agent/session/threads.ts";
 
 import { archivedMessageSpaces } from "./message-origins.ts";
 export { archivedMessageSpaces };

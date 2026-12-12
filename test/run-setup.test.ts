@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { runRole } from "../src/agents/runner.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
 import { applyVerdicts, healthReport, judgeRunSetup } from "../src/core/health.ts";

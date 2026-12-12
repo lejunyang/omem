@@ -30,12 +30,12 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
       const shutdown = async () => {
         if (stopping) return;
         stopping = true;
-        (await import("../../agents/runs.ts")).stopWorker();
+        (await import("../../kernel/agent/run/runs.ts")).stopWorker();
         // Turns running under agent hosts are held for the omem that comes back (agents/hosted.ts); their
         // tool calls wait from now on, and the calls omem is answering get a few seconds to finish.
-        const held = (await import("../../agents/hosted.ts")).detachHostsForShutdown();
+        const held = (await import("../../kernel/agent/host/hosted.ts")).detachHostsForShutdown();
         if (held) await (await import("../http/server.ts")).drainToolCalls(5_000);
-        const { releaseBackgroundSessions } = await import("../../agents/background-sessions.ts");
+        const { releaseBackgroundSessions } = await import("../../kernel/agent/session/background-sessions.ts");
         await releaseBackgroundSessions(undefined, true);
         process.exit(0);
       };

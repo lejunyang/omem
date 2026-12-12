@@ -9,8 +9,8 @@ import { HttpError, newId, now, truncate } from "../../../core/util.ts";
 import { audit, canAccessRun } from "../../../auth/permissions.ts";
 import { ciProviders } from "../../../plugins/process-hooks.ts";
 import type { CiStatus } from "../../../plugins/types.ts";
-import { cancelAsk, createAsk, registerAskHandler, type Ask } from "../../../agents/asks.ts";
-import { addRunEvent, getRun, runUser, setRunOutput } from "../../../agents/runs.ts";
+import { cancelAsk, createAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
+import { addRunEvent, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 
 /**
  * After omem pushes a work branch, the commit's CI is watched through a plugin's CI provider (the GitHub

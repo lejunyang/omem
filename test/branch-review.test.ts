@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
+import "../src/kernel/agent/jobs.ts";
 import { applyCodeRun, codePatches, createBranchReview, discardCodeRun, worktreesOf } from "../src/loops/coding/code.ts";
 import { codeChainFor } from "../src/loops/coding/tasks/code-chain.ts";
-import { __testHandlers, addRunEvent, cancelRun, createRun, getRun, listRuns, runEvents, setRunOutput, type Run } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { __testHandlers, addRunEvent, cancelRun, createRun, getRun, listRuns, runEvents, setRunOutput, type Run } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { branchIndexes, indexBranch, sweepWorktreeSpaces } from "../src/loops/coding/branch/worktree-index.ts";
 import { one, run } from "../src/core/db.ts";
@@ -291,7 +291,7 @@ describe("reviewing an existing branch", () => {
       expect(input.task).toContain(major.title);
       expect(input.task).toContain("部分退款要记操作日志");
       // The fix was started elsewhere: the review's card stops offering one.
-      const { listAsks } = await import("../src/agents/asks.ts");
+      const { listAsks } = await import("../src/kernel/asks/asks.ts");
       expect(listAsks(app, { runId: r.id }).map((a) => a.status)).toEqual(["cancelled"]);
       const setAside = input.task.slice(input.task.indexOf("## 这次不改"));
       expect(setAside).toContain("[不改] 命名可以更具体");
@@ -312,7 +312,7 @@ describe("reviewing an existing branch", () => {
     fake();
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const { listAsks, answerAsk } = await import("../src/agents/asks.ts");
+      const { listAsks, answerAsk } = await import("../src/kernel/asks/asks.ts");
       const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false });
       await exec(r);
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
@@ -352,7 +352,7 @@ describe("reviewing an existing branch", () => {
     execFileSync("git", ["commit", "-q", "-am", "按行数退款"], { cwd: dir, encoding: "utf8", env: theirs });
     git("checkout", "-q", "main");
     try {
-      const { listAsks } = await import("../src/agents/asks.ts");
+      const { listAsks } = await import("../src/kernel/asks/asks.ts");
       const { listNotifications } = await import("../src/core/notify.ts");
       const { isOthersReview } = await import("../src/loops/coding/code.ts");
       const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", task: "评审小王的退款改动", title: "评审：小王的退款改动", fetch: false });
@@ -382,7 +382,7 @@ describe("reviewing an existing branch", () => {
       // A review from before this was looked at (nothing on the run): the commits are looked at when it matters,
       // and a “按评审修改？” card it left open is closed at the next start instead of waiting for a click.
       run(app.db, "update runs set output = json_remove(output, '$.othersWork') where id = ?", r.id);
-      const { createAsk, getAsk } = await import("../src/agents/asks.ts");
+      const { createAsk, getAsk } = await import("../src/kernel/asks/asks.ts");
       const stale = createAsk(app, { runId: r.id, question: "**分支评审要求修改**", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "review-done", codeRunId: r.id, labels: ["按评审修改", "先不改"] } });
       const { reconcileWaiting } = await import("../src/loops/coding/code-loop.ts");
       reconcileWaiting(app);

@@ -1,6 +1,6 @@
 import { can, audit } from "../../auth/permissions.ts";
-import { cancelAsk, createAsk, registerAskHandler } from "../../agents/asks.ts";
-import { getThread } from "../../agents/threads.ts";
+import { cancelAsk, createAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";

@@ -10,8 +10,8 @@ import { flowView, ownerAction, startFlow, reportStage, updateStageBudget, recor
 import { checkPluginSignals } from "../../../src/loops/flows/plugins/signals.ts";
 import { checkGitSignals } from "../../../src/loops/flows/signals.ts";
 import { proposeFlow } from "../../../src/loops/flows/engine.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
-import { getRun, setRunOutput } from "../../../src/agents/runs.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { runPluginStage } from "../../../src/loops/flows/plugins/runner.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";

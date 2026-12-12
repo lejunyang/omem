@@ -3,8 +3,8 @@ import { all, one, run, withinTx } from "../../core/db.ts";
 import { ensureAutoFollow } from "../supervise/auto-follow.ts";
 import type { AgentWork } from "../../context/work/agent-work.ts";
 import { handOwnerTasksToFollow, updateTask } from "./tasks/code-tasks.ts";
-import { getRun, runUser } from "../../agents/runs.ts";
-import { getThread } from "../../agents/threads.ts";
+import { getRun, runUser } from "../../kernel/agent/run/runs.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
 import { longTaskForRun } from "../supervise/supervisor-code.ts";
 
 /** A split can arrive in batches. Only an explicit round estimate/budget is evidence of size. */

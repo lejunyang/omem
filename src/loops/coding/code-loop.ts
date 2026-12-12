@@ -10,8 +10,8 @@ import { addTask, headsAt, listCheckpoints, listTasks, setWorkState, tasksFromRu
 import { joinRound, keepSession, lookRunning, planLook, sessionOf, startLook } from "./branch/code-overlap.ts";
 import { reviewRound, type RoundContext } from "./review/review-chain.ts";
 import { matchesReview, namedReviewAI, planReview, reviewChecks, roundFindings, type ReviewPlan } from "./review/review.ts";
-import { runRole } from "../../agents/runner.ts";
-import { getRun, setRunOutput, type Run } from "../../agents/runs.ts";
+import { runRole } from "../../kernel/agent/run/runner.ts";
+import { getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { reviewWorkspace, workDirOf } from "./branch/workspaces.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review/review-resume.ts";
 import { roundOf, brokenChecks, hostFindings, verifyTasks, changeFacts, checkHistory, simplifyDue } from "./loop/checks.ts";

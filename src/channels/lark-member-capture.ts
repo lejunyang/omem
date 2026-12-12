@@ -1,4 +1,4 @@
-import { scheduleIngest } from "../agents/jobs.ts";
+import { scheduleIngest } from "../kernel/agent/jobs.ts";
 import { usableFeatures } from "../auth/connections.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
 import { findUser, larkOpenIdOf, personalSpaceId, userName } from "../core/users.ts";

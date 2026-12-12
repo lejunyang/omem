@@ -9,7 +9,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { all, one, tx, run } from "../../../core/db.ts";
 import { getItem, itemEvents } from "../store.ts";
 import { anchorItemEvent } from "../../sources/links/cite-anchors.ts";
-import { getRun, runEvents } from "../../../agents/runs.ts";
+import { getRun, runEvents } from "../../../kernel/agent/run/runs.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
 
 // A cross-space discovery never gets to change the destination item itself: the host puts the note

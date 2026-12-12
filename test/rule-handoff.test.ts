@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { all } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 
@@ -34,7 +34,7 @@ it("run_agent in a rule's run hands the trigger over within the rule's limits", 
 });
 
 it("lists omem tools to MCP clients as non-destructive and closed-world, so agents need not ask before each call", async () => {
-  const { createMcpServer } = await import("../src/agents/mcp-server.ts");
+  const { createMcpServer } = await import("../src/kernel/tools/mcp-server.ts");
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
   const server = createMcpServer({ list: async () => [{ name: "search", description: "检索", inputSchema: { type: "object" } }], call: async () => ({ text: "", isError: false }) });

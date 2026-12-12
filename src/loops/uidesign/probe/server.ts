@@ -57,8 +57,8 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
   const bare = text.startsWith("/");
   const u = URL.parse(text, bare ? "http://preview.invalid" : undefined);
   if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password) throw new ProbeError("url", 400, `不是能打开的网页地址：${text.slice(0, 200)}`);
-  const { listPreviews, previewRoute, previewSpace } = await import("../../../agents/previews.ts");
-  const { canViewPreview, previewOrigin } = await import("../../../agents/preview-access.ts");
+  const { listPreviews, previewRoute, previewSpace } = await import("../../../kernel/preview/previews.ts");
+  const { canViewPreview, previewOrigin } = await import("../../../kernel/preview/preview-access.ts");
   const pv = PV.exec(u.pathname);
   const previewPort = app.config.preview?.port;
   const origin = previewOrigin(app);
@@ -76,7 +76,7 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
   }
   if (bare) throw new ProbeError("url", 400, "只给路径时要是预览的路径 /pv/<预览>/…");
   // A preview's own port (`preview.ports`): `/` is its main port, `/~<port>/…` another of its ports.
-  const { directRange, previewByDirectPort } = await import("../../../agents/previews.ts");
+  const { directRange, previewByDirectPort } = await import("../../../kernel/preview/previews.ts");
   const range = directRange(app);
   if (range && u.protocol === "http:" && portOf(u) >= range.from && portOf(u) <= range.to) {
     const id = previewByDirectPort(app, portOf(u));

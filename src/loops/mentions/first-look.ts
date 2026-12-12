@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { createRun, getRun, setRunOutput, type Run } from "../../agents/runs.ts";
+import { createRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { noteHandling as noteLedger, noteYield } from "../../core/handling.ts";
 import { notify } from "../../core/notify.ts";
 import { OWNER } from "../../core/users.ts";
@@ -146,7 +146,7 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
       ...(ask ? { askId: ask.id } : {}),
     });
   } catch (e) {
-    if (ask) (await import("../../agents/asks.ts")).cancelAsk(app, ask.id, "提醒没有发出");
+    if (ask) (await import("../../kernel/asks/asks.ts")).cancelAsk(app, ask.id, "提醒没有发出");
     return { to: "none", why: [`提醒没有发出：${truncate((e as Error).message, 120)}`] };
   }
   if (!self) for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: o.outcome === "owner" ? "handed" : "drafted", runId: r.id, reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });

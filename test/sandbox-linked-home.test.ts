@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { withPinnedBinds } from "../src/agents/bwrap-spawn.ts";
-import { bwrapArgs } from "../src/agents/sandbox.ts";
+import { withPinnedBinds } from "../src/kernel/agent/sandbox/bwrap-spawn.ts";
+import { bwrapArgs } from "../src/kernel/agent/sandbox/sandbox.ts";
 
 // A member HOME reached through a symlink (for example /home/<name> -> /data/home/<name>).
 describe.skipIf(process.platform !== "linux")("sandbox with a linked HOME", () => {

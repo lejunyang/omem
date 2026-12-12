@@ -1,4 +1,4 @@
-import type { Ask } from "../../agents/asks.ts";
+import type { Ask } from "./asks.ts";
 import type { App } from "../../core/app.ts";
 import { modules, onModuleSync } from "../modules/sync.ts";
 

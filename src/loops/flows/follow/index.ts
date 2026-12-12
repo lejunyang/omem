@@ -6,8 +6,8 @@ import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../../../core/
 import { notify } from "../../../core/notify.ts";
 import { mayRunRoutine, routineRunInput } from "../../../context/items/members/member-routine.ts";
 import { decideScene } from "../../../core/decision-log.ts";
-import { createRun, getRun, registerHandler, setRunOutput, type Run } from "../../../agents/runs.ts";
-import { answerAsk, cancelAsk, createAsk, registerAskHandler } from "../../../agents/asks.ts";
+import { createRun, getRun, registerHandler, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { answerAsk, cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { addItemEvent, getItem, isClosed, upsertItem, type Item } from "../../../context/items/store.ts";
 import { prepareMaterials, materialsBrief } from "../../../context/items/work/materials.ts";
 import { findReq } from "../../../context/items/work/requirements.ts";
@@ -135,7 +135,7 @@ async function patrol(app: App, at: Date) {
     }
     const findingSpaces = all<{ space_id: string }>(app.db, "select distinct space_id from sources where id in (select value from json_each(?))", JSON.stringify([...new Set(findings.flatMap((x) => x.refs.map((r) => r.slice(4).split("#")[0])))])).map((r) => r.space_id);
     const spaces = [...new Set([item.spaceId, ...currentSources.map(s => s.space_id), ...findingSpaces])];
-    const { itemFocus } = await import("../../../agents/turn-context.ts");
+    const { itemFocus } = await import("../../../kernel/agent/session/turn-context.ts");
     const focus = itemFocus(app, item, "explicit", anchor.flow);
     const stages = focus.flow ? `## 流程阶段\n${focus.stages.map((s) => `${s.id}：${s.state}`).join("\n")}` : "## 流程\n这件事没有在走的流程（本人关注着它）：stages 不填。";
     // Its line launched and is being watched (items/lifecycle.ts): what goes wrong after launch is what to note.
@@ -538,7 +538,7 @@ registerHandler("item-follow", async (ctx) => {
   if (!canWrite(ctx.app, item.userId, item.spaceId) || batch.parts.some((p) => !sourcesOf(ctx.app, item).some((s) => s.id === p.source))) {
     outcome("材料已移除或权限已变化，保留游标"); return { quiet: true, summary: "材料或权限已变化" };
   }
-  const { runRole } = await import("../../../agents/runner.ts");
+  const { runRole } = await import("../../../kernel/agent/run/runner.ts");
   try {
     const { ITEM_ROLE, itemRoleTools, itemRunContext } = await import("../../../context/items/item-role.ts");
     // The chats and people of the item and of this batch, as on record (sources/run-context.ts), read as the item's person.

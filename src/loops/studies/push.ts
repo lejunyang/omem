@@ -5,7 +5,7 @@ import { all, run } from "../../core/db.ts";
 import { gitAsync } from "../../core/git.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { worktreesOf } from "../coding/code.ts";
 import { workDirOf } from "../coding/branch/workspaces.ts";
 import { getStage, itemFlow, type ItemFlow } from "../flows/store.ts";

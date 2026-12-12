@@ -1,10 +1,10 @@
 import { resolve } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { answerAsk, getAsk } from "../src/agents/asks.ts";
-import { viewText } from "../src/agents/ui-blocks.ts";
-import { addRunEvent, createRun, startWorker, waitForRun } from "../src/agents/runs.ts";
+import "../src/kernel/agent/jobs.ts";
+import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
+import { viewText } from "../src/kernel/asks/ui-blocks.ts";
+import { addRunEvent, createRun, startWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { agentProfileSchema, configPath, loadConfig, saveConfig } from "../src/core/config.ts";
 import { one, run as sql } from "../src/core/db.ts";

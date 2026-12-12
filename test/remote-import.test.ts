@@ -2,8 +2,8 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, utimes
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { stopWorker } from "../src/agents/runs.ts";
-import { readSkillFile } from "../src/agents/specs.ts";
+import { stopWorker } from "../src/kernel/agent/run/runs.ts";
+import { readSkillFile } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { all } from "../src/core/db.ts";

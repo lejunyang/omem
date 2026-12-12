@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { commandGate } from "../src/agents/command-gate.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { commandGate } from "../src/kernel/agent/commands/command-gate.ts";
 import { createUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

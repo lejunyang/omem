@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun } from "../src/loops/coding/code.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../src/loops/coding/branch/worktree-index.ts";
 import { expireOverlays } from "../src/context/sources/code/code-index.ts";

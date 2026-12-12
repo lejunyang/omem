@@ -6,9 +6,9 @@ import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { cookies } from "../auth/sessions.ts";
 import type { App } from "../core/app.ts";
 import { splice } from "../core/peer-tunnel.ts";
-import { answerByHook, hasHtmlHooks, htmlSnippets, insertAt, type PreviewHookRequest, type PreviewViewer } from "../agents/preview-hooks.ts";
-import { previewCookie, previewCookieName, previewHost, useKey, useTicket, viewerFromCookie, canViewPreview } from "../agents/preview-access.ts";
-import { previewRoute, previewSpace, resumePreview, type PreviewRoute } from "../agents/previews.ts";
+import { answerByHook, hasHtmlHooks, htmlSnippets, insertAt, type PreviewHookRequest, type PreviewViewer } from "../kernel/preview/preview-hooks.ts";
+import { previewCookie, previewCookieName, previewHost, useKey, useTicket, viewerFromCookie, canViewPreview } from "../kernel/preview/preview-access.ts";
+import { previewRoute, previewSpace, resumePreview, type PreviewRoute } from "../kernel/preview/previews.ts";
 import { notePreviewListener } from "./origin.ts";
 import { directReplacements, hostRewriter, isTextual, rewriteHosts } from "./preview-rewrite.ts";
 

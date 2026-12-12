@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { mentionTitle, ownerText, plainIds, pointText } from "../src/loops/mentions/wording.ts";
 import { testApp } from "./helpers.ts";

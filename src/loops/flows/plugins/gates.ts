@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { normalizeLookupId } from "../../../core/id-query.ts";
 import { HttpError, untilAbort } from "../../../core/util.ts";
-import { createAsk, cancelAsk } from "../../../agents/asks.ts";
+import { createAsk, cancelAsk } from "../../../kernel/asks/asks.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { findPlugin } from "../../../plugins/registry.ts";
 import { pluginSpaces } from "../../../plugins/spaces.ts";

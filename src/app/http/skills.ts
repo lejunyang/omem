@@ -1,5 +1,5 @@
 import { skillDisplayTally } from "../../loops/improve/replay-skills.ts";
-import { deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, deleteSkill, listSkills, readSkill, setSkillStatus, saveSkill } from "../../agents/specs.ts";
+import { deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, deleteSkill, listSkills, readSkill, setSkillStatus, saveSkill } from "../../kernel/agent/prompt/specs.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -29,7 +29,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
     const marks = who(req) === OWNER ? (await import("../../loops/improve/behavior-changes.ts")).skillMarks(app) : null;
     // `builtin`: a skill omem ships; `files` are the ones that differ from this omem's version and stay as they are.
-    const { builtinSkillState, skillsOutsideScope } = await import("../../agents/specs.ts"), root = (await import("../../setup.ts")).packageRoot();
+    const { builtinSkillState, skillsOutsideScope } = await import("../../kernel/agent/prompt/specs.ts"), root = (await import("../../setup.ts")).packageRoot();
     // A skill mounted on spaces is listed for those who read one of them (and for whoever manages skills).
     const outside = manage ? undefined : skillsOutsideScope(app, undefined, accessibleSpaces(app, who(req)));
     return listSkills(app, { includeDrafts: true, exclude: outside }).map(({ body: _b, files: _f, ...s }) => {
@@ -40,7 +40,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
   // The skill page's “换成内置新版”: omem's version over the library copy of a built-in skill.
   server.post("/api/skills/:name/builtin-reset", async (req) => {
     if (!can(app, who(req), "agents.manage")) throw new HttpError(403, "没有管理技能的权限");
-    const { resetBuiltinSkill } = await import("../../agents/specs.ts");
+    const { resetBuiltinSkill } = await import("../../kernel/agent/prompt/specs.ts");
     const { body: _b, files: _f, ...s } = resetBuiltinSkill(app, (await import("../../setup.ts")).packageRoot(), (req.params as { name: string }).name);
     return s;
   });

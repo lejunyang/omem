@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { updateRoleMeta } from "../../../src/agents/builtin-roles.ts";
+import { updateRoleMeta } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { deletePersonalSkill, findPersonalSkill, listPersonalSkills, PERSONAL_SKILL_LIMITS, personalSkillLines, personalSkillsDir, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../../../src/context/skills/personal-skills.ts";
 import { loadSkillGroups, saveSkillGroups } from "../../../src/context/skills/skill-groups.ts";
-import { findSkill, listSkills, saveAgentSpec, saveSkill, splitFrontmatter } from "../../../src/agents/specs.ts";
+import { findSkill, listSkills, saveAgentSpec, saveSkill, splitFrontmatter } from "../../../src/kernel/agent/prompt/specs.ts";
 import { fileHistory } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createApiToken, createUser, OWNER } from "../../../src/core/users.ts";

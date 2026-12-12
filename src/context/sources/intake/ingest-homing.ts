@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { userName } from "../../../core/users.ts";
-import { addRunEvent, getRun } from "../../../agents/runs.ts";
+import { addRunEvent, getRun } from "../../../kernel/agent/run/runs.ts";
 import { canFile, ingestJudges, moveSource, prepareArchive, queueArchive, sourceRoute } from "./archive.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "./homing.ts";
 import { memberOfSpace, teamSpacesFor } from "./member-homing.ts";
@@ -45,7 +45,7 @@ export function deferToArchive(app: App, id: string, start?: number) {
 async function handOver(app: App, runId: string, id: string, start: number, note: string) {
   // The group-copy ledger (sources/chat-copies.ts) took these lines as read by this run: they are the other run's now.
   run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, runId);
-  const { scheduleIngest } = await import("../../../agents/jobs.ts");
+  const { scheduleIngest } = await import("../../../kernel/agent/jobs.ts");
   scheduleIngest(app, getSource(app, id).spaceId, [id], note, { from: { [id]: start } });
 }
 

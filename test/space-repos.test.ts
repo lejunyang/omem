@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { codeRepos, homeSpace } from "../src/loops/coding/code.ts";
-import { createRun, listRuns } from "../src/agents/runs.ts";
+import { createRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { can, spacesWith } from "../src/auth/permissions.ts";
 import { repoSuggestions } from "../src/core/space-repos.ts";
 import { businessOf, createSpace, getSpace, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily } from "../src/core/spaces.ts";

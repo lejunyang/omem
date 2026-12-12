@@ -1,5 +1,5 @@
 import { notify } from "../../../core/notify.ts";
-import { createRun, type RunContext } from "../../../agents/runs.ts";
+import { createRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 
 // --------------------------------------------------------------- skill groups

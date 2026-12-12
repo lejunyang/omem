@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../src/agents/runs.ts";
+import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 // Its own file: the worker belongs to the first app that starts it in a process.

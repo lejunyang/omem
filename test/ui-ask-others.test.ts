@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { answerAsk, createAsk, describeAnswer, getAsk, listAsks } from "../src/agents/asks.ts";
-import { normalizeAnswers, summarizeAnswers, type UiField } from "../src/agents/ui-blocks.ts";
+import { answerAsk, createAsk, describeAnswer, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { normalizeAnswers, summarizeAnswers, type UiField } from "../src/kernel/asks/ui-blocks.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createThread, threadMessages } from "../src/agents/threads.ts";
+import { createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";

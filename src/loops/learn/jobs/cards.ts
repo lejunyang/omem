@@ -5,7 +5,7 @@ import { now } from "../../../core/util.ts";
 import { getSource } from "../../../context/sources/store.ts";
 import { learningProgress, studyStats } from "../cards.ts";
 import { getGoal, listGoals, localClock, upsertGoal } from "../goals.ts";
-import { createRun, listRuns, type RunContext } from "../../../agents/runs.ts";
+import { createRun, listRuns, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent } from "../../../kernel/agent/jobs/role.ts";
 
 // -------------------------------------------------------------------- tutor

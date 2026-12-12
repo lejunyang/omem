@@ -2,10 +2,10 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { createSpace, findSpace, spaceFamily } from "../core/spaces.ts";
 import { truncate } from "../core/util.ts";
-import { jsonIn } from "../agents/oneshot.ts";
-import { runRole } from "../agents/runner.ts";
-import { createRun, getRun, waitForRun, type RunContext } from "../agents/runs.ts";
-import { replyOf } from "../agents/types.ts";
+import { jsonIn } from "../kernel/agent/backends/oneshot.ts";
+import { runRole } from "../kernel/agent/run/runner.ts";
+import { createRun, getRun, waitForRun, type RunContext } from "../kernel/agent/run/runs.ts";
+import { replyOf } from "../kernel/agent/types.ts";
 import { decidedBlocks, type CardBlock } from "./lark-send.ts";
 
 /**
@@ -244,7 +244,7 @@ export function guestApprovalCard(a: Pick<GuestApproval, "chatName" | "chatId" |
 
 /** The owner answered the card: through, the bot that took the message answers it as for the owner. */
 export async function decideGuest(app: App, a: GuestApproval, approve: boolean, by: string) {
-  const { addRunEvent } = await import("../agents/runs.ts");
+  const { addRunEvent } = await import("../kernel/agent/run/runs.ts");
   addRunEvent(app, a.runId, "status", { text: approve ? "本人同意了这次请求，交给主助手处理" : "本人没有同意，忽略" });
   if (!approve) return;
   const fn = approvers.get(a.bot);

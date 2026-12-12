@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { postgresPlan, sqlitePlan } from "./db-backends.ts";
 import { boot } from "../src/main.ts";
-import { stopWorker } from "../src/agents/runs.ts";
+import { stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";

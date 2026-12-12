@@ -6,9 +6,9 @@ import { truncate, webLink } from "../../core/util.ts";
 import { chatContext } from "../../channels/lark-bots.ts";
 import { openLarkTopic, sendLark } from "../../channels/lark-send.ts";
 import { carried, frontInput, openingSeparate } from "./front-desk.ts";
-import { deliverToThread, queueTurn, replyAddress } from "../../agents/inbox.ts";
-import { getRun, setRunOutput, stopRequested, type Run } from "../../agents/runs.ts";
-import { addMessage, createThread } from "../../agents/threads.ts";
+import { deliverToThread, queueTurn, replyAddress } from "../../kernel/agent/session/inbox.ts";
+import { getRun, setRunOutput, stopRequested, type Run } from "../../kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../../kernel/agent/session/threads.ts";
 
 export async function startSeparate(app: App, front: Run, rawTitle: string) {
   const { thread, messages, userId } = frontInput(app, front);

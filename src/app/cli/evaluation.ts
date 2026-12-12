@@ -1,5 +1,5 @@
 import { type Command, Option } from "commander";
-import { waitForRun } from "../../agents/runs.ts";
+import { waitForRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";

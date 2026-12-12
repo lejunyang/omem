@@ -3,8 +3,8 @@ import { allProfiles } from "../../core/config.ts";
 import { findPeer, listPeers, peerFetch } from "../../core/peers.ts";
 import { HttpError } from "../../core/util.ts";
 import type { WorkInventory } from "./peer-work.ts";
-import { findAgentSpec } from "../../agents/specs.ts";
-import type { Execution } from "../../agents/execution.ts";
+import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 
 export type Destination = { device?: string; mode?: "borrow" | "remote"; access?: "read" | "write" };
 export type BoardDevice = { device: string; mode: "borrow" | "remote"; access: "read" | "write"; backend?: string };

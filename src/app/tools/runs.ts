@@ -3,7 +3,7 @@ import type { ToolContext } from "../../kernel/tools/context.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { runAudience, canReadRun, canAccessRun } from "../../auth/permissions.ts";
 import { def } from "../../kernel/tools/registry.ts";
-import { listRuns, runUser, getRun, runEvents } from "../../agents/runs.ts";
+import { listRuns, runUser, getRun, runEvents } from "../../kernel/agent/run/runs.ts";
 import { localStamp, truncate, HttpError } from "../../core/util.ts";
 import { space } from "../../kernel/tools/scope.ts";
 import { actingMember } from "../../loops/rules/acting.ts";
@@ -58,7 +58,7 @@ export function registerRunHistoryTools() {
         throw new HttpError(400, "offset、calls_from、call 不能混用；call_offset 只和 call 一起传");
       if (onlyCalls) {
         if (!ownerCalls) throw new HttpError(403, "只有本人能读调用详情");
-        return (await import("../../agents/run-calls.ts")).runCalls(ctx.app, r.id, a);
+        return (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, a);
       }
       if (a.offset !== undefined) {
         if (!r.input.boardTaskId || typeof r.output.answer !== "string") throw new HttpError(400, "该运行没有任务板报告");
@@ -76,7 +76,7 @@ export function registerRunHistoryTools() {
       }
       const children = listRuns(ctx.app, { ...toolRunAudience(ctx), parentId: r.id, limit: 200 }).filter(child => !child.spaceId || !allowed || allowed.includes(child.spaceId));
       const childText = children.length ? `\n子运行：\n${children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
-      const { visibleRunEvent } = await import("../../agents/run-writes.ts");
+      const { visibleRunEvent } = await import("../../kernel/agent/run/run-writes.ts");
       const events = runEvents(ctx.app, r.id).filter(e => e.type !== "thought").map(e => visibleRunEvent(ctx.app, user, e, true));
       const text = events
         .filter((e) => e.type === "text")
@@ -97,7 +97,7 @@ export function registerRunHistoryTools() {
         const rows = reviews.filter((x) => x.round === round).flatMap((x) => x.findings.map((f) => `- #${f.id} [${SEVERITY_LABEL[f.severity]} · ${x.check_name}] ${f.title}${f.file_path ? ` — ${f.file_path}${f.line ? `:${f.line}` : ""}` : ""}${f.state !== "open" ? ` · 负责人：${f.state}` : ""}${f.decision ? ` · 本人：${DECISION_LABEL[f.decision]}${f.decision_note ? `（${f.decision_note}）` : ""}` : ""}`));
         if (rows.length) findingText = `第 ${round} 轮评审的问题（continue_code_run 的 fix 用这些编号）：\n${rows.join("\n")}\n`;
       }
-      const callDirectory = ownerCalls ? (await import("../../agents/run-calls.ts")).runCalls(ctx.app, r.id, {}) : "";
+      const callDirectory = ownerCalls ? (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, {}) : "";
       const originalAnswer = ownerCalls && r.kind === "ask" ? (typeof r.output.answer === "string" ? r.output.answer : one<{ text: string }>(ctx.app.db,
         "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id)?.text) : undefined;
       const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";

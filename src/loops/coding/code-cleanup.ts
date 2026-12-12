@@ -5,7 +5,7 @@ import { all } from "../../core/db.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { discardCodeRunAsync, worktreesOf } from "./code.ts";
-import { listRuns, runUser, type Run } from "../../agents/runs.ts";
+import { listRuns, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "./branch/workspaces.ts";
 import { changeBase } from "./branch/code-branch.ts";
 

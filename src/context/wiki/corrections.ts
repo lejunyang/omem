@@ -6,7 +6,7 @@ import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { can } from "../../auth/permissions.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { createRun, registerHandler, runUser } from "../../agents/runs.ts";
+import { createRun, registerHandler, runUser } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { search } from "../search/search.ts";
 import { generateWiki, sendPagesBack } from "./generate.ts";

@@ -1,8 +1,8 @@
-import { scheduleIngest } from "../agents/jobs.ts";
+import { scheduleIngest } from "../kernel/agent/jobs.ts";
 import type { App } from "../core/app.ts";
 import { addNotificationSink } from "../core/notify.ts";
 import { appendToSource, sourceText } from "../context/sources/store.ts";
-import { registerThreadSender } from "../agents/inbox.ts";
+import { registerThreadSender } from "../kernel/agent/session/inbox.ts";
 import { identitiesOf, resolveIdentity } from "../core/users.ts";
 import { answerFromChannel, chunkMessage } from "./common.ts";
 

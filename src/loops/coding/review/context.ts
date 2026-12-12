@@ -1,4 +1,4 @@
-import { groupItems, policyScope, policyReason } from "../../../agents/ai-policy.ts";
+import { groupItems, policyScope, policyReason } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { lessonsText } from "../code-lessons.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
@@ -8,17 +8,17 @@ import type { CodeChain } from "../tasks/code-chain.ts";
 import { codeDiffView, ignoredText, isBranchReview, worktreesOf, type Check, type CodeInput, type IgnoredFiles, type PeerReviewer } from "../code.ts";
 import { checkCommandOf } from "../code.ts";
 import { namedReviewAI, reviewChecks, reviewFor, type ChangePoint, type LeadResult, type ReviewPlan, checkLabel, coderAI } from "./review.ts";
-import { runRole, resolveRunProfile, type Actor } from "../../../agents/runner.ts";
-import { reviewProfileAllowed } from "../../../agents/models.ts";
-import { backendEligibilityReason, workRepos } from "../../../agents/backend-eligibility.ts";
-import { reviewerFor } from "../../../agents/families.ts";
+import { runRole, resolveRunProfile, type Actor } from "../../../kernel/agent/run/runner.ts";
+import { reviewProfileAllowed } from "../../../kernel/agent/backends/models.ts";
+import { backendEligibilityReason, workRepos } from "../../../kernel/agent/backends/backend-eligibility.ts";
+import { reviewerFor } from "../../../kernel/agent/backends/families.ts";
 import { cachedProbe, effortsFor } from "../../improve/probe.ts";
-import { backendAvailable } from "../../../agents/availability.ts";
-import { excluded, downReason } from "../../../agents/capacity.ts";
-import { quotaAvoid } from "../../../agents/quota.ts";
-import type { Execution } from "../../../agents/execution.ts";
+import { backendAvailable } from "../../../kernel/agent/backends/availability.ts";
+import { excluded, downReason } from "../../../kernel/agent/backends/capacity.ts";
+import { quotaAvoid } from "../../../kernel/agent/accounts/quota.ts";
+import type { Execution } from "../../../kernel/agent/execution.ts";
 import { workOwner, workRootOf } from "../tasks/code-tasks.ts";
-import { createRun, getRun, runUser, type Run } from "../../../agents/runs.ts";
+import { createRun, getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewWorkspace, workDirOf } from "../branch/workspaces.ts";
 import { git } from "../../../core/git.ts";
 import { designDigest, designReviewText } from "../../designs/work.ts";
@@ -65,7 +65,7 @@ export const roundOf = (r: Run) => (r.input as { round?: number }).round ?? 1;
  */
 export async function reviewContext(app: App, codeRunId: string, note?: string, opts: { since?: Record<string, string>; to?: Record<string, string>; dirs?: Record<string, string>; cwd?: string } = {}) {
   const run = getRun(app, codeRunId);
-  const input = run.input as { task: string; reviewExecution?: import("../../../agents/execution.ts").Execution; repos?: string[]; readSpaces?: string[]; itemId?: string; contextItemId?: string; fromReview?: string; peerReviewer?: PeerReviewer };
+  const input = run.input as { task: string; reviewExecution?: import("../../../kernel/agent/execution.ts").Execution; repos?: string[]; readSpaces?: string[]; itemId?: string; contextItemId?: string; fromReview?: string; peerReviewer?: PeerReviewer };
   const { decisionsBrief, workRuns } = await import("./review-fix.ts");
   const view = codeDiffView(app, codeRunId);
   const out = view.output as Out;
@@ -119,7 +119,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   // The check before coding (pre-check.ts) and what the coding handed in (artifacts.ts), to check against.
   const { preCheckOf, preCheckText } = await import("../checks/pre-check.ts");
   const checked = preCheckOf(app, root);
-  const art = await import("../../../agents/artifacts.ts");
+  const art = await import("../../../kernel/agent/run/artifacts.ts");
   const shots = branchReview ? [] : await art.listArtifacts(app, run.id);
   const rt = await import("../../../context/items/work/req-tests.ts");
   const tests = branchReview ? [] : rt.testsOfWork(app, { workId: (await art.workOf(app, run.id)) ?? run.id });
@@ -205,7 +205,7 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
   if (saved?.round !== roundOf(run)) throw new Error("没有提交变更点");
 }
 
-type SplitContext = { workspace: ReturnType<typeof reviewWorkspace>; spaces: string[]; indexed: string[]; reviewTask: string; execution?: import("../../../agents/execution.ts").Execution };
+type SplitContext = { workspace: ReturnType<typeof reviewWorkspace>; spaces: string[]; indexed: string[]; reviewTask: string; execution?: import("../../../kernel/agent/execution.ts").Execution };
 
 const DESIGN_SPLIT = [
   "## 你这次只做拆分：把改动归到方案的决定上",

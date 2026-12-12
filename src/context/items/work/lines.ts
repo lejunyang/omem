@@ -4,8 +4,8 @@ import { lineStateSchema, NEXT_KINDS, proposeSchema } from "./line-schemas.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, truncate, zonedParts } from "../../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
-import { createAsk, cancelAsk, registerAskHandler } from "../../../agents/asks.ts";
-import { createRun, getRun, setRunOutput } from "../../../agents/runs.ts";
+import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
+import { createRun, getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { CODE_STARTERS } from "../../../agents/tool-help.ts";
 import type { RefTarget } from "../changes/changes.ts";
 import { validateItemRefs } from "./evidence.ts";
@@ -337,7 +337,7 @@ export async function nextRunDone(app: App, nextId: string, runId: string, answe
   const { itemContext } = await import("../../../channels/listen.ts");
   const c = itemContext(app, line.id);
   if (c?.conversationId) {
-    const { addMessage } = await import("../../../agents/threads.ts");
+    const { addMessage } = await import("../../../kernel/agent/session/threads.ts");
     addMessage(app, c.conversationId, "user", `（下一步做完：${n.text}）\n\n${truncate(answer, 4000)}`, null, { command: true, lineNext: nextId, runId });
   }
   const input = getRun(app, runId).input as { lineNextAuto?: boolean; fromNotice?: NoticeStep };

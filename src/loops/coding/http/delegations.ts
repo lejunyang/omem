@@ -1,14 +1,14 @@
 import { spacesWithCapability } from "../../../auth/capabilities.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { listAgentSpecs, readAgentSpec } from "../../../agents/specs.ts";
+import { listAgentSpecs, readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { applyCodeRun, codeApplyTargets, codeRunsAt, codeRepos, discardCodeRun } from "../code.ts";
 import { actCodeGit, codeGitActionSchema, readCodeGit } from "../branch/code-git.ts";
-import { resolveRunProfile } from "../../../agents/runner.ts";
+import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
 import type { RoleName } from "../../../core/config.ts";
-import { cancelRun, getRun, reviewRounds } from "../../../agents/runs.ts";
+import { cancelRun, getRun, reviewRounds } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { saveConfig } from "../../../core/config.ts";
@@ -20,7 +20,7 @@ import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { queueCodeWork } from "../code-delegate.ts";
 import { workItem } from "../../../context/items/work/materials.ts";
-import { readRunFile, type RunFile } from "../../../agents/run-file.ts";
+import { readRunFile, type RunFile } from "../../../kernel/agent/run/run-file.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerCodeRoutes(server: FastifyInstance, app: App) {
@@ -53,7 +53,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/runs/:id/retry", async (req) => {
     const id = (req.params as { id: string }).id;
-    return (await import("../../../agents/retry.ts")).retryRun(app, id);
+    return (await import("../../../kernel/agent/run/retry.ts")).retryRun(app, id);
   });
   // A round waiting for an outside Agent to code, done by this machine's Agents instead (review-fix.ts codeHere).
   server.post("/api/runs/:id/code-here", async (req) => {
@@ -134,7 +134,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const last = t.lastRound(app, rootId);
     const w = t.workState(app, rootId);
     return {
-      taskMode: true, rootId, tasks: t.listTasks(app, rootId), checkpoints: t.listCheckpoints(app, rootId), artifacts: (await import("../../../agents/artifacts.ts")).artifactCounts(app, rootId),
+      taskMode: true, rootId, tasks: t.listTasks(app, rootId), checkpoints: t.listCheckpoints(app, rootId), artifacts: (await import("../../../kernel/agent/run/artifacts.ts")).artifactCounts(app, rootId),
       work: { budget: w.budget, budgetBy: w.budgetBy ?? null, until: w.until, round: Number(last.input.round ?? 1), lastRunId: last.id, paused: w.paused ?? null, viewed: w.viewed?.[who(req)] ?? 0, status: last.status, verdict: last.output.verdict ?? null, stage: last.output.reviewStage ?? null, reverts: (w.reverts ?? []).flatMap((r) => (r.seq !== undefined ? [r.seq] : [])), pending: (w.reverts ?? []).map(t.revertLabel), max: app.config.agents.autoAdvance.codeRoundsMax, look: w.look ? { checks: w.look.checks.map((c) => c.name), ai: Object.fromEntries(w.look.checks.map((c) => [c.name, w.lookAI?.[c.name] ?? null])) } : null },
     };
   });
@@ -327,7 +327,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const infos = new Map(checks.map((c) => [c.name, c]));
     // A second look by another model is the check under its look name (code-overlap.ts).
     const labels = Object.fromEntries(checks.flatMap((c) => [[c.name, c.label], [lookName(c.name), checkLabel(infos, lookName(c.name))]]));
-    const { getAsk } = await import("../../../agents/asks.ts");
+    const { getAsk } = await import("../../../kernel/asks/asks.ts");
     // The owner's open decision on a round (plan to confirm, stopped review), answered from the run page.
     const askOf = (id: unknown) => { try { const a = typeof id === "string" ? getAsk(app, id) : null; return a ? { id: a.id, status: a.status, question: a.question, options: a.options, answer: a.answer, handler: one<{ h: string | null }>(app.db, "select json_extract(context, '$.handler') h from asks where id = ?", a.id)?.h ?? null } : null; } catch { return null; } };
     // A stage review under way: per check, when it started and the AI it runs on (the host's status lines
@@ -488,7 +488,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
       withSameBranch: z.boolean().optional(),
     }), req.body);
     if (b.review?.tier) await tierExists(b.review.tier);
-    const { validateExecution } = await import("../../../agents/execution.ts");
+    const { validateExecution } = await import("../../../kernel/agent/execution.ts");
     const reviewExecution = b.reviewAi ? validateExecution(app, { ...b.reviewAi, source: "user", reason: "本人在网页上按评审修改时指定" }) : undefined;
     const { startFix } = await import("../review/review-fix.ts");
     // The owner picked the findings on the review's page: their own hand, also on a branch someone else wrote.

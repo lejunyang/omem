@@ -689,7 +689,7 @@ async function handOver(app: App, c: WikiCrawl, done: boolean) {
     if (one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", c.spaceId)) (await import("../context/sources/intake/attention.ts")).applyNodeLevels(app, c.spaceId);
     if (deferred) (await import("./lark-knowledge.ts")).deferDigest(app, c.wikiSpaceId!, c.spaceId, fresh);
     else {
-      const { scheduleIngest } = await import("../agents/jobs.ts");
+      const { scheduleIngest } = await import("../kernel/agent/jobs.ts");
       scheduleIngest(app, c.spaceId, fresh, `飞书知识库《${c.rootTitle ?? c.root}》`);
     }
   }

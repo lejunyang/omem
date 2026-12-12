@@ -8,10 +8,10 @@ import { rememberPerson } from "../src/channels/lark-people.ts";
 import { listSituations, routeSituation, requireInstance, endSituationSignal } from "../src/loops/situations/instances.ts";
 import { escalateSituation, tickEscalations, noteEscalationPresence, inviteEscalationPeople, assistNote } from "../src/loops/situations/escalations.ts";
 import { allowSituationInvite } from "../src/loops/situations/chat.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import type { Escalation } from "../src/loops/situations/escalation-schema.ts";
 
-vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "处理", lane: input.conversationId, userId: input.userId, input: { conversationId: input.conversationId } }).id })) }));
+vi.mock("../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "处理", lane: input.conversationId, userId: input.userId, input: { conversationId: input.conversationId } }).id })) }));
 afterEach(() => setLarkClient(null));
 const scene: Escalation = { id: "manual", scene: "要产品判断", reason: "manual", role: "产品", steps: [{ kind: "command", text: "/demo-product" }, { kind: "invite", people: ["小林"] }, { kind: "mention", people: ["小王"] }], waitMinutes: 2 };
 async function setup() {
@@ -57,7 +57,7 @@ describe("升级步骤的持久等待", () => {
     noteEscalationPresence(app, "oc_demo", [{ id: "ou_lin", name: "小林" }], at + 140_000);
     expect(requireInstance(app, "owner", i.id).mode).toBe("assist");
     expect(assistNote(app, requireInstance(app, "owner", i.id))).toContain("小林");
-    const { receive } = await import("../src/agents/inbox.ts");
+    const { receive } = await import("../src/kernel/agent/session/inbox.ts");
     vi.mocked(receive).mockClear();
     await endSituationSignal(app, { key: "help", kind: "message", at: new Date(at + 150_000).toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, sender: { id: "ou_lin", name: "小林", kind: "user" }, message: { id: "help", text: "请查这条记录", type: "text", mentionsBot: false, mentionsOwner: false } });
     expect(receive).toHaveBeenCalledWith(app, expect.objectContaining({ conversationId: i.conversationId, text: expect.stringContaining("请查这条记录") }));

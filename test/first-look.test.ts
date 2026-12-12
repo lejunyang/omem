@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { cancelRun, createRun, getRun, listRuns, setRunOutput, startWorker, updateQueuedRun, waitForRun } from "../src/agents/runs.ts";
+import "../src/kernel/agent/jobs.ts";
+import { cancelRun, createRun, getRun, listRuns, setRunOutput, startWorker, updateQueuedRun, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { release } from "../src/channels/listen-first-look.ts";
-import { threadMessages } from "../src/agents/threads.ts";
+import { threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";

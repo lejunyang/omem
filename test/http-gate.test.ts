@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { httpGate, httpWatch } from "../src/agents/http-gate.ts";
-import { saveOperationRules } from "../src/agents/operation-policy.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { httpGate, httpWatch } from "../src/kernel/agent/commands/http-gate.ts";
+import { saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import { issueToolToken, type ToolContext } from "../src/agents/tools.ts";
 import { auditRows } from "../src/auth/audit-view.ts";
 import { run } from "../src/core/db.ts";

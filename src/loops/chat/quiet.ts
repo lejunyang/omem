@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
-import { getRun, type Run } from "../../agents/runs.ts";
-import { threadMessages } from "../../agents/threads.ts";
+import { getRun, type Run } from "../../kernel/agent/run/runs.ts";
+import { threadMessages } from "../../kernel/agent/session/threads.ts";
 import { hostToldOwner } from "../coding/tasks/code-chain.ts";
 
 /**

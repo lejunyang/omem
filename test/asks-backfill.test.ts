@@ -8,10 +8,10 @@ import { writePage } from "../src/context/wiki/store.ts";
 import { askCandidates, backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/context/search/asks/asks-backfill.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { cancelRun, getRun, ResumeRunAt, type RunContext } from "../src/agents/runs.ts";
-import { runRole } from "../src/agents/runner.ts";
+import { cancelRun, getRun, ResumeRunAt, type RunContext } from "../src/kernel/agent/run/runs.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
 import { zonedParts, zoneMidnight } from "../src/core/util.ts";
-vi.mock("../src/agents/runner.ts", () => ({ runRole: vi.fn() }));
+vi.mock("../src/kernel/agent/run/runner.ts", () => ({ runRole: vi.fn() }));
 
 const seed = (app: ReturnType<typeof testApp>, n: number, spaceId = "personal") => Array.from({ length: n }, (_, i) => remember(app, { spaceId, kind: "experience", subject: `协议 ${i}`, content: "核对注册信息", createdBy: "user" }));
 describe("question backfill", () => {

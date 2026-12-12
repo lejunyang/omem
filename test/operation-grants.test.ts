@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { gateOperation } from "../src/agents/command-gate.ts";
-import { saveOperationRules } from "../src/agents/operation-policy.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { gateOperation } from "../src/kernel/agent/commands/command-gate.ts";
+import { saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";

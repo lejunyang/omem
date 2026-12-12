@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
 import { parseCommandChain, runCommand } from "../src/loops/chat/commands.ts";
-import { receive } from "../src/agents/inbox.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";
-import { createThread, getThread, threadMessages } from "../src/agents/threads.ts";
+import { createThread, getThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/availability.ts", async load => ({
-  ...await load<typeof import("../src/agents/availability.ts")>(),
+vi.mock("../src/kernel/agent/backends/availability.ts", async load => ({
+  ...await load<typeof import("../src/kernel/agent/backends/availability.ts")>(),
   backendAvailable: (p: { command: string }) => p.command === process.execPath,
 }));
 

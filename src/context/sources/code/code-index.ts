@@ -62,7 +62,7 @@ export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; for
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   const report: RefreshReport = { spaces: [], fetches: 0 };
-  const { scheduleSpaceSync } = await import("../../../agents/jobs.ts");
+  const { scheduleSpaceSync } = await import("../../../kernel/agent/jobs.ts");
   for (const group of groups.values()) {
     const root = group[0].rootPath;
     // One fetch per repository: every baseline and followed branch of its spaces, and the branch a notification named.

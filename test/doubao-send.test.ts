@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { configSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
@@ -153,7 +153,7 @@ describe("sending a private message as the owner through Doubao", () => {
     expect(left).toMatchObject({ session_id: "S1", app_id: "cli_bot", attempts: 1, ready: 1 });
     doubao.deleteFails = false;
     run(app.db, "update session_cleanup set retry_at = ?", new Date(0).toISOString());
-    const { recoverSessionCleanup } = await import("../src/agents/session-cleanup.ts");
+    const { recoverSessionCleanup } = await import("../src/kernel/agent/session/session-cleanup.ts");
     // The recovery asks for the session's status first (idle), then deletes it.
     await recoverSessionCleanup(app, () => {});
     expect(all(app.db, "select * from session_cleanup")).toHaveLength(0);

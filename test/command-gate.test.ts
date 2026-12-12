@@ -6,11 +6,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { GATE_EXIT, gateBurst, matchCommandRule, syncCommandGate } from "../src/agents/command-gate.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { GATE_EXIT, gateBurst, matchCommandRule, syncCommandGate } from "../src/kernel/agent/commands/command-gate.ts";
 import { agentToolEnv } from "../src/agents/tool-cli.ts";
 import { issueToolToken } from "../src/agents/tools.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import type { App } from "../src/core/app.ts";
 import { commandRuleSchema, type CommandRule } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
@@ -331,7 +331,7 @@ describe("command rules", () => {
 
   it("a rule's script runs with the wrappers in front of PATH and a token of its own", async () => {
     app.config.security.commandRules = [rule({ command: "acmectl", args: "^drop", action: "deny" })];
-    const { createRun } = await import("../src/agents/runs.ts");
+    const { createRun } = await import("../src/kernel/agent/run/runs.ts");
     const { runScript } = await import("../src/loops/rules/script.ts");
     // Scripts run as .mjs.
     const code = `import { execFileSync } from "node:child_process";\nexecFileSync(${win ? `"acmectl drop users", { stdio: "inherit", shell: true }` : `"acmectl", ["drop", "users"], { stdio: "inherit" }`});`;

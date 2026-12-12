@@ -1,14 +1,14 @@
-import { attachmentText } from "../../../agents/attachments.ts";
+import { attachmentText } from "../../../kernel/agent/run/attachments.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile, type ReplayAxis } from "../../../core/config.ts";
-import { modelFamily } from "../../../agents/families.ts";
+import { modelFamily } from "../../../kernel/agent/backends/families.ts";
 import { all, one } from "../../../core/db.ts";
 import { userName } from "../../../core/users.ts";
 import { json, truncate, localStamp } from "../../../core/util.ts";
-import { backendAvailable } from "../../../agents/availability.ts";
-import { sourceOf } from "../../../agents/capacity.ts";
-import { normalizeModel } from "../../../agents/models.ts";
-import { resolveRunProfile } from "../../../agents/runner.ts";
+import { backendAvailable } from "../../../kernel/agent/backends/availability.ts";
+import { sourceOf } from "../../../kernel/agent/backends/capacity.ts";
+import { normalizeModel } from "../../../kernel/agent/backends/models.ts";
+import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
 
 /** Turns of the conversation before the question an arm is shown. */
 export const CONTEXT_TURNS = 8;

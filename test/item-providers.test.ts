@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { storeConnection } from "../src/auth/vault.ts";
 import { migrateItemProviders } from "../src/context/items/provider-schema.ts";
-import { answerAsk, getAsk } from "../src/agents/asks.ts";
+import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { all } from "../src/core/db.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";

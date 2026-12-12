@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { receive, registerThreadSender } from "../src/agents/inbox.ts";
-import { getRun, setRunOutput } from "../src/agents/runs.ts";
+import { receive, registerThreadSender } from "../src/kernel/agent/session/inbox.ts";
+import { getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { injectSteering, takeSteering } from "../src/loops/chat/steer.ts";
 import { fireWake } from "../src/loops/supervise/wakes.ts";
-import { listRuns } from "../src/agents/runs.ts";
+import { listRuns } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { one, run } from "../src/core/db.ts";
 import { addMember, createUser } from "../src/core/users.ts";

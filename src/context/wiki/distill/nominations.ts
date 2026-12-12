@@ -4,7 +4,7 @@ import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { canReadRun } from "../../../auth/permissions.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
-import { findSkill } from "../../../agents/specs.ts";
+import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findDefinition } from "../../metrics/definitions.ts";
 import { pageExists } from "../store.ts";
 
@@ -157,7 +157,7 @@ function reviewOrigin(app: App, runId: string | null | undefined) {
   if (!runId) return null;
   const row = one<{ id: string; space_id: string; settings: string }>(app.db, `select c.id, c.space_id, c.settings from runs r join conversations c on c.id = json_extract(r.input,'$.conversationId')
     where r.id = ? and r.kind = 'ask' and coalesce(r.user_id,'owner') = 'owner' and c.user_id = 'owner' and c.channel = 'web'`, runId);
-  const review = json<import("../../../agents/threads.ts").ThreadSettings>(row?.settings, {}).conversationReview;
+  const review = json<import("../../../kernel/agent/session/threads.ts").ThreadSettings>(row?.settings, {}).conversationReview;
   return row && review ? { id: row.id, space: row.space_id, review } : null;
 }
 

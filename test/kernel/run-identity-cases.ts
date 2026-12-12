@@ -1,11 +1,11 @@
 // Exercise the real API and inbox in an empty test home. No worker is started.
 import assert from "node:assert/strict";
 import type { App } from "../../src/core/app.ts";
-import { receive } from "../../src/agents/inbox.ts";
-import { createRun, runUser } from "../../src/agents/runs.ts";
-import { maybeSummarize } from "../../src/agents/sessions.ts";
-import { saveAgentSpec } from "../../src/agents/specs.ts";
-import { addMessage, createThread } from "../../src/agents/threads.ts";
+import { receive } from "../../src/kernel/agent/session/inbox.ts";
+import { createRun, runUser } from "../../src/kernel/agent/run/runs.ts";
+import { maybeSummarize } from "../../src/kernel/agent/session/sessions.ts";
+import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
+import { addMessage, createThread } from "../../src/kernel/agent/session/threads.ts";
 import { all, one } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { accessibleSpaces, addMember, createApiToken, createUser } from "../../src/core/users.ts";

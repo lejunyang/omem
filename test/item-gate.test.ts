@@ -1,10 +1,10 @@
 import { rmSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sendItemDigests } from "../src/agents/jobs.ts";
-import * as runner from "../src/agents/runner.ts";
-import { createRun, __testHandlers } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { sendItemDigests } from "../src/kernel/agent/jobs.ts";
+import * as runner from "../src/kernel/agent/run/runner.ts";
+import { createRun, __testHandlers } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { nextOf } from "../src/context/items/work/lines.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";

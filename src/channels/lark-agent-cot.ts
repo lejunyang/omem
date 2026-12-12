@@ -2,10 +2,10 @@ import { botOfChannel } from "../core/bot-context.ts";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { truncate } from "../core/util.ts";
-import { getRun, type Run } from "../agents/runs.ts";
-import { findThread } from "../agents/threads.ts";
+import { getRun, type Run } from "../kernel/agent/run/runs.ts";
+import { findThread } from "../kernel/agent/session/threads.ts";
 import { workInConversation } from "../context/work/agent-work.ts";
-import { replyAnchor } from "../agents/home.ts";
+import { replyAnchor } from "../kernel/agent/host/home.ts";
 import { cotEvent, finishCot, hasCot, startCot } from "./lark-cot.ts";
 
 /**

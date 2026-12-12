@@ -6,12 +6,12 @@ import type { RoleName } from "./config.ts";
 import { findSpace } from "./spaces.ts";
 import { OWNER } from "./users.ts";
 import { HttpError, truncate } from "./util.ts";
-import { catalogEntry } from "../agents/catalog.ts";
+import { catalogEntry } from "../kernel/agent/backends/catalog.ts";
 import { cachedProbe } from "../loops/improve/probe.ts";
-import { quotaView } from "../agents/quota.ts";
-import { lessonsForTask, listAgentProfiles, prepareRun, type Actor } from "../agents/runner.ts";
-import { resolveCommand } from "../agents/spawn.ts";
-import { findAgentSpec } from "../agents/specs.ts";
+import { quotaView } from "../kernel/agent/accounts/quota.ts";
+import { lessonsForTask, listAgentProfiles, prepareRun, type Actor } from "../kernel/agent/run/runner.ts";
+import { resolveCommand } from "../kernel/agent/host/spawn.ts";
+import { findAgentSpec } from "../kernel/agent/prompt/specs.ts";
 import { revokeToolToken } from "../agents/tools.ts";
 import { search } from "../context/search/search.ts";
 

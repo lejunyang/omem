@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { scheduleNoteReview } from "../src/agents/jobs.ts";
-import { __testHandlers, createRun, getRun } from "../src/agents/runs.ts";
+import { scheduleNoteReview } from "../src/kernel/agent/jobs.ts";
+import { __testHandlers, createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";

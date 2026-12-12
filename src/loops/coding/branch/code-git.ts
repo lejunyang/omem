@@ -7,7 +7,7 @@ import type { App } from "../../../core/app.ts";
 import { git, GIT_ENV } from "../../../core/git.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { addRunEvent, getRun, runUser, setRunOutput } from "../../../agents/runs.ts";
+import { addRunEvent, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 
 export const codeGitActionSchema = z.object({
   space: z.string().min(1),

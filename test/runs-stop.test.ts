@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRun, getRun, registerHandler, startWorker, stopWorker } from "../src/agents/runs.ts";
+import { createRun, getRun, registerHandler, startWorker, stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 describe("stopping the service", () => {

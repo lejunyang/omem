@@ -7,7 +7,7 @@ import { readyHome } from "./helpers.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { generateImage, setImageFetchForTests } from "../src/core/images.ts";
 import { liveConnect, listVoiceSessions, realtimeSecret, saveVoiceSession, setVoiceFetchForTests, transcribe, voiceTool } from "../src/core/voice.ts";
-import { listSkills, skillIndex, skillUsable } from "../src/agents/specs.ts";
+import { listSkills, skillIndex, skillUsable } from "../src/kernel/agent/prompt/specs.ts";
 import { all, run } from "../src/core/db.ts";
 import type { App } from "../src/core/app.ts";
 

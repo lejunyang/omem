@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { declarePluginBackends, registerPluginBackends } from "../src/agents/catalog.ts";
-import { parseCommandQuota, quotaCommandSchema, readCommandQuota } from "../src/agents/quota-command.ts";
-import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaPressure, quotaView, refreshLoads, refreshQuota } from "../src/agents/quota.ts";
-import { policyBackends, profilesFor } from "../src/agents/ai-policy.ts";
-import { acpCatalog } from "../src/agents/catalog.ts";
+import { declarePluginBackends, registerPluginBackends } from "../src/kernel/agent/backends/catalog.ts";
+import { parseCommandQuota, quotaCommandSchema, readCommandQuota } from "../src/kernel/agent/accounts/quota-command.ts";
+import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaPressure, quotaView, refreshLoads, refreshQuota } from "../src/kernel/agent/accounts/quota.ts";
+import { policyBackends, profilesFor } from "../src/kernel/agent/prompt/ai-policy.ts";
+import { acpCatalog } from "../src/kernel/agent/backends/catalog.ts";
 import { pluginBackendSchema } from "../src/plugins/backends.ts";
-import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, pressureRank, queueReport, releaseRun } from "../src/agents/capacity.ts";
+import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, pressureRank, queueReport, releaseRun } from "../src/kernel/agent/backends/capacity.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";
-import { chooseAI } from "../src/agents/choose-ai.ts";
+import { chooseAI } from "../src/kernel/agent/backends/choose-ai.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
 

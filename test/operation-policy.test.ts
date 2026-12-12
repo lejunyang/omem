@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { decide, fingerprint, saveOperationRules } from "../src/agents/operation-policy.ts";
-import type { Operation } from "../src/agents/operation-policy.ts";
+import { decide, fingerprint, saveOperationRules } from "../src/kernel/agent/commands/operation-policy.ts";
+import type { Operation } from "../src/kernel/agent/commands/operation-policy.ts";
 import { jsonPattern, loadConfig, operationRuleSchema, type OperationRule } from "../src/core/config.ts";
 import type { App } from "../src/core/app.ts";
 import { testApp } from "./helpers.ts";

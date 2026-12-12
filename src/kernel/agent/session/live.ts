@@ -1,16 +1,16 @@
-import { selectedCredential } from "../../../agents/credentials.ts";
+import { selectedCredential } from "../credentials/credentials.ts";
 import { one } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { truncate } from "../../../core/util.ts";
 import { userName } from "../../../core/users.ts";
-import type { AcpHandle } from "../../../agents/acp.ts";
-import type { PreparedRun } from "../../../agents/runner.ts";
-import { createRun, runsInLane } from "../../../agents/runs.ts";
-import { findThread, type guestSender, threadMessages, type Thread } from "../../../agents/threads.ts";
+import type { AcpHandle } from "../acp/acp.ts";
+import type { PreparedRun } from "../run/runner.ts";
+import { createRun, runsInLane } from "../run/runs.ts";
+import { findThread, type guestSender, threadMessages, type Thread } from "./threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
 import { injectSayNudge, sayAllowed } from "../../../loops/chat/say.ts";
-import { personSessions, type PersonSession } from "../../../agents/person-sessions.ts";
-import { accountTag } from "../../../agents/sandbox.ts";
+import { personSessions, type PersonSession } from "./person-sessions.ts";
+import { accountTag } from "../sandbox/sandbox.ts";
 
 /** `person`: whose agent session the process holds (person-sessions.ts); null for a turn no one person owns. */
 /** `turn`: the run whose turn the process is on now, which says how its requests wait in an API key's queue (ai-relay-addr.ts answerRelay). */

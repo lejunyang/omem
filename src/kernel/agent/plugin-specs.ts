@@ -1,5 +1,5 @@
 import YAML from "yaml";
-import type { AgentSpec } from "../../agents/specs.ts";
+import type { AgentSpec } from "./prompt/specs.ts";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { modules } from "../modules/sync.ts";

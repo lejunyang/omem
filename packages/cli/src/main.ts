@@ -7,7 +7,7 @@
  * Only the remote modules of the app are imported here (test/omem-cli.test.ts checks that).
  */
 import { Command } from "commander";
-import { createMcpServer } from "../../../src/agents/mcp-server.ts";
+import { createMcpServer } from "../../../src/kernel/tools/mcp-server.ts";
 import { toolArgs } from "../../../src/agents/tool-cli.ts";
 import { clientName, remoteToolBackend, resolveRemote, type RemoteTarget } from "../../../src/remote-client.ts";
 import { addRemoteCommands, clientInfo, today } from "../../../src/remote-commands.ts";

@@ -8,7 +8,7 @@ import { aiJudge, eventSummary } from "./compile.ts";
 import { describe, evaluate, eventReader, type ChatBot } from "./conditions.ts";
 import { meetingConfirmation } from "./listen/meeting.ts";
 import { linkIsDoc } from "../../channels/lark-doc-events.ts";
-import { createRun } from "../../agents/runs.ts";
+import { createRun } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, unfollowTopic, type Followed } from "./context.ts";
 import { addressed, claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
 import { ownWriteOf } from "./own-writes.ts";

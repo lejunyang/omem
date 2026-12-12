@@ -4,8 +4,8 @@ import { changeWords, beforeBehavior, noteBehavior } from "../../loops/improve/b
 import { HttpError } from "../../core/util.ts";
 import { requirePerm } from "../../auth/permissions.ts";
 import { OWNER } from "../../core/users.ts";
-import { getRun } from "../../agents/runs.ts";
-import { findThread } from "../../agents/threads.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
 import { writeSpace } from "../../kernel/tools/scope.ts";
 import { currentChatIn } from "../../loops/rules/conditions.ts";
 import { one } from "../../core/db.ts";

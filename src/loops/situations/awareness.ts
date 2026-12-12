@@ -4,7 +4,7 @@ import { decide, decisionReady } from "../../core/decision.ts";
 import { OWNER } from "../../core/users.ts";
 import { now, truncate } from "../../core/util.ts";
 import { getContext } from "../../channels/listen.ts";
-import { chatName } from "../../agents/run-scope.ts";
+import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { closeDueSituations, deliverSituation, listSituations, touchSituation, type SituationInstance } from "./instances.ts";
 
 /** Same attribution as ownerMoves: synthetic instructions, wakes and other speakers are not the owner's words. */

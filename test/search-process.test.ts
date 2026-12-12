@@ -6,7 +6,7 @@ import { databaseTarget } from "../src/core/database.ts";
 import { ReadProcess, SearchTimeout, closeReadProcess, readProcess } from "../src/context/search/read-process.ts";
 import { vectorIndex } from "../src/context/search/vectors/vectors.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { search } from "../src/context/search/search.ts";
 import { searchLatency, searchRun } from "../src/context/search/trace.ts";
 import { startServer } from "../src/app/http/server.ts";

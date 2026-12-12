@@ -1,11 +1,11 @@
-import { updateThread, type Thread } from "../../../../agents/threads.ts";
-import { homeOf, noteAnchor, replyAnchor } from "../../../../agents/home.ts";
-import { registerThreadSender } from "../../../../agents/inbox.ts";
+import { updateThread, type Thread } from "../../../../kernel/agent/session/threads.ts";
+import { homeOf, noteAnchor, replyAnchor } from "../../../../kernel/agent/host/home.ts";
+import { registerThreadSender } from "../../../../kernel/agent/session/inbox.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { withBot } from "../../../../core/bot-context.ts";
 import { resolveCitations } from "../../../../channels/common.ts";
-import { showSuggestions } from "../../../../agents/asks.ts";
+import { showSuggestions } from "../../../../kernel/asks/asks.ts";
 import { answerOnCard, sayCard, setTurnCard, turnCard } from "../../../../channels/lark-progress.ts";
 import { buildCard, sendLark, updateLarkCard } from "../../../../channels/lark-send.ts";
 import type { BotRef } from "../../../../channels/lark-bots.ts";

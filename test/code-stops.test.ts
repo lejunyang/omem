@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { markOutOfQuota } from "../src/agents/capacity.ts";
+import "../src/kernel/agent/jobs.ts";
+import { markOutOfQuota } from "../src/kernel/agent/backends/capacity.ts";
 import { CodingStopped } from "../src/loops/coding/code-recovery.ts";
 import { noteCodeResumed, noteCodeSwitched, notifyCodeStop, QUOTA_WAITS, quotaPlan, STOP_WINDOW_MS, stopCause } from "../src/loops/coding/code-stops.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { agentRunError } from "../src/agents/types.ts";
+import { agentRunError } from "../src/kernel/agent/types.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { answerAsk, getAsk } from "../src/agents/asks.ts";
+import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

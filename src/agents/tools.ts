@@ -6,7 +6,7 @@ import { writeSpace } from "../kernel/tools/scope.ts";
 import { upsertSource } from "../context/sources/store.ts";
 import { OWNER, userName, wordingForOthers, scopeFor, canWrite, activeUser, findUser } from "../core/users.ts";
 import { addWatch, syncWatches, removeWatch, listWatches } from "../plugins/platforms.ts";
-import { type OperationWho, type Operation, digest, fingerprint, decide, auditOperation, operationWho } from "./operation-policy.ts";
+import { type OperationWho, type Operation, digest, fingerprint, decide, auditOperation, operationWho } from "../kernel/agent/commands/operation-policy.ts";
 import type { OperationRule } from "../core/config.ts";
 import { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity } from "../app/agent-tools.ts";
 import { held } from "../kernel/tools/approval.ts";
@@ -14,10 +14,10 @@ import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
 import { TOOL_GROUPS, helpText, MERGED_TOOLS, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
 import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kernel/tools/catalog.ts";
-import type { ImageToolOutput } from "./mcp-server.ts";
+import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
-import { issuesText, meant, checkArgNames, argNamesText } from "./tool-args.ts";
+import { issuesText, meant, checkArgNames, argNamesText } from "../kernel/tools/tool-args.ts";
 import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess } from "../auth/tools.ts";
@@ -26,15 +26,15 @@ import { actingFor } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
 import { one } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
-import { homeOf, moveHome } from "./home.ts";
+import { homeOf, moveHome } from "../kernel/agent/host/home.ts";
 import { preSendCheck, afterToolCall, ownerNews } from "../loops/chat/awareness.ts";
 import { situationOfRun, situationChatScope } from "../loops/situations/chat.ts";
-import { addRunEvent, runUser } from "./runs.ts";
+import { addRunEvent, runUser } from "../kernel/agent/run/runs.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
 import { takeBranchSyncSteering } from "../loops/coding/branch/code-round-sync.ts";
 import { sayAllowed, takeSayNudge } from "../loops/chat/say.ts";
 import { takeCodeSteering } from "../loops/coding/code-steer.ts";
-import { setApprovalExecutor } from "./asks.ts";
+import { setApprovalExecutor } from "../kernel/asks/asks.ts";
 
 export { calledThrough } from "../kernel/tools/history.ts";
 export { LARK_TOOL_IDENTITIES } from "../app/agent-tools.ts";
@@ -138,7 +138,7 @@ async function checkToolOperation(
 
 /** The confirmation shows exactly the canonical tool arguments that will be replayed. */
 export async function itemStepOperation(app: App, userId: string, spaceId: string, op: StepOperation): Promise<StepOperation> {
-  const { loadRole } = await import("./runner.ts");
+  const { loadRole } = await import("../kernel/agent/run/runner.ts");
   const allowed = new Set(["lark_send", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_write",
     ...(TOOL_GROUPS.find(g => g.id === "object-actions")?.tools ?? [])]);
   const tool = allowed.has(op.tool) && toolList().find(t => t.name === op.tool && t.write);
@@ -301,7 +301,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (names && !out.isError) out.text += `\n\n（忽略了不认识的参数。${argNamesText(name, names)}）`;
   // On the middle rung (approval-ladder.ts): done without asking, and the owner is told what was done.
   if (legacy && (ctx.app.config.approvals.report ?? []).includes(name))
-    (await import("./approval-ladder.ts")).reportDone(ctx.app, { who: ctx.spec ?? ctx.role ?? "助理", userId: ctx.userId, runId: ctx.runId }, name, parsed.data as Record<string, unknown>, out);
+    (await import("../kernel/asks/approval-ladder.ts")).reportDone(ctx.app, { who: ctx.spec ?? ctx.role ?? "助理", userId: ctx.userId, runId: ctx.runId }, name, parsed.data as Record<string, unknown>, out);
   return out;
 }
 
@@ -414,6 +414,6 @@ setApprovalExecutor(async (app, ask, snapshot) => {
     (await import("../loops/flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
   if (operationApproval || larkApprover || out.isError) return out;
   // The owner keeps approving this tool: ask once whether it may run and be reported instead (approval-ladder.ts).
-  void import("./approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
+  void import("../kernel/asks/approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
   return out;
 });

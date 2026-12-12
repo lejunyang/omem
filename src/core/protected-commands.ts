@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { commandCredentialVariable } from "../agents/sandbox.ts";
+import { commandCredentialVariable } from "../kernel/agent/sandbox/sandbox.ts";
 import type { App } from "./app.ts";
 
 export const commandNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/);

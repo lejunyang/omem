@@ -1,9 +1,9 @@
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { expect, it, vi } from "vitest";
-import { cloudRequest, cloudTurn, cloudUsage, revokeCloud } from "../src/agents/cloud-tools.ts";
-import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
+import { cloudRequest, cloudTurn, cloudUsage, revokeCloud } from "../src/kernel/agent/backends/cloud-tools.ts";
+import { confirmProbe, probeCloud } from "../src/kernel/agent/backends/cloud-probe.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { createRun, runEvents } from "../src/agents/runs.ts";
+import { createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import * as toolApi from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";

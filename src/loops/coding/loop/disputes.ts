@@ -6,8 +6,8 @@ import { getTask, taskLabel, toAssistant, toDecide, taskText, updateTask, workRo
 import { checkArgs, checkScope, keepSession, sessionOf, withCheck } from "../branch/code-overlap.ts";
 import { reviewContext, type RoundContext } from "../review/review-chain.ts";
 import { namedReviewAI } from "../review/review.ts";
-import { runRole } from "../../../agents/runner.ts";
-import { getRun, runUser, type Run } from "../../../agents/runs.ts";
+import { runRole } from "../../../kernel/agent/run/runner.ts";
+import { getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import { workDirOf } from "../branch/workspaces.ts";
 
 // ---- review-lead rules on a dispute ----------------------------------------------------------------

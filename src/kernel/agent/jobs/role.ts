@@ -1,9 +1,9 @@
 import type { RoleName } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { ITEM_ROLE, itemRoleTools } from "../../../context/items/item-role.ts";
-import { runRole } from "../../../agents/runner.ts";
+import { runRole } from "../run/runner.ts";
 import { quietReason } from "../../../loops/chat/quiet.ts";
-import type { RunContext } from "../../../agents/runs.ts";
+import type { RunContext } from "../run/runs.ts";
 
 export { quietReason };
 

@@ -1,11 +1,11 @@
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
-import { credentialOutcome } from "../src/agents/credential-outcome.ts";
-import { alreadyResumed, cancelCredentialWaits, credentialReady, credentialWaits, waitForCredential } from "../src/agents/credential-wait.ts";
-import { checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../src/agents/credentials.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
+import { credentialOutcome } from "../src/kernel/agent/credentials/credential-outcome.ts";
+import { alreadyResumed, cancelCredentialWaits, credentialReady, credentialWaits, waitForCredential } from "../src/kernel/agent/credentials/credential-wait.ts";
+import { checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../src/kernel/agent/credentials/credentials.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";

@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { artifactInbox, artifactPath, collectInbox } from "../src/agents/artifacts.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { artifactInbox, artifactPath, collectInbox } from "../src/kernel/agent/run/artifacts.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { toolCommand } from "../src/core/tools.ts";
 import { testApp } from "./helpers.ts";
 

@@ -2,7 +2,7 @@ import type { App } from "./app.ts";
 import { one, run, tx } from "./db.ts";
 import { notify, type Notification } from "./notify.ts";
 import { json, now } from "./util.ts";
-import { resetApprovalStreak, setRung } from "../agents/approval-ladder.ts";
+import { resetApprovalStreak, setRung } from "../kernel/asks/approval-ladder.ts";
 
 // A reaction event, a repeated delivery and the two-day outcome pass may meet while the model is
 // still working. Keep one call in flight; completed work is recorded on the notification itself.

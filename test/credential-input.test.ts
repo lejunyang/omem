@@ -5,8 +5,8 @@ import { all } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { createSession, SESSION_COOKIE } from "../src/auth/sessions.ts";
 import { closeVault, connectionSecrets, listConnections } from "../src/auth/vault.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { allCredentials, answerCredentialInput, credentialHold, logoutCredential, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../src/agents/credentials.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { allCredentials, answerCredentialInput, credentialHold, logoutCredential, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../src/kernel/agent/credentials/credentials.ts";
 import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
 import { testApp } from "./helpers.ts";
 

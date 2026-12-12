@@ -1,15 +1,15 @@
 import { createWorkerAsk } from "../../supervise/supervisor-code.ts";
-import type { ViewComponent } from "../../../agents/ui-blocks.ts";
+import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import type { App } from "../../../core/app.ts";
 import { notify } from "../../../core/notify.ts";
 import { one } from "../../../core/db.ts";
 import { truncate } from "../../../core/util.ts";
-import { createAsk, setAskResult, type Ask } from "../../../agents/asks.ts";
+import { createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { type CodeChain, reportConversation } from "../tasks/code-chain.ts";
 import { isBranchReview } from "../code.ts";
 import { reviewChecks, reviewTiers, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
 import { roundText, workTitle } from "../tasks/code-tasks.ts";
-import { createRun, getRun, setRunOutput, type Run } from "../../../agents/runs.ts";
+import { createRun, getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewCardLinks } from "./review-card.ts";
 import { type Out, roundOf, currentPoints, designDigestOf } from "./context.ts";
 

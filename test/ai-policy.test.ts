@@ -1,12 +1,12 @@
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { runKinds } from "../src/agents/run-kinds.ts";
-import { classIds, internalKinds, runClass, runClasses } from "../src/agents/run-classes.ts";
+import { runKinds } from "../src/kernel/agent/run/run-kinds.ts";
+import { classIds, internalKinds, runClass, runClasses } from "../src/kernel/agent/run/run-classes.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
-import { chooseAI } from "../src/agents/choose-ai.ts";
-import { groupPick, inHours, matchesSelector, policyReason, policyScope } from "../src/agents/ai-policy.ts";
-import { validateExecution } from "../src/agents/execution.ts";
-import { failoverProfiles } from "../src/agents/runner.ts";
+import { chooseAI } from "../src/kernel/agent/backends/choose-ai.ts";
+import { groupPick, inHours, matchesSelector, policyReason, policyScope } from "../src/kernel/agent/prompt/ai-policy.ts";
+import { validateExecution } from "../src/kernel/agent/execution.ts";
+import { failoverProfiles } from "../src/kernel/agent/run/runner.ts";
 import type { AgentProfile } from "../src/core/config.ts";
 
 const profile = (id: string, model: string): AgentProfile => ({ id, model, transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000 });
@@ -43,8 +43,8 @@ it("起步、故障接手和交办保存共用同一条排除规则，strict 限
 
 it("严格等待重排同一运行，到原定期限失败并通知本人", async () => {
   const app = testApp();
-  const { createRun, getRun, setRunOutput, ResumeRunAt } = await import("../src/agents/runs.ts");
-  const { waitForPolicy } = await import("../src/agents/ai-policy.ts");
+  const { createRun, getRun, setRunOutput, ResumeRunAt } = await import("../src/kernel/agent/run/runs.ts");
+  const { waitForPolicy } = await import("../src/kernel/agent/prompt/ai-policy.ts");
   const { one } = await import("../src/core/db.ts");
   const run = createRun(app, { kind: "ingest", title: "严格范围" });
   app.config.agents.policy = policySchema.parse({ classes: { routine: { use: ["cheap"], strict: true } } });
@@ -61,8 +61,8 @@ it("严格等待重排同一运行，到原定期限失败并通知本人", asyn
 
 it("近七天的选择计入类别，包括升级前只有运行类型的记录", async () => {
   const app = testApp();
-  const { createRun, addRunEvent } = await import("../src/agents/runs.ts");
-  const { policyUsage } = await import("../src/agents/ai-policy.ts");
+  const { createRun, addRunEvent } = await import("../src/kernel/agent/run/runs.ts");
+  const { policyUsage } = await import("../src/kernel/agent/prompt/ai-policy.ts");
   const { run: sql } = await import("../src/core/db.ts");
   const ids = ["ingest", "archive", "ask"].map(kind => createRun(app, { kind: kind as "ingest" | "archive" | "ask", title: kind }).id);
   for (const id of ids) addRunEvent(app, id, "status", { choice: { current: "first · gemini-neon", picked: "second · gpt-sol · low" } });
@@ -92,7 +92,7 @@ it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同�
   app.config.agents.roleGroups = { "review-lead": "lead" };
   app.config.agents.roles["review-lead"] = "gamma";
   app.config.agents.capacity.limits = [{ profile: "alpha", model: "sol", max: 2 }, { profile: "beta", model: "sol", max: 4 }];
-  const { resolveRunProfile } = await import("../src/agents/runner.ts");
+  const { resolveRunProfile } = await import("../src/kernel/agent/run/runner.ts");
   // The quota of the strong one is unknown: not used; beta has more free room than alpha.
   expect(resolveRunProfile(app, { actor: { role: "review-lead" } }).id).toBe("beta");
   // A run's own named backend still wins.
@@ -102,7 +102,7 @@ it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同�
   const later = new Date(Date.now() + 86400000).toISOString();
   const setQuota = (used: number) => run(app.db, "insert into kv(key, value) values('agent_quota', ?) on conflict(key) do update set value = excluded.value",
     JSON.stringify({ claude: { at: new Date().toISOString(), via: "event", windows: [{ name: "7d", usedPercent: used, windowMinutes: 10080, resetsAt: later }] } }));
-  const { catalogEntry } = await import("../src/agents/catalog.ts");
+  const { catalogEntry } = await import("../src/kernel/agent/backends/catalog.ts");
   if (catalogEntry("claude")?.quota) {
     setQuota(20);
     expect(resolveRunProfile(app, { actor: { role: "review-lead" } })).toMatchObject({ id: "strongcli", model: "big" });

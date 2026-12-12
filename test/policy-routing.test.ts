@@ -1,18 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
-import { runRole } from "../src/agents/runner.ts";
-import * as dispatch from "../src/agents/dispatch.ts";
-import { addRunEvent, createRun, runEvents } from "../src/agents/runs.ts";
+import { agentRunError, type AgentEvent } from "../src/kernel/agent/types.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
+import * as dispatch from "../src/kernel/agent/run/dispatch.ts";
+import { addRunEvent, createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
 import { all } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
-import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
+import { confirmProbe, probeCloud } from "../src/kernel/agent/backends/cloud-probe.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
-import { policyScope } from "../src/agents/ai-policy.ts";
+import { policyScope } from "../src/kernel/agent/prompt/ai-policy.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -123,7 +123,7 @@ it("加载旧配置后，档位和候选留在原处，选型照旧，流程档�
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { chooseAI } = await import("../src/agents/choose-ai.ts");
+  const { chooseAI } = await import("../src/kernel/agent/backends/choose-ai.ts");
   const home = mkdtempSync(join(tmpdir(), "omem-route-"));
   const profiles = ["original", "alternate", "flow-ai"].map(id => ({
     id, transport: "acp" as const, command: process.execPath, args: [], env: {}, model: "demo", idleTimeoutMs: 1000,

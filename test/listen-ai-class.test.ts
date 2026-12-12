@@ -4,9 +4,9 @@ import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
-import { releaseAll, threadTurn } from "../src/agents/sessions.ts";
-import { addMessage, getThread, threadMessages } from "../src/agents/threads.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { releaseAll, threadTurn } from "../src/kernel/agent/session/sessions.ts";
+import { addMessage, getThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { saveContext } from "../src/channels/listen.ts";
 
 const fake = (id: string) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,

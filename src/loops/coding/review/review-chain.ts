@@ -5,7 +5,7 @@ import type { RoleName } from "../../../core/config.ts";
 import { notify } from "../../../core/notify.ts";
 import { one } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { registerAskHandler, type Ask } from "../../../agents/asks.ts";
+import { registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { queueNextCodeRound, maxCodeRounds, saveCodeChain, setChainAwaitingUser } from "../tasks/code-chain.ts";
 import { isOthersReview, worktreesOf, type CodeInput } from "../code.ts";
 import type { RoundReview } from "../code-steer.ts";
@@ -13,12 +13,12 @@ import {
   blocksAt, checkBrief, namedReviewAI, recordReview, reviewChecks, reviewFor, rotatedExecution, roundFindings, stopReason, suggestionOf, SEVERITY_LABEL, STOP_LABEL,
   type LeadResult, type ReviewPlan, type Severity, type StopReason, checkLabel, lookBase, independenceWarnings,
 } from "./review.ts";
-import { runRole, type Actor } from "../../../agents/runner.ts";
-import type { Execution } from "../../../agents/execution.ts";
+import { runRole, type Actor } from "../../../kernel/agent/run/runner.ts";
+import type { Execution } from "../../../kernel/agent/execution.ts";
 import { thirdFixText, workRootOf, workTitle } from "../tasks/code-tasks.ts";
-import { createRun, getRun, registerHandler, reviveReviewedRun, setRunOutput, type Run } from "../../../agents/runs.ts";
-import { readAgentSpec } from "../../../agents/specs.ts";
-import { replyOf } from "../../../agents/types.ts";
+import { createRun, getRun, registerHandler, reviveReviewedRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
+import { replyOf } from "../../../kernel/agent/types.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 import { type Out, type RoundContext, chainOf, roundOf, reviewContext, splitChangePoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
 import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate } from "./decisions.ts";

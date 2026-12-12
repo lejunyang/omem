@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { createRun, getRun } from "../../agents/runs.ts";
+import { createRun, getRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { listItems, upsertItem } from "../../context/items/store.ts";
@@ -141,7 +141,7 @@ export function runCommand(program: Command, open: () => App) {
         const r = getRun(app, id);
         if (!o.cancelLoginWait) return console.log(JSON.stringify(r, null, 2));
         if (r.status === "running" || r.status === "queued") throw new Error("先停止运行，再撤销登录等待。");
-        const { cancelCredentialWaits } = await import("../../agents/credential-wait.ts");
+        const { cancelCredentialWaits } = await import("../../kernel/agent/credentials/credential-wait.ts");
         console.log(JSON.stringify({ run: id, status: r.status, removed: cancelCredentialWaits(app, id) }));
       } finally { app.db.close(); }
     });

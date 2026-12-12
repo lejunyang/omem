@@ -5,7 +5,7 @@ import type { RoleName } from "../../../core/config.ts";
 import { ownFolderNote } from "../../../context/memory/folders.ts";
 import { all } from "../../../core/db.ts";
 import { OWNER, personalSpaceId } from "../../../core/users.ts";
-import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../../../agents/specs.ts";
+import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { askVectorMatches, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
 import { embeddingSpaces, embedQuery } from "../../../context/search/vectors/embeddings.ts";

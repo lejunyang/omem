@@ -3,7 +3,7 @@ import { z } from "zod";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { space, canRead, runThread } from "../../../kernel/tools/scope.ts";
-import { getRun, addRunEvent } from "../../../agents/runs.ts";
+import { getRun, addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { pickSpaceSpec, specNameFor, spaceSpecs } from "../spec.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 
@@ -42,7 +42,7 @@ def({
   }),
   handler: async (ctx, a) => {
     if (!ctx.runId) throw new HttpError(400, "uidesign_lint 只能在运行里用");
-    const art = await import("../../../agents/artifacts.ts");
+    const art = await import("../../../kernel/agent/run/artifacts.ts");
     const me = getRun(ctx.app, ctx.runId);
     const own = me.kind === "agent" ? (me.output.worktrees as import("../../coding/branch/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
     const workId = own ? null : await art.workOf(ctx.app, ctx.runId);
@@ -111,7 +111,7 @@ def({
     const { loadSpecNamed, SpecError } = await import("../spec.ts");
     const { pageWhere } = await import("../spec-scope.ts");
     const target = a.target?.trim() || (probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url);
-    const workId = ctx.runId ? await (await import("../../../agents/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
+    const workId = ctx.runId ? await (await import("../../../kernel/agent/run/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
     // The spec by the page's address and viewport (uidesign.specs), or the one asked for.
     const chosen = a.spec?.trim() ? { name: pickSpaceSpec(ctx.app, id, a.spec).name, how: "指定的" } : (() => {
       const c = specNameFor(ctx.app, id, pageWhere(probe.url, probe.viewport?.[0]));
@@ -172,7 +172,7 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   if (!scene) throw new HttpError(404, `原型 ${p.id} 第 ${seq} 版没有场景 ${sceneName}；有 ${v.scenes.map((s) => s.name).join("、") || "（没有）"}`);
   if (!p.previewId) throw new HttpError(409, `原型 ${p.id} 还没有预览`);
   const cfg = await protoConventions(ctx.app, p);
-  const { previewBasePath } = await import("../../../agents/previews.ts");
+  const { previewBasePath } = await import("../../../kernel/preview/previews.ts");
   const { sceneAddress, sceneValue } = await import("../protos/repo-proto.ts");
   const note = seq !== p.version ? `（注意：预览跑的是最新的第 ${p.version} 版代码，不是第 ${seq} 版）` : "";
   return { url: sceneAddress(previewBasePath(p.previewId), scene.path, sceneValue(scene), cfg?.sceneParam), scene: scene.name, note: `原型「${p.title}」第 ${seq} 版 · ${scene.title ?? scene.name}${note}：` };
@@ -258,7 +258,7 @@ def({
     const handle = saveProbe(ctx.app, ctx.runId, probe!, id!);
     let shotLine = "没有截图";
     if (shot && ctx.runId) {
-      const { attachBytes } = await import("../../../agents/artifacts.ts");
+      const { attachBytes } = await import("../../../kernel/agent/run/artifacts.ts");
       const art = await attachBytes(ctx.app, ctx.runId, shot, `probe-${handle}.png`, { source: "check", by: "host", caption: `页面快照 ${probe!.url}` });
       shotLine = `截图 ${art.url}`;
     } else if (shot) shotLine = "截了图，但不在运行里，没有存";
@@ -310,7 +310,7 @@ def({
       const c = checks.readCheck(ctx.app, scope, a.check);
       return checks.checkText(c, checks.checkFindings(ctx.app, c.id, a.status ?? "open"));
     }
-    const workId = !a.space && ctx.runId ? await (await import("../../../agents/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
+    const workId = !a.space && ctx.runId ? await (await import("../../../kernel/agent/run/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
     const list = workId ? checks.listChecks(ctx.app, scope, { work: workId, limit: 20 }) : checks.listChecks(ctx.app, scope, { space: space(ctx, a.space), limit: 20 });
     if (!list.length) return workId ? "这次交办还没有界面检查。" : "这个空间还没有界面检查。";
     return list.map((c) => `- ${c.id} ${c.createdAt.slice(0, 16)} ${c.kind === "source" ? "源码" : c.kind === "page" ? "页面" : "对照"} ${truncate(c.target, 100)}${c.taskSeq ? `（T${c.taskSeq}）` : ""}：${c.outcome}，错误 ${c.summary.error}，提醒 ${c.summary.warn}${c.summary.ignored ? `，忽略 ${c.summary.ignored}` : ""}`).join("\n");

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext, toolContextForToken, revokeToolToken } from "../src/agents/tools.ts";
 import { contextToolNames } from "../src/agents/tools.ts";
-import { prepareRun } from "../src/agents/runner.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
+import { prepareRun } from "../src/kernel/agent/run/runner.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { one, run } from "../src/core/db.ts";

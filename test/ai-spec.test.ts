@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
-import { parseAiSpec } from "../src/agents/ai-spec.ts";
-import { parseAiCommand } from "../src/agents/ai-command.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { receive } from "../src/agents/inbox.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { parseAiSpec } from "../src/kernel/agent/prompt/ai-spec.ts";
+import { parseAiCommand } from "../src/kernel/agent/backends/ai-command.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";
-import { createThread, getThread, updateThread } from "../src/agents/threads.ts";
+import { createThread, getThread, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { createUser } from "../src/core/users.ts";
 import { savePeers } from "../src/core/peers.ts";
-import { memberAi } from "../src/agents/member-ai.ts";
+import { memberAi } from "../src/kernel/agent/accounts/member-ai.ts";
 import { takeSteering } from "../src/loops/chat/steer.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/availability.ts", async load => ({
-  ...await load<typeof import("../src/agents/availability.ts")>(),
+vi.mock("../src/kernel/agent/backends/availability.ts", async load => ({
+  ...await load<typeof import("../src/kernel/agent/backends/availability.ts")>(),
   backendAvailable: (p: { command: string; id: string }) => p.command === process.execPath || p.command === "sample/bin/agy.cmd" || p.id === "codex@ark",
 }));
 
@@ -98,7 +98,7 @@ it("匹配方式可调：只写模型名的宽严、拼写纠正；几个后端�
   // Gemini CLI also answers to "gemini", and has the same model.
   app.config.agents.profiles.push({ ...app.config.agents.profiles[0], id: "gemini" });
   probe("gemini", ["gemini-4-neon"]);
-  const { commandConflicts } = await import("../src/agents/ai-spec.ts");
+  const { commandConflicts } = await import("../src/kernel/agent/prompt/ai-spec.ts");
   expect(commandConflicts(app)).toEqual(expect.arrayContaining([
     expect.objectContaining({ word: "gemini", kind: "backend", current: "antigravity" }),
     expect.objectContaining({ word: "gemini-4-neon", kind: "model" }),
@@ -268,7 +268,7 @@ it("本机和设备同用 Claude 时给出其他入口，并可按设备名限�
   expect(parseAiSpec(app, "/claude-cli").ai?.profile).toBe("claude-cli");
   for (const word of ["设备甲", "device-a"]) expect(parseAiSpec(app, "/claude " + word).ai?.profile).toBe("remote-writer");
   // It runs through this machine's own runtime: that program's name is not a name for it.
-  const { automaticNames } = await import("../src/agents/backend-names.ts");
+  const { automaticNames } = await import("../src/kernel/agent/backends/backend-names.ts");
   expect(automaticNames(app.config.agents.profiles.find(p => p.id === "remote-writer")!, "设备甲")).not.toContain("node");
 });
 

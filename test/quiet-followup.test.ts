@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkQuietFollowup } from "../src/loops/chat/quiet-followup.ts";
-import { createAsk } from "../src/agents/asks.ts";
-import { addMessage } from "../src/agents/threads.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
-import { recordRunStart } from "../src/agents/run-scope.ts";
+import { createAsk } from "../src/kernel/asks/asks.ts";
+import { addMessage } from "../src/kernel/agent/session/threads.ts";
+import { createRun, getRun } from "../src/kernel/agent/run/runs.ts";
+import { recordRunStart } from "../src/kernel/agent/run/run-scope.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { scheduleWake, cancelWake } from "../src/loops/supervise/wakes.ts";
 import { saveContext } from "../src/channels/listen.ts";

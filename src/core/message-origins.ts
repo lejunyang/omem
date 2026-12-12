@@ -1,5 +1,5 @@
 import { sha256 } from "./util.ts";
-import type { Thread } from "../agents/threads.ts";
+import type { Thread } from "../kernel/agent/session/threads.ts";
 import type { App } from "./app.ts";
 import { all, one, run, withinTx, iterate } from "./db.ts";
 

@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { toolOutput } from "../src/agents/acp.ts";
-import { addRunEvent, createRun, flushRunText } from "../src/agents/runs.ts";
+import { toolOutput } from "../src/kernel/agent/acp/acp.ts";
+import { addRunEvent, createRun, flushRunText } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";

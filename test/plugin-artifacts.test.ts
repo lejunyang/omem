@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { artifactFile, listArtifacts } from "../src/agents/artifacts.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { artifactFile, listArtifacts } from "../src/kernel/agent/run/artifacts.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { one } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { MAX_PLUGIN_ARTIFACT, savePluginArtifact } from "../src/plugins/artifacts.ts";

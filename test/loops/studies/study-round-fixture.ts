@@ -6,7 +6,7 @@ import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { type ToolContext } from "../../../src/agents/tools.ts";
-import { answerAsk } from "../../../src/agents/asks.ts";
+import { answerAsk } from "../../../src/kernel/asks/asks.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";

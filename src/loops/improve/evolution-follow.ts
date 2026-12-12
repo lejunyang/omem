@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
-import { conversationOfRun } from "../../agents/asks.ts";
+import { conversationOfRun } from "../../kernel/asks/asks.ts";
 
 /**
  * 接着改: the owner opened a conversation from one entry of 进化 to keep changing it. The message that

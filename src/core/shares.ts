@@ -225,7 +225,7 @@ export async function shareReview(app: App, runId: string, userId = OWNER) {
 
   // ---- evidence: copied once per place, numbered from 1 (0 is the review itself)
   const scope = accessibleSpaces(app, userId);
-  const { readRunFile } = await import("../agents/run-file.ts");
+  const { readRunFile } = await import("../kernel/agent/run/run-file.ts");
   const files = new Map<string, Promise<{ path: string; lines: string[] } | null>>();
   const fileOf = (path: string) => {
     if (!files.has(path)) files.set(path, readRunFile(app, last, { path }, userId).then((f) => {

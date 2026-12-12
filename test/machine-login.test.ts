@@ -2,9 +2,9 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { checkFailure } from "../src/agents/accounts.ts";
-import { cancelMachineLogin, checkMachineLogin, machineLogin, machineLoginUser, sendMachineLoginInput, startMachineLogin } from "../src/agents/machine-login.ts";
-import { runAccount } from "../src/agents/run-account.ts";
+import { checkFailure } from "../src/kernel/agent/accounts/accounts.ts";
+import { cancelMachineLogin, checkMachineLogin, machineLogin, machineLoginUser, sendMachineLoginInput, startMachineLogin } from "../src/kernel/agent/accounts/machine-login.ts";
+import { runAccount } from "../src/kernel/agent/accounts/run-account.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

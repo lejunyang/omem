@@ -6,7 +6,7 @@ import { notify, notifyRecurring } from "../../core/notify.ts";
 import { ruleFailureCause } from "./failure.ts";
 import { OWNER } from "../../core/users.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, truncate } from "../../core/util.ts";
-import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRun, type Run } from "../../agents/runs.ts";
+import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { run as sql } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { eventSummary } from "./compile.ts";
@@ -110,7 +110,7 @@ async function approverFor(app: App, a: ScriptAction, e: RuleEvent, reason: stri
 }
 
 async function pickApprover(app: App, a: ScriptAction, e: RuleEvent, reason: string) {
-  const { askModel, jsonIn } = await import("../../agents/oneshot.ts");
+  const { askModel, jsonIn } = await import("../../kernel/agent/backends/oneshot.ts");
   const prompt = [
     "一条规则在执行脚本前要找人审批。按本人写的说明，从这次的事件里确定审批人。只输出 JSON：{\"who\": \"审批人的邮箱（知道时）或飞书名字\", \"reason\": \"一句中文理由\"}；确定不了时 who 写空字符串。",
     "",
@@ -206,7 +206,7 @@ export async function execScript(app: App, o: { runId: string; spaceId: string; 
   const started = Date.now();
   // Command rules apply to scripts too (agents/command-gate.ts): the wrappers in front of PATH, and a
   // token that only identifies this run to the gate (no tools).
-  const { commandGateDir, withGatePath } = await import("../../agents/command-gate.ts");
+  const { commandGateDir, withGatePath } = await import("../../kernel/agent/commands/command-gate.ts");
   const gateDir = commandGateDir(app);
   const { issueToolToken, revokeToolToken } = await import("../../agents/tools.ts");
   const gateToken = gateDir ? issueToolToken({ runId: o.runId, spaceId: o.spaceId, spaces: [], tools: new Set(), actor: "agent", userId: OWNER }) : null;

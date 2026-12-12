@@ -1,4 +1,4 @@
-import { stopWorker } from "../src/agents/runs.ts";
+import { stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

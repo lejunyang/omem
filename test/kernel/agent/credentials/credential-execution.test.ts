@@ -2,12 +2,12 @@ import { name, kind, args, resource, url, app, token, runId, ownerHome, drop, li
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { answerAsk, listAsks } from "../../../../src/agents/asks.ts";
-import { accountHome } from "../../../../src/agents/accounts.ts";
-import { knownAccess, recordAccess } from "../../../../src/agents/credential-access.ts";
-import { checkCredential, credentialHold, setCredentialSharing } from "../../../../src/agents/credentials.ts";
-import { createRun } from "../../../../src/agents/runs.ts";
-import { setSandboxSupportForTests } from "../../../../src/agents/sandbox.ts";
+import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { knownAccess, recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { checkCredential, credentialHold, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { checkHistory, simplifyDue } from "../src/loops/coding/code-loop.ts";
 import { recordReview } from "../src/loops/coding/review/review.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 import { queryPlan } from "./db-backends.ts";

@@ -6,17 +6,17 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
-import { accountHome } from "../agents/accounts.ts";
-import { cancelAsk, conversationOfRun, createAsk, getAsk, registerAskHandler, setAskResult, type Ask } from "../agents/asks.ts";
-import { findMember, gateOperation, signalDecision, waitDecision, type Decision } from "../agents/command-gate.ts";
-import { threadLine } from "../agents/credential-confirm.ts";
-import { closeDesktopExecutor, desktopViewer } from "../agents/desktop-executor.ts";
-import { browserRuleWatch, parsedBody, type HttpGateRequest, type HttpWatch } from "../agents/http-gate.ts";
-import { digest, operationWho, ruleApplies } from "../agents/operation-policy.ts";
-import { canonical, under } from "../agents/own-sandbox.ts";
+import { accountHome } from "../kernel/agent/accounts/accounts.ts";
+import { cancelAsk, conversationOfRun, createAsk, getAsk, registerAskHandler, setAskResult, type Ask } from "../kernel/asks/asks.ts";
+import { findMember, gateOperation, signalDecision, waitDecision, type Decision } from "../kernel/agent/commands/command-gate.ts";
+import { threadLine } from "../kernel/agent/credentials/credential-confirm.ts";
+import { closeDesktopExecutor, desktopViewer } from "../kernel/agent/commands/desktop-executor.ts";
+import { browserRuleWatch, parsedBody, type HttpGateRequest, type HttpWatch } from "../kernel/agent/commands/http-gate.ts";
+import { digest, operationWho, ruleApplies } from "../kernel/agent/commands/operation-policy.ts";
+import { canonical, under } from "../kernel/agent/sandbox/own-sandbox.ts";
 import { rootRun } from "../loops/chat/progress-runs.ts";
-import { addRunEvent } from "../agents/runs.ts";
-import { findThread } from "../agents/threads.ts";
+import { addRunEvent } from "../kernel/agent/run/runs.ts";
+import { findThread } from "../kernel/agent/session/threads.ts";
 import { onToolTokenRevoked, toolContextForToken } from "../agents/tools.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { checkName, clearStaleLock, profileBusy, resolveName } from "./profiles.ts";
@@ -297,7 +297,7 @@ export async function borrowProfile(ctx: ToolContext, a: { owner: string; profil
     setTimeout(() => { unsubscribe(); if (pending.delete(id)) cancelAsk(app, id, "主人没有回答，已过期"); }, TIMEOUT_MS).unref();
     audit(app, borrower, "browser.lend.ask", found.name, { askId: id, runId: ctx.runId, lender, sites, access: a.access ?? "read" });
     addRunEvent(app, ctx.runId, "status", { text: `已请${lenderName}批准借用浏览器资料「${found.name}」（10 分钟内有效）`, askId: id });
-    if (thread) void import("../agents/inbox.ts").then(({ deliverToThread }) =>
+    if (thread) void import("../kernel/agent/session/inbox.ts").then(({ deliverToThread }) =>
       deliverToThread(app, thread.id, `已请${lenderName}批准借用浏览器资料「${found.name}」，等他答复（10 分钟内）。`)).catch(() => {});
   }
   const stop = new AbortController();

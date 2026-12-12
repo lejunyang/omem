@@ -4,11 +4,11 @@ import { linkSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { artifactPath, attachPath } from "../src/agents/artifacts.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { ownRun } from "../src/agents/own-run.ts";
-import { launch } from "../src/agents/spawn.ts";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
+import { artifactPath, attachPath } from "../src/kernel/agent/run/artifacts.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { ownRun } from "../src/kernel/agent/run/own-run.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
@@ -118,7 +118,7 @@ it.skipIf(!support.ok)("重复收取的报告只对本人和获准成员可读 "
 });
 
 it.skipIf(!support.ok)("受保护的命令装在数据目录里时，只读视图给它留挂载点，运行照常启动 " + (support.reason ?? ""), async () => {
-  const { prepareRun } = await import("../src/agents/runner.ts");
+  const { prepareRun } = await import("../src/kernel/agent/run/runner.ts");
   const { revokeToolToken } = await import("../src/agents/tools.ts");
   const { startServer } = await import("../src/app/http/server.ts");
   const home = mkdtempSync(join(tmpdir(), "data-gate-"));

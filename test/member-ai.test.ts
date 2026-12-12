@@ -3,23 +3,23 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { accountEntry, ensureAccountHome, memberAccountPlan, selectedMemberAccount, stopAccountLogins } from "../src/agents/accounts.ts";
-import * as accounts from "../src/agents/accounts.ts";
-import { clearDown, markDown, markOutOfQuota } from "../src/agents/capacity.ts";
-import { aiLoginWait, backendLoginReady } from "../src/agents/credential-wait.ts";
-import { registerCredential, stopCredentialLogins } from "../src/agents/credentials.ts";
-import { receive, registerThreadSender } from "../src/agents/inbox.ts";
-import * as dispatch from "../src/agents/dispatch.ts";
+import { accountEntry, ensureAccountHome, memberAccountPlan, selectedMemberAccount, stopAccountLogins } from "../src/kernel/agent/accounts/accounts.ts";
+import * as accounts from "../src/kernel/agent/accounts/accounts.ts";
+import { clearDown, markDown, markOutOfQuota } from "../src/kernel/agent/backends/capacity.ts";
+import { aiLoginWait, backendLoginReady } from "../src/kernel/agent/credentials/credential-wait.ts";
+import { registerCredential, stopCredentialLogins } from "../src/kernel/agent/credentials/credentials.ts";
+import { receive, registerThreadSender } from "../src/kernel/agent/session/inbox.ts";
+import * as dispatch from "../src/kernel/agent/run/dispatch.ts";
 import { startLongTask, changeLongTask } from "../src/loops/supervise/long-tasks.ts";
-import { parseAiSpec } from "../src/agents/ai-spec.ts";
-import { memberRunOrder, selectMemberRunAccount } from "../src/agents/member-run-ai.ts";
-import { memberAi } from "../src/agents/member-ai.ts";
-import { noteRateLimit } from "../src/agents/quota.ts";
-import { runRole } from "../src/agents/runner.ts";
-import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunOutput, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
-import { getThread } from "../src/agents/threads.ts";
+import { parseAiSpec } from "../src/kernel/agent/prompt/ai-spec.ts";
+import { memberRunOrder, selectMemberRunAccount } from "../src/kernel/agent/accounts/member-run-ai.ts";
+import { memberAi } from "../src/kernel/agent/accounts/member-ai.ts";
+import { noteRateLimit } from "../src/kernel/agent/accounts/quota.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
+import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunOutput, startWorker, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
+import { getThread } from "../src/kernel/agent/session/threads.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
 import { closeVault } from "../src/auth/vault.ts";
@@ -29,11 +29,11 @@ import { setDecisionFetchForTests } from "../src/core/decision.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
 import { registerAgentAccountRoutes } from "../src/server/agent-accounts-http.ts";
-import "../src/agents/jobs.ts";
+import "../src/kernel/agent/jobs.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/quota.ts", async (load) => ({
-  ...await load<typeof import("../src/agents/quota.ts")>(),
+vi.mock("../src/kernel/agent/accounts/quota.ts", async (load) => ({
+  ...await load<typeof import("../src/kernel/agent/accounts/quota.ts")>(),
   refreshQuota: vi.fn(async () => null),
   afterTurn: vi.fn(),
 }));
@@ -395,7 +395,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     const picked = await quiet("bob", ingest.id);
     expect(selectedMemberAccount(picked)?.holder).toBe("owner");
     expect(aiLoginWait(app, ingest.id)).toBeUndefined();
-    const { recordIsolation } = await import("../src/agents/runner.ts");
+    const { recordIsolation } = await import("../src/kernel/agent/run/runner.ts");
     recordIsolation(app, ingest.id, "bob", picked);
     await new Promise(r => setTimeout(r, 50));
     expect(card).not.toHaveBeenCalled();

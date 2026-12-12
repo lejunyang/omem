@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { configSchema, pairWatchSchema } from "../../../../src/core/config.ts";
 import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
-import { createThread, getThread } from "../../../../src/agents/threads.ts";
+import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { trackLiveProgress, noteLiveToolInput } from "../../../../src/loops/chat/live-progress.ts";
 import { progressSignals } from "../../../../src/loops/chat/pair/pair-signals.ts";
 import { testApp } from "../../../helpers.ts";

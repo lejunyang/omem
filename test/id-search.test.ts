@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { run } from "../src/core/db.ts";
 import { idQuery } from "../src/core/id-query.ts";
 import { startServer } from "../src/app/http/server.ts";

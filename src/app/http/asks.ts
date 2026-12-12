@@ -1,5 +1,5 @@
 import { outcomeBreakdown } from "../../core/notify-outcome.ts";
-import { approvalStreak, rungOf } from "../../agents/approval-ladder.ts";
+import { approvalStreak, rungOf } from "../../kernel/asks/approval-ladder.ts";
 import { toolAlwaysApproves } from "../../agents/tools.ts";
 import { addIgnoreRule } from "../../core/notify-lessons.ts";
 import type { FastifyInstance } from "fastify";
@@ -16,19 +16,19 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
   // -------------------------------------------------------------------- asks
   // Questions, suggested next steps and approvals from agents (agents/asks.ts).
   server.get("/api/asks", async (req) => {
-    const { listAsks } = await import("../../agents/asks.ts");
+    const { listAsks } = await import("../../kernel/asks/asks.ts");
     const qs = req.query as { conversation?: string; status?: "pending" | "answered" | "cancelled" };
     // A question someone's assistant asked for them says who.
     return listAsks(app, { conversationId: qs.conversation, status: qs.status, userId: who(req), limit: 100 }).map((a) => (a.askedBy ? { ...a, askedByName: userName(app, a.askedBy) } : a));
   });
   server.get("/api/asks/:id", async (req) => {
-    const { getAsk } = await import("../../agents/asks.ts");
+    const { getAsk } = await import("../../kernel/asks/asks.ts");
     const a = getAsk(app, (req.params as { id: string }).id);
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个提问");
     return a;
   });
   server.post("/api/asks/:id/answer", async (req) => {
-    const { answerAsk, getAsk } = await import("../../agents/asks.ts");
+    const { answerAsk, getAsk } = await import("../../kernel/asks/asks.ts");
     const id = (req.params as { id: string }).id;
     if (getAsk(app, id).userId !== who(req)) throw new HttpError(404, "没有这个提问");
     const b = q(z.object({ choice: z.number().int().min(0).nullable().optional(), text: z.string().optional(), value: z.record(z.string(), z.unknown()).optional(), approved: z.boolean().optional() }), req.body);
@@ -44,7 +44,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
   });
   // An interactive page (`ui_page`): the document a sandboxed frame shows, with the host's policy and bridge.
   server.get("/api/ui/pages/:id", async (req) => {
-    const { getPage, pageDocument } = await import("../../agents/ui-pages.ts");
+    const { getPage, pageDocument } = await import("../../kernel/asks/ui-pages.ts");
     const version = Number((req.query as { version?: string }).version) || undefined;
     const p = getPage(app, (req.params as { id: string }).id, who(req), version);
     return { id: p.id, version: p.version, versions: p.versions, title: p.title, createdAt: p.createdAt, document: pageDocument(p.html) };
@@ -53,7 +53,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
   // the record, without buttons). The host's decision cards (a flow's gate, a delegation's review) are
   // answered where they are: dropping one would only leave its work waiting.
   server.post("/api/asks/:id/dismiss", async (req) => {
-    const { getAsk, lapseAsk } = await import("../../agents/asks.ts");
+    const { getAsk, lapseAsk } = await import("../../kernel/asks/asks.ts");
     const id = (req.params as { id: string }).id;
     const a = getAsk(app, id);
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个提问");
@@ -67,7 +67,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
   // The owner (or the assistant on their word) restates a waiting question in sections: the card is
   // redrawn in place. A coding task's card keeps its record: the restated part is the task's question.
   server.post("/api/asks/:id/question", async (req) => {
-    const { getAsk, reviseAsk } = await import("../../agents/asks.ts");
+    const { getAsk, reviseAsk } = await import("../../kernel/asks/asks.ts");
     const { checkBrief } = await import("../../loops/supervise/brief.ts");
     const id = (req.params as { id: string }).id;
     const a = getAsk(app, id);
@@ -83,7 +83,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
     return reviseAsk(app, id, question);
   });
   server.post("/api/asks/:id/draft", async (req) => {
-    const { saveDraft } = await import("../../agents/asks.ts");
+    const { saveDraft } = await import("../../kernel/asks/asks.ts");
     saveDraft(app, (req.params as { id: string }).id, who(req), (req.body as { draft?: unknown } | null)?.draft);
     return { ok: true };
   });
@@ -99,7 +99,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
         throw new HttpError(404, "看不了这组内容：它属于别人的对话，你没有查看那次对话的权限。需要的话请发起对话的人转给你。");
       return { type: "view", view: { id: v.id, runId: v.run_id, conversationId: v.conversation_id, title: v.title, components: JSON.parse(v.components), createdAt: v.created_at } };
     }
-    const { getAsk, draftOf } = await import("../../agents/asks.ts");
+    const { getAsk, draftOf } = await import("../../kernel/asks/asks.ts");
     const a = getAsk(app, id);
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个内容");
     // A change the assistant made to how it works: the full before/after, already decoded and with keys left out.

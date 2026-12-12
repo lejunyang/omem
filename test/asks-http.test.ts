@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { boot } from "../src/main.ts";
-import { stopWorker } from "../src/agents/runs.ts";
+import { stopWorker } from "../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";

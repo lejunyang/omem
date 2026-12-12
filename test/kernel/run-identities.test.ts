@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { receive } from "../../src/agents/inbox.ts";
-import "../../src/agents/jobs.ts";
-import { retryRun } from "../../src/agents/retry.ts";
-import * as runner from "../../src/agents/runner.ts";
-import { __testHandlers, cancelRun, createRun, listRuns, runUser, stopRun } from "../../src/agents/runs.ts";
-import { saveAgentSpec } from "../../src/agents/specs.ts";
-import { createThread } from "../../src/agents/threads.ts";
+import { receive } from "../../src/kernel/agent/session/inbox.ts";
+import "../../src/kernel/agent/jobs.ts";
+import { retryRun } from "../../src/kernel/agent/run/retry.ts";
+import * as runner from "../../src/kernel/agent/run/runner.ts";
+import { __testHandlers, cancelRun, createRun, listRuns, runUser, stopRun } from "../../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
+import { createThread } from "../../src/kernel/agent/session/threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
 import { fireWake } from "../../src/loops/supervise/wakes.ts";
 import { canReadRun } from "../../src/auth/permissions.ts";

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { getRun } from "../../agents/runs.ts";
-import { readAgentSpec } from "../../agents/specs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
+import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { HttpError, truncate, now, localStamp } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
 import { one } from "../../core/db.ts";

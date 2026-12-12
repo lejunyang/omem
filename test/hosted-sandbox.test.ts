@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { claimHost, hostDir, hostedSandboxRoot, hostPlan, HostedChild, recordHost, sweepAgentHosts } from "../src/agents/hosted.ts";
-import { ownRun } from "../src/agents/own-run.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { openHomeLayer } from "../src/agents/sandbox-home.ts";
-import { sandboxSupport } from "../src/agents/sandbox.ts";
-import { launch } from "../src/agents/spawn.ts";
+import { claimHost, hostDir, hostedSandboxRoot, hostPlan, HostedChild, recordHost, sweepAgentHosts } from "../src/kernel/agent/host/hosted.ts";
+import { ownRun } from "../src/kernel/agent/run/own-run.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { openHomeLayer } from "../src/kernel/agent/sandbox/sandbox-home.ts";
+import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { launch } from "../src/kernel/agent/host/spawn.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";

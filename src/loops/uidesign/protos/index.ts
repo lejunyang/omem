@@ -25,11 +25,11 @@ import { getSpace, type Space } from "../../../core/spaces.ts";
 import { OWNER, userName } from "../../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
 import { can } from "../../../auth/permissions.ts";
-import { cancelAsk, createAsk, registerAskHandler } from "../../../agents/asks.ts";
-import { createRun, getRun, setRunOutput, type RunContext } from "../../../agents/runs.ts";
+import { cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
+import { createRun, getRun, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../../coding/branch/worktree-index.ts";
 import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../../coding/branch/workspaces.ts";
-import type { ViewComponent } from "../../../agents/ui-blocks.ts";
+import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import { inProtoPaths, repoProtoGaps, type RepoProto } from "./repo-proto.ts";
 import type { HandoffArgs, SnapshotArgs } from "./proto-args.ts";
 import { PROTOTYPER, type ProtoStatus, type ProtoHandoff, type UiProto, type ProtoChecks, type ProtoVersion, type Row, getProto, versionOf, touch, readable, readProto, versionOptions, protoOfRun } from "./store.ts";
@@ -82,7 +82,7 @@ function mayProto(app: App, userId: string, repo: string) {
  * prototyper's first run is queued; its workspace and branch are made when it starts.
  */
 export async function startProto(app: App, s: StartInput): Promise<{ proto: UiProto; runId: string }> {
-  const { previewCommands } = await import("../../../agents/previews.ts");
+  const { previewCommands } = await import("../../../kernel/preview/previews.ts");
   const carrier = s.carrier ?? "repo";
   let repo = getSpace(app, s.repoSpace);
   let home: string | null = null;
@@ -101,7 +101,7 @@ export async function startProto(app: App, s: StartInput): Promise<{ proto: UiPr
   }
   if (!mayProto(app, s.userId, repo.id)) throw new HttpError(403, `${userName(app, s.userId)}在 ${repo.name} 没有“发起原型”的权限（uidesign.proto），请本人在成员设置里按仓库打开`);
   if (s.userId !== OWNER) {
-    const { sandboxSupport } = await import("../../../agents/sandbox.ts");
+    const { sandboxSupport } = await import("../../../kernel/agent/sandbox/sandbox.ts");
     const sb = sandboxSupport();
     if (!sb.ok) throw new HttpError(403, `成员发起的原型要在沙箱里跑，这台机器不能把成员的运行放进沙箱（${sb.reason ?? "没有可用的沙箱"}），请本人发起`);
   }
@@ -210,7 +210,7 @@ function getRunSafe(app: App, id: string) {
 
 /** The prototype's preview, under its own id so its link stays the same; a word on what happened. */
 async function ensurePreview(app: App, p: UiProto, holder: string, cfg: RepoProto): Promise<{ id: string | null; note: string }> {
-  const { previewRoute, startPreview, previewBasePath } = await import("../../../agents/previews.ts");
+  const { previewRoute, startPreview, previewBasePath } = await import("../../../kernel/preview/previews.ts");
   const id = p.previewId ?? `pv${randomBytes(6).toString("hex")}`;
   const state = previewRoute(app, id).state;
   if (state === "running" || state === "starting") return { id, note: `预览在跑（${previewBasePath(id)}），改完的文件开发服务会热更新。` };
@@ -239,9 +239,9 @@ export async function runProtoTurn(ctx: RunContext) {
   if (p.holderRunId !== ctx.run.id) ctx.output({ worktrees: [wt] });
   const preview = await ensurePreview(app, p, p.holderRunId!, cfg);
   log(preview.note);
-  const { readAgentSpec } = await import("../../../agents/specs.ts");
-  const { runRole } = await import("../../../agents/runner.ts");
-  const { replyOf } = await import("../../../agents/types.ts");
+  const { readAgentSpec } = await import("../../../kernel/agent/prompt/specs.ts");
+  const { runRole } = await import("../../../kernel/agent/run/runner.ts");
+  const { replyOf } = await import("../../../kernel/agent/types.ts");
   const spec = readAgentSpec(app, PROTOTYPER);
   const before = p.version;
   // A later request in a new session (none kept, or it could not be continued) brings the prototype's own task along.
@@ -439,10 +439,10 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
 
 /** Said where the prototype is followed: its conversation, else a notice to whoever started it. */
 export async function say(app: App, p: UiProto, text: string, meta: Record<string, unknown> = {}) {
-  const { findThread } = await import("../../../agents/threads.ts");
+  const { findThread } = await import("../../../kernel/agent/session/threads.ts");
   if (p.conversationId && findThread(app, p.conversationId)) {
     // Kept in the conversation (the web), and sent on to its channel (Feishu) when it has one.
-    const { deliverToThread } = await import("../../../agents/inbox.ts");
+    const { deliverToThread } = await import("../../../kernel/agent/session/inbox.ts");
     await deliverToThread(app, p.conversationId, text, { ...meta, uidesignProto: p.id }).catch((e: Error) => console.warn(`[omem] 原型的消息没发到会话：${e.message}`));
     return;
   }
@@ -501,7 +501,7 @@ export async function confirmProto(app: App, userId: string, id: string, version
   let pkg: { id: string; url: string } | null = null;
   const holder = confirmed.runId ?? fresh.runId;
   if (holder) {
-    const { attachBytes } = await import("../../../agents/artifacts.ts");
+    const { attachBytes } = await import("../../../kernel/agent/run/artifacts.ts");
     const art = await attachBytes(app, holder, Buffer.from(md, "utf8"), `原型交付包-${fresh.id}-v${seq}.md`, { source: "check", by: "host", caption: `原型「${fresh.title}」第 ${seq} 版的交付包` });
     pkg = { id: art.id, url: art.url };
   }
@@ -573,12 +573,12 @@ export async function dropProto(app: App, userId: string, id: string, reason?: s
   const v = p.version ? versionOf(app, id, p.version) : null;
   for (const ask of v?.askIds ?? []) cancelAsk(app, ask, "原型已经放弃");
   if (p.runId) {
-    const { cancelRun } = await import("../../../agents/runs.ts");
+    const { cancelRun } = await import("../../../kernel/agent/run/runs.ts");
     const st = one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId)?.status;
     if (st === "queued" || st === "running") cancelRun(app, p.runId);
   }
   if (p.previewId) {
-    const { previewRoute, stopPreview } = await import("../../../agents/previews.ts");
+    const { previewRoute, stopPreview } = await import("../../../kernel/preview/previews.ts");
     const s = previewRoute(app, p.previewId).state;
     if (s === "running" || s === "starting") stopPreview(app, p.previewId, `原型已经放弃${reason ? `：${reason}` : ""}`);
   }
@@ -604,7 +604,7 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
   const p = await withSceneLinks(app, readProto(app, userId, id));
   const who = (u: string) => (u === OWNER ? "本人" : userName(app, u));
   const label: Record<ProtoStatus, string> = { drafting: "还在做第一版", review: "等确认", confirmed: `第 ${p.confirmedVersion} 版已确认`, dropped: "已放弃" };
-  const { previewShare } = await import("../../../agents/preview-access.ts");
+  const { previewShare } = await import("../../../kernel/preview/preview-access.ts");
   const share = p.previewId ? previewShare(app, p.previewId) : null;
   const origin = share?.url ?? null;
   const lines = [
@@ -619,7 +619,7 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
     if (userId !== p.createdBy && userId !== OWNER) lines.push("钥匙链接只有发起人能要。");
     else if (!p.previewId || !origin) lines.push("没有可以给钥匙链接的预览（还没起预览，或没有开预览端口）。");
     else {
-      const { createPreviewKey } = await import("../../../agents/preview-access.ts");
+      const { createPreviewKey } = await import("../../../kernel/preview/preview-access.ts");
       const k = createPreviewKey(app, p.previewId, userId, { label: `原型 ${p.id}` });
       lines.push(`钥匙链接（没有账号的人也能开，${k.expiresAt} 过期，生成者或本人可作废）：${origin}?k=${k.key}`);
     }

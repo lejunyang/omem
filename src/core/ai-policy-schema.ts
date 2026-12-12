@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { classIds } from "../agents/run-classes.ts";
+import { classIds } from "../kernel/agent/run/run-classes.ts";
 
 export const classSchema = z.enum(classIds);
 const refs = z.array(z.string().trim().min(1)).max(100);

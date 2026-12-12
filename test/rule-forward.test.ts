@@ -85,8 +85,8 @@ it("only the owner picks where a rule forwards to, and only message rules forwar
 
 it("in the owner's own message in a group, the assistant may set a rule forwarding to that group", async () => {
   const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
-  const { createRun } = await import("../src/agents/runs.ts");
-  const { createThread, addMessage } = await import("../src/agents/threads.ts");
+  const { createRun } = await import("../src/kernel/agent/run/runs.ts");
+  const { createThread, addMessage } = await import("../src/kernel/agent/session/threads.ts");
   const app = testApp();
   try {
     run(app.db, "insert into lark_cursors(chat_id, name, chat_mode) values('oc_here','值班群','group')");
@@ -108,8 +108,8 @@ it("in the owner's own message in a group, the assistant may set a rule forwardi
 
 it("“this group” in a rule's conditions becomes the Feishu chat the owner is talking in", async () => {
   const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
-  const { createRun } = await import("../src/agents/runs.ts");
-  const { createThread } = await import("../src/agents/threads.ts");
+  const { createRun } = await import("../src/kernel/agent/run/runs.ts");
+  const { createThread } = await import("../src/kernel/agent/session/threads.ts");
   const { listRules } = await import("../src/loops/rules/store.ts");
   const { currentChatIn } = await import("../src/loops/rules/conditions.ts");
   const app = testApp();

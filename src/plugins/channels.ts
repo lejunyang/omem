@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { OWNER, identitiesOf, registerChannelOwner, resolveIdentity } from "../core/users.ts";
 import { addNotificationSink } from "../core/notify.ts";
-import { registerThreadSender } from "../agents/inbox.ts";
+import { registerThreadSender } from "../kernel/agent/session/inbox.ts";
 import { answerFromChannel, chunkMessage } from "../channels/common.ts";
 import type { LoadedPlugin } from "./registry.ts";
 import type { PluginChannel, PluginChannelMessage } from "./types.ts";

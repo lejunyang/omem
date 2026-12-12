@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { scheduleIngest } from "../../agents/jobs.ts";
+import { scheduleIngest } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import type { CliRuntime } from "./runtime.ts";
 

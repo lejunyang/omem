@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answerAsk, createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, createAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { ensureAutoFollow } from "../src/loops/supervise/auto-follow.ts";
 import { changeLongTask, getLongTask, longTaskName, startLongTask, type LongTask } from "../src/loops/supervise/long-tasks.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { checkSupervisorTimer, patchSupervisorState, runSupervisor, supervisorState, wakeSupervisor } from "../src/loops/supervise/supervisor.ts";
 import { flushSupervisorPush, submitSupervisorReport, sweepRepeatedQuestions, tellOwner } from "../src/loops/supervise/supervisor-report.ts";
 import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../../kernel/tools/registry.ts";
-import { getRun } from "../../../../agents/runs.ts";
+import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { canRead, space, runThread } from "../../../../kernel/tools/scope.ts";

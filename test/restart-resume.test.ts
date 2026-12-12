@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { prepareRun, runRole } from "../src/agents/runner.ts";
-import { createRun, markRestarted } from "../src/agents/runs.ts";
+import { prepareRun, runRole } from "../src/kernel/agent/run/runner.ts";
+import { createRun, markRestarted } from "../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { one, run } from "../src/core/db.ts";
 import { startServer } from "../src/app/http/server.ts";

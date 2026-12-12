@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { deliverToThread, receive } from "../src/agents/inbox.ts";
-import { homeOf, moveHome } from "../src/agents/home.ts";
+import { deliverToThread, receive } from "../src/kernel/agent/session/inbox.ts";
+import { homeOf, moveHome } from "../src/kernel/agent/host/home.ts";
 import { followOwner } from "../src/loops/coding/tasks/code-chain.ts";
-import { addMessage, createThread, updateThread } from "../src/agents/threads.ts";
+import { addMessage, createThread, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { fireWake, type WakeInput } from "../src/loops/supervise/wakes.ts";
 import { one, run } from "../src/core/db.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";

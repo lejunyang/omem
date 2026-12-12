@@ -4,7 +4,7 @@ import { notify } from "../core/notify.ts";
 import { audit } from "../auth/permissions.ts";
 import { larkOpenIdOf, OWNER, userName } from "../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
-import { addMessage, type WatchBrief } from "../agents/threads.ts";
+import { addMessage, type WatchBrief } from "../kernel/agent/session/threads.ts";
 import type { Content, Delivery, Interaction, Target } from "./lark-send.ts";
 import { contextOfConversation, getContext, requireContext, saveContext, type ListenContext } from "./listen.ts";
 

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { receive } from "../src/agents/inbox.ts";
-import { getRun } from "../src/agents/runs.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
 import { injectSteering, takeSteering } from "../src/loops/chat/steer.ts";
-import { threadMessages } from "../src/agents/threads.ts";
+import { threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";

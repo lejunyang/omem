@@ -1,5 +1,5 @@
 import WebSocket from "ws";
-import type { DesktopViewer } from "../agents/desktop-executor.ts";
+import type { DesktopViewer } from "../kernel/agent/commands/desktop-executor.ts";
 import type { ChildProcess } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { capabilityAccess } from "../auth/capabilities.ts";
 import { can } from "../auth/permissions.ts";
 import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
 import { OWNER, activeUser, findUser, nameForOthers } from "../core/users.ts";
-import { canonical } from "../agents/own-sandbox.ts";
+import { canonical } from "../kernel/agent/sandbox/own-sandbox.ts";
 import { AadMcp, aadJson, finalJson, firstJsonLine, spawnAad } from "./aad.ts";
 import { checkGuardedUrl, guardedBrowserEnv } from "./browser-guard.ts";
 import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recordings.ts";

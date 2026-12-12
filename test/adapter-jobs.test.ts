@@ -2,8 +2,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import * as adapter from "../src/agents/adapter.ts";
-import { forgetAvailability } from "../src/agents/availability.ts";
+import * as adapter from "../src/kernel/agent/backends/adapter.ts";
+import { forgetAvailability } from "../src/kernel/agent/backends/availability.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();
@@ -18,7 +18,7 @@ describe("installing and upgrading a backend's npm package from settings", () =>
   });
 
   it("knows what a registry backend was added at and moves an npx one to the registry's version", async () => {
-    const reg = await import("../src/agents/registry-update.ts");
+    const reg = await import("../src/kernel/agent/backends/registry-update.ts");
     const dl = join(app.home, "agents", "antigravity-acp", "1.5.2", "agy_acp_server.par");
     expect(reg.registrySource(app.home, { id: "antigravity-acp", transport: "acp", command: dl, args: [] })).toMatchObject({ kind: "download", registryId: "antigravity-acp", version: "1.5.2" });
     expect(reg.registrySource(app.home, { id: "auggie", transport: "acp", command: "npx", args: ["-y", "@augmentcode/auggie@0.37.0", "--acp"] })).toMatchObject({ kind: "npx", pkg: "@augmentcode/auggie", version: "0.37.0", at: 1 });

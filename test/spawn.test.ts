@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { npmShimTarget } from "../src/agents/spawn.ts";
+import { npmShimTarget } from "../src/kernel/agent/host/spawn.ts";
 
 it("finds the script behind npm and pnpm .cmd shims", () => {
   const dir = mkdtempSync(join(tmpdir(), "shim-"));

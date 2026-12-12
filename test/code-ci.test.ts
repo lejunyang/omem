@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // Loaded first: the flow modules import each other in a cycle that a later first import of delivery.ts trips over.
 import "../src/loops/flows/plugins/gates.ts";
-import "../src/agents/jobs.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import "../src/kernel/agent/jobs.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { afterWorkCompleted, checkWatch, getWatch, tickCiWatches, watchPush, watchesOfRoot } from "../src/loops/coding/checks/code-ci.ts";
 import { actCodeGit, readCodeGit } from "../src/loops/coding/branch/code-git.ts";
 import { listTasks, setWorkState } from "../src/loops/coding/tasks/code-tasks.ts";
-import { createRun, getRun, runEvents, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, runEvents, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

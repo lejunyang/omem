@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { promptOfEvent, prunePromptLog } from "../src/agents/prompt-log.ts";
-import { addRunEvent, createRun, runEvents } from "../src/agents/runs.ts";
-import { sessionPrompt } from "../src/agents/types.ts";
-import type { AgentEvent } from "../src/agents/types.ts";
+import { promptOfEvent, prunePromptLog } from "../src/kernel/agent/prompt/prompt-log.ts";
+import { addRunEvent, createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
+import { sessionPrompt } from "../src/kernel/agent/types.ts";
+import type { AgentEvent } from "../src/kernel/agent/types.ts";
 import { testApp } from "./helpers.ts";
 
 const files = (dir: string) => (existsSync(dir) ? readdirSync(dir).flatMap((sub) => readdirSync(join(dir, sub)).map((f) => join(dir, sub, f))) : []);

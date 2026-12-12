@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../src/agents/runs.ts";
+import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
 
 it("gives each person their own conversation slots: one person's long turns do not hold up another's", async () => {

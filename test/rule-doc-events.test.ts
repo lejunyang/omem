@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askModel } from "../src/agents/oneshot.ts";
-import { getRun, listRuns } from "../src/agents/runs.ts";
+import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
+import { getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { noteRuleWrite, recordIdsIn } from "../src/loops/rules/own-writes.ts";
@@ -16,7 +16,7 @@ import { listFirings, saveRule } from "../src/loops/rules/store.ts";
 import type { RuleInput } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
 
-vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...(await original<typeof import("../src/agents/oneshot.ts")>()), askModel: vi.fn() }));
+vi.mock("../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...(await original<typeof import("../src/kernel/agent/backends/oneshot.ts")>()), askModel: vi.fn() }));
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
@@ -193,7 +193,7 @@ describe("spreadsheet rows", () => {
   it("the agent replies under the matching message in the rule's group and @s the editor", async () => {
     const csv = { now: "任务,负责人\nA,小王\n" };
     const { app, replies } = sheetSetup(csv);
-    const { createThread } = await import("../src/agents/threads.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
     const t = createThread(app, { channel: "lark", key: "oc_team", spaceId: "personal", userId: "owner" });
     run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions) values('om_ask','oc_team','ou_x','小李','user','text','任务 B 谁来跟？',1,'[]')");
@@ -332,7 +332,7 @@ describe("multidimensional table records", () => {
 
   it("an agent may post into the conversation the rule names (发到); without one it only reports", async () => {
     const { app } = setup(["x"]);
-    const { createThread } = await import("../src/agents/threads.ts");
+    const { createThread } = await import("../src/kernel/agent/session/threads.ts");
     const t = createThread(app, { channel: "lark", key: "oc_team", spaceId: "personal", userId: "owner" });
     const auto = tableRule({ actions: [{ type: "agent", spec: "assistant", task: "查一下再 @ 负责人", ownTopic: false, reply: "auto" }] });
     expect(() => saveRule(app, auto, "user", "owner")).toThrow(/先选发到哪个会话/);

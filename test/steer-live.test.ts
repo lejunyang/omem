@@ -2,9 +2,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { receive } from "../src/agents/inbox.ts";
-import { getRun, waitForRun } from "../src/agents/runs.ts";
-import { liveSessionInfo, releaseAll } from "../src/agents/sessions.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { getRun, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { liveSessionInfo, releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

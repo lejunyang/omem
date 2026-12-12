@@ -1,9 +1,9 @@
 import type { Command } from "commander";
-import { createMcpServer } from "../../agents/mcp-server.ts";
+import { createMcpServer } from "../../kernel/tools/mcp-server.ts";
 import { callTool, contextToolNames, mcpTools, toolSchemas } from "../../agents/tools.ts";
 import { toolArgs } from "../../agents/tool-cli.ts";
 import { ROLE_TOOLS } from "../../agents/tool-help.ts";
-import { READ_ONLY_TOOLS } from "../../agents/peer-agent.ts";
+import { READ_ONLY_TOOLS } from "../../kernel/agent/host/peer-agent.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace, spaceForDir } from "../../core/spaces.ts";
 import { clientName, remoteToolBackend, resolveRemote } from "../../remote-client.ts";

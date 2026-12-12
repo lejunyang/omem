@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { json, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
-import { createRun, isStopping, registerHandler, ResumeRunAt, type RunContext } from "../../../agents/runs.ts";
+import { createRun, isStopping, registerHandler, ResumeRunAt, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { z } from "zod";
 
 export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min(1).max(50).default(5) });
@@ -77,7 +77,7 @@ export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
 export async function backfillAsks(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
   const targets = ctx.run.input.targets as string[];
-  const { runRole } = await import("../../../agents/runner.ts");
+  const { runRole } = await import("../../../kernel/agent/run/runner.ts");
   let attempted = false;
   try {
     const result = await runRole(ctx.app, { role: "asks-writer", spaceId, spaces: [spaceId], readScope: [spaceId],

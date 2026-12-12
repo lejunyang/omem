@@ -7,7 +7,7 @@ import { migrations, run } from "../src/core/db.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { codeChainRounds } from "../src/loops/coding/tasks/code-chain.ts";
 import { lastRound } from "../src/loops/coding/tasks/code-tasks.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { openHome, pgMode } from "./helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 

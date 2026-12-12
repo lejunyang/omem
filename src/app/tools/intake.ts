@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
-import { getRun, setRunOutput, addRunEvent } from "../../agents/runs.ts";
+import { getRun, setRunOutput, addRunEvent } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 
 export function registerStayQuietTool() {

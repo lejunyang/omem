@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import "../src/agents/jobs.ts";
-import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import "../src/kernel/agent/jobs.ts";
+import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { listNotifications, notificationHistory } from "../src/core/notify.ts";
 import { testApp } from "./helpers.ts";

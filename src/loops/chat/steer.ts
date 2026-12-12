@@ -1,15 +1,15 @@
-import type { AcpHandle } from "../../agents/acp.ts";
+import type { AcpHandle } from "../../kernel/agent/acp/acp.ts";
 import type { App } from "../../core/app.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
-import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, setRunOutput, stopRequested, updateQueuedRun } from "../../agents/runs.ts";
-import { renderMessages } from "../../agents/sessions.ts";
+import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, setRunOutput, stopRequested, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
+import { renderMessages } from "../../kernel/agent/session/sessions.ts";
 import { runningSayTurn } from "./say.ts";
 import { recordWatchMaterial, watchSourceSpaces } from "../../core/message-origins.ts";
-import { findThread, guestSender } from "../../agents/threads.ts";
+import { findThread, guestSender } from "../../kernel/agent/session/threads.ts";
 import { messagesById } from "./live-progress.ts";
-import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "../../agents/turn-others.ts";
+import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "../../kernel/agent/session/turn-others.ts";
 
 type RunNote = { text: string; delivered: () => void; injecting?: boolean };
 const runNotes = new WeakMap<App, Map<string, RunNote[]>>();

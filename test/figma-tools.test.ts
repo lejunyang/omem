@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
-import { listArtifacts } from "../src/agents/artifacts.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { listArtifacts } from "../src/kernel/agent/run/artifacts.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { setFeatureOff } from "../src/auth/connections.ts";
 import { setAuthFetchForTests } from "../src/auth/providers.ts";

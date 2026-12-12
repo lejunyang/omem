@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
-import { askModel, jsonIn } from "../../agents/oneshot.ts";
-import { listAgentSpecs } from "../../agents/specs.ts";
+import { askModel, jsonIn } from "../../kernel/agent/backends/oneshot.ts";
+import { listAgentSpecs } from "../../kernel/agent/prompt/specs.ts";
 import { cachedProbe } from "../improve/probe.ts";
-import { listAgentProfiles } from "../../agents/runner.ts";
+import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
 import { describe } from "./conditions.ts";

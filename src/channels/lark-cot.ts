@@ -1,7 +1,7 @@
 import { currentBot } from "../core/bot-context.ts";
 import { larkClientFor } from "./lark-send.ts";
 import type { App } from "../core/app.ts";
-import { setRunOutput } from "../agents/runs.ts";
+import { setRunOutput } from "../kernel/agent/run/runs.ts";
 import { one, run } from "../core/db.ts";
 
 /**

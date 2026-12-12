@@ -4,7 +4,7 @@ import { all, one, run } from "../../../../core/db.ts";
 import { notify } from "../../../../core/notify.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
-import { findAgentSpec } from "../../../../agents/specs.ts";
+import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { meetingConfirmation } from "../../../../loops/rules/listen/meeting.ts";
 import type { RuleAction, RuleEvent } from "../../../../loops/rules/types.ts";
 import { larkCli } from "../../../../channels/lark-cli.ts";

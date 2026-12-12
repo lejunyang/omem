@@ -1,5 +1,5 @@
 import type { App } from "./app.ts";
-import { askModel, jsonIn } from "../agents/oneshot.ts";
+import { askModel, jsonIn } from "../kernel/agent/backends/oneshot.ts";
 import { addIgnoreRule, IGNORE_GATE_PROMPT, listIgnoreRules, recordIgnoreHit, type IgnoreRule } from "./notify-lessons.ts";
 
 /**

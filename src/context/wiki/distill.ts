@@ -5,7 +5,7 @@ import type { RoleName } from "../../core/config.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, registerHandler, type Run, type RunContext } from "../../agents/runs.ts";
+import { createRun, getRun, registerHandler, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { pageExists } from "./store.ts";
 import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
@@ -228,7 +228,7 @@ async function scout(ctx: RunContext) {
     json_extract(miss,'$.userId') userId,(select scope from runs where id=ref_id) scope from distill_leads
     where id in (select value from json_each(?)) and run_id = ? and outcome is null order by object, created_at`, JSON.stringify(ids), ctx.run.id);
   if (!leads.length) return { quiet: true, summary: "这些线索都已经有结论了" };
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const role = SCOUTS.find((s) => s.kind === ctx.run.kind)!.role;
   const first = leads[0];
   const access = ctx.run.kind === "miss-scout" ? missReadAccess(app, first.userId, space, first.scope) : { readScope: [space], readable: true };
@@ -256,10 +256,10 @@ export const writerBlocked = (app: App) => roleBlocked(app, "wiki-writer");
 /** Whether a role's AI can take a run now. */
 export async function roleBlocked(app: App, role: RoleName): Promise<string | null> {
   try {
-    const { resolveRunProfile } = await import("../../agents/runner.ts");
-    const { accountFor } = await import("../../agents/accounts.ts");
-    const { quotaAvoid } = await import("../../agents/quota.ts");
-    const { downReason, excludedReason, hasRoom } = await import("../../agents/capacity.ts");
+    const { resolveRunProfile } = await import("../../kernel/agent/run/runner.ts");
+    const { accountFor } = await import("../../kernel/agent/accounts/accounts.ts");
+    const { quotaAvoid } = await import("../../kernel/agent/accounts/quota.ts");
+    const { downReason, excludedReason, hasRoom } = await import("../../kernel/agent/backends/capacity.ts");
     const p = accountFor(app, OWNER, resolveRunProfile(app, { actor: { role } }));
     const quota = quotaAvoid(app, p);
     return excludedReason(app, p) ?? downReason(app, p) ?? (quota ? `额度快用完了（${quota}）` : hasRoom(app, p) ? null : "并行的名额满了");
@@ -321,7 +321,7 @@ registerHandler("distill", async (ctx: RunContext) => {
   const { ids = [], group } = ctx.run.input as { ids?: string[]; group?: string };
   const list = rowsOf(app, ids).filter((n) => n.status === "pending");
   if (!list.length) return { quiet: true, summary: "这批提名都已经有结论了" };
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const readSpaces = readSpacesFor(app, space, list);
   const on = (e: { type: string }) => ctx.event(e.type, e);
   let summary = "";

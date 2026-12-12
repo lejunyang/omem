@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { answerAsk, createAsk, getAsk, listAsks, settleAsks, showSuggestions, LARK_SUGGESTION_FALLBACK_MS } from "../src/agents/asks.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { answerAsk, createAsk, getAsk, listAsks, settleAsks, showSuggestions, LARK_SUGGESTION_FALLBACK_MS } from "../src/kernel/asks/asks.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";

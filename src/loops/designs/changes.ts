@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { git } from "../../core/git.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { getRun, setRunOutput, type Run } from "../../agents/runs.ts";
+import { getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { attributeFiles, designForWork, type Design } from "./store.ts";
 
 /**

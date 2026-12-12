@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { createAsk } from "../src/agents/asks.ts";
-import { expireCommandAsks } from "../src/agents/command-gate.ts";
+import { createAsk } from "../src/kernel/asks/asks.ts";
+import { expireCommandAsks } from "../src/kernel/agent/commands/command-gate.ts";
 import { all } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

@@ -91,7 +91,7 @@ export function registerRepositoryTools() {
         s = updateSpace(ctx.app, s.id, { rootPath: root });
       }
       try {
-        const { syncSubmodules } = await import("../../../agents/jobs.ts");
+        const { syncSubmodules } = await import("../../../kernel/agent/jobs.ts");
         const sub = await syncSubmodules(ctx.app, s.id);
         const report = await syncDirectorySpace(ctx.app, s.id, undefined, ctx.userId ?? OWNER);
         const subText = !sub

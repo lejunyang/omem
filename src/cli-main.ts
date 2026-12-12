@@ -1,6 +1,6 @@
 import { Command } from "commander";
-import "./agents/jobs.ts";
-import { scheduleSpaceSync } from "./agents/jobs.ts";
+import "./kernel/agent/jobs.ts";
+import { scheduleSpaceSync } from "./kernel/agent/jobs.ts";
 import { packageVersion } from "./core/version.ts";
 import { decisionCommands } from "./cli-decision.ts";
 import { modulesCommands } from "./app/cli-modules.ts";

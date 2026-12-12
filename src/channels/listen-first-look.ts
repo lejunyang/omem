@@ -3,8 +3,8 @@ import { all, one, run as sql } from "../core/db.ts";
 import { noteHandling, noteYield } from "../core/handling.ts";
 import { personalSpaceId } from "../core/users.ts";
 import { now, truncate } from "../core/util.ts";
-import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../agents/runs.ts";
-import { addMessage } from "../agents/threads.ts";
+import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../kernel/agent/run/runs.ts";
+import { addMessage } from "../kernel/agent/session/threads.ts";
 import { probesText, type ProbeResult } from "../loops/rules/probes/probes.ts";
 import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../loops/rules/listen/first-look.ts";
 import { getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
@@ -237,7 +237,7 @@ export function settle(app: App, r: Run, input: FirstLookInput, messages: LookMe
 export async function escalate(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], d: Delivered, held: Held, material: { outcome: Outcome; results: ProbeResult[] } | { requested: string }): Promise<{ runId: string | null; detail: string }> {
   const l = input.listen!;
   const requested = "requested" in material ? material.requested : null;
-  const { receive } = await import("../agents/inbox.ts");
+  const { receive } = await import("../kernel/agent/session/inbox.ts");
   if (requested) {
     const { watchBatchLimit } = await import("./lark-watch.ts");
     const context = getContext(app, l.contextId);

@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
-import { launch, stop } from "../../../agents/spawn.ts";
+import { launch, stop } from "../host/spawn.ts";
 import { type AccountEntry, ensureAccountHome, expandPath, accountRun } from "./state.ts";
 
 // ---------------------------------------------------------------- commands in the user's sandbox

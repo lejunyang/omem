@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { all, run } from "../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { sendItemDigests, sweepItems } from "../src/agents/jobs.ts";
-import { createRun, getRun, listRuns, runUser } from "../src/agents/runs.ts";
+import { sendItemDigests, sweepItems } from "../src/kernel/agent/jobs.ts";
+import { createRun, getRun, listRuns, runUser } from "../src/kernel/agent/run/runs.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/context/items/changes/expiry.ts";

@@ -2,9 +2,9 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { addLogin, canAddLogin, removeLogin } from "../src/agents/login-slots.ts";
-import { checkMachineLogin, machineLogin, sendMachineLoginInput, startMachineLogin } from "../src/agents/machine-login.ts";
-import { quotaKey, quotaKind } from "../src/agents/quota.ts";
+import { addLogin, canAddLogin, removeLogin } from "../src/kernel/agent/accounts/login-slots.ts";
+import { checkMachineLogin, machineLogin, sendMachineLoginInput, startMachineLogin } from "../src/kernel/agent/accounts/machine-login.ts";
+import { quotaKey, quotaKind } from "../src/kernel/agent/accounts/quota.ts";
 import { allProfiles } from "../src/core/config.ts";
 import { testApp } from "./helpers.ts";
 

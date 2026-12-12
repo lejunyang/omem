@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { updateThread } from "../../agents/threads.ts";
+import { updateThread } from "../../kernel/agent/session/threads.ts";
 import { getContext, larkScopeOf } from "../../channels/listen.ts";
 import { addMaterials } from "../../context/items/work/materials.ts";
 import { addItemEvent } from "../../context/items/store.ts";

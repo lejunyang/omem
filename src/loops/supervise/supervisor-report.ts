@@ -4,13 +4,13 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { deliveryPlan, notify, type NotifyTone } from "../../core/notify.ts";
 import { HttpError, now, webLink, sameJson } from "../../core/util.ts";
-import { cancelAsk, createAsk, registerAskHandler } from "../../agents/asks.ts";
+import { cancelAsk, createAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
-import { addRunEvent, getRun } from "../../agents/runs.ts";
+import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
 import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState, waitingTaskQuestions, wakesToday } from "./supervisor.ts";
 import { longTaskForRun } from "./supervisor-code.ts";
-import { getThread } from "../../agents/threads.ts";
-import type { UiField } from "../../agents/ui-blocks.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
+import type { UiField } from "../../kernel/asks/ui-blocks.ts";
 
 const labels: Record<Report["status"], string> = { "on-track": "按计划推进", drifting: "正在纠偏", stuck: "遇到阻塞", "needs-owner": "等你决定", done: "已完成" };
 
@@ -330,7 +330,7 @@ export function sweepRepeatedQuestions(app: App): number {
 
 /** The owner chose to push: answer each delivery's own card as they would (“确认并推送”). */
 async function confirmDeliveries(app: App, task: LongTask, ids: string[], by: string) {
-  const { getAsk, answerAsk } = await import("../../agents/asks.ts");
+  const { getAsk, answerAsk } = await import("../../kernel/asks/asks.ts");
   const done: string[] = [], skipped: string[] = [];
   for (const id of ids) {
     let title = id;

@@ -4,7 +4,7 @@ import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { can, canAccessRun, canReadRun } from "../../auth/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
-import { visibleRunEvent } from "../../agents/run-writes.ts";
+import { visibleRunEvent } from "../agent/run/run-writes.ts";
 import { who } from "./request.ts";
 
 export function registerEventRoutes(server: FastifyInstance, app: App) {

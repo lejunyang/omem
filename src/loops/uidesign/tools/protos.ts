@@ -7,7 +7,7 @@ import { space, runThread, codeSpace } from "../../../kernel/tools/scope.ts";
 import { actingFor } from "../../rules/acting.ts";
 import { z } from "zod";
 import { snapshotArgs, handoffArgs } from "../protos/proto-args.ts";
-import { addRunEvent } from "../../../agents/runs.ts";
+import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { can } from "../../../auth/permissions.ts";
 
 const def = moduleDef("uidesign");

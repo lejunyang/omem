@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
-import { answerAsk } from "../src/agents/asks.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { answerAsk } from "../src/kernel/asks/asks.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { recordReview } from "../src/loops/coding/review/review.ts";
 import { recordPrior } from "../src/loops/coding/review/rereview.ts";
 import { offerReviewPublish, refreshThreads, reviewSyncView } from "../src/loops/coding/review/review-sync.ts";

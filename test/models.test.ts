@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createThread, findThread } from "../src/agents/threads.ts";
-import { normalizeModel, resolveModelOption, resolveRoleProfile, sameModel, similarModels } from "../src/agents/models.ts";
+import { createThread, findThread } from "../src/kernel/agent/session/threads.ts";
+import { normalizeModel, resolveModelOption, resolveRoleProfile, sameModel, similarModels } from "../src/kernel/agent/backends/models.ts";
 import { cachedProbe, fitEffort, renamedModel, saveProbe } from "../src/loops/improve/probe.ts";
 import { run } from "../src/core/db.ts";
 import { linkIdentity } from "../src/core/users.ts";

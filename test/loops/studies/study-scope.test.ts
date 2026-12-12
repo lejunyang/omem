@@ -15,8 +15,8 @@ import { configSchema } from "../../../src/core/config.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
-import { getRun } from "../../../src/agents/runs.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
 const apps: App[] = [], servers: FastifyInstance[] = [];

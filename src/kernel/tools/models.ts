@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { def } from "./registry.ts";
-import { executionSchema, validateExecution, type Execution, executionArgs } from "../../agents/execution.ts";
-import { getRun, listRuns, stopRequested, createRun, runUser, setRunOutput, cancelRun } from "../../agents/runs.ts";
+import { executionSchema, validateExecution, type Execution, executionArgs } from "../agent/execution.ts";
+import { getRun, listRuns, stopRequested, createRun, runUser, setRunOutput, cancelRun } from "../agent/run/runs.ts";
 import { canAccessRun } from "../../auth/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { findAgentSpec } from "../../agents/specs.ts";
-import { policyScope } from "../../agents/ai-policy.ts";
-import { findThread, updateThread } from "../../agents/threads.ts";
+import { findAgentSpec } from "../agent/prompt/specs.ts";
+import { policyScope } from "../agent/prompt/ai-policy.ts";
+import { findThread, updateThread } from "../agent/session/threads.ts";
 import { modelDisplayName } from "../../core/ai-keys.ts";
 import { run } from "../../core/db.ts";
 
@@ -23,7 +23,7 @@ export function registerSwitchRunAiTool() {
       with_children: z.boolean().optional().describe("默认 true"),
     }),
     handler: async (ctx, a) => {
-      const [{ threadActor, releaseThreadSession }, { resolveRunProfile }] = await Promise.all([import("../../agents/sessions.ts"), import("../../agents/runner.ts")]);
+      const [{ threadActor, releaseThreadSession }, { resolveRunProfile }] = await Promise.all([import("../agent/session/sessions.ts"), import("../agent/run/runner.ts")]);
       const root = getRun(ctx.app, a.run_id);
       const allowed = ctx.writable ?? ctx.spaces;
       const visible = (r: { id: string; spaceId: string | null }) => (!r.spaceId || !allowed || allowed.includes(r.spaceId)) && canAccessRun(ctx.app, ctx.userId ?? OWNER, r.id, "runs.operate");

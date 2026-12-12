@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { HttpError } from "../core/util.ts";
-import { privateAddress } from "../agents/egress-proxy.ts";
+import { privateAddress } from "../kernel/agent/egress/egress-proxy.ts";
 
 export function siteClause(query: string, domains?: string[]) {
   return domains?.length ? `${query} (${domains.map(d => `site:${d}`).join(" OR ")})` : query;

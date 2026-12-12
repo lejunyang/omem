@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import { confirmCredential } from "../src/agents/credential-confirm.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { confirmCredential } from "../src/kernel/agent/credentials/credential-confirm.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { registerLarkAsks } from "../src/channels/lark-asks.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";

@@ -3,17 +3,17 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { forgetPlugin, loadPlugins, manifestSchema, reloadPlugin, setPluginEnabled, trustPlugin } from "../src/plugins/registry.ts";
-import { catalogEntry, launchConfigEnv, pluginBackendStatus } from "../src/agents/catalog.ts";
+import { catalogEntry, launchConfigEnv, pluginBackendStatus } from "../src/kernel/agent/backends/catalog.ts";
 import { allProfiles } from "../src/core/config.ts";
-import { backendAvailable } from "../src/agents/availability.ts";
-import { saveAgentSpec, readAgentSpec } from "../src/agents/specs.ts";
-import { runRole, failoverProfiles, resolveRunProfile, listAgentProfiles } from "../src/agents/runner.ts";
-import { backendHosts } from "../src/agents/egress-policy.ts";
-import * as spawn from "../src/agents/spawn.ts";
-import { sessionCleanup } from "../src/agents/session-cleanup.ts";
-import { archiveSession } from "../src/agents/session-archive.ts";
+import { backendAvailable } from "../src/kernel/agent/backends/availability.ts";
+import { saveAgentSpec, readAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
+import { runRole, failoverProfiles, resolveRunProfile, listAgentProfiles } from "../src/kernel/agent/run/runner.ts";
+import { backendHosts } from "../src/kernel/agent/egress/egress-policy.ts";
+import * as spawn from "../src/kernel/agent/host/spawn.ts";
+import { sessionCleanup } from "../src/kernel/agent/session/session-cleanup.ts";
+import { archiveSession } from "../src/kernel/agent/session/session-archive.ts";
 import { one } from "../src/core/db.ts";
-import { deleteAcpSession, openAcp } from "../src/agents/acp.ts";
+import { deleteAcpSession, openAcp } from "../src/kernel/agent/acp/acp.ts";
 import { setTrust, trustState } from "../src/plugins/trust.ts";
 
 describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {

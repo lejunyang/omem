@@ -1,8 +1,8 @@
 import { rmSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
-import { receive } from "../src/agents/inbox.ts";
-import { getRun } from "../src/agents/runs.ts";
-import { getThread } from "../src/agents/threads.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
+import { getRun } from "../src/kernel/agent/run/runs.ts";
+import { getThread } from "../src/kernel/agent/session/threads.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

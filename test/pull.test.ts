@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal } from "../src/core/pull.ts";

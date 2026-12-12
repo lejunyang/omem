@@ -240,7 +240,7 @@ describe("answering in the meeting", () => {
     expect(JSON.stringify(r.card)).toContain("已发到会里");
     expect(texts(calls)).toEqual([finding.answer]);
     // A listening run without proactive lookups cannot hand anything in.
-    const { createRun } = await import("../../../../src/agents/runs.ts");
+    const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const plain = createRun(app, { kind: "agent", spaceId: "personal", title: "旁听", input: { spec: "assistant", task: "x", meeting: { id: "m10" } } });
     expect(await callTool({ ...ctx, runId: plain.id }, "meeting_suggest", finding)).toMatchObject({ isError: true });
   });

@@ -2,18 +2,18 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it, vi } from "vitest";
-import { isBuiltinRole, listRoleStates, customizeRole } from "../../src/agents/builtin-roles.ts";
-import { toolSections } from "../../src/agents/instruction-sections.ts";
-import { loadRole } from "../../src/agents/runner.ts";
-import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../../src/agents/runs.ts";
-import { saveAgentSpec } from "../../src/agents/specs.ts";
+import { isBuiltinRole, listRoleStates, customizeRole } from "../../src/kernel/agent/prompt/builtin-roles.ts";
+import { toolSections } from "../../src/kernel/agent/prompt/instruction-sections.ts";
+import { loadRole } from "../../src/kernel/agent/run/runner.ts";
+import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { roleGroupOf, upkeepRoles } from "../../src/core/config.ts";
 import { defaultSchedule, ensureDefaultSchedules, listSchedules, scheduleLabels, triggerSchedule } from "../../src/core/scheduler.ts";
 import { modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import { sceneOf } from "../../src/loops/insights/scenes.ts";
 import { testApp } from "../helpers.ts";
 
-declare module "../../src/agents/run-kinds.ts" {
+declare module "../../src/kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds { "sample-run": true }
 }
 

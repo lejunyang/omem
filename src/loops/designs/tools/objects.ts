@@ -5,7 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import { validateItemRefs } from "../../../context/items/work/evidence.ts";
 import { runThread } from "../../../kernel/tools/scope.ts";
 import { requireReadable } from "../../../auth/visibility.ts";
-import { getRun, runUser } from "../../../agents/runs.ts";
+import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { resolveSource, studyIdLabel } from "../../../context/sources/tools/resolve.ts";
 
 export async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {

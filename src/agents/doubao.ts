@@ -6,8 +6,8 @@ import { all, one, run } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { audit } from "../auth/permissions.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
-import { isAgentRunError } from "./types.ts";
-import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";
+import { isAgentRunError } from "../kernel/agent/types.ts";
+import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../kernel/agent/types.ts";
 
 /**
  * Doubao as a model backend, through the Doubao OpenAPI (Managed Agent: sessions, events,

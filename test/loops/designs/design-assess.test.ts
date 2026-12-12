@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import "../../../src/agents/jobs.ts";
-import { createRun, listRuns, startWorker, waitForRun } from "../../../src/agents/runs.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import { createRun, listRuns, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { createThread, threadMessages } from "../../../src/agents/threads.ts";
+import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";

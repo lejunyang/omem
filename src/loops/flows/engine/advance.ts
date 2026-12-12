@@ -3,13 +3,13 @@ import { askStudyNextRound, followStudyRound, continuing, idleRounds, isStudy, c
 import { finishStage } from "../plugins/gates.ts";
 import { pollFlowSignal } from "../plugins/signals.ts";
 import type { App } from "../../../core/app.ts";
-import { attachText } from "../../../agents/artifacts.ts";
+import { attachText } from "../../../kernel/agent/run/artifacts.ts";
 import { one, run } from "../../../core/db.ts";
 import { decide, decisionReady, describeDecision } from "../../../core/decision.ts";
 import { notify } from "../../../core/notify.ts";
 import { HttpError, now, webBase } from "../../../core/util.ts";
-import { createAsk, getAsk, reviseAsk } from "../../../agents/asks.ts";
-import { getRun } from "../../../agents/runs.ts";
+import { createAsk, getAsk, reviseAsk } from "../../../kernel/asks/asks.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { getItem, isClosed } from "../../../context/items/store.ts";
 import { hasRunner, parseFlowForSave, describeStage, describeFlow } from "../definitions.ts";
 import { stageTiming, nextRoundAt, roundDayMatches } from "../timing.ts";

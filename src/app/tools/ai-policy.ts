@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
-import { proposalArgs, submitPolicyDraft, startPolicyDraft } from "../../agents/ai-policy-proposal.ts";
+import { proposalArgs, submitPolicyDraft, startPolicyDraft } from "../../kernel/agent/prompt/ai-policy-proposal.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 
@@ -25,10 +25,10 @@ export function registerAiPolicyTools() {
     description: "列出可用 AI 后端、默认模型、检测到的模型/强度及本人的任务选型偏好。profile 可指定一个后端并检测或刷新。用它核对临时 execution，不改档案默认值。",
     schema: z.object({ profile: z.string().optional(), refresh: z.boolean().optional() }),
     handler: async (ctx, a) => {
-      const { listAgentProfiles } = await import("../../agents/runner.ts");
+      const { listAgentProfiles } = await import("../../kernel/agent/run/runner.ts");
       const { cachedProbe, probeFor, probeProfile, saveProbe } = await import("../../loops/improve/probe.ts");
-      const { accountFor, memberBackendAccountView } = await import("../../agents/accounts.ts");
-      const { accountOf } = await import("../../agents/sandbox.ts");
+      const { accountFor, memberBackendAccountView } = await import("../../kernel/agent/accounts/accounts.ts");
+      const { accountOf } = await import("../../kernel/agent/sandbox/sandbox.ts");
       // A member logged in to a backend sees their own account's models and quota (agents/accounts.ts).
       const mine = <P extends import("../../core/config.ts").AgentProfile>(p: P) => accountFor(ctx.app, ctx.userId, p);
       const backends = listAgentProfiles(ctx.app, ctx.userId);
@@ -38,8 +38,8 @@ export function registerAiPolicyTools() {
         const own = p.transport === "doubao" && ctx.userId !== "owner" ? ctx.userId : accountOf(mine(p))?.userId;
         if (p.transport === "doubao" || a.refresh || !cachedProbe(ctx.app, p.id, own)) { const probe = await probeProfile(mine(p), ctx.app, ctx.userId); if (!probe.error) saveProbe(ctx.app, p.id, probe, own); else return JSON.stringify({ profile: p.id, error: probe.error, routing: ctx.app.config.agents.routing }); }
       }
-      const { backendLimitOf, choosableProfiles, downReason, excludedReason, limitOf, perDayOf, recentStats, usedOf, usedToday, queueReport } = await import("../../agents/capacity.ts");
-      const quota = await import("../../agents/quota.ts");
+      const { backendLimitOf, choosableProfiles, downReason, excludedReason, limitOf, perDayOf, recentStats, usedOf, usedToday, queueReport } = await import("../../kernel/agent/backends/capacity.ts");
+      const quota = await import("../../kernel/agent/accounts/quota.ts");
       // Plan limits read in the last 10 minutes are used as they are; older ones are read again (not longer than 15 s).
       const readable = (await quota.quotaProfiles(ctx.app)).filter((p) => !a.profile || p.id === a.profile).map(mine);
       await Promise.race([Promise.all(readable.map((p) => quota.refreshQuota(ctx.app, p))), new Promise((r) => setTimeout(r, 15_000))]);

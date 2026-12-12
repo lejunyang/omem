@@ -1,7 +1,7 @@
 import type { App } from "./app.ts";
 import { all, one, run, tx } from "./db.ts";
 import { decide, decideMany, describeDecision, type DecisionOptions, type DecisionQuestion, type DecisionResult } from "./decision.ts";
-import { runClasses, type RunClass } from "../agents/run-classes.ts";
+import { runClasses, type RunClass } from "../kernel/agent/run/run-classes.ts";
 import { completionRate, DECISION_SCENES, type DecisionScene, type DecisionReport, type RouteResults, type RouteClassReport } from "./decision-scenes.ts";
 import { json, newId, now, untilAbort } from "./util.ts";
 
@@ -247,7 +247,7 @@ export async function replayDecisions(app: App, { scene, model, days = 30, limit
     if (taken === DECISION_SCENES[scene].risky && label === "needed") stats.misses++;
     if (taken === DECISION_SCENES[scene].cautious && label === "unneeded") stats.wasted++;
   };
-  const rank = scene === "route" ? (await import("../agents/route-groups.ts")).rankRoute : null;
+  const rank = scene === "route" ? (await import("../kernel/agent/route-groups.ts")).rankRoute : null;
   for (const d of rows) {
     try {
       const question = JSON.parse(d.question) as DecisionQuestion;

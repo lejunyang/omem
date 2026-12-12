@@ -5,8 +5,8 @@ import { createSpace } from "../src/core/spaces.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
-import { seedBuiltinSkills } from "../src/agents/specs.ts";
-import { runRole } from "../src/agents/runner.ts";
+import { seedBuiltinSkills } from "../src/kernel/agent/prompt/specs.ts";
+import { runRole } from "../src/kernel/agent/run/runner.ts";
 import { testApp } from "./helpers.ts";
 
 it("sends space material and drops unreachable directories from the first OpenAPI message", async () => {

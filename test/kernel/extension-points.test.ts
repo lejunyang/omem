@@ -22,10 +22,10 @@ const h = {
 import { workspaceIdle } from "../../src/loops/coding/branch/code-branch.ts";
 import { queueCodeWork } from "../../src/loops/coding/code-delegate.ts";
 import { reviewMetrics } from "../../src/loops/coding/code.ts";
-import "../../src/agents/jobs.ts";
+import "../../src/kernel/agent/jobs.ts";
 import { REVIEW_FIELDS, REVIEW_FIELD_HELP, matchesReview, reviewCondition, type ReviewMetrics } from "../../src/loops/coding/review/review.ts";
-import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../../src/agents/runs.ts";
-import { releaseAll } from "../../src/agents/sessions.ts";
+import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../../src/agents/tools.ts";
 import { setupLarkBot } from "../../src/channels/lark-bot.ts";
 import { setLarkBotClient } from "../../src/channels/lark-send.ts";

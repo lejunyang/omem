@@ -1,16 +1,16 @@
 import { workBudgetStop, createCodeRound, longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
-import type { Execution } from "../../../agents/execution.ts";
+import type { Execution } from "../../../kernel/agent/execution.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx, tx } from "../../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
-import { getThread } from "../../../agents/threads.ts";
-import type { Run } from "../../../agents/runs.ts";
-import { createRun, getRun, runUser, setRunOutput, updateQueuedRun } from "../../../agents/runs.ts";
+import { getThread } from "../../../kernel/agent/session/threads.ts";
+import type { Run } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser, setRunOutput, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { refreshWork, workForChild } from "../../../context/work/agent-work.ts";
-import { homeOf, moveHome } from "../../../agents/home.ts";
+import { homeOf, moveHome } from "../../../kernel/agent/host/home.ts";
 import { addCodeNote, markNotesDelivered, notesText, pendingNotes, roundStage, type RoundReview } from "../code-steer.ts";
-import { cancelHostAsks, conversationOfRun, getAsk, ROUND_ASKS } from "../../../agents/asks.ts";
-import { fieldsText } from "../../../agents/ui-blocks.ts";
+import { cancelHostAsks, conversationOfRun, getAsk, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
+import { fieldsText } from "../../../kernel/asks/ui-blocks.ts";
 import { goalText, isTaskWork, listTasks, POLISH_STAGES, workOwner, waitingText, workRootOf, workState } from "./code-tasks.ts";
 import { anchorAnswer } from "../../../context/sources/links/cite-anchors.ts";
 

@@ -2,14 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { watchAI } from "../../../../src/loops/chat/pair/pair-watch-ai.ts";
-import { acquire, markOutOfQuota, clearOutOfQuota } from "../../../../src/agents/capacity.ts";
+import { acquire, markOutOfQuota, clearOutOfQuota } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { openPairRecord, closePairRecord, bindPairReader, prunePairNotes } from "../../../../src/loops/chat/pair/pair-notes.ts";
-import { loadRole } from "../../../../src/agents/runner.ts";
+import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { pairLookSchema, pairLooks } from "../../../../src/loops/chat/pair/pair-looks.ts";
-import { createRun } from "../../../../src/agents/runs.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { expandTools } from "../../../../src/agents/tool-help.ts";
-import { runClass } from "../../../../src/agents/run-classes.ts";
+import { runClass } from "../../../../src/kernel/agent/run/run-classes.ts";
 import { run } from "../../../../src/core/db.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

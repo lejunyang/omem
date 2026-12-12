@@ -3,13 +3,13 @@ import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, newId, now } from "../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../core/users.ts";
 import { can, canAccessRun } from "../auth/permissions.ts";
-import { getRun, createRun, addRunEvent, runUser } from "../agents/runs.ts";
+import { getRun, createRun, addRunEvent, runUser } from "../kernel/agent/run/runs.ts";
 import { AgentWorkBudgetError, queueAgentRound, refreshWork } from "../context/work/agent-work.ts";
 import { getLongTask } from "../loops/supervise/long-tasks.ts";
 import { autoFollowFor } from "../loops/supervise/auto-follow.ts";
 import { wakeSupervisor } from "../loops/supervise/supervisor.ts";
 import { type WakeTarget } from "../loops/supervise/wakes.ts";
-import { findThread } from "../agents/threads.ts";
+import { findThread } from "../kernel/agent/session/threads.ts";
 import { writeWorkFile } from "../context/sources/work.ts";
 import { providers } from "./providers/index.ts";
 import { checkBlockTerms, providerKey, reserveUsage, recordWebError, researchMonth, selectProviders } from "./service.ts";
@@ -118,7 +118,7 @@ const wakeResult: Wake = (app, target, task, note) => {
       try {
         queueAgentRound(app, work, { agent: target.spec!, task: note, spaceId: task.space_id, assistantScope, queuedBy: origin.id,
           resumeFromRun: origin.id, denyTools: input.denyTools,
-          execution: origin.input.execution as import("../agents/execution.ts").Execution | undefined }, origin.input.longTaskId as string | undefined);
+          execution: origin.input.execution as import("../kernel/agent/execution.ts").Execution | undefined }, origin.input.longTaskId as string | undefined);
       } catch (e) {
         const receiverId = origin.input.longTaskId as string | undefined
           ?? (e instanceof AgentWorkBudgetError ? e.taskId : autoFollowFor(app, "agentWork", work.askRunId)?.id) ?? null;

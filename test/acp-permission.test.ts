@@ -6,9 +6,9 @@ import { delimiter, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { startServer } from "../src/app/http/server.ts";
 import { agentToolEnv } from "../src/agents/tool-cli.ts";
-import { commandGateDir } from "../src/agents/command-gate.ts";
-import { openAcp } from "../src/agents/acp.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { commandGateDir } from "../src/kernel/agent/commands/command-gate.ts";
+import { openAcp } from "../src/kernel/agent/acp/acp.ts";
+import { answerAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { agentProfileSchema, type OperationRule } from "../src/core/config.ts";
 import { one } from "../src/core/db.ts";
@@ -104,7 +104,7 @@ it("keeps the read-only write restriction and the omem MCP session option", asyn
 });
 
 it("lets a run that may not change the workspace write files in its own folders", async () => {
-  const { acpPermission } = await import("../src/agents/acp-permission.ts");
+  const { acpPermission } = await import("../src/kernel/agent/acp/acp-permission.ts");
   const options = [{ kind: "allow_once" as const, optionId: "yes", name: "yes" }, { kind: "reject_once" as const, optionId: "no", name: "no" }];
   const ask = (toolCall: RequestPermissionRequest["toolCall"], scratch: string[] = ["/tmp", "/data/runs/r1/scratch"]) =>
     acpPermission({ sessionId: "s", toolCall, options }, { backend: "fake", cwd: "/work", writable: false, scratch });
@@ -122,7 +122,7 @@ it("lets a run that may not change the workspace write files in its own folders"
 });
 
 it("lets a run that may not change the workspace write what Git ignores, not what it tracks", async () => {
-  const { acpPermission, ignoredByGit } = await import("../src/agents/acp-permission.ts");
+  const { acpPermission, ignoredByGit } = await import("../src/kernel/agent/acp/acp-permission.ts");
   const repo = mkdtempSync(join(tmpdir(), "omem-ignored-"));
   const deps = mkdtempSync(join(tmpdir(), "omem-deps-"));
   cleanup.push(() => { rmSync(repo, { recursive: true, force: true }); rmSync(deps, { recursive: true, force: true }); });
@@ -157,7 +157,7 @@ it("lets a run that may not change the workspace write what Git ignores, not wha
 });
 
 it("judges a file change asked for by id alone with the paths its tool call reported", async () => {
-  const { acpPermission, withKnownCall } = await import("../src/agents/acp-permission.ts");
+  const { acpPermission, withKnownCall } = await import("../src/kernel/agent/acp/acp-permission.ts");
   const options = [{ kind: "allow_once" as const, optionId: "yes", name: "yes" }, { kind: "reject_once" as const, optionId: "no", name: "no" }];
   const ask = (toolCall: RequestPermissionRequest["toolCall"]) =>
     acpPermission({ sessionId: "s", toolCall, options }, { backend: "fake", cwd: "/work", writable: false, scratch: ["/tmp"] });

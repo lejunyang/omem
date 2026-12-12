@@ -16,9 +16,9 @@ import {
 import { def } from "../../../../kernel/tools/registry.ts";
 import { all, one } from "../../../../core/db.ts";
 import { boardLarkDocument } from "../../../../agents/board-lark-read.ts";
-import { getRun } from "../../../../agents/runs.ts";
+import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { runSendFile } from "../../../../kernel/tools/files.ts";
-import { AGENT_NOTE } from "../../../../agents/asks.ts";
+import { AGENT_NOTE } from "../../../../kernel/asks/asks.ts";
 
 // ---- Feishu docs written as the owner -------------------------------------------------
 

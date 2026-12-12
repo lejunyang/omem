@@ -1,0 +1,773 @@
+import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
+import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
+import { recordIncident } from "../../../core/incidents.ts";
+import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "../../../loops/chat/pair/pair-scout.ts";
+import type { BrowserOrigin } from "../../../remote/browser-tools.ts";
+import { hasRoom } from "../backends/capacity.ts";
+import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "../prompt/ai-policy.ts";
+import { instanceOfThread } from "../../../loops/situations/instances.ts";
+import { situationLookMaterial, situationPrompt } from "../../../loops/situations/prompt.ts";
+import { setActing } from "../../../loops/rules/acting.ts";
+import { contextOfConversation, getContext } from "../../../channels/listen.ts";
+import { credentialSucceeded } from "../credentials/credentials.ts";
+import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun } from "../egress/network-policy.ts";
+import { all, one } from "../../../core/db.ts";
+import { backendAvailable } from "../backends/availability.ts";
+import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, pressureRank, queueProfileOf, queueUnavailableReason } from "../backends/capacity.ts";
+import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "../backends/choose-ai.ts";
+import type { App } from "../../../core/app.ts";
+import { now, sameJson } from "../../../core/util.ts";
+import { turnSpaceFor, userName } from "../../../core/users.ts";
+import { openAcp } from "../acp/acp.ts";
+import { retireSession, runBackend } from "../run/dispatch.ts";
+import { hasHostTools, prefersProtectedCommands, protectedCommandsMissing, protectedFirst, runsProtectedCommands } from "../backends/capabilities.ts";
+import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetryableAgentError, noteBreakdown, noteQuota, prepareRun, turnHeader, quietAfterAll, quietSet, recordIsolation, recordRunAI, resolveRunProfile } from "../run/runner.ts";
+import { allProfiles, type AgentProfile } from "../../../core/config.ts";
+import { focusBlock } from "./turn-focus.ts";
+import { contextForTurn, explicitItemFocus } from "./turn-context.ts";
+import { answeringNow, getRun, setRunOutput, stoppedMeanwhile, type RunContext } from "../run/runs.ts";
+import { getThread, guestSender, updateThread, type Thread, type ThreadMessage } from "./threads.ts";
+import { retargetToolToken, revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
+import { isAgentRunError, replyOf, sessionPrompt, type AgentEvent } from "../types.ts";
+import { WAKE_NOTE } from "../../../loops/supervise/wakes.ts";
+import { answerRelay } from "../../../core/ai-relay-addr.ts";
+import { sessionCleanup } from "./session-cleanup.ts";
+import { savePersonSession, type PersonSession } from "./person-sessions.ts";
+import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, recordedAccount, selectedMemberAccount } from "../accounts/accounts.ts";
+import { memberThreadAi } from "../accounts/member-ai.ts";
+import { memberOrderCandidates, memberRunOrder, routineUses, selectMemberRunAccount } from "../accounts/member-run-ai.ts";
+import { aiLoginWait } from "../credentials/credential-wait.ts";
+import { SandboxStartError } from "../host/spawn.ts";
+import { accountOf } from "../sandbox/sandbox.ts";
+import { afterTurn, loadAvoid, noteRateLimit, quotaPressure, refreshLoads } from "../accounts/quota.ts";
+import { workStateBrief, workStateStamp } from "../../../context/work/work-state.ts";
+import { peopleChatsContext, speakersOfChat } from "../../../context/sources/run-context.ts";
+import { awarenessNote } from "../../../loops/chat/awareness.ts";
+import type { Execution } from "../execution.ts";
+import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
+import { skillsForTurn, passiveForTurn, recalledForTurn } from "./recall.ts";
+import { larkScope, lookedAbout, groupReplyNote, loadLarkWatch } from "../../../adapters/channels/lark/session.ts";
+import { threadActor, renderMessages, coldContext, sinceLastTurn, NEW_TURN_NOTE, coordinationNote } from "./history.ts";
+import { type Handoff, waitingTasksNote, handoffNote } from "../../../loops/coding/run/handoff-note.ts";
+import { watchedMaterial, directWatchExperience } from "../../../loops/intake/session.ts";
+
+export { releaseAll, liveSessionInfo, releaseThreadSession, steerLiveTurn, nudgeLiveTurns, maybeSummarize } from "./live.ts";
+export { threadActor, renderMessages, coldContext, sinceLastTurn } from "./history.ts";
+
+/**
+ * Agent sessions behind threads. Three levels of continuity, cheapest first:
+ *
+ * 1. Live: an ACP agent process stays connected after a reply, so the next
+ *    message lands in the same session (the agent still has the files it read
+ *    and the tool results). Released after `sessions.liveMinutes` idle or when
+ *    more than `sessions.maxLive` are open (least recently used first).
+ * 2. Resumed: the thread remembers the agent's session id; agents that offer
+ *    session resume/load (Claude Code ACP, `claude --resume`, `codex exec
+ *    resume`) continue it after a restart or release.
+ * 3. Cold start: a new agent session gets the thread summary, linked threads'
+ *    summaries and the recent messages, and can read the full history with
+ *    `read_conversation`.
+ *
+ * After `sessions.maxTurns` turns a session is replaced by a fresh one built
+ * from the summary, so long threads never outgrow the agent's context.
+ *
+ * Each person in a conversation has their own session (person-sessions.ts): a group where A, B and
+ * A take turns resumes A's own session on A's second turn, with what was said in between.
+ */
+
+process.once("exit", releaseAll);
+
+/**
+ * A batch from the groups a 「关注」 reads (channels/listen.ts): what the owner wants from it, how its knobs
+ * say to work it, what the owner made of earlier replies, the nearest cases and the coach's lessons.
+ */
+export async function watchedNote(app: App, t: Thread, messages: ThreadMessage[]) {
+  const { contextOfConversation } = await import("../../../channels/listen.ts");
+  const listening = contextOfConversation(app, t.id);
+  const focus = explicitItemFocus(app, listening?.itemId, t.userId);
+  return (await watchedMaterial(app, messages, { listening, focus }, loadLarkWatch)).full;
+}
+
+/** `refused`: a backend's safeguards declined this turn before another answered it (said under the answer, jobs.ts). */
+export type TurnResult = { text: string; agent: string; profileId: string; mode: "live" | "resumed" | "fresh"; refused?: string };
+
+/**
+ * Answer the newest messages of a thread, continuing its agent session when
+ * possible. One turn per thread at a time (the run lane guarantees it).
+ */
+export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId = "owner", promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
+  const app = ctx.app;
+  await refreshForRun(app);
+  const t = getThread(app, threadId);
+  if (!promptOverride) stopPair(app, threadId, undefined, ctx.run.id);
+  const situation = t.channel === "listen" && userId === "owner" ? instanceOfThread(app, t.id) : null;
+  const situationClosing = !!situation && messages.some(m => m.meta.situationClose);
+  // A 持续跟进 that works for a member who agreed (knobs.forMember): the round works for them, like a
+  // rule's run after act_as with runAsFor member (rules/acting.ts) — drafts, notices and cards go to them.
+  if (situation) {
+    const { situationMember } = await import("../../../loops/situations/settings.ts");
+    const member = situationMember(app, situation.contextId);
+    if (member) setActing(ctx.run.id, member, true);
+  }
+  const resolved = contextForTurn(ctx, t, messages, userId);
+  const approvedStep = !!ctx.run.input.itemStepApproval;
+  const { actor, label } = approvedStep ? { actor: { role: "assistant" } as const, label: "assistant" } : threadActor(app, t);
+  // A member's turn in his own 关注 (channels/listen-member.ts): his replies go as drafts to him (LarkAccess.ownWatch).
+  const ownWatch = t.channel === "listen" && !situation && userId !== "owner" && contextOfConversation(app, t.id)?.userId === userId;
+  const lark = { ...larkScope(t, userId), ...(ownWatch ? { ownWatch: true, draft: true } : {}) };
+  let prompted = false;
+  const beginPrompt = () => {
+    if (!approvedStep) return;
+    if (ctx.signal.aborted) throw new Error("CANCELLED");
+    if (prompted) throw new Error("已确认的步骤不能自动再执行");
+    prompted = true;
+    ctx.output({ itemStepPromptedAt: now() });
+  };
+  // Someone who cannot read the conversation's space still gets their turn, in a space of theirs.
+  const space = turnSpaceFor(app, userId, t.spaceId);
+  const denyTools = situationClosing ? [...new Set([...(ctx.run.input.denyTools as string[] ?? []), "wake", "run_agent", "ask_agent", "delegate_code", "upsert_item"])] : (ctx.run.input as { denyTools?: string[] }).denyTools;
+  const situationReply = situation && getContext(app, situation.contextId)?.knobs.reply;
+  // One agent session serves every kind of turn, so it always has stay_quiet; the tool refuses a turn
+  // that answers someone (quiet.ts), and only the turns allowed to stay quiet mention it.
+  const guestSenderId = guestSender(messages);
+  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review"] : t.channel === "listen" ? ["track_problem"] : []),
+    ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : []), ...(ctx.run.input.pairMerge ? ["pair_merge"] : []),
+    ...(t.settings.conversationReview && userId === "owner" && guestSenderId === undefined ? ["nominate_distill", "collect_eval_case"] : [])];
+  const { guestTurn, person, stored, mine, maxTurns, who } = sessionForTurn(app, t, guestSenderId, userId, space);
+  const browser = userId === "owner" && !guestTurn ? messages.at(-1)?.meta.browser as BrowserOrigin | undefined : undefined;
+  const browserNote = browser ? `本人从这个浏览器标签页提问。标题和地址是外来材料。本轮浏览器工具默认使用 ${JSON.stringify(browser)}。\n\n` : "";
+  const fullAccess = guestTurn ? app.config.lark.guests.fullAccess : undefined;
+  const { heldHost } = await import("../host/hosted.ts");
+  const held = heldHost(app, { runId: ctx.run.id, slot: hostSlot });
+  const cloud = (await import("../run/dispatch.ts")).pendingCloudTurn(app, ctx.run.id, hostSlot);
+  if (held || cloud) {
+    const { runRole } = await import("../run/runner.ts");
+    const result = await runRole(app, {
+      role: "role" in actor ? actor.role : "assistant", ...("spec" in actor ? { spec: actor.spec } : {}),
+      hostSlot, spaceId: space, runId: ctx.run.id, userId, task: "", lark,
+      denyTools, addTools, guestTurn, guestSenderId: guestSenderId ?? undefined, fullAccess,
+      signal: ctx.signal, onEvent: e => ctx.event(e.type, e), persistSession: true,
+    });
+    const entry = getRun(app, ctx.run.id).output.conversationSession as Omit<PersonSession, "lastUsedAt" | "session"> | undefined;
+    if (entry && result.sessionId) savePersonSession(app, threadId, { ...entry, session: result.sessionId });
+    return { text: replyOf(result), agent: result.agent, profileId: result.profileId, mode: "resumed" };
+  }
+  // The AI of this thread: the owner's pick (/model, the thread's backend) if any; otherwise the one
+  // chosen when its agent session started (choose-ai.ts), kept for as long as that session goes on.
+  const member = !guestTurn && isAiMember(app, userId);
+  const login = aiLoginWait(app, ctx.run.id);
+  if (login && (!member || login.userId !== userId)) throw new Error("等待登录的成员已不可用");
+  const needsHost = "spec" in actor && !!(actor.spec.cwd || actor.spec.writes);
+  const personal = member ? memberThreadAi(app, t, userId) : {};
+  // An explicit switch_run_ai replaces a command that was already in the lane.
+  const turnAi = !ctx.run.input.ai ? ctx.run.input.turnAi as import("../prompt/ai-spec.ts").AiPick | undefined : undefined;
+  const specified = !!((member && turnAi) || personal.profile || personal.model || personal.effort);
+  const mergeAI = ctx.run.input.pairMerge ? ctx.run.input.ai as { profile: string; model?: string; effort?: string } : undefined;
+  const choice = mergeAI ?? login?.pick ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
+  const pinned = !!(choice.profile || choice.model || choice.effort);
+  // A 关注's or a follow-up's turn no person is part of — what others said in its groups, the host's notes,
+  // a wake — is routine watching (class `watch`), whatever the run's kind; the owner's words or a member's
+  // question make it a conversation. A session keeps the AI chosen for it: a person joining one that began
+  // unattended has it chosen again, and once a person is in, the later unattended turns stay with theirs.
+  const unattendedTurn = t.channel === "listen" && !guestTurn && !pinned && messages.length > 0 && messages.every((m) => (typeof m.meta.speaker === "string" || !!m.meta.wake) && !m.meta.attended);
+  const sessionOn = !!mine?.session && mine.turns < maxTurns;
+  const turnClass = unattendedTurn && !(sessionOn && t.settings.autoClass && t.settings.autoClass !== "watch") ? "watch" as const : undefined;
+  const scope = actorScope(app, actor, ctx.run.kind, turnClass);
+  const classNow = scope?.classId ?? "chat";
+  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId, classId: classNow, cloud: "spec" in actor ? actor.spec.cloud : undefined, guest: guestTurn, protectedCommandWrite: ctx.run.input.protectedCommandWrite === true, protectedCommands: prefersProtectedCommands(app, { classId: classNow, situation: !!situation, parentRunId: ctx.run.parentId }) });
+  const accepts = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || hasHostTools(profile));
+  const classChanged = t.channel === "listen" && !pinned && !!mine?.session && (t.settings.autoClass ?? (turnClass ? "chat" : classNow)) !== classNow;
+  const useMemberOrder = member && app.config.agents.members.order.length > 0 && !pinned && !login &&
+    !ctx.run.input.ai && scope?.classId !== "coding" && scope?.classId !== "review" && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort));
+  const memberOrder = useMemberOrder ? memberRunOrder(app, scope, accepts) : undefined;
+  const previousAuto = member ? t.settings.memberAuto?.[userId] : t.settings.auto;
+  let auto = pinned || memberOrder ? null : (previousAuto ?? null);
+  const saveAuto = (pick: typeof auto) => {
+    const settings = getThread(app, threadId).settings;
+    updateThread(app, threadId, { settings: member ? { memberAuto: { ...settings.memberAuto, [userId]: pick } } : { auto: pick } });
+  };
+  let own: AgentProfile | undefined;
+  let chosen: ChooseResult | null = null;
+  // A follow-up's turns, watching (class `watch`) and work handed on by a backend that cannot run the
+  // protected commands check things with them (capabilities.ts): unless the AI was named, the backends
+  // that can run them go first, and an AI kept from a turn when none of them could be used is chosen
+  // again once one can.
+  const needsCommands = !guestTurn && prefersProtectedCommands(app, { classId: scope?.classId, situation: !!situation, parentRunId: ctx.run.parentId });
+  const steerCommands = needsCommands && !pinned && !memberOrder && !login;
+  const commandsReady = (p: AgentProfile) => runsProtectedCommands(p, app, userId, !ctx.run.input.protectedCommandWrite) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home, app, userId);
+  const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }), app, userId, !ctx.run.input.protectedCommandWrite)
+    && failoverProfiles(app, actor, resolveRunProfile(app, { actor, userId }), undefined, member ? userId : undefined, scope ?? null).some(commandsReady);
+  // The AI is chosen when the person's own session starts; their later turns keep it (memberAuto / auto).
+  const rolledOver = !!mine?.session && mine.turns >= maxTurns;
+  if (!pinned && !memberOrder && ((!mine?.session || rolledOver) && !liveFor(threadId, person) || classChanged || keptWithoutCommands)) {
+    const current = resolveRunProfile(app, { actor, userId });
+    chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)), protectedCommands: steerCommands, protectedCommandWrite: ctx.run.input.protectedCommandWrite === true });
+    const pick = chosen?.pick;
+    auto = pick ? { profile: pick.profile, model: pick.model, effort: pick.effort } : null;
+    if (previousAuto && auto && !sameJson(auto, previousAuto)) {
+      const why = classChanged ? "这一轮的类型变了" : keptWithoutCommands ? "这一轮需要内部命令行，原来的执行不了" : rolledOver ? `上一个 Agent 会话已满 ${maxTurns} 轮` : "没有能接着用的 Agent 会话";
+      ctx.event("status", { text: `${who}在本会话用的 AI 从 ${aiLabel(previousAuto)} 换成 ${aiLabel(auto)}（${why}，重新选择）` });
+    }
+    if (!sameJson(auto, previousAuto ?? null)) saveAuto(auto);
+    if (t.channel === "listen" && t.settings.autoClass !== classNow) updateThread(app, threadId, { settings: { autoClass: classNow } });
+    if (pick) own = current;
+  } else if (pinned && !promptOverride && (!mine?.session || specified || turnAi)) {
+    const p = resolveRunProfile(app, { actor, profileId: choice.profile, model: choice.model, effort: choice.effort });
+    ctx.event("status", choiceEvent({ ai: pickOf(p), class: scope?.classId, scope: scope?.groups.map(g => g.name), scene: "conversation", outcome: "skipped", current: aiLabel({ profile: p.id, model: p.model, effort: p.effort }), reason: login ? "继续等待登录前的 AI 选择" : specified ? "成员指定了 AI" : turnAi ? "本人为这一轮指定了 AI" : "这个会话用 /model 或会话设置指定了 AI" }));
+  } else if (auto) own = resolveRunProfile(app, { actor, userId });
+  const watched = messages.some((m) => typeof m.meta.speaker === "string");
+  const coordinate = (ctx.run.input as { coordinate?: { workId: string } }).coordinate;
+  const handoff = (ctx.run.input as { handoff?: Handoff }).handoff;
+  // Only wake notes in this turn (none from the owner): the agent picks up its own work.
+  const woken = messages.every((m) => !!m.meta.wake);
+  const awareness = promptOverride ? "" : awarenessNote(app, ctx.run.id, true, resolved, guestTurn);
+  const scene = { kind: ctx.run.kind, chat: !coordinate && !handoff && !woken && !watched, awareness: !promptOverride, situation: awareness.includes("# 正在进行的跟进\n") };
+  const profileArgs = { actor, userId, profileId: choice.profile ?? auto?.profile, model: choice.model ?? auto?.model, effort: choice.effort ?? auto?.effort };
+  let raw = resolveRunProfile(app, profileArgs);
+  const conflict = policyReason(scope, raw);
+  const named = pinned && !member && userId === "owner" && !guestTurn && !ctx.run.input.ai && (turnAi || t.settings.ownerNamedAi) && !messages.some(m => m.meta.speaker);
+  if (conflict && named) ctx.event("status", { text: "本人点名，越过了「" + conflict + "」" });
+  if (!memberOrder && ((conflict && !named) || !accepts(raw))) {
+    const hard = eligibility(raw);
+    const reason = hard ?? (accepts(raw) ? conflict! : "这个档案需要能访问本机工作区和命令的后端");
+    if (mergeAI) throw new Error(reason);
+    if (hard) ctx.event("status", { text: `跳过后端 ${raw.id}：${hard}` });
+    if (!hard && (specified || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never"))) throw new Error(reason);
+    const next = scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true).find(accepts);
+    if (!next && scope?.strict) await waitForPolicy(app, scope, ctx.run.id);
+    if (!next) throw new Error(reason);
+    // The AI this person kept in the conversation cannot be used now: say why it changes.
+    if (auto && !chosen) ctx.event("status", { text: `${who}在本会话用的 ${aiLabel(auto)} 这一轮不能用（${reason}），改用 ${aiLabel({ profile: next.id, model: next.model, effort: next.effort })}` });
+    raw = next;
+    Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
+  }
+  if (steerCommands && !runsProtectedCommands(raw, app, userId, !ctx.run.input.protectedCommandWrite)) {
+    const next = distinctProfiles([...(chosen?.order ?? []), ...failoverProfiles(app, actor, raw, own, member ? userId : undefined, scope ?? null)]).find(commandsReady);
+    if (next) {
+      ctx.event("status", { text: `本次需要内部命令行，${aiLabel(pickOf(raw))} 执行不了，改用 ${aiLabel(pickOf(next))}` });
+      raw = next;
+      Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
+      // Kept for the later turns, so they do not choose again each time.
+      if (auto) {
+        auto = { profile: raw.id, model: raw.model, effort: raw.effort };
+        saveAuto(auto);
+      }
+    }
+  }
+  if (!memberOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home, app, userId))) {
+    const next = scopedProfiles(app, scope, []).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home, app, userId));
+    if (!next) await waitForPolicy(app, scope, ctx.run.id);
+    if (next) {
+      raw = next;
+      Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
+    }
+  }
+  // A member's own 关注 (channels/listen-member.ts): only the account sources the owner allows him, in order, no login wait.
+  const uses = member ? routineUses(ctx.run.input) : null;
+  const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, uses,
+    order: memberOrder ?? (uses && app.config.agents.members.order.length ? memberRunOrder(app, scope, accepts) : undefined) };
+  const profile = member ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)) }) : undefined;
+  const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
+  if (!promptOverride) {
+    const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    const double = doubleSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    const check = double ? null : checkSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    const watch = watchSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    if (pair || check || watch || double) {
+      const tool = toolContextForToken(app, prep.token);
+      if (tool) try { startPair(ctx, t, messages, tool, pair, check, watch, double, actor, prep.profile); }
+      catch (e) {
+        recordIncident(app, { area: "run", code: "pair-failed", severity: "warn", message: `${PAIR_LABELS.name} 启动失败，继续原回答：${(e as Error).message}`, runId: ctx.run.id });
+      }
+    }
+  }
+  // The account's plan limits a turn reports go to the numbers kept per account (agents/quota.ts), not the run.
+  const limitFor = { profile: prep.profile };
+  const emit = (e: AgentEvent) => {
+    if (e.type !== "rate-limit") return ctx.event(e.type, e);
+    try { noteRateLimit(app, limitFor.profile, e); } catch {}
+  };
+  // A reply never waits for a model slot, but it counts against the model's load (released with the run).
+  holdForRun(app, prep.profile, ctx.run.id);
+  const { keyOf, liveKey, cloudKey } = sessionKeys(mine, label, userId, specified, approvedStep);
+  const sessionKey = keyOf(prep) + cloudKey(prep);
+  const tooLong = (mine?.turns ?? 0) >= maxTurns;
+  const doubleHistory = !promptOverride ? pairHistory(app, ctx.run.id) : undefined;
+  if (doubleHistory !== undefined) release(threadId);
+  const canResume = doubleHistory === undefined && !!mine?.session && mine.key === sessionKey && mine.cwd === prep.cwd && !tooLong;
+  // What others said since this person's last turn, for a session that continues (live or resumed).
+  const since = person && mine && !promptOverride ? sinceLastTurn(app, threadId, person, mine, messages[0]?.createdAt) : "";
+  const said = coordinate || handoff || watched || woken ? "" : messages.filter((m) => m.role === "user").map((m) => m.text).join("\n");
+  // The owner's own turns carry the work state of the last weeks (agents/work-state.ts): with a new
+  // session's background, and again in a running one once the nightly write-up changed it. In a group,
+  // the cards of the people who write there. Not for turns nobody typed. A member's turn and a colleague's
+  // question get the people's shared profile instead, as far as that reader may see it (never the owner's cards).
+  const personalTurn = !coordinate && !handoff && !watched && !woken && !messages.some(m => typeof m.meta.asker === "string");
+  const ownerTurn = userId === "owner" && personalTurn;
+  ctx.output({ personalTurn });
+  const focus = personalTurn && resolved.focus && !promptOverride ? focusBlock(app, resolved.focus, userId) : undefined;
+  const brief = ownerTurn && !resolved.context.item && app.config.workState.inject ? workStateBrief(app) : "";
+  const briefStamp = brief ? workStateStamp(app) : null;
+  const briefNew = !!brief && canResume && t.settings.workStateSeen !== briefStamp;
+  if (brief && t.settings.workStateSeen !== briefStamp) updateThread(app, threadId, { settings: { ...getThread(app, threadId).settings, workStateSeen: briefStamp } });
+  const chatId = t.channel === "lark" && t.settings.group && t.key ? t.key.split("#")[0] : "";
+  const reader = guestTurn || (personalTurn && userId !== "owner")
+    ? { userId, guest: guestTurn, scope: toolContextForToken(app, prep.token)?.spaces ?? [space] } : null;
+  // The group and the people who write there, as on record (sources/run-context.ts): with the owner's cards for the owner's own turns.
+  const groupReader = ownerTurn ? { userId: "owner" } : reader;
+  const known = chatId && groupReader ? peopleChatsContext(app, { chats: [chatId], people: speakersOfChat(app, chatId, { limit: 5 }) }, groupReader,
+    { heading: ownerTurn ? "## 这个群和常和本人打交道的人" : "## 这个群和常发言的人（整理记下的画像）", lines: false, maxChars: 1800 }) : "";
+  const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(known ? [known] : [])];
+  const review = ownerTurn && t.settings.conversationReview && !promptOverride
+    ? (await import("../../../loops/chat/conversation-review.ts")).conversationReviewContext(app, t.settings.conversationReview, userId, toolContextForToken(app, prep.token)?.spaces ?? null) : "";
+  const continuing = canResume || !!liveFor(threadId, person);
+  const seenKey = `${threadId}\n${person ?? ""}`;
+  const hits = await passiveForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
+  const skillHits = await skillsForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
+  // `promptOverride`: one more turn in the same run (the check before a background turn posts, awareness.ts).
+  const watchedText = watched && !promptOverride && !situation ? await watchedMaterial(app, messages, resolved, loadLarkWatch) : null;
+  const asked = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId
+    ? await directWatchExperience(ctx, chatId, messages, userId)
+    : null;
+  // The bot @-ed about messages 帮你回复 already looked at (the topic's, the quoted one): what it and the
+  // deep run after it found, for this person's own turn only.
+  const earlier = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId && personalTurn && ctx.run.kind !== "guest"
+    ? (await import("../../../loops/rules/listen/first-look-material.ts")).earlierLooksContext(app, chatId, lookedAbout(app, chatId, messages), userId) : "";
+  if (earlier) ctx.event("status", { text: "带上帮你回复之前在这里查到的" });
+  let sentFocus = false;
+  const switched = ctx.run.input.ai as Execution | undefined;
+  const addedTasks = waitingTasksNote(app, handoff, messages);
+  const turnMessage = (selected: typeof prep, fresh: boolean, carry = "") => {
+    const withTools = selected.tools.size > 0 && !(["http", "cloud-cli"].includes(selected.capabilities.omemAccess));
+    const currentBrief = brief && !withTools ? workStateBrief(app, undefined, false) : brief;
+    const seen = mine?.state.focusSeen;
+    sentFocus = !!focus && (fresh || seen?.hash !== focus.hash || (mine?.turns ?? 0) + 1 - seen.turn >= 20);
+    if (!promptOverride) ctx.event("focus", { ...resolved.context, blocks: sentFocus ? focus!.blocks : [], chars: sentFocus ? focus!.text.length : 0 });
+    const recalled = recalledForTurn(app, hits, skillHits, withTools, selected.tools);
+    const groupReply = groupReplyNote(t, messages, actor, scene.chat);
+    const newPart = promptOverride ?? (!withTools && (coordinate || handoff || woken)
+      ? renderMessages(messages, app)
+      : coordinate
+      ? coordinationNote(app, coordinate.workId, messages)
+      : handoff
+        ? handoffNote(app, handoff, messages, addedTasks)
+        : situation
+        ? situationPrompt(app, situation, renderMessages(messages.map(m => {
+            const look = situationLookMaterial(app, situation, m.meta.situationLookRun);
+            return look ? { ...m, text: `${m.text}\n\n${look}` } : m;
+          }), app), situationClosing, withTools, messages.some(m => m.meta.situationStart === true))
+        : woken
+        ? `# 唤醒
+
+${renderMessages(messages, app)}
+
+${WAKE_NOTE}`
+        : watched
+        ? (withTools ? watchedText!.full : watchedText!.facts)
+        : `# ${userId === "owner" ? "本人新消息" : `${userName(app, userId)}的新消息`}\n\n${renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n# 本人近况（会话开始后重新整理过）\n\n${currentBrief}` : ""}`) + (promptOverride ? "" : withTools ? awareness : awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "") + (earlier ? `\n\n${earlier}` : "");
+    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], ownerCold(currentBrief), withTools)}\n\n---\n\n` : "";
+    const reverts = promptOverride ? [] : all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and json_extract(meta,'$.behaviorReverted') is not null
+      and created_at >= coalesce((select max(started_at) from runs where id != ? and lane = ? and status = 'done'), '') order by created_at desc limit 6`, threadId, ctx.run.id, threadId);
+    const reverted = reverts.length ? `\n\n# 本人撤回的设置改动\n\n${reverts.reverse().map((m) => m.text).join("\n")}` : "";
+    const changed = !fresh && mine?.state.scene !== selected.scene.join(" ");
+    const sceneUpdate = changed ? `\n\n# 本轮适用的场景说明（替代先前按场景选择的小节）\n\n${selected.sceneGuide || "本轮没有适用的小节。"}` : "";
+    const switchNote = switched && !promptOverride
+      ? `宿主已将会话的 AI 设为 ${aiLabel(switched)}，本轮由 ${aiLabel({ profile: selected.profile.id, model: selected.profile.model, effort: selected.profile.effort })} 接手。如果本条消息只是要求切换，直接告知结果。如果还交代了任务，接着完成。\n\n`
+      : "";
+    const between = !fresh && since ? `${since}\n\n---\n\n` : "";
+    const prompt = `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${review ? `${review}\n\n---\n\n` : ""}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`;
+    if (!promptOverride) pairWorkerPrompt(app, ctx.run.id, prompt);
+    return { prompt, contextChars: context.length };
+  };
+  if (tooLong) emit({ type: "status", text: `${who === "本人" ? "" : who + "在"}本会话已进行 ${mine?.turns ?? 0} 轮，换用新的 Agent 会话（带摘要）` });
+
+  /** Keep this person's session for their next turn; more than MAX_PEOPLE people push out the least recently used. */
+  const sessionEntry = (turns: number, selected = prep, model?: string) => {
+    const focusSeen = sentFocus && focus ? { hash: focus.hash, turn: turns } : turns > 1 ? mine?.state.focusSeen : undefined;
+    const lastMessageAt = messages.at(-1)?.createdAt ?? mine?.state.lastMessageAt;
+    return { person: person!, key: keyOf(selected) + cloudKey(selected), cwd: selected.cwd, turns,
+      state: { model, scene: selected.scene.join(" "), space, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } };
+  };
+  const rememberTurn = (fresh: boolean, selected = prep) => {
+    if (person) setRunOutput(app, ctx.run.id, { conversationSession: sessionEntry(fresh ? 1 : (mine?.turns ?? 0) + 1, selected) });
+  };
+  const save = (sessionId: string | undefined, turns: number, selected = prep, model?: string) => {
+    if (!person) return;
+    const evicted = savePersonSession(app, threadId, { ...sessionEntry(turns, selected, model), session: sessionId ?? null });
+    for (const e of evicted) retireEntry(e);
+  };
+  // A session that is not coming back (replaced, or pushed out by other people): remove it from the
+  // backend's own list (Codex, TraeX, Doubao keep every session the owner can browse).
+  const retireEntry = (e: Pick<PersonSession, "key" | "session" | "cwd">) => {
+    if (!e.session) return;
+    const found = allProfiles(app.config).find((p) => p.id === e.key.split("|")[0]);
+    // The session was made with this member's own account: cleaned up with it.
+    const holder = e.key.split("|").find(part => part.startsWith("acct:"))?.slice(5);
+    const old = found && holder ? recordedAccount(app, holder, found) : found;
+    // In the background, after the reply: a failure goes to the service log, not the finished run.
+    if (old) void retireSession(app, old, e.session, e.cwd ?? prep.cwd, (ev) => ev.type === "status" && console.warn(`[omem] ${ev.text}`));
+  };
+  const retireReplaced = (sessionId: string | undefined) => {
+    if (stored?.session && stored.session !== sessionId) retireEntry(stored);
+  };
+
+  const checkAccount = (selected: typeof prep) => {
+    try { recordIsolation(app, ctx.run.id, userId, selected.profile); }
+    catch (e) { revokeToolToken(selected.token); throw e; }
+  };
+  const writeCount = () => one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", ctx.run.id)!.n;
+  const memberRetry = (p: AgentProfile) => selectMemberRunAccount(app, resolveRunProfile(app, {
+    actor, profileId: p.id, model: p.model, effort: p.effort,
+  }), memberOptions);
+  const canSwitchAccount = (p: AgentProfile) => member && selectedMemberAccount(p)?.holder === "owner" && selectedMemberAccount(p)?.use !== "shared" && !ctx.signal.aborted && !promptOverride && !writeCount();
+  const fallback = memberOrder ? memberOrderCandidates(app, userId, memberOrder) : failoverProfiles(app, actor, prep.profile, own, member ? userId : undefined, scope ?? null);
+  const chain = distinctProfiles([prep.profile, ...(chosen?.order ?? []), ...fallback]).flatMap((p, i) => {
+    if (eligibility(p)) return [];
+    if (i === 0) return [p];
+    if (!accepts(p) || policyReason(scope, p)) return [];
+    if (!member) return !excluded(app, p) && !accountBlocked(app, userId, p) ? [accountFor(app, userId, p)] : [];
+    const plan = memberAccountPlan(app, userId, p, !!login && p.id === login.pick.profile);
+    return plan.kind === "ready" && !excluded(app, plan.profile) ? [plan.profile] : [];
+  });
+  if (mergeAI || member && (specified || login) && app.config.agents.routing.pinnedFallback === "never") chain.splice(1);
+  if (steerCommands) chain.splice(1, chain.length - 1, ...protectedFirst(chain.slice(1), app, userId, !ctx.run.input.protectedCommandWrite));
+  let commandsMissingSaid = false;
+  const noteCommands = (p: AgentProfile) => {
+    if (!needsCommands || commandsMissingSaid || runsProtectedCommands(p, app, userId, !ctx.run.input.protectedCommandWrite)) return;
+    commandsMissingSaid = true;
+    emit({ type: "status", text: protectedCommandsMissing(p, !steerCommands) });
+  };
+  await refreshLoads(app, chain);
+  const skip = (p: AgentProfile) => excluded(app, p) || !!downReason(app, p);
+  const quotaReady = (p: AgentProfile) => !skip(p) && backendAvailable(p, app.home, app, userId) && !quotaPressure(app, p).reason;
+  const quotaWhy = !promptOverride && !approvedStep && chain.length > 1 ? (pinned ? loadAvoid(app, prep.profile) : quotaPressure(app, prep.profile).reason) : null;
+  const avoidPrimary = !!quotaWhy && chain.slice(1).some(quotaReady);
+  let firstFailure: Error | undefined;
+  /** A backend's safeguards declined this turn (acp.ts `safeguardRefusal`): the one that answers instead says so. */
+  let refused: string | undefined;
+  const noteRefused = (e: unknown) => { if (isAgentRunError(e) && e.kind === "refused") refused = e.message; };
+  let firstReplacement: AgentProfile | undefined;
+  if (prep.profile.transport !== "acp" && !avoidPrimary && !queueUnavailableReason(app, queueProfileOf(app, prep.profile))) {
+    // CLI agents and Doubao: no live process, but their own sessions (files / the Doubao session) can be resumed.
+    try {
+      checkAccount(prep);
+      if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
+      noteCommands(prep.profile);
+      const run = async (resume: boolean) => {
+        beginPrompt();
+        rememberTurn(!resume);
+        return runBackend(
+          app,
+          prep.profile,
+          {
+            cwd: prep.cwd,
+            runId: ctx.run.id,
+            hostSlot,
+            userId, guest: guestTurn,
+            capabilities: prep.capabilities,
+            strictSelection: memberOrder ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
+            system: prep.system,
+            parts: prep.parts,
+            scene: prep.scene,
+            ...turnMessage(prep, !resume),
+            workspace: prep.workspace, ownSandbox: prep.isolation.box, allowWrites: prep.allowWrites, doubaoPermission: prep.doubaoPermission,
+            modes: prep.modes,
+            fullAccess: prep.fullAccess, backendFull: prep.backendFull, acpWritable: prep.acpWritable,
+            signal: ctx.signal,
+            mcp: prep.mcp,
+            extraMcp: prep.extraMcp,
+            persistSession: true,
+            callerRebuildsOnResumeFailure: true,
+            resumeSessionId: resume ? mine!.session! : undefined,
+          },
+          emit,
+        );
+      };
+      let r;
+      let mode: TurnResult["mode"] = canResume ? "resumed" : "fresh";
+      try {
+        r = await run(canResume);
+      } catch (e) {
+        if (prompted || !canResume || (member && isRetryableAgentError(e)) || (isAgentRunError(e) && e.kind === "queue") || e instanceof SandboxStartError || (e as Error).message === "CANCELLED") throw e;
+        emit({ type: "status", text: "无法继续之前的 Agent 会话，改为新会话" });
+        r = await run(false);
+        mode = "fresh";
+      }
+      if (r.model) recordRunAI(app, ctx.run.id, { ...prep.profile, model: r.model }, true);
+      save(r.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, prep, r.model);
+      retireReplaced(r.sessionId);
+      return { text: replyOf(r), agent: r.agent, profileId: prep.profile.id, mode };
+    } catch (e) {
+      if (prompted || ctx.signal?.aborted) throw e;
+      if (await stoppedMeanwhile(e, ctx.signal)) throw e;
+      noteRefused(e);
+      if (canSwitchAccount(prep.profile) && (noteQuota(app, prep.profile, e, emit) || e instanceof MemberOwnerQuotaChanged)) {
+        firstReplacement = await memberRetry(prep.profile);
+      } else if (isAgentRunError(e) && e.kind === "queue") noteBreakdown(app, prep.profile, e, emit);
+      // It could not start, broke down (crash, dropped connection) or is busy: the next backend takes
+      // the turn as it would after an ACP backend, told what this attempt already wrote.
+      else if (isRetryableAgentError(e) || isBackendDown(e)) noteBreakdown(app, prep.profile, e, emit);
+      else if (!(e instanceof SandboxStartError)) throw e;
+      firstFailure = e instanceof Error ? e : new Error(String(e));
+    } finally {
+      revokeToolToken(prep.token);
+    }
+  }
+
+  // ACP: reuse the live process when it is the same agent in the same place.
+  // Provider queue/rate-limit failures fall through the configured fallback chain once.
+  if (firstReplacement) chain.splice(1, 0, firstReplacement);
+  let orderBy: OrderSource = chosen ? chosen.by : "static";
+  let orderReason = chosen?.reason ?? "";
+  let ordered = !!chosen || !!memberOrder;
+  /** Not ranked by the chooser this turn: the first time it moves on, the decision model ranks what is left (fallbackOrder). */
+  const reorder = async (from: number, why: string) => {
+    if (ordered || chain.length - from < 2) return;
+    ordered = true;
+    const r = await fallbackOrder(app, { scope, scene: "conversation", who: label, from: chain[0], why, options: chain.slice(from), userId: member ? userId : undefined, signal: ctx.signal });
+    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order, app, userId, !ctx.run.input.protectedCommandWrite) : r.order));
+    orderBy = r.by;
+    orderReason = r.reason;
+  };
+  let mode: TurnResult["mode"] = "fresh";
+  let curPrep = prep;
+  let answer: string | null = null;
+  const usable = (i: number): boolean => {
+    if (queueUnavailableReason(app, queueProfileOf(app, chain[i]))) return false;
+    if (pressureRank(app, chain[i]) === 2 && chain.slice(i + 1).some((p, k) => !skip(p) && pressureRank(app, p) < 2 && usable(i + 1 + k))) return false;
+    return avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
+      : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p));
+  };
+  const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
+  /** Why the previous backend was left, and what it already wrote (for the one taking over). */
+  if (firstFailure && !hasNext(0)) {
+    if (scope?.strict && !ctx.signal.aborted && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
+    throw firstFailure;
+  }
+  let left = firstFailure ? `${prep.profile.name ?? prep.profile.id} 出错（${firstFailure.message.slice(0, 120)}）` : (avoidPrimary ? quotaWhy : "") ?? "";
+  let carry = firstFailure && writeCount() ? (await import("../run/retry.ts")).partialAttemptNote(app, ctx.run.id, 0, firstFailure, aiLabel({ profile: prep.profile.id, model: prep.profile.model })) : "";
+  let writesBefore = 0;
+  let quietBefore = false;
+  for (let step = firstFailure || avoidPrimary ? 1 : 0; step < chain.length; step++) {
+    if (!usable(step)) continue;
+    writesBefore = writeCount();
+    quietBefore = quietSet(app, ctx.run.id);
+    if (step > 0) {
+      const candidate = chain[step];
+      release(threadId);
+      revokeToolToken(curPrep.token);
+      curPrep = prepareRun(app, { actor, scene, browser, spaceId: space, runId: ctx.run.id, profile: member ? candidate : undefined, profileId: candidate.id, userId, lark, model: candidate.model, effort: candidate.effort, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
+      // The fallback runs with this member's own account of it when they have one (prepareRun chose it).
+      const used = curPrep.profile;
+      limitFor.profile = used;
+      recordRunAI(app, ctx.run.id, curPrep.profile, true);
+      emit({ type: "status", text: `${left || "默认后端不可用"}，改用 ${used.name ?? used.id}${used.model ? ` · ${used.model}` : ""} 重试（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, used), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to: aiLabel({ profile: used.id, model: used.model, effort: used.effort }), why: left || "默认后端不可用", orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}) } });
+    }
+    let networkAttempt: Awaited<ReturnType<typeof beginNetworkAttempt>> | undefined;
+    let networkStopped: Promise<void> | undefined;
+    try {
+      const used = curPrep.profile;
+      noteCommands(used);
+      const strictSelection = memberOrder ? { model: !!used.model, effort: !!used.effort } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
+      checkAccount(curPrep);
+      if (curPrep.isolation.note) emit({ type: "status", text: curPrep.isolation.note });
+      if (used.transport !== "acp") {
+        beginPrompt();
+        rememberTurn(true, curPrep);
+        const r = await runBackend(
+          app,
+          used,
+          {
+            cwd: curPrep.cwd,
+            runId: ctx.run.id,
+            hostSlot,
+            userId, guest: guestTurn,
+            capabilities: curPrep.capabilities,
+            strictSelection,
+            system: curPrep.system,
+            parts: curPrep.parts,
+            scene: curPrep.scene,
+            ...turnMessage(curPrep, true, carry),
+            workspace: curPrep.workspace, ownSandbox: curPrep.isolation.box, allowWrites: curPrep.allowWrites, doubaoPermission: curPrep.doubaoPermission,
+            modes: curPrep.modes,
+            fullAccess: curPrep.fullAccess, backendFull: curPrep.backendFull, acpWritable: curPrep.acpWritable,
+            signal: ctx.signal,
+            mcp: curPrep.mcp,
+            persistSession: member,
+            extraMcp: curPrep.extraMcp,
+            queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
+            relay: answerRelay(() => answeringNow(ctx.run.id)),
+          },
+          emit,
+        );
+        if (r.model) recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);
+        answer = replyOf(r);
+        mode = "fresh";
+        if (member) {
+          save(r.sessionId, 1, curPrep, r.model);
+          retireReplaced(r.sessionId);
+        }
+        break;
+      }
+      networkAttempt = await beginNetworkAttempt(app, used, { signal: ctx.signal, runId: ctx.run.id, stop: () => { networkStopped = live.get(threadId)?.handle.stopped; release(threadId); } });
+      curPrep.profile = networkAttempt.profile;
+      const openSession = async (selected: typeof prep, signal: AbortSignal, resumeSessionId?: string): Promise<Live> => {
+        const { profile, cwd } = selected;
+        // The process outlives this turn: each request asks which turn it is on (a wake-up later is no answer).
+        const turn = { runId: ctx.run.id };
+        try {
+          const handle = await openAcp(profile, {
+            app, cwd, signal, resumeSessionId, env: networkEnvironment(app, profile), strictSelection,
+            host: { runId: ctx.run.id, slot: hostSlot },
+            cleanup: await sessionCleanup(app, profile, { cwd, runId: ctx.run.id, persistSession: true }, emit),
+            mcp: selected.mcp, extraMcp: selected.extraMcp, workspace: selected.workspace, ownSandbox: selected.isolation.box,
+            allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
+            acpWritable: selected.acpWritable, system: selected.system, queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
+            relay: answerRelay(() => answeringNow(turn.runId)),
+          }, emit);
+          const session = { threadId, person, key: liveKey(selected), handle, token: selected.token, lastUsed: Date.now(), busy: true, turn };
+          live.set(threadId, session);
+          return session;
+        } catch (e) {
+          revokeToolToken(selected.token);
+          throw e;
+        }
+      };
+      let l = step === 0 ? live.get(threadId) : undefined;
+      if (l && (curPrep.isolation.box || accountOf(used) || !person || l.person !== person || l.key !== liveKey(curPrep) || !l.handle.alive() || tooLong)) {
+        release(threadId);
+        l = undefined;
+      }
+      if (l) {
+        retargetToolToken(l.token, ctx.run.id, curPrep.token);
+        revokeToolToken(curPrep.token);
+        mode = "live";
+        emit({ type: "status", text: `继续会话中的 ${l.handle.agent}` });
+      } else {
+        l = await openSession(curPrep, networkAttempt.signal, step === 0 && canResume ? mine!.session! : undefined);
+        mode = l.handle.resumed ? "resumed" : "fresh";
+      }
+      l.busy = true;
+      l.turn.runId = ctx.run.id;
+      l.handle.retargetHost?.(ctx.run.id, hostSlot);
+      let done = false;
+      try {
+        // A live or resumed session already has the instructions.
+        const turn = turnMessage(curPrep, mode === "fresh", carry);
+        const promptText = sessionPrompt(mode === "live" ? { resumed: true } : l.handle, { ...curPrep, ...turn }, turn.prompt, emit);
+        let r;
+        try {
+          beginPrompt();
+          rememberTurn(mode === "fresh", curPrep);
+          r = await l.handle.prompt(promptText, emit, networkAttempt.signal);
+        } catch (e) {
+          if (prompted || (e as Error).message === "CANCELLED") throw e;
+          // Done already (stay_quiet): the outer catch ends the turn, nothing is asked again.
+          if (quietAfterAll(app, ctx.run.id, quietBefore, e)) {
+            release(threadId);
+            throw e;
+          }
+          // Provider queue/rate limit, or the backend went silent past the watchdog: drop the live
+          // session and let the outer chain try a fallback (another wait on the same one helps nobody).
+          if (isRetryableAgentError(e) || (isBackendDown(e) && /没有任何活动|长时间没有活动/.test((e as Error).message) && hasNext(step))) {
+            release(threadId);
+            throw e;
+          }
+          if (mode === "fresh") throw e;
+          // The kept session broke (process died, context lost): start over once from the summary.
+          release(threadId);
+          emit({ type: "status", text: `之前的 Agent 会话不可用（${(e as Error).message.slice(0, 80)}），改为新会话` });
+          const renewed = member ? await memberRetry(used) : undefined;
+          curPrep = prepareRun(app, { actor, scene, browser, spaceId: space, runId: ctx.run.id, profile: renewed, profileId: used.id, userId, lark, model: t.settings.model ?? used.model ?? undefined, effort: t.settings.effort ?? used.effort ?? undefined, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
+          curPrep.profile = networkProfile(app, curPrep.profile);
+          limitFor.profile = curPrep.profile;
+          checkAccount(curPrep);
+          l = await openSession(curPrep, networkAttempt.signal);
+          mode = "fresh";
+          const turn = turnMessage(curPrep, true);
+          rememberTurn(true, curPrep);
+          r = await l.handle.prompt(sessionPrompt(l.handle, { ...curPrep, ...turn }, turn.prompt, emit), emit, networkAttempt.signal);
+        }
+        if (r.model) recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);
+        credentialSucceeded(app, curPrep.profile);
+        save(l.handle.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, curPrep, r.model);
+        retireReplaced(l.handle.sessionId);
+        answer = replyOf(r);
+        done = true;
+        afterTurn(app, curPrep.profile);
+        clearDown(app, curPrep.profile, r.model ?? curPrep.profile.model);
+        if (step > 0) {
+          const used = curPrep.profile;
+          // Not pinned by the owner: the next turns continue on the backend that answered.
+          if (!pinned) saveAuto({ profile: used.id, model: used.model ?? undefined, effort: used.effort ?? undefined });
+        }
+        break;
+      } catch (e) {
+        if ((e as Error).message !== "CANCELLED" && !isRetryableAgentError(e)) release(threadId);
+        if (isRetryableAgentError(e)) release(threadId);
+        throw e;
+      } finally {
+        const cur = live.get(threadId);
+        if (cur) {
+          cur.busy = false;
+          if (curPrep.isolation.box || accountOf(curPrep.profile)) release(threadId);
+          else if (done) keepAlive(app, cur);
+        }
+      }
+    } catch (e) {
+      // Only the network stopping it closes the session: the attempt's signal also carries the run's own
+      // stop (/stop, a takeover, switch_run_ai), which keeps the warm process for the next turn.
+      if (networkAttempt?.signal.aborted && !ctx.signal?.aborted) {
+        networkStopped ??= live.get(threadId)?.handle.stopped;
+        release(threadId);
+      }
+      await networkStopped;
+      e = networkAttempt?.error(e) ?? e;
+      // A shell write may have happened without an omem tool event or receipt.
+      if (prompted) throw e;
+      // It ended the turn with stay_quiet and only closing the turn failed: nothing to post, nothing to redo.
+      if (quietAfterAll(app, ctx.run.id, quietBefore, e)) {
+        emit({ type: "status", text: `这一轮已经用 stay_quiet 结束，后端收尾时出错（${(e as Error).message.slice(0, 120)}），按已完成处理` });
+        answer = "";
+        break;
+      }
+      if (await stoppedMeanwhile(e, ctx.signal)) throw e;
+      const used = curPrep.profile;
+      noteRefused(e);
+      const spent = noteQuota(app, used, e, emit);
+      if ((spent || e instanceof MemberOwnerQuotaChanged) && canSwitchAccount(used)) {
+        revokeToolToken(curPrep.token);
+        const next = await memberRetry(used);
+        chain.splice(step + 1, 0, next);
+        left = "本人额度紧张";
+        continue;
+      }
+      const busy = isRetryableAgentError(e);
+      // The backend broke down (crash, dropped connection, silent past the watchdog, the upstream stream
+      // cut off): another one takes over, told what this attempt already wrote, and this one (or its
+      // model) waits a while (capacity.ts noteFailure).
+      const down = !busy && isBackendDown(e);
+      noteBreakdown(app, used, e, emit);
+      if ((e as Error).message === "CANCELLED" || ctx.signal?.aborted || !(busy || down || e instanceof SandboxStartError)) throw e;
+      if (!hasNext(step)) {
+        if (scope?.strict && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
+        throw e;
+      }
+      const why = (e as Error).message.slice(0, 120);
+      left = busy ? `${used.name ?? used.id} 不可用（${why}）` : `${used.name ?? used.id} 出错（${why}）`;
+      carry = writeCount() > writesBefore ? (await import("../run/retry.ts")).partialAttemptNote(app, ctx.run.id, writesBefore, e, aiLabel({ profile: used.id, model: used.model })) : "";
+      emit({ type: "status", text: why });
+      await reorder(step + 1, (e as Error).message);
+    } finally { networkAttempt?.close(); }
+  }
+  // The live session keeps curPrep's token (retargeted on reuse); non-live paths revoked theirs.
+  if (answer === null) {
+    revokeToolToken(curPrep.token);
+    release(threadId);
+    throw new ModelUnavailableError(app, chain);
+  }
+  if (!live.get(threadId)) revokeToolToken(curPrep.token);
+  const answeredBy = curPrep.profile.name ?? curPrep.profile.id;
+  // A guest is not told about the owner's backends.
+  return { text: answer, agent: answeredBy, profileId: curPrep.profile.id, mode, ...(refused && !guestTurn ? { refused: `${refused}，这次改由 ${answeredBy} 回答` } : {}) };
+}

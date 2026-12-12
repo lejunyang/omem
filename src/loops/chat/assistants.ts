@@ -3,7 +3,7 @@ import { saveConfig } from "../../core/config.ts";
 import { one } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { findAgentSpec } from "../../agents/specs.ts";
+import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
 /**
  * Assistants (docs/v2/mesh.md §7): each is someone's — the owner's main assistant (the main bot), and

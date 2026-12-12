@@ -1,6 +1,6 @@
 import { def } from "./registry.ts";
 import { z } from "zod";
-import { addRunEvent } from "../../agents/runs.ts";
+import { addRunEvent } from "../agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { createHash } from "node:crypto";
 import { OWNER } from "../../core/users.ts";
@@ -55,7 +55,7 @@ export function registerImageTools() {
       const png = qrPng(qr.modules, { scale: Math.max(8, Math.ceil(340 / (qr.size + 8))) });
       const bytes = Buffer.byteLength(a.text, "utf8");
       const { createHash } = await import("node:crypto");
-      const { attachBytes } = await import("../../agents/artifacts.ts");
+      const { attachBytes } = await import("../agent/run/artifacts.ts");
       const art = await attachBytes(ctx.app, ctx.runId, png, `qr-${createHash("sha256").update(a.text).digest("hex").slice(0, 10)}.png`, {
         source: "agent", by: ctx.userId ?? OWNER, caption: a.caption || `二维码：${a.text.length > 80 ? `${a.text.slice(0, 80)}…` : a.text}`,
       });

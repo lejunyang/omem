@@ -5,11 +5,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, it } from "vitest";
 import { boot } from "../../src/main.ts";
 import { testApp, testHome } from "../helpers.ts";
-import { listRoleStates, roleTools } from "../../src/agents/builtin-roles.ts";
-import { loadRole } from "../../src/agents/runner.ts";
-import { answerAsk, createAsk, getAsk } from "../../src/agents/asks.ts";
-import { createRun, stopWorker, waitForRun } from "../../src/agents/runs.ts";
-import { listAgentSpecs, readAgentSpec, readRaw, findAgentSpec, saveAgentSpec, deleteAgentSpec, saveRaw } from "../../src/agents/specs.ts";
+import { listRoleStates, roleTools } from "../../src/kernel/agent/prompt/builtin-roles.ts";
+import { loadRole } from "../../src/kernel/agent/run/runner.ts";
+import { answerAsk, createAsk, getAsk } from "../../src/kernel/asks/asks.ts";
+import { createRun, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
+import { listAgentSpecs, readAgentSpec, readRaw, findAgentSpec, saveAgentSpec, deleteAgentSpec, saveRaw } from "../../src/kernel/agent/prompt/specs.ts";
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS } from "../../src/agents/tool-help.ts";
 import { toolList } from "../../src/agents/tools.ts";
 import { REVIEW_TOOLS } from "../../src/loops/coding/review/review.ts";

@@ -6,9 +6,9 @@ import { HttpError, json, now, truncate, webLink } from "../../core/util.ts";
 import { notify } from "../../core/notify.ts";
 import { canWrite, OWNER, personalSpaceId } from "../../core/users.ts";
 import { toolAllowed } from "../../auth/tools.ts";
-import { chatName } from "../../agents/run-scope.ts";
-import { getRun, createRun, registerHandler, runsInLane, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
-import { cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk } from "../../agents/asks.ts";
+import { chatName } from "../../kernel/agent/run/run-scope.ts";
+import { getRun, createRun, registerHandler, runsInLane, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
+import { cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk } from "../../kernel/asks/asks.ts";
 import { itemAccess } from "../../context/items/access.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";
@@ -402,7 +402,7 @@ ${focus.facts.map(fact => fact.unlinked ? "本人的其他会话有新消息" : 
     activeCheck(app, getRun(app, r.id), itemId);
     const reading = ["omem_help", "search", "read_source", "read_item", "read_run", "read_conversation", "list_skills", "read_skill", "lark_read", "lark_doc_fetch", "read_flow_object", "stage_report", "stage_reopen", "submit_flow_reconcile"];
     const { toolList } = await import("../../agents/tools.ts");
-    const { runRole } = await import("../../agents/runner.ts");
+    const { runRole } = await import("../../kernel/agent/run/runner.ts");
     await runRole(app, { role: "flow-reconcile", stageKey: "flow/reconcile", runId: r.id, userId: item.userId, spaceId: item.spaceId, spaces: itemFlowSpaces(app, item), alsoRead: [...new Set([...chats.spaces, ...await materialSpaces(app, itemId, item.userId), ...focus?.facts.flatMap(fact => fact.space ? [fact.space] : []) ?? []])],
       task, signal: ctx.signal, fullAccess: false, denyTools: toolList().filter(t => !reading.includes(t.name)).map(t => t.name),
       addTools: ["read_flow_object", "submit_flow_reconcile"], requiredTools: ["submit_flow_reconcile"], onEvent: e => ctx.event(e.type, e) });

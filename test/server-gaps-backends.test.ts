@@ -2,8 +2,8 @@ import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { allProfiles } from "../src/core/config.ts";
-import { declarePluginBackends, registerPluginBackends } from "../src/agents/catalog.ts";
-import { saveAgentSpec } from "../src/agents/specs.ts";
+import { declarePluginBackends, registerPluginBackends } from "../src/kernel/agent/backends/catalog.ts";
+import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { startServer } from "../src/app/http/server.ts";
 
 const cleanup: (() => Promise<unknown> | void)[]=[];

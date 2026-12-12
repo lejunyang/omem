@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { getRun } from "../../agents/runs.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { listTasks, taskLabel, type CodeTask } from "../coding/tasks/code-tasks.ts";
 import type { CodeNote } from "../coding/code-steer.ts";
 import type { CodeWorkDetail } from "../coding/tasks/code-works.ts";

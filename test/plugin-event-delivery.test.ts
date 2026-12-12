@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { all, one, run, tx } from "../src/core/db.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { recordPrior, settleRereview } from "../src/loops/coding/review/rereview.ts";
 import { setFindingDecision } from "../src/loops/coding/review/review-fix.ts";
 import { deliverPluginEvents } from "../src/plugins/event-delivery.ts";

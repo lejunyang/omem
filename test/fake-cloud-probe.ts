@@ -1,4 +1,4 @@
-import { probeReceipt } from "../src/agents/cloud-probe.ts";
+import { probeReceipt } from "../src/kernel/agent/backends/cloud-probe.ts";
 import type { App } from "../src/core/app.ts";
 
 export function fakeCloudReceipt(app: App, nonce: string, mode: "url" | "header") {

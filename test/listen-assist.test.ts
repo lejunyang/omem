@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getRun, listRuns } from "../src/agents/runs.ts";
+import { getRun, listRuns } from "../src/kernel/agent/run/runs.ts";
 import { mayStayQuiet } from "../src/loops/chat/quiet.ts";
 import { run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";

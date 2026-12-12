@@ -2,10 +2,10 @@ import type { App } from "../../../core/app.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import type { PeerReviewer } from "../code.ts";
 import { checkBrief, FINDING_FORMAT, reviewFor } from "./review.ts";
-import { loadRole } from "../../../agents/runner.ts";
-import { requireReviewModel } from "../../../agents/models.ts";
-import { createRun, getRun, setRunOutput } from "../../../agents/runs.ts";
-import { readAgentSpec } from "../../../agents/specs.ts";
+import { loadRole } from "../../../kernel/agent/run/runner.ts";
+import { requireReviewModel } from "../../../kernel/agent/backends/models.ts";
+import { createRun, getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
+import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { type Out, fence, roundOf, reviewContext, SPLIT_BRIEF, currentPoints } from "./context.ts";
 
 // ---- an outside Agent as the reviewer ------------------------------------------------------------

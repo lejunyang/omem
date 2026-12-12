@@ -7,11 +7,11 @@ import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { getAsk, registerAskHandler } from "../../agents/asks.ts";
-import { getRun, registerHandler } from "../../agents/runs.ts";
-import type { Execution } from "../../agents/execution.ts";
+import { getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
+import { getRun, registerHandler } from "../../kernel/agent/run/runs.ts";
+import type { Execution } from "../../kernel/agent/execution.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
-import { findAgentSpec, readSkill, skillUsable } from "../../agents/specs.ts";
+import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { getItem, isClosed } from "../../context/items/store.ts";
 import { hasRunner, runnerApproved, flowAppliesTo, readFlow, saveFlow } from "./definitions.ts";
 import { pollObjects } from "./plugins/objects.ts";
@@ -304,7 +304,7 @@ async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[
       : { state: "blocked", note: "这一段的运行结束了，没有交代结果：没有提交方案", waitingOn: "owner" }, { actor: "tech-designer", runId: ctx.run.id, userId: item.userId });
     return result;
   }
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const name = String(input.agent ?? "assistant");
   const role = (roleNames as readonly string[]).includes(name) ? name as RoleName : "assistant";
   const spec = (roleNames as readonly string[]).includes(name) ? undefined : findAgentSpec(ctx.app, name);

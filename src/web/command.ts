@@ -2,10 +2,10 @@ import type { App } from "../core/app.ts";
 import { withinTx, run } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { can } from "../auth/permissions.ts";
-import { createRun } from "../agents/runs.ts";
+import { createRun } from "../kernel/agent/run/runs.ts";
 import { queueAgentRound, type AgentWork } from "../context/work/agent-work.ts";
 import { startLongTask } from "../loops/supervise/long-tasks.ts";
-import { getThread, type Thread } from "../agents/threads.ts";
+import { getThread, type Thread } from "../kernel/agent/session/threads.ts";
 
 /** A direct command starts the specialist while the existing supervisor owns follow-up and delivery. */
 export function startResearchLongTask(app: App, thread: Thread, userId: string, question: string) {

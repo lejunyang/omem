@@ -1,15 +1,15 @@
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { receive } from "../src/agents/inbox.ts";
+import { receive } from "../src/kernel/agent/session/inbox.ts";
 import { runCommand } from "../src/loops/chat/commands.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { addMessage, createThread, getThread } from "../src/agents/threads.ts";
+import { addMessage, createThread, getThread } from "../src/kernel/agent/session/threads.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { one } from "../src/core/db.ts";
 import { expandTools } from "../src/agents/tool-help.ts";
-import { peerToolNames } from "../src/agents/peer-agent.ts";
+import { peerToolNames } from "../src/kernel/agent/host/peer-agent.ts";
 import { getLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 

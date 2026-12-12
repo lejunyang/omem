@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { routeCredentialCall, type CredentialCallFacts, type Route } from "../src/agents/credential-route.ts";
+import { routeCredentialCall, type CredentialCallFacts, type Route } from "../src/kernel/agent/credentials/credential-route.ts";
 
 const base: CredentialCallFacts = {
   caller: "member",

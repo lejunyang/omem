@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { can } from "../auth/permissions.ts";
 import { changeGrant, grantCandidates } from "./grants.ts";
-import { ask } from "../agents/jobs.ts";
+import { ask } from "../kernel/agent/jobs.ts";
 import type { App } from "../core/app.ts";
 import { desktopControl } from "../core/tools.ts";
 import { OWNER } from "../core/users.ts";

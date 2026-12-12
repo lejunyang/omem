@@ -6,7 +6,7 @@ import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { currentBot } from "../core/bot-context.ts";
 import type { SentPurpose } from "./lark-feedback.ts";
 import { larkCardMarkdown } from "./lark-markdown.ts";
-import type { Tone } from "../agents/ui-blocks.ts";
+import type { Tone } from "../kernel/asks/ui-blocks.ts";
 
 /**
  * Everything the Feishu bot can say: plain or Markdown text, replies (in a

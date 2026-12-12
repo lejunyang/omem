@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hostMatches } from "../agents/operation-policy.ts";
+import { hostMatches } from "../kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { guardEnabled, injectionScore } from "../context/sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
@@ -8,7 +8,7 @@ import { issueUploadFiles, type UploadFileRef } from "./browser-files.ts";
 import { actuatorStep } from "./browser-steps.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "./browser-steps.ts";
 import { replayArguments, replayInputs } from "./browser-replay.ts";
-import { readSkill, readSkillFile, skillsOutsideScope, skillUsable } from "../agents/specs.ts";
+import { readSkill, readSkillFile, skillsOutsideScope, skillUsable } from "../kernel/agent/prompt/specs.ts";
 import { loadSkillGroups, skillEnabled } from "../context/skills/skill-groups.ts";
 import { HttpError } from "../core/util.ts";
 import { toolCommand } from "../core/tools.ts";

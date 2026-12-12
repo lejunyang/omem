@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import "../src/agents/jobs.ts";
+import "../src/kernel/agent/jobs.ts";
 import { discardCodeRun, worktreesOf } from "../src/loops/coding/code.ts";
 import { fileAt, workPatches, WORKTREE } from "../src/loops/coding/tasks/code-tasks.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
@@ -103,7 +103,7 @@ describe("coding an outside Agent on another device does itself", () => {
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "run", command: "shot" })).text).toMatch(/收下 1 个产物：shot\.txt/);
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "attach", path: "lines.test.ts", caption: "新加的测试" })).text).toMatch(/收下 1 个产物：lines\.test\.ts/);
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "attach", path: "../outside.ts" })).text).toMatch(/找不到/);
-    const { listArtifacts } = await import("../src/agents/artifacts.ts");
+    const { listArtifacts } = await import("../src/kernel/agent/run/artifacts.ts");
     expect((await listArtifacts(app, runId)).map((a) => [a.name, a.source, a.caption])).toEqual([["shot.txt", "command", "命令 node -e \"require('fs').writeFileSync(require('path').join(process.env.OMEM_ARTIFACTS, 'shot.txt'), 'list')\""], ["lines.test.ts", "agent", "新加的测试"]]);
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "git", git: "commit", message: "只退未发货的行" })).text).toMatch(/已提交/);
     // Everything committed: the change is between two commits.

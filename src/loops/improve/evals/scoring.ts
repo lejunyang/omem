@@ -1,9 +1,9 @@
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { truncate } from "../../../core/util.ts";
-import { jsonIn } from "../../../agents/oneshot.ts";
+import { jsonIn } from "../../../kernel/agent/backends/oneshot.ts";
 import { combine, judgeCall, type ArmCheck } from "../replay.ts";
-import type { RunContext } from "../../../agents/runs.ts";
+import type { RunContext } from "../../../kernel/agent/run/runs.ts";
 import type { PairCost, EvalUsage } from "./pairing.ts";
 import type { EvalCase, RubricPoint } from "./cases.ts";
 import type { EvalTurn } from "./turns.ts";

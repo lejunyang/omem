@@ -4,10 +4,10 @@ import { one, run } from "../../../core/db.ts";
 import { ACCOUNT_USE_LABEL, assistOn, ownerAssist, ownerSaysOff, selfAssist, setAssist, todayAtFor } from "../../../core/member-assist.ts";
 import { findUser, larkOpenIdOf, listUsers, OWNER } from "../../../core/users.ts";
 import { now, zoneMidnight, zonedParts } from "../../../core/util.ts";
-import { MY_AI_ACCOUNTS, accountEntries, loggedIn, type MemberAccountUse } from "../../../agents/accounts.ts";
+import { MY_AI_ACCOUNTS, accountEntries, loggedIn, type MemberAccountUse } from "../../../kernel/agent/accounts/accounts.ts";
 import { doubaoTokenSource } from "../../../agents/doubao-auth.ts";
-import { routineUseProblem } from "../../../agents/member-run-ai.ts";
-import { sandboxSupport } from "../../../agents/sandbox.ts";
+import { routineUseProblem } from "../../../kernel/agent/accounts/member-run-ai.ts";
+import { sandboxSupport } from "../../../kernel/agent/sandbox/sandbox.ts";
 
 /**
  * The routine work on a member's own lines (docs/v2/team-work.md 第 1 节): the daily look at where a line

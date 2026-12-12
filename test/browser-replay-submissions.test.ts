@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { readSkillFile } from "../src/agents/specs.ts";
+import { readSkillFile } from "../src/kernel/agent/prompt/specs.ts";
 import { BROWSER_STEPS_FILE, type BrowserSteps } from "../src/remote/browser-steps.ts";
 import { importRecording, importSchema, type RecordingImport } from "../src/remote/import.ts";
 import { readRecording, verifySkillBrowserSteps } from "../src/remote/recordings.ts";

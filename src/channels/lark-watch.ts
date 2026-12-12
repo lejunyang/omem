@@ -4,7 +4,7 @@ import { all, one, run } from "../core/db.ts";
 import { messageSourceSpaces } from "../core/capture-space.ts";
 import { archivedMessageSpaces, watchSourceSpaces } from "../core/message-origins.ts";
 import { now } from "../core/util.ts";
-import { receive } from "../agents/inbox.ts";
+import { receive } from "../kernel/agent/session/inbox.ts";
 import { rulesNaming } from "../loops/rules/store.ts";
 import { ownerContextParts } from "../loops/chat/owner-now.ts";
 import { chatListened, contextOfConversation, contextsOfChat, expireContexts, LISTEN_CHANNEL, listContexts, type ListenContext } from "./listen.ts";
@@ -12,7 +12,7 @@ import { briefText, lessonsText } from "./watch-trial.ts";
 import { followProblemMessages, problemsText } from "./listen-problems.ts";
 import { HANDLERS, noteYield } from "../core/handling.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../core/users.ts";
-import { queuedInLane } from "../agents/runs.ts";
+import { queuedInLane } from "../kernel/agent/run/runs.ts";
 import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "./listen-member.ts";
 import { needsTriage, queueTriage } from "./listen-triage.ts";
 
@@ -262,7 +262,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   const batchChats = [...new Set(batch.map((m) => m.meta.chatId).filter((x): x is string => typeof x === "string"))];
   const problems = problemsText(app, ctx.id, batchChats.length ? batchChats : ctx.chats);
   if (!decisionReady(app)) return null;
-  const { findThread, threadMessages } = await import("../agents/threads.ts");
+  const { findThread, threadMessages } = await import("../kernel/agent/session/threads.ts");
   const t = findThread(app, conversationId);
   const history = threadMessages(app, conversationId, { limit: 80 });
   const inBatch = new Set(batch.map((m) => m.id).filter(Boolean));
@@ -373,9 +373,9 @@ export async function seedContext(app: App, c: ListenContext) {
     if (recent.length) routed += await routeWatchedMessages(app, chatId, name, recent.map((r) => ({ id: r.message_id, time: String(r.create_ms), sender: r.sender_name || "?", senderId: r.sender_id ?? undefined, text: r.content, topicId: r.thread_id ?? undefined })));
   }
   if (background.length) {
-    const { addMessage } = await import("../agents/threads.ts");
+    const { addMessage } = await import("../kernel/agent/session/threads.ts");
     addMessage(app, c.conversationId, "user", `（关注开始前各群最近的消息，只作背景，不用逐条处理）\n\n${background.join("\n\n")}`, null, { speaker: "关注开始前的消息", backlog: true, externalIds, sourceSpaces: [...sourceSpaces], needsSourceArchive });
-    const { maybeSummarize } = await import("../agents/sessions.ts");
+    const { maybeSummarize } = await import("../kernel/agent/session/sessions.ts");
     maybeSummarize(app, c.conversationId, 1);
   }
   return routed;

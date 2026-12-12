@@ -4,8 +4,8 @@ import type { App } from "../src/core/app.ts";
 /** What the fake reviewer hands in for a run's task (the `tasks` of review_reply_outcomes); every task it was given is kept. */
 let hand: (task: string) => unknown[] = () => [];
 const tasks: string[] = [];
-vi.mock("../src/agents/runner.ts", async (orig) => ({
-  ...(await orig<typeof import("../src/agents/runner.ts")>()),
+vi.mock("../src/kernel/agent/run/runner.ts", async (orig) => ({
+  ...(await orig<typeof import("../src/kernel/agent/run/runner.ts")>()),
   runRole: vi.fn(async (app: App, input: { role: string; runId: string; task: string }) => {
     tasks.push(input.task);
     const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
@@ -16,9 +16,9 @@ vi.mock("../src/agents/runner.ts", async (orig) => ({
   }),
 }));
 
-const { __testHandlers: handlers, getRun } = await import("../src/agents/runs.ts");
-const { createRun } = await import("../src/agents/runs.ts");
-const { addMessage, createThread } = await import("../src/agents/threads.ts");
+const { __testHandlers: handlers, getRun } = await import("../src/kernel/agent/run/runs.ts");
+const { createRun } = await import("../src/kernel/agent/run/runs.ts");
+const { addMessage, createThread } = await import("../src/kernel/agent/session/threads.ts");
 const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
 const { all, one, run } = await import("../src/core/db.ts");
 const { createUser } = await import("../src/core/users.ts");
@@ -26,9 +26,9 @@ const { ensureDefaultSchedules, listSchedules } = await import("../src/core/sche
 const { clearInsightsCache, insights } = await import("../src/loops/insights/insights.ts");
 const { replyOutcome, replyOutcomeText, reviseReply } = await import("../src/loops/chat/reply-outcomes.ts");
 const { batchOf, listReplyTasks, reviewTask, scheduleOutcomeReview, startSweepJob, sweepJudge, sweepStatus } = await import("../src/loops/improve/outcome-review.ts");
-const { runRole } = await import("../src/agents/runner.ts");
+const { runRole } = await import("../src/kernel/agent/run/runner.ts");
 const { agentProfileSchema } = await import("../src/core/config.ts");
-const { defineTaskType, listTaskTypes, resolveTaskType, updateTaskType } = await import("../src/agents/task-types.ts");
+const { defineTaskType, listTaskTypes, resolveTaskType, updateTaskType } = await import("../src/kernel/agent/run/task-types.ts");
 const { testApp } = await import("./helpers.ts");
 
 const apps: App[] = [];

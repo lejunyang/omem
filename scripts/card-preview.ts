@@ -25,12 +25,12 @@ import { basename, join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
-import { answerAsk, createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, createAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { askCard, viewCard } from "../src/channels/lark-asks.ts";
 import { designConfirmation } from "../src/loops/designs/work.ts";
 import { recordReview, type LeadResult } from "../src/loops/coding/review/review.ts";
 import { askConfirm, askDone, reviewDigest } from "../src/loops/coding/review/review-chain.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { changeLongTask, getLongTask, startLongTask } from "../src/loops/supervise/long-tasks.ts";
 import { patchSupervisorState, wakeSupervisor } from "../src/loops/supervise/supervisor.ts";
 import { ownerNotice, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
@@ -169,7 +169,7 @@ async function samples(): Promise<Record<string, Card>> {
     // 有人找你 (docs/v2/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
     {
       const { persistChatMessages } = await import("../src/channels/lark-messages.ts");
-      const { createRun } = await import("../src/agents/runs.ts");
+      const { createRun } = await import("../src/kernel/agent/run/runs.ts");
       const { notify } = await import("../src/core/notify.ts");
       const { notificationCard } = await import("../src/channels/item-notification.ts");
       const { answeredSpec, decideMentionReply, draftCard } = await import("../src/channels/mention-reply.ts");
@@ -245,7 +245,7 @@ async function samples(): Promise<Record<string, Card>> {
     // 今天 (src/items/today.ts): the morning card as the real code puts it together from a few lines and items.
     {
       const { upsertItem } = await import("../src/context/items/store.ts");
-      const { createRun } = await import("../src/agents/runs.ts");
+      const { createRun } = await import("../src/kernel/agent/run/runs.ts");
       const { submitLineState } = await import("../src/context/items/work/lines.ts");
       const { offerStep } = await import("../src/context/items/work/auto.ts");
       const { attachBrief, sendToday } = await import("../src/context/items/today.ts");
