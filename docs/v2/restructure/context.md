@@ -31,6 +31,7 @@
 | 排查与回复案例 | Wiki `cases/`、工作文件、`reply_samples`、演示经验文件并存；案例决策会更新，案例页走 Git。没有统一追加表 | `nearCases/casesText/playbookOf` 注入关注、分诊和处理；写作写案例页，`submit_playbook` 写工作文件，回复结果回扫更新样本 | Wiki/工作文件回到 `src:`；样本通过消息、运行和回复对象回查。`src/loops/intake/listen-cases.ts` 的 `nearCases`（80）、`playbookOf`（43）；`listen-coach.ts`；`src/loops/improve/outcome-review.ts`。编码的历史问题另查 review_findings，不应把两者合成一种表 |
 | 仓库经验 | `repo_lessons`，含模式、路径、状态、证据与命中统计；同文本/模式合并证据，编辑更新原行，不是纯追加 | 编码与评审任务带 `lessonsText`；`propose_repo_lesson`，空间设置编辑 | `lesson:<id>`，证据关联历次评审及根交办；自动采纳门槛和编码轮守卫。`src/loops/coding/code-lessons.ts` 的 `saveLesson`（49）、`proposeLesson`（89）、`lessonsText`（129）、`previousLessonMaterial`（147）、`checkLessons`（241） |
 | 指标 | `metrics/metric_points` 等；定义更新，读数按时间与维度记录；active/paused/proposed/dropped | `metric_read` 和焦点中的越界指标；`metric_define/metric_record`，管理接口和采集器写点 | 定义的依据、记录 note/runId 与查询材料；内置统计、外部/Agent 采集、门槛通知。`src/context/metrics/metrics.ts` 的 `defineMetric`（164）、`recordPoints`（332）、`readMetric`（529）、`collectDue`（738）；`src/loops/intake/tools/metrics.ts` |
+| 检索支撑（search 目录） | 全文索引、向量、ask_vectors 问法、日志和缓存；派生索引按对象重建/更新，日志追加后按期清理，不独立拥有事实正文 | `search/scan/find_symbol/recall` 取候选，不是自动注入全文；`add_asks` 写问法，材料/页面/记忆/需求的写入同步更新索引 | 命中回原材料/页面/记忆/需求；asks-writer、asks-backfill、FTS 重建和向量补齐维护。个人/空间通过用户与可读空间过滤，无独立全库知识层。`src/context/search/search.ts:17–30,67–80` 的 Hit/SearchOptions；`text-index.ts`、`asks.ts`；`src/main.ts:423–462` |
 
 ### 1.2 归属和晋升的实际边界
 
@@ -93,7 +94,7 @@
 | mocks | 站点、Mock 集、工作区、原始抓取内容 | Mock 集、提议与站点关系；assist 可把内容导入材料 | 已有 `src/loops/mocks/module.ts`；`assist.ts` 的 `importText`；工具和预览钩子随模块 |
 | learn | 材料、页面、记忆、学习目标和复习卡 | 卡、复习状态、目标 | `src/loops/learn/jobs/cards.ts` 的 `tutor/feedGoal/learningTick`；`roles/tutor.md` 的 create_card/learning_progress |
 | insights | 材料引用、口径、记忆用量、事项/线、流程、研究、运行、回复结果、指标 | 学习摘要通知等；洞察查询本身主要读统计，不能误报为写记忆 | `src/loops/insights/insights.ts:360,429,437,518`；`search-funnel.ts:15`；`learning-digest.ts` |
-| improve | 运行和会话、材料、页面、记忆、技能/档案、流程、事项、案例、仓库经验、口径查询记录 | 记忆、档案/技能提议、流程定义、仓库经验、回复结果、查数记录、提名、回放/评测记录和采纳效果 | `src/loops/improve/roles/coach.md/outcome-reviewer.md`；`replay.ts` 的 `applyEffects`；`evals/cases.ts`；`outcome-review.ts`；`behavior-changes.ts` |
+| improve | 运行和会话、材料、页面、记忆、技能/档案、流程、事项、案例、仓库经验、口径查询记录 | 记忆、档案/技能提议、流程定义、仓库经验、回复结果、查数记录、提名、回放/评测记录和采纳效果 | `src/loops/improve/roles/coach.md`、`roles/outcome-reviewer.md`；`replay.ts` 的 `applyEffects`；`evals/cases.ts`；`outcome-review.ts`；`behavior-changes.ts` |
 
 内核登记的后台角色按 **role-catalog 的分组** 再核对一次。角色所在目录与分组并不总一致，tutor 在 wiki 组，ai-policy-writer 在 improve 组。
 
@@ -130,6 +131,7 @@
 | 现有“开不开”的键/状态 | 默认与关掉后的实际效果 | 与种类开关的差距 |
 | --- | --- | --- |
 | `modules.disabled` | 默认 []；启动同步设计、Mock 的工具/角色/路由/任务/设置；重启生效 | 目前不覆盖其余 context 与环节。`kernel/modules/switch.ts:8`、`host.ts:94–103` |
+| `lark.enabled/guests.enabled/commands.enabled`、`lark.capture.mode`、`telegram.enabled/onebot.enabled` | 三个 enabled 默认 false，采集 mode=subscribed（可 off）；Telegram/OneBot 默认 false | 渠道、访客和采集入口的控制，不能让聊天材料、人物或事项随它们一起消失。`kernel/config/channels.ts:23,69,172,196,279,397`；第 5 期负责迁入渠道清单 |
 | `schedules.<id>.enabled`（表字段，不是 config.json 嵌套键） | DEFAULTS 见上；改行停止定时触发 | 工具、手动运行、事件触发和导航仍在。`kernel/runs/scheduler.ts:80–118,184–195` |
 | `archive.autoMove/members`、`archive.nightly` | true/true/60；nightly=0 停夜间归档预算 | 不关材料、整理、归属判断工具。`kernel/config/knowledge.ts:75–80` |
 | `wiki.coverage.nightly/perSpace`、`wiki.questions.nightly`、`wiki.corrections.sweep` | 3/2、20、15；零缩停对应批次 | 页面读写与变化触发仍在。`knowledge.ts:88–90` |
@@ -190,3 +192,401 @@
 | 规则可移植字段、依赖提醒 | `pack.ts:123–159` 的 portableRule/流程依赖核对；接收方仍要启用提供对象的插件 |
 | MCP 命令/URL 和密钥名 | `pack.ts:160–183`；值不带，命令仍经原信任门槛；档案 tools 目前打包时展开 |
 | 不含模块/context 开关、通用预设设置和后台计划 | packSchema 无这些字段；场景包是无代码插件，安装它不应默默改整个实例 |
+
+## 2. 契约草案
+
+### 2.1 声明放模块清单，暂未模块化的目录由组装层提供
+
+推荐让模块声明它提供哪些种类，一个模块可以提供多个种类。材料中的口径、页面中的人物卡、items 中的工作线都有共享存储；为每个种类强建一个模块会拆坏现有事务和引用关系。种类 ID 与模块 ID 分开，归属由登记它的提供方决定。
+
+第一波新增 `src/kernel/modules/context-types.ts`，给 `ModuleManifest` 增加 `context` 和 `consumers` 两个可选字段。暂未模块化的目录各放一个仅含声明的 `context.ts`，由 `src/app/context-list.ts` 组装为 coreContext/coreConsumers，调用内核的无依赖登记函数。目录变成模块后移入它的清单，删除组装层的那一项，不维护第二份内容。
+
+这复用了现有清单、moduleDef、onModuleSync、扩展点、roles、schedules、routes、config、pull。新字段只补“种类”和“读写关系”，不再注册一套工具、角色或定时任务。现有接口没有提供这两项，见 `src/kernel/modules/manifest.ts:20–75`；同步模式见 `sync.ts:17–42`。
+
+```ts
+// 草案；ID 为开放字符串，内核不列任何具体知识种类。
+type ContextId = string;
+type ContextScope = "personal" | "space" | "library";
+type Budget = { unit: "chars" | "items"; max: number; setting?: string };
+type Condition = {
+  when?: readonly (readonly string[])[]; // 行内 AND，行间 OR，沿用 !
+  tools?: readonly (readonly string[])[]; // 行内 OR，行间 AND
+  needs?: "local" | "tools";
+  predicate?: string; // 提供方绑定的现有条件，不在内核特判角色/用户
+};
+type Injection = {
+  id: string;
+  slot: "environment" | "task" | "cold" | "turn";
+  order: number;
+  condition?: Condition;
+  budgets?: readonly Budget[];
+  group?: string; // 有共享总预算的组合，如 focus；不改现有截断算法
+};
+type ContextDeclaration = {
+  id: ContextId;
+  label: string;
+  switchable: boolean; // 材料/检索支撑/执行审批等由组装层声明为 false
+  scopes: readonly ContextScope[]; // 支持的存储归属，不授予访问权限
+  storage: { tables?: readonly string[]; files?: readonly string[] };
+  read: { search: boolean; injections: readonly Injection[] };
+  write: { tools: readonly string[]; check?: string; review?: string };
+  origin: { refs: readonly string[]; reader: string };
+  version: readonly ("latest" | "append" | "git" | "supersede" | "timeline")[];
+  maintenance: readonly string[]; // consumer ID；不开另一份定时表
+  promotion: readonly { from: ContextScope; to: ContextScope }[];
+  requires?: readonly ContextId[]; // 真实的种类硬依赖，不能写可选输入
+};
+type ConsumerDeclaration = {
+  id: string;
+  roles: readonly string[];
+  runs: readonly string[];
+  reads: readonly { kind: ContextId; required: boolean }[];
+  writes: readonly { kind: ContextId; required: boolean }[];
+};
+// ModuleManifest 的新增可选字段
+type ContextContribution = {
+  context?: readonly ContextDeclaration[];
+  consumers?: readonly ConsumerDeclaration[];
+};
+```
+
+还有一项迁移兼容需要先补。现有模块角色必须以模块 ID 为前缀，运行种类也不能与 core runKinds 同名，模块 schedules 与 DEFAULTS 重名会报错。因此 tutor、wiki-write、memory-review 这类旧名字不能直接移进现有清单。依据：`src/kernel/agent/role-catalog.ts:127–147`、`src/kernel/runs/handlers.ts:25–39`、`src/kernel/runs/scheduler.ts:135–143`。
+
+建议清单另加一项仅用于接管旧登记的 `adopts?: { roles?: readonly string[]; runKinds?: readonly string[]; schedules?: readonly string[] }`。宿主验证这些名字确实来自既有核心目录表，且只有一个模块接管；新名字仍遵守原前缀规则。原名字、分组位置、upkeep 标记、运行类型和定时 ID 都保留，接管后原核心注册移除或由同一表重建，关闭时不允许落回核心处理者。它不允许模块覆盖别的模块，也不改数据库记录。
+
+七项分别落在 scopes、read、write、origin、version、maintenance、promotion，storage 补足“怎么存”。switchable 决定是否允许关闭，核心种类由组装层的声明置 false，内核不按 ID 特判。check/review/reader 是现有实现的定位名，供清单和守卫核对，宿主不按这些字符串动态调用函数。promotion 默认空数组：表示今天没有这条通路，第 4 期完成某个适配后才能加。
+
+read.search 表示是否参加当前统一检索，并非声明新搜索后端。材料、页面、记忆、需求各自仍写现有索引；人物事实、技能和档案不能因为“可读”就凭空进全文索引。支持的作用域照 1.2 填，人物共享事实暂填 space、通过引用限定，不把它伪装成有 space_id 的表。
+
+以页面与记忆为第二个使用者，校验字段足以覆盖不同版本策略。待决声明由内核提供，运行角色加载和检索支撑也标为核心服务；它们不能出现在可关闭种类列表。个人/空间/实例的访问、受益人、身份、付费人沿用第 3 期入口，种类契约不重新实现这些判断。依据：`src/kernel/identity/decisions.ts`、`src/kernel/asks/recipients.ts`、`src/kernel/config/setting-levels.ts`；`docs/v2/restructure/identity.md` 第 3、5 节。
+
+### 2.2 注入声明与实现分离
+
+声明决定“哪个槽、什么条件、预算是什么”，提供方保留旧的取数和文本格式。实现加载时绑定 renderer 和 predicate，清单只引用 ID。内核根据声明筛选并调用绑定，不静态引入 memory、wiki、items 或任一专项。绑定方案沿用 `src/loops/uidesign/module/hooks.ts:10–18`、`bound.ts`、`bind.ts`，统一在 `src/app/module-code.ts` 装载实现。
+
+```ts
+type InjectionInput = {
+  app: App;
+  runId: string | null;
+  beneficiary: string;
+  identity: string;
+  payer: string;
+  spaceId: string;
+  readable: readonly string[] | null;
+  writable: readonly string[] | null;
+  tools: ReadonlySet<string>;
+  scene: readonly string[];
+  task?: string;
+};
+type InjectionPort = {
+  matches?(input: InjectionInput): boolean;
+  render(input: InjectionInput): string | Promise<string>;
+};
+// 同步槽只能绑定同步实现；不能把 prepareRun 改为异步来省这一条约束。
+// 实际定义将 environment/cold 的同步端口与 task/turn 异步端口分开。
+// registerContextInjection(owner, id, port) 的 owner 是提供方 ID。
+```
+
+input 草案只列所有旧 renderer 共用的字段。focus、thread 去重、replay view、工作仓库等专有输入由原入口构造，传给它自己的绑定端口；不把 Thread/Item/Replay/渠道类型加进内核公共结构。三个人从运行归属读，不加任何缺省“主人”。声明登记表自身不依赖 App 实现，`App` 只作为端口的类型导入。
+
+| 旧段 → 声明 ID（草案） | 迁到哪里、保留什么 | 条件/预算声明 |
+| --- | --- | --- |
+| standingLessons / lessonsOfTask → `memory.lessons` | `context/memory/injection.ts`；原 SQL、顺序、引用改写、余量目录提示 | environment；conversation/task predicate；60/12/6 和 16/12/8 items；lessonFloor 仍读旧设置 |
+| passiveBlock → `memory.passive` | `context/memory/injection.ts`，每轮 seen 状态仍在 session/recall.ts | task/turn；answer、guest/replay、空消息条件不变；memory.passive.limit=5 和阈值不变 |
+| mounted / skillIndex / ownSkills → `skills.mounted/index/personal` | `context/skills/injection.ts`；目录选择、scope 和排除集不变 | environment；read_skill、board/shadow/replay 等谓词；目录不增加新截断 |
+| taskSkillHints / skillsForTurn → `skills.suggest` | 同上，task/turn 去重沿原入口 | limit=4 items、描述 120 chars；skillSuggestReady 条件不变 |
+| agents → `agents.index` | 档案实现仍在 prompt/specs.ts，后续再拆纯技能与档案读取 | environment；主助手、无 spec、有交办/请教工具；不改变目录文本 |
+| workStateBrief → `work.summary` | `context/work/injection.ts`；stamp 和工作页更新条件不变 | cold/turn；普通主人对话、无 item、workState.inject；briefChars=500 |
+| peopleChatsContext → `people.context` | `context/sources/` 内先提取注入部件；共享组合预算继续按原函数分配 | task/cold；reader 可见性、maxChats/maxPeople 不变；默认 2400，入口覆盖 1800/1500/1200 |
+| focusBlock → `items.focus` 组合 | 组合实现在 items 侧；阶段/指标/案例可选段由各提供方绑定；入口仍控制首次/hash/20 轮 | turn；focus 且 personalTurn；共享 1800 chars，子预算见 1.3 |
+| case/playbook/仓库经验 → `cases.near/playbook`、`repo.lessons` | 先留 intake/coding 所有者，清单指向绑定，不移动样本或经验表 | task/turn；原 context/角色限定、nearCases 6 items、playbook 各入口 chars、review.lessons.max=30 |
+| 材料片段/整理发现/需求 → 各种类 task ID | 由原入口构造 task 提供，保持行号、引用和标注 | 不重复拷贝一次 task；登记这些直接读取，旧任务正文不换序 |
+| SPACE.md/related/commands/routing/mesh/current time/common/role | 留内核的固定槽 | 不登记为可关知识；逐字兼容时也纳入输出对比 |
+| awareness / handoff / wake / sinceLastTurn / sceneGuide | 留会话与运行的控制文本；从知识取来的跟进摘要可按种类绑定 | 不能关案例或事项时删掉“你收到新消息”的运行控制语义 |
+
+预算第一波保持字符和条数的混合口径，不改成 token，不统一按比例切分。每个 provider 读取原设置，声明中的 setting 只是点名其路径；旧实现里的多个门槛与排序仍留原函数。关闭可选段后不主动把它的配额分给其他种类，先沿用各段原有上限和组合剩余额算法。
+
+when 注释和注入使用同一个 Condition 判定器。旧 `tools/needs/when` 先解析成 Condition，旧文本仍按原方法 LF/trim，不改小节正文。新增 `when: context:<id>` 作为可用种类条件，支持 !；它不加进输出 sceneWords，不改变全开时 scene 的字符串、会话 key 和 matched 小节。
+
+旧 when 的完整固定场景词为 chat、background、memory-write、awareness、situation、data。运行词以 `src/kernel/agent/run/run-kinds.ts:1–13` 的数组为准，包括 ask/agent/front、code/review/design、wiki-*、ingest/digest/archive、item-*/flow-*、rule-*、dream/memory-*/skill-*、replay*/eval*、work-state、supervise、peer-*、mention/guest/lark-* 等；模块运行词由全部清单加入校验集合。新 context 条件也校验全部已声明种类，包括关闭者，避免关闭后保存角色抛 UnknownScene。
+
+全开兼容验证必须同时比较 system 和 message。第一波不在生产跑两次取数或两次模型，仅在测试固定输入上保留一次旧基准文本，迁移后比对；生产继续只有一条注入链。
+
+| 验证 | 必须满足 |
+| --- | --- |
+| 现有预算与条件测试 | `test/kernel/agent/prompt-budget.test.ts`、`instructions.test.ts` 不改断言就过；所有原角色、chat/background、有/无工具、HTTP 入口继续覆盖 |
+| 字节对照新测试 | `test/kernel/agent/context-prompt-equivalence.test.ts` 固定时间、用户、空间、角色、消息和假向量返回；按 UTF-8 比较 system/message，不能 normalize 空白或只比长度 |
+| 状态分支 | 同一会话首轮/续轮/重建、经验超过阈值、有/无向量、guest/member/spec、board/shadow/replay、focus/无 focus、workState stamp 更新、能力变化的 sceneGuide，分别固定旧输出 |
+| 真实入口 | 假 ACP Agent 经现有 ACP+MCP 链记录文本，不跳过 prepare/session；`test/threads.test.ts`、`test/fake-acp-agent.ts` 继续使用 |
+| 运行提示词日志 | 第 3/5 期合入后，在同一隔离演示库、相同 backend/role/settings/data/time 下采两次 prompt 事件；对比 `promptOfEvent` 的 system/message，核对 systemSent。超 400000 字的段用 Agent 收到的文本回执，不以截断 hash 判等 |
+
+第 3 期改变了谁读什么，第 5 期可能改变渠道提示；与“今天逐字相同”的比较起点要选它们合入后的同一提交。跨版本的真实成员上下文变化不能算第 6 期注入回归。依据：`src/kernel/agent/prompt/prompt-log.ts:17,51–88`、`docs/v2/restructure/identity.md` 第 1、5 节。
+
+### 2.3 读写声明的守卫
+
+每个实际消费者登记 reads/writes，不用角色分组当权限。比如 item-follow 必需事项、可选需求与人物；Wiki 自动写作必需材料/页面/检索支撑、记忆可选；work-state 必需页面、人物/事项/编码/指标是可选输入；replay 的某个 arm 需要记忆时，只停那个 arm，不把整个回放服务关掉。
+
+第一个守卫在全开状态就启用。它不改读写行为，只让测试失败：工具可用集合展开后的每个知识工具必须映射到种类，消费者的 reads/writes 覆盖它；Agent 工具写开关不能从角色的 `writes:false` 推导，后者表示文件工作区权限。依据：`src/kernel/agent/run/prepare.ts:230–261`；`src/kernel/tools/registry.ts`；各角色 frontmatter。
+
+第二个守卫扫描消费者目录的 API 调用及 SQL 表使用，包括动态 import、别名、查询模板和已知读写封装。工具、表、文件分类器映射由各提供方声明；可读工具如 read_source 也能读 msg/mem，write_file 也能写口径，因此映射允许多种类。直接 SQL 与输入材料也进入矩阵，不能只验证角色工具名。
+
+新增 `test/structure/context-contracts.test.ts` 和测试专用静态分析器，覆盖“读未声明”“写未声明”“同工具兼写多种类”“动态导入”“模块关闭再开”。静态分析无法证明运行时拼出的 SQL/属性调用完整覆盖，这些路径以显式 consumer 测试和入口回执补齐；不宣称扫描能发现任意动态访问。新代码出现无法归属的知识访问先失败，存量歧义列出逐点清单核实，不能写一个“全部种类”兜底掩盖遗漏。
+
+所有核心知识入口最终有运行有效种类检查，工具和 HTTP 经同一边界；守卫不是授权替代品。访问权限仍取 `scopeFor/accessibleSpaces` 和第 3 期受益人/身份，种类开着并不扩大空间范围。
+
+### 2.4 关掉种类：共用启动机制，保留两种意图
+
+推荐增加 `context.disabled: string[]`，默认 []，与 `modules.disabled` 一起在打开数据目录时计算同一份有效快照，重启生效。模块开关控制实现，种类开关控制它提供的知识；多种类共用一个模块时仍能单独关闭。无需新数据库表。
+
+这比强制“一种类一个模块”多一个配置字段，但不会多一个热切换系统。`syncModules` 先解析模块 requires，再计算种类硬依赖与消费者可用性，达到稳定集合后才运行各表的 onModuleSync；所有表读取同一快照，不能各自再猜一次。数据目录打开后的 CLI/MCP 也走它，不能只在 serve 加判断。依据：`src/kernel/modules/host.ts:32–53,94–103`、`sync.ts:36–42`、`src/core/app.ts` 构造入口。
+
+| 对象 | 关闭后的语义 | 数据/恢复 |
+| --- | --- | --- |
+| 独占工具、注入段 | 工具不注册或不授出；调用旧名字按现有关闭模块错误返回。renderer 不取数、不出空标题 | 再开恢复，同名角色和工具组仍可保存 |
+| 共享 read_source/search/write_file/upsert_item | 保留工具；在材料、结果、写入对象的分类边界过滤或拒绝已关闭子类，不能被显式 id 绕过 | sources/页面/items 原记录不改；例如口径关闭后不能改用普通 work 类型读写同一条 |
+| 检索 | 停用的 page/memory/requirement 及材料子类不参与候选读取、排序、重排和插件发送 | 索引保留；不能仅在返回结果末尾删掉，否则 top K 被关闭者挤占 |
+| 后台任务、事件监听、独立 loop | 必需种类关闭则不注册/不排队；可选种类关闭则跳过其段。复合 heartbeat 保留可运行的提醒等部件 | 定时行的 enabled/cron/config 原值保留；再开只恢复有效任务，不默认覆盖用户停过的任务 |
+| 排队与续轮 | 已排队的必需消费者在 worker 入口按快照取消，说明关闭原因；可选消费者少带一段。重启前会话释放，重启后重新 prepare | 运行历史不删；不得继续旧 Agent session 带着被关种类工作 |
+| 路由/导航/设置卡 | 独占路由不注册；内容导航/卡片不显示，直达跳安全首页；共享页只去掉对应区域。关闭功能的配置不能修改 | 保存其他设置保留原值；系统设置、运行诊断、打开模块的入口常在 |
+| 引用和历史 | 日常工具不读关闭知识；历史运行页可显示已有记录，点击引用按当前种类/空间权限显示“已关闭”，不泄漏正文 | ID/行锚/Git 历史保留，再开后可解析；不删除引用 |
+| 下游种类 | requires 中的必需种类关闭，下游有效状态跟着关并列出原因；可选关系不写 requires | 关闭材料目前拒绝，核心检索和审批同理；以后另拆基线再开放 |
+| 下游环节 | required 的读或写目标关闭，相关消费者停；可选读少带一段，可选写撤掉能力 | 模块里可有多个消费者，只停受影响者；整个模块必需的实现依赖仍用 ModuleManifest.requires |
+| 旧待决卡 | 专项 handler 被停用后按现有 lapseAsk 失效；通用审批与安全确认继续可用 | 不恢复已失效卡，重新发起业务操作；`src/kernel/asks/handlers.ts` 复用现有关闭判断 |
+
+专门写某种知识的消费者将写目标标 required；主助手的记忆、事项、技能等可选写能力标 false，关闭后撤去对应工具，普通问答继续。具有同一工具但多种写目标的，在对象分类边界拒绝关闭的目标。不能因为主助手可能写所有种类，就让关闭一个专项停掉主助手。访客、成员、HTTP 无工具、外部 MCP、借用身份都在过滤之后取有效集合，保持原来的权限裁剪先后关系。
+
+材料中区分口径/案例，页面中区分工作近况/人物卡，items 中区分 line 都需要提供方的分类端口。这不是新的通用表结构。分类在各提供方实现一次，内核只调用 `classify` 并查有效种类。未知普通材料仍归原材料类，已经识别出的关闭子类不能降级回材料类。分类器按启用与关闭的全部声明加载，关闭后仍能识别已有记录。
+
+### 2.5 哪些目录成为模块
+
+先按“关掉后其他人还能跑”判断，而不是按目录数量拆。下面的 core 表示第 6 期暂保留在内核支撑集合中，代码仍留当前层；不意味着把 context 代码搬进 kernel。每个可关目录都要补清单、moduleDef/分组、路由与规则、权限、配置段、角色/运行、任务/启动、pull 和扩展点，与 `docs/v2/restructure/modules.md` 第四部分相同。
+
+| context 目录 | 判断 | 做成模块要补的接缝 |
+| --- | --- | --- |
+| sources | 核心支撑，最后或不整体关 | 材料读/引用/索引/导入的通用边界保留；聊天、人物、案例子类可关；原始消息写入依渠道期接口 |
+| search | 核心支撑，不整体关 | 全文为最小必需，向量/重排继续可选；补按有效种类候选过滤，索引驱动不认识专项 |
+| wiki | 可关模块 | 独占路由/工具/角色、发布核对、upkeep、任务与页面索引接起清单；工作页人物卡的共享存储分类 |
+| memory | 可关模块 | 记忆工具/注入/复核/目录/做梦、HTTP、索引与召回统计；被关闭时保留引用和记录 |
+| profiles | 先不动存储；可关统计和复盘模块 | 它是档案的聚合视图，先去除对 improve/渠道反馈的直接依赖；不能顺带关当前角色加载 |
+| items | 可关模块，晚于专项 | 同表分事项/线/需求，提示词焦点、提醒/事件/通知/平台 provider 边界；依赖事项的流程必须先有停用处理 |
+| work | 可关模块 | 近况/人物页取写、夜间工作、成员与设备视图；先等主体期固定个人页与取样身份收尾 |
+| skills | 可关知识和管理模块，核心角色读取保留 | 从 specs.ts 分出技能读取/写入/建议/个人技能/晋升，播种、目录、引用各自声明；关闭后仍能加载内置 assistant |
+| metrics | 可关模块，但口径独立种类 | metric 工具从 intake 登记改归提供方，heartbeat 采集拆成部件；口径分类与查重继续在材料边界 |
+
+| loops 目录 | 判断 | 做成模块要补的接缝 |
+| --- | --- | --- |
+| chat | 核心对话不可整体关 | Pair、主动建议、复盘附加段可分消费者，不复制第二套会话引擎 |
+| intake | 可关关注/采集维护，材料手动导入保留 | 案例、监听、指标工具分别归属；渠道事件接第 5 期，不能让手动读材料依赖全部关注功能 |
+| coding | 可关专项，晚于研究/方案端口梳理 | 工作区、工具/角色、修改项、评审、CI、回执和与事项流程的交接；不能把编码权限搬到内核特判 |
+| flows | 可关专项，先整理公共端口 | 定义、阶段、runner、角色、监听、权限、表；studies/designs/coding 的阶段扩展按启用集合重算 |
+| rules | 可关业务规则引擎 | 规则工具、运行、快速 loop、消息交接；命令/HTTP 安全操作规则仍为内核，不随它关闭 |
+| situations | 可关持续跟进 | 输入标记、对话认领、轮询和态势摘要；与 chat/rules 的认领经通用扩展点 |
+| mentions | 可关代答 | 分诊/处理/回复样本、任务与权限；渠道/身份/送达接口由第 5 期先稳定 |
+| supervise | 先不动整目录；长任务/简报可关消费者 | heartbeat 复合维护要拆，给每个消费者登记所需种类；不能为了停长任务停记忆或材料的维护 |
+| learn | 可关，第一批 | tutor/learn-feed、学习卡/目标工具和路由、定时；关闭后无目标卡或提醒 |
+| insights | 可关，第一批 | 洞察路由/权限、学习摘要通知；各来源统计插槽，关掉来源时返回清晰的缺省视图 |
+| studies | 可关，但先解流程/编码接缝 | 试验台账、方向/发现、工作区、runner、提问 handler 与流程对象接口；核心不认识“研究” |
+| designs | 可关，但先解编码启动接缝 | 方案版本/意见、工具/路由、tech-designer、确认 handler；关掉方案仍可直接编码 |
+| improve | 可关评测/回放/复盘，第一批 | 评分、arm、冻结证据、效果采纳、自动收题、coach；运行基础统计仍属内核 |
+| uidesign | 已是可关模块 | 本期只补种类/消费者声明，复用 hooks/bound/bind，不重做模块接口 |
+| mocks | 已是可关模块 | 同上；不把 Mock 数据当材料全文索引或新知识种类 |
+
+上述判断来自 1.4 的直接调用和工具矩阵。特别是 studies/service.ts 调 flows、designs/work.ts 和 coding 互相协作，当前并不满足完全独立；第二波先给它们通用端口，再登记可关闭模块。新模块不能通过“沿用旧代码”新增跨环节直接 import。
+
+模块没有新数据表时不加迁移。旧表与历史核心迁移不动，pull 清单从旧登记点移到模块声明且关闭也保留。未来确需新业务表时走它的模块 migrations，从 1 起追加；只有运行/审批等核心基础数据才加核心链末尾。第 6 期的声明、开关、预设都不要求数据库迁移。依据：`src/kernel/modules/migrations.ts`、`src/kernel/peers/pull-data.ts`；`docs/v2/restructure.md` 第 12 节第 2、9 项。
+
+### 2.6 三套预设和场景包
+
+预设是一次应用的启动配置模板，不是永久锁定的产品档位。推荐内置模板放 `src/app/presets.ts`，用同一解析/预览/应用函数服务 setup、CLI 和网页。内容包仍由 `pack.ts` 生成；预设可以引用一个场景包，但安装包只提示可应用的模板，不能自动改实例开关或提权。
+
+```ts
+type Preset = {
+  id: string;
+  label: string;
+  modules: readonly string[];       // 本版本的明确启用名单
+  context: readonly ContextId[];    // 明确启用名单；核心支撑自动保留
+  settings: Record<string, unknown>; // 经现有 schema 验证的默认设置补丁
+  schedules: readonly { id: string; enabled: boolean }[];
+  pack?: string;                   // 可选内容包 ID；不包含密钥/机器路径
+};
+```
+
+settings 不是允许任意配置写入的工具参数。应用先按原设置权限、有效层级、模块 schema 校验，展示将改哪些开关、现有值冲突和需要重启的项，再原子保存；密钥、具体用户、成员授权、连接和本机目录全不写入模板。首次安装可直接选；已有库应用以用户明确选择为准，只改预设列出的字段。应用后允许逐项修改，记录的 presetId 只表示来源，不每次启动重新覆盖。
+
+| 模板 | 启用的知识/环节 | 默认设置与后台 |
+| --- | --- | --- |
+| 个人笔记 | 材料、页面、记忆；检索/身份/运行/审批与网页问答常驻。关闭其余可关种类与专项；档案目录/技能知识关闭，内置 assistant 仍可加载 | embeddings.provider=none、rerank.enabled=false；不要求配置渠道。所有业务维护定时、自动生成与独立业务循环关闭；材料显式导入、Wiki 显式生成、记忆写前校验保留。已有对象不删除 |
+| 团队研发 | 材料、聊天、页面、记忆、人物、口径、事项/线、工作近况、需求、流程、技能/档案、案例、仓库经验；coding、designs、rules、situations、supervise；指标可开但不自动建业务指标。研究/学习/洞察/回放/设计界面/Mock 默认关 | 向量仍可不配；memory.review、notes.review、workState.inject 保留现值缺省 true；启用 wiki-coverage/wiki-resolve/memory-review/memory-organize/work-state/item-sweep/heartbeat/repo-sync。成员空间可见与决定权沿主体期；管理员读他人个人空间的选项默认关，具体键等第 3 期定稿 |
+| 值班 | 材料、聊天、页面、记忆、人物、口径、事项/线、工作近况、技能/档案、案例、指标；rules、situations、mentions、intake 和分解后的 heartbeat/长任务。编码/研究/方案/学习/设计界面/Mock/评测回放默认关，流程/需求默认关 | 启用 heartbeat、item-sweep、memory-review、wiki-resolve、work-state；replies.outcome.review 可开以积累案例；代发回复仍 off，按原用户授权开启；不在模板写任何平台、工单系统或业务指标定义 |
+
+三套的固定值是新预设建议，全开旧部署默认 `modules.disabled=[]/context.disabled=[]` 不应用它们。团队研发与值班仍需选择已有 Agent 后端；渠道由第 5 期安装配置负责，预设只声明渠道需求并提示缺少连接，不带令牌。个人笔记的 Telegram 入口只在第 5 期合入后另配，本期网页入口足以完成一次真实问答。
+
+场景包扩展最小只加可选 preset 文件引用和所需模块/context ID 列表，复用 pack 的对象与脱敏检查。SDK 的 PluginContext/PluginSettings 不增加“改全库模块”的能力；进程外插件仍不建表、不提供原生导航，模块宿主的 context renderer 先只给仓库内可信实现。依据：`src/kernel/modules/plugins/pack.ts:18–23,175–196`、`types.ts:31–75`、`docs/v2/plugins.md:199–218`。
+
+预设覆盖值和启用名单要与发布版本绑定。升级只保留原用户设置，新模块按原默认机制处理；不因模板新增了一个 ID 就自动替老库开启专项。若需要再次应用新版模板，让用户看差异后明确选，不能悄悄恢复他关过的后台。
+
+## 3. 拆分计划
+
+### 3.1 波次与统一验收约束
+
+第一波只加声明、守卫和注入迁移，全开输出保持不变。第二波按目录接模块，先处理最易关的专项；第三波开放预设、补网页并完成三套真实启动。下面的改动量包含新增测试、删除旧登记和移动后实际修改的行，不按搬动整文件的 diff 估算。
+
+| 波次 | 可以并行的组 | 前置条件 |
+| --- | --- | --- |
+| 1a，现在可开工 | C0 契约登记；G0 旧提示词基准 | 两者不改同一文件，也不调用对方的新 API |
+| 1b，声明 | F0 事实；S0 状态；H0 指南；L0 消费者矩阵 | C0；每组只登记自己的目录，字段均从 1.1–1.4 抄核，不改行为 |
+| 1c，生成与守卫 | J0 装载；V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能 renderer；W0 工作/人物 renderer | 声明组；V0 只读生产文件，三个 renderer 各有独占路径 |
+| 1d，入口切换 | P0 运行/会话入口；E0 旧登记接管兼容 | P0 等 G0/J0/renderers；E0 与 P0 文件不重叠，可以并行 |
+| 2a，专项 | X0 跨环节端口；N1 学习；N2 洞察；N5 评测/回放；N3 研究、N4 方案等 X0 后并行 | 第一波通过；R1 统一集成这批共享登记 |
+| 2b，知识 | N6 页面、N7 记忆、N8 技能、N9 指标/口径、N10 事项/线/需求、N11 工作、N12 档案统计 | 2a 稳定，主体期相关归属收尾；R2 集成，A0 实现种类有效集合 |
+| 2c，其余环节 | N13 流程、N14 编码、N15 规则、N16 跟进、N17 代答、N18 关注采集；N19 简报/长任务 | 渠道期端口稳定；各目录独立，R3 集成；必需输入与循环都能关 |
+| 3，预设和交付 | U0 网页；Q0 模板/CLI；Q1 场景包；Z0 三套启动验收 | 有效集合及全部需关闭路径通过；Z0 等 Q0/U0 和第 5 期 |
+
+每个编码交办默认 300–800 行，不顺带重构领域算法。公共验收是现有 `test/structure/layers.test.ts`、`test/structure/inventory.test.ts`、`test/esm.test.ts` 和最终 `pnpm run check`；现有测试不改断言就过。下面点名的旧测试必须原样通过，新测试专门验证开/关/再开、实际入口和保留数据。
+
+如单目录的闭合接缝经开工核对超过 800 行，先拆出 X0 这种可验证的公共端口交办，再做该目录的模块交办；不能在一个 800 行交办里只撤按钮而把后台留着。模块搬迁本身可以保留整个原文件，变更函数与注册点才计入这个量级。
+
+### 3.2 第一波交办
+
+下表中“只动”是允许编辑的范围；“不动”包括表名、数据与所有未列出的业务实现。首批 **C0、G0** 现在就能分别开工，互不依赖。其他交办虽然属于第一波，也要等它们的依赖，不把“可并行”写成“没有前置”。
+
+| 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
+| --- | --- | --- | --- |
+| C0 / 400–650 | 定 ContextDeclaration/ConsumerDeclaration 和无依赖登记表；新 `kernel/modules/context-types.ts`、`context-registry.ts`，`manifest.ts` 的 context/consumers/adopts 字段；新 `test/kernel/context-registry.test.ts` | 不改 host/sync 行为、App、prepare、任何领域代码或开关 | 假提供方登记、重复 ID、未知硬依赖、成环、共享种类；现有 module-routes/module-roles/module-config 不改就过；无前置 |
+| G0 / 350–750 | 固定旧 system/message 基准与 ACP 入口回执；新 `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures | 不改生产文件、prompt-budget、角色正文，不把旧基准用新算法重算 | 先验证旧入口；覆盖 2.2 所列分支。原 prompt-budget、instructions、`test/threads.test.ts` 通过；无前置 |
+| F0 / 350–650 | 材料/聊天/人物、页面、记忆、口径/指标声明；新 `context/{sources,wiki,memory,metrics}/context.ts`，`context/search/context.ts` 登记核心检索支撑及维护元信息 | 不改存储/索引、tools、jobs、main、app/context-list | 声明形状、存储与工具归属测试 `test/context/context-facts.test.ts`；现有 `context/wiki`、`context/memory/passive-recall.test.ts`、`context/metrics/metrics.test.ts` 不改就过；依赖 C0 |
+| S0 / 300–650 | 事项/线/需求、工作近况、流程及核心待决声明；新 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` | 不改创建运行、身份/设置、固定个人页、流程状态机 | `test/context/context-state.test.ts` 检查同表分类与必需边；原 requirements、read-item-timeline、work-state、flows 测试通过；依赖 C0 |
+| H0 / 300–650 | 技能、档案/统计、案例、仓库经验声明；新 `context/{skills,profiles}/context.ts`、`loops/intake/context.ts`、`loops/coding/context.ts`、`kernel/agent/prompt/context.ts` | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表 | `test/context/context-guides.test.ts`，原 profiles、skill-suggest、编码经验相关测试通过；依赖 C0 |
+| L0 / 400–750 | 16 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件 | `test/structure/context-consumers.test.ts` 覆盖 roleGroups 的每个角色、核心无工具角色和共享工具的实际额外能力；原 role-groups、tool-help 通过；依赖 C0 |
+| J0 / 300–550 | 静态组装声明与 renderer 绑定入口；新 `app/context-list.ts`、`app/context-code.ts`，`app/module-code.ts` 引入后者，调用 C0 提供的登记 API | 不改 registry、prepare/session、模块开关、业务取数；不让清单加载实现 | `test/kernel/context-loading.test.ts` 原生分别加载 registry/app/module-list/module-code；`test/esm.test.ts`、module-code-boundaries 通过；依赖 C0/F0/S0/H0/L0 |
+| V0 / 450–800 | 静态读写扫描与守卫；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
+| D0 / 300–550 | 旧工具/场景注释转 Condition；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable 反例；G0 字节一致；依赖 C0/F0/S0/H0 |
+| M0 / 350–700 | 按旧函数提记忆注入；`context/memory/injection.ts`、`kernel/agent/run/lessons.ts` 变重导出适配，相关绑定测试 | 不改 prepare/runner/sessions、memory SQL/quality/review，不换排序阈值 | G0 的记忆基准、原 passive-recall、prompt-budget 通过；依赖 C0/F0/G0；不与主体期修改 lessons 的同批合并 |
+| K0 / 300–650 | 提技能目录和建议注入；`context/skills/injection.ts` 及绑定测试，必要的 `specs.ts` 纯技能格式函数由此项独占 | 不改档案加载、个人技能归属、晋升和角色管理；不改 prepare/sessions | 目录完整/压缩、缺向量、个人/挂载技能、回放隐藏；原 skill-suggest、personal-skills、prompt-budget 通过；依赖 C0/H0/G0，specs 热点等主体期 |
+| W0 / 350–750 | 工作/人物/焦点的组合 renderer；新 `context/work/injection.ts`、`context/sources/injection.ts`，`session/turn-focus.ts` 提取为重导出适配和对应测试 | 不改 sessions、work-state 存储、人物权限、阶段算法；不把 focus 预算平摊 | 原 work-state、`test/threads.test.ts`，G0 的 cold/focus/stamp/成员分支字节不变；依赖 C0/S0/F0/G0；人物与近况主体改动稳定后切入口 |
+| P0 / 450–800 | 只切换调用到声明生成；`kernel/agent/run/{prepare,runner}.ts`、`session/{sessions,recall}.ts`，新 `test/kernel/agent/context-entrypoints.test.ts` | 不改 G0 基准、主体三个人、工具裁剪、会话重用、渠道送达、旧模板文本和角色文件；不碰各 renderer | G0 全部输出按字节相同；prompt-budget/instructions/threads/passive-recall/skill-suggest/prompt-log 原样通过；依赖 J0/M0/K0/W0/V0/D0、第 3 期运行入口稳定 |
+| E0 / 400–750 | 接管旧角色/运行/定时名；`agent/role-catalog.ts`、`runs/{handlers,scheduler}.ts` 实现 C0 的 adopts；新 `test/kernel/module-adopts.test.ts` | 不改 manifest、run-kinds 值、不改历史数据/配置、asks recipients、main/jobs 业务函数 | 原名/顺序/upkeep/DEFAULTS 缺省不变，关闭不落回 core、重开原记录恢复、双接管失败；原 module-roles/module-off/module-config、role-groups 通过；依赖 C0，P0 可并行 |
+
+第一波完成时新增的开关仍不对用户开放，登记的 kind/consumer 默认全部有效。既有 modules.disabled 对设计/Mock 的行为照常；新增声明不能让原来关着的模块变开。没有 renderer 时只有未迁移的旧入口，不能同时运行旧、新两套拼接。
+
+### 3.3 第二波：每目录一个模块交办
+
+所有 N 项只写本目录的 module.ts/module 部件、tools/roles/jobs/settings/api 与自己的测试。旧核心注册的删除统一交 R 项，网页统一交 U0，避免每项各改 main/http/config。本目录的配置 schema 从现有字段原样抽出；R 项保留旧顶层键和已有 JSON，不借迁移改配置名。
+
+X0 先把跨环节返回值、认领与阶段操作变成现有 ExtensionPoints 的通用登记点，类型在调用路径旁用 declare module 扩展。studies/designs 的具体逻辑仍由它们实现；流程或编码核心只遍历登记处理者，不认识专项名。通知用 app.events，只有要返回值或认领的才加扩展点。需要直接调用另一模块的 API 时必须等它有清单，在 requires 登记；不能为赶首批把跨环节 import 隐藏进新文件。
+
+| 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
+| --- | --- | --- | --- |
+| X0 / 450–800 | 清理研究/方案的阶段和编码返回值接缝；`loops/flows/{api,definitions,objects}.ts` 的对应登记边界、`loops/coding/api.ts` 与原交接处、新边界测试 | 不做模块开关、不改 study/design 业务、共享登记、主体/渠道 | 原 studies、design-work、flows/flow-objects-and-tools、编码任务测试不改就过；空处理者/单处理者行为同旧实现；依赖第一波 |
+| N1 learn / 350–650 | tutor/learn-feed、目标/卡/进度、工具/路由/任务登记 | 不改调度内核、全局角色表与 main；不修改学习算法 | `test/loops/learn/learn.test.ts` 原样通过；新 module-learn-off 验证旧 tutor 名、无目标卡/提醒、再开；依赖 E0，2a 可先做 |
+| N2 insights / 300–650 | 洞察接口、学习摘要、各来源统计贡献 | 不把统计 SQL 搬进内核；不改回复/记忆/事项记录 | 原 `test/loops/insights/{insights,insights-breakdown,learning-digest}.test.ts`；新 module-insights-off，来源关闭不会发摘要；依赖第一波，2a 可先做 |
+| N3 studies / 450–800 | 方向/试验/发现、台账、工作区、askHandlers/runInputKeys 与流程扩展登记 | 不改 flows/coding 文件、实际试验/修复算法和任务身份 | 原 studies/study-trials/study-fix/study-scope；新 module-studies-off 覆盖排队、旧 study-plan 卡、无 handler 时停阶段；依赖 X0/E0 |
+| N4 designs / 350–700 | 方案版本、意见、确认、tech-designer、工具/路由与编码阶段扩展 | 不改 coding 入口、全局 agents.design 配置、提议晋升 | 原 designs/design-assess/design-work；新 module-designs-off，直接编码仍可用，旧卡失效，数据不变；依赖 X0/E0 |
+| N5 improve / 500–800 | 评测/回放/复盘、judge/arm、冻结证据、结果采纳和收题登记 | 不改运行原始日志、记忆/技能写入契约，不改评分或采纳门槛 | 原 `test/loops/improve/{evals,replay,command-learning}.test.ts`；新 module-improve-off，停止采集/arm/自动效果，其他问答不受影响；依赖 E0/H0 |
+| R1 / 500–800 | 集成 N1–N5；独占本波所有共享登记文件，列于 3.5 | 不改各 N 的领域逻辑，不修 UI | 原 module-off/config/roles/routes/pull 和 ESM；新 context-module-integration，开启原测试过，关闭无工具/路由/任务/循环；依赖 N 项；N3/N4 等 X0 后再汇入 |
+| N6 wiki / 400–750 | 页面工具/接口、发布核对、巡检、目录、coverage/distill/resolve，按消费者拆任务 | 不改页面/Git 版本、材料引用和质量规则；不直接绑 memory | 原 `test/context/wiki/` 全组；新 module-wiki-off 无写作/巡检、引用保留、重开恢复；依赖第一波/E0 |
+| N7 memory / 400–750 | 记忆工具/HTTP、注入、复核/整理/做梦分部件 | 不改 supersede/质量/召回算法；不绑全部 Wiki | 原 `test/context/memory/`；新 module-memory-off，system/message 不出现记忆，工具/事件入口不能写，旧链保留；依赖 M0/E0 |
+| N8 skills / 350–750 | 技能知识、目录、个人/挂载、分组/收取/晋升登记，保留内核加载当前角色 | 不改 specs 的档案部分、主体归属、提议适配和 SDK | 原 `test/context/skills/`；新 module-skills-off 无目录/建议/收取，assistant 能启动，再开技能原样；依赖 K0/主体/第 4 期接口稳定 |
+| N9 metrics / 350–700 | 指标工具/接口/采集部件；口径分类与查重独立声明 | 不改业务指标数据，不把口径迁表，不改 heartbeat | 原 metrics/metrics、collection-accounts、charts；新 module-metrics-off 验证关指标仍可读写口径，停止采集；依赖 F0、主体采集账号稳定 |
+| N10 items / 500–800 | 事项/线/需求工具与接口、时间线、提醒/到期/收尾/关联、共享表分类端口 | 不改父子树、状态/数据、flows 实现、通知送达 | 原 requirements/read-item-timeline/item-expiry/change-ledger、lines/work-lines；新 module-items-off 与 line/requirement 子类关闭、父节点保留、提醒停止；依赖 W0/E0/主体归属 |
+| N11 work / 350–650 | work-state、人物卡、成员/设备工作视图登记 | 不再重做个人空间路径/身份；不改 items/people/shared-lines | 原 work-state、成员工作相关测试；新 module-work-off 无近况和夜间写页，事项线仍用；依赖主体收尾/W0 |
+| N12 profiles / 300–650 | 档案统计/复盘和 profile-review、role-merge 登记；可选统计通过扩展贡献 | 不关内置角色解析，不改 skills/feedback/replay 实现 | 原 profiles/private-jobs/profile-quality；新 module-profiles-off，当前 assistant 继续加载、不做复盘，关闭统计不读其他个人信息；依赖 H0/主体/第 4 期 |
+| A0 / 450–800 | 实现 context 有效快照与关闭语义；`kernel/modules/{host,sync,context-registry}.ts`、新 `context-state.ts`，核心种类设置 schema、有效集合测试 | 不改知识内容、表、身份、预设；不改 shared search 分类实现 | 关种类必需链/可选消费者、写目标、模块关闭、再开、数据目录/CLI/MCP 同集合；原 module-* 原样通过；依赖各提供方声明和 E0，先在测试开关 |
+| R2 / 500–800 | 集成 N6–N12，按快照分拆 heartbeat、主启动维护与索引分类注册 | 不修改 N 领域算法、身份和预设；不遗漏启动前触发 | 新 context-off-native 经 App/boot/真实工具入口验证；原 module-off/pull/config、threads 通过；依赖 N6–N12/A0，第 3 期稳定 |
+
+2b 的 sources/search 共用读写工具仍须闭合。另开 **B0（450–800 行）**：只动 `context/sources` 的读/写/分类边界、`context/search` 的候选读取/scan/显式 ID 范围，`app/tools/search.ts` 只接通边界。不改排序、向量模型、分词或数据库；依赖 A0/N6–N10。旧检索/引用/原始材料测试原样通过，新 `test/context/search/context-off.test.ts` 在候选前过滤，覆盖“关闭者占满 top K”“显式 ID”“口径 work 子类”“line 共用工具”“向插件发送候选”。如确实改了检索结果集，按仓库既有公开集 nDCG@10 做对照并报告数字，不用几道手写题替代。
+
+| 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
+| --- | --- | --- | --- |
+| N13 flows / 450–800 | 流程定义、阶段工具/角色/运行、监听和 X0 端口归入模块 | 不改状态机/旧定义/三个人、studies/designs/coding | 原 flows/flows、flow-gates、flow-person、flow-reconcile；新 module-flows-off，数据和已失效卡保留、不执行阶段；依赖 X0/N10/E0 |
+| N14 coding / 500–800 | 编码工具/角色/任务/CI/工作区入口登记，经验提供方与接口 | 不改交办循环/回退/评审、flow 实现、全局权限与路由 | 旧编码/评审/任务测试原样通过；新 module-coding-off，无工作区/CI/续轮，读材料/需求仍可；依赖 X0/E0、第 3 期运行身份稳定 |
+| N15 rules / 400–750 | 业务规则工具/任务/快速轮询与事件注册 | 不改安全操作规则、身份换人、渠道适配 | 原规则与 acting 测试；新 module-rules-off 停业务触发，命令/HTTP 审批仍生效；依赖第 5 期、A0 |
+| N16 situations / 350–700 | 跟进会话认领、状态、任务、loop 与注入 | 不改 chat 引擎、成员同意逻辑、渠道 | 原 situations 测试；新 module-situations-off 不再认领消息/续轮，对话继续；依赖第 3/5 期、A0 |
+| N17 mentions / 350–700 | 分诊/处理/结果与送达登记 | 不改渠道协议、代发授权、身份 | 原 mentions 测试；新 module-mentions-off 无代答/草稿/新案例，消息由普通入口处理；依赖第 3/5 期 |
+| N18 intake / 450–800 | 关注/旁听/案例维护与工具/触发，独占本目录 | 不关 sources 手动导入、metric 提供方、不改渠道 | 原 `test/loops/intake/`；新 module-intake-off 停关注/案例维护，材料导入继续；依赖第 5 期/N9 |
+| N19 supervise / 350–750 | 简报/周报/长任务跟进独立消费者和工具/运行登记 | 不整体关闭复合 heartbeat；不改编码/研究 | 原 `test/loops/supervise/` 的长任务测试；周报的独立旧测试没查到，新增 weekly-report-module 验证原文本与定时接入；新 module-supervise-off 无长任务/周报，已启用种类维护仍运行；依赖 N13/N14、R2 |
+| R3 / 500–800 | 集成 N13–N19，清除其启动、任务、路由、权限、分组与 pull 的旧登记 | 不改上述目录、消息协议、身份或 UI | 原 module-off/ESM 与各目录旧测试；完整有效集合能仅开材料/页面/记忆；依赖 N 项、第 5 期 |
+
+uidesign/mocks 已模块化，不再给一次整目录搬迁交办；F0/H0/L0 增加它们相关声明，R1 只核对 enabled 集合继续一致。sources/search 整目录不做可关闭模块，本期 B0 只处理边界和子类过滤。
+
+### 3.4 最后一波：网页、预设与启动验收
+
+网页由用户或其指定的 Opus 子代理实现，单列 U0；后端交办不编辑 web。网页任务等待有效集合接口，先定字段再实现，不能依赖反复增长的硬编码模块名单。
+
+| 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
+| --- | --- | --- | --- |
+| U0 / 450–800 | `web/src/modules`、各模块导航/设置清单、caps 和路由守卫；设置页加入预设选择与差异预览 | 不改 src/HTTP schema、身份/权限和模块业务页；不把实现细节写进用户流 | 模块与种类关后无导航/卡、直达安全返回、加载状态正确；旧 web 测试，uidesign_lint、演示数据 1440/390 截图与溢出检查；依赖 A0/Q0 的接口；界面交给用户或 Opus |
+| Q0 / 400–750 | `src/app/presets.ts`、`setup.ts` 安装选项、新 CLI/HTTP 预设入口；统一校验/预览/应用与字段 schema | 不改各模块逻辑/网页、密钥和身份策略；不覆盖未列出的设置 | 新 preset-config 测试：三套新库、旧库冲突、原值保留、单独修改、重启一致、权限隔离；原 module-config、设置层级测试；依赖 A0/R3/主体设置定稿 |
+| Q1 / 300–600 | `kernel/modules/plugins/pack.ts`、对应 manifest schema 与 `docs/v2/plugins.md` 的场景包说明 | 不新增 PluginContext 的实例管理权限、不导出用户/连接/路径/密钥 | 原插件 pack 测试；新 preset-pack 验证声明携带、缺依赖提示、安装不会自动应用、旧包兼容；依赖 Q0/第 4 期插件字段稳定 |
+| Z0 / 350–750 | 新 `test/kernel/context-presets.test.ts`、`scripts/restructure/context-acceptance.ts`；只组织已有真实入口和回执，不修改实现 | 不改生产逻辑、不用 mock 查询结果替代真实启动结论、不安装新截图工具 | 三套各建隔离演示库、启动服务、从网页/CLI 原入口问一次并读工具记录/引用；验证无未启用功能运行/导航/配置错误；全开再跑原 check；依赖 Q0/Q1/U0/第 5 期 |
+
+Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文档问答题，必须实际调用材料/页面/记忆中的可用入口并在回答里给出处。问答 Agent 使用已配置的真实后端；假 ACP 只作链路回归，回执分开写。个人笔记不要求联网或向量，不要求飞书；团队研发和值班只用公共/演示对象，不连真实平台。
+
+留存启动 stdout/stderr、prompt hash 与可读文本、工具调用记录、问答及引用、导航截图和后端/配置版本。产物放修改项的 artifacts 目录，不把真实运行原样提交到公开仓库。检查新库和已有库两种情况：旧库含关闭种类数据、个人配置与旧定时记录，重开后仍在。
+
+### 3.5 热点文件归属和两期交接
+
+同一波内共享文件只归一个交办。N 项产出自己的清单和入口，R 项负责最终加入静态表、撤旧登记及合并检查；N 项不得提前改这张表里的集成文件。2a、2b、2c 是先后交付的小波，不并发编辑共享热点。
+
+| 热点文件 | 第一波归属 | 2a / 2b / 2c 归属 | 与第 3/5 期交接 |
+| --- | --- | --- | --- |
+| `kernel/modules/manifest.ts` | C0 | A0 只补必要有效集合接口，N 不改 | 不改主体与渠道字段 |
+| `kernel/modules/{host,sync,context-registry}.ts` | C0 只拥有 registry，host/sync 不改 | A0 | 数据目录同步维持单入口，避免第 3 期配置范围变化期间切换 |
+| `app/{module-list,module-code,agent-tools}.ts` | J0 仅 module-code | R1 / R2 / R3 | 第 5 期渠道登记合入后按现状撤旧路径 |
+| `main.ts`、`kernel/agent/jobs.ts` | 不改 | R1 / R2 / R3 | 第 3 期创建运行归属、第 5 期启动/渠道迁移热点；集成项排在对应期已过检提交后 |
+| `core/config.ts`、`kernel/config/{knowledge,work,agent}.ts`、设置分区 | 不改 | R1 / R2 / R3；A0 新开关只用新 schema 文件，由 R2 接入 | 第 3 期 setting-levels 归属它，不借种类关闭改变个人/空间/实例覆盖规则 |
+| `kernel/identity/{routes,capabilities}.ts`、HTTP 组装入口 | 不改 | R1 / R2 / R3 | 第 3 期决定权/资源权限优先；N 只把原规则做成清单贡献，接管时逐条核对 |
+| `agent/role-catalog.ts`、`runs/{handlers,scheduler}.ts` | E0 | R1 / R2 / R3 只撤核心旧声明，复用 adopts | 旧名字不能批量改，创建运行身份仍归主体期 |
+| `agent/prompt/instruction-sections.ts` | D0 | 不改 | 只统一条件解析，不改变主体或渠道场景输入 |
+| `agents/tool-help.ts`、`kernel/peers/pull-data.ts` | 不改 | R1 / R2 / R3 | 分组/权限名称和拉取项保留，不改数据 |
+| `agent/run/{prepare,runner,lessons}.ts`、`agent/session/{sessions,recall}.ts` | lessons 先 M0，其余 P0 | R2 只给已迁边界有效集合，不再改拼接模板 | 主体期直接重叠，排到其入口稳定后；P0 不调整三个人、账号与空间 |
+| `agent/prompt/specs.ts` | K0 独占纯技能格式；档案部分不动 | N8 只改已独立技能实现，剩余旧登记 R2 | 主体个人技能/私有档案权限、提议期 profile 适配稳定后切换 |
+| `context/work/{work-state,work-state-job}.ts`、`sources/{profiles,run-context}.ts` | 声明/renderer 用新文件，原实现不动 | N11 / B0 分别拥有原近况与分类边界 | 固定个人页、成员画像访问、身份映射归第 3/5 期，不同时重写 |
+| `loops/flows` 与 `loops/coding` 交接文件 | 不改 | X0 在 N 项前，N13/N14 不再重做 X0 | 不动第 3 期 FlowActor 和运行主体；渠道发送交第 5 期 |
+| `web/`、预设入口 | 不改 | 不改 | 第三波 U0 与 Q0 分开；有效集合字段冻结后再画界面 |
+| `kernel/identity/decisions.ts`、`kernel/asks/recipients.ts`、`kernel/config/setting-levels.ts` | 全部不改 | 全部不改 | 由第 3 期独占；本期只消费它们的结果 |
+
+场景 A 分两份回执：第 5 期负责“飞书模块关着，网页/Telegram 能收发与回答，启动不读飞书配置”；第 6 期负责“只有材料/页面/记忆参加问答、维护与内容导航”。共同集成点是 main 启动、prepare 工具/提示词和网页启用集合接口。两期各过检再合起来跑一次 Z0，不能拿只关闭 lark.enabled 的结果结算场景 A。
+
+第 4 期的共享接缝是技能晋升、profile_proposals、口径/页面/记忆的晋升通路。本期只声明已实现的 promotion，不改 proposals 表和采纳权限；N8/N12/Q1 等它的接口稳定再接。正在进行的其他业务分支无需 cherry-pick，本文只按当前源码准备交办。
+
+## 4. 没确认的地方与方案调整
+
+### 4.1 没确认的地方
+
+| 待确认 | 已查到什么、还差什么 | 推荐处理 |
+| --- | --- | --- |
+| 三套的真实启动日志/页面/问答 | 已查 boot、注入、工具、任务与网页清单；本交办未启动、未跑测试 | 留 Z0 执行并给真实回执；不在设计稿写“启动通过” |
+| 第 3 期最终设置和私有 context 范围 | 当前 setting-levels 已覆盖部分个人/空间/实例设置，workState 仍固定页；管理员读他人个人空间的最终配置键未确认 | 等主体期定稿再填团队预设具体键；P0/N8/N11/N12 后置 |
+| 第 5 期平台身份与消息接口 | 人物识别仍用渠道记录，main 有飞书启动/维护直连；渠道草案在另一交办 | 以其已确认接口替换，不在本稿杜撰通用 person/chat 结构；N15–N18 与 Z0 后置 |
+| 动态调用的全量读写覆盖 | 角色工具与直接调用已盘点；静态分析无法证明运行时拼接的属性和 SQL 全部覆盖 | V0 出歧义清单，逐点追真实入口；未覆盖处不能自动补“全部种类” |
+| 模块迁移的准确行数 | 每项已点名接缝与旧测试；研究/编码/流程跨引用、复合 heartbeat 最易超预算 | 开工先量改动；超过 800 行先抽公共端口，后给该目录模块交办，不混一次提交 |
+| 回放关闭后的历史渲染 | 数据/Git/引用保留可确认；停用类型在历史运行页的现有展示是否够用未确认 | U0 定“关闭”提示与恢复操作；不授予额外读权限 |
+| 老库定时默认升级 | ensureDefaultSchedules 保留行，但 boot 的 adoptRepoSyncDefault 会打开某类从没跑过的旧 repo-sync | R2 必须阻止已关闭功能触发这个升级；全开仍沿用旧行为，单测覆盖两种。依据 `main.ts:170–176` |
+
+### 4.2 restructure.md 中需要改的判断
+
+| 原方案 | 本稿的调整和依据 |
+| --- | --- |
+| 5.2 口径“页面版本”、零散在 wiki 等 | 实际是 `context/metrics/definitions.ts` 管 sources.kind=work 的口径文件，重写/Git；保留工作文件存储，不新建口径表 |
+| 5.2 人物“提议后改” | 共享 profile_facts 经 update_profile 确定性检查后写入，个人卡经 write_page；要分别声明，不能套 profile_proposals |
+| 5.2 工作线在 items/agents，排查案例/经验都“追加” | 线状态覆盖 items.now，案例页/样本/playbook 多种版本；repo_lessons 编辑更新、合并证据。按实际版本声明 |
+| 5.3 对话助手写 Wiki、编码只写事项时间线的粗表 | 主助手排除了 write_page；编码能写需求/测试/仓库经验/任务结果，后台无工具角色仍由宿主存结果；用 1.4 替换 |
+| context 可逐种类关闭 | 材料/检索与执行审批先保留；共享表子类还要前置过滤/写入拒绝。直接撤工具达不到这个目标 |
+| 注入只在运行开头，预算按环节统一分 | system 与每轮 message 分两条，focus 等有共享预算；第一波保留旧预算/文本，声明覆盖两层，不重新分配 |
+| 预设在场景包上加模块开关 | 场景包不带实例设置，安装无代码插件不应自动改全库；预设是显式应用的模板，内容包只带引用/依赖提示 |
+| 最早一批专项都容易关 | 学习/洞察最易；研究/方案/回放仍要先处理流程、编码与效果采纳接缝，X0/E0 必须先过。不能只给它们加 module.ts 就宣布独立 |
+| 第 6 期只有预设算行为变化 | 关闭种类时的检索/写入拒绝、必需消费者停用、旧卡失效和历史提示都是新增行为，必须单列验收；全开保持原样 |
+
+### 4.3 建议先定的选择
+
+| 选择 | 推荐项 | 另一项的影响 |
+| --- | --- | --- |
+| 种类与模块的关系 | 模块可提供多种类；种类声明进清单，暂未模块化的由组装层接入 | 一种类一个模块会拆 shared sources/items/wiki，需额外事务与分类协调 |
+| 开关怎么存 | context.disabled 与 modules.disabled 共用启动快照，重启生效 | 只用 modules.disabled 很难独立关口径、工作线等共享存储子类；热切换还要撤路由与清会话 |
+| 最小核心 | 材料、全文检索、身份、运行、执行审批先不可整体关 | 全部可关会增加引用/问答/审批的第二套空实现，超出本期目标 |
+| 第一波预算与兼容 | 保留字符/条数、旧排序和文本；system/message 字节对照 | 改 token 配额或统一截断会改变全开回答上下文，难归因到结构改动 |
+| 旧登记名称 | adopts 接管旧角色、运行、定时名，数据不迁 | 统一前缀改名会影响历史运行、角色副本、AI 设置与定时记录 |
+| 预设应用 | 新装显式选，旧库先看差异；应用后可逐项改，包安装不自动应用 | 随升级自动追模板会重新打开用户关过的后台，丢失个人取舍 |
+
+上述选择以推荐项编排了计划，评审时可以直接据此拆交办。
