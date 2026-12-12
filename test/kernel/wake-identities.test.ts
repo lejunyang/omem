@@ -163,7 +163,7 @@ it("规则只借登录时唤醒归本人，为成员做时按设定那一刻的�
   const ctx = toolContextForToken(app, token)!;
   try {
     for (const forMember of [false, true]) {
-      setActing(parent.id, "editor", forMember);
+      setActing(app, parent.id, "editor", forMember);
       const result = await callTool(ctx, "wake", { note: "等待反馈", after: "5m" });
       endActing(parent.id);
       expect(result.isError, result.text).not.toBe(true);

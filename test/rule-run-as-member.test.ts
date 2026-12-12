@@ -15,6 +15,7 @@ import { savePluginSettings, type SettingField } from "../src/plugins/settings.t
 import { asActing } from "../src/rules/acting.ts";
 import { setDiscussionForTests } from "../src/rules/context.ts";
 import { dispatchRuleEvent } from "../src/rules/engine.ts";
+import { runSubjects } from "../src/kernel/identity/run-subjects.ts";
 import { consented, endActing, runAsForRun, runAsOf, switchIdentity } from "../src/rules/run-as.ts";
 import { saveRule } from "../src/rules/store.ts";
 import type { RuleEvent } from "../src/rules/types.ts";
@@ -96,6 +97,7 @@ it("换成成员后，这一段按他来：只查他能看的空间，通知发�
   expect(operationWho(ctx).member).toBe("owner");
 
   switchIdentity(app, runId, spec, "ann");
+  expect(runSubjects(app, runId)).toEqual({ beneficiaryId: "ann", identityId: "ann", payerId: null });
   const shown = await spacesSeen();
   expect(shown).toContain("proj");
   expect(shown).not.toContain("secret");
@@ -107,6 +109,7 @@ it("换成成员后，这一段按他来：只查他能看的空间，通知发�
 
   // Back to the owner: everything is the owner's again.
   switchIdentity(app, runId, spec, null);
+  expect(runSubjects(app, runId)).toEqual({ beneficiaryId: "owner", identityId: "owner", payerId: null });
   expect(await spacesSeen()).toContain("secret");
   expect(operationWho(ctx).member).toBe("owner");
   await callTool(ctx, "notify", { title: "给本人的", body: "汇总" });
@@ -114,6 +117,7 @@ it("换成成员后，这一段按他来：只查他能看的空间，通知发�
 
   // A rule that only gathers with members' logins (the default): still the owner's scope, approvals and notices.
   switchIdentity(app, runId, { id: rule.id, runAsAnyone: true }, "ann");
+  expect(runSubjects(app, runId)).toEqual({ beneficiaryId: "owner", identityId: "ann", payerId: null });
   expect(await spacesSeen()).toContain("secret");
   expect(operationWho(ctx).member).toBe("owner");
   expect(asActing(ctx).userId).toBe("owner");

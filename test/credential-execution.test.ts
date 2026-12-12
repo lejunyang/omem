@@ -1188,7 +1188,7 @@ it("写操作、退出码零、act_as 和访客不做未知失败重查", async 
   readyUnknown();
   expect((await unknownOutcome(unknownText, ["edit", "--project", "sample"])).retryUnknown).toBeUndefined();
   expect((await unknownOutcome(unknownText, args, 0)).retryUnknown).toBeUndefined();
-  setActing(runId, "reader");
+  setActing(app, runId, "reader");
   try { expect((await unknownOutcome()).retryUnknown).toBeUndefined(); } finally { endActing(runId); }
   run(app.db, "update runs set kind='guest' where id=?", runId);
   expect((await unknownOutcome()).retryUnknown).toBeUndefined();

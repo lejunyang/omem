@@ -1,6 +1,8 @@
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
-import { one } from "../core/db.ts";
+import { modelDisplayName } from "../core/ai-keys.ts";
+import { one, run } from "../core/db.ts";
+import { runUser } from "../kernel/identity/run-subjects.ts";
 import { OWNER, userName } from "../core/users.ts";
 import { accountEntryFor, accountState, selectedMemberAccount } from "./accounts.ts";
 import { sourceOf } from "./capacity.ts";
@@ -18,7 +20,7 @@ import { accountOf } from "./sandbox.ts";
  */
 export type RunAccount = { holder: string; name?: string; login?: string; borrowed?: boolean; reason?: string; key?: true };
 
-export function runAccount(app: App, profile: AgentProfile, userId: string = OWNER): RunAccount | undefined {
+export function runAccount(app: App, profile: AgentProfile, userId: string): RunAccount | undefined {
   if (profile.peer) return undefined;
   if (profile.transport === "doubao") {
     // The Doubao authorization is the run's person's, unless work in a member's space chose theirs (space-payer.ts).
@@ -44,4 +46,18 @@ export function runAccount(app: App, profile: AgentProfile, userId: string = OWN
     ...(holder !== userId ? { borrowed: true } : {}),
     ...(choice?.reason ? { reason: choice.reason } : {}),
   };
+}
+
+/** Keep the payer and the primary model together, even when a later review uses another account. */
+export function recordRunAI(app: App, runId: string | null, profile: AgentProfile, replace: boolean) {
+  if (!runId) return;
+  const userId = runUser(app, runId);
+  const account = runAccount(app, profile, userId);
+  // An unborrowed cloud authorization belongs to the caller. A peer keeps its own account private.
+  const payerId = account?.holder ?? (!profile.peer && profile.transport === "doubao" ? userId : null);
+  const modelName = profile.model ? modelDisplayName(profile.model) : undefined;
+  const ai = JSON.stringify({ profile: profile.id, model: profile.model ?? undefined, ...(modelName && modelName !== profile.model ? { modelName } : {}), effort: profile.effort ?? undefined, ...(account ? { account } : {}) });
+  if (replace) run(app.db, "update runs set ai=?, profile_id=?, payer_id=? where id=?", ai, profile.id, payerId, runId);
+  else run(app.db, `update runs set ai=coalesce(ai,?), profile_id=coalesce(profile_id,?),
+    payer_id=case when ai is null then ? else payer_id end where id=?`, ai, profile.id, payerId, runId);
 }
