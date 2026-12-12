@@ -1,0 +1,5 @@
+import { investigate } from "../../context/demo/api.ts";
+export function inspect(store: Record<string, Function>, key: string) {
+  investigate();
+  store[key]();
+}

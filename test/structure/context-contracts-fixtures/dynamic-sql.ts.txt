@@ -1,0 +1,6 @@
+import { all, run } from "../../core/db.ts";
+export function inspect(db: unknown, table: string, where: string, path: string) {
+  all(db, `select * from ${table}`);
+  all(db, `select * from memories where ${where}`);
+  run(db, `update "${table}" set value = ?`, "demo");
+}
