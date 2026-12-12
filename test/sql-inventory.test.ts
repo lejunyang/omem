@@ -1,8 +1,12 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { setImmediate } from "node:timers/promises";
+import { afterEach, describe, expect, it } from "vitest";
 import { collectInventory, compareBaseline, createBaseline, renderMarkdown, sqliteFeatures, SQLITE_FILE_MODULES, DIRECT_SQL_EXCEPTIONS } from "../scripts/sql-inventory.ts";
 import type { Baseline } from "../scripts/sql-inventory.ts";
+
+// 每次清点都会同步创建 TypeScript 程序。两次之间让 Vitest 收到上一条结果的回执。
+afterEach(() => setImmediate());
 
 function fixture(files: Record<string, string>) {
   const root = mkdtempSync(join(process.cwd(), ".sql-inventory-"));
