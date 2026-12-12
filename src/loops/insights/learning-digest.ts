@@ -2,7 +2,7 @@ import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { normalizeFilters } from "./insights.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../kernel/asks/notify.ts";
+import { notifyHost } from "../../kernel/asks/notify.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { KIND_LABELS, LEAD_OUTCOMES, type NominationKind } from "../../context/wiki/distill.ts";
 
@@ -170,5 +170,5 @@ export function learningDigestDue(app: App, at = new Date()) {
   const digest = learningDigest(app, since, until);
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, until);
   if (!digest) return null;
-  return notify(app, { title: digest.title, body: truncate(digest.body, 3500), link: "#/evolution", urgency: "normal", plain: true });
+  return notifyHost(app, { title: digest.title, body: truncate(digest.body, 3500), link: "#/evolution", urgency: "normal", plain: true });
 }

@@ -596,8 +596,8 @@ export function fillResourcesInBackground(app: App, chatIds?: string[], notifyCo
   if (!total) return { started: false, reason: "没有缺图片或附件的消息" };
   void fillResources(app, chatIds)
     .then(async (p) => {
-      const { notify } = await import("../../../../kernel/asks/notify.ts");
-      notify(app, { title: `飞书图片和附件补拉完成：${p.fetched}/${p.total}`, body: p.failed ? `${p.failed} 个读不到（多半是已过期、被撤回或没有权限）。` : "全部补齐。", ...(notifyConversationId ? { larkConversationId: notifyConversationId } : { urgency: "later" as const }) });
+      const { notifyHost } = await import("../../../../kernel/asks/notify.ts");
+      notifyHost(app, { title: `飞书图片和附件补拉完成：${p.fetched}/${p.total}`, body: p.failed ? `${p.failed} 个读不到（多半是已过期、被撤回或没有权限）。` : "全部补齐。", ...(notifyConversationId ? { larkConversationId: notifyConversationId } : { urgency: "later" as const }) });
     })
     .catch((e) => console.warn("[omem] 补拉飞书图片和附件失败：", (e as Error).message));
   return { started: true, total };

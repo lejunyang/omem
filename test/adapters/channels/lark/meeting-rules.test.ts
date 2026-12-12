@@ -154,7 +154,7 @@ describe("meetings the owner joins", () => {
 
     // The owner leaves: the bot leaves too, the record is final, the agent writes a short summary for the owner.
     resetMeetingsForTests();
-    const held = notify(app, { title: "另一项工作已查完", urgency: "later" });
+    const held = notify(app, { userId: "owner", title: "另一项工作已查完", urgency: "later" });
     botEvents.push([{ event_id: "e4", activity_event_type: "participant_left", event_time: at(5), participant_left_items: [{ participant: { id: "ou_owner", name: "我" } }] }]);
     await tickMeetings(app);
     expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/open-apis/vc/v1/bots/leave", data: { meeting_id: "m1" } });
@@ -407,12 +407,12 @@ describe("held notifications after a meeting", () => {
       app.config.notify.laterTimes = ["09:30", "13:30"];
       // No rule/plan was needed to know the owner was in this meeting.
       await ownerJoinedMeeting(app, { id: "release", topic: "项目 A 讨论" });
-      const first = notify(app, { title: "资料已查完", urgency: "later" });
+      const first = notify(app, { userId: "owner", title: "资料已查完", urgency: "later" });
       expect(sent).toEqual([]);
       await meetingEnded(app, "release", why);
       expect(sent).toEqual([first.id]);
       expect(one(app.db, "select value from kv where key = 'notify_later_slot'")).toBeUndefined();
-      const next = notify(app, { title: "另一份资料已查完", urgency: "later" });
+      const next = notify(app, { userId: "owner", title: "另一份资料已查完", urgency: "later" });
       expect(releaseLater(app)).toBe(0);
       vi.setSystemTime(new Date(2026, 10, 15, 9, 30));
       expect(releaseLater(app)).toBe(1);

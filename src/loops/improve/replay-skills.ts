@@ -2,7 +2,7 @@ import { embeddingId } from "../../context/search/vectors/embedding-index.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { roleNames } from "../../core/config.ts";
-import { notify } from "../../kernel/asks/notify.ts";
+import { notifyHost } from "../../kernel/asks/notify.ts";
 import { json } from "../../core/util.ts";
 import { similarity } from "../../context/memory/quality.ts";
 import { embedQuery } from "../../context/search/vectors/embeddings.ts";
@@ -103,7 +103,7 @@ export function decideSkill(app: App, id: string, replayId: string, markAdopted:
       return;
     }
     markAdopted();
-    notify(app, { title: `技能「${candidate.name}」的提议在回放里赢了，已经采纳`, body: `给技能「${candidate.name}」提的这一版在 ${wins} 次回放里让回答变好，已经替你采纳。不想要的话在 Agent 页的技能里改回去或停用。`, urgency: "later", link: `#/agents?tab=skills&name=${encodeURIComponent(candidate.name)}` });
+    notifyHost(app, { title: `技能「${candidate.name}」的提议在回放里赢了，已经采纳`, body: `给技能「${candidate.name}」提的这一版在 ${wins} 次回放里让回答变好，已经替你采纳。不想要的话在 Agent 页的技能里改回去或停用。`, urgency: "later", link: `#/agents?tab=skills&name=${encodeURIComponent(candidate.name)}` });
   } else if (losses >= 2 && wins === 0) {
     rejectProposal(app, id.slice(9), `replay:${replayId}`);
     run(app.db, "update profile_proposals set reason = reason || char(10) || ? where id = ?", "复盘里加上它两次都答得更差", id.slice(9));

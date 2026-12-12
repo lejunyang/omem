@@ -469,7 +469,7 @@ async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body:
   const dmButtons = { stop: buttons.stop, continueDeep: !!dmId && buttons.continueDeep };
   if (!ownerChat && !dmId) {
     why.push("机器人还不知道怎么私聊本人");
-    if (input.userId === OWNER) notify(app, { title: body.title + (body.subtitle ? `：${body.subtitle}` : ""), body: payload.share || "（没有结论）", link: `#/runs/${run.id}` });
+    if (input.userId === OWNER) notify(app, { userId: input.userId, title: body.title + (body.subtitle ? `：${body.subtitle}` : ""), body: payload.share || "（没有结论）", link: `#/runs/${run.id}` });
     return { to: "none" as const, messageId: null, interactionId: null };
   }
   const res = await send.sendLark(ownerChat ? { chatId: ownerChat, bot: "main", runId: run.id, purpose: "card" } : { userId: dmId!, bot: "main", runId: run.id, purpose: "card" }, { card: send.buildCard(cardOf(body, dmButtons) as never) });

@@ -613,7 +613,7 @@ describe("roles and permissions", async () => {
 
   it("keeps notifications and conversations to their person", async () => {
     notify(app, { userId: "ann", title: "给安的", urgency: "silent" });
-    notify(app, { title: "给本人的", urgency: "silent" });
+    notify(app, { userId: "owner", title: "给本人的", urgency: "silent" });
     expect(((await json("ann", "/api/notifications")) as { notifications: { title: string }[] }).notifications.map((n) => n.title)).toEqual(["给安的"]);
     const conv = app.db.prepare("insert into conversations(id,space_id,channel,title,created_at,updated_at,user_id) values('c_bob','team','web','x',?,?,'bob')").run(new Date().toISOString(), new Date().toISOString());
     expect(conv.changes).toBe(1);

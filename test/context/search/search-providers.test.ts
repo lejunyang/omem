@@ -6,6 +6,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { readProcess } from "../../../src/context/search/read-process.ts";
 import { callTool } from "../../../src/agents/tools.ts";
+import { all } from "../../../src/core/db.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
@@ -135,6 +136,19 @@ it("显式 recall 调用 memory 路线并保留目录和档案裁剪", async () 
   expect(result.text).not.toContain(privateId);
   expect(lookup.mock.calls[0][1].kinds).toEqual(["memory"]);
 });
+it("检索插件在报错里带回成员的问题，实例通知和状态页都不展示原文", async () => {
+  const { app, api } = setup(["team"]);
+  createSpace(app, { id: "team", name: "项目" });
+  createUser(app, { id: "reader", name: "用户" });
+  addMember(app, "team", "reader");
+  api.retriever({ id: "lookup", label: "示例", search: async (_ctx, input) => { throw new Error(input.query); } });
+  app.config.search.retrievers = [{ ...route, spaces: ["team"] }];
+  await search(app, "私下询问", { userId: "reader", spaces: ["team"] });
+  expect(searchProviderStatus(app).retrievers[0].lastError).toBe("成员调用检索提供者失败");
+  expect(all(app.db, "select user_id,body from notifications where title like '检索提供者调用失败%'"))
+    .toEqual([{ user_id: "owner", body: "成员调用检索提供者失败" }]);
+});
+
 it("全文读进程和召回同时工作，超时、异常和无效结果保留原顺序，连续失败只提醒一次", async () => {
   const { app, api } = setup();
   upsertSource(app, { spaceId: "personal", uri: "a", title: "费用", text: "费用报销", kind: "doc" });

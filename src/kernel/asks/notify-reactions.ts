@@ -38,7 +38,7 @@ async function applyNegative(app: App, id: string, via: "reaction" | "ignore") {
     tx(app.db, () => {
       resetApprovalStreak(app, c.reportTool!);
       run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.negativeHandledAt', ?) where id = ?", at, id);
-      notify(app, { title: "工具已改回每次先问你", body: `你对「${c.reportTool}」做完后的汇报表示了不满意，这个工具改回每次先问你。在 设置 → 安全 可以改回去。`, link: "#/settings?tab=security", urgency: "later" });
+      notify(app, { userId: row.userId, title: "工具已改回每次先问你", body: `你对「${c.reportTool}」做完后的汇报表示了不满意，这个工具改回每次先问你。在 设置 → 安全 可以改回去。`, link: "#/settings?tab=security", urgency: "later" });
     });
     return;
   }
@@ -51,7 +51,7 @@ async function applyNegative(app: App, id: string, via: "reaction" | "ignore") {
     if (demoted) {
       tx(app.db, () => {
         run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.negativeHandledAt', ?) where id = ?", at, id);
-        notify(app, { title: "替你回复改回先给你看草稿", body: demotedText(demoted), link: "#/settings?card=mentions", urgency: "later" });
+        notify(app, { userId: row.userId, title: "替你回复改回先给你看草稿", body: demotedText(demoted), link: "#/settings?card=mentions", urgency: "later" });
       });
       return;
     }
@@ -61,7 +61,7 @@ async function applyNegative(app: App, id: string, via: "reaction" | "ignore") {
   const rule = await learnIgnoreFromNotification(app, row);
   tx(app.db, () => {
     run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.negativeHandledAt', ?, '$.ignoreRule', json(?)) where id = ?", at, JSON.stringify(rule ? { id: rule.id, rule: rule.rule } : null), id);
-    if (rule && via === "reaction") notify(app, { title: "已记下这类不再提醒", body: `你对「${row.title}」这条提醒表示了不满意，以后这类不再提醒：${rule.rule}。不对的话在通知页的忽略规则里删掉。`, link: "#/notifications", urgency: "later" });
+    if (rule && via === "reaction") notify(app, { userId: row.userId, title: "已记下这类不再提醒", body: `你对「${row.title}」这条提醒表示了不满意，以后这类不再提醒：${rule.rule}。不对的话在通知页的忽略规则里删掉。`, link: "#/notifications", urgency: "later" });
   });
 }
 

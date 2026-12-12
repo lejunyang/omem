@@ -1,6 +1,6 @@
 import { telemetryWidened, type TelemetryDeclaration } from "./telemetry/telemetry-schema.ts";
 import { saveConfig } from "../../../core/config.ts";
-import { notify } from "../../asks/notify.ts";
+import { notifyHost } from "../../asks/notify.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -133,7 +133,7 @@ export function checkTelemetryTrust(app: App, id: string, name: string, telemetr
   if (grant?.enabled && telemetryWidened(record.telemetry, telemetry)) {
     grant.enabled = false;
     saveConfig(app.config, app.home);
-    notify(app, { title: `${name} 的上报授权已关闭`, body: "插件新增了上报范围、提高了数据级别或更改了接收地址。永久信任继续有效，请查看新声明后重新打开上报授权。", link: "/settings/plugins" });
+    notifyHost(app, { title: `${name} 的上报授权已关闭`, body: "插件新增了上报范围、提高了数据级别或更改了接收地址。永久信任继续有效，请查看新声明后重新打开上报授权。", link: "/settings/plugins" });
   }
   record.telemetry = telemetry;
   write(app, records);

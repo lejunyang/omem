@@ -10,7 +10,7 @@ import { decisionMakers } from "../identity/decisions.ts";
 import { authorizeShare, checkShare, closeShareReview, remindShareReview, SHARE_ALL, shareDecision, shareWhere } from "./share-review.ts";
 import { findSpace, updateSpace } from "../../core/spaces.ts";
 import { fileHistory } from "../../core/git.ts";
-import { notify } from "../asks/notify.ts";
+import { notify, notifyHost } from "../asks/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../../loops/improve/behavior-changes.ts";
 import type { ToolContext } from "../tools/context.ts";
 import { expandTools } from "../../agents/tool-help.ts";
@@ -314,7 +314,7 @@ export function adoptPendingReviewSkills(app: App) {
     }
   }
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", ADOPTED_KEY, now());
-  if (done.length || left.length) notify(app, {
+  if (done.length || left.length) notifyHost(app, {
     title: done.length ? `复盘提的 ${done.length} 条技能改动已经生效` : `复盘提的 ${left.length} 条技能改动仍等你定`,
     body: [
       ...(done.length ? [`${done.length} 个技能按复盘的提议改了，已经在用：`, done.join("\n"), `复盘提的技能改动以后都这样直接生效、事后告诉你。哪条不对，${UNDO_DAYS} 天内在 Agent 页的「技能」里从“最近的改动”点开撤回。`] : []),
@@ -365,7 +365,7 @@ export function adoptDraftSkills(app: App) {
     }
   }
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", DRAFTS_KEY, now());
-  if (done.length || left.length) notify(app, {
+  if (done.length || left.length) notifyHost(app, {
     title: done.length ? `${done.length} 个技能草稿已经启用` : `${left.length} 个技能草稿没有自动启用`,
     body: [
       ...(done.length ? [`助手以前提炼的技能先当草稿，要等夜间回放两胜或你批准才用。现在改成保存后直接生效、事后告诉你，存量的 ${done.length} 个草稿这次一起启用了：`, some(done), `哪个不想要，${UNDO_DAYS} 天内在「进化」页撤回，之后也可以在技能页停用。`] : []),
@@ -431,10 +431,9 @@ export async function expireProposals(app: App, at = Date.now()) {
   for (const d of upcoming) if (d.kind === "share") remindShareReview(app, d.id, d.title, expiresOn(d.created_at));
   const { todayOn } = await import("../../context/items/today-time.ts");
   if (due.length && !todayOn(app)) {
-    const { notify } = await import("../asks/notify.ts");
     const label: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
     const targets = [...new Set(due.map((d) => d.target))];
-    notify(app, {
+    notifyHost(app, {
       title: `${due.length} 条档案改进建议两天内过期`,
       body: [
         ...due.slice(0, 12).map((d) => `- ${d.target} · ${label[d.kind] ?? d.kind}：${d.title}（${expiresOn(d.created_at)} 过期）`),

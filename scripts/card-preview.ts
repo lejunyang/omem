@@ -192,7 +192,7 @@ async function samples(): Promise<Record<string, Card>> {
 
       const told = handling();
       const title = mentionTitle(mention, "修复已上线，测试账号可以加回白名单");
-      cards["mention"] = notificationCard(app, notify(app, { title, body: `小王请你把上周退掉的那批测试账号加回白名单。\n\n${story}\n\n加回去要你在管理后台操作，我这边做不了。`, runId: told, link: `#/runs/${told}` }, { push: false }));
+      cards["mention"] = notificationCard(app, notify(app, { userId: "owner", title, body: `小王请你把上周退掉的那批测试账号加回白名单。\n\n${story}\n\n加回去要你在管理后台操作，我这边做不了。`, runId: told, link: `#/runs/${told}` }, { push: false }));
 
       const drafted = handling();
       const draftHead = { title: mentionTitle(mention, "请你把测试账号加回白名单，回复拟好了"), markdown: resolveCitationsSync(app, `${story}\n\n加回去要你在管理后台操作；先替你回一句，发不发你定。`) };

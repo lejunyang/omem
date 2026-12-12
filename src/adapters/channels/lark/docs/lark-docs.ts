@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../../core/db.ts";
-import { notify } from "../../../../kernel/asks/notify.ts";
+import { notifyHost } from "../../../../kernel/asks/notify.ts";
 import { json } from "../../../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../../../core/users.ts";
 import { hasStoredFile } from "../../../../kernel/db/stored-files.ts";
@@ -246,7 +246,7 @@ export function refreshInBackground(app: App, opts: { space?: string; limit?: nu
       for (const [spaceId, ids] of changed) scheduleIngest(app, spaceId, ids, "飞书文档有新内容或新链接的文档");
       lastResult = { ...s, todo: [], finishedAt: new Date().toISOString() };
       const n = changed.reduce((k, [, ids]) => k + ids.length, 0);
-      notify(app, { title: `${s.metadataOnly ? "飞书目录更新" : "飞书文档重新读取"}完成：${s.done}/${s.total}`, body: s.metadataOnly ? `已更新 ${s.done} 篇目录，${s.failed} 篇未能完整读取。正文和附件保持不变，可重新预览归档。` : `${s.failed ? `${s.failed} 篇读取失败。` : ""}${s.skipped ? `${s.skipped} 篇在本次已作为链接读过，跳过。` : ""}有新内容或新导入的 ${n} 篇已交给整理。`, urgency: "later" });
+      notifyHost(app, { title: `${s.metadataOnly ? "飞书目录更新" : "飞书文档重新读取"}完成：${s.done}/${s.total}`, body: s.metadataOnly ? `已更新 ${s.done} 篇目录，${s.failed} 篇未能完整读取。正文和附件保持不变，可重新预览归档。` : `${s.failed ? `${s.failed} 篇读取失败。` : ""}${s.skipped ? `${s.skipped} 篇在本次已作为链接读过，跳过。` : ""}有新内容或新导入的 ${n} 篇已交给整理。`, urgency: "later" });
       if (s.unreadable.length) tellUnreadable(app, "重新读取飞书文档", null, s.unreadable);
     })
     .catch((e) => console.warn("[omem] 刷新飞书文档失败：", (e as Error).message))

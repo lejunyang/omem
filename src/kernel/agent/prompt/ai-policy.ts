@@ -236,7 +236,8 @@ export async function waitForPolicy(app: App, scope: PolicyScope, runId: string 
   const deadline = typeof saved === "number" ? saved : Date.now() + app.config.agents.queueTimeoutMinutes * 60_000;
   if (Date.now() >= deadline) {
     const { notify } = await import("../../asks/notify.ts");
-    notify(app, { title: "等待 AI 超时", body: text, runId });
+    const { runBeneficiary } = await import("../../identity/run-subjects.ts");
+    notify(app, { userId: runBeneficiary(app, runId), title: "等待 AI 超时", body: text, runId });
     throw new Error("等待 AI 超时：" + text);
   }
   if (saved === undefined) {

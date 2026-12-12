@@ -6,6 +6,7 @@ import type { CommandRule, OperationRule } from "../../../core/config.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { now, truncate, webLink } from "../../../core/util.ts";
 import { findUser, nameForOthers, OWNER } from "../../../core/users.ts";
+import { canReadRun } from "../../identity/permissions.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
 import type { Ask } from "../../asks/asks.ts";
@@ -47,6 +48,8 @@ export type OperationGrant = {
   /** The command's arguments as the approver sees them (secrets masked, command-args.ts). */
   shown?: string[];
   member: string;
+  /** The requester before a borrowed browser applies its owner's rules. */
+  beneficiaryId?: string;
   ruleId: string;
   egressFallback?: boolean;
   fieldSummary?: string;
@@ -292,20 +295,21 @@ export function settled(app: App, ask: Ask) {
   return ask.status === "cancelled" ? { kind: "expired" as const } : { kind: ask.approved ? ("approved" as const) : ("declined" as const), by, text: [ask.answer, ask.result].filter(Boolean).join("。") };
 }
 
-/** An answer nobody's command was waiting for: wake the run that asked, or tell the owner. */
+/** A late decision goes back to the requesting run or its original beneficiary. */
 export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) {
   const runId = ask.runId;
   const { notify } = await import("../../asks/notify.ts");
-  // Nothing is left to pick the decision up. The approver's own card already shows how it ended: when
-  // that was the owner, this is only a record on the web; someone else's decision the owner hears of
-  // with the day's other progress.
-  const fallback = () => notify(app, { title: "命令审批有了结果", body: note, link: runId ? `#/runs/${runId}` : "#/", urgency: c.approverName === "本人" ? "silent" : "later" });
-  if (!runId) return fallback();
-  const r = one<{ input: string; user_id: string | null }>(app.db, "select input,user_id from runs where id = ?", runId);
-  const input = safeJson(r?.input) as { conversationId?: string; threadId?: string; spec?: string; itemStepApproval?: string };
+  const r = runId ? one<{ input: string; user_id: string | null }>(app.db, "select input,user_id from runs where id = ?", runId) : undefined;
+  const userId = c.beneficiaryId ?? r?.user_id ?? c.member ?? ask.userId;
+  if (runId && (!r || !canReadRun(app, userId, runId))) {
+    return notify(app, { userId, title: "命令审批有了结果", body: "这次审批已结束，原运行的详情不可见。", urgency: "silent" });
+  }
+  const fallback = () => notify(app, { userId, title: "命令审批有了结果", body: note, link: runId ? `#/runs/${runId}` : "#/", urgency: c.approverName === "本人" ? "silent" : "later" });
+  if (!r || !runId || (r.user_id && r.user_id !== userId)) return fallback();
+  const input = safeJson(r.input) as { conversationId?: string; threadId?: string; spec?: string; itemStepApproval?: string };
   // An approval received while the original request is waiting still goes through signalDecision.
   // Once it is no longer waiting, don't start an untracked second attempt at this one-shot step.
-  if (input.itemStepApproval) return notify(app, { userId: r?.user_id ?? OWNER, title: "事项步骤的命令审批有了结果",
+  if (input.itemStepApproval) return notify(app, { userId, title: "事项步骤的命令审批有了结果",
     body: "原执行轮已不在等这项审批，不会自动再执行。请先核对步骤结果。", link: `#/runs/${runId}` });
   const conversationId = input.conversationId ?? input.threadId;
   const target = conversationId ? { conversationId } : input.spec ? { spec: input.spec, resumeRunId: runId } : null;

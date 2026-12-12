@@ -34,7 +34,7 @@ describe("item notices the assistant starts: whose Feishu they reach (notify.ite
     expect(kept.quiet).toContain("只记在这里");
     expect(countsAsUnread(kept)).toBe(false);
     // The owner's goes out as before.
-    notify(app, { title: "项目 A 有新进展", runId: runOf(app, "ingest") });
+    notify(app, { userId: "owner", title: "项目 A 有新进展", runId: runOf(app, "ingest") });
     expect(pushed.map((p) => p.userId)).toEqual(["owner"]);
   });
 
@@ -46,7 +46,7 @@ describe("item notices the assistant starts: whose Feishu they reach (notify.ite
     app.config.notify.itemPush.owner = false;
     setAssist(app, { defaults: { push: true }, people: { ann: { push: false } } });
     notify(app, { userId: "ann", title: "又一条", runId: runOf(app, "ingest", "ann") });
-    const own = notify(app, { title: "项目 A 有新进展", runId: runOf(app, "ingest") });
+    const own = notify(app, { userId: "owner", title: "项目 A 有新进展", runId: runOf(app, "ingest") });
     expect(pushed).toHaveLength(1);
     expect(stored(app, own.id, "owner").quiet).toBeTruthy();
     // Members as a whole, without an override of their own.

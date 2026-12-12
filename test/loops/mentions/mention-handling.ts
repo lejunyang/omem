@@ -367,14 +367,14 @@ export function registerHandlingCases(fixture: MentionFixture) {
     const id = createRun(app, { userId: "owner", kind: "agent", title: "试卡片", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
     const links = mentionLinks(app, id)!;
     expect(links.origin).toBe("https://applink.feishu.cn/client/chat/open?openChatId=oc_team&position=42");
-    const n = notify(app, { title: "小王 在「项目 A 讨论群」找你：问上线时间", body: "周四下午能上。", runId: id, link: `#/runs/${id}` }, { push: false });
+    const n = notify(app, { userId: "owner", title: "小王 在「项目 A 讨论群」找你：问上线时间", body: "周四下午能上。", runId: id, link: `#/runs/${id}` }, { push: false });
     const card = JSON.stringify(notificationCard(app, n));
     expect(card).toContain("打开原消息");
     expect(card).toContain("openChatId=oc_team&position=42");
     expect(card).not.toContain("打开链接");
     // A notification of any other run keeps the usual card.
     const other = createRun(app, { userId: "owner", kind: "agent", title: "别的", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "" } }).id;
-    expect(JSON.stringify(notificationCard(app, notify(app, { title: "别的事", body: "…", runId: other }, { push: false })))).not.toContain("打开原消息");
+    expect(JSON.stringify(notificationCard(app, notify(app, { userId: "owner", title: "别的事", body: "…", runId: other }, { push: false })))).not.toContain("打开原消息");
     // The draft card: the same link, apart from its buttons.
     app.config.lark.enabled = true;
     run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
@@ -387,10 +387,10 @@ export function registerHandlingCases(fixture: MentionFixture) {
     const s = store([m]);
     const line = one<{ line: number }>(app.db, "select line from lark_message_lines where message_id = ?", m.message_id)!.line;
     const ref = `src:${s.id}#L${line}`;
-    const first = notify(app, { title: "小王问上线时间", body: "…", sourceRefs: [ref] });
-    expect(() => notify(app, { title: "小王追问上线", body: "…", sourceRefs: [ref] })).toThrow(/已经提醒过本人/);
-    expect(notify(app, { title: "小王问上线时间：周四可上", body: "…", sourceRefs: [ref], replaces: first.id }).replaces).toBe(first.id);
-    notify(app, { title: "同步完成", body: "…" });
-    notify(app, { title: "同步完成", body: "…" });
+    const first = notify(app, { userId: "owner", title: "小王问上线时间", body: "…", sourceRefs: [ref] });
+    expect(() => notify(app, { userId: "owner", title: "小王追问上线", body: "…", sourceRefs: [ref] })).toThrow(/已经提醒过本人/);
+    expect(notify(app, { userId: "owner", title: "小王问上线时间：周四可上", body: "…", sourceRefs: [ref], replaces: first.id }).replaces).toBe(first.id);
+    notify(app, { userId: "owner", title: "同步完成", body: "…" });
+    notify(app, { userId: "owner", title: "同步完成", body: "…" });
   });
 }

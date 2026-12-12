@@ -100,7 +100,7 @@ describe("今天：拼卡", () => {
     expect(t.context).toMatchObject({ handler: "today", next: expect.any(Array), digest: true });
     // A question somebody else's work asked and a held notification change nothing on it.
     createAsk(app, { userId: "owner", runId: null, question: "评审会定在周几？" });
-    notify(app, { title: "后台查询完成", urgency: "later" });
+    notify(app, { userId: "owner", title: "后台查询完成", urgency: "later" });
     expect((await buildToday(app))!.question).toBe(t.question);
   });
 
@@ -111,7 +111,7 @@ describe("今天：拼卡", () => {
     proposedMetric(app, "退款失败数");
     const gone = upsertItem(app, undefined, { title: "整理报销单" }, "user");
     upsertItem(app, gone.id, { status: "expired", note: "自动过期：14 天没有新进展。" }, "agent");
-    notify(app, { title: "后台查询完成", urgency: "later" });
+    notify(app, { userId: "owner", title: "后台查询完成", urgency: "later" });
     expect(await buildToday(app)).toBeNull();
     expect(await sendToday(app)).toBeNull();
   });

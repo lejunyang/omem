@@ -10,7 +10,7 @@ import { readProcess } from "../read-process.ts";
 import { searchStage } from "../trace.ts";
 import { modelSource, onnxThreads, osdkModelDir, prepareLocalModel } from "../local-models.ts";
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
-import { notify } from "../../../kernel/asks/notify.ts";
+import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
 import { untilAbort } from "../../../core/util.ts";
 
@@ -50,7 +50,7 @@ export async function getEmbedder(app: App, inProcess = false, checkModel = true
       recent.set(app, { lastMs: 0, lastError: error, writeError: error });
       const notice = current + "->" + id;
       if (one<{value: string}>(app.db, "select value from kv where key='embedding_model_notice'")?.value !== notice) {
-        notify(app, { title: "插件向量已暂停", body: error, urgency: "later", plain: true });
+        notifyHost(app, { title: "插件向量已暂停", body: error, urgency: "later", plain: true });
         run(app.db, "insert or replace into kv(key,value) values('embedding_model_notice',?)", notice);
       }
       return null;

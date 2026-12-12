@@ -1,6 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
-import { notify } from "../../../../kernel/asks/notify.ts";
+import { notifyHost } from "../../../../kernel/asks/notify.ts";
 import { emailHolder, linkIdentity, normalEmail, resolveIdentity, updateUser, userName } from "../../../../core/users.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { larkCli } from "../lark-cli.ts";
@@ -63,7 +63,7 @@ export async function claimLarkSender(app: App, client: any, sender: { openId: s
   }
   if (!hits.length) return miss();
   if (hits.length > 1) {
-    notify(app, { title: "飞书上的人对应了多个账号", body: `${name || sender.openId} 找机器人了，${hits.map((u) => `${u.name}（${u.id}）`).join("、")} 都可能是他，没有自动对应：设置 → 成员 里改掉重复的名字或邮箱。`, link: "#/settings?tab=members", urgency: "normal" });
+    notifyHost(app, { title: "飞书上的人对应了多个账号", body: `${name || sender.openId} 找机器人了，${hits.map((u) => `${u.name}（${u.id}）`).join("、")} 都可能是他，没有自动对应：设置 → 成员 里改掉重复的名字或邮箱。`, link: "#/settings?tab=members", urgency: "normal" });
     return miss();
   }
   const u = hits[0];
@@ -71,7 +71,7 @@ export async function claimLarkSender(app: App, client: any, sender: { openId: s
   if (!u.email && email && !emailHolder(app, email, u.id)) updateUser(app, u.id, { email });
   audit(app, "system", "lark.identity.claim", u.id, { openId: sender.openId, by, email, name });
   const how = by === "email" ? `飞书通讯录的邮箱 ${email}` : by === "message" ? `你的飞书读到的同一条消息的发送人（邮箱 ${email}）` : by === "user_id" ? `账号邮箱 ${u.email} 在飞书上就是他` : `名字「${name}」（账号没有邮箱，按名字对应的）`;
-  notify(app, { title: "预建的账号已对应到飞书", body: `${name || u.name} 第一次找机器人，按${how}对应到账号 ${userName(app, u.id)}（${u.id}），之后按他的空间权限回答，不再当访客。不对的话在 设置 → 成员 解除。`, link: "#/settings?tab=members", urgency: "later" });
+  notifyHost(app, { title: "预建的账号已对应到飞书", body: `${name || u.name} 第一次找机器人，按${how}对应到账号 ${userName(app, u.id)}（${u.id}），之后按他的空间权限回答，不再当访客。不对的话在 设置 → 成员 解除。`, link: "#/settings?tab=members", urgency: "later" });
   return u.id;
 }
 

@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../asks/notify.ts";
+import { notifyHost } from "../asks/notify.ts";
 import { peerFetch } from "./peers.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
@@ -138,7 +138,7 @@ export async function flushOutbox(app: App, opts: { peer?: string } = {}) {
       if (refused(e)) {
         run(app.db, "update fed_outbox set status = 'rejected', error = ?, tries = tries + 1 where id = ?", error, r.id);
         rejected++;
-        notify(app, { title: `${r.peer} 没有接受一条补发的写入`, body: `${r.tool}：${summaryOf(json(r.args, {}))}\n\n原因：${error}\n\n它留在 设置 → 设备 的发件箱里，可以删掉或到 ${r.peer} 上重做。`, link: "#/settings?tab=peers" });
+        notifyHost(app, { title: `${r.peer} 没有接受一条补发的写入`, body: `${r.tool}：${summaryOf(json(r.args, {}))}\n\n原因：${error}\n\n它留在 设置 → 设备 的发件箱里，可以删掉或到 ${r.peer} 上重做。`, link: "#/settings?tab=peers" });
       } else {
         run(app.db, "update fed_outbox set error = ?, tries = tries + 1 where id = ?", error, r.id);
         down.add(r.peer);

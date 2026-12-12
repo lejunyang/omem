@@ -169,9 +169,9 @@ export const peerCommands: Record<string, Command> = {
     description: "另一台设备的备份没成功：在这里提醒本人（经这台的飞书机器人）",
     schema: z.object({ from: z.string().min(1).max(80), title: z.string().min(1).max(120), body: z.string().max(1500).default("") }).strict(),
     run: async (app, a) => {
-      const { notify, pushesToOwner } = await import("../asks/notify.ts");
+      const { notifyHost, pushesToOwner } = await import("../asks/notify.ts");
       const pushed = pushesToOwner(app);
-      if (pushed) notify(app, { title: `${a.title}（${a.from} 上的备份）`, body: a.body, tone: "warning" });
+      if (pushed) notifyHost(app, { title: `${a.title}（${a.from} 上的备份）`, body: a.body, tone: "warning" });
       return { pushed };
     },
   },
@@ -424,8 +424,8 @@ export const peerCommands: Record<string, Command> = {
       return await new Promise((resolve) => {
         authorizeDoubao(app.home, target, (url, userCode, expiresIn) => resolve({ appId: target.appId, url, userCode, expiresInMinutes: Math.round(expiresIn / 60) }))
           .then(async () => {
-            const { notify } = await import("../asks/notify.ts");
-            notify(app, { title: "豆包已授权", body: `应用 ${target.name ?? target.appId} 的豆包授权已保存，可以把后端设为 doubao` });
+            const { notifyHost } = await import("../asks/notify.ts");
+            notifyHost(app, { title: "豆包已授权", body: `应用 ${target.name ?? target.appId} 的豆包授权已保存，可以把后端设为 doubao` });
           })
           .catch((e) => resolve({ error: (e as Error).message }));
       });

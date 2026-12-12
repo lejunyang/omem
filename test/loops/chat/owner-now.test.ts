@@ -105,7 +105,7 @@ describe("what the owner is doing right now", () => {
       run(app.db, "update messages set created_at = ? where conversation_id = ? and created_at = ?", new Date().toISOString(), work.id, iso(0));
       const r = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" });
       upsertItem(app, item.id, { sourceRefs: [`src:${receipts.id}#L1`] }, "agent");
-      const make = (extra: Record<string, unknown> = {}) => notify(app, { title: "退款入口改造：测试环境部署失败", body: "部署失败。", entity: "item", entityId: item.id, sourceRefs: [`src:${receipts.id}#L1`], runId: r.id, agentInitiated: true, graceDone: true, tone: "warning", ...extra }, { push: false });
+      const make = (extra: Record<string, unknown> = {}) => notify(app, { userId: "owner", title: "退款入口改造：测试环境部署失败", body: "部署失败。", entity: "item", entityId: item.id, sourceRefs: [`src:${receipts.id}#L1`], runId: r.id, agentInitiated: true, graceDone: true, tone: "warning", ...extra }, { push: false });
       const n = make();
       expect(await quietHandledNotification(app, n)).toBe(true);
       const row = JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id = ?", n.id)!.context);
@@ -121,7 +121,7 @@ describe("what the owner is doing right now", () => {
     addLocalMaterials(app, item.id, [{ kind: "conversation", ref: talk.id }], "owner", "user");
     const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
     const tell = (itemId: string, title: string, body: string, hours: number, context: Record<string, unknown> = {}, read = false) => {
-      const n = notify(app, { title, body, entity: "item", entityId: itemId, sourceRefs: [], graceDone: true }, { push: false });
+      const n = notify(app, { userId: "owner", title, body, entity: "item", entityId: itemId, sourceRefs: [], graceDone: true }, { push: false });
       run(app.db, "update notifications set at = ?, read_at = ?, context = json_patch(context, ?) where id = ?", ago(hours), read ? ago(hours - 0.1) : null, JSON.stringify(context), n.id);
       return n.id;
     };

@@ -24,7 +24,7 @@ it("counts each firing once, not skips, delayed continuations, or undelivered wo
     fire("later", 0, "delay", agent());
     fire("later#later", 0, "agent", agent("done", "延后复查完成"));
     const spoken = agent("done", "发过了，不重复发");
-    notify(app, { title: "需要处理", runId: spoken });
+    notify(app, { userId: "owner", title: "需要处理", runId: spoken });
     fire("spoken", 0, "agent", spoken);
     fire("skipped", 0, "skip", merged);
     fire("pending", 12, "agent", agent("queued"));
