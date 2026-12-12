@@ -6,6 +6,7 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { HttpError } from "../../core/util.ts";
+import { hostAccount, requireHostAccount } from "../../kernel/identity/space-jobs.ts";
 import { accountCatalog, acpCatalog } from "../../kernel/agent/backends/catalog.ts";
 import { GROUP_ID, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled, type SkillGroups } from "./skill-groups.ts";
 import { forgetSkillCache, listSkills, readSkill } from "../../kernel/agent/prompt/specs.ts";
@@ -584,16 +585,17 @@ export async function scheduleSkillOrganize(app: App) {
   const loose = pending.length - fresh.length;
   if (!fresh.length && loose < LOOSE_ENOUGH) return null;
   if (Date.now() - Math.max(...pending.map((p) => p.mtime)) < SETTLE_MS) return null;
-  return queueSkillOrganize(app);
+  return queueSkillOrganize(app, hostAccount(app).userId);
 }
 
 /** Queue a pass (the owner's button, or the schedule); `group`: look over that whole group again. */
-export async function queueSkillOrganize(app: App, opts: { group?: string } = {}) {
+export async function queueSkillOrganize(app: App, userId: string, opts: { group?: string } = {}) {
+  const { spaceId } = requireHostAccount(app, userId);
   if (await organizerBusy(app)) throw new HttpError(409, "已有整理技能分组的运行在进行");
   if (opts.group && !listSkillGroups(app).some((g) => g.id === opts.group)) throw new HttpError(404, `没有分组 ${opts.group}`);
   const { createRun } = await import("../../kernel/agent/run/runs.ts");
   const n = opts.group ? 0 : pendingSkills(app).length;
-  return createRun(app, { kind: "skill-organize", spaceId: "personal", title: opts.group ? `整理技能分组 ${opts.group}` : `整理技能分组（${n} 个技能）`, input: opts });
+  return createRun(app, { kind: "skill-organize", spaceId, userId, title: opts.group ? `整理技能分组 ${opts.group}` : `整理技能分组（${n} 个技能）`, input: { group: opts.group } });
 }
 
 function groupsOverview(app: App, state: SkillGroups) {
