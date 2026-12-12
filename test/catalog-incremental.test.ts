@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordWikiNodes, type WikiNode } from "../src/channels/lark-wiki.ts";
 import { all } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { moveSource } from "../src/sources/archive.ts";
-import { nearestLevel, nodeLevels, setAttention, setNodeLevel, type Level, type SetBy } from "../src/sources/attention.ts";
-import { buildCatalog, catalog, catalogStats, chainOf, type Catalog } from "../src/sources/catalog.ts";
-import { appendToSource, deleteSource, upsertSource } from "../src/sources/store.ts";
+import { moveSource } from "../src/context/sources/intake/archive.ts";
+import { nearestLevel, nodeLevels, setAttention, setNodeLevel, type Level, type SetBy } from "../src/context/sources/intake/attention.ts";
+import { buildCatalog, catalog, catalogStats, chainOf, type Catalog } from "../src/context/sources/catalog.ts";
+import { appendToSource, deleteSource, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 afterEach(() => { vi.useRealTimers(); });

@@ -53,7 +53,7 @@ async function savePersonalFromTool(ctx: ToolContext, a: { name: string; descrip
   const prev = findPersonalSkill(ctx.app, me, a.name);
   const byAgent = ctx.actor === "agent" && !!ctx.runId;
   if (byAgent && !a.owner_request) {
-    const { contentVersion, mayPropose } = await import("../../items/choices.ts");
+    const { contentVersion, mayPropose } = await import("../../context/items/choices.ts");
     const taken = mayPropose(ctx.app, me, "skill", `personal:${a.name}`, contentVersion(a.body.trim()));
     if (!taken.ok) throw new HttpError(409, `${whose} ${taken.at.slice(0, 10)} 删掉过个人技能 ${a.name}：一个月内不要自己再存同样的。他这一轮明确要求时带上 owner_request（他的原话）再保存`);
   }
@@ -126,7 +126,7 @@ export function registerSaveSkillTool() {
       // alone. A role whose job is tidying up (a nightly tidy-up, nobody asked) also leaves a text that is the
       // owner's own hand: its version waits as a proposal, as a profile review's does.
       if (ctx.actor === "agent" && ctx.runId) {
-        const { contentVersion, mayPropose, recordChoice } = await import("../../items/choices.ts");
+        const { contentVersion, mayPropose, recordChoice } = await import("../../context/items/choices.ts");
         const taken = mayPropose(ctx.app, OWNER, "skill", a.name, contentVersion(a.body.trim()));
         if (ownerSaid(ctx.app, ctx.runId, a.owner_request)) {
           if (!taken.ok) recordChoice(ctx.app, { userId: OWNER, kind: "skill", target: a.name, choice: "keep", via: "chat" });

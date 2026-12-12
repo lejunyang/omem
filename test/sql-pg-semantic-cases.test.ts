@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
 import { all, dbBackend, run, sqliteFunction } from "../src/core/db.ts";
-import { knowledgeQuery } from "../src/wiki/miss-leads.ts";
+import { knowledgeQuery } from "../src/context/wiki/miss-leads.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

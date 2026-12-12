@@ -132,7 +132,7 @@ describe("feishu /model card actions", () => {
 
 describe("feishu item reminder cards", () => {
   it("resolves 已处理/忽略 without an agent and answers in the callback shape Feishu accepts", async () => {
-    const { upsertItem, getItem } = await import("../src/items/store.ts");
+    const { upsertItem, getItem } = await import("../src/context/items/store.ts");
     const { recordInteraction } = await import("../src/channels/lark-send.ts");
     const app = testApp();
     app.config.lark.ownerOpenId = "ou_owner";
@@ -151,7 +151,7 @@ describe("feishu item reminder cards", () => {
   });
 
   it("turns citations into links Feishu can open and drops internal ones", async () => {
-    const { upsertSource } = await import("../src/sources/store.ts");
+    const { upsertSource } = await import("../src/context/sources/store.ts");
     const { resolveCitations } = await import("../src/channels/common.ts");
     const app = testApp();
     const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/AbC", title: "文档", text: "x" });

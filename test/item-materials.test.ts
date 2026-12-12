@@ -4,9 +4,9 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { addMaterials, itemMaterials, materialSpaces, materialsBrief, materialViews, removeMaterials } from "../src/items/materials.ts";
-import { itemEvents, upsertItem } from "../src/items/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { addMaterials, itemMaterials, materialSpaces, materialsBrief, materialViews, removeMaterials } from "../src/context/items/work/materials.ts";
+import { itemEvents, upsertItem } from "../src/context/items/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

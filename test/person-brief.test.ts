@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { ownerContextParts } from "../src/agents/owner-now.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { peopleInChat } from "../src/agents/work-state.ts";
-import { sharedFactLines } from "../src/agents/work-state-job.ts";
+import { peopleInChat } from "../src/context/work/work-state.ts";
+import { sharedFactLines } from "../src/context/work/work-state-job.ts";
 import { setVisibility } from "../src/auth/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
-import { personBrief } from "../src/sources/run-context.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { personBrief } from "../src/context/sources/run-context.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 /** Who the person at hand is: the owner's card for the owner's runs, the shared profile (as far as the reader may see) for anyone else's. */

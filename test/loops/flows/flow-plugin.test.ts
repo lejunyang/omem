@@ -14,12 +14,12 @@ import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
 import { getRun, setRunOutput } from "../../../src/agents/runs.ts";
 import { runPluginStage } from "../../../src/loops/flows/plugins/runner.ts";
 import { all, run } from "../../../src/core/db.ts";
-import { upsertSource } from "../../../src/sources/store.ts";
-import { mergeSources } from "../../../src/sources/duplicates.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { gateSettingsForFlow, saveGateChecks } from "../../../src/loops/flows/plugins/gates.ts";
 
 describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {

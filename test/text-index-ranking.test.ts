@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { selectTextRanking, type TextRankingConfig } from "../src/search/postgres-text-ranking.ts";
+import { selectTextRanking, type TextRankingConfig } from "../src/context/search/postgres/postgres-text-ranking.ts";
 import { databaseSchema, postgresOptions } from "../src/core/sql-driver/config.ts";
 const cases = [160016,170012,180001].flatMap(serverVersion => [false,true].flatMap(extensionUsable =>
   [false,true].flatMap(slowQueriesResolved => [false,true].flatMap(vectorEnabled =>

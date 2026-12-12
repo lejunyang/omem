@@ -1,9 +1,9 @@
 import { afterEach, expect, it } from "vitest";
 import { all, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { embedPending, setEmbedderForTests } from "../src/search/embeddings.ts";
-import { search } from "../src/search/search.ts";
-import { originKeyOf, upsertSource } from "../src/sources/store.ts";
+import { embedPending, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
+import { search } from "../src/context/search/search.ts";
+import { originKeyOf, upsertSource } from "../src/context/sources/store.ts";
 import { fakeEmbedder, testApp } from "./helpers.ts";
 
 afterEach(() => setEmbedderForTests(null));

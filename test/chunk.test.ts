@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chunkMarkdown, chunkSource } from "../src/sources/chunk.ts";
-import { parseCode } from "../src/sources/code.ts";
+import { chunkMarkdown, chunkSource } from "../src/context/sources/chunk.ts";
+import { parseCode } from "../src/context/sources/code/code.ts";
 
 describe("chunkMarkdown", () => {
   it("keeps heading paths and exact line ranges", () => {

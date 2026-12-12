@@ -4,8 +4,8 @@ import { tx } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { now } from "../src/core/util.ts";
-import { citationReach } from "../src/sources/reach.ts";
-import { archiveEvidenceFor, homingOverview, sweepHoming } from "../src/sources/homing.ts";
+import { citationReach } from "../src/context/sources/links/reach.ts";
+import { archiveEvidenceFor, homingOverview, sweepHoming } from "../src/context/sources/intake/homing.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 /**

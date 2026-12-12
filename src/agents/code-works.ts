@@ -3,7 +3,7 @@ import { preCheckOf, type PreCheck } from "./pre-check.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { json, localStamp, now } from "../core/util.ts";
-import { reqStatuses } from "../items/requirements.ts";
+import { reqStatuses } from "../context/items/work/requirements.ts";
 import { designCounts, designForWork, type DesignCounts } from "../loops/designs/store.ts";
 import type { DesignOrigin, DesignStatus } from "../loops/designs/types.ts";
 

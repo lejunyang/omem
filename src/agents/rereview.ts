@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { citeFinding } from "../sources/cite-anchors.ts";
+import { citeFinding } from "../context/sources/links/cite-anchors.ts";
 import { offerReviewResolve, reviewResolutionChanged } from "./review-sync.ts";
 import { findingEvent } from "../plugins/event-store.ts";
 import { all, one, run as exec, withinTx } from "../core/db.ts";

@@ -2,14 +2,14 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../agents/runs.ts";
-import { getSource, sourceText } from "../../../sources/store.ts";
+import { getSource, sourceText } from "../store.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { userName, OWNER, scopeFor } from "../../../core/users.ts";
 import { can } from "../../../auth/permissions.ts";
-import { isPrivateChat, sourceRoute, prepareArchive, moveSource, ARCHIVE_FIELDS, archiveRuleSchema } from "../../../sources/archive.ts";
+import { isPrivateChat, sourceRoute, prepareArchive, moveSource, ARCHIVE_FIELDS, archiveRuleSchema } from "../intake/archive.ts";
 import { run } from "../../../core/db.ts";
-import { archiveEvidence } from "../../../sources/homing.ts";
+import { archiveEvidence } from "../intake/homing.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 
 export function registerArchiveTools() {
@@ -36,7 +36,7 @@ export function registerArchiveTools() {
       const s = getSource(ctx.app, a.source_id);
       writeSpace(ctx, s.spaceId, "sources.edit");
       // A member's document (sources/member-homing.ts): “personal” means where it is, and it only goes where that member may capture into.
-      const homing = await import("../../../sources/member-homing.ts");
+      const homing = await import("../intake/member-homing.ts");
       const member = homing.memberOfSpace(ctx.app, s.spaceId);
       // 整理 writes only in its own space: where it files to is checked against what the person it works for may do.
       let target = member && findSpace(ctx.app, a.space)?.kind === "personal" ? s.spaceId : reading ? fileInto(ctx, a.space) : writeSpace(ctx, a.space, "sources.edit");
@@ -74,7 +74,7 @@ export function registerArchiveTools() {
         const then = reading ? "接着照常整理它。" : "";
         return verdict === "unsure" ? `留在 ${s.spaceId}，记为“判断不了”，本人会在归档规则页看到${candidates.length ? `（可能的空间：${candidates.join("、")}）` : ""}。${then}` : `留在 ${s.spaceId}；有新旁证时会再判断。${then}`;
       }
-      if (reading) await (await import("../../../sources/ingest-homing.ts")).judgedAway(ctx.app, ctx.runId, s.id, s.spaceId, a.reason);
+      if (reading) await (await import("../intake/ingest-homing.ts")).judgedAway(ctx.app, ctx.runId, s.id, s.spaceId, a.reason);
       return `已归档到 ${target}；材料 ID ${s.id} 保持不变。${byAccess ? "按这位成员的设置，只有在飞书里能看这篇的人读得到全文。" : ""}${reading ? `这次不再为它写记忆、事项、整理结果、画像或页面：${target} 的整理会读它，你写的依据会带过去。` : ""}`;
     },
   });

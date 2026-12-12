@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { lineStateSchema, proposeSchema } from "../../../items/line-schemas.ts";
+import { lineStateSchema, proposeSchema } from "../work/line-schemas.ts";
 import { HttpError } from "../../../core/util.ts";
-import { CHANGE_TYPES } from "../../../items/changes.ts";
+import { CHANGE_TYPES } from "../changes/changes.ts";
 import { OWNER, nameForOthers, findUser } from "../../../core/users.ts";
-import { findItem } from "../../../items/store.ts";
+import { findItem } from "../store.ts";
 
 export function registerWorkLineTools() {
   def({
@@ -12,7 +12,7 @@ export function registerWorkLineTools() {
     write: true, schema: lineStateSchema,
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(403, "只有看工作线现状的运行能交");
-      return (await import("../../../items/lines.ts")).submitLineState(ctx.app, ctx.runId, a);
+      return (await import("../work/lines.ts")).submitLineState(ctx.app, ctx.runId, a);
     },
   });
 
@@ -34,8 +34,8 @@ export function registerWorkLineTools() {
     }),
     handler: async (ctx, a) => {
       const actor = ctx.userId ?? OWNER;
-      const people = await import("../../../items/people.ts");
-      const { seesLine, viewerOf } = await import("../../../items/member-work.ts");
+      const people = await import("../members/people.ts");
+      const { seesLine, viewerOf } = await import("../members/member-work.ts");
       const line = findItem(ctx.app, a.line);
       if (!line || (actor !== OWNER && line.userId !== actor && !seesLine(viewerOf(ctx.app, actor), line, people.isShared(ctx.app, line)))) throw new HttpError(404, "工作线不存在");
       if (ctx.spaces && !ctx.spaces.includes(line.spaceId)) throw new HttpError(403, "这条线不在这次运行能用的空间里");
@@ -71,7 +71,7 @@ export function registerWorkLineTools() {
     write: true, schema: proposeSchema,
     handler: async (ctx, a) => {
       if (ctx.role !== "work-state" || !ctx.runId || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有每晚的近况整理能归工作线");
-      return (await import("../../../items/lines.ts")).proposeLines(ctx.app, ctx.runId, a);
+      return (await import("../work/lines.ts")).proposeLines(ctx.app, ctx.runId, a);
     },
   });
 }

@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
-import { requireItem } from "../../items/access.ts";
+import { requireItem } from "../../context/items/access.ts";
 import { studyOperation } from "../flows/engine.ts";
 import { closeDirection, direction, setFindingState } from "./store.ts";
 import { chooseDirection, studyView } from "./service.ts";

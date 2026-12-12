@@ -4,8 +4,8 @@ import { OWNER, canWrite } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { updateThread } from "../agents/threads.ts";
 import { getContext, larkScopeOf } from "../channels/listen.ts";
-import { addMaterials } from "../items/materials.ts";
-import { addItemEvent } from "../items/store.ts";
+import { addMaterials } from "../context/items/work/materials.ts";
+import { addItemEvent } from "../context/items/store.ts";
 import { deliverSituation, instanceOfThread, requireInstance, touchSituation, type SituationInstance } from "./instances.ts";
 import { requireSituation } from "./settings.ts";
 

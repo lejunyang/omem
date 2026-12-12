@@ -9,7 +9,7 @@ import { HttpError, truncate } from "../core/util.ts";
 import { guestSpaces, emptyGuestSpace } from "../channels/lark-guest.ts";
 import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
 import { findRule } from "../rules/store.ts";
-import { workInConversation } from "./agent-work.ts";
+import { workInConversation } from "../context/work/agent-work.ts";
 import { FRONT_AFTER_MS, flushRecoveredReplies, queueTurn, retryChannelReply, replyAddress, workingTurn, type Inbound } from "./inbox.ts";
 import { interimProgress, liveProgress, messagesById, seesProgress, workTreeText } from "./live-progress.ts";
 import { longTaskInThread } from "./long-tasks.ts";

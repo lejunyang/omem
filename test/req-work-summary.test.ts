@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { addLocalMaterials } from "../src/items/materials.ts";
-import { itemWork } from "../src/items/work.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { addLocalMaterials } from "../src/context/items/work/materials.ts";
+import { itemWork } from "../src/context/items/work/work.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { run } from "../src/core/db.ts";
 import { OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";

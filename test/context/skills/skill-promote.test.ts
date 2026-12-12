@@ -11,7 +11,7 @@ import { one } from "../../../src/core/db.ts";
 import { listNotifications } from "../../../src/core/notify.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER, updateUser } from "../../../src/core/users.ts";
-import { setEmbedderForTests } from "../../../src/search/embeddings.ts";
+import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;

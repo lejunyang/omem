@@ -9,8 +9,8 @@ import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { createAsk, getAsk } from "../src/agents/asks.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { loadPlugins } from "../src/plugins/registry.ts";
-import { packStoredVectors } from "../src/search/vectors.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { packStoredVectors } from "../src/context/search/vectors/vectors.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 import { dropFailure, failWrites } from "./db-backends.ts";
 

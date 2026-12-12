@@ -8,12 +8,12 @@ import { addMessage, ensureConversation } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { addItemEvent, itemEvents, upsertItem } from "../src/items/store.ts";
+import { addItemEvent, itemEvents, upsertItem } from "../src/context/items/store.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { holderAnchors, type Anchor } from "../src/sources/cite-anchors.ts";
-import { citeBackfillDone, citeBackfillReport, resumeCiteBackfill, setBackfillSliceForTests, startCiteBackfill } from "../src/sources/cite-backfill.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { holderAnchors, type Anchor } from "../src/context/sources/links/cite-anchors.ts";
+import { citeBackfillDone, citeBackfillReport, resumeCiteBackfill, setBackfillSliceForTests, startCiteBackfill } from "../src/context/sources/links/cite-backfill.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 // Answers (`msg:<id>`) and item timeline entries (`item-event:<sync_key>`) hold citations as records (docs/v2/cite-anchors.md §15).

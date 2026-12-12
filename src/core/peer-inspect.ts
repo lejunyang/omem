@@ -13,7 +13,7 @@ import { lessonsForTask, listAgentProfiles, prepareRun, type Actor } from "../ag
 import { resolveCommand } from "../agents/spawn.ts";
 import { findAgentSpec } from "../agents/specs.ts";
 import { revokeToolToken } from "../agents/tools.ts";
-import { search } from "../search/search.ts";
+import { search } from "../context/search/search.ts";
 
 /**
  * Read-only views for the peer commands `agents`, `search` and `prompt` (peer-exec.ts): what the AI

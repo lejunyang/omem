@@ -9,10 +9,10 @@ import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { now } from "../src/core/util.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { adoptPending, REJUDGE, sourceRoute } from "../src/sources/archive.ts";
-import { collectRecheck, sweepHoming } from "../src/sources/homing.ts";
-import { noteDocLinks } from "../src/sources/doc-links.ts";
-import { getSource, upsertSource } from "../src/sources/store.ts";
+import { adoptPending, REJUDGE, sourceRoute } from "../src/context/sources/intake/archive.ts";
+import { collectRecheck, sweepHoming } from "../src/context/sources/intake/homing.ts";
+import { noteDocLinks } from "../src/context/sources/links/doc-links.ts";
+import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 // The archivist through the real ACP + MCP path (test/fake-acp-agent.ts FAKE_MODE=archive): the

@@ -3,12 +3,12 @@ import { saveAgentSpec } from "../src/agents/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { one, run } from "../src/core/db.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { shortcomings, shortcomingsText } from "../src/context/memory/gaps.ts";
 import { fireScheduledRule } from "../src/rules/engine.ts";
 import { listFirings, saveRule } from "../src/rules/store.ts";
-import { deleteSource, getSource, sourceText } from "../src/sources/store.ts";
-import { expireWorkFiles, expiryFrom, listWorkFiles, moveWorkFile } from "../src/sources/work.ts";
+import { deleteSource, getSource, sourceText } from "../src/context/sources/store.ts";
+import { expireWorkFiles, expiryFrom, listWorkFiles, moveWorkFile } from "../src/context/sources/work.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";
 

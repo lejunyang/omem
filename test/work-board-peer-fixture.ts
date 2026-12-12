@@ -12,7 +12,7 @@ import { startServer } from "../src/app/http/server.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, setRunOutput, addRunEvent } from "../src/agents/runs.ts";
-import { readBoard, pollBoardPeers } from "../src/agents/work-board.ts";
+import { readBoard, pollBoardPeers } from "../src/context/work/work-board.ts";
 import { closeAcpServing } from "../src/core/peer-acp.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 

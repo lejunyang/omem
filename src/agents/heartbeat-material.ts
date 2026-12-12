@@ -2,9 +2,9 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
-import { listFindings } from "../sources/findings.ts";
-import { chatsOfSources, mergeSubjects, peopleChatsContext, speakersOfLines, subjectsOfItems, type ContextReader, type Who } from "../sources/run-context.ts";
-import { ingestRead } from "../sources/store.ts";
+import { listFindings } from "../context/sources/findings.ts";
+import { chatsOfSources, mergeSubjects, peopleChatsContext, speakersOfLines, subjectsOfItems, type ContextReader, type Who } from "../context/sources/run-context.ts";
+import { ingestRead } from "../context/sources/store.ts";
 
 /**
  * What the patrol (巡检) is told about the new material besides its ids. Measured on a busy day: the

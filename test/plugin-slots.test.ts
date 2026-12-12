@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { App } from "../src/core/app.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { closeVault } from "../src/auth/vault.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { saveFlow } from "../src/loops/flows/definitions.ts";
 import { startFlow } from "../src/loops/flows/engine.ts";
 import { attachObject } from "../src/loops/flows/plugins/objects.ts";

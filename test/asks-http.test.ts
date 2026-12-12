@@ -7,9 +7,9 @@ import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { getMemory, memoryHistory, remember, supersede } from "../src/context/memory/store.ts";
-import { textIndex } from "../src/search/text-index.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { pageContext, readPage, writePage } from "../src/wiki/store.ts";
+import { textIndex } from "../src/context/search/text-index.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { pageContext, readPage, writePage } from "../src/context/wiki/store.ts";
 
 describe("question fields through the existing editor API", async () => {
   const fixture = testApp();

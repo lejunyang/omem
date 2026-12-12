@@ -1,6 +1,7 @@
 // Each batch is replayable on a branch that still has the old layout.
 // Directory prefixes include the trailing slash so new files move with their module.
 import { webFiles } from "./web-files.ts";
+import { sourceFiles } from "./source-files.ts";
 import { chrome } from "./chrome-batches.ts";
 
 function tests(module: string, ...names: string[]): [string, string][] {
@@ -21,6 +22,7 @@ function web(module: string, ...files: string[]): [string, string][] {
 
 export const batches: Record<string, [string, string][]> = {
   "web-files": webFiles,
+  ...sourceFiles,
   chrome,
   "test-suites": [
     ...tests("loops/coding", "code-loop"),

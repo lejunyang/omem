@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../../../core/app.ts";
-import { keepOriginal } from "../../../../sources/import.ts";
+import { keepOriginal } from "../../../../context/sources/import.ts";
 import { larkCli } from "../../../../channels/lark-cli.ts";
 import { withExtension } from "../../../../channels/lark-messages.ts";
 

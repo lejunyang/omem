@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";
 import { captureClaudeHook, captureCodexNotify } from "../src/hooks.ts";
-import { readSource } from "../src/sources/store.ts";
+import { readSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 it("captures Claude Code transcripts and Codex turns into the matching space", () => {

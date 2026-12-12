@@ -14,7 +14,7 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { App } from "../src/core/app.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../src/core/pull.ts";
@@ -23,8 +23,8 @@ import { pullTables } from "../src/core/pull-data.ts";
 import { modules } from "../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 async function snapshot(app: App, selection?: Parameters<typeof snapshotStream>[1]): Promise<Fetched> {

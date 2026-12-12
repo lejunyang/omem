@@ -11,11 +11,11 @@ import { assistDue } from "../src/channels/listen-assist.ts";
 import { run as sqlRun } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { addChange } from "../src/items/changes.ts";
-import { defineMetric } from "../src/data/metrics.ts";
-import { lineRoutine } from "../src/items/member-routine.ts";
-import { getItem, upsertItem } from "../src/items/store.ts";
-import { queueWrapUp } from "../src/items/lifecycle.ts";
+import { addChange } from "../src/context/items/changes/changes.ts";
+import { defineMetric } from "../src/context/metrics/metrics.ts";
+import { lineRoutine } from "../src/context/items/members/member-routine.ts";
+import { getItem, upsertItem } from "../src/context/items/store.ts";
+import { queueWrapUp } from "../src/context/items/changes/lifecycle.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

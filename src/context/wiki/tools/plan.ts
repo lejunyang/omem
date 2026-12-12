@@ -3,7 +3,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../agents/runs.ts";
 import { knownKind } from "../../../plugins/formats.ts";
-import { LEVELS } from "../../../sources/attention.ts";
+import { LEVELS } from "../../sources/intake/attention.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";
 
 export function registerWikiPlanTools() {
@@ -42,7 +42,7 @@ export function registerWikiPlanTools() {
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(400, "只能在规划运行中提交");
       // The same topic already written in a related space: the plan says whether to link there or why to write here (wiki/checks.ts).
-      const { sameTopicElsewhere } = await import("../../../wiki/checks.ts");
+      const { sameTopicElsewhere } = await import("../checks.ts");
       const target = getRun(ctx.app, ctx.runId).spaceId ?? ctx.spaceId;
       for (const page of a.pages) if (!knownKind(target, page.kind)) throw new HttpError(400, "未注册的页面类型：" + page.kind);
       const unexplained = a.pages

@@ -10,7 +10,7 @@ import { eventSummary } from "./compile.ts";
 import { continuedMaterial, evidenceLines, OWNER_CONTINUED, splitFirstLookText } from "./first-look-material.ts";
 import { fenced, probesText, runProbes, type ProbeResult } from "./probes.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
-import { peopleChatsContext, readerFor, sendersOf } from "../sources/run-context.ts";
+import { peopleChatsContext, readerFor, sendersOf } from "../context/sources/run-context.ts";
 import type { MentionInfo } from "../mentions/channel.ts";
 import type { MentionLook } from "../mentions/first-look.ts";
 

@@ -8,7 +8,7 @@ import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent
 import { HttpError, slugify } from "../../core/util.ts";
 import { can } from "../../auth/permissions.ts";
 import { accessibleSpaces, addMember, OWNER } from "../../core/users.ts";
-import { spaceGuide, writeSpaceGuide } from "../../wiki/store.ts";
+import { spaceGuide, writeSpaceGuide } from "../../context/wiki/store.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerSpaceRoutes(server: FastifyInstance, app: App) {

@@ -5,14 +5,14 @@ import { setVisibility } from "../src/auth/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, OWNER } from "../src/core/users.ts";
-import { addMaterials } from "../src/items/materials.ts";
-import { itemRunContext } from "../src/items/item-role.ts";
-import { setParent } from "../src/items/parent.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
+import { itemRunContext } from "../src/context/items/item-role.ts";
+import { setParent } from "../src/context/items/parent.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { lookContext } from "../src/rules/first-look.ts";
-import { chatsOfSources, peopleChatsContext, readerFor, subjectsOfItems } from "../src/sources/run-context.ts";
-import { noteIngestRead, upsertSource } from "../src/sources/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { chatsOfSources, peopleChatsContext, readerFor, subjectsOfItems } from "../src/context/sources/run-context.ts";
+import { noteIngestRead, upsertSource } from "../src/context/sources/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 /** 人物和群的上下文 (sources/run-context.ts): one function, the same text for every run, each reader seeing what they may. */

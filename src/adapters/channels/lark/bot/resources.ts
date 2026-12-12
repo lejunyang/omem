@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { scheduleIngest } from "../../../../agents/jobs.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
-import { importFile, keepOriginal, needsDocumentConversion } from "../../../../sources/import.ts";
+import { importFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import type { Inbound } from "./messages.ts";
 
 export function botResources(app: App, client: any, { cfg, groupName, groupSpace, botOpenId, extra }: {

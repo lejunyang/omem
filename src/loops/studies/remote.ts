@@ -11,7 +11,7 @@ import { getSpace } from "../../core/spaces.ts";
 import { userBy } from "../../core/run-trigger.ts";
 import { createRun, setRunOutput } from "../../agents/runs.ts";
 import { artifactInbox, collectInbox } from "../../agents/artifacts.ts";
-import type { Item } from "../../items/store.ts";
+import type { Item } from "../../context/items/store.ts";
 import type { FlowStage } from "../flows/definitions.ts";
 import type { ItemFlow } from "../flows/store.ts";
 import { direction, type Trial } from "./store.ts";

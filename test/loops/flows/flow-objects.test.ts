@@ -10,8 +10,8 @@ import { addMember, createApiToken, createUser } from "../../../src/core/users.t
 import { registerLoginProvider, setAuthFetchForTests } from "../../../src/auth/providers.ts";
 import { closeVault, storeConnection } from "../../../src/auth/vault.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { materialsBrief, materialViews } from "../../../src/items/materials.ts";
-import { itemEvents, upsertItem } from "../../../src/items/store.ts";
+import { materialsBrief, materialViews } from "../../../src/context/items/work/materials.ts";
+import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { describeStage, parseFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, flowView, ownerAction, startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, stageLog } from "../../../src/loops/flows/store.ts";

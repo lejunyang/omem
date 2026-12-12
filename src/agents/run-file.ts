@@ -7,7 +7,7 @@ import { getRun } from "./runs.ts";
 import { findSpace } from "../core/spaces.ts";
 import { HttpError } from "../core/util.ts";
 import { accessibleSpaces } from "../core/users.ts";
-import { readSource } from "../sources/store.ts";
+import { readSource } from "../context/sources/store.ts";
 
 /** Where a file a delegation or review names was read from, and its bytes. */
 export type RunFile = { from: "worktree" | "branch" | "repo" | "source"; space: string; path: string; bytes: () => Buffer; size: number; sourceId?: string };
@@ -44,7 +44,7 @@ export async function readRunFile(app: App, runId: string, o: { space?: string; 
     if (!full.startsWith(resolvePath(base) + sep) || !existsSync(full) || statSync(full).isDirectory()) continue;
     return { from: wt && existsSync(wt.path) ? "worktree" : "repo", space, path, bytes: () => readFileSync(full), size: statSync(full).size };
   }
-  const { materialSpaces } = await import("../items/materials.ts");
+  const { materialSpaces } = await import("../context/items/work/materials.ts");
   const readable = [...(input.readSpaces ?? []), ...(input.itemId ? await materialSpaces(app, input.itemId, userId) : [])].filter((s) => !allowed || allowed.includes(s));
   for (const space of readable) {
     const path = o.path.startsWith(`${space}/`) ? o.path.slice(space.length + 1) : o.path;

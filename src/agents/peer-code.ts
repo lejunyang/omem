@@ -8,7 +8,7 @@ import { all } from "../core/db.ts";
 import { git, resolveRef } from "../core/git.ts";
 import { getSpace } from "../core/spaces.ts";
 import { HttpError, stripAnsi, truncate } from "../core/util.ts";
-import { materialsBrief } from "../items/materials.ts";
+import { materialsBrief } from "../context/items/work/materials.ts";
 import type { CodeInput } from "./code.ts";
 import { getRun, runUser, type Run } from "./runs.ts";
 import { workDirOf } from "./workspaces.ts";
@@ -176,7 +176,7 @@ export async function peerWorkspace(app: App, runId: string, caller: string, a: 
       }).join("\n");
       const item = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, runUser(app, root.id))}` : "";
       // What the business and its repositories say about how they work: their SPACE.md and the skills mounted on them.
-      const { spaceGuide } = await import("../wiki/store.ts");
+      const { spaceGuide } = await import("../context/wiki/store.ts");
       const { spaceSkillsText } = await import("./specs.ts");
       const home = root.spaceId ? getSpace(app, root.spaceId) : null;
       const spaces = [...(home ? [home] : []), ...worktrees.filter((w) => w.space !== home?.id).map((w) => getSpace(app, w.space))];

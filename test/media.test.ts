@@ -7,7 +7,7 @@ import { candidates, compressedSummary, deleteCompressedOriginals, encodePlan, m
 import { hasStoredFile, markStoredFileAdded, storedName } from "../src/core/stored-files.ts";
 import { scanStorage } from "../src/core/storage-scan.ts";
 import { setToolResolverForTests, toolCommand } from "../src/core/tools.ts";
-import { keepOriginal } from "../src/sources/import.ts";
+import { keepOriginal } from "../src/context/sources/import.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 const app = testApp();

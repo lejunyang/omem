@@ -1,12 +1,12 @@
 import { consumeDoubleRequest } from "../loops/chat/pair/pair-double-request.ts";
 import type { App } from "../core/app.ts";
-import { requireReadableItem } from "../items/store.ts";
+import { requireReadableItem } from "../context/items/store.ts";
 import { messagePerson } from "./turn-others.ts";
 import { mayJoinTurn } from "./steer.ts";
 import { canWrite, OWNER, personalSpaceId, turnSpaceFor } from "../core/users.ts";
 import { HttpError, now, RUN_TITLE_MAX, truncate, sameJson } from "../core/util.ts";
 import { all, one, run } from "../core/db.ts";
-import { injectionScore } from "../sources/guard.ts";
+import { injectionScore } from "../context/sources/guard.ts";
 import type { CommandTask } from "./ai-command.ts";
 import { expandShortcut, reviewReply, runCommand } from "./commands.ts";
 import { createRun, getRun, queuedInLane, runUser, stopRequested, updateQueuedRun, type Run } from "./runs.ts";
@@ -100,7 +100,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     if (!previous && item) {
       thread = updateThread(app, thread.id, { settings: { ...thread.settings, itemId: item.id } });
       if (canWrite(app, userId, item.spaceId)) {
-        const { addLocalMaterials } = await import("../items/materials.ts");
+        const { addLocalMaterials } = await import("../context/items/work/materials.ts");
         addLocalMaterials(app, item.id, [{ kind: "conversation", ref: thread.id }], userId, "user");
       }
     }

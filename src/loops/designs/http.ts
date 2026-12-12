@@ -7,7 +7,7 @@ import { all, one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { getItem } from "../../items/store.ts";
+import { getItem } from "../../context/items/store.ts";
 import { designChanges, designDiff } from "./changes.ts";
 import { decideDesign, designRevisions, designSummary, getDesign, listDesigns, setConcernState, type Design } from "./store.ts";
 import { CONCERN_STATES } from "./types.ts";

@@ -18,8 +18,8 @@ import { run as runSql } from "../src/core/db.ts";
 import { buildCard, recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
 import { listWatches, routeWatchedMessages, watchChat } from "../src/channels/lark-watch.ts";
 import { expireContexts } from "../src/channels/listen.ts";
-import { recordCodeActivity } from "../src/sources/activity.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
+import { recordCodeActivity } from "../src/context/sources/activity.ts";
+import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 /** A stand-in for the Feishu SDK client that records what the bot would do. */

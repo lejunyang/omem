@@ -1,6 +1,6 @@
 import { createCodeRound } from "./supervisor-code.ts";
 import type { App } from "../core/app.ts";
-import { linkRunToItem } from "../items/materials.ts";
+import { linkRunToItem } from "../context/items/work/materials.ts";
 
 /** Shared enqueue path for explicit owner delegations, including study findings. */
 export function queueCodeWork(app: App, request: Omit<Parameters<typeof createCodeRound>[1], "kind">) {

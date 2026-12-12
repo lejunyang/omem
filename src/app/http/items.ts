@@ -1,9 +1,9 @@
-import { itemRunSummary } from "../../items/places.ts";
+import { itemRunSummary } from "../../context/items/members/places.ts";
 import { spacesWithCapability } from "../../auth/capabilities.ts";
-import { itemAccess, itemScope, requireItem, writableParents } from "../../items/access.ts";
+import { itemAccess, itemScope, requireItem, writableParents } from "../../context/items/access.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../../items/providers.ts";
+import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../../context/items/providers.ts";
 import { itemProviders } from "../../plugins/process-hooks.ts";
 import { itemFlowSummaries } from "../../loops/flows/http.ts";
 import type { App } from "../../core/app.ts";
@@ -13,9 +13,9 @@ import { HttpError } from "../../core/util.ts";
 import { sourceReadable } from "../../auth/visibility.ts";
 import { runAudience, canReadRun } from "../../auth/permissions.ts";
 import { accessibleSpaces, canWrite, OWNER, personalSpaceId } from "../../core/users.ts";
-import { refExcerpt } from "../../items/evidence.ts";
-import { ITEM_KINDS, itemEvents, listItems, upsertItem } from "../../items/store.ts";
-import { addMaterials, materialViews, removeMaterials, type MaterialView } from "../../items/materials.ts";
+import { refExcerpt } from "../../context/items/work/evidence.ts";
+import { ITEM_KINDS, itemEvents, listItems, upsertItem } from "../../context/items/store.ts";
+import { addMaterials, materialViews, removeMaterials, type MaterialView } from "../../context/items/work/materials.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerItemRoutes(server: FastifyInstance, app: App) {
@@ -48,12 +48,12 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/items", async (req) => {
     const o = q(z.object({ space: z.string().optional(), status: z.string().optional(), kind: z.string().optional(), q: z.string().optional() }), req.query);
-    const { itemExpiry } = await import("../../items/expiry.ts");
+    const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
     const items = listItems(app, { spaceId: o.space, status: o.status ?? "active", kind: o.kind, q: o.q, ...itemScope(app, who(req)) });
     const flowSpaces = spacesWithCapability(app,who(req),"flows.view");
     const flows = itemFlowSummaries(app, items.filter(i => !flowSpaces || flowSpaces.includes(i.spaceId)).map(i => i.id));
     // A candidate shows why the assistant made it and who did (items/auto.ts).
-    const { autoInfo, creatorLabel } = await import("../../items/auto-cases.ts");
+    const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
     return items.map((item) => {
       const i = { ...item, flow: flows.get(item.id) ?? null };
       const a = item.status === "candidate" ? autoInfo(app, item.id) : null;
@@ -63,7 +63,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   });
   // Items close themselves (src/items/expiry.ts): the rules, the backlog waiting for review, and "keep".
   server.get("/api/items-expiry", async (req) => {
-    const { backlogApplied, dueItems, expirySince } = await import("../../items/expiry.ts");
+    const { backlogApplied, dueItems, expirySince } = await import("../../context/items/changes/expiry.ts");
     const scope = itemScope(app, who(req));
     const row = (d: Awaited<ReturnType<typeof dueItems>>[number]) => ({ id: d.item.id, title: d.item.title, kind: d.item.kind, spaceId: d.item.spaceId, lastActivity: d.lastActivity, expiresAt: d.expiry.at, expiryText: d.expiry.text });
     const due = dueItems(app, { ...scope, withinDays: 3 });
@@ -78,7 +78,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   server.post("/api/items-expiry/backlog", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能处理积压");
     const b = q(z.object({ keep: z.array(z.string()).default([]) }), req.body);
-    const { applyBacklog } = await import("../../items/expiry.ts");
+    const { applyBacklog } = await import("../../context/items/changes/expiry.ts");
     return { expired: applyBacklog(app, b.keep) };
   });
   server.post("/api/items-expiry/sweep", async (req) => {
@@ -90,7 +90,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   server.post("/api/items/:id/keep", async (req) => {
     const id = (req.params as { id: string }).id;
     requireItem(app, id, who(req), "operate");
-    const { keepItem } = await import("../../items/expiry.ts");
+    const { keepItem } = await import("../../context/items/changes/expiry.ts");
     checkProviderEdit(app, who(req), id);
     return keepItem(app, id, "user");
   });
@@ -98,11 +98,11 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   server.post("/api/items/:id/candidate", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ keep: z.boolean() }), req.body);
-    const { decideCandidate } = await import("../../items/auto.ts");
+    const { decideCandidate } = await import("../../context/items/work/auto.ts");
     return decideCandidate(app, id, b.keep, who(req), "web");
   });
   // 需求 → 发现 → 方案 → 交付, read-only from the links already stored (items/chain.ts).
-  server.get("/api/items/:id/chain", async (req) => (await import("../../items/chain.ts")).itemChain(app, (req.params as { id: string }).id, who(req)));
+  server.get("/api/items/:id/chain", async (req) => (await import("../../context/items/work/chain.ts")).itemChain(app, (req.params as { id: string }).id, who(req)));
   server.get("/api/items/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const item = requireItem(app, id, who(req), "read");
@@ -120,12 +120,12 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
       const ex = refExcerpt(app, ref, 120, who(req));
       if (ex && (!allowed || allowed.includes(ex.spaceId))) excerpts[ref] = { title: ex.title, text: ex.text };
     }
-    const { listWorkFiles } = await import("../../sources/work.ts");
+    const { listWorkFiles } = await import("../../context/sources/work.ts");
     const files = listWorkFiles(app, { item: id, spaces: allowed, userId: who(req) });
-    const { itemExpiry } = await import("../../items/expiry.ts");
+    const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
     // Where the work goes on and what runs for it now (items/places.ts): only for the item's own person.
-    const { itemPlaces, itemRuns } = await import("../../items/places.ts");
-    const { autoInfo, creatorLabel } = await import("../../items/auto-cases.ts");
+    const { itemPlaces, itemRuns } = await import("../../context/items/members/places.ts");
+    const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
     const a = autoInfo(app, id);
     // One round of a 情境 (situations/instances.ts): the page says which and links to it.
     const situation = mine ? (await import("../../situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
@@ -140,40 +140,40 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   };
   server.get("/api/requirements", async (req) => {
     const o = q(z.object({ space: z.string(), removed: z.coerce.boolean().optional() }), req.query);
-    const { reqTree, reqStatuses } = await import("../../items/requirements.ts");
+    const { reqTree, reqStatuses } = await import("../../context/items/work/requirements.ts");
     const spaceId = readableSpace(req, getSpace(app, o.space).id);
     const nodes = reqTree(app, spaceId, { removed: o.removed });
     const states = reqStatuses(app, nodes.map((n) => n.id));
     const links = all<{ node: string; n: number }>(app.db, `select node, count(*) n from (select from_id node from req_links union all select to_id node from req_links) where node in (select id from req_nodes where space_id = ?) group by node`, spaceId);
     const linkCount = new Map(links.map((l) => [l.node, l.n]));
-    const work = (await import("../../items/work.ts")).reqWorkMarks(app, spaceId, who(req));
-    const rt = await import("../../items/req-tests.ts");
+    const work = (await import("../../context/items/work/work.ts")).reqWorkMarks(app, spaceId, who(req));
+    const rt = await import("../../context/items/work/req-tests.ts");
     const tests = rt.testsOf(app, nodes.map((n) => n.id), 20);
     return { nodes: nodes.map((n) => ({ ...n, state: states.get(n.id) ?? null, testState: rt.testState(tests.get(n.id) ?? []), links: linkCount.get(n.id) ?? 0, work: work.get(n.id) ?? null })) };
   });
   server.get("/api/requirements/:id", async (req) => {
-    const { reqDetail } = await import("../../items/requirements.ts");
+    const { reqDetail } = await import("../../context/items/work/requirements.ts");
     const d = reqDetail(app, (req.params as { id: string }).id);
     readableSpace(req, d.node.spaceId);
     const allowed = spacesWithCapability(app, who(req), "requirements.view");
     // The delegations and branch reviews done for the items this node belongs to (items/work.ts).
-    const work = (await import("../../items/work.ts")).reqWork(app, d.node.id, who(req));
+    const work = (await import("../../context/items/work/work.ts")).reqWork(app, d.node.id, who(req));
     // The same entries as the run page's “编码” view (src/agents/code-works.ts), with the item each was done for.
     const works = (await import("../../agents/code-works.ts")).listCodeWorks(app, { roots: work.map((w) => w.rootId), ended: true, visibleTo: runAudience(app, who(req), "code.work.view") });
     // Test results (items/req-tests.ts): the latest of each test, then earlier ones, with their kept artifacts.
-    const rt = await import("../../items/req-tests.ts");
+    const rt = await import("../../context/items/work/req-tests.ts");
     const { artifactsByIds } = await import("../../agents/artifacts.ts");
     const results = rt.testsOf(app, [d.node.id], 60).get(d.node.id) ?? [];
     const shots = new Map(artifactsByIds(app, [...new Set(results.flatMap((r) => r.artifacts))]).map((a) => [a.id, a]));
     const testResults = results.map((r) => ({ ...r, artifacts: r.artifacts.flatMap((id) => shots.get(id) ?? []) }));
     // The work items this node is a material of (their chain starts here: items/chain.ts), the ones this reader may read.
-    const { itemAccess } = await import("../../items/access.ts");
+    const { itemAccess } = await import("../../context/items/access.ts");
     const items = all<{ id: string; title: string; user_id: string | null; space_id: string }>(app.db, "select i.id, i.title, i.user_id, i.space_id from item_materials m join items i on i.id = m.item_id where m.kind = 'req' and m.ref = ? and i.status not in ('cancelled') order by i.updated_at desc limit 20", d.node.id)
       .filter((i) => itemAccess(app, who(req), { userId: i.user_id ?? OWNER, spaceId: i.space_id }, "read")).map((i) => ({ id: i.id, title: i.title }));
     return { ...d, links: d.links.filter((l) => !l.other || !allowed || allowed.includes(l.other.spaceId)), work, works, items, testState: rt.testState(results), testResults };
   });
   server.post("/api/requirements", async (req) => {
-    const { reqOpSchema, saveReqs } = await import("../../items/requirements.ts");
+    const { reqOpSchema, saveReqs } = await import("../../context/items/work/requirements.ts");
     const b = q(z.object({ space: z.string(), ops: z.array(reqOpSchema).min(1).max(200) }), req.body);
     const user = who(req);
     return saveReqs(app, b.ops, { by: "user", label: "本人" }, {
@@ -231,14 +231,14 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     if (!itemAccess(app, userId, { userId, spaceId }, "write")) throw new HttpError(403, "不能在这个空间创建事项");
     writableParents(app, userId, null, parent);
     const made = upsertItem(app, undefined, { ...b, spaceId, userId }, "user");
-    return parent ? (await import("../../items/parent.ts")).setParent(app, made.id, parent, "user") : made;
+    return parent ? (await import("../../context/items/parent.ts")).setParent(app, made.id, parent, "user") : made;
   });
   server.patch("/api/items/:id", async (req) => {
     const { parent, ...b } = q(itemBody, req.body);
     const id = (req.params as { id: string }).id;
     checkProviderEdit(app, who(req), id);
-    const { checkParent } = await import("../../items/tree.ts");
-    const { setParent } = await import("../../items/parent.ts");
+    const { checkParent } = await import("../../context/items/tree.ts");
+    const { setParent } = await import("../../context/items/parent.ts");
     const content = Object.keys(b).some(key => !["status", "note"].includes(key)) || parent !== undefined;
     const before = requireItem(app, id, who(req), content ? "write" : "operate");
     if (content && (b.status || b.note)) requireItem(app, id, who(req), "operate");

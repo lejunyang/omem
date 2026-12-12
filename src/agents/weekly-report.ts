@@ -3,14 +3,14 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { json, localStamp, now, truncate } from "../core/util.ts";
-import { listMetrics, metricsSummary } from "../data/metrics.ts";
-import { workUri } from "../sources/work.ts";
+import { listMetrics, metricsSummary } from "../context/metrics/metrics.ts";
+import { workUri } from "../context/sources/work.ts";
 import { listCodeWorks } from "./code-works.ts";
 import { flaggedMetrics, listenDigest } from "./proactive.ts";
 import { runRole } from "./runner.ts";
 import { createRun, listRuns, type RunContext } from "./runs.ts";
 import { replyOf } from "./types.ts";
-import { workStateBrief } from "./work-state.ts";
+import { workStateBrief } from "../context/work/work-state.ts";
 
 /**
  * The weekly report (Friday afternoon, schedule `weekly-report`): the brief role in its weekly mode

@@ -4,17 +4,17 @@ import { HttpError, localStamp, now, truncate } from "../core/util.ts";
 import { itemFocus } from "../agents/turn-context.ts";
 import { itemFlow, itemStages } from "../loops/flows/store.ts";
 import { CODE_STARTERS } from "../agents/tool-help.ts";
-import { lineTimeline } from "../items/changes.ts";
-import { stepBrief } from "../items/change-step-store.ts";
-import { lineEndCases, md } from "../items/lifecycle.ts";
-import { declinedNext, nextOf } from "../items/lines.ts";
-import { materialsBrief } from "../items/materials.ts";
-import { getItem, type Item } from "../items/store.ts";
-import { descendantIds } from "../items/tree.ts";
-import { metricLessons } from "../data/metrics.ts";
-import { accountProblem, byHandRunInput, mayRunRoutine, routineRunInput } from "../items/member-routine.ts";
+import { lineTimeline } from "../context/items/changes/changes.ts";
+import { stepBrief } from "../context/items/changes/change-step-store.ts";
+import { lineEndCases, md } from "../context/items/changes/lifecycle.ts";
+import { declinedNext, nextOf } from "../context/items/work/lines.ts";
+import { materialsBrief } from "../context/items/work/materials.ts";
+import { getItem, type Item } from "../context/items/store.ts";
+import { descendantIds } from "../context/items/tree.ts";
+import { metricLessons } from "../context/metrics/metrics.ts";
+import { accountProblem, byHandRunInput, mayRunRoutine, routineRunInput } from "../context/items/members/member-routine.ts";
 import { nameForOthers, OWNER } from "../core/users.ts";
-import { focusSet, focusText, isShared, linePeople } from "../items/people.ts";
+import { focusSet, focusText, isShared, linePeople } from "../context/items/members/people.ts";
 import { itemContext, listContexts, type ListenContext } from "./listen.ts";
 
 /**
@@ -158,7 +158,7 @@ function itemLine(app: App, it: { id: string; title: string; kind: string; statu
 async function peopleTask(app: App, line: Item, ids: string[]) {
   const people = linePeople(app, line.id).filter((p) => !p.owner);
   if (!people.length) return "";
-  const { viewerOf, visibleTree } = await import("../items/member-work.ts");
+  const { viewerOf, visibleTree } = await import("../context/items/members/member-work.ts");
   const rows = people.map((p) => {
     const sees = p.userId === OWNER ? ids : [...visibleTree(app, viewerOf(app, p.userId), line.id).visible].filter((x) => ids.includes(x));
     const items = sees.filter((x) => x !== line.id);

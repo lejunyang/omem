@@ -19,7 +19,7 @@ import { noteToolBug, resetToolBugsForTests } from "../src/core/tool-bugs.ts";
 import { reportTrouble } from "../src/agents/run-trouble.ts";
 import { markOutOfQuota, noteFailure } from "../src/agents/capacity.ts";
 import { applyVerdicts, startHealth } from "../src/core/health.ts";
-import { traceSearch, searchStage, searchPhases } from "../src/search/trace.ts";
+import { traceSearch, searchStage, searchPhases } from "../src/context/search/trace.ts";
 import { registerScheduleKind, catchUpSchedules } from "../src/core/scheduler.ts";
 
 let app: ReturnType<typeof testApp>;

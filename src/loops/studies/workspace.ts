@@ -6,7 +6,7 @@ import { gitAsync, resolveRef } from "../../core/git.ts";
 import { managedCheckout } from "../../core/repositories.ts";
 import { getSpace, type Space } from "../../core/spaces.ts";
 import { json, now } from "../../core/util.ts";
-import { baselineRef, codeIndexConfig } from "../../sources/code-baseline.ts";
+import { baselineRef, codeIndexConfig } from "../../context/sources/code/code-baseline.ts";
 import { getRun } from "../../agents/runs.ts";
 import { worktreesOf } from "../../agents/code.ts";
 import { codeWork } from "../../agents/code-works.ts";

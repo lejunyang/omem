@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
-import type { Hit } from "../search/search.ts";
-import { levelSql, type Level } from "../sources/attention.ts";
+import type { Hit } from "../context/search/search.ts";
+import { levelSql, type Level } from "../context/sources/intake/attention.ts";
 import type { FrozenPack } from "../evals/frozen.ts";
 import type { TapeReplay } from "../evals/tape.ts";
 import type { LiveCommandCache } from "../evals/live-command.ts";

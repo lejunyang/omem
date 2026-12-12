@@ -5,11 +5,11 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { writePage } from "../src/wiki/store.ts";
-import { search } from "../src/search/search.ts";
-import { searchRun } from "../src/search/trace.ts";
-import { beginSearchLog, type SearchResult } from "../src/search/search-log.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
+import { search } from "../src/context/search/search.ts";
+import { searchRun } from "../src/context/search/trace.ts";
+import { beginSearchLog, type SearchResult } from "../src/context/search/search-log.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun } from "../src/agents/runs.ts";
 

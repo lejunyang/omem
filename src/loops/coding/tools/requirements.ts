@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { getItem } from "../../../items/store.ts";
+import { getItem } from "../../../context/items/store.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { OWNER } from "../../../core/users.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";

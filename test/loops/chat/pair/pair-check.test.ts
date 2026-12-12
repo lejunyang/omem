@@ -9,7 +9,7 @@ import { waitForRun, setRunOutput } from "../../../../src/agents/runs.ts";
 import { releaseAll } from "../../../../src/agents/sessions.ts";
 import { conversationMessages, createThread, type ThreadMessage } from "../../../../src/agents/threads.ts";
 import { pairChecks } from "../../../../src/loops/chat/pair/pair-checks.ts";
-import { upsertSource } from "../../../../src/sources/store.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { boot } from "../../../../src/main.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
 import { createUser, addMember } from "../../../../src/core/users.ts";

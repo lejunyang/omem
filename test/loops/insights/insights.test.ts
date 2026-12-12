@@ -8,7 +8,7 @@ import { sceneOf, scenes, sceneTable } from "../../../src/loops/insights/scenes.
 import { clearInsightsCache, DAILY_SQL, exportInsights, insightRecords, insights, normalizeFilters, type Filters } from "../../../src/loops/insights/insights.ts";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true }); } });

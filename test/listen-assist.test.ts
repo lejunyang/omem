@@ -4,9 +4,9 @@ import { mayStayQuiet } from "../src/agents/quiet.ts";
 import { run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { assistDue } from "../src/channels/listen-assist.ts";
-import { defineMetric } from "../src/data/metrics.ts";
-import { setParent } from "../src/items/parent.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { defineMetric } from "../src/context/metrics/metrics.ts";
+import { setParent } from "../src/context/items/parent.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 describe("where a line stands (item 关注 assist)", () => {

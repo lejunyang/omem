@@ -199,7 +199,7 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
       return { recording: getRecording(app, r.id), conversationId: demo.conversationId, demoId: demo.id };
     }
     const context = b.contextId ? (await import("../channels/listen.ts")).requireContext(app, b.contextId) : null;
-    const item = b.itemId ? (await import("../items/store.ts")).getItem(app, b.itemId) : null;
+    const item = b.itemId ? (await import("../context/items/store.ts")).getItem(app, b.itemId) : null;
     const r = importRecording(app, userId, b);
     if (!b.organize) return { recording: r, conversationId: null };
     const sent = await organize(app, r, userId, b.conversationId ?? context?.conversationId, item ? { item: { id: item.id, title: item.title } } : undefined);

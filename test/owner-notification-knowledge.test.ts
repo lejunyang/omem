@@ -10,7 +10,7 @@ import { one, run } from "../src/core/db.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
 import { labelOutcomes } from "../src/core/notify-outcome.ts";
 import { addNotificationSink, listNotifications, notify, QUIET_HANDLED, releaseLater } from "../src/core/notify.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 describe("background Feishu notifications about what the owner already knows", () => {

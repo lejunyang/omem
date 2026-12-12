@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { commitLibrary } from "../src/core/git.ts";
 import { spaceDir } from "../src/core/spaces.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../src/wiki/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../src/context/wiki/store.ts";
 import { ancestors, defaultOpen, flattenNav } from "../web/src/modules/wiki/lib/wikiTree.ts";
 import { testApp } from "./helpers.ts";
 

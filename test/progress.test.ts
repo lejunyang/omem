@@ -8,15 +8,15 @@ import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan, sqlitePlan } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { canReadRun } from "../src/auth/permissions.ts";
-import { addMaterials } from "../src/items/materials.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { itemProgress, runProgress, progressPage, states } from "../src/agents/progress.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { getRun } from "../src/agents/runs.ts";
 import { addTask, takeTasks, updateTask } from "../src/agents/code-tasks.ts";
 import { recordReview, findingSchema } from "../src/agents/review.ts";
-import { readBoard } from "../src/agents/work-board.ts";
+import { readBoard } from "../src/context/work/work-board.ts";
 import { saveProposals, confirmDirection } from "../src/loops/studies/store.ts";
 
 const owner = { user: "owner" };

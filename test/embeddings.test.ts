@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paddedGroups } from "../src/search/embeddings.ts";
+import { paddedGroups } from "../src/context/search/vectors/embeddings.ts";
 import { memoryHistory, memoryNow, startMemoryWatch } from "../src/core/memory-watch.ts";
 
 describe("local embedding batches", () => {

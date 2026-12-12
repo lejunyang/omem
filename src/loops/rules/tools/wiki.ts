@@ -32,7 +32,7 @@ export function registerNominateDistillTool() {
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(400, "nominate_distill 要在一次运行里用");
       if (a.task && a.item) throw new HttpError(400, "task 和 item 只能填一个");
-      const { nominate, nominatorOf, STATUS_LABELS } = await import("../../../wiki/distill.ts");
+      const { nominate, nominatorOf, STATUS_LABELS } = await import("../../../context/wiki/distill.ts");
       const origin = nominatorOf(ctx.app, ctx.runId, { task: a.task, item: a.item });
       if (origin === "review") {
         if ((ctx.userId ?? OWNER) !== OWNER || ctx.commandHomeUser === null || actingMember(ctx)) throw new HttpError(403, "只有本人可以在复盘时提名");

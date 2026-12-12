@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { accessibleSpaces } from "../../core/users.ts";
-import { itemMaterials } from "../../items/materials.ts";
-import type { Item } from "../../items/store.ts";
+import { itemMaterials } from "../../context/items/work/materials.ts";
+import type { Item } from "../../context/items/store.ts";
 
 export function itemFlowSpaces(app: App, item: Item, extra: string[] = []) {
   const allowed = accessibleSpaces(app, item.userId);

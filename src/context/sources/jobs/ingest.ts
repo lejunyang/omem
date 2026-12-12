@@ -1,18 +1,18 @@
 import { outcomeLine, outcomeStats } from "../../../core/notify-outcome.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
-import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../../../sources/archive.ts";
-import { memberOfSpace, teamSpacesFor } from "../../../sources/member-homing.ts";
-import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../../../sources/chat-copies.ts";
-import { docReadFor, planDocRead } from "../../../sources/doc-copies.ts";
-import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "../../../sources/homing.ts";
+import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
+import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
+import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
+import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
+import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "../intake/homing.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../../core/db.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
 import { now, truncate } from "../../../core/util.ts";
-import { itemLessons } from "../../../items/auto.ts";
-import { getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../../../sources/store.ts";
+import { itemLessons } from "../../items/work/auto.ts";
+import { getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../store.ts";
 import { runRole } from "../../../agents/runner.ts";
-import { describeFlags, guardSource } from "../../../sources/guard.ts";
+import { describeFlags, guardSource } from "../guard.ts";
 import { createRun, getRun, runUser, setRunOutput, updateQueuedRun, type RunContext } from "../../../agents/runs.ts";
 import { recordRunStart } from "../../../agents/run-scope.ts";
 import { nearMemories } from "../../memory/passive.ts";
@@ -24,7 +24,7 @@ type IngestHooks = {
   handedToMentions: (app: App, sourceIds: string[]) => string[];
   replyLine: (app: App, chatId: string) => string;
   guests: () => Promise<{ ownerInChatKnown(app: App, chatId: string): Promise<boolean | null> }>;
-  findings: () => Promise<{ noteIngestRead: typeof import("../../../sources/store.ts").noteIngestRead }>;
+  findings: () => Promise<{ noteIngestRead: typeof import("../store.ts").noteIngestRead }>;
   places: () => Promise<{ settleIngestBatch(app: App, runId: string): string[] }>;
 };
 
@@ -410,7 +410,7 @@ export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
     try { return sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom; } catch { return undefined; }
   };
   const lineOf = Object.fromEntries(batch.sourceIds.map((id) => [id, firstLine(id)]));
-  const homing = await import("../../../sources/ingest-homing.ts");
+  const homing = await import("../intake/ingest-homing.ts");
   const judging = await homing.startJudging(ctx.app, ctx.run.id, ctx.run.spaceId!, batch.sourceIds, lineOf);
   const sourceIds = judging.keep;
   if (!sourceIds.length) return { quiet: true, summary: "这批材料都交给了别的空间或“判断材料归属”" };
@@ -494,15 +494,15 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   const starts = Object.fromEntries(sourceIds.map((id) => {
     try { return [id, sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom]; } catch { return [id, undefined]; }
   }));
-  const chatsBefore = await (await import("../../../sources/run-context.ts")).ingestContext(ctx.app, sourceIds, starts, { userId: user, scope: [ctx.run.spaceId!, ...relatedIds(ctx.app, ctx.run.spaceId!)] });
+  const chatsBefore = await (await import("../run-context.ts")).ingestContext(ctx.app, sourceIds, starts, { userId: user, scope: [ctx.run.spaceId!, ...relatedIds(ctx.app, ctx.run.spaceId!)] });
   // Who “本人” is in these chats: @ someone else is not looking for them.
   const me = nameForOthers(ctx.app, user);
   const whoNote = `\n\n这次整理是替 ${me} 做的：材料里的“本人”是 ${me}（聊天里标“（本人）”的发言人）；@ 别人的消息不是找 ${me}。`;
   // A group several people here are in, or a document several can read, read once for all of them
   // (readOnce): who they are and their items tied to it, for what is theirs (items/read-for.ts).
-  const groupNote = (await import("../../../items/read-for.ts")).readForTask(ctx.app, user, groupUsers ?? {});
+  const groupNote = (await import("../../items/members/read-for.ts")).readForTask(ctx.app, user, groupUsers ?? {});
   // Shared lines already on this material (items/shared-lines.ts): what is theirs goes on them, not into another line.
-  const sharedNote = (await import("../../../items/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {});
+  const sharedNote = (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {});
   const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
@@ -519,7 +519,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
     r = await agent(ctx, "ingest", ctx.run.spaceId!, task, undefined, undefined, judging.candidates.length ? undefined : ["classify_source", "list_spaces"]);
   } finally {
     // Those it wrote for are told once, whatever became of the rest of the run (items/read-for.ts).
-    if (groupNote) try { (await import("../../../items/read-for.ts")).tellReadFor(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `没能告诉被整理的人：${(e as Error).message}` }); }
+    if (groupNote) try { (await import("../../items/members/read-for.ts")).tellReadFor(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `没能告诉被整理的人：${(e as Error).message}` }); }
   }
   // Not what it filed elsewhere or left unjudged: that is read where it goes (sources/ingest-homing.ts).
   const notHere = new Set(judging.candidates.map((c) => c.id).filter((id) => {

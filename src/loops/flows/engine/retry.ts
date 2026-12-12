@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
-import { getItem } from "../../../items/store.ts";
+import { getItem } from "../../../context/items/store.ts";
 import type { FlowStage } from "../definitions.ts";
 import { revokeGate } from "../gates.ts";
 import { cancelTrials, isTrials, isFixes, cancelFixReruns } from "./studies.ts";

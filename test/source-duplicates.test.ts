@@ -6,10 +6,10 @@ import { importLarkDocument } from "../src/channels/lark-docs.ts";
 import { clearWikiLocationCache } from "../src/channels/lark-wiki.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { prepareShare, readShare } from "../src/core/shares.ts";
-import { search } from "../src/search/search.ts";
-import { addSourceNote, setAttention, sourceNotes } from "../src/sources/attention.ts";
-import { aliasTarget, findDuplicateDocs, mergeDuplicateDocs } from "../src/sources/duplicates.ts";
-import { getSource, readSource, upsertSource } from "../src/sources/store.ts";
+import { search } from "../src/context/search/search.ts";
+import { addSourceNote, setAttention, sourceNotes } from "../src/context/sources/intake/attention.ts";
+import { aliasTarget, findDuplicateDocs, mergeDuplicateDocs } from "../src/context/sources/links/duplicates.ts";
+import { getSource, readSource, upsertSource } from "../src/context/sources/store.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { testApp } from "./helpers.ts";
 

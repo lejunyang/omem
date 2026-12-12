@@ -9,10 +9,10 @@ import { storeConnection } from "../src/auth/vault.ts";
 import { all, one } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { listWatches, syncWatches } from "../src/plugins/platforms.ts";
-import { configureTarget, providerState, syncTarget } from "../src/items/providers.ts";
+import { configureTarget, providerState, syncTarget } from "../src/context/items/providers.ts";
 import { loadPlugins } from "../src/plugins/registry.ts";
 import { mailBody } from "../plugins/google/server.ts";
-import { htmlToMarkdown } from "../src/sources/html.ts";
+import { htmlToMarkdown } from "../src/context/sources/html.ts";
 import { testApp } from "./helpers.ts";
 
 /**

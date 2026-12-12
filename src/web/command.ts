@@ -3,7 +3,7 @@ import { withinTx, run } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { can } from "../auth/permissions.ts";
 import { createRun } from "../agents/runs.ts";
-import { queueAgentRound, type AgentWork } from "../agents/agent-work.ts";
+import { queueAgentRound, type AgentWork } from "../context/work/agent-work.ts";
 import { startLongTask } from "../agents/long-tasks.ts";
 import { getThread, type Thread } from "../agents/threads.ts";
 

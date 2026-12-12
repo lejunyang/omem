@@ -9,7 +9,7 @@ import { HttpError, now, truncate } from "../core/util.ts";
 import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../agents/runs.ts";
 import { readAgentSpec } from "../agents/specs.ts";
 import { getThread, resolveThread, updateThread } from "../agents/threads.ts";
-import { listWorkFiles, workFileLines } from "../sources/work.ts";
+import { listWorkFiles, workFileLines } from "../context/sources/work.ts";
 import { eventSummary } from "./compile.ts";
 import type { Followed } from "./context.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";

@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { checkPublished, saveDraft, writeAndVerify } from "../src/wiki/verify.ts";
-import { readPage } from "../src/wiki/store.ts";
+import { checkPublished, saveDraft, writeAndVerify } from "../src/context/wiki/verify.ts";
+import { readPage } from "../src/context/wiki/store.ts";
 import * as runner from "../src/agents/runner.ts";
 
 it("keeps a completed Wiki draft when its checker is interrupted, and checks it after restarting", async () => {

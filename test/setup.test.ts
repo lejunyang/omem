@@ -5,8 +5,8 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { checkLarkApp, knownLarkApps, LARK_BOT_ADDONS, larkAppSecret, larkCliState, registerLarkBot, saveLarkSecret, setRegisterAppForTests } from "../src/channels/lark-setup.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { installSpec, setToolResolverForTests, toolCommand } from "../src/core/tools.ts";
-import { guardEnabled } from "../src/sources/guard.ts";
-import { judgeModelFile, judgeProject } from "../src/sources/judge.ts";
+import { guardEnabled } from "../src/context/sources/guard.ts";
+import { judgeModelFile, judgeProject } from "../src/context/sources/judge.ts";
 import { testApp } from "./helpers.ts";
 
 afterEach(() => {

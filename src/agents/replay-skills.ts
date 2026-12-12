@@ -1,11 +1,11 @@
-import { embeddingId } from "../search/embedding-index.ts";
+import { embeddingId } from "../context/search/vectors/embedding-index.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { roleNames } from "../core/config.ts";
 import { notify } from "../core/notify.ts";
 import { json } from "../core/util.ts";
 import { similarity } from "../context/memory/quality.ts";
-import { embedQuery } from "../search/embeddings.ts";
+import { embedQuery } from "../context/search/vectors/embeddings.ts";
 import { applyProposal, rejectProposal, proposalContent } from "./proposals.ts";
 import { findSkill, listAgentSpecs, skillEditedByOwner, skillHeld } from "./specs.ts";
 

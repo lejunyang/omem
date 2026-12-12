@@ -8,7 +8,7 @@ import { one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { canReadRun } from "../../../auth/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
-import { deleteSource } from "../../../sources/store.ts";
+import { deleteSource } from "../../../context/sources/store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerConversationRoutes(server: FastifyInstance, app: App) {

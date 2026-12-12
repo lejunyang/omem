@@ -10,8 +10,8 @@ import { getRun, type Run } from "../../../agents/runs.ts";
 import type { WorktreeRef } from "../../../agents/worktree-index.ts";
 import { leaseWorkspace, releaseWorkspace } from "../../../agents/workspaces.ts";
 import { changeBase, withDiffBase } from "../../../agents/code-branch.ts";
-import { isSourceFile } from "../../../sources/chunk.ts";
-import { getItem } from "../../../items/store.ts";
+import { isSourceFile } from "../../../context/sources/chunk.ts";
+import { getItem } from "../../../context/items/store.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 import type { Check } from "./checks.ts";
 

@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { App } from "../src/core/app.ts";
-import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
+import { SQLiteTextIndex } from "../src/context/search/sqlite-text-index.ts";
 import { all, one } from "../src/core/db.ts";
 
 const output = process.argv[2] ?? ".scratch/bm25/sqlite-stats.json";

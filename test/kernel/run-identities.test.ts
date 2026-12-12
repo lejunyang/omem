@@ -13,7 +13,7 @@ import { agentProfileSchema } from "../../src/core/config.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { accessibleSpaces, addMember, createUser, removeMember } from "../../src/core/users.ts";
-import { LOOSE_PAGES, movePages, writePage } from "../../src/wiki/store.ts";
+import { LOOSE_PAGES, movePages, writePage } from "../../src/context/wiki/store.ts";
 import { testApp } from "../helpers.ts";
 import { inspectRunIdentities } from "./run-identity-cases.ts";
 

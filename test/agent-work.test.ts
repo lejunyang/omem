@@ -3,7 +3,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { __testHandlers as handlers, createRun, getRun, startWorker } from "../src/agents/runs.ts";
 import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
-import { autoTurnsSinceOwner, maxAutoTurns, workContext, workDeliveryTarget, workInConversation, type AgentWork } from "../src/agents/agent-work.ts";
+import { autoTurnsSinceOwner, maxAutoTurns, workContext, workDeliveryTarget, workInConversation, type AgentWork } from "../src/context/work/agent-work.ts";
 import { deliverCoordination } from "../src/agents/jobs.ts";
 import { cutSegment, KEEPS_REPLY_TOGETHER, replyFromSegments } from "../src/agents/types.ts";
 import { localPathLinks } from "../src/channels/common.ts";

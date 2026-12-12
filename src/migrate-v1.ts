@@ -1,9 +1,9 @@
 import { openSqliteFile, sqliteOne, all } from "./core/db.ts";
 import type { App } from "./core/app.ts";
 import { json } from "./core/util.ts";
-import { upsertItem } from "./items/store.ts";
+import { upsertItem } from "./context/items/store.ts";
 import { remember } from "./context/memory/store.ts";
-import { upsertSource, type SourceKind } from "./sources/store.ts";
+import { upsertSource, type SourceKind } from "./context/sources/store.ts";
 
 /**
  * One-time import of a v1 library (omem.db from the old ~/.omem). Brings over

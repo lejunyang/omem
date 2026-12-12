@@ -25,7 +25,7 @@ const { join } = await import("node:path");
 const { spawn } = await import("node:child_process");
 const { boot } = await import("../src/main.ts");
 const { createSpace, findSpace } = await import("../src/core/spaces.ts");
-const { upsertSource } = await import("../src/sources/store.ts");
+const { upsertSource } = await import("../src/context/sources/store.ts");
 const { runRole } = await import("../src/agents/runner.ts");
 
 const args = process.argv.slice(2);
@@ -60,8 +60,8 @@ const { app, server } = await boot(home, { port: 0, quiet: true, background: fal
 /** Session-level Recall@k with omem's search, no model. */
 async function sessionRecall() {
   const { App } = await import("../src/core/app.ts");
-  const { search } = await import("../src/search/search.ts");
-  const { embedPending } = await import("../src/search/embeddings.ts");
+  const { search } = await import("../src/context/search/search.ts");
+  const { embedPending } = await import("../src/context/search/vectors/embeddings.ts");
   const { all } = await import("../src/core/db.ts");
   const vector = args.includes("--vector");
   const recallHome = opt("--home", join(process.cwd(), ".scratch", vector ? "eval-lme-recall-vector" : "eval-lme-recall"));

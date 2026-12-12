@@ -785,12 +785,12 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/sources/archive.ts",
+          "file": "src/context/sources/intake/archive.ts",
           "line": 47,
           "static": true
         },
         {
-          "file": "src/sources/archive.ts",
+          "file": "src/context/sources/intake/archive.ts",
           "line": 70,
           "static": true
         }
@@ -832,7 +832,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/sources/attention.ts",
+          "file": "src/context/sources/intake/attention.ts",
           "line": 351,
           "static": true
         }
@@ -949,12 +949,12 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/sources/callgraph.ts",
+          "file": "src/context/sources/code/callgraph.ts",
           "line": 52,
           "static": true
         },
         {
-          "file": "src/sources/callgraph.ts",
+          "file": "src/context/sources/code/callgraph.ts",
           "line": 210,
           "static": true
         }
@@ -1263,7 +1263,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/items/providers.ts",
+          "file": "src/context/items/providers.ts",
           "line": 80,
           "static": true
         }
@@ -1299,7 +1299,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/sources/homing.ts",
+          "file": "src/context/sources/intake/homing.ts",
           "line": 286,
           "static": true
         }
@@ -1387,6 +1387,16 @@
       "column": "rowid",
       "references": [
         {
+          "file": "src/context/sources/links/doc-links.ts",
+          "line": 28,
+          "static": true
+        },
+        {
+          "file": "src/context/sources/links/doc-links.ts",
+          "line": 33,
+          "static": true
+        },
+        {
           "file": "src/situations/watch.ts",
           "line": 107,
           "static": true
@@ -1394,16 +1404,6 @@
         {
           "file": "src/situations/watch.ts",
           "line": 108,
-          "static": true
-        },
-        {
-          "file": "src/sources/doc-links.ts",
-          "line": 28,
-          "static": true
-        },
-        {
-          "file": "src/sources/doc-links.ts",
-          "line": 33,
           "static": true
         }
       ]
@@ -1479,7 +1479,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/sources/homing.ts",
+          "file": "src/context/sources/intake/homing.ts",
           "line": 289,
           "static": true
         }
@@ -1636,7 +1636,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/items/change-deadline.ts",
+          "file": "src/context/items/changes/change-deadline.ts",
           "line": 37,
           "static": true
         }
@@ -1667,7 +1667,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/sources/homing.ts",
+          "file": "src/context/sources/intake/homing.ts",
           "line": 282,
           "static": true
         }
@@ -1678,12 +1678,12 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/wiki/corrections.ts",
+          "file": "src/context/wiki/corrections.ts",
           "line": 20,
           "static": true
         },
         {
-          "file": "src/wiki/corrections.ts",
+          "file": "src/context/wiki/corrections.ts",
           "line": 28,
           "static": true
         }
@@ -1910,7 +1910,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/items/req-tests.ts",
+          "file": "src/context/items/work/req-tests.ts",
           "line": 146,
           "static": true
         }
@@ -2021,6 +2021,11 @@
           "static": false
         },
         {
+          "file": "src/context/sources/intake/archive.ts",
+          "line": 258,
+          "static": true
+        },
+        {
           "file": "src/context/sources/jobs/ingest.ts",
           "line": 200,
           "static": true
@@ -2028,11 +2033,6 @@
         {
           "file": "src/evals/turns.ts",
           "line": 57,
-          "static": true
-        },
-        {
-          "file": "src/sources/archive.ts",
-          "line": 258,
           "static": true
         }
       ]
@@ -2396,6 +2396,41 @@
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
+      "file": "src/context/items/provider-schema.ts",
+      "line": 32,
+      "sql": "\n      insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot,dismissed,revision,error)\n        select l.item_id,t.id,t.provider,t.user_id,t.subjects,l.external_key,l.synced_at,l.snapshot,l.dismissed,json_extract(l.snapshot,'$.revision'),w.error\n        from item_provider_links l join item_provider_targets t on t.id=l.target_id\n        left join legacy_provider_writes w on w.item_id=l.item_id order by l.rowid\n        on conflict(provider,user_id,subjects,external_key) do nothing;\n      insert into item_provider_writes select w.* from legacy_provider_writes w join external_item_links l on l.item_id=w.item_id;\n      drop table legacy_provider_writes;\n      drop table item_provider_links;\n    "
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 26,
+      "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 27,
+      "sql": "delete from ${…} where rowid = ?"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 37,
+      "sql": "select rowid from ${…} where ${…} = ?"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 46,
+      "sql": "delete from ${…} where rowid = ?"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 48,
+      "sql": "select rowid from ${…} where ${…} = ?"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 51,
+      "sql": "delete from ${…} where rowid = ?"
+    },
+    {
       "file": "src/core/pull-data.ts",
       "line": 224,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
@@ -2449,41 +2484,6 @@
       "file": "src/core/sql-driver/import-sqlite.ts",
       "line": 666,
       "sql": "select rowid as k0, ${…} from ${…} where rowid >= ? order by rowid limit 1"
-    },
-    {
-      "file": "src/items/provider-schema.ts",
-      "line": 32,
-      "sql": "\n      insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot,dismissed,revision,error)\n        select l.item_id,t.id,t.provider,t.user_id,t.subjects,l.external_key,l.synced_at,l.snapshot,l.dismissed,json_extract(l.snapshot,'$.revision'),w.error\n        from item_provider_links l join item_provider_targets t on t.id=l.target_id\n        left join legacy_provider_writes w on w.item_id=l.item_id order by l.rowid\n        on conflict(provider,user_id,subjects,external_key) do nothing;\n      insert into item_provider_writes select w.* from legacy_provider_writes w join external_item_links l on l.item_id=w.item_id;\n      drop table legacy_provider_writes;\n      drop table item_provider_links;\n    "
-    },
-    {
-      "file": "src/search/sqlite-text-index.ts",
-      "line": 26,
-      "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
-    },
-    {
-      "file": "src/search/sqlite-text-index.ts",
-      "line": 27,
-      "sql": "delete from ${…} where rowid = ?"
-    },
-    {
-      "file": "src/search/sqlite-text-index.ts",
-      "line": 37,
-      "sql": "select rowid from ${…} where ${…} = ?"
-    },
-    {
-      "file": "src/search/sqlite-text-index.ts",
-      "line": 46,
-      "sql": "delete from ${…} where rowid = ?"
-    },
-    {
-      "file": "src/search/sqlite-text-index.ts",
-      "line": 48,
-      "sql": "select rowid from ${…} where ${…} = ?"
-    },
-    {
-      "file": "src/search/sqlite-text-index.ts",
-      "line": 51,
-      "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/situations/teaching.ts",

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
-import { findReq, recordReqStatus } from "../../../items/requirements.ts";
+import { findReq, recordReqStatus } from "../../../context/items/work/requirements.ts";
 import { setRunOutput } from "../../../agents/runs.ts";
 import { longTaskForRun } from "../../../agents/supervisor-code.ts";
 

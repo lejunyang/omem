@@ -1,6 +1,6 @@
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../loops/chat/pair/pair-scout.ts";
-import "../search/asks-backfill.ts";
+import "../context/search/asks/asks-backfill.ts";
 import "../core/holidays.ts";
 import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../core/message-origins.ts";
 import { labelReplies, replyLine } from "./reply-outcomes.ts";
@@ -10,8 +10,8 @@ import type { RuleTrigger } from "../rules/actions.ts";
 import { one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { sameJson, sha256, newId, truncate, localStamp } from "../core/util.ts";
-import { offerDeadlineChecks, queueDeadlineCheck } from "../items/deadline-check.ts";
-import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../items/assigned-sweep.ts";
+import { offerDeadlineChecks, queueDeadlineCheck } from "../context/items/changes/deadline-check.ts";
+import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../context/items/members/assigned-sweep.ts";
 import { runCodeTask } from "./code.ts";
 import { deliverToThread, receive, replyAddress } from "./inbox.ts";
 import { homeFor } from "./home.ts";
@@ -37,17 +37,17 @@ import "../loops/designs/assess.ts";
 // A delegation's design: confirming it (the card's answer) and going on to code once it is (designs/work.ts).
 import "../loops/designs/work.ts";
 // Wiki: investigating open questions (wiki-resolve) and the one-time move of old “还没查清” sections (wiki-migrate).
-import "../wiki/verify.ts";
-import "../wiki/migrate.ts";
+import "../context/wiki/verify.ts";
+import "../context/wiki/migrate.ts";
 import "./supervisor-report.ts";
 import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestShadow } from "../context/sources/jobs/ingest.ts";
 // The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
-import "./work-state-job.ts";
+import "../context/work/work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
-import "../items/lines.ts";
+import "../context/items/work/lines.ts";
 import { reviewMemories, settleItems, heartbeat, dream, brief } from "../kernel/agent/jobs/periodic.ts";
-import "../quality/audit.ts";
-import "../wiki/corrections.ts";
+import "../context/sources/quality/audit.ts";
+import "../context/wiki/corrections.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../mentions/mentions.ts";
 // The Feishu channel of 有人找你 (runs queued before a restart find it registered).
@@ -226,7 +226,7 @@ async function answerTurn(ctx: RunContext) {
     if (quiet) return { answer, quiet: true, session: r.mode };
     // Woken inside a multi-agent work and it only handed out the next round: like a coordination
     // turn, kept in the work conversation (settings → 过程消息).
-    const { workInConversation, onlyMovedOn } = await import("./agent-work.ts");
+    const { workInConversation, onlyMovedOn } = await import("../context/work/agent-work.ts");
     const work = workInConversation(ctx.app, input.conversationId);
     if (work && onlyMovedOn(ctx.app, ctx.run.id, work.askRunId, ids)) {
       const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids, progressOnly: true });
@@ -274,7 +274,7 @@ async function answerTurn(ctx: RunContext) {
  * Feishu topic, else the conversation it was asked from), with each agent's full report folded below.
  */
 export async function deliverCoordination(ctx: RunContext, coordinate: { workId: string; sourceRunIds?: string[] }, answer: string, meta: Record<string, unknown> = {}) {
-  const { refreshWork, workDeliveryTarget, onlyMovedOn } = await import("./agent-work.ts");
+  const { refreshWork, workDeliveryTarget, onlyMovedOn } = await import("../context/work/agent-work.ts");
   const work = refreshWork(ctx.app, coordinate.workId);
   const workConv = (ctx.run.input as { conversationId: string }).conversationId;
   const reports = (coordinate.sourceRunIds ?? []).map((id) => {
@@ -304,7 +304,7 @@ export async function deliverCoordination(ctx: RunContext, coordinate: { workId:
 }
 
 // Delegation to an agent spec ("/as name task", run_agent): answer goes back to the thread it came from.
-registerHandler("peer-work", async ctx => (await import("./peer-work.ts")).runIncomingWork(ctx));
+registerHandler("peer-work", async ctx => (await import("../context/work/peer-work.ts")).runIncomingWork(ctx));
 
 registerHandler("agent", async (ctx) => {
   // A module's own turn, marked in the input (the design module's prototyper: its workspace, preview and session).
@@ -322,7 +322,7 @@ registerHandler("agent", async (ctx) => {
 async function runAgentTask(ctx: RunContext) {
   const { spec: name, task, threadId, agentWorkId, consultOf, rule, lark, silent, meeting, replyAt, resumeSessionId: resumeRule, execution, assistantScope } = ctx.run.input as {
     execution?: Execution;
-    assistantScope?: import("./agent-work.ts").AssistantScope;
+    assistantScope?: import("../context/work/agent-work.ts").AssistantScope;
     spec: string;
     task: string;
     threadId?: string;
@@ -371,7 +371,7 @@ async function runAgentTask(ctx: RunContext) {
     if (same && previous.status === "done") resumeSessionId = previous.output.sessionId as string | undefined;
   }
   if (agentWorkId && !ctx.run.input.boardTaskId) {
-    const { refreshWork, workContext } = await import("./agent-work.ts");
+    const { refreshWork, workContext } = await import("../context/work/agent-work.ts");
     const work = refreshWork(ctx.app, agentWorkId);
     if (work) {
       const prev = [...work.rounds].reverse().find((x) => x.agent === name && x.runId !== ctx.run.id && x.status === "done");
@@ -396,7 +396,7 @@ async function runAgentTask(ctx: RunContext) {
   const spaces = spec && assistantScope && !spec.spaces.includes("*")
     ? [spaceId, ...spec.spaces].filter(id => !assistantScope.spaces || assistantScope.spaces.includes(id))
     : assistantScope?.spaces;
-  const device = ctx.run.input.boardDevice as import("./work-device.ts").BoardDevice | undefined;
+  const device = ctx.run.input.boardDevice as import("../context/work/work-device.ts").BoardDevice | undefined;
   const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") =>
     runRole(ctx.app, {
       role,
@@ -469,7 +469,7 @@ async function runAgentTask(ctx: RunContext) {
   }
   // A line's next step the owner said 就这么做 to: done, its conclusion goes to the line and the owner (items/lines.ts).
   const lineNext = (ctx.run.input as { lineNext?: string }).lineNext;
-  if (lineNext) await (await import("../items/lines.ts")).nextRunDone(ctx.app, lineNext, ctx.run.id, answer).catch((e: Error) => console.warn(`[omem] 下一步的结果没有记好：${e.message}`));
+  if (lineNext) await (await import("../context/items/work/lines.ts")).nextRunDone(ctx.app, lineNext, ctx.run.id, answer).catch((e: Error) => console.warn(`[omem] 下一步的结果没有记好：${e.message}`));
   // A meeting listened to for a 「关注」: what it noted, and the summary, go into that 关注's conversation too.
   const listenMeeting = (ctx.run.input as { listenMeeting?: import("../channels/listen-meetings.ts").ListenMeetingRun }).listenMeeting;
   if (listenMeeting && !quietReason(ctx.app, ctx.run.id)) (await import("../channels/listen-meetings.ts")).noteMeetingRun(ctx.app, listenMeeting, ctx.run.id, answer);
@@ -523,7 +523,7 @@ registerHandler("thread-summary", async (ctx) => {
     : "";
   // Who the groups and people of the talk are, as on record (sources/run-context.ts), so the summary names them right.
   // A group's summary is read by whoever talks there later: only what is shared, never the owner's cards.
-  const { peopleChatsContext, readerFor, speakersOfChat } = await import("../sources/run-context.ts");
+  const { peopleChatsContext, readerFor, speakersOfChat } = await import("../context/sources/run-context.ts");
   const chats = [...new Set([...(t.channel.startsWith("lark") && t.key?.startsWith("oc_") ? [t.key.split("#")[0]] : []), ...fresh.map((m) => m.meta.chatId).filter((c): c is string => typeof c === "string")])];
   const known = peopleChatsContext(ctx.app, { chats, people: chats.flatMap((c) => speakersOfChat(ctx.app, c, { limit: 4 })) },
     readerFor(ctx.app, t.userId, [t.spaceId], t.channel === "listen" || !!t.settings.group), { heading: "## 涉及的群和人（整理记下的画像，供写对名字和角色；不是对话内容）", lines: false, maxChars: 1500 });

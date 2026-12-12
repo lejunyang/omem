@@ -1,9 +1,9 @@
 import type { App } from "../core/app.ts";
 import { run } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
-import { materialSpaces, materialsBrief } from "../items/materials.ts";
-import { ownerCorrections, reqTree } from "../items/requirements.ts";
-import { getItem } from "../items/store.ts";
+import { materialSpaces, materialsBrief } from "../context/items/work/materials.ts";
+import { ownerCorrections, reqTree } from "../context/items/work/requirements.ts";
+import { getItem } from "../context/items/store.ts";
 import { runRole } from "./runner.ts";
 import { createRun, registerHandler, runUser } from "./runs.ts";
 
@@ -59,14 +59,14 @@ registerHandler("req-split", async (ctx) => {
 /** The topmost nodes this run created or changed (in its own space) become the item's `req` materials. */
 async function scopeItem(app: App, runId: string, itemId: string, userId: string) {
   const { all } = await import("../core/db.ts");
-  const { findReq, reqPath } = await import("../items/requirements.ts");
+  const { findReq, reqPath } = await import("../context/items/work/requirements.ts");
   const touched = all<{ node_id: string }>(app.db, "select distinct node_id from req_versions where run_id = ?", runId).map((r) => findReq(app, r.node_id)).filter((n) => !!n && n.status === "active");
   const ids = new Set(touched.map((n) => n!.id));
   // A node whose ancestor was also touched is covered by it; otherwise the node itself (a feature
   // added under an existing page scopes just that feature, not the whole page).
   const tops = touched.filter((n) => !reqPath(app, n!).slice(0, -1).some((a) => ids.has(a.id))).map((n) => n!.id);
   if (!tops.length) return 0;
-  const { addLocalMaterials } = await import("../items/materials.ts");
+  const { addLocalMaterials } = await import("../context/items/work/materials.ts");
   addLocalMaterials(app, itemId, tops.map((ref) => ({ kind: "req" as const, ref })), userId, "agent");
   return tops.length;
 }

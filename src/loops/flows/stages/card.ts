@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { webLink } from "../../../core/util.ts";
 import type { Ask } from "../../../agents/asks.ts";
-import type { Item } from "../../../items/store.ts";
+import type { Item } from "../../../context/items/store.ts";
 import type { AskUi, Tone, ViewComponent } from "../../../agents/ui-blocks.ts";
 import type { StageChoice } from "../store.ts";
 

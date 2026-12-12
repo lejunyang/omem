@@ -137,7 +137,7 @@ describe("批量 Git ref", () => {
       const index = await indexBranch(app, "repo", "feature", { base: "main" });
       git(root, "checkout", "-q", "main");
       git(root, "merge", "-q", "feature");
-      const { upsertSource, getSource } = await import("../src/sources/store.ts");
+      const { upsertSource, getSource } = await import("../src/context/sources/store.ts");
       const source = upsertSource(app, { spaceId: "repo", uri: "note.ts", title: "note.ts", kind: "code", text: "export const note = true;\n" });
       const copy = all<{ id: string }>(app.db, "select id from sources where space_id = ?", index.space)[0].id;
       const { run } = await import("../src/core/db.ts");

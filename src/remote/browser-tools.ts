@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { hostMatches } from "../agents/operation-policy.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
-import { guardEnabled, injectionScore } from "../sources/guard.ts";
+import { guardEnabled, injectionScore } from "../context/sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
 import { redactUrl } from "./redact.ts";
 import { issueUploadFiles, type UploadFileRef } from "./browser-files.ts";

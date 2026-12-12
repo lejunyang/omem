@@ -6,7 +6,7 @@ import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { putScope, scopeView } from "../../../src/loops/studies/scope.ts";
 import { chooseDirection, proposeDirections, studyView } from "../../../src/loops/studies/service.ts";
 import { direction, directions } from "../../../src/loops/studies/store.ts";

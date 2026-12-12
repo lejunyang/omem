@@ -3,7 +3,7 @@ import { all, one, run } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { codeWork, type CodeWorkDetail } from "../../agents/code-works.ts";
 import { designFeedback, designForWork, designsOfItem } from "../designs/store.ts";
-import { addItemEvent, type Item } from "../../items/store.ts";
+import { addItemEvent, type Item } from "../../context/items/store.ts";
 import { continuing } from "../studies/store.ts";
 import { pluginObjectKind } from "../../plugins/objects.ts";
 import { findPluginObject } from "./plugins/objects.ts";

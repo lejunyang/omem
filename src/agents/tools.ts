@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { HttpError } from "../core/util.ts";
 import { writeSpace } from "../kernel/tools/scope.ts";
-import { upsertSource } from "../sources/store.ts";
+import { upsertSource } from "../context/sources/store.ts";
 import { OWNER, userName, wordingForOthers, scopeFor, canWrite, activeUser, findUser } from "../core/users.ts";
 import { addWatch, syncWatches, removeWatch, listWatches } from "../plugins/platforms.ts";
 import { type OperationWho, type Operation, digest, fingerprint, decide, auditOperation, operationWho } from "./operation-policy.ts";
@@ -11,7 +11,7 @@ import type { OperationRule } from "../core/config.ts";
 import { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity } from "../app/agent-tools.ts";
 import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
-import type { StepOperation } from "../items/change-step-store.ts";
+import type { StepOperation } from "../context/items/changes/change-step-store.ts";
 import { TOOL_GROUPS, helpText, MERGED_TOOLS, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
 import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kernel/tools/catalog.ts";
 import type { ImageToolOutput } from "./mcp-server.ts";
@@ -273,7 +273,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     return { text: recordShadow(ctx, name, parsed.data as Record<string, unknown>), isError: false };
   // 整理 judges where its material belongs before writing about it, and writes nothing about what it filed elsewhere (sources/ingest-homing.ts).
   if (tool.write && ctx.role === "ingest" && ctx.runId && name !== "classify_source" && name !== "stay_quiet") {
-    const stop = (await import("../sources/ingest-homing.ts")).judgingGate(ctx.app, ctx.runId, ctx.spaceId, name, parsed.data);
+    const stop = (await import("../context/sources/intake/ingest-homing.ts")).judgingGate(ctx.app, ctx.runId, ctx.spaceId, name, parsed.data);
     if (stop) return { text: stop, isError: true };
   }
   // An evaluation arm: library reads are done live as of the question's time; everything else is

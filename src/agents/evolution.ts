@@ -1,4 +1,4 @@
-import { missTasks, type MissContext } from "../wiki/miss-leads.ts";
+import { missTasks, type MissContext } from "../context/wiki/miss-leads.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { listIgnoreRules, deleteIgnoreRule } from "../core/notify-lessons.ts";

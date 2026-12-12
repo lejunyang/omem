@@ -6,7 +6,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { setKey } from "../src/core/ai-keys.ts";
 import { roleNames } from "../src/core/config.ts";
 import { one, run } from "../src/core/db.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { savePluginSettings } from "../src/plugins/settings.ts";
 import { setVoiceFetchForTests } from "../src/core/voice.ts";
 import { createSession, sessionView, submitBlock } from "../src/plugins/blocks.ts";

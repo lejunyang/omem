@@ -6,7 +6,7 @@ import { userName } from "../../../core/users.ts";
 import type { Actor } from "../../../agents/runner.ts";
 import { findAgentSpec } from "../../../agents/specs.ts";
 import { describeThread, findThread, handedReportAgent, threadMessages, type Thread, type ThreadMessage } from "../../../agents/threads.ts";
-import { autoTurnsSinceOwner, maxAutoTurns, progressMessages, refreshWork } from "../../../agents/agent-work.ts";
+import { autoTurnsSinceOwner, maxAutoTurns, progressMessages, refreshWork } from "../../../context/work/agent-work.ts";
 import { personOfMessage, type PersonSession } from "../../../agents/person-sessions.ts";
 import { attachmentText } from "../../../agents/attachments.ts";
 

@@ -5,9 +5,9 @@ import { all, one, run } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { sha256 } from "../src/core/util.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { queueMissLeads, knowledgeGaps } from "../src/wiki/miss-leads.ts";
+import { queueMissLeads, knowledgeGaps } from "../src/context/wiki/miss-leads.ts";
 import { learningDigest } from "../src/loops/insights/learning-digest.ts";
 import { listEvolution, evolutionDetail } from "../src/agents/evolution.ts";
 

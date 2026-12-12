@@ -23,7 +23,7 @@ import { markNotesDelivered, notesText, pendingNotes, type RoundReview } from ".
 import { codingAttemptOf, priorCodingRun, recoveryBrief, type CodingAI } from "./code-recovery.ts";
 import { OWNER } from "../core/users.ts";
 import { retireRecordedSession } from "./session-cleanup.ts";
-import { materialSpaces, materialsBrief } from "../items/materials.ts";
+import { materialSpaces, materialsBrief } from "../context/items/work/materials.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { shell, type Check, recordHostCommand, repositoryCommand } from "../loops/coding/run/checks.ts";
 import { type CodeInput, authoredByOthers } from "../loops/coding/run/request.ts";

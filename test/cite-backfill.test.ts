@@ -11,10 +11,10 @@ import { all, one, run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { citeText, findingHolder, gitBlobId, holderAnchors, type Anchor } from "../src/sources/cite-anchors.ts";
-import { backfillSlice, citeBackfillDone, citeBackfillReport, citeBackfillState, resumeCiteBackfill, setBackfillSliceForTests, startCiteBackfill } from "../src/sources/cite-backfill.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { citeText, findingHolder, gitBlobId, holderAnchors, type Anchor } from "../src/context/sources/links/cite-anchors.ts";
+import { backfillSlice, citeBackfillDone, citeBackfillReport, citeBackfillState, resumeCiteBackfill, setBackfillSliceForTests, startCiteBackfill } from "../src/context/sources/links/cite-backfill.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

@@ -6,8 +6,8 @@ import { notify } from "../core/notify.ts";
 import { HttpError, json, newId } from "../core/util.ts";
 import { asOwner } from "./lark-auth.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
-import { scheduleNodeLevels } from "../sources/attention.ts";
-import { catalogWikiChanged } from "../sources/catalog.ts";
+import { scheduleNodeLevels } from "../context/sources/intake/attention.ts";
+import { catalogWikiChanged } from "../context/sources/catalog.ts";
 
 /**
  * Feishu knowledge bases (wiki) read as the owner: a node's place in the tree and its children.
@@ -686,7 +686,7 @@ async function handOver(app: App, c: WikiCrawl, done: boolean) {
   const deferred = !!c.wikiSpaceId && c.by === "lark-knowledge";
   if (fresh.length) {
     // Folder levels (a knowledge base set to “only searchable”) reach the new pages before deciding what to digest.
-    if (one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", c.spaceId)) (await import("../sources/attention.ts")).applyNodeLevels(app, c.spaceId);
+    if (one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", c.spaceId)) (await import("../context/sources/intake/attention.ts")).applyNodeLevels(app, c.spaceId);
     if (deferred) (await import("./lark-knowledge.ts")).deferDigest(app, c.wikiSpaceId!, c.spaceId, fresh);
     else {
       const { scheduleIngest } = await import("../agents/jobs.ts");

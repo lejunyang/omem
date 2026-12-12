@@ -7,8 +7,8 @@ import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from
 import { declineRelation, dependsOn, relationCandidates, packageName } from "../src/core/space-candidates.ts";
 import { createSpace, relatedIds, relatedSpaces, relateSpaces, spaceForDir, unrelateSpaces } from "../src/core/spaces.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { importText } from "../src/sources/import.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

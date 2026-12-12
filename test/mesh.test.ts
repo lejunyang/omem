@@ -10,8 +10,8 @@ import { addPeer } from "../src/core/peers.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { getSource } from "../src/sources/store.ts";
-import { importText } from "../src/sources/import.ts";
+import { getSource } from "../src/context/sources/store.ts";
+import { importText } from "../src/context/sources/import.ts";
 
 /** Two servers (docs/v2/mesh.md): B learns what A has from A's card and asks one of A's Agents. */
 describe("several omem working together", async () => {

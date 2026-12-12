@@ -7,8 +7,8 @@ import { all } from "../src/core/db.ts";
 import { runPeerCommand } from "../src/core/peer-exec.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
-import { workCommand } from "../src/agents/work-device.ts";
-import { readBoard } from "../src/agents/work-board.ts";
+import { workCommand } from "../src/context/work/work-device.ts";
+import { readBoard } from "../src/context/work/work-board.ts";
 
 it("直连响应丢失或中断，反向连接延续同一派单、结果、取消与来源限制",async () => {
   const f = await setupBoardPeers();

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { unpackWorkCommand, workCommands, type WorkCaller } from "../agents/peer-work.ts";
+import { unpackWorkCommand, workCommands, type WorkCaller } from "../context/work/peer-work.ts";
 import { z } from "zod";
 import type { App } from "./app.ts";
 import { all, dbBackend, exec, one, tx } from "./db.ts";
@@ -13,9 +13,9 @@ import { desktopControl } from "./tools.ts";
 import { HttpError } from "./util.ts";
 import { memoryHistory, memoryNow } from "./memory-watch.ts";
 import { loopStats, timed } from "./loop-monitor.ts";
-import { vectorIndex } from "../search/vectors.ts";
-import { searchLatency } from "../search/trace.ts";
-import { readProcessStats } from "../search/read-process.ts";
+import { vectorIndex } from "../context/search/vectors/vectors.ts";
+import { searchLatency } from "../context/search/trace.ts";
+import { readProcessStats } from "../context/search/read-process.ts";
 import { spawnerStats } from "./spawner.ts";
 import { insights, insightFilters } from "../loops/insights/insights.ts";
 import { toolLatencyCached } from "../kernel/peers/tool-latency.ts";
@@ -68,7 +68,7 @@ export async function diag(app: App) {
     part("内存", () => ({ now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), spawner: spawnerStats(), history: memoryHistory() })),
     // Main-thread stalls and the synchronous steps behind them (core/loop-monitor.ts).
     // With how often the source trees were built whole and how often a change was patched in (sources/catalog.ts).
-    part("事件循环", () => import("../sources/catalog.ts").then((m) => ({ ...loopStats(), catalog: m.catalogStats() }))),
+    part("事件循环", () => import("../context/sources/catalog.ts").then((m) => ({ ...loopStats(), catalog: m.catalogStats() }))),
     part("计数", () => ({
       sources: count("select count(*) n from sources where deleted_at is null"),
       chatMessages: count("select count(*) n from lark_messages"),
@@ -156,7 +156,7 @@ export const peerCommands: Record<string, Command> = {
     description: "每晚抽检：各类运行的统计、加严名单、待检页数和最近 20 条结果（不含问题正文）",
     schema: z.object({}).strict(),
     run: async (app) => {
-      const { qualityOverview, recentAudits } = await import("../quality/audit.ts");
+      const { qualityOverview, recentAudits } = await import("../context/sources/quality/audit.ts");
       const { pipelines, flagged, waiting } = qualityOverview(app);
       return { pipelines, flagged, waiting, recent: recentAudits(app, 20).map(({ id, at, pipeline, spaceId, target, verdict, wrong, style, fixRun }) => ({ id, at, pipeline, space: spaceId, page: target, verdict, wrong, style, fixRun })) };
     },
@@ -441,17 +441,17 @@ export const peerCommands: Record<string, Command> = {
   "wiki-restore-aliases": {
     description: "找回 Wiki 页面丢掉的旧路径：移动过的页面被重写后旧路径不再能打开，从知识库的 Git 历史里补回（现有页面占着的路径不补）；默认只列出（dryRun），dryRun: false 才写回",
     schema: z.object({ space: z.string().min(1).max(64), dryRun: z.boolean().default(true) }),
-    run: async (app, a) => (await import("../wiki/store.ts")).restoreAliases(app, a.space, { dryRun: a.dryRun }),
+    run: async (app, a) => (await import("../context/wiki/store.ts")).restoreAliases(app, a.space, { dryRun: a.dryRun }),
   },
   "sources-merge-duplicates": {
     description: "合并同一篇飞书文档的 /docx/ 与 /wiki/ 两份材料（同一空间）：默认只列出（dryRun），dryRun: false 才合并；docx 那份变成别名，标注、关注程度和引用移到知识库那份，旧 id 的引用照常可读",
     schema: z.object({ space: z.string().max(64).optional(), dryRun: z.boolean().default(true), limit: z.number().int().min(1).max(10_000).optional() }),
-    run: async (app, a) => (await import("../sources/duplicates.ts")).mergeDuplicateDocs(app, a),
+    run: async (app, a) => (await import("../context/sources/links/duplicates.ts")).mergeDuplicateDocs(app, a),
   },
   "lark-kb-home": {
     description: "已归入业务空间的飞书知识库里，落在别的空间的文档（文档里的链接跟着读进了父文档的空间、最近打开的文档留在个人空间等）：默认只列出会移动、合并（目标空间已有同一篇）和不动（本人手动放的）的数量与样例（dryRun），dryRun: false 才执行；kb 只看一个知识库。id、标注和引用不变",
     schema: z.object({ kb: z.string().max(80).optional(), dryRun: z.boolean().default(true) }),
-    run: async (app, a) => (await import("../sources/kb-home.ts")).rehomeKb(app, a),
+    run: async (app, a) => (await import("../context/sources/intake/kb-home.ts")).rehomeKb(app, a),
   },
   "lark-kb-list": {
     description: "能看到的飞书知识库（发现过的）：状态（还没判断 / 有建议 / 先放着 / 已归入 / 不读，gone 是已看不到的）、建议的空间和理由、优先级、每晚读的进度；附发现和最近一晚读取的情况",
@@ -590,13 +590,13 @@ export const peerCommands: Record<string, Command> = {
   "source-levels": {
     description: "材料按关注程度（重点 / 一般 / 仅检索 / 忽略）的数量，space 可限定空间",
     schema: z.object({ space: z.string().max(200).optional() }),
-    run: async (app, a) => (await import("../sources/attention.ts")).levelCounts(app, null, a.space),
+    run: async (app, a) => (await import("../context/sources/intake/attention.ts")).levelCounts(app, null, a.space),
   },
   "wiki-coverage": {
     description: "各空间重点文档已有多少份被 Wiki 引用（只读）",
     schema: z.object({}),
     run: async (app) => {
-      const { coverage } = await import("../wiki/coverage.ts");
+      const { coverage } = await import("../context/wiki/coverage.ts");
       const { listSpaces } = await import("./spaces.ts");
       return listSpaces(app).map((s) => ({ spaceId: s.id, name: s.name, ...coverage(app, s.id) }));
     },

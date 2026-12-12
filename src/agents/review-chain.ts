@@ -1,6 +1,6 @@
 import { previousLessonMaterial } from "./code-lessons.ts";
 import type { App } from "../core/app.ts";
-import { citeFinding } from "../sources/cite-anchors.ts";
+import { citeFinding } from "../context/sources/links/cite-anchors.ts";
 import type { RoleName } from "../core/config.ts";
 import { notify } from "../core/notify.ts";
 import { one } from "../core/db.ts";
@@ -236,7 +236,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   const ask = others ? null : stop && plan.lead && chain && !branchReview ? escalate(app, run, chain, { ...lead, stop }, digest) : askDone(app, run, chain, { title, digest, approved, branchReview });
   if (ask) setRunOutput(app, run.id, { reviewAskId: ask.id });
   else {
-    const { workForChild } = await import("./agent-work.ts");
+    const { workForChild } = await import("../context/work/agent-work.ts");
     const work = workForChild(app, run);
     // Told by someone else already — the item's flow shows it on its stage card, the assistant that
     // asked reports it in its conversation — it only goes into the web's list.
@@ -253,11 +253,11 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   }
   // The item's timeline records the outcome (an item deleted since then has none).
   if (input.itemId && one(app.db, "select 1 from items where id = ?", input.itemId)) {
-    const { addItemEvent } = await import("../items/store.ts");
+    const { addItemEvent } = await import("../context/items/store.ts");
     const verdict = `${branchReview ? (rere ? "分支复审" : "分支评审") : `交办第 ${round} 轮评审`}${approved ? "通过" : "要求修改"}`;
     addItemEvent(app, input.itemId, "note", `${verdict}（${run.id}）${rereLine ? `；${rereLine}` : ""}${lead.summary ? `：${truncate(lead.summary, 400)}` : ""}`);
     // The verdict as a result on the line's timeline (items/changes.ts), once per review run.
-    const { addChange } = await import("../items/changes.ts");
+    const { addChange } = await import("../context/items/changes/changes.ts");
     addChange(app, { itemId: input.itemId, type: "result", origin: "review", source: `review:${run.id}`, runId: run.id, refs: [`run:${run.id}`], summary: verdict, detail: lead.summary ? truncate(lead.summary, 1000) : null });
   }
   return { verdict: approved ? "approved" : "changes-requested" };

@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { assignedToolInput, syncAssigned, assignedInput } from "../../../items/assigned-sweep.ts";
+import { assignedToolInput, syncAssigned, assignedInput } from "../members/assigned-sweep.ts";
 import { refs } from "../../../kernel/tools/refs.ts";
-import { requireItem } from "../../../items/access.ts";
+import { requireItem } from "../access.ts";
 import { OWNER } from "../../../core/users.ts";
 import { inScope, runThread } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
-import { validateItemRefs } from "../../../items/evidence.ts";
-import { upsertItem } from "../../../items/store.ts";
+import { validateItemRefs } from "../work/evidence.ts";
+import { upsertItem } from "../store.ts";
 import { one, all } from "../../../core/db.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
 

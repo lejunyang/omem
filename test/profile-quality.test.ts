@@ -4,11 +4,11 @@ import { setVisibility } from "../src/auth/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { peopleOnItem, personItems, personWork } from "../src/sources/people-work.ts";
-import { profileCoverage } from "../src/sources/profile-coverage.ts";
-import { canonicalSubject, personKey, profileFacts, readProfile } from "../src/sources/profiles.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { peopleOnItem, personItems, personWork } from "../src/context/sources/people-work.ts";
+import { profileCoverage } from "../src/context/sources/profile-coverage.ts";
+import { canonicalSubject, personKey, profileFacts, readProfile } from "../src/context/sources/profiles.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 /** Profiles written right (docs/v2/source-findings.md): the person is someone known and in the cited lines, one person one profile, one fact per slot, and what is over is past. */

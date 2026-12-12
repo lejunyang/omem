@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { passiveRecall } from "../src/context/memory/passive.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
-import { rerankScores, rerankStatus, setRerankerForTests } from "../src/search/rerank.ts";
-import { search } from "../src/search/search.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
+import { rerankScores, rerankStatus, setRerankerForTests } from "../src/context/search/rerank.ts";
+import { search } from "../src/context/search/search.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { fakeEmbedder, testApp } from "./helpers.ts";
 
 afterEach(() => setRerankerForTests(null));

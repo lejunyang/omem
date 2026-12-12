@@ -47,10 +47,14 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
 // These inventories and native entry tests use repository paths as data, not imports.
 const inventories = new Set([
   "scripts/owner-inventory.ts", "scripts/sql-pg-diff-batches.ts", "scripts/sql-baseline.json",
+  "scripts/sql-inventory.ts", "scripts/sql-pg-check.ts", "scripts/sql-pg-known.json",
   "scripts/structure-baseline.json", "schema/postgres/deferred.json",
+  "test/kernel/module-routes.test.ts", "test/omem-cli.test.ts", "test/agent-host.test.ts",
+  "test/acp-cleanup.test.ts", "test/incidents.test.ts", "test/plugin-fresh-import.test.ts",
   "test/esm.test.ts", "test/pg-json-indexes.test.ts", "test/sql-source-equivalence.test.ts",
-  "test/kernel/db/pg-json-indexes.test.ts", "test/kernel/db/dialect/sql-source-equivalence.test.ts",
 ]);
+// Keep recognizing an inventory after it has itself moved in an earlier batch.
+for (const [from, to] of Object.values(batches).flat()) if (inventories.has(from)) inventories.add(to);
 
 /** Rebase local Markdown links, including links from a moved page to an unmoved file. */
 function rewriteLinks(file: string, source: string, moved: Map<string, string>, files: Set<string>) {
@@ -66,8 +70,8 @@ function rewriteLinks(file: string, source: string, moved: Map<string, string>, 
 
 function updateFile(file: string, source: string, moved: Map<string, string>) {
   if (inventories.has(file)) {
-    source = source.replace(/(["'])(\.\/)?((?:src|test)\/[^"'\r\n]+\.ts)\1/g,
-      (text, quote, dot, path) => moved.has(path) ? quote + (dot ?? "") + moved.get(path) + quote : text);
+    source = source.replace(/(["'])(\.\/)?((?:src|test)\/[^"'\r\n]+\.ts)((?::\d+){0,2})\1/g,
+      (text, quote, dot, path, at) => moved.has(path) ? quote + (dot ?? "") + moved.get(path) + at + quote : text);
   }
   if (file.endsWith(".json")) return source;
   if (file.endsWith(".vue")) {

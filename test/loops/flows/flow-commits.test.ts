@@ -11,9 +11,9 @@ import { createRun, getRun, listRuns, setRunOutput, __testHandlers, type Run } f
 import { createAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import * as runner from "../../../src/agents/runner.ts";
-import { upsertItem } from "../../../src/items/store.ts";
-import { addLocalMaterials, itemMaterials, removeMaterials } from "../../../src/items/materials.ts";
-import { materialCandidates } from "../../../src/items/places.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import { addLocalMaterials, itemMaterials, removeMaterials } from "../../../src/context/items/work/materials.ts";
+import { materialCandidates } from "../../../src/context/items/members/places.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";

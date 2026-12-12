@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "vitest";
-import { dueReminders, listItems, upsertItem } from "../src/items/store.ts";
+import { dueReminders, listItems, upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

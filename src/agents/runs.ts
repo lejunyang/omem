@@ -1,5 +1,5 @@
 import { cancelBrowserRun } from "../remote/browser-bridge.ts";
-import { cancelBoard, maintainBoards, settleBoardRun } from "./work-board.ts";
+import { cancelBoard, maintainBoards, settleBoardRun } from "../context/work/work-board.ts";
 import { releaseRun } from "./capacity.ts";
 import { withBot } from "../core/bot-context.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "./code-chain.ts";
@@ -14,8 +14,8 @@ import { scopeFor, userName } from "../core/users.ts";
 import { triggerFor, type RunTrigger } from "../core/run-trigger.ts";
 import { offerReviewPublish } from "./review-sync.ts";
 import { emitOmem, runOutputFacts } from "../rules/omem-events.ts";
-import { beginSearchLog, finishSearchLog } from "../search/search-log.ts";
-import { searchRun } from "../search/trace.ts";
+import { beginSearchLog, finishSearchLog } from "../context/search/search-log.ts";
+import { searchRun } from "../context/search/trace.ts";
 import { ANSWER_PRIORITY, setDefaultAiPriority } from "../core/ai-rate-limit.ts";
 import { disabledRunModule, hasDisabledRuns, handlers, type RunContext } from "../kernel/runs/handlers.ts";
 import type { RunKind } from "./run-kinds.ts";
@@ -572,7 +572,7 @@ function settleWorkRound(app: App, r: Run) {
     settleBoardRun(app, getRun(app, r.id));
     return;
   }
-  import("./agent-work.ts")
+  import("../context/work/agent-work.ts")
     .then(({ onWorkRunSettled }) => onWorkRunSettled(app, getRun(app, r.id)))
     .catch((e) => console.warn(`[omem] 多 Agent 工作推进失败：${(e as Error).message}`));
 }
@@ -581,8 +581,8 @@ function settleWorkRound(app: App, r: Run) {
 function settleWikiWrite(app: App, r: Run) {
   if (r.kind !== "wiki-write" && r.kind !== "wiki-resolve") return;
   // A page written for nominations of what to keep: they now point at it (wiki/distill.ts).
-  if (Array.isArray(r.input.distill)) import("../wiki/distill.ts").then(({ settleWriteRun }) => settleWriteRun(app, getRun(app, r.id))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
-  import("../wiki/verify.ts")
+  if (Array.isArray(r.input.distill)) import("../context/wiki/distill.ts").then(({ settleWriteRun }) => settleWriteRun(app, getRun(app, r.id))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
+  import("../context/wiki/verify.ts")
     .then(({ settleWikiRun }) => settleWikiRun(app, getRun(app, r.id)))
     .catch((e) => console.warn(`[omem] Wiki 生成收尾失败：${(e as Error).message}`));
 }
@@ -609,7 +609,7 @@ function finishQueued(app: App, r: Run, status: "cancelled" | "failed", error: s
 export function stopRun(app: App, id: string, failure?: string) {
   cancelBrowserRun(app, id);
   const r = getRun(app, id);
-  if ((r.status === "running" || r.status === "queued") && (r.input.boardDevice as import("./work-device.ts").BoardDevice | undefined)?.mode === "remote") {
+  if ((r.status === "running" || r.status === "queued") && (r.input.boardDevice as import("../context/work/work-device.ts").BoardDevice | undefined)?.mode === "remote") {
     cancelBoard(app, String(r.input.agentWorkId), String(r.input.boardTaskId), id);
   } else if (r.status === "queued") {
     finishQueued(app, r, failure ? "failed" : "cancelled", failure ?? null);

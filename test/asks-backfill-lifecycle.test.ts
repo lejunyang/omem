@@ -8,8 +8,8 @@ import { acquire } from "../src/agents/capacity.ts";
 import * as runner from "../src/agents/runner.ts";
 import { cancelRun, isStopping, ResumeRunAt, stopWorker, type RunContext } from "../src/agents/runs.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { writePage } from "../src/wiki/store.ts";
-import { backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
+import { writePage } from "../src/context/wiki/store.ts";
+import { backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/context/search/asks/asks-backfill.ts";
 
 // stopWorker changes module state; keep its case last in this isolated file.
 describe.sequential("backfill attempts across scheduling and service shutdown", () => {

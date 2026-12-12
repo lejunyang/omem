@@ -1,5 +1,5 @@
-import { generateWiki } from "../../../wiki/generate.ts";
-import { coverage, uncovered, runCoverage } from "../../../wiki/coverage.ts";
+import { generateWiki } from "../generate.ts";
+import { coverage, uncovered, runCoverage } from "../coverage.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { PageBrief } from "../../../agents/jobs.ts";
@@ -10,8 +10,8 @@ import { HttpError } from "../../../core/util.ts";
 import { audit, can, isOwner } from "../../../auth/permissions.ts";
 import { canWrite } from "../../../core/users.ts";
 import { kindList, checkKind } from "../../../plugins/formats.ts";
-import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetail, syncWiki, wikiNav, writePage } from "../../../wiki/store.ts";
-import { upkeepStatus } from "../../../wiki/upkeep.ts";
+import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetail, syncWiki, wikiNav, writePage } from "../store.ts";
+import { upkeepStatus } from "../upkeep.ts";
 import { q, who, formatScope } from "../../../kernel/http/request.ts";
 
 export function registerWikiRoutes(server: FastifyInstance, app: App) {
@@ -42,9 +42,9 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const page = readPage(app, space, slug);
     // What the checker found when the page was last written (wiki/verify.ts), and — for those who may
     // write the Wiki — what the page leaves open (wiki/questions.ts); readers see only the page.
-    const { pageChecks } = await import("../../../wiki/verify.ts");
+    const { pageChecks } = await import("../verify.ts");
     const writer = can(app, who(req), "wiki.write", space);
-    const questions = writer ? (await import("../../../wiki/questions.ts")).listQuestions(app, { spaceId: space, page: page.slug }) : undefined;
+    const questions = writer ? (await import("../questions.ts")).listQuestions(app, { spaceId: space, page: page.slug }) : undefined;
     const audit = isOwner(app, who(req)) ? one(app.db, "select at, verdict from quality_audits where space_id = ? and target = ? order by at desc limit 1", space, page.slug) : undefined;
     return { ...page, context: pageContext(app, space, page.slug, { history: true }), checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}) };
   });
@@ -52,8 +52,8 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   // having an agent look into the ones nobody has, and putting existing pages through the checks again.
   server.get("/api/wiki/:space/questions", async (req) => {
     const space = (req.params as { space: string }).space;
-    const { listQuestions, questionCounts } = await import("../../../wiki/questions.ts");
-    const { migrateState } = await import("../../../wiki/migrate.ts");
+    const { listQuestions, questionCounts } = await import("../questions.ts");
+    const { migrateState } = await import("../migrate.ts");
     const titles = new Map(listPages(app, space).map((p) => [p.slug, p.title]));
     const status = q(z.object({ status: z.enum(["unsettled", "lapsed"]).default("unsettled") }), req.query ?? {}).status;
     const questions = listQuestions(app, { spaceId: space, ...(status === "lapsed" ? { status: ["lapsed" as const] } : {}) }).map((q) => ({ ...q, pageTitle: titles.get(q.page) ?? q.page }));
@@ -64,35 +64,35 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.post("/api/wiki/:space/questions/:id/answer", async (req) => {
     const { space, id } = req.params as { space: string; id: string };
     const b = q(z.object({ answer: z.string().min(1).max(4000) }), req.body);
-    const qs = await import("../../../wiki/questions.ts");
+    const qs = await import("../questions.ts");
     const item = qs.getQuestion(app, id);
     if (!item || item.spaceId !== space) throw new HttpError(404, "没有这个未决问题");
-    const { writeAnswers } = await import("../../../wiki/verify.ts");
+    const { writeAnswers } = await import("../verify.ts");
     return { writeRuns: await writeAnswers(app, space, [{ id, answer: b.answer }], who(req)) };
   });
   server.post("/api/wiki/:space/questions/:id/drop", async (req) => {
     const { space, id } = req.params as { space: string; id: string };
     const b = q(z.object({ note: z.string().max(1000).optional() }), req.body ?? {});
-    const qs = await import("../../../wiki/questions.ts");
+    const qs = await import("../questions.ts");
     const item = qs.getQuestion(app, id);
     if (!item || item.spaceId !== space) throw new HttpError(404, "没有这个未决问题");
     return qs.updateQuestion(app, id, { status: "dropped", note: b.note ?? "本人说不用管" });
   });
   server.post("/api/wiki/:space/questions/:id/reopen", async (req) => {
     const { space, id } = req.params as { space: string; id: string };
-    const qs = await import("../../../wiki/questions.ts");
+    const qs = await import("../questions.ts");
     const item = qs.getQuestion(app, id);
     if (!item || item.spaceId !== space || item.status !== "lapsed") throw new HttpError(404, "没有这条过期问题");
     return qs.reopenQuestion(app, id);
   });
   server.post("/api/wiki/:space/questions/resolve", async (req) => {
     const space = (req.params as { space: string }).space;
-    return (await import("../../../wiki/verify.ts")).queueResolve(app, space, { userId: who(req) });
+    return (await import("../verify.ts")).queueResolve(app, space, { userId: who(req) });
   });
   server.post("/api/wiki/:space/recheck", async (req) => {
     const space = (req.params as { space: string }).space;
     const b = q(z.object({ limit: z.number().int().min(1).max(50).optional() }), req.body ?? {});
-    return (await import("../../../wiki/verify.ts")).recheckPages(app, space, { limit: b.limit, userId: who(req) });
+    return (await import("../verify.ts")).recheckPages(app, space, { limit: b.limit, userId: who(req) });
   });
   server.get("/api/wiki/:space/coverage", async (req) => {
     const space = (req.params as { space: string }).space;
@@ -103,11 +103,11 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/wiki/:space/corrections", async (req) => {
     const space = (req.params as { space: string }).space;
-    return (await import("../../../wiki/corrections.ts")).listCorrections(app, space);
+    return (await import("../corrections.ts")).listCorrections(app, space);
   });
   server.post("/api/wiki/:space/corrections", async (req) => {
     const space = (req.params as { space: string }).space;
-    const { correctionInput, createCorrection } = await import("../../../wiki/corrections.ts");
+    const { correctionInput, createCorrection } = await import("../corrections.ts");
     return createCorrection(app, space, q(correctionInput, req.body), { userId: who(req) });
   });
   server.put("/api/wiki/:space/asks/*", async (req) => {

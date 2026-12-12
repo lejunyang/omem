@@ -12,7 +12,7 @@ import { addRunEvent, createRun, getRun, requeueRun, runUser, setRunOutput, type
 import { getThread } from "../../agents/threads.ts";
 import type { AskUi, UiField } from "../../agents/ui-blocks.ts";
 import { designLine, designMarkdown } from "./render.ts";
-import { anchorAnswer } from "../../sources/cite-anchors.ts";
+import { anchorAnswer } from "../../context/sources/links/cite-anchors.ts";
 import {
   createDesign, decideDesign, designCounts, designFeedback, designForWork, designSettings, findDesign, getDesign, onDesignDecided, setDesignStatus, setDesignWork,
   type Design, type DesignAction,

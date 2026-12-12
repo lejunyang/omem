@@ -5,7 +5,7 @@ import { createRun, stopWorker } from "../../../src/agents/runs.ts";
 import { addMessage, ensureConversation } from "../../../src/agents/threads.ts";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
-import { upsertSource } from "../../../src/sources/store.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp as makeTestApp } from "../../helpers.ts";
 
 // File writes without creating library Git history.

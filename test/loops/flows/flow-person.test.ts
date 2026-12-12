@@ -10,9 +10,9 @@ import { addMember, createApiToken, createUser } from "../../../src/core/users.t
 import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
 import { createRun } from "../../../src/agents/runs.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { upsertItem } from "../../../src/items/store.ts";
-import { requireItem } from "../../../src/items/access.ts";
-import { pendingView } from "../../../src/items/pending.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import { requireItem } from "../../../src/context/items/access.ts";
+import { pendingView } from "../../../src/context/items/pending.ts";
 import { describeStage, parseFlow, parseFlowForSave, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowStageCards, flowView, ownerAction, recordStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, stageLog } from "../../../src/loops/flows/store.ts";
@@ -117,7 +117,7 @@ describe("by: person", () => {
   });
   it("他每天的事项卡里列出流程里交给他的那一段", async () => {
     const { app, item } = await started([{ id: "a", name: "联调", by: { person: "小王" } }, { id: "b", name: "上线", by: "wait" }]);
-    const { buildToday } = await import("../../../src/items/today.ts");
+    const { buildToday } = await import("../../../src/context/items/today.ts");
     const card = await buildToday(app, new Date(), "xw");
     expect(card?.question).toContain("流程里交给你的");
     expect(card?.question).toContain("交给你做");

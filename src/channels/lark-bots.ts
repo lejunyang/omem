@@ -4,7 +4,7 @@ import { one, run } from "../core/db.ts";
 import { OWNER, resolveIdentity, userName } from "../core/users.ts";
 import { findAgentSpec } from "../agents/specs.ts";
 import { resolveThread, updateThread, type ThreadAddress } from "../agents/threads.ts";
-import { findSourceByUri, sourceText } from "../sources/store.ts";
+import { findSourceByUri, sourceText } from "../context/sources/store.ts";
 import { chatSpace } from "./lark-personal.ts";
 import { larkBotInfo, larkClientFor } from "./lark-send.ts";
 import { answersHumanGroupAsk } from "./lark-guest.ts";

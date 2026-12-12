@@ -11,8 +11,8 @@ import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { importText } from "../src/sources/import.ts";
-import { readPage, writePage } from "../src/wiki/store.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { readPage, writePage } from "../src/context/wiki/store.ts";
 
 /** Two servers (docs/v2/multi-user.md “多服务连接”): A shares a space with B, B searches and mirrors it. */
 describe("sharing between servers", async () => {

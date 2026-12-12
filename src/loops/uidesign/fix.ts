@@ -130,12 +130,12 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
   let itemId: string | undefined;
   let contextItemId: string | undefined;
   if (a.itemId) {
-    const { findItem } = await import("../../items/store.ts");
-    const { itemAccess } = await import("../../items/access.ts");
+    const { findItem } = await import("../../context/items/store.ts");
+    const { itemAccess } = await import("../../context/items/access.ts");
     const item = findItem(app, a.itemId);
     if (!item || !itemAccess(app, a.userId, item, "read")) throw new HttpError(404, `没有这个事项：${a.itemId}`);
     if (itemAccess(app, a.userId, item, "write")) {
-      const { workItem } = await import("../../items/materials.ts");
+      const { workItem } = await import("../../context/items/work/materials.ts");
       ({ itemId, contextItemId } = workItem(app, a.itemId, [repo.id]));
     }
   }

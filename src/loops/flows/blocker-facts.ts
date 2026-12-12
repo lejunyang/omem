@@ -5,7 +5,7 @@ import { accessibleSpaces, identitiesOf, OWNER } from "../../core/users.ts";
 import { sourceVisible } from "../../auth/visibility.ts";
 import { deliveryCodeRounds } from "./delivery.ts";
 import { itemChats } from "../../channels/listen-items.ts";
-import type { Item } from "../../items/store.ts";
+import type { Item } from "../../context/items/store.ts";
 
 export type ItemFact = { at: string; summary: string; refs: string[]; owner?: boolean; chatKey?: string; unlinked?: boolean; space?: string };
 type FactRow = { at: string; summary: string; refs: string; owner: number; chatKey?: string; source?: string | null; space?: string | null; unlinked?: number };

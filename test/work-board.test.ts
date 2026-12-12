@@ -11,7 +11,7 @@ import { createThread, getThread, threadMessages } from "../src/agents/threads.t
 import { __testHandlers, cancelRun, createRun, getRun, runUser, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { maintainBoards, readBoard } from "../src/agents/work-board.ts";
+import { maintainBoards, readBoard } from "../src/context/work/work-board.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
 
 describe("协同任务板", async () => {

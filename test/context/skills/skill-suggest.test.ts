@@ -5,7 +5,7 @@ import { prepareRun } from "../../../src/agents/runner.ts";
 import { prepareSkillVectors, skillBlock, skillSuggestReady, suggestSkills } from "../../../src/context/skills/skill-suggest.ts";
 import { saveSkill } from "../../../src/agents/specs.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
-import { setEmbedderForTests } from "../../../src/search/embeddings.ts";
+import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;

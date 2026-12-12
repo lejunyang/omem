@@ -5,9 +5,9 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { getSpace, relatedIds, updateSpace } from "../../../core/spaces.ts";
 import { json, now } from "../../../core/util.ts";
-import { syncDirectorySpace } from "../../../sources/import.ts";
-import { folderOverview, listPages, organizeNeeds, pageExists, staleDetail, syncWiki } from "../../../wiki/store.ts";
-import { citeChanges, citeChangesText } from "../../../sources/cite-anchors.ts";
+import { syncDirectorySpace } from "../../sources/import.ts";
+import { folderOverview, listPages, organizeNeeds, pageExists, staleDetail, syncWiki } from "../store.ts";
+import { citeChanges, citeChangesText } from "../../sources/links/cite-anchors.ts";
 import { createRun, runUser, type RunContext } from "../../../agents/runs.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 
@@ -42,7 +42,7 @@ export async function planWiki(ctx: RunContext) {
   const sources = (readSpaces ?? [spaceId]).filter(id => !allowed || allowed.includes(id));
   const existing = listPages(ctx.app, spaceId);
   // The code the plan reads, indexed as it is now; and what related spaces already cover (wiki/checks.ts, verify.ts).
-  const { codeSpaces, refreshCodeIndexes } = await import("../../../wiki/checks.ts");
+  const { codeSpaces, refreshCodeIndexes } = await import("../checks.ts");
   const indexes = await refreshCodeIndexes(ctx.app, codeSpaces(ctx.app, spaceId, scopeFor(ctx.app, userId, sources)), (text) => ctx.event("status", { text }), undefined, userId);
   const relatedPages = relatedIds(ctx.app, spaceId)
     .filter((id) => !allowed || allowed.includes(id))
@@ -53,7 +53,7 @@ export async function planWiki(ctx: RunContext) {
     .filter(Boolean);
   // Chats the plan may draw on: their profiles and what 整理 found in them, with the lines cited, so the
   // planner reads those lines rather than whole chats (sources/chat-brief.ts).
-  const brief = await import("../../../sources/chat-brief.ts");
+  const brief = await import("../../sources/intake/chat-brief.ts");
   const reader = { userId, scope: scopeFor(ctx.app, userId, sources) ?? sources };
   const chats = sourceIds?.length ? { ids: sourceIds, without: 0 } : brief.organizedChats(ctx.app, reader.scope);
   const chatBlock = [
@@ -91,7 +91,7 @@ export async function planWiki(ctx: RunContext) {
     const existingWrites = all<{ id: string; input: string }>(ctx.app.db, "select id,input from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id)
       .map(r => ({ id: r.id, slug: json<{ brief?: PageBrief }>(r.input, {}).brief?.slug }));
     const writes = pages.map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `写作：${page.title}`, input: { brief: page, instructions: focus, readSpaces, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
-    const { startGeneration } = await import("../../../wiki/verify.ts");
+    const { startGeneration } = await import("../verify.ts");
     startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, writes });
   }
   return { summary: r.text.trim(), pages: pages.length, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
@@ -101,7 +101,7 @@ export type PageBrief = { slug: string; title: string; kind: string; question: s
 
 // The writer writes, the wiki-checker role checks before the page is saved, the writer revises (wiki/verify.ts).
 export async function writeWiki(ctx: RunContext) {
-  return (await import("../../../wiki/verify.ts")).writeAndVerify(ctx);
+  return (await import("../verify.ts")).writeAndVerify(ctx);
 }
 
 /** Pages whose cited originals changed since they were written (wiki/store.ts staleDetail: the cited passage, not just the file). */

@@ -8,9 +8,9 @@ import { DEFAULT_CONTEXT_ID, defaultContext, saveContext } from "../src/channels
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
-import { defineMetric, recordPoints } from "../src/data/metrics.ts";
+import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { recordFiring } from "../src/rules/store.ts";
-import { writeWorkFile } from "../src/sources/work.ts";
+import { writeWorkFile } from "../src/context/sources/work.ts";
 import { testApp } from "./helpers.ts";
 
 type Role = Parameters<typeof runner.runRole>[1];

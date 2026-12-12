@@ -11,7 +11,7 @@ import { audit, requirePerm } from "../../../auth/permissions.ts";
 import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../store.ts";
 import { memoryQualityStats, recentRejections } from "../quality.ts";
 import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../folders.ts";
-import { search } from "../../../search/search.ts";
+import { search } from "../../search/search.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerMemoryRoutes(server: FastifyInstance, app: App) {

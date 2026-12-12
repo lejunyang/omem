@@ -1,6 +1,6 @@
 import { createThread } from "../src/agents/threads.ts";
 import { listRules } from "../src/rules/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { setVisibility } from "../src/auth/visibility.ts";
 import { ruleVisible, ruleSummary } from "../src/rules/visibility.ts";
 import { ruleInputSchema } from "../src/rules/types.ts";
@@ -22,7 +22,7 @@ import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 import { registeredRoutes } from "../src/app/http/server.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { migrations, run as sqlRun } from "../src/core/db.ts";
 
 describe("roles and permissions", async () => {
@@ -150,8 +150,8 @@ describe("roles and permissions", async () => {
     createUser(app,{id:user,name:"材料用户",role:"observer"});
     addMember(app,"team",user,"reader");
     tokens[user]=createApiToken(app,user,"test");
-    const {upsertItem} = await import("../src/items/store.ts");
-    const {addMaterials} = await import("../src/items/materials.ts");
+    const {upsertItem} = await import("../src/context/items/store.ts");
+    const {addMaterials} = await import("../src/context/items/work/materials.ts");
     const item=upsertItem(app,undefined,{spaceId:"team",title:"项目事项"},"user");
     const r=createRun(app,{kind:"code",spaceId:"team",userId:"owner",title:"编码",input:{itemId:item.id,spaces:["team"]}});
     sqlRun(app.db,"update runs set output=? where id=?",JSON.stringify({verdict:"隐藏结论",reviewLead:{summary:"隐藏摘要"},summary:"隐藏摘要"}),r.id);
@@ -203,7 +203,7 @@ describe("roles and permissions", async () => {
     const ids = (await json("ann","/api/flows")).flows.map((f: {id:string}) => f.id);
     expect(ids).toEqual(expect.arrayContaining(["generic","shared"]));
     expect(ids).not.toContain("private-flow");
-    const { upsertItem } = await import("../src/items/store.ts");
+    const { upsertItem } = await import("../src/context/items/store.ts");
     const item = upsertItem(app, undefined, { userId: "ann", spaceId: "team", title: "流程测试" });
     const list = (userId: string, spaces: string[] | null, item?: string) => {
       const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "team", spaces, tools: new Set(["list_flows"]), actor: "agent", userId }))!;

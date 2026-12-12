@@ -56,7 +56,7 @@ export function registerDelegateCodeTool() {
       // Without one, work on a branch belongs to the item its earlier delegations were done for.
       const asked = a.item_id ? itemFor(ctx, a.item_id) : (await import("../../../agents/review-fix.ts")).itemOnBranch(ctx.app, ids, a.from_branch ?? a.branch, ctx.userId ?? OWNER) ?? undefined;
       // Another repository than the item's code: the item is background only.
-      const scoped = (await import("../../../items/materials.ts")).workItem(ctx.app, asked, ids);
+      const scoped = (await import("../../../context/items/work/materials.ts")).workItem(ctx.app, asked, ids);
       const itemId = scoped.itemId;
       const { codeRepos, homeSpace } = await import("../../../agents/code.ts");
       const home = homeSpace(ctx.app, a.space ? space(ctx, a.space) : undefined, itemId, ids);

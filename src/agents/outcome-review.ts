@@ -12,7 +12,7 @@ import { chatName } from "./run-scope.ts";
 import { resolveRunProfile } from "./runner.ts";
 import { createRun, registerHandler, type RunContext } from "./runs.ts";
 import { defineTaskType, resolveTaskType, taskTypesText } from "./task-types.ts";
-import { afterSweep, backfillRun, backfillTask } from "../wiki/distill.ts";
+import { afterSweep, backfillRun, backfillTask } from "../context/wiki/distill.ts";
 
 /**
  * The sweep of answers (docs/v2/reply-sweep.md): every answer a day old is read once more, by the role

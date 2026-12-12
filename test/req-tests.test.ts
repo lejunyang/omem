@@ -9,9 +9,9 @@ import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { saveSkill, skillIndex } from "../src/agents/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
-import { KEEP_ARTIFACTS, testState, testsOf, testsText } from "../src/items/req-tests.ts";
-import { saveReqs } from "../src/items/requirements.ts";
-import { writeSpaceGuide } from "../src/wiki/store.ts";
+import { KEEP_ARTIFACTS, testState, testsOf, testsText } from "../src/context/items/work/req-tests.ts";
+import { saveReqs } from "../src/context/items/work/requirements.ts";
+import { writeSpaceGuide } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");

@@ -9,21 +9,21 @@ import { toolList } from "../../kernel/tools/catalog.ts";
 import { validateExecution, executionSchema } from "../../agents/execution.ts";
 import { createRun, getRun, runUser, setRunOutput } from "../../agents/runs.ts";
 import { writeSpace, space, inScope } from "../../kernel/tools/scope.ts";
-import { type AgentWork, openWorkTopic, refreshWork, workInConversation, createAgentWork } from "../../agents/agent-work.ts";
+import { type AgentWork, openWorkTopic, refreshWork, workInConversation, createAgentWork } from "../../context/work/agent-work.ts";
 import { replyAnchor } from "../../agents/home.ts";
 import { groupPick, policyScope } from "../../agents/ai-policy.ts";
 import { canReadRun, canAccessRun } from "../../auth/permissions.ts";
 import { longTaskForRun } from "../../agents/supervisor-code.ts";
 import { def } from "../../kernel/tools/registry.ts";
 import { readAgentSpec, findAgentSpec } from "../../agents/specs.ts";
-import { dispatchBoard, readBoard, reviewBoard, cancelBoard } from "../../agents/work-board.ts";
+import { dispatchBoard, readBoard, reviewBoard, cancelBoard } from "../../context/work/work-board.ts";
 import { getThread } from "../../agents/threads.ts";
 
 /** A coordination turn (agents reported back) may hand out a next round only so many times in a row. */
-async function autoTurnGuard(ctx: ToolContext, work: import("../../agents/agent-work.ts").AgentWork) {
+async function autoTurnGuard(ctx: ToolContext, work: import("../../context/work/agent-work.ts").AgentWork) {
   const origin = ctx.runId ? one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId) : undefined;
   if (!origin || !(JSON.parse(origin.input) as { coordinate?: unknown }).coordinate) return;
-  const { autoTurnsSinceOwner, maxAutoTurns } = await import("../../agents/agent-work.ts");
+  const { autoTurnsSinceOwner, maxAutoTurns } = await import("../../context/work/agent-work.ts");
   if (autoTurnsSinceOwner(ctx.app, work) > maxAutoTurns(ctx.app))
     throw new HttpError(429, `本人上次说话以后已经自动推进了 ${maxAutoTurns(ctx.app)} 次：这一轮不要再交办，向本人汇报进展和下一步建议，等本人回复。`);
 }
@@ -208,7 +208,7 @@ export function registerDelegationTools() {
     })).min(2).max(6) }),
     handler: async (ctx, a) => {
       const origin = boardOrigin(ctx);
-      const { selectDevice, workDevices } = await import("../../agents/work-device.ts");
+      const { selectDevice, workDevices } = await import("../../context/work/work-device.ts");
       const plans = await Promise.all(a.tasks.map(async t => {
         const remote = !!t.device && t.device !== "local" && t.mode === "remote";
         const spec = !remote && t.agent && t.agent !== "assistant" ? readAgentSpec(ctx.app, t.agent) : undefined;
@@ -262,7 +262,7 @@ export function registerDelegationTools() {
     handler: async (ctx, a) => {
       const work = authorizedWork(ctx, a.work_id, true);
       if (a.decisions.some(d => d.decision === "redo")) await autoTurnGuard(ctx, work);
-      const { selectDevice } = await import("../../agents/work-device.ts");
+      const { selectDevice } = await import("../../context/work/work-device.ts");
       const board = ctx.role === "supervisor"
         ? (await import("../../agents/progress.ts")).boardForReader(ctx.app, a.work_id, { user: ctx.userId ?? OWNER, spaces: ctx.spaces })
         : readBoard(ctx.app, a.work_id);
@@ -322,12 +322,12 @@ export function registerDelegationTools() {
       if (ctx.role === "supervisor" && ctx.runId) {
         const { checkSupervisorBasis } = await import("../../agents/supervisor-code.ts");
         checkSupervisorBasis(ctx.app, ctx.runId, ctx.runId, a.basis);
-        const { queueSupervisedAgent } = await import("../../agents/agent-work.ts");
+        const { queueSupervisedAgent } = await import("../../context/work/agent-work.ts");
         const id = queueSupervisedAgent(ctx.app, ctx.runId, { agent: spec.name, task: a.task + "\n\n跟进依据：" + a.basis, execution, assistantScope, extraTools });
         return `已在长任务话题里派给 ${spec.name}，运行 ${id}；结束后由助手接手。`;
       }
       if (a.own_topic) {
-        const { startAgentWork, workInConversation, queueAgentRound } = await import("../../agents/agent-work.ts");
+        const { startAgentWork, workInConversation, queueAgentRound } = await import("../../context/work/agent-work.ts");
         // The owner may continue an existing work from a different conversation (a new Feishu topic):
         // only the work of THIS conversation continues here; a work from another topic is forked
         // into this conversation so reports stop going back to the old topic.
@@ -406,7 +406,7 @@ async function continueAgentWork(ctx: ToolContext, a: { execution?: z.infer<type
   if (ctx.peer || (ctx.runId && (getRun(ctx.app, ctx.runId).input as { rule?: unknown }).rule)) throw new HttpError(403, "从别的设备、或在规则的运行里不能接着一项已有的工作：用 run_agent(name, task) 交一件新的");
   const extraTools = lendTools(ctx, a.extra_tools);
   const lentNote = extraTools.length ? `；这一轮借给它 ${extraTools.join("、")}` : "";
-  const { refreshWork, queueAgentRound, MAX_AGENT_WORK_RUNS, workInConversation, forkAgentWorkTo } = await import("../../agents/agent-work.ts");
+  const { refreshWork, queueAgentRound, MAX_AGENT_WORK_RUNS, workInConversation, forkAgentWorkTo } = await import("../../context/work/agent-work.ts");
   const origin = ctx.runId ? one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId) : undefined;
   const conv = origin ? (JSON.parse(origin.input) as { conversationId?: string }).conversationId : undefined;
   const work = a.work_id ? refreshWork(ctx.app, a.work_id) : conv && workInConversation(ctx.app, conv, { includeRoot: true });

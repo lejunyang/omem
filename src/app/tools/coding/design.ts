@@ -6,9 +6,9 @@ import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../agents/runs.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { designBodySchema } from "../../../loops/designs/types.ts";
-import { requireItem } from "../../../items/access.ts";
+import { requireItem } from "../../../context/items/access.ts";
 import { canRead } from "../../../kernel/tools/scope.ts";
-import { citeText } from "../../../sources/cite-anchors.ts";
+import { citeText } from "../../../context/sources/links/cite-anchors.ts";
 import { readableDesign } from "../../../loops/designs/tools/read.ts";
 
 /** The design a run is about: one bound to it, else the one its delegation or branch review is based on. */

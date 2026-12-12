@@ -21,7 +21,7 @@ import { conversationMessages, createThread, getThread, type ThreadMessage } fro
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createUser, addMember } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { upsertSource } from "../../../../src/sources/store.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { boot } from "../../../../src/main.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { testApp, readyHome } from "../../../helpers.ts";

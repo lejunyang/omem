@@ -1,4 +1,4 @@
-import { ownerCorrections } from "../../items/requirements.ts";
+import { ownerCorrections } from "../items/work/requirements.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";
@@ -16,7 +16,7 @@ import { replayCoachText } from "../../agents/replay.ts";
 import { casesText, playbookOf, type CaseLite } from "../../channels/listen-cases.ts";
 import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../channels/listen.ts";
 import { briefText } from "../../channels/watch-trial.ts";
-import { todayOn } from "../../items/today-time.ts";
+import { todayOn } from "../items/today-time.ts";
 
 /**
  * Which runs show a built-in role at work (an agent spec's are its `agent` runs). The assistant's are

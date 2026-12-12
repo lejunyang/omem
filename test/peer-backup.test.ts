@@ -10,7 +10,7 @@ import { backupTick, listBackups, removeBackup, runBackup, setBackup, setBackupP
 import { addPeer, invite } from "../src/core/peers.ts";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";
-import { importText } from "../src/sources/import.ts";
+import { importText } from "../src/context/sources/import.ts";
 
 /** The laptop keeps a copy of the server's data in a directory of its own, whenever the server can be reached. */
 describe("backing up another device by itself", async () => {

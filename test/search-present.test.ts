@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { excerpt, highlightTerms, markRanges, plainText, shortLink } from "../src/search/present.ts";
+import { excerpt, highlightTerms, markRanges, plainText, shortLink } from "../src/context/search/present.ts";
 
 const slice = (t: string, r: [number, number][]) => r.map(([s, e]) => t.slice(s, e));
 

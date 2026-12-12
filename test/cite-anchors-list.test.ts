@@ -6,8 +6,8 @@ import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { passiveBlock } from "../src/context/memory/passive.ts";
 import { getMemory, remember } from "../src/context/memory/store.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { holderCiteList } from "../src/sources/cite-anchors.ts";
-import { deleteSource, upsertSource } from "../src/sources/store.ts";
+import { holderCiteList } from "../src/context/sources/links/cite-anchors.ts";
+import { deleteSource, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

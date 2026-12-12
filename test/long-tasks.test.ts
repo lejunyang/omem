@@ -9,8 +9,8 @@ import { all, one, run } from "../src/core/db.ts";
 import { mergeLibrary } from "../src/core/pull.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { dueItems, itemExpiry } from "../src/items/expiry.ts";
-import { getItem, itemEvents } from "../src/items/store.ts";
+import { dueItems, itemExpiry } from "../src/context/items/changes/expiry.ts";
+import { getItem, itemEvents } from "../src/context/items/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 

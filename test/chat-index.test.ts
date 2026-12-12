@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, one } from "../src/core/db.ts";
-import { chunkSource } from "../src/sources/chunk.ts";
-import { sourceText, upsertSource } from "../src/sources/store.ts";
-import { textIndex } from "../src/search/text-index.ts";
-import { terms } from "../src/search/tokenize.ts";
+import { chunkSource } from "../src/context/sources/chunk.ts";
+import { sourceText, upsertSource } from "../src/context/sources/store.ts";
+import { textIndex } from "../src/context/search/text-index.ts";
+import { terms } from "../src/context/search/tokenize.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import type { App } from "../src/core/app.ts";
 

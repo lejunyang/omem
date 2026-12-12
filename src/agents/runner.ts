@@ -4,7 +4,7 @@ import { runGitWorktrees } from "./run-git.ts";
 import { waitForPolicy, groupPick, groupProfiles, policyReason, scopedProfiles, pickOf } from "./ai-policy.ts";
 import { credentialSucceeded } from "./credentials.ts";
 import type { InstructionScene } from "./instruction-sections.ts";
-import { dataActive } from "../data/definitions.ts";
+import { dataActive } from "../context/metrics/definitions.ts";
 import type { RunKind } from "./run-kinds.ts";
 import { lentByOthers, localOnly } from "../core/mesh.ts";
 import { ACCOUNT_USE_LABEL } from "../core/member-assist.ts";

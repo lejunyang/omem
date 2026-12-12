@@ -6,11 +6,11 @@ import { all, one, run, tx } from "../core/db.ts";
 import { defaultBaseRefAsync, fetchBranchAsync, git, gitAsync, gitBlobBatchAsync, repoRefsAsync, resolveRefAsync } from "../core/git.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../core/spaces.ts";
 import { HttpError, json, now } from "../core/util.ts";
-import { resolveCodeRefs } from "../sources/callgraph.ts";
-import { mergeSources } from "../sources/duplicates.ts";
-import { baselineRefAsync, codeIndexConfig } from "../sources/code-baseline.ts";
-import { purgeSources, upsertSource } from "../sources/store.ts";
-import { ensureGrammars } from "../sources/treesitter.ts";
+import { resolveCodeRefs } from "../context/sources/code/callgraph.ts";
+import { mergeSources } from "../context/sources/links/duplicates.ts";
+import { baselineRefAsync, codeIndexConfig } from "../context/sources/code/code-baseline.ts";
+import { purgeSources, upsertSource } from "../context/sources/store.ts";
+import { ensureGrammars } from "../context/sources/code/treesitter.ts";
 import { changeBase } from "./code-branch.ts";
 
 /**

@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
 import { json, newId, now, sha256 } from "../core/util.ts";
-import { originKeyOf, sourceLineCount } from "../sources/store.ts";
-import { readProcess } from "../search/read-process.ts";
+import { originKeyOf, sourceLineCount } from "../context/sources/store.ts";
+import { readProcess } from "../context/search/read-process.ts";
 
 /**
  * A busy chat's live source (`lark:<chatId>`) is put aside as history when a new month begins, so the

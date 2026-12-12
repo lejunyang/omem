@@ -5,9 +5,9 @@ import { addRunEvent, createRun, listRuns, setRunOutput } from "../src/agents/ru
 import { recordReview } from "../src/agents/review.ts";
 import { run } from "../src/core/db.ts";
 import { OWNER } from "../src/core/users.ts";
-import { addLocalMaterials } from "../src/items/materials.ts";
-import { saveReqs } from "../src/items/requirements.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { addLocalMaterials } from "../src/context/items/work/materials.ts";
+import { saveReqs } from "../src/context/items/work/requirements.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const done = (app: ReturnType<typeof testApp>, ...ids: string[]) => { for (const id of ids) run(app.db, "update runs set status = 'done', finished_at = created_at where id = ?", id); };

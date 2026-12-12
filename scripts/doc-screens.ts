@@ -45,37 +45,37 @@ import { audit } from "../src/auth/permissions.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { addItemEvent, upsertItem } from "../src/items/store.ts";
-import { addMaterials } from "../src/items/materials.ts";
-import type { ChangeType } from "../src/items/changes.ts";
-import { createLine } from "../src/items/lines.ts";
-import { attachBrief, sendToday } from "../src/items/today.ts";
+import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
+import type { ChangeType } from "../src/context/items/changes/changes.ts";
+import { createLine } from "../src/context/items/work/lines.ts";
+import { attachBrief, sendToday } from "../src/context/items/today.ts";
 import { itemContext, saveContext } from "../src/channels/listen.ts";
-import { setParent } from "../src/items/parent.ts";
+import { setParent } from "../src/context/items/parent.ts";
 import { parseFlow } from "../src/loops/flows/definitions.ts";
 import { proposeFlow, startFlow } from "../src/loops/flows/engine.ts";
 import { saveGateChecks } from "../src/loops/flows/plugins/gates.ts";
 import { answerAsk } from "../src/agents/asks.ts";
 import { changeStage } from "../src/loops/flows/store.ts";
 import { createDesign, getDesign, setConcernState, submitRevision } from "../src/loops/designs/store.ts";
-import { recordReqStatus, saveReqs } from "../src/items/requirements.ts";
-import { recordTests } from "../src/items/req-tests.ts";
+import { recordReqStatus, saveReqs } from "../src/context/items/work/requirements.ts";
+import { recordTests } from "../src/context/items/work/req-tests.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
 import { recordFiring, saveRule } from "../src/rules/store.ts";
 import { saveProbe } from "../src/rules/probes.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { addSourceNote, setAttention, setNodeLevel } from "../src/sources/attention.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
 import { recordWikiNodes } from "../src/channels/lark-wiki.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
-import { defineMetric, recordPoints } from "../src/data/metrics.ts";
-import { snapshotOmemUsage } from "../src/data/omem-usage.ts";
-import { writeWorkFile } from "../src/sources/work.ts";
-import { recordFinding, type FindingInput } from "../src/sources/findings.ts";
-import { writeProfileFact } from "../src/sources/profiles.ts";
+import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
+import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
+import { writeWorkFile } from "../src/context/sources/work.ts";
+import { recordFinding, type FindingInput } from "../src/context/sources/findings.ts";
+import { writeProfileFact } from "../src/context/sources/profiles.ts";
 import { overflowIssues, overflowReport } from "./overflow-check.ts";
 
 const serveOnly = process.argv.includes("--serve");
@@ -1946,8 +1946,8 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
 const boardThread = createThread(app, { channel: "web", spaceId: "shop", title: "上月退款单为什么对不上", userId: "owner" });
 const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月退款单为什么对不上", input: { conversationId: boardThread.id } });
 {
-  const { createAgentWork } = await import("../src/agents/agent-work.ts");
-  const { dispatchBoard, reviewBoard, settleBoardRun } = await import("../src/agents/work-board.ts");
+  const { createAgentWork } = await import("../src/context/work/agent-work.ts");
+  const { dispatchBoard, reviewBoard, settleBoardRun } = await import("../src/context/work/work-board.ts");
   const { getRun } = await import("../src/agents/runs.ts");
   const scope = { userId: "owner", spaces: ["shop"], denyTools: [], lark: { chats: null } };
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -2287,9 +2287,9 @@ const ownerToken = createApiToken(app, "owner", "演示");
   setParent(app, api.id, mine.id);
   run(app.db, "update items set now = ? where id = ?", JSON.stringify({ text: "截至今天导出字段和财务对完了一半，筛选接口还没开始，离月底还有 9 天。", people: [{ name: "小李", role: "财务对接" }], weeks: [{ label: "本周 · 至今 5 天", text: "和财务对了导出字段" }], at, runId: null }), mine.id);
   run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values('nx_xiaolin1',?,?,?,'[]','ask','open',null,?,?)", mine.id, "和小李把剩下的字段对完", "财务月底要用新导出对账", at, at);
-  const { addChange } = await import("../src/items/changes.ts");
+  const { addChange } = await import("../src/context/items/changes/changes.ts");
   addChange(app, { itemId: fields.id, type: "decision", summary: "导出金额统一保留两位小数", origin: "owner" });
-  const { askMemberProgress } = await import("../src/items/member-progress.ts");
+  const { askMemberProgress } = await import("../src/context/items/members/member-progress.ts");
   await askMemberProgress(app, { itemId: refundLine.id, member: xiaolin.id, question: "退款接口的联调到哪了？这周能完吗？" });
 }
 
@@ -2297,8 +2297,8 @@ const ownerToken = createApiToken(app, "owner", "演示");
 // Last night's work-state put one line together by itself (on the work page under “助手自己归的”, not on the card);
 // the assistant follows a second thing on its own and brings one step it can do; one item expired.
 {
-  const { createLine } = await import("../src/items/lines.ts");
-  const { markTentative } = await import("../src/items/tentative.ts");
+  const { createLine } = await import("../src/context/items/work/lines.ts");
+  const { markTentative } = await import("../src/context/items/tentative.ts");
   const own = await createLine(app, { name: "示例商城 · 售后时效看板", goal: "把退款从申请到到账的每一段时长做成看板，找出最慢的一段", spaceId: "shop" }, "owner", "agent");
   markTentative(app, own.id);
 }

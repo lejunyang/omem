@@ -8,12 +8,12 @@ import { demoLessonsDir, playbookOf } from "../src/channels/listen-cases.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 import { currentDemo } from "../src/remote/demos.ts";
 import { createRecording, recordingDir, updateRecording } from "../src/remote/recordings.ts";
-import { writeWorkFile } from "../src/sources/work.ts";
+import { writeWorkFile } from "../src/context/sources/work.ts";
 
 /**
  * Demonstrations (remote/demos.ts): the owner shows a piece of work; recordings, picks, their own

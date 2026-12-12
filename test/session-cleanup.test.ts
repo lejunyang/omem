@@ -15,7 +15,7 @@ import { agentProfileSchema, saveConfig } from "../src/core/config.ts";
 import { keepSession } from "../src/agents/code-overlap.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { createThread } from "../src/agents/threads.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 
 const opened: App[] = [];
 const ok = (data: unknown) => new Response(JSON.stringify({ code: 0, data }));

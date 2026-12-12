@@ -4,7 +4,7 @@ import { run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 import { sqlitePlan } from "../../db-backends.ts";
 import { pairingInsights, pairingSql } from "../../../src/loops/insights/pairing.ts";
-import { closeReadProcess } from "../../../src/search/read-process.ts";
+import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { workSnapshot } from "../../../src/agents/front-desk.ts";

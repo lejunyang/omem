@@ -9,7 +9,7 @@ import { prepareRun, type PreparedRun } from "../src/agents/runner.ts";
 import { seedBuiltinSkills } from "../src/agents/specs.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { agentSpecSchema } from "../src/agents/specs.ts";
-import { itemRoleTools } from "../src/items/item-role.ts";
+import { itemRoleTools } from "../src/context/items/item-role.ts";
 import { testApp } from "./helpers.ts";
 
 // 实测 2026-12-02：对话场景（和能给别人发消息的运行）的“环境”多一行“本人”对外怎么称呼（53 字）；前台另加 use_owner_login 一节。

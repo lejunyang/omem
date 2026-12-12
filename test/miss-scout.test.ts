@@ -4,7 +4,7 @@ import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { sha256 } from "../src/core/util.ts";
-import { knowledgeQuery, knowledgeGaps, missCandidates, queueMissLeads } from "../src/wiki/miss-leads.ts";
+import { knowledgeQuery, knowledgeGaps, missCandidates, queueMissLeads } from "../src/context/wiki/miss-leads.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { askAsGuest } from "../src/channels/lark-guest.ts";

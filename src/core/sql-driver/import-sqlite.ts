@@ -9,7 +9,7 @@ import { postgresOptions } from "./config.ts";
 import { driverDirectory, driverRequire } from "./dependencies.ts";
 import { postgresDriver } from "./open.ts";
 import { IMPORT_PROGRESS_TABLE, readSchemaState, requiredVersion, SCHEMA_TABLE, INIT_COMMAND } from "./schema.ts";
-import { PostgresTextSwitch } from "../../search/postgres-text-switch.ts";
+import { PostgresTextSwitch } from "../../context/search/postgres/postgres-text-switch.ts";
 
 /**
  * `omem setup database --import-sqlite [file]`: copy a SQLite data directory's database into a PostgreSQL

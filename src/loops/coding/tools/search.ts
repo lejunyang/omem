@@ -3,10 +3,10 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { space, canRead } from "../../../kernel/tools/scope.ts";
 import { indexBranch, runOverlaySpaces } from "../../../agents/worktree-index.ts";
 import { def } from "../../../kernel/tools/registry.ts";
-import { withOverlays, shadowedFiles } from "../../../search/search.ts";
+import { withOverlays, shadowedFiles } from "../../../context/search/search.ts";
 import { all } from "../../../core/db.ts";
 import { truncate } from "../../../core/util.ts";
-import { codeVersions } from "../../../sources/code-index.ts";
+import { codeVersions } from "../../../context/sources/code/code-index.ts";
 import { spacesFor } from "../../../kernel/tools/turn.ts";
 
 /** A repository space and its index of `branch` (created or refreshed), to search the code as it is on that branch. */

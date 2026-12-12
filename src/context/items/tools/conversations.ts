@@ -2,11 +2,11 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { listThreads, describeThread, findThread, threadMessages, handedReportAgent } from "../../../agents/threads.ts";
 import { HttpError, localStamp, truncate } from "../../../core/util.ts";
-import { inAnsweredChat } from "../../../items/evidence.ts";
+import { inAnsweredChat } from "../work/evidence.ts";
 import { runThread } from "../../../kernel/tools/scope.ts";
 import { readerConversation, readerChats } from "../../../auth/chat-readers.ts";
 import { recordReadMessages } from "../../../core/message-origins.ts";
-import { citeText } from "../../../sources/cite-anchors.ts";
+import { citeText } from "../../sources/links/cite-anchors.ts";
 import { readerOf } from "../../../kernel/tools/turn.ts";
 
 export function registerConversationTools() {

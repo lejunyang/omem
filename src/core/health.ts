@@ -1,4 +1,4 @@
-import { postgresTextStatus, postgresTextStatusLine } from "../search/postgres-text-status.ts";
+import { postgresTextStatus, postgresTextStatusLine } from "../context/search/postgres/postgres-text-status.ts";
 import { recordIncident } from "./incidents.ts";
 import { emitTelemetry } from "../plugins/telemetry.ts";
 import { cleanupIncidents } from "./incidents.ts";
@@ -10,9 +10,9 @@ import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED } from "./loop-monitor.ts
 import { memoryNow } from "./memory-watch.ts";
 import { notify, type NotifyInput } from "./notify.ts";
 import { localStamp } from "./util.ts";
-import { defineMetric, getMetric } from "../data/metrics.ts";
-import { readCrashes, readProcessPids } from "../search/read-process.ts";
-import { SLOW_SEARCH_MS, takeSearchWindow } from "../search/trace.ts";
+import { defineMetric, getMetric } from "../context/metrics/metrics.ts";
+import { readCrashes, readProcessPids } from "../context/search/read-process.ts";
+import { SLOW_SEARCH_MS, takeSearchWindow } from "../context/search/trace.ts";
 import { rowAnswer } from "../agents/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "./run-setup.ts";

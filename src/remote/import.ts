@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { HttpError, newId, now, sha256 } from "../core/util.ts";
-import { imageExt } from "../sources/clips.ts";
+import { imageExt } from "../context/sources/intake/clips.ts";
 import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recordings.ts";
 import { OPAQUE, redactBody, redactHeaders, redactUrl } from "./redact.ts";
 

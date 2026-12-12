@@ -4,7 +4,7 @@ import { OWNER } from "../../../core/users.ts";
 import { flowItem, flowActor } from "../../../context/items/tools/flow.ts";
 import { HttpError } from "../../../core/util.ts";
 import { claimSchema } from "../claim-schema.ts";
-import { stepReportSchema } from "../../../items/change-step-store.ts";
+import { stepReportSchema } from "../../../context/items/changes/change-step-store.ts";
 import { inlineStages } from "../inline.ts";
 import { getRun } from "../../../agents/runs.ts";
 import { one } from "../../../core/db.ts";
@@ -116,7 +116,7 @@ export function registerAskMemberProgressTool() {
     }),
     handler: async (ctx, a) => {
       if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的运行能替本人向成员要进展");
-      const m = await import("../../../items/member-progress.ts");
+      const m = await import("../../../context/items/members/member-progress.ts");
       let who = a.member;
       if (!who) {
         // Nobody named: whoever the item's flow waits on now, when that is one person.

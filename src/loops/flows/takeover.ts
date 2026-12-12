@@ -11,11 +11,11 @@ import { createRun, getRun, runsInLane, runUser, registerHandler, ResumeAfterAiL
 import { addMessage } from "../../agents/threads.ts";
 import { itemFocus } from "../../agents/turn-context.ts";
 import { itemContext, larkScopeOf } from "../../channels/listen.ts";
-import { addItemEvent, findItem, isClosed, type Item } from "../../items/store.ts";
-import { rootOf } from "../../items/tree.ts";
-import { validateItemRefs } from "../../items/evidence.ts";
-import { stepsOf, type stepReportSchema, type Step, type StepOperation, type StepOperationNote } from "../../items/change-step-store.ts";
-import { mayRunRoutine, routineRunInput } from "../../items/member-routine.ts";
+import { addItemEvent, findItem, isClosed, type Item } from "../../context/items/store.ts";
+import { rootOf } from "../../context/items/tree.ts";
+import { validateItemRefs } from "../../context/items/work/evidence.ts";
+import { stepsOf, type stepReportSchema, type Step, type StepOperation, type StepOperationNote } from "../../context/items/changes/change-step-store.ts";
+import { mayRunRoutine, routineRunInput } from "../../context/items/members/member-routine.ts";
 import { itemFlow } from "./store.ts";
 import { followAnchor } from "./follow/index.ts";
 

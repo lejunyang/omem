@@ -2,7 +2,7 @@ import type { App } from "../../../../core/app.ts";
 import { captureSpace } from "../../../../core/capture-space.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { HttpError, json } from "../../../../core/util.ts";
-import { upsertSource } from "../../../../sources/store.ts";
+import { upsertSource } from "../../../../context/sources/store.ts";
 import { type MeetingPlan, getRow, peopleOf, update } from "./join.ts";
 import { type Row, str, botCall, type NormEvent, ms, person } from "./api.ts";
 

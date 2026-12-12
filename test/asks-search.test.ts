@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { writePage, deletePage, movePages } from "../src/wiki/store.ts";
+import { writePage, deletePage, movePages } from "../src/context/wiki/store.ts";
 import { remember, supersede } from "../src/context/memory/store.ts";
-import { embedPendingAsks, embedPendingMemories, resetEmbedder, setEmbedderForTests } from "../src/search/embeddings.ts";
-import { replaceIndex, vectorCounts } from "../src/search/embedding-index.ts";
-import { search } from "../src/search/search.ts";
+import { embedPendingAsks, embedPendingMemories, resetEmbedder, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
+import { replaceIndex, vectorCounts } from "../src/context/search/vectors/embedding-index.ts";
+import { search } from "../src/context/search/search.ts";
 import { nearMemories } from "../src/context/memory/passive.ts";
 import { lessonIdsForTask } from "../src/agents/runner.ts";
 import { createSpace } from "../src/core/spaces.ts";

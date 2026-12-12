@@ -11,7 +11,7 @@ import { currentRules, digest, saveOperationRules } from "../../agents/operation
 import { listSkills } from "../../agents/specs.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
-import { ASSIGNED_SWEEP_RULE } from "../../items/assigned-sweep.ts";
+import { ASSIGNED_SWEEP_RULE } from "../items/members/assigned-sweep.ts";
 import { saveRule } from "../../rules/store.ts";
 import { ruleInputSchema } from "../../rules/types.ts";
 

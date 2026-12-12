@@ -4,7 +4,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, now, truncate, sameJson } from "../core/util.ts";
 import { createRun, registerHandler, runsInLane } from "../agents/runs.ts";
-import { writeWorkFile } from "../sources/work.ts";
+import { writeWorkFile } from "../context/sources/work.ts";
 import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";

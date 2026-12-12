@@ -1,10 +1,10 @@
 import { studyFollowView, idleRounds, isStudy, isFixes, fixMinutes } from "./studies.ts";
 import type { App } from "../../../core/app.ts";
-import { latestEach, testsOfRuns } from "../../../items/req-tests.ts";
+import { latestEach, testsOfRuns } from "../../../context/items/work/req-tests.ts";
 import { artifactsByIds, runImages } from "../../../agents/artifacts.ts";
 import { all } from "../../../core/db.ts";
 import { getAsk } from "../../../agents/asks.ts";
-import { getItem } from "../../../items/store.ts";
+import { getItem } from "../../../context/items/store.ts";
 import { flowsFor, runnerIdentity, type FlowStage, describeStage, describeFlow } from "../definitions.ts";
 import { findObject, objectKind } from "../objects.ts";
 import { waitingSignal } from "../signals.ts";

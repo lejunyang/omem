@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { forgetPlugin, loadPlugins } from "../src/plugins/registry.ts";
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { savePeers } from "../src/core/peers.ts";

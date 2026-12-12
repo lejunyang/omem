@@ -8,7 +8,7 @@ import { judgeTools } from "../src/core/health.ts";
 import { isHostBug, noteToolBug, recentToolBugs, resetToolBugsForTests, takeToolBugWindow, TOOL_BUGS_BAD } from "../src/core/tool-bugs.ts";
 import { HttpError } from "../src/core/util.ts";
 import { saveFlow } from "../src/loops/flows/definitions.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 function owner() {

@@ -3,14 +3,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testApp } from "./helpers.ts";
 import { all, one } from "../src/core/db.ts";
-import { cleanAsks } from "../src/search/asks.ts";
-import { rebuildAsksIndexBatch } from "../src/search/asks-index.ts";
-import { search } from "../src/search/search.ts";
-import { textIndex } from "../src/search/text-index.ts";
-import { terms } from "../src/search/tokenize.ts";
-import { addPageAsks, parsePage, readPage, replacePageAsks, serializePage, syncWiki, writePage } from "../src/wiki/store.ts";
+import { cleanAsks } from "../src/context/search/asks.ts";
+import { rebuildAsksIndexBatch } from "../src/context/search/asks/asks-index.ts";
+import { search } from "../src/context/search/search.ts";
+import { textIndex } from "../src/context/search/text-index.ts";
+import { terms } from "../src/context/search/tokenize.ts";
+import { addPageAsks, parsePage, readPage, replacePageAsks, serializePage, syncWiki, writePage } from "../src/context/wiki/store.ts";
 import { getMemory, remember, supersede, updateMemoryText } from "../src/context/memory/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 
 const opts = { commit: false };
 describe("retrieval questions in storage", () => {

@@ -4,7 +4,7 @@ import type { App } from "../core/app.ts";
 import { findingEvent } from "../plugins/event-store.ts";
 import { all, one, run, withinTx, tx } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
-import { anchorHolder, anchorItemEvent, citeFinding, findingHolder } from "../sources/cite-anchors.ts";
+import { anchorHolder, anchorItemEvent, citeFinding, findingHolder } from "../context/sources/links/cite-anchors.ts";
 import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
 import { isBranchReview, othersReviewOf, worktreesOf } from "./code.ts";
 import { canReborrowWorkspace, isBranchWork } from "./code-branch.ts";
@@ -426,7 +426,7 @@ export async function startFix(app: App, runId: string, req: { findingIds: numbe
   const { codeChainFor } = await import("./code-chain.ts");
   codeChainFor(app, r);
   if (input.itemId && one(app.db, "select 1 from items where id = ?", input.itemId)) {
-    const { linkRunToItem } = await import("../items/materials.ts");
+    const { linkRunToItem } = await import("../context/items/work/materials.ts");
     linkRunToItem(app, r, input.itemId, userId);
   }
   return accepted(r);

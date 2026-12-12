@@ -8,11 +8,11 @@ import { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal } from "../src/core/pull.ts";
 import { createSpace, ensurePersonalSpace, getSpace } from "../src/core/spaces.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { remember, supersede } from "../src/context/memory/store.ts";
-import { search } from "../src/search/search.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { search } from "../src/context/search/search.ts";
+import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 /** A "fetched" copy of a library, the way fetchRemote leaves it: omem.db + library/ + files/. */

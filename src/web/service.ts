@@ -6,7 +6,7 @@ import { providers } from "./providers/index.ts";
 import { webKey } from "./keys.ts";
 import { boundedText, isPlainHttpUrl, publicFetch, WebError } from "./http.ts";
 import type { Capability, ReadResult, SearchInput, WebProvider } from "./types.ts";
-import { htmlToText } from "../sources/import.ts";
+import { htmlToText } from "../context/sources/import.ts";
 import { addRunEvent } from "../agents/runs.ts";
 
 export const READ_LIMIT = 60_000;
