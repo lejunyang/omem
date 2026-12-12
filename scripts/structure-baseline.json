@@ -19,10 +19,10 @@
     "src/rules": 27,
     "src/search": 43,
     "src/sources": 42,
-    "test": 728,
-    "web/src/components": 253,
-    "web/src/lib": 85,
-    "web/src/views": 35
+    "test": 727,
+    "web/src/components": 245,
+    "web/src/lib": 82,
+    "web/src/views": 33
   },
   "files": {
     "chrome/src/background.ts": 1120,

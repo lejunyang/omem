@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { post } from "../api";
-import { promptDialog } from "../lib/dialog";
+import { post } from "../../../api";
+import { promptDialog } from "../../../lib/dialog";
 import { clockTime, type FlowStage, type FlowView } from "../lib/flow";
 import { evidenceTarget, gateAnswer, pluginSignal, signalState, type FlowHooks, type PluginEvidence } from "../lib/flow-hooks";
 import { flowHooks } from "../lib/flow-hooks-api";
-import { refAction } from "../lib/refs";
-import { relTime } from "../store";
-import Markdown from "./Markdown.vue";
+import { refAction } from "../../../lib/refs";
+import { relTime } from "../../../store";
+import Markdown from "../../../components/Markdown.vue";
 
 /**
  * What a plugin does on one stage of an item's flow (docs/v2/plugins.md): the signal it waits for and

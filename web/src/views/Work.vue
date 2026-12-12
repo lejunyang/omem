@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, onServerResync, post, type Run } from "../api";
 import BarChart from "../components/charts/BarChart.vue";
-import FlowBoard from "../components/FlowBoard.vue";
+import FlowBoard from "../modules/flows/components/FlowBoard.vue";
 import Icon from "../components/Icon.vue";
 import Markdown from "../components/Markdown.vue";
 import PluginSlots from "../components/PluginSlots.vue";

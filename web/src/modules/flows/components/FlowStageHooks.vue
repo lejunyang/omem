@@ -4,8 +4,8 @@ import {
   carrierOf, carrierOptions, carrierValue, doneOf, doneOptions, doneValue, parseParams, pluginOf, setParam, signalAllowed, simpleFields, writeCarrier, writeDone,
   type CarrierChoice, type DoneChoice, type FlowHooks, type HookOption, type ParamField, type PluginNames, type RawStage, type UnavailableReference,
 } from "../lib/flow-hooks";
-import UiCheckbox from "./UiCheckbox.vue";
-import UiSelect from "./UiSelect.vue";
+import UiCheckbox from "../../../components/UiCheckbox.vue";
+import UiSelect from "../../../components/UiSelect.vue";
 
 /**
  * One stage's carrier and completion on the flow page, picked instead of typed: you, a wait, or a
