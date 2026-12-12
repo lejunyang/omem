@@ -1,0 +1,211 @@
+import { replyAnchor } from "../../../../agents/home.ts";
+import { isMentionRun, mentionOf } from "../../../../mentions/mentions.ts";
+import { cardImages, notificationCard } from "../../../../channels/item-notification.ts";
+import { setRunOutput } from "../../../../agents/runs.ts";
+import type { App } from "../../../../core/app.ts";
+import { all, one } from "../../../../core/db.ts";
+import { deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../../../../core/notify.ts";
+import { larkOpenIdOf, OWNER } from "../../../../core/users.ts";
+import { webLink } from "../../../../core/util.ts";
+import { botOfChannel, withBot } from "../../../../core/bot-context.ts";
+import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../../../../core/notify.ts";
+import { quietHandledNotification } from "../../../../channels/notify-gate.ts";
+import { postNotificationAsk } from "../../../../channels/lark-asks.ts";
+import { buildCard, sendLark, type Target } from "../../../../channels/lark-send.ts";
+import { kv } from "./messages.ts";
+
+export function larkNotificationOutlet(app: App) {
+  const cfg = app.config.lark;
+  // Background work tied to a conversation goes there (its Feishu topic, through its bot), never as
+  // a private DM; the rest reaches the owner through the main bot.
+  const notifyConversation = (n: Notification) => {
+    const cid = n.larkConversationId;
+    if (!cid) return null;
+    const t = one<{ channel: string; external_id: string | null; last: string | null; topic: string | null }>(app.db, "select channel, external_id, json_extract(settings, '$.lastTopicId') topic, json_extract(settings, '$.lastMessageId') last from conversations where id = ? and (channel = 'lark' or channel like 'lark:%')", cid);
+    if (!t?.external_id) return null;
+    const [chatId, topic] = t.external_id.split("#");
+    const inThread = !!(t.topic ?? topic);
+    // In the chat itself only the work's own message is quoted (agents/home.ts), else none.
+    return { chatId, inThread, replyTo: (inThread ? t.last : replyAnchor(app, n.runId, cid)) ?? undefined, bot: botOfChannel(t.channel) };
+  };
+  const targetOf = (n: Notification) => {
+    const inThread = notifyConversation(n);
+    const target = inThread
+      ? (inThread.replyTo ? { replyTo: inThread.replyTo, inThread: inThread.inThread } : { chatId: inThread.chatId })
+      : n.userId === OWNER
+        ? (kv(app, "lark_owner_chat") ? { chatId: kv(app, "lark_owner_chat")! } : cfg.ownerOpenId ? { userId: cfg.ownerOpenId } : null)
+        : { userId: larkOpenIdOf(app, n.userId) ?? "" };
+    if (!target || (!("userId" in target) && !("chatId" in target) && !("replyTo" in target)) || ("userId" in target && !target.userId)) return null;
+    return target;
+  };
+  /**
+   * A reminder of someone @-ing the owner in a group, sent into that group as a card only the owner sees
+   * (mentions.to = ephemeral). False, to go the usual way (the private chat): another setting or channel,
+   * a private chat, a digest, the owner or the main bot not in that group, or Feishu refusing it.
+   * A card only one person sees cannot be replied to, so carrying on is done with its buttons or the web.
+   */
+  const mentionInGroup = async (n: Notification, images: Awaited<ReturnType<typeof cardImages>>, withAsk: boolean) => {
+    if (n.userId !== OWNER || app.config.mentions.to !== "ephemeral" || n.bundle?.length || n.digest || n.entityId) return false;
+    let m: ReturnType<typeof mentionOf> = null;
+    try { m = mentionOf(app, n.runId); } catch { return false; }
+    if (!m || m.chatKind !== "group" || (m.channel && m.channel !== "lark")) return false;
+    const { ownerInChatKnown } = await import("../../../../channels/lark-guest.ts");
+    if ((await ownerInChatKnown(app, m.chatId).catch(() => null)) === false) return false;
+    const { larkOwnerOpenId, sendEphemeral } = await import("../../../../channels/lark-send.ts");
+    const owner = larkOwnerOpenId(app, "main");
+    if (!owner) return false;
+    try {
+      const ask = withAsk && n.askId ? (await import("../../../../agents/asks.ts")).getAsk(app, n.askId) : null;
+      if (ask && ask.status !== "pending") return false;
+      const sent = ask
+        ? await (await import("../../../../channels/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title)
+        : await sendEphemeral(m.chatId, owner, notificationCard(app, n, images), "main");
+      setNotificationCard(app, n.id, sent.messageId, "main");
+      return true;
+    } catch (e) {
+      console.warn(`[omem] 有人找你的提醒在群里发不出，改发私聊：${(e as Error).message}`);
+      return false;
+    }
+  };
+  const push = (n: Notification, deferred = false) => withBot(notifyConversation(n)?.bot, async () => {
+    const to = targetOf(n);
+    if (!to) return;
+    // A handling of someone looking for the owner (mentions/mentions.ts): its card carries the run, so replying to it carries on with that work.
+    const target = { ...to, purpose: "notification" as const, ...(isMentionRun(app, n.runId) ? { runId: n.runId } : {}) };
+    // The newer state of a card already sent (an authorization now done): edit that card, no new ping.
+    const earlier = n.replaces ? notificationCardOf(app, n.replaces) : null;
+    const images = n.images?.length ? await cardImages(app, n) : [];
+    if (earlier) {
+      const { updateLarkCard, recordInteraction } = await import("../../../../channels/lark-send.ts");
+      try {
+        await updateLarkCard(earlier.messageId, notificationCard(app, n, images), earlier.bot);
+        setNotificationCard(app, n.id, earlier.messageId, earlier.bot);
+        // An item's card now stands for the newer notification: its buttons act on that one.
+        if (n.entity === "item" && n.entityId && !n.digest)
+          recordInteraction(app, { messageId: earlier.messageId, chatId: ("chatId" in to ? to.chatId : null) ?? null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: n.entityId, notificationId: n.id, userId: n.userId }, ...(earlier.bot ? { bot: earlier.bot } : {}) });
+        return;
+      } catch (e) {
+        console.warn(`[omem] 更新原通知卡片失败，改为发新卡片：${(e as Error).message}`);
+      }
+    }
+    // In-app only stays in-app at any hour: nothing new is sent for it (editing a card above is not a ping).
+    if (n.urgency === "silent") return;
+    // Push policy: non-urgent nudges wait for the morning (sent then if still unread); and when the
+    // triggering message is already read by the owner, the change has been seen — no ping (urgent always pushes).
+    if (!deferred && deliveryPlan(app, { ...n, outlet: "lark" }).when === "later") {
+      deferNotification(app, n.id);
+      return;
+    }
+    // Lessons from "忽略": a class of nudges the owner dismissed stays in-app.
+    {
+      const { aiIgnoreMatch } = await import("../../../../core/notify-ai-gate.ts");
+      const hit = await aiIgnoreMatch(app, n).catch(() => null);
+      if (hit) { console.info(`[omem] 通知按忽略规则静默：${hit.rule.id}（${hit.reason}）`); markQuiet(app, n.id, "按你的免提醒规则没有推到飞书"); return; }
+    }
+    if (await quietHandledNotification(app, n, deferred)) return;
+    if (n.bundle?.length) {
+      const items = bundledNotifications(app, n.bundle, n.userId);
+      const kept = await withoutKnownConclusions(app, items);
+      if (kept.length < items.length) {
+        if (!kept.length) {
+          markQuiet(app, n.id, "汇总里的结论你已经知道，没有再推");
+          markReadIds(app, [n.id]);
+          return;
+        }
+        n = { ...n, ...laterSummary(app, kept), bundle: kept.map(item => item.id) };
+      }
+    }
+    // 有人找你: its card opens the message itself; where that message sits in its chat is read now if it was not kept.
+    if (n.runId && !n.entityId && !n.digest) await (await import("../../../../channels/mention-card.ts")).prepareMentionOrigin(app, n.runId);
+    // A handling's reminder with the reply it drafted: one card, the reminder on top and the draft to send under it.
+    if (n.replyDraft && n.runId) {
+      const m = mentionOf(app, n.runId);
+      if (m) {
+        const { draftMentionReply } = await import("../../../../channels/mention-reply.ts");
+        const { resolveCitationsSync } = await import("../../../../channels/common.ts");
+        const r = await draftMentionReply(app, n.runId, m, n.replyDraft, { title: n.title, markdown: resolveCitationsSync(app, n.body) }, target);
+        setRunOutput(app, n.runId, { mentionReply: { draft: r.id } });
+        setNotificationCard(app, n.id, r.messageId, notifyConversation(n)?.bot);
+        return;
+      }
+    }
+    // 有人找你 in a group (mentions.to): the reminder goes to that group, only the owner sees it; the private chat when that cannot be sent.
+    const withAsk = !!n.askId && !!one(app.db, "select 1 from asks where id=? and user_id=? and json_extract(context,'$.notificationOnly')=1", n.askId, n.userId);
+    if (await mentionInGroup(n, images, withAsk)) return;
+    if (withAsk && n.askId) {
+      const sent = await postNotificationAsk(app, n.askId, target, n.title);
+      if (sent) setNotificationCard(app, n.id, sent.messageId, "main");
+      return;
+    }
+    // Cards keep external notification links; internal routes stay in the web app.
+    const card = notificationCard(app, n, images);
+    if (n.digest) {
+      // Item digest: each button keeps or reopens one item; the card stays usable for the others.
+      const { recordInteraction } = await import("../../../../channels/lark-send.ts");
+      const sent = await sendLark(target, { card });
+      recordInteraction(app, { messageId: sent.messageId, chatId: ("chatId" in target ? target.chatId : null) ?? null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { digest: true, itemIds: [...n.digest.closed, ...n.digest.soon, ...(n.digest.candidates ?? [])], effectIds: n.digest.effects ?? [], notificationId: n.id, userId: n.userId } });
+      markPushed(app, n.id, "lark", sent.messageId);
+      return;
+    }
+    if (n.entity === "item" && n.entityId) {
+      // Actionable item card: 已处理 / 忽略 resolve the item directly, no agent turn. Kept as the
+      // notification's card, so a newer state (`replaces`: a flow's progress) edits it instead of pinging.
+      const { recordInteraction } = await import("../../../../channels/lark-send.ts");
+      const sent = await sendLark(target, { card });
+      recordInteraction(app, { messageId: sent.messageId, chatId: ("chatId" in target ? target.chatId : null) ?? null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: n.entityId, notificationId: n.id, userId: n.userId } });
+      setNotificationCard(app, n.id, sent.messageId, notifyConversation(n)?.bot);
+      return;
+    }
+    const sent = await sendLark(target, { card });
+    setNotificationCard(app, n.id, sent.messageId, notifyConversation(n)?.bot);
+  });
+  return {
+    push: (n: Notification) => withDeferredPush(app, n.replaces ? [n.id, n.replaces] : [n.id], () => push(n)),
+    sendDeferred: () => sendDeferredLark(app, push, targetOf),
+  };
+}
+
+async function withoutKnownConclusions(app: App, items: Notification[]) {
+  const quiet = await Promise.all(items.map(n => n.quiet === QUIET_HANDLED || (n.agentInitiated && quietHandledNotification(app, n))));
+  return items.filter((_, i) => !quiet[i]);
+}
+
+/** Morning delivery. A batch snapshot can become stale while the previous card is in flight. */
+async function sendDeferredLark(app: App, push: (n: Notification, deferred: boolean) => Promise<void>, targetOf: (n: Notification) => Target | null) {
+  if (inQuietHours(app)) return;
+  const byUser = new Map<string, Notification[]>();
+  for (const n of takeDeferred(app)) {
+    const items = byUser.get(n.userId);
+    if (items) items.push(n);
+    else byUser.set(n.userId, [n]);
+  }
+  const sendCard = (items: Notification[]) => {
+    const ids = items.map(n => n.id);
+    return withDeferredPush(app, ids, async () => {
+      const pending = new Set(all<{ id: string }>(app.db, `select id from notifications where id in (select value from json_each(?))
+        and read_at is null and json_extract(context,'$.pushed') is null and json_extract(context,'$.quiet') is null and at>?`,
+        JSON.stringify(ids), new Date(Date.now() - 86400000).toISOString()).map(row => row.id));
+      let remaining = items.filter(n => pending.has(n.id));
+      if (remaining.length <= 3) {
+        for (const n of remaining) await push(n, true).catch(e => console.warn("[omem] 夜间通知补发失败", e));
+        return;
+      }
+      remaining = await withoutKnownConclusions(app, remaining);
+      if (!remaining.length) return;
+      const target = targetOf(remaining[0]);
+      if (!target) return;
+      // Each line says what it is about; the card opens the list when the web has an address to open.
+      const lines = remaining.map(n => summaryLine(app, n)).join("\n");
+      const list = webLink(app, "#/notifications");
+      const sent = await sendLark({ ...target, purpose: "notification" }, { card: buildCard({ title: `夜里的 ${remaining.length} 条通知`, blocks: [{ markdown: lines }, ...(/^https?:\/\//.test(list) ? [{ buttons: [{ text: "打开通知列表", url: list }] }] : [])] }) });
+      for (const n of remaining) markPushed(app, n.id, "lark", sent.messageId);
+    }).catch(e => console.warn("[omem] 夜间通知补发失败", e));
+  };
+  for (const items of byUser.values()) {
+    const ownCard = (n: Notification) => !!(n.replyDraft || n.askId || n.bundle?.length) || (n.link ?? "").startsWith("#/ui/");
+    for (const n of items.filter(ownCard)) await sendCard([n]);
+    const rest = items.filter(n => !ownCard(n));
+    if (rest.length > 3) await sendCard(rest);
+    else for (const n of rest) await sendCard([n]);
+  }
+}
