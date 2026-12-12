@@ -372,9 +372,8 @@
 
 ```ts
 // src/kernel/channels/contract.ts
-import type { Ask } from "../asks/asks.ts";
+import type { Ask, ShownView } from "../asks/asks.ts";
 import type { Notification, NotifyUrgency } from "../asks/notify.ts";
-import type { ViewComponent } from "../asks/ui-blocks.ts";
 import type { Thread } from "../agent/session/threads.ts";
 
 /** 会话地址。channel 是渠道实例 id，和 conversations.channel 同值。 */
@@ -427,12 +426,16 @@ export type ChannelInstance = {
 
   // ---- 按 caps 提供
   edit?(ref: SentRef, markdown: string): Promise<void>;
-  /** 画一个提问。返回 null 表示这次不画，宿主退到文本或通知（今天 addAskSink 的 show 返回 false）。 */
-  asks?: { show(ask: Ask, to: ChatAddress): Promise<SentRef | null>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void> };
+  // asks、notice、view 三项沿用今天 addAskSink、addNotificationSink、addViewSink 的签名，发到哪里由实例自己定：
+  // 飞书的路由（别人问的发到他私聊、带文件的审批发到审批人私聊、宿主的决定即使会话在网页也发到飞书、
+  // 通知跟着 larkConversationId 进话题、群里只给本人看的提醒、夜间延后）都在 lark-asks.ts 的 targetFor 和
+  // bot/notifications.ts 里，宿主不替它挑地址。
+  /** 画一个提问。返回 false 表示这次不画，宿主再问下一个实例，都不画就退到文本或通知。 */
+  asks?: { show(ask: Ask): Promise<boolean>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void> };
   /** 推一条通知；n.replaces 指向的旧通知，渠道有 edit 就改那条。不提供时注册表用 direct + send 发“标题\n正文”（见下）。 */
-  notice?(n: Notification, to: ChatAddress, urgency: NotifyUrgency): Promise<SentRef | null>;
-  /** 画展示块（show）；没有就退成 viewText。 */
-  view?(components: ViewComponent[], to: ChatAddress): Promise<boolean>;
+  notice?(n: Notification, originalUrgency: NotifyUrgency): Promise<void>;
+  /** 画展示块（show）；返回 false 就退成 viewText。 */
+  view?(view: ShownView): Promise<boolean>;
   /** 进度消息：改同一条。没有就只发开始和结果。 */
   progress?(to: ChatAddress, runId: string): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
   openTopic?(at: SentRef, title: string): Promise<ChatAddress>;
@@ -481,7 +484,8 @@ export function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessag
 
 `registerChannel` 里做的事和今天各渠道自己做的一样，五处登记各自返回撤销函数（`addAskSink`、`addViewSink` 今天没有，C1 补上），注册表把它们合成一个返回：`registerThreadSender(inst.id, …)`、`addNotificationSink`、有 `asks` 就 `addAskSink`、有 `view` 就 `addViewSink`、有 `owner` 就 `registerChannelOwner`。
 
-- **通知的收件地址**：每个实例的 sink 只发到自己渠道里的 `inst.direct(n.userId)`，找不到就不发。不跨实例挑一个，和今天一样：飞书、Telegram、插件渠道都开着时，各自给认得的人发一份。
+- **通知的收件地址**：有 `notice` 的实例自己定地址。没有的，注册表只发到这个实例里的 `inst.direct(n.userId)`，找不到就不发。不跨实例挑一个，和今天一样：飞书、Telegram、插件渠道都开着时，各自给认得的人发一份。
+- **多机器人**：飞书的 `asks`、`notice`、`view` 今天只登记一次（`bot/lark-bot.ts` 约 146–161 行的 `if (!extra)`），按会话所属的机器人发卡。所以只有主机器人的实例 `lark` 提供这三项，`lark:<bot>` 实例不提供，它们会话里的提问照旧由 `lark` 的 `targetFor` 经 `botOfChannel` 发出。
 - **实例没有 `notice` 时**：注册表用这个实例的 `direct` 和 `send` 发 `标题\n正文`，`n.urgency === "silent"` 的不发（静默通知只会作为替换旧卡的新状态到 sink，文本渠道没有卡可改），不静默的替换通知照常发成新的一条。这就是今天插件渠道、Telegram、OneBot 各写了一遍的同一段（`catalog/channels.ts` 约 30–35 行、`telegram.ts` 约 27–33 行、`onebot.ts` 约 57–62 行），收进注册表后只剩一份。
 - **只收自己 App 的**：`addNotificationSink`、`addAskSink`、`addViewSink` 的处理者今天是进程全局的，注册表包一层，只处理登记时那个 App 的通知、提问和展示。
 - **`setPushChannel` 不由注册表调**：今天只有飞书机器人连上后调它（`bot/lark-bot.ts` 约 160 行）。注册表替每个实例都调，会让只开 Telegram 或插件渠道的设备也被当成“能推到本人手机”，`peer-backup.ts` 就不再转给别的设备。飞书实例照旧自己调。
@@ -559,8 +563,9 @@ Telegram 和其他渠道拿到的是同一个 `Ask`，用通用画法：标题 +
 | 收到消息（简单渠道） | 渠道调 `receiveMessage`：`resolveIdentity` → 不是用户且是私聊、实例没绑主人：回一句绑定提示（今天插件渠道和 Telegram 的话术） → `extensions("replyClaims")` → `answerFromChannel`（`spaceId`、`context` 由适配放进 `InboundMessage`，原样传） → `sendTo`。OneBot 群消息先写群材料、再取前文，这两步留在它自己的文件里，做完才调 `receiveMessage` |
 | 收到消息（飞书） | 保留 `bot/lark-bot.ts` 自己的流程（规则让开、关注、访客、有人找你、回复认领的先后很细），只把它对环节的直接调用换成事件和扩展点（2.2、2.9 节） |
 | 会话补发 | `deliverToThread` 不变，按 `t.channel` 找登记的发送函数 |
-| 提问 | `asks.ts` 的 `show`：先按 `context.deliverTo` 或会话找实例，调 `inst.asks.show`；没有 `asks` 能力或返回 null，退到 `askText` / 网页通知（已有逻辑，改成看能力，不再看 `channel !== "web"` 这类写死的判断，约 288 行） |
-| 通知 | `notify` 照旧写库，`deliver` 遍历 sink；`registerChannel` 接的 sink 按 `inst.direct(n.userId)` 找这个实例里的地址，有 `notice` 调它，没有就发文本（2.2 节） |
+| 提问 | `asks.ts` 的 `show`：按登记顺序问每个有 `asks` 的实例，第一个返回 true 的算画了（和今天遍历 sink 一样）。`context.deliverTo` 由实例自己认。都没画时：会话属于某个登记了的实例（`channelOf(app, channel)` 不为空），就在会话里发 `askText`；否则发网页通知。删掉约 288 行的 `channel !== "web" && channel !== "cli" && !channel.startsWith("plugin:")`，换成 `channelOf` |
+| 通知 | `notify` 照旧写库，`deliver` 遍历 sink；`registerChannel` 接的 sink 有 `notice` 就交给它，没有就按 `inst.direct(n.userId)` 发文本（2.2 节） |
+| 展示块 | `deliverViews` 照旧遍历 sink；`registerChannel` 接的 sink 调 `inst.view`，都返回 false 就退成 `viewText` |
 | 进度 | `jobs.ts` 的回复轮问会话所在实例有没有 `progress`，有就开，没有就不开 |
 | 关闭 | 模块的停止函数调 `inst.stop` 和撤销函数 |
 
@@ -714,7 +719,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 波 | 交办 | 改业务层吗 | 什么时候开工 |
 | --- | --- | --- | --- |
 | **第一波** | C1 契约和注册表、D1 结构守卫、C2 插件渠道和 OneBot 并进契约、C3 Telegram | 不改 | **C1、D1 现在就能开工，互不依赖**；C2、C3 在 C1 合进后并行 |
-| 第二波 | M1 飞书模块清单和工具、M2 运行种类定时启动、M3 接口命令行登录、K1 提问的投递和渲染表、K2 卡片回调拆文件、X1 / X2 扩展点、E1 渠道事件、F1 飞书实例 | 不改逻辑，只搬登记和加接口 | M1、K2、E1、F1 第一波之后；M2、M3、X1、X2 等 M1；碰第 3 期文件的（M2、M3、K1、K2）等第 3 期收尾 |
+| 第二波 | M1 飞书模块清单和工具、M2 运行种类定时启动、M3 接口命令行登录、K1 提问的投递和渲染表、K2 卡片回调拆文件、X1 / X2 扩展点、E1 渠道事件、F1 飞书实例；后段 F2 飞书实例接上提问展示通知 | 不改逻辑，只搬登记和加接口 | M1、K2、E1、F1 第一波之后；M2、M3、X1、X2 等 M1；K1 等 M1、F1；碰第 3 期文件的（M2、M3、K1、K2）等第 3 期收尾；F2 等 F1、K1 合进（后段） |
 | 第三波 | B1–B14，按引入方模块分批 | 改，每批只碰自己的文件 | 第二波合完 |
 | 第四波 | L1 配置段移出核心、Z1 场景 A 端到端 | 收尾 | 第三波合完 |
 
@@ -783,11 +788,11 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：M1。**和第 3 期重叠**：`routes.ts`、`providers.ts`。
 
 **K1 提问的投递地址、按能力退化和飞书渲染表**（约 450 行）
-- **目标**：提问 `context.deliverTo?: ChatAddress`；`asks.ts` 的 `show` 退化分支（约 286–297 行）改成看实例能力，删掉 `channel !== "web" && channel !== "cli" && !channel.startsWith("plugin:")` 这类写死判断；`answerAsk` 的 `larkApprover` 改成建提问时用 `decision: { action: "identity.use", ownerId }`（`asks.ts:511` 和发出 `larkApprover` 的地方）；`LARK_SUGGESTION_FALLBACK_MS` 的按渠道判断改成实例声明；`lark-asks.ts` 的 `targetFor` 认 `deliverTo`，`askCard` 先查渲染表 `askRenderers`。建 `cards/renderers/index.ts` 和 3.3 节表里的空渲染文件。
+- **目标**：提问 `context.deliverTo?: ChatAddress`；`asks.ts` 的 `show` 退化分支（约 286–297 行）改成看会话是不是登记的渠道实例（2.5 节），删掉 `channel !== "web" && channel !== "cli" && !channel.startsWith("plugin:")` 这类写死判断；`answerAsk` 的 `larkApprover` 改成建提问时用 `decision: { action: "identity.use", ownerId }`（`asks.ts:511` 和发出 `larkApprover` 的地方）；`LARK_SUGGESTION_FALLBACK_MS` 的按渠道判断改成实例声明；`lark-asks.ts` 的 `targetFor` 认 `deliverTo`，`askCard` 先查渲染表 `askRenderers`。建 `cards/renderers/index.ts` 和 3.3 节表里的空渲染文件。
 - **只动**：`src/kernel/asks/asks.ts`、`src/adapters/channels/lark/cards/lark-asks.ts`、`cards/renderers/*`、发 `larkApprover` 的工具文件（`app/tools/lark.ts` 已被 M1 搬到 `channel/tools/`，所以改的是搬后的文件，要在 M1 之后）。
 - **不动**：业务层。
 - **验收**：`test/kernel/asks/asks.test.ts`、`web-asks.test.ts`、`ui-ask-others.test.ts`、`caller-approval.test.ts`、`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`、`lark-cards.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts` 不改就过；新测试：`deliverTo` 指向某群时卡发到那个群、渲染表命中时用它的卡、没有 `asks` 能力的实例退成文本、用飞书身份的成员之外的人答不了（经 `answerPolicy`）。
-- **依赖**：C1、M1。**和第 3 期重叠**：`asks.ts`。
+- **依赖**：C1、M1、F1（退化分支要靠 `channelOf(app, "lark")` 认出飞书会话）。**和第 3 期重叠**：`asks.ts`。
 
 **K2 卡片回调按 purpose 拆文件**（约 500 行，纯搬代码）
 - **目标**：`bot/lark-actions.ts` 的分派（约 164–531 行）改成按 purpose 查表，每组 purpose 的处理搬进 `bot/actions/<名>.ts`（名字和第三波的批对应）。行为、回调返回的卡和提示一字不变。
@@ -818,11 +823,18 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：C1。和 B1 都碰 `engine.ts`，E1 在第二波、B1 在第三波，不冲突。
 
 **F1 飞书实现渠道实例**（约 500 行）
-- **目标**：`channel/instance.ts`：每个机器人一个实例（`lark`、`lark:<bot>`），提供 `send`、`direct`、`edit`、`openTopic`、`upload`、`react`、`readState`、`reactionsBy`、`chat`、`progress`、`thread`，内部调现有的 `sendLark`、`larkOwnerOpenId`、`lark-read.ts`、`lark-feedback.ts`、`lark-progress.ts`、`session.ts`。`asks`、`notice`、`view` 这一波先不提供，提问卡和通知仍由 `registerLarkAsks`、`larkNotificationOutlet` 直接接（避免和 K1 同改 `lark-asks.ts`）。`startLarkBot` 里 `registerChannel`。
+- **目标**：`channel/instance.ts`：每个机器人一个实例（`lark`、`lark:<bot>`），提供 `send`、`direct`、`edit`、`openTopic`、`upload`、`react`、`readState`、`reactionsBy`、`chat`、`progress`、`thread`，内部调现有的 `sendLark`、`larkOwnerOpenId`、`lark-read.ts`、`lark-feedback.ts`、`lark-progress.ts`、`session.ts`。`asks`、`notice`、`view` 由 F2 在第二波后段接上；F1 合进到 F2 合进之间，提问卡、展示块和通知仍由 `registerLarkAsks`、`larkNotificationOutlet` 直接接，和今天一样。`startLarkBot` 里 `registerChannel`。
 - **只动**：新建 `adapters/channels/lark/channel/instance.ts`；`bot/lark-bot.ts`（登记一行和撤销）、`bot/lark-bots.ts`（多机器人的登记）。
 - **不动**：`lark-asks.ts`、`lark-send.ts`、`bot/notifications.ts`。
 - **验收**：`test/adapters/channels/lark/lark-bots.test.ts`、`lark-bot-content.test.ts`、`topic-root.test.ts`、`cards/lark-progress.test.ts`、`cards/lark-feedback.test.ts` 不改就过；新测试：假客户端下 `sendTo({channel:"lark",…})` 发出的请求和 `sendLark` 一样、`reach` 找到本人私聊。
 - **依赖**：C1。
+
+**F2 飞书实例接上提问、展示和通知**（约 300 行，第二波后段）
+- **目标**：飞书主机器人的实例 `lark` 提供 `asks`、`view`、`notice`，删掉同功能的独立登记，让宿主走通用流程时飞书仍画今天的卡。`registerLarkAsks` 改成 `larkAskParts(app, ownerOpenId)`，返回 `{ asks, view }`（就是今天传给 `addAskSink`、`addViewSink` 的两段，`targetFor`、`deliveryPlan` 延后、`command-gate` 特判原样保留），不再自己登记；`notice` 包今天的 `larkNotificationOutlet(app).push`；`bot/lark-bot.ts` 的 `setupLarkBot`（约 146–161 行）删掉 `registerLarkAsks(…)` 和 `addNotificationSink(n => outlet.push(n))` 两处，`setPushChannel` 和每 5 分钟的 `outlet.sendDeferred()` 留着。`lark:<bot>` 实例不提供这三项（2.2 节）。登记顺序不变：仍在 `startLarkBot` 的同一位置，所以和别的渠道的先后和今天一样。
+- **只动**：`adapters/channels/lark/channel/instance.ts`、`cards/lark-asks.ts`（只改 `registerLarkAsks` 这一个函数）、`bot/lark-bot.ts`（只删两处登记、把三项交给实例）、新建 `test/adapters/channels/lark/lark-instance-asks.test.ts`。
+- **不动**：`bot/notifications.ts`（B12 再改）、`asks.ts`、`notify.ts`、`lark-send.ts`、业务层。
+- **验收**：`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`、`lark-cards.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts`、`test/kernel/asks/ui-blocks.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`、`notify-later.test.ts`、`test/context/items/item-notice.test.ts`、`test/loops/supervise/supervisor-notice.test.ts`、`test/adapters/channels/lark/lark-bots.test.ts` 不改就过。新测试用假客户端走真实的 `setupLarkBot`（写法照 `test/loops/chat/front-desk.test.ts`）：普通提问发出带按钮的卡；带 `fields` 的提问发出表单卡；修订后卡被改、回答或失效后卡被关；`show` 的展示块发成卡；一条通知发出卡，再发一条 `replaces` 它的通知时改原卡、不发新卡；调 F1 留下的撤销函数（M2 之后由模块停止时调）后，再建提问、再展示、再通知，假客户端收不到任何请求，三项处理者都已撤销。
+- **依赖**：F1、K1（两者都改 `instance.ts` 或 `lark-asks.ts`，F2 等它们合进再开）。
 
 #### 第三波（业务层，按引入方模块分批）
 
@@ -831,17 +843,17 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 批 | 只动（业务层） | 做什么 | 清单减少 | 不改就过的测试 | 依赖 | 和第 3 期重叠 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **B1 规则·动作和检查**（约 600） | `loops/rules/actions.ts`、`forward.ts`、`engine.ts`、`permissions.ts` | `invite-bot`、`capture`、`meeting-bot`、转发回私聊走 `ruleActions`；`forward.ts` 的以本人身份建群搬进飞书 `identity/forward-group.ts`；`chatBots` 走 `inst.chat`；飞书权限检查走 `permissionChecks`；`linkIsDoc` 随文档事件留在飞书 | 4 | `rule-forward`、`rules`、`rule-run-as-lark`、`rule-destinations`、`rule-accounts`、`rule-space` | X2、E1 | `actions.ts`、`engine.ts` |
-| **B2 规则·卡片**（约 700） | `loops/rules/script.ts`、`probes/probes.ts`、`listen/first-look.ts` | `rule-script`、`probe-proposal`、`first-look` 三种卡改成提问 + 渲染器 | 3 | `first-look-card`、`first-look`、`rule-confirmation`、`rule-handoff` | K1、K2、F1 | `script.ts`、`first-look.ts` |
+| **B2 规则·卡片**（约 700） | `loops/rules/script.ts`、`probes/probes.ts`、`listen/first-look.ts` | `rule-script`、`probe-proposal`、`first-look` 三种卡改成提问 + 渲染器 | 3 | `first-look-card`、`first-look`、`rule-confirmation`、`rule-handoff` | K1、K2、F1、F2 | `script.ts`、`first-look.ts` |
 | **B3 规则·上下文和失败**（约 500） | `loops/rules/context.ts`、`fast.ts`、`failure.ts`、`listen/to-listen.ts` | `fromCli` 和本人搜索的每分钟检查（`fast.ts` 的飞书部分）搬进飞书，规则经 `ruleContext` 取；失败通知走 `sendTo`；`to-listen.ts` 的群名走 `watchChannels` | 4 | `rule-fast`、`rule-failures`、`rules` | X2、F1 | — |
-| **B4 运行时·命令和凭据**（约 700） | `kernel/agent/commands/command-executor.ts`、`command-mounts.ts`、`command-trouble.ts`、`command-gate.ts`、`credentials/credential-confirm.ts`、`accounts/member-run-ai.ts` | 沙箱挂载走 `commandMounts`；重登走 `loginTroubles`；命令审批卡改由渲染器画（ask 已存在，删掉另发的那张和 `command-gate` 交互）；凭据确认卡、AI 登录卡改成提问或通知 | 6 | `command-gate`、`command-gate-card`、`command-executor`、`command-trouble`、`caller-approval`、`lark-command-sandbox`、`cards/lark-credential-confirm` | X1、K1、K2 | — |
+| **B4 运行时·命令和凭据**（约 700） | `kernel/agent/commands/command-executor.ts`、`command-mounts.ts`、`command-trouble.ts`、`command-gate.ts`、`credentials/credential-confirm.ts`、`accounts/member-run-ai.ts` | 沙箱挂载走 `commandMounts`；重登走 `loginTroubles`；命令审批卡改由渲染器画（ask 已存在，删掉另发的那张和 `command-gate` 交互）；凭据确认卡、AI 登录卡改成提问或通知 | 6 | `command-gate`、`command-gate-card`、`command-executor`、`command-trouble`、`caller-approval`、`lark-command-sandbox`、`cards/lark-credential-confirm` | X1、K1、K2、F2 | — |
 | **B5 运行时·会话和任务**（约 500） | `kernel/agent/jobs.ts`、`run/runs.ts`、`session/sessions.ts`、`session/turn-others.ts` | 回复进度走 `inst.progress`；规则答案回到触发消息走 `sendTo`；`withBot` 删掉；`larkScope`、`groupReplyNote`、`lookedAbout` 走 `inst.thread`；`guestSpaces` 走 `guestPolicy`；`adapters/channels/lark/session.ts` 随之删除（飞书侧归本批） | 4 | `test/threads.test.ts`、`test/kernel/agent/sessions/*`、`lark-job-accounts`、`topic-root`、`cards/lark-progress`、`cards/lark-cot` | M2、X1、F1 | `jobs.ts`、`sessions.ts` |
 | **B6 关注·群聊**（约 500） | `loops/intake/listen-first-look.ts`、`listen-http.ts`、`listen-member.ts`、`listen-triage.ts` | `prefilterBatch`、`watchBatchLimit` 从 `lark-watch.ts` 搬回 `loops/intake`（飞书侧改 `messages/lark-watch.ts`，归本批）；群名、上下文、是否在群走 `watchChannels` 和 `inst.chat` | 4 | `watch-prefilter`、`listen-member`、`listen`、`listen-items`、`watch-experience` | X2、F1 | — |
-| **B7 关注·会议和试运行卡片**（约 700） | `loops/intake/listen-meetings.ts`、`meeting-answers.ts`、`watch-trial.ts` | `listen-meeting`、`meeting-answer`、`watch-brief`、`watch-draft`、`watch-promote` 改成提问 + 渲染器；会议数据经飞书扩展取 | 3 | `listen-meetings`、`listen-meetings-run`、`watch-trial`、`meeting-answers`、`meeting-rules` | K1、K2、X2 | — |
-| **B8 对话**（约 400） | `loops/chat/assistants.ts`、`commands.ts`、`front-desk.ts`、`front-separate.ts` | 成员助手的机器人走 `assistantChannels`；`/watch` 走 `watchChannels`；模型卡改成提问 + 渲染器；访客空间走 `guestPolicy`；另开话题走 `inst.openTopic` | 4 | `assistants`、`front-desk`、`front-owner-login`、`one-message`、`test/threads.test.ts` | X1、X2、F1、K1 | — |
+| **B7 关注·会议和试运行卡片**（约 700） | `loops/intake/listen-meetings.ts`、`meeting-answers.ts`、`watch-trial.ts` | `listen-meeting`、`meeting-answer`、`watch-brief`、`watch-draft`、`watch-promote` 改成提问 + 渲染器；会议数据经飞书扩展取 | 3 | `listen-meetings`、`listen-meetings-run`、`watch-trial`、`meeting-answers`、`meeting-rules` | K1、K2、X2、F2 | — |
+| **B8 对话**（约 400） | `loops/chat/assistants.ts`、`commands.ts`、`front-desk.ts`、`front-separate.ts` | 成员助手的机器人走 `assistantChannels`；`/watch` 走 `watchChannels`；模型卡改成提问 + 渲染器；访客空间走 `guestPolicy`；另开话题走 `inst.openTopic` | 4 | `assistants`、`front-desk`、`front-owner-login`、`one-message`、`test/threads.test.ts` | X1、X2、F1、K1、F2 | — |
 | **B9 持续跟进**（约 400） | `loops/situations/chat.ts`、`escalations.ts`、`instances.ts`、`tools.ts` | 升级消息走 `sendTo` + `@名字`；访客额度和“群里真人提问”走 `guestPolicy`；读群走 `inst.chat` | 4 | `situation-escalations`、`situations-chat`、`situation-instances`、`situation-claim` | X1、F1 | — |
-| **B10 有人找你**（约 600） | `loops/mentions/mention-reply.ts`、`mention-card.ts` | 回复的实现（三人群、带署名、经豆包、草稿卡）搬进飞书 `messages/mention-reply.ts`，作为 `MentionChannel.reply` 的实现；环节只留和渠道无关的部分；草稿卡改成提问 + 渲染器。飞书侧还改 `messages/lark-mentions.ts`（归本批） | 2 | `lark-mentions`、`mention-at`、`mention-triage-many`、`mention-wording`、`reply-ladder`、`reply-learn`、`test/kernel/identity/mention-jobs.test.ts` | K1、K2 | — |
-| **B11 长任务、编码、流程**（约 500） | `loops/supervise/long-task-card.ts`、`supervisor-report.ts`、`loops/coding/code.ts`、`loops/flows/reconcile.ts` | 长任务卡改成提问 + 渲染器（暂停等走 `ui.actions`）；编码进度改成发 `app.events` 事件，飞书 `registerCodeProgress` 订阅；对账的“发草稿到群”走 `sendTo`，“机器人在不在群”走 `inst.chat` | 4 | `long-tasks`、`supervisor`、`supervisor-notice`、`cards/lark-code-progress`、`code-chain`、`test/loops/flows/flow-reconcile.test.ts` | K1、K2、F1 | — |
-| **B12 context**（约 600） | `context/items/item-notification.ts`（搬走）、`context/memory/gaps.ts`、`context/profiles/profiles.ts`、`profile-jobs.ts`、`context/sources/import.ts`、`context/work/work-state-job.ts` | 通知卡四个函数搬进飞书 `cards/notification-cards.ts`，飞书侧改 `bot/notifications.ts`（归本批）；运行反馈走 `runFeedback`；导入走 `sourceImporters`；`messageText` 换成读材料行 | 6 | `item-notice`、`item-push`、`test/kernel/asks/notify/notification-card.test.ts`、`test/context/profiles/private-jobs.test.ts`、`cards/lark-feedback`、`test/context/sources/import/import-process.test.ts` | X1、K2 | — |
+| **B10 有人找你**（约 600） | `loops/mentions/mention-reply.ts`、`mention-card.ts` | 回复的实现（三人群、带署名、经豆包、草稿卡）搬进飞书 `messages/mention-reply.ts`，作为 `MentionChannel.reply` 的实现；环节只留和渠道无关的部分；草稿卡改成提问 + 渲染器。飞书侧还改 `messages/lark-mentions.ts`（归本批） | 2 | `lark-mentions`、`mention-at`、`mention-triage-many`、`mention-wording`、`reply-ladder`、`reply-learn`、`test/kernel/identity/mention-jobs.test.ts` | K1、K2、F2 | — |
+| **B11 长任务、编码、流程**（约 500） | `loops/supervise/long-task-card.ts`、`supervisor-report.ts`、`loops/coding/code.ts`、`loops/flows/reconcile.ts` | 长任务卡改成提问 + 渲染器（暂停等走 `ui.actions`）；编码进度改成发 `app.events` 事件，飞书 `registerCodeProgress` 订阅；对账的“发草稿到群”走 `sendTo`，“机器人在不在群”走 `inst.chat` | 4 | `long-tasks`、`supervisor`、`supervisor-notice`、`cards/lark-code-progress`、`code-chain`、`test/loops/flows/flow-reconcile.test.ts` | K1、K2、F1、F2 | — |
+| **B12 context**（约 600） | `context/items/item-notification.ts`（搬走）、`context/memory/gaps.ts`、`context/profiles/profiles.ts`、`profile-jobs.ts`、`context/sources/import.ts`、`context/work/work-state-job.ts` | 通知卡四个函数搬进飞书 `cards/notification-cards.ts`，飞书侧改 `bot/notifications.ts`（归本批）；运行反馈走 `runFeedback`；导入走 `sourceImporters`；`messageText` 换成读材料行 | 6 | `item-notice`、`item-push`、`test/kernel/asks/notify/notification-card.test.ts`、`test/context/profiles/private-jobs.test.ts`、`cards/lark-feedback`、`test/context/sources/import/import-process.test.ts` | X1、K2、F2 | — |
 | **B13 内核其它**（约 500） | `kernel/asks/notify-gate.ts`、`notify-read.ts`、`kernel/channels/citations.ts`、`kernel/identity/http.ts`、`kernel/identity/visibility.ts`、`kernel/modules/plugins/services/notifier.ts` | 已读和表情走 `readState` / `reactionsBy`；消息位置走 `citationPositions`；`docCaptureOf` 的接口搬进飞书模块路由；`feishuBase` 和文档权限判断搬进飞书 `platform/`；`larkReachable` 换成 `reach` | 6 | `notify-gate`、`notify-read`、`notify-reactions`、`test/context/sources/citations/cite-answers.test.ts`、`visibility`、`test/kernel/modules/plugin-services.test.ts` | X1、F1、M3 | — |
 | **B14 豆包和远程**（约 300） | `adapters/backends/doubao/doubao-send.ts`、`doubao.ts`、`adapters/remote/demos.ts` | 经豆包发飞书私聊搬进飞书模块，豆包能力经豆包模块的 `api.ts`（第四部分要定）；`doubao.ts` 查 lark-cli 权限的诊断搬进飞书；`demos.ts` 的群名走 `inst.chat` | 3 | `test/adapters/backends/doubao/*`、`test/loops/intake/demos.test.ts`、`test/loops/mentions/lark-mentions.test.ts` | F1、B10（三人群和带署名回复已在飞书） | — |
 
@@ -867,7 +879,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 
 ### 3.3 热点文件归属表
 
-同一波里一个文件只归一个交办。没列出的文件只有一个交办会碰。
+同一波里一个文件只归一个交办；第二波分前段和后段（后段只有 F2），各算一段。没列出的文件只有一个交办会碰。
 
 | 文件 | 第一波 | 第二波 | 第三波 | 第四波 |
 | --- | --- | --- | --- | --- |
@@ -887,13 +899,15 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `module/data.ts`、`module/start.ts` | — | M2 | — | — |
 | `module/http.ts`、`module/cli.ts` | — | M3 | B13（加 `docCapture` 路由） | — |
 | `bot/lark-actions.ts` | — | K2 | — | — |
-| `bot/lark-bot.ts`、`bot/lark-bots.ts` | — | F1 | — | — |
-| `cards/lark-asks.ts` | — | K1 | — | — |
+| `bot/lark-bot.ts` | — | F1；后段 F2 | — | — |
+| `bot/lark-bots.ts` | — | F1 | — | — |
+| `channel/instance.ts` | — | F1；后段 F2 | — | — |
+| `cards/lark-asks.ts` | — | K1；后段 F2（只改 `registerLarkAsks`） | — | — |
 | `messages/lark-send.ts` | — | — | — | — |
 | `lark-personal.ts`、`docs/lark-doc-events.ts`、`meetings/join.ts` | — | E1 | — | — |
 | `messages/lark-watch.ts` | — | — | B6 | — |
 | `messages/lark-mentions.ts` | — | — | B10 | — |
-| `bot/notifications.ts` | — | — | B12 | — |
+| `bot/notifications.ts` | — | —（F2 只在 `lark-bot.ts` 里把 `larkNotificationOutlet` 交给实例） | B12 | — |
 | `session.ts` | — | — | B5（删除） | — |
 | `hooks/index.ts` | — | M1 | — | — |
 
@@ -916,7 +930,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `kernel` | X1 | B13 | — |
 | `doubao` | — | B14 | — |
 
-**第一波现在就能开工的**：C1、D1。C1 合进后 C2、C3 并行。M1、K2、E1、F1 不碰第一波的文件，人手够时可以提前。
+**第一波现在就能开工的**：C1、D1。C1 合进后 C2、C3 并行。M1、K2、E1、F1 不碰第一波的文件，人手够时可以提前。F2 是第二波最后一个，第三波凡是把卡改成提问的批（B2、B4、B7、B8、B10、B11、B12）都等它合进，这样新提问一定经飞书实例画卡。
 
 ### 3.4 会改行为的地方
 
@@ -925,6 +939,8 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 地方 | 改前 | 改后 | 交办 |
 | --- | --- | --- | --- |
 | Telegram 的提问 | 带编号的文本，回数字作答 | 按钮卡，回答后卡改成“已回答”；带表单的仍是文本加链接 | C3 |
+| 飞书和 Telegram 都开时，会话在 Telegram 上的宿主提问（带 `handler` 的，如评审计划、确认推送） | 只有飞书有提问 sink，`targetFor` 发到本人的飞书私聊（`lark-asks.ts` 约 254–266 行） | 提问按实例登记的顺序问，Telegram 在 `main.ts` 里先启动（约 465 行，飞书约 479 行），会在 Telegram 会话里画按钮卡 | C3。要保持旧行为，就让 Telegram 的 `show` 对带 `handler` 的提问返回 false；代价是只开 Telegram 时这类提问退成文本 |
+| 飞书的提问、展示块、通知改由飞书实例提供 | 三个独立登记 | 同样的三段代码挂在实例上，登记位置和先后不变，卡面、改卡、延后、替换都一样 | F2（不改行为） |
 | 业务卡片的存储 | 写 `card_interactions`，网页上看不到 | 写 `asks`（带 `notificationOnly`，网页列表仍不显示）；`#/ui/<id>` 能打开并回答 | B2、B4、B7、B8、B10、B11、B12 |
 | 升级时还开着的业务卡 | — | 启动时按 purpose 换绑成提问，同一条飞书消息、同样的卡面；换绑不了的转成“已失效”记录 | 同上，每批各做自己的 purpose |
 | `larkApprover` | `answerAsk` 里单独判断 | 由 `answerPolicy` 判断，结果相同；提问多存一份回答名单 | K1 |
