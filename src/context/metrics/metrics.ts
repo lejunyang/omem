@@ -2,7 +2,11 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
-import { canWrite, OWNER } from "../../core/users.ts";
+import { canWrite, personalSpaceId } from "../../core/users.ts";
+import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
+import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
+import { collectionScope, metricAccount, queueAgentMetrics } from "./agent-collection.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
 import { fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
 
@@ -62,6 +66,7 @@ export type Metric = {
   providerId?: string;
   providerQuery?: unknown;
   providerUserId?: string;
+  collectorUserId?: string;
   lastAttemptAt?: string;
   lastError?: string;
   lastErrorAt?: string;
@@ -96,7 +101,7 @@ type Row = {
   space_id: string; schedule: MetricSchedule; settings: string; status: MetricStatus; defined_by: MetricDefiner; defined_run: string | null; confirmed_at: string | null;
   dropped_at: string | null; owner_note: string | null; view: string | null; last_at: string | null; created_at: string; updated_at: string;
 };
-type Settings = Pick<Metric, "baseline" | "threshold" | "direction" | "providerId" | "providerQuery" | "providerUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">;
+type Settings = Pick<Metric, "baseline" | "threshold" | "direction" | "providerId" | "providerQuery" | "providerUserId" | "collectorUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">;
 
 const DEFAULT_THRESHOLD = 0.3;
 const SCHEDULE_MS: Record<Exclude<MetricSchedule, "none">, number> = { hourly: 3600_000, daily: 86400_000, weekly: 7 * 86400_000 };
@@ -139,7 +144,7 @@ export function listMetrics(app: App, opts: { itemId?: string; itemIds?: string[
   return all<Row>(app.db, `select * from metrics ${where.length ? `where ${where.join(" and ")}` : ""} order by updated_at desc limit 500`, ...params).map(toMetric);
 }
 
-export type MetricInput = Partial<Omit<Metric, "lastAt" | "createdAt" | "updatedAt" | "baseline" | "planRef" | "view" | "definedBy" | "definedRun" | "confirmedAt" | "droppedAt" | "providerId" | "providerUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">> & {
+export type MetricInput = Partial<Omit<Metric, "lastAt" | "createdAt" | "updatedAt" | "baseline" | "planRef" | "view" | "definedBy" | "definedRun" | "confirmedAt" | "droppedAt" | "providerId" | "providerUserId" | "collectorUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">> & {
   name: string;
   providerId?: string | null;
   baseline?: number | null;
@@ -158,6 +163,7 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
  */
 export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: "owner" }): Metric {
   const prev = input.id ? getMetric(app, input.id) : getMetric(app, input.name);
+  const userId = by.userId ?? (by.runId ? runBeneficiary(app, by.runId) : hostAccount(app).userId);
   const agent = by.by === "agent";
   const providerId = input.providerId === undefined ? prev?.providerId : input.providerId ?? undefined;
   const providerChanged = input.providerId !== undefined || input.providerQuery !== undefined || (input.spaceId !== undefined && input.spaceId !== prev?.spaceId);
@@ -186,7 +192,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     // Said 不要 to a metric of this name before (it may have been removed since, or named a little
     // differently): not proposed again unless its query changed (items/choices.ts, the one record of choices).
     if (!prev) {
-      const said = mayPropose(app, by.userId ?? OWNER, "metric", fingerprint(input.name), fingerprint(input.query ?? ""));
+      const said = mayPropose(app, userId, "metric", fingerprint(input.name), fingerprint(input.query ?? ""));
       if (!said.ok) throw new HttpError(409, `${said.why}，不要再提议同样的指标；查法变了才可以再提`);
     }
     if (prev?.status === "dropped" && prev.ownerNote?.startsWith(HOST_DROPPED)) throw new HttpError(409, `这个指标 ${day(prev.droppedAt)} 没过提议的门槛，被收掉了（${prev.ownerNote.slice(HOST_DROPPED.length)}），不要再提议同样的；本人在数据页或对话里要回来时才能改`);
@@ -204,7 +210,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     if (status === "dropped" && prev?.status !== "dropped") droppedAt = at;
     // The owner's word on an agent's proposal, in the one record of choices (items/choices.ts).
     if (prev?.definedBy === "agent" && status !== prev.status && (status === "dropped" || (status === "active" && prev.status === "proposed")))
-      recordChoice(app, { userId: by.userId ?? OWNER, kind: "metric", target: fingerprint(prev.name), version: fingerprint(input.query ?? prev.query), choice: status === "dropped" ? "drop" : "keep", reason: input.ownerNote ?? null, via: "web" });
+      recordChoice(app, { userId, kind: "metric", target: fingerprint(prev.name), version: fingerprint(input.query ?? prev.query), choice: status === "dropped" ? "drop" : "keep", reason: input.ownerNote ?? null, via: "web" });
   }
   const m: Metric = {
     id: prev?.id ?? input.id ?? newId("m"),
@@ -217,7 +223,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     planRef: input.planRef === undefined ? prev?.planRef ?? null : input.planRef?.trim() || null,
     itemId: input.itemId === undefined ? (prev?.itemId ?? null) : input.itemId,
     contextId: input.contextId === undefined ? (prev?.contextId ?? null) : input.contextId,
-    spaceId: input.spaceId ?? prev?.spaceId ?? "personal",
+    spaceId: input.spaceId ?? prev?.spaceId ?? personalSpaceId(userId),
     schedule: input.schedule ?? prev?.schedule ?? "none",
     baseline: input.baseline === undefined ? prev?.baseline : input.baseline ?? undefined,
     threshold: input.threshold === undefined ? prev?.threshold : input.threshold,
@@ -235,8 +241,16 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   };
   const settings: Settings = { ...(m.baseline !== undefined ? { baseline: m.baseline } : {}), ...(m.threshold !== undefined ? { threshold: m.threshold } : {}), ...(m.direction ? { direction: m.direction } : {}) };
   if (providerId) {
-    Object.assign(settings, { providerId, providerQuery, providerUserId: providerChanged ? by.userId ?? OWNER : prev?.providerUserId });
+    Object.assign(settings, { providerId, providerQuery, providerUserId: providerChanged ? userId : prev?.providerUserId });
     if (!providerChanged) Object.assign(settings, { lastAttemptAt: prev?.lastAttemptAt, lastError: prev?.lastError, lastErrorAt: prev?.lastErrorAt });
+  } else {
+    const changed = !prev || !!prev.providerId || m.spaceId !== prev.spaceId || m.query !== prev.query ||
+      m.source !== prev.source || m.name !== prev.name || m.unit !== prev.unit;
+    if (changed) settings.collectorUserId = (by.userId || by.runId) ? userId : spaceJobUser(app, m.spaceId) ?? undefined;
+    else {
+      settings.collectorUserId = prev.collectorUserId;
+      settings.lastAttemptAt = prev.lastAttemptAt;
+    }
   }
   run(
     app.db,
@@ -339,19 +353,21 @@ export async function recordPoints(app: App, idOrName: string, points: { value: 
 }
 
 async function tellChange(app: App, m: Metric, lines: string[], itemId?: string, source?: string) {
+  const userId = metricAccount(app, m);
+  if (!userId || !canWrite(app, userId, m.spaceId)) return;
   const body = `${lines.join("\n")}${m.why ? `\n\n${truncate(m.why, 200)}` : m.description ? `\n\n${truncate(m.description, 200)}` : ""}`;
   const { notify } = await import("../../kernel/asks/notify.ts");
   // A change in the numbers is not a first nudge about a new item (no grace period), and a notification
   // the host declines (the same thing just told) must not lose the timeline and conversation below.
   try {
-    notify(app, { title: `指标「${m.name}」有变化`, body, urgency: "later", plain: true, graceDone: true, ...(m.itemId ? { entity: "item" as const, entityId: m.itemId } : {}), link: m.itemId ? `#/work/${m.itemId}` : `#/insights?tab=${m.source === "omem" ? "omem" : "work"}&metric=${m.id}` });
+    notify(app, { userId, title: `指标「${m.name}」有变化`, body, urgency: "later", plain: true, graceDone: true, ...(m.itemId ? { entity: "item" as const, entityId: m.itemId } : {}), link: m.itemId ? `#/work/${m.itemId}` : `#/insights?tab=${m.source === "omem" ? "omem" : "work"}&metric=${m.id}` });
   } catch (e) {
-    console.warn(`[omem] 指标「${m.name}」的变化没有通知本人：${(e as Error).message}`);
+    console.warn(`[omem] 指标「${m.name}」的变化没有通知采集人：${(e as Error).message}`);
   }
   if (m.contextId) {
     const { getContext } = await import("../../loops/intake/listen.ts");
     const c = getContext(app, m.contextId);
-    if (c?.conversationId) {
+    if (c?.conversationId && c.userId === userId) {
       const { addMessage } = await import("../../kernel/agent/session/threads.ts");
       addMessage(app, c.conversationId, "user", `（指标变化）${body}`, null, { command: true, metric: m.id });
     }
@@ -655,9 +671,6 @@ export function metricLessons(app: App, opts: { spaces?: string[] | null; limit?
 
 // ------------------------------------------------------------------ taking the numbers
 
-/** Collection runs a day at most (all metrics together): a guard against a schedule gone wrong. */
-const COLLECT_PER_DAY = 40;
-
 function latestAttempt(m: Metric) {
   return m.lastAttemptAt && (!m.lastAt || m.lastAttemptAt > m.lastAt) ? m.lastAttemptAt : m.lastAt;
 }
@@ -744,7 +757,7 @@ async function collectScheduled(app: App, at: number) {
     if (batch) batch.push(m);
     else batches.set(key, [m]);
   }
-  const created = await queueAgentMetrics(app, agentMetrics, at);
+  const created = await queueAgentMetrics(app, agentMetrics, at, getMetric);
   for (const batch of batches.values()) {
     const current = batch.filter(m => sameBinding(app, m));
     if (current.length) await collectProvider(app, current, at);
@@ -752,49 +765,6 @@ async function collectScheduled(app: App, at: number) {
   return created;
 }
 
-async function queueAgentMetrics(app: App, agentMetrics: Metric[], at: number) {
-  if (!agentMetrics.length) return [];
-  const start = new Date(at);
-  start.setHours(0, 0, 0, 0);
-  const today = one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'agent' and json_extract(input, '$.metricCollect') is not null and created_at >= ?", start.toISOString())?.n ?? 0;
-  if (today >= COLLECT_PER_DAY) return [];
-  const created: string[] = [];
-  const bySpace = new Map<string, Metric[]>();
-  for (const m of agentMetrics) bySpace.set(m.spaceId, [...(bySpace.get(m.spaceId) ?? []), m]);
-  return import("../../kernel/agent/run/runs.ts").then(({ createRun, runsInLane }) => {
-    for (const [space, ms] of bySpace) {
-      const lane = `metric-collect:${space}`;
-      if (runsInLane(app, lane).length) continue;
-      const task = [
-        "# 按时取指标",
-        "",
-        "下面这些指标到了采集时间。按每个指标的查法（用对应的技能或命令）取到最新的值，用 `metric_record` 记下（带时间；分维度的每个维度一条，dims 写清）。只读查询，不改任何系统。",
-        "取不到的写清卡在哪（权限、登录、查法过时），本人需要处理的用 notify 说一次；查法明显过时的用 `metric_define` 改正它的 query。",
-        "标着“待确认”的是 AI 提议、本人还没定的指标：照样取数，让本人决定时有真实的数；不要为它们通知本人。",
-        "这一轮不用回答本人，取完调用 stay_quiet。",
-        "",
-        ...ms.map((m) => `- ${m.id}「${m.name}」${m.status === "proposed" ? "（待确认）" : ""}（${m.unit || "无单位"}）：来源 ${m.source || "（没写）"}；查法：${m.query}${m.lastAt ? `；上次 ${m.lastAt.slice(0, 16).replace("T", " ")}` : "；第一次取"}`),
-      ].join("\n");
-      const r = createRun(app, {
-        kind: "agent",
-        spaceId: space,
-        lane,
-        title: `取指标：${ms.map((m) => m.name).join("、").slice(0, 60)}`,
-        userId: OWNER,
-        input: {
-          spec: "assistant",
-          task,
-          metricCollect: ms.map((m) => m.id),
-          assistantScope: { spaces: [space, "personal"], userId: OWNER, denyTools: ["delegate_code", "review_branch", "continue_code_run", "settle_code_task", "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "run_agent", "upsert_item"], lark: { chats: [], draft: true } },
-        },
-      });
-      created.push(r.id);
-      // The round is on its way: recorded or not, the next one waits a full period, as after a provider's
-      // attempt. A metric the agent cannot read yet (no permission, a definition still missing) was asked for
-      // again on every tick until the day's cap.
-      const queued = new Date(at).toISOString();
-      for (const m of ms) run(app.db, "update metrics set settings=json_patch(settings,?), updated_at=? where id=?", JSON.stringify({ lastAttemptAt: queued }), queued, m.id);
-    }
-    return created;
-  });
+export function metricRunScope(app: App, job: Run) {
+  return collectionScope(app, job, getMetric);
 }

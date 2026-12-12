@@ -49,7 +49,7 @@ import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestSha
 import "../../context/work/work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
 import "../../context/items/work/lines.ts";
-import { reviewMemories, settleItems, heartbeat, dream, brief } from "./jobs/periodic.ts";
+import { reviewMemories, settleItems, heartbeat, dream, brief, checkScheduledTask } from "./jobs/periodic.ts";
 import "../../context/sources/quality/audit.ts";
 import "../../context/wiki/corrections.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
@@ -408,8 +408,9 @@ async function runAgentTask(ctx: RunContext) {
     ? [spaceId, ...spec.spaces].filter(id => !assistantScope.spaces || assistantScope.spaces.includes(id))
     : assistantScope?.spaces;
   const device = ctx.run.input.boardDevice as import("../../context/work/work-device.ts").BoardDevice | undefined;
+  const scheduledScope = await checkScheduledTask(ctx);
   const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") => {
-    let readScope = assistantScope?.readScope;
+    let readScope = scheduledScope ? scheduledScope() : assistantScope?.readScope;
     if (ctx.run.input.resumeFromCard) {
       const prior = resumeFromRun && cardRunAccount(ctx.app, resumeFromRun);
       const next = cardRunAccount(ctx.app, ctx.run.id);
