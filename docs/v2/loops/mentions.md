@@ -1,6 +1,6 @@
 # 有人找你：预筛、分诊、处理、回复
 
-代码：`src/mentions/mentions.ts`（预筛、调度、兜底、回复对方的检查）、`src/mentions/triage.ts`（分诊的材料和判断）、`src/mentions/channel.ts`（渠道接口）；飞书的实现在 `src/channels/lark-mentions.ts`（哪些消息算找本人、读消息和上下文、已读）和 `src/channels/mention-reply.ts`（在飞书上回复对方）、`src/channels/doubao-send.ts`（经豆包以本人身份发私聊）；`roles/mention-triage.md`（分诊标准）。设置：`mentions`（设置 → 代你回复 → 有人找你），回复方式按渠道放在 `mentions.reply.<渠道>`（现在只有 `mentions.reply.lark`）。
+代码：`src/loops/mentions/mentions.ts`（预筛、调度、兜底、回复对方的检查）、`src/loops/mentions/triage.ts`（分诊的材料和判断）、`src/loops/mentions/channel.ts`（渠道接口）；飞书的实现在 `src/adapters/channels/lark/messages/lark-mentions.ts`（哪些消息算找本人、读消息和上下文、已读）和 `src/loops/mentions/mention-reply.ts`（在飞书上回复对方）、`src/adapters/backends/doubao/doubao-send.ts`（经豆包以本人身份发私聊）；`src/loops/mentions/roles/mention-triage.md`（分诊标准）。设置：`mentions`（设置 → 代你回复 → 有人找你），回复方式按渠道放在 `mentions.reply.<渠道>`（现在只有 `mentions.reply.lark`）。
 
 ## 目标
 
@@ -20,7 +20,7 @@
 
 ## 渠道
 
-流程本身和渠道无关：去重与按话题合并、等待与每日上限、分诊（材料框架、决策模型调用、结果记录）、处理运行（主助手或档案、禁用的工具、失败与超时兜底、提醒）、和规则、事项、ingest 的衔接都在 `src/mentions/`。渠道通过 `MentionChannel`（`src/mentions/channel.ts`）提供它自己知道的：
+流程本身和渠道无关：去重与按话题合并、等待与每日上限、分诊（材料框架、决策模型调用、结果记录）、处理运行（主助手或档案、禁用的工具、失败与超时兜底、提醒）、和规则、事项、ingest 的衔接都在 `src/loops/mentions/`。渠道通过 `MentionChannel`（`src/loops/mentions/channel.ts`）提供它自己知道的：
 
 - 哪些消息算找本人（渠道自己挑好再交给 `queueMentions`）；
 - 读存下的消息和它们在材料里的行（引用）、消息所在的空间；
@@ -70,7 +70,7 @@
 | --- | --- | --- |
 | 会话 | 群名或“和某人的私聊”、是否话题、所在空间和相关空间 | 群的性质决定很多事（值班群、需求群、闲聊群） |
 | 发送人 | 名字；近 30 天发过几条、和本人有没有私聊、找过本人几次 | 常联系的人、反复找的人更可能要本人处理 |
-| 这个群和发消息的人 | 共用的“涉及的群和人”（`src/sources/run-context.ts`，docs/v2/context/source-findings.md 第三期）：群画像，发送人的人物卡那句话和共享画像；1200 字以内，不带线。处理和后续运行也带这一节（分诊材料里已有时不重复） | 知道群是干什么的、对方负责什么，判断是不是本人手上的事 |
+| 这个群和发消息的人 | 共用的“涉及的群和人”（`src/context/sources/run-context.ts`，docs/v2/context/source-findings.md 第三期）：群画像，发送人的人物卡那句话和共享画像；1200 字以内，不带线。处理和后续运行也带这一节（分诊材料里已有时不重复） | 知道群是干什么的、对方负责什么，判断是不是本人手上的事 |
 | 找本人的消息 | 每条最多 800 字，带被引用的那条 | 判断的主体 |
 | 前后的聊天 | 同话题（或同会话）前 15 条、后 5 条，共不超过 3000 字，标出本人和机器人 | 看是不是已经有人答了、在回应什么 |
 | 消息里的链接 | 已收进来的材料标题（不读正文），没收进来的只列链接 | 知道是哪份文档就够判断，不必读 |
@@ -82,14 +82,14 @@
 | 本人给这个会话设的规则 | 条件里点名这个会话（id 或群名）的规则，`rulesNaming` | 本人对这个会话的安排 |
 | 本人对这个会话里以往提醒的反应 | 该聊天材料近 30 天已标注提醒的六类计数，至少 5 条才提供（`notify-outcome.ts`） | 参照过去的反应判断是否值得打扰，不把没反应直接当不重要 |
 | 最近在这个会话里的处理 | 7 天内这个会话的处理结论（最多 3 条） | 接着之前的事、不重复提醒 |
-| 本人在这个会话里 | 近 14 天本人在这个群或私聊发了多少条、最近一次什么时候（一天内的带“N 分钟前”），这里最近几次 @ 助手问的是什么（`src/agents/owner-now.ts` 的 `ownerInChat`） | 本人一小时内在这里说过话：人就在这儿，通常自己几分钟内回，不选 handle；本人常在这里让助手做事、此刻不在的，同类问题更值得处理 |
+| 本人在这个会话里 | 近 14 天本人在这个群或私聊发了多少条、最近一次什么时候（一天内的带“N 分钟前”），这里最近几次 @ 助手问的是什么（`src/loops/chat/owner-now.ts` 的 `ownerInChat`） | 本人一小时内在这里说过话：人就在这儿，通常自己几分钟内回，不选 handle；本人常在这里让助手做事、此刻不在的，同类问题更值得处理 |
 | 本人此刻 | 正在开的会、今天开过的会、最近一小时说过话的会话（`ownerNow`） | 本人在场听到、看到的事不用再提醒 |
 | 本人近况 | personal 的 `state/work` 的摘要（`ownerContextParts`，docs/v2/context/work-state.md） | 这件事落在本人这几周的哪条线上、急不急 |
 | 现在 | 本人时区的时间、星期 | 半夜和工作日不同 |
 
 宿主只做数据准备：一次检索、几条 SQL，不替模型做多轮检索，也不写规则清单式的提示词。
 
-问题（`roles/mention-triage.md`，本人可在 Agent 页改）：三个选项和各自的判断标准，一段话。决策模型按情况判断以下三题：
+问题（`src/loops/mentions/roles/mention-triage.md`，本人可在 Agent 页改）：三个选项和各自的判断标准，一段话。决策模型按情况判断以下三题：
 
 1. 动作：`ignore` / `notify` / `handle`（拿不准选 handle）。
 2. 只在 handle 且有 Agent 档案时：交给谁（选项是“可以交给”里的每一项）。
@@ -105,7 +105,7 @@
 
 ## 先帮你回复
 
-设置 → 代你回复 → 有人找你 的“先帮你回复”（`mentions.firstLook`，默认关）打开后，分诊说 `handle` 时先排一次帮你回复（`src/mentions/first-look.ts`，快速通道的同一层，见 [first-look.md](first-look.md#有人找你)）：快模型读分诊整理的材料，答得了就直接提醒本人，回复只拟成草稿；要本人定的提醒本人；不用回的不提醒；答不了才交给下面的处理者，任务里带上它看到的。比处理者快、省，但答完的不记事项、不跟进问题。它占当天的一次处理（`perDay.handle`）。
+设置 → 代你回复 → 有人找你 的“先帮你回复”（`mentions.firstLook`，默认关）打开后，分诊说 `handle` 时先排一次帮你回复（`src/loops/mentions/first-look.ts`，快速通道的同一层，见 [first-look.md](first-look.md#有人找你)）：快模型读分诊整理的材料，答得了就直接提醒本人，回复只拟成草稿；要本人定的提醒本人；不用回的不提醒；答不了才交给下面的处理者，任务里带上它看到的。比处理者快、省，但答完的不记事项、不跟进问题。它占当天的一次处理（`perDay.handle`）。
 
 ## 处理
 
@@ -124,9 +124,9 @@
 
 给本人的每一条提醒都回答两件事：谁要本人做什么，本人现在点哪里。
 
-**发到哪**（`mentions.to`，默认 `ephemeral`）：群里的提醒用只有本人看得到的卡片发回那个群（`src/channels/lark-bot.ts mentionInGroup`，带按钮的走 `postEphemeralAsk`），本人或主机器人不在群里、飞书拒绝时改发和机器人的私聊；私聊来的、附了回复草稿的提醒照旧发私聊。只有本人看得到的卡片不能引用回复，接着聊用按钮或网页。`dm` 全部发私聊。本人用消息快捷操作交给助手的消息记为已接手（`markAddressed`），不再分诊。关注或持续跟进的“帮你回复”已经在群里答了或告诉了本人（处理记录 `watch` / `rule` 的 `replied`、`drafted`）的消息也不再分诊；持续跟进认领了这条消息、它的首轮还在跑时（`followLooking`：`situation_instances` + `rule_handled` + 同一会话车道上的 `first-look`），先等最多 5 分钟（等待类型 `follow`）。
+**发到哪**（`mentions.to`，默认 `ephemeral`）：群里的提醒用只有本人看得到的卡片发回那个群（`src/adapters/channels/lark/bot/lark-bot.ts mentionInGroup`，带按钮的走 `postEphemeralAsk`），本人或主机器人不在群里、飞书拒绝时改发和机器人的私聊；私聊来的、附了回复草稿的提醒照旧发私聊。只有本人看得到的卡片不能引用回复，接着聊用按钮或网页。`dm` 全部发私聊。本人用消息快捷操作交给助手的消息记为已接手（`markAddressed`），不再分诊。关注或持续跟进的“帮你回复”已经在群里答了或告诉了本人（处理记录 `watch` / `rule` 的 `replied`、`drafted`）的消息也不再分诊；持续跟进认领了这条消息、它的首轮还在跑时（`followLooking`：`situation_instances` + `rule_handled` + 同一会话车道上的 `first-look`），先等最多 5 分钟（等待类型 `follow`）。
 
-**标题由宿主拼**（`src/mentions/wording.ts mentionTitle`）：`<谁> 在「<群>」找你：<一句话要点>`，私聊是 `<谁> 私聊找你：…`，要本人拍板的是 `…找你，要你定：…`。要点来自结构化的字段：简短提醒用分诊的 `what`，处理用 `mention_result.point`，帮你回复用 `first_look_outcome.point`。不再截模型回答的第一行（草稿里的分隔线、半截引用会跑进标题）。要点里的 Markdown、引用和结尾标点由 `pointText` 去掉，超过 40 字截断；没有要点时标题就到“找你”为止。
+**标题由宿主拼**（`src/loops/mentions/wording.ts mentionTitle`）：`<谁> 在「<群>」找你：<一句话要点>`，私聊是 `<谁> 私聊找你：…`，要本人拍板的是 `…找你，要你定：…`。要点来自结构化的字段：简短提醒用分诊的 `what`，处理用 `mention_result.point`，帮你回复用 `first_look_outcome.point`。不再截模型回答的第一行（草稿里的分隔线、半截引用会跑进标题）。要点里的 Markdown、引用和结尾标点由 `pointText` 去掉，超过 40 字截断；没有要点时标题就到“找你”为止。
 
 **正文是处理者交的成稿**（`ownerText`）：宿主只去掉明显不是给本人看的东西，不改写内容。
 
@@ -137,9 +137,9 @@
 | 裸的事项 id | 换成事项标题（设了网页地址时带链接），查不到的删掉 |
 | 裸的运行 id | 换成“那次处理的记录”的链接，查不到的删掉 |
 
-`mention_result` 交的时候就拦：`point` 里带换行、链接或引用，`body` 里有裸的事项或运行 id，都退回让它改。写法在 `roles/_common.md` 的“有人找你：交给本人的提醒”：先结论，再用一小段连贯的话讲来龙去脉，引用贴在对应的话后面，不讲内部流程。
+`mention_result` 交的时候就拦：`point` 里带换行、链接或引用，`body` 里有裸的事项或运行 id，都退回让它改。写法在 `src/kernel/agent/roles/_common.md` 的“有人找你：交给本人的提醒”：先结论，再用一小段连贯的话讲来龙去脉，引用贴在对应的话后面，不讲内部流程。
 
-**卡片的三种样子**（`src/channels/mention-card.ts`、`mention-reply.ts`、`src/mentions/decide.ts`；`node scripts/card-preview.ts --only=mention,mention-draft,mention-decide` 能画出来，草稿卡点了不发、本人自己回了之后的样子是 `mention-dropped`、`mention-answered`）：
+**卡片的三种样子**（`src/loops/mentions/mention-card.ts`、`mention-reply.ts`、`src/loops/mentions/decide.ts`；`node scripts/card-preview.ts --only=mention,mention-draft,mention-decide` 能画出来，草稿卡点了不发、本人自己回了之后的样子是 `mention-dropped`、`mention-answered`）：
 
 | 情形 | 卡片 | 按钮 |
 | --- | --- | --- |
@@ -160,7 +160,7 @@
 
 ## 回完接着跟
 
-很多求助不是一问一答：要等值班同学处理、等对方补材料、等对方试一下。处理结束前用 `track_problem` 记下这件事现在的状态（`src/channels/listen-problems.ts`，表 `listen_problems`，挂在内置的“有人找你”关注上，一个群或话题一条）：
+很多求助不是一问一答：要等值班同学处理、等对方补材料、等对方试一下。处理结束前用 `track_problem` 记下这件事现在的状态（`src/loops/intake/listen-problems.ts`，表 `listen_problems`，挂在内置的“有人找你”关注上，一个群或话题一条）：
 
 - `open` 还在查；`waiting` 在等谁、等什么（`awaiting`）；`blocked` 要本人拍板；`closed` 有了有效结论（`conclusion`），或不用管了。没结的必须写 `done_when`（怎样算完），可选 `recheck_after`（10 分钟到 7 天）。
 - 这个群有新消息时（`routeWatchedMessages` 开头，采集和机器人两条路都经过这里），没结的问题排一条 `problem-follow` 运行，十分钟后看，每个问题同时只排一条；机器人自己发的、问题记下之前的消息不算。
@@ -176,7 +176,7 @@ listen-coach 整理经验时带上“跟过的问题”（跟了几轮、多久�
 
 ## 回复对方
 
-按渠道设，飞书是 `mentions.reply.lark`：`group`、`p2p` 各三档，默认 `off`。检查（这次是否已回、档位是否允许）在 `src/mentions/mentions.ts replyToAsker`，怎么发由渠道做（飞书 `src/channels/mention-reply.ts`）。
+按渠道设，飞书是 `mentions.reply.lark`：`group`、`p2p` 各三档，默认 `off`。检查（这次是否已回、档位是否允许）在 `src/loops/mentions/mentions.ts replyToAsker`，怎么发由渠道做（飞书 `src/loops/mentions/mention-reply.ts`）。
 
 - `off`：建议的回复写在给本人的提醒里。
 - `draft`：处理运行用 `reply_to_asker(text)` 拟回复，先记在运行上，不单独发卡片；处理结束时附在给本人的提醒下面，和提醒是同一张卡片（一个表单：可编辑的回复、不发原因的下拉、一句哪里不对；“发送”“不发”两个提交），本人点了之后提醒的正文保留，只有回复那一段变成结果，末尾一句“记下了：……”说这次选择之后起什么作用。处理最后调用 `stay_quiet` 时草稿作废，什么都不发；处理自己用 `notify` 提醒了本人时，草稿单独一张卡片。本人点发送才发，算本人亲自发起。旧卡片上的 `drop:<原因>` 按钮照旧有效。
@@ -187,7 +187,7 @@ listen-coach 整理经验时带上“跟过的问题”（跟了几轮、多久�
 
 ### 档位怎么升降
 
-和工具审批的三档是同一个思路（`src/mentions/reply-ladder.ts`）：往上只凭本人一句话，往下自动。群里和私聊各算各的。
+和工具审批的三档是同一个思路（`src/loops/mentions/reply-ladder.ts`）：往上只凭本人一句话，往下自动。群里和私聊各算各的。
 
 - **升**：草稿档下，本人把某一类会话的草稿连续照发了 `mentions.reply.promoteAfter` 次（默认 10，0 = 不问；按 `reply_samples` 里的处置倒着数，改过再发或没发的一条就断），宿主问一次：“以后这类回复在不用你拍板时直接发、发完告诉你，还是继续每次先给你看？”本人选“直接发”才把这一类改成 `auto`，写一条审计（`mention-reply.promote`）；选“继续先给我看”不变。问过之后 30 天内不再问。只有提问对象和回答人都是本人时才生效。
 - **降**：自动回复之后给本人的那条提醒，被本人回了负面表情，这一类立刻改回 `draft`，连续次数从头数，写审计（`mention-reply.demote`），并用不急的通知告诉本人改了什么、在哪里改回。这种情况不从提醒里学“以后不再提醒”：不满意的可能是那条回复，改回草稿以后，卡片上“不发”的原因按钮会说清是哪里不对。回复是本人自己点发送的，负面表情照旧只当作对提醒的反馈。
@@ -204,10 +204,10 @@ listen-coach 整理经验时带上“跟过的问题”（跟了几轮、多久�
 
 ### 经豆包发送
 
-有的企业不给 lark-cli 以本人身份发私聊消息的权限，`p2pVia = signed` 就发不出去。豆包 OpenAPI 的云端会话以本人身份运行，能发飞书私聊，所以 `signed` 多一种发送方式：`mentions.reply.lark.signedVia = doubao`（默认 `lark-cli`）。私聊指令 `/ai` 同样受这个权限限制，有同名设置 `lark.commands.signedVia`。代码在 `src/channels/doubao-send.ts`。
+有的企业不给 lark-cli 以本人身份发私聊消息的权限，`p2pVia = signed` 就发不出去。豆包 OpenAPI 的云端会话以本人身份运行，能发飞书私聊，所以 `signed` 多一种发送方式：`mentions.reply.lark.signedVia = doubao`（默认 `lark-cli`）。私聊指令 `/ai` 同样受这个权限限制，有同名设置 `lark.commands.signedVia`。代码在 `src/adapters/backends/doubao/doubao-send.ts`。
 
 - **只交给它定稿的东西**：豆包看不到 omem 的任何上下文。宿主把要发的全文（回复加 `/ai` 的署名，和 lark-cli 方式一样）和对方是谁（姓名、企业邮箱、user_id、私聊的 chat_id、lark-cli 下的 open_id，`lark_people` 里有多少给多少，`recipientOf`）写进提示，建一个新会话，让它只做一件事：原样发到和这个人的私聊，发完只回一行固定格式的结果。
-- **会话用完就删**：走普通的豆包后端（`runBackend`，一个只带 `DOUBAO_APP_ID` 的临时档案 `doubao-send`），一次性的会话无论成败都删除；删除失败记进 `session_cleanup`，由会话清理按退避重试（`src/agents/session-cleanup.ts`）。
+- **会话用完就删**：走普通的豆包后端（`runBackend`，一个只带 `DOUBAO_APP_ID` 的临时档案 `doubao-send`），一次性的会话无论成败都删除；删除失败记进 `session_cleanup`，由会话清理按退避重试（`src/kernel/agent/session/session-cleanup.ts`）。
 - **发完核对**：用 lark-cli 只读那个私聊里这次开始以后本人发的消息（不知道私聊时，读本人这段时间发出的单聊消息），去掉空白和 Markdown 标记后和定稿比。结果分四种：`verified`（私聊里有这条，算成功）；`unverified`（豆包说发了，但私聊读不了，算发出，提醒里写“未核对”）；`mismatch`（私聊里是别的内容，或豆包说发了却找不到）；`failed`（豆包说没发、回答里没有约定的结果行、出错、会话没建起来）。后两种不算成功。豆包的回答解析不出来时，只要私聊里确实有这条也按 `verified` 算（写明豆包的回答没对上格式）；回答原文截断保存在审计里供排查。
 - **闸门不变**：草稿档由本人在卡片上点发送才走这里；自动档仍要分诊认为不用本人拍板。Agent 仍只有 `reply_to_asker`，不能指定对象或渠道。只要已经交给了豆包（会话建起来了），这次处理就记为已回复，不会再发第二次，以免对方收到两遍。
 - **告诉本人**：草稿档点发送后卡片立刻变成“正在经豆包发送”（豆包加核对要几十秒，飞书卡片回调等不了），结果写回本人刚点的那张卡片（`updateLarkCard`）：发出并核对上是“已回复”，不另发消息；卡片改不了时才另发一条“已回复”。自动档成功并核对上时，结果写在处理运行给本人的提醒里（`where` 写明经豆包、已核对）。未核对、不一致或失败，两个档都另发一条提醒，第一句写要本人做什么（未核对：打开私聊看一眼；不一致：看实际发了什么；失败：不会再发，要回请自己回），再带原因和要发的全文；处理运行的提醒写“回复对方没有成功”。审计 `lark.mention-reply`（`/ai` 是 `lark.command-reply`）多记 `ok`、`outcome`、豆包的回报、豆包会话 id 和应用。
@@ -280,7 +280,7 @@ listen-coach 整理经验时带上“跟过的问题”（跟了几轮、多久�
 
 **处理期间规则才接手**：处理要跑几分钟，带等待的规则可能这时才触发。处理开始前、结束时各查一次（`ruleTook`），帮你回复交结果前也查：规则接手了就不提醒、不发草稿，处理记录写让给了哪条规则。已经替本人回复了对方的那次照常提醒（本人要知道回了什么）。
 
-**规则没做完，消息交回来**（`src/mentions/rule-return.ts`）：让给规则以后，规则那次运行要是失败或被取消，本人会既没有规则的结果也没有提醒。两处兜底，都不轮询：
+**规则没做完，消息交回来**（`src/loops/mentions/rule-return.ts`）：让给规则以后，规则那次运行要是失败或被取消，本人会既没有规则的结果也没有提醒。两处兜底，都不轮询：
 
 - **规则的运行以失败或取消结束**：每次运行结束本来就会发一个 `run` 事件，`attachRuleReturns` 听这个事件。结束的是规则的运行（等待或后续步骤的 `rule-fire`、脚本、规则的 Agent、规则的帮你回复）时，找出它对应的事件键（运行输入里的，或启动它的那次 `rule_firings`），再对上 6 小时内有人找你让给规则的消息（`handled_messages` 的 `yield:mention`），给它们排一次新的 `mention` 运行（`input.returned`，立即开始）。这次运行不再等规则、不再让给规则，其余照常：本人已读或已回就结束，否则分诊、处理、提醒。每条消息只交回一次（`returned:mention`）；同一次触发里还有别的运行在排队或在跑时先不交回。
 - **规则触发了但动作一个都没做成**（没跑起来）：`ruleClaim` 把这种触发标成 `failed`，有人找你不把它当认领，照常处理。
@@ -291,7 +291,7 @@ listen-coach 整理经验时带上“跟过的问题”（跟了几轮、多久�
 
 ## 学本人怎么回
 
-草稿档试用下来，多数草稿本人不发：啰嗦，或者没有能直接给对方的结论。原因是处理者不知道本人平时怎么回、哪些不回。宿主把这些事实记下来给它看，怎么写仍由它定（`src/mentions/reply-learn.ts`，表 `reply_samples`）。
+草稿档试用下来，多数草稿本人不发：啰嗦，或者没有能直接给对方的结论。原因是处理者不知道本人平时怎么回、哪些不回。宿主把这些事实记下来给它看，怎么写仍由它定（`src/loops/mentions/reply-learn.ts`，表 `reply_samples`）。
 
 **记什么**（每条进到这个流程的消息一个样本，本人已经看过、回过的也记）：
 
@@ -311,7 +311,7 @@ listen-coach 整理经验时带上“跟过的问题”（跟了几轮、多久�
 
 - 分诊材料多一行“本人以往回不回”：这个人、这个群近 60 天找过几次，本人自己回了几次、没回几次，草稿发了几次、没发几次（其中几次说不用回）。一向不回的，分诊更可能选 ignore 或 notify。
 - 处理运行的任务多一节“本人以往怎么回”：本人自己的回复通常多少字（有 5 条以上才给）；近 60 天草稿的去向和没发的原因；最多 10 个例子——同一个人的 3 个、同一个会话的 2 个，其余取本人改过或否掉的、本人自己回的、本人没回的。每个例子一行：谁问了什么 → 你拟的、本人怎么处置、本人自己怎么回。
-- 草稿档的说明改成：查到了能直接给对方的结论（答案、数据、明确的时间或决定）才拟回复，否则不拟，只在提醒里说清情况。怎么写在 `roles/_common.md` 的“有人找你：替本人拟的回复”（只给有 `reply_to_asker` 的运行）：短、像聊天；不带文件路径、提交号、工单和运行编号，对方要的就是它时除外；修不修、排期这类决定不替本人说；结论只是推测时不拟。这几条是对照线上被否掉的草稿和本人自己回的话定的：草稿长、像报告、编号多，有时替本人定了优先级；本人的回复短、口语，常反问、交给助手去做或说“先放着”。
+- 草稿档的说明改成：查到了能直接给对方的结论（答案、数据、明确的时间或决定）才拟回复，否则不拟，只在提醒里说清情况。怎么写在 `src/kernel/agent/roles/_common.md` 的“有人找你：替本人拟的回复”（只给有 `reply_to_asker` 的运行）：短、像聊天；不带文件路径、提交号、工单和运行编号，对方要的就是它时除外；修不修、排期这类决定不替本人说；结论只是推测时不拟。这几条是对照线上被否掉的草稿和本人自己回的话定的：草稿长、像报告、编号多，有时替本人定了优先级；本人的回复短、口语，常反问、交给助手去做或说“先放着”。
 - 长度：本人自己的回复有了中位数以后，`reply_to_asker` 收到远长于它的回复（超过 4 倍且超过 120 字）时拒一次，告诉它本人通常多少字、让它改短；原样再交一次就通过。只拦一次，不替它改。
 
 设置 → 代你回复 → 有人找你 显示近 60 天的统计（`GET /api/mentions` 的 `replies`）：多少条消息、拟了几条、照发 / 改后发 / 没发和原因、本人自己回了几条和通常的字数、没回几条。

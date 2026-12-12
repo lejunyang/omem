@@ -2,7 +2,7 @@
 
 换模型、改助手说明、加一个技能之前，想知道“在我自己的问题上会不会变好”。评测集把本人问过助手的问题固定成题，以后拿同一批题、在几个配置下并排重答，再比谁答得好。
 
-代码在 `src/evals/`（`tape.ts` 录像、`frozen.ts` 证据包、`cases.ts` 题、`run.ts` 评测、`retrieval.ts` 检索评测），重答沿用夜间复盘（[replay.md](replay.md)）的只读视图和重答任务。收题入口是已结束的问答运行（`runs.kind = 'ask'`），可以收整段会话，也能只收一轮。
+代码在 `src/loops/improve/evals/`（`tape.ts` 录像、`frozen.ts` 证据包、`cases.ts` 题、`run.ts` 评测、`retrieval.ts` 检索评测），重答沿用夜间复盘（[replay.md](replay.md)）的只读视图和重答任务。收题入口是已结束的问答运行（`runs.kind = 'ask'`），可以收整段会话，也能只收一轮。
 
 ## 一 一道题存什么
 
@@ -209,7 +209,7 @@ API 在每个配置里传 `pairing: { mode: "off" }` 或 `pairing: { mode: "scou
 - **接口**（都只给本人）：`GET/POST /api/evals/cases`、`GET /api/evals/cases/preview?runId=...`（可传 `scope`、`from`、`to`）、`GET/PATCH/DELETE /api/evals/cases/:id`、`GET /api/evals/cases/:id/frozen`、`GET/POST /api/evals/runs`、`GET /api/evals/runs/:id`、`GET /api/evals/runs/:id/compare?a=&b=`、`POST /api/evals/retrieval`、`GET /api/evals/status`、`GET /api/evals/options`。
 - **表**：`eval_cases`、`eval_runs`、`eval_results`（题 × 配置唯一）、`eval_pairs`（题 × 配置对唯一）。
 - **运行类型**：`eval`（一次评测，父运行）、`eval-arm`（一次重答）、`eval-judge`（一次评判）。
-- **页面**：`web/src/components/EvalSets.vue`（题、评测、对照、检索评测）和运行页的 `EvalCollectButton`。
+- **页面**：`web/src/modules/improve/components/EvalSets.vue`（题、评测、对照、检索评测）和运行页的 `EvalCollectButton`。
 
 ## 九 没做的
 

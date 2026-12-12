@@ -59,7 +59,7 @@ T2Retrieval 前 20 题，omem 纯全文检索取 top-10（190 次判断），问
 
 ## 复现
 
-日常使用不需要下面这些：`omem setup` → 注入标记会经 osdk 下载模型（`startlux-models/StartLux-Decision-v1-*-Q8_0-GGUF`，固定修订）、装 llama.cpp（`conda:llama.cpp`）和 uv，omem 需要时自己启动这两个进程，空闲 3 分钟后关掉（`src/sources/judge.ts`）。手动跑评测时：
+日常使用不需要下面这些：`omem setup` → 注入标记会经 osdk 下载模型（`startlux-models/StartLux-Decision-v1-*-Q8_0-GGUF`，固定修订）、装 llama.cpp（`conda:llama.cpp`）和 uv，omem 需要时自己启动这两个进程，空闲 3 分钟后关掉（`src/context/sources/judge.ts`）。手动跑评测时：
 
 ```bash
 hf download startlux-models/StartLux-Decision-v1-2B-Q8_0-GGUF --local-dir models/sl2

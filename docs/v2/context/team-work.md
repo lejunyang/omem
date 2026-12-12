@@ -11,8 +11,8 @@
 | **整理新材料、建事项** | 有 | 有。他个人空间的整理以他的身份跑，收尾和临期预查也是（`QUIET_MEMBER_KINDS`） |
 | **自动归成工作线** | 有，每晚 `work-state` 交 `propose_lines` | 没有。`propose_lines` 只认本人（`src/agents/tools.ts`） |
 | **例行推进**（每天看线、跟进群里的新内容、流程接手和核对、收尾） | 有 | 现状（第 1 期前）：要满足三个条件——打开“线的例行整理”、登录了自己的 AI 账号、这台机器能隔离。运行带 `ownAccountOnly`，不能用共享后端 |
-| **关注（观察群和事）** | 有 | 没有。接口在处理函数里写死只认本人（`src/channels/listen-http.ts`），admin 也是 403 |
-| **早上的“今天”卡** | 有 | 现状（第 1 期前）：只能在工作页里看，不发卡（`src/items/today.ts` 只给本人发） |
+| **关注（观察群和事）** | 有 | 没有。接口在处理函数里写死只认本人（`src/loops/intake/listen-http.ts`），admin 也是 403 |
+| **早上的“今天”卡** | 有 | 现状（第 1 期前）：只能在工作页里看，不发卡（`src/context/items/today.ts` 只给本人发） |
 | **流程回顾** | 有 | 现状（第 1 期前）：没有（`src/loops/flows/review.ts` 遇到非本人直接返回） |
 | **飞书推送** | 默认推 | 现状（第 1 期前）：`notify.itemPush.members` 默认不推，可按人打开。问题卡、审批卡不受这个开关影响，总会用机器人私聊 |
 
@@ -125,9 +125,9 @@
 | 期 | 内容 | 涉及 |
 | --- | --- | --- |
 | **1**（已实现 2026-12-06） | 第 1、2、4 节；修成员线关注的 `user_id`、看线上限改成按人、下一步通知统一受推送开关管 | `member-assist.ts`、`member-routine.ts`、`member-run-ai.ts`、`runner.ts`、`accounts.ts`、`listen.ts`、`listen-assist.ts`、`lines.ts`、`today.ts`、`loops/flows/review.ts`、`config.ts`、`MemberAssistSettings.vue`、账号页 |
-| **2**（已实现 2026-12-07） | 第 3 节：成员的观察（能力、建关注、他的身份运行、通知、只经机器人回复），同一个群上几个人的关注只分诊一次 | `listen-member.ts`（新）、`listen-triage.ts`（新）、`roles/listen-triage.md`（新）、`listen-http.ts`、`listen.ts`、`lark-watch.ts`、`capabilities.ts`、`tools.ts`、关注页（`web/src/views/Listens.vue` 新） |
-| **3a**（已实现 2026-12-07） | 第 6 节：`for_user` 放宽、文档只读一遍、按群合并的事项跟进 | `chat-copies.ts`、`doc-copies.ts`（新）、`items/read-for.ts`（新）、`jobs.ts`、`tools.ts`、`loops/flows/follow/index.ts`、`roles/ingest.md`、`roles/item-follow.md` |
-| **3b**（已实现 2026-12-07） | 第 5 节：跟进人表、共同的线、自动并入、按人分发、按人写“和你有关的” | `items/people.ts`（新）、`items/shared-lines.ts`（新）、`parent.ts`、`tree.ts`、`read-for.ts`、`member-work.ts`、`work-http.ts`、`lines.ts`、`today.ts`、`listen-assist.ts`、`notify.ts`、`tools.ts`、`jobs.ts`、`roles/ingest.md`、工作页 |
+| **2**（已实现 2026-12-07） | 第 3 节：成员的观察（能力、建关注、他的身份运行、通知、只经机器人回复），同一个群上几个人的关注只分诊一次 | `listen-member.ts`（新）、`listen-triage.ts`（新）、`src/loops/intake/roles/listen-triage.md`（新）、`listen-http.ts`、`listen.ts`、`lark-watch.ts`、`capabilities.ts`、`tools.ts`、关注页（`web/src/modules/intake/views/Listens.vue` 新） |
+| **3a**（已实现 2026-12-07） | 第 6 节：`for_user` 放宽、文档只读一遍、按群合并的事项跟进 | `chat-copies.ts`、`doc-copies.ts`（新）、`items/read-for.ts`（新）、`jobs.ts`、`tools.ts`、`loops/flows/follow/index.ts`、`src/context/sources/roles/ingest.md`、`src/loops/flows/roles/item-follow.md` |
+| **3b**（已实现 2026-12-07） | 第 5 节：跟进人表、共同的线、自动并入、按人分发、按人写“和你有关的” | `items/people.ts`（新）、`items/shared-lines.ts`（新）、`parent.ts`、`tree.ts`、`read-for.ts`、`member-work.ts`、`work-http.ts`、`lines.ts`、`today.ts`、`listen-assist.ts`、`notify.ts`、`tools.ts`、`jobs.ts`、`src/context/sources/roles/ingest.md`、工作页 |
 | **4**（已实现） | 流程的 `by: person`、`gate: person` | `loops/flows/definitions.ts`、`engine.ts`、`stage-card.ts`、`loops/flows/people.ts`（新）、`loops/flows/http.ts`、`auth/routes.ts`、`items/pending.ts`、流程相关网页 |
 
 第 1 期和第 4 期同时做；第 1 期合并后，第 2 期和 3a 同时做；3b 在 3a 之后。
@@ -165,7 +165,7 @@
 - **他的提示词**：角色说明里“本人”换成他的名字，节奏那一条改成“要改由他在关注页里改”（`set_chat_watch` 仍是本人的工具），预筛不带本人怎么用这个群，相关记忆按他的个人空间和关注所在空间取。
 - **他的工具**：成员平时没有 `lark_send`、`track_problem`；他自己关注的那一轮由宿主放这两个（`LarkAccess.ownWatch` + `callTool` 的例外，`OWN_WATCH_TOOLS`），`lark_send` 一律变成私聊给他的草稿卡，别的飞书工具照旧不给。
 - **“有人找你”对成员不做**：方案第 3 节说第二期用他的采集连接判断“有人 @ 他”，没做——分诊和处理里 @ 他的消息按“@了他”对待，但不生成“有人找你”那条流程（`lark-mentions.ts` 仍只看本人的关注）。
-- **联合分诊**：新增运行类型 `listen-triage`、角色 `roles/listen-triage.md`、交结果的工具 `listen_triage`，通道 `listen-triage:<群>`，一个群同时只排一轮、后来的消息并进去（窗口只提前不推后）。只给它每个关注的目的和说明加这一批消息，不给记忆、事项和经验。宿主兜底：@ 了某个关注的人、“每批都看”、分诊失败或没交结果，都照常处理；到了每天批次上限或成员现在不能跑的，不处理并记原因。没被选上的消息在它自己的会话里留一条“分诊跳过”（和预筛掉的一批同样的形式），选上的消息打 `triaged` 标记，处理那一轮不再预筛一遍。
+- **联合分诊**：新增运行类型 `listen-triage`、角色 `src/loops/intake/roles/listen-triage.md`、交结果的工具 `listen_triage`，通道 `listen-triage:<群>`，一个群同时只排一轮、后来的消息并进去（窗口只提前不推后）。只给它每个关注的目的和说明加这一批消息，不给记忆、事项和经验。宿主兜底：@ 了某个关注的人、“每批都看”、分诊失败或没交结果，都照常处理；到了每天批次上限或成员现在不能跑的，不处理并记原因。没被选上的消息在它自己的会话里留一条“分诊跳过”（和预筛掉的一批同样的形式），选上的消息打 `triaged` 标记，处理那一轮不再预筛一遍。
 - **谁跑分诊**：这些关注的主人里，团队空间的关注优先，其次本人，再按成员顺序（和读群副本同序）；都不能跑就不排，各个关注的消息留在会话里等下一批。
 - **快速通道（`listen-first-look`）**：仍只由领头的那个关注跑；它升级成一批时，把这些消息从排着的分诊里取出来（`pullFromTriage`），按它自己的那一批处理。
 - **成员采集进来的消息**：他的采集（`lark-member-capture.ts`）读到群里的新消息时，照本人采集的做法交给读这个群的关注，`handled_messages` 仍是一条消息只处理一次。
@@ -208,7 +208,7 @@
 
 和方案不一样的地方：
 
-- **共同的线要有人**：方案说共享空间里的线就是共同的线。现有规则是成员看不到别的成员的线（`test/member-lines.test.ts`），共享空间里一个人自己的线也不该被别人看到、挂东西，所以要至少有一个跟进人才算。
+- **共同的线要有人**：方案说共享空间里的线就是共同的线。现有规则是成员看不到别的成员的线（`test/context/items/lines/member-lines.test.ts`），共享空间里一个人自己的线也不该被别人看到、挂东西，所以要至少有一个跟进人才算。
 - **整理可以新建**：方案只说“没有才新建”，没说谁建、建成什么。现在是整理那一轮建一条暂定的线，主人是读材料的人；整理不用 `line_people`，各人的事项挂上去时自动成为跟进人。
 - **主人收到的变化**：不按关注点筛，但不含他自己事项上的（包括线本身），因为那些已经走他自己事项的通知。
 - **只登记的事项**：不在线下，不算进 `partial`，也不进线的现状；它的标题只给它的主人和本人看，别人只看到“某某也在跟”。

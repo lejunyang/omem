@@ -74,13 +74,13 @@
 
 详见 [first-look.md](first-look.md)。
 
-- `probe`（`name`）：当场跑预查库里的一个只读脚本（本人存的，`src/rules/probes.ts`），是一个 `probe` 运行。正则不匹配就跳过；失败或超时不挡后面的动作。
+- `probe`（`name`）：当场跑预查库里的一个只读脚本（本人存的，`src/loops/rules/probes/probes.ts`），是一个 `probe` 运行。正则不匹配就跳过；失败或超时不挡后面的动作。
 - `probe` 和 `script` 的输出交给后面的动作：Agent 动作的任务、`check` 的材料、`notify` 和 `forward` 的正文，截短后放在 ```` ```text ```` 代码块里。`script` 要批准时照旧排队，拿不到输出；`approval.by = none` 且后面用得到输出时当场执行。输出随 `delay` 带过去，`wait-message` 之后不带。
 - `agent` 动作的 `firstLook`（开关）、`probes`（预查名）、`firstTo`（`chat` / `dm` / `ephemeral`）：先跑预查，再由快模型帮你回复，答完了就不起这个 Agent，只有要接着查时才起，任务里带上预查输出和帮你回复的结论。第一条在群里只在 `reply` 为 `auto` / `silent` 时；每条规则每天先看 30 次，超过走原路径。
 
 ### 文档变化规则
 
-“《差旅报销制度》有人改了、在里面 @ 我时提醒我”：触发 `doc`，`trigger.docs` 写这篇的链接，条件 `change.mentionsOwner is true`，动作通知本人。实现在 `src/channels/lark-doc-events.ts`。
+“《差旅报销制度》有人改了、在里面 @ 我时提醒我”：触发 `doc`，`trigger.docs` 写这篇的链接，条件 `change.mentionsOwner is true`，动作通知本人。实现在 `src/adapters/channels/lark/docs/lark-doc-events.ts`。
 
 - **订阅**：机器人用自己的应用身份订阅一篇文档（`POST /open-apis/drive/v1/files/:token/subscribe?file_type=…`），知识库页面先换成它下面的文档（`wiki_nodes` 或读一次节点）。订阅结果存在 `lark_doc_subscriptions`。规则保存后的权限检查会订阅列出的文档，同时为 omem 没采集过的文档存一份当前的文字（`snapshot`），第一次改动就能说出改了什么。
 - **事件**：`drive.file.edit_v1`（编辑，只说谁改了）、`drive.file.bitable_record_changed_v1`（多维表格记录，带前后值）、`drive.file.bitable_field_changed_v1`（字段）、`drive.notice.comment_add_v1`（评论或回复，机器人被 @ 或被回复时收到，不用订阅）。机器人的应用要在“事件与回调”里订阅这几个，长连接接收。
@@ -110,7 +110,7 @@
 
 ### omem 里发生的事
 
-“评审结束、结论要改时告诉我”：触发 `omem`，`trigger.omemTypes` 写 `[review.done]`，条件 `omem.status equals changes-requested`，动作通知本人。实现在 `src/rules/omem-events.ts`：订阅进程里的事件总线（`app.events` 的 `run`、`ask`，以及各处发的 `omem` 事件），组装成 `RuleEvent`（`kind: "omem"`、`omem: {…}`）交给 `dispatchRuleEvent`。
+“评审结束、结论要改时告诉我”：触发 `omem`，`trigger.omemTypes` 写 `[review.done]`，条件 `omem.status equals changes-requested`，动作通知本人。实现在 `src/loops/rules/omem-events.ts`：订阅进程里的事件总线（`app.events` 的 `run`、`ask`，以及各处发的 `omem` 事件），组装成 `RuleEvent`（`kind: "omem"`、`omem: {…}`）交给 `dispatchRuleEvent`。
 
 | 子类型 | 什么时候 | 主要字段 |
 | --- | --- | --- |
@@ -146,7 +146,7 @@
 
 - `trigger.waitMinutes`：命中后等几分钟再动手（“10 分钟没人理再处理”）。等待是一个 `rule-fire` 运行（`not_before`），时间到了再做下面的检查。
 - `trigger.unless`：动手前跳过的情况。`owner-engaged`：本人在这个话题里说过话，或在群里触发前半小时以来说过话。`answered`：话题里触发之后有发送人以外的人（非机器人）说话；不在话题里时，有人回复了这条消息。跳过的记在触发记录里（不计命中次数）。
-- 讨论来自已存的消息（机器人实时收到的、本人采集的）加一次本人 lark-cli 的只读列表（话题全部，或群里前后半小时），`src/rules/context.ts`。
+- 讨论来自已存的消息（机器人实时收到的、本人采集的）加一次本人 lark-cli 的只读列表（话题全部，或群里前后半小时），`src/loops/rules/context.ts`。
 - 设了等待或跳过的规则，模型判断（`code+ai`、`ai`）也放到动手时做，并且带上这段讨论：本人已在讨论、对方只是 @ 本人时通常判为不处理。
 
 ### 有人直接 @ 机器人时规则让开
@@ -183,7 +183,7 @@
 
 要确认“这真是某个工单的群”、查工单状态，写成值班技能（里面用内部命令行），挂在处理这类群的 Agent 档案上，再加一个“交给 Agent”动作让它去查。内部系统只出现在技能里，不进 omem 的代码和配置（AGENTS.md）。
 - `watch`：开始监听这个群，后续消息交给某个 Agent（同 `/watch`：全部 / @ / 关键词，回复方式同上）；现在建的是这个群的「关注」。
-- `context`：交给关注。触发的事件进那个关注的会话，由它带着说明、案例和经验处理，不另起一个没有记忆的运行；文档、对象、omem 事件触发的规则也能用。“交给 Agent 且只看某几个群”的规则在规则页可以一键转成关注（`src/rules/to-listen.ts`）：关注覆盖了规则做的全部事时规则停用，否则规则的动作改成交给关注。
+- `context`：交给关注。触发的事件进那个关注的会话，由它带着说明、案例和经验处理，不另起一个没有记忆的运行；文档、对象、omem 事件触发的规则也能用。“交给 Agent 且只看某几个群”的规则在规则页可以一键转成关注（`src/loops/rules/listen/to-listen.ts`）：关注覆盖了规则做的全部事时规则停用，否则规则的动作改成交给关注。
 - `invite-bot`：以本人身份把 omem 自己的机器人加进这个群（lark-cli `im chat.members create`，只加 omem 的 app_id，不发消息、不加别的成员）。只在本人配置的规则里发生。
 - `wait-message`：等另一个会话的新消息（`chatId`、`minutes` 1–30、`contains` / `matches`、`onTimeout: notify | none`），只用于新消息触发。执行到它时排一个 `rule-fire` 运行（输入带 `wait`、`since` = 触发时间、后面的动作），`rules/fast.ts` 的 `waitThenAct` 每 10 秒用本人身份 `+chat-messages-list` 读那个会话，触发之后第一条非本人、符合条件的消息作为事件的 `awaited`，接着做后面的动作；到时没有就按 `onTimeout` 通知本人或不做。
 - `forward`：把触发的消息（带来源会话、发送人、时间和本人的附言 `note`）用机器人发到 `to` 指定的会话，只用于“新消息”触发。`to.kind=group`：先查群里的机器人（`chatBots`），没有 omem 的机器人就以本人身份拉进去（同 `invite-bot`）。`to.kind=p2p`（某人和本人的私聊，机器人不能在里面发言）：第一次转发时以本人身份建一个本人、对方和机器人的群（lark-cli `im +chat-create --as user`，同私聊指令 `/ai拉群`；对方取这个私聊里采集到的最近一条非本人、非机器人消息的发送人），群 id 记在 kv `rule_forward_group:<私聊 id>`，之后都发到这个群。同一条消息重复触发只发一次（发送的 uuid 由规则、消息和目标算出）。来源可以是群，也可以是任何私聊——机器人私聊本人的消息同样会被采集并触发规则（`chat.kind=p2p`、`sender.kind=bot`），延迟是一次采集的间隔。前面有 `wait-message` 时转发的是等到的那条（`awaited`）。`to.kind=origin`：回到触发的会话，群里以机器人回复在触发消息下（没有机器人先以本人身份拉进去），私聊则对触发消息的发送人建群（同上，按那个私聊记住）；只能用在 `wait-message` 之后。目标由本人指定：规则页，或本人在对话里亲自要求的那一轮（`save_rule` 只在 `ownerAskedThisTurn` 时允许新加或改动目标，“这个群”写 `chatId: "current"`，换成本会话的飞书群；别的轮次被拒绝，不动目标的修改照常）。
@@ -192,7 +192,7 @@
 
 ### 会议规则：本人入会时拉机器人进会
 
-“我加入标题带‘评审’、三个人以上的会议时，问我要不要把机器人拉进去，记录会议，有人问到我时提醒我”：触发 `meeting`，条件 `meeting.title contains 评审` 且 `meeting.participantCount gte 3`，动作 `meeting-bot`。实现在 `src/channels/lark-meetings.ts`。
+“我加入标题带‘评审’、三个人以上的会议时，问我要不要把机器人拉进去，记录会议，有人问到我时提醒我”：触发 `meeting`，条件 `meeting.title contains 评审` 且 `meeting.participantCount gte 3`，动作 `meeting-bot`。实现在 `src/adapters/channels/lark/lark-meetings.ts`。
 
 - **知道本人入会**：本人的 lark-cli（用户身份，只读）常驻 `event consume vc.meeting.participant_meeting_joined_v1`，另一个进程收 `…_ended_v1`；只在有启用的会议规则时运行，停时关掉 stdin 让 lark-cli 自己退订。收不到事件（没订阅、没权限、进程起不来）时每分钟查一次 `vc +meeting-list-active` 代替。每场会议记一行 `lark_meetings`，交给规则一次；没有规则命中时，入会后十分钟内参会人变了再交一次（每条规则每场会议仍只触发一次，`rule_handled` 的键是 `meeting:<id>`）。参会人来自本人身份读到的会中事件（加入减离开）。不写条件的会议规则表示每场会议。
 - **拉机器人**：`bots` 是 `main` 或 `lark.bots` 的 id，每个机器人用自己的应用身份调 `POST /open-apis/vc/v1/bots/join`（`join_type: 1`，9 位会议号）。`confirm`（默认开）先由主机器人给本人发卡片（`card_interactions.purpose = meeting-join`），点“拉进去”才入会。机器人入会所有参会人都能看到；不拉机器人（`bots` 为空）只以本人身份读会中事件做记录，别人看不到，不用问。入会失败（会议没打开“允许智能体加入”、密码、等候室、缺权限）通知本人原因。没有任何以本人身份写飞书的操作。
@@ -204,7 +204,7 @@
 - **会里能拿到什么**：结构化事件，没有音视频——参会人加入 / 离开、实时转写（`sentence_id` 会被修订，按最新文本覆盖原位置）、会中聊天（表情是 `message_type = 3`）、共享文档开始 / 结束（带文档链接）。机器人在会中时用它的身份读 `GET /open-apis/vc/v1/bots/events`（按 `page_token` 增量），否则以本人身份读 `vc +meeting-events`。每 20 秒读一次，写进 `lark_meeting_lines`。
 - **记录**（`record`，默认开）：整场会议是一份 `kind=meeting` 的材料（`lark:meeting:<id>`），边开边更新，会议结束后交给整理；之后每 10 分钟查一次 `vc +detail` 拿妙记，把妙记（总结、待办、章节、逐字稿）补进同一份材料，并记为已读，每小时的妙记采集不再另存一份。`importShared` 把会上共享的飞书文档导入同一空间。
 - **旁听**（`spec`）：每 3 分钟（新内容超过 40 行时提前）把新的记录交给这个档案一次，同一会议串行、接着上一轮的会话（`lane = meeting:<id>`）。它不复述、不总结，只有有人点本人的名、要本人表态，或出现和本人有关的决定、待办、风险时用 `notify` 告诉本人，其余调用 `stay_quiet`（运行输入带 `meeting`，结果不投递）。旁听只对本人说，不在会里发言。会议结束（或本人离会）后再跑一次，给本人一份简短纪要（结论、待办、未决问题、风险），经通知送达；纪要末尾说机器人在会上回答了几次、哪些没回答。
-- **在会里回答和主动查**（`src/channels/meeting-answers.ts`）：
+- **在会里回答和主动查**（`src/loops/intake/meeting-answers.ts`）：
   - **叫它**（`answer`）：会中聊天里写到某个在会机器人的名字或规则里的其他叫法（`answerNames`，如“助理”）的话，当作向机器人的提问；`answerSpoken` 打开时，转写里叫到它的句子也算（转写会被修订，第一次看到后等 15 秒，用那时的文本）。只有提问，机器人不会因为会上的讨论自己开口。
   - **是不是在问它**：设置 → 后端与模型 → 决策 里打开了“访客提问把关”且决策模型可用时，先由决策模型在“回答 / 不理（只是提到它）/ 拒绝（要它做事、打听私事）”里选，不是回答的不起运行；没有决策模型时直接交给回答的 Agent，它不认为在问自己时调用 `stay_quiet`。
   - **谁来查**（`answerBy`）：默认 `assistant`，主助手按本人的权限查：所有本人能读的空间、代码、事项、记忆和本人挂的技能（查数据、查日志的技能也在里面），运行沿用规则运行对主助手的禁用项（不交办、不改代码和规则），没有发消息的工具，`lane = meeting-answer:<id>`；任务里给提问和最近 30 行记录，要求最后只写答案本身、两三句、200 字以内、说出依据，不写本人的私事和个人记忆。`guest` 按访客提问处理（`askAsGuest`，`kind = guest`）：门卫判断后由 `guest` 角色只读会议所在的空间（个人空间除外）和本人对访客开放的空间。宿主收到答案后截到 200 字以内（尽量在句末断开），再按下面的控制项发出。
@@ -221,7 +221,7 @@
 
 ### 权限检查
 
-会议规则保存后（规则页的“飞书权限”和 `save_rule` 的结果里）立即检查，`src/rules/permissions.ts`：
+会议规则保存后（规则页的“飞书权限”和 `save_rule` 的结果里）立即检查，`src/loops/rules/permissions.ts`：
 
 - lark-cli：有没有配置应用、有没有以本人身份登录；应用有没有开通用户身份的 `vc:meeting.meetingevent:read`（没开给开发者后台申请链接，`token_type=user`）；开了但登录没授权时发起只要这一项的授权，给本人确认链接（`requestUserScopes`）。入会事件要在 lark-cli 的应用里订阅（给“事件与回调”页面链接）；事件流起来后显示“正在接收”，起不来时显示 lark-cli 的报错。
 - 每个要拉的机器人：用它的 App Secret 换租户令牌读已开通的权限，缺 `vc:meeting.bot.join:write`、`vc:meeting.meetingevent:read`（回答提问还要 `vc:meeting.message:write`）就给这个应用的申请链接。
@@ -229,7 +229,7 @@
 
 ### 临时规则：Agent 设给自己的唤醒
 
-本人的规则之外，Agent 可以为自己手上的事设临时的等待（`src/agents/wakes.ts`）：
+本人的规则之外，Agent 可以为自己手上的事设临时的等待（`src/loops/supervise/wakes.ts`）：
 
 - `wake(note, after)`：过一段时间（1 分钟到 7 天）唤醒。是一条 `kind=wake`、带 `not_before` 的排队运行，不是规则。
 - `wake(note, on_message: {chat_id, contains / from / mentions_owner})`：某个群里出现符合条件的新消息时唤醒。是一条 `temporary` 不为空的规则：条件由工具按参数生成（群 id 加上给的条件，默认排除机器人），唯一的动作是 `wake`，默认触发一次就删除，到期（默认 24 小时，最长 7 天）由巡检删除。只有本人的助理和 Agent 能设；`save_rule` 和规则页不能建 `wake` 动作。
@@ -283,7 +283,7 @@
 - `lark_chat_history` 和文档工具显式指定 `identity: "bot"` 时走机器人。消息、卡片、表情和文件仍由机器人发。个人身份发消息、邮件、日程邀请以及 `lark_write` 的高风险命令禁止执行。拉人进群或改本人的飞书采集设置前，先 `act_as(null)`。
 
 - 谁能列：只有本人（规则页，或本人自己的运行里 `save_rule`）。成员的 Agent 改规则不能加人；本人不用列。
-- 征得同意（`src/rules/run-as.ts`，表 `rule_run_as`）：保存后宿主问新列的人。先查他有没有可用的 omem 账号、有没有“提问”能力（用助手 / 机器人）、有没有关联飞书账号，缺一样就记“用不了”并写原因。能问的发一张问答卡片（`asks`，handler `rule-run-as`）：规则的结果会话是本人的飞书群时发在那个群里并 @ 他，不然由主机器人私聊他。只有他本人能答。同意、不同意、撤回都通知本人并写 `audit_events`（`rule.run-as.grant / decline / revoke`）。没同意或撤回的不再自动问，本人在规则页点“再问一次”；从列表里去掉的人记录删掉、没答的卡片收回；规则删除时同样。
+- 征得同意（`src/loops/rules/run-as.ts`，表 `rule_run_as`）：保存后宿主问新列的人。先查他有没有可用的 omem 账号、有没有“提问”能力（用助手 / 机器人）、有没有关联飞书账号，缺一样就记“用不了”并写原因。能问的发一张问答卡片（`asks`，handler `rule-run-as`）：规则的结果会话是本人的飞书群时发在那个群里并 @ 他，不然由主机器人私聊他。只有他本人能答。同意、不同意、撤回都通知本人并写 `audit_events`（`rule.run-as.grant / decline / revoke`）。没同意或撤回的不再自动问，本人在规则页点“再问一次”；从列表里去掉的人记录删掉、没答的卡片收回；规则删除时同样。
 - 成员在自己的“账号”页“规则用你的身份”里看到问过他的规则，可以同意、拒绝或撤回；撤回后正在跑的命令也停下（每条命令执行前和执行中都重查）。
 - 运行说明里写明这次可用的人和跳过的人（没同意、撤回、用不了）；`act_as` 换不过去时说明原因，Agent 跳过他继续。换到谁只记在进程内存里，omem 重启后接着跑的运行从本人开始。
 - **任何同意过的成员**（`runAsAnyone`，只有本人能打开）：不用逐个列名，也不预先问人。运行第一次 `act_as` 某位成员时（`user` 可以是 id、他的飞书 open_id 或只有一人用的名字），宿主私聊发同意卡片，这次跳过他；同意后下次就能换成他。问过的人留在规则页的名单里，状态和“再问一次”同列名的人。适合“协作群里卡片点了谁就以谁的身份处理”这类事先不知道是谁的规则。
@@ -292,7 +292,7 @@
 
 ## 实现
 
-`src/rules/`：`types.ts`（结构与校验）、`conditions.ts`（求值与中文描述）、`store.ts`（表与去重）、`engine.ts`（事件分发、判断、试运行）、`actions.ts`、`compile.ts`（模型生成条件、模型判断）。事件来源：`lark-bot.ts`（机器人所在群的实时消息）、`lark-personal.ts`（本人采集的所有会话，含第一次读到的群）、`lark-meetings.ts`（本人入会）、`lark-doc-events.ts`（文档变化）、`src/loops/flows/plugins/objects.ts`（事项上挂的平台对象变了状态）、定时任务 `rule:<id>`。权限检查在 `permissions.ts`。
+`src/loops/rules/`：`types.ts`（结构与校验）、`conditions.ts`（求值与中文描述）、`store.ts`（表与去重）、`engine.ts`（事件分发、判断、试运行）、`actions.ts`、`compile.ts`（模型生成条件、模型判断）。事件来源：`lark-bot.ts`（机器人所在群的实时消息）、`lark-personal.ts`（本人采集的所有会话，含第一次读到的群）、`lark-meetings.ts`（本人入会）、`lark-doc-events.ts`（文档变化）、`src/loops/flows/plugins/objects.ts`（事项上挂的平台对象变了状态）、定时任务 `rule:<id>`。权限检查在 `permissions.ts`。
 
 ## 所属空间与主助手
 

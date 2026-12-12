@@ -5,7 +5,7 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 
 # omem 网页实现
 
-1. 界面设计、流程和对话里的 Pair 已移到 `web/src/modules/` 下的 `uidesign/`、`flows/`、`chat/`。模块里的页面放 `views/`，专用组件放 `components/`，前端库放 `lib/`。其余页面仍在 `web/src/views`，公共组件在 `web/src/components`。新增颜色先加到 `web/src/styles.css` 的 token（同时给深色值），不要在组件里写死色值。
+1. 在 `web/src/modules/<模块>/` 里，页面放 `views/`，模块专用组件放 `components/`，前端库放 `lib/`。跨模块的组件放 `web/src/ui/`，共用逻辑放 `web/src/lib/`。新增颜色先加到 `web/src/styles.css` 的 token（同时给深色值），不要在组件里写死色值。
 2. 用 `<script setup lang="ts">`，数据走 `web/src/api.ts`，全局状态在 `web/src/store.ts`。实时更新订阅 `onServerEvent`。
 3. 正文用 `Markdown.vue` 渲染（marked + DOMPurify + highlight.js + 懒加载 mermaid）。`src:` / `mem:` / `msg:` 链接和 `path:行号` 会变成引用，点击后由 `CitationDrawer` 逐层展示；`[[slug]]` 是 Wiki 链接。
    文档引用高亮按完整 Markdown 块切分（`lib/cited-document.ts`），不能直接从引用行切开表格、列表、引用块或代码围栏；引用位于块内时高亮整个块，原文行号模式仍定位精确行。
@@ -13,7 +13,7 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 5. 表单控件用 `components/UiSelect`（下拉）、`UiCheckbox`（勾选 / switch）、`UiSegmented`（少量互斥选项）、`UiDateTime`（日期时间），确认和输入用 `lib/dialog` 的 `confirmDialog` / `promptDialog`；不用原生 select、checkbox、datetime-local、confirm、prompt。弹层用 Teleport 到 body，自带键盘操作和 Esc。放在标签、胶囊或一句话里的选择（成员的空间角色）用 `UiSelect` 的 `variant="inline"`：没有边框，只有文字和小箭头，和胶囊同高；不要把带边框的下拉塞进 20px 高的 `.badge`。
    空间等可多选的范围也用 `UiSelect`，传 `multiple` 与数组；选项显示名称，ID 放 hint，保存仍用 ID。选中后保持展开，再点取消，Esc 关闭；说明清空后的范围，不让人手写逗号分隔的 ID。
    文本输入继续使用原生 input / textarea 和 Vue v-model；入口统一 `.use(compositionGuard)`（`lib/composition.ts`），插件 iframe 的独立 Vue 入口也要接入。组合输入期间的键盘事件在捕获阶段隔离，不触发回车发送、弹窗确认、选项导航或全局快捷键；只取消同次确认回车引起的表单提交，不取消输入法按键的默认行为。用 `node scripts/check-composition.ts` 回归。
-6. 大列表和长文本（材料列表、长材料、聊天、运行、记忆）用 `components/VirtualList`（动态行高，跟随最近的滚动容器，`scrollToIndex` 定位）；加载中用 `components/Skeleton`，和“没有数据”的空状态分开。聊天类材料用 `components/ChatView`（解析见 `lib/chat.ts`）。
+6. 大列表和长文本（材料列表、长材料、聊天、运行、记忆）用 `components/VirtualList`（动态行高，跟随最近的滚动容器，`scrollToIndex` 定位）；加载中用 `components/Skeleton`，和“没有数据”的空状态分开。聊天类材料用 `components/ChatView`（解析见 `modules/sources/lib/chat.ts`）。
 7. 浏览器直接加载的 `/api/...` 地址（`<img>`、下载链接）要经 `api.ts` 的 `authUrl` 带上令牌，否则从其他设备打开时加载不出来；普通请求走 `get` / `post`，401 时会提示填写令牌。
 8. 所有可点击元素可键盘操作；弹层 Esc 关闭并归还焦点；不依赖 hover 才能看到关键操作。≤860px 侧栏折叠，≤760px 单列。
 9. 改完运行 `pnpm run typecheck`，再 `pnpm run build && node scripts/doc-screens.ts --serve` 起演示数据，用 `ROUTES=<改到的页面,逗号分隔> node scripts/screens.ts <它打印的地址> <dir>` 截 1440 和 390 宽度并检查溢出：脚本找出超出视口的元素、伸出自己框的文字或子块（框是 `overflow-x: visible`）、被 `overflow: hidden` 裁掉又不是省略号的文字，逐条打印选择器路径和像素，有就退出码非零（`OVERFLOW_REPORT_ONLY=1` 或 `--report-only` 只报告）。横向滚动的容器（写明 `overflow-x: auto | scroll` 的、`pre`、表格外框）里面不算；确实要伸出的给元素加 `data-overflow-ok`。页面本身裁掉了两侧，所以“整页没有横向滚动条”不等于没有溢出，以脚本为准，再看一遍截图。`doc-screens.ts` 截图时也跑同一个检查并打印结果。
@@ -26,17 +26,17 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 
 列表列顶上的筛选最多两行：一行搜索，一行最常用的那一组（运行页是状态）；其余（范围、类型、触发人、开关）收进“筛选”展开，按钮上用小数字写改过几项（运行页 `Runs.vue` 的做法）。列表行的第二行只写短的元信息，长的后端、模型名只写最短的那一段，全名放悬停。
 
-Agent 写的文字里的长串（运行 id、事项 id、提交号、分支和接口路径）不原样露出：先过 `lib/work.ts` 的 `readableIds`——服务端在 `refTargets` 里认出的事项和运行换成“事项：标题 / 运行：标题”的链接，材料 id 变成引用，其余写成行内代码（等宽小号，样式上给 `code` 加 `overflow-wrap: anywhere; word-break: break-all`），再交给 `RichText` 或 `Markdown`。引用列表用 `refLabel` 的“材料 1 / 消息 2”，不拿 `src:` 原文当链接文字。列表行的悬停底色要超出文字时用 `box-shadow` 向两侧延伸，不用负外边距（会把列撑宽、出现横向溢出）。工作线和工作项的页面（`GET /api/work/:id`）自己带一份页面级的 `refTargets`：服务端扫过目标、现状、每周一句、下一步和变化的文字，把里面本人的事项和运行 id 配上标题（`src/items/changes.ts` 的 `textTargets`），页面把它和各条变化自带的合在一起传给 `readableIds`；别的页面要显示这类文字时照这个做，不在前端另查。
+Agent 写的文字里的长串（运行 id、事项 id、提交号、分支和接口路径）不原样露出：先过 `modules/work/lib/work.ts` 的 `readableIds`——服务端在 `refTargets` 里认出的事项和运行换成“事项：标题 / 运行：标题”的链接，材料 id 变成引用，其余写成行内代码（等宽小号，样式上给 `code` 加 `overflow-wrap: anywhere; word-break: break-all`），再交给 `RichText` 或 `Markdown`。引用列表用 `refLabel` 的“材料 1 / 消息 2”，不拿 `src:` 原文当链接文字。列表行的悬停底色要超出文字时用 `box-shadow` 向两侧延伸，不用负外边距（会把列撑宽、出现横向溢出）。工作线和工作项的页面（`GET /api/work/:id`）自己带一份页面级的 `refTargets`：服务端扫过目标、现状、每周一句、下一步和变化的文字，把里面本人的事项和运行 id 配上标题（`src/context/items/changes/changes.ts` 的 `textTargets`），页面把它和各条变化自带的合在一起传给 `readableIds`；别的页面要显示这类文字时照这个做，不在前端另查。
 
 列表加详情的页面（任务规则、流程定义）用同一个骨架：左边 300px 的列表列，顶部是标签和 ＋，条目是名字、两行以内的说明和一行灰色的概况；右边是选中的那一项，没选中时是居中的说明和一个能执行的动作。窄屏列表在上（最高 36vh），详情在下。不要把列表做成一张张带边框的卡片再把编辑器接在下面。
 
 一串有先后的阶段（事项的流程，`modules/flows/components/ItemFlow`）用阶段条：按顺序排一排细条，只用四种颜色——完成 `--ok`、进行中 `--accent`、等本人或卡住 `--warn`、未到 `--line-strong`，跳过和待复核用文字说。细条下面是阶段名和一行小字（用时、等了多久），窄屏换行，不横向滚动。要本人动手的那一段单独一块（`--warn-soft` 底）写明要做什么并带按钮，不放进阶段条里；点阶段只切换下面的说明和依据。不给每个阶段画带边框的格子。
 
-一串按时间发生的事（工作线的关键变化，`components/WorkTimeline`）用点线：从左往右旧到新，一条细线连着空心的点，点的颜色说是什么变化（风险和改期 `--warn`、定下的范围和决定 `--accent`、结果和解除 `--ok`、其余 `--muted`），最新的一个实心；点上方一行小字写日期（今天 / 昨天 / 11 月 9 日，`lib/work.ts` 的 `dayLabel`）和种类，下面最多三行写这件事。还没发生的（下一步）接在后面，点和线都是虚线、字是灰的。放不下时在卡片里横向滚动（窄屏也是，页面本身不横向溢出）、打开时停在最新一端、还有内容的那边渐隐。每个点是按钮，点开在右侧的详情（`components/WorkSheet`：原因、风险、下一步、来源，Esc 先关引用再关它）。和阶段条分开用：阶段条是有先后的固定几段，点线是陆续发生的事。
+一串按时间发生的事（工作线的关键变化，`components/WorkTimeline`）用点线：从左往右旧到新，一条细线连着空心的点，点的颜色说是什么变化（风险和改期 `--warn`、定下的范围和决定 `--accent`、结果和解除 `--ok`、其余 `--muted`），最新的一个实心；点上方一行小字写日期（今天 / 昨天 / 11 月 9 日，`modules/work/lib/work.ts` 的 `dayLabel`）和种类，下面最多三行写这件事。还没发生的（下一步）接在后面，点和线都是虚线、字是灰的。放不下时在卡片里横向滚动（窄屏也是，页面本身不横向溢出）、打开时停在最新一端、还有内容的那边渐隐。每个点是按钮，点开在右侧的详情（`components/WorkSheet`：原因、风险、下一步、来源，Esc 先关引用再关它）。和阶段条分开用：阶段条是有先后的固定几段，点线是陆续发生的事。
 
 几周的近况（“最近忙这些”）分四栏：本周 · 至今 N 天、上周、2 周前、3 周前，每栏一个日历小图标加粗的标题和几行字，栏之间用虚线竖线隔开，没有内容的栏写“暂无进展”并变灰；窄屏两栏一行。人的列表一行一个：首字圆头像（底色取分类色，同名同色）、名字、行尾一个灰底胶囊写这个人做什么。群的列表行尾放 `Sparkline` 画最近 14 天每天的消息数，列表下一行小字说明它是什么。要本人处理的总数用暖色胶囊（`--warn-soft` 底、`--warn` 字）写“共 N 条需要你确认”，放在页面顶上，点它跳到列这些事的地方。围绕一个对象提问的侧栏（`components/LineAsk`）在宽屏是页面右侧可收起的一列，窄屏是全屏抽屉，带两三个现成的问题。
 
-一条线的三段（进行中 / 观察中 / 已结束）：卡片头部的状态点，观察中用 `--accent` 的空心点写“观察中 · 到 12/05”（`lib/work.ts` 的 `shortDay`）。工作页上观察中的线不用大卡片，放在进行中的下面一组小卡（左边一道 `--accent` 竖线，标题、观察到哪天、现状两行、还挡着它的东西写成小胶囊：越过门槛的指标和没结的问题用 `--warn-soft`，其余灰底，没有就一句灰字“没有新问题”）；已结束的再往下，默认收起，点开是搜索框和按月分组的单行列表（勾或叉、名字、小结第一句或结束原因、行尾灰字“结束 · 哪天”），“查看更多”往前翻。线的页面在标题下面放一条说明带：观察中 `--accent-soft` 底，写到哪天和“没有新问题会自动结束”，带“现在结束 / 回到进行中”；已结束 `--sunken` 底，写哪天、为什么，下面是收尾小结，带“重新打开”。结束、放弃、先观察从头部“收尾”打开的小弹窗选，下面还有没结的事时用 `confirmDialog` 问“一起结束 N 件”。
+一条线的三段（进行中 / 观察中 / 已结束）：卡片头部的状态点，观察中用 `--accent` 的空心点写“观察中 · 到 12/05”（`modules/work/lib/work.ts` 的 `shortDay`）。工作页上观察中的线不用大卡片，放在进行中的下面一组小卡（左边一道 `--accent` 竖线，标题、观察到哪天、现状两行、还挡着它的东西写成小胶囊：越过门槛的指标和没结的问题用 `--warn-soft`，其余灰底，没有就一句灰字“没有新问题”）；已结束的再往下，默认收起，点开是搜索框和按月分组的单行列表（勾或叉、名字、小结第一句或结束原因、行尾灰字“结束 · 哪天”），“查看更多”往前翻。线的页面在标题下面放一条说明带：观察中 `--accent-soft` 底，写到哪天和“没有新问题会自动结束”，带“现在结束 / 回到进行中”；已结束 `--sunken` 底，写哪天、为什么，下面是收尾小结，带“重新打开”。结束、放弃、先观察从头部“收尾”打开的小弹窗选，下面还有没结的事时用 `confirmDialog` 问“一起结束 N 件”。
 
 设置页是例外：分类多，放在页内左侧，按本人在想的事分组（`Settings.vue` 的 `NAV`：知识 = 空间、采集、检索与记忆、占用；助手 = 通知与打扰、代你回复、推进工作、自检与复盘、定时任务；AI = 后端与模型、插件；渠道与协作 = 渠道、成员、设备、分享；系统 = 安全、外观与说明），不按功能是哪次加的分。每个分类是 `views/settings/` 里一个按需加载的组件，配置、后端列表和保存从 `settings/ctx.ts` 的 `useSettings()` 取，不在分类里各自读一遍 `/api/settings`。右侧是当前分类的卡片目录（从渲染出的卡片标题读出：`.set-title`，或旧组件卡片开头的 `<strong>` / `.section-title`），一个分类不超过 8 张卡，多了就合并卡片或在分类里用 `UiSegmented` 分子页（采集的飞书文档 / 消息采集 / 其他平台）；列表加详情的分类（空间）加 `data-no-toc` 不出目录。窄屏时分类变成横向滚动的一行，目录隐藏。
    - 卡片用 `components/SetCard`（15px/650 的标题，`help` 插槽放一句 HelpText，`aside` 插槽放徽标或一个按钮），设置项用 `components/SetRow`：左边名字（14px）和最多一句说明（13px 灰），右边控件右对齐，行之间一条细线；数字输入用 `.input.set-num`；要多行编辑的（文本、规则、清单）加 `block` 放到名字下面；上面的开关关着时给下面的行加 `off`。不是一行一项的内容（列表、编辑器）放进 `.set-pad`。一张卡里的说明只留一句，其余进 ⓘ；不写“怎么实现的”。
@@ -49,7 +49,7 @@ Agent 写的文字里的长串（运行 id、事项 id、提交号、分支和�
 
 Agent 写的文字不要直接 `{{ }}` 出来（里面的 `src:`、`**`、`#` 会原样露出）：一句话（原因、小结、列表行的副标题）用 `components/RichText`（行内 Markdown，引用变成可点的小标签，`lines` 限行数，`breaks` 保留换行）；列表行的标题用 `lib/plain.ts` 的 `plainLine` 取第一行的纯文字；卡片、侧栏、抽屉里的几段正文用 `Markdown` 加 `compact`（14px / 1.7，标题不用衬线和底线），只有阅读页（Wiki、回答、材料）用不带 `compact` 的正文。点引用的处理在 `lib/cite-click.ts`，两个组件共用。
 
-谁能看到什么按能力判断（`web/src/lib/caps.ts`：`hasCap` 全局能力、`capIn` 某个空间、`capAnywhere` 任一空间，`own` 算上自己的事项和运行；旧权限用 `hasPerm`）：侧栏每项写它要的能力，对象详情的按钮按服务端给的 `can.edit` / `can.operate`，不在页面里自己拼 `userId === state.me.id` 这类判断。没有权限的动作不显示，而不是显示了点下去被拒；只读的人看到的是同一个页面去掉动作（组件加 `readonly`），不另做一套页面。一个人的逐项能力（`components/MemberCaps.vue`）是一行一项的紧凑表：名字和一行灰字说明、小圆点加“有 / 没有 · 从哪来”、行尾 `UiSegmented` 三选（窄屏换到名字下面），区域标题粘在顶部，按空间的项默认收起、有另设的在行上标出个数；改动留在抽屉里，底部一句话写改了什么再整份保存。
+谁能看到什么按能力判断（`web/src/lib/caps.ts`：`hasCap` 全局能力、`capIn` 某个空间、`capAnywhere` 任一空间，`own` 算上自己的事项和运行；旧权限用 `hasPerm`）：侧栏每项写它要的能力，对象详情的按钮按服务端给的 `can.edit` / `can.operate`，不在页面里自己拼 `userId === state.me.id` 这类判断。没有权限的动作不显示，而不是显示了点下去被拒；只读的人看到的是同一个页面去掉动作（组件加 `readonly`），不另做一套页面。一个人的逐项能力（`modules/members/components/MemberCaps.vue`）是一行一项的紧凑表：名字和一行灰字说明、小圆点加“有 / 没有 · 从哪来”、行尾 `UiSegmented` 三选（窄屏换到名字下面），区域标题粘在顶部，按空间的项默认收起、有另设的在行上标出个数；改动留在抽屉里，底部一句话写改了什么再整份保存。
 
 从列表里点开一件东西而不离开列表，用 `components/SideSheet`（右侧抽屉：头部一个小标签写它是什么，Esc 关闭并归还焦点，引用抽屉在它上面时先关引用）。工作页右栏“需要你处理”（`components/WorkWaiting`）是这种做法：一条一两行——截到两行的第一句、种类和多久前；多于 8 条时出现按种类筛选的小胶囊并先只列 8 条；点开在抽屉里用 `AskCard`（`full`）回答。不要在侧栏里把每个问题的表单都铺开。
 
@@ -61,7 +61,7 @@ Agent 写的文字不要直接 `{{ }}` 出来（里面的 `src:`、`**`、`#` �
 
 确认弹窗保持短标题，详细说明放 `message`。`DialogHost` 内容区负责长链接换行和限高滚动，操作按钮留在内容区外；检查手机和较矮视口，不能靠横向裁切隐藏溢出。
 
-Agent 档案和任务选型的后端、模型、强度使用 `AiDefaults`：可用后端排在前面，同等情况下 ACP 优先；模型与强度自动检测，有选项用 UiSelect，没有可选项再用输入框。检测明确不支持强度时显示“该模型不支持”。内置角色的默认 AI 在档案页设置，设置页管理后端和任务选型偏好。AI 规则和组（设置 → 后端与模型 → 规则）的写法（`backend:claude`、`model:gemini`、`ai:…`、`key:…`、组编号）不给人读：用 `lib/ai-policy.ts` 的 `selectorText` / `refText` / `aiText` 说成“Claude Code（全部模型）”“Gemini 系列模型”“省”；排除用 `AiDenyPicker`（先选一类再选一项），有先后的“能用的”用 `AiUseList`（组或具体 AI），组里一项和单个 AI 用一行三个小下拉的 `AiPickRow`。哪些被规则排除、和角色默认 AI 冲突的，用同一个文件的 `scopeReason` 算，写在那一项旁边；角色自己设的默认被排除用 `--warn`，跟随默认的只用灰字说明。技能目录使用可折叠的文件列表，手机上放在编辑器上方并限高滚动；切换文件前处理未保存的修改。
+Agent 档案和任务选型的后端、模型、强度使用 `AiDefaults`：可用后端排在前面，同等情况下 ACP 优先；模型与强度自动检测，有选项用 UiSelect，没有可选项再用输入框。检测明确不支持强度时显示“该模型不支持”。内置角色的默认 AI 在档案页设置，设置页管理后端和任务选型偏好。AI 规则和组（设置 → 后端与模型 → 规则）的写法（`backend:claude`、`model:gemini`、`ai:…`、`key:…`、组编号）不给人读：用 `modules/agent/lib/ai-policy.ts` 的 `selectorText` / `refText` / `aiText` 说成“Claude Code（全部模型）”“Gemini 系列模型”“省”；排除用 `AiDenyPicker`（先选一类再选一项），有先后的“能用的”用 `AiUseList`（组或具体 AI），组里一项和单个 AI 用一行三个小下拉的 `AiPickRow`。哪些被规则排除、和角色默认 AI 冲突的，用同一个文件的 `scopeReason` 算，写在那一项旁边；角色自己设的默认被排除用 `--warn`，跟随默认的只用灰字说明。技能目录使用可折叠的文件列表，手机上放在编辑器上方并限高滚动；切换文件前处理未保存的修改。
 
 同一组设置出现在几处时（规则的“交给 Agent”、关注、持续跟进里的“先快速看一眼”三项），做成一个组件（`components/FirstLookFields`）各处共用，`where` 只改说明里的措辞；没选的项写成“按设置（当前值）”，旁边一句话说清选了会发生什么、发不出时退到哪里。助手或规则会替本人做的事（第一条发到哪、谁看得到），在动作标题上写成一行人话，不只藏在展开的表单里。一个概念对本人只出现在一个地方：持续跟进就是动作为“持续跟进”的规则，在规则页用同一套触发、条件控件编辑，各次、经验、触发记录是这条规则详情里的分栏（`?tab=`），旧的单独页面跳转过来；别处（工作页右栏）只列状态并链到规则页，不另做一份编辑入口。
 
@@ -71,13 +71,13 @@ Agent 档案和任务选型的后端、模型、强度使用 `AiDefaults`：可�
 
 文字设置（技能、档案、经验、规则、提议的提示词）的前后对照按段落排，统一用 `components/ChangeBlocks`（传 `files`；两边不是“改动前 / 改动后”时用 `sides` 写明各是什么）：删去的段 `--danger-soft` 底、加上的 `--ok-soft` 底，段落用 `Markdown` 加 `compact` 渲染（设置、YAML 和 front matter 用等宽原文），连着两段以上没变的折叠成“N 段没变 · 展开”，改动上方最近的小节标题保留在外面；长行换行，不横向滚动。排列跟 `lib/diffLayout` 的全局设置：上下时左边一列 −/+；左右时一段一行、两栏等宽（`minmax(0, 1fr)`），改写的段和它替换的那段并排，只删或只加的对着一个灰底空格。窄屏（`splitFits` 为假）和整份新建、整份删除的文件固定上下，这时不显示切换。切换用 `UiSegmented` 绑 `diffLayout`，放在对照上方操作那一行的右侧。`components/BehaviorChange` 是助手一次改动的整页（说明、撤回、接着改，加 `ChangeBlocks`）。通知和卡片里只写摘要并链到对照，不贴源码片段。
 
-进化页（`views/Evolution.vue`）是“列表上开抽屉看详情”的例子：完整对照用宽的 `SideSheet`（`components/EvolutionCompare`，上下排列 860、左右排列 1180），由地址里的 `?change=<id>` 打开，所以浏览器后退能关掉它；关闭时有来路就 `router.back()`，没有（直接打开的地址）就去掉这个参数留在列表。抽屉头部放一个“返回”按钮和一句它是什么。列表的筛选也记在地址里（`router.replace`），从别的页面回来还是原样。从一条记录带着上下文去对话，用 `/ask?draft=…` 加一个标识参数，问答页在输入框上方放一个可以去掉的小标签说明带了什么。
+进化页（`modules/improve/views/Evolution.vue`）是“列表上开抽屉看详情”的例子：完整对照用宽的 `SideSheet`（`components/EvolutionCompare`，上下排列 860、左右排列 1180），由地址里的 `?change=<id>` 打开，所以浏览器后退能关掉它；关闭时有来路就 `router.back()`，没有（直接打开的地址）就去掉这个参数留在列表。抽屉头部放一个“返回”按钮和一句它是什么。列表的筛选也记在地址里（`router.replace`），从别的页面回来还是原样。从一条记录带着上下文去对话，用 `/ask?draft=…` 加一个标识参数，问答页在输入框上方放一个可以去掉的小标签说明带了什么。
 
 代码改动统一用 `components/DiffFile`（新旧行号、未改动代码可上下展开，行带 `data-line`）。差异的排列（上下 / 左右）用 `lib/diffLayout` 的全局设置，不在组件里各存一份；改动文件多时配 `components/DiffTree`。运行详情里选中文字后“加入提问 / 加入修改点”：可引用的区域加 `data-quotable`，标题放 `data-ask-label`，行号放 `data-line`；引用进 `lib/quotes` 按运行编号保存，提问走 `AskAboutRun`（`basket`，可缩小到 `QuoteDock`），修改点走 `FixBasket`。回答只读，同一运行沿用一个问答会话。条件写不出来的设置（评审档位、评审项）在条件编辑器下面放一句话说明，由 AI 判断。
 
 配置项不让人手写 JSON：有序清单（如排队兜底）一行一项，用 UiSelect 选后端 / 模型 / 强度，带上移和移除；数值有常用档位的用 UiSelect 列出档位。`styles.css` 已把 `.stack` / `.card` / `.field` 里直接的 `<p>` 外边距清零，间距由 gap 决定；textarea 全局只能纵向拖动。卡片里的长标题、长路径、长 id 要能换行或省略（网格子项加 `min-width: 0`），路径只显示最后一级、悬停看全路径。
 
-保存设置后的提示只说实际发生的事：`PUT /api/settings` 返回的 `restart` 不为空才提示重启，并写出是哪几项。新增只在启动时读取的设置要加进 `src/server/http.ts` 的 `atStartup` 清单。选中文字的颜色在 `styles.css` 的 `::selection` 统一设定（浅底深字），不要在组件里另设。
+保存设置后的提示只说实际发生的事：`PUT /api/settings` 返回的 `restart` 不为空才提示重启，并写出是哪几项。新增只在启动时读取的设置要加进 `src/app/http/server.ts` 的 `atStartup` 清单。选中文字的颜色在 `styles.css` 的 `::selection` 统一设定（浅底深字），不要在组件里另设。
 
 图表和成排的数字只有一种画法：`packages/plugin-sdk/charts.ts`（组件块的 `chart` / `metric` 也用它）。页面里用 `components/charts/` 的组件，不在页面里手写条形、小柱或 SVG：
 
@@ -89,10 +89,10 @@ Agent 档案和任务选型的后端、模型、强度使用 `AiDefaults`：可�
 - 不用：象形图、关系图、流向图、雨滴图、3D、渐变填充、循环动画；不画两个纵轴（量级不同就分两张图）；不为装饰加网格。
 - 图表要有文字等价物：排行每行有 `aria-label`，柱、线、表盘可以用方向键逐个看并有“看数据”表格，正在数的数字有写死终值的 `aria-label`。页面背景不是 `--panel` 时，在容器上设 `--chart-surface`（点的描边和空心点用它）。
 
-数据页（`views/Insights.vue`）的骨架：页头一句说明，两栏切换和这一栏的操作（时间段、筛选、导出，或资料的一行小字链接）在同一行；一栏里先放三四个关键的数，再是一排可粘在顶部的节导航；每节默认只放一两张图、排行的前八行和几个数，其余“展开这一节”，口径收进“怎么数的”。点一个报告里的数打开右侧抽屉（`components/InsightDrawer`，宽屏约 540px、窄屏全屏）：数和上一段比、按天的柱、几种拆分的 `RankBars`（点一行加成抽屉里的筛选，小胶囊可去掉）、可搜索的记录清单；URL 用 `?detail=`，Esc 关、焦点回到那个数。工作指标里要本人一个个定的（AI 提议）收成一张“等你确认”清单：按组分、一行一项、行尾动作，组标题和清单顶上有整组 / 全部的做法；定下来的才进下面的格子。一个指标展开的详情左图右定义（`components/MetricDetail`），下面按维度拆开。
+数据页（`modules/insights/views/Insights.vue`）的骨架：页头一句说明，两栏切换和这一栏的操作（时间段、筛选、导出，或资料的一行小字链接）在同一行；一栏里先放三四个关键的数，再是一排可粘在顶部的节导航；每节默认只放一两张图、排行的前八行和几个数，其余“展开这一节”，口径收进“怎么数的”。点一个报告里的数打开右侧抽屉（`components/InsightDrawer`，宽屏约 540px、窄屏全屏）：数和上一段比、按天的柱、几种拆分的 `RankBars`（点一行加成抽屉里的筛选，小胶囊可去掉）、可搜索的记录清单；URL 用 `?detail=`，Esc 关、焦点回到那个数。工作指标里要本人一个个定的（AI 提议）收成一张“等你确认”清单：按组分、一行一项、行尾动作，组标题和清单顶上有整组 / 全部的做法；定下来的才进下面的格子。一个指标展开的详情左图右定义（`components/MetricDetail`），下面按维度拆开。
 
 一列对象卡片（设置 → 插件）的正面只放本人要做决定的信息：是什么、开没开、有什么要他处理（暖色提示带按钮）、带来什么（一行计数，不列名字）；工具名单、内部名、目录、技术参数收进“详情”，同一样东西只出现一次。要填到别处的地址用服务端按 `webUrl` 算好的，不在页面里用 `location.origin` 拼（经转发打开时是回环地址）。
 
-插件页面（`plugins/<id>/web`，沙箱 iframe）不另做一套样式：引入 `web/src/styles.css` 和 `web/src/components` 里不依赖主站状态的组件（`UiSegmented`、`UiCheckbox`、`UiSelect`、`Skeleton`、`Icon`），主按钮用 `.btn.primary`（深色），输入用 `.input` / `.textarea`；普通 HTML 页面引入 `/plugins/_sdk/omem.css`。只补主站没有的类。
+插件页面（`plugins/<id>/web`，沙箱 iframe）不另做一套样式：引入 `web/src/styles.css` 和 `web/src/ui` 里不依赖主站状态的组件（`UiSegmented`、`UiCheckbox`、`UiSelect`、`Skeleton`、`Icon`），主按钮用 `.btn.primary`（深色），输入用 `.input` / `.textarea`；普通 HTML 页面引入 `/plugins/_sdk/omem.css`。只补主站没有的类。
 
 异步详情、列表和二次请求（评审、归档记录等）要按请求序号和当前选择核对后再写状态；错误提示、加载状态和轮询计时器也要核对。切换时立即清掉上一项详情，避免把旧内容挂在新标题下。

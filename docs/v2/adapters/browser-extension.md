@@ -8,9 +8,9 @@
 
 | 期 | 做什么 | 扩展里（`chrome/src/`） | omem 里 |
 | --- | --- | --- | --- |
-| 一 | 报错后不开 F12 也能交给助手诊断 | `inject/runtime-buffer.ts`、`background/diagnostic-service.ts`、侧边栏「诊断」页 | `POST /api/clips` 加 `diagnostic` 字段，`src/sources/clip-diagnostic.ts` |
-| 二 | 录制不开 DevTools 也有响应体，接口和操作对得上 | `inject/page-hook.ts` 加响应体采集、`recording-service.ts` 合并 | `src/remote/correlate.ts`，`read_recording` 和 `save_skill` 用它 |
-| 三 | 助手在本人的浏览器里操作，侧边栏里看得见、停得下 | `background/bridge-service.ts`、`background/actuator-service.ts`、`inject/dom-actuator.ts`、侧边栏「操作」页 | `src/remote/browser-bridge.ts`、工具分组 `browser` |
+| 一 | 报错后不开 F12 也能交给助手诊断 | `inject/runtime-buffer.ts`、`background/diagnostic-service.ts`、侧边栏「诊断」页 | `POST /api/clips` 加 `diagnostic` 字段，`src/context/sources/intake/clip-diagnostic.ts` |
+| 二 | 录制不开 DevTools 也有响应体，接口和操作对得上 | `inject/page-hook.ts` 加响应体采集、`recording-service.ts` 合并 | `src/adapters/remote/recording/correlate.ts`，`read_recording` 和 `save_skill` 用它 |
+| 三 | 助手在本人的浏览器里操作，侧边栏里看得见、停得下 | `background/bridge-service.ts`、`background/actuator-service.ts`、`inject/dom-actuator.ts`、侧边栏「操作」页 | `src/adapters/remote/bridge/browser-bridge.ts`、工具分组 `browser` |
 | 四 | 本人不在电脑前，助手借这台浏览器的登录查东西，不打断正在看的页面 | `bridge-service.ts` 的同源请求和后台标签页、借用设置 | 操作规则的 `source: browser`，审批卡片 |
 | 五 | 选一块内容，写一句“变成什么样叫我” | `background/watch-service.ts`、`shared/watch-task.ts`、侧边栏「观察」页 | 表 `browser_watches`，omem 事件 `browser.watch.changed` 触发规则 |
 | 六 | 浏览时看到 omem 里和这一页有关的材料、Wiki、技能 | `background/context-service.ts`、侧边栏顶部的「这一页」 | `POST /api/browser/context`（只检索，不调模型） |
@@ -25,16 +25,16 @@
 
 - **连接和令牌**：`shared/connections.ts`、`shared/omem-client.ts`。凭据是 `omem login` 换来的 Bearer `om_`，请求带 `x-omem-client: chrome-extension`、`credentials: "omit"`。这个令牌等于用户本人的身份，没有更窄的范围。
 - **页面钩子**：`inject/page-hook.ts` 在页面 MAIN world 里改写 `fetch` 和 `XMLHttpRequest`（给 Mock 和调用栈用），`inject/page-bridge.ts` 在 ISOLATED world 里和它传 JSON 字符串。两者由 `background/page-hook-registration.ts` 只对已授权站点注册，CDP 开启时撤掉钩子。
-- **录制**：`background/recording-service.ts` 用 `chrome.webRequest` 只观察请求，事件直接写 IndexedDB `omem-record`；遮盖在 `shared/recording.ts`（`redactUrl`、`redactHeaders`、`redactBody`），omem 收到后用 `src/remote/redact.ts` 再遮一次。上传走 `POST /api/remote/recordings/import`，`network[]` 里已有 `responseBody` 字段。
-- **发给 omem**：`POST /api/clips`（`src/sources/clips.ts`）。`mode` 是 `ask` 或 `source`，`turn: false` 时只记进对话不起一轮；没有区分内容种类的字段。
+- **录制**：`background/recording-service.ts` 用 `chrome.webRequest` 只观察请求，事件直接写 IndexedDB `omem-record`；遮盖在 `shared/recording.ts`（`redactUrl`、`redactHeaders`、`redactBody`），omem 收到后用 `src/adapters/remote/recording/redact.ts` 再遮一次。上传走 `POST /api/remote/recordings/import`，`network[]` 里已有 `responseBody` 字段。
+- **发给 omem**：`POST /api/clips`（`src/context/sources/intake/clips.ts`）。`mode` 是 `ask` 或 `source`，`turn: false` 时只记进对话不起一轮；没有区分内容种类的字段。
 - **同一个标签页的操作排队**：`background/tab-operation-queue.ts`。
 - **CDP**：默认不连，`attachDebugger` 是唯一入口（`chrome/AGENTS.md`）。这一批的默认路径都不用 CDP。
 
 omem 这边能直接用的：
 
-- **操作规则和审批**：`src/agents/operation-policy.ts`、`http-gate.ts`、`command-gate.ts` 的 `gateOperation`。HTTP 规则已有 `source: agent | executor | browser`，要批准的发审批卡片（[command-gate.md](../kernel/command-gate.md)）。现在的判定接口只认本机回环上带运行令牌的调用方，扩展的 `om_` 令牌调不了。
-- **规则**：触发类型 `omem`（`src/rules/omem-events.ts`），进程里发一个 omem 事件就能触发规则（[rules.md](../loops/rules.md)「omem 里发生的事」）。
-- **不调模型的检索**：`search()`（`src/search/search.ts`，全文、向量、符号融合后可选重排），`sources.uri` 有索引，`resolveSourceUris` 按地址找材料，`page_cites` 记着 Wiki 页引用了哪些材料。
+- **操作规则和审批**：`src/kernel/agent/commands/operation-policy.ts`、`http-gate.ts`、`command-gate.ts` 的 `gateOperation`。HTTP 规则已有 `source: agent | executor | browser`，要批准的发审批卡片（[command-gate.md](../kernel/command-gate.md)）。现在的判定接口只认本机回环上带运行令牌的调用方，扩展的 `om_` 令牌调不了。
+- **规则**：触发类型 `omem`（`src/loops/rules/omem-events.ts`），进程里发一个 omem 事件就能触发规则（[rules.md](../loops/rules.md)「omem 里发生的事」）。
+- **不调模型的检索**：`search()`（`src/context/search/search.ts`，全文、向量、符号融合后可选重排），`sources.uri` 有索引，`resolveSourceUris` 按地址找材料，`page_cites` 记着 Wiki 页引用了哪些材料。
 - **技能**：只有 Markdown 正文和文件，没有结构化的步骤，也没有站点字段。录出来的技能在 `remote_recordings.skill` 和 `target`（起始地址）上能对回站点。
 
 ## 一、报错诊断
@@ -80,13 +80,13 @@ interface ClipDiagnostic {
 ```
 
 - **截图**：当前可视区一张，放进现有的 `images`。
-- **遮盖两次**：扩展用 `shared/recording.ts` 的规则遮地址和消息里的密钥，omem 收到后用 `src/remote/redact.ts` 再遮一次。存储只带键名，不带值。
-- **变成什么**：`src/sources/clip-diagnostic.ts` 把它写成一段 Markdown 接在本人的话后面（报错按时间排，失败请求一张表，代码片段用围栏），之后和别的 clip 一样：`ask` 起一轮，`source` 存成笔记，演示中 `turn: false` 记进演示。材料的 `meta.clip.kind` 记 `diagnostic`。
+- **遮盖两次**：扩展用 `shared/recording.ts` 的规则遮地址和消息里的密钥，omem 收到后用 `src/adapters/remote/recording/redact.ts` 再遮一次。存储只带键名，不带值。
+- **变成什么**：`src/context/sources/intake/clip-diagnostic.ts` 把它写成一段 Markdown 接在本人的话后面（报错按时间排，失败请求一张表，代码片段用围栏），之后和别的 clip 一样：`ask` 起一轮，`source` 存成笔记，演示中 `turn: false` 记进演示。材料的 `meta.clip.kind` 记 `diagnostic`。
 - **要不要改代码由助手定**：没有“诊断直接变交办”的路径。本人写“帮我修”，助手照常用它的工具判断是哪个仓库、要不要交办。
 
 ### 侧边栏
 
-已做（2026-11-29，`chrome/src/sidepanel/DiagnosticPanel.vue`）。跟着侧边栏所在窗口的当前标签页，导航角标是这一页攒的条数；列表按时间倒序，同一处报错合成一条带 ×N，点开看调用栈（同源的地址去掉、依赖库折成一行）和出错处前后几行，超过 20 条的折起来；条目可以去掉、撤销最后一次。底部输入框（可以不写）、「带上截图」、「问 omem」「存为材料」，演示中「记进演示」；发送时重取一次快照再剔掉去掉的条目。没授权的站点顶上写清缺什么并给「授权这个站点」，console 没开时列表下面给开关。条目列表用不截图的快照（`omem-diag:snapshot` 带 `screenshot: false`），摘要多了 `siteGranted`。协议见[扩展诊断接入说明](../../../chrome/docs/changes/diagnostics/design.md)。
+已做（2026-11-29，`chrome/src/sidepanel/diagnostics/DiagnosticPanel.vue`）。跟着侧边栏所在窗口的当前标签页，导航角标是这一页攒的条数；列表按时间倒序，同一处报错合成一条带 ×N，点开看调用栈（同源的地址去掉、依赖库折成一行）和出错处前后几行，超过 20 条的折起来；条目可以去掉、撤销最后一次。底部输入框（可以不写）、「带上截图」、「问 omem」「存为材料」，演示中「记进演示」；发送时重取一次快照再剔掉去掉的条目。没授权的站点顶上写清缺什么并给「授权这个站点」，console 没开时列表下面给开关。条目列表用不截图的快照（`omem-diag:snapshot` 带 `screenshot: false`），摘要多了 `siteGranted`。协议见[扩展诊断接入说明](../../../chrome/docs/changes/diagnostics/design.md)。
 
 ## 二、录制：不开 DevTools 也有响应体，接口和操作对得上
 
@@ -107,7 +107,7 @@ CDP 开启时不注册、也不补注入页面钩子，响应体仍由 DevTools 
 
 ### 对应关系
 
-omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一套逻辑（`src/remote/correlate.ts`）。首次读取时由 Worker 计算，已结束的录制把结果存成目录里的 `correlations.json`。步骤文件或网络文件变化，或者算法版本更新时，缓存会重算。
+omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一套逻辑（`src/adapters/remote/recording/correlate.ts`）。首次读取时由 Worker 计算，已结束的录制把结果存成目录里的 `correlations.json`。步骤文件或网络文件变化，或者算法版本更新时，缓存会重算。
 
 | 关系 | 怎么认 | 例子 |
 | --- | --- | --- |
@@ -250,7 +250,7 @@ interface ActuatorStep {
 - **定位**：先按角色和名字，再按文字，最后按 CSS 路径，和录制记元素用的是同一套取法（`shared/element-context.ts`）。对上多个或对不上就停在这一步，把候选交回助手。
 - **执行**：`inject/dom-actuator.ts` 作为内容脚本执行，填写时发完整的 `input`、`change` 事件。同一个标签页的步骤经 `tab-operation-queue` 排队。
 - **CDP**：跨域 iframe、文件选择框、拖拽这些内容脚本做不了的，CDP 关着时回答“需要开启 CDP 增强”，不自动打开。
-- **读到的内容是材料**：页面文字交回时照 `src/sources/guard.ts` 加注入标记。
+- **读到的内容是材料**：页面文字交回时照 `src/context/sources/guard.ts` 加注入标记。
 
 ### 扩展实现与接线
 
@@ -262,7 +262,7 @@ interface ActuatorStep {
 
 每次点的、填的位置都相同，只有几个值变化的事，可以给技能附 `browser/steps.json`。每次需要读内容、判断对象或选择路径的事，仍由助手按 Markdown 做法使用 `browser_act`。2026-11-14 去掉的是照搬 aad 的 workflow 和页面回放按钮，固定技能的回放现在放在一次助手运行里。
 
-步骤文件的类型如下，完整 JSON Schema 在 `skills/omem/references/browser-steps.schema.json`，校验入口为 `src/remote/browser-steps.ts`。
+步骤文件的类型如下，完整 JSON Schema 在 `skills/omem/references/browser-steps.schema.json`，校验入口为 `src/adapters/remote/browser/browser-steps.ts`。
 
 ```ts
 interface BrowserSteps {
@@ -490,7 +490,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 - **每个站点先问一次**：查询会把页面地址发给 omem（Chrome 应用商店要求在扩展界面里说明并取得同意），所以一个站点第一次要查之前，侧边栏在「这一页」那一条的位置问本人，不弹窗：「这个站点可以」记进同意名单，立刻查（不再等 3 秒）；「所有网站都可以」以后任何站点都不再问；「这个站点不查」记进排除名单。同意按主机记（带非默认端口，子域名各问各的），管理页也能增删、能打开“所有网站都查”。“侧边栏关着也查”同样只查同意过的站点。
 - **不查的**：非 http(s) 页面、无痕窗口、搜索结果页、本人排除的站点、没同意过的站点。排除赢过同意：同一个站点既在排除名单又同意过时不查。没连上 omem、搜索结果页这些原有的原因在前，这时不问。
 - **缓存**：同一个规范化地址（去掉 `utm_*` 这类追踪参数，查询里的密钥按 `redactUrl` 遮掉）15 分钟内只查一次，本地留最近 200 个。
-- **已做的**（2026-11-29）：侧边栏开着时经长连接 `omem-here:side` 告诉后台窗口和连接，后台（`chrome/src/background/context-service.ts`）在当前网页停留 3 秒后查；缓存在 `chrome.storage.session` 的 `omem.here.cache`，键是连接 id 加规范化地址，失败不缓存。发给 omem 的就是规范化后的地址；有这个站点的权限时带上页面第一个 `h1`，没有就只带地址和标题，不为它弹授权。非 http(s)、无痕窗口、没连上 omem 不查。搜索结果页（几家常见搜索引擎的结果页，管理页可关）、本人排除的站点、“侧边栏关着也查”（用当前选中的连接，有内容时 `chrome.action.setBadgeText` 按标签页标数，关掉时清掉）也已做，设置存 `omem.here.settings`。按站点同意（2026-12-01）：同一个键里加 `allowAll` 和 `allowed`（主机模式，和排除名单同一套写法），`pageContextSkip` 多一个原因 `consent`，排在原有原因之后；后台给侧边栏的状态带上要问的站点（`site`），询问在 `chrome/src/sidepanel/HereConsent.vue`。扩展没发布过，不做旧数据兼容。
+- **已做的**（2026-11-29）：侧边栏开着时经长连接 `omem-here:side` 告诉后台窗口和连接，后台（`chrome/src/background/context-service.ts`）在当前网页停留 3 秒后查；缓存在 `chrome.storage.session` 的 `omem.here.cache`，键是连接 id 加规范化地址，失败不缓存。发给 omem 的就是规范化后的地址；有这个站点的权限时带上页面第一个 `h1`，没有就只带地址和标题，不为它弹授权。非 http(s)、无痕窗口、没连上 omem 不查。搜索结果页（几家常见搜索引擎的结果页，管理页可关）、本人排除的站点、“侧边栏关着也查”（用当前选中的连接，有内容时 `chrome.action.setBadgeText` 按标签页标数，关掉时清掉）也已做，设置存 `omem.here.settings`。按站点同意（2026-12-01）：同一个键里加 `allowAll` 和 `allowed`（主机模式，和排除名单同一套写法），`pageContextSkip` 多一个原因 `consent`，排在原有原因之后；后台给侧边栏的状态带上要问的站点（`site`），询问在 `chrome/src/sidepanel/here/HereConsent.vue`。扩展没发布过，不做旧数据兼容。
 
 ### 接口
 
@@ -507,7 +507,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | 这个站点上的技能（`skills`） | `remote_recordings.target` 的 hostname 相等；技能还存在、非草稿且启用。成员只查自己的录制，其他空间独占的技能不显示 | 5 |
 | 这个地址上的观察任务（`watches`） | `browser_watches.url_key` 精确匹配规范化地址；仅本人自己的可访问空间，状态关联规则启停 | 5 |
 
-地址比较去掉普通片段，保留 `#/…` 和 `#!/…` 路由（路由的查询部分按 `redactUrl` 去掉）；去掉追踪参数、尾部多余斜杠，主机小写，查询参数排序。密钥参数按 `src/remote/redact.ts` 遮盖后比较，用户名和密码也去掉。追踪清单见 `BROWSER_TRACKING_PARAMS`，普通业务参数保留。
+地址比较去掉普通片段，保留 `#/…` 和 `#!/…` 路由（路由的查询部分按 `redactUrl` 去掉）；去掉追踪参数、尾部多余斜杠，主机小写，查询参数排序。密钥参数按 `src/adapters/remote/recording/redact.ts` 遮盖后比较，用户名和密码也去掉。追踪清单见 `BROWSER_TRACKING_PARAMS`，普通业务参数保留。
 
 材料查询在读进程中执行，URI 和 `meta.pageUrl` 都用索引范围缩小到站点候选，再做规范化比较。索引带上结果所需的元数据；成员的有效拒绝缓存命中后，才按主键关联材料元数据和空间设置。只有同路径候选才做完整规范化。只读任务不加载向量索引依赖，向量任务开始时才初始化。
 
@@ -569,7 +569,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 ### 侧边栏
 
-顶部一条「这一页」（在导航上面，不进导航）：没同意过的站点在这个位置问一句（见上面「什么时候查」）；同意过的写站点图标、地址（长了省略）、“4 材料 1 Wiki 2 技能”（材料是这个地址和同站点两组的合计，0 的不写；只有相近内容时写“N 相近”）。停留的 3 秒和查询中计数位置是骨架；查询失败、没有内容时只显示地址。点开是从上方落下的一张单子，按组列出，每项链到 omem 网页（经配对设备转的连接没有网页地址，只列不链），Esc 收起、焦点回到那一条。已做（`chrome/src/sidepanel/HereRow.vue`、`HereSheet.vue`，e2e `chrome/e2e/here.e2e.test.ts`）。技能后面的「在这一页上用」（第三期可用后）这一版不放按钮；观察任务在单子最后一组，本地的可以暂停 / 继续、跳到「观察」页，计数里写“N 观察”（以本地为准）。每条后面一个「在页面上看」：本地的用自己的定位，别的浏览器建的用上下文接口返回的 `locator` 和 `url`，点了在这一页上滚到并闪一下那一块（同第五节的 `omem-watch:locate`，后台再校验一遍）；接口没给定位的条目不放这个按钮。
+顶部一条「这一页」（在导航上面，不进导航）：没同意过的站点在这个位置问一句（见上面「什么时候查」）；同意过的写站点图标、地址（长了省略）、“4 材料 1 Wiki 2 技能”（材料是这个地址和同站点两组的合计，0 的不写；只有相近内容时写“N 相近”）。停留的 3 秒和查询中计数位置是骨架；查询失败、没有内容时只显示地址。点开是从上方落下的一张单子，按组列出，每项链到 omem 网页（经配对设备转的连接没有网页地址，只列不链），Esc 收起、焦点回到那一条。已做（`chrome/src/sidepanel/here/HereRow.vue`、`HereSheet.vue`，e2e `chrome/e2e/here.e2e.test.ts`）。技能后面的「在这一页上用」（第三期可用后）这一版不放按钮；观察任务在单子最后一组，本地的可以暂停 / 继续、跳到「观察」页，计数里写“N 观察”（以本地为准）。每条后面一个「在页面上看」：本地的用自己的定位，别的浏览器建的用上下文接口返回的 `locator` 和 `url`，点了在这一页上滚到并闪一下那一块（同第五节的 `omem-watch:locate`，后台再校验一遍）；接口没给定位的条目不放这个按钮。
 
 ## 七、界面：四个地方各管一类事
 
@@ -747,7 +747,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 ## 十、整理标签页：分组、关掉不用的、收起来以后再开
 
-标签页开多了，本人在侧边栏点一下，助手照现在开着的标签页给一份方案：哪些归成一组、哪些可以关、哪些先收起来。本人看过、改过再点应用。收起来的和关掉的都存在扩展里，可以整组或单个再打开。共用的形状在 `src/remote/browser-tabs-contract.ts`。
+标签页开多了，本人在侧边栏点一下，助手照现在开着的标签页给一份方案：哪些归成一组、哪些可以关、哪些先收起来。本人看过、改过再点应用。收起来的和关掉的都存在扩展里，可以整组或单个再打开。共用的形状在 `src/adapters/remote/browser/browser-tabs-contract.ts`。
 
 ### 三种动作
 

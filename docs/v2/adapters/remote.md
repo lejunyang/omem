@@ -40,7 +40,7 @@
 
 ## 浏览器资料的管理（2026-12-06）
 
-`src/remote/profiles.ts`。每人的资料目录（本人 `remote/profiles`，别人 `remote/profiles/@<用户>`）下一份资料一个目录：
+`src/adapters/remote/profiles.ts`。每人的资料目录（本人 `remote/profiles`，别人 `remote/profiles/@<用户>`）下一份资料一个目录：
 
 - `<资料>/.omem-profile.json`：`{ createdAt, expiresAt? }`。有 `expiresAt` 的是临时资料；每小时（启动一分钟后先跑一次）`sweepExpired` 删掉过期、远程页没开着、没有浏览器在用（调试端口有回应，或 `/proc` 里有进程的 `--user-data-dir` 指向它，或锁还认不出是残留）的。新建时 `POST /api/remote/sessions` 带 `keepDays`，`browser.mjs open <名> --temp <天>` 同样写这个文件。
 - `<根>/.omem-aliases.json`：改名留下的 `{ 旧名: 新名 }`。`profileDir` 之前先 `resolveName`，`browser.mjs` 的 `dirOf` 也读它，输出带 `renamedFrom`。再改名时指向旧名的别名一起改到新名；删除时去掉指向它的别名。
@@ -51,7 +51,7 @@
 ## 成员自己的浏览器（2026-11-25）
 
 - 能力 `remote.browser`（用自己的远程浏览器，所有预设默认都没有；在成员的“能做什么”里或自定义角色里给）。有它的人在远程页只开得了浏览器：桌面、`/screens`、复制本机浏览器的登录、在电脑桌面上显示窗口都只有本人能用。长期资料存在 `remote/profiles/@<成员>/`，只有他自己能用。旧的 `desktop.control` 给了别人时也按这一条走。
-- 本机地址守卫（`src/remote/browser-guard.ts`）：不是本人的浏览器（成员开的，或本人勾“给成员用”开的）由 `aad mcp` 用去掉桌面代理来源、`all_proxy` / `http(s)_proxy` 指向守卫、`no_proxy=<-loopback>` 的环境启动。Chromium 在 Linux 上没有桌面代理设置时按环境变量走代理，`<-loopback>` 去掉它对回环的默认直连，所以页面、框架、worker、WebSocket 和解析到 127.0.0.1 的名字都经过守卫。守卫复用 `egress-proxy.ts`，自己解析名字、只连检查过的地址，拒绝本机地址（回环、未指定地址、本机各网卡地址）和链路本地地址（169.254/16、fe80::/10，云上的元数据服务在这里）；其余内网地址放行，公司的站点和单点登录通常在内网（进了沙箱的运行里开的浏览器不经过这个守卫，见下面一条）。打开和换地址时先查一次，给出明确的拒绝原因。只在 Linux 上可用，别的系统拒绝给成员开浏览器。
+- 本机地址守卫（`src/adapters/remote/bridge/browser-guard.ts`）：不是本人的浏览器（成员开的，或本人勾“给成员用”开的）由 `aad mcp` 用去掉桌面代理来源、`all_proxy` / `http(s)_proxy` 指向守卫、`no_proxy=<-loopback>` 的环境启动。Chromium 在 Linux 上没有桌面代理设置时按环境变量走代理，`<-loopback>` 去掉它对回环的默认直连，所以页面、框架、worker、WebSocket 和解析到 127.0.0.1 的名字都经过守卫。守卫复用 `egress-proxy.ts`，自己解析名字、只连检查过的地址，拒绝本机地址（回环、未指定地址、本机各网卡地址）和链路本地地址（169.254/16、fe80::/10，云上的元数据服务在这里）；其余内网地址放行，公司的站点和单点登录通常在内网（进了沙箱的运行里开的浏览器不经过这个守卫，见下面一条）。打开和换地址时先查一次，给出明确的拒绝原因。只在 Linux 上可用，别的系统拒绝给成员开浏览器。
 - 交给成员：只有守卫下的浏览器能交给成员“操作”；普通浏览器只能交给成员看，已有的操作授权在这种会话上按“只看”处理。
 - 成员运行里助手开的浏览器，分两种：
   - **没进沙箱的运行**：只有本人的运行在宿主上开浏览器，用本人的资料目录。替别人跑的运行没进沙箱时（这台不能隔离，或本人沙箱关着、成员也没有自己的账号），Agent 以 omem 服务的系统身份运行，读得到所有人的资料目录，所以 omem 不给它浏览器和桌面（2026-12-08 起，`runner.ts` 的 `unisolatedMember`）：不设 `OMEM_BROWSER_PROFILES`，设 `OMEM_DESKTOP_TOOLS=off`（`aad` 不加进 PATH），`browser.mjs` 在这种环境里直接拒绝、不退回本人的资料目录，提示词里写明这一步请本人来做；登记接口只认执行器里开的成员浏览器（`agent-browser.ts`）。之前这类运行带 `OMEM_BROWSER_PROXY` 经守卫开浏览器，但守卫只管网络，挡不住它用别人的资料目录。这一条只收掉 omem 给的路径：没进沙箱的 Agent 自己仍能读写服务身份能碰的一切文件，要彻底挡住得让成员的运行都进沙箱（`agents.accountIsolation: require`，或打开本人沙箱）。
@@ -61,7 +61,7 @@
 
 ## 借用别人的浏览器资料（2026-12-10）
 
-一次运行要用另一个人登录过的网站时，经资料主人逐次批准，把他的一份资料借给这次运行（`src/remote/lending.ts`）。任何两人之间都可以借（成员借本人的、本人借成员的、成员之间），借自己的不需要这一步；停用的用户不能借也不能被借。只有进了沙箱、有桌面执行器的运行能借（`runner.ts` 没有执行器浏览器时去掉这个工具）。
+一次运行要用另一个人登录过的网站时，经资料主人逐次批准，把他的一份资料借给这次运行（`src/adapters/remote/lending.ts`）。任何两人之间都可以借（成员借本人的、本人借成员的、成员之间），借自己的不需要这一步；停用的用户不能借也不能被借。只有进了沙箱、有桌面执行器的运行能借（`runner.ts` 没有执行器浏览器时去掉这个工具）。
 
 - **发起**：工具 `borrow_browser_profile(owner, profile, reason, sites, access?)`，在 `remote` 分组（`auth/tools.ts` 例外放成 `ask.send`，成员的运行也有）。主人的资料按他有没有账号沙箱找：成员先找 `accounts/<id>/home/.omem/remote/profiles/<名>`，再找远程页的 `remote/profiles/@<id>/<名>`；本人在 `remote/profiles/<名>`。按别名表认改过名的资料，路径用 `canonical` 核对，含符号链接的不借。
 - **审批卡**：`createAsk` 给主人（`browser-lend` 处理器），四个选项：不借 / 只读借出 / 可写，写请求逐条问我 / 可写，这次运行一律放行。卡上写谁借、所在会话（标题）、资料、网站、原因，10 分钟内有效，只有主人能答（守卫同时查过期、双方都还是有效用户）。工具最多等 90 秒，等不到就返回“还在等”，同样的参数再调一次接着等同一张卡；同一次运行里主人说过不借，不再发第二张。
@@ -121,13 +121,13 @@
 
 要教的事常常在本人自己的浏览器里做（已经登录、开着很多页面），不必先开一个远程会话。Chrome 扩展（`chrome/`）的侧栏有「录制」一页：写一句要教什么，选一个标签页，开始录制，自己做一遍，停止后选「整理成技能」或「只保存」。录制期间工具栏图标上显示 REC，侧栏里一步一步列出记下的内容，可以删掉试错的步骤。被录的网页右下角另有一条小控制条（计时、步数、「加标记」「停止」）和四周一圈细红框，本人不回侧栏也能看到在录、加标记、停下；两样都不进步骤截图、点它们不算一步，扩展的管理页里可以关（`chrome/src/inject/recorder.ts`，设计 `chrome/docs/changes/surfaces/design.md` 第 11.7 节）。
 
-- 记什么：打开的页面（地址变了才算，前端路由 `#/…` 也算）、点击、填写（同一个输入框连续打字合成一步）、提交表单、在输入框里按 Enter，每步带元素的名字、角色、CSS 路径和所在的标题（和扩展的「选择」同一套取法，`chrome/src/shared/element-context.ts`），点击和换页后截一张可视区（只截正在显示的标签页，最多每 1.1 秒一张、一次 200 张）。从被录的页面打开的新标签页一起录，也可以中途把当前标签页加进来；iframe 里的操作不记。
+- 记什么：打开的页面（地址变了才算，前端路由 `#/…` 也算）、点击、填写（同一个输入框连续打字合成一步）、提交表单、在输入框里按 Enter，每步带元素的名字、角色、CSS 路径和所在的标题（和扩展的「选择」同一套取法，`chrome/src/shared/pick/element-context.ts`），点击和换页后截一张可视区（只截正在显示的标签页，最多每 1.1 秒一张、一次 200 张）。从被录的页面打开的新标签页一起录，也可以中途把当前标签页加进来；iframe 里的操作不记。
 - 标记：录的时候点「加标记」写一句“这里看的是……”，可以先在页面上指一个元素（高亮框，点一下记下，这一下不传给页面）。标记是录制里 `kind: "mark"` 的一步，助手读到的是“备注（指着「…」）：…”，不用事后再问本人那里看的是什么。
 - 不记值的输入框：aad 的规则（`password`、`file`、`hidden`）之外，`autocomplete` 是密码、一次性验证码、银行卡的，名字（name、id、label、placeholder）像密码、令牌、验证码、卡号的，只记“填了”（`protected`）。omem 收到后按标签再挡一次。
-- 请求：不用调试器（扩展默认不连 `chrome.debugger`），用 `chrome.webRequest` 只观察：方法、地址、类型、状态、耗时、请求头和请求体（JSON 和表单）。CDP 关闭时由页面钩子采集 fetch / XHR 的文字响应体，CDP 开启时仍靠 DevTools。扩展的 DevTools 页面（不用切到 omem 面板）把 `onRequestFinished` 的 HAR 连同接口和文档的文字响应体（每个最多 32K）送给后台，和 webRequest 记的同一个请求合并。cookie、令牌、密码按 aad 的 `redact_network` 规则在扩展里就换成占位（`chrome/src/shared/recording.ts`），omem 收到后再遮一次（`src/remote/redact.ts`，两边规则相同，遮两次不变）；另外 `pwd` 也算密钥名，片段只留前端路由。
+- 请求：不用调试器（扩展默认不连 `chrome.debugger`），用 `chrome.webRequest` 只观察：方法、地址、类型、状态、耗时、请求头和请求体（JSON 和表单）。CDP 关闭时由页面钩子采集 fetch / XHR 的文字响应体，CDP 开启时仍靠 DevTools。扩展的 DevTools 页面（不用切到 omem 面板）把 `onRequestFinished` 的 HAR 连同接口和文档的文字响应体（每个最多 32K）送给后台，和 webRequest 记的同一个请求合并。cookie、令牌、密码按 aad 的 `redact_network` 规则在扩展里就换成占位（`chrome/src/shared/recording/recording.ts`），omem 收到后再遮一次（`src/adapters/remote/recording/redact.ts`，两边规则相同，遮两次不变）；另外 `pwd` 也算密钥名，片段只留前端路由。
 - 存在哪：录制中的数据在扩展的 IndexedDB `omem-record`（service worker 随时会被回收，每个事件直接写库，醒来读回）；上传成功或放弃后清空。
 
-上传走 `POST /api/remote/recordings/import`（只有本人，`src/remote/import.ts`）：目标、起始页、步骤、请求和截图（base64，最多 80 张、每张 3 MB；请求最多 5000 个，体合计 16M 字，超出时扩展先丢静态资源）。omem 照 aad 浏览器录制的样子写文件：`steps.jsonl`（第 0 步是起始页，之后每步带 `action`、`control`、`locator.css`、`screenshots`、关联的 `network`）、`evidence/network.jsonl`（`request`、`response`、`body`、`step_id` 按时间归到同一个标签页里之前最近的一步）、`images/`，`remote_recordings` 记一行（`kind` 为 browser，`summary.source` 为 `chrome-extension`，另有标记数、带响应体的请求数）。没有 aad 写的操作说明和 workflow，`read_recording` 的概要直接列步骤，`part="replay"` 返回固定浏览器步骤草稿（带截图的文件路径）。之后和远程页的录制一样：选「整理成技能」时以本人名义发整理的消息；`contextId` 给了一个关注时发到它的对话，`itemId` 给了一个事项时消息里写明是这个事项里的事；「只保存」不发消息，之后可以 `POST /api/remote/recordings/:id/organize`。没有响应体时 `requests.ts` 不再把同一个 GET 调了五次当成轮询（没有响应可比，翻页和轮询看起来一样）。
+上传走 `POST /api/remote/recordings/import`（只有本人，`src/adapters/remote/import.ts`）：目标、起始页、步骤、请求和截图（base64，最多 80 张、每张 3 MB；请求最多 5000 个，体合计 16M 字，超出时扩展先丢静态资源）。omem 照 aad 浏览器录制的样子写文件：`steps.jsonl`（第 0 步是起始页，之后每步带 `action`、`control`、`locator.css`、`screenshots`、关联的 `network`）、`evidence/network.jsonl`（`request`、`response`、`body`、`step_id` 按时间归到同一个标签页里之前最近的一步）、`images/`，`remote_recordings` 记一行（`kind` 为 browser，`summary.source` 为 `chrome-extension`，另有标记数、带响应体的请求数）。没有 aad 写的操作说明和 workflow，`read_recording` 的概要直接列步骤，`part="replay"` 返回固定浏览器步骤草稿（带截图的文件路径）。之后和远程页的录制一样：选「整理成技能」时以本人名义发整理的消息；`contextId` 给了一个关注时发到它的对话，`itemId` 给了一个事项时消息里写明是这个事项里的事；「只保存」不发消息，之后可以 `POST /api/remote/recordings/:id/organize`。没有响应体时 `requests.ts` 不再把同一个 GET 调了五次当成轮询（没有响应可比，翻页和轮询看起来一样）。
 
 ## 交给助手
 
@@ -139,7 +139,7 @@
 
 Chrome 扩展和 aad 共用同一套计算。后台 Worker 在首次读取录制时，从已遮盖的步骤和请求中找匹配，并把已结束录制的结果缓存为 `correlations.json`。步骤或网络文件变化时重算。没有响应体时仍能看触发步骤，并从先前的输入和页面地址找参数来源。扫描有上限，达到上限时会显示扫描量。
 
-### 请求里的噪音（`src/remote/requests.ts`）
+### 请求里的噪音（`src/adapters/remote/recording/requests.ts`）
 
 真实页面一次录制有上千个请求，大多和要做的事无关。按形态分出来，不按网站：浏览器标的资源类型（Script、Image、Stylesheet、Font… 是静态资源，Ping 是埋点，Preflight 和 OPTIONS 是预检）；请求体是事件批次（`{"events": …}`）或路径段是 collect、track、beacon、monitor、metrics 一类且在监控样子的主机上或反复 POST 的，算埋点；同一个 GET 调了 5 次以上且响应几乎不变的算轮询。剩下的按“方法 + 主机 + 路径”合并（路径里的数字、长 id 换成 `:id`），写操作在前。`read_recording` 的概要列前 25 个接口，`part=requests` 默认不列噪音，`noise=true` 全部列出并标原因。
 
@@ -147,13 +147,13 @@ Chrome 扩展和 aad 共用同一套计算。后台 Worker 在首次读取录制
 
 ## 演示
 
-录制教的是一段固定的操作；很多事本人更想“做一遍给助手看”：在浏览器里查一查、把页面上要看的地方指出来（“就是这个”）、在飞书里回个人。演示（`src/remote/demos.ts`）把这一段收在一起，结束时交给助手整理成技能（固定步骤）或一个关注、一件事项处理这类情况的经验。
+录制教的是一段固定的操作；很多事本人更想“做一遍给助手看”：在浏览器里查一查、把页面上要看的地方指出来（“就是这个”）、在飞书里回个人。演示（`src/adapters/remote/demos.ts`）把这一段收在一起，结束时交给助手整理成技能（固定步骤）或一个关注、一件事项处理这类情况的经验。
 
 - **一个演示是一个对话**：渠道 `demo`，会话的 `settings.demo` 记着目标（要教什么）、连着的关注或事项、开始和结束时间、结束时选的整理方式；演示的 id 就是对话的 id，对话在问答页能打开。同一时间只有一个进行中的演示，只有本人能演示。空间跟着关注或事项，都没有时是个人空间。
 - **开始和结束**：Chrome 扩展侧栏顶部的「演示」（写要教什么，可选一个关注或事项；演示中显示一条横幅：计时、记下了什么、结束）；网页上关注页和事项页的「开始演示」（连着这一页的关注或事项）；聊天命令 `/演示 <要教什么>`（在关注的群里或关注的处理对话里发会连上那个关注；不带内容看现在的演示）和 `/演示结束 [技能|经验|不整理]`（不写时连着关注或事项的整理成经验，否则整理成技能）。接口 `POST /api/demos`（`goal`、可选 `contextId` / `itemId`）、`POST /api/demos/:id/stop`（`organize`：`skill` / `lessons` / `none`）、`GET /api/demos`（`current` 和最近十个）、`GET /api/demos/:id`，都只有本人。
 - **演示期间记进来的**（对话里一条一条本人的消息，`meta.demo.kind` 标明是什么，不起一轮）：扩展的录制上传时带 `demoId`（`POST /api/remote/recordings/import`），录制的 `conversation_id` 是演示的对话，不再单独发整理的消息；扩展侧边栏「选择」页的内容发 `POST /api/clips` 时带演示的对话和 `turn: false`（只记进对话、不起一轮，截图照常变成图片材料，回答 `mode: "note"`），扩展演示中只有「记进演示」一个发送按钮。每条按发生的时间排（录制按开始的时间，早于演示开始的算在开始那一刻）。
 - **结束时才收的**：本人在这段时间里自己发的飞书消息（`lark_messages` 里 `sender_kind = 'owner'`，连着关注时只看它的群，连着事项时看事项的关注的群，都没有时看所有采集到的会话；同一个群里间隔不到十分钟的连成一条；`/演示` 命令本身不算）和这段时间里结束的远程页录制（还没记进来的）。
-- **整理**：选了技能或经验时，omem 以本人名义在演示的对话里发一条消息（`meta.demo.kind = organize`），开始助手的一轮：目标、连着的关注或事项、时间线一行一条（全文用 `read_conversation` 读这个对话），按内置技能 `skill-from-demo` 整理。技能用 `save_skill`（有录制时带 `from_recording`）；关注的经验写到工作文件 `关注/<名>/演示/<目标>.md`（和 listen-coach 的 `经验.md` 同一个目录），宿主读关注的经验时（`playbookOf`）把这个目录下的文件接在后面，处理群消息、分诊和会议的助手都看得到；listen-coach 整理经验时单独看到它们，不改写也不删（`roles/listen-coach.md`）；事项的做法写成挂在事项上的工作文件 `演示/<目标>`。「只结束」时对话里留一条“演示结束，先不整理”，之后可以在对话里让助手整理。
+- **整理**：选了技能或经验时，omem 以本人名义在演示的对话里发一条消息（`meta.demo.kind = organize`），开始助手的一轮：目标、连着的关注或事项、时间线一行一条（全文用 `read_conversation` 读这个对话），按内置技能 `skill-from-demo` 整理。技能用 `save_skill`（有录制时带 `from_recording`）；关注的经验写到工作文件 `关注/<名>/演示/<目标>.md`（和 listen-coach 的 `经验.md` 同一个目录），宿主读关注的经验时（`playbookOf`）把这个目录下的文件接在后面，处理群消息、分诊和会议的助手都看得到；listen-coach 整理经验时单独看到它们，不改写也不删（`src/loops/intake/roles/listen-coach.md`）；事项的做法写成挂在事项上的工作文件 `演示/<目标>`。「只结束」时对话里留一条“演示结束，先不整理”，之后可以在对话里让助手整理。
 
 ## 回放
 

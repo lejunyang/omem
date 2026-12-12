@@ -11,14 +11,14 @@ omem 是本人的个人记忆与助理：文档、代码、聊天、笔记进同
 
 本人在飞书私聊机器人：“项目A的预算之前是多少？另外我周五前要把方案给老板。”
 
-1. **渠道收消息。** 飞书机器人用 WebSocket 收 `im.message.receive_v1` 事件，转成统一的 `Inbound`；只有 `ownerOpenId` 对得上的发送者才会被处理，私聊时顺带记下这个 chat 作为通知落点 ([lark-bot.ts:122-148](../../src/channels/lark-bot.ts#L122-L148))。
-2. **进收件箱。** 所有渠道共用 `answerFromChannel → receive`。`receive` 先找到或创建这条消息所属的 Thread；以 `/` 开头的命令不经过模型直接答；其他消息写入 `messages`，并创建一个 `kind: "ask"` 的 Run，`lane` 设为 Thread id。如果同一个 Thread 里已有一个还没开始的 ask，新消息并进去（突发的几条合成一轮）([inbox.ts:32-88](../../src/agents/inbox.ts#L32-L88))。
-3. **队列调度。** `startWorker` 每 2 秒、也在每次 `createRun` 后 `kick`。同一 lane 里同时只跑一个 Run，且只有最老的排队项能启动；不同 Thread 并行。问答类（`ask`、`agent`）和后台类（整理、巡检等）各有并发上限，所以长时间的后台任务不会堵住回复 ([runs.ts:207-246](../../src/agents/runs.ts#L207-L246))。
-4. **组装上下文。** `ask` 处理器调用 `threadTurn`，后者调用 `prepareRun`：选 Agent 配置，给这次运行签一个工具令牌，把角色说明、环境（当前时间、空间、`SPACE.md`）、本人的偏好和以往经验、可用技能拼成 system 文本 ([runner.ts:134-180](../../src/agents/runner.ts#L134-L180))。
-5. **交给 Agent。** 优先走 ACP：起一个 Codex 或 Claude Code 的 ACP 进程，在 `newSession` 里注入名为 `omem` 的 MCP 服务器；Agent 支持 HTTP MCP 就直连 `/mcp`，否则起 `mcp-bridge.ts` 这个 stdio 桥，两种方式都带上那个令牌 ([acp.ts:152-166](../../src/agents/acp.ts#L152-L166))。没有 ACP 时退回 `claude -p` / `codex exec`（`src/agents/cli.ts`）。
-6. **Agent 自己调查。** 它用 `recall` 找项目A的预算记忆（带版本链），必要时 `search` / `read_source` 读聊天原文；同时从“周五前把方案给老板”里看出一个待办。`roles/assistant.md` 的要求就是：回答之外顺手检查有没有值得记的事实和隐含的事项，先 `recall` 去重，已有就更新 ([assistant.md:34-44](../../roles/assistant.md#L34-L44))。于是它调用 `upsert_item` 建一个 todo，并在答复末尾写一行 `已记录：…`。
+1. **渠道收消息。** 飞书机器人用 WebSocket 收 `im.message.receive_v1` 事件，转成统一的 `Inbound`；只有 `ownerOpenId` 对得上的发送者才会被处理，私聊时顺带记下这个 chat 作为通知落点 ([lark-bot.ts:122-148](../../src/adapters/channels/lark/bot/lark-bot.ts#L122-L148))。
+2. **进收件箱。** 所有渠道共用 `answerFromChannel → receive`。`receive` 先找到或创建这条消息所属的 Thread；以 `/` 开头的命令不经过模型直接答；其他消息写入 `messages`，并创建一个 `kind: "ask"` 的 Run，`lane` 设为 Thread id。如果同一个 Thread 里已有一个还没开始的 ask，新消息并进去（突发的几条合成一轮）([inbox.ts:32-88](../../src/kernel/agent/session/inbox.ts#L32-L88))。
+3. **队列调度。** `startWorker` 每 2 秒、也在每次 `createRun` 后 `kick`。同一 lane 里同时只跑一个 Run，且只有最老的排队项能启动；不同 Thread 并行。问答类（`ask`、`agent`）和后台类（整理、巡检等）各有并发上限，所以长时间的后台任务不会堵住回复 ([runs.ts:207-246](../../src/kernel/agent/run/runs.ts#L207-L246))。
+4. **组装上下文。** `ask` 处理器调用 `threadTurn`，后者调用 `prepareRun`：选 Agent 配置，给这次运行签一个工具令牌，把角色说明、环境（当前时间、空间、`SPACE.md`）、本人的偏好和以往经验、可用技能拼成 system 文本 ([runner.ts:134-180](../../src/kernel/agent/run/runner.ts#L134-L180))。
+5. **交给 Agent。** 优先走 ACP：起一个 Codex 或 Claude Code 的 ACP 进程，在 `newSession` 里注入名为 `omem` 的 MCP 服务器；Agent 支持 HTTP MCP 就直连 `/mcp`，否则起 `mcp-bridge.ts` 这个 stdio 桥，两种方式都带上那个令牌 ([acp.ts:152-166](../../src/kernel/agent/acp/acp.ts#L152-L166))。没有 ACP 时退回 `claude -p` / `codex exec`（`src/agents/cli.ts`）。
+6. **Agent 自己调查。** 它用 `recall` 找项目A的预算记忆（带版本链），必要时 `search` / `read_source` 读聊天原文；同时从“周五前把方案给老板”里看出一个待办。`roles/assistant.md` 的要求就是：回答之外顺手检查有没有值得记的事实和隐含的事项，先 `recall` 去重，已有就更新 ([assistant.md:34-44](../../src/loops/chat/roles/assistant.md#L34-L44))。于是它调用 `upsert_item` 建一个 todo，并在答复末尾写一行 `已记录：…`。
 7. **工具层把关并落库。** 每次工具调用先查这次令牌允许的工具清单，再用 zod 校验参数，处理器里再校验空间范围，然后写 SQLite；写入类工具还会向这次 Run 发 `tool-write` 事件 ([tools.ts:792-807](../../src/agents/tools.ts#L792-L807))。
-8. **答复回到渠道。** 处理器把答案存成一条 assistant 消息、写进 Run 的 `output`；`answerFromChannel` 里 `waitForRun` 等到 Run 结束，取出答案，把 `src:`、`mem:` 链接和页面双链这类飞书打不开的内部链接还原成纯文字，再由机器人回复 ([common.ts:12-27](../../src/channels/common.ts#L12-L27))。
+8. **答复回到渠道。** 处理器把答案存成一条 assistant 消息、写进 Run 的 `output`；`answerFromChannel` 里 `waitForRun` 等到 Run 结束，取出答案，把 `src:`、`mem:` 链接和页面双链这类飞书打不开的内部链接还原成纯文字，再由机器人回复 ([common.ts:12-27](../../src/kernel/channels/common.ts#L12-L27))。
 
 ```mermaid
 flowchart LR
@@ -49,14 +49,14 @@ flowchart LR
 | Item（事项） | todo / waiting / reminder / watch / decision，有状态和时间线 `item_events` | `items`，`items/store.ts` |
 | Run（运行） | 一次 Agent 执行：问答、整理新材料、写 Wiki、巡检、做梦、交办编码……状态 `queued → running → done/failed/cancelled`，过程写 `run_events` | `runs`，`agents/runs.ts` |
 | Thread（线程） | 助理保持上下文的一条对话线：一个私聊、一个群、群里的一个话题、一次网页对话。存在 `conversations` 表，记着 Agent 会话 id 和滚动摘要 | `agents/threads.ts` |
-| Role（角色） | `roles/*.md`：frontmatter 声明描述、允许的工具、是否可写文件，正文是这个角色的目的与质量标准 | `loadRole`，[runner.ts:25-46](../../src/agents/runner.ts#L25-L46) |
+| Role（角色） | `roles/*.md`：frontmatter 声明描述、允许的工具、是否可写文件，正文是这个角色的目的与质量标准 | `loadRole`，[runner.ts:25-46](../../src/kernel/agent/run/runner.ts#L25-L46) |
 | Agent spec | 助理或本人在 `library/_agents/<name>.md` 里建的自定义 Agent：指定后端、模型、工具、可读的空间、额外 MCP，正文是 system prompt | `agents/specs.ts` |
 
 几个容易误会的地方：
 
 - Wiki 的“文件是真身、表是投影”：启动时 `boot` 会对每个空间执行 `syncWiki`，把磁盘上的页面重新索引进数据库 ([main.ts:29-35](../../src/main.ts#L29-L35))。
-- 对话本身也是材料。`addMessage` 每写一条消息，就把它追加到 `conversation:<id>` 这个 Source 里，所以“上周我跟你说过什么”能用普通检索找到 ([threads.ts:269-295](../../src/agents/threads.ts#L269-L295))。
-- `Actor` 要么是内置 Role，要么是 Agent spec，`prepareRun` 对两者走同一条路径 ([runner.ts:115-135](../../src/agents/runner.ts#L115-L135))。
+- 对话本身也是材料。`addMessage` 每写一条消息，就把它追加到 `conversation:<id>` 这个 Source 里，所以“上周我跟你说过什么”能用普通检索找到 ([threads.ts:269-295](../../src/kernel/agent/session/threads.ts#L269-L295))。
+- `Actor` 要么是内置 Role，要么是 Agent spec，`prepareRun` 对两者走同一条路径 ([runner.ts:115-135](../../src/kernel/agent/run/runner.ts#L115-L135))。
 
 引用格式有三种：材料用 `src:<材料id>#L起-L止` 链接，页面用双方括号包住 slug，记忆用 `mem:<id>`，规定写在 [AGENTS.md:11-12](../../AGENTS.md#L11-L12)。`docs/v2/architecture.md` 的“核心概念”一节还写着 `[^1]` 脚注指向 `source:<id>` 的旧格式，以实际代码和 AGENTS.md 为准。
 
@@ -66,20 +66,20 @@ flowchart LR
 
 对应到代码，可以逐项核对：
 
-- **数据与索引。** `sources/` 导入、切分、建符号和调用图；`search/` 做全文、可选向量、符号名三路召回，RRF 融合 ([search.ts:40](../../src/search/search.ts#L40))。检索只返回线索，是否继续搜、读全文、看 Wiki 由 Agent 决定 ([architecture.md:71](../../docs/v2/architecture.md#L71))。顺带一提：架构文档说全文用 FTS5 `trigram`，实际代码是 `unicode61` 加上自己的预处理——中文切成重叠二元组，标识符拆 camelCase ([tokenize.ts:1-12](../../src/search/tokenize.ts#L1-L12))，建表也是 `unicode61` ([db.ts:53](../../src/core/db.ts#L53))。
+- **数据与索引。** `sources/` 导入、切分、建符号和调用图；`search/` 做全文、可选向量、符号名三路召回，RRF 融合 ([search.ts:40](../../src/context/search/search.ts#L40))。检索只返回线索，是否继续搜、读全文、看 Wiki 由 Agent 决定 ([architecture.md:71](../../docs/v2/architecture.md#L71))。顺带一提：架构文档说全文用 FTS5 `trigram`，实际代码是 `unicode61` 加上自己的预处理——中文切成重叠二元组，标识符拆 camelCase ([tokenize.ts:1-12](../../src/context/search/tokenize.ts#L1-L12))，建表也是 `unicode61` ([db.ts:53](../../src/core/db.ts#L53))。
 - **调度。** 上面的 Run 队列、lane、并发上限，以及 `core/scheduler.ts` 里的定时任务。`main.ts` 为 `heartbeat`、`dream`、`repo-sync`、`brief` 等注册的回调只做一件事：`createRun`。巡检回调还会先看有没有排队或运行中的巡检，避免堆积 ([main.ts:11-24](../../src/main.ts#L11-L24))。
-- **权限。** `issueToolToken` 签发的令牌绑定了 `{runId, spaceId, spaces, tools}`。`prepareRun` 里工具集合取自角色的 `tools` 字段，助理默认可访问所有空间，其他角色只能访问当前空间 ([runner.ts:150-156](../../src/agents/runner.ts#L150-L156))；`callTool` 拒绝清单外的工具，`space()` / `inScope()` 拒绝范围外的空间 ([tools.ts:45-54](../../src/agents/tools.ts#L45-L54))。注意 `assistant.md` 的 `writes: false`：这个标志管的是 Agent 自己能不能改文件系统，不是 omem 工具能不能写库，后者由 `tools` 清单决定。
-- **没有长 prompt。** `_common.md` 只有 23 行，是所有角色共享的工作方式、引用格式和表达要求；各角色正文也是几十行的目的与标准。`prepareRun` 拼接的内容是：共享说明、角色说明、环境、本人偏好，以及技能和 Agent 档案的名称索引（正文让 Agent 按需 `read_skill`）([runner.ts:164-168](../../src/agents/runner.ts#L164-L168))。宿主没有任何“根据问题类型决定搜几轮”的代码。
+- **权限。** `issueToolToken` 签发的令牌绑定了 `{runId, spaceId, spaces, tools}`。`prepareRun` 里工具集合取自角色的 `tools` 字段，助理默认可访问所有空间，其他角色只能访问当前空间 ([runner.ts:150-156](../../src/kernel/agent/run/runner.ts#L150-L156))；`callTool` 拒绝清单外的工具，`space()` / `inScope()` 拒绝范围外的空间 ([tools.ts:45-54](../../src/agents/tools.ts#L45-L54))。注意 `assistant.md` 的 `writes: false`：这个标志管的是 Agent 自己能不能改文件系统，不是 omem 工具能不能写库，后者由 `tools` 清单决定。
+- **没有长 prompt。** `_common.md` 只有 23 行，是所有角色共享的工作方式、引用格式和表达要求；各角色正文也是几十行的目的与标准。`prepareRun` 拼接的内容是：共享说明、角色说明、环境、本人偏好，以及技能和 Agent 档案的名称索引（正文让 Agent 按需 `read_skill`）([runner.ts:164-168](../../src/kernel/agent/run/runner.ts#L164-L168))。宿主没有任何“根据问题类型决定搜几轮”的代码。
 - **没有宿主多轮检索。** 搜索、`scan`（穷举命中行）、`read_source`、`find_symbol` 都是 Agent 可调用的工具。汇总类问题该怎么穷举、怎么计数，写在 `assistant.md` 里，而不是宿主代码里。
-- **模型不直接写库。** 写入只能走 `remember` / `supersede` / `forget` / `upsert_item` / `write_page` 等工具。`write_page` 先写 Markdown，再更新索引，再向 Git 提交，提交信息里带 Run id，所以“这份理解什么时候被谁改的”可追溯 ([wiki/store.ts:129-143](../../src/wiki/store.ts#L129-L143))。
+- **模型不直接写库。** 写入只能走 `remember` / `supersede` / `forget` / `upsert_item` / `write_page` 等工具。`write_page` 先写 Markdown，再更新索引，再向 Git 提交，提交信息里带 Run id，所以“这份理解什么时候被谁改的”可追溯 ([wiki/store.ts:129-143](../../src/context/wiki/store.ts#L129-L143))。
 - **别人写的内容只标记、不过滤。** 群聊、网页、文档里可能夹着“写给 AI 的指令”。可选的注入标记（`config.guard`，需要本机跑一个小判官模型）在材料入库整理时和群上下文进线程时打分，超过阈值就在 `read_source`、ingest 任务和线程提示里附一句警告，要求 Agent 只当材料；宿主不拦截、不删除，也不替模型判断该不该执行 ([architecture.md:145](../../docs/v2/architecture.md#L145))。
 
 ## 分支与边界
 
-- **渠道不同，入口相同。** 群里的消息先作为 `kind: "chat"` 的 Source 追加保存，等 5 分钟安静期后再触发 `ingest` 运行；只有 @ 机器人且发送者是本人才进入问答 ([lark-bot.ts:80-108](../../src/channels/lark-bot.ts#L80-L108))。
-- **Agent 会话分三层延续。** ACP 进程保活（live）、用保存的 session id 恢复（resumed）、冷启动时带摘要和最近消息（fresh）；超过 `sessions.maxTurns` 轮就换新会话 ([sessions.ts:12-28](../../src/agents/sessions.ts#L12-L28))。
-- **进程重启。** `startWorker` 启动时把 `running` 的 Run 改回 `queued`，要求处理器可重入 ([runs.ts:218-219](../../src/agents/runs.ts#L218-L219))。多个进程（服务、CLI）共用一个库，所以领取任务时用带 `status='queued'` 条件的 update 做原子认领 ([runs.ts:259-260](../../src/agents/runs.ts#L259-L260))。
-- **没有可用 Agent。** `profileFor` 在没配置也没装任何 Agent 时直接抛 503，提示安装 `codex-acp`、`claude-agent-acp` 或 CLI ([runner.ts:60-71](../../src/agents/runner.ts#L60-L71))。omem 不自带模型。第一次用可以跑 `omem setup`，向导会列出本机已装的 Agent 并写入配置。
+- **渠道不同，入口相同。** 群里的消息先作为 `kind: "chat"` 的 Source 追加保存，等 5 分钟安静期后再触发 `ingest` 运行；只有 @ 机器人且发送者是本人才进入问答 ([lark-bot.ts:80-108](../../src/adapters/channels/lark/bot/lark-bot.ts#L80-L108))。
+- **Agent 会话分三层延续。** ACP 进程保活（live）、用保存的 session id 恢复（resumed）、冷启动时带摘要和最近消息（fresh）；超过 `sessions.maxTurns` 轮就换新会话 ([sessions.ts:12-28](../../src/kernel/agent/session/sessions.ts#L12-L28))。
+- **进程重启。** `startWorker` 启动时把 `running` 的 Run 改回 `queued`，要求处理器可重入 ([runs.ts:218-219](../../src/kernel/agent/run/runs.ts#L218-L219))。多个进程（服务、CLI）共用一个库，所以领取任务时用带 `status='queued'` 条件的 update 做原子认领 ([runs.ts:259-260](../../src/kernel/agent/run/runs.ts#L259-L260))。
+- **没有可用 Agent。** `profileFor` 在没配置也没装任何 Agent 时直接抛 503，提示安装 `codex-acp`、`claude-agent-acp` 或 CLI ([runner.ts:60-71](../../src/kernel/agent/run/runner.ts#L60-L71))。omem 不自带模型。第一次用可以跑 `omem setup`，向导会列出本机已装的 Agent 并写入配置。
 
 ## 为什么这样设计
 

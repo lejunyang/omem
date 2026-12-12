@@ -42,6 +42,6 @@
 仓库用例覆盖命令执行器、工具回调、HTTP 审批、上游代理及 TLS 校验。支持按来源判定的版本另验 Agent、执行器和浏览器对同一主机的不同决定，并检查 SSH 握手。运行时确认 bubblewrap 用例实际执行，跳过的用例不计入验收。
 
 ```sh
-pnpm exec vitest run test/egress-sandbox.test.ts test/egress-proxy.test.ts test/command-executor.test.ts
-pnpm exec vitest run test/egress-source.test.ts
+pnpm exec vitest run test/kernel/agent/sandbox/egress-sandbox.test.ts test/kernel/agent/sandbox/egress-proxy.test.ts test/kernel/agent/commands/command-executor.test.ts
+pnpm exec vitest run test/kernel/agent/sandbox/egress-source.test.ts
 ```

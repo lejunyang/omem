@@ -12,7 +12,7 @@
 
 分工不变：宿主只查事实（旁证）、排队和执行移动，判断交给 Agent：新材料由读它的整理在同一次阅读里判断（见“整理时一起判断归属”），整理不读的和要重新判断的交给 archivist。代码里不按空间名、群名或项目名特判；“个人空间”指本人自己的、`kind = personal` 的空间（`homeSpaces`）；成员的个人空间只有飞书文档会被判断，规则见文末“成员的文档归入团队空间”。
 
-实现在 `src/sources/homing.ts`（旁证、重判队列、每晚检查、工作文件、本人的操作）和 `src/sources/reach.ts`（引用可达性），挂接在 `src/agents/jobs.ts` 的 `archive` 运行、`src/agents/tools.ts` 的 `classify_source` / `write_file`、`src/main.ts` 的定时任务。
+实现在 `src/context/sources/intake/homing.ts`（旁证、重判队列、每晚检查、工作文件、本人的操作）和 `src/context/sources/links/reach.ts`（引用可达性），挂接在 `src/kernel/agent/jobs.ts` 的 `archive` 运行、`src/agents/tools.ts` 的 `classify_source` / `write_file`、`src/main.ts` 的定时任务。
 
 ## 1. 判断时的旁证
 
@@ -29,7 +29,7 @@
 
 重新判断的材料另带 `again`：这次为什么又交给它（“被其他空间的 Wiki 页面引用”等）。
 
-`roles/archivist.md` 改了判断方式：正文主要讲某个业务空间，或几条旁证指向同一个业务空间，就归过去，不要因为“不是百分之百确定”留在个人空间；只有一条弱旁证、旁证互相矛盾时留下并记为“判断不了”，写上候选空间；日常个人内容留下并记为“确实个人”。不新建空间、不搬多主题的群，这两条不变。
+`src/context/sources/roles/archivist.md` 改了判断方式：正文主要讲某个业务空间，或几条旁证指向同一个业务空间，就归过去，不要因为“不是百分之百确定”留在个人空间；只有一条弱旁证、旁证互相矛盾时留下并记为“判断不了”，写上候选空间；日常个人内容留下并记为“确实个人”。不新建空间、不搬多主题的群，这两条不变。
 
 `classify_source` 多了 `verdict`（business / personal / unsure）和 `candidates`。留在个人空间的写进 `source_routes.verdict` / `suggested`；移走的把当时的旁证存进 `source_moves.detail`，`source_moves.mode` 记这次移动是怎么来的（manual / rule / binding / ai / follow）。
 
@@ -68,7 +68,7 @@
 ## 4. 看得见、撤得回
 
 - 每次移动都记在 `source_moves`，材料详情的“换空间”历史里能看到（`GET /api/sources/:id/archive` 多返回 `mode`）。
-- 归档规则页左侧列表底部新增“从个人空间归位”（`web/src/components/ArchiveHoming.vue`，不改材料页的布局）：
+- 归档规则页左侧列表底部新增“从个人空间归位”（`web/src/modules/intake/components/ArchiveHoming.vue`，不改材料页的布局）：
   - **最近自动移走的**：从本人个人空间自动移到别处的（AI 判断、归档规则、会话绑定、跟着事项），依据和时间；还在那里的可以“移回”。移回后记为本人指定（`mode = manual`），之后规则、AI 和每晚检查都不再移动它（`POST /api/archive/homing/return`）。
   - **判断不了，等你定**：archivist 记为“判断不了”或（自动移动关闭时）“建议移到某空间”的，勾选后批量放到某个空间，或批量留在个人空间；两种都记为本人指定（`POST /api/archive/homing/assign`）。
   - **页面引用的材料，用户打不开**：选一个空间看第 5 节的检查结果，可以把其中个人空间的材料送去重新判断。
@@ -105,7 +105,7 @@
 - **消息里的文档链接**：新表 `lark_doc_links(token, message_id, chat_id)`。采集消息时顺手写入（`storeMessages`），已有消息由每晚检查按 rowid 每批 500 行补（游标在 `kv.lark_doc_links_backfill`，从别的设备拉来的消息 rowid 更大，也会被补上），每次检查最多用总时长的 40%。旁证里的“贴过它的群”只查这张表；补完之前，较早消息里的链接暂时看不到。
 - **其他地方**：可达性检查按“用户 × 空间”算一次能不能读，只有自己设了可见范围或按飞书权限过滤的材料才逐人判断，分批读材料并让出；批量指定空间逐份让出；首页清单的查询都有索引（`source_moves_source`、`source_routes_verdict`）且有条数上限；工作文件跟随在到时间上限时停。
 
-规模测试（`test/homing-scale.test.ts`）：3000 份个人空间材料、12000 份其他材料、事项和记忆各 3000、页面 1000、引用 20000、消息 60000。
+规模测试（`test/context/sources/import/homing-scale.test.ts`）：3000 份个人空间材料、12000 份其他材料、事项和记忆各 3000、页面 1000、引用 20000、消息 60000。
 
 | | 改前 | 改后 |
 | --- | --- | --- |
@@ -116,13 +116,13 @@
 
 写入按小批提交（排队每 100 条一个事务，交给归档的一次一个事务），磁盘忙时一次提交（尤其碰上 SQLite 的自动检查点）仍可能停顿几百毫秒，这和别处的写入一样，不是检查本身的计算。
 
-测试：`test/homing.test.ts`、`test/homing-agent.test.ts`（真实 ACP + MCP 路径，`FAKE_MODE=archive`）、`test/homing-scale.test.ts`。
+测试：`test/context/sources/import/homing.test.ts`、`test/context/sources/import/homing-agent.test.ts`（真实 ACP + MCP 路径，`FAKE_MODE=archive`）、`test/context/sources/import/homing-scale.test.ts`。
 
 ## 知识库的文档归位（2026-11-14）
 
 知识库“归入空间”原来只决定每晚从它的目录读文档时放进哪里。同一个知识库的文档还会从别的入口进来，各落各的地方：别的空间的文档链接了它的一页，这一页被跟着读进那个空间；群里贴了链接，进了群所在的空间；本人最近打开过，留在个人空间等归档判断。结果是一个知识库散在几个空间里，知识库越大越明显。
 
-现在的规则（`src/sources/kb-home.ts`）：**知识库归入了业务空间，它的文档就都在那个空间**，不管从哪个入口进来。
+现在的规则（`src/context/sources/intake/kb-home.ts`）：**知识库归入了业务空间，它的文档就都在那个空间**，不管从哪个入口进来。
 
 - 自动采集（`prepareArchive`）：文档的知识库已归入业务空间时，归属方式是“采集入口”，原因写“所在的飞书知识库《X》归入这个空间”，不再交给归档判断。
 - 跟着链接读（`importLarkDocument`）：读到知识库位置后，目标空间和知识库归入的不同，就改放到知识库的空间；提出导入的空间里原有的副本（没被本人固定的）移过去，那边已有就用那边的。提出导入的空间记一条位置（`source_locations`），下次从这里再遇到同一个链接能找到它，不重复读。
@@ -142,7 +142,7 @@
 
 ## 成员的文档归入团队空间（2026-11-29）
 
-成员自己的飞书连接读到的文档落在他的个人空间（`personal-<id>`），以前一进来就记成“采集入口指定空间”，不进归属判断，团队用不上。现在成员的飞书文档和本人的材料走同一条路：archivist 判断，宿主移动。实现在 `src/sources/member-homing.ts`。
+成员自己的飞书连接读到的文档落在他的个人空间（`personal-<id>`），以前一进来就记成“采集入口指定空间”，不进归属判断，团队用不上。现在成员的飞书文档和本人的材料走同一条路：archivist 判断，宿主移动。实现在 `src/context/sources/intake/member-homing.ts`。
 
 **什么时候生效**（`memberHomingOn`）：
 
@@ -177,7 +177,7 @@
 
 ## 整理时一起判断归属（2026-12-03）
 
-以前规则和设置定不了的新材料先排一个 `archive` 运行（archivist 读一遍判断归属），判完才进整理（`ingest` 再从头读一遍）。一天两百多份这样的材料里八成判断后留在原处，等于读了两遍。现在日常新材料只读一遍：整理在读它的同一次里判断归属，用的还是 `classify_source`，宿主的校验不变。实现在 `src/sources/ingest-homing.ts`，挂接在 `src/agents/jobs.ts` 的 `scheduleIngest` 和 `ingest` 处理器、`src/agents/tools.ts` 的 `classify_source` 和写入前的检查。
+以前规则和设置定不了的新材料先排一个 `archive` 运行（archivist 读一遍判断归属），判完才进整理（`ingest` 再从头读一遍）。一天两百多份这样的材料里八成判断后留在原处，等于读了两遍。现在日常新材料只读一遍：整理在读它的同一次里判断归属，用的还是 `classify_source`，宿主的校验不变。实现在 `src/context/sources/intake/ingest-homing.ts`，挂接在 `src/kernel/agent/jobs.ts` 的 `scheduleIngest` 和 `ingest` 处理器、`src/agents/tools.ts` 的 `classify_source` 和写入前的检查。
 
 **流程**：
 
