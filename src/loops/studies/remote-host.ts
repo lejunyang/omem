@@ -6,13 +6,13 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { OWNER } from "../../core/users.ts";
+import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { nodeId } from "../../core/peers.ts";
 import { gitAsync } from "../../core/git.ts";
 import { remoteKey } from "../../core/repositories.ts";
 import { getSpace, listSpaces, type Space } from "../../core/spaces.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
-import { cancelRun, createRun, getRun, registerHandler, setRunOutput, type RunContext, type RunStatus } from "../../agents/runs.ts";
+import { cancelRun, createRun, getRun, registerHandler, runUser, setRunOutput, type RunContext, type RunStatus } from "../../agents/runs.ts";
 import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../agents/artifacts.ts";
 import { validateExecution } from "../../agents/execution.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../agents/specs.ts";
@@ -70,9 +70,14 @@ export async function findRepoByRemotes(app: App, keys: string[]): Promise<{ spa
   return null;
 }
 
+function requireOwnDevice(caller: string) {
+  if (caller !== OWNER) throw new HttpError(403, "只接受本人自己设备派来的试验");
+  return caller;
+}
+
 /** POST /api/peer/trial: check, then queue the trial's run here; the caller asks for the result by its id. */
 export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
-  if (caller !== OWNER) throw new HttpError(403, "只接受本人自己设备派来的试验");
+  const userId = requireOwnDevice(caller);
   const parsed = peerTrialRequestSchema.safeParse(body);
   if (!parsed.success) throw new HttpError(400, `试验的写法不对：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   const req = parsed.data;
@@ -86,23 +91,23 @@ export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
   }
   const spaces = [...new Set(repos.map((r) => r.space))];
   const created = createRun(app, {
-    kind: "peer-trial", spaceId: spaces[0] ?? "personal", title: truncate(`${req.from.title} · ${req.trial.object} × ${req.trial.check}（${req.from.node} 派来的试验）`, 120),
+    kind: "peer-trial", userId, spaceId: spaces[0] ?? personalSpaceId(userId), title: truncate(`${req.from.title} · ${req.trial.object} × ${req.trial.check}（${req.from.node} 派来的试验）`, 120),
     input: { request: req, repos, spaces } satisfies Input,
-    trigger: { via: "peer", by: { key: `user:${OWNER}`, name: "你" }, where: req.from.node, source: { kind: "peer", id: req.from.node, name: req.from.node } },
+    trigger: { via: "peer", by: { key: `user:${userId}`, name: "你" }, where: req.from.node, source: { kind: "peer", id: req.from.node, name: req.from.node } },
   });
   return { node: nodeId(app), runId: created.id };
 }
 
-function peerRun(app: App, id: string) {
+function peerRun(app: App, caller: string, id: string) {
+  requireOwnDevice(caller);
   const r = one<{ id: string }>(app.db, "select id from runs where id=? and kind='peer-trial'", id);
-  if (!r) throw new HttpError(404, `没有派来的试验运行 ${id}`);
+  if (!r || runUser(app, id) !== caller) throw new HttpError(404, `没有派来的试验运行 ${id}`);
   return getRun(app, id);
 }
 
 /** GET /api/peer/trial/:id: how the run stands; once it has ended, the report with its evidence files. */
 export function peerTrialResult(app: App, caller: string, id: string): PeerTrialResult {
-  if (caller !== OWNER) throw new HttpError(403, "只接受本人自己设备派来的试验");
-  const r = peerRun(app, id);
+  const r = peerRun(app, caller, id);
   const end = r.finishedAt ? Date.parse(r.finishedAt) : Date.now();
   const minutes = r.startedAt ? Math.max(0, (end - Date.parse(r.startedAt)) / 60_000) : 0;
   const ended = ["done", "failed", "cancelled"].includes(r.status);
@@ -129,15 +134,14 @@ export function evidenceFiles(app: App, ids: string[]) {
 
 /** POST /api/peer/trial/:id/cancel: the owner's device stopped the trial (the flow stopped, the stage reopened, the budget ran out). */
 export function cancelPeerTrialRun(app: App, caller: string, id: string) {
-  if (caller !== OWNER) throw new HttpError(403, "只接受本人自己设备派来的试验");
-  const r = peerRun(app, id);
+  const r = peerRun(app, caller, id);
   if (["queued", "running"].includes(r.status)) cancelRun(app, id);
   return { status: getRun(app, id).status };
 }
 
 /** trial_report in a trial sent here: kept with the run (files only: this device's src: ids do not open on the other one). */
 export async function reportPeerTrial(app: App, runId: string, report: TrialReport, by: string) {
-  const r = getRun(app, runId), input = r.input as Input;
+  const r = peerRun(app, runUser(app, runId), runId), input = r.input as Input;
   if (r.kind !== "peer-trial" || r.status !== "running") throw new HttpError(409, "这个试验已不是进行中的运行");
   if (report.trial !== input.request.trial.id) throw new HttpError(403, `这次运行只做试验 ${input.request.trial.id}`);
   const evidence: string[] = [];
@@ -175,6 +179,7 @@ async function prepare(app: App, owner: string, repos: Input["repos"]) {
 
 async function runPeerTrial(ctx: RunContext) {
   const { app } = ctx, r = ctx.run, input = r.input as Input, req = input.request;
+  const userId = requireOwnDevice(runUser(app, r.id));
   const blocked = (summary: string) => {
     ctx.output({ trialReport: { result: "blocked", summary, unsure: false, findings: [], evidence: [] } satisfies Report });
     return { text: summary };
@@ -214,7 +219,7 @@ async function runPeerTrial(ctx: RunContext) {
     try {
       const result = await runRole(app, {
         role: builtin ? name as RoleName : "assistant", spec: spec?.status === "active" ? spec : undefined, execution, ownAI: !!req.tier && !execution,
-        spaceId: input.spaces[0] ?? "personal", spaces: input.spaces.length ? input.spaces : undefined, cwd: dirs[0]?.dir, task, runId: r.id,
+        userId, spaceId: input.spaces[0] ?? personalSpaceId(userId), spaces: input.spaces.length ? input.spaces : undefined, cwd: dirs[0]?.dir, task, runId: r.id,
         signal: AbortSignal.any([ctx.signal, limit]), addTools: ["trial_report", "attach_artifact"],
         denyTools: ["read_ledger", "read_item", "read_run", "list_runs", "stage_report", "delegate_code", "study_push", "propose_directions", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction"],
         artifacts: true, onEvent: (e) => ctx.event(e.type, e),
