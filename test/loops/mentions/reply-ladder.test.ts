@@ -57,7 +57,7 @@ it("asks once, after enough drafts in a row sent unchanged, whether such replies
   expect(suggestReplyPromotion(app, "lark", "group")).toBeNull();
   const q = suggestReplyPromotion(app, "lark", "p2p")!;
   // The question reaches the owner as a notification (no chat to put it in) a moment later.
-  await vi.waitFor(() => expect(listNotifications(app).map((n) => n.title)).toContain("有问题等你回答"));
+  await vi.waitFor(() => expect(listNotifications(app, "owner").map((n) => n.title)).toContain("有问题等你回答"));
   expect(q.question).toContain("最近 3 次给私聊里找你的人拟的回复，你都原样发了");
   expect(q.options.map((o) => o.label)).toEqual(["直接发，发完告诉我", "继续先给我看"]);
   // Not asked again within the month.
@@ -84,7 +84,7 @@ it("leaves the setting alone on a no, when asking is turned off, and when replie
   app.config.mentions.reply.lark.group = "draft";
   const q = suggestReplyPromotion(app, "lark", "group")!;
   // The question reaches the owner as a notification (no chat to put it in) a moment later.
-  await vi.waitFor(() => expect(listNotifications(app).map((n) => n.title)).toContain("有问题等你回答"));
+  await vi.waitFor(() => expect(listNotifications(app, "owner").map((n) => n.title)).toContain("有问题等你回答"));
   await answerAsk(app, q.id, { choice: 1, by: "owner" });
   expect(mode("group")).toBe("draft");
 });
@@ -110,7 +110,7 @@ it("goes back to drafts at once when the owner dislikes a reminder of a reply se
   await handleNegativeNotification(app, n.id);
   expect(mode("p2p")).toBe("draft");
   expect(loadConfig(app.home).mentions.reply.lark.p2p).toBe("draft");
-  const told = listNotifications(app).filter((x) => x.id !== n.id);
+  const told = listNotifications(app, "owner").filter((x) => x.id !== n.id);
   expect(told).toHaveLength(1);
   expect(told[0]).toMatchObject({ title: "替你回复改回先给你看草稿", urgency: "later" });
   expect(told[0].body).toContain("你对替你回复 小王 的那条表示了不满意");

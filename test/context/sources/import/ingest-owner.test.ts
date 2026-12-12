@@ -87,6 +87,7 @@ describe("整理 of a member's personal space is that member's", () => {
     const app = setup();
     const src = note(app, "personal-ann", "note:old");
     const old = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal-ann", lane: "ingest:personal-ann", title: "整理新材料（1）", input: { sourceIds: [src], sourceStarts: { [src]: 1 } } });
+    run(app.db, "update runs set user_id=null, beneficiary_id=null, identity_id=null, scope=null where id=?", old.id);
     expect(userOf(app, old.id)).toBeNull();
     // New material joins it rather than queueing beside it.
     expect(scheduleIngest(app, "personal-ann", [note(app, "personal-ann", "note:new")])!.id).toBe(old.id);
@@ -102,7 +103,7 @@ describe("整理 of a member's personal space is that member's", () => {
     const src = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_a", title: "项目 A 群", text: "小王：在吗" });
     for (let i = 0; i < 6; i++)
       run(app.db, "insert into notifications(id, at, title, body, user_id, context, outcome) values(?,?,?,?,?,?,?)", `n${i}`, at, "提醒", "", "owner", JSON.stringify({ sourceRefs: [`src:${src.id}#L1-L1`] }), "unread");
-    expect(outcomeStats(app, { sourceId: src.id }).sent).toBe(6);
+    expect(outcomeStats(app, { userId: "owner", sourceId: src.id }).sent).toBe(6);
     expect(outcomeStats(app, { sourceId: src.id, userId: "ann" }).sent).toBe(0);
     run(app.db, "insert into items(id, space_id, user_id, title, kind, status, created_at, updated_at) values('i_own', 'personal', 'owner', '跟进环境回收通知', 'todo', 'cancelled', ?, ?)", at, at);
     run(app.db, `insert into reply_samples(id, channel, chat_id, chat_kind, asker_name, ask, last_ms, decision, final, reason, decided_at, created_at, source)

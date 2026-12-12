@@ -17,10 +17,10 @@ it("a held command's approval reaches Feishu once: its own card, no notification
 
   gate({ id: "ou_owner", idType: "open_id" });
   await new Promise((ok) => setTimeout(ok, 50));
-  expect(listNotifications(app)).toEqual([]);
+  expect(listNotifications(app, "owner")).toEqual([]);
   expect(sent).toEqual([]);
 
   // No Feishu id for the approver: no card goes out, so the notification still tells them.
   gate(null);
-  await expect.poll(() => listNotifications(app).map((n) => n.title)).toEqual(["有操作等你批准"]);
+  await expect.poll(() => listNotifications(app, "owner").map((n) => n.title)).toEqual(["有操作等你批准"]);
 });

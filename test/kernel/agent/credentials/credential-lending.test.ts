@@ -165,7 +165,7 @@ it.skipIf(!linuxSandbox)("短期命令凭据只交给持有人的执行进程，
 
 it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己没登录时：对话里的写命令替他发起登录，授权后这段对话接着做", async () => {
   setLogin(waitingLogin);
-  const chat = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal-reader", title: "示例", input: { conversationId: "conversation-1" } }).id;
+  const chat = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: { conversationId: "conversation-1" } }).id;
   const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId: chat, spaceId: "personal-reader", spaces: [], tools: new Set() });
   try {
     const result = await gate(["edit", "--project", "sample"], { stream: true }, borrowed);

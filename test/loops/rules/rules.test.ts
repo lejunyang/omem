@@ -44,7 +44,7 @@ it.each(["owner", "chat"] as const)("keeps hidden thinking independent from succ
     expect(results.every(r => !r.isError)).toBe(true);
     expect(getRun(app, runId).output.ruleFailure).toMatchObject({ to: failureTo });
     expect(sent).toEqual(failureTo === "chat" ? ["oc_reports"] : []);
-    expect(listNotifications(app).filter(n => n.title.includes("每周提醒"))).toHaveLength(failureTo === "owner" ? 1 : 0);
+    expect(listNotifications(app, "owner").filter(n => n.title.includes("每周提醒"))).toHaveLength(failureTo === "owner" ? 1 : 0);
     expect((await callTool({ ...ctx, runId: null }, "report_rule_failure", { summary: "不属于运行" })).isError).toBe(true);
   } finally { setLarkClient(null); app.db.close(); }
 });
@@ -88,7 +88,7 @@ describe("rules", () => {
     await dispatchRuleEvent(app, msg({ id: "om_2", type: "text" }));
     expect(listFirings(app, r.id)).toHaveLength(1);
     expect(getRule(app, r.id).hits).toBe(1);
-    const n = listNotifications(app).find((x) => x.title === "规则「报警卡片」");
+    const n = listNotifications(app, "owner").find((x) => x.title === "规则「报警卡片」");
     expect(n?.body).toContain("CPU 使用率超过 90%");
     expect(n?.urgency).toBe("urgent");
 

@@ -151,7 +151,7 @@ export function setUserRole(app: App, userId: string, role: string) {
 }
 
 /** Spaces a user may read; null means all (the owner). */
-export function accessibleSpaces(app: App, userId: string = OWNER): string[] | null {
+export function accessibleSpaces(app: App, userId: string): string[] | null {
   return spacesWith(app, userId, "space.read");
 }
 /**

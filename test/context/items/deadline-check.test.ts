@@ -104,7 +104,7 @@ describe("临期预查", () => {
     expect(one(app.db, "select 1 from asks where id=? and json_extract(context,'$.scheduledReminder')=1", card.id)).toBeTruthy();
     expect(card.options.map(o => o.label)).toEqual(["按这个开始", "先不用"]);
     expect(itemEvents(app, item.id).find(e => e.kind === "reminded")?.text).toBe("提醒已并入临期预查卡");
-    expect(listNotifications(app).filter(n => n.entityId === item.id)).toEqual([]);
+    expect(listNotifications(app, "owner").filter(n => n.entityId === item.id)).toEqual([]);
     expect((await pendingActions(app, "owner")).some(a => a.askId === card.id && a.itemId === item.id)).toBe(true);
     await expect(answerAsk(app, card.id, { by: "member-example", choice: 0 })).rejects.toThrow();
     await answerAsk(app, card.id, { by: "owner", choice: 0 });
@@ -126,7 +126,7 @@ describe("临期预查", () => {
     finish(job.id);
     offerDeadlineChecks(app, new Date(at(2)));
     expect(cards()).toEqual([]);
-    expect(listNotifications(app).filter(n => n.entityId === item.id)).toHaveLength(1);
+    expect(listNotifications(app, "owner").filter(n => n.entityId === item.id)).toHaveLength(1);
   });
 
   it("无定时提醒的结论也进入待处理；改期后不能用旧卡继续", async () => {
@@ -154,7 +154,7 @@ describe("临期预查", () => {
     expect(card.userId).toBe("ann");
     expect(one(app.db, "select 1 from asks where id=? and json_extract(context,'$.notificationOnly')=1", card.id)).toBeTruthy();
     expect((await pendingActions(app, "ann")).some(a => a.askId === card.id)).toBe(true);
-    const notice = listNotifications(app, 50, "ann").find(n => n.entityId === item.id)!;
+    const notice = listNotifications(app, "ann", 50).find(n => n.entityId === item.id)!;
     expect(notice.quiet).toContain("只记在这里");
     // Only she may continue from it.
     await expect(answerAsk(app, card.id, { by: "owner", choice: 0 })).rejects.toThrow();

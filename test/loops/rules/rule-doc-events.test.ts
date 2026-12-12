@@ -105,7 +105,7 @@ describe("document changes as rule events", () => {
     expect(fired[0].summary).toContain("差旅报销制度");
     expect(fired[0].summary).toContain("小王");
     expect(fired[0].summary).toContain("第三节：住宿标准");
-    expect(listNotifications(app, 5).some((n) => n.title.includes("制度改动"))).toBe(true);
+    expect(listNotifications(app, "owner", 5).some((n) => n.title.includes("制度改动"))).toBe(true);
     // Events arrive: the periodic check may leave subscribed captured documents alone.
     expect(docEventsArrive(app)).toBe(true);
     expect(subscribedSourceIds(app).size).toBe(0);
@@ -356,14 +356,14 @@ describe("delay, check and script actions", () => {
     const later = listRuns(app, { kind: "rule-fire" })[0];
     expect(later.input.actions).toHaveLength(2);
     expect(Date.parse(notBefore(app, later.id))).toBeGreaterThan(Date.now() + 25 * 60_000);
-    const before = listNotifications(app, 20).length;
+    const before = listNotifications(app, "owner", 20).length;
     vi.mocked(askModel).mockResolvedValueOnce(JSON.stringify({ yes: false, reason: "改的是备注" }));
     const i = later.input as any;
     expect((await fireAfterWait(app, rule.id, i.key, i.event, { actions: i.actions })).summary).toContain("否：改的是备注");
-    expect(listNotifications(app, 20).length).toBe(before);
+    expect(listNotifications(app, "owner", 20).length).toBe(before);
     vi.mocked(askModel).mockResolvedValueOnce(JSON.stringify({ yes: true, reason: "是状态" }));
     await fireAfterWait(app, rule.id, i.key, i.event, { actions: i.actions });
-    expect(listNotifications(app, 20).length).toBe(before + 1);
+    expect(listNotifications(app, "owner", 20).length).toBe(before + 1);
   });
 
   it("only the owner saves a rule with a script; a delay or check cannot end a rule", () => {

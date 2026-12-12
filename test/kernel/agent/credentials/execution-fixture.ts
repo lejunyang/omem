@@ -47,7 +47,7 @@ beforeEach(async () => {
   vi.stubEnv("USERPROFILE", ownerHome);
   app = testApp();
   createUser(app, { id: "reader", name: "用户" });
-  runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
+  runId = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
   token = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
   check.mockReset().mockResolvedValue({ state: "ok" });
   verify.mockReset().mockImplementation(async (_ctx, req) => {

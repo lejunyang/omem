@@ -46,7 +46,7 @@ it("negative wins over acted, known and read; removed and other people's reactio
 it("catches up a missed report reaction when labelling negative, once", async () => {
   setRung(app, "lark_write", "report");
   reportDone(app, { who: "助理" }, "lark_write", {}, { text: "已更新", isError: false });
-  const report = listNotifications(app)[0];
+  const report = listNotifications(app, "owner")[0];
   setNotificationCard(app, report.id, "missed-report");
   run(app.db, "update notifications set at = ? where id = ?", old(), report.id);
   feedback("missed-report", "negative", after(old()));
@@ -55,7 +55,7 @@ it("catches up a missed report reaction when labelling negative, once", async ()
   expect(rungOf(app, "lark_write")).toBe("ask");
   await handleNegativeNotification(app, report.id);
   expect(labelOutcomes(app)).toBe(0);
-  expect(listNotifications(app)).toHaveLength(2);
+  expect(listNotifications(app, "owner")).toHaveLength(2);
   expect(askModel).not.toHaveBeenCalled();
 });
 
@@ -68,11 +68,11 @@ it("catches up a missed ordinary reaction through the shared lesson path, once",
   await handleNegativeNotification(app, "missed");
   expect(outcome("missed")).toBe("negative");
   expect(listIgnoreRules(app)).toHaveLength(1);
-  expect(listNotifications(app).find((r) => r.id === "missed")?.ignoreRule?.rule).toBe(rule);
-  expect(listNotifications(app).find((r) => r.id !== "missed")?.urgency).toBe("later");
+  expect(listNotifications(app, "owner").find((r) => r.id === "missed")?.ignoreRule?.rule).toBe(rule);
+  expect(listNotifications(app, "owner").find((r) => r.id !== "missed")?.urgency).toBe("later");
   expect(labelOutcomes(app)).toBe(0);
   expect(askModel).toHaveBeenCalledOnce();
-  expect(listNotifications(app)).toHaveLength(2);
+  expect(listNotifications(app, "owner")).toHaveLength(2);
 });
 
 it.each(["positive", "ack"])("%s within 24 hours is acted and beats known/read", (polarity) => {
@@ -136,16 +136,16 @@ it("stats filter by run kind and cited chat; breakdown includes titles and only 
   const s = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_team", title: "项目 A", text: "排期" });
   n("h", { runId: "r", sourceRefs: [`src:${s.id}#L1`, `src:${s.id}#L2`] }, true);
   n("host"); labelOutcomes(app);
-  expect(outcomeStats(app, { sender: "heartbeat" })).toMatchObject({ sent: 1, read: 1, unread: 0 });
-  expect(outcomeStats(app, { sourceId: s.id })).toMatchObject({ sent: 1, read: 1 });
-  expect(outcomeStats(app, { sender: "host" })).toMatchObject({ sent: 1, unread: 1 });
-  expect(outcomeStats(app, { days: 1 }).sent).toBe(0);
-  expect(outcomeBreakdown(app).sources[0]).toMatchObject({ title: "项目 A", sourceId: s.id, sent: 1 });
+  expect(outcomeStats(app, { userId: "owner", sender: "heartbeat" })).toMatchObject({ sent: 1, read: 1, unread: 0 });
+  expect(outcomeStats(app, { userId: "owner", sourceId: s.id })).toMatchObject({ sent: 1, read: 1 });
+  expect(outcomeStats(app, { userId: "owner", sender: "host" })).toMatchObject({ sent: 1, unread: 1 });
+  expect(outcomeStats(app, { userId: "owner", days: 1 }).sent).toBe(0);
+  expect(outcomeBreakdown(app, "owner").sources[0]).toMatchObject({ title: "项目 A", sourceId: s.id, sent: 1 });
   for (let i = 0; i < 22; i++) {
     const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:oc_${i}`, title: `会话 ${i}`, text: "材料" });
     n(`n${i}`, { sourceRefs: [`src:${source.id}#L1`] });
   }
-  labelOutcomes(app); expect(outcomeBreakdown(app).sources).toHaveLength(20);
+  labelOutcomes(app); expect(outcomeBreakdown(app, "owner").sources).toHaveLength(20);
 });
 
 it("outcomeLine stays empty below five; otherwise gives the six counts", () => {

@@ -40,7 +40,7 @@ beforeEach(async () => {
   createUser(app, { id: "reader", name: "用户" });
   mkdirSync(accountHome(app, "reader"), { recursive: true });
   run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('reader',?,'logged-in',?)", kind, JSON.stringify({ scope: "self" }));
-  runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
+  runId = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
   token = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set(["report_command_trouble"]) });
   verify.mockReset().mockResolvedValue({ allowed: true, verifiedRead: true });
   drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify,

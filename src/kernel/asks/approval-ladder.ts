@@ -46,8 +46,8 @@ export function resetApprovalStreak(app: App, tool: string) {
   run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", resetKey(tool), now());
 }
 
-/** The owner's latest answers to this tool's approval requests, newest first: how many approvals before the first refusal. */
-export function approvalStreak(app: App, tool: string, userId = OWNER): number {
+/** This user's latest answers to this tool's approval requests, newest first: how many approvals before the first refusal. */
+export function approvalStreak(app: App, tool: string, userId: string): number {
   const window = new Date(Date.now() - STREAK_DAYS * 86400_000).toISOString();
   const reset = userId === OWNER ? one<{ value: string }>(app.db, "select value from kv where key = ?", resetKey(tool))?.value : undefined;
   const since = reset && reset > window ? reset : window;
@@ -73,7 +73,7 @@ export function suggestPromotion(app: App, ask: Pick<Ask, "tool" | "userId">, el
   const tool = ask.tool;
   const after = app.config.approvals.promoteAfter ?? 10;
   if (!tool || !after || ask.userId !== OWNER || rungOf(app, tool) !== "ask" || !eligible(tool)) return null;
-  if (approvalStreak(app, tool) < after) return null;
+  if (approvalStreak(app, tool, ask.userId) < after) return null;
   const last = Date.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", askedKey(tool))?.value ?? "");
   if (Number.isFinite(last) && Date.now() - last < ASK_AGAIN_DAYS * 86400_000) return null;
   run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", askedKey(tool), now());

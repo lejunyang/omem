@@ -22,7 +22,7 @@ function fixture() {
   const ctx: ToolContext = { app: f.app, runId: run.id, actor: 'agent', role: 'assistant', userId: 'owner', tools: null, spaces: null, spaceId: 'personal', browser: { id: 'desk', tabId: 7, url: `https://${f.site}/orders`, title: '订单' } };
   const bridge = browserBridge(f.app);
   bridge.hello({ browserId: 'desk', name: '浏览器', version: '1', sites: [f.site], capabilities: ['bridge-v1:tabs', 'bridge-v1:replay'] });
-  const notice = () => listNotifications(f.app).filter(n => n.askId).map(n => getAsk(f.app, n.askId!)).find(a => a.handler === 'behavior-change' && a.status === 'pending')!;
+  const notice = () => listNotifications(f.app, "owner").filter(n => n.askId).map(n => getAsk(f.app, n.askId!)).find(a => a.handler === 'behavior-change' && a.status === 'pending')!;
   const update = async (data = f.data) => {
     const result = await callTool(ctx, 'save_skill', { name, description: '保存订单', body: '填写并保存', attach: false, from_recording: f.recording.id, browser_steps: data });
     expect(result.isError, result.text).toBe(false);

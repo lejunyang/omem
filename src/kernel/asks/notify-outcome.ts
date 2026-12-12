@@ -60,7 +60,7 @@ export function labelOutcomes(app: App, { limit = 300 } = {}) {
 }
 
 /** `userId`: whose notifications (the owner's by default). */
-function labelled(app: App, days: number, userId = "owner") {
+function labelled(app: App, days: number, userId: string) {
   return all<Row>(app.db, "select id, at, context, outcome from notifications where user_id = ? and outcome is not null and at >= ?", userId, new Date(Date.now() - days * 86400_000).toISOString());
 }
 /** One sent as part of a list tells nothing about itself: it counts neither as sent nor as any reaction. */
@@ -72,7 +72,7 @@ function count(s: OutcomeStats, outcome: Outcome) {
 function senderOf(app: App, c: Context) {
   return c.runId ? one<{ kind: string }>(app.db, "select kind from runs where id = ?", c.runId)?.kind ?? "host" : "host";
 }
-export function outcomeStats(app: App, { days = 30, sender, sourceId, userId }: { days?: number; sender?: string; sourceId?: string; userId?: string } = {}): OutcomeStats {
+export function outcomeStats(app: App, { days = 30, sender, sourceId, userId }: { days?: number; sender?: string; sourceId?: string; userId: string }): OutcomeStats {
   const stats = empty();
   for (const n of labelled(app, days, userId)) {
     const c = json<Context>(n.context, {});
@@ -82,10 +82,10 @@ export function outcomeStats(app: App, { days = 30, sender, sourceId, userId }: 
   }
   return stats;
 }
-export function outcomeBreakdown(app: App, days = 30) {
+export function outcomeBreakdown(app: App, userId: string, days = 30) {
   const senders = new Map<string, OutcomeStats>();
   const sources = new Map<string, OutcomeStats & { sourceId: string; title: string }>();
-  for (const n of labelled(app, days)) {
+  for (const n of labelled(app, days, userId)) {
     const c = json<Context>(n.context, {});
     const sender = senderOf(app, c);
     if (!senders.has(sender)) senders.set(sender, empty());

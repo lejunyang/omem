@@ -74,12 +74,12 @@ describe("picking tools by group", () => {
     const app = testApp();
     // The tool comes with a whole group: it is left out of the group, not looked for by name.
     const off = createProposal(app, { target: "assistant", kind: "settings", title: "不用忘记", reason: "它不该删记忆", content: { remove_tools: ["forget"] }, runId: null });
-    applyProposal(app, off);
+    applyProposal(app, off, "owner");
     expect(loadRole("assistant", app).tools).not.toContain("forget");
     expect(roleTools(app, "assistant").tools).toContain("-forget");
     // Adding it back takes the exclusion away.
     const on = createProposal(app, { target: "assistant", kind: "settings", title: "还是要", reason: "要清理过期的", content: { add_tools: ["forget"] }, runId: null });
-    applyProposal(app, on);
+    applyProposal(app, on, "owner");
     expect(loadRole("assistant", app).tools).toContain("forget");
     expect(roleTools(app, "assistant").tools).not.toContain("-forget");
 
@@ -87,7 +87,7 @@ describe("picking tools by group", () => {
     saveAgentSpec(app, { name: "plain", description: "默认工具", prompt: "查资料。" }, "user");
     expect(readAgentSpec(app, "plain").tools).toEqual([]);
     const more = createProposal(app, { target: "plain", kind: "settings", title: "能记", reason: "要记下结论", content: { add_tools: ["remember"] }, runId: null });
-    applyProposal(app, more);
+    applyProposal(app, more, "owner");
     expect(readAgentSpec(app, "plain").tools).toEqual([...DEFAULT_SPEC_TOOLS, "remember"]);
   });
 

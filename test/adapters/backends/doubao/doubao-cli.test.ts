@@ -325,7 +325,7 @@ describe("doubao cli", () => {
       addMessage(app, thread.id, "user", "查看材料", null, { asker: "访客" });
       const run = createRun(app, { userId: "owner", kind: "ask", title: "群内代答", input: { conversationId: thread.id } });
       const result = await threadTurn({ app, run, signal: new AbortController().signal, output() {},
-        event: (type, data) => addRunEvent(app, run.id, type, data) }, thread.id, threadMessages(app, thread.id));
+        event: (type, data) => addRunEvent(app, run.id, type, data) }, thread.id, threadMessages(app, thread.id), "owner");
       expect(busy).toHaveBeenCalledTimes(route === "fallback" ? 1 : 0);
       expect(result.profileId).toBe(cli.id);
       expect(JSON.parse(result.text).reason).toBe("ask_risky");

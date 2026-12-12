@@ -140,7 +140,7 @@ it("a watched group's unattended turn prefers them too, and moves off the Doubao
     const m = threadMessages(app, conv).at(-1)!;
     const run = createRun(app, { userId: "owner", kind: "ask", title: text, lane: conv, input: { conversationId: conv, messageIds: [m.id] } });
     const events: { text?: string }[] = [];
-    const r = await threadTurn({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e as never), output() {} }, conv, [m]);
+    const r = await threadTurn({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e as never), output() {} }, conv, [m], "owner");
     return { profile: r.profileId, texts: events.flatMap(e => e.text ? [e.text] : []) };
   };
   try {
