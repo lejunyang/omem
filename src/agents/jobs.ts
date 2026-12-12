@@ -1029,7 +1029,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
     }
   }
   // What this run reads of each source (a chat from its new lines to the end now, a document whole):
-  // once it finishes, the follow-up of an item takes 整理's findings for these lines (flows/follow-findings.ts).
+  // once it finishes, the follow-up of an item takes 整理's findings for these lines (loops/flows/follow/findings.ts).
   const reading: { sourceId: string; from: number; to: number; version: string }[] = [];
   for (const id of sourceIds) {
     try {

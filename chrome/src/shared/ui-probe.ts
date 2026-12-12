@@ -2,7 +2,7 @@ import type { CollectOptions, CompMatcher } from "../../../src/loops/uidesign/pr
 import type { ProbeNode } from "../../../src/loops/uidesign/types.ts";
 import { redactPageText } from "./page-redaction.ts";
 
-/** 扩展在连接 omem 时声明自己会采页面快照（和仓库 src/uidesign/probe-browser.ts 的 PROBE_CAPABILITY 一致）。 */
+/** 扩展在连接 omem 时声明自己会采页面快照（和仓库 src/loops/uidesign/probe/browser.ts 的 PROBE_CAPABILITY 一致）。 */
 export const UI_PROBE_CAPABILITY = "uidesign-probe-v1";
 
 const str = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v : undefined;

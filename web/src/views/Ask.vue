@@ -38,7 +38,7 @@ type Message = {
     interim?: boolean;
     /** A short reply from the front desk while a long turn of this conversation goes on (src/agents/front-desk.ts). */
     front?: boolean;
-    /** Pair beside the turn (src/agents/pair-scout.ts `pairMeta`, all four kinds): the line under the answer. */
+    /** Pair beside the turn (src/loops/chat/pair/pair-scout.ts `pairMeta`, all four kinds): the line under the answer. */
     pairing?: unknown;
     /** The supplement the partner's late notes led to (先发后补): a second message, marked 补充. */
     pairFollowup?: boolean;

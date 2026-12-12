@@ -13,7 +13,7 @@ import { HttpError } from "./util.ts";
  * - `skills`: the member's own skills, in their own runs only (agents/personal-skills.ts). The owner's alone too.
  * - `today` (+ `todayAt`): their morning card (items/today.ts); `push`: item notices the assistant starts
  *   by itself reach their Feishu (core/item-push.ts); `flowReview`: a notice with the review when a flow
- *   on one of their items ends (flows/review.ts).
+ *   on one of their items ends (loops/flows/review.ts).
  *
  * A member may switch `push` and `today` for themselves (`users.settings.assist`): their choice goes over
  * the owner's default, but not over an override the owner set to off for them.

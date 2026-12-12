@@ -13,7 +13,7 @@
  * The functions here are written in TypeScript but sent as their own source (`Function.toString`,
  * the types already gone at run time), so each one stands alone: no imports, no names from outside
  * the script. The ones that decide something (the selector, finding the element again, where a lost
- * element's marker goes) take plain arguments and are tested in test/uidesign-comments.test.ts.
+ * element's marker goes) take plain arguments and are tested in test/loops/uidesign/uidesign-comments.test.ts.
  */
 
 import { tweakChoices, tweakMatch, TWEAK_PROPS, type PanelTokens } from "./tweak-overlay.ts";

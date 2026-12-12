@@ -33,7 +33,7 @@ function currentStages(app: App, scope: { ids?: string[]; spaceIds?: string[]; s
       and s.state in ('gated','doing','blocked','stale','pending')
     ) where position=1 order by since,item_id`, ...(scope.ids ? [JSON.stringify(scope.ids)] : []), ...(scope.userId ? [scope.userId, JSON.stringify(scope.sharedSpaces ?? [])] : []), ...(scope.spaceIds ? [JSON.stringify(scope.spaceIds)] : []));
 }
-/** A stage a named person other than the item's owner holds: it waits on them (flows/people.ts). */
+/** A stage a named person other than the item's owner holds: it waits on them (loops/flows/people.ts). */
 const heldByOther = (r: CurrentStage) => !!r.assignee && r.waiting_on !== "owner";
 const waitsForOwner = (r: CurrentStage) => r.state === "gated" && !heldByOther(r) || r.state === "doing" && r.by === "owner" || r.waiting_on === "owner";
 /** One bounded query for the already permission-filtered item list; never loads flow bodies. */

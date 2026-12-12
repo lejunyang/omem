@@ -74,7 +74,7 @@ export type FixView = {
   space: string | null;
   /** The branch the check was of: the delegation's work branch in that repository. */
   branch: string | null;
-  /** The repositories the person may read, each with whether a style-only delegation can start there and why not (uidesign/fix.ts startFix). */
+  /** The repositories the person may read, each with whether a style-only delegation can start there and why not (loops/uidesign/fix.ts startFix). */
   spaces: FixTarget[];
 };
 

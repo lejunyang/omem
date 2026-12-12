@@ -46,7 +46,7 @@ type Part = { source: string; from: number; to: number; updatedAt: string; lines
 type Mate = { itemId: string; userId: string; startedAt: string; chat: string; source: string; via: string };
 /**
  * `parts`: the lines read as they are (what 整理 does not cover). `findings`: the item's new findings
- * (flows/follow-findings.ts) — their ids, the lines they cite, and where the findings cursor goes after this batch.
+ * (loops/flows/follow/findings.ts) — their ids, the lines they cite, and where the findings cursor goes after this batch.
  */
 type Batch = { startedAt: string; parts: Part[]; findings?: { ids: string[]; refs: string[]; through: FindingsMark } };
 type ChangeRow = { id: string; item_id: string; at: string; type: string; summary: string; detail: string | null; req: string | null; stages: string; refs: string; run_id: string; status: string; ask_id: string | null; due: string | null; risk?: string | null; next?: string | null; origin?: string; noise?: number };
@@ -348,7 +348,7 @@ function matesBrief(app: App, mates: Mate[]) {
 type Collected = { parts: Part[]; covered: Part[]; count: number; latest: number; waiting: string[]; late: string[] };
 /**
  * The new content of an item's places since their cursors. Lines an ingest run of the item's person
- * finished reading (flows/follow-findings.ts) are 整理's: they reach the follow-up as its findings, and
+ * finished reading (loops/flows/follow/findings.ts) are 整理's: they reach the follow-up as its findings, and
  * here they only move the cursor on (`covered`). Lines 整理 has in hand and not finished are waited for
  * (`waiting`), at most ingestWaitMs from when they were said, then read as they are (`late`). Everything
  * else is read as lines, as before: omem's own conversations (never digested), and what 整理 skips — a
@@ -686,7 +686,7 @@ function askGroup(app: App, r: Run, rows: ChangeRow[], id: string, startedAt: st
   const item = getItem(app, id), flow = followAnchor(app, id)?.flow;
   const stages = flow ? itemStages(app, id) : [], definitions = flow?.definition.stages ?? [];
   const states: Record<string, string> = { doing: "进行中", done: "已完成", pending: "未开始", blocked: "卡住", gated: "等本人确认", stale: "待复核", skipped: "已跳过" };
-  // A start handed to a person waits on them (flows/people.ts), not on the owner.
+  // A start handed to a person waits on them (loops/flows/people.ts), not on the owner.
   const word = (s?: (typeof stages)[number]) => s?.state === "gated" && held(s) ? `等${s.waitingOn}确认` : states[s?.state ?? "pending"];
   const impact = (ids: string[]) => ids.map((id) => `${definitions.find((s) => s.id === id)?.name ?? id}（${word(stages.find((s) => s.id === id))}）`).join("、");
   const group = rows.map(r => viewChange(app, r));
@@ -789,7 +789,7 @@ async function settleChanges(app: App, r: Run, item: Item, f: NonNullable<Return
 }
 
 /**
- * A change that lands on a stage someone other than the item's person holds now (flows/people.ts): they
+ * A change that lands on a stage someone other than the item's person holds now (loops/flows/people.ts): they
  * hear of it the way they hear of the stage, a notice that opens it (as engine.ts flowReminders sends).
  */
 function tellHolders(app: App, item: Item, changes: ChangeRow[]) {

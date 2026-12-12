@@ -286,7 +286,7 @@ export async function captureUrl(app: App, url: string, opts: CaptureOptions = {
 }
 
 /**
- * What prototypes register (`setSceneCapture`, uidesign/protos.ts): a scene's page through
+ * What prototypes register (`setSceneCapture`, loops/uidesign/protos/index.ts): a scene's page through
  * `captureUrl`, with the components of the repository's spec recognized (the one for the scene's page
  * and viewport when the repository has several, protos.ts `protoSpecChoice`).
  */

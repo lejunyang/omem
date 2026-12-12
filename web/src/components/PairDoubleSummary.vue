@@ -4,7 +4,7 @@ import { DOUBLE_REASON, secondsText, type PairDouble } from "../lib/pairing";
 
 /**
  * 双答 for one round (`output.pairing.double` of the main turn, the second answer `pair-second` and the
- * merge `pair-followup` with `input.pairMerge`; src/agents/pair-doubles.ts `doubleSummary`): how it
+ * merge `pair-followup` with `input.pairMerge`; src/loops/chat/pair/pair-doubles.ts `doubleSummary`): how it
  * ended, the merge's five counts, which AI answered second, the wait, and links to the other two runs.
  * `here` says which of the three runs the page is on, so it does not link to itself.
  */

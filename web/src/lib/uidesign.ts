@@ -1,6 +1,6 @@
 /**
  * The interface-design pages (views/UiDesign*.vue, docs/v2/ui-design.md): the shapes the server sends
- * (src/uidesign/*-http.ts), and the pure parts of the pages — where an item of a merged spec comes
+ * (src/loops/uidesign/*-http.ts), and the pure parts of the pages — where an item of a merged spec comes
  * from, what a proposal would change, findings grouped by rule, who may press which button, preview
  * links for a scene. Nothing here talks to the server.
  */
@@ -12,7 +12,7 @@ export type { ComponentEntry, Pattern, RuleException, RuleSetting, Spec, Tokens 
 // ---- specs ------------------------------------------------------------------------------------
 
 export type SpecFault = { spec?: string; file?: string; field?: string; message: string };
-/** A space that uses a spec: by default (`uidesign.spec`) or for some folders or pages (`uidesign.specs`, src/uidesign/spec.ts `SpecUse`). */
+/** A space that uses a spec: by default (`uidesign.spec`) or for some folders or pages (`uidesign.specs`, src/loops/uidesign/spec.ts `SpecUse`). */
 export type SpecUse = { id: string; name: string; default?: boolean; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number };
 export type SpecEntry = { name: string; extends: string | null; spaces: SpecUse[]; components?: number; patterns?: number; error: SpecFault | null };
 /** Where a spec is used, for the list: `示例商城` by default, `示例商城 · 移动端 H5：wap/**、/m/**` for a scope. */
@@ -21,7 +21,7 @@ export function specUseText(u: SpecUse): string {
   const parts = [...(u.paths ?? []), ...(u.pages ?? []), ...(u.maxWidth ? [`视口 ≤${u.maxWidth}px`] : [])];
   return `${u.name}${u.label ? ` · ${u.label}` : ""}${parts.length ? `：${parts.join("、")}` : ""}`;
 }
-/** A spec's own files as read (src/uidesign/spec.ts RawSpec): only what this spec writes itself. */
+/** A spec's own files as read (src/loops/uidesign/spec.ts RawSpec): only what this spec writes itself. */
 export type RawSpec = {
   name: string;
   tokens: Partial<Omit<Tokens, "font">> & { font?: Partial<Tokens["font"]> };
@@ -46,7 +46,7 @@ export type SpecProposal = {
   decidedBy: string | null; decidedAt: string | null; note: string | null; commit: string | null;
 };
 
-/** The files a spec may hold, in the order they are shown (src/uidesign/spec.ts checkSpecFile). */
+/** The files a spec may hold, in the order they are shown (src/loops/uidesign/spec.ts checkSpecFile). */
 export const SPEC_FILE_ORDER = ["tokens.json", "components.yaml", "rules.yaml", "README.md"];
 export function specFileOrder(files: string[]): string[] {
   const rank = (f: string) => {
@@ -297,7 +297,7 @@ export type ProtoScene = {
   /** The page probe kept of this scene: the baseline of a comparison once the version is confirmed. */
   probe?: string | null;
 };
-/** The target of the comparison made of a scene after the prototype became production code (src/uidesign/compare-migrated.ts). */
+/** The target of the comparison made of a scene after the prototype became production code (src/loops/uidesign/compare-migrated.ts). */
 export const migratedTarget = (protoId: string, scene: string) => `proto:${protoId}#scene=${scene}@code`;
 export type ProtoChecks = {
   quick: { command: string; ok: boolean; code: number; ms: number; tail: string } | null;
@@ -357,7 +357,7 @@ export function protoActions(p: Pick<UiProto, "status" | "version" | "confirmedV
 
 /**
  * The ways a version shows side by side (its scenes' `option`, in order); empty when it is one way. Such a
- * version is picked from, not confirmed (src/uidesign/protos.ts versionOptions).
+ * version is picked from, not confirmed (src/loops/uidesign/protos/index.ts versionOptions).
  */
 export function versionOptions(v: Pick<ProtoVersion, "scenes"> | null | undefined): string[] {
   const out = [...new Set((v?.scenes ?? []).map((s) => s.option).filter((o): o is string => !!o))];
@@ -377,7 +377,7 @@ export function paramOf(url: string, key: string): string | null {
 }
 
 export type CommentStatus = "open" | "doing" | "done" | "dropped";
-/** A style patch tweaked on the preview page (src/uidesign/patches.ts StylePatch). */
+/** A style patch tweaked on the preview page (src/loops/uidesign/patches.ts StylePatch). */
 export type PatchChange = { prop: string; from: string; to: string; token?: string; offScale?: boolean };
 export type StylePatch = {
   selector: string; tag?: string; text?: string; scope: "one" | "all"; count?: number; src?: string; changes: PatchChange[];
@@ -390,7 +390,7 @@ export type UiComment = {
   fixedIn: number | null; reply: string | null; replyAt: string | null; createdAt: string; mine: boolean; canManage: boolean;
   patch?: StylePatch | null;
 };
-/** The properties the panel tweaks, as people call them (the same words as src/uidesign/patches.ts PATCH_PROPS). */
+/** The properties the panel tweaks, as people call them (the same words as src/loops/uidesign/patches.ts PATCH_PROPS). */
 export const PATCH_PROPS: Record<string, string> = {
   "padding-top": "上内边距", "padding-right": "右内边距", "padding-bottom": "下内边距", "padding-left": "左内边距",
   "margin-top": "上外边距", "margin-right": "右外边距", "margin-bottom": "下外边距", "margin-left": "左外边距",
@@ -432,7 +432,7 @@ export type UiCheck = {
   /** A comparison: what the page was compared against (`figma:<file>:<node>`, `proto:<id>:<version>:<scene>`, `probe:<id>`). */
   baseline?: string | null; baselineProbeId?: string | null;
 };
-/** What one check's detail adds for 交给修复 (src/uidesign/checks-http.ts FixView). */
+/** What one check's detail adds for 交给修复 (src/loops/uidesign/http/checks.ts FixView). */
 export type FixTarget = { id: string; name: string; ok: boolean; reason?: string };
 export type FixView = { space: string | null; branch: string | null; spaces: FixTarget[] };
 /** A comparison's baseline as the server read it (checks-http.ts BaselineView). */
@@ -469,7 +469,7 @@ export function checkTarget(c: Pick<UiCheck, "target" | "scene" | "kind" | "task
   if (m) return { text: `交办的改动${m[2] ? ` · ${m[2]}` : ""}`, link: `#/code/${m[1]}`, title: t };
   m = /^run:([^@]+)(?:@(.+))?$/.exec(t);
   if (m) return { text: `运行的改动${m[2] ? ` · ${m[2]}` : ""}`, link: `#/runs/${m[1]}`, title: t };
-  // A prototype's page after it became production code (src/uidesign/compare-migrated.ts).
+  // A prototype's page after it became production code (src/loops/uidesign/compare-migrated.ts).
   m = /^proto:([^#@]+)#scene=([^@]*)@code$/.exec(t);
   if (m) return { text: `原型转正后的页面 · ${m[2]}`, link: `#${udPath("protos", m[1])}`, title: t };
   const [addr] = t.split("#scene=");
@@ -500,7 +500,7 @@ export function filterFindings(list: StoredFinding[], f: FindingFilter): StoredF
 }
 /** Where a finding is: `file:line` for the source, the selector for a page. */
 export const findingPlace = (f: Pick<Finding, "file" | "line" | "node">) => (f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : f.node ?? "");
-/** Comparison rules cannot be written down as exceptions (src/uidesign/checks.ts). */
+/** Comparison rules cannot be written down as exceptions (src/loops/uidesign/checks.ts). */
 export const exceptionable = (f: Pick<Finding, "rule">) => !f.rule.startsWith("compare.");
 
 // ---- comparisons ---------------------------------------------------------------------------------
@@ -523,7 +523,7 @@ export function comparePart(f: Pick<Finding, "rule" | "layer">): ComparePart | n
   const layer = m?.[1] ?? f.layer;
   return layer === "component" || layer === "style" || layer === "relation" || layer === "size" ? layer : null;
 }
-/** What each compared property is called (src/uidesign/check/compare.ts: the second part of `compare.<layer>.<prop>`). */
+/** What each compared property is called (src/loops/uidesign/check/compare.ts: the second part of `compare.<layer>.<prop>`). */
 export const COMPARE_PROP: Record<string, string> = {
   name: "组件", variant: "变体", missing: "没找到", extra: "多出来",
   color: "文字颜色", bg: "背景色", text: "文字", fontSize: "字号", fontWeight: "字重", lineHeight: "行高", radius: "圆角", border: "描边", shadow: "阴影", opacity: "透明度",
@@ -567,7 +567,7 @@ export function baselineText(b: BaselineView | null | undefined): { kind: string
 }
 
 export const PAIR_HOW: Record<UsedPair["how"], string> = { person: "人给的", selector: "按相同选择器配的", auto: "按组件、文字和位置配的" };
-/** How sure an automatic pair is, in words: the engine pairs from 0.34 up (src/uidesign/check/compare.ts MIN_SCORE). */
+/** How sure an automatic pair is, in words: the engine pairs from 0.34 up (src/loops/uidesign/check/compare.ts MIN_SCORE). */
 export const pairSure = (score: number) => (score >= 0.75 ? "很有把握" : score >= 0.5 ? "比较有把握" : "把握不大");
 
 /** The kept pairs after taking one away (by its place in the list). An empty list removes them on the server. */
@@ -595,7 +595,7 @@ export function missingNode(f: Pick<StoredFinding, "id" | "findingId" | "rule">,
   return f.findingId.startsWith(prefix) ? f.findingId.slice(prefix.length).replace(/:$/, "") || null : null;
 }
 
-// ---- 交给修复 (the style-only delegation, src/uidesign/fix.ts) -----------------------------------------
+// ---- 交给修复 (the style-only delegation, src/loops/uidesign/fix.ts) -----------------------------------------
 
 /** A finding a style-only delegation can work on: it has a place in the source. */
 export const fixable = (f: Pick<Finding, "file">) => !!f.file;
@@ -624,8 +624,8 @@ export function fixDefault(fix: FixView | null | undefined): string | null {
 
 // ---- the space settings `uidesign` ----------------------------------------------------------------
 
-/** The space setting `uidesign` (src/core/spaces.ts, uidesign/repo-proto.ts): checked by the server when saved. */
-/** One entry of `uidesign.specs` (src/uidesign/spec-scope.ts `specScopeSchema`). */
+/** The space setting `uidesign` (src/core/spaces.ts, loops/uidesign/protos/repo-proto.ts): checked by the server when saved. */
+/** One entry of `uidesign.specs` (src/loops/uidesign/spec-scope.ts `specScopeSchema`). */
 export type SpecScopeSetting = { spec: string; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number };
 export type UdSettings = {
   spec?: string;
@@ -633,7 +633,7 @@ export type UdSettings = {
   repoProto?: { command?: string; sceneParam?: string; scenes?: string | string[]; paths?: string | string[]; quickCheck?: string; skill?: string; promote?: { skill?: string; check?: string } };
   playground?: string | { space: string; command?: string; stateParam?: string; quickCheck?: string };
   previewMock?: { set?: string; param?: string };
-  /** A repository's paths a style-only delegation may change (src/uidesign/repo-proto.ts fixPathsSchema). */
+  /** A repository's paths a style-only delegation may change (src/loops/uidesign/protos/repo-proto.ts fixPathsSchema). */
   fixPaths?: string | string[];
 };
 const emptyish = (v: unknown): boolean =>
@@ -729,7 +729,7 @@ export function scopedSpecsForSpace(spaces: { id: string; kind: string; parentId
   return [...new Set((from.specs ?? []).map((e) => e.spec).filter(Boolean))];
 }
 
-// ---- the data page: numbers of the design work (GET /api/uidesign/stats, src/uidesign/stats.ts) --------
+// ---- the data page: numbers of the design work (GET /api/uidesign/stats, src/loops/uidesign/stats.ts) --------
 
 export type UiDesignStats = {
   from: string; to: string; spaces: string[]; capped: boolean;

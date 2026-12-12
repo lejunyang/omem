@@ -168,7 +168,7 @@ watch(() => version.value?.runId, async (run) => {
 
 /**
  * After it became production code (`migrated`), the host compared each scene of the confirmed version with
- * the production page (src/uidesign/compare-migrated.ts): the newest such check of each scene.
+ * the production page (src/loops/uidesign/compare-migrated.ts): the newest such check of each scene.
  */
 const migratedChecks = ref<{ scene: ProtoScene; check: UiCheck | null }[] | null>(null);
 const confirmedScenes = computed(() => (p.value?.confirmedVersion ? p.value.versions.find((v) => v.seq === p.value!.confirmedVersion)?.scenes ?? [] : []));

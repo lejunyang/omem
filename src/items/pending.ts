@@ -128,7 +128,7 @@ export async function pendingView(app: App, userId: string) {
     add("ask", ask.id, group, label, ask.stageCard ? `${ask.stageCard.title} · ${ask.stageCard.itemTitle}` : ask.question, ask.createdAt, { askId: ask.id, href: ask.stageCard ? `#${ask.stageCard.flowUrl.split("#").at(-1)}` : `#/ui/${ask.id}`, ...(itemId && { itemId }), ...(deadline && { deadline }) });
   }
 
-  // A stage a named person holds waits on them, not on the item's owner (flows/people.ts).
+  // A stage a named person holds waits on them, not on the item's owner (loops/flows/people.ts).
   const gates = rows<{ itemId: string; title: string; flowName: string; stageId: string; name: string; state: string; since: string; askId: string | null }>(
     `select i.id itemId, i.title, json_extract(f.definition,'$.name') flowName, s.stage_id stageId,
        json_extract(d.value,'$.name') name, s.state, s.since, s.ask_id askId

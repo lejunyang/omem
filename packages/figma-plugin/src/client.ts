@@ -1,5 +1,5 @@
 /**
- * The window's side of the channel to omem (src/uidesign/figma-plugin/http.ts on the host), apart from
+ * The window's side of the channel to omem (src/loops/uidesign/figma-plugin/http.ts on the host), apart from
  * the page so it can be tested with a fake fetch: pair, say hello, long-poll, post results and
  * presence. Every call carries the plugin's own token and nothing else (no cookies: `credentials:
  * "omit"`), which is all the host accepts on these routes.

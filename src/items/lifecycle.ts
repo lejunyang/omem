@@ -356,7 +356,7 @@ onItemStatus((app, before, after, actor) => {
   else lineReopened(app, before, after, actor);
 });
 
-/** The flow of a top-level item ran to its end: with nothing open under it, 观察. (flows/engine.ts end) */
+/** The flow of a top-level item ran to its end: with nothing open under it, 观察. (loops/flows/engine.ts end) */
 export function flowCompleted(app: App, itemId: string) {
   if (rootOf(app, itemId) !== itemId) return null;
   const item = getItem(app, itemId);

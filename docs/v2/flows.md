@@ -152,7 +152,7 @@ stages:
 - **轮到时**：阶段行记下 `item_stages.assignee`（有索引 `person_stages`），`waiting_on` 写 ta 的名字（落到事项主人自己时写 `owner`，和 `by: owner` 一样算本人的事）。卡片用 ta 的渠道发（绑了飞书就由机器人私聊），出现在 ta 的“等我的”；事项主人收到一条不急的通知。阶段一变状态，`assignee` 就清空，交出去总是明确写的。
 - **ta 能做的**：对自己这一段做完、确认开始、先别做、记一笔、补录（`/flow/stages/:stage/done|confirm|hold|record`，路由规则 `STAGE_HOLDER`），或在自己的运行里 `stage_report` 交这一段的 `done` / `blocked`（要依据，不能 `skip`）；完成规则和本人阶段相同，`done: confirm` 的 ta 说了再问本人。ta 不因此有事项别的编辑权：跳过、重开、停流程、改事项都还要事项的权限。ta 读不到事项了（比如移出了空间），这一段就不再算 ta 的。
 - **别人替 ta**：事项主人和本人可以替 ta 做完、确认或补录，阶段日志写“本人代小王做完了”“小林代小王：……”；助手或别的运行替 ta 报做完，先发卡片问 ta。ta 选“做不了”，这一段卡住、交回事项主人，处理后再交给 ta。
-- **到人**：`personStagesFor(app, userId)`（`src/flows/people.ts`）列出等某个人的阶段（做 / 开始 / 确认三类，一次带索引的查询，最多 50 条），给每日卡片和“等我的”用；`ask_member_progress` 不写人时问当前阶段的承担人。
+- **到人**：`personStagesFor(app, userId)`（`src/loops/flows/people.ts`）列出等某个人的阶段（做 / 开始 / 确认三类，一次带索引的查询，最多 50 条），给每日卡片和“等我的”用；`ask_member_progress` 不写人时问当前阶段的承担人。
 
 阶段完成前，本人还可以启用插件检查。检查只能收紧已有完成规则，拦下时给出原因与证据，本人可对这一次仍然通过。强制超时暂停，非强制错误记下后放行；进入前的签字和关卡升降保持原来的规则。
 
@@ -166,7 +166,7 @@ stages:
 
 `budget: { minutes: 240, trials: 8 }` 支持运行阶段和 `by: { object: trials, agent?, skill? }`。普通运行按本轮累计分钟由巡检取消并卡住，试验数字段只保存；trials 一次做一个试验，用满试验数或分钟则完成本轮阶段，剩下的留到下一轮。`escalate: { to: strong, max: 2 }` 用于指定了 AI 的这两类阶段，未交结果或拿不准时带反馈换档重做；trials 对同一个试验最多升档一次。事项本人可通过预算接口改副本的预算和升档上限；重开同一轮不会清空已用预算和升档次数。轮次、历史快照与研究细节见 `studies.md` 的两期实现。
 
-`together: push` 只用于运行阶段：几件事项跟着的交办推的是同一个提交（交办 `output.pushed` 里每个仓库的 `head` 都相同）、又走到同一流程的同一段时，合用一个运行。第一件到的建运行，延后一分钟开始（`not_before`），这期间到的同类事项并进这个运行（`input.items`，标题“N 件事项 · 段名”）；开始时只留下仍在等这个运行的事项，任务列出它们共用的推送和每件自己的任务。结果按事项分开：`report_tests` 必须带 `item`（结果记在 `req_tests.item_id`），每件各用一次 `stage_report`；事项页只显示自己的用例，合用运行里没放进用例的截图不归到任何一件。某件的流程停了或这一段被重开，只把它从合用的运行里拿掉，别的照做；所有件都拿掉才取消运行。没有推送记录的事项照常一件一个运行。实现在 `src/flows/engine.ts`（`pushKey`、`joinBatch`、`batchTask`、`prepareStage`、`stopStageRun`）。
+`together: push` 只用于运行阶段：几件事项跟着的交办推的是同一个提交（交办 `output.pushed` 里每个仓库的 `head` 都相同）、又走到同一流程的同一段时，合用一个运行。第一件到的建运行，延后一分钟开始（`not_before`），这期间到的同类事项并进这个运行（`input.items`，标题“N 件事项 · 段名”）；开始时只留下仍在等这个运行的事项，任务列出它们共用的推送和每件自己的任务。结果按事项分开：`report_tests` 必须带 `item`（结果记在 `req_tests.item_id`），每件各用一次 `stage_report`；事项页只显示自己的用例，合用运行里没放进用例的截图不归到任何一件。某件的流程停了或这一段被重开，只把它从合用的运行里拿掉，别的照做；所有件都拿掉才取消运行。没有推送记录的事项照常一件一个运行。实现在 `src/loops/flows/engine.ts`（`pushKey`、`joinBatch`、`batchTask`、`prepareStage`、`stopStageRun`）。
 
 运行阶段还可写 `tools: [propose_directions]` 等临时工具，只接受 study 分组，不增加其他权限。定方向有尚未做完的已确认方向时直接跳过；记录、trials 对象与内置研究流程见 `studies.md`。研究非 manual 流程连着 `flows.idleRounds` 轮（默认 3）没有新发现，就停止自动开轮并告诉本人；manual 只显示计数。
 
@@ -439,7 +439,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 在“编码交付”之后，没有走流程的事项时不出现。范围是期间内还在走或结束于期间内的流程副本（`item_flows` 每件一行，按开始、结束时间筛），本人看可读空间里的全部，成员只看自己的事项；空间筛选照常，按人、模型、场景、会话等运行条件筛选时板块只留一句说明，不统计。
 
-- 每件事用流程回顾的 `reviewStages`（`src/flows/review.ts`）算：分钟用全部阶段日志、裁到所选期间；返工只数期间里发生的行。某段在期间里有在做、等确认或卡住的时间，或有返工，才算这件事“碰过”这一段。
+- 每件事用流程回顾的 `reviewStages`（`src/loops/flows/review.ts`）算：分钟用全部阶段日志、裁到所选期间；返工只数期间里发生的行。某段在期间里有在做、等确认或卡住的时间，或有返工，才算这件事“碰过”这一段。
 - 顶上五个数：走流程的事项（期间里碰过任意一段的）、走完的、中途停下或随事项关闭的（按 `item_flow_reviews` 的结束方式和结束时间）、等本人的时间合计、本人要求返工的次数。
 - 每份流程定义一张表：行是阶段，“在做 / 等你 / 卡住”是碰过这一段的事项平均每件多少小时，返工是次数。“等你”包括关卡等本人点头、本人承担的一段和做完等本人确认的时间，和“在做”“卡住”有重叠。每个数的明细是那几件事项和各自的值。
 - 只算事项最近一次开始的流程；以前重新开始过的那次只在回顾表里有，不进各段的时长。数据量是每件事几十行日志，按事项索引逐件读，不加汇总表。
@@ -450,7 +450,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 - `item_flows(item_id, flow_id, definition, started_at, ended_at, auto_streak)`：一件事的流程副本。
 - `item_stages(item_id, stage_id, state, attempt, entered_at, done_at, by, waiting_on, evidence, note)`。
-- `item_stage_log(id, item_id, stage_id, at, from_state, to_state, actor, run_id, refs, note, round, waiting_on, event)`：阶段类指标和流程回顾都读它；`waiting_on` 是这一行之后这一段在等谁，`event` 标出状态说不清的那几种（重开、拒绝、关卡的问和答……，见 `src/flows/review.ts`）。
+- `item_stage_log(id, item_id, stage_id, at, from_state, to_state, actor, run_id, refs, note, round, waiting_on, event)`：阶段类指标和流程回顾都读它；`waiting_on` 是这一行之后这一段在等谁，`event` 标出状态说不清的那几种（重开、拒绝、关卡的问和答……，见 `src/loops/flows/review.ts`）。
 - `item_flow_reviews(item_id, started_at, flow_id, user_id, ended_at, how, review, coach_run, updated_at)`：流程结束时的回顾，随事项拉取。
 - `flow_signals(id, at, kind, keys, payload, item_id, outcome)`：留 30 天。
 - `flow_objects(id, provider, kind, key, title, status, fields, link, checked_at, changed_at)`、`item_objects(item_id, object_id, stage_id, added_by, at)`。
@@ -489,11 +489,11 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/flows/definitions.ts` | YAML + Zod 校验、适用清单、知识库 Git 保存、内置文件补缺播种。仓库自带一份 `flows/library/delivery.yaml`（需求交付：澄清 → 需要时出方案 → 编码与评审 → 本人推送 → 上线确认）；目录为空或不存在也能启动。 |
-| `src/flows/store.ts` | 流程副本、阶段与日志；统一写阶段行、日志、事项时间线和 item 变更事件；进度通知用 `replaces` 更新同一张卡片。 |
-| `src/flows/engine.ts` | 每事项串行推进、条件判断、本人提问及回调、报告、重开、结束和心跳提醒；`flow-stage` 运行复用事项材料和所在会话摘要。 |
-| `src/flows/objects.ts` | 小型对象注册表，已有 `code-work`、`design`，以后再接插件。 |
-| `src/flows/http.ts` | 定义与事项流程的 HTTP、校验预览、列表阶段摘要；路由权限集中登记在 `src/auth/routes.ts`。 |
+| `src/loops/flows/definitions.ts` | YAML + Zod 校验、适用清单、知识库 Git 保存、内置文件补缺播种。仓库自带一份 `flows/library/delivery.yaml`（需求交付：澄清 → 需要时出方案 → 编码与评审 → 本人推送 → 上线确认）；目录为空或不存在也能启动。 |
+| `src/loops/flows/store.ts` | 流程副本、阶段与日志；统一写阶段行、日志、事项时间线和 item 变更事件；进度通知用 `replaces` 更新同一张卡片。 |
+| `src/loops/flows/engine.ts` | 每事项串行推进、条件判断、本人提问及回调、报告、重开、结束和心跳提醒；`flow-stage` 运行复用事项材料和所在会话摘要。 |
+| `src/loops/flows/objects.ts` | 小型对象注册表，已有 `code-work`、`design`，以后再接插件。 |
+| `src/loops/flows/http.ts` | 定义与事项流程的 HTTP、校验预览、列表阶段摘要；路由权限集中登记在 `src/auth/routes.ts`。 |
 | `web/src/components/ItemFlow.vue`、`web/src/lib/flow.ts` | 事项详情中材料上方的流程条、操作卡片、阶段详情与经过。 |
 | `web/src/views/Flows.vue` | `#/flows`，入口在“规则”顶部的“流程”标签；YAML 原文与服务器校验的文字预览，新增、保存、删除。 |
 
@@ -509,7 +509,7 @@ HTTP 约定：
 
 - `GET /api/flows` → `{ flows: [{ id, raw, definition, problem }] }`，无效文件仍返回原文与问题。`PUT /api/flows/:id` 收 `{ yaml }` 或 text/plain 原文，路径 id 必须与定义一致；`DELETE` 删除定义，两者限 omem 主人。
 - `POST /api/flows/validate`（主人）收 `{ yaml }`，只校验、不保存，返回 `{ ok, id?, problem?, stages?: [{ id, name, carrier, gate, done, when, needs }] }`。阶段的承担者、关卡、完成条件与适用条件是从 `parseFlow` 的结果生成的中文文字，`needs` 为补齐默认值后的前提 id。
-- `GET /api/items` 每项增加 `flow: { stage, name, waiting } | null`，只含进行中流程的一个当前阶段；优先等本人或卡住的阶段，再按定义顺序。`src/server/http.ts` 在事项权限筛选后调用 `src/flows/http.ts` 的一次有界查询，join 流程、阶段与定义顺序，用窗口函数每件取一行，不改事项存储层。
+- `GET /api/items` 每项增加 `flow: { stage, name, waiting } | null`，只含进行中流程的一个当前阶段；优先等本人或卡住的阶段，再按定义顺序。`src/server/http.ts` 在事项权限筛选后调用 `src/loops/flows/http.ts` 的一次有界查询，join 流程、阶段与定义顺序，用窗口函数每件取一行，不改事项存储层。
 - `GET /api/items/:id/flow` → `{ flow, stages, log, suits }`。`flow` 为 null 或 `{ id, name, startedAt, endedAt, autoStreak }`；`suits` 仅在还没有流程时给适用定义。
 - `stages` 每项为 `{ id, name, instruction, state, attempt, since, enteredAt, doneAt, by, waitingOn, evidence, note, gate, fixed, carrier, object?, askId?, question }`。`instruction` 是定义中的 note，`note` 是最近进展，避免任务书示例中重复的 note 键。`carrier: { kind, label, link? }`；`object: { title, status, link }`。`question` 是 HTTP 层从阶段既有 `control.question` 读取的只读字段（无提问时 null），区分开始关卡与完成确认；所有事项流程写响应也带它。`by` 是当前运行 id、对象引用、owner 或 null。日志最近 50 条，按新到旧，字段 `id / stageId / at / fromState / toState / actor / runId / refs / note`。
 - `POST /api/items/:id/flow` 收 `{ flow }`；`DELETE` 停止。`POST .../stages/:stage/{confirm,hold,skip,done,reopen}` 收 `{ note? }`；skip、done、reopen 必须写 note。所有写事项流程的接口限事项本人并检查空间写权限；读接口按事项空间的阅读权限。
@@ -543,7 +543,7 @@ HTTP 约定：
 
 本人承担或只等进展的阶段，可以写 `done: { signal: git.pushed }`（改动推到远端）或 `done: { signal: git.merged }`（改动合进目标分支）。承担者为 run 或 object 时校验报错。本人仍可写说明后点“做完了”。内置需求交付流程的推送段已采用 `git.pushed`；内置文件只补缺，已有模板和进行中事项的副本不会被覆盖。
 
-`src/flows/signals.ts` 直接查询进行中流程的 doing 阶段，从本事项的 code-work 对象查交办及其 `appliedTo`。落点原来只有空间、目录和分支：普通交办应用的是未提交补丁，工作分支交办则已有提交，确认还能压缩提交。本期为普通应用保留接收基线，为分支确认保留基线和确认时的 head。普通补丁用独立临时 Git 索引核对落点的提交树，找出已经包含完整补丁的提交；不写本人索引，不把单纯应用算成提交。旧记录尽量从工作区基线、推送 head、检查提交或留存补丁核对；没有可靠依据就继续等本人。
+`src/loops/flows/signals.ts` 直接查询进行中流程的 doing 阶段，从本事项的 code-work 对象查交办及其 `appliedTo`。落点原来只有空间、目录和分支：普通交办应用的是未提交补丁，工作分支交办则已有提交，确认还能压缩提交。本期为普通应用保留接收基线，为分支确认保留基线和确认时的 head。普通补丁用独立临时 Git 索引核对落点的提交树，找出已经包含完整补丁的提交；不写本人索引，不把单纯应用算成提交。旧记录尽量从工作区基线、推送 head、检查提交或留存补丁核对；没有可靠依据就继续等本人。
 
 `git.pushed` 要求每个应用落点的提交都已被上游或其他远端分支包含。`git.merged` 只认交办目标分支的远端引用：工作分支优先用切出它的分支，普通应用用接收分支，没有目标时读取远端默认分支；默认分支支持自定义名字。判断采用提交祖先关系，远端 squash / cherry-pick 形成了新提交时不猜等价关系，仍可由本人完成。
 
@@ -557,7 +557,7 @@ HTTP 约定：
 
 ## 第二期：上下文跟进
 
-`src/flows/follow.ts` 复用 `flowReminders`，只查 `item_flows.ended_at is null` 的少量事项。事项的地方本来就是 `item_materials`：`conversation` 指 omem 会话，`source` 指材料；`itemPlaces` 只把聊天材料算作地方，其他文档、会议从材料取。飞书会话的 `external_id` 去掉 `#话题`，按群 id（`meta.chatId` 的索引）找这个群当前在写的聊天材料 `lark:<群>`；普通会话在它自己的空间里按 `conversation:<会话id>` 找转录材料。这几处都按 id、`(space_id, uri)` 或群 id 查，不扫全表（只按地址查的老查询 2026-11-16 起走 `sources_uri` 索引）。仅保留本人可读空间里的材料，按 id 去重。订阅查询不调用会读聊天全文的地方摘要函数。
+`src/loops/flows/follow/index.ts` 复用 `flowReminders`，只查 `item_flows.ended_at is null` 的少量事项。事项的地方本来就是 `item_materials`：`conversation` 指 omem 会话，`source` 指材料；`itemPlaces` 只把聊天材料算作地方，其他文档、会议从材料取。飞书会话的 `external_id` 去掉 `#话题`，按群 id（`meta.chatId` 的索引）找这个群当前在写的聊天材料 `lark:<群>`；普通会话在它自己的空间里按 `conversation:<会话id>` 找转录材料。这几处都按 id、`(space_id, uri)` 或群 id 查，不扫全表（只按地址查的老查询 2026-11-16 起走 `sources_uri` 索引）。仅保留本人可读空间里的材料，按 id 去重。订阅查询不调用会读聊天全文的地方摘要函数。
 
 迁移末尾新增 `item_follow_cursors` 和 `item_changes`。开始流程时游标放到当时末尾；之后新加材料在首次巡检发现时从末尾开始。聊天只按 `(source_id,line)` 查新行，`sender_kind` 只数 user / owner，助手和机器人不计；普通会话从结构化消息按现有转录格式计算行号并跳过助手、斜杠命令；文档和会议按 `updated_at` 判断更新，变更后读前二万四千字，和游标里记的各行哈希（`seen`）比对，只把以前没有的行交出去；只删了行或挪了位置就直接前移游标，不起运行。删掉的材料、不可读材料不再跟。游标是设备本地采集状态；变化按 `updated_at` 随事项拉取，引用沿用 pull 的材料与行号换算。
 
@@ -575,7 +575,7 @@ HTTP 约定：
 
 不新增定时任务、投影表或触发器，不回读历史，不做会议纪要专门处理，也不生成持续改写的“现状”摘要。真实渠道消息与模型提炼效果需另验；自动测试覆盖批次时机、预筛、权限、引用、本人三种选择、下游待复核、游标与并发。
 
-**接手下一步**：`src/flows/takeover.ts` 由 `finishFollow` 排出 `item-takeover`，`itemFocus` 给事项范围。`item_change_steps` 按变化 id 留首份步骤、完成条件、回查时间、结果和依据。跟进巡检也接到期回查以及暂时繁忙或当天已满、最近七天记下的批次。`run_scope` 和 `handling` 用已有事项和触发消息的记录避让。接手轮只配读取及结果提交工具，文件权限仍是只读；技能里的查询命令走既有命令和操作规则。接手和回查的排程存在本机，不会在拉取合并时接管另一台设备的操作。
+**接手下一步**：`src/loops/flows/takeover.ts` 由 `finishFollow` 排出 `item-takeover`，`itemFocus` 给事项范围。`item_change_steps` 按变化 id 留首份步骤、完成条件、回查时间、结果和依据。跟进巡检也接到期回查以及暂时繁忙或当天已满、最近七天记下的批次。`run_scope` 和 `handling` 用已有事项和触发消息的记录避让。接手轮只配读取及结果提交工具，文件权限仍是只读；技能里的查询命令走既有命令和操作规则。接手和回查的排程存在本机，不会在拉取合并时接管另一台设备的操作。
 
 **外部操作确认后**：工具重放沿用第一条路径的原参数及工具审批；`operation_note` 则在事项关注的会话队列排独立的 `ask` 轮次，不和其他消息合并。它用普通主助手的工具和技能，另需工具、命令或飞书写入批准时照常处理。发出执行任务前持久化开始标记，发送后出错或重启不自动再问模型执行，也不拿旧卡片重试。原请求已不在等命令审批时，后来批准只记审批结果并提醒核对，不另起执行轮。没交回明确结果时步骤标为“不确定，需要核对”。接手下一批时带上原操作和对象，先只读回查。
 
@@ -663,7 +663,7 @@ HTTP 约定：
 验证命令：
 
 ```sh
-npx vitest run test/flow-objects.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-signals.test.ts test/flow-follow.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/plugins.test.ts test/plugin-connectors.test.ts test/plugin-sandbox.test.ts test/platform-packs.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/flows/flow-objects.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flow-follow.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/plugins.test.ts test/plugin-connectors.test.ts test/plugin-sandbox.test.ts test/platform-packs.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 ```
@@ -673,9 +673,9 @@ npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 改动文件按职责列在这里，方便接界面与合并：
 
 - 插件声明和执行：`src/plugins/types.ts`、`objects.ts`、`signals.ts`、`registry.ts`、`blocks.ts`、`sandbox.ts`、`sandbox-runner.ts`；GitHub 例子 `plugins/github/server.ts`。
-- 对象与流程：`src/flows/plugin-objects.ts`、`objects.ts`、`definitions.ts`、`engine.ts`、`store.ts`；数据库和拉取 `src/core/db.ts`、`pull-data.ts`；材料 `src/items/materials.ts`。
+- 对象与流程：`src/loops/flows/plugins/objects.ts`、`objects.ts`、`definitions.ts`、`engine.ts`、`store.ts`；数据库和拉取 `src/core/db.ts`、`pull-data.ts`；材料 `src/items/materials.ts`。
 - 工具与 HTTP：`src/agents/tools.ts`、`tool-help.ts`、`src/server/http.ts`、`src/auth/routes.ts`。
-- SDK 与测试：`packages/plugin-sdk/objects.ts`、`client.ts`、`tsconfig.json`、`README.md`；`test/flow-objects.test.ts`。
+- SDK 与测试：`packages/plugin-sdk/objects.ts`、`client.ts`、`tsconfig.json`、`README.md`；`test/loops/flows/flow-objects.test.ts`。
 - 文档：本页、`docs/v2/status.md`、`acceptance.md`、`.repo-review/wiki/reference/changes-since-2026-10-13.md`、`skills/omem/references/flows.md`、根 `README.md`、`site/features/items.md`。没有修改 web/，没有提交或推送。
 
 ## 第三期的第二步：界面插槽、plugin link 和源码构建（2026-11-16）
@@ -704,7 +704,7 @@ npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 验证命令：
 
 ```sh
-npx vitest run test/plugin-slots.test.ts test/plugin-dev.test.ts test/plugins.test.ts test/plugin-install.test.ts test/plugin-sandbox.test.ts test/plugin-pack.test.ts test/plugin-connectors.test.ts test/plugin-channels.test.ts test/plugin-services.test.ts test/flow-objects.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/plugin-slots.test.ts test/plugin-dev.test.ts test/plugins.test.ts test/plugin-install.test.ts test/plugin-sandbox.test.ts test/plugin-pack.test.ts test/plugin-connectors.test.ts test/plugin-channels.test.ts test/plugin-services.test.ts test/loops/flows/flow-objects.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 npx vue-tsc --noEmit -p web/tsconfig.json
@@ -748,8 +748,8 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 
 ```sh
 npx vitest run test/object-actions.test.ts --maxWorkers=2 --configLoader native --cache=false
-npx vitest run test/flow-objects.test.ts test/flows.test.ts test/flows-http.test.ts test/flow-signals.test.ts test/flow-web.test.ts test/plugins.test.ts test/plugin-pack.test.ts test/plugin-sandbox.test.ts test/platform-packs.test.ts test/plugin-connectors.test.ts test/plugin-install.test.ts test/rules.test.ts test/rule-draft.test.ts test/rule-confirmation.test.ts test/rule-doc-events.test.ts test/approval-ladder.test.ts test/asks.test.ts --maxWorkers=2 --configLoader native --cache=false
-npx vitest run test/object-actions.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/item-materials.test.ts test/meeting-rules.test.ts test/rule-forward.test.ts test/rule-fast.test.ts test/rule-failures.test.ts test/rule-merge.test.ts test/rule-destinations.test.ts test/flow-follow.test.ts test/flow-gates.test.ts test/loops/studies/studies.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/loops/flows/flow-objects.test.ts test/loops/flows/flows.test.ts test/loops/flows/flows-http.test.ts test/loops/flows/flow-signals.test.ts test/loops/flows/flow-web.test.ts test/plugins.test.ts test/plugin-pack.test.ts test/plugin-sandbox.test.ts test/platform-packs.test.ts test/plugin-connectors.test.ts test/plugin-install.test.ts test/rules.test.ts test/rule-draft.test.ts test/rule-confirmation.test.ts test/rule-doc-events.test.ts test/approval-ladder.test.ts test/asks.test.ts --maxWorkers=2 --configLoader native --cache=false
+npx vitest run test/object-actions.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/esm.test.ts test/item-materials.test.ts test/meeting-rules.test.ts test/rule-forward.test.ts test/rule-fast.test.ts test/rule-failures.test.ts test/rule-merge.test.ts test/rule-destinations.test.ts test/loops/flows/flow-follow.test.ts test/loops/flows/flow-gates.test.ts test/loops/studies/studies.test.ts --maxWorkers=2 --configLoader native --cache=false
 npx tsc --noEmit -p .
 npx tsc --noEmit -p packages/plugin-sdk/tsconfig.json
 npx vue-tsc --noEmit -p web/tsconfig.json
@@ -758,7 +758,7 @@ npm run build
 
 原样结果：新文件 `Test Files 1 passed (1)`、`Tests 17 passed (17)`；第二组 `Test Files 17 passed (17)`、`Tests 204 passed (204)`；第三组 `Test Files 17 passed (17)`、`Tests 183 passed | 1 skipped (184)`。三条类型检查和构建都退出 0、无错误。新测试用假插件（进程内和隔离两种）、假连接和 GitHub 假响应，GitHub 平台包的真实代码以数据目录插件的方式在本进程里跑；没连真实账号，没用真实模型跑三个技能，网页没截图。
 
-改动的文件：插件声明 `src/plugins/types.ts`、`objects.ts`、`registry.ts`、`sandbox.ts`、`contributions.ts`、`pack.ts`；动作 `src/flows/object-actions.ts`、`plugin-objects.ts`、`engine.ts`（依据认 object:）、`definitions.ts`（`addFlowIfMissing`）；工具与接口 `src/agents/tools.ts`（`ToolContext.objectAction`、`save_rule` 说明）、`tool-help.ts`、`src/server/http.ts`、`src/auth/routes.ts`、`src/cli-main.ts`；规则 `src/rules/types.ts`、`conditions.ts`、`engine.ts`、`store.ts`、`actions.ts`、`compile.ts`、`confirmation.ts`；网页 `web/src/components/ItemObjects.vue`、`PluginsSettings.vue`、`PluginPack.vue`、`web/src/views/Rules.vue`；GitHub `plugins/github/`；SDK `packages/plugin-sdk/objects.ts`、`client.ts`、`README.md`；角色 `roles/assistant.md`；例子 `examples/plugins/ghdelivery/`；测试 `test/object-actions.test.ts`、`test/flow-objects.test.ts`。
+改动的文件：插件声明 `src/plugins/types.ts`、`objects.ts`、`registry.ts`、`sandbox.ts`、`contributions.ts`、`pack.ts`；动作 `src/loops/flows/object-actions.ts`、`plugin-objects.ts`、`engine.ts`（依据认 object:）、`definitions.ts`（`addFlowIfMissing`）；工具与接口 `src/agents/tools.ts`（`ToolContext.objectAction`、`save_rule` 说明）、`tool-help.ts`、`src/server/http.ts`、`src/auth/routes.ts`、`src/cli-main.ts`；规则 `src/rules/types.ts`、`conditions.ts`、`engine.ts`、`store.ts`、`actions.ts`、`compile.ts`、`confirmation.ts`；网页 `web/src/components/ItemObjects.vue`、`PluginsSettings.vue`、`PluginPack.vue`、`web/src/views/Rules.vue`；GitHub `plugins/github/`；SDK `packages/plugin-sdk/objects.ts`、`client.ts`、`README.md`；角色 `roles/assistant.md`；例子 `examples/plugins/ghdelivery/`；测试 `test/object-actions.test.ts`、`test/loops/flows/flow-objects.test.ts`。
 
 ## 用真实模型跑过的（2026-11-16）
 
@@ -783,7 +783,7 @@ npm run build
 
 ## 第四期：流程回顾、coach 的建议、重开时正在做的下游、只跟一份（2026-11-16）
 
-**回顾怎么算。**`src/flows/review.ts` 的 `reviewStages({ stages, log, until, from? })` 是纯函数：输入一件事这一次流程的阶段日志（`item_stage_log` 中 `at >= item_flows.started_at` 的行，按 id 顺序）和定义里的阶段，不读数据库、不看时钟。一行的状态持续到同一段的下一行，最后一行持续到 `until`；`from` / `until` 只裁时长，不裁次数。每段输出：
+**回顾怎么算。**`src/loops/flows/review.ts` 的 `reviewStages({ stages, log, until, from? })` 是纯函数：输入一件事这一次流程的阶段日志（`item_stage_log` 中 `at >= item_flows.started_at` 的行，按 id 顺序）和定义里的阶段，不读数据库、不看时钟。一行的状态持续到同一段的下一行，最后一行持续到 `until`；`from` / `until` 只裁时长，不裁次数。每段输出：
 
 | 字段 | 口径 |
 | --- | --- |
@@ -809,11 +809,11 @@ npm run build
 
 **没做的。**回顾不进数据页（数据页的“流程”板块另做，可直接调用 `reviewStages`）；coach 不改技能，只能在草稿说明里写该改哪个技能；回顾里没有阶段产物（方案、交办）的质量；旧的阶段日志推断不出自动上限和带意见的同意；本人在别的设备上答了卡片的情况沿用原有的提问同步。没有真实模型跑过 coach 的流程复盘。
 
-验证：`test/flow-review.test.ts` 16 条，加上流程、研究、工具分组、权限、拉取等 24 份相关测试文件，命令和原样结果记在 `docs/v2/acceptance.md` 最前面一节；没跑全量，网页没截图。
+验证：`test/loops/flows/flow-review.test.ts` 16 条，加上流程、研究、工具分组、权限、拉取等 24 份相关测试文件，命令和原样结果记在 `docs/v2/acceptance.md` 最前面一节；没跑全量，网页没截图。
 
 ## 插件第四期：服务端与网页接口（2026-11-21）
 
-契约见 [插件开发](plugins.md#流程的完成信号)。从 `src/flows/plugin-signals.ts`、`plugin-runner.ts`、`plugin-gates.ts` 读起。信号与 Git 共用 checkGitSignals，运行器使用持久的 flow-runner 运行，检查接在阶段完成入口，保留既有对象状态、验收、签字与关卡升降。
+契约见 [插件开发](plugins.md#流程的完成信号)。从 `src/loops/flows/plugins/signals.ts`、`plugin-runner.ts`、`plugin-gates.ts` 读起。信号与 Git 共用 checkGitSignals，运行器使用持久的 flow-runner 运行，检查接在阶段完成入口，保留既有对象状态、验收、签字与关卡升降。
 
 运行器授权绑定流程定义版本。本人通过流程保存接口或自己的助手提交新版本，卡片列出哪个阶段由哪个插件执行、执行什么动作。本人点「启用」后生效。阶段尝试的幂等键使用运行 id。检查设置存在本机 kv 的 `flow-checks:<流程id>`，启用时的 mandatory 决定错误是否暂停。
 
@@ -856,7 +856,7 @@ npm run build
 | 阶段明确卡在本人、时间预算用完、对账找到要本人处理的下一步 | 写已做的事、卡点、建议和依据；能交回原助手时可一键继续，也可说已处理、暂不处理、写指示或带到对话里。卡点处理不等于阶段做完。 |
 | 宿主插件检查不通过 | 同样显示阶段、检查结果和依据；仍只允许“仍然通过 / 等处理”，不借文字指示越过检查。 |
 | 进展、阶段跳过、长期停留、研究多轮无进展、对账收口 | 是通知，不是新提问。停留提醒沿用递增间隔，指向事项流程页；等待自动重试时不催本人。 |
-| 阶段的运行自己调 `notify` 告诉本人的话 | 当作这件事流程卡片的新状态（`flows/stage-notice.ts`）：卡片不带“已处理 / 忽略”，流程已有发出去的卡片时原位改那一张，还在等汇总的由新的顶替；除最后一段的结果、`tone: warning` 和 `urgent` 外一律 `later`。正文里裸的运行 id 换成“运行记录”链接，其余内部 id 去掉。 |
+| 阶段的运行自己调 `notify` 告诉本人的话 | 当作这件事流程卡片的新状态（`loops/flows/stages/notice.ts`）：卡片不带“已处理 / 忽略”，流程已有发出去的卡片时原位改那一张，还在等汇总的由新的顶替；除最后一段的结果、`tone: warning` 和 `urgent` 外一律 `later`。正文里裸的运行 id 换成“运行记录”链接，其余内部 id 去掉。 |
 | 模板启用、开始关卡授权升级、新要求处理、编码推送确认和临期预查 | 各自是模板、授权、交付或事项的决定，不改成阶段卡，也不另发重复的阶段确认。旧关卡、旧对账和旧上游卡保留原回答路径。 |
 
 `StageCard` 在宿主组装标题、事项/对话入口及“现在、卡点或要你定的事、建议的做法、依据”；省掉空段。网页从本人可见的流程接口拿卡，飞书从同一个待答记录渲染，两边同走 `answerAsk`。对账给已发出的阶段卡补内容时优先原位更新；新增群发送动作才替换。卡点解除或重新开工时撤回未答的旧卡。

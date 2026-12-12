@@ -82,7 +82,7 @@ export async function linkChatFromFinding(app: App, f: { findingId: string; item
     return true;
   });
   if (!done) return { linked: false, why: "本人从这件事里移除过这个群，不再挂回" };
-  // A newly linked place starts at its current end (flows/follow.ts), and the 关注's groups follow the materials.
+  // A newly linked place starts at its current end (loops/flows/follow/index.ts), and the 关注's groups follow the materials.
   initFollow(app, item.id);
   syncFollowGroups(app, item.id);
   return { linked: true, why: before === "idle" ? "重新跟进这个群" : "已把这个群挂进事项材料" };

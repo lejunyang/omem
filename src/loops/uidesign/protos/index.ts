@@ -54,7 +54,7 @@ export type ProtoHandoff = {
   at: string;
 };
 
-/** How far a confirmed prototype has come toward production (uidesign/promote.ts); null before it is confirmed. */
+/** How far a confirmed prototype has come toward production (loops/uidesign/protos/promote.ts); null before it is confirmed. */
 export type ProtoStage = "confirmed" | "migrated" | "integrated" | "gated";
 /** One step of that: who (a person, or `host`), when, and on what grounds. */
 export type ProtoStageRecord = {
@@ -241,7 +241,7 @@ let capture: SceneCapture | null = null;
 export function setSceneCapture(fn: SceneCapture | null) {
   capture = fn;
 }
-/** What takes a scene's page now (uidesign/compare-migrated.ts opens production pages with it too); null when nothing does. */
+/** What takes a scene's page now (loops/uidesign/compare-migrated.ts opens production pages with it too); null when nothing does. */
 export function sceneCapture(): SceneCapture | null {
   return capture;
 }
@@ -553,7 +553,7 @@ function firstTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: Worktr
   ].filter(Boolean).join("\n\n");
 }
 
-/** The first task of a standalone page (uidesign/playground.ts): its own folder, data written in, states by an address parameter. */
+/** The first task of a standalone page (loops/uidesign/protos/playground.ts): its own folder, data written in, states by an address parameter. */
 function pageTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: WorktreeRef, previewNote: string, who: string) {
   const dir = `protos/${p.id}/`;
   const param = (cfg.sceneParam ?? "state={scene}").split("=")[0];
@@ -964,7 +964,7 @@ export async function confirmProto(app: App, userId: string, id: string, version
       addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${seq} 版由${who}确认，作为开发和走查的基准（分支 ${fresh.branch}，提交 ${confirmed.commit.slice(0, 10)}）。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}\n\n${md}`, "agent", [], holder ?? undefined);
   }
   await say(app, fresh, `原型「${fresh.title}」第 ${seq} 版已由${who}确认，之后再改要重新确认。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}`, { uidesignProto: fresh.id, version: seq, confirmed: true });
-  // The first of the four completion stages (uidesign/promote.ts).
+  // The first of the four completion stages (loops/uidesign/protos/promote.ts).
   const { noteConfirmed } = await import("./promote.ts");
   noteConfirmed(app, fresh, confirmed, userId);
   return { proto: getProto(app, id), version: confirmed, package: pkg };
@@ -1051,7 +1051,7 @@ export async function dropProto(app: App, userId: string, id: string, reason?: s
 /** `uidesign_proto_status`: where a prototype stands, for anyone who may read it. `keyLink`: whoever started it asks for a link people without an account can open. */
 export async function protoStatusText(app: App, userId: string, id: string, opts: { keyLink?: boolean } = {}): Promise<string> {
   readProto(app, userId, id);
-  // A delegation to production code that has passed review and was not noticed yet (uidesign/promote.ts).
+  // A delegation to production code that has passed review and was not noticed yet (loops/uidesign/protos/promote.ts).
   await (await import("./promote.ts")).settleProtoPromotion(app, id);
   const p = await withSceneLinks(app, readProto(app, userId, id));
   const who = (u: string) => (u === OWNER ? "本人" : userName(app, u));

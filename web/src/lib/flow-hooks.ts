@@ -17,7 +17,7 @@ export type UnavailableReference = { kind: "runner" | "signal"; stage: string; i
 /** A saved check whose plugin is gone (`GET /api/flows` rows and the validation). */
 export type UnavailableCheck = { id: string; reason: string };
 /**
- * One stage of a listed flow, read by the server (src/flows/definitions.ts summarizeStage): who does
+ * One stage of a listed flow, read by the server (src/loops/flows/definitions.ts summarizeStage): who does
  * it and what ends it, with a plugin's job or signal by full name and display name.
  */
 export type StageSummary = {
@@ -62,7 +62,7 @@ export function doneOf(s: RawStage): DoneChoice {
   if (typeof done.signal === "string") return { kind: "signal", id: done.signal, with: record(done.with) };
   return { kind: "other" };
 }
-/** Signals (Git's and plugins') are only allowed where the owner does the stage or it only waits (src/flows/definitions.ts). */
+/** Signals (Git's and plugins') are only allowed where the owner does the stage or it only waits (src/loops/flows/definitions.ts). */
 export const signalAllowed = (c: CarrierChoice) => c.kind === "owner" || c.kind === "wait";
 
 /** The stages as written, or none when the text does not parse (the server's reading says why). */
@@ -224,7 +224,7 @@ export function putCheck(checks: FlowCheck[], id: string, next: Omit<FlowCheck, 
 
 export type PluginEvidence = { text: string; link?: string };
 /**
- * The owner's card on a stopped stage (src/flows/engine.ts flowView): still waiting, or answered with
+ * The owner's card on a stopped stage (src/loops/flows/engine.ts flowView): still waiting, or answered with
  * 仍然通过 (`override`) or 等处理 (`hold`) and when. Kept after 仍然通过, gone once the stage is reopened.
  */
 export type GateAsk = { id: string; status: "pending" | "answered" | "cancelled"; choice: "override" | "hold" | null; answeredAt: string | null };

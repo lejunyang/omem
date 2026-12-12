@@ -13,7 +13,7 @@ import { watchMigratedCompare } from "../compare-migrated.ts";
  * the spaces the person may read. Also starts the comparison after a prototype is migrated.
  */
 export function registerUiDesignCompareRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  // Once a confirmed prototype became production code, compare its pages with the confirmed version (uidesign/compare-migrated.ts).
+  // Once a confirmed prototype became production code, compare its pages with the confirmed version (loops/uidesign/compare-migrated.ts).
   watchMigratedCompare(app);
   const parse = <S extends z.ZodType>(schema: S, data: unknown): z.output<S> => {
     const r = schema.safeParse(data ?? {});

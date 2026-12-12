@@ -12,7 +12,7 @@ import type { PluginHook, PluginHookOptions, PluginHookRequest, PluginHookResult
  * request got a commit) instead of omem polling. A plugin declares `api.hook({ name, handle })`; the
  * public address is `POST /api/hooks/<plugin>/<name>/<secret>`, the secret made and revoked by the
  * owner on the plugin's page (only its hash is kept). What `handle` returns is acted on by the host:
- * the objects it names are read again (src/flows/plugin-objects.ts) and its signals recorded.
+ * the objects it names are read again (src/loops/flows/plugins/objects.ts) and its signals recorded.
  */
 export type RegisteredHook = Omit<PluginHook, "accept"> & { plugin: string; respond?: HookResponder };
 const hooks = new Map<string, RegisteredHook>();

@@ -14,7 +14,7 @@ import type { CanvasChange, CanvasDraw, CanvasLayer, CanvasNumber, CanvasPaint }
 import type { BaseNode, ComponentNode, ComponentSetNode, FontName, PageNode, PluginAPI, SceneNode, SolidPaint, Variable } from "./figma-api.d.ts";
 import type { ChangeItem, Task, TaskResult } from "./protocol.ts";
 
-/** The same names as the host's (src/uidesign/canvas-layers.ts); kept here so the bundle does not take zod in. */
+/** The same names as the host's (src/loops/uidesign/canvas-layers.ts); kept here so the bundle does not take zod in. */
 export const DRAFT_PAGE = "AI 草稿";
 export const LABEL_GROUP = "omem 标注";
 export const ANNOTATION_MARK = "omem ·";

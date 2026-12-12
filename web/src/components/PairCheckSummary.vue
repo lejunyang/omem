@@ -6,7 +6,7 @@ import { CHECK_ITEMS, CHECK_RESULT, secondsText, type CheckItem, type PairMetaAl
 /**
  * 交卷检查's own run (kind `pair-check`): the five items of roles/pair-checker.md as the checker handed
  * them in, each “否” with its gap, basis and how much it matters, then whether the answer was revised.
- * All from the run's `output.pairing` (src/agents/pair-scout.ts `pairMeta` + `checkElapsedMs`).
+ * All from the run's `output.pairing` (src/loops/chat/pair/pair-scout.ts `pairMeta` + `checkElapsedMs`).
  */
 const props = defineProps<{ pairing: PairMetaAll & { checkElapsedMs?: number }; space?: string }>();
 const items = computed(() => {
