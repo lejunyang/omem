@@ -8,7 +8,8 @@ import { gateOperation } from "./command-gate.ts";
 import { sawCommandGate } from "./command-gate-watch.ts";
 import { auditOperation, decide, digest, operationWho, type Operation } from "./operation-policy.ts";
 import { under } from "./own-sandbox.ts";
-import { toolContextForToken, type ToolContext } from "./tools.ts";
+import { toolContextForToken } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 type ToolCall = RequestPermissionRequest["toolCall"];
 const fileKinds = { read: "read", edit: "write", delete: "delete", move: "rename" } as const;

@@ -1,6 +1,6 @@
 import { redactedBodyPaths } from "./browser-bridge-redact.ts";
 import { z } from "zod";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { cancelAsk } from "../agents/asks.ts";
 import { gateOperation, type Decision } from "../agents/command-gate.ts";
 import { browserRuleWatch, parsedBody } from "../agents/http-gate.ts";

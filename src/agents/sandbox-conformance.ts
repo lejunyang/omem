@@ -27,7 +27,7 @@ import { baseSource, entryForProfile, extraWritableArgs } from "./catalog.ts";
 import { commandGateDir } from "./command-gate.ts";
 import { agentToolEnv } from "./tool-cli.ts";
 import { launchRun } from "./egress-run.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { executorMounts, launchExecutor, type CommandSandbox } from "./command-executor.ts";
 import type { CredentialCommand } from "./credential-registry.ts";
 import { credentialStateRels } from "./credentials.ts";

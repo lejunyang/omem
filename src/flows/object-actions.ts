@@ -5,7 +5,7 @@ import { HttpError, now, truncate } from "../core/util.ts";
 import { audit } from "../auth/permissions.ts";
 import { toolAllowed } from "../auth/tools.ts";
 import { rungOf, setRung } from "../agents/approval-ladder.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { getItem } from "../items/store.ts";
 import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../plugins/objects.ts";
 import type { PluginObjectAction } from "../plugins/types.ts";

@@ -3,7 +3,7 @@ import { testApp } from "./helpers.ts";
 import { all, one } from "../src/core/db.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { createRun } from "../src/agents/runs.ts";
-import type { ToolContext } from "../src/agents/tools.ts";
+import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { itemMaterials } from "../src/items/materials.ts";
 import { findItem } from "../src/items/store.ts";

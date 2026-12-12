@@ -2,7 +2,7 @@
 import type { z } from "zod";
 import type { App } from "../../core/app.ts";
 import type { ImageToolOutput } from "../../agents/mcp-server.ts";
-import type { ToolContext } from "../../agents/tools.ts";
+import type { ToolContext } from "./context.ts";
 import { moduleEnabled } from "../modules/switch.ts";
 
 export type Tool = {
