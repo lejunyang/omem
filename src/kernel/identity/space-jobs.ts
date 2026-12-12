@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { runUser } from "./run-subjects.ts";
+import { runReadScope, runUser } from "./run-subjects.ts";
 
 /** Unattended maintenance uses the space's recorded owner. A missing space grants no fallback. */
 export function spaceJobUser(app: App, spaceId: string) {
@@ -21,6 +21,16 @@ export function requireHostAccount(app: App, userId: string) {
   const account = hostAccount(app);
   if (account.userId !== userId) throw new HttpError(403, "只有这台机器的主人能操作");
   return account;
+}
+
+/** The installation's channel can put messages in project spaces. Check the persisted run,
+ * including its space, before using the channel's own login or sending to its inbox. */
+export function requireHostRun(app: App, runId: string) {
+  const row = one<{ user_id: string | null; space_id: string | null }>(app.db, "select user_id, space_id from runs where id=?", runId);
+  if (!row) throw new HttpError(404, "找不到原来的运行");
+  const account = requireHostAccount(app, row.user_id ?? runUser(app, runId));
+  if (row.space_id && !runReadScope(app, runId, [row.space_id]).length) throw new HttpError(403, "原来的运行已不能访问这个空间");
+  return { ...account, runSpace: row.space_id };
 }
 
 /** Old personal schedules can have a null user or space. A retry in a member's name or in a

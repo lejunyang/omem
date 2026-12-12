@@ -4,7 +4,8 @@ import { all, one, run as sql } from "../../../core/db.ts";
 import { noteHandling } from "../../../kernel/runs/handling.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { larkOpenIdOf, OWNER } from "../../../core/users.ts";
-import { now, sameJson, truncate } from "../../../core/util.ts";
+import { requireHostRun } from "../../../kernel/identity/space-jobs.ts";
+import { HttpError, now, sameJson, truncate } from "../../../core/util.ts";
 import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { eventSummary } from "../compile.ts";
 import { continuedMaterial, evidenceLines, OWNER_CONTINUED, splitFirstLookText } from "./first-look-material.ts";
@@ -238,6 +239,8 @@ export async function firstLookRun(ctx: RunContext) {
   const { app } = ctx;
   const r = ctx.run;
   const input = r.input as unknown as FirstLookInput;
+  if (input.source === "mention" && requireHostRun(app, r.id).userId !== input.userId)
+    throw new HttpError(403, "分诊的收件人和运行不一致");
   // Cut off by a restart after it already spoke: what it did stands, nothing is sent twice.
   if (r.output.delivered) return r.output;
   const situation = input.situation ? await import("../../situations/first-look.ts") : null;
