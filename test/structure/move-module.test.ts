@@ -36,7 +36,7 @@ function fixture() {
 
 describe("按模块搬迁", () => {
   it("在途分支合入后，已搬的源码和测试不能回到旧位置", () => {
-    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src"], { encoding: "utf8" });
+    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src", "roles"], { encoding: "utf8" });
     const tracked = new Set(paths.split("\0"));
     const moves = expandMoves(tracked, Object.values(batches).flat());
     const pending = [...moves.keys()].filter(file => tracked.has(file));
@@ -104,6 +104,21 @@ describe("按模块搬迁", () => {
       expect(get("test/loops/demo/demo.test.ts")).toBe("existing");
       expect(get("src/demo/api.ts")).toBe('import "../other.ts";');
       expect(get("src/other.ts")).toBe('import "./server/entry.ts";');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it("角色说明和相对模块 URL 一起移动，只接受指定的 Markdown 文件", () => {
+    const { root, git, put, get } = fixture();
+    try {
+      put("roles/assistant.md", "# 主助手");
+      put("src/read-role.ts", 'new URL("../roles/assistant.md", import.meta.url);');
+      git("add", ".");
+      const target = "src/loops/chat/roles/assistant.md";
+      expect(moveModule(root, batches.roles, false).moves).toEqual([["roles/assistant.md", target]]);
+      expect(get(target)).toBe("# 主助手");
+      expect(get("src/read-role.ts")).toBe('new URL("./loops/chat/roles/assistant.md", import.meta.url);');
+      expect(moveModule(root, batches.roles, true)).toEqual({ moves: [], edits: [] });
+      expect(() => expandMoves(new Set(), [["roles/other.ts", target]])).toThrow("无效路径");
+      expect(() => expandMoves(new Set(), [["roles/assistant.md", "roles/other.md"]])).toThrow("无效路径");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
   it("拒绝清单路径冲突和越界", () => {

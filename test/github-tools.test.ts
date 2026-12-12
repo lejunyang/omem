@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
@@ -58,7 +58,7 @@ describe("分组", () => {
     expect(group("github-write")).not.toContain("github_merge_pull_request");
     expect(group("object-actions")).toContain("github_merge_pull_request");
     for (const g of TOOL_GROUPS) expect(g.tools.length, g.id).toBeLessThanOrEqual(15);
-    const assistant = /^tools: \[(.*?)\]/m.exec(readFileSync(resolve("roles/assistant.md"), "utf8"))![1].split(", ");
+    const assistant = /^tools: \[(.*?)\]/m.exec(readFileSync(roleFile("assistant"), "utf8"))![1].split(", ");
     expect(expandTools(assistant)).toEqual(expect.arrayContaining(["github_pull", "github_pr_create", "github_run", "github_merge_pull_request"]));
   });
 

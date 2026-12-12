@@ -1,13 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
-import { applyOverlay, isBuiltinRole, overlayEmpty, roleOverlay, roleOverrideText, rolesDir, type RoleOverlay } from "../../agents/builtin-roles.ts";
+import { applyOverlay, isBuiltinRole, overlayEmpty, roleOverlay, roleOverrideText, type RoleOverlay } from "../../agents/builtin-roles.ts";
 import { toolSections, UnknownScene } from "../../agents/instruction-sections.ts";
 import { expandTools } from "../../agents/tool-help.ts";
 import { onModuleSync } from "../modules/sync.ts";
-import { moduleRoleFile } from "./role-catalog.ts";
+import { roleFile } from "./role-catalog.ts";
 
 export type Role = { name: string; description: string; tools: string[]; writes: boolean; modes: string[]; skills: string[]; body: string; customized: boolean };
 
@@ -53,7 +52,7 @@ export function loadRole(name: string, app?: App): Role {
   }
   const cached = roleCache.get(name);
   if (cached && !adjusted && process.env.NODE_ENV === "production") return cached;
-  const file = moduleRoleFile(name) ?? join(rolesDir(), `${name}.md`);
+  const file = roleFile(name);
   if (!existsSync(file)) throw new HttpError(400, `未知角色：${name}`);
   if (adjusted) return parseRole(name, readFileSync(file, "utf8"), false, overlay);
   const role = parseRole(name, readFileSync(file, "utf8"), false);

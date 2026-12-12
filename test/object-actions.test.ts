@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import YAML from "yaml";
@@ -104,7 +105,7 @@ describe("对象动作的声明", () => {
     expect(TOOL_GROUPS.find((g) => g.id === "object-actions")?.tools).toContain("actprobe_merge");
     expect(TOOL_GROUPS.find((g) => g.id === "actprobe")).toBeUndefined();
     expect(expandTools(["group:object-actions"])).toContain("actprobe_merge");
-    expect(readFileSync(resolve("roles/assistant.md"), "utf8")).toContain("group:object-actions");
+    expect(readFileSync(roleFile("assistant"), "utf8")).toContain("group:object-actions");
     expect(rungOf(app, "actprobe_merge")).toBe("ask");
     // What the owner picks afterwards stays, also when the plugin loads again.
     setRung(app, "actprobe_merge", "free");
