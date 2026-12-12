@@ -920,7 +920,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const s = createSpace(app, { ...b, parentId: b.parent || null });
     // Whoever made it (other than the owner) manages it.
     if (who(req) !== OWNER) addMember(app, s.id, who(req), "manager");
-    if (s.rootPath) scheduleSpaceSync(app, s.id);
+    if (s.rootPath && can(app, who(req), "sources.edit", s.id)) scheduleSpaceSync(app, s.id, who(req));
     return spaceView(s, req);
   });
   // A repository under a business space, or taken out of one (docs/v2/coding-work.md 第 4 节).
@@ -950,7 +950,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (b.settings) delete b.settings.codeIndexState;
     return spaceView(updateSpace(app, id, { name: b.name, description: b.description, settings: b.settings ? { ...getSpace(app, id).settings, ...b.settings } : undefined }), req);
   });
-  server.post("/api/spaces/:id/sync", async (req) => scheduleSpaceSync(app, (req.params as { id: string }).id));
+  server.post("/api/spaces/:id/sync", async (req) => scheduleSpaceSync(app, (req.params as { id: string }).id, who(req)));
   server.get("/api/spaces/:id/lessons", async req => {
     const space = (req.params as { id: string }).id;
     const lessons = listLessons(app, space);
@@ -979,9 +979,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/spaces/:id/relink", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ path: z.string().trim().min(1), discard: z.boolean().optional() }), req.body);
-    const { relinkRepoSpace } = await import("../agents/repo-relink.ts");
-    const r = await relinkRepoSpace(app, id, b.path, { discard: b.discard });
-    if (r.done) scheduleSpaceSync(app, id);
+    requirePerm(app, who(req), "sources.edit", id);
+    const r = await (await import("../agents/repo-relink.ts")).relinkRepoSpace(app, id, b.path, { discard: b.discard });
+    if (r.done) scheduleSpaceSync(app, id, who(req));
     return r;
   });
 
@@ -1444,8 +1444,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.put("/api/spaces/:id/branches", async (req) => {
     const s = repoFor(req, who(req));
     const b = q(z.object({ current: z.string().trim().min(1).max(200) }), req.body);
+    requirePerm(app, who(req), "sources.edit", s.id);
     const r = checkoutBranch(s.rootPath, b.current);
-    if (r.previous !== r.current) scheduleSpaceSync(app, s.id);
+    if (r.previous !== r.current) scheduleSpaceSync(app, s.id, who(req));
     return r;
   });
   server.get("/api/spaces/:id/branches", async (req) => {
@@ -1622,8 +1623,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/profiles/:name/review", async (req) => {
     const name = (req.params as { name: string }).name;
     if (!profileExists(app, name)) throw new HttpError(404, `没有 ${name}`);
-    const { scheduleProfileReview } = await import("../context/profiles/profile-jobs.ts");
-    return scheduleProfileReview(app, name);
+    return (await import("../context/profiles/profile-jobs.ts")).scheduleProfileReview(app, name);
   });
   // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.
   server.get("/api/evolution", async (req) => {
@@ -3209,11 +3209,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     }
     return { created, skipped };
   });
-  server.get("/api/learn/goals", async () => listGoals(app, { userId: OWNER, status: "all" }).map((g) => goalSummary(app, g)));
+  server.get("/api/learn/goals", async (req) => listGoals(app, { userId: who(req), status: "all" }).map((g) => goalSummary(app, g)));
   server.post("/api/learn/goals", async (req) => {
     const b = q(z.object({ id: z.string().optional(), title: z.string().optional(), detail: z.string().optional(), spaceId: z.string().optional(), dailyNew: z.number().int().optional(), remindAt: z.string().optional(), status: z.enum(["active", "paused", "done"]).optional() }), req.body);
     const { id, ...rest } = b;
-    return upsertGoal(app, id, { ...rest, userId: id ? undefined : OWNER });
+    return upsertGoal(app, id, { ...rest, userId: id ? undefined : who(req) });
   });
   server.post("/api/learn/generate", async (req) => {
     const b = q(z.object({ space: z.string(), sourceIds: z.array(z.string()).min(1), focus: z.string().optional() }), req.body);
