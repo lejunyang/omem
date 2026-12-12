@@ -10,14 +10,14 @@ import { flowView, ownerAction, startFlow, reportStage, updateStageBudget, recor
 import { checkPluginSignals } from "../../../src/loops/flows/plugins/signals.ts";
 import { checkGitSignals } from "../../../src/loops/flows/signals.ts";
 import { proposeFlow } from "../../../src/loops/flows/engine.ts";
-import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { addressedAsk, answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { runPluginStage } from "../../../src/loops/flows/plugins/runner.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { gateSettingsForFlow, saveGateChecks } from "../../../src/loops/flows/plugins/gates.ts";
@@ -305,6 +305,34 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
       expect((await read()).gateReview).toBeUndefined();
     } finally {await server.close();saveGateChecks(app,"inspect",[]);}
   });
+  it("系统主人不再能看成员的个人空间后，不给他发检查卡，旧卡也不能放行", async () => {
+    const userId = createUser(app, { id: "gate-member", name: "小林" }).id;
+    const spaceId = personalSpaceId(userId);
+    saveFlow(app, raw([{ id: "mark", name: "人工检查", by: "wait" }]), "owner");
+    saveGateChecks(app, "inspect", [{ id: "stagekit:word", mandatory: true }]);
+    const item = upsertItem(app, undefined, { title: "个人事项", userId, spaceId }, "user").id;
+    const original = app.config.members.ownerSeesPersonal;
+    try {
+      await startFlow(app, item, "inspect", { actor: "owner", userId });
+      const complete = (note: string) => ownerAction(app, item, "mark", "done", note, userId);
+      await complete("尚需核实");
+      const old = flowView(app, item).stages[0].askId!;
+      expect(addressedAsk(app, old, "owner").userId).toBe("owner");
+      app.config.members.ownerSeesPersonal = false;
+      expect(() => addressedAsk(app, old, "owner")).toThrow("没有这个提问");
+      await expect(answerAsk(app, old, { choice: 0, by: "owner" })).rejects.toMatchObject({ status: 403 });
+      await expect(answerAsk(app, old, { choice: 0, by: userId })).rejects.toThrow();
+      await complete("重新检查");
+      expect(flowView(app, item).stages[0]).toMatchObject({ state: "blocked", gateReview: { ask: null, failed: [{ id: "stagekit:word" }] } });
+      expect(getAsk(app, old).status).toBe("cancelled");
+      await complete("已验证");
+      expect(flowView(app, item).stages[0].state).toBe("done");
+    } finally {
+      app.config.members.ownerSeesPersonal = original;
+      saveGateChecks(app, "inspect", []);
+    }
+  });
+
   it("全流程启用的检查只覆盖声明的阶段，停用后仍按原范围处理", async () => {
     const first = {id:"first",name:"准备",by:"wait"};
     saveFlow(app, raw([first]), "owner");
