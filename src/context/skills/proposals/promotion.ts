@@ -142,6 +142,6 @@ export const skillPublishProposalKind: ProposalKind = {
   },
   summary(proposal) {
     const change = changeSchema.parse(proposal.change);
-    return { text: proposal.title, link: `#/agents?tab=skills&skill=${encodeURIComponent(change.name)}` };
+    return { text: proposal.title, link: `#/agents?tab=skills&name=${encodeURIComponent(change.name)}` };
   },
 };
