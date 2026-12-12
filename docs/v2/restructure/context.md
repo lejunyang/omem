@@ -398,7 +398,7 @@ G0 保留调用旧入口的 fixture 生成函数，先产出的 fixtures 是当�
 | studies | 可关，但先解流程/编码接缝 | 试验台账、方向/发现、工作区、runner、提问 handler 与流程对象接口；核心不认识“研究” |
 | designs | 可关，但先解编码启动接缝 | 方案版本/意见、工具/路由、tech-designer、确认 handler；关掉方案仍可直接编码 |
 | improve | 可关评测/回放/复盘，第一批 | 评分、arm、冻结证据、效果采纳、自动收题、coach；运行基础统计仍属内核 |
-| uidesign | 已是可关模块 | 本期只补种类/消费者声明，复用 hooks/bound/bind，不重做模块接口 |
+| uidesign | 已是可关模块 | L0 只补消费者声明，复用 hooks/bound/bind，不新增知识种类或重做模块接口 |
 | mocks | 已是可关模块 | 同上；不把 Mock 数据当材料全文索引或新知识种类 |
 
 上述判断来自 1.4 的直接调用和工具矩阵。特别是 studies/service.ts 调 flows、designs/work.ts 和 coding 互相协作，当前并不满足完全独立；第二波先给它们通用端口，再登记可关闭模块。新模块不能通过“沿用旧代码”新增跨环节直接 import。
@@ -467,7 +467,7 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 | F0 / 350–650 | 材料/聊天/人物、页面、记忆、口径/指标声明；新 `context/{sources,wiki,memory,metrics}/context.ts`，`context/search/context.ts` 登记核心检索支撑及维护元信息 | 不改存储/索引、tools、jobs、main、app/context-list | 声明形状、存储与工具归属测试 `test/context/context-facts.test.ts`；现有 `context/wiki`、`context/memory/passive-recall.test.ts`、`context/metrics/metrics.test.ts` 不改就过；依赖 C0 |
 | S0 / 300–650 | 事项/线/需求、工作近况、流程及核心待决声明；新 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` | 不改创建运行、身份/设置、固定个人页、流程状态机 | `test/context/context-state.test.ts` 检查同表分类与必需边；原 requirements、read-item-timeline、work-state、flows 测试通过；依赖 C0 |
 | H0 / 300–650 | 技能、档案/统计、案例、仓库经验声明；新 `context/{skills,profiles}/context.ts`、`loops/intake/context.ts`、`loops/coding/context.ts`、`kernel/agent/prompt/context.ts` | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表 | `test/context/context-guides.test.ts`，原 profiles、skill-suggest、编码经验相关测试通过；依赖 C0 |
-| L0 / 400–750 | 16 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件 | `test/structure/context-consumers.test.ts` 覆盖 roleGroups 的每个角色、核心无工具角色和共享工具的实际额外能力；原 role-groups、tool-help 通过；依赖 C0 |
+| L0 / 400–750 | 16 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts；明确包含 `loops/uidesign/consumers.ts`、`loops/mocks/consumers.ts`，各自 `module.ts` 只加 consumers 声明引入与字段 | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件，不改两个模块的其他清单内容 | `test/structure/context-consumers.test.ts` 覆盖 roleGroups 的每个角色、核心无工具角色和共享工具的实际额外能力；uidesign/mocks 从模块清单各登记一次消费者，不重复进入 coreConsumers；原 role-groups、tool-help、module-roles/module-off 通过；依赖 C0 |
 | J0 / 300–550 | 静态组装声明与 renderer 绑定入口；新 `app/context-list.ts`、`app/context-code.ts`，`app/module-code.ts` 引入后者，后者先引入 context-list 并经 C0 API 登记，再加载绑定 | 不改 registry、host/sync、prepare/session、模块开关、业务取数；不让清单加载实现，不新增 kernel→app 引入 | `test/kernel/context-loading.test.ts` 原生分别加载 registry/app/module-list/module-code；从 App.open 和工具正式入口加载后 registry 有核心声明，不能直接 import context-list 代替；layers 验证 kernel→app 边不新增；`test/esm.test.ts`、module-code-boundaries 通过；依赖 C0/F0/S0/H0/L0 |
 | V0 / 450–800 | 静态读写扫描与守卫；按 read.tools/write.tools 聚合映射检查消费者覆盖；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、共享读工具缺一个种类声明、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
 | D0 / 300–550 | 旧工具/场景注释转 Condition，只按 predicate ID 使用绑定判定；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准，不另加 matches 通路 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable；无 predicate、绑定 true/false、静态条件 false 不调用 predicate/renderer、未绑定 ID 拒绝；G0 字节一致；依赖 C0/F0/S0/H0 |
@@ -517,7 +517,7 @@ X0 先把跨环节返回值、认领与阶段操作变成现有 ExtensionPoints 
 | N19 supervise / 350–750 | 简报/周报/长任务跟进独立消费者和工具/运行登记 | 不整体关闭复合 heartbeat；不改编码/研究 | 原 `test/loops/supervise/` 的长任务测试；周报的独立旧测试没查到，新增 weekly-report-module 验证原文本与定时接入；新 module-supervise-off 无长任务/周报，已启用种类维护仍运行；依赖 N13/N14、R2 |
 | R3 / 500–800 | 集成 N13–N19，清除其启动、任务、路由、权限、分组与 pull 的旧登记 | 不改上述目录、消息协议、身份或 UI | 原 module-off/ESM 与各目录旧测试；完整有效集合能仅开材料/页面/记忆；依赖 N 项、第 5 期 |
 
-uidesign/mocks 已模块化，不再给一次整目录搬迁交办；F0/H0/L0 增加它们相关声明，R1 只核对 enabled 集合继续一致。sources/search 整目录不做可关闭模块，本期 B0 只处理边界和子类过滤。
+uidesign/mocks 已模块化，不再给一次整目录搬迁交办。L0 负责 `src/loops/uidesign/consumers.ts`、`src/loops/mocks/consumers.ts` 的消费者声明，并在各自 module.ts 中引入，F0/H0 不涉及。两者没有新增 context 种类，J0 不再把这两份消费者放进 coreConsumers；R1 只核对 enabled 集合继续一致。sources/search 整目录不做可关闭模块，本期 B0 只处理边界和子类过滤。
 
 ### 3.4 最后一波：网页、预设与启动验收
 
@@ -544,6 +544,7 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `kernel/modules/{host,sync,context-registry}.ts` | C0 只拥有 registry，host/sync 不改 | A0 | 数据目录同步维持单入口，避免第 3 期配置范围变化期间切换 |
 | `app/{module-list,module-code,agent-tools}.ts` | J0 仅 module-code | R1 / R2 / R3 | 第 5 期渠道登记合入后按现状撤旧路径 |
 | `app/{context-list,context-code}.ts` | J0；context-code 引入 context-list，后者只经内核 API 登记 | R1 / R2 / R3 迁移已模块化的声明与绑定 | host/sync 只读 registry，保持 kernel→app 基线不增 |
+| `loops/{uidesign,mocks}/consumers.ts`、各自 `module.ts` 的 consumers 字段 | L0 独占，F0/H0/J0 不编辑；J0 不重复登记进 coreConsumers | R1 只核对已有启用集合，无整目录搬迁 | 消费者从各自模块清单登记，复用既有模块加载链 |
 | `main.ts`、`kernel/agent/jobs.ts` | 不改 | R1 / R2 / R3 | 第 3 期创建运行归属、第 5 期启动/渠道迁移热点；集成项排在对应期已过检提交后 |
 | `core/config.ts`、`kernel/config/{knowledge,work,agent}.ts`、设置分区 | 不改 | R1 / R2 / R3；A0 新开关只用新 schema 文件，由 R2 接入 | 第 3 期 setting-levels 归属它，不借种类关闭改变个人/空间/实例覆盖规则 |
 | `kernel/identity/{routes,capabilities}.ts`、HTTP 组装入口 | 不改 | R1 / R2 / R3 | 第 3 期决定权/资源权限优先；N 只把原规则做成清单贡献，接管时逐条核对 |
