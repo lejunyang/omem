@@ -27,13 +27,10 @@
     "chrome/src/background.ts": 1120,
     "chrome/src/shared/network-filters.ts": 837,
     "packages/plugin-sdk/charts.ts": 1189,
-    "src/agents/accounts.ts": 1271,
-    "src/agents/acp.ts": 1358,
     "src/agents/command-gate.ts": 1723,
     "src/agents/commands.ts": 983,
     "src/agents/credential-execution.ts": 884,
     "src/agents/replay.ts": 1088,
-    "src/agents/runner.ts": 1761,
     "src/agents/runs.ts": 981,
     "src/agents/sessions.ts": 1235,
     "src/auth/routes.ts": 907,
@@ -74,7 +71,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 385
+    "files": 390
   },
   "channelImports": [
     "src/agents/assistants.ts",

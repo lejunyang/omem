@@ -1,0 +1,165 @@
+import { loadRole } from "../load-role.ts";
+import { spacesWithCapability } from "../../../auth/capabilities.ts";
+import type { App } from "../../../core/app.ts";
+import type { RoleName } from "../../../core/config.ts";
+import { ownFolderNote } from "../../../context/memory/folders.ts";
+import { all } from "../../../core/db.ts";
+import { OWNER, personalSpaceId } from "../../../core/users.ts";
+import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../../../agents/specs.ts";
+import { expandTools } from "../../../agents/tool-help.ts";
+import { askVectorMatches, memoryScore } from "../../../search/ask-vectors.ts";
+import { embeddingSpaces, embedQuery } from "../../../search/embeddings.ts";
+import { asOfContent, memoryWhere, type RunView } from "../../../agents/replay-view.ts";
+import { citeText } from "../../../sources/cite-anchors.ts";
+
+/**
+ * Self-improvement loop: preferences the owner stated and lessons distilled by
+ * the dreamer (experience memories) are handed to every future run.
+ */
+type Lesson = { id: string; kind: string; subject: string; content: string; agent: string | null; embedding: Uint8Array | null };
+
+/** `spec`: whose own memories count besides the shared ones — a profile, a built-in role, or `assistant` for the main assistant. */
+function lessonRows(app: App, spaceId: string, userId: string, spec: string | null, vectors = false, view?: RunView) {
+  // With review on, only memories the reviewer (or the owner) accepted are handed to every run:
+  // a bad lesson repeated in every prompt costs more than a missing one.
+  const vetted = app.config.memory.review.enabled ? "and (created_by = 'user' or review_verdict = 'keep')" : "";
+  // A replay arm: the lessons as they stood at the question's time, minus what its variant leaves out.
+  const w = memoryWhere(view, "memories");
+  const allowed = spacesWithCapability(app, userId, "memories.view");
+  return all<Lesson>(
+    app.db,
+    // A profile's own experience goes with it whatever space it runs in (an investigator learns from
+    // the on-call groups of one project space and is called from the personal space).
+    `select id, kind, subject, content, agent, ${vectors ? "embedding" : "null as embedding"} from memories where ${view ? w.sql : "status = 'active'"} ${vetted} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (agent is null or agent = ?) and (
+       (kind = 'preference' and space_id in (?, ?) and coalesce(user_id, 'owner') = ?) or (kind = 'experience' and (space_id = ? or agent = ?))
+     ) order by kind = 'preference' desc, agent is not null desc, updated_at desc limit 2000`,
+    ...(view ? w.params : []),
+    ...(allowed ? [JSON.stringify(allowed)] : []),
+    spec ?? "",
+    personalSpaceId(userId),
+    spaceId,
+    userId,
+    spaceId,
+    spec ?? "",
+  ).map((r) => ({ ...r, content: asOfContent(view, r.content) }));
+}
+
+/**
+ * An experience carries its id: the run cites the ones its conclusion rests on (which is how the
+ * recall accounting learns they were used) and can correct one that turns out wrong. Preferences
+ * are how to work, not something to cite.
+ */
+const lessonLines = (rows: Lesson[]) => {
+  const lines = rows.map((r) => `- ${r.kind === "preference" ? "偏好" : `经验 mem:${r.id}`}${r.agent ? "（本档案）" : ""}${r.subject ? `（${r.subject}）` : ""}：${r.content}`);
+  if (rows.some((r) => r.kind === "experience")) lines.push("结论用到了哪条经验，照常写它的 mem:<id>；发现哪条不对，用这个编号更正。");
+  return lines.join("\n");
+};
+
+/** The preferences and experience a run is told, and which memories those are (passive recall and the recall accounting leave them out or count them). */
+export type LessonSet = { text: string; ids: string[]; recallNote?: string };
+
+/** Preferences a conversation carries whatever it turns out to be about. */
+const STANDING_PREFS = 60;
+/**
+ * A profile's own experience is told whole while there is this little of it. Past that a run gets
+ * the closest to its task (a conversation, having no task yet, the newest few); the rest it looks up
+ * by folder, or passive recall brings it when a message or task is close to it.
+ */
+const OWN_WHOLE = 12;
+const OWN_RECENT = 6;
+const OWN_PREFS = 16;
+/**
+ * Shared preferences and experience a task run is told: the closest to the task, at most this many,
+ * and only those at or above `memory.lessonFloor` (a summary of a chat is not told how the owner
+ * wants refunds calculated because that happened to be the least distant of what there is).
+ */
+const TASK_LESSONS = 8;
+/** A task can be a whole diff; what it is about is at its start. */
+export const ABOUT_CHARS = 2000;
+
+function lessonSet(app: App, rows: Lesson[], own: string, left: number, canRecall: boolean, userId: string, view?: RunView): LessonSet {
+  const where = left > 0 && canRecall ? ownFolderNote(app, own, 12, spacesWithCapability(app, userId, "memories.view")) : "";
+  const note = where ? `你自己的经验还有 ${left} 条没列在这里，按目录放着；做到相关的事时用 recall(folder="目录", query="关键词") 查：\n${where}` : "";
+  // The citations of what is told read as they are now (sources/cite-anchors.ts); a replay arm's as they stood then.
+  const told = view ? rows : rows.map((r) => ({ ...r, content: citeText(app, `mem:${r.id}`, r.content, { footer: false }) }));
+  return { text: lessonLines(told), recallNote: note, ids: rows.map((r) => r.id) };
+}
+
+/**
+ * With no task in view (a conversation's standing context): every preference, and the profile's own
+ * experience while it is small. Shared experience and whatever did not fit reach a turn through
+ * passive recall (sessions.ts), which is told these ids so it does not repeat them.
+ */
+export function standingLessons(app: App, spaceId: string, userId: string, own: string, canRecall: boolean): LessonSet {
+  const rows = lessonRows(app, spaceId, userId, own);
+  const prefs = rows.filter((r) => r.kind === "preference").slice(0, STANDING_PREFS);
+  const exp = rows.filter((r) => r.kind === "experience" && r.agent);
+  const shown = exp.length <= OWN_WHOLE ? exp : exp.slice(0, OWN_RECENT);
+  return lessonSet(app, [...prefs, ...shown], own, exp.length - shown.length, canRecall, userId);
+}
+
+/**
+ * For a task: the profile's or role's own preferences, its own experience (whole while small, else
+ * the closest to the task), and of the shared lessons only the closest to the task (cosine on memory
+ * vectors; the newest without vectors). A coder is not told how the owner swipes back on a phone, and
+ * an investigator with hundreds of cases is told the ones like this one, not the last ones it wrote.
+ */
+async function taskLessons(app: App, spaceId: string, userId: string, own: string, about: string, canRecall: boolean, view?: RunView): Promise<LessonSet> {
+  const rows = lessonRows(app, spaceId, userId, own, true, view);
+  const mine = rows.filter((r) => r.agent);
+  const exp = mine.filter((r) => r.kind === "experience");
+  const shared = rows.filter((r) => !r.agent);
+  const q = shared.length || exp.length > OWN_WHOLE ? await embedQuery(app, about.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
+  // The questions' vectors are read in the search process, behind whatever its lane is doing: after a
+  // restart that is loading every vector, for minutes on a large library. No answer in time (or the
+  // process gone) leaves the memories' own vectors to decide, as before there were question vectors;
+  // it is no reason for the run not to start (one taken back after a restart failed here).
+  const asked = q ? await askVectorMatches(app, q, { types: ["memory"], ids: rows.map(r => r.id), spaces: embeddingSpaces(app, null) ?? undefined, includeHistory: !!view, limit: rows.length }).catch((e) => {
+    console.warn("[omem] 挑经验时没查到问法向量，只按经验自己的向量挑：", (e as Error).message);
+    return [];
+  }) : [];
+  const questionScores = new Map(asked.map(h => [h.id, h.score]));
+  const floor = app.config.memory.lessonFloor;
+  /** `whole`: a list this short is told whole (a profile's own experience while it is small). */
+  const closest = (list: Lesson[], n: number, whole: number) => {
+    if (list.length <= whole || !q) return list.slice(0, n);
+    const scored = list.flatMap((r) => {
+      const s = Math.max(memoryScore(r.embedding, q), questionScores.get(r.id) ?? -Infinity);
+      if (s === -Infinity) return [];
+      return [{ r, s }];
+    });
+    // No vectors yet (just written, or the model changed): the newest, as without a model.
+    if (!scored.length) return list.slice(0, n);
+    return scored.filter((x) => x.s >= floor).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
+  };
+  const told = closest(exp, OWN_WHOLE, OWN_WHOLE);
+  return lessonSet(app, [...mine.filter((r) => r.kind === "preference").slice(0, OWN_PREFS), ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId, view);
+}
+
+type LessonInput = { role: RoleName; spec?: AgentSpec; spaceId: string; userId?: string; task: string; replay?: ReplayArm };
+
+/** The lessons that bear on a task run (a conversation gets the standing ones instead, see prepareRun). */
+export async function lessonsOfTask(app: App, input: LessonInput): Promise<LessonSet> {
+  if (input.role === "guest" && !input.spec) return { text: "", ids: [] };
+  const tools = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
+  return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId ?? OWNER, input.spec?.name ?? input.role, `${input.spec?.description ?? loadRole(input.role, app).description}
+${input.task}`, tools.includes("recall"), input.replay?.view);
+}
+
+/** The ids of the lessons a task run is told (a replay records what the original run had in view). */
+export async function lessonIdsForTask(app: App, input: LessonInput) {
+  return (await lessonsOfTask(app, input)).ids;
+}
+
+export async function lessonsForTask(app: App, input: LessonInput) {
+  const told = await lessonsOfTask(app, input);
+  return [told.text, told.recallNote].filter(Boolean).join("\n\n");
+}
+
+/**
+ * A replay arm: it answers a past question as of its time (`view`), with only these read-only tools,
+ * the backend in read-only mode, only the extra MCP servers marked `readOnly`, and the clock set to
+ * the question's time. An evaluation arm (evals/run.ts) is one whose view also carries its case's
+ * frozen evidence and recording; `roleText` runs it on another version of its role's instructions.
+ */
+export type ReplayArm = { view: RunView; tools: string[]; roleText?: string };
