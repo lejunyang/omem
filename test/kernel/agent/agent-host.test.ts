@@ -101,7 +101,7 @@ it("posts a restarted conversation's answer once, and keeps the delivered turn",
 });
 
 /*
- * A turn that lives on through a restart of omem (src/agents/hosted.ts, agent-host.ts). Two App
+ * A turn that lives on through a restart of omem (src/kernel/agent/host/hosted.ts, agent-host.ts). Two App
  * instances on one data directory stand for the omem before and after the restart: the first one's
  * hosts are handed over (detachHostsForShutdown), its server stops and its tool tokens are forgotten,
  * as when the process goes away; the second one re-runs the turn the way a restarted run's handler does.

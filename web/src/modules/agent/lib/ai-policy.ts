@@ -182,7 +182,7 @@ export function effectiveGroups(groups: AiGroup[] | undefined, tiers: Partial<Re
 /** The old tiers or candidates are still kept apart: the first save of the groups takes them in. */
 export const hasOldSettings = (tiers: Record<string, unknown> | undefined, candidates: unknown[] | undefined) => !!(tiers && Object.keys(tiers).length) || !!candidates?.length;
 
-// ---- who a rule leaves out (the same reading as src/agents/ai-policy.ts, for marking conflicts) -
+// ---- who a rule leaves out (the same reading as src/kernel/agent/prompt/ai-policy.ts, for marking conflicts) -
 export type ScopeRule = { use: string[]; deny: { selector: string; rule: string }[]; name: string };
 type BackendDefaults = { id: string; model?: string; effort?: string };
 function filled(p: AiPick, defaults: BackendDefaults[]): AiPick {

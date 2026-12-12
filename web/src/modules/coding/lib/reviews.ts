@@ -7,12 +7,12 @@ export type Severity = "blocker" | "major" | "minor" | "nit";
 export type Finding = { id: number; severity: Severity; file_path: string | null; line: number | null; title: string; detail: string; suggestion: string; evidence: string[]; confidence: string; state: string; merged_into: number | null; triage_note: string; decision: Decision | null; decision_note: string; owner_suggestion?: string | null; fixed_by?: string | null; revised?: string | null; task_seq?: number | null;
   /** Stable across devices; the finding's citations are anchored as `finding:<sync_key>` (docs/v2/context/cite-anchors.md). */
   sync_key?: string | null;
-  /** What a later re-review found of it (src/agents/rereview.ts), and the comment it was posted as on the review platform (JSON). */
+  /** What a later re-review found of it (src/loops/coding/review/rereview.ts), and the comment it was posted as on the review platform (JSON). */
   resolution?: Resolution | null; resolution_note?: string | null; resolved_run?: string | null; checked_run?: string | null; external?: string | null };
 export type Resolution = "fixed" | "still" | "moot" | "unchecked";
 export const RESOLUTION: Record<Resolution, { text: string; cls: string }> = { fixed: { text: "复审：已修", cls: "ok" }, still: { text: "复审：仍在", cls: "warn" }, moot: { text: "复审：不再适用", cls: "" }, unchecked: { text: "复审：没复核", cls: "" } };
 /**
- * The comment a finding was posted as, by an agent's hand or by a review provider (src/agents/review-sync.ts):
+ * The comment a finding was posted as, by an agent's hand or by a review provider (src/loops/coding/review/review-sync.ts):
  * `delivery` says whether posting worked, `reply` is the latest answer by someone else on the platform.
  */
 export type External = {
@@ -31,7 +31,7 @@ export function externalBadge(e: External): { text: string; cls: string; title: 
 export const externalOf = (f: { external?: string | External | null }): External | null => (!f.external ? null : typeof f.external === "string" ? (JSON.parse(f.external) as External) : f.external);
 /** The suggestion the next round acts on: the owner's rewrite when there is one. */
 export const suggestionOf = (f: Pick<Finding, "suggestion" | "owner_suggestion">) => f.owner_suggestion?.trim() || f.suggestion;
-/** The owner's call on a finding (src/agents/review-fix.ts). */
+/** The owner's call on a finding (src/loops/coding/review/review-fix.ts). */
 export type Decision = "fix" | "later" | "wontfix";
 /** Without a call of the owner's: what review-lead accepted and the serious ones get fixed, the rest wait. */
 export const decisionOf = (f: Finding): Decision => f.decision ?? (f.state === "accepted" || (f.state === "open" && (f.severity === "blocker" || f.severity === "major")) ? "fix" : "later");
@@ -141,5 +141,5 @@ export const fixLabel = (i: FixInfo) => (i.applied ? "已修改并应用" : ["qu
 
 export { CHECK_STATE, checkRows, type CheckRow, type CheckState } from "./review-checks";
 
-/** A review finding as a material citing originals (src/sources/cite-anchors.ts): its citations open with it. */
+/** A review finding as a material citing originals (src/context/sources/links/cite-anchors.ts): its citations open with it. */
 export const findingHolder = (f: { sync_key?: string | null }) => (f.sync_key ? `finding:${f.sync_key}` : undefined);

@@ -7,7 +7,7 @@ import { plainLine } from "../../../lib/markdown";
 import RichText from "../../../ui/RichText.vue";
 
 /**
- * Nightly replays and their verdicts (src/agents/replay.ts): each past question answered again as of
+ * Nightly replays and their verdicts (src/loops/improve/replay.ts): each past question answered again as of
  * its time, a baseline against one changed axis. Suggestions that wait for the owner (source levels,
  * imports) are adopted or ignored here or on the morning card.
  */

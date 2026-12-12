@@ -1,7 +1,7 @@
 import type { Ref } from "vue";
 import { get } from "../../../api";
 
-/** An install or upgrade of a backend's npm package running on the server (src/agents/adapter.ts). */
+/** An install or upgrade of a backend's npm package running on the server (src/kernel/agent/backends/adapter.ts). */
 export type AdapterJob = {
   id: string;
   package: string;

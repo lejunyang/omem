@@ -79,7 +79,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ dryRun: z.boolean().optional() }), req.body ?? {});
     return (await import("../../context/skills/agent-skills.ts")).sweepNow(app, b);
   });
-  // The skill organizer (roles/skill-organizer.md) now: the skills waiting for it, or one whole group again.
+  // The skill organizer (src/context/skills/roles/skill-organizer.md) now: the skills waiting for it, or one whole group again.
   server.post("/api/agent-skills/organize", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ group: z.string().optional() }), req.body ?? {});

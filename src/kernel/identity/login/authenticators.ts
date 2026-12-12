@@ -8,7 +8,7 @@ import type { ProviderIdentity } from "../connections/providers.ts";
  * Authenticator plugins (docs/v2/app/remote-clients.md §6): a bearer credential omem did not issue (an
  * organization's JWT, read from an environment variable or a command on someone's computer) that a
  * plugin can check. The plugin verifies it and says who it is; omem maps that to an account like a
- * login (src/auth/login.ts bearerLogin) and never keeps the credential. How a credential is checked
+ * login (src/kernel/identity/login/login.ts bearerLogin) and never keeps the credential. How a credential is checked
  * (issuer, keys, claims, any internal service) lives in the plugin in the data directory, not here.
  */
 export type Authenticator = {
@@ -54,7 +54,7 @@ const BAD_MS = 60_000;
 /** Not issued by omem: what the authenticators get to look at. */
 const foreign = (token: string) => !!token && !token.startsWith("om_") && !token.startsWith("ot_") && !token.startsWith("os_");
 
-/** What an earlier check found for this credential (src/auth/http.ts resolveAuth): the account and the authenticator. */
+/** What an earlier check found for this credential (src/kernel/identity/http.ts resolveAuth): the account and the authenticator. */
 export function knownBearer(token: string, app: App): Result {
   if (!foreign(token)) return null;
   const hit = cache.get(sha256(token));

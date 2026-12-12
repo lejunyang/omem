@@ -5,7 +5,7 @@
  * - `renderView`: display components (Markdown, heading, table, chart, metric, compare, timeline).
  * - `renderBlock`: a block of a plugin session — kind "view" (what an agent showed) or "ask" (its
  *   question, with a form when it has fields). omem's own pages draw a question's fields with their
- *   own controls (web/src/components/UiFields.vue); plugin pages use the plain ones here.
+ *   own controls (web/src/modules/asks/components/UiFields.vue); plugin pages use the plain ones here.
  *
  * Charts and figures are drawn by charts.ts, the one drawing omem's own pages use too.
  *

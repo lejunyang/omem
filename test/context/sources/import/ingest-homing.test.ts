@@ -13,7 +13,7 @@ import { getSource, markIngestedTo, upsertSource } from "../../../../src/context
 import { vectorIndex } from "../../../../src/context/search/vectors/vectors.ts";
 import { testApp } from "../../../helpers.ts";
 
-// Where new material belongs is judged by the 整理 that reads it (src/sources/ingest-homing.ts): no
+// Where new material belongs is judged by the 整理 that reads it (src/context/sources/intake/ingest-homing.ts): no
 // separate 归属判断 run for it, the judgement before any write about it, nothing written about what
 // went elsewhere, nothing lost or judged twice when the run does not finish.
 const apps: ReturnType<typeof testApp>[] = [];

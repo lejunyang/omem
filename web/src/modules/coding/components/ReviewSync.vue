@@ -7,7 +7,7 @@ import Icon from "../../../ui/Icon.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
 
 /**
- * A review's findings on the platform the change is reviewed on (src/agents/review-sync.ts): which
+ * A review's findings on the platform the change is reviewed on (src/loops/coding/review/review-sync.ts): which
  * merge request they can go to, how many are posted, failed, need a new place or got a reply, and the
  * three things to do about it. Publishing and closing discussions are the owner's: the button asks,
  * the question that comes back is answered here. Nothing is rendered when the review has no such object.

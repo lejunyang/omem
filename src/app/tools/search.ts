@@ -63,7 +63,7 @@ async function querySourceSpaces(ctx: ToolContext) {
  */
 async function viewSearch(ctx: ToolContext, query: string, opts: SearchOptions) {
   const view = ctx.view;
-  // Sources the person this run works for may not see (restricted, Feishu access) are left out (src/auth/visibility.ts).
+  // Sources the person this run works for may not see (restricted, Feishu access) are left out (src/kernel/identity/visibility.ts).
   const visible = hitFilter(ctx.app, ctx.userId ?? OWNER);
   if (!view) return visibleHits(ctx.app, ctx.userId ?? OWNER, await search(ctx.app, query, { ...opts, userId: ctx.userId ?? OWNER, visible }));
   const limit = opts.limit ?? 20;

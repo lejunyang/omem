@@ -10,7 +10,7 @@ import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 
-// A booted app runs its run worker: kept apart from test/listen-meetings.test.ts, whose runs must stay queued.
+// A booted app runs its run worker: kept apart from test/loops/intake/listen-meetings.test.ts, whose runs must stay queued.
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
 describe("a 关注's meeting: what the listening agent noted, end to end", async () => {

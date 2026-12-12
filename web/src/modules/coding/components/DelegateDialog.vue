@@ -10,7 +10,7 @@ import { fmtTime, state, toast } from "../../../store";
 
 /**
  * 交办编码任务 (编码 → 交办): hand a task to the coding Agent in fresh worktrees of the chosen
- * repositories (`POST /api/delegate`, with an optional sync first: src/agents/code-sync.ts), or have an
+ * repositories (`POST /api/delegate`, with an optional sync first: src/loops/coding/branch/code-sync.ts), or have an
  * existing branch reviewed (`POST /api/review-branch`). Opens the new work when started.
  */
 const emit = defineEmits<{ close: [] }>();
@@ -122,7 +122,7 @@ onBeforeUnmount(() => {
             <div v-else class="field grow"><span>从哪里开始改</span><UiSelect v-model="task.fromBranch" :options="fromOptions" :search-at="1" aria-label="起点分支" /></div>
             <button class="btn ghost sm" :disabled="branchLoading" title="从 origin 拉取全部分支" @click="loadBranches(true)"><Icon name="refresh" :size="13" />拉取</button>
           </div>
-          <!-- Git work before coding (src/agents/code-sync.ts): conflicts go to the coding Agent, then to the owner. -->
+          <!-- Git work before coding (src/loops/coding/branch/code-sync.ts): conflicts go to the coding Agent, then to the owner. -->
           <div v-if="mode === 'code' && task.repos.length" class="field sync">
             <span>编码前先同步（可选）</span>
             <div class="row wrap">

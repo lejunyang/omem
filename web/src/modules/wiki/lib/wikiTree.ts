@@ -1,4 +1,4 @@
-/** The Wiki folder tree as the navigation shows it (src/wiki/store.ts buildNav makes the nodes). */
+/** The Wiki folder tree as the navigation shows it (src/context/wiki/store.ts buildNav makes the nodes). */
 export type NavNode = { slug?: string; title: string; folder?: string; count?: number; stale?: number; children: NavNode[] };
 export type NavRow = { key: string; depth: number; node: NavNode; open: boolean; isFolder: boolean };
 

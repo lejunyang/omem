@@ -109,7 +109,7 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 const body = (text: string) => text.replace(/^\s*begin;\s*$/gim, "").replace(/^\s*commit;\s*$/gim, "");
 const textDdl: Record<TextRanking, string[]> = { ts_rank: ["text-index.sql"], bm25: ["text-index-bm25.sql"], pg_textsearch: ["text-index-pg-textsearch.sql"] };
 /**
- * Rows the SQLite migrations insert into a new database (test/db-entry-postgres.test.ts compares them
+ * Rows the SQLite migrations insert into a new database (test/kernel/db/db-entry-postgres.test.ts compares them
  * with a freshly migrated SQLite file).
  */
 export const POSTGRES_SEED = `insert into users(id, name, role, created_at) values ('owner', '本人', 'owner', omem_compat.now_ms());

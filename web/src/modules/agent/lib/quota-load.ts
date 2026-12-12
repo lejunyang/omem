@@ -1,5 +1,5 @@
 /**
- * An account's quota and its models' load as the quota view gives them (src/agents/quota.ts `quotaView`;
+ * An account's quota and its models' load as the quota view gives them (src/kernel/agent/accounts/quota.ts `quotaView`;
  * `GET /api/agents/load` quota[], `GET /api/ai/policy` backends[].quota, a member's own account), and the
  * few words the pages say about them (docs/v2/kernel/ai-models.md “软额度与模型负载”). Pure.
  *

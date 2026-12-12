@@ -95,7 +95,7 @@ export function larkCommandFeatures(args: string[]): string[] {
 /** Plugin providers whose features follow the owner's settings (the scopes they filled in): read each time. */
 const dynamic = new Map<string, () => Feature[]>();
 
-/** A platform pack's own features replace what its catalog entry offers (src/plugins/platforms.ts). */
+/** A platform pack's own features replace what its catalog entry offers (src/kernel/modules/plugins/catalog/platforms.ts). */
 const packs = new Map<string, Feature[]>();
 
 export const featuresOf = (provider: string) => packs.get(provider) ?? dynamic.get(provider)?.() ?? FEATURES[provider] ?? [];
@@ -107,7 +107,7 @@ export function overrideFeatures(provider: string, list: Feature[]) {
   };
 }
 
-/** A plugin's provider brings its own features (src/plugins/registry.ts api.connector); gone with the plugin. */
+/** A plugin's provider brings its own features (src/kernel/modules/plugins/registry.ts api.connector); gone with the plugin. */
 export function registerFeatures(provider: string, list: Feature[] | (() => Feature[])) {
   if (typeof list === "function") {
     dynamic.set(provider, list);

@@ -61,7 +61,7 @@ async function loadManaged() {
     addForm.value[s.id] ??= { user: "", role: "reader" };
   }
 }
-/** A space's Feishu documents shown in full only to those Feishu lets read them (src/auth/visibility.ts). */
+/** A space's Feishu documents shown in full only to those Feishu lets read them (src/kernel/identity/visibility.ts). */
 async function setLarkAccess(space: string, on: boolean) {
   try {
     await patch(`/api/spaces/${space}`, { settings: { larkAccess: on } });
@@ -86,7 +86,7 @@ async function setMember(space: string, user: string, role: string | null) {
 const notice = computed(() =>
   typeof route.query.error === "string" ? { kind: "err", text: route.query.error } : typeof route.query.connected === "string" ? { kind: "ok", text: "已连接，新授权的权限已生效" } : typeof route.query.bound === "string" ? { kind: "ok", text: "已绑定" } : null,
 );
-// Connected platforms (src/auth/connections.ts): features turned on one at a time (an incremental authorization each).
+// Connected platforms (src/kernel/identity/connections/connections.ts): features turned on one at a time (an incremental authorization each).
 type Feature = { id: string; label: string; description: string; on?: boolean; paused?: boolean };
 type ShareScope = "self" | "members" | "all";
 type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: { group: boolean; p2p: boolean; docs: boolean }; sharing?: { scope: ShareScope; members: string[] } };
@@ -118,7 +118,7 @@ async function connectKey(p: Available) {
   }
 }
 const connOf = (provider: string) => conns.value?.connections.find((c) => c.provider === provider) ?? null;
-// Things kept in sync from connected platforms (src/plugins/platforms.ts): set up by asking an agent, listed and removed here.
+// Things kept in sync from connected platforms (src/kernel/modules/plugins/catalog/platforms.ts): set up by asking an agent, listed and removed here.
 type Watch = { id: string; provider: string; kind: string; target: string; title: string; spaceId: string; lastRunAt: string | null; lastError: string | null };
 const watches = ref<Watch[]>([]);
 const watchesOf = (provider: string) => watches.value.filter((w) => w.provider === provider);
@@ -163,7 +163,7 @@ async function setCapture(patch: { group?: boolean; p2p?: boolean; docs?: boolea
 }
 const featureOn = (c: Conn, id: string) => c.features.some((f) => f.id === id && f.on && !f.paused);
 /**
- * Sharing a connection with members (src/auth/connection-sharing.ts), on platforms that allow it: they
+ * Sharing a connection with members (src/kernel/identity/connections/connection-sharing.ts), on platforms that allow it: they
  * use it when they have not connected their own. 指定成员 is saved once someone is picked.
  */
 const SHARE_LABEL: Record<ShareScope, string> = { self: "只给自己", members: "指定成员", all: "所有成员" };
@@ -285,7 +285,7 @@ async function signOut(s: Session) {
   }
 }
 /**
- * 助手替我做的事 (GET/PUT /api/me/assist, src/core/member-assist.ts): what the owner turned on for me — the
+ * 助手替我做的事 (GET/PUT /api/me/assist, src/kernel/identity/member-assist.ts): what the owner turned on for me — the
  * routine work on my lines and whose AI it uses, the review when a flow of mine ends, my daily item
  * card and whether item notices reach my Feishu. The last two are mine to turn off.
  */
@@ -494,7 +494,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <AgentAccounts />
       <MyCloudLevels />
 
-      <!-- 助手替我做的事 (src/core/member-assist.ts): what the owner turned on for me; the last two are mine to turn off. -->
+      <!-- 助手替我做的事 (src/kernel/identity/member-assist.ts): what the owner turned on for me; the last two are mine to turn off. -->
       <template v-if="assist && routine">
         <h2 class="section-title">助手替我做的事</h2>
         <p class="muted small sec-note">{{ ownerName }}给你开了哪些、现在能不能跑。推到飞书和每天的事项卡你可以自己关；例行推进和用谁的 AI 要花钱，只有{{ ownerName }}能开。</p>

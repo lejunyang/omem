@@ -20,7 +20,7 @@ import { FIRST_TO_EFFECT, firstLookOptions, type FirstLookOptions, type FirstTo 
 const { config, load, saveConfig } = useSettings();
 
 // What became of the drafted replies to people who looked for the owner, and what the owner wrote themselves.
-// `rests`: kinds of chat whose drafts rest for now (the owner kept answering those themselves; src/mentions/reply-ladder.ts).
+// `rests`: kinds of chat whose drafts rest for now (the owner kept answering those themselves; src/loops/mentions/reply-ladder.ts).
 type ReplyRest = { since: string; until: string; why: string };
 type ReplyStats = { samples: number; drafts: number; sent: number; edited: number; dropped: number; preempted?: number; ownReplies: number; noReply: number; reasons: Record<string, number>; typicalLength: number; rests?: { group?: ReplyRest; p2p?: ReplyRest } };
 const replyStats = ref<ReplyStats | null>(null);
@@ -56,7 +56,7 @@ function saveFirstTo(v: FirstTo) {
   void saveConfig({ firstLook: { ...(config.value.firstLook ?? {}), to: v } }, `第一条默认${FIRST_TO.find((x) => x.value === v)?.label}`);
 }
 /**
- * The AI a first look runs on, worked out the way the server does (src/rules/first-look.ts firstLookAI):
+ * The AI a first look runs on, worked out the way the server does (src/loops/rules/listen/first-look.ts firstLookAI):
  * the role's own pick in the Agent page, else the 省的 tier at low effort, else the default backend's lowest.
  */
 const fastAI = computed(() => {
@@ -110,7 +110,7 @@ function saveGuests(patch: Record<string, unknown>, note = "已保存访客设�
   const cur = config.value.lark.guests ?? { enabled: false, p2p: false, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false };
   return saveConfig({ lark: { ...config.value.lark, guests: { ...cur, ...patch } } }, note);
 }
-// What someone else's message does to a turn another person started (src/agents/turn-others.ts); each member may choose their own on 我的账号.
+// What someone else's message does to a turn another person started (src/kernel/agent/session/turn-others.ts); each member may choose their own on 我的账号.
 const OTHERS = [
   { value: "follow", label: "照做", title: "补充和改方向都照做；发起人没要求过的改动先向发起人确认" },
   { value: "material", label: "只当材料", title: "对原来的事有帮助就采纳；改目标或另加要求要发起人确认" },

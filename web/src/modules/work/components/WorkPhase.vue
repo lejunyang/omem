@@ -4,7 +4,7 @@ import Icon from "../../../ui/Icon.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * “收尾” on a line's page (src/items/lifecycle.ts): watch it a while first, end it now, or drop it.
+ * “收尾” on a line's page (src/context/items/changes/lifecycle.ts): watch it a while first, end it now, or drop it.
  * It only picks; the page asks about the items still open under it and sends PUT /api/work/:id/phase.
  */
 const props = defineProps<{ title: string; watching: boolean }>();

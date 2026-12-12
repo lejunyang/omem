@@ -6,7 +6,7 @@ import { toast } from "../../../store";
 import { fmt } from "../../../lib/time";
 
 /**
- * This machine's own login to one backend (src/agents/machine-login.ts), in settings → AI: whether the
+ * This machine's own login to one backend (src/kernel/agent/accounts/machine-login.ts), in settings → AI: whether the
  * service is logged in, and logging it in from the page. The login command runs on the machine; the
  * link, the device code and (for a login that waits for it) the box for the authorization page's code
  * are shown here, so nobody has to go to the machine. Hidden when the catalog has no login for it.
@@ -15,7 +15,7 @@ type Info = {
   backend: string; name: string; canLogin: boolean; canCheck: boolean;
   state: "unknown" | "logged-in" | "none"; user?: string; error?: string; verifyUrl?: string; checkedAt?: string;
   pending: { url: string; code?: string; input: boolean; startedAt: string; sent?: boolean } | null;
-  /** Another login of the owner's can be added (src/agents/login-slots.ts); this one is such a login. */
+  /** Another login of the owner's can be added (src/kernel/agent/accounts/login-slots.ts); this one is such a login. */
   canAdd?: boolean; extra?: boolean;
 };
 const props = defineProps<{ backend: string }>();

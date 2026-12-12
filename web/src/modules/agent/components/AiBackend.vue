@@ -54,7 +54,7 @@ const models = computed(() => probe.value?.models ?? []);
 const efforts = computed(() => probe.value?.effortsByModel?.[primary.value.model ?? ""] ?? probe.value?.efforts ?? []);
 watch(open, (o) => { if (o && prober.value && mayProbe.value) void detectProbe(prober.value.id); });
 
-// ---- the npm adapter behind the ACP agent (src/agents/adapter.ts): installed and newest version, upgrade in
+// ---- the npm adapter behind the ACP agent (src/kernel/agent/backends/adapter.ts): installed and newest version, upgrade in
 // place. The upgrade is a job on the server: the page follows it, and a refresh finds it still running.
 type Adapter = { id: string; package: string | null; version?: string | null; latest?: string | null; latestError?: string; upgradable?: boolean; via?: AdapterJob["via"]; job?: AdapterJob | null };
 /** How each way installs, for the confirmation, and the verb on the running line. */
@@ -157,7 +157,7 @@ const memberLine = (m: (typeof memberOf.value)[number]) => [
   [m.model && modelName(probe.value, m.model), m.effort].filter(Boolean).join(" · "),
 ].filter(Boolean).join("：");
 
-// ---- command words: `/别名 模型 强度` switches a conversation to it (src/agents/ai-spec.ts)
+// ---- command words: `/别名 模型 强度` switches a conversation to it (src/kernel/agent/prompt/ai-spec.ts)
 type Named = Profile & { aliases?: string[] };
 /** The words it answers to by itself (its id, name, program, command…): shown, not edited. */
 const autoNames = computed(() => [...new Set(props.profiles.flatMap((p) => aiPolicy.data?.backends.find((b) => b.id === p.id)?.names ?? []))].filter((n) => !/\s/.test(n)));

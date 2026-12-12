@@ -327,7 +327,7 @@ export function claimedByRule(app: App, key: string) {
 }
 /**
  * Events the rules are judging right now, in this process (by event key; engine.ts marks them).
- * 有人找你 starts on a message only after the rules had their say on it (src/mentions/mentions.ts):
+ * 有人找你 starts on a message only after the rules had their say on it (src/loops/mentions/mentions.ts):
  * taken by a rule, it steps aside; so a rule's model and the triage never both judge one message.
  */
 const judging = new Map<string, number>();
@@ -344,7 +344,7 @@ export function rulesJudging(key: string) {
 }
 
 /**
- * The rule that took a message, for 有人找你 (src/mentions/mentions.ts), which steps aside for it: one
+ * The rule that took a message, for 有人找你 (src/loops/mentions/mentions.ts), which steps aside for it: one
  * that fired on it (whatever its actions; a skip because the owner or someone else was already on it
  * counts too), followed up on it in a topic its agent spoke in, or claimed it and is still at it —
  * waiting (a queued rule-fire run) or acting. A rule that did not match is not here; nor one whose

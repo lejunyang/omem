@@ -1,4 +1,4 @@
-// The extension point of the `agent` run handler (src/agents/jobs.ts): a module whose runs are agent
+// The extension point of the `agent` run handler (src/kernel/agent/jobs.ts): a module whose runs are agent
 // turns of its own (the design module's prototyper) marks them with a key in the run's input.
 import type { RunContext } from "./run/runs.ts";
 

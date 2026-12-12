@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { relTime } from "../../../store";
 
-/** A page's check records (src/wiki/verify.ts), newest first. */
+/** A page's check records (src/context/wiki/verify.ts), newest first. */
 export type Finding = { quote: string; kind: string; problem: string; basis: string; fix?: string };
 export type CheckRecord = {
   runId: string;

@@ -33,7 +33,7 @@ export const channelsFields = {
       ownerOpenId: z.string().optional(),
       defaultSpace: z.string().default("personal"),
       /**
-       * More bots beside the main one (src/channels/lark-bots.ts), each answering as its own Agent
+       * More bots beside the main one (src/adapters/channels/lark/bot/lark-bots.ts), each answering as its own Agent
        * profile (`agent`; "assistant" = the main assistant role) in conversations of its own. They
        * answer the owner and users who @ them or talk to them one-to-one; captures, notifications,
        * cards and rules stay with the main bot. `ownerOpenId` is the owner in this app's id space
@@ -47,7 +47,7 @@ export const channelsFields = {
             agent: z.string().min(1).default("assistant"),
             enabled: z.boolean().default(true),
             ownerOpenId: z.string().optional(),
-            /** Whose assistant this bot is (src/agents/assistants.ts): a member's runs as that member; left out, the owner's. `ownerOpenId` is then that person's id in this app. */
+            /** Whose assistant this bot is (src/loops/chat/assistants.ts): a member's runs as that member; left out, the owner's. `ownerOpenId` is then that person's id in this app. */
             userId: z.string().max(64).optional(),
             /** What the assistant is called and what it is for (shown to the other bots and on the node's card). */
             name: z.string().max(40).optional(),
@@ -203,7 +203,7 @@ export const channelsFields = {
         })
         .default({ enabled: false, ai: "/ai", group: "/ai拉群", signature: "（此消息由 AI 代发）", context: 30, signedVia: "lark-cli" }),
       /**
-       * Adding members to the owner's groups as the owner (`lark_invite`, src/channels/lark-invite.ts):
+       * Adding members to the owner's groups as the owner (`lark_invite`, src/adapters/channels/lark/identity/lark-invite.ts):
        * people always wait for the owner's OK; bots omem knows by name join directly unless `botApproval`.
        */
       invite: z
@@ -212,7 +212,7 @@ export const channelsFields = {
         })
         .default({ botApproval: false }),
       /**
-       * Knowledge bases the owner can see (src/channels/lark-knowledge.ts, read-only): discovered weekly,
+       * Knowledge bases the owner can see (src/adapters/channels/lark/docs/lark-knowledge.ts, read-only): discovered weekly,
        * sorted into spaces by the kb-scout role along `direction` (the owner's words), and read a little
        * every night: `dailyDocs` docs in all, shared by the mapped ones by priority. `autoApply`: the
        * scout's map/ignore proposals take effect in safe mode, creates too in all; off waits for the owner.
@@ -283,7 +283,7 @@ export const channelsFields = {
     })
     .default({ enabled: false, tokenEnv: "OMEM_TELEGRAM_TOKEN", defaultSpace: "personal" }),
   /**
-   * 有人找你 (src/mentions/mentions.ts, docs/v2/loops/mentions.md): someone @-ing the owner in a group, or
+   * 有人找你 (src/loops/mentions/mentions.ts, docs/v2/loops/mentions.md): someone @-ing the owner in a group, or
    * writing to them one-to-one (`p2p`), on any chat channel — for what no rule took. Free checks first
    * (after `delayMinutes`: read, reacted, answered, or a watch already on it); then one small judgement
    * (the mention-triage role, on the decision model; `noDecision` without one): ignore, a short
@@ -376,7 +376,7 @@ export const channelsFields = {
     .object({ to: z.enum(["chat", "dm", "ephemeral"]).default("dm") })
     .default({ to: "dm" }),
   /**
-   * Reactions on what the bots sent (src/channels/lark-feedback.ts). Feishu emoji_type names, matched
+   * Reactions on what the bots sent (src/adapters/channels/lark/cards/lark-feedback.ts). Feishu emoji_type names, matched
    * without case; anything not listed is neutral. Acknowledgements (OK, DONE, +1…) say "received", not
    * "good": they are kept apart and do not count as quality.
    */

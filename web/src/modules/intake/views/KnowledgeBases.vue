@@ -10,7 +10,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import { fmtTime, loadSpaces, relTime, state, toast } from "../../../store";
 
 /**
- * Feishu knowledge bases the owner can see (src/channels/lark-knowledge.ts): what the scout proposes
+ * Feishu knowledge bases the owner can see (src/adapters/channels/lark/docs/lark-knowledge.ts): what the scout proposes
  * for each (a space, a new space, ignore, later), the owner's decision, and the nightly reading.
  */
 type Status = "new" | "proposed" | "later" | "mapped" | "ignored";

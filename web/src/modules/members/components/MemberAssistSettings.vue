@@ -16,7 +16,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 成员 → 成员的助手 (`members.assist`, src/core/member-assist.ts), the owner's alone. Without
+ * 设置 → 成员 → 成员的助手 (`members.assist`, src/kernel/identity/member-assist.ts), the owner's alone. Without
  * `user`: the card on top of the page with the members' defaults and who has something set apart. With
  * `user`: under that member's row, each item following the default or set apart for them.
  */

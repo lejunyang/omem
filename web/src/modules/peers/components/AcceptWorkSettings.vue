@@ -9,7 +9,7 @@ import SetRow from "../../settings/components/SetRow.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * 设置 → 设备 → 接别的设备派来的活 (src/agents/peer-work.ts): whether a paired device may run a task-board
+ * 设置 → 设备 → 接别的设备派来的活 (src/context/work/peer-work.ts): whether a paired device may run a task-board
  * task here with this machine's data and logins (`node.acceptWork`), and the same per pairing
  * (`node.acceptWorkFrom`, keyed by the paired token's id). Only `node` is sent; a source set on its own
  * keeps its setting when the device's level changes.

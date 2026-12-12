@@ -8,7 +8,7 @@ import { promptDialog } from "../../../lib/dialog";
 import { openCitation, relTime, state, statusLabel, toast } from "../../../store";
 
 /**
- * What an item is about (src/items/materials.ts): documents and chats, repositories with a branch,
+ * What an item is about (src/context/items/work/materials.ts): documents and chats, repositories with a branch,
  * spaces to compare against, conversations, and the delegations and reviews done for it. Reviews
  * and delegations started for the item read these; here they can be opened, added and removed.
  */
@@ -55,7 +55,7 @@ const adding = ref(false);
 type AddKind = "source" | "req" | "repo" | "space" | "run";
 const kind = ref<AddKind>("source");
 const kindOptions = [{ value: "source" as const, label: "材料" }, { value: "req" as const, label: "需求点" }, { value: "repo" as const, label: "仓库分支" }, { value: "space" as const, label: "空间" }, { value: "run" as const, label: "运行" }];
-// The req-splitter role reads the materials and writes the requirement tree (src/agents/req-split.ts).
+// The req-splitter role reads the materials and writes the requirement tree (src/loops/coding/tasks/req-split.ts).
 const splitting = ref(false);
 async function split() {
   const note = await promptDialog("拆需求点", { message: "AI 读这个事项的材料，把需求点和测试点写进业务空间的需求树，写完在“编码 → 需求”里确认。可以补充要求（拆到多细、重点、哪些先不拆）。", placeholder: "可以不填", okText: "开始拆" });

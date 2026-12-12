@@ -48,7 +48,7 @@ const SETTLE_BATCH = 20;
 /**
  * Hourly: expire items whose period passed, then hand the item role (its 收尾 section) the ones whose source
  * chat shows the owner acting on them since they were last looked at, or else the ones that expire
- * within a day and were not looked at yet (src/items/expiry.ts). Along the way: what the assistant
+ * within a day and were not looked at yet (src/context/items/changes/expiry.ts). Along the way: what the assistant
  * followed by itself and nothing came of is put down (items/auto.ts), progress another space's 整理
  * found for an item goes on its timeline (items/update-proposals.ts), and metric proposals that are
  * not recurring business numbers are cleared (data/metrics.ts).
@@ -198,7 +198,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   } catch (e) {
     console.warn(`[omem] 关注的案例和经验：${(e as Error).message}`);
   }
-  // Metrics (src/data/metrics.ts): scheduled ones get their collection run; omem's own use is kept day by day.
+  // Metrics (src/context/metrics/metrics.ts): scheduled ones get their collection run; omem's own use is kept day by day.
   try {
     const data = await import("../../../context/metrics/metrics.ts");
     await data.collectDue(app);

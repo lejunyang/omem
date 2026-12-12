@@ -148,7 +148,7 @@ async function loadAgentLoad() {
 onMounted(loadAgentLoad);
 const missingProfiles = computed(() => profiles.value.filter((p) => !p.installed));
 
-// ---- installing a catalog npm package from the page (src/agents/adapter.ts): a job on the server, followed here.
+// ---- installing a catalog npm package from the page (src/kernel/agent/backends/adapter.ts): a job on the server, followed here.
 const isOwner = computed(() => state.me?.role === "owner" || !state.me);
 const installJobs = ref<Record<string, AdapterJob>>({});
 const followers = new Map<string, ReturnType<typeof followAdapterJob>>();

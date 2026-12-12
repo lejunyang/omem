@@ -12,7 +12,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 通知出口 (src/plugins/notifier.ts, docs/v2/plugins.md “加一个通知出口”): one row per outlet, this person's
+ * 通知出口 (src/kernel/modules/plugins/services/notifier.ts, docs/v2/plugins.md “加一个通知出口”): one row per outlet, this person's
  * own setting. The built-in web and Feishu only say whether they reach you; an outlet a plugin added can be
  * turned on, given the least urgency it gets, tried with a test, and (when it can carry questions) told
  * which kinds of question go there. Shown under 设置 → 通知与打扰 and on the account page.

@@ -1,5 +1,5 @@
 /**
- * Who may see and change which settings (`GET /api/settings/sections`, src/auth/settings-sections.ts):
+ * Who may see and change which settings (`GET /api/settings/sections`, src/kernel/identity/settings-sections.ts):
  * the configuration is split into seven areas, each with a view and an edit capability; `keys` says which
  * area a configuration key (or a key inside one, `agents.accounts`) belongs to, the more specific path
  * first; `ownerOnly` lists the keys only the owner changes, whatever the area allows. Pure: the page

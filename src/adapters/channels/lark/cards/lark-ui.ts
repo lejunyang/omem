@@ -19,7 +19,7 @@ const MAX_PER_CARD = 5;
 
 /**
  * Series colours, in this order, so a series has the same colour here as on the web: the light values
- * of `--chart-1`…`--chart-8` in web/src/styles.css (a card has no CSS variables; test/ui-blocks.test.ts
+ * of `--chart-1`…`--chart-8` in web/src/styles.css (a card has no CSS variables; test/kernel/asks/ui-blocks.test.ts
  * checks the two stay the same). Mid-tones, so they also read on a dark card.
  */
 export const SERIES = ["#2e6a48", "#c4922c", "#3f66a3", "#c27650", "#1f7480", "#9a7cb5", "#7a8b3a", "#a3506f"];

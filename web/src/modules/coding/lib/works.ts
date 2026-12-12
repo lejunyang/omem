@@ -1,5 +1,5 @@
 /**
- * Coding work as the run page's “编码” view and the requirements page show it (src/agents/code-works.ts):
+ * Coding work as the run page's “编码” view and the requirements page show it (src/loops/coding/tasks/code-works.ts):
  * one entry per delegation or branch review with all its rounds.
  */
 import type { DesignCounts, DesignOrigin, DesignStatus } from "../../designs/lib/designs";
@@ -13,7 +13,7 @@ export type CodeWork = {
   title: string;
   spaceId: string | null;
   stage: { key: string; text: string; cls: string; group: WorkGroup };
-  /** The latest round's phase while it runs (src/agents/code-works.ts WorkPhase); older servers send none. */
+  /** The latest round's phase while it runs (src/loops/coding/tasks/code-works.ts WorkPhase); older servers send none. */
   phase?: WorkPhase | null;
   /** A stage review under way: how many checks it runs and how many handed in. */
   review?: { checks: number; done: number } | null;
@@ -35,7 +35,7 @@ export type CodeWork = {
   updatedAt: string;
 };
 export type WorkRound = { id: string; round: number; status: string; title: string; verdict: string | null; createdAt: string; finishedAt: string | null };
-/** The check before coding (src/agents/pre-check.ts). */
+/** The check before coding (src/loops/coding/checks/pre-check.ts). */
 export type PreCheck = {
   summary: string; at: string; by: { profile: string; model?: string } | null;
   areas?: { files: string[]; note: string }[];

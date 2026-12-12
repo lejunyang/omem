@@ -1,6 +1,6 @@
 /**
  * Where HTTP rules act on this machine (`enforcedBy.http` of `GET /api/security/operation-rules`,
- * src/agents/operation-policy.ts: `browser` when aad is installed, `egress` when members' sandboxes can
+ * src/kernel/agent/commands/operation-policy.ts: `browser` when aad is installed, `egress` when members' sandboxes can
  * go through the proxy), as the sentence under an HTTP rule. Before the server says (an older one, or not
  * loaded yet): the browser, as before. Pure.
  */

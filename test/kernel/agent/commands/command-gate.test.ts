@@ -18,7 +18,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
 /**
- * Command rules (src/agents/command-gate.ts) end to end: a fake `acmectl`, the generated wrappers in
+ * Command rules (src/kernel/agent/commands/command-gate.ts) end to end: a fake `acmectl`, the generated wrappers in
  * front of PATH, and a real omem server the wrapper asks. Windows differences are noted per case.
  */
 const win = process.platform === "win32";

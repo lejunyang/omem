@@ -11,7 +11,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { ensureSelfSigned, http2Compat } from "../../../src/kernel/http/secure.ts";
 import { testApp } from "../../helpers.ts";
 
-// The optional HTTPS listener (src/server/secure.ts): HTTP/2 for browsers, HTTP/1.1 and WebSocket
+// The optional HTTPS listener (src/kernel/http/secure.ts): HTTP/2 for browsers, HTTP/1.1 and WebSocket
 // upgrades still served. The certificate is made with openssl, as `selfSigned` does.
 const hasOpenssl = !spawnSync("openssl", ["version"], { encoding: "utf8" }).error;
 

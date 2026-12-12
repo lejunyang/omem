@@ -25,9 +25,9 @@ const LINK_MS = 5 * 60_000;
 const b64 = (n: number) => randomBytes(n).toString("base64url");
 
 /**
- * connect: like bind, asking for a feature's scopes and keeping the tokens (src/auth/connections.ts).
+ * connect: like bind, asking for a feature's scopes and keeping the tokens (src/kernel/identity/connections/connections.ts).
  * grant: someone who is not an omem user authorizes their own Feishu for an edit they asked for
- * (src/auth/grants.ts); `userId` is `lark:<open_id>` and only that person can complete it.
+ * (src/kernel/identity/connections/grants.ts); `userId` is `lark:<open_id>` and only that person can complete it.
  */
 export type Purpose = "login" | "bind" | "connect" | "grant";
 
@@ -238,7 +238,7 @@ function bind(app: App, p: LoginProvider, who: ProviderIdentity, userId: string,
 }
 
 /**
- * Someone a bearer credential an authenticator plugin checked stands for (src/auth/authenticators.ts):
+ * Someone a bearer credential an authenticator plugin checked stands for (src/kernel/identity/login/authenticators.ts):
  * their account by this identity, else one made ahead of time for their email, else a new one by
  * `auth.signup[<id>]` (default: waiting for approval; the owner is told once). With multi-user login
  * off nobody new gets an account. The caller refuses disabled and waiting accounts.

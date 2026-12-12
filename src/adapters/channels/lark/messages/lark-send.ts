@@ -95,7 +95,7 @@ export type CardBlock =
   | { hr: true }
   /** Folded section (collapsible panel), closed by default: long detail under a short answer. */
   | { fold: { title: string; markdown: string; open?: boolean } }
-  /** A card element the host built itself (a table or chart, src/channels/lark-ui.ts); never model output as is. */
+  /** A card element the host built itself (a table or chart, src/adapters/channels/lark/cards/lark-ui.ts); never model output as is. */
   | { element: Record<string, unknown> };
 export type CardSpec = {
   title?: string;

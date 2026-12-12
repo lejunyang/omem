@@ -9,7 +9,7 @@ import { crc32, encodeQr, qrByteCapacity, qrInternals, qrPng, qrSvg, type QrLeve
 import { testApp } from "../../helpers.ts";
 
 /**
- * The QR encoder (src/core/qr.ts) against values published with the standard and tutorials, and a decoder
+ * The QR encoder (src/kernel/base/media/qr.ts) against values published with the standard and tutorials, and a decoder
  * written here on its own (function patterns, format and version information, unmasking, the zigzag,
  * de-interleaving, Reed–Solomon syndromes, byte mode) that reads back every version at every level.
  */

@@ -106,7 +106,7 @@ function asPlugin(env: PluginEnv, call: ToolContext) {
 
 /**
  * A plugin tool ran into missing access (PluginContext.needAccess): the person is told, and for what
- * authorizing again fixes, the conversation waits for it (src/auth/connect-wait.ts).
+ * authorizing again fixes, the conversation waits for it (src/kernel/identity/connections/connect-wait.ts).
  */
 function needAccessFor(app: App, userId: string, runId: string | null, need: AccessNeed) {
   if (!need || typeof need.provider !== "string" || !loginProvider(need.provider)) throw new Error(`needAccess：没有这个平台 ${need?.provider}`);

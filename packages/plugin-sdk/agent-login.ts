@@ -21,7 +21,7 @@
  *
  * The manifest declares the backend (`permissions.agentLogin: [traex]`); omem calls it only once the
  * owner trusts the plugin and runs it inside omem. No imports here, so omem's own type checks can
- * compare these with the host's (src/agents/agent-logins.ts).
+ * compare these with the host's (src/kernel/agent/accounts/agent-logins.ts).
  */
 export type AgentLoginContext = {
   userId: string;

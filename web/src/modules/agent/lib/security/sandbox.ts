@@ -1,6 +1,6 @@
 /**
  * The owner's runs in a sandbox on this machine, and the one switch for 完全访问 (`GET` / `PUT
- * /api/security/sandbox`, src/agents/own-run.ts `sandboxStatus`, docs/v2/kernel/agent-accounts.md “本人的运行进沙箱”).
+ * /api/security/sandbox`, src/kernel/agent/run/own-run.ts `sandboxStatus`, docs/v2/kernel/agent-accounts.md “本人的运行进沙箱”).
  * The server answers with the saved settings (paths already expanded), whether this machine can isolate a
  * run, and what an example run would be allowed to write. Pure: the card hands over what the server said.
  */
@@ -31,13 +31,13 @@ export type SandboxStatus = {
   excludeKinds?: string[];
   visibility?: string;
   warning?: string;
-  /** Whether this machine can give runs a copy-on-write HOME (src/agents/sandbox-home.ts); when not, HOME is read-only. */
+  /** Whether this machine can give runs a copy-on-write HOME (src/kernel/agent/sandbox/sandbox-home.ts); when not, HOME is read-only. */
   overlay?: { ok: boolean; reason?: string };
   /** Each identity's HOME layer (`owner` or a member's id) and its size; cleared with `DELETE /api/security/sandbox/layers/:identity`. */
   layers?: { identity: string; bytes: number }[];
   /** How many mount grants are active (the list: `GET /api/security/sandbox/grants`). */
   grants?: number;
-  /** The conformance matrix's last result (src/agents/sandbox-conformance.ts); null: it has not run yet. */
+  /** The conformance matrix's last result (src/kernel/agent/sandbox/sandbox-conformance.ts); null: it has not run yet. */
   conformance?: ConformanceReport | null;
 };
 export type SandboxSettings = { mode: SandboxMode; writable: string[]; hidden: string[]; fullAccess: FullAccessMode; includeKinds?: string[]; excludeKinds?: string[] };
@@ -159,7 +159,7 @@ export function layerRows(layers: SandboxStatus["layers"], names: Record<string,
 // ---------------------------------------------------------------- mount grants
 
 /**
- * A folder the owner once let a sandbox mount, answering a "blocked path" card (src/agents/sandbox-grants.ts):
+ * A folder the owner once let a sandbox mount, answering a "blocked path" card (src/kernel/agent/sandbox/sandbox-grants.ts):
  * for one person's runs, one space's, or all; read-only or read-write; revoked ones stay listed for a while.
  */
 export type SandboxGrant = {

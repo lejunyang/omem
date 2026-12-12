@@ -8,7 +8,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 /**
  * Editing a rule's conditions as rows the owner can read: "群名 包含 报警". Two levels (a group of
  * rows, rows can be a sub-group); anything deeper is edited as JSON. The JSON language is the one
- * the host evaluates (src/rules/types.ts).
+ * the host evaluates (src/loops/rules/types.ts).
  */
 type Leaf = { field: string; op: string; value: string | boolean | string[] };
 export type Condition = Leaf | { all: Condition[] } | { any: Condition[] } | { not: Condition };

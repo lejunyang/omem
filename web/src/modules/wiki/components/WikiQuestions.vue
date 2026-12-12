@@ -9,7 +9,7 @@ import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 
 /**
- * Open questions of a space's pages (src/wiki/questions.ts): what writers were not sure of, kept out of
+ * Open questions of a space's pages (src/context/wiki/questions.ts): what writers were not sure of, kept out of
  * the pages. Nothing here is pushed to the owner; this list is where they come to look, answer or drop one.
  */
 export type WikiQuestion = {

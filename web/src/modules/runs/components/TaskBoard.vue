@@ -8,7 +8,7 @@ import { fmtTime } from "../../../store";
 import { accessText, lateText, placeLabel, remoteHref, type AttemptPlace } from "../lib/progress";
 
 /**
- * A piece of work split into parts done side by side (src/agents/work-board.ts): who has each part,
+ * A piece of work split into parts done side by side (src/context/work/work-board.ts): who has each part,
  * on which model, how long it waited and ran, what came back and whether the one who split the work
  * accepted it. One row a part; a track shows the parts running at the same time. A row opens to its
  * goal, what counts as done, the report and every attempt.

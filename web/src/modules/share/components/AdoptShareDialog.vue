@@ -8,7 +8,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
  * 改一下再采纳: a skill someone offered to the team, taken in with another name, text or place
- * (`POST /api/profile-proposals/:id/apply` with what changed, src/agents/proposals.ts shareChange).
+ * (`POST /api/profile-proposals/:id/apply` with what changed, src/kernel/proposals/proposals.ts shareChange).
  */
 const props = defineProps<{ proposal: string; content: ShareContent; who: string }>();
 const emit = defineEmits<{ close: []; done: [] }>();

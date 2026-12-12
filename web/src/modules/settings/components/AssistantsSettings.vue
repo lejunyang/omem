@@ -10,7 +10,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * Assistants (src/agents/assistants.ts): the main one and the Feishu bots bound to this omem, each
+ * Assistants (src/loops/chat/assistants.ts): the main one and the Feishu bots bound to this omem, each
  * someone's. `own`: the account page — only the viewer's, with “新建助手”; otherwise everyone's (the
  * owner manages all, a member their own).
  */

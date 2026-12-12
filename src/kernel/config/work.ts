@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Nightly replay (src/agents/replay.ts, docs/v2/loops/replay.md). Signals a past run shows, and the axes a
+ * Nightly replay (src/loops/improve/replay.ts, docs/v2/loops/replay.md). Signals a past run shows, and the axes a
  * variant arm may change: retrieval (R1 deep search, R2 related spaces, R3 a research profile), source
  * levels (S1 focus+reference only, S2 ignore too), memories (M1 without the ones the run touched, M2
  * none, M3 without digest-written experience), the Wiki (W1 no pages, W2 pages first), the model
@@ -82,7 +82,7 @@ export const workFields = {
   /**
    * Code review after a delegation (docs/v2/loops/coding/review.md): ordered tiers, the first whose condition
    * matches the change decides which review checks run; checks are built-in review roles or agent
-   * specs. Conditions use the rule condition shape and are validated in src/agents/review.ts.
+   * specs. Conditions use the rule condition shape and are validated in src/loops/coding/review/review.ts.
    */
   review: z
     .object({

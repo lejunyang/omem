@@ -9,7 +9,7 @@ import { trimTools } from "../identity/tools.ts";
 
 export type HostTool = Tool;
 
-/** Tools a plugin brings (src/plugins/registry.ts); names carry the plugin id as prefix. */
+/** Tools a plugin brings (src/kernel/modules/plugins/registry.ts); names carry the plugin id as prefix. */
 export function registerTool(t: HostTool, opts: { approval?: boolean } = {}) {
   if (tools.some((x) => x.name === t.name)) throw new Error(`工具 ${t.name} 已存在`);
   tools.push(t);

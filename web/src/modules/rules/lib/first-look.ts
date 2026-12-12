@@ -2,7 +2,7 @@ import { get } from "../../../api";
 import { modelLabel } from "../../agent/lib/model-names";
 
 /**
- * 快速通道 on the web (docs/v2/loops/first-look.md): the probe library (预查库, src/rules/probes.ts), the
+ * 快速通道 on the web (docs/v2/loops/first-look.md): the probe library (预查库, src/loops/rules/probes/probes.ts), the
  * first look's three settings on a rule's agent action and on a 关注, and how a first-look run's stages
  * read. Shared by the rules page, the 关注 pages, the settings card and the runs page.
  */
@@ -88,7 +88,7 @@ export function firstLookLine(f: FirstLookFields, defaults?: Pick<FirstLookOptio
 }
 const DEST_SHORT: Record<FirstTo, string> = { chat: "发到群里", dm: "私聊发给我", ephemeral: "群里只有我看得到" };
 
-// ---- a first-look run's stages (output.stages, src/rules/first-look.ts)
+// ---- a first-look run's stages (output.stages, src/loops/rules/listen/first-look.ts)
 export type ProbeStage = { name: string; ok: boolean; skipped?: string; ms: number; timedOut?: boolean; runId?: string };
 export type FirstLookStages = {
   prefilter?: string;

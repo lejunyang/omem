@@ -218,7 +218,7 @@ export function registerItemUpdateTool() {
       const added = materialsAdd?.length ? await addMaterials(ctx.app, item.id, materialsAdd, ctx.userId ?? OWNER, !existing && !onItsOwn ? "user" : ctx.actor, ctx.runId ?? undefined) : [];
       const removed = materialsRemove?.length ? removeMaterials(ctx.app, item.id, materialsRemove, ctx.userId ?? OWNER, ctx.actor) : 0;
       const materialsLine = added.length || removed ? `\n材料：${added.length ? `加入 ${added.map((m) => `#${m.id} ${m.label}`).join("、")}` : ""}${added.length && removed ? "；" : ""}${removed ? `移除 ${removed} 项` : ""}` : "";
-      // A problem worked through over several steps is worth keeping as a case (see roles/_common.md).
+      // A problem worked through over several steps is worth keeping as a case (see src/kernel/agent/roles/_common.md).
       const closedWithHistory = existing && item.status === "done" && existing.status !== "done" && itemEvents(ctx.app, item.id).length >= 4;
       const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
       const expiry = existing ? null : itemExpiry(ctx.app, item);

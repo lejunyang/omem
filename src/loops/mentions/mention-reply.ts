@@ -13,7 +13,7 @@ import type { CardBlock, CardSpec } from "../../adapters/channels/lark/messages/
 
 /**
  * Answering the person who looked for the owner on Feishu (docs/v2/loops/mentions.md “回复对方”; the tool
- * and its checks are src/mentions/mentions.ts replyToAsker), only through what omem already does in
+ * and its checks are src/loops/mentions/mentions.ts replyToAsker), only through what omem already does in
  * Feishu: in a group the bot replies in a topic under their message (the owner's identity only brings
  * omem's own bot in when it is not there); a private chat is answered in a group of the owner, them and
  * the bot (made once, the one a rule's forward uses) or, when the owner chose so, as the owner in that

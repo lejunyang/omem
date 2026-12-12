@@ -4,7 +4,7 @@
  * `omem remote`. Same commands and the same `~/.omem/client.json` as the full app (@omem-ai/app);
  * no local library, no server, no agents. Bundled into one file with no dependencies (vite.config.ts).
  *
- * Only the remote modules of the app are imported here (test/omem-cli.test.ts checks that).
+ * Only the remote modules of the app are imported here (test/app/omem-cli.test.ts checks that).
  */
 import { Command } from "commander";
 import { createMcpServer } from "../../../src/kernel/tools/mcp-server.ts";

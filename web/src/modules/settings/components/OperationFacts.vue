@@ -12,7 +12,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 /**
- * 设置 → 安全 → 操作认定 (`GET` / `PUT /api/security/operation-facts`, src/agents/operation-facts.ts): the
+ * 设置 → 安全 → 操作认定 (`GET` / `PUT /api/security/operation-facts`, src/kernel/agent/commands/operation-facts.ts): the
  * operations credential plugins describe, and whether the owner decided each only reads or changes things.
  * One line each: what it is (the plugin's label, else the key), the key in monospace, who decided and how,
  * how often it was met and how often a read decision saved a card; the two other states as buttons. Pending

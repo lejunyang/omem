@@ -5,7 +5,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import { toast } from "../../../store";
 
 /**
- * Whether one-to-one messages can go out as the owner through Doubao (src/channels/doubao-send.ts),
+ * Whether one-to-one messages can go out as the owner through Doubao (src/adapters/backends/doubao/doubao-send.ts),
  * and the owner's test message to themselves. Shown under “经豆包发送” in 有人找你 and 私聊指令.
  */
 type Status = { ready: boolean; reason: string; appId: string | null; appName: string | null; missing: string[]; note?: string };

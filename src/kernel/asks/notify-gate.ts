@@ -184,7 +184,7 @@ export type OwnerFollowUp = {
 
 /**
  * What the owner did after the chat messages an item cites: their later lines in the same
- * chat/topic. Used to tell whether an item has been dealt with (src/items/expiry.ts).
+ * chat/topic. Used to tell whether an item has been dealt with (src/context/items/changes/expiry.ts).
  */
 export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: string = OWNER): OwnerFollowUp {
   // A cited range can include the owner's own reply; that is the follow-up, not the trigger.

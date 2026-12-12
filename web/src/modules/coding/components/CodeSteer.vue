@@ -8,7 +8,7 @@ import { plainLine } from "../../../lib/plain";
 import { fmtTime, toast } from "../../../store";
 
 /**
- * A coding delegation while it runs (src/agents/code-steer.ts): the owner's words for the coding
+ * A coding delegation while it runs (src/loops/coding/code-steer.ts): the owner's words for the coding
  * Agent without waiting for the round to end, and the review the rounds get from now on. The same
  * as telling the assistant (continue_code_run).
  */

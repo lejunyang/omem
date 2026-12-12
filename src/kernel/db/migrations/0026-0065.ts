@@ -43,7 +43,7 @@ export const v26To65: readonly string[] = [
    create index memories_folder on memories(space_id, folder);
    create table memory_folders(space_id text not null, path text not null, description text not null default '',
      created_by text not null default 'agent', created_at text not null, updated_at text not null, primary key(space_id, path));`,
-  // Items close themselves (src/items/expiry.ts). item_checks remembers how far the owner's later
+  // Items close themselves (src/context/items/changes/expiry.ts). item_checks remembers how far the owner's later
   // activity in an item's source chat has been looked at, so the same evidence is judged once.
   // Items already past their deadline when this arrives wait for the owner to review the backlog.
   `create table item_checks(item_id text primary key references items(id) on delete cascade, checked_at text not null, evidence_ms integer not null default 0, reactions_at text);
@@ -58,7 +58,7 @@ export const v26To65: readonly string[] = [
   `create index sources_chat on sources(json_extract(meta, '$.chatId')) where json_extract(meta, '$.chatId') is not null;`,
   // Several Feishu bots: a card is updated through the bot that posted it (null = the main bot).
   `alter table card_interactions add column bot text;`,
-  // How much an original matters to the owner (src/sources/attention.ts): focus / normal / reference /
+  // How much an original matters to the owner (src/context/sources/intake/attention.ts): focus / normal / reference /
   // ignore, and who set it (owner, agent, rule). Notes mark line ranges as outdated, key or wrong.
   // Attention rules give new material a level; digest jobs work through stored material in batches.
   `alter table sources add column attention text;
@@ -92,7 +92,7 @@ export const v26To65: readonly string[] = [
      unique(item_id, kind, ref));
    create index item_materials_ref on item_materials(kind, ref);
    alter table reviews add column change_points text;`,
-  // The owner's call on each finding (src/agents/review-fix.ts): fix / later / wontfix and why.
+  // The owner's call on each finding (src/loops/coding/review/review-fix.ts): fix / later / wontfix and why.
   `alter table review_findings add column decision text;
    alter table review_findings add column decision_note text not null default '';`,
   // Integer primary keys are local counters. Give business rows a portable identity and
@@ -147,7 +147,7 @@ export const v26To65: readonly string[] = [
   );
   create index plugin_blocks_conversation on plugin_blocks(conversation_id, created_at);
   `,
-  // Meetings the owner joined (rules can bring bots in and listen): src/channels/lark-meetings.ts.
+  // Meetings the owner joined (rules can bring bots in and listen): src/adapters/channels/lark/lark-meetings.ts.
   `
   create table lark_meetings (
     meeting_id text primary key,
@@ -209,10 +209,10 @@ export const v26To65: readonly string[] = [
   create index shares_run on shares(run_id);
   alter table lark_messages add column position integer;
   `,
-  // Where a wiki page used to live: a moved page keeps its old paths so links and citations to them still open it (src/wiki/store.ts movePages).
+  // Where a wiki page used to live: a moved page keeps its old paths so links and citations to them still open it (src/context/wiki/store.ts movePages).
   `create table page_aliases(space_id text not null, alias text not null, slug text not null, primary key(space_id, alias));
   create index page_aliases_slug on page_aliases(space_id, slug);`,
-  // What omem's bots posted in Feishu (src/channels/lark-feedback.ts), so a reaction on it finds the
+  // What omem's bots posted in Feishu (src/adapters/channels/lark/cards/lark-feedback.ts), so a reaction on it finds the
   // run that wrote it; and the reactions themselves (everyone's; removing one only fills removed_at).
   `
   create table lark_sent (
@@ -243,10 +243,10 @@ export const v26To65: readonly string[] = [
   create index feedback_run on feedback(run_id, at);
   create index feedback_at on feedback(at);
   `,
-  // Profile proposals nobody answered expire after 14 days (src/agents/proposals.ts); the notice
+  // Profile proposals nobody answered expire after 14 days (src/kernel/proposals/proposals.ts); the notice
   // sent before that is recorded so it goes out once.
   `alter table profile_proposals add column expiry_notice_at text;`,
-  // Feishu knowledge bases as a tree (src/sources/catalog.ts): every node a doc sits under, captured
+  // Feishu knowledge bases as a tree (src/context/sources/catalog.ts): every node a doc sits under, captured
   // or not (source_id null), so the sources page and agents can browse and set levels by folder.
   // Filled from what earlier captures kept in meta (no network); checked_at stays null until the node
   // is read again (`lark-docs-refresh` with `unchecked`), which also writes the missing ancestors.
@@ -305,7 +305,7 @@ export const v26To65: readonly string[] = [
   create table source_aliases (alias_id text primary key, source_id text not null, reason text not null, detail text not null default '{}', created_at text not null);
   create index source_aliases_target on source_aliases(source_id);
   `,
-  // Nightly replay (src/agents/replay.ts, docs/v2/loops/replay.md): one past question answered again as of
+  // Nightly replay (src/loops/improve/replay.ts, docs/v2/loops/replay.md): one past question answered again as of
   // its time, a baseline re-run against one variant that changes a single axis, deterministic checks,
   // a blind judge in both orders; what the result changes (memory re-review, suggestions) in replay_effects.
   `
@@ -609,7 +609,7 @@ export const v26To65: readonly string[] = [
      expires_at text not null,
      used_at text
    );`,
-  // Roles and permissions (src/auth/permissions.ts): custom roles beside the built-in ones (owner,
+  // Roles and permissions (src/kernel/identity/permissions.ts): custom roles beside the built-in ones (owner,
   // admin, member, viewer; reader, contributor, editor, manager), who changed what, and the spaces a
   // run could read (who else may read the run). A space's former `owner` membership is its manager.
   `create table roles (
@@ -659,7 +659,7 @@ export const v26To65: readonly string[] = [
    create index lark_message_lines_message on lark_message_lines(message_id);
    insert or ignore into lark_message_lines(source_id, message_id, line)
      select source_id, message_id, line from lark_messages where source_id is not null and line is not null and source_id in (select id from sources);`,
-  // Sharing with other omem servers (src/core/federation.ts, docs/v2/kernel/multi-user.md “多服务连接”): what
+  // Sharing with other omem servers (src/kernel/peers/federation.ts, docs/v2/kernel/multi-user.md “多服务连接”): what
   // each server's service account may see (peer_shares), what changed per space for those who sync
   // (change_log, kept by triggers), and here the other servers' spaces subscribed to, with the ids
   // their sources, pages and memories have in this server's mirror spaces (peer_aliases).

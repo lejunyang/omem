@@ -47,7 +47,7 @@ import { mentionTitle, pointText } from "./wording.ts";
  *
  * Each day at most `perDay.triage` triages and `perDay.handle` handlings; past that the short reminder.
  * The channel (channel.ts) supplies its messages, read state, context and replies; Feishu is
- * src/channels/lark-mentions.ts.
+ * src/adapters/channels/lark/messages/lark-mentions.ts.
  */
 
 // All deadlines are measured from the first wait, so switching blockers does not reset the clock.
@@ -238,7 +238,7 @@ export function startHandling(app: App, channel: MentionChannel, from: { id: str
   const problem = openProblemAt(app, input.chatId, input.topicId ?? "");
   const who = open.map((m) => m.sender).filter((x, i, a) => a.indexOf(x) === i).join("、");
   const replyStep = replyNote(app, channel, { chatKind: input.chatKind, senderName: open[open.length - 1].sender }, reply, rest);
-  // How the reminder reads is the role's (roles/_common.md “有人找你：交给本人的提醒”); here only what to hand in.
+  // How the reminder reads is the role's (src/kernel/agent/roles/_common.md “有人找你：交给本人的提醒”); here only what to hand in.
   const handIn = "用 mention_result 把结果交给本人，写法见角色说明“有人找你：交给本人的提醒”：point 是标题里的一句话要点，body 是给本人看的成稿；要本人拍板时带 decide（一句话的问题和两到四个选项），本人点了选项你会接着做；本人不用现在知道、也没有要他做的，later 设为 true。交完用一句很短的话结束这一轮，那句话不会发给本人。";
   const track = "结束前判断这件事有没有有效结论，用 track_problem 记下它现在的状态（给你自己之后接着跟用的）：回复或查到的已经是结论、对方照做就能解决，记 closed 并写结论；还要等别人处理、等对方回话或补材料，记 waiting，写清在等谁、等什么（awaiting）和怎样算完（done_when，如“值班同学清理完，再查员工列表里没有这条关系”），隔一段时间该回查的加 recheck_after；还要接着查的记 open；要本人拍板才能往下走的记 blocked。";
   const steps = decided

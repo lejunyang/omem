@@ -12,7 +12,7 @@ import { needConnection } from "../../../../kernel/identity/connections/connect-
 
 /**
  * Feishu as a person (docs/v2/kernel/multi-user.md, “继续用 lark-cli”): whatever runs inside `asLarkUser`
- * calls lark-cli with that person's own token from their connection (src/auth/connections.ts). Every
+ * calls lark-cli with that person's own token from their connection (src/kernel/identity/connections/connections.ts). Every
  * tool call runs inside it (agents/tools.ts), so a member's run reads and writes Feishu as the member,
  * and someone who has not connected Feishu gets a clear refusal — never the owner's login in their
  * place. The owner keeps lark-cli's own login, as before.

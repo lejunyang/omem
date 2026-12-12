@@ -84,9 +84,9 @@ function openTestApp(at: string | undefined, backend: "sqlite" | "postgres") {
   ensurePersonalSpace(app);
   // Tests exercise notify/items directly, not the ingest first-nudge grace window.
   app.config.notify.firstNudgeDelayMinutes = 0;
-  // Delegations in tests start coding at once; test/pre-check.test.ts turns the check before coding on.
+  // Delegations in tests start coding at once; test/loops/designs/design-work.test.ts turns the check before coding on.
   app.config.agents.autoAdvance.preCheck = false;
-  // Turns start their agent directly; test/agent-host.test.ts turns hosts on (OMEM_TEST_HOSTED=1 runs any suite through them).
+  // Turns start their agent directly; test/kernel/agent/agent-host.test.ts turns hosts on (OMEM_TEST_HOSTED=1 runs any suite through them).
   app.config.agents.restartHold.enabled = process.env.OMEM_TEST_HOSTED === "1";
   return app;
 }

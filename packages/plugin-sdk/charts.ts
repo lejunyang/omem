@@ -13,7 +13,7 @@ export { ensureChartStyle, setChartMotion } from "./charts/dom.ts";
  * omem's charts and figures, drawn without a framework (docs/v2/kernel/interactive-ui.md, “图表的样子”).
  * One drawing for every place that shows a chart: component blocks (blocks.ts, so agents' `show`
  * and plugin pages), and omem's own pages through the thin Vue components in
- * web/src/components/charts/. Feishu cards cannot run this; src/channels/lark-ui.ts builds a VChart
+ * web/src/components/charts/. Feishu cards cannot run this; src/adapters/channels/lark/cards/lark-ui.ts builds a VChart
  * spec in the same colours.
  *
  * The look is “countable units”: the unit a reader would count is drawn as a mark of its own.
@@ -349,7 +349,7 @@ function dial(doc: Document, d: ChartSpec, W: number): HTMLElement[] {
 
 // ------------------------------------------------------------------ figures
 
-/** Which way a metric moved: as given, else read off the start of its change (src/agents/ui-blocks.ts, metricTrend). */
+/** Which way a metric moved: as given, else read off the start of its change (src/kernel/asks/ui-blocks.ts, metricTrend). */
 export function trendOf(m: Pick<MetricItem, "trend" | "change">): "up" | "down" | "flat" | null {
   if (m.trend) return m.trend;
   const c = m.change?.trim();

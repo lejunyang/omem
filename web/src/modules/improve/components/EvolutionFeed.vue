@@ -17,7 +17,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 /**
- * 进化: what changed how omem works, from every source, as one list (src/agents/evolution.ts) —
+ * 进化: what changed how omem works, from every source, as one list (src/loops/improve/evolution.ts) —
  * who made or proposed it, what it changed, what will differ, and its state, with 撤回 / 采纳 / 不要
  * and 接着改 on the row. A row opens to why (the runs behind it), the replays that tried it, and the
  * link to the full comparison, which opens in a sheet over the list (EvolutionCompare, `?change=<id>`

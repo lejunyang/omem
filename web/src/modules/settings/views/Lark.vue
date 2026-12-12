@@ -26,7 +26,7 @@ const webHost = computed(() => {
 });
 const webBase = computed(() => String(config.value?.webUrl ?? "").replace(/\/+$/, ""));
 
-// The bot apps' permissions and event subscriptions (src/channels/lark-bot-check.ts).
+// The bot apps' permissions and event subscriptions (src/adapters/channels/lark/bot/lark-bot-check.ts).
 type BotEvent = { name: string; label: string; optional?: boolean };
 type BotCheck = {
   ref: string;

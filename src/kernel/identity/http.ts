@@ -242,7 +242,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     }
   });
 
-  // A colleague's own grant for an edit they asked for (src/auth/grants.ts): the link the assistant sent them.
+  // A colleague's own grant for an edit they asked for (src/kernel/identity/connections/grants.ts): the link the assistant sent them.
   server.get("/api/auth/lark/grant/:ticket", async (req, reply) => {
     const { ticket } = req.params as { ticket: string };
     const t = readGrant(app, ticket);
@@ -330,7 +330,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       ownerSeesPersonal: id !== OWNER,
     };
   });
-  // Connected platforms (src/auth/connections.ts): what is on, whether it works in the background; disconnecting.
+  // Connected platforms (src/kernel/identity/connections/connections.ts): what is on, whether it works in the background; disconnecting.
   server.get("/api/auth/connections", async (req) => ({
     connections: connectionsOf(app, who(req)),
     // Every provider with something to turn on, logging in with it or not (a plugin's may be for connecting only).
@@ -358,7 +358,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     audit(app, who(req), "connection.add", who(req), { provider });
     return { connections: connectionsOf(app, who(req)) };
   });
-  // What this person keeps in sync from connected platforms (src/plugins/platforms.ts); set up by asking an agent.
+  // What this person keeps in sync from connected platforms (src/kernel/modules/plugins/catalog/platforms.ts); set up by asking an agent.
   server.get("/api/auth/watches", async (req) => ({ watches: listWatches(app, who(req)) }));
   server.delete("/api/auth/watches/:id", async (req) => {
     if (!removeWatch(app, who(req), (req.params as { id: string }).id)) throw new HttpError(404, "没有这项");

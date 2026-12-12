@@ -1,5 +1,5 @@
 /**
- * The item's 需求 → 发现 → 方案 → 交付 (GET /api/items/:id/chain, src/items/chain.ts): what the
+ * The item's 需求 → 发现 → 方案 → 交付 (GET /api/items/:id/chain, src/context/items/work/chain.ts): what the
  * collapsed row says, and which entries light up together.
  */
 export type ChainKind = "req" | "finding" | "design" | "work" | "object";

@@ -1,5 +1,5 @@
 /**
- * 设置 → 安全 → 操作认定 (`GET` / `PUT /api/security/operation-facts`, src/agents/operation-facts.ts): a
+ * 设置 → 安全 → 操作认定 (`GET` / `PUT /api/security/operation-facts`, src/kernel/agent/commands/operation-facts.ts): a
  * credential plugin names each protected command call with a stable operation key; the owner decides once
  * whether that kind of call only reads or changes things. Pure: the card hands over what the server said.
  */

@@ -46,7 +46,7 @@ export function createRun(
   },
 ) {
   const id = newId("r");
-  // The spaces it can read at most (src/auth/permissions.ts canReadRun: who else may read the run). Null: everything, the owner's.
+  // The spaces it can read at most (src/kernel/identity/permissions.ts canReadRun: who else may read the run). Null: everything, the owner's.
   const asked = Array.isArray(input.input?.spaces) ? (input.input!.spaces as string[]) : null;
   const userId = input.userId ?? (input.parentId ? runUser(app, input.parentId) : null);
   const scope = scopeFor(app, userId ?? "owner", asked);

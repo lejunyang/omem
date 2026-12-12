@@ -82,7 +82,7 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ name: z.string().optional(), description: z.string().optional(), settings: z.record(z.string(), z.unknown()).optional(), guide: z.string().optional() }), req.body);
     // A mirror is set up by subscribing (core/federation.ts); a space's manager who is not the owner
-    // changes only who may read its Feishu documents (src/auth/visibility.ts).
+    // changes only who may read its Feishu documents (src/kernel/identity/visibility.ts).
     if (b.settings && "mirror" in b.settings) throw new HttpError(400, "镜像空间由关注其他服务的空间时设置");
     const extra = Object.keys(b.settings ?? {}).filter((k) => k !== "larkAccess");
     if (who(req) !== OWNER && extra.length) throw new HttpError(403, `只有 omem 的主人能改这些设置：${extra.join("、")}`);

@@ -13,7 +13,7 @@ import { dayLabel, daysAgo, flatChildren, itemStatusLabel, shortDay, waitsForOwn
  * the look to run now (it writes 现在 and the next steps; the page refreshes when it is done).
  */
 /**
- * `readonly`: someone reading a line that is not theirs (src/items/member-work.ts): no 更新, no 现在整理, and
+ * `readonly`: someone reading a line that is not theirs (src/context/items/members/member-work.ts): no 更新, no 现在整理, and
  * a turn in its flows reads “等 <whose>”. A line with some of it hidden says so in one quiet line instead of its state.
  */
 const props = defineProps<{ line: Line; readonly?: boolean }>();
@@ -60,7 +60,7 @@ async function refresh() {
     <p v-if="l.now" class="now">{{ l.now.text }}<span v-if="stale" class="muted small"> · {{ dayLabel(l.now.at) }}整理</span></p>
     <p v-else-if="l.partial" class="part">这条线有一部分你看不到，下面只列你能看的事项。</p>
     <p v-else-if="operable" class="now muted">还没整理过这条线的现状。<button type="button" class="lnk" @click="refresh">现在整理</button></p>
-    <!-- On a shared line someone else keeps (src/items/people.ts): the line's word on what is the reader's. -->
+    <!-- On a shared line someone else keeps (src/context/items/members/people.ts): the line's word on what is the reader's. -->
     <p v-if="l.you?.part && !l.you.owner" class="yours"><span class="yl">你的部分</span>{{ l.you.part }}</p>
 
     <WorkTimeline :changes="l.timeline" :next="l.next" :line-id="l.id" @change="(c) => emit('change', c)" @next="(n) => emit('next', n, l)" />

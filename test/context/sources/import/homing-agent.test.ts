@@ -50,7 +50,7 @@ it("hands the archivist the evidence and files by it; contradictions and no evid
   run(app.db, "insert into items(id, space_id, kind, title, source_refs, created_at, updated_at) values('it1', 'project-b', 'todo', '核对排期', ?, ?, ?)", JSON.stringify([`src:${mixed.id}#L1`]), now(), now());
   setChatSettings(app, "lark", "oc_b", { spaceId: "project-b" });
   run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms) values('m1', 'oc_b', '接口说明见 https://tenant.larkoffice.com/docx/LINKED000001', 1)");
-  // What storeMessages does when it captures a message (src/sources/doc-links.ts).
+  // What storeMessages does when it captures a message (src/context/sources/links/doc-links.ts).
   noteDocLinks(app, 'm1', 'oc_b', '接口说明见 https://tenant.larkoffice.com/docx/LINKED000001');
 
   // Nothing asked for 整理 here (which would judge them as it reads them): the 归属判断 run takes them.

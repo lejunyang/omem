@@ -155,7 +155,7 @@ export function archiveEvidenceFor(app: App, ids: string[]): Map<string, Evidenc
       .map(([space, v]) => ({ space, ...(v.pages.length ? { pages: v.pages.slice(0, 5) } : {}), ...(v.items.length ? { items: [...new Set(v.items)].slice(0, 5) } : {}), ...(v.memories ? { memories: v.memories } : {}) }));
     if (c.length) e.citedBy = c;
     const token = docToken(s.uri, meta);
-    // lark_doc_links (src/sources/doc-links.ts), not a scan of the messages.
+    // lark_doc_links (src/context/sources/links/doc-links.ts), not a scan of the messages.
     const chats = token ? chatsLinking(app, token).map((r) => {
       const bound = chatBinding(app, r.chat_id);
       const chat = one<{ space_id: string; title: string }>(app.db, "select s.space_id, s.title from lark_messages m join sources s on s.id = m.source_id where m.chat_id = ? and m.source_id is not null limit 1", r.chat_id);
@@ -375,7 +375,7 @@ export type SweepProgress = { running: boolean; phase: string; done: number; tot
 
 /** How long one check may run before it stops and leaves the rest for next time. */
 export const SWEEP_MAX_MS = 5 * 60_000;
-/** Older messages read for document links per check (src/sources/doc-links.ts), a share of the time. */
+/** Older messages read for document links per check (src/context/sources/links/doc-links.ts), a share of the time. */
 const LINK_SHARE = 0.4;
 
 function freeClock(maxMs = SWEEP_MAX_MS, onProgress?: (p: Omit<SweepProgress, "running" | "startedAt">) => void): Clock {

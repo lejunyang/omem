@@ -29,14 +29,14 @@ const hrefOf = (url: string) => (inApp(url) ? url.slice(url.indexOf("#")) : url)
 const fields = computed(() => props.ask.ui?.fields ?? []);
 const values = reactive<Record<string, unknown>>(initialValues(props.ask.ui?.fields ?? []));
 const error = ref("");
-/** What is asked, in a sentence, then its sections (src/agents/brief.ts); a long rest opens on demand. */
+/** What is asked, in a sentence, then its sections (src/loops/supervise/brief.ts); a long rest opens on demand. */
 const parts = computed(() => {
   const ps = (props.ask.question ?? "").trim().split(/\n\s*\n/);
   return { lead: ps[0] ?? "", body: ps.slice(1).join("\n\n") };
 });
 const long = computed(() => !props.full && parts.value.body.length > 700);
 /**
- * A command approval (src/agents/command-gate.ts) offers its own ways to approve ("只这一次", "这次运行里的同类操作",
+ * A command approval (src/kernel/agent/commands/command-gate.ts) offers its own ways to approve ("只这一次", "这次运行里的同类操作",
  * "只读，以后这类不用问"…): each is an approve button in the card's order, and the decline stays one button.
  * Other approvals keep 批准 / 拒绝.
  */

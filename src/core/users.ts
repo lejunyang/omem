@@ -48,7 +48,7 @@ export type UserSettings = {
 export type User = {
   id: string;
   name: string;
-  /** Global role id (src/auth/permissions.ts): owner, admin, member, viewer or a custom role. */
+  /** Global role id (src/kernel/identity/permissions.ts): owner, admin, member, viewer or a custom role. */
   role: string;
   kind: "person" | "service";
   status: UserStatus;
@@ -130,7 +130,7 @@ export function requireMembershipSpace(app: App, spaceId: string, userId?: strin
   if (space.kind === "personal" && space.owner_id !== userId) throw new HttpError(400, "个人空间不能添加其他成员，请使用共享空间");
 }
 
-/** A space role (src/auth/permissions.ts): reader | contributor | editor | manager, or a custom one. */
+/** A space role (src/kernel/identity/permissions.ts): reader | contributor | editor | manager, or a custom one. */
 export function addMember(app: App, spaceId: string, userId: string, role = "reader") {
   getUser(app, userId);
   requireMembershipSpace(app, spaceId, userId);

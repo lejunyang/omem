@@ -43,7 +43,7 @@ const doc = (name: string, extra: Record<string, unknown> = {}, space = "persona
 const feishuSays = (app: ReturnType<typeof testApp>, sourceId: string, user: string, allowed: boolean) =>
   run(app.db, "insert into source_access(source_id, user_id, allowed, checked_at) values(?,?,?,?)", sourceId, user, allowed ? 1 : 0, new Date().toISOString());
 const archivist = (app: ReturnType<typeof testApp>, sourceId: string): ToolContext => {
-  // Nothing asked for 整理 here: the 归属判断 run takes what waits (the member's 整理 judges it otherwise, test/ingest-homing.test.ts).
+  // Nothing asked for 整理 here: the 归属判断 run takes what waits (the member's 整理 judges it otherwise, test/context/sources/import/ingest-homing.test.ts).
   adoptPending(app, 0);
   const r = listRuns(app, { kind: "archive" }).find((x) => (x.input.sourceIds as string[]).includes(sourceId))!;
   return { app, runId: r.id, spaceId: r.spaceId!, spaces: null, tools: null, actor: "agent", role: "archivist" };

@@ -44,7 +44,7 @@ import { personStagesFor } from "../../loops/flows/people.ts";
  * it follows by itself (items/auto.ts), items about to expire (items/expiry.ts), proposed metrics
  * (data/metrics.ts), the replay's suggestions one by one, held notifications.
  *
- * The brief (jobs.ts `brief`, roles/brief.md), when it runs, is the card's first paragraph: written before
+ * The brief (jobs.ts `brief`, src/loops/supervise/roles/brief.md), when it runs, is the card's first paragraph: written before
  * the card it waits on the kv; written after, it goes into the same card (attachBrief).
  *
  * No card when there is nothing under 1–3 and no brief. Each answered field goes to what its own card

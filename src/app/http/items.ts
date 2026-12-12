@@ -61,7 +61,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
       return { ...i, ...(e ? { expiresAt: e.at, expiryText: e.text } : {}), ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}) };
     });
   });
-  // Items close themselves (src/items/expiry.ts): the rules, the backlog waiting for review, and "keep".
+  // Items close themselves (src/context/items/changes/expiry.ts): the rules, the backlog waiting for review, and "keep".
   server.get("/api/items-expiry", async (req) => {
     const { backlogApplied, dueItems, expirySince } = await import("../../context/items/changes/expiry.ts");
     const scope = itemScope(app, who(req));
@@ -158,7 +158,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     const allowed = spacesWithCapability(app, who(req), "requirements.view");
     // The delegations and branch reviews done for the items this node belongs to (items/work.ts).
     const work = (await import("../../context/items/work/work.ts")).reqWork(app, d.node.id, who(req));
-    // The same entries as the run page's “编码” view (src/agents/code-works.ts), with the item each was done for.
+    // The same entries as the run page's “编码” view (src/loops/coding/tasks/code-works.ts), with the item each was done for.
     const works = (await import("../../loops/coding/tasks/code-works.ts")).listCodeWorks(app, { roots: work.map((w) => w.rootId), ended: true, visibleTo: runAudience(app, who(req), "code.work.view") });
     // Test results (items/req-tests.ts): the latest of each test, then earlier ones, with their kept artifacts.
     const rt = await import("../../context/items/work/req-tests.ts");

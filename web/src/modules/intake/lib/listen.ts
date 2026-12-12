@@ -1,5 +1,5 @@
 /**
- * 「关注」on the web (server: src/channels/listen.ts, listen-http.ts): the shapes the API returns and
+ * 「关注」on the web (server: src/loops/intake/listen.ts, listen-http.ts): the shapes the API returns and
  * the words for its knobs, cases and handling, shared by the settings list, the detail page and rules.
  */
 export type ListenKind = "place" | "item" | "default" | "situation";
@@ -103,7 +103,7 @@ export type ChatDetail = { chat: { id: string; name: string }; contexts: ListenV
 export const KIND_LABEL: Record<ListenKind, string> = { place: "群", item: "事情", default: "默认", situation: "持续跟进" };
 
 /**
- * One follow-up a 持续跟进 rule started (src/situations/instances.ts): its own item and conversation, a window that a new
+ * One follow-up a 持续跟进 rule started (src/loops/situations/instances.ts): its own item and conversation, a window that a new
  * signal pushes on, what it stands at now, and a summary once it ended.
  */
 export type SituationInstance = {
@@ -118,8 +118,8 @@ export const SITUATION_VERSUS = "适合一类会反复发生的事，比如项�
 
 /*
  * The knobs in the owner's words: each option says what happens, and each knob has one line on what it
- * does in practice (KNOB). The facts behind them: src/channels/lark-watch.ts (batches, the 30 seconds for
- * an @, the prefilter and its threshold, the daily limit), src/agents/sessions.ts watchedNote (how the
+ * does in practice (KNOB). The facts behind them: src/adapters/channels/lark/messages/lark-watch.ts (batches, the 30 seconds for
+ * an @, the prefilter and its threshold, the daily limit), src/kernel/agent/session/sessions.ts watchedNote (how the
  * handler reads the others). The assistant changes the same settings with set_chat_watch.
  */
 type Opt<V> = { value: V; label: string; title?: string };

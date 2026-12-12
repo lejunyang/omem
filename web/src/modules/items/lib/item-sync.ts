@@ -1,5 +1,5 @@
 /**
- * Items brought in from a platform (src/items/providers.ts): what a plugin offers to read
+ * Items brought in from a platform (src/context/items/providers.ts): what a plugin offers to read
  * (`GET /api/item-sync` providers), what the person subscribed to (targets), and the entry an item
  * came from (`external` on `GET /api/items/:id` and `/api/work/:id`).
  */

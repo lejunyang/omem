@@ -54,7 +54,7 @@ export type { ToolContext };
 const SHADOW_BLOCKED = new Set(["save_agent", "run_agent", "save_skill", "organize_skills"]);
 
 /**
- * A plugin tool keeps something as a source (src/plugins/types.ts PluginContext.saveSource): into a
+ * A plugin tool keeps something as a source (src/kernel/modules/plugins/types.ts PluginContext.saveSource): into a
  * space this call may write, the same uri updating it. The uri is the thing's address on its platform,
  * so it is also the origin key that tells copies captured by different people apart from new things.
  */
@@ -68,7 +68,7 @@ export function saveSourceFor(ctx: ToolContext, input: { space?: string; kind?: 
 }
 
 /**
- * A plugin tool's view of this person's watches (src/plugins/platforms.ts): added into a space this
+ * A plugin tool's view of this person's watches (src/kernel/modules/plugins/catalog/platforms.ts): added into a space this
  * call may write, and read once right away in the background.
  */
 export function watchesFor(ctx: ToolContext) {

@@ -20,7 +20,7 @@ const refreshing = new Map<string, Promise<string>>();
 
 /** Keep the tokens a login or a connect brought (identity checked by the caller). */
 export function saveConnection(app: App, userId: string, provider: string, who: ProviderIdentity, tokens: ProviderTokens) {
-  // A conversation that waited for this authorization goes on (src/auth/connect-wait.ts).
+  // A conversation that waited for this authorization goes on (src/kernel/identity/connections/connect-wait.ts).
   setImmediate(() => void import("./connect-wait.ts").then((m) => m.connectionGranted(app, userId, provider)).catch(() => undefined));
   return storeConnection(app, {
     userId,
@@ -191,7 +191,7 @@ export function disconnect(app: App, userId: string, provider: string) {
 }
 
 /**
- * A plugin's view of this person's connection (src/plugins/types.ts PluginContext.connection): calls go
+ * A plugin's view of this person's connection (src/kernel/modules/plugins/types.ts PluginContext.connection): calls go
  * to the provider's `apiBase` only, with a current token added; the token itself never leaves here.
  */
 export function pluginConnection(app: App, userId: string, provider: string) {

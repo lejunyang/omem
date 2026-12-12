@@ -18,7 +18,7 @@ export function setLarkCliForTests(fn: Override | null) {
 
 /**
  * Whose Feishu a lark-cli call is (docs/v2/kernel/multi-user.md, “继续用 lark-cli”). Everything done for one
- * person runs inside `larkActor.run({ app, userId }, …)` (src/auth/lark-user.ts asLarkUser — every tool
+ * person runs inside `larkActor.run({ app, userId }, …)` (src/adapters/channels/lark/auth/lark-user.ts asLarkUser — every tool
  * call does): lark-cli then runs with that person's own token (LARKSUITE_CLI_USER_ACCESS_TOKEN), so code
  * written against lark-cli works for anyone who connected Feishu and never falls back to the owner's
  * login. The owner, and anything outside such a context, use lark-cli's own login as before.
@@ -35,7 +35,7 @@ export const larkActor = new AsyncLocalStorage<LarkActor>();
 /** `rejected`: Feishu turned the token down (lark-cli's `authentication` errors), so it is refreshed before the next call. */
 type Credentials = { appId: string; token: string; brand?: string; rejected?: () => void };
 let credentials: ((actor: LarkActor, args: string[]) => Promise<Credentials>) | null = null;
-/** src/auth/lark-user.ts hands in how to get a person's token (kept out of here: no import cycle). */
+/** src/adapters/channels/lark/auth/lark-user.ts hands in how to get a person's token (kept out of here: no import cycle). */
 export function setLarkCredentials(fn: typeof credentials) {
   credentials = fn;
 }

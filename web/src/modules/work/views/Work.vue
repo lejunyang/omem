@@ -28,7 +28,7 @@ import { fmtTime, itemKindLabel, relTime, runKindLabel, runStatusText, state, to
  * owner; below, items under no line and what ran lately.
  */
 type View = "lines" | "time" | "stage";
-/** `routine`: for someone other than the owner, whether their own lines get the routine look, and why not (src/items/member-routine.ts). */
+/** `routine`: for someone other than the owner, whether their own lines get the routine look, and why not (src/context/items/members/member-routine.ts). */
 type Routine = { on: boolean; ready: boolean; reason: string | null };
 type Overview = { lines: Line[]; loose: ItemLite[]; pending?: PendingAction[]; waiting: Waiting; places: Place[]; ended: EndedLine[]; endedMore: boolean; routine?: Routine };
 type HomeBits = { runs: Run[]; study: { total: number; due: number; reviewedToday: number }; notifications: { id: string; at: string; title: string; body: string; link: string | null; unread?: boolean }[] };
@@ -44,7 +44,7 @@ const views = [{ value: "lines" as View, label: "按工作线" }, { value: "time
 const data = ref<Overview | null>(null), error = ref("");
 const home = ref<HomeBits | null>(null);
 /**
- * Someone other than the owner (src/items/member-work.ts): the same page, kept by the server to the lines
+ * Someone other than the owner (src/context/items/members/member-work.ts): the same page, kept by the server to the lines
  * they may read and their own, with their own 等我的 on the right. What is the owner's alone (按时间 and
  * 按阶段 across everything, the questions the owner follows, the owner's notifications and runs) is left
  * out; what they may not do is not shown (lib/caps.ts).
@@ -161,9 +161,9 @@ const off = onServerEvent((e) => {
 const offResync = onServerResync(() => { void load(); void loadHome(); void loadActs(); });
 onBeforeUnmount(() => { ++seq; ++actSeq; ++endedSeq; off(); offResync(); clearTimeout(timer); clearTimeout(endedTimer); });
 
-// ---- 观察中 and 已结束 (src/items/lifecycle.ts) ---------------------------------------------------
+// ---- 观察中 and 已结束 (src/context/items/changes/lifecycle.ts) ---------------------------------------------------
 const active = computed(() => (data.value?.lines ?? []).filter((l) => l.phase !== "watching" && !l.tentative));
-// 助手自己归的线（src/items/tentative.ts）：不问本人，在这里留下或解散。
+// 助手自己归的线（src/context/items/tentative.ts）：不问本人，在这里留下或解散。
 const tentative = computed(() => (data.value?.lines ?? []).filter((l) => l.phase !== "watching" && l.tentative));
 const tentativeBusy = ref("");
 async function settleTentative(l: Line, keep: boolean) {

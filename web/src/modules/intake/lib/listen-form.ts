@@ -43,7 +43,7 @@ export function useListenForm(c: ComputedRef<ListenView | null>, detail: Ref<Lis
   const unconfirmed = computed(() => !!c.value?.brief && (!c.value.brief.confirmedAt || (c.value.brief.at ?? "") > c.value.brief.confirmedAt));
   /**
    * A matter's 关注 that does not reply has no handler reading its groups batch by batch: item-follow reads
-   * them and notes what changed (src/channels/lark-watch.ts). The knobs for that handler apply once replies are on.
+   * them and notes what changed (src/adapters/channels/lark/messages/lark-watch.ts). The knobs for that handler apply once replies are on.
    */
   const readsOnly = computed(() => c.value?.kind === "item" && form.knobs.reply === "none");
 
