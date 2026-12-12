@@ -1,4 +1,4 @@
-import type { ContextDeclaration } from "../../kernel/modules/context-types.ts";
+import type { ContextDeclaration } from "../../../kernel/modules/context-types.ts";
 
 export const contextDeclarations: readonly ContextDeclaration[] = [{
   id: "flows",
