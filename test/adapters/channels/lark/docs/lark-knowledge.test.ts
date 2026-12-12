@@ -180,8 +180,8 @@ describe("feishu knowledge bases: proposals and decisions", () => {
     expect(findSpace(app, "new-topic")).toBeNull();
     expect(getKb(app, ids[3])?.status).toBe("later");
     notifyProposals(app, ids.map((id) => getKb(app, id)!), null);
-    expect(listNotifications(app, 1)[0]).toMatchObject({ title: "飞书知识库：已处理 2 个，1 个等你确认", urgency: "later" });
-    expect(listNotifications(app, 1)[0].body).toMatch(/已应用.*kb-map[\s\S]*待确认.*kb-create/);
+    expect(listNotifications(app, "owner", 1)[0]).toMatchObject({ title: "飞书知识库：已处理 2 个，1 个等你确认", urgency: "later" });
+    expect(listNotifications(app, "owner", 1)[0].body).toMatch(/已应用.*kb-map[\s\S]*待确认.*kb-create/);
     for (const id of ids.slice(0, 2)) {
       expect(getKb(app, id)?.decidedBy).toBe("agent");
       await kbAction(app, id, { action: "reset" });
@@ -261,7 +261,7 @@ describe("feishu knowledge bases: proposals and decisions", () => {
     expect([getKb(app, "kb-a")!.targetSpace, getKb(app, "kb-c")!.targetSpace]).toEqual(["refund", "refund"]);
     expect(getKb(app, "kb-a")).toMatchObject({ status: "mapped", decidedBy: "agent" });
     notifyProposals(app, [getKb(app, "kb-a")!, getKb(app, "kb-c")!], ctx.runId);
-    const n = listNotifications(app, 5)[0];
+    const n = listNotifications(app, "owner", 5)[0];
     expect(n).toMatchObject({ title: "飞书知识库：按建议处理了 2 个", link: "#/sources/kb" });
     expect(n.body).toMatch(/退款组手册/);
   });

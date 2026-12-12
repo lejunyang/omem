@@ -299,7 +299,7 @@ it("switches a live conversation turn after TUN loss and keeps the replacement f
   let connected!: () => void;
   const ready = new Promise<void>((r) => { connected = r; });
   const ctx: RunContext = { app, run, signal: new AbortController().signal, event: (type, data) => { addRunEvent(app, run.id, type, data); if (type === "status" && (data as { text: string }).text?.includes("已连接")) connected(); }, output: () => {} };
-  const turn = threadTurn(ctx, t.id, threadMessages(app, t.id));
+  const turn = threadTurn(ctx, t.id, threadMessages(app, t.id), "owner");
   await ready; tunUp = false; await pollNetworkPolicies(app);
   expect((await turn).profileId).toBe("spare");
   expect(getThread(app, t.id).settings.auto?.profile).toBe("spare");

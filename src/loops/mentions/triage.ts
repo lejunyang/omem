@@ -119,7 +119,8 @@ export function handlerOptions(app: App): Record<string, string> {
 
 /** Everything the triage reads, as named parts (a decision model takes them as state). */
 export async function triageMaterial(app: App, channel: MentionChannel, input: TriageInput): Promise<Record<string, string>> {
-  const spaces = accessibleSpaces(app, OWNER);
+  const userId = OWNER;
+  const spaces = accessibleSpaces(app, userId);
   const where = input.chatKind === "p2p" ? `和 ${input.messages[0]?.sender ?? "对方"} 的私聊` : `群「${input.chatName}」${input.topicId ? "里的一个话题" : ""}`;
   const space = findSpace(app, input.spaceId);
   const related = relatedIds(app, input.spaceId).map((id) => findSpace(app, id)?.name ?? id);
@@ -151,7 +152,7 @@ export async function triageMaterial(app: App, channel: MentionChannel, input: T
   const cases = first ? casesText(nearCases(app, { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, text: input.messages.map((m) => m.text).join("\n") }, 12).filter((c) => c.chat_kind !== "item").slice(0, 6)) : "";
   const playbook = playbookOf(app, defaultContext(app), 2500);
   const sourceId = input.messages.find((m) => m.sourceId)?.sourceId;
-  const reactions = sourceId ? outcomeLine(outcomeStats(app, { sourceId })) : "";
+  const reactions = sourceId ? outcomeLine(outcomeStats(app, { sourceId, userId })) : "";
   return {
     ...(reactions ? { 本人对这个会话里以往提醒的反应: reactions } : {}),
     会话: `${channel.label}上${where}（${input.chatKind === "p2p" ? "私聊" : "群聊"}）；所在空间：${space?.name ?? input.spaceId}${related.length ? `，相关空间：${related.join("、")}` : ""}`,

@@ -474,7 +474,7 @@ describe("doubao backend", () => {
     const turn = (text: string) => {
       addMessage(app, thread.id, "user", text);
       const run = createRun(app, { userId: "owner", kind: "ask", title: text, input: { conversationId: thread.id } });
-      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id).slice(-1));
+      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id).slice(-1), "owner");
     };
     await turn("样品选蓝色");
     expect(await turn("要两份")).toMatchObject({ mode: "fresh" });

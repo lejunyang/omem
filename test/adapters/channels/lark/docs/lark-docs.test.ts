@@ -125,10 +125,10 @@ describe("feishu docs as originals", () => {
       { title: "有 2 篇链接的飞书文档没有权限读", urgency: "later" },
     ]);
     // One reason for the lot, not the same long error after every doc.
-    const notice = listNotifications(app).find((n) => n.title.startsWith("《项目 A 方案》"))!;
+    const notice = listNotifications(app, "owner").find((n) => n.title.startsWith("《项目 A 方案》"))!;
     expect(notice.body).toMatch(/^没有权限：\n- \[/);
     expect(notice.body).not.toMatch(/permission denied|docs-missing/);
-    const denied = listNotifications(app).find((n) => n.title.startsWith("有 2 篇"))!;
+    const denied = listNotifications(app, "owner").find((n) => n.title.startsWith("有 2 篇"))!;
     expect(denied.body).toMatch(/^想读的打开链接申请权限/);
     expect(denied.body).toContain(`[内部文档](${ORIGIN}/docx/Secret)（在《项目 A 方案》里）`);
     expect(denied.body).not.toMatch(/permission denied|docs-missing/);

@@ -104,7 +104,7 @@ describe("staying quiet end to end", async () => {
     const note = addMessage(app, q.id, "assistant", "复查项目 A", null, { wake: { note: "复查项目 A" }, record: true });
     const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "唤醒：复查项目 A", input: { conversationId: q.id, messageIds: [note], wake: true }, lane: q.id });
     expect((await waitForRun(app, r.id)).output).toMatchObject({ quiet: true, stayQuietState: "unresolved" });
-    await vi.waitFor(() => expect(listNotifications(app).filter((n) => n.runId === r.id)).toMatchObject([{ urgency: "normal", body: expect.stringContaining("核实问题仍在") }]));
+    await vi.waitFor(() => expect(listNotifications(app, "owner").filter((n) => n.runId === r.id)).toMatchObject([{ urgency: "normal", body: expect.stringContaining("核实问题仍在") }]));
   }, 60_000);
 
   it("a turn answering the owner cannot stay quiet: the answer goes out", async () => {

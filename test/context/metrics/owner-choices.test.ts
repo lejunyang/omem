@@ -87,7 +87,7 @@ describe("本人取舍的统一记录", () => {
     const { pendingMetrics, pendingProfileProposals } = await import("../../../src/context/items/pending.ts");
     const input = { target: "assistant", kind: "prompt" as const, title: "回答先给结论", reason: "本人改过三次", content: { prompt: "先给结论。" }, runId: null };
     const id = createProposal(app, input);
-    rejectProposal(app, id);
+    rejectProposal(app, id, "owner");
     expect(() => createProposal(app, input)).toThrow(/不再提/);
     const next = createProposal(app, { ...input, content: { prompt: "先给结论，再列依据。" } });
     expect(pendingProfileProposals(app, "owner").map((p) => p.id)).toEqual([next]);

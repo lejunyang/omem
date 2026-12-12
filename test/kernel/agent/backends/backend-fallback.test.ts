@@ -144,7 +144,7 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
     run(app.db, "update runs set status='running' where id=?", r.id);
     const events: unknown[] = [];
     const result = await threadTurn({ app, run: r, signal: new AbortController().signal, event: (_, e) => events.push(e), output() {} },
-      thread.id, threadMessages(app, thread.id));
+      thread.id, threadMessages(app, thread.id), "owner");
     expect(result).toMatchObject({ profileId: "spare", text: "已完成" });
     expect(calls).toEqual(["cloud", "spare"]);
     expect(JSON.stringify(events)).toContain("[云端凭据]");

@@ -106,7 +106,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       expect(message(n.id).about).toEqual({title:"项目 A", link:"#/items/" + item.id});
       expect(JSON.stringify(message(n.id))).not.toContain("事项私有详情");
       expect(message(n.id)).not.toHaveProperty("sourceRefs");
-      expect(listNotifications(app).find(x => x.id === n.id)).toMatchObject({ unread: false, pushed: { channel: outlet } });
+      expect(listNotifications(app, "owner").find(x => x.id === n.id)).toMatchObject({ unread: false, pushed: { channel: outlet } });
       vi.setSystemTime(new Date("2026-11-22T23:00:00Z"));
       const next = notify(app, { title: "第二步", replaces: n.id });
       await drainOutlets(app);
@@ -159,7 +159,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       }
       expect(create).toHaveBeenCalledTimes(1);
       expect(existsSync(file(first.id))).toBe(outcome === "失败");
-      const records = listNotifications(app);
+      const records = listNotifications(app, "owner");
       expect(records.find(n => n.id === first.id)?.pushed?.channel).toBe(outcome === "成功" ? "lark" : outlet);
       expect(records.find(n => n.id === second.id)?.pushed?.channel).toBe(outlet);
     } finally {
@@ -194,7 +194,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       fail();
       await Promise.all([pluginDelivery, larkDelivery]);
       expect(create).toHaveBeenCalledTimes(1);
-      expect(listNotifications(app).find(row => row.id === n.id)?.pushed?.channel).toBe("lark");
+      expect(listNotifications(app, "owner").find(row => row.id === n.id)?.pushed?.channel).toBe("lark");
       vi.setSystemTime(new Date("2026-11-22T09:02:00Z"));
       await drainOutlets(app);
       expect(deliver).toHaveBeenCalledTimes(1);
@@ -212,7 +212,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     const entries = Array.from({ length: count }, () => notify(app, { title: "低优先级进展", urgency: "later" }));
     expect(releaseLater(app, new Date(), { now: true })).toBe(count);
     await drainOutlets(app);
-    const visible = listNotifications(app);
+    const visible = listNotifications(app, "owner");
     for (const n of entries) expect(visible.some(row => row.id === n.id)).toBe(true);
     const released = count === 1 ? entries[0] : visible.find(row => row.bundle?.includes(entries[0].id))!;
     expect(existsSync(file(released.id))).toBe(false);
@@ -417,7 +417,7 @@ it.each(["isolated", "inprocess"] as const)("%s 只授予普通投递时隔离�
     const n = notify(app, { title: "进展" });
     await drainOutlets(app);
     expect(heard).toContain(n.id);
-    expect(listNotifications(app)[0].id).toBe(n.id);
+    expect(listNotifications(app, "owner")[0].id).toBe(n.id);
     expect(one(app.db, "select state,attempts,error from outlet_deliveries where object_id=?", n.id)).toMatchObject({ state:"pending", attempts:1, error:expect.any(String) });
     run(app.db, "update outlet_deliveries set due=0 where object_id=?", n.id);
     await drainOutlets(app);

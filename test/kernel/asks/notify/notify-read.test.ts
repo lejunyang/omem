@@ -7,7 +7,7 @@ import { run } from "../../../../src/core/db.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { testApp } from "../../../helpers.ts";
 
-const unreadOf = (app: ReturnType<typeof testApp>) => listNotifications(app, 50).filter((n) => n.unread).map((n) => n.title).sort();
+const unreadOf = (app: ReturnType<typeof testApp>) => listNotifications(app, "owner", 50).filter((n) => n.unread).map((n) => n.title).sort();
 const readAt = (app: ReturnType<typeof testApp>, id: string) => (app.db.prepare("select read_at from notifications where id = ?").get(id) as { read_at: string | null }).read_at;
 
 describe("web notifications follow Feishu", () => {
@@ -32,7 +32,7 @@ describe("web notifications follow Feishu", () => {
       setNotificationCard(app, card.id, "om_b", "main");
       markQuiet(app, quiet.id, "按免提醒规则没有推");
       expect(unreadOf(app)).toEqual(["没能推到"]);
-      const list = listNotifications(app, 50);
+      const list = listNotifications(app, "owner", 50);
       expect(list).toHaveLength(5);
       expect(list.find((n) => n.id === card.id)?.pushed).toMatchObject({ channel: "lark", messageId: "om_b" });
     } finally { app.db.close(); }

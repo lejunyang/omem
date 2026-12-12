@@ -273,7 +273,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   }
   if (!fresh.length || !watching.length) return { quiet: true, reminders: due.length, summary: due.length ? `发送了 ${due.length} 条提醒` : "没有新动静" };
   const sent = all<{ at: string; title: string }>(app.db, "select at, title from notifications where at > ? and user_id=? order by at", last, userId);
-  const reactions = outcomeLine(outcomeStats(app, { sender: "heartbeat" }));
+  const reactions = outcomeLine(outcomeStats(app, { sender: "heartbeat", userId }));
   if (!sweep.length) {
     const extra: Record<string, string> = reactions ? { "本人对以往巡检提醒的反应": reactions } : {};
     const g = await gate.heartbeatGate(app, watching, fresh, sent, ctx.signal, extra, ctx.run.id);

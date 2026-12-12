@@ -28,7 +28,7 @@ it("runs a 关注's unattended batches as routine watching and chooses again onc
     expect(m.text).toBe(text);
     const run = createRun(app, { userId: "owner", kind: "ask", title: text, lane: conv, input: { conversationId: conv, messageIds: [m.id] } });
     const events: { text?: string; choice?: { class?: string } }[] = [];
-    const r = await threadTurn({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e as never), output() {} }, conv, [m]);
+    const r = await threadTurn({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e as never), output() {} }, conv, [m], "owner");
     return { profile: r.profileId, classes: events.map((e) => e.choice?.class).filter(Boolean) };
   };
   try {

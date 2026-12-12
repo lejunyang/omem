@@ -105,7 +105,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
     return { type: "ask", ask: { ...a, draft: a.userId === who(req) ? draftOf(app, id) : null, ...(a.askedBy ? { askedByName: userName(app, a.askedBy) } : {}) }, ...(change ? { change } : {}) };
   });
 
-  server.get("/api/approvals/ladder", async () => [...new Set([...app.config.approvals.tools, ...(app.config.approvals.report ?? [])])].map((tool) => ({ tool, rung: toolAlwaysApproves(tool) ? "ask" : rungOf(app, tool), streak: approvalStreak(app, tool) })));
+  server.get("/api/approvals/ladder", async req => [...new Set([...app.config.approvals.tools, ...(app.config.approvals.report ?? [])])].map((tool) => ({ tool, rung: toolAlwaysApproves(tool) ? "ask" : rungOf(app, tool), streak: approvalStreak(app, tool, who(req)) })));
   server.get("/api/notify/outlets", async req => {
     const { listOutlets } = await import("../../kernel/modules/plugins/services/notifier.ts");
     const { user } = q(z.object({ user: z.string().min(1).optional() }), req.query);
@@ -122,7 +122,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/notifications/outcomes", async (req) => {
     const { days } = q(z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }), req.query);
-    return outcomeBreakdown(app, days);
+    return outcomeBreakdown(app, who(req), days);
   });
   server.post("/api/notifications/outcomes/ignore", async (req) => {
     const { sourceId } = q(z.object({ sourceId: z.string().min(1) }), req.body);

@@ -65,7 +65,7 @@ export function registerFormats(manifest: PluginManifest, version: string | unde
   };
 }
 
-export function parserList(space: Scope, user = "owner") {
+export function parserList(space: Scope, user: string | null) {
   return [...parsers].filter(([, e]) => available(e, space)).map(([id, e]) => {
     const visible = (error?: { user: string; message: string }) => error && (user === "owner" || error.user === user) ? error.message : null;
     let lastError = typeof space === "string" ? visible(e.errors.get(space)) : null;

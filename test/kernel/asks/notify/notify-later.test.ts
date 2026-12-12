@@ -34,7 +34,7 @@ it("holds a later notification for the next set time; one or two then go out as 
   notify(app, { title: "A1 现在要看的", urgency: "normal" });
   expect(sentIn("A1").map((n) => n.title)).toEqual(["A1 现在要看的"]);
   // In the list at once, and unread on the web until it goes out.
-  expect(listNotifications(app).find((n) => n.id === a.id)).toMatchObject({ held: 1, unread: true });
+  expect(listNotifications(app, "owner").find((n) => n.id === a.id)).toMatchObject({ held: 1, unread: true });
   // Before the first time of day: nothing; at it: sent as itself, once.
   expect(releaseLater(app, at(8, 0))).toBe(0);
   expect(releaseLater(app, at(9, 40))).toBe(1);
@@ -58,7 +58,7 @@ it("sends several as one list, and lets go of read and stale ones", () => {
   expect(list[0].body).toBe("- **B2 一**\n- **B2 二**\n- **B2 三**");
   expect(list[0].bundle).toEqual(made.slice(0, 3).map((n) => n.id));
   // The listed ones count as delivered; none is held any more.
-  const rows = listNotifications(app);
+  const rows = listNotifications(app, "owner");
   for (const n of made.slice(0, 3)) expect(rows.find((r) => r.id === n.id)).toMatchObject({ unread: false, pushed: { channel: "bundle" } });
   expect(one<{ n: number }>(app.db, "select count(*) n from notifications where json_extract(context, '$.held') = 1")?.n).toBe(0);
 });
@@ -149,7 +149,7 @@ it("keeps the newer state of a later one waiting in its place, and of one listed
   const first = notify(app, { title: "H8 读了 3 篇", urgency: "later" });
   const second = notify(app, { title: "H8 读了 5 篇", urgency: "later", replaces: first.id });
   expect(sentIn("H8")).toHaveLength(0);
-  expect(listNotifications(app).find((n) => n.id === second.id)).toMatchObject({ held: 1 });
+  expect(listNotifications(app, "owner").find((n) => n.id === second.id)).toMatchObject({ held: 1 });
   expect(releaseLater(app, at(9, 40))).toBe(1);
   expect(sentIn("H8").map((n) => n.title)).toEqual(["H8 读了 5 篇"]);
   // One that went out as a line of a list has no card of its own to edit: its newer state waits for the next list.
@@ -167,7 +167,7 @@ it("keeps in-app-only notifications from every channel at any hour, except as an
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
   const record = notify(app, { title: "I9 读了 0 篇", urgency: "silent" });
   expect(sentIn("I9")).toHaveLength(0);
-  expect(listNotifications(app).find((n) => n.id === record.id)).toMatchObject({ unread: false });
+  expect(listNotifications(app, "owner").find((n) => n.id === record.id)).toMatchObject({ unread: false });
   const card = notify(app, { title: "I9 等你授权", urgency: "normal" });
   notify(app, { title: "I9 授权好了", urgency: "silent", replaces: card.id });
   expect(sentIn("I9").map((n) => n.title)).toEqual(["I9 等你授权", "I9 授权好了"]);

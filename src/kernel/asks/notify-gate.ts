@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { OWNER, personalSpaceId } from "../../core/users.ts";
+import { personalSpaceId } from "../../core/users.ts";
 import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "./notify.ts";
 import { readMessageIds } from "../../adapters/channels/lark/lark-read.ts";
 import { larkCli } from "../../adapters/channels/lark/lark-cli.ts";
@@ -186,7 +186,7 @@ export type OwnerFollowUp = {
  * What the owner did after the chat messages an item cites: their later lines in the same
  * chat/topic. Used to tell whether an item has been dealt with (src/context/items/changes/expiry.ts).
  */
-export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: string = OWNER): OwnerFollowUp {
+export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: string): OwnerFollowUp {
   // A cited range can include the owner's own reply; that is the follow-up, not the trigger.
   const cited = refs.flatMap((r) => refChatLines(app, r));
   const triggers = cited.some((t) => !t.self) ? cited.filter((t) => !t.self) : cited;

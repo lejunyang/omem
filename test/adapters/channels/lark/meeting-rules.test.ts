@@ -159,7 +159,7 @@ describe("meetings the owner joins", () => {
     await tickMeetings(app);
     expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/open-apis/vc/v1/bots/leave", data: { meeting_id: "m1" } });
     expect(one<{ status: string; error: string }>(app.db, "select status, error from lark_meetings where meeting_id = 'm1'")).toMatchObject({ status: "ended", error: "owner-left" });
-    expect(listNotifications(app).find((n) => n.id === held.id)?.held).toBeUndefined();
+    expect(listNotifications(app, "owner").find((n) => n.id === held.id)?.held).toBeUndefined();
     const last = JSON.parse(all<{ input: string }>(app.db, "select input from runs where lane = 'meeting:m1' order by rowid").at(-1)!.input);
     expect(last.meeting).toBeUndefined();
     expect(last.task).toContain("# 会议结束");
@@ -245,7 +245,7 @@ describe("meetings the owner joins", () => {
     setLarkClient({ request: async () => ({ code: 121003, msg: "no permission" }) }, "ou_bot", "小助理");
     saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
     await ownerJoinedMeeting(app, { id: "m3", no: "333333333", topic: "复盘" });
-    const n = listNotifications(app)[0];
+    const n = listNotifications(app, "owner")[0];
     expect(n?.title).toContain("没能入会");
     expect(n?.body).toContain("允许智能体加入");
   });
@@ -256,7 +256,7 @@ describe("meetings the owner joins", () => {
     saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
     await ownerJoinedMeeting(app, { id: "m31", no: "333333331", topic: "早会" });
     await ownerJoinedMeeting(app, { id: "m32", no: "333333332", topic: "复盘" });
-    const list = listNotifications(app) as { id: string; title: string; replaces?: string; readAt: string | null }[];
+    const list = listNotifications(app, "owner") as { id: string; title: string; replaces?: string; readAt: string | null }[];
     expect(list.map((n) => n.title).sort()).toEqual(["会议「复盘」：机器人没能入会", "会议「早会」：机器人没能入会"]);
     for (const n of list) {
       expect(n.replaces).toBeUndefined();
@@ -269,7 +269,7 @@ describe("meetings the owner joins", () => {
     setLarkClient({ request: async () => ({ code: 121005, msg: "meeting not exist" }) }, "ou_bot", "小助理");
     saveRule(app, { name: "入会旁听", description: "入会旁听", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: "assistant" }] });
     await ownerJoinedMeeting(app, { id: "m4", no: "444444444", topic: "临时通话" });
-    expect(listNotifications(app)[0]?.title).toContain("没能入会");
+    expect(listNotifications(app, "owner")[0]?.title).toContain("没能入会");
     const { meetingEnded } = await import("../../../../src/adapters/channels/lark/lark-meetings.ts");
     await meetingEnded(app, "m4", "ended");
     expect(one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id = 'm4'")?.status).not.toBe("listening");
@@ -290,21 +290,21 @@ describe("meetings the owner joins", () => {
       } }, "ou_bot", "小助理");
       saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true }] });
       await ownerJoinedMeeting(app, { id: "m9", no: "999000111", topic: "评审" });
-      const first = listNotifications(app)[0];
+      const first = listNotifications(app, "owner")[0];
       expect(first?.body).toContain("没有打开 AI 纪要");
       expect(first?.body).toContain("自动再拉一次");
       // Still off a minute later: tried again, nothing new said.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(joins).toHaveLength(2);
-      expect(listNotifications(app)).toHaveLength(1);
+      expect(listNotifications(app, "owner")).toHaveLength(1);
       summaryOn = true;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(joins).toHaveLength(3);
       // The card that said it could not get in now says it is in (green), instead of a second message.
-      const settled = listNotifications(app).find((n) => n.title.includes("已入会")) as { replaces?: string; tone?: string } | undefined;
+      const settled = listNotifications(app, "owner").find((n) => n.title.includes("已入会")) as { replaces?: string; tone?: string } | undefined;
       expect(settled).toMatchObject({ replaces: first.id, tone: "done" });
       // The list shows a card once, in its latest state.
-      expect(listNotifications(app)).toHaveLength(1);
+      expect(listNotifications(app, "owner")).toHaveLength(1);
       // In now: no more tries.
       await vi.advanceTimersByTimeAsync(120_000);
       expect(joins).toHaveLength(3);

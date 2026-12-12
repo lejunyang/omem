@@ -179,7 +179,7 @@ describe("personal skills in tools", () => {
     expect(notices(app, OWNER)).toEqual(["小王 想改团队技能「release」"]);
     expect(listEvolution(app).entries.find((e) => e.id === `proposal:${p.id}`)!.effect).toContain("小王 提的改动");
 
-    applyProposal(app, p.id);
+    applyProposal(app, p.id, "owner");
     expect(findSkill(app, "release")?.body).toBe("先打标签，再发公告。");
     expect(notices(app, "xiaowang")).toContain("你对团队技能「release」提的改动被采纳了");
   });

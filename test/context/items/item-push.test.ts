@@ -21,7 +21,7 @@ function setup() {
 }
 const runOf = (app: App, kind: "ingest" | "ask" | "item-follow" | "rule-fire" | "agent", userId?: string, lane?: string) =>
   createRun(app, { kind, spaceId: userId ? `personal-${userId}` : "personal", title: "运行", userId: userId ?? "owner", ...(lane ? { lane } : {}) }).id;
-const stored = (app: App, id: string, userId: string) => listNotifications(app, 50, userId).find((n) => n.id === id)!;
+const stored = (app: App, id: string, userId: string) => listNotifications(app, userId, 50).find((n) => n.id === id)!;
 
 describe("item notices the assistant starts: whose Feishu they reach (notify.itemPush.owner, members.assist push)", () => {
   it("a member gets none pushed by default; they stay on the list, not unread", () => {

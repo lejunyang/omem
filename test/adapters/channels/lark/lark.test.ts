@@ -200,13 +200,13 @@ describe("feishu bot messaging", () => {
 
     expect(await click()).toMatchObject({ toast: { type: "error", content: "只有 本人 可以处理，已提醒" } });
     expect(getAsk(app, ask.id).status).toBe("pending");
-    const [n] = listNotifications(app);
+    const [n] = listNotifications(app, "owner");
     expect(n).toMatchObject({ title: "小林 想点你的卡片" });
     expect(n.body).toContain("「提交并复查」");
     expect(n.link).toContain("oc_g");
     // A second click updates the same notice.
     await click();
-    expect(listNotifications(app).map((x) => x.title)).toEqual(["小林 想点你的卡片（2 次）"]);
+    expect(listNotifications(app, "owner").map((x) => x.title)).toEqual(["小林 想点你的卡片（2 次）"]);
   });
 
   it("lets the named person act when the card was given their lark-cli open_id", async () => {

@@ -31,7 +31,7 @@ describe("unresolved quiet runs", () => {
       expect(getRun(app, id).output.stayQuietState).toBe(state ?? "nothing-new");
       checkQuietFollowup(app, id);
     }
-    expect(listNotifications(app)).toHaveLength(0);
+    expect(listNotifications(app, "owner")).toHaveLength(0);
   });
   it("notifies once across wake rounds and independent runs for the same triggering message", async () => {
     const first = make();
@@ -41,7 +41,7 @@ describe("unresolved quiet runs", () => {
       await quiet(r, "unresolved");
       checkQuietFollowup(app, r);
     }
-    expect(listNotifications(app)).toMatchObject([{
+    expect(listNotifications(app, "owner")).toMatchObject([{
       urgency: "normal", title: "规则「定时检查」：问题还在，这次没有告诉任何人",
       body: expect.stringMatching(/^页面仍然打不开\n\n最后判断：查过仍未恢复\n\n\[打开原消息\].*&position=23/),
     }]);
@@ -51,7 +51,7 @@ describe("unresolved quiet runs", () => {
       const id = createRun(app, { userId: "owner", kind, title: "后台整理", input: {} }).id;
       run(app.db, "update runs set status='done', output=? where id=?", JSON.stringify({ stayQuiet: "查过仍未恢复", stayQuietState: "unresolved" }), id);
       checkQuietFollowup(app, id);
-      expect(listNotifications(app)).toHaveLength(0);
+      expect(listNotifications(app, "owner")).toHaveLength(0);
     },
   );
   it("also notifies for a watched conversation without a rule", async () => {
@@ -60,7 +60,7 @@ describe("unresolved quiet runs", () => {
     const id = createRun(app, { userId: "owner", kind: "ask", title: "看这批消息", input: { conversationId: watch.conversationId, messageIds: [messageId] } }).id;
     await quiet(id, "unresolved");
     checkQuietFollowup(app, id);
-    expect(listNotifications(app)).toMatchObject([{ title: "关注「项目 A」：问题还在，这次没有告诉任何人", body: expect.stringContaining("&position=7") }]);
+    expect(listNotifications(app, "owner")).toMatchObject([{ title: "关注「项目 A」：问题还在，这次没有告诉任何人", body: expect.stringContaining("&position=7") }]);
   });
   it.each([
     ["notification", (id: string) => notify(app, { title: "已经告知本人", runId: id }, { push: false })],
@@ -72,36 +72,36 @@ describe("unresolved quiet runs", () => {
   ] as const)("does not add a reminder after a %s anywhere on the lineage", async (_kind, recorded) => {
     const root = make();
     recorded(root);
-    const before = listNotifications(app).map(n => n.id);
+    const before = listNotifications(app, "owner").map(n => n.id);
     const middle = createRun(app, { userId: runUser(app, root), kind: "agent", title: "第一次复查", input: { wake: true }, parentId: root }).id;
     const id = createRun(app, { userId: runUser(app, middle), kind: "agent", title: "第二次复查", input: { wake: true }, parentId: middle }).id;
     await quiet(id, "unresolved");
     checkQuietFollowup(app, id);
-    expect(listNotifications(app).map(n => n.id)).toEqual(before);
+    expect(listNotifications(app, "owner").map(n => n.id)).toEqual(before);
   });
   it("checks live wake, problem recheck, and an active run in the same scope", async () => {
     const id = make();
     const wake = scheduleWake(app, { note: "回查", target: { spec: "assistant" }, setBy: { runId: id, agent: "assistant" }, at: new Date(Date.now() + 3600_000).toISOString() });
     await quiet(id, "unresolved");
     checkQuietFollowup(app, id);
-    expect(listNotifications(app)).toHaveLength(0);
+    expect(listNotifications(app, "owner")).toHaveLength(0);
     await cancelWake(app, wake.id, "owner");
     const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A" });
     run(app.db, `insert into listen_problems(id,context_id,chat_id,topic_id,title,state,recheck_at,run_id,created_at,updated_at)
       values('lp_test',?,'oc_watch','','打不开','open',?,?,datetime('now'),datetime('now'))`, watch.id, new Date(Date.now() + 3600_000).toISOString(), id);
     checkQuietFollowup(app, id);
-    expect(listNotifications(app)).toHaveLength(0);
+    expect(listNotifications(app, "owner")).toHaveLength(0);
     run(app.db, "update listen_problems set recheck_at=null where id='lp_test'");
     const other = make("om_test", {}, id);
     run(app.db, "update runs set status='running' where id=?", other);
     recordRunStart(app, other);
     checkQuietFollowup(app, id);
-    expect(listNotifications(app)).toHaveLength(0);
+    expect(listNotifications(app, "owner")).toHaveLength(0);
     run(app.db, "update runs set status='done' where id=?", other);
     checkQuietFollowup(app, id);
     const recheck = make("om_other", { problemId: "lp_test" });
     await quiet(recheck, "unresolved");
     checkQuietFollowup(app, recheck);
-    expect(listNotifications(app)).toHaveLength(1);
+    expect(listNotifications(app, "owner")).toHaveLength(1);
   });
 });

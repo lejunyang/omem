@@ -241,7 +241,7 @@ if (process.argv.includes("--runs")) {
     };
     const text = { q: target, spaceId: "personal", brief: true, limit: 40 };
     const exact = { id: target, spaceId: "personal", brief: true, limit: 40 };
-    console.log(JSON.stringify({ count, textSearch: measure(() => [listRuns(app, text), countRuns(app, text)]), exactRun: measure(() => [listRuns(app, exact), countRuns(app, exact)]), globalId: measure(() => lookupId(app, target)) }));
+    console.log(JSON.stringify({ count, textSearch: measure(() => [listRuns(app, text), countRuns(app, text)]), exactRun: measure(() => [listRuns(app, exact), countRuns(app, exact)]), globalId: measure(() => lookupId(app, target, "owner")) }));
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
   process.exit(0);
 }
