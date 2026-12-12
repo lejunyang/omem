@@ -2011,11 +2011,6 @@
           "static": true
         },
         {
-          "file": "src/agents/jobs.ts",
-          "line": 792,
-          "static": true
-        },
-        {
           "file": "src/agents/outcome-review.ts",
           "line": 186,
           "static": true
@@ -2024,6 +2019,11 @@
           "file": "src/agents/runs.ts",
           "line": 690,
           "static": false
+        },
+        {
+          "file": "src/context/sources/jobs/ingest.ts",
+          "line": 200,
+          "static": true
         },
         {
           "file": "src/evals/turns.ts",
