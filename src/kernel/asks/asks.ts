@@ -166,6 +166,8 @@ type Sink = { show(app: App, ask: Ask): Promise<boolean>; closed?(app: App, ask:
 const sinks: Sink[] = [];
 export function addAskSink(s: Sink) {
   sinks.push(s);
+  let undone = false;
+  return () => { if (undone) return; undone = true; sinks.splice(sinks.indexOf(s), 1); };
 }
 
 /** The conversation a run belongs to (answers come back there). */
@@ -354,6 +356,8 @@ type ViewSink = (app: App, view: ShownView) => Promise<boolean>;
 const viewSinks: ViewSink[] = [];
 export function addViewSink(s: ViewSink) {
   viewSinks.push(s);
+  let undone = false;
+  return () => { if (undone) return; undone = true; viewSinks.splice(viewSinks.indexOf(s), 1); };
 }
 
 async function deliverViews(app: App, runId: string) {
