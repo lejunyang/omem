@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { batches } from "./batches.ts";
-import { rewriteImports } from "./rewrite-imports.ts";
+import { rebasePath, rewriteImports } from "./rewrite-imports.ts";
 
 type Rule = [string, string];
 
@@ -23,7 +23,8 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
   }
   for (const [from, to] of rules) {
     const role = /^roles\/[a-z0-9_-]+\.md$/.test(from) && /^src\/.+\/roles\/[a-z0-9_-]+\.md$/.test(to);
-    if ([from, to].some(path => (!role && !/^(src|test|web\/src|chrome\/src)\//.test(path)) || posix.normalize(path) !== path || path.includes("\\"))
+    const doc = [from, to].every(path => /^docs\/v2\/.+\.md$/.test(path));
+    if ([from, to].some(path => (!role && !doc && !/^(src|test|web\/src|chrome\/src)\//.test(path)) || posix.normalize(path) !== path || path.includes("\\"))
         || from.endsWith("/") !== to.endsWith("/") || to.startsWith(from)) throw new Error(`无效路径 ${from} → ${to}`);
     if (!from.endsWith("/")) {
       if (files.has(from) || files.has(to)) add(from, to);
@@ -48,7 +49,20 @@ const inventories = new Set([
   "scripts/owner-inventory.ts", "scripts/sql-pg-diff-batches.ts", "scripts/sql-baseline.json",
   "scripts/structure-baseline.json", "schema/postgres/deferred.json",
   "test/esm.test.ts", "test/pg-json-indexes.test.ts", "test/sql-source-equivalence.test.ts",
+  "test/kernel/db/pg-json-indexes.test.ts", "test/kernel/db/dialect/sql-source-equivalence.test.ts",
 ]);
+
+/** Rebase local Markdown links, including links from a moved page to an unmoved file. */
+function rewriteLinks(file: string, source: string, moved: Map<string, string>, files: Set<string>) {
+  const before = posix.dirname(file), after = posix.dirname(moved.get(file) ?? file);
+  return source.replace(/(\]\(\s*<?|^ {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s)<>?#]+)(?=[?#\s)>]|$)/gm, (all, open, link) => {
+    if (/^(?:[a-z][\w+.-]*:|\/)/i.test(link)) return all;
+    const path = posix.join(before, link);
+    if (!moved.has(path) && (before === after || !files.has(path))) return all;
+    const target = moved.get(path) ?? path;
+    return posix.join(after, link) === target ? all : open + posix.relative(after, target);
+  });
+}
 
 function updateFile(file: string, source: string, moved: Map<string, string>) {
   if (inventories.has(file)) {
@@ -57,6 +71,8 @@ function updateFile(file: string, source: string, moved: Map<string, string>) {
   }
   if (file.endsWith(".json")) return source;
   if (file.endsWith(".vue")) {
+    source = source.replace(/(<style\b[^>]*?\s+src\s*=\s*)(["'])([^"']+)\2/g,
+      (_, tag, quote, path) => tag + quote + (rebasePath(file, path, moved) ?? path) + quote);
     return source.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/g,
       (_, open, body, close) => open + rewriteImports(file, body, moved) + close);
   }
@@ -75,11 +91,13 @@ export function moveModule(root: string, rules: Rule[], dry: boolean) {
 
   // Compute every edit before the first git mv. No checkout, reset or staging of callers.
   const edits = new Map<string, string>();
+  const docs = rules.some(([from]) => from.startsWith("docs/v2/"));
   for (const file of files) {
-    if (!inventories.has(file) && !/\.(?:[cm]?[jt]sx?|vue)$/.test(file)) continue;
+    const markdown = docs && file.endsWith(".md");
+    if (!markdown && !inventories.has(file) && !/\.(?:[cm]?[jt]sx?|vue)$/.test(file)) continue;
     if (file.startsWith("scripts/restructure/") || file.startsWith("test/structure/")) continue;
     const source = readFileSync(join(root, file), "utf8");
-    const next = updateFile(file, source, moved);
+    const next = markdown ? rewriteLinks(file, source, moved, files) : updateFile(file, source, moved);
     if (next !== source) edits.set(moved.get(file) ?? file, next);
   }
   if (!dry) {

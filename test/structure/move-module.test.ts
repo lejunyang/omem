@@ -36,7 +36,7 @@ function fixture() {
 
 describe("按模块搬迁", () => {
   it("在途分支合入后，已搬的源码和测试不能回到旧位置", () => {
-    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src", "chrome/src", "roles"], { encoding: "utf8" });
+    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src", "chrome/src", "roles", "docs/v2"], { encoding: "utf8" });
     const tracked = new Set(paths.split("\0"));
     const moves = expandMoves(tracked, Object.values(batches).flat());
     const pending = [...moves.keys()].filter(file => tracked.has(file));
@@ -68,6 +68,24 @@ describe("按模块搬迁", () => {
       expect(get("src/new.ts")).toBe('import "./loops/demo/api.ts"; import "./loops/demo/http.ts";');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+  it("文档两端一起搬时，保留链接锚点、标题、示例和外部链接", () => {
+    const { root, git, put, get } = fixture();
+    try {
+      const docs: [string, string][] = [
+        ["docs/v2/first.md", "docs/v2/kernel/first.md"],
+        ["docs/v2/other.md", "docs/v2/context/other.md"],
+      ];
+      put("docs/v2/index.md", "[入口](first.md#one)");
+      put("docs/v2/first.md", '[链接](other.md?mode=all#two "标题")\n[上级]: index.md\n[示例](sample.md)');
+      put("docs/v2/other.md", "[外部](https://example.com/first.md)");
+      git("add", ".");
+      expect(moveModule(root, docs, false).moves).toEqual(docs);
+      expect(get("docs/v2/index.md")).toBe("[入口](kernel/first.md#one)");
+      expect(get(docs[0][1])).toBe('[链接](../context/other.md?mode=all#two "标题")\n[上级]: ../index.md\n[示例](sample.md)');
+      expect(get(docs[1][1])).toBe("[外部](https://example.com/first.md)");
+      expect(moveModule(root, docs, true)).toEqual({ moves: [], edits: [] });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
   it("扩展模块搬迁会同步修改宿主的契约测试和扩展的内部引用", () => {
     const { root, git, put, get } = fixture();
     try {
@@ -96,7 +114,8 @@ describe("按模块搬迁", () => {
       ];
       const markup = '<template><span>../lib/demo</span></template><style scoped>span { color: red }</style>';
       put("web/src/views/Demo.vue", '<script lang="ts">import "../api";</script>' +
-        '<script setup lang="ts">import Panel from "../components/Panel.vue";</script>' + markup);
+        '<script setup lang="ts">import Panel from "../components/Panel.vue";</script>' + markup +
+        '<style scoped src="../modules/demo/styles/demo.css"></style>');
       put("web/src/components/Panel.vue", '<script setup lang="ts">import "../lib/demo"; import "./Shared.vue";</script>');
       put("web/src/lib/demo.ts", 'export * from "../api.js";');
       put("web/src/router.ts", 'const open = () => import("./views/Demo.vue");');
@@ -104,7 +123,8 @@ describe("按模块搬迁", () => {
       git("add", ".");
       expect(moveModule(root, web, false).moves).toEqual(web);
       expect(get(web[0][1])).toBe('<script lang="ts">import "../../../api";</script>' +
-        '<script setup lang="ts">import Panel from "../components/Panel.vue";</script>' + markup);
+        '<script setup lang="ts">import Panel from "../components/Panel.vue";</script>' + markup +
+        '<style scoped src="../styles/demo.css"></style>');
       expect(get(web[1][1])).toContain('import "../lib/demo"; import "../../../components/Shared.vue";');
       expect(get(web[2][1])).toBe('export * from "../../../api.js";');
       expect(get(web[3][1])).toBe('/// <reference path="../../../web/src/env.d.ts" />\nawait import("../../../web/src/modules/demo/lib/" + "demo.ts");');
@@ -144,6 +164,7 @@ describe("按模块搬迁", () => {
     expect(() => expandMoves(new Set(), [["src/demo/", "src/../../outside/"]])).toThrow("无效路径");
     expect(() => expandMoves(new Set(), [["web/src/views/Demo.vue", "web/dist/Demo.vue"]])).toThrow("无效路径");
     expect(() => expandMoves(new Set(), [["chrome/src/a.ts", "chrome/src/../dist/a.ts"]])).toThrow("无效路径");
+    expect(() => expandMoves(new Set(), [["docs/v2/demo.md", "docs/archive/demo.md"]])).toThrow("无效路径");
   });
 
   it("整目录搬迁时，单独列出的文件进子目录，重跑和后来加入的文件也按同一规则", () => {
