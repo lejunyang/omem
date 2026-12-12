@@ -2,7 +2,7 @@ function group(to: string, ...files: string[]): [string, string][] {
   return files.map(file => [`test/${file}`, `test/${to}/${file}`]);
 }
 
-export const testFiles = [
+export const testFiles: [string, string][] = [
   ...group("adapters/backends/doubao",
     "doubao-auth.test.ts", "doubao-cli.test.ts", "doubao-cloud-p2.test.ts", "doubao-cloud-p3.test.ts",
     "doubao-instructions.test.ts", "doubao-members.test.ts", "doubao-restart.test.ts", "doubao-send.test.ts",
