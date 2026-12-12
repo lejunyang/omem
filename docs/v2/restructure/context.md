@@ -326,6 +326,8 @@ when 注释和注入使用同一个 Condition 判定器。旧 `tools/needs/when`
 
 第 3 期改变了谁读什么，第 5 期可能改变渠道提示；与“今天逐字相同”的比较起点要选它们合入后的同一提交。跨版本的真实成员上下文变化不能算第 6 期注入回归。依据：`src/kernel/agent/prompt/prompt-log.ts:17,51–88`、`docs/v2/restructure/identity.md` 第 1、5 节。
 
+G0 保留调用旧入口的 fixture 生成函数，先产出的 fixtures 是当时提交的回执。P0 的第一步是在第 3/5 期合入后的基线提交上重跑该函数，核对旧入口输出并更新 fixtures，同时记录基线提交。随后切换注入链，只比较同一基线、相同输入的旧输出与新输出；不得用新 renderer 生成旧基准。跨期合入后必须先完成这次重采，不能把 G0 首批 fixtures 当作最终冻结值。
+
 ### 2.3 读写声明的守卫
 
 每个实际消费者登记 reads/writes，不用角色分组当权限。比如 item-follow 必需事项、可选需求与人物；Wiki 自动写作必需材料/页面/检索支撑、记忆可选；work-state 必需页面、人物/事项/编码/指标是可选输入；replay 的某个 arm 需要记忆时，只停那个 arm，不把整个回放服务关掉。
@@ -437,7 +439,7 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 
 | 波次 | 可以并行的组 | 前置条件 |
 | --- | --- | --- |
-| 1a，现在可开工 | C0 契约登记；G0 旧提示词基准 | 两者不改同一文件，也不调用对方的新 API |
+| 1a，现在可开工 | C0 契约登记；G0 旧提示词生成函数及初始回执 | 两者不改同一文件，也不调用对方的新 API；P0 在第 3/5 期合入后的基线重采 |
 | 1b，声明 | F0 事实；S0 状态；H0 指南；L0 消费者矩阵 | C0；每组只登记自己的目录，字段均从 1.1–1.4 抄核，不改行为 |
 | 1c，生成与守卫 | J0 装载；V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能 renderer；W0 工作/人物 renderer | 声明组；V0 只读生产文件，三个 renderer 各有独占路径 |
 | 1d，入口切换 | P0 运行/会话入口；E0 旧登记接管兼容 | P0 等 G0/J0/renderers；E0 与 P0 文件不重叠，可以并行 |
@@ -457,7 +459,7 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
 | C0 / 400–650 | 定 ContextDeclaration/ConsumerDeclaration 和无依赖登记表；新 `kernel/modules/context-types.ts`、`context-registry.ts`，`manifest.ts` 的 context/consumers/adopts 字段；新 `test/kernel/context-registry.test.ts` | 不改 host/sync 行为、App、prepare、任何领域代码或开关 | 假提供方登记、重复 ID、未知硬依赖、成环、共享种类；同一读工具登记到两个种类时聚合两者且不报重复；现有 module-routes/module-roles/module-config 不改就过；无前置 |
-| G0 / 350–750 | 固定旧 system/message 基准与 ACP 入口回执；新 `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures | 不改生产文件、prompt-budget、角色正文，不把旧基准用新算法重算 | 先验证旧入口；覆盖 2.2 所列分支。原 prompt-budget、instructions、`test/threads.test.ts` 通过；无前置 |
+| G0 / 350–750 | 保留从旧入口生成 system/message fixtures 的函数与 ACP 回执；新 `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures，记录初始提交供 P0 重采 | 不改生产文件、prompt-budget、角色正文，不把旧基准用新算法重算 | 先验证旧入口；覆盖 2.2 所列分支，生成函数可在 P0 基线重跑。原 prompt-budget、instructions、`test/threads.test.ts` 通过；无前置 |
 | F0 / 350–650 | 材料/聊天/人物、页面、记忆、口径/指标声明；新 `context/{sources,wiki,memory,metrics}/context.ts`，`context/search/context.ts` 登记核心检索支撑及维护元信息 | 不改存储/索引、tools、jobs、main、app/context-list | 声明形状、存储与工具归属测试 `test/context/context-facts.test.ts`；现有 `context/wiki`、`context/memory/passive-recall.test.ts`、`context/metrics/metrics.test.ts` 不改就过；依赖 C0 |
 | S0 / 300–650 | 事项/线/需求、工作近况、流程及核心待决声明；新 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` | 不改创建运行、身份/设置、固定个人页、流程状态机 | `test/context/context-state.test.ts` 检查同表分类与必需边；原 requirements、read-item-timeline、work-state、flows 测试通过；依赖 C0 |
 | H0 / 300–650 | 技能、档案/统计、案例、仓库经验声明；新 `context/{skills,profiles}/context.ts`、`loops/intake/context.ts`、`loops/coding/context.ts`、`kernel/agent/prompt/context.ts` | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表 | `test/context/context-guides.test.ts`，原 profiles、skill-suggest、编码经验相关测试通过；依赖 C0 |
@@ -468,7 +470,7 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 | M0 / 350–700 | 按旧函数提记忆注入；`context/memory/injection.ts`、`kernel/agent/run/lessons.ts` 变重导出适配，相关绑定测试 | 不改 prepare/runner/sessions、memory SQL/quality/review，不换排序阈值 | G0 的记忆基准、原 passive-recall、prompt-budget 通过；依赖 C0/F0/G0；不与主体期修改 lessons 的同批合并 |
 | K0 / 300–650 | 提技能目录和建议注入；`context/skills/injection.ts` 及绑定测试，必要的 `specs.ts` 纯技能格式函数由此项独占 | 不改档案加载、个人技能归属、晋升和角色管理；不改 prepare/sessions | 目录完整/压缩、缺向量、个人/挂载技能、回放隐藏；原 skill-suggest、personal-skills、prompt-budget 通过；依赖 C0/H0/G0，specs 热点等主体期 |
 | W0 / 350–750 | 工作/人物/焦点的组合 renderer；新 `context/work/injection.ts`、`context/sources/injection.ts`，`session/turn-focus.ts` 提取为重导出适配和对应测试 | 不改 sessions、work-state 存储、人物权限、阶段算法；不把 focus 预算平摊 | 原 work-state、`test/threads.test.ts`，G0 的 cold/focus/stamp/成员分支字节不变；依赖 C0/S0/F0/G0；人物与近况主体改动稳定后切入口 |
-| P0 / 450–800 | 只切换调用到声明生成；`kernel/agent/run/{prepare,runner}.ts`、`session/{sessions,recall}.ts`，新 `test/kernel/agent/context-entrypoints.test.ts` | 不改 G0 基准、主体三个人、工具裁剪、会话重用、渠道送达、旧模板文本和角色文件；不碰各 renderer | G0 全部输出按字节相同；prompt-budget/instructions/threads/passive-recall/skill-suggest/prompt-log 原样通过；依赖 J0/M0/K0/W0/V0/D0、第 3 期运行入口稳定 |
+| P0 / 450–800 | 第一步在第 3/5 期合入后的 P0 基线提交重跑 G0 旧入口生成函数，核对并更新同目录 fixtures、记录基线；再切换调用到声明生成；`kernel/agent/run/{prepare,runner}.ts`、`session/{sessions,recall}.ts`，新 `test/kernel/agent/context-entrypoints.test.ts` | 不改 G0 生成函数或用新算法重写期望；不改主体三个人、工具裁剪、会话重用、渠道送达、旧模板文本和角色文件；不碰各 renderer | 同一基线的旧输出与新输出全部按字节相同；prompt-budget/instructions/threads/passive-recall/skill-suggest/prompt-log 原样通过；依赖 G0/J0/M0/K0/W0/V0/D0、第 3/5 期入口稳定 |
 | E0 / 400–750 | 接管旧角色/运行/定时名；`agent/role-catalog.ts`、`runs/{handlers,scheduler}.ts` 实现 C0 的 adopts；新 `test/kernel/module-adopts.test.ts` | 不改 manifest、run-kinds 值、不改历史数据/配置、asks recipients、main/jobs 业务函数 | 原名/顺序/upkeep/DEFAULTS 缺省不变，关闭不落回 core、重开原记录恢复、双接管失败；原 module-roles/module-off/module-config、role-groups 通过；依赖 C0，P0 可并行 |
 
 第一波完成时新增的开关仍不对用户开放，登记的 kind/consumer 默认全部有效。既有 modules.disabled 对设计/Mock 的行为照常；新增声明不能让原来关着的模块变开。没有 renderer 时只有未迁移的旧入口，不能同时运行旧、新两套拼接。
@@ -545,6 +547,7 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `agent/prompt/instruction-sections.ts` | D0 | 不改 | 只统一条件解析，不改变主体或渠道场景输入 |
 | `agents/tool-help.ts`、`kernel/peers/pull-data.ts` | 不改 | R1 / R2 / R3 | 分组/权限名称和拉取项保留，不改数据 |
 | `agent/run/{prepare,runner,lessons}.ts`、`agent/session/{sessions,recall}.ts` | lessons 先 M0，其余 P0 | R2 只给已迁边界有效集合，不再改拼接模板 | 主体期直接重叠，排到其入口稳定后；P0 不调整三个人、账号与空间 |
+| `test/kernel/agent/context-prompt-equivalence.test.ts` 及同目录 fixtures | G0 独占生成函数与初始回执；G0 完成后 P0 只重采 fixtures | 不改 | P0 在第 3/5 期合入后的同一基线取旧输出，再比新输出 |
 | `agent/prompt/specs.ts` | K0 独占纯技能格式；档案部分不动 | N8 只改已独立技能实现，剩余旧登记 R2 | 主体个人技能/私有档案权限、提议期 profile 适配稳定后切换 |
 | `context/work/{work-state,work-state-job}.ts`、`sources/{profiles,run-context}.ts` | 声明/renderer 用新文件，原实现不动 | N11 / B0 分别拥有原近况与分类边界 | 固定个人页、成员画像访问、身份映射归第 3/5 期，不同时重写 |
 | `loops/flows` 与 `loops/coding` 交接文件 | 不改 | X0 在 N 项前，N13/N14 不再重做 X0 | 不动第 3 期 FlowActor 和运行主体；渠道发送交第 5 期 |
