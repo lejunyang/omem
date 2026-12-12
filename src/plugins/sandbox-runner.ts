@@ -93,6 +93,7 @@ const runners = new Map<string, import("./types.ts").StageRunner>();
 const signals = new Map<string, import("./types.ts").FlowSignal>();
 const notifiers = new Map<string, import('./types.ts').Notifier>();
 const items = new Map<string, import("./types.ts").ItemProvider>();
+const devices = new Map<string, import("./types.ts").DeviceProvider>();
 const retrievers = new Map<string, import("./types.ts").Retriever>();
 const embedders = new Map<string, import("./types.ts").EmbedderProvider>();
 const rerankers = new Map<string, import("./types.ts").Reranker>();
@@ -109,7 +110,7 @@ async function main() {
   const dir = process.env.OMEM_PLUGIN_DIR!;
   const file = process.env.OMEM_PLUGIN_SERVER!;
   const plugin = process.env.OMEM_PLUGIN_ID!;
-  const declared: { telemetry: unknown[]; gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; kinds: unknown[]; items: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { telemetry: [], gates: [], runners: [], signals: [], notifiers: [], parsers: [], kinds: [], items: [], retrievers: [], rerankers: [], embedders: [], reviews: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
+  const declared: { telemetry: unknown[]; gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; kinds: unknown[]; items: unknown[]; devices: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { telemetry: [], gates: [], runners: [], signals: [], notifiers: [], parsers: [], kinds: [], items: [], devices: [], retrievers: [], rerankers: [], embedders: [], reviews: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
   const platforms = JSON.parse(process.env.OMEM_PLATFORMS ?? "[]") as PluginPlatform[];
   const api: PluginApi = {
     id: plugin,
@@ -179,6 +180,12 @@ async function main() {
       items.set(def.id, def);
       declared.items.push({ id: def.id, label: def.label, statuses: def.statuses, targetHint: def.targetHint, writable: !!def.setStatus });
     },
+    deviceProvider(def) {
+      if (typeof def.list !== "function" || typeof def.acquire !== "function" || typeof def.release !== "function" ||
+          (def.renew !== undefined && typeof def.renew !== "function")) throw new Error("设备来源声明无效");
+      devices.set(def.id, def);
+      declared.devices.push({ id: def.id, label: def.label, renews: !!def.renew });
+    },
     metricProvider: unsupported("指标数据源"),
     ciProvider: unsupported("CI 提供者"),
     object(def) {
@@ -234,7 +241,7 @@ process.on("message", async (m: Msg) => {
   }
   try {
     let value: unknown;
-    const search = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry"].includes(m.t) ? new AbortController() : null;
+    const search = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device"].includes(m.t) ? new AbortController() : null;
     if (search) activeSearch.set(m.id!, search);
     if (m.t === "telemetry") {
       const store = (op: string) => (...args: unknown[]) => rpc(`store.${op}`, { args, call: m.id });
@@ -263,7 +270,7 @@ process.on("message", async (m: Msg) => {
         case "update": await def.update!(arg, n, search!.signal); break;
         case "retract": await def.retract!(arg, search!.signal); break;
       }
-    } else if (search || m.t === "event" || m.t === "review" || m.t === "item" || m.t === "parse" || m.t === "check") {
+    } else if (search || m.t === "event" || m.t === "review" || m.t === "item" || m.t === "device" || m.t === "parse" || m.t === "check") {
       const ctx: import("./types.ts").CallContext = {
         userId: m.userId, spaceId: m.spaceId, signal: search?.signal ?? AbortSignal.timeout(15000),
         async connection(provider) {
@@ -283,6 +290,13 @@ process.on("message", async (m: Msg) => {
       else if (m.t === "item") {
         const def = items.get(m.name)!;
         value = m.method === "pull" ? await def.pull(ctx, m.arg) : await def.setStatus!({ ...ctx, idempotencyKey: m.key }, m.arg);
+      } else if (m.t === "device") {
+        const def = devices.get(m.name)!;
+        const write = { ...ctx, idempotencyKey: m.key };
+        if (m.method === "list") value = await def.list(ctx);
+        else if (m.method === "acquire") value = await def.acquire(write, m.arg);
+        else if (m.method === "release") await def.release(write, m.arg);
+        else value = await def.renew!(write, m.arg);
       } else {
         const def = reviews.get(m.name)!;
         if (m.method === "readThread") value = await def.readThread(ctx, m.arg);

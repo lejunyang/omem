@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { del, get, onServerEvent, post, put } from "../api";
+import { del, get, onServerEvent, post } from "../api";
 import Icon from "../components/Icon.vue";
 import RemoteChat from "../components/RemoteChat.vue";
 import RemoteGrants from "../components/RemoteGrants.vue";
 import RemoteProfiles from "../components/RemoteProfiles.vue";
+import RemoteDevices from "../components/remote/RemoteDevices.vue";
+import RemoteViewerSettings from "../components/remote/RemoteViewerSettings.vue";
 import Skeleton from "../components/Skeleton.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
 import UiSegmented from "../components/UiSegmented.vue";
@@ -14,20 +16,20 @@ import { confirmDialog, promptDialog } from "../lib/dialog";
 import { relTime, toast } from "../store";
 import { hasPerm } from "../lib/caps";
 import { endedMessage, endedText, expiryLabel, isEnded, MODE_LABEL, type EndedGrant, type EndReason, type RemoteGrant } from "../lib/remote-grants";
+import { deviceLine, deviceName, expiresIn, kindIcon, type DeviceTool, type RemoteKind, type SessionDevice } from "../lib/remote/devices";
 
 /**
- * Remote operation (docs/v2/remote.md): a browser page or the desktop of the machine omem runs on,
- * shown through aad's viewer, with a recording that the assistant beside it turns into a skill.
+ * Remote operation (docs/v2/remote.md): a browser page or the desktop of the machine omem runs on, shown
+ * through aad's viewer, or an Android phone on its adb through aactl's (no recording, no address bar), with
+ * a recording that the assistant beside it turns into a skill.
  */
-type Session = { id: string; kind: "browser" | "desktop"; title: string; createdAt: string; browser: { name: string; url: string | null; profile: string | null } | null; window: string | null; recording: string | null; viewers: number; src?: string; guarded?: boolean;
+type Session = { id: string; kind: RemoteKind; title: string; createdAt: string; browser: { name: string; url: string | null; profile: string | null } | null; window: string | null; recording: string | null; viewers: number; src?: string; guarded?: boolean;
   /** Whose it is; `grant`: what this person was handed; `grants`: who the owner handed it to (owner only); `runId`: opened by a run. */
   ownerId?: string; ownerName?: string; mine?: boolean; grant?: RemoteGrant | null; grants?: RemoteGrant[]; runId?: string | null; spaceId?: string | null;
   /** A browser on this person's profile, lent to someone's run: they watch it and may take it back. `lend`: on the borrower's side too. */
-  lentOut?: string | null; lend?: { lender: string; mode: string } | null };
+  lentOut?: string | null; lend?: { lender: string; mode: string } | null; device?: SessionDevice | null };
 type BrowserProfile = { browser: "chrome" | "edge" | "brave"; id: string; name: string };
 type Recording = { id: string; kind: "browser" | "desktop"; goal: string; target: string; status: "recording" | "done" | "failed"; summary: Record<string, any>; conversationId: string | null; skill: string | null; createdAt: string };
-type Settings = { format: string; quality: number; fps: number; maxWidth: number; cursor: boolean; clipboard: boolean; clipboardMaxMb: number; browser: "" | "chrome" | "edge" | "brave" };
-type VideoProbe = { at: string; ffmpeg: string | null; encoders: Record<string, string> };
 type Screens = { monitors: { monitor: number; name: string; primary?: boolean; width: number; height: number }[]; windows: { window: string; title: string }[]; recordable: { resourceId: string; name: string; process: string | null }[] };
 
 // /remote/<会话>: that session alone, filling the page (opened from 「单独打开」).
@@ -45,7 +47,7 @@ const active = ref<Session | null>(null);
 const busy = ref("");
 
 // Opening
-const kind = ref<"browser" | "desktop">("browser");
+const kind = ref<RemoteKind>("browser");
 const url = ref("");
 const profile = ref("");
 const browserProfiles = ref<BrowserProfile[] | null>(null);
@@ -58,12 +60,11 @@ const windowAvailable = ref(true);
 const area = ref("all");
 const screens = ref<Screens | null>(null);
 
-// How the picture is sent (aad assist's options), each user's own.
+// How the picture is sent (components/remote/RemoteViewerSettings), kept once opened.
 const showSettings = ref(false);
-const settings = ref<Settings | null>(null);
-const saved = ref("");
-const video = ref<VideoProbe | null>(null);
-const probing = ref(false);
+const settingsUsed = ref(false);
+/** `aactl` on this machine: device sessions, for the owner only. */
+const deviceTool = ref<DeviceTool | null>(null);
 
 // The address bar a browser session's viewer does not have.
 const address = ref("");
@@ -91,10 +92,12 @@ function setConversation(id: string | null) {
 
 async function load() {
   try {
-    const r = await get<{ available: boolean; version: string | null; sessions: (Session | EndedGrant)[]; profiles: string[]; windowAvailable: boolean; mayBrowse?: boolean; desktop?: boolean }>("/api/remote");
+    const r = await get<{ available: boolean; version: string | null; sessions: (Session | EndedGrant)[]; profiles: string[]; windowAvailable: boolean; mayBrowse?: boolean; desktop?: boolean; device?: DeviceTool }>("/api/remote");
     mayBrowse.value = r.mayBrowse ?? hasPerm("desktop.control");
     machine.value = r.desktop ?? hasPerm("desktop.control");
-    if (!machine.value) kind.value = "browser";
+    deviceTool.value = r.device ?? null;
+    // Without aad only a phone can be opened here.
+    kind.value = !machine.value ? "browser" : !r.available && r.device?.available ? "device" : kind.value;
     available.value = r.available;
     version.value = r.version;
     sessions.value = live(r.sessions);
@@ -441,87 +444,6 @@ const areaOptions = computed<SelectOption<string>[]>(() => [
   ...(screens.value?.monitors ?? []).map((m) => ({ value: `m:${m.monitor}`, label: `显示器 ${m.monitor + 1}${m.primary ? "（主）" : ""}`, hint: `${m.width}×${m.height}`, group: "显示器" })),
   ...(screens.value?.windows ?? []).map((w) => ({ value: `w:${w.window}`, label: w.title || w.window, group: "窗口" })),
 ]);
-async function toggleSettings() {
-  showSettings.value = !showSettings.value;
-  if (!showSettings.value || settings.value) return;
-  try {
-    const r = await get<{ settings: Settings; video: VideoProbe | null; probing: boolean }>("/api/remote/settings");
-    settings.value = r.settings;
-    saved.value = JSON.stringify(r.settings);
-    video.value = r.video;
-    // Which video codecs work here decides what the format list offers: check once.
-    if (!r.video) void probe();
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-async function probe() {
-  probing.value = true;
-  try {
-    video.value = await post<VideoProbe>("/api/remote/settings/probe");
-  } catch (e) {
-    toast(`没能检测视频编码：${(e as Error).message}`, "error");
-  } finally {
-    probing.value = false;
-  }
-}
-const VIDEO_NAMES: Record<string, string> = { h264: "H.264", vp9: "VP9", av1: "AV1" };
-const formatOptions = computed<SelectOption<string>[]>(() => [
-  { value: "auto", label: "自动（推荐）", hint: video.value && Object.keys(video.value.encoders).length ? "只传变化的部分，大片变化时换成视频" : "只传变化的部分" },
-  { value: "tiles", label: "只传变化的部分", hint: "清晰，不用视频" },
-  ...Object.entries(VIDEO_NAMES).map(([value, name]) => {
-    const encoder = video.value?.encoders[value];
-    return { value, label: `视频 ${name}`, hint: encoder ?? (probing.value ? "检测中…" : video.value ? "这台机器不能用" : "未检测"), disabled: !encoder, group: "视频（流畅，画面会糊一点）" };
-  }),
-  { value: "webp", label: "整张图片 WebP", hint: "每次发整个画面", group: "整张图片" },
-  { value: "jpeg", label: "整张图片 JPEG", hint: "编码最快，画面稍糊", group: "整张图片" },
-]);
-const videoNote = computed(() => {
-  const found = Object.entries(video.value?.encoders ?? {});
-  return {
-    text: found.length ? found.map(([c]) => VIDEO_NAMES[c]).join("、") : video.value?.ffmpeg ? "没有" : "没有（没装 ffmpeg，只用图片）",
-    title: found.map(([c, e]) => `${VIDEO_NAMES[c]}：${e}`).join("\n"),
-  };
-});
-const qualityOptions = [
-  { value: 40, label: "省流量" },
-  { value: 70, label: "标准" },
-  { value: 85, label: "清晰" },
-  { value: 100, label: "无损", title: "只传变化的部分时无损；视频和整张图片按最高质量" },
-];
-const fpsOptions: SelectOption<number>[] = [{ value: 0, label: "自动", hint: "整张图片 5、其余 30" }, ...[10, 15, 30, 60].map((n) => ({ value: n, label: `每秒 ${n} 帧` }))];
-const widthOptions: SelectOption<number>[] = [1280, 1600, 1920, 2560].map((n) => ({ value: n, label: `${n} 像素`, hint: n === 1600 ? "默认" : undefined })).concat([{ value: 0, label: "不缩小", hint: undefined }]);
-// aad 0.0.9 on: rich text, pictures and files through the clipboard both ways; before, copied text back.
-const richClipboard = computed(() => {
-  const v = /(\d+)\.(\d+)\.(\d+)/.exec(version.value ?? "");
-  return !!v && (Number(v[1]) > 0 || Number(v[2]) > 0 || Number(v[3]) >= 9);
-});
-const fileLimitOptions: SelectOption<number>[] = [
-  { value: 0, label: "不传文件", hint: "文字、富文本和图片照常" },
-  ...[20, 100, 500, 2048].map((n) => ({ value: n, label: n >= 1024 ? `${n / 1024} GB` : `${n} MB`, hint: n === 100 ? "默认" : undefined })),
-];
-const browserOptions: SelectOption<string>[] = [{ value: "", label: "自动", hint: "按 Chrome、Edge、Brave 找第一个" }, { value: "chrome", label: "Chrome" }, { value: "edge", label: "Edge" }, { value: "brave", label: "Brave" }];
-const settingsChanged = computed(() => !!settings.value && JSON.stringify(settings.value) !== saved.value);
-async function saveSettings() {
-  if (!settings.value) return;
-  busy.value = "settings";
-  try {
-    settings.value = await put<Settings>("/api/remote/settings", settings.value);
-    saved.value = JSON.stringify(settings.value);
-    const s = active.value;
-    if (s) {
-      // The open session gets a new viewer with these settings; the page and a recording carry on.
-      const next = await post<Session>(`/api/remote/sessions/${s.id}/viewer`);
-      active.value = { ...s, ...next };
-      toast("已保存，当前画面换成了新设置", "ok");
-    } else toast("已保存，之后打开的画面按这个来", "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  } finally {
-    busy.value = "";
-  }
-}
-
 const recordOptions = computed<SelectOption<string>[]>(() => (screens.value?.recordable ?? []).map((r) => ({ value: r.resourceId, label: r.name, hint: r.process ?? undefined })));
 // Sharing a whole screen, a recording needs the program to watch; sharing one window, it watches that.
 const pickProgram = computed(() => active.value?.kind === "desktop" && !active.value.window);
@@ -533,18 +455,27 @@ async function open() {
     const body = kind.value === "browser"
       ? { kind: "browser", url: url.value.trim() || undefined, ...(copying.value && machine.value && !forMembers.value ? { copyFrom: copying.value } : { profile: profile.value.startsWith("copy:") ? undefined : profile.value || undefined, ...(isNew.value && keepDays.value ? { keepDays: Number(keepDays.value) } : {}) }), closeRunning: closeRunning.value, ...(machine.value && !forMembers.value ? { visible: visible.value } : {}), ...(machine.value && forMembers.value ? { forMembers: true } : {}) }
       : { kind: "desktop", ...(area.value.startsWith("m:") ? { monitor: Number(area.value.slice(2)) } : shared ? { window: shared.window, title: shared.title } : {}) };
-    const s = await post<Session>("/api/remote/sessions", body);
+    adopt(await post<Session>("/api/remote/sessions", body));
     created.value = created.value.filter((p) => p !== profile.value);
-    // Joined a session already open on this profile: show that one.
-    sessions.value = sessions.value.some((x) => x.id === s.id) ? sessions.value.map((x) => (x.id === s.id ? { ...x, ...s } : x)) : [...sessions.value, s];
-    active.value = s;
-    address.value = s.browser?.url ?? "";
-    if (s.kind === "desktop") void loadScreens(true);
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
     busy.value = "";
   }
+}
+/** A session just opened (or one already open on that profile or device, which the server hands back): show it. */
+function adopt(s: Session) {
+  sessions.value = sessions.value.some((x) => x.id === s.id) ? sessions.value.map((x) => (x.id === s.id ? { ...x, ...s } : x)) : [...sessions.value, s];
+  active.value = s;
+  address.value = s.browser?.url ?? "";
+  if (s.kind === "desktop") void loadScreens(true);
+}
+/** 已打开 on a device in the picker: that session, from the list (looked up again if the list is behind). */
+async function showById(id: string) {
+  if (!sessions.value.some((x) => x.id === id)) await refresh();
+  const s = sessions.value.find((x) => x.id === id);
+  if (s) await show(s);
+  else toast("这个会话已经不在了，刷新设备列表再试", "error");
 }
 async function go() {
   const s = active.value;
@@ -648,9 +579,9 @@ const counts = (r: Recording) => {
       <p class="muted">{{ lost ? `${lost}。` : ended ? "这个远程会话不在了：可能已经关掉，或者 30 分钟没人看自动关了。" : "画面已经关掉。" }}到远程页可以重新打开。</p>
       <router-link to="/remote" class="btn">去远程页</router-link>
     </div>
-    <div v-else-if="!available" class="empty">
+    <div v-else-if="!available && !(machine && deviceTool?.available)" class="empty">
       <h1>远程操作</h1>
-      <p class="muted">这台机器还没有装 ai-auto-desktop（aad）。到 设置 → 设备 → 桌面与浏览器控制 里安装后，这里可以打开本机的浏览器页面或桌面，远程操作并录制成技能。</p>
+      <p class="muted">这台机器还没有装 ai-auto-desktop（aad）。到 设置 → 设备 → 桌面与浏览器控制 里安装后，这里可以打开本机的浏览器页面或桌面，远程操作并录制成技能。<template v-if="machine">要看和操作连在这台机器上的 Android 手机，装 ai-auto-android（aactl）。</template></p>
       <router-link to="/settings" class="btn">去设置</router-link>
     </div>
     <template v-else>
@@ -665,13 +596,14 @@ const counts = (r: Recording) => {
               role="tab"
               tabindex="0"
               :aria-selected="active?.id === s.id"
-              :title="s.browser?.url || s.title"
+              :title="s.device ? `${s.title}\n${deviceLine(s.device, tick || Date.now())}` : s.browser?.url || s.title"
               @click="show(s)"
               @keydown.enter.self="show(s)"
               @auxclick.middle="s.lentOut ? takeBack(s) : close(s)"
             >
-              <Icon :name="s.kind === 'browser' ? 'globe' : 'monitor'" :size="14" />
-              <span class="ellipsis">{{ s.title }}</span>
+              <Icon :name="kindIcon(s.kind)" :size="14" />
+              <span class="ellipsis">{{ s.device ? deviceName(s.device) : s.title }}</span>
+              <span v-if="s.device?.provider && s.device.expiresAt" class="stab-tag">{{ expiresIn(s.device.expiresAt, tick || Date.now()) }}</span>
               <span v-if="s.runId" class="stab-tag" title="助手在一次运行里打开的">助手</span>
               <span v-if="!s.mine && s.ownerName" class="stab-tag">{{ s.ownerName }}的</span>
               <span v-if="s.guarded && machine && s.mine !== false" class="stab-tag" title="访问不了这台机器上的地址，可以交给成员操作">给成员用</span>
@@ -688,42 +620,12 @@ const counts = (r: Recording) => {
           </div>
           <span v-else class="spacer" />
           <div v-if="canControl" class="tools">
-            <span class="muted small nowrap">aad {{ version }}</span>
-            <button class="btn sm" :class="showSettings ? 'primary' : 'ghost'" :aria-expanded="showSettings" @click="toggleSettings"><Icon name="settings" :size="14" />画面设置</button>
+            <span class="muted small nowrap ver">{{ [available && `aad ${version}`, machine && deviceTool?.available && `aactl ${deviceTool.version}`].filter(Boolean).join(" · ") }}</span>
+            <button class="btn sm" :class="showSettings ? 'primary' : 'ghost'" :aria-expanded="showSettings" @click="(showSettings = !showSettings), (settingsUsed = true)"><Icon name="settings" :size="14" />画面设置</button>
           </div>
         </div>
 
-        <div v-if="showSettings && !soloId && canControl" class="settings card pad">
-          <Skeleton v-if="!settings" :rows="3" />
-          <template v-else>
-            <div class="grid">
-              <label class="field"><span>格式</span><UiSelect v-model="settings.format" :options="formatOptions" aria-label="画面格式" /></label>
-              <div class="field"><span>画质</span><UiSegmented v-model="settings.quality" :options="qualityOptions" size="sm" aria-label="画质" /></div>
-              <label class="field"><span>最高帧率</span><UiSelect v-model="settings.fps" :options="fpsOptions" aria-label="最高帧率" /></label>
-              <label class="field"><span>最大宽度</span><UiSelect v-model="settings.maxWidth" :options="widthOptions" aria-label="最大宽度" /></label>
-              <label class="field"><span>新开浏览器用</span><UiSelect v-model="settings.browser" :options="browserOptions" aria-label="浏览器" /></label>
-            </div>
-            <div class="checks">
-              <UiCheckbox v-model="settings.cursor" size="sm">桌面画面上显示远程的鼠标指针</UiCheckbox>
-              <UiCheckbox v-if="richClipboard" v-model="settings.clipboard" size="sm">剪贴板互通（文字、富文本、图片和文件）</UiCheckbox>
-              <UiCheckbox v-else v-model="settings.clipboard" size="sm">在画面里复制的文字带回这边的剪贴板</UiCheckbox>
-            </div>
-            <div v-if="richClipboard && settings.clipboard" class="field clip">
-              <span>粘贴或带回的文件一次最多</span>
-              <UiSelect v-model="settings.clipboardMaxMb" :options="fileLimitOptions" aria-label="传文件上限" width="180px" />
-              <span class="hint">这边 Ctrl+V 粘贴的文件传到远程再粘贴；远程复制的文件在画面角上给下载。用 http + IP 打开时，带回的图片也只能下载（浏览器只让 https 或本机地址的网页写图片进剪贴板）。</span>
-            </div>
-            <p v-else-if="!richClipboard && settings.clipboard" class="muted small">aad 0.0.9 起，图片、富文本和文件也能两个方向复制粘贴：到 设置 → 设备 的“桌面与浏览器控制”点“更新到最新”。</p>
-            <div class="row foot">
-              <span class="muted small grow">
-                <template v-if="probing">正在检测这台机器能用的视频编码（可能要半分钟）…</template>
-                <template v-else-if="video"><span :title="videoNote.title">能用的视频编码：{{ videoNote.text }}</span> · <a href="#" class="nowrap" @click.prevent="probe">重新检测</a></template>
-              </span>
-              <button class="btn ghost sm" @click="showSettings = false">收起</button>
-              <button class="btn primary sm" :disabled="!settingsChanged || busy === 'settings'" @click="saveSettings">{{ busy === "settings" ? "正在应用…" : active ? "保存并应用到当前画面" : "保存" }}</button>
-            </div>
-          </template>
-        </div>
+        <RemoteViewerSettings v-if="settingsUsed && !soloId && canControl" v-show="showSettings" :active="active" :version="version" @close="showSettings = false" @applied="(n) => active && (active = { ...active, ...n })" />
 
         <div v-if="!active && !canControl" class="handed-empty card pad" role="status">
           <h2>{{ lost || "现在没有交给你的远程会话" }}</h2>
@@ -732,8 +634,13 @@ const counts = (r: Recording) => {
         <div v-else-if="!active" class="opener card pad stack">
           <p v-if="lost" class="lost small" role="status">{{ lost }}</p>
           <h2>打开远程画面</h2>
-          <UiSegmented v-if="machine" v-model="kind" :options="[{ value: 'browser', label: '浏览器' }, { value: 'desktop', label: '桌面' }]" aria-label="打开什么" @change="kind === 'desktop' && loadScreens(true)" />
-          <template v-if="kind === 'browser'">
+          <UiSegmented v-if="machine" v-model="kind" :options="[{ value: 'browser', label: '浏览器' }, { value: 'desktop', label: '桌面' }, ...(deviceTool ? [{ value: 'device' as const, label: '设备' }] : [])]" aria-label="打开什么" @change="kind === 'desktop' && available && loadScreens(true)" />
+          <RemoteDevices v-if="kind === 'device'" :tool="deviceTool" @opened="(s) => adopt(s as Session)" @show="showById" />
+          <div v-else-if="!available" class="stack">
+            <p class="muted">这台机器还没有装 ai-auto-desktop（aad），打不开浏览器和桌面。到 设置 → 设备 → 桌面与浏览器控制 里安装。</p>
+            <router-link to="/settings?card=desktop" class="btn sm manage">去设置</router-link>
+          </div>
+          <template v-else-if="kind === 'browser'">
             <label class="field"><span>网址</span><input v-model="url" class="input" placeholder="https://…（可以先空着，打开后再在上面输入）" @keydown.enter.prevent="open" /></label>
             <div class="field">
               <span>浏览器资料</span>
@@ -760,13 +667,15 @@ const counts = (r: Recording) => {
               <span v-else class="hint">后台服务没有连接到桌面，浏览器仍可在远程画面里使用。要在电脑上也显示窗口，请从那台电脑的桌面终端重启 omem 服务。</span>
             </div>
           </template>
-          <div v-else class="field">
+          <div v-else-if="kind === 'desktop'" class="field">
             <span>共享哪部分</span>
             <UiSelect v-model="area" :options="areaOptions" aria-label="共享哪部分" :search-at="8" />
             <span class="hint">共享一个窗口时，录制就录这个窗口里的操作；共享整个屏幕时，开始录制前再选录哪个程序。</span>
           </div>
-          <div class="row"><button class="btn primary" :disabled="busy === 'open'" @click="open"><Icon name="play" :size="15" />{{ busy === "open" ? "正在打开…" : "打开" }}</button></div>
-          <p class="muted small">画面在这台机器（omem 所在的电脑）上，你的鼠标键盘会转发过去。30 分钟没人看会自动关闭。</p>
+          <template v-if="kind !== 'device' && available">
+            <div class="row"><button class="btn primary" :disabled="busy === 'open'" @click="open"><Icon name="play" :size="15" />{{ busy === "open" ? "正在打开…" : "打开" }}</button></div>
+            <p class="muted small">画面在这台机器（omem 所在的电脑）上，你的鼠标键盘会转发过去。30 分钟没人看会自动关闭。</p>
+          </template>
         </div>
 
         <div v-else ref="frameBox" class="frame" :class="{ full: fullscreen }">
@@ -777,8 +686,12 @@ const counts = (r: Recording) => {
               <input v-model="address" class="input grow" placeholder="输入网址，回车前往" aria-label="网址" />
               <button class="btn sm" :disabled="busy === 'go'">{{ busy === "go" ? "前往中…" : "前往" }}</button>
             </template>
+            <template v-else-if="active.device">
+              <Icon name="phone" :size="15" />
+              <span class="grow ellipsis small" :title="deviceLine(active.device, tick || Date.now())"><strong>{{ deviceName(active.device) }}</strong><template v-if="active.device.model"> · {{ active.device.serial }}</template><template v-if="active.device.provider && active.device.expiresAt"> · {{ expiresIn(active.device.expiresAt, tick || Date.now()) }}</template></span>
+            </template>
             <span v-else class="muted small grow ellipsis" :title="active.browser?.url ?? undefined">{{ active.browser?.url || active.title }}</span>
-            <button v-if="active.grants && active.kind === 'browser' && !fullscreen" type="button" class="btn ghost sm" :aria-label="`把 ${active.title} 交给成员`" title="把这个浏览器会话交给成员看或操作" @click="grantsFor = active.id"><Icon name="user" :size="14" />交给成员<span v-if="active.grants.length" class="badge n">{{ active.grants.length }}</span></button>
+            <button v-if="active.grants && active.kind !== 'desktop' && !fullscreen" type="button" class="btn ghost sm" :aria-label="`把 ${active.title} 交给成员`" :title="`把这个${active.kind === 'device' ? '设备' : '浏览器'}会话交给成员看或操作`" @click="grantsFor = active.id"><Icon name="user" :size="14" />交给成员<span v-if="active.grants.length" class="badge n">{{ active.grants.length }}</span></button>
             <span v-if="active.recording && (soloId || fullscreen)" class="rec small nowrap"><span class="dot" />录制中 {{ elapsed }}</span>
             <button type="button" class="btn ghost sm icon" aria-label="刷新画面" :title="active.kind === 'browser' ? '重新连接画面（页面本身不刷新）' : '重新连接画面'" @click="reconnect(true)"><Icon name="refresh" :size="14" /></button>
             <button v-if="!soloId && !fullscreen" type="button" class="btn ghost sm icon" aria-label="单独打开" title="在新标签页里单独打开这个画面，占满整个网页" @click="openAlone"><Icon name="external" :size="14" /></button>
@@ -802,7 +715,7 @@ const counts = (r: Recording) => {
               <button class="btn ghost sm" @click="reconnect(true)"><Icon name="refresh" :size="13" />现在刷新</button>
             </div>
           </div>
-          <div v-if="!soloId && !fullscreen && machine && active.mine !== false" class="controls row">
+          <div v-if="!soloId && !fullscreen && machine && active.mine !== false && active.kind !== 'device'" class="controls row">
             <template v-if="!active.recording">
               <input v-model="goal" class="input grow" placeholder="这次要教的事（一句话；也可以先在右边和助手说）" aria-label="这次要教的事" />
               <UiSelect
@@ -827,7 +740,7 @@ const counts = (r: Recording) => {
         </div>
       </section>
 
-      <aside v-if="!soloId && machine" class="side">
+      <aside v-if="!soloId && machine && available" class="side">
         <div class="side-head row"><strong>助手</strong><span class="spacer" /><button v-if="conversationId" class="btn ghost sm" @click="setConversation(null)">新对话</button></div>
         <RemoteChat ref="chat" class="chat" :conversation-id="conversationId" @update:conversation-id="setConversation" />
         <div class="recs">
@@ -969,30 +882,12 @@ const counts = (r: Recording) => {
   font-family: var(--serif);
   font-size: 22px;
 }
-.settings {
-  display: grid;
-  gap: 12px;
-}
-.settings .grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px 14px;
-}
-.settings .checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-}
-.settings .foot {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-/* On a narrow screen the note takes its own line above the buttons. */
-.settings .foot > .grow {
-  flex: 1 1 240px;
-}
 .nowrap {
   white-space: nowrap;
+}
+/* A phone's width: the tabs need the room more than the versions. */
+@media (max-width: 600px) {
+  .tools .ver { display: none; }
 }
 /* The open session: address bar, picture and recording controls in one box under its tab. */
 .frame {
@@ -1023,6 +918,10 @@ const counts = (r: Recording) => {
   padding: 8px 10px;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
+}
+.address strong {
+  color: var(--ink);
+  font-weight: 550;
 }
 .viewer {
   position: relative;
