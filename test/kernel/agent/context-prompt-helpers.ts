@@ -7,7 +7,7 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { testApp } from "../../helpers.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createUser, updateUser, addMember } from "../../../src/core/users.ts";
-import { run } from "../../../src/core/db.ts";
+import { all, run } from "../../../src/core/db.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { writePage } from "../../../src/context/wiki/pages/storage.ts";
@@ -23,6 +23,7 @@ import type { RunContext } from "../../../src/kernel/agent/run/runs.ts";
 import type { AgentRequest, AgentResult } from "../../../src/kernel/agent/types.ts";
 import type { AcpHandle, AcpOpenOptions } from "../../../src/kernel/agent/acp/types.ts";
 import type { App } from "../../../src/core/app.ts";
+import type { FastifyInstance } from "fastify";
 
 export const FIXED_NOW = "2026-12-01T02:00:00.000Z";
 export const branches = [
@@ -156,8 +157,13 @@ export async function generatePrompt(branch: Branch, real = false) {
   await stubAgentBoundary();
   const home = mkdtempSync(join(tmpdir(), "omem-prompt-baseline-"));
   const app = testApp(home);
+  let server: FastifyInstance | undefined;
   try {
     const item = await seedDemo(app, branch);
+    if (real) {
+      const { startServer } = await import("../../../src/app/http/server.ts");
+      server = await startServer(app, { port: 0, quiet: true });
+    }
     if (["board", "shadow", "replay", "guest-role"].includes(branch) || branch.startsWith("task-")) {
       await runRole(app, { role: branch === "guest-role" ? "guest" : "assistant", userId: "owner", spaceId: "project-a", runId: null, profileId: "baseline", task: "核对项目 A 的配送验收。",
         ...(branch === "board" ? { boardAccess: "read" as const } : {}),
@@ -197,9 +203,11 @@ export async function generatePrompt(branch: Branch, real = false) {
     }
     const receipts = boundary.receipts.map(r => ({ ...r, system: portableText(r.system, home), message: portableText(r.message, home) }));
     const received = real ? readFileSync(join(home, "received.jsonl"), "utf8").trimEnd().split("\n").map(line => portableText(JSON.parse(line) as string, home)) : [];
-    return { receipts, received };
+    const writes = real ? all<{ data: string }>(app.db, "select data from run_events where type='tool-write' order by seq limit 20").map(r => JSON.parse(r.data) as { name: string }) : [];
+    return { receipts, received, writes };
   } finally {
     releaseAll();
+    await server?.close();
     closeReadProcess(app);
     setEmbedderForTests(null);
     app.db.close();
