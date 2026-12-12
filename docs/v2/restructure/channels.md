@@ -860,10 +860,10 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：C1。
 
 **F2 飞书实例接上提问、展示和通知**（约 300 行，第二波后段）
-- **目标**：飞书主机器人的实例 `lark` 提供 `asks`、`view`、`notice`，删掉同功能的独立登记，让宿主走通用流程时飞书仍画今天的卡。`registerLarkAsks` 改成 `larkAskParts(app, ownerOpenId)`，返回 `{ asks, view }`（就是今天传给 `addAskSink`、`addViewSink` 的两段，`targetFor`、`deliveryPlan` 延后、`command-gate` 特判原样保留），不再自己登记；`notice` 包今天的 `larkNotificationOutlet(app).push`；`bot/lark-bot.ts` 的 `setupLarkBot`（约 146–161 行）删掉 `registerLarkAsks(…)` 和 `addNotificationSink(n => outlet.push(n))` 两处，`setPushChannel` 和每 5 分钟的 `outlet.sendDeferred()` 留着。`lark:<bot>` 实例不提供这三项（2.2 节）。登记顺序不变：仍在 `startLarkBot` 的同一位置，所以和别的渠道的先后和今天一样。
-- **只动**：`adapters/channels/lark/channel/instance.ts`、`cards/lark-asks.ts`（只改 `registerLarkAsks` 这一个函数）、`bot/lark-bot.ts`（只删两处登记、把三项交给实例）、新建 `test/adapters/channels/lark/lark-instance-asks.test.ts`。
-- **不动**：`bot/notifications.ts`（B12 再改）、`asks.ts`、`notify.ts`、`lark-send.ts`、业务层。
-- **验收**：`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`、`lark-cards.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts`、`test/kernel/asks/ui-blocks.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`、`notify-later.test.ts`、`test/context/items/item-notice.test.ts`、`test/loops/supervise/supervisor-notice.test.ts`、`test/adapters/channels/lark/lark-bots.test.ts` 不改就过。新测试用假客户端走真实的 `setupLarkBot`（写法照 `test/loops/chat/front-desk.test.ts`）：普通提问发出带按钮的卡；带 `fields` 的提问发出表单卡；修订后卡被改、回答或失效后卡被关；`show` 的展示块发成卡；一条通知发出卡，再发一条 `replaces` 它的通知时改原卡、不发新卡；调 F1 留下的撤销函数（M2 之后由模块停止时调）后，再建提问、再展示、再通知，假客户端收不到任何请求，三项处理者都已撤销。
+- **目标**：飞书主机器人的实例 `lark` 提供 `asks`、`view`、`notice`，删掉同功能的独立登记，让宿主走通用流程时飞书仍画今天的卡。`lark-asks.ts` 新加 `larkAskParts(app, ownerOpenId)`：设置模块内的 `registered`（`releaseDeferredAsks` 补发延后的卡要用它），返回 `{ asks, view }`，就是今天传给 `addAskSink`、`addViewSink` 的两段，`targetFor`、`deliveryPlan` 延后、`command-gate` 特判原样保留。`registerLarkAsks(app, ownerOpenId)` 保留，签名不变，改成只给测试用的包装：调 `larkAskParts`，再把两段登记到 `addAskSink`、`addViewSink`。今天有 9 个测试文件直接引入它、靠它登记 sink 和设置 `registered`，这样不用改。生产路径 `setupLarkBot` 只调 `larkAskParts`，交给实例；`notice` 包今天的 `larkNotificationOutlet(app).push`；`bot/lark-bot.ts` 的 `setupLarkBot`（约 146–161 行）删掉 `registerLarkAsks(…)` 和 `addNotificationSink(n => outlet.push(n))` 两处，`setPushChannel` 和每 5 分钟的 `outlet.sendDeferred()` 留着。`lark:<bot>` 实例不提供这三项（2.2 节）。登记顺序不变：仍在 `startLarkBot` 的同一位置，所以和别的渠道的先后和今天一样。
+- **只动**：`adapters/channels/lark/channel/instance.ts`、`cards/lark-asks.ts`（只加 `larkAskParts`、把 `registerLarkAsks` 改成调它的包装）、`bot/lark-bot.ts`（只删两处登记、把三项交给实例）、新建 `test/adapters/channels/lark/lark-instance-asks.test.ts`。
+- **不动**：`bot/notifications.ts`（B12 再改）、`asks.ts`、`notify.ts`、`lark-send.ts`、业务层、所有引入 `registerLarkAsks` 的测试。
+- **验收**：`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`、`lark-cards.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts`、`test/kernel/asks/ui-blocks.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`、`notify-later.test.ts`、`test/context/items/item-notice.test.ts`、`test/loops/supervise/supervisor-notice.test.ts`、`test/adapters/channels/lark/lark-bots.test.ts` 不改就过；直接引入 `registerLarkAsks` 的 `test/adapters/channels/lark/cards/lark-credential-confirm.test.ts`、`test/kernel/agent/commands/command-gate-card.test.ts`、`test/loops/rules/rule-confirmation.test.ts`、`rule-run-as-lark.test.ts`、`test/loops/improve/behavior-changes.test.ts`、`test/loops/supervise/today.test.ts`、`test/loops/uidesign/uidesign-briefs.test.ts`（连同上面的 `lark-asks-delivery`、`lark-cards` 共 9 个）也不改就过。新测试用假客户端走真实的 `setupLarkBot`（写法照 `test/loops/chat/front-desk.test.ts`）：夜间延后的提问到点后由 `releaseDeferredAsks` 补发（证明生产路径也设置了 `registered`）；普通提问发出带按钮的卡；带 `fields` 的提问发出表单卡；修订后卡被改、回答或失效后卡被关；`show` 的展示块发成卡；一条通知发出卡，再发一条 `replaces` 它的通知时改原卡、不发新卡；调 F1 留下的撤销函数（M2 之后由模块停止时调）后，再建提问、再展示、再通知，假客户端收不到任何请求，三项处理者都已撤销。
 - **依赖**：F1、K1（两者都改 `instance.ts` 或 `lark-asks.ts`，F2 等它们合进再开）。
 
 #### 第三波（业务层，按引入方模块分批）
@@ -956,7 +956,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `bot/lark-bot.ts` | — | F1；后段 F2 | — | — |
 | `bot/lark-bots.ts` | — | F1 | — | — |
 | `channel/instance.ts` | — | F1；后段 F2 | — | — |
-| `cards/lark-asks.ts` | — | K1；后段 F2（只改 `registerLarkAsks`） | — | — |
+| `cards/lark-asks.ts` | — | K1；后段 F2（加 `larkAskParts`，`registerLarkAsks` 改成包装） | — | — |
 | `messages/lark-send.ts` | — | — | — | — |
 | `lark-personal.ts`、`docs/lark-doc-events.ts`、`meetings/join.ts` | — | E1 | — | — |
 | `messages/lark-watch.ts` | — | — | B6 | — |
