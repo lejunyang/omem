@@ -7,3 +7,7 @@ import "./canvas.ts";
 import "../fix-runs.ts";
 // The implementations behind the manifest's synchronous hooks (module/bound.ts).
 import "../module/bind.ts";
+import { registerProposalKind } from "../../../kernel/proposals/registry.ts";
+import { uiDesignSpecProposalKind } from "../module/proposal-provider.ts";
+
+registerProposalKind("uidesign", uiDesignSpecProposalKind);
