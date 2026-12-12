@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { actOnEvolution, evolutionDetail, listEvolution, readChange, reviseTopic } from "../../../src/loops/improve/evolution.ts";
-import { createProposal } from "../../../src/kernel/proposals/proposals.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
 import { findSkill, saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
 import { renderMessages } from "../../../src/kernel/agent/session/sessions.ts";

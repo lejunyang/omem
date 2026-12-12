@@ -6,7 +6,8 @@ import { testMcpServer } from "../../kernel/agent/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { profileDetail, canReadProfileDetails } from "../../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews, userProbe } from "../../loops/improve/probe.ts";
-import { applyProposal, attachSkills, profileExists, rejectProposal } from "../../kernel/proposals/proposals.ts";
+import { applyProposal, attachSkills, rejectProposal } from "../../context/profiles/proposals/apply.ts";
+import { profileExists } from "../../context/profiles/proposals/store.ts";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -143,7 +144,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     return (await import("../../loops/improve/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action), who(req));
   });
   // A person's skill offered to the team may be adopted with another name, text or place, and declined with a word for them.
-  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, who(req), (await import("../../kernel/proposals/proposals.ts")).shareChange.parse(req.body ?? {})));
+  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, who(req), (await import("../../context/profiles/proposals/store.ts")).shareChange.parse(req.body ?? {})));
   server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, who(req), z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
   server.post("/api/my/skills/:name/share", async (req) => {
     const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
