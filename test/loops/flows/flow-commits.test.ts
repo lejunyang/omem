@@ -229,6 +229,11 @@ describe("没人认领的提交", () => {
     const next = await t.processing(60), previous = t.cursor().commit_id;
     const spy = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("模型暂不可用"));
     const invoke = (r: Run) => __testHandlers.get("commit-claim")!({ app: t.app, run: r, signal: new AbortController().signal, event: () => {}, output: () => {} });
+    run(t.app.db, "update runs set scope=? where id=?", JSON.stringify(["demo"]), next.id);
+    await expect(invoke(next)).rejects.toMatchObject({ status: 403 });
+    expect(spy).not.toHaveBeenCalled();
+    expect(t.cursor().commit_id).toBe(previous);
+    run(t.app.db, "update runs set scope=null where id=?", next.id);
     await expect(invoke(next)).rejects.toThrow("模型暂不可用");
     expect(spy).toHaveBeenCalledWith(t.app, expect.objectContaining({ role: "commit-claim", runId: next.id, userId: "owner" }));
     run(t.app.db, "update runs set status='failed' where id=?", next.id);

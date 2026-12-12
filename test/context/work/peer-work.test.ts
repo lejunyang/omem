@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { runPeerCommand } from "../../../src/kernel/peers/peer-exec.ts";
-import { createApiToken, pairedTokens } from "../../../src/core/users.ts";
-import { reverseWorkBody } from "../../../src/context/work/peer-work.ts";
+import { createApiToken, createUser, pairedTokens, revokePairedToken } from "../../../src/core/users.ts";
+import { run } from "../../../src/core/db.ts";
+import { reverseWorkBody, runIncomingWork } from "../../../src/context/work/peer-work.ts";
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 
 it("配对令牌决定来源、作用域和接活策略，重发只建一条运行", async () => {
@@ -23,6 +24,31 @@ it("配对令牌决定来源、作用域和接活策略，重发只建一条运�
     await expect(runPeerCommand(app,"work-status",{key:req.key},{user:"owner",token:createApiToken(app,"owner","peer:other")})).rejects.toThrow("没有这次派单");
     await runPeerCommand(app,"work-cancel",{key:req.key},caller);
     expect(getRun(app,first.runId).status).toBe("cancelled");
+  } finally { app.db.close(); }
+});
+
+it("旧派单换了账号后不能查、重发或取消，撤销配对后不再开跑", async () => {
+  const app = testApp();
+  try {
+    const caller = { token: createApiToken(app, "owner", "peer:desk"), user: "owner" };
+    const pair = pairedTokens(app)[0].id;
+    app.config.node.acceptWorkFrom = { [pair]: "read" };
+    createUser(app, { id: "member", name: "小林" });
+    const req = { key: "retry", from: "desk", space: "personal", goal: "读说明", accept: "给出行号", deadline: new Date(Date.now()+60000).toISOString() };
+    const accept = () => runPeerCommand(app, "work-accept", req, caller);
+    const { runId } = await accept() as { runId: string };
+    const job = getRun(app, runId);
+    const invoke = () => runIncomingWork({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+    run(app.db, "update runs set user_id='member' where id=?", runId);
+    await expect(accept()).rejects.toMatchObject({ status: 403 });
+    for (const command of ["work-status", "work-cancel"]) {
+      await expect(runPeerCommand(app, command, { key: req.key }, caller)).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(invoke()).rejects.toMatchObject({ status: 403 });
+    expect(getRun(app, runId).status).toBe("queued");
+    run(app.db, "update runs set user_id='owner' where id=?", runId);
+    expect(revokePairedToken(app, pair)).toBe(true);
+    await expect(invoke()).rejects.toThrow("设备配对已变化");
   } finally { app.db.close(); }
 });
 
