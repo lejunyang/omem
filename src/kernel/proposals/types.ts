@@ -39,6 +39,7 @@ export type ProposalDetail = {
   diff: ProposalDiff;
   actions: ("adopt" | "reject" | "withdraw" | "undo")[];
   originView: unknown;
+  review?: { askId: string; version: string };
 };
 
 export type ProposalKind = {
