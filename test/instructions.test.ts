@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import { helpText, TOOL_GROUPS } from "../src/agents/tool-help.ts";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -115,7 +116,7 @@ describe("what the instructions carry", () => {
   });
 
   it("can open every procedure named by a role in the advertised help group", () => {
-    const roles = ["_common", ...roleNames].map(name => readFileSync(resolve("roles", name + ".md"), "utf8"));
+    const roles = ["_common", ...roleNames].map(name => readFileSync(roleFile(name), "utf8"));
     const pointers = roles.flatMap(text => [...text.matchAll(/omem_help\("([^"]+)"\)` 的「([^」]+)」/g)]);
     expect(pointers.length).toBe(roles.reduce((n, text) => n + (text.match(/omem_help\("/g)?.length ?? 0), 0));
     expect(pointers.length).toBeGreaterThan(0);

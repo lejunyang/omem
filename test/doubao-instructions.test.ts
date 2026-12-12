@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { roleFile } from "../src/kernel/agent/role-catalog.ts";
 import { expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
@@ -29,7 +30,7 @@ it("sends space material and drops unreachable directories from the first OpenAP
     expect(message).toContain("总结给出的材料");
     for (const label of ["## 可用技能", "## 这个空间和仓库的技能", "## 已有的 Agent 档案", "## 任务选型", "常用的 omem 工具直接列出", "- 工作目录"]) expect(message).not.toContain(label);
     for (const file of ["_common", "assistant"]) {
-      for (const [, heading] of readFileSync(`roles/${file}.md`, "utf8").matchAll(/^(## .+)\r?\n<!-- tools:/gm)) {
+      for (const [, heading] of readFileSync(roleFile(file), "utf8").matchAll(/^(## .+)\r?\n<!-- tools:/gm)) {
         expect(message).not.toContain(heading);
       }
     }

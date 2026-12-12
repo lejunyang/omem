@@ -114,7 +114,7 @@ src/auth        多用户登录 (飞书/连接器/鉴权插件)、全局与空�
 src/loops/insights  数据页：业务观测指标与多图报表、omem 自身运行统计与明细下钻抽屉、回答效果回扫
 src/loops/learn  FSRS 间隔重复记忆卡与学习目标
 src/loops/mocks  浏览器 Mock 集、站点归属与变更提议
-roles/          30+ 内置角色的工作说明 Markdown（共同约定在 _common.md）
+src/**/roles/   各模块的角色说明（共同约定在 src/kernel/agent/roles/_common.md）
 skills/         omem 工具分组说明 (skills/omem/) 与首次启动播种的内置技能库 (skills/library/)
 plugins/        内置插件（english 英语练习与口语陪练、connect 500+ 平台连接器及 Figma、GitHub、Google 三个平台包）
 packages/       @omem-ai/cli 轻量远程命令行客户端、@omem-ai/plugin-sdk 插件开发 SDK

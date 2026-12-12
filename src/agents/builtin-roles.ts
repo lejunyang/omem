@@ -1,8 +1,8 @@
-import { declaredRole, moduleRoleFile } from "../kernel/agent/role-catalog.ts";
+import { declaredRole, moduleRoleFile, roleFile } from "../kernel/agent/role-catalog.ts";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { z } from "zod";
@@ -13,7 +13,7 @@ import { expandTools, ROLE_TOOLS, TOOL_GROUPS, unknownGroups } from "./tool-help
 import { HttpError } from "../core/util.ts";
 
 /**
- * Built-in roles (roles/*.md in the package) as profiles the owner can tune.
+ * Built-in roles from module directories as profiles the owner can tune.
  *
  * The package copy is the source version. Customizing copies it to
  * `library/_roles/<name>.md` (Git history like every profile) and keeps the
@@ -39,11 +39,9 @@ export const roleMetaSchema = z.object({
   skills: z.array(z.string()).default([]),
 });
 
-/** roles/ sits at the package root both in source (src/agents) and build (dist/src/agents). */
+/** Directory of the shared guide. Individual role files are located by the catalog. */
 export function rolesDir() {
-  const here = dirname(fileURLToPath(import.meta.url));
-  for (const candidate of [resolve(here, "../../roles"), resolve(here, "../../../roles")]) if (existsSync(join(candidate, "_common.md"))) return candidate;
-  throw new Error("找不到 roles 目录");
+  return dirname(fileURLToPath(roleFile("_common")));
 }
 
 const dir = (app: App) => join(app.libraryDir, "_roles");
@@ -60,7 +58,7 @@ function check(name: string) {
 }
 
 export function roleSourceText(name: string) {
-  return readFileSync(moduleRoleFile(name) ?? join(rolesDir(), `${check(name)}.md`), "utf8").replace(/\r\n/g, "\n");
+  return readFileSync(roleFile(check(name)), "utf8").replace(/\r\n/g, "\n");
 }
 
 /** Only roles explicitly declared as standalone workers may be dispatched through run_agent. */
@@ -147,8 +145,7 @@ export function roleState(app: App, name: string): RoleState {
 }
 
 export function listRoleStates(app: App) {
-  const files = new Set(readdirSync(rolesDir()).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3)));
-  return roleNames.filter((n) => files.has(n) || moduleRoleFile(n)).map((n) => roleState(app, n));
+  return roleNames.filter((n) => moduleRoleFile(n) || existsSync(roleFile(n))).map((n) => roleState(app, n));
 }
 
 /** Parse and check a role file; the tools must exist and the body must not be empty. */
