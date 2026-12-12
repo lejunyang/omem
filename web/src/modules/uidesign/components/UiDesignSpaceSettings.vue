@@ -4,9 +4,9 @@ import { get } from "../../../api";
 import { moduleOn } from "../../../lib/caps";
 import { globLines, linesGlob, previewNames, setUd, type SpecEntry, type SpecScopeSetting, type UdSettings } from "../lib/uidesign";
 import { state } from "../../../store";
-import HelpText from "../../../components/HelpText.vue";
-import Icon from "../../../components/Icon.vue";
-import UiSelect from "../../../components/UiSelect.vue";
+import HelpText from "../../../ui/HelpText.vue";
+import Icon from "../../../ui/Icon.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
  * A space's interface-design settings (docs/v2/ui-design.md §4, §6): which design spec it uses

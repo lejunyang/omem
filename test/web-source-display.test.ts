@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { citeRef, firstOverlap, linesLabel, recordBody, rowCells, sourceDisplay, tableRows } from "../web/src/lib/source-display.ts";
+import { citeRef, firstOverlap, linesLabel, recordBody, rowCells, sourceDisplay, tableRows } from "../web/src/modules/sources/lib/source-display.ts";
 
 describe("a parser's display of a source (web/src/lib/source-display.ts)", () => {
   it("only reads a display that a parser wrote and the page knows", () => {

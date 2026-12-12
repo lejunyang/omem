@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { anyVisible, cardAccess, keyAccess, saveRefusal, sectionOfKey, type SettingsSections } from "../web/src/lib/settings-access.ts";
+import { anyVisible, cardAccess, keyAccess, saveRefusal, sectionOfKey, type SettingsSections } from "../web/src/modules/settings/lib/settings-access.ts";
 import { followMe, setSettingsSections, settingsAnywhere, settingsArea, settingsCard, settingsKey, type Me } from "../web/src/lib/caps.ts";
-import { kindAllowed, outletMeta, outletSettings, withOutlet, type Outlet } from "../web/src/lib/outlets.ts";
-import { egressSettings, inspectDomain, runSummary } from "../web/src/lib/egress.ts";
-import { probeState } from "../web/src/lib/cloud-tools.ts";
-import { routineText } from "../web/src/lib/routine.ts";
-import { choiceOf, choiceOptions, choicePatch, earlier, overrideSummary, selfHint, usesText, type AccountUse } from "../web/src/lib/member-assist.ts";
+import { kindAllowed, outletMeta, outletSettings, withOutlet, type Outlet } from "../web/src/modules/asks/lib/outlets.ts";
+import { egressSettings, inspectDomain, runSummary } from "../web/src/modules/agent/lib/security/egress.ts";
+import { probeState } from "../web/src/modules/agent/lib/security/cloud-tools.ts";
+import { routineText } from "../web/src/modules/work/lib/routine.ts";
+import { choiceOf, choiceOptions, choicePatch, earlier, overrideSummary, selfHint, usesText, type AccountUse } from "../web/src/modules/members/lib/member-assist.ts";
 
 const sections: SettingsSections = {
   keys: { notify: "assistant", mentions: "assistant", agents: "ai", "agents.progress": "assistant", "agents.accounts": "members", auth: "members", lark: "channels", "lark.guests": "assistant" },

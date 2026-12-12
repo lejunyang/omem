@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setTimeZone } from "../web/src/lib/time.ts";
-import { byMonth, byWeek, changeTone, dayKeyLabel, dayLabel, endedLine, flatChildren, otherRefs, readableIds, refsMarkdown, shortDay, stageTone, waitsForOwner, weekColumns, weekLabel, type ChangeLite, type Child } from "../web/src/lib/work.ts";
+import { byMonth, byWeek, changeTone, dayKeyLabel, dayLabel, endedLine, flatChildren, otherRefs, readableIds, refsMarkdown, shortDay, stageTone, waitsForOwner, weekColumns, weekLabel, type ChangeLite, type Child } from "../web/src/modules/work/lib/work.ts";
 import { evidenceLink, evidenceWord } from "../web/src/modules/flows/lib/flow.ts";
 
 // 2026-11-20 is a Friday; 15:00 in Shanghai.

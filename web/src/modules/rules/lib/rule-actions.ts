@@ -1,4 +1,4 @@
-import { fullAccessHint, seedProbe } from "../../../lib/probes";
+import { fullAccessHint, seedProbe } from "../../agent/lib/probes";
 import { computed, ref } from "vue";
 import { state } from "../../../store";
 import { type Action, type Options, ACTION_LABEL, type AgentAction, TRIGGERS } from "./rule-model";

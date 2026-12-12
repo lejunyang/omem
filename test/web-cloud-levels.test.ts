@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { cloudConfig, confirmCloudProbe, confirmable, pendingProbe, probeFacts, type CloudProbe } from "../web/src/lib/cloud-tools.ts";
-import { freshLoads, loadFor, loadText, softSpent } from "../web/src/lib/quota-load.ts";
-import { artifactHref, importText } from "../web/src/lib/run-cloud.ts";
+import { cloudConfig, confirmCloudProbe, confirmable, pendingProbe, probeFacts, type CloudProbe } from "../web/src/modules/agent/lib/security/cloud-tools.ts";
+import { freshLoads, loadFor, loadText, softSpent } from "../web/src/modules/agent/lib/quota-load.ts";
+import { artifactHref, importText } from "../web/src/modules/runs/lib/run-cloud.ts";
 
 const now = Date.parse("2026-12-06T08:00:00Z");
 const base: CloudProbe = { id: "p2", url: "https://omem.example.com", at: "2026-12-06T07:00:00Z", mode: "header", reason: "宿主已核对 Git 往返提交和作者", confirmed: false, level: 3,

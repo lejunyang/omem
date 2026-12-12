@@ -8,7 +8,7 @@
  * The store hands over who is using the page (`followMe`), so this file stays free of the page's state.
  */
 import { shallowRef } from "vue";
-import { cardAccess, keyAccess, type KeyAccess, type SettingsSection, type SettingsSections } from "./settings-access.js";
+import { cardAccess, keyAccess, type KeyAccess, type SettingsSection, type SettingsSections } from "../modules/settings/lib/settings-access.js";
 
 type Range = string[] | "*";
 export type Me = {

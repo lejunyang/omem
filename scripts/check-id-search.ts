@@ -8,8 +8,8 @@ import { createServer } from "vite";
 const fixture = `
 import { createApp, h } from 'vue';
 import { createRouter, createMemoryHistory } from 'vue-router';
-import CommandPalette from '/src/components/CommandPalette.vue';
-import Runs from '/src/views/Runs.vue';
+import CommandPalette from '/src/ui/CommandPalette.vue';
+import Runs from '/src/modules/runs/views/Runs.vue';
 import { state } from '/src/store.ts';
 import '/src/styles.css';
 const view = new URL(location.href).searchParams.get('view');

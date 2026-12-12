@@ -1,8 +1,8 @@
 import { computed, reactive, ref } from "vue";
 import { put } from "../../../api";
 import { toast } from "../../../store";
-import { lines, type ListenDetail, type ListenKnobs, type ListenView } from "../../../lib/listen";
-import type { FirstLookFields as FirstLook } from "../../../lib/first-look";
+import { lines, type ListenDetail, type ListenKnobs, type ListenView } from "./listen";
+import type { FirstLookFields as FirstLook } from "../../rules/lib/first-look";
 import type { Ref, ComputedRef } from "vue";
 
 export function useListenForm(c: ComputedRef<ListenView | null>, detail: Ref<ListenDetail | null>) {

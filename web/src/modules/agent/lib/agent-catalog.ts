@@ -1,13 +1,13 @@
 import { hasCap, hasPerm } from "../../../lib/caps";
-import { fullAccessHint } from "../../../lib/probes";
+import { fullAccessHint } from "./probes";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get } from "../../../api";
-import type { McpServer } from "../../../components/McpServices.vue";
-import type { PluginBackend, UnavailableBackend } from "../../../components/AiDefaults.vue";
-import type { ProfileDetail, SkillReplay } from "../../../components/ProfileLearning.vue";
-import type { SkillMark } from "../../../lib/skill-mark";
-import { mineQuery, skillsView, type MySkillsAnswer } from "../../../lib/personal-skills";
+import type { McpServer } from "../components/McpServices.vue";
+import type { PluginBackend, UnavailableBackend } from "../components/AiDefaults.vue";
+import type { ProfileDetail, SkillReplay } from "../components/ProfileLearning.vue";
+import type { SkillMark } from "../../skills/lib/skill-mark";
+import { mineQuery, skillsView, type MySkillsAnswer } from "../../skills/lib/personal-skills";
 import { ownerCalled } from "../../../lib/owner-name";
 import { state, toast } from "../../../store";
 

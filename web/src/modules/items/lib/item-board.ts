@@ -1,10 +1,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, onServerResync, post, type Item, type ItemEvent } from "../../../api";
-import type { Material } from "../../../components/ItemMaterials.vue";
-import type { Place, ItemRun } from "../../../components/ItemPlaces.vue";
-import type { ItemExternal as External } from "../../../lib/item-sync";
-import type { DesignSummary } from "../../../lib/designs";
+import type { Material } from "../components/ItemMaterials.vue";
+import type { Place, ItemRun } from "../components/ItemPlaces.vue";
+import type { ItemExternal as External } from "./item-sync";
+import type { DesignSummary } from "../../designs/lib/designs";
 import { fmtTime, itemKindLabel, relTime, state, toast } from "../../../store";
 import { pageParam } from "../../../lib/route";
 import { capIn } from "../../../lib/caps";

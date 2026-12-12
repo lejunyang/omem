@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { get, onServerEvent, onServerResync } from "../../../api";
 import { boardLine, boardYours, type BoardRow, type FlowFile } from "../lib/flow";
-import Skeleton from "../../../components/Skeleton.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
 import { fmtTime, state } from "../../../store";
 
 /**

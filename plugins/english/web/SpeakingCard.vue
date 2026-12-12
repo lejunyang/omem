@@ -3,7 +3,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import type { Omem, OmemVoice, VoiceStatus, VoiceTurn } from "@omem-ai/plugin-sdk";
-import Icon from "../../../web/src/components/Icon.vue";
+import Icon from "../../../web/src/ui/Icon.vue";
 import MaterialLink from "./MaterialLink.vue";
 import { SCORE_LABEL, type SpeakingBlock } from "./types";
 

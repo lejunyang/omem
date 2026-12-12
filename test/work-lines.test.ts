@@ -16,7 +16,7 @@ import { defineMetric, recordPoints } from "../src/data/metrics.ts";
 import { saveFlow } from "../src/loops/flows/definitions.ts";
 import { ownerAction, reportStage, startFlow } from "../src/loops/flows/engine.ts";
 import { addChange, lineTimeline } from "../src/items/changes.ts";
-import { otherRefs } from "../web/src/lib/work.ts";
+import { otherRefs } from "../web/src/modules/work/lib/work.ts";
 import { itemExpiry } from "../src/items/expiry.ts";
 import { AUTO_NEXT_PER_DAY, decideNext, dissolveLine, keepLine, lineNextDue, nextOf, nextRunDone, proposeLines, submitLineState, TENTATIVE_MAX } from "../src/items/lines.ts";
 import { askLineEnd } from "../src/items/lifecycle.ts";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { accessLabel, checkPath, conformanceCounts, conformanceLine, conformanceParts, conformancePlans, defaultLabel, fmtBytes, fmtDuration, grantScope, splitGrants, type SandboxGrant, fullAccessNote, grantLinks, hiddenLabel, kindOptions, layerRows, sandboxBody, splitDefaults, tilde } from "../web/src/lib/sandbox.ts";
-import { commandSummary, draftOf, parseCommand } from "../web/src/lib/protected-commands.ts";
+import { accessLabel, checkPath, conformanceCounts, conformanceLine, conformanceParts, conformancePlans, defaultLabel, fmtBytes, fmtDuration, grantScope, splitGrants, type SandboxGrant, fullAccessNote, grantLinks, hiddenLabel, kindOptions, layerRows, sandboxBody, splitDefaults, tilde } from "../web/src/modules/agent/lib/security/sandbox.ts";
+import { commandSummary, draftOf, parseCommand } from "../web/src/modules/agent/lib/security/protected-commands.ts";
 
 const home = "/home/xiaowang";
 const data = `${home}/.omem`;
