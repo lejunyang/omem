@@ -2,13 +2,14 @@ import { ownerCorrections } from "../../items/requirements.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";
-import { json, now, truncate, localStamp } from "../../core/util.ts";
+import { OWNER, personalSpaceId } from "../../core/users.ts";
+import { HttpError, json, now, truncate, localStamp } from "../../core/util.ts";
 import { isBuiltinRole, listRoleStates, mergeRole, resolveRoleMerge, roleOverrideText, roleSourceText } from "../../agents/builtin-roles.ts";
 import { askModel } from "../../agents/oneshot.ts";
-import { profileDetail } from "./profiles.ts";
+import { canReadProfileDetails, profileDetail } from "./profiles.ts";
 import { quietReason } from "../../agents/quiet.ts";
 import { loadRole, runRole } from "../../agents/runner.ts";
-import { createRun, registerHandler, runsInLane } from "../../agents/runs.ts";
+import { createRun, registerHandler, runsInLane, runUser } from "../../agents/runs.ts";
 import { stageResult } from "../../agents/stage-results.ts";
 import { listAgentSpecs, readAgentSpec } from "../../agents/specs.ts";
 import { runReactions, runReactionsText } from "../../channels/lark-feedback.ts";
@@ -201,7 +202,16 @@ export function reviewTask(app: App, name: string, since: string) {
   };
 }
 
+// Both jobs read the private copy of the role or its learning history. Check retries too,
+// before reading the files or reusing a saved review prompt.
+function privateProfileUser(app: App, runId: string) {
+  const userId = runUser(app, runId);
+  if (!canReadProfileDetails(userId)) throw new HttpError(403, "只有本人能合并内置角色或复盘档案");
+  return userId;
+}
+
 registerHandler("profile-review", async (ctx) => {
+  const userId = privateProfileUser(ctx.app, ctx.run.id);
   const { target } = ctx.run.input as { target: string };
   const key = `profile_review_at:${target}`;
   const prepared = await stageResult(ctx, "profile/review/input", "档案复盘材料", async () => {
@@ -213,23 +223,24 @@ registerHandler("profile-review", async (ctx) => {
   if (!runs) return { quiet: true, summary: "上次复盘以来没有它的运行" };
   const before = one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target)!.n;
   // Reviewing a profile is not the place to redraft a flow definition (loops/flows/review.ts does that, with the flow's reviews).
-  const r = await runRole(ctx.app, { role: "coach", stageKey: "profile/review", spaceId: ctx.run.spaceId ?? "personal", task, runId: ctx.run.id, signal: ctx.signal, denyTools: ["save_flow", "read_flow_reviews"], onEvent: (e) => ctx.event(e.type, e) });
+  const r = await runRole(ctx.app, { role: "coach", stageKey: "profile/review", spaceId: personalSpaceId(userId), task, runId: ctx.run.id, signal: ctx.signal, denyTools: ["save_flow", "read_flow_reviews"], onEvent: (e) => ctx.event(e.type, e) });
   run(ctx.app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, prepared.at);
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   const reason = quietReason(ctx.app, ctx.run.id);
   const summary = r.text.trim() || reason || "";
   const after = one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target)!.n;
   // With 今天 on, the proposals wait for the morning card (items/today.ts profilePart).
-  if (after > before && !todayOn(ctx.app)) notify(ctx.app, { title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}`, urgency: "later" });
+  if (after > before && !todayOn(ctx.app)) notify(ctx.app, { userId, runId: ctx.run.id, title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}`, urgency: "later" });
   return { quiet: !!reason, summary };
 });
 
 /** Queue a review of one profile (the page's button, or the nightly pass). */
 export function scheduleProfileReview(app: App, target: string) {
   const lane = `profile-review:${target}`;
-  const queued = runsInLane(app, lane)[0];
+  const userId = OWNER;
+  const queued = runsInLane(app, lane).find(r => runUser(app, r.id) === userId);
   if (queued) return queued;
-  return createRun(app, { kind: "profile-review", spaceId: "personal", title: `复盘 ${target}`, lane, input: { target } });
+  return createRun(app, { kind: "profile-review", userId, spaceId: personalSpaceId(userId), title: `复盘 ${target}`, lane, input: { target } });
 }
 
 /**
@@ -251,12 +262,18 @@ export function nightlyProfileReviews(app: App) {
   return queued;
 }
 
+export function scheduleRoleMerge(app: App, role: string) {
+  const userId = OWNER;
+  return createRun(app, { kind: "role-merge", userId, spaceId: personalSpaceId(userId), title: `合并内置角色 ${role} 的源码更新`, lane: `role-merge:${role}`, input: { role } });
+}
+
 /**
  * Merge a customized built-in role with a changed source when `git merge-file` left conflicts:
  * the model reads the owner's copy, the source it was copied from and the new source, and
  * writes the merged file. Checked like any role edit before it is saved.
  */
 registerHandler("role-merge", async (ctx) => {
+  const userId = privateProfileUser(ctx.app, ctx.run.id);
   const { role } = ctx.run.input as { role: string };
   const first = mergeRole(ctx.app, role);
   if (!first.conflicts) return { summary: `${role} 已自动合并源码更新，没有冲突` };
@@ -280,10 +297,10 @@ registerHandler("role-merge", async (ctx) => {
     "",
     roleSourceText(role),
   ].join("\n");
-  const out = await askModel(ctx.app, prompt, { timeoutMs: 10 * 60_000, signal: ctx.signal });
+  const out = await askModel(ctx.app, prompt, { userId, timeoutMs: 10 * 60_000, signal: ctx.signal });
   if (!out) throw new Error("模型没有给出合并结果；可以在 Agent 页手动编辑，或恢复源码版本");
   const text = out.replace(/^```[a-z]*\n?/i, "").replace(/\n?```\s*$/, "").trim();
   resolveRoleMerge(ctx.app, role, `${text}\n`, "agent");
-  notify(ctx.app, { title: `内置角色 ${role} 已合并源码更新`, body: `有 ${first.conflicts} 处冲突由模型合并，请在 Agent 页核对（知识库 Git 里有合并前的版本）。`, link: `#/agents?tab=agents&name=${role}`, urgency: "later" });
+  notify(ctx.app, { userId, runId: ctx.run.id, title: `内置角色 ${role} 已合并源码更新`, body: `有 ${first.conflicts} 处冲突由模型合并，请在 Agent 页核对（知识库 Git 里有合并前的版本）。`, link: `#/agents?tab=agents&name=${role}`, urgency: "later" });
   return { summary: `${first.conflicts} 处冲突已由模型合并`, merged: true };
 });
