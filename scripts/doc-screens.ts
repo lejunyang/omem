@@ -2313,7 +2313,7 @@ const stale = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title:
 upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没有新进展（待办的默认期限），最后一次进展在 11 月 3 日。有新进展会重新打开，也可以在事项页恢复。" }, "agent");
 // Last night's profile review proposed two changes for the assistant; the metrics proposed above wait too.
 {
-  const { createProposal } = await import("../src/kernel/proposals/proposals.ts");
+  const { createProposal } = await import("../src/context/profiles/proposals/store.ts");
   createProposal(app, { target: "assistant", kind: "settings", title: "问退款单时能直接搜材料", reason: "最近三次问退款单，本人都补了一句“去对账单里查”", content: { add_tools: ["scan"] }, runId: null });
   createProposal(app, { target: "assistant", kind: "prompt", title: "回答退款金额前先对一遍分摊口径", reason: "两次把满减按整单比例算错，本人纠正过", content: { prompt: "回答退款金额前，先读《退款改造需求》里的分摊口径，再算。" }, runId: null });
 }
@@ -2322,7 +2322,8 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
 // by. Made quietly: the notifications of other shots stay as they are.
 let evolutionCompare = "";
 {
-  const { applyReviewSkill, createProposal } = await import("../src/kernel/proposals/proposals.ts");
+  const { applyReviewSkill } = await import("../src/loops/improve/proposals/learning.ts");
+  const { createProposal } = await import("../src/context/profiles/proposals/store.ts");
   const { beforeBehavior, noteBehavior } = await import("../src/loops/improve/behavior-changes.ts");
   const { actOnEvolution } = await import("../src/loops/improve/evolution.ts");
   const { saveSkill } = await import("../src/kernel/agent/prompt/specs.ts");
@@ -2371,7 +2372,7 @@ let evolutionCompare = "";
 {
   const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/context/skills/personal-skills.ts");
   const { notePersonalSkillRead } = await import("../src/context/skills/skill-promote.ts");
-  const { createProposal } = await import("../src/kernel/proposals/proposals.ts");
+  const { createProposal } = await import("../src/context/profiles/proposals/store.ts");
   // 建自己的技能 is one of 成员的助手's switches (members.assist, src/kernel/identity/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
   app.config.members.assist.people[xiaolin.id] = { ...app.config.members.assist.people[xiaolin.id], skills: true };
   const standup = "## 什么时候用\n\n每天早上整理站会要说的三件事。\n\n## 步骤\n\n1. 读昨天自己的事项和交办，列出做完的\n2. 列今天要做的，最多三条\n3. 卡住的事单独一段，写清在等谁\n\n## 格式\n\n照 `references/站会模板.md` 写，每段不超过两行。";
