@@ -8,6 +8,18 @@ import { textPostgresSkipReason } from "../../../../scripts/text-index-pg-experi
 closeRankHooks();
 
 describe("ranking measurement", () => {
+  it("intercepts the real search and ranking modules before loading the experiment", () => {
+    // Node's loader hooks must run before the application is imported, outside Vitest's module graph.
+    execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import { hookedModules } from "./scripts/text-index-eval-hook.ts";
+      import * as rank from "./scripts/text-index-pg-ranking.ts";
+      await import("./scripts/text-index-pg-experiment.ts");
+      await import("./src/context/search/search.ts");
+      assert.equal(hookedModules.size, 2);
+      assert.equal(rank.rankHooked, true);
+    `], { stdio: "pipe" });
+  }, 30_000);
   it("retains token frequency, positions, field weights and quote escaping", () => {
     expect(directVector(["订单"],["退款","订单","can’t"])) .toBe("'订单':1A,3D '退款':2D 'can’t':4D");
     expect(directVector(["a'b"],["a\\b"])) .toBe("'a''b':1A 'a\\\\b':2D");
