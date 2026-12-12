@@ -48,6 +48,7 @@ Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHom
 - **谁能决定是否继续评审或应用？** 交办用户仍须能访问相关空间。普通交办查编码权限，只改样式的交办查原仓库的样式授权。原任务和新任务分属两个人时，编码报告留在交办用户的会话。见 `test/kernel/decisions.test.ts` 和 `test/kernel/code-identities.test.ts`。
 - **谁能批准这次交办？** 规则替成员交办，成员在本次授权期间能批准。换过身份再换回来，旧卡也已失效。多人提问保存发卡时的名单，网页答卡和延迟执行时再查权限。多位管理者共用一条提问，其他收件人从第 281 版起按用户建索引（`src/kernel/asks/recipients.ts`）。
 - **成员发起的运行归谁？** 单页写作、手动巡检、整理记忆和同步目录按请求人归属。切分支和换目录会先检查能否编辑材料，同步后的巡检另查 Wiki 写入权（`test/kernel/space-sync-identities.test.ts`）。`/as` 单次交办看谁发了消息，摘要看会话归谁。记忆和 Wiki 目录的下一批沿用当前运行的用户，按当时的授权重算范围。验收见 `test/kernel/run-identities.test.ts`。
+- **成员写的页面由谁抽检？** 全库抽检和改写用本机账号，记录保留原作者。核对中途有人改页或换了定级，旧结论不会覆盖新版本。见 `test/kernel/identity/quality-audit.test.ts`。
 - **同一个项目里，谁的交办会进我的周报？** 近况和周报按受益人挑编码交办，流程看事项归属。巡检和夜间整理也只带自己的提醒和发言。见 `test/kernel/identity/personal-schedules.test.ts`。
 - **整理旧材料时谁能接着做？** 只有发起人能查看、调速、暂停或继续任务。每批重新核对空间和材料权限，补读和失败提醒仍归发起人。见 `test/kernel/digest-identities.test.ts`。
 - **成员的标注和记忆谁来维护？** 定时任务按空间主人排队，手动整理目录用发起人的权限。标注送审后收回材料权限，原结论不能再写入。见 `test/kernel/maintenance-identities.test.ts`。

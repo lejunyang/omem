@@ -9,6 +9,5 @@
   "missing | queueResourceParsing | lark-resource-parse": 1,
   "missing | queueReturned | mention": 1,
   "missing | runActions | rule-fire": 2,
-  "missing | scheduleAudit | quality-audit": 1,
   "missing | scheduleScout | kb-scout": 1
 }
