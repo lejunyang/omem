@@ -2,6 +2,7 @@ import type { App, AppEvent } from "../../../core/app.ts";
 import type { PairWatchSettings } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
+import { canAccessRun } from "../../../kernel/identity/permissions.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { addRunEvent, cancelRun, createRun, getRun, setRunOutput, stopRequested, trackAbort } from "../../../kernel/agent/run/runs.ts";
@@ -61,13 +62,14 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
   };
   const askOwner = (row: PairLook) => {
     if (!live() || !cfg.askOwner || rows().some(r => r.ask_id)) return;
+    if (!canAccessRun(app, rec.userId, rec.runId, "runs.operate")) return;
     const options = JSON.parse(row.options) as { label: string; effect: string }[];
     const question = `${row.text}\n\n**现在**\n${options.map(o => `- **${o.label}**：${o.effect}`).join("\n")}\n\n**依据**\n${row.basis}\n\n继续会保持当前做法；照建议改会递入「${row.suggestion}」；停下只停止这一轮。`;
-    const ask = createAsk(app, { runId: rec.runId, conversationId: rec.conversationId, userId: "owner", question,
+    const ask = createAsk(app, { runId: rec.runId, conversationId: rec.conversationId, userId: rec.userId, question,
       options: PAIR_LABELS.watchChoices.map(label => ({ label })), allowText: false,
       context: { handler: "pair-watch-owner", notificationOnly: true, watchRun: rec.runId, lookId: row.id } });
     run(app.db, "update pair_looks set ask_id=? where id=?", ask.id, row.id);
-    notify(app, { askId: ask.id, runId: rec.runId, userId: "owner", title: `${PAIR_LABELS.name}：请定这一轮的方向`, body: question, link: `#/ui/${ask.id}` });
+    notify(app, { askId: ask.id, runId: rec.runId, userId: rec.userId, title: `${PAIR_LABELS.name}：请定这一轮的方向`, body: question, link: `#/ui/${ask.id}` });
   };
   const look = async (runId: string, input: PairLookInput) => {
     if (!live() || current?.id !== runId || current.controller.signal.aborted) throw new HttpError(409, "这一次看进展已结束");
@@ -168,15 +170,17 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
   const watch = (e: AppEvent) => { if (e.type === "run-event" && e.runId === rec.runId) tick(); };
   app.events.on("event", watch);
   let map = watches.get(app); if (!map) watches.set(app, map = new Map());
-  const handle = { close, meta, look, answerOwner, live };
+  const handle = { close, meta, look, answerOwner, live, userId: rec.userId };
   map.set(rec.runId, handle);
   schedule(started + 2 * 60_000);
   return handle;
 }
 registerAskHandler("pair-watch-owner", async (app, ask, ctx) => {
   await watches.get(app)?.get(String(ctx.watchRun))?.answerOwner(String(ctx.lookId), ask.choice!);
-}, (app, _ask, ctx, by, answer) => {
-  if (by !== "owner") throw new HttpError(403, "只有本人能决定这一轮的方向");
-  if (!watches.get(app)?.get(String(ctx.watchRun))?.live()) throw new HttpError(409, "这一轮已结束");
+}, (app, ask, ctx, by, answer) => {
+  const watch = watches.get(app)?.get(String(ctx.watchRun));
+  if (!watch?.live() || !ask.runId || ask.runId !== ctx.watchRun) throw new HttpError(409, "这一轮已结束");
+  if (by !== watch.userId || by !== ask.userId || !canAccessRun(app, by, ask.runId, "runs.operate"))
+    throw new HttpError(403, "只有仍能操作这一轮的发起人能决定方向");
   if (answer.choice === null || answer.choice < 0 || answer.choice > 2) throw new HttpError(400, "请选择继续、照建议改或停下");
 });
