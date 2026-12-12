@@ -1,6 +1,6 @@
 import { relTime } from "../../../store";
 
-/** What the last sync of a repository space found (settings.codeIndexState, src/sources/code-baseline.ts). */
+/** What the last sync of a repository space found (settings.codeIndexState, src/context/sources/code/code-baseline.ts). */
 export type CodeIndexState = {
   mode: "baseline" | "directory";
   ref?: string | null;

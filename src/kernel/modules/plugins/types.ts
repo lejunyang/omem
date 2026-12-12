@@ -77,8 +77,8 @@ export type PluginContext = {
   saveSource?(input: PluginSourceInput): { id: string; created: boolean; changed: boolean; space: string };
   /**
    * Keep an image or other bytes (a rendered frame, an export), at most 20 MB: on this call's run as
-   * one of its artifacts (src/agents/artifacts.ts), or, with no run, as a stored file of this person
-   * (src/agents/attachments.ts). Tool calls only.
+   * one of its artifacts (src/kernel/agent/run/artifacts.ts), or, with no run, as a stored file of this person
+   * (src/kernel/agent/run/attachments.ts). Tool calls only.
    */
   saveArtifact?(input: PluginArtifactInput): Promise<PluginArtifact>;
   /**
@@ -87,7 +87,7 @@ export type PluginContext = {
    * Returns its handle. Tool calls only; at most 5 MB as JSON. Not given while no module keeps probes.
    */
   saveProbe?(probe: import("../../../../packages/plugin-sdk/probe.ts").Probe): Promise<{ id: string; space: string }>;
-  /** This person's watches: things on a connected platform kept in sync as sources (src/plugins/platforms.ts). Tool calls only. */
+  /** This person's watches: things on a connected platform kept in sync as sources (src/kernel/modules/plugins/catalog/platforms.ts). Tool calls only. */
   watches?: {
     add(input: { provider: string; kind: string; target: string; title?: string; space?: string }): PlatformWatch;
     remove(id: string): boolean;
@@ -143,7 +143,7 @@ export type PluginPlatform = {
   /** A few lines for the agent: how to find ids, what each reader gives. */
   guide?: string;
   /**
-   * People may share their connection with members (src/auth/connection-sharing.ts): a member who has
+   * People may share their connection with members (src/kernel/identity/connections/connection-sharing.ts): a member who has
    * not connected the platform uses it through `ctx.connection()`, which then says so (`shared`).
    */
   shareable?: boolean;
@@ -199,9 +199,9 @@ export type PluginObject = {
   actions?: PluginObjectAction[];
 };
 
-/** A platform people connect (logging in with it, or only binding): see src/auth/providers.ts LoginProvider. */
+/** A platform people connect (logging in with it, or only binding): see src/kernel/identity/connections/providers.ts LoginProvider. */
 export type PluginConnector = import("../../identity/connections/providers.ts").LoginProvider & {
-  /** What a person can turn on, each with the scopes it asks for (src/auth/features.ts); a function when they follow the owner's settings. */
+  /** What a person can turn on, each with the scopes it asks for (src/kernel/identity/features.ts); a function when they follow the owner's settings. */
   features?: import("../../identity/features.ts").Feature[] | (() => import("../../identity/features.ts").Feature[]);
 };
 

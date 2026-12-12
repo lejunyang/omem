@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 
-// Vitest loads modules itself, so Node's resolve hook (src/plugins/fresh-import.ts) is checked in a
+// Vitest loads modules itself, so Node's resolve hook (src/kernel/modules/plugins/fresh-import.ts) is checked in a
 // plain Node child process, the way the service imports a plugin's server file.
 const SCRIPT = `
 import { mkdirSync, writeFileSync } from "node:fs";

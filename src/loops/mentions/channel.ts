@@ -8,7 +8,7 @@ export const MENTION_FOLLOW_MS = 30 * 60_000;
  * checks, the wait for rules and the ingest run, the daily limits, the triage, the handling and its
  * fallbacks — is the same for every channel (mentions.ts, triage.ts); a channel only knows its own
  * messages, who read them, what took them, and how an answer to the asker goes out. Feishu is the
- * one channel (src/channels/lark-mentions.ts).
+ * one channel (src/adapters/channels/lark/messages/lark-mentions.ts).
  */
 
 /** A message looking for the owner, as stored (its chat line is its citation). */

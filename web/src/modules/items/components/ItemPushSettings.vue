@@ -4,7 +4,7 @@ import SetRow from "../../settings/components/SetRow.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 
 /**
- * 设置 → 通知与打扰 → 事项提醒推到飞书 (`notify.itemPush.owner`, src/core/item-push.ts): whether the item
+ * 设置 → 通知与打扰 → 事项提醒推到飞书 (`notify.itemPush.owner`, src/context/items/item-push.ts): whether the item
  * notices the assistant starts by itself reach the owner's own Feishu. Off, they stay on the web list.
  * The members' are one item of 成员的助手 (设置 → 成员, components/MemberAssistSettings.vue): set in that
  * one place, so nothing here changes theirs. The owner's alone.

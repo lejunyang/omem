@@ -26,7 +26,7 @@ const failed = ref("");
 const error = computed(() => (typeof route.query.error === "string" ? route.query.error : ""));
 const invite = computed(() => (typeof route.query.invite === "string" ? route.query.invite : ""));
 const back = computed(() => (typeof route.query.return === "string" && route.query.return.startsWith("/") ? route.query.return : "/"));
-// A link the assistant sent (src/auth/connect-wait.ts): `?provider=lark&features=docs,doc-write&scopes=…` ticks what is missing.
+// A link the assistant sent (src/kernel/identity/connections/connect-wait.ts): `?provider=lark&features=docs,doc-write&scopes=…` ticks what is missing.
 const qList = (k: string) => (typeof route.query[k] === "string" ? (route.query[k] as string).split(",").map((x) => x.trim()).filter(Boolean) : []);
 const askedProvider = computed(() => (typeof route.query.provider === "string" ? route.query.provider : ""));
 const askedFeatures = computed(() => qList("features"));
@@ -47,7 +47,7 @@ const shown = computed(() => {
 const picked = ref<Record<string, string[]>>({});
 /**
  * Feishu only: what of the ticked messages / documents omem saves into the person's space on its own
- * (src/auth/login.ts captureChoice). Reading them when asked needs only the feature; saving is separate.
+ * (src/kernel/identity/login/login.ts captureChoice). Reading them when asked needs only the feature; saving is separate.
  * Documents they open are saved unless unticked (as before the choice existed); chats are not.
  */
 const CAPTURES: { id: string; feature: string; label: string; hint: string }[] = [

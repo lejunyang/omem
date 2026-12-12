@@ -180,7 +180,7 @@ function pinnedAIs(app: App) {
 }
 
 const plainName = (name: string) => name.replace(/\s*[(（](ACP|CLI|命令行)[)）]\s*$/i, "");
-/** “Codex · gpt-6.2-astra · xhigh”, as the settings page says it (web/src/lib/ai-policy.ts aiText). */
+/** “Codex · gpt-6.2-astra · xhigh”, as the settings page says it (web/src/modules/agent/lib/ai-policy.ts aiText). */
 function aiWords(app: App, p: AiPick, all?: { model: string; effort: string }) {
   const profile = allProfiles(app.config).find(x => x.id === p.profile);
   const parts = [profile?.name ? plainName(profile.name) : p.profile];
@@ -204,7 +204,7 @@ const FAMILY_NAMES: Record<string, string> = {
   google: "Gemini", anthropic: "Claude", openai: "GPT", deepseek: "DeepSeek", doubao: "豆包", qwen: "通义千问",
   zhipu: "GLM", moonshot: "Kimi", xai: "Grok", meta: "Llama", mistral: "Mistral", minimax: "MiniMax",
 };
-/** A deny selector the way the settings page says it (web/src/lib/ai-policy.ts selectorText): the owner reads the card, not the rule syntax. */
+/** A deny selector the way the settings page says it (web/src/modules/agent/lib/ai-policy.ts selectorText): the owner reads the card, not the rule syntax. */
 export function selectorText(app: App, selector: string, catalog: PolicyAI[]) {
   const at = selector.indexOf(":");
   const type = selector.slice(0, at);

@@ -56,7 +56,7 @@ export type LoginProvider = {
   /** For the person choosing among many: what it is for (文档与知识库, 聊天与通讯…) and where its API is described. */
   group?: string;
   docs?: string;
-  /** What the owner fills in once for this platform (src/auth/apps.ts): client id and secret, a site, scopes. */
+  /** What the owner fills in once for this platform (src/kernel/identity/login/apps.ts): client id and secret, a site, scopes. */
   appFields?: ProviderField[];
   /**
    * Connected by filling these in (an API key, a user name and password) instead of an authorization
@@ -82,7 +82,7 @@ export type LoginProvider = {
   exchange?(app: App, p: { code: string; verifier: string; redirectUri: string }): Promise<ProviderTokens>;
   whoami?(app: App, tokens: ProviderTokens): Promise<ProviderIdentity>;
   /**
-   * New tokens for a refresh token (src/auth/connections.ts); providers without it cannot keep a connection
+   * New tokens for a refresh token (src/kernel/identity/connections/connections.ts); providers without it cannot keep a connection
    * alive. When the provider refuses the refresh token itself, throw an error with `grantRejected: true`
    * (`GrantRejected`): only then does the person have to authorize again.
    */

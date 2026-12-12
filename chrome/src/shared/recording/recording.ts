@@ -5,7 +5,7 @@
 
 export type StepKind = "click" | "input" | "submit" | "enter" | "navigate" | "mark";
 
-/** 一个动作作用在什么元素上；字段名和 omem 的导入接口一致（src/remote/import.ts）。 */
+/** 一个动作作用在什么元素上；字段名和 omem 的导入接口一致（src/adapters/remote/import.ts）。 */
 export interface StepAction {
   kind: StepKind;
   /** 元素的名字：aria-label、关联的 label、placeholder 或文字 */
@@ -105,7 +105,7 @@ export function isSensitiveField(field: { type?: string | null; autocomplete?: s
   return [field.name, field.id, field.label, field.placeholder].some((value) => !!value && SECRET_NAME.test(value));
 }
 
-// ---------- 遮盖（和 aad 的 redact_network、omem 的 src/remote/redact.ts 同一套规则） ----------
+// ---------- 遮盖（和 aad 的 redact_network、omem 的 src/adapters/remote/recording/redact.ts 同一套规则） ----------
 
 export const REDACTED = "[REDACTED]";
 export const OPAQUE = "[REDACTED OPAQUE BODY]";

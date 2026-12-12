@@ -112,7 +112,7 @@ async function load() {
 /**
  * Opening browser sessions and the picture settings are for the owner and whoever has `remote.browser`
  * (`mayBrowse`); the desktop, recording and copying this machine's own browser logins only for the owner
- * (`machine`). Others' browsers never reach this machine's addresses (src/remote/browser-guard.ts).
+ * (`machine`). Others' browsers never reach this machine's addresses (src/adapters/remote/bridge/browser-guard.ts).
  * Someone handed a session only sees the sessions handed to them.
  */
 const mayBrowse = ref(hasPerm("desktop.control"));

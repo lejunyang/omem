@@ -81,7 +81,7 @@ export const systemFields = {
    */
   webUrl: z.string().optional(),
   /**
-   * An HTTPS listener beside `port`, for browsers (src/server/secure.ts): they speak HTTP/2 over it,
+   * An HTTPS listener beside `port`, for browsers (src/kernel/http/secure.ts): they speak HTTP/2 over it,
    * one connection for all tabs instead of six per address. `cert` / `key`: paths (relative to the
    * data directory, or `~/…`); or `selfSigned` makes one with openssl in `<data>/tls/` for this
    * machine's names and addresses, `webUrl`'s host and `hosts` (browsers warn until it is trusted).
@@ -162,7 +162,7 @@ export const systemFields = {
   concurrency: z.number().int().min(1).max(32).default(2),
   /** 每人的对话（有人在等的回答）同时最多: turns a person waits on, per person (runs.ts isAnswer). */
   interactiveConcurrency: z.number().int().min(1).max(16).default(4),
-  /** Web VS Code under /ide: the official `code serve-web` behind omem's own auth (src/server/ide-web.ts). */
+  /** Web VS Code under /ide: the official `code serve-web` behind omem's own auth (src/adapters/remote/ide/ide-web.ts). */
   ide: z
     .object({
       web: z
@@ -214,13 +214,13 @@ export const systemFields = {
     acceptWorkFrom: z.record(z.string().regex(/^[0-9a-f]{16}$/), z.enum(["off", "read", "write"])).optional(),
   }).default({}),
   /**
-   * Copies of other devices' data kept here by themselves (src/core/peer-backup.ts): the device, the
+   * Copies of other devices' data kept here by themselves (src/kernel/peers/peer-backup.ts): the device, the
    * data directory its data is pulled into (not this instance's own), how many hours apart, and what
    * besides the database. Looked at every twenty minutes; a device that is away is tried again then.
    */
   backups: z.array(z.object({ peer: z.string().min(1), to: z.string().min(1), everyHours: z.number().int().min(1).max(720).default(12), /** Once a day from this time on (HH:mm, the configured timezone) instead of every `everyHours`. */ at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), parts: z.array(z.enum(["library", "files", "repos", "runs"])).default(["library", "files", "repos"]) })).default([]),
   /**
-   * Compressing stored media (src/core/media.ts): how many ffmpeg run at once, and whether media
+   * Compressing stored media (src/kernel/base/media/media.ts): how many ffmpeg run at once, and whether media
    * downloaded from now on is compressed by itself (with these settings) while ffmpeg is there.
    */
   media: z
@@ -242,7 +242,7 @@ export const systemFields = {
   /**
    * Diagnostics of omem itself. `heapSampling`: the service samples where the V8 heap's live objects
    * were allocated, in process (node:inspector, no port), and saves the samples under
-   * `<home>/cache/heap-sampling` (src/core/heap-sampling.ts). Read on every check, so turning it off
+   * `<home>/cache/heap-sampling` (src/kernel/base/diagnostics/heap-sampling.ts). Read on every check, so turning it off
    * applies without a restart.
    */
   diag: z

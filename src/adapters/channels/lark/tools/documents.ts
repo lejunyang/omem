@@ -28,7 +28,7 @@ import { AGENT_NOTE } from "../../../../kernel/asks/asks.ts";
  */
 /**
  * Acting as a person on Feishu (lark-cli user identity): the owner with lark-cli's login, anyone else
- * with their own connection (src/auth/lark-user.ts) — the call runs as whoever the run works for.
+ * with their own connection (src/adapters/channels/lark/auth/lark-user.ts) — the call runs as whoever the run works for.
  */
 /** Which connection feature a lark-cli command uses (one the account page can turn off), or null. */
 export function commandFeature(command: string[], write = false) {
@@ -202,7 +202,7 @@ export function registerLarkDocumentTools() {
         const r = await botForRequester(ctx, a.doc, () => w.updateDoc(ctx.app, { ...edit, content }, { asBot: true }));
         return `已用机器人的身份编辑（${a.command}）：${a.doc}${r.revision != null ? `，版本 ${r.revision}` : ""}\n${AGENT_NOTE}之前读到的 block id 可能已失效，再改前用 lark_doc_fetch（identity=bot）重新读。`;
       }
-      // A member without a connection is asked for writing too, not just reading (src/auth/connect-wait.ts).
+      // A member without a connection is asked for writing too, not just reading (src/kernel/identity/connections/connect-wait.ts).
       ownerOnly(ctx, "doc-write");
       const place = await w.docPlace(ctx.app, a.doc).catch((e) => ownerDenied(ctx, e));
       const places = [place];

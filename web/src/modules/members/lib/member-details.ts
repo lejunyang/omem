@@ -27,7 +27,7 @@ export function accounts(u: User): Account[] {
 export const idsHint = (a: Account) => a.ids.map((i) => `${i.kind === "alias" ? "机器人里认人用" : "登录用"}：${i.externalId}`).join("\n");
 
 export function useMemberCapabilities(users: Ref<User[] | null>) {
-  // ---- 能做什么 (components/MemberCaps.vue, src/auth/capabilities.ts) ----------------------------------
+  // ---- 能做什么 (components/MemberCaps.vue, src/kernel/identity/capabilities.ts) ----------------------------------
   // An older server has no capabilities: then neither the entry nor the line on each row shows.
   const mayManage = computed(() => hasCap("settings.members"));
   const catalog = ref<Capability[] | null>(null);
@@ -62,7 +62,7 @@ export function useMemberDetails(users: Ref<User[] | null>, invites: Ref<Invite[
   const showInvite = ref(false);
   const showAhead = ref(false);
   const showRoles = ref(false);
-  // The routine work on a member's own lines (src/items/member-routine.ts), read when their row opens.
+  // The routine work on a member's own lines (src/context/items/members/member-routine.ts), read when their row opens.
   // null: the server could not say (an older one has no such interface: then the line does not show).
   const routines = ref<Record<string, Routine | null>>({});
   /** The member whose 成员的助手 items are open under their row (components/MemberAssistSettings with `user`; the owner's alone). */

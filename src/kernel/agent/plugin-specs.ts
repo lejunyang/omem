@@ -6,7 +6,7 @@ import { modules } from "../modules/sync.ts";
 import { moduleEnabled } from "../modules/switch.ts";
 
 /**
- * Specs that ship inside plugins (src/plugins/registry.ts). A copy in library/_agents with the
+ * Specs that ship inside plugins (src/kernel/modules/plugins/registry.ts). A copy in library/_agents with the
  * same name is the owner's customized version and wins; deleting it brings the plugin's back.
  */
 type SpecSource = { off?(id: string): boolean; find: (app: App, name: string) => AgentSpec | null; list: (app: App) => AgentSpec[]; raw: (name: string) => string | null };

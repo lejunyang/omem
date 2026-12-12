@@ -22,7 +22,7 @@ import { defaultContext } from "../intake/listen.ts";
  * a short reminder, or handle (and by whom) — on material the host gathers in one go, small enough for
  * a decision model: the message and the talk around it, who sent it, what may be related (titles and
  * one line each, from one search), who could take it, and the owner's own words. The criteria are the
- * built-in role mention-triage (roles/mention-triage.md), which the owner can change on the Agent page.
+ * built-in role mention-triage (src/loops/mentions/roles/mention-triage.md), which the owner can change on the Agent page.
  * The channel supplies what only it knows: the talk around the messages and who the sender is.
  */
 export type TriageAction = "ignore" | "notify" | "handle";

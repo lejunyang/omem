@@ -20,7 +20,7 @@ import { fmtTime, relTime, state, toast } from "../../../store";
 import { pageParam } from "../../../lib/route";
 
 /**
- * 编码 → 需求: a space's requirement tree (src/items/requirements.ts, docs/v2/context/requirements.md): system →
+ * 编码 → 需求: a space's requirement tree (src/context/items/work/requirements.ts, docs/v2/context/requirements.md): system →
  * module → page → feature, test points under features. Each node shows its history (corrections and
  * business changes with their reasons), links to other businesses, its state in the latest review, its
  * test results and the delegations done for it (they open under 交办). What an Agent wrote waits here
@@ -30,12 +30,12 @@ type Kind = "system" | "module" | "page" | "feature" | "test";
 type State = { runId: string; round: number; status: string; locations: { file: string; start?: number; end?: number }[]; note: string; at: string };
 type TestStatus = "passed" | "failed" | "skipped";
 type TestState = { status: TestStatus; passed: number; failed: number; skipped: number; at: string };
-// What a run's agent reported for this point (report_tests, src/items/req-tests.ts), newest first; old results keep no artifacts.
+// What a run's agent reported for this point (report_tests, src/context/items/work/req-tests.ts), newest first; old results keep no artifacts.
 type TestResult = { id: string; runId: string; workId: string | null; round: number; name: string; file: string; status: TestStatus; mode: string; note: string; commit: string; artifacts: Artifact[]; pruned: boolean; createdBy: string; at: string };
 type Node = { id: string; spaceId: string; parentId: string | null; kind: Kind; title: string; body: string; acceptance: string; refs: string[]; tests: { file?: string; name?: string }[]; confirmed: boolean; status: "active" | "deleted" | "removed"; version: number; createdBy: string; updatedAt: string; depth: number; state: State | null; testState?: TestState | null; links: number; work: { total: number; waiting: number } | null };
 type Version = { id: string; version: number; change: string; title: string; reason: string; sourceRefs: string[]; by: string; runId: string | null; at: string };
 type Link = { id: string; direction: "in" | "out"; note: string; other: { id: string; spaceId: string; kind: Kind; title: string; status: string } | null };
-// The delegations and branch reviews done for the items this node belongs to, as 交办 lists them (src/agents/code-works.ts).
+// The delegations and branch reviews done for the items this node belongs to, as 交办 lists them (src/loops/coding/tasks/code-works.ts).
 type Detail = { node: Node; path: { id: string; kind: Kind; title: string }[]; children: Node[]; versions: Version[]; links: Link[]; state: State | null; works: Work[]; testState: TestState | null; testResults: TestResult[]; items?: { id: string; title: string }[] };
 
 const KIND: Record<Kind, string> = { system: "系统", module: "模块", page: "页面", feature: "功能", test: "测试点" };

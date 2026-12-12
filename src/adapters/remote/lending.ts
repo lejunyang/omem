@@ -158,7 +158,7 @@ export function refusedOpen(ctx: ToolContext, args: string[]): string | null {
 
 type AskRow = { id: string; status: string; user_id: string; choice: number | null; approved: number | null; context: string | null };
 
-/** Asks of one handler, newest first; the context is read here, not in SQL (test/sql-inventory.test.ts). */
+/** Asks of one handler, newest first; the context is read here, not in SQL (test/kernel/db/dialect/sql-inventory.test.ts). */
 function asksOf(app: App, handler: string, status: string, userId?: string, mentions = "") {
   // `mentions` narrows the scan to contexts holding that text; the JSON is still checked below.
   const rows = all<AskRow>(app.db, `select id, status, user_id, choice, approved, context from asks where status = ? and context like ? and context like ?

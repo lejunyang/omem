@@ -19,7 +19,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   // --------------------------------------------------------------------- runs
   server.get("/api/runs", async (req) => {
     const o = q(z.object({ id: z.string().optional(), kind: z.string().optional(), exclude: z.string().optional(), space: z.string().optional(), status: z.string().optional(), parent: z.string().optional(), all: z.coerce.boolean().optional(), q: z.string().optional(), by: z.string().max(200).optional(), via: z.string().max(40).optional(), ai: z.string().max(80).optional(), model: z.string().max(120).optional(), brief: z.coerce.boolean().optional(), limit: z.coerce.number().optional(), offset: z.coerce.number().optional() }), req.query);
-    // Someone other than the owner: their own runs and the ones they may read (src/auth/permissions.ts).
+    // Someone other than the owner: their own runs and the ones they may read (src/kernel/identity/permissions.ts).
     const visibleTo = runAudience(app, who(req));
     const opts = { reviewAudience: runAudience(app,who(req),"code.review.view"), id: o.id, kind: o.kind, exclude: o.exclude, spaceIds: o.space ? spaceFamily(app, o.space) : undefined, status: o.status, parentId: o.parent, includeQuiet: o.all, q: o.q, by: o.by, via: o.via, ai: o.ai, model: o.model, visibleTo };
     const runs = listRuns(app, { ...opts, limit: o.limit, offset: o.offset, brief: o.brief }).map((r) => (r.status === "queued" ? { ...r, waiting: queueReason(app, r) } : r));
@@ -51,7 +51,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     const { triggerers } = await import("../../kernel/runs/run-trigger.ts");
     return { people: triggerers(app, { visibleTo: runReadableSpaces(app, who(req)) === null ? undefined : who(req) }) };
   });
-  // Coding work, one entry per delegation or branch review (src/agents/code-works.ts): the run page's “编码” view.
+  // Coding work, one entry per delegation or branch review (src/loops/coding/tasks/code-works.ts): the run page's “编码” view.
   server.get("/api/code-works", async (req) => {
     const o = q(z.object({ space: z.string().optional(), q: z.string().optional(), ended: z.coerce.boolean().optional(), limit: z.coerce.number().optional() }), req.query);
     const visibleTo = runAudience(app, who(req), "code.work.view");
@@ -83,7 +83,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     reply.header("X-Omem-Total-Usage", JSON.stringify(page.totalUsage));
     return summary === "true" ? page : page.views;
   });
-  // Who may read it is checked by the route (src/auth/routes.ts); its sub-runs only as far as they are readable too.
+  // Who may read it is checked by the route (src/kernel/identity/routes.ts); its sub-runs only as far as they are readable too.
   server.get("/api/runs/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const o = q(z.object({ after: z.coerce.number().optional() }), req.query);

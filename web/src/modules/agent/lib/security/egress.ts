@@ -1,5 +1,5 @@
 /**
- * The egress proxy of members' sandboxes (`GET /api/security/egress`, src/agents/egress-run.ts): the
+ * The egress proxy of members' sandboxes (`GET /api/security/egress`, src/kernel/agent/egress/egress-run.ts): the
  * settings, whether this machine can run it, and which hosts recent runs reached. Pure.
  */
 export type EgressMode = "strict-only" | "all-sandboxed" | "off";

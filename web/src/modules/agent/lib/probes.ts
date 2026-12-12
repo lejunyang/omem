@@ -2,7 +2,7 @@ import { reactive } from "vue";
 import { post } from "../../../api";
 import { modelLabel } from "./model-names";
 
-/** The models and effort levels a backend offers (src/agents/probe.ts). */
+/** The models and effort levels a backend offers (src/loops/improve/probe.ts). */
 export type Probe = { agent?: string; models: string[]; efforts: string[]; effortsByModel?: Record<string, string[]>; modelNames?: Record<string, string>; inputsByModel?: Record<string, string[]>; modes?: string[]; error?: string; at?: string };
 
 /**

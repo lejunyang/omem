@@ -4,7 +4,7 @@ import { get, post } from "../../../api";
 import { toast } from "../../../store";
 
 /**
- * Rules that asked to work as this person (src/rules/run-as.ts): what each one does, whether they
+ * Rules that asked to work as this person (src/loops/rules/run-as.ts): what each one does, whether they
  * agreed, and a button to agree or withdraw. Shown on one's own account page only when there are any.
  */
 type Entry = { ruleId: string; name: string; description: string; status: "pending" | "granted" | "declined" | "revoked" | "unavailable" };

@@ -138,7 +138,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     directPorts = null;
     await dp?.stop();
   });
-  // Every API route, for test/permissions.test.ts: each must say what it needs (src/auth/routes.ts).
+  // Every API route, for test/kernel/identity/permissions.test.ts: each must say what it needs (src/kernel/identity/routes.ts).
   server.addHook("onRoute", (r) => {
     if (r.url.startsWith("/api/")) for (const m of [r.method].flat()) registeredRoutes.add(`${m} ${r.url}`);
   });
@@ -162,8 +162,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     reply.status(status).send({ ...(error instanceof HttpError && error.responseFields), error: message });
   });
 
-  // API auth (src/auth/http.ts): a token, a login session, or this machine (the owner, unless a
-  // token is configured). What each route needs is in src/auth/routes.ts, checked once the body is
+  // API auth (src/kernel/identity/http.ts): a token, a login session, or this machine (the owner, unless a
+  // token is configured). What each route needs is in src/kernel/identity/routes.ts, checked once the body is
   // parsed (some rules find the space in it).
   server.decorateRequest("userId", "owner");
   server.addHook("onRequest", async (req, reply) => {
@@ -182,7 +182,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (req.routeOptions.url === "/api/credentials/outcome" || req.routeOptions.url === "/api/remote/agent-browser") return; // Authenticated by gateCaller.
     // The API-key relay checks its own per-backend token (core/ai-relay.ts).
     if (!req.url.startsWith("/api/") || /^\/api\/(tools|command-gate|operation-gate|code-index\/notify|hooks|ai\/relay)(\/|\?|$)/.test(req.url)) return;
-    // A credential omem did not issue: an authenticator plugin checks it first (src/auth/authenticators.ts).
+    // A credential omem did not issue: an authenticator plugin checks it first (src/kernel/identity/login/authenticators.ts).
     await checkBearer(app, bearerToken(req));
     // The one read without a token: a share link (core/shares.ts) carries its own, and the route
     // returns only the snapshot that share holds.
@@ -335,7 +335,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const own = [Number(url.port), app.config.preview.port].filter((p): p is number => !!p);
     directPorts = await (await import("../../kernel/preview/preview-direct.ts")).startPreviewDirect(app, host, own, opts.quiet);
   }
-  // HTTPS (HTTP/2) for browsers beside the plain port (src/server/secure.ts). Not starting it does
+  // HTTPS (HTTP/2) for browsers beside the plain port (src/kernel/http/secure.ts). Not starting it does
   // not stop omem: the plain port is still there.
   const https = app.config.https;
   if (https && (https.selfSigned || (https.cert && https.key)) && opts.secure !== false) {

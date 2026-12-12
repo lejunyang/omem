@@ -12,7 +12,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 检索与记忆 → 重排 (src/search/rerank.ts): on or off, and who scores — the local cross-encoder, a
+ * 设置 → 检索与记忆 → 重排 (src/context/search/rerank.ts): on or off, and who scores — the local cross-encoder, a
  * `/rerank`-shaped API, or a plugin's reranker. Where it comes from is a draft with its own save, tried first
  * (`POST /api/search/rerank/test`); the switch and the local tuning are saved as they change.
  */

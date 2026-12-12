@@ -36,7 +36,7 @@ export function registerWriteFileTool() {
         if (item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能给他人的事项挂文件");
       }
       // A run in the owner's personal space working on one business space's item, conversation, bound
-      // chat or rule writes there (src/sources/homing.ts), when this run may write there.
+      // chat or rule writes there (src/context/sources/intake/homing.ts), when this run may write there.
       let followed = "";
       if (!a.space && !a.item && ctx.runId) {
         let m: ReturnType<typeof matterSpace> = null;

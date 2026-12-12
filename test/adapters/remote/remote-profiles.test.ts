@@ -12,7 +12,7 @@ import { profileDir } from "../../../src/adapters/remote/sessions.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
-// Long-lived browser profiles on the 远程 page (src/remote/profiles.ts): what each holds, delete, rename with
+// Long-lived browser profiles on the 远程 page (src/adapters/remote/profiles.ts): what each holds, delete, rename with
 // an alias, temporary ones that expire, and Chromium locks left by browsers that are gone.
 
 const script = join(import.meta.dirname, "../../..", "skills", "library", "desktop-control", "scripts", "browser.mjs");

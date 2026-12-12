@@ -142,7 +142,7 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
     if (!requested.length)
       throw new HttpError(403, `${reason}未找到适合申请的只读权限（飞书返回：${e.scopes.join(" 或 ")}）。请应用管理员核对接口权限；不会为这次读取申请读写权限。`);
     const scope = requested[0];
-    // Someone else's connection (src/auth/lark-user.ts): they authorize the scope on their own connection, from the account page.
+    // Someone else's connection (src/adapters/channels/lark/auth/lark-user.ts): they authorize the scope on their own connection, from the account page.
     const actor = larkActing();
     // A colleague's grant (auth/grants.ts) lacks it: dropped, so the next try gives them a fresh link with what is needed.
     if (actor?.userId.startsWith("lark:")) {

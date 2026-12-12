@@ -686,7 +686,7 @@ await trustPlugin(app, "opsmeter", "inprocess");
   for (let n = 0; n < 4; n++) call("demo-refused");
   await flushTelemetry(app);
 }
-// 最近的错误 (src/core/incidents.ts, 数据页 → 服务状态): fictional records of the last two days, newest first.
+// 最近的错误 (src/kernel/base/diagnostics/incidents.ts, 数据页 → 服务状态): fictional records of the last two days, newest first.
 {
   const { recordIncident } = await import("../src/kernel/base/diagnostics/incidents.ts");
   const seeds: [import("../src/kernel/base/diagnostics/incidents.ts").IncidentInput, number, number][] = [
@@ -2121,7 +2121,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
   });
 }
 
-// ---- 插件参与检索 (src/search/providers.ts): a fictional plugin with two recall routes and a reranker ----
+// ---- 插件参与检索 (src/context/search/providers.ts): a fictional plugin with two recall routes and a reranker ----
 // Registered in process like the platform above; nothing is turned on, the `search-providers` shot does that.
 {
   const context = (_app: App, userId: string, spaceId: string, signal: AbortSignal) => ({ userId, spaceId, signal, connection: async () => null });
@@ -2165,14 +2165,14 @@ setKey(app.home, "demo-cloud", "demo-key-not-a-secret");
   embedders.set("library:vectors", { plugin: "library", spaces: ["shop"], context, def: { id: "vectors", name: "示例资料库向量", model: "demo-vec-64", dimensions: 64, maxBatch: 16, async embed(texts) { return texts.map((t) => toyVector(t)); } } });
 }
 
-// ---- 设备 (src/core/peers.ts): one paired device, which also holds a pairing token of this one -------------
+// ---- 设备 (src/kernel/peers/peers.ts): one paired device, which also holds a pairing token of this one -------------
 // Its address is a documentation range: the status check finds it offline. The board above sends two of its
 // parts there (the `settings-devices-work` and progress shots).
 savePeers(app, [{ id: "lab-mac", url: "http://192.0.2.20:4317", token: "demo-peer-token", addedAt: new Date(Date.now() - 6 * 86400_000).toISOString() }]);
 invite(app, { label: "lab-mac" });
 invite(app, { label: "家里的台式机" });
 
-// ---- 读一种新格式、页面类型 (src/plugins/formats.ts): a fictional plugin's parsers and page kind ----
+// ---- 读一种新格式、页面类型 (src/kernel/modules/plugins/catalog/formats.ts): a fictional plugin's parsers and page kind ----
 // Two sources it read (a table and records) and a Wiki page of its kind. Registered in process.
 const sampleTable = upsertSource(app, { spaceId: "shop", kind: "doc", uri: "data/十月退款抽样.csv", title: "十月退款单抽样", text: [
   "# 十月退款单抽样", "", "| 单号 | 原因 | 金额 | 状态 |", "|---|---|---|---|",
@@ -2209,7 +2209,7 @@ writePage(app, "shop", "ops/runbook-negative-amount", { meta: { title: "退款�
   "## 怎么处理", "请用户刷新后重新提交；仍是负数的转值班。", "", "## 找谁", "后端值班：小王。",
 ].join("\n") }, { actor: "wiki-writer" });
 
-// ---- 通知出口 (src/plugins/notifier.ts): a fictional plugin with two outlets, registered in process ----
+// ---- 通知出口 (src/kernel/modules/plugins/services/notifier.ts): a fictional plugin with two outlets, registered in process ----
 // One can carry questions; the other cannot reach anyone (its hint shows when the row opens). The owner
 // has the first on for normal and above; the `settings-outlets` shot shows it.
 {
@@ -2228,7 +2228,7 @@ writePage(app, "shop", "ops/runbook-negative-amount", { meta: { title: "退款�
   app.config.notify.outlets = { owner: [{ id: "pager:phone", minUrgency: "normal", askKinds: ["question"] }] };
 }
 
-// ---- other people (src/auth/capabilities.ts) ---------------------------------------------------
+// ---- other people (src/kernel/identity/capabilities.ts) ---------------------------------------------------
 // 小周 reads the shop's work as a read-only observer; 小林 is a member with two capabilities set
 // apart from the preset and one space set on its own. Their tokens log the page in as them.
 const xiaozhou = createUser(app, { id: "xiaozhou", name: "小周", role: "observer" });
@@ -2238,14 +2238,14 @@ addMember(app, "shop", xiaolin.id, "contributor");
 addMember(app, "refund", xiaolin.id, "reader");
 for (const [capability, kind, scope, effect] of [["work.view", "global", "", "allow"], ["items.operate", "global", "", "deny"], ["items.view", "space", "shop", "allow"]] as const)
   run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", xiaolin.id, capability, kind, scope, effect, new Date().toISOString(), "owner", new Date().toISOString());
-// Settings by area (src/auth/settings-sections.ts): 小林 sees and changes the assistant area; 小周 reads
+// Settings by area (src/kernel/identity/settings-sections.ts): 小林 sees and changes the assistant area; 小周 reads
 // the knowledge and assistant areas. The `settings-member` shot opens the page as 小林.
 for (const [user, capability] of [[xiaolin.id, "settings.assistant.view"], [xiaolin.id, "settings.assistant.edit"], [xiaozhou.id, "settings.knowledge.view"], [xiaozhou.id, "settings.assistant.view"]] as const)
   run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,'global','','allow',?,?,?)", user, capability, new Date().toISOString(), "owner", new Date().toISOString());
 // 小吴: a member with nothing set apart, to compare the nav against the preset.
 const xiaowu = createUser(app, { id: "xiaowu", name: "小吴", role: "member" });
 addMember(app, "shop", xiaowu.id, "reader");
-// 成员的助手 (src/core/member-assist.ts): the owner turned the routine look on for members and lets those runs
+// 成员的助手 (src/kernel/identity/member-assist.ts): the owner turned the routine look on for members and lets those runs
 // fall back to his own login; 小林 is set apart with the daily item card at a time of his own and his item
 // notices in Feishu, 小吴 keeps the defaults. The `members-assist` and `account-assist` shots show both sides.
 app.config.members.assist = {
@@ -2257,7 +2257,7 @@ const xiaolinToken = createApiToken(app, xiaolin.id, "演示");
 const xiaowuToken = createApiToken(app, xiaowu.id, "演示");
 // The owner signed in with a token: the cloud tools card is not served to a page opened straight on the machine.
 const ownerToken = createApiToken(app, "owner", "演示");
-// ---- 凭据 (src/agents/credentials.ts): who holds what (the `account-credentials` shot, 设置 → 成员) ----
+// ---- 凭据 (src/kernel/agent/credentials/credentials.ts): who holds what (the `account-credentials` shot, 设置 → 成员) ----
 // 小吴 logged in to the example account (valid a week) and lends it to 小林; 小林's ends in two days and he
 // lends it to everyone; 小周 only chose not to lend; the owner's is this machine's own login.
 {
@@ -2276,8 +2276,8 @@ const ownerToken = createApiToken(app, "owner", "演示");
     values('owner',?,'logged-in',null,?,'',?,?,'{}',?)
     on conflict(user_id,kind) do update set state=excluded.state,expires_at=excluded.expires_at,checked_at=excluded.checked_at,sharing=excluded.sharing,supplied_backends=excluded.supplied_backends`, demoKind, Date.now() + 20 * day, new Date().toISOString(), JSON.stringify({ scope: "all", members: [] }), JSON.stringify(["acmeauth:demo"]));
 }
-// 小林's own line (src/items/member-work.ts), and what waits for him: the owner's assistant asked him how
-// the refund API is going (src/items/member-progress.ts).
+// 小林's own line (src/context/items/members/member-work.ts), and what waits for him: the owner's assistant asked him how
+// the refund API is going (src/context/items/members/member-progress.ts).
 {
   const at = new Date().toISOString();
   const mine = upsertItem(app, undefined, { spaceId: "shop", kind: "line", title: "小林 · 订单导出改造", detail: "导出支持按发货状态筛选，月底前上线。", userId: xiaolin.id }, "user");
@@ -2372,7 +2372,7 @@ let evolutionCompare = "";
   const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/context/skills/personal-skills.ts");
   const { notePersonalSkillRead } = await import("../src/context/skills/skill-promote.ts");
   const { createProposal } = await import("../src/kernel/proposals/proposals.ts");
-  // 建自己的技能 is one of 成员的助手's switches (members.assist, src/auth/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
+  // 建自己的技能 is one of 成员的助手's switches (members.assist, src/kernel/identity/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
   app.config.members.assist.people[xiaolin.id] = { ...app.config.members.assist.people[xiaolin.id], skills: true };
   const standup = "## 什么时候用\n\n每天早上整理站会要说的三件事。\n\n## 步骤\n\n1. 读昨天自己的事项和交办，列出做完的\n2. 列今天要做的，最多三条\n3. 卡住的事单独一段，写清在等谁\n\n## 格式\n\n照 `references/站会模板.md` 写，每段不超过两行。";
   savePersonalSkill(app, xiaolin.id, { name: "daily-standup", description: "整理每天站会要说的：昨天做完的、今天要做的、卡在哪", body: standup, files: { "references/站会模板.md": "**昨天**：……\n\n**今天**：……\n\n**卡住**：……（在等谁）" } }, "user");
@@ -2623,7 +2623,7 @@ async function prepareNetworkDemo(page: Page) {
   });
 }
 /**
- * 远程 → 交给成员 (src/remote/grants.ts): the demo machine opens no real browser (that needs aad), so the
+ * 远程 → 交给成员 (src/adapters/remote/grants.ts): the demo machine opens no real browser (that needs aad), so the
  * session list, its picture and the grant requests are answered here; members and their capabilities
  * are answered too, so the demo library's own members stay as the other shots show them.
  */
@@ -3204,7 +3204,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator("#set-guests").scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
   } },
-  // The owner's lines as the read-only observer 小周 sees them (src/items/member-work.ts).
+  // The owner's lines as the read-only observer 小周 sees them (src/context/items/members/member-work.ts).
   { name: "observer-work", path: "/", init: { "omem-token": xiaozhouToken } },
   // A member's work page: 小林's own line, the owner's he may read, and what waits for him on the right.
   { name: "work-member", path: "/", init: { "omem-token": xiaolinToken } },

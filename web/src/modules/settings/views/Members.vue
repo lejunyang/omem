@@ -14,7 +14,7 @@ async function saveIsolation(mode: "prefer" | "require") {
   if (!config.value) return;
   await saveConfig({ agents: { ...config.value.agents, accountIsolation: mode } }, mode === "require" ? "成员的运行不能隔离时不再启动" : "成员的运行不能隔离时照常运行并记一笔");
 }
-/** Background work in a member's personal space (agents.members.spaceWork, src/agents/space-payer.ts). */
+/** Background work in a member's personal space (agents.members.spaceWork, src/kernel/agent/accounts/space-payer.ts). */
 const spaceWork = computed(() => config.value?.agents?.members?.spaceWork ?? { own: true, ownerBelow: 70 });
 async function saveSpaceWork(patch: { own?: boolean; ownerBelow?: number }, note: string) {
   if (!config.value) return;

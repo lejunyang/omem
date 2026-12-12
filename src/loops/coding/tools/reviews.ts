@@ -13,7 +13,7 @@ import { canReadRun, requirePerm } from "../../../kernel/identity/permissions.ts
 import { fetchBranchAsync, listBranches, git, defaultBaseRef } from "../../../core/git.ts";
 import { branchIndexes } from "../branch/worktree-index.ts";
 
-/** Git work before coding (src/agents/code-sync.ts). */
+/** Git work before coding (src/loops/coding/branch/code-sync.ts). */
 const branchSyncFields = {
   pull: z.boolean().optional().describe("先拉取目标分支在 origin 上的新提交（能快进就快进，分叉了按 mode 合并或变基）"),
   onto: z.string().trim().min(1).max(250).optional().describe("合并或变基到这个分支的最新提交（如 main）；不填则拉取目标分支"),

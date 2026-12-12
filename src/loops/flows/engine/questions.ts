@@ -45,7 +45,7 @@ export function questionCard(app: App, f: ItemFlow, d: FlowStage, s: StageRow, k
   return stageCard(app, item, d, kind, {
     problem: p.ask,
     result: p.result ? askNote(p.result) : "",
-    // Each stage before, by its one-line summary (a stage note's first paragraph, rules in roles/_common.md);
+    // Each stage before, by its one-line summary (a stage note's first paragraph, rules in src/kernel/agent/roles/_common.md);
     // its full report stays on the flow page.
     before: p.before && ups.length ? ups.map(({ def, row }) => {
       const said = row!.note ? leadSentence(resultNote(app, f.itemId, row!)) : "";

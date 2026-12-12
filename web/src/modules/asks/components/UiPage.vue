@@ -8,7 +8,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 /**
  * An interactive page an agent wrote (`ui_page`, docs/v2/kernel/interactive-ui.md): a srcdoc frame with
  * `sandbox="allow-scripts"` only, so it runs with an opaque origin, and a policy in its document
- * that allows nothing from the network. It talks to us through `window.omem` (src/agents/ui-pages.ts):
+ * that allows nothing from the network. It talks to us through `window.omem` (src/kernel/asks/ui-pages.ts):
  * we answer only messages from this frame, send it the theme, take its height, keep its draft and,
  * when it belongs to an open question, send its answer.
  */

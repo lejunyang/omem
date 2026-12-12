@@ -18,7 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
  * its own home under the data directory (`<home>/service/pm2`), so it does
  * not touch a PM2 the user may run for other things. Restarts on crash with
  * backoff, rotates logs with pm2-logrotate. Starting at login/boot is opt-in:
- * `omem service enable` (src/core/autostart.ts).
+ * `omem service enable` (src/kernel/base/autostart.ts).
  */
 export type ServiceAction = "start" | "stop" | "restart" | "status";
 const NAME = "omem";
@@ -131,7 +131,7 @@ export async function manageService(home: string, action: ServiceAction) {
     if (app) await command(["stop", NAME]);
     if (await find("pm2-logrotate")) await command(["stop", "pm2-logrotate"]);
     await command(["kill"]).catch(() => {});
-    // The web VS Code server outlives restarts (src/server/ide-process.ts); stopping the service stops it too.
+    // The web VS Code server outlives restarts (src/adapters/remote/ide/ide-process.ts); stopping the service stops it too.
     (await import("../adapters/remote/ide/ide-process.ts")).stopIdeProcess(home);
   }
   let h = await health();

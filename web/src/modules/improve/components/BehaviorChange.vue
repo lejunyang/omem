@@ -29,7 +29,7 @@ import RichText from "../../../ui/RichText.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * A change the assistant made to how it works (src/agents/behavior-changes.ts): what will differ and
+ * A change the assistant made to how it works (src/loops/improve/behavior-changes.ts): what will differ and
  * why, undo, then every file's paragraphs before and after (ChangeBlocks: one column or side by side).
  * Shown in the sheet the 进化 list opens (EvolutionCompare.vue) and, inside Feishu, on its own page
  * (`#/ui/<askId>`). `revise`: offer 接着改 (the list starts the conversation).

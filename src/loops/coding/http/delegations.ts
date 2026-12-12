@@ -67,7 +67,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ squash: z.string().trim().max(10000).optional(), force: z.boolean().optional(), spaces: z.array(z.string().min(1)).max(50).optional() }), req.body ?? {});
     return applyCodeRun(app, (req.params as { id: string }).id, { squash: b.squash || undefined, force: b.force, spaces: b.spaces });
   });
-  // A delegation's work branch (src/agents/code-branch.ts): its state, and what the owner does with it before confirming.
+  // A delegation's work branch (src/loops/coding/branch/code-branch.ts): its state, and what the owner does with it before confirming.
   server.get("/api/runs/:id/branch", async (req) => {
     const id = (req.params as { id: string }).id;
     const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
@@ -372,7 +372,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     return { fixedBy: fixedByInfo(app, by), newer: newerWork(app, id, who(req)) };
   });
   // A file of a delegation as it is now: the worktree while it exists, else the repository (after apply).
-  // The owner's call on a finding, and starting the fix (src/agents/review-fix.ts).
+  // The owner's call on a finding, and starting the fix (src/loops/coding/review/review-fix.ts).
   const ownRun = (req: FastifyRequest, id: string) => {
     const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");

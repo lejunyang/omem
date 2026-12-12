@@ -1,7 +1,7 @@
 import { reactive } from "vue";
 import { get, post, put } from "../../../api";
 
-/** A network condition (config agents.networkPolicies, src/agents/network-policy.ts). */
+/** A network condition (config agents.networkPolicies, src/kernel/agent/egress/network-policy.ts). */
 export type NetworkPolicy = {
   id: string; name: string; backends: string[];
   connection: { type: "system" } | { type: "proxy"; url: string };

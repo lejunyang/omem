@@ -35,7 +35,7 @@ export type Source = {
   nodeLevel?: string | null;
   nodeLevelBy?: string | null;
   level?: { level: string; by: string | null; inherited: boolean };
-  /** restricted: only its viewers and the space's managers; lark-access: a Feishu document read in full only by those Feishu lets view it (src/auth/visibility.ts). */
+  /** restricted: only its viewers and the space's managers; lark-access: a Feishu document read in full only by those Feishu lets view it (src/kernel/identity/visibility.ts). */
   visibility?: "space" | "restricted" | "lark-access";
 };
 type Row = {

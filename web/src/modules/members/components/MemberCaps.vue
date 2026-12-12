@@ -11,7 +11,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import { state, toast } from "../../../store";
 
 /**
- * What one member may do (src/auth/capabilities.ts, docs/v2/kernel/multi-user.md “成员能力”): the preset on
+ * What one member may do (src/kernel/identity/capabilities.ts, docs/v2/kernel/multi-user.md “成员能力”): the preset on
  * top, then every capability by area with where it comes from, and a three-way choice — follow the
  * preset, allow, or not. A space-scoped one opens to the spaces the member can read, each with its own
  * choice. Changes stay here until 保存 sends the whole set (`PUT /api/members/:id/capabilities`).

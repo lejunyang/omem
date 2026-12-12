@@ -10,7 +10,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 助手 → 推进工作 → 事项同步 (src/items/providers.ts): entries on a platform (issues, requirements)
+ * 设置 → 助手 → 推进工作 → 事项同步 (src/context/items/providers.ts): entries on a platform (issues, requirements)
  * kept as items. A plugin offers what can be read; the person subscribes a target into one space and
  * says whether new entries wait as candidates and whether status changes made here go back. The card
  * is not rendered until a plugin offers a source or there is a subscription to show.

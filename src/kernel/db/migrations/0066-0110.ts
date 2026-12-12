@@ -1,5 +1,5 @@
 export const v66To110: readonly string[] = [
-  // Who may see a source beyond its space (src/auth/visibility.ts): restricted ones only their
+  // Who may see a source beyond its space (src/kernel/identity/visibility.ts): restricted ones only their
   // viewers and the space's managers; under a space's Feishu access check, what Feishu said each
   // person may view, kept a day.
   `alter table sources add column visibility text not null default 'space';   -- space | restricted
@@ -114,7 +114,7 @@ export const v66To110: readonly string[] = [
     review_run_id text
   );
   create index voice_sessions_user on voice_sessions(user_id, purpose, started_at);`,
-  // Platforms someone asked to keep in sync (src/plugins/platforms.ts): a reader of a platform pack, the
+  // Platforms someone asked to keep in sync (src/kernel/modules/plugins/catalog/platforms.ts): a reader of a platform pack, the
   // thing on the platform, the space its sources go to, and the reader's own position (what changed since).
   `create table platform_watches (
     id text primary key,
@@ -131,7 +131,7 @@ export const v66To110: readonly string[] = [
     unique (user_id, provider, kind, target)
   );
   alter table auth_states add column scopes text not null default '';`,
-  // Run artifacts (src/agents/artifacts.ts): screenshots, recordings, reports a run hands in; the
+  // Run artifacts (src/kernel/agent/run/artifacts.ts): screenshots, recordings, reports a run hands in; the
   // files are under <home>/artifacts/<id>/, served by the key (a report's own files load by relative URL).
   `create table run_artifacts (
     id text primary key,
@@ -169,7 +169,7 @@ export const v66To110: readonly string[] = [
   );
   create index ui_views_conversation on ui_views(conversation_id, created_at);
   create index ui_views_run on ui_views(run_id);`,
-  // Interactive pages (src/agents/ui-pages.ts), one row per version; a question's unsent draft.
+  // Interactive pages (src/kernel/asks/ui-pages.ts), one row per version; a question's unsent draft.
   `alter table asks add column draft text;
   create table ui_pages (
     id text not null,
@@ -183,7 +183,7 @@ export const v66To110: readonly string[] = [
     primary key (id, version)
   );
   create index ui_pages_conversation on ui_pages(conversation_id);`,
-  // Test results per requirement / test point (src/items/req-tests.ts): what a run's agent ran and
+  // Test results per requirement / test point (src/context/items/work/req-tests.ts): what a run's agent ran and
   // how it went, with the artifacts it handed in for it (only the latest few results keep theirs).
   // An artifact file's content hash: the same file handed in again is a link to the stored one.
   `create table req_tests (
@@ -237,7 +237,7 @@ export const v66To110: readonly string[] = [
   );
   alter table api_tokens add column client text not null default '';
   update users set email = nullif(lower(trim(email)), '') where email is not null;`,
-  // Which chunk vectors changed, in order (src/search/vectors.ts): the search process keeps its
+  // Which chunk vectors changed, in order (src/context/search/vectors/vectors.ts): the search process keeps its
   // in-memory matrices current from this log and trusts its on-disk snapshot only up to the log's
   // position, instead of reading every vector again (a million 1024-dim vectors took 20+ seconds).
   // Written by triggers so every writer counts, the directory-import process included. A row is
@@ -300,7 +300,7 @@ export const v66To110: readonly string[] = [
   // A review finding names the design's decision it is about (docs/v2/loops/coding/coding-plan.md §3); `decision`
   // is the owner's fix / later / wontfix and stays as it is.
   `alter table review_findings add column design_decision text;`,
-  // What each run is working on (src/agents/run-scope.ts, docs/v2/loops/awareness.md): the Feishu chat and
+  // What each run is working on (src/kernel/agent/run/run-scope.ts, docs/v2/loops/awareness.md): the Feishu chat and
   // topic it answers in or was triggered from, the conversation, the messages that started it, and the
   // items it was given or touched. Derived by the host, never stated by the model; runs that share a
   // key see each other, and the owner's words in their scope are checked before they post.
@@ -315,7 +315,7 @@ export const v66To110: readonly string[] = [
     primary key (run_id, kind, key, topic)
   );
   create index run_scope_key on run_scope(kind, key);`,
-  // Material leaving the owner's personal space (src/sources/homing.ts, docs/v2/loops/archive-routing.md):
+  // Material leaving the owner's personal space (src/context/sources/intake/homing.ts, docs/v2/loops/archive-routing.md):
   // how each move was made (manual | rule | binding | ai | follow) and the facts it was made on; the
   // archivist's verdict on what it kept (personal | unsure | proposed) with the spaces it considered;
   // the queue of sources to be judged again and the evidence each one was last judged with.
@@ -326,7 +326,7 @@ export const v66To110: readonly string[] = [
    create table archive_recheck (source_id text primary key, reason text not null, priority integer not null default 1, queued_at text not null);
    create index archive_recheck_order on archive_recheck(priority, queued_at);
    create table archive_evidence (source_id text primary key, fingerprint text not null, at text not null);`,
-  // Open questions of a Wiki page (src/wiki/questions.ts, docs/v2/context/wiki-verify.md): what the writer was not
+  // Open questions of a Wiki page (src/context/wiki/questions.ts, docs/v2/context/wiki-verify.md): what the writer was not
   // sure of, kept out of the page. Investigated by an agent; what it cannot settle waits on the page for whoever uses it next.
   `create table wiki_questions (
     id text primary key,
@@ -347,20 +347,20 @@ export const v66To110: readonly string[] = [
   );
   create index wiki_questions_page on wiki_questions(space_id, page, status);
   create index wiki_questions_status on wiki_questions(space_id, status, importance);`,
-  // What the nightly “从个人空间归位” check (src/sources/homing.ts) looks up per source, indexed so it
+  // What the nightly “从个人空间归位” check (src/context/sources/intake/homing.ts) looks up per source, indexed so it
   // never scans: a source's knowledge-base folder, a source's moves, the archivist's open verdicts, and
   // which captured messages link which Feishu document (lark_doc_links: written when messages are
-  // stored, older messages filled in by the check in batches, src/sources/doc-links.ts).
+  // stored, older messages filled in by the check in batches, src/context/sources/links/doc-links.ts).
   `create index sources_wiki_parent on sources(json_extract(meta, '$.wikiParentNodeToken')) where json_extract(meta, '$.wikiParentNodeToken') is not null;
    create index source_moves_source on source_moves(source_id, id);
    create index source_routes_verdict on source_routes(verdict) where verdict is not null;
    create table lark_doc_links (token text not null, message_id text not null, chat_id text not null, primary key(token, message_id));`,
-  // A knowledge base's documents live in the space it is filed under (src/sources/kb-home.ts): the
+  // A knowledge base's documents live in the space it is filed under (src/context/sources/intake/kb-home.ts): the
   // documents of one knowledge base by index, and directories filed under a space of their own.
   `create index sources_wiki_space on sources(json_extract(meta, '$.wikiSpaceId'), space_id) where json_extract(meta, '$.wikiSpaceId') is not null;
    create table wiki_node_homes (token text primary key, wiki_space_id text, space_id text not null, by text not null default 'owner', at text not null);
    create index wiki_node_homes_kb on wiki_node_homes(wiki_space_id);`,
-  // How a run came about and whose message or action led to it (src/core/run-trigger.ts); the person's
+  // How a run came about and whose message or action led to it (src/kernel/runs/run-trigger.ts); the person's
   // key on its own column for the run page's filter. Older runs: what their input says.
   `alter table runs add column trigger text;
    alter table runs add column trigger_by text;
@@ -382,7 +382,7 @@ export const v66To110: readonly string[] = [
      trigger = json_object('via', 'chat', 'by', json_object('key', 'user:' || coalesce(user_id, 'owner'),
        'name', case when coalesce(user_id, 'owner') = 'owner' then '你' else coalesce((select name from users where id = runs.user_id), user_id) end))
      where kind = 'ask';`,
-  // What the owner does when someone looks for them (src/mentions/reply-learn.ts): one row per
+  // What the owner does when someone looks for them (src/loops/mentions/reply-learn.ts): one row per
   // message that reached 有人找你 — the draft, what became of it, and the owner's own reply or silence.
   `create table reply_samples (
      id text primary key,                 -- the mention run
@@ -412,10 +412,10 @@ export const v66To110: readonly string[] = [
    create index reply_samples_chat on reply_samples(chat_id, created_at);
    create index reply_samples_open on reply_samples(created_at) where settled_at is null;
    create index reply_samples_handle on reply_samples(handle_run) where handle_run is not null;`,
-  // What another person's omem may use here besides shared spaces (src/core/mesh.ts): ask an Agent,
+  // What another person's omem may use here besides shared spaces (src/kernel/peers/mesh.ts): ask an Agent,
   // borrow an AI backend, see the assistants on this node's card; `daily` caps uses a day.
   `create table peer_grants (user_id text not null, kind text not null, name text not null, daily integer, created_at text not null, primary key(user_id, kind, name));`,
-  // Writes into a mirror of another node's space, waiting for its home to be reachable (src/core/mesh-write.ts).
+  // Writes into a mirror of another node's space, waiting for its home to be reachable (src/kernel/peers/mesh-write.ts).
   `create table fed_outbox (
      id text primary key,
      peer text not null,

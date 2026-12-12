@@ -3,7 +3,7 @@ import { HttpError } from "../../core/util.ts";
 /**
  * What an agent puts in front of the owner to decide or act on (a question, a blocked report, a
  * stage's result): one sentence first, then short sections. The check stops only the plain wall of
- * text; how to write one is in roles/_common.md ("给本人看的问题和报告").
+ * text; how to write one is in src/kernel/agent/roles/_common.md ("给本人看的问题和报告").
  */
 export const BRIEF_RULE =
   "第一段只写一句：要本人定什么（或卡在什么上、要谁做什么）。之后分段，每段用加粗的小标题开头：**现在**（现状和查实的事实）、**问题**（卡在哪、为什么，原因落到文件、接口或服务）、**做法**（可选的做法和各自的影响，推荐的放第一个）、**依据**（引用：src:…、运行、链接、LogID，一行一个）。每段两三句；日志、调查过程、长 ID 列表放进附件或运行，正文只引用。";

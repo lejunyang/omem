@@ -9,7 +9,7 @@ import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { relTime, toast } from "../../../store";
 
 /**
- * One's long-lived browser profiles on the 远程 page (src/remote/profiles.ts): what each takes, when it was
+ * One's long-lived browser profiles on the 远程 page (src/adapters/remote/profiles.ts): what each takes, when it was
  * last used, whether a browser has it open; delete, rename (the old name keeps working), keep for a while
  * or for good. A temporary profile is deleted once past its date and not in use.
  */

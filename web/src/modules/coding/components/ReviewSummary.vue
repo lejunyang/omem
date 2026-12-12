@@ -55,7 +55,7 @@ const lastAt = computed(() => rv.reviews.value.reduce((t, r) => (r.created_at > 
 const intoTask = (f: Finding) => f.state === "merged" && !f.merged_into && !!f.task_seq;
 const quiet = (f: Finding) => settled(f) || !!fixOf(f) || f.resolution === "fixed" || f.resolution === "moot" || (f.severity === "nit" && decisionOf(f) !== "fix");
 
-// ---- re-reviewing a branch (src/agents/rereview.ts) ----
+// ---- re-reviewing a branch (src/loops/coding/review/rereview.ts) ----
 // A re-review lists what it found of the earlier reviews' findings; any finished branch review can be
 // re-reviewed once the branch moved or the author answered.
 type Prior = { id: number; title: string; file_path: string | null; line: number | null; severity: Finding["severity"]; check_name: string; code_run_id: string; resolution: Resolution; resolution_note: string | null; external: External | null };

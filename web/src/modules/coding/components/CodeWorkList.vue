@@ -7,7 +7,7 @@ import { GROUPS, type CodeWork } from "../lib/works";
 
 /**
  * Every delegation and branch review, one row each, grouped by who it waits on (编码 → 交办;
- * src/agents/code-works.ts). `space` null: all spaces. Ended ones come last, the latest few unless
+ * src/loops/coding/tasks/code-works.ts). `space` null: all spaces. Ended ones come last, the latest few unless
  * asked for more. `active` is the open work's first round.
  */
 const props = defineProps<{ space: string | null; q: string; active: string | null }>();

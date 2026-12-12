@@ -21,7 +21,7 @@ import { json, now } from "../../../core/util.ts";
  * Once filed, everyone who reads that space reads the document: that is what filing it there is for.
  * A member who wants theirs read in full only by those Feishu lets view them says so
  * (`settings.larkDocs.teamHomingByAccess`, off unless they turn it on): the document then carries
- * that as its own property (`sources.visibility = 'lark-access'`, src/auth/visibility.ts), apart
+ * that as its own property (`sources.visibility = 'lark-access'`, src/kernel/identity/visibility.ts), apart
  * from the space's setting, and a manager of the space may change it on the document.
  */
 

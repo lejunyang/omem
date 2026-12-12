@@ -12,7 +12,7 @@ import { listRules, type Firing } from "../rules/store.ts";
  * What omem has learned lately, put in front of the agents that look back: the nightly dream, the coach
  * and the weekly report. The 关注 (their conversation summaries, cases and lessons), the items the
  * assistant made and what the owner did with them, the rules' firings, and the metrics past their
- * threshold. The host only gathers and counts; what to propose is the agents' call (roles/dreamer.md).
+ * threshold. The host only gathers and counts; what to propose is the agents' call (src/context/memory/roles/dreamer.md).
  */
 
 const KIND_LABEL: Record<ListenContext["kind"], string> = { place: "地方型", item: "事情型", situation: "持续跟进", default: "内置" };

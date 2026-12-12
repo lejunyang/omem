@@ -114,7 +114,7 @@ onMounted(async () => {
       </div>
       <ul v-if="n.bundleItems?.length"><li v-for="item in n.bundleItems" :key="item.id"><a v-if="item.link" :href="item.link">{{ item.title }}</a><span v-else>{{ item.title }}</span></li></ul>
       <template v-else-if="n.body">
-        <!-- A change the assistant made (src/agents/behavior-changes.ts): what will differ and why, with the full comparison a link away. -->
+        <!-- A change the assistant made (src/loops/improve/behavior-changes.ts): what will differ and why, with the full comparison a link away. -->
         <div class="body" :class="{ clip: long(n) && !opened[n.id] }"><Markdown :source="bodyOf(n)" compact /></div>
         <button v-if="long(n)" type="button" class="lnk small" :aria-expanded="!!opened[n.id]" @click="opened[n.id] = !opened[n.id]">{{ opened[n.id] ? "收起" : "展开全文" }}</button>
       </template>

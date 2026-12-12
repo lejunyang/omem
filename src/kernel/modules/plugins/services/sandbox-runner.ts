@@ -8,7 +8,7 @@ import { hookMetadata, validateHook } from "../hooks/hooks.ts";
 import { runHookAccept } from "../hooks/hook-accept.ts";
 
 /**
- * A plugin's code in its own process (src/plugins/sandbox.ts): started with Node's permission model,
+ * A plugin's code in its own process (src/kernel/modules/plugins/services/sandbox.ts): started with Node's permission model,
  * it may read its own directory and omem's package, write its own data directory, and nothing else on
  * this machine; no child processes. It holds no token or database: every call that needs one (a
  * platform request as someone, the plugin's records, saving a source) goes back to omem over IPC.

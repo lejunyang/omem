@@ -230,7 +230,7 @@ export function linesText(app: App): string {
   }).join("\n")}`;
 }
 
-/** Chats the nightly write-up fills in, at most this many a night (roles/work-state.md 群画像补缺). */
+/** Chats the nightly write-up fills in, at most this many a night (src/context/work/roles/work-state.md 群画像补缺). */
 const CHATS_TO_PROFILE = 6;
 
 /**

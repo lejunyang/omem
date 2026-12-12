@@ -2,7 +2,7 @@ import { type RouteRule, g, s, cap, STAGE_HOLDER, AGENTS, CODE } from "./rule.ts
 
 export const workRoutes: Record<string, RouteRule> = {
   // items and requirements (the handlers check whose item it is)
-  // metrics (src/data/http.ts): readable spaces only; editing needs write access to the metric's space
+  // metrics (src/context/metrics/http.ts): readable spaces only; editing needs write access to the metric's space
   "GET /api/metrics": cap("metrics.view", "list"),
   "GET /api/metrics/providers": cap("metrics.view", "list"),
   "GET /api/metrics/files": cap("metrics.view", "list"),

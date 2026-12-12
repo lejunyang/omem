@@ -4,7 +4,7 @@ import type { GlobalPerm, SpacePerm } from "../permissions.ts";
 
 /**
  * What each API route needs (docs/v2/kernel/multi-user.md, “在哪里检查”), checked in one place after the
- * body is parsed. Keyed by the route as registered (`GET /api/wiki/:space`). `test/route-perms.test.ts`
+ * body is parsed. Keyed by the route as registered (`GET /api/wiki/:space`). `test/kernel/identity/permissions.test.ts`
  * requires every /api route to be listed; one that is not is the owner's only.
  *
  * - `public`: no login (logging in itself, a share link, tool routes with a run's own token).

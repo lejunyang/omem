@@ -20,7 +20,7 @@ import type { LiveCommandCache } from "./evals/live-command.ts";
  * - `cache`: retrieval shared by the two arms of one replay: the same (tool, arguments, as-of) is
  *   computed once, wide (every level, the memory history), and each arm filters it its own way.
  *
- * An evaluation arm (src/evals/run.ts) sees the same way and carries three more things:
+ * An evaluation arm (src/loops/improve/evals/run.ts) sees the same way and carries three more things:
  * - `frozen`: its case's frozen evidence, given in place of a source, page or memory that is gone or
  *   was rewritten since (evals/frozen.ts); search results are never filled from it.
  * - `tape`: its case's recording (evals/tape.ts). Every tool that is not a library read, and every

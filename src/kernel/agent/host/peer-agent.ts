@@ -28,7 +28,7 @@ import type { ToolContext } from "../../tools/context.ts";
  * exception: queued as runs the device reads with read_run, see tools.ts peerDispatch),
  * wake or schedule later, wait for the owner, or change what runs here (profiles, skills, rules,
  * capture settings, repositories). Reading them (list_agents, list_rules, list_lark_chats…) stays.
- * test/peer-tools.test.ts fails when a new tool is in neither this list nor PEER_ALLOWED.
+ * test/kernel/peers/peer-tools.test.ts fails when a new tool is in neither this list nor PEER_ALLOWED.
  */
 export const PEER_DENY = new Set([
   ...WORK_BOARD_TOOLS, "start_long_task", "message_supervisor",

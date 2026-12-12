@@ -5,7 +5,7 @@ import { figma, figmaJson, fileKey, nodeId, nodeLink, PROVIDER } from "./api.ts"
 /**
  * Writing to Figma (docs/v2/loops/ui-design.md §9.2, group `figma-write`): a comment on a node or a reply,
  * and a link put on a node as a dev resource. With the caller's own connection, without asking the
- * owner first; the host writes every call to audit_events and the run (src/plugins/objects.ts).
+ * owner first; the host writes every call to audit_events and the run (src/kernel/modules/plugins/catalog/objects.ts).
  * Variables are not written.
  */
 export const WRITE_FEATURES = [

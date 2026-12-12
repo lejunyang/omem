@@ -6,7 +6,7 @@ import { deflateSync } from "node:zlib";
  * penalty. Pure functions, no dependency: a matrix of modules, drawn as PNG (node:zlib for IDAT) or SVG.
  *
  * Coordinates: `modules[y][x]`, true = dark. Tables below are the standard's (Table 9 for the block
- * structure, Annex E for the alignment patterns); test/qr.test.ts checks them against the published
+ * structure, Annex E for the alignment patterns); test/kernel/base/qr.test.ts checks them against the published
  * capacities, decodes what this writes and checks every block's Reed–Solomon syndromes.
  */
 
@@ -369,5 +369,5 @@ export function qrSvg(modules: boolean[][], opts: { scale?: number; margin?: num
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${w}" width="${w * scale}" height="${w * scale}" shape-rendering="crispEdges"><rect width="${w}" height="${w}" fill="#fff"/><path fill="#000" d="${d.join("")}"/></svg>`;
 }
 
-/** The steps by themselves, for test/qr.test.ts. */
+/** The steps by themselves, for test/kernel/base/qr.test.ts. */
 export const qrInternals = { EC_PER_BLOCK, BLOCKS, TOTAL_CODEWORDS, ALIGNMENT, dataCodewords, countBits, rsRemainder, encodeData, addErrorCorrection, formatBits, versionBits, masked, penalty };

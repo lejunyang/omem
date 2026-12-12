@@ -108,7 +108,7 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
   try {
     const names = (await client.listTools()).tools.map(t => t.name);
     const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
-    // The page's checker (src/wiki/verify.ts). FAKE_WIKI_CHECK_FILE holds how it judges: pass (default),
+    // The page's checker (src/context/wiki/verify.ts). FAKE_WIKI_CHECK_FILE holds how it judges: pass (default),
     // once (one finding in the first round, none after), always (a finding every round), unsure (the first round finds
     // something nobody is sure of: it should leave the page and become one of its open questions), nothing (it ends
     // without a conclusion), nothing-once (the same, until it is told so and asked again), fresh (a new finding each round).
@@ -170,7 +170,7 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
   return { stopReason: "end_turn" as const };
 }
 
-// FAKE_MODE=archive: the archivist (src/sources/homing.ts). It reads the candidates and their
+// FAKE_MODE=archive: the archivist (src/context/sources/intake/homing.ts). It reads the candidates and their
 // evidence from the task: every fact pointing at one business space files it there, none keeps it
 // personal, facts pointing at several leave it to the owner with those spaces as candidates.
 export async function archive({ p, prompt, say, sessions }: Scenario): Promise<PromptResponse> {
@@ -190,7 +190,7 @@ export async function archive({ p, prompt, say, sessions }: Scenario): Promise<P
       const r = await call("classify_source", { source_id: c.id, hash: c.hash, ...args });
       return { id: c.id, again: c.again ?? null, evidence: Object.keys(e), ...args, error: r.isError ? r.content : null };
     };
-    // A 整理 run with material to judge (src/sources/ingest-homing.ts): it tries to write about the
+    // A 整理 run with material to judge (src/context/sources/intake/ingest-homing.ts): it tries to write about the
     // first before judging, judges each, then writes about each (refused for what went elsewhere).
     const home = prompt.search(/归属待判断（\d+ 份）/);
     if (home >= 0) {

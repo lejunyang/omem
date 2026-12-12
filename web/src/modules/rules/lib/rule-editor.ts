@@ -32,7 +32,7 @@ export function useRuleEditor(follow: SituationFormValue) {
     if (!next.delete(id)) next.add(id);
     openFirings.value = next;
   }
-  /** Whose identity the rule's agent may use (src/rules/run-as.ts): who can be listed, and each listed person's answer. */
+  /** Whose identity the rule's agent may use (src/loops/rules/run-as.ts): who can be listed, and each listed person's answer. */
   type RunAsPerson = { userId: string; name: string; status: "pending" | "granted" | "declined" | "revoked" | "unavailable"; reason: string | null };
   const runAsCandidates = ref<{ id: string; name: string; blocker: string | null }[]>([]);
   const runAsState = ref<RunAsPerson[]>([]);
@@ -178,7 +178,7 @@ export function useRuleEditor(follow: SituationFormValue) {
 
   /**
    * 看规则 without 改规则 (lib/caps.ts): the server gives each rule's name, description, trigger and
-   * action kinds only (src/rules/visibility.ts `ruleSummary`); the page is a read-only list of them.
+   * action kinds only (src/loops/rules/visibility.ts `ruleSummary`); the page is a read-only list of them.
    */
   const readOnly = computed(() => !hasCap("rules.edit"));
   type RuleSummary = { quietStats?: QuietStats; id: string; name: string; description: string; enabled: boolean; spaceId?: string | null; event?: string; actions?: { type: string }[]; origin?: Rule["origin"] };
@@ -212,7 +212,7 @@ export function useRuleEditor(follow: SituationFormValue) {
   type Wake = { id: string; kind: "timed" | "event"; note: string; at: string | null; expiresAt: string | null; setBy: { agent: string; runId: string | null }; target: { conversationId?: string; spec?: string }; detail: string };
   const wakes = ref<Wake[]>([]);
   // Groups the assistant (or an agent) keeps an eye on, in batches, until a time.
-  /** An active 关注 on groups (src/channels/lark-watch.ts `listWatches`); its page is /listen/:contextId. */
+  /** An active 关注 on groups (src/adapters/channels/lark/messages/lark-watch.ts `listWatches`); its page is /listen/:contextId. */
   type Watch = { contextId: string; chatId: string; chats: string[]; name: string; conversationId: string | null; spec: string; note?: string; reply: Reply; batchMinutes?: number; expiresAt?: string };
   const watches = ref<Watch[]>([]);
   async function stopWatch(w: Watch) {

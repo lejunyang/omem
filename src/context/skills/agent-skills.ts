@@ -519,7 +519,7 @@ export function organizeSkills(app: App, input: { skills?: SkillChange[]; groups
   return { changed: changed.length, kept };
 }
 
-// ---- the skill organizer (roles/skill-organizer.md) ---------------------------------
+// ---- the skill organizer (src/context/skills/roles/skill-organizer.md) ---------------------------------
 
 const ORGANIZE_BATCH = 60;
 /** Ungrouped skills of the owner's own are looked at once there are this many waiting. */

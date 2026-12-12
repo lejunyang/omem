@@ -13,7 +13,7 @@ import { toWallDate } from "../../../lib/time";
 import { confirmDialog } from "../../../lib/dialog";
 
 /**
- * Read-only share links (src/core/shares.ts): what Feishu answers cite, copied when they are sent.
+ * Read-only share links (src/kernel/identity/shares.ts): what Feishu answers cite, copied when they are sent.
  * The token is not kept, so a link cannot be shown again here; it can be revoked. One row per share,
  * by month, the live ones by default, searchable.
  */

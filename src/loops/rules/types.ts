@@ -97,7 +97,7 @@ export const EVENT_FIELDS: Record<"message" | "meeting" | "doc" | "object" | "om
   omem: (Object.keys(FIELDS) as Field[]).filter((f) => f.startsWith("omem.")),
 };
 
-/** What happens inside omem that a rule can be about (trigger `omem`, src/rules/omem-events.ts). */
+/** What happens inside omem that a rule can be about (trigger `omem`, src/loops/rules/omem-events.ts). */
 export const OMEM_TYPES = ["run.done", "run.failed", "review.done", "code.applied", "code.discarded", "ask.answered", "ask.expired", "item.created", "item.status", "flow.stage", "plugin.signal", "browser.watch.changed"] as const;
 export type OmemType = (typeof OMEM_TYPES)[number];
 export const OMEM_TYPE_LABEL: Record<OmemType, string> = {
@@ -244,7 +244,7 @@ export const actionSchema = z.discriminatedUnion("type", [
    * `confirm` is off, or a meeting condition decides when to ask. `record` keeps the meeting
    * (transcript, chat, who came and went) as a source;
    * `spec` listens along and tells the owner when they are needed; `answer` lets a bot answer questions
-   * put to it in the meeting chat (src/channels/meeting-answers.ts), held by `answerFrom` (who may ask),
+   * put to it in the meeting chat (src/loops/intake/meeting-answers.ts), held by `answerFrom` (who may ask),
    * `answerMode` (a draft the owner sends, or straight in), `answerMax` (answers per meeting) and
    * `answerSpoken` (spoken questions naming the bot count too), `answerBy` (the main assistant with the
    * owner's reach, or the guest role) and `answerNames` (other words that call the bot); `proactive` lets
@@ -255,7 +255,7 @@ export const actionSchema = z.discriminatedUnion("type", [
    * summary once it is over); `listenPrefilter` asks the decision model first whether a stretch is worth
    * a look (the 旁听预筛 scene; a stretch it passes over is looked at again with the next one);
    * `listenRollover` is how many looks share one agent session before a new one starts with what was
-   * noted so far. See src/channels/lark-meetings.ts.
+   * noted so far. See src/adapters/channels/lark/lark-meetings.ts.
    */
   z.object({
     type: z.literal("meeting-bot"),
@@ -423,7 +423,7 @@ export type RuleEvent = {
    * spaces the rules' owner can read; `space` is the first one's, where an agent reads.
    */
   object?: { id: string; kind: string; label: string; title: string; change?: "status" | "updated"; note?: string; from: string; fromLabel: string; to: string; toLabel: string; link: string; items: { id: string; title: string; space: string }[]; space: string };
-  /** Something that happened inside omem (src/rules/omem-events.ts). */
+  /** Something that happened inside omem (src/loops/rules/omem-events.ts). */
   omem?: OmemFacts;
   /** Where it came from: the bot sees groups it is in in real time; the owner's capture sees every chat. */
   via: "bot" | "capture" | "schedule" | "test" | "meeting" | "doc" | "object" | "omem";

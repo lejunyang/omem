@@ -1,6 +1,6 @@
 /**
  * Platforms whose connections people may share with members: a platform pack says so
- * (`PluginPlatform.shareable`, kept here by src/plugins/platforms.ts while the pack is loaded).
+ * (`PluginPlatform.shareable`, kept here by src/kernel/modules/plugins/catalog/platforms.ts while the pack is loaded).
  * Kept apart so the connection code can ask without importing the plugin side.
  */
 const shareable = new Set<string>();

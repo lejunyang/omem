@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { aiText, DEST_TEXT, msText, OUTCOME_TEXT, type FirstLookStages, type ProbeStage } from "../lib/first-look";
 
 /**
- * A first-look run's layers (output.stages, src/rules/first-look.ts), one row each: the 关注's prefilter,
+ * A first-look run's layers (output.stages, src/loops/rules/listen/first-look.ts), one row each: the 关注's prefilter,
  * the probes (each with how it went and its own run), the fast look (its outcome, who gave it, on what AI),
  * the decision model's second opinion, where the first message went (and why it went elsewhere), and the
  * deeper run it handed to. How long each took sits at the row's end. A layer that did not happen is left out.

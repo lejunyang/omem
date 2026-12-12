@@ -9,7 +9,7 @@ import { setTimeZone } from "../../../lib/time";
 import { safe, when, where, type ReviewFinding, type ReviewItem, type ShareItem } from "../lib/share";
 
 /**
- * A read-only share (src/core/shares.ts), opened by anyone with the link, without a token. Either
+ * A read-only share (src/kernel/identity/shares.ts), opened by anyone with the link, without a token. Either
  * the parts of omem one message sent outside cited, copied when it was sent; or a review's
  * conclusion: its findings with a contents list to move between them, and what they cite (the code
  * on the reviewed branch, sources, memories) copied along and opened beside them.
@@ -21,7 +21,7 @@ const route = useRoute(), router = useRouter();
 const share = ref<Share | null>(null);
 const error = ref("");
 const current = computed(() => (route.params.item !== undefined && route.params.item !== "" ? Number(route.params.item) : null));
-/** The mark the message showed for it (src/channels/citations.ts citationMark). */
+/** The mark the message showed for it (src/kernel/channels/citations.ts citationMark). */
 const circled = (n: number) => `(${n})`;
 
 // ---- a shared review

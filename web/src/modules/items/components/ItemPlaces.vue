@@ -3,7 +3,7 @@ import Icon from "../../../ui/Icon.vue";
 import { openCitation, relTime } from "../../../store";
 
 /**
- * Where one piece of work goes on (src/items/places.ts): the conversations and group chats linked to the
+ * Where one piece of work goes on (src/context/items/members/places.ts): the conversations and group chats linked to the
  * item, each with its latest activity and the last thing said or summarized there, and the runs working
  * on it right now. Links are materials (conversation / chat source): they are removed in 材料.
  */

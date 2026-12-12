@@ -9,7 +9,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 检索与记忆 → 插件参与召回 (`GET /api/search/providers`, src/search/providers.ts): recall providers
+ * 设置 → 检索与记忆 → 插件参与召回 (`GET /api/search/providers`, src/context/search/providers.ts): recall providers
  * turned on per space. A plugin's vector provider and reranker are picked in those two cards. Nothing
  * registered and nothing configured: the card is not there.
  */

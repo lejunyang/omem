@@ -8,7 +8,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * Nightly replay (src/agents/replay.ts, docs/v2/loops/replay.md): the scheduled job, questions per night,
+ * Nightly replay (src/loops/improve/replay.ts, docs/v2/loops/replay.md): the scheduled job, questions per night,
  * task types, the signal → axis plan and the model ladder of the A axis. The judge's AI is chosen on
  * the Agent page (built-in role replay-judge); until then nothing runs.
  */

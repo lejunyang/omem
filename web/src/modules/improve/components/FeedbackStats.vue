@@ -7,7 +7,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import HelpText from "../../../ui/HelpText.vue";
 
 /**
- * Emoji reactions on what the Feishu bots sent, by profile/role and by model (src/channels/lark-feedback.ts).
+ * Emoji reactions on what the Feishu bots sent, by profile/role and by model (src/adapters/channels/lark/cards/lark-feedback.ts).
  * The owner's count by default; other users' and guests' are shown apart. Acknowledgements
  * (OK, DONE, +1…) mean "received" and are listed separately, not as good or bad.
  */
