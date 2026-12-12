@@ -2,12 +2,12 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agentSkillDirs, groupHub, listSkillGroups, organizeSkills, restoreAgentSkills, sweepAgentSkills, writeAgentEntries } from "../src/agents/agent-skills.ts";
-import { loadSkillGroups, saveSkillGroups } from "../src/agents/skill-groups.ts";
-import { createSpace, updateSpace } from "../src/core/spaces.ts";
-import { deleteSkill, readSkill, saveSkill, skillIndex } from "../src/agents/specs.ts";
-import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { testApp } from "./helpers.ts";
+import { agentSkillDirs, groupHub, listSkillGroups, organizeSkills, restoreAgentSkills, sweepAgentSkills, writeAgentEntries } from "../../../src/context/skills/agent-skills.ts";
+import { loadSkillGroups, saveSkillGroups } from "../../../src/context/skills/skill-groups.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { deleteSkill, readSkill, saveSkill, skillIndex } from "../../../src/agents/specs.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { testApp } from "../../helpers.ts";
 
 function skill(dir: string, name: string, description: string, extra: Record<string, string> = {}) {
   mkdirSync(join(dir, name), { recursive: true });
@@ -185,7 +185,7 @@ describe("taking over the agents' skill folders", () => {
 
 describe("the skill organizer", () => {
   it("is handed new and changed skills, and cannot change what the owner set", async () => {
-    const { pendingSkills, skillOrganizeTask, finishSkillOrganize } = await import("../src/agents/agent-skills.ts");
+    const { pendingSkills, skillOrganizeTask, finishSkillOrganize } = await import("../../../src/context/skills/agent-skills.ts");
     const app = testApp();
     const h = fakeHome();
     sweepAgentSkills(app, { env: h.env });

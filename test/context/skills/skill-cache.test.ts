@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { forgetSkillCache, listSkills, readSkill, saveSkill, setSkillStatus } from "../src/agents/specs.ts";
-import { testApp } from "./helpers.ts";
+import { forgetSkillCache, listSkills, readSkill, saveSkill, setSkillStatus } from "../../../src/agents/specs.ts";
+import { testApp } from "../../helpers.ts";
 
 /** A skill read within a couple of seconds of its last change is not kept; these tests date the files back so it is. */
 const T0 = Date.now();

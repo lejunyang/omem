@@ -1389,8 +1389,8 @@ registerHandler("memory-organize", async (ctx) => {
 registerHandler("skill-organize", async (ctx) => {
   const app = ctx.app;
   const input = ctx.run.input as { group?: string; round?: number };
-  const m = await import("./agent-skills.ts");
-  const { loadSkillGroups } = await import("./skill-groups.ts");
+  const m = await import("../context/skills/agent-skills.ts");
+  const { loadSkillGroups } = await import("../context/skills/skill-groups.ts");
   const job = m.skillOrganizeTask(app, input);
   if (!job) return { quiet: true, summary: "没有要整理的技能" };
   const before = loadSkillGroups(app);

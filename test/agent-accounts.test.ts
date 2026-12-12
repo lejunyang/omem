@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { accountBlocked, accountEntry, accountFor, accountHome, accountRun, ensureAccountHome, loggedIn as loggedInNow, saveToken, stopAccountLogins, withAccount } from "../src/agents/accounts.ts";
-import { accountSkillDirs } from "../src/agents/agent-skills.ts";
+import { accountSkillDirs } from "../src/context/skills/agent-skills.ts";
 import { markOutOfQuota, outOfQuotaList, outOfQuotaUntil } from "../src/agents/capacity.ts";
 import { probeFor, saveProbe, userProbe } from "../src/agents/probe.ts";
 import { auditLog } from "../src/auth/permissions.ts";

@@ -16,7 +16,7 @@ import { HttpError, json } from "../core/util.ts";
 import { all } from "../core/db.ts";
 import { categoryStatus } from "../core/ai-keys.ts";
 import { TOOL_GROUPS, unknownGroups } from "./tool-help.ts";
-import { groupOf, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled } from "./skill-groups.ts";
+import { groupOf, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled } from "../context/skills/skill-groups.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../remote/browser-steps.ts";
 import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 

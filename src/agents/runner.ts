@@ -52,9 +52,9 @@ import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type Agen
 import { nameForOthers, OWNER, personalSpaceId, scopeFor, userName } from "../core/users.ts";
 import { pluginSourceSpaces } from "../plugins/registry.ts";
 import { trimTools } from "../auth/tools.ts";
-import { personalSkillLines } from "./personal-skills.ts";
+import { personalSkillLines } from "../context/skills/personal-skills.ts";
 import { agentIndex, listAgentSpecs, DEFAULT_SPEC_TOOLS, skillIndex, skillsOutsideScope, spaceSkillsText, type AgentSpec, type McpServerSpec } from "./specs.ts";
-import { skillBlock, skillSuggestReady, suggestSkills } from "./skill-suggest.ts";
+import { skillBlock, skillSuggestReady, suggestSkills } from "../context/skills/skill-suggest.ts";
 import { expandTools, ROLE_TOOLS, WEB_TOOL_NAMES } from "./tool-help.ts";
 import { GUEST_ROLES, roleOverlay, rolesDir } from "./builtin-roles.ts";
 import { agentToolEnv } from "./tool-cli.ts";

@@ -11,7 +11,7 @@ import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { importText } from "../src/sources/import.ts";
 import { moveSource } from "../src/sources/archive.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
-import { organizeSkills } from "../src/agents/agent-skills.ts";
+import { organizeSkills } from "../src/context/skills/agent-skills.ts";
 import { listMemories } from "../src/context/memory/store.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { __testHandlers, getRun, setRunOutput, addRunEvent, startWorker, stopWorker, waitForRun, trackAbort } from "../src/agents/runs.ts";

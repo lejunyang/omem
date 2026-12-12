@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import type { Db } from "../core/db.ts";
-import { loadSkillGroups, skillEnabled } from "../agents/skill-groups.ts";
+import { loadSkillGroups, skillEnabled } from "../context/skills/skill-groups.ts";
 import { queryBrowserSkills, queryBrowserSources, type BrowserContextScope, type BrowserSkill } from "./browser-context-query.ts";
 
 export type BrowserContextJob = { op: "browser-context"; url: string; scope: BrowserContextScope; libraryDir: string; skills: boolean; outsideSkills: string[] };

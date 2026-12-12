@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { App } from "../core/app.ts";
-import { OWNER, personalSpaceId } from "../core/users.ts";
-import { embeddingId } from "../search/embedding-index.ts";
-import { embedQuery, embeddingSpaces, embedTexts } from "../search/embeddings.ts";
+import type { App } from "../../core/app.ts";
+import { OWNER, personalSpaceId } from "../../core/users.ts";
+import { embeddingId } from "../../search/embedding-index.ts";
+import { embedQuery, embeddingSpaces, embedTexts } from "../../search/embeddings.ts";
 import { groupOf, loadSkillGroups, skillEnabled } from "./skill-groups.ts";
-import { listSkills, skillUsable } from "./specs.ts";
+import { listSkills, skillUsable } from "../../agents/specs.ts";
 
 /**
  * Skills close to what a turn or a task is about, put in front of the agent with their descriptions

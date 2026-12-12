@@ -4,7 +4,7 @@ import { all, one, run } from "../core/db.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "./builtin-roles.ts";
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter, spaceSkillNames } from "./specs.ts";
-import { deletePersonalSkill, findPersonalSkill } from "./personal-skills.ts";
+import { deletePersonalSkill, findPersonalSkill } from "../context/skills/personal-skills.ts";
 import { findSpace, updateSpace } from "../core/spaces.ts";
 import { fileHistory } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
