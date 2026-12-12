@@ -1,0 +1,42 @@
+import { can, findRole } from "../../auth/permissions.ts";
+import type { App } from "../../core/app.ts";
+import { all } from "../../core/db.ts";
+import { findSpace } from "../../core/spaces.ts";
+import { activeUser, findUser, listUsers, personalSpaceId, type User } from "../../core/users.ts";
+
+/** The host resolves resource ids and owners. An agent cannot supply a list of approvers. */
+export type Decision =
+  | { action: "identity.use"; ownerId: string }
+  | { action: "code.delegate"; ownerId: string; spaces: string[] }
+  | { action: "space.manage"; spaceId: string }
+  | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" };
+
+function person(user: User | null): user is User {
+  return activeUser(user) && user.kind === "person";
+}
+
+/** A private resource never falls through to an administrator, even when its owner is disabled. */
+export function decisionMakers(app: App, decision: Decision): string[] {
+  if ("ownerId" in decision) {
+    const id = decision.ownerId;
+    if (!person(findUser(app, id))) return [];
+    if (decision.action === "code.delegate" &&
+      (!can(app, id, decision.action) || decision.spaces.some(space => !can(app, id, "space.read", space)))) return [];
+    return [id];
+  }
+  const users = listUsers(app).filter(person);
+  if (decision.action === "space.manage") {
+    const space = findSpace(app, decision.spaceId);
+    if (!space || space.kind === "worktree") return [];
+    if (space.kind === "personal") return users.filter(u => personalSpaceId(u.id) === space.id).map(u => u.id);
+
+    // Use an explicit management role first. A global grant alone does not make someone the team's contact.
+    const members = all<{ user_id: string; role: string }>(app.db,
+      "select user_id,role from space_members where space_id in (?,?)", space.id, space.parentId ?? space.id);
+    const managers = new Set(members.filter(m => m.role === "owner" || findRole(app, m.role)?.permissions.includes("space.manage")).map(m => m.user_id));
+    const allowed = users.filter(u => can(app, u.id, "space.manage", space.id));
+    const local = allowed.filter(u => managers.has(u.id));
+    return (local.length ? local : allowed).map(u => u.id);
+  }
+  return users.filter(u => can(app, u.id, decision.action)).map(u => u.id);
+}

@@ -12,22 +12,24 @@ import { supervisorHours, supervisorRounds, wakeSupervisor } from "./supervisor.
 
 /** Helpers and review runs inherit the work of their parent. A continuation belongs to its original delegation. */
 export function longTaskForRun(app: App, runId: string | null): LongTask | null {
+  const origin = runId;
+  const owned = (task: LongTask) => task.userId === runUser(app, origin) ? task : null;
   const seen = new Set<string>();
   while (runId && !seen.has(runId)) {
     seen.add(runId);
     const row: { kind: string; input: string; parent_id: string | null } | undefined = one(app.db, "select kind,input,parent_id from runs where id=?", runId);
     if (!row) break;
     const input = JSON.parse(row.input);
-    if (input.longTaskId) return getLongTask(app, input.longTaskId);
+    if (input.longTaskId) return owned(getLongTask(app, input.longTaskId));
     const adopted = row.kind === "code" ? autoFollowFor(app, "code", input.continueFrom ?? runId)
       : input.agentWorkId ? autoFollowFor(app, "agentWork", input.agentWorkId) : null;
-    if (adopted) return adopted;
+    if (adopted) return owned(adopted);
     // A study's fix delegations carry the study's item: they belong to the study's follow-up, not one each.
     const study = row.kind === "code" && typeof input.itemId === "string" ? autoFollowFor(app, "study", input.itemId) : null;
-    if (study) return study;
+    if (study) return owned(study);
     const thread = input.threadId ?? input.conversationId;
     const task = thread && longTaskInThread(app, thread);
-    if (task) return task;
+    if (task) return owned(task);
     runId = input.continueFrom ?? input.codeRunId ?? row.parent_id;
   }
   return null;

@@ -36,12 +36,6 @@
   "missing | scheduleWeeklyReport | brief": 1,
   "missing | startEval | eval": 1,
   "parent | childRun | kind": 1,
-  "parent | onPlanAnswer | review": 1,
-  "parent | onRetryAnswer | review": 1,
-  "parent | peerSubmitted | review": 1,
   "parent | registerHandler(sync) | wiki-lint": 1,
-  "parent | registerHandler(wiki-migrate) | wiki-migrate": 1,
-  "parent | wakeAssistant | ask": 1,
-  "parent | wakeAssistantForCodeResult | ask": 1,
-  "parent | wakeAssistantForTasks | ask": 1
+  "parent | registerHandler(wiki-migrate) | wiki-migrate": 1
 }
