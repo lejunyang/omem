@@ -4,7 +4,7 @@
 // when the module's implementation loads (module/bind.ts, loaded with its tools).
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import type {} from "../../../kernel/tools/module-hooks.ts";
-import type { TurnStart } from "../fix.ts";
+import type { FixMark, TurnStart } from "../fix.ts";
 import { bound } from "./bound.ts";
 
 const need = <K extends keyof typeof bound>(key: K): NonNullable<(typeof bound)[K]> => {
@@ -25,6 +25,11 @@ export const hooks: Partial<ModuleManifest> = {
     // changed files outside them is undone and done again, twice in a row and the delegation stops.
     codeTurnGuards: [{
       inputKey: "uidesignFix",
+      decisionScope(mark, ownerId) {
+        const fix = mark as Partial<FixMark>;
+        return fix.by === ownerId && typeof fix.repo === "string" && Array.isArray(fix.paths) && fix.paths.length
+          ? { capability: "uidesign.fix", repo: fix.repo } : null;
+      },
       memberSandbox: true,
       reviewOnce: "只改样式的交办：最轻的一档，整批只评审一次",
       start: async (worktrees) => (await import("../fix.ts")).turnStart(worktrees),

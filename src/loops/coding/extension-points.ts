@@ -2,6 +2,7 @@
 // where a module holds a coding turn to its own limits, adds a fact review checks can be chosen by, or
 // keeps a leased workspace from being taken back.
 import type { App } from "../../core/app.ts";
+import type { Capability } from "../../kernel/identity/capabilities.ts";
 import type { WorktreeRef } from "./branch/worktree-index.ts";
 
 declare module "../../kernel/modules/extension-points.ts" {
@@ -17,6 +18,9 @@ declare module "../../kernel/modules/extension-points.ts" {
      */
     codeTurnGuards: {
       inputKey: string;
+      /** A constrained delegation may have its own permission on one specific repository.
+       * The module must recognize the original host marker and its owner. A mismatch stops the run. */
+      decisionScope?(mark: unknown, ownerId: string): { capability: Capability; repo: string } | null;
       memberSandbox?: boolean;
       reviewOnce?: string;
       start(worktrees: WorktreeRef[]): Promise<unknown>;
