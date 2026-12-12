@@ -26,7 +26,7 @@ function nomination(app: ReturnType<typeof testApp>, id: string, status = "owner
 }
 function http(app: ReturnType<typeof testApp>) {
   const server = Fastify();
-  server.setErrorHandler((error, _req, reply) => reply.code((error as Error & { status?: number }).status ?? 500).send({ error: error.message }));
+  server.setErrorHandler((error, _req, reply) => reply.code((error as Error & { status?: number }).status ?? 500).send({ error: (error as Error).message }));
   registerMetricRoutes(server, app, () => caller.userId);
   return server;
 }

@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 693,
+      "count": 695,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -209,6 +209,7 @@
         "src/context/wiki/coverage.ts": 2,
         "src/context/wiki/distill.ts": 1,
         "src/context/wiki/distill/nominations.ts": 4,
+        "src/context/wiki/distill/proposal-provider.ts": 2,
         "src/context/wiki/http/pages.ts": 1,
         "src/context/wiki/pages/storage.ts": 2,
         "src/context/wiki/questions.ts": 5,
@@ -1481,11 +1482,10 @@
       }
     },
     "returning": {
-      "count": 10,
+      "count": 9,
       "files": {
         "src/adapters/remote/watch/watch-results.ts": 1,
         "src/context/items/providers.ts": 1,
-        "src/context/metrics/http.ts": 1,
         "src/kernel/asks/asks.ts": 1,
         "src/kernel/db/sql-dialect/lexer.ts": 1,
         "src/kernel/db/sql-dialect/shape.ts": 1,
