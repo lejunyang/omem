@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { findSpace, updateSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
+import { userName } from "../../../core/users.ts";
 import { saveSkill, spaceSkillNames } from "../../../kernel/agent/prompt/specs.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { decisionMakers } from "../../../kernel/identity/decisions.ts";
@@ -25,6 +26,12 @@ export function applyShare(app: App, content: unknown, adopted?: string, by?: st
   if (adopted) notify(app, { userId: s.from, title: `你提给团队的技能「${s.name}」被采纳了`, body: `现在是${shareWhere(app, s.to)}的技能，你自己那份已经收掉；以后想改它的做法，照常和助手说。`, urgency: "later" });
 }
 
+/** The person who offered it hears what became of it; their own skill stays theirs. */
+export function notifyShareRejection(app: App, content: unknown, by: string, reason?: string) {
+  const s = shareSchema.safeParse(content);
+  if (s.success) notify(app, { userId: s.data.from, title: `你提给团队的技能「${s.data.name}」没有被采纳`, body: [reason?.trim() && `${userName(app, by)}说：${reason.trim()}`, "它还是你自己的技能，照常能用；内容改过之后可以再提。"].filter(Boolean).join("\n"), urgency: "later" });
+}
+
 // The existing proposal service consumes the skills API through its one skills import.
-export { authorizeShare, closeShareReview, remindShareReview, SHARE_ALL, shareDecision, shareWhere } from "./review.ts";
+export { authorizeShare, closeShareReview, prepareShare, remindShareReview, SHARE_ALL, shareDecision, shareWhere } from "./review.ts";
 export { shareSchema, shareChange, offeredVersion } from "./schema.ts";

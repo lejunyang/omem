@@ -1,5 +1,6 @@
 import { createAsk, lapseAsk } from "../../../kernel/asks/asks.ts";
 import type { SkillShare } from "./schema.ts";
+import { shareChange, shareSchema } from "./schema.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
@@ -97,4 +98,11 @@ export function authorizeShare(app: App, proposal: string, s: SkillShare, by: st
     if (context.shareVersion !== sha256(stableJson(s))) throw new HttpError(409, "技能提议内容已变，请重新提交");
   }
   if (!decisionMakers(app, shareDecision(s.to)).includes(by)) throw new HttpError(403, "你不能决定这份技能提议");
+}
+
+/** Authorize the offered version before applying the adopter's edits. */
+export function prepareShare(app: App, proposal: string, content: unknown, by: string, change?: Partial<Pick<SkillShare, "name" | "description" | "body" | "to">>, askId?: string) {
+  authorizeShare(app, proposal, shareSchema.parse(content), by, askId);
+  const edits = shareChange.parse(change ?? {});
+  return shareSchema.parse({ ...content as SkillShare, ...Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined)) });
 }

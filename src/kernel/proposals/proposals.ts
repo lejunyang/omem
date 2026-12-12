@@ -6,7 +6,7 @@ import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter } from "../agent/prompt/specs.ts";
 import { registerAskAction } from "../asks/handlers.ts";
 import { decisionMakers } from "../identity/decisions.ts";
-import { applyShare, authorizeShare, closeShareReview, remindShareReview, SHARE_ALL, shareDecision, shareWhere, shareSchema, shareChange, offeredVersion } from "../../context/skills/share/apply.ts";
+import { applyShare, authorizeShare, closeShareReview, prepareShare, remindShareReview, notifyShareRejection, SHARE_ALL, shareDecision, shareWhere, shareSchema, shareChange, offeredVersion } from "../../context/skills/share/apply.ts";
 import { fileHistory } from "../../core/git.ts";
 import { notify } from "../asks/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../../loops/improve/behavior-changes.ts";
@@ -91,9 +91,7 @@ export function applyProposal(app: App, id: string, by: string, change?: z.infer
   let content = JSON.parse(p.body);
   if (askId && p.kind !== "share") throw new HttpError(409, "技能提议不匹配");
   if (p.kind === "share") {
-    authorizeShare(app, id, proposalContent.share.parse(content), by, askId);
-    const edits = shareChange.parse(change ?? {});
-    content = proposalContent.share.parse({ ...content, ...Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined)) });
+    content = prepareShare(app, id, content, by, change, askId);
   }
   applyProposalContent(app, p.target, p.kind, content, p.id, by);
   run(app.db, "update profile_proposals set body=?, status='applied', resolved_at=?, resolved_by=? where id=?", JSON.stringify(content), now(), by, id);
@@ -154,9 +152,7 @@ export function rejectProposal(app: App, id: string, by: string, reason?: string
   }
   if (p.kind === "share") {
     if (!askId) closeShareReview(app, id, "提议未采纳");
-    // The person who offered it hears what became of it; their own skill stays theirs.
-    const s = proposalContent.share.safeParse(JSON.parse(p.body));
-    if (s.success) notify(app, { userId: s.data.from, title: `你提给团队的技能「${s.data.name}」没有被采纳`, body: [reason?.trim() && `${userName(app, by)}说：${reason.trim()}`, "它还是你自己的技能，照常能用；内容改过之后可以再提。"].filter(Boolean).join("\n"), urgency: "later" });
+    notifyShareRejection(app, JSON.parse(p.body), by, reason);
   }
   return { ok: true };
 }
