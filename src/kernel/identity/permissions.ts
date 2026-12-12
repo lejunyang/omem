@@ -1,6 +1,7 @@
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
+import { consultationSpaces } from "./consultation.ts";
 import { capabilityAccess, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -158,6 +159,8 @@ export function can(app: App, userId: string, perm: Perm | Capability, target?: 
   if (isCapability(perm)) return !!capabilityAccess(app, userId, spaceId ?? undefined).source(perm, spaceId ?? undefined);
   const u = who(app, userId);
   if (!u?.active) return false;
+  const consultation = consultationSpaces(app, userId);
+  if (consultation) return perm === "space.read" && !!spaceId && consultation.includes(spaceId);
   if (u.role === "observer" && perm !== "space.read" && perm !== "tools.external") return false;
   if (spaceId && WRITES.has(perm) && mirrored(app, spaceId)) return false;
   if (u.role === "owner") return true;
@@ -176,6 +179,8 @@ const spaceRole = (role: string) => (role === "owner" ? "manager" : role);
 export function spacesWith(app: App, userId: string, perm: SpacePerm): string[] | null {
   const u = who(app, userId);
   if (!u?.active) return [];
+  const consultation = consultationSpaces(app, userId);
+  if (consultation) return perm === "space.read" ? consultation : [];
   if (u.role === "owner") return null;
   if (u.role === "observer" && perm !== "space.read") return [];
   const out = new Set<string>();

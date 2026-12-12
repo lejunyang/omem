@@ -23,7 +23,7 @@ const NO_HANDOFF = ["ask_agent", "ask_reviewer", "run_agent", "delegate_code", "
  * the session it resumes, where it works, what it may read.
  */
 export async function consultAgent(app: App, i: {
-  execution?: Execution; spec?: AgentSpec; role?: RoleName; label?: string; question: string; askedBy: string; parentRunId: string | null; spaceId: string; userId?: string;
+  execution?: Execution; spec?: AgentSpec; role?: RoleName; label?: string; question: string; askedBy: string; parentRunId: string | null; spaceId: string; userId: string;
   extra?: Partial<RoleRunInput>; onDone?: (res: AgentResult & { profileId: string }) => void;
   /** More on the run's input, who was behind it, and its id as soon as it exists (a question from another node, core/mesh.ts). */
   input?: Record<string, unknown>; trigger?: RunTrigger; onStart?: (runId: string) => void;
@@ -38,7 +38,7 @@ export async function consultAgent(app: App, i: {
     input: { spec: i.spec?.name, role: i.spec ? undefined : i.role, task: i.question, execution: i.execution, consultOf: i.parentRunId, askedBy: i.askedBy,
       ...(i.extra?.readScope && { spaces: i.extra.readScope }), ...(forAnswer ? { answer: true } : {}), ...(i.input ?? {}) },
     parentId: i.parentRunId,
-    userId: i.userId ?? null,
+    userId: i.userId,
     ...(i.trigger ? { trigger: i.trigger } : {}),
   });
   i.onStart?.(r.id);
@@ -54,11 +54,11 @@ export async function consultAgent(app: App, i: {
       requiredTools: [],
       spaceId: i.spaceId,
       task: `${i.askedBy} 在工作中向你请教（只回答问题，不要接手它的整件工作）：\n\n${i.question}`,
-      runId: r.id,
-      userId: i.userId,
       denyTools: NO_HANDOFF,
       onEvent: (e) => addRunEvent(app, r.id, e.type, e),
       ...i.extra,
+      runId: r.id,
+      userId: i.userId,
     });
     flushRunText(app, r.id);
     const answer = replyOf(res).trim() || "（没有回答）";

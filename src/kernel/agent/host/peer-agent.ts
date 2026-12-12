@@ -71,7 +71,7 @@ export type PeerAgentScope = {
    * Whose credential the call came with (docs/v2/app/remote-clients.md): the owner (a paired device, or
    * the owner's own token over `--url`) or someone else using `omem tool` / `omem mcp` remotely.
    */
-  userId?: string;
+  userId: string;
   /** The calling device's node id or host name (self-reported; the credential only proves who). */
   caller?: string;
   /** One outside Agent session = one run. */
@@ -95,7 +95,8 @@ const clean = (s: string | undefined, max: number, fallback: string) => (s ?? ""
  * read (every one for the owner) unless narrowed, the peer tool set minus what the person may not do.
  */
 export function peerToolContext(app: App, scope: PeerAgentScope, runId: string | null): ToolContext {
-  const userId = scope.userId ?? OWNER;
+  const { userId } = scope;
+  if (!userId) throw new HttpError(403, "设备工具需要已认证的调用者");
   const allowed = accessibleSpaces(app, userId);
   const mine = personalSpaceId(userId);
   const asked = scope.spaces?.length ? [...new Set(scope.spaces.map((s) => getSpace(app, s).id))] : null;
@@ -143,7 +144,7 @@ function finish(app: App, runId: string) {
 const SESSION_RUN = "select id, status from runs where kind = 'peer-agent' and coalesce(user_id, 'owner') = ? and json_extract(input, '$.caller') = ? and json_extract(input, '$.session') = ? order by created_at desc limit 1";
 
 function sessionRun(app: App, scope: PeerAgentScope, spaceId: string) {
-  const userId = scope.userId ?? OWNER;
+  const { userId } = scope;
   const caller = clean(scope.caller, 40, "peer");
   const session = clean(scope.session, 80, "session");
   let r = one<{ id: string; status: string }>(app.db, SESSION_RUN, userId, caller, session);
@@ -153,7 +154,7 @@ function sessionRun(app: App, scope: PeerAgentScope, spaceId: string) {
       spaceId,
       title: truncate(userId === OWNER ? `设备 ${caller} 的外部 Agent（${session}）` : `${userName(app, userId)} 在 ${caller} 上的外部 Agent（${session}）`, 80),
       input: { caller, session, agent: scope.agent ? clean(scope.agent, 60, "") : undefined, model: scope.model ? clean(scope.model, 80, "") : undefined, effort: scope.effort ? clean(scope.effort, 40, "") : undefined, readOnly: scope.readOnly || undefined, spaces: scope.spaces, via: scope.via },
-      userId: userId === OWNER ? null : userId,
+      userId,
       trigger: { via: "peer", by: { key: `user:${userId}`, name: userId === OWNER ? "你" : userName(app, userId) }, where: caller, source: { kind: "peer", id: caller, name: caller } },
     });
     // Claimed before the worker's next look (it runs on a microtask after this synchronous step);
@@ -200,7 +201,7 @@ export async function peerToolCall(app: App, scope: PeerAgentScope, name: string
   const base = peerToolContext(app, scope, null);
   const caller = clean(scope.caller, 40, "peer");
   const existing = help
-    ? one<{ id: string; status: string }>(app.db, SESSION_RUN, scope.userId ?? OWNER, caller, clean(scope.session, 80, "session"))
+    ? one<{ id: string; status: string }>(app.db, SESSION_RUN, scope.userId, caller, clean(scope.session, 80, "session"))
     : undefined;
   if (help) {
     // A run that is not open stays closed for a help request.

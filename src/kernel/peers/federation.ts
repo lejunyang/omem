@@ -60,7 +60,9 @@ export function sharesFor(app: App, userId: string): Share[] {
   if (!u || u.kind !== "service" || u.disabledAt) return [];
   return all<{ space_id: string; mode: string; kinds: string }>(app.db, "select space_id, mode, kinds from peer_shares where user_id = ?", userId).flatMap((r) => {
     const s = findSpace(app, r.space_id);
-    return s ? [{ space: r.space_id, name: s.name, mode: r.mode === "sync" ? "sync" : "query", kinds: json<string[]>(r.kinds, DEFAULT_KINDS) } as Share] : [];
+    // A shared space can be marked local after the invitation.
+    if (!s || s.kind === "personal" || s.kind === "worktree" || s.settings.local) return [];
+    return [{ space: r.space_id, name: s.name, mode: r.mode === "sync" ? "sync" : "query", kinds: json<string[]>(r.kinds, DEFAULT_KINDS) } as Share];
   });
 }
 

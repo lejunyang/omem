@@ -6,6 +6,7 @@ import type { ToolContext } from "./context.ts";
 import { OWNER } from "../../core/users.ts";
 import { extensions } from "../modules/extension-points.ts";
 import { trimTools } from "../identity/tools.ts";
+import { withConsultationTool } from "../identity/consultation.ts";
 
 export type HostTool = Tool;
 
@@ -42,6 +43,10 @@ export function dropUnavailable(app: App, userId: string, names: Set<string>) {
 }
 
 export function contextToolNames(ctx: ToolContext) {
+  return withConsultationTool(ctx, () => namesForCaller(ctx));
+}
+
+function namesForCaller(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
   // Modules may preserve hand-in tools for a member's specialized run.
   const fixKept = ctx.userId && ctx.userId !== OWNER ? [...names].filter((t) => extensions("runToolGrants").some((grant) => grant(ctx.app, ctx.userId!, ctx.runId, t))) : [];

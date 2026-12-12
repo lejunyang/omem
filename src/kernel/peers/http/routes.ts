@@ -34,14 +34,14 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能使用设备的工具接口");
     const o = q(peerScope.extend({ spaces: z.string().optional(), readOnly: z.string().optional() }), req.query);
     const { peerTools } = await import("../../agent/host/peer-agent.ts");
-    return { node: (await import("../peers.ts")).nodeId(app), tools: peerTools(app, { ...o, spaces: o.spaces?.split(",").filter(Boolean), readOnly: o.readOnly === "1" || o.readOnly === "true" }) };
+    return { node: (await import("../peers.ts")).nodeId(app), tools: peerTools(app, { ...o, userId: who(req), spaces: o.spaces?.split(",").filter(Boolean), readOnly: o.readOnly === "1" || o.readOnly === "true" }) };
   });
   server.post("/api/peer/tool", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能使用设备的工具接口");
     const b = q(peerScope.extend({ session: z.string().min(1).max(80), name: z.string().max(80), args: z.unknown().optional() }), req.body);
     const { peerToolCall } = await import("../../agent/host/peer-agent.ts");
     const { name, args, ...scope } = b;
-    return { node: (await import("../peers.ts")).nodeId(app), ...(await peerToolCall(app, scope, name, args)) };
+    return { node: (await import("../peers.ts")).nodeId(app), ...(await peerToolCall(app, { ...scope, userId: who(req) }, name, args)) };
   });
   // `omem peer pull` (core/pull-transfer.ts): the snapshot with the parts asked for; a newer puller
   // fetches attachments separately (files=separate), only the ones it lacks.
