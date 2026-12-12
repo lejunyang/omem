@@ -3,6 +3,10 @@
 // it into the five places the host already has (thread delivery, notifications, asks, views, the owner's
 // identity) and takes all five out again with the function it returns. Instances are kept per App: one
 // App's notifications, asks and views never reach another App's instances.
+// Not isolated yet: the same channel id registered by two Apps in one process. Thread delivery
+// (registerThreadSender) and the owner's identity (registerChannelOwner) are process-wide tables keyed by
+// channel id only, so the later App's instance replaces the earlier one there. One process runs one App in
+// production; isolating these two tables per App is left for later.
 import type { App } from "../../core/app.ts";
 import { registerChannelOwner, resolveIdentity } from "../../core/users.ts";
 import { registerThreadSender } from "../agent/session/inbox.ts";
