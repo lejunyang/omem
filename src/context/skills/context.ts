@@ -24,6 +24,11 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
         condition: { tools: [["read_skill"]], predicate: "skills.suggest" },
         budgets: [{ unit: "items", max: 4, setting: "agents.skillSuggest.limit" }, { unit: "chars", max: 120 }],
       },
+      {
+        id: "skills.suggest", slot: "turn", order: 20,
+        condition: { tools: [["read_skill"]], predicate: "skills.suggest" },
+        budgets: [{ unit: "items", max: 4, setting: "agents.skillSuggest.limit" }, { unit: "chars", max: 120 }],
+      },
     ],
   },
   write: {

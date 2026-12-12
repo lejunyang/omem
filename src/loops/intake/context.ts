@@ -16,10 +16,18 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
         condition: { predicate: "cases.near" }, budgets: [{ unit: "items", max: 6 }],
       },
       // 默认 4000 字；分诊、处理、情境等入口各自的预算和 context/角色限制由提供方保留。
-      // 关注会话的 task/turn 仍沿用原入口，不额外复制一段。
       {
         id: "cases.playbook", slot: "task", order: 20,
         condition: { predicate: "cases.playbook" }, budgets: [{ unit: "chars", max: 4000 }],
+      },
+      // task 先案例后经验；关注续轮和直接 @ 的 turn 先经验后案例。
+      {
+        id: "cases.playbook", slot: "turn", order: 10,
+        condition: { predicate: "cases.playbook" }, budgets: [{ unit: "chars", max: 4000 }],
+      },
+      {
+        id: "cases.near", slot: "turn", order: 20,
+        condition: { predicate: "cases.near" }, budgets: [{ unit: "items", max: 6 }],
       },
     ],
   },

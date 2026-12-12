@@ -60,18 +60,38 @@ describe("H0 指南声明", () => {
     expect(guides.every(d => d.switchable)).toBe(true);
   });
 
-  it("注入段只归属一个种类，目录槽和建议槽保持草案约定", () => {
-    expect(Object.fromEntries(guides.map(d => [d.id, d.read.injections.map(i => i.id)]))).toEqual({
+  it("注入 ID 只归属一个种类，同一种类可跨槽复用", () => {
+    expect(Object.fromEntries(guides.map(d => [d.id, [...new Set(d.read.injections.map(i => i.id))]]))).toEqual({
       skills: ["skills.mounted", "skills.index", "skills.personal", "skills.suggest"],
       agents: ["agents.index"], cases: ["cases.near", "cases.playbook"], "repo-lessons": ["repo.lessons"],
     });
-    expect(new Set(injections.map(i => i.id)).size).toBe(injections.length);
-    expect(skills[0].read.injections.map(i => i.slot)).toEqual(["environment", "environment", "environment", "task"]);
+    const owners = new Map<string, string>();
+    for (const d of guides) {
+      for (const i of d.read.injections) {
+        expect(owners.get(i.id) ?? d.id, i.id).toBe(d.id);
+        owners.set(i.id, d.id);
+      }
+      expect(new Set(d.read.injections.map(i => `${i.id}:${i.slot}`)).size).toBe(d.read.injections.length);
+    }
+    expect(skills[0].read.injections.map(i => i.slot)).toEqual(["environment", "environment", "environment", "task", "turn"]);
     expect(agents[0].read.injections[0]).toMatchObject({ slot: "environment", condition: { tools: [["run_agent", "ask_agent"]] } });
     expect(skills[0].read.injections.every(i => i.condition?.tools?.[0].includes("read_skill"))).toBe(true);
     for (const d of guides) for (const i of d.read.injections) {
       if (i.condition?.predicate) expect(i.condition.predicate).toMatch(new RegExp(`^${d.id}\\.`));
     }
+  });
+
+  it.each(["skills.suggest", "cases.near", "cases.playbook"])("%s 分别声明 task 和 turn", (id) => {
+    expect(injections.filter(i => i.id === id).map(i => i.slot).sort()).toEqual(["task", "turn"]);
+  });
+
+  it.each([
+    { slot: "task", ids: ["cases.near", "cases.playbook"] },
+    { slot: "turn", ids: ["cases.playbook", "cases.near"] },
+  ])("案例 $slot 槽保留原入口顺序", ({ slot, ids }) => {
+    const ordered = cases[0].read.injections.filter(i => i.slot === slot).sort((a, b) => a.order - b.order);
+    expect(ordered.map(i => i.id)).toEqual(ids);
+    expect(ordered[0].order).toBeLessThan(ordered[1].order);
   });
 
   it("读写和条件中的每个工具名都在实际工具清单里", () => {
@@ -160,18 +180,18 @@ describe("H0 指南声明", () => {
   });
 
   it("skills.suggest 与建议代码保持默认最多 4 条、每条描述 120 字", () => {
-    const suggest = injections.find(i => i.id === "skills.suggest")!;
+    const suggestions = injections.filter(i => i.id === "skills.suggest");
     const defaults = configSchema.parse({});
     const implementation = readFileSync(new URL("../../../src/context/skills/skill-suggest.ts", import.meta.url), "utf8");
     const constant = implementation.match(/const DESCRIPTION_CHARS = (\d+);/);
     expect(constant).not.toBeNull();
     expect(defaults.agents.skillSuggest.limit).toBe(4);
     expect(Number(constant![1])).toBe(120);
-    expect(suggest.budgets).toEqual([
+    for (const suggest of suggestions) expect(suggest.budgets).toEqual([
       { unit: "items", max: defaults.agents.skillSuggest.limit, setting: "agents.skillSuggest.limit" },
       { unit: "chars", max: Number(constant![1]) },
     ]);
-    const chars = suggest.budgets!.find(b => b.unit === "chars")!.max;
+    const chars = suggestions[0].budgets!.find(b => b.unit === "chars")!.max;
     const exact = skillBlock([{ name: "sample", description: "字".repeat(chars), score: 1 }]);
     expect(exact).toContain(`- sample：${"字".repeat(chars)}`);
     expect(exact).not.toContain("…");
@@ -179,8 +199,12 @@ describe("H0 指南声明", () => {
   });
 
   it("案例预算与关注入口一致，仓库经验预算沿用配置默认值", () => {
-    expect(cases[0].read.injections.find(i => i.id === "cases.near")!.budgets).toEqual([{ unit: "items", max: WATCH_EXPERIENCE.cases }]);
-    expect(cases[0].read.injections.find(i => i.id === "cases.playbook")!.budgets).toEqual([{ unit: "chars", max: WATCH_EXPERIENCE.playbook }]);
+    for (const injection of cases[0].read.injections.filter(i => i.id === "cases.near")) {
+      expect(injection.budgets).toEqual([{ unit: "items", max: WATCH_EXPERIENCE.cases }]);
+    }
+    for (const injection of cases[0].read.injections.filter(i => i.id === "cases.playbook")) {
+      expect(injection.budgets).toEqual([{ unit: "chars", max: WATCH_EXPERIENCE.playbook }]);
+    }
     expect(repoLessons[0].read.injections[0].budgets).toEqual([{ unit: "items", max: configSchema.parse({}).review.lessons!.max, setting: "review.lessons.max" }]);
   });
 
