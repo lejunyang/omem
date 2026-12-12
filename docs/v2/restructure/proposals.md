@@ -287,7 +287,7 @@ type ProposalKind = {
 function registerProposalKind(moduleId: string | null, kind: ProposalKind): void;
 ```
 
-`ProposalQuery={state?,space?,kind?,cursor?,limit}`，`ProposalPage={entries,next}`。`ProposalDetail={proposal,diff,actions,originView}`；actions 由服务端按当前用户、原决定名单和种类能力算出。diff 最小形状为 `{label,before:string|null,after:string|null}[]`，结构化专项可另返回自己的预览数据；摘要只带文字和站内链接。
+`ProposalQuery={state?,space?,kind?,cursor?,limit}`，`ProposalPage={entries,next}`。`ProposalDetail={proposal,diff,actions,originView,review?}`，`review={askId:string,version:string}` 用于绑定现有 share ask，不另存状态；服务比较入口 ask/version 与这份可信凭据后才给动作。actions 由服务端按当前用户、原决定名单和种类能力算出。diff 最小形状为 `{label,before:string|null,after:string|null}[]`，结构化专项可另返回自己的预览数据；摘要只带文字和站内链接。
 
 种类提供方做对象校验、旧值校验、目标写入、反向动作和摘要；内核做记录授权、列表合并、决定名单、版本核验、过期与审计。旧表的 provider 直接调用原仓库函数，不能先改统一状态，再让原函数失败。只读历史没有 create/adopt/reject；工具与界面按这些方法是否提供生成能力。旧专项的 create 不强制暴露为通用 Agent 工具。
 
@@ -333,7 +333,11 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 **HTTP 与 ask 必须一致**：统一 POST 决定接口也绑定记录 version 和现有 ask 的 answerPolicy。它不接受请求体里的 by/userId/approvers；授权用户来自请求。旧专用 API 保留原能力与参数，但接同一个领域执行器。这样不会出现列表能点、卡却没权，或绕过旧卡版本检查的路径。
 
-没有原 ask 的旧记录继续按当前领域能力判定，不因读取列表创建审批卡。新晋升必须保存决定名单；旧记录第一次经新流程发卡后，也按原名单校验。通知同理：旧适配保留领域事件和现有通知，新晋升才默认通知决定者和提议人。
+没有原 ask 的旧记录继续按当前领域能力判定，不因读取列表创建审批卡。新晋升必须保存决定名单；旧记录第一次经新流程发卡后，也按原名单校验。旧适配保留领域事件、通知收件人和原 ask 名单/版本校验；通知链接可以指向统一详情。新晋升默认通知决定者和提议人。
+
+**分享通知入口采用方案①**：技能首次通知与到期提醒都改指向统一详情，携带稳定的 `ProposalRef(skill.share,id)`、对应 askId 和 shareVersion。这是明确的入口行为变化，由 P4 改通知和后端映射，P15 接统一详情路由与旧地址桥接，P16 验真实通知入口。详情和列表使用同一决定接口；收到旧通知后不能丢掉 ask/version，再按当前记录生成新的可采纳凭据。
+
+旧 `#/ui/:askId` 的有效技能分享也进入同一详情；重提、过期或内容版本失效时显示失效，或返回 409，原名单失权仍拒绝。依据：`src/kernel/proposals/share-review.ts` · `remindShareReview/requestShareReview/authorizeShare` · 64–102；`src/app/http/asks.ts` · `registerAskRoutes` 的 `/api/ui/:id` · 104–123；`web/src/modules/asks/views/UiItem.vue` · `load` 与 AskCard 分支 · 27–33、61–62。其他专项通知保持原入口。
 
 **事务**：DB 型写入和状态更新在同一事务内。Git 文件型沿用现有写文件/commit 再落状态的边界，增加失败后的人工可恢复结果说明；不宣称文件与 DB 天然原子，也不加自动重试覆盖正文。第二次确认发现目标已经是本次成果时，按成果版本对账，不再删个人源。
 
@@ -432,13 +436,16 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | --- | --- |
 | `GET /api/proposal-kinds` | 仅有效种类、label、支持的晋升层级、可创建动作；不带私人对象 |
 | `GET /api/proposals?state=&space=&kind=&cursor=&limit=` | 返回 entries/next；每路先按用户可见范围过滤再取分页，用 at+kind+id 稳定游标；draft 仅给主人，pending 展示给提议人和决定者，公开成果按目标可读 |
-| `GET /api/proposals/:kind/:id` | 统一详情、diff、当前可用 actions、公开 originView；不把未获授权源正文或私人 run 混入 |
+| `GET /api/proposals/:kind/:id` | 统一详情、diff、当前可用 actions、公开 originView；skill.share 详情附原 askId/version。通知入口的可选 query `ask/version` 必须匹配该 ask，过期或重提返回失效/409；不把未获授权源正文或私人 run 混入 |
+| `GET /api/skills/share-asks/:askId/proposal` | P4 在 `src/context/skills/http/personal.ts` 提供，映射逻辑归 P2 搬迁后的 `share/review.ts`；返回 `{ref,askId,version}`，version 对应保存的 shareVersion。先校验原 ask 名单与当前权限，再核对 handler、当前提议/ask 和版本；失效返回 409，不为旧卡换新凭据 |
 | `POST /api/proposals` | 请求 `{kind,input}`，身份由登录解析；注册 schema 校验并生成记录；无自行指定决定名单的字段 |
-| `POST /api/proposals/:kind/:id/decide` | `{version,action:"adopt"\|"reject",note}`；接原 ask 名单与版本核验，成果由 provider 写入 |
+| `POST /api/proposals/:kind/:id/decide` | `{version,askId?,action:"adopt"\|"reject",note}`；skill.share 的 version 与 shareVersion 一致，通知/旧地址进入时携带原 askId。服务校验它与当前 ask 一致，并接原名单与版本核验；列表入口也绑定同一 ask，成果由 provider 写入 |
 | `POST …/submit` | host draft 主人确认公开版与落点后提交同一条记录；重新计算目标路由 |
 | `POST …/withdraw`、`POST …/undo` | 只有提供方支持且用户有权时可用；undo 校验成果版本及期限；不承诺所有旧类型能撤销 |
 
 材料条目另需 `GET /api/source-entries/:id`，返回 entryId、originalId、目标空间、按行读取的正文和墓碑状态。由 sources 的处理器按调用者检查条目和原来源限制；`src:entryId` 的引用抽屉使用这个接口，普通 src 继续原接口。`read_source` 在原件读取之前识别条目并走同一个 sources 入口，不能将 entryId 当 alias 后直接套原件的空间授权。
+
+统一详情路由采用 `#/evolution?proposal=<kind:id>&ask=<askId>&version=<version>`，各参数分别编码。P4 的首次/到期通知生成该链接，P15 解析并把原凭据交详情和决定接口。旧 `#/ui/:askId` 经上述映射接口进入同一路由；有效映射不另建 ask。P3b 登记映射路由的成员权限规则，后端实现由 P4 独占，网页交办只消费接口。
 
 工具推荐保留各个专项 `propose_*` 的明确 schema，全部通过同一个服务入口或原表适配者。新增 `propose_promotion` 只负责技能以外的新晋升（kind/source/to/content/note），以及 `list_proposals/read_proposal`。技能继续 `share_skill`，减少第一步兼容成本。
 
@@ -464,7 +471,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | 保持的行为 | 明确新增/改变的行为 |
 | --- | --- |
 | 事项自动追加；技能自动生效及 7 天撤回；Mock 条目 guard；规范能力；提名自动写作；旧工具/接口参数 | 成员可安全读统一列表并由空间管理者直接决定；新四种晋升；宿主候选有 draft；材料持续共享授权；非技能全库落点 |
-| 旧表、旧数据和历史迁移链；专项关着时不注册工具/提供方 | 普通档案提议通知按有权管理者路由；旧卡失权后重新路由；复制型晋升可限期撤销；P2 暂保留既存逆向接缝，P5 清零 |
+| 旧表、旧数据和历史迁移链；专项关着时不注册工具/提供方 | 普通档案提议通知按有权管理者路由；技能首次/到期通知改进统一详情，旧地址兼容且保留原卡权限与版本；旧卡失权后重新路由；复制型晋升可限期撤销；P2 暂保留既存逆向接缝，P5 清零 |
 
 **测试搬迁例外**：现有测试直接 import `kernel/proposals/proposals.ts` 的技能/复盘实现。彻底消除逆向依赖需要改这些测试的 import 路径，断言与测试场景保持原样。它违反“测试文件全文不改”的字面要求，推荐允许仅导入调整；若不允许，P2/P5 暂缓搬迁，不能把内核独立算作完成。已有证据：`test/kernel/skill-share-review.test.ts` · import · 4，`test/kernel/proposals/proposal-expiry.test.ts`、`test/loops/improve/evolution.test.ts` 的同类导入。
 
@@ -480,7 +487,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 
 #### P2 技能分享从内核归回 skills（约 500–750 行，移动另计）
 
-- **目标**：share schema、校验、请求复核与采纳归 skills；仍保存 profile_proposals 和原 ask handler。个人副本删除、版本校验、通知、直接发布条件保持。
+- **目标**：share schema、校验、请求复核与采纳归 skills；仍保存 profile_proposals 和原 ask handler。个人副本删除、版本校验、通知收件人/领域事件、直接发布条件保持；本交办保留旧链接，P4 再接统一详情。
 - **只动**：`src/context/skills/skill-share.ts`，新增 `src/context/skills/share/{schema,review,apply}.ts`；移出 `src/kernel/proposals/share-review.ts` 的技能逻辑；现有 `src/kernel/proposals/proposals.ts` 将 share 校验/执行委托给 skills，替换原个人技能导入，保持已有逆向边数不增；`src/context/skills/tools/library.ts`；上述函数的直接 import 调用方。
 - **不要动**：identity/recipients、profile 自动学习分支、Mock/规范、统一 HTTP、网页；共同导入改动一次交给本交办，不让其他交办改同一行。
 - **验收**：`test/context/skills/{personal-skills,personal-skills-tools,web-personal-skills}.test.ts` 不改就过；`test/kernel/skill-share-review.test.ts` 只改移出实现的 import，全部原断言通过。新测源附件变动/删除、重提旧卡失效、公开版不含私稿。
@@ -491,23 +498,23 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 - **目标**：接 registry，落实 §2.3 的通用读/写/决定服务，能力 Decision 与资源主人 Decision，公共 ask handler、通知和过期。提供方只负责领域校验。
 - **只动**：新增 `src/kernel/proposals/{service,asks}.ts`；`src/kernel/identity/decisions.ts`；新 `test/kernel/proposals/service.test.ts`、`test/kernel/decisions.test.ts` 的新场景。
 - **不要动**：`recipients.ts`、run-subjects、创建运行入口、设置层级；各领域原表与旧 API；网页。通知按显式收件人，不新增固定安装者缺省。
-- **验收**：`test/kernel/skill-share-review.test.ts`、`test/kernel/asks/asks.test.ts`、`test/threads.test.ts` 原断言通过。新测来源伪造、跨空间列表、权限撤销/重新路由、版本409、两人抢答、停用种类与旧适配通知不变。
+- **验收**：`test/kernel/skill-share-review.test.ts`、`test/kernel/asks/asks.test.ts`、`test/threads.test.ts` 原断言通过。新测来源伪造、跨空间列表、权限撤销/重新路由、版本409、两人抢答、停用种类与旧适配通知收件人/事件不变；技能链接的变化由 P4 验收。
 - **依赖**：P1；第 3 期 identity 收尾。
 
 #### P3b HTTP、工具、组装与提议备份（约 450–650 行）
 
-- **目标**：实现 §2.7 的接口与工具，加载常驻 provider，新表参加 pull。列表在各路 LIMIT 前完成授权，HTTP 和 ask 使用同一服务。
+- **目标**：实现 §2.7 的通用接口与工具，加载常驻 provider，新表参加 pull；为 P4 的 share ask 映射接口登记权限规则，专项 HTTP 实现归 P4。列表在各路 LIMIT 前完成授权，HTTP 和 ask 使用同一服务。
 - **只动**：新增 `src/kernel/proposals/{http,tools}.ts`；`src/kernel/identity/routes.ts`；`src/kernel/peers/pull-data.ts`；`src/app/http/server.ts`；新增 `src/app/proposal-code.ts`，接 `src/app/module-code.ts`；`src/app/agent-tools.ts`、`src/agents/tool-help.ts`；`skills/omem/references/proposals.md` 与技能分组概览；新 HTTP/工具/pull 测试。
 - **不要动**：decisions/recipients/run-subjects、旧 API 参数和领域表、网页；不把领域实现静态引入清单。
 - **验收**：`test/kernel/module-routes.test.ts`、`test/kernel/tools/tool-help.test.ts`、`test/kernel/module-code-boundaries.test.ts` 不改就过；新测分页、旧记录版本409、伪造用户被忽略、HTTP/ask 同权、恢复模块、pull 后旧卡不可答。
 - **依赖**：P3a，之后各单所说的 P3 指 P3a/P3b 都完成。
 
-#### P4 技能作为第一个契约使用者（约 350–550 行）
+#### P4 技能作为第一个契约使用者（约 450–700 行）
 
 - **目标**：新增 skill.share provider，旧表读取适配；统一列表和通用决定可让空间管理者处理同一条 share。补空间→全库的技能发布，保持原个人→团队“采纳后收个人副本”的取舍。空间→全库需取消该技能在所有空间上的范围限定，并保留已有使用者；有权确认范围变化后才可发布。
-- **只动**：新增 `src/context/skills/proposals/{provider,promotion}.ts`；P2 的 share API 和 `src/context/skills/tools/library.ts`；`test/context/skills/proposal-provider.test.ts`；对应工具说明。
+- **只动**：新增 `src/context/skills/proposals/{provider,promotion}.ts`；P2 搬迁后的 `src/context/skills/share/review.ts`，修改 `requestShareReview/remindShareReview` 两类通知的链接并提供 ask→ProposalRef 映射；`src/context/skills/http/personal.ts` 实现 §2.7 的映射接口；P2 的 share API 和 `src/context/skills/tools/library.ts`；`test/context/skills/proposal-provider.test.ts`、`test/kernel/skill-share-review.test.ts` 的链接断言；对应工具说明。首次/到期链接传原 askId/shareVersion，统一详情动作复用 `authorizeShare` 的名单、内容版本、过期校验。
 - **不要动**：identity/asks、app 组装、profile_proposals 表、网页、宿主提示。
-- **验收**：个人技能原测试与 `test/kernel/skill-share-review.test.ts` 原断言通过。新测同 id 的旧/新接口同状态、lead 只有空间权也能决定、私稿不出列表、全库决定须 agents.manage、space→library 不丢空间使用者。
+- **验收**：个人技能原测试不改就过；`test/kernel/skill-share-review.test.ts` 的权限、采纳、源保留、版本和收件人断言保持，只调整直接匹配 `#/ui/:id` 的链接断言，这是入口变化的测试例外。新测首次/到期通知同一详情路由且保留 ask/version、旧地址映射同 ref、失效卡409、失权/新管理者不能借旧卡采纳、同 id 的旧/新接口同状态、lead 只有空间权也能决定、私稿不出列表、全库决定须 agents.manage、space→library 不丢空间使用者。
 - **依赖**：P1/P2；接 P3 后验通用 API。P9–P14 以这份 provider 作为第二个实现的参照。
 
 #### P5 档案与复盘归层（约 600–800 行，移动另计）
@@ -613,11 +620,12 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 #### P15 网页独立交办（约 600–800 行）
 
 - **目标**：由本人或 Opus 子代理实现统一进化页的成员提议列表、diff、来源、权限动作、期限/冲突提示；材料/记忆晋升的公开来源能打开。保留既有行为变化历史。工作页取 `/api/work` 返回的 `pending`（与 `GET /api/pending` 同源 `pendingView`），继续在“需要你处理”中的“在别的页面等你确认”展示快捷入口；与统一提议数据按 `ProposalRef(kind,id)` 去重合并，同一页只展示和计数一次，打开同一统一详情。
-- **只动**：`web/src/modules/improve/{views/Evolution.vue,components/EvolutionFeed.vue,components/EvolutionCompare.vue}`；新增统一 proposals lib/详情组件；`web/src/modules/work/components/WorkWaiting.vue` 与工作页待处理数据装配；技能页的晋升入口、`web/src/ui/citations/CitationDrawer.vue` 的公开 originView 入口；本模块路由/导航权限；相关前端测试。
+- **只动**：`web/src/modules/improve/{views/Evolution.vue,components/EvolutionFeed.vue,components/EvolutionCompare.vue}`；新增统一 proposals lib/详情组件，接 §2.7 的 proposal/ask/version 路由；`web/src/modules/asks/views/UiItem.vue` 的 skill-share 兼容桥接；`web/src/modules/work/components/WorkWaiting.vue` 与工作页待处理数据装配；技能页的晋升入口、`web/src/ui/citations/CitationDrawer.vue` 的公开 originView 入口；本模块路由/导航权限；相关前端测试。
 - **不要动**：后端 provider、identity/API 权限、原工具、数据模型和任务调度；不交给 traex/codex 实现。
-- **要的接口**：§2.7 全部接口与 `/api/me`、`/api/source-entries/:id`；`/api/work` 的 `pending` 带 P7 在 `pendingView` 动作上补的同一提议标识和详情链接；各类详情可选的结构化 diff；成果响应中的 promotion 来源；旧 `/api/evolution` 作为当前用户获授权的历史来源。服务器统一计算 actions，前端不能按角色名猜权限。
+- **要的接口**：§2.7 全部接口与 `/api/me`、`/api/source-entries/:id`；P4 的 `/api/skills/share-asks/:askId/proposal` 映射返回原 ref/ask/version，后端文件归 P4，P15 不补后端；`/api/work` 的 `pending` 带 P7 在 `pendingView` 动作上补的同一提议标识和详情链接；各类详情可选的结构化 diff；成果响应中的 promotion 来源；旧 `/api/evolution` 作为当前用户获授权的历史来源。服务器统一计算 actions，前端不能按角色名猜权限。
+- **入口验收**：首次通知、到期通知和旧 `#/ui/:askId` 都进入同一详情并展示 diff/actions；桥接保留原 ask/version。重提或过期的旧地址显示失效或409，不跳到新版本继续采纳；失权保持原拒绝。没有 evolution 路由的飞书 Web 入口需打开完整站点的同一详情，不能退回一张可绕过版本校验的确认卡。
 - **验收**：先读 omem-design，跑 uidesign_lint、网页类型检查和既有相关测试；新测从 `/api/work` 的 `pending` 与统一列表装配同一事项提议时，工作页“需要你处理”中的“在别的页面等你确认”只展示和计数一次，采纳后刷新移除。保留一条 `GET /api/pending` 与 `/api/work` 的 `pending` 同源的断言，网页取数仍走 `/api/work`。用演示数据跑 `node scripts/screens.ts <url> <dir>` 的 1440/390 宽度，留有权/只读/私有 draft/409/过期/撤销截图。卡片如改版则用 `scripts/card-preview.ts`。原测试与截图数据不带真实信息。
-- **依赖**：P3/P4 冻结接口，最终等 P6–P14；P5 改后端热点不与此争文件。
+- **依赖**：P3/P4 冻结接口，先由 P4 交付通知链接与 ask 映射再接旧地址，最终等 P6–P14；P5 改后端热点不与此争文件。
 
 ### 3.3 热点文件归属表
 
@@ -628,7 +636,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | `kernel/identity/decisions.ts`；`routes.ts` | P3a；P3b | 明确重叠，等身份收尾再动；`recipients.ts/run-subjects.ts` 本期不改 |
 | `app/module-code.ts/agent-tools.ts/http/server.ts/proposal-code.ts`、tool-help | P3b | 组装热点；各 provider 只导出登记，P3b 一次组装 |
 | `app/http/agents.ts/app/tools/skills.ts`、improve 主文件 | P5 | 原提议通知和缺省用户有交叉；先搬再接决定，不与 P3 同波抢改 |
-| `context/skills/share/*/tools/library.ts` | 第一波 P2，第二波 P4 | 主体与个人技能能力先复用现结果；不改创建运行 |
+| `context/skills/share/*/tools/library.ts`；`context/skills/http/personal.ts` | share/review.ts 第一波 P2 搬迁，第二波 P4 修改两类通知/映射；personal.ts 映射仅归 P4 | 主体与个人技能能力先复用现结果；P15 等 P4 映射接口，不改创建运行 |
 | `loops/mocks/*proposal*/tools/index.ts/http.ts` | P6 的 Mock 子单 | 无身份入口共享改动 |
 | `loops/uidesign/*proposal*/tools/index.ts/http/spec.ts` | P6 的规范子单 | 同步能力绑定只在模块实现，不改 manifest 热点 |
 | `context/items/changes/*/tools/proposals.ts`、wiki/distill/nominations；`context/items/pending.ts` | P7；pending 先归 P5 搬迁，之后归 P7 | 不同波串行；第 3 期整理/事项身份若仍改同文件，则延后 |
@@ -641,7 +649,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | search/text-index/sqlite-text-index、postgres/text-read 与三个索引提供方；vectors/embeddings/vectors、read-process/read-worker；`src/app/tools/search.ts`、`src/app/http/search.ts`、`src/loops/chat/commands/knowledge.ts` | P14a | search 内重算映射，入口只消费；保持第 3 期传入用户，消费 P12 的 sourceVisibleViaEntry 与 hitFilter/visibleHits 条目回调，不改其权限实现 |
 | `src/kernel/peers/federation.ts`、`src/app/cli/sources.ts` | P14a 明确不改；只拥有新增入口回归测试 | 联邦的 shared 参数使 search 排除条目；CLI 缺省 userId 保留原件。联邦新增测试在 `test/context/search/shared-entry-federation.test.ts`，不与 P14b 的 pull 文件重叠 |
 | sources/links 的 cite-anchors/duplicates/reach；wiki/checks.ts/tools/pages.ts；items/work/evidence.ts/members/shared-lines.ts；peers/pull-data.ts | P14b | P9/P10 完成后再改其 quality/storage/store/verify；P3b 先完成提议 pull，P14b 后接条目；复用第 3 期身份 |
-| improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
+| improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer；`web/src/modules/asks/views/UiItem.vue` | P15 | UiItem.vue 仅归 P15，消费 P4 的后端映射，接旧分享地址；仅网页交办拥有，其他编码单不得改 |
 | 场景 B 新 `test/e2e/proposals-team.test.ts`、专用演示 fixtures；`scripts/doc-screens.ts` 的场景数据/启动回执 | P16 | 最后落地，仅测试和演示支持，不补业务实现；不改 Vitest include |
 
 **第一波只有 P1/P2**。P2 不创建新记录，也不依赖 P1 类型。它先移领域实现、保留已有一处 kernel→skills 接缝，P5 消除；这是分批搬迁的临时例外。要求每单都完全符合分层时，两单串行交付，第一波仅 P1。
@@ -662,7 +670,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | --- | --- |
 | **1 建场景** | 共享空间有成员与本地管理者，第三人是实例管理员；三人独立登录/令牌，不借管理员身份。关闭管理员在线连接，保留其角色；不是删除管理员来改路由 |
 | **2 成员提** | 从“我的技能”编辑公开版并提给空间。核对统一页显示同一 pending 记录，管理者收到自己的通知，管理员没有这项决定；私有原稿、附件版本与运行内容不出给管理者 |
-| **3 管理者采纳** | 从通知打开统一详情，读正文/diff 后采纳。核对 `_skills` 和空间挂载、原个人副本收掉、同一原表状态、采纳人、成员收到唯一结果；重答409 |
+| **3 管理者采纳** | 从管理者收到的首次通知实际 href 进入统一详情，核对 ref/ask/version、正文/diff/actions 后采纳，不直接拼进化页地址替代通知。核对 `_skills` 和空间挂载、原个人副本收掉、同一原表状态、采纳人、成员收到唯一结果；重答409。另建待采纳样例，触发到期提醒并从其 href 验同一路由；访问保存的旧 `#/ui/:askId` 验同一详情及失效/409。业务接通由 P4/P15 完成，P16 只补测试与演示支持 |
 | **4 冲突与失权** | 原附件改后旧版本采纳409，源保留；重提旧卡失效。管理者被撤权后旧按钮失败，新管理者需新卡；两人并发只有一次写入 |
 | **5 成员自己的审批** | 从成员对话触发一项项目已有的真实工具审批入口，卡只给成员；管理员离线不影响成员回答。沿用第 3 期授权测试所用无外部副作用操作 |
 | **6 成员后台任务** | 从成员真实页面/对话排一个已有后台任务，核对运行受益人/身份/付费人与成员授权一致、结果只给成员。模型执行用已配置的测试后端时，报告明确区分真实调度链与测试模型 |
@@ -706,3 +714,4 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | **非技能全库落点** | 指向一个真实共享空间，读授权单独维护 | 实体全库 scope 列需要重写查询；向各空间复制形成多份 |
 | **归层与原测试** | 允许移出实现的测试只改 import，断言不变；P2 的既存逆向接缝在 P5 清零 | 完全不改测试则 P2/P5 保留旧路径；要求每个提交都无逆向依赖则两单串行交付 |
 | **界面和工具** | 进化页承接安全统一列表，专项提议工具保留，补 propose_promotion | 直接放开旧 evolution 会暴露历史；删所有专项工具增加角色/档案迁移成本 |
+| **分享通知入口** | 采用方案①：首次/到期通知进入统一详情，旧地址经原 ask 版本与名单映射 | 保留旧确认卡会使场景 B 的通知路径与“一处界面”分开，需另补交办；本计划由 P4/P15 接通，P16 验真实 href |
