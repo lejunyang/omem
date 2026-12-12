@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { receive } from "../../src/agents/inbox.ts";
 import "../../src/agents/jobs.ts";
+import { retryRun } from "../../src/agents/retry.ts";
 import * as runner from "../../src/agents/runner.ts";
-import { __testHandlers, createRun, listRuns, runUser } from "../../src/agents/runs.ts";
+import { __testHandlers, cancelRun, createRun, listRuns, runUser, stopRun } from "../../src/agents/runs.ts";
 import { saveAgentSpec } from "../../src/agents/specs.ts";
 import { createThread } from "../../src/agents/threads.ts";
+import { revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
+import { fireWake } from "../../src/agents/wakes.ts";
 import { canReadRun } from "../../src/auth/permissions.ts";
+import { agentProfileSchema } from "../../src/core/config.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { accessibleSpaces, addMember, createUser, removeMember } from "../../src/core/users.ts";
@@ -51,6 +55,57 @@ describe("成员发起的运行", () => {
       expectUser(app, id, userId);
       expect(canReadRun(app, userId, id), label).toBe(true);
       expect(canReadRun(app, "reader", id), label).toBe(false);
+    }
+  });
+
+  it("准备工具时核对当前权限，成员离开项目后不能再以旧运行启动", async () => {
+    const app = setup();
+    const rows = await inspectRunIdentities(app);
+    app.baseUrl = "http://127.0.0.1:1";
+    const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: process.execPath });
+    // Only the run id identifies the caller. Ask for more than the member can read.
+    const toolScope = (runId: string) => {
+      const { token } = runner.prepareRun(app, {
+        actor: { role: "assistant" }, profile, spaceId, runId,
+        spaces: [spaceId, "personal", "other"], alsoRead: ["other"],
+      });
+      try {
+        const { userId, spaces, writable } = toolContextForToken(app, token)!;
+        return { userId, spaces, writable };
+      } finally { revokeToolToken(token); }
+    };
+    for (const { id, label } of rows) {
+      expect(toolScope(id), label).toEqual({ userId, spaces: [spaceId], writable: [spaceId] });
+    }
+    removeMember(app, spaceId, userId);
+    for (const { id, label } of rows) {
+      expect(() => toolScope(id), label).toThrow(expect.objectContaining({ status: 403 }));
+    }
+  });
+
+  it("重试和 Wiki 自动重写仍归原成员，原档案唤醒时重算范围", async () => {
+    const app = setup();
+    const rows = await inspectRunIdentities(app);
+    const agent = listRuns(app, { kind: "agent" })[0];
+    const wake = () => fireWake(app, {
+      note: "继续整理项目说明", setAt: new Date().toISOString(),
+      target: { spec: "sample", resumeRunId: agent.id }, setBy: { agent: "sample", runId: agent.id },
+    }).runId!;
+    addMember(app, "other", userId, "reader");
+    expectUser(app, wake(), userId);
+    removeMember(app, "other", userId);
+    expectUser(app, wake(), userId);
+
+    const write = listRuns(app, { kind: "wiki-write" })[0];
+    await stopRun(app, write.id, "写作未完成");
+    await vi.waitFor(() => {
+      const rewrite = listRuns(app, { kind: "wiki-write" }).find(r => r.input.attempt === 2);
+      expect(rewrite).toBeDefined();
+      expectUser(app, rewrite!.id, userId);
+    });
+    for (const { id } of rows) {
+      if (id !== write.id) cancelRun(app, id);
+      expectUser(app, (await retryRun(app, id)).id, userId);
     }
   });
 
