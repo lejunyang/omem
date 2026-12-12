@@ -377,7 +377,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | **正文、引用** | sources 提供带调用者的 `resolveEntry/readEntry`。先检查 entry 的目标空间及撤销状态，再解析原件；entryId 和 originalId 分别保留，不能把条目写进 source_aliases 来抹掉权限边界 |
 | **页面引用索引** | `page_cites.source_id` 保存正文中的 entryId，hash 取授权读取的原件版本；普通引用仍存原件 id。读者可达性按 entry 目标空间和源限制检查，不能先换成 originalId。只有正文、行号与 cite_anchors 的版本跟踪使用 originalId；对外展示保留 entryId。当前 page_cites 无 sources 外键，可保留表名与旧行，出处：`src/kernel/db/migrations/0001-0025.ts` · 建表 · 84–85 |
 | **保存与复核** | `citeIssues` 和共享页预检先识别 entry，判断目标读者能否按条目授权读取；`citationReach` 用索引中的 entryId 判断读者，`citedExcerpts` 按当前核对者的条目授权取原件正文。共享线 `readableIn/copyIn` 返回目标空间合法 entry；撤销与原件删除分别提示，越权仍拒绝 |
-| **源权限** | 个人主人分享本地内容后，条目授权只及该原件。P12 在 `visibility.ts` 新增 `sourceVisibleViaEntry(app,userId,originalId,entrySpaceId): boolean | "check"`：`sources.view` 检查条目目标空间，restricted/viewer 与飞书分支复用原件判断；源空间的管理者豁免、larkAccess 设置和 source_access 仍按原件，目标管理权不替代 viewer。`perReader` 的不可晋升条件由 sources 条目 API 保留；来源未知或无分享权时保留 draft |
+| **源权限** | 个人主人分享本地内容后，条目授权只及该原件。P12 在 `visibility.ts` 新增 `sourceVisibleViaEntry(app,userId,originalId,entrySpaceId): boolean \| "check"`：`sources.view` 检查条目目标空间，restricted/viewer 与飞书分支复用原件判断；源空间的管理者豁免、larkAccess 设置和 source_access 仍按原件，目标管理权不替代 viewer。`perReader` 的不可晋升条件由 sources 条目 API 保留；来源未知或无分享权时保留 draft |
 | **检索** | 复用原 chunks/向量，给查询增加显式 entrySources 放行，仅包含已授权且目标在本次范围内的条目。LIMIT 前用“可读空间或获准原件”取候选，命中后投射为 entryId/目标空间；不把个人原件空间加入 spaces。全文/向量合并后同一原件 chunk 只计一次，目标不复制正文/向量 |
 | **追加与删除** | 推荐条目跟同一原件的最新版，分享时主人明确确认持续共享整份原件；仅想分享一句时走派生内容或公开摘录。原件删除，条目返回墓碑；撤销分享只关条目 |
 | **复用与再次晋升** | 空间→全库为同一 originalId 新建条目；再校验原分享范围与源限制，不能让空间管理者绕过原主人的分享范围。独立撤销一个条目不影响其他已获授权条目 |
