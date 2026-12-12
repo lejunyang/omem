@@ -457,6 +457,10 @@ export type InboundMessage = {
   /** 私聊，或群里 @ 了 / 回复了机器人。 */
   addressed: boolean;
   quote?: { messageId?: string; sender?: string; text?: string };
+  /** 首条消息建会话时进哪个空间（Inbound.spaceId）。适配按自己的配置选：Telegram 给本人和群传 telegram.defaultSpace，OneBot 群按 groupSpaces、私聊按 defaultSpace。不传就用内核的缺省。 */
+  spaceId?: string;
+  /** 被点名之前群里在说什么（Inbound.context，记为这一轮的上下文）。OneBot 传群材料的前 15 行。和 quote（引用的那一条）是两回事。 */
+  context?: string;
 };
 ```
 
@@ -471,7 +475,7 @@ export function channelList(app: App): ChannelInstance[];
 export function sendTo(app: App, to: ChatAddress, markdown: string, meta?: SendMeta): Promise<SentRef | null>;
 /** 某人能收消息的地方：先看 prefer 指定的实例，再按登记顺序找第一个 direct 不为空的。 */
 export function reach(app: App, userId: string, prefer?: string): ChatAddress | null;
-/** 简单渠道收消息：认人 → replyClaims → answerFromChannel → send。从 registerPluginChannel 的 receive 抽出来。 */
+/** 简单渠道收消息：认人 → replyClaims → answerFromChannel → send。从 registerPluginChannel 的 receive 抽出来。地址、正文、messageId、quote、spaceId、context 原样交给 answerFromChannel，注册表不替适配选空间、不拼上下文。 */
 export function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessage): Promise<void>;
 ```
 
@@ -552,7 +556,7 @@ Telegram 和其他渠道拿到的是同一个 `Ask`，用通用画法：标题 +
 | 时机 | 做什么 |
 | --- | --- |
 | 模块 `start()` | 渠道模块建实例、`registerChannel(app, inst)`。关着的模块不调 `start`，实例不存在 |
-| 收到消息（简单渠道） | 渠道调 `receiveMessage`：`resolveIdentity` → 不是用户且是私聊、实例没绑主人：回一句绑定提示（今天插件渠道和 Telegram 的话术） → `extensions("replyClaims")` → `answerFromChannel` → `sendTo` |
+| 收到消息（简单渠道） | 渠道调 `receiveMessage`：`resolveIdentity` → 不是用户且是私聊、实例没绑主人：回一句绑定提示（今天插件渠道和 Telegram 的话术） → `extensions("replyClaims")` → `answerFromChannel`（`spaceId`、`context` 由适配放进 `InboundMessage`，原样传） → `sendTo`。OneBot 群消息先写群材料、再取前文，这两步留在它自己的文件里，做完才调 `receiveMessage` |
 | 收到消息（飞书） | 保留 `bot/lark-bot.ts` 自己的流程（规则让开、关注、访客、有人找你、回复认领的先后很细），只把它对环节的直接调用换成事件和扩展点（2.2、2.9 节） |
 | 会话补发 | `deliverToThread` 不变，按 `t.channel` 找登记的发送函数 |
 | 提问 | `asks.ts` 的 `show`：先按 `context.deliverTo` 或会话找实例，调 `inst.asks.show`；没有 `asks` 能力或返回 null，退到 `askText` / 网页通知（已有逻辑，改成看能力，不再看 `channel !== "web"` 这类写死的判断，约 288 行） |
@@ -729,7 +733,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **目标**：2.2 节的 `contract.ts`、`registry.ts`。`registerChannel` 替实例接 `registerThreadSender`、`addNotificationSink`、`addAskSink`、`addViewSink`、`registerChannelOwner`，返回的撤销函数把五处都撤掉；`asks.ts` 的 `addAskSink`（约 167 行）、`addViewSink`（约 355 行）今天只往全局数组里推、没有撤销，改成照 `addNotificationSink` 返回幂等的撤销函数（从数组里删掉这一个，调两次不出错），调用方不用改；`sendTo` 切分和改写引用；`reach`；`receiveMessage`（从 `catalog/channels.ts` 的 `receive` 抽出来，行为一样）。
 - **只动**：新建 `src/kernel/channels/contract.ts`、`src/kernel/channels/registry.ts`、`test/kernel/channels/registry.test.ts`；`src/kernel/asks/asks.ts` 只改 `addAskSink`、`addViewSink` 两个函数的返回值。
 - **不动**：`asks.ts` 的其余部分、`notify.ts`、`inbox.ts`、`core/users.ts`、任何渠道实现。
-- **验收**：新测试用假实例验证五处都接上；只有 `send`、`direct`、`owner` 的假实例：非静默通知发到本人（`owner()`）和在 `identities` 里绑了这个渠道的成员的私聊，静默的不发，不静默的替换通知发成新的一条，另一个 App 的通知不进来；带 `notice` 的假实例走它自己的 `notice`；撤销后再建提问、再展示，假实例的 `asks.show`、`view` 都不再被调用，撤销函数调两次不出错；两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
+- **验收**：新测试用假实例验证五处都接上；只有 `send`、`direct`、`owner` 的假实例：非静默通知发到本人（`owner()`）和在 `identities` 里绑了这个渠道的成员的私聊，静默的不发，不静默的替换通知发成新的一条，另一个 App 的通知不进来；带 `notice` 的假实例走它自己的 `notice`；撤销后再建提问、再展示，假实例的 `asks.show`、`view` 都不再被调用，撤销函数调两次不出错；两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示、把 `spaceId` 和 `context` 原样交给 `answerFromChannel`（假实例传一个项目空间和两行前文，新会话的空间和这一轮的上下文对得上）。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
 - **依赖**：无。`asks.ts` 和第 3 期重叠，但 C1 只改两个登记函数的返回值，不碰第 3 期在改的建提问、回答和缺省用户那几段，可以现在开工；合并冲突时以第 3 期的版本为准再加回这两处返回值。
 
 **D1 渠道相关的结构守卫**（约 300 行）
@@ -741,16 +745,18 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 
 **C2 插件渠道和 OneBot 并进契约**（约 300 行）
 - **目标**：`registerPluginChannel` 改成建一个实例（`send`、`direct`、`owner`，没有其它能力）再 `registerChannel`；两个实例都不提供 `notice`，通知由注册表的文本缺省发，删掉各自的 `addNotificationSink`，`direct` 照今天的收件人：本人用 `owner()`（OneBot 是 `onebot.ownerUserId`），成员查 `identities`；收消息走 `receiveMessage`。OneBot 同样改走 `registerChannel`，群消息写材料的逻辑留在原文件。`PluginChannel` 类型和插件 SDK 不变。
-- **只动**：`src/kernel/modules/plugins/catalog/channels.ts`、`src/adapters/channels/onebot/onebot.ts`、`src/kernel/channels/common.ts`（只删搬走的重复代码）。
+- **只动**：`src/kernel/modules/plugins/catalog/channels.ts`、`src/adapters/channels/onebot/onebot.ts`、`src/kernel/channels/common.ts`（只删搬走的重复代码）、新建 `test/adapters/channels/onebot/onebot-inbound.test.ts`。
 - **不动**：`telegram.ts`、`core/users.ts`。
-- **验收**：`test/kernel/modules/providers/plugin-channels.test.ts`（含“通知给本人或成员的私聊”那条，约 69–80 行）、`test/loops/uidesign/figma-plugin-channel.test.ts`、`test/kernel/channels/channels.test.ts`（OneBot）、`test/threads.test.ts` 不改就过。
+- **行为要保住的两项输入**：OneBot 群里被 @ 时传 `spaceId`（`groupSpaces[群]` 或 `defaultSpace`）和 `context`（群材料前 15 行，去掉这一条）；本人私聊传 `defaultSpace`（`onebot.ts` 约 90–111 行）。
+- **验收**：`test/kernel/modules/providers/plugin-channels.test.ts`（含“通知给本人或成员的私聊”那条，约 69–80 行）、`test/loops/uidesign/figma-plugin-channel.test.ts`、`test/kernel/channels/channels.test.ts`（OneBot）、`test/threads.test.ts` 不改就过；新建 `test/adapters/channels/onebot/onebot-inbound.test.ts`（假 WebSocket 服务照 `channels.test.ts` 的写法）写两条：群里先发两句、本人再 @ 机器人，这一轮记下的上下文含前两句、会话建在 `groupSpaces` 配的空间；`defaultSpace` 设为一个项目空间后本人私聊发第一条，新会话的空间是它。
 - **依赖**：C1。
 
 **C3 Telegram 走契约，做提问卡、改卡、话题**（约 600 行）
 - **目标**：2.10 节“必须做”的全部。拆成 `telegram/api.ts`（请求和假接口的注入点）、`telegram/bot.ts`（轮询、收消息）、`telegram/asks.ts`（提问卡和回调）。提问卡只接会话在 Telegram 上的提问和 `deliverTo` 指向 Telegram 的提问；没有会话的提问仍走通知（今天 Telegram 的通知 sink 照发文字），这样飞书和 Telegram 同时开时，给本人的提问仍先到飞书，和今天一样。
 - **只动**：`src/adapters/channels/telegram/` 下的文件、新建 `test/adapters/channels/telegram/telegram.test.ts`。`startTelegram(app)` 的签名不变，`main.ts` 不用改。
 - **不动**：`main.ts`、`asks.ts`。
-- **验收**：新测试覆盖收发、认人、未绑主人提示、按钮回答经 `answerAsk`、回答后改卡、失效后改卡、通知的 `replaces` 改原消息、话题里收发、`callback_query` 一律应答。`test/threads.test.ts` 里 Telegram 相关用例不改就过。
+- **行为要保住的输入**：本人的消息和群消息传 `spaceId: telegram.defaultSpace`（`telegram.ts` 约 70–78 行），由 Telegram 适配放进 `InboundMessage`。
+- **验收**：新测试覆盖收发、认人、未绑主人提示、`defaultSpace` 设为项目空间时本人私聊的第一条消息建在那个空间、回答后改卡、失效后改卡、通知的 `replaces` 改原消息、话题里收发、`callback_query` 一律应答。`test/threads.test.ts` 里 Telegram 相关用例不改就过。
 - **依赖**：C1。行为变化：Telegram 的提问从带编号文本变成按钮卡（3.4 节）。
 
 #### 第二波
