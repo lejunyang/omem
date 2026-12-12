@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
 import { ruleAccount } from "./account.ts";
-import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { ruleScope } from "./visibility.ts";
 import { askModel, jsonIn } from "../../kernel/agent/backends/oneshot.ts";
 import { listAgentSpecs } from "../../kernel/agent/prompt/specs.ts";
-import { cachedProbe } from "../improve/probe.ts";
+import { probeFor } from "../improve/probe.ts";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
@@ -36,14 +36,15 @@ const ACTIONS = `动作（按顺序执行，至少一个）：
 - {"type":"check","question":"要模型判断的问题"}：模型看事件和前面动作的结果回答是或否，否就不做后面的动作（规则中途要人判断、条件写不清时用）
 - {"type":"meeting-bot","bots":["main"],"confirm":true,"record":true,"spec":"旁听的档案名（不旁听写空字符串）","task":"旁听时要它特别留意的","answer":false,"answerFrom":"all","answerMode":"draft","answerMax":5,"answerSpoken":false,"answerBy":"assistant","answerNames":[],"proactive":false,"proactiveMax":5,"meetingKind":"auto","importShared":true,"leaveWithOwner":true,"notifyJoinFail":true,"listen":"window","listenEvery":5,"listenLines":60,"listenPrefilter":true,"listenRollover":8}：只用于 meeting 触发。bots 是要拉进会议的 omem 机器人（main 是主机器人，其余写 lark.bots 的 id；空数组表示不拉机器人、只以本人身份记录）；confirm=true 始终先问，false 直接拉，也可写会议条件（沿用上面的条件结构）：满足时先发卡片问本人，不满足直接拉；record 把会议的转写、会中聊天、进出记录存成会议材料；spec 旁听并在需要本人时提醒；answer 允许机器人在会中聊天里回答点名它的问题（只读会议所在空间和本人对访客开放的空间），answerFrom 是谁问才答（all 所有参会人，owner 只有本人），answerMode 是 draft（答案先发卡片给本人，本人点了才发到会里）或 auto（直接发），answerMax 是每场会最多回答几次，answerSpoken=true 时说话时叫到机器人也算，answerBy 是谁来查（assistant 主助手按本人权限查，guest 只读开放空间），answerNames 是机器人的其他叫法（如“助理”）；proactive 让旁听档案在会上主动查会上提到的点（交给本人决定是否发到会里），meetingKind 是会议性质（auto 自己判断、problem 解决问题、review 需求评审、other 同步周会），proactiveMax 是每场最多交几条；importShared 导入会上共享的文档；leaveWithOwner 本人离会时机器人一起离开；notifyJoinFail 机器人没能入会时通知本人（本人说不用告诉他时写 false）；listen 是旁听方式（window 会中每隔 listenEvery 分钟看一次新说的，攒满 listenLines 行提前看；after 会中不看，只在会后写纪要），listenPrefilter 先用决策模型判断这一段值不值得看，listenRollover 是同一个 Agent 会话最多连着看几段，之后换新会话并带上已记下的事。本人没提这些就用默认值`;
 
-export async function draftRule(app: App, description: string, current?: Partial<RuleInput>, situationId?: string): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
+export async function draftRule(app: App, userId: string, description: string, current?: Partial<RuleInput>, situationId?: string, within?: string[] | null): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
   const specs = listAgentSpecs(app).map((s) => `- ${s.name}：${s.description}`).join("\n") || "（还没有 Agent 档案）";
-  const { userId } = hostAccount(app);
-  const contexts = listContexts(app, { activeOnly: true, userId }).filter((c) => c.kind === "place" || c.kind === "item").slice(0, 60)
+  const allowed = ruleScope(app, userId, within);
+  const contexts = listContexts(app, { activeOnly: true, userId })
+    .filter(c => (c.kind === "place" || c.kind === "item") && (!c.spaceId || !allowed || allowed.has(c.spaceId))).slice(0, 60)
     .map((c) => `- ${c.id}：「${truncate(c.name, 40)}」（${c.kind === "item" ? "一件事" : `${c.chats.length} 个群`}）${c.note ? `：${truncate(c.note, 80)}` : ""}`).join("\n") || "（还没有关注）";
   const botName = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value;
   const backends = listAgentProfiles(app, userId).filter((p) => p.installed).map((p) => {
-    const models = cachedProbe(app, p.id)?.models ?? [];
+    const models = probeFor(app, p, userId)?.models ?? [];
     return `- ${p.id}${p.model ? `（默认模型 ${p.model}）` : ""}${models.length ? `：可选模型 ${models.slice(0, 12).join("、")}` : ""}`;
   }).join("\n") || "（没有可用的后端）";
   const prompt = [
@@ -139,7 +140,7 @@ function omemSummary(o: NonNullable<RuleEvent["omem"]>, textLimit: number) {
   return parts.filter(Boolean).join("，");
 }
 
-export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = ""): Promise<{ match: boolean; reason: string } | null> {
+export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = "", previewUser?: string): Promise<{ match: boolean; reason: string } | null> {
   const prompt = [
     "判断这件事是否满足本人的规则。只输出 JSON：{\"match\": true/false, \"reason\": \"一句中文理由\"}。不确定时 match 为 false。",
     "",
@@ -152,7 +153,7 @@ export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = "
       : "",
   ].join("\n");
   const general = async () => {
-    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { userId: ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
+    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { userId: previewUser ?? ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
     return v && typeof v.match === "boolean" ? { yes: v.match, reason: String(v.reason ?? "") } : null;
   };
   const { judgeYesNo } = await import("../../kernel/asks/decision.ts");

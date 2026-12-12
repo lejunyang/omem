@@ -103,15 +103,7 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     if (req.params.id?.startsWith("situation:")) return (await import("../../loops/situations/settings.ts")).saveSituationAsRule(app, who(req), req.params.id.slice(10), (req.body ?? {}) as Record<string, unknown>);
     const { saveRuleWithConfirmation } = await import("../../loops/rules/confirmation.ts");
     const input = req.params.id ? { ...req.body, id: req.params.id } : req.body;
-    // A member (rules.edit is granted per person, not per space) changes rules only where they can open the
-    // space: neither a rule they cannot see, nor into a space they are not in (as save_rule checks).
-    const view = ruleView(req);
-    if (view.spaces) {
-      const { findRule } = await import("../../loops/rules/store.ts");
-      const prev = req.params.id ? findRule(app, req.params.id) : undefined;
-      if (prev && !view.visible(prev)) throw new HttpError(404, "没有这条规则");
-      if (input?.spaceId && !view.spaces.includes(input.spaceId)) throw new HttpError(403, `不能把规则放进空间 ${input.spaceId}：你不在这个空间里`);
-    }
+    if (!input || (input.id !== undefined && typeof input.id !== "string")) throw new HttpError(400, "规则格式不对");
     return saveRuleWithConfirmation(app, input, who(req)).rule;
   };
   server.post("/api/rules", saveWebRule);
@@ -122,19 +114,21 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
       await (await import("../../loops/situations/settings.ts")).deleteSituation(app, who(req), id.slice(10));
       return { ok: true };
     }
-    (await import("../../loops/rules/store.ts")).deleteRule(app, id);
+    const { getRule, deleteRule } = await import("../../loops/rules/store.ts");
+    if (!ruleView(req).visible(getRule(app, id))) throw new HttpError(404, "没有这条规则");
+    deleteRule(app, id);
     return { ok: true };
   });
   // The model writes a rule from the owner's words (nothing is saved); the page shows it to edit.
   server.post("/api/rules/draft", async (req) => {
     // `follow`: the rule is a 持续跟进 one (its id, or "new"): only what starts it is drafted, the action stays.
     const b = q(z.object({ description: z.string().min(1), current: z.record(z.string(), z.unknown()).optional(), follow: z.string().max(80).optional() }), req.body);
-    return (await import("../../loops/rules/compile.ts")).draftRule(app, b.description, b.current as never, b.follow);
+    return (await import("../../loops/rules/compile.ts")).draftRule(app, who(req), b.description, b.current as never, b.follow);
   });
   // Try a rule on recent captured messages without firing anything.
   server.post("/api/rules/test", async (req) => {
     const b = q(z.object({ rule: z.record(z.string(), z.unknown()), chatId: z.string().optional(), days: z.number().optional(), ai: z.boolean().optional() }), req.body);
-    return (await import("../../loops/rules/engine.ts")).testRule(app, b.rule as never, { chatId: b.chatId, days: b.days, ai: b.ai });
+    return (await import("../../loops/rules/engine.ts")).testRule(app, who(req), b.rule as never, { chatId: b.chatId, days: b.days, ai: b.ai });
   });
   registerRuleOptionsRoutes(server, app);
   server.post("/api/rule-conversations", async (req) => {

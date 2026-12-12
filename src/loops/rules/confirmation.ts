@@ -7,6 +7,8 @@ import { getContext } from "../intake/listen.ts";
 import { getRule, persistRule, saveRule, type RuleSaveInput } from "./store.ts";
 import { OMEM_TYPE_LABEL, type Rule } from "./types.ts";
 import { describe } from "./conditions.ts";
+import { ruleScope, ruleVisible } from "./visibility.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 
 // Key order independent: the rule read back from the database may list its keys in another order.
 const revision = (rule: Rule) => sha256(stableJson(rule));
@@ -15,9 +17,10 @@ const legacyRevision = (rule: Rule) => sha256(JSON.stringify(rule));
 
 /** Save from the rules page or save_rule, then request approval for the persisted revision. */
 export function saveRuleWithConfirmation(app: App, input: RuleSaveInput, actor: string, agent?: {
-  ownerAsked: boolean; runId: string | null; ownerConversation: string | null;
+  ownerAsked: boolean; runId: string | null; ownerConversation: string | null; spaces: string[] | null;
 }) {
-  const { rule, needsOwnerConfirmation } = persistRule(app, input, agent ? "agent" : "user", actor, agent);
+  const allowed = ruleScope(app, actor, agent?.spaces);
+  const { rule, needsOwnerConfirmation } = persistRule(app, input, agent ? "agent" : "user", actor, { ...agent, allowed });
   const confirmation = needsOwnerConfirmation || agent?.runId
     ? confirmRule(app, rule, agent?.runId ?? null, actor === OWNER ? agent?.ownerConversation ?? null : null)
     : null;
@@ -26,12 +29,13 @@ export function saveRuleWithConfirmation(app: App, input: RuleSaveInput, actor: 
 
 export function confirmRule(app: App, rule: Rule, runId: string | null, ownerConversation: string | null) {
   for (const ask of all<{ id: string }>(app.db, "select id from asks where status = 'pending' and json_extract(context, '$.handler') = 'rule-enable' and json_extract(context, '$.ruleId') = ?", rule.id)) cancelAsk(app, ask.id);
-  if (rule.enabled) return null;
+  const { userId } = hostAccount(app);
+  if (rule.enabled || !ruleVisible(rule, ruleScope(app, userId))) return null;
   const actions = rule.actions.map(a => a.type === "agent"
     ? `${a.firstLook ? "先帮你回复，要深查再" : ""}交给 ${a.spec ?? "assistant"}${a.task ? `：${a.task}` : ""}（${a.reply === "auto" ? "直接回复" : a.reply === "draft" ? "回复先确认" : a.reply === "silent" ? "静默排查" : "只告诉本人"}）`
     : ({ notify: "通知本人", capture: "优先采集", watch: "持续监听", context: `交给关注「${a.type === "context" ? getContext(app, a.context)?.name ?? a.context : ""}」`, "invite-bot": "拉机器人进群", forward: `转发到「${a.type === "forward" ? a.to.name || a.to.chatId : ""}」`, "meeting-bot": "拉机器人入会", wake: "唤醒", delay: "延时", check: "模型判断", script: "执行脚本", probe: `预查「${a.type === "probe" ? a.name : ""}」`, "wait-message": `等「${a.type === "wait-message" ? a.name || a.chatId : ""}」的新消息` })[a.type]);
   return createAsk(app, {
-    runId, conversationId: ownerConversation, userId: OWNER,
+    runId, conversationId: ownerConversation, userId,
     question: [
       `规则「${rule.name}」已保存，是否启用？`, rule.description,
       `触发：${({ message: "新消息", "chat-new": "第一次看到的群", meeting: "本人加入会议", doc: "文档变化", object: `对象${(rule.trigger.objectChanges ?? ["status"]).map((c) => c === "updated" ? "有更新" : "状态变化").join(" / ")}${rule.trigger.objectKind ? `（${rule.trigger.objectKind}${rule.trigger.objectStatuses?.length ? ` → ${rule.trigger.objectStatuses.join(" / ")}` : ""}）` : ""}`, omem: `omem 里发生的事（${(rule.trigger.omemTypes ?? []).map((t) => OMEM_TYPE_LABEL[t]).join("、")}）`, schedule: `定时 ${rule.trigger.cron ?? ""}` })[rule.trigger.event]}`,
@@ -47,6 +51,7 @@ export function confirmRule(app: App, rule: Rule, runId: string | null, ownerCon
 registerAskAction("rule-enable", (app, ask, context) => {
   if (ask.userId !== OWNER || ask.answeredBy !== OWNER) throw new HttpError(403, "只有本人可以确认启用规则");
   const rule = getRule(app, String(context.ruleId ?? ""));
+  if (!ruleVisible(rule, ruleScope(app, ask.userId))) throw new HttpError(403, "不能访问这条规则涉及的空间");
   if (rule.spaceId && !canWrite(app, ask.userId, rule.spaceId)) throw new HttpError(403, "不能修改这个空间的规则");
   if (revision(rule) !== context.revision && legacyRevision(rule) !== context.revision) throw new HttpError(409, "规则已修改，请核对最新内容后再启用");
   if (ask.choice === 1) return `规则「${rule.name}」保持停用。`;

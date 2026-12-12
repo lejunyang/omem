@@ -84,7 +84,7 @@ export async function saveSituation(app: App, userId: string, input: SituationIn
   } else {
     if (!recognize) throw new HttpError(400, "写一句话描述什么时候开始跟进，或直接设好触发和条件");
     const { draftRule } = await import("../rules/compile.ts");
-    const r = await draftRule(app, recognize, undefined, id);
+    const r = await draftRule(app, userId, recognize, undefined, id);
     if (!r.rule) throw new HttpError(422, r.error ?? "没能从这句话生成开始跟进的条件");
     const parsed = ruleInputSchema.parse(r.rule);
     compiled = startOf({ ...parsed, conditions: currentChatIn(parsed.conditions, opts.currentChat ?? null) });
