@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { providers } from "../src/web/providers/index.ts";
-import { setWebFetchForTests } from "../src/web/http.ts";
+import { providers } from "../src/adapters/web-search/providers/index.ts";
+import { setWebFetchForTests } from "../src/adapters/web-search/http.ts";
 const ids = ["parallel", "tavily", "exa", "gemini"];
 afterEach(() => setWebFetchForTests(null));
 

@@ -3,8 +3,8 @@ import { run } from "../core/db.ts";
 import { json, newId, now, truncate } from "../core/util.ts";
 import { addMessage, findThread } from "../kernel/agent/session/threads.ts";
 import type { RuleAction } from "../loops/rules/types.ts";
-import type { MeetingPlan } from "./lark-meetings.ts";
-import type { CardBlock, CardSpec } from "./lark-send.ts";
+import type { MeetingPlan } from "../adapters/channels/lark/lark-meetings.ts";
+import type { CardBlock, CardSpec } from "../adapters/channels/lark/messages/lark-send.ts";
 import { playbookOf } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, noteInContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText, ownerCard } from "./watch-trial.ts";
@@ -71,7 +71,7 @@ function contextFor(app: App, row: MeetingRow): ListenContext | null {
  * never for one a rule took (it has a plan) or one that is over. Returns what happened, or null.
  */
 export async function considerMeeting(app: App, meetingId: string): Promise<string | null> {
-  const lm = await import("./lark-meetings.ts");
+  const lm = await import("../adapters/channels/lark/lark-meetings.ts");
   const row = lm.meetingRow(app, meetingId) as MeetingRow | undefined;
   if (!row || row.plan || row.context_id || row.ended_at || row.status !== "seen") return null;
   const c = contextFor(app, row);
@@ -92,7 +92,7 @@ export async function considerMeeting(app: App, meetingId: string): Promise<stri
     log(`关注「${c.name}」直接进会「${topic}」（${meetingId}）：${detail}`);
     return detail;
   }
-  const { buildCard } = await import("./lark-send.ts");
+  const { buildCard } = await import("../adapters/channels/lark/messages/lark-send.ts");
   try {
     await ownerCard(app, row.chat_id, buildCard(cardSpec(c, row)), "listen-meeting", { meetingId, contextId: c.id } satisfies ListenMeetingCard, c.conversationId);
   } catch (e) {
@@ -126,8 +126,8 @@ function cardSpec(c: ListenContext, row: MeetingRow, decided?: { color: string; 
 
 /** The owner answered the card (lark-actions.ts). Returns the card to show instead. */
 export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: string, by: string) {
-  const { buildCard, decidedBlocks } = await import("./lark-send.ts");
-  const lm = await import("./lark-meetings.ts");
+  const { buildCard, decidedBlocks } = await import("../adapters/channels/lark/messages/lark-send.ts");
+  const lm = await import("../adapters/channels/lark/lark-meetings.ts");
   const row = lm.findMeetingRow(app, p.meetingId) as MeetingRow | undefined;
   const c = getContext(app, p.contextId);
   if (!row || !c) return buildCard({ title: "这张卡片过期了", color: "grey", blocks: decidedBlocks({ verdict: row ? "已经不关注了" : "没有这场会议的记录", by, at: now(), timeZone: app.config.timezone }) });
@@ -159,7 +159,7 @@ export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: s
 /** Bring the main bot in and listen, the way a meeting rule's plan does, for this 关注. Null when something else took the meeting. */
 async function joinFor(app: App, c: ListenContext, row: MeetingRow): Promise<string | null> {
   const { actionSchema } = await import("../loops/rules/types.ts");
-  const lm = await import("./lark-meetings.ts");
+  const lm = await import("../adapters/channels/lark/lark-meetings.ts");
   const base = actionSchema.parse({ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: c.spec || "assistant" }) as Extract<RuleAction, { type: "meeting-bot" }>;
   const space = c.spaceId ?? (c.conversationId ? findThread(app, c.conversationId)?.spaceId : undefined);
   const plan: MeetingPlan = {

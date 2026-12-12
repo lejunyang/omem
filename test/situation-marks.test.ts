@@ -10,7 +10,7 @@ import { situationPrompt } from "../src/loops/situations/prompt.ts";
 import { registerSituationRoutes } from "../src/loops/situations/http.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { deliverFirst } from "../src/loops/rules/listen/first-look.ts";
 vi.mock("../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "处理", lane: input.conversationId, userId: input.userId, input: { conversationId: input.conversationId } }).id })) }));
 afterEach(() => setLarkClient(null));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import "../src/channels/lark-mentions.ts";
+import "../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { one as getOne, run } from "../src/core/db.ts";
 import { mentionChannel, type MentionMessage } from "../src/loops/mentions/channel.ts";
 import { DROP_REASONS, habitLine, noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered, ownerAnswered, replyHabits, replyStats, settleSamples, typicalReplyLength, wrongDrafts } from "../src/loops/mentions/reply-learn.ts";

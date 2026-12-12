@@ -9,14 +9,14 @@ import { createThread, findThread, threadMessages } from "../src/kernel/agent/se
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { backfillTick, capturedChats, getSubscriptions, pollLark, requestBackfill, setCapturePolicy, setChatSpace, setSubscribed } from "../src/channels/lark-personal.ts";
-import { fillResources, missingResources, sourceMessages, storeMessages } from "../src/channels/lark-messages.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { backfillTick, capturedChats, getSubscriptions, pollLark, requestBackfill, setCapturePolicy, setChatSpace, setSubscribed } from "../src/adapters/channels/lark/lark-personal.ts";
+import { fillResources, missingResources, sourceMessages, storeMessages } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import { mkdirSync as mkdirS, writeFileSync as writeF } from "node:fs";
 import { run as runSql } from "../src/core/db.ts";
-import { buildCard, recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
-import { listWatches, routeWatchedMessages, watchChat } from "../src/channels/lark-watch.ts";
+import { buildCard, recordInteraction, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
+import { listWatches, routeWatchedMessages, watchChat } from "../src/adapters/channels/lark/messages/lark-watch.ts";
 import { expireContexts } from "../src/channels/listen.ts";
 import { recordCodeActivity } from "../src/context/sources/activity.ts";
 import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
@@ -188,7 +188,7 @@ describe("feishu bot messaging", () => {
   it("tells the people a card waits on when someone else clicks it", async () => {
     const app = testApp();
     app.config.lark.ownerOpenId = "ou_owner";
-    const { rememberPerson } = await import("../src/channels/lark-people.ts");
+    const { rememberPerson } = await import("../src/adapters/channels/lark/identity/lark-people.ts");
     const { createAsk, getAsk } = await import("../src/kernel/asks/asks.ts");
     const { listNotifications } = await import("../src/kernel/asks/notify.ts");
     rememberPerson(app, { name: "小林", botOpenId: "ou_lin" });
@@ -213,7 +213,7 @@ describe("feishu bot messaging", () => {
     const app = testApp();
     const client = fakeClient();
     setLarkClient(client);
-    const { rememberPerson } = await import("../src/channels/lark-people.ts");
+    const { rememberPerson } = await import("../src/adapters/channels/lark/identity/lark-people.ts");
     rememberPerson(app, { name: "小王", cliOpenId: "ou_cli_wang", botOpenId: "ou_bot_wang", userId: "u_wang" });
     const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
     const run = createRun(app, { kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
@@ -601,7 +601,7 @@ describe("code activity", () => {
 
 describe("progress card", () => {
   it("keeps the fallback minimal and ends with the answer", async () => {
-    const { startProgress } = await import("../src/channels/lark-progress.ts");
+    const { startProgress } = await import("../src/adapters/channels/lark/cards/lark-progress.ts");
     const app = testApp();
     const client = fakeClient();
     setLarkClient(client);

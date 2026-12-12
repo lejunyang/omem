@@ -1,6 +1,6 @@
 import { noteLiveToolInput } from "../../loops/chat/live-progress.ts";
 import { digest, executableName } from "../../kernel/agent/commands/operation-policy.ts";
-import { shellToolRuns } from "../../agents/doubao-cli.ts";
+import { shellToolRuns } from "../../adapters/backends/doubao/doubao-cli.ts";
 import { join } from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -49,10 +49,10 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/cloud-tools/revoke", async () => ({ revoked: revokeCloud(app) }));
   // Who has authorized 豆包云端 AI, and asking those who have not (agents/doubao-members.ts).
-  server.get("/api/cloud-tools/members", async () => ({ members: (await import("../../agents/doubao-members.ts")).doubaoMembers(app) }));
+  server.get("/api/cloud-tools/members", async () => ({ members: (await import("../../adapters/backends/doubao/doubao-members.ts")).doubaoMembers(app) }));
   server.post("/api/cloud-tools/members/ask", async req => {
     const { userIds } = z.object({ userIds: z.array(z.string()).max(500).optional() }).strict().parse(req.body ?? {});
-    return (await import("../../agents/doubao-members.ts")).askDoubaoMembers(app, who(req), userIds);
+    return (await import("../../adapters/backends/doubao/doubao-members.ts")).askDoubaoMembers(app, who(req), userIds);
   });
   server.post("/api/cloud-tools/probe", async req => {
     const body = z.object({ backend: z.string(), userId: z.string().optional() }).parse(req.body);
@@ -345,12 +345,12 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     const ctx = gateCaller(req);
     if (!ctx.browserProfilesRoot || !ctx.runId) throw new HttpError(403, "只有本机受管运行可以登记浏览器");
     const b = q(z.object({ profile: z.string().regex(/^[\p{L}\p{N}_-]{1,40}$/u), pageId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(), req.body);
-    const { registerAgentBrowser } = await import("../../remote/agent-browser.ts");
+    const { registerAgentBrowser } = await import("../../adapters/remote/browser/agent-browser.ts");
     const viewer = ctx.commandSandbox && (await import("../../kernel/agent/commands/desktop-executor.ts")).desktopViewer(bearer(req));
     if (ctx.commandSandbox && !viewer) throw new HttpError(409, "请先在本轮桌面执行器打开浏览器");
     const token = bearer(req);
     // A profile someone lent to this run (remote/lending.ts) registers under its alias, from its owner's real directory.
-    const { lendForAlias, LENT_ROOT } = await import("../../remote/lending.ts");
+    const { lendForAlias, LENT_ROOT } = await import("../../adapters/remote/lending.ts");
     const lend = lendForAlias(ctx, b.profile);
     const lent = lend && { id: lend.id, lender: lend.lender, mode: lend.mode, dir: lend.dir, launchDir: join(LENT_ROOT, lend.alias) };
     return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId,

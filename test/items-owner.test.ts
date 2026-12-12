@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";
+import { setOwnerInChatForTests } from "../src/adapters/channels/lark/bot/lark-guest.ts";
 import { all, run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 

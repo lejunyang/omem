@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { listBrowserWatches } from "../../../browser/watches.ts";
+import { listBrowserWatches } from "../../../adapters/remote/watch/watches.ts";
 import type { App } from "../../../core/app.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";

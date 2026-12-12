@@ -11,7 +11,7 @@ import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowStageCards, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { changeStage, getStage, stageLog } from "../../../src/loops/flows/store.ts";
 import { stageCardText, stageCardUi, type StageCard } from "../../../src/loops/flows/stages/card.ts";
-import { askCard } from "../../../src/channels/lark-asks.ts";
+import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 
 vi.mock("../../../src/kernel/asks/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/kernel/asks/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
 const apps: App[] = [];

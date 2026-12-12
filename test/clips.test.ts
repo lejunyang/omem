@@ -8,7 +8,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { startDemo } from "../src/remote/demos.ts";
+import { startDemo } from "../src/adapters/remote/demos.ts";
 import { imageExt } from "../src/context/sources/intake/clips.ts";
 
 /**

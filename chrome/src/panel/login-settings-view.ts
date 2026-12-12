@@ -1,6 +1,6 @@
-import { loginIdentitySchema, loginOriginMatches } from "../../../src/remote/browser-login-contract.ts";
+import { loginIdentitySchema, loginOriginMatches } from "../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import { matchesAnyHost } from "../shared/host-patterns";
-import type { LoginIdentity, LoginKeep } from "../../../src/remote/browser-login-contract.ts";
+import type { LoginIdentity, LoginKeep } from "../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import type { LoginStateResult } from "../shared/user-state/user-state-settings";
 import type { UserStateProfile } from "../shared/user-state/user-state-profiles";
 

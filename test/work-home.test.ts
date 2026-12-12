@@ -5,8 +5,8 @@ import { followOwner } from "../src/loops/coding/tasks/code-chain.ts";
 import { addMessage, createThread, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { fireWake, type WakeInput } from "../src/loops/supervise/wakes.ts";
 import { one, run } from "../src/core/db.ts";
-import { setupLarkBot } from "../src/channels/lark-bot.ts";
-import { onLarkSent, setLarkBotClient } from "../src/channels/lark-send.ts";
+import { setupLarkBot } from "../src/adapters/channels/lark/bot/lark-bot.ts";
+import { onLarkSent, setLarkBotClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 type Post = { to: string; inThread: boolean; text: string; id: string };
@@ -139,7 +139,7 @@ describe("a piece of work is followed where it was last talked about", () => {
     const dm = createThread(app, { channel: "lark", key: "oc_dm3", spaceId: "personal", userId: "owner" });
     const root = ask(app, dm.id, "整理一下周报", "om_weekly");
     // Another task opens a topic under that message (/topic, a work topic).
-    const { sendLark } = await import("../src/channels/lark-send.ts");
+    const { sendLark } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
     await sendLark({ replyTo: "om_weekly", inThread: true }, { text: "这项任务在本话题中开始" });
     await deliverToThread(app, dm.id, "周报好了", { runId: root });
     expect(posts.at(-1)).toMatchObject({ to: "oc_dm3", inThread: false });

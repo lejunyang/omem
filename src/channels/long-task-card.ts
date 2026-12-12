@@ -6,7 +6,7 @@ import { getLongTask } from "../loops/supervise/long-tasks.ts";
 import { wakesToday } from "../loops/supervise/supervisor.ts";
 import { webLink } from "../core/util.ts";
 import { resolveCitationsSync } from "./citations.ts";
-import { buildCard, type CardButton } from "./lark-send.ts";
+import { buildCard, type CardButton } from "../adapters/channels/lark/messages/lark-send.ts";
 
 /**
  * The owner's card of a long task (a notification with `view: "long-task"`, agents/supervisor-report.ts

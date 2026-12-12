@@ -1,12 +1,12 @@
 import { captureSpace as chatSpace, ownerCaptureSpaces } from "../../../../kernel/identity/capture-space.ts";
-import { historyDue, historyScan, resetHistoryScan, historyPage, RATE_LIMITED, retryHistoryNow } from "../../../../channels/lark-history.ts";
+import { historyDue, historyScan, resetHistoryScan, historyPage, RATE_LIMITED, retryHistoryNow } from "../messages/lark-history.ts";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 import { chatSettings, setChatSettings } from "../../../../kernel/agent/session/threads.ts";
-import { larkActing, larkCli } from "../../../../channels/lark-cli.ts";
+import { larkActing, larkCli } from "../lark-cli.ts";
 
 /** A chat the owner chose to always read and organize; how far it was read is in `lark_cursors`. */
 export type Subscription = { chatId: string; name: string; spaceId: string };

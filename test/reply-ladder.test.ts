@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
-import "../src/channels/lark-mentions.ts";
+import "../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { answerAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { askModel } from "../src/kernel/agent/backends/oneshot.ts";
 import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
-import { onLarkReaction, recordLarkSent } from "../src/channels/lark-feedback.ts";
+import { onLarkReaction, recordLarkSent } from "../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { loadConfig } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications, notify, setNotificationCard } from "../src/kernel/asks/notify.ts";

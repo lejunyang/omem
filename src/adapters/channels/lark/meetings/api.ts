@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
-import { larkCli } from "../../../../channels/lark-cli.ts";
+import { larkCli } from "../lark-cli.ts";
 
 export type Person = { id?: string; name: string; host?: boolean; bot?: boolean };
 export type Row = {
@@ -53,7 +53,7 @@ export async function resolveMeetingId(app: App, ref: string, no: string, startM
 
 /** A Feishu API call as one bot; an error says what to check (meeting settings, the app's permissions). */
 export async function botCall(ref: string, method: "GET" | "POST", url: string, opts: { data?: unknown; params?: Record<string, unknown> } = {}) {
-  const { larkClientFor } = await import("../../../../channels/lark-send.ts");
+  const { larkClientFor } = await import("../messages/lark-send.ts");
   let r: { code?: number; msg?: string; data?: any };
   try {
     r = await larkClientFor(ref).request({ method, url, ...opts });

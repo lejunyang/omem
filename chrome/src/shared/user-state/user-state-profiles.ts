@@ -1,4 +1,4 @@
-import { loginKeepSchema, loginIdentitySchema, type LoginKeep, type LoginIdentity } from "../../../../src/remote/browser-login-contract.ts";
+import { loginKeepSchema, loginIdentitySchema, type LoginKeep, type LoginIdentity } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import { normalizeStoredList } from "../stored-list.ts";
 
 export const USER_STATE_PROFILE_STORAGE_KEY = "omem.userStateProfiles";

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { browserBridge } from "../src/remote/browser-bridge.ts";
+import { browserBridge } from "../src/adapters/remote/bridge/browser-bridge.ts";
 import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";

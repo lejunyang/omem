@@ -7,7 +7,7 @@ import { all } from "../../core/db.ts";
 import { commitLibrary, fileHistory } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, json } from "../../core/util.ts";
-import { BROWSER_STEPS_FILE } from "../../remote/browser-steps.ts";
+import { BROWSER_STEPS_FILE } from "../../adapters/remote/browser/browser-steps.ts";
 import { applyOverlay, listRoleStates, parseRoleText, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { GROUP_ID, loadSkillGroups, saveSkillGroups } from "./skill-groups.ts";
 import { findSkill, forgetSkillCache, listAgentSpecs, spaceSkillNames, splitFrontmatter } from "../../kernel/agent/prompt/specs.ts";

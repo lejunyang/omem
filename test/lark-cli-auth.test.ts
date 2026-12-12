@@ -11,7 +11,7 @@ vi.mock("@larksuiteoapi/node-sdk", () => ({
     constructor(options: Record<string, unknown>) { this.appSecret = options.appSecret; calls.clients.push(options); }
   },
 }));
-import { larkCliAsBot } from "../src/channels/lark-cli.ts";
+import { larkCliAsBot } from "../src/adapters/channels/lark/lark-cli.ts";
 
 afterEach(() => { vi.unstubAllEnvs(); calls.exec.mockReset(); calls.token.mockReset(); calls.clients.length = 0; });
 

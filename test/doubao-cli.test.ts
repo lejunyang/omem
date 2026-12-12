@@ -3,13 +3,13 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readdi
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as doubao from "../src/agents/doubao.ts";
-import { DOUBAO_STDIN_SHELL, doubaoAcpNote, deleteDoubaoCliSession, doubaoAcpSessionId, localConversationOf, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
+import * as doubao from "../src/adapters/backends/doubao/doubao.ts";
+import { DOUBAO_STDIN_SHELL, doubaoAcpNote, deleteDoubaoCliSession, doubaoAcpSessionId, localConversationOf, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/adapters/backends/doubao/doubao-cli.ts";
 import { agentProfileSchema, type AgentProfile } from "../src/core/config.ts";
 import { agentRunError, type AgentEvent } from "../src/kernel/agent/types.ts";
 import { doubaoToolNames, runBackend } from "../src/kernel/agent/run/dispatch.ts";
-import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
-import { saveLarkSecret } from "../src/channels/lark-setup.ts";
+import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/adapters/backends/doubao/doubao.ts";
+import { saveLarkSecret } from "../src/adapters/channels/lark/lark-setup.ts";
 import { testApp } from "./helpers.ts";
 import { all } from "../src/core/db.ts";
 import { saveProbe } from "../src/loops/improve/probe.ts";

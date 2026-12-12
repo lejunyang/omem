@@ -4,7 +4,7 @@ import { normalizeModel, resolveModelOption, resolveRoleProfile, sameModel, simi
 import { cachedProbe, fitEffort, renamedModel, saveProbe } from "../src/loops/improve/probe.ts";
 import { run } from "../src/core/db.ts";
 import { linkIdentity } from "../src/core/users.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
 import { testApp } from "./helpers.ts";
 
 describe("renamed models", () => {
@@ -133,7 +133,7 @@ describe("feishu /model card actions", () => {
 describe("feishu item reminder cards", () => {
   it("resolves 已处理/忽略 without an agent and answers in the callback shape Feishu accepts", async () => {
     const { upsertItem, getItem } = await import("../src/context/items/store.ts");
-    const { recordInteraction } = await import("../src/channels/lark-send.ts");
+    const { recordInteraction } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
     const app = testApp();
     app.config.lark.ownerOpenId = "ou_owner";
     const item = upsertItem(app, undefined, { title: "核对行程安排" });

@@ -1,4 +1,4 @@
-import { redactUrl } from "../../../remote/redact.ts";
+import { redactUrl } from "../../../adapters/remote/recording/redact.ts";
 
 /** Campaign and sharing metadata; application parameters are kept. */
 export const BROWSER_TRACKING_PARAMS = ["utm_*", "spm", "from", "share_token", "fbclid", "gclid", "msclkid"] as const;

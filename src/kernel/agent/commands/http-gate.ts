@@ -26,7 +26,7 @@ export function httpWatch(app: App, ctx: ToolContext): { revision: string; watch
 /** What the gate's GET answers: the caller's own watch, and for a run with a lent browser profile (remote/lending.ts) its owner's rules and held writes. */
 export async function httpScope(app: App, ctx: ToolContext) {
   const own = httpWatch(app, ctx);
-  return ctx.runId ? (await import("../../../remote/lending.ts")).lendWatch(app, ctx, own) : own;
+  return ctx.runId ? (await import("../../../adapters/remote/lending.ts")).lendWatch(app, ctx, own) : own;
 }
 
 export function browserRuleWatch(app: App, applies: (r: OperationRule) => boolean) {
@@ -61,7 +61,7 @@ export async function httpGate(app: App, ctx: ToolContext, req: HttpGateRequest,
   // The browser on a profile lent to this run is judged as its owner; the run's own browsers as before, except
   // that what a lend made them pause and their own rules never named goes on at once.
   if (ctx.runId) {
-    const lent = await (await import("../../../remote/lending.ts")).lendGate(app, ctx, req, httpWatch(app, ctx).watch);
+    const lent = await (await import("../../../adapters/remote/lending.ts")).lendGate(app, ctx, req, httpWatch(app, ctx).watch);
     if (lent) return lent;
   }
   const page = [req.page?.title, req.page?.url].filter(Boolean).join(" · ");

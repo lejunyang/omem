@@ -3,7 +3,7 @@ import { messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { mentionIds, messageText, timeMs, type LarkMessage } from "../../channels/lark-messages.ts";
+import { mentionIds, messageText, timeMs, type LarkMessage } from "../../adapters/channels/lark/messages/lark-messages.ts";
 import type { Condition, Rule, RuleAction, RuleEvent } from "./types.ts";
 
 /**
@@ -19,7 +19,7 @@ export async function pollFastRules(app: App) {
   if (!rules.length || polling.has(app)) return 0;
   polling.add(app);
   try {
-    const { fetchMessages, ownerOpenId } = await import("../../channels/lark-personal.ts");
+    const { fetchMessages, ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
     const owner = await ownerOpenId();
     if (!owner) return 0;
     const end = Date.now();
@@ -72,7 +72,7 @@ export function textWords(c: Condition | null): string[] {
 
 async function eventOf(app: App, m: LarkMessage, kind: "group" | "p2p", owner: string) {
   const chatName = m.chat_name ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", m.chat_id!)?.name ?? m.sender?.name ?? m.chat_id!;
-  const { capturedRuleMessage } = await import("../../channels/lark-personal.ts");
+  const { capturedRuleMessage } = await import("../../adapters/channels/lark/lark-personal.ts");
   return capturedRuleMessage(app, { id: m.chat_id!, name: chatName, kind }, m, owner);
 }
 
@@ -96,7 +96,7 @@ export async function waitThenAct(app: App, input: { ruleId: string; key: string
   const { listRules } = await import("./store.ts");
   const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === input.ruleId);
   if (!rule) return { summary: "规则已停用或删除，没有执行" };
-  const { fetchMessages, ownerOpenId } = await import("../../channels/lark-personal.ts");
+  const { fetchMessages, ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
   const owner = await ownerOpenId();
   // The wait runs from the trigger, not from the look-back start.
   const until = Math.max(Date.parse(input.event.at) || 0, input.since) + input.wait.minutes * 60_000;

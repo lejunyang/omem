@@ -10,7 +10,7 @@ import { sourceText, upsertSource, type UpsertResult } from "../../../../context
 import { catalogSourceChanged } from "../../../../context/sources/catalog.ts";
 import { moveSource, sourceRoute } from "../../../../context/sources/intake/archive.ts";
 import { kbHomeFor, noteKbRoute, pinned, type KbHome } from "../../../../context/sources/intake/kb-home.ts";
-import { larkActing } from "../../../../channels/lark-cli.ts";
+import { larkActing } from "../lark-cli.ts";
 import { type LarkDocMeta, normalizeDocUrl, fetchDoc, label, type Ctx, localize } from "./content.ts";
 import { newMediaCost, noteMediaCost } from "./media.ts";
 import { docLinks, childPages, findLarkDoc, rewriteLinks } from "./links.ts";
@@ -51,7 +51,7 @@ type ImportOpts = {
 async function readWikiMetadata(app: App, url: string, previous: Partial<LarkDocMeta> = {}) {
   const empty = { wikiSpaceName: undefined, wikiParentTitle: undefined, wikiPath: undefined, wikiMetadataCheckedAt: new Date().toISOString(), wikiMetadataError: undefined };
   try {
-    const wiki = await import("../../../../channels/lark-wiki.ts");
+    const wiki = await import("./lark-wiki.ts");
     const location = await wiki.wikiLocation(app, url);
     const node = location.node;
     // The node and every ancestor read on the way go into the tree (sources/catalog.ts).

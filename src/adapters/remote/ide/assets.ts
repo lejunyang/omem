@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { App } from "../../../core/app.ts";
-import { workbenchNls } from "../../../server/ide-locale.ts";
+import { workbenchNls } from "./ide-locale.ts";
 import { IDE_BASE, deny } from "./workbench.ts";
 
 /** The waiting page's own route under /ide: the download's progress (GET), a retry (POST). */

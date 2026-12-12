@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { asLarkUser } from "../src/auth/lark-user.ts";
 import { scopesFor } from "../src/kernel/identity/features.ts";
 import { deleteConnection, storeConnection } from "../src/kernel/identity/vault.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { notificationCard } from "../src/channels/item-notification.ts";
-import { checkLarkDocs, continueRefresh, csvToTable, docDue, ignoreMissingDocs, importLarkDocument, missingDocs, refreshLarkDocs, retryMissingDocs, startRefresh } from "../src/channels/lark-docs.ts";
+import { checkLarkDocs, continueRefresh, csvToTable, docDue, ignoreMissingDocs, importLarkDocument, missingDocs, refreshLarkDocs, retryMissingDocs, startRefresh } from "../src/adapters/channels/lark/docs/lark-docs.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { addMember, createUser, personalSpaceId } from "../src/core/users.ts";
@@ -530,7 +530,7 @@ describe("feishu docs as originals", () => {
 
 describe("bold in Feishu docs", () => {
   it("writes bold as HTML outside code", async () => {
-    const { boldAsHtml } = await import("../src/channels/lark-docs.ts");
+    const { boldAsHtml } = await import("../src/adapters/channels/lark/docs/lark-docs.ts");
     expect(boldAsHtml("- **AI：**为开发提供 `a**b**c`\n\n```\nx = **y**\n```\n**右栏**")).toBe("- <b>AI：</b>为开发提供 `a**b**c`\n\n```\nx = **y**\n```\n<b>右栏</b>");
   });
 });

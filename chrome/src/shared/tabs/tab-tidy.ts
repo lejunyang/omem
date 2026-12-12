@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { tabPlanSchema as contractTabPlanSchema, tabGroupColorSchema, tabNeedsExplicitChoice, type TabInfo, type TabPlan, type TabSnapshot } from "../../../../src/remote/browser-tabs-contract.ts";
-export { TABS_CAPABILITY, TAB_SNAPSHOT_LIMIT, tabPlanProblems, tabNeedsExplicitChoice } from "../../../../src/remote/browser-tabs-contract.ts";
-export type { TabInfo, TabSnapshot, TabPlan, TabApplyResult, TabGroupColor } from "../../../../src/remote/browser-tabs-contract.ts";
+import { tabPlanSchema as contractTabPlanSchema, tabGroupColorSchema, tabNeedsExplicitChoice, type TabInfo, type TabPlan, type TabSnapshot } from "../../../../src/adapters/remote/browser/browser-tabs-contract.ts";
+export { TABS_CAPABILITY, TAB_SNAPSHOT_LIMIT, tabPlanProblems, tabNeedsExplicitChoice } from "../../../../src/adapters/remote/browser/browser-tabs-contract.ts";
+export type { TabInfo, TabSnapshot, TabPlan, TabApplyResult, TabGroupColor } from "../../../../src/adapters/remote/browser/browser-tabs-contract.ts";
 
 export const TAB_SETTINGS_KEY = "omem.tabs.settings";
 export const TAB_STASH_KEY = "omem.tabs.stash";

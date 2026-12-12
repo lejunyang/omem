@@ -27,8 +27,8 @@ import { REVIEW_FIELDS, REVIEW_FIELD_HELP, matchesReview, reviewCondition, type 
 import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../../src/agents/tools.ts";
-import { setupLarkBot } from "../../src/channels/lark-bot.ts";
-import { setLarkBotClient } from "../../src/channels/lark-send.ts";
+import { setupLarkBot } from "../../src/adapters/channels/lark/bot/lark-bot.ts";
+import { setLarkBotClient } from "../../src/adapters/channels/lark/messages/lark-send.ts";
 import type { App } from "../../src/core/app.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { run } from "../../src/core/db.ts";

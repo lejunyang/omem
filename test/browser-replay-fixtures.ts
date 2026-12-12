@@ -1,5 +1,5 @@
-import { importRecording, importSchema } from "../src/remote/import.ts";
-import type { BrowserSteps } from "../src/remote/browser-steps.ts";
+import { importRecording, importSchema } from "../src/adapters/remote/import.ts";
+import type { BrowserSteps } from "../src/adapters/remote/browser/browser-steps.ts";
 import { testApp } from "./helpers.ts";
 
 export function replayFixture() {

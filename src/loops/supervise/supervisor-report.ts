@@ -233,7 +233,7 @@ async function updateCard(app: App, task: LongTask, record: string) {
   const thread = getThread(app, task.threadId);
   if (!thread.channel.startsWith("lark") || !thread.key?.includes("#") || !thread.settings.lastMessageId) return;
   const { botOfChannel, withBot } = await import("../../core/bot-context.ts");
-  const { buildCard, sendLark, updateLarkCard, recordInteraction } = await import("../../channels/lark-send.ts");
+  const { buildCard, sendLark, updateLarkCard, recordInteraction } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const controls = ["ended", "done"].includes(task.status) ? [] : [{ buttons: [
     { text: task.status === "paused" ? "继续" : "暂停", value: task.status === "paused" ? "继续" : "暂停" },
     { text: "加 3 小时", value: "加 3 小时" }, { text: "换跟进的 AI", value: "change-ai" }, { text: "结束", value: "结束", confirm: "确认结束这件长任务？" },

@@ -35,7 +35,7 @@ export type UserSettings = {
   /** `docs`: their recently opened documents (on when never set, as before it existed). */
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean };
   /** Which documents omem leaves out when it keeps them on its own (channels/lark-doc-filter.ts). */
-  larkDocs?: import("../channels/lark-doc-filter.ts").DocCaptureSettings;
+  larkDocs?: import("../adapters/channels/lark/docs/lark-doc-filter.ts").DocCaptureSettings;
   /**
    * The routine work on the person's own lines, as kept before the owner's `members.assist` (core/member-assist.ts):
    * read until startup moves it there, then cleared.

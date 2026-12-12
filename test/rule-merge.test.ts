@@ -7,7 +7,7 @@ import { startServer } from "../src/app/http/server.ts";
 import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { takeSteering, triggerNote } from "../src/loops/chat/steer.ts";
 import { all, run } from "../src/core/db.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
 import { listFirings, saveRule } from "../src/loops/rules/store.ts";
 import type { RuleEvent } from "../src/loops/rules/types.ts";

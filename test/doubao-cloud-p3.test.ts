@@ -11,7 +11,7 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { createUser, updateUser } from "../src/core/users.ts";
 import { loadPlugins, setPluginEnabled } from "../src/kernel/modules/plugins/registry.ts";
 import { confirmProbe, probeCloud, probeReceipt, cloudFailure, cloudLevel, lastProbe } from "../src/kernel/agent/backends/cloud-probe.ts";
-import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
+import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/adapters/backends/doubao/doubao.ts";
 import { runGitExchange, closeAllRunGit, openRunGit, closeRunGit } from "../src/kernel/agent/git/run-git.ts";
 import { all, run } from "../src/core/db.ts";
 import { cloudTurn, cloudRequest, holdCloudGrants, authorizeCloudGit, issueCloudCredential } from "../src/kernel/agent/backends/cloud-tools.ts";

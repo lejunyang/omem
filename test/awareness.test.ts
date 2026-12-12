@@ -8,7 +8,7 @@ import { addRunEvent, createRun, getRun, waitForRun } from "../src/kernel/agent/
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, ensureConversation } from "../src/kernel/agent/session/threads.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { addMember, createUser, OWNER, removeMember } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";

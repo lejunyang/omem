@@ -3,7 +3,7 @@ import { keptStorage, restrictUserStateProfile, validateUserStateSettings, type 
 import { loadAssistantSites } from "../../shared/bridge/assistant-sites.ts";
 import { matchesAnyHost } from "../../shared/host-patterns.ts";
 import { inspectUserState, inspectUserStateIdentity } from "./user-state-inspect.ts";
-import { loginSettingsSchema, type LoginAction } from "../../../../src/remote/browser-login-contract.ts";
+import { loginSettingsSchema, type LoginAction } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import { getStorageItems, setStorageItemsAndVerify } from "../../shared/extension-storage.ts";
 import type { UserStateMessage, UserStateMessageResponse, UserStateStorageChange } from "../../shared/user-state/user-state-messages.ts";
 import {

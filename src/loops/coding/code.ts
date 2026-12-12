@@ -113,7 +113,7 @@ export async function runCodeTask(ctx: RunContext) {
   if (chain) {
     const { saveCodeChain } = await import("./tasks/code-chain.ts");
     if (rootRunId !== run.id) saveCodeChain(app, chain, run.id);
-    (await import("../../channels/lark-code-progress.ts")).startCodeProgress(app, chain);
+    (await import("../../adapters/channels/lark/cards/lark-code-progress.ts")).startCodeProgress(app, chain);
   }
   ctx.output({ worktrees });
 

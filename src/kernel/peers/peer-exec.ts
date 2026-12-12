@@ -92,10 +92,10 @@ export async function diag(app: App) {
       lastMentionsCheck: kv("lark_mentions_since_ms") ? new Date(Number(kv("lark_mentions_since_ms"))).toISOString() : null,
       lastHeartbeat: kv("heartbeat_at"),
       // Doc media downloads (lark-docs.ts): what runs and waits now, and the docs whose media took long lately.
-      media: (await import("../../channels/lark-docs.ts")).mediaDownloadState(),
-      kbReading: (await import("../../channels/lark-knowledge.ts")).readingNow(app),
+      media: (await import("../../adapters/channels/lark/docs/lark-docs.ts")).mediaDownloadState(),
+      kbReading: (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).readingNow(app),
       // Reaction feedback (lark-feedback.ts): whether the events arrive at all; samples in kv lark_reaction_samples.
-      reactions: (await import("../../channels/lark-feedback.ts")).reactionEventsQuiet(app),
+      reactions: (await import("../../adapters/channels/lark/cards/lark-feedback.ts")).reactionEventsQuiet(app),
     })),
     // Members' own AI accounts need bubblewrap on Linux (agents/sandbox.ts); without it they borrow the owner's.
     part("成员账号隔离", () => import("../agent/accounts/accounts.ts").then((m) => m.isolationStatus(app))),
@@ -184,21 +184,21 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({}),
     run: (app) => ({ ...app.config, token: app.config.token ? "(已设置)" : undefined }),
   },
-  "lark-auth": { description: "lark-cli 登录状态", schema: z.object({}), run: async () => (await import("../../channels/lark-cli.ts")).larkCli(["auth", "status", "--json", "--verify"]) },
+  "lark-auth": { description: "lark-cli 登录状态", schema: z.object({}), run: async () => (await import("../../adapters/channels/lark/lark-cli.ts")).larkCli(["auth", "status", "--json", "--verify"]) },
   "lark-chats": {
     description: "本人的飞书会话（类型、免打扰、采集方式）",
     schema: z.object({ pages: z.number().int().min(1).max(10).default(1) }),
     run: async (app, a) => {
-      const m = await import("../../channels/lark-personal.ts");
+      const m = await import("../../adapters/channels/lark/lark-personal.ts");
       return (await m.listLarkChats(app, a.pages)).map((c) => ({ ...c, policy: m.capturePolicyFor(app, c) }));
     },
   },
-  "lark-captured": { description: "采集过的会话及状态", schema: z.object({}), run: async (app) => (await import("../../channels/lark-personal.ts")).capturedChats(app) },
+  "lark-captured": { description: "采集过的会话及状态", schema: z.object({}), run: async (app) => (await import("../../adapters/channels/lark/lark-personal.ts")).capturedChats(app) },
   "lark-recent-docs": {
     description: "本人最近打开的飞书文档（drive +search 的原始返回，只读，用来核对字段）",
     schema: z.object({ days: z.number().int().min(1).max(90).default(3), page_size: z.number().int().min(1).max(20).default(5) }),
     run: async (_app, a) =>
-      (await import("../../channels/lark-cli.ts")).larkCli(["drive", "+search", "--as", "user", "--query", "", "--opened-since", `${a.days}d`, "--sort", "open_time", "--page-size", String(a.page_size), "--format", "json"]),
+      (await import("../../adapters/channels/lark/lark-cli.ts")).larkCli(["drive", "+search", "--as", "user", "--query", "", "--opened-since", `${a.days}d`, "--sort", "open_time", "--page-size", String(a.page_size), "--format", "json"]),
   },
   "lark-raw": {
     description: "只读调用 lark-cli 的消息/会话查询，返回原始 JSON（用来核对字段）",
@@ -230,14 +230,14 @@ export const peerCommands: Record<string, Command> = {
       if (a.command !== "+messages-mget" && !rawOnly) args.push("--page-size", String(a.page_size));
       if (!a.reactions && a.command !== "+chat-list" && a.command !== "+chat-search" && !rawOnly) args.push("--no-reactions");
       args.push("--as", "user", "--format", "json");
-      return (await import("../../channels/lark-cli.ts")).larkCli(args);
+      return (await import("../../adapters/channels/lark/lark-cli.ts")).larkCli(args);
     },
   },
   "lark-wiki-node": {
     description: "只读查询飞书文档所属的知识库、节点和父节点；names 返回中文知识库名称和完整目录路径",
     schema: z.object({ token: z.string().min(1).max(1000), names: z.boolean().default(false) }),
     run: async (app, a) => {
-      const wiki = await import("../../channels/lark-wiki.ts");
+      const wiki = await import("../../adapters/channels/lark/docs/lark-wiki.ts");
       return a.names ? wiki.wikiLocation(app, a.token) : wiki.wikiNode(app, a.token);
     },
   },
@@ -252,7 +252,7 @@ export const peerCommands: Record<string, Command> = {
       max_chars: z.number().int().min(100).max(200_000).default(4000),
     }),
     run: async (_app, a) => {
-      const { larkCli } = await import("../../channels/lark-cli.ts");
+      const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
       const clip = (v: unknown) => JSON.stringify(v).slice(0, a.max_chars);
       if (a.action === "fetch") {
         if (!a.doc || !/feishu\.cn|larksuite\.com|larkoffice\.com/.test(a.doc)) throw new Error("需要飞书文档链接 doc");
@@ -260,7 +260,7 @@ export const peerCommands: Record<string, Command> = {
       }
       if (a.action === "meta") {
         if (!a.doc) throw new Error("需要飞书文档链接 doc");
-        const { normalizeDocUrl } = await import("../../channels/lark-docs.ts");
+        const { normalizeDocUrl } = await import("../../adapters/channels/lark/docs/lark-docs.ts");
         const d = normalizeDocUrl(a.doc);
         return clip(await larkCli(["drive", "metas", "batch_query", "--data", JSON.stringify({ request_docs: [{ doc_token: d.token, doc_type: d.type === "docs" ? "doc" : d.type }] }), "--as", "user"], 60_000));
       }
@@ -288,7 +288,7 @@ export const peerCommands: Record<string, Command> = {
     }),
     run: async (_app, a) => {
       const out: Record<string, unknown> = {};
-      const { larkCli } = await import("../../channels/lark-cli.ts");
+      const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
       if (a.id.startsWith("om_")) {
         const v = await larkCli(["api", "GET", `/open-apis/im/v1/messages/${a.id}`, "--params", JSON.stringify({ user_id_type: "union_id" }), "--as", "user"], 30_000).catch((e) => ({ error: (e as Error).message }));
         const item = (v as any).data?.items?.[0];
@@ -309,7 +309,7 @@ export const peerCommands: Record<string, Command> = {
           return { error: x.response?.data ? `${x.response.data.code} ${x.response.data.msg}` : x.message };
         };
         try {
-          const { larkClient } = await import("../../channels/lark-send.ts");
+          const { larkClient } = await import("../../adapters/channels/lark/messages/lark-send.ts");
           const c = larkClient();
           if (a.id_type === "email") {
             const r = await c.contact.user.batchGetId({ data: { emails: [a.id], include_resigned: false }, params: { user_id_type: "user_id" } });
@@ -329,7 +329,7 @@ export const peerCommands: Record<string, Command> = {
     description: "飞书机器人缺哪些权限（含 @ 人要用的 user_id、邮箱）和事件订阅（收消息、表情反馈、会议邀请、卡片回调），返回一键申请的链接；scan: true 时在后台发起扫码补齐，返回二维码链接（在飞书里打开确认）",
     schema: z.object({ scan: z.boolean().default(false), raw: z.boolean().default(false), bot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).default("main") }),
     run: async (app, a) => {
-      const { checkLarkBots, updateLarkBotByScan, rawAppInfo } = await import("../../channels/lark-bot-check.ts");
+      const { checkLarkBots, updateLarkBotByScan, rawAppInfo } = await import("../../adapters/channels/lark/bot/lark-bot-check.ts");
       // What Feishu itself says about the app's scopes and events, to check what the summary reads.
       if (a.raw) return rawAppInfo(app, a.bot);
       const bots = await checkLarkBots(app);
@@ -397,7 +397,7 @@ export const peerCommands: Record<string, Command> = {
     description: "让机器人订阅飞书文档的变化（文档变化规则用；返回订阅成功与否和原因）：link 订阅这一篇（文档、表格、多维表格或知识库页面）；retryFailed 立即重试之前被拒的（最多 100 篇）；都不给时列出订阅情况",
     schema: z.object({ link: z.string().url().max(500).optional(), retryFailed: z.boolean().default(false) }),
     run: async (app, a) => {
-      const { docRef, docSubscriptions, retryFailedSubscriptions, subscribeDoc } = await import("../../channels/lark-doc-events.ts");
+      const { docRef, docSubscriptions, retryFailedSubscriptions, subscribeDoc } = await import("../../adapters/channels/lark/docs/lark-doc-events.ts");
       if (a.link) {
         const ref = await docRef(app, a.link);
         return { title: ref.title ?? "", token: ref.token, type: ref.type, ...(await subscribeDoc(app, ref, { link: ref.url })) };
@@ -410,13 +410,13 @@ export const peerCommands: Record<string, Command> = {
   "doubao-status": {
     description: "豆包 OpenAPI：各飞书应用的豆包权限与本机授权状态",
     schema: z.object({}),
-    run: async (app) => (await import("../../agents/doubao.ts")).doubaoStatus(app.home, app.config),
+    run: async (app) => (await import("../../adapters/backends/doubao/doubao.ts")).doubaoStatus(app.home, app.config),
   },
   "doubao-login": {
     description: "豆包 OpenAPI：以本人身份发起授权（返回设备码链接，在飞书里打开确认；授权在后台完成后通知）",
     schema: z.object({ app: z.string().regex(/^cli_[A-Za-z0-9]+$/).optional() }),
     run: async (app, a) => {
-      const { authorizeDoubao, doubaoApps } = await import("../../agents/doubao.ts");
+      const { authorizeDoubao, doubaoApps } = await import("../../adapters/backends/doubao/doubao.ts");
       const apps = await doubaoApps(app.home, app.config);
       const target = a.app ? apps.find((x) => x.appId === a.app) : apps[0];
       if (!target) throw new HttpError(400, "omem 没有这个飞书应用的 App Secret");
@@ -434,7 +434,7 @@ export const peerCommands: Record<string, Command> = {
     description: "重新读取已保存的飞书文档（下载图片、画板等素材，导入链接的文档），在后台运行，完成后发通知；metadataOnly 只更新中文知识库和目录（同时写进知识库目录树），unchecked 只挑从没读过目录位置的文档，ids 可限于指定材料；stop: true 在当前这篇读完后停下",
     schema: z.object({ space: z.string().max(64).optional(), limit: z.number().int().min(1).max(10_000).optional(), metadataOnly: z.boolean().default(false), unchecked: z.boolean().optional(), ids: z.array(id).min(1).max(100).optional(), stop: z.boolean().optional() }),
     run: async (app, a) => {
-      const { refreshInBackground } = await import("../../channels/lark-docs.ts");
+      const { refreshInBackground } = await import("../../adapters/channels/lark/docs/lark-docs.ts");
       return refreshInBackground(app, a);
     },
   },
@@ -457,7 +457,7 @@ export const peerCommands: Record<string, Command> = {
     description: "能看到的飞书知识库（发现过的）：状态（还没判断 / 有建议 / 先放着 / 已归入 / 不读，gone 是已看不到的）、建议的空间和理由、优先级、每晚读的进度；附发现和最近一晚读取的情况",
     schema: z.object({ status: z.enum(["new", "proposed", "later", "mapped", "ignored", "gone", "all"]).optional(), limit: z.number().int().min(1).max(2000).default(200) }),
     run: async (app, a) => {
-      const k = await import("../../channels/lark-knowledge.ts");
+      const k = await import("../../adapters/channels/lark/docs/lark-knowledge.ts");
       const list = k.listKnowledgeBases(app, { status: a.status });
       return {
         ...k.knowledgeOverview(app),
@@ -474,13 +474,13 @@ export const peerCommands: Record<string, Command> = {
   "lark-kb-discover": {
     description: "立即发现能看到的飞书知识库（只读）：新出现的浅读一层目录，交给 kb-scout 提建议；在后台运行，进度和结果看 lark-kb-list",
     schema: z.object({}),
-    run: async (app) => (await import("../../channels/lark-knowledge.ts")).startDiscovery(app),
+    run: async (app) => (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).startDiscovery(app),
   },
   "lark-kb-read": {
     description: "立即从已归入空间的飞书知识库读一批（只读）：limit 篇（默认每晚的篇数），kb 只读这一个知识库；在后台运行，结果看 lark-kb-list 的 reading。读到的先存着等整理（lark-kb-digest）",
     schema: z.object({ limit: z.number().int().min(1).max(500).optional(), kb: z.string().regex(/^[\w-]{1,80}$/).optional() }),
     run: async (app, a) => {
-      const k = await import("../../channels/lark-knowledge.ts");
+      const k = await import("../../adapters/channels/lark/docs/lark-knowledge.ts");
       if (a.kb && k.getKb(app, a.kb)?.status !== "mapped") throw new HttpError(409, `知识库 ${a.kb} 还没有归入空间`);
       return k.startReading(app, a);
     },
@@ -488,13 +488,13 @@ export const peerCommands: Record<string, Command> = {
   "lark-kb-digest": {
     description: "把飞书知识库里读到、还没整理的文档现在交给整理（按空间排队的 ingest 运行）：默认全部，limit 限制篇数，kb 只交这一个知识库的",
     schema: z.object({ limit: z.number().int().min(1).max(5000).optional(), kb: z.string().regex(/^[\w-]{1,80}$/).optional() }),
-    run: async (app, a) => (await import("../../channels/lark-knowledge.ts")).digestPending(app, a),
+    run: async (app, a) => (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).digestPending(app, a),
   },
   "lark-kb-failures": {
     description: "一个飞书知识库没读到的页面：按原因的数量和最近的若干条（标题、原因、试过几次）；retry: true 把它们重新排到队列最前，下一批读取时再试（kinds 只重试这些原因：login / permission / network / unknown / other / unsupported / gone）。不带 kb 且 retry 时重试所有已归入的知识库",
     schema: z.object({ kb: z.string().regex(/^[\w-]{1,80}$/).optional(), retry: z.boolean().default(false), kinds: z.array(z.enum(["login", "permission", "unsupported", "gone", "network", "unknown", "other"])).max(7).optional(), limit: z.number().int().min(1).max(200).default(30) }),
     run: async (app, a) => {
-      const k = await import("../../channels/lark-knowledge.ts");
+      const k = await import("../../adapters/channels/lark/docs/lark-knowledge.ts");
       if (a.retry) return k.retryFailures(app, { kb: a.kb, kinds: a.kinds });
       if (!a.kb) throw new HttpError(400, "列出没读到的页面要给 kb；所有知识库的数量看 lark-kb-list 的 progress.missing");
       return k.listFailures(app, a.kb, { limit: a.limit });
@@ -512,7 +512,7 @@ export const peerCommands: Record<string, Command> = {
       daily_share: z.number().int().min(0).max(2000).nullable().optional(),
     }),
     run: async (app, a) => {
-      const k = await import("../../channels/lark-knowledge.ts");
+      const k = await import("../../adapters/channels/lark/docs/lark-knowledge.ts");
       const body = { action: a.action, space: a.space, newSpace: a.new_space, priority: a.priority, level: a.level, dailyShare: a.daily_share };
       const parsed = k.kbActionSchema.safeParse(Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
       if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
@@ -526,7 +526,7 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ url: z.string().url(), space: z.string().max(64).default("personal"), depth: z.number().int().min(0).max(5).optional(), force: z.boolean().default(true), ingest: z.boolean().default(false) }),
     run: async (app, a) => {
       if (!/feishu\.cn|larksuite\.com|larkoffice\.com/.test(a.url)) throw new Error("需要飞书文档链接");
-      const { importLarkDocument } = await import("../../channels/lark-docs.ts");
+      const { importLarkDocument } = await import("../../adapters/channels/lark/docs/lark-docs.ts");
       const r = await importLarkDocument(app, a.space, a.url, { depth: a.depth, force: a.force });
       const src = one<{ title: string; text: string; meta: string }>(app.db, "select title, text, meta from sources where id = ?", r.id);
       const media = Object.values(JSON.parse(src?.meta ?? "{}").media ?? {}) as string[];
@@ -542,13 +542,13 @@ export const peerCommands: Record<string, Command> = {
   "lark-docs-status": {
     description: "飞书文档的状态：后台刷新进度、还引用飞书素材的文档数、本地素材数、读不到的链接数",
     schema: z.object({}),
-    run: async (app) => (await import("../../channels/lark-docs.ts")).larkDocsStatus(app),
+    run: async (app) => (await import("../../adapters/channels/lark/docs/lark-docs.ts")).larkDocsStatus(app),
   },
   "lark-docs-missing": {
     description: "链接里读不到的飞书文档（多半是没有权限）：retry 立即重试，ignore 不再重试（链接列表或 \"all\"），all 连已放弃的也列出",
     schema: z.object({ retry: z.boolean().default(false), ignore: z.union([z.literal("all"), z.array(z.string().url()).max(500)]).optional(), all: z.boolean().default(false) }),
     run: async (app, a) => {
-      const m = await import("../../channels/lark-docs.ts");
+      const m = await import("../../adapters/channels/lark/docs/lark-docs.ts");
       const ignored = a.ignore ? m.ignoreMissingDocs(app, a.ignore) : 0;
       const retried = a.retry ? await m.retryMissingDocs(app, { force: true }) : null;
       return { ignored, retried, missing: m.missingDocs(app, { all: a.all }) };
@@ -557,25 +557,25 @@ export const peerCommands: Record<string, Command> = {
   "lark-docs-check": {
     description: "检查飞书文档有没有更新（按上次修改后的天数到期的那些；force 全部检查），有修改的重新读并交给整理；在后台运行，进度看 lark-docs-status",
     schema: z.object({ force: z.boolean().default(false) }),
-    run: async (app, a) => (await import("../../channels/lark-docs.ts")).checkInBackground(app, { force: a.force }),
+    run: async (app, a) => (await import("../../adapters/channels/lark/docs/lark-docs.ts")).checkInBackground(app, { force: a.force }),
   },
-  "lark-poll": { description: "立即采集一次飞书", schema: z.object({}), run: async (app) => (await import("../../channels/lark-personal.ts")).pollLark(app) },
+  "lark-poll": { description: "立即采集一次飞书", schema: z.object({}), run: async (app) => (await import("../../adapters/channels/lark/lark-personal.ts")).pollLark(app) },
   backfill: {
     description: "回溯一个飞书会话的历史",
     schema: z.object({ chat_id: z.string().regex(/^oc_[\w-]+$/), days: z.number().int().min(0).max(3650), ingest: z.boolean().default(false) }),
     run: async (app, a) => {
-      const m = await import("../../channels/lark-personal.ts");
+      const m = await import("../../adapters/channels/lark/lark-personal.ts");
       const r = m.requestBackfill(app, a.chat_id, a.days, a.ingest);
       m.startBackfill(app);
       return r;
     },
   },
-  "backfill-status": { description: "飞书历史回溯的总体进度（已完成、进行中、未开始、失败、速度）", schema: z.object({}), run: async (app) => (await import("../../channels/lark-personal.ts")).backfillOverview(app) },
+  "backfill-status": { description: "飞书历史回溯的总体进度（已完成、进行中、未开始、失败、速度）", schema: z.object({}), run: async (app) => (await import("../../adapters/channels/lark/lark-personal.ts")).backfillOverview(app) },
   "lark-fill-files": {
     description: "补拉已保存的飞书消息里缺的图片和附件（chat_ids 限定会话，不给则全部），在后台运行，完成后发通知；status: true 只看进度",
     schema: z.object({ chat_ids: z.array(z.string().regex(/^oc_[\w-]+$/)).max(500).optional(), status: z.boolean().default(false) }),
     run: async (app, a) => {
-      const m = await import("../../channels/lark-messages.ts");
+      const m = await import("../../adapters/channels/lark/messages/lark-messages.ts");
       return a.status ? m.fillResourcesStatus() : m.fillResourcesInBackground(app, a.chat_ids);
     },
   },
@@ -676,7 +676,7 @@ export const peerCommands: Record<string, Command> = {
   ide: {
     description: "只读：网页版 VS Code 的状态（CLI、serve-web 下载的服务端版本和提交、数据和扩展目录、已装扩展与语言包、语言和终端相关设置、服务端日志、运行中的进程；不含令牌）",
     schema: z.object({}),
-    run: async (app) => (await import("../../server/ide-web.ts")).ideWebReport(app),
+    run: async (app) => (await import("../../adapters/remote/ide/ide-web.ts")).ideWebReport(app),
   },
   sql: {
     description: "只读查询数据库（select / with / pragma，最多 500 行）",

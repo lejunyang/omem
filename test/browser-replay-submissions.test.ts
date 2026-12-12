@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { readSkillFile } from "../src/kernel/agent/prompt/specs.ts";
-import { BROWSER_STEPS_FILE, type BrowserSteps } from "../src/remote/browser-steps.ts";
-import { importRecording, importSchema, type RecordingImport } from "../src/remote/import.ts";
-import { readRecording, verifySkillBrowserSteps } from "../src/remote/recordings.ts";
+import { BROWSER_STEPS_FILE, type BrowserSteps } from "../src/adapters/remote/browser/browser-steps.ts";
+import { importRecording, importSchema, type RecordingImport } from "../src/adapters/remote/import.ts";
+import { readRecording, verifySkillBrowserSteps } from "../src/adapters/remote/recording/recordings.ts";
 import { testApp } from "./helpers.ts";
 
 function fixture(kind: "click" | "enter", change?: (steps: RecordingImport["steps"]) => void) {

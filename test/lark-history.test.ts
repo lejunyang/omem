@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { testApp } from "./helpers.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { historyPage, historyScan } from "../src/channels/lark-history.ts";
-import { backfillTick, backfillStatus, pollLark, requestBackfill, setSubscribed } from "../src/channels/lark-personal.ts";
-import { persistChatMessages, storeMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { historyPage, historyScan } from "../src/adapters/channels/lark/messages/lark-history.ts";
+import { backfillTick, backfillStatus, pollLark, requestBackfill, setSubscribed } from "../src/adapters/channels/lark/lark-personal.ts";
+import { persistChatMessages, storeMessages, type LarkMessage } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 
 const at = Date.now()-10*86400_000;
@@ -166,7 +166,7 @@ describe("remote-evidence history traversal",()=>{
     expect(waiting.failures).toBe(1);
     expect(waiting.retryAt!-waiting.attemptedAt).toBeGreaterThanOrEqual(30_000);
     expect(await backfillTick(app)).toMatchObject({pages:0,left:0});
-    const { backfillOverview } = await import("../src/channels/lark-personal.ts");
+    const { backfillOverview } = await import("../src/adapters/channels/lark/lark-personal.ts");
     expect(backfillOverview(app)).toMatchObject({waitingRetry:1,gaveUp:[{chatId:"oc_left"}]});
     // Rate limits are the loop's backoff, not the chat's.
     requestBackfill(app,"oc_history",0);

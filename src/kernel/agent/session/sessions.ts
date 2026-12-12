@@ -2,7 +2,7 @@ import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "../../../loops/chat/pair/pair-scout.ts";
-import type { BrowserOrigin } from "../../../remote/browser-tools.ts";
+import type { BrowserOrigin } from "../../../adapters/remote/browser/browser-tools.ts";
 import { hasRoom } from "../backends/capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "../prompt/ai-policy.ts";
 import { instanceOfThread } from "../../../loops/situations/instances.ts";

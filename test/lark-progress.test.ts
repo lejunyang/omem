@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
-import { cotEvent, finishCot, setCotSdk } from "../src/channels/lark-cot.ts";
+import { cotEvent, finishCot, setCotSdk } from "../src/adapters/channels/lark/cards/lark-cot.ts";
 import { getRun } from "../src/kernel/agent/run/runs.ts";
-import { answerOnCard, sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } from "../src/channels/lark-progress.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { answerOnCard, sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } from "../src/adapters/channels/lark/cards/lark-progress.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
 let app: ReturnType<typeof testApp>;

@@ -1,10 +1,10 @@
-import { doubaoRunCredential } from "../../agents/doubao-auth.ts";
+import { doubaoRunCredential } from "../../adapters/backends/doubao/doubao-auth.ts";
 
 import { withNetworkPolicy } from "../../kernel/agent/egress/network-policy.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import { commandExists } from "../../kernel/agent/host/spawn.ts";
 import { runAcp } from "../../kernel/agent/acp/acp.ts";
-import { probeDoubaoCli } from "../../agents/doubao-cli.ts";
+import { probeDoubaoCli } from "../../adapters/backends/doubao/doubao-cli.ts";
 import { all, one, run, tx, type Db } from "../../core/db.ts";
 import type { App } from "../../core/app.ts";
 import { allProfiles, listedModelsOf } from "../../core/config.ts";
@@ -13,7 +13,7 @@ import { OWNER } from "../../core/users.ts";
 import { sessionCleanup } from "../../kernel/agent/session/session-cleanup.ts";
 import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
 import { accountOf } from "../../kernel/agent/sandbox/sandbox.ts";
-import { doubaoCliModelSource, doubaoModels } from "../../agents/doubao.ts";
+import { doubaoCliModelSource, doubaoModels } from "../../adapters/backends/doubao/doubao.ts";
 import { sameModel } from "../../kernel/agent/backends/models.ts";
 
 /**

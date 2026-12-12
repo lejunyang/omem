@@ -12,7 +12,7 @@ import { addMember, createUser } from "../src/core/users.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 import { storeConnection } from "../src/kernel/identity/vault.ts";
-import { DOUBAO_SCOPES } from "../src/agents/doubao.ts";
+import { DOUBAO_SCOPES } from "../src/adapters/backends/doubao/doubao.ts";
 
 it.each(["header", "url"] as const)("binds %s grants to one member, scope and turn", async mode => {
   const app = testApp();

@@ -1,9 +1,9 @@
 import { at, joined, confirmAt30, setup } from "./meeting-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
-import { handleCardAction } from "../../../../src/channels/lark-actions.ts";
-import { setLarkCliForTests } from "../../../../src/channels/lark-cli.ts";
-import { botInvitedToMeeting, groupMeetingStarted, meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../../src/channels/lark-meetings.ts";
-import { setLarkClient } from "../../../../src/channels/lark-send.ts";
+import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { botInvitedToMeeting, groupMeetingStarted, meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../../src/adapters/channels/lark/lark-meetings.ts";
+import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { addNotificationSink, listNotifications, notify, releaseLater } from "../../../../src/kernel/asks/notify.ts";
 import { evaluate, eventReader } from "../../../../src/loops/rules/conditions.ts";
@@ -270,7 +270,7 @@ describe("meetings the owner joins", () => {
     saveRule(app, { name: "入会旁听", description: "入会旁听", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: "assistant" }] });
     await ownerJoinedMeeting(app, { id: "m4", no: "444444444", topic: "临时通话" });
     expect(listNotifications(app)[0]?.title).toContain("没能入会");
-    const { meetingEnded } = await import("../../../../src/channels/lark-meetings.ts");
+    const { meetingEnded } = await import("../../../../src/adapters/channels/lark/lark-meetings.ts");
     await meetingEnded(app, "m4", "ended");
     expect(one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id = 'm4'")?.status).not.toBe("listening");
     expect(one(app.db, "select 1 from sources where uri = 'lark:meeting:m4'")).toBeUndefined();

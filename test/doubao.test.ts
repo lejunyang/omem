@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { one } from "../src/core/db.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { DOUBAO_SCOPES, checkDoubaoApp, doubaoAccessToken, doubaoModels, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
+import { DOUBAO_SCOPES, checkDoubaoApp, doubaoAccessToken, doubaoModels, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../src/adapters/backends/doubao/doubao.ts";
 import type { AgentEvent } from "../src/kernel/agent/types.ts";
 import { runBackend } from "../src/kernel/agent/run/dispatch.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { threadTurn } from "../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
-import { saveLarkSecret } from "../src/channels/lark-setup.ts";
+import { saveLarkSecret } from "../src/adapters/channels/lark/lark-setup.ts";
 import { testApp } from "./helpers.ts";
 
 const profile = agentProfileSchema.parse({ id: "doubao", transport: "doubao", command: "doubao-openapi", idleTimeoutMs: 5000 });

@@ -8,7 +8,7 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { setFirstLookBudgetForTests } from "../src/loops/rules/listen/first-look.ts";
 import { saveProbe } from "../src/loops/rules/probes/probes.ts";
 import { receive } from "../src/kernel/agent/session/inbox.ts";

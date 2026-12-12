@@ -8,7 +8,7 @@ import { loadPlugins, setPluginEnabled } from "../src/kernel/modules/plugins/reg
 import { clearBearerCache } from "../src/kernel/identity/login/authenticators.ts";
 import { cloudWhoami } from "../src/kernel/identity/login/cloud-identity.ts";
 import { cloudAccess, cloudFailure, cloudLevel, confirmProbe, lastProbe, probeCloud, probeReceipt } from "../src/kernel/agent/backends/cloud-probe.ts";
-import { DOUBAO_SCOPES, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
+import { DOUBAO_SCOPES, saveDoubaoToken, setDoubaoFetchForTests } from "../src/adapters/backends/doubao/doubao.ts";
 import { closeVault, storeConnection } from "../src/kernel/identity/vault.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { authenticateCloudIdentity } from "../src/kernel/identity/login/cloud-identity.ts";

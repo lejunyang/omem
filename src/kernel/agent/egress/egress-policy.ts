@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile, OperationRule } from "../../../core/config.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
-import { GUARD_REFUSAL, refusedAddress } from "../../../remote/browser-guard.ts";
+import { GUARD_REFUSAL, refusedAddress } from "../../../adapters/remote/bridge/browser-guard.ts";
 import { entryForProfile } from "../backends/catalog.ts";
 import { gateOperation, type Decision } from "../commands/command-gate.ts";
 import { parsedBody } from "../commands/http-gate.ts";

@@ -8,7 +8,7 @@ import { releaseAll, releaseThreadSession } from "../src/kernel/agent/session/se
 import { saveAgentSpec, saveSkill, skillIndex } from "../src/kernel/agent/prompt/specs.ts";
 import { getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { createUser } from "../src/core/users.ts";
-import { openLarkTopic, setLarkClient } from "../src/channels/lark-send.ts";
+import { openLarkTopic, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
 import { answerAsk, createAsk } from "../src/kernel/asks/asks.ts";
 import { answerFromChannel } from "../src/channels/common.ts";

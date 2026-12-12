@@ -13,10 +13,10 @@ import { startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/r
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { registerLarkAsks } from "../../../src/channels/lark-asks.ts";
-import { handleCardAction } from "../../../src/channels/lark-actions.ts";
-import { setLarkCliForTests } from "../../../src/channels/lark-cli.ts";
-import { setLarkClient } from "../../../src/channels/lark-send.ts";
+import { registerLarkAsks } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
+import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { endActing, setActing } from "../../../src/loops/rules/acting.ts";
 import { consented } from "../../../src/loops/rules/run-as.ts";

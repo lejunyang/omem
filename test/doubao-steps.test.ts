@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { shellToolRuns } from "../src/agents/doubao-cli.ts";
+import { shellToolRuns } from "../src/adapters/backends/doubao/doubao-cli.ts";
 import { createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { issueToolToken } from "../src/agents/tools.ts";
 import { startServer } from "../src/app/http/server.ts";

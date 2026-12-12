@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { larkActing } from "./lark-cli.ts";
+import { larkActing } from "../adapters/channels/lark/lark-cli.ts";
 import { all, one, run } from "../core/db.ts";
 import { canonicalSourceId } from "../context/sources/links/duplicates.ts";
 import { json, webBase } from "../core/util.ts";
@@ -172,9 +172,9 @@ export async function prefetchLarkPositions(app: App, mds: string[]) {
   const missing = [...ids].slice(0, 50);
   if (!missing.length) return;
   try {
-    const { larkCli } = await import("./lark-cli.ts");
+    const { larkCli } = await import("../adapters/channels/lark/lark-cli.ts");
     const v = await larkCli(["im", "+messages-mget", "--message-ids", missing.join(","), "--no-reactions", "--as", "user", "--format", "json"], 15_000);
-    const { positionOf } = await import("./lark-messages.ts");
+    const { positionOf } = await import("../adapters/channels/lark/messages/lark-messages.ts");
     for (const msg of (v?.data?.messages ?? v?.data?.items ?? []) as { message_id?: string; message_position?: string | number }[]) {
       const pos = positionOf(msg);
       if (!msg.message_id || pos === null) continue;

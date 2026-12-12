@@ -6,8 +6,8 @@ import { createThread, threadMessages } from "../src/kernel/agent/session/thread
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { askCard, cardFields } from "../src/channels/lark-asks.ts";
-import { viewCardBlocks } from "../src/channels/lark-ui.ts";
+import { askCard, cardFields } from "../src/adapters/channels/lark/cards/lark-asks.ts";
+import { viewCardBlocks } from "../src/adapters/channels/lark/cards/lark-ui.ts";
 import { testApp } from "./helpers.ts";
 
 /** A conversation of `userId` in `space` with a turn (`kind`) of its assistant working in it. */

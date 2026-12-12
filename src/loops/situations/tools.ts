@@ -90,7 +90,7 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
   if (a.chat) {
     const chat = a.chat;
     contextForBinding(ctx.app, i);
-    const { readChat } = await import("../../channels/lark-invite.ts");
+    const { readChat } = await import("../../adapters/channels/lark/identity/lark-invite.ts");
     const name = await readChat(chat, true);
     next = withinTx(ctx.app.db, () => {
       bindSituationChat(ctx.app, i, chat, name, runId);

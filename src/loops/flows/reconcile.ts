@@ -166,7 +166,7 @@ function autoReply(app: App, item: Item, chat: string) {
 }
 async function botInGroup(chat: string): Promise<boolean | null> {
   try {
-    const { larkClientFor } = await import("../../channels/lark-send.ts");
+    const { larkClientFor } = await import("../../adapters/channels/lark/messages/lark-send.ts");
     const response = await larkClientFor("main").im.chatMembers.isInChat({ path: { chat_id: chat } });
     return response?.code === 0 && typeof response.data?.is_in_chat === "boolean" ? response.data.is_in_chat : null;
   } catch { return null; }
@@ -322,7 +322,7 @@ registerAskHandler(HANDLER, async (app, ask, ctx) => {
   }
   if (choice !== "把草稿发到群里" && choice !== "我已处理") return;
   if (choice === "把草稿发到群里" && typeof ctx.chat === "string" && typeof ctx.draft === "string") {
-    const { deliverLark } = await import("../../channels/lark-send.ts");
+    const { deliverLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
     await deliverLark({ chatId: ctx.chat, runId: ask.runId, bot: "main" }, { text: ctx.draft });
   }
   addChange(app, { itemId: id, type: "info", origin: "flow", summary: choice === "把草稿发到群里" ? "本人已发送解除阻塞的草稿" : "本人说已处理对账提出的这一步，等下次核对", stages: [String(ctx.stageId)] });

@@ -7,11 +7,11 @@ import { accessToken, disconnect, renewConnections } from "../src/kernel/identit
 import { grantedFeatures, scopesFor } from "../src/kernel/identity/features.ts";
 import { larkProvider } from "../src/auth/lark.ts";
 import { asLarkUser, larkCliAs } from "../src/auth/lark-user.ts";
-import { asOwner } from "../src/channels/lark-auth.ts";
-import { personalLibrary } from "../src/channels/lark-wiki.ts";
+import { asOwner } from "../src/adapters/channels/lark/identity/lark-auth.ts";
+import { personalLibrary } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
 import { findConnection, storeConnection } from "../src/kernel/identity/vault.ts";
-import { larkCli, LarkScopeError, setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { larkCli, LarkScopeError, setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
 import { captureSpace } from "../src/kernel/identity/capture-space.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
@@ -180,7 +180,7 @@ describe("connections", async () => {
   });
 
   it("登录页勾的“存进 omem”在授权回来时生效，只改勾了功能的那几项；读过的文档关掉后不再搜", async () => {
-    const { pollMembers } = await import("../src/channels/lark-member-capture.ts");
+    const { pollMembers } = await import("../src/adapters/channels/lark/lark-member-capture.ts");
     const { findUser, updateUser } = await import("../src/core/users.ts");
     const original = findUser(app, "ann")?.settings.larkCapture;
     const login = await remote("/api/auth/lark/start?features=messages,docs&capture=group");
@@ -210,7 +210,7 @@ describe("connections", async () => {
   });
 
   it("does not use a feature turned off in omem, though Feishu still grants it; nor an account waiting for approval", async () => {
-    const { pollMembers } = await import("../src/channels/lark-member-capture.ts");
+    const { pollMembers } = await import("../src/adapters/channels/lark/lark-member-capture.ts");
     const { callTool } = await import("../src/agents/tools.ts");
     storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     createUser(app, { name: "小波", id: "bob", status: "pending" });
@@ -627,8 +627,8 @@ describe("connections", async () => {
   });
 
   it("captures a member's own chats with their token, and does not read again what they can already see", async () => {
-    const { captureForMember } = await import("../src/channels/lark-member-capture.ts");
-    const { persistChatMessages, sourceMessages } = await import("../src/channels/lark-messages.ts");
+    const { captureForMember } = await import("../src/adapters/channels/lark/lark-member-capture.ts");
+    const { persistChatMessages, sourceMessages } = await import("../src/adapters/channels/lark/messages/lark-messages.ts");
     createSpace(app, { id: "team-chat", name: "团队群" });
     addMember(app, "team-chat", "ann", "reader");
     const t = Date.now() - 3600_000;
@@ -665,7 +665,7 @@ describe("connections", async () => {
   });
 
   it("reads someone's calendar and minutes into their space, not what a shared space they read holds", async () => {
-    const { captureForMember } = await import("../src/channels/lark-member-capture.ts");
+    const { captureForMember } = await import("../src/adapters/channels/lark/lark-member-capture.ts");
     createSpace(app, { id: "weekly", name: "周会" });
     addMember(app, "weekly", "ann", "reader");
     const at = new Date().toISOString();
@@ -695,7 +695,7 @@ describe("connections", async () => {
   });
 
   it("marks whom a space is read for as “本人”: the member in their own space, the owner in a team space", async () => {
-    const { captureForMember } = await import("../src/channels/lark-member-capture.ts");
+    const { captureForMember } = await import("../src/adapters/channels/lark/lark-member-capture.ts");
     const { setChatCapture } = await import("../src/kernel/identity/connections/connections.ts");
     app.config.lark.ownerOpenId = "ou_owner";
     createSpace(app, { id: "proj-b", name: "项目 B" });

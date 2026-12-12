@@ -264,7 +264,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     if ((knobs.reply ?? "draft") !== "none" && !b.brief?.handle.length) throw new HttpError(400, "要在群里回复的关注先写要处理哪些消息（或回复方式选“只看不回”）");
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs };
     await memberInput(userId, input);
-    const { groupName, seedContext } = await import("./lark-watch.ts");
+    const { groupName, seedContext } = await import("../adapters/channels/lark/messages/lark-watch.ts");
     const c = saveContext(app, { kind: "place", userId, name: b.name, chats: input.chats, note: b.note, spec: input.spec, spaceId: input.spaceId, brief: b.brief ? { ...b.brief, at: now(), confirmedAt: now() } : undefined, knobs: input.knobs, expiresAt: b.expiresAt ?? null }, (id) => groupName(app, id));
     await seedContext(app, c).catch(() => 0);
     return view(app, getContext(app, c.id)!, userId);

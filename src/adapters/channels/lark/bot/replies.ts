@@ -6,12 +6,12 @@ import { all, one, run } from "../../../../core/db.ts";
 import { withBot } from "../../../../core/bot-context.ts";
 import { resolveCitations } from "../../../../channels/common.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
-import { answerOnCard, sayCard, setTurnCard, turnCard } from "../../../../channels/lark-progress.ts";
-import { buildCard, sendLark, updateLarkCard } from "../../../../channels/lark-send.ts";
-import type { BotRef } from "../../../../channels/lark-bots.ts";
-import { larkSenderNames } from "../../../../channels/lark-sender.ts";
-import { markLarkSent } from "../../../../channels/lark-feedback.ts";
-import { CHAT_GONE, larkErrorText } from "../../../../channels/lark-send.ts";
+import { answerOnCard, sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
+import { buildCard, sendLark, updateLarkCard } from "../messages/lark-send.ts";
+import type { BotRef } from "./lark-bots.ts";
+import { larkSenderNames } from "../identity/lark-sender.ts";
+import { markLarkSent } from "../cards/lark-feedback.ts";
+import { CHAT_GONE, larkErrorText } from "../messages/lark-send.ts";
 import { endTurnCard, answerNote, type ContentLookups, kv } from "./messages.ts";
 
 export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: App["config"]["lark"]) {
@@ -36,7 +36,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
         name = r?.data?.name || null;
       }
       if (!name) {
-        const { larkCli } = await import("../../../../channels/lark-cli.ts");
+        const { larkCli } = await import("../lark-cli.ts");
         const v = await larkCli(["api", "GET", `/open-apis/im/v1/chats/${chatId}`, "--as", "user"], 20_000).catch(() => null);
         name = (v?.data?.name as string | undefined) || null;
       }
@@ -92,7 +92,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     };
     // It asked the owner on a card here and the answer only says that again: into the card, not a second message.
     if (runId && meta.interim !== true) {
-      const { foldIntoAsk } = await import("../../../../channels/lark-asks.ts");
+      const { foldIntoAsk } = await import("../cards/lark-asks.ts");
       const folded = await foldIntoAsk(app, runId, chatId, raw).catch((e) => void console.warn(`[omem] 回答并进提问卡片失败，照常发出：${(e as Error).message}`));
       if (folded) return sent(folded);
     }
@@ -144,7 +144,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     // said last (a meeting's conclusion, another task's request).
     const quote = typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : topic ? thread.settings.lastMessageId : replyAnchor(app, runId, thread.id) ?? undefined;
     if (typeof meta.autoFollowId === "string") {
-      const { recordInteraction } = await import("../../../../channels/lark-send.ts");
+      const { recordInteraction } = await import("../messages/lark-send.ts");
       const card = buildCard({ blocks: [{ markdown }, { buttons: [{ text: "不用跟进", value: "detach" }] }] });
       const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
       const result = await sendLark({ ...to, conversationId: thread.id, purpose: "progress", uuid: `follow-${omemId}` }, { card });
@@ -181,7 +181,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     // A digest carries the agent's full report: one message, the answer on top and the record folded below.
     const details = typeof meta.details === "string" && meta.details.trim() ? String(meta.details) : "";
     if (details) {
-      const { buildCard } = await import("../../../../channels/lark-send.ts");
+      const { buildCard } = await import("../messages/lark-send.ts");
       const card = buildCard({ wide: true, blocks: [{ markdown }, { fold: { title: String(meta.detailsTitle ?? "完整记录"), markdown: await resolveCitations(app, details, cite) } }, ...(note ? [{ note }] : [])] });
       const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
       await sent((await sendLark({ ...to, purpose: "answer", runId: cite.runId, conversationId: thread.id }, { card })).messageId);

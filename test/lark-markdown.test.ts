@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { marked } from "marked";
-import { larkCardMarkdown, larkMarkdown } from "../src/channels/lark-markdown.ts";
-import { buildCard, decidedBlocks, resultSummary, sendLark, setLarkClient, shortTime } from "../src/channels/lark-send.ts";
+import { larkCardMarkdown, larkMarkdown } from "../src/adapters/channels/lark/cards/lark-markdown.ts";
+import { buildCard, decidedBlocks, resultSummary, sendLark, setLarkClient, shortTime } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
@@ -65,7 +65,7 @@ describe("bold that Feishu renders", () => {
       await sendLark({ chatId: "oc_x" }, { markdown: "**建议：**先查日志" });
       const card = { schema: "2.0", body: { elements: [{ tag: "markdown", content: "**结论：**已恢复" }, { tag: "button", behaviors: [{ type: "callback", value: { action: "**建议：**x" } }] }] } };
       await sendLark({ replyTo: "om_0" }, { card });
-      const { updateLarkCard } = await import("../src/channels/lark-send.ts");
+      const { updateLarkCard } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
       await updateLarkCard("om_1", buildCard({ blocks: [{ fold: { title: "详情", markdown: "**原因：**超时" } }] }));
       const contents = sent.map((d) => d.content);
       expect(contents[0]).toContain("**建议**：先查日志");

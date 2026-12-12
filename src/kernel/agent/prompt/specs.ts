@@ -17,8 +17,8 @@ import { all } from "../../../core/db.ts";
 import { categoryStatus } from "../ai/ai-keys.ts";
 import { TOOL_GROUPS, unknownGroups } from "../../../agents/tool-help.ts";
 import { groupOf, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled } from "../../../context/skills/skill-groups.ts";
-import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../../../remote/browser-steps.ts";
-import { reconcileSkillBrowserRules } from "../../../remote/browser-skill-rules.ts";
+import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../../../adapters/remote/browser/browser-steps.ts";
+import { reconcileSkillBrowserRules } from "../../../adapters/remote/browser/browser-skill-rules.ts";
 
 /**
  * What the assistant learns to delegate to, kept as files in the library

@@ -1,4 +1,4 @@
-import { REDACTED, redactJson, redactUrl, sensitiveKey } from "../../../remote/redact.ts";
+import { REDACTED, redactJson, redactUrl, sensitiveKey } from "../../../adapters/remote/recording/redact.ts";
 
 /**
  * A command's arguments as an approver sees them (approval cards, command-gate.ts): the call itself, with what

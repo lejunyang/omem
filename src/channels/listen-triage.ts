@@ -165,7 +165,7 @@ export async function runListenTriage(ctx: RunContext) {
     groups.set(c.id, g);
   }
   if (!groups.size) return { skipped: "这些消息已经由别处处理，或关注都停了" };
-  const { watchBatchLimit } = await import("./lark-watch.ts");
+  const { watchBatchLimit } = await import("../adapters/channels/lark/messages/lark-watch.ts");
   const decided: (TriageVerdict & { g: Group; by: "host" | "triage" })[] = [];
   const ask: Group[] = [];
   for (const g of groups.values()) {

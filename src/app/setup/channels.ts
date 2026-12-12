@@ -4,8 +4,8 @@ import type { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
 import { run } from "../../core/db.ts";
 import { ensureDefaultSchedules } from "../../kernel/runs/scheduler.ts";
-import { larkCliInteractive, larkCliText, larkCliWithInput, OWNER_LOGIN_DOMAINS } from "../../channels/lark-cli.ts";
-import { checkLarkApp, knownLarkApps, larkAppSecret, larkCliState, registerLarkBot, saveLarkSecret, type LarkAppCredentials, type LarkCliState } from "../../channels/lark-setup.ts";
+import { larkCliInteractive, larkCliText, larkCliWithInput, OWNER_LOGIN_DOMAINS } from "../../adapters/channels/lark/lark-cli.ts";
+import { checkLarkApp, knownLarkApps, larkAppSecret, larkCliState, registerLarkBot, saveLarkSecret, type LarkAppCredentials, type LarkCliState } from "../../adapters/channels/lark/lark-setup.ts";
 import { out } from "./output.ts";
 
 // ---- channels -------------------------------------------------------------

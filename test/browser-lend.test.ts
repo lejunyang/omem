@@ -8,7 +8,7 @@ import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { issueToolToken, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, OWNER, updateUser } from "../src/core/users.ts";
-import { borrowProfile, forgetLendsForTests, lendsFor, refusedOpen, setLendWaitForTests, voidLendsAfterRestart } from "../src/remote/lending.ts";
+import { borrowProfile, forgetLendsForTests, lendsFor, refusedOpen, setLendWaitForTests, voidLendsAfterRestart } from "../src/adapters/remote/lending.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

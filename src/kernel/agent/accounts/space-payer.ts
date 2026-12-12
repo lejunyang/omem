@@ -3,7 +3,7 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { one } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER, personalSpaceId, userName } from "../../../core/users.ts";
 import { accountEntryFor, isAiMember, loggedIn, memberAccountChoice, memberAccountPlan, selectedMemberAccount } from "./accounts.ts";
-import { doubaoTokenSource } from "../../../agents/doubao-auth.ts";
+import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 import { excluded } from "../backends/capacity.ts";
 import { quotaAvoid, quotaOf } from "./quota.ts";
 import { isInteractiveKind } from "../run/runs.ts";

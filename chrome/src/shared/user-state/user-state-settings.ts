@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { loginKeepSchema, loginIdentitySchema, loginSettingsSchema, loginOriginMatches } from "../../../../src/remote/browser-login-contract.ts";
+import { loginKeepSchema, loginIdentitySchema, loginSettingsSchema, loginOriginMatches } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 import { matchesAnyHost } from "../host-patterns.ts";
 import { normalizeMatchPatterns, type UserStateProfile } from "./user-state-profiles.ts";
-export type { LoginIdentity, LoginSettings, LoginStateResult, LoginSwitchResult } from "../../../../src/remote/browser-login-contract.ts";
+export type { LoginIdentity, LoginSettings, LoginStateResult, LoginSwitchResult } from "../../../../src/adapters/remote/bridge/browser-login-contract.ts";
 
 // 扩展编辑页可只改一个字段或清回整份；助手提议仍使用原有必带 keep 的契约。
 export const userStateSettingsSchema = z.object({ ...loginSettingsSchema.shape,

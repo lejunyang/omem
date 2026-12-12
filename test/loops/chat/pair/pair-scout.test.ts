@@ -12,7 +12,7 @@ import { pairNotes } from "../../../../src/loops/chat/pair/pair-notes.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, addMember } from "../../../../src/core/users.ts";
-import { recordLarkSent } from "../../../../src/channels/lark-feedback.ts";
+import { recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { boot } from "../../../../src/main.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
 

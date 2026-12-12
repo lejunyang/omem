@@ -4,7 +4,7 @@ import { callTool } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { describe as describeCond, evaluate, eventReader } from "../src/loops/rules/conditions.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { followedTopic, setDiscussionForTests, type Said } from "../src/loops/rules/context.ts";
 import { dispatchRuleEvent, fireAfterWait, fireScheduledRule, testRule } from "../src/loops/rules/engine.ts";

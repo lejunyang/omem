@@ -1,4 +1,4 @@
-import { browserOrigin } from "../../../remote/browser-tools.ts";
+import { browserOrigin } from "../../../adapters/remote/browser/browser-tools.ts";
 import { OWNER } from "../../../core/users.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -83,7 +83,7 @@ function imageText(body: string, images: ImageLink[]) {
 export async function saveClip(app: App, userId: string, input: ClipInput) {
   getSpace(app, input.space);
   // Checked before any screenshot is kept: only into one of the sender's own conversations.
-  if (input.mode === "ask" && !input.turn) (await import("../../../remote/demos.ts")).noteTarget(app, userId, input.conversationId);
+  if (input.mode === "ask" && !input.turn) (await import("../../../adapters/remote/demos.ts")).noteTarget(app, userId, input.conversationId);
   const clip = newId("clip");
   const diagnostic = input.diagnostic;
   const pageUrl = diagnostic ? diagnosticUrl(input.pageUrl || diagnostic.page.url) : input.pageUrl;
@@ -131,7 +131,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
     return { mode: "source" as const, sourceId: note.id, imageSources, ingestRun: run?.id ?? null };
   }
   if (!input.turn) {
-    const { notePick } = await import("../../../remote/demos.ts");
+    const { notePick } = await import("../../../adapters/remote/demos.ts");
     const messageId = notePick(app, userId, input.conversationId!, { title: clipTitle, text, pageUrl, kind: meta?.clip.kind });
     return { mode: "note" as const, conversationId: input.conversationId!, messageId, imageSources };
   }

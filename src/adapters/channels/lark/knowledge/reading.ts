@@ -2,9 +2,9 @@ import type { App } from "../../../../core/app.ts";
 import { all, one, run, stmt } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
-import { cliUser } from "../../../../channels/lark-auth.ts";
-import { knowledgeOrigin } from "../../../../channels/lark-host.ts";
-import { CRAWL_HALT, continueCrawl, crawlBusy, crawlLoop, crawlPage, forgetCrawl, getCrawl, startSpaceCrawl, type WikiCrawl } from "../../../../channels/lark-wiki.ts";
+import { cliUser } from "../identity/lark-auth.ts";
+import { knowledgeOrigin } from "../bot/lark-host.ts";
+import { CRAWL_HALT, continueCrawl, crawlBusy, crawlLoop, crawlPage, forgetCrawl, getCrawl, startSpaceCrawl, type WikiCrawl } from "../docs/lark-wiki.ts";
 import { type Priority, type Row, type KnowledgeBase, toKb, WEIGHT, RANK, REWALK_MS, ROW, getKb } from "./bases.ts";
 
 /** The crawl the nightly reading continues: the open one, a new one when there is none, or again a week after the last finished. */

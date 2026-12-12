@@ -6,8 +6,8 @@ import { createThread, updateThread } from "../src/kernel/agent/session/threads.
 import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { codeChainFor } from "../src/loops/coding/tasks/code-chain.ts";
 import { addTask } from "../src/loops/coding/tasks/code-tasks.ts";
-import { registerCodeProgress } from "../src/channels/lark-code-progress.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { registerCodeProgress } from "../src/adapters/channels/lark/cards/lark-code-progress.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 
 // The poll runs every 3 seconds on the main thread. What it costs is counted here: Git processes
 // (each a `spawnSync`) and card builds (each reads the run, its tasks and reviews).

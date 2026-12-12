@@ -4,7 +4,7 @@ import type { App } from "../src/core/app.ts";
 import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { addMessage, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { watchedNote } from "../src/kernel/agent/session/sessions.ts";
-import { watchChat } from "../src/channels/lark-watch.ts";
+import { watchChat } from "../src/adapters/channels/lark/messages/lark-watch.ts";
 import { contextsOfChat } from "../src/channels/listen.ts";
 import { directExperience, recordCase, watchExperience } from "../src/channels/watch-trial.ts";
 import { createSpace } from "../src/core/spaces.ts";

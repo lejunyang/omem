@@ -1,5 +1,5 @@
-import { isApp, persistChatMessages } from "../../../../channels/lark-messages.ts";
-import { resourceKeys } from "../../../../channels/lark-resource-keys.ts";
+import { isApp, persistChatMessages } from "../messages/lark-messages.ts";
+import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,7 +51,7 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
    * app may read it), so it can @ them later; the email is looked up once per new person.
    */
   const learnPeopleFromEvent = async (data: any) => {
-    const { learnBotPerson, rememberPerson } = await import("../../../../channels/lark-people.ts");
+    const { learnBotPerson, rememberPerson } = await import("../identity/lark-people.ts");
     const people: { id?: { open_id?: string; user_id?: string }; name?: string }[] = [
       ...(isApp({ sender: data.sender }) ? [] : [{ id: data.sender?.sender_id }]),
       ...((data.message?.mentions ?? []) as { id?: { open_id?: string; user_id?: string }; name?: string }[]),

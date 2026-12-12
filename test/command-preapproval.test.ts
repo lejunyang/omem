@@ -10,7 +10,7 @@ import { registerCredential } from "../src/kernel/agent/credentials/credentials.
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { sandboxSupport } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { operationRuleSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";

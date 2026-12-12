@@ -102,7 +102,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     const board = typeof boardId === "string" && one(app.db, "select 1 from agent_work_tasks where work_id=? limit 1", boardId)
       && canReadRun(app, who(req), boardId) ? { workId: boardId, taskId: r.input.boardTaskId } : undefined;
     return {
-      cloudArtifacts: showReview ? (await import("../../agents/doubao.ts")).doubaoArtifacts(app, id) : [],
+      cloudArtifacts: showReview ? (await import("../../adapters/backends/doubao/doubao.ts")).doubaoArtifacts(app, id) : [],
       can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine }, board, run: { ...r, ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) }, events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)), context: runContext(app, r, who(req)), writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)), reply: (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
     };
   });

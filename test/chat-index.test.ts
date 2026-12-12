@@ -5,7 +5,7 @@ import { chunkSource } from "../src/context/sources/chunk.ts";
 import { sourceText, upsertSource } from "../src/context/sources/store.ts";
 import { textIndex } from "../src/context/search/text-index.ts";
 import { terms } from "../src/context/search/tokenize.ts";
-import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
+import { persistChatMessages, type LarkMessage } from "../src/adapters/channels/lark/messages/lark-messages.ts";
 import type { App } from "../src/core/app.ts";
 
 type ChunkRow = { id: number; ord: number; kind: string; title: string; path: string; line_start: number; line_end: number; text: string };

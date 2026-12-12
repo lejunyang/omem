@@ -11,8 +11,8 @@ import { createApiToken, createUser } from "../src/core/users.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { redactBody, redactUrl } from "../src/remote/redact.ts";
-import { getRecording, readRecording } from "../src/remote/recordings.ts";
+import { redactBody, redactUrl } from "../src/adapters/remote/recording/redact.ts";
+import { getRecording, readRecording } from "../src/adapters/remote/recording/recordings.ts";
 
 /**
  * Recordings from the owner's own Chrome (chrome/ 录制 → POST /api/remote/recordings/import): written

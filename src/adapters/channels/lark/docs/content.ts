@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { larkCli } from "../../../../channels/lark-cli.ts";
+import { larkCli } from "../lark-cli.ts";
 import { type MediaCost, downloadMedia } from "./media.ts";
 
 const SHEET_ROWS = 200;

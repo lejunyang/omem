@@ -10,8 +10,8 @@ import { credentialReadOnly, describeCall, listOperationFacts, setOperationFact 
 import { createRun, runEvents } from "../src/kernel/agent/run/runs.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { auditLog } from "../src/kernel/identity/permissions.ts";
-import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { recordInteraction } from "../src/channels/lark-send.ts";
+import { handleCardAction } from "../src/adapters/channels/lark/bot/lark-actions.ts";
+import { recordInteraction } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { run } from "../src/core/db.ts";
 import { createApiToken, createUser, OWNER } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";

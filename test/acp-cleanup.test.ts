@@ -56,7 +56,7 @@ it("retires a thread's replaced ACP session through a connection of its own", as
 });
 
 it("names the omem tool server as asked, and one name per run token for the Doubao CLI", async () => {
-  const { doubaoMcpName } = await import("../src/agents/doubao-cli.ts");
+  const { doubaoMcpName } = await import("../src/adapters/backends/doubao/doubao-cli.ts");
   expect(doubaoMcpName("token-a")).toMatch(/^omem_[0-9a-f]{8}$/);
   expect(doubaoMcpName("token-a")).toBe(doubaoMcpName("token-a"));
   expect(doubaoMcpName("token-a")).not.toBe(doubaoMcpName("token-b"));

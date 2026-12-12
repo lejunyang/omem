@@ -23,7 +23,7 @@ import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normali
 import { ownerOnly, featureGate, larkCommand, commandFeature, ownerDocGate } from "../../adapters/channels/lark/tools/documents.ts";
 import { held } from "../../kernel/tools/approval.ts";
 import { readerChats, readerAccess } from "../../kernel/identity/chat-readers.ts";
-import { requireBoardLarkMessages, boardLarkCommand } from "../../agents/board-lark-read.ts";
+import { requireBoardLarkMessages, boardLarkCommand } from "../../adapters/channels/lark/board-lark-read.ts";
 import { getSource } from "../../context/sources/store.ts";
 import { requireReadable } from "../../kernel/identity/visibility.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
@@ -33,9 +33,9 @@ import { isLarkImportUrl } from "../../context/sources/import.ts";
 import type { App } from "../../core/app.ts";
 import { withBot } from "../../core/bot-context.ts";
 import { asRuleLarkUser, asLarkUser } from "../../auth/lark-user.ts";
-import { commandPath } from "../../channels/lark-cli-tools.ts";
+import { commandPath } from "../../adapters/channels/lark/lark-cli-tools.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { larkActor } from "../../channels/lark-cli.ts";
+import { larkActor } from "../../adapters/channels/lark/lark-cli.ts";
 
 export { registerLarkReactTool, registerRequestCommandApprovalTool } from "../../adapters/channels/lark/tools/delivery.ts";
 export { registerLarkChatCreateTool } from "../../adapters/channels/lark/tools/invites.ts";
@@ -76,7 +76,7 @@ export async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
       if (mine.has(chat) || one(ctx.app.db, "select 1 from sources where space_id = ? and origin_key = ? and deleted_at is null", personalSpaceId(who), `lark:chat:${chat}`)) return;
     throw new HttpError(403, `这些消息所在的群${nameForOthers(ctx.app, who)}不在里面：别人的事不建成${nameForOthers(ctx.app, who)}的事项。有值得留下的结论写进记忆或页面`);
   }
-  const { ownerInChatKnown } = await import("../../channels/lark-guest.ts");
+  const { ownerInChatKnown } = await import("../../adapters/channels/lark/bot/lark-guest.ts");
   for (const chat of chats) if ((await ownerInChatKnown(ctx.app, chat)) !== false) return;
   throw new HttpError(403, "这些消息所在的群本人不在里面：别人的事不建成本人的事项（真有人找本人，“有人找你”会单独处理）。有值得留下的结论写进记忆或页面");
 }
@@ -90,7 +90,7 @@ export function registerRefreshItemNotificationTool() {
     handler: async (ctx, a) => {
       manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const { getInteraction, updateLarkCard } = await import("../../channels/lark-send.ts");
+      const { getInteraction, updateLarkCard } = await import("../../adapters/channels/lark/messages/lark-send.ts");
       const { itemNotificationCard } = await import("../../channels/item-notification.ts");
       const inter = getInteraction(ctx.app, a.interaction_id);
       if (!inter?.messageId || inter.conversationId || inter.status === "done") throw new HttpError(400, "需要未处理的独立事项通知卡片");
@@ -119,9 +119,9 @@ export function registerRefreshItemNotificationTool() {
   });
 }
 
-export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../../channels/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
+export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../../adapters/channels/lark/messages/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
   const originalContent = content;
-  const send = await import("../../channels/lark-send.ts");
+  const send = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const lastQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
   const situationQuestion = t.reply_to && lastQuestion ? situationQuestionOfRun(ctx.app, ctx.runId, t.reply_to) : lastQuestion;
   if (lastQuestion && !situationQuestion) throw new HttpError(403, "只能回复本轮接管的提问消息");
@@ -147,7 +147,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   const skipped: string[] = [];
   if (t.mentions?.length) {
     // Real @-mentions using IDs verified for the sending bot (see lark-people.ts).
-    const { applyMentions, applyCardMentions, resolveMention, ChatMemberAbsentError } = await import("../../channels/lark-people.ts");
+    const { applyMentions, applyCardMentions, resolveMention, ChatMemberAbsentError } = await import("../../adapters/channels/lark/identity/lark-people.ts");
     const people = [];
     for (const who of t.mentions) {
       try { people.push(await resolveMention(ctx.app, who, chat)); }
@@ -175,7 +175,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     // An `@名字` the card already writes for one of them becomes that mention, not a second one on top.
     const nameOf = (id: string) => one<{ name: string }>(ctx.app.db, `select name from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ? limit 1`, ...(main ? [id, id] : [id]))?.name ?? "";
     const json = JSON.stringify(content.card);
-    const { applyCardMentions } = await import("../../channels/lark-people.ts");
+    const { applyCardMentions } = await import("../../adapters/channels/lark/identity/lark-people.ts");
     content = { card: applyCardMentions(content.card, known.filter((id) => !json.includes(`<at id=${id}>`)).map((id) => ({ userId: id, name: nameOf(id), email: null }))) };
   }
   // Someone the task needs in the chat (an approver, the person to confirm) can be brought in: say how.
@@ -185,7 +185,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     : "";
   // Posting into the chat this run is answering in a topic: stay inside that topic (files,
   // follow-ups) instead of landing at the top of the chat.
-  let target: import("../../channels/lark-send.ts").Target = delivery.onlyTo ? { chatId: chat! } : { chatId: t.chat_id ?? (t.reply_to ? undefined : chat ?? undefined), userId: t.user_id, replyTo: t.reply_to, inThread: t.in_thread, bot: ctx.larkBot };
+  let target: import("../../adapters/channels/lark/messages/lark-send.ts").Target = delivery.onlyTo ? { chatId: chat! } : { chatId: t.chat_id ?? (t.reply_to ? undefined : chat ?? undefined), userId: t.user_id, replyTo: t.reply_to, inThread: t.in_thread, bot: ctx.larkBot };
   if (!t.reply_to && !t.user_id && chat && !delivery.onlyTo) {
     const convId = runThread(ctx);
     const conv = convId ? one<{ external_id: string | null; last: string | null }>(ctx.app.db, "select external_id, json_extract(settings,'$.lastMessageId') last from conversations where id = ?", convId) : undefined;
@@ -291,7 +291,7 @@ export function registerLarkCardTool() {
       wide: z.boolean().optional(),
     }),
     handler: async (ctx, a) => {
-      const { buildCard, updateLarkCard } = await import("../../channels/lark-send.ts");
+      const { buildCard, updateLarkCard } = await import("../../adapters/channels/lark/messages/lark-send.ts");
       const card = a.raw_card ?? buildCard({ title: a.title, color: a.color, blocks: (a.blocks ?? []) as never, wide: a.wide });
       if (a.message_id) {
         await larkGuard(ctx, { reply_to: a.message_id });
@@ -318,7 +318,7 @@ export function registerLarkFileAndWatchTools() {
     write: true,
     schema: larkTarget.extend({ path: z.string() }),
     handler: async (ctx, a) => {
-      const { uploadLark } = await import("../../channels/lark-send.ts");
+      const { uploadLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
       await larkGuard(ctx, a);
       if (a.only_to?.length) throw new HttpError(400, "图片和文件不能只给部分人看：先发一张只给他们看的卡片说明，再把文件发给需要的人");
       const file = await runSendFile(ctx, a.path);
@@ -410,7 +410,7 @@ export function registerLarkFileAndWatchTools() {
       const kind = prev?.kind ?? (item ? "item" : "place");
       const chats = item ? (itemGroups?.chats ?? I.contextChats(ctx.app, item.id, prev)) : [...new Set([...(a.chat_id ? [a.chat_id] : []), ...(a.chats ?? [])])];
       if (!prev && !item && !chats.length) throw new HttpError(400, "要关注哪个群：传 chat_id（几个群再加 chats）");
-      const { groupName, seedContext } = await import("../../channels/lark-watch.ts");
+      const { groupName, seedContext } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
       // A matter's 关注 lasts as long as the matter unless the owner said otherwise.
       const expiresAt = a.until === undefined ? (prev ? prev.expiresAt : kind === "item" ? null : untilTime("3d")) : a.until === "never" ? null : untilTime(a.until);
       const wanted = a.reply ?? prev?.knobs.reply ?? (kind === "item" ? "none" : "draft");
@@ -518,7 +518,7 @@ export function registerLarkInviteTool() {
       if (empty.length) throw new HttpError(400, `这些群没有要拉的人或机器人：${empty.join("、")}`);
       const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);
       if (total > INVITE_MAX_MEMBERS) throw new HttpError(400, `一次最多拉 ${INVITE_MAX_MEMBERS} 个成员（这次 ${total} 个）：分几次调用`);
-      const inv = await import("../../channels/lark-invite.ts");
+      const inv = await import("../../adapters/channels/lark/identity/lark-invite.ts");
       let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
       allowSituationInvite(ctx.app, ctx.runId, ctx.userId ?? OWNER, a);
       const hasPeople = resolved.some((r) => r.people.length > 0);
@@ -569,7 +569,7 @@ function untilTime(when: string) {
 /** A message's attachment as omem keeps it (channels/lark-message-files.ts), in words the agent acts on. */
 async function messageFileText(ctx: ToolContext, messageId: string, key?: string) {
   featureGate(ctx, "messages");
-  const { messageFile } = await import("../../channels/lark-message-files.ts");
+  const { messageFile } = await import("../../adapters/channels/lark/messages/lark-message-files.ts");
   // A chat Feishu says they are in (auth/chat-readers.ts), from where their history there starts.
   const reader = ctx.incomingWork ? null : readerOf(ctx);
   const f = await messageFile(ctx.app, messageId, key, {
@@ -614,9 +614,9 @@ export function registerLarkCommandTools() {
       ownerOnly(ctx, commandFeature(a.command));
       const { command, onNextPage } = ctx.incomingWork ? boardLarkCommand(ctx, a.command, ctx.incomingWork.chatPages) : { command: a.command };
       // Saving a message's attachment is a write to lark-cli (it writes a file): omem's own copy instead.
-      const download = (await import("../../channels/lark-message-files.ts")).resourceDownload(command);
+      const download = (await import("../../adapters/channels/lark/messages/lark-message-files.ts")).resourceDownload(command);
       if (download) return messageFileText(ctx, download.messageId, download.key);
-      const c = await import("../../channels/lark-cli-tools.ts");
+      const c = await import("../../adapters/channels/lark/lark-cli-tools.ts");
       return c.larkRead(ctx.app, command, onNextPage);
     },
   });
@@ -634,7 +634,7 @@ export function registerLarkCommandTools() {
     }),
     handler: async (ctx, a) => {
       ownerOnly(ctx, commandFeature(a.command, true));
-      const c = await import("../../channels/lark-cli-tools.ts");
+      const c = await import("../../adapters/channels/lark/lark-cli-tools.ts");
       const path = await c.checkWrite(a.command);
       const target = await c.writeTarget(ctx.app, a.command, a.target);
       c.checkTouches(a.command, target);
@@ -676,7 +676,7 @@ export function registerRetryCodeProgressTool() {
       for (const id of [latest.spaceId!, ...((latest.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
       const thread = findThread(ctx.app, chain.conversationId);
       if (thread?.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能恢复本人发起的编码交办");
-      const { retryCodeProgress } = await import("../../channels/lark-code-progress.ts");
+      const { retryCodeProgress } = await import("../../adapters/channels/lark/cards/lark-code-progress.ts");
       return JSON.stringify(await retryCodeProgress(ctx.app, chain.askRunId));
     },
   });
@@ -714,7 +714,7 @@ export async function toolRuleApprover(app: App, entry = "owner") {
   if (entry === "owner" || entry === "run") return OWNER;
   let id: string | null = entry.slice(5);
   if (entry.startsWith("lark:")) {
-    const { resolveMention } = await import("../../channels/lark-people.ts");
+    const { resolveMention } = await import("../../adapters/channels/lark/identity/lark-people.ts");
     const person = await resolveMention(app, id);
     id = "all" in person ? null : identityOwner(app, "lark", person.userId);
   }

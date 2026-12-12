@@ -5,7 +5,7 @@ import { json, webLink } from "../core/util.ts";
 import type { MentionInfo } from "../loops/mentions/channel.ts";
 import { mentionChannel } from "../loops/mentions/channel.ts";
 import { citationUrl, prefetchLarkPositions, resolveCitationsSync } from "./citations.ts";
-import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";
+import { buildCard, type CardBlock, type CardButton } from "../adapters/channels/lark/messages/lark-send.ts";
 
 /**
  * The Feishu card of a 有人找你 reminder (docs/v2/mentions.md “提醒的样子”): what the reminder says,

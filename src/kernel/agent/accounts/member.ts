@@ -1,4 +1,4 @@
-import { doubaoAuthorizationReason, doubaoTokenSource } from "../../../agents/doubao-auth.ts";
+import { doubaoAuthorizationReason, doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";

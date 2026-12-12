@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { all, stmt } from "../../../../core/db.ts";
 import { HttpError, now } from "../../../../core/util.ts";
-import { FAILURE_KINDS, crawlBusy, failureKind, getCrawl, markCrawlTracked, requeueCrawl, type FailureKind, type WikiCrawl } from "../../../../channels/lark-wiki.ts";
+import { FAILURE_KINDS, crawlBusy, failureKind, getCrawl, markCrawlTracked, requeueCrawl, type FailureKind, type WikiCrawl } from "../docs/lark-wiki.ts";
 import { mustKb } from "./bases.ts";
 import { ensureCrawl, readable } from "./reading.ts";
 
