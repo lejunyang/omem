@@ -172,7 +172,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(row(method[0])).toEqual({ status: "written", result: '["skill:refund-diagnosis"]' });
     expect(row(method[1])).toEqual({ status: "merged", result: '["skill:refund-diagnosis"]' });
     expect(one(app.db, "select count(*) n from runs where kind = 'wiki-write'")).toEqual({ n: 0 });
-    const { insights } = await import("../src/insights/insights.ts");
+    const { insights } = await import("../src/loops/insights/insights.ts");
     const section = insights(app, "owner", { from: ago(24).slice(0, 10), to: ago(-24).slice(0, 10) }).sections.find(s => s.id === "distill")!;
     expect(section.metrics.find(m => m.key === "distill:written:method")?.value).toBe(1);
   });
@@ -241,7 +241,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(one<{ note: string }>(app.db, "select note from distill_nominations where id = ?", ids[2])?.note).toBe("只对当时那一单有效");
     // The data page: what was nominated, what came of it, how often the page was read afterwards.
     run(app.db, "insert into page_reads(space_id, slug, day, n) values('shop', 'cases/退款失败', ?, 3)", new Date().toISOString().slice(0, 10));
-    const { clearInsightsCache, insights } = await import("../src/insights/insights.ts");
+    const { clearInsightsCache, insights } = await import("../src/loops/insights/insights.ts");
     clearInsightsCache(app);
     const day = (d: number) => new Date(Date.now() + d * 86400_000).toISOString().slice(0, 10);
     const s = insights(app, "owner", { from: day(-1), to: day(1) }).sections.find((x) => x.id === "distill")!;

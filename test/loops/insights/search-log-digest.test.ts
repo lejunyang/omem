@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { testApp } from "./helpers.ts";
-import { run } from "../src/core/db.ts";
-import { learningDigest } from "../src/insights/learning-digest.ts";
+import { testApp } from "../../helpers.ts";
+import { run } from "../../../src/core/db.ts";
+import { learningDigest } from "../../../src/loops/insights/learning-digest.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 function setup() { const app = testApp(); apps.push(app); app.config.timezone = "Asia/Shanghai"; return app; }

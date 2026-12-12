@@ -1,4 +1,4 @@
-import type { CoreRunKind } from "../agents/run-kinds.ts";
+import type { CoreRunKind } from "../../agents/run-kinds.ts";
 
 export const scenes = ["问答", "排查", "编码", "评审", "文档与知识", "会议", "提醒与跟进", "整理（后台）", "其他"] as const;
 export type Scene = typeof scenes[number];
