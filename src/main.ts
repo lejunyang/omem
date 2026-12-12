@@ -11,6 +11,7 @@ import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
 import { App } from "./core/app.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./kernel/runs/scheduler.ts";
+import { hostAccount, isHostJob } from "./kernel/identity/space-jobs.ts";
 import { backupOnly } from "./kernel/base/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
 import { runCoverage } from "./context/wiki/coverage.ts";
@@ -24,15 +25,18 @@ import { syncWiki } from "./context/wiki/store.ts";
 
 registerScheduleKind("asks-backfill", (app, s) => { scheduleAsksBackfill(app, { spaceId: s.spaceId ?? undefined }); });
 registerScheduleKind("wiki-coverage", (app) => { runCoverage(app); });
-registerScheduleKind("heartbeat", (app) => {
-  if (!listRuns(app, { kind: "heartbeat", status: "running" }).length && !listRuns(app, { kind: "heartbeat", status: "queued" }).length)
-    createRun(app, { kind: "heartbeat", spaceId: "personal", title: "巡检" });
+// These schedules use this installation's inbox, pages, connections and last-run cursors.
+function queuePersonalCheck(app: App, kind: "heartbeat" | "work-state", title: string) {
+  const { userId, spaceId } = hostAccount(app);
+  if (["running", "queued"].some(status => listRuns(app, { kind, status, spaceId }).some(r => isHostJob(app, r)))) return;
+  createRun(app, { kind, userId, spaceId, title });
+}
+registerScheduleKind("heartbeat", app => queuePersonalCheck(app, "heartbeat", "巡检"));
+registerScheduleKind("work-state", app => queuePersonalCheck(app, "work-state", "整理工作近况与人物卡"));
+registerScheduleKind("dream", (app) => {
+  const { userId, spaceId } = hostAccount(app);
+  return createRun(app, { kind: "dream", userId, spaceId, title: "整理记忆与页面" });
 });
-registerScheduleKind("work-state", (app) => {
-  if (!listRuns(app, { kind: "work-state", status: "queued" }).length && !listRuns(app, { kind: "work-state", status: "running" }).length)
-    createRun(app, { kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" });
-});
-registerScheduleKind("dream", (app) => createRun(app, { kind: "dream", spaceId: "personal", title: "整理记忆与页面" }));
 // Fetch, sync the repositories whose baseline moved, refresh followed branches, expire overlays (sources/code-index.ts).
 registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); }));
 
@@ -72,10 +76,16 @@ registerScheduleKind("learn", (app) => learningTick(app));
 registerScheduleKind("activity", (app) => {
   import("./context/sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
 });
-registerScheduleKind("brief", (app) => createRun(app, { kind: "brief", spaceId: "personal", title: "简报" }));
+registerScheduleKind("brief", (app) => {
+  const { userId, spaceId } = hostAccount(app);
+  return createRun(app, { kind: "brief", userId, spaceId, title: "简报" });
+});
 // The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
 registerScheduleKind("weekly-report", (app) => void import("./loops/supervise/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
-registerScheduleKind("lark-curate", (app, s) => createRun(app, { kind: "curate", spaceId: "personal", title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } }));
+registerScheduleKind("lark-curate", (app, s) => {
+  const { userId, spaceId } = hostAccount(app);
+  return createRun(app, { kind: "curate", userId, spaceId, title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } });
+});
 // Who can see what in Feishu, so members read their chats and documents filed elsewhere (auth/lark-readers-sync.ts).
 registerScheduleKind("lark-readers", (app) => void import("./adapters/channels/lark/auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
 registerScheduleKind("lark-poll", (app) => {
