@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { accessibleSpaces } from "../core/users.ts";
+import type { App } from "../../core/app.ts";
+import { accessibleSpaces } from "../../core/users.ts";
 import { decideProposal, listProposals, previewProposal } from "./proposals.ts";
 import { siteQuerySchema } from "./hosts.ts";
 import { deleteMockSet, getMockSet, getMockSpace, listMockSets, mockRevisions, noteSchema, parseMock, publishMockSet,

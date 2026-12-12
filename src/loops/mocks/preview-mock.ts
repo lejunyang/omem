@@ -1,9 +1,9 @@
 import { validateHeaderName, validateHeaderValue } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { registerPreviewRequestHook, type PreviewHookReply, type PreviewHookRequest } from "../agents/preview-hooks.ts";
-import type { App, AppEvent } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import { findSpace, listSpaces, previewMockSettingsSchema, type Space } from "../core/spaces.ts";
+import { registerPreviewRequestHook, type PreviewHookReply, type PreviewHookRequest } from "../../agents/preview-hooks.ts";
+import type { App, AppEvent } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import { findSpace, listSpaces, previewMockSettingsSchema, type Space } from "../../core/spaces.ts";
 import { matchMockInterface, mockAddressMatcher, mockNeedsBody } from "./match.ts";
 import type { MockContent } from "./schema.ts";
 import { getMockSet } from "./store.ts";

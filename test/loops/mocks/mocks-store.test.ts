@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
-import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { getMockSet, listMockSets, mockRevisions, saveMockSet } from "../src/mocks/store.ts";
+import { startServer } from "../../../src/server/http.ts";
+import { testApp } from "../../helpers.ts";
+import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { getMockSet, listMockSets, mockRevisions, saveMockSet } from "../../../src/loops/mocks/store.ts";
 
 const data = { name: "测试集", repo: null, sites: [{ host: "demo.example.test" }],
   content: { interfaces: [], dimensions: [], switches: [], flows: [], scenes: [] } };

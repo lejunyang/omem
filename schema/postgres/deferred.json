@@ -1580,7 +1580,7 @@
           "static": true
         },
         {
-          "file": "src/mocks/conversation.ts",
+          "file": "src/loops/mocks/conversation.ts",
           "line": 51,
           "static": true
         },

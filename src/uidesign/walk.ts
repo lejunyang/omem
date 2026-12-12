@@ -21,7 +21,7 @@ import type { App } from "../core/app.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../core/spaces.ts";
 import { accessibleSpaces } from "../core/users.ts";
 import { HttpError, truncate } from "../core/util.ts";
-import { resolveBrowserSite } from "../mocks/sites.ts";
+import { resolveBrowserSite } from "../loops/mocks/sites.ts";
 import { checkProbe } from "./check/page-rules.ts";
 import { carryStatus, checkFindings, recordCheck, type CheckSummary, type StoredFinding, type UiCheck } from "./checks.ts";
 import { protoByPreview, previewOfUrl, sceneFromPath } from "./comments.ts";

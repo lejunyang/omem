@@ -1,9 +1,9 @@
-import type { App } from "../core/app.ts";
-import { all, one, run, withinTx } from "../core/db.ts";
-import { personalSpaceId } from "../core/users.ts";
-import { can, spacesWith } from "../auth/permissions.ts";
-import { HttpError } from "../core/util.ts";
-import { createThread, reattachThread } from "../agents/threads.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
+import { personalSpaceId } from "../../core/users.ts";
+import { can, spacesWith } from "../../auth/permissions.ts";
+import { HttpError } from "../../core/util.ts";
+import { createThread, reattachThread } from "../../agents/threads.ts";
 import { listConversationProposals } from "./proposals.ts";
 
 export type SetRow = { id: string; space: string; repo: string | null; conversationId: string | null };

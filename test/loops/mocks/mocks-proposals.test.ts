@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { testApp } from "./helpers.ts";
-import { startServer } from "../src/server/http.ts";
-import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { getMockSet, listMockSets } from "../src/mocks/store.ts";
-import type { AppEvent } from "../src/core/app.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { testApp } from "../../helpers.ts";
+import { startServer } from "../../../src/server/http.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
+import { getMockSet, listMockSets } from "../../../src/loops/mocks/store.ts";
+import type { AppEvent } from "../../../src/core/app.ts";
+import { createRun } from "../../../src/agents/runs.ts";
+import { createThread } from "../../../src/agents/threads.ts";
 
 describe("Mock 提议", () => {
   const app = testApp();

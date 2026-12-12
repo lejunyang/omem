@@ -53,7 +53,7 @@ const probes: Record<string, Probe> = {
   // settings is jsonb: the condition reads its compact text, in the index as in the query.
   spaces_with_skills: { from: "src/agents/specs.ts", whole: true,
     sql: `select id, settings from spaces where instr(settings, '"skills"') > 0`, params: [] },
-  spaces_with_mock_sites: { from: "src/mocks/sites.ts", whole: true,
+  spaces_with_mock_sites: { from: "src/loops/mocks/sites.ts", whole: true,
     sql: `select s.id space, rule.value->>'repo' repo
          from spaces s indexed by spaces_with_mock_sites, json_each(s.settings,'$.sites') rule
          where json_type(s.settings,'$.sites')='array' and s.kind!='worktree'`, params: [] },
