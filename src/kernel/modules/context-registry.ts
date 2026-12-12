@@ -125,6 +125,88 @@ export function contextPredicate<S extends Slot, I extends InjectionInput<S> = I
   return registry.predicates.get(id)?.get(slot) as Binding<InjectionPredicate<I>> | undefined;
 }
 
+/** 全部声明和绑定加载完后校验一次；只检查登记，不调用 renderer 或 predicate。 */
+export function sealContextBindings(): void {
+  const declarations: { kind: ContextId; injection: Injection }[] = [];
+  const legacy: string[] = [];
+  for (const { declaration } of registry.contexts.values()) {
+    for (const injection of declaration.read.injections) {
+      if ("slots" in injection) declarations.push({ kind: declaration.id, injection });
+      else legacy.push(`种类 ${declaration.id} 注入 ${injection.id} 槽 ${injection.slot}`);
+    }
+  }
+  if (legacy.length) throw new Error(`context 注入还没迁移到 slots / inputs：${legacy.join("；")}`);
+
+  const byId = new Map<string, { kind: ContextId; injection: Injection }>();
+  const predicateInputs = new Map<string, Map<Slot, { kind: ContextId; injectionId: string; inputName: string }>>();
+  for (const entry of declarations) {
+    const { kind, injection } = entry;
+    const label = `context 种类 ${kind} 注入 ${injection.id}`;
+    const previous = byId.get(injection.id);
+    if (previous) {
+      throw new Error(`${label} 槽 [${injection.slots.join(", ")}] 逻辑 ID 声明了两次（另一个种类 ${previous.kind}）`);
+    }
+    byId.set(injection.id, entry);
+    if (!injection.slots.length) throw new Error(`${label} 槽 []：slots 不能为空`);
+    const slots = new Set<Slot>();
+    for (const slot of injection.slots) {
+      if (slots.has(slot)) throw new Error(`${label} 槽 ${slot}：slots 重复`);
+      slots.add(slot);
+      if (!Object.hasOwn(injection.inputs, slot)) throw new Error(`${label} 槽 ${slot}：inputs 缺失`);
+    }
+    for (const slot of Object.keys(injection.inputs)) {
+      if (!slots.has(slot as Slot)) throw new Error(`${label} 槽 ${slot}：inputs 超出声明槽`);
+    }
+    const predicateId = injection.condition?.predicate;
+    if (predicateId !== undefined) {
+      let inputs = predicateInputs.get(predicateId);
+      if (!inputs) {
+        inputs = new Map();
+        predicateInputs.set(predicateId, inputs);
+      }
+      for (const slot of injection.slots) {
+        const inputName = injection.inputs[slot]!;
+        const shared = inputs.get(slot);
+        if (shared && shared.inputName !== inputName) {
+          throw new Error(`${label} 槽 ${slot}：共享 predicate ${predicateId} 的 inputName ${inputName} 与种类 ${shared.kind} 注入 ${shared.injectionId} 的 ${shared.inputName} 不一致`);
+        }
+        inputs.set(slot, { kind, injectionId: injection.id, inputName });
+      }
+    }
+  }
+
+  for (const { kind, injection } of declarations) {
+    for (const slot of injection.slots) {
+      const label = `context 种类 ${kind} 注入 ${injection.id} 槽 ${slot}`;
+      const renderer = registry.injections.get(injection.id)?.get(slot);
+      if (!renderer) throw new Error(`${label}：renderer 未绑定`);
+      const inputName = injection.inputs[slot]!;
+      if (renderer.inputName !== inputName) {
+        throw new Error(`${label}：renderer inputName ${renderer.inputName} 与声明 ${inputName} 不一致`);
+      }
+      if ((slot === "environment" || slot === "cold") && renderer.value.mode === "async") {
+        throw new Error(`${label}：必须同步，不能绑定 async renderer`);
+      }
+      const predicateId = injection.condition?.predicate;
+      if (predicateId !== undefined) {
+        const predicate = registry.predicates.get(predicateId)?.get(slot);
+        if (!predicate) throw new Error(`${label}：predicate ${predicateId} 未绑定`);
+        if (predicate.inputName !== inputName) {
+          throw new Error(`${label}：predicate ${predicateId} inputName ${predicate.inputName} 与声明 ${inputName} 不一致`);
+        }
+      }
+    }
+  }
+  for (const [id, bindings] of registry.injections) {
+    const entry = byId.get(id);
+    for (const [slot, binding] of bindings) {
+      if (!entry || !entry.injection.slots.includes(slot)) {
+        throw new Error(`context 种类 ${entry?.kind ?? `未声明（提供方 ${binding.owner}）`} 注入 ${id} 槽 ${slot}：renderer 未声明（孤儿绑定）`);
+      }
+    }
+  }
+}
+
 /** 测试清空全部登记；返回恢复口，放在测试的 finally / afterEach 中调用。 */
 export function clearContextRegistryForTests(): () => void {
   const previous = registry;
