@@ -1325,8 +1325,8 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/channels/lark-personal.ts",
-          "line": 490,
+          "file": "src/adapters/channels/lark/personal/chats.ts",
+          "line": 210,
           "static": true
         }
       ]
@@ -1356,8 +1356,8 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/channels/lark-knowledge.ts",
-          "line": 847,
+          "file": "src/adapters/channels/lark/knowledge/reading.ts",
+          "line": 284,
           "static": false
         }
       ]
@@ -1510,6 +1510,16 @@
       "column": "rowid",
       "references": [
         {
+          "file": "src/adapters/channels/lark/bot/messages.ts",
+          "line": 50,
+          "static": true
+        },
+        {
+          "file": "src/adapters/channels/lark/bot/replies.ts",
+          "line": 105,
+          "static": true
+        },
+        {
           "file": "src/agents/code-auto-follow.ts",
           "line": 82,
           "static": true
@@ -1567,16 +1577,6 @@
         {
           "file": "src/agents/say.ts",
           "line": 44,
-          "static": true
-        },
-        {
-          "file": "src/channels/lark-bot.ts",
-          "line": 92,
-          "static": true
-        },
-        {
-          "file": "src/channels/lark-bot.ts",
-          "line": 673,
           "static": true
         },
         {

@@ -4,6 +4,11 @@ import { all, one, run } from "../core/db.ts";
 import { resolveIdentity, userName, OWNER, getUser } from "../core/users.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
 import type { RuleEvent } from "../rules/types.ts";
+import { SNAPSHOT_MAX, type SheetsCopy, keepSheetCopy, rowChanges, lineDiff, mentionsIn } from "../adapters/channels/lark/doc-events/sheets.ts";
+import { botCall, type RecordChange, fieldSchemas, recordText } from "../adapters/channels/lark/doc-events/records.ts";
+
+export { rowText, rowChanges, lineDiff, mentionsIn } from "../adapters/channels/lark/doc-events/sheets.ts";
+export { type CellValue, clearFieldSchemasForTests, cellText } from "../adapters/channels/lark/doc-events/records.ts";
 
 /**
  * Feishu document events through omem's bot (docs/v2/rules.md “文档变化”): the bot subscribes to a
@@ -25,7 +30,6 @@ export const DOC_SCOPES = ["docs:event:subscribe", "docs:event.document_edited:r
 
 const QUIET_MS = 90_000;
 const MAX_WAIT_MS = 10 * 60_000;
-const SNAPSHOT_MAX = 400_000;
 const TEXT_MAX = 4000;
 
 export type DocRef = { token: string; type: string; url: string; nodeToken?: string; title?: string };
@@ -69,20 +73,6 @@ export function linkIsDoc(app: App, link: string, token: string) {
   if (p.token === token) return true;
   if (one(app.db, "select 1 from lark_doc_subscriptions where file_token = ? and (link = ? or node_token = ?)", token, p.url, p.token)) return true;
   return !!one(app.db, "select 1 from wiki_nodes where token = ? and obj_token = ?", p.token, token);
-}
-
-/** A Feishu API call as one bot; the error carries Feishu's code. */
-async function botCall(ref: string, method: "GET" | "POST", url: string, opts: { data?: unknown; params?: Record<string, unknown> } = {}) {
-  const { larkClientFor } = await import("./lark-send.ts");
-  let r: { code?: number; msg?: string; data?: any };
-  try {
-    r = await larkClientFor(ref).request({ method, url, ...opts });
-  } catch (e) {
-    const body = (e as { response?: { data?: { code?: number; msg?: string } } }).response?.data;
-    throw Object.assign(new Error(`${body?.code ?? ""} ${body?.msg ?? (e as Error).message}`.trim()), { code: body?.code });
-  }
-  if (r?.code) throw Object.assign(new Error(`${r.code} ${r.msg ?? ""}`.trim()), { code: r.code });
-  return r?.data ?? {};
 }
 
 function explainSubscribe(e: Error & { code?: number }) {
@@ -276,18 +266,8 @@ export function subscribedSourceIds(app: App) {
 }
 
 // ---- events -----------------------------------------------------------------------------------------
-
 type EventId = string | { open_id?: string; union_id?: string; user_id?: string };
 const openIdOf = (id: EventId | undefined) => (typeof id === "string" ? id : id?.open_id) || "";
-
-/**
- * One record of a multidimensional table, as changed within a burst: Feishu may send a record several
- * times while someone types (and several records in one event); each record becomes its own rule event.
- * `before` keeps the first value seen in the burst, `after` the last; `heard` is when it was first heard.
- */
-type RecordChange = { tableId: string; recordId: string; action: "added" | "edited" | "deleted"; before: Map<string, CellValue>; after: Map<string, CellValue>; editors: Set<string>; heard: number; revision?: number };
-/** A cell as the event gives it: the raw value, and the names of people when Feishu adds them. */
-export type CellValue = { value: unknown; users?: string[] };
 
 /** `names`: editors already known by name (a scheduled check); `polled`: found by that check, not an event. */
 type Pending = { type: string; bot: string; editors: Set<string>; names?: string[]; polledIds?: string[]; records: Map<string, RecordChange>; fields: string[]; first: number; polled?: boolean; timer?: ReturnType<typeof setTimeout> };
@@ -414,199 +394,6 @@ async function sheetRowEvents(app: App, token: string, p: Pending, sub: Sub, sou
   return out;
 }
 
-// ---- table fields: names, and values as a person reads them ---------------------------------------------
-
-/** A field of a multidimensional table: its name, type (Feishu's number) and the options of a choice field. */
-type FieldInfo = { name: string; type: number; options: Map<string, string> };
-const FIELD_TTL_MS = 3600_000;
-const fieldSchemas = new Map<string, { at: number; fields: Map<string, FieldInfo> | null }>();
-/** Tests: forget the field tables read so far. */
-export function clearFieldSchemasForTests() {
-  fieldSchemas.clear();
-}
-
-/**
- * The fields of one table, read as the bot once and kept an hour (or until the table's fields change):
- * record events name fields by id only. Unreadable (no permission, say): null, and the ids stay.
- */
-async function tableFields(bot: string, appToken: string, tableId: string): Promise<Map<string, FieldInfo> | null> {
-  const key = `${appToken}:${tableId}`;
-  const c = fieldSchemas.get(key);
-  if (c && Date.now() - c.at < FIELD_TTL_MS) return c.fields;
-  let fields: Map<string, FieldInfo> | null = new Map();
-  try {
-    let pageToken: string | undefined;
-    for (let i = 0; i < 10; i++) {
-      const d = await botCall(bot, "GET", `/open-apis/bitable/v1/apps/${encodeURIComponent(appToken)}/tables/${encodeURIComponent(tableId)}/fields`, { params: { page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) } });
-      for (const f of (d.items ?? []) as { field_id?: string; field_name?: string; type?: number; property?: { options?: { id?: string; name?: string }[] } | null }[]) {
-        if (!f.field_id) continue;
-        const options = new Map((f.property?.options ?? []).filter((o) => o.id).map((o) => [o.id!, o.name ?? o.id!] as const));
-        fields.set(f.field_id, { name: f.field_name || f.field_id, type: Number(f.type) || 0, options });
-      }
-      if (!d.has_more || !d.page_token) break;
-      pageToken = d.page_token;
-    }
-  } catch {
-    fields = null;
-  }
-  fieldSchemas.set(key, { at: Date.now(), fields });
-  return fields;
-}
-
-/** Feishu's field types whose numbers are times: date, created time, modified time. */
-const TIME_TYPES = new Set([5, 1001, 1002]);
-/** Values often come as JSON in a string. */
-const parsed = (raw: unknown) => {
-  if (typeof raw !== "string") return raw;
-  if (!/^\s*[[{"]/.test(raw)) return raw;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-};
-
-/**
- * A cell as a person reads it: text, numbers, single and multiple choices (option names when the
- * table's fields were read), people, dates, links, attachments. Anything else stays short JSON.
- */
-export function cellText(cell: CellValue | undefined, f?: FieldInfo, timeZone?: string): string {
-  if (!cell) return "（空）";
-  if (cell.users?.length) return truncate(cell.users.join("、"), 200);
-  const v = parsed(cell.value);
-  if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length)) return "（空）";
-  const show = (x: unknown): string => {
-    if (typeof x === "string") return f && TIME_TYPES.has(f.type) && /^\d{9,}$/.test(x) ? timeText(Number(x), timeZone) : (f?.options.get(x) ?? x);
-    if (typeof x === "number") return f && TIME_TYPES.has(f.type) ? timeText(x, timeZone) : String(x);
-    if (typeof x === "boolean") return x ? "是" : "否";
-    if (!x || typeof x !== "object") return JSON.stringify(x ?? "");
-    const o = x as Record<string, any>;
-    if (typeof o.link === "string") return o.text && o.text !== o.link ? `${o.text}（${o.link}）` : o.link;
-    if (typeof o.text === "string") return o.text;
-    if (typeof o.name === "string" && o.name) return o.name;
-    if (typeof o.en_name === "string" && o.en_name) return o.en_name;
-    const ids = o.link_record_ids ?? o.record_ids;
-    if (Array.isArray(ids)) return ids.join("、");
-    if (Array.isArray(o.users)) return o.users.map((u: any) => u?.name || u?.en_name || u?.id || "").filter(Boolean).join("、");
-    return JSON.stringify(o);
-  };
-  if (!Array.isArray(v)) return truncate(show(v), 200);
-  // Rich text comes as segments (text, @, link) read in a row; choices, people and files as a list.
-  const segments = v.every((x) => !!x && typeof x === "object" && typeof (x as any).type === "string" && ("text" in (x as any) || "link" in (x as any)));
-  return truncate(v.map(show).join(segments ? "" : "、"), 200);
-}
-
-function timeText(n: number, timeZone?: string) {
-  const ms = n < 1e12 ? n * 1000 : n;
-  try {
-    const s = new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
-    return s.endsWith(" 00:00") ? s.slice(0, -6) : s;
-  } catch {
-    return new Date(ms).toISOString();
-  }
-}
-
-const ACTION_LABEL: Record<RecordChange["action"], string> = { added: "新增记录", edited: "修改记录", deleted: "删除记录" };
-/** What one record's change says: which fields went from what to what, by name where the table was read. */
-async function recordText(app: App, bot: string, token: string, r: RecordChange) {
-  const fields = r.tableId ? await tableFields(bot, token, r.tableId) : null;
-  const tz = app.config.timezone;
-  const same = (a?: CellValue, b?: CellValue) => JSON.stringify(a?.value) === JSON.stringify(b?.value) && JSON.stringify(a?.users) === JSON.stringify(b?.users);
-  const changes = [...new Set([...r.before.keys(), ...r.after.keys()])]
-    .filter((k) => !same(r.before.get(k), r.after.get(k)))
-    .map((k) => {
-      const f = fields?.get(k);
-      const name = f?.name ?? k;
-      if (r.action === "added") return `${name}：${cellText(r.after.get(k), f, tz)}`;
-      if (r.action === "deleted") return `${name}：${cellText(r.before.get(k), f, tz)}`;
-      return `${name}：${cellText(r.before.get(k), f, tz)} → ${cellText(r.after.get(k), f, tz)}`;
-    });
-  return `${ACTION_LABEL[r.action]} ${r.recordId}${r.tableId ? `（表 ${r.tableId}）` : ""}${changes.length ? `：${changes.join("；")}` : ""}`;
-}
-// ---- spreadsheets: rows compared with the last copy --------------------------------------------------------
-
-/**
- * A spreadsheet's edit event only says someone edited it. Its worksheets are kept with the subscription
- * (`snapshot`, JSON) as one line per row — “column: value；…” with the header row's names, blank rows
- * kept empty so a line's place is its row — and compared line by line (lineDiff, as for documents).
- * Big sheets keep their first rows only, within these limits; the rest is not compared.
- */
-const SHEET_ROWS_MAX = 2000;
-const SHEETS_MAX = 20;
-const ROW_CHARS_MAX = 1000;
-type SheetCopy = { title: string; header: string; rows: string[]; more?: boolean };
-type SheetsCopy = { sheets: Record<string, SheetCopy> };
-
-/** One data row as text: the header's names for its cells, empty cells left out; a blank row is "". */
-export function rowText(header: string[], row: string[]) {
-  const width = Math.max(header.length, row.length);
-  const parts: string[] = [];
-  for (let i = 0; i < width; i++) {
-    const v = (row[i] ?? "").replace(/\s+/g, " ").trim();
-    if (!v) continue;
-    const h = (header[i] ?? "").replace(/\s+/g, " ").trim() || `第 ${i + 1} 列`;
-    parts.push(`${h}：${v}`);
-  }
-  return truncate(parts.join("；"), ROW_CHARS_MAX);
-}
-
-/** All worksheets of a spreadsheet as rows, read with the owner's lark-cli like a document is. */
-async function readSheets(token: string): Promise<SheetsCopy> {
-  const { larkCli } = await import("./lark-cli.ts");
-  const { csvRows, sheetCsv } = await import("./lark-docs.ts");
-  const v = await larkCli(["api", "GET", `/open-apis/sheets/v3/spreadsheets/${encodeURIComponent(token)}/sheets/query`, "--as", "user"], 30_000);
-  const list = ((v?.data ?? v)?.sheets ?? []) as { sheet_id?: string; title?: string; resource_type?: string }[];
-  const out: SheetsCopy = { sheets: {} };
-  let budget = SNAPSHOT_MAX;
-  for (const s of list.filter((x) => x.sheet_id && (!x.resource_type || x.resource_type === "sheet")).slice(0, SHEETS_MAX)) {
-    const all = csvRows(await sheetCsv(token, s.sheet_id!), true);
-    const header = all[0] ?? [];
-    const rows: string[] = [];
-    let more = all.length - 1 > SHEET_ROWS_MAX;
-    for (const r of all.slice(1, SHEET_ROWS_MAX + 1)) {
-      const line = rowText(header, r);
-      if (budget - line.length < 0) {
-        more = true;
-        break;
-      }
-      budget -= line.length + 4;
-      rows.push(line);
-    }
-    out.sheets[s.sheet_id!] = { title: s.title ?? s.sheet_id!, header: header.join("	"), rows, ...(more ? { more } : {}) };
-  }
-  return out;
-}
-
-/** Keep a spreadsheet's rows as the copy the next edit is compared with. */
-async function keepSheetCopy(app: App, token: string) {
-  const copy = await readSheets(token);
-  run(app.db, "update lark_doc_subscriptions set snapshot = ? where file_token = ?", JSON.stringify(copy), token);
-  return copy;
-}
-
-/**
- * The rows that differ from the last copy: a line the last copy did not have. One whose row held other
- * text that is gone now is `edited`; otherwise (inserted, or moved into a blank row) `added`.
- */
-export function rowChanges(before: string[], after: string[]) {
-  const { added, removed } = lineDiff(before.join("\n"), after.join("\n"));
-  const count = (list: string[]) => list.reduce((m, l) => m.set(l, (m.get(l) ?? 0) + 1), new Map<string, number>());
-  const fresh = count(added);
-  const gone = count(removed);
-  const out: { row: number; text: string; action: "added" | "edited" }[] = [];
-  after.forEach((line, i) => {
-    const t = line.trim();
-    if (!t || !(fresh.get(t) ?? 0)) return;
-    fresh.set(t, fresh.get(t)! - 1);
-    const was = before[i]?.trim();
-    const edited = !!was && was !== t && (gone.get(was) ?? 0) > 0;
-    if (edited) gone.set(was, gone.get(was)! - 1);
-    // Row 1 is the header: data row i is row i + 2.
-    out.push({ row: i + 2, text: t, action: edited ? "edited" : "added" });
-  });
-  return out;
-}
-
 function fieldLines(data: any): string[] {
   return ((data.action_list ?? []) as { action?: string; field_id?: string; before_value?: { name?: string }; after_value?: { name?: string } }[]).map((a) => {
     const label = a.action === "field_added" ? "新增字段" : a.action === "field_deleted" ? "删除字段" : "修改字段";
@@ -637,35 +424,6 @@ async function personOf(app: App, bot: string, openId: string): Promise<{ name: 
     /* The name stays unknown; the id stands in. */
   }
   return { name: openId, email: null };
-}
-
-/** Lines in one text and not the other (as many times as they are added), for what an edit changed. */
-export function lineDiff(before: string, after: string) {
-  const lines = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const count = (list: string[]) => list.reduce((m, l) => m.set(l, (m.get(l) ?? 0) + 1), new Map<string, number>());
-  const a = count(lines(before));
-  const b = count(lines(after));
-  const added: string[] = [];
-  const removed: string[] = [];
-  for (const l of lines(after)) if ((a.get(l) ?? 0) > 0) a.set(l, a.get(l)! - 1); else added.push(l);
-  for (const l of lines(before)) if ((b.get(l) ?? 0) > 0) b.set(l, b.get(l)! - 1); else removed.push(l);
-  return { added, removed };
-}
-
-/**
- * The people an @ in document markdown names: lark-cli writes them as `<mention-user id="…" …>`
- * (with the name as an attribute or inside the tag); omem's own copies as `<at id="…">name</at>`.
- */
-export function mentionsIn(text: string) {
-  const out: { id?: string; name?: string }[] = [];
-  const re = /<(mention-user|at)\b([^>]*?)(?:\/>|>([^<]*)<\/\1>|>)/g;
-  for (const m of text.matchAll(re)) {
-    const attr = (k: string) => new RegExp(`\\b${k}="([^"]*)"`).exec(m[2])?.[1];
-    const id = attr("id") ?? attr("user_id") ?? attr("open_id");
-    const name = attr("name") ?? m[3]?.trim();
-    if (id || name) out.push({ ...(id ? { id } : {}), ...(name ? { name } : {}) });
-  }
-  return out;
 }
 
 async function whoIsOwner(app: App) {

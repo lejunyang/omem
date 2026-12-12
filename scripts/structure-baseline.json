@@ -31,12 +31,6 @@
     "src/agents/runs.ts": 981,
     "src/agents/sessions.ts": 1235,
     "src/auth/routes.ts": 907,
-    "src/channels/lark-bot.ts": 1447,
-    "src/channels/lark-doc-events.ts": 891,
-    "src/channels/lark-docs.ts": 1437,
-    "src/channels/lark-knowledge.ts": 1096,
-    "src/channels/lark-meetings.ts": 1416,
-    "src/channels/lark-personal.ts": 871,
     "src/core/peer-exec.ts": 896,
     "src/core/sql-dialect/index.ts": 1026,
     "src/evals/run.ts": 811,
@@ -68,7 +62,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 395
+    "files": 397
   },
   "channelImports": [
     "src/agents/assistants.ts",
