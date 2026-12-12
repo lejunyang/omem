@@ -475,7 +475,7 @@ export function reach(app: App, userId: string, prefer?: string): ChatAddress | 
 export function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessage): Promise<void>;
 ```
 
-`registerChannel` 里做的事和今天各渠道自己做的一样：`registerThreadSender(inst.id, …)`、有 `notice` 就 `addNotificationSink`（按 `reach` 找收件人的地址）、有 `asks` 就 `addAskSink`、有 `view` 就 `addViewSink`、有 `owner` 就 `registerChannelOwner`。`setPushChannel(app, inst.id, true)` 也在这里，所以“这台设备有没有能推到手机的渠道”（`pushesToOwner`）按实例算。
+`registerChannel` 里做的事和今天各渠道自己做的一样，五处登记各自返回撤销函数（`addAskSink`、`addViewSink` 今天没有，C1 补上），注册表把它们合成一个返回：`registerThreadSender(inst.id, …)`、有 `notice` 就 `addNotificationSink`（按 `reach` 找收件人的地址）、有 `asks` 就 `addAskSink`、有 `view` 就 `addViewSink`、有 `owner` 就 `registerChannelOwner`。`setPushChannel(app, inst.id, true)` 也在这里，所以“这台设备有没有能推到手机的渠道”（`pushesToOwner`）按实例算。
 
 #### 渠道事件
 
@@ -721,11 +721,11 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 #### 第一波
 
 **C1 契约类型和渠道注册表**（约 400 行）
-- **目标**：2.2 节的 `contract.ts`、`registry.ts`。`registerChannel` 替实例接 `registerThreadSender`、`addNotificationSink`、`addAskSink`、`addViewSink`、`registerChannelOwner`、`setPushChannel`；`sendTo` 切分和改写引用；`reach`；`receiveMessage`（从 `catalog/channels.ts` 的 `receive` 抽出来，行为一样）。
-- **只动**：新建 `src/kernel/channels/contract.ts`、`src/kernel/channels/registry.ts`、`test/kernel/channels/registry.test.ts`。
-- **不动**：`asks.ts`、`notify.ts`、`inbox.ts`、`core/users.ts`、任何渠道实现。
-- **验收**：新测试用假实例验证五处都接上、撤销后都撤掉、两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
-- **依赖**：无。
+- **目标**：2.2 节的 `contract.ts`、`registry.ts`。`registerChannel` 替实例接 `registerThreadSender`、`addNotificationSink`、`addAskSink`、`addViewSink`、`registerChannelOwner`，返回的撤销函数把五处都撤掉；`asks.ts` 的 `addAskSink`（约 167 行）、`addViewSink`（约 355 行）今天只往全局数组里推、没有撤销，改成照 `addNotificationSink` 返回幂等的撤销函数（从数组里删掉这一个，调两次不出错），调用方不用改；`sendTo` 切分和改写引用；`reach`；`receiveMessage`（从 `catalog/channels.ts` 的 `receive` 抽出来，行为一样）。
+- **只动**：新建 `src/kernel/channels/contract.ts`、`src/kernel/channels/registry.ts`、`test/kernel/channels/registry.test.ts`；`src/kernel/asks/asks.ts` 只改 `addAskSink`、`addViewSink` 两个函数的返回值。
+- **不动**：`asks.ts` 的其余部分、`notify.ts`、`inbox.ts`、`core/users.ts`、任何渠道实现。
+- **验收**：新测试用假实例验证五处都接上；撤销后再建提问、再展示，假实例的 `asks.show`、`view` 都不再被调用，撤销函数调两次不出错；两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
+- **依赖**：无。`asks.ts` 和第 3 期重叠，但 C1 只改两个登记函数的返回值，不碰第 3 期在改的建提问、回答和缺省用户那几段，可以现在开工；合并冲突时以第 3 期的版本为准再加回这两处返回值。
 
 **D1 渠道相关的结构守卫**（约 300 行）
 - **目标**：在 `scripts/structure-inventory.ts` 加三项带基线的清单，给后面每批当验收数字：渠道外直接写 SQL 读 `lark_*` 表的文件（只减不增）；渠道外读 `config.lark` 的文件（只减不增）；`lark-cli` 的写命令字面量（`--as user`、`+chat-create`、`+messages-send`）只能在 `src/adapters/channels/lark/` 下（现有 2 处进基线）。报告里渠道引入按文件列出引入的符号，格式和第一部分 1.1 节的表一致：按被引入的文件分组，含副作用引入和再导出，动态引入按 1.1 节说的三种写法解析，解析不出的标“整个模块”（今天只有 1.1 节手工补的三处）。加 `--channel-symbols` 只打印这张清单，第三波每批用它核对自己名下的行。
@@ -865,7 +865,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `scripts/structure-inventory.ts`、`structure-baseline.json` | D1 | 合并的人更新基线 | 合并的人更新基线 | 合并的人更新基线 |
 | `src/main.ts` | — | M2 | — | — |
 | `src/kernel/agent/jobs.ts` | — | M2 | B5 | — |
-| `src/kernel/asks/asks.ts` | — | K1 | — | — |
+| `src/kernel/asks/asks.ts` | C1（只改 `addAskSink`、`addViewSink`） | K1 | — | — |
 | `src/kernel/identity/routes.ts` | — | M3 | — | — |
 | `src/app/agent-tools.ts`、`src/agents/tool-help.ts` | — | M1 | — | — |
 | `src/core/app.ts` | — | E1 | — | — |
