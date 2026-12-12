@@ -344,6 +344,8 @@ G0 保留调用旧入口的 fixture 生成函数，先产出的 fixtures 是当�
 
 推荐增加 `context.disabled: string[]`，默认 []，与 `modules.disabled` 一起在打开数据目录时计算同一份有效快照，重启生效。模块开关控制实现，种类开关控制它提供的知识；多种类共用一个模块时仍能单独关闭。无需新数据库表。
 
+第三波 Q0 提供 `omem context enable <id>`、`omem context disable <id>`，以及 `GET /api/context`、`PUT /api/context/:id`（请求 `{ enabled: boolean }`）。CLI 与 HTTP 共用校验/保存函数，只修改 context.disabled，沿用实例设置权限；未知 ID、不可关闭的核心种类须拒绝。响应说明配置意图、有效状态、依赖关闭原因和重启要求；打开种类不会自动打开所属模块或依赖。U0 的设置页逐项开关使用同一接口，种类关闭后管理开关仍可见以便恢复。现有模块命令的保存与重启语义见 `src/app/cli-modules.ts` 的 `setModule/modulesCommands`（19–38）。
+
 这比强制“一种类一个模块”多一个配置字段，但不会多一个热切换系统。`syncModules` 先解析模块 requires，再计算种类硬依赖与消费者可用性，达到稳定集合后才运行各表的 onModuleSync；所有表读取同一快照，不能各自再猜一次。数据目录打开后的 CLI/MCP 也走它，不能只在 serve 加判断。依据：`src/kernel/modules/host.ts:32–53,94–103`、`sync.ts:36–42`、`src/core/app.ts` 构造入口。
 
 | 对象 | 关闭后的语义 | 数据/恢复 |
@@ -521,8 +523,8 @@ uidesign/mocks 已模块化，不再给一次整目录搬迁交办；F0/H0/L0 �
 
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
-| U0 / 450–800 | `web/src/modules`、各模块导航/设置清单、caps 和路由守卫；设置页加入预设选择与差异预览 | 不改 src/HTTP schema、身份/权限和模块业务页；不把实现细节写进用户流 | 模块与种类关后无导航/卡、直达安全返回、加载状态正确；旧 web 测试，uidesign_lint、演示数据 1440/390 截图与溢出检查；依赖 A0/Q0 的接口；界面交给用户或 Opus |
-| Q0 / 400–750 | `src/app/presets.ts`、`setup.ts` 安装选项、新 CLI/HTTP 预设入口；统一校验/预览/应用与字段 schema | 不改各模块逻辑/网页、密钥和身份策略；不覆盖未列出的设置 | 新 preset-config 测试：三套新库、旧库冲突、原值保留、单独修改、重启一致、权限隔离；原 module-config、设置层级测试；依赖 A0/R3/主体设置定稿 |
+| U0 / 450–800 | `web/src/modules`、各模块导航/设置清单、caps 和路由守卫；设置页加入预设选择、差异预览和种类逐项开关（调用 Q0 的 context HTTP 入口） | 不改 src/HTTP schema、身份/权限和模块业务页；不把实现细节写进用户流 | 模块与种类关后无内容导航/业务卡，管理开关仍可恢复种类；逐项保存、核心项禁用、依赖原因与重启提示；直达安全返回、加载状态正确；旧 web 测试，uidesign_lint、演示数据 1440/390 截图与溢出检查；依赖 A0/Q0 的接口；界面交给用户或 Opus |
+| Q0 / 400–750 | `src/app/presets.ts`、`setup.ts` 安装选项、新 CLI/HTTP 预设入口；新 `app/cli-context.ts`、`app/http/context.ts`，在 `cli-main.ts`、`app/http/server.ts` 登记；`kernel/identity/routes.ts` 只加新入口的实例设置权限规则；提供 context enable/disable 和 GET/PUT 种类接口，共用校验/保存函数 | 不改各模块逻辑/网页、密钥和身份策略；不覆盖未列出的设置；不改 A0 的有效集合算法 | 新 preset-config 测试：三套新库、旧库冲突、原值保留；新 context-settings 通过正式 CLI/HTTP 验证单项开关、未知/核心 ID 拒绝、依赖原因、其他种类不变、预设后单独修改、重启一致、权限隔离；原 module-config、设置层级测试；依赖 A0/R3/主体设置定稿 |
 | Q1 / 300–600 | `kernel/modules/plugins/pack.ts`、对应 manifest schema 与 `docs/v2/plugins.md` 的场景包说明 | 不新增 PluginContext 的实例管理权限、不导出用户/连接/路径/密钥 | 原插件 pack 测试；新 preset-pack 验证声明携带、缺依赖提示、安装不会自动应用、旧包兼容；依赖 Q0/第 4 期插件字段稳定 |
 | Z0 / 350–750 | 新 `test/kernel/context-presets.test.ts`、`scripts/restructure/context-acceptance.ts`；只组织已有真实入口和回执，不修改实现 | 不改生产逻辑、不用 mock 查询结果替代真实启动结论、不安装新截图工具 | 三套各建隔离演示库、启动服务、从网页/CLI 原入口问一次并读工具记录/引用；验证无未启用功能运行/导航/配置错误；全开再跑原 check；依赖 Q0/Q1/U0/第 5 期 |
 
@@ -551,7 +553,7 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `agent/prompt/specs.ts` | K0 独占纯技能格式；档案部分不动 | N8 只改已独立技能实现，剩余旧登记 R2 | 主体个人技能/私有档案权限、提议期 profile 适配稳定后切换 |
 | `context/work/{work-state,work-state-job}.ts`、`sources/{profiles,run-context}.ts` | 声明/renderer 用新文件，原实现不动 | N11 / B0 分别拥有原近况与分类边界 | 固定个人页、成员画像访问、身份映射归第 3/5 期，不同时重写 |
 | `loops/flows` 与 `loops/coding` 交接文件 | 不改 | X0 在 N 项前，N13/N14 不再重做 X0 | 不动第 3 期 FlowActor 和运行主体；渠道发送交第 5 期 |
-| `web/`、预设入口 | 不改 | 不改 | 第三波 U0 与 Q0 分开；有效集合字段冻结后再画界面 |
+| `web/`、预设入口 | 不改 | 不改 | 第三波 U0 独占网页逐项开关，Q0 独占预设、`app/cli-context.ts`、`app/http/context.ts` 和 `cli-main.ts`、`app/http/server.ts` 的新增登记，以及 `kernel/identity/routes.ts` 的新入口规则；有效集合字段冻结后再画界面 |
 | `kernel/identity/decisions.ts`、`kernel/asks/recipients.ts`、`kernel/config/setting-levels.ts` | 全部不改 | 全部不改 | 由第 3 期独占；本期只消费它们的结果 |
 
 场景 A 分两份回执：第 5 期负责“飞书模块关着，网页/Telegram 能收发与回答，启动不读飞书配置”；第 6 期负责“只有材料/页面/记忆参加问答、维护与内容导航”。共同集成点是 main 启动、prepare 工具/提示词和网页启用集合接口。两期各过检再合起来跑一次 Z0，不能拿只关闭 lark.enabled 的结果结算场景 A。
@@ -597,5 +599,6 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | 第一波预算与兼容 | 保留字符/条数、旧排序和文本；system/message 字节对照 | 改 token 配额或统一截断会改变全开回答上下文，难归因到结构改动 |
 | 旧登记名称 | adopts 接管旧角色、运行、定时名，数据不迁 | 统一前缀改名会影响历史运行、角色副本、AI 设置与定时记录 |
 | 预设应用 | 新装显式选，旧库先看差异；应用后可逐项改，包安装不自动应用 | 随升级自动追模板会重新打开用户关过的后台，丢失个人取舍 |
+| 逐项修改入口 | Q0 提供 context enable/disable 与 HTTP，U0 提供设置页开关；不应用预设也能修改，重启生效 | 只允许重新应用预设会让共享存储子类难以单独调整，并覆盖更多设置 |
 
 上述选择以推荐项编排了计划，评审时可以直接据此拆交办。
