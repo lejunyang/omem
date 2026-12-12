@@ -1,13 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadConfig, saveConfig } from "../../../src/core/config.ts";
+import { one, run } from "../../../src/core/db.ts";
 import { declaredRole, roleFile, roleGroupOf, roleGroups, upkeepRoles } from "../../../src/kernel/agent/role-catalog.ts";
 import { setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
+import { defaultSchedule, ensureDefaultSchedules, listSchedules, registerScheduleKind, scheduleLabels, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { testApp } from "../../helpers.ts";
 
 const role = "old-editor";
@@ -164,8 +167,9 @@ it.each([false, true])("角色接管在模块关闭 %s 时也校验核心冲突�
 // 私有核心清单只在原生子进程的内存副本里暴露，生产文件和清单保持原样。
 function nativeCatalog(file: string, exports: string, body: string) {
   const url = pathToFileURL(resolve(file));
+  const require = createRequire(url);
   const source = readFileSync(url, "utf8")
-    .replace(/from "(\.\.?\/[^\"]+)"/g, (_, relative: string) => `from ${JSON.stringify(new URL(relative, url).href)}`)
+    .replace(/from "([^\"]+)"/g, (_, name: string) => `from ${JSON.stringify(name.startsWith(".") ? new URL(name, url).href : name.startsWith("node:") ? name : pathToFileURL(require.resolve(name)).href)}`)
     .replaceAll("import.meta.url", JSON.stringify(url.href)) + `\nexport { ${exports} };\n`;
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
   const script = `
@@ -194,5 +198,126 @@ it("旧角色临时加入核心清单时拒绝接管，移除后由模块登记"
     assert.equal(catalog.roleFile(name), file);
     assert.equal(catalog.roleGroupOf(name).roles.at(-1), name);
     assert.equal(catalog.upkeepRoles.has(name), true);
+  `);
+});
+
+const tick = "old-daily";
+const tickKind = "old-tick";
+const scheduleModule = (scheduled = vi.fn()): ModuleManifest => ({
+  id: "sample", label: "校对", adopts: { schedules: [tick] },
+  schedules: [{ id: tick, kind: tickKind, cron: "17 3 * * *", enabled: true, label: "每天校对", run: scheduled }],
+});
+
+it("接管定时保留停用、自定义 cron 和配置，关闭不注册，再开恢复且只注册一次", () => {
+  const app = testApp();
+  const scheduled = vi.fn();
+  const fallback = vi.fn();
+  const m = scheduleModule(scheduled);
+  run(app.db, "insert into schedules(id,kind,cron,config,enabled,last_run_at) values(?,?,?,?,?,?)",
+    tick, tickKind, "42 6 * * *", '{"batch":7}', 0, "2026-12-01T06:42:00.000Z");
+  const record = () => one(app.db, "select id,kind,cron,config,enabled,last_run_at from schedules where id = ?", tick);
+  const before = record();
+  setModulesForTests([m]);
+  registerScheduleKind(tickKind, fallback);
+  try {
+    syncModules({});
+    ensureDefaultSchedules(app);
+    expect(record()).toEqual(before);
+    expect(defaultSchedule(tick)).toMatchObject({ id: tick, kind: tickKind, enabled: true });
+    expect(scheduleLabels[tickKind]).toBe("每天校对");
+    expect(listSchedules(app).find(s => s.id === tick)).toMatchObject({ enabled: false, cron: "42 6 * * *", config: { batch: 7 } });
+    expect(triggerSchedule(app, tick)).toBe(true);
+    expect(scheduled).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
+    const first = record();
+    const schedules = listSchedules(app);
+    syncModules({ modules: { disabled: [m.id] } });
+    ensureDefaultSchedules(app);
+    expect(defaultSchedule(tick)).toBeUndefined();
+    expect(scheduleLabels[tickKind]).toBeUndefined();
+    expect(listSchedules(app).some(s => s.id === tick)).toBe(false);
+    expect(triggerSchedule(app, tick)).toBe(false);
+    expect(record()).toEqual(first);
+    syncModules({});
+    syncModules({});
+    ensureDefaultSchedules(app);
+    expect(listSchedules(app)).toEqual(schedules);
+    expect(record()).toEqual(first);
+    expect(triggerSchedule(app, tick)).toBe(true);
+    expect(scheduled).toHaveBeenCalledTimes(2);
+    expect(fallback).not.toHaveBeenCalled();
+  } finally { app.db.close(); }
+});
+
+it.each([false, true])("定时接管在模块关闭 %s 时也校验核心冲突、重复归属和缺少声明", disabled => {
+  const config = disabled ? { modules: { disabled: ["sample", "second"] } } : {};
+  const m = scheduleModule();
+  setModulesForTests([{ ...m, adopts: { schedules: ["heartbeat"] }, schedules: [{ ...m.schedules![0], id: "heartbeat", kind: "heartbeat" }] }]);
+  expect(() => syncModules(config)).toThrow(/sample.*heartbeat/);
+  setModulesForTests([m, { ...m, id: "second" }]);
+  expect(() => syncModules(config)).toThrow(/second.*sample.*old-daily/);
+  setModulesForTests([{ ...m, schedules: [] }]);
+  expect(() => syncModules(config)).toThrow(/sample.*old-daily/);
+  setModulesForTests([m, { id: "second", label: "重复种类", schedules: [{ ...m.schedules![0], id: "second-daily" }] }]);
+  expect(() => syncModules(config)).toThrow(/second.*sample.*old-tick/);
+});
+
+it("旧定时临时加入核心清单时拒绝接管，移除后沿用原 ID 登记", () => {
+  nativeCatalog("src/kernel/runs/scheduler.ts", "DEFAULTS", `
+    const s = { id: "old-daily", kind: "old-tick", cron: "17 3 * * *", enabled: true, label: "每天校对", run() {} };
+    setModulesForTests([{ id: "sample", label: "校对", adopts: { schedules: [s.id] }, schedules: [s] }]);
+    const original = catalog.DEFAULTS[0];
+    catalog.DEFAULTS[0] = s;
+    assert.throws(() => syncModules({}), /sample.*old-daily/);
+    catalog.DEFAULTS[0] = original;
+    syncModules({});
+    assert.equal(catalog.defaultSchedule(s.id).kind, s.kind);
+    syncModules({ modules: { disabled: ["sample"] } });
+    assert.equal(catalog.defaultSchedule(s.id), undefined);
+    syncModules({});
+    assert.equal(catalog.DEFAULTS.filter(d => d.id === s.id).length, 1);
+  `);
+});
+
+it("同一模块开关开后角色分组、运行处理者和定时均与首次开启一致", () => {
+  const url = (file: string) => JSON.stringify(pathToFileURL(resolve(file)).href);
+  nativeWorker(`
+    const { roleFile, roleGroups, upkeepRoles } = await import(${url("src/kernel/agent/role-catalog.ts")});
+    const { defaultSchedule, ensureDefaultSchedules, listSchedules, triggerSchedule } = await import(${url("src/kernel/runs/scheduler.ts")});
+    const app = testApp();
+    const file = new URL("file:///editor.md");
+    let ticks = 0;
+    m.adopts.roles = ["old-editor"];
+    m.roles = [{ name: "old-editor", file, group: "wiki", upkeep: true }];
+    m.adopts.schedules = ["old-daily"];
+    m.schedules = [{ id: "old-daily", kind: "old-tick", cron: "17 3 * * *", enabled: true, label: "每天校对", run() { ticks++; } }];
+    setModulesForTests([m]);
+    syncModules({});
+    ensureDefaultSchedules(app);
+    const groups = structuredClone(roleGroups);
+    const upkeep = [...upkeepRoles];
+    const defaults = defaultSchedule("old-daily");
+    const schedules = listSchedules(app);
+    try {
+      startWorker(app);
+      syncModules({ modules: { disabled: [m.id] } });
+      assert.throws(() => roleFile("old-editor"), e => e.status === 404);
+      assert.equal(handlers.has(kind), false);
+      assert.equal(triggerSchedule(app, "old-daily"), false);
+      syncModules({});
+      syncModules({});
+      ensureDefaultSchedules(app);
+      assert.equal(roleFile("old-editor"), file);
+      assert.deepEqual(roleGroups, groups);
+      assert.deepEqual([...upkeepRoles], upkeep);
+      assert.equal(handlers.get(kind), handler);
+      assert.deepEqual(defaultSchedule("old-daily"), defaults);
+      assert.deepEqual(listSchedules(app), schedules);
+      const next = createRun(app, { kind, title: "再次校对", userId: "owner" });
+      assert.equal((await waitForRun(app, next.id)).status, "done");
+      assert.equal(triggerSchedule(app, "old-daily"), true);
+      assert.equal(calls, 1);
+      assert.equal(ticks, 1);
+    } finally { stopWorker(); app.db.close(); }
   `);
 });
