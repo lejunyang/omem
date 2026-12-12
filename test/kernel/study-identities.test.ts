@@ -54,7 +54,7 @@ it("手动复盘、自动选题与评测收题排除成员、沿父运行继承�
   expect(await selectQuestions(app, { max: 10 })).toEqual([]);
   expect(listRuns(app, { kind: "replay" })).toHaveLength(0);
   collectNightly(app);
-  expect(listCases(app)).toHaveLength(0);
+  expect(listCases(app, { userId: "owner" })).toHaveLength(0);
 });
 
 it("同一会话里，哪怕只有一轮换了受益人，也不能跨过它收集评测", () => {

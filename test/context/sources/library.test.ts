@@ -138,11 +138,11 @@ describe("tools", () => {
 describe("cards", () => {
   it("schedules with FSRS and dedupes", () => {
     const app = testApp();
-    const { card } = createCard(app, { spaceId: "personal", front: "serendipity", back: "意外发现的好运" });
-    expect(createCard(app, { spaceId: "personal", front: "serendipity", back: "x" }).created).toBe(false);
-    expect(dueCards(app).map((c) => c.id)).toEqual([card.id]);
-    const after = reviewCard(app, card.id, 3);
+    const { card } = createCard(app, { userId: "owner", spaceId: "personal", front: "serendipity", back: "意外发现的好运" });
+    expect(createCard(app, { userId: "owner", spaceId: "personal", front: "serendipity", back: "x" }).created).toBe(false);
+    expect(dueCards(app, { userId: "owner" }).map((c) => c.id)).toEqual([card.id]);
+    const after = reviewCard(app, card.id, 3, "owner");
     expect(new Date(after.dueAt).getTime()).toBeGreaterThan(Date.now());
-    expect(dueCards(app)).toHaveLength(0);
+    expect(dueCards(app, { userId: "owner" })).toHaveLength(0);
   });
 });

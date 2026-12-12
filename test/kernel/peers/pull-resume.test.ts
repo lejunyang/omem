@@ -70,7 +70,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
     await b.server.close();
     await a.server.close();
   });
-  await addPeer(B, invite(A, { url: A.baseUrl! }).code);
+  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
   const peers = join(B.home, "secrets", "peers.json");
   const via = `http://127.0.0.1:${(forwarder.address() as AddressInfo).port}`;
   writeFileSync(peers, JSON.stringify((JSON.parse(readFileSync(peers, "utf8")) as object[]).map((p) => ({ ...p, url: via, urls: [via] }))));

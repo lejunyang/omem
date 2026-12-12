@@ -4,7 +4,6 @@ import { isAbsolute, join, relative } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { fetchBranchAsync, git, resolveRef } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
-import { OWNER } from "../../../core/users.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { changeBase } from "../branch/code-branch.ts";
 import { workDirOf } from "../branch/workspaces.ts";
@@ -67,7 +66,7 @@ function looseDiff(path: string, from: string): string | null {
  * its workspace (a round still coding, an outside Agent that has not handed in) — for any delegation
  * or branch review, task-driven or not.
  */
-export async function workPatches(app: App, rootId: string, worktrees: WorktreeRef[], sel: { tasks?: number[]; from?: number; to?: number; since?: "viewed"; base?: string; work?: boolean; userId?: string }): Promise<Patch[]> {
+export async function workPatches(app: App, rootId: string, worktrees: WorktreeRef[], sel: { tasks?: number[]; from?: number; to?: number; since?: "viewed"; base?: string; work?: boolean; userId: string }): Promise<Patch[]> {
   const out: Patch[] = [];
   if (sel.work) {
     for (const wt of worktrees) {
@@ -120,7 +119,7 @@ export async function workPatches(app: App, rootId: string, worktrees: WorktreeR
     return out;
   }
   const last = listCheckpoints(app, rootId).at(-1)?.seq ?? 0;
-  const from = sel.since === "viewed" ? workState(app, rootId).viewed?.[sel.userId ?? OWNER] ?? 0 : sel.from ?? 0;
+  const from = sel.since === "viewed" ? workState(app, rootId).viewed?.[sel.userId] ?? 0 : sel.from ?? 0;
   const to = sel.to ?? last;
   const b = headsAt(app, rootId, worktrees, to);
   const a = headsAt(app, rootId, worktrees, from, b);

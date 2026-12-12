@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FastifyRequest } from "fastify";
+import { who } from "../../src/kernel/http/request.ts";
+import { invite } from "../../src/kernel/peers/peers.ts";
+import { requireHostAccount } from "../../src/kernel/identity/space-jobs.ts";
+import { takeOverRun } from "../../src/loops/chat/awareness.ts";
 import { receive } from "../../src/kernel/agent/session/inbox.ts";
 import "../../src/kernel/agent/jobs.ts";
 import { retryRun } from "../../src/kernel/agent/run/retry.ts";
 import * as runner from "../../src/kernel/agent/run/runner.ts";
-import { __testHandlers, cancelRun, createRun, listRuns, runUser, stopRun } from "../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser, stopRun } from "../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { createThread } from "../../src/kernel/agent/session/threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
@@ -12,7 +17,7 @@ import { canReadRun } from "../../src/kernel/identity/permissions.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
-import { accessibleSpaces, addMember, createUser, removeMember } from "../../src/core/users.ts";
+import { accessibleSpaces, addMember, createUser, removeMember, updateUser } from "../../src/core/users.ts";
 import { LOOSE_PAGES, movePages, writePage } from "../../src/context/wiki/store.ts";
 import { testApp } from "../helpers.ts";
 import { inspectRunIdentities } from "./run-identity-cases.ts";
@@ -46,6 +51,31 @@ function expectUser(app: ReturnType<typeof testApp>, id: string, user: string) {
 }
 
 describe("成员发起的运行", () => {
+  it("未认证请求拿不到本人权限，配对也不能借用缺失或停用的账号", () => {
+    const app = memberApp();
+    const tokens = () => one<{ n: number }>(app.db, "select count(*) n from api_tokens")!.n;
+    const before = tokens();
+    for (const missing of [undefined, null, "", "  "]) {
+      expect(() => who({ userId: missing } as unknown as FastifyRequest)).toThrowError(expect.objectContaining({ status: 401 }));
+      expect(() => requireHostAccount(app, missing as string)).toThrowError(expect.objectContaining({ status: 403 }));
+      expect(() => invite(app, { userId: missing as string })).toThrow("配对需要有效的用户账号");
+    }
+    updateUser(app, userId, { disabled: true });
+    expect(() => invite(app, { userId })).toThrow("配对需要有效的用户账号");
+    expect(tokens()).toBe(before);
+  });
+
+  it("接手旧子运行按父运行找发起人，实例主人不能代替成员接手", () => {
+    const app = memberApp();
+    const parent = createRun(app, { kind: "agent", title: "发起整理", userId, spaceId });
+    const child = createRun(app, { kind: "ingest", title: "继续整理", userId, spaceId, parentId: parent.id });
+    run(app.db, "update runs set user_id=null where id=?", child.id);
+    expect(() => takeOverRun(app, { runId: null, userId: "owner" }, child.id)).toThrow("只能接手自己的运行");
+    expect(getRun(app, child.id).status).toBe("queued");
+    takeOverRun(app, { runId: null, userId }, child.id);
+    expect(getRun(app, child.id).output?.takenOverBy).toBe(userId);
+  });
+
   it("新运行必须写明发起人，父运行和输入里的用户不能补这个字段", () => {
     const app = memberApp();
     const parent = createRun(app, { kind: "agent", title: "发起请教", userId, spaceId });

@@ -38,9 +38,9 @@ describe("an ACP agent of another device", () => {
     const device = await node("device", { agents: { profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } });
     const relay = await node("relay", {});
     const laptop = await node("laptop", {});
-    await addPeer(relay.app, invite(device.app, { url: device.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(relay.app, { url: relay.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(device.app, { url: "http://unreachable.invalid" }).code, { via: "relay" });
+    await addPeer(relay.app, invite(device.app, { userId: "owner", url: device.app.baseUrl! }).code);
+    await addPeer(laptop.app, invite(relay.app, { userId: "owner", url: relay.app.baseUrl! }).code);
+    await addPeer(laptop.app, invite(device.app, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
     laptop.app.config.agents.profiles = [{ id: "device-fake", name: "Fake（device）", transport: "acp", command: "omem", args: [], env: { OMEM_HOME: laptop.home }, idleTimeoutMs: 60_000, peer: { id: "device", agent: "fake" } }];
     laptop.app.config.agents.default = "device-fake";
     saveConfig(laptop.app.config, laptop.home);
@@ -65,7 +65,7 @@ describe("an ACP agent of another device", () => {
     const actor = connection === "paired" ? "reader" : serviceAccount(device.app, "Borrower");
     if (connection === "lent") setGrants(device.app, actor, [{ kind: "ai", name: "fake" }]);
     device.app.config.security.operationRules = [{ id: "member-write", revision: 1, enabled: true, scope: { members: [actor] }, match: { kind: "command", executable: "acme" }, action: "deny" }];
-    await addPeer(laptop.app, invite(device.app, { url: device.app.baseUrl, userId: connection === "lent" ? actor : undefined }).code);
+    await addPeer(laptop.app, invite(device.app, { url: device.app.baseUrl, userId: connection === "lent" ? actor : "owner" }).code);
     laptop.app.config.agents.profiles = [{ id: "remote", transport: "acp", command: "omem", args: [], env: { OMEM_HOME: laptop.home }, idleTimeoutMs: 60_000, peer: { id: "device-gate", agent: "fake" } }];
     saveConfig(laptop.app.config, laptop.home);
     const member = createUser(laptop.app, { id: "reader", name: "Reader" });
@@ -81,7 +81,7 @@ describe("an ACP agent of another device", () => {
     const { connectAcp } = await import("../../../src/kernel/peers/peer-acp.ts");
     const device = await node("device2", {});
     const laptop = await node("laptop2", {});
-    await addPeer(laptop.app, invite(device.app, { url: device.app.baseUrl! }).code);
+    await addPeer(laptop.app, invite(device.app, { userId: "owner", url: device.app.baseUrl! }).code);
     await expect(connectAcp(laptop.app, "device2", "nope")).rejects.toThrow(/没有可用的 Agent nope/);
     const res = await fetch(`${device.app.baseUrl}/api/peer/acp?agent=fake`, { headers: { connection: "Upgrade", upgrade: "omem-acp" } }).catch((e: Error) => e);
     expect(res instanceof Error || res.status !== 101).toBe(true);

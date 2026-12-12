@@ -13,7 +13,12 @@ export const q = <T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T>
   return r.data;
 };
 
-export const who = (req: FastifyRequest) => (req as FastifyRequest & { userId?: string }).userId ?? OWNER;
+/** The authentication hook identifies local requests too. Public routes must authenticate separately. */
+export function who(req: FastifyRequest) {
+  const { userId } = req as FastifyRequest & { userId?: string | null };
+  if (typeof userId !== "string" || !userId.trim()) throw new HttpError(401, "请求缺少用户身份");
+  return userId;
+}
 export const authOf = (req: FastifyRequest) => (req as FastifyRequest & { auth?: RequestAuth }).auth ?? null;
 
 export const ownerOnly = (req: { headers: Record<string, unknown> }) => {

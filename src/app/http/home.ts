@@ -31,7 +31,7 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
       dueSoon: items.filter((i) => (i.dueAt || i.remindAt) && new Date(i.dueAt ?? i.remindAt!).getTime() < Date.now() + 3 * 86400_000),
       waiting: items.filter((i) => i.kind === "waiting" || i.status === "waiting"),
       runs: listRuns(app, { limit: 8, visibleTo: runAudience(app, userId) }),
-      study: studyStats(app),
+      study: studyStats(app, { userId }),
       notifications: listNotifications(app, who(req), 8),
       recentSources: all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} order by updated_at desc limit 8`, ...within.params),
     };

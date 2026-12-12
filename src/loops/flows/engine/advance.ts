@@ -476,9 +476,10 @@ async function end(app: App, id: string, note: string, how: FlowEnd, reconcile?:
   try {
     const review = saveReview(app, id, how);
     const f = itemFlow(app, id)!;
-    if (!reconcile && review?.templateSuggestion && getItem(app, id).userId === "owner" && !one(app.db, `select 1 from asks where json_extract(context,'$.inlineStartedAt')=? and json_extract(context,'$.itemId')=?`, f.startedAt, id)) {
-      const draft = inlineTemplate(getItem(app, id).spaceId, f.definition);
-      proposeFlow(app, JSON.stringify(draft), host, { itemId: id, startedAt: f.startedAt });
+    const item = getItem(app, id);
+    if (!reconcile && review?.templateSuggestion && item.userId === "owner" && !one(app.db, `select 1 from asks where json_extract(context,'$.inlineStartedAt')=? and json_extract(context,'$.itemId')=?`, f.startedAt, id)) {
+      const draft = inlineTemplate(item.spaceId, f.definition);
+      proposeFlow(app, JSON.stringify(draft), { ...host, userId: item.userId }, { itemId: id, startedAt: f.startedAt });
     }
   } catch (e) { console.warn(`[omem] 流程回顾没有存下：${(e as Error).message}`); }
   // A 关注 made for this flow ends with it; one the owner keeps goes on.
@@ -503,8 +504,8 @@ export async function stopFlowNow(app: App, id: string, userId: string, reconcil
   await end(app, id, reconcile ? `对账收口：${reconcile.reason}` : "本人停止了流程", "stopped", reconcile);
 }
 
-export function proposeFlow(app: App, raw: string, by: FlowActor, inline?: {itemId: string; startedAt: string}) {
+export function proposeFlow(app: App, raw: string, by: FlowActor & { userId: string }, inline?: {itemId: string; startedAt: string}) {
   const f = parseFlowForSave(app, raw);
-  return createAsk(app, { runId: by.runId ?? null, userId: hasRunner(f) ? "owner" : by.userId ?? "owner", question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s, personLabel(app, true)); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}`; }).join("\n")}`,
+  return createAsk(app, { runId: by.runId ?? null, userId: hasRunner(f) ? "owner" : by.userId, question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s, personLabel(app, true)); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}`; }).join("\n")}`,
     options: [{ label: inline ? "存成模板" : "启用" }, { label: "不用" }], allowText: false, context: { handler: "flow-save", raw, ...(inline ? { itemId: inline.itemId, inlineStartedAt: inline.startedAt } : {}) } });
 }

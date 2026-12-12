@@ -32,9 +32,9 @@ export function assertLedgerReader(app: App, runId: string | null) {
   const { r, d } = runStage(app, runId);
   if (d?.tools?.includes("propose_directions") || Array.isArray(r.input.stageTools) && r.input.stageTools.includes("propose_directions")) throw new HttpError(403, "定方向阶段不能读取记录；提交以后由宿主对账");
 }
-export function proposeDirections(app: App, p: Proposal, by: FlowActor) {
+export function proposeDirections(app: App, p: Proposal, by: FlowActor & { userId: string }) {
   return studyOperation(app, p.item, async () => {
-    assertOwner(app, p.item, by.userId ?? "owner");
+    assertOwner(app, p.item, by.userId);
     if (!by.runId) throw new HttpError(403, "只能由定方向阶段的运行交提案");
     const { r, f, d } = runStage(app, by.runId);
     if (r.kind !== "flow-stage" || !f || f.endedAt || f.itemId !== p.item || f.startedAt !== r.input.flowStartedAt || !d?.tools?.includes("propose_directions")) throw new HttpError(403, "这不是定方向阶段的运行");
@@ -98,9 +98,9 @@ registerAskHandler("study-plan", async (app, ask, ctx) => {
   if (id) checkDirectionChoice(app, f.itemId, direction(app, id), typeof ctx.allowCode === "boolean" ? ctx.allowCode : undefined);
 }, (app, ctx, answer) => studyOperation(app, String(ctx.itemId), answer));
 
-export async function reportTrial(app: App, report: TrialReport, by: FlowActor) {
+export async function reportTrial(app: App, report: TrialReport, by: FlowActor & { userId: string }) {
   const t = trial(app, report.trial);
-  assertOwner(app, t.item_id, by.userId ?? "owner");
+  assertOwner(app, t.item_id, by.userId);
   if (!by.runId || t.run_id !== by.runId) throw new HttpError(403, "只能由这个试验自己的运行交结果");
   const { r, f, d } = runStage(app, by.runId);
   const s = d && f ? getStage(app, f.itemId, d.id) : null;

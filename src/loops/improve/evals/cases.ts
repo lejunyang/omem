@@ -400,10 +400,10 @@ export function getCase(app: App, id: string, userId: string): EvalCase {
   return toCase(r);
 }
 
-export type CaseFilter = { userId?: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
-export function listCases(app: App, f: CaseFilter = {}): EvalCase[] {
+export type CaseFilter = { userId: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
+export function listCases(app: App, f: CaseFilter): EvalCase[] {
   const where = ["user_id = ?", "status != 'deleted'"];
-  const params: (string | number)[] = [f.userId ?? "owner"];
+  const params: (string | number)[] = [f.userId];
   if (f.status && f.status !== "all") {
     where.push("status = ?");
     params.push(f.status);
@@ -417,7 +417,7 @@ export function listCases(app: App, f: CaseFilter = {}): EvalCase[] {
     params.push(f.tag);
   }
   if (f.runId) {
-    const userId = f.userId ?? "owner";
+    const userId = f.userId;
     let id = f.runId;
     try { id = resolveCaseRun(app, id, userId).id; } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
     where.push("(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))");

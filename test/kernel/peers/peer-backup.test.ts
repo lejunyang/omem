@@ -30,7 +30,7 @@ describe("backing up another device by itself", async () => {
   const B = b.app;
   A.config.token = "owner-server";
   importText(A, "personal", { title: "报销制度", text: "差旅报销在出差结束后 30 天内提交。", kind: "doc" });
-  await addPeer(B, invite(A, { url: A.baseUrl! }).code);
+  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
   const dir = join(mkdtempSync(join(tmpdir(), "omem-bk-copy-")), "server-data");
 
   it("is set per device, never into this instance's own data directory", () => {

@@ -75,7 +75,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       const st = evalStatus(app);
       console.log(`题：${st.cases.active} 道在用${st.cases.stale ? `，${st.cases.stale} 道过期` : ""}${st.cases.byAssistant ? `（其中 ${st.cases.byAssistant} 道是助手挑的）` : ""} · 评判：${st.judge ? [st.judge.profile, st.judge.model].filter(Boolean).join(" · ") : "未选"}`);
       if (st.notice) console.log(st.notice);
-      for (const c of listCases(app, { status: o.all ? "all" : "active", tag: o.tag, limit: o.limit ?? 50 }))
+      for (const c of listCases(app, { userId: hostAccount(app).userId, status: o.all ? "all" : "active", tag: o.tag, limit: o.limit ?? 50 }))
         console.log(`\n${c.createdAt.slice(0, 10)} ${c.id} [${c.addedBy === "assistant" ? "助手挑的" : "本人收的"}${c.status !== "active" ? `，${c.status === "stale" ? "过期" : "淘汰"}` : ""}${c.complete ? "" : "，材料不全"}${c.reference || c.rubric.length ? "" : "，没有参考答案"}]${c.tags.length ? ` #${c.tags.join(" #")}` : ""}\n  ${c.title}${c.missing.map((m) => `\n  · ${m}`).join("")}`);
       const runs = listEvals(app, { userId: hostAccount(app).userId, limit: 10 });
       if (runs.length) console.log("\n最近的评测：");

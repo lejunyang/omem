@@ -35,9 +35,9 @@ describe("an outside Agent on another device uses this instance's tools", () => 
     const relay = await node("relay");
     const laptop = await node("laptop");
     // laptop reaches server only through relay: relay just forwards /api/ calls.
-    await addPeer(relay, invite(server, { url: server.baseUrl! }).code);
-    await addPeer(laptop, invite(relay, { url: relay.baseUrl! }).code);
-    await addPeer(laptop, invite(server, { url: "http://unreachable.invalid" }).code, { via: "relay" });
+    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
+    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code);
+    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
     createSpace(server, { id: "proj-b", name: "项目 B" });
 
     const call = (name: string, args?: unknown, scope: Record<string, unknown> = {}, session = "s1") =>
