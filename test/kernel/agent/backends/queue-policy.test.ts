@@ -407,7 +407,7 @@ describe("provider queue policy", () => {
       expect(outOfQuotaUntil(app, queued)).toBeNull();
       expect(downReason(app, queued)).toMatch(/排队/);
       expect(downReason(app, other)).toBeNull();
-      const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: other.id });
+      const listing = await callTool({ userId: "owner", app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: other.id });
       expect(listing.isError, listing.text).toBe(false);
       expect(JSON.parse(listing.text).backends[0].models[0].unavailable).toBeUndefined();
       app.config.agents.routing.automatic = true;
@@ -621,7 +621,7 @@ describe("provider queue policy", () => {
         app.config.agents.routing.automatic = true;
         app.config.agents.routing.candidates = [model, "M-1", "M1", preview.model].map(model => ({ profile: profile.id, model, when: "日常总结" }));
         expect(candidateProfiles(app, undefined, "owner").map(p => p.model)).toEqual([model, "M-1", "M1"]);
-        const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: profile.id });
+        const listing = await callTool({ userId: "owner", app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: profile.id });
         expect(listing.isError, listing.text).toBe(false);
         const rows = JSON.parse(listing.text).backends[0].models;
         expect(rows.find((p: { model: string }) => p.model === model).unavailable).toBeUndefined();

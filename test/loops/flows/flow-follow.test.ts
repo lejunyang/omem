@@ -315,7 +315,7 @@ describe("流程上下文跟进", () => {
     await finishFollow(t.app, r); await finishFollow(t.app, r);
     expect(listAsks(t.app, { runId: r.id })).toHaveLength(0);
     expect(all(t.app.db, "select id from notifications")).toHaveLength(before);
-    const read = await callTool({ app: t.app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, "read_item", { item_id: t.item.id });
+    const read = await callTool({ userId: "owner", app: t.app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, "read_item", { item_id: t.item.id });
     expect(JSON.parse(read.text).flow.changes[0]).toMatchObject({ type: "info", status: "noted", refs: [ref] });
     expect(flowView(t.app, t.item.id).follow[0]).toMatchObject({ line: 2, pending: 0 });
     expect(one<{ outcome: string }>(t.app.db, "select outcome from flow_signals where type='context.batch'")!.outcome).toBe("记了 1 条变化，问了本人 0 条");

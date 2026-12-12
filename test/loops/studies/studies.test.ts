@@ -355,7 +355,7 @@ it("HTTP 交试验、发现和阶段的正文保存为可追溯的运行产物",
 it("本机工具错误明确指出事项参数、试验 id、飞书 token 和无流程时的正确做法", async () => {
   const app = fixture();
   const item = upsertItem(app, undefined, { spaceId: "personal", title: "普通待办", kind: "todo" }, "user");
-  const local: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
+  const local: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
   const trialId = "st0mwxabcde123456abcd";
   expect(await callTool(local, "read_item", { item: item.id })).toMatchObject({ isError: true, text: expect.stringContaining("item_id") });
   expect(await callTool(local, "read_item", { item_id: item.id })).toMatchObject({ isError: false });

@@ -40,11 +40,11 @@ export function registerMetricTools() {
     handler: async (ctx, a) => {
       const { defineMetric, getMetric, metricLessons } = await import("../../../context/metrics/metrics.ts");
       if (a.item) {
-        const item = requireItem(ctx.app, a.item, ctx.userId ?? OWNER, "write");
+        const item = requireItem(ctx.app, a.item, ctx.userId, "write");
         inScope(ctx, item.spaceId, "指标关联的事项");
       }
       if (a.context) {
-        if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的指标能关联关注");
+        if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的指标能关联关注");
         (await import("../listen.ts")).requireContext(ctx.app, a.context);
       }
       // The owner's own turn (or their tools, the web) defines it; anything else proposes it.
@@ -62,7 +62,7 @@ export function registerMetricTools() {
         providerId: a.providerId, providerQuery: a.providerQuery,
         itemId: a.item, contextId: a.context, spaceId: writeSpace(ctx, a.space ?? prev?.spaceId),
         schedule: a.schedule, baseline: a.baseline, threshold: a.threshold, direction: a.direction, view: a.view, status: a.status,
-      }, { by, runId: ctx.runId, userId: ctx.userId ?? OWNER });
+      }, { by, runId: ctx.runId, userId: ctx.userId });
       const taking = `采集：${m.schedule}${m.schedule === "none" ? "" : "，后台到时间按查法取数"}。现在就有数的用 metric_record 记下。`;
       if (m.status !== "proposed") return `已${a.id ? "更新" : "保存"}指标「${m.name}」（${m.id}）：${m.status === "active" ? "在看" : m.status === "paused" ? "暂停" : "本人不要了，不再取数"}。${m.status === "dropped" ? "" : taking}`;
       const lessons = metricLessons(ctx.app, { spaces: ctx.spaces });

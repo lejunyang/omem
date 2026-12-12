@@ -3,7 +3,6 @@ import { prunePairLooks, pairLooks, type PairLookInput } from "./pair-looks.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
-import { OWNER } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { requireReadable } from "../../../kernel/identity/visibility.ts";
 import { readPage } from "../../../context/wiki/store.ts";
@@ -61,9 +60,9 @@ export function closePairRecord(app: App, rec: PairRecord) {
   for (const [id, r] of records.get(app) ?? []) if (r === rec) records.get(app)!.delete(id);
 }
 export function bindPairReader(app: App, rec: PairRecord, runId: string) { records.get(app)!.set(runId, rec); }
-export function pairToolRecord(ctx: { app: App; runId: string | null; userId?: string; role?: string }, role?: "pair-scout" | "pair-checker" | "pair-watcher") {
+export function pairToolRecord(ctx: { app: App; runId: string | null; userId: string; role?: string }, role?: "pair-scout" | "pair-checker" | "pair-watcher") {
   const rec = ctx.runId && records.get(ctx.app)?.get(ctx.runId);
-  if (!(role ? ctx.role === role : ctx.role === "pair-scout" || ctx.role === "pair-checker" || ctx.role === "pair-watcher") || !rec || rec.closed || rec.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, `只有本轮 ${PAIR_LABELS.name} 可以交结果或读进展`);
+  if (!(role ? ctx.role === role : ctx.role === "pair-scout" || ctx.role === "pair-checker" || ctx.role === "pair-watcher") || !rec || rec.closed || rec.userId !== ctx.userId) throw new HttpError(403, `只有本轮 ${PAIR_LABELS.name} 可以交结果或读进展`);
   return rec;
 }
 export const pairNotes = (app: App, runId: string) => all<PairNote>(app.db, "select * from pair_notes where run_id=? order by at limit 64", runId);

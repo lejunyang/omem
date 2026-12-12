@@ -4,7 +4,6 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { findSpace, createSpace, listSpaces, setSpaceParent, updateSpace } from "../../../core/spaces.ts";
 import { HttpError, slugify } from "../../../core/util.ts";
 import { syncDirectorySpace, repoFiles } from "../../../context/sources/import.ts";
-import { OWNER } from "../../../core/users.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
 import { space } from "../../../kernel/tools/scope.ts";
@@ -19,7 +18,7 @@ async function relinkSpace(ctx: ToolContext, id: string, root: string) {
   const { relinkRepoSpace } = await import("../branch/repo-relink.ts");
   const r = await relinkRepoSpace(ctx.app, id, root);
   if (!r.done) throw new HttpError(409, `空间 ${id} 还有没应用的交办（${r.pending.map((p) => p.run).join("、")}），它们的工作区在原来的仓库里；先应用，或本人同意后用 clean_code_runs 丢弃再改`);
-  const report = await syncDirectorySpace(ctx.app, id, undefined, ctx.userId ?? OWNER);
+  const report = await syncDirectorySpace(ctx.app, id, undefined, ctx.userId);
   return `空间 ${id}（${s.name}）改为关联 ${r.root}（原来是 ${r.old}）。重新导入：新增 ${report.created}，更新 ${report.updated}。${r.pool ? `omem 自建的 ${r.pool} 个工作区属于原来的仓库，已删掉，下次交办在新目录的仓库上重建。` : ""}交办在 repo_spaces 里写 "${id}"。`;
 }
 
@@ -93,7 +92,7 @@ export function registerRepositoryTools() {
       try {
         const { syncSubmodules } = await import("../../../kernel/agent/jobs.ts");
         const sub = await syncSubmodules(ctx.app, s.id);
-        const report = await syncDirectorySpace(ctx.app, s.id, undefined, ctx.userId ?? OWNER);
+        const report = await syncDirectorySpace(ctx.app, s.id, undefined, ctx.userId);
         const subText = !sub
           ? ""
           : `\n子模块：共 ${sub.total} 个，已检出并索引 ${sub.ready} 个${sub.failed.length ? `；拉取失败 ${sub.failed.length} 个（${sub.failed.map((f) => `${f.path}：${f.error}`).join("；").slice(0, 600)}）` : ""}${!sub.managed && sub.ready < sub.total ? "；本地仓库由本人管理，未检出的子模块需要本人在仓库里 git submodule update --init --recursive 后再同步" : ""}`;

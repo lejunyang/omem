@@ -38,7 +38,7 @@ describe("a space has one home: writes into its mirror go there", async () => {
   await syncAll(B);
   const mirror = sub.localSpace;
   const localDoc = one<{ local_id: string }>(B.db, "select local_id from peer_aliases where peer = 'server' and entity = 'source' and remote_id = ?", doc.id)!.local_id;
-  const ctx = (): ToolContext => ({ app: B, spaceId: mirror, spaces: null, tools: null, actor: "agent", profile: "test", approved: true, runId: null }) as ToolContext;
+  const ctx = (): ToolContext => ({ userId: "owner", app: B, spaceId: mirror, spaces: null, tools: null, actor: "agent", profile: "test", approved: true, runId: null }) as ToolContext;
   const memoriesOn = (app: typeof A, space: string) => all<{ content: string; source_refs: string }>(app.db, "select content, source_refs from memories where space_id = ? and status = 'active' order by created_at", space);
 
   it("writes a memory on the home, with the home's ids, and it comes back with the sync", async () => {

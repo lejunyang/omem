@@ -57,7 +57,7 @@ describe("main official set_lark_backfill entry", () => {
     expect(backfillStatus(app, selected).pending).toBe(true);
     const others = () => all(app.db, "select chat_id,backfill_to_ms,backfill_ingest,oldest_ms from lark_cursors where chat_id != ? order by chat_id", selected);
     const beforeOthers = others();
-    const result = await callTool({ app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }, "set_lark_backfill", { chat_ids: [selected], days: 0, files: true, ingest: true });
+    const result = await callTool({ userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }, "set_lark_backfill", { chat_ids: [selected], days: 0, files: true, ingest: true });
     expect(result.isError).toBe(false);
     expect(result.text).toContain("完成后整理");
     expect(result.text).toContain("开始补拉 1");

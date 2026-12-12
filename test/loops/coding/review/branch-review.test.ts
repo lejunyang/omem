@@ -72,7 +72,7 @@ describe("branches of a repository space", () => {
   });
 
   it("gives agents a branch parameter on search and find_symbol, scoped by the repository", async () => {
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop-api", spaces: ["shop-api"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop-api", spaces: ["shop-api"], tools: null, actor: "agent" };
     const found = await callTool(ctx, "search", { query: "refundAmount", space: "shop-api", branch: "feature/refund" });
     expect(found.isError).toBeFalsy();
     expect(found.text).toContain("分支 feature/refund");
@@ -210,7 +210,7 @@ describe("reviewing an existing branch", () => {
       expect((await search(app, "legacyRefundRule", { spaces: ["shop-api", ...done.indexedSpaces] })).filter((h) => h.uri === "legacy.ts")).toEqual([]);
 
       await expect(applyCodeRun(app, r.id)).rejects.toThrow(/分支评审/);
-      const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop-api", spaces: null, tools: null, actor: "agent" };
+      const ctx: ToolContext = { userId: "owner", app, runId: ask.id, spaceId: "shop-api", spaces: null, tools: null, actor: "agent" };
       // The review itself has no coder: words for a round in progress are refused (fixing it is a new
       // delegation on the branch, continue_code_run with fix / task, tested below).
       const cont = await callTool(ctx, "continue_code_run", { run_id: r.id, when: "now", task: "按意见改" });
@@ -282,7 +282,7 @@ describe("reviewing an existing branch", () => {
       expect(itemEvents(app, item.id).some((e) => e.kind === "decision" && e.text.includes("运营已确认"))).toBe(true);
       expect(await materialsBrief(app, item.id, "owner")).toContain("命名沿用源仓库");
 
-      const ctx: ToolContext = { app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent" };
+      const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent" };
       const res = await callTool(ctx, "continue_code_run", { run_id: r.id, fix: [major.id], later: [minor.id], task: "另外：部分退款要记操作日志" });
       expect(res.isError).toBeFalsy();
       const fixRun = getRun(app, /运行 (r\w+)/.exec(res.text)![1]);
@@ -372,7 +372,7 @@ describe("reviewing an existing branch", () => {
       expect(note.body).toMatch(/\*\*问题\*\*：/);
       expect(note.body).not.toMatch(/files? changed|检查通过/);
       // An agent cannot start a fix on it, and neither can an old card; the owner's own hand on the page can.
-      const ctx: ToolContext = { app, runId: null, spaceId: "shop-api", spaces: ["shop-api"], tools: null, actor: "agent" };
+      const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop-api", spaces: ["shop-api"], tools: null, actor: "agent" };
       const res = await callTool(ctx, "continue_code_run", { run_id: r.id, task: "顺手改掉" });
       expect(res.isError).toBe(true);
       expect(res.text).toContain("别人分支");
@@ -583,7 +583,7 @@ describe("reviewing an existing branch", () => {
       const findings = reviewsOf(app, [first.id]).flatMap((r) => r.findings);
       const shipped = findings.find((f) => f.title === "已发货行不能退")!;
       // The assistant posted it on the platform the change is reviewed on and says which comment it is.
-      const ctx: ToolContext = { app, runId: null, spaceId: "shop-api", spaces: ["shop-api"], tools: null, actor: "agent" };
+      const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop-api", spaces: ["shop-api"], tools: null, actor: "agent" };
       const linked = await callTool(ctx, "revise_finding", { run_id: first.id, finding_id: shipped.id, comment: { url: "https://code.example.com/shop/merge_requests/7#note_11", ref: "note_11" } });
       expect(linked.isError).toBeFalsy();
       // A comment only: the description stays as the check wrote it.
@@ -652,7 +652,7 @@ describe("a branch review an outside Agent on another device does itself", () =>
       rereviewAllEvery: 2,
       checks: {},
     };
-    const peerCtx = (caller: string): ToolContext => ({ app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "评审" } });
+    const peerCtx = (caller: string): ToolContext => ({ userId: "owner", app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "评审" } });
     const ctx = peerCtx("laptop");
     expect((await callTool(ctx, "review_branch", { repo_spaces: ["shop-api"], branch: "feature/refund", fetch: false, review_execution: { profile: "x", reason: "y" } })).text).toMatch(/它自己做/);
     const started = await callTool(ctx, "review_branch", { repo_spaces: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false });

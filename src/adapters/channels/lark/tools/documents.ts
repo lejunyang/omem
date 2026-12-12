@@ -38,17 +38,17 @@ export function commandFeature(command: string[], write = false) {
 
 /** A member who turned this feature off in omem (auth/connections.ts featuresOff): not used, though Feishu still grants it. */
 export function featureGate(ctx: ToolContext, feature: string | null | undefined) {
-  const user = ctx.larkUserId ?? ctx.userId ?? OWNER;
+  const user = ctx.larkUserId ?? ctx.userId;
   if (!feature || user === OWNER || !featuresOff(ctx.app, user, "lark").includes(feature)) return;
   const label = featuresOf("lark").find((f) => f.id === feature)?.label ?? feature;
   throw new HttpError(403, `${userName(ctx.app, user)}在 omem 的账号页关掉了「${label}」：要用就在账号页重新打开（飞书那边的授权还在）`);
 }
 
 export function ownerOnly(ctx: ToolContext, feature?: string | null) {
-  const user = ctx.larkUserId ?? ctx.userId ?? OWNER;
+  const user = ctx.larkUserId ?? ctx.userId;
   if (user !== OWNER) {
     requirePerm(ctx.app, user, "connector.use");
-    const delegated = user !== (ctx.userId ?? OWNER);
+    const delegated = user !== ctx.userId;
     if (!canActOnLark(ctx.app, user)) throw new HttpError(403, needConnection(ctx.app, user, delegated ? null : ctx.runId, {
       features: feature ? [feature] : [], reason: delegated ? "没有可用的飞书个人登录（尚未连接或需要重新授权）" : "还没有连接飞书（或连接要重新授权）",
     }) + (delegated ? " 本次先跳过这位成员。" : ""));
@@ -63,8 +63,8 @@ function holdLarkWrite(ctx: ToolContext, name: string, args: Record<string, unkn
 }
 
 export async function ownerDocGate(ctx: ToolContext, name: string, args: Record<string, unknown>, what: string, personal: boolean, docEditScope?: DocEditScope, scopeNote?: string, wikiWrite?: { operation: WikiWriteOperation; targets: WikiWriteTarget[] }) {
-  const user = ctx.larkUserId ?? ctx.userId ?? OWNER;
-  const delegated = user !== (ctx.userId ?? OWNER);
+  const user = ctx.larkUserId ?? ctx.userId;
+  const delegated = user !== ctx.userId;
   if (personal || (delegated ? ctx.larkApproved : ctx.actor === "user" || ctx.approved)) return null;
   const docDecision = docEditScope ? await docEditDecision(ctx.app, user, docEditScope, name) : null;
   const treeDecision = wikiWrite ? await wikiWriteDecision(ctx.app, user, wikiWrite.operation, wikiWrite.targets) : null;
@@ -95,8 +95,8 @@ export function registerLarkDocumentTools() {
       const w = await import("../docs/lark-doc-write.ts");
       const place = await w.docPlace(ctx.app, a.under);
       if (!place.node || place.node.nodeType !== "origin") throw new HttpError(400, "under 必须是实际的知识库节点，不能是云空间文档或快捷方式");
-      const user = ctx.larkUserId ?? ctx.userId ?? OWNER;
-      if (user === (ctx.userId ?? OWNER) ? ctx.approved : ctx.larkApproved) return `已批准 ${place.label} 及所有子页面的指定操作；后续在范围内的写入可复用。`;
+      const user = ctx.larkUserId ?? ctx.userId;
+      if (user === ctx.userId ? ctx.approved : ctx.larkApproved) return `已批准 ${place.label} 及所有子页面的指定操作；后续在范围内的写入可复用。`;
       const scope: WikiWriteScope = { root: { spaceId: place.node.spaceId, nodeToken: place.node.nodeToken }, operations: [...new Set(a.operations)].sort() };
       // Compared here rather than as JSON text in SQL: databases differ in how they print a JSON object.
       const sameScope = (s?: WikiWriteScope) => !!s && s.root?.spaceId === scope.root.spaceId && s.root?.nodeToken === scope.root.nodeToken && JSON.stringify([...(s.operations ?? [])].sort()) === JSON.stringify(scope.operations);
@@ -292,7 +292,7 @@ function requesterOf(ctx: ToolContext): { openId: string; name: string } | null 
  * editor of this doc, and the call goes again. Without a grant yet: the link, for the agent to send them.
  */
 async function botForRequester<T>(ctx: ToolContext, doc: string, fn: () => Promise<T>): Promise<T> {
-  if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "成员只能使用自己的飞书连接读写文档");
+  if (ctx.userId !== OWNER) throw new HttpError(403, "成员只能使用自己的飞书连接读写文档");
   try {
     return await fn();
   } catch (e) {
@@ -313,7 +313,7 @@ async function botForRequester<T>(ctx: ToolContext, doc: string, fn: () => Promi
 
 /** The owner cannot open or edit the doc: say what to do instead of only the lark-cli error. */
 function ownerDenied(ctx: ToolContext, e: unknown): never {
-  if ((ctx.larkUserId ?? ctx.userId ?? OWNER) !== OWNER) throw e;
+  if ((ctx.larkUserId ?? ctx.userId) !== OWNER) throw e;
   const app = ctx.app;
   const msg = (e as Error).message;
   const bot = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value || "omem 的机器人";

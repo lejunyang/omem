@@ -33,7 +33,7 @@ export async function withConsultation<T>(app: App, userId: string, spaces: () =
   }
 }
 
-export function withConsultationTool<T>(ctx: { app: App; userId?: string | null; runId: string | null }, work: () => T): T {
+export function withConsultationTool<T>(ctx: { app: App; userId: string; runId: string | null }, work: () => T): T {
   const grant = ctx.runId && running.get(ctx.runId);
   if (grant && grant.app === ctx.app && grant.userId === ctx.userId) return current.run(grant, work);
   return current.getStore() ? current.exit(work) : work();

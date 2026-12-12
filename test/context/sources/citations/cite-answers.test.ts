@@ -23,7 +23,7 @@ afterAll(() => app.db.close());
 
 const env = (date?: string) => ({ ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) });
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: env() });
-const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
 const tool = async (name: string, args: Record<string, unknown>) => (await callTool(ctx, name, args)).text;
 const anchor = (holder: string): Anchor => holderAnchors(app, holder)[0];
 const unanchor = (holder: string) => run(app.db, "delete from cite_anchors where holder = ?", holder);

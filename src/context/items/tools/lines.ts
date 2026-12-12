@@ -33,7 +33,7 @@ export function registerWorkLineTools() {
       muted: z.boolean().optional().describe("只能给自己设：true 不再收这条线的变化"),
     }),
     handler: async (ctx, a) => {
-      const actor = ctx.userId ?? OWNER;
+      const actor = ctx.userId;
       const people = await import("../members/people.ts");
       const { seesLine, viewerOf } = await import("../members/member-work.ts");
       const line = findItem(ctx.app, a.line);
@@ -70,7 +70,7 @@ export function registerWorkLineTools() {
     name: "propose_lines", description: "每晚整理近况时，把本人这几周在推动、还没结束的几条线交给宿主：名字、目标、为什么算本人在推动（why）、相关事项、群和文档。和已有工作线对得上的（同名，或列了它下面的事项）宿主直接补材料、把没挂的事项挂上去；新的、里面有本人还开着的事项的，宿主直接归成一条助手自己跟着的线，不问本人（工作页上能改名、解散）。已经结束的事、别人负责的事不交。只给 work-state 角色交结果。",
     write: true, schema: proposeSchema,
     handler: async (ctx, a) => {
-      if (ctx.role !== "work-state" || !ctx.runId || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有每晚的近况整理能归工作线");
+      if (ctx.role !== "work-state" || !ctx.runId || ctx.userId !== OWNER) throw new HttpError(403, "只有每晚的近况整理能归工作线");
       return (await import("../work/lines.ts")).proposeLines(ctx.app, ctx.runId, a);
     },
   });

@@ -126,7 +126,7 @@ describe("citations", () => {
   it("annotate_source takes a quote and the exclude kind; read_source shows the status", async () => {
     const app = testApp();
     const id = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "y.md", title: "Y", text: "第一行\n测试账号 a/b\n第三行" }).id;
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
     const r = await callTool(ctx, "annotate_source", { source: id, kind: "exclude", quote: "测试账号 a/b", note: "测试数据，不要检索" });
     expect(r.text).toMatch(/L2/);
     const read = await callTool(ctx, "read_source", { source: id });

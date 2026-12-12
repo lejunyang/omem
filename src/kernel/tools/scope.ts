@@ -3,7 +3,7 @@ import { can } from "../identity/permissions.ts";
 import type { Capability } from "../identity/capabilities.ts";
 import { one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { OWNER, canWrite } from "../../core/users.ts";
+import { canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { overlayRepo } from "../../loops/coding/branch/worktree-index.ts";
 import type { ToolContext } from "./context.ts";
@@ -25,7 +25,7 @@ export function canRead(ctx: ToolContext, id: string) {
 
 /** Reject objects that live outside the spaces this caller may write. */
 export function inScope(ctx: ToolContext, spaceId: string, what: string, permission: Capability | "wiki.write" | "memory.write" = "memory.write") {
-  if (!can(ctx.app, ctx.userId ?? OWNER, permission, spaceId)) throw new HttpError(403, `无权修改空间 ${spaceId}`);
+  if (!can(ctx.app, ctx.userId, permission, spaceId)) throw new HttpError(403, `无权修改空间 ${spaceId}`);
   const w = ctx.writable ?? ctx.spaces;
   if (w && !w.includes(spaceId))
     throw new HttpError(403, ctx.spaces && ctx.spaces.includes(spaceId) ? `空间 ${spaceId} 这次只能读，不能修改其中的${what}；写进当前空间 ${ctx.spaceId}` : `本次任务不能修改空间 ${spaceId} 中的${what}`);
@@ -47,7 +47,7 @@ export function codeSpace(ctx: ToolContext, requested: string) {
   const id = space(ctx, requested);
   const s = findSpace(ctx.app, id)!;
   const w = ctx.writable ?? ctx.spaces;
-  if (s.kind === "repo" && s.parentId && w && !w.includes(id) && w.includes(s.parentId) && canWrite(ctx.app, ctx.userId ?? OWNER, id)) {
+  if (s.kind === "repo" && s.parentId && w && !w.includes(id) && w.includes(s.parentId) && canWrite(ctx.app, ctx.userId, id)) {
     inScope(ctx, s.parentId, "内容");
     return id;
   }

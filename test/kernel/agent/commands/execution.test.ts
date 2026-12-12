@@ -65,7 +65,7 @@ describe("temporary AI choices", () => {
     const app = fixture();
     const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
     const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "任务", input: { conversationId: t.id } });
-    const ctx = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     expect((await callTool(ctx, "run_agent", { name: "specialist", task: "分析", execution: choice })).isError).toBe(false);
     expect(listRuns(app, { parentId: r.id })[0].input.execution).toEqual(choice);
     expect((await callTool(ctx, "run_agent", { name: "specialist", task: "分析", own_topic: true, execution: choice })).isError).toBe(false);
@@ -77,7 +77,7 @@ describe("temporary AI choices", () => {
 
   it("gives generate_wiki a model and switches the AI of queued, running and failed runs with their children", async () => {
     const app = fixture(); app.baseUrl = "http://127.0.0.1:1";
-    const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     expect((await callTool(ctx, "generate_wiki", { space: "personal", execution: choice })).isError).toBe(false);
     const plan = listRuns(app, { kind: "wiki-plan" })[0];
     expect(plan.input.ai).toEqual(choice);
@@ -123,7 +123,7 @@ describe("temporary AI choices", () => {
     const start = (id: string, ai: NonNullable<typeof original.ai>) =>
       app.db.prepare("update runs set status = 'running', ai = ? where id = ?").run(JSON.stringify(ai), id);
     const switchAI = (id: string, execution = requested) => callTool(
-      { app, runId: id, spaceId: "personal", spaces: null, tools: null, actor: "agent" },
+      { userId: "owner", app, runId: id, spaceId: "personal", spaces: null, tools: null, actor: "agent" },
       "switch_run_ai", { run_id: id, execution },
     );
     start(original.id, { profile: "first", model: "m1" });
@@ -165,7 +165,7 @@ describe("temporary AI choices", () => {
     try {
       const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
       const parent = createRun(app, { userId: "owner", kind: "ask", title: "临时任务", spaceId: "personal", input: { conversationId: t.id } });
-      const result = await callTool({ app, runId: parent.id, spaceId: "personal", spaces: ["personal"], tools: new Set(["run_agent", "search"]), actor: "agent", larkChats: ["chat-a"] }, "run_agent", { name: "assistant", task: "核对", execution: choice });
+      const result = await callTool({ userId: "owner", app, runId: parent.id, spaceId: "personal", spaces: ["personal"], tools: new Set(["run_agent", "search"]), actor: "agent", larkChats: ["chat-a"] }, "run_agent", { name: "assistant", task: "核对", execution: choice });
       expect(result.isError).toBe(false);
       const child = listRuns(app, { parentId: parent.id })[0];
       const scope = child.input.assistantScope as { spaces: string[]; denyTools: string[]; lark: { chats: string[] } };
@@ -246,7 +246,7 @@ describe("temporary AI choices", () => {
         expect(cachedProbe(app, "second")?.models).toContain("m3");
       } finally { setCatalogRetryForTests(waits); }
       saveProbe(app, "second", { at: new Date().toISOString(), agent: "second", models: ["m1", "m2", "m3"], efforts: ["xhigh"] });
-      const result = await callTool({ app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, "ask_agent", { name: "specialist", question: "检查", execution: choice });
+      const result = await callTool({ userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, "ask_agent", { name: "specialist", question: "检查", execution: choice });
       expect(result.isError).toBe(false); expect(result.text).toContain("queued-ok m3");
       expect(listRuns(app, { kind: "agent" }).some((r) => (r.input.execution as Execution)?.model === "m3")).toBe(true);
     } finally { await server.close(); }

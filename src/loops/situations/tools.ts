@@ -31,7 +31,7 @@ export const proposeSituationArgs = z.object({ name, note, recognize, item_id: z
   gist: z.string().trim().min(2).max(40).describe("十来个字概括这几步是在干什么（“按日志查清入口为什么没下发”），给本人看的大白话，不带 id 和内部代号") });
 
 function ownerConversation(ctx: ToolContext, ownerTurn: boolean) {
-  if (!ctx.runId || !ownerTurn || ctx.spec || (ctx.role && ctx.role !== "assistant") || ctx.peer || runUser(ctx.app, ctx.runId) !== OWNER || (ctx.userId ?? OWNER) !== OWNER)
+  if (!ctx.runId || !ownerTurn || ctx.spec || (ctx.role && ctx.role !== "assistant") || ctx.peer || runUser(ctx.app, ctx.runId) !== OWNER || ctx.userId !== OWNER)
     throw new HttpError(403, "只能由主助手在本人自己的对话里设置持续跟进的规则或开始一次跟进");
   const r = getRun(ctx.app, ctx.runId);
   const t = typeof r.input.conversationId === "string" && findThread(ctx.app, r.input.conversationId);
@@ -77,7 +77,7 @@ export async function startFromChat(ctx: ToolContext, a: z.infer<typeof startSit
 }
 
 export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateSituationArgs>, write: (space?: string | null) => string) {
-  const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+  const i = situationOfRun(ctx.app, ctx.runId, ctx.userId);
   if (!ctx.runId || !i || i.userId !== OWNER) throw new HttpError(403, "只能更新本次运行所在的这一次跟进");
   const watched = a.watch && cleanWatch(a.watch);
   const update = a.mode !== undefined || a.current !== undefined || a.extend_minutes !== undefined || a.summary !== undefined || a.title !== undefined || watched !== undefined;
@@ -106,14 +106,14 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
 }
 
 export async function escalateFromTurn(ctx: ToolContext, a: z.infer<typeof escalateSituationArgs>, write: (space?: string | null) => string) {
-  const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+  const i = situationOfRun(ctx.app, ctx.runId, ctx.userId);
   if (!ctx.runId || !i) throw new HttpError(403, "只给持续跟进的处理运行升级");
   write(i.spaceId);
   return (await import("./escalations.ts")).escalateSituation(ctx.app, i, a.escalation, a.note, ctx.runId);
 }
 
 export function proposeFromSettle(ctx: ToolContext, a: z.infer<typeof proposeSituationArgs>, write: (space?: string | null) => string) {
-  if (!ctx.runId || (ctx.userId ?? OWNER) !== OWNER || runUser(ctx.app, ctx.runId) !== OWNER) throw new HttpError(403, "只能从本人的事项收尾提议持续跟进的规则");
+  if (!ctx.runId || ctx.userId !== OWNER || runUser(ctx.app, ctx.runId) !== OWNER) throw new HttpError(403, "只能从本人的事项收尾提议持续跟进的规则");
   const r = getRun(ctx.app, ctx.runId);
   if (r.kind !== "item-settle" || r.input.situationTeaching !== a.item_id) throw new HttpError(403, "只能从本轮正在收尾的事项提议");
   const item = one<{ space_id: string }>(ctx.app.db, "select space_id from items where id=? and user_id=?", a.item_id, OWNER);

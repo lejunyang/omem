@@ -41,7 +41,7 @@ describe("coding seen from the requirement tree", () => {
     const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造", userId: OWNER }, "user");
     addLocalMaterials(app, item.id, [{ kind: "req", ref: page }], OWNER, "user");
 
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", item_id: item.id });
     expect(started.isError).toBeFalsy();
     const id = started.text.match(/运行 (r\w+)/)![1];
@@ -203,7 +203,7 @@ describe("a delegation in another repository than the item's code", () => {
       { by: "user", label: "本人" }, { canWrite: () => {}, canRead: () => {}, defaultSpace: "shop" });
     const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "订单详情改造", userId: OWNER }, "user");
     addLocalMaterials(app, item.id, [{ kind: "req", ref: tree.keys.page }], OWNER, "user");
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const { workItem, materialsBrief, itemsOfRun } = await import("../../../src/context/items/work/materials.ts");
     const { listCodeWorks } = await import("../../../src/loops/coding/tasks/code-works.ts");
 

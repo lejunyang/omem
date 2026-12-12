@@ -128,7 +128,7 @@ it("显式 recall 调用 memory 路线并保留目录和档案裁剪", async () 
   const lookup = vi.fn<Retriever["search"]>(async () => [other, privateId, keep].map(id => ({ type: "memory", id })));
   api.retriever({ id: "lookup", label: "记忆", search: lookup });
   app.config.search.retrievers = [route];
-  const result = await callTool({ app, spaceId: "personal", spaces: ["personal"], runId: null, actor: "agent", tools: new Set(["recall"]) },
+  const result = await callTool({ userId: "owner", app, spaceId: "personal", spaces: ["personal"], runId: null, actor: "agent", tools: new Set(["recall"]) },
     "recall", { query: "unrelated", folder: "资料", agent: "example" });
   expect(result.text).toContain(keep);
   expect(result.text).not.toContain(other);

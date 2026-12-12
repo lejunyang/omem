@@ -257,7 +257,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         const { acpPermission, withKnownCall } = await import("./acp-permission.ts");
         request = { ...request, toolCall: withKnownCall(request.toolCall, callShapes.get(request.toolCall.toolCallId)) };
         const { optionId, message } = await acpPermission(request, {
-          app: opts.app, token: opts.mcp?.token, runId: opts.runId, backend: profile.id, cwd: opts.cwd,
+          app: opts.app, token: opts.mcp?.token, runId: opts.runId, accountUserId: accountOf(profile)?.userId, backend: profile.id, cwd: opts.cwd,
           guardedDir: guardedToken ? env.OMEM_COMMAND_GATE : undefined,
           writable: opts.acpWritable ?? !!opts.allowWrites, scratch,
         });

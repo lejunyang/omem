@@ -201,7 +201,7 @@ describe("front desk during a live ask", async () => {
       work.unlock();
       expect((await waitForRun(app, work.id)).status).toBe("cancelled");
       for (const r of [child, next]) expect(getRun(app, r.id).status).toBe("queued");
-      const denied = await callTool({ app, runId: done.id, spaceId: "personal", spaces: null, tools: new Set(["pass_to_turn"]), actor: "agent" }, "pass_to_turn", {});
+      const denied = await callTool({ userId: "owner", app, runId: done.id, spaceId: "personal", spaces: null, tools: new Set(["pass_to_turn"]), actor: "agent" }, "pass_to_turn", {});
       expect(denied.isError).toBe(true);
     } finally { work.unlock(); cancelRun(app, child.id); cancelRun(app, next.id); }
   });

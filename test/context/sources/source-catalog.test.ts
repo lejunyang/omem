@@ -157,7 +157,7 @@ describe("the catalog of a space", () => {
     const app = testApp();
     createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
     for (const i of [1, 2]) upsertSource(app, { spaceId: "proj", kind: "chat", uri: `lark:oc_x@2026-0${i}`, title: `值班群（2026-0${i} 历史）`, text: "值班", meta: { chatId: "oc_x", chatKind: "group", month: `2026-0${i}` } });
-    const ctx: ToolContext = { app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
     const top = await callTool(ctx, "list_sources", {});
     expect(top.text).toContain("chat:group「群聊」2 份");
     const deep = await callTool(ctx, "list_sources", { under: "chat:group", depth: 2 });

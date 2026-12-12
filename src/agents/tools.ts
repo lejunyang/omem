@@ -65,7 +65,7 @@ export function saveSourceFor(ctx: ToolContext, input: { space?: string; kind?: 
   if (!input.text.trim()) throw new HttpError(400, `${input.title || input.uri} 没有正文`);
   const spaceId = writeSpace(ctx, input.space, "sources.edit");
   if (input.meta && ("original" in input.meta || "media" in input.meta)) throw new HttpError(400, "存储文件归属由宿主在保存文件时登记");
-  const r = upsertSource(ctx.app, { spaceId, kind: input.kind ?? "doc", uri: input.uri, title: input.title.trim().slice(0, 300) || input.uri, text: input.text, meta: { ...(input.meta ?? {}), originKey: input.uri, capturedBy: ctx.userId ?? OWNER } });
+  const r = upsertSource(ctx.app, { spaceId, kind: input.kind ?? "doc", uri: input.uri, title: input.title.trim().slice(0, 300) || input.uri, text: input.text, meta: { ...(input.meta ?? {}), originKey: input.uri, capturedBy: ctx.userId } });
   return { id: r.id, created: r.status === "created", changed: r.status !== "unchanged", space: spaceId };
 }
 
@@ -74,7 +74,7 @@ export function saveSourceFor(ctx: ToolContext, input: { space?: string; kind?: 
  * call may write, and read once right away in the background.
  */
 export function watchesFor(ctx: ToolContext) {
-  const userId = ctx.userId ?? OWNER;
+  const userId = ctx.userId;
   return {
     add: (input: { provider: string; kind: string; target: string; title?: string; space?: string }) => {
       const w = addWatch(ctx.app, userId, { ...input, spaceId: writeSpace(ctx, input.space) });
@@ -160,6 +160,7 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  * evaluation set later has what it needs. `omem_call` is recorded as the tool it names.
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
+  if (!ctx.userId?.trim()) return { text: "工具调用缺少使用人。", isError: true };
   return withConsultationTool(ctx, () => callForCaller(ctx, name, args));
 }
 
@@ -185,7 +186,7 @@ async function callForCaller(ctx: ToolContext, name: string, args: unknown) {
  * (“to 是本人自己”): refusals about the owner name them where they are written (auth/tools.ts).
  */
 function forReader<T extends { text: string; isError: boolean }>(ctx: ToolContext, out: T): T {
-  if (!out.isError || ctx.actor !== "agent" || (ctx.userId ?? OWNER) !== OWNER || ctx.commandHomeUser !== null) return out;
+  if (!out.isError || ctx.actor !== "agent" || ctx.userId !== OWNER || ctx.commandHomeUser !== null) return out;
   return { ...out, text: wordingForOthers(ctx.app, out.text) };
 }
 
@@ -208,7 +209,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   }
   if (ctx.plugin && ["search", "list_sources", "read_source"].includes(name)) {
     const { pluginSourceSpaces } = await import("../kernel/modules/plugins/registry.ts");
-    const selected = pluginSourceSpaces(ctx.app, ctx.plugin, ctx.userId ?? OWNER);
+    const selected = pluginSourceSpaces(ctx.app, ctx.plugin, ctx.userId);
     if (selected) {
       const ceiling = ctx.sourceSpaces ?? ctx.spaces;
       const spaces = selected.filter(id => !ceiling || ceiling.includes(id));
@@ -225,7 +226,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     return { text: "访客运行没有外部搜索工具。", isError: true };
   // A member's own 关注 at work keeps two of the owner's tools, each held to that 关注 by its handler
   // (channels/listen-member.ts OWN_WATCH_TOOLS); its reads stay within his spaces.
-  const caller = ctx.userId ?? runUser(ctx.app, ctx.runId);
+  const caller = ctx.userId;
   const listen = caller !== OWNER ? await import("../loops/intake/listen-member.ts") : null;
   const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && listen.ownWatchRun(ctx.app, caller, ctx.runId);
   // A module may grant this run a tool within the caller's readable spaces.
@@ -266,15 +267,15 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (ctx.itemStepOperation) {
     try {
       const { checkStepOperation } = await import("../loops/flows/takeover.ts");
-      const op = await itemStepOperation(ctx.app, ctx.userId ?? OWNER, ctx.spaceId, { tool: name, args: parsed.data as Record<string, unknown> });
-      const c = checkStepOperation(ctx.app, ctx.runId, ctx.userId ?? OWNER, ctx.itemStepOperation.id, name, op.args, ctx.itemStepOperation.recheck);
+      const op = await itemStepOperation(ctx.app, ctx.userId, ctx.spaceId, { tool: name, args: parsed.data as Record<string, unknown> });
+      const c = checkStepOperation(ctx.app, ctx.runId, ctx.userId, ctx.itemStepOperation.id, name, op.args, ctx.itemStepOperation.recheck);
       ctx = { ...ctx, larkChats: c.knobs.reply === "none" ? [] : c.chats, larkDraft: c.knobs.reply !== "auto" };
     } catch (e) { return { text: (e as Error).message, isError: true }; }
   }
   const larkIdentity = larkToolIdentity(name, parsed.data);
   const acting = ruleLarkMember(ctx);
   if (acting && larkIdentity === "owner") return { text: "这项操作需要本人身份，请先 act_as(null) 换回本人。", isError: true };
-  if (larkIdentity === "user") ctx.larkUserId ??= acting ?? ctx.userId ?? OWNER;
+  if (larkIdentity === "user") ctx.larkUserId ??= acting ?? ctx.userId;
   if ((ctx.shadow && (tool.write || SHADOW_BLOCKED.has(name))) || (ctx.view && name === "say"))
     return { text: recordShadow(ctx, name, parsed.data as Record<string, unknown>), isError: false };
   // 整理 judges where its material belongs before writing about it, and writes nothing about what it filed elsewhere (sources/ingest-homing.ts).
@@ -325,7 +326,7 @@ async function followFrom(ctx: ToolContext, runId: string | undefined): Promise<
   const conversationId = me ? (JSON.parse(me.input) as { conversationId?: string }).conversationId : undefined;
   try {
     const { followOwner } = await import("../loops/coding/tasks/code-chain.ts");
-    return followOwner(ctx.app, runId, conversationId, ctx.userId ?? OWNER) ? "\n之后这次交办的结果、汇报和要本人决定的卡片都发在这个会话；飞书进度卡片还在原来的话题里，告诉本人一声。" : "";
+    return followOwner(ctx.app, runId, conversationId, ctx.userId) ? "\n之后这次交办的结果、汇报和要本人决定的卡片都发在这个会话；飞书进度卡片还在原来的话题里，告诉本人一声。" : "";
   } catch {
     return "";
   }
@@ -342,7 +343,7 @@ function followWork(ctx: ToolContext, args: Record<string, unknown>): string {
   const me = one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId);
   const conversationId = me ? (JSON.parse(me.input) as { conversationId?: string }).conversationId : undefined;
   if (!conversationId) return "";
-  const mine = (id: string) => one<{ user_id: string | null }>(ctx.app.db, "select user_id from conversations where id = ?", id)?.user_id === (ctx.userId ?? OWNER);
+  const mine = (id: string) => one<{ user_id: string | null }>(ctx.app.db, "select user_id from conversations where id = ?", id)?.user_id === ctx.userId;
   if (!mine(conversationId)) return "";
   const anchor = one<{ id: string | null }>(ctx.app.db, "select json_extract(meta, '$.externalId') id from messages where run_id = ? and role = 'user' and json_extract(meta, '$.externalId') is not null order by created_at desc limit 1", ctx.runId)?.id ?? null;
   let moved = false;
@@ -362,7 +363,7 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
     const recheck = await preSendCheck(ctx.app, ctx.runId, name, data as Record<string, unknown>);
     if (recheck) return recheck;
     if (name === "lark_send") {
-      const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+      const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId);
       if (situation) {
         const scope = situationChatScope(ctx.app, situation);
         ctx = { ...ctx, larkChats: scope.chats, larkDraft: scope.draft, larkBot: "main", larkPowers: undefined };
@@ -402,13 +403,14 @@ async function steering(ctx: ToolContext) {
 
 setApprovalExecutor(async (app, ask, snapshot) => {
   const { operationApproval, askedBy: _asker, toName: _recipient, larkApprover, ...s } = snapshot as Omit<ToolContext, "app" | "tools"> & { tools: string[] | null; operationApproval?: OperationRule; askedBy?: string; toName?: string; larkApprover?: string };
-  const member = s.userId ?? OWNER;
+  // Only a stored approval may predate the explicit caller. Recover it from the original run.
+  const member = s.userId ?? (ask.runId ? runUser(app, ask.runId) : null);
   const approver = operationApproval ? s.operationGrant?.approver : larkApprover ?? member;
-  if (!ask.tool || !approver || ask.userId !== approver || ask.answeredBy !== approver ||
+  if (!ask.tool || !member || !approver || ask.userId !== approver || ask.answeredBy !== approver ||
       !activeUser(findUser(app, approver)) || !activeUser(findUser(app, member)) || ask.runId !== s.runId ||
       (ask.runId && runUser(app, ask.runId) !== member && activeAssignment(ask.runId)?.beneficiaryId !== member))
     return { text: "审批人或运行成员已变化，工具审批已失效。", isError: true };
-  const ctx: ToolContext = { ...s, app, spaces: scopeFor(app, member, s.spaces), tools: s.tools ? new Set(s.tools) : null,
+  const ctx: ToolContext = { ...s, app, userId: member, spaces: scopeFor(app, member, s.spaces), tools: s.tools ? new Set(s.tools) : null,
     approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!larkApprover && larkApprover === s.larkUserId) };
   // Approvals saved before Feishu identity was snapshotted belong to the original run user.
   if (larkToolIdentity(ask.tool, ask.args ?? {}) === "user") ctx.larkUserId ??= member;

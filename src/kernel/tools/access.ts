@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { def } from "./registry.ts";
-import { OWNER } from "../../core/users.ts";
 import { listSpaces, relatedSpaces, kindLabel, unrelateSpaces, relateSpaces } from "../../core/spaces.ts";
 import { inScope, space } from "./scope.ts";
 import { HttpError } from "../../core/util.ts";
@@ -10,7 +9,7 @@ export function registerAccessTools() {
     name: "who_can",
     description: "查询资源的权限记录、得知时间和申请链接。成员可查自己及向自己开放凭据的持有人。",
     schema: z.object({ resource: z.string().trim().min(1).max(1024), kind: z.string().min(1).max(200).optional() }),
-    handler: async (ctx, args) => JSON.stringify(await (await import("../agent/credentials/credential-access.ts")).whoCan(ctx.app, ctx.userId ?? OWNER, ctx.runId, args.resource, args.kind)),
+    handler: async (ctx, args) => JSON.stringify(await (await import("../agent/credentials/credential-access.ts")).whoCan(ctx.app, ctx.userId, ctx.runId, args.resource, args.kind)),
   });
 
   def({

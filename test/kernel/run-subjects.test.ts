@@ -7,7 +7,7 @@ import { recordRunAI } from "../../src/kernel/agent/accounts/run-account.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { migrations, one, openDb, run } from "../../src/core/db.ts";
 import { createUser } from "../../src/core/users.ts";
-import { activeAssignment, assignRun, beneficiaryFor, runSubjects, runUser } from "../../src/kernel/identity/run-subjects.ts";
+import { activeAssignment, assignRun, beneficiaryFor, runBeneficiary, runSubjects, runUser } from "../../src/kernel/identity/run-subjects.ts";
 import { actingFor, actingMember, endActing } from "../../src/loops/rules/acting.ts";
 import { testApp } from "../helpers.ts";
 
@@ -56,7 +56,7 @@ it("借用身份、替成员做事和实际选择模型账号互不覆盖，输�
     expect(beneficiaryFor(ctx)).toBe("owner");
     expect(runSubjects(app, id).identityId).toBe(member.id);
     const child = createRun(app, { kind: "ask", title: "后续", userId: member.id, parentId: id });
-    expect(beneficiaryFor({ app, runId: child.id, actor: "agent" })).toBe(member.id);
+    expect(runBeneficiary(app, child.id)).toBe(member.id);
     expect(() => assignRun(app, child.id, "someone", true)).toThrow(/本人/);
     recordRunAI(app, child.id, { ...key, keyRef: undefined, transport: "doubao" }, true);
     expect(runSubjects(app, child.id)).toEqual({ beneficiaryId: member.id, identityId: member.id, payerId: member.id });

@@ -27,7 +27,7 @@ const commit = (root: string, date: string, msg: string) => {
   execFileSync("git", ["commit", "-q", "-m", msg], { cwd: root, env: env(date) });
   return sh(root, "rev-parse", "HEAD").trim();
 };
-const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
 const read = async (args: Record<string, unknown>) => (await callTool(ctx, "read_source", args)).text;
 /** As if written before anchors existed. */
 const unanchor = (holder: string) => run(app.db, "delete from cite_anchors where holder = ?", holder);

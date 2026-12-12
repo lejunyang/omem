@@ -182,18 +182,18 @@ function boardOrigin(ctx: ToolContext) {
 function authorizedWork(ctx: ToolContext, id: string, edit: boolean) {
   const origin = boardOrigin(ctx);
   const work = refreshWork(ctx.app, id);
-  if (!work || work.askRunId !== id || !canReadRun(ctx.app, ctx.userId ?? OWNER, id)) throw new HttpError(404, "找不到工作会话");
+  if (!work || work.askRunId !== id || !canReadRun(ctx.app, ctx.userId, id)) throw new HttpError(404, "找不到工作会话");
   const parent = getRun(ctx.app, id);
   if (parent.spaceId) space(ctx, parent.spaceId);
   if (edit && ctx.role === "supervisor") {
     const task = longTaskForRun(ctx.app, origin.id);
-    if (task?.sourceKind !== "agentWork" || task.sourceId !== id || task.userId !== (ctx.userId ?? OWNER))
+    if (task?.sourceKind !== "agentWork" || task.sourceId !== id || task.userId !== ctx.userId)
       throw new HttpError(403, "只能处理本次跟进的任务板");
     if (task.status !== "active" || getRun(ctx.app, origin.id).output.supervisorReport)
       throw new HttpError(409, "当前跟进轮已停止派活");
     return work;
   }
-  if (edit && (!([work.workConversationId, work.rootConversationId].includes(origin.conversation)) || runUser(ctx.app, id) !== (ctx.userId ?? OWNER)))
+  if (edit && (!([work.workConversationId, work.rootConversationId].includes(origin.conversation)) || runUser(ctx.app, id) !== ctx.userId))
     throw new HttpError(403, "请在发起或承接这项工作的会话中操作");
   return work;
 }
@@ -220,8 +220,8 @@ export function registerDelegationTools() {
           "flow_start", "improve_start", "switch_run_ai", "generate_wiki");
         scope.lark = { chats: [], draft: false, urgent: false, private: false };
         const execution = resolveBoardExecution(ctx, t.execution, t.device);
-        const boardDevice = await selectDevice(ctx.app,t,ctx.userId ?? OWNER,spaceId,execution);
-        if (boardDevice?.access === "write" && !canWrite(ctx.app,ctx.userId ?? OWNER,spaceId)) throw new HttpError(403,"发起人没有任务空间的写权限");
+        const boardDevice = await selectDevice(ctx.app,t,ctx.userId,spaceId,execution);
+        if (boardDevice?.access === "write" && !canWrite(ctx.app,ctx.userId,spaceId)) throw new HttpError(403,"发起人没有任务空间的写权限");
         return { ...t, execution, boardDevice, scope, spaceId };
       }));
       const existing = a.work_id ?? refreshWork(ctx.app, origin.id)?.askRunId ?? workInConversation(ctx.app, origin.conversation)?.askRunId;
@@ -231,7 +231,7 @@ export function registerDelegationTools() {
       const ids = dispatchBoard(ctx.app, work, plans, origin.id);
       if (!current) openDelegatedTopic(ctx, origin.conversation, work);
       if (origin.id !== work.askRunId) setRunOutput(ctx.app, origin.id, { boardId: work.askRunId });
-      return JSON.stringify({ devices: await workDevices(ctx.app,ctx.userId ?? OWNER), work_id: work.askRunId, tasks: ids.map((id,i) => ({ id, title: plans[i].title })), message: "这一回合到此为止，告诉本人已经分头在做，不要等、不要轮询。必选块都有结果后会再叫你。" });
+      return JSON.stringify({ devices: await workDevices(ctx.app,ctx.userId), work_id: work.askRunId, tasks: ids.map((id,i) => ({ id, title: plans[i].title })), message: "这一回合到此为止，告诉本人已经分头在做，不要等、不要轮询。必选块都有结果后会再叫你。" });
     },
   });
 
@@ -241,7 +241,7 @@ export function registerDelegationTools() {
       .refine(a => [a.work_id,a.run_id,a.item_id].filter(Boolean).length === 1, "指定一个 work_id、run_id 或 item_id"),
     handler: async (ctx, a) => {
       const { boardForReader, itemProgress, runProgress, progressText } = await import("../../loops/chat/progress.ts");
-      const reader = { user: ctx.userId ?? OWNER, spaces: ctx.spaces };
+      const reader = { user: ctx.userId, spaces: ctx.spaces };
       const root = a.work_id ?? a.run_id;
       if (ctx.role === "front-desk" && root && reader.user !== OWNER && runUser(ctx.app, root) !== reader.user) throw new HttpError(404, "找不到运行");
       if (a.work_id) {
@@ -264,7 +264,7 @@ export function registerDelegationTools() {
       if (a.decisions.some(d => d.decision === "redo")) await autoTurnGuard(ctx, work);
       const { selectDevice } = await import("../../context/work/work-device.ts");
       const board = ctx.role === "supervisor"
-        ? (await import("../../loops/chat/progress.ts")).boardForReader(ctx.app, a.work_id, { user: ctx.userId ?? OWNER, spaces: ctx.spaces })
+        ? (await import("../../loops/chat/progress.ts")).boardForReader(ctx.app, a.work_id, { user: ctx.userId, spaces: ctx.spaces })
         : readBoard(ctx.app, a.work_id);
       if (a.decisions.some(d => !board.tasks.some(t => t.id === d.task))) throw new HttpError(404, "找不到本板的块");
       const decisions = await Promise.all(a.decisions.map(async d => {
@@ -273,7 +273,7 @@ export function registerDelegationTools() {
         const last = t.attempts.at(-1)!;
         const target = { device: d.device ?? (last.mode ? last.device : undefined), mode: d.mode ?? (d.device === "local" ? "borrow" : last.mode), access: d.access ?? (d.device === "local" || d.mode === "borrow" ? "read" : last.access) };
         const execution = resolveBoardExecution(ctx,d.execution ?? (target.device === "local" ? undefined : t.execution),target.device);
-        const boardDevice = await selectDevice(ctx.app,target,ctx.userId ?? OWNER,getRun(ctx.app,last.runId).spaceId!,execution);
+        const boardDevice = await selectDevice(ctx.app,target,ctx.userId,getRun(ctx.app,last.runId).spaceId!,execution);
         return { ...d, execution, boardDevice };
       }));
       reviewBoard(ctx.app, a.work_id, decisions, ctx.runId!);
@@ -396,7 +396,7 @@ ${r.answer}${r.missed.length ? `
 }
 
 function requireWorkOperator(ctx: ToolContext, work: AgentWork) {
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   if (runUser(ctx.app, work.askRunId) !== user || !canAccessRun(ctx.app, user, work.askRunId, "runs.operate"))
     throw new HttpError(403, "只能续办自己有权操作的工作");
   inScope(ctx, getThread(ctx.app, work.workConversationId).spaceId, "工作", "runs.operate");

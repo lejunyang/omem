@@ -12,7 +12,7 @@ export type RunSite = Location & {
 };
 export type Finding = Location & {
   type: "personal" | "personal-kind" | "personal-type" | "owner-default" | "owner-user"
-    | "kernel-default" | "isOwner" | "ownerOnly" | "callback" | "sql-owner" | "sql-personal";
+    | "kernel-default" | "caller-default" | "isOwner" | "ownerOnly" | "callback" | "sql-owner" | "sql-personal";
   evidence: string;
   definition?: Location;
   migration?: boolean;
@@ -213,8 +213,24 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
       if (ts.isBindingElement(item)) scanParameter(item);
     }
   }
+  // Inspect the selected identity only. A comparison, the holder of a credential,
+  // and a fallback for a legacy database row are not defaults for a new call.
+  function callerId(expr: ts.Expression): boolean {
+    const value = unwrap(expr);
+    if (ts.isBinaryExpression(value) && (value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        value.operatorToken.kind === ts.SyntaxKind.BarBarToken)) return callerId(value.right);
+    if (!ts.isPropertyAccessExpression(value) || value.name.text !== "userId") return false;
+    const base = unwrap(value.expression);
+    const name = ts.isPropertyAccessExpression(base) ? base.name : base;
+    if (ts.isIdentifier(name) && name.text === "ctx") return true;
+    return !!checker?.getSymbolAtLocation(value.name)?.declarations?.some(d =>
+      ts.isPropertySignature(d) && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "ToolContext");
+  }
   function visit(node: ts.Node) {
     if (kernel && ts.isParameter(node)) scanParameter(node);
+    if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        node.operatorToken.kind === ts.SyntaxKind.BarBarToken) && userIssue(node.right, owners) === "owner" && callerId(node.left))
+      findings.push({ ...location(node), type: "caller-default", evidence: show(node) });
     if (ts.isCallExpression(node)) scanCall(node);
     if (ts.isStringLiteralLike(node)) {
       const type = literalType(node);

@@ -25,7 +25,7 @@ async function waiting() {
   const runId = turn.runId!;
   run(app.db, "update runs set status = 'running', started_at = ? where id = ?", stamp(Date.now()), runId);
   setRunOutput(app, runId, { personalTurn: true });
-  const ctx: ToolContext = { app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
+  const ctx: ToolContext = { userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
   const sent = vi.fn(async () => {});
   const unregister = registerThreadSender(turn.thread.channel, sent);
   const end = () => { unregister(); app.db.close(); };
@@ -169,7 +169,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     // What it says next is appended to the same card: no second message.
     expect(getRun(app, runId).output.larkTurnCard).toBe("om_sent_1");
     setRunOutput(app, runId, { said: { count: 1, lastAt: stamp(Date.now() - 60_000) } });
-    expect((await callTool({ app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "say", { text: "记录里有 3 笔对不上。" })).text).toContain("已发中途消息");
+    expect((await callTool({ userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "say", { text: "记录里有 3 笔对不上。" })).text).toContain("已发中途消息");
     expect(replies).toHaveLength(1);
     expect(patches).toHaveLength(1);
     expect(patches[0].path.message_id).toBe("om_sent_1");
@@ -192,7 +192,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(getRun(app, runId).output.sayNudgedAt).toBeUndefined();
     writeFileSync(`${gate}.cmd`, "");
     await expect.poll(async () => { await nudgeLiveTurns(app); return getRun(app, runId).output.sayNudgedAt; }, { timeout: 5_000 }).toEqual(expect.any(String));
-    const ctx: ToolContext = { app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
+    const ctx: ToolContext = { userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
     expect((await callTool(ctx, "list_spaces", {})).text).not.toContain(REMINDER);
 
     writeFileSync(gate, "");

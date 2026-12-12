@@ -17,7 +17,7 @@ const info = { browserId: "desk", name: "Chrome", version: "1", sites: ["*.examp
 function fixture() {
   const app = testApp();
   run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('turn','ask','running','','{}',?)", new Date().toISOString());
-  const ctx: ToolContext = { app, runId: "turn", actor: "agent", role: "assistant", spaceId: "personal", tools: null, spaces: null,
+  const ctx: ToolContext = { userId: "owner", app, runId: "turn", actor: "agent", role: "assistant", spaceId: "personal", tools: null, spaces: null,
     browser: { id: "desk", tabId: 42, url: origin + "/account", title: "账号页" } };
   const bridge = browserBridge(app);
   bridge.hello(info);

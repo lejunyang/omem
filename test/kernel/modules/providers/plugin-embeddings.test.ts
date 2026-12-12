@@ -134,7 +134,7 @@ function watchSearchFixture() {
   const watch = saveContext(app, { kind: "place", name: "个人关注", spaceId: "personal", chats: ["personal-group"], knobs: { depth: "investigate" } });
   const conversationId = watch.conversationId!;
   async function search(runId: string, space?: string) {
-    const ctx = { app, runId, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["search"]) };
+    const ctx = { userId: "owner", app, runId, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["search"]) };
     const found = await callTool(ctx, "search", { query, space });
     expect(found.isError).toBe(false);
     expect(found.text).toContain("全文");
@@ -223,7 +223,7 @@ it.each(["read_source", "read_conversation"])("个人关注用 %s 读取另一�
     messages: [{ message_id: externalId, create_time: String(Date.now()), msg_type: "text", content: { text: query } }] });
 
   const current = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: "查另一条关注提到的函数", meta: { sourceSpaces: ["personal"] } });
-  const ctx = { app, runId: current.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set([tool]) };
+  const ctx = { userId: "owner", app, runId: current.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set([tool]) };
   const read = await callTool(ctx, tool, tool === "read_source" ? { source: "msg:" + id } : { conversation: other.conversationId });
   expect(read.isError).toBe(false);
   expect(read.text).toContain(query);
@@ -251,7 +251,7 @@ it.each(["个人消息", "来源不明的消息", "来源不明的摘要"])("显
   addMessage(app, other.conversationId!, "user", query, null, mode === "来源不明的消息" ? {} : { sourceSpaces: ["personal"] });
   if (mode === "来源不明的摘要") updateThread(app, other.conversationId!, { summary: "旧会话摘要" });
   const current = await receive(app, { channel: "listen", conversationId, speaker: "成员", text: "只查最新消息", meta: { sourceSpaces: ["personal"] } });
-  const ctx = { app, runId: current.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["read_conversation"]) };
+  const ctx = { userId: "owner", app, runId: current.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["read_conversation"]) };
   const read = await callTool(ctx, "read_conversation", { conversation: other.conversationId, limit: 1 });
   expect(read.text).toContain(query);
   expect(read.text).not.toContain("之前的项目材料");
@@ -298,7 +298,7 @@ it.each(["仅操作记录", "读取会话", "读取消息", "会议纪要"])("�
   const anchor = messages.find(m => m.id === next.messageId)!;
   expect(coldContext(app, next.thread, anchor, [], true)).not.toContain(log);
   if (mode === "读取会话" || mode === "读取消息") {
-    const ctx = { app, runId: next.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["read_conversation", "read_source"]) };
+    const ctx = { userId: "owner", app, runId: next.runId!, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["read_conversation", "read_source"]) };
     const result = mode === "读取会话" ? await callTool(ctx, "read_conversation", { conversation: conversationId })
       : await callTool(ctx, "read_source", { source: "msg:" + messages.find(m => m.text === log)!.id });
     expect(result.text).toContain(log);

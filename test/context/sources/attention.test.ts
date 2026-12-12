@@ -51,7 +51,7 @@ describe("how much a source matters", () => {
     const hit = (await search(app, "财务复核", { spaces: ["proj"] })).find((h) => h.sourceId === old)!;
     expect(hit.notes?.[0]).toContain("已过时");
     expect(hit.notes?.[0]).toContain(`src:${current}`);
-    const ctx: ToolContext = { app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
     const read = await callTool(ctx, "read_source", { source: old });
     expect(read.text).toContain("已过时 L4");
     expect(read.text).toContain("仅检索（本人设的）");
@@ -62,7 +62,7 @@ describe("how much a source matters", () => {
   });
 
   it("gives agents tools to set levels in bulk and annotate, within the spaces they may change", async () => {
-    const ctx: ToolContext = { app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
     const set = await callTool(ctx, "set_source_attention", { level: "reference", reason: "历史归档目录", wiki_path_contains: "历史归档" });
     expect(set.text).toMatch(/1 份是本人定的/);
     const note = await callTool(ctx, "annotate_source", { source: current, kind: "key", from: 2, to: 2, note: "退款口径" });

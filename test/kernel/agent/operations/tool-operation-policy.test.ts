@@ -14,7 +14,7 @@ function setup(action: OperationRule["action"]) {
   const app = testApp();
   apps.push(app);
   app.config.approvals.waitSeconds = 0;
-  const ctx: ToolContext = { app, actor: "agent", tools: new Set(["list_spaces"]), spaces: null, runId: null, spaceId: "personal" };
+  const ctx: ToolContext = { userId: "owner", app, actor: "agent", tools: new Set(["list_spaces"]), spaces: null, runId: null, spaceId: "personal" };
   const rule: OperationRule = { id: "space-list", revision: 1, enabled: true, match: { kind: "tool", name: "list_spaces" }, action };
   app.config.security.operationRules = [rule];
   const invoke = () => callTool(ctx, "omem_call", { tool: "list_spaces" });

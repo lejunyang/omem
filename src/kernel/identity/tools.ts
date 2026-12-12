@@ -145,8 +145,8 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
   };
 }
 
-export function toolAllowed(app: App, userId: string | undefined | null, name: string) {
-  return !("deniedCapability" in memberToolAccess(app, userId ?? OWNER)(name));
+export function toolAllowed(app: App, userId: string, name: string) {
+  return !!userId && !("deniedCapability" in memberToolAccess(app, userId)(name));
 }
 
 export function trimTools(app: App, userId: string, tools: Set<string>, scope?: ToolScope) {

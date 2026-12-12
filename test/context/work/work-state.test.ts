@@ -190,7 +190,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     const spaces = guestSpaces(app, "personal");
     expect(spaces).not.toContain("personal");
-    const ctx: ToolContext = { app, runId: null, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["read_page", "list_pages"]), actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["read_page", "list_pages"]), actor: "agent" };
     const r = await callTool(ctx, "read_page", { space: "personal", page: "people/小王-wang" });
     expect(r.isError).toBe(true);
     expect((await callTool(ctx, "list_pages", { space: "personal" })).isError).toBe(true);

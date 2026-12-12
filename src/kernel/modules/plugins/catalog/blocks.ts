@@ -174,7 +174,7 @@ export function blockTool(name: string, def: PluginBlock, envFor: (ctx: ToolCont
     handler: async (ctx, args) => {
       const env = envFor(ctx);
       if (!env) throw new HttpError(400, `${name} 只在插件的 Agent 运行里可用`);
-      const userId = ctx.userId ?? OWNER;
+      const userId = ctx.userId;
       let conversationId = runConversation(ctx.app, ctx.runId);
       const conv = conversationId ? one<{ channel: string; user_id: string }>(ctx.app.db, "select channel, user_id from conversations where id = ?", conversationId) : undefined;
       let moved = false;

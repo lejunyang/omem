@@ -38,13 +38,13 @@ export function renderMemorySource(ctx: ToolContext, id: string): string {
 export async function asCitedText(ctx: ToolContext, holder: string, source: string, from?: number, to?: number) {
   const rows = anchorsOf(ctx.app, holder.trim(), source, from, to);
   if (!rows.length) throw new HttpError(404, `${holder} 引用 ${source}${from ? ` 第 ${from}${to && to !== from ? `-${to}` : ""} 行` : ""} 的地方没有记录（聊天类材料和不带行号的引用不记；早于引用锚的材料也没有）`);
-  const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+  const readable = scopeFor(ctx.app, ctx.userId, ctx.spaces);
   const out: string[] = [];
   for (const r of rows) {
     const live = one<{ space_id: string }>(ctx.app.db, "select space_id from sources where id = ?", r.source_id);
     const sp = live?.space_id ?? r.space_id;
     if (!sp || !canRead(ctx, sp) || (readable && !readable.includes(sp))) throw new HttpError(404, `材料不存在：${source}`);
-    if (live) await requireReadable(ctx.app, ctx.userId ?? OWNER, r.source_id);
+    if (live) await requireReadable(ctx.app, ctx.userId, r.source_id);
     const passage = citedPassage(ctx.app, r);
     const state = r.state === "same" ? "没变" : r.state === "moved" ? `这一段挪到了第 ${r.cur_start}-${r.cur_end} 行` : r.state === "changed" ? "材料已改，现在找不到这一段" : "材料已删";
     const from_ = r.version ? `来自 ${r.version}` : passage !== null ? "存下的原文" : "";
@@ -68,7 +68,7 @@ export async function larkMessageSource(ctx: ToolContext, messageId: string, req
     where s.kind='chat' and s.deleted_at is null and c.line > 0
       and (? is null or s.space_id=?) and (? is null or s.space_id in (select value from json_each(?)))
     order by s.space_id=? desc, s.updated_at desc, s.id limit 32`, messageId, messageId, target, target, scope, scope, ctx.spaceId);
-  for (const row of rows) if (await sourceReadable(ctx.app, ctx.userId ?? OWNER, row.id)) return row;
+  for (const row of rows) if (await sourceReadable(ctx.app, ctx.userId, row.id)) return row;
   // A group of theirs filed where they cannot read (auth/chat-readers.ts): the line, if it is one they may see.
   const reader = !target ? readerOf(ctx) : null;
   if (reader) {
@@ -108,7 +108,7 @@ export async function resolveSource(ctx: ToolContext, ref: string, spaceId?: str
     if (!row) throw new HttpError(404, `找不到消息 ${id}；它可能还没被采集。用 read_conversation 读它所在的会话，或检查 id 是否写对`);
     const c = one<{ space_id: string; user_id: string }>(ctx.app.db, "select space_id,user_id from conversations where id = ?", row.conversation_id);
     const answering = inAnsweredChat(ctx.app, runThread(ctx), row.conversation_id);
-    if (!answering && ctx.userId && ctx.userId !== OWNER && (c?.user_id !== ctx.userId || !can(ctx.app, ctx.userId, "conversations.view"))) throw new HttpError(404, "消息不存在");
+    if (!answering && ctx.userId !== OWNER && (c?.user_id !== ctx.userId || !can(ctx.app, ctx.userId, "conversations.view"))) throw new HttpError(404, "消息不存在");
     if (!answering && scope && c && !scope.includes(c.space_id)) throw new HttpError(403, `本次运行不能访问该消息所在空间 ${c.space_id}`);
     return `__msg__:${id}`;
   }
@@ -116,7 +116,7 @@ export async function resolveSource(ctx: ToolContext, ref: string, spaceId?: str
     const id = clean.replace(/^mem:/, "");
     const row = one<{ id: string; space_id: string; status: string }>(ctx.app.db, "select id, space_id, status from memories where id = ?", id);
     if (!row) throw new HttpError(404, `记忆不存在：${id}`);
-    if ((scope && !scope.includes(row.space_id)) || !can(ctx.app, ctx.userId ?? OWNER, "memories.view", row.space_id)) throw new HttpError(403, `本次运行不能访问空间 ${row.space_id} 的记忆`);
+    if ((scope && !scope.includes(row.space_id)) || !can(ctx.app, ctx.userId, "memories.view", row.space_id)) throw new HttpError(403, `本次运行不能访问空间 ${row.space_id} 的记忆`);
     return `__mem__:${id}`;
   }
   const byId = one<{ id: string; space_id: string }>(ctx.app.db, "select id, space_id from sources where id = ?", canonicalSourceId(ctx.app, clean));
@@ -153,7 +153,7 @@ export const fmtLines = (text: string, start: number) =>
 export function noteRead(ctx: ToolContext, r: ReadRange) {
   if (ctx.view || ctx.shadow) return;
   try {
-    if (!ctx.runId) noteLocalRead(ctx.userId ?? OWNER, r);
+    if (!ctx.runId) noteLocalRead(ctx.userId, r);
     else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to });
   } catch (e) { console.warn(`[omem] 没记下读过的材料：${(e as Error).message}`); }
 }

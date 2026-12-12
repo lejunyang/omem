@@ -24,7 +24,7 @@ export function registerLarkChatHistoryTool() {
       const own = guest ? String(r!.input.chatId ?? "") : runLarkChat(ctx);
       let chat = own;
       if (a.chat_id && a.chat_id !== chat) {
-        if (guest || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只能读本次会话所在的群");
+        if (guest || ctx.userId !== OWNER) throw new HttpError(403, "只能读本次会话所在的群");
         chat = a.chat_id;
       }
       if (!chat) throw new HttpError(400, "这次运行不在飞书群里；本人的运行可以用 chat_id 指定群");

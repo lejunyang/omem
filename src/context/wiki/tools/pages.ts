@@ -16,7 +16,6 @@ import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { isRestricted } from "../../../kernel/identity/visibility.ts";
 import { knownKind, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { keepOwnerSection } from "../../work/work-state.ts";
-import { OWNER } from "../../../core/users.ts";
 import { setRunOutput, getRun } from "../../../kernel/agent/run/runs.ts";
 import { getMemory } from "../../memory/store.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
@@ -226,7 +225,7 @@ export function registerPageWriteTools() {
       // Check the text that will be saved, including the owner's own section.
       const body = before !== null && ctx.actor === "agent" ? keepOwnerSection(before, checked.body) : checked.body;
       const ownerKept = body !== checked.body;
-      checked.errors.push(...await checkKind(ctx.app, id, ctx.userId ?? OWNER, kind, { slug, title: a.title, body }));
+      checked.errors.push(...await checkKind(ctx.app, id, ctx.userId, kind, { slug, title: a.title, body }));
       if (checked.errors.length) {
         wv.noteWriteCheck(ctx.app, ctx.runId, { rejected: [...new Set(checked.errors.map((e) => e.kind))] });
         throw new HttpError(400, `页面没有保存，先改这些地方再提交：\n${checked.errors.map((e, i) => `${i + 1}. ${e.text}`).join("\n")}`);
@@ -291,7 +290,7 @@ export function registerPageWriteTools() {
       const spaceId = wikiSpace(ctx, q.spaceId);
       if (q.status === "resolved" || q.status === "dropped" || q.status === "answered") return `问题 ${a.id} 已经是 ${q.status}，不用再交。`;
       const { writeAnswers } = await import("../verify.ts");
-      const runs = await writeAnswers(ctx.app, spaceId, [{ id: a.id, answer: a.answer }], ctx.userId ?? OWNER, { from: a.from, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces });
+      const runs = await writeAnswers(ctx.app, spaceId, [{ id: a.id, answer: a.answer }], ctx.userId, { from: a.from, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces });
       return runs.length ? `已记下答案，安排了写作把它补进页面 ${spaceId}/${q.page}（核对后发布，这条问题随之关掉）。` : `已记下答案；页面 ${q.page} 已经不在了，没有安排写作。`;
     },
   });

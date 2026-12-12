@@ -49,7 +49,7 @@ describe("item materials", () => {
   it("upsert_item adds materials without touching the item, and read_item lists them", async () => {
     const item = upsertItem(app, undefined, { spaceId: "personal", title: "只加材料" }, "user");
     const before = itemEvents(app, item.id).length;
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
     const res = await callTool(ctx, "upsert_item", { id: item.id, materials_add: [{ kind: "source", ref: `src:${prd.id}`, note: "需求" }] });
     expect(res.isError).toBeFalsy();
     expect(res.text).toMatch(/加入 #\d+ 退款需求文档/);

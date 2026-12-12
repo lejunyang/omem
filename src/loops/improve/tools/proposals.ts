@@ -41,7 +41,7 @@ export function registerProfileChangeTools() {
     description: "读一条进化记录的全部内容：助手对技能、档案、规则、关注的一次改动（改动前后各段），或复盘提的一条提议（提议的全文、和现在在用的差在哪），以及它接着哪条改的、之后又被接着改过几次。本人在进化页点“接着改”时，他的消息后面附着记录编号。",
     schema: z.object({ id: z.string().describe("记录编号，如 change:… 或 proposal:…（本人消息后面的说明里给出）") }),
     handler: async (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "进化记录只有本人的运行可以读");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "进化记录只有本人的运行可以读");
       return (await import("../evolution.ts")).readChange(ctx.app, a.id);
     },
   });

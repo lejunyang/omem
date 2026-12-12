@@ -10,7 +10,7 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { accountOf, egressRequested, egressSupport, type SandboxAccount, type SandboxNetwork } from "../sandbox/sandbox.ts";
 import { addRunEvent } from "../run/runs.ts";
-import { onToolTokenRevoked, toolContextForToken } from "../../../agents/tools.ts";
+import { modelOnlyContext, onToolTokenRevoked, toolContextForToken } from "../../tools/tokens.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import type { McpAccess } from "../types.ts";
 import { networkEnvironment } from "./network-policy.ts";
@@ -99,7 +99,8 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     if (req.runId) addRunEvent(app, req.runId, "status", { text: reason });
     return launch();
   }
-  const ctx = req.mcp ? toolContextForToken(app, req.mcp.token) : req.context ?? { app, userId: account?.userId ?? OWNER, spaceId: "", spaces: [], tools: new Set<string>(), actor: "agent" as const, runId: req.runId ?? null, agentProfile: profile.id };
+  const ctx = req.mcp ? toolContextForToken(app, req.mcp.token)
+    : req.context ?? modelOnlyContext(app, profile.id, req.runId ?? null, account?.userId);
   if (!ctx) throw new Error("本次运行的工具令牌已失效");
   const { inspect } = app.config.security.egress;
   const dir = await mkdtemp("/tmp/omem-net-");
