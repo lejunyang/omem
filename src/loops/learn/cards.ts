@@ -1,7 +1,7 @@
 import { createEmptyCard, fsrs, type Card, type CardInput, type Grade } from "ts-fsrs";
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { HttpError, json, newId, now, zoneMidnight, zonedParts } from "../core/util.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { HttpError, json, newId, now, zoneMidnight, zonedParts } from "../../core/util.ts";
 
 /**
  * Spaced repetition with FSRS. A card is generated from material (by the tutor

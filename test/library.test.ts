@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { callTool } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { itemEvents, listItems, upsertItem } from "../src/items/store.ts";
-import { createCard, dueCards, reviewCard } from "../src/learn/cards.ts";
+import { createCard, dueCards, reviewCard } from "../src/loops/learn/cards.ts";
 import { listMemories, memoryHistory, remember, supersede } from "../src/context/memory/store.ts";
 import { search } from "../src/search/search.ts";
 import { importText } from "../src/sources/import.ts";

@@ -19,7 +19,7 @@ import { allProfiles, saveConfig, type Config } from "../core/config.ts";
 import { findSpace, listSpaces, relatedIds } from "../core/spaces.ts";
 import { truncate, webBase, webLink } from "../core/util.ts";
 import { upsertItem } from "../items/store.ts";
-import { dueCards, getCard, reviewCard, studyStats } from "../learn/cards.ts";
+import { dueCards, getCard, reviewCard, studyStats } from "../loops/learn/cards.ts";
 import { accessibleSpaces, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { remember } from "../context/memory/store.ts";
 import { search } from "../search/search.ts";
