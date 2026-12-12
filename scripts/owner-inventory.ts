@@ -40,7 +40,8 @@ export interface Inventory {
 
 /** Positions reviewed against the phase-0 snapshot; new/shifted sites remain mechanically classified. */
 const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind; reason: string; positions: readonly [number, number][] }[] = [
-  { file: "src/agents/accounts.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[261, 43], [1161, 27], [1162, 93]] },
+  { file: "src/agents/accounts.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[601, 27], [602, 93]] },
+  { file: "src/kernel/agent/accounts/state.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[235, 43]] },
   { file: "src/agents/ai-command.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[24, 18], [29, 18], [38, 31], [47, 20], [55, 20], [69, 18]] },
   { file: "src/agents/ai-policy-proposal.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[229, 62], [273, 22]] },
   { file: "src/agents/ai-spec.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[232, 18], [236, 31], [237, 45], [261, 20], [266, 55]] },
@@ -111,11 +112,13 @@ const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind
   { file: "src/agents/review-sync.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[99, 14]] },
   { file: "src/agents/run-account.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[29, 40]] },
   { file: "src/agents/run-writes.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[107, 16], [118, 16]] },
-  { file: "src/agents/runner.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[597, 43], [733, 161], [748, 30], [753, 42], [766, 33], [780, 192], [785, 39], [816, 23], [863, 27], [878, 30], [916, 33], [951, 280], [1632, 54]] },
-  { file: "src/agents/runner.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[827, 116], [879, 45], [879, 1007]] },
-  { file: "src/agents/runner.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[455, 41]] },
-  { file: "src/agents/runner.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[581, 27]] },
-  { file: "src/agents/runner.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[756, 50]] },
+  { file: "src/agents/runner.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[614, 54]] },
+  { file: "src/kernel/agent/run/prepare.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[289, 161], [304, 30], [309, 42], [322, 33], [336, 192], [341, 39], [372, 23], [419, 27], [434, 30], [472, 33], [507, 280]] },
+  { file: "src/kernel/agent/run/prepare.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[383, 116], [435, 45], [435, 1007]] },
+  { file: "src/kernel/agent/run/prepare.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[111, 41]] },
+  { file: "src/kernel/agent/run/prepare.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[312, 50]] },
+  { file: "src/kernel/agent/run/profiles.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[132, 43]] },
+  { file: "src/kernel/agent/run/profiles.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[116, 27]] },
   { file: "src/agents/sandbox-grants.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[187, 17], [221, 17], [277, 29], [320, 80]] },
   { file: "src/agents/sessions.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[397, 34], [408, 31]] },
   { file: "src/context/skills/skill-promote.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[130, 20]] },

@@ -1,0 +1,575 @@
+import { loadRole, roleFromText } from "../load-role.ts";
+import { workRepos } from "../../../agents/backend-eligibility.ts";
+import { commandLoginNote } from "../../../agents/credential-execution.ts";
+import { commandDeclarations, credentialMethods, protectedCommandLabels } from "../../../agents/credential-registry.ts";
+import { sceneWords, toolSections, type InstructionScene } from "../../../agents/instruction-sections.ts";
+import { spacesWithCapability } from "../../../auth/capabilities.ts";
+import { meshNote } from "../../../core/mesh.ts";
+import { REVIEW_TOOLS } from "../../../agents/review.ts";
+import { acquireSandboxTmp } from "../../../agents/sandbox-tmp.ts";
+import { markSandboxedRun, unmarkSandboxedRun } from "../../../agents/run-trouble.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { App } from "../../../core/app.ts";
+import { keyedModelInfo, allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
+import { findSpace, kindLabel, relatedSpaces, spaceDir } from "../../../core/spaces.ts";
+import { one, run } from "../../../core/db.ts";
+import { HttpError } from "../../../core/util.ts";
+import { spaceGuide } from "../../../wiki/store.ts";
+import { backendAvailable } from "../../../agents/availability.ts";
+import { networkReason } from "../../../agents/network-policy.ts";
+import { choosableProfiles, sourceOf } from "../../../agents/capacity.ts";
+import { routingCandidates, candidateWhen } from "../../../agents/choose-ai.ts";
+import { catalogEntry, installHint, pluginBackendStatus, referencedPluginProfiles } from "../../../agents/catalog.ts";
+import { cloudAccess } from "../../../agents/cloud-probe.ts";
+import { cloudToolGuide } from "../../../agents/cloud-tools.ts";
+import { backendCapabilities, type BackendCapabilities } from "../../../agents/capabilities.ts";
+import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "../../../agents/doubao-cli.ts";
+import { dropUnavailable, issueToolToken, onToolTokenRevoked, toolList } from "../../../agents/tools.ts";
+import { aiUsageText, type AgentEvent, type AgentRequest, type InstructionParts, type McpAccess } from "../../../agents/types.ts";
+import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
+import { pluginSourceSpaces } from "../../../plugins/registry.ts";
+import { trimTools } from "../../../auth/tools.ts";
+import { personalSkillLines } from "../../../context/skills/personal-skills.ts";
+import { agentIndex, listAgentSpecs, DEFAULT_SPEC_TOOLS, skillIndex, skillsOutsideScope, spaceSkillsText, type AgentSpec, type McpServerSpec } from "../../../agents/specs.ts";
+import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/skills/skill-suggest.ts";
+import { expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
+import { GUEST_ROLES, roleOverlay, rolesDir } from "../../../agents/builtin-roles.ts";
+import { agentToolEnv } from "../../../agents/tool-cli.ts";
+import { mcpServersFor } from "../../../agents/mcp-servers.ts";
+import { commandGateDir } from "../../../agents/command-gate.ts";
+import { watchCommandGate } from "../../../agents/command-gate-watch.ts";
+import { categoryStatus, withKeyedUser } from "../../../core/ai-keys.ts";
+import { runBrowserProfilesRoot } from "../../../agents/accounts.ts";
+import { addRunEvent, runUser } from "../../../agents/runs.ts";
+import { canonical, runAccess, under } from "../../../agents/own-sandbox.ts";
+import { ownCommandWorkspace, ownRun } from "../../../agents/own-run.ts";
+import { applyGrants } from "../../../agents/sandbox-grants.ts";
+import { workspaceMounts } from "../../../agents/workspaces.ts";
+import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "../../../agents/sandbox.ts";
+import { currentRules } from "../../../agents/operation-policy.ts";
+import { extensions } from "../../modules/extension-points.ts";
+import type { RoleRunInput } from "../../../agents/runner.ts";
+import { type LessonSet, ABOUT_CHARS, standingLessons, type ReplayArm } from "./lessons.ts";
+import { type Actor, recordRunAI, accountProfile } from "./profiles.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/** What a run is told about the spaces related to its own. */
+function relatedGuide(related: { space: string; name: string; kind: string; note: string }[], readOnly: boolean, searchTools: string) {
+  return [
+    ...related.map((r) => `- ${r.space}（${r.name}，${kindLabel(r.kind)}）${r.note ? `：${r.note}` : ""}`),
+    "",
+    searchTools ? `${searchTools} 不指定 space 时会同时查当前空间和这些空间，结果里标出所在空间；只查当前空间就传 space。问题或材料涉及它们（调用、依赖、共用的约定）时去读它们的材料和页面，不要只凭当前空间下结论。${readOnly ? "这次对这些空间只能读：记忆、事项、页面只写进当前空间，用到它们的材料时照常引用材料。" : ""}` : "",
+  ].join("\n").trimEnd();
+}
+/**
+ * The shared guide, without the sections about tools this run does not have: a section whose heading
+ * is followed by `<!-- tools: a b -->` stays when the run has any of them (a coder reads nothing
+ * about items, wake-ups or how to write memories).
+ */
+export function commonGuide(tools: Set<string>, capabilities = backendCapabilities({ transport: "acp" }), scene: string[] = [], matched?: string[], unavailable?: ReadonlySet<string>) {
+  const guide = readFileSync(join(rolesDir(), "_common.md"), "utf8");
+  // The preamble before the first section describes the MCP interface.
+  const sections = capabilities.omemAccess === "mcp" ? guide : guide.slice(guide.search(/^## /m));
+  const body = toolSections(sections, tools, capabilities.localTools, scene, matched, unavailable);
+  return capabilities.omemAccess === "shell-bridge" ? DOUBAO_TOOL_NOTE + "\n\n" + body : body;
+}
+
+export function listAgentProfiles(app: App, userId = OWNER) {
+  const profiles = allProfiles(app.config);
+  const references = new Set(listAgentSpecs(app, { includeDrafts: true }).flatMap(s => s.agent ?? []));
+  for (const p of referencedPluginProfiles(references)) if (!profiles.some(e => e.id === p.id)) profiles.push(p);
+  return profiles.map((p) => {
+    const network = { networkReason: networkReason(app, p), pluginBackend: pluginBackendStatus(p) };
+    if (p.transport === "doubao") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : "omem doubao auth（设备码授权，omem doubao status 查权限）" };
+    if (p.transport === "doubao-cli") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : DOUBAO_CLI_INSTALL };
+    const e = catalogEntry(p.id);
+    // `installable`: a catalog npm package settings can install from the page (agents/adapter.ts).
+    return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: e && e.command === p.command ? installHint(e) : undefined, ...(e?.npm && e.command === p.command && { installable: true }) };
+  });
+}
+
+export function mcpBridge(): { command: string; args: string[] } {
+  const ts = resolve(here, "../../../mcp-bridge.ts");
+  const js = resolve(here, "../../../mcp-bridge.js");
+  return { command: process.execPath, args: [existsSync(js) ? js : ts] };
+}
+
+function localTime(app: App, at?: string) {
+  const now = at ? new Date(at) : new Date();
+  const fmt = new Intl.DateTimeFormat("zh-CN", { timeZone: app.config.timezone, dateStyle: "full", timeStyle: "short" });
+  return `${fmt.format(now)}（时区 ${app.config.timezone}，ISO ${now.toISOString()}）`;
+}
+
+/**
+ * Urgent and members-only Feishu messages: a rule's agent when the rule allows them; the owner's own
+ * runs that may post anywhere (the owner asks in words; the tool says to use them only then).
+ */
+function larkPowers(lark: LarkAccess, userId: string) {
+  if (lark.chats === null && userId === OWNER) return { urgent: true, private: true };
+  return lark.urgent || lark.private ? { urgent: !!lark.urgent, private: !!lark.private } : undefined;
+}
+
+/**
+ * `bot`: posts go out as that one of lark.bots (a conversation with it), not the main bot. `ownWatch`: a
+ * member's turn in his own 关注 (channels/listen-member.ts), set by the host: it gets lark_send into the
+ * 关注's groups (always a draft card to him, agents/tools.ts) and track_problem, which members otherwise lack.
+ */
+export type LarkAccess = { chats: string[] | null; draft?: boolean; urgent?: boolean; private?: boolean; bot?: string; ownWatch?: boolean };
+
+export type PreparedRun = {
+  acpWritable: boolean;
+  isolation: ReturnType<typeof ownRun>;
+  workspace?: WorkspaceMounts;
+  profile: AgentProfile;
+  capabilities: BackendCapabilities;
+  tools: Set<string>;
+  cwd: string;
+  /**
+   * Standing instructions: shared rules, role or spec, environment, learned context. Without the
+   * clock, so a session can keep them (as its system prompt) across turns; see `now`.
+   */
+  system: string;
+  /** The current time, said at the start of each turn. */
+  now: string;
+  /** What `system` is made of, reported with each turn for the run page. */
+  parts: InstructionParts;
+  scene: string[];
+  awareness: string;
+  sceneGuide: string;
+  token: string;
+  mcp: McpAccess;
+  extraMcp: Record<string, McpServerSpec>;
+  allowWrites: boolean;
+  doubaoPermission: ReturnType<typeof runAccess>["doubaoPermission"];
+  modes: string[];
+  /** Commands outside the backend's sandbox, no approvals (see prepareRun). */
+  fullAccess: boolean;
+  backendFull: boolean;
+  label: string;
+  /** The memories behind the preferences and experience in `system` (passive recall leaves them out). */
+  lessonIds: string[];
+  /** What passive recall may draw on: readable spaces (null = all) and whose own memories count. */
+  recall: { sourceSpace: string; spaces: string[] | null; agent: string | null; own: string; userId: string } | null;
+  /**
+   * Set when the instructions list skills by name only: each message or task then carries the
+   * descriptions of the skills close to it (skill-suggest.ts). `told`: the ones already described.
+   */
+  skillSuggest: { sourceSpace: string; told: string[]; outside?: ReadonlySet<string> } | null;
+};
+
+/** Sent with every task, including a resumed session that already has its role instructions. */
+export function turnHeader(prep: PreparedRun) {
+  const clock = `（${prep.now}）`;
+  return prep.isolation.box ? clock + "\n\n" + prep.isolation.note + " 写入失败时不要反复重试，告诉本人需要放开哪个目录。" : clock;
+}
+
+// Local host tools available for a device investigation. The run still needs the profile's tool and user permission.
+const boardReads = new Set([...DEFAULT_SPEC_TOOLS, "read_item", "lark_read", "lark_doc_fetch", "connect_list", "connect_request", "attach_artifact"]);
+const boardWrites = new Set(["remember", "write_page", "upsert_item"]);
+
+/**
+ * For a backend whose terminal cannot run the protected commands (capabilities.ts): what to do when
+ * the work needs them, so it neither tries the internal platforms in a browser nor reads the chat and
+ * calls that checked.
+ */
+/** For the owner's cloud Doubao at L2: the protected commands run on this host through omem, reads only. */
+export function cloudCommandsNote(names: string[]) {
+  return `- 内部命令行（${names.join("、")}）：用 omem 工具 run_protected_command 在 omem 所在的机器上运行（command 写程序名，args 写参数数组），用本人的登录、经 omem 的命令规则，能查到内网；只能跑插件登记为只读的调用，写操作不执行。查这些系统时用它，不用云端沙箱里自己装的同名命令\n`;
+}
+
+export function protectedCommandsNote(names: string[], tools: ReadonlySet<string>) {
+  if (tools.has("run_protected_command"))
+    return `- 内部命令行（${names.join("、")}）：这个后端的终端执行不了，不是没登录，也不用去登录。用 omem 工具 run_protected_command 运行它们（command 写程序名，args 写参数数组，不经 shell），规则、审批和登录由 omem 按这一轮处理；它们的其余用法（先读 help、输出长就写文件再读）照常。不要改用浏览器打开内部平台，也不要只读消息就当作查过了\n`;
+  const handOn = ["run_agent", "ask_agent"].filter(t => tools.has(t));
+  const how = handOn.length
+    ? `需要用它们查的，用 ${handOn.join(" 或 ")} 交给别的 Agent 去查（omem 会交给能执行它们的后端），写清要查什么、用哪条命令；交办时不要指定执行不了它们的后端`
+    : "这一轮交不了别的 Agent：需要用它们查的，在结果里写明哪一步没查、该用哪条命令查什么";
+  return `- 内部命令行（${names.join("、")}）：这个后端的终端执行不了，不是没登录，也不用去登录。${how}。不要改用浏览器打开内部平台，也不要只读消息就当作查过了\n`;
+}
+
+/**
+ * The run kind the owner's sandbox filter (`agents.ownSandbox.includeKinds` / `excludeKinds`) judges a run
+ * by: a delegation's review checks and its lead are reviews (`review`), whatever run they take place in,
+ * so reviews can go into the sandbox (and so run on full access there) while coding stays out.
+ */
+export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
+  return input.reviewCheck || input.reviewLead ? "review" : input.scene?.kind;
+}
+
+export function prepareRun(
+  app: App,
+  input: { actor: Actor; noExtraMcp?: boolean; browser?: import("../../../remote/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string },
+): PreparedRun {
+  const userId = input.userId ?? runUser(app, input.runId);
+  const spec = "spec" in input.actor ? input.actor.spec : null;
+  // An evaluation arm comparing versions of a role's instructions runs on the text it was given.
+  const role = spec ? null : input.replay?.roleText ? roleFromText((input.actor as { role: RoleName }).role, input.replay.roleText, app) : loadRole((input.actor as { role: RoleName }).role, app);
+  const roleName = role ? (input.actor as { role: RoleName }).role : "assistant";
+  // A member's run uses their own account of the backend when they logged in to it (agents/accounts.ts);
+  // not logged in to one that must be their own, it may move on in the run's fallback order (`own-or-other`).
+  // A keyed Codex / Claude Code keeps a member's sessions in a config directory of their own (core/ai-keys.ts).
+  const profile = withKeyedUser(input.profile ?? accountProfile(app, { ...input, userId }), userId, OWNER);
+  if (!input.shadow) recordRunAI(app, input.runId, profile, false);
+  if (role && input.runId && !input.shadow) run(app.db, "update runs set roles = coalesce(roles, '|') || ? || '|' where id = ? and instr(coalesce(roles, ''), ?) = 0", roleName, input.runId, `|${roleName}|`);
+  const spaceId = spec?.space && !input.spaceId ? spec.space : input.spaceId;
+  const space = findSpace(app, spaceId);
+  if (!space) throw new HttpError(404, `空间不存在：${spaceId}`);
+  if (!app.baseUrl) throw new Error("omem 服务尚未启动，无法为 Agent 提供工具");
+  const cwd = input.cwd ?? spec?.cwd ?? space.rootPath ?? spaceDir(app, space.id);
+  const tools = new Set(spec ? (spec.tools.length ? expandTools(spec.tools) : DEFAULT_SPEC_TOOLS) : role!.tools);
+  /**
+   * Answering someone who is not a user (guest role): only the role's own tools and the spaces it
+   * was given — no skills (they may describe internal systems), no related spaces, none of the
+   * owner's preferences or experience.
+   */
+  const guest = !spec && roleName === "guest";
+  // Skills are offered to everyone who can read them.
+  if (!guest) {
+    tools.add("list_skills");
+    tools.add("read_skill");
+  }
+  // Agents (and the main assistant) can ask one another a question; background roles cannot.
+  if (spec || roleName === "assistant") { tools.add("ask_agent"); tools.add("list_ai_backends"); }
+  // …and the owner: a question, or next steps as buttons under the reply. Waiting is for anyone
+  // whose tool call is held for approval.
+  if (spec || roleName === "assistant") for (const t of ["ask_user", "suggest_next", "withdraw_ask"]) tools.add(t);
+  // Working files: where a long task keeps its current results and a scheduled rule its report.
+  if (spec || roleName === "assistant") tools.add("write_file");
+  // Wake-ups for its own follow-up work (after a while, or on a message in a chat).
+  if (spec || roleName === "assistant") for (const t of ["wake", "cancel_wake"]) tools.add(t);
+  if (!guest) tools.add("wait_answer");
+  // A thread that may post into specific Feishu chats (watched groups) gets the bot's voice and notify.
+  if (input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
+  // …and, for an agent working there, the host's approval card for a protected command it is about to run.
+  if (input.lark?.chats?.length && (spec || roleName === "assistant") && !guest) tools.add("request_command_approval");
+  // A run whose commands omem sees (the command gate's wrappers: a credential plugin's commands, command rules,
+  // and the usual login tools in omem's sandbox) may say why one of them failed (command-trouble.ts).
+  const watched = credentialMethods().some(m => m.provides.commands.length) || currentRules(app).some(r => r.enabled && r.match.kind === "command") ||
+    app.config.security.protectedCommands.length > 0 || !!accountOf(profile) || app.config.agents.ownSandbox.mode !== "off";
+  if (!guest && !input.guestTurn && !input.shadow && backendCapabilities(profile).localTools && watched) tools.add("report_command_trouble");
+  for (const t of input.denyTools ?? []) tools.delete(t);
+  // Tools that need a model configured in settings → AI exist only once it is (generate_image).
+  if (tools.has("generate_image") && !categoryStatus(app.config, "image", app.home).ready) tools.delete("generate_image");
+  // A review check only reads and reports, whatever its profile may do elsewhere.
+  if (input.reviewCheck || input.reviewLead) {
+    for (const t of [...tools]) if (!REVIEW_TOOLS.includes(t) && t !== "wait_answer") tools.delete(t);
+    tools.add(input.reviewLead ? "rule_review" : "submit_review");
+    if (input.reviewCheck) tools.add("submit_change_points");
+  }
+  for (const t of input.addTools ?? []) tools.add(t);
+  if (guest || input.guestTurn) tools.delete("collect_eval_case");
+  if (input.guestTurn || spec || roleName !== "assistant" || input.shadow || input.scene?.chat !== true)
+    for (const t of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_tabs_overview", "browser_tabs_propose"]) tools.delete(t);
+  // A replay arm reads and nothing else, whatever its role or profile may do elsewhere.
+  if (input.replay) for (const t of [...tools]) if (!input.replay.tools.includes(t)) tools.delete(t);
+  if (input.boardAccess) {
+    for (const name of tools) {
+      if (!boardReads.has(name) && !(input.boardAccess === "write" && boardWrites.has(name))) tools.delete(name);
+    }
+  }
+  if (input.investigationTools) for (const t of tools) if (!input.investigationTools.includes(t)) tools.delete(t);
+  // Not what the person it works for may not do (src/auth/tools.ts), nor what needs something they lack.
+  dropUnavailable(app, userId, tools);
+  if (GUEST_ROLES.includes(roleName) || input.guestTurn)
+    for (const name of WEB_TOOL_NAMES) tools.delete(name);
+  // A role may name a plugin's tool outright (the follow-up reads a pull request's checks): while that plugin
+  // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
+  const registered = new Set(toolList().map(t => t.name));
+  for (const t of tools) if (!registered.has(t)) tools.delete(t);
+  const baseCapabilities = backendCapabilities(profile, app, userId);
+  const access = input.runId && baseCapabilities.where === "cloud" ? cloudAccess(app, profile, undefined, userId) : null;
+  const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
+  if (access?.mode && (access.level ?? 0) < 2) for (const t of tools) if (!app.config.agents.cloudTools.tools.some(name => name === t)) tools.delete(t);
+  if (capabilities.omemAccess === "none") tools.clear();
+  // The protected commands through omem (run_protected_command, protected-run.ts): for a backend with this host's
+  // terminal that cannot run them there (the Doubao CLI), and, reads only, for the owner's cloud Doubao at L2.
+  const commandsViaOmem = !profile.peer && (capabilities.localTools && !capabilities.protectedCommands || capabilities.omemAccess === "cloud-cli" && userId === OWNER);
+  if (commandsViaOmem && !guest && !input.guestTurn && !input.shadow && !input.denyTools?.includes("run_protected_command") &&
+    commandDeclarations(app.config.security.protectedCommands).length) tools.add("run_protected_command");
+  const spaces =
+    input.spaces !== undefined ? input.spaces : spec ? (spec.spaces.includes("*") ? null : [...new Set([space.id, ...spec.spaces])]) : roleName === "assistant" ? null : [space.id];
+  const scoped = scopeFor(app, userId, spaces)?.filter(id => !input.readScope || input.readScope.includes(id)) ?? (input.readScope ?? null);
+  if (scoped && !scoped.includes(space.id)) throw new HttpError(403, `${userName(app, userId)} 不能访问空间 ${space.id}`);
+  // Related spaces: a run limited to its space also reads them (never writes), so work in one
+  // repo or project sees what the others it depends on already say.
+  const allowed = scopeFor(app, userId, input.readScope ?? null);
+  const related = guest ? [] : relatedSpaces(app, space.id).filter((r) => !allowed || allowed.includes(r.space));
+  const readable = scoped ? [...new Set([...scoped, ...related.map((r) => r.space), ...(input.alsoRead ?? []).filter((id) => !allowed || allowed.includes(id))])] : null;
+  const sourceSpaces = spec?.plugin ? pluginSourceSpaces(app, spec.plugin, userId)?.filter(id => (!allowed || allowed.includes(id)) && (!input.spaces || input.spaces.includes(id))) : undefined;
+  const writable = input.boardAccess === "read" ? [] : scoped ?? undefined;
+  // Modules may preserve hand-in tools for a member's specialized run.
+  const fixKept = userId !== OWNER ? [...tools].filter((t) => extensions("runToolGrants").some((grant) => grant(app, userId, input.runId, t))) : [];
+  trimTools(app, userId, tools, { spaces: readable, writable });
+  for (const t of fixKept) tools.add(t);
+  // A member's own 关注 drafts its replies to him through the bot, only into its groups (LarkAccess.ownWatch;
+  // the same two tools callTool lets through for it, channels/listen-member.ts OWN_WATCH_TOOLS).
+  if (input.lark?.ownWatch && userId !== OWNER && input.lark.draft && input.lark.chats?.length && !guest && !input.guestTurn)
+    for (const t of ["lark_send", "track_problem"]) if (!input.denyTools?.includes(t) && registered.has(t)) tools.add(t);
+  // Feishu posting: the owner's own runs may post anywhere they are asked to; others only where their thread lives.
+  const lark = input.lark ?? { chats: userId === OWNER ? null : [] };
+  const account = accountOf(profile);
+  const base = new URL(app.baseUrl);
+  if (egressRequested(app.config,profile) && egressSupport().ok) base.hostname = "127.0.0.1";
+  let toolBase = base.origin;
+  const reconciling = roleName === "flow-reconcile";
+  const browserRun = !reconciling && (spec || !GUEST_ROLES.includes(roleName)) && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead && !input.replay && !input.shadow && !input.reviewCheck && !input.reviewLead && !profile.peer && capabilities.localTools;
+  const readOnly = reconciling || !!(input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.reviewCheck || input.reviewLead || input.replay);
+  // 完全访问: a run's own setting (a rule's switch, or the guest setting for a turn answering a guest) wins;
+  // otherwise the profile's or the built-in role's, for the owner's own runs only. Checks, replays and comparisons never.
+  const ownDefault = userId === OWNER && (spec ? spec.fullAccess : !GUEST_ROLES.includes(roleName) && !!roleOverlay(app, roleName).fullAccess);
+  const legacyFull = !readOnly && !input.shadow && (input.fullAccess ?? ownDefault);
+  const allowWrites = !readOnly && (spec ? spec.writes : role!.writes);
+  const guestTurn = !!input.guestTurn || (!spec && GUEST_ROLES.includes(roleName));
+  const mounts = (readOnly: boolean) => {
+    // The evaluation creates this private cwd just for this arm, so restoring relative outputs need
+    // not make the library or a repository writable.
+    if (input.replay?.view.commandReplay?.root === cwd) return { ro: [], rw: [canonical(cwd)] };
+    const trees = input.worktrees ?? (readOnly ? input.reviewTrees : undefined);
+    return trees && (trees.length || input.worktreeAccess === "read") ? workspaceMounts(app, trees,
+      input.worktreeAccess === "commit" ? input.runId ?? undefined : undefined,
+      input.worktreeAccess === "read" || readOnly ? "read" : "write") : undefined;
+  };
+  const isolation = ownRun(app, profile, cwd, guestTurn || !allowWrites || !!input.shadow, input.runId,
+    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
+  if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
+  // Someone else's browser opens only in a desktop executor, which mounts that person's own profiles and nothing
+  // else (desktop-executor.ts). A member's run outside any sandbox runs here as omem's own system user, where a
+  // browser could be pointed at anyone's profile: omem gives it no browser and no desktop.
+  const unisolatedMember = userId !== OWNER && !isolation.box && !account;
+  const browserProfilesRoot = browserRun && !unisolatedMember ? runBrowserProfilesRoot(app, userId, !!account) : undefined;
+  // A lent profile is mounted only in a sandbox's desktop executor (remote/lending.ts).
+  const executorBrowser = !!browserProfilesRoot && !!(isolation.box || account);
+  if (!executorBrowser) tools.delete("borrow_browser_profile");
+  let workspace: WorkspaceMounts | undefined = isolation.box?.plan ?? (account ? mounts(false) : undefined);
+  // An overlapping check can write its host-created detached snapshot, alongside the read-only originals.
+  if (account && workspace && input.worktreeAccess === "read" && input.runId) {
+    const dir = canonical(cwd);
+    if (under(dir, join(canonical(app.runsDir), input.runId, "snap"))) workspace.rw.push(dir);
+  }
+  // A member's account sandbox: the owner's card-approved mounts for this user or space. The same
+  // workspace object reaches the command executor (commandWork), so protected commands share them;
+  // a one-off run on a borrowed login replaces the workspace with an empty one and gets none.
+  if (account && !guestTurn && !input.shadow) {
+    const granted = applyGrants(app, { userId, spaceId: space.id, runId: input.runId ?? null,
+      home: canonical(account.home), masked: account.masked });
+    if (granted.grants.length || granted.missing.length) {
+      workspace = { ...(workspace ?? { ro: [], rw: [] }),
+        ro: [...(workspace?.ro ?? []), ...granted.ro], rw: [...(workspace?.rw ?? []), ...granted.rw],
+        grants: granted.grants };
+      if (granted.missing.length && input.runId)
+        addRunEvent(app, input.runId, "status", { text: "本人授权但这台机器上不存在的目录本轮跳过：" + granted.missing.join("、") });
+    }
+  }
+  if (isolation.box && spec?.cwd && !input.cwd) {
+    const target = canonical(cwd);
+    if (under(target, isolation.box.data) && !under(target, canonical(space.rootPath ?? spaceDir(app, space.id))))
+      throw new Error("档案的工作目录不属于本空间，不能从 omem 数据目录挂回沙箱");
+  }
+  const accessMode = runAccess(reconciling ? "per-role" : app.config.agents.fullAccess, {
+    owner: userId === OWNER && !input.shadow && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead, guest: guestTurn, box: isolation.box, allowWrites, legacyFull,
+  });
+  const acpBackend = profile.transport === "acp" || (profile.transport === "doubao-cli" && doubaoFeatures(profile).acp);
+  const backendFull = acpBackend && allowWrites && !guestTurn && !input.shadow && app.config.agents.backendFullAccess.includes(sourceOf(profile));
+  const memorySpaces = spacesWithCapability(app, userId, "memories.view");
+  const guide = spaceGuide(app, space.id).trim();
+  // A coding run (a round, its reviews and helpers) also gets what its repositories say about themselves.
+  const repos = guest ? [] : workRepos(app, input.runId).filter((id) => id !== space.id).flatMap((id) => findSpace(app, id) ?? []);
+  const repoGuides = repos.map((r) => ({ r, text: spaceGuide(app, r.id).trim() })).filter((g) => g.text).map((g) => `## 仓库 ${g.r.name}（${g.r.id}）的说明（SPACE.md）\n\n${g.text}`).join("\n\n");
+  // Skills mounted on the space, the business it belongs to and the repositories it works in.
+  const parent = space.parentId ? findSpace(app, space.parentId) : null;
+  const skillSpaces = [space, ...(parent ? [parent] : []), ...repos].filter(s => (!input.boardAccess && userId === OWNER) || !readable || readable.includes(s.id));
+  const mounted = !tools.has("read_skill") ? { text: "", names: [] as string[] } : spaceSkillsText(app, skillSpaces);
+  // A built-in role learns like a spec: its own experience and preferences, its regular skills first.
+  // The main assistant's own are the ones taught to `assistant` (a nightly review writes them there).
+  const told: LessonSet = guest ? { text: "", ids: [] } : input.lessons !== undefined ? { text: input.lessons, recallNote: input.recallNote, ids: input.lessonIds ?? [] } : standingLessons(app, space.id, userId, spec?.name ?? roleName, tools.has("recall"));
+  const lessons = [told.text, tools.has("recall") && told.recallNote].filter(Boolean).join("\n\n");
+  const profileSkills = input.boardAccess ? spec?.skills ?? role!.skills : undefined;
+  // With vectors for every skill, the directory is names only and each message or task brings the
+  // descriptions of the skills close to it; a replay arm keeps the directory it is compared on.
+  const suggest = tools.has("read_skill") && !input.replay && skillSuggestReady(app);
+  const namedSkills = spec ? spec.skills : roleName === "assistant" && !suggest ? undefined : role!.skills;
+  // An evaluation arm whose configuration runs without some skills: they are not in its directory either.
+  const hideSkills = input.replay?.view.hideSkills;
+  const skillsOutside = hideSkills?.length
+    ? new Set([...(profileSkills ? skillsOutsideScope(app, profileSkills, readable) : skillsOutsideScope(app, namedSkills, [])), ...hideSkills])
+    : profileSkills && skillsOutsideScope(app, profileSkills, readable);
+  const skills = !tools.has("read_skill") ? "" : skillIndex(app, namedSkills, mounted.names, skillsOutside, suggest);
+  // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
+  const ownSkills = !tools.has("read_skill") || guest || input.boardAccess || input.shadow || input.replay ? "" : personalSkillLines(app, userId);
+  // Only what this run can do with them: an assistant run by a rule may consult but not hand work over.
+  const agentUse = tools.has("run_agent") ? "可用 run_agent 交给它们" : tools.has("ask_agent") ? "这次运行不能交办，需要它们的专长时用 ask_agent 请教" : "";
+  const agents = roleName === "assistant" && !spec && agentUse ? agentIndex(app) : "";
+  const routing = !guest && DELEGATING.some((t) => tools.has(t)) ? routingGuide(app, profile) : "";
+  // HTTP sessions have no MCP help or shell bridge to discover replacements for tools mentioned in mixed sections.
+  const unavailable = access?.mode ? new Set([...toolList().map(t => t.name), "omem_call", "omem_help"].filter(name => !tools.has(name))) : undefined;
+  const searchTools = ["search", "scan", "find_symbol"].filter(t => tools.has(t)).join("、");
+  const awareness = input.awarenessNote?.(tools.size > 0) ?? "";
+  const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n") }, tools);
+  const matched: string[] = [];
+  const render = (text: string) => toolSections(text, tools, capabilities.localTools, scene, matched, unavailable);
+  const instructions = spec?.instructions && render(spec.instructions);
+  const body = spec
+    ? `# 角色：${spec.description}\n\n${render(spec.prompt)}${instructions ? `\n\n## 工作约定（AGENTS.md）\n\n${instructions}` : ""}`
+    : `# 角色：${role!.description}\n\n${render(role!.body)}`;
+  const common = commonGuide(tools, capabilities, scene, matched, unavailable) + (access?.mode ? cloudToolGuide(tools, access.mode, (access.level ?? 0) >= 2) : "");
+  // Who else is on the network (core/mesh.ts): for the owner's own assistant and profiles that can ask.
+  const mesh = userId === OWNER && tools.has("ask_agent") ? meshNote(app) : "";
+  // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
+  const inputs = profile.keyModels ? keyedModelInfo(profile)?.inputs : undefined;
+  const textOnly = !!inputs && !inputs.includes("image") ? "\n- 这次用的模型只读文字、看不了图片：遇到图片（飞书消息里的、附件里的）不要用图片工具打开，直接说明这个模型看不了图，需要的话请对方用文字描述，或换一个能看图的模型再问" : "";
+  const unrunnable = capabilities.localTools && !capabilities.protectedCommands ? protectedCommandLabels(app.config.security.protectedCommands) : [];
+  // A sandboxed run reaches browsers only through its desktop executor (desktop-executor.ts), which
+  // runs the packaged script and puts the request gate in front of the page; the library copy of
+  // the script may be an older one, and is not even visible inside the sandbox.
+  const browserNote = capabilities.localTools && executorBrowser
+    ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n" +
+      (tools.has("borrow_browser_profile") ? "- 要用别人登录过的浏览器资料，先调 omem 工具 borrow_browser_profile 请资料的主人批准，再按它给的名字打开；不要按别人的资料名直接打开，那只会新建一份空资料\n" : "")
+    : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${nameForOthers(app, OWNER)}来做\n` : "";
+  const commandNote = (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(protectedCommandLabels(app.config.security.protectedCommands)) : "")
+    : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
+  // Role texts call the owner "本人"; other people reading an answer do not know who that is.
+  const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? nameForOthers(app, OWNER) : "";
+  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessons ? `\n\n## 本人的偏好与以往经验（记忆中保存，按需遵循；与本次要求冲突时以本次为准）\n\n${lessons}` : ""}${mounted.text ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted.text}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
+  const system = [common, body, environment].join("\n\n---\n\n");
+  const commandWork = (): WorkspaceMounts => {
+    // The executor shares the run's final mounts: card-approved folders go with it too. A run on a
+    // borrowed login replaces this workspace with an empty one below, so those one-offs get none.
+    if (isolation.box) return ownCommandWorkspace(isolation.box);
+    const dir = canonical(cwd);
+    const shareCwd = ![canonical(app.home), canonical(account!.home), "/tmp", "/"].some(root => under(root, dir));
+    const read = guestTurn || !allowWrites || !!input.shadow;
+    const work = workspace ?? { ro: read && shareCwd ? [dir] : [], rw: !read && shareCwd ? [dir] : [] };
+    return { ...work, rw: [...new Set([...work.rw, ...(input.inbox ? [canonical(input.inbox)] : [])])],
+      // Same host-selected paths as this member's Agent environment below. Borrowed one-offs
+      // replace the entire workspace, removing these directories and the grants together.
+      runDirs: { runDir: input.runId ? join(canonical(app.runsDir), input.runId, "scratch") : undefined,
+        artifactDir: input.inbox } };
+  };
+  const commandSandbox = isolation.box || account ? { profile, own: isolation.box, workspace: commandWork() } : undefined;
+  const tmp = commandSandbox && acquireSandboxTmp(app, input.shadow || input.replay ? null : input.runId, userId, guestTurn, input.guestSenderId);
+  if (tmp) {
+    if (isolation.box) isolation.box.plan.privateTmp = tmp.path;
+    else {
+      const dir = canonical(cwd);
+      workspace = { ...(workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] }), privateTmp: tmp.path };
+    }
+    // The protected commands omem runs for the agent see this turn's /tmp too (a command started in
+    // /tmp/<dir> runs there, and what it writes is there afterwards); the executor keeps its own
+    // scratch (TMPDIR) below it, hidden from both.
+    commandSandbox!.workspace = { ...commandSandbox!.workspace, privateTmp: tmp.path };
+  }
+  const gateDir = commandGateDir(app, !!commandSandbox);
+  const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
+  if (tmp) {
+    const off = onToolTokenRevoked(token, () => {
+      off();
+      tmp.release();
+    });
+  }
+  if (input.runId && userId === OWNER)
+    watchCommandGate(app, input.runId, !commandSandbox && !profile.peer && capabilities.protectedCommands ? gateDir : null);
+  if (commandSandbox && input.runId) {
+    const runId = input.runId;
+    markSandboxedRun(runId);
+    const off = onToolTokenRevoked(token, () => { off(); unmarkSandboxedRun(runId); });
+  }
+  return {
+    isolation,
+    workspace,
+    ...accessMode,
+    fullAccess: accessMode.fullAccess || backendFull,
+    backendFull,
+    profile,
+    capabilities,
+    tools,
+    cwd,
+    system, scene, awareness, sceneGuide: matched.join("\n\n"),
+    // A replay arm answers as of the question's time.
+    now: `现在：${localTime(app, input.replay?.view.asOf)}`,
+    parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.text.length - ownSkills.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.text.length + ownSkills.length },
+    token,
+    mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(), env: {
+      ...agentToolEnv(app.home, toolBase, token, gateDir),
+      ...(input.replay?.view.tape ? { OMEM_EVAL_REPLAY: "1" } : {}),
+      ...(commandSandbox ? { GIT_ASKPASS: join(app.home, "bin", "sandbox", "bin", "git-askpass"), GIT_TERMINAL_PROMPT: "0" } : {}),
+      ...(input.inbox ? { OMEM_ARTIFACTS: input.inbox } : {}),
+      // A run in someone's own account sandbox sees omem's files only through this folder (sandbox.ts sandboxCommand).
+      ...(account && input.runId ? { OMEM_RUN_DIR: join(canonical(app.runsDir), input.runId, "scratch") } : {}),
+      ...(browserProfilesRoot ? { OMEM_BROWSER_PROFILES: browserProfilesRoot } : {}),
+      ...(profile.peer ? { OMEM_PEER_MEMBER: userId } : {}),
+      ...(guest || unisolatedMember || input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.replay ? { OMEM_DESKTOP_TOOLS: "off" } : {}),
+    } },
+    // Its own MCP servers: the ones written into the profile, and the ones it names from the owner's list
+    // (mcp-servers.ts) — those only on the owner's own runs, since they carry the owner's keys.
+    extraMcp: (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(guest || userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
+    allowWrites,
+    modes: readOnly ? ["read-only", "default", "plan"] : spec ? (spec.writes ? ["acceptEdits", "default"] : ["read-only", "default", "plan"]) : role!.modes,
+    label: spec ? spec.name : roleName,
+    lessonIds: told.ids,
+    // Guests never see the owner's memories unasked. `agent` names the run in the recall accounting
+    // (none for the main assistant); `own` is whose memories it sees besides the shared ones.
+    recall: guest ? null : { sourceSpace: input.spaceId, spaces: memorySpaces?.filter(id => !readable || readable.includes(id)) ?? readable, agent: spec?.name ?? (roleName === "assistant" ? null : roleName), own: spec?.name ?? roleName, userId },
+    skillSuggest: suggest ? { sourceSpace: input.spaceId, told: [...(namedSkills ?? []), ...mounted.names], outside: skillsOutside } : null,
+  };
+}
+
+/**
+ * A profile's extra MCP servers as the backend gets them (without omem's own `readOnly` mark); a
+ * replay arm only gets those marked `readOnly: true` (a research profile's search, never one that writes).
+ */
+function extraMcpFor(mcp: Record<string, McpServerSpec>, onlyReadOnly: boolean): Record<string, McpServerSpec> {
+  return Object.fromEntries(
+    Object.entries(mcp)
+      .filter(([, s]) => !onlyReadOnly || s.readOnly === true)
+      .map(([name, s]) => {
+        const { readOnly: _, ...rest } = s;
+        return [name, rest as McpServerSpec];
+      }),
+  );
+}
+
+/** Tools that hand work to another run and accept an `execution` choice. */
+const DELEGATING = ["run_agent", "ask_agent", "delegate_code", "review_branch", "continue_code_run", "generate_wiki"];
+/**
+ * The owner's routing candidates, for a run that delegates. Without them in view the assistant
+ * never looked them up (list_ai_backends) and every delegation used the profile default.
+ */
+function routingGuide(app: App, profile: AgentProfile) {
+  const r = app.config.agents.routing;
+  if (!r.automatic) return "";
+  const candidates = routingCandidates(app);
+  const ai = (c: { profile: string; model?: string; effort?: string }) => [c.profile, c.model, c.effort].filter(Boolean).join(" / ");
+  const cloud = choosableProfiles(app).some(p => backendCapabilities(p).where === "cloud");
+  // What changes during a session (load, the time) is not written here: these instructions are sent
+  // once per session. The time opens every turn; the load comes from list_ai_backends.
+  return [
+    `你这次用的是 ${ai({ profile: profile.id, model: profile.model, effort: profile.effort })}；交办出去的运行不带 execution 时用对方档案的设置。`,
+    ...(r.guidance.trim() ? [`本人的总体偏好：${r.guidance.trim()}`] : []),
+    ...(candidates.length ? ["本人列出的候选：", ...candidates.map((c) => `- ${ai(c)}：${candidateWhen(candidates, c)}`)] : []),
+    "偏好和候选里写了时段的（峰谷价格、排队高峰、某段时间不用），按每轮消息开头的现在时间对照着选。",
+    "交办前用 list_ai_backends 看各模型现在的占用（正在用/上限）和近 7 天的完成、失败：同样合适时选空闲、失败少的，满了的会排队。",
+    "它的 quota 是账号的套餐额度（各窗口已用百分比、多久后重置、周额度每天还能用多少）：标了 avoid 的账号快用完了，同样合适时选别的；本人偏好里写了额度条件的，按这些数字对照。",
+    ...(one(app.db, "select 1 from replays where verdict in ('win','loss','tie') and axis in ('A1','A2') limit 1") ? ["其中的 replay28d 是夜间复盘的单变量对比（同一题只换模型），样本小，只作参考。"] : []),
+    ...(cloud ? ["交给云端后端时把原文材料写进任务。本人确认并启用的后端还能经 HTTP 补查少数只读工具。需要调工具交结果的任务选本地后端。"] : []),
+  ].join("\n");
+}
+
+export function taskSkillHints(app: App, input: RoleRunInput & { spec?: AgentSpec }, suggest: NonNullable<PreparedRun["skillSuggest"]>) {
+  return suggestSkills(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpace: suggest.sourceSpace, exclude: new Set(suggest.told), outside: suggest.outside,
+      trace: (t) => { if (input.runId && !input.shadow) addRunEvent(app, input.runId, "skills", { about: "task", ...(input.checkName || input.spec?.name ? { who: input.checkName ?? input.spec?.name } : {}), ...t }); } }).catch((e) => {
+      console.warn("[omem] 给任务带上相近的技能失败：", (e as Error).message);
+      return [];
+    });
+}
+
+export function taskWithHints(task: string, memories: string, skillHits: Awaited<ReturnType<typeof taskSkillHints>>, tools: ReadonlySet<string>) {
+  return [task, memories, tools.has("read_skill") ? skillBlock(skillHits, "这次任务") : ""].filter(Boolean).join("\n\n");
+}
+
+export function reportAiUsage(profile: AgentProfile, prep: PreparedRun, selection: AgentRequest["selection"], emit: (e: AgentEvent) => void) {
+  if (profile.transport !== "doubao-cli" || doubaoFeatures(profile).acp)
+    emit({ type: "status", text: aiUsageText(profile, prep.fullAccess ? "完全访问" : undefined, selection) });
+}
