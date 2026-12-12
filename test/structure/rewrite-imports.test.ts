@@ -90,6 +90,39 @@ import("../loops/demo/jobs/start.ts?raw#part");`);
       'export type { T } from "../../src/loops/demo/types"; import "../../src/loops/demo/lib";');
   });
 
+  it("保留源码和构建产物里指向共用资源的模板路径", () => {
+    const source = [
+      'new URL(`../../plugins/demo/skills/${name}/SKILL.md`, import.meta.url);',
+      'new URL(`../../../plugins/demo/skills/${name}/SKILL.md`, import.meta.url);',
+      'new URL(`../part-${name}/file`, import.meta.url);',
+      'new URL(`../plugins/${name}`, site);',
+    ];
+    const result = rewriteImports("src/old/api.ts", source.join("\n"), moved);
+    expect(result).toBe([
+      'new URL(`../../../plugins/demo/skills/${name}/SKILL.md`, import.meta.url);',
+      'new URL(`../../../../plugins/demo/skills/${name}/SKILL.md`, import.meta.url);',
+      ...source.slice(2),
+    ].join("\n"));
+    expect(rewriteImports("src/loops/demo/api.ts", result, moved)).toBe(result);
+  });
+
+  it("测试换层后按原位置读夹具，只处理从 node:path 引入的路径函数", () => {
+    const source = [
+      'import { join, resolve as locate } from "node:path";',
+      'join(import.meta.dirname, "fixtures", "demo", name);',
+      'locate(import.meta.dirname, "../data");',
+      'join(import.meta.dirname, dir, "file");',
+      'join(root, "fixtures");',
+      'resolve(import.meta.dirname, "fixtures");',
+    ];
+    expect(rewriteImports("test/demo.test.ts", source.join("\n"), moved)).toBe([
+      source[0],
+      'join(import.meta.dirname, "../../fixtures", "demo", name);',
+      'locate(import.meta.dirname, "../../../data");',
+      ...source.slice(3),
+    ].join("\n"));
+  });
+
   it("不猜运行时计算的路径", () => {
     const source = "import(`./jobs/${name}.ts`); import(path); fetch('./api.ts');";
     expect(rewriteImports("src/old/api.ts", source, moved)).toBe(source);

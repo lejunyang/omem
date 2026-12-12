@@ -31,7 +31,18 @@ node scripts/restructure/move-module.ts --all --check
 
 - **只对齐一批**时，把 `--all` 换成批次名。脚本用 `git mv` 移动已跟踪文件，目标已有文件时会先报错。调用方的修改保留在工作区，检查 `git diff HEAD` 时能同时看到移动和改写。
 - **复查**时，`--check` 不写文件。还有待移动的文件或待更新的路径时，它返回非零退出码。已经搬过的模块重新运行也会检查新加的调用方。
-- **检查动态路径**时，留意运行时拼出的文件名、从当前目录读的资源和硬编码的路径表。脚本能改字面量导入、测试里的模块模拟和相对 `import.meta.url` 的资源。其他按路径取数的清单见 `move-module.ts` 的 `inventories`。
+- **相对路径**包括字面量导入、测试里的模块模拟和相对 `import.meta.url` 的资源。模板 URL 只改首个插值前的完整目录。用 `node:path` 具名导出的 `join` 或 `resolve` 拼路径时，脚本能改 `import.meta.dirname` 后紧跟的字符串。
+- **手动核对**运行时算出的路径和随模块一起移动的资源目录。按路径取数的清单见 `move-module.ts` 的 `inventories`。拆分文件或增删导入行后，对照原函数和表达式检查 `scripts/owner-inventory.ts` 里的复核行列。
+
+## 接下来可以并行准备的三批
+
+下表是试搬过的分法，还没写进 `batches.ts`。各自准备文件清单和测试，按模块依次运行脚本、检查并提交。三批都会改 `src/agents/tools.ts` 里的引用，后一批在前一批的提交上重跑。
+
+| 目标 | 怎么拆 | 重点检查 |
+| --- | --- | --- |
+| `loops/uidesign` | 顶层 9 个 HTTP 入口进 `http/`，4 个 `probe-*` 进 `probe/`，`protos`、`proto-args`、`repo-proto`、`playground` 和 `promote` 进 `protos/`。顶层剩 25 个文件 | 19 个设计测试、模块开关、原型转正。用源码和构建产物分别确认技能文件的位置 |
+| `loops/flows` | 5 个 `follow*`、4 个 `plugin-*`、3 个 `stage-*` 分别进 `follow/`、`plugins/`、`stages/`。顶层剩 23 个文件 | 流程、研究、PostgreSQL 索引和 SQL 来源。保留 `engine.ts`、`follow.ts` 原有行数上限 |
+| `loops/chat/pair` | 从 `src/agents/` 移出 13 个 `pair-*` 文件，12 个对应测试随迁 | 跑会话和 Pair 测试，连同已迁到洞察模块的统计测试一起检查 |
 
 ## 新增一批
 
