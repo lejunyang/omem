@@ -1,12 +1,12 @@
 import { computed, ref, shallowRef, toRaw, watch, type Ref } from "vue";
-import { mockContentSchema, type MockContent, type MockInterface } from "../shared/mock-set";
-import type { MockRevision, MockSet, MockSnapshot } from "../shared/mock-sync-types";
-import { countDraftChanges, interfaceFromRequest, issueTarget, rebaseDraft } from "../shared/mock-view";
-import { MockCommandError, type MockTabContext } from "../shared/use-mock-tab";
+import { mockContentSchema, type MockContent, type MockInterface } from "../shared/mock/mock-set";
+import type { MockRevision, MockSet, MockSnapshot } from "../shared/mock/mock-sync-types";
+import { countDraftChanges, interfaceFromRequest, issueTarget, rebaseDraft } from "../shared/mock/panel/mock-view";
+import { MockCommandError, type MockTabContext } from "../shared/mock/panel/use-mock-tab";
 
 // DevTools 面板「Mock」页的编辑状态（稿子 panel-mock*）：选哪个集、它的草稿、改了几处、保存成新版本、冲突、校验、历史。
 // 编辑是“草稿 → 保存成新版本”：草稿按集记在这里（App 里建一次，面板开着就一直在），切到网络页再回来、换个集再换回来都不丢；
-// 保存时带上一版的版本号，别人先存了（409）就给“在新版本上重新套一次”（shared/mock-view.ts 的 rebaseDraft）。
+// 保存时带上一版的版本号，别人先存了（409）就给“在新版本上重新套一次”（shared/mock/panel/mock-view.ts 的 rebaseDraft）。
 // 读写都经后台（omem-mock:command），和侧边栏是同一份集和缓存。
 
 export type MockEditorTab = "interfaces" | "axes" | "scenes" | "history";

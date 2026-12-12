@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { DeviceOrientation } from "../../shared/device-emulation";
-import UiBadge from "../../shared/ui/UiBadge.vue";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiExtraIcon from "../../shared/ui/UiExtraIcon.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
-import UiNotice from "../../shared/ui/UiNotice.vue";
-import UiSegmented from "../../shared/ui/UiSegmented.vue";
-import UiTextarea from "../../shared/ui/UiTextarea.vue";
-import { useCdpMode } from "../../shared/use-cdp-mode";
-import type { DeviceEmulationContext, DeviceProfilePatch } from "../../shared/use-device-emulation-context";
+import type { DeviceOrientation } from "../../shared/device/device-emulation";
+import UiBadge from "../../shared/ui/feedback/UiBadge.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiExtraIcon from "../../shared/ui/icons/UiExtraIcon.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
+import UiNotice from "../../shared/ui/feedback/UiNotice.vue";
+import UiSegmented from "../../shared/ui/controls/UiSegmented.vue";
+import UiTextarea from "../../shared/ui/controls/UiTextarea.vue";
+import { useCdpMode } from "../../shared/network/use-cdp-mode";
+import type { DeviceEmulationContext, DeviceProfilePatch } from "../../shared/device/use-device-emulation-context";
 import DeviceAdvancedSettings from "./DeviceAdvancedSettings.vue";
 
 // DevTools 的「设备模拟」页：左边设备列表，右边改选中设备的尺寸、触摸、UA。popup 里只有开关和当前设备一句话。

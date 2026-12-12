@@ -1,16 +1,16 @@
-import { dragEnds, pointerAction, pointTarget, scrollAction } from "./actuator-actions.ts";
-import { center } from "./actuator-events.ts";
-import { decodeUploadFiles, fileTransfer, inputFiles, type UploadFileData } from "../shared/upload-files.ts";
-import { dropFiles } from "./actuator-events.ts";
-import type { ActuatorStep } from "../shared/bridge-protocol.ts";
-import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
-import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
+import { dragEnds, pointerAction, pointTarget, scrollAction } from "./actuator/actuator-actions.ts";
+import { center } from "./actuator/actuator-events.ts";
+import { decodeUploadFiles, fileTransfer, inputFiles, type UploadFileData } from "../shared/actuator/upload-files.ts";
+import { dropFiles } from "./actuator/actuator-events.ts";
+import type { ActuatorStep } from "../shared/bridge/bridge-protocol.ts";
+import { LOGIN_RULES, loginReason } from "../shared/actuator/actuator.ts";
+import type { DomCommand, DomReply } from "../shared/actuator/actuator-messages.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
-import { paginateBrowserText } from "../shared/bridge-results.ts";
-import { queryDeep } from "./actuator-tree.ts";
-import { candidate, locate, visible } from "./actuator-dom.ts";
-import { pageText, pageView } from "./actuator-view.ts";
-import { createOverlay, highlightElement, type FollowHandle } from "./overlay-kit.ts";
+import { paginateBrowserText } from "../shared/bridge/bridge-results.ts";
+import { queryDeep } from "./actuator/actuator-tree.ts";
+import { candidate, locate, visible } from "./actuator/actuator-dom.ts";
+import { pageText, pageView } from "./actuator/actuator-view.ts";
+import { createOverlay, highlightElement, type FollowHandle } from "./overlay/overlay-kit.ts";
 
 const target = globalThis as typeof globalThis & { __omemActuator?: (command: DomCommand, sites: string[], expectedUrl: string, expiresAt: number, scopeUrl?: string) => Promise<DomReply> };
 if (!target.__omemActuator) {

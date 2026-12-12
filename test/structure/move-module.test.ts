@@ -36,7 +36,7 @@ function fixture() {
 
 describe("按模块搬迁", () => {
   it("在途分支合入后，已搬的源码和测试不能回到旧位置", () => {
-    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src", "roles"], { encoding: "utf8" });
+    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src", "chrome/src", "roles"], { encoding: "utf8" });
     const tracked = new Set(paths.split("\0"));
     const moves = expandMoves(tracked, Object.values(batches).flat());
     const pending = [...moves.keys()].filter(file => tracked.has(file));
@@ -66,6 +66,23 @@ describe("按模块搬迁", () => {
       git("add", "src/new.ts");
       expect(moveModule(root, rules, false)).toEqual({ moves: [], edits: ["src/new.ts"] });
       expect(get("src/new.ts")).toBe('import "./loops/demo/api.ts"; import "./loops/demo/http.ts";');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it("扩展模块搬迁会同步修改宿主的契约测试和扩展的内部引用", () => {
+    const { root, git, put, get } = fixture();
+    try {
+      const chrome: [string, string][] = [
+        ["chrome/src/shared/redact.ts", "chrome/src/shared/bridge/redact.ts"],
+      ];
+      put("chrome/src/shared/redact.ts", 'export * from "./format.ts";');
+      put("chrome/src/worker.ts", 'import "./shared/redact.ts";');
+      put("test/bridge.test.ts", 'import "../chrome/src/shared/redact.ts";');
+      git("add", ".");
+      expect(moveModule(root, chrome, false).moves).toEqual(chrome);
+      expect(get(chrome[0][1])).toBe('export * from "../format.ts";');
+      expect(get("chrome/src/worker.ts")).toBe('import "./shared/bridge/redact.ts";');
+      expect(get("test/bridge.test.ts")).toBe('import "../chrome/src/shared/bridge/redact.ts";');
+      expect(moveModule(root, chrome, true)).toEqual({ moves: [], edits: [] });
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
   it("网页组件搬入模块，改两个脚本里的相对路径，模板和样式原样保留", () => {
@@ -126,6 +143,7 @@ describe("按模块搬迁", () => {
     expect(() => expandMoves(new Set(["src/demo/http.ts", "src/server/entry.ts"]), rules)).toThrow("重复");
     expect(() => expandMoves(new Set(), [["src/demo/", "src/../../outside/"]])).toThrow("无效路径");
     expect(() => expandMoves(new Set(), [["web/src/views/Demo.vue", "web/dist/Demo.vue"]])).toThrow("无效路径");
+    expect(() => expandMoves(new Set(), [["chrome/src/a.ts", "chrome/src/../dist/a.ts"]])).toThrow("无效路径");
   });
 
   it("整目录搬迁时，单独列出的文件进子目录，重跑和后来加入的文件也按同一规则", () => {

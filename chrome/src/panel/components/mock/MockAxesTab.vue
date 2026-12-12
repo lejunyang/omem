@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { getStorageItems } from "../../../shared/extension-storage";
-import type { MockContent } from "../../../shared/mock-set";
-import { flowChain, flowStateLabel, interfaceTitle, nextId } from "../../../shared/mock-view";
-import { normalizeUserStateProfiles, USER_STATE_PROFILE_STORAGE_KEY } from "../../../shared/user-state-profiles";
+import type { MockContent } from "../../../shared/mock/mock-set";
+import { flowChain, flowStateLabel, interfaceTitle, nextId } from "../../../shared/mock/panel/mock-view";
+import { normalizeUserStateProfiles, USER_STATE_PROFILE_STORAGE_KEY } from "../../../shared/user-state/user-state-profiles";
 import { confirmDialog, promptDialog } from "../../../shared/ui/dialog";
-import UiBadge from "../../../shared/ui/UiBadge.vue";
-import UiButton from "../../../shared/ui/UiButton.vue";
-import UiEmpty from "../../../shared/ui/UiEmpty.vue";
-import UiExtraIcon from "../../../shared/ui/UiExtraIcon.vue";
-import UiIcon from "../../../shared/ui/UiIcon.vue";
-import UiInput from "../../../shared/ui/UiInput.vue";
-import UiSelect from "../../../shared/ui/UiSelect.vue";
+import UiBadge from "../../../shared/ui/feedback/UiBadge.vue";
+import UiButton from "../../../shared/ui/controls/UiButton.vue";
+import UiEmpty from "../../../shared/ui/feedback/UiEmpty.vue";
+import UiExtraIcon from "../../../shared/ui/icons/UiExtraIcon.vue";
+import UiIcon from "../../../shared/ui/icons/UiIcon.vue";
+import UiInput from "../../../shared/ui/controls/UiInput.vue";
+import UiSelect from "../../../shared/ui/controls/UiSelect.vue";
 import type { MockEditor } from "../../use-mock-editor";
 import MockPairs from "./MockPairs.vue";
 

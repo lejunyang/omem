@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import type { MockContent, MockJson } from "../src/shared/mock-set.ts";
+import type { MockContent, MockJson } from "../src/shared/mock/mock-set.ts";
 
 // e2e 里要一个“页面上的接口换成固定响应”的前提（「选择」的页面钩子、录制的 Mock 正文）：
 // 在这个标签页建一个只在这台浏览器的本地集、选上它。和本人在侧边栏里做的是同一条路（omem-mock:command），不需要 omem。

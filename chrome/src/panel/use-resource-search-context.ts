@@ -15,8 +15,8 @@ import {
   type ResourceSearchResult,
   type ResourceSearchScope,
   type SourceMappedResource
-} from "../shared/resource-search";
-import type { ResourceSearchMessage, ResourceSearchResponse } from "../shared/resource-search-messages";
+} from "../shared/resources/resource-search";
+import type { ResourceSearchMessage, ResourceSearchResponse } from "../shared/resources/resource-search-messages";
 import { readInspectedResources } from "./devtools-api";
 
 export interface NewIgnoreRuleInput {

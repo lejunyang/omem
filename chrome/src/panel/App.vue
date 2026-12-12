@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import type { NetworkRecord } from "../shared/network";
-import { mockCommand } from "../shared/mock-messages";
-import { useMockTab } from "../shared/use-mock-tab";
+import type { NetworkRecord } from "../shared/network/network";
+import { mockCommand } from "../shared/mock/mock-messages";
+import { useMockTab } from "../shared/mock/panel/use-mock-tab";
 import UiDialogHost from "../shared/ui/UiDialogHost.vue";
-import { useDeviceEmulationContext } from "../shared/use-device-emulation-context";
-import { useUserStateContext } from "../shared/use-user-state-context";
+import { useDeviceEmulationContext } from "../shared/device/use-device-emulation-context";
+import { useUserStateContext } from "../shared/user-state/use-user-state-context";
 import DeviceEmulationPanel from "./components/DeviceEmulationPanel.vue";
 import MockEditorPage from "./components/mock/MockEditorPage.vue";
 import NetworkPage from "./components/NetworkPage.vue";

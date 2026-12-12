@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiCheckbox from "../shared/ui/UiCheckbox.vue";
-import UiExtraIcon from "../shared/ui/UiExtraIcon.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../shared/ui/controls/UiCheckbox.vue";
+import UiExtraIcon from "../shared/ui/icons/UiExtraIcon.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
-import { useDeviceEmulationContext } from "../shared/use-device-emulation-context";
+import { useDeviceEmulationContext } from "../shared/device/use-device-emulation-context";
 import type { PopupTab } from "./use-popup-page";
 
 // popup 的「设备模拟」一行：开关 + 现在是哪台设备。设备的尺寸、UA 这些细项在 DevTools 的「设备模拟」页。

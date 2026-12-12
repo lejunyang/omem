@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import UiBrand from "../../shared/ui/UiBrand.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiExtraIcon from "../../shared/ui/UiExtraIcon.vue";
-import type { ExtraIconName } from "../../shared/ui/extra-icons";
-import UiIcon from "../../shared/ui/UiIcon.vue";
-import type { IconName } from "../../shared/ui/icons";
+import UiBrand from "../../shared/ui/icons/UiBrand.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiExtraIcon from "../../shared/ui/icons/UiExtraIcon.vue";
+import type { ExtraIconName } from "../../shared/ui/icons/extra-icons";
+import UiIcon from "../../shared/ui/icons/UiIcon.vue";
+import type { IconName } from "../../shared/ui/icons/icons";
 
 // DevTools 面板左边的导航（设计说明第 4 节，稿子 panel-network / panel-login）：一列 136px，
 // 上面五页（网络、Mock、登录态、设备模拟、资源搜索），底部 CDP 增强开关和管理页。

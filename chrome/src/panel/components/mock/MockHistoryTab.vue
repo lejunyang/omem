@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import type { MockRevision } from "../../../shared/mock-sync-types";
+import type { MockRevision } from "../../../shared/mock/mock-sync-types";
 import { confirmDialog } from "../../../shared/ui/dialog";
-import UiButton from "../../../shared/ui/UiButton.vue";
-import UiEmpty from "../../../shared/ui/UiEmpty.vue";
-import UiSkeleton from "../../../shared/ui/UiSkeleton.vue";
+import UiButton from "../../../shared/ui/controls/UiButton.vue";
+import UiEmpty from "../../../shared/ui/feedback/UiEmpty.vue";
+import UiSkeleton from "../../../shared/ui/feedback/UiSkeleton.vue";
 import { type MockEditor, NEW_SET } from "../../use-mock-editor";
 
 // 「历史」页签：版本倒序，谁改的、什么时候、说明；“回到这一版”把那一版的内容另存成新版本（omem 留最近 50 版，本地集也是）。

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import UiButton from "../../../shared/ui/UiButton.vue";
-import UiInput from "../../../shared/ui/UiInput.vue";
+import UiButton from "../../../shared/ui/controls/UiButton.vue";
+import UiInput from "../../../shared/ui/controls/UiInput.vue";
 
 // 键值对一行一条（响应头、查询参数、流程记住的值……）：改完一行就整份交回去；空键的行不交。
 // 行在本地留一份，免得改到一半（键还空着）的行被父组件的数据冲掉。

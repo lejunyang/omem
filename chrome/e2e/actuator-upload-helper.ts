@@ -1,7 +1,7 @@
-import { createActuatorService, type ActuatorGate } from "../src/background/actuator-service.ts";
-import type { TaskControl } from "../src/background/bridge-client.ts";
-import type { ActuatorStep, BrowserTask } from "../src/shared/bridge-protocol.ts";
-import type { UploadFileSource } from "../src/shared/upload-files.ts";
+import { createActuatorService, type ActuatorGate } from "../src/background/actuator/actuator-service.ts";
+import type { TaskControl } from "../src/background/bridge/bridge-client.ts";
+import type { ActuatorStep, BrowserTask } from "../src/shared/bridge/bridge-protocol.ts";
+import type { UploadFileSource } from "../src/shared/actuator/upload-files.ts";
 
 /** 只供 e2e 临时打包，发布构建不带它。上传来源和网络闸是假实现，页面执行链用真实代码。 */
 const gate: ActuatorGate = { prepare: async () => {}, suspend: async () => {}, finish: async () => {}, settle: async () => {}, assert: () => {}, receipts: () => [], blocked: () => [], observed: () => true };

@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { replayResultSchema, normalizeReplayResult } from "../src/remote/browser-replay.ts";
 import type { BrowserTask } from "../src/remote/browser-bridge.ts";
-import { interruptedReplay, limitReplayResult, replayFailure, replayProgress, replayTaskFields } from "../chrome/src/shared/bridge-replay.ts";
-import { ActuatorError } from "../chrome/src/shared/actuator.ts";
-import type { BridgeTaskState } from "../chrome/src/shared/bridge-messages.ts";
+import { interruptedReplay, limitReplayResult, replayFailure, replayProgress, replayTaskFields } from "../chrome/src/shared/bridge/bridge-replay.ts";
+import { ActuatorError } from "../chrome/src/shared/actuator/actuator.ts";
+import type { BridgeTaskState } from "../chrome/src/shared/bridge/bridge-messages.ts";
 
 const task: BrowserTask = { taskId: "task", runId: "run", kind: "replay", skill: "order-save", expiresAt: 1000,
   args: { origin: "https://example.test", site: "example.test", from: "save", startStep: 2, totalSteps: 3,

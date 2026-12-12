@@ -1,6 +1,6 @@
-import { watchUrl, type WatchLocator } from "../shared/watch-task.ts";
-import { fingerprintWatchText } from "../shared/watch-text.ts";
-import { locateWatchElement } from "./watch-locator.ts";
+import { watchUrl, type WatchLocator } from "../shared/watch/watch-task.ts";
+import { fingerprintWatchText } from "../shared/watch/watch-text.ts";
+import { locateWatchElement } from "./overlay/watch-locator.ts";
 
 export type WatchPageAction = "read" | "highlight";
 

@@ -2,11 +2,6 @@
   "dirLimit": 25,
   "fileLimit": 800,
   "dirs": {
-    "chrome/src/background": 90,
-    "chrome/src/inject": 62,
-    "chrome/src/shared": 154,
-    "chrome/src/shared/ui": 35,
-    "chrome/src/sidepanel": 58,
     "docs/v2": 78,
     "src/agents": 241,
     "src/auth": 31,
@@ -24,8 +19,6 @@
     "web/src/views": 33
   },
   "files": {
-    "chrome/src/background.ts": 1120,
-    "chrome/src/shared/network-filters.ts": 837,
     "packages/plugin-sdk/charts.ts": 1189,
     "src/evals/run.ts": 811,
     "src/server/ide-web.ts": 857,

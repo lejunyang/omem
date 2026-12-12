@@ -1,10 +1,10 @@
 // 页面上观察的标记（设计稿 overlay-agent 里被观察的那一块）：每个观察这一页的任务，一个虚线框加一个小胶囊（标签 + 状态点）。
-// 后台（background/watch-marks.ts）在侧边栏开着时（或管理页打开了“侧边栏关着也显示”）把这一页的任务交过来，侧边栏关了就清掉。
+// 后台（background/watch/watch-marks.ts）在侧边栏开着时（或管理页打开了“侧边栏关着也显示”）把这一页的任务交过来，侧边栏关了就清掉。
 // ISOLATED world 的内容脚本，用 overlay-kit 画：宿主是 omem-watch-marks，截图时一律藏（data-capture="hide"，选择、录制、诊断的截图都不带），
 // 录制和「选择」按宿主的 omem- 前缀认出来，点在上面的不记、不选。点胶囊在侧边栏里定位到那一条。
-import type { WatchLocator } from "../shared/watch-task";
-import { createOverlay, type FollowHandle, markRegion } from "./overlay-kit";
-import { locateWatchElement } from "./watch-locator";
+import type { WatchLocator } from "../shared/watch/watch-task";
+import { createOverlay, type FollowHandle, markRegion } from "./overlay/overlay-kit";
+import { locateWatchElement } from "./overlay/watch-locator";
 
 export interface WatchMark {
   id: string;

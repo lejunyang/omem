@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { useCdpMode } from "../shared/use-cdp-mode";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiCheckbox from "../shared/ui/UiCheckbox.vue";
+import { useCdpMode } from "../shared/network/use-cdp-mode";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../shared/ui/controls/UiCheckbox.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 import type { AdminSettings } from "./use-admin-settings";
 
-// 管理页「其他」：录制时页面上的控制条和红框（shared/record-overlay.ts，录制脚本 inject/recorder.ts 读）、CDP 增强（和 popup、DevTools 面板里是同一个开关 omem.cdpMode）、快捷键（只读）、版本号。
+// 管理页「其他」：录制时页面上的控制条和红框（shared/recording/record-overlay.ts，录制脚本 inject/recorder.ts 读）、CDP 增强（和 popup、DevTools 面板里是同一个开关 omem.cdpMode）、快捷键（只读）、版本号。
 // 快捷键只能在 Chrome 自己的页面 chrome://extensions/shortcuts 改，扩展打不开 chrome:// 的地址，所以给一段可以复制的文字。
 defineProps<{ settings: AdminSettings }>();
 const cdp = useCdpMode();
