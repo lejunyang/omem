@@ -2,5 +2,5 @@
 // implementations behind what their manifests are asked synchronously (a module's tools/index.ts).
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
-import "../mocks/tools/index.ts";
+import "../loops/mocks/tools/index.ts";
 import "../uidesign/tools/index.ts";

@@ -3,7 +3,7 @@
 // schemas, constants and types; implementations are imported inside the handlers.
 import type { ModuleManifest } from "../kernel/modules/manifest.ts";
 import { announceModules } from "../kernel/modules/sync.ts";
-import { mocksModule } from "../mocks/module.ts";
+import { mocksModule } from "../loops/mocks/module.ts";
 import { uidesignModule } from "../uidesign/module.ts";
 
 export const moduleList: readonly ModuleManifest[] = [mocksModule, uidesignModule];

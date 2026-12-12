@@ -19,7 +19,7 @@ import { nightlyQuestionCandidates } from "../src/wiki/questions.ts";
 import { testsOf } from "../src/items/req-tests.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { boardLarkDocument } from "../src/agents/board-lark-read.ts";
-import { listConversationProposals } from "../src/mocks/proposals.ts";
+import { listConversationProposals } from "../src/loops/mocks/proposals.ts";
 import { listReviews } from "../src/flows/review.ts";
 import { listBrowserWatches } from "../src/browser/watches.ts";
 import { readableSourceIds } from "../src/auth/visibility.ts";

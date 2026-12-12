@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, one, run, withinTx } from "../core/db.ts";
-import { getSpace, siteRepository } from "../core/spaces.ts";
-import { HttpError, newId, now } from "../core/util.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
+import { getSpace, siteRepository } from "../../core/spaces.ts";
+import { HttpError, newId, now } from "../../core/util.ts";
 import { hostCandidates, sitesSchema } from "./hosts.ts";
 import { mockContentSchema } from "./schema.ts";
 

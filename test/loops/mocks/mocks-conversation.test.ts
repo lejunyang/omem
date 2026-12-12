@@ -1,17 +1,17 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ask } from "../src/agents/jobs.ts";
-import { addMessage, createThread } from "../src/agents/threads.ts";
-import { one, run } from "../src/core/db.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { decideProposal, proposeMockChange } from "../src/mocks/proposals.ts";
-import { saveMockSet } from "../src/mocks/store.ts";
-import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
-import { queryPlan } from "./db-backends.ts";
+import { ask } from "../../../src/agents/jobs.ts";
+import { addMessage, createThread } from "../../../src/agents/threads.ts";
+import { one, run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
+import { decideProposal, proposeMockChange } from "../../../src/loops/mocks/proposals.ts";
+import { saveMockSet } from "../../../src/loops/mocks/store.ts";
+import { startServer } from "../../../src/server/http.ts";
+import { testApp } from "../../helpers.ts";
+import { queryPlan } from "../../db-backends.ts";
 
-vi.mock("../src/agents/jobs.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../src/agents/jobs.ts")>(), ask: vi.fn(),
+vi.mock("../../../src/agents/jobs.ts", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../src/agents/jobs.ts")>(), ask: vi.fn(),
 }));
 
 describe("读取 Mock 当前对话", async () => {

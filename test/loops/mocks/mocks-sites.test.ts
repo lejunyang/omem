@@ -1,13 +1,13 @@
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import type { ToolContext } from "../src/kernel/tools/context.ts";
-import { createSpace, getSpace, setSpaceParent, updateSpace } from "../src/core/spaces.ts";
-import { addMember, createUser, OWNER } from "../src/core/users.ts";
-import { HttpError } from "../src/core/util.ts";
-import { linkSiteTool, registerSiteRoutes, resolveBrowserSite } from "../src/mocks/sites.ts";
-import { saveMockSet } from "../src/mocks/store.ts";
-import { testApp } from "./helpers.ts";
+import { answerAsk, listAsks } from "../../../src/agents/asks.ts";
+import type { ToolContext } from "../../../src/kernel/tools/context.ts";
+import { createSpace, getSpace, setSpaceParent, updateSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, OWNER } from "../../../src/core/users.ts";
+import { HttpError } from "../../../src/core/util.ts";
+import { linkSiteTool, registerSiteRoutes, resolveBrowserSite } from "../../../src/loops/mocks/sites.ts";
+import { saveMockSet } from "../../../src/loops/mocks/store.ts";
+import { testApp } from "../../helpers.ts";
 
 let app: ReturnType<typeof testApp>;
 const space = "shop";

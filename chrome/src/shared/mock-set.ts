@@ -55,4 +55,4 @@ export interface MockContent {
 }
 
 // 本地保存和远程保存共用内容校验，包含 JSON Schema 无法表达的跨项引用。
-export { mockContentSchema } from "../../../src/mocks/schema.ts";
+export { mockContentSchema } from "../../../src/loops/mocks/schema.ts";

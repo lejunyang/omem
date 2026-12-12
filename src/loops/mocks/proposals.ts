@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
-import { getSpace, siteRepository } from "../core/spaces.ts";
-import { HttpError, newId, now, sha256 } from "../core/util.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run, tx } from "../../core/db.ts";
+import { getSpace, siteRepository } from "../../core/spaces.ts";
+import { HttpError, newId, now, sha256 } from "../../core/util.ts";
 import { mockContentSchema, mockFromSchema } from "./schema.ts";
 import { getMockSet, MockConflict, noteSchema, parseMock, publishMockSet, saveMockSet,
   snapshotSchema, type Snapshot } from "./store.ts";
