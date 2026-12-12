@@ -423,6 +423,50 @@ describe("front desk during a live ask", async () => {
     } finally { release("lend"); await waitForRun(app, first.runId!); }
   });
 
+  it("uses the work space to handle a new speaker, ignoring the speaker's own override", async () => {
+    const { space, first, byMember, member } = shared("inherited");
+    const headers = { authorization: `Bearer ${createApiToken(app, "owner")}` };
+    const patch = await server.inject({ method: "PATCH", url: `/api/spaces/${space.id}`, headers,
+      payload: { settings: { sessionOthers: "material" } } });
+    expect(patch.statusCode).toBe(200);
+    updateUser(app, member.id, { settings: { sessionOthers: "separate" } });
+    const work = await first("核对退款 @hold inherited");
+    await ready("inherited");
+    try {
+      const extra = await byMember("补核对条件 @front-pass");
+      const front = await waitForRun(app, extra.runId!);
+      expect(front.output.answer).toContain("已接到");
+      expect(prompts().findLast(p => p.includes(`msg:${extra.messageId}`))).toContain("别人的补充：material");
+      const note = readFileSync(steerLog, "utf8").trim().split("\n").findLast(p => p.includes(`msg:${extra.messageId}`));
+      expect(note).toContain("只当材料");
+    } finally { release("inherited"); await waitForRun(app, work.runId!); }
+  });
+
+  it("a manager can set and clear the space default without editing personal or instance preferences", async () => {
+    const { space, member } = shared("override");
+    const headers = { authorization: `Bearer ${createApiToken(app, member.id)}` };
+    const path = "/api/me/sessions/settings";
+    const bySpace = (id: string) => server.inject({ url: `${path}?space=${id}`, headers });
+    const override = (settings: object) => server.inject({ method: "PATCH", url: `/api/spaces/${space.id}`, headers, payload: { settings } });
+    const personal = (others: string | null) => server.inject({ method: "PUT", url: path, headers, payload: { others } });
+    expect((await bySpace("personal")).statusCode).toBe(403);
+    expect((await override({ sessionOthers: "material" })).statusCode).toBe(403);
+    addMember(app, space.id, member.id, "manager");
+    expect((await override({ sessionOthers: "unknown" })).statusCode).toBe(400);
+    expect((await override({ sessionOthers: "material", assist: { push: true } })).statusCode).toBe(403);
+    expect((await bySpace(space.id)).json()).toMatchObject({ level: "instance", effectiveOthers: "follow", spaceOthers: null });
+    expect((await override({ sessionOthers: "material", larkAccess: true })).json().settings).toMatchObject({ sessionOthers: "material" });
+    expect((await bySpace(space.id)).json()).toMatchObject({ level: "space", effectiveOthers: "material", defaultOthers: "follow" });
+    expect((await personal("separate")).statusCode).toBe(200);
+    expect((await bySpace(space.id)).json()).toMatchObject({ level: "personal", spaceOthers: "material", effectiveOthers: "separate" });
+    expect((await personal(null)).statusCode).toBe(200);
+    expect((await bySpace(space.id)).json().level).toBe("space");
+    const cleared = await override({ sessionOthers: null });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().settings).toMatchObject({ larkAccess: true, sessionOthers: null });
+    expect((await bySpace(space.id)).json()).toMatchObject({ level: "instance", effectiveOthers: "follow" });
+  });
+
   it("uses the global setting unless there is a personal override, editable only as oneself", async () => {
     const { member } = shared("settings");
     const headers = { authorization: `Bearer ${createApiToken(app, member.id)}` };

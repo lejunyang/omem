@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { resolveSetting, spaceSessionOthers } from "../../config/setting-levels.ts";
+import { getSpace } from "../../../core/spaces.ts";
 import type { App } from "../../../core/app.ts";
 import { sessionOthersSchema, type SessionOthers } from "../../../core/config.ts";
 import { all, one } from "../../../core/db.ts";
@@ -9,10 +11,12 @@ import { personOfMessage } from "./person-sessions.ts";
 import { runUser, type Run } from "../run/runs.ts";
 import { findThread, guestSender, messagesById } from "./threads.ts";
 
-export function sessionOthersSettings(app: App, userId: string) {
+export function sessionOthersSettings(app: App, userId: string, spaceId?: string | null) {
   const others = getUser(app, userId).settings.sessionOthers ?? null;
   const defaultOthers = app.config.sessions.others;
-  return { others, defaultOthers, effectiveOthers: others ?? defaultOthers };
+  const spaceOthers = spaceId ? spaceSessionOthers(getSpace(app, spaceId).settings) : null;
+  const { level, value: effectiveOthers } = resolveSetting("sessions.others", defaultOthers, { space: spaceOthers, personal: others });
+  return { others, defaultOthers, effectiveOthers, ...(spaceId && { spaceOthers, level }) };
 }
 
 const settings = z.object({ others: sessionOthersSchema.nullable() }).strict();
@@ -36,7 +40,9 @@ export const messagePerson = (messages: { meta: Record<string, unknown> }[]) => 
 
 export function othersForTurn(app: App, work: Run) {
   const author = turnPerson(app, work);
-  return sessionOthersSettings(app, !author || author.startsWith("guest:") ? OWNER : author).effectiveOthers;
+  // A member's turn can run in a different space from the shared chat.
+  const userId = !author || author.startsWith("guest:") ? runUser(app, work.id) : author;
+  return sessionOthersSettings(app, userId, work.spaceId).effectiveOthers;
 }
 
 /** A transferred message keeps its speaker and authority. The work run keeps its own permissions. */

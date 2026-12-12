@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { del, get, patch, post, type Space, type SpaceRelation } from "../../../api";
+import { spaceOthersOptions } from "../../../lib/session-others";
 import { kindLabel, loadSpaces, state, toast } from "../../../store";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { codeIndexLabel } from "../../sources/lib/code-index";
@@ -436,6 +437,16 @@ onMounted(() => {
               <component :is="component" :key="editing.id" :settings="editing.settings" :kind="editing.kind" :space-id="editing.id" :parent-id="editing.parentId" />
             </div>
           </ModuleSlot>
+
+          <div v-if="editing.kind !== 'worktree'" class="sp-sec">
+            <h4>会话</h4>
+            <div class="field">
+              <span>别人补充进行中的会话</span>
+              <UiSelect :model-value="editing.settings.sessionOthers ?? ''" aria-label="这个空间的会话补充方式"
+                :options="spaceOthersOptions" @change="v => (editing!.settings.sessionOthers = v || null)" />
+              <span class="hint">发起人可以在“我的账号”里另选一档。这里没选时，沿用“代你回复”里的默认设置。</span>
+            </div>
+          </div>
 
           <div class="sp-sec">
             <h4>自动整理</h4>

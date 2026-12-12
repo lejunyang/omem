@@ -19,6 +19,7 @@ import MonoLine from "../../../ui/MonoLine.vue";
 import { fmtTime, state, toast } from "../../../store";
 import { confirmDialog } from "../../../lib/dialog";
 import { capAnywhere } from "../../../lib/caps";
+import { OTHERS, othersLabel, spaceOthersOptions, type Others } from "../../../lib/session-others";
 import { ownerCalled } from "../../../lib/owner-name";
 import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member-assist";
 import Icon from "../../../ui/Icon.vue";
@@ -305,21 +306,29 @@ async function setSelf(key: "push" | "today", on: boolean) {
   }
 }
 // What someone else's message does to a turn I started (GET/PUT /api/me/sessions/settings); the owner sets the default in 设置 → 代你回复.
-type Others = "follow" | "material" | "separate";
 type OthersSettings = { others: Others | null; defaultOthers: Others; effectiveOthers: Others };
-const OTHERS_LABEL: Record<Others, string> = { follow: "照做", material: "只当材料", separate: "另开会话" };
 const OTHERS_HINT: Record<Others, string> = {
   follow: "补充和改方向都照做；我没要求过的改动会先向我确认。",
   material: "对我原来的事有帮助就采纳；改目标或另加要求要我确认。",
   separate: "不并入我的这一轮，别人的消息另开一个会话处理。",
 };
 const sessionOthers = ref<OthersSettings | null>(null);
-const othersOptions = computed(() => [
-  { value: "", label: `沿用默认（${OTHERS_LABEL[sessionOthers.value?.defaultOthers ?? "follow"]}）` },
-  ...(Object.keys(OTHERS_LABEL) as Others[]).map((value) => ({ value, label: OTHERS_LABEL[value] })),
-]);
+const othersOptions = [{ value: "", label: "沿用空间设置" }, ...OTHERS];
+const savingOthers = ref(new Set<string>());
+async function setSpaceOthers(id: string, value: string) {
+  if (savingOthers.value.has(id)) return;
+  savingOthers.value.add(id);
+  try {
+    const sessionOthers = value || null;
+    await patch(`/api/spaces/${id}`, { settings: { sessionOthers } });
+    const space = state.spaces.find(s => s.id === id);
+    if (space) space.settings = { ...space.settings, sessionOthers };
+    toast(sessionOthers ? "已保存空间设置" : "已沿用实例设置", "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally { savingOthers.value.delete(id); }
+}
 async function loadOthers() {
-  if (state.me?.role === "owner") return;
   sessionOthers.value = await get<OthersSettings>("/api/me/sessions/settings").catch(() => null);
 }
 async function setOthers(v: string) {
@@ -541,7 +550,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         <div class="card pad row wrap feature">
           <div class="stack tight">
             <span>我交代的事还在做，别人在同一个会话里 @ 机器人时</span>
-            <span class="muted small">{{ OTHERS_HINT[sessionOthers.effectiveOthers] }}只有我能看的内容（个人记忆、个人空间）不会对别人说。</span>
+            <span class="muted small">{{ sessionOthers.others ? OTHERS_HINT[sessionOthers.others] : `空间没设时按实例设置处理（${othersLabel(sessionOthers.defaultOthers)}）。` }}只有我能看的内容不会对别人说。</span>
           </div>
           <span class="spacer" />
           <UiSelect :model-value="sessionOthers.others ?? ''" size="sm" aria-label="别人补充我的会话时" :options="othersOptions" @change="(v) => setOthers(v as string)" />
@@ -601,6 +610,14 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <strong>{{ sp.name }}</strong>
             <span class="spacer" />
             <UiCheckbox :model-value="!!sp.settings?.larkAccess" size="sm" @change="(v) => setLarkAccess(sp.id, v)">飞书文档按各人的飞书权限显示</UiCheckbox>
+          </div>
+          <div class="row wrap feature">
+            <div class="stack tight grow">
+              <span>别人补充进行中的会话</span>
+              <span class="muted small">只影响在这个空间发起、且发起人没有另选一档的会话。</span>
+            </div>
+            <UiSelect :model-value="sp.settings.sessionOthers ?? ''" size="sm" :aria-label="`${sp.name}的会话补充方式`"
+              :disabled="savingOthers.has(sp.id)" :options="spaceOthersOptions" @change="v => setSpaceOthers(sp.id, v)" />
           </div>
           <div v-for="m in members[sp.id] ?? []" :key="m.id" class="row wrap member">
             <span>{{ m.name }} <span class="muted small mono">{{ m.id }}</span></span>
