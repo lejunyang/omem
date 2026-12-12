@@ -83,9 +83,9 @@ describe("H0 指南声明", () => {
     } finally { db.close(); }
   });
 
-  it("技能支持三层，个人技能只晋升到实例目录，其他种类没有晋升通路", () => {
+  it("技能支持三层，个人技能可提给空间或全库，其他种类没有晋升通路", () => {
     expect(skills[0].scopes).toEqual(["personal", "space", "library"]);
-    expect(skills[0].promotion).toEqual([{ from: "personal", to: "library" }]);
+    expect(skills[0].promotion).toEqual([{ from: "personal", to: "space" }, { from: "personal", to: "library" }]);
     expect(agents[0].scopes).toEqual(["space", "library"]);
     expect(cases[0].scopes).toEqual(["space"]);
     expect(repoLessons[0].scopes).toEqual(["space"]);
@@ -115,7 +115,7 @@ describe("H0 指南声明", () => {
   it("案例预算与关注入口一致，仓库经验预算沿用配置默认值", () => {
     expect(cases[0].read.injections.find(i => i.id === "cases.near")!.budgets).toEqual([{ unit: "items", max: WATCH_EXPERIENCE.cases }]);
     expect(cases[0].read.injections.find(i => i.id === "cases.playbook")!.budgets).toEqual([{ unit: "chars", max: WATCH_EXPERIENCE.playbook }]);
-    expect(repoLessons[0].read.injections[0].budgets).toEqual([{ unit: "items", max: configSchema.parse({}).review.lessons.max, setting: "review.lessons.max" }]);
+    expect(repoLessons[0].read.injections[0].budgets).toEqual([{ unit: "items", max: configSchema.parse({}).review.lessons!.max, setting: "review.lessons.max" }]);
   });
 
   it("repo.lessons 的 when 仅匹配真实的 code 和 review 运行种类", () => {
