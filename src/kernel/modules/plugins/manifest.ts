@@ -13,8 +13,8 @@ import type { PluginBlock } from "./types.ts";
 
 /**
  * Plugins (docs/v2/plugins.md): a directory with plugin.yaml, agent specs, skills, an optional
- * server.ts (tools and content blocks), services and an optional page. Built-in ones live in the
- * package's plugins/ (pages built to web/dist/plugins/<id>/); the owner's own in <data>/plugins/,
+ * server.ts (tools and content blocks), services and an optional page. Builtins live in plugins/
+ * (pages built to web/dist/plugins/<id>/) or a module's plugin/; local plugins in <data>/plugins/,
  * where code (server.ts, services) runs only once the owner has trusted it (trust.ts), and again
  * after every change to it. The host never branches on a plugin's name: what a plugin may do is
  * what its manifest declares.

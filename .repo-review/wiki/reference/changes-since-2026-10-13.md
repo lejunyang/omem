@@ -17,6 +17,8 @@ Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHom
 
 **工具和角色从哪里加载**？`src/app/agent-tools.ts` 依次登记常驻工具，`src/app/module-code.ts` 加载随开关启停的模块。调用和权限检查仍经 `src/agents/tools.ts`。角色目录由 `src/kernel/agent/role-catalog.ts` 登记，共用说明在内核的 `roles/` 下。
 
+**发布包带了哪些文件**？构建后用 `npm pack --dry-run --json | node scripts/restructure/check-package.ts` 核对。设计插件的清单、3 份档案和 5 个技能都在模块的 `plugin/` 下。构建版从 `dist/plugins/` 载入独立插件的代码，英语插件带上默认关闭的每日学习规则。升级脚本从 `dist/src/kernel/db/sql-driver/` 加载 PostgreSQL 驱动。
+
 **在途分支怎么合**？先按 `docs/v2/restructure/move.md` 预览并重跑搬迁脚本，再用 `node scripts/restructure/move-module.ts --all --check` 检查有无遗漏。SQL 覆盖率脚本会递归查找各模块的测试。
 
 **迁移后怎么复验**？按 `docs/v2/acceptance.md` 的“模块搬迁”检查工具表、路由和打包内容。Figma 测试入口会检查有没有选中测试，全文检索评测会检查排序参数是否接入，安装包从根目录读取 StartLux 工程。

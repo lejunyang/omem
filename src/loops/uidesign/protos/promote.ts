@@ -183,10 +183,10 @@ async function skillText(app: App, name: string): Promise<string | null> {
 }
 /** The checklist: from the library, else from the built-in plugin's own folder. */
 async function checklistText(app: App): Promise<string | null> {
-  return (await skillText(app, PROMOTE_SKILL)) ?? PLUGIN_SKILL.map((u) => (existsSync(u) ? readFileSync(u, "utf8").replace(/^---[\s\S]*?---\s*/, "") : null)).find(Boolean) ?? null;
+  return (await skillText(app, PROMOTE_SKILL)) ?? (existsSync(PLUGIN_SKILL) ? readFileSync(PLUGIN_SKILL, "utf8").replace(/^---[\s\S]*?---\s*/, "") : null);
 }
 
-const PLUGIN_SKILL = [new URL(`../../../../plugins/uidesign/skills/${PROMOTE_SKILL}/SKILL.md`, import.meta.url), new URL(`../../../../../plugins/uidesign/skills/${PROMOTE_SKILL}/SKILL.md`, import.meta.url)];
+const PLUGIN_SKILL = new URL(`../plugin/skills/${PROMOTE_SKILL}/SKILL.md`, import.meta.url);
 
 export type PromoteInput = {
   userId: string;

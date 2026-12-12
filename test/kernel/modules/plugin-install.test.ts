@@ -94,8 +94,10 @@ describe("plugin install", async () => {
   });
 
   it("keeps built-in ids and the owner's own plugins", async () => {
-    served = tarball({ "plugin.yaml": "id: english\nname: 冒名\n" });
-    await expect(installPlugin(app, "github:acme/english#v1")).rejects.toThrow(/内置/);
+    for (const id of ["english", "uidesign"]) {
+      served = tarball({ "plugin.yaml": `id: ${id}\nname: 冒名\n` });
+      await expect(installPlugin(app, `github:acme/${id}#v1`)).rejects.toThrow(/内置/);
+    }
     mkdirSync(join(app.home, "plugins", "mine"), { recursive: true });
     writeFileSync(join(app.home, "plugins", "mine", "plugin.yaml"), "id: mine\nname: 我的\n");
     served = tarball({ "plugin.yaml": "id: mine\nname: 覆盖\n" });

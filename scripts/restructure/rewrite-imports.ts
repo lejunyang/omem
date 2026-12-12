@@ -33,12 +33,19 @@ function destination(path: string, moved: ReadonlyMap<string, string>) {
   return moved.get(path + "/index.ts")?.replace(/\/index\.ts$/, "").replace(/\.ts$/, "");
 }
 
+// A plugin's skills may be addressed by a template URL whose last segments are dynamic.
+function pluginDirectory(path: string, moved: ReadonlyMap<string, string>) {
+  const root = /^plugins\/[^/]+\//.exec(path)?.[0];
+  const manifest = root && moved.get(root + "plugin.yaml");
+  if (root && manifest) return posix.join(posix.dirname(manifest), path.slice(root.length));
+}
+
 export function rebasePath(file: string, text: string, moved: ReadonlyMap<string, string>, url = false) {
   const before = posix.dirname(file), after = posix.dirname(moved.get(file) ?? file);
   const path = text.split(/[?#]/, 1)[0];
   if (!path || (url ? /^(?:\/|[a-z][\w+.-]*:)/i.test(path) : !/^\.\.?\//.test(path))) return;
   const oldTarget = posix.join(before, path);
-  const target = path.endsWith("/") ? oldTarget : destination(oldTarget, moved) ?? oldTarget;
+  const target = (path.endsWith("/") ? pluginDirectory(oldTarget, moved) : destination(oldTarget, moved)) ?? oldTarget;
   if (posix.relative(before, oldTarget) === posix.relative(after, target)) return;
   let next = posix.relative(after, target) || ".";
   if (!/^\.\.?(?:\/|$)/.test(next)) next = "./" + next;

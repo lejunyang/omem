@@ -18,7 +18,7 @@
 | `learn` | `src/loops/learn/` | 学习卡片和目标 |
 | `insights` | `src/loops/insights/` | 运行统计、检索分析和报表类型 |
 | `mocks` | `src/loops/mocks/` | Mock 集、站点、工具和模块清单 |
-| `uidesign` | `src/loops/uidesign/` | 界面设计、Figma 画布、原型、设计检查和 19 个测试文件 |
+| `uidesign` | `src/loops/uidesign/` | 界面设计、Figma 画布、原型、设计检查和 19 个测试文件。`plugin/` 含插件清单、3 份档案和 5 个技能 |
 | `flows` | `src/loops/flows/` | 流程、阶段通知、跟进、插件和 20 个测试文件及共用夹具 |
 | `pair` | `src/loops/chat/pair/` | Pair 帮查、检查、盯进展和双答，共 13 个源码文件和 12 个测试文件 |
 | `uidesign-web` | `web/src/modules/uidesign/` | 4 个页面、12 个组件、前端库和网页测试 |

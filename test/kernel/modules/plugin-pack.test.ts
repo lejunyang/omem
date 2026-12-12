@@ -353,6 +353,7 @@ describe("场景包与插件带来的配置", () => {
     const app = testApp(), live = join(app.home, "plugins"); mkdirSync(live);
     const alias = join(app.home, "alias"); symlinkSync(live, alias, "junction");
     expect(() => packPlugin(app, { id: "linkedpack", name: "示例", out: join(alias, "linkedpack") })).toThrow(/plugins/);
+    expect(() => packPlugin(app, { id: "designpack", name: "示例", out: resolve("src/loops/uidesign/plugin") })).toThrow(/plugins/);
     saveSkill(app, { name: "linked", description: "示例", body: "项目 A" });
     symlinkSync(live, join(app.libraryDir, "_skills/linked/link"), "junction");
     expect(() => packPlugin(app, { id: "linkedpack", name: "示例", skills: ["linked"] })).toThrow(/符号链接/);

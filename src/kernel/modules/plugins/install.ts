@@ -9,7 +9,7 @@ import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { forgetPluginHooks } from "./hooks/hooks.ts";
 import { retireCredentialPlugin } from "../../agent/credentials/credential-registry.ts";
 import { readLinks } from "./catalog/links.ts";
-import { builtinPluginsDir, dataPluginsDir, manifestSchema, type PluginManifest } from "./registry.ts";
+import { isBuiltinPlugin, dataPluginsDir, manifestSchema, type PluginManifest } from "./registry.ts";
 
 /**
  * Installing someone else's plugin (docs/v2/plugins.md, “第三方插件”) into the data directory's
@@ -218,7 +218,7 @@ export async function installPlugin(app: App, spec: string, opts: { build?: stri
     const dir = await fetchInto(src, work);
     if (!existsSync(join(dir, "plugin.yaml"))) throw new HttpError(400, "包里没有 plugin.yaml：不是 omem 插件");
     const manifest = manifestSchema.parse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
-    if (existsSync(join(builtinPluginsDir(), manifest.id))) throw new HttpError(409, `插件 id ${manifest.id} 和内置插件重名`);
+    if (isBuiltinPlugin(manifest.id)) throw new HttpError(409, `插件 id ${manifest.id} 和内置插件重名`);
     if (readLinks(app)[manifest.id]) throw new HttpError(409, `插件 ${manifest.id} 链接着开发目录（${readLinks(app)[manifest.id].dir}）：先 omem plugin unlink ${manifest.id}`);
     const target = checkedTarget(app, manifest.id);
     const replaced = existsSync(target);

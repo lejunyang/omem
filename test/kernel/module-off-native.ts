@@ -2,7 +2,7 @@
 import { boot } from "../../src/main.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { getAsk } from "../../src/kernel/asks/asks.ts";
 import { createRun, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
@@ -18,7 +18,11 @@ const home = process.argv[2];
 assert(home);
 const { app, server } = await boot(home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
 try {
-  assert(findPlugin("uidesign")?.enabled);
+  const design = findPlugin("uidesign");
+  assert(design?.enabled && design.source === "builtin");
+  assert.equal(design.specs.length, 3);
+  assert.equal(design.manifest.skills.length, 5);
+  for (const skill of design.manifest.skills) assert(existsSync(join(app.libraryDir, "_skills", skill, "SKILL.md")), skill);
   assert.equal((await server.inject("/api/uidesign/briefs")).statusCode, 200);
   const spec = saveAgentSpec(app, { name: "uidesign-assistant", prompt: "先问清楚退款在哪一步。" }, "user");
   assert.equal(spec.plugin, "uidesign");
