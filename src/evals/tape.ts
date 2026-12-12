@@ -49,7 +49,7 @@ export type TapeEntry = {
 
 /** Run kinds whose calls are recorded: the ones that can become cases. */
 export const TAPED_KINDS = new Set(["ask"]);
-/** The library reads an evaluation arm does itself (the same as a replay arm's tools, test/evals.test.ts checks). */
+/** The library reads an evaluation arm does itself (the same as a replay arm's tools, test/loops/improve/evals.test.ts checks). */
 export const LIVE_TOOLS = new Set(["list_spaces", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_pages", "read_page", "recall", "list_items", "list_skills", "read_skill"]);
 /** Characters of one result kept in full (an outside read); longer ones are cut and marked. */
 export const ENTRY_MAX = 200_000;
