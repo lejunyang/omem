@@ -103,11 +103,24 @@ describe("创建运行时的调用者", () => {
 
   it("保留运行种类、用户、父运行和空间的表达式", () => {
     const r = scan('createRun(app, {kind:"agent", userId: x ?? OWNER, parentId: r.id, spaceId: t.space});');
-    expect(r.runs).toEqual([{ file, line: 1, column: 1, source: "user", kind: "agent", userId: "x ?? OWNER", parentId: "r.id", spaceId: "t.space" }]);
+    expect(r.runs).toEqual([{ file, line: 1, column: 1, source: "user", kind: "agent", userId: "x ?? OWNER", userIssue: "owner", parentId: "r.id", spaceId: "t.space" }]);
   });
 });
 
 describe("运行归属只减不增", () => {
+  it.each(["OWNER", "host", "u.OWNER", "u['OWNER']", "'owner' as const", "id ?? OWNER", "id || 'owner'", "ok ? id : host"])(
+    "拒绝直接或回退到本人 %s", value => {
+      const calls = scan(`import {OWNER as host} from "./users.ts"; createRun(a, {userId: ${value}})`).runs;
+      expect(runGuard(calls, {}).errors).toEqual([expect.stringContaining("回退到本人")]);
+    });
+
+  it("拒绝分支里返回空用户，允许比较账号和读取资源的主人", () => {
+    const check = (value: string) => runGuard(scan(`createRun(app, {userId: ${value}})`).runs, {}).errors;
+    for (const value of ["id ?? null", "ok ? undefined : id", "ok ? id : void 0", "''"]) expect(check(value)).toHaveLength(1);
+    expect(check("id === OWNER ? account.userId : id")).toEqual([]);
+    expect(check("userId ?? runUser(app, parentId)")).toEqual([]);
+  });
+
   it("移动和改引入仍可认出原调用，另一个函数不能占用已修复的名额", () => {
     const original = scan('function enqueue(){createRun(app,{kind:"ask"})}').runs;
     const baseline = runGuard(original, {}).counts;
