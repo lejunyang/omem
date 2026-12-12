@@ -193,6 +193,12 @@
 
 **引用完整与可读性分开处理**：材料行级引用通过 cite_anchors 标记 same/moved/changed/gone；这不授予读取权。技能现行分享会拒绝个人空间 `src:/mem:`，没有检查 `[[slug]]`。出处：`src/context/sources/links/cite-anchors.ts` · 锚说明与 `canonicalSourceId` · 10–35；`src/kernel/proposals/share-review.ts` · `shareRefsOutside/checkShare` · 25–41。
 
+**材料条目还要接页面保存与核对**：当前 `resolveSourceRef/indexPage` 只解析 sources；`citeIssues` 找不到 entryId 会报缺失，解析成个人原件后又按原件空间报不可达。`write_page` 将这些 errors 作为 400 拒绝保存。`citationReach`、`citedExcerpts` 与共享线的 `readableIn/copyIn` 也只认原件，P14b 必须一起接条目授权。
+
+依据：`src/context/wiki/pages/storage.ts` · `resolveSourceRef/indexPage` · 103–111、156–159；`src/context/wiki/checks.ts` · `citeIssues/checkPageWrite` · 98–134、211；`src/context/wiki/tools/pages.ts` · `write_page.handler` · 207–210、223–233；`src/context/sources/links/reach.ts` · `citationReach` · 44–65；`src/context/wiki/verify.ts` · `citedExcerpts` · 151–173；`src/context/items/members/shared-lines.ts` · `copyIn/readableIn` · 61–89。
+
+页面详情和过期统计也直接 join sources，采纳后的引用状态需一起接条目映射。出处：`src/context/wiki/pages/storage.ts` · `pageContext/listPages` · 262–290、322–330；`src/context/wiki/store.ts` · `confirmPage/staleDetail` · 360–394。
+
 **口径版本以实现为准**：`definitions.ts` 顶部注释说“data directory 的 Git”，实际 `writeWorkFile`（90–124 行）只写 sources 并更新索引，没有文件写入或 commit。晋升与撤销按 DB 最新正文和提议保存的 before 设计，不能把注释当已有历史接口。
 
 **全库落点**：技能已有 `*` 和 `_skills`；记忆、Wiki、口径、材料均以 space_id 归属。现代码没有统一“全库 context”物理落点。`accessibleSpaces` 按现有读权限返回空间，不能用 `*` 冒充空间 id。出处：`src/core/users.ts` · `accessibleSpaces` · 154–156；`src/kernel/proposals/share-review.ts` · `SHARE_ALL/shareDecision` · 12–14。
@@ -365,6 +371,8 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | 边界 | 最小做法 |
 | --- | --- |
 | **正文、引用** | sources 提供带调用者的 `resolveEntry/readEntry`。先检查 entry 的目标空间及撤销状态，再解析原件；entryId 和 originalId 分别保留，不能把条目写进 source_aliases 来抹掉权限边界 |
+| **页面引用索引** | `page_cites.source_id` 保存正文中的 entryId，hash 取授权读取的原件版本；普通引用仍存原件 id。读者可达性按 entry 目标空间和源限制检查，不能先换成 originalId。只有正文、行号与 cite_anchors 的版本跟踪使用 originalId；对外展示保留 entryId。当前 page_cites 无 sources 外键，可保留表名与旧行，出处：`src/kernel/db/migrations/0001-0025.ts` · 建表 · 84–85 |
+| **保存与复核** | `citeIssues` 和共享页预检先识别 entry，判断目标读者能否按条目授权读取；`citationReach` 用索引中的 entryId 判断读者，`citedExcerpts` 按当前核对者的条目授权取原件正文。共享线 `readableIn/copyIn` 返回目标空间合法 entry；撤销与原件删除分别提示，越权仍拒绝 |
 | **源权限** | 个人主人分享本地内容后，条目授权只及该原件。现有 restricted、外部来源权限、perReader 条件继续执行；分享不替外部平台授予文档访问权。来源未知或无分享权时保留 draft |
 | **检索** | 复用原 chunks/向量，通过有效 entry 将命中投射到可读目标空间；返回 entryId 和目标 space。SQL 过滤应在 LIMIT 前完成，避免只搜个人空间或泄漏计数。目标不复制 chunks 正文/向量 |
 | **追加与删除** | 推荐条目跟同一原件的最新版，分享时主人明确确认持续共享整份原件；仅想分享一句时走派生内容或公开摘录。原件删除，条目返回墓碑；撤销分享只关条目 |
@@ -562,13 +570,15 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 - **验收**：`test/context/memory/memory-recall-scope.test.ts`、`test/context/search/text-index/text-index.test.ts` 原断言通过。新测目标 search 返回 entryId、私有空间不进结果与计数、read_source 行号、撤销后索引消失、SQLite/PostgreSQL 同口径。
 - **依赖**：P12；与 P10/P11 的目标可读引用用例合验。外部来源可见性仍按原规则，查询之前过滤。
 
-#### P14b 材料引用与跨设备映射（约 500–750 行）
+#### P14b 材料引用与跨设备映射（约 650–800 行）
 
-- **目标**：src:entryId 能随正文行变化标注引用状态，撤销后有说明；备份携带原件和条目映射，不携带旧设备的决定权限。
-- **只动**：`src/context/sources/links/{cite-anchors,duplicates}.ts` 中条目引用解析边界；`src/context/wiki/pages/storage.ts` 的 resolveSourceRef、`wiki/tools/pages.ts`、`memory/quality.ts`、`items/work/evidence.ts` 的引用校验统一调用 sources 的条目解析 API；P12 新源 HTTP 的引用响应；`src/kernel/peers/pull-data.ts` 的列映射与声明；新条目引用与 pull 测试。当前 `pull-data.ts` · `prepareData`（约 240–342 行）已经按 source id 改写副本中的引用，核对后复用，不在 kernel 新引入 sources 的实现。
+- **目标**：src:entryId 能随正文行变化标注引用状态，撤销后有说明；团队页、记忆和共享线接受合法条目，越权引用拒绝。`page_cites.source_id` 明确存 entryId，hash 取原件版本；cite_anchors 内部按 originalId 跟正文变化，对外仍用 entryId 判断访问与撤销。备份携带原件和条目映射，不携带旧设备的决定权限。
+- **只动，sources/跨设备**：`src/context/sources/links/{cite-anchors,duplicates,reach}.ts`；P12 新源 HTTP 的引用响应；`src/kernel/peers/pull-data.ts` 的列映射与声明；新条目引用与 pull 测试。`citationReach` 先识别 page_cites 中的 entryId，按条目目标空间判断读者，再执行源限制；不把原件个人空间当作条目读者范围。当前 `pull-data.ts` · `prepareData`（约 240–342 行）已经按 source id 改写副本中的引用，复用映射机制并区分 entry/original，不在 kernel 引入 sources 实现。
+- **只动，Wiki**：`src/context/wiki/pages/storage.ts` 的 `resolveSourceRef/indexPage` 和引用状态读取；`src/context/wiki/checks.ts` 的 `citeIssues`；`src/context/wiki/tools/pages.ts` 的共享页预检；`src/context/wiki/verify.ts` 的 `citedExcerpts`；`src/context/wiki/store.ts` 的引用版本更新/材料变动读取边界。统一调用 sources 的条目 API，先保留 entry 身份再授权取正文；`citeIssues` 按目标空间及撤销状态判断，撤销提示“分享条目已撤销”，原件删除提示“原材料已删除”，不泄露越权原件正文。摘录标题仍引用 entryId。页面状态与版本刷新保留索引中的 entryId，不因 join sources 丢掉条目引用。
+- **只动，记忆/事项**：`src/context/memory/quality.ts`、`src/context/items/work/evidence.ts` 的引用校验；`src/context/items/members/shared-lines.ts` 的 `readableIn/copyIn`。共享线按条目目标空间和有效授权判断 source_refs/item_materials，可读时返回 entryId，不报“只在他自己的空间里”；不用创建另一份正文副本。
 - **不要动**：P12 权限、P14a 搜索、identity/visibility、网页；条目不会变成自动解除权限的 source_alias。
-- **验收**：`test/context/sources/source-duplicates.test.ts`、`test/context/sources/citations/cite-anchors.test.ts`、`test/kernel/peers/pull.test.ts` 原断言通过；新测引用移动/改变/源删除/条目撤销、两设备 id 映射、仅条目可读而原件不可读、团队 write_page/remember/事项引用均接受合法 entryId，越权条目仍拒绝。
-- **依赖**：P12；最终与 P14a 合验。
+- **验收**：`test/context/sources/source-duplicates.test.ts`、`test/context/sources/citations/cite-anchors.test.ts`、`test/context/wiki/{wiki-checks,wiki-verify}.test.ts`、`test/context/items/lines/shared-lines.test.ts`、`test/kernel/peers/pull.test.ts` 原断言通过。新测实际 `write_page` 保存合法 entry 成功、page_cites 保留 entryId、citationReach 按目标读者放行、核对摘录取到原件行文；撤销后页面检查提示撤销原因，原件删除提示删除，引用越权 entry 仍 400；共享线只凭合法 entry 可加入，remember/事项引用同权；原件移动/行变化仍可跟踪、两设备分别映射两类 id。
+- **依赖**：P12；`wiki/pages/storage.ts/store.ts/verify.ts` 在 P10 完成后才归本交办；`memory/quality.ts` 等 P9 完成，最终与 P14a 合验。若超过 800 行，按 Wiki/共享线消费边界和 sources/pull 边界拆两个串行提交，均保留上述验收，不让同波交办争文件。
 
 #### P15 网页独立交办（约 600–800 行）
 
@@ -593,12 +603,13 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | `loops/uidesign/*proposal*/tools/index.ts/http/spec.ts` | P6 的规范子单 | 同步能力绑定只在模块实现，不改 manifest 热点 |
 | `context/items/changes/*/tools/proposals.ts`、wiki/distill/nominations；`context/items/pending.ts` | P7；pending 先归 P5 搬迁，之后归 P7 | 不同波串行；第 3 期整理/事项身份若仍改同文件，则延后 |
 | `kernel/agent/prompt/ai-policy-proposal.ts`、command-learning 读取 | P8 | AI 起草受益人和权限有重叠，后置 |
-| `context/memory/store.ts/quality.ts/proposals/*` | P9 | memory maintenance 的主体在第 3 期；本期只新增显式调用，不改后台创建者 |
-| `context/wiki/pages/storage.ts/store.ts/verify.ts/proposals/*` | P10 | 第 3 期写作复核入口重叠，先完成后接复制 |
+| `context/memory/store.ts/quality.ts/proposals/*` | P9；quality 后归 P14b | 不同波串行；memory maintenance 的主体在第 3 期，不改后台创建者 |
+| `context/wiki/pages/storage.ts/store.ts/verify.ts/proposals/*` | P10；storage/store/verify 后归 P14b | 不同波串行；第 3 期写作复核入口先收尾，再接复制与 entry 引用 |
 | `context/metrics/definitions.ts/proposals/*`、sources/work.ts | P11 | P7 仅动 metrics/http，不碰此组 |
 | `context/sources/shared/*/http/shared-entries.ts/tools/resolve.ts` | P12 | `store.ts` 的 captureUserId/来源归属不动，复用原件 getter，在新目录实现条目读取 |
 | skill-promote.ts；`core/config.ts/users.ts`、设置 HTTP | P13a；P13b | 配置入口等设置与个人空间权限收尾，两单不争文件 |
-| search、`app/tools/search.ts`；citation、Wiki/记忆/事项引用校验、`peers/pull-data.ts` | P14a；P14b | 保持第 3 期传入用户，原 visibility 不改；P3b 先完成新提议 pull 声明，P14b 后接条目 |
+| search、`app/tools/search.ts` | P14a | 保持第 3 期传入用户，原 visibility 不改 |
+| sources/links 的 cite-anchors/duplicates/reach；wiki/checks.ts/tools/pages.ts；items/work/evidence.ts/members/shared-lines.ts；peers/pull-data.ts | P14b | P9/P10 完成后再改其 quality/storage/store/verify；P3b 先完成提议 pull，P14b 后接条目；复用第 3 期身份 |
 | improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
 | 场景 B 新端到端测试 | P16 | 最后落地，仅测试和演示 fixtures，不补实现 |
 
