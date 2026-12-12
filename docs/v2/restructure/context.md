@@ -201,6 +201,8 @@
 
 第一波新增 `src/kernel/modules/context-types.ts`，给 `ModuleManifest` 增加 `context` 和 `consumers` 两个可选字段。暂未模块化的目录各放一个仅含声明的 `context.ts`，由 `src/app/context-list.ts` 组装为 coreContext/coreConsumers，调用内核的无依赖登记函数。目录变成模块后移入它的清单，删除组装层的那一项，不维护第二份内容。
 
+正式加载链为 `app/module-code.ts` → `app/context-code.ts` → `app/context-list.ts` → 内核 context-registry 的登记 API。context-code 先引入声明表，再加载 renderer 绑定；host/sync 只读取内核 registry，不引入 app/context-list。现有 host 引入 app/module-list 是一处存量逆向边，不能照它再加一处。依据：`src/app/module-code.ts:1–7`、`src/kernel/modules/host.ts:6–8`；`scripts/structure-layers.ts` 的 `allowed`（114–122）和 `scripts/structure-layers-baseline.json:122`。
+
 这复用了现有清单、moduleDef、onModuleSync、扩展点、roles、schedules、routes、config、pull。新字段只补“种类”和“读写关系”，不再注册一套工具、角色或定时任务。现有接口没有提供这两项，见 `src/kernel/modules/manifest.ts:20–75`；同步模式见 `sync.ts:17–42`。
 
 ```ts
@@ -460,7 +462,7 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 | S0 / 300–650 | 事项/线/需求、工作近况、流程及核心待决声明；新 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` | 不改创建运行、身份/设置、固定个人页、流程状态机 | `test/context/context-state.test.ts` 检查同表分类与必需边；原 requirements、read-item-timeline、work-state、flows 测试通过；依赖 C0 |
 | H0 / 300–650 | 技能、档案/统计、案例、仓库经验声明；新 `context/{skills,profiles}/context.ts`、`loops/intake/context.ts`、`loops/coding/context.ts`、`kernel/agent/prompt/context.ts` | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表 | `test/context/context-guides.test.ts`，原 profiles、skill-suggest、编码经验相关测试通过；依赖 C0 |
 | L0 / 400–750 | 16 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件 | `test/structure/context-consumers.test.ts` 覆盖 roleGroups 的每个角色、核心无工具角色和共享工具的实际额外能力；原 role-groups、tool-help 通过；依赖 C0 |
-| J0 / 300–550 | 静态组装声明与 renderer 绑定入口；新 `app/context-list.ts`、`app/context-code.ts`，`app/module-code.ts` 引入后者，调用 C0 提供的登记 API | 不改 registry、prepare/session、模块开关、业务取数；不让清单加载实现 | `test/kernel/context-loading.test.ts` 原生分别加载 registry/app/module-list/module-code；`test/esm.test.ts`、module-code-boundaries 通过；依赖 C0/F0/S0/H0/L0 |
+| J0 / 300–550 | 静态组装声明与 renderer 绑定入口；新 `app/context-list.ts`、`app/context-code.ts`，`app/module-code.ts` 引入后者，后者先引入 context-list 并经 C0 API 登记，再加载绑定 | 不改 registry、host/sync、prepare/session、模块开关、业务取数；不让清单加载实现，不新增 kernel→app 引入 | `test/kernel/context-loading.test.ts` 原生分别加载 registry/app/module-list/module-code；从 App.open 和工具正式入口加载后 registry 有核心声明，不能直接 import context-list 代替；layers 验证 kernel→app 边不新增；`test/esm.test.ts`、module-code-boundaries 通过；依赖 C0/F0/S0/H0/L0 |
 | V0 / 450–800 | 静态读写扫描与守卫；按 read.tools/write.tools 聚合映射检查消费者覆盖；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、共享读工具缺一个种类声明、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
 | D0 / 300–550 | 旧工具/场景注释转 Condition；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable 反例；G0 字节一致；依赖 C0/F0/S0/H0 |
 | M0 / 350–700 | 按旧函数提记忆注入；`context/memory/injection.ts`、`kernel/agent/run/lessons.ts` 变重导出适配，相关绑定测试 | 不改 prepare/runner/sessions、memory SQL/quality/review，不换排序阈值 | G0 的记忆基准、原 passive-recall、prompt-budget 通过；依赖 C0/F0/G0；不与主体期修改 lessons 的同批合并 |
@@ -535,6 +537,7 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `kernel/modules/manifest.ts` | C0 | A0 只补必要有效集合接口，N 不改 | 不改主体与渠道字段 |
 | `kernel/modules/{host,sync,context-registry}.ts` | C0 只拥有 registry，host/sync 不改 | A0 | 数据目录同步维持单入口，避免第 3 期配置范围变化期间切换 |
 | `app/{module-list,module-code,agent-tools}.ts` | J0 仅 module-code | R1 / R2 / R3 | 第 5 期渠道登记合入后按现状撤旧路径 |
+| `app/{context-list,context-code}.ts` | J0；context-code 引入 context-list，后者只经内核 API 登记 | R1 / R2 / R3 迁移已模块化的声明与绑定 | host/sync 只读 registry，保持 kernel→app 基线不增 |
 | `main.ts`、`kernel/agent/jobs.ts` | 不改 | R1 / R2 / R3 | 第 3 期创建运行归属、第 5 期启动/渠道迁移热点；集成项排在对应期已过检提交后 |
 | `core/config.ts`、`kernel/config/{knowledge,work,agent}.ts`、设置分区 | 不改 | R1 / R2 / R3；A0 新开关只用新 schema 文件，由 R2 接入 | 第 3 期 setting-levels 归属它，不借种类关闭改变个人/空间/实例覆盖规则 |
 | `kernel/identity/{routes,capabilities}.ts`、HTTP 组装入口 | 不改 | R1 / R2 / R3 | 第 3 期决定权/资源权限优先；N 只把原规则做成清单贡献，接管时逐条核对 |
