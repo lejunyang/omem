@@ -203,7 +203,7 @@
 
 context-list 是唯一声明登记点，包含全部已宣布模块，不按本次启用集合删声明；uidesign/mocks 的 consumers 只来自各自 manifest。A0 的 syncModules/onModuleSync 读取 registry 的声明和归属，只重算有效集合，不再登记 manifest 的 context/consumers。现有 module-list 的 announceModules 仍只宣布模块清单，职责不扩展。依据：`src/app/module-list.ts:5–13`、`src/kernel/modules/sync.ts` 的 `announceModules/modules/onModuleSync`（12–42）。
 
-正式加载链为 `app/module-code.ts` → `app/context-code.ts` → `app/context-list.ts` → 内核 context-registry 的登记 API。context-code 先引入声明表，再加载 renderer 绑定；host/sync 只读取内核 registry，不引入 app/context-list。现有 host 引入 app/module-list 是一处存量逆向边，不能照它再加一处。依据：`src/app/module-code.ts:1–7`、`src/kernel/modules/host.ts:6–8`；`scripts/structure-layers.ts` 的 `allowed`（114–122）和 `scripts/structure-layers-baseline.json:122`。
+正式加载链为 `app/module-code.ts` → `app/context-code.ts` → `app/context-list.ts` → 内核 context-registry 的登记 API。context-code 先引入 context-list 组装并登记好的声明表，再加载 renderer 绑定，最后调用一次 seal；host/sync 只读取内核 registry，不引入 app/context-list。现有 host 引入 app/module-list 是一处存量逆向边，不能照它再加一处。依据：`src/app/module-code.ts:1–7`、`src/kernel/modules/host.ts:6–8`；`scripts/structure-layers.ts` 的 `allowed`（114–122）和 `scripts/structure-layers-baseline.json:122`。
 
 这复用了现有清单、moduleDef、onModuleSync、扩展点、roles、schedules、routes、config、pull。新字段只补“种类”和“读写关系”，不再注册一套工具、角色或定时任务。现有接口没有提供这两项，见 `src/kernel/modules/manifest.ts:20–75`；同步模式见 `sync.ts:17–42`。
 
@@ -312,7 +312,9 @@ inputs 的键必须与 slots 一致，每个值是该槽的 payload 名。提供
 
 种类、工具和消费者元信息可以先声明。read.injections 只纳入本批能完成绑定的段，不增加 pending/migrated 状态。声明文件可先产出，正式加载必须把注入声明与各槽绑定同批接入。
 
-C0 提供严格的 sealContextBindings。F0/S0/H0 已提交的是旧契约声明，J0 在 C0 定稿、三份声明分支及 L0/M0/K0/W0/D0 交付后统一迁移声明，再装载首批绑定。context-code 先登记与首批表一致的声明、再加载全部首批绑定，最后调用一次 seal；App/工具入口完成这条链后才可运行注入。后续旧段从首批 read.injections 移除，继续沿用原入口。
+C0 提供严格的 sealContextBindings。F0/S0/H0 已提交的是旧契约声明，声明迁移由 J0 负责，采用 Jm 时交 Jm。J0 在 C0 定稿、三份声明分支及 L0/M0/K0/W0/D0 交付、首批声明迁移完成后装载首批绑定。
+
+context-code 先引入 context-list 组装并登记好的声明表，再加载全部首批绑定，最后调用一次 seal。声明登记 API 仅由 context-list 调用，context-code 只负责绑定加载和 seal。App/工具入口完成这条链后才可运行注入；后续旧段从首批 read.injections 移除，继续沿用原入口。
 
 seal 检查 slots 非空且不重复、inputs 恰好覆盖声明槽；每个 `(injectionId, slot)` 的 renderer 和引用的 `(predicateId, slot)` 均已绑定且 inputName 一致。声明槽集合与 renderer 绑定槽集合必须相等，绑定到未声明 ID/槽的孤儿 renderer 也失败。environment/cold 强制同步，类型化绑定拒绝异步函数，seal 检查端口 mode 并拒绝同步槽的 async 绑定；缺失、同键重复或不匹配直接报错。host/sync 只重算有效集合，不重新绑定。C0 测已声明槽缺 renderer/predicate 必失败、旧段不在 read.injections 时不参与 seal；J0 从正式入口验证本批登记与绑定一起加载后启动通过。
 
@@ -544,7 +546,7 @@ channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少�
 | --- | --- | --- |
 | 1a，现在可开工 | C0 增量补多槽/inputName/seal；G0 沿用已落地回执 | 两者不改同一文件，也不调用对方的新 API；P0 在第 3/5 期合入后的基线重采 |
 | 1b，声明 | F0 事实；S0 状态；H0 指南的旧契约产物已提交；L0 消费者矩阵 | C0；三份已有声明按 §2.2 交接清单移交 J0，不重做分支历史；L0 只登记消费者 |
-| 1c，生成与守卫 | V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能与档案目录 renderer；W0 工作/人物/焦点 renderer；J0 统一迁移声明、装载并 seal | C0 定稿及三份声明分支；提供方按首批目标产出绑定，J0 等 L0/M0/K0/W0/D0 后迁移，不提前 seal；cases.near/playbook 与 repo.lessons 从首批注入移除 |
+| 1c，生成与守卫 | V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能与档案目录 renderer；W0 工作/人物/焦点 renderer；J0 统一迁移声明、装载并 seal | C0 定稿及三份声明分支；提供方按首批目标产出绑定，J0 等全部首批声明迁移及 L0/M0/K0/W0/D0 交付后执行一次 seal；J0 不依赖 P0，P0 依赖 J0；cases.near/playbook 与 repo.lessons 从首批注入移除 |
 | 1d，入口切换 | P0 运行/会话入口；E0 旧登记接管兼容 | P0 只切首批已声明且已绑定段，等 G0/J0/M0/K0/W0；E0 与 P0 文件不重叠，可以并行 |
 | 2a，专项 | X0 跨环节端口；N1 学习；N2 洞察；N5 评测/回放；N3 研究、N4 方案等 X0 后并行 | 第一波通过；R1 统一集成这批共享登记 |
 | 2b，知识 | N6 页面、N7 记忆、N8 技能、N9 指标/口径、N10 事项/线/需求、N11 工作、N12 档案统计；A0 有效集合、B0 共享读写边界、R2 集成 | 2a 稳定，主体期相关归属收尾；B0 等 A0/N6–N10，R2 等 B0 与各 N 项 |
@@ -569,7 +571,7 @@ channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少�
 | S0 / 300–650，已有旧契约产物 | 保留 `feat/context-state@69ebb40b9` 的状态声明；J0 按 §2.2 分支改写表合并 work.summary 的多槽与 inputs，items.focus 改为 slots+inputs；已有 `context/{items,work}/context.ts`、`loops/flows/context.ts`、`kernel/asks/context.ts` 保留；绑定由 W0 提供 | 不改创建运行、身份/设置、固定个人页、流程状态机；移交后本组不再编辑 J0 的声明文件 | `test/context/declarations/state.test.ts` 的旧注入断言由 J0 迁移（拆 Jm 时归 Jm），同表分类与必需边断言保留；原 requirements、read-item-timeline、work-state、flows 不改就过；旧产物已提交，新契约由 J0 集成验证 |
 | H0 / 300–650，已有旧契约产物 | 保留 `feat/context-guides@aa3964d44` 的指南声明；J0 按 §2.2 分支改写表补齐 skills.suggest turn、全部首批 slots+inputs，移除 cases.near/playbook、repo.lessons 首批注入并补 cases.focus；已有 `context/{skills,profiles}/context.ts`、`loops/{intake,coding}/context.ts`、`kernel/agent/prompt/context.ts` 保留；K0/W0 提供首批绑定，旧段由 N18/N14 后续同批登记/绑定 | 不改 specs/builtin-roles、提议/晋升、代码任务和样本表；移交后本组不再编辑 J0 的声明文件 | `test/context/declarations/guides.test.ts` 的旧注入断言由 J0 迁移（拆 Jm 时归 Jm）；原 profiles、skill-suggest、编码经验相关测试不改就过；旧产物已提交，新契约由 J0 集成验证 |
 | L0 / 400–750 | 1.4 的 15 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts；明确包含 `loops/uidesign/consumers.ts`、`loops/mocks/consumers.ts`，各自 `module.ts` 只加 consumers 声明引入与字段 | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件，不改两个模块的其他清单内容 | `test/structure/context-consumers.test.ts` 只测声明形状与矩阵覆盖，uidesign/mocks 的 manifest 各含自己的 consumers，未列入 coreConsumers；实际 registry 登记次数由 J0 验证；原 role-groups/tool-help/module-roles/module-off 通过；依赖 C0 |
-| J0 / 550–800，超限按下文拆 Jm | 唯一集成责任人：未拆 Jm 时，先按 §2.2 改写已有 `src/context/memory/context.ts`、`src/context/sources/context.ts`、`src/context/metrics/context.ts`、`src/context/work/context.ts`、`src/context/items/context.ts`、`src/context/skills/context.ts`、`src/kernel/agent/prompt/context.ts`、`src/loops/intake/context.ts`、`src/loops/coding/context.ts`；只迁移形状/注入集合。同步 `test/context/declarations/{facts,state,guides}.test.ts` 的契约断言；新 `src/app/context-list.ts` 唯一登记，`src/app/context-code.ts` 由 `src/app/module-code.ts` 引入，加载提供方绑定后严格逐槽 seal | 不改 registry、host/sync、prepare/session、模块开关、业务取数；不实现 M0/K0/W0 的 renderer；不让清单加载实现，不新增 kernel→app 引入 | 未拆 Jm 时先核对三份分支声明与首批表逐项一致；集成验收测声明槽=绑定槽、孤儿 renderer/重复逻辑 ID 失败、inputs/predicate/inputName 与同步槽；新 `test/kernel/modules/context-loading.test.ts` 独立进程加载 registry/module-list/module-code，再经 App.open/工具正式入口验证 seal、uidesign/mocks 消费者各一次；重复加载/同步不增登记，关闭后声明仍在，旧案例/经验继续输出；原 esm/module-code-boundaries/layers 通过；未拆 Jm 时另验三个提供方声明测试通过；依赖 C0 定稿、F0/S0/H0 实际交付分支、L0/M0/K0/W0/D0，完成后交 P0 作同提交逐字对照 |
+| J0 / 550–800，超限按下文拆 Jm | 唯一集成责任人：未拆 Jm 时，先按 §2.2 改写已有 `src/context/memory/context.ts`、`src/context/sources/context.ts`、`src/context/metrics/context.ts`、`src/context/work/context.ts`、`src/context/items/context.ts`、`src/context/skills/context.ts`、`src/kernel/agent/prompt/context.ts`、`src/loops/intake/context.ts`、`src/loops/coding/context.ts`；只迁移形状/注入集合。同步 `test/context/declarations/{facts,state,guides}.test.ts` 的契约断言；新 `src/app/context-list.ts` 唯一登记，`src/app/context-code.ts` 由 `src/app/module-code.ts` 引入，引入 context-list 已登记的声明表，加载全部首批提供方绑定后调用一次严格逐槽 seal | 不改 registry、host/sync、prepare/session、模块开关、业务取数；不实现 M0/K0/W0 的 renderer；不让清单加载实现，不新增 kernel→app 引入 | 未拆 Jm 时核对三份分支声明与首批表逐项一致并验收三个提供方声明测试；采用 Jm 时这些迁移验收全部归 Jm。新 `test/kernel/modules/context-loading.test.ts` 独立进程加载 registry/module-list/module-code，再经 App.open/工具正式入口验证首批完整真实集合加载后 seal 成功、uidesign/mocks 消费者各一次；重复加载/同步不增登记，关闭后声明仍在，旧案例/经验继续输出；原 esm/module-code-boundaries/layers 通过；C0 负责缺绑定、孤儿、重复、inputName/同步槽等反例矩阵，J0 复用严格 seal 验正式加载；依赖 C0 定稿、F0/S0/H0 实际交付分支、L0/M0/K0/W0/D0，完成后交 P0 作同提交逐字对照 |
 | V0 / 450–800 | 静态读写扫描与守卫；按 read.tools/write.tools 聚合映射检查消费者覆盖；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、共享读工具缺一个种类声明、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
 | D0 / 300–550 | 旧工具/场景注释转 Condition，按 (predicateId,slot) 使用绑定判定；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准，不另加 matches 通路 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable；无 predicate、两槽不同 payload 的绑定 true/false、静态条件 false 不调用 predicate/renderer、缺当前槽 predicate 拒绝；G0 字节一致；依赖 C0/F0/S0/H0 |
 | M0 / 350–700 | 新 `context/memory/injection.ts` 按 (ID,slot) 绑定 LessonSet 的 environment 和 passive 的 task/turn render 与专有 predicate，相关绑定测试；`kernel/agent/run/lessons.ts` 保留查询/回放实现，只允许必要的输入/结果类型导出 | 不改 prepare/runner/sessions、memory SQL/quality/review、排序阈值；不搬 asOfContent/memoryWhere 或直接引入 loops/improve；不做重导出适配 | 逐槽 inputName/类型匹配、task/turn 不串 predicate；G0 的普通/spec/replay、预计算记忆及 passive 两槽标题/条件字节基准，原 passive-recall/prompt-budget 通过；layers 不新增 context→loops 边；依赖 C0/F0/G0；不与主体期 lessons 同批合并 |
@@ -582,7 +584,9 @@ J0 的声明文件清单与 §2.2 的分支改写表一一对应。三份声明�
 
 提供方用首批目标契约的独立用例交绑定。J0 将改写后的声明与绑定一起接入，在完整集合上检查加载。采用 Jm 时，九份声明、三个声明测试、旧注入断言迁移及首批 ID/槽/inputs 的逐项比对全部归 Jm，J0 只负责完整真实集合的加载、正式入口和 seal 成功。
 
-未拆 Jm 时，J0 先比对分支声明与首批 ID/槽/inputs 清单并验收三个声明测试；采用 Jm 时，这些迁移验收归 Jm。随后 J0 经 App.open 与工具正式入口验完整真实集合的加载与 seal 成功。P0 在第 3/5 期合入后的同一候选提交中重采旧输出，与新入口逐字比较；沿用 G0 的旧生成函数，比较覆盖未迁移旧段。J0 的启动回执和 P0 的逐字回执共同完成首批集成验收，J0 不依赖 P0，也不提前接 seal。
+未拆 Jm 时，J0 先比对分支声明与首批 ID/槽/inputs 清单并验收三个声明测试；采用 Jm 时，这些迁移验收归 Jm。J0 等待全部首批声明迁移与绑定交付后执行一次 seal，再经 App.open 与工具正式入口验完整真实集合的加载与 seal 成功。
+
+P0 在第 3/5 期合入后的同一候选提交中重采旧输出，与新入口逐字比较；沿用 G0 的旧生成函数，比较覆盖未迁移旧段。J0 的启动回执和 P0 的逐字回执共同完成首批集成验收；J0 不依赖 P0，P0 依赖 J0。
 
 若开工核算声明迁移加组装超过 800 行，先串行拆 **Jm 声明迁移（300–500 行）**。Jm 只拥有 J0 行列出的九份 context.ts 和 `test/context/declarations/{facts,state,guides}.test.ts`，负责旧注入断言迁移，验收首批 ID/槽/inputs 的逐项比对、去重与后续旧段移除，三个声明测试通过，依赖 C0 定稿、三份声明分支及 M0/K0/W0 的输入契约。Jm 不改 app、绑定实现或业务算法，不单独接正式加载与 seal。
 
@@ -636,7 +640,7 @@ N18/N14 分别拥有后续注入的声明、绑定和原入口替换，原条件
 
 N18 是“只改本目录”的一处明确范围例外：mentions 的两个文件只替换注入调用，使用内核绑定端口，不直接引入 intake/injection.ts；这两份文件只归 N18。原参数形状留在调用方或下层边界，不借迁移增加环节间直接依赖。
 
-R3 独占 app/context-code.ts 的加载登记，把已验证的后续声明与绑定一起接入后再 seal。N18 从原 task/turn 入口逐项对照，N14 从原 task 入口对照，R3 重跑正式加载回归。repo.lessons 原调用依据：`src/loops/coding/code.ts:463,548,576`、`peer-code.ts:193`、reviewContext（`review/context.ts:146`）、leadTask（`review/review-chain.ts:338`）、runCheck/lookRuling（`branch/code-overlap.ts:113,579`）。
+R3 独占 app/context-code.ts 的绑定加载与 seal，将已验证的后续绑定接入后再 seal。后续声明仍由 app/context-list.ts 组装并唯一登记。N18 从原 task/turn 入口逐项对照，N14 从原 task 入口对照，R3 重跑正式加载回归。repo.lessons 原调用依据：`src/loops/coding/code.ts:463,548,576`、`peer-code.ts:193`、reviewContext（`review/context.ts:146`）、leadTask（`review/review-chain.ts:338`）、runCheck/lookRuling（`branch/code-overlap.ts:113,579`）。
 
 ### 3.4 最后一波：网页、预设与启动验收
 
@@ -662,7 +666,7 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | `kernel/modules/manifest.ts` | C0 | A0 只补必要有效集合接口，N 不改 | 不改主体与渠道字段 |
 | `kernel/modules/{host,sync,context-registry}.ts` | C0 只拥有 registry，host/sync 不改 | A0 | 数据目录同步维持单入口，避免第 3 期配置范围变化期间切换 |
 | `app/{module-list,module-code,agent-tools}.ts` | J0 仅 module-code | R1 / R2 / R3 | 第 5 期渠道登记合入后按现状撤旧路径 |
-| `app/{context-list,context-code}.ts` | J0；context-list 引入 moduleList 展平 context/consumers，加核心声明，唯一登记；context-code 等 M0/K0/W0 完成，加载首批全部绑定后 seal | R1 / R2 迁移已模块化的声明与绑定；R3 同批接入 N18/N14 的后续注入声明/绑定 | host/sync 只读 registry 重算有效集合，保持 kernel→app 基线不增 |
+| `app/{context-list,context-code}.ts` | J0；context-list 引入 moduleList 展平 context/consumers，加核心声明，唯一登记；context-code 先引入 context-list 已登记的声明表，等全部首批声明迁移与绑定交付后加载绑定并调用一次 seal | R1 / R2 迁移已模块化的声明与绑定；R3 同批接入 N18/N14 的后续注入声明/绑定 | host/sync 只读 registry 重算有效集合，保持 kernel→app 基线不增 |
 | `src/context/memory/context.ts`、`src/context/sources/context.ts`、`src/context/metrics/context.ts`、`src/context/work/context.ts`、`src/context/items/context.ts`、`src/context/skills/context.ts`、`src/kernel/agent/prompt/context.ts`、`src/loops/intake/context.ts`、`src/loops/coding/context.ts` | F0/S0/H0 已有产物交付后全部移交 J0，其他同波交办不编辑；若拆 Jm，这九份文件全部归 Jm，J0 只集成 | context 的各 N 项接管所属声明；intake/coding 后续注入分别归 N18/N14 | 只改声明形状/集合，不搬业务；迁移全部完成再由 J0 正式加载，严格 seal |
 | `test/context/declarations/{facts,state,guides}.test.ts`、新 `test/kernel/modules/context-loading.test.ts` | 三个声明测试在分支交付后由 J0 迁移注入契约断言，loading 归 J0；若拆 Jm，三个声明测试全归 Jm，loading 仍归 J0 | 各 N 项扩展自己声明的开关测试，集成回归归 R1/R2/R3 | 业务测试断言保持原样；声明迁移与首批清单比对归 J0（拆 Jm 时全部归 Jm），完整真实集合加载、正式入口与 seal 成功归 J0；无并行共享所有权 |
 | `loops/{uidesign,mocks}/consumers.ts`、各自 `module.ts` 的 consumers 字段 | L0 独占声明形状；J0 不编辑，只展平 manifest 并测 registry 恰好各一次 | R1 只核对已有启用集合，无整目录搬迁 | 不列入 coreConsumers，不在 syncModules 二次登记 |
