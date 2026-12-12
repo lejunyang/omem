@@ -1,4 +1,5 @@
 import { activeAssignment } from "../kernel/identity/run-subjects.ts";
+import { withConsultationTool } from "../kernel/identity/consultation.ts";
 import "../kernel/modules/host.ts";
 import { z } from "zod";
 import type { ToolContext } from "../kernel/tools/context.ts";
@@ -159,6 +160,10 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  * evaluation set later has what it needs. `omem_call` is recorded as the tool it names.
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
+  return withConsultationTool(ctx, () => callForCaller(ctx, name, args));
+}
+
+async function callForCaller(ctx: ToolContext, name: string, args: unknown) {
   if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) {
     const out = forReader(ctx, await callToolNow(ctx, name, args));
     if (name !== "omem_call" && name !== "omem_help" && ctx.view?.evalTools) {

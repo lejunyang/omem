@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { findUser, OWNER, userName } from "../../core/users.ts";
+import { activeUser, findUser, OWNER, personalSpaceId, userName } from "../../core/users.ts";
+import { withConsultation } from "../identity/consultation.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { listPeers, nodeId, peerJson } from "./peers.ts";
 import { sharesFor, peerRead } from "./federation.ts";
@@ -140,6 +141,16 @@ export function meshNote(app: App) {
 
 const today = (app: App) => new Date(`${new Date().toLocaleDateString("sv-SE", { timeZone: app.config.timezone })}T00:00:00`).toISOString();
 
+/** Agent access is a separate grant from searching shared material. An answer can
+ * include any original space. A smaller grant therefore invalidates the whole turn. */
+function consultationAllowed(app: App, caller: string, agent: string, spaces: string[]) {
+  const user = findUser(app, caller);
+  if (!activeUser(user) || user.kind !== "service" || !spaces.length ||
+    !grantsFor(app, caller).some(g => g.kind === "agent" && g.name === agent)) return false;
+  const allowed = new Set(sharesFor(app, caller).map(s => s.space));
+  return spaces.every(space => allowed.has(space));
+}
+
 /**
  * Another node asks one of this node's Agents (POST /api/fed/ask). It runs here, with this node's AI
  * and what the caller may read here, with read-only tools; the caller looks for the answer by the
@@ -165,8 +176,10 @@ export async function fedAsk(app: App, caller: string, input: { agent: string; q
   const denyTools = toolList().map((t) => t.name).filter((n) => !readOnly.has(n));
   const who = own ? "本人的另一台设备" : userName(app, caller);
   const { consultAgent } = await import("../../loops/coding/consult.ts");
+  const access = () => consultationAllowed(app, caller, input.agent, spaces) ? spaces : [];
+  if (!own && !access().length) throw new HttpError(403, "这次请教的授权已变化");
   const runId = await new Promise<string>((resolve, reject) => {
-    consultAgent(app, {
+    const ask = (onStart: (id: string) => void) => consultAgent(app, {
       // Another person's server asking the assistant gets the guest role: what is shared with it, read-only,
       // without the owner's preferences, memories or skills. A granted profile answers as itself.
       ...(spec ? { spec } : { role: own ? ("assistant" as const) : ("guest" as const) }),
@@ -174,12 +187,15 @@ export async function fedAsk(app: App, caller: string, input: { agent: string; q
       question: input.question,
       askedBy: `${who}（另一台 omem）`,
       parentRunId: null,
-      spaceId: spec?.space && (own || spaces.includes(spec.space)) ? spec.space : spaces[0] ?? "personal",
-      extra: { denyTools, ...(own ? {} : { spaces, readScope: spaces }) },
-      input: { fedAsk: { agent: input.agent, node: caller, ...(input.from ?? {}) } },
+      userId: caller,
+      spaceId: spec?.space && (own || spaces.includes(spec.space)) ? spec.space : spaces[0] ?? personalSpaceId(caller),
+      extra: { denyTools, ...(own ? {} : { spaces, readScope: spaces, guestTurn: true, noExtraMcp: true, fullAccess: false }) },
+      input: { fedAsk: { ...input.from, agent: input.agent, node: caller } },
       trigger: { via: "peer", by: { key: `user:${caller}`, name: who }, where: who },
-      onStart: resolve,
-    }).catch(reject);
+      onStart,
+    });
+    const answer = own ? ask(resolve) : withConsultation(app, caller, access, bind => ask(id => { bind(id); resolve(id); }));
+    answer.catch(reject);
   });
   return { runId };
 }
@@ -187,7 +203,10 @@ export async function fedAsk(app: App, caller: string, input: { agent: string; q
 /** The answer to a question asked through fedAsk, for the caller that asked it. */
 export function fedAnswer(app: App, caller: string, runId: string) {
   const r = one<{ status: string; output: string; error: string | null; user_id: string | null; input: string }>(app.db, "select status, output, error, user_id, input from runs where id = ?", runId);
-  if (!r || json<{ fedAsk?: { node?: string } }>(r.input, {}).fedAsk?.node !== caller) throw new HttpError(404, "没有这次请教");
+  const input = r && json<{ fedAsk?: { node?: string; agent?: string }; spaces?: string[] }>(r.input, {});
+  if (!r || input?.fedAsk?.node !== caller || (r.user_id !== null && r.user_id !== caller) ||
+    (!isOwn(caller) && (!input.fedAsk.agent || !Array.isArray(input.spaces) || !consultationAllowed(app, caller, input.fedAsk.agent, input.spaces))))
+    throw new HttpError(404, "没有这次请教");
   return { status: r.status, answer: r.status === "done" ? String(json<{ answer?: string }>(r.output, {}).answer ?? "") : null, error: r.error };
 }
 

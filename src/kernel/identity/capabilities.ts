@@ -2,6 +2,7 @@ import { modules, onModuleSync } from "../modules/sync.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { listRoles } from "./permissions.ts";
+import { consultationSpaces } from "./consultation.ts";
 import type { MemberAssist } from "../../core/config.ts";
 
 import { sectionNames, sections, type Section } from "./settings-sections.ts";
@@ -148,6 +149,7 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
   const profile = memberAccessProfile(app, userId);
   const roles = new Map(listRoles(app).map(r => [r.id, r.permissions]));
   const { preset, active } = profile;
+  const consultation = profile.kind === "service" ? consultationSpaces(app, userId) : null;
   const grants = roles.get(preset) ?? [];
   const overrides = [
     ...all<Override>(app.db, "select capability,scope_kind,scope_id,effect from member_capability_overrides where user_id=? and revoked=0", userId).filter(o => !assistKey(o.capability)),
@@ -161,6 +163,11 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
   const presetCaps = new Set(capabilityKeys.filter(c => presetGrants(preset, grants, c)));
   function source(cap: Capability, space?: string, own = false): string | null {
     if (!active || !isCapability(cap)) return null;
+    if (consultation) {
+      const shared = space && byId.get(space);
+      return shared && shared.kind !== "personal" && consultation.includes(shared.id) && legacyCapabilities["space.read"].includes(cap)
+        ? "spaceRole" : null;
+    }
     if (byId.get(space ?? "")?.mirror && ["items.edit", "items.operate", "flows.operate", "sources.edit"].includes(cap)) return null;
     if (preset === "owner") return "preset";
     const local: string[] = [];
