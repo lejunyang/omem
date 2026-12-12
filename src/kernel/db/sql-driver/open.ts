@@ -1,6 +1,6 @@
-import { sqlDriverDb, type Db } from "../db.ts";
-import { noteSync } from "../../kernel/base/diagnostics/loop-monitor.ts";
-import type { Config } from "../config.ts";
+import { sqlDriverDb, type Db } from "../../../core/db.ts";
+import { noteSync } from "../../base/diagnostics/loop-monitor.ts";
+import type { Config } from "../../../core/config.ts";
 import { databaseSelection, postgresOptions } from "./config.ts";
 import { driverDirectory, inspectDriver } from "./dependencies.ts";
 import { PostgresDriver } from "./index.ts";

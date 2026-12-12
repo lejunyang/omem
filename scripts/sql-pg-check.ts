@@ -6,8 +6,8 @@ import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openDb } from "../src/core/db.ts";
-import { translate, RULES, type Translation } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
+import { translate, RULES, type Translation } from "../src/kernel/db/sql-dialect/index.ts";
+import { tokenize, isCode, word } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { collectInventory, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
 import { inspectSchema, schemaObjects, type CheckSchema, type SchemaObject } from "./sql-pg-schema.ts";
 import { readRecording, recordingCoverage, recordedEntry, type RecordingCoverage } from "./sql-record-check.ts";
@@ -406,7 +406,7 @@ export function renderReport(report: FullReport): string {
   }
   lines.push("", "## 规则与兼容函数的选择", "", "| 规则 | 匹配 | 做法 | 语义注意 |", "| --- | --- | --- | --- |");
   for (const r of RULES) lines.push(`| ${r.name} | ${escape(r.match)} | ${escape(r.rewrite)} | ${escape(r.semantic ?? "固定语法映射")} |`);
-  lines.push("", "兼容函数见 src/core/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396；json_mutate/json_write 处理写路径、中间对象和数组尾部。JSON 写入参数有单独编码槽位，构造/聚合和时间仍用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
+  lines.push("", "兼容函数见 src/kernel/db/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396；json_mutate/json_write 处理写路径、中间对象和数组尾部。JSON 写入参数有单独编码槽位，构造/聚合和时间仍用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
     "## 后续接入", "", "PostgreSQL 普通表基线和 80 个 AFTER 触发器已交付。触发器时间、随机键及附件文本提取使用 omem_compat.now_ms、sync_key、json_text。13 组双库契约及扩大后的派生表差分见 sql-triggers-fts-plan.md、sql-pg-diff-report.md。生成 id 对应、JSON 输出类型、TextIndex、正式初始化、启动版本校验和升级脚本继续作为接入前置项；完成后再接 stmt/exec 和驱动。", "",
     "MySQL 方言工作仍预计一到两周；本次 PostgreSQL 编译率不能套用到 MySQL。时间预算先覆盖表结构决定和差分回归，再估接驱动的时间。", "",
     "MySQL 另需占位符、NULL 安全比较、JSON_TABLE、写入冲突和 RETURNING 适配；条件/表达式索引先定生成列方案。同步驱动并不会解决本次暴露的类型与语义差异。动态语句应记录真实生成骨架及参数类型，按输入组合跑，而非把插值当作固定 SQL。", "");
@@ -425,7 +425,7 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
   return withPostgres(tools, async pg => {
     const db = openDb(join(pg.dir, "fresh.sqlite")); let schema: CheckSchema;
     try { schema = inspectSchema(db); } finally { db.close(); }
-    await pg.psql(readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), true);
+    await pg.psql(readFileSync(join(root, "src/kernel/db/sql-dialect/compat.sql"), "utf8"), true);
     const schemaResults = await installSchema(pg, schema.objects);
     // Missing base tables would invalidate the type experiment; don't hide that failure.
     const baseErrors = schemaResults.filter(r => r.object.kind === "table" && (r.error || r.unsupported));

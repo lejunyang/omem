@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { testApp } from "../../helpers.ts";
 import { dbBackend } from "../../../src/core/db.ts";
-import { databaseTarget } from "../../../src/core/database.ts";
+import { databaseTarget } from "../../../src/kernel/db/database.ts";
 import { ReadProcess, SearchTimeout, closeReadProcess, readProcess } from "../../../src/context/search/read-process.ts";
 import { vectorIndex } from "../../../src/context/search/vectors/vectors.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";

@@ -59,7 +59,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       expect(schema.tables.find(t => t.name === "children")!.foreignKeys).toHaveLength(1);
       expect(schema.jsonColumns).toEqual([{ table: "things", column: "label" }]);
       expect(schema.objects.some(o => o.kind === "index" && o.sql.includes("omem_compat.json_extract"))).toBe(true);
-      await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);
+      await pg.psql(readFileSync(resolve("src/kernel/db/sql-dialect/compat.sql"), "utf8"), true);
       const installed = await installSchema(pg, schema.objects);
       expect(installed.filter(r => r.error || r.unsupported)).toEqual([]);
       const sql = [
@@ -121,7 +121,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
     const { knowledgeQuery } = await import("../../../../src/context/wiki/miss-leads.ts");
     const queries = ["", " abc ", "h2o", "1234", "123，45", "abcdef1", "abcd", "ABCD", "这是知识问题", "\u{20000}问题说明", "src:a", "id:123", "订单号 123", "abc-123", "查那条消息", "具体知识问题", "message id: 42", "file name demo.txt", "打开 demo.md", "demo/file.vue", "退款流程", "....", "a12345b", "\u00a0退款流程\u00a0"];
     await withPostgres(tools!, async pg => {
-      await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);
+      await pg.psql(readFileSync(resolve("src/kernel/db/sql-dialect/compat.sql"), "utf8"), true);
       for (const query of queries) {
         const literal = "'" + query.replaceAll("'", "''") + "'";
         expect((await pg.psql(`select omem_compat.miss_knowledge_query(${literal});`, true)).stdout.trim(), query).toBe(knowledgeQuery(query) ? "1" : "0");
@@ -136,14 +136,14 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
   }, 30000);
   it("JSON 写入保留中间对象、追加/倒数、null 和嵌套构造；min/max 保持 NULL", async () => {
     await withPostgres(tools!, async pg => {
-      await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);
+      await pg.psql(readFileSync(resolve("src/kernel/db/sql-dialect/compat.sql"), "utf8"), true);
       const result = await pg.psql(`select
         omem_compat.json_mutate('{}','$.a.b','1','set')='{"a":{"b":1}}'::jsonb,
         omem_compat.json_mutate('[1]','$[#]','2','insert')='[1,2]'::jsonb,
         omem_compat.json_mutate('[{"a":1}]','$[#-1].a','2','set')='[{"a":2}]'::jsonb,
         omem_compat.json_mutate('{}','$.a','null','set')='{"a":null}'::jsonb;`, true);
       expect(result.stdout.trim()).toBe("t|t|t|t");
-      const { translate } = await import("../../../../src/core/sql-dialect/index.ts");
+      const { translate } = await import("../../../../src/kernel/db/sql-dialect/index.ts");
       const nested = await pg.psql(translate("select json_set('{}','$.a',json_object('b',1))", "postgres").sql + ";", true);
       expect(JSON.parse(nested.stdout.trim())).toEqual({ a: { b: 1 } });
       const nulls = await pg.psql(translate("select min(1,null) is null, max(1,null) is null", "postgres").sql + ";", true);

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
-import { RULES } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
+import { RULES } from "../src/kernel/db/sql-dialect/index.ts";
+import { tokenize, isCode, word } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { redactReportPaths, renderDiffReport, type DiffResult, type SegmentResult } from "./sql-pg-diff.ts";
 
 export const DIFF_BATCHES = [

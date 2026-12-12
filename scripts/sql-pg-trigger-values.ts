@@ -1,4 +1,4 @@
-import { compareRows, decodeValue, type ValueRow } from '../src/core/sql-values.ts';
+import { compareRows, decodeValue, type ValueRow } from '../src/kernel/db/sql-values.ts';
 
 export const TRIGGER_VALUE_RULES = [
   { column: 'sync_key', rule: '空键补 32 位小写十六进制；同表唯一；已存键不变，显式键逐字比较' },

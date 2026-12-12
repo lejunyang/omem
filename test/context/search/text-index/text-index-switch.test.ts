@@ -4,7 +4,7 @@ import { Worker } from "node:worker_threads";
 import { sqliteTestApp } from "../../../helpers.ts";
 import { seedTextFixture } from "./text-index-fixture.ts";
 import { all, one, run, tx, sqlDriverDb } from "../../../../src/core/db.ts";
-import { PostgresDriver } from "../../../../src/core/sql-driver/index.ts";
+import { PostgresDriver } from "../../../../src/kernel/db/sql-driver/index.ts";
 import { PostgresTextSwitch } from "../../../../src/context/search/postgres/postgres-text-switch.ts";
 import { postgresTextStateDdl } from "../../../../src/context/search/postgres/postgres-text-state.ts";
 import { PostgresTextIndex } from "../../../../src/context/search/postgres/postgres-text-index.ts";
@@ -136,7 +136,7 @@ it.skipIf(!!reason)("prints the selected ranking in setup --check and only reads
     } finally {output.mockRestore();}
     expect(one(db,"select to_regclass('text_index_state') is not null present")?.present).toBe(0);
     expect(one(db,"select exists(select 1 from pg_extension where extname='pg_textsearch') present")?.present).toBe(0);
-    const {probePostgresTextRanking}=await import("../../../../src/core/sql-driver/setup.ts");
+    const {probePostgresTextRanking}=await import("../../../../src/kernel/db/sql-driver/setup.ts");
     await probePostgresTextRanking(app);expect(postgresTextStatus(app)?.selection.ranking).toBe("bm25");
     expect(one(db,"select to_regclass('text_index_state') is not null present")?.present).toBe(0);
     expect(all(app.db,"select code from incidents where code='postgres-text-ranking-fallback'")).toHaveLength(1);

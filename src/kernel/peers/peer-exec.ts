@@ -5,7 +5,7 @@ import { unpackWorkCommand, workCommands, type WorkCaller } from "../../context/
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, dbBackend, exec, one, tx } from "../../core/db.ts";
-import { sqliteReadOnlyQuery } from "../../core/sqlite-file.ts";
+import { sqliteReadOnlyQuery } from "../db/sqlite-file.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../runs/scheduler.ts";
 import { REPLAY_AXES, roleNames } from "../../core/config.ts";

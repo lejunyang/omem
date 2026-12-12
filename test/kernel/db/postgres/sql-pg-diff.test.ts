@@ -3,12 +3,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { all, exec, openSqliteFile, run } from "../../../../src/core/db.ts";
-import { encodeValue, summarizeRows } from "../../../../src/core/sql-values.ts";
-import { translate } from "../../../../src/core/sql-dialect/index.ts";
+import { encodeValue, summarizeRows } from "../../../../src/kernel/db/sql-values.ts";
+import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
 import { pgLiteral, csvValue, bindParameters, compareRows, deterministicOrder, readQuery, jsonFields, derivedTables, parsePgRows, replayBatch, importSnapshot, diffSnapshots, renderDiffReport } from "../../../../scripts/sql-pg-diff.ts";
 import { inspectSchema } from "../../../../scripts/sql-pg-schema.ts";
 import { findPostgres, withPostgres, installSchema, type PgInstance } from "../../../../scripts/sql-pg-check.ts";
-import type { SqlInvocation } from "../../../../src/core/sql-record.ts";
+import type { SqlInvocation } from "../../../../src/kernel/db/sql-record.ts";
 
 it("参数字面量保留引号、反斜杠、换行、数字、NULL 与字节",()=>{
   expect(pgLiteral("a'\\b\n\r")).toBe("E'a''\\\\b\\n\\r'");
@@ -153,7 +153,7 @@ describe.skipIf(!tools || process.getuid?.()===0)("实际 PostgreSQL 导入与�
       run(db,"insert into things values(?,?,?,?)",5,"",null,null);
       const schema=inspectSchema(db);
       await withPostgres(tools!,async pg=>{
-        await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"),"utf8"),true);
+        await pg.psql(readFileSync(resolve("src/kernel/db/sql-dialect/compat.sql"),"utf8"),true);
         await installSchema(pg,schema.objects);
         expect(await importSnapshot(pg,db,schema,dir,new Set())).toEqual({tables:1,rows:2});
         const result=await replayBatch(pg,[{sql:"select text,n,encode(data,'hex') data from things where id=$1",params:[4]}, {sql:"select nonexistent",params:[]},{sql:"select $1::text v,$2::bytea b,$3::bigint n",params:["a'\\b\n",{blob:"00ff"},7]},{sql:"select $1::bigint n",params:[{bigint:"9007199254740993"}]}]);

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { telemetryGrant } from "../modules/plugins/telemetry/telemetry-schema.ts";
 import { modulesSchema } from "../modules/switch.ts";
 import { systemZone, validZone } from "../../core/util.ts";
-import { databaseSchema } from "../../core/sql-driver/config.ts";
+import { databaseSchema } from "../db/sql-driver/config.ts";
 
 export const workDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => {
   const ms = Date.parse(s + "T00:00:00Z");

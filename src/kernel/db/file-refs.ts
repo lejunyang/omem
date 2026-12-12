@@ -1,4 +1,4 @@
-import { stmt, tx, run, type Db } from "./db.ts";
+import { stmt, tx, run, type Db } from "../../core/db.ts";
 /** Indexed reverse lookup of structured storage references. Text links carry no authority. */
 // Plugin-provided metadata on older sources could contain arbitrary file names.
 const hostSource = "(s.meta->>'originKey' is null or s.meta->>'capturedBy' is null)";

@@ -1,6 +1,6 @@
 import { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
-import { openDatabase } from "../../core/database.ts";
+import { openDatabase } from "../../kernel/db/database.ts";
 import { disableGitFsmonitor } from "../../core/git.ts";
 import { importDirectoryLocally, syncDirectoryLocally, type ImportReport } from "./import.ts";
 import type { ImportJob, ImportMessage } from "./import-process.ts";

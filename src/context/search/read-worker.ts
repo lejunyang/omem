@@ -1,6 +1,6 @@
 import { openSqliteFile, sqliteExec, all } from "../../core/db.ts";
-import { openPostgres, readWrite } from "../../core/sql-driver/open.ts";
-import type { DatabaseTarget } from "../../core/database.ts";
+import { openPostgres, readWrite } from "../../kernel/db/sql-driver/open.ts";
+import type { DatabaseTarget } from "../../kernel/db/database.ts";
 import { dirname, join } from "node:path";
 import type { App } from "../../core/app.ts";
 import type { ReadJob } from "./read-process.ts";

@@ -3,14 +3,14 @@ import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { findPostgres, withPostgres, type PgInstance } from "../../../../scripts/sql-pg-check.ts";
-import { inspectDriver } from "../../../../src/core/sql-driver/dependencies.ts";
-import { PostgresDriver } from "../../../../src/core/sql-driver/index.ts";
-import { openPostgres } from "../../../../src/core/sql-driver/postgres.ts";
-import { checkPostgres } from "../../../../src/core/sql-driver/setup.ts";
-import { databaseSchema } from "../../../../src/core/sql-driver/config.ts";
+import { inspectDriver } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
+import { PostgresDriver } from "../../../../src/kernel/db/sql-driver/index.ts";
+import { openPostgres } from "../../../../src/kernel/db/sql-driver/postgres.ts";
+import { checkPostgres } from "../../../../src/kernel/db/sql-driver/setup.ts";
+import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
 import { openDb, all, run } from "../../../../src/core/db.ts";
-import { SqlDriverError } from "../../../../src/core/sql-driver/errors.ts";
-import { PostgresBridge } from "../../../../src/core/sql-driver/bridge.ts";
+import { SqlDriverError } from "../../../../src/kernel/db/sql-driver/errors.ts";
+import { PostgresBridge } from "../../../../src/kernel/db/sql-driver/bridge.ts";
 
 const tools = findPostgres(), installation = process.env.OMEM_SQL_DRIVER_DIR;
 const reason = !tools ? "PATH 没找到 initdb/pg_ctl/psql" : process.getuid?.() === 0 ? "initdb 不能以 root 运行" : !installation || !inspectDriver(installation).ready ? "临时驱动未安装；先在临时目录安装并设置 OMEM_SQL_DRIVER_DIR" : undefined;
@@ -149,7 +149,7 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
   });
   it("returns after unexpected worker exit while the main thread is synchronously waiting", () => {
     const path = join(pg.dir, "crash-worker.mjs");
-    writeFileSync(path, `import ${JSON.stringify(new URL("../../../../src/core/sql-driver/worker.ts", import.meta.url).href)};setTimeout(()=>process.exit(9),150);`);
+    writeFileSync(path, `import ${JSON.stringify(new URL("../../../../src/kernel/db/sql-driver/worker.ts", import.meta.url).href)};setTimeout(()=>process.exit(9),150);`);
     const bridge = new PostgresBridge(dir, driverOptions().connection, 1000, pathToFileURL(path));
     try {
       const start = performance.now(); expect(() => bridge.call({ method: "execute", sql: "select pg_sleep(1)", values: [] })).toThrow("disconnected");

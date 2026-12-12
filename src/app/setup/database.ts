@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { confirm, input, password, select } from "@inquirer/prompts";
 import type { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
-import { databaseSchema, postgresOptions, savePostgresPassword } from "../../core/sql-driver/config.ts";
-import { driverDirectory, inspectDriver, installDriver, installSource, postgresManifest } from "../../core/sql-driver/dependencies.ts";
-import { checkPostgres, describeSchemaState, initPostgres, migratePostgres } from "../../core/sql-driver/setup.ts";
+import { databaseSchema, postgresOptions, savePostgresPassword } from "../../kernel/db/sql-driver/config.ts";
+import { driverDirectory, inspectDriver, installDriver, installSource, postgresManifest } from "../../kernel/db/sql-driver/dependencies.ts";
+import { checkPostgres, describeSchemaState, initPostgres, migratePostgres } from "../../kernel/db/sql-driver/setup.ts";
 import { out } from "./output.ts";
 
 // ---- entry ----------------------------------------------------------------
@@ -16,7 +16,7 @@ import { out } from "./output.ts";
  * PostgreSQL check the connection and the structure version. `--init` installs the baseline into an
  * empty database; `--migrate` runs the scripts for later SQLite migrations. The service itself never
  * changes the PostgreSQL structure: it starts only when the version matches. `--import-sqlite` copies a
- * SQLite database into a PostgreSQL database `--init` just set up (core/sql-driver/import-sqlite.ts).
+ * SQLite database into a PostgreSQL database `--init` just set up (kernel/db/sql-driver/import-sqlite.ts).
  */
 export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string; init?: boolean; migrate?: boolean; importSqlite?: string | boolean; restart?: boolean; switch?: boolean; app?: App } = {}) {
   if (options.importSqlite) return importSqliteSection(config, home, { source: typeof options.importSqlite === "string" ? options.importSqlite : undefined, restart: options.restart, switch: options.switch });
@@ -84,7 +84,7 @@ export async function setupDatabaseSection(config: Config, home: string, options
  * only with `--switch`, after the check passed; the SQLite file is never touched.
  */
 async function importSqliteSection(config: Config, home: string, options: { source?: string; restart?: boolean; switch?: boolean }) {
-  const { importSqlite, REPORT_FILE } = await import("../../core/sql-driver/import-sqlite.ts");
+  const { importSqlite, REPORT_FILE } = await import("../../kernel/db/sql-driver/import-sqlite.ts");
   const controller = new AbortController();
   const stop = () => { out("\n收到中断：写完手上这一批就停，再运行同样的命令接着搬"); controller.abort(); };
   process.once("SIGINT", stop);

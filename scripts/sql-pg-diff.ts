@@ -7,11 +7,11 @@ import { createHash } from 'node:crypto';
 import knownDifferences from './sql-pg-known.json' with {type:'json'};
 const knownCases:Array<{hash:string;mode:string;columns:string[];excludedTables:string[];evidence:string[];why:string}>=knownDifferences.cases;
 import { all, one, run, exec, iterate, openDb, openSqliteFile, sqliteFunction, type SqlParams, type Db } from "../src/core/db.ts";
-import { decodeValue, encodeValue, compareRows, summarizeRows, jsonProjections, parseJsonExact, type SqlValue, type ValueRow } from "../src/core/sql-values.ts";
-import { sqliteErrorKind, type SqlInvocation } from "../src/core/sql-record.ts";
+import { decodeValue, encodeValue, compareRows, summarizeRows, jsonProjections, parseJsonExact, type SqlValue, type ValueRow } from "../src/kernel/db/sql-values.ts";
+import { sqliteErrorKind, type SqlInvocation } from "../src/kernel/db/sql-record.ts";
 import type { SqlSegment } from "./sql-pg-diff-capture.ts";
-import { translate, RULES, type Translation } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
+import { translate, RULES, type Translation } from "../src/kernel/db/sql-dialect/index.ts";
+import { tokenize, isCode, word, identifier } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { findPostgres, withPostgres, PG_NOT_FOUND, errorKind, splitStatements, type PgInstance } from "./sql-pg-check.ts";
 import { inspectSchema, quoteName, type CheckSchema, type CheckTable } from "./sql-pg-schema.ts";
 import { knowledgeQuery } from "../src/context/wiki/miss-leads.ts";
@@ -31,7 +31,7 @@ const triggerIdentityKeys:Record<string,string[]>={
   change_log:[], situation_feedback:[], vector_log:[],
 };
 let consumerCache:ReturnType<typeof insertConsumers>|undefined;
-export { compareRows } from "../src/core/sql-values.ts";
+export { compareRows } from "../src/kernel/db/sql-values.ts";
 
 export function pgLiteral(value: SqlValue): string {
   if (value === null) return "NULL";

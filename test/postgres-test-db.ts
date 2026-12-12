@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PostgresDriver } from "../src/core/sql-driver/index.ts";
+import { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
 
 /**
  * `OMEM_TEST_DATABASE=postgres`: the whole vitest run shares one temporary PostgreSQL cluster

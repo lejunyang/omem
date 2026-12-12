@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { all, exec, openSqliteFile, stmt } from "../../../../src/core/db.ts";
-import { translate } from "../../../../src/core/sql-dialect/index.ts";
+import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
 import { inspectSchema } from "../../../../scripts/sql-pg-schema.ts";
 import { findPostgres, withPostgres, installSchema } from "../../../../scripts/sql-pg-check.ts";
 import { compareRows, parsePgRows } from "../../../../scripts/sql-pg-diff.ts";
-import { encodeValue } from "../../../../src/core/sql-values.ts";
+import { encodeValue } from "../../../../src/kernel/db/sql-values.ts";
 
 const tables = [{ name: "things", columns: ["id", "label"], primaryKey: ["id"], uniqueKeys: [], rowid: "id" }];
 const fixtures: Array<[string, string]> = [
@@ -70,7 +70,7 @@ describe.skipIf(!tools || process.getuid?.() === 0)("真实双库列形状及 JS
         create view names as select * from things;`);
       const schema = inspectSchema(db);
       await withPostgres(tools!, async pg => {
-        await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);
+        await pg.psql(readFileSync(resolve("src/kernel/db/sql-dialect/compat.sql"), "utf8"), true);
         expect((await installSchema(pg, schema.objects)).filter(r => r.error || r.unsupported)).toEqual([]);
         await pg.psql(`insert into things(id,label) values(1,'{"n":1}'),(2,'{"n":"1"}'),(3,'{"n":true}'),(4,'{"n":null}'),(5,'{"n":false}'),(6,'{"n":"0"}');`, true);
         const queries = fixtures.filter(([s]) => s.startsWith("select") || s.startsWith("with")).map(([s]) => s);

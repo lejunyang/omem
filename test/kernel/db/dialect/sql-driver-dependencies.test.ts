@@ -3,8 +3,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync,
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { checkDriver, inspectDriver, manifestDigest, postgresManifest, installCommand, runInstall, installDriver, driverDirectory, nativeArtifacts, type DriverSnapshot, type Executor } from "../../../../src/core/sql-driver/dependencies.ts";
-import { databaseSchema, databaseSelection, postgresOptions, savePostgresPassword } from "../../../../src/core/sql-driver/config.ts";
+import { checkDriver, inspectDriver, manifestDigest, postgresManifest, installCommand, runInstall, installDriver, driverDirectory, nativeArtifacts, type DriverSnapshot, type Executor } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
+import { databaseSchema, databaseSelection, postgresOptions, savePostgresPassword } from "../../../../src/kernel/db/sql-driver/config.ts";
 
 const dirs: string[] = [];
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "omem-driver-unit-")); dirs.push(dir); return dir; };
@@ -66,7 +66,7 @@ describe("optional driver dependencies", () => {
   });
   it("resolves the explicit test installation independently of the home", () => { expect(driverDirectory("home", { OMEM_SQL_DRIVER_DIR: "test-driver" })).toMatch(/test-driver$/); });
   it("loads source modules under native ESM without optional packages", () => {
-    expect(execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./src/core/sql-driver/dependencies.ts'); await import('./src/core/sql-driver/config.ts'); console.log('loaded')"], { encoding: "utf8", env: { ...process.env, OMEM_SQL_DRIVER_DIR: temp() } }).trim()).toBe("loaded");
+    expect(execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./src/kernel/db/sql-driver/dependencies.ts'); await import('./src/kernel/db/sql-driver/config.ts'); console.log('loaded')"], { encoding: "utf8", env: { ...process.env, OMEM_SQL_DRIVER_DIR: temp() } }).trim()).toBe("loaded");
   });
 });
 it("keeps the setup presence check aligned with the formal baseline", () => {

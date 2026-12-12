@@ -4,7 +4,7 @@ import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { encodeValue, summarizeRows, jsonProjections, type SqlValue, type ValueRow } from "./sql-values.ts";
-import type { SqlParams, Db } from "./db.ts";
+import type { SqlParams, Db } from "../../core/db.ts";
 const resultFile = process.env.OMEM_SQL_RECORD_RESULTS;
 const file = process.env.OMEM_SQL_RECORD ?? resultFile;
 export const SQL_RESULT_RECORDING = !!resultFile;
@@ -12,7 +12,7 @@ export const SQL_RECORDING = !!file;
 export type SqlEntryName = "all" | "one" | "run" | "stmt" | "iterate" | "exec";
 export interface SqlFrame { file: string; line: number; column: number }
 export type SqlRecording = { kind: "sql"; id: string; sql: string } | { kind: "site"; id: string; entry: SqlEntryName; frames: SqlFrame[] };
-const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const statements = SQL_RECORDING ? new Map<string, string>() : undefined;
 const sites = SQL_RECORDING ? new Set<string>() : undefined;
 let suspended = 0;
@@ -38,7 +38,7 @@ export function recordSql(entry: SqlEntryName, sql: string): SqlFrame[] {
     if (!match) continue;
     const path = match[1].startsWith("file:") ? fileURLToPath(match[1]) : match[1];
     const name = relative(root, path).split(sep).join("/");
-    if (!/^(?:src|plugins|packages)\//.test(name) || name === "src/core/db.ts" || name === "src/core/sql-record.ts") continue;
+    if (!/^(?:src|plugins|packages)\//.test(name) || name === "src/core/db.ts" || name === "src/kernel/db/sql-record.ts") continue;
     frames.push({ file: name, line: Number(match[2]), column: Number(match[3]) });
   }
   const site = { kind: "site", id, entry, frames } satisfies SqlRecording;

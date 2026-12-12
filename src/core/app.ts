@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig, omemHome, type Config } from "./config.ts";
 import { dbBackend, type Db } from "./db.ts";
-import { openDatabase } from "./database.ts";
+import { openDatabase } from "../kernel/db/database.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "../kernel/base/protected-commands.ts";
 import { useKeyHome } from "../kernel/agent/ai/ai-keys.ts";

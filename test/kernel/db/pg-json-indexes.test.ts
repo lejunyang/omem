@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { all, dbBackend, exec, one, run, sqliteAll } from "../../../src/core/db.ts";
-import { PostgresDriver } from "../../../src/core/sql-driver/index.ts";
-import { refreshCompat } from "../../../src/core/sql-driver/schema.ts";
+import { PostgresDriver } from "../../../src/kernel/db/sql-driver/index.ts";
+import { refreshCompat } from "../../../src/kernel/db/sql-driver/schema.ts";
 import { sqliteTestApp, testApp } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 import { pgMode, sharedPostgres } from "../../postgres-test-db.ts";

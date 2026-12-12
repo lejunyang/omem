@@ -1,5 +1,5 @@
 import type { SQLInputValue } from "node:sqlite";
-import type { SqlParams } from "../db.ts";
+import type { SqlParams } from "../../../core/db.ts";
 import type { Parameter } from "../sql-dialect/index.ts";
 import type { Column, WireValue } from "./types.ts";
 import { SqlDriverError } from "./errors.ts";

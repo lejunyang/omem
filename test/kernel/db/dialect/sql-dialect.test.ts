@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { translate, tokenize, RULES, type TableShape } from "../../../../src/core/sql-dialect/index.ts";
+import { translate, tokenize, RULES, type TableShape } from "../../../../src/kernel/db/sql-dialect/index.ts";
 const tables: TableShape[] = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } },
   { name: "docs", columns: ["id", "body"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", body: "jsonb" } }];
 const examples: Record<string, string> = {

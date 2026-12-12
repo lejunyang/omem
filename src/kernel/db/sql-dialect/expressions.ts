@@ -1,4 +1,4 @@
-import { tokenize, isCode, word, identifier, type Token } from "../../../core/sql-dialect/lexer.ts";
+import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
 import { type TableShape, type TranslationContext, type Translation, RULES } from "./rules.ts";
 
 export interface Part extends Token { before: string }
