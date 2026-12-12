@@ -26,7 +26,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       tools: [
         "upsert_item", "note_item_change", "settle_items", "propose_item_update", "resolve_item_proposal", "sync_assigned_item",
         "propose_lines", "submit_line_state", "attach_object", "claim_commits", "submit_item_step", "split_requirements",
-        "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile",
+        "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "meeting_outcomes",
       ],
       check: "validateItemRefs",
     },
@@ -48,7 +48,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       tools: [
         "upsert_item", "note_item_change", "settle_items", "propose_item_update", "resolve_item_proposal", "sync_assigned_item",
         "propose_lines", "submit_line_state", "line_people", "attach_object", "claim_commits", "submit_item_step", "split_requirements",
-        "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile",
+        "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "meeting_outcomes",
       ],
       check: "lineOfRun",
     },
