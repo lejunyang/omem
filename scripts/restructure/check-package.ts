@@ -6,7 +6,12 @@ import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import YAML from "yaml";
 
-const [pkg] = JSON.parse(readFileSync(0, "utf8").trim()) as { files: { path: string }[] }[];
+type Package = { name: string; files: { path: string }[] };
+// npm 11 prints an array, npm 12 an object keyed by package name.
+const report: Package[] | Record<string, Package> = JSON.parse(readFileSync(0, "utf8").trim());
+const name = JSON.parse(readFileSync("package.json", "utf8")).name;
+const pkg = Object.values<Package>(report).find(entry => entry.name === name);
+assert(pkg, `打包清单里没有 ${name}`);
 const packed = new Set(pkg.files.map(f => f.path));
 const tracked = execFileSync("git", ["ls-files", "-z", "src", "plugins"], { encoding: "utf8", maxBuffer: 8 << 20 }).split("\0");
 const required = new Set([
