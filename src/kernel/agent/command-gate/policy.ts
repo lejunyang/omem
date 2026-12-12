@@ -1,0 +1,127 @@
+import { credentialCommand } from "../credentials/credential-outcome.ts";
+import { judgeCredential } from "../credentials/credentials.ts";
+import { describeCall, describedCall, type DescribedOperation } from "../commands/operation-facts.ts";
+import { decide, operationWho, type Operation } from "../commands/operation-policy.ts";
+import type { App } from "../../../core/app.ts";
+import type { CommandRule, OperationRule } from "../../../core/config.ts";
+import { all } from "../../../core/db.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
+import { findUser, identityOwner, listUsers, OWNER, userName } from "../../../core/users.ts";
+import { norm } from "./wrapper.ts";
+
+/** The first rule for this call, by order; none means it runs. */
+export function matchCommandRule(rules: CommandRule[], command: string, args: string[]): { rule: CommandRule; index: number } | null {
+  const line = args.join(" ");
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (norm(r.command) !== norm(command)) continue;
+    let ok = !r.args;
+    if (r.args) {
+      try {
+        ok = new RegExp(r.args).test(line);
+      } catch {
+        ok = true; // A pattern that no longer compiles guards everything rather than nothing.
+      }
+    }
+    if (ok) return { rule: r, index: i };
+  }
+  return null;
+}
+
+export const commandLine = (command: string, args: string[]) => [command, ...args.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`))].join(" ");
+export function legacyArgs(args: string[]) {
+  let sensitive = false;
+  return args.slice(0, 16).map(arg => {
+    const hideValue = sensitive;
+    sensitive = /^--?(?:.*[-_])?(?:token|password|secret|authorization|cookie|key)$/i.test(arg);
+    return hideValue || (!sensitive && !/^(?:--?)?[a-zA-Z][\w-]{0,15}$/.test(arg)) ? "…" : arg;
+  });
+}
+
+export function safeReason(reason?: string) {
+  return truncate((reason ?? "").replace(/(?:bearer\s+|(?:token|password|secret|key)\s*[=:]\s*)[^\s,;]+/gi, "…"), 300);
+}
+
+export type Approver = { userId: string; lark: { id: string; idType: "open_id" | "user_id" } | null; name: string; why: string };
+
+/** The omem user an approver entry names, by entry, id or name. */
+export function entryMatches(app: App, entry: string, wanted: string) {
+  const w = wanted.trim().toLowerCase();
+  if (entry.toLowerCase() === w) return true;
+  const [kind, ...rest] = entry.split(":");
+  const value = rest.join(":").trim().toLowerCase();
+  if (kind === "owner") return w === "owner" || w === "本人" || w === userName(app, OWNER).toLowerCase();
+  if (value === w) return true;
+  if (kind === "user") {
+    const u = findUser(app, rest.join(":"));
+    return !!u && (u.name.toLowerCase() === w || (u.email ?? "").toLowerCase() === w);
+  }
+  return false;
+}
+
+/** What a plugin's judge offers for "以后不再审批": one of its own text settings and the entry to add to it. */
+export type Remember = { setting: string; value: string; label?: string };
+export type PolicyDecision = ReturnType<typeof decide> & { plugin?: string; judgeKey?: string; reason?: string; remember?: Remember; askEffect?: boolean; factAllowed?: boolean };
+
+export async function commandPolicy(app: App, op: Operation, who: ReturnType<typeof operationWho>, description?: DescribedOperation | null): Promise<PolicyDecision> {
+  const first = decide(app, op, who);
+  if (first.rule || op.kind !== "command" || !op.argv || !op.cwd) return first;
+  const entry = credentialCommand(op.executable, op.argv);
+  if (!entry?.command.judge) return first;
+  const { method } = entry;
+  const call = { command: op.executable, argv: [...op.argv], cwd: op.cwd, member: who.member, runId: who.runId ?? null };
+  if (description === undefined) description = await describeCall(app, entry, call);
+  const verdict = await judgeCredential(app, method, entry.command.judge, describedCall(call, description));
+  const current = decide(app, op, who);
+  if (current.rule) return current;
+  if (method.signal.aborted) return { action: "deny" };
+  if (!verdict) return { ...first, plugin: method.kind };
+  const factAllowed = verdict.action === "approve" && verdict.askEffect && (verdict.approver !== "caller" || who.member === OWNER) &&
+    description?.source === "owner" && description.effect === "read" && description.lendable !== false;
+  if (factAllowed) return { action: "allow", plugin: method.kind, factAllowed, reason: safeReason(verdict.reason) };
+  const rule: OperationRule = {
+    id: "credential/" + method.kind + "/" + entry.command.name, enabled: true, revision: 1,
+    match: { kind: "command", executable: entry.command.name }, action: verdict.action,
+    title: verdict.title, approval: { approver: verdict.approver ?? "owner" },
+  };
+  return { rule, action: verdict.action, plugin: method.kind, judgeKey: verdict.key, reason: safeReason(verdict.reason), remember: verdict.remember, askEffect: verdict.askEffect };
+}
+
+export const guestReadsAllowed = (app: App) => app.config.credentials.ownerFallback && app.config.credentials.lending === "auto";
+
+/** The omem member a name, email, id or Feishu id on an approval card names; null when none. */
+export function findMember(app: App, raw: string): string | null {
+  const w = raw.trim().replace(/^@/, "");
+  if (!w) return null;
+  if (w === "owner" || w === "本人") return OWNER;
+  if (findUser(app, w)) return w;
+  const hits = listUsers(app).filter((u) => u.kind === "person" && (u.name === w || (!!u.email && u.email.toLowerCase() === w.toLowerCase())));
+  if (hits.length > 1) throw new HttpError(400, `「${w}」有 ${hits.length} 位同名的成员，用邮箱指定是哪一位`);
+  if (hits[0]) return hits[0].id;
+  const ids = /^o[un]_/.test(w) ? [w] : all<{ a: string | null; b: string | null; c: string | null }>(app.db,
+    "select bot_open_id a, cli_open_id b, user_id c from lark_people where name = ? or lower(email) = lower(?)", w, w).flatMap((r) => [r.a, r.b, r.c]);
+  const owners = new Set(ids.filter((id): id is string => !!id).map((id) => identityOwner(app, "lark", id)).filter((u): u is string => !!u));
+  if (owners.size > 1) throw new HttpError(400, `「${w}」对应了几位成员，用邮箱指定是哪一位`);
+  return [...owners][0] ?? null;
+}
+
+/** A list setting with one more entry on its own line; null when it is there already (entries split on spaces, commas and newlines). */
+export function withEntry(current: string, value: string): string | null {
+  if (current.split(/[\s,，、]+/).includes(value)) return null;
+  return [current.trimEnd(), value].filter(Boolean).join("\n");
+}
+export const rememberLabel = (r: Remember) => r.label ?? "以后不再审批";
+
+export const fence = (s: string) => s.replace(/```/g, "ʼʼʼ");
+/** `POST api.example.com/v1/orders`: what a request is called on cards and in the audit trail. */
+export function requestLine(op: Extract<Operation, { kind: "http" }>) {
+  const u = new URL(op.url);
+  return truncate(`${op.method.toUpperCase()} ${u.host}${u.pathname}`, 300);
+}
+
+/** Who can be picked as an approver on the settings page. */
+export function approverChoices(app: App) {
+  return listUsers(app)
+    .filter((u) => u.kind === "person" && !u.disabledAt && u.status !== "pending")
+    .map((u) => ({ value: u.id === OWNER ? "owner" : `user:${u.id}`, label: u.id === OWNER ? `本人（${u.name}）` : u.name }));
+}

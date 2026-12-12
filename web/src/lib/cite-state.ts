@@ -1,6 +1,6 @@
 /**
- * What the citation drawer says about a citation opened from a material (docs/v2/cite-anchors.md §5),
- * from the `cite` that `GET /api/sources/:id?holder=…` returns (src/sources/cite-anchors.ts `citeView`).
+ * What the citation drawer says about a citation opened from a material (docs/v2/context/cite-anchors.md §5),
+ * from the `cite` that `GET /api/sources/:id?holder=…` returns (src/context/sources/links/cite-anchors.ts `citeView`).
  */
 export type CiteState = "same" | "moved" | "changed" | "gone";
 export type CiteView = {
@@ -54,7 +54,7 @@ export function citeMarkTitle(c: CiteCounts | null | undefined): string | null {
   return `引用的材料变了：${parts.join("，")}`;
 }
 
-/** One of a material's citations that is not where it was (`GET /api/cite-anchors?holder=`, src/sources/cite-anchors.ts `holderCiteList`). */
+/** One of a material's citations that is not where it was (`GET /api/cite-anchors?holder=`, src/context/sources/links/cite-anchors.ts `holderCiteList`). */
 export type CiteListed = {
   sourceId: string;
   /** Null when the source is gone. */

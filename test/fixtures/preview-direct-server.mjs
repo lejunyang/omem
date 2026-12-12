@@ -1,4 +1,4 @@
-// A development setup that does not take a base path (test/preview-direct.test.ts): a main app and a
+// A development setup that does not take a base path (test/kernel/preview/preview-direct.test.ts): a main app and a
 // sub app on two ports of their own, each writing the other's address as http://localhost:<port>/.
 import { createServer } from "node:http";
 

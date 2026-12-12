@@ -1,23 +1,23 @@
-import { ownerCorrections } from "../../items/requirements.ts";
+import { ownerCorrections } from "../items/work/requirements.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { HttpError, json, now, truncate, localStamp } from "../../core/util.ts";
-import { isBuiltinRole, listRoleStates, mergeRole, resolveRoleMerge, roleOverrideText, roleSourceText } from "../../agents/builtin-roles.ts";
-import { askModel } from "../../agents/oneshot.ts";
+import { isBuiltinRole, listRoleStates, mergeRole, resolveRoleMerge, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
+import { askModel } from "../../kernel/agent/backends/oneshot.ts";
 import { canReadProfileDetails, profileDetail } from "./profiles.ts";
-import { quietReason } from "../../agents/quiet.ts";
-import { loadRole, runRole } from "../../agents/runner.ts";
-import { createRun, registerHandler, runsInLane, runUser } from "../../agents/runs.ts";
-import { stageResult } from "../../agents/stage-results.ts";
-import { listAgentSpecs, readAgentSpec } from "../../agents/specs.ts";
-import { runReactions, runReactionsText } from "../../channels/lark-feedback.ts";
-import { replayCoachText } from "../../agents/replay.ts";
-import { casesText, playbookOf, type CaseLite } from "../../channels/listen-cases.ts";
-import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../channels/listen.ts";
-import { briefText } from "../../channels/watch-trial.ts";
-import { todayOn } from "../../items/today-time.ts";
+import { quietReason } from "../../loops/chat/quiet.ts";
+import { loadRole, runRole } from "../../kernel/agent/run/runner.ts";
+import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
+import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
+import { listAgentSpecs, readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { runReactions, runReactionsText } from "../../adapters/channels/lark/cards/lark-feedback.ts";
+import { replayCoachText } from "../../loops/improve/replay.ts";
+import { casesText, playbookOf, type CaseLite } from "../../loops/intake/listen-cases.ts";
+import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../loops/intake/listen.ts";
+import { briefText } from "../../loops/intake/watch-trial.ts";
+import { todayOn } from "../items/today-time.ts";
 
 /**
  * Which runs show a built-in role at work (an agent spec's are its `agent` runs). The assistant's are

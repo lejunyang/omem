@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectInventory } from "./sql-inventory.ts";
-import { translate, type TableShape } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
+import { translate, type TableShape } from "../src/kernel/db/sql-dialect/index.ts";
+import { tokenize, isCode, word, identifier } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { generateTriggers } from './sql-pg-triggers.ts';
 import { modules } from "../src/kernel/modules/host.ts";
 import { MODULE_VERSIONS_TABLE } from "../src/kernel/modules/migrations.ts";
@@ -198,7 +198,7 @@ export function generateBaseline(root: string): Record<string, string> {
     ...(columnInfo ? { columnInfo: columnInfo.map(({name,notnull}) => ({name,notnull})), checks } : {}),
     ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}),
     ...(triggers?.length ? { triggers } : {}), ...(referencedBy?.length ? { referencedBy } : {}) })).join(",\n") + "\n]\n";
-  return { "baseline.sql": baseline, "triggers.sql": generateTriggers(root, schema), "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
+  return { "baseline.sql": baseline, "triggers.sql": generateTriggers(root, schema), "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/kernel/db/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
 }
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {
   if (name.includes("_sync_")) return { module: "core/pull-data（设备同步）", purpose: name.endsWith("_insert") ? "插入时补 sync_key 和 sync_updated_at" : "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）" };

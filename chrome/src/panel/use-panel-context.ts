@@ -5,16 +5,16 @@ import {
   type NetworkRecord,
   type RequestInitiator,
   toNetworkRecord
-} from "../shared/network";
+} from "../shared/network/network";
 import {
   STATUS_FILTERS,
   type StatusFilter,
   TYPE_FILTERS,
   type TypeFilter,
   validateAdvancedQuery
-} from "../shared/network-filters";
-import { getCopyText, type CopyAction } from "../shared/network-copy";
-import { type NetworkControlSettings, THROTTLING_PROFILES, type ThrottlingProfileId } from "../shared/network-controls";
+} from "../shared/network/network-filters";
+import { getCopyText, type CopyAction } from "../shared/network/network-copy";
+import { type NetworkControlSettings, THROTTLING_PROFILES, type ThrottlingProfileId } from "../shared/network/network-controls";
 import { getHarLog, getRequestContent } from "./devtools-api";
 import { COPY_ACTIONS, DETAIL_TABS, FILTER_EXAMPLES, FILTER_FIELD_OPTIONS } from "./panel-options";
 import type { DetailTab } from "./panel-types";
@@ -26,7 +26,7 @@ import {
 } from "./network-records";
 import { loadNetworkControlsFromStorage, persistNetworkControlsToStorage } from "./persistent-state";
 import { useFilterManager } from "./use-filter-manager";
-import { CDP_MODE_STORAGE_KEY, type CdpMode, loadCdpMode, normalizeCdpMode, saveCdpMode } from "../shared/cdp-mode";
+import { CDP_MODE_STORAGE_KEY, type CdpMode, loadCdpMode, normalizeCdpMode, saveCdpMode } from "../shared/network/cdp-mode";
 import { injectPageHook, inspectedOriginPattern, readHookInitiator, readHookMocked } from "./page-hook-client";
 
 type RuntimeResponse = {

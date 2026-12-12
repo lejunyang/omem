@@ -1,16 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { customizeRole, followRoleSource, listRoleStates, mergeRole, resetRole, roleOverrideText, roleSourceText, roleState, saveRoleOverride, simplifyRoleCopies } from "../../../src/agents/builtin-roles.ts";
-import { applyProposal, createProposal, rejectProposal } from "../../../src/agents/proposals.ts";
+import { customizeRole, followRoleSource, listRoleStates, mergeRole, resetRole, roleOverrideText, roleSourceText, roleState, saveRoleOverride, simplifyRoleCopies } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
+import { applyProposal, createProposal, rejectProposal } from "../../../src/kernel/proposals/proposals.ts";
 import { reviewTask } from "../../../src/context/profiles/profile-jobs.ts";
 import { profileDetail } from "../../../src/context/profiles/profiles.ts";
-import { loadRole, prepareRun } from "../../../src/agents/runner.ts";
-import { createRun } from "../../../src/agents/runs.ts";
-import { findSkill, readAgentSpec, saveAgentSpec, saveSkill } from "../../../src/agents/specs.ts";
+import { loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { findSkill, readAgentSpec, saveAgentSpec, saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { run } from "../../../src/core/db.ts";
-import { addMessage, createThread } from "../../../src/agents/threads.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { testApp } from "../../helpers.ts";
 
 const ctxFor = (app: ReturnType<typeof testApp>, extra: Record<string, unknown> = {}) =>

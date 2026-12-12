@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, it } from "vitest";
-import { compileMockSets, emptySetSelection } from "../../../chrome/src/shared/mock-compile.ts";
-import type { MockContent as ChromeContent } from "../../../chrome/src/shared/mock-set.ts";
+import { compileMockSets, emptySetSelection } from "../../../chrome/src/shared/mock/mock-compile.ts";
+import type { MockContent as ChromeContent } from "../../../chrome/src/shared/mock/mock-set.ts";
 import { mockContentSchema, type MockContent } from "../../../src/loops/mocks/schema.ts";
 
 it("扩展独立安装时使用的内容类型与宿主 schema 双向兼容", () => {

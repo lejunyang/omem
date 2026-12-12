@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { createUserStateProfile } from "../shared/user-state-profiles";
-import type { LoginStateResult } from "../shared/user-state-settings";
+import { createUserStateProfile } from "../shared/user-state/user-state-profiles";
+import type { LoginStateResult } from "../shared/user-state/user-state-settings";
 import {
   addKeepName,
   configureErrorText,

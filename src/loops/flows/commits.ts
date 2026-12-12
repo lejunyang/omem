@@ -1,31 +1,27 @@
 import { existsSync } from "node:fs";
-import { z } from "zod";
+import type { z } from "zod";
+import { claimSchema } from "./claim-schema.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { gitAsync } from "../../core/git.ts";
 import { findSpace, listSpaces } from "../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../../core/users.ts";
 import { HttpError, json, now } from "../../core/util.ts";
-import { cancelAsk } from "../../agents/asks.ts";
-import { createRun, getRun, registerHandler, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
-import type { WorktreeRef } from "../../agents/worktree-index.ts";
-import type { AppliedTarget } from "../../agents/code.ts";
-import { addItemEvent, getItem } from "../../items/store.ts";
-import { addLocalMaterials } from "../../items/materials.ts";
-import { addChange } from "../../items/changes.ts";
-import { materialCandidates } from "../../items/places.ts";
+import { cancelAsk } from "../../kernel/asks/asks.ts";
+import { createRun, getRun, registerHandler, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
+import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
+import type { AppliedTarget } from "../coding/code.ts";
+import { addItemEvent, getItem } from "../../context/items/store.ts";
+import { addLocalMaterials } from "../../context/items/work/materials.ts";
+import { addChange } from "../../context/items/changes/changes.ts";
+import { materialCandidates } from "../../context/items/members/places.ts";
 import { itemFlow, getStage } from "./store.ts";
 
 type Commit = { hash: string; title: string; body: string; files: string };
 /** `askId`: a batch from when commits were asked about on a card (withdrawn by `withdrawLegacyAsks`). */
 type Batch = { from: string; to: string; commits: Commit[]; attempts: number; runId?: string; askId?: string };
 type Cursor = { space_id: string; branch: string; commit_id: string; tip: string; tip_at: string; pending: string | null; processed: string };
-const text = (max: number) => z.string().trim().min(1).max(max);
-/** The one unfinished item these commits certainly belong to. Anything less certain is `stay_quiet`. */
-export const claimSchema = z.object({
-  item: text(200).describe("事项 id：本人的、没结束的"),
-  reason: text(1000).describe("一句话：改了什么、对上这件事的哪一点（会原样记在事项时间线上）"),
-}).strict();
+export { claimSchema } from "./claim-schema.ts";
 const readGit = (path: string, args: string[]) => gitAsync(path, args, { timeoutMs: 15_000 });
 const cursorOf = (app: App, space: string, branch: string) => one<Cursor>(app.db, "select * from git_commit_cursors where space_id=? and branch=?", space, branch);
 const batchOf = (c: Cursor) => json<Batch | null>(c.pending ?? "null", null);
@@ -248,7 +244,7 @@ async function checkNow(app: App, at: Date) {
 
 registerHandler("commit-claim", async (ctx) => {
   currentBatch(ctx.app, ctx.run);
-  const { runRole } = await import("../../agents/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const result = await runRole(ctx.app, { role: "commit-claim", spaceId: ctx.run.spaceId!, spaces: ctx.run.input.spaces as string[] | undefined, userId: runUser(ctx.app, ctx.run.id), runId: ctx.run.id, task: String(ctx.run.input.task), signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   await finishCommitClaim(ctx.app, ctx.run);
   return { quiet: true, text: result.text };

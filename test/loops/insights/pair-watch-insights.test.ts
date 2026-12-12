@@ -4,12 +4,12 @@ import { run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 import { sqlitePlan } from "../../db-backends.ts";
 import { pairingInsights, pairingSql } from "../../../src/loops/insights/pairing.ts";
-import { closeReadProcess } from "../../../src/search/read-process.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { closeReadProcess } from "../../../src/context/search/read-process.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
-import { workSnapshot } from "../../../src/agents/front-desk.ts";
-import { addMessage, createThread } from "../../../src/agents/threads.ts";
-import { createRun, getRun, setRunOutput } from "../../../src/agents/runs.ts";
+import { workSnapshot } from "../../../src/loops/chat/front-desk.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { pairingLine } from "../../../src/loops/chat/pair/pair-labels.ts";
 
 const app = testApp(), at = "2026-12-01T12:00:00.000Z", from = "2026-12-01T00:00:00.000Z", to = "2026-12-02T00:00:00.000Z";

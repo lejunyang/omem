@@ -1,5 +1,5 @@
 /**
- * Comments on a prototype (docs/v2/ui-design.md §7): people say what to change right on the page. Four
+ * Comments on a prototype (docs/v2/loops/ui-design.md §7): people say what to change right on the page. Four
  * ways in land in one table (`uidesign_comments`): the preview page's own overlay (comments-preview.ts,
  * a logged-in person or a key link's holder), the browser extension's “提给原型” (with the element's
  * computed styles), a reply under the version's message in Feishu (text and images, no place on the
@@ -551,7 +551,7 @@ export async function larkReplyComment(app: App, input: { messageId: string; par
   const images: CommentImage[] = [];
   const holder = p.runId ?? p.holderRunId;
   if (holder && input.images?.length) {
-    const { attachBytes } = await import("../../agents/artifacts.ts");
+    const { attachBytes } = await import("../../kernel/agent/run/artifacts.ts");
     for (const img of input.images.slice(0, 6)) {
       try {
         const art = await attachBytes(app, holder, img.data, img.name, { source: "check", by: "host", caption: `原型「${p.title}」第 ${at.version} 版的批注图片` });
@@ -568,7 +568,7 @@ export async function larkReplyComment(app: App, input: { messageId: string; par
 export async function storeCommentImage(app: App, p: UiProto, data: Uint8Array, name: string): Promise<{ id: string; url: string } | null> {
   const holder = p.runId ?? p.holderRunId;
   if (!holder) return null;
-  const { attachBytes } = await import("../../agents/artifacts.ts");
+  const { attachBytes } = await import("../../kernel/agent/run/artifacts.ts");
   const art = await attachBytes(app, holder, data, name, { source: "check", by: "host", caption: `原型「${p.title}」的批注截图` });
   return { id: art.id, url: art.url };
 }

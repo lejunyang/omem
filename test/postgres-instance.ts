@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { findPostgres, startPostgres as startCluster } from "../scripts/sql-pg-check.ts";
-import { inspectDriver } from "../src/core/sql-driver/dependencies.ts";
+import { inspectDriver } from "../src/kernel/db/sql-driver/dependencies.ts";
 import { pgMode, sharedPostgres } from "./postgres-test-db.ts";
 
 /**

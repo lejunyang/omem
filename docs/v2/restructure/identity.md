@@ -18,7 +18,7 @@
 
 `src/kernel/identity/run-subjects.ts` 的 `runSubjects` 读取记录。`activeAssignment` 只保留本轮经同意的切换，调用工具时据此限定范围。处理器结束先释放授权，再通知等待方。重新执行从原用户开始，不能凭历史字段恢复权限。规则内多次切换还可以查 `act_as` 的运行事件。
 
-旧库升级不回填。历史子运行缺少用户时，沿父运行或原编码轮次查找。SQLite 通过核心迁移升级，PostgreSQL 用 `schema/postgres/migrations/0280.sql`。验收见 `test/kernel/run-subjects.test.ts`、`test/rule-run-as-member.test.ts` 和 `test/space-payer.test.ts`。
+旧库升级不回填。历史子运行缺少用户时，沿父运行或原编码轮次查找。SQLite 通过核心迁移升级，PostgreSQL 用 `schema/postgres/migrations/0280.sql`。验收见 `test/kernel/run-subjects.test.ts`、`test/loops/rules/rule-run-as-member.test.ts` 和 `test/kernel/identity/space-payer.test.ts`。
 
 ### 如何复核成员入口
 
@@ -117,7 +117,7 @@
 
 自动采集按空间安排整理。成员的个人空间归该成员，团队空间和本人的个人空间归本人。已指定用户的运行拆批时保留这个人。重启合并时同时匹配用户和空间，旧队列里缺用户的记录按原空间规则识别。对比任务沿用实际整理人，开始前和整理任务一样重查读取权限。
 
-事项收尾按事项所属的用户分开排队。核对新进展和到期前检查都记录用户，使用这个人的个人空间。验收见 `test/ingest-queue.test.ts`、`test/ingest-owner.test.ts` 和 `test/item-expiry.test.ts`。
+事项收尾按事项所属的用户分开排队。核对新进展和到期前检查都记录用户，使用这个人的个人空间。验收见 `test/context/sources/import/ingest-queue.test.ts`、`test/context/sources/import/ingest-owner.test.ts` 和 `test/context/items/item-expiry.test.ts`。
 
 ### 私有档案能交给谁的模型
 
@@ -131,7 +131,7 @@
 
 有 Agent 管理权的人可以启动常规批次。只有本人能点选问题、采纳或忽略自己的建议。落地前重查原题、任务和两份回答。重答、帮查和评判分别记实际用的模型账号。
 
-验收见 `test/kernel/study-identities.test.ts`、`test/replay.test.ts`。网页、跨设备命令和后台任务各有一条越权用例。
+验收见 `test/kernel/study-identities.test.ts`、`test/loops/improve/replay.test.ts`。网页、跨设备命令和后台任务各有一条越权用例。
 
 ### 管理员离线，空间里的技能提议谁来处理
 
@@ -141,13 +141,13 @@
 
 场景 B 见 `test/kernel/skill-share-review.test.ts`、`test/kernel/decisions.test.ts`。提议人、空间管理者和实例管理员分别登录。再加一位管理者，检查撤权、改落点、重复提交以及到期。
 
-跨设备拉取时，随提问一起合并其他收件人的索引。没有提问就不导入索引。待回答的副本仍取消，原机答完再拉取能看到结果。撤掉空间权限后，列表不再显示该卡。见 `test/pull-complete.test.ts`。
+跨设备拉取时，随提问一起合并其他收件人的索引。没有提问就不导入索引。待回答的副本仍取消，原机答完再拉取能看到结果。撤掉空间权限后，列表不再显示该卡。见 `test/kernel/peers/pull-complete.test.ts`。
 
 ### 本地命令和跨设备试验
 
 直接操作本机数据目录的 `runJob` 提供本机调用者。问答、Wiki 规划和写作、巡检、整理、编码与分支评审都传入这个人。远端工具客户端仍按令牌认人。
 
-其他设备派来的试验只接受本人的认证。请求体不能指定用户。执行、查看、取消和交回结果都核对原运行。见 `test/asks-cli.test.ts` 和 `test/loops/studies/study-remote.test.ts`。
+其他设备派来的试验只接受本人的认证。请求体不能指定用户。执行、查看、取消和交回结果都核对原运行。见 `test/kernel/asks/asks-cli.test.ts` 和 `test/loops/studies/study-remote.test.ts`。
 
 ## 2. 分批改创建运行的入口
 
@@ -173,7 +173,7 @@
 | 入口与任务 | 处数 | 建议 |
 | --- | ---: | --- |
 | `main.ts` 的巡检、近况、做梦、简报、筛群和每周报告 | 6 | 按订阅或任务配置确定受益人，个人近况查自己的空间、消息和事项 |
-| 技能分组、存量整理和 `jobs.ts` 的标注、记忆、技能任务 | 6 | 区分人工触发和定时维护。空间维护不能靠空用户取得全库范围 |
+| 技能分组、存量整理、标注核对和记忆维护 | 6 | 区分人工触发和定时维护。空间维护不能靠空用户取得全库范围 |
 | 质量抽检 | 1 | 区分全库抽检的授权和待检运行归属 |
 | 渠道命令、访客、知识库、资源解析、关注及问题跟进 | 7 | 分清连接主人、访客可读空间和关注的创建者 |
 | 有人找你及规则触发 | 5 | 追到被找的人或规则归属人，区分只借登录和替成员做事 |
@@ -211,6 +211,8 @@
 三个版本都核对了 738 条记录。其中三处解构导入和一个缺省回调保留语法分类。给三个版本应用同一份修复，忽略路径和行列后，159 处运行参数和 642 条隐式身份线索逐项一致。
 
 前两版的 2,166 个 `OWNER` 分类相同。第 11 批后多了两个导入符号，共 2,168 个。旧脚本的原始盘点仍可复现，查搬迁后的代码请用本页的新命令。
+
+第三期在 `6ae8c89e1` 上复核了同一批记录。684 处搬迁后仍能匹配，4 处原位匹配，3 处保留语法分类。另有 45 处原语句已变化或删除，2 处有多个候选，不能直接套用旧结论。
 
 前面三个快照中，`ownerTurn` 从第 0 期就待定。另 4 处随第一期扩展点改了写法。
 

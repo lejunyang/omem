@@ -1,4 +1,4 @@
-// 演示：本人把一件事做给助手看，不写说明（omem 的 src/remote/demos.ts，设计在仓库 docs/v2/remote.md「演示」）。
+// 演示：本人把一件事做给助手看，不写说明（omem 的 src/adapters/remote/demos.ts，设计在仓库 docs/v2/adapters/remote.md「演示」）。
 // 同一时间只有一个演示，状态只在 omem 那边：扩展、网页的关注页和事项页、飞书的 /演示 命令都能开始和结束，
 // 所以扩展不把它存进 storage，每次从 GET /api/demos 读。演示进行中时，在页面上选中的内容发到演示的对话里（turn: false，不起一轮），
 // 录制上传时带上 demoId（不单独整理）；演示结束时 omem 再把本人在飞书里发的消息和远程页的录制收进来，交给助手整理。

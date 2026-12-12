@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { AdvancedFilterField, AdvancedFilterOperator } from "../../shared/network-filters";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
-import UiSegmented from "../../shared/ui/UiSegmented.vue";
-import UiSelect from "../../shared/ui/UiSelect.vue";
+import type { AdvancedFilterField, AdvancedFilterOperator } from "../../shared/network/network-filters";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
+import UiSegmented from "../../shared/ui/controls/UiSegmented.vue";
+import UiSelect from "../../shared/ui/controls/UiSelect.vue";
 import type { AppendMode } from "../panel-types";
 import { useInjectedPanelContext } from "../use-panel-context";
 

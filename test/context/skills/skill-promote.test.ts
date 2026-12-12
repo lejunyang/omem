@@ -4,14 +4,14 @@ import { deletePersonalSkill, savePersonalSkill, setPersonalSkillStatus } from "
 import { notePersonalSkillRead, personalSkillStats, personalSkillUse, promoteHints, promoteTick } from "../../../src/context/skills/skill-promote.ts";
 import { saveSkillGroups } from "../../../src/context/skills/skill-groups.ts";
 import { prepareSkillVectors, skillTextVectors } from "../../../src/context/skills/skill-suggest.ts";
-import { saveSkill } from "../../../src/agents/specs.ts";
-import { changedSettings, settingsPatch } from "../../../src/auth/settings-sections.ts";
+import { saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
+import { changedSettings, settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
 import { configSchema } from "../../../src/core/config.ts";
 import { one } from "../../../src/core/db.ts";
-import { listNotifications } from "../../../src/core/notify.ts";
+import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER, updateUser } from "../../../src/core/users.ts";
-import { setEmbedderForTests } from "../../../src/search/embeddings.ts";
+import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;

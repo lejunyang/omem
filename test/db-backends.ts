@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 import { all, dbBackend, exec, run, type Db, type SqlParams } from "../src/core/db.ts";
-import { translate } from "../src/core/sql-dialect/index.ts";
+import { translate } from "../src/kernel/db/sql-dialect/index.ts";
 
 /**
  * Test helpers for what SQLite and PostgreSQL do differently: query plans and injected write failures.

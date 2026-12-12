@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 
 /**
- * How skills are offered (docs/v2/agent-skills.md): which group a skill is in, whether it is switched
+ * How skills are offered (docs/v2/context/agent-skills.md): which group a skill is in, whether it is switched
  * on, what it is for inside its group. Kept beside the skills in the library (`skill-groups.json`,
  * under Git) and not in each SKILL.md, so a skill taken over from an agent's own folder can be
  * replaced by its newer upstream version without losing these settings.

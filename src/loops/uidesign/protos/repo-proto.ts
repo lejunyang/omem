@@ -1,5 +1,5 @@
 /**
- * What a repository says about making prototypes in it (docs/v2/ui-design.md §6.1): the repository
+ * What a repository says about making prototypes in it (docs/v2/loops/ui-design.md §6.1): the repository
  * space's setting `uidesign.repoProto`. omem does not choose the repository's mock runtime; the
  * repository names the preview command that starts its dev server with mocks, how an address picks a
  * scene, where the scenes are, which folders a prototype may change, the quick check every version

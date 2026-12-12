@@ -1,6 +1,6 @@
 import type { BrowserContext, Page, Worker } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { ActuatorStep, BrowserResult } from "../src/shared/bridge-protocol.ts";
+import type { ActuatorStep, BrowserResult } from "../src/shared/bridge/bridge-protocol.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 
 // 「操作」页和助手操作浏览器相关几处界面的 e2e：真实扩展、真实后台（通道、执行器、写请求判定、顶部胶囊），

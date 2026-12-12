@@ -1,8 +1,8 @@
-import { createAsk, lapseAsk } from "../../agents/asks.ts";
-import type { SkillShare } from "../../agents/proposals.ts";
+import { createAsk, lapseAsk } from "../asks/asks.ts";
+import type { SkillShare } from "./proposals.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, activeUser, findUser, userName } from "../../core/users.ts";
 import { HttpError, sha256, stableJson } from "../../core/util.ts";

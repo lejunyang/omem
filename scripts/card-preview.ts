@@ -1,9 +1,9 @@
 /**
- * Look at omem's Feishu cards without Feishu (docs/v2/lark-cards.md, “怎么看卡片画出来的样子”):
+ * Look at omem's Feishu cards without Feishu (docs/v2/adapters/lark-cards.md, “怎么看卡片画出来的样子”):
  *   node scripts/card-preview.ts [outDir] [--only=name,name] [--json=card.json ...]
  *   node scripts/card-preview.ts --site [--only=name]   (redraws site/public/screens/lark-card-*.png)
  *
- * Builds sample cards with the real card code (src/channels/lark-asks.ts, the flow stage and design
+ * Builds sample cards with the real card code (src/adapters/channels/lark/cards/lark-asks.ts, the flow stage and design
  * layouts) in a throwaway data directory, draws each with open-feishu-card (a dev dependency: a copy of
  * Feishu's web card renderer) at the widths of a PC chat and a phone, and screenshots them into outDir
  * (default `card-preview`): `<name>-pc.png`, `<name>-mobile.png`, the card JSON, and `index.html` with all
@@ -25,19 +25,19 @@ import { basename, join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
-import { answerAsk, createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
-import { askCard, viewCard } from "../src/channels/lark-asks.ts";
+import { answerAsk, createAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
+import { askCard, viewCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
 import { designConfirmation } from "../src/loops/designs/work.ts";
-import { recordReview, type LeadResult } from "../src/agents/review.ts";
-import { askConfirm, askDone, reviewDigest } from "../src/agents/review-chain.ts";
-import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { changeLongTask, getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
-import { patchSupervisorState, wakeSupervisor } from "../src/agents/supervisor.ts";
-import { ownerNotice, submitSupervisorReport } from "../src/agents/supervisor-report.ts";
-import { reportSchema } from "../src/agents/supervisor-schema.ts";
-import { longTaskCard } from "../src/channels/long-task-card.ts";
+import { recordReview, type LeadResult } from "../src/loops/coding/review/review.ts";
+import { askConfirm, askDone, reviewDigest } from "../src/loops/coding/review/review-chain.ts";
+import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
+import { changeLongTask, getLongTask, startLongTask } from "../src/loops/supervise/long-tasks.ts";
+import { patchSupervisorState, wakeSupervisor } from "../src/loops/supervise/supervisor.ts";
+import { ownerNotice, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
+import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
+import { longTaskCard } from "../src/loops/supervise/long-task-card.ts";
 import { run } from "../src/core/db.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import type { Design } from "../src/loops/designs/store.ts";
 
 type Card = Record<string, unknown>;
@@ -166,17 +166,17 @@ async function samples(): Promise<Record<string, Card>> {
       { type: "fold", title: "完整检查记录", text: "1. 接口兼容：通过\n2. 开关：通过\n3. 对账：未覆盖\n4. 监控：已加按行退款的告警" },
     ] });
 
-    // 有人找你 (docs/v2/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
+    // 有人找你 (docs/v2/loops/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
     {
-      const { persistChatMessages } = await import("../src/channels/lark-messages.ts");
-      const { createRun } = await import("../src/agents/runs.ts");
-      const { notify } = await import("../src/core/notify.ts");
-      const { notificationCard } = await import("../src/channels/item-notification.ts");
-      const { answeredSpec, decideMentionReply, draftCard } = await import("../src/channels/mention-reply.ts");
-      const { askDecision } = await import("../src/mentions/decide.ts");
-      const { cardLinks } = await import("../src/mentions/mentions.ts");
-      const { mentionTitle } = await import("../src/mentions/wording.ts");
-      const { resolveCitationsSync } = await import("../src/channels/common.ts");
+      const { persistChatMessages } = await import("../src/adapters/channels/lark/messages/lark-messages.ts");
+      const { createRun } = await import("../src/kernel/agent/run/runs.ts");
+      const { notify } = await import("../src/kernel/asks/notify.ts");
+      const { notificationCard } = await import("../src/context/items/item-notification.ts");
+      const { answeredSpec, decideMentionReply, draftCard } = await import("../src/loops/mentions/mention-reply.ts");
+      const { askDecision } = await import("../src/loops/mentions/decide.ts");
+      const { cardLinks } = await import("../src/loops/mentions/mentions.ts");
+      const { mentionTitle } = await import("../src/loops/mentions/wording.ts");
+      const { resolveCitationsSync } = await import("../src/kernel/channels/common.ts");
       const { one, run } = await import("../src/core/db.ts");
       const earlier = { message_id: "om_demo1", chat_id: "oc_demo", msg_type: "text", content: "修复上线前先把这批测试账号退出白名单，免得漏消息。", create_time: String(Date.now() - 6 * 86400_000), sender: { id: "ou_wang", name: "小王", sender_type: "user" } };
       const asked = { message_id: "om_demo2", chat_id: "oc_demo", msg_type: "text", content: "@本人 修复周一上线了，两端都复测过，辛苦把这批账号加回白名单", create_time: String(Date.now() - 600_000), sender: { id: "ou_wang", name: "小王", sender_type: "user" }, mentions: [{ id: "ou_owner" }] };
@@ -198,7 +198,7 @@ async function samples(): Promise<Record<string, Card>> {
       // The same card once decided: 不发 with 结论不对 and a sentence; or settled because the owner answered there first.
       const draftPayload = { runId: drafted, text: "好的，今天下午加回去，加完在群里说一声。", head: draftHead };
       cards["mention-dropped"] = await decideMentionReply(app, draftPayload, false, null, "小林", "wrong", undefined, "名单上周改过，先核对最新的");
-      cards["mention-answered"] = (await import("../src/channels/lark-send.ts")).buildCard(await answeredSpec(app, drafted, mention, draftPayload, { text: "好，下午加回去" }, { line: "给群里找你的消息拟的回复这次没用上，再有 4 次就先停 7 天不拟，只提醒你" }));
+      cards["mention-answered"] = (await import("../src/adapters/channels/lark/messages/lark-send.ts")).buildCard(await answeredSpec(app, drafted, mention, draftPayload, { text: "好，下午加回去" }, { line: "给群里找你的消息拟的回复这次没用上，再有 4 次就先停 7 天不拟，只提醒你" }));
 
       const decide = handling();
       const decideTitle = mentionTitle(mention, "测试账号要不要现在加回白名单", true);
@@ -210,8 +210,8 @@ async function samples(): Promise<Record<string, Card>> {
         links: await cardLinks(app, decide),
       }), { title: decideTitle });
 
-      // 事项通知 (docs/v2/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
-      const { itemNotificationCard } = await import("../src/channels/item-notification.ts");
+      // 事项通知 (docs/v2/context/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
+      const { itemNotificationCard } = await import("../src/context/items/item-notification.ts");
       const item = upsertItem(app, undefined, { title: "退款改造：测试账号加回白名单", sourceRefs: [ref("om_demo1"), ref("om_demo2")] });
       const looked = createRun(app, { kind: "heartbeat", title: "巡检", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() }).id;
       const said = `小王说修复周一已经上线、两端都复测过，请你把测试账号加回白名单 [小王在项目 A 讨论群说的](${ref("om_demo2")})。`;
@@ -227,10 +227,10 @@ async function samples(): Promise<Record<string, Card>> {
       cards["item-legacy"] = item0({ title: "「退款改造」截止时间变了", body: `小王说改到周五\n截止时间：2026-12-03 → 2026-12-05\n原话：[1](${ref("om_demo2")}) 「修复周一上线了，两端都复测过，辛苦把这批账号加回白名单」`, plain: true, runId: undefined, link: `#/items/${item.id}` });
     }
 
-    // 帮你回复 (src/rules/first-look.ts): still looking, with the box to say which way; and answered.
+    // 帮你回复 (src/loops/rules/listen/first-look.ts): still looking, with the box to say which way; and answered.
     {
-      const { firstLookCardSpec } = await import("../src/rules/first-look.ts");
-      const { buildCard } = await import("../src/channels/lark-send.ts");
+      const { firstLookCardSpec } = await import("../src/loops/rules/listen/first-look.ts");
+      const { buildCard } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
       const quote = { markdown: "**小王**：退款单 R2026120301 一直显示处理中，用户说钱没到，辛苦看下是卡在哪" };
       cards["first-look-escalate"] = buildCard(firstLookCardSpec({ title: "帮你回复：还在查", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "blue", blocks: [quote, { fold: { title: "背景和依据", markdown: "- 预查：退款单已提交到支付通道，状态 PROCESSING。\n- 还没看通道回调日志。" } }, { hr: true }, { markdown: "退款已经提交给支付通道，还没收到回调，我继续核。" }, { markdown: "**还在查**：查支付通道回调日志，看是没回调还是回调失败" }] }, { stop: true, dismiss: true, continueDeep: true }) as never);
       cards["first-look-answered"] = buildCard(firstLookCardSpec({ title: "帮你回复", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "green", blocks: [quote, { hr: true }, { markdown: "通道 12:05 回调失败（银行卡已注销），退款退回了余额，让用户在钱包里查。" }] }, { share: true, dismiss: true, continueDeep: true }, "小林 14:20 让接着查：再确认余额到账时间") as never);
@@ -242,15 +242,15 @@ async function samples(): Promise<Record<string, Card>> {
       { id: "notify", type: "toggle", label: "要不要提前通知客服", required: false },
     ] } }));
 
-    // 今天 (src/items/today.ts): the morning card as the real code puts it together from a few lines and items.
+    // 今天 (src/context/items/today.ts): the morning card as the real code puts it together from a few lines and items.
     {
-      const { upsertItem } = await import("../src/items/store.ts");
-      const { createRun } = await import("../src/agents/runs.ts");
-      const { submitLineState } = await import("../src/items/lines.ts");
-      const { offerStep } = await import("../src/items/auto.ts");
-      const { attachBrief, sendToday } = await import("../src/items/today.ts");
-      const { teachQuestion } = await import("../src/situations/teaching.ts");
-      const { setParent } = await import("../src/items/parent.ts");
+      const { upsertItem } = await import("../src/context/items/store.ts");
+      const { createRun } = await import("../src/kernel/agent/run/runs.ts");
+      const { submitLineState } = await import("../src/context/items/work/lines.ts");
+      const { offerStep } = await import("../src/context/items/work/auto.ts");
+      const { attachBrief, sendToday } = await import("../src/context/items/today.ts");
+      const { teachQuestion } = await import("../src/loops/situations/teaching.ts");
+      const { setParent } = await import("../src/context/items/parent.ts");
       const look = (lineState: string) => { const r = createRun(app, { kind: "agent", spaceId: "personal", title: "看线", input: { lineState } }); app.db.prepare("update runs set status = 'running' where id = ?").run(r.id); return r.id; };
       const a = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");
       const b = upsertItem(app, undefined, { kind: "line", title: "项目 A 上线" }, "user");

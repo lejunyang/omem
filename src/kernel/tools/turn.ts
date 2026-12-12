@@ -1,0 +1,104 @@
+import type { ToolContext } from "./context.ts";
+import { findAgentSpec } from "../agent/prompt/specs.ts";
+import { isBuiltinRole } from "../agent/prompt/builtin-roles.ts";
+import { HttpError } from "../../core/util.ts";
+import { OWNER, personalSpaceId, findUser } from "../../core/users.ts";
+import { writeSpace, space, runThread } from "./scope.ts";
+import { relatedIds, findSpace, spaceFamily } from "../../core/spaces.ts";
+import { one } from "../../core/db.ts";
+import { can } from "../identity/permissions.ts";
+
+/**
+ * The profile a run learns as: its agent spec, or its built-in role (the reviewer, the coder…).
+ * The main assistant has none: what it learns is shared, and it teaches profiles by name.
+ */
+export function ownProfile(ctx: ToolContext): string | null {
+  return ctx.spec ?? (ctx.role && ctx.role !== "assistant" ? ctx.role : null);
+}
+
+/** A profile memories and skills can belong to: an agent spec or a built-in role. */
+export function checkProfile(ctx: ToolContext, name: string) {
+  if (findAgentSpec(ctx.app, name) || isBuiltinRole(name)) return name;
+  throw new HttpError(404, `没有 Agent 档案或内置角色 ${name}；先 list_agents 确认名字，或让本人先创建`);
+}
+
+/**
+ * The member this run reads for, when their groups' chats and documents filed elsewhere count too
+ * (auth/chat-readers.ts): a member's own run over their usual spaces, not the owner, a guest or a replay.
+ */
+export function readerOf(ctx: ToolContext) {
+  const user = ctx.userId;
+  if (!user || user === OWNER || ctx.view || ctx.role === "guest") return null;
+  return !ctx.spaces || ctx.spaces.includes(personalSpaceId(user)) ? user : null;
+}
+
+/** A space to write Wiki pages in: writable, and its person may write the Wiki there (src/kernel/identity/permissions.ts wiki.write). */
+export function wikiSpace(ctx: ToolContext, requested?: string | null) {
+  return writeSpace(ctx, requested, "wiki.write");
+}
+
+/** The current space and the related ones this caller may read. */
+function homeSpaces(ctx: ToolContext) {
+  return [ctx.spaceId, ...relatedIds(ctx.app, ctx.spaceId)].filter(id => !ctx.spaces || ctx.spaces.includes(id));
+}
+
+/** Spaces to read: '*' = all readable, a space id = that one (a business space with its repositories), nothing = current + related. */
+export function spacesFor(ctx: ToolContext, requested?: string | null, all = false) {
+  if (requested === "*" || all) return ctx.spaces ?? undefined;
+  if (!requested && findSpace(ctx.app, ctx.spaceId)) return homeSpaces(ctx);
+  const one = space(ctx, requested);
+  return spaceFamily(ctx.app, one).filter((id) => id === one || !ctx.spaces || ctx.spaces.includes(id));
+}
+
+export function manageSpaces(ctx: ToolContext) {
+  const user = findUser(ctx.app, ctx.userId ?? OWNER);
+  if (!user || user.disabledAt || user.role !== "owner" || ctx.spaces !== null)
+    throw new HttpError(403, "创建空间或关联服务器仓库仅限本人的主助手（需可访问所有空间）");
+}
+
+/** A candidate, a background job, or a line outside this tool token's write scope has no implicit target. */
+export function turnLine(ctx: ToolContext, permission: "items.edit" | "items.operate") {
+  if (!ctx.runId) return undefined;
+  const line = one<{ id: string; title: string; space_id: string; parent_id: string | null }>(ctx.app.db,
+    `select i.id,i.title,i.space_id,i.parent_id from runs r join items i on i.id=json_extract(r.output,'$.turnContext.line.id')
+      where r.id=? and r.kind='ask' and i.user_id=? and json_extract(r.output,'$.personalTurn')=1
+      and json_extract(r.output,'$.turnContext.item.via') in ('explicit','linked')`, ctx.runId, ctx.userId ?? OWNER);
+  const spaces = ctx.writable ?? ctx.spaces;
+  return line && (!spaces || spaces.includes(line.space_id)) && can(ctx.app, ctx.userId ?? OWNER, permission, line.space_id) ? line : undefined;
+}
+
+/** The Feishu chat of the conversation this run belongs to, if it is one. */
+export function runLarkChat(ctx: ToolContext) {
+  const convId = runThread(ctx);
+  const conv = convId ? one<{ external_id: string | null }>(ctx.app.db, "select external_id from conversations where id = ? and (channel = 'lark' or channel like 'lark:%')", convId) : undefined;
+  return conv?.external_id?.split("#")[0] || null;
+}
+
+/** This turn answers the owner's own words (not a wake-up, a watched group, a rule or another agent). */
+export function ownerAskedThisTurn(ctx: ToolContext) {
+  if (!ctx.runId) return false;
+  const r = one<{ kind: string; input: string }>(ctx.app.db, "select kind, input from runs where id = ?", ctx.runId);
+  if (!r || r.kind !== "ask") return false;
+  const input = JSON.parse(r.input) as { messageIds?: string[]; userId?: string; coordinate?: unknown; handoff?: unknown };
+  if (input.coordinate || input.handoff || (input.userId ?? "owner") !== "owner") return false;
+  // Including what the owner added while the turn ran (steer.ts).
+  const steered = one<{ s: string | null }>(ctx.app.db, "select json_extract(output, '$.steered') s from runs where id = ?", ctx.runId)?.s;
+  const ids = [...(input.messageIds ?? []), ...(steered ? (JSON.parse(steered) as string[]) : [])];
+  return ids.some((id) => !!one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null and json_extract(meta, '$.userId') is null", id));
+}
+
+/**
+ * The person whose items these are asked for this themselves: the owner's own turn, the same for a
+ * member in their own conversation, a call they approved, or no run at all (their own tools, the
+ * web). Everything else — 整理、巡检、简报、有人找你、规则、唤醒 — acts on its own (items/auto.ts).
+ */
+export function ownTurn(ctx: ToolContext) {
+  if (ctx.actor === "user" || ctx.approved || !ctx.runId || ownerAskedThisTurn(ctx)) return true;
+  const user = ctx.userId ?? OWNER;
+  if (user === OWNER) return false;
+  const r = one<{ kind: string; input: string }>(ctx.app.db, "select kind, input from runs where id = ?", ctx.runId);
+  if (!r || r.kind !== "ask") return false;
+  const input = JSON.parse(r.input) as { messageIds?: string[]; userId?: string; coordinate?: unknown; handoff?: unknown };
+  if (input.coordinate || input.handoff || input.userId !== user) return false;
+  return (input.messageIds ?? []).some((id) => !!one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null", id));
+}

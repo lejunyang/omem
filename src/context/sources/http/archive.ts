@@ -1,0 +1,92 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { createRun } from "../../../kernel/agent/run/runs.ts";
+import type { App } from "../../../core/app.ts";
+import { run } from "../../../core/db.ts";
+import { getSpace } from "../../../core/spaces.ts";
+import { HttpError } from "../../../core/util.ts";
+import { requirePerm } from "../../../kernel/identity/permissions.ts";
+import { getSource } from "../store.ts";
+import { q, who } from "../../../kernel/http/request.ts";
+
+export function registerArchiveRuleRoutes(server: FastifyInstance, app: App) {
+  // Archive settings are owner-only, like task rules; members cannot reach these routes.
+  server.get("/api/archive-rules", async () => (await import("../intake/archive.ts")).listArchiveRules(app));
+  server.get("/api/archive-options", async () => {
+    const { ARCHIVE_FIELDS, ARCHIVE_FIELD_HELP, ARCHIVE_KINDS, ARCHIVE_CHANNELS } = await import("../intake/archive.ts");
+    return { fields: ARCHIVE_FIELDS, descriptions: ARCHIVE_FIELD_HELP, valueOptions: Object.fromEntries(Object.entries({ kind: ARCHIVE_KINDS, channel: ARCHIVE_CHANNELS }).map(([field, values]) => [field, Object.entries(values).map(([value, label]) => ({ value, label }))])), ops: ["equals", "contains", "startsWith", "endsWith", "in"] };
+  });
+  server.post("/api/archive-rules", async req => (await import("../intake/archive.ts")).saveArchiveRule(app, req.body));
+  server.put("/api/archive-rules/order", async req => (await import("../intake/archive.ts")).orderArchiveRules(app, q(z.object({ ids: z.array(z.string()).max(500) }), req.body).ids));
+  server.put("/api/archive-rules/:id", async req => (await import("../intake/archive.ts")).saveArchiveRule(app, req.body, (req.params as { id: string }).id));
+  server.delete("/api/archive-rules/:id", async req => {
+    run(app.db, "delete from archive_rules where id=?", (req.params as { id: string }).id);
+    return { ok: true };
+  });
+  server.post("/api/archive-rules/draft", async req => {
+    const b = q(z.object({ space: z.string(), description: z.string().min(1).max(2000), current: z.record(z.string(), z.unknown()).optional() }), req.body);
+    getSpace(app, b.space);
+    return createRun(app, { kind: "archive-rule-draft", spaceId: b.space, title: "编写归档规则", input: b, userId: who(req) });
+  });
+}
+
+export function registerArchiveRoutes(server: FastifyInstance, app: App) {
+  server.post("/api/archive/preview", async req => {
+    const b = q(z.object({ space: z.string(), limit: z.number().int().min(1).max(200).default(100), offset: z.number().int().min(0).default(0) }), req.body);
+    return (await import("../intake/archive.ts")).previewArchive(app, b.space, b.limit, b.offset);
+  });
+  server.post("/api/archive/apply", async req => {
+    const b = q(z.object({ space: z.string(), entries: z.array(z.object({ id: z.string(), hash: z.string(), ruleId: z.string(), ruleVersion: z.string(), target: z.string() })).max(200) }), req.body);
+    return (await import("../intake/archive.ts")).applyArchivePreview(app, b.space, b.entries);
+  });
+  server.post("/api/archive/classify", async req => {
+    const b = q(z.object({ space: z.string(), ids: z.array(z.string()).min(1).max(100) }), req.body);
+    const { sourceRoute, queueArchive, RECHECK } = await import("../intake/archive.ts");
+    // Explicit historical review: scope and validate the whole batch before queueing it.
+    for (const id of b.ids) {
+      const s = getSource(app, id);
+      if (s.spaceId !== b.space || s.deletedAt || ["code", "conversation", "activity", "work"].includes(s.kind)) throw new HttpError(400, "请选择当前空间的可归档材料");
+      if (["manual", "binding"].includes(sourceRoute(app, id)?.mode ?? "")) throw new HttpError(409, "已指定归属的材料不能由 AI 改动");
+    }
+    for (const id of b.ids) {
+      run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,pending) values(?,?,'fallback',?,1) on conflict(source_id) do update set pending=1,decision_hash=null,mode='fallback',reason=excluded.reason", id, b.space, RECHECK);
+      queueArchive(app, id, { soon: true });
+    }
+    return { queued: b.ids.length };
+  });
+  // Material leaving the owner's personal space (sources/homing.ts) and citations readers cannot open (sources/reach.ts).
+  server.get("/api/archive/homing", async () => (await import("../intake/homing.ts")).homingOverview(app));
+  server.post("/api/archive/homing/return", async req => {
+    const b = q(z.object({ id: z.string() }), req.body);
+    return (await import("../intake/homing.ts")).returnSource(app, b.id);
+  });
+  server.post("/api/archive/homing/assign", async req => {
+    const b = q(z.object({ ids: z.array(z.string()).min(1).max(300), space: z.string() }), req.body);
+    for (const id of b.ids) requirePerm(app, who(req), "source.write", getSource(app, id).spaceId);
+    requirePerm(app, who(req), "source.write", b.space);
+    return (await import("../intake/homing.ts")).assignSources(app, b.ids, b.space);
+  });
+  server.post("/api/archive/homing/sweep", async req => {
+    const b = q(z.object({ budget: z.number().int().min(0).max(500).optional() }), req.body ?? {});
+    // In the background: a check on a large library takes minutes; progress is in GET /api/archive/homing.
+    return (await import("../intake/homing.ts")).startSweep(app, b);
+  });
+  server.get("/api/spaces/:id/citation-reach", async req => (await import("../links/reach.ts")).citationReach(app, (req.params as { id: string }).id, who(req)));
+  server.post("/api/spaces/:id/citation-reach/recheck", async req => (await import("../links/reach.ts")).queueUnreachable(app, (req.params as { id: string }).id));
+  server.get("/api/sources/:id/archive", async req => {
+    const id = (req.params as { id: string }).id;
+    getSource(app, id);
+    const { sourceRoute, archiveHistory } = await import("../intake/archive.ts");
+    return { route: sourceRoute(app, id), history: archiveHistory(app, id) };
+  });
+  server.post("/api/sources/:id/move", async req => {
+    const b = q(z.object({ space: z.string(), hash: z.string(), reason: z.string().min(1).max(500), path: z.string().min(1).max(200).optional() }), req.body);
+    const id = (req.params as { id: string }).id;
+    // A working file is not archived by rules; the owner may still file it under another space or path.
+    if (getSource(app, id).kind === "work") {
+      if (getSource(app, id).hash !== b.hash) throw new HttpError(409, "材料已更新，请重新预览");
+      return (await import("../work.ts")).moveWorkFile(app, id, b.space, b.reason, "manual", b.path);
+    }
+    return (await import("../intake/archive.ts")).moveSource(app, id, b.space, b.reason, "manual", undefined, b.hash);
+  });
+}

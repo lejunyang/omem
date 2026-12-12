@@ -1,5 +1,5 @@
 /**
- * The style-only delegation (docs/v2/ui-design.md §7, §10): after a walkthrough, the styles and
+ * The style-only delegation (docs/v2/loops/ui-design.md §7, §10): after a walkthrough, the styles and
  * component props on a development branch are fixed without the full coding loop. It is an ordinary
  * delegation (agents/code.ts) with its switches set: no check before coding, no design, the lightest
  * review tier gone through once for the whole batch; its task says only styles and props change, and
@@ -21,14 +21,14 @@ import { join } from "node:path";
 import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { git, resolveRef } from "../../core/git.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, truncate } from "../../core/util.ts";
-import { can } from "../../auth/permissions.ts";
-import { getRun, setRunOutput } from "../../agents/runs.ts";
-import { workDirOf } from "../../agents/workspaces.ts";
-import type { WorktreeRef } from "../../agents/worktree-index.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
+import { workDirOf } from "../coding/branch/workspaces.ts";
+import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import { fixPathsOf, inProtoPaths } from "./protos/repo-proto.ts";
 
 /** What a style-only delegation's first run keeps in its input: where it may write and what it was for. */
@@ -117,7 +117,7 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
   const paths = fixPathsOf(repo);
   if (!paths?.length) throw new HttpError(400, `仓库空间 ${repo.name}（${repo.id}）还没有配 uidesign.fixPaths（只改样式的交办可以改的路径，如 src/**/*.vue、src/styles/**）：没配的仓库不能用这个工具`);
   if (a.userId !== OWNER) {
-    const { sandboxSupport } = await import("../../agents/sandbox.ts");
+    const { sandboxSupport } = await import("../../kernel/agent/sandbox/sandbox.ts");
     const sb = sandboxSupport();
     if (!sb.ok) throw new HttpError(403, `成员发起的只改样式的交办要在沙箱里跑，这台机器不能把成员的运行放进沙箱（${sb.reason ?? "没有可用的沙箱"}），请本人发起`);
   }
@@ -130,12 +130,12 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
   let itemId: string | undefined;
   let contextItemId: string | undefined;
   if (a.itemId) {
-    const { findItem } = await import("../../items/store.ts");
-    const { itemAccess } = await import("../../items/access.ts");
+    const { findItem } = await import("../../context/items/store.ts");
+    const { itemAccess } = await import("../../context/items/access.ts");
     const item = findItem(app, a.itemId);
     if (!item || !itemAccess(app, a.userId, item, "read")) throw new HttpError(404, `没有这个事项：${a.itemId}`);
     if (itemAccess(app, a.userId, item, "write")) {
-      const { workItem } = await import("../../items/materials.ts");
+      const { workItem } = await import("../../context/items/work/materials.ts");
       ({ itemId, contextItemId } = workItem(app, a.itemId, [repo.id]));
     }
   }
@@ -143,10 +143,10 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
   const made = git(root, ["branch", branch, start.commit]);
   if (!made.ok) throw new HttpError(409, `没能建分支 ${branch}：${made.stderr.trim().slice(0, 300)}`);
   const task = fixTask({ repo: repo.name, from, branch, startCommit: start.commit, paths, request, findings: rows, by: a.userId === OWNER ? "本人" : userName(app, a.userId) });
-  const { reviewTiers } = await import("../../agents/review.ts");
+  const { reviewTiers } = await import("../coding/review/review.ts");
   const lightest = reviewTiers(app).at(-1);
-  const { homeSpace } = await import("../../agents/code.ts");
-  const { queueCodeWork } = await import("../../agents/code-delegate.ts");
+  const { homeSpace } = await import("../coding/code.ts");
+  const { queueCodeWork } = await import("../coding/code-delegate.ts");
   const mark: FixMark = { repo: repo.id, from, branch, paths, findings: rows.map((r) => r.id), by: a.userId };
   let r;
   try {
@@ -279,7 +279,7 @@ export async function recheckFindings(app: App, rootId: string): Promise<{ fixed
   const mark = fixOf(app, rootId);
   if (!mark?.findings.length) return { fixed: [], still: [], unchecked: [] };
   const rows = mark.findings.map((id) => one<FindingRow>(app.db, "select id, space_id, rule, level, file, line, node, expected, actual, fix, status from uidesign_findings where id = ?", id)).filter((r): r is FindingRow => !!r);
-  const { worktreesOf } = await import("../../agents/code.ts");
+  const { worktreesOf } = await import("../coding/code.ts");
   const wt = worktreesOf(app, rootId).find((w) => w.space === mark.repo);
   const dir = wt ? workDirOf(wt) : null;
   const rel = (f: string) => (f.startsWith(`${mark.repo}/`) ? f.slice(mark.repo.length + 1) : f);
@@ -324,7 +324,7 @@ export async function settleFix(app: App, rootId: string): Promise<boolean> {
   if (!mark) return false;
   const root = getRun(app, rootId);
   if (root.output.fixSettled) return false;
-  const { codeWork } = await import("../../agents/code-works.ts");
+  const { codeWork } = await import("../coding/tasks/code-works.ts");
   const w = codeWork(app, rootId);
   if (!w) return false;
   const last = w.roundList.at(-1);
@@ -361,7 +361,7 @@ export function watchFixes(app: App) {
     const r = one<{ kind: string }>(app.db, "select kind from runs where id = ?", e.runId);
     if (r?.kind !== "code" && r?.kind !== "review") return;
     void (async () => {
-      const { workRootOf } = await import("../../agents/code-tasks.ts");
+      const { workRootOf } = await import("../coding/tasks/code-tasks.ts");
       const root = workRootOf(app, e.runId);
       if (fixOf(app, root)) await settleFix(app, root);
     })().catch((err: Error) => console.warn(`[omem] 只改样式的交办收尾失败：${err.message}`));

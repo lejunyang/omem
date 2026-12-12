@@ -1,65 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { owner, appFor, yaml, stage, setup, done, oldOwnerAsk } from "./flow-fixture.ts";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import YAML from "yaml";
-import { testApp } from "../../helpers.ts";
-import type { App } from "../../../src/core/app.ts";
+import { describe, expect, it, vi } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
-import { saveRole } from "../../../src/auth/permissions.ts";
-import { decide, decisionReady } from "../../../src/core/decision.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { ensureLibraryRepo } from "../../../src/core/git.ts";
-import { answerAsk, createAsk, getAsk } from "../../../src/agents/asks.ts";
-import { createRun, getRun, setRunOutput, __testHandlers } from "../../../src/agents/runs.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import { decide, decisionReady } from "../../../src/kernel/asks/decision.ts";
+import { answerAsk, createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { addLocalMaterials } from "../../../src/items/materials.ts";
-import { itemEvents, upsertItem } from "../../../src/items/store.ts";
-import { createDesign, decideDesign, setDesignStatus } from "../../../src/loops/designs/store.ts";
+import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
+import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { flowSchema, flowsFor, listFlows, parseFlow, readFlow, removeFlow, saveFlow, seedBuiltinFlows } from "../../../src/loops/flows/definitions.ts";
-import { advance, flowReminders, flowStageCards, flowView, ownerAction, proposeFlow, reopenStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
+import { advance, flowReminders, flowStageCards, flowView, ownerAction, reopenStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { changeStage, getStage, itemFlow, progress, stageLog } from "../../../src/loops/flows/store.ts";
-import { artifactInbox, collectInbox } from "../../../src/agents/artifacts.ts";
-import { recordTests } from "../../../src/items/req-tests.ts";
-import { findObject } from "../../../src/loops/flows/objects.ts";
-import { addTask, updateTask } from "../../../src/agents/code-tasks.ts";
-import { addCodeNote, markNotesDelivered } from "../../../src/agents/code-steer.ts";
-
-vi.mock("../../../src/core/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/core/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
-const apps: App[] = [];
-const owner = { actor: "owner", userId: "owner" };
-const appFor = () => { const app = testApp(); apps.push(app); return app; };
-const yaml = (stages: object[], rest = {}) => YAML.stringify({ id: "demo", name: "示例交付", ...rest, stages });
-const stage = (id: string, extra = {}) => ({ id, name: id, by: { run: {} }, ...extra });
-async function setup(stages: object[], opts: { autoAdvance?: number } = {}) {
-  const app = appFor();
-  if (opts.autoAdvance) app.config.flows.autoAdvance = opts.autoAdvance;
-  const item = upsertItem(app, undefined, { title: "示例商城退款", detail: "按行退款", dueAt: "2026-12-01", spaceId: "personal" }, "user");
-  saveFlow(app, yaml(stages), "user");
-  await startFlow(app, item.id, "demo", owner);
-  return { app, item, s: (id: string) => getStage(app, item.id, id) };
-}
-async function done(app: App, itemId: string, id: string) {
-  const s = getStage(app, itemId, id);
-  const r = (s.by === s.control.runId && !!s.by) ? s.by : createRun(app, { kind: "agent", spaceId: "personal", title: "验证依据" }).id;
-  return reportStage(app, itemId, id, { state: "done", note: "已验证", evidence: [r] }, { actor: "assistant", ...((s.by === s.control.runId && !!s.by) ? { runId: r } : {}) });
-}
-function oldOwnerAsk(app: App, itemId: string, stageId: string) {
-  const ask = createAsk(app, { runId: null, userId: "owner", question: "轮到你了。做完点‘做完了’。", options: [{ label: "做完了" }, { label: "这一段跳过" }],
-    context: { handler: "flow-stage", itemId, stageId, startedAt: itemFlow(app, itemId)!.startedAt, kind: "owner" } });
-  const s = getStage(app, itemId, stageId);
-  changeStage(app, itemId, stageId, s.state, { askId: ask.id, control: { ...s.control, question: "owner" } }, { actor: "host" }, s.note);
-  return ask;
-}
-beforeEach(() => { vi.mocked(decisionReady).mockReturnValue(false); vi.mocked(decide).mockReset(); });
-afterEach(async () => {
-  vi.restoreAllMocks();
-  // Drain asynchronous ask display/event callbacks before removing their temporary libraries.
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
-  for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
-});
+import { artifactInbox, collectInbox } from "../../../src/kernel/agent/run/artifacts.ts";
 
 describe("流程定义", () => {
   it("填默认前提，允许显式并行，拒绝向后或循环前提及重复 id", () => {
@@ -196,7 +149,7 @@ describe("阶段推进", () => {
     const { app, item, s } = await setup([stage("a"), stage("b"), stage("c", { gate: "confirm" })], { autoAdvance: 20 });
     await done(app, item.id, "a");
     // What the counting version left behind: "b" asked to start because of the count.
-    const { stopRun } = await import("../../../src/agents/runs.ts");
+    const { stopRun } = await import("../../../src/kernel/agent/run/runs.ts");
     stopRun(app, s("b").control.runId!);
     const ask = createAsk(app, { runId: null, userId: "owner", question: "「b」等你确认开始", options: [{ label: "开始" }, { label: "先别做" }, { label: "跳过这一段" }], allowText: true, context: { handler: "flow-stage", itemId: item.id, stageId: "b", startedAt: itemFlow(app, item.id)!.startedAt, round: 1, kind: "gate" } });
     run(app.db, "update item_stages set state='gated',ask_id=?,waiting_on='owner',control=? where item_id=? and stage_id='b'", ask.id, JSON.stringify({ question: "gate", gateLimit: true }), item.id);
@@ -417,7 +370,7 @@ describe("只有本人能定的事", () => {
     expect(n.body).toContain("已复现：只留 1 列，导出仍是 7 列。\n\n步骤：");
     const images = JSON.parse(n.context).images as string[];
     expect(images).toHaveLength(1);
-    const { itemNotificationCard } = await import("../../../src/channels/item-notification.ts");
+    const { itemNotificationCard } = await import("../../../src/context/items/item-notification.ts");
     const card = JSON.stringify(itemNotificationCard(app, { ...JSON.parse(n.context), id: "n", at: "", title: item.title, body: n.body, link: null, readAt: null, userId: "owner" }, [{ key: "img_test", alt: "下载后仍是全量" }]));
     expect(card).toContain("img_test");
     const view = flowView(app, item.id);
@@ -491,7 +444,7 @@ describe("只有本人能定的事", () => {
     expect(flowView(app, item.id).stages.find((x) => x.id === "a")!.links).toEqual(links);
     const card = getAsk(app, getStage(app, item.id, "a").askId!);
     expect(card.question).toContain("[埋点核对表](https://tenant.larkoffice.com/sheets/example)");
-    const { itemProgress } = await import("../../../src/agents/progress.ts");
+    const { itemProgress } = await import("../../../src/loops/chat/progress.ts");
     const task = itemProgress(app, item.id, { user: "owner" }).find((v) => v.kind === "flow")!.tasks.find((t) => t.id === "a")!;
     expect(task.outputs?.[0]).toEqual({ kind: "link", ref: links[0].url, label: "埋点核对表" });
     // A later report without links keeps them; an empty list clears them.
@@ -563,317 +516,5 @@ describe("跳过阶段仍等上游", () => {
     expect(one<{ body: string }>(app.db, "select body from notifications where json_extract(context,'$.entityId')=? order by rowid desc limit 1", item.id)?.body).toContain("『上线』开早了：上游『推送』还没完成，已收回");
     await done(app, item.id, "push");
     expect(s("release")).toMatchObject({ state: "doing", attempt: 2, askId: null });
-  });
-});
-
-describe("对象与工具", () => {
-  it("运行交 done 不越过对象状态规则；对象完成需要本人确认时另问本人", async () => {
-    const { app, item, s } = await setup([stage("a", { done: { object: "code-work", status: "done" } }), stage("b", { by: { object: "code-work" }, done: "confirm" })]);
-    const carrier = s("a").by!;
-    const code = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: code.id }], "owner");
-    await reportStage(app, item.id, "a", { state: "done", note: "材料已交", evidence: [carrier] }, { actor: "assistant", runId: carrier });
-    expect(s("a").state).toBe("doing");
-    setRunOutput(app, code.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", code.id);
-    await advance(app, item.id); expect(s("a").state).toBe("done");
-    expect(s("b")).toMatchObject({ state: "doing", waitingOn: "owner" });
-    const confirmation = s("b").askId!;
-    expect(getAsk(app, confirmation).question).toContain(`[交办运行](#/runs/${code.id})`);
-    await reportStage(app, item.id, "b", { state: "done", note: "退款修改已核对", evidence: [carrier] }, { actor: "assistant" });
-    expect(s("b")).toMatchObject({ askId: confirmation, evidence: [`code-work:${code.id}`, carrier] });
-    expect(getAsk(app, confirmation).question).toContain("退款修改已核对");
-    expect(all(app.db, "select id from asks where json_extract(context,'$.stageId')='b'")).toEqual([{ id: confirmation }]);
-    await answerAsk(app, s("b").askId!, { choice: 1, text: "还需要补充测试", by: "owner" });
-    expect(s("b")).toMatchObject({ state: "doing", attempt: 2 }); expect(s("b").by).not.toBe(`code-work:${code.id}`);
-    expect(getRun(app, s("b").by!).input.task).toContain("还需要补充测试");
-  });
-  it("承担者先报完成、随后交办完成时，原确认卡补上交办依据", async () => {
-    const { app, item, s } = await setup([stage("fix", { by: { object: "code-work" }, done: "confirm" })]);
-    const code = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: code.id }], "owner");
-    const carrier = s("fix").control.runId!;
-    await reportStage(app, item.id, "fix", { state: "done", note: "已核对退款改动", evidence: [carrier] }, { actor: "assistant", runId: carrier });
-    const confirmation = s("fix").askId!;
-    setRunOutput(app, code.id, { verdict: "approved" });
-    run(app.db, "update runs set status='done' where id=?", code.id);
-    await advance(app, item.id);
-    expect(s("fix")).toMatchObject({ askId: confirmation, evidence: [carrier, `code-work:${code.id}`] });
-    expect(getAsk(app, confirmation).question).toContain("已核对退款改动");
-    expect(getAsk(app, confirmation).stageCard?.sections.find(section => section.label === "依据")?.text).toContain(code.id);
-  });
-  it("编码对象从 run 材料找交办，评审 approved 后完成（无需应用）；事件能找到关联事项", async () => {
-    const { app, item, s } = await setup([stage("a", { by: { object: "code-work" } }), stage("b", { by: "wait" })]);
-    const r = createRun(app, { kind: "code", spaceId: "personal", title: "实现退款", input: { itemId: item.id, repos: ["personal"] }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: r.id }], "owner");
-    await advance(app, item.id); expect(s("a").by).toBe(`code-work:${r.id}`);
-    setRunOutput(app, r.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", r.id);
-    app.emit({ type: "changed", entity: "code-task", id: r.id }); await advance(app, item.id);
-    expect(s("a").state).toBe("done"); expect(s("b").state).toBe("doing");
-    await reopenStage(app, item.id, "b", "重新核验", [], owner);
-    await reopenStage(app, item.id, "a", "回看", [], owner);
-    expect(s("a").state).toBe("doing");
-    expect(s("a").by).not.toBe(`code-work:${r.id}`);
-    setRunOutput(app, r.id, { discardedAt: "2026-11-15" }); expect(findObject(app, item, "code-work")).toBeNull();
-  });
-  it("跟着交办的段被自己的运行报成等交办，交办评审通过后照样完成；等本人的不跟", async () => {
-    const { app, item, s } = await setup([stage("a", { by: { object: "code-work" } }), stage("b", { by: "wait" })]);
-    const r = createRun(app, { kind: "code", spaceId: "personal", title: "同一分支上别的事项的交办", input: { itemId: item.id, repos: ["personal"] }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: r.id }], "owner");
-    run(app.db, "update item_stages set state='blocked', waiting_on='同分支的交办编码与评审' where item_id=? and stage_id='a'", item.id);
-    setRunOutput(app, r.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", r.id);
-    await advance(app, item.id);
-    expect(s("a").state).toBe("done"); expect(s("b").state).toBe("doing");
-    const other = await setup([stage("a", { by: { object: "code-work" } })]);
-    const r2 = createRun(other.app, { kind: "code", spaceId: "personal", title: "交办", input: { itemId: other.item.id, repos: ["personal"] }, userId: "owner" });
-    addLocalMaterials(other.app, other.item.id, [{ kind: "run", ref: r2.id }], "owner");
-    run(other.app.db, "update item_stages set state='blocked', waiting_on='owner' where item_id=? and stage_id='a'", other.item.id);
-    await advance(other.app, other.item.id);
-    expect(other.s("a").state).toBe("blocked");
-  });
-  it("跟着交办的段按本人意见重做：运行发起交办后结束，段跟着新交办走，不报卡住", async () => {
-    const { app, item, s } = await setup([stage("a", { by: { object: "code-work" } }), stage("b", { by: "wait" })]);
-    const old = createRun(app, { kind: "code", spaceId: "personal", title: "第一次交办", input: { itemId: item.id, repos: ["personal"] }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: old.id }], "owner");
-    setRunOutput(app, old.id, { verdict: "approved" }); run(app.db, "update runs set status='done', created_at='2026-01-01T00:00:00.000Z' where id=?", old.id);
-    await advance(app, item.id); expect(s("a").state).toBe("done");
-    await reopenStage(app, item.id, "a", "设计稿换了图标，按新稿改", [], owner, { feedback: true });
-    const stageRun = s("a").by!;
-    expect(getRun(app, stageRun).kind).toBe("flow-stage");
-    const next = createRun(app, { kind: "code", spaceId: "personal", title: "换图标", input: { itemId: item.id, repos: ["personal"] }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: next.id }], "owner");
-    setRunOutput(app, stageRun, { text: "已交办换图标" }); run(app.db, "update runs set status='done' where id=?", stageRun);
-    await advance(app, item.id);
-    expect(s("a")).toMatchObject({ state: "doing", by: `code-work:${next.id}` });
-    expect(s("a").control.feedback).toBeUndefined();
-    setRunOutput(app, next.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", next.id);
-    await advance(app, item.id); expect(s("a").state).toBe("done");
-  });
-  it("重开前的交办不算返工结果；重开后继续交办才推进", async () => {
-    const { app, item, s } = await setup([stage("a", { by: { object: "code-work" } }), stage("b", { by: "wait" })]);
-    const old = createRun(app, { kind: "code", spaceId: "personal", title: "第一次交办", input: { itemId: item.id, repos: ["personal"] }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: old.id }], "owner");
-    setRunOutput(app, old.id, { verdict: "approved" }); run(app.db, "update runs set status='done', created_at='2026-01-01T00:00:00.000Z' where id=?", old.id);
-    await advance(app, item.id); expect(s("a").state).toBe("done");
-    const direct = createRun(app, { kind: "code", spaceId: "personal", title: "退款单加运费说明", input: { itemId: item.id, repos: ["personal"] }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: direct.id }], "owner");
-    setRunOutput(app, direct.id, { verdict: "approved" }); run(app.db, "update runs set status='done',created_at=? where id=?", new Date(Date.now() - 1000).toISOString(), direct.id);
-    await advance(app, item.id); expect(s("a").state).toBe("done");
-    await reopenStage(app, item.id, "a", "本人要求退款单加运费说明", [], owner, { feedback: true });
-    const stageRun = s("a").by!;
-    setRunOutput(app, stageRun, { text: "运费说明已在现有交办里" }); run(app.db, "update runs set status='done' where id=?", stageRun);
-    await advance(app, item.id);
-    expect(s("a")).toMatchObject({ state: "blocked", note: expect.stringContaining("旧交办不能作为这一次的结果") });
-    const next = createRun(app, { kind: "code", spaceId: "personal", title: "继续改退款单", input: { itemId: item.id, repos: ["personal"], continueFrom: direct.id }, userId: "owner" });
-    setRunOutput(app, next.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", next.id);
-    await advance(app, item.id);
-    expect(s("a")).toMatchObject({ state: "done", by: `code-work:${direct.id}` });
-  });
-  it.each(["done", "wontdo", "unfinished", "review-failed", "handoff"])("返工跟随已在运行的第九轮，按新修改项和评审结果推进：%s", async (outcome) => {
-    const { app, item, s } = await setup([stage("code", { by: { object: "code-work" } }), stage("later", { by: "wait" })]);
-    const work = createRun(app, { kind: "code", spaceId: "personal", title: "改退款单", input: { itemId: item.id, repos: ["personal"], round: 9 }, userId: "owner" });
-    run(app.db, "update runs set status='running',created_at=? where id=?", new Date(Date.now() - 60000).toISOString(), work.id);
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: work.id }], "owner");
-    await advance(app, item.id);
-    await reopenStage(app, item.id, "code", "补充退款原因", [], owner, { feedback: true });
-    const stageRun = s("code").control.runId!;
-    expect(getRun(app, stageRun).input.task).toContain("不报 blocked，也不要再起一轮");
-    const after = s("code").control.objectAfter!;
-    if (outcome === "handoff") {
-      const { note } = addCodeNote(app, work.id, "补充退款原因", "owner");
-      markNotesDelivered(app, work.id, [note]);
-    } else {
-      const task = addTask(app, work.id, { title: "补充退款原因", kind: "owner" }, "owner");
-      run(app.db, "update code_tasks set created_at=? where id=?", new Date(Date.parse(after) + 1).toISOString(), task.id);
-      updateTask(app, work.id, task.seq, { coderRun: work.id, state: outcome === "unfinished" ? "owner" : outcome === "wontdo" ? "wontdo" : "done", ...(outcome === "wontdo" ? { answer: "字段已经由通用表单提供" } : {}) });
-    }
-    run(app.db, "insert into item_stage_log (item_id, stage_id, at, from_state, to_state, actor, note) values (?,?,?,?,?,?,?)", item.id, "code", new Date().toISOString(), "doing", "blocked", "assistant", "原交办第 9 轮结束后才能启动新一轮");
-    await reportStage(app, item.id, "code", { state: "blocked", waitingOn: "下一轮", note: "等下一轮" }, { actor: "assistant", runId: stageRun });
-    expect(s("code")).toMatchObject({ state: "doing", by: `code-work:${work.id}`, note: expect.stringContaining("第 9 轮") });
-    run(app.db, "update runs set status='done' where id=?", stageRun);
-    setRunOutput(app, work.id, { verdict: outcome === "review-failed" ? "changes" : "approved" });
-    run(app.db, "update runs set status='done',finished_at=? where id=?", new Date(Date.parse(after) + 5000).toISOString(), work.id);
-    await advance(app, item.id);
-    const blocked = outcome === "unfinished" ? "补充退款原因" : outcome === "review-failed" ? "评审没有通过" : null;
-    expect(s("code").state).toBe(blocked ? "blocked" : "done");
-    if (blocked) expect(s("code").note).toContain(blocked);
-    // What the stage run wrote while the round was still going is not shown over the host's newer reason.
-    if (blocked) expect(flowView(app, item.id).stages.find((x) => x.id === "code")).toMatchObject({ note: expect.stringContaining(blocked), result: "" });
-    expect(one<{ n: number }>(app.db, "select count(*) n from runs where kind='code'")?.n).toBe(1);
-    if (!blocked) return;
-    // The owner pushes the branch themselves: the work has ended, so the unpassed review no longer holds
-    // the stage; a change the owner asked for and nobody did still does.
-    setRunOutput(app, work.id, { appliedAt: new Date().toISOString(), settled: "pushed-outside" });
-    await advance(app, item.id);
-    expect(s("code").state).toBe(outcome === "review-failed" ? "done" : "blocked");
-  });
-  it("跟着分支评审的段按本人意见重做：任务是带 rereview_of 复审，不发起编码交办", async () => {
-    const { app, item, s } = await setup([stage("a", { by: { object: "code-work" }, done: { object: "code-work", status: ["findings", "review-ok"] } })]);
-    const review = createRun(app, { kind: "code", spaceId: "personal", title: "同事分支的评审", input: { itemId: item.id, repos: ["personal"], branches: { personal: "feature/refund" } }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: review.id }], "owner");
-    await advance(app, item.id); expect(s("a").by).toBe(`code-work:${review.id}`);
-    await reopenStage(app, item.id, "a", "群里说图标要换成耳麦", [], owner, { feedback: true });
-    const task = String(getRun(app, s("a").by!).input.task);
-    expect(task).toContain(`rereview_of=${review.id}`);
-    expect(task).toContain("不要发起 delegate_code");
-    expect(task).not.toContain("按这件事的需求点发起交办");
-  });
-  it("评审段重开后卡住：只跟新复审的结论，本人自己的卡住不动", async () => {
-    const { app, item, s } = await setup([stage("a", { by: { object: "code-work" }, done: { object: "code-work", status: ["findings", "review-ok"] } }), stage("b", { by: "wait" })]);
-    const review = createRun(app, { kind: "code", spaceId: "personal", title: "同事分支的评审", input: { itemId: item.id, repos: ["personal"], branches: { personal: "feature/refund" } }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: review.id }], "owner");
-    await advance(app, item.id);
-    await reopenStage(app, item.id, "a", "群里说图标要换成耳麦", [], owner, { feedback: true });
-    const stageRun = s("a").by!;
-    run(app.db, "update runs set status='done' where id=?", stageRun);
-    await advance(app, item.id); expect(s("a").state).toBe("blocked");
-    const later = new Date(Date.now() + 60_000).toISOString();
-    setRunOutput(app, review.id, { verdict: "changes-requested" }); run(app.db, "update runs set status='done', finished_at=? where id=?", later, review.id);
-    await advance(app, item.id);
-    expect(s("a").state).toBe("blocked");
-    const fresh = createRun(app, { kind: "code", spaceId: "personal", title: "重新评审同事分支", input: { itemId: item.id, repos: ["personal"], branches: { personal: "feature/refund" }, rereviewOf: review.id }, userId: "owner" });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: fresh.id }], "owner");
-    setRunOutput(app, fresh.id, { verdict: "changes-requested" }); run(app.db, "update runs set status='done', finished_at=? where id=?", later, fresh.id);
-    await advance(app, item.id);
-    expect(s("a")).toMatchObject({ state: "done", by: `code-work:${fresh.id}` });
-    expect(s("a").note).toContain("有了结果");
-    expect(s("b").state).toBe("doing");
-    const other = await setup([stage("a", { by: { object: "code-work" }, done: { object: "code-work", status: ["findings", "review-ok"] } })]);
-    const r2 = createRun(other.app, { kind: "code", spaceId: "personal", title: "评审", input: { itemId: other.item.id, repos: ["personal"], branches: { personal: "feature/x" } }, userId: "owner" });
-    addLocalMaterials(other.app, other.item.id, [{ kind: "run", ref: r2.id }], "owner");
-    run(other.app.db, "update item_stages set state='blocked', waiting_on='owner', since='2026-01-01T00:00:00.000Z' where item_id=? and stage_id='a'", other.item.id);
-    run(other.app.db, "insert into item_stage_log(item_id,stage_id,at,from_state,to_state,actor,run_id,refs,note,round) values(?,?,?,?,?,?,?,?,?,?)", other.item.id, "a", "2026-01-01T00:00:00.000Z", "doing", "blocked", "owner", null, "[]", "三次仍未确认", 1);
-    setRunOutput(other.app, r2.id, { verdict: "changes-requested" }); run(other.app.db, "update runs set status='done', finished_at=? where id=?", later, r2.id);
-    await advance(other.app, other.item.id);
-    expect(other.s("a").state).toBe("blocked");
-  });
-  it("本人完成上一段时写的话已经定了下一段：下一段任务带上原话；拿不准就等新依据", async () => {
-    const flow = [stage("a", { by: "wait" }), stage("pick", { by: "owner", note: "在评审概览里定每个问题", done: "定好了要发的问题" }), stage("send", { note: "把定为改的问题发到合并请求" })];
-    const { app, item, s } = await setup(flow, { autoAdvance: 20 });
-    vi.mocked(decisionReady).mockReturnValue(true);
-    vi.mocked(decide).mockResolvedValue({ choice: "yes", probabilities: { yes: 0.9, no: 0.1 }, confidence: 0.9, by: "test" });
-    await ownerAction(app, item.id, "a", "done", "问题都认可，发到 MR 吧");
-    expect(vi.mocked(decide).mock.calls[0][2]).toMatchObject({ type: "yesno" });
-    expect(JSON.stringify(vi.mocked(decide).mock.calls[0][1])).toContain("问题都认可，发到 MR 吧");
-    expect(s("pick")).toMatchObject({ state: "done", askId: null });
-    expect(s("pick").note).toContain("你在「a」时已经说了：问题都认可，发到 MR 吧");
-    expect(s("send").state).toBe("doing");
-    expect(String(getRun(app, s("send").by!).input.task)).toContain("「a」：问题都认可，发到 MR 吧");
-
-    const unsure = await setup(flow, { autoAdvance: 20 });
-    vi.mocked(decide).mockResolvedValue({ choice: "yes", probabilities: { yes: 0.55, no: 0.45 }, confidence: 0.55, by: "test" });
-    await ownerAction(unsure.app, unsure.item.id, "a", "done", "先看看");
-    expect(unsure.s("pick")).toMatchObject({ state: "doing", by: "owner", waitingOn: "owner" });
-    expect(unsure.s("pick").note).toBe("等你：在评审概览里定每个问题");
-    expect(unsure.s("pick").askId).toBeNull();
-    // The owner's own step is done without having to write why.
-    await ownerAction(unsure.app, unsure.item.id, "pick", "done", "");
-    expect(unsure.s("pick")).toMatchObject({ state: "done", note: "本人做完了" });
-  });
-  it("运行没交结果：卡片分段写，内部编号连同代码引号一起去掉", async () => {
-    const { app, item, s } = await setup([stage("a")]);
-    const stageRun = s("a").by!;
-    setRunOutput(app, stageRun, { text: "查过了。\n\n已交办：`r0mabcdefghijk12`" }); run(app.db, "update runs set status='done' where id=?", stageRun);
-    await advance(app, item.id);
-    expect(s("a").state).toBe("blocked");
-    const ask = getAsk(app, s("a").askId!);
-    const card = ask.question;
-    expect(card).toContain("**「a」卡住了**");
-    expect(card).toContain("这一段的运行结束了，没有交代结果。\n\n**运行最后说的**\n查过了。");
-    expect(card).not.toContain("``");
-    expect(ask.stageCard?.textAction).toBe("按这句话处理");
-  });
-  it("方案对象只接受本人的本版确认；助手确认不算", async () => {
-    const app = appFor(); const item = upsertItem(app, undefined, { title: "方案事项", spaceId: "personal" }, "user");
-    const d = createDesign(app, { title: "退款方案", spaceId: "personal", itemId: item.id, origin: "own", userId: "owner" });
-    saveFlow(app, yaml([stage("a", { by: { object: "design" } })]), "user");
-    await startFlow(app, item.id, "demo", owner);
-    setDesignStatus(app, d.id, "review"); decideDesign(app, d.id, { action: "approve", by: "assistant" });
-    await advance(app, item.id); expect(getStage(app, item.id, "a").state).toBe("doing");
-    setDesignStatus(app, d.id, "review"); decideDesign(app, d.id, { action: "approve", by: "owner" });
-    await advance(app, item.id); expect(getStage(app, item.id, "a").state).toBe("done");
-  });
-  it("对象下游待复核时直接重读对象，仍完成就恢复 done", async () => {
-    const { app, item, s } = await setup([stage("a", { by: "wait" }), stage("b", { by: { object: "code-work" } }), stage("c", { by: "wait" })], { autoAdvance: 20 });
-    const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
-    addLocalMaterials(app, item.id, [{ kind: "run", ref: r.id }], "owner");
-    setRunOutput(app, r.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", r.id);
-    await ownerAction(app, item.id, "a", "done", "需求已确认"); expect(s("b").state).toBe("done");
-    await reopenStage(app, item.id, "a", "补充需求", [], owner); expect(s("b").state).toBe("stale");
-    await ownerAction(app, item.id, "a", "done", "仍成立"); expect(s("b")).toMatchObject({ state: "done", attempt: 1 });
-  });
-  it("工具同时限制事项主人、用户空间和运行可写空间；read_item 带流程", async () => {
-    const { app, item } = await setup([stage("a", { by: "wait" })]);
-    createUser(app, { id: "member-a", name: "成员甲" }); createSpace(app, { id: "other", name: "项目 A" });
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
-    for (const denied of [{ ...ctx, userId: "member-a" }, { ...ctx, spaces: ["other"] }, { ...ctx, spaces: ["personal"], writable: [] }]) {
-      const r = await callTool(denied, "stage_report", { item: item.id, stage: "a", state: "blocked", note: "待权限" }); expect(r.isError).toBe(true);
-    }
-    expect((await callTool(ctx, "stage_report", { item: item.id, stage: "a", state: "blocked", note: "待权限", waiting_on: "owner" })).isError).toBe(false);
-    const read = await callTool(ctx, "read_item", { item_id: item.id }); expect(JSON.parse(read.text).flow.stages[0]).toMatchObject({ state: "blocked", waitingOn: "owner" });
-    expect((await callTool(ctx, "list_flows", { item: item.id })).isError).toBe(false);
-  });
-  it("阶段可访问材料挂的仓库及业务空间，不能访问本人无权读取的仓库", async () => {
-    const app = appFor();
-    const role = saveRole(app, { id: "delegator", name: "编码交办", scope: "global", permissions: ["code.delegate"] });
-    const userId = createUser(app, { id: "member-a", name: "小王", role: role.id }).id;
-    createSpace(app, { id: "business", name: "项目 A" });
-    for (const id of ["repo-b", "repo-private"]) {
-      const rootPath = join(app.home, id);
-      mkdirSync(rootPath);
-      ensureLibraryRepo(rootPath);
-      createSpace(app, { id, name: id, rootPath, ...(id === "repo-b" ? { parentId: "business" } : {}) });
-    }
-    addMember(app, "business", userId, "editor");
-    const item = upsertItem(app, undefined, { title: "核对退款", userId, spaceId: "personal-member-a" }, "user");
-    addLocalMaterials(app, item.id, [{ kind: "repo", ref: "repo-b", branch: "main" }, { kind: "repo", ref: "repo-private", branch: "main" }], "owner");
-    await startFlow(app, item.id, { stages: [{ id: "work", name: "修改", by: { run: {} }, fixed: false }] }, { actor: "owner", userId });
-    await ownerAction(app, item.id, "work", "confirm", "", userId);
-    const stageRun = getStage(app, item.id, "work").control.runId!;
-    vi.spyOn(runner, "runRole").mockImplementationOnce(async (_app, request) => {
-      expect(request.spaces).toEqual([item.spaceId, "repo-b", "business"]);
-      const ctx: ToolContext = { app, userId, actor: "agent", role: "assistant", runId: stageRun, spaceId: item.spaceId, spaces: request.spaces!, writable: request.spaces!, tools: null };
-      const delegate = (repo: string) => callTool(ctx, "delegate_code", { repo_spaces: [repo], space: "repo-b", item_id: item.id, task: "修复退款说明" });
-      const denied = await delegate("repo-private");
-      expect(denied.isError).toBe(true);
-      expect(denied.text).toContain("空间 repo-private");
-      const work = await delegate("repo-b");
-      expect(work.isError, work.text).not.toBe(true);
-      const code = one<{ id: string }>(app.db, "select id from runs where kind='code' and parent_id=?", stageRun)!;
-      expect(getRun(app, code.id).input.repos).toEqual(["repo-b"]);
-      expect((await callTool(ctx, "read_run", { run_id: code.id })).isError).not.toBe(true);
-      return { text: "已交办", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" } };
-    });
-    await __testHandlers.get("flow-stage")!({ app, run: getRun(app, stageRun), signal: new AbortController().signal, event: () => {}, output: () => {} });
-    expect(runner.runRole).toHaveBeenCalledOnce();
-  });
-  it("save_flow 是待确认草稿，非本人的回答不落盘，启用才保存", async () => {
-    const app = appFor(), raw = yaml([stage("a", { by: "owner" })]);
-    const a = proposeFlow(app, raw, { actor: "assistant", userId: "owner" });
-    expect(a.question).toContain("你来做"); expect(existsSync(join(app.libraryDir, "_flows", "demo.yaml"))).toBe(false);
-    await expect(answerAsk(app, a.id, { choice: 0, by: "another" })).rejects.toThrow("主人"); expect(listFlows(app)).toEqual([]);
-    const b = proposeFlow(app, raw, { actor: "assistant", userId: "owner" });
-    await answerAsk(app, b.id, { choice: 0, by: "owner" }); expect(readFlow(app, "demo").name).toBe("示例交付");
-  });
-  it("验证阶段：这一段的运行交的用例带着截图进流程视图，同一条只留最新的，没通过和没做的排前面", async () => {
-    const { app, item, s } = await setup([stage("verify", { name: "验证", done: "confirm" }), stage("after", { by: "owner" })]);
-    const runId = s("verify").control.runId!;
-    const inbox = artifactInbox(app, runId);
-    mkdirSync(inbox, { recursive: true });
-    // A 1×1 PNG stands in for a screenshot.
-    writeFileSync(join(inbox, "refund-step.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"));
-    const shots = (await collectInbox(app, runId, { source: "agent", by: "assistant" })).made;
-    expect(shots).toHaveLength(1);
-    recordTests(app, { runId, workId: null, spaceId: "personal", round: 1, by: "assistant", tests: [
-      { name: "整单退款到账", status: "failed", mode: "预发 · 测试账号", note: "金额对不上" },
-      { name: "部分退款不退运费", status: "passed", mode: "预发 · 测试账号", note: "下单、申请部分退款、看到运费没退", artifacts: shots },
-    ] });
-    await new Promise((r) => setTimeout(r, 5));
-    recordTests(app, { runId, workId: null, spaceId: "personal", round: 1, by: "assistant", tests: [{ name: "整单退款到账", status: "passed", mode: "预发 · 测试账号", note: "重做后金额一致" }, { name: "退款后再下单", status: "skipped", note: "没有可用的账号" }] });
-    const view = flowView(app, item.id).stages;
-    const tests = view.find((x) => x.id === "verify")!.tests;
-    expect(tests.map((t) => [t.name, t.status])).toEqual([["退款后再下单", "skipped"], ["整单退款到账", "passed"], ["部分退款不退运费", "passed"]]);
-    expect(tests.find((t) => t.name === "部分退款不退运费")!.artifacts).toEqual([expect.objectContaining({ kind: "image", name: "refund-step.png" })]);
-    expect(tests.find((t) => t.name === "整单退款到账")).toMatchObject({ note: "重做后金额一致", mode: "预发 · 测试账号", req: null, runId });
-    expect(view.find((x) => x.id === "after")!.tests).toEqual([]);
   });
 });

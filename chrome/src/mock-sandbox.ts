@@ -2,7 +2,7 @@ import {
   normalizeMockScriptResult,
   type MockScriptInput,
   type MockScriptOutput
-} from "./shared/mock-script";
+} from "./shared/mock/mock-script";
 
 interface RunMockScriptMessage {
   type: "omem-mock:run-script";

@@ -7,8 +7,8 @@ import { modules, setModulesForTests, syncModules } from "../../src/kernel/modul
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { App } from "../../src/core/app.ts";
 import { loadConfig } from "../../src/core/config.ts";
-import { postgresDriver } from "../../src/core/sql-driver/open.ts";
-import { baselineModuleVersions, initSchema, migrateSchema, readSchemaState, schemaDir } from "../../src/core/sql-driver/schema.ts";
+import { postgresDriver } from "../../src/kernel/db/sql-driver/open.ts";
+import { baselineModuleVersions, initSchema, migrateSchema, readSchemaState, schemaDir } from "../../src/kernel/db/sql-driver/schema.ts";
 import { generateMigration } from "../../scripts/sql-pg-migration.ts";
 import { generateBaseline, inspectSchema } from "../../scripts/sql-pg-schema.ts";
 import { postgresSkipReason, startPostgres, type TestPostgres } from "../postgres-instance.ts";

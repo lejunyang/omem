@@ -1,5 +1,5 @@
 /**
- * The source check at `finish_task` (docs/v2/ui-design.md §8.1 “交任务时”): when a coding task changed
+ * The source check at `finish_task` (docs/v2/loops/ui-design.md §8.1 “交任务时”): when a coding task changed
  * interface files (style sheets, components: `fileKind`) in a repository whose space has a design spec,
  * the host checks the lines the task changed before the task counts as done.
  *
@@ -20,8 +20,8 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { config } from "./module/data.ts";
 import { git } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
-import { getRun } from "../../agents/runs.ts";
-import type { WorktreeRef } from "../../agents/worktree-index.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
+import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import { fileKind } from "./check/scan.ts";
 import { all } from "../../core/db.ts";
 import { carryStatus, checkFindings, checkText, getCheck, recordCheck, type CheckOutcome } from "./checks.ts";
@@ -87,7 +87,7 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   // Spaces without a spec cost nothing: no Git, no files read.
   const withSpec = opts.worktrees.filter((w) => hasSpaceSpec(app, w.space));
   if (!withSpec.length) return NOTHING;
-  const { workDirOf } = await import("../../agents/workspaces.ts");
+  const { workDirOf } = await import("../coding/branch/workspaces.ts");
   const roots: (LintRoot & { files: string[] })[] = [];
   for (const wt of withSpec) {
     const dir = workDirOf(wt);

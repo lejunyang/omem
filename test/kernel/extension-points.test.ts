@@ -19,26 +19,26 @@ const h = {
   after: vi.fn(async (): Promise<{ status: string; retry: string } | { status: string; stop: string } | null> => null),
 };
 
-import { workspaceIdle } from "../../src/agents/code-branch.ts";
-import { queueCodeWork } from "../../src/agents/code-delegate.ts";
-import { reviewMetrics } from "../../src/agents/code.ts";
-import "../../src/agents/jobs.ts";
-import { REVIEW_FIELDS, REVIEW_FIELD_HELP, matchesReview, reviewCondition, type ReviewMetrics } from "../../src/agents/review.ts";
-import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../../src/agents/runs.ts";
-import { releaseAll } from "../../src/agents/sessions.ts";
+import { workspaceIdle } from "../../src/loops/coding/branch/code-branch.ts";
+import { queueCodeWork } from "../../src/loops/coding/code-delegate.ts";
+import { reviewMetrics } from "../../src/loops/coding/code.ts";
+import "../../src/kernel/agent/jobs.ts";
+import { REVIEW_FIELDS, REVIEW_FIELD_HELP, matchesReview, reviewCondition, type ReviewMetrics } from "../../src/loops/coding/review/review.ts";
+import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../../src/agents/tools.ts";
-import { setupLarkBot } from "../../src/channels/lark-bot.ts";
-import { setLarkBotClient } from "../../src/channels/lark-send.ts";
+import { setupLarkBot } from "../../src/adapters/channels/lark/bot/lark-bot.ts";
+import { setLarkBotClient } from "../../src/adapters/channels/lark/messages/lark-send.ts";
 import type { App } from "../../src/core/app.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { run } from "../../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../../src/core/spaces.ts";
-import { ASSIGNED_SWEEP_RULE } from "../../src/items/assigned-sweep.ts";
+import { ASSIGNED_SWEEP_RULE } from "../../src/context/items/members/assigned-sweep.ts";
 import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
-import { pluginContext, type PluginEnv } from "../../src/plugins/blocks.ts";
-import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/plugins/registry.ts";
-import { startServer } from "../../src/server/http.ts";
+import { pluginContext, type PluginEnv } from "../../src/kernel/modules/plugins/catalog/blocks.ts";
+import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/kernel/modules/plugins/registry.ts";
+import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 
 // The stand-in for the repository's modules. The list is loaded before a test file runs (opening a

@@ -7,9 +7,9 @@ export default defineConfig({
   ...base,
   resolve: {
     alias: [{
-      find: /^\.\.\/src\/(.+)\.ts$/,
+      find: /^(?:\.\.\/)+src\/(.+)\.ts$/,
       replacement: fileURLToPath(new URL("./dist/src/$1.js", import.meta.url)),
     }],
   },
-  test: { ...base.test, include: ["test/egress-sandbox.test.ts"] },
+  test: { ...base.test, include: ["test/kernel/agent/sandbox/egress-sandbox.test.ts"] },
 });

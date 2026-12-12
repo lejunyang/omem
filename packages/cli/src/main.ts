@@ -1,16 +1,16 @@
 /**
- * @omem-ai/cli: the light client for a remote omem (docs/v2/remote-clients.md). `omem tool` and
+ * @omem-ai/cli: the light client for a remote omem (docs/v2/app/remote-clients.md). `omem tool` and
  * `omem mcp` against `--url` / `--remote` / `OMEM_URL`, plus `omem login`, `omem open` and
  * `omem remote`. Same commands and the same `~/.omem/client.json` as the full app (@omem-ai/app);
  * no local library, no server, no agents. Bundled into one file with no dependencies (vite.config.ts).
  *
- * Only the remote modules of the app are imported here (test/omem-cli.test.ts checks that).
+ * Only the remote modules of the app are imported here (test/app/omem-cli.test.ts checks that).
  */
 import { Command } from "commander";
-import { createMcpServer } from "../../../src/agents/mcp-server.ts";
+import { createMcpServer } from "../../../src/kernel/tools/mcp-server.ts";
 import { toolArgs } from "../../../src/agents/tool-cli.ts";
-import { clientName, remoteToolBackend, resolveRemote, type RemoteTarget } from "../../../src/remote-client.ts";
-import { addRemoteCommands, clientInfo, today } from "../../../src/remote-commands.ts";
+import { clientName, remoteToolBackend, resolveRemote, type RemoteTarget } from "../../../src/app/cli/remote-client.ts";
+import { addRemoteCommands, clientInfo, today } from "../../../src/app/cli/remote-commands.ts";
 
 declare const __OMEM_CLI_VERSION__: string | undefined;
 const version = typeof __OMEM_CLI_VERSION__ === "string" ? __OMEM_CLI_VERSION__ : "dev";

@@ -4,10 +4,10 @@ import { del, put } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { specFileName, specFileOrder, type SpecFault } from "../lib/uidesign";
 import { toast } from "../../../store";
-import Icon from "../../../components/Icon.vue";
+import Icon from "../../../ui/Icon.vue";
 
 /**
- * A spec's own files, one editing area each (docs/v2/ui-design.md §4.1). Saving sends the file; the
+ * A spec's own files, one editing area each (docs/v2/loops/ui-design.md §4.1). Saving sends the file; the
  * server reads this spec and every spec extending it with the new content first, and a file that would
  * not read is refused with the file and field — said under that file. Whoever may not edit reads them.
  */

@@ -1,21 +1,21 @@
-import { quietReason } from "../../../agents/quiet.ts";
+import { quietReason } from "../quiet.ts";
 import { until } from "./pair-wait.ts";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile, PairDoubleSettings } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
-import { recordSearchCites } from "../../../search/search-log.ts";
-import { searchRun } from "../../../search/trace.ts";
-import { runRole, type Actor } from "../../../agents/runner.ts";
-import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type RunContext } from "../../../agents/runs.ts";
-import { releaseRun } from "../../../agents/capacity.ts";
-import { threadTurn } from "../../../agents/sessions.ts";
+import { recordSearchCites } from "../../../context/search/search-log.ts";
+import { searchRun } from "../../../context/search/trace.ts";
+import { runRole, type Actor } from "../../../kernel/agent/run/runner.ts";
+import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { releaseRun } from "../../../kernel/agent/backends/capacity.ts";
+import { threadTurn } from "../../../kernel/agent/session/sessions.ts";
 import { observePairRevision, deliverLateNotes, type PairRecord } from "./pair-notes.ts";
 import { doubleAI } from "./pair-double-ai.ts";
 import { bindPairMerge, doubleSummary, type DoubleReason } from "./pair-doubles.ts";
-import { independence } from "../../../agents/families.ts";
+import { independence } from "../../../kernel/agent/backends/families.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
-import type { ThreadMessage } from "../../../agents/threads.ts";
+import type { ThreadMessage } from "../../../kernel/agent/session/threads.ts";
 
 // A reader cannot see the live run, conversation or Pair progress (including the other answer).
 export const SECOND_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "read_skill", "list_skills", "list_spaces", "scan", "find_symbol", "list_items", "read_item"] as const;

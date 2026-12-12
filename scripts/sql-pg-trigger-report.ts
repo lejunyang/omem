@@ -24,19 +24,19 @@ function decision(r: DiffResult) {
   };
   if (/\bprofile_proposals\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '已知自增水位与投影变化', cause: '同标题提案的 ON CONFLICT UPDATE 消耗 PG 候选行号，SQLite 不消耗；三条提案的 rowid 为 1/2/3 与 1/3/4。旧投影按业务不消费 rowid 单列，新投影同时含独立生成的同步列，先按完整原始投影报不同；同步列契约通过后只剩 rowid',
-    action: '业务按提案 id 定位，列表按 created_at 排序，保留既有不消费 rowid 的判定依据；本轮仍列完整投影差异和序列下界，提案正文及状态严格比较。依据 src/agents/proposals.ts:48、src/agents/profiles.ts:31',
+    action: '业务按提案 id 定位，列表按 created_at 排序，保留既有不消费 rowid 的判定依据；本轮仍列完整投影差异和序列下界，提案正文及状态严格比较。依据 src/kernel/proposals/proposals.ts:48、src/context/profiles/profiles.ts:31',
   };
   if (/\blark_messages\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '消息游标行号对应', cause: 'message_id 冲突更新消耗 PG 候选 rowid，后续消息分配值与 SQLite 不同；旧投影已有 rowid 差异，新投影增加同步列。同步键按 message_id 配对，隐藏 rowid 的不同仍严格报告',
-    action: '保留 rowid 下界与单调分配；正式迁入保留原 rowid、对齐序列，跨库差分按 message_id 换算游标。doc-links 的增量扫描及 situations 的起始水位需带游标夹具复验，不能按未消费行号忽略。依据 src/channels/lark-messages.ts:256、src/sources/doc-links.ts:34、src/situations/watch.ts:107',
+    action: '保留 rowid 下界与单调分配；正式迁入保留原 rowid、对齐序列，跨库差分按 message_id 换算游标。doc-links 的增量扫描及 situations 的起始水位需带游标夹具复验，不能按未消费行号忽略。依据 src/adapters/channels/lark/messages/lark-messages.ts:256、src/context/sources/links/doc-links.ts:34、src/loops/situations/watch.ts:107',
   };
   if (/\bsource_locations\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '已知定位表水位与投影变化', cause: 'INSERT OR IGNORE 的冲突候选消耗 PG 序列；SQLite 的后续 rowid 可更小。旧投影按业务不消费自身 rowid 单列，新完整投影同时增加同步列；按 origin_space/uri 配对后只剩 rowid',
-    action: '定位与同步继续按 origin_space/uri、source_id，保留完整原始投影差异及序列契约；正式差分以自然键建立记录对应。依据 src/sources/archive.ts:189、src/core/pull-data.ts:77',
+    action: '定位与同步继续按 origin_space/uri、source_id，保留完整原始投影差异及序列契约；正式差分以自然键建立记录对应。依据 src/context/sources/intake/archive.ts:189、src/kernel/peers/pull-data.ts:77',
   };
   if (/\bsource_routes\b/i.test(r.sql) && r.changedColumns?.includes('rowid')) return {
     kind: '已知路由表水位与投影变化', cause: '同 source_id 的冲突忽略或更新消耗 PG 候选 rowid；旧投影按不消费自身 rowid 单列，新完整投影增加同步列。同步键按 source_id 配对，路由普通列相同',
-    action: '路由及同步按 source_id 定位；保留完整原始投影差异和序列下界，模式、原因与决策字段保持严格比较。依据 src/sources/store.ts:188、src/sources/archive.ts:187、src/core/pull-data.ts:76',
+    action: '路由及同步按 source_id 定位；保留完整原始投影差异和序列下界，模式、原因与决策字段保持严格比较。依据 src/context/sources/store.ts:188、src/context/sources/intake/archive.ts:187、src/kernel/peers/pull-data.ts:76',
   };
   return diffDecision(r);
 }

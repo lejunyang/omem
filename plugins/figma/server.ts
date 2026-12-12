@@ -1,4 +1,4 @@
-import type { PluginApi, PluginConnection } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 import { fileChanges, readFile, readPage } from "./pages.ts";
 import { registerReadTools } from "./read-tools.ts";
 import { registerWriteTools, WRITE_FEATURES } from "./write-tools.ts";
@@ -10,7 +10,7 @@ export { componentCatalog } from "./components.ts";
 export { commentsText, readPage, renderPage, richText } from "./pages.ts";
 
 /**
- * Figma (docs/v2/connectors.md): a design file kept page by page (pages.ts): each page its frames
+ * Figma (docs/v2/adapters/connectors.md): a design file kept page by page (pages.ts): each page its frames
  * with their text in reading order, links and components, then the comments pinned on it. A watched
  * file yields its pages when it changed; a project or a team yields the files in it that changed.
  */

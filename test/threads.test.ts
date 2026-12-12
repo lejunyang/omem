@@ -2,18 +2,18 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { deliverToThread, receive, registerThreadSender } from "../src/agents/inbox.ts";
-import { getRun, runEvents, waitForRun } from "../src/agents/runs.ts";
-import { releaseAll, releaseThreadSession } from "../src/agents/sessions.ts";
-import { saveAgentSpec, saveSkill, skillIndex } from "../src/agents/specs.ts";
-import { getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/agents/threads.ts";
+import { deliverToThread, receive, registerThreadSender } from "../src/kernel/agent/session/inbox.ts";
+import { getRun, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { releaseAll, releaseThreadSession } from "../src/kernel/agent/session/sessions.ts";
+import { saveAgentSpec, saveSkill, skillIndex } from "../src/kernel/agent/prompt/specs.ts";
+import { getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { createUser } from "../src/core/users.ts";
-import { openLarkTopic, setLarkClient } from "../src/channels/lark-send.ts";
+import { openLarkTopic, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
-import { answerAsk, createAsk } from "../src/agents/asks.ts";
-import { answerFromChannel } from "../src/channels/common.ts";
+import { answerAsk, createAsk } from "../src/kernel/asks/asks.ts";
+import { answerFromChannel } from "../src/kernel/channels/common.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
+import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 import { boot } from "../src/main.ts";
 import { fakeEmbedder, readyHome } from "./helpers.ts";
 
@@ -170,7 +170,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   }, 60000);
 
   it("a wake-up it set gives the same agent session a turn, posted to the chat", async () => {
-    const { fireWake } = await import("../src/agents/wakes.ts");
+    const { fireWake } = await import("../src/loops/supervise/wakes.ts");
     const sent: string[] = [];
     registerThreadSender("wake-test", async (_t, md) => void sent.push(md));
     const a = await receive(app, { channel: "wake-test", chatId: "room-w", text: "盯一下 CI" });

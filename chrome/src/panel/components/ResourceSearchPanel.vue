@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { shouldHandleEnterKey } from "../../shared/keyboard";
-import { buildResourceTree, type ResourceTreeFileRef, type ResourceTreeNode } from "../../shared/resource-tree";
-import UiBadge from "../../shared/ui/UiBadge.vue";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiCountDot from "../../shared/ui/UiCountDot.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
-import UiSelect from "../../shared/ui/UiSelect.vue";
+import { buildResourceTree, type ResourceTreeFileRef, type ResourceTreeNode } from "../../shared/resources/resource-tree";
+import UiBadge from "../../shared/ui/feedback/UiBadge.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiCountDot from "../../shared/ui/feedback/UiCountDot.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
+import UiSelect from "../../shared/ui/controls/UiSelect.vue";
 import type { ResourceSearchContext } from "../use-resource-search-context";
 
 // 「资源搜索」页：这次只把原生的下拉和勾选框换成 shared/ui 的组件，布局沿用（设计说明第 9 节第 2 步）。

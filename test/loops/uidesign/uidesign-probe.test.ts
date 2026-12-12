@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { openAlerts } from "../../../src/core/health.ts";
+import { openAlerts } from "../../../src/kernel/base/diagnostics/health.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { setToolResolverForTests } from "../../../src/core/tools.ts";
 import { OWNER } from "../../../src/core/users.ts";

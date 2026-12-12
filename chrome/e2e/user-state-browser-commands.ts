@@ -5,18 +5,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type Frame, type Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
-import type { UserStateMessage, UserStateMessageResponse } from "../src/shared/user-state-messages.ts";
+import type { UserStateMessage, UserStateMessageResponse } from "../src/shared/user-state/user-state-messages.ts";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY as activeKey,
   USER_STATE_PROFILE_STORAGE_KEY as profilesKey,
   createUserStateProfile,
   originsFromMatchPatterns,
   type UserStateProfile
-} from "../src/shared/user-state-profiles.ts";
+} from "../src/shared/user-state/user-state-profiles.ts";
 import { loginHost, startLoginSite } from "./fixtures/user-state-login.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 import { waitCondition as until } from "./wait-condition.ts";
-import type { LoginStateResult, LoginSwitchResult } from "../src/shared/user-state-settings.ts";
+import type { LoginStateResult, LoginSwitchResult } from "../src/shared/user-state/user-state-settings.ts";
 import { installDevtoolsStub, openExtensionPanel, showPanelPage } from "./panel-page.ts";
 
 type Scenario = "switch" | "tabs" | "restart" | "assistant" | "panel";
@@ -345,7 +345,7 @@ async function verifyAssistant(context: BrowserContext, origin: string) {
 }
 
 /**
- * DevTools 登录态页的两样设定（docs/v2/browser-extension.md 第九节的界面部分）：在页面上勾“只存这几项”、加一个键名标签、
+ * DevTools 登录态页的两样设定（docs/v2/adapters/browser-extension.md 第九节的界面部分）：在页面上勾“只存这几项”、加一个键名标签、
  * 填身份探针并“试一下”；存下 A、换成 B 登录、在页面上切回 A，出“已切到”的提示并能刷新当前页，列表上显示现在是谁。
  * 面板以普通扩展页打开（panel-page.ts 的替身），被检查的就是登录站的那个真实标签页。
  */

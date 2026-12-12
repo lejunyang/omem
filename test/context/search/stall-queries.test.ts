@@ -1,0 +1,249 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { testApp } from "../../helpers.ts";
+import { all, one, run } from "../../../src/core/db.ts";
+import { createSpace, deleteSpace, getSpace, spaceContent } from "../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { remember } from "../../../src/context/memory/store.ts";
+import { closeReadProcess, readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
+import { resolveDesignSources } from "../../../src/loops/designs/assess.ts";
+import { setDocPublicityForTests, syncDocPublic, syncMemberDocAccess } from "../../../src/adapters/channels/lark/auth/lark-readers-sync.ts";
+import { storeConnection } from "../../../src/kernel/identity/vault.ts";
+import { setAuthFetchForTests } from "../../../src/kernel/identity/connections/providers.ts";
+import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+
+const apps: ReturnType<typeof testApp>[] = [];
+function setup() {
+  const app = testApp();
+  apps.push(app);
+  const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
+  return { app, ctx };
+}
+afterEach(() => {
+  vi.restoreAllMocks();
+  setDocPublicityForTests(null);
+  setAuthFetchForTests(null);
+  for (const app of apps.splice(0)) { closeReadProcess(app); app.db.close(); }
+});
+
+it("scans committed source text in the read process and keeps line, context and memory results", async () => {
+  const { app, ctx } = setup();
+  const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "scan.md", title: "示例", text: "开头\nRefund one\n补充\nREFUND two", meta: { date: "2026-12-01" } });
+  const memory = remember(app, { spaceId: "personal", kind: "fact", content: "退款审核后才能退回款项。" });
+  const reader = readProcess(app), request = vi.spyOn(reader, "request");
+  const result = await callTool(ctx, "scan", { terms: ["refund", "退款"], source_kind: "note", since: "2026-11-01", until: "2026-12-05", context: 1, limit: 1 });
+  expect(result.isError).toBe(false);
+  expect(result.text).toContain("1 个材料共 2 行命中，显示前 1 行");
+  expect(result.text).toContain(source.id);
+  expect(result.text).toContain("L2: 开头 ⏎ Refund one ⏎ 补充");
+  expect(result.text).toContain(memory.id);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "scan-lines", stage: "scan", params: ["personal", "note", "2026-11-01", "2026-12-05", "refund", "退款"] }), 60_000);
+  expect(reader.pid).not.toBeNull();
+});
+
+it("returns only matching lines and their context from the read process, not whole texts", async () => {
+  const { app, ctx } = setup();
+  const filler = Array.from({ length: 5000 }, (_, i) => `普通消息 ${i}`);
+  filler[2500] = "这里提到退款";
+  const big = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo", title: "示例群", text: filler.join("\n") });
+  const reader = readProcess(app), request = vi.spyOn(reader, "request");
+  const result = await callTool(ctx, "scan", { terms: ["退款"], context: 1 });
+  expect(result.text).toContain(big.id);
+  expect(result.text).toContain("L2501: 普通消息 2499 ⏎ 这里提到退款 ⏎ 普通消息 2501");
+  const rows = await request.mock.results[0].value as { text?: string; matched?: number[]; snippets?: Record<number, string> }[];
+  expect(rows).toHaveLength(1);
+  expect(rows[0].text).toBeUndefined();
+  expect(rows[0].matched).toEqual([2500]);
+  expect(Object.keys(rows[0].snippets!).map(Number)).toEqual([2499, 2500, 2501]);
+});
+
+it("keeps the whole text of chats a replay cuts by time, so hidden lines stay hidden", async () => {
+  const { app, ctx } = setup();
+  const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_replay", title: "回放群", text: "退款第一条\n退款第二条" });
+  run(app.db, "update sources set captured_at = ? where id = ?", "2026-01-01T00:00:00.000Z", chat.id);
+  const reader = readProcess(app), request = vi.spyOn(reader, "request");
+  await callTool({ ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", cache: new Map() } }, "scan", { terms: ["退款"] });
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "scan-lines", textKinds: ["chat", "conversation"] }), 60_000);
+  const rows = await request.mock.results[0].value as { text?: string }[];
+  expect(rows[0].text).toBe("退款第一条\n退款第二条");
+});
+
+it("reports scan timeouts as an incomplete scan with advice instead of empty results", async () => {
+  const { app, ctx } = setup();
+  vi.spyOn(readProcess(app), "request").mockRejectedValueOnce(new SearchTimeout());
+  const result = await callTool(ctx, "scan", { terms: ["退款"] });
+  expect(result.text).toContain("超时");
+  expect(result.text).toContain("空间或时间范围");
+  expect(result.text).toContain("更具体的关键词");
+  expect(result.text).not.toContain("0 个材料");
+});
+
+it("keeps replay capture times and source levels after the asynchronous scan", async () => {
+  const { app, ctx } = setup();
+  const old = upsertSource(app, { spaceId: "personal", kind: "note", uri: "old.md", title: "旧材料", text: "退款旧规则" });
+  upsertSource(app, { spaceId: "personal", kind: "note", uri: "late.md", title: "后来材料", text: "退款新规则" });
+  run(app.db, "update sources set captured_at = ?, attention = 'focus' where id = ?", "2026-01-01T00:00:00.000Z", old.id);
+  const result = await callTool({ ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", sourceLevels: ["focus"], cache: new Map() } }, "scan", { terms: ["退款"] });
+  expect(result.text).toContain("退款旧规则");
+  expect(result.text).not.toContain("退款新规则");
+});
+
+it("keeps member readable-source filtering after scan results return from the child", async () => {
+  const { app, ctx } = setup();
+  createUser(app, { id: "member", name: "小林" });
+  const sid = createSpace(app, { id: "shared", name: "共享空间" }).id;
+  addMember(app, sid, "member", "reader");
+  const visible = upsertSource(app, { spaceId: sid, kind: "note", uri: "visible.md", title: "可读", text: "退款公开规则" });
+  const hidden = upsertSource(app, { spaceId: sid, kind: "note", uri: "hidden.md", title: "受限", text: "退款受限规则" });
+  run(app.db, "update sources set visibility = 'restricted' where id = ?", hidden.id);
+  const result = await callTool({ ...ctx, userId: "member", spaceId: sid, spaces: [sid] }, "scan", { terms: ["退款"] });
+  expect(result.text).toContain(visible.id);
+  expect(result.text).not.toContain(hidden.id);
+  expect(result.text).not.toContain("退款受限规则");
+});
+
+it("resolves exact URIs through the index without a suffix request, including competing suffixes", async () => {
+  const { app, ctx } = setup();
+  const exact = upsertSource(app, { spaceId: "personal", kind: "note", uri: "plan.md", title: "计划", text: "精确材料" });
+  upsertSource(app, { spaceId: "personal", kind: "note", uri: "other/plan.md", title: "另一份", text: "后缀材料" });
+  const request = vi.spyOn(readProcess(app), "request");
+  expect((await callTool(ctx, "read_source", { source: "plan.md" })).text).toContain(exact.id);
+  expect(request).not.toHaveBeenCalled();
+  const sql = "select id, space_id, uri from sources where uri = ? and deleted_at is null order by length(uri) limit 5";
+  const sqlite = sqlitePlan(app.db, sql, "plan.md");
+  if (sqlite) expect(sqlite.join("\n")).toMatch(/USING INDEX sources_uri/);
+  else expect(usesIndex(postgresPlan(app.db, sql, ["plan.md"], ["sources_uri"])!, "sources_uri")).toBe(true);
+});
+
+it("resolves suffixes in the child and keeps multiple-candidate, missing and scope behavior", async () => {
+  const { app, ctx } = setup();
+  const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "docs/plan.md", title: "计划", text: "后缀正文" });
+  const request = vi.spyOn(readProcess(app), "request");
+  expect((await callTool(ctx, "read_source", { source: "plan.md" })).text).toContain(source.id);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "sql", stage: "resolve-source", params: ["%plan.md"] }), 60_000);
+  const second = upsertSource(app, { spaceId: "personal", kind: "note", uri: "other/plan.md", title: "另一份", text: "另一份正文" });
+  const ambiguous = await callTool(ctx, "read_source", { source: "plan.md" });
+  expect(ambiguous.isError).toBe(true);
+  expect(ambiguous.text).toContain("对应多个材料");
+  expect(ambiguous.text).toContain(second.id);
+  expect((await callTool(ctx, "read_source", { source: "missing.md" })).text).toContain("找不到材料 missing.md");
+  createSpace(app, { id: "other", name: "别的空间" });
+  const outside = upsertSource(app, { spaceId: "other", kind: "note", uri: "outside/scope.md", title: "范围", text: "不可读正文" });
+  const scoped = await callTool({ ...ctx, spaces: ["personal"] }, "read_source", { source: "scope.md" });
+  expect(scoped.isError).toBe(true);
+  expect(scoped.text).not.toContain(outside.id);
+});
+
+it("resolves design URL aliases in the child and preserves ambiguity with exact URIs", async () => {
+  const { app } = setup();
+  const url = "https://example.com/design";
+  const alias = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "design.md", title: "方案", text: "方案正文", meta: { url } });
+  const who = { userId: "owner", spaces: ["personal"] };
+  const request = vi.spyOn(readProcess(app), "request");
+  expect(await resolveDesignSources(app, [url], who)).toEqual([`src:${alias.id}`]);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "sql", stage: "resolve-design-source", params: [url, url] }), 60_000);
+  upsertSource(app, { spaceId: "personal", kind: "doc", uri: url, title: "同名方案", text: "另一份方案" });
+  await expect(resolveDesignSources(app, [url], who)).rejects.toThrow(/对应多个材料/);
+  request.mockClear();
+  expect(await resolveDesignSources(app, [`src:${alias.id}`], who)).toEqual([`src:${alias.id}`]);
+  expect(request).not.toHaveBeenCalled();
+  const unicodeUrl = "https://example.com/unicode-design";
+  const candidates = ["a", "bb", "ccc", "dddd", "eeeee", "😀😀😀"].map(uri => upsertSource(app, { spaceId: "personal", kind: "doc", uri, title: "方案", text: "方案正文", meta: { url: unicodeUrl } }));
+  try {
+    await resolveDesignSources(app, [unicodeUrl], who);
+    throw new Error("Expected ambiguous sources");
+  } catch (e) {
+    expect((e as Error).message).toContain(candidates[5].id);
+    expect((e as Error).message).not.toContain(candidates[4].id);
+  }
+});
+
+it("counts space content in the child exactly like plain counts, with both chunk populations indexed", async () => {
+  const { app } = setup();
+  createSpace(app, { id: "counts", name: "计数空间" });
+  const first = upsertSource(app, { spaceId: "counts", kind: "note", uri: "first.md", title: "第一份", text: "第一份材料" });
+  upsertSource(app, { spaceId: "counts", kind: "note", uri: "second.md", title: "第二份", text: "第二份材料" });
+  run(app.db, "update chunks set embedding = ? where source_id = ?", new Uint8Array(new Float32Array([1, 0]).buffer), first.id);
+  const request = vi.spyOn(readProcess(app), "request");
+  const content = await spaceContent(app, "counts");
+  const bookkeeping = new Set(["space_members", "change_log", "metrics", "vector_log", "page_reads", "git_commit_cursors", "pulled_repositories"]);
+  const expected = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'").map(r => r.name)
+    .filter(t => !bookkeeping.has(t) && all<{ name: string }>(app.db, `pragma table_info("${t}")`).some(c => c.name === "space_id"))
+    .map(table => ({ table, count: Number(one<{ n: number }>(app.db, `select count(*) n from "${table}" where space_id = ?`, "counts")!.n) }))
+    .filter(r => r.count > 0);
+  expect(content.map(({ table, count }) => ({ table, count }))).toEqual(expected);
+  expect(content.find(c => c.table === "sources")).toMatchObject({ label: "材料", count: 2 });
+  expect(content.find(c => c.table === "chunks")?.count).toBe(Number(one<{ n: number }>(app.db, "select count(*) n from chunks where space_id = ?", "counts")!.n));
+  for (const row of content) expect(row.count).toBe(Number(one<{ n: number }>(app.db, `select count(*) n from "${row.table}" where space_id = ?`, "counts")!.n));
+  expect(content.some(c => c.table === "space_members" || c.table === "vector_log")).toBe(false);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ stage: "space-content", sql: expect.stringContaining("embedding is not null") }), 60_000);
+  for (const [condition, index] of [["is not null", "chunks_vector_space"], ["is null", "chunks_unembedded"]]) {
+    const sql = `select count(*) from chunks where space_id = ? and embedding ${condition}`;
+    const sqlite = sqlitePlan(app.db, sql, "counts");
+    if (sqlite) expect(sqlite.join("\n")).toContain(index);
+    else expect(usesIndex(postgresPlan(app.db, sql, ["counts"], [index])!, index)).toBe(true);
+  }
+  expect(await spaceContent(app, "absent")).toEqual([]);
+});
+
+it("deletes empty spaces without counting, and counts in the child only when refusing content", async () => {
+  const { app } = setup();
+  createSpace(app, { id: "empty", name: "空空间" });
+  const request = vi.spyOn(readProcess(app), "request");
+  expect(await deleteSpace(app, "empty")).toEqual({ deleted: "empty" });
+  expect(request).not.toHaveBeenCalled();
+  createSpace(app, { id: "full", name: "有内容" });
+  upsertSource(app, { spaceId: "full", kind: "note", uri: "note.md", title: "笔记", text: "一份笔记" });
+  await expect(deleteSpace(app, "full")).rejects.toThrow(/材料 1/);
+  expect(getSpace(app, "full").id).toBe("full");
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ stage: "space-content" }), 60_000);
+  await expect(deleteSpace(app, "personal")).rejects.toThrow(/个人空间不能删除/);
+  createSpace(app, { id: "chunks-only", name: "只有切块" });
+  run(app.db, "update chunks set space_id = ? where space_id = ?", "chunks-only", "full");
+  await expect(deleteSpace(app, "chunks-only")).rejects.toThrow(/材料切块 1/);
+});
+
+it("syncs live document tokens through the read process and uses the document expression index", async () => {
+  const { app } = setup();
+  for (const [uri, token] of [["first", "token-a"], ["copy", "token-a"], ["second", "token-b"]])
+    upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://tenant.larkoffice.com/docx/${uri}`, title: uri, text: "文档内容", meta: { documentId: token } });
+  const removed = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "removed", title: "删除的", text: "已删", meta: { documentId: "removed-token" } });
+  run(app.db, "update sources set deleted_at = ? where id = ?", "2026-12-01", removed.id);
+  upsertSource(app, { spaceId: "personal", kind: "note", uri: "not-doc", title: "笔记", text: "笔记", meta: { documentId: "note-token" } });
+  const publicity = vi.fn(async () => "tenant_readable");
+  setDocPublicityForTests(publicity);
+  const request = vi.spyOn(readProcess(app), "request");
+  expect(await syncDocPublic(app)).toBe(2);
+  expect(publicity.mock.calls).toHaveLength(2);
+  expect(all<{ token: string }>(app.db, "select token from lark_doc_public order by token").map(r => r.token)).toEqual(["token-a", "token-b"]);
+  const job = request.mock.calls[0][0];
+  expect(job).toMatchObject({ op: "sql", stage: "lark-doc-public" });
+  if (job.op !== "sql") throw new Error("Expected a SQL read");
+  const sqlite = sqlitePlan(app.db, job.sql, ...job.params);
+  if (sqlite) expect(sqlite.join("\n")).toContain("sources_doc_token");
+  const lookup = "select id from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.documentId') = ?";
+  const lookupPlan = sqlitePlan(app.db, lookup, "token-a");
+  if (lookupPlan) expect(lookupPlan.join("\n")).toMatch(/SEARCH sources USING INDEX sources_doc_token/);
+  else expect(usesIndex(postgresPlan(app.db, lookup, ["token-a"], ["sources_doc_token"])!, "sources_doc_token")).toBe(true);
+  expect(await syncDocPublic(app)).toBe(0);
+});
+
+it("selects member document checks in the child while keeping permissions and freshness filters", async () => {
+  const { app } = setup();
+  createUser(app, { id: "member", name: "小林" });
+  storeConnection(app, { userId: "member", provider: "lark", accountId: "account", accountName: "示例账号", scopes: [], accessToken: "test-token", expiresIn: 7200 });
+  const doc = (token: string) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://tenant.larkoffice.com/docx/${token}`, title: token, text: "文档内容", meta: { documentId: token } });
+  const due = doc("due"), fresh = doc("fresh"), open = doc("open"), hidden = doc("hidden");
+  run(app.db, "insert into source_access(source_id, user_id, allowed, checked_at) values(?, ?, 1, ?)", fresh.id, "member", new Date().toISOString());
+  run(app.db, "insert into lark_doc_public(token, obj_type, open, checked_at, ok) values(?, 'docx', 1, ?, 1)", "open", new Date().toISOString());
+  run(app.db, "update sources set visibility = 'restricted' where id = ?", hidden.id);
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ code: 0, data: { auth_result: true } })));
+  setAuthFetchForTests(fetch as typeof globalThis.fetch);
+  const request = vi.spyOn(readProcess(app), "request");
+  expect(await syncMemberDocAccess(app)).toBe(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(one(app.db, "select allowed from source_access where source_id = ? and user_id = ?", due.id, "member")).toEqual({ allowed: 1 });
+  expect(one(app.db, "select 1 from source_access where source_id = ?", open.id)).toBeUndefined();
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "sql", stage: "lark-member-doc-access" }), 60_000);
+});

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick } from "vue";
 import { rovingTarget } from "../shared/ui/keys";
-import type { IconName } from "../shared/ui/icons";
-import UiCountDot from "../shared/ui/UiCountDot.vue";
-import UiDot from "../shared/ui/UiDot.vue";
-import UiIcon from "../shared/ui/UiIcon.vue";
+import type { IconName } from "../shared/ui/icons/icons";
+import UiCountDot from "../shared/ui/feedback/UiCountDot.vue";
+import UiDot from "../shared/ui/feedback/UiDot.vue";
+import UiIcon from "../shared/ui/icons/UiIcon.vue";
 import type { PageStatus } from "./pages";
 
 /**

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiNotice from "../../shared/ui/UiNotice.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiNotice from "../../shared/ui/feedback/UiNotice.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 import DebuggerWarning from "./DebuggerWarning.vue";
 import FilterBuilderDialog from "./FilterBuilderDialog.vue";

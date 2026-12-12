@@ -1,8 +1,8 @@
-// The extension points of a delegated coding run (src/agents/code.ts, code-branch.ts, review.ts):
+// The extension points of a delegated coding run (src/loops/coding/code.ts, code-branch.ts, review.ts):
 // where a module holds a coding turn to its own limits, adds a fact review checks can be chosen by, or
 // keeps a leased workspace from being taken back.
 import type { App } from "../../core/app.ts";
-import type { WorktreeRef } from "../../agents/worktree-index.ts";
+import type { WorktreeRef } from "./branch/worktree-index.ts";
 
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {

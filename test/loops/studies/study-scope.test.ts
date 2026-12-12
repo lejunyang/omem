@@ -6,7 +6,7 @@ import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { putScope, scopeView } from "../../../src/loops/studies/scope.ts";
 import { chooseDirection, proposeDirections, studyView } from "../../../src/loops/studies/service.ts";
 import { direction, directions } from "../../../src/loops/studies/store.ts";
@@ -15,9 +15,9 @@ import { configSchema } from "../../../src/core/config.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
-import { getRun } from "../../../src/agents/runs.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 const apps: App[] = [], servers: FastifyInstance[] = [];
 function fixture() { const app = testApp(); apps.push(app); app.config.flows.autoAdvance = 20; return app; }

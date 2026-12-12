@@ -1,31 +1,31 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { confirmDialog } from "../../shared/ui/dialog";
-import UiBadge from "../../shared/ui/UiBadge.vue";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
-import UiDot from "../../shared/ui/UiDot.vue";
-import UiEmpty from "../../shared/ui/UiEmpty.vue";
-import UiIcon from "../../shared/ui/UiIcon.vue";
-import UiInput from "../../shared/ui/UiInput.vue";
-import UiNotice from "../../shared/ui/UiNotice.vue";
-import UiSegmented from "../../shared/ui/UiSegmented.vue";
-import type { UserStateContext } from "../../shared/use-user-state-context";
-import { normalizeMatchPatterns, userStateProfileMatchesUrl, type UserStateApplyMode, type UserStateProfile } from "../../shared/user-state-profiles";
+import UiBadge from "../../shared/ui/feedback/UiBadge.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
+import UiDot from "../../shared/ui/feedback/UiDot.vue";
+import UiEmpty from "../../shared/ui/feedback/UiEmpty.vue";
+import UiIcon from "../../shared/ui/icons/UiIcon.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
+import UiNotice from "../../shared/ui/feedback/UiNotice.vue";
+import UiSegmented from "../../shared/ui/controls/UiSegmented.vue";
+import type { UserStateContext } from "../../shared/user-state/use-user-state-context";
+import { normalizeMatchPatterns, userStateProfileMatchesUrl, type UserStateApplyMode, type UserStateProfile } from "../../shared/user-state/user-state-profiles";
 import { groupProfilesBySite, savedOn, sitePatternFor, storedKeyRows } from "../login-state-view";
 import { whoTargets, whoWatchKey } from "../login-settings-view";
 import LoginIdentityEditor from "./LoginIdentityEditor.vue";
 import LoginKeepEditor from "./LoginKeepEditor.vue";
 
 // DevTools 的「登录态」页（设计说明第 4 节、稿子 panel-login）：左边按站点分组列档案，右边编辑选中的那份。
-// 档案的数据和动作都在 shared/use-user-state-context.ts（popup 的切换也用它），这里只管怎么摆。
+// 档案的数据和动作都在 shared/user-state/use-user-state-context.ts（popup 的切换也用它），这里只管怎么摆。
 // 第九期加了两样设定（只存这几项、怎么看出现在是谁，组件 LoginKeepEditor / LoginIdentityEditor）和“现在是谁”：
 // 设定可以由助手提议、本人确认后保存，也可以在这里看和改；值任何时候不显示，只显示键名和长度。
 const props = defineProps<{ context: UserStateContext; inspectedUrl: string; tabId: number; reloadTab: () => void }>();
 const ctx = props.context;
 
 /**
- * 刚做完的动作：出对应的提示（docs/v2/browser-extension.md 第九节验证时留给界面的两句话）。
+ * 刚做完的动作：出对应的提示（docs/v2/adapters/browser-extension.md 第九节验证时留给界面的两句话）。
  * 只管本人在这一页点的切换：助手经通道切换时后台自己刷新被操作的标签页，不出这条。
  */
 const done = ref<{ kind: "applied"; name: string } | { kind: "disabled" } | null>(null);

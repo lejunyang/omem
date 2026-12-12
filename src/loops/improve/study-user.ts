@@ -1,4 +1,4 @@
-import type { RunRow } from "../../agents/replay.ts";
+import type { RunRow } from "./replay.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   adoptPatch, editableFile, hintText, mineEmpty, mineLead, mineQuery, placeText, referencePathError, shareBody, shareDefaults, shareErrors,
   sharedText, shareTargets, skillsView, statsSummary, usageLine,
-} from "../../../web/src/lib/personal-skills.ts";
+} from "../../../web/src/modules/skills/lib/personal-skills.ts";
 
 const own = { name: "weekly-report", description: "写周报", body: "先写结论。" };
 const spaces = [{ id: "personal", name: "我的", kind: "personal" }, { id: "shop", name: "示例商城", kind: "project" }, { id: "refund", name: "退款改造", kind: "project" }];

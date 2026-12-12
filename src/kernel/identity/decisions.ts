@@ -1,4 +1,4 @@
-import { can, findRole } from "../../auth/permissions.ts";
+import { can, findRole } from "./permissions.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";

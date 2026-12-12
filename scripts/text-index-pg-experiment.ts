@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { findPostgres, withPostgres, type PgInstance } from "./sql-pg-check.ts";
-import { inspectDriver } from "../src/core/sql-driver/dependencies.ts";
-import { PostgresDriver } from "../src/core/sql-driver/index.ts";
+import { inspectDriver } from "../src/kernel/db/sql-driver/dependencies.ts";
+import { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
 import { sqlDriverDb, all, run, tx, type Db } from "../src/core/db.ts";
-import { PostgresTextIndex } from "../src/search/postgres-text-index.ts";
+import { PostgresTextIndex } from "../src/context/search/postgres/postgres-text-index.ts";
 
 export function textPostgresSkipReason(): string | undefined {
   if (!findPostgres()) return "PATH 没找到 initdb/pg_ctl/psql";

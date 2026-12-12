@@ -1,16 +1,16 @@
 import { resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { scheduleReplays, selectQuestions } from "../../src/agents/replay.ts";
-import { __testHandlers, createRun, getRun, listRuns, type Run } from "../../src/agents/runs.ts";
-import { addMessage, ensureConversation } from "../../src/agents/threads.ts";
-import { saveRole } from "../../src/auth/permissions.ts";
+import { scheduleReplays, selectQuestions } from "../../src/loops/improve/replay.ts";
+import { __testHandlers, createRun, getRun, listRuns, type Run } from "../../src/kernel/agent/run/runs.ts";
+import { addMessage, ensureConversation } from "../../src/kernel/agent/session/threads.ts";
+import { saveRole } from "../../src/kernel/identity/permissions.ts";
 import { one, run } from "../../src/core/db.ts";
-import { runPeerCommand } from "../../src/core/peer-exec.ts";
+import { runPeerCommand } from "../../src/kernel/peers/peer-exec.ts";
 import { createApiToken, createUser } from "../../src/core/users.ts";
-import { collectCase, collectNightly, listCases } from "../../src/evals/cases.ts";
-import { startEval } from "../../src/evals/run.ts";
-import { caseQuestions } from "../../src/evals/turns.ts";
-import { startServer } from "../../src/server/http.ts";
+import { collectCase, collectNightly, listCases } from "../../src/loops/improve/evals/cases.ts";
+import { startEval } from "../../src/loops/improve/evals/run.ts";
+import { caseQuestions } from "../../src/loops/improve/evals/turns.ts";
+import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

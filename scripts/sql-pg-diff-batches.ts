@@ -4,17 +4,17 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
-import { RULES } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
+import { RULES } from "../src/kernel/db/sql-dialect/index.ts";
+import { tokenize, isCode, word } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { redactReportPaths, renderDiffReport, type DiffResult, type SegmentResult } from "./sql-pg-diff.ts";
 
 export const DIFF_BATCHES = [
-  ["test/miss-scout.test.ts","test/pending.test.ts","test/rules.test.ts","test/sql-pg-diff-cases.test.ts","test/sql-pg-semantic-cases.test.ts"],
-  ["test/sql-dynamic-read-gaps.test.ts","test/sql-dynamic-read-lists.test.ts","test/sql-dynamic-navigation.test.ts"],
-  ["test/long-tasks.test.ts","test/reply-outcomes.test.ts","test/loops/flows/flow-signals.test.ts","test/loops/insights/learning-digest.test.ts"],
-  ["test/loops/mocks/mocks-store.test.ts","test/credentials.test.ts"],
-  ["test/context/profiles/profiles.test.ts","test/spaces.test.ts","test/users.test.ts"],
-  ["test/source-duplicates.test.ts","test/progress.test.ts","test/supervisor.test.ts"],
+  ["test/context/wiki/miss-scout.test.ts","test/context/items/pending.test.ts","test/loops/rules/rules.test.ts","test/kernel/db/postgres/sql-pg-diff-cases.test.ts","test/kernel/db/postgres/sql-pg-semantic-cases.test.ts"],
+  ["test/kernel/db/coverage/sql-dynamic-read-gaps.test.ts","test/kernel/db/coverage/sql-dynamic-read-lists.test.ts","test/kernel/db/coverage/sql-dynamic-navigation.test.ts"],
+  ["test/loops/supervise/long-tasks.test.ts","test/loops/improve/reply-outcomes.test.ts","test/loops/flows/flow-signals.test.ts","test/loops/insights/learning-digest.test.ts"],
+  ["test/loops/mocks/mocks-store.test.ts","test/kernel/agent/credentials/credentials.test.ts","test/kernel/agent/credentials/credential-sharing.test.ts"],
+  ["test/context/profiles/profiles.test.ts","test/kernel/identity/spaces.test.ts","test/kernel/identity/users.test.ts"],
+  ["test/context/sources/source-duplicates.test.ts","test/loops/chat/progress.test.ts","test/loops/supervise/supervisor.test.ts"],
 ];
 interface StaticResult { category: string; translation?: { warnings: Array<{rule:string}> } }
 export interface BatchResult { results: SegmentResult[]; reads: DiffResult[]; tests: string[]; snapshots: number; durationMs: number; skipped: string[] }
@@ -104,7 +104,7 @@ async function main(args:string[]) {
       rmSync(tmp,{recursive:true,force:true});
       if(n<DIFF_BATCHES.length-1)await setTimeout(3000);
     }
-    writeFileSync(join(root,'docs/v2/sql-pg-diff-report.md'),renderBatches(batches,check));
+    writeFileSync(join(root,'docs/v2/kernel/db/sql-pg-diff-report.md'),renderBatches(batches,check));
     const jsonAt=args.indexOf('--json');if(jsonAt>=0)writeFileSync(args[jsonAt+1],JSON.stringify({batches,durationMs:performance.now()-started}),{mode:0o600});
     console.log(JSON.stringify({files:batches.flatMap(b=>b.tests).length,segments:batches.reduce((n,b)=>n+b.snapshots,0),seconds:(performance.now()-started)/1000,uncoveredRules:ruleCoverage(batches.flatMap(b=>b.reads),batches.flatMap(b=>b.results)).filter(r=>!r.reads&&!r.writes).map(r=>r.rule)}));
   }finally{rmSync(directory,{recursive:true,force:true});}

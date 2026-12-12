@@ -1,5 +1,5 @@
-import { groupPick, policyScope } from "../../agents/ai-policy.ts";
-import { hasHostTools } from "../../agents/capabilities.ts";
+import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
+import { hasHostTools } from "../../kernel/agent/backends/capabilities.ts";
 import { existsSync, readFileSync } from "node:fs";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -7,22 +7,22 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { OWNER, personalSpaceId } from "../../core/users.ts";
-import { nodeId } from "../../core/peers.ts";
+import { nodeId } from "../../kernel/peers/peers.ts";
 import { gitAsync } from "../../core/git.ts";
-import { remoteKey } from "../../core/repositories.ts";
+import { remoteKey } from "../../kernel/base/repositories.ts";
 import { getSpace, listSpaces, type Space } from "../../core/spaces.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
-import { cancelRun, createRun, getRun, registerHandler, runUser, setRunOutput, type RunContext, type RunStatus } from "../../agents/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../agents/artifacts.ts";
-import { validateExecution } from "../../agents/execution.ts";
-import { findAgentSpec, readSkill, skillUsable } from "../../agents/specs.ts";
-import { workDirOf } from "../../agents/workspaces.ts";
+import { cancelRun, createRun, getRun, registerHandler, runUser, setRunOutput, type RunContext, type RunStatus } from "../../kernel/agent/run/runs.ts";
+import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../kernel/agent/run/artifacts.ts";
+import { validateExecution } from "../../kernel/agent/execution.ts";
+import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
+import { workDirOf } from "../coding/branch/workspaces.ts";
 import { resultSchema, type TrialReport } from "./schema.ts";
 import { checkoutManaged, releaseManaged } from "./workspace.ts";
 import { trialTask } from "./trials.ts";
 
 /**
- * The other side of a trial handed to another device (remote.ts, docs/v2/studies.md §6): one of the
+ * The other side of a trial handed to another device (remote.ts, docs/v2/loops/studies.md §6): one of the
  * owner's own devices asks this one to run one trial. Only that, and only for the owner's token —
  * not a command line, not another person's server. This device finds its own checkout of the
  * repository by its remote address, puts the commit the owner's direction was confirmed on into a
@@ -215,7 +215,7 @@ async function runPeerTrial(ctx: RunContext) {
         ...notes,
       ],
     }) + skill;
-    const { runRole } = await import("../../agents/runner.ts");
+    const { runRole } = await import("../../kernel/agent/run/runner.ts");
     try {
       const result = await runRole(app, {
         role: builtin ? name as RoleName : "assistant", spec: spec?.status === "active" ? spec : undefined, execution, ownAI: !!req.tier && !execution,

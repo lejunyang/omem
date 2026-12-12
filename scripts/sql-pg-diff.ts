@@ -7,15 +7,15 @@ import { createHash } from 'node:crypto';
 import knownDifferences from './sql-pg-known.json' with {type:'json'};
 const knownCases:Array<{hash:string;mode:string;columns:string[];excludedTables:string[];evidence:string[];why:string}>=knownDifferences.cases;
 import { all, one, run, exec, iterate, openDb, openSqliteFile, sqliteFunction, type SqlParams, type Db } from "../src/core/db.ts";
-import { decodeValue, encodeValue, compareRows, summarizeRows, jsonProjections, parseJsonExact, type SqlValue, type ValueRow } from "../src/core/sql-values.ts";
-import { sqliteErrorKind, type SqlInvocation } from "../src/core/sql-record.ts";
+import { decodeValue, encodeValue, compareRows, summarizeRows, jsonProjections, parseJsonExact, type SqlValue, type ValueRow } from "../src/kernel/db/sql-values.ts";
+import { sqliteErrorKind, type SqlInvocation } from "../src/kernel/db/sql-record.ts";
 import type { SqlSegment } from "./sql-pg-diff-capture.ts";
-import { translate, RULES, type Translation } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
+import { translate, RULES, type Translation } from "../src/kernel/db/sql-dialect/index.ts";
+import { tokenize, isCode, word, identifier } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { findPostgres, withPostgres, PG_NOT_FOUND, errorKind, splitStatements, type PgInstance } from "./sql-pg-check.ts";
 import { inspectSchema, quoteName, type CheckSchema, type CheckTable } from "./sql-pg-schema.ts";
-import { knowledgeQuery } from "../src/wiki/miss-leads.ts";
-import { registerBrowserUrlFunctions } from "../src/search/browser-context-query.ts";
+import { knowledgeQuery } from "../src/context/wiki/miss-leads.ts";
+import { registerBrowserUrlFunctions } from "../src/context/search/browser/browser-context-query.ts";
 import { insertConsumers } from './sql-write-contracts.ts';
 import deferredMetadata from '../schema/postgres/deferred.json' with { type: 'json' };
 import { instrumentTriggerSql } from './sql-pg-trigger-audit.ts';
@@ -31,7 +31,7 @@ const triggerIdentityKeys:Record<string,string[]>={
   change_log:[], situation_feedback:[], vector_log:[],
 };
 let consumerCache:ReturnType<typeof insertConsumers>|undefined;
-export { compareRows } from "../src/core/sql-values.ts";
+export { compareRows } from "../src/kernel/db/sql-values.ts";
 
 export function pgLiteral(value: SqlValue): string {
   if (value === null) return "NULL";
@@ -555,7 +555,7 @@ export function redactDiffResults<T extends DiffResult>(results:T[]):T[] {
     return typeof value==='string'?redactReportPaths(value):value;
   }));
 }
-const DEFAULT_TESTS=["test/miss-scout.test.ts","test/pending.test.ts","test/rules.test.ts","test/sql-pg-diff-cases.test.ts"];
+const DEFAULT_TESTS=["test/context/wiki/miss-scout.test.ts","test/context/items/pending.test.ts","test/loops/rules/rules.test.ts","test/kernel/db/postgres/sql-pg-diff-cases.test.ts"];
 async function runTests(root:string, directory:string, tests:string[]) {
   const config=join(directory,"vitest.config.mts"),testTmp=join(directory,"test-tmp");mkdirSync(testTmp,{mode:0o700});
   const url=(p:string)=>pathToFileURL(join(root,p)).href;
@@ -633,7 +633,7 @@ async function main(args:string[]) {
     if(jsonAt>=0){if(!args[jsonAt+1])throw new Error("--json 需要临时输出路径");writeFileSync(args[jsonAt+1],JSON.stringify({results,reads,tests,snapshots:manifests.length,durationMs:performance.now()-start,skipped:[...excludedTables(schema)]}),{mode:0o600});}
     const reportAt=args.indexOf("--report");
     if(reportAt>=0&&!args[reportAt+1])throw new Error("--report 需要输出路径");
-    writeFileSync(reportAt>=0?args[reportAt+1]:join(root,"docs/v2/sql-pg-diff-report.md"),renderDiffReport(results,tests,manifests.length,performance.now()-start,[...excludedTables(schema)]));
+    writeFileSync(reportAt>=0?args[reportAt+1]:join(root,"docs/v2/kernel/db/sql-pg-diff-report.md"),renderDiffReport(results,tests,manifests.length,performance.now()-start,[...excludedTables(schema)]));
     console.log(JSON.stringify({snapshots:manifests.length,reads:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,reads.filter(r=>r.category===c).length])),distinct:new Set(results.filter(r=>r.phase==='call'&&r.category!=='out-of-scope').map(r=>r.sql)).size,calls:results.filter(r=>r.phase==='call').length,tables:results.filter(r=>r.phase==='table').length,sequences:results.filter(r=>r.phase==='sequence').length,categories:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,results.filter(r=>r.category===c).length])),durationMs:performance.now()-start},null,2));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }

@@ -1,11 +1,11 @@
-import type { PluginApi, PluginConnection } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 import { GitHubError, gh, hub, issueRef, needWrite, refused, repoRef, type Hub } from "./api.ts";
 
 /**
  * Writing on GitHub as the person who connected it (group `github-write`): pull requests and issues,
  * reviews and comments, branches and releases. Which of these wait for the owner's OK is their call
  * (设置 → 安全 → 工具审批); the ones that close, delete or publish start on “ask every time”.
- * Every call is audited by the host (src/plugins/objects.ts).
+ * Every call is audited by the host (src/kernel/modules/plugins/catalog/objects.ts).
  */
 const enc = (s: string) => s.split("/").map(encodeURIComponent).join("/");
 

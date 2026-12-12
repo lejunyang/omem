@@ -4,14 +4,14 @@ import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { run } from "../../core/db.ts";
 import { json, now, truncate } from "../../core/util.ts";
-import { findPeer, nodeId, peerFetch } from "../../core/peers.ts";
+import { findPeer, nodeId, peerFetch } from "../../kernel/peers/peers.ts";
 import { gitAsync } from "../../core/git.ts";
-import { remoteKey } from "../../core/repositories.ts";
+import { remoteKey } from "../../kernel/base/repositories.ts";
 import { getSpace } from "../../core/spaces.ts";
-import { userBy } from "../../core/run-trigger.ts";
-import { createRun, setRunOutput } from "../../agents/runs.ts";
-import { artifactInbox, collectInbox } from "../../agents/artifacts.ts";
-import type { Item } from "../../items/store.ts";
+import { userBy } from "../../kernel/runs/run-trigger.ts";
+import { createRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
+import { artifactInbox, collectInbox } from "../../kernel/agent/run/artifacts.ts";
+import type { Item } from "../../context/items/store.ts";
 import type { FlowStage } from "../flows/definitions.ts";
 import type { ItemFlow } from "../flows/store.ts";
 import { direction, type Trial } from "./store.ts";
@@ -20,7 +20,7 @@ import { studyScope } from "./scope.ts";
 import type { PeerTrialRequest, PeerTrialResult } from "./remote-host.ts";
 
 /**
- * A trial handed to another of the owner's devices (docs/v2/studies.md §6): this side sends what to
+ * A trial handed to another of the owner's devices (docs/v2/loops/studies.md §6): this side sends what to
  * do and on which commit (POST /api/peer/trial, the run's id comes back at once), then the trials
  * stage's own tick asks for the result (GET /api/peer/trial/:id) until the run there has ended, and
  * writes the report and its evidence files into the ledger here. Only the owner's devices accept

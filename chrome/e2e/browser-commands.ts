@@ -42,14 +42,14 @@ import {
   normalizeUserStateProfiles,
   storageScopeKey,
   USER_STATE_PROFILE_STORAGE_KEY
-} from "../src/shared/user-state-profiles";
+} from "../src/shared/user-state/user-state-profiles";
 import {
   DEFAULT_DEVICE_EMULATION_SETTINGS,
   DEFAULT_DEVICE_PROFILES,
   DEVICE_PROFILE_STORAGE_KEY,
   type DeviceEmulationState,
   normalizeDeviceProfiles
-} from "../src/shared/device-emulation";
+} from "../src/shared/device/device-emulation";
 
 import { diagnosticBrowserCommands } from "./diagnostic-browser-commands.ts";
 import { adminBrowserCommands } from "./admin-browser-commands";

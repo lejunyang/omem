@@ -1,5 +1,11 @@
 // Each batch is replayable on a branch that still has the old layout.
 // Directory prefixes include the trailing slash so new files move with their module.
+import { webFiles } from "./web-files.ts";
+import { sourceFiles } from "./source-files.ts";
+import { testFiles } from "./test-files.ts";
+import { designDocs } from "./design-docs.ts";
+import { chrome } from "./chrome-batches.ts";
+
 function tests(module: string, ...names: string[]): [string, string][] {
   return names.map(name => [`test/${name}.test.ts`, `test/${module}/${name}.test.ts`]);
 }
@@ -8,11 +14,54 @@ function sources(from: string, to: string, ...names: string[]): [string, string]
   return names.map(name => [`src/${from}/${name}.ts`, `src/${to}/${name}.ts`]);
 }
 
+function roles(module: string, ...names: string[]): [string, string][] {
+  return names.map(name => [`roles/${name}.md`, `src/${module}/roles/${name}.md`]);
+}
+
 function web(module: string, ...files: string[]): [string, string][] {
   return files.map(file => [`web/src/${file}`, `web/src/modules/${module}/${file}`]);
 }
 
 export const batches: Record<string, [string, string][]> = {
+  "web-files": webFiles,
+  ...sourceFiles,
+  "test-files": testFiles,
+  "design-docs": designDocs,
+  chrome,
+  "test-suites": [
+    ...tests("loops/coding", "code-loop"),
+    ...tests("kernel/agent/credentials", "credential-execution", "credentials"),
+    ...tests("loops/improve", "evals"),
+    ...tests("loops/mentions", "lark-mentions"),
+    ...tests("adapters/channels/lark", "meeting-rules"),
+  ],
+  roles: [
+    ...roles("adapters/channels/lark", "kb-scout"),
+    ...roles("adapters/remote", "tab-organizer"),
+    ...roles("context/memory", "dreamer", "memory-reviewer", "note-reviewer", "memory-organizer"),
+    ...roles("context/search", "asks-writer"),
+    ...roles("context/skills", "skill-organizer"),
+    ...roles("context/sources", "ingest", "archivist", "archive-rule-writer", "triager"),
+    ...roles("context/wiki", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
+      "distiller", "distill-scout", "file-scout", "miss-scout"),
+    ...roles("context/work", "work-state"),
+    ...roles("kernel/agent", "_common", "ai-policy-writer"),
+    ...roles("loops/chat", "assistant", "researcher", "summarizer", "gatekeeper", "front-desk", "guest",
+      "pair-scout", "pair-checker", "pair-watcher"),
+    ...roles("loops/coding", "coder", "reviewer", "review-business", "review-arch", "review-style",
+      "review-history", "review-simplify", "review-lead", "req-splitter", "business-analyst"),
+    ...roles("loops/designs", "tech-designer"),
+    ...roles("loops/flows", "commit-claim", "item-follow", "flow-reconcile"),
+    ...roles("loops/improve", "coach", "replay-judge", "eval-judge", "outcome-reviewer"),
+    ...roles("loops/intake", "curator", "listen-coach", "listen-triage"),
+    ...roles("loops/learn", "tutor"),
+    ...roles("loops/mentions", "mention-triage"),
+    ...roles("loops/rules", "first-look"),
+    ...roles("loops/supervise", "supervisor", "heartbeat", "brief"),
+  ],
+  "http-server": [
+    ["src/server/http.ts", "src/app/http/server.ts"],
+  ],
   memory: [
     ["src/memory/", "src/context/memory/"],
     ["src/agents/digest.ts", "src/context/memory/digest.ts"],
@@ -62,6 +111,7 @@ export const batches: Record<string, [string, string][]> = {
     ...tests("context/profiles", "profiles"),
   ],
   uidesign: [
+    ["plugins/uidesign/", "src/loops/uidesign/plugin/"],
     ["src/uidesign/", "src/loops/uidesign/"],
     ["src/uidesign/http.ts", "src/loops/uidesign/http/spec.ts"],
     ...["briefs", "checks", "comments", "compare", "fix", "protos", "stats", "walk"].map(

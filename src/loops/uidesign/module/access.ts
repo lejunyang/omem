@@ -1,7 +1,7 @@
 // The design module's capabilities.
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 
-declare module "../../../auth/capabilities.ts" {
+declare module "../../../kernel/identity/capabilities.ts" {
   interface ModuleCapabilities {
     "uidesign.spec.edit": true;
     "uidesign.proto": true;

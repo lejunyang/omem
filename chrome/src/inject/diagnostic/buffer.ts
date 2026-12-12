@@ -1,6 +1,6 @@
-import { DIAGNOSTIC_READY, DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_OFF, DIAGNOSTIC_CONSOLE_ON } from "../../shared/diagnostic-console";
-import { parseV8Stack } from "../../shared/page-hook-protocol";
-import { GATE_HANDSHAKE_FAILURE, parseHandshakeFailure } from "../../shared/bridge-hook.ts";
+import { DIAGNOSTIC_READY, DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_OFF, DIAGNOSTIC_CONSOLE_ON } from "../../shared/diagnostics/diagnostic-console";
+import { parseV8Stack } from "../../shared/network/page-hook-protocol";
+import { GATE_HANDSHAKE_FAILURE, parseHandshakeFailure } from "../../shared/bridge/bridge-hook.ts";
 
 interface RuntimeEntry {
   type: "error" | "unhandledrejection" | "resource" | "console.warn" | "console.error";

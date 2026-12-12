@@ -1,6 +1,6 @@
 // omem 的标志：深色圆角方块 + 白色圆环（和文档站 site/public/logo.svg、扩展图标 public/icons/icon.svg 同一个图形）。
 // 以前界面里是在小方块里放一个文字 “o”：字形受基线和字体影响，看上去偏左下。现在一律画出来，几何居中。
-// Vue 界面用 shared/ui/UiBrand.vue，注入网页的浮层（不能用 Vue）用 brandSvg() 的字符串：两边读同一份几何参数。
+// Vue 界面用 shared/ui/icons/UiBrand.vue，注入网页的浮层（不能用 Vue）用 brandSvg() 的字符串：两边读同一份几何参数。
 //
 // 颜色：方块填 var(--ink)、圆环描 var(--panel)。浅色主题是深底白环；深色主题 token 反过来（浅底深环），
 // 和以前文字标记的反色做法一样。图标文件（PNG）不跟主题，固定深底白环。

@@ -1,5 +1,5 @@
-import { canAccessRun, runAudience } from "../../auth/permissions.ts";
-import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { canAccessRun, runAudience } from "../../kernel/identity/permissions.ts";
+import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -7,13 +7,13 @@ import { all, one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { getItem } from "../../items/store.ts";
+import { getItem } from "../../context/items/store.ts";
 import { designChanges, designDiff } from "./changes.ts";
 import { decideDesign, designRevisions, designSummary, getDesign, listDesigns, setConcernState, type Design } from "./store.ts";
 import { CONCERN_STATES } from "./types.ts";
 
 /**
- * Designs over HTTP (docs/v2/coding-plan.md §6.4): list and read them in the spaces the person may
+ * Designs over HTTP (docs/v2/loops/coding/coding-plan.md §6.4): list and read them in the spaces the person may
  * read; start an assessment of someone else's design; the owner's (or a writer's) confirmation of an
  * own design and the state of a concern.
  */

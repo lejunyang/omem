@@ -264,7 +264,7 @@ export const pluginSignal = (w: WaitingSignal | undefined) => !!w && w.type.incl
 
 // ---- where the progress view lands ---------------------------------------------------------------
 
-/** `?task=T3` on a run page, `?stage=` / `?direction=` / `?trial=` on a flow page (src/agents/progress.ts). Anything else is ignored. */
+/** `?task=T3` on a run page, `?stage=` / `?direction=` / `?trial=` on a flow page (src/loops/chat/progress.ts). Anything else is ignored. */
 export function landing(query: Record<string, unknown>): { kind: "task"; seq: number } | { kind: "stage" | "direction" | "trial"; id: string } | null {
   const one = (k: string) => (typeof query[k] === "string" && query[k] ? (query[k] as string) : null);
   const task = one("task");

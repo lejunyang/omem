@@ -9,30 +9,30 @@ import { gitAsync } from "../../../src/core/git.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addPeer, invite } from "../../../src/core/peers.ts";
-import { shareInvite } from "../../../src/core/federation.ts";
-import { remoteKey } from "../../../src/core/repositories.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { addPeer, invite } from "../../../src/kernel/peers/peers.ts";
+import { shareInvite } from "../../../src/kernel/peers/federation.ts";
+import { remoteKey } from "../../../src/kernel/base/repositories.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, itemFlow } from "../../../src/loops/flows/store.ts";
-import { getItem } from "../../../src/items/store.ts";
+import { getItem } from "../../../src/context/items/store.ts";
 import { startTrial } from "../../../src/loops/studies/trials.ts";
-import { answerAsk } from "../../../src/agents/asks.ts";
-import { getRun, setRunOutput, __testHandlers } from "../../../src/agents/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds } from "../../../src/agents/artifacts.ts";
-import { seedBuiltinSkills } from "../../../src/agents/specs.ts";
-import * as runner from "../../../src/agents/runner.ts";
+import { answerAsk } from "../../../src/kernel/asks/asks.ts";
+import { getRun, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { artifactInbox, artifactPath, artifactsByIds } from "../../../src/kernel/agent/run/artifacts.ts";
+import { seedBuiltinSkills } from "../../../src/kernel/agent/prompt/specs.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { proposeDirections, readLedger, studyView } from "../../../src/loops/studies/service.ts";
 import { trials } from "../../../src/loops/studies/store.ts";
 import { checkEnvPeers } from "../../../src/loops/studies/envs.ts";
 import { acceptPeerTrial, cancelPeerTrialRun, peerTrialResult, findRepoByRemotes, MAX_EVIDENCE_FILE } from "../../../src/loops/studies/remote-host.ts";
 import { PEER_LOST_MS, PEER_RETRY_MS } from "../../../src/loops/studies/remote.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 /**
- * A trial handed to another of the owner's devices (docs/v2/studies.md §6): two apps in one process,
+ * A trial handed to another of the owner's devices (docs/v2/loops/studies.md §6): two apps in one process,
  * the device a real HTTP server; its Agent is a stand-in for runRole that reports through the real tool.
  */
 const apps: App[] = [], servers: FastifyInstance[] = [], dirs: string[] = [];

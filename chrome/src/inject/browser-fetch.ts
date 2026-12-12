@@ -1,5 +1,5 @@
-import { userStateIdentityLabel } from "../shared/user-state-identity.ts";
-import type { LoginIdentity } from "../shared/user-state-settings.ts";
+import { userStateIdentityLabel } from "../shared/user-state/user-state-identity.ts";
+import type { LoginIdentity } from "../shared/user-state/user-state-settings.ts";
 /** MAIN world：只由后台 executeScript 调用；不接受页面事件中的请求指令。 */
 export interface PageFetchInput { url: string; method: string; headers?: Record<string, string>; body?: string; expiresAt: number; id: string }
 export interface PageFetchResult { status: number; text: string; contentType: string; truncated?: boolean }

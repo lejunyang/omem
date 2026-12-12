@@ -1,5 +1,5 @@
 /**
- * Numbers of the interface-design work for the data page (docs/v2/ui-design.md §15): how the briefs
+ * Numbers of the interface-design work for the data page (docs/v2/loops/ui-design.md §15): how the briefs
  * were judged and how long they took, how prototypes went (by carrier, versions to confirmation, time
  * to confirmation, how far they got after), and what the checks caught (source checks that held up a
  * delivery or let it through after three tries, findings of page and comparison checks, ignored ones

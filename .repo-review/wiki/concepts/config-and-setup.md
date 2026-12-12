@@ -43,7 +43,7 @@ updated: 2026-10-13
 - `guard`：可选的注入标记。`provider`（`none` 或 `startlux`，默认 `none`）、判官服务的 `url`、`threshold`（默认 0.6）、要检查的材料类型 `kinds`（默认 chat、web、doc）、单段上限 `maxChars` 和 `timeoutMs`。只做标记，不拦截（[config.ts:91-103](../../../src/core/config.ts#L91-L103)）。
 - `lark`、`telegram`、`onebot`：各自的 `enabled`、所有者 id、`defaultSpace`，以及密钥所在的环境变量名。
 
-**密钥不进 config.json，只写环境变量名。** `lark.appSecretEnv`（默认 `OMEM_LARK_APP_SECRET`）、`telegram.tokenEnv`、`onebot.tokenEnv`、`embeddings.apiKeyEnv` 都是“变量名”，渠道启动时才用 `process.env[名字]` 取值，取不到就报错（[lark-bot.ts:58-59](../../../src/channels/lark-bot.ts#L58-L59)、[telegram.ts:12-13](../../../src/channels/telegram.ts#L12-L13)）。[.env.example](../../../src/core/config.ts#L1) 里列的就是这些变量加 `OMEM_HOME`。
+**密钥不进 config.json，只写环境变量名。** `lark.appSecretEnv`（默认 `OMEM_LARK_APP_SECRET`）、`telegram.tokenEnv`、`onebot.tokenEnv`、`embeddings.apiKeyEnv` 都是“变量名”，渠道启动时才用 `process.env[名字]` 取值，取不到就报错（[lark-bot.ts:58-59](../../../src/adapters/channels/lark/bot/lark-bot.ts#L58-L59)、[telegram.ts:12-13](../../../src/adapters/channels/telegram/telegram.ts#L12-L13)）。[.env.example](../../../src/core/config.ts#L1) 里列的就是这些变量加 `OMEM_HOME`。
 
 ## Agent 档案：内置、覆盖与选择
 
@@ -51,13 +51,13 @@ updated: 2026-10-13
 
 **覆盖规则是按 id 整体替换，不是字段合并。** `allProfiles` 先放内置，再让 `config.agents.profiles` 里同 id 的条目覆盖，新 id 追加（[config.ts:215-219](../../../src/core/config.ts#L215-L219)）。所以想只把 codex 的 effort 改成 medium，`profiles` 里要写一份完整的 codex 档案（`transport`、`command` 是必填）。setup 的做法就是 `{ ...base, model, effort }` 后整条替换（[setup.ts:282-289](../../../src/setup.ts#L282-L289)）。
 
-`profileFor(app, role)` 的选择顺序（[runner.ts:60-71](../../../src/agents/runner.ts#L60-L71)）：
+`profileFor(app, role)` 的选择顺序（[runner.ts:60-71](../../../src/kernel/agent/run/runner.ts#L60-L71)）：
 
 1. `agents.roles[role]`，没有就用 `agents.default`；
 2. 如果这一步得到了 id 但档案列表里没有，直接抛 400，**不会**回退；
 3. 两者都没配，取档案列表里第一个“命令在 PATH 上”的（顺序即内置顺序：codex、traex、claude…），都没装则抛 503。
 
-`prepareRun` 在它之上还有两个更高优先级的来源：调用方传入的 `profileId`，以及自定义 Agent spec 里的 `agent`；spec 还可以覆盖 `model` 和 `effort`（[runner.ts:138-144](../../../src/agents/runner.ts#L138-L144)）。线程上记的 `agent_profile` 也是这类“人为指定”，见 [concepts/threads-and-agent-sessions](./threads-and-agent-sessions.md)。
+`prepareRun` 在它之上还有两个更高优先级的来源：调用方传入的 `profileId`，以及自定义 Agent spec 里的 `agent`；spec 还可以覆盖 `model` 和 `effort`（[runner.ts:138-144](../../../src/kernel/agent/run/runner.ts#L138-L144)）。线程上记的 `agent_profile` 也是这类“人为指定”，见 [concepts/threads-and-agent-sessions](./threads-and-agent-sessions.md)。
 
 ```mermaid
 flowchart TD
@@ -93,16 +93,16 @@ guard 分区在 [setup.ts:212-255](../../../src/setup.ts#L212-L255)：选“开�
 
 **osdk 管理模型。** 仓库根的 `osdk.toml` 声明工具链（node、pnpm）和三个模型：`memory-zh`（bge-small-zh）和两个 Docling 模型，都锁定到具体 commit（[osdk.toml:31-65](../../../src/core/config.ts#L1)）。setup 里选 osdk 下载时调用 `osdk model sync <alias>`，再用 `osdk model path <alias> --stable` 取本地目录，把这个目录写进 `embeddings.model`（[setup.ts:86-98](../../../src/setup.ts#L86-L98)）。`memory-zh` 以外的向量模型（base、m3）在 toml 里没有，setup 会先 `osdk model use` 临时登记；guard 的判官模型同理，不在 toml 里，用 `osdk model use … --kind other` 登记。没装 osdk 就改为首次使用时从 Hugging Face 下载，不锁版本（[setup.ts:136-139](../../../src/setup.ts#L136-L139)）。
 
-**换 embedding 模型的后果。** setup 本身不清向量。清除发生在 `embedPending`：它比较数据库 `kv` 里记录的 `embedding_model` 和当前嵌入器的 id，不一致就 `update chunks set embedding = null` 并更新记录（[embeddings.ts:85-90](../../../src/search/embeddings.ts#L85-L90)）。setup 结束时如果 `embeddings` 变了且不是 none，会问“现在为已有材料生成向量？”，同意就循环调用 `embedPending` 直到补完（[setup.ts:383-393](../../../src/setup.ts#L383-L393)）；不同意则由服务启动后每 30 秒的后台循环慢慢补（[main.ts:37-48](../../../src/main.ts#L37-L48)）。在补完之前，向量路召回只有部分片段。
+**换 embedding 模型的后果。** setup 本身不清向量。清除发生在 `embedPending`：它比较数据库 `kv` 里记录的 `embedding_model` 和当前嵌入器的 id，不一致就 `update chunks set embedding = null` 并更新记录（[embeddings.ts:85-90](../../../src/context/search/vectors/embeddings.ts#L85-L90)）。setup 结束时如果 `embeddings` 变了且不是 none，会问“现在为已有材料生成向量？”，同意就循环调用 `embedPending` 直到补完（[setup.ts:383-393](../../../src/setup.ts#L383-L393)）；不同意则由服务启动后每 30 秒的后台循环慢慢补（[main.ts:37-48](../../../src/main.ts#L37-L48)）。在补完之前，向量路召回只有部分片段。
 
 ## 定时任务
 
-定时任务有两部分：**数据**在 `schedules` 表（id、kind、cron、space_id、config、enabled、last_run_at，[db.ts:188-196](../../../src/server/http.ts#L1)），**行为**在代码里按 kind 注册的函数。
+定时任务有两部分：**数据**在 `schedules` 表（id、kind、cron、space_id、config、enabled、last_run_at，[db.ts:188-196](../../../src/app/http/server.ts#L1)），**行为**在代码里按 kind 注册的函数。
 
-1. **默认行**：`DEFAULTS` 列出六个内置任务，`ensureDefaultSchedules` 在 `boot` 时用 `insert or ignore` 写入（[scheduler.ts:11-24](../../../src/core/scheduler.ts#L11-L24)）。只有 `heartbeat`（每 15 分钟）默认启用，其余 brief、dream、repo-sync、lark-curate、lark-poll 默认关闭。因为是 `insert or ignore`，**以后改 `DEFAULTS` 里的 cron 不会影响已有数据库**，只有新 id 会被补进去。
+1. **默认行**：`DEFAULTS` 列出六个内置任务，`ensureDefaultSchedules` 在 `boot` 时用 `insert or ignore` 写入（[scheduler.ts:11-24](../../../src/kernel/runs/scheduler.ts#L11-L24)）。只有 `heartbeat`（每 15 分钟）默认启用，其余 brief、dream、repo-sync、lark-curate、lark-poll 默认关闭。因为是 `insert or ignore`，**以后改 `DEFAULTS` 里的 cron 不会影响已有数据库**，只有新 id 会被补进去。
 2. **注册行为**：`main.ts` 在模块顶层调用 `registerScheduleKind(kind, runner)`，把 kind 映射到一个函数（[main.ts:11-24](../../../src/main.ts#L11-L24)）。多数 runner 只是 `createRun` 入队（如 dream、brief），所以真正的工作在运行队列里执行；heartbeat 会先检查有没有排队或运行中的同类 run，避免堆积；repo-sync 对每个有 `rootPath` 的空间调 `scheduleSpaceSync`；lark-curate 从 `schedule.config.direction` 取筛选方向。
-3. **启动调度**：`boot` 在 `background !== false` 时调用 `restartScheduler`，它停掉旧 job，对每个启用且已注册 runner 的行建一个 `croner` 的 `Cron`，时区取 `config.timezone`，并开 `protect: true` 防止上一次没跑完时重叠触发。触发时先写 `last_run_at`，再在 try/catch 里执行 runner（[scheduler.ts:55-73](../../../src/core/scheduler.ts#L55-L73)）。已启用但没注册 runner 的 kind 会被静默跳过。
-4. **手动触发与修改**：`triggerSchedule` 立即运行一次（不检查 enabled，也不 try/catch），网页对应 `POST /api/schedules/:id/run`；`upsertSchedule` 先用 croner 校验 cron 表达式，写库后调用 `restartScheduler`，所以通过网页 `PUT /api/schedules/:id` 改 cron 或开关**立即生效**（[scheduler.ts:30-46](../../../src/core/scheduler.ts#L30-L46)、[scheduler.ts:75-81](../../../src/core/scheduler.ts#L75-L81)、[http.ts:468-476](../../../src/server/http.ts#L468-L476)）。
+3. **启动调度**：`boot` 在 `background !== false` 时调用 `restartScheduler`，它停掉旧 job，对每个启用且已注册 runner 的行建一个 `croner` 的 `Cron`，时区取 `config.timezone`，并开 `protect: true` 防止上一次没跑完时重叠触发。触发时先写 `last_run_at`，再在 try/catch 里执行 runner（[scheduler.ts:55-73](../../../src/kernel/runs/scheduler.ts#L55-L73)）。已启用但没注册 runner 的 kind 会被静默跳过。
+4. **手动触发与修改**：`triggerSchedule` 立即运行一次（不检查 enabled，也不 try/catch），网页对应 `POST /api/schedules/:id/run`；`upsertSchedule` 先用 croner 校验 cron 表达式，写库后调用 `restartScheduler`，所以通过网页 `PUT /api/schedules/:id` 改 cron 或开关**立即生效**（[scheduler.ts:30-46](../../../src/kernel/runs/scheduler.ts#L30-L46)、[scheduler.ts:75-81](../../../src/kernel/runs/scheduler.ts#L75-L81)、[http.ts:468-476](../../../src/app/http/server.ts#L468-L476)）。
 
 setup 的 schedules 分区只是一组勾选框，直接 `update schedules set enabled`，**没有**调用 `restartScheduler`（[setup.ts:338-346](../../../src/setup.ts#L338-L346)）。它是另一个进程，改的是库；正在运行的服务要重启，或者在网页里再保存一次，才会按新开关建 job。
 
@@ -123,17 +123,17 @@ sequenceDiagram
 
 ## 空间设置 space.settings
 
-每个空间在 `spaces.settings` 里存一段 JSON（[spaces.ts:15](../../../src/core/spaces.ts#L15)）。网页 `PUT` 空间时是和旧值合并（[http.ts:130](../../../src/server/http.ts#L130)），但 `updateSpace` 本身是整体替换（[spaces.ts:92-106](../../../src/core/spaces.ts#L92-L106)）。目前代码里用到的键：
+每个空间在 `spaces.settings` 里存一段 JSON（[spaces.ts:15](../../../src/core/spaces.ts#L15)）。网页 `PUT` 空间时是和旧值合并（[http.ts:130](../../../src/app/http/server.ts#L130)），但 `updateSpace` 本身是整体替换（[spaces.ts:92-106](../../../src/core/spaces.ts#L92-L106)）。目前代码里用到的键：
 
-- `autoIngest`：新材料入库后是否自动排一个 ingest。设为 `false` 关闭；`repo` 类空间默认**不**自动整理，必须显式设为 `true`（[jobs.ts:107](../../../src/agents/jobs.ts#L107)）。
-- `autoLint`：目录同步发现改动后，是否自动排 wiki-lint 检查过期页面；只有显式 `false` 才关闭（[jobs.ts:229](../../../src/agents/jobs.ts#L229)）。
-- `exclude`：关联目录同步时不导入的路径，前缀或简单 glob，字符串数组。`syncDirectorySpace` 在 `repoFiles` 的结果上过滤；改了之后再同步，已导入的匹配文件会变成墓碑（[import.ts:145-161](../../../src/sources/import.ts#L145-L161)）。命令行用 `omem space sync <id> --exclude <patterns...>` 设置，会替换原有值；`omem space add` 也带同名选项。
-- `checkCommand`：交办编码在 worktree 里跑的检查命令；任务本身带 `checkCommand` 时优先用任务的（[code.ts:68](../../../src/agents/code.ts#L68)）。见 [flows/delegated-coding](../flows/delegated-coding.md)。
-- `larkGroups`：只读 **personal** 空间上的这个映射，把飞书群 chatId 对应到空间，没有映射的群落到 `lark.defaultSpace`（[lark-bot.ts:82-83](../../../src/channels/lark-bot.ts#L82-L83)）。它每条消息都从库里读，改了不用重启。
+- `autoIngest`：新材料入库后是否自动排一个 ingest。设为 `false` 关闭；`repo` 类空间默认**不**自动整理，必须显式设为 `true`（[jobs.ts:107](../../../src/kernel/agent/jobs.ts#L107)）。
+- `autoLint`：目录同步发现改动后，是否自动排 wiki-lint 检查过期页面；只有显式 `false` 才关闭（[jobs.ts:229](../../../src/kernel/agent/jobs.ts#L229)）。
+- `exclude`：关联目录同步时不导入的路径，前缀或简单 glob，字符串数组。`syncDirectorySpace` 在 `repoFiles` 的结果上过滤；改了之后再同步，已导入的匹配文件会变成墓碑（[import.ts:145-161](../../../src/context/sources/import.ts#L145-L161)）。命令行用 `omem space sync <id> --exclude <patterns...>` 设置，会替换原有值；`omem space add` 也带同名选项。
+- `checkCommand`：交办编码在 worktree 里跑的检查命令；任务本身带 `checkCommand` 时优先用任务的（[code.ts:68](../../../src/loops/coding/code.ts#L68)）。见 [flows/delegated-coding](../flows/delegated-coding.md)。
+- `larkGroups`：只读 **personal** 空间上的这个映射，把飞书群 chatId 对应到空间，没有映射的群落到 `lark.defaultSpace`（[lark-bot.ts:82-83](../../../src/adapters/channels/lark/bot/lark-bot.ts#L82-L83)）。它每条消息都从库里读，改了不用重启。
 
 ## 什么时候要重启
 
-`loadConfig` 只在 `App.open` 时读一次。网页的 `PUT /api/settings` 会写文件并 `Object.assign` 进内存里的 `app.config`，但仍返回 `restartNeeded: true`（[http.ts:509-513](../../../src/server/http.ts#L509-L513)）。原因从实现看有几处：渠道机器人在 `boot` 里按 `enabled` 启动一次；向量循环按启动时的 provider 决定是否开；嵌入器对象是缓存的。因此改渠道、向量、并发之后重启服务最稳。空间设置和用网页改的定时任务不属于这一类，它们在库里，立刻生效。
+`loadConfig` 只在 `App.open` 时读一次。网页的 `PUT /api/settings` 会写文件并 `Object.assign` 进内存里的 `app.config`，但仍返回 `restartNeeded: true`（[http.ts:509-513](../../../src/app/http/server.ts#L509-L513)）。原因从实现看有几处：渠道机器人在 `boot` 里按 `enabled` 启动一次；向量循环按启动时的 provider 决定是否开；嵌入器对象是缓存的。因此改渠道、向量、并发之后重启服务最稳。空间设置和用网页改的定时任务不属于这一类，它们在库里，立刻生效。
 
 ## 取舍
 

@@ -5,12 +5,12 @@
 import type { Command } from "commander";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
-import type { RunHandler } from "../../agents/runs.ts";
-import type { RouteRule } from "../../auth/routes.ts";
-import type { Section } from "../../auth/settings-sections.ts";
+import type { RunHandler } from "../agent/run/runs.ts";
+import type { RouteRule } from "../identity/routes.ts";
+import type { Section } from "../identity/settings-sections.ts";
 import type { App } from "../../core/app.ts";
-import type { Table } from "../../core/pull-data.ts";
-import type { Schedule } from "../../core/scheduler.ts";
+import type { Table } from "../peers/pull-data.ts";
+import type { Schedule } from "../runs/scheduler.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
 
 export type ModuleManifest = {
@@ -22,6 +22,8 @@ export type ModuleManifest = {
   requires?: string[];
   /** The bundled plugin whose profiles and skills come with this module. */
   plugin?: string;
+  /** Profiles and skills colocated with the module, resolved beside its manifest in src or dist. */
+  pluginDir?: URL;
   /** Pending cards and runs still belong to their module even after a restart with it disabled. */
   askHandlers?: string[];
   runInputKeys?: string[];

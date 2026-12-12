@@ -4,7 +4,7 @@ import { normalizeStoredList } from "./stored-list";
 // - local：本机的 omem（默认 http://127.0.0.1:4317）；
 // - remote：任意地址（局域网、常驻服务器、网关后面的 omem）；
 // - peer：经另一条连接转到它配对的设备（omem 的 /api/peers/<设备>/… 转发），不用单独登录。
-// 本机和远程都用 omem 的「命令行登录」换一个 om_ 令牌（docs/v2/remote-clients.md §4.2）：
+// 本机和远程都用 omem 的「命令行登录」换一个 om_ 令牌（docs/v2/app/remote-clients.md §4.2）：
 // 打开确认页，浏览器里已登录的话点一下「允许」即可。令牌只存在扩展自己的 storage 里。
 
 export const CONNECTIONS_STORAGE_KEY = "omem.connections";

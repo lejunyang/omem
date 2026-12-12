@@ -1,7 +1,7 @@
 // 不用 CDP 时，Mock、调用栈和居中模拟器的环境脚本都靠内容脚本进入页面。
 // 只对用户授权过的站点注册（optional_host_permissions），没授权的站点由 DevTools 面板用 inspectedWindow.eval 补注入。
 
-import { loadDiagnosticConsole } from "../shared/diagnostic-console";
+import { loadDiagnosticConsole } from "../shared/diagnostics/diagnostic-console";
 
 export const PAGE_HOOK_SCRIPT_ID = "omem-page-hook";
 export const PAGE_BRIDGE_SCRIPT_ID = "omem-page-bridge";

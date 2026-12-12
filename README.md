@@ -93,33 +93,19 @@ pnpm --filter omem-docs run dev   # 启动 VitePress 文档站
 ```
 
 ```text
-src/core        配置、SQLite 数据库、空间、用户与令牌、只读分享、Git、调度、通知、多设备组网与快照合并 (peers/pull/mesh)、端口转发
-src/sources     材料导入与解析、目录树 (catalog)、关注程度与标注复核 (attention)、归档规则与个人空间归位 (archive/homing)、AST 切分、调用图、代码基线索引
-src/search      中文双字与标识符分词、FTS5、按空间 int8 向量（大空间走 HNSW 图索引）、RRF 融合、交叉编码器重排 (rerank)
-src/context/memory  记忆存储、三层目录树、版本链 (supersede)、写入前确定性检查与独立模型盲评 (quality)、被动召回
-src/context/skills、profiles  个人技能、分享与晋升、Agent 档案与后台任务
-src/items       事项、工作线 (现状、关键变化幂等台账 changes、观察期与自动收尾 lifecycle、今日卡片 today、需求到交付链路 chain)、需求树与测试点
-src/loops/flows  事项流程引擎：YAML 定义、阶段推进、外部对象轮询与动作、耗时回顾与定义优化建议
-src/loops/studies  持续探索研究流程：功能清单、探索方向、独立副本与跨设备试验 (trials/remote)、复现发现与交办修复
-src/loops/designs  技术方案：结构化决定 (新增/修改/删除/重构)、评估他人方案、按决定归集分支代码改动
-src/wiki        统一规划与逐页生成、链接与引用索引、材料变更巡检 (upkeep)、写入检查与发布前核对 (checks/verify)、未决问题与本人指正排查
-src/quality     每晚自动抽检 AI 写入的 Wiki 页面与材料定级，按运行类型统计与动态加严
-src/agents      ACP/CLI 运行时、25+ Agent 目录、30+ 内置角色调度、MCP 工具集、会话与后台池、重启保持 (restartHold)、工作区池与编码交办循环 (code-loop)、夜间回放盲评 (replay)、工作近况与人物卡 (work-state)、态势感知 (awareness)、网络出口策略与 Linux 沙箱 (sandbox/egress)
-src/rules       一句话规则编译、条件匹配、动作执行、只读预查脚本库 (probes) 与 90 秒快速通道 (first-look)
-src/mentions    有人找你：免费预筛、小模型分诊、主助手协查、回复草稿与自动升降档 (reply-ladder)、学习本人回复风格
-src/channels    飞书机器人 (进度卡、思考气泡、交互卡片、群关注 listen、多机器人转交、访客把关)、飞书个人只读采集 (lark-cli 消息、文档本地化、知识库发现 kb-scout、会议旁听)、Telegram、OneBot
-src/remote      桌面与浏览器远程控制 (aad 进程管理、画面流转发、操作录制与跨端演示提炼技能、接口审批规则提取、成员会话临时授权)
-src/plugins     插件加载与信任、零代码内容块 (表单/图表)、场景包导出导入、平台连接器、外部事件 Webhook、检索/流程/UI 插槽扩展
-src/auth        多用户登录 (飞书/连接器/鉴权插件)、全局与空间角色、20+ 细粒度能力矩阵、凭据保险箱 (vault) 与出借
-src/loops/insights  数据页：业务观测指标与多图报表、omem 自身运行统计与明细下钻抽屉、回答效果回扫
-src/loops/learn  FSRS 间隔重复记忆卡与学习目标
-src/loops/mocks  浏览器 Mock 集、站点归属与变更提议
-roles/          30+ 内置角色的工作说明 Markdown（共同约定在 _common.md）
+src/core/       应用、配置、数据库、用户和空间的公共入口
+src/kernel/     Agent 运行、会话、调度、权限、数据库驱动和模块管理
+src/context/    材料、检索、Wiki、记忆、事项、工作线、技能和档案
+src/loops/      对话、关注、编码与评审、规则、跟进、研究和复盘
+src/adapters/   消息渠道、模型后端、联网检索与远程浏览器
+src/app/        启动组装、HTTP 路由、命令行、安装向导和工具登记
+src/agents/     工具调用、权限检查和分组说明
+src/**/roles/   各模块的角色说明，共同约定在 src/kernel/agent/roles/_common.md
 skills/         omem 工具分组说明 (skills/omem/) 与首次启动播种的内置技能库 (skills/library/)
 plugins/        内置插件（english 英语练习与口语陪练、connect 500+ 平台连接器及 Figma、GitHub、Google 三个平台包）
 packages/       @omem-ai/cli 轻量远程命令行客户端、@omem-ai/plugin-sdk 插件开发 SDK
 vscode/         VS Code 插件（omem-vscode，代码行内处理评审、按修改项与方案决定看 diff）
 chrome/         Chrome 扩展（omem-chrome，在页面上选元素做 UI 走查、网页操作录制与演示、免 CDP 提示条的网络调试与 Mock）
-web/            Vue 3 + TypeScript 前端网页
+web/src/        Vue 3 网页，各功能在 modules/，公共组件在 ui/
 site/           VitePress 文档站
 ```

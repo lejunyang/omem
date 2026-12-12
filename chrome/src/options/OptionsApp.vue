@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { IconName } from "../shared/ui/icons";
-import UiBrand from "../shared/ui/UiBrand.vue";
+import type { IconName } from "../shared/ui/icons/icons";
+import UiBrand from "../shared/ui/icons/UiBrand.vue";
 import UiDialogHost from "../shared/ui/UiDialogHost.vue";
-import UiIcon from "../shared/ui/UiIcon.vue";
-import UiNotice from "../shared/ui/UiNotice.vue";
+import UiIcon from "../shared/ui/icons/UiIcon.vue";
+import UiNotice from "../shared/ui/feedback/UiNotice.vue";
 import { useOmem } from "../sidepanel/use-omem";
 import ConnectionsSection from "./ConnectionsSection.vue";
 import MockSetsSection from "./MockSetsSection.vue";

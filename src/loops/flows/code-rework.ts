@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
-import { getRun } from "../../agents/runs.ts";
-import { listTasks, taskLabel, type CodeTask } from "../../agents/code-tasks.ts";
-import type { CodeNote } from "../../agents/code-steer.ts";
-import type { CodeWorkDetail } from "../../agents/code-works.ts";
-import type { Item } from "../../items/store.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
+import { listTasks, taskLabel, type CodeTask } from "../coding/tasks/code-tasks.ts";
+import type { CodeNote } from "../coding/code-steer.ts";
+import type { CodeWorkDetail } from "../coding/tasks/code-works.ts";
+import type { Item } from "../../context/items/store.ts";
 
 const hasResult = (task: CodeTask) => task.state === "done" || task.state === "wontdo" && !task.origin.later &&
   (!!task.answer?.trim() && task.answer.trim() !== "不做" || task.notes.some(note => ["owner", "assistant", "verify"].includes(note.kind) && !/^(本人决定)?不做[。！]?$/.test(note.text.trim()) && !!note.text.trim()));

@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { get, onServerEvent } from "../../../api";
-import Icon from "../../../components/Icon.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
 import UiDesignSpec from "../components/UiDesignSpec.vue";
 import { pageParam } from "../../../lib/route";
@@ -11,7 +11,7 @@ import { scopedSpecsForSpace, specForSpace, specUseText, udPath, type SpecEntry 
 import { currentSpace, state } from "../../../store";
 
 /**
- * 设计 → 规范 (docs/v2/ui-design.md §4): the design specs the person may read, the one the current space
+ * 设计 → 规范 (docs/v2/loops/ui-design.md §4): the design specs the person may read, the one the current space
  * uses marked and opened first; the opened one beside the list (`/uidesign/specs/<名>`, UiDesignSpec).
  */
 const name = pageParam("/uidesign/specs/:id?");

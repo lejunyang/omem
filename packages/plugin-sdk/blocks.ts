@@ -1,11 +1,11 @@
 /**
- * Component blocks (docs/v2/interactive-ui.md), rendered without a framework so omem's web pages,
+ * Component blocks (docs/v2/kernel/interactive-ui.md), rendered without a framework so omem's web pages,
  * the shell's default plugin page and any plugin page draw them the same way:
  *
  * - `renderView`: display components (Markdown, heading, table, chart, metric, compare, timeline).
  * - `renderBlock`: a block of a plugin session — kind "view" (what an agent showed) or "ask" (its
  *   question, with a form when it has fields). omem's own pages draw a question's fields with their
- *   own controls (web/src/components/UiFields.vue); plugin pages use the plain ones here.
+ *   own controls (web/src/modules/asks/components/UiFields.vue); plugin pages use the plain ones here.
  *
  * Charts and figures are drawn by charts.ts, the one drawing omem's own pages use too.
  *
@@ -356,7 +356,7 @@ function chartBox(doc: Document, c: Extract<ViewComponent, { type: "chart" }>, o
 
 // ------------------------------------------------------------------ questions (plugin pages)
 
-/** Whether a field shows, given the values so far (docs/v2/interactive-ui.md, show_if). */
+/** Whether a field shows, given the values so far (docs/v2/kernel/interactive-ui.md, show_if). */
 export function fieldVisible(f: UiField, values: Record<string, unknown>) {
   if (!f.show_if) return true;
   const v = values[f.show_if.field];

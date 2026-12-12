@@ -3,18 +3,18 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { checkSettings, pairForRun, pairSettings, stopPair } from "../../../../src/loops/chat/pair/pair-scout.ts";
-import { receive, registerThreadSender } from "../../../../src/agents/inbox.ts";
-import { ask } from "../../../../src/agents/jobs.ts";
-import { waitForRun, setRunOutput } from "../../../../src/agents/runs.ts";
-import { releaseAll } from "../../../../src/agents/sessions.ts";
-import { conversationMessages, createThread, type ThreadMessage } from "../../../../src/agents/threads.ts";
+import { receive, registerThreadSender } from "../../../../src/kernel/agent/session/inbox.ts";
+import { ask } from "../../../../src/kernel/agent/jobs.ts";
+import { waitForRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
+import { conversationMessages, createThread, type ThreadMessage } from "../../../../src/kernel/agent/session/threads.ts";
 import { pairChecks } from "../../../../src/loops/chat/pair/pair-checks.ts";
-import { upsertSource } from "../../../../src/sources/store.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { boot } from "../../../../src/main.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
 import { createUser, addMember } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { recordLarkSent } from "../../../../src/channels/lark-feedback.ts";
+import { recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 
 it("checks disabled have no queries, promises, timers or runs", () => {
   const app = testApp();

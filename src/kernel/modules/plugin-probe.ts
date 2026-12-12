@@ -1,4 +1,4 @@
-// The extension point a plugin's `ctx.saveProbe` goes through (src/plugins/blocks.ts, sandbox.ts):
+// The extension point a plugin's `ctx.saveProbe` goes through (src/kernel/modules/plugins/catalog/blocks.ts, sandbox.ts):
 // keeping a page probe a plugin built (a Figma frame read as a page tree) is the design module's.
 import type { App } from "../../core/app.ts";
 

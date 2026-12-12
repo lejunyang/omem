@@ -1,5 +1,5 @@
-import type { Ask } from "../../agents/asks.ts";
-import { getRun, runUser, type Run } from "../../agents/runs.ts";
+import type { Ask } from "../../kernel/asks/asks.ts";
+import { getRun, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";

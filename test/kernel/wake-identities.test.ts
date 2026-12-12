@@ -1,15 +1,15 @@
 import { afterEach, expect, it } from "vitest";
-import { receive } from "../../src/agents/inbox.ts";
-import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser, setRunOutput } from "../../src/agents/runs.ts";
-import { takeSteering } from "../../src/agents/steer.ts";
-import { addMessage, createThread, threadMessages } from "../../src/agents/threads.ts";
+import { receive } from "../../src/kernel/agent/session/inbox.ts";
+import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
+import { takeSteering } from "../../src/loops/chat/steer.ts";
+import { addMessage, createThread, threadMessages } from "../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
-import { fireWake, pendingWakes, returnChildReport, scheduleRoundWake, scheduleWake, wakeTime, type WakeInput } from "../../src/agents/wakes.ts";
+import { fireWake, pendingWakes, returnChildReport, scheduleRoundWake, scheduleWake, wakeTime, type WakeInput } from "../../src/loops/supervise/wakes.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, removeMember, updateUser } from "../../src/core/users.ts";
-import { endActing, setActing } from "../../src/rules/acting.ts";
-import { startServer } from "../../src/server/http.ts";
+import { endActing, setActing } from "../../src/loops/rules/acting.ts";
+import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

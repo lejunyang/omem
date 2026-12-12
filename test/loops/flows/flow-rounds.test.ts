@@ -4,14 +4,14 @@ import YAML from "yaml";
 import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { describeFlow, describeStage, parseFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, flowView, ownerAction, proposeFlow, reportStage, startFlow, startRound, stopFlow, updateStageBudget } from "../../../src/loops/flows/engine.ts";
 import { getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts";
-import { __testHandlers, getRun, trackAbort } from "../../../src/agents/runs.ts";
+import { __testHandlers, getRun, trackAbort } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { markOutOfQuota } from "../../../src/agents/capacity.ts";
+import { markOutOfQuota } from "../../../src/kernel/agent/backends/capacity.ts";
 
 const apps: App[] = [];
 const owner = { actor: "owner", userId: "owner" };
@@ -110,7 +110,7 @@ describe("档位、预算与升档", () => {
     const { app } = await setup([work({ ai: "cheap" })], {}, ai);
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.fallback = [{ profile: "test-model", model: "large" }];
-    const dispatch = await import("../../../src/agents/dispatch.ts"), { runRole } = await import("../../../src/agents/runner.ts");
+    const dispatch = await import("../../../src/kernel/agent/run/dispatch.ts"), { runRole } = await import("../../../src/kernel/agent/run/runner.ts");
     const backend = vi.spyOn(dispatch, "runBackend").mockRejectedValue(new Error("usage limit reached"));
     await expect(runRole(app, { role: "assistant", spaceId: "personal", spaces: ["personal"], task: "只核验示例材料", runId: null, execution: { profile: "test-model", model: "small", source: "flow", reason: "流程阶段指定" } })).rejects.toThrow("usage limit");
     expect(backend).toHaveBeenCalledTimes(1); expect(backend.mock.calls[0][1].model).toBe("small");

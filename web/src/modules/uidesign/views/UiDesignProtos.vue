@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
 import { get, onServerEvent } from "../../../api";
-import Icon from "../../../components/Icon.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignFrame from "../components/UiDesignFrame.vue";
 import UiDesignProto from "../components/UiDesignProto.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
-import VirtualList from "../../../components/VirtualList.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 import { pageParam } from "../../../lib/route";
 import { CARRIER, PROTO_STATUS, stageCount, STAGES, udPath, udSpaces, type ProtoStatus, type UiProto } from "../lib/uidesign";
 import { relTime, state } from "../../../store";
 
 /**
- * 设计 → 原型 (docs/v2/ui-design.md §6): the prototypes of the current space (with its repositories'),
+ * 设计 → 原型 (docs/v2/loops/ui-design.md §6): the prototypes of the current space (with its repositories'),
  * last changed first: where each is, its version and how far toward production; one opened beside the
  * list (`/uidesign/protos/<id>`, UiDesignProto).
  */

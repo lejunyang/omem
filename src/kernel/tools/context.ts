@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import type { CommandSandbox } from "../../agents/command-executor.ts";
+import type { CommandSandbox } from "../agent/commands/command-executor.ts";
 
 // Browser and replay add their optional fields next to the types they own.
 export interface ToolContext {

@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { answerAsk, getAsk } from "../../src/agents/asks.ts";
-import { notifyCodeStop } from "../../src/agents/code-stops.ts";
-import { retryRun } from "../../src/agents/retry.ts";
-import { addRunEvent, createRun, getRun, listRuns, runUser, setRunOutput } from "../../src/agents/runs.ts";
-import { createCodeRound } from "../../src/agents/supervisor-code.ts";
+import { answerAsk, getAsk } from "../../src/kernel/asks/asks.ts";
+import { notifyCodeStop } from "../../src/loops/coding/code-stops.ts";
+import { retryRun } from "../../src/kernel/agent/run/retry.ts";
+import { addRunEvent, createRun, getRun, listRuns, runUser, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
+import { createCodeRound } from "../../src/loops/supervise/supervisor-code.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createUser, removeMember, updateUser } from "../../src/core/users.ts";

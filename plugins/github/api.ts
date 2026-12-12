@@ -1,4 +1,4 @@
-import type { PluginConnection, PluginContext } from "../../src/plugins/types.ts";
+import type { PluginConnection, PluginContext } from "../../src/kernel/modules/plugins/types.ts";
 import { accessProblem, hasScope, type AccessProblem } from "./access.ts";
 
 /**

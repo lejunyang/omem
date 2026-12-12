@@ -36,7 +36,7 @@
 
 ## 需求树
 
-业务空间里“系统应该做什么”的长期记录（docs/v2/requirements.md）：系统 → 模块 → 页面 → 功能（需求点），功能下挂测试点。交办和评审按事项挂的需求点开发、核对。
+业务空间里“系统应该做什么”的长期记录（docs/v2/context/requirements.md）：系统 → 模块 → 页面 → 功能（需求点），功能下挂测试点。交办和评审按事项挂的需求点开发、核对。
 
 - `req_tree(space, under?, tests?)` 看树，每个节点有固定 id；`req_read(id)` 看需求、验收、测试点、关联、时间线和最近一次评审的状态。`search(scope: "requirements")` 只查需求点。
 - `save_requirements(ops)`：一批操作原子执行。`add` 用 `key` 起名，同批后面用 `$key` 当 parent；`edit` / `delete` 必须选 `change`：`correct`（写错了，没有业务含义）或 `change`（业务规则变了，写 `reason`，带 `source_refs`）。不要为了改规则删掉重建：用 edit + change，历史才连得上。

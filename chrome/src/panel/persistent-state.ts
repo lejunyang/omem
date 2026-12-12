@@ -1,16 +1,16 @@
-import type { FilterPreset } from "../shared/filter-presets";
-import { normalizeFilterPresets } from "../shared/filter-presets";
+import type { FilterPreset } from "../shared/network/filter-presets";
+import { normalizeFilterPresets } from "../shared/network/filter-presets";
 import { getStorageItems, setStorageItemsAndVerify } from "../shared/extension-storage";
 import {
   type DeviceProfile,
   DEVICE_PROFILE_STORAGE_KEY,
   normalizeDeviceProfiles
-} from "../shared/device-emulation";
+} from "../shared/device/device-emulation";
 import {
   type NetworkControlSettings,
   NETWORK_CONTROL_STORAGE_KEY,
   normalizeNetworkControlSettings
-} from "../shared/network-controls";
+} from "../shared/network/network-controls";
 
 export const PRESET_STORAGE_KEY = "omem.filterPresets";
 

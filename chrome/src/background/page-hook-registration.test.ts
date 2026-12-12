@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { injectDiagnosticBuffer, syncPageHookRegistration } from "./page-hook-registration";
-import { DIAGNOSTIC_CONSOLE_STORAGE_KEY } from "../shared/diagnostic-console";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY } from "../shared/diagnostics/diagnostic-console";
 
 type Script = chrome.scripting.RegisteredContentScript;
 

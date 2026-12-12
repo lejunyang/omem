@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { parseJsonView } from "../../shared/json-viewer";
-import UiButton from "../../shared/ui/UiButton.vue";
-import UiTabs from "../../shared/ui/UiTabs.vue";
+import UiButton from "../../shared/ui/controls/UiButton.vue";
+import UiTabs from "../../shared/ui/controls/UiTabs.vue";
 import type { DetailTab } from "../panel-types";
 import JsonTreeView from "./JsonTreeView.vue";
 import {

@@ -20,11 +20,37 @@ function loadsModule(callee: ts.Expression) {
 // A worker entry point often names both the source (.ts) and its compiled sibling (.js).
 function destination(path: string, moved: ReadonlyMap<string, string>) {
   if (moved.has(path)) return moved.get(path);
-  if (path.endsWith(".js")) return moved.get(path.slice(0, -3) + ".ts")?.replace(/\.ts$/, ".js");
+  if (path.endsWith(".js")) {
+    // Scripts outside dist/ (e.g. upgrades) load the JS from the just-built tree.
+    const prefix = path.startsWith("dist/src/") ? "dist/" : "";
+    const source = path.slice(prefix.length, -3) + ".ts";
+    const next = moved.get(source);
+    return next && prefix + next.replace(/\.ts$/, ".js");
+  }
   // Vite imports types from src without extensions. Preserve that spelling.
   const direct = moved.get(path + ".ts");
   if (direct) return direct.replace(/\.ts$/, "");
   return moved.get(path + "/index.ts")?.replace(/\/index\.ts$/, "").replace(/\.ts$/, "");
+}
+
+// A plugin's skills may be addressed by a template URL whose last segments are dynamic.
+function pluginDirectory(path: string, moved: ReadonlyMap<string, string>) {
+  const root = /^plugins\/[^/]+\//.exec(path)?.[0];
+  const manifest = root && moved.get(root + "plugin.yaml");
+  if (root && manifest) return posix.join(posix.dirname(manifest), path.slice(root.length));
+}
+
+export function rebasePath(file: string, text: string, moved: ReadonlyMap<string, string>, url = false) {
+  const before = posix.dirname(file), after = posix.dirname(moved.get(file) ?? file);
+  const path = text.split(/[?#]/, 1)[0];
+  if (!path || (url ? /^(?:\/|[a-z][\w+.-]*:)/i.test(path) : !/^\.\.?\//.test(path))) return;
+  const oldTarget = posix.join(before, path);
+  const target = (path.endsWith("/") ? pluginDirectory(oldTarget, moved) : destination(oldTarget, moved)) ?? oldTarget;
+  if (posix.relative(before, oldTarget) === posix.relative(after, target)) return;
+  let next = posix.relative(after, target) || ".";
+  if (!/^\.\.?(?:\/|$)/.test(next)) next = "./" + next;
+  if (path.endsWith("/")) next += "/";
+  return next + text.slice(path.length);
 }
 
 /** Both file and the keys of moved are repo-relative paths before this batch. Only edit literal contents. */
@@ -54,19 +80,8 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
       }
     }
   }
-  function rebase(text: string, url = false) {
-    const path = text.split(/[?#]/, 1)[0];
-    if (!path || (url ? /^(?:\/|[a-z][\w+.-]*:)/i.test(path) : !/^\.\.?\//.test(path))) return;
-    const oldTarget = posix.join(before, path);
-    const target = path.endsWith("/") ? oldTarget : destination(oldTarget, moved) ?? oldTarget;
-    if (posix.relative(before, oldTarget) === posix.relative(after, target)) return;
-    let next = posix.relative(after, target) || ".";
-    if (!/^\.\.?(?:\/|$)/.test(next)) next = "./" + next;
-    if (path.endsWith("/")) next += "/";
-    return next + text.slice(path.length);
-  }
   for (const ref of sf.referencedFiles) {
-    const path = rebase(ref.fileName);
+    const path = rebasePath(file, ref.fileName, moved);
     if (path) edits.push({ start: ref.pos, end: ref.end, path });
   }
   function rewrite(node: ts.Node | undefined, url = false) {
@@ -81,7 +96,7 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
     if (!url && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
         ts.isStringLiteralLike(node.left) && ts.isStringLiteralLike(node.right) &&
         node.left.text.endsWith("/") && node.right.text && !node.right.text.includes("/")) {
-      const next = rebase(node.left.text + node.right.text);
+      const next = rebasePath(file, node.left.text + node.right.text, moved);
       if (!next) return;
       const split = next.lastIndexOf("/") + 1;
       edits.push({ start: node.left.getStart(sf) + 1, end: node.left.end - 1, path: next.slice(0, split) });
@@ -94,7 +109,7 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
     if (head && (!head.text.endsWith("/") || /[?#]/.test(head.text) || head.rawText !== head.text)) return;
     const literal = head ?? (ts.isStringLiteralLike(node) ? node : undefined);
     if (!literal) return;
-    const path = rebase(literal.text, url);
+    const path = rebasePath(file, literal.text, moved, url);
     if (path) edits.push({ start: literal.getStart(sf) + 1, end: literal.end - (head ? 2 : 1), path });
   }
 

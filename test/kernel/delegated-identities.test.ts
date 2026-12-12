@@ -1,25 +1,25 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { answerAsk, getAsk, listAsks } from "../../src/agents/asks.ts";
-import { __testHandlers, createRun, getRun, runUser } from "../../src/agents/runs.ts";
-import { saveAgentSpec } from "../../src/agents/specs.ts";
+import { answerAsk, getAsk, listAsks } from "../../src/kernel/asks/asks.ts";
+import { __testHandlers, createRun, getRun, runUser } from "../../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../../src/agents/tools.ts";
-import "../../src/agents/jobs.ts";
-import { saveRole } from "../../src/auth/permissions.ts";
+import "../../src/kernel/agent/jobs.ts";
+import { saveRole } from "../../src/kernel/identity/permissions.ts";
 import { all } from "../../src/core/db.ts";
-import { listNotifications } from "../../src/core/notify.ts";
+import { listNotifications } from "../../src/kernel/asks/notify.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createUser } from "../../src/core/users.ts";
 import { runSubjects } from "../../src/kernel/identity/run-subjects.ts";
-import { endActing, setActing } from "../../src/rules/acting.ts";
+import { endActing, setActing } from "../../src/loops/rules/acting.ts";
 import { testApp } from "../helpers.ts";
 
 const { execute } = vi.hoisted(() => ({
   execute: vi.fn(async (_app: unknown, _input: unknown) => ({ text: "已核对", profileId: "fake", agent: "fake" })),
 }));
-vi.mock("../../src/agents/runner.ts", async orig => ({
-  ...await orig<typeof import("../../src/agents/runner.ts")>(), runRole: execute,
+vi.mock("../../src/kernel/agent/run/runner.ts", async orig => ({
+  ...await orig<typeof import("../../src/kernel/agent/run/runner.ts")>(), runRole: execute,
 }));
 
 afterEach(() => { execute.mockClear(); });

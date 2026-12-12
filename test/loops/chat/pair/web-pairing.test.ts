@@ -1,7 +1,7 @@
 /// <reference path="../../../../web/src/env.d.ts" />
 import { expect, it, vi } from "vitest";
 import { configSchema } from "../../../../src/core/config.ts";
-import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
+import { settingsPatch } from "../../../../src/kernel/identity/settings-sections.ts";
 import { PAIR_LABELS, pairingLine, type PairDisplay } from "../../../../src/loops/chat/pair/pair-labels.ts";
 
 vi.mock("../../../../web/src/api.ts", () => ({ get: vi.fn(() => Promise.reject(new Error("offline"))) }));

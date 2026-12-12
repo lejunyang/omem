@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { connectionLabel } from "../shared/connections";
-import UiButton from "../shared/ui/UiButton.vue";
-import UiIcon from "../shared/ui/UiIcon.vue";
+import UiButton from "../shared/ui/controls/UiButton.vue";
+import UiIcon from "../shared/ui/icons/UiIcon.vue";
 import type { OmemContext } from "./use-omem";
 
 // 连接行上点连接名弹出来的快速切换：列出几条连接，点一下换过去；增删、登录、改名在管理页（「管理连接」）。

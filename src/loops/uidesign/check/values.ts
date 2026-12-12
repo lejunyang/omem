@@ -1,5 +1,5 @@
 /**
- * Literal style values for the source check (docs/v2/ui-design.md §8.2): colors to RGBA, lengths to
+ * Literal style values for the source check (docs/v2/loops/ui-design.md §8.2): colors to RGBA, lengths to
  * px, and which properties take which scale. Pure; nothing here reads files or the database.
  */
 

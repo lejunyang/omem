@@ -1,9 +1,9 @@
-import { installGateBridge } from "./gate-bridge.ts";
+import { installGateBridge } from "./hook/gate-bridge.ts";
 // 页面桥：ISOLATED world 内容脚本，和页面钩子成对注册（只在已授权站点）。
 // 从后台取 Mock 集的编译结果交给钩子；变了重发；把脚本变体和「已 Mock」转给后台。
-import { MOCK_ACK, MOCK_ENGINE_SYNC, MOCK_HIT, MOCK_SAMPLE, MOCK_SAMPLING, parseHit, parseScriptRequest, type MockEnginePayload } from "../shared/mock-hook-wire.ts";
-import { readProjectRuntime, reproductionParam } from "../shared/mock-session.ts";
-import { createMockScriptRequest } from "../shared/mock-script.ts";
+import { MOCK_ACK, MOCK_ENGINE_SYNC, MOCK_HIT, MOCK_SAMPLE, MOCK_SAMPLING, parseHit, parseScriptRequest, type MockEnginePayload } from "../shared/mock/mock-hook-wire.ts";
+import { readProjectRuntime, reproductionParam } from "../shared/mock/mock-session.ts";
+import { createMockScriptRequest } from "../shared/mock/mock-script.ts";
 import {
   HOOK_EVENT_BODY,
   HOOK_EVENT_RECORDING,
@@ -16,7 +16,7 @@ import {
   HOOK_EVENT_SCRIPT,
   HOOK_EVENT_SCRIPT_RESULT,
   type HookRulesPayload
-} from "../shared/page-hook-protocol";
+} from "../shared/network/page-hook-protocol";
 
 installBridge();
 

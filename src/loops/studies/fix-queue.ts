@@ -2,17 +2,17 @@ import type { App } from "../../core/app.ts";
 import type { AppEvent } from "../../core/app.ts";
 import { all, run } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { getItem } from "../../items/store.ts";
-import { can } from "../../auth/permissions.ts";
+import { getItem } from "../../context/items/store.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { canWrite } from "../../core/users.ts";
-import { codeWork } from "../../agents/code-works.ts";
-import { getRun } from "../../agents/runs.ts";
+import { codeWork } from "../coding/tasks/code-works.ts";
+import { getRun } from "../../kernel/agent/run/runs.ts";
 import { assertOwner, findings, markFixedByChange, type Finding } from "./store.ts";
 import { studyScope } from "./scope.ts";
 import { queueFindingFix } from "./fix.ts";
 
 /**
- * The study's own fix queue (docs/v2/studies.md “交给改”): the owner (on the page, or through the
+ * The study's own fix queue (docs/v2/loops/studies.md “交给改”): the owner (on the page, or through the
  * assistant) hands over several findings at once, whatever their round or kind, even after the flow's
  * rounds are over. The host delegates them one at a time, in the order handed over, with the AI the
  * study's scope names for coding and review; each change goes through omem's own review. A change

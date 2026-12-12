@@ -1,6 +1,6 @@
 import type { CheckSchema } from '../../scripts/sql-pg-schema.ts';
 const literal = (v: SqlValue): string => v === null ? 'null' : typeof v === 'string' ? "'" + v.replaceAll("'", "''") + "'" : typeof v === 'object' && 'blob' in v ? "x'" + v.blob + "'" : String(v);
-import type { SqlValue, ValueRow } from '../../src/core/sql-values.ts';
+import type { SqlValue, ValueRow } from '../../src/kernel/db/sql-values.ts';
 
 export const AT = '2026-01-02T03:04:05.006Z';
 export interface TriggerCase {

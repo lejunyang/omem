@@ -1,0 +1,145 @@
+import { openSqliteFile, sqliteExec, all } from "../../core/db.ts";
+import { openPostgres, readWrite } from "../../kernel/db/sql-driver/open.ts";
+import type { DatabaseTarget } from "../../kernel/db/database.ts";
+import { dirname, join } from "node:path";
+import type { App } from "../../core/app.ts";
+import type { ReadJob } from "./read-process.ts";
+import type { VectorChange } from "./vectors/vectors.ts";
+import { SQLiteTextIndex } from "./sqlite-text-index.ts";
+import { PostgresTextSwitch } from "./postgres/postgres-text-switch.ts";
+import type { TextIndexBackend } from "./text-index.ts";
+
+// The service's database: the SQLite file read-only, or its own PostgreSQL connection (DatabaseTarget JSON).
+const postgres = process.argv[2].startsWith("{") ? JSON.parse(process.argv[2]) as DatabaseTarget : undefined;
+const home = postgres ? postgres.home : dirname(process.argv[2]);
+// PostgreSQL: every transaction starts read-only, so SQL sent here cannot change data. The text query alone
+// runs in its own read-write transaction: it takes the index coordinator's share lock (FOR SHARE), and the
+// coordinator makes sure its state table exists.
+const pg = postgres ? openPostgres(postgres.home, postgres, { readOnly: true }) : undefined;
+const db = pg ? pg.db : openSqliteFile(process.argv[2], { readOnly: true });
+let text: TextIndexBackend | undefined;
+const textIndex = () => text ??= postgres ? new PostgresTextSwitch({ home } as App, db) : new SQLiteTextIndex(db);
+const textQuery = (job: Extract<ReadJob, { op: "text-query" }>) => pg ? readWrite(pg.driver, () => textIndex().query(job.kind, job.args)) : textIndex().query(job.kind, job.args);
+/**
+ * The service stops this process when a request runs past its deadline; PostgreSQL would go on running the
+ * query. Each job sets statement_timeout to what is left of its budget (and a second more), so the server
+ * stops too.
+ */
+const bound = (deadline?: number) => { if (pg && deadline) pg.driver.native(`set statement_timeout = ${Math.max(1000, Math.round(deadline - Date.now()) + 1000)}`); };
+// SQL reads do not load the vector engine. Its matrices are initialized only for vector jobs.
+let vectors: typeof import("./vectors/vectors.ts") | undefined;
+async function vectorEngine() {
+  if (!vectors) {
+    vectors = await import("./vectors/vectors.ts");
+    vectors.setVectorIndex(new vectors.MemoryIndex({ snapshotDir: join(home, "cache", "vectors"), graph: await graphOptions() }));
+  }
+  return vectors;
+}
+/**
+ * Large spaces are searched through a graph when usearch loads here (search/vector-graph.ts). Each
+ * generation is built by a child process at low priority; it keeps going if this process exits idle
+ * and the next one picks its files up. OMEM_VECTOR_GRAPH_MIN sets the smallest such space (rows), or
+ * `off`, for evaluating against exact scanning.
+ */
+async function graphOptions(): Promise<import("./vectors/vectors.ts").GraphOptions | undefined> {
+  const env = process.env.OMEM_VECTOR_GRAPH_MIN;
+  if (env === "off") return undefined;
+  const { graphLib } = await import("./vectors/vector-graph.ts");
+  if (!graphLib()) return undefined;
+  const { fork } = await import("node:child_process");
+  const { setPriority } = await import("node:os");
+  const { fileURLToPath } = await import("node:url");
+  const { buildThreads } = await import("./vectors/vector-graph-build.ts");
+  const file = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./vectors/vector-graph-worker.ts" : "./vectors/vector-graph-worker.js", import.meta.url));
+  const dir = join(home, "cache", "vectors");
+  return {
+    min: env && Number.isFinite(Number(env)) ? Number(env) : 10_000,
+    build: (space, key, gen) => new Promise((resolve) => {
+      const child = fork(file, [process.argv[2], space, dir, key, String(gen), String(buildThreads())], { execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
+      try { if (child.pid) setPriority(child.pid, 10); } catch { /* not allowed here */ }
+      child.on("error", () => resolve(false));
+      child.on("exit", (code) => resolve(code === 0));
+      // fork needs the channel; nothing goes over it, and the build does not stop when this process exits.
+      child.unref(); child.channel?.unref();
+    }),
+  };
+}
+// The vector lane holds the loaded matrices: it waits longer before giving their memory back.
+const idleMs = Number(process.argv[3]) || 300_000;
+process.removeAllListeners("warning");
+if (!postgres) sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 1000;");
+let modelKey = "";
+let idle: ReturnType<typeof setTimeout>;
+let queue = Promise.resolve();
+const armIdle = () => { clearTimeout(idle); idle = setTimeout(() => process.exit(0), idleMs); idle.unref(); };
+process.on("disconnect", () => process.exit(0));
+process.on("message", (message: { id: number; job: ReadJob; deadline?: number; op?: string; change?: VectorChange }) => {
+  if (message.op === "invalidate") {
+    // Chunk changes reach the matrices through vector_log; only a clear (model change) is sent.
+    if (message.change?.op === "clear") vectors?.vectorIndex().clear();
+    return;
+  }
+  clearTimeout(idle);
+  queue = queue.then(async () => {
+    const { id, job } = message;
+    const phases: Record<string, { ms: number; status: "ok" }> = {};
+    const measure = async <T>(name: string, fn: () => Promise<T>) => {
+      const start = performance.now(); const result = await fn();
+      phases[name] = { ms: Math.round(performance.now() - start), status: "ok" };
+      return result;
+    };
+    try {
+      bound(message.deadline);
+      let result: unknown;
+      if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
+      else if (job.op === "scan-lines") {
+        const { scanLines } = await import("./scan-lines.ts");
+        result = await measure(`${job.stage ?? "scan"}.sql`, async () => scanLines(all(db, job.sql, ...job.params) as Parameters<typeof scanLines>[0], job));
+      }
+      else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => textQuery(job));
+      else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
+        const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");
+        result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job.vector, job.sql, job.params, job.threshold, job.limit);
+      }
+      else if (job.op === "browser-context") {
+        const { queryBrowserContext } = await import("./browser/browser-context-worker.ts");
+        result = await queryBrowserContext(db, job);
+      }
+      else if (job.op === "watch-origins") {
+        const { watchRunSourceSpaces } = await import("../../kernel/base/message-origins.ts");
+        result = watchRunSourceSpaces({ db }, job.runId, job.granted);
+      } else if (job.op === "prepare") {
+        const { vectorIndex } = await vectorEngine();
+        result = await measure("vector.load", () => vectorIndex().prepare({ db } as App, job.spaces));
+      }
+      else if (job.op === "rerank") {
+        const { rerankLocally, rerankLoadError } = await import("./rerank.ts");
+        result = await measure("rerank.score", () => rerankLocally({ db, config: job.config } as App, job.query, job.passages, job.timeoutMs));
+        // No scores because the model would not load: say why, so the settings page can show it.
+        if (result === null && rerankLoadError()) throw new Error(rerankLoadError());
+      } else {
+        const mod = await import("./vectors/embeddings.ts");
+        const key = JSON.stringify(job.config.embeddings);
+        if (modelKey !== key) { if (modelKey) mod.resetEmbedder(); modelKey = key; }
+        const app = { db, config: job.config } as App;
+        if (job.op === "embed") result = await measure("embedding", () => mod.embedLocally(app, job.texts, job.kind));
+        else {
+          const q = job.vector ?? (await measure("vector.embed", () => mod.embedLocally(app, [job.query], "query")))[0];
+          if (!q) result = [];
+          else {
+            const { vectorIndex } = await vectorEngine();
+            await measure("vector.load", () => vectorIndex().prepare(app, job.spaces));
+            result = await measure("vector.scan", async () => vectorIndex().search(app, q, job.spaces, job.limit));
+          }
+        }
+      }
+      process.send?.({ id, result, phases, stats: vectors?.vectorIndex().stats() ?? { spaces: 0, vectors: 0, bytes: 0 } });
+    } catch (e) {
+      // statement_timeout: the job ran out of its budget (the service may not have noticed yet).
+      const timeout = (e as { sqlState?: string }).sqlState === "57014";
+      process.send?.({ id: message.id, error: `检索查询失败：${(e as Error).message.slice(0, 300)}`, timeout });
+    }
+    finally { armIdle(); }
+  });
+});
+armIdle();

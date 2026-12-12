@@ -2,7 +2,7 @@ import { appendFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { toOtlp } from "../../packages/plugin-sdk/otlp.ts";
 import type { TelemetryEventV1 } from "../../packages/plugin-sdk/telemetry.ts";
-import type { PluginApi } from "../../src/plugins/types.ts";
+import type { PluginApi } from "../../src/kernel/modules/plugins/types.ts";
 
 const DAY = 86400_000;
 const files = /^(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.jsonl$/;

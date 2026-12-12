@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { DEFAULT_TAB_SETTINGS, type TabSettings } from "../shared/tab-tidy";
-import UiCheckbox from "../shared/ui/UiCheckbox.vue";
-import UiInput from "../shared/ui/UiInput.vue";
-import UiNotice from "../shared/ui/UiNotice.vue";
-import UiSegmented from "../shared/ui/UiSegmented.vue";
+import { DEFAULT_TAB_SETTINGS, type TabSettings } from "../shared/tabs/tab-tidy";
+import UiCheckbox from "../shared/ui/controls/UiCheckbox.vue";
+import UiInput from "../shared/ui/controls/UiInput.vue";
+import UiNotice from "../shared/ui/feedback/UiNotice.vue";
+import UiSegmented from "../shared/ui/controls/UiSegmented.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
-import { tabsAsk, TabsError } from "../sidepanel/use-tabs";
-import { failureText, parseIdleDays } from "../sidepanel/tabs-view";
+import { tabsAsk, TabsError } from "../sidepanel/tabs/use-tabs";
+import { failureText, parseIdleDays } from "../sidepanel/tabs/tabs-view";
 
 // 管理页「标签页」：整理标签页的四个设置（后台存 omem.tabs.settings，经 omem-tabs:settings:get|set 读写，不直接碰 storage）。
 // 两个开关默认关：自动收起、允许助手查看全部标签页。后者打开以后助手在对话里能读清单、提方案，但动标签页仍要本人在侧边栏点「应用」。

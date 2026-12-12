@@ -1,4 +1,4 @@
-import type { PluginConnection, PluginContext } from "../../src/plugins/types.ts";
+import type { PluginConnection, PluginContext } from "../../src/kernel/modules/plugins/types.ts";
 
 /** Shared by the Figma tools: the caller's connection, calls with readable errors, ids from links. */
 export const PROVIDER = "connect-figma";

@@ -1,0 +1,339 @@
+import { availableLogin, usableCredential } from "../credentials/credentials.ts";
+import type { DescribedOperation } from "../commands/operation-facts.ts";
+import { digest, executableName, type Operation } from "../commands/operation-policy.ts";
+import type { App } from "../../../core/app.ts";
+import type { CommandRule, OperationRule } from "../../../core/config.ts";
+import { all, one, run } from "../../../core/db.ts";
+import { now, truncate, webLink } from "../../../core/util.ts";
+import { findUser, nameForOthers, OWNER } from "../../../core/users.ts";
+import { audit } from "../../identity/permissions.ts";
+import { addRunEvent } from "../run/runs.ts";
+import type { Ask } from "../../asks/asks.ts";
+import type { ToolContext } from "../../tools/context.ts";
+import { commandLine, type Approver, type Remember, withEntry, rememberLabel } from "./policy.ts";
+
+/** Grants are per conversation, else per chain of runs (a wake continues its parent's chain). */
+export function chainOf(app: App, runId: string | null): string {
+  if (!runId) return "none";
+  let id = runId;
+  for (let i = 0; i < 20; i++) {
+    const r = one<{ input: string; parent_id: string | null }>(app.db, "select input, parent_id from runs where id = ?", id);
+    if (!r) break;
+    const input = safeJson(r.input) as { conversationId?: string; threadId?: string };
+    const conv = input.conversationId ?? input.threadId;
+    if (conv) return `conv:${conv}`;
+    if (!r.parent_id) break;
+    id = r.parent_id;
+  }
+  return `run:${id}`;
+}
+
+export function safeJson(s: string | null | undefined): Record<string, unknown> {
+  try {
+    return (JSON.parse(s ?? "{}") as Record<string, unknown>) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** What an ask of this kind keeps in its context. */
+export type OperationGrant = {
+  browser?: BrowserGrant;
+  judge?: string; judgeReason?: string; keyed?: boolean;
+  /** The judge's "以后不再审批" and the choice that picks it (its index among the card's options). */
+  remember?: Remember; rememberChoice?: number;
+  operation?: DescribedOperation;
+  effectChoices?: "guest" | "judge" | "owner-lend";
+  /** The command's arguments as the approver sees them (secrets masked, command-args.ts). */
+  shown?: string[];
+  member: string;
+  ruleId: string;
+  egressFallback?: boolean;
+  fieldSummary?: string;
+  revision: number;
+  kind: Operation["kind"];
+  argsHash?: string;
+  scope?: "once" | "run" | "always";
+  runKey: string;
+  ownerChoices: boolean;
+  /** The owner may let the rest of this run's calls under the same rule through (a turn answering a colleague): no lasting rule change. */
+  runChoice?: boolean;
+  /** On the caller's card: who already approved this command on a pre-request's card, and why it still comes to them. */
+  preApproved?: string;
+  /** Approving also lends the owner's login for this call (credential-execution.ts ownerLendLine): what the card says about it. */
+  ownerLend?: string;
+  /** A write in a browser profile lent with each write asked (remote/lending.ts): its owner may let the rest of the run's through. */
+  lendChoice?: boolean;
+};
+export type GateContext = Partial<OperationGrant> & {
+  handler: "command-gate";
+  key: string;
+  chain: string;
+  command: string;
+  args: string[];
+  cwd: string;
+  rule: number;
+  reuse: CommandRule["reuse"];
+  expireHours: number;
+  note: string;
+  reason: string;
+  approverName: string;
+  approverWhy: string;
+  lark: Approver["lark"];
+  callerOnly?: boolean;
+  ownerLark: string | null;
+  /** Until when the card can be answered. */
+  expiresAt: string;
+  /** Until when an approval lets the command through (set when approved). */
+  grantUntil?: string;
+  used?: number;
+  /** An approval the agent asked for in advance, on a card in the business chat (request_command_approval). */
+  pre?: PreRequest;
+  /** On the pre-request's card once the command went through: whose login ran it, or where it went next. */
+  outcome?: string;
+};
+
+/** Who may answer a pre-request's card, where it was posted, and the calls one click approves (each runs once). */
+export type PreRequest = {
+  approvers: { userId: string; name: string; lark: string; larkIds: string[] }[];
+  title: string;
+  summary: string;
+  chatId: string;
+  bot: string | null;
+  /** Absent on cards made before sets: the card's own command, args hash and directory are its one call. */
+  commands?: PreCommand[];
+};
+/** One call on a pre-request's card. `cwd` null: any directory (a script the agent starts may run it from wherever it is). */
+export type PreCommand = { command: string; shown: string[]; argsHash: string; cwd: string | null; judgeReason?: string; used?: number; wrapperTurn?: string; outcome?: string };
+
+type BrowserGrant = {
+  browserId: string; method: string; host: string; path: string; rule: string;
+  body?: string; reason?: string; requestKey: string; rulesVersion: string; allowRule: OperationRule;
+};
+export type BrowserCheck = { body?: string; browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number; /** Only the host's claimed replay task supplies this. */ skill?: string };
+export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; rule?: string; skill?: string; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string;
+  /** Allowed on this member's login, by his own approval of this exact call (request_command_approval): the host runs it there. */
+  holder?: string };
+
+/** Gate requests waiting for an ask's answer (in this process). */
+const waiting = new Map<string, Set<(a: Ask) => void>>();
+
+export function signalDecision(ask: Ask) {
+  const set = waiting.get(ask.id);
+  if (!set?.size) return false;
+  for (const wake of [...set]) wake(ask);
+  return true;
+}
+
+export function waitDecision(id: string, ms: number, signal?: AbortSignal): Promise<Ask | null> {
+  return new Promise((resolve) => {
+    const set = waiting.get(id) ?? new Set();
+    waiting.set(id, set);
+    const done = (a: Ask | null) => {
+      signal?.removeEventListener("abort", abort);
+      clearTimeout(timer);
+      set.delete(done as (a: Ask) => void);
+      if (!set.size) waiting.delete(id);
+      resolve(a);
+    };
+    const timer = setTimeout(() => done(null), ms);
+    const abort = () => done(null);
+    set.add(done as (a: Ask) => void);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort",abort,{once:true});
+  });
+}
+
+export function record(app: App, runId: string | null, actor: string, action: string, c: { command: string; args: string[]; cwd: string; approver?: string; result: string; rule?: number; askId?: string }) {
+  const grant = c.askId ? safeJson(one<{context:string}>(app.db,"select context from asks where id=?",c.askId)?.context) as GateContext : undefined;
+  audit(app, actor, action.replace(/^command\./,(grant?.kind ?? "command")+"."), c.command, { kind: grant?.kind ?? "command", member: grant?.member ?? actor, ruleId: grant?.ruleId, revision: grant?.revision, command: c.command, argsHash: grant?.argsHash ?? digest(c.args), cwd: c.cwd, runId, approver: c.approver ?? null, result: c.result, rule: c.rule ?? null, askId: c.askId ?? null });
+  if (runId && one(app.db, "select 1 from runs where id = ?", runId))
+    addRunEvent(app, runId, "status", { text: `命令拦截：${truncate(commandLine(c.command, c.args), 200)} → ${c.result}`, commandGate: { command: c.command, action, approver: c.approver ?? null, askId: c.askId ?? null } });
+}
+
+/** Reserve a one-shot for this prompt or consume it at the final check. */
+export function useGrant(app: App, id: string, wrapperTurn: string | null, reserveForTurn?: string) {
+  const g = safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", id)?.context) as GateContext;
+  if (g.reuse === "window") return true;
+  if (reserveForTurn)
+    return run(app.db, `update asks set context=json_set(context,'$.wrapperTurn',?) where id=?
+      and json_extract(context,'$.wrapperTurn') is null and coalesce(json_extract(context,'$.used'),0)=0`, reserveForTurn, id).changes > 0;
+  return run(app.db, `update asks set context=json_set(context,'$.used',1) where id=?
+    and (json_extract(context,'$.wrapperTurn') is null or json_extract(context,'$.wrapperTurn')=?)
+    and coalesce(json_extract(context,'$.used'),0)=0`, id, wrapperTurn).changes > 0;
+}
+
+// ---- approvals asked for in advance (request_command_approval) ----------------------------------
+
+export type CommandOp = { kind: "command"; executable: string; argv: string[]; cwd: string };
+/** Runs an approval asked for in advance may speak for: an agent's own run, never a guest's, a shadow or a view. */
+export const preEligible = (ctx: ToolContext) => !!ctx.runId && ctx.actor === "agent" && ctx.role !== "guest" && ctx.commandHomeUser !== null && !ctx.shadow && !ctx.view && !ctx.boardAccess;
+/** The working directory as an approval binds it (a trailing slash does not make it another one). */
+export const cwdKey = (cwd: string) => cwd.trim().replace(/[\\/]+$/, "") || cwd.trim();
+export const contextOf = (app: App, id: string) => safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", id)?.context) as GateContext;
+
+/** The approval rule a policy decision stands for, in the shape the cards and grants keep. */
+export function approvalRule(policy: OperationRule, command: string): CommandRule {
+  return { command, args: "", note: policy.title ?? "", action: "approve",
+    approver: policy.approval?.approver ?? "owner", approvers: policy.approval?.approvers ?? [],
+    expireHours: (policy.approval?.expiresSeconds ?? 86400) / 3600, waitSeconds: policy.approval?.waitSeconds ?? 90, reuse: policy.approval?.reuse ?? "once" };
+}
+
+/** The calls a pre-request's card approves; a card from before sets is its own one call (index -1). */
+export function preCommands(c: GateContext): (PreCommand & { index: number })[] {
+  if (c.pre?.commands) return c.pre.commands.map((p, index) => ({ ...p, index }));
+  return [{ command: c.command, shown: c.shown ?? c.args, argsHash: c.argsHash ?? "", cwd: c.cwd, judgeReason: c.judgeReason, used: c.used, wrapperTurn: (c as { wrapperTurn?: string }).wrapperTurn, outcome: c.outcome, index: -1 }];
+}
+const preMatches = (p: PreCommand, op: CommandOp) =>
+  p.command === executableName(op.executable) && p.argsHash === digest(op.argv) && (p.cwd === null || p.cwd === cwdKey(op.cwd));
+
+/** The newest pre-request in this chain that lists exactly this call: still waiting, or answered with this call not used yet. */
+export function latestPre(app: App, chain: string, op: CommandOp): { id: string; index: number } | undefined {
+  const at = now();
+  const rows = all<{ id: string; status: string; context: string }>(app.db, `select id, status, context from asks where json_extract(context,'$.handler')='command-gate'
+    and json_extract(context,'$.pre') is not null and json_extract(context,'$.chain')=?
+    and ((status='pending' and json_extract(context,'$.expiresAt') > ?) or (status='answered' and json_extract(context,'$.grantUntil') > ?))
+    order by created_at desc limit 50`, chain, at, at);
+  for (const r of rows) {
+    const hit = preCommands(safeJson(r.context) as GateContext).find((p) => preMatches(p, op) && (r.status === "pending" || !p.used));
+    if (hit) return { id: r.id, index: hit.index };
+  }
+}
+
+/** Reserve one call of a card for this prompt, or use it up at the final check (useGrant, for one call of the set). */
+export function usePreCommand(app: App, id: string, index: number, wrapperTurn: string | null, reserveForTurn?: string) {
+  if (index < 0) return useGrant(app, id, wrapperTurn, reserveForTurn);
+  const at = `$.pre.commands[${index}]`;
+  if (reserveForTurn)
+    return run(app.db, `update asks set context=json_set(context,'${at}.wrapperTurn',?) where id=?
+      and json_extract(context,'${at}.wrapperTurn') is null and coalesce(json_extract(context,'${at}.used'),0)=0`, reserveForTurn, id).changes > 0;
+  return run(app.db, `update asks set context=json_set(context,'${at}.used',1) where id=?
+    and (json_extract(context,'${at}.wrapperTurn') is null or json_extract(context,'${at}.wrapperTurn')=?)
+    and coalesce(json_extract(context,'${at}.used'),0)=0`, id, wrapperTurn).changes > 0;
+}
+
+/** Note on the card what became of one call; `use` also uses it up (it went on to another card). Whether anything changed. */
+export function markPre(app: App, id: string, index: number, outcome: string, use = false) {
+  const at = index < 0 ? "$" : `$.pre.commands[${index}]`;
+  return run(app.db, `update asks set context=json_set(context,'${at}.outcome',?${use ? `,'${at}.used',1` : ""}) where id=?${use ? ` and coalesce(json_extract(context,'${at}.used'),0)=0` : ""}`, outcome, id).changes > 0;
+}
+
+/** Whether `holder`'s own login for this command can be used here (the owner's is this machine's). */
+export function holderLogin(app: App, holder: string, kind: string) {
+  if (holder !== OWNER) return usableCredential(app, holder, kind);
+  return availableLogin(app, OWNER, kind) && app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
+}
+
+export const shownName = (app: App, user: string) => nameForOthers(app, user);
+
+export function commandChoices(c: GateContext) {
+  const once = { label: "只这一次", action: "approve" };
+  const run = { label: "这次运行里的同类操作", action: "run" };
+  if (c.effectChoices === "guest") return [
+    { label: "只读，以后这类直接跑", action: "effect-read" },
+    { label: "会改东西，这次可以", action: "effect-write" },
+    ...(c.runChoice ? [{ label: "这次运行里都可以", action: "run" }] : []),
+  ];
+  if (c.effectChoices === "owner-lend") return [
+    { label: "只读，以后直接用我的登录", action: "effect-read" },
+    { label: "是写操作，只这一次", action: "effect-write" },
+  ];
+  const choices = [once];
+  if (c.browser) {
+    if (c.ownerChoices) choices.push({ label: "以后不再审批", action: "always" });
+  } else if (c.judge) {
+    if (c.keyed) choices.push({ label: "本轮对同一对象放行", action: "run" });
+    if (c.remember && c.rememberChoice) choices.push({ label: rememberLabel(c.remember), action: c.rememberChoice === 1 ? "run" : "always" });
+  } else if (c.lendChoice) {
+    choices.push({ label: "这次运行里一律放行", action: "run" });
+  } else {
+    if (c.ownerChoices || c.runChoice) choices.push(run);
+    if (c.ownerChoices) choices.push({ label: "以后按这条规则放行", action: "always" });
+  }
+  if (c.effectChoices === "judge") choices.push(
+    { label: "只读，以后这类不用问", action: "effect-read" },
+    { label: "是写操作", action: "effect-write" },
+  );
+  return choices;
+}
+
+export const effectChoice = (c: GateContext, index: number | null | undefined) => {
+  if (!c.effectChoices || index == null) return;
+  const action = commandChoices(c)[index]?.action;
+  return action === "effect-read" ? "read" : action === "effect-write" ? "write" : undefined;
+};
+/** The judge's "以后不再审批": add its entry to the plugin's own text setting of the person whose call it judged. */
+export async function rememberJudged(app: App, c: GateContext, by: string, runId: string | null) {
+  const r = c.remember!, pluginId = c.judge!.split(":")[0], user = c.member ?? OWNER;
+  const { getPlugin } = await import("../../modules/plugins/registry.ts");
+  const { savePluginSettings } = await import("../../modules/plugins/settings.ts");
+  const p = getPlugin(pluginId);
+  const field = p.manifest.settings.find(x => x.key === r.setting);
+  if (!field || field.type !== "text") throw new Error(`插件 ${pluginId} 没有文字设置 ${r.setting}`);
+  const current = String(p.env.settings(app, user)[r.setting] ?? "");
+  const next = withEntry(current, r.value);
+  if (next !== null) {
+    savePluginSettings(app, pluginId, p.manifest.settings, user, p.manifest.space?.id ?? "personal", { [r.setting]: next });
+    app.emit({ type: "plugin", plugin: pluginId, conversationId: "", settings: true });
+  }
+  audit(app, by, "operation.remember", c.command, { plugin: pluginId, setting: r.setting, value: r.value, member: user, runId });
+}
+
+export function runInfo(app: App, runId: string | null) {
+  if (!runId) return null;
+  const r = one<{ title: string; kind: string; input: string }>(app.db, "select title, kind, input from runs where id = ?", runId);
+  if (!r) return null;
+  const input = safeJson(r.input) as { spec?: string; role?: string; rule?: { name?: string } };
+  return { title: r.title, who: input.spec ?? input.role ?? r.kind, rule: input.rule?.name ?? null, link: webLink(app, `#/runs/${runId}`) };
+}
+
+export function settled(app: App, ask: Ask) {
+  const by = ask.answeredBy ? (findUser(app, ask.answeredBy) ? nameForOthers(app, ask.answeredBy) : ask.answeredBy) : undefined;
+  return ask.status === "cancelled" ? { kind: "expired" as const } : { kind: ask.approved ? ("approved" as const) : ("declined" as const), by, text: [ask.answer, ask.result].filter(Boolean).join("。") };
+}
+
+/** An answer nobody's command was waiting for: wake the run that asked, or tell the owner. */
+export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) {
+  const runId = ask.runId;
+  const { notify } = await import("../../asks/notify.ts");
+  // Nothing is left to pick the decision up. The approver's own card already shows how it ended: when
+  // that was the owner, this is only a record on the web; someone else's decision the owner hears of
+  // with the day's other progress.
+  const fallback = () => notify(app, { title: "命令审批有了结果", body: note, link: runId ? `#/runs/${runId}` : "#/", urgency: c.approverName === "本人" ? "silent" : "later" });
+  if (!runId) return fallback();
+  const r = one<{ input: string; user_id: string | null }>(app.db, "select input,user_id from runs where id = ?", runId);
+  const input = safeJson(r?.input) as { conversationId?: string; threadId?: string; spec?: string; itemStepApproval?: string };
+  // An approval received while the original request is waiting still goes through signalDecision.
+  // Once it is no longer waiting, don't start an untracked second attempt at this one-shot step.
+  if (input.itemStepApproval) return notify(app, { userId: r?.user_id ?? OWNER, title: "事项步骤的命令审批有了结果",
+    body: "原执行轮已不在等这项审批，不会自动再执行。请先核对步骤结果。", link: `#/runs/${runId}` });
+  const conversationId = input.conversationId ?? input.threadId;
+  const target = conversationId ? { conversationId } : input.spec ? { spec: input.spec, resumeRunId: runId } : null;
+  if (!target) return fallback();
+  try {
+    const { fireWake } = await import("../../../loops/supervise/wakes.ts");
+    const w = fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt });
+    if (w.runId && ask.approved) run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", w.runId, ask.id);
+    if (w.skipped) fallback();
+  } catch (e) {
+    console.warn(`[omem] 命令审批后唤醒运行 ${runId} 失败：${(e as Error).message}`);
+    fallback();
+  }
+}
+
+/**
+ * The owner told the conversation that this turn may use their login: the cards it is waiting on for calls made
+ * for a colleague are approved as the owner, for the rest of the run where the card offers that. Cards for
+ * calls a rule or the plugin holds (writes) stay.
+ */
+export async function releaseGuestCards(app: App, runId: string) {
+  const { answerAsk } = await import("../../asks/asks.ts");
+  const waiting = all<{ id: string; context: string }>(app.db, `select id, context from asks where status='pending' and run_id=?
+    and json_extract(context,'$.handler')='command-gate' and json_extract(context,'$.ruleId') like 'guest/%'`, runId);
+  let released = 0;
+  for (const row of waiting) {
+    const c = safeJson(row.context) as GateContext;
+    await answerAsk(app, row.id, { approved: true, by: OWNER, choice: c.runChoice ? (c.effectChoices === "guest" ? 2 : 1) : c.effectChoices === "guest" ? undefined : 0 }).then(() => { released++; }, () => { /* Expired or answered meanwhile. */ });
+  }
+  return released;
+}

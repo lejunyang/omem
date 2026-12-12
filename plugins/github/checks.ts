@@ -1,4 +1,4 @@
-import type { PluginConnection } from "../../src/plugins/types.ts";
+import type { PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 import { HEADERS } from "./api.ts";
 
 /**

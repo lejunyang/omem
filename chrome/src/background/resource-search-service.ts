@@ -13,13 +13,13 @@ import {
   type ResourceIgnoreRule,
   type ResourceSearchOptions,
   type SourceMappedResource
-} from "../shared/resource-search";
+} from "../shared/resources/resource-search";
 import type {
   IngestedResource,
   ResourceSearchIndexSnapshot,
   ResourceSearchMessage,
   ResourceSearchResponse
-} from "../shared/resource-search-messages";
+} from "../shared/resources/resource-search-messages";
 
 interface ResourceSearchServiceDeps {
   attachDebugger: (tabId: number) => Promise<void>;

@@ -4,15 +4,15 @@ import YAML from "yaml";
 import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { notify, type Notification } from "../../../src/core/notify.ts";
-import { createRun, getRun } from "../../../src/agents/runs.ts";
+import { notify, type Notification } from "../../../src/kernel/asks/notify.ts";
+import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, itemFlow, progress } from "../../../src/loops/flows/store.ts";
 import { withoutBareIds } from "../../../src/loops/flows/stages/notice.ts";
-import { itemNotificationCard } from "../../../src/channels/item-notification.ts";
+import { itemNotificationCard } from "../../../src/context/items/item-notification.ts";
 
 const apps: App[] = [];
 afterEach(async () => {

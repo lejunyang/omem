@@ -14,68 +14,68 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Page } from "playwright";
-import { addMessage, createThread } from "../src/agents/threads.ts";
-import { createAsk } from "../src/agents/asks.ts";
-import { savePage } from "../src/agents/ui-pages.ts";
-import { findAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
+import { createAsk } from "../src/kernel/asks/asks.ts";
+import { savePage } from "../src/kernel/asks/ui-pages.ts";
+import { findAgentSpec, saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createSession, pluginContext } from "../src/plugins/blocks.ts";
-import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
-import { embedders, itemProviders, notifiers, rerankers, retrievers } from "../src/plugins/process-hooks.ts";
-import { linkPlugin } from "../src/plugins/links.ts";
-import { checkHookSecret, createHookSecret } from "../src/plugins/hooks.ts";
+import { createSession, pluginContext } from "../src/kernel/modules/plugins/catalog/blocks.ts";
+import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
+import { embedders, itemProviders, notifiers, rerankers, retrievers } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { linkPlugin } from "../src/kernel/modules/plugins/catalog/links.ts";
+import { checkHookSecret, createHookSecret } from "../src/kernel/modules/plugins/hooks/hooks.ts";
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { invite, savePeers } from "../src/core/peers.ts";
-import { setKey } from "../src/core/ai-keys.ts";
-import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/plugins/store.ts";
-import { registerFormats } from "../src/plugins/formats.ts";
-import type { PluginManifest } from "../src/plugins/registry.ts";
+import { invite, savePeers } from "../src/kernel/peers/peers.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
+import { registerFormats } from "../src/kernel/modules/plugins/catalog/formats.ts";
+import type { PluginManifest } from "../src/kernel/modules/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
-import { recordReview } from "../src/agents/review.ts";
-import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
+import { recordReview } from "../src/loops/coding/review/review.ts";
+import { addRunEvent, createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { pairingLine } from "../src/loops/chat/pair/pair-labels.ts";
 import { App } from "../src/core/app.ts";
 import { memberAssistValues, networkPolicySchema } from "../src/core/config.ts";
-import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/agents/credentials.ts";
-import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { closeVault } from "../src/auth/vault.ts";
+import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/kernel/agent/credentials/credentials.ts";
+import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
+import { closeVault } from "../src/kernel/identity/vault.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { audit } from "../src/auth/permissions.ts";
+import { audit } from "../src/kernel/identity/permissions.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { addItemEvent, upsertItem } from "../src/items/store.ts";
-import { addMaterials } from "../src/items/materials.ts";
-import type { ChangeType } from "../src/items/changes.ts";
-import { createLine } from "../src/items/lines.ts";
-import { attachBrief, sendToday } from "../src/items/today.ts";
-import { itemContext, saveContext } from "../src/channels/listen.ts";
-import { setParent } from "../src/items/parent.ts";
+import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
+import type { ChangeType } from "../src/context/items/changes/changes.ts";
+import { createLine } from "../src/context/items/work/lines.ts";
+import { attachBrief, sendToday } from "../src/context/items/today.ts";
+import { itemContext, saveContext } from "../src/loops/intake/listen.ts";
+import { setParent } from "../src/context/items/parent.ts";
 import { parseFlow } from "../src/loops/flows/definitions.ts";
 import { proposeFlow, startFlow } from "../src/loops/flows/engine.ts";
 import { saveGateChecks } from "../src/loops/flows/plugins/gates.ts";
-import { answerAsk } from "../src/agents/asks.ts";
+import { answerAsk } from "../src/kernel/asks/asks.ts";
 import { changeStage } from "../src/loops/flows/store.ts";
 import { createDesign, getDesign, setConcernState, submitRevision } from "../src/loops/designs/store.ts";
-import { recordReqStatus, saveReqs } from "../src/items/requirements.ts";
-import { recordTests } from "../src/items/req-tests.ts";
+import { recordReqStatus, saveReqs } from "../src/context/items/work/requirements.ts";
+import { recordTests } from "../src/context/items/work/req-tests.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { resolveCitationsNow } from "../src/channels/citations.ts";
-import { recordFiring, saveRule } from "../src/rules/store.ts";
-import { saveProbe } from "../src/rules/probes.ts";
-import { startServer } from "../src/server/http.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { addSourceNote, setAttention, setNodeLevel } from "../src/sources/attention.ts";
-import { recordWikiNodes } from "../src/channels/lark-wiki.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
+import { resolveCitationsNow } from "../src/kernel/channels/citations.ts";
+import { recordFiring, saveRule } from "../src/loops/rules/store.ts";
+import { saveProbe } from "../src/loops/rules/probes/probes.ts";
+import { startServer } from "../src/app/http/server.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
+import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
-import { defineMetric, recordPoints } from "../src/data/metrics.ts";
-import { snapshotOmemUsage } from "../src/data/omem-usage.ts";
-import { writeWorkFile } from "../src/sources/work.ts";
-import { recordFinding, type FindingInput } from "../src/sources/findings.ts";
-import { writeProfileFact } from "../src/sources/profiles.ts";
+import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
+import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
+import { writeWorkFile } from "../src/context/sources/work.ts";
+import { recordFinding, type FindingInput } from "../src/context/sources/findings.ts";
+import { writeProfileFact } from "../src/context/sources/profiles.ts";
 import { overflowIssues, overflowReport } from "./overflow-check.ts";
 
 const serveOnly = process.argv.includes("--serve");
@@ -310,7 +310,7 @@ const mem = [
   { kind: "preference", subject: "评审", content: "评审退款相关改动时先看金额精度和尾差处理", sourceRefs: [], folder: "工作习惯" },
 ] as const;
 for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "personal" : "shop", kind: m.kind as never, subject: m.subject, content: m.content, sourceRefs: [...m.sourceRefs], folder: m.folder, createdBy: "agent", ...("asks" in m ? { asks: [...m.asks] } : {}) });
-// ---- citation anchors (docs/v2/cite-anchors.md §5): a memory whose cited code moved, one whose passage changed,
+// ---- citation anchors (docs/v2/context/cite-anchors.md §5): a memory whose cited code moved, one whose passage changed,
 // and a review finding (a record) whose cited passage changed, for the drawer's status line and the lists' marks.
 {
   const shareV1 = ["// 订单优惠按已发货行分摊", "export function share(lines, discount) {", "  const paid = lines.reduce((s, l) => s + l.paid, 0);", "  const parts = lines.map((l) => Math.floor((discount * l.paid) / paid));", "  const rest = discount - parts.reduce((s, p) => s + p, 0);", "  parts[parts.length - 1] += rest;", "  return parts;", "}", "", "export function cents(amount) {", "  if (Math.round(amount * 100) !== amount * 100) throw new Error(\"金额超过两位小数\");", "  return Math.round(amount * 100);", "}"];
@@ -334,7 +334,7 @@ addItemEvent(app, item.id, "note", "交办编码完成第 1 轮，评审要求�
 upsertItem(app, undefined, { spaceId: "shop", kind: "waiting", title: "等小李确认满减券的分摊口径", waitingOn: "小李", priority: 2, sourceRefs: [`src:${chat}#L2-L2`] }, "agent");
 upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "周五和小王对发货状态接口", priority: 2 }, "agent");
 
-// Anchors on an answer and on item timeline entries (docs/v2/cite-anchors.md §15): the replay notes they
+// Anchors on an answer and on item timeline entries (docs/v2/context/cite-anchors.md §15): the replay notes they
 // cite gain two header lines and one changed result afterwards. Seeded only with --serve so the
 // existing shots of the item and the answer stay as they are.
 function seedCiteAnswers() {
@@ -655,7 +655,7 @@ const ticketDir = join(home, "plugins", "ticketsync");
 mkdirSync(ticketDir, { recursive: true });
 writeFileSync(join(ticketDir, "plugin.yaml"), ["id: ticketsync", "name: 示例工单同步", "description: 把示例工单系统里分给你的工单同步成事项。", "icon: inbox", "permissions: { write: true }"].join("\n"));
 writeFileSync(join(ticketDir, "server.mjs"), "export default function register() {}\n");
-// 插件上报 (docs/v2/plugin-telemetry.md): a fictional monitoring plugin that declares runs, tools and errors
+// 插件上报 (docs/v2/kernel/plugin-telemetry.md): a fictional monitoring plugin that declares runs, tools and errors
 // up to the content level, members' runs included; its card shows the grant and the last 24 hours' counts.
 const meterDir = join(home, "plugins", "opsmeter");
 mkdirSync(meterDir, { recursive: true });
@@ -677,8 +677,8 @@ await trustPlugin(app, "opsmeter", "inprocess");
 {
   // The owner allowed the overview level for service events and two spaces, members included; a few
   // batches went out and one was refused (so the card shows failed and dropped counts).
-  const { telemetryGrant } = await import("../src/plugins/telemetry-schema.ts");
-  const { emitTelemetry, flushTelemetry } = await import("../src/plugins/telemetry.ts");
+  const { telemetryGrant } = await import("../src/kernel/modules/plugins/telemetry/telemetry-schema.ts");
+  const { emitTelemetry, flushTelemetry } = await import("../src/kernel/modules/plugins/telemetry/telemetry.ts");
   app.config.plugins.telemetry.opsmeter = telemetryGrant.parse({ enabled: true, service: true, spaces: ["shop", "refund"], level: "meta", members: true });
   const call = (name: string) => emitTelemetry(app, "tool.called", { spaceId: "shop", fields: { metrics: { name, kind: name, status: "completed", ms: 120, success: true } } });
   for (let n = 0; n < 46; n++) call(["read", "search", "edit"][n % 3]);
@@ -686,10 +686,10 @@ await trustPlugin(app, "opsmeter", "inprocess");
   for (let n = 0; n < 4; n++) call("demo-refused");
   await flushTelemetry(app);
 }
-// 最近的错误 (src/core/incidents.ts, 数据页 → 服务状态): fictional records of the last two days, newest first.
+// 最近的错误 (src/kernel/base/diagnostics/incidents.ts, 数据页 → 服务状态): fictional records of the last two days, newest first.
 {
-  const { recordIncident } = await import("../src/core/incidents.ts");
-  const seeds: [import("../src/core/incidents.ts").IncidentInput, number, number][] = [
+  const { recordIncident } = await import("../src/kernel/base/diagnostics/incidents.ts");
+  const seeds: [import("../src/kernel/base/diagnostics/incidents.ts").IncidentInput, number, number][] = [
     [{ area: "backend", code: "quota-exhausted", severity: "warn", message: "示例 AI 后端额度用完，12 月 8 日恢复；排队的运行换到了别的后端" }, 3, 25],
     [{ area: "run", code: "failed", severity: "error", message: "运行失败：测试没有通过（refund.test.js 第 3 条断言）", runId: r.id, spaceId: "shop" }, 1, 70],
     [{ area: "channel", code: "ws-disconnected", severity: "warn", message: "示例聊天渠道的长连接断开，30 秒后重连成功" }, 6, 190],
@@ -870,7 +870,7 @@ await callTool(journal.ctx, "ask_user", { question: "今天", wait_seconds: 0, f
 await callTool(journal.ctx, "show", { components: [{ type: "chart", title: "这周每天的专注时长", unit: "小时", kind: "bar", labels: ["周一", "周二", "周三", "周四", "周五"], series: [{ name: "计划", values: [5, 5, 4, 5, 4] }, { name: "实际", values: [3.5, 4.5, 2, 4, 3] }] }] });
 journal.done();
 
-// A question with a form and a view under the reply that asked it (docs/v2/interactive-ui.md).
+// A question with a form and a view under the reply that asked it (docs/v2/kernel/interactive-ui.md).
 const rollout = createThread(app, { channel: "web", spaceId: "shop", title: "退款改造怎么上线", userId: "owner" });
 addMessage(app, rollout.id, "user", "退款改造下周上线，比较一下两种上线方式，方案和规则让我一次定完。");
 addMessage(app, rollout.id, "assistant", "按过去两周的退款数据比了一下，灰度影响的订单少得多。方式和三条退款规则请在下面一次定完。", "r_rollout_demo");
@@ -1047,8 +1047,8 @@ for (const [i, d] of delivery.stages.entries()) {
 // whose decisions name feature points under two requirements of the same name.
 let longWork = "";
 {
-  const { addTask, updateTask } = await import("../src/agents/code-tasks.ts");
-  const { artifactInbox, collectInbox } = await import("../src/agents/artifacts.ts");
+  const { addTask, updateTask } = await import("../src/loops/coding/tasks/code-tasks.ts");
+  const { artifactInbox, collectInbox } = await import("../src/kernel/agent/run/artifacts.ts");
   const { crc32, deflateSync } = await import("node:zlib");
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const codex = { profile: "codex", model: "gpt-6.2-sol", effort: "high" };
@@ -1289,7 +1289,7 @@ setParent(app, exportFix.id, refundLine.id);
 upsertItem(app, exportFix.id, { status: "done" }, "user");
 const qaChat = upsertSource(app, { spaceId: "shop", kind: "chat", uri: "lark:oc_demo_refund_qa", title: "退款改造测试群", text: "[11-18 10:00] 小李: 回放脚本在测试环境跑通了", meta: { chatId: "oc_demo_refund_qa", chatMode: "group" } }).id;
 await addMaterials(app, refundLine.id, [{ kind: "source", ref: qaChat }], "owner");
-// 整理结果与画像 (docs/v2/source-findings.md): what 整理 noted from the two groups' lines, the discussion
+// 整理结果与画像 (docs/v2/context/source-findings.md): what 整理 noted from the two groups' lines, the discussion
 // group's profile and 小王's shared profile under his person card. Seeded only with --serve so the
 // existing shots of the sources, work and personal Wiki pages stay as they are.
 async function seedFindings() {
@@ -1560,7 +1560,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
   }
 }
 
-// ---- Pair · 帮查 (docs/v2/pairing.md): the data page's block, and one answer with the line under it --
+// ---- Pair · 帮查 (docs/v2/loops/pairing.md): the data page's block, and one answer with the line under it --
 // The month's ask runs above are ordinary turns; the partner was switched on twelve days ago and ran
 // beside most of them since. Notes in every state, a few 查完再发 waits, and some rounds without usage.
 let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
@@ -1760,7 +1760,7 @@ let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
   }
 }
 
-// ---- the search log behind 知识用上了没有 (#/insights, docs/v2/learning-loop.md B) ----------------
+// ---- the search log behind 知识用上了没有 (#/insights, docs/v2/loops/learning-loop.md B) ----------------
 // Searches made while answering in the last ten days (recording "started" then): what came back, what
 // was opened and cited; a few pages, memories and a data definition written weeks ago and never found;
 // searches after which nothing was opened, some tied to tasks that went badly. Reuses the month's runs.
@@ -1910,7 +1910,7 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
   defineMetric(app, { name: "转人工的工单数", unit: "单", source: "工单系统", query: "工单系统：当天从自动分类转人工处理的工单数", itemId: ticketLine.id, spaceId: "shop", schedule: "daily", direction: "down-good", why: "分不清的工单有多少还要人来分" }, proposed);
   snapshotOmemUsage(app, { maxDays: 30 });
   // 服务状态 (core/health.ts): two weeks of hours, a quiet service with a busier stretch in the afternoons.
-  const { addPoints, ensureHealthMetrics } = await import("../src/core/health.ts");
+  const { addPoints, ensureHealthMetrics } = await import("../src/kernel/base/diagnostics/health.ts");
   ensureHealthMetrics(app);
   const hourNow = Math.floor(Date.now() / 3600_000) * 3600_000;
   for (let i = 14 * 24; i >= 1; i--) {
@@ -1946,9 +1946,9 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
 const boardThread = createThread(app, { channel: "web", spaceId: "shop", title: "上月退款单为什么对不上", userId: "owner" });
 const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月退款单为什么对不上", input: { conversationId: boardThread.id } });
 {
-  const { createAgentWork } = await import("../src/agents/agent-work.ts");
-  const { dispatchBoard, reviewBoard, settleBoardRun } = await import("../src/agents/work-board.ts");
-  const { getRun } = await import("../src/agents/runs.ts");
+  const { createAgentWork } = await import("../src/context/work/agent-work.ts");
+  const { dispatchBoard, reviewBoard, settleBoardRun } = await import("../src/context/work/work-board.ts");
+  const { getRun } = await import("../src/kernel/agent/run/runs.ts");
   const scope = { userId: "owner", spaces: ["shop"], denyTools: [], lark: { chats: null } };
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const work = createAgentWork(app, { askRunId: boardAsk.id, rootConversationId: boardThread.id, spaceId: "shop", title: "核对上月退款单的三处差异", startMessage: "核对上月退款单的三处差异" });
@@ -1995,7 +1995,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
 // the flow's stage: a board still running, a delegation waiting for the owner to accept it (T2 done on the
 // second try), a review passed in its second round.
 {
-  const { addTask, takeTasks, updateTask } = await import("../src/agents/code-tasks.ts");
+  const { addTask, takeTasks, updateTask } = await import("../src/loops/coding/tasks/code-tasks.ts");
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const codex = (effort: string) => JSON.stringify({ profile: "codex", model: "gpt-6.2-sol", effort });
   run(app.db, "update runs set input=json_set(input,'$.itemId',?) where id=?", flowItem.id, boardAsk.id);
@@ -2030,7 +2030,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
 
 // ---- operation rules and two rule packs (设置 → 安全, shot security-rules) ------------------------
 {
-  const { saveOperationRules } = await import("../src/agents/operation-policy.ts");
+  const { saveOperationRules } = await import("../src/kernel/agent/commands/operation-policy.ts");
   const { enableRulePack, listRulePacks } = await import("../src/context/skills/rule-packs.ts");
   const skill = (name: string, description: string, pack: object) => {
     const dir = join(app.libraryDir, "_skills", name);
@@ -2121,7 +2121,7 @@ const boardAsk = createRun(app, { kind: "ask", spaceId: "shop", title: "上月�
   });
 }
 
-// ---- 插件参与检索 (src/search/providers.ts): a fictional plugin with two recall routes and a reranker ----
+// ---- 插件参与检索 (src/context/search/providers.ts): a fictional plugin with two recall routes and a reranker ----
 // Registered in process like the platform above; nothing is turned on, the `search-providers` shot does that.
 {
   const context = (_app: App, userId: string, spaceId: string, signal: AbortSignal) => ({ userId, spaceId, signal, connection: async () => null });
@@ -2165,14 +2165,14 @@ setKey(app.home, "demo-cloud", "demo-key-not-a-secret");
   embedders.set("library:vectors", { plugin: "library", spaces: ["shop"], context, def: { id: "vectors", name: "示例资料库向量", model: "demo-vec-64", dimensions: 64, maxBatch: 16, async embed(texts) { return texts.map((t) => toyVector(t)); } } });
 }
 
-// ---- 设备 (src/core/peers.ts): one paired device, which also holds a pairing token of this one -------------
+// ---- 设备 (src/kernel/peers/peers.ts): one paired device, which also holds a pairing token of this one -------------
 // Its address is a documentation range: the status check finds it offline. The board above sends two of its
 // parts there (the `settings-devices-work` and progress shots).
 savePeers(app, [{ id: "lab-mac", url: "http://192.0.2.20:4317", token: "demo-peer-token", addedAt: new Date(Date.now() - 6 * 86400_000).toISOString() }]);
 invite(app, { label: "lab-mac" });
 invite(app, { label: "家里的台式机" });
 
-// ---- 读一种新格式、页面类型 (src/plugins/formats.ts): a fictional plugin's parsers and page kind ----
+// ---- 读一种新格式、页面类型 (src/kernel/modules/plugins/catalog/formats.ts): a fictional plugin's parsers and page kind ----
 // Two sources it read (a table and records) and a Wiki page of its kind. Registered in process.
 const sampleTable = upsertSource(app, { spaceId: "shop", kind: "doc", uri: "data/十月退款抽样.csv", title: "十月退款单抽样", text: [
   "# 十月退款单抽样", "", "| 单号 | 原因 | 金额 | 状态 |", "|---|---|---|---|",
@@ -2209,7 +2209,7 @@ writePage(app, "shop", "ops/runbook-negative-amount", { meta: { title: "退款�
   "## 怎么处理", "请用户刷新后重新提交；仍是负数的转值班。", "", "## 找谁", "后端值班：小王。",
 ].join("\n") }, { actor: "wiki-writer" });
 
-// ---- 通知出口 (src/plugins/notifier.ts): a fictional plugin with two outlets, registered in process ----
+// ---- 通知出口 (src/kernel/modules/plugins/services/notifier.ts): a fictional plugin with two outlets, registered in process ----
 // One can carry questions; the other cannot reach anyone (its hint shows when the row opens). The owner
 // has the first on for normal and above; the `settings-outlets` shot shows it.
 {
@@ -2228,7 +2228,7 @@ writePage(app, "shop", "ops/runbook-negative-amount", { meta: { title: "退款�
   app.config.notify.outlets = { owner: [{ id: "pager:phone", minUrgency: "normal", askKinds: ["question"] }] };
 }
 
-// ---- other people (src/auth/capabilities.ts) ---------------------------------------------------
+// ---- other people (src/kernel/identity/capabilities.ts) ---------------------------------------------------
 // 小周 reads the shop's work as a read-only observer; 小林 is a member with two capabilities set
 // apart from the preset and one space set on its own. Their tokens log the page in as them.
 const xiaozhou = createUser(app, { id: "xiaozhou", name: "小周", role: "observer" });
@@ -2238,14 +2238,14 @@ addMember(app, "shop", xiaolin.id, "contributor");
 addMember(app, "refund", xiaolin.id, "reader");
 for (const [capability, kind, scope, effect] of [["work.view", "global", "", "allow"], ["items.operate", "global", "", "deny"], ["items.view", "space", "shop", "allow"]] as const)
   run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", xiaolin.id, capability, kind, scope, effect, new Date().toISOString(), "owner", new Date().toISOString());
-// Settings by area (src/auth/settings-sections.ts): 小林 sees and changes the assistant area; 小周 reads
+// Settings by area (src/kernel/identity/settings-sections.ts): 小林 sees and changes the assistant area; 小周 reads
 // the knowledge and assistant areas. The `settings-member` shot opens the page as 小林.
 for (const [user, capability] of [[xiaolin.id, "settings.assistant.view"], [xiaolin.id, "settings.assistant.edit"], [xiaozhou.id, "settings.knowledge.view"], [xiaozhou.id, "settings.assistant.view"]] as const)
   run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,'global','','allow',?,?,?)", user, capability, new Date().toISOString(), "owner", new Date().toISOString());
 // 小吴: a member with nothing set apart, to compare the nav against the preset.
 const xiaowu = createUser(app, { id: "xiaowu", name: "小吴", role: "member" });
 addMember(app, "shop", xiaowu.id, "reader");
-// 成员的助手 (src/core/member-assist.ts): the owner turned the routine look on for members and lets those runs
+// 成员的助手 (src/kernel/identity/member-assist.ts): the owner turned the routine look on for members and lets those runs
 // fall back to his own login; 小林 is set apart with the daily item card at a time of his own and his item
 // notices in Feishu, 小吴 keeps the defaults. The `members-assist` and `account-assist` shots show both sides.
 app.config.members.assist = {
@@ -2257,7 +2257,7 @@ const xiaolinToken = createApiToken(app, xiaolin.id, "演示");
 const xiaowuToken = createApiToken(app, xiaowu.id, "演示");
 // The owner signed in with a token: the cloud tools card is not served to a page opened straight on the machine.
 const ownerToken = createApiToken(app, "owner", "演示");
-// ---- 凭据 (src/agents/credentials.ts): who holds what (the `account-credentials` shot, 设置 → 成员) ----
+// ---- 凭据 (src/kernel/agent/credentials/credentials.ts): who holds what (the `account-credentials` shot, 设置 → 成员) ----
 // 小吴 logged in to the example account (valid a week) and lends it to 小林; 小林's ends in two days and he
 // lends it to everyone; 小周 only chose not to lend; the owner's is this machine's own login.
 {
@@ -2276,8 +2276,8 @@ const ownerToken = createApiToken(app, "owner", "演示");
     values('owner',?,'logged-in',null,?,'',?,?,'{}',?)
     on conflict(user_id,kind) do update set state=excluded.state,expires_at=excluded.expires_at,checked_at=excluded.checked_at,sharing=excluded.sharing,supplied_backends=excluded.supplied_backends`, demoKind, Date.now() + 20 * day, new Date().toISOString(), JSON.stringify({ scope: "all", members: [] }), JSON.stringify(["acmeauth:demo"]));
 }
-// 小林's own line (src/items/member-work.ts), and what waits for him: the owner's assistant asked him how
-// the refund API is going (src/items/member-progress.ts).
+// 小林's own line (src/context/items/members/member-work.ts), and what waits for him: the owner's assistant asked him how
+// the refund API is going (src/context/items/members/member-progress.ts).
 {
   const at = new Date().toISOString();
   const mine = upsertItem(app, undefined, { spaceId: "shop", kind: "line", title: "小林 · 订单导出改造", detail: "导出支持按发货状态筛选，月底前上线。", userId: xiaolin.id }, "user");
@@ -2287,9 +2287,9 @@ const ownerToken = createApiToken(app, "owner", "演示");
   setParent(app, api.id, mine.id);
   run(app.db, "update items set now = ? where id = ?", JSON.stringify({ text: "截至今天导出字段和财务对完了一半，筛选接口还没开始，离月底还有 9 天。", people: [{ name: "小李", role: "财务对接" }], weeks: [{ label: "本周 · 至今 5 天", text: "和财务对了导出字段" }], at, runId: null }), mine.id);
   run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values('nx_xiaolin1',?,?,?,'[]','ask','open',null,?,?)", mine.id, "和小李把剩下的字段对完", "财务月底要用新导出对账", at, at);
-  const { addChange } = await import("../src/items/changes.ts");
+  const { addChange } = await import("../src/context/items/changes/changes.ts");
   addChange(app, { itemId: fields.id, type: "decision", summary: "导出金额统一保留两位小数", origin: "owner" });
-  const { askMemberProgress } = await import("../src/items/member-progress.ts");
+  const { askMemberProgress } = await import("../src/context/items/members/member-progress.ts");
   await askMemberProgress(app, { itemId: refundLine.id, member: xiaolin.id, question: "退款接口的联调到哪了？这周能完吗？" });
 }
 
@@ -2297,8 +2297,8 @@ const ownerToken = createApiToken(app, "owner", "演示");
 // Last night's work-state put one line together by itself (on the work page under “助手自己归的”, not on the card);
 // the assistant follows a second thing on its own and brings one step it can do; one item expired.
 {
-  const { createLine } = await import("../src/items/lines.ts");
-  const { markTentative } = await import("../src/items/tentative.ts");
+  const { createLine } = await import("../src/context/items/work/lines.ts");
+  const { markTentative } = await import("../src/context/items/tentative.ts");
   const own = await createLine(app, { name: "示例商城 · 售后时效看板", goal: "把退款从申请到到账的每一段时长做成看板，找出最慢的一段", spaceId: "shop" }, "owner", "agent");
   markTentative(app, own.id);
 }
@@ -2313,7 +2313,7 @@ const stale = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title:
 upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没有新进展（待办的默认期限），最后一次进展在 11 月 3 日。有新进展会重新打开，也可以在事项页恢复。" }, "agent");
 // Last night's profile review proposed two changes for the assistant; the metrics proposed above wait too.
 {
-  const { createProposal } = await import("../src/agents/proposals.ts");
+  const { createProposal } = await import("../src/kernel/proposals/proposals.ts");
   createProposal(app, { target: "assistant", kind: "settings", title: "问退款单时能直接搜材料", reason: "最近三次问退款单，本人都补了一句“去对账单里查”", content: { add_tools: ["scan"] }, runId: null });
   createProposal(app, { target: "assistant", kind: "prompt", title: "回答退款金额前先对一遍分摊口径", reason: "两次把满减按整单比例算错，本人纠正过", content: { prompt: "回答退款金额前，先读《退款改造需求》里的分摊口径，再算。" }, runId: null });
 }
@@ -2322,11 +2322,11 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
 // by. Made quietly: the notifications of other shots stay as they are.
 let evolutionCompare = "";
 {
-  const { applyReviewSkill, createProposal } = await import("../src/agents/proposals.ts");
-  const { beforeBehavior, noteBehavior } = await import("../src/agents/behavior-changes.ts");
-  const { actOnEvolution } = await import("../src/agents/evolution.ts");
-  const { saveSkill } = await import("../src/agents/specs.ts");
-  const { addIgnoreRule } = await import("../src/core/notify-lessons.ts");
+  const { applyReviewSkill, createProposal } = await import("../src/kernel/proposals/proposals.ts");
+  const { beforeBehavior, noteBehavior } = await import("../src/loops/improve/behavior-changes.ts");
+  const { actOnEvolution } = await import("../src/loops/improve/evolution.ts");
+  const { saveSkill } = await import("../src/kernel/agent/prompt/specs.ts");
+  const { addIgnoreRule } = await import("../src/kernel/asks/notify-lessons.ts");
   const actor = (kind: "profile-review" | "ask", title: string, input: Record<string, unknown> = {}) => ({ app, runId: createRun(app, { kind, spaceId: "personal", title, input }).id, actor: "agent" as const });
   const ago = (id: string | null | undefined, days: number, table = "asks") => { if (id) run(app.db, `update ${table} set created_at = ? where id = ?`, new Date(Date.now() - days * 86400_000).toISOString(), id); };
   const review = actor("profile-review", "复盘 reviewer", { target: "reviewer" });
@@ -2343,7 +2343,7 @@ let evolutionCompare = "";
   ago(first, 3);
   // 接着改: the owner opened a conversation from that entry; what was changed there is an entry of its own that names it.
   {
-    const { reviseTopic } = await import("../src/agents/evolution.ts");
+    const { reviseTopic } = await import("../src/loops/improve/evolution.ts");
     const talk = createThread(app, { spaceId: "personal", channel: "web", title: "接着改周报的写法" });
     addMessage(app, talk.id, "user", "接着改技能「weekly-report」（3 天前对话里的助手改的那次）：\n\n结论控制在三句以内，最后加一段下周计划。", null, { evolution: { id: `change:${first}`, ...reviseTopic(app, `change:${first}`) } });
     const follow = actor("ask", "和助手的对话", { conversationId: talk.id });
@@ -2365,14 +2365,14 @@ let evolutionCompare = "";
   }
   addIgnoreRule(app, "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
 }
-// ---- 个人技能 (shots skills-mine, evolution-share; docs/v2/personal-skills.md): 小林 has 建自己的技能 and three
+// ---- 个人技能 (shots skills-mine, evolution-share; docs/v2/context/personal-skills.md): 小林 has 建自己的技能 and three
 // skills of his own — one with a template under references/, one turned off — used in a few runs; he offered
 // one to the shop space and it waits on 进化; 小吴 proposed a change to the team's weekly-report.
 {
   const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/context/skills/personal-skills.ts");
   const { notePersonalSkillRead } = await import("../src/context/skills/skill-promote.ts");
-  const { createProposal } = await import("../src/agents/proposals.ts");
-  // 建自己的技能 is one of 成员的助手's switches (members.assist, src/auth/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
+  const { createProposal } = await import("../src/kernel/proposals/proposals.ts");
+  // 建自己的技能 is one of 成员的助手's switches (members.assist, src/kernel/identity/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
   app.config.members.assist.people[xiaolin.id] = { ...app.config.members.assist.people[xiaolin.id], skills: true };
   const standup = "## 什么时候用\n\n每天早上整理站会要说的三件事。\n\n## 步骤\n\n1. 读昨天自己的事项和交办，列出做完的\n2. 列今天要做的，最多三条\n3. 卡住的事单独一段，写清在等谁\n\n## 格式\n\n照 `references/站会模板.md` 写，每段不超过两行。";
   savePersonalSkill(app, xiaolin.id, { name: "daily-standup", description: "整理每天站会要说的：昨天做完的、今天要做的、卡在哪", body: standup, files: { "references/站会模板.md": "**昨天**：……\n\n**今天**：……\n\n**卡住**：……（在等谁）" } }, "user");
@@ -2396,9 +2396,9 @@ let evolutionCompare = "";
 // evaluation of them under two configurations, as its results would be stored (no agent runs here).
 let demoEval = "";
 {
-  const { recordCommand, recordTool } = await import("../src/evals/tape.ts");
-  const { collectCase } = await import("../src/evals/cases.ts");
-  const { summarize } = await import("../src/evals/run.ts");
+  const { recordCommand, recordTool } = await import("../src/loops/improve/evals/tape.ts");
+  const { collectCase } = await import("../src/loops/improve/evals/cases.ts");
+  const { summarize } = await import("../src/loops/improve/evals/run.ts");
   const asked = (question: string, answer: string, calls: (runId: string) => void, said?: string) => {
     // A conversation of its own: what the owner says next in it is read as the reaction to this answer.
     const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" }).id;
@@ -2466,7 +2466,7 @@ let demoEval = "";
 // the rules name, three categories with rules (one from a sentence the owner said), a role whose own
 // default the rule leaves out, a week of picks per category and the route decisions' outcomes.
 {
-  const { saveProbe } = await import("../src/agents/probe.ts");
+  const { saveProbe } = await import("../src/loops/improve/probe.ts");
   const { saveConfig } = await import("../src/core/config.ts");
   const at = new Date().toISOString();
   const daysAgo = (d: number, h = 0) => new Date(Date.now() - (d * 24 + h) * 3600_000).toISOString();
@@ -2497,7 +2497,7 @@ let demoEval = "";
     double: { ...app.config.pairing.double, enabled: false } };
   saveConfig(app.config, home);
   const label = (ai: { profile: string; model?: string; effort?: string }) => [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
-  const picks: [import("../src/agents/run-kinds.ts").RunKind, string, { profile: string; model?: string; effort?: string }, number][] = [
+  const picks: [import("../src/kernel/agent/run/run-kinds.ts").RunKind, string, { profile: string; model?: string; effort?: string }, number][] = [
     ["ingest", "routine", { profile: "traex", model: "deepseek-v4.1-flash", effort: "medium" }, 41],
     ["ingest", "routine", { ...sol, effort: "low" }, 17],
     ["thread-summary", "routine", { profile: "antigravity", model: "gemini-4-neon" }, 6],
@@ -2522,7 +2522,7 @@ let demoEval = "";
 await attachBrief(app, `今天最要紧的是回小李：上月退款单的回放用哪个月的数据，他排在推送之后等你一句话。已备好：对账单里金额对不上的 3 单查过了，都是满减按整单比例分摊的旧路径（[差异表](#/items/${refundLine.id})）。`);
 await sendToday(app);
 
-// ---- 豆包云端 (docs/v2/external-access.md “豆包按人探测和运行票”, doubao-cloud-backend.md): a round that ran
+// ---- 豆包云端 (docs/v2/kernel/external-access.md “豆包按人探测和运行票”, doubao-cloud-backend.md): a round that ran
 // in the cloud (commands not approved here, its Git exchange kept a commit aside, two documents it made),
 // and probes of the built-in Doubao profile: the owner's confirmed L2 with an L3 result waiting, 小林's L2
 // waiting. Cloud tools are off in the demo, so the level in effect reads 0 with the reason why.
@@ -2623,7 +2623,7 @@ async function prepareNetworkDemo(page: Page) {
   });
 }
 /**
- * 远程 → 交给成员 (src/remote/grants.ts): the demo machine opens no real browser (that needs aad), so the
+ * 远程 → 交给成员 (src/adapters/remote/grants.ts): the demo machine opens no real browser (that needs aad), so the
  * session list, its picture and the grant requests are answered here; members and their capabilities
  * are answered too, so the demo library's own members stay as the other shots show them.
  */
@@ -3204,7 +3204,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator("#set-guests").scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
   } },
-  // The owner's lines as the read-only observer 小周 sees them (src/items/member-work.ts).
+  // The owner's lines as the read-only observer 小周 sees them (src/context/items/members/member-work.ts).
   { name: "observer-work", path: "/", init: { "omem-token": xiaozhouToken } },
   // A member's work page: 小林's own line, the owner's he may read, and what waits for him on the right.
   { name: "work-member", path: "/", init: { "omem-token": xiaolinToken } },
