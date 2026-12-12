@@ -21,6 +21,20 @@ const moduleKinds = new Set<string>();
 const disabledKinds = new Map<string, string>();
 const disabledKeys = new Map<string, string>();
 onModuleSync((enabled) => {
+  const owners = new Map<string, string>();
+  for (const m of modules()) {
+    for (const kind of m.adopts?.runKinds ?? []) {
+      if (runKinds.some(k => k === kind)) throw new Error(`模块 ${m.id} 接管的运行种类仍在核心清单里：${kind}`);
+      if (!Object.hasOwn(m.runKinds ?? {}, kind)) throw new Error(`模块 ${m.id} 接管的运行种类未声明：${kind}`);
+    }
+    for (const kind of Object.keys(m.runKinds ?? {})) {
+      if ((!kind.startsWith(m.id + "-") && !m.adopts?.runKinds?.includes(kind)) || runKinds.some(k => k === kind))
+        throw new Error(`模块 ${m.id} 的运行种类 ${kind} 必须以 ${m.id}- 开头或声明接管，且不能与内置种类同名`);
+      const owner = owners.get(kind);
+      if (owner) throw new Error(`模块 ${m.id} 与模块 ${owner} 的运行种类重复：${kind}`);
+      owners.set(kind, m.id);
+    }
+  }
   for (const kind of moduleKinds) handlers.delete(kind);
   moduleKinds.clear();
   disabledKinds.clear();
@@ -28,8 +42,6 @@ onModuleSync((enabled) => {
   for (const m of modules()) {
     const on = enabled.includes(m);
     for (const [kind, handler] of Object.entries(m.runKinds ?? {})) {
-      if (!kind.startsWith(m.id + "-") || runKinds.some((k) => k === kind))
-        throw new Error(`模块 ${m.id} 的运行种类 ${kind} 必须以 ${m.id}- 开头且不能与内置种类同名`);
       moduleKinds.add(kind);
       if (on) handlers.set(kind, handler);
       else disabledKinds.set(kind, m.id);

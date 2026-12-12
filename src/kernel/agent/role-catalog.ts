@@ -119,6 +119,20 @@ export function roleFile(name: string) {
 }
 
 onModuleSync(enabled => {
+  const owners = new Map<string, string>();
+  for (const m of modules()) {
+    for (const name of m.adopts?.roles ?? []) {
+      if (coreNames.some(n => n === name)) throw new Error(`模块 ${m.id} 接管的角色仍在核心清单里：${name}`);
+      if (!m.roles?.some(r => r.name === name)) throw new Error(`模块 ${m.id} 接管的角色未声明：${name}`);
+    }
+    for (const { name, group } of m.roles ?? []) {
+      if (!coreGroups.some(g => g.id === group) || (!name.startsWith(m.id + "-") && !m.adopts?.roles?.includes(name)) || !/^[a-z0-9-]+$/.test(name) || coreNames.some(n => n === name))
+        throw new Error(`模块 ${m.id} 的角色或分组有误：${name} / ${group}`);
+      const owner = owners.get(name);
+      if (owner) throw new Error(`模块 ${m.id} 与模块 ${owner} 的角色重复：${name}`);
+      owners.set(name, m.id);
+    }
+  }
   disabled.clear();
   files.clear();
   roleNames.splice(coreNames.length);
@@ -127,12 +141,10 @@ onModuleSync(enabled => {
   for (const name of coreUpkeep) upkeepRoles.add(name);
   for (const m of modules()) for (const { name, file, group, upkeep } of m.roles ?? []) {
     const g = roleGroups.find(g => g.id === group);
-    if (!g || !name.startsWith(m.id + "-") || !/^[a-z0-9-]+$/.test(name) || declaredRole(name))
-      throw new Error(`模块 ${m.id} 的角色或分组有误：${name} / ${group}`);
     if (!enabled.includes(m)) { disabled.set(name, m.id); continue; }
     roleNames.push(name as RoleName);
     files.set(name, file);
-    g.roles.push(name as RoleName);
+    g!.roles.push(name as RoleName);
     if (upkeep) upkeepRoles.add(name);
   }
 });
