@@ -3,7 +3,7 @@ import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { gateOperation } from "../src/agents/command-gate.ts";
 import { currentRules } from "../src/agents/operation-policy.ts";
 import { saveSkill } from "../src/agents/specs.ts";
-import type { ToolContext } from "../src/agents/tools.ts";
+import type { ToolContext } from "../src/kernel/tools/context.ts";
 import type { OperationRule } from "../src/core/config.ts";
 import { one } from "../src/core/db.ts";
 import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";

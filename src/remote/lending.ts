@@ -17,7 +17,8 @@ import { canonical, under } from "../agents/own-sandbox.ts";
 import { rootRun } from "../agents/progress-runs.ts";
 import { addRunEvent } from "../agents/runs.ts";
 import { findThread } from "../agents/threads.ts";
-import { onToolTokenRevoked, toolContextForToken, type ToolContext } from "../agents/tools.ts";
+import { onToolTokenRevoked, toolContextForToken } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { checkName, clearStaleLock, profileBusy, resolveName } from "./profiles.ts";
 import { closeSession, lentSessions, openProfiles } from "./sessions.ts";
 

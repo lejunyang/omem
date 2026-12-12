@@ -5,7 +5,7 @@ import { OWNER, scopeFor } from "../../core/users.ts";
 import { space, canRead, runThread } from "../../kernel/tools/scope.ts";
 import { getRun, addRunEvent } from "../../agents/runs.ts";
 import { pickSpaceSpec, specNameFor, spaceSpecs } from "../spec.ts";
-import type { ToolContext } from "../../agents/tools.ts";
+import type { ToolContext } from "../../kernel/tools/context.ts";
 
 const def = moduleDef("uidesign");
 

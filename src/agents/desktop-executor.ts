@@ -14,7 +14,8 @@ import { launchRun, runDenials } from "./egress-run.ts";
 import { browserRefusalText, refusedBrowserUrl } from "./egress-policy.ts";
 import { addRunEvent } from "./runs.ts";
 import { stop } from "./spawn.ts";
-import { onToolTokenRevoked, type ToolContext } from "./tools.ts";
+import { onToolTokenRevoked } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { accountOf, egressRelayPath, type SandboxNetwork } from "./sandbox.ts";
 
 /** Where lent profiles show inside the executor (remote/lending.ts LENT_ROOT; kept here so this module loads without it). */

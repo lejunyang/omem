@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import type { ToolContext } from "../src/agents/tools.ts";
+import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { all } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import type { CanvasDraw } from "../src/uidesign/canvas-layers.ts";
