@@ -8,7 +8,7 @@ import Skeleton from "./Skeleton.vue";
 import UiCheckbox from "./UiCheckbox.vue";
 
 /**
- * One skill group (src/agents/agent-skills.ts): what agents see of it (its description), and its
+ * One skill group (src/context/skills/agent-skills.ts): what agents see of it (its description), and its
  * skills by purpose, the way its hub lists them. `purpose` (from the route) opens that section.
  */
 type Member = { name: string; description: string; purpose: string; enabled: boolean; origin: string };

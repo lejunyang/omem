@@ -1791,7 +1791,7 @@ const coreConfigSchema = z.object({
     })
     .default({ emoji: DEFAULT_FEEDBACK_EMOJI }),
   /**
-   * The agents' own skill folders (src/agents/agent-skills.ts, docs/v2/agent-skills.md). `takeOver`
+   * The agents' own skill folders (src/context/skills/agent-skills.ts, docs/v2/agent-skills.md). `takeOver`
    * (off by default): every `everyMinutes` the skills other tools installed there move into the
    * library, grouped, and the folders keep only the omem guide and one hub per group that is on.
    * `extraDirs`: folders to take over besides the known agents' (taken from, never written to).
