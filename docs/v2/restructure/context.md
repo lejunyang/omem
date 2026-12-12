@@ -417,11 +417,14 @@ type Preset = {
   context: readonly ContextId[];    // 明确启用名单；核心支撑自动保留
   settings: Record<string, unknown>; // 经现有 schema 验证的默认设置补丁
   schedules: readonly { id: string; enabled: boolean }[];
+  channels?: readonly string[];    // 渠道 ID，仅用于安装提示，不写连接或令牌
   pack?: string;                   // 可选内容包 ID；不包含密钥/机器路径
 };
 ```
 
 settings 不是允许任意配置写入的工具参数。应用先按原设置权限、有效层级、模块 schema 校验，展示将改哪些开关、现有值冲突和需要重启的项，再原子保存；密钥、具体用户、成员授权、连接和本机目录全不写入模板。首次安装可直接选；已有库应用以用户明确选择为准，只改预设列出的字段。应用后允许逐项修改，记录的 presetId 只表示来源，不每次启动重新覆盖。
+
+channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少连接；未填表示没有渠道需求提示。它不写入连接或令牌、不授予权限，也不自动启用渠道；实际启用仍由 modules 和用户配置决定。Q0 按模板的这个字段生成提示，不在内核或模板应用函数中按预设 ID 特判渠道。
 
 | 模板 | 启用的知识/环节 | 默认设置与后台 |
 | --- | --- | --- |
@@ -526,7 +529,7 @@ uidesign/mocks 已模块化，不再给一次整目录搬迁交办。L0 负责 `
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
 | U0 / 450–800 | `web/src/modules`、各模块导航/设置清单、caps 和路由守卫；设置页加入预设选择、差异预览和种类逐项开关（调用 Q0 的 context HTTP 入口） | 不改 src/HTTP schema、身份/权限和模块业务页；不把实现细节写进用户流 | 模块与种类关后无内容导航/业务卡，管理开关仍可恢复种类；逐项保存、核心项禁用、依赖原因与重启提示；直达安全返回、加载状态正确；旧 web 测试，uidesign_lint、演示数据 1440/390 截图与溢出检查；依赖 A0/Q0 的接口；界面交给用户或 Opus |
-| Q0 / 400–750 | `src/app/presets.ts`、`setup.ts` 安装选项、新 CLI/HTTP 预设入口；新 `app/cli-context.ts`、`app/http/context.ts`，在 `cli-main.ts`、`app/http/server.ts` 登记；`kernel/identity/routes.ts` 只加新入口的实例设置权限规则；提供 context enable/disable 和 GET/PUT 种类接口，共用校验/保存函数 | 不改各模块逻辑/网页、密钥和身份策略；不覆盖未列出的设置；不改 A0 的有效集合算法 | 新 preset-config 测试：三套新库、旧库冲突、原值保留；新 context-settings 通过正式 CLI/HTTP 验证单项开关、未知/核心 ID 拒绝、依赖原因、其他种类不变、预设后单独修改、重启一致、权限隔离；原 module-config、设置层级测试；依赖 A0/R3/主体设置定稿 |
+| Q0 / 400–750 | `src/app/presets.ts`、`setup.ts` 安装选项、新 CLI/HTTP 预设入口；新 `app/cli-context.ts`、`app/http/context.ts`，在 `cli-main.ts`、`app/http/server.ts` 登记；`kernel/identity/routes.ts` 只加新入口的实例设置权限规则；提供 context enable/disable 和 GET/PUT 种类接口，共用校验/保存函数 | 不改各模块逻辑/网页、密钥和身份策略；不覆盖未列出的设置；不改 A0 的有效集合算法 | 新 preset-config 测试：三套新库、旧库冲突、原值保留、channels 缺省无提示/缺连接有提示，应用不写连接令牌或自动启用渠道；新 context-settings 通过正式 CLI/HTTP 验证单项开关、未知/核心 ID 拒绝、依赖原因、其他种类不变、预设后单独修改、重启一致、权限隔离；原 module-config、设置层级测试；依赖 A0/R3/主体设置定稿、第 5 期渠道清单稳定 |
 | Q1 / 300–600 | `kernel/modules/plugins/pack.ts`、对应 manifest schema 与 `docs/v2/plugins.md` 的场景包说明 | 不新增 PluginContext 的实例管理权限、不导出用户/连接/路径/密钥 | 原插件 pack 测试；新 preset-pack 验证声明携带、缺依赖提示、安装不会自动应用、旧包兼容；依赖 Q0/第 4 期插件字段稳定 |
 | Z0 / 350–750 | 新 `test/kernel/context-presets.test.ts`、`scripts/restructure/context-acceptance.ts`；只组织已有真实入口和回执，不修改实现 | 不改生产逻辑、不用 mock 查询结果替代真实启动结论、不安装新截图工具 | 三套各建隔离演示库、启动服务、从网页/CLI 原入口问一次并读工具记录/引用；验证无未启用功能运行/导航/配置错误；全开再跑原 check；依赖 Q0/Q1/U0/第 5 期 |
 
