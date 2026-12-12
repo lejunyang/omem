@@ -1,7 +1,7 @@
 // 声明与绑定的进程级登记表。本期没有启动读取方，只导入类型。
-import type { ConsumerDeclaration, ContextDeclaration, ContextId, InjectionPort, InjectionPredicate } from "./context-types.ts";
+import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, LegacyInjection, InjectionPort, InjectionPredicate } from "./context-types.ts";
 
-type RegisteredContext = { owner: string; declaration: ContextDeclaration };
+type RegisteredContext = { owner: string; declaration: ContextDeclaration<Injection | LegacyInjection> };
 type RegisteredConsumer = { owner: string; consumer: ConsumerDeclaration };
 type Binding<T> = { owner: string; value: T };
 type ToolKinds = { read: Set<ContextId>; write: Set<ContextId> };
@@ -18,7 +18,7 @@ function emptyRegistry() {
 let registry = emptyRegistry();
 
 /** owner 是模块 ID 或组装层指定的常驻提供方名。整批检查重复后再登记。 */
-export function registerContext(owner: string, declarations: readonly ContextDeclaration[]): void {
+export function registerContext(owner: string, declarations: readonly ContextDeclaration<Injection | LegacyInjection>[]): void {
   const ids = new Set<ContextId>();
   for (const declaration of declarations) {
     if (registry.contexts.has(declaration.id) || ids.has(declaration.id)) {
@@ -68,7 +68,7 @@ export function contextKindsForTool(tool: string, access?: "read" | "write"): re
 /** 所有提供方登记完后单独调用；登记顺序不要求依赖先出现。 */
 export function validateContextRegistry(): void {
   const state = new Map<ContextId, "visiting" | "done">();
-  const visit = (declaration: ContextDeclaration, path: readonly ContextId[]) => {
+  const visit = (declaration: ContextDeclaration<Injection | LegacyInjection>, path: readonly ContextId[]) => {
     if (state.get(declaration.id) === "done") return;
     if (state.get(declaration.id) === "visiting") {
       throw new Error(`context 种类依赖成环：${[...path, declaration.id].join(" → ")}`);
