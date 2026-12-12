@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -19,6 +18,11 @@ import { searchLatency } from "../search/trace.ts";
 import { readProcessStats } from "../search/read-process.ts";
 import { spawnerStats } from "./spawner.ts";
 import { insights, insightFilters } from "../loops/insights/insights.ts";
+import { toolLatencyCached } from "../kernel/peers/tool-latency.ts";
+import { tail, sh, restartSoon } from "../kernel/peers/maintenance.ts";
+
+export { SLOW_TOOL_MS, toolLatency } from "../kernel/peers/tool-latency.ts";
+export { sh, publicNpmRegistry } from "../kernel/peers/maintenance.ts";
 
 /**
  * What another device may ask this instance to do (`POST /api/peer/exec`, owner only):
@@ -29,65 +33,6 @@ import { insights, insightFilters } from "../loops/insights/insights.ts";
  */
 
 const packageRoot = async () => (await import("../setup.ts")).packageRoot();
-
-/** Above this p90 a tool call is slow enough that agents give up on omem and work around it. */
-export const SLOW_TOOL_MS = 30_000;
-
-/**
- * How long agents' tool calls took (the `ms` on completed tool events, acp.ts) in runs of the last
- * `hours`: count, p50, p90, max overall and the slowest tools by p90 (at least 5 calls each).
- */
-/** toolLatency reads a day of tool events (47,000 rows, 0.3 to 1.7 s on the main thread): diag reuses it for a while. */
-const TOOL_LATENCY_REUSE_MS = 10 * 60_000;
-const toolLatencyCache = new WeakMap<App, { at: number; hours: number; value: ReturnType<typeof toolLatency> }>();
-function toolLatencyCached(app: App) {
-  const hit = toolLatencyCache.get(app);
-  if (hit && Date.now() - hit.at < TOOL_LATENCY_REUSE_MS) return { ...hit.value, cachedAt: new Date(hit.at).toISOString() };
-  const value = toolLatency(app);
-  toolLatencyCache.set(app, { at: Date.now(), hours: 24, value });
-  return value;
-}
-
-export function toolLatency(app: App, hours = 24) {
-  const since = new Date(Date.now() - hours * 3600_000).toISOString();
-  const name = (t: string | null) => (t ?? "?").replace(/^omem_call\s*→\s*/, "").replace(/^omem\s*·\s*/, "").replace(/^Tool:\s*omem\//, "").replace(/^mcp[._]omem[._]/, "").replace(/^mcp__\w+__/, "").split(/[\s(:：]/)[0].slice(0, 60) || "?";
-  const events = all<{ run_id: string; type: string; title: string | null; ms: number }>(
-    app.db,
-    `select e.run_id, e.type, coalesce(json_extract(e.data, '$.name'), json_extract(e.data, '$.title')) title, json_extract(e.data, '$.ms') ms from run_events e
-      where e.run_id in (select id from runs where created_at > ?) and e.type in ('tool', 'tool-call') and instr(e.data, '"ms":') > 0`,
-    since,
-  ).filter((r) => typeof r.ms === "number");
-  // The host's completed call is authoritative; keep native file/shell tools from the same run.
-  const host = new Set(events.filter((r) => r.type === "tool-call").map((r) => `${r.run_id}:${name(r.title)}`));
-  const rows = events.filter((r) => r.type === "tool-call" || !host.has(`${r.run_id}:${name(r.title)}`));
-  const pct = (xs: number[], p: number) => (xs.length ? xs[Math.min(xs.length - 1, Math.floor(p * xs.length))] : 0);
-  const all_ = rows.map((r) => r.ms).sort((a, b) => a - b);
-  const byTool = new Map<string, number[]>();
-  // omem tools show as "omem · <name>" or "mcp__omem__<name>"; others by their title's first words.
-  for (const r of rows) {
-    const key = name(r.title);
-    const list = byTool.get(key);
-    if (list) list.push(r.ms); else byTool.set(key, [r.ms]);
-  }
-  const slowest = [...byTool]
-    .filter(([, xs]) => xs.length >= 5)
-    .map(([tool, xs]) => {
-      xs.sort((a, b) => a - b);
-      return { tool, n: xs.length, p90Ms: pct(xs, 0.9), maxMs: xs.at(-1)! };
-    })
-    .sort((a, b) => b.p90Ms - a.p90Ms)
-    .slice(0, 5);
-  const p90 = pct(all_, 0.9);
-  return {
-    hours,
-    n: all_.length,
-    p50Ms: pct(all_, 0.5),
-    p90Ms: p90,
-    maxMs: all_.at(-1) ?? 0,
-    slowest,
-    ...(p90 > SLOW_TOOL_MS ? { warning: `最近 ${hours} 小时工具调用的 p90 是 ${Math.round(p90 / 1000)} 秒，超过 ${SLOW_TOOL_MS / 1000} 秒：多半在排队（看 runsRunning 和存量整理），Agent 会绕开 omem 改读本地副本` } : {}),
-  };
-}
 
 /** What diag says for a part it could not get: the part's name and why, never the whole answer lost. */
 export type Missing = { 没拿到: string };
@@ -188,63 +133,6 @@ export async function diag(app: App) {
     replay,
     peers: listPeers(app).map((p) => ({ id: p.id, url: p.url, via: p.via ?? null })),
   };
-}
-
-function tail(file: string, lines: number) {
-  if (!existsSync(file)) return "";
-  const size = statSync(file).size;
-  const buf = readFileSync(file);
-  const text = buf.subarray(Math.max(0, size - 2_000_000)).toString("utf8");
-  return text.split("\n").slice(-lines).join("\n");
-}
-
-export function sh(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  // .cmd shims (pnpm, npm) need a shell on Windows; an absolute path (node itself) must not
-  // go through one, since it may contain spaces.
-  return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd, shell: process.platform === "win32" && !isAbsolute(cmd), stdio: ["ignore", "pipe", "pipe"] });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    let bytes = 0;
-    let stopped = false;
-    let failedToStart = false;
-    const stop = () => { stopped = true; child.kill(); };
-    const collect = (chunks: Buffer[], chunk: Buffer) => {
-      // spawnSync's limit covers both output streams; keep the chunk that crosses it.
-      if (stopped) return;
-      chunks.push(chunk);
-      bytes += chunk.length;
-      if (bytes > 50_000_000 && !stopped) stop();
-    };
-    child.stdout.on("data", (chunk: Buffer) => collect(stdout, chunk));
-    child.stderr.on("data", (chunk: Buffer) => collect(stderr, chunk));
-    const timer = timeoutMs > 0 ? setTimeout(stop, timeoutMs) : undefined;
-    child.on("error", () => { failedToStart = true; stopped = true; });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code: failedToStart ? null : code, stdout: Buffer.concat(stdout).toString("utf8").slice(-200_000), stderr: Buffer.concat(stderr).toString("utf8").slice(-50_000) });
-    });
-  });
-}
-
-/** The public npm registry omem installs from (osdk.toml `[registries.npm] default`); null when it is not there. */
-export function publicNpmRegistry(root: string): string | null {
-  try {
-    const toml = readFileSync(join(root, "osdk.toml"), "utf8");
-    const section = /^\[registries\.npm\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(toml)?.[1] ?? "";
-    const url = /^\s*default\s*=\s*"([^"]+)"/m.exec(section)?.[1];
-    return url && /^https:\/\//.test(url) ? url : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Restart the background service a moment after replying, so the caller gets the answer. */
-function restartSoon(app: App) {
-  setTimeout(() => {
-    // The same entry this server was started with (src/cli.ts or dist/src/cli.js).
-    spawn(process.execPath, [process.argv[1], "--home", app.home, "service", "restart"], { detached: true, stdio: "ignore" }).unref();
-  }, 800);
 }
 
 const id = z.string().regex(/^[\w-]{1,80}$/);

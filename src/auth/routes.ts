@@ -1,44 +1,21 @@
 import { modules, onModuleSync } from "../kernel/modules/sync.ts";
 import { ownerControls } from "./settings-sections.ts";
-import { requireMemberAction, type MemberAction } from "./member-management.ts";
-import { capabilityAccess, spacesWithCapability, globalCapability, type Capability } from "./capabilities.ts";
+import { requireMemberAction } from "./member-management.ts";
+import { capabilityAccess, spacesWithCapability, globalCapability } from "./capabilities.ts";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
 import { aliasTarget } from "../sources/duplicates.ts";
-import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
+import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
 import { readerAccessNow } from "./chat-readers.ts";
 import { holdsStage } from "../loops/flows/people.ts";
+import { type RouteRule, g, s, cap, RUN, AGENTS, SETTINGS, CODE, USERS } from "../kernel/identity/routes/rule.ts";
+import { knowledgeRoutes } from "../kernel/identity/routes/knowledge.ts";
+import { workRoutes } from "../kernel/identity/routes/work.ts";
 
-/**
- * What each API route needs (docs/v2/multi-user.md, “在哪里检查”), checked in one place after the
- * body is parsed. Keyed by the route as registered (`GET /api/wiki/:space`). `test/route-perms.test.ts`
- * requires every /api route to be listed; one that is not is the owner's only.
- *
- * - `public`: no login (logging in itself, a share link, tool routes with a run's own token).
- * - `self`: anyone logged in and approved; the handler keeps to their own data and readable spaces.
- * - `owner`: the owner only (the owner's own learning, the start page).
- * - `{ g }`: a global permission.
- * - `{ member }`: a member-management action, optionally against the account or invite in :id.
- * - `{ s, at }`: a permission in the space found at `at`: `p.id` / `q.space` / `b.space` (route
- *   param, query, body) or through what the id names: `src:p.id` (a source), `mem:p.id` (a memory),
- *   `note:p.id` (a note on a source).
- * - `{ run }`: the run in `:id` must be one the user may read (permissions.ts canReadRun).
- */
-export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capability; at: string; assignee?: true } | { member: MemberAction; target?: boolean } | { g: GlobalPerm } | { s: SpacePerm; at: string; visible?: Capability } | { run: "read" };
-
-const g = (perm: GlobalPerm): RouteRule => ({ g: perm });
-const s = (perm: SpacePerm, at: string): RouteRule => ({ s: perm, at });
-const cap = (cap: Capability, at = "global"): RouteRule => ({ cap, at });
-/** A flow stage route the person the stage is handed to may also call (loops/flows/people.ts holdsStage). */
-const STAGE_HOLDER: RouteRule = { cap: "flows.operate", at: "item:p.id", assignee: true };
-const RUN: RouteRule = { run: "read" };
-const AGENTS = g("agents.manage");
-const SETTINGS = g("settings.manage");
-const CODE = g("code.delegate");
-const USERS = g("users.manage");
+export type { RouteRule } from "../kernel/identity/routes/rule.ts";
 
 export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/modules": "self",
@@ -184,253 +161,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/browser/bridge/presence": "owner",
   "POST /api/browser/bridge/result": "owner",
 
-  // sources
-  "GET /api/sources": cap("sources.view", "q.space"),
-  "GET /api/sources/parsers": cap("sources.view", "list"),
-  "GET /api/sources/levels": cap("sources.view", "list"),
-  "GET /api/cite-anchors/summary": cap("sources.view", "list"),
-  "GET /api/cite-anchors": cap("sources.view", "list"),
-  // Anchors for materials written before anchors existed (sources/cite-backfill.ts): the report, and starting it again.
-  "GET /api/cite-anchors/backfill": "owner",
-  "POST /api/cite-anchors/backfill": "owner",
-  "GET /api/sources/review": cap("sources.view", "q.space"),
-  "GET /api/sources/tree": cap("sources.view", "q.space"),
-  "GET /api/sources/paths": cap("sources.view", "q.space"),
-  "GET /api/sources/resolve": cap("sources.view", "q.space"),
-  "PUT /api/sources/:id/attention": cap("sources.edit", "src:p.id"),
-  "POST /api/sources/attention": "owner",
-  "GET /api/sources/:id/notes": cap("sources.view", "src:p.id"),
-  "POST /api/sources/:id/notes": cap("sources.edit", "src:p.id"),
-  "POST /api/source-notes/:id/review": cap("sources.edit", "note:p.id"),
-  "DELETE /api/source-notes/:id": cap("sources.edit", "note:p.id"),
-  "POST /api/sources/node-level/review": "owner",
-  "POST /api/sources/level-audit/review": "owner",
-  "PUT /api/sources/node-level": "owner",
-  "GET /api/sources/:id": cap("sources.view", "src:p.id"),
-  "GET /api/sources/:id/messages": cap("sources.view", "src:p.id"),
-  "GET /api/sources/:id/relations": cap("sources.view", "src:p.id"),
-  "GET /api/sources/:id/archive": cap("sources.view", "src:p.id"),
-  // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): the handlers give each reader only what cites sources they may see.
-  "GET /api/findings": "self",
-  "POST /api/findings/:id/retract": "self",
-  "GET /api/profiles": "self",
-  "GET /api/profiles/person-of-page": "self",
-  "POST /api/profile-facts/:id/retract": "self",
-  "DELETE /api/sources/:id": cap("sources.edit", "src:p.id"),
-  "PUT /api/sources/:id/visibility": s("space.manage", "src:p.id"),
-  "POST /api/sources/:id/move": AGENTS,
-  "POST /api/sources/text": cap("sources.edit", "b.space"),
-  "POST /api/sources/url": cap("sources.edit", "b.space"),
-  "POST /api/sources/upload": cap("sources.edit", "q.space"),
-  // The extension's clips: screenshots become originals in the space either way (sources/clips.ts).
-  "POST /api/clips": cap("sources.edit", "b.space"),
-  "GET /api/lark/messages/:mid/resources/:key": SETTINGS,
-  "GET /api/messages/:id": cap("conversations.view", "global"),
-  // Stored originals are named by their content hash: knowing the name is having the file.
-  "GET /api/files/:name": "self",
-  "GET /api/lookup": cap("search.use", "list"),
-  "GET /api/search": cap("search.use", "list"),
-  "GET /api/browser/context": cap("search.use", "list"),
-  "POST /api/browser/context": cap("search.use", "list"),
-  "GET /api/graph": cap("search.use", "q.space"),
-
-  // asking and conversations (one's own)
-  "POST /api/ask": cap("ask.send", "global"),
-  "POST /api/lark/jsapi-sign": "self",
-  "POST /api/lark/message-action": cap("ask.send", "global"),
-  "POST /api/lark/message-action/source": cap("ask.send", "global"),
-  "POST /api/ask/attachments": cap("ask.send", "global"),
-  // voice (core/voice.ts): one's own conversations; tools run in the spaces the user can read
-  "GET /api/voice": "self",
-  "POST /api/voice/realtime/secret": "self",
-  "POST /api/voice/live/sdp": "self",
-  "POST /api/voice/transcribe": "self",
-  "POST /api/voice/tool": "self",
-  "GET /api/voice/sessions": "self",
-  "POST /api/voice/sessions": "self",
-  "GET /api/conversations": cap("conversations.view", "global"),
-  "GET /api/conversations/:id": cap("conversations.view", "global"),
-  "POST /api/conversations/:id/review": "owner",
-  "DELETE /api/conversations/:id": "self",
-  "GET /api/asks": "self",
-  "GET /api/asks/:id": "self",
-  "POST /api/asks/:id/answer": "self",
-  "POST /api/asks/:id/dismiss": "self",
-  "POST /api/asks/:id/question": "self",
-  "GET /api/ui/views": "self",
-  "GET /api/ui/pages/:id": "self",
-  "POST /api/asks/:id/draft": "self",
-  "GET /api/ui/:id": "self",
-  "GET /api/notify/outlets": "self",
-  "PUT /api/notify/outlets": "self",
-  "POST /api/notify/outlets/:id/test": "self",
-  "GET /api/notifications": cap("notifications.view", "global"),
-  "GET /api/notifications/outcomes": "owner",
-  "POST /api/notifications/outcomes/ignore": "owner",
-  "GET /api/approvals/ladder": "owner",
-  "POST /api/notifications/read": "self",
-
-  // wiki
-  "GET /api/wiki/kinds": cap("wiki.view", "list"),
-  "GET /api/wiki/:space": cap("wiki.view", "p.space"),
-  "GET /api/wiki/:space/page/*": cap("wiki.view", "p.space"),
-  "PUT /api/wiki/:space/page/*": s("wiki.write", "p.space"),
-  "PUT /api/wiki/:space/asks/*": { s: "wiki.write", at: "p.space", visible: "wiki.view" },
-  "DELETE /api/wiki/:space/page/*": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/plan": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/write": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/lint": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/move": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/organize": s("wiki.write", "p.space"),
-  "GET /api/wiki/:space/questions": s("wiki.write", "p.space"),
-  "GET /api/wiki/:space/coverage": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/coverage/run": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/questions/:id/answer": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/questions/:id/drop": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/questions/:id/reopen": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/questions/resolve": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/recheck": s("wiki.write", "p.space"),
-  "GET /api/wiki/:space/corrections": s("wiki.write", "p.space"),
-  "POST /api/wiki/:space/corrections": s("wiki.write", "p.space"),
-
-  // memories
-  // Without a space: what this person can read (the handler narrows it).
-  "GET /api/memories": cap("memories.view", "list"),
-  "GET /api/memories/:id": cap("memories.view", "mem:p.id"),
-  "POST /api/memories": s("memory.write", "b.space"),
-  "POST /api/memories/:id/supersede": s("memory.write", "mem:p.id"),
-  "PATCH /api/memories/:id": s("memory.write", "mem:p.id"),
-  "PUT /api/memories/:id/asks": { s: "memory.write", at: "mem:p.id", visible: "memories.view" },
-  "DELETE /api/memories/:id": s("memory.write", "mem:p.id"),
-  "GET /api/memory-folders": cap("memories.view", "list"),
-  "POST /api/memory-folders": s("memory.write", "b.space"),
-  "PATCH /api/memory-folders": s("memory.write", "b.space"),
-  "DELETE /api/memory-folders": s("memory.write", "q.space"),
-  "POST /api/memory-folders/move": s("memory.write", "b.space"),
-  "POST /api/memory-folders/organize": s("memory.write", "b.space"),
-  "GET /api/memory-tags": cap("memories.view", "list"),
-  "GET /api/memory-recall-stats": AGENTS,
-  "GET /api/shortcomings": AGENTS,
-  "GET /api/dream/status": AGENTS,
-  "GET /api/memory-quality": AGENTS,
-
-  // items and requirements (the handlers check whose item it is)
-  // metrics (src/data/http.ts): readable spaces only; editing needs write access to the metric's space
-  "GET /api/metrics": cap("metrics.view", "list"),
-  "GET /api/metrics/providers": cap("metrics.view", "list"),
-  "GET /api/metrics/files": cap("metrics.view", "list"),
-  "GET /api/work-files/records": "owner",
-  "POST /api/work-files/records": "owner",
-  // The service's own health (core/health.ts).
-  "GET /api/health": "owner",
-  "GET /api/incidents": cap("settings.system.view"),
-  "GET /api/distill/nominations": "owner",
-  "GET /api/distill/backlog": "owner",
-  "POST /api/distill/backlog": "owner",
-  "POST /api/distill/nominations/:id": "owner",
-  "GET /api/metrics/:id": cap("metrics.view", "metric:p.id"),
-  "PUT /api/metrics/:id": "self",
-  "POST /api/metrics/decide": "self",
-  "GET /api/flows": cap("flows.view", "list"),
-  "GET /api/flows/board": cap("flows.view", "list"),
-  "PUT /api/flows/:id/checks": "owner",
-  "DELETE /api/flows/:id/gates/:stage": "self",
-  "POST /api/flows/validate": "owner",
-  "PUT /api/flows/:id": "owner",
-  "DELETE /api/flows/:id": "owner",
-  "GET /api/items/:id/flow": cap("flows.view", "item:p.id"),
-  "GET /api/long-tasks": cap("items.view", "own-list"),
-  "GET /api/long-tasks/:id": "self",
-  "POST /api/long-tasks": "self",
-  "PATCH /api/long-tasks/:id": "self",
-  "GET /api/items/:id/study": "self",
-  "GET /api/items/:id/study/scope": "self",
-  "PUT /api/items/:id/study/scope": "self",
-  "POST /api/items/:id/study/findings/:finding/fix": CODE,
-  "POST /api/items/:id/study/fix-queue": CODE,
-  "DELETE /api/items/:id/study/fix-queue/:finding": CODE,
-  "POST /api/items/:id/flow/changes/:change": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/study/choose": "self",
-  "POST /api/items/:id/study/findings/:finding": "self",
-  "POST /api/items/:id/study/directions/:direction/close": "self",
-  "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),
-  "DELETE /api/items/:id/flow": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/confirm": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/hold": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/skip": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/done": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/reopen": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/record": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/tests/:test": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/round": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/follow": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/budget": cap("flows.operate", "item:p.id"),
-  "GET /api/rules": cap("rules.view"),
-  "GET /api/rules/:id": cap("rules.view"),
-  "POST /api/rules": cap("rules.edit"),
-  "PUT /api/rules/:id": cap("rules.edit"),
-  "DELETE /api/rules/:id": cap("rules.edit"),
-  "POST /api/rules/draft": cap("rules.edit"),
-  "POST /api/rules/test": cap("rules.edit"),
-  // Work lines (items/work-http.ts, docs/v2/status.md “工作线”): the owner's own page for now.
-  "GET /api/pending": "self",
-  "GET /api/work": cap("work.view", "list"),
-  "GET /api/work/activities": cap("work.view", "list"),
-  "GET /api/work/:id": cap("work.view", "list"),
-  // A member's own lines (items/member-work.ts): only their own items; the handlers check the item again.
-  "POST /api/work/:id/refresh": cap("items.operate", "item:p.id"),
-  "POST /api/work/:id/tentative": cap("items.operate", "item:p.id"),
-  // A line's lifecycle (items/lifecycle.ts): its phase, and the lines that ended.
-  "GET /api/work/ended": cap("work.view", "list"),
-  "PUT /api/work/:id/phase": cap("items.operate", "item:p.id"),
-  "PUT /api/items/:id/parent": cap("items.edit", "item:p.id"),
-  "PUT /api/item-next/:id": "self",
-  "PUT /api/item-changes/:id/noise": "self",
-  "POST /api/work/:id/next": cap("items.edit", "item:p.id"),
-  // A shared line's people (items/people.ts): whoever reads the line; the handlers check who may do what.
-  "POST /api/work/:id/people": cap("work.view", "list"),
-  "PATCH /api/work/:id/people/:user": cap("work.view", "list"),
-  "DELETE /api/work/:id/people/:user": cap("work.view", "list"),
-  "PUT /api/work/:id/owner": "owner",
-  // 不是同一件事 on an item put on a shared line (items/shared-lines.ts): its person; the handler checks.
-  "POST /api/line-joins/:id/undo": "self",
-  // “今天” as it reads for the person, and the routine work on their own lines (items/member-routine.ts).
-  "GET /api/work/today": "self",
-  "GET /api/work/routine": "self",
-  "PUT /api/work/routine": "owner",
-  "GET /api/me/assist": "self",
-  "PUT /api/me/assist": "self",
-  "GET /api/item-sync": g("connector.use"),
-  "PUT /api/item-sync": g("connector.use"),
-  "POST /api/item-sync/:id/pull": g("connector.use"),
-  "POST /api/items/:id/writeback": g("connector.use"),
-  "GET /api/items": cap("items.view", "own-list"),
-  "POST /api/items": cap("items.edit", "item-new"),
-  "GET /api/items/:id": cap("items.view", "item:p.id"),
-  "GET /api/items/:id/chain": cap("items.view", "item:p.id"),
-  "PATCH /api/items/:id": cap("items.edit", "item-update"),
-  "POST /api/items/:id/keep": cap("items.operate", "item:p.id"),
-  "POST /api/items/:id/candidate": cap("items.operate", "item:p.id"),
-  "POST /api/items/:id/materials": cap("items.edit", "item:p.id"),
-  "GET /api/items/:id/objects": "self",
-  "POST /api/items/:id/objects": cap("items.edit", "item:p.id"),
-  "DELETE /api/items/:id/objects/:object": cap("items.edit", "item:p.id"),
-  "POST /api/items/:id/objects/:object/actions/:action": cap("items.edit", "item:p.id"),
-  "DELETE /api/items/:id/materials/:mid": cap("items.edit", "item:p.id"),
-  "POST /api/items/:id/split-requirements": cap("items.edit", "item:p.id"),
-  "GET /api/items-expiry": "self",
-  "POST /api/items-expiry/backlog": AGENTS,
-  "POST /api/items-expiry/sweep": AGENTS,
-  "GET /api/requirements": cap("requirements.view", "q.space"),
-  "GET /api/requirements/:id": cap("requirements.view", "req:p.id"),
-  "POST /api/requirements": s("memory.write", "b.space"),
-  // designs (src/designs): the handlers keep to the spaces the person may read, and writers confirm
-  "GET /api/designs": cap("designs.view", "list"),
-  "GET /api/designs/:id": cap("designs.view", "design:p.id"),
-  "GET /api/designs/:id/diff": cap("designs.view", "design:p.id"),
-  "POST /api/designs": "self",
-  "POST /api/designs/:id/decide": "self",
-  "POST /api/designs/:id/concerns/:cid": "self",
+  ...knowledgeRoutes,
+  ...workRoutes,
 
   // runs
   "GET /api/runs": cap("runs.view", "own-list"),
