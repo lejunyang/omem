@@ -20,6 +20,13 @@ function web(module: string, ...files: string[]): [string, string][] {
 
 export const batches: Record<string, [string, string][]> = {
   chrome,
+  "test-suites": [
+    ...tests("loops/coding", "code-loop"),
+    ...tests("kernel/agent/credentials", "credential-execution", "credentials"),
+    ...tests("loops/improve", "evals"),
+    ...tests("loops/mentions", "lark-mentions"),
+    ...tests("adapters/channels/lark", "meeting-rules"),
+  ],
   roles: [
     ...roles("adapters/channels/lark", "kb-scout"),
     ...roles("adapters/remote", "tab-organizer"),

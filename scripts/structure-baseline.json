@@ -13,21 +13,12 @@
     "src/rules": 27,
     "src/search": 43,
     "src/sources": 42,
-    "test": 726,
+    "test": 720,
     "web/src/components": 238,
     "web/src/lib": 81,
     "web/src/views": 33
   },
   "files": {
-    "test/code-loop.test.ts": 1486,
-    "test/credential-execution.test.ts": 1331,
-    "test/credentials.test.ts": 1000,
-    "test/evals.test.ts": 830,
-    "test/fake-acp-agent.ts": 1723,
-    "test/lark-mentions.test.ts": 1272,
-    "test/loops/flows/flows.test.ts": 879,
-    "test/loops/studies/studies.test.ts": 935,
-    "test/meeting-rules.test.ts": 850,
     "web/src/views/Rules.vue": 1719
   },
   "owner": {
