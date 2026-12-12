@@ -125,7 +125,7 @@ const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind
   { file: "src/kernel/agent/run/profiles.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[132, 43]] },
   { file: "src/kernel/agent/run/profiles.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[116, 27]] },
   { file: "src/agents/sandbox-grants.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[187, 17], [221, 17], [277, 29], [320, 80]] },
-  { file: "src/agents/sessions.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[397, 34], [408, 31]] },
+  { file: "src/loops/intake/session.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[49, 34], [60, 31]] },
   { file: "src/context/skills/skill-promote.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[130, 20]] },
   { file: "src/agents/space-payer.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[81, 99]] },
   { file: "src/agents/steer.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[167, 20], [174, 18]] },
