@@ -1,4 +1,4 @@
-import { progressSignals } from "./pair-signals.ts";
+import { progressSignals } from "../loops/chat/pair/pair-signals.ts";
 import type { App, AppEvent } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { HttpError, json, truncate } from "../core/util.ts";

@@ -101,7 +101,7 @@
 | 日常整理 | `ingest-shadow`、`memory-review`、`note-review` | 原轮次；已写的判定按材料、记忆及复核状态保留。`agents/jobs.ts` |
 | 日常整理 | `memory-organize`、`skill-organize`、`curate`、`learn-feed` | 原轮次；通用阶段结果保留，接着工具写入后的收尾。`agents/jobs.ts` |
 | 日常整理 | `item-settle` | 原轮次；事项状态和时间线保留，通用阶段结果保留。`agents/jobs.ts` |
-| 日常整理 | `item-follow`、`item-takeover`、`commit-claim` | 接当前批次；跟进轮结果保留，接管与提交认领按各自已登记的步骤及证据接着做。`flows/follow.ts`、`takeover.ts`、`commits.ts` |
+| 日常整理 | `item-follow`、`item-takeover`、`commit-claim` | 接当前批次；跟进轮结果保留，接管与提交认领按各自已登记的步骤及证据接着做。`loops/flows/follow/index.ts`、`takeover.ts`、`commits.ts` |
 | 日常整理 | `sync`、`lark-resource-parse` | 重新核对本批目录或附件；同步按已有材料更新，附件已解析时跳过。`agents/jobs.ts`、`channels/lark-resource-parse.ts` |
 | 日常整理 | `role-merge` | 重新比较当前角色版本，确定性合并；需要模型的冲突处理重新调用。`agents/profile-jobs.ts` |
 | 日常整理 | `distill-scout`、`file-scout`、`asks-backfill` | 原轮次；已结线索和已有问法保留，只处理尚待补齐的对象。`wiki/distill.ts`、`search/asks-backfill.ts` |
@@ -110,7 +110,7 @@
 | 巡检分诊 | `first-look` | 已交判断、已发结果及深查登记保留；未交判断接原轮次。预筛和探测重查。`rules/first-look.ts` |
 | 巡检分诊 | `problem-follow`、`item-deadline-check`、`wake` | 重新核对当前条件，再接续或唤醒；问题、事项及已交回报告按登记查重。`channels/listen-problems.ts`、`items/deadline-check.ts`、`agents/wakes.ts` |
 | 巡检分诊 | `kb-scout`、`listen-coach` | 原轮次；知识库提案和场景经验已提交时保留。`channels/lark-knowledge.ts`、`listen-coach.ts` |
-| 搭档 | `pair-scout`、`pair-followup` | 帮查在前台会话内运行，已有补查笔记保留；内存中的搭档对象不恢复，重启后的补答结束。没有独立的 `pair-scout` 队列处理器。`agents/pair-scout.ts` |
+| 搭档 | `pair-scout`、`pair-followup` | 帮查在前台会话内运行，已有补查笔记保留；内存中的搭档对象不恢复，重启后的补答结束。没有独立的 `pair-scout` 队列处理器。`loops/chat/pair/pair-scout.ts` |
 | 对话 | `ask` | 接当前回答、发出前复核或回复校验；已完成回答及最终轮次保存，已交付轮次不再次生成或投递。`agents/sessions.ts`、`jobs.ts`、`awareness.ts`、`reply-check.ts` |
 | 对话 | `front`、`lark-command`、`guest`、`tutor`、`tab-plan` | 原轮次；短时命令解析、访客把关及界面材料准备会重做。`agents/front-desk.ts`、`jobs.ts`、`channels/lark-commands.ts`、`lark-guest.ts`、`remote/browser-tabs-plan.ts` |
 | 写作 | `wiki-plan` | 已完成计划保留，已创建的写作子运行沿用，继续未派发的页面。`agents/jobs.ts` |
@@ -126,7 +126,7 @@
 | 编码 | `design`、`req-split` | 原轮次；已提交的方案和需求节点保留，接关联材料及交付。`designs/assess.ts`、`agents/req-split.ts` |
 | 评审 | `review` | 按同轮提交保留已完成的检查、拆分和汇总。`agents/review-chain.ts` |
 | 评审 | `quality-audit` | 抽样、逐页及定级核对、修改批次分别保存；继续尚未完成的样本。`quality/audit.ts` |
-| 评审 | `outcome-review`、`flow-review` | 原轮次；已回扫的回答、提名和流程复盘保留。`agents/outcome-review.ts`、`flows/review.ts` |
+| 评审 | `outcome-review`、`flow-review` | 原轮次；已回扫的回答、提名和流程复盘保留。`agents/outcome-review.ts`、`loops/flows/review.ts` |
 | 评审 | `profile-review` | 复盘材料与结果保留；游标在复盘完成后推进。`agents/profile-jobs.ts` |
 | 评审 | `replay-judge`、`eval-judge` | 内部评测子运行重启后报中断；父运行保留已完成的题目，未完成题目重建子运行。`agents/replay.ts`、`evals/run.ts` |
 | 评审 | `speaking-review` | 退役类型，处理器直接结束。`agents/jobs.ts` |
@@ -135,9 +135,9 @@
 | 调查交办 | `rule-fire` | 重新检查等待条件，接延时或等待消息后的动作；已派发的 Agent 由自己的运行恢复。`agents/jobs.ts`、`rules/fast.ts`、`engine.ts` |
 | 调查交办 | `rule-script` | 批准状态保留，脚本从头执行；尚需进程宿主适配脚本的输出与退出结果，写操作的重放需由脚本或插件按请求 ID 查重。`rules/script.ts` |
 | 调查交办 | `peer-agent`、`agent-followup` | 前者为远端同步调用的旧运行，重启后结束；后者是保留的分类名称，没有队列处理器。`agents/jobs.ts`、`run-classes.ts` |
-| 流程研究 | `flow-stage`、`study-trial` | 只接正在做的阶段或试验；完成阶段由事项状态保留。原轮次已有宿主或回复 ID 时保留准入，不按新额度把它退回。`flows/engine.ts` |
-| 流程研究 | `flow-runner` | 依据 `runnerResult.ref` 检查原外部作业；未拿到引用时以运行 ID 作幂等键启动。`flows/plugin-runner.ts` |
-| 流程研究 | `flow-reconcile`、`flow-blocker-check` | 对账完成结果保留，阻塞核对接原轮次；只应用仍属于当前阶段的结果。`flows/reconcile.ts`、`blocker-review.ts` |
+| 流程研究 | `flow-stage`、`study-trial` | 只接正在做的阶段或试验；完成阶段由事项状态保留。原轮次已有宿主或回复 ID 时保留准入，不按新额度把它退回。`loops/flows/engine.ts` |
+| 流程研究 | `flow-runner` | 依据 `runnerResult.ref` 检查原外部作业；未拿到引用时以运行 ID 作幂等键启动。`loops/flows/plugins/runner.ts` |
+| 流程研究 | `flow-reconcile`、`flow-blocker-check` | 对账完成结果保留，阻塞核对接原轮次；只应用仍属于当前阶段的结果。`loops/flows/reconcile.ts`、`blocker-review.ts` |
 | 流程研究 | `peer-trial` | 在执行设备接回原轮次；试验证据和报告仍归原请求。`studies/remote-host.ts` |
 | 长任务跟进 | `supervise` | 唤醒计数、分支汇总与已交报告保留；接当前跟进轮次，不再次派发已交报告的工作。`agents/supervisor.ts` |
 

@@ -4,6 +4,14 @@ function tests(module: string, ...names: string[]): [string, string][] {
   return names.map(name => [`test/${name}.test.ts`, `test/${module}/${name}.test.ts`]);
 }
 
+function sources(from: string, to: string, ...names: string[]): [string, string][] {
+  return names.map(name => [`src/${from}/${name}.ts`, `src/${to}/${name}.ts`]);
+}
+
+function web(module: string, ...files: string[]): [string, string][] {
+  return files.map(file => [`web/src/${file}`, `web/src/modules/${module}/${file}`]);
+}
+
 export const batches: Record<string, [string, string][]> = {
   memory: [
     ["src/memory/", "src/context/memory/"],
@@ -52,5 +60,65 @@ export const batches: Record<string, [string, string][]> = {
     ["src/agents/profile-jobs.ts", "src/context/profiles/profile-jobs.ts"],
     ["src/agents/profiles.ts", "src/context/profiles/profiles.ts"],
     ...tests("context/profiles", "profiles"),
+  ],
+  uidesign: [
+    ["src/uidesign/", "src/loops/uidesign/"],
+    ["src/uidesign/http.ts", "src/loops/uidesign/http/spec.ts"],
+    ...["briefs", "checks", "comments", "compare", "fix", "protos", "stats", "walk"].map(
+      (name): [string, string] => [`src/uidesign/${name}-http.ts`, `src/loops/uidesign/http/${name}.ts`]),
+    ...["browser", "server", "store", "to-layers"].map(
+      (name): [string, string] => [`src/uidesign/probe-${name}.ts`, `src/loops/uidesign/probe/${name}.ts`]),
+    ["src/uidesign/protos.ts", "src/loops/uidesign/protos/index.ts"],
+    ...sources("uidesign", "loops/uidesign/protos", "proto-args", "repo-proto", "playground", "promote"),
+    ...tests("loops/uidesign", "uidesign-briefs", "uidesign-checks", "uidesign-comments", "uidesign-compare-wire",
+      "uidesign-compare", "uidesign-fix", "uidesign-lint-cli", "uidesign-lint", "uidesign-page-rules",
+      "uidesign-playground", "uidesign-preview-mock", "uidesign-probe", "uidesign-promote", "uidesign-protos",
+      "uidesign-spec-scopes", "uidesign-spec", "uidesign-stats", "uidesign-tweak", "uidesign-walk"),
+  ],
+  "uidesign-web": [
+    ...web("uidesign",
+      "views/UiDesignBriefs.vue", "views/UiDesignChecks.vue", "views/UiDesignProtos.vue", "views/UiDesignSpecs.vue",
+      "components/FigmaPluginPairing.vue", "components/UiDesignCheck.vue", "components/UiDesignComments.vue",
+      "components/UiDesignFrame.vue", "components/UiDesignInsights.vue", "components/UiDesignProposals.vue",
+      "components/UiDesignProto.vue", "components/UiDesignSpaceSettings.vue", "components/UiDesignSpec.vue",
+      "components/UiDesignSpecFiles.vue", "components/UiDesignTabs.vue", "lib/uidesign.ts"),
+    ["web/src/modules/uidesign/LintSettings.vue", "web/src/modules/uidesign/components/LintSettings.vue"],
+    ...tests("loops/uidesign", "web-uidesign"),
+  ],
+  flows: [
+    ["src/flows/", "src/loops/flows/"],
+    ["src/flows/follow.ts", "src/loops/flows/follow/index.ts"],
+    ...["budget", "evidence", "findings", "places"].map(
+      (name): [string, string] => [`src/flows/follow-${name}.ts`, `src/loops/flows/follow/${name}.ts`]),
+    ...["gates", "objects", "runner", "signals"].map(
+      (name): [string, string] => [`src/flows/plugin-${name}.ts`, `src/loops/flows/plugins/${name}.ts`]),
+    ...["card", "notice", "retry"].map(
+      (name): [string, string] => [`src/flows/stage-${name}.ts`, `src/loops/flows/stages/${name}.ts`]),
+    ["test/flow-plugin-fixture.ts", "test/loops/flows/flow-plugin-fixture.ts"],
+    ...tests("loops/flows", "flow-blocker-review", "flow-board", "flow-commits", "flow-follow", "flow-gates",
+      "flow-objects", "flow-person", "flow-plugin-worker", "flow-plugin", "flow-reconcile", "flow-review",
+      "flow-rounds", "flow-signals", "flow-stage-choices", "flow-stage-notice", "flow-stagekit", "flow-timing",
+      "flow-web", "flows-http", "flows"),
+  ],
+  "pair-web": [
+    ...web("chat", "components/PairCheckSummary.vue", "components/PairDoubleSummary.vue",
+      "components/PairNoteLine.vue", "components/PairScoutSummary.vue", "components/PairSettings.vue",
+      "components/PairWatchSummary.vue", "components/PairingInsights.vue", "lib/pairing.ts"),
+    ...tests("loops/chat/pair", "web-pairing"),
+  ],
+  "flows-web": [
+    ...web("flows", "views/Flows.vue", "views/ItemFlowPage.vue", "components/FlowBoard.vue",
+      "components/FlowChecks.vue", "components/FlowSettings.vue", "components/FlowStageHooks.vue",
+      "components/FlowStagePlugin.vue", "components/FlowTabs.vue", "components/FlowWaiting.vue",
+      "components/ItemFlow.vue", "lib/flow.ts", "lib/flow-hooks.ts", "lib/flow-hooks-api.ts"),
+    ...tests("loops/flows", "web-flow-hooks"),
+  ],
+  pair: [
+    ...sources("agents", "loops/chat/pair", "pair-checks", "pair-double-ai", "pair-double-request",
+      "pair-double", "pair-doubles", "pair-labels", "pair-looks", "pair-notes", "pair-scout", "pair-signals",
+      "pair-wait", "pair-watch-ai", "pair-watch"),
+    ...tests("loops/chat/pair", "pair-check-notes", "pair-check-settings", "pair-check", "pair-double-settings",
+      "pair-double", "pair-scout-notes", "pair-scout-settings", "pair-scout", "pair-watch-ai", "pair-watch-settings",
+      "pair-watch-signals", "pair-watch"),
   ],
 };

@@ -91,7 +91,7 @@
 - 名单外站点不直接失败：任务进 `phase: "site"` 等本人在侧边栏回答（`omem-bridge:site`，只认扩展页面）；“只这一次”的放行在 `background/task-sites.ts`，任务结束清掉。页面往名单外的写、beacon 不发、记进结果的 `blocked`、不停任务。
 - 界面只读 `omem-bridge:` 消息（纯函数 `shared/bridge-view.ts`，状态 `shared/use-bridge-state.ts`），不改上面三个后台文件；侧边栏的长连接只在壳里连一次（`sidepanel/use-bridge.ts` 的 `provideBridge`），popup 和管理页不连（它们开着不算侧边栏开着）。后台还没给的字段（回放、记录的依据、待批准的请求内容）界面按“有就显示”读，字段名写在设计文档里。
 - 页面顶部的胶囊：`background/agent-capsule-service.ts` 听 `omem.bridge.session` 的变化，只在任务的标签页、名单内的页面上注入 `inject/agent-capsule.js`；胶囊上的按钮发 `omem-act:capsule`（只认任务自己的标签页，只能暂停、继续、停下）。
-- 页面快照（omem 的 `uidesign_probe`）：`read` 任务带 `probe` 时由 `background/ui-probe-page.ts` 在主框架注入 `inject/ui-probe.js` 采节点树（采集代码在仓库 `src/uidesign/probe/collect.ts`，和宿主的无界面浏览器共用，只能用自己的参数和页面全局），参数按不可信输入校验（`shared/ui-probe.ts`），节点文字遮盖后整段交回；结果里的 `probe` 在 `bridge-results.ts` 单独计 3 MB 预算。登记时声明 `uidesign-probe-v1`。侧边栏的「走查」直接调 `pageProbe`（不经通道和任务，要这个站点的主机权限），快照 3 MB 的上限相同。
+- 页面快照（omem 的 `uidesign_probe`）：`read` 任务带 `probe` 时由 `background/ui-probe-page.ts` 在主框架注入 `inject/ui-probe.js` 采节点树（采集代码在仓库 `src/loops/uidesign/probe/collect.ts`，和宿主的无界面浏览器共用，只能用自己的参数和页面全局），参数按不可信输入校验（`shared/ui-probe.ts`），节点文字遮盖后整段交回；结果里的 `probe` 在 `bridge-results.ts` 单独计 3 MB 预算。登记时声明 `uidesign-probe-v1`。侧边栏的「走查」直接调 `pageProbe`（不经通道和任务，要这个站点的主机权限），快照 3 MB 的上限相同。
 - 接口、规则表、消息与限制见 `docs/changes/bridge/design.md`。
 
 ## Storage 规则

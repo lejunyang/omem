@@ -43,7 +43,7 @@ manifest 里开了 `enablePrivatePluginApi`，组织内发布的插件才拿得�
 | 任务 | 做什么 |
 | --- | --- |
 | 读选中 | 选中的图层导出成和 REST 同形的 JSON（`exportAsync({ format: "JSON_REST_V1" })`），加绑定变量的名字，可选导出 PNG |
-| 画 | 按图层描述（`src/uidesign/canvas-layers.ts`）建节点：frame、文字、矩形、椭圆、按 key 放组件实例、SVG；颜色和数值写死或按 key 绑变量。默认画在“AI 草稿”页，一次是一步撤销；画不成的节点记原因、其余照画 |
+| 画 | 按图层描述（`src/loops/uidesign/canvas-layers.ts`）建节点：frame、文字、矩形、椭圆、按 key 放组件实例、SVG；颜色和数值写死或按 key 绑变量。默认画在“AI 草稿”页，一次是一步撤销；画不成的节点记原因、其余照画 |
 | 改已有图层 | 先在插件里列出会动哪些图层（名字、所在页面、改什么），点“执行”才改；点“不执行”或超时就什么都不改 |
 | 标注 | 优先用 Figma 的标注（annotations），节点不支持时画成带编号的小标签，放在“omem 标注”分组里；“清掉 omem 的标注”一键清 |
 

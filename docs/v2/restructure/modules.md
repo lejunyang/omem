@@ -20,7 +20,7 @@
 | 宿主直接改各张表 | 内核不引入内核之外的表：`tool-help.ts` 这类文件用 `onModuleSync` 登记“按启用集合重算自己”；`syncModules` 在构造 `App` 时调（正文 3.1 的做法） |
 | 扩展点的处理者都写在清单的 `extends` 里 | 清单的 `extends` 只放调用时才加载实现的处理者；要同步回答的由实现文件自己 `extend(模块, 登记点, 处理者)`（`src/kernel/modules/extension-points.ts`），和工具一样随模块的 `tools/index.ts` 加载 |
 | 各张表从宿主引入登记函数和模块表 | 各张表和核心路径不引入宿主，只引入 `src/kernel/modules/sync.ts`（模块表、`onModuleSync`）和 `extension-points.ts`（`extensions`、`extend`）；宿主只由组装处加载，模块表加载完后通知宿主（`announceModules`） |
-| 清单部件可以在“核心路径同步问”时静态引入实现 | 不可以：清单只引入类型。同步要用的实现在 `src/uidesign/module/bind.ts` 里绑定到 `bound.ts`，随 `src/app/module-code.ts` 加载（打开数据目录时一定带上） |
+| 清单部件可以在“核心路径同步问”时静态引入实现 | 不可以：清单只引入类型。同步要用的实现在 `src/loops/uidesign/module/bind.ts` 里绑定到 `bound.ts`，随 `src/app/module-code.ts` 加载（打开数据目录时一定带上） |
 | 清单拆成 `module/` 下 8 个部件 | 7 个：`owned.ts`（运行标记和卡片）、`tools.ts`、`http.ts`、`access.ts`、`data.ts`、`hooks.ts`（扩展点和空间设置）、`start.ts` |
 
 ### 第 1 期验收入口

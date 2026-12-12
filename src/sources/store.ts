@@ -454,7 +454,7 @@ export function markIngestedTo(app: App, id: string) {
  * ranges (a chat from where its new lines began, a document whole) and the version last read. Unlike
  * `ingestedTo`, a failed run, a skipped one (“only searchable”, “ignore”, auto-ingest off) or one still
  * waiting adds nothing: later runs take what 整理 read from its findings and read the rest as it is
- * (flows/follow-findings.ts, items/expiry.ts, sources/chat-brief.ts).
+ * (loops/flows/follow/findings.ts, items/expiry.ts, sources/chat-brief.ts).
  */
 export type IngestReads = { r: [number, number][]; v: string | null };
 const ingestReadKey = (userId: string, id: string) => `ingest_read:${userId}:${id}`;

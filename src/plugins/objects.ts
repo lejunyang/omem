@@ -51,7 +51,7 @@ export function objectActionOf(plugin: string, tool: string): { def: RegisteredO
 /**
  * A plugin tool's handler, as the host registers it: when the tool is an object action, every call
  * (a button on the item page, an agent's call, an approved call running later) is written to
- * audit_events and the object is read again right after (src/flows/object-actions.ts). Which
+ * audit_events and the object is read again right after (src/loops/flows/object-actions.ts). Which
  * tools are actions is looked up at call time, so an object declared after its tool still counts.
  */
 export function withObjectActions(plugin: string, tool: string, handler: (ctx: ToolContext, args: Record<string, unknown>) => string | Promise<string>, audited = false) {
@@ -59,7 +59,7 @@ export function withObjectActions(plugin: string, tool: string, handler: (ctx: T
     const found = objectActionOf(plugin, tool);
     if (!found && audited) return auditedCall(plugin, tool, ctx, args, handler);
     if (!found) return handler(ctx, args);
-    const { actionTarget, afterAction } = await import("../flows/object-actions.ts");
+    const { actionTarget, afterAction } = await import("../loops/flows/object-actions.ts");
     const target = await actionTarget(ctx, found.def, found.action, args);
     let text = "";
     let error: unknown = null;

@@ -5,7 +5,7 @@ import { closeReadProcess } from "../../../src/search/read-process.ts";
 import { startServer } from "../../../src/server/http.ts";
 import { createUser, createApiToken } from "../../../src/core/users.ts";
 import { answerNote } from "../../../src/channels/lark-bot.ts";
-import { pairMergeSchema, addPairMerge, bindPairMerge, prunePairDoubles } from "../../../src/agents/pair-doubles.ts";
+import { pairMergeSchema, addPairMerge, bindPairMerge, prunePairDoubles } from "../../../src/loops/chat/pair/pair-doubles.ts";
 import { testApp } from "../../helpers.ts";
 import { sqlitePlan } from "../../db-backends.ts";
 const app = testApp(), at = "2026-12-01T12:00:00.000Z", from = "2026-12-01T00:00:00.000Z", to = "2026-12-02T00:00:00.000Z";

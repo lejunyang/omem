@@ -1,4 +1,4 @@
-import { pairingLine, type PairDisplay } from "../agents/pair-labels.ts";
+import { pairingLine, type PairDisplay } from "../loops/chat/pair/pair-labels.ts";
 import { recordIncident } from "../core/incidents.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { parseAiCommand } from "../agents/ai-command.ts";

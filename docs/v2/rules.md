@@ -98,7 +98,7 @@
 
 ### 对象状态变化规则
 
-“事项上挂的合并请求没合并就被关掉时告诉我”：触发 `object`，`trigger.objectKind` 写 `github:pull-request`，`trigger.objectStatuses` 写 `[closed]`，动作通知本人。对象是插件声明的平台上带状态的东西（docs/v2/flows.md 第 8 节），挂在事项上以后宿主按插件定的间隔去读；实现在 `src/flows/plugin-objects.ts`（`objectRuleEvent`）。
+“事项上挂的合并请求没合并就被关掉时告诉我”：触发 `object`，`trigger.objectKind` 写 `github:pull-request`，`trigger.objectStatuses` 写 `[closed]`，动作通知本人。对象是插件声明的平台上带状态的东西（docs/v2/flows.md 第 8 节），挂在事项上以后宿主按插件定的间隔去读；实现在 `src/loops/flows/plugins/objects.ts`（`objectRuleEvent`）。
 
 - **什么时候触发**：读到的状态和上次存的不一样时，和记 `object.<全名>.<状态>` 信号、推进关联事项的流程是同一次；轮询、挂对象、事项页上点动作按钮之后的重读都算。第一次挂上读到的状态只作基线，不触发；状态没变不触发。事件键 `object:<对象 id>:<新状态>:<读到的时间>`，每条规则对一次变化只触发一次。
 - **只看主人读得到的事项**：事件只带规则主人（本人）能读的空间里关联这个对象的事项；一件都没有就不发。规则选了所属空间时，只在关联事项里有这个空间的事项时触发。
@@ -292,7 +292,7 @@
 
 ## 实现
 
-`src/rules/`：`types.ts`（结构与校验）、`conditions.ts`（求值与中文描述）、`store.ts`（表与去重）、`engine.ts`（事件分发、判断、试运行）、`actions.ts`、`compile.ts`（模型生成条件、模型判断）。事件来源：`lark-bot.ts`（机器人所在群的实时消息）、`lark-personal.ts`（本人采集的所有会话，含第一次读到的群）、`lark-meetings.ts`（本人入会）、`lark-doc-events.ts`（文档变化）、`src/flows/plugin-objects.ts`（事项上挂的平台对象变了状态）、定时任务 `rule:<id>`。权限检查在 `permissions.ts`。
+`src/rules/`：`types.ts`（结构与校验）、`conditions.ts`（求值与中文描述）、`store.ts`（表与去重）、`engine.ts`（事件分发、判断、试运行）、`actions.ts`、`compile.ts`（模型生成条件、模型判断）。事件来源：`lark-bot.ts`（机器人所在群的实时消息）、`lark-personal.ts`（本人采集的所有会话，含第一次读到的群）、`lark-meetings.ts`（本人入会）、`lark-doc-events.ts`（文档变化）、`src/loops/flows/plugins/objects.ts`（事项上挂的平台对象变了状态）、定时任务 `rule:<id>`。权限检查在 `permissions.ts`。
 
 ## 所属空间与主助手
 

@@ -1,6 +1,6 @@
 # Pair：一轮对话里两个 Agent 一起跑
 
-这个功能对人显示的名字是 Pair，会话命令是 `/pair`。配置键 `pairing`、表名和角色名（`pair-scout`、`pair-checker`、`pair-watcher`）保持稳定。显示用的名字和子命令别名都在 `src/agents/pair-labels.ts`。
+这个功能对人显示的名字是 Pair，会话命令是 `/pair`。配置键 `pairing`、表名和角色名（`pair-scout`、`pair-checker`、`pair-watcher`）保持稳定。显示用的名字和子命令别名都在 `src/loops/chat/pair/pair-labels.ts`。
 
 一个 Agent 干活的时候，另一个可以在旁边做四件事：替它查遗漏、交卷前检查、盯着进展、独立再答一次。这份文档把这四件事拆开，各自说明要多强的模型、花多少、怎么接进现有代码。全部是可选的，默认不开，现有的前台和跟进不变。
 
@@ -66,7 +66,7 @@
 
 ### 帮查怎么做（第一期）
 
-`src/agents/pair-scout.ts` 管起停和发答时序，`pair-notes.ts` 管提醒记录。前台继续接中途的新消息，跟进继续管长任务，两者的行为不变。
+`src/loops/chat/pair/pair-scout.ts` 管起停和发答时序，`pair-notes.ts` 管提醒记录。前台继续接中途的新消息，跟进继续管长任务，两者的行为不变。
 
 - **起跑条件**：普通 `ask` 回答、至少六个字符、非斜杠命令。唤醒、协调、交办回报、访客、代回复和有人找你都不跟。默认只跟本人的网页和飞书私聊。
 - **身份与范围**：从工作轮已签发的工具上下文取得 `userId` 和可读空间，再作为帮查的上限；成员沿用成员 AI 登录规则。带材料特定范围、回放视图或跨设备上下文时跳过。
@@ -125,8 +125,8 @@ pairing:
 
 | 位置 | 显示什么 | 组件 |
 | --- | --- | --- |
-| 设置 → 自检与复盘 | Pair 卡的“帮查”一行：开关（固定档时显示由档决定）、细项里的发法、两个时限、每轮条数、渠道、成员；只读的人同一张卡；用哪个 AI 链到 Agent 页的 `pair-scout` | `web/src/components/PairSettings.vue` |
-| 回答下面 | 消息 `meta.pairing` 有提醒时显示服务端拼好的 `line`（旧消息没有 `line` 时网页按 `pairingLine` 同样拼，`test/web-pairing.test.ts` 核对两边一致），查完再发还写多等了多久；只有帮查出声时链到帮查运行；`meta.pairFollowup` 的消息标“Pair 之后补的”或“Pair 复核后的更正” | `PairNoteLine.vue`、`web/src/lib/pairing.ts`、`views/Ask.vue` |
+| 设置 → 自检与复盘 | Pair 卡的“帮查”一行：开关（固定档时显示由档决定）、细项里的发法、两个时限、每轮条数、渠道、成员；只读的人同一张卡；用哪个 AI 链到 Agent 页的 `pair-scout` | `web/src/modules/chat/components/PairSettings.vue` |
+| 回答下面 | 消息 `meta.pairing` 有提醒时显示服务端拼好的 `line`（旧消息没有 `line` 时网页按 `pairingLine` 同样拼，`test/loops/chat/pair/web-pairing.test.ts` 核对两边一致），查完再发还写多等了多久；只有帮查出声时链到帮查运行；`meta.pairFollowup` 的消息标“Pair 之后补的”或“Pair 复核后的更正” | `PairNoteLine.vue`、`web/src/modules/chat/lib/pairing.ts`、`views/Ask.vue` |
 | 运行页 | 帮查运行按 `output.pairing.states` 列四种去向；父轮“后续任务”里每种 Pair 子运行写中文名 | `PairScoutSummary.vue`、`views/Runs.vue` |
 | 数据 → omem 自己 → 回答 | Pair 块的帮查部分：统计接口的数、去向构成、hold 等待和用量，缺报单列；只给本人 | `PairingInsights.vue` |
 
@@ -184,7 +184,7 @@ pairing:
 
 `/pair 检查` 开检查并保留发法，`/pair 检查 先拦`、`/pair 检查 先发后补` 同时选发法；`/pair 稳` 两个都开，`/pair 省` 只帮查，`/pair 关` 全部关，`/pair` 报帮查、检查、盯着及待用双答状态。原有帮查命令只设置帮查。
 
-宿主的展示名称和命令别名集中在 `src/agents/pair-labels.ts`，改功能名只改 `PAIR_NAME`。`GET /api/pairing/display` 返回 `{labels, commands}`，给有对话查看权限的人，不含数据。配置键、表名、角色名保持稳定。网页后续使用这个接口替换第一期的名称常量。
+宿主的展示名称和命令别名集中在 `src/loops/chat/pair/pair-labels.ts`，改功能名只改 `PAIR_NAME`。`GET /api/pairing/display` 返回 `{labels, commands}`，给有对话查看权限的人，不含数据。配置键、表名、角色名保持稳定。网页后续使用这个接口替换第一期的名称常量。
 
 #### 检查统计接口
 
@@ -216,7 +216,7 @@ pairing:
 | 运行页 | 五项结果、缺口依据与严重程度，是否补答、是否有改，以及检查耗时；父轮显示检查子运行 | `GET /api/runs/:id` 的 `kind=pair-check`、`output.pairing.items / checked / gaps / must / checkRevised / checkChanged / checkElapsedMs / checkHoldMs` |
 | 数据页 | 检查轮数与通过率、五项缺口分布、must 占比、改答比例、等待、用量与缺报 | `/api/insights/pairing` 的 `checks`；只给本人 |
 
-网页已按上表接入（2026-12-06）：设置卡同一张管预设和四种，固定档时帮查与检查的开关只显示“某档开着 / 关着”，自定义才能单独拨；保存总是带整个 `pairing` 和明确的 `preset`（`web/src/lib/pairing.ts` 的 `pairingChange`）。名称取 `/api/pairing/display`，取不到时用同一套默认值（测试核对与 `PAIR_LABELS` 一致）。检查子运行结束时，问答页重读消息拿回填后的小字。运行页 `PairCheckSummary.vue` 列五项、缺口、依据和要紧程度。
+网页已按上表接入（2026-12-06）：设置卡同一张管预设和四种，固定档时帮查与检查的开关只显示“某档开着 / 关着”，自定义才能单独拨；保存总是带整个 `pairing` 和明确的 `preset`（`web/src/modules/chat/lib/pairing.ts` 的 `pairingChange`）。名称取 `/api/pairing/display`，取不到时用同一套默认值（测试核对与 `PAIR_LABELS` 一致）。检查子运行结束时，问答页重读消息拿回填后的小字。运行页 `PairCheckSummary.vue` 列五项、缺口、依据和要紧程度。
 
 ### 盯着（第三期，已实现）
 

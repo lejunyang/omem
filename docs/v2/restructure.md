@@ -1,6 +1,6 @@
 # 重构方案：内核、context 种类、模块，以及从“本人”到团队
 
-第 0 期已完成，第 1 期已接入设计和 Mock。第 2 期已搬完首批八个模块的源码和测试。第 12 节记录已定的选择，第 14 节记录进度。
+第 0 期已完成，第 1 期已接入设计和 Mock。第 2 期已搬完 11 批后端文件和 3 批网页文件，工具总表仍在拆分。第 12 节记录已定的选择，第 14 节记录进度。
 
 omem 要解决的是人和 Agent 之间的 context。现在的代码能做到这件事，但三处长歪了：专项功能长进了核心，飞书渗进了业务层，大部分决定权写死在“本人”这一个账号上。这份方案讲怎么在不重写、不改数据的前提下把它们理顺，顺带把目录和大文件拆开。
 
@@ -29,7 +29,7 @@ omem 要解决的是人和 Agent 之间的 context。现在的代码能做到这
 ### 1.2 专项长在核心里
 
 - **插件装不下完整功能**：插件能注册渠道、平台、连接、工具、钩子、对象、卡槽、服务、平铺的设置项和沙箱页面，但不能带表、角色、权限项、结构化的配置段和定时任务。
-- **结果**：`plugins/uidesign` 只有 381 行，本体在 `src/uidesign` 有 12,338 行，另有 9 张 `uidesign_*` 表、17 个工具、3 个权限项写在核心文件里。洞察、研究、Mock、评测同样。
+- **结果**：`plugins/uidesign` 只有 381 行，本体在 `src/loops/uidesign` 有 12,338 行，另有 9 张 `uidesign_*` 表、17 个工具、3 个权限项写在核心文件里。洞察、研究、Mock、评测同样。
 - **角色是封闭清单**：60 个角色写在 `config.ts` 的 `roleNames`，新增角色要改核心。
 
 ### 1.3 飞书
@@ -377,7 +377,7 @@ src/
 | --- | --- | --- |
 | 0 守卫 | 已完成（2026-12-12） | 见下面“第 0 期的基线” |
 | 1 模块接口 | 已接入设计和 Mock（2026-12-12） | 启用与关闭分别验收，见下面“第 1 期进度” |
-| 2 搬迁 | 首批八个模块已迁（2026-12-12） | 见[清单和在途分支的操作步骤](restructure/move.md) |
+| 2 搬迁 | 已迁 14 批，工具总表拆分中（2026-12-12） | 见[清单和在途分支的操作步骤](restructure/move.md) |
 | 3–6 | 没开始 | |
 
 ### 第 0 期的基线（2026-12-12）
@@ -430,21 +430,21 @@ src/
 
 - **T5 编码启动边界**：“有人找你”、`run_agent` 借工具和规则交办在调用时从最新的 `CODE_STARTERS` / `ROLE_TOOLS` 计算限制清单，模块同步后新增的设计编码启动工具也受限制。修改收在 `src/mentions/mentions.ts` 和 `src/agents/tools.ts` 的使用点；模块宿主的首次同步顺序保持。运行桩回归经任务处理器、真实工具准备和 `callTool`，覆盖设计模块开启、关闭、重开。
 - **M1 关闭模块后的权限保存**：保存角色和成员能力时按全部模块的声明校验名称与作用域，关闭的权限仍可保存在原角色和覆盖项里；权限目录、`isCapability` 和实际授权仍只认启用集合。入口是 `src/auth/capabilities.ts` 的 `declaredCapability`，关闭、保存、再打开的回归在 `test/kernel/module-routes.test.ts`。
-- **M1 设计模块迁移**：十组路由注册和全部 41 条规则在 `src/uidesign/module/http.ts`，三项权限在 `module/access.ts`。修复与原型转正监听、预览批注和 Mock 钩子在 `module/start.ts`，按调用时动态加载；主程序在 worker 前等待启用模块的 `start`，清单允许异步返回停止函数。独立 `startServer` 经设计模块的路由登记接起同一个启动部件，两个入口只登记一次。核心 `server/http.ts`、`auth/routes.ts`、`auth/capabilities.ts` 不再引用设计模块。扩展点类型移入新内核文件后，对仍在编码环节的 `WorktreeRef` 多一处类型引入（32 → 33），依赖基线如实更新；宿主接口对设计模块的引入为 0，超限文件体量基线下调。
+- **M1 设计模块迁移**：十组路由注册和全部 41 条规则在 `src/loops/uidesign/module/http.ts`，三项权限在 `module/access.ts`。修复与原型转正监听、预览批注和 Mock 钩子在 `module/start.ts`，按调用时动态加载；主程序在 worker 前等待启用模块的 `start`，清单允许异步返回停止函数。独立 `startServer` 经设计模块的路由登记接起同一个启动部件，两个入口只登记一次。核心 `server/http.ts`、`auth/routes.ts`、`auth/capabilities.ts` 不再引用设计模块。扩展点类型移入新内核文件后，对仍在编码环节的 `WorktreeRef` 多一处类型引入（32 → 33），依赖基线如实更新；宿主接口对设计模块的引入为 0，超限文件体量基线下调。
 - **M1 宿主登记**：权限项和接口规则由清单并入各自的表，用 `onModuleSync` 重算；模块权限关闭后对所有人失效，原授权行保留。核心路由后注册启用模块的接口，`GET /api/modules` 返回启用列表。交付检查和运行额外工具改走 `finishChecks`、`runToolGrants`，设计模块登记原处理函数。入口是 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts`；假模块的关闭与恢复见 `test/kernel/module-routes.test.ts`。同步处理者在 ESM 模块图尚未加载完时先登记，图加载完成后首次执行，避免同步扩展处理者经权限代码绕回宿主；原生入口回归在 `test/esm.test.ts`。
-- **M2：模块自己的迁移链和拉取清单**：`src/kernel/modules/migrations.ts` 在核心链后逐版事务升级，版本记在 `omem_module_versions`，关闭模块也跑，核心版本不变。PostgreSQL 基线记录模块版本，初始化核对，服务启动检查，升级脚本用 `node scripts/sql-pg-migration.ts --module <模块> <版本>` 生成。拉取合入全部模块的表；设计的七项规则和两张本机表在 `src/uidesign/module/data.ts`。
+- **M2：模块自己的迁移链和拉取清单**：`src/kernel/modules/migrations.ts` 在核心链后逐版事务升级，版本记在 `omem_module_versions`，关闭模块也跑，核心版本不变。PostgreSQL 基线记录模块版本，初始化核对，服务启动检查，升级脚本用 `node scripts/sql-pg-migration.ts --module <模块> <版本>` 生成。拉取合入全部模块的表；设计的七项规则和两张本机表在 `src/loops/uidesign/module/data.ts`。
 
 - **登记表和范围函数进内核**：`src/kernel/tools/registry.ts`（`Tool`、`tools`、`def`）、`src/kernel/tools/scope.ts`（`space`、`canRead`、`inScope`、`writeSpace`、`codeSpace`、`runThread`）。`src/agents/tools.ts` 从这两个文件引入，别的模块的工具文件也从这里引入，不再需要写在 `tools.ts` 里。
-- **第一个模块的工具搬出去了**：`uidesign_*` 15 个和 `figma_canvas_*` 5 个到 `src/uidesign/tools/`（`spec.ts`、`protos.ts`、`checks.ts`、`canvas.ts`、`index.ts`）。`tools.ts` 从 10,961 行降到 10,365 行，工具注册引入设计模块从 23 处降到 4 处。
+- **第一个模块的工具搬出去了**：`uidesign_*` 15 个和 `figma_canvas_*` 5 个到 `src/loops/uidesign/tools/`（`spec.ts`、`protos.ts`、`checks.ts`、`canvas.ts`、`index.ts`）。`tools.ts` 从 10,961 行降到 10,365 行，工具注册引入设计模块从 23 处降到 4 处。
 - **搬工具的脚本**：`node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to <新文件> --match <工具名正则> [--with 一起搬的函数]`。原样搬代码，生成新文件要的引入，改写动态引入的相对路径，清掉旧文件不再用的引入；搬走的代码用到了留在旧文件顶层的函数时拒绝执行并列出名字。
 - **计数的归属会变**：工具搬进模块后，它对别的环节的依赖从“工具注册引入编码环节”变成“设计模块引入编码环节”（19 → 23 处），这是如实的重新归属，基线跟着更新。
 - **模块宿主的骨架**（`src/kernel/modules/`）：`manifest.ts` 是模块清单的类型，`src/app/module-list.ts` 是全部内置模块的静态表（内核只在 `host.ts` 一处读它），`host.ts` 按依赖排序、检查成环。打开数据目录（构造 `App`）时 `syncModules` 读设置 `modules.disabled`，算出启用集合（被依赖的关着，依赖它的一起关），再让每张进程级的表按它重算；不经启动流程的入口（命令行、`omem mcp`）拿到的是同一个集合。`extensions(point)` 给核心路径遍历模块登记的处理者。服务运行中改设置不生效，要重启。
-- **工具跟着开关走**：模块的工具文件用 `moduleDef("<模块>")` 登记，登记表里只有开着的模块的工具。设计模块是第一个（`src/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
-- **工具分组和标记进清单**：设计模块的四个分组（`uidesign`、`uidesign-proto`、`uidesign-fix`、`figma-canvas`）和交结果、开编码轮两种标记从 `src/agents/tool-help.ts` 搬到它的清单（`src/uidesign/module.ts`，内容分在 `module/` 下六个部件文件里，一种注册项一个，并行的活各填各的）；`tool-help.ts` 引入时从模块表并进来，用 `onModuleSync` 登记“按启用集合重算”，关着的模块的分组名仍算认识的名字（写着它的角色和档案照样能存，只是展开为空）。`tools.ts` 之外的进程级表（权限项、接口规则）以后照这个办法接。
+- **工具跟着开关走**：模块的工具文件用 `moduleDef("<模块>")` 登记，登记表里只有开着的模块的工具。设计模块是第一个（`src/loops/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
+- **工具分组和标记进清单**：设计模块的四个分组（`uidesign`、`uidesign-proto`、`uidesign-fix`、`figma-canvas`）和交结果、开编码轮两种标记从 `src/agents/tool-help.ts` 搬到它的清单（`src/loops/uidesign/module.ts`，内容分在 `module/` 下六个部件文件里，一种注册项一个，并行的活各填各的）；`tool-help.ts` 引入时从模块表并进来，用 `onModuleSync` 登记“按启用集合重算”，关着的模块的分组名仍算认识的名字（写着它的角色和档案照样能存，只是展开为空）。`tools.ts` 之外的进程级表（权限项、接口规则）以后照这个办法接。
 - **第二个模块**：Mock（`src/loops/mocks/module.ts`）登记工具、站点和 Mock 集的接口与权限、预览钩子和拉取条目。关闭设计后仍可单独用 Mock。
 - **接缝清单和接口草案**在 `restructure/modules.md`：每种注册项现在怎么实现、设计模块和核心的每一处接缝、清单类型、开关语义、迁移兼容、第 1 期怎么拆。开头一节写了落地时的调整和验收入口。
 - **命令行**：`omem modules` 列出模块和状态，`omem modules disable <id>` / `enable <id>` 改设置（`src/app/cli-modules.ts`）。
-- **M4 配置和命令行**：核心配置解析和设置保存保留模块的顶层键，`Config` 类型仍是核心严格结构；`moduleConfig` 用模块自己的 schema 读取并补缺省值（`src/kernel/modules/config.ts`）。设置分区按清单的 `config.section` 随启用集合重算，关闭模块的配置隐藏、修改返回 400，文件里的原值保留。设计模块的配置和 `uidesign lint` 搬到 `src/uidesign/module/data.ts`，全部模块的 CLI 在解析前登记，执行时统一检查开关。设计模块在 `module/start.ts` 启动后台工作时接入场景截图。
+- **M4 配置和命令行**：核心配置解析和设置保存保留模块的顶层键，`Config` 类型仍是核心严格结构；`moduleConfig` 用模块自己的 schema 读取并补缺省值（`src/kernel/modules/config.ts`）。设置分区按清单的 `config.section` 随启用集合重算，关闭模块的配置隐藏、修改返回 400，文件里的原值保留。设计模块的配置和 `uidesign lint` 搬到 `src/loops/uidesign/module/data.ts`，全部模块的 CLI 在解析前登记，执行时统一检查开关。设计模块在 `module/start.ts` 启动后台工作时接入场景截图。
 - **M4 配置保存修正**：公共 `configSchema` 保留模块顶层键，`Config` 仍按核心 schema 推导。成员助手等入口再次解析并保存配置时，设计模块的关闭选项和其他模块原值继续留在文件中；不再由各调用点单独放宽解析。
 - **M4 关闭设计模块的交付修正**：单项交付的界面规范检查、原型转正的自动对照先检查模块开关，关闭时跳过，保留普通任务交付和原型阶段记录。`test/kernel/module-config.test.ts` 覆盖检查跳过、转正无警告和假 ACP Agent 经 `finish_task` 把一项交到完成。
 - **网页**：`web/src/modules/` 按 `GET /api/me` 的 `modulesOff` 选择导航、路由、预加载、设置卡、空间设置、账号页配对和数据页统计。关闭后直达设计页回到首页。
@@ -455,17 +455,24 @@ src/
   - 清单只引入类型、常量和参数结构。处理者在被调用时才加载实现；核心路径要同步问的（空间设置校验、评审事实、工作区占用、运行工具授权）由模块的实现在加载时绑定或登记，实现没加载就被调到会直接报错。
   - 模块的实现（工具和上面这些绑定）列在 `src/app/module-code.ts`，打开数据目录和加载工具总表时都会带上。
   - 验证办法：把内核、权限、插件宿主和各模块的近三百个文件逐个当入口原生加载；`test/esm.test.ts` 固定了其中几张表的文件。重构前就有的两处互相引入（`core/file-refs.ts`、`core/pull-repos.ts` 和 `db.ts`）没动。
-- **核心路径不再直接调设计模块**：六个登记点 `agentTurns`（`jobs.ts` 的 agent 运行按 input 标记分给模块）、`codeTurnGuards`（`code.ts` 的编码轮守卫，连带成员进沙箱、整批只评审一次）、`reviewFacts`（评审事实，`review.ts` 的字段表按启用模块重算）、`workspaceHolders`（`code-branch.ts` 回收工作区前问占用者）、`replyClaims`（`lark-bot.ts` 的回复认领）、`pluginProbe`（插件的 `saveProbe`），加上空间设置：`core/spaces.ts` 对每个声明了 `spaceSettings` 的模块，值变了才交给它的 `normalize`，模块关着时改值返回 400“模块已关闭”。登记点的类型各在走它的路径旁边（`src/kernel/agent/agent-turns.ts`、`src/loops/coding/extension-points.ts`、`src/kernel/channels/reply-claims.ts`、`src/kernel/modules/plugin-probe.ts`），设计模块的处理者在 `src/uidesign/module/hooks.ts`。`Probe`、`ProbeNode`、`Tokens` 移到 `packages/plugin-sdk/probe.ts`，`plugins/figma` 不再类型引入宿主。依赖方向里编码环节、身份、插件宿主、飞书对设计模块的引入清零。工作进程根据 `runInputKeys` 和运行种类取消队列里的模块任务。旧卡在回答或到期检查时失效。
+- **核心路径不再直接调设计模块**：六个登记点 `agentTurns`（`jobs.ts` 的 agent 运行按 input 标记分给模块）、`codeTurnGuards`（`code.ts` 的编码轮守卫，连带成员进沙箱、整批只评审一次）、`reviewFacts`（评审事实，`review.ts` 的字段表按启用模块重算）、`workspaceHolders`（`code-branch.ts` 回收工作区前问占用者）、`replyClaims`（`lark-bot.ts` 的回复认领）、`pluginProbe`（插件的 `saveProbe`），加上空间设置：`core/spaces.ts` 对每个声明了 `spaceSettings` 的模块，值变了才交给它的 `normalize`，模块关着时改值返回 400“模块已关闭”。登记点的类型各在走它的路径旁边（`src/kernel/agent/agent-turns.ts`、`src/loops/coding/extension-points.ts`、`src/kernel/channels/reply-claims.ts`、`src/kernel/modules/plugin-probe.ts`），设计模块的处理者在 `src/loops/uidesign/module/hooks.ts`。`Probe`、`ProbeNode`、`Tokens` 移到 `packages/plugin-sdk/probe.ts`，`plugins/figma` 不再类型引入宿主。依赖方向里编码环节、身份、插件宿主、飞书对设计模块的引入清零。工作进程根据 `runInputKeys` 和运行种类取消队列里的模块任务。旧卡在回答或到期检查时失效。
 - **关着启动的验收**：`test/kernel/module-off.test.ts` 从生成原型到停用再启用，另查 Mock 旧地址和 CLI、MCP。模块开关仍用命令行管理。
 
 ### 第 2 期进度（2026-12-12）
 
-首批将记忆、技能、Agent 档案移到 `src/context/`，将研究、技术方案、学习、洞察和 Mock 移到 `src/loops/`。共移动 66 个源码文件、44 个测试和 1 个共用夹具。每个模块单独提交，功能开关和权限不变。
+首批将记忆、技能、Agent 档案移到 `src/context/`，将研究、技术方案、学习、洞察和 Mock 移到 `src/loops/`。随后迁了界面设计、流程和对话里的 Pair，三者的网页也归到 `web/src/modules/`。
 
-| 检查项 | 搬迁前 | 首批完成后 |
-| --- | ---: | ---: |
-| `src/agents/` 直接放的文件 | 266 | 254 |
-| `test/` 直接放的文件 | 826 | 781 |
-| `src/agents/tools.ts` 行数 | 10,332 | 10,254 |
+14 批共移动 182 个后端文件、38 个网页文件、98 个测试文件和 2 个共用夹具。每批单独提交，功能开关和权限不变。
 
-工具上下文已从工具总表移到 `src/kernel/tools/context.ts`。在途分支按[同一份清单](restructure/move.md)重跑脚本。后续还要拆分大文件，把散在核心里的注册项、角色和网页移到各模块。
+| 检查项 | 搬迁前 | 首批八个模块 | 14 批及工具拆分后 |
+| --- | ---: | ---: | ---: |
+| `src/agents/` 直接放的文件 | 266 | 254 | 241 |
+| `test/` 直接放的文件 | 826 | 781 | 726 |
+| `web/src/components/` 直接放的组件 | 264 | 264 | 238 |
+| `web/src/views/` 直接放的页面 | 39 | 39 | 33 |
+| `web/src/lib/` 直接放的文件 | 86 | 86 | 81 |
+| `src/agents/tools.ts` 行数 | 10,332 | 10,254 | 10,139 |
+
+工具上下文和来源引用参数已移到 `src/kernel/tools/`。进化提议和学习各有 3 个工具搬进自己的模块，仍在原位置调用登记函数。在途分支按[同一份清单](restructure/move.md)重跑脚本。
+
+第 2 期仍在进行。后续要继续拆大文件，把散在核心里的工具、接口、配置、任务、角色和网页移到各模块，逐步消除目录和文件体量超标项。

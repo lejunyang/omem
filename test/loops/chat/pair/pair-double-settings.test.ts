@@ -1,0 +1,62 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { agentProfileSchema, configSchema, pairDoubleSchema } from "../../../../src/core/config.ts";
+import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
+import { runCommand } from "../../../../src/agents/commands.ts";
+import { consumeDoubleRequest, doubleRequestAllowed } from "../../../../src/loops/chat/pair/pair-double-request.ts";
+import { createThread, getThread } from "../../../../src/agents/threads.ts";
+import { doubleAI } from "../../../../src/loops/chat/pair/pair-double-ai.ts";
+import { acquire, markOutOfQuota } from "../../../../src/agents/capacity.ts";
+import { testApp } from "../../../helpers.ts";
+const apps: ReturnType<typeof testApp>[] = [];
+afterEach(() => apps.splice(0).forEach(app => app.db.close()));
+const fixture = () => { const app = testApp(); apps.push(app); return app; };
+it("defaults double off, bounds timeouts and excludes double from fixed presets", () => {
+  expect(configSchema.parse({}).pairing.double).toEqual({ enabled: false, ai: "", timeoutSeconds: 300, channels: ["web", "lark-p2p"], members: false });
+  for (const bad of [{ timeoutSeconds: 9 }, { timeoutSeconds: 601 }, { channels: ["cli"] }, { ai: { model: "gpt" } }]) expect(pairDoubleSchema.safeParse(bad).success).toBe(false);
+  for (const preset of ["off", "frugal", "steady"]) expect(configSchema.parse({ pairing: { preset, double: { enabled: true } } }).pairing.double.enabled).toBe(false);
+  let config = configSchema.parse({});
+  config = configSchema.parse(settingsPatch(config, { pairing: { double: { enabled: true, ai: { profile: "other", model: "claude-opus" } } } }));
+  expect(config.pairing).toMatchObject({ preset: "custom", double: { enabled: true, timeoutSeconds: 300 } });
+  expect(configSchema.parse(settingsPatch(config, { pairing: { double: { timeoutSeconds: 60 } } })).pairing.double.ai).toEqual({ profile: "other", model: "claude-opus" });
+});
+it("direct questions and one-shot commands require the global switch; pending is consumed once", async () => {
+  const app = fixture(), thread = createThread(app, { channel: "web", spaceId: "personal" });
+  const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel: "web", userId: "owner" });
+  expect(await command("/pair 双答 项目 A 怎么退款？")).toContain("pairing.double.enabled");
+  expect(getThread(app, thread.id).settings.pairing).toBeUndefined();
+  app.config.pairing.double.enabled = true;
+  expect(await command("/pair 双答 项目 A 怎么退款？")).toMatchObject({ task: "项目 A 怎么退款？", pairDouble: true });
+  await command("/pair 双答"); expect(await command("/pair")).toContain("下一问待用");
+  expect(consumeDoubleRequest(app, getThread(app, thread.id), "/pair", "owner")).toBe(false);
+  expect(consumeDoubleRequest(app, getThread(app, thread.id), "项目 A 怎么退款？", "member")).toBe(false);
+  expect(consumeDoubleRequest(app, getThread(app, thread.id), "项目 A 怎么退款？", "owner")).toBe(true);
+  expect(consumeDoubleRequest(app, getThread(app, thread.id), "下一问", "owner")).toBe(false);
+  await command("/pair 双答"); await command("/pair 双答 关"); expect(await command("/pair")).toContain("没有待用的一次");
+});
+it("disabled and unarmed paths allocate no timer or database query; channel/member gates are separate", () => {
+  const app = fixture(), thread = createThread(app, { channel: "web", spaceId: "personal" });
+  const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers(); const timers = vi.getTimerCount();
+  for (let n = 0; n < 100; n++) expect(consumeDoubleRequest(app, thread, "项目 A", "owner")).toBe(false);
+  app.config.pairing.double.enabled = true;
+  expect(consumeDoubleRequest(app, thread, "项目 A", "owner")).toBe(false);
+  expect(prepare).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(timers); vi.useRealTimers(); prepare.mockRestore();
+  expect(doubleRequestAllowed(app, thread, "member")).toBe(false); app.config.pairing.double.members = true;
+  expect(doubleRequestAllowed(app, thread, "member")).toBe(true);
+  thread.channel = "lark"; thread.settings.group = true; expect(doubleRequestAllowed(app, thread, "owner")).toBe(false);
+  app.config.pairing.double.channels.push("lark-group"); expect(doubleRequestAllowed(app, thread, "owner")).toBe(true);
+});
+it("selects equal-tier different makers, filters named groups and skips busy or spent models", async () => {
+  const app = fixture();
+  const first = agentProfileSchema.parse({ id: "first", transport: "acp", command: process.execPath, model: "gpt-6.1-sol", effort: "high" });
+  const other = agentProfileSchema.parse({ id: "other", transport: "acp", command: process.execPath, model: "claude-opus", effort: "high" });
+  const weak = agentProfileSchema.parse({ id: "weak", transport: "acp", command: process.execPath, model: "qwen-lite", effort: "low" });
+  app.config.agents.profiles = [first, other, weak]; app.config.agents.default = first.id;
+  app.config.agents.groups = app.config.agents.groups.map(g => ({ ...g, items: g.id === "strong" ? [first, other].map(p => ({ profile: p.id, model: p.model, effort: p.effort })) : g.id === "cheap" ? [{ profile: weak.id, model: weak.model, effort: weak.effort }] : [] }));
+  const choose = () => doubleAI(app, first, { role: "assistant" }, "owner");
+  expect(choose()).toMatchObject({ profile: { id: other.id } });
+  app.config.pairing.double.ai = { profile: first.id }; expect(choose()).toMatchObject({ skip: "no-ai" });
+  app.config.pairing.double.ai = "strong"; expect(choose()).toMatchObject({ profile: { id: other.id } });
+  app.config.agents.capacity.perModel = 1; const held = await acquire(app, [other], { runId: null });
+  try { expect(choose()).toMatchObject({ skip: "capacity" }); } finally { held.release(); }
+  markOutOfQuota(app, other, "usage limit", new Date(), new Date(Date.now() + 3600_000)); expect(choose()).toMatchObject({ skip: "quota" });
+});

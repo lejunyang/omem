@@ -15,9 +15,9 @@ import { createThread, findThread, threadMessages } from "../src/agents/threads.
 import { itemFocus } from "../src/agents/turn-context.ts";
 import { watchedNote } from "../src/agents/sessions.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { saveFlow } from "../src/flows/definitions.ts";
-import { startFlow, stopFlow } from "../src/flows/engine.ts";
-import { finishFollow, followAnchor, followContexts, noteItemChange } from "../src/flows/follow.ts";
+import { saveFlow } from "../src/loops/flows/definitions.ts";
+import { startFlow, stopFlow } from "../src/loops/flows/engine.ts";
+import { finishFollow, followAnchor, followContexts, noteItemChange } from "../src/loops/flows/follow/index.ts";
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { chatListened, getContext, itemContext, saveContext } from "../src/channels/listen.ts";
 import { itemStateText, migrateItemContexts, setItemListening } from "../src/channels/listen-items.ts";

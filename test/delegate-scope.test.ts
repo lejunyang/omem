@@ -8,7 +8,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { OWNER } from "../src/core/users.ts";
-import { droppedFor, latestCodeWork } from "../src/flows/objects.ts";
+import { droppedFor, latestCodeWork } from "../src/loops/flows/objects.ts";
 import { listTasks, updateTask } from "../src/agents/code-tasks.ts";
 import { getItem, upsertItem } from "../src/items/store.ts";
 import { testApp } from "./helpers.ts";

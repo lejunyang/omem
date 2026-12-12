@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { HttpError, json } from "../core/util.ts";
-import { otherItemForEvidence, overlappingRefs, reopenForEvidence, withFollowEvidence } from "../flows/follow-evidence.ts";
-import { itemFlow, type FlowActor } from "../flows/store.ts";
+import { otherItemForEvidence, overlappingRefs, reopenForEvidence, withFollowEvidence } from "../loops/flows/follow/evidence.ts";
+import { itemFlow, type FlowActor } from "../loops/flows/store.ts";
 import { itemPlaces } from "../items/places.ts";
 import { getItem, isClosed, type Item } from "../items/store.ts";
 import type { MentionInfo } from "./channel.ts";
@@ -39,7 +39,7 @@ export function reopenFromMention(app: App, item: Item, stage: string, reason: s
       throw new HttpError(409, "这段原话的变更在等本人决定");
     const other = otherItemForEvidence(app, item, triggerRefs);
     if (other) return { reopened: false, item: other.id, note: `这段原话已经由事项「${other.title}」接手，先读该事项核对现状。` };
-    const { reopenStage } = await import("../flows/engine.ts");
+    const { reopenStage } = await import("../loops/flows/engine.ts");
     const feedback = `${reason}\n依据：${refs.join(" ")}`;
     return reopenStage(app, item.id, stage, feedback, refs, by, { feedback: true, startedAt: flow.startedAt });
   });

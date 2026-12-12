@@ -5,7 +5,7 @@
 ## 仓库里的几类说明
 
 - `roles/*.md`：omem 自己调用 Agent 时各角色的工作说明（`_common.md` 是共同部分，含“怎么写记忆”；小节标题下写 `<!-- tools: a b -->` 的只给有其中某个工具的运行，运行场景用 `<!-- when: chat !awareness -->`，词可以是 chat、background、runs.kind 的值、memory-write、awareness。! 取反，同一行全满足，多行 when 满足任一行，同时仍须满足 tools 和 needs 条件；未知场景词会报错）；内核角色在 `src/kernel/agent/role-catalog.ts` 的 `coreNames` 和分组表里登记，模块角色在模块清单的 `roles` 里登记文件和分组（Agent 页按这个分组列出）。
-- `skills/omem/`：omem 工具的使用说明，外部 Agent（`omem mcp` 或 `omem tool`）和 omem 自己的 Agent 共用。`SKILL.md` 只写概览和接入，各类工具的做法在 `references/<说明页>.md`（`omem_help(分组)` 返回它）。工具按用途分组（`src/agents/tool-help.ts` 的 `TOOL_GROUPS`：`read` / `collect` / `curate`、`lark-msg` / `lark-docs` / `lark-capture`……，每组带 `doc` 指向说明页，几组可共用一页）。新工具写在它所属模块自己的 `tools/` 目录里（用 `src/kernel/tools/registry.ts` 的 `moduleDef("<模块>")` 登记，模块的清单写在自己的 `module.ts`（类型 `src/kernel/modules/manifest.ts`）并列进 `src/app/module-list.ts`（清单只引入类型和常量，不静态引入实现），模块的 `tools/index.ts` 列进 `src/app/module-code.ts`，这样工具跟着设置 `modules.disabled` 开关；内核自己的工具用 `def`，空间范围用 `src/kernel/tools/scope.ts`，模块的 `tools/index.ts` 引入后由 `src/agents/tools.ts` 引入一次；`src/uidesign/tools/` 是样例），不要再往 `src/agents/tools.ts` 里加；把旧工具搬出去用 `node scripts/restructure/move-tools.ts`。新增工具必须放进它用途的那一组，没有合适的就新建一组（同时在 `skills/omem/SKILL.md` 的分组表加一行），不要塞进不相干的组；`test/tool-help.test.ts` 检查每个工具恰好在一组、每组不超过 15 个工具。分组改名或拆分时，同步改内置角色和本人自定义过的角色、档案里的 `group:<旧名>`（保存时不认识的分组会被拒绝）。在对应 reference 里写要点。角色的 `tools:` 可以写 `group:<分组>`（`-<工具>` 排除一个），主助手就是这样写的：放进分组的新工具对它自动可用，本人自定义过的角色也不用再合并工具清单；后台角色仍写精确清单，只给某个角色交结果用的工具放 `ROLE_TOOLS`，不随分组授出；只有几乎每次都用、或某个角色专门用来交结果的工具才加进 `CORE_TOOLS`（直接列出），其余经 `omem_call` 使用，不占上下文；工具不超过 `DIRECT_ALL`（30）个的运行全部直接列出。后台角色只给它真会用到的工具：调整前可在常驻服务器上按运行类型统计各工具的调用次数（`run_events` 里 `type='tool'`），常年不用的去掉。工具的名字、参数或写入规则变了要同步对应的 reference。
+- `skills/omem/`：omem 工具的使用说明，外部 Agent（`omem mcp` 或 `omem tool`）和 omem 自己的 Agent 共用。`SKILL.md` 只写概览和接入，各类工具的做法在 `references/<说明页>.md`（`omem_help(分组)` 返回它）。工具按用途分组（`src/agents/tool-help.ts` 的 `TOOL_GROUPS`：`read` / `collect` / `curate`、`lark-msg` / `lark-docs` / `lark-capture`……，每组带 `doc` 指向说明页，几组可共用一页）。新工具写在它所属模块自己的 `tools/` 目录里（用 `src/kernel/tools/registry.ts` 的 `moduleDef("<模块>")` 登记，模块的清单写在自己的 `module.ts`（类型 `src/kernel/modules/manifest.ts`）并列进 `src/app/module-list.ts`（清单只引入类型和常量，不静态引入实现），模块的 `tools/index.ts` 列进 `src/app/module-code.ts`，这样工具跟着设置 `modules.disabled` 开关；内核自己的工具用 `def`，空间范围用 `src/kernel/tools/scope.ts`，模块的 `tools/index.ts` 引入后由 `src/agents/tools.ts` 引入一次；`src/loops/uidesign/tools/` 是样例），不要再往 `src/agents/tools.ts` 里加；把旧工具搬出去用 `node scripts/restructure/move-tools.ts`。新增工具必须放进它用途的那一组，没有合适的就新建一组（同时在 `skills/omem/SKILL.md` 的分组表加一行），不要塞进不相干的组；`test/tool-help.test.ts` 检查每个工具恰好在一组、每组不超过 15 个工具。分组改名或拆分时，同步改内置角色和本人自定义过的角色、档案里的 `group:<旧名>`（保存时不认识的分组会被拒绝）。在对应 reference 里写要点。角色的 `tools:` 可以写 `group:<分组>`（`-<工具>` 排除一个），主助手就是这样写的：放进分组的新工具对它自动可用，本人自定义过的角色也不用再合并工具清单；后台角色仍写精确清单，只给某个角色交结果用的工具放 `ROLE_TOOLS`，不随分组授出；只有几乎每次都用、或某个角色专门用来交结果的工具才加进 `CORE_TOOLS`（直接列出），其余经 `omem_call` 使用，不占上下文；工具不超过 `DIRECT_ALL`（30）个的运行全部直接列出。后台角色只给它真会用到的工具：调整前可在常驻服务器上按运行类型统计各工具的调用次数（`run_events` 里 `type='tool'`），常年不用的去掉。工具的名字、参数或写入规则变了要同步对应的 reference。
 - `skills/library/*`：内置技能（`SKILL.md`，可带 `references/`），启动时播种到数据目录的 `library/_skills`：按技能名补缺的（新版新增的会补进已有数据目录）；已有的按文件跟新版：一个文件还是 omem 写进去的样子（按数据目录的 Git 记录，或等于仓库历史里发过的某一版）就换成新版，改过的文件把新版合进来、保留改动，同一处两边都改了就不动；开发时不要经编辑接口把仓库新版同步进数据目录（会记成本人改的），重启后自然跟上；技能页给改过的内置技能标“内置·已改过”，可点“换成内置新版”。`desktop-control` 教用 ai-auto-desktop（`aad`）操作桌面和浏览器；`aad` 的安装与查找在 `src/core/tools.ts`、`omem setup desktop`。
 - `.agents/skills/*`：在本仓库开发时用的技能（`omem-design` 网页约定、`osdk-guide`、`lieflat-less-ai-tone` 中文表达检查）。网页约定变了更新 `omem-design`。
 - `CLAUDE.md` 只引入本文件；个人的说明（机器、账号、进行中的事）放 `CLAUDE.local.md`，不进仓库。
@@ -28,7 +28,7 @@
 - 后端优先走 ACP（src/agents/acp.ts）。各家 Agent 的启动命令在 `src/agents/catalog.ts`；新增 Agent 只加目录条目，不在运行时按 Agent 名特判。差异按能力处理：session config options 与旧式 `session.models`、resume / load、HTTP 或 stdio MCP、权限模式别名（`pickMode`）。
 - `claude-cli` / `codex-cli` 是无 ACP 时的后备，能力是子集。
 - 会话（threads.ts / sessions.ts / inbox.ts）：每会话串行、会话间并行；对话与后台任务分开的并发槽；斜杠命令（commands.ts）不经过模型。改这里要保持 test/threads.test.ts 通过。
-- 搭档帮查（`pair-scout.ts`）默认关，给普通回答补遗漏出处；前台继续接中途的话，跟进继续管长任务，彼此独立。配置、会话命令和两种发法见 `docs/v2/pairing.md`。
+- 搭档帮查（`src/loops/chat/pair/pair-scout.ts`）默认关，给普通回答补遗漏出处。前台继续接中途的话，跟进继续管长任务，彼此独立。配置、会话命令和两种发法见 `docs/v2/pairing.md`。
 
 ## 渠道
 
@@ -42,7 +42,7 @@
 
 助手可以用对话者自己的 Figma 连接在节点上发评论、回复评论、挂开发资源链接（`figma_comment`、`figma_dev_resource`，`plugins/figma/write-tools.ts`）：不经批准，每次写 `audit_events` 和运行事件，要拦由本人写操作规则。平台包声明了 `shareable` 的连接（现在只有 Figma）可以由连接的主人共享给成员，读和写都算（`src/auth/connection-sharing.ts`）；成员自己没连时用共享的那条，用它发的评论正文末尾注明是谁让发的，审计同时记连接的主人和调用的人。飞书连接不能共享。这也是本人明确要的例外，范围只有 Figma 的评论和开发资源，图层和变量不在内。
 
-助手可以在对话者自己的 Figma 画布上画图、改图层、加标注（`figma_canvas_*`，`src/uidesign/figma-plugin/`），只经他自己打开并配对的 omem Figma 插件（`packages/figma-plugin`）：任务只发给调用者本人配对、正开着的插件，只动他开着的文件；新图层默认画进“AI 草稿”页；改已有图层时插件先列出要动的图层，他在插件里点了“执行”才改；每次画、改、标注写 `audit_events` 和运行事件。插件令牌按人配对、不能共享，本人也不能经工具往成员的画布上画。插件只执行声明式的图层描述，不执行下发的脚本，不写变量。
+助手可以在对话者自己的 Figma 画布上画图、改图层、加标注（`figma_canvas_*`，`src/loops/uidesign/figma-plugin/`），只经他自己打开并配对的 omem Figma 插件（`packages/figma-plugin`）：任务只发给调用者本人配对、正开着的插件，只动他开着的文件；新图层默认画进“AI 草稿”页；改已有图层时插件先列出要动的图层，他在插件里点了“执行”才改；每次画、改、标注写 `audit_events` 和运行事件。插件令牌按人配对、不能共享，本人也不能经工具往成员的画布上画。插件只执行声明式的图层描述，不执行下发的脚本，不写变量。
 
 浏览器资料可以由主人逐次借给别人的一次运行（`borrow_browser_profile`，`src/remote/lending.ts`）：审批卡只发给资料的主人，只有他能答；借用只管发起的那一次运行，运行结束（或主人在远程页收回）就关掉借出的浏览器、登录写回主人的资料，并告诉主人借了多久、写请求放行和拒绝各几次。主人在卡上选不借、只读（写请求一律拒绝）或可写；可写时写请求要么逐条发卡给主人批（卡上可选这次运行里一律放行），要么这次运行一律放行。借出的浏览器里操作规则按主人的身份判定、审批按主人的规则发，主人自己的拒绝规则总是生效，判定和放行都记审计；出网仍按借用的这次运行。资料只挂进那次运行的沙箱执行器，不在宿主上建链接或复制。这是本人明确要的例外，不因此给 Agent 增加别的以别人身份发消息、发邮件或发日程邀请的工具。
 
@@ -92,7 +92,7 @@
 
 ## 界面
 
-- Vue 3 + TypeScript，在 web/。公共样式与 token 在 web/src/styles.css（浅色/深色），组件在 web/src/components；设计约定见 `.agents/skills/omem-design`。
+- Vue 3 + TypeScript，在 `web/`。公共样式与 token 在 `web/src/styles.css`（浅色/深色），公共组件在 `web/src/components/`。已迁的模块把页面、专用组件和前端库放在 `web/src/modules/<模块>/{views,components,lib}/`，设计约定见 `.agents/skills/omem-design`。
 - 阅读优先：正文限宽、标题衬线、引用贴近论断。引用统一走 CitationDrawer（逐层返回，Esc 退一层，关闭归还焦点）。
 - 采集来的内容一律经 DOMPurify；不直接 v-html 原始 HTML。
 - 列表和长文本可能很大：超过几百行的用 `components/VirtualList`（动态行高，跟随最近的滚动容器）；加载中用 `components/Skeleton`，不要让“加载中”看起来像“没有数据”。

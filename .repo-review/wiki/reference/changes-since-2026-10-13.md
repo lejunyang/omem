@@ -7,26 +7,30 @@ updated: 2026-12-12
 
 ## 2026-12-12：重构方案和结构守卫
 
-**第二期搬了哪些文件**？记忆、技能和 Agent 档案在 `src/context/`，研究、技术方案、学习、洞察和 Mock 在 `src/loops/`。对应测试在 `test/` 下按同样的目录找。工具上下文在 `src/kernel/tools/context.ts`，原路径仍导出类型。
+**第二期搬了哪些文件**？记忆、技能和 Agent 档案在 `src/context/`。研究、技术方案、学习、洞察、Mock、界面设计和流程在 `src/loops/`，Pair 在 `src/loops/chat/pair/`。对应测试在 `test/` 下按同样的目录找。
+
+**网页从哪里看**？在 `web/src/modules/` 下找界面设计的 `uidesign/`、流程的 `flows/` 和 Pair 的 `chat/`。各自的组件在 `components/`，前端库在 `lib/`。页面地址和模块开关没有变化。
+
+**工具在哪里登记**？工具上下文和来源参数在 `src/kernel/tools/`，原路径仍导出上下文类型。学习和进化提议的工具定义分别在 `src/loops/learn/tools/` 和 `src/loops/improve/tools/`。总表按原顺序调用登记函数。
 
 **在途分支怎么合**？先按 `docs/v2/restructure/move.md` 预览并重跑搬迁脚本，再用 `node scripts/restructure/move-module.ts --all --check` 检查有无遗漏。SQL 覆盖率脚本会递归查找各模块的测试。
 
 - **关闭内置模块后发生什么**：重启后，网页按模块隐藏入口和设置，随带插件和改过的档案暂停使用。工作进程取消排队的原型和修复任务，旧卡失效。重新打开保留数据和档案。Mock 的接口、拉取条目和预览钩子归自己的清单管理。验收从 `test/kernel/module-off.test.ts` 和 `module-roles.test.ts` 开始。
 
-- **M4 关闭设计模块后仍可交付任务**：交付检查和原型转正监听先读模块开关，关闭时不读取模块配置、不查界面规范、不做自动对照。单项交付继续标成完成，原型阶段正常记录且不再产生模块关闭的挂钩警告。读实现从 `src/uidesign/finish-lint.ts`、`compare-migrated.ts` 开始；假 ACP 交付及阶段回归见 `test/kernel/module-config.test.ts`。
+- **M4 关闭设计模块后仍可交付任务**：交付检查和原型转正监听先读模块开关，关闭时不读取模块配置、不查界面规范、不做自动对照。单项交付继续标成完成，原型阶段正常记录且不再产生模块关闭的挂钩警告。读实现从 `src/loops/uidesign/finish-lint.ts`、`compare-migrated.ts` 开始；假 ACP 交付及阶段回归见 `test/kernel/module-config.test.ts`。
 
 - **M4 保存其他设置时保留模块配置**：公共 `configSchema` 改为保留顶层扩展键，`Config` 继续按核心严格结构推导。成员助手等保存入口再次解析配置时，设计模块的关闭选项及其他模块值不再被删除。读实现从 `src/core/config.ts` 开始；回归见 `test/kernel/module-config.test.ts` 的公共解析和成员设置 HTTP 用例。
 
-- **M4 模块配置和命令行**：实例配置的模块顶层键在解析和三方保存时保留，核心类型保持严格结构。模块用自己的 schema 读取缺省值，设置分区按清单和启用集合重算；关闭时不返回模块配置、拒绝修改，文件原值保留。设计模块的配置和 `uidesign lint` 移到 `src/uidesign/module/data.ts`，CLI 执行时由宿主统一检查开关。读实现从 `src/kernel/modules/config.ts`、`src/auth/settings-sections.ts` 和 `module/data.ts` 开始；验收见 `test/kernel/module-config.test.ts`。`setSceneCapture` 待 M1 合并后在 `module/start.ts` 补一行。
+- **M4 模块配置和命令行**：实例配置的模块顶层键在解析和三方保存时保留，核心类型保持严格结构。模块用自己的 schema 读取缺省值，设置分区按清单和启用集合重算；关闭时不返回模块配置、拒绝修改，文件原值保留。设计模块的配置和 `uidesign lint` 移到 `src/loops/uidesign/module/data.ts`，CLI 执行时由宿主统一检查开关。读实现从 `src/kernel/modules/config.ts`、`src/auth/settings-sections.ts` 和 `module/data.ts` 开始；验收见 `test/kernel/module-config.test.ts`。`setSceneCapture` 待 M1 合并后在 `module/start.ts` 补一行。
 
 - **T5 三条路径的编码限制**：“有人找你”的处理、`run_agent` 借工具和规则交办在调用时读取最新的编码启动与角色工具标记。设计模块开启、关闭、重开后，`uidesign_fix` 和 `uidesign_proto_promote` 均不能从这些路径启动编码轮。入口在 `src/mentions/mentions.ts`、`src/agents/tools.ts`，运行桩回归在 `test/kernel/module-code-boundaries.test.ts`；模块宿主初始化顺序保持。
 - **M1 关闭模块时仍可管理权限**：角色和成员覆盖按全部模块声明校验名称、全局与空间作用域。关闭模块后仍可保存原权限，权限目录和实际授权继续按启用集合生效。从 `src/auth/capabilities.ts` 的 `declaredCapability`、`src/auth/permissions.ts`、`src/auth/http.ts` 读起；回归在 `test/kernel/module-routes.test.ts`。
-- **M1 设计模块迁移**：设计模块的十组路由、41 条规则和三项权限搬到 `src/uidesign/module/http.ts`、`module/access.ts`；修复与转正监听、预览批注和 Mock 钩子搬到 `module/start.ts`。这些部件在调用时动态加载实现，核心三个文件不再引用设计模块。主程序在 worker 前等待模块启动；独立服务器使用同一个启动部件，预览行为保持。清单的 `start` 返回类型支持异步停止函数。
+- **M1 设计模块迁移**：设计模块的十组路由、41 条规则和三项权限搬到 `src/loops/uidesign/module/http.ts`、`module/access.ts`；修复与转正监听、预览批注和 Mock 钩子搬到 `module/start.ts`。这些部件在调用时动态加载实现，核心三个文件不再引用设计模块。主程序在 worker 前等待模块启动；独立服务器使用同一个启动部件，预览行为保持。清单的 `start` 返回类型支持异步停止函数。
 - **M1 宿主接通模块声明**：权限项、接口规则按启用集合重算，权限关闭后对所有人失效而原授权保留；接口在核心路由之后登记，公开规则跳过登录。`GET /api/modules` 向登录用户返回启用模块。`finish_task` 和运行工具权限遍历模块声明的两个扩展点，设计模块登记原处理者。从 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts` 读起；关闭和恢复的入口测试在 `test/kernel/module-routes.test.ts`。
 
 方案在 `docs/v2/restructure.md`：代码分成内核、context 种类、环节、适配四层，“本人”改成按人和空间的主体，提议与晋升并成一条通路，分七期做。第 0 期先加守卫，不改任何运行行为。
 
-- **模块自己的迁移链和拉取清单（M2）**：从 `src/kernel/modules/migrations.ts` 读起，SQLite 在核心链后逐版事务升级，版本单独记录，关闭仍升级。PostgreSQL 的初始化、检查和升级在 `src/core/sql-driver/schema.ts`，生成器支持模块版本。`src/core/pull-data.ts` 合入全部模块的表；设计的七项拉取规则与两张本机表归到 `src/uidesign/module/data.ts`，结构版本表不拉取。
+- **模块自己的迁移链和拉取清单（M2）**：从 `src/kernel/modules/migrations.ts` 读起，SQLite 在核心链后逐版事务升级，版本单独记录，关闭仍升级。PostgreSQL 的初始化、检查和升级在 `src/core/sql-driver/schema.ts`，生成器支持模块版本。`src/core/pull-data.ts` 合入全部模块的表；设计的七项拉取规则与两张本机表归到 `src/loops/uidesign/module/data.ts`，结构版本表不拉取。
 
 - **依赖方向**（`scripts/structure-layers.ts`、`test/structure/layers.test.ts`）：`RULES` 给 `src` 下每个文件定层和模块；下层引入上层、环节之间或适配之间直接引入，按模块对计数，只减不增。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`，没有归属的文件报错。
 - **体量和写死的东西**（`scripts/structure-inventory.ts`、`test/structure/inventory.test.ts`）：目录直接文件数上限 25、源文件上限 800 行、`OWNER` 标识符总数、渠道之外引入渠道实现的文件清单，都带基线。

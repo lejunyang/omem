@@ -11,7 +11,7 @@ import { mentionNotificationCard } from "./mention-card.ts";
 import { artifactPath, artifactsByIds } from "../agents/artifacts.ts";
 import { currentBot } from "../core/bot-context.ts";
 import { webLink } from "../core/util.ts";
-import { PROGRESS_TAIL } from "../flows/store.ts";
+import { PROGRESS_TAIL } from "../loops/flows/store.ts";
 import { longTaskCard } from "./long-task-card.ts";
 
 /** What a page link's button says: where it goes, in the owner's words. */
@@ -134,7 +134,7 @@ function paragraphs(markdown: string): string[] {
 const FLOW_OPEN = 900;
 
 /**
- * An item's flow progress (flows/store.ts progress): what happened in bold, what the stage said (the
+ * An item's flow progress (loops/flows/store.ts progress): what happened in bold, what the stage said (the
  * long part folded), then where the flow stands and what comes next, always open. Its only button
  * opens the flow page: 已处理 / 忽略 would close or drop the whole item, not answer this card.
  */

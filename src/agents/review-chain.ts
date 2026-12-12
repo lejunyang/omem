@@ -818,7 +818,7 @@ function reviewConclusion(app: App, run: Run, round: number, lead: LeadResult, d
  */
 async function flowTakesResult(app: App, itemId: string | undefined): Promise<boolean> {
   if (!itemId || !one(app.db, "select 1 from items where id = ?", itemId)) return false;
-  const { itemFlow } = await import("../flows/store.ts");
+  const { itemFlow } = await import("../loops/flows/store.ts");
   const flow = itemFlow(app, itemId);
   const follows = (spec: unknown) => typeof spec === "object" && !!spec && "object" in spec && (spec as { object: string }).object === "code-work";
   return !!flow && !flow.endedAt && (flow.definition.stages ?? []).some((s) => follows(s.by) || follows(s.done));
@@ -919,7 +919,7 @@ async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels
       if (picked === CONFIRM) done([res.pushed?.length ? `已推送到 ${[...new Set(res.pushed.map((p) => p.branch))].join("、")}，工作区已归还。` : "已确认，工作区已归还，分支保留。", ...(res.notes ?? [])].join("\n"), `已确认并推送：${name}`);
       else done("已应用：改动成为仓库工作区里未提交的修改，请在仓库里检查后提交。", `已应用到仓库：${name}`);
       if (picked === CONFIRM && res.pushed?.length) {
-        const { checkGitSignalsAfterPush } = await import("../flows/signals.ts");
+        const { checkGitSignalsAfterPush } = await import("../loops/flows/signals.ts");
         await checkGitSignalsAfterPush(app).catch((err) => console.warn("[omem] 推送成功后检查流程信号失败", err));
       }
     } else if (picked === DISCARD) {

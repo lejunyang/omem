@@ -158,10 +158,10 @@ export async function actCodeGit(app: App, runId: string, input: Action, actor =
       record();
     }
     if (operation.pushed) {
-      (await import("../flows/delivery.ts")).recordFlowPush(app, t.first.id, actor === "user" || actor === "owner" ? "owner" : actor);
+      (await import("../loops/flows/delivery.ts")).recordFlowPush(app, t.first.id, actor === "user" || actor === "owner" ? "owner" : actor);
       // Pushed by hand from the receiving checkout: a failed CI is told, not handed back to the delegation.
       (await import("./code-ci.ts")).watchPushLater(app, { userId: runUser(app, t.first.id), runId: t.first.id, pushed: [{ space: a.space, branch: dest, head: operation.head }], manual: true });
-      await (await import("../flows/signals.ts")).checkGitSignalsAfterPush(app);
+      await (await import("../loops/flows/signals.ts")).checkGitSignalsAfterPush(app);
     }
     return operation;
   } finally { busy.delete(t.common); }

@@ -1,4 +1,4 @@
-import { pairAnswerSent } from "../agents/pair-scout.ts";
+import { pairAnswerSent } from "../loops/chat/pair/pair-scout.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { json, now, sha256, truncate } from "../core/util.ts";

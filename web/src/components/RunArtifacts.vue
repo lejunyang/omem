@@ -4,7 +4,7 @@ import { useRoute } from "vue-router";
 import { del, get, onServerEvent } from "../api";
 import { classCounts, splitArtifacts } from "../lib/artifacts";
 import { confirmDialog } from "../lib/dialog";
-import { landing } from "../lib/flow-hooks";
+import { landing } from "../modules/flows/lib/flow-hooks";
 import { landOn } from "../lib/landing";
 import { relTime, toast } from "../store";
 import Icon from "./Icon.vue";

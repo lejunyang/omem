@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { findPeer } from "../../core/peers.ts";
-import type { FlowStage } from "../../flows/definitions.ts";
+import type { FlowStage } from "../flows/definitions.ts";
 import { studyScope } from "./scope.ts";
 
 export type StudyEnv = { id: string; name: string; note: string; thirdParty: boolean; ai?: FlowStage["ai"]; peer?: string };

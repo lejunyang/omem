@@ -4,7 +4,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
-import { flowLog, reviewStages, type ReviewStageDef } from "../../flows/review.ts";
+import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { runReadableSpaces } from "../../auth/permissions.ts";
 import { DECISION_SCENES } from "../../core/decision-scenes.ts";

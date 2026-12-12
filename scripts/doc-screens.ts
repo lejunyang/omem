@@ -34,7 +34,7 @@ import type { PluginManifest } from "../src/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
 import { recordReview } from "../src/agents/review.ts";
 import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
-import { pairingLine } from "../src/agents/pair-labels.ts";
+import { pairingLine } from "../src/loops/chat/pair/pair-labels.ts";
 import { App } from "../src/core/app.ts";
 import { memberAssistValues, networkPolicySchema } from "../src/core/config.ts";
 import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/agents/credentials.ts";
@@ -52,11 +52,11 @@ import { createLine } from "../src/items/lines.ts";
 import { attachBrief, sendToday } from "../src/items/today.ts";
 import { itemContext, saveContext } from "../src/channels/listen.ts";
 import { setParent } from "../src/items/parent.ts";
-import { parseFlow } from "../src/flows/definitions.ts";
-import { proposeFlow, startFlow } from "../src/flows/engine.ts";
-import { saveGateChecks } from "../src/flows/plugin-gates.ts";
+import { parseFlow } from "../src/loops/flows/definitions.ts";
+import { proposeFlow, startFlow } from "../src/loops/flows/engine.ts";
+import { saveGateChecks } from "../src/loops/flows/plugins/gates.ts";
 import { answerAsk } from "../src/agents/asks.ts";
-import { changeStage } from "../src/flows/store.ts";
+import { changeStage } from "../src/loops/flows/store.ts";
 import { createDesign, getDesign, setConcernState, submitRevision } from "../src/loops/designs/store.ts";
 import { recordReqStatus, saveReqs } from "../src/items/requirements.ts";
 import { recordTests } from "../src/items/req-tests.ts";
@@ -2576,7 +2576,7 @@ if (serveOnly) {
     options: [{ label: "让他的运行可以读" }, { label: "这个空间的运行都可以读" }, { label: "不行", style: "default" }],
     context: { handler: "sandbox-grant", key: "grant:xiaolin:/home/demo/datasets/coupon-rules" } });
   console.log(`命令审批卡片（带选项）${url}/#/ui/${gateAsk.id}；沙箱挂载卡片 ${url}/#/ui/${grantAsk.id}；操作认定和挂载授权 ${url}/#/settings?card=operation-facts`);
-  // A stage handed to 小林 on the owner's item (src/flows/people.ts): 等 小林 for the owner, 交给你 for him.
+  // A stage handed to 小林 on the owner's item (src/loops/flows/people.ts): 等 小林 for the owner, 交给你 for him.
   const handed = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "订单导出上线", detail: "导出金额口径和财务对齐后上线。" }, "user");
   await startFlow(app, handed.id, { name: "导出上线", stages: [
     { id: "check", name: "对账口径", note: "和财务对一遍导出金额的口径，结论记在事项里。", by: { person: xiaolin.id }, fixed: false },

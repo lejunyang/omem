@@ -1,4 +1,4 @@
-import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "./pair-scout.ts";
+import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../loops/chat/pair/pair-scout.ts";
 import "../search/asks-backfill.ts";
 import "../core/holidays.ts";
 import { logCleanupError, pruneSandboxTmp } from "./sandbox-tmp.ts";
@@ -179,7 +179,7 @@ export async function ask(app: App, input: { text: string; ownerText?: boolean; 
 registerHandler("front", async (ctx) => (await import("./front-desk.ts")).runFrontDesk(ctx));
 
 registerHandler("ask", async ctx => {
-  if (ctx.run.input.itemStepApproval) return (await import("../flows/takeover.ts")).runApprovedItemStep(ctx, runAsk);
+  if (ctx.run.input.itemStepApproval) return (await import("../loops/flows/takeover.ts")).runApprovedItemStep(ctx, runAsk);
   if (!ctx.run.input.separated) return runAsk(ctx);
   const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
   const [chatId, topic] = (thread.key ?? "").split("#");
@@ -1029,7 +1029,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
     }
   }
   // What this run reads of each source (a chat from its new lines to the end now, a document whole):
-  // once it finishes, the follow-up of an item takes 整理's findings for these lines (flows/follow-findings.ts).
+  // once it finishes, the follow-up of an item takes 整理's findings for these lines (loops/flows/follow/findings.ts).
   const reading: { sourceId: string; from: number; to: number; version: string }[] = [];
   for (const id of sourceIds) {
     try {
@@ -1118,9 +1118,9 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   const notHere = new Set(judging.candidates.map((c) => c.id).filter((id) => {
     try { return getSource(ctx.app, id).spaceId !== ctx.run.spaceId || !!sourceRoute(ctx.app, id)?.pending; } catch { return true; }
   }));
-  (await import("../flows/follow-findings.ts")).noteIngestRead(ctx.app, user, reading.filter((x) => !notHere.has(x.sourceId)));
+  (await import("../loops/flows/follow/findings.ts")).noteIngestRead(ctx.app, user, reading.filter((x) => !notHere.has(x.sourceId)));
   // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
-  try { (await import("../flows/follow-places.ts")).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
+  try { (await import("../loops/flows/follow/places.ts")).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
   return quietOf(ctx, r.text);
 }
 
@@ -1786,7 +1786,7 @@ registerHandler("heartbeat", async (ctx) => {
   await (await import("../channels/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
   await (await import("../channels/lark-asks.ts")).releaseDeferredAsks(app);
-  await (await import("../flows/engine.ts")).flowReminders(app);
+  await (await import("../loops/flows/engine.ts")).flowReminders(app);
   labelOutcomes(app);
   labelDecisions(app, { limit: 200 });
   // Not awaited: each label asks the decision model, and the patrol does not wait for that.

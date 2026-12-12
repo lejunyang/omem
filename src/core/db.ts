@@ -2156,7 +2156,7 @@ export const migrations: readonly string[] = [
   `alter table item_changes add column due text;`,
   // Lookups by address alone (a chat's `lark:<id>`, a pasted link) were full scans of the source text.
   `create index sources_uri on sources(uri);`,
-  // A flow's review when it ends (flows/review.ts): computed from its own records, travels with the item.
+  // A flow's review when it ends (loops/flows/review.ts): computed from its own records, travels with the item.
   // The stage log keeps whom a stage waited on and what kind of step a row was, so reviews need not read notes.
   `alter table item_stage_log add column waiting_on text;
    alter table item_stage_log add column event text;
@@ -2187,10 +2187,10 @@ export const migrations: readonly string[] = [
    alter table review_findings add column resolved_run text;
    alter table review_findings add column external text;`,
   // A plugin object's own change mark (plugins/types.ts PluginObjectState.revision): a move while the
-  // status stays is an “updated” signal (flows/plugin-objects.ts).
+  // status stays is an “updated” signal (loops/flows/plugins/objects.ts).
   `alter table flow_objects add column revision text;
    alter table flow_objects add column revised_at text;`,
-  // A flow stage run done for several items at once (flows/engine.ts `together: push`): which item a
+  // A flow stage run done for several items at once (loops/flows/engine.ts `together: push`): which item a
   // test result belongs to, so each item's page shows its own.
   `alter table req_tests add column item_id text;`,
   // 「关注」(channels/listen.ts): a place (groups), a matter (an item) or the built-in “someone looks for
@@ -3211,7 +3211,7 @@ export const migrations: readonly string[] = [
   `update listen_contexts set user_id = coalesce((select coalesce(items.user_id, 'owner') from items where items.id = listen_contexts.item_id), user_id)
      where kind = 'item' and item_id is not null;`,
 
-  // Who a flow stage waits on now when it is a named person's (flows/people.ts): theirs to do (`by: person`)
+  // Who a flow stage waits on now when it is a named person's (loops/flows/people.ts): theirs to do (`by: person`)
   // or to let start (`gate: person`). Their 等我的 and daily card read it by this index.
   `alter table item_stages add column assignee text;
   create index person_stages on item_stages(assignee);`,
@@ -3273,7 +3273,7 @@ export const migrations: readonly string[] = [
      where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
   // Reader synchronization scans only live documents, ordered or looked up by their Feishu token.
   `create index if not exists sources_doc_token on sources(json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;`,
-  // Proposed changes to a design spec in library/_uidesign (uidesign/spec-proposals.ts): one change each,
+  // Proposed changes to a design spec in library/_uidesign (loops/uidesign/spec-proposals.ts): one change each,
   // with what the item looked like when proposed (guard), accepted into the spec's files or rejected.
   `create table uidesign_spec_proposals (
      id text primary key,
@@ -3323,7 +3323,7 @@ export const migrations: readonly string[] = [
      revoked_by text
    );
    create index preview_keys_preview on preview_keys(preview_id);`,
-  // The design assistant's briefs (uidesign/briefs.ts): one per uidesign_brief call, with the designer's
+  // The design assistant's briefs (loops/uidesign/briefs.ts): one per uidesign_brief call, with the designer's
   // card and what came of it; covered, lead_ms and overturned are what the data page will count.
   `create table if not exists uidesign_briefs (
      id text primary key,
@@ -3353,7 +3353,7 @@ export const migrations: readonly string[] = [
    create index if not exists uidesign_briefs_space on uidesign_briefs(space_id, created_at);
    create index if not exists uidesign_briefs_created on uidesign_briefs(created_at);
    create index if not exists uidesign_briefs_conversation on uidesign_briefs(conversation_id, title);`,
-  // Interface checks (uidesign/checks.ts): one row per check (a source check of a task or a run, a page
+  // Interface checks (loops/uidesign/checks.ts): one row per check (a source check of a task or a run, a page
   // check of a probe), its findings beside it. A finding's status carries over to the next check of the
   // same target (`target`) by its finding id, so an ignored one stays ignored.
   `create table if not exists uidesign_checks (
@@ -3399,7 +3399,7 @@ export const migrations: readonly string[] = [
    );
    create index if not exists uidesign_findings_check on uidesign_findings(check_id, level);
    create index if not exists uidesign_findings_space on uidesign_findings(space_id, status, updated_at);`,
-  // Prototypes made in a business repository (uidesign/protos.ts): one row per prototype, its branch
+  // Prototypes made in a business repository (loops/uidesign/protos/index.ts): one row per prototype, its branch
   // proto/<id> in a leased workspace (held by `holder_run_id`), the prototyper's latest run and session;
   // one row per version handed in, with its commit, scenes, screenshots and the checks' summary.
   `create table if not exists uidesign_protos (
@@ -3449,14 +3449,14 @@ export const migrations: readonly string[] = [
      updated_at text not null
    );
    create unique index if not exists uidesign_proto_versions_seq on uidesign_proto_versions(proto_id, seq);`,
-  // A prototype's completion (uidesign/promote.ts): confirmed → migrated → integrated → gated, each
+  // A prototype's completion (loops/uidesign/protos/promote.ts): confirmed → migrated → integrated → gated, each
   // with who, when and on what grounds; and the delegation that turns it into production code.
   `alter table uidesign_protos add column stage text;
    alter table uidesign_protos add column stages text;
    alter table uidesign_protos add column promote text;
    alter table uidesign_protos add column promote_run_id text;
    create index if not exists uidesign_protos_promote on uidesign_protos(promote_run_id);`,
-  // Comments on a prototype (uidesign/comments.ts): numbered per prototype, at a version and scene,
+  // Comments on a prototype (loops/uidesign/comments.ts): numbered per prototype, at a version and scene,
   // where on the page (selector, the element's text and box, the viewport; all may be missing), who
   // (a user, or a key link's holder with the name they gave), from where, and how far it got: open,
   // doing (handed to the prototyper in a batch, `batch_run`), done (`fixed_in` the version), dropped.
@@ -3488,7 +3488,7 @@ export const migrations: readonly string[] = [
    create unique index if not exists uidesign_comments_seq on uidesign_comments(proto_id, seq);
    create index if not exists uidesign_comments_status on uidesign_comments(proto_id, status);
    create index if not exists uidesign_protos_preview on uidesign_protos(preview_id);`,
-  // Comparison checks (uidesign/compare-check.ts): what a page was compared against (`baseline`: a
+  // Comparison checks (loops/uidesign/compare-check.ts): what a page was compared against (`baseline`: a
   // probe, a Figma node, a confirmed prototype version's scene) and the baseline's own probe. Node
   // pairs people gave between a baseline and a page (path and root selector) are kept and used again.
   `alter table uidesign_checks add column baseline text;
@@ -3507,7 +3507,7 @@ export const migrations: readonly string[] = [
    );
    create unique index if not exists uidesign_pairs_key on uidesign_pairs(space_id, baseline, page, root);
    create index if not exists uidesign_pairs_space on uidesign_pairs(space_id, updated_at);`,
-  // A style patch on a comment (uidesign/patches.ts): values tweaked on the preview page, kept as JSON
+  // A style patch on a comment (loops/uidesign/patches.ts): values tweaked on the preview page, kept as JSON
   // (selector, element text, each property's old and new value and token); the prototyper writes it back.
   `alter table uidesign_comments add column patch text;`,
   `create table operation_facts (
@@ -3537,7 +3537,7 @@ export const migrations: readonly string[] = [
    );
    create index sandbox_grants_scope on sandbox_grants(scope_kind, scope_id, revoked_at);
    create index sandbox_grants_path on sandbox_grants(path);`,
-  // omem's Figma plugin paired with a person (uidesign/figma-plugin/pairing.ts): a pairing code's hash
+  // omem's Figma plugin paired with a person (loops/uidesign/figma-plugin/pairing.ts): a pairing code's hash
   // until it is redeemed, then the plugin's token hash; what the plugin last said about itself.
   `create table uidesign_figma_plugins (
      id text primary key,

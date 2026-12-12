@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import type { RunContext } from "./runs.ts";
 import { contextOfConversation, itemContext } from "../channels/listen.ts";
-import { itemFlow, itemStages } from "../flows/store.ts";
+import { itemFlow, itemStages } from "../loops/flows/store.ts";
 import { candidatesAt, itemsAt, placesOfRun } from "../items/places.ts";
 import { canReadItem, findItem, getItem, isClosed, type Item } from "../items/store.ts";
 import { lineLike, rootOf } from "../items/tree.ts";

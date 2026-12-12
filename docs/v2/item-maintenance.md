@@ -60,7 +60,7 @@ ingest 默认能用 `list_items(space: "*")` 和 `read_item` 发现用户可访�
 | 位置 | 通知 | 现在的处理 |
 | --- | --- | --- |
 | `data/metrics.ts` | 指标有变化 | `later`、`plain`，不变 |
-| `flows/store.ts`、`flows/reconcile.ts`、`flows/stage-notice.ts` | 流程进度卡、已收口 | 流程卡自己的规则（一张卡，阶段结果进汇总），不变 |
+| `loops/flows/store.ts`、`loops/flows/reconcile.ts`、`loops/flows/stages/notice.ts` | 流程进度卡、已收口 | 流程卡自己的规则（一张卡，阶段结果进汇总），不变 |
 | `items/reminders.ts` | 本人设的定时提醒 | 照常按时推，不变 |
 | `agents/supervisor-report.ts` | 长任务卡片 | 长任务卡自己的规则，不变 |
 | `items/lines.ts` `nextRunDone` | 下一步做完了 | 普通的下一步 `later`；从提醒卡片按钮起的，作为那张卡片的 `result` 马上推 |
