@@ -53,7 +53,11 @@ export type ChannelInstance = {
   unboundHint?(senderId: string): string;
 
   // ---- required
-  /** Post Markdown whose citations the host has already made usable outside omem. `@name` becomes a real mention on the channel's side. */
+  /**
+   * Post Markdown, already split to maxLength. `@name` becomes a real mention on the channel's side.
+   * Citations are made usable outside omem for sendTo and answers; thread relays and the text notification
+   * fallback pass the text as is, like the text channels do today.
+   */
   send(to: ChatAddress, markdown: string, meta: SendMeta): Promise<SentRef | null>;
   /** A user's private chat on this instance, or null when it does not know them. */
   direct(userId: string): ChatAddress | null;
