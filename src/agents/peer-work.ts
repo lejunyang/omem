@@ -134,7 +134,7 @@ function ownedRun(app: App, key: string, caller?: WorkCaller) {
 async function status(app: App, args: z.infer<typeof lookup>, caller?: WorkCaller) {
   const r = ownedRun(app, args.key, caller);
   const ids = r.status === "done" ? all<{ id: string }>(app.db, "select id from run_artifacts where run_id=? order by id limit 100", r.id) : [];
-  const evidence = ids.length ? (await import("../studies/remote-host.ts")).evidenceFiles(app, ids.map(a => a.id)) : { files: [], omitted: [] };
+  const evidence = ids.length ? (await import("../loops/studies/remote-host.ts")).evidenceFiles(app, ids.map(a => a.id)) : { files: [], omitted: [] };
   const usage = one<{ input: number; output: number; cached: number | null }>(app.db, `select json_extract(data,'$.input') input,json_extract(data,'$.output') output,json_extract(data,'$.cached') cached
     from run_events where run_id=? and type='usage' and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`,r.id);
   const used = one<{ n: number | null }>(app.db,"select json_extract(data,'$.used') n from run_events where run_id=? and type='usage' order by seq desc limit 1",r.id)?.n ?? null;

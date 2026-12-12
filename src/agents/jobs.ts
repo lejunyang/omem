@@ -5,7 +5,7 @@ import { logCleanupError, pruneSandboxTmp } from "./sandbox-tmp.ts";
 import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../core/message-origins.ts";
 import { kindBrief } from "../plugins/formats.ts";
 import { labelDecisions } from "../core/decision-log.ts";
-import { studyBrief } from "./study-brief.ts";
+import { studyBrief } from "../loops/studies/study-brief.ts";
 import { labelReplies, replyLine } from "./reply-outcomes.ts";
 import { releaseLater } from "../core/notify.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../core/notify-outcome.ts";

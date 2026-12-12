@@ -1,12 +1,12 @@
-import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
-import { gitAsync } from "../core/git.ts";
-import { getSpace } from "../core/spaces.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { gitAsync } from "../../core/git.ts";
+import { getSpace } from "../../core/spaces.ts";
 import { studyRepos } from "./scope.ts";
-import { sourceText } from "../sources/store.ts";
-import { workUri } from "../sources/work.ts";
-import type { Item } from "../items/store.ts";
-import { json } from "../core/util.ts";
+import { sourceText } from "../../sources/store.ts";
+import { workUri } from "../../sources/work.ts";
+import type { Item } from "../../items/store.ts";
+import { json } from "../../core/util.ts";
 import { directions, findings, normalize, trials } from "./store.ts";
 import { currentStudyCommit } from "./workspace.ts";
 

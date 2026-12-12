@@ -66,7 +66,7 @@ import { registerDesignRoutes } from "../loops/designs/http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
 import { registerFlowRoutes, itemFlowSummaries } from "../flows/http.ts";
 import { registerLongTaskRoutes } from "./long-tasks-http.ts";
-import { registerStudyRoutes } from "../studies/http.ts";
+import { registerStudyRoutes } from "../loops/studies/http.ts";
 import { actCodeGit, codeGitActionSchema, readCodeGit } from "../agents/code-git.ts";
 import { branchIndexes, dropWorktreeSpace, indexBranch } from "../agents/worktree-index.ts";
 import {
@@ -4592,7 +4592,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     let access = settingsAccess(req);
     const proposed = changedSettings(app.config, next, access.edit, access.owner);
     if (proposed.assistant?.includes("studies.envs")) {
-      await (await import("../studies/envs.ts")).checkEnvPeers(app, next.studies.envs);
+      await (await import("../loops/studies/envs.ts")).checkEnvPeers(app, next.studies.envs);
       next = parseNext();
       access = settingsAccess(req);
       changedSettings(app.config, next, access.edit, access.owner);

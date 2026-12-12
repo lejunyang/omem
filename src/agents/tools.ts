@@ -72,7 +72,7 @@ import { createSpace, findSpace, kindLabel, listSpaces, relatedIds, relatedSpace
 import { cloneRepository, initRepository, remoteKeys, repositoryRoot, sameRepository } from "../core/repositories.ts";
 import { accessibleSpaces, activeUser, identityOwner, findUser, larkOpenIdOf, requireMembershipSpace, OWNER, canWrite, nameForOthers, personalSpaceId, scopeFor, userName, wordingForOthers } from "../core/users.ts";
 import type { ResolvedInvite } from "../channels/lark-invite.ts";
-import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
+import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../loops/studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
 import { memberToolAccess, trimTools } from "../auth/tools.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
@@ -3269,45 +3269,45 @@ def({
   name: "propose_directions", description: "定方向阶段交零到三个方向，宿主对账去重后请本人选；空数组是正常结果，note 写原因。每个试验的 features 填它覆盖的功能清单二级标题原文，覆盖情况按它统计。", write: true, schema: proposalSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    return (await import("../studies/service.ts")).proposeDirections(ctx.app, a, flowActor(ctx));
+    return (await import("../loops/studies/service.ts")).proposeDirections(ctx.app, a, flowActor(ctx));
   },
 });
 def({
   name: "trial_report", description: "只交这个试验的结果：passed / failed / blocked / unclear；拿不准标 unsure。把证据正文直接填 evidence_text；evidence 填 src: 引用或宿主 $OMEM_ARTIFACTS 里的文件路径。findings 只是候选，由小结归并。", write: true, schema: trialReportSchema,
   handler: async (ctx, a) => {
     // A trial another of the owner's devices sent here (studies/remote-host.ts): kept with the run, fetched by that device.
-    const remote = await import("../studies/remote-host.ts");
+    const remote = await import("../loops/studies/remote-host.ts");
     if (remote.isPeerTrialRun(ctx.app, ctx.runId)) return remote.reportPeerTrial(ctx.app, ctx.runId!, a, flowActor(ctx).actor);
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
     if (ctx.via === "cloud-http" && a.evidence?.some(ref => !ref.startsWith("src:"))) throw new HttpError(400, cloudPathHint);
     await flowRefs(ctx, (a.evidence ?? []).filter((r) => r.startsWith("src:")));
-    return (await import("../studies/service.ts")).reportTrial(ctx.app, a, flowActor(ctx));
+    return (await import("../loops/studies/service.ts")).reportTrial(ctx.app, a, flowActor(ctx));
   },
 });
 def({
   name: "study_push", description: "将本试验工作区的 HEAD 推到研究登记的远端和固定分支前缀，必须干净，不能强推。", write: true, schema: studyPushSchema,
   handler: async (ctx, a) => {
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     const item = flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
-    return (await import("../flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
+    return (await import("../flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
   },
 });
 def({
   name: "read_ledger", description: "读方向编号、目标与试验计数，以及试验摘要、证据、候选与正式发现。可按方向、对象、结果和轮次查询，定方向阶段禁止读取。", schema: ledgerSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "read");
-    return (await import("../studies/service.ts")).readLedger(ctx.app, a, ctx.runId);
+    return (await import("../loops/studies/service.ts")).readLedger(ctx.app, a, ctx.runId);
   },
 });
 def({
   name: "record_finding", description: "把有复现依据的试验归并成发现。repro 是 Markdown 正文，分“条件 / 现象 / 为什么是问题 / 建议”几段，命令和输出放代码块，可以放 read_ledger 给出的图片。额外的文本证据填 evidence_text，宿主会把产物链接附在发现后面。遇到相近标题先读：same_as 合并到已有发现，distinct_from 列明确不同的已有发现 id；至少一个本研究有结果的试验。", write: true, schema: recordFindingSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    (await import("../studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
+    (await import("../loops/studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
     const { studyOperation } = await import("../flows/engine.ts");
     const { itemFlow } = await import("../flows/store.ts");
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     return studyOperation(ctx.app, a.item, async () => {
       const flow = itemFlow(ctx.app, a.item);
       if (!flow || flow.endedAt || !store.isStudy(flow)) throw new HttpError(409, "事项没有进行中的研究流程。用 upsert_item 的 id 和 note 给普通事项记发现，或直接回复本人。");
@@ -3324,7 +3324,7 @@ def({
   name: "record_follow_trial", description: "跟进研究时用：把你在本长任务里用 run_agent 派出、已经结束的试验运行（补跑、计划外的真实项目）记成研究的试验。先读运行报告核实结果，summary 写条件、命令、期望和实际、关键输出。这一轮的小结已写完会重开，由小结归并成发现；一次运行只记一次。", write: true, schema: followTrialSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "supervisor" || !ctx.runId) throw new HttpError(403, "只有跟进角色可以补记研究的试验");
-    return (await import("../studies/service.ts")).recordFollowTrial(ctx.app, ctx.runId, a);
+    return (await import("../loops/studies/service.ts")).recordFollowTrial(ctx.app, ctx.runId, a);
   },
 });
 /** The study's follow-up acts on its own study only, while it is following and has not reported this round. */
@@ -3343,7 +3343,7 @@ def({
   name: "revise_study_finding",description: "改一条研究发现：重写标题或正文（Markdown，分条件 / 现象 / 为什么是问题 / 建议几段，第一次改时宿主留原文）、改类型，或改状态（confirmed 认可、rejected 不算、later 以后再说、fixed 已改好，reason 写依据，比如修复的提交或交办）。本人在对话里要改时只改本人明确要改的；跟进研究时可以判定新发现的状态（不改标题正文、不标已改好），reason 写核对的依据。", write: true, schema: reviseStudyFindingSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
-    const store = await import("../studies/store.ts");
+    const store = await import("../loops/studies/store.ts");
     if (ctx.role === "supervisor") {
       await followedStudy(ctx, a.item, false);
       if (a.title || a.repro || a.kind || !a.state || a.state === "fixed") throw new HttpError(400, "跟进只判定状态（confirmed / rejected / later），改正文或标已改好由本人做");
@@ -3359,10 +3359,10 @@ def({
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
     if (ctx.role === "supervisor") await followedStudy(ctx, a.item, true);
-    const q = await import("../studies/fix-queue.ts");
+    const q = await import("../loops/studies/fix-queue.ts");
     return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
       if (a.ai) {
-        const scope = await import("../studies/scope.ts");
+        const scope = await import("../loops/studies/scope.ts");
         const current = scope.studyScope(ctx.app, a.item).fixAI;
         scope.putScope(ctx.app, a.item, { fixAI: { coder: a.ai.coder ?? current.coder, reviewer: a.ai.reviewer ?? current.reviewer } }, ctx.userId ?? OWNER);
       }
@@ -3375,8 +3375,8 @@ def({
 def({
   name: "close_direction", description: "结束（done）或放弃（dropped）方向。方向 id 来自 read_ledger 的“方向”一节，必须写结论，未做完的试验跳过。", write: true, schema: closeDirectionSchema,
   handler: async (ctx, a) => {
-    const store = await import("../studies/store.ts");
-    const study = await import("../studies/service.ts");
+    const store = await import("../loops/studies/store.ts");
+    const study = await import("../loops/studies/service.ts");
     const d = store.findDirection(ctx.app, a.direction);
     const flow = !d && ctx.runId ? study.runStage(ctx.app, ctx.runId).f : null;
     const itemId = d?.item_id ?? flow?.itemId;

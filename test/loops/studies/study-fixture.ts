@@ -1,18 +1,18 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { testApp } from "./helpers.ts";
-import { gitAsync } from "../src/core/git.ts";
-import { now } from "../src/core/util.ts";
-import { run } from "../src/core/db.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { saveFlow, type FlowStage } from "../src/flows/definitions.ts";
-import { advance, startFlow, reportStage } from "../src/flows/engine.ts";
-import { getStage } from "../src/flows/store.ts";
-import { getRun, setRunOutput } from "../src/agents/runs.ts";
-import { putScope } from "../src/studies/scope.ts";
-import { chooseDirection, proposeDirections, reportTrial } from "../src/studies/service.ts";
-import { directions, recordFinding, trials } from "../src/studies/store.ts";
+import { testApp } from "../../helpers.ts";
+import { gitAsync } from "../../../src/core/git.ts";
+import { now } from "../../../src/core/util.ts";
+import { run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { upsertItem } from "../../../src/items/store.ts";
+import { saveFlow, type FlowStage } from "../../../src/flows/definitions.ts";
+import { advance, startFlow, reportStage } from "../../../src/flows/engine.ts";
+import { getStage } from "../../../src/flows/store.ts";
+import { getRun, setRunOutput } from "../../../src/agents/runs.ts";
+import { putScope } from "../../../src/loops/studies/scope.ts";
+import { chooseDirection, proposeDirections, reportTrial } from "../../../src/loops/studies/service.ts";
+import { directions, recordFinding, trials } from "../../../src/loops/studies/store.ts";
 
 export async function git(dir: string, ...args: string[]) {
   const r = await gitAsync(dir, args, { timeoutMs: 15000 });
