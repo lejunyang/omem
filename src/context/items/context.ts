@@ -46,7 +46,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     write: {
       // 通用事项工具同样能写 line；propose_lines 还会把普通事项挂在线下，submit_line_state 也接受顶层事项。
       tools: [
-        "upsert_item", "note_item_change", "settle_items", "propose_item_update", "resolve_item_proposal",
+        "upsert_item", "note_item_change", "settle_items", "propose_item_update", "resolve_item_proposal", "sync_assigned_item",
         "propose_lines", "submit_line_state", "line_people", "attach_object", "claim_commits", "submit_item_step", "split_requirements",
         "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile",
       ],
