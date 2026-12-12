@@ -1,5 +1,6 @@
 // Reuse the phase-0 judgments, never their coordinates on a different revision.
 import { execFileSync } from "node:child_process";
+import { posix } from "node:path";
 import ts from "typescript";
 import { classifySource, type Entry, type Override } from "../owner-inventory.ts";
 
@@ -18,12 +19,25 @@ export type Review = {
 
 const at = ({ file, line, column }: Site) => ({ file, line, column });
 const position = (e: Site) => `${e.file}:${e.line}:${e.column}`;
-const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
+
+// Moving a handler changes the relative imports inside its authorization checks.
+// Compare the target from the project root. Leave non-import strings untouched.
+function reviewPrinter(file: string) {
+  return ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed }, {
+    substituteNode(_hint, node) {
+      if (!ts.isStringLiteralLike(node) || !/^\.\.?\//.test(node.text)) return node;
+      const call = node.parent;
+      if (!call || !ts.isCallExpression(call) || call.expression.kind !== ts.SyntaxKind.ImportKeyword || call.arguments[0] !== node) return node;
+      return ts.factory.createStringLiteral("./" + posix.join(posix.dirname(file), node.text));
+    },
+  });
+}
 
 /** Compare the statement in its named function or HTTP handler. A single statement can
  * use OWNER several times in different roles, so include the token's ordinal in it. */
 export function ownerSites(source: ts.SourceFile, file: string): Candidate[] {
   if (!source.text.includes("OWNER")) return [];
+  const printer = reviewPrinter(file);
   const entries = classifySource(source.text, file, []);
   const result: Candidate[] = [];
   const statements = new Map<ts.Node, { text: string; count: number }>();
