@@ -14,7 +14,7 @@ import { addMessage, createThread } from "../../../src/kernel/agent/session/thre
 import { testApp } from "../../helpers.ts";
 
 const ctxFor = (app: ReturnType<typeof testApp>, extra: Record<string, unknown> = {}) =>
-  toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", ...extra }))!;
+  toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", ...extra }))!;
 
 /** Pretend the package's role source changed after the owner customized it. */
 function changeBase(app: ReturnType<typeof testApp>, name: string, edit: (s: string) => string) {

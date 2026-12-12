@@ -437,11 +437,11 @@ function planResources<T extends object>(build: (defer: (cleanup: () => void) =>
 
 // Like a tool-equipped run from runner.ts: its command gate is in the launch environment, and
 // launchRun receives its context (so it does not add the tool-less launch's `box.guarded`).
-const probeContext = (app: App, userId = OWNER): ToolContext => ({ app, userId, actor: "agent", spaceId: "", spaces: [], tools: new Set(), runId: null });
+const probeContext = (app: App, userId: string): ToolContext => ({ app, userId, actor: "agent", spaceId: "", spaces: [], tools: new Set(), runId: null });
 
 async function launchOwn(app: App, profile: AgentProfile, scratch: ConformanceScratch, box: OwnSandbox, inbox: string, ids: string[], view: ConformanceView): Promise<Verdict[]> {
   // The canary is in the service's environment before the sandbox starts: the sandbox's own environment must not carry it.
-  const child = await launchRun(profile, { app, ownSandbox: box, context: probeContext(app) }, (sandbox, ownSandbox) =>
+  const child = await launchRun(profile, { app, ownSandbox: box, context: probeContext(app, OWNER) }, (sandbox, ownSandbox) =>
     launch(process.execPath, [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(view)], {
       cwd: scratch.cwd, baseEnv: { ...process.env, OMEM_CONFORMANCE_CANARY_TOKEN: scratch.tag },
       env: { ...profile.env, ...agentToolEnv(app.home, "", "", commandGateDir(app, true)), OMEM_ARTIFACTS: inbox }, sandbox, ownSandbox }));
@@ -581,7 +581,7 @@ function openExecutor(app: App, scratch: ConformanceScratch): ConformanceOpened 
       async run(ids, ctx) {
         // Only the probe is extra; the real executor builds and launches the namespace.
         mounts.ro.push(conformanceProbePath);
-        const child = await launchExecutor(probeContext(app), scope, mounts,
+        const child = await launchExecutor(probeContext(app, OWNER), scope, mounts,
           { command: name, cwd: scratch.cwd, args: ["all", JSON.stringify(ids), JSON.stringify(ctx)] }, OWNER, false, new AbortController().signal);
         return collect(child);
       } };

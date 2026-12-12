@@ -31,7 +31,7 @@ const code = src("repo", "src/refund/apply.ts", "export function applyRefund() {
 const hidden = src("secret", "plan.md", "内部方案");
 run(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,exported) values(?,?,?,?,?,?,?,1)", code, "repo", "applyRefund", "applyRefund", "function", 1, 3);
 const page = (spaceId: string, slug: string, body: string, kind = "guide") => writePage(app, spaceId, slug, { meta: { title: slug, kind }, body }, { commit: false });
-const agentCtx = (runId: string | null, spaceId = "biz") => toolContextForToken(app, issueToolToken({ runId, spaceId, spaces: null, tools: null, actor: "agent" }))!;
+const agentCtx = (runId: string | null, spaceId = "biz") => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId, spaces: null, tools: null, actor: "agent" }))!;
 const doneRun = () => {
   const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "biz", title: "改首页" });
   run(app.db, "update runs set status = 'done' where id = ?", r.id);

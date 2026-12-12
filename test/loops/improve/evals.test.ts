@@ -485,7 +485,7 @@ describe.skipIf(win)("guarded commands: recorded when run, replayed without runn
 
   it("keeps the output and exit code of a command an ask run ran, and gives them back to a re-run that asks the same", async () => {
     const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: {} });
-    const token = issueToolToken({ runId: asked.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
+    const token = issueToolToken({ userId: "owner", runId: asked.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
     const live = await exec(["status", "--env", "prod"], token);
     // The agent may see one [omem] line after a failure (command-trouble.ts); the recording keeps the command's own output.
     expect(live, live.err).toMatchObject({ code: 3, out: "REAL status --env prod\n" });
@@ -500,7 +500,7 @@ describe.skipIf(win)("guarded commands: recorded when run, replayed without runn
 
     const arm = createRun(app, { userId: "owner", kind: "eval-arm", spaceId: "personal", title: "重答", input: {} });
     const replay = new TapeReplay(tape);
-    const armToken = issueToolToken({ runId: arm.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", view: { asOf: at(-1), tape: replay } });
+    const armToken = issueToolToken({ userId: "owner", runId: arm.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", view: { asOf: at(-1), tape: replay } });
     expect(await exec(["status", "--env=prod"], armToken)).toEqual({ code: 3, out: "REAL status --env prod\n", err: "warn\n" });
     const miss = await exec(["status", "--env", "staging"], armToken);
     expect(miss.code).toBe(1);

@@ -12,6 +12,33 @@ import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts
 import { all, run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
 
+it("旧调用只带运行编号时，登录等待仍归借用 AI 的成员", async () => {
+  const { credentialExecution } = await import("../../../../src/kernel/agent/credentials/credential-execution.ts");
+  const { credentialCommand, borrowedAiLogin, guestCredential, reportable } = await import("../../../../src/kernel/agent/credentials/credential-outcome.ts");
+  const { credentialReady, credentialWaits } = await import("../../../../src/kernel/agent/credentials/credential-wait.ts");
+  const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
+  const { addMember, removeMember } = await import("../../../../src/core/users.ts");
+  const { createSpace } = await import("../../../../src/core/spaces.ts");
+  // The fixture only waits for a login link. No sandbox process is launched.
+  setSandboxSupportForTests({ ok: true, bwrap: process.execPath });
+  app.config.credentials.lending = "off";
+  app.config.credentials.ownerFallback = false;
+  createSpace(app, { id: "proj", name: "项目 A" });
+  addMember(app, "proj", "reader");
+  const thread = createThread(app, { userId: "reader", channel: "web", spaceId: "personal-reader" });
+  const job = createRun(app, { userId: "reader", kind: "ask", spaceId: thread.spaceId, title: "读取", input: { conversationId: thread.id } });
+  const ctx = { app, runId: job.id, actor: "agent" as const, commandHomeUser: "owner", spaceId: thread.spaceId, spaces: [], tools: new Set<string>() };
+  expect(borrowedAiLogin(ctx)).toBe(true);
+  expect(reportable(ctx)).toBe(false);
+  expect(guestCredential({ ...ctx, commandHomeUser: null }, name, args)).toBeUndefined();
+  const result = await credentialExecution(ctx, credentialCommand(name, args)!, args, () => true, new AbortController().signal);
+  expect(result).toMatchObject({ decision: "deny" });
+  expect(credentialWaits(app, "reader", kind)).toMatchObject([{ requester: "reader", runId: job.id, conversationId: thread.id }]);
+  expect(credentialWaits(app, "owner", kind)).toEqual([]);
+  removeMember(app, "proj", "reader");
+  expect(credentialReady(app, "reader", kind, "示例账号")).toBe(0);
+});
+
 it("缺登录且服务确认发起人有权时由出借人执行，垫片保留两个输出流，空工作目录用后删除", async () => {
   const result = await wrapper();
   expect(result.code).toBe(0);

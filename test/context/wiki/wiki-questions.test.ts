@@ -17,7 +17,7 @@ const app = testApp();
 createSpace(app, { id: "biz", name: "业务 A", kind: "project" });
 const src = upsertSource(app, { spaceId: "biz", kind: "doc", uri: "docs/退款.md", title: "退款", text: "一\n二\n三\n四" }).id;
 const write = (slug: string, body: string) => writePage(app, "biz", slug, { meta: { title: slug, kind: "guide" }, body }, { commit: true });
-const agent = (runId: string | null) => toolContextForToken(app, issueToolToken({ runId, spaceId: "biz", spaces: null, tools: null, actor: "agent" }))!;
+const agent = (runId: string | null) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "biz", spaces: null, tools: null, actor: "agent" }))!;
 
 describe("the old template's unsettled section", () => {
   const page = `退款三天到账。[依据](src:${src}#L1-L2)
@@ -117,7 +117,7 @@ describe("open questions", () => {
     expect(full).toContain("回答里明说这一点还没确认");
     expect(full).toContain("answer_wiki_question(id, answer, from)");
     // A run that only reads (a guest's): told the point is open, given nothing to write with.
-    const reader = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "biz", spaces: ["biz"], tools: new Set(["search", "read_page"]), actor: "agent" }))!;
+    const reader = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "biz", spaces: ["biz"], tools: new Set(["search", "read_page"]), actor: "agent" }))!;
     const plain = (await callTool(reader, "read_page", { page: "guides/limit" })).text;
     expect(plain).toContain("- A 业务的上限是多少？（查过，材料里没有答案）");
     expect(plain).toContain("回答里明说这一点还没确认，不要猜");
@@ -125,7 +125,7 @@ describe("open questions", () => {
     expect((await callTool(reader, "answer_wiki_question", { id: a.id, answer: "3000 元", from: "对方说的" })).isError).toBe(true);
     expect(getQuestion(app, a.id)!.status).toBe("needs-owner");
     // A role that rewrites pages itself (it has write_page and settle_wiki_question) is told to write the answer in and close it.
-    const writer = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "biz", spaces: ["biz"], tools: new Set(["read_page", "write_page", "settle_wiki_question"]), actor: "agent" }))!;
+    const writer = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "biz", spaces: ["biz"], tools: new Set(["read_page", "write_page", "settle_wiki_question"]), actor: "agent" }))!;
     expect((await callTool(writer, "read_page", { page: "guides/limit" })).text).toContain("settle_wiki_question(id, outcome=resolved, note)");
     // Only the first few of a long list; a page without questions gets no note.
     write("guides/long", "一页。");

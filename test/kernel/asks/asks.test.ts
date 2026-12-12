@@ -14,7 +14,7 @@ function working(status = "running") {
   const t = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
   const runId = `r_${Math.random().toString(36).slice(2, 10)}`;
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", status, "t", JSON.stringify({ conversationId: t.id }), new Date().toISOString());
-  const ctx = toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
   return { app, thread: t, runId, ctx };
 }
 const turns = (app: ReturnType<typeof testApp>, conv: string) => all<{ input: string }>(app.db, "select input from runs where kind = 'ask'").filter((r) => JSON.parse(r.input).conversationId === conv);
@@ -135,7 +135,7 @@ describe("asking the owner", () => {
     await answerAsk(app, second.id, { approved: false, text: "先别动，等我看过", by: "owner" });
     expect((await callTool(ctx, "wait_answer", { ask_id: second.id, wait_seconds: 1 })).text).toMatch(/拒绝.*先别动，等我看过/);
     // The owner's own calls are never held.
-    const owner = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
+    const owner = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }))!;
     expect((await callTool(owner, "upsert_item", { title: "本人自己建的", kind: "todo" })).text).not.toMatch(/批准/);
   });
 
@@ -208,7 +208,7 @@ describe("asking the owner", () => {
     try {
       const runId = "r_dream_1";
       run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "dream", "personal", "running", "整理记忆与页面", "{}", new Date().toISOString());
-      const ctx = toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+      const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
       expect((await callTool(ctx, "notify", { title: "夜间整理的建议", body: "建议把问本人的改成替本人拟草稿。", urgency: "normal" })).isError).toBe(false);
       expect(JSON.parse(one<{ context: string }>(app.db, "select context from notifications")!.context)).toMatchObject({ urgency: "later", held: 1 });
     } finally { app.db.close(); }

@@ -55,7 +55,7 @@ function task(input: Record<string, unknown> = {}) {
   app.config.approvals.waitSeconds = 0;
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
   const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "改表格", input: { conversationId: thread.id, ...input } });
-  const ctx = { ...toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!, runId: r.id };
+  const ctx = { ...toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!, runId: r.id };
   return { app, ctx };
 }
 

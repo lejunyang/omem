@@ -6,7 +6,7 @@ import { setOwnerInChatForTests } from "../../../src/adapters/channels/lark/bot/
 import { all, run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 
-const ctxFor = (app: ReturnType<typeof testApp>, runId: string) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+const ctxFor = (app: ReturnType<typeof testApp>, runId: string) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 
 it("keeps other people's business out of the owner's items", async () => {
   const app = testApp();

@@ -180,7 +180,7 @@ it("takes what nobody is sure of out of the page and asks nobody; an answer hand
   // Later someone who uses the page gets the answer (in a conversation, or from new material) and hands it in.
   const left = qs.find((q) => q.status === "needs-owner")!;
   const settled = qs.find((q) => q.status === "resolved")!;
-  const agent = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "project", spaces: null, tools: null, actor: "agent" }))!;
+  const agent = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "project", spaces: null, tools: null, actor: "agent" }))!;
   const read = (await callTool(agent, "read_page", { page: "overview" })).text;
   expect(read).toContain("这页还有 1 个没查清的点");
   expect(read).toContain(`- ${left.id}：${left.question}（查过，材料里没有答案）`);

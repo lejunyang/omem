@@ -132,7 +132,7 @@ describe("voice for plugin pages", () => {
     const spec = findAgentSpec(app, "english-tutor")!;
     expect(spec.tools).toEqual(expect.arrayContaining(["english_speaking", "english_speaking_grade"]));
     run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values('r_tutor','ask','english','running','t',?,?,?)", JSON.stringify({ conversationId: sessionId }), new Date().toISOString(), sessionId);
-    const tutor = toolContextForToken(app, issueToolToken({ runId: "r_tutor", spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: "english" }))!;
+    const tutor = toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_tutor", spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: "english" }))!;
     const graded = await callTool(tutor, "english_speaking_grade", {
       block_id: blockId,
       level: "A2",

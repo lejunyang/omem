@@ -86,7 +86,7 @@ it("接口只认本机带运行令牌的请求", async () => {
   const { app, rules } = fixture();
   rules();
   const server = await startServer(app, { port: 0, quiet: true }); servers.push(server);
-  const token = issueToolToken({ runId: "rtest", spaceId: "personal", spaces: null, tools: null, actor: "agent" });
+  const token = issueToolToken({ userId: "owner", runId: "rtest", spaceId: "personal", spaces: null, tools: null, actor: "agent" });
   const headers = { authorization: `Bearer ${token}` };
   expect((await server.inject({ url: "/api/operation-gate/http" })).statusCode).toBe(401);
   const watch = await server.inject({ url: "/api/operation-gate/http", headers });

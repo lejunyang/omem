@@ -11,6 +11,7 @@ import { issueToolToken, revokeToolToken, toolContextForToken } from "../../../.
 import { all, run } from "../../../../src/core/db.ts";
 import { executedCommands } from "../../../../src/kernel/agent/commands/command-record.ts";
 import { endActing, setActing } from "../../../../src/loops/rules/acting.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 
 const unknownText = "viewer account cannot inspect project 123";
 const examples = () => all<{ kind: string; evidence: string }>(app.db, "select * from learned_command_troubles");
@@ -102,8 +103,17 @@ it("写操作、退出码零、act_as 和访客不做未知失败重查", async 
   readyUnknown();
   expect((await unknownOutcome(unknownText, ["edit", "--project", "sample"])).retryUnknown).toBeUndefined();
   expect((await unknownOutcome(unknownText, args, 0)).retryUnknown).toBeUndefined();
-  setActing(app, runId, "reader");
-  try { expect((await unknownOutcome()).retryUnknown).toBeUndefined(); } finally { endActing(runId); }
+  expect(() => setActing(app, runId, "reader")).toThrow("只有本人");
+  const rule = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "代成员查询" });
+  const auth = issueToolToken({ userId: "owner", runId: rule.id, commandHomeUser: "reader", actor: "agent",
+    spaceId: "personal-reader", spaces: ["personal-reader"], tools: new Set() });
+  setActing(app, rule.id, "reader", true);
+  try {
+    const outcome = await unknownOutcome(unknownText, args, 9, auth);
+    expect(outcome.unrecognized).toBe(true);
+    expect(outcome.retryUnknown).toBeUndefined();
+    expect(executedCommands(rule.id).at(-1)?.holder).toBe("reader");
+  } finally { endActing(rule.id); revokeToolToken(auth); }
   run(app.db, "update runs set kind='guest' where id=?", runId);
   expect((await unknownOutcome()).retryUnknown).toBeUndefined();
   expect(fallbackAudits()).toHaveLength(0);

@@ -132,7 +132,7 @@ describe("预查库", () => {
   it("proposes a probe on a card with its code; 保存 keeps it in the owner's name, 不要 is not proposed again", async () => {
     useClient();
     const hold = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: hold.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: hold.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const proposal = { name: "接口报错数", description: "查接口最近一小时的报错数", match: "接口\\s*(\\S+)", runtime: "bash", code: "echo \"$OMEM_CAPTURES\"", why: "这个群每次报接口问题都先查报错数" };
     const r = await callTool(ctx, "propose_probe", proposal);
     expect(r.isError, r.text).toBe(false);

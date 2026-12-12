@@ -46,7 +46,7 @@ describe("a 关注 learns before it replies by itself", () => {
     const client = fakeClient();
     setLarkClient(client);
     const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const owner = toolContextForToken(app, issueToolToken({ runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const owner = toolContextForToken(app, issueToolToken({ userId: "owner", runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 
     // Replying needs a brief; asking for direct replies starts a trial.
     expect((await callTool(owner, "set_chat_watch", { chat_id: "oc_oncall", note: "有问题先帮我排查，有效结论才发", reply: "auto", until: "never" })).isError).toBe(true);
@@ -80,7 +80,7 @@ describe("a 关注 learns before it replies by itself", () => {
     expect(findThread(app, conv)!.settings.lark).toEqual({ chats: ["oc_oncall"], draft: true });
 
     // The handler's replies are drafts only the owner sees; sending them as drafted counts toward going direct.
-    const handler = toolContextForToken(app, issueToolToken({ runId: watchRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_oncall"], larkDraft: true }))!;
+    const handler = toolContextForToken(app, issueToolToken({ userId: "owner", runId: watchRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_oncall"], larkDraft: true }))!;
     const promoteAfter = ctxOf(app).knobs.promoteAfter;
     for (let i = 0; i < promoteAfter; i++) {
       // A reply claims the message for this 关注; the next draft answers another message.
@@ -97,7 +97,7 @@ describe("a 关注 learns before it replies by itself", () => {
 
     // Posted by itself, then disliked: back to drafts, and the case says so.
     await routeWatchedMessages(app, "oc_oncall", "值班群", [{ id: "om_q9", time: String(Date.now()), sender: "小王", text: "又一个问题" }]);
-    const direct = toolContextForToken(app, issueToolToken({ runId: watchRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_oncall"] }))!;
+    const direct = toolContextForToken(app, issueToolToken({ userId: "owner", runId: watchRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_oncall"] }))!;
     const out = await callTool(direct, "lark_send", { reply_to: "om_q9", in_thread: true, markdown: "自动的结论" });
     const posted = /已发送 (om_\d+)/.exec(out.text)![1];
     expect(one(app.db, "select decision from reply_samples where reply_id = ?", posted)).toMatchObject({ decision: "auto" });
@@ -112,12 +112,12 @@ describe("a 关注 learns before it replies by itself", () => {
     const client = fakeClient();
     setLarkClient(client);
     const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-    const owner = toolContextForToken(app, issueToolToken({ runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    const owner = toolContextForToken(app, issueToolToken({ userId: "owner", runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     await callTool(owner, "set_chat_watch", { chat_id: "oc_oncall", reply: "draft", brief: BRIEF });
     const watchRunOf = () => listRuns(app, { kind: "ask" }).find((r) => r.id !== ask.id)!;
     for (const [i, reason] of ["owner-decides", "not-ours", "wrong"].entries()) {
       await routeWatchedMessages(app, "oc_oncall", "值班群", [{ id: `om_q${i}`, time: String(Date.now()), sender: "小李", text: "@本人 要不要提级", mentions: ["ou_owner"] }]);
-      const handler = toolContextForToken(app, issueToolToken({ runId: watchRunOf().id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_oncall"], larkDraft: true }))!;
+      const handler = toolContextForToken(app, issueToolToken({ userId: "owner", runId: watchRunOf().id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_oncall"], larkDraft: true }))!;
       await callTool(handler, "lark_send", { reply_to: `om_q${i}`, in_thread: true, markdown: "建议先不提级" });
       const dropped = await click(app, cardOf(app, "watch-draft"), { value: { action: `drop:${reason}` } });
       expect(dropped).toMatchObject({ card: { data: { header: { title: { content: "没有发" } } } } });

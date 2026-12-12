@@ -105,7 +105,7 @@ describe("tools that gave agents trouble", () => {
     const { app } = owner();
     const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     const run = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "读表格", input: { conversationId: thread.id } });
-    const ctx = { ...toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!, runId: run.id };
+    const ctx = { ...toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!, runId: run.id };
     setLarkCliForTests(async (args) => (args.includes("--help") ? "Usage:\n  lark-cli sheets [command]\n\nAvailable Commands:\n  +cells-get" : { ok: true }));
     const r = await callTool(ctx, "lark_read", { command: ["sheets", "--help"] });
     expect(r).toMatchObject({ isError: false });

@@ -123,7 +123,7 @@ it("takes a plan with directory index and case pages, and an empty plan when not
   const planning = createRun(app, { userId: "owner", kind: "wiki-plan", spaceId: "project", title: "规划 Wiki 目录", input: {} });
   // Not for the worker: only the tool is under test here.
   run(app.db, "update runs set status = 'done' where id = ?", planning.id);
-  const ctx = toolContextForToken(app, issueToolToken({ runId: planning.id, spaceId: "project", spaces: null, tools: null, actor: "agent" }))!;
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: planning.id, spaceId: "project", spaces: null, tools: null, actor: "agent" }))!;
   const page = { question: "怎么查？", outline: "按一次真实的排查讲", entry_points: ["materials:README.md"] };
   const r = await callTool(ctx, "submit_plan", { pages: [{ slug: "cases/index", title: "排查案例", kind: "index", ...page }, { slug: "cases/refund-timeout", title: "退款超时", kind: "case", ...page }] });
   expect(r.text).toContain("2 页");

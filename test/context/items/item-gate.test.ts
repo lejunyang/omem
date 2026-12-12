@@ -38,7 +38,7 @@ function fixture() {
   app.config.lark.ownerOpenId = "ou_owner";
   return app;
 }
-const ctxFor = (app: App, runId: string) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+const ctxFor = (app: App, runId: string) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 const ingestRun = (app: App) => createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料", input: { sourceIds: [] } });
 
 /** The decision model answers `choice` with this probability (scene item: keep / candidate). */
