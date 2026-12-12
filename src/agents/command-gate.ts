@@ -29,7 +29,7 @@ import { activeUser, findUser, identityOwner, larkOpenIdOf, listUsers, nameForOt
 import { audit } from "../auth/permissions.ts";
 import { addRunEvent, getRun } from "./runs.ts";
 import { askNotice, cancelAsk, createAsk, getAsk, markAskSent, registerAskHandler, type Ask } from "./asks.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { buildCard, cardText, closeInteraction, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard } from "../channels/lark-send.ts";
 
 /** Characters of stdout and of stderr a wrapper sends for a recorded run (evals/tape.ts ENTRY_MAX): the beginning of a longer output. */

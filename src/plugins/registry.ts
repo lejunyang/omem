@@ -31,7 +31,8 @@ import { asActing } from "../rules/acting.ts";
 import { HttpError } from "../core/util.ts";
 import { agentSpecSchema, canUpdateSeededSkill, setPluginSpecSource, splitFrontmatter, type AgentSpec } from "../agents/specs.ts";
 import { CORE_TOOLS, TOOL_GROUPS, expandTools } from "../agents/tool-help.ts";
-import { registerTool, saveSourceFor, toolList, unregisterTools, watchesFor, type ToolContext } from "../agents/tools.ts";
+import { registerTool, saveSourceFor, toolList, unregisterTools, watchesFor } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { platformList, registerPlatform } from "./platforms.ts";
 import { pluginObjectKinds, registerObject, withObjectActions } from "./objects.ts";
 import { describeHooks, registerHook } from "./hooks.ts";
@@ -52,7 +53,6 @@ import { checkSlot, type SlotEntry } from "./slots.ts";
 import { readLinks } from "./links.ts";
 import { needConnection, needOutsideAccess } from "../auth/connect-wait.ts";
 import type { AccessNeed, PluginApi, PluginBlock, PluginRegister, PluginSourceInput, PluginTool } from "./types.ts";
-
 /**
  * Plugins (docs/v2/plugins.md): a directory with plugin.yaml, agent specs, skills, an optional
  * server.ts (tools and content blocks), services and an optional page. Built-in ones live in the

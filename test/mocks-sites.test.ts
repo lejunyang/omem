@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
-import type { ToolContext } from "../src/agents/tools.ts";
+import type { ToolContext } from "../src/kernel/tools/context.ts";
 import { createSpace, getSpace, setSpaceParent, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
 import { HttpError } from "../src/core/util.ts";

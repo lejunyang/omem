@@ -39,7 +39,7 @@ import { reportTrouble, type TroubleArea } from "./run-trouble.ts";
 import { addRunEvent } from "./runs.ts";
 import { grantAt, pathAccess, sandboxView, writableRoots, type SandboxView } from "./sandbox-access.ts";
 import { offerSandboxGrant } from "./sandbox-grants.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 export const TROUBLE_KINDS = ["no_login", "expired", "denied", "sandbox", "missing_tool"] as const;
 export type TroubleReport = {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { stopRequested } from "../agents/runs.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import type { App, AppEvent } from "../core/app.ts";
 import { audit } from "../auth/permissions.ts";
 import { OWNER } from "../core/users.ts";

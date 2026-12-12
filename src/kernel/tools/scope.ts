@@ -6,7 +6,7 @@ import { findSpace } from "../../core/spaces.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { overlayRepo } from "../../agents/worktree-index.ts";
-import type { ToolContext } from "../../agents/tools.ts";
+import type { ToolContext } from "./context.ts";
 
 export function space(ctx: ToolContext, requested?: string | null) {
   const id = requested || ctx.spaceId;

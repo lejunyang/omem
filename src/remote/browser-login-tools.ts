@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hostMatches } from "../agents/operation-policy.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { audit } from "../auth/permissions.ts";
 import { OWNER } from "../core/users.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../agents/asks.ts";

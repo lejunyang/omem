@@ -7,7 +7,7 @@ import { HttpError } from "../core/util.ts";
 import { audit } from "../auth/permissions.ts";
 import { createRun, getRun, runsInLane, setRunOutput, stopRequested, stopRun, type RunContext } from "../agents/runs.ts";
 import { quickRoleAI } from "../agents/quick-role-ai.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { browserId } from "./browser-bridge.ts";
 import { tabPlanProblems, tabPlanSchema, tabSnapshotSchema, type TabPlan, type TabSnapshot } from "./browser-tabs-contract.ts";
 

@@ -32,7 +32,7 @@ import { addRunEvent, getRun } from "./runs.ts";
 import { sandboxSupport } from "./sandbox.ts";
 import { captureTapeFiles, watchTapeFiles } from "../evals/tape-files.ts";
 import { launch, stop } from "./spawn.ts";
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 
 type Execution = { code: number; stdout: string; stderr: string };
 type Entry = NonNullable<ReturnType<typeof credentialCommand>>;

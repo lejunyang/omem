@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import { getRun, setRunOutput } from "../agents/runs.ts";
 import { audit } from "../auth/permissions.ts";
 import { OWNER } from "../core/users.ts";

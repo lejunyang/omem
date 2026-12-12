@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { createAsk, registerAskAction } from "../agents/asks.ts";
-import type { ToolContext } from "../agents/tools.ts";
+import type { ToolContext } from "../kernel/tools/context.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { getSpace, siteRepository, updateSpace, type Space } from "../core/spaces.ts";
