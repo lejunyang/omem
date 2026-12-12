@@ -116,30 +116,12 @@
   font-family: var(--serif);
   font-size: 22px;
 }
-.settings {
-  display: grid;
-  gap: 12px;
-}
-.settings .grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px 14px;
-}
-.settings .checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-}
-.settings .foot {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-/* On a narrow screen the note takes its own line above the buttons. */
-.settings .foot > .grow {
-  flex: 1 1 240px;
-}
 .nowrap {
   white-space: nowrap;
+}
+/* A phone's width: the tabs need the room more than the versions. */
+@media (max-width: 600px) {
+  .tools .ver { display: none; }
 }
 /* The open session: address bar, picture and recording controls in one box under its tab. */
 .frame {
@@ -170,6 +152,10 @@
   padding: 8px 10px;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
+}
+.address strong {
+  color: var(--ink);
+  font-weight: 550;
 }
 .viewer {
   position: relative;

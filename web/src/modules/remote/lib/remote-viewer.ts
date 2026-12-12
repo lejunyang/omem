@@ -1,18 +1,16 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { post } from "../../../api";
 import { toast } from "../../../store";
+import type { RemoteKind, SessionDevice } from "./devices";
 import type { RemoteGrant } from "./remote-grants";
 import type { Ref } from "vue";
 
-/**
- * Remote operation (docs/v2/adapters/remote.md): a browser page or the desktop of the machine omem runs on,
- * shown through aad's viewer, with a recording that the assistant beside it turns into a skill.
- */
-export type Session = { id: string; kind: "browser" | "desktop"; title: string; createdAt: string; browser: { name: string; url: string | null; profile: string | null } | null; window: string | null; recording: string | null; viewers: number; src?: string; guarded?: boolean;
+// aad displays desktops and browsers. aactl displays Android devices without recording or navigation.
+export type Session = { id: string; kind: RemoteKind; title: string; createdAt: string; browser: { name: string; url: string | null; profile: string | null } | null; window: string | null; recording: string | null; viewers: number; src?: string; guarded?: boolean;
   /** Whose it is; `grant`: what this person was handed; `grants`: who the owner handed it to (owner only); `runId`: opened by a run. */
   ownerId?: string; ownerName?: string; mine?: boolean; grant?: RemoteGrant | null; grants?: RemoteGrant[]; runId?: string | null; spaceId?: string | null;
   /** A browser on this person's profile, lent to someone's run: they watch it and may take it back. `lend`: on the borrower's side too. */
-  lentOut?: string | null; lend?: { lender: string; mode: string } | null };
+  lentOut?: string | null; lend?: { lender: string; mode: string } | null; device?: SessionDevice | null };
 
 export function useRemoteViewer(active: Ref<Session | null>, sessions: Ref<Session[]>, endHandedWhy: (session: Session) => Promise<void>, loadRecordings: () => Promise<void>) {
   // Full screen: the picture with its address bar. Where the browser allows it (Chromium, https or

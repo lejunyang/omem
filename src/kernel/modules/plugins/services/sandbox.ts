@@ -39,6 +39,7 @@ type Declared = {
   parsers: Omit<import("../types.ts").SourceParser, "parse">[];
   kinds: (Omit<import("../types.ts").WikiPageKind, "check"> & { checked: boolean })[];
   items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint"> & { writable: boolean })[];
+  devices: (Pick<import("../types.ts").DeviceProvider, "id" | "label"> & { renews: boolean })[];
   retrievers: { id: string; label: string }[];
   rerankers: { id: string; label: string }[];
   embedders: Omit<import("../types.ts").EmbedderProvider, "embed">[];
@@ -83,19 +84,24 @@ export async function startSandbox(
     new Promise<any>((ok, fail) => {
       if (dead) return fail(new Error(`插件 ${plugin.id} 的进程已经退出：${dead}`));
       const id = ++seq;
-      const callMs = msg.t === "hook.accept" ? HOOK_ACCEPT_IPC_MS :
+      const acquiring = msg.t === "device" && msg.method === "acquire";
+      // acquireDevice times out its caller after 30s. Allow one more interval for the provider's final reply.
+      const callMs = msg.t === "hook.accept" ? HOOK_ACCEPT_IPC_MS : acquiring ? 60_000 : msg.t === "device" ? 30_000 :
         String(msg.t).startsWith("object.") || (msg.t === "hook" || msg.t === "event" || msg.t === "telemetry" || msg.t === "review" || msg.t === "item" || msg.t === "parse" || msg.t === "check") ? 15000 : CALL_MS;
       const timer = setTimeout(() => {
         pending.delete(id);
         fail(new Error(`插件 ${plugin.id} 超过 ${callMs / 1000} 秒没有回应`));
       }, callMs);
       const eventCtx = scope instanceof AbortSignal ? undefined : scope;
-      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry"].includes(String(msg.t))
+      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device"].includes(String(msg.t))
         ? (scope instanceof AbortSignal ? scope : scope?.signal) : undefined;
       const cancel = () => {
+        if (child.connected) child.send({ t: "cancel", id });
+        // Only acquireDevice knows which returned keys are already in use. Let it release a late
+        // reservation with a fresh context. The aborted eventCtx still rejects RPCs from this call.
+        if (acquiring && signal?.reason?.name === "TimeoutError") return;
         clearTimeout(timer);
         pending.delete(id);
-        if (child.connected) child.send({ t: "cancel", id });
         fail(signal!.reason);
       };
       signal?.addEventListener("abort", cancel, { once: true });
@@ -254,7 +260,7 @@ export async function startSandbox(
         retract: def.retracts ? (ref, signal) => invoke("retract", [ref], signal) : undefined,
       });
     }
-    const proxy = (t: "review" | "item" | "parse" | "check", name: string) =>
+    const proxy = (t: "review" | "item" | "device" | "parse" | "check", name: string) =>
       (ctx: import("../types.ts").CallContext, method: string, arg: unknown, note?: string) =>
         ask({ t, name, method, arg, note, userId: ctx.userId, spaceId: ctx.spaceId,
           key: "idempotencyKey" in ctx ? ctx.idempotencyKey : undefined }, undefined, ctx);
@@ -276,6 +282,12 @@ export async function startSandbox(
       const invoke = proxy("item", def.id);
       opts.itemProvider({ ...def, pull: (ctx, req) => invoke(ctx, "pull", req),
         setStatus: def.writable ? (ctx, req) => invoke(ctx, "setStatus", req) : undefined });
+    }
+    for (const def of declared.devices ?? []) {
+      const invoke = proxy("device", def.id);
+      opts.deviceProvider({ id: def.id, label: def.label, list: ctx => invoke(ctx, "list", null),
+        acquire: (ctx, req) => invoke(ctx, "acquire", req), release: (ctx, req) => invoke(ctx, "release", req),
+        renew: def.renews ? (ctx, req) => invoke(ctx, "renew", req) : undefined });
     }
     for (const def of declared.reviews ?? []) {
       const invoke = proxy("review", def.id);

@@ -10,7 +10,7 @@ import { loginEnvSchema } from "../../base/protected-commands.ts";
 import { toolCredentialContext } from "../../agent/credentials/credentials.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../../agent/backends/catalog.ts";
 import { replaceSubscriptions } from "./hooks/event-store.ts";
-import { registerProcessHooks, rememberGateScopes, subscriptions } from "./hooks/process-hooks.ts";
+import { registerProcessHooks, rememberGateScopes, stopDeviceProviders, subscriptions } from "./hooks/process-hooks.ts";
 import { registerFeatures } from "../../identity/features.ts";
 import { appConfig } from "../../identity/login/apps.ts";
 import { listConnections } from "../../identity/vault.ts";
@@ -443,6 +443,7 @@ export async function trustPlugin(app: App, id: string, mode: RunMode = "isolate
     audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
   }
   if (p.trust !== "trusted" || before !== mode) {
+    if (p.trust === "trusted") await stopDeviceProviders(app, id);
     setTrust(app, id, p.dir, mode, p.linked, p.manifest.permissions.notify, p.manifest.permissions.embedder, p.manifest.backends, p.manifest.permissions.flow, p.manifest.permissions.credential, permanent, p.manifest.permissions.telemetry);
     if (permanent !== undefined) audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
     unloadCode(p);
@@ -511,6 +512,7 @@ export async function setPluginEnabled(app: App, id: string, on: boolean) {
   app.config.plugins = { ...app.config.plugins, disabled: [...disabled] };
   saveConfig(app.config, app.home);
   if (p.enabled !== on) {
+    if (!on) await stopDeviceProviders(app, id);
     unloadCode(p);
     p.enabled = on;
     try {
@@ -533,9 +535,18 @@ export async function setPluginEnabled(app: App, id: string, on: boolean) {
 
 /** A plugin just installed or updated in the data directory (install.ts): (re)read it; its code waits for trust. */
 export async function reloadPlugin(app: App, id: string) {
-  forgetPlugin(id);
+  await retirePlugin(app, id);
   await loadPlugins(app, [{ dir: dataPluginsDir(app), source: "data" }]);
   return describePlugin(getPlugin(id));
+}
+
+/** Close sessions from this plugin before its code is replaced or removed. */
+export async function retirePlugin(app: App, id: string) {
+  const p = plugins.get(id);
+  if (!p) return;
+  if (p.source === "builtin") throw new HttpError(400, `插件 ${id} 是内置的`);
+  await stopDeviceProviders(app, id);
+  if (plugins.get(id) === p) dropPlugin(id, p);
 }
 
 /** Drop a plugin from this process (before its directory is removed). */
@@ -680,7 +691,7 @@ export async function reloadLinked(app: App, id: string) {
   host = app;
   const p = plugins.get(id);
   if (p && !p.linked) throw new HttpError(400, `插件 ${id} 不是链接的`);
-  if (p) forgetPlugin(id);
+  if (p) await retirePlugin(app, id);
   const link = readLinks(app)[id];
   const again = link ? await loadDir(app, link.dir, "data", id, true) : null;
   if (again) {

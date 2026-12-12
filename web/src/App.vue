@@ -11,6 +11,7 @@ import UiSelect from "./ui/UiSelect.vue";
 import Icon from "./ui/Icon.vue";
 import { get, setLiveEvents } from "./api";
 import { loadSpaces, refreshUnread, state } from "./store";
+import { canShowRemote, type RemoteAvailability } from "./modules/remote/lib/devices";
 import { spaceOptions } from "./modules/spaces/lib/spaces";
 import { capAnywhere, hasCap, hasPerm, moduleOn, settingsAnywhere, settingsArea } from "./lib/caps";
 import { preloadRoute, preloadWhenIdle } from "./preload";
@@ -81,13 +82,12 @@ async function addPluginPages() {
   rest.splice(at, 0, ...plugins.filter((p) => p.page).map((p) => ({ to: `/plugin/${p.id}`, label: p.page!.title, icon: p.icon, member: true })));
   nav.value = rest;
 }
-// Remote operation (views/Remote.vue) only where this machine has ai-auto-desktop installed: for those who
-// control it, and for those who may be handed a session (看 / 操作授权给他的远程会话).
+// The server lists only the live sessions and recent grant endings visible to this user.
 async function addRemotePage() {
   const handed = hasCap("remote.browser") ? "remote.browser" : hasCap("remote.view") ? "remote.view" : hasCap("remote.operate") ? "remote.operate" : undefined;
   if (!hasPerm("desktop.control") && !handed) return;
-  const r = await get<{ available: boolean }>("/api/remote").catch(() => ({ available: false }));
-  if (r.available && !nav.value.some((n) => n.to === "/remote")) {
+  const r = await get<RemoteAvailability>("/api/remote").catch(() => null);
+  if (r && canShowRemote(r) && !nav.value.some((n) => n.to === "/remote")) {
     const list = [...nav.value];
     const at = list.findIndex((n) => n.to === "/runs");
     list.splice(at < 0 ? list.length : at, 0, { to: "/remote", label: "远程", icon: "monitor", perm: "desktop.control", ...(handed ? { cap: handed } : {}) });

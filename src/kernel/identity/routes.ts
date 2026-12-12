@@ -13,6 +13,7 @@ import { readerAccessNow } from "./chat-readers.ts";
 import { holdsStage } from "../../loops/flows/people.ts";
 import { type RouteRule, g, s, cap, RUN, AGENTS, SETTINGS, CODE, USERS } from "./routes/rule.ts";
 import { knowledgeRoutes } from "./routes/knowledge.ts";
+import { remoteRoutes } from "./routes/remote.ts";
 import { workRoutes } from "./routes/work.ts";
 
 export type { RouteRule } from "./routes/rule.ts";
@@ -362,34 +363,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
 
     ].map((r) => [r, SETTINGS]),
   ),
-  "GET /api/desktop": cap("settings.channels.view"),
-  "POST /api/desktop/install": g("desktop.control"),
-  // remote operation (docs/v2/adapters/remote.md): each person's own sessions and recordings
-  "GET /api/remote": "self",
-  "GET /api/remote/grant-candidates": "self",
-  "GET /api/remote/screens": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
-  "GET /api/remote/browser-profiles": g("desktop.control"),
-  "GET /api/remote/profiles": "handler", // remote/http.ts: one's own profiles, for whoever may open a browser
-  "DELETE /api/remote/profiles/:name": "handler", // remote/http.ts: same
-  "PATCH /api/remote/profiles/:name": "handler", // remote/http.ts: same
-  "POST /api/remote/sessions": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
-  "POST /api/remote/sessions/:id/view": "handler",
-  "POST /api/remote/sessions/:id/grants": "self",
-  "PATCH /api/remote/sessions/:id/grants/:grantId": "self",
-  "DELETE /api/remote/sessions/:id/grants/:grantId": "self",
-  "POST /api/remote/sessions/:id/viewer": g("desktop.control"),
-  "GET /api/remote/settings": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
-  "PUT /api/remote/settings": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
-  "POST /api/remote/settings/probe": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
-  "POST /api/remote/sessions/:id/navigate": "handler",
-  "DELETE /api/remote/sessions/:id": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
-  "POST /api/remote/sessions/:id/recording": g("desktop.control"),
-  "DELETE /api/remote/sessions/:id/recording": g("desktop.control"),
-  "GET /api/remote/recordings": g("desktop.control"),
-  "GET /api/remote/recordings/:id": g("desktop.control"),
-  "POST /api/remote/recordings/:id/organize": g("desktop.control"),
-  // A recording from the owner's own Chrome (the extension's 录制, remote/import.ts).
-  "POST /api/remote/recordings/import": "owner",
+  ...remoteRoutes,
   // Demonstrations (remote/demos.ts): the owner shows how a piece of work goes, one at a time.
   "GET /api/browser/watches": "owner",
   "POST /api/browser/watches": "owner",
