@@ -273,11 +273,8 @@ type InjectionInput = {
   app: App;
   runId: string | null;
   beneficiary: string;
-  identity: string;
-  payer: string;
   spaceId: string;
   readable: readonly string[] | null;
-  writable: readonly string[] | null;
   tools: ReadonlySet<string>;
   scene: readonly string[];
   task?: string;
@@ -291,7 +288,9 @@ type InjectionPort = {
 // registerContextInjection(owner, id, port) 的 owner 是提供方 ID。
 ```
 
-input 草案只列所有旧 renderer 共用的字段。focus、thread 去重、replay view、工作仓库等专有输入由原入口构造，传给它自己的绑定端口；不把 Thread/Item/Replay/渠道类型加进内核公共结构。三个人从运行归属读，不加任何缺省“主人”。声明登记表自身不依赖 App 实现，`App` 只作为端口的类型导入。
+input 第一版只保留 beneficiary（运行归属）和旧 renderer 实际需要的输入，不加任何缺省“主人”。identity/payer 等第 3 期定稿且有 renderer 使用时再加；writable 只供 prepare 的 trimTools 裁剪工具，留在 prepare 自己的参数中，不进入注入端口。依据：`src/kernel/agent/run/prepare.ts` 的 `prepareRun`（约 275–306）。
+
+focus、thread 去重、replay view、工作仓库等专有输入由原入口构造，传给它自己的绑定端口；不把 Thread/Item/Replay/渠道类型加进内核公共结构。声明登记表自身不依赖 App 实现，`App` 只作为端口的类型导入。
 
 | 旧段 → 声明 ID（草案） | 迁到哪里、保留什么 | 条件/预算声明 |
 | --- | --- | --- |
