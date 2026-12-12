@@ -576,7 +576,7 @@
 | 会话命令和关联摘要 | 运行和空间列表按发送人过滤。只能接回自己的会话。关联会话撤权后，助手下一轮从可读内容重新开始 | `test/kernel/agent/commands/command-visibility.test.ts`、`test/threads.test.ts` |
 | 成员的运行归属。单页写作、手动巡检、整理记忆和同步目录按请求人，聊天和斜杠命令必须带发送人，单次 `/as` 交办按发送人，会话摘要按会话归属人。记忆和 Wiki 目录续轮沿用当前运行的用户，重新计算空间范围 | 已实现（2026-12-12），不回填旧记录 | `test/kernel/run-identities.test.ts` |
 | 空间维护任务 | 定时复核标注、记忆和整理目录按空间主人执行。手动整理按发起人。排队后撤权会限制可读材料、关联空间和后续写入 | `test/kernel/maintenance-identities.test.ts` |
-| 运行中的受益人、连接身份和主模型账号持有人 | 第 280 版起分列记录。规则和持续跟进按本轮授权切换。通知、唤醒和命令审批取当前受益人。工具执行要求明确调用者。原用户控制运行的可见性。主模型换账号时更新付费人，远端账号未知时留空 | `src/kernel/identity/run-subjects.ts`、`src/kernel/agent/accounts/run-account.ts`、`test/kernel/run-subjects.test.ts` |
+| 运行中的受益人、连接身份和主模型账号持有人 | 第 280 版起分列记录。规则和持续跟进按本轮授权切换。通知、唤醒和命令审批取当前受益人。工具执行要求明确调用者。原用户控制运行的可见性。主模型换账号时更新付费人，远端账号未知时留空 | `src/kernel/identity/run-subjects.ts`、`src/kernel/agent/accounts/run-account.ts`、`test/kernel/run-subjects.test.ts`、`test/kernel/identity/team-handoff.test.ts` |
 | 通知收件人 | 提醒写明收件人。模型超时和命令审批回执按受益人投递。飞书知识库后台读取分别记录所用连接和结果归属。渠道报错和命令诊断发出前复查运行权限 | `test/kernel/asks/notification-identities.test.ts`、`test/loops/rules/rule-run-as-lark.test.ts` |
 | 聊天整理和事项引用 | 聊天按阅读者查已读行，事项收尾只等该成员的整理任务。提醒按收件人能读的范围显示群名、原话和链接，点选后重绘时再查权限 | `test/context/sources/chat/chat-brief.test.ts`、`test/context/items/item-notice.test.ts`、`test/kernel/identity/connections/chat-readers.test.ts` |
 | 规则起草、试用和启用 | 起草和试用按发起人选模型。试用只查成员能读的消息。查看、修改、删除和确认启用都核对规则、条件和动作涉及的空间 | `test/loops/rules/rule-space.test.ts`、`rule-draft.test.ts` |
