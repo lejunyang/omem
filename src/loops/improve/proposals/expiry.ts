@@ -2,9 +2,9 @@ import type { App } from "../../../core/app.ts";
 import { all, run, withinTx } from "../../../core/db.ts";
 import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { closeShareReview, remindShareReview } from "../../../context/skills/share/apply.ts";
+import { PROPOSAL_DAYS } from "../../../context/profiles/proposals/store.ts";
+export { PROPOSAL_DAYS } from "../../../context/profiles/proposals/store.ts";
 
-/** Pending proposals expire this many days after they were made (or last refined by a review). */
-export const PROPOSAL_DAYS = 14;
 /** The owner hears about it this many days before. */
 export const PROPOSAL_NOTICE_DAYS = 2;
 

@@ -9,6 +9,14 @@ import { SHARE_ALL, shareWhere, shareSchema, shareChange, offeredVersion, shareD
 import { OWNER } from "../../../core/users.ts";
 import { contentVersion, fingerprint, mayPropose } from "../../items/choices.ts";
 
+/** The library has one private copy. Managing a profile's summary grants no access to its text or learning history. */
+export function canReadProfileDetails(userId: string) {
+  return userId === OWNER;
+}
+
+/** Pending proposals expire this many days after they were made (or last refined by a review). */
+export const PROPOSAL_DAYS = 14;
+
 /** A profile change as an object of the owner's choices: the profile, the kind and the title. */
 export const proposalTarget = (p: { target: string; kind: string; title: string }) => `${p.target}:${p.kind}:${fingerprint(p.title)}`;
 
