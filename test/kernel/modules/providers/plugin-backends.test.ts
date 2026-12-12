@@ -48,7 +48,7 @@ describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {
     await setPluginEnabled(app,"backendkit",false);
     expect(catalogEntry(entry.id)).toBeUndefined();
     expect(backendAvailable(profile,app.home)).toBe(false);
-    expect(listAgentProfiles(app).find(p => p.id === entry.id)?.pluginBackend).toMatchObject({plugin:"backendkit",available:false});
+    expect(listAgentProfiles(app, "owner").find(p => p.id === entry.id)?.pluginBackend).toMatchObject({plugin:"backendkit",available:false});
     const launches = vi.spyOn(spawn,"launch");
     try {
       await expect(openAcp(profile,{cwd:app.home})).rejects.toThrow("停用");
@@ -86,10 +86,10 @@ describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {
     const actors = [{spec}, {role:"assistant" as const}];
     for (const actor of actors) {
       if ("role" in actor) cold.config.agents.roles.assistant = id;
-      const selected = resolveRunProfile(cold,{actor});
+      const selected = resolveRunProfile(cold,{ userId: "owner",actor});
       expect(selected).toMatchObject({id,command:"",plugin:"removed"});
-      expect(listAgentProfiles(cold).find(p => p.id === id)?.pluginBackend).toMatchObject({available:false,plugin:"removed"});
-      expect(failoverProfiles(cold,actor,selected).map(p => p.id)).toContain(base.id);
+      expect(listAgentProfiles(cold, "owner").find(p => p.id === id)?.pluginBackend).toMatchObject({available:false,plugin:"removed"});
+      expect(failoverProfiles(cold,actor,selected, undefined, "owner").map(p => p.id)).toContain(base.id);
       const result = await runRole(cold,{role:"assistant",spec:actor.spec,spaceId:"personal",runId:null,task:"核对示例"});
       expect(result.profileId).toBe(base.id);
     }

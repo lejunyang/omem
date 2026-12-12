@@ -27,23 +27,23 @@ export function doubleAI(app: App, worker: AgentProfile, actor: Actor, userId: s
   const order = userId !== "owner" && cfg.members.order.length ? memberRunOrder(app, scope) : [];
   let candidates: AgentProfile[];
   if (typeof ai === "object") candidates = allProfiles(app.config).some(p => p.id === ai.profile)
-    ? [resolveRunProfile(app, { actor, profileId: ai.profile, model: ai.model, effort: ai.effort })] : [];
+    ? [resolveRunProfile(app, { userId, actor, profileId: ai.profile, model: ai.model, effort: ai.effort })] : [];
   else if (group) candidates = groupProfiles(app, group);
-  else if (scope?.use.length) candidates = scope.members.map(p => resolveRunProfile(app, { actor, profileId: p.profile, model: p.model, effort: p.effort }));
+  else if (scope?.use.length) candidates = scope.members.map(p => resolveRunProfile(app, { userId, actor, profileId: p.profile, model: p.model, effort: p.effort }));
   else candidates = order.length ? order.map(i => i.profile) : tiers.flat();
   candidates = candidates.filter(p => {
     const caps = backendCapabilities(p);
-    const tools = ["mcp", "shell-bridge"].includes(caps.omemAccess) || caps.where === "cloud" && !!cloudAccess(app, p).mode;
+    const tools = ["mcp", "shell-bridge"].includes(caps.omemAccess) || caps.where === "cloud" && !!cloudAccess(app, p, undefined, userId).mode;
     return independence({ profile: worker.id, model: worker.model }, { profile: p.id, model: p.model }) === "other"
       && (explicit || rank >= 0 && codingTierRank(p, tiers) === rank)
-      && inHours(ruleFor(p)?.hours, time) && tools && !policyReason(scope, p) && backendAvailable(p, app.home);
+      && inHours(ruleFor(p)?.hours, time) && tools && !policyReason(scope, p) && backendAvailable(p, app.home, app, userId);
   });
   let skip: "no-ai" | "capacity" | "quota" = "no-ai", reason = "没有另一家可用的同档模型";
   for (const candidate of candidates) {
     const use = !explicit ? order.find(i => i.profile.id === candidate.id && i.profile.model === candidate.model && i.profile.effort === candidate.effort)?.use : undefined;
     const account = memberAccountPlan(app, userId, candidate, false, false, use);
     if (account.kind !== "ready") { reason = account.reason; continue; }
-    const p = queueProfileOf(app, account.profile), pressure = quotaPressure(app, p);
+    const p = queueProfileOf(app, account.profile, userId), pressure = quotaPressure(app, p);
     if (ruleFor(candidate)?.quota === "ok" && !pressure.known) { skip = "quota"; reason = "AI 规则要求额度明确充足，当前没有额度报数"; continue; }
     const quota = pressure.reason ?? outOfQuotaUntil(app, p) ?? dailyCapReached(app, p);
     if (quota) { skip = "quota"; reason = quota; continue; }

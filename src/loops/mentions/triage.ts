@@ -5,6 +5,7 @@ import { all, one } from "../../core/db.ts";
 import { decide, decisionReady, type DecisionResult } from "../../kernel/asks/decision.ts";
 import { listIgnoreRules } from "../../kernel/asks/notify-lessons.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";
 import { loadRole, toolSections } from "../../kernel/agent/run/runner.ts";
@@ -245,7 +246,7 @@ async function general(app: App, material: Record<string, string>, handlers: Rec
     "",
     ...Object.entries(material).map(([k, v]) => `## ${k}\n${v}\n`),
   ].join("\n");
-  const v = jsonIn<Partial<Triage>>(await askModel(app, prompt, { timeoutMs: 60_000, signal }).catch(() => null));
+  const v = jsonIn<Partial<Triage>>(await askModel(app, prompt, { userId: hostAccount(app).userId, timeoutMs: 60_000, signal }).catch(() => null));
   if (!v || !v.action || !(v.action in ACTIONS)) return null;
   return {
     action: v.action,
@@ -274,7 +275,7 @@ export async function reminderPoint(app: App, material: Record<string, string>, 
     "",
     ...Object.entries(material).filter(([k]) => keep.includes(k)).map(([k, v]) => `## ${k}\n${v}\n`),
   ].join("\n");
-  const out = String(await askModel(app, prompt, { timeoutMs: 30_000, signal }).catch(() => "") ?? "").trim().split("\n").find((l) => l.trim())?.trim() ?? "";
+  const out = String(await askModel(app, prompt, { userId: hostAccount(app).userId, timeoutMs: 30_000, signal }).catch(() => "") ?? "").trim().split("\n").find((l) => l.trim())?.trim() ?? "";
   if (!out || out.length > 120) return null;
   const none = /^无[:：，,\s]?/.test(out);
   return { what: truncate(out.replace(/^无[:：，,\s]*/, "").replace(/^[“"「]|[”"」]$/g, ""), 60), none };

@@ -45,14 +45,15 @@ export async function registerEvaluationRoutes(server: FastifyInstance, app: App
     const [{ evalStatus }, { collectStatus }] = await Promise.all([import("../evals/run.ts"), import("../evals/cases.ts")]);
     return { ...evalStatus(app), lastCollect: collectStatus(app) };
   });
-  server.get("/api/evals/options", async () => {
+  server.get("/api/evals/options", async (req) => {
+    const userId = who(req);
     const [{ resolveRunProfile }, { roleHistory }, { listSkills }] = await Promise.all([import("../../../kernel/agent/run/runner.ts"), import("../../../kernel/agent/prompt/builtin-roles.ts"), import("../../../kernel/agent/prompt/specs.ts")]);
     const { backendAvailable } = await import("../../../kernel/agent/backends/availability.ts");
     let assistant: { profile: string; model?: string; effort?: string } | null = null;
-    try { const p = resolveRunProfile(app, { actor: { role: "assistant" } }); assistant = { profile: p.id, model: p.model, effort: p.effort }; } catch {}
+    try { const p = resolveRunProfile(app, { userId, actor: { role: "assistant" } }); assistant = { profile: p.id, model: p.model, effort: p.effort }; } catch {}
     return {
       assistant,
-      profiles: allProfiles(app.config).filter((p) => backendAvailable(p, app.home)).map((p) => ({ id: p.id, model: p.model ?? null, effort: p.effort ?? null })),
+      profiles: allProfiles(app.config).filter((p) => backendAvailable(p, app.home, app, userId)).map((p) => ({ id: p.id, model: p.model ?? null, effort: p.effort ?? null })),
       roleVersions: roleHistory(app, "assistant").slice(0, 20),
       skills: listSkills(app, { includeDrafts: true }).map((x) => ({ name: x.name, status: x.status })),
     };

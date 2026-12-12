@@ -12,7 +12,7 @@ export type RunSite = Location & {
 };
 export type Finding = Location & {
   type: "personal" | "personal-kind" | "personal-type" | "owner-default" | "owner-user"
-    | "isOwner" | "ownerOnly" | "callback" | "sql-owner" | "sql-personal";
+    | "kernel-default" | "isOwner" | "ownerOnly" | "callback" | "sql-owner" | "sql-personal";
   evidence: string;
   definition?: Location;
   migration?: boolean;
@@ -71,7 +71,10 @@ function userIssue(expr: ts.Expression, owners: ReadonlySet<string>): RunSite["u
       (ts.isIdentifier(value) && owners.has(value.text)) ||
       (ts.isPropertyAccessExpression(value) && value.name.text === "OWNER") ||
       (ts.isElementAccessExpression(value) && ts.isStringLiteralLike(value.argumentExpression) && value.argumentExpression.text === "OWNER")) return "owner";
-  if (ts.isConditionalExpression(value)) return userIssue(value.whenTrue, owners) ?? userIssue(value.whenFalse, owners);
+  if (ts.isConditionalExpression(value)) {
+    const left = userIssue(value.whenTrue, owners), right = userIssue(value.whenFalse, owners);
+    return right === "owner" ? right : left ?? right;
+  }
   if (ts.isBinaryExpression(value) && (value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
       value.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
     return userIssue(value.left, owners) === "owner" ? "owner" : userIssue(value.right, owners);
@@ -190,7 +193,28 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
       }
     }
   }
+  // Only parameter bindings in the kernel. "owner" is also a role or a policy mode.
+  const kernel = /^src\/(?:core|kernel)\//.test(file);
+  function scanParameter(param: ts.ParameterDeclaration | ts.BindingElement) {
+    const name = ts.isBindingElement(param) && param.propertyName ? memberName(param.propertyName)
+      : ts.isIdentifier(param.name) ? param.name.text : undefined;
+    const value = param.initializer && unwrap(param.initializer);
+    const record = (node: ts.Expression) => {
+      if (userIssue(node, owners) === "owner") findings.push({ ...location(node), type: "kernel-default", evidence: show(param) });
+    };
+    if (value && name && /^(?:user|userId|user_id|beneficiaryId|identityId|payerId)$/.test(name)) record(value);
+    if (value && ts.isObjectLiteralExpression(value)) {
+      for (const key of ["userId", "user_id", "beneficiaryId", "identityId", "payerId"]) {
+        const entry = field(value, key);
+        if (entry && entry !== "dynamic") record(entry);
+      }
+    }
+    if (!ts.isIdentifier(param.name)) for (const item of param.name.elements) {
+      if (ts.isBindingElement(item)) scanParameter(item);
+    }
+  }
   function visit(node: ts.Node) {
+    if (kernel && ts.isParameter(node)) scanParameter(node);
     if (ts.isCallExpression(node)) scanCall(node);
     if (ts.isStringLiteralLike(node)) {
       const type = literalType(node);

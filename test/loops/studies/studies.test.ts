@@ -310,8 +310,8 @@ it("HTTP 交试验、发现和阶段的正文保存为可追溯的运行产物",
   Object.assign(app.config.agents.cloudTools, { enabled: true, credentialIn: "message", backends: [profile.id], tools: [...tools] });
   const probe = await probeCloud(app, profile.id, async (_app, _profile, req) => ({
     text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "fake", stopReason: "end_turn",
-  }));
-  confirmProbe(app, profile.id, probe.id);
+  }), "owner");
+  confirmProbe(app, profile.id, probe.id, "owner");
   const turn = (id: string, names: readonly string[], calls: (request: (name: string, args: unknown) => ReturnType<typeof cloudRequest>) => Promise<void>) => {
     run(app.db, "update runs set status='running' where id=?", id);
     return cloudTurn(app, profile, { ...ctx(f, id), tools: new Set(names) }, { cwd: app.home, runId: id, prompt: "提交结果" }, () => {}, async req => {

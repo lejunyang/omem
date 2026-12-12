@@ -120,11 +120,11 @@ function noteLapse(app: App, p: AgentProfile, r: Probe, cause: string) {
     body: `你确认过的 L${r.level} 不再生效：${cause}。在 设置 → 安全 → 云端后端调工具 重新探测并确认后恢复。`, urgency: "normal" });
 }
 const key = (id: string, userId: string, active = false) => "cloud-tools:" + (active ? "active:" : "probe:") + JSON.stringify([id, userId]);
-export function lastProbe(app: App, id: string, userId = OWNER, active = false): Probe | null {
+export function lastProbe(app: App, id: string, userId: string, active = false): Probe | null {
   const row = one<{ value: string }>(app.db, "select value from kv where key=?", key(id, userId, active));
   return row ? JSON.parse(row.value) : null;
 }
-export function cloudBackendStatus(app: App, userId = OWNER) {
+export function cloudBackendStatus(app: App, userId: string) {
   const profiles = allProfiles(app.config).filter(p => backendCapabilities(p).where === "cloud");
   // The probe and confirmation are the owner's, for everyone (cloudAccess): a member sees them, read only.
   const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key in (select value from json_each(?))",
@@ -196,7 +196,7 @@ export function probeReceipt(app: App, key: string, method: string, authorizatio
 
 const quote = (s: string) => "'" + s.replaceAll("'", "'\"'\"'") + "'";
 
-export async function probeCloud(app: App, backend: string, execute?: typeof runBackend, userId = OWNER) {
+export async function probeCloud(app: App, backend: string, execute: typeof runBackend | undefined, userId: string) {
   const p = cloudProfile(app, backend);
   if (userId !== OWNER) throw new HttpError(403, "豆包云端的环境大家都一样，由本人统一探测和确认；你授权豆包后就按本人确认的级别用");
   if (!activeUser(findUser(app, userId))) throw new HttpError(403, "账号已停用");
@@ -298,7 +298,7 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
     failures: 0, failureReason: null, lastFailureRun: null, confirmation: level >= 2 ? cloudIdentityNotice + (level === 3 ? "；编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认" : "") : "确认后允许该后端调用配置内的云端工具" });
 }
 
-export function confirmProbe(app: App, backend: string, id: string, userId = OWNER, actor = userId) {
+export function confirmProbe(app: App, backend: string, id: string, userId: string, actor = userId) {
   const p = cloudProfile(app, backend);
   const r = lastProbe(app, p.id, userId);
   if (userId !== OWNER || actor !== OWNER) throw new HttpError(403, "豆包云端的探测由本人统一确认");
@@ -309,7 +309,7 @@ export function confirmProbe(app: App, backend: string, id: string, userId = OWN
   return save(app, backend, result);
 }
 
-export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, userId = OWNER) {
+export function cloudAccess(app: App, p: AgentProfile, probe: Probe | null | undefined, userId: string) {
   const cfg = app.config.agents.cloudTools;
   const caps = backendCapabilities(p);
   const url = cloudAddress(app);
@@ -334,7 +334,7 @@ export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, use
   if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { level: r.level, reason: "后端没有安全凭据通道" };
   return { mode: r.level >= 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
 }
-export function cloudLevel(app: App, p: AgentProfile, userId = OWNER): Probe["level"] {
+export function cloudLevel(app: App, p: AgentProfile, userId: string): Probe["level"] {
   return cloudAccess(app, p, undefined, userId).level ?? 0;
 }
 registerCloudCapability((app, profile, userId) => {

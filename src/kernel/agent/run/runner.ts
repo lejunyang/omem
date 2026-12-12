@@ -158,8 +158,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   }, input.stageKey, input.spec?.name ?? input.role, () => runRoleOnce(app, { ...input, hostSlot: input.hostSlot ?? input.stageKey }));
 }
 
-async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
-  input = { ...input, userId: input.userId ?? runUser(app, input.runId) };
+async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
+  let input = { ...request, userId: request.userId ?? runUser(app, request.runId) };
   await refreshForRun(app);
   const row = input.runId ? one<{ kind: RunKind; input: string; parent_id: string | null }>(app.db, "select kind, input, parent_id from runs where id = ?", input.runId) : undefined;
   const runKind = row?.kind;
@@ -214,7 +214,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
   const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
-  const member = input.role !== "guest" && input.role !== "gatekeeper" && !input.borrow && !input.shadow && !input.replay && isAiMember(app, input.userId!) ? input.userId : undefined;
+  const member = input.role !== "guest" && input.role !== "gatekeeper" && !input.borrow && !input.shadow && !input.replay && isAiMember(app, input.userId) ? input.userId : undefined;
   // Routine work on a member's line (items/member-routine.ts): only the account sources the owner allows for them, in order.
   const uses = member ? routineUses(runInput) : null;
   const login = aiLoginWait(app, input.runId);
@@ -243,9 +243,9 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const asked = coding ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const meetsFloor = recovery && asked ? recovery.codingCandidateFloor(asked, tierMembers) : (_profile: AgentProfile) => true;
   const tierProfiles = coding ? tiers.map(tier => {
-    const pick = groupPick(app, tier, scope, false, meetsFloor);
+    const pick = groupPick(app, tier, input.userId, scope, false, meetsFloor);
     if (!pick) return undefined;
-    try { return resolveRunProfile(app, { actor, profileId: pick.profile, model: pick.model, effort: pick.effort }); }
+    try { return resolveRunProfile(app, { actor, userId: input.userId, profileId: pick.profile, model: pick.model, effort: pick.effort }); }
     catch { return undefined; }
   }) : [];
   if (coding?.resumeAI && input.resumeSessionId) {
@@ -258,7 +258,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     // busy keeps its session only while the named one's quota is still out, even when it serves the same model.
     const named = execution?.source === "user" ? execution.profile : undefined;
     const elsewhere = !!named && profile !== named && !groupProfiles(app, named).some(p => p.id === profile);
-    try { usable = (!elsewhere || spent) && (meetsFloor(resolveRunProfile(app, { actor, ...resumed })) || (!!coding.quotaSwitch && spent)); } catch { /* The saved backend was removed. */ }
+    try { usable = (!elsewhere || spent) && (meetsFloor(resolveRunProfile(app, { actor, userId: input.userId, ...resumed })) || (!!coding.quotaSwitch && spent)); } catch { /* The saved backend was removed. */ }
     if (!usable && elsewhere) {
       const back = { type: "status" as const, text: `上一轮的会话在 ${aiLabel({ profile, model, effort })} 上（当时 ${aiLabel(execution!)} 没空），这一轮回到本人指定的 AI，开新会话从工作分支接着做` };
       if (input.onEvent) input.onEvent(back); else if (input.runId) addRunEvent(app, input.runId, "status", back);
@@ -274,17 +274,17 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   // A cloud backend reaches omem's tools over HTTP (cloud-tools.ts) when its probe is confirmed: enough when
   // every tool this run must hand its result in with is among the tools the owner lets a cloud backend call.
   const overHttp = (profile: AgentProfile) => required.length > 0 && !!input.runId && backendCapabilities(profile).where === "cloud"
-    && !!cloudAccess(app, profile, undefined, input.userId ?? OWNER).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
+    && !!cloudAccess(app, profile, undefined, input.userId).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
   const commandWrite = !!input.protectedCommandWrite || runInput.protectedCommandWrite === true || (!!prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) &&
     (input.spec ? input.spec.writes : loadRole(input.role, app).writes));
   const repositoryCount = input.worktrees?.length ?? workRepos(app, input.runId).length;
   const cloudTrees = input.runId && ["coding", "review"].includes(scope?.classId ?? "") ? await runGitWorktrees(app, input.runId) : [];
   const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", repositoryCount, protectedCommandWrite: commandWrite, protectedCommands: prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) });
   const cloudWorkspace = (profile: AgentProfile) => !input.requiresLocal && cloudTrees.length === 1 && profile.transport === "doubao" &&
-    ["coding", "review"].includes(scope?.classId ?? "") && cloudAccess(app, profile, undefined, input.userId ?? OWNER).level === 3 && app.config.agents.cloudTools.git;
+    ["coding", "review"].includes(scope?.classId ?? "") && cloudAccess(app, profile, undefined, input.userId).level === 3 && app.config.agents.cloudTools.git;
   const workspaceBackend = (profile: AgentProfile) => hasHostTools(profile) || cloudWorkspace(profile);
   const supports = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || workspaceBackend(profile))
-    && (!needsAccess || ["mcp", "shell-bridge", "cloud-cli"].includes(backendCapabilities(profile, app, input.userId ?? OWNER).omemAccess) || overHttp(profile));
+    && (!needsAccess || ["mcp", "shell-bridge", "cloud-cli"].includes(backendCapabilities(profile, app, input.userId).omemAccess) || overHttp(profile));
   const told = input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);
   const lessons = told.text;
   // Nothing pins the AI (no execution, no caller's pick, not a session being continued, not a coding
@@ -321,7 +321,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     else if (input.runId) addRunEvent(app, input.runId, "status", event);
   };
   const notChosen = (reason: string) => {
-    const current = resolveRunProfile(app, { actor, profileId: input.profileId, model: input.model, effort: input.effort });
+    const current = resolveRunProfile(app, { actor, userId: input.userId, profileId: input.profileId, model: input.model, effort: input.effort });
     recordChoice({ scene, outcome: "skipped", current: aiLabel({ profile: current.id, model: current.model, effort: current.effort }), reason });
   };
   if (internal) {
@@ -345,17 +345,17 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const borrowed = input.borrow;
   if (!borrowed) {
     const current = resolveRunProfile(app, { ...input, actor });
-    await refreshLoads(app, failoverProfiles(app, actor, current, own, member, scope ?? null)
+    await refreshLoads(app, failoverProfiles(app, actor, current, own, input.userId, scope ?? null)
       .filter(p => backendAvailable(p, app.home, app, input.userId)).map(p => accountFor(app, input.userId, p)));
   }
   const raw = member && !input.selectedProfile ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const supervising = input.role === "supervisor";
-  const memberOptions = { userId: input.userId!, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
+  const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
   const primary = input.selectedProfile ?? (borrowed ? peerProfile({
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
     transport: "acp", command: "omem", args: [], env: { OMEM_HOME: app.home }, idleTimeoutMs: 600000,
     model: input.execution?.model, effort: input.execution?.effort,
-  }) : member && raw && !eligibility(raw) ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: supervising ? [] : failoverProfiles(app, actor, raw, own, member, scope ?? null).filter(p => p !== raw).filter(p => supports(p) && meetsFloor(p)) })
+  }) : member && raw && !eligibility(raw) ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: supervising ? [] : failoverProfiles(app, actor, raw, own, input.userId, scope ?? null).filter(p => p !== raw).filter(p => supports(p) && meetsFloor(p)) })
     : accountProfile(app, { ...input, actor }));
   const { artifactInbox, collectInbox, takenText } = await import("./artifacts.ts");
   const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
@@ -382,10 +382,10 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   // static order (the role's other backends, the fallbacks, the candidates) for whatever it did not rank.
   const single = !eligibility(primary) && (supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" || ((execution || specified || login) && app.config.agents.routing.pinnedFallback === "never"));
   if (eligibility(primary)) say(`跳过后端 ${primary.id}：${eligibility(primary)}`);
-  const fallbacks = memberOrder ? memberOrderCandidates(app, member!, memberOrder) : single ? [] : [...(routineOrder ?? []).map(i => i.profile), ...failoverProfiles(app, actor, primary, own, member, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home))];
+  const fallbacks = memberOrder ? memberOrderCandidates(app, member!, memberOrder) : single ? [] : [...(routineOrder ?? []).map(i => i.profile), ...failoverProfiles(app, actor, primary, own, input.userId, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home, app, input.userId))];
   const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]);
   const hostable = needsHost && !single ? list.filter(workspaceBackend) : list;
-  const allowed = memberOrder ? hostable : supervising ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single);
+  const allowed = memberOrder ? hostable : supervising ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single, input.userId);
   const options = input.selectedProfile ? allowed.filter(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort) : chosen && !single ? distinctProfiles([...list.filter(p => !policyReason(scope, p)), ...allowed]) : allowed;
   // An explicit choice (including the chooser's first group) leads the allowed alternatives.
   const primaryIndex = options.findIndex(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort);
@@ -401,7 +401,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     const low = !meetsFloor(p);
     if (low && !coding?.quotaSwitch) return [];
     const plan = member ? uses ? routinePlan(app, member, p, uses) : memberAccountPlan(app, member, p) : null;
-    const ready = plan ? (plan.kind === "ready" ? plan.profile : null) : accountBlocked(app, input.userId ?? OWNER, p) ? null : accountFor(app, input.userId, p);
+    const ready = plan ? (plan.kind === "ready" ? plan.profile : null) : accountBlocked(app, input.userId, p) ? null : accountFor(app, input.userId, p);
     if (!ready) return [];
     if (excluded(app, ready)) {
       const until = coding ? outOfQuotaUntil(app, ready) : null;
@@ -453,14 +453,14 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       : `跳过后端 ${p.id}：本次运行需要 ${requirement}，该后端没有 omem 工具通道`);
     return false;
   });
-  if (steerCommands && !single) chain.splice(0, chain.length, ...protectedFirst(chain, app, input.userId ?? OWNER, !commandWrite));
+  if (steerCommands && !single) chain.splice(0, chain.length, ...protectedFirst(chain, app, input.userId, !commandWrite));
   // The strongest tier first among what is kept aside (the order they came in within a tier; in no tier, last).
   spare = spare.filter(supports);
   if (recovery) spare.sort((a, b) => recovery.codingTierRank(b, tierMembers) - recovery.codingTierRank(a, tierMembers));
   const keptAside = [...spare];
   // The long task owns the queue deadline and reports timeouts in its work topic.
   if (supervising && !chain.length) throw agentRunError("指定的 AI 无法接手本轮，所需工具：" + requirement, "queue");
-  if (!supervising && scope?.strict && (!chain.length || chain.every(p => !backendAvailable(p, app.home) || excluded(app, p) || !!downReason(app, p) || !hasRoom(app, p)))) {
+  if (!supervising && scope?.strict && (!chain.length || chain.every(p => !backendAvailable(p, app.home, app, input.userId) || excluded(app, p) || !!downReason(app, p) || !hasRoom(app, p)))) {
     await waitForPolicy(app, scope, input.runId);
   }
   if (choiceRecorded || (scope && (scope.use.length || scope.deny.length))) {
@@ -498,8 +498,8 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;
     ordered = true;
-    const r = await fallbackOrder(app, { scene, scope, who: input.spec?.name ?? input.role, from: chain[0], why, options: chain.slice(from), userId: member, signal: input.signal });
-    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order, app, input.userId ?? OWNER, !commandWrite) : r.order));
+    const r = await fallbackOrder(app, { scene, scope, who: input.spec?.name ?? input.role, from: chain[0], why, options: chain.slice(from), userId: input.userId, signal: input.signal });
+    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order, app, input.userId, !commandWrite) : r.order));
     orderBy = r.by;
     orderReason = r.reason;
   };
@@ -598,7 +598,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       const moved = slot.index > 0;
       i += slot.index;
       const profile = chain[i];
-      if (needsCommands && !commandsMissingSaid && !runsProtectedCommands(profile, app, input.userId ?? OWNER, !commandWrite)) {
+      if (needsCommands && !commandsMissingSaid && !runsProtectedCommands(profile, app, input.userId, !commandWrite)) {
         commandsMissingSaid = true;
         say(protectedCommandsMissing(profile, !steerCommands));
       }
@@ -610,9 +610,9 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       let attemptSession: string | undefined;
       let requestedSession: string | undefined;
       try {
-        recordIsolation(app, input.runId, input.userId!, prep.profile);
+        recordIsolation(app, input.runId, input.userId, prep.profile);
         if (input.requireSandbox && input.userId !== OWNER && !prep.isolation.box && !accountOf(prep.profile))
-          throw new HttpError(403, `${userName(app, input.userId!)}的这次运行没进沙箱（${unisolatedReason(app, input.userId!, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
+          throw new HttpError(403, `${userName(app, input.userId)}的这次运行没进沙箱（${unisolatedReason(app, input.userId, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
         const task = taskWithHints(input.task, passiveBlock(hits, "这次任务", prep.tools.has("recall"), app), skillHits, prep.tools);
         const workspace = prep.workspace;
@@ -728,7 +728,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
         const untouched = !acted && writes() === writesBefore;
         if ((spent || e instanceof MemberOwnerQuotaChanged) && member && selectedMemberAccount(prep.profile)?.holder === OWNER && selectedMemberAccount(prep.profile)?.use !== "shared" && untouched && !writesBefore && !input.signal?.aborted) {
           slot.release();
-          const retry = resolveRunProfile(app, { actor, profileId: profile.id, model: profile.model, effort: profile.effort });
+          const retry = resolveRunProfile(app, { actor, userId: input.userId, profileId: profile.id, model: profile.model, effort: profile.effort });
           const next = await selectMemberRunAccount(app, retry, memberOptions);
           chain.splice(i + 1, 0, next);
           leftBecause = { busy: true, untouched: true, why: "本人额度紧张", first: i === 0 };

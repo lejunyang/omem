@@ -51,7 +51,7 @@ describe("declarative quota adapter", () => {
       await Promise.all([refreshLoads(app, [profile, { ...profile, model: "sample-small" }]), refreshLoads(app, [profile])]);
       const view = quotaView(app, profile)!;
       expect(loadOf(app, profile)).toMatchObject({ loadPercent: 33, readAt: view.loadReadAt });
-      expect(policyBackends(app).find(b => b.id === p.id)?.quota).toEqual(view);
+      expect(policyBackends(app, "owner").find(b => b.id === p.id)?.quota).toEqual(view);
       saveProbe(app, p.id, { at: new Date().toISOString(), agent: "fake", models: [], efforts: [] });
       const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: p.id });
       expect(listing.isError, listing.text).toBe(false);
@@ -168,7 +168,7 @@ describe("soft quota and load in selection", () => {
         ] }] });
       });
       const current = agentProfileSchema.parse({ id: "current", transport: "acp", command: process.execPath });
-      await chooseAI(app, { scene: "conversation", task: "整理报告", who: "本人", current });
+      await chooseAI(app, { userId: "owner", scene: "conversation", task: "整理报告", who: "本人", current });
       expect(bodies).toHaveLength(1);
       const descriptions = bodies[0].questions[0].choices.map((c: { description: string }) => c.description).join("\n");
       expect(descriptions).toContain("负载 33%");
@@ -219,7 +219,7 @@ describe("soft quota and load in selection", () => {
       expect(alone.index).toBe(0);
       releaseRun("load-2");
       // Group order follows the same rule: a busy model stays a last resort.
-      const order = profilesFor(app, [{ profile: p.id, model: "sample-pro" }, { profile: p.id, model: "sample-small" }], app.config.agents.profiles);
+      const order = profilesFor(app, [{ profile: p.id, model: "sample-pro" }, { profile: p.id, model: "sample-small" }], app.config.agents.profiles, undefined, "owner");
       expect(order.map(x => [x.p.model, x.available, x.rank])).toEqual([["sample-small", true, 0], ["sample-pro", true, 2]]);
       app.config.agents.capacity.quotaBySource[p.id] = { loadAvoidAbove: 150 };
       expect(loadAvoid(app, p)).toBeNull();
@@ -239,13 +239,13 @@ describe("soft quota and load in selection", () => {
       expect(pressureRank(app, p)).toBe(2);
       markDown(app, p, "崩溃");
       expect(pressureRank(app, p)).toBe(3);
-      expect(profilesFor(app, [{ profile: p.id }], app.config.agents.profiles)[0].rank).toBe(3);
+      expect(profilesFor(app, [{ profile: p.id }], app.config.agents.profiles, undefined, "owner")[0].rank).toBe(3);
       const hours = "13:00-14:00";
-      expect(profilesFor(app, [{ profile: p.id, model: "sample-small", hours }], app.config.agents.profiles)[0].rank).toBe(3);
+      expect(profilesFor(app, [{ profile: p.id, model: "sample-small", hours }], app.config.agents.profiles, undefined, "owner")[0].rank).toBe(3);
       const missing = { ...small, id: "missing", source: "missing", command: "/nonexistent/sample-agent" };
-      expect(profilesFor(app, [{ profile: "missing" }], [missing])[0].rank).toBe(4);
+      expect(profilesFor(app, [{ profile: "missing" }], [missing], undefined, "owner")[0].rank).toBe(4);
       const clean = { ...small, id: "clean", source: "clean" };
-      expect(profilesFor(app, [{ profile: "clean", hours }], [clean])[0].rank).toBe(1);
+      expect(profilesFor(app, [{ profile: "clean", hours }], [clean], undefined, "owner")[0].rank).toBe(1);
     } finally { app.db.close(); }
   });
 

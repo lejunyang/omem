@@ -19,8 +19,8 @@ type Mode = "chat" | "topic" | "save";
 
 export function checkCommandPick(app: App, thread: Thread, userId: string, pick: AiPick, save: boolean) {
   const { actor } = threadActor(app, thread);
-  const p = resolveRunProfile(app, { actor, profileId: pick.profile, model: pick.model, effort: pick.effort });
-  if (!backendAvailable(p, app.home)) throw new Error(p.id + " 现在不可用。");
+  const p = resolveRunProfile(app, { userId, actor, profileId: pick.profile, model: pick.model, effort: pick.effort });
+  if (!backendAvailable(p, app.home, app, userId)) throw new Error(p.id + " 现在不可用。");
   if (userId !== OWNER) {
     if (!isAiMember(app, userId)) throw new Error("这个账号不能选择 AI。");
     const plan = memberAccountPlan(app, userId, p);
@@ -112,7 +112,7 @@ registerAskHandler("ai-command", async (app, ask, args) => {
   if (by !== ask.userId || answer.choice === null) throw new Error("请由发起人选择一个模型。");
 });
 
-export function parseAiCommand(app: App, text: string, userId?: string) {
+export function parseAiCommand(app: App, text: string, userId: string) {
   const word = text.split(/\s/, 1)[0];
   // A path such as /claude/settings.json may start with a backend name.
   if (word.includes("/", 1)) return null;
@@ -127,8 +127,8 @@ export function parseAiCommand(app: App, text: string, userId?: string) {
 }
 
 export function aiCommand(app: App, thread: Thread, text: string, inb: Inbound) {
-  const parsed = parseAiCommand(app, text, inb.userId);
+  const parsed = parseAiCommand(app, text, inb.userId ?? thread.userId);
   if (!parsed || typeof parsed === "string") return parsed;
   const { spec, save } = parsed;
-  return applyAiSpec(app, thread, inb.userId ?? OWNER, spec, save ? "save" : "chat");
+  return applyAiSpec(app, thread, inb.userId ?? thread.userId, spec, save ? "save" : "chat");
 }

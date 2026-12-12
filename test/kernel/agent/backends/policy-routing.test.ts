@@ -44,8 +44,8 @@ it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖�
     Object.assign(app.config.agents.cloudTools, { enabled: true, backends: [cloud.id], credentialIn: "message", tools: ["trial_report"] });
     const probe = await probeCloud(app, cloud.id, async (_app, _profile, req) => ({
       text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: cloud.id, stopReason: "end_turn",
-    }));
-    confirmProbe(app, cloud.id, probe.id);
+    }), "owner");
+    confirmProbe(app, cloud.id, probe.id, "owner");
     if (route === "automatic") {
       const profiles = [cloud, backup, local];
       app.config.agents.groups.push(...profiles.map(p => ({ id: p.id, name: p.id, items: [{ profile: p.id, note: "" }] })));
@@ -135,7 +135,7 @@ it("加载旧配置后，档位和候选留在原处，选型照旧，流程档�
           candidates: useCandidates ? [{ profile: "alternate", when: "短任务" }] : [] } } }));
       const app = testApp(home);
       try {
-        const opt = { scene: "tasks" as const, who: "ingest", task: "整理项目记录", current: profiles[0] };
+        const opt = { userId: "owner", scene: "tasks" as const, who: "ingest", task: "整理项目记录", current: profiles[0] };
         // Nothing was copied into the groups: the settings page that edits tiers and candidates still applies.
         expect(app.config.agents.groups.every(g => !g.items.length)).toBe(true);
         // As before the rules: without a decision model, a run of this kind is not re-chosen.

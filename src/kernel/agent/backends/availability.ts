@@ -6,7 +6,6 @@ import { backOnline } from "../../peers/peer-back.ts";
 import { keyOf } from "../ai/ai-keys.ts";
 import { pluginBackendStatus } from "./catalog.ts";
 import type { App } from "../../../core/app.ts";
-import { OWNER } from "../../../core/users.ts";
 import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 
 const available = new Map<string, boolean>();
@@ -14,8 +13,13 @@ const available = new Map<string, boolean>();
 export function forgetAvailability() {
   available.clear();
 }
-export function backendAvailable(profile: AgentProfile, home: string, app?: App, userId = OWNER) {
-  if (profile.transport === "doubao") return app ? !!doubaoTokenSource(app, userId, profile) : doubaoTokenExists(home);
+/** Without an App this only checks the installation. A live check needs an account. */
+export function backendAvailable(profile: AgentProfile, home: string, ...account: [] | [app: App, userId: string]) {
+  if (profile.transport === "doubao") {
+    if (!account.length) return doubaoTokenExists(home);
+    const [app, userId] = account;
+    return !!doubaoTokenSource(app, userId, profile);
+  }
   // Whether the device still answers is the run's to find out; unpaired, it is gone.
   // One reached only over the connection it keeps here is there while that connection is.
   if (profile.peer) {

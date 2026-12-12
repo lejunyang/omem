@@ -27,7 +27,7 @@ export function handleNegativeNotification(app: App, id: string, via: "reaction"
 }
 
 async function applyNegative(app: App, id: string, via: "reaction" | "ignore") {
-  const row = one<{ title: string; body: string; context: string | null }>(app.db, "select title, body, context from notifications where id = ? and user_id = 'owner'", id);
+  const row = one<{ userId: string; title: string; body: string; context: string | null }>(app.db, "select user_id as \"userId\", title, body, context from notifications where id = ? and user_id = 'owner'", id);
   if (!row) return;
   const c = json<Partial<Notification>>(row.context, {});
   if (c.negativeHandledAt) return;

@@ -6,7 +6,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { getItem } from "../../../context/items/store.ts";
-import { OWNER } from "../../../core/users.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 
@@ -37,15 +37,16 @@ export function registerDesignReviewTools() {
       execution: executionSchema.optional().describe("评估用哪个 AI；不给时按 tech-designer 角色的设置"),
     }),
     handler: async (ctx, a) => {
-      const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "design"));
+      const userId = beneficiaryFor(ctx);
+      const execution = validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "design"));
       const item = a.item_id ? getItem(ctx.app, itemFor(ctx, a.item_id)) : null;
       const target = writeSpace(ctx, a.space ?? item?.spaceId);
       const repos = [...new Set((a.repo_spaces ?? []).map((id) => space(ctx, id)))];
       const as = await import("../assess.ts");
-      const sources = await as.resolveDesignSources(ctx.app, a.sources, { userId: ctx.userId ?? OWNER, spaces: ctx.spaces });
+      const sources = await as.resolveDesignSources(ctx.app, a.sources, { userId, spaces: ctx.spaces });
       if (a.design_id) await readableDesign(ctx, a.design_id);
       const { design, run: r } = await as.startAssessment(ctx.app, {
-        title: a.title, sources, repos, spaceId: target, userId: ctx.userId ?? OWNER, itemId: item?.id, author: a.author, note: a.note, designId: a.design_id, parentId: ctx.runId, ai: execution, readable: ctx.spaces,
+        title: a.title, sources, repos, spaceId: target, userId, itemId: item?.id, author: a.author, note: a.note, designId: a.design_id, parentId: ctx.runId, ai: execution, readable: ctx.spaces,
       });
       return `已开始评估，运行 ${r.id}，方案 ${design.id}${design.revision ? `（第 ${design.revision + 1} 版）` : ""}；完成后会通知本人，结果也会回到这里。`;
     },
@@ -70,7 +71,7 @@ export function registerDesignReviewTools() {
       const s = await import("../store.ts");
       const d = await readableDesign(ctx, a.design_id);
       inScope(ctx, d.spaceId, "方案");
-      if (d.userId && d.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能处理本人的方案");
+      if (d.userId && d.userId !== beneficiaryFor(ctx)) throw new HttpError(403, "只能处理本人的方案");
       const ownerSaid = ownerAskedThisTurn(ctx);
       if (a.owner_words && !ownerSaid) throw new HttpError(400, "这一轮没有本人的消息，不能当成本人原话转达；要本人定的先问本人（ask_user）");
       const byOwner = !!a.owner_words;

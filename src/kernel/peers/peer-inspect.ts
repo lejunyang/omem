@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { App } from "../../core/app.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import type { RoleName } from "../../core/config.ts";
 import { findSpace } from "../../core/spaces.ts";
@@ -68,7 +69,7 @@ export function installedAdapter(profile: Pick<AgentProfile, "command" | "args">
 
 /** Every backend profile: availability, the adapter's installed version, configured model and effort, the cached probe. */
 export function agentsReport(app: App) {
-  return listAgentProfiles(app).map((p) => {
+  return listAgentProfiles(app, hostAccount(app).userId).map((p) => {
     const entry = catalogEntry(p.id);
     const found = p.transport === "doubao" ? null : resolveCommand(p.command);
     return {

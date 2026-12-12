@@ -143,7 +143,24 @@ describe("运行归属只减不增", () => {
     expect(runGuard(handler("wake", "...payload, userId"), baseline)).toEqual({ counts: {}, errors: [] });
   });
 
-  it("src 下不新增缺少明确用户的 createRun 调用", () => {
+  it("内核函数要写明用户，能认出别名、解构和对象参数的缺省值", () => {
+    const source = parse(`
+      import { OWNER as host } from "./users.ts";
+      function run(userId: string = host) {}
+      const choose = ({ account: { userId: who = "owner" } }) => who;
+      function notify(options = { userId: users.OWNER }) {}
+      function existing(user = flag ? undefined : ("owner" as const)) {}
+      function mode(role = "owner", userId = runUser(app, id)) {}
+      const { userId = OWNER } = legacy;
+    `);
+    const defaults = (path: string) => scanImplicit(source, path).findings.filter(f => f.type === "kernel-default");
+    for (const path of ["src/kernel/agent/run.ts", "src/core/users.ts"]) {
+      expect(defaults(path).map(f => f.line)).toEqual([3, 4, 5, 6]);
+    }
+    expect(defaults("src/loops/chat/session.ts")).toEqual([]);
+  });
+
+  it("src 下创建运行要给用户，内核函数不能缺省为本人", () => {
     expect(checkRunIdentities(process.cwd()).errors).toEqual([]);
   }, 60_000);
 });

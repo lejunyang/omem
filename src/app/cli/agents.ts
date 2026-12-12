@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import type { App } from "../../core/app.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { configPath } from "../../core/config.ts";
 import type { CliRuntime } from "./runtime.ts";
 
@@ -54,7 +55,7 @@ export function agentCommands(program: Command, open: () => App) {
     .action(async (o) => {
       const app = open();
       const { catalogEntry, installHint } = await import("../../kernel/agent/backends/catalog.ts");
-      const all = listAgentProfiles(app);
+      const all = listAgentProfiles(app, hostAccount(app).userId);
       for (const p of all.filter((p) => p.installed))
         console.log(p.transport === "doubao" ? `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} 豆包 OpenAPI（omem doubao status）` : `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} ${p.command} ${p.args.join(" ")}${p.model ? `  model=${p.model}` : ""}${p.effort ? ` effort=${p.effort}` : ""}`);
       const missing = all.filter((p) => !p.installed);

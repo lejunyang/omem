@@ -130,7 +130,8 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
   run(app.db, "update runs set status='running' where id=?", id);
   if (credentialIn === "channel") {
     const base = capabilities.backendCapabilities;
-    vi.spyOn(capabilities, "backendCapabilities").mockImplementation(p => ({ ...base(p), credentialChannel: true }));
+    const withChannel: typeof base = (p, ...account) => ({ ...base(p, ...account), credentialChannel: true });
+    vi.spyOn(capabilities, "backendCapabilities").mockImplementation(withChannel);
   }
   const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "guide", title: "项目资料", text: "项目 A 的验收记录" });
   let mcpToken = "";

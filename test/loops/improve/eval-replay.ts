@@ -152,11 +152,11 @@ export function registerEvalReplay() {
       saveSkill(app, { name: "checklist", description: "回答前先核对原文", body: "先核对原文再回答。", status: "active" });
       saveSkill(app, { name: "old-way", description: "旧的同步约定查法", body: "直接凭印象回答。", status: "active" });
       const { resolveConfigs } = await import("../../../src/loops/improve/evals/run.ts");
-      const [resolved] = resolveConfigs(app, [{ label: "", skills: [{ name: "checklist", mode: "add" }, { name: "old-way", mode: "off" }], role: { source: true } }]);
+      const [resolved] = resolveConfigs(app, [{ label: "", skills: [{ name: "checklist", mode: "add" }, { name: "old-way", mode: "off" }], role: { source: true } }], "owner");
       expect(resolved).toMatchObject({ key: "A", label: "源码版说明，+checklist，-old-way", ai: { profile: "fake" }, skills: [{ name: "checklist", mode: "add", text: "先核对原文再回答。" }, { name: "old-way", mode: "off" }] });
       expect(resolved.role!.text).toBe(roleSourceText("assistant"));
-      expect(() => resolveConfigs(app, [{ label: "", ai: { profile: "nobody" } }])).toThrow(/没有这个后端/);
-      expect(() => resolveConfigs(app, Array.from({ length: 5 }, () => ({ label: "" })))).toThrow(/最多 4 个配置/);
+      expect(() => resolveConfigs(app, [{ label: "", ai: { profile: "nobody" } }], "owner")).toThrow(/没有这个后端/);
+      expect(() => resolveConfigs(app, Array.from({ length: 5 }, () => ({ label: "" })), "owner")).toThrow(/最多 4 个配置/);
 
       const started = await api<{ id: string; runId: string }>("POST", "/api/evals/runs", {
         caseIds: [caseId],

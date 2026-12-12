@@ -417,7 +417,7 @@ describe("provider queue policy", () => {
       app.config.ai.decision = { provider: "d", model: "", fallback: "general", gatekeeper: true };
       setKey(app.home, "d", "test-key");
       setDecisionFetchForTests((async () => new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice: "c1", probabilities: [{ value: "keep", probability: 0.1 }, { value: "c1", probability: 0.9 }] }] }))) as typeof fetch);
-      expect((await chooseAI(app, { scope: undefined, scene: "tasks", task: "总结", who: "summarizer", current: queued }))?.pick?.profile).toBe(other.id);
+      expect((await chooseAI(app, { userId: "owner", scope: undefined, scene: "tasks", task: "总结", who: "summarizer", current: queued }))?.pick?.profile).toBe(other.id);
 
       noteFailure(app, other, "transient", "other upstream");
       noteFailure(app, other, "transient", "other upstream");
@@ -620,7 +620,7 @@ describe("provider queue policy", () => {
         expect(downReason(app, preview)).toBe("preview cooldown");
         app.config.agents.routing.automatic = true;
         app.config.agents.routing.candidates = [model, "M-1", "M1", preview.model].map(model => ({ profile: profile.id, model, when: "日常总结" }));
-        expect(candidateProfiles(app).map(p => p.model)).toEqual([model, "M-1", "M1"]);
+        expect(candidateProfiles(app, undefined, "owner").map(p => p.model)).toEqual([model, "M-1", "M1"]);
         const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: profile.id });
         expect(listing.isError, listing.text).toBe(false);
         const rows = JSON.parse(listing.text).backends[0].models;
@@ -636,13 +636,13 @@ describe("provider queue policy", () => {
         expect(excluded(app, { ...profile, model: "M-1" })).toBe(true);
         expect(excluded(app, { ...profile, model: "M1" })).toBe(true);
         expect(downReason(app, { ...profile, model: "M-1" })).toMatch(/排队/);
-        expect(candidateProfiles(app)).toEqual([]);
+        expect(candidateProfiles(app, undefined, "owner")).toEqual([]);
       }
       expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(3);
       clearOutOfQuota(app, `codex|${model}`);
       expect(queueReport(app)).toEqual([]);
       if (oldProbe) {
-        expect(candidateProfiles(app).map(p => p.model)).toEqual([model, "M-1", "M1"]);
+        expect(candidateProfiles(app, undefined, "owner").map(p => p.model)).toEqual([model, "M-1", "M1"]);
         expect(queueUnavailableReason(app, preview)).toContain("preview queue");
       }
       profile.env.FAKE_QUEUE = "1";

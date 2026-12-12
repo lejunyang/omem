@@ -26,9 +26,13 @@ export function runGuard(sites: RunSite[], allowed: Counts) {
 }
 
 export function checkRunIdentities(root: string) {
-  const { runs } = collectIdentities(root, true);
+  const { runs, findings } = collectIdentities(root, true);
   if (!runs.length) throw new Error("没有扫描到 createRun 调用，请检查扫描范围");
-  return runGuard(runs, JSON.parse(readFileSync(baseline, "utf8")) as Counts);
+  const result = runGuard(runs, JSON.parse(readFileSync(baseline, "utf8")) as Counts);
+  for (const site of findings) if (site.type === "kernel-default") {
+    result.errors.push(`${site.file}:${site.line}:${site.column}  内核函数不能缺省为本人  ${site.evidence}`);
+  }
+  return result;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

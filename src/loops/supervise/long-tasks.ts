@@ -114,7 +114,7 @@ export function followAiLabel(ai: SupervisorAi) {
 }
 
 function supervisorAi(app: App, userId: string, ai?: SupervisorAi): SupervisorAi {
-  const pick = ai ?? app.config.longTasks.supervisor ?? groupPick(app, "strong", policyScope(app, "supervise"), true);
+  const pick = ai ?? app.config.longTasks.supervisor ?? groupPick(app, "strong", userId, policyScope(app, "supervise"), true);
   if (!pick) throw new HttpError(400, "请指定跟进的 AI，或配置“长任务跟进用的 AI”或强模型档位");
   const profile = allProfiles(app.config).find(p => p.id === pick.profile);
   // Keep the chosen model even when the backend is temporarily down. The supervisor queues that exact choice.

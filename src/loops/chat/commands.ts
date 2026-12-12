@@ -65,7 +65,7 @@ const commands: Record<string, Command> = {
     help: "恢复会话默认 AI，或保存这类任务的默认 AI",
     run: ({ app, thread, args, inb }) => {
       if (args.toLowerCase() !== "off") {
-        const parsed = parseAiCommand(app, "/ai " + args, inb.userId);
+        const parsed = parseAiCommand(app, "/ai " + args, inb.userId ?? thread.userId);
         if (!parsed || typeof parsed === "string") return refuse(parsed ?? "用法：/ai save 后端 模型 强度，或 /ai off。");
         if (parsed.spec.unknown) return refuse(parsed.spec.unknown);
         return aiCommand(app, thread, "/ai " + args, inb)!;
@@ -94,7 +94,7 @@ const commands: Record<string, Command> = {
         if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话模型。");
         const personal = memberAi(app, userId);
         const local = memberThreadAi(app, thread, userId);
-        const profile = resolveRunProfile(app, { actor: threadActor(app, thread).actor, profileId: local.profile ?? thread.settings.profile });
+        const profile = resolveRunProfile(app, { userId, actor: threadActor(app, thread).actor, profileId: local.profile ?? thread.settings.profile });
         const probe = cachedProbeSync(app, profile.id, userId);
         if (!text) return [
           `当前后端：${profile.id} · ${modelDisplayName(local.model ?? thread.settings.model ?? profile.model) || "默认模型"}`,
@@ -151,7 +151,7 @@ const commands: Record<string, Command> = {
       if (persist) {
         const { actor } = threadActor(app, thread);
         const prior = "spec" in actor ? actor.spec : app.config.agents.roleModels.assistant?.[profileId!];
-        const target = resolveRunProfile(app, { actor, profileId: "spec" in actor ? undefined : profileId,
+        const target = resolveRunProfile(app, { userId, actor, profileId: "spec" in actor ? undefined : profileId,
           model: model ?? prior?.model, effort: effort ?? prior?.effort });
         const conflict = policyReason(actorScope(app, actor, "ask"), target);
         if (conflict) return refuse(conflict);
@@ -190,10 +190,10 @@ const commands: Record<string, Command> = {
       if (userId !== OWNER) {
         if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话后端。");
         const local = memberThreadAi(app, thread, userId);
-        if (!id) return `当前：${local.profile ?? thread.settings.profile ?? "自动选择"}\n可选：${profiles.map(p => p.id).join("、")}\n用 /agent 后端id 指定本会话，或用 /agent save 后端id 保存个人默认。`;
+        const available = profiles.filter(p => backendAvailable(p, app.home, app, userId));
+        if (!id) return `当前：${local.profile ?? thread.settings.profile ?? "自动选择"}\n可选：${available.map(p => p.id).join("、")}\n用 /agent 后端id 指定本会话，或用 /agent save 后端id 保存个人默认。`;
         const save = id.startsWith("save ");
         const value = save ? id.slice(5).trim() : id;
-        const available = profiles.filter(p => backendAvailable(p, app.home));
         if (value !== "default" && !available.some(p => p.id === value)) return refuse(`后端 ${value} 不可用。可选：${available.map(p => p.id).join("、")}`);
         if (save) {
           setMemberAi(app, userId, { profile: value === "default" ? "" : value, model: "", effort: "" });
@@ -494,7 +494,7 @@ const othersMayNot = ["ai", "agent", "model", "topic"];
  * command that takes words as its task: a command without `chain`, `/new` or `/topic` with words of their
  * own, an AI name followed by a question. Null when the text does not start with a command.
  */
-export function parseCommandChain(app: App, text: string, userId?: string): { steps: ChainStep[]; task: string } | null {
+export function parseCommandChain(app: App, text: string, userId: string): { steps: ChainStep[]; task: string } | null {
   const src = text.trim();
   const starts = [...src.matchAll(/(?:^|\s)\//g)].map(m => m.index + m[0].length - 1);
   if (starts[0] !== 0) return null;
@@ -605,7 +605,8 @@ async function runChain(app: App, thread: Thread, steps: ChainStep[], task: stri
 }
 
 /** Run a slash command, or several written together; null when the text is not a known command. */
-export async function runCommand(app: App, thread: Thread, text: string, inb: Inbound): Promise<CommandResult | null> {
+export async function runCommand(app: App, thread: Thread, text: string, request: Inbound): Promise<CommandResult | null> {
+  const inb = { ...request, userId: request.userId ?? thread.userId };
   const p = parseCommand(text);
   const cmd = p && Object.hasOwn(commands, p.name) ? commands[p.name] : undefined;
   const others = !!(inb.asker || inb.speaker || inb.fromAsk || inb.meta);

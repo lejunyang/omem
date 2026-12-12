@@ -164,11 +164,12 @@ const boardDestination = { device: z.string().min(1).optional().describe("设备
 const boardExecution = z.union([executionSchema, z.string().min(1)]);
 
 function resolveBoardExecution(ctx: ToolContext, value?: z.infer<typeof boardExecution>, device?: string) {
-  if (typeof value !== "string") return device && device !== "local" ? value : validateExecution(ctx.app, value, ctx.userId);
-  const tier = groupPick(ctx.app, value, policyScope(ctx.app, "agent"));
+  const userId = beneficiaryFor(ctx);
+  if (typeof value !== "string") return device && device !== "local" ? value : validateExecution(ctx.app, value, userId);
+  const tier = groupPick(ctx.app, value, userId, policyScope(ctx.app, "agent"));
   if (!tier) throw new HttpError(400, `请先配置 ${value} 档位，或指定后端与模型`);
   const e = { ...tier, source: "auto" as const, reason: `任务板选用 ${value} 档` };
-  return device && device !== "local" ? e : validateExecution(ctx.app, e, ctx.userId);
+  return device && device !== "local" ? e : validateExecution(ctx.app, e, userId);
 }
 
 function boardOrigin(ctx: ToolContext) {
@@ -305,7 +306,7 @@ export function registerDelegationTools() {
       if (ctx.role === "supervisor" && (a.work_id || !a.name)) throw new HttpError(400, "在本长任务的话题里用 name 和 task 派活");
       if (a.work_id || (a.own_topic && !a.name)) return continueAgentWork(ctx, a);
       if (!a.name) throw new HttpError(400, "要交给哪个 Agent：传 name（档案名或 assistant）；继续已有的工作传 work_id");
-      const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, a.name) ?? undefined));
+      const execution = validateExecution(ctx.app, a.execution, beneficiaryFor(ctx), false, policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, a.name) ?? undefined));
       const spec = delegatableRole(a.name) ? { name: a.name, status: "active", space: undefined } : readAgentSpec(ctx.app, a.name);
       if (spec.status !== "active") throw new HttpError(400, `档案 ${a.name} 是草稿，需要本人先启用`);
       const extraTools = lendTools(ctx, a.extra_tools);
@@ -381,7 +382,7 @@ ${r.answer}${r.missed.length ? `
 （回答里有 ${r.missed.length} 处引用的材料在对方那边，这里没有订阅它所在的空间，引用打不开；要用就转述并说明出处在 ${peer}。）` : ""}`;
       }
       const spec = readAgentSpec(ctx.app, a.name);
-      const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "agent", undefined, spec));
+      const execution = validateExecution(ctx.app, a.execution, beneficiaryFor(ctx), false, policyScope(ctx.app, "agent", undefined, spec));
       if (spec.status !== "active") throw new HttpError(400, `档案 ${a.name} 是草稿，需要本人先启用`);
       if (spec.name === ctx.spec) throw new HttpError(400, "不能请教自己");
       // From another device the answer can take longer than a forwarded request waits: queue it like run_agent.
@@ -415,7 +416,7 @@ async function continueAgentWork(ctx: ToolContext, a: { execution?: z.infer<type
   requireWorkOperator(ctx, work);
   const agent = a.name ?? work.rounds.filter((r) => r.agent !== "digester").at(-1)?.agent;
   if (!agent) throw new HttpError(400, "说不出用哪个 Agent，先用 run_agent 交办");
-  const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, agent) ?? undefined));
+  const execution = validateExecution(ctx.app, a.execution, beneficiaryFor(ctx), false, policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, agent) ?? undefined));
   const assistantScope = assistantTaskScope(ctx, agent);
   // The owner continues the work from another conversation (a new Feishu topic): fork it into
   // this conversation so the specialist's report and every later coordination reply land here.

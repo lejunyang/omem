@@ -5,6 +5,8 @@ import { receive } from "../../../../src/kernel/agent/session/inbox.ts";
 import { getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
 import { createThread, getThread, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
+import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { memberAi } from "../../../../src/kernel/agent/accounts/member-ai.ts";
 import { testApp } from "../../../helpers.ts";
 
 vi.mock("../../../../src/kernel/agent/backends/availability.ts", async load => ({
@@ -26,6 +28,16 @@ beforeEach(() => {
   createThread(app, { userId: "owner", id: conversationId, spaceId: "personal", channel: "web" });
 });
 afterEach(() => app.db.close());
+
+it("uses the thread's member for commands with no separate sender", async () => {
+  const userId = "user-a";
+  createUser(app, { id: userId, name: "用户 A" });
+  const thread = createThread(app, { userId, spaceId: personalSpaceId(userId), channel: "web" });
+  const text = "/agent save claude";
+  await runCommand(app, thread, text, { text });
+  expect(memberAi(app, userId).profile).toBe("claude");
+  expect(app.config.agents.default).toBe("codex");
+});
 
 // A Feishu chat where /topic can open a topic: each call opens a new one.
 let topics = 0;
@@ -86,16 +98,16 @@ it("/status /topic：回结果的命令只能单独用，后面的 /topic 是它
   expect(r.opened).toEqual([]);
   expect(r.runId).toBeNull();
   expect(r.reply).toMatch(/^会话 /);
-  expect(parseCommandChain(app, "/status /topic")!.steps).toHaveLength(1);
+  expect(parseCommandChain(app, "/status /topic", "owner")!.steps).toHaveLength(1);
   // Written after a command that may be chained, it is still text, not a second command.
   const reset = await receive(app, { conversationId, text: "/new /status 是什么意思？" });
   expect(firstUserText(reset.thread.id)).toBe("/status 是什么意思？");
 });
 
 it("带路径的文字不被当成命令", async () => {
-  expect(parseCommandChain(app, "/tmp/a.txt 打不开")).toBeNull();
-  expect(parseCommandChain(app, "/new /api/x 返回 500")).toEqual({ steps: [expect.objectContaining({ name: "new", args: "/api/x 返回 500" })], task: "/api/x 返回 500" });
-  expect(parseCommandChain(app, "/model gpt-6.1-sol /tmp/a.txt")!.steps).toEqual([expect.objectContaining({ name: "model", args: "gpt-6.1-sol /tmp/a.txt" })]);
+  expect(parseCommandChain(app, "/tmp/a.txt 打不开", "owner")).toBeNull();
+  expect(parseCommandChain(app, "/new /api/x 返回 500", "owner")).toEqual({ steps: [expect.objectContaining({ name: "new", args: "/api/x 返回 500" })], task: "/api/x 返回 500" });
+  expect(parseCommandChain(app, "/model gpt-6.1-sol /tmp/a.txt", "owner")!.steps).toEqual([expect.objectContaining({ name: "model", args: "gpt-6.1-sol /tmp/a.txt" })]);
   const r = await lark("/topic /tmp/a.txt 打不开");
   expect(r.opened).toHaveLength(1);
   expect(firstUserText(r.thread.id)).toBe("/tmp/a.txt 打不开");
@@ -105,9 +117,9 @@ it("带路径的文字不被当成命令", async () => {
 });
 
 it("切分：设置类命令吃自己的参数，下一个命令接着生效", async () => {
-  expect(parseCommandChain(app, "/model gpt-6.1-sol effort=high /topic 看一下")!.steps.map(s => s.kind === "ai" ? "ai" : `${s.name}:${s.args}`))
+  expect(parseCommandChain(app, "/model gpt-6.1-sol effort=high /topic 看一下", "owner")!.steps.map(s => s.kind === "ai" ? "ai" : `${s.name}:${s.args}`))
     .toEqual(["model:gpt-6.1-sol effort=high", "topic:看一下"]);
-  expect(parseCommandChain(app, "/claude opus5.5 high /new")!.steps.map(s => s.kind === "ai" ? s.spec.ai : s.name))
+  expect(parseCommandChain(app, "/claude opus5.5 high /new", "owner")!.steps.map(s => s.kind === "ai" ? s.spec.ai : s.name))
     .toEqual([{ ...opus, effort: "high" }, "new"]);
 });
 

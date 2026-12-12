@@ -26,7 +26,7 @@ export { recordRunAI } from "../accounts/run-account.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import type { RoleRunInput } from "./runner.ts";
 
-export function profileFor(app: App, role: RoleName | string): AgentProfile {
+export function profileFor(app: App, role: RoleName | string, userId: string): AgentProfile {
   const profiles = allProfiles(app.config);
   const wanted = app.config.agents.roles[role] ?? app.config.agents.default;
   if (wanted) {
@@ -34,7 +34,7 @@ export function profileFor(app: App, role: RoleName | string): AgentProfile {
     if (!p) throw new HttpError(400, `配置的 Agent ${wanted} 不存在`);
     return p;
   }
-  const p = profiles.find((p) => backendAvailable(p, app.home));
+  const p = profiles.find((p) => backendAvailable(p, app.home, app, userId));
   if (!p) throw new HttpError(503, "没有可用的 Agent。请安装任一支持 ACP 的 Agent（codex-acp、claude-agent-acp、gemini、copilot、qwen、opencode、cursor-agent…），运行 omem agents --all 查看安装方式。");
   return p;
 }
@@ -43,7 +43,7 @@ export function profileFor(app: App, role: RoleName | string): AgentProfile {
 export type Actor = { role: RoleName } | { spec: AgentSpec };
 
 /** Resolve defaults and one-run overrides without creating a tool token or session. */
-export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: string; model?: string; effort?: string; userId?: string }): AgentProfile {
+export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: string; model?: string; effort?: string; userId: string }): AgentProfile {
   const spec = "spec" in input.actor ? input.actor.spec : null;
   const roleName = spec ? "assistant" : (input.actor as { role: RoleName }).role;
   const role = !spec;
@@ -58,13 +58,13 @@ export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: s
     ? allProfiles(app.config).find((p) => p.id === input.profileId)
     : spec?.agent
       ? allProfiles(app.config).find((p) => p.id === spec.agent) ?? referencedPluginProfiles(new Set([spec.agent]))[0]
-      : profileFor(app, roleName);
+      : profileFor(app, roleName, input.userId);
   if (!baseProfile) throw new HttpError(400, `Agent ${input.profileId ?? spec?.agent} 不存在`);
   // Role -> per-profile model/effort overrides apply first; a per-thread override (the
   // /model command or the Feishu model card) wins. Agent specs still set their own model.
   const roleProfile = role ? resolveRoleProfile(app, baseProfile, roleName) : baseProfile;
   // A different backend must not inherit a model belonging to the spec's backend.
-  const specBackend = spec ? (spec.agent || profileFor(app, "assistant").id) : undefined;
+  const specBackend = spec ? (spec.agent || profileFor(app, "assistant", input.userId).id) : undefined;
   const defaults = spec && (!input.profileId || input.profileId === specBackend)
     ? { ...roleProfile, model: spec.model ?? roleProfile.model, effort: spec.effort ?? (spec.model && spec.model !== roleProfile.model ? undefined : roleProfile.effort) }
     : roleProfile;
@@ -95,9 +95,9 @@ export function readableSpaces(app: App, input: Pick<RoleRunInput, "spaceId" | "
   return [...new Set([...scoped, ...relatedSpaces(app, input.spaceId).map(r => r.space).filter(open), ...(input.alsoRead ?? []).filter(open)])];
 }
 
-export function accountProfile(app: App, input: Parameters<typeof resolveRunProfile>[1] & { userId?: string }) {
+export function accountProfile(app: App, input: Parameters<typeof resolveRunProfile>[1]) {
   const resolved = resolveRunProfile(app, input);
-  return withAccount(app, input.userId ?? OWNER, resolved, () => failoverProfiles(app, input.actor, resolved).slice(1));
+  return withAccount(app, input.userId, resolved, () => failoverProfiles(app, input.actor, resolved, undefined, input.userId).slice(1));
 }
 
 /** Called for the selected attempt, including a conversation reusing a live process. */
@@ -135,9 +135,9 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
  * The role's other backends the owner configured a model for (roleModels), for when its default
  * model is full. CLI fallbacks of an installed ACP agent are left out (same account).
  */
-function roleAlternatives(app: App, role: RoleName, base: AgentProfile): AgentProfile[] {
+function roleAlternatives(app: App, role: RoleName, base: AgentProfile, userId: string): AgentProfile[] {
   const own = app.config.agents.roleModels[role] ?? {};
-  return choosableProfiles(app).filter((p) => p.id !== base.id && own[p.id]).map((p) => resolveRoleProfile(app, p, role));
+  return choosableProfiles(app, userId).filter((p) => p.id !== base.id && own[p.id]).map((p) => resolveRoleProfile(app, p, role));
 }
 export function distinctProfiles(list: AgentProfile[]) {
   return list.filter((p, i) => list.findIndex((q) => q.id === p.id && q.model === p.model && q.effort === p.effort) === i);
@@ -213,10 +213,10 @@ export function actorScope(app: App, actor: Actor, kind?: string, declared?: Run
   return policyScope(app, kind, actor.role, declared ? { class: declared } : undefined);
 }
 
-export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own?: AgentProfile, userId?: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): AgentProfile[] {
+export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own: AgentProfile | undefined, userId: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): AgentProfile[] {
   const role = "spec" in actor ? "assistant" : (actor as { role: RoleName }).role;
-  const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role, userId)), ...roleAlternatives(app, role, first), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
-  return scopedProfiles(app, scope ?? undefined, distinctProfiles(list).filter((p, i) => i === 0 || userId || !excluded(app, p)), false, userId);
+  const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role, userId)), ...roleAlternatives(app, role, first, userId), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
+  return scopedProfiles(app, scope ?? undefined, distinctProfiles(list).filter((p, i) => i === 0 || userId !== OWNER || !excluded(app, p)), false, userId);
 }
 
 /** Whether a failure is worth retrying on a fallback backend/model. */
@@ -246,8 +246,8 @@ export function fallbackProfiles(
   app: App,
   actor: Actor,
   baseId: string,
-  thread?: { model?: string | null; effort?: string | null },
-  userId?: string,
+  thread: { model?: string | null; effort?: string | null } | undefined,
+  userId: string,
   scope: PolicyScope | null = actorScope(app, actor) ?? null,
 ): AgentProfile[] {
   const specs = allProfiles(app.config);
@@ -268,7 +268,7 @@ export function fallbackProfiles(
   for (const f of app.config.agents.fallback ?? []) {
     if (f.profile === baseId && f.model === undefined && f.effort === undefined) continue;
     const p = make(f.profile, f.model, f.effort);
-    if (p && (userId || !excluded(app, p)) && !chain.some((x) => x.id === p.id && x.model === p.model && x.effort === p.effort)) chain.push(p);
+    if (p && (userId !== OWNER || !excluded(app, p)) && !chain.some((x) => x.id === p.id && x.model === p.model && x.effort === p.effort)) chain.push(p);
   }
   return scopedProfiles(app, scope ?? undefined, chain, false, userId);
 }

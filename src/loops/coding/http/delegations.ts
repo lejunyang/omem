@@ -284,13 +284,13 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const { reviewTiers } = await import("../review/review.ts");
     return { tiers: reviewTiers(app).map(({ id, name, checks }) => ({ id, name, checkCount: checks.length })) };
   });
-  server.get("/api/review-settings", async () => {
+  server.get("/api/review-settings", async (req) => {
     const { reviewChecks, reviewTiers } = await import("../review/review.ts");
     const checks = reviewChecks(app).map((c) => {
       let ai: { profile: string; model?: string; effort?: string } | null = null;
       try {
         const spec = c.builtin ? null : readAgentSpec(app, c.name);
-        const p = resolveRunProfile(app, { actor: spec ? { spec } : { role: c.name as RoleName }, profileId: c.builtin ? app.config.agents.roles[c.name] : undefined });
+        const p = resolveRunProfile(app, { userId: who(req), actor: spec ? { spec } : { role: c.name as RoleName }, profileId: c.builtin ? app.config.agents.roles[c.name] : undefined });
         ai = { profile: p.id, model: p.model, effort: p.effort };
       } catch { /* missing profile or backend: shown as such */ }
       return { ...c, ai };
@@ -487,7 +487,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     }), req.body);
     if (b.review?.tier) await tierExists(b.review.tier);
     const { validateExecution } = await import("../../../kernel/agent/execution.ts");
-    const reviewExecution = b.reviewAi ? validateExecution(app, { ...b.reviewAi, source: "user", reason: "本人在网页上按评审修改时指定" }) : undefined;
+    const reviewExecution = b.reviewAi ? validateExecution(app, { ...b.reviewAi, source: "user", reason: "本人在网页上按评审修改时指定" }, who(req)) : undefined;
     const { startFix } = await import("../review/review-fix.ts");
     // The owner picked the findings on the review's page: their own hand, also on a branch someone else wrote.
     return startFix(app, id, { findingIds: b.findingIds, text: b.text, review: b.review, reviewExecution, applyFirst: b.applyFirst, withSameBranch: b.withSameBranch, ownHand: true }, who(req));

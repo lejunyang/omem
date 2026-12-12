@@ -110,7 +110,7 @@ function unrestrictedGroups(app: App, scope: PolicyScope, current: AgentProfile)
 }
 
 /** The owner's candidates as profiles, installed and not left out (limit 0, quota spent, daily cap); why the others were left out goes to `left`. */
-export function candidateProfiles(app: App, left?: string[], userId?: string): (AgentProfile & { when: string })[] {
+export function candidateProfiles(app: App, left: string[] | undefined, userId: string): (AgentProfile & { when: string })[] {
   const r = app.config.agents.routing;
   if (!r.automatic) return [];
   const usable = new Set(choosableProfiles(app, userId).map((p) => p.id));
@@ -128,10 +128,10 @@ export function candidateProfiles(app: App, left?: string[], userId?: string): (
     const model = c.model || undefined;
     const wanted = c.effort || (model && model !== p.model ? undefined : p.effort);
     // Shown and recorded as it will run: a level the model lacks becomes the nearest it has (acp.ts does the same at launch).
-    const probe = wanted ? probeFor(app, p) : null;
+    const probe = wanted ? probeFor(app, p, userId) : null;
     const effort = probe && !probe.error ? fitEffort(wanted, effortsFor(probe, model ?? p.model)) : wanted;
     const out = { ...p, model: model ?? p.model, effort, when: candidateWhen(candidates, c) };
-    const plan = userId ? memberAccountPlan(app, userId, out) : null;
+    const plan = isAiMember(app, userId) ? memberAccountPlan(app, userId, out) : null;
     const reason = plan && plan.kind !== "ready" ? plan.reason : excludedReason(app, plan?.profile ?? out);
     if (!reason) return [out];
     left?.push(`${label({ profile: out.id, model: out.model, effort: out.effort })}：${reason}`);
@@ -140,7 +140,7 @@ export function candidateProfiles(app: App, left?: string[], userId?: string): (
 }
 
 /** What the chooser knows about one option right now: load, plan quota, a recent breakdown. */
-function state(app: App, p: AgentProfile) {
+function state(app: App, p: AgentProfile, userId: string) {
   const parts = [`正在用 ${usedOf(app, p)}/${limitOf(app, p)}`];
   const q = quotaView(app, p);
   const load = loadOf(app, p);
@@ -153,7 +153,7 @@ function state(app: App, p: AgentProfile) {
   if (q?.avoid) parts.push(`快用完了：${q.avoid}`);
   const cap = perDayOf(app, p);
   if (cap !== undefined) parts.push(`今天已用 ${usedToday(app, p)}/${cap} 次`);
-  const note = p.model ? probeFor(app, p)?.modelNotes?.[p.model] : undefined;
+  const note = p.model ? probeFor(app, p, userId)?.modelNotes?.[p.model] : undefined;
   if (note) parts.push(`后端对这个模型的说明：${truncate(note, 120)}`);
   const down = downReason(app, p);
   if (down) parts.push(`刚出过故障：${truncate(down, 80)}`);
@@ -174,7 +174,7 @@ function ranked(keys: string[], probabilities: Record<string, number>, first?: s
  */
 export async function chooseAI(
   app: App,
-  o: { scope?: PolicyScope; runId?: string; scene: ChooseScene; task: string; who: string; current: AgentProfile; accepts?: (profile: AgentProfile) => boolean; userId?: string; signal?: AbortSignal; onStatus?: (text: string) => void; onRecord?: (r: ChoiceRecord) => void;
+  o: { scope?: PolicyScope; runId?: string; scene: ChooseScene; task: string; who: string; current: AgentProfile; accepts?: (profile: AgentProfile) => boolean; userId: string; signal?: AbortSignal; onStatus?: (text: string) => void; onRecord?: (r: ChoiceRecord) => void;
     /** The run checks things with the protected commands (capabilities.ts prefersProtectedCommands): the backends that can run them go first, in the order chosen. */
     protectedCommands?: boolean; protectedCommandWrite?: boolean },
 ): Promise<ChooseResult | null> {
@@ -199,7 +199,7 @@ export async function chooseAI(
     const listedAll = [o.current, ...candidateProfiles(app, rejected, o.userId)];
     listedAll.forEach(rejectReason);
     const catalog = allProfiles(app.config);
-    const member = o.userId && isAiMember(app, o.userId) ? o.userId : undefined;
+    const member = isAiMember(app, o.userId) ? o.userId : undefined;
     const usable = (p: AgentProfile): AgentProfile[] => {
       if (rejectReason(p)) return [];
       const plan = member ? memberAccountPlan(app, member, p) : null;
@@ -216,7 +216,7 @@ export async function chooseAI(
     });
     await refreshLoads(app, [...candidates, ...eligible.flatMap(g => g.profiles)]);
     const ranking = choose && eligible.length > 1 ? await routeGroups(app, {
-      classId: scope.classId, groups: eligible.slice(0, 3).map(g => ({ ...g, items: g.items.map((item, i) => ({ ...item, status: state(app, g.profiles[i]) })) })), task: o.task, conversation: o.scene === "conversation",
+      classId: scope.classId, groups: eligible.slice(0, 3).map(g => ({ ...g, items: g.items.map((item, i) => ({ ...item, status: state(app, g.profiles[i], o.userId) })) })), task: o.task, conversation: o.scene === "conversation",
       runId: o.runId, signal: o.signal, guidance: memberAi(app, member).guidance,
     }) : undefined;
     const ordered = [...(ranking?.order ?? []).flatMap(id => eligible.filter(g => g.id === id)),
@@ -250,13 +250,13 @@ export async function chooseAI(
   const left: string[] = [];
   // A member's run: their own account where they are logged in (its quota, its models), and no
   // backend the owner keeps to own accounts that they have not logged in to (agents/accounts.ts).
-  const member = o.userId && isAiMember(app, o.userId) ? o.userId : undefined;
+  const member = isAiMember(app, o.userId) ? o.userId : undefined;
   const guidance = memberAi(app, member).guidance;
   const status = (p: AgentProfile) => {
     const plan = member ? memberAccountPlan(app, member, p) : null;
     if (plan && plan.kind !== "ready") return plan.reason;
     const effective = plan?.profile ?? p;
-    return [selectedMemberAccount(effective)?.reason, state(app, effective)].filter(Boolean).join("，");
+    return [selectedMemberAccount(effective)?.reason, state(app, effective, o.userId)].filter(Boolean).join("，");
   };
   const candidates = candidateProfiles(app, left, o.userId).flatMap((c) => {
     if (same({ profile: c.id, model: c.model, effort: c.effort })) return [];
@@ -355,7 +355,7 @@ const ORDER_TTL = 10 * 60_000;
 const orders = new WeakMap<App, Map<string, { at: number; keys: string[]; reason: string }>>();
 export async function fallbackOrder(
   app: App,
-  o: { scope?: PolicyScope; scene: ChooseScene; who: string; from: AgentProfile; why: string; options: AgentProfile[]; userId?: string; signal?: AbortSignal; now?: number },
+  o: { scope?: PolicyScope; scene: ChooseScene; who: string; from: AgentProfile; why: string; options: AgentProfile[]; userId: string; signal?: AbortSignal; now?: number },
 ): Promise<{ order: AgentProfile[]; by: OrderSource; reason: string }> {
   const r = app.config.agents.routing;
   const scope = "scope" in o ? o.scope : policyScope(app, o.scene === "conversation" ? "ask" : undefined, o.who);
@@ -381,7 +381,7 @@ export async function fallbackOrder(
     const c = candidates.find((c) => fits(c) && c.model === p.model) ?? candidates.find((c) => fits(c) && !c.model);
     return c ? candidateWhen(candidates, c) : "（不在候选里：档案的其他后端或兜底）";
   };
-  const opts = Object.fromEntries(o.options.map((p, i) => [`o${i}`, `${names[i]}：${when(p)}（${state(app, p)}）`]));
+  const opts = Object.fromEntries(o.options.map((p, i) => [`o${i}`, `${names[i]}：${when(p)}（${state(app, p, o.userId)}）`]));
   const material = {
     由谁做: o.who,
     原来的: label({ profile: o.from.id, model: o.from.model, effort: o.from.effort }),

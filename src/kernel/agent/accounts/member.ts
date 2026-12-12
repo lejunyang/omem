@@ -139,7 +139,7 @@ export function withAccount<P extends AgentProfile>(app: App, userId: string, p:
   const policy = accountPolicy(app, sourceOf(p));
   if (app.config.agents.accountIsolation === "require" || policy === "own-or-other") {
     for (const q of others?.() ?? []) {
-      if (accountBlocked(app, userId, q) || !backendAvailable(q, app.home)) continue;
+      if (accountBlocked(app, userId, q) || !backendAvailable(q, app.home, app, userId)) continue;
       return accountFor(app, userId, q as P);
     }
     throw new Error(`${reason}；也没有别的符合条件的后端可换`);

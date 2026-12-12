@@ -85,7 +85,7 @@ it("filters automatic candidates and never lets a named backend bypass country o
   body("ip=203.0.113.11\nloc=US\n");
   app.config.agents.routing.candidates = [{ profile: "guarded", when: "处理材料" }];
   await refreshNetworkPolicies(app);
-  expect(candidateProfiles(app)).toEqual([]);
+  expect(candidateProfiles(app, undefined, "owner")).toEqual([]);
   await expect(beginNetworkAttempt(app, app.config.agents.profiles[0])).rejects.toThrow("当前地区 US");
   const r = await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结材料", execution: { profile: "guarded", source: "user", reason: "本轮指定" } });
   expect(r.profileId).toBe("spare");
