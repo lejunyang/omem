@@ -390,11 +390,23 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 
 **持续共享是材料的新行为选择**。§7 只说同一原件，没有说明后续采集是否自动公开。推荐整个原件明确持续授权；放弃“仅靠当前 hash 永久可读”，现有 sources 只存最新正文，旧 hash 无处读取。若要冻结，需原件版本存储后再建指针，单列后续交办，不复制一份目标正文冒充原件。
 
-**检索过滤的最小契约**：在 `TextVisibility` 增加 `entrySources?: { originalId: string; entryId: string }[]`，经 `TextQuery.visibility` 传入；`vectorSearch` 及其 worker/索引同样接这份已授权映射。由 sources 的条目 API 根据调用者与目标 spaces 生成，HTTP/Agent 不能自行指定放行的原件。只用于材料 chunk，页面、记忆、需求的空间过滤保持原义。
+**检索过滤的最小契约**：在 `TextVisibility` 增加 `entrySources?: { originalId: string; entryId: string }[]`，经 `TextQuery.visibility` 传入；`vectorSearch` 及其 worker/索引同样接这份已授权映射。映射只在 `search()` 内部、进入全文/向量候选查询前生成一次：调用 sources 条目 API，按 `opts.userId` 重算当前 `search.use/sources.view` 空间、有效条目、持续授权和源限制，再与 `opts.spaces` 取交集。调用方的 spaces 只缩小范围，不授予读权；没有 userId 或显式 `spaces=[]` 时映射为空。`SearchOptions`、HTTP query、Agent 工具 schema 不开放 entrySources，调用方不能传原件放行名单。它只用于材料 chunk，页面、记忆、需求的空间过滤保持原义。
+
+`opts.shared` 存在时，`search()` 在生成条目映射前直接选择原件检索，entrySources 为空，候选和结果均不投射条目。联邦本期排除条目及其摘要；`fedSearch` 已传 shared，无需新增入口开关。`keptHereIds/fedSource` 保持现有原件语义，条目 id 的联邦读取仍 404。放弃本期扩展联邦读取条目：它还需要跨服务的源限制与撤销契约。
+
+| 检索入口 | 本期条目行为与接口归属 |
+| --- | --- |
+| **网页 `/api/search`、Agent `search`** | 接入，已有登录 userId 传给 search；P14a 在 `src/app/http/search.ts` 与 `src/app/tools/search.ts` 为 `hitFilter/visibleHits` 提供 P12 的可信条目解析回调，不在入口生成 entrySources |
+| **聊天 `/search`** | 接入，保留当前用户与会话/相关/个人空间范围；P14a 改 `src/loops/chat/commands/knowledge.ts` 的命中可见性消费和显示，条目按目标空间与 `src:entryId` 展示，权限未知不输出原件摘要 |
+| **本地 CLI `search`** | 本期保留原件检索；`src/app/cli/sources.ts` 当前未传 userId，search 的条目映射为空。该文件明确不改，不为 CLI 补造用户身份 |
+| **联邦 `fedSearch`** | 本期排除条目及摘要；`src/kernel/peers/federation.ts` 明确不改，依靠现有 shared 参数触发 search 内的排除路径，新测试从真实 fedSearch 入口验收 |
+| **其他 search 调用** | 同一规则：显式 userId 且无 shared 时按其当前授权生成；缺省 userId 或有 shared 时映射为空。复盘/评测等原有时间、源名单过滤继续取交集，不在各调用点另生成映射 |
+
+依据：`src/context/search/search.ts` · `search/searchInner` · 286–311；`src/context/search/text-index.ts` · `TextVisibility/TextQuery` · 12–22；`src/app/http/search.ts` · `registerSearchRoutes` · 24–38；`src/app/tools/search.ts` · `viewSearch` · 64–72；`src/loops/chat/commands/knowledge.ts` · `knowledgeCommands.search.run` · 65–73；`src/app/cli/sources.ts` · `search` action · 127–146；`src/kernel/peers/federation.ts` · `fedSearch/fedSource` · 112–149；`src/kernel/identity/visibility.ts` · `keptHereIds` · 101–106。上述条目接入与排除是新增契约，当前入口均未实现条目检索。
 
 全文 SQL 的空间条件改为 `(space_id in (spaces) or source_id in (entryOriginals))`，无显式 spaces 时保留原 excludeSpaces 分支并同样追加原件放行。后面的 sourceKinds、sourceIds、删除/忽略等限制继续取交集；sourceIds 保持用户限定原件的含义。`spaces=[]` 且映射为空才返回空；显式空目标范围不生成条目映射。向量在取 top-k 前使用同等范围，search 的 excluded 仅对已授权条目命中放行，源限制仍执行。
 
-合并时先按 originalId+chunkId 去重，再展示目标条目。同一原件有多个可读条目时，优先本次显式目标，余下按目标空间/entryId 稳定选一条；普通原件也命中时仍只计一次。返回 sourceId 为 entryId、spaceId 为选中条目的目标，行号保持原件行号。放弃按条目分路再查询：本期选共享的显式映射接口，让全文、计数和向量使用同一过滤语义。
+合并时先按 originalId+chunkId 去重，再展示目标条目。同一原件有多个可读条目时，优先本次显式目标，余下按目标空间/entryId 稳定选一条；普通原件也命中时仍只计一次。返回 sourceId 为 entryId、spaceId 为选中条目的目标，行号保持原件行号。search 对映射命中按 P12 的条目空间核对源权限，`"check"` 只返回权限提示；原件空间的 `opts.visible` 检查不能再次拦掉已授权条目。普通原件沿用原 visible，外层 hitFilter/visibleHits 通过可信条目回调保持同一语义。放弃按条目分路再查询：本期选共享的显式映射接口，让全文、计数和向量使用同一过滤语义。
 
 ### 2.6 全库层的具体落点
 
@@ -580,12 +592,13 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 
 #### P14a 材料检索与读取（约 650–800 行）
 
-- **目标**：落实 §2.5 的显式 entrySources 放行，LIMIT/top-k 前只增加授权原件，不扩大个人空间范围。命中投射到目标条目，保留原 chunks/向量和行号；HTTP/工具读取经条目授权，撤销后从检索移除。全文、向量与计数同一语义。
+- **目标**：落实 §2.5 的显式 entrySources 放行，只在 search 内按 opts.userId 经 sources 条目 API 重算，调用方不能传；LIMIT/top-k 前只增加授权原件，不扩大个人空间范围。命中投射到目标条目，保留原 chunks/向量和行号；网页/Agent/聊天接入，CLI 保留原件，联邦 shared 通路排除条目及摘要。全文、向量与计数同一语义。
 - **只动，查询/全文**：`src/context/search/{text-index,sqlite-text-index,search,present,text-reindex}.ts`；`src/context/search/postgres/{postgres-text-read,postgres-text-index,postgres-bm25-text-index,postgres-pg-textsearch-index}.ts`。TextVisibility 增加 entrySources，TextQuery 经 visibility 传入；SQLite 与 PostgreSQL 公共过滤实现“空间或 entryOriginals”，三个 PG query 入口的空范围判断一起对齐。sourceIds 不充当额外放行，命中投射和 excluded 条目放行在 search.ts；所有原件删除/种类/可见性限制保留。
-- **只动，向量/读取**：`src/context/search/vectors/{embeddings,vectors}.ts`；`src/context/search/{read-process,read-worker}.ts` 的向量请求与执行；`src/app/tools/search.ts`；新 shared-entry 查询测试。vectorSearch 从当前线程到 worker 传同一映射，VectorIndex 在筛候选和 top-k 前放行指定原件的 chunk；不把整个个人空间传进普通 spaces。`hitFilter/visibleHits` 的条目命中通过 P12 的可信解析回调调用 `sourceVisibleViaEntry`，读取用带条目空间的 `sourceReadable`，普通原件不变。直接测试 embedder 与真实 worker 路径都覆盖。
-- **不要动**：P12 的条目权限规则及 `identity/visibility.ts` 实现、页面复制策略、向量模型、旧表名、网页；P14a 消费 P12 新只读入口，引用与 pull 归 P14b。
-- **验收**：`test/context/memory/memory-recall-scope.test.ts`、`test/context/search/text-index/{text-index,text-index-postgres,text-index-pg-bm25,text-index-pg-textsearch}.test.ts`、`test/context/search/{vectors,embeddings,search-process}.test.ts` 原断言通过。新测团队 search 返回 entryId/目标空间、同一条目从全文/向量命中只计一次、多条目及原件同时命中不重复、原件空间其他材料不出现且不进计数、sourceIds 仍限制结果、read_source 行号、撤销条目后不再命中；SQLite、PG 三个排序提供方与向量 worker 同口径。
-- **依赖**：P12；与 P10/P11 的目标可读引用用例合验。外部来源可见性仍按原规则，查询之前过滤。
+- **只动，向量/读取与入口**：`src/context/search/vectors/{embeddings,vectors}.ts`；`src/context/search/{read-process,read-worker}.ts` 的向量请求与执行；`src/app/tools/search.ts`、`src/app/http/search.ts`、`src/loops/chat/commands/knowledge.ts` 的可见性消费与条目显示；新 shared-entry 查询/入口测试及 `test/context/search/shared-entry-federation.test.ts`。vectorSearch 从当前线程到 worker 传同一映射，VectorIndex 在筛候选和 top-k 前放行指定原件的 chunk；不把整个个人空间传进普通 spaces。`hitFilter/visibleHits` 的条目命中通过 P12 的可信解析回调调用 `sourceVisibleViaEntry`，读取用带条目空间的 `sourceReadable`，普通原件不变。入口只传登录用户和范围，不生成或接收 entrySources。直接测试 embedder 与真实 worker 路径都覆盖。
+- **不要动**：P12 的条目权限规则及 `identity/visibility.ts` 实现、`src/kernel/peers/federation.ts`、`src/app/cli/sources.ts`、页面复制策略、向量模型、旧表名、网页。联邦继续传 shared，search 内排除条目；CLI 缺省 userId 不接条目。P14a 消费 P12 新只读入口，引用与 pull 归 P14b。
+- **验收**：`test/context/memory/memory-recall-scope.test.ts`、`test/context/search/text-index/{text-index,text-index-postgres,text-index-pg-bm25,text-index-pg-textsearch}.test.ts`、`test/context/search/{vectors,embeddings,search-process}.test.ts`、`test/kernel/peers/federation.test.ts` 原断言通过。新测网页/Agent/聊天按同一用户返回 entryId/目标空间，CLI 缺省 userId 无条目；伪造 spaces 不授予读权、HTTP/工具不能传 entrySources、显式空范围不放行。同一条目全文/向量命中只计一次，多条目及原件同时命中不重复，原件空间其他材料不出现且不进计数，sourceIds 仍限制结果，read_source 行号，撤销条目后不再命中；SQLite、PG 三个排序提供方与向量 worker 同口径。
+- **联邦新测**：在 `shared-entry-federation.test.ts` 创建团队空间条目指向个人 restricted 原件，团队空间共享给服务账号；调用真实 `fedSearch`，断言无 entryId、无该原件摘要，原件普通允许共享的命中仍返回。同时断言 `fedSource(entryId)` 为 404，原件的 keptHere 限制仍生效；用共享空间内的普通原件作正例，防止靠整批返回空通过。
+- **依赖**：P12；与 P10/P11 的目标可读引用用例合验。外部来源可见性仍按原规则，查询之前过滤。超过 800 行时按查询/worker 与入口消费/回归拆成两个串行提交，search.ts 只归查询提交，入口提交依赖它，不争热点。
 
 #### P14b 材料引用与跨设备映射（约 650–800 行）
 
@@ -625,7 +638,8 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | `context/metrics/definitions.ts/proposals/*`、sources/work.ts | P11 | P7 仅动 metrics/http，不碰此组 |
 | `context/sources/shared/*/http/shared-entries.ts/tools/resolve.ts`；`kernel/identity/visibility.ts` | P12 | visibility 等第 3 期收尾，新增条目只读函数与可信回调，共用原件判定；P14a 只调用。`store.ts` 的 captureUserId/来源归属不动，复用原件 getter |
 | skill-promote.ts；`core/config.ts/users.ts`、设置 HTTP | P13a；P13b | 配置入口等设置与个人空间权限收尾，两单不争文件 |
-| search/text-index/sqlite-text-index、postgres/text-read 与三个索引提供方；vectors/embeddings/vectors、read-process/read-worker；app/tools/search.ts | P14a | 同一交办拥有所有查询路径；保持第 3 期传入用户，消费 P12 的 sourceVisibleViaEntry 与 hitFilter/visibleHits 条目回调，不改其权限实现 |
+| search/text-index/sqlite-text-index、postgres/text-read 与三个索引提供方；vectors/embeddings/vectors、read-process/read-worker；`src/app/tools/search.ts`、`src/app/http/search.ts`、`src/loops/chat/commands/knowledge.ts` | P14a | search 内重算映射，入口只消费；保持第 3 期传入用户，消费 P12 的 sourceVisibleViaEntry 与 hitFilter/visibleHits 条目回调，不改其权限实现 |
+| `src/kernel/peers/federation.ts`、`src/app/cli/sources.ts` | P14a 明确不改；只拥有新增入口回归测试 | 联邦的 shared 参数使 search 排除条目；CLI 缺省 userId 保留原件。联邦新增测试在 `test/context/search/shared-entry-federation.test.ts`，不与 P14b 的 pull 文件重叠 |
 | sources/links 的 cite-anchors/duplicates/reach；wiki/checks.ts/tools/pages.ts；items/work/evidence.ts/members/shared-lines.ts；peers/pull-data.ts | P14b | P9/P10 完成后再改其 quality/storage/store/verify；P3b 先完成提议 pull，P14b 后接条目；复用第 3 期身份 |
 | improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
 | 场景 B 新 `test/e2e/proposals-team.test.ts`、专用演示 fixtures；`scripts/doc-screens.ts` 的场景数据/启动回执 | P16 | 最后落地，仅测试和演示支持，不补业务实现；不改 Vitest include |
