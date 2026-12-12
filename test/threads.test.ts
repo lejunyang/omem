@@ -6,7 +6,7 @@ import { deliverToThread, receive, registerThreadSender } from "../src/kernel/ag
 import { getRun, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { releaseAll, releaseThreadSession } from "../src/kernel/agent/session/sessions.ts";
 import { saveAgentSpec, saveSkill, skillIndex } from "../src/kernel/agent/prompt/specs.ts";
-import { getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
+import { createThread, getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { createUser } from "../src/core/users.ts";
 import { openLarkTopic, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
@@ -205,6 +205,17 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(threadMessages(app, st.thread.id).some((m) => m.meta.command)).toBe(true);
   }, 60000);
 
+  it("starts unbound conversations in the sender's space and keeps an existing group in its original space", () => {
+    const userId = createUser(app, { id: "unbound", name: "项目成员" }).id;
+    for (const channel of ["lark", "lark:helper", "lark-watch", "telegram"]) {
+      const addr = { userId, channel, chatId: "oc_unbound", isGroup: true };
+      const first = resolveThread(app, addr);
+      expect(first.thread).toMatchObject({ userId, spaceId: "personal-unbound" });
+      expect(resolveThread(app, { ...addr, userId: "owner" }).thread).toMatchObject({ id: first.thread.id, userId, spaceId: "personal-unbound" });
+    }
+    expect(() => createThread(app, { channel: "web", userId: " ", spaceId: "personal" })).toThrow("发起人");
+  });
+
   it("starts /new tasks immediately with no previous context, including web and member ownership", async () => {
     const user = createUser(app, { id: "command-member", name: "小王" });
     const old = await receive(app, { channel: "web", userId: user.id, text: "/status" });
@@ -282,13 +293,13 @@ describe("threads: continuity, merging, lanes, commands", async () => {
       expect(await answer(follow.runId)).toMatchObject({ session: first.session, turn: 2 });
       // Persisted routing still wins after the live Agent session has been released.
       releaseThreadSession(topic.thread.id);
-      expect(resolveThread(app, { channel: "lark", chatId, topicId: "omt_command" }).thread.id).toBe(topic.thread.id);
-      expect(resolveThread(app, { channel: "lark", chatId }).thread.id).toBe(old.thread.id);
+      expect(resolveThread(app, { userId: "owner", channel: "lark", chatId, topicId: "omt_command" }).thread.id).toBe(topic.thread.id);
+      expect(resolveThread(app, { userId: "owner", channel: "lark", chatId }).thread.id).toBe(old.thread.id);
       const reset = await receive(app, { channel: "lark", chatId, topicId: "omt_command", text: "/new /status 是什么意思？" });
       expect(reset.thread.settings.isolatedTopic).toBe(true);
       expect(reset.thread.parentId).toBeNull();
       expect(await answer(reset.runId)).toMatchObject({ msgs: ["/status 是什么意思？"], cold: true });
-      expect(resolveThread(app, { channel: "lark", chatId, topicId: "omt_command" }).thread.id).toBe(reset.thread.id);
+      expect(resolveThread(app, { userId: "owner", channel: "lark", chatId, topicId: "omt_command" }).thread.id).toBe(reset.thread.id);
       const rejected = await receive(app, { channel: "lark", chatId, isGroup, topicId: "omt_command", text: "/topic 换一个任务", openTopic: () => openLarkTopic("om_inside_topic") });
       expect(rejected.reply).toContain("已经在话题中");
       expect(rejected.runId).toBeNull();

@@ -31,8 +31,8 @@ it("registers assistant settings and a separate upkeep role and policy category"
 });
 it.each(["web", "lark"])("handles conversation overrides through %s commands without an agent", async channel => {
   const app = testApp(); apps.push(app);
-  const thread = createThread(app, { spaceId: "personal", channel });
-  const other = createThread(app, { spaceId: "personal", channel });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel });
+  const other = createThread(app, { userId: "owner", spaceId: "personal", channel });
   const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel, userId: "owner" });
   expect(await command("/pair")).toContain("关（跟随总设置）");
   expect(await command("/pair 帮查")).toContain("帮查 · 先发后补");

@@ -12,7 +12,7 @@ import { testApp } from "../../helpers.ts";
 it("本人在会话里说用自己的登录：替同事回答的那一轮之后不再逐条问，等着的卡片一并批准；别人说的不算", async () => {
   const app = testApp();
   createUser(app, { id: "member", name: "小林" });
-  const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_group" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_group" });
   const asked = addMessage(app, thread.id, "user", "帮忙查一下项目 A 的配置", null, { asker: "小王", askerId: "ou_x", larkSenderId: "ou_x" });
   const working = createRun(app, { userId: "owner", kind: "ask", title: "同事提问", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked] },
     trigger: { via: "chat", by: { key: "lark:ou_x", name: "小王" } } });
@@ -67,7 +67,7 @@ it("成员的一轮进行中本人插话：先到前台（不干等那一轮结�
   const app = testApp();
   try {
     createUser(app, { id: "member", name: "小林" });
-    const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_group2" });
+    const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_group2" });
     const asked = addMessage(app, thread.id, "user", "查一下这几个号", null, { userId: "member" });
     // The member waits on this turn (inbox.ts marks such a turn `answer`).
     const working = createRun(app, { kind: "ask", title: "成员提问", userId: "member", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked], userId: "member", answer: true } });

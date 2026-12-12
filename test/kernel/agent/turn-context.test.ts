@@ -31,7 +31,7 @@ describe("当轮事项", async () => {
   const ask = (body: Record<string, unknown>) => fetch(app.baseUrl + "/api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "进展如何？", ...body }) });
 
   it("只把打分结果当线索，已关联事项按最近活动选", () => {
-    const thread = createThread(app, { channel: "web", spaceId: "personal" });
+    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
     const r = createRun(app, { userId: "owner", kind: "ask", title: "讨论", input: { conversationId: thread.id }, notBefore: new Date(Date.now() + 60_000).toISOString() });
     const first = upsertItem(app, undefined, { title: "核对退款运费 PAY-1234" });
     const second = upsertItem(app, undefined, { title: "核对退款规则" });
@@ -65,8 +65,8 @@ describe("当轮事项", async () => {
   });
 
   it("从旧工作会话所对应的交办材料识别事项", () => {
-    const root = createThread(app, { channel: "web", spaceId: "personal" });
-    const child = createThread(app, { channel: "web", spaceId: "personal", parentId: root.id });
+    const root = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+    const child = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", parentId: root.id });
     const parked = (conversationId: string) => createRun(app, { kind: "ask", title: "交办", userId: "owner", input: { conversationId }, notBefore: new Date(Date.now() + 60_000).toISOString() });
     const assignment = parked(root.id);
     run(app.db, "update runs set output=? where id=?", JSON.stringify({ agentWork: { workConversationId: child.id } }), assignment.id);

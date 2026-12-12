@@ -84,7 +84,7 @@ beforeEach(() => {
     return { data: { document: { document_id: "NewDoc", content: "", revision_id: 2 }, values: [["示例"]] } };
   });
 
-  const conversation = createThread(app, { spaceId: "personal", channel: "lark", key: group, title: "项目 A", settings: { group: true } });
+  const conversation = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: group, title: "项目 A", settings: { group: true } });
   const rule = saveRule(app, {
     name: "填周报", description: "用成员自己的身份查数据并整理周报",
     trigger: { event: "schedule", cron: "0 17 * * 5" }, judge: "code",
@@ -180,7 +180,7 @@ it("消息仍走机器人，拉人要先换回，成员没登录会被提醒且�
 it("机器人发消息时要补读引用位置，只用当前成员的连接读取", async () => {
   connect();
   await actAs(member);
-  const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_bbcc", title: "项目 B" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_bbcc", title: "项目 B" });
   const source = addMessage(app, thread.id, "user", "核对周报数据", null, { externalId: "om_reference" });
   const out = await callTool(ctx, "lark_send", { chat_id: group, text: `已核对[原始消息](msg:${source})。` });
   expect(out.isError).toBe(false);

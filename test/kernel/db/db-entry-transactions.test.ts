@@ -22,7 +22,7 @@ afterEach(() => {
 
 it("code-chain 写交回消息失败时回滚链状态，提前返回仍结束事务", () => {
   const app = fixture();
-  const thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const ask = createRun(app, { userId: "owner", kind: "ask", title: "交办", input: { conversationId: thread.id }, lane: thread.id });
   const code = createRun(app, { userId: runUser(app, ask.id), kind: "code", title: "修改", input: { task: "修改" }, parentId: ask.id });
   run(app.db, "update runs set status='running' where id=?", code.id);

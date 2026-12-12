@@ -139,7 +139,7 @@ describe("事项跟进读整理结果", () => {
   it("整理没读的材料按原始行给出，和整理结果分两节；只有原始行时照旧预筛", async () => {
     const t = await setup();
     // omem's own conversation is never digested: its turns come as lines.
-    const c = createThread(t.app, { spaceId: "personal", channel: "web" });
+    const c = createThread(t.app, { userId: "owner", spaceId: "personal", channel: "web" });
     addMessage(t.app, c.id, "user", "开始");
     await addMaterials(t.app, t.item.id, [{ kind: "conversation", ref: c.id }], "owner");
     await followContexts(t.app);

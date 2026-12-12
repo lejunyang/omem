@@ -18,7 +18,7 @@ import { testApp, readyHome } from "../../../helpers.ts";
 
 it("keeps the disabled gate synchronous with zero queries, runs or timers", () => {
   const app = testApp();
-  const thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const prepare = vi.spyOn(app.db, "prepare");
   vi.useFakeTimers();
   const at = Date.now(), timers = vi.getTimerCount();
@@ -35,7 +35,7 @@ it("keeps the disabled gate synchronous with zero queries, runs or timers", () =
 });
 it("gates by answer kind, origin, channel, length and member, allowing a conversation override", () => {
   const app = testApp();
-  const t = createThread(app, { spaceId: "personal", channel: "web" });
+  const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const msgs = [{ role: "user", text: "项目 A 退款要多久？", meta: {} }] as ThreadMessage[];
   t.settings.pairing = { scout: { enabled: true } };
   const choose = (kind = "ask", input = {}, messages = msgs, userId = "owner") => pairSettings(app, t, kind, input, messages, userId);

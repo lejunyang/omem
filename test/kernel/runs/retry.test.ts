@@ -51,8 +51,8 @@ describe("retrying a run", () => {
 
   it("lets a retried chat question post its own answer, since no channel adapter awaits it", async () => {
     const app = testApp();
-    const lark = resolveThread(app, { channel: "lark", chatId: "oc_retry" }).thread.id;
-    const web = resolveThread(app, { channel: "web", chatId: "retry-web" }).thread.id;
+    const lark = resolveThread(app, { userId: "owner", channel: "lark", chatId: "oc_retry" }).thread.id;
+    const web = resolveThread(app, { userId: "owner", channel: "web", chatId: "retry-web" }).thread.id;
     const ask = (conversationId: string) => {
       const r = createRun(app, { userId: "owner", kind: "ask", title: "问", input: { conversationId, messageIds: [] }, notBefore: "2999-01-01T00:00:00Z" });
       fail(app, r.id, "sandbox");

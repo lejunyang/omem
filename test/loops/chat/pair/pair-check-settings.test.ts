@@ -52,7 +52,7 @@ it.each([[false, false], [true, false], [true, true], [false, true]])(
   });
 it("check commands retain the prior delivery and presets affect both switches", async () => {
   const app = testApp(); apps.push(app);
-  const thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel: "web", userId: "owner" });
   await command("/pair 检查 先拦");
   expect(getThread(app, thread.id).settings.pairing).toEqual({ check: { enabled: true, deliver: "hold" } });

@@ -138,7 +138,7 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
     return { agent: profile.id, text: "已完成", stopReason: "end_turn" };
   });
   try {
-    const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "cloud" } });
+    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "cloud" } });
     addMessage(app, thread.id, "user", "查看材料");
     const r = createRun(app, { userId: "owner", kind: "ask", title: "查看材料", input: { conversationId: thread.id } });
     run(app.db, "update runs set status='running' where id=?", r.id);

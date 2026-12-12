@@ -48,7 +48,7 @@ const fresh = () => {
 
 /** A conversation; `ask` adds a question and the run that answered it `hours` ago, with a first label already on it. */
 function conversation(app: App, title = "虚构会话") {
-  const conversationId = createThread(app, { spaceId: "personal", channel: "web", title }).id;
+  const conversationId = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", title }).id;
   const ask = (hours: number, question: string, answer: string, o: { label?: string; by?: string; confidence?: number | null; userId?: string } = {}) => {
     const q = addMessage(app, conversationId, "user", question, null, o.userId ? { userId: o.userId } : {});
     const r = createRun(app, { userId: "owner", kind: "ask", title: question, input: { conversationId } });

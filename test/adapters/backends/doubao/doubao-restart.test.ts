@@ -87,7 +87,7 @@ it.each(["conversation", "conversation/recheck", "conversation/revise"])("recove
   first.config.lark.appId = "example-app";
   saveLarkSecret(home, { appId: "example-app", appSecret: "example-secret" });
   saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
-  const thread = createThread(first, { channel: "web", spaceId: "personal", settings: { profile: primary.id } });
+  const thread = createThread(first, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: primary.id } });
   addMessage(first, thread.id, "user", "核对材料");
   const r = createRun(first, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });
   const context = (app: typeof first) => ({ app, run: getRun(app, r.id), signal: new AbortController().signal,

@@ -25,7 +25,7 @@ const server = await startServer(app, { port: 0, quiet: true });
 afterAll(() => server.close());
 
 it("assesses someone else's design through ACP/MCP, notifies, reports back, and reassesses with every concern accounted for", async () => {
-  const t = createThread(app, { spaceId: "shop", channel: "web" });
+  const t = createThread(app, { userId: "owner", spaceId: "shop", channel: "web" });
   const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "跟进方案", input: { conversationId: t.id, messageIds: [] } });
   run(app.db, "update runs set status = 'done' where id = ?", ask.id);
   const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent", userId: OWNER };

@@ -2344,7 +2344,7 @@ let evolutionCompare = "";
   // 接着改: the owner opened a conversation from that entry; what was changed there is an entry of its own that names it.
   {
     const { reviseTopic } = await import("../src/loops/improve/evolution.ts");
-    const talk = createThread(app, { spaceId: "personal", channel: "web", title: "接着改周报的写法" });
+    const talk = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", title: "接着改周报的写法" });
     addMessage(app, talk.id, "user", "接着改技能「weekly-report」（3 天前对话里的助手改的那次）：\n\n结论控制在三句以内，最后加一段下周计划。", null, { evolution: { id: `change:${first}`, ...reviseTopic(app, `change:${first}`) } });
     const follow = actor("ask", "和助手的对话", { conversationId: talk.id });
     const prior = beforeBehavior(follow, skill);

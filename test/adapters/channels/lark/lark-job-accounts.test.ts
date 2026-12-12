@@ -197,7 +197,7 @@ it("同一群先后采进成员个人空间和团队，附件只写回最初的�
   expect(captureSpace(app, chat, member)).toBe(personal);
   expect(all(app.db, "select space_id from sources where kind='chat'")).toEqual([{ space_id: personal }]);
   const capture = () => persistChatMessages(app, {
-    chatId: chat, spaceId: captureSpace(app, chat), name: "示例商城",
+    chatId: chat, spaceId: captureSpace(app, chat, "owner"), name: "示例商城",
     messages: [{ message_id: "om_note", chat_id: chat, msg_type: "file", content: '<file key="file_note" name="refund.md"/>', create_time: "1700000000000" }],
   });
   const team = capture().id!;
@@ -219,7 +219,7 @@ it("同一群先后采进成员个人空间和团队，附件只写回最初的�
 it("没有绑定的群只有成员的个人副本时，本人采集另存一份", () => {
   const { app, job } = attachment(personal);
   setChatSettings(app, "lark", chat, { spaceId: undefined });
-  expect(captureSpace(app, chat)).toBe("personal");
+  expect(captureSpace(app, chat, "owner")).toBe("personal");
   expect(ownerCaptureSpaces(app, [chat]).get(chat)).toBe("personal");
   expect(captureSpace(app, chat, member)).toBe(personal);
   expect(persistChatMessages(app, {

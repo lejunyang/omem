@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
+import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { HttpError, json } from "../../../../core/util.ts";
 import { upsertSource } from "../../../../context/sources/store.ts";
@@ -107,7 +107,7 @@ export function writeSource(app: App, row: Row, minutes?: string) {
     lines.length || !minutes ? `## 会中记录\n\n${lines.length ? lines.map(lineText).join("\n") : "（还没有记录）"}` : "",
     minutes ? `## 妙记\n\n${minutes}` : "",
   ].filter(Boolean).join("\n\n");
-  const r = upsertSource(app, { archive: true, spaceId: row.space_id ?? captureSpace(app), kind: "meeting", uri: `lark:meeting:${row.meeting_id}`, title: `会议：${row.topic || "无标题"}（${day}）`, text, meta: { via: "lark-meeting", meetingId: row.meeting_id, meetingNo: row.meeting_no, rule: plan.ruleId } });
+  const r = upsertSource(app, { archive: true, spaceId: row.space_id ?? hostCaptureSpace(app), kind: "meeting", uri: `lark:meeting:${row.meeting_id}`, title: `会议：${row.topic || "无标题"}（${day}）`, text, meta: { via: "lark-meeting", meetingId: row.meeting_id, meetingNo: row.meeting_no, rule: plan.ruleId } });
   if (r.id !== row.source_id) update(app, row.meeting_id, { source_id: r.id });
   return { ...r, substantial: !!minutes && substantialMinutes(lines, minutes) };
 }

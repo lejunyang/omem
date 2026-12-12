@@ -35,7 +35,7 @@ beforeEach(() => {
   probe("claude", ["claude-opus-5-5"]);
   probe("antigravity", ["gemini-4-neon"]);
   probe("traex", ["deepseek-v4.1-flash"]);
-  createThread(app, { id: conversationId, spaceId: "personal", channel: "web" });
+  createThread(app, { userId: "owner", id: conversationId, spaceId: "personal", channel: "web" });
 });
 afterEach(() => app.db.close());
 

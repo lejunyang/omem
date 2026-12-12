@@ -165,7 +165,7 @@ describe("the bot reads earlier messages itself", () => {
     createUser(app, { id: "xiaolin", name: "小林" });
     const chat = "oc_" + "d".repeat(32);
     upsertSource(app, { spaceId: "personal", uri: `lark:${chat}`, title: "示例群", kind: "chat", text: "" });
-    const thread = createThread(app, { spaceId: "personal", channel: "lark", key: chat, title: "示例群" });
+    const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: chat, title: "示例群" });
     const { client } = fakeBot({ messages: [message("om_1", "用户反馈挂不上组件，截图见上")] });
     setLarkBotClient("main", client as never);
     const r = createRun(app, { userId: "xiaolin", kind: "ask", spaceId: "personal-xiaolin", title: "成员", input: { conversationId: thread.id } });

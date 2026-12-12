@@ -321,7 +321,7 @@ describe("doubao cli", () => {
     app.config.agents.fallback = [{ profile: cli.id }];
     const busy = vi.spyOn(acp, "openAcp").mockRejectedValue(agentRunError("排队超时", "queue", true));
     try {
-      const thread = createThread(app, { channel: "lark", spaceId: "personal", settings: { profile: app.config.agents.default } });
+      const thread = createThread(app, { userId: "owner", channel: "lark", spaceId: "personal", settings: { profile: app.config.agents.default } });
       addMessage(app, thread.id, "user", "查看材料", null, { asker: "访客" });
       const run = createRun(app, { userId: "owner", kind: "ask", title: "群内代答", input: { conversationId: thread.id } });
       const result = await threadTurn({ app, run, signal: new AbortController().signal, output() {},

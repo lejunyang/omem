@@ -18,7 +18,7 @@ import { recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lar
 
 it("checks disabled have no queries, promises, timers or runs", () => {
   const app = testApp();
-  const t = createThread(app, { spaceId: "personal", channel: "web" });
+  const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const msgs = [{ role: "user", text: "项目 A 的退款多久？", meta: {} }] as ThreadMessage[];
   const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers();
   const count = vi.getTimerCount();
@@ -31,7 +31,7 @@ it("checks disabled have no queries, promises, timers or runs", () => {
   vi.useRealTimers(); prepare.mockRestore(); app.db.close();
 });
 it("check gate filters kind, sender, channel and member independently", () => {
-  const app = testApp(), t = createThread(app, { spaceId: "personal", channel: "web" });
+  const app = testApp(), t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   t.settings.pairing = { check: { enabled: true } };
   const msgs = [{ role: "user", text: "项目 A 的退款多久？", meta: {} }] as ThreadMessage[];
   const choose = (kind = "ask", input = {}, messages = msgs, user = "owner") => checkSettings(app, t, kind, input, messages, user);

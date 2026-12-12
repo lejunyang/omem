@@ -58,7 +58,7 @@ it("empty windows use null proportions and insights remain owner-only", async ()
   expect((await server.inject({ url: "/api/insights/pairing", headers: { authorization: `Bearer ${createApiToken(app, member.id)}` } })).statusCode).toBe(403);
 });
 it("front desk includes only the latest verdict, and does not query looks on an unpaired round", () => {
-  const thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const msg = addMessage(app, thread.id, "user", "核对项目 A 的退款", null, { userId: "owner" });
   const work = createRun(app, { userId: "owner", kind: "ask", title: "核对退款", lane: thread.id, input: { messageIds: [msg] } });
   const prepare = vi.spyOn(app.db, "prepare");
