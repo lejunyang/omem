@@ -3,6 +3,7 @@ import { capabilityAccess } from "../auth/capabilities.ts";
 import { all } from "../core/db.ts";
 import { accessibleSpaces, OWNER } from "../core/users.ts";
 import { toAsk } from "../agents/asks.ts";
+import { addressedTo } from "../kernel/asks/recipients.ts";
 import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes.ts";
 import type { Item } from "./store.ts";
@@ -26,6 +27,7 @@ function titleOf(text: string) {
 }
 
 const askCategories: Record<string, [PendingAction["group"], string]> = {
+  "skill-share": ["propose", "技能提议"],
   "item-deadline-check": ["work", "临期预查"],
   "today": ["propose", "今天"], "line-propose": ["propose", "工作线"], "line-next": ["propose", "下一步"], "line-end": ["propose", "工作线"],
   "item-step": ["work", "下一步"], "wiki-questions": ["ask", "提问"], "item-follow": ["propose", "变化"], "flow-stage": ["work", "流程"], "flow-reconcile-step": ["work", "流程"], "flow-save": ["propose", "流程"],
@@ -74,7 +76,7 @@ export function pendingProfileProposals(app: App, userId: string, limit = 100): 
   // Put off or said no to in another place (items/choices.ts): left out until that runs out or the change reads differently.
   return rows<PendingProfileProposal & { body: string }>(`select p.id,p.target,p.kind,p.title,coalesce(p.reason,'') reason,p.created_at at,p.expiry_notice_at noticedAt,p.body
     from profile_proposals p left join runs r on r.id=p.run_id
-    where p.status='pending' and coalesce(r.user_id,'owner')=? and ${visible("r.space_id")}
+    where p.status='pending' and p.kind!='share' and coalesce(r.user_id,'owner')=? and ${visible("r.space_id")}
     order by p.expiry_notice_at is null, p.created_at desc limit ?`, userId, limit)
     .filter((p) => mayPropose(app, userId, "profile", `${p.target}:${p.kind}:${fingerprint(p.title)}`, contentVersion(p.body)).ok).map(({ body: _b, ...p }) => p);
 }
@@ -96,7 +98,8 @@ export async function pendingView(app: App, userId: string) {
     `select a.*, i.id itemId, coalesce(json_extract(a.context,'$.deadline'),json_extract(a.context,'$.expiresAt')) deadline
      from asks a left join runs r on r.id=coalesce(a.run_id,json_extract(a.context,'$.runId')) left join conversations t on t.id=a.conversation_id
      left join items i on i.id=coalesce(json_extract(a.context,'$.itemId'),json_extract(a.context,'$.lineId'),json_extract(r.input,'$.itemId'),json_extract(r.input,'$.lineState'))
-     where a.status='pending' and a.user_id=? and (i.id is null or ${itemOwner} or json_extract(a.context,'$.person')=a.user_id)
+     where a.status='pending' and (a.user_id=? or a.id in (select ask_id from ask_other_recipients where user_id=?))
+       and (i.id is null or ${itemOwner} or json_extract(a.context,'$.person')=?)
        and json_extract(a.context,'$.codeQuestionWorkId') is null
        and coalesce(json_extract(a.context,'$.handler'),'')!='behavior-change'
        and not (a.kind='suggestion' and json_extract(a.context,'$.handler') is null)
@@ -111,7 +114,7 @@ export async function pendingView(app: App, userId: string) {
          ) linked join items related on related.id=linked.id
          where related.user_id!=a.user_id or related.space_id not in (select value from scope)
        ))` : ""}
-     order by a.created_at desc, a.id limit 100`, userId, userId);
+     order by a.created_at desc, a.id limit 100`, userId, userId, userId, userId).filter(row => addressedTo(app, row, userId));
   const actions: PendingAction[] = [];
   // An item opens on its work page for whoever may open the work pages (their own lines there), else on 事项.
   const workPage = userId === OWNER || !!capabilityAccess(app, userId).range("work.view")?.length;
