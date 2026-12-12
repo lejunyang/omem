@@ -1,12 +1,12 @@
-/// <reference path="../web/src/env.d.ts" />
+/// <reference path="../../../../web/src/env.d.ts" />
 import { expect, it, vi } from "vitest";
-import { configSchema } from "../src/core/config.ts";
-import { settingsPatch } from "../src/auth/settings-sections.ts";
-import { PAIR_LABELS, pairingLine, type PairDisplay } from "../src/loops/chat/pair/pair-labels.ts";
+import { configSchema } from "../../../../src/core/config.ts";
+import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
+import { PAIR_LABELS, pairingLine, type PairDisplay } from "../../../../src/loops/chat/pair/pair-labels.ts";
 
-vi.mock("../web/src/api.ts", () => ({ get: vi.fn(() => Promise.reject(new Error("offline"))) }));
+vi.mock("../../../../web/src/api.ts", () => ({ get: vi.fn(() => Promise.reject(new Error("offline"))) }));
 // The web client uses bundler resolution; the root test project uses NodeNext.
-const web = await import("../web/src/lib/" + "pairing.ts");
+const web = await import("../../../../web/src/modules/chat/lib/" + "pairing.ts");
 
 const merged = { agreed: 3, oneSided: 1, conflicts: 1, resolved: 1, unresolved: 1 };
 const samples: PairDisplay[] = [
