@@ -11,9 +11,10 @@ import vue from "@vitejs/plugin-vue";
 import { build } from "vite";
 import { repoRoot as root, sdkAlias } from "../web/vite-plugin-pages.ts";
 
-// A module's role URLs resolve relative to its compiled manifest.
+// Module assets resolve relative to the manifest in src/ and in dist/src/.
 for (const file of readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })) {
-  if (!/[\\/]roles[\\/][^\\/]+\.md$/.test(file)) continue;
+  const path = file.replaceAll("\\", "/");
+  if (!/\/roles\/[^/]+\.md$/.test(path) && !/\/plugin\/(?:plugin\.yaml|agents\/[^/]+\.md|skills\/.+\.md)$/.test(path)) continue;
   const dest = join(root, "dist", "src", file);
   mkdirSync(dirname(dest), { recursive: true });
   copyFileSync(join(root, "src", file), dest);

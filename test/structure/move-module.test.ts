@@ -37,11 +37,33 @@ function fixture() {
 
 describe("按模块搬迁", () => {
   it("在途分支合入后，已搬的源码和测试不能回到旧位置", () => {
-    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src", "chrome/src", "roles", "docs/v2"], { encoding: "utf8" });
+    const paths = execFileSync("git", ["ls-files", "-z", "src", "test", "web/src", "chrome/src", "roles", "plugins", "docs/v2"], { encoding: "utf8" });
     const tracked = new Set(paths.split("\0"));
     const moves = expandMoves(tracked, Object.values(batches).flat());
     const pending = [...moves.keys()].filter(file => tracked.has(file));
     expect(pending, "运行 node scripts/restructure/move-module.ts --all --dry 查看待搬迁文件").toEqual([]);
+  });
+
+  it("模块带走插件清单、档案和技能，已搬过的插件也能给新调用方改路径", () => {
+    const { root, git, put, get } = fixture();
+    try {
+      const plugin = "plugins/demo/", dest = "src/loops/demo/plugin/";
+      const files = ["plugin.yaml", "agents/check.md", "skills/demo-check/SKILL.md"];
+      for (const file of files) put(plugin + file, file);
+      const source = 'new URL(`../plugins/demo/skills/${name}/SKILL.md`, import.meta.url);';
+      put("src/other.ts", source);
+      git("add", ".");
+      const changes: [string, string][] = [[plugin, dest], ["src/demo/", "src/loops/demo/"]];
+      moveModule(root, changes, false);
+      for (const file of files) expect(get(dest + file)).toBe(file);
+      const next = source.replace("../plugins/demo/", "./loops/demo/plugin/");
+      expect(get("src/other.ts")).toBe(next);
+      put("src/other.ts", source);
+      moveModule(root, changes, false);
+      expect(get("src/other.ts")).toBe(next);
+      expect(moveModule(root, changes, true)).toEqual({ moves: [], edits: [] });
+      expect(() => expandMoves(new Set(), [[plugin, "src/loops/other/plugin/"]])).toThrow(/无效路径/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("随驱动更新兼容脚本路径和原生 ESM 测试，重跑时也能识别搬过的测试", () => {

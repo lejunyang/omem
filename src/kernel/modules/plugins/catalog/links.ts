@@ -54,11 +54,11 @@ export function localPluginDir(input: string) {
  */
 export async function linkPlugin(app: App, input: string) {
   const dir = localPluginDir(input);
-  const { builtinPluginsDir, dataPluginsDir, manifestSchema } = await import("../registry.ts");
+  const { isBuiltinPlugin, dataPluginsDir, manifestSchema } = await import("../registry.ts");
   const parsed = manifestSchema.safeParse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
   if (!parsed.success) throw new HttpError(400, `plugin.yaml 不对：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   const id = parsed.data.id;
-  if (existsSync(join(builtinPluginsDir(), id))) throw new HttpError(409, `插件 id ${id} 和内置插件重名`);
+  if (isBuiltinPlugin(id)) throw new HttpError(409, `插件 id ${id} 和内置插件重名`);
   if (existsSync(join(dataPluginsDir(app), id))) throw new HttpError(409, `数据目录里已经有插件 ${id}（${join(dataPluginsDir(app), id)}）：换个 id，或先删掉它`);
   const all = readLinks(app);
   const before = all[id];

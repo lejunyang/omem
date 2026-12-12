@@ -111,6 +111,7 @@ export const batches: Record<string, [string, string][]> = {
     ...tests("context/profiles", "profiles"),
   ],
   uidesign: [
+    ["plugins/uidesign/", "src/loops/uidesign/plugin/"],
     ["src/uidesign/", "src/loops/uidesign/"],
     ["src/uidesign/http.ts", "src/loops/uidesign/http/spec.ts"],
     ...["briefs", "checks", "comments", "compare", "fix", "protos", "stats", "walk"].map(

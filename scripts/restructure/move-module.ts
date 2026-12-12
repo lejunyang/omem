@@ -24,7 +24,9 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
   for (const [from, to] of rules) {
     const role = /^roles\/[a-z0-9_-]+\.md$/.test(from) && /^src\/.+\/roles\/[a-z0-9_-]+\.md$/.test(to);
     const doc = [from, to].every(path => /^docs\/v2\/.+\.md$/.test(path));
-    if ([from, to].some(path => (!role && !doc && !/^(src|test|web\/src|chrome\/src)\//.test(path)) || posix.normalize(path) !== path || path.includes("\\"))
+    const id = /^plugins\/([a-z][a-z0-9-]*)\/$/.exec(from)?.[1];
+    const plugin = id && to === `src/loops/${id}/plugin/`;
+    if ([from, to].some(path => (!role && !doc && !plugin && !/^(src|test|web\/src|chrome\/src)\//.test(path)) || posix.normalize(path) !== path || path.includes("\\"))
         || from.endsWith("/") !== to.endsWith("/") || to.startsWith(from)) throw new Error(`无效路径 ${from} → ${to}`);
     if (!from.endsWith("/")) {
       if (files.has(from) || files.has(to)) add(from, to);

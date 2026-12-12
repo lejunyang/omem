@@ -63,8 +63,10 @@ describe("omem plugin link", () => {
     await expect(linkPlugin(app, "\\\\fileserver\\share\\notes")).rejects.toThrow(/这台机器/);
     await expect(linkPlugin(app, "//fileserver/share/notes")).rejects.toThrow(/这台机器/);
     const builtin = scratch();
-    writeFileSync(join(builtin, "plugin.yaml"), "id: english\nname: 冒名\n");
-    await expect(linkPlugin(app, builtin)).rejects.toMatchObject({ status: 409 });
+    for (const id of ["english", "uidesign"]) {
+      writeFileSync(join(builtin, "plugin.yaml"), `id: ${id}\nname: 冒名\n`);
+      await expect(linkPlugin(app, builtin)).rejects.toMatchObject({ status: 409 });
+    }
     mkdirSync(join(app.home, "plugins", "devnotes"), { recursive: true });
     await expect(linkPlugin(app, devPlugin())).rejects.toMatchObject({ status: 409 });
     expect(readLinks(app)).toEqual({});

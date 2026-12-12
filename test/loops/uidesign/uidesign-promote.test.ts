@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -113,7 +113,11 @@ describe("原型转正", () => {
     await expect(promoteProto(app, { userId: "lin", id: "udptest1" })).rejects.toThrow(/code\.delegate/);
 
     // The owner promotes it: the host writes the task from the delivery package and the repository's conventions.
-    const res = await callTool(owner, "uidesign_proto_promote", { proto: "udptest1", note: "撤回接口已经有了，权限接口还没定" });
+    // Without a library copy the task still includes the checklist shipped with the module.
+    const checklist = join(app.libraryDir, "_skills", "uidesign-promote", "SKILL.md");
+    renameSync(checklist, checklist + ".bak");
+    const res = await callTool(owner, "uidesign_proto_promote", { proto: "udptest1", note: "撤回接口已经有了，权限接口还没定" })
+      .finally(() => renameSync(checklist + ".bak", checklist));
     expect(res.isError, res.text).toBe(false);
     p = getProto(app, "udptest1");
     const runId = p.promote!.runId;

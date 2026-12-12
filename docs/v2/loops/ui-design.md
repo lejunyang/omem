@@ -238,7 +238,7 @@ uidesign:
 
 | 部分 | 做成了什么 |
 | --- | --- |
-| 档案和技能 | 内置插件 `plugins/uidesign/`：档案 `uidesign-assistant`（`agents/assistant.md`），技能 `uidesign-intake`（追问清单、怎么判断规范是否覆盖、三种简报的写法、不该自己答的）。没有服务端代码 |
+| 档案和技能 | 内置插件 `src/loops/uidesign/plugin/`：档案 `uidesign-assistant`（`agents/assistant.md`），技能 `uidesign-intake`（追问清单、怎么判断规范是否覆盖、三种简报的写法、不该自己答的）。没有服务端代码 |
 | 工具 | `uidesign_brief`，分组 `uidesign`，放进 `ROLE_TOOLS`（只给点名它的档案，不随分组授出）。参数照上面的片段，另加 `answer`：`covered=yes` 时必填，是助手会在群里答的那段。`choice` 要 2–4 个选项，`no` 和 `choice` 要 `decide`；选项的链接只收看的人打得开的 http(s) 地址 |
 | 表 | `uidesign_briefs`：空间、发起的运行、会话、群、提问的人、事项、设计同学（`designer`）、运行的主人（`requester`）、`covered`、模式、要定的点、正文（背景、链路、状态、选项、答复）、状态、卡片（`ask_id`）、是否被推翻、设计同学的决定、提问时刻、从提问到简报的毫秒数。进拉取同步 |
 | 卡片 | 一张普通的提问（`asks`），带宿主处理器 `uidesign-brief`：私聊发给设计同学，网页也能答，只有他能答。设计同学不是运行的主人时按 `ask_user` 的 `to` 那样记 `askedBy`。`yes` 是带“不对，我来看”的知会，`choice` 是选项按钮加说明、原型链接和示意图，`no` 是背景、链路、状态加文字回复 |
@@ -328,7 +328,7 @@ uidesign:
 
 #### 已实现的部分（B2，2026-12-10）
 
-代码在 `src/loops/uidesign/protos/index.ts`（发起、每一轮、交版本、确认、交付包、放弃）、`repo-proto.ts`（约定的格式、目录核对、场景地址）、`proto-args.ts`、`protos-http.ts`；档案 `plugins/uidesign/agents/prototyper.md`（`uidesign-prototyper`），技能 `uidesign-prototype`。
+代码在 `src/loops/uidesign/protos/index.ts`（发起、每一轮、交版本、确认、交付包、放弃）、`repo-proto.ts`（约定的格式、目录核对、场景地址）、`proto-args.ts`、`protos-http.ts`；档案 `src/loops/uidesign/plugin/agents/prototyper.md`（`uidesign-prototyper`），技能 `uidesign-prototype`。
 
 | 项 | 实际做法 |
 | --- | --- |
@@ -425,7 +425,7 @@ uidesign:
 
 #### 已实现的部分（C3，2026-12-10）
 
-代码在 `src/loops/uidesign/protos/promote.ts`；检查表是插件技能 `uidesign-promote`（`plugins/uidesign/skills/`）。
+代码在 `src/loops/uidesign/protos/promote.ts`；检查表是插件技能 `uidesign-promote`（`src/loops/uidesign/plugin/skills/`）。
 
 **四档完成度**记在原型上（表 `uidesign_protos` 加 `stage`、`stages`、`promote`、`promote_run_id`，第 271 版迁移），每一档一条记录：哪一档、谁（人，或 `host`）、怎么来的（`person` / `host`）、时间、依据（版本和提交、交办的运行、检查命令和结果、说明）。有事项时每一档在事项时间线上记一条。
 
@@ -542,7 +542,7 @@ uidesign:
 | 开关 | 设置 `uidesign.lintOnFinish`（默认开，“助手”区域）。没有规范的空间先按设置判断，不跑 Git |
 | `fileKind` 含 `.ts` / `.js` | 只改了逻辑的 `.ts` 文件也会查（多半没有问题），这是方案定的判断；评审项的加入条件另外排除了它们 |
 | 原型出版本时 | 不在这一包，B2 自己调 |
-| 评审时 | 档案 `uidesign-checker`（`plugins/uidesign/agents/checker.md`）和技能 `uidesign-check`：读宿主存下的检查（`uidesign_findings`）、规范的软规则，必要时自己 `uidesign_lint`，分成要改、规范该更新、可以记成例外，用 `submit_review` 交 |
+| 评审时 | 档案 `uidesign-checker`（`src/loops/uidesign/plugin/agents/checker.md`）和技能 `uidesign-check`：读宿主存下的检查（`uidesign_findings`）、规范的软规则，必要时自己 `uidesign_lint`，分成要改、规范该更新、可以记成例外，用 `submit_review` 交 |
 
 **评审项怎么启用**：不用本人手配。Agent 档案的 frontmatter 可以写 `review`（`label`、`blocks`、`when`），本人没在 `review.checks` 里配这个档案时，它就是一个评审项（`src/loops/coding/review/review.ts` 的 `offeredChecks`）。`uidesign-checker` 写的条件是：
 
@@ -839,7 +839,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | --- | --- |
 | 表、接口、工具（分组 `uidesign`） | 宿主 `src/loops/uidesign/`；接口 `/api/uidesign/*` |
 | 检查器（源码检查、规则检查、对照检查、节点配对） | `src/loops/uidesign/check/`，纯函数，不碰数据库 |
-| 档案和技能 | 内置插件 `plugins/uidesign/`（只有清单、`agents/`、`skills/`） |
+| 档案和技能 | 内置插件 `src/loops/uidesign/plugin/`（只有清单、`agents/`、`skills/`） |
 | Figma 工具 | `plugins/figma/` |
 | 预览的路径转发、批注脚本、转发层 Mock | `src/kernel/preview/preview-http.ts`、`src/kernel/preview/previews.ts` |
 | 扩展 | `chrome/`：页面快照、提给原型或走查、调值面板 |

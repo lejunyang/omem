@@ -5979,7 +5979,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 网页入口 | `pnpm run build` 后用 `node scripts/doc-screens.ts --serve` 的示例商城。用 `scripts/screens.ts` 看设计四页、流程定义、事项流程、Pair 对话和设置 | 1440 和 390 宽度下原地址可用，按需加载的组件无报错或溢出，账号、设置和数据页中的模块入口仍可用 |
 | 分段登记工具 | `pnpm exec vitest run test/structure/move-tools.test.ts test/loops/learn test/loops/improve/evolution.test.ts test/loops/improve/behavior-changes.test.ts test/kernel/tools/tool-help.test.ts test/kernel/identity/permissions.test.ts` | 工具顺序、多行文案和动态引入保留，学习目标的空间检查、进化记录的权限和原有分组不变 |
 | 模块与角色 | `pnpm exec vitest run test/kernel/module-off.test.ts test/kernel/module-roles.test.ts test/kernel/module-code-boundaries.test.ts test/kernel/agent/role-tools.test.ts` | 开关和重新启用行为一致，Node 直接加载组装、流程和编码入口时无循环初始化错误 |
-| 发布包 | `pnpm run build` 后 `npm pack --dry-run --json` | `dist/src/` 内有 59 个角色文件和共用说明。构建版能读取角色、StartLux 工程、PostgreSQL 基线和驱动清单 |
+| 发布包 | `pnpm run build` 后运行 `npm pack --dry-run --json \| node scripts/restructure/check-package.ts` | `dist/src/` 内有 59 份角色说明和一份共用说明。构建版能读取 StartLux 工程、PostgreSQL 基线和驱动清单，升级脚本能加载新驱动 |
+| 内置插件 | `pnpm exec vitest run test/kernel/module-off.test.ts test/kernel/modules/plugin-dev.test.ts test/kernel/modules/plugin-install.test.ts test/kernel/modules/plugin-pack.test.ts test/loops/uidesign/uidesign-promote.test.ts`。另在空数据目录用发布包启动 | 设计模块加载 3 份档案和 5 个技能。库里缺转正检查表时仍能从模块读取。关掉模块后其他插件不能占用它的名字。英语插件能登记工具和每日学习规则，规则默认关闭 |
 | 启动与业务行为 | `pnpm exec vitest run test/app test/adapters test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
 | SQL 检查 | `pnpm exec vitest run test/kernel/db/dialect/sql-inventory.test.ts test/kernel/db/postgres/sql-pg-check.test.ts test/kernel/db/coverage/sql-record-coverage.test.ts` | 计数不涨，生成的基线逐字节一致，测试覆盖率能区分各子目录下的同名文件 |
 | 检索评测 | `pnpm exec vitest run test/context/search/text-index/text-index-eval.test.ts` | Node 原生加载时能替换全文检索和排序入口。配有临时 PostgreSQL 和驱动时，排序对照运行 13 组 |
