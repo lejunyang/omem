@@ -6,7 +6,7 @@ import { confirmDialog, promptDialog } from "../lib/dialog";
 import { parsePatches } from "../lib/reviews";
 import { relTime, toast } from "../store";
 import { useRoute } from "vue-router";
-import { landing } from "../lib/flow-hooks";
+import { landing } from "../modules/flows/lib/flow-hooks";
 import { landOn } from "../lib/landing";
 import CodeChangeBlock, { type ShownChange } from "./CodeChangeBlock.vue";
 import Markdown from "./Markdown.vue";

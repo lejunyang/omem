@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
-import { del, get, post, put } from "../api";
-import { confirmDialog } from "../lib/dialog";
+import { del, get, post, put } from "../../../api";
+import { confirmDialog } from "../../../lib/dialog";
 import type { FlowFile } from "../lib/flow";
 import { doneOf, pluginOf, readStages, stagePluginParts, summarySignal, type FlowCheck, type FlowHooks, type PendingCheck, type PluginNames, type StageSummary, type UnavailableCheck, type UnavailableReference } from "../lib/flow-hooks";
 import FlowChecks from "../components/FlowChecks.vue";
 import FlowStageHooks from "../components/FlowStageHooks.vue";
 import FlowTabs from "../components/FlowTabs.vue";
-import Icon from "../components/Icon.vue";
-import Skeleton from "../components/Skeleton.vue";
-import { state, toast } from "../store";
+import Icon from "../../../components/Icon.vue";
+import Skeleton from "../../../components/Skeleton.vue";
+import { state, toast } from "../../../store";
 
 /**
  * Flows (docs/v2/flows.md) are made by talking: the owner says how a kind of work goes, the assistant

@@ -5,7 +5,7 @@ import { del, get, onServerEvent, onServerResync, post, put } from "../api";
 import { promptDialog } from "../lib/dialog";
 import { refAction } from "../lib/refs";
 import { landOn } from "../lib/landing";
-import { objectStatusWords } from "../lib/flow";
+import { objectStatusWords } from "../modules/flows/lib/flow";
 import { byConcern, byUnjudged, directionWords, findingWord, kindWords, progress, scopeWords, total, trialTone, trialWord, verifiedWords, type StudyDirection, type StudyFinding, type StudyAI, type StudyScope, type StudyTrial, type StudyView } from "../lib/study";
 import { fmtTime } from "../store";
 import RankBars from "./charts/RankBars.vue";

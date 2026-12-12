@@ -1,5 +1,5 @@
 /** Presentation only: the server remains the authority for stage transitions. */
-import { dayKey, toWallDate } from "./time.js";
+import { dayKey, toWallDate } from "../../../lib/time.js";
 import type { GateReview, PluginEvidence, WaitingSignal } from "./flow-hooks.js";
 export type StageState = "pending" | "gated" | "doing" | "blocked" | "done" | "skipped" | "stale";
 export type FlowStage = {

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { get } from "../api";
-import SetCard from "./SetCard.vue";
-import SetRow from "./SetRow.vue";
-import UiCheckbox from "./UiCheckbox.vue";
-import UiSelect from "./UiSelect.vue";
+import { get } from "../../../api";
+import SetCard from "../../../components/SetCard.vue";
+import SetRow from "../../../components/SetRow.vue";
+import UiCheckbox from "../../../components/UiCheckbox.vue";
+import UiSelect from "../../../components/UiSelect.vue";
 
 /**
  * How flows behave on their own (docs/v2/flows.md, docs/v2/studies.md): reading an item's chats and

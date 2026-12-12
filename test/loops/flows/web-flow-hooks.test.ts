@@ -3,7 +3,7 @@ import YAML from "yaml";
 import {
   carrierOf, carrierOptions, doneOf, doneOptions, evidenceTarget, gateAnswer, gateStages, gatesFor, landing, orphanChecks, parseParams, putCheck,
   readStages, setParam, signalState, simpleFields, stagePluginParts, summarySignal, writeCarrier, writeDone,
-} from "../web/src/lib/flow-hooks.ts";
+} from "../../../web/src/modules/flows/lib/flow-hooks.ts";
 
 const raw = `# 本机检查
 id: local-check

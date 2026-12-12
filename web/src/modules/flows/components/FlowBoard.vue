@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { get, onServerEvent, onServerResync } from "../api";
+import { get, onServerEvent, onServerResync } from "../../../api";
 import { boardLine, boardYours, type BoardRow, type FlowFile } from "../lib/flow";
-import Skeleton from "./Skeleton.vue";
-import UiSegmented from "./UiSegmented.vue";
-import { fmtTime, state } from "../store";
+import Skeleton from "../../../components/Skeleton.vue";
+import UiSegmented from "../../../components/UiSegmented.vue";
+import { fmtTime, state } from "../../../store";
 
 /**
  * Every item whose flow is running, by the stage it is at (docs/v2/flows.md §7): one section per
