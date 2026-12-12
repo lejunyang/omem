@@ -199,7 +199,7 @@
 
 推荐让模块声明它提供哪些种类，一个模块可以提供多个种类。材料中的口径、页面中的人物卡、items 中的工作线都有共享存储；为每个种类强建一个模块会拆坏现有事务和引用关系。种类 ID 与模块 ID 分开，归属由登记它的提供方决定。
 
-第一波新增 `src/kernel/modules/context-types.ts`，给 `ModuleManifest` 增加 `context` 和 `consumers` 两个可选字段。暂未模块化的目录各放一个仅含声明的 `context.ts`，由 `src/app/context-list.ts` 组装为 coreContext/coreConsumers。context-list 同时引入 `app/module-list.ts` 的 moduleList，展平每个 manifest 的 context/consumers，保留模块归属，与核心声明一起经内核 API 登记一次。目录变成模块后移入它的清单，删除 coreContext/coreConsumers 的那一项。
+第一波增量修改现有 `src/kernel/modules/context-types.ts`，给 `ModuleManifest` 增加 `context` 和 `consumers` 两个可选字段。暂未模块化的目录各放一个仅含声明的 `context.ts`，由 `src/app/context-list.ts` 组装为 coreContext/coreConsumers。context-list 同时引入 `app/module-list.ts` 的 moduleList，展平每个 manifest 的 context/consumers，保留模块归属，与核心声明一起经内核 API 登记一次。目录变成模块后移入它的清单，删除 coreContext/coreConsumers 的那一项。
 
 context-list 是唯一声明登记点，包含全部已宣布模块，不按本次启用集合删声明；uidesign/mocks 的 consumers 只来自各自 manifest。A0 的 syncModules/onModuleSync 读取 registry 的声明和归属，只重算有效集合，不再登记 manifest 的 context/consumers。现有 module-list 的 announceModules 仍只宣布模块清单，职责不扩展。依据：`src/app/module-list.ts:5–13`、`src/kernel/modules/sync.ts` 的 `announceModules/modules/onModuleSync`（12–42）。
 
@@ -518,7 +518,7 @@ channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少�
 
 | 波次 | 可以并行的组 | 前置条件 |
 | --- | --- | --- |
-| 1a，现在可开工 | C0 契约登记；G0 旧提示词生成函数及初始回执 | 两者不改同一文件，也不调用对方的新 API；P0 在第 3/5 期合入后的基线重采 |
+| 1a，现在可开工 | C0 增量补多槽/inputName/seal；G0 沿用已落地回执 | 两者不改同一文件，也不调用对方的新 API；P0 在第 3/5 期合入后的基线重采 |
 | 1b，声明 | F0 事实；S0 状态；H0 指南；L0 消费者矩阵 | C0；每组只登记自己的目录，字段均从 1.1–1.4 抄核，不改行为 |
 | 1c，生成与守卫 | V0 读写守卫；D0 条件解析；M0 记忆 renderer；K0 技能与档案目录 renderer；W0 工作/人物/焦点 renderer；J0 最后装载并 seal | 声明组；V0 只读生产文件；renderer 文件独占，J0 等首批每个 (ID,slot) 的绑定产出；cases.near/playbook 与 repo.lessons 未登记注入 |
 | 1d，入口切换 | P0 运行/会话入口；E0 旧登记接管兼容 | P0 只切首批已声明且已绑定段，等 G0/J0/M0/K0/W0；E0 与 P0 文件不重叠，可以并行 |
