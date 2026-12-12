@@ -5,11 +5,19 @@
  * which empties web/dist. In development the Vite dev server serves all of these from source with
  * HMR instead (web/vite-plugin-pages.ts); this is only for the build.
  */
-import { copyFileSync, existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import vue from "@vitejs/plugin-vue";
 import { build } from "vite";
 import { repoRoot as root, sdkAlias } from "../web/vite-plugin-pages.ts";
+
+// A module's role URLs resolve relative to its compiled manifest.
+for (const file of readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })) {
+  if (!/[\\/]roles[\\/][^\\/]+\.md$/.test(file)) continue;
+  const dest = join(root, "dist", "src", file);
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(join(root, "src", file), dest);
+}
 
 const ids = readdirSync(join(root, "plugins"), { withFileTypes: true })
   .filter((e) => e.isDirectory() && existsSync(join(root, "plugins", e.name, "web", "index.html")))

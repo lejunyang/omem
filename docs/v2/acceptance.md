@@ -5957,12 +5957,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 关闭模块的配置 | 关闭时设置接口不返回模块键，修改返回 400“模块已关闭”，混合请求全部拒绝；保存别的设置后文件原值仍在。重新打开后分区和配置恢复 | 同上 |
 | 关闭设计模块的交付 | `modules.disabled` 含 `uidesign`：交付检查返回放行且不读取模块配置；假 ACP Agent 经 `finish_task` 将一项标成 `done`，不产生设计检查。原型记录 `migrated` 后跳过自动对照、不启动预览、不产生挂钩警告 | `test/kernel/module-config.test.ts`（真实宿主交付链及 ACP/MCP 桥接，Agent 为假进程；原型阶段入口） |
 | 模块 CLI | 清单在解析前登记子命令；真实 `uidesign lint` 保持结果和退出码，关闭后退出 1 并提示“模块 uidesign 已关闭”；真实 `modules disable / enable` 只改 `modules.disabled`，模块设置保留 | 同上（真实 Node CLI 子进程）；`test/uidesign-lint-cli.test.ts` |
-| 启动接线待补 | `setSceneCapture` 待 M1 合并后迁入 `src/uidesign/module/start.ts`，当前仍在 `src/main.ts` | M1 合并后补一行再验 |
-| 网页 | 设计模块关着：侧栏没有“设计”，直接打开 `#/uidesign/specs` 回到首页；`GET /api/me` 的 `modulesOff` 是 `["uidesign"]` | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`；手动：全新数据目录 `omem modules disable uidesign` 后起开发服务看过 |
+| 关着启动 | 在临时数据目录先生成简报和原型，再关掉设计模块启动。旧卡不能答，排队的原型与修复任务取消，工具、评审授权、接口和档案均不可用。重开后自定义档案恢复 | `test/kernel/module-off.test.ts`，包含独立进程、假 ACP、本地 CLI 和 MCP |
+| 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/pull-complete.test.ts` |
+| 模块角色和定时任务 | 关闭后保留角色名、改过的文件和定时记录，停止触发。启动时取消该模块尚未到执行时间的任务，其他任务继续排队。重新启用只登记一次，不恢复已取消的任务 | `test/kernel/module-roles.test.ts`（测试模块） |
+| 网页 | 开启时设计导航、推进工作里的设置卡、非个人空间设置、账号页配对和数据页统计都可见。关闭后五处消失，直达设计页回到首页，其他内容照常可用 | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`，演示数据在 1440 和 390 宽度各查开关两种状态 |
 | 模块权限和接口 | 假模块默认启用，权限目录列出它，成员授权生效，公开接口跳过登录；`GET /api/modules` 需登录且成员可读。关闭后权限目录和规则都撤掉，对成员和主人均返回 false，授权行保留，重新启动接口返回 404；再打开全部恢复 | `test/kernel/module-routes.test.ts` |
 | 关闭模块后保存权限 | 关闭假模块后，含其权限的既有全局角色仍能改名保存；成员能力接口读取覆盖、整份提交和回读均成功。将全局权限写入空间覆盖或空间角色、提交未知权限时仍被拒绝；关闭时授权为 false，重新打开后恢复 | `test/kernel/module-routes.test.ts`，真实角色保存和成员能力 HTTP 入口 |
 | 交付检查 | 假模块的 `finishChecks` 可拦住交付，放行时说明进入任务时间线、回复进入工具结果；关闭后不再调用，重新打开恢复 | 同上，走真实 `callTool` 的 `finish_task` 入口 |
-| 命名空间 | 权限项必须以模块 id 加点开头，接口规则必须在 `/api/<模块id>/` 下，错误声明在启动同步时抛错 | 同上 |
+| 命名空间 | 权限项必须以模块 id 加点开头，接口规则必须在 `/api/<模块id>/` 下，兼容旧地址须在清单逐条列出请求方法和路径，错误声明在启动同步时抛错 | 同上 |
 | 设计模块迁移 | 默认启用时原接口、权限、Figma 插件通道、样式修复、走查、统计和预览 Mock 的行为保持；关闭时所有设计路由和权限撤掉，注册的路由与规则表相等，两项工具扩展为空 | `test/kernel/module-routes.test.ts`；`test/permissions.test.ts`、`test/uidesign-preview-mock.test.ts`、`test/figma-plugin-channel.test.ts`、`test/uidesign-walk.test.ts`、`test/uidesign-stats.test.ts`、`test/uidesign-fix.test.ts`、`test/uidesign-lint.test.ts` |
 | 启动和停止 | `boot` 在 worker 前等待启用模块的 `start`；独立 `startServer` 同样接起设计监听与预览钩子，两个入口只登记一次，关闭服务撤掉预览钩子 | `test/permissions.test.ts`（`boot`）；`test/uidesign-preview-mock.test.ts`、`test/uidesign-comments.test.ts`（独立服务器） |
 | SQLite 模块迁移 | 假模块第 1 版建表、第 2 版加列；新库到第 2 版，已有库从第 1 版升级，旧数据保留；关闭仍升级，依赖先跑；失败版回滚后可重试。既有核心库补版本表，核心版本不变、模块版本表为空 | `npx vitest run test/kernel/module-migrations.test.ts --maxWorkers=2` |

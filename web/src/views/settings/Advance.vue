@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { toast } from "../../store";
 import { useSettings } from "./ctx";
+import ModuleSlot from "../../modules/ModuleSlot.vue";
 import FlowSettings from "../../components/FlowSettings.vue";
 import SetGate from "../../components/SetGate.vue";
 import { hasPerm } from "../../lib/caps";
@@ -132,12 +133,7 @@ async function saveItemDays(kind: string, raw: string) {
       </template>
     </SetCard>
 
-    <SetCard id="set-uidesign-lint" title="交任务时查界面规范" :keys="['uidesign']">
-      <template #help>编码任务改了样式或组件文件、仓库所在空间又有设计规范时，交这一项（finish_task）前宿主按规范查改过的行：有错误的不算完成，编码 Agent 照建议改；连着挡了三次第四次放行，并在这一项上写明没过。只有提醒的照常完成，提醒附在这一项上。规范读不了时不挡，写明没查。</template>
-      <SetRow label="交任务时查界面规范">
-        <UiCheckbox :model-value="config.uidesign?.lintOnFinish !== false" switch aria-label="交任务时查界面规范" @change="(v) => saveConfig({ uidesign: { ...(config.uidesign ?? {}), lintOnFinish: v } }, v ? '编码交任务时按界面规范查改过的行' : '编码交任务时不再查界面规范').then(() => load())" />
-      </SetRow>
-    </SetCard>
+    <ModuleSlot place="settings:advance" />
 
     <SetCard v-if="config.items" id="set-item-expiry" title="事项自动收尾" :keys="['items']">
       <template #help>做完的事不用回来点完成。一件事项在下面的天数里没有新进展（你改动它、或有新的材料记进来），就标为“过期”；截止或提醒时间还没到的不会过期，提醒在时间过后一天过期。过期不算完成，有新进展会自动重新打开。每天的“事项清点”卡片里可以逐条保留或恢复。</template>

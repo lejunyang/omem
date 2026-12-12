@@ -23,7 +23,7 @@ export const noteSchema = z.string().trim().min(1).max(300);
 export class MockConflict extends HttpError {
   readonly revision: number;
   constructor(revision: number, reason = "集已更新，请重新读取") {
-    super(409, reason);
+    super(409, reason, { revision });
     this.revision = revision;
   }
 }

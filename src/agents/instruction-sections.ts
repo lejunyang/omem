@@ -1,3 +1,4 @@
+import { modules } from "../kernel/modules/sync.ts";
 import { runKinds, type RunKind } from "./run-kinds.ts";
 
 /** `data`: the run's spaces have data work (lookups recorded, a data-source catalog or definitions: data/definitions.ts). */
@@ -24,7 +25,8 @@ export function toolSections(text: string, tools: Set<string>, localTools = true
       const words = value.trim().split(/\s+/);
       if (kind === "when") {
         for (const word of words) {
-          if (!known.has(word.replace(/^!/, ""))) throw new UnknownScene(`${header[1].trim()} 有未知场景词：${word}`);
+          const key = word.replace(/^!/, "");
+          if (!known.has(key) && !modules().some(m => Object.hasOwn(m.runKinds ?? {}, key))) throw new UnknownScene(`${header[1].trim()} 有未知场景词：${word}`);
         }
         alternatives.push(words.every(word => word.startsWith("!") ? !scene.includes(word.slice(1)) : scene.includes(word)));
       } else if (kind === "tools") {

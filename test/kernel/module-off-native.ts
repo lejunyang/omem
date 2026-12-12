@@ -1,0 +1,71 @@
+// Run the first service in its own process. The worker and the plugin registry live for a process.
+import { boot } from "../../src/main.ts";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { getAsk } from "../../src/agents/asks.ts";
+import { createRun, stopWorker, waitForRun } from "../../src/agents/runs.ts";
+import { releaseAll } from "../../src/agents/sessions.ts";
+import { saveAgentSpec } from "../../src/agents/specs.ts";
+import { setModule } from "../../src/app/cli-modules.ts";
+import { createSpace, updateSpace } from "../../src/core/spaces.ts";
+import { findPlugin } from "../../src/plugins/registry.ts";
+import { briefArgs, listBriefs, submitBrief } from "../../src/uidesign/briefs.ts";
+import { listProtos, protoVersions, startProto, versionOptions } from "../../src/uidesign/protos.ts";
+
+const home = process.argv[2];
+assert(home);
+const { app, server } = await boot(home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
+try {
+  assert(findPlugin("uidesign")?.enabled);
+  assert.equal((await server.inject("/api/uidesign/briefs")).statusCode, 200);
+  const spec = saveAgentSpec(app, { name: "uidesign-assistant", prompt: "先问清楚退款在哪一步。" }, "user");
+  assert.equal(spec.plugin, "uidesign");
+
+  const repo = mkdtempSync(join(home, "shop-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, windowsHide: true });
+  git("init", "-q", "-b", "main");
+  git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "示例商城");
+  createSpace(app, { id: "shop", kind: "repo", name: "示例商城", rootPath: repo });
+  // Only the choice and submitted version matter here. The preview command starts no live dev server.
+  updateSpace(app, "shop", { settings: {
+    setupCommand: "none", previewCommands: `原型: "${process.execPath}" --version`,
+    uidesign: { repoProto: { command: "原型", paths: ["src/**"] } },
+  } });
+  const round = createRun(app, { kind: "agent", spaceId: "shop", userId: "owner", title: "简报",
+    input: { spec: spec.name, task: "比较两种确认方式" } });
+  const done = await waitForRun(app, round.id);
+  assert.equal(done.status, "done", done.error ?? "");
+  const scenes = [{ name: "drawer", path: "/refund?a", option: "抽屉" }, { name: "modal", path: "/refund?b", option: "弹窗" }];
+  const steps = [
+    { write: "src/confirm.css", text: ".confirm { padding: 8px }\n" },
+    { call: "uidesign_proto_snapshot", args: { note: "并排展示两种做法", scenes } },
+  ];
+  const result = await submitBrief({ app, runId: round.id, requester: "owner", designer: "owner", spaceId: "shop", protoRepo: "shop" },
+    briefArgs.parse({ title: "撤回退款申请", askedBy: "小王", flow: "点撤回后确认", covered: "choice", decide: "用哪种确认方式",
+      background: `退款详情页 PROTO_SCRIPT:${Buffer.from(JSON.stringify(steps)).toString("base64")}`,
+      options: scenes.map(s => ({ label: s.option })), prototype_in: "shop" }));
+  assert.match(result, /几种做法的原型已经发起/);
+  const [proto] = listProtos(app, "owner");
+  const turn = await waitForRun(app, proto.runId!);
+  assert.equal(turn.status, "done", turn.error ?? "");
+  const [version] = protoVersions(app, proto.id);
+  assert(version, String(turn.output.answer));
+  assert.deepEqual(versionOptions(version), ["抽屉", "弹窗"]);
+  const [brief] = listBriefs(app, "owner");
+  assert.equal(proto.briefId, brief.id);
+  assert.equal(getAsk(app, brief.askId!).status, "pending");
+
+  // An unrelated prototype is still queued when the service shuts down.
+  stopWorker();
+  await startProto(app, { userId: "owner", repoSpace: "shop", title: "退款进度" });
+  setModule(app, "uidesign", false);
+} finally {
+  stopWorker();
+  releaseAll();
+  await server.close();
+  app.db.close();
+}
+// The child owns a complete service, including periodic timers. Simulate a process restart.
+process.exit(0);

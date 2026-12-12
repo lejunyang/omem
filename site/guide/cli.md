@@ -130,6 +130,8 @@ omem modules disable <id> / enable <id>                  # 关掉或打开一个
 omem cloud-tools probe <后端档案>                        # 探测云端后端通过 HTTPS 调用本机只读工具的连通性
 ```
 
+运行 `omem modules disable uidesign` 并重启后，设计入口和相关设置会隐藏，旧确认卡失效，排队中的原型和修复任务会取消。已保存的设计数据、配置和改过的档案都保留。运行 `omem modules enable uidesign` 并重启就能重新使用。浏览器 Mock 可单独开关。
+
 ### 多人协作与多设备同步（Peer / Remote）
 
 ```bash

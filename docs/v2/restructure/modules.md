@@ -6,11 +6,11 @@
 - **分层**：每个文件归哪层按 `scripts/structure-layers.ts` 的 `RULES`（第 0 期，已合进本分支）；逆向和跨模块引入的计数按 `scripts/structure-layers-baseline.json`。
 
 
-## 和 main 上现状的对照（2026-12-12）
+## 和当前实现的对照（2026-12-12）
 
 下面的正文是设计准备阶段的盘点和草案，写在宿主骨架落地之前。总体设计已采纳：静态模块表、启动时按开关撤掉、扩展点、模块各自的迁移链、`requires` 加 `api.ts`。落地时有几处和正文不同，以这一节为准。
 
-| 正文写的 | main 上实际的 |
+| 正文写的 | 当前实现 |
 | --- | --- |
 | `src/core/modules.ts` | `src/kernel/modules/`：`manifest.ts`（清单类型）、`host.ts`（排序、`syncModules`、`extensions`、`onModuleSync`）、`switch.ts`（`modules.disabled`、`moduleEnabled`） |
 | `src/module-list.ts` | `src/app/module-list.ts`（组装层；内核只有 `host.ts` 引入它） |
@@ -21,20 +21,16 @@
 | 扩展点的处理者都写在清单的 `extends` 里 | 清单的 `extends` 只放调用时才加载实现的处理者；要同步回答的由实现文件自己 `extend(模块, 登记点, 处理者)`（`src/kernel/modules/extension-points.ts`），和工具一样随模块的 `tools/index.ts` 加载 |
 | 各张表从宿主引入登记函数和模块表 | 各张表和核心路径不引入宿主，只引入 `src/kernel/modules/sync.ts`（模块表、`onModuleSync`）和 `extension-points.ts`（`extensions`、`extend`）；宿主只由组装处加载，模块表加载完后通知宿主（`announceModules`） |
 | 清单部件可以在“核心路径同步问”时静态引入实现 | 不可以：清单只引入类型。同步要用的实现在 `src/uidesign/module/bind.ts` 里绑定到 `bound.ts`，随 `src/app/module-code.ts` 加载（打开数据目录时一定带上） |
-| 清单拆成 `module/` 下 8 个部件 | 6 个：`tools.ts`、`http.ts`、`access.ts`、`data.ts`、`hooks.ts`（扩展点和空间设置）、`start.ts` |
+| 清单拆成 `module/` 下 8 个部件 | 7 个：`owned.ts`（运行标记和卡片）、`tools.ts`、`http.ts`、`access.ts`、`data.ts`、`hooks.ts`（扩展点和空间设置）、`start.ts` |
 
-**已经做完的**：A0 的清单类型、模块表、排序和依赖、开关、启动时调用；A1 里的范围函数外移、工具分组和标记；B1 的 20 个工具搬迁。
+### 第 1 期验收入口
 
-**还没做的**，按改动的文件分成四件，互不碰同一个热点文件：
-
-| 件 | 内容 | 对应正文 |
-| --- | --- | --- |
-| M1 接口和权限项 | 权限项、接口规则和路由从清单进宿主，`GET /api/modules`；`finishChecks`、`runToolGrants` 两个登记点；然后把设计模块的接口、权限项、预览钩子搬进它的部件 | A1 余下的 + B2 |
-| M2 迁移和拉取 | 模块迁移链、`omem_module_versions`、PostgreSQL 基线和升级脚本、拉取清单合并；设计模块的拉取条目搬进部件 | A2 + B3 的拉取 |
-| M3 扩展点 | 其余 6 个登记点和空间设置，核心路径不再直接调设计模块 | A3 |
-| M4 配置和命令行 | 模块的配置段（宽松解析、`moduleConfig`、保存时不丢）、清单的 `start` 和 `cli` 接进启动和命令行、`omem modules` 命令；设计模块的配置、启动项、命令搬进部件 | A0 余下的 + B3 |
-
-之后是网页（C）和关着启动的验收测试（E）。
+| 检查项 | 实现与测试 |
+| --- | --- |
+| 启动和权限 | 模块的权限、路由、迁移、拉取、配置、命令行和扩展点见 `test/kernel/`。旧地址由清单逐条声明，不能覆盖已有规则。 |
+| 角色和后台工作 | 角色由 `src/kernel/agent/role-catalog.ts` 按启用集合重建。运行种类和输入标记由 `src/kernel/runs/handlers.ts` 识别，旧卡由 `src/kernel/asks/handlers.ts` 识别。见 `module-roles.test.ts`。 |
+| 网页 | `web/src/modules/` 声明路由、导航、设置分区和页面插入位置。开关由 `/api/me` 给出。 |
+| 关着启动 | `test/kernel/module-off.test.ts` 覆盖停用、恢复、旧卡、队列、插件档案、Mock 接口、CLI 和 MCP。 |
 
 ## 第一部分：每种注册项现在怎么实现
 

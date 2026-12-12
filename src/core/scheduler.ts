@@ -1,3 +1,5 @@
+import { HttpError } from "./util.ts";
+import { modules, onModuleSync } from "../kernel/modules/sync.ts";
 import { recordIncident } from "./incidents.ts";
 import { Cron } from "croner";
 import type { App } from "./app.ts";
@@ -70,7 +72,7 @@ export function ensureDefaultSchedules(app: App) {
 }
 
 export function listSchedules(app: App) {
-  return all<Row>(app.db, "select * from schedules order by id").map(toSchedule);
+  return all<Row>(app.db, "select * from schedules order by id").filter(s => !inactive.has(s.kind)).map(toSchedule);
 }
 
 /** An API can display a built-in task before the scheduler has seeded its row. */
@@ -80,6 +82,8 @@ export function defaultSchedule(id: string): Schedule | undefined {
 }
 
 export function upsertSchedule(app: App, input: Partial<Schedule> & { kind: string; cron: string }) {
+  const existing = input.id && one<{ kind: string }>(app.db, "select kind from schedules where id = ?", input.id);
+  if (inactive.has(input.kind) || (existing && inactive.has(existing.kind))) throw new HttpError(400, "模块已关闭，不能修改定时任务");
   new Cron(input.cron, { paused: true, timezone: app.config.timezone }).stop(); // validates
   const id = input.id ?? newId("sch");
   run(
@@ -103,13 +107,34 @@ export function registerScheduleKind(kind: string, runner: Runner) {
   runners.set(kind, runner);
 }
 
+const coreCount = DEFAULTS.length;
+const inactive = new Set<string>();
+onModuleSync(enabled => {
+  for (const d of DEFAULTS.splice(coreCount)) {
+    runners.delete(d.kind);
+    delete scheduleLabels[d.kind];
+  }
+  inactive.clear();
+  const ids = new Set(DEFAULTS.map(d => d.id));
+  const kinds = new Set([...DEFAULTS.map(d => d.kind), ...runners.keys()]);
+  for (const m of modules()) for (const s of m.schedules ?? []) {
+    if (kinds.has(s.kind) || ids.has(s.id)) throw new Error(`模块 ${m.id} 的定时任务重复：${s.id} / ${s.kind}`);
+    ids.add(s.id);
+    kinds.add(s.kind);
+    if (!enabled.includes(m)) { inactive.add(s.kind); continue; }
+    DEFAULTS.push(s);
+    scheduleLabels[s.kind] = s.label;
+    registerScheduleKind(s.kind, s.run);
+  }
+});
+
 let jobs: Cron[] = [];
 let watchdog: NodeJS.Timeout | null = null;
 
 /** One firing: marks the schedule as run, then hands it to its kind. Nothing here may throw into croner. */
 function fire(app: App, s: Schedule, runner: Runner) {
   // A backup-only instance keeps only the backup (node-mode.ts); read at each firing, so switching needs no restart.
-  if (scheduleHeld(app, s.kind)) return;
+  if (inactive.has(s.kind) || scheduleHeld(app, s.kind)) return;
   const failed = (e: unknown) => {
     recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e), spaceId: s.spaceId, detail: { schedule: s.id, kind: s.kind } });
     console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
@@ -201,6 +226,8 @@ export function nextRuns(app: App) {
 }
 
 export function deleteSchedule(app: App, id: string) {
+  const row = one<{ kind: string }>(app.db, "select kind from schedules where id = ?", id);
+  if (row && inactive.has(row.kind)) throw new HttpError(400, "模块已关闭，不能删除定时任务");
   run(app.db, "delete from schedules where id = ?", id);
   restartScheduler(app);
 }
