@@ -32,7 +32,7 @@ import type { ToolContext } from "../kernel/tools/context.ts";
 import { platformList, registerPlatform } from "./platforms.ts";
 import { pluginObjectKinds, registerObject, withObjectActions } from "./objects.ts";
 import { describeHooks, registerHook } from "./hooks.ts";
-import { htmlToMarkdown } from "../sources/html.ts";
+import { htmlToMarkdown } from "../context/sources/html.ts";
 import { blockTool, materialSpaceScope, pluginContext, type PluginEnv } from "./blocks.ts";
 import { ensureService, stopPluginServices } from "./services.ts";
 import { pluginSettings, savePluginSettings } from "./settings.ts";

@@ -9,14 +9,14 @@ import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/core/pull.ts";
 import { readManifest } from "../src/core/pull-repos.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createRun } from "../src/agents/runs.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { importText } from "../src/sources/import.ts";
-import { getSource, upsertSource } from "../src/sources/store.ts";
-import { moveSource } from "../src/sources/archive.ts";
-import { mergeSources } from "../src/sources/duplicates.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { getSource, upsertSource } from "../src/context/sources/store.ts";
+import { moveSource } from "../src/context/sources/intake/archive.ts";
+import { mergeSources } from "../src/context/sources/links/duplicates.ts";
 
 const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
 

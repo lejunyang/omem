@@ -8,7 +8,7 @@ import { keepResources, missingResources, persistChatMessages, storeMessages, ty
 import { parseLarkResource } from "../src/channels/lark-resource-parse.ts";
 import { resourceKeys } from "../src/channels/lark-resource-keys.ts";
 import { createRun, getRun, type RunContext } from "../src/agents/runs.ts";
-import { doclingScript, convertDocument } from "../src/sources/import.ts";
+import { doclingScript, convertDocument } from "../src/context/sources/import.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { updateSpace } from "../src/core/spaces.ts";
 
@@ -78,7 +78,7 @@ it("treats covers as optional, still requires original videos, and ignores exter
 
 it("finds the packaged parser from source and built module locations", () => {
   const root = new URL("../", import.meta.url);
-  expect(doclingScript(new URL("src/sources/import.ts", root).href)).toBe(doclingScript(new URL("dist/src/sources/import.js", root).href));
+  expect(doclingScript(new URL("src/context/sources/import.ts", root).href)).toBe(doclingScript(new URL("dist/src/context/sources/import.js", root).href));
   expect(doclingScript()?.replace(/\\/g, "/")).toMatch(/document-parser\/convert.py$/);
 });
 

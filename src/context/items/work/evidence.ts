@@ -1,0 +1,105 @@
+import { can } from "../../../auth/permissions.ts";
+import type { App } from "../../../core/app.ts";
+import { one } from "../../../core/db.ts";
+import { readerAccess, readerSeesLines } from "../../../auth/chat-readers.ts";
+import { accessibleSpaces, OWNER, personalSpaceId } from "../../../core/users.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
+
+/**
+ * Whether a conversation belongs to the same chat as the one a run is answering (the conversation
+ * itself, or another topic of the same group or private chat). The people in that chat already see
+ * its messages, so the run may read and cite them although the group is filed in someone else's space.
+ */
+export function inAnsweredChat(app: App, answering: string | null | undefined, conversationId: string) {
+  if (!answering) return false;
+  if (answering === conversationId) return true;
+  const chat = (id: string) => one<{ channel: string; external_id: string | null }>(app.db, "select channel, external_id from conversations where id = ?", id);
+  const a = chat(answering), b = chat(conversationId);
+  return !!a?.external_id && !!b?.external_id && a.channel === b.channel && a.external_id.split("#")[0] === b.external_id.split("#")[0];
+}
+
+/** The conversation a run answers (its delivery thread), if any. */
+export function runConversation(app: App, runId: string | null | undefined) {
+  if (!runId) return null;
+  return one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId)?.c ?? null;
+}
+
+/**
+ * References may cross spaces only when both the caller and the item's owner can read them. Passing
+ * `answering` (the run's conversation id, or null) says the caller is `userId` itself: it may then also
+ * cite the chat it is answering and, over its usual spaces, the groups it reads beyond them
+ * (auth/chat-readers.ts; a chat only on lines it may see).
+ */
+export function validateItemRefs(app: App, refs: string[], userId: string, scope: string[] | null = null, answering?: string | null) {
+  const allowed = accessibleSpaces(app, userId);
+  for (const ref of refs) {
+    const m = /^(src|mem|msg):([A-Za-z0-9_-]+)(?:#L([1-9]\d*)(?:-L([1-9]\d*))?)?$/.exec(ref);
+    if (!m || (m[1] !== "src" && m[3])) throw new HttpError(400, `来源格式错误：${ref}`);
+    const row = m[1] === "src"
+      ? one<{ space_id: string; lines?: number }>(app.db, "select space_id, length(text)-length(replace(text,char(10),''))+1 as lines from sources where id=? and deleted_at is null", m[2])
+      : m[1] === "mem"
+        ? one<{ space_id: string }>(app.db, "select space_id from memories where id=?", m[2])
+        : one<{ space_id: string; conversation_id: string }>(app.db, "select c.space_id, m.conversation_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
+    if (!row) throw new HttpError(400, `来源不存在或已删除：${ref}`);
+    if ("conversation_id" in row && inAnsweredChat(app, answering, String(row.conversation_id))) continue;
+    if (m[1] === "src" && answering !== undefined && userId !== OWNER && (!scope || scope.includes(personalSpaceId(userId)))
+      && !(allowed && allowed.includes(row.space_id))) {
+      const access = readerAccess(app, userId, m[2]);
+      if (access && readerSeesLines(access, m[3] ? Number(m[3]) : undefined, m[3] ? Number(m[4] ?? m[3]) : undefined)) continue;
+    }
+    if ((scope && !scope.includes(row.space_id)) || (allowed && !allowed.includes(row.space_id))) throw new HttpError(403, `无权引用空间 ${row.space_id} 的来源`);
+    if (m[3] && (Number(m[4] ?? m[3]) < Number(m[3]) || Number(m[4] ?? m[3]) > ("lines" in row ? Number(row.lines) : 0))) throw new HttpError(400, `来源行号越界：${ref}`);
+  }
+}
+
+/**
+ * A short readable excerpt for a reference, so a reader sees what it says before opening it:
+ * the cited lines of a source (chat lines without their time and message id), a memory, or a
+ * conversation message. Null when the reference no longer resolves.
+ */
+export function refExcerpt(app: App, ref: string, max = 60, userId = "owner"): { title: string; text: string; spaceId: string } | null {
+  const m = /^(src|mem|msg):([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(ref);
+  if (!m) return null;
+  const clip = (s: string) => {
+    const t = s.replace(/\s+/g, " ").trim();
+    return t.length > max ? `${t.slice(0, max)}…` : t;
+  };
+  if (m[1] === "mem") {
+    const r = one<{ text: string; space_id: string }>(app.db, "select content as text, space_id from memories where id = ?", m[2]);
+    return r && can(app, userId, "memories.view", r.space_id) ? { title: "记忆", text: clip(r.text), spaceId: r.space_id } : null;
+  }
+  if (m[1] === "msg") {
+    const r = one<{ text: string; role: string; space_id: string }>(app.db, "select m.text, m.role, c.space_id from messages m join conversations c on c.id = m.conversation_id where m.id = ? and (? = 'owner' or c.user_id = ?)", m[2], userId, userId);
+    return r && can(app, userId, "conversations.view") ? { title: r.role === "user" ? "本人说" : "助理说", text: clip(r.text), spaceId: r.space_id } : null;
+  }
+  const s = one<{ title: string; kind: string; text: string; space_id: string }>(app.db, "select title, kind, text, space_id from sources where id = ? and deleted_at is null", m[2]);
+  if (!s) return null;
+  const lines = s.text.split("\n");
+  const from = m[3] ? Math.max(1, Number(m[3])) : 1;
+  const to = Math.min(lines.length, m[4] ? Number(m[4]) : m[3] ? from : Math.min(lines.length, 3));
+  const picked = lines.slice(from - 1, to).map((l) =>
+    s.kind === "chat"
+      ? l
+          .replace(/^\[[^\]]*\]\s*/, "") // [2026-10-19 07:02 · 话题 …]
+          .replace(/\s*\((?:om|omt)_[\w-]+\)\s*$/, "") // trailing (om_…)
+          .replace(/ ⏎ /g, " ")
+      : l,
+  );
+  return { title: s.title, text: clip(picked.join(" ")), spaceId: s.space_id };
+}
+
+/** Who said it where, which document, what record: the words a citation of `ref` is shown with. */
+export function refName(app: App, ref: string): string {
+  const ex = refExcerpt(app, ref, 200);
+  if (!ex) return "原文";
+  if (ref.startsWith("mem:")) return "记下的记忆";
+  if (ref.startsWith("msg:")) return ex.title === "本人说" ? "你之前说的" : "助手之前说的";
+  const kind = one<{ kind: string; text: string }>(app.db, "select kind, text from sources where id = ?", /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? "");
+  const title = truncate(ex.title.replace(/[[\]]/g, " ").trim(), 24);
+  if (kind?.kind !== "chat") return `《${title}》`;
+  // A chat line reads `[time · topic] 小王: …` (the owner as `名字（本人）`).
+  const m = /#L(\d+)(?:-L?(\d+))?$/.exec(ref);
+  const lines = m ? kind.text.split("\n").slice(Number(m[1]) - 1, Number(m[2] ?? m[1])) : [];
+  const who = [...new Set(lines.map((l) => /^\[[^\]]*\]\s*([^:：\n]{1,30}?)\s*[:：]/.exec(l.trim())?.[1]?.trim()).filter((x): x is string => !!x).map((x) => (/（本人）$/.test(x) ? "你" : x)))];
+  return who.length ? `${who.slice(0, 2).join("、")}${who.length > 2 ? "等" : ""}在「${title}」说的` : `「${title}」里的消息`;
+}

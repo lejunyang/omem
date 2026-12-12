@@ -8,7 +8,7 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { OWNER } from "../../../src/core/users.ts";
-import { upsertSource } from "../../../src/sources/store.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { runDesigner } from "../../../src/loops/designs/designer.ts";
 import { createDesign, getDesign } from "../../../src/loops/designs/store.ts";

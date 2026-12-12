@@ -9,9 +9,9 @@ import { one } from "../src/core/db.ts";
 import { createSpace, relateSpaces } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { importText } from "../src/sources/import.ts";
-import { generateWiki } from "../src/wiki/generate.ts";
-import { pageExists } from "../src/wiki/store.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { generateWiki } from "../src/context/wiki/generate.ts";
+import { pageExists } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();
@@ -134,7 +134,7 @@ it("takes a plan with directory index and case pages, and an empty plan when not
 });
 
 it("sends named existing pages straight to a writer, without planning", async () => {
-  const { writePage } = await import("../src/wiki/store.ts");
+  const { writePage } = await import("../src/context/wiki/store.ts");
   writePage(app, "project", "systems/refund", { meta: { title: "退款流程", kind: "concept" } as never, body: "# 退款流程\n\n按已发货行计算。" }, { commit: false });
   expect(() => generateWiki(app, { spaceId: "project", focus: "补上运费的算法", pages: ["systems/none"] })).toThrow(/没有页面/);
   expect(() => generateWiki(app, { spaceId: "project", pages: ["systems/refund"] })).toThrow(/改什么/);

@@ -7,7 +7,7 @@ import { createAsk, cancelAsk, registerAskHandler } from "../../../agents/asks.t
 import { addRunEvent, cancelRun, createRun, getRun, setRunOutput, stopRequested, trackAbort } from "../../../agents/runs.ts";
 import { releaseRun } from "../../../agents/capacity.ts";
 import { runRole } from "../../../agents/runner.ts";
-import { searchRun } from "../../../search/trace.ts";
+import { searchRun } from "../../../context/search/trace.ts";
 import { bindPairReader, type PairRecord } from "./pair-notes.ts";
 import { pairLooks, lookSummary, type PairLook, type PairLookInput } from "./pair-looks.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";

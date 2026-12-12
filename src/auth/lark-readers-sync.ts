@@ -3,7 +3,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { findUser, OWNER } from "../core/users.ts";
 import { forgetReaders, openIdsOf } from "./chat-readers.ts";
 import { docObjType } from "./visibility.ts";
-import { readProcess } from "../search/read-process.ts";
+import { readProcess } from "../context/search/read-process.ts";
 
 /**
  * Keeps up who can see what in Feishu, for reading captured chats and documents beyond the space they

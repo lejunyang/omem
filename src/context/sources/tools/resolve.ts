@@ -2,17 +2,17 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { one, all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { recordReadMessages } from "../../../core/message-origins.ts";
-import { citeText, anchorsOf, citedPassage } from "../../../sources/cite-anchors.ts";
+import { citeText, anchorsOf, citedPassage } from "../links/cite-anchors.ts";
 import { scopeFor, OWNER } from "../../../core/users.ts";
 import { canRead, space, runThread } from "../../../kernel/tools/scope.ts";
 import { requireReadable, sourceReadable } from "../../../auth/visibility.ts";
 import { readerAccess, readerSeesLines } from "../../../auth/chat-readers.ts";
 import { readerOf } from "../../../kernel/tools/turn.ts";
-import { inAnsweredChat } from "../../../items/evidence.ts";
+import { inAnsweredChat } from "../../items/work/evidence.ts";
 import { can } from "../../../auth/permissions.ts";
-import { canonicalSourceId } from "../../../sources/duplicates.ts";
-import { readProcess } from "../../../search/read-process.ts";
-import { type ReadRange, noteLocalRead } from "../../../sources/findings.ts";
+import { canonicalSourceId } from "../links/duplicates.ts";
+import { readProcess } from "../../search/read-process.ts";
+import { type ReadRange, noteLocalRead } from "../findings.ts";
 import { addRunEvent } from "../../../agents/runs.ts";
 
 export function renderMessageSource(ctx: ToolContext, id: string): string {

@@ -6,7 +6,7 @@ import type { FastifyRequest } from "fastify";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
-import { aliasTarget } from "../sources/duplicates.ts";
+import { aliasTarget } from "../context/sources/links/duplicates.ts";
 import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
 import { readerAccessNow } from "./chat-readers.ts";

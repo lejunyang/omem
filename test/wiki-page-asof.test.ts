@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../src/core/git.ts";
-import { pageAsOf, writePage } from "../src/wiki/store.ts";
+import { pageAsOf, writePage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 const saved = { a: process.env.GIT_AUTHOR_DATE, c: process.env.GIT_COMMITTER_DATE };

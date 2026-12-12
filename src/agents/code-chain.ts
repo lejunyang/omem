@@ -6,13 +6,13 @@ import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { getThread } from "./threads.ts";
 import type { Run } from "./runs.ts";
 import { createRun, getRun, runUser, setRunOutput, updateQueuedRun } from "./runs.ts";
-import { refreshWork, workForChild } from "./agent-work.ts";
+import { refreshWork, workForChild } from "../context/work/agent-work.ts";
 import { homeOf, moveHome } from "./home.ts";
 import { addCodeNote, markNotesDelivered, notesText, pendingNotes, roundStage, type RoundReview } from "./code-steer.ts";
 import { cancelHostAsks, conversationOfRun, getAsk, ROUND_ASKS } from "./asks.ts";
 import { fieldsText } from "./ui-blocks.ts";
 import { goalText, isTaskWork, listTasks, POLISH_STAGES, workOwner, waitingText, workRootOf, workState } from "./code-tasks.ts";
-import { anchorAnswer } from "../sources/cite-anchors.ts";
+import { anchorAnswer } from "../context/sources/links/cite-anchors.ts";
 
 /**
  * A delegated coding run reports back to the conversation that requested it, and keeps going

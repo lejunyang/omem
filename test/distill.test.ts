@@ -35,12 +35,12 @@ const { createSpace } = await import("../src/core/spaces.ts");
 const { createUser } = await import("../src/core/users.ts");
 const { remember } = await import("../src/context/memory/store.ts");
 const { recordCommand } = await import("../src/evals/tape.ts");
-const { writePage } = await import("../src/wiki/store.ts");
+const { writePage } = await import("../src/context/wiki/store.ts");
 const { agentProfileSchema } = await import("../src/core/config.ts");
-const { search } = await import("../src/search/search.ts");
-const { writeWorkFile, expireWorkFiles, fileWorkRecords, undoWorkRecords, processByDefault } = await import("../src/sources/work.ts");
-const { definitionKey, dataActive, findDefinition, listDefinitions } = await import("../src/data/definitions.ts");
-const distill = await import("../src/wiki/distill.ts");
+const { search } = await import("../src/context/search/search.ts");
+const { writeWorkFile, expireWorkFiles, fileWorkRecords, undoWorkRecords, processByDefault } = await import("../src/context/sources/work.ts");
+const { definitionKey, dataActive, findDefinition, listDefinitions } = await import("../src/context/metrics/definitions.ts");
+const distill = await import("../src/context/wiki/distill.ts");
 const { scheduleOutcomeReview } = await import("../src/agents/outcome-review.ts");
 const { sceneWords, toolSections } = await import("../src/agents/instruction-sections.ts");
 const { testApp } = await import("./helpers.ts");
@@ -307,10 +307,10 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
 describe("沉淀：事项收尾提名", () => {
   it("收尾运行能提名它收尾的事项，挂着的工作文件作为依据带上；别的事项不行", async () => {
     const app = fresh();
-    const { itemRoleTools } = await import("../src/items/item-role.ts");
+    const { itemRoleTools } = await import("../src/context/items/item-role.ts");
     expect(itemRoleTools("item-settle", { checks: [] }).addTools).toContain("nominate_distill");
     expect(itemRoleTools("item-settle", { expiring: ["x"] } as never).addTools ?? []).not.toContain("nominate_distill");
-    const { upsertItem } = await import("../src/items/store.ts");
+    const { upsertItem } = await import("../src/context/items/store.ts");
     const item = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "退款改造上线后看数" }, "user");
     const other = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "别的事" }, "user");
     const file = writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-28 退款改造.md", text: "明细", links: { item: item.id } });
@@ -605,7 +605,7 @@ describe("工作文件：成果和过程记录", () => {
     expect(one(app.db, "select attention, json_extract(meta, '$.process') p, json_extract(meta, '$.expiresAt') e from sources where id = ?", ids[2])).toEqual({ attention: null, p: null, e: null });
     expect(undoWorkRecords(app)).toMatchObject({ undone: 0, rows: 0 });
     // On the patrol: once per data directory.
-    const { fileWorkRecordsOnce } = await import("../src/sources/work.ts");
+    const { fileWorkRecordsOnce } = await import("../src/context/sources/work.ts");
     expect(fileWorkRecordsOnce(app, false)).toBeNull();
     expect(one(app.db, "select attention from sources where id = ?", ids[2])).toEqual({ attention: null });
     expect(fileWorkRecordsOnce(app, true)).toMatchObject({ changed: 1 });

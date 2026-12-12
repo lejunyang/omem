@@ -3,16 +3,16 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, getRun } from "../src/agents/runs.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { notify } from "../src/core/notify.ts";
-import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/items/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/context/items/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import "../src/channels/lark-mentions.ts";
 import { handFound } from "../src/mentions/mentions.ts";
-import { citationProblem } from "../src/items/notice.ts";
+import { citationProblem } from "../src/context/items/notice.ts";
 import { itemNotificationCard, namedCitations } from "../src/channels/item-notification.ts";
 import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
-import { nextRunDone } from "../src/items/lines.ts";
+import { nextRunDone } from "../src/context/items/work/lines.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -207,7 +207,7 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
 describe("宿主自己发的事项通知", () => {
   it("截止时间改晚只记下；提前到一天以内才推，要你做", async () => {
     const { app, item, ref } = fixture();
-    const { decidedDeadline } = await import("../src/items/change-deadline.ts");
+    const { decidedDeadline } = await import("../src/context/items/changes/change-deadline.ts");
     const change = (id: string, due: string, summary: string) => {
       const at = new Date().toISOString();
       run(app.db, `insert into item_changes(id,item_id,at,type,summary,refs,run_id,status,updated_at,due,origin) values(?,?,?,'deadline',?,?,'r_follow','noted',?,?,'follow')`, id, item.id, at, summary, JSON.stringify([ref("om_a")]), at, due);

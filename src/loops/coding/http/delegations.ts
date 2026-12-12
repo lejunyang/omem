@@ -17,9 +17,9 @@ import { HttpError } from "../../../core/util.ts";
 import { requestReviewAudience } from "../../../auth/routes.ts";
 import { audit, canAccessRun, canReadRun, requirePerm } from "../../../auth/permissions.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
-import { getItem } from "../../../items/store.ts";
+import { getItem } from "../../../context/items/store.ts";
 import { queueCodeWork } from "../../../agents/code-delegate.ts";
-import { workItem } from "../../../items/materials.ts";
+import { workItem } from "../../../context/items/work/materials.ts";
 import { readRunFile, type RunFile } from "../../../agents/run-file.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 

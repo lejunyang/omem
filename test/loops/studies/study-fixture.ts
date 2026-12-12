@@ -5,7 +5,7 @@ import { gitAsync } from "../../../src/core/git.ts";
 import { now } from "../../../src/core/util.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow, type FlowStage } from "../../../src/loops/flows/definitions.ts";
 import { advance, startFlow, reportStage } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";

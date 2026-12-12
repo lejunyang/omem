@@ -2,7 +2,7 @@ import { afterAll, expect, it } from "vitest";
 import { run } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { pairingInsights, pairingSql } from "../../../src/loops/insights/pairing.ts";
-import { closeReadProcess } from "../../../src/search/read-process.ts";
+import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { answerNote } from "../../../src/channels/lark-bot.ts";
 import { PAIR_LABELS } from "../../../src/loops/chat/pair/pair-labels.ts";

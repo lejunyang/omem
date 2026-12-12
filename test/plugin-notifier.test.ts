@@ -8,7 +8,7 @@ import { notifiers } from "../src/plugins/process-hooks.ts";
 import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { addNotificationSink, listNotifications, notify, releaseLater } from "../src/core/notify.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
 import { answerFromOutlet, drainOutlets, startNotifierOutlets } from "../src/plugins/notifier.ts";
 import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";

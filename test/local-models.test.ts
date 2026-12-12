@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { modelSource, OSDK_MODELS, osdkModelDir, prepareLocalModel, setOsdkForTests } from "../src/search/local-models.ts";
+import { modelSource, OSDK_MODELS, osdkModelDir, prepareLocalModel, setOsdkForTests } from "../src/context/search/local-models.ts";
 import { RERANKER, EMBEDDINGS } from "../src/setup.ts";
 
 const RERANK = "onnx-community/bge-reranker-v2-m3-ONNX";

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { requireItem } from "../../../items/access.ts";
+import { requireItem } from "../access.ts";
 import { OWNER } from "../../../core/users.ts";
 import { inScope, space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { HttpError, localStamp } from "../../../core/util.ts";
@@ -37,7 +37,7 @@ export function registerRequirementReadTools() {
       removed: z.boolean().optional().describe("也列出删除、移除的节点"),
     }),
     handler: async (ctx, a) => {
-      const { reqTree, reqStatuses, getReq, REQ_KIND_LABEL } = await import("../../../items/requirements.ts");
+      const { reqTree, reqStatuses, getReq, REQ_KIND_LABEL } = await import("../work/requirements.ts");
       const spaceId = a.under ? space(ctx, getReq(ctx.app, a.under).spaceId) : space(ctx, a.space);
       const nodes = reqTree(ctx.app, spaceId, { under: a.under, depth: a.depth, tests: a.tests, removed: a.removed });
       if (!nodes.length) return `空间 ${spaceId} 还没有需求树。用 save_requirements 建：先系统 / 模块 / 页面，再在下面加功能和测试点。`;
@@ -56,7 +56,7 @@ export function registerRequirementReadTools() {
     description: "读一个需求点：所在路径、需求原文、验收、依据、测试点、关联的其他需求点（可以在别的业务空间）、每次修改的时间线（更正 / 业务变更及原因）、最近一次评审里的实现状态和代码位置。",
     schema: z.object({ id: z.string().describe("需求点 id（q…，或 req:q…）") }),
     handler: async (ctx, a) => {
-      const { reqDetail, REQ_KIND_LABEL, REQ_CHANGE_LABEL } = await import("../../../items/requirements.ts");
+      const { reqDetail, REQ_KIND_LABEL, REQ_CHANGE_LABEL } = await import("../work/requirements.ts");
       const d = reqDetail(ctx.app, a.id);
       space(ctx, d.node.spaceId);
       const n = d.node;
@@ -100,7 +100,7 @@ export function registerSaveRequirementsTool() {
       })).min(1).max(200),
     }),
     handler: async (ctx, a) => {
-      const { saveReqs } = await import("../../../items/requirements.ts");
+      const { saveReqs } = await import("../work/requirements.ts");
       const ops = a.ops.map((o) => {
         const need = (v: unknown, what: string) => {
           if (v === undefined || v === null || v === "") throw new HttpError(400, `${o.op} 缺少 ${what}`);
@@ -111,7 +111,7 @@ export function registerSaveRequirementsTool() {
         if (o.op === "delete") return { op: "delete" as const, id: need(o.id, "id"), change: need(o.change, "change（correct 写错了删掉 / change 业务不要了）") as "correct" | "change", reason: o.reason, source_refs: o.source_refs };
         if (o.op === "restore") return { op: "restore" as const, id: need(o.id, "id"), reason: o.reason };
         return { op: o.op as "link" | "unlink", id: need(o.id, "id"), to: need(o.to, "to"), note: o.note };
-      }) as import("../../../items/requirements.ts").ReqOp[];
+      }) as import("../work/requirements.ts").ReqOp[];
       const r = saveReqs(ctx.app, ops, { by: ctx.actor === "user" ? "user" : "agent", label: ctx.actor === "user" ? "本人" : (ctx.spec ?? ctx.agentProfile ?? ctx.role ?? "agent"), runId: ctx.runId }, {
         canWrite: (id) => void writeSpace(ctx, id),
         canRead: (id) => void space(ctx, id),

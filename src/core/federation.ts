@@ -5,9 +5,9 @@ import { createSpace, findSpace, getSpace, updateSpace } from "./spaces.ts";
 import { HttpError, json, newId, now, slugify } from "./util.ts";
 import { createApiToken, findUser, OWNER } from "./users.ts";
 import { invite, peerJson } from "./peers.ts";
-import { search, type SearchOptions } from "../search/search.ts";
-import { deleteSource, sourceText, upsertSource } from "../sources/store.ts";
-import { deletePage, readPage, writePage } from "../wiki/store.ts";
+import { search, type SearchOptions } from "../context/search/search.ts";
+import { deleteSource, sourceText, upsertSource } from "../context/sources/store.ts";
+import { deletePage, readPage, writePage } from "../context/wiki/store.ts";
 import { getMemory, remember, retract, type MemoryKind } from "../context/memory/store.ts";
 import { keptHere, keptHereIds } from "../auth/visibility.ts";
 

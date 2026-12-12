@@ -10,7 +10,7 @@ import { run as runSql } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { agentProfileSchema, roleNames } from "../src/core/config.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
+import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "./helpers.ts";
 
 const cleanups: (() => Promise<unknown>)[] = [];

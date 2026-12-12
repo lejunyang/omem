@@ -33,7 +33,7 @@ import type { App } from "../../src/core/app.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { run } from "../../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../../src/core/spaces.ts";
-import { ASSIGNED_SWEEP_RULE } from "../../src/items/assigned-sweep.ts";
+import { ASSIGNED_SWEEP_RULE } from "../../src/context/items/members/assigned-sweep.ts";
 import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { pluginContext, type PluginEnv } from "../../src/plugins/blocks.ts";

@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { testApp } from "./helpers.ts";
 import { dbBackend } from "../src/core/db.ts";
 import { databaseTarget } from "../src/core/database.ts";
-import { ReadProcess, SearchTimeout, closeReadProcess, readProcess } from "../src/search/read-process.ts";
-import { vectorIndex } from "../src/search/vectors.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { ReadProcess, SearchTimeout, closeReadProcess, readProcess } from "../src/context/search/read-process.ts";
+import { vectorIndex } from "../src/context/search/vectors/vectors.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { createRun } from "../src/agents/runs.ts";
-import { search } from "../src/search/search.ts";
-import { searchLatency, searchRun } from "../src/search/trace.ts";
+import { search } from "../src/context/search/search.ts";
+import { searchLatency, searchRun } from "../src/context/search/trace.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { embedPending, embedQuery, resetEmbedder } from "../src/search/embeddings.ts";
+import { embedPending, embedQuery, resetEmbedder } from "../src/context/search/vectors/embeddings.ts";
 
 it("kills a synchronous read on its deadline, keeps HTTP responsive, and restarts read-only", async () => {
   const app = testApp();

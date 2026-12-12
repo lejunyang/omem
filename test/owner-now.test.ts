@@ -8,10 +8,10 @@ import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
 import { ownerAlreadyThere, ownerContextText, ownerInChat, ownerNow, ownerSessions, toldOwner } from "../src/agents/owner-now.ts";
-import { addItemEvent, upsertItem } from "../src/items/store.ts";
+import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { addLocalMaterials } from "../src/items/materials.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { addLocalMaterials } from "../src/context/items/work/materials.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { notify } from "../src/core/notify.ts";
 import { quietHandledNotification } from "../src/channels/notify-gate.ts";
 

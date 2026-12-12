@@ -7,7 +7,7 @@ import { OWNER } from "../core/users.ts";
 import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, type Run, type RunContext } from "./runs.ts";
 import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "./run-scope.ts";
-import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../items/places.ts";
+import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../context/items/members/places.ts";
 import { chatOfUri } from "../channels/chat-uri.ts";
 
 /**

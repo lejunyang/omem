@@ -17,7 +17,7 @@ import { runListenTriage, setListenTriageForTests, TRIAGE_KIND } from "../src/ch
 import { all, one, run } from "../src/core/db.ts";
 import { setAssist } from "../src/core/member-assist.ts";
 import { createApiToken, createUser, linkIdentity, OWNER, personalSpaceId } from "../src/core/users.ts";
-import { routineToday } from "../src/items/member-routine.ts";
+import { routineToday } from "../src/context/items/members/member-routine.ts";
 import { testApp } from "./helpers.ts";
 
 /**

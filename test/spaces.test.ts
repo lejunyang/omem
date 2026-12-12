@@ -7,11 +7,11 @@ import { afterAll, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { repositoryUrl } from "../src/core/repositories.ts";
 import { getSpace, listSpaces } from "../src/core/spaces.ts";
-import { listSources } from "../src/sources/store.ts";
-import { importText, syncDirectorySpace } from "../src/sources/import.ts";
+import { listSources } from "../src/context/sources/store.ts";
+import { importText, syncDirectorySpace } from "../src/context/sources/import.ts";
 import { testApp } from "./helpers.ts";
-import { pageContext, writePage } from "../src/wiki/store.ts";
-import { closeReadProcess } from "../src/search/read-process.ts";
+import { pageContext, writePage } from "../src/context/wiki/store.ts";
+import { closeReadProcess } from "../src/context/search/read-process.ts";
 
 const app = testApp();
 const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };

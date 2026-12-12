@@ -12,7 +12,7 @@ import { waitForRun } from "../src/agents/runs.ts";
 import { addPeer, invite } from "../src/core/peers.ts";
 import { allProfiles, saveConfig } from "../src/core/config.ts";
 import { listMemories } from "../src/context/memory/store.ts";
-import { importText } from "../src/sources/import.ts";
+import { importText } from "../src/context/sources/import.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

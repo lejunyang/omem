@@ -6,10 +6,10 @@ import { accessibleSpaces, activeUser, findUser, OWNER } from "../../../../core/
 import { usableFeatures } from "../../../../auth/connections.ts";
 import { asLarkUser } from "../../../../auth/lark-user.ts";
 import { findConnection } from "../../../../auth/vault.ts";
-import { sourceText, upsertSource, type UpsertResult } from "../../../../sources/store.ts";
-import { catalogSourceChanged } from "../../../../sources/catalog.ts";
-import { moveSource, sourceRoute } from "../../../../sources/archive.ts";
-import { kbHomeFor, noteKbRoute, pinned, type KbHome } from "../../../../sources/kb-home.ts";
+import { sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
+import { catalogSourceChanged } from "../../../../context/sources/catalog.ts";
+import { moveSource, sourceRoute } from "../../../../context/sources/intake/archive.ts";
+import { kbHomeFor, noteKbRoute, pinned, type KbHome } from "../../../../context/sources/intake/kb-home.ts";
 import { larkActing } from "../../../../channels/lark-cli.ts";
 import { type LarkDocMeta, normalizeDocUrl, fetchDoc, label, type Ctx, localize } from "./content.ts";
 import { newMediaCost, noteMediaCost } from "./media.ts";

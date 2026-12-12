@@ -6,9 +6,9 @@ import { HttpError, newId, now, sameJson, localStamp } from "../../core/util.ts"
 import { one, run } from "../../core/db.ts";
 import { OWNER, personalSpaceId, nameForOthers, userName, larkOpenIdOf, identityOwner, activeUser, findUser } from "../../core/users.ts";
 import { def, type Tool } from "../../kernel/tools/registry.ts";
-import { requireItem } from "../../items/access.ts";
+import { requireItem } from "../../context/items/access.ts";
 import { inScope, runThread, writeSpace, canRead, codeSpace } from "../../kernel/tools/scope.ts";
-import { validateItemRefs } from "../../items/evidence.ts";
+import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { manageSpaces, ownerAskedThisTurn, readerOf } from "../../kernel/tools/turn.ts";
 import { situationQuestionOfRun, situationOfRun, situationChatScope, situationSendError, allowSituationInvite } from "../../situations/chat.ts";
 import { getContext } from "../../channels/listen.ts";
@@ -17,19 +17,19 @@ import { actingFor, actingMember } from "../../rules/acting.ts";
 import { type LarkTargetArgs, larkGuard, larkDelivery, deliveryNote, larkTarget, cardBlock } from "../../adapters/channels/lark/tools/delivery.ts";
 import { runSendFile, runVisibleFile } from "../../kernel/tools/files.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../../agents/behavior-changes.ts";
-import { getItem } from "../../items/store.ts";
+import { getItem } from "../../context/items/store.ts";
 import { digest } from "../../agents/operation-policy.ts";
 import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normalizedInvites } from "../../adapters/channels/lark/tools/invites.ts";
 import { ownerOnly, featureGate, larkCommand, commandFeature, ownerDocGate } from "../../adapters/channels/lark/tools/documents.ts";
 import { held } from "../../kernel/tools/approval.ts";
 import { readerChats, readerAccess } from "../../auth/chat-readers.ts";
 import { requireBoardLarkMessages, boardLarkCommand } from "../../agents/board-lark-read.ts";
-import { getSource } from "../../sources/store.ts";
+import { getSource } from "../../context/sources/store.ts";
 import { requireReadable } from "../../auth/visibility.ts";
 import { storedPath } from "../../core/stored-files.ts";
 import { noteRuleWrite, recordIdsIn } from "../../rules/own-writes.ts";
 import { findThread } from "../../agents/threads.ts";
-import { isLarkImportUrl } from "../../sources/import.ts";
+import { isLarkImportUrl } from "../../context/sources/import.ts";
 import type { App } from "../../core/app.ts";
 import { withBot } from "../../core/bot-context.ts";
 import { asRuleLarkUser, asLarkUser } from "../../auth/lark-user.ts";
@@ -379,7 +379,7 @@ export function registerLarkFileAndWatchTools() {
       const L = await import("../../channels/listen.ts");
       const I = await import("../../channels/listen-items.ts");
       // A work item under a line is followed in the line's 关注 (items/tree.ts).
-      if (a.item) a = { ...a, item: (await import("../../items/tree.ts")).rootOf(ctx.app, a.item) };
+      if (a.item) a = { ...a, item: (await import("../../context/items/tree.ts")).rootOf(ctx.app, a.item) };
       // The owner names a 关注 the way they call it (“退款值班的关注”): its id or its name.
       let prev = a.context ? L.contextByIdOrName(ctx.app, a.context) : a.item ? L.itemContext(ctx.app, a.item) : null;
       if (a.item && prev && prev.itemId !== a.item) throw new HttpError(400, `关注 ${prev.id} 不是事项 ${a.item} 的`);

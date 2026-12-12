@@ -11,9 +11,9 @@ import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
 import { createApiToken, createUser, linkIdentity, personalSpaceId, updateUser } from "../src/core/users.ts";
-import { validateItemRefs } from "../src/items/evidence.ts";
+import { validateItemRefs } from "../src/context/items/work/evidence.ts";
 import { boot } from "../src/main.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp, readyHome } from "./helpers.ts";
 
 const HOUR = 3_600_000;

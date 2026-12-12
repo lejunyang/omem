@@ -17,7 +17,7 @@ import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 import { markUsed, recordRecalls } from "../src/context/memory/recall-stats.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 
 const at = (hours: number, minutes = 0) => new Date(Date.UTC(2025, 0, 1, hours, minutes)).toISOString();
 

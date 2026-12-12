@@ -43,12 +43,12 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         return;
       }
       if (component === "embeddings") {
-        const { embedPending, embedPendingMemories, embedPendingAsks } = await import("../../search/embeddings.ts");
+        const { embedPending, embedPendingMemories, embedPendingAsks } = await import("../../context/search/vectors/embeddings.ts");
         const named = setup.EMBEDDINGS.find((e) => e.id === (o.model ?? "bge-small-zh"));
         let model = o.model ?? named!.repo;
         if (named) model = o.osdk !== false && setup.osdkAvailable() ? setup.osdkEmbedding(named) : named.repo;
         const embeddings = { ...app.config.embeddings, provider: "local" as const, model, family: named?.id === "bge-m3" ? "bge-m3" as const : named ? "bge-zh" as const : undefined };
-        const { modelChange, replaceIndex } = await import("../../search/embedding-index.ts");
+        const { modelChange, replaceIndex } = await import("../../context/search/vectors/embedding-index.ts");
         const change = modelChange(app, { ...app.config, embeddings });
         if (change && o.confirmRebuild !== change.token)
           return console.log(`将清除 ${change.clear} 个向量、重算 ${change.rebuild} 条。确认后用相同参数加 --confirm-rebuild ${change.token} 再运行。`);

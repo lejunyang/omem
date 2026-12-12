@@ -3,9 +3,9 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { readFileSync, writeFileSync } from "node:fs";
 import { PostgresDriver } from "../src/core/sql-driver/index.ts";
 import { sqlDriverDb, all, one, exec } from "../src/core/db.ts";
-import { PostgresBm25TextIndex } from "../src/search/postgres-bm25-text-index.ts";
+import { PostgresBm25TextIndex } from "../src/context/search/postgres/postgres-bm25-text-index.ts";
 import { withTextPostgres } from "./text-index-pg-experiment.ts";
-import type { TextRecord } from "../src/search/text-index.ts";
+import type { TextRecord } from "../src/context/search/text-index.ts";
 import type { PgConnection } from "./sql-pg-check.ts";
 if (!isMainThread) {
   const { connection,records,offset,driverDir } = workerData as { connection: PgConnection; records:TextRecord[];offset:number;driverDir:string };

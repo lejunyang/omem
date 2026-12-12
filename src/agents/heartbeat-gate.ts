@@ -2,7 +2,7 @@ import { decideScene, describeScene, recordDecisionSweep } from "../core/decisio
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { now } from "../core/util.ts";
-import type { Item } from "../items/store.ts";
+import type { Item } from "../context/items/store.ts";
 import { ownerContextParts } from "./owner-now.ts";
 
 /**

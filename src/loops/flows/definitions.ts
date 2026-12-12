@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { HttpError, stableJson } from "../../core/util.ts";
-import type { Item } from "../../items/store.ts";
+import type { Item } from "../../context/items/store.ts";
 import { TOOL_GROUPS } from "../../agents/tool-help.ts";
 import { pruneGateGrants } from "./gates.ts";
 import { pluginObjectKind } from "../../plugins/objects.ts";

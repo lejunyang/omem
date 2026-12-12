@@ -11,10 +11,10 @@ import { cancelAsk } from "../../agents/asks.ts";
 import { createRun, getRun, registerHandler, runUser, setRunOutput, type Run } from "../../agents/runs.ts";
 import type { WorktreeRef } from "../../agents/worktree-index.ts";
 import type { AppliedTarget } from "../../agents/code.ts";
-import { addItemEvent, getItem } from "../../items/store.ts";
-import { addLocalMaterials } from "../../items/materials.ts";
-import { addChange } from "../../items/changes.ts";
-import { materialCandidates } from "../../items/places.ts";
+import { addItemEvent, getItem } from "../../context/items/store.ts";
+import { addLocalMaterials } from "../../context/items/work/materials.ts";
+import { addChange } from "../../context/items/changes/changes.ts";
+import { materialCandidates } from "../../context/items/members/places.ts";
 import { itemFlow, getStage } from "./store.ts";
 
 type Commit = { hash: string; title: string; body: string; files: string };

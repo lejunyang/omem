@@ -27,7 +27,7 @@ export function larkCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--apply", "真的合并")
     .action(async (o) => {
       const app = open();
-      const { mergeDuplicateDocs } = await import("../../sources/duplicates.ts");
+      const { mergeDuplicateDocs } = await import("../../context/sources/links/duplicates.ts");
       const r = mergeDuplicateDocs(app, { space: o.space, dryRun: !o.apply });
       if (r.dryRun) {
         console.log(`${r.pairs} 对重复${r.pairs ? "（加 --apply 合并）" : ""}`);

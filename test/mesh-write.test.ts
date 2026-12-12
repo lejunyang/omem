@@ -10,7 +10,7 @@ import { addPeer, invite } from "../src/core/peers.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { importText } from "../src/sources/import.ts";
+import { importText } from "../src/context/sources/import.ts";
 
 /**
  * The owner's two devices (docs/v2/mesh.md §5): the server is the home of a space, the laptop keeps a

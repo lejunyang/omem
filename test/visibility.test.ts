@@ -6,16 +6,16 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { setAuthFetchForTests } from "../src/auth/providers.ts";
 import { storeConnection } from "../src/auth/vault.ts";
 import { keptHere, setVisibility, sourceReadable, sourceVisible } from "../src/auth/visibility.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { addMaterials, itemMaterials } from "../src/items/materials.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { addMaterials, itemMaterials } from "../src/context/items/work/materials.ts";
 import { one, run } from "../src/core/db.ts";
 import { fedSearch, serviceAccount, setShares } from "../src/core/federation.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { importText } from "../src/sources/import.ts";
-import { getSource, upsertSource } from "../src/sources/store.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { getSource, upsertSource } from "../src/context/sources/store.ts";
 
 /** Sources seen by fewer people than their space (docs/v2/multi-user.md “材料级可见性”). */
 describe("who may see a source", async () => {

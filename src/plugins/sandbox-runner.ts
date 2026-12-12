@@ -1,7 +1,7 @@
 import type { TelemetrySubscription } from "../../packages/plugin-sdk/telemetry.ts";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { htmlToMarkdown } from "../sources/html.ts";
+import { htmlToMarkdown } from "../context/sources/html.ts";
 import type { PlatformReader, PluginApi, PluginConnection, PluginPlatform, PluginTool, PluginObject, PluginHook } from "./types.ts";
 import { validateObject } from "./objects.ts";
 import { hookMetadata, validateHook } from "./hooks.ts";

@@ -6,11 +6,11 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { setAttention } from "../src/sources/attention.ts";
-import { saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
-import { finishJudging, judgingGate, startJudging } from "../src/sources/ingest-homing.ts";
-import { getSource, markIngestedTo, upsertSource } from "../src/sources/store.ts";
-import { vectorIndex } from "../src/search/vectors.ts";
+import { setAttention } from "../src/context/sources/intake/attention.ts";
+import { saveArchiveRule, sourceRoute } from "../src/context/sources/intake/archive.ts";
+import { finishJudging, judgingGate, startJudging } from "../src/context/sources/intake/ingest-homing.ts";
+import { getSource, markIngestedTo, upsertSource } from "../src/context/sources/store.ts";
+import { vectorIndex } from "../src/context/search/vectors/vectors.ts";
 import { testApp } from "./helpers.ts";
 
 // Where new material belongs is judged by the 整理 that reads it (src/sources/ingest-homing.ts): no

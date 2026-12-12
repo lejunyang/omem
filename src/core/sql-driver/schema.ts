@@ -8,7 +8,7 @@ import { WRITER_LOCK_KEY } from "./index.ts";
 import { modules } from "../../kernel/modules/host.ts";
 import { MODULE_VERSIONS_TABLE } from "../../kernel/modules/migrations.ts";
 export { MODULE_VERSIONS_TABLE } from "../../kernel/modules/migrations.ts";
-import type { TextRanking } from "../../search/postgres-text-ranking.ts";
+import type { TextRanking } from "../../context/search/postgres/postgres-text-ranking.ts";
 
 /**
  * PostgreSQL structure versions. A PostgreSQL database records which SQLite migration count its

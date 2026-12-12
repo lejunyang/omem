@@ -8,8 +8,8 @@
         "eligibleIds"
       ],
       "evidence": [
-        "src/wiki/miss-leads.ts:97",
-        "src/wiki/miss-leads.ts:105"
+        "src/context/wiki/miss-leads.ts:97",
+        "src/context/wiki/miss-leads.ts:105"
       ],
       "why": "eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序",
       "excludedTables": []
@@ -119,7 +119,7 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/sources/archive.ts:109",
+        "src/context/sources/intake/archive.ts:109",
         "src/core/pull-data.ts:77"
       ],
       "why": "按origin_space/uri与source_id定位，同步用自然键，不消费自身rowid"
@@ -132,7 +132,7 @@
       ],
       "excludedTables": [],
       "evidence": [
-        "src/sources/archive.ts:107",
+        "src/context/sources/intake/archive.ts:107",
         "src/core/pull-data.ts:76"
       ],
       "why": "按source_id定位路由，同步用自然键，不消费自身rowid"

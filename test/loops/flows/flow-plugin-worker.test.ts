@@ -9,7 +9,7 @@ import { itemProgress } from "../../../src/agents/progress.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowView, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 
 const app = testApp();
 const modes = ["isolated", "inprocess"] as const;

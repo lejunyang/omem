@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
-import { findItem, itemEvents } from "../items/store.ts";
+import { findItem, itemEvents } from "../context/items/store.ts";
 import { situationMarks } from "./marks.ts";
 import { finishSituation, listSituations, requireInstance, startSituation } from "./instances.ts";
 

@@ -7,10 +7,10 @@ import { setKey } from "../src/core/ai-keys.ts";
 import { addNotificationSink, notify } from "../src/core/notify.ts";
 import { one, run } from "../src/core/db.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 
 describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-heartbeat-"));

@@ -10,11 +10,11 @@ import { createSpace } from "../src/core/spaces.ts";
 import { createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { setAttention } from "../src/sources/attention.ts";
-import { chatBrief, organizedChats, sourceIdsIn } from "../src/sources/chat-brief.ts";
-import { archiveEvidenceFor } from "../src/sources/homing.ts";
-import { markIngestRead, upsertSource } from "../src/sources/store.ts";
-import { generateWiki } from "../src/wiki/generate.ts";
+import { setAttention } from "../src/context/sources/intake/attention.ts";
+import { chatBrief, organizedChats, sourceIdsIn } from "../src/context/sources/intake/chat-brief.ts";
+import { archiveEvidenceFor } from "../src/context/sources/intake/homing.ts";
+import { markIngestRead, upsertSource } from "../src/context/sources/store.ts";
+import { generateWiki } from "../src/context/wiki/generate.ts";
 
 /**
  * 第二期 (docs/v2/source-findings.md): writing the Wiki, filing and grading read what 整理 already wrote

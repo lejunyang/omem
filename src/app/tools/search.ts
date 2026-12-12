@@ -1,10 +1,10 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { codeVersions, codeVersion } from "../../sources/code-index.ts";
-import { type HitType, type SearchOptions, search } from "../../search/search.ts";
-import { embeddingSpaces } from "../../search/embeddings.ts";
-import { readWatchOrigins, readProcess } from "../../search/read-process.ts";
+import { codeVersions, codeVersion } from "../../context/sources/code/code-index.ts";
+import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
+import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
+import { readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../auth/visibility.ts";
 import { OWNER } from "../../core/users.ts";
 import {
@@ -14,11 +14,11 @@ import {
 import { def } from "../../kernel/tools/registry.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
 import { readerSources, readerAccess, readerAccessNow } from "../../auth/chat-readers.ts";
-import { sourceText, getSource, readSource, listSources } from "../../sources/store.ts";
-import { terms } from "../../search/tokenize.ts";
-import { recordSearch, recordSearchOpen } from "../../search/search-log.ts";
-import { citeTranslate, citedFooter, citeText } from "../../sources/cite-anchors.ts";
-import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, levelSql, LEVELS } from "../../sources/attention.ts";
+import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
+import { terms } from "../../context/search/tokenize.ts";
+import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
+import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
+import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, levelSql, LEVELS } from "../../context/sources/intake/attention.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
 import { spacesFor, readerOf, ownProfile } from "../../kernel/tools/turn.ts";

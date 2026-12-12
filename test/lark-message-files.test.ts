@@ -131,7 +131,7 @@ it("a member's turn saves a chat's attachment where the chat is filed, and those
   try {
     const { createUser, linkIdentity } = await import("../src/core/users.ts");
     const { forgetReaders, readerAccess } = await import("../src/auth/chat-readers.ts");
-    const { keepOriginal } = await import("../src/sources/import.ts");
+    const { keepOriginal } = await import("../src/context/sources/import.ts");
     for (const [id, name, openId] of [["xiaowang", "小王", "ou_wang"], ["xiaolin", "小林", "ou_lin"], ["xiaozhou", "小周", "ou_zhou"]]) {
       createUser(app, { id, name });
       linkIdentity(app, id, "lark", openId);

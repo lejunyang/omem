@@ -8,13 +8,13 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { all } from "../src/core/db.ts";
 import { createSpace, relateSpaces, updateSpace } from "../src/core/spaces.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { importText } from "../src/sources/import.ts";
-import { pageExists, readPage } from "../src/wiki/store.ts";
-import { getGeneration, pageChecks, reportText, startGeneration } from "../src/wiki/verify.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { pageExists, readPage } from "../src/context/wiki/store.ts";
+import { getGeneration, pageChecks, reportText, startGeneration } from "../src/context/wiki/verify.ts";
 import { getRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { listQuestions } from "../src/wiki/questions.ts";
-import { auditCandidates } from "../src/quality/audit.ts";
+import { listQuestions } from "../src/context/wiki/questions.ts";
+import { auditCandidates } from "../src/context/sources/quality/audit.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

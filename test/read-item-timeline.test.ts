@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { addItemEvent, itemEvents, upsertItem } from "../src/items/store.ts";
+import { addItemEvent, itemEvents, upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

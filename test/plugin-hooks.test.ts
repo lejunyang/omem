@@ -8,7 +8,7 @@ import { createApiToken, createUser } from "../src/core/users.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { auditLog } from "../src/auth/permissions.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { attachObject } from "../src/loops/flows/plugins/objects.ts";
 import { pluginHook, registerHook } from "../src/plugins/hooks.ts";
 import { HOOK_ACCEPT_MS } from "../src/plugins/hook-accept.ts";

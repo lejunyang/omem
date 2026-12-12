@@ -8,12 +8,12 @@ import { setVisibility } from "../src/auth/visibility.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { itemEvents, upsertItem } from "../src/items/store.ts";
+import { itemEvents, upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { listFindings } from "../src/sources/findings.ts";
-import { chatOpenItems, personKey, personOfPage, profileFacts, speakerProfiles } from "../src/sources/profiles.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { listFindings } from "../src/context/sources/findings.ts";
+import { chatOpenItems, personKey, personOfPage, profileFacts, speakerProfiles } from "../src/context/sources/profiles.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 
 /** 整理结果与画像 (docs/v2/source-findings.md): stored once, cited, filtered per reader, corrected as a chain. */
 describe("source findings and profiles", async () => {

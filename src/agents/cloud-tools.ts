@@ -5,7 +5,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { activeUser, findUser, OWNER, scopeFor } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
-import { searchRun } from "../search/trace.ts";
+import { searchRun } from "../context/search/trace.ts";
 import { addRunEvent, runUser, getRun, setRunOutput, isStopping } from "./runs.ts";
 import { callTool, toolList, toolSchemas } from "./tools.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";

@@ -15,7 +15,7 @@ import { one, run } from "../core/db.ts";
 import { addNotificationSink, setPushChannel } from "../core/notify.ts";
 import { nameForOthers, OWNER } from "../core/users.ts";
 import { withBot } from "../core/bot-context.ts";
-import { findSourceByUri, sourceText } from "../sources/store.ts";
+import { findSourceByUri, sourceText } from "../context/sources/store.ts";
 import { answerFromChannel, resolveCitations } from "./common.ts";
 import { registerCodeProgress } from "./lark-code-progress.ts";
 import { registerLarkAsks } from "./lark-asks.ts";

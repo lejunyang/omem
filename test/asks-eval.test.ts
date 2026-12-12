@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { evaluateAsks } from "../scripts/eval/asks.ts";
-import { closeReadProcess } from "../src/search/read-process.ts";
+import { closeReadProcess } from "../src/context/search/read-process.ts";
 import { testApp } from "./helpers.ts";
 
 it("recalls every paraphrase in the synthetic fixture while preserving title retrieval", async () => {

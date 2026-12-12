@@ -3,8 +3,8 @@ import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
 import { json } from "../core/util.ts";
 import { createRun, type RunContext } from "../agents/runs.ts";
-import { importFile } from "../sources/import.ts";
-import { upsertSource } from "../sources/store.ts";
+import { importFile } from "../context/sources/import.ts";
+import { upsertSource } from "../context/sources/store.ts";
 import type { ResourceRef } from "./lark-messages.ts";
 
 /** Queue after the message and original files are committed. Failed jobs are retried explicitly. */

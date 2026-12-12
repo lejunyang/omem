@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { adapterPackage, adapterPrefix } from "../src/core/peer-inspect.ts";
 import { peerCommands, runPeerCommand } from "../src/core/peer-exec.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { saveProbe } from "../src/agents/probe.ts";
 import { testApp } from "./helpers.ts";

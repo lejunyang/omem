@@ -13,7 +13,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { now } from "../../../src/core/util.ts";
-import { itemEvents, upsertItem } from "../../../src/items/store.ts";
+import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";
 import { onProtoStage, promoteProto, recordStage, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
 import { confirmProto, getProto } from "../../../src/loops/uidesign/protos/index.ts";

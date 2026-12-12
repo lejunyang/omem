@@ -8,8 +8,8 @@ import { releaseAll } from "../src/agents/sessions.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { accessibleSpaces, addMember, createApiToken, createUser, linkIdentity, resolveIdentity } from "../src/core/users.ts";
-import { listItems } from "../src/items/store.ts";
-import { importText } from "../src/sources/import.ts";
+import { listItems } from "../src/context/items/store.ts";
+import { importText } from "../src/context/sources/import.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

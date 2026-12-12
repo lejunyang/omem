@@ -4,7 +4,7 @@ import { resolve, sep } from "node:path";
 import type { App } from "./core/app.ts";
 import { listSpaces } from "./core/spaces.ts";
 import { sha256, truncate } from "./core/util.ts";
-import { upsertSource } from "./sources/store.ts";
+import { upsertSource } from "./context/sources/store.ts";
 
 /**
  * Capture coding-agent sessions as personal experience. Wire it as a Claude

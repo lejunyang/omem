@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ask } from "../src/agents/jobs.ts";
 import { runEvents, waitForRun } from "../src/agents/runs.ts";
 import { listMemories } from "../src/context/memory/store.ts";
-import { importText } from "../src/sources/import.ts";
+import { importText } from "../src/context/sources/import.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

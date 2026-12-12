@@ -10,8 +10,8 @@ import { HttpError, json, now, truncate } from "../core/util.ts";
 import { findRule, saveRule, deleteRule } from "../rules/store.ts";
 import { contextRevision, getContext, restoreContextRevision } from "../channels/listen.ts";
 import { playbookPath } from "../channels/listen-cases.ts";
-import { workUri, writeWorkFile } from "../sources/work.ts";
-import { deleteSource } from "../sources/store.ts";
+import { workUri, writeWorkFile } from "../context/sources/work.ts";
+import { deleteSource } from "../context/sources/store.ts";
 import type { RunTrigger } from "../core/run-trigger.ts";
 import { addMessage, findThread } from "./threads.ts";
 import { forgetSkillCache, listSkillFiles, readSkillFile, splitFrontmatter } from "./specs.ts";
@@ -20,7 +20,7 @@ import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 import { cancelAsk, conversationOfRun, createAsk, lapseAsk, registerAskHandler, reviseAsk, uiLink } from "./asks.ts";
 import { closeRevised, followedFor } from "./evolution-follow.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
-import { contentVersion, recordChoice } from "../items/choices.ts";
+import { contentVersion, recordChoice } from "../context/items/choices.ts";
 
 export const BEHAVIOR_CHANGE = "behavior-change";
 /** How long a change can be taken back from its notice; left alone, it stays. */

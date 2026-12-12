@@ -7,9 +7,9 @@ import { createSpace } from "../src/core/spaces.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { one, run } from "../src/core/db.ts";
 import { listNotifications, notify } from "../src/core/notify.ts";
-import { deliverDueReminders } from "../src/items/reminders.ts";
-import { getItem, itemEvents, upsertItem, reminderSourceRefs } from "../src/items/store.ts";
-import { upsertSource, deleteSource } from "../src/sources/store.ts";
+import { deliverDueReminders } from "../src/context/items/reminders.ts";
+import { getItem, itemEvents, upsertItem, reminderSourceRefs } from "../src/context/items/store.ts";
+import { upsertSource, deleteSource } from "../src/context/sources/store.ts";
 import { notificationOrigins } from "../src/channels/common.ts";
 import { itemDigestCard, itemNotificationCard } from "../src/channels/item-notification.ts";
 import { getInteraction, recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
@@ -238,7 +238,7 @@ describe("item evidence and notification scope", () => {
     const open = upsertItem(app, undefined, { title: "接口联调", spaceId: "project-a" });
     for (const [pid, target] of [["ip_old1", open.id], ["ip_old2", item.id]])
       run(app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,note,source_refs,created_at) values(?,?,'owner','personal','以前攒下的进展',?,?)", pid, target, JSON.stringify([fresh]), "2026-11-01T00:00:00.000Z");
-    const { settleItemUpdates } = await import("../src/items/update-proposals.ts");
+    const { settleItemUpdates } = await import("../src/context/items/changes/update-proposals.ts");
     expect(settleItemUpdates(app)).toEqual({ applied: 1, rejected: 1 });
     expect(settleItemUpdates(app)).toEqual({ applied: 0, rejected: 0 });
     expect(itemEvents(app, open.id).find((e) => e.text.startsWith("以前攒下的进展"))).toMatchObject({ at: "2026-11-01T00:00:00.000Z" });

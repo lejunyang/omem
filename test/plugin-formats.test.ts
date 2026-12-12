@@ -11,12 +11,12 @@ import { createApiToken, createUser } from "../src/core/users.ts";
 import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
 import { kindBrief, parserList, pickParser } from "../src/plugins/formats.ts";
 import { loadPlugins, manifestSchema, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
-import { search } from "../src/search/search.ts";
+import { search } from "../src/context/search/search.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { importDirectory, importFile, importText } from "../src/sources/import.ts";
-import { findSourceByUri, readSource, reindexSource, sourceOutline } from "../src/sources/store.ts";
-import { pagesToCheck, runWikiUpkeep } from "../src/wiki/upkeep.ts";
-import { readPage } from "../src/wiki/store.ts";
+import { importDirectory, importFile, importText } from "../src/context/sources/import.ts";
+import { findSourceByUri, readSource, reindexSource, sourceOutline } from "../src/context/sources/store.ts";
+import { pagesToCheck, runWikiUpkeep } from "../src/context/wiki/upkeep.ts";
+import { readPage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

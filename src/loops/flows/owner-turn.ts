@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
-import type { Item } from "../../items/store.ts";
+import type { Item } from "../../context/items/store.ts";
 import { ordinaryOwnerTurn, type FlowStage } from "./definitions.ts";
 import { latestCodeWork } from "./objects.ts";
 import type { StageRow } from "./store.ts";

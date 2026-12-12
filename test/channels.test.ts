@@ -6,7 +6,7 @@ import { WebSocketServer } from "ws";
 import { chunkMessage, plainCitations } from "../src/channels/common.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { listSources } from "../src/sources/store.ts";
+import { listSources } from "../src/context/sources/store.ts";
 
 describe("channel helpers", () => {
   it("reduces internal links to labels", () => {

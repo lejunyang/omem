@@ -258,7 +258,7 @@ export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; 
 export async function proposeProbe(app: App, from: { runId: string | null; conversationId?: string | null }, raw: unknown) {
   const p = proposalSchema.parse(raw);
   if (getProbe(app, p.name)) throw new HttpError(409, `预查库里已经有「${p.name}」：换个名字，或让本人在预查页改它`);
-  const { fingerprint, mayPropose } = await import("../items/choices.ts");
+  const { fingerprint, mayPropose } = await import("../context/items/choices.ts");
   const may = mayPropose(app, OWNER, "probe", fingerprint(p.name));
   if (!may.ok) throw new HttpError(409, `不再提这个预查：${may.why}`);
   // Checked before it reaches the owner: a proposal that cannot be saved is no proposal.
@@ -279,7 +279,7 @@ export async function decideProposal(app: App, payload: { proposal: Proposal }, 
     saveProbe(app, { name: p.name, description: p.description, match: p.match, runtime: p.runtime, code: p.code, timeoutSec: p.timeout_sec, direct: p.direct }, OWNER, "proposal");
     return proposalCard(p, { saved: true, by, at, note: "已进预查库" }, app.config.timezone);
   }
-  const { recordChoice, fingerprint } = await import("../items/choices.ts");
+  const { recordChoice, fingerprint } = await import("../context/items/choices.ts");
   recordChoice(app, { userId: OWNER, kind: "probe", target: fingerprint(p.name), choice: "drop", via: "lark-card", reason: truncate(p.description, 200) });
   return proposalCard(p, { saved: false, by, at, note: "以后不再提同名的预查" }, app.config.timezone);
 }

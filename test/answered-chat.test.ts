@@ -4,7 +4,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
-import { validateItemRefs } from "../src/items/evidence.ts";
+import { validateItemRefs } from "../src/context/items/work/evidence.ts";
 import { testApp } from "./helpers.ts";
 
 it("a member's run reads and cites the group chat it is answering, though the group is filed in the owner's space", async () => {

@@ -7,8 +7,8 @@ import { createRun } from "../agents/runs.ts";
 import { answerAsk, createAsk, registerAskHandler, type Ask } from "../agents/asks.ts";
 import type { UiField } from "../agents/ui-blocks.ts";
 import { listContexts } from "../channels/listen.ts";
-import { findItem, type Item } from "../items/store.ts";
-import { fingerprint, mayPropose, recentChoices, registerChoiceReader } from "../items/choices.ts";
+import { findItem, type Item } from "../context/items/store.ts";
+import { fingerprint, mayPropose, recentChoices, registerChoiceReader } from "../context/items/choices.ts";
 import { OWNER_WORDS } from "./awareness.ts";
 import { saveSituation, type SituationInput } from "./settings.ts";
 

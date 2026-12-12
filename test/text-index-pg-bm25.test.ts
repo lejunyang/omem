@@ -2,13 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync, rmSync } from "node:fs";
 import { sqliteTestApp } from "./helpers.ts";
 import { seedTextFixture, queries } from "./text-index-fixture.ts";
-import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
+import { SQLiteTextIndex } from "../src/context/search/sqlite-text-index.ts";
 import { withPgTextsearch } from "../scripts/text-index-pg-bm25.ts";
-import { PostgresPgTextsearchIndex } from "../src/search/postgres-pg-textsearch-index.ts";
+import { PostgresPgTextsearchIndex } from "../src/context/search/postgres/postgres-pg-textsearch-index.ts";
 import { copyTextMainTables, textPostgresSkipReason } from "../scripts/text-index-pg-experiment.ts";
 import { all, run, tx, type Db } from "../src/core/db.ts";
-import { terms, queryTerms } from "../src/search/tokenize.ts";
-import type { TextQuery } from "../src/search/text-index.ts";
+import { terms, queryTerms } from "../src/context/search/tokenize.ts";
+import type { TextQuery } from "../src/context/search/text-index.ts";
 
 const runtime = process.env.OMEM_PG_BM25_RUNTIME;
 const reason = textPostgresSkipReason() ?? (!runtime ? "设置 OMEM_PG_BM25_RUNTIME 指向隔离的扩展运行时" : undefined);

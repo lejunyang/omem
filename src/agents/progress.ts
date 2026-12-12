@@ -4,14 +4,14 @@ import { HttpError } from "../core/util.ts";
 import { runPredicate } from "../auth/run-scope.ts";
 import { can, canReadRun, runAudience } from "../auth/permissions.ts";
 import { stageEvidence, type EvidenceTarget } from "./progress-evidence.ts";
-import type { Item } from "../items/store.ts";
-import { requireItem } from "../items/access.ts";
+import type { Item } from "../context/items/store.ts";
+import { requireItem } from "../context/items/access.ts";
 import { describeStage } from "../loops/flows/definitions.ts";
 import { held, itemFlow, itemStages, waitText, type ItemFlow } from "../loops/flows/store.ts";
 import { findings, isStudy, type Direction, type Trial } from "../loops/studies/store.ts";
 import { listCheckpoints, recordedTasks, type TaskState } from "./code-tasks.ts";
 import { reviewsOf } from "./review.ts";
-import { readBoard } from "./work-board.ts";
+import { readBoard } from "../context/work/work-board.ts";
 import { Forest, rootRun, runForest, visibleRuns, type Node, type Reader, type Usage } from "./progress-runs.ts";
 
 type TaskStatus = "pending" | "queued" | "running" | "submitted" | "accepted" | "redo" | "blocked" | "failed" | "cancelled";

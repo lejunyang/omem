@@ -9,7 +9,7 @@ import { routeWatchedMessages, seedContext } from "../src/channels/lark-watch.ts
 import { chatListened, contextsOfChat, getContext, migrateWatches, saveContext } from "../src/channels/listen.ts";
 import { casesText, nearCases, playbookOf } from "../src/channels/listen-cases.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 afterEach(() => setLarkClient(null));

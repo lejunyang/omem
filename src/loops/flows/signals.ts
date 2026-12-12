@@ -12,7 +12,7 @@ import { codePatches, type AppliedTarget } from "../../agents/code.ts";
 import { workState } from "../../agents/code-tasks.ts";
 import type { WorktreeRef } from "../../agents/worktree-index.ts";
 import { listCheckpoints } from "../../agents/code-tasks.ts";
-import { getItem } from "../../items/store.ts";
+import { getItem } from "../../context/items/store.ts";
 import { signalIdentity, describeStage, type FlowStage } from "./definitions.ts";
 import { completeBySignal } from "./engine.ts";
 import { findObject } from "./objects.ts";

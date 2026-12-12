@@ -190,7 +190,7 @@ describe("asking the owner", () => {
     try {
       const earlier = "r0abcdefgh0123456789";
       run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", earlier, "agent", "personal", "done", "小王问退款口径那次", "{}", new Date().toISOString());
-      const { upsertItem } = await import("../src/items/store.ts");
+      const { upsertItem } = await import("../src/context/items/store.ts");
       const { saveRule } = await import("../src/rules/store.ts");
       const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造验收" }, "user");
       const rule = saveRule(app, { name: "合同到期提醒", description: "合同到期提醒", enabled: true, trigger: { event: "message" }, conditions: null, judge: "ai", actions: [{ type: "notify" }] });

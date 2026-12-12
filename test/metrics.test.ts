@@ -9,9 +9,9 @@ import { threadMessages } from "../src/agents/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, METRIC_ORIGIN_MIGRATION, one, openDb, run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";
-import { collectDue, defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../src/data/metrics.ts";
-import { snapshotOmemUsage } from "../src/data/omem-usage.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { collectDue, defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../src/context/metrics/metrics.ts";
+import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const tool = (app: ReturnType<typeof testApp>, runId: string | null = null) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
@@ -381,9 +381,9 @@ describe("where metrics come from and what the owner decides", () => {
 
   it("lists reports: files under 数据/报表/ and work files with charts, an item's and those under it", async () => {
     const app = testApp();
-    const { createLine } = await import("../src/items/lines.ts");
-    const { setParent } = await import("../src/items/parent.ts");
-    const { writeWorkFile } = await import("../src/sources/work.ts");
+    const { createLine } = await import("../src/context/items/work/lines.ts");
+    const { setParent } = await import("../src/context/items/parent.ts");
+    const { writeWorkFile } = await import("../src/context/sources/work.ts");
     const line = await createLine(app, { name: "示例商城 · 退款改造", goal: "部分发货只退已发货的行" }, "owner");
     const req = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款申请页改版" } as never, "user");
     setParent(app, req.id, line.id);
@@ -407,14 +407,14 @@ describe("where metrics come from and what the owner decides", () => {
 
   it("a line that ends stops its proposals too, and opened again they are proposals again", async () => {
     const app = testApp();
-    const { createLine } = await import("../src/items/lines.ts");
+    const { createLine } = await import("../src/context/items/work/lines.ts");
     const line = await createLine(app, { name: "示例商城 · 退款改造", goal: "部分发货只退已发货的行" }, "owner");
     const bg = background(app);
     await callTool(bg, "metric_define", { name: "退款接口报错率", why: "接口有没有更容易出错", query: "前端监控：失败率", item: line.id, schedule: "daily" });
     defineMetric(app, { name: "部分退款占比", query: "订单库", itemId: line.id, schedule: "daily" });
     upsertItem(app, line.id, { status: "done" } as never, "user");
     expect(listMetrics(app, { itemId: line.id }).map((m) => m.status)).toEqual(["paused", "paused"]);
-    const { keepItem } = await import("../src/items/expiry.ts");
+    const { keepItem } = await import("../src/context/items/changes/expiry.ts");
     keepItem(app, line.id, "user");
     expect(Object.fromEntries(listMetrics(app, { itemId: line.id }).map((m) => [m.name, m.status]))).toEqual({ 退款接口报错率: "proposed", 部分退款占比: "active" });
   });
@@ -424,9 +424,9 @@ describe("metrics on the data page", () => {
   it("groups work metrics by their line, lists the data work files, and a change on a brand-new item still records and tells", async () => {
     const app = testApp();
     app.config.notify.firstNudgeDelayMinutes = 30;
-    const { createLine } = await import("../src/items/lines.ts");
-    const { setParent } = await import("../src/items/parent.ts");
-    const { writeWorkFile } = await import("../src/sources/work.ts");
+    const { createLine } = await import("../src/context/items/work/lines.ts");
+    const { setParent } = await import("../src/context/items/parent.ts");
+    const { writeWorkFile } = await import("../src/context/sources/work.ts");
     const line = await createLine(app, { name: "示例商城 · 退款改造", goal: "部分发货只退已发货的行" }, "owner");
     const req = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款申请页改版" } as never, "user");
     setParent(app, req.id, line.id);

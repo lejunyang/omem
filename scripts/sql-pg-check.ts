@@ -252,7 +252,7 @@ export function errorKind(error: PgError): string {
 export function scopeReason(entry: SqlEntry, schema: CheckSchema, inventory?: Inventory): string | undefined {
   if (SQLITE_FILE_MODULES.some(m => m.file === entry.file)) return "SQLite 文件专用模块";
   if (inventory?.entryCalls.some(c => c.file === entry.file && c.line === entry.line && c.name.startsWith("sqlite"))) return "sqlite 专用入口";
-  if (entry.origin === "migration" || entry.file === "src/items/provider-schema.ts" && entry.function === "migrateItemProviders" || entry.file === "src/core/db.ts" && entry.function === "openDb") return "历史迁移";
+  if (entry.origin === "migration" || entry.file === "src/context/items/provider-schema.ts" && entry.function === "migrateItemProviders" || entry.file === "src/core/db.ts" && entry.function === "openDb") return "历史迁移";
   if (!entry.static) return "动态拼接";
   if (entry.sqlite.includes("create trigger") || tokenize(entry.sql).tokens.filter(isCode).some((t, n, code) => word(t) === "trigger" && ["create", "drop", "alter"].includes(word(code[n - 1])))) return "触发器";
   const identifiers = tokenize(entry.sql).tokens.filter(isCode).map(t => word(t) || (t.kind === "quoted" ? t.text.slice(1, -1).toLowerCase() : ""));

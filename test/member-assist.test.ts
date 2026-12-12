@@ -18,9 +18,9 @@ import { listNotifications } from "../src/core/notify.ts";
 import { createUser, linkIdentity, personalSpaceId, updateUser } from "../src/core/users.ts";
 import { zoneMidnight, zonedParts } from "../src/core/util.ts";
 import { saveReview } from "../src/loops/flows/review.ts";
-import { lineRoutine, mayRunRoutine, routineRunInput, routineToday } from "../src/items/member-routine.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { memberTodayDue } from "../src/items/today.ts";
+import { lineRoutine, mayRunRoutine, routineRunInput, routineToday } from "../src/context/items/members/member-routine.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { memberTodayDue } from "../src/context/items/today.ts";
 import { testApp } from "./helpers.ts";
 import { queryPlan } from "./db-backends.ts";
 

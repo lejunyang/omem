@@ -9,7 +9,7 @@ import { webReady, webSettings } from "../src/web/service.ts";
 import { startWebResearch, researchStatus, pollWebResearch } from "../src/web/research.ts";
 import { createRun, getRun } from "../src/agents/runs.ts";
 import { createThread } from "../src/agents/threads.ts";
-import { sourceText } from "../src/sources/store.ts";
+import { sourceText } from "../src/context/sources/store.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { memberToolAccess } from "../src/auth/tools.ts";

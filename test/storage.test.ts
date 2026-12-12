@@ -5,7 +5,7 @@ import { exec, sqliteOne, run as sql } from "../src/core/db.ts";
 import { sqliteFreeBytes } from "../src/core/sqlite-file.ts";
 import { dbModule, mediaType, scanStorage } from "../src/core/storage-scan.ts";
 import { startStorageScan, storageStatus } from "../src/core/storage.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 
 const app = testApp();

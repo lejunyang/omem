@@ -2,10 +2,10 @@ import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { mergeOrigins, recordWatchMaterial, type Origins } from "../core/message-origins.ts";
-import { readWatchOrigins } from "../search/read-process.ts";
+import { readWatchOrigins } from "../context/search/read-process.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
 import { createRun, getRun, registerHandler } from "../agents/runs.ts";
-import { addChange } from "../items/changes.ts";
+import { addChange } from "../context/items/changes/changes.ts";
 import { contextOfConversation, defaultContext, DEFAULT_CONTEXT_ID, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 
 /**

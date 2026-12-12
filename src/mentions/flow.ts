@@ -3,8 +3,8 @@ import { all, one } from "../core/db.ts";
 import { HttpError, json } from "../core/util.ts";
 import { otherItemForEvidence, overlappingRefs, reopenForEvidence, withFollowEvidence } from "../loops/flows/follow/evidence.ts";
 import { itemFlow, type FlowActor } from "../loops/flows/store.ts";
-import { itemPlaces } from "../items/places.ts";
-import { getItem, isClosed, type Item } from "../items/store.ts";
+import { itemPlaces } from "../context/items/members/places.ts";
+import { getItem, isClosed, type Item } from "../context/items/store.ts";
 import type { MentionInfo } from "./channel.ts";
 
 function linkedPlace(app: App, item: Item, mention: MentionInfo) {

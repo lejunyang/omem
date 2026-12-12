@@ -2,10 +2,10 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, localStamp, now, truncate } from "../../../core/util.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
-import { parseLineRef, refsVisible, FINDING_KIND_LABELS, type FindingKind, type FindingPerson, type LineRef } from "../../../sources/findings.ts";
-import { findItem } from "../../../items/store.ts";
-import { ingestRead, noteIngestRead, type IngestReads } from "../../../sources/store.ts";
-import { descendantIds } from "../../../items/tree.ts";
+import { parseLineRef, refsVisible, FINDING_KIND_LABELS, type FindingKind, type FindingPerson, type LineRef } from "../../../context/sources/findings.ts";
+import { findItem } from "../../../context/items/store.ts";
+import { ingestRead, noteIngestRead, type IngestReads } from "../../../context/sources/store.ts";
+import { descendantIds } from "../../../context/items/tree.ts";
 
 /**
  * 事项跟进读整理结果 (docs/v2/source-findings.md, 第二期): what 整理 already read of an item's chats and

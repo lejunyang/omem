@@ -8,8 +8,8 @@ import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { personalSpaceId } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
-import { itemAccess, itemScope } from "../items/access.ts";
-import { itemEvents } from "../items/store.ts";
+import { itemAccess, itemScope } from "../context/items/access.ts";
+import { itemEvents } from "../context/items/store.ts";
 
 const createBody = startLongTaskSchema.omit({ spaceId: true }).extend({ space: z.string().min(1).optional() });
 const listQuery = z.object({

@@ -7,8 +7,8 @@ import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
 import { lastSkip, mayListen, memberKnobs, observableChats, requireListen, requireObservable } from "./listen-member.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
-import { descendantIds } from "../items/tree.ts";
-import { getItem } from "../items/store.ts";
+import { descendantIds } from "../context/items/tree.ts";
+import { getItem } from "../context/items/store.ts";
 import { findThread } from "../agents/threads.ts";
 import { playbookOf, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
@@ -223,7 +223,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/listen/shared-lines", async (req) => {
     const userId = caller(req);
     const { chats } = parse(z.object({ chats: z.string().max(8000).optional() }), req.query);
-    const { sharedLinesForChats } = await import("../items/shared-lines.ts");
+    const { sharedLinesForChats } = await import("../context/items/members/shared-lines.ts");
     return { lines: sharedLinesForChats(app, userId, (chats ?? "").split(",").map((c) => c.trim()).filter(Boolean)) };
   });
 

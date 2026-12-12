@@ -8,8 +8,8 @@ import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { outcomeStats } from "../src/core/notify-outcome.ts";
-import { itemLessons } from "../src/items/auto.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { itemLessons } from "../src/context/items/work/auto.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

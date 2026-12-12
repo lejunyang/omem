@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { callTool } from "../src/agents/tools.ts";
 import { all } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { syncDirectorySpace } from "../src/sources/import.ts";
+import { syncDirectorySpace } from "../src/context/sources/import.ts";
 import { testApp } from "./helpers.ts";
 
 function repo(files: Record<string, string>) {
@@ -347,8 +347,8 @@ describe("call graph", () => {
 describe("scan", () => {
   it("lists every matching line across sources, with dates and memories", async () => {
     const app = testApp();
-    const { importText } = await import("../src/sources/import.ts");
-    const { upsertSource } = await import("../src/sources/store.ts");
+    const { importText } = await import("../src/context/sources/import.ts");
+    const { upsertSource } = await import("../src/context/sources/store.ts");
     for (let i = 1; i <= 30; i++)
       upsertSource(app, { spaceId: "personal", kind: "chat", uri: `s${i}.md`, title: `s${i}`, text: `hello\nI went to the gym today (${i})\nbye`, meta: { date: `2026-01-${String(i).padStart(2, "0")}` } });
     importText(app, "personal", { title: "x", text: "Yoga class on Monday" });

@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { findPostgres, withPostgres } from "./sql-pg-check.ts";
-import { terms, queryTerms } from "../src/search/tokenize.ts";
-import { postgresOrQuery } from "../src/search/postgres-text-index.ts";
+import { terms, queryTerms } from "../src/context/search/tokenize.ts";
+import { postgresOrQuery } from "../src/context/search/postgres/postgres-text-index.ts";
 
 export function sample<T>(rows: T[], count: number, seed = 7): T[] {
   const copy = [...rows]; let state = seed;

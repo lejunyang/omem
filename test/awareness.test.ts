@@ -12,11 +12,11 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { addMember, createUser, OWNER, removeMember } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { addMaterials } from "../src/items/materials.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { candidatesNote, itemPlaces } from "../src/items/places.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { candidatesNote, itemPlaces } from "../src/context/items/members/places.ts";
 import { mentionDeniedTools } from "../src/mentions/mentions.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

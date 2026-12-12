@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import { migrations, openDb } from "../src/core/db.ts";
-import { askCandidates } from "../src/search/asks-backfill.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { askCandidates } from "../src/context/search/asks/asks-backfill.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 

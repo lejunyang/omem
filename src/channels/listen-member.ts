@@ -5,8 +5,8 @@ import { openIdsOf, readerChats } from "../auth/chat-readers.ts";
 import { ownerAssist } from "../core/member-assist.ts";
 import { findUser, OWNER, userName } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
-import { knownGroup } from "../sources/chat-copies.ts";
-import { accountProblem, routineRunInput, routineToday } from "../items/member-routine.ts";
+import { knownGroup } from "../context/sources/intake/chat-copies.ts";
+import { accountProblem, routineRunInput, routineToday } from "../context/items/members/member-routine.ts";
 import { contextOfConversation, type ListenContext, type ListenKnobs } from "./listen.ts";
 
 /**

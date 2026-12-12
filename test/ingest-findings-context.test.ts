@@ -5,13 +5,13 @@ import { afterAll, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, waitForRun } from "../src/agents/runs.ts";
 import { one, run } from "../src/core/db.ts";
-import { addMaterials } from "../src/items/materials.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { ingestChatContext } from "../src/sources/ingest-context.ts";
-import { profileFacts, retractProfileFactAs } from "../src/sources/profiles.ts";
-import { ingestReadRanges, upsertSource } from "../src/sources/store.ts";
+import { ingestChatContext } from "../src/context/sources/intake/ingest-context.ts";
+import { profileFacts, retractProfileFactAs } from "../src/context/sources/profiles.ts";
+import { ingestReadRanges, upsertSource } from "../src/context/sources/store.ts";
 
 /** What 整理 is told about a chat before it reads the new lines (docs/v2/source-findings.md), on the real ACP path. */
 describe("ingest task: the chat's profile, people, items and last findings", async () => {

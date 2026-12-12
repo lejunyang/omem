@@ -1,14 +1,14 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { requireItem, itemScope } from "../../../items/access.ts";
+import { requireItem, itemScope } from "../access.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { HttpError, now, newId } from "../../../core/util.ts";
 import { writeSpace, runThread, inScope } from "../../../kernel/tools/scope.ts";
-import { validateItemRefs } from "../../../items/evidence.ts";
+import { validateItemRefs } from "../work/evidence.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { all, one, tx, run } from "../../../core/db.ts";
-import { getItem, itemEvents } from "../../../items/store.ts";
-import { anchorItemEvent } from "../../../sources/cite-anchors.ts";
+import { getItem, itemEvents } from "../store.ts";
+import { anchorItemEvent } from "../../sources/links/cite-anchors.ts";
 import { getRun, runEvents } from "../../../agents/runs.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
 
@@ -25,7 +25,7 @@ export async function routeItemProgress(ctx: ToolContext, itemId: string, note: 
   if ((readable && !readable.includes(item.spaceId)) || item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能发现该事项");
   writeSpace(ctx);
   validateItemRefs(ctx.app, refs, ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
-  const { submitItemUpdate } = await import("../../../items/update-proposals.ts");
+  const { submitItemUpdate } = await import("../changes/update-proposals.ts");
   return { item, ...submitItemUpdate(ctx.app, { itemId: item.id, userId: ctx.userId ?? OWNER, fromSpace: ctx.spaceId, runId: ctx.runId, note, refs }) };
 }
 

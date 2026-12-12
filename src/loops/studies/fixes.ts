@@ -4,7 +4,7 @@ import { all, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
 import { codeWork } from "../../agents/code-works.ts";
 import { cancelRun, getRun } from "../../agents/runs.ts";
-import type { Item } from "../../items/store.ts";
+import type { Item } from "../../context/items/store.ts";
 import { studyStageCarrier, type FlowStage } from "../flows/definitions.ts";
 import { changeStage, type ItemFlow, type StageRow } from "../flows/store.ts";
 import { direction, findings, markFixedByChange, trial, trials } from "./store.ts";

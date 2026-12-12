@@ -1,0 +1,553 @@
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { queryTerms, terms } from "./tokenize.ts";
+import { matchedAsk } from "./asks.ts";
+import { askVectorMatches } from "./asks/ask-vectors.ts";
+import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
+import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
+import { rerankScores } from "./rerank.ts";
+import { countNoteHits, LEVEL_WEIGHT, levelSql, noteFactor, notesOf, notesOn, noteText, type Level, type SourceNote } from "../sources/intake/attention.ts";
+import { citeBoost, citeCounts } from "../sources/links/cites.ts";
+import { catalog, sourcesUnder } from "../sources/catalog.ts";
+import { queryText } from "./text-index.ts";
+import { searchRows } from "./read-process.ts";
+import { traceSearch } from "./trace.ts";
+
+export type HitType = "chunk" | "page" | "memory" | "symbol" | "requirement";
+export type Hit = {
+  type: HitType;
+  /** chunk: chunk id; page: space/slug; memory: memory id; symbol: source id#qname; requirement: node id */
+  id: string;
+  spaceId: string;
+  title: string;
+  /** heading path, symbol qname or page slug */
+  path: string;
+  sourceId?: string;
+  uri?: string;
+  sourceKind?: string;
+  lineStart?: number;
+  lineEnd?: number;
+  snippet: string;
+  score: number;
+  via: string[];
+  status?: string;
+  /** The source's level when it is not normal (focus / reference). */
+  attention?: string;
+  /** Notes on the hit's lines: outdated, wrong, key (sources/attention.ts). */
+  notes?: string[];
+  /** Ids of those notes (counted for the review list, not returned). */
+  noteIds?: number[];
+  /** Other sources with exactly the same text, folded into this hit (“另有 N 份相同内容”). */
+  sameAs?: { sourceId: string; uri: string; title: string; spaceId: string }[];
+  /** Other copies of the same thing on its platform (origin_key: someone else's copy of a chat, a document in another space), not shown separately. */
+  elsewhere?: { sourceId: string; title: string; spaceId: string }[];
+  /** The source's text hash (for folding identical documents; not returned). */
+  hash?: string;
+  /** Replay (agents/replay-view.ts): the document or page changed after the question's time. */
+  later?: boolean;
+  /** The reranker's relevance when it reordered this hit (search/rerank.ts). */
+  rerank?: number;
+  /** The retrieval question that contributed this hit. */
+  matchedAsk?: string;
+};
+
+export type SearchOptions = {
+  userId?: string;
+  /** Additional sharing rules for sending candidates to a plugin (federation). */
+  shared?: SharedSearchAccess;
+  /** Origins of the query material, independent of the spaces searched. Null means an unknown origin. */
+  sourceSpaces?: readonly string[] | null;
+  spaces?: string[];
+  types?: HitType[];
+  limit?: number;
+  /** Max hits from one source (keeps result lists diverse). 0 = unlimited. */
+  perSource?: number;
+  includeHistory?: boolean;
+  sourceKinds?: string[];
+  /** Also return sources marked “ignore” (looking for one on purpose). */
+  includeIgnored?: boolean;
+  /** Disable individual recall routes (evaluation and debugging). */
+  routes?: { fts?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean };
+  /** false: do not retain query diagnostics or attach them to a run (browser context). */
+  record?: boolean;
+  /** RRF weight of the full-text route when dense vectors are also used. */
+  ftsWeight?: number;
+  /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
+  under?: { space: string; node: string };
+  /** Only these sources (pages and memories left out), like `under`: what a member reads of their groups (auth/chat-readers.ts). */
+  sourceIds?: string[];
+  /** false: keep the fused order even when reranking is on (settings → 检索). */
+  rerank?: boolean;
+  /**
+   * Sources the reader may see (auth/visibility.ts `hitFilter`): the others are left out before copies
+   * of one chat or document are merged, so the copy they can read is the one shown.
+   */
+  visible?: (sourceId: string) => boolean;
+  /**
+   * Branch or delegation indexes (spaces of kind worktree) this search may use besides those named
+   * in `spaces`: a run's own delegation (worktree-index.ts runOverlaySpaces). They join only next to
+   * their repository. Every other overlay stays out unless named: without `spaces` a search sees
+   * the repositories' baselines only, not every branch anyone indexed (docs/v2/code-index.md).
+   */
+  overlays?: string[];
+};
+
+const RRF_K = 60;
+
+function spaceFilter(column: string, spaces?: string[], exclude: string[] = []) {
+  if (!spaces?.length) return exclude.length ? { sql: ` and ${column} not in (${exclude.map(() => "?").join(",")})`, params: exclude } : { sql: "", params: [] as string[] };
+  return { sql: ` and ${column} in (${spaces.map(() => "?").join(",")})`, params: spaces };
+}
+
+/** Overlay spaces (branch and delegation indexes) with the repository each is over. */
+export function overlaySpaces(app: App): Map<string, string> {
+  return new Map(all<{ id: string; repo: string | null }>(app.db, "select id, json_extract(settings, '$.repo') repo from spaces where kind = 'worktree'").map((r) => [r.id, r.repo ?? ""]));
+}
+
+/**
+ * The spaces a search covers once overlays are settled: named spaces plus the allowed overlays over
+ * a named repository; with no spaces named, everything except the overlays not allowed (`exclude`).
+ */
+export function withOverlays(app: App, spaces: string[] | undefined, allowed: string[] = []): { spaces?: string[]; exclude: string[]; overlays: string[] } {
+  const all_ = overlaySpaces(app);
+  if (spaces?.length) {
+    const extra = allowed.filter((id) => all_.has(id) && spaces.includes(all_.get(id)!) && !spaces.includes(id));
+    return { spaces: extra.length ? [...spaces, ...extra] : spaces, exclude: [], overlays: extra };
+  }
+  const ok = new Set(allowed);
+  return { spaces: undefined, exclude: [...all_.keys()].filter((id) => !ok.has(id)), overlays: allowed.filter((id) => all_.has(id)) };
+}
+
+/** Pick the most query-dense window of a chunk as a readable snippet. */
+export function snippet(text: string, query: string, size = 360): string {
+  const qs = new Set(terms(query));
+  if (text.length <= size) return text.trim();
+  const lines = text.split("\n");
+  let best = 0;
+  let bestScore = -1;
+  lines.forEach((line, i) => {
+    const window = lines.slice(i, i + 4).join(" ");
+    const score = terms(window).filter((t) => qs.has(t)).length;
+    if (score > bestScore) {
+      best = i;
+      bestScore = score;
+    }
+  });
+  const out = lines.slice(Math.max(0, best - 1)).join("\n");
+  return (best > 1 ? "…" : "") + out.slice(0, size).trim() + (out.length > size ? "…" : "");
+}
+
+/**
+ * Repository files a branch or delegation index stands in for, by repository space: when both are
+ * searched, the index has the file as it is on the branch (or says it was deleted there), so the
+ * repository's copy is left out. Only for indexes named in `spaces` (searching everything mixes
+ * every branch and must not hide the checked-out code).
+ */
+export function shadowedFiles(app: App, spaces?: string[], overlays: string[] = []): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  // Searching everything: only overlays allowed explicitly (a run's own delegation) stand in for their repository.
+  const ids = spaces?.length ? spaces : overlays;
+  if (!ids.length) return out;
+  const rows = all<{ id: string; settings: string }>(app.db, `select id, settings from spaces where kind = 'worktree' and id in (${ids.map(() => "?").join(",")})`, ...ids);
+  for (const r of rows) {
+    const st = JSON.parse(r.settings || "{}") as { repo?: string; deleted?: string[] };
+    if (!st.repo || (spaces?.length && !spaces.includes(st.repo))) continue;
+    const set = out.get(st.repo) ?? new Set<string>();
+    for (const f of all<{ uri: string }>(app.db, "select uri from sources where space_id = ? and deleted_at is null", r.id)) set.add(f.uri);
+    for (const f of st.deleted ?? []) set.add(f);
+    out.set(st.repo, set);
+  }
+  return out;
+}
+
+/**
+ * How much the owner cares about the source (focus up, reference down), what is marked on the hit's
+ * lines and how often the source was cited. A note acts in proportion to the part of the hit it covers,
+ * an agent's at half strength until the owner confirms it (`noteFactor`); passages the owner marks (or
+ * confirms) wrong or not to search are left out. The notes travel with the hit, with the first lines of
+ * the correction they point at, so the reader sees “this part is outdated, read X instead” next to the
+ * snippet. Citations give at most ×1.1 (sources/cites.ts).
+ */
+function weigh(app: App, hits: Hit[], spaces?: string[]): Hit[] {
+  const ids = hits.flatMap((h) => (h.sourceId && h.type !== "symbol" ? [h.sourceId] : []));
+  const notes = notesOf(app, ids);
+  const cites = citeCounts(app, hits.flatMap((h) => (h.sourceId ? [h.sourceId] : [])));
+  const kept: Hit[] = [];
+  for (const h of hits) {
+    if (h.attention) h.score *= LEVEL_WEIGHT[h.attention as Level] ?? 1;
+    const cited = h.sourceId ? cites.get(h.sourceId) : 0;
+    if (cited) h.score *= citeBoost(cited);
+    const on = notesOn(notes.get(h.sourceId ?? ""), h.lineStart, h.lineEnd).filter((n) => n.kind !== "note" || n.lineStart !== null);
+    if (!on.length) {
+      kept.push(h);
+      continue;
+    }
+    let drop = false;
+    for (const n of on) {
+      const f = noteFactor(n, h.lineStart, h.lineEnd);
+      if (f.drop) drop = true;
+      h.score *= f.factor;
+    }
+    if (drop) continue;
+    h.notes = on.map((n) => noteText(n) + correction(app, n, spaces));
+    h.noteIds = on.map((n) => n.id);
+    kept.push(h);
+  }
+  return kept;
+}
+
+/** The first lines a wrong or outdated note points at (readable spaces only), so the reader need not look them up. */
+function correction(app: App, n: SourceNote, spaces?: string[]) {
+  if ((n.kind !== "wrong" && n.kind !== "outdated") || !n.ref) return "";
+  const m = /src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(n.ref);
+  if (!m) return "";
+  const s = one<{ space_id: string; text: string; deleted_at: string | null }>(app.db, "select space_id, text, deleted_at from sources where id = ?", m[1]);
+  if (!s || s.deleted_at || (spaces?.length && !spaces.includes(s.space_id))) return "";
+  const from = m[2] ? Number(m[2]) : 1;
+  const text = s.text.split("\n").slice(from - 1, m[3] ? Number(m[3]) : from + 4).join(" ").replace(/\s+/g, " ").trim();
+  return text ? ` 更正原文：“${text.slice(0, 200)}${text.length > 200 ? "…" : ""}”` : "";
+}
+
+type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string; weight?: number };
+
+type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string };
+function chunkHit(r: ChunkRow, query: string): Ranked["hit"] {
+  return {
+    type: "chunk",
+    id: String(r.id),
+    spaceId: r.space_id,
+    title: r.stitle,
+    path: r.path || r.title,
+    sourceId: r.source_id,
+    uri: r.uri,
+    sourceKind: r.kind,
+    lineStart: r.line_start,
+    lineEnd: r.line_end,
+    snippet: snippet(r.text, query),
+    ...(r.attention ? { attention: r.attention } : {}),
+    hash: r.hash,
+  };
+}
+type PageRow = { id: string; space_id: string; slug: string; title: string; summary: string; body: string; asks?: string };
+function pageHit(r: PageRow, query: string): Ranked["hit"] {
+  return { type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug, snippet: r.summary || snippet(r.body, query), ...matchedAsk(r.asks, query) };
+}
+type MemoryRow = { id: string; space_id: string; kind: string; subject: string; content: string; status: string; asks?: string };
+function memoryHit(r: MemoryRow, query = ""): Ranked["hit"] {
+  return { type: "memory", id: r.id, spaceId: r.space_id, title: r.subject || r.kind, path: r.kind, snippet: r.content, status: r.status, ...matchedAsk(r.asks, query) };
+}
+
+/** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
+async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null) {
+  const refs = route.refs.filter(r => route.kinds.includes(r.type === "source" ? "chunk" : r.type));
+  const ids = (type: string) => refs.filter(r => r.type === type).map(r => r.id);
+  const chunks = new Map(ids("source").flatMap(id => best.has(id) ? [[id, best.get(id)!] as const] : []));
+  const missing = ids("source").filter(id => !chunks.has(id));
+  if (missing.length) {
+    const first = await searchRows<{ source: string; id: number | null }>(app, "plugin.sources",
+      `select j.value source, (select c.id from chunks c where c.source_id=j.value order by ord limit 1) id from json_each(?) j`, JSON.stringify(missing));
+    for (const r of first) if (r.id !== null) chunks.set(r.source, String(r.id));
+  }
+  const byKey = new Map<string, Ranked["hit"]>();
+  const add = (hit: Ranked["hit"]) => {
+    if (route.spaces.includes(hit.spaceId)) byKey.set(hit.type + ":" + hit.id, hit);
+  };
+  const chunkIds = [...ids("chunk"), ...ids("source").flatMap(id => chunks.get(id) ?? [])];
+  if (chunkIds.length) {
+    const rows = await searchRows<ChunkRow>(app, "plugin.chunks",
+      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash
+       from chunks c join sources s on s.id=c.source_id where c.id in (select value from json_each(?)) and s.deleted_at is null`, JSON.stringify(chunkIds));
+    for (const r of rows) if ((!under || under.has(r.source_id)) && (!opts.sourceKinds || opts.sourceKinds.includes(r.kind)) &&
+      (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query));
+  }
+  const pages = ids("page");
+  if (pages.length) {
+    const rows = await searchRows<PageRow>(app, "plugin.pages",
+      "select id,space_id,slug,title,summary,body from pages where id in (select value from json_each(?))", JSON.stringify(pages));
+    for (const r of rows) add(pageHit(r, query));
+  }
+  const memories = ids("memory");
+  if (memories.length) {
+    const rows = await searchRows<MemoryRow>(app, "plugin.memories",
+      `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memories));
+    for (const r of rows) add(memoryHit(r));
+  }
+  const ranked: Ranked[] = [];
+  const readable = pluginHitFilter(app, byKey.values(), opts.userId, opts.shared);
+  for (const ref of refs) {
+    const key = ref.type === "source" ? "chunk:" + chunks.get(ref.id) : ref.type + ":" + ref.id;
+    const hit = byKey.get(key);
+    if (hit && readable(hit)) ranked.push({ key, hit, rank: ranked.length, via: route.via });
+    byKey.delete(key);
+  }
+  return ranked;
+}
+
+export async function search(app: App, query: string, opts: SearchOptions = {}): Promise<Hit[]> {
+  if (opts.record === false) return searchInner(app, query, opts);
+  return traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts));
+}
+
+async function searchInner(app: App, query: string, input: SearchOptions): Promise<Hit[]> {
+  if (input.spaces?.length === 0) return [];
+  const ov = withOverlays(app, input.spaces, input.overlays);
+  const opts: SearchOptions = { ...input, spaces: ov.spaces };
+  const excluded = new Set(ov.exclude);
+  const limit = opts.limit ?? 20;
+  const pool = Math.max(60, limit * 4);
+  const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
+  const lists: Ranked[][] = [];
+  const searchTerms = queryTerms(query);
+  const match = searchTerms.length > 0;
+
+  const route = { fts: true, vector: true, symbol: true, ...opts.routes };
+  // A folder of the catalog: its sources only.
+  const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
+  if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
+  const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? retrieve(app, query, opts, types, excluded) : null;
+  const inUnder = underIds ? new Set(underIds) : null;
+  const underParams = underIds ? [JSON.stringify(underIds)] : [];
+  if (match && types.has("chunk") && route.fts) {
+    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored } })).map(r => r.data);
+    lists.push(
+      rows.map((r, i) => ({
+        key: `chunk:${r.id}`,
+        rank: i,
+        via: "全文",
+        hit: chunkHit(r, query),
+      })),
+    );
+  }
+
+  if ((types.has("chunk") || types.has("symbol")) && route.symbol) {
+    const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
+    if (idents.length) {
+      const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude);
+      const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string }>(
+        app, "symbol",
+        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri
+         from symbols y join sources s on s.id = y.source_id
+         where lower(y.name) in (${idents.map(() => "?").join(",")}) ${sf.sql}${underIds ? " and y.source_id in (select value from json_each(?))" : ""} and s.deleted_at is null
+         order by y.exported desc, (y.line_end - y.line_start) desc limit 30`,
+        ...idents.map((i) => i.toLowerCase()),
+        ...sf.params,
+        ...underParams,
+      );
+      lists.push(
+        rows.map((r, i) => ({
+          key: `symbol:${r.source_id}#${r.qname}`,
+          rank: i,
+          via: "符号",
+          hit: {
+            type: "symbol",
+            id: `${r.source_id}#${r.qname}`,
+            spaceId: r.space_id,
+            title: r.uri,
+            path: r.qname,
+            sourceId: r.source_id,
+            uri: r.uri,
+            sourceKind: "code",
+            lineStart: r.line_start,
+            lineEnd: r.line_end,
+            snippet: `${r.kind} ${r.signature}`,
+          },
+        })),
+      );
+    }
+  }
+
+  if (match && types.has("page")) {
+    const rows = (await queryText(app, "pages", "page", { terms: searchTerms, spaces: opts.spaces, limit: pool })).map(r => r.data);
+    lists.push(
+      rows.map((r, i) => ({
+        key: `page:${r.id}`,
+        rank: i,
+        via: "知识页",
+        hit: pageHit(r, query),
+      })),
+    );
+  }
+
+  // Requirement points (items/requirements.ts): the title is the path in the tree; test points are not indexed.
+  if (match && types.has("requirement")) {
+    const rows = (await queryText(app, "requirements", "requirement", { terms: searchTerms, spaces: opts.spaces, limit: pool })).map(r => r.data);
+    lists.push(
+      rows.map((r, i) => ({
+        key: `requirement:${r.id}`,
+        rank: i,
+        via: "需求点",
+        hit: { type: "requirement", id: r.id, spaceId: r.space_id, title: r.title, path: r.kind, snippet: snippet(`${r.body}\n${r.acceptance}`.trim() || r.title, query) },
+      })),
+    );
+  }
+
+  if (match && types.has("memory")) {
+    const rows = (await queryText(app, "memories", "memory", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { includeHistory: opts.includeHistory } })).map(r => r.data);
+    lists.push(
+      rows.map((r, i) => ({
+        key: `memory:${r.id}`,
+        rank: i,
+        via: "记忆",
+        hit: memoryHit(r, query),
+      })),
+    );
+  }
+
+  if (types.has("chunk") && route.vector) {
+    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces).catch(() => []);
+    if (vec.length) {
+      const ids = vec.map((v) => v.chunkId);
+      const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
+        app, "vector.hydrate",
+        `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash
+         from chunks c join sources s on s.id = c.source_id where c.id in (${ids.map(() => "?").join(",")})`,
+        ...ids,
+      );
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const kinds = opts.sourceKinds ? new Set(opts.sourceKinds) : null;
+      lists.push(
+        vec
+          .map((v) => byId.get(v.chunkId))
+          .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && !excluded.has(r.space_id) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
+          .map((r, i) => ({
+            key: `chunk:${r.id}`,
+            rank: i,
+            via: "语义",
+            hit: chunkHit(r, query),
+          })),
+      );
+    }
+  }
+
+  // Pages have no body vectors. Memories already do; only owners with questions enter this new route,
+  // so a library without questions keeps precisely the previous lists and RRF scores.
+  if (route.vector && (types.has("page") || types.has("memory")) && app.config.embeddings.provider !== "none" &&
+      one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null limit 1")) {
+    const spaces = embeddingSpaces(app, opts.spaces ?? null);
+    const q = await embedQuery(app, query, "query", spaces, opts.sourceSpaces).catch(() => null);
+    if (q && (!spaces || spaces.length)) {
+      const vec = await askVectorMatches(app, q, { spaces: spaces ?? undefined, types: [...types].filter(t => t === "page" || t === "memory"), limit: pool, includeHistory: opts.includeHistory }).catch(() => []);
+      const pageIds = vec.filter(h => h.type === "page").map(h => h.id);
+      const memIds = vec.filter(h => h.type === "memory").map(h => h.id);
+      const byKey = new Map<string, Ranked["hit"]>();
+      if (pageIds.length) for (const r of await searchRows<PageRow>(app, "asks.pages", "select id,space_id,slug,title,summary,body from pages where id in (select value from json_each(?))", JSON.stringify(pageIds))) byKey.set("page:" + r.id, pageHit(r, query));
+      if (memIds.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memIds))) byKey.set("memory:" + r.id, memoryHit(r));
+      lists.push(vec.flatMap((v, rank) => {
+        const key = v.type + ":" + v.id, hit = byKey.get(key);
+        return hit && !excluded.has(hit.spaceId) ? [{ key, rank, via: "问法语义", hit: { ...hit, ...(v.matchedAsk ? { matchedAsk: v.matchedAsk } : {}) } }] : [];
+      }));
+    }
+  }
+
+  if (plugins) {
+    const existing = lists.flat().filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
+    const best = new Map<string, string>();
+    for (const { hit } of existing) if (!best.has(hit.sourceId!)) best.set(hit.sourceId!, hit.id);
+    for (const route of await plugins) lists.push(await hydrateRoute(app, query, opts, route, best, inUnder));
+  }
+
+  // Reciprocal rank fusion: robust, parameter-light, explains itself ("via").
+  // Dense retrieval is markedly stronger on natural-language questions, so the
+  // lexical list gets a lower weight when both exist; it still decides exact
+  // names, rare terms and code identifiers (the symbol route keeps full weight).
+  const hasVector = lists.some((l) => l[0]?.via === "语义");
+  const ftsWeight = hasVector ? (opts.ftsWeight ?? 0.5) : 1;
+  const fused = new Map<string, Hit>();
+  for (const list of lists)
+    for (const item of list) {
+      const prev = fused.get(item.key);
+      const add = (item.via === "全文" ? ftsWeight : 1) / (RRF_K + item.rank + 1);
+      if (prev) {
+        prev.score += add;
+        if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;
+        if (!prev.via.includes(item.via)) prev.via.push(item.via);
+      } else fused.set(item.key, { ...item.hit, score: add, via: [item.via] });
+    }
+  const shadow = shadowedFiles(app, opts.spaces, ov.overlays);
+  const poolHits = [...fused.values()];
+  const visibleHits = opts.shared ? poolHits.filter(opts.shared.filter(poolHits)) : poolHits;
+  const hits = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces).sort((a, b) => b.score - a.score);
+  // A symbol hit and a chunk covering the same lines are the same evidence.
+  const out: Hit[] = [];
+  const perSource = new Map<string, number>();
+  const cap = opts.perSource ?? 3;
+  const reranking = app.config.rerank.enabled && opts.rerank !== false;
+  const want = reranking ? Math.max(limit, app.config.rerank.top) : limit;
+  // Different documents with identical text (copies, templates filled the same way): one is shown, the others are named on it.
+  const same = new Map<string, Hit>();
+  // The same chat or document captured into several spaces (each person's copy, per-reader ones too):
+  // shown once, the others named on it.
+  const origins = new Map<string, string | null>();
+  const originOf = (id: string) => {
+    if (!origins.has(id)) origins.set(id, one<{ origin_key: string | null }>(app.db, "select origin_key from sources where id = ?", id)?.origin_key?.replace(/#.*$/, "") ?? null);
+    return origins.get(id)!;
+  };
+  const sameThing = new Map<string, Hit>();
+  for (const h of hits) {
+    if (opts.visible && h.sourceId && !opts.visible(h.sourceId)) continue;
+    const origin = h.type === "chunk" && h.sourceId ? originOf(h.sourceId) : null;
+    const shown = origin ? sameThing.get(origin) : undefined;
+    if (shown && shown.sourceId !== h.sourceId) {
+      if (!shown.elsewhere?.some((s) => s.sourceId === h.sourceId)) (shown.elsewhere ??= []).push({ sourceId: h.sourceId!, title: h.title, spaceId: h.spaceId });
+      continue;
+    }
+    const twin = h.type === "chunk" && h.hash && h.sourceKind !== "code" ? `${h.hash}#${h.lineStart}` : null;
+    const first = twin ? same.get(twin) : undefined;
+    if (first && first.sourceId !== h.sourceId) {
+      if (!first.sameAs?.some((s) => s.sourceId === h.sourceId)) (first.sameAs ??= []).push({ sourceId: h.sourceId!, uri: h.uri!, title: h.title, spaceId: h.spaceId });
+      continue;
+    }
+    if (h.type === "chunk" || h.type === "symbol") {
+      const dup = out.find(
+        (o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && o.lineStart! <= h.lineEnd! && h.lineStart! <= o.lineEnd!,
+      );
+      if (dup) {
+        dup.score += h.score / 2;
+        for (const v of h.via) if (!dup.via.includes(v)) dup.via.push(v);
+        if (h.type === "symbol" && dup.type === "chunk") dup.path = h.path;
+        continue;
+      }
+      const n = perSource.get(h.sourceId!) ?? 0;
+      if (cap && n >= cap) continue;
+      perSource.set(h.sourceId!, n + 1);
+    }
+    out.push(h);
+    if (twin) same.set(twin, h);
+    if (origin && !sameThing.has(origin)) sameThing.set(origin, h);
+    if (out.length >= want) break;
+  }
+  if (reranking) await rerankHits(app, query, out, opts);
+  out.splice(limit);
+  // Which notes shaped what was returned (the review list is ordered by this).
+  countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));
+  for (const h of out) {
+    delete h.noteIds;
+    delete h.hash;
+  }
+  return out;
+}
+
+/**
+ * Reorder the first `rerank.top` hits by the reranker's relevance (in place). A chunk is read
+ * whole, as the agent would read it; other hits by title and snippet. Without scores (off,
+ * timed out, failed) the fused order stays.
+ */
+async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions) {
+  const head = hits.slice(0, app.config.rerank.top);
+  if (head.length < 2) return;
+  const chunkIds = head.filter((h) => h.type === "chunk").map((h) => Number(h.id));
+  const chunks = new Map(
+    chunkIds.length
+      ? all<{ id: number; text: string }>(app.db, `select id, text from chunks where id in (${chunkIds.map(() => "?").join(",")})`, ...chunkIds).map((r) => [String(r.id), r.text])
+      : [],
+  );
+  const candidates = head.map(h => ({
+    type: h.type, id: h.id, spaceId: h.spaceId, sourceId: h.sourceId, sourceKind: h.sourceKind,
+    text: `${h.path || h.title}\n${(h.type === "chunk" && chunks.get(h.id)) || h.snippet}`.slice(0, 4000),
+  }));
+  const { scores, provider } = await rerankScores(app, query, candidates, opts);
+  if (!scores) return;
+  head.forEach((h, i) => (h.rerank = provider === "local" ? Math.round(scores[i] * 1000) / 1000 : scores[i]));
+  head.sort((a, b) => b.rerank! - a.rerank!);
+  hits.splice(0, head.length, ...head);
+}

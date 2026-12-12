@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { all, one } from "../src/core/db.ts";
 import { getSpace, updateSpace } from "../src/core/spaces.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
-import { listPages, pageContext, staleDetail, writePage } from "../src/wiki/store.ts";
-import { BATCH, PAGE_COOLDOWN_MS, pagesToCheck, runWikiUpkeep, SETTLE_MS, SPACE_GAP_MS, startWikiUpkeep, upkeepStatus } from "../src/wiki/upkeep.ts";
+import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
+import { listPages, pageContext, staleDetail, writePage } from "../src/context/wiki/store.ts";
+import { BATCH, PAGE_COOLDOWN_MS, pagesToCheck, runWikiUpkeep, SETTLE_MS, SPACE_GAP_MS, startWikiUpkeep, upkeepStatus } from "../src/context/wiki/upkeep.ts";
 import { testApp } from "./helpers.ts";
 
 type App = ReturnType<typeof testApp>;

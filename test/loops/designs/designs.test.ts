@@ -6,9 +6,9 @@ import { codeWork } from "../../../src/agents/code-works.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, OWNER } from "../../../src/core/users.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { upsertSource } from "../../../src/sources/store.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
 import { designChanges } from "../../../src/loops/designs/changes.ts";
 import { designLine, designMarkdown } from "../../../src/loops/designs/render.ts";
 import {

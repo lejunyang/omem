@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { remember } from "../../../src/context/memory/store.ts";
-import { writePage } from "../../../src/wiki/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
 import { learningDigest, learningDigestDue } from "../../../src/loops/insights/learning-digest.ts";
 import { testApp } from "../../helpers.ts";
 

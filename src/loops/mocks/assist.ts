@@ -9,7 +9,7 @@ import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { redactBody, redactUrl } from "../../remote/redact.ts";
 import { browserBridge, browserId } from "../../remote/browser-bridge.ts";
-import { importText } from "../../sources/import.ts";
+import { importText } from "../../context/sources/import.ts";
 import { assistConversation, readMockConversation, type SetRow } from "./conversation.ts";
 import { mockContentSchema } from "./schema.ts";
 import { resolveBrowserSite } from "./sites.ts";

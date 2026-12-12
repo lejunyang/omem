@@ -507,7 +507,7 @@ export async function confirmProto(app: App, userId: string, id: string, version
   }
   const who = userId === OWNER ? "本人" : userName(app, userId);
   if (fresh.itemId) {
-    const { addItemEvent, findItem } = await import("../../../items/store.ts");
+    const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
     if (findItem(app, fresh.itemId))
       addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${seq} 版由${who}确认，作为开发和走查的基准（分支 ${fresh.branch}，提交 ${confirmed.commit.slice(0, 10)}）。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}\n\n${md}`, "agent", [], holder ?? undefined);
   }

@@ -11,7 +11,7 @@ import { all } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { scopeFor } from "../../../core/users.ts";
-import { getItem } from "../../../items/store.ts";
+import { getItem } from "../../../context/items/store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerWorkspaceRoutes(server: FastifyInstance, app: App) {

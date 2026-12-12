@@ -16,8 +16,8 @@ import { createRun, getRun, trackAbort, __testHandlers } from "../../../src/agen
 import { artifactInbox } from "../../../src/agents/artifacts.ts";
 import { seedBuiltinSkills } from "../../../src/agents/specs.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { upsertItem } from "../../../src/items/store.ts";
-import { writeWorkFile } from "../../../src/sources/work.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import { writeWorkFile } from "../../../src/context/sources/work.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, flowView, ownerAction, reopenStage, startFlow, startRound, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts";
@@ -26,7 +26,7 @@ import { coverage, capabilitiesPath, planningMaterials } from "../../../src/loop
 import { proposeDirections, readLedger, reportTrial, studyView } from "../../../src/loops/studies/service.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/core/pull.ts";
-import { appendToSource } from "../../../src/sources/store.ts";
+import { appendToSource } from "../../../src/context/sources/store.ts";
 import * as runner from "../../../src/agents/runner.ts";
 import { putScope, scopeView } from "../../../src/loops/studies/scope.ts";
 

@@ -5,7 +5,7 @@ import { addMessage, createThread, threadMessages } from "../src/agents/threads.
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import "../src/agents/jobs.ts";
 import { __testHandlers, createRun, getRun } from "../src/agents/runs.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { one, run } from "../src/core/db.ts";
 import { resolve } from "node:path";

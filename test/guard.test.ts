@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
-import { guardSource, injectionScore, sourceFlags } from "../src/sources/guard.ts";
-import { appendToSource } from "../src/sources/store.ts";
+import { guardSource, injectionScore, sourceFlags } from "../src/context/sources/guard.ts";
+import { appendToSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 describe("injection guard", async () => {

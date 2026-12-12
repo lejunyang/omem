@@ -5,10 +5,10 @@ import { createRun, runUser, setRunOutput } from "../src/agents/runs.ts";
 import { addScope } from "../src/agents/run-scope.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
-import { offerDeadlineChecks, queueDeadlineCheck } from "../src/items/deadline-check.ts";
-import { deliverDueReminders } from "../src/items/reminders.ts";
-import { addItemEvent, getItem, itemEvents, upsertItem, type ItemInput } from "../src/items/store.ts";
-import { pendingActions } from "../src/items/pending.ts";
+import { offerDeadlineChecks, queueDeadlineCheck } from "../src/context/items/changes/deadline-check.ts";
+import { deliverDueReminders } from "../src/context/items/reminders.ts";
+import { addItemEvent, getItem, itemEvents, upsertItem, type ItemInput } from "../src/context/items/store.ts";
+import { pendingActions } from "../src/context/items/pending.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

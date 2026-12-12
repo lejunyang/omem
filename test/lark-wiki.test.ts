@@ -16,8 +16,8 @@ import { createThread } from "../src/agents/threads.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { askCard } from "../src/channels/lark-asks.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { matchesArchive, saveArchiveRule } from "../src/sources/archive.ts";
-import { getSource, sourceText } from "../src/sources/store.ts";
+import { matchesArchive, saveArchiveRule } from "../src/context/sources/intake/archive.ts";
+import { getSource, sourceText } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";

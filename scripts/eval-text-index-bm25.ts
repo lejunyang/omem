@@ -14,13 +14,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const { App } = await import("../src/core/app.ts");
 const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-const { upsertSource } = await import("../src/sources/store.ts");
+const { upsertSource } = await import("../src/context/sources/store.ts");
 const { all, exec } = await import("../src/core/db.ts");
-const { SQLiteTextIndex } = await import("../src/search/sqlite-text-index.ts");
-const { queryTerms } = await import("../src/search/tokenize.ts");
+const { SQLiteTextIndex } = await import("../src/context/search/sqlite-text-index.ts");
+const { queryTerms } = await import("../src/context/search/tokenize.ts");
 const { copyTextMainTables, withTextPostgres } = await import("./text-index-pg-experiment.ts");
 import type { App as AppType } from "../src/core/app.ts";
-import type { TextIndexBackend, TextKind, TextQuery, TextRecord } from "../src/search/text-index.ts";
+import type { TextIndexBackend, TextKind, TextQuery, TextRecord } from "../src/context/search/text-index.ts";
 
 const argv = process.argv.slice(2), opt = (key: string, fallback: string) => { const i = argv.indexOf(key); return i < 0 ? fallback : argv[i + 1]; };
 const [corpusPath, queriesPath] = argv;
@@ -55,7 +55,7 @@ let selected: TextIndexBackend = new SQLiteTextIndex(app.db), budget = 240;
 const experiment = globalThis as typeof globalThis & { textIndexExperimentQuery?: (_app: AppType, _stage: string, kind: TextKind, args: TextQuery) => unknown; textIndexExperimentBudget?: () => number };
 experiment.textIndexExperimentQuery = (_app, _stage, kind, args) => selected.query(kind, args);
 experiment.textIndexExperimentBudget = () => budget;
-const { search } = await import("../src/search/search.ts");
+const { search } = await import("../src/context/search/search.ts");
 if (hookedModules.size !== 2) throw new Error("评测全文适配没有加载，停止评测");
 const uriOf = new Map(all<{ id: string; uri: string }>(app.db, "select id,uri from sources").map(r => [r.id, r.uri]));
 const dcg = (grades: number[]) => grades.reduce((sum, grade, i) => sum + (2 ** grade - 1) / Math.log2(i + 2), 0);
@@ -90,10 +90,10 @@ async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
 }
 const save = () => writeFileSync(opt("--output", join(home,"bm25-results.json")), JSON.stringify(result,null,2));
 const result: Record<string, unknown> = { documents: docs.length, queries: queries.length, corpusSha256: signature, querySha256: createHash("sha256").update(readFileSync(queriesPath)).digest("hex"), sqliteBuildMs };
-const { PostgresBm25TextIndex } = await import("../src/search/postgres-bm25-text-index.ts");
+const { PostgresBm25TextIndex } = await import("../src/context/search/postgres/postgres-bm25-text-index.ts");
 const { withPgTextsearch } = await import("./text-index-pg-bm25.ts");
-const { PostgresPgTextsearchIndex } = await import("../src/search/postgres-pg-textsearch-index.ts");
-const { terms } = await import("../src/search/tokenize.ts");
+const { PostgresPgTextsearchIndex } = await import("../src/context/search/postgres/postgres-pg-textsearch-index.ts");
+const { terms } = await import("../src/context/search/tokenize.ts");
 const records: TextRecord[] = [];
 for (let after = 0;;) {
   const rows = all<{id:number;space_id:string;title:string;path:string;text:string;stitle:string;uri:string}>(app.db,"select c.id,c.space_id,c.title,c.path,c.text,s.title stitle,s.uri from chunks c join sources s on s.id=c.source_id where c.id>? order by c.id limit 200",after);
@@ -127,7 +127,7 @@ try {
   result.sqlite = await evaluate("raw", 240); save();
   console.error("SQLite raw/fusion complete");
   if (argv.includes("--vector")) {
-    const { embedPending, embeddingHealth } = await import("../src/search/embeddings.ts");
+    const { embedPending, embeddingHealth } = await import("../src/context/search/vectors/embeddings.ts");
     app.config.embeddings = { ...app.config.embeddings, provider: "local", model: opt("--model", "Xenova/bge-small-zh-v1.5"), family: "bge-zh", batch: 16, memArena: false };
     const started = performance.now(); let embedded = 0, stopReason: string | null = null;
     for (;;) {
@@ -191,5 +191,5 @@ try {
   console.log(JSON.stringify(summary,null,2));
 } finally {
   hooks.deregister(); delete experiment.textIndexExperimentQuery; delete experiment.textIndexExperimentBudget;
-  const {closeReadProcess}=await import("../src/search/read-process.ts"); closeReadProcess(app); app.db.close();
+  const {closeReadProcess}=await import("../src/context/search/read-process.ts"); closeReadProcess(app); app.db.close();
 }

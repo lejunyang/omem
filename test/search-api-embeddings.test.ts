@@ -7,11 +7,11 @@ import { testApp } from "./helpers.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { configPath, configSchema, saveConfig } from "../src/core/config.ts";
-import { embedPending, embedQuery, embeddingHealth, resumeEmbedding, testEmbedding } from "../src/search/embeddings.ts";
-import { storedModel, vectorCounts } from "../src/search/embedding-index.ts";
-import { pack } from "../src/search/vector-codec.ts";
+import { embedPending, embedQuery, embeddingHealth, resumeEmbedding, testEmbedding } from "../src/context/search/vectors/embeddings.ts";
+import { storedModel, vectorCounts } from "../src/context/search/vectors/embedding-index.ts";
+import { pack } from "../src/context/search/vectors/vector-codec.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 
 const close: (() => Promise<unknown> | void)[] = [];
@@ -252,7 +252,7 @@ it("旧 openai 索引升级沿用向量，地址变更仍要求确认", async ()
   const old = pack(new Float32Array([0.6, 0.8]));
   const first = app.db.prepare("select min(id) as id from chunks").get()!.id;
   app.db.prepare("update chunks set embedding=? where id=?").run(old, first);
-  const { modelChange } = await import("../src/search/embedding-index.ts");
+  const { modelChange } = await import("../src/context/search/vectors/embedding-index.ts");
   expect(modelChange(app, app.config)).toBeNull();
   expect(await embedPending(app)).toBe(2);
   expect(app.db.prepare("select embedding from chunks where id=?").get(first)!.embedding).toEqual(old);

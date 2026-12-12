@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { runPeerCommand } from "../src/core/peer-exec.ts";
 import { createApiToken, pairedTokens } from "../src/core/users.ts";
-import { reverseWorkBody } from "../src/agents/peer-work.ts";
+import { reverseWorkBody } from "../src/context/work/peer-work.ts";
 import { getRun } from "../src/agents/runs.ts";
 
 it("配对令牌决定来源、作用域和接活策略，重发只建一条运行", async () => {

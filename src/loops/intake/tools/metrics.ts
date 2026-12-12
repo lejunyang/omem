@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { metricViewSchema } from "../../../data/metrics.ts";
-import { requireItem } from "../../../items/access.ts";
+import { metricViewSchema } from "../../../context/metrics/metrics.ts";
+import { requireItem } from "../../../context/items/access.ts";
 import { OWNER } from "../../../core/users.ts";
 import { inScope, writeSpace, space } from "../../../kernel/tools/scope.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
@@ -38,7 +38,7 @@ export function registerMetricTools() {
       status: z.enum(["active", "paused", "dropped"]).optional().describe("本人亲口说留下 active / 暂停 paused / 不要 dropped；后台运行不用传"),
     }),
     handler: async (ctx, a) => {
-      const { defineMetric, getMetric, metricLessons } = await import("../../../data/metrics.ts");
+      const { defineMetric, getMetric, metricLessons } = await import("../../../context/metrics/metrics.ts");
       if (a.item) {
         const item = requireItem(ctx.app, a.item, ctx.userId ?? OWNER, "write");
         inScope(ctx, item.spaceId, "指标关联的事项");
@@ -53,7 +53,7 @@ export function registerMetricTools() {
       if (prev) inScope(ctx, prev.spaceId, "指标");
       // A new proposal is held against the bar before it is made (data/metrics.ts METRIC_BAR).
       if (!prev && by === "agent" && ((a.schedule && a.schedule !== "none") || a.plan_ref)) {
-        const { judgeMetricProposal, METRIC_BAR } = await import("../../../data/metrics.ts");
+        const { judgeMetricProposal, METRIC_BAR } = await import("../../../context/metrics/metrics.ts");
         const v = await judgeMetricProposal(ctx.app, { name: a.name, why: a.why ?? "", unit: a.unit ?? "", query: a.query ?? "", schedule: a.schedule ?? "none（观测计划里的，等上线后再定）", itemId: a.item ?? null });
         if (v && !v.ok) throw new HttpError(409, `没有建这个指标（${v.why}）。${METRIC_BAR}这个数值得留的话记到事项的进展或工作文件里；本人让你做数据、报表时再按他要的定义。`);
       }
@@ -79,7 +79,7 @@ export function registerMetricTools() {
       points: z.array(z.object({ value: z.number(), at: z.string().optional().describe("数据所属的时间（ISO），例如昨天的日数据写昨天"), dims: dimsSchema, note: z.string().max(300).optional() })).min(1).max(200),
     }),
     handler: async (ctx, a) => {
-      const { recordPoints, requireMetric, describeChange } = await import("../../../data/metrics.ts");
+      const { recordPoints, requireMetric, describeChange } = await import("../../../context/metrics/metrics.ts");
       const m = requireMetric(ctx.app, a.metric);
       inScope(ctx, m.spaceId, "指标");
       const changes = await recordPoints(ctx.app, m.id, a.points, ctx.runId, !m.itemId && ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined);
@@ -101,7 +101,7 @@ export function registerMetricTools() {
       chart: z.boolean().optional(),
     }),
     handler: async (ctx, a) => {
-      const M = await import("../../../data/metrics.ts");
+      const M = await import("../../../context/metrics/metrics.ts");
       if (a.metric) {
         const m = M.requireMetric(ctx.app, a.metric);
         space(ctx, m.spaceId);

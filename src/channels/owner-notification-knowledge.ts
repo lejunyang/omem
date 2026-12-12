@@ -6,7 +6,7 @@ import { decideScene } from "../core/decision-log.ts";
 import { chatMessagesOf, type Notification } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
-import { refExcerpt } from "../items/evidence.ts";
+import { refExcerpt } from "../context/items/work/evidence.ts";
 import { OWNER_WORDS } from "../situations/awareness.ts";
 import { chatOfUri } from "./chat-uri.ts";
 

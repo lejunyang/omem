@@ -7,7 +7,7 @@ import { startWorker, stopWorker } from "../../../src/agents/runs.ts";
 import { auditLog } from "../../../src/auth/permissions.ts";
 import { flowView, proposeFlow, startFlow } from "../../../src/loops/flows/engine.ts";
 import { saveGateChecks } from "../../../src/loops/flows/plugins/gates.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/plugins/registry.ts";
 
 it("文件示例按 README 到达越过卡，默认结果直接通过", async () => {

@@ -185,7 +185,7 @@ async function deliverHits(app: App, instanceId: string, ids: string[]) {
     for (const h of hits) for (const ctx of [i.id, c.id])
       run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", ctx, `lark:${h.id}`, i.id, now());
     touchSituation(app, i);
-    const { addMaterials } = await import("../items/materials.ts");
+    const { addMaterials } = await import("../context/items/work/materials.ts");
     const chats = new Map<string, string>();
     for (const h of hits) if (!chats.has(h.chat)) chats.set(h.chat, h.sources[0]);
     for (const source of chats.values()) {

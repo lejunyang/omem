@@ -1,12 +1,12 @@
 import { spacesWithCapability } from "../../../auth/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { addSourceNote, applyAttentionRulesToExisting, deleteAttentionRule, LEVEL_LABELS, LEVELS, levelCounts, levelOf, listAttentionRules, NOTE_KINDS, removeSourceNote, saveAttentionRule, selectSources, setAttention, sourceFilter, sourceNotes, reviewQueue, reviewSourceNote, reviewNodeLevel, reviewLevelAudit } from "../../../sources/attention.ts";
+import { addSourceNote, applyAttentionRulesToExisting, deleteAttentionRule, LEVEL_LABELS, LEVELS, levelCounts, levelOf, listAttentionRules, NOTE_KINDS, removeSourceNote, saveAttentionRule, selectSources, setAttention, sourceFilter, sourceNotes, reviewQueue, reviewSourceNote, reviewNodeLevel, reviewLevelAudit } from "../intake/attention.ts";
 import type { App } from "../../../core/app.ts";
 import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, setVisibility, sourceVisible, viewersOf } from "../../../auth/visibility.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
-import { listSources } from "../../../sources/store.ts";
+import { listSources } from "../store.ts";
 import { q, who, ownerOnly } from "../../../kernel/http/request.ts";
 
 export function registerSourceAttentionRoutes(server: FastifyInstance, app: App) {

@@ -28,6 +28,7 @@ function fixture() {
   put("test/demo.test.ts", 'import "../src/demo/jobs/run.ts";');
   put("test/esm.test.ts", 'const paths = ["./src/demo/api.ts", "src/other.ts"];');
   put("scripts/sql-baseline.json", '{"src/demo/api.ts": 3}');
+  put("scripts/sql-pg-known.json", '["src/demo/api.ts:42", "src/demo/jobs/run.ts:12:3"]');
   put("vscode/seed.mts", 'import "../src/demo/api.ts";');
   put("web/src/Example.vue", '<script setup lang="ts">import "../../src/demo/api.ts";</script>');
   git("add", ".");
@@ -58,6 +59,7 @@ describe("按模块搬迁", () => {
       expect(get("test/loops/demo/demo.test.ts")).toBe('import "../../../src/loops/demo/jobs/run.ts";');
       expect(get("src/other.ts")).toBe('import "./loops/demo/http.ts";');
       expect(get("scripts/sql-baseline.json")).toBe('{"src/loops/demo/api.ts": 3}');
+      expect(get("scripts/sql-pg-known.json")).toBe('["src/loops/demo/api.ts:42", "src/loops/demo/jobs/run.ts:12:3"]');
       expect(get("test/esm.test.ts")).toContain('"./src/loops/demo/api.ts"');
       expect(get("vscode/seed.mts")).toContain('"../src/loops/demo/api.ts"');
       expect(get("web/src/Example.vue")).toContain('"../../src/loops/demo/api.ts"');

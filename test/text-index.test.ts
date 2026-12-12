@@ -6,15 +6,15 @@ import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx } from "../src/core/db.ts";
 import { createSpace, spaceDir } from "../src/core/spaces.ts";
 import { mergeLibrary } from "../src/core/pull.ts";
-import { upsertSource, deleteSource, purgeSource, purgeSources, reindexSource } from "../src/sources/store.ts";
-import { mergeSources } from "../src/sources/duplicates.ts";
-import { writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../src/wiki/store.ts";
+import { upsertSource, deleteSource, purgeSource, purgeSources, reindexSource } from "../src/context/sources/store.ts";
+import { mergeSources } from "../src/context/sources/links/duplicates.ts";
+import { writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../src/context/wiki/store.ts";
 import { remember, updateMemoryText, replaceMemoryAsks, supersede, retract, reindexMemory } from "../src/context/memory/store.ts";
-import { saveReqs, reindexReq } from "../src/items/requirements.ts";
-import { rebuildAsksIndexBatch } from "../src/search/asks-index.ts";
-import { search, type SearchOptions } from "../src/search/search.ts";
-import { closeReadProcess } from "../src/search/read-process.ts";
-import { matchQuery } from "../src/search/tokenize.ts";
+import { saveReqs, reindexReq } from "../src/context/items/work/requirements.ts";
+import { rebuildAsksIndexBatch } from "../src/context/search/asks/asks-index.ts";
+import { search, type SearchOptions } from "../src/context/search/search.ts";
+import { closeReadProcess } from "../src/context/search/read-process.ts";
+import { matchQuery } from "../src/context/search/tokenize.ts";
 
 const sequence = vi.hoisted(() => ({ value: 0 }));
 vi.mock("../src/core/util.ts", async importOriginal => ({
@@ -126,9 +126,9 @@ describe("SQLite text index compatibility", () => {
         const mainBefore = mainTables();
         mergeLibrary(app, fetched, { dryRun: true, log: () => {} });
         expect(indexState(app)).toEqual(beforePull);
-        const { SQLiteTextIndex } = await import("../src/search/sqlite-text-index.ts");
+        const { SQLiteTextIndex } = await import("../src/context/search/sqlite-text-index.ts");
         const originalPut = SQLiteTextIndex.prototype.put;
-        const failedPull = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementation(function(this: import("../src/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) {
+        const failedPull = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementation(function(this: import("../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) {
           originalPut.call(this, kind, records);
           if (kind === "memory") throw new Error("pull index failed");
         });
@@ -156,11 +156,11 @@ describe("TextIndex boundary", () => {
         writePage(app, "personal", `rank-${i}`, { meta: { title: "退款", summary: "refundPayment" }, body: `退款 ${"refundPayment ".repeat(i % 5 + 1)}` }, { commit: false });
         memoryIds.push(remember(app, { spaceId: "personal", kind: "fact", subject: "退款", content: `退款 ${"refundPayment ".repeat(i % 5 + 1)}` }).id);
       }
-      const { textIndex, queryText } = await import("../src/search/text-index.ts");
-      const { queryTerms } = await import("../src/search/tokenize.ts");
+      const { textIndex, queryText } = await import("../src/context/search/text-index.ts");
+      const { queryTerms } = await import("../src/context/search/tokenize.ts");
       const index = textIndex(app), terms = queryTerms("退款 refundPayment");
       const match = matchQuery("退款 refundPayment")!;
-      const cases: { kind: import("../src/search/text-index.ts").TextKind; args: import("../src/search/text-index.ts").TextQuery; sql: string; params: (string | number)[] }[] = [
+      const cases: { kind: import("../src/context/search/text-index.ts").TextKind; args: import("../src/context/search/text-index.ts").TextQuery; sql: string; params: (string | number)[] }[] = [
         { kind: "chunk", args: { terms, spaces: ["personal"], limit: 7, visibility: { sourceKinds: ["note"], sourceIds: sources.slice(0, 20), includeIgnored: true } }, sql: "select c.id,bm25(chunks_fts,4,1) score from chunks_fts f join chunks c on c.id=f.rowid join sources s on s.id=c.source_id where chunks_fts match ? and c.space_id in (?) and s.kind in (?) and c.source_id in (select value from json_each(?)) and s.deleted_at is null order by bm25(chunks_fts,4,1) limit ?", params: [match, "personal", "note", JSON.stringify(sources.slice(0, 20)), 7] },
         { kind: "page", args: { terms, spaces: ["personal"], limit: 7 }, sql: "select p.id,bm25(pages_fts,4,1) score from pages_fts f join page_rowids r on r.rowid=f.rowid join pages p on p.id=r.page_id where pages_fts match ? and p.space_id in (?) order by bm25(pages_fts,4,1) limit ?", params: [match, "personal", 7] },
         { kind: "memory", args: { terms, spaces: ["personal"], limit: 7 }, sql: "select m.id,bm25(memories_fts,2,1) score from memories_fts f join memory_rowids r on r.rowid=f.rowid join memories m on m.id=r.memory_id where memories_fts match ? and m.space_id in (?) and m.status='active' order by bm25(memories_fts,2,1) limit ?", params: [match, "personal", 7] },
@@ -189,7 +189,7 @@ describe("TextIndex boundary", () => {
   it("rebuilds all kinds in bounded batches while preserving mappings and token positions", async () => {
     const app = sqliteTestApp();
     try {
-      const { textIndex } = await import("../src/search/text-index.ts");
+      const { textIndex } = await import("../src/context/search/text-index.ts");
       const index = textIndex(app);
       upsertSource(app, { spaceId: "personal", kind: "doc", uri: "full", title: "退款", text: "refundPayment 退款" });
       writePage(app, "personal", "full", { meta: { title: "退款", asks: ["怎样检查退款"] }, body: "refundPayment 退款" }, { commit: false });
@@ -218,8 +218,8 @@ describe("TextIndex boundary", () => {
     let app = sqliteTestApp();
     const home = app.home;
     try {
-      const { textIndex } = await import("../src/search/text-index.ts");
-      const { SQLiteTextIndex } = await import("../src/search/sqlite-text-index.ts");
+      const { textIndex } = await import("../src/context/search/text-index.ts");
+      const { SQLiteTextIndex } = await import("../src/context/search/sqlite-text-index.ts");
       const { App } = await import("../src/core/app.ts");
       for (let i = 0; i < 3; i++) writePage(app, "personal", `resume-${i}`, { meta: { title: "退款", asks: ["怎样检查退款"] }, body: "退款" }, { commit: false });
       remember(app, { spaceId: "personal", kind: "fact", content: "退款" });
@@ -228,7 +228,7 @@ describe("TextIndex boundary", () => {
       run(app.db, "insert or replace into kv(key,value) values('asks_fts_cursor','')");
       const before = indexState(app);
       const original = SQLiteTextIndex.prototype.put;
-      const spy = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementationOnce(function(this: import("../src/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) { original.call(this, kind, records); throw new Error("batch failed"); });
+      const spy = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementationOnce(function(this: import("../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) { original.call(this, kind, records); throw new Error("batch failed"); });
       try { expect(() => textIndex(app).reindex("page", { job: "asks-upgrade", after: "", limit: 2 })).toThrow("batch failed"); }
       finally { spy.mockRestore(); }
       expect(indexState(app)).toEqual(before);

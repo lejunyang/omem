@@ -13,7 +13,7 @@ import { ruleInputSchema, type Rule, type RuleAction, type RuleInput, type Tempo
 import { findUser, OWNER } from "../core/users.ts";
 import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { isOwner } from "../auth/permissions.ts";
-import { moveRuleWorkFiles } from "../sources/work.ts";
+import { moveRuleWorkFiles } from "../context/sources/work.ts";
 import { pluginObjectKind } from "../plugins/objects.ts";
 import { getContext } from "../channels/listen.ts";
 import { probeExists } from "./probe-key.ts";

@@ -10,7 +10,7 @@ process.removeAllListeners("warning");
 const { DatabaseSync } = await import("node:sqlite");
 const { homedir } = await import("node:os");
 const { join } = await import("node:path");
-const { profileCoverage } = await import("../src/sources/profile-coverage.ts");
+const { profileCoverage } = await import("../src/context/sources/profile-coverage.ts");
 
 const args = process.argv.slice(2);
 const opt = (name: string) => {

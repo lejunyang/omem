@@ -5,7 +5,7 @@ import { all, one, run, tx, withinTx } from "../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
-import { noteChoices } from "../items/choices.ts";
+import { noteChoices } from "../context/items/choices.ts";
 import { stageCardUi } from "../loops/flows/stages/card.ts";
 import { askActions, askHandlers, disabledAskModule } from "../kernel/asks/handlers.ts";
 export { isImmediateAsk, registerAskAction, registerAskHandler } from "../kernel/asks/handlers.ts";
@@ -664,7 +664,7 @@ async function deliverAnswer(app: App, ask: Ask) {
     const code = worker.input.helperOf ?? worker.input.codeRunId ?? (worker.kind === "code" ? worker.id : null);
     if (typeof code === "string" || worker.kind === "agent") {
       const { workNote } = await import("./code-loop.ts");
-      const { resumeAgentAfterSupervisorAnswer } = await import("./agent-work.ts");
+      const { resumeAgentAfterSupervisorAnswer } = await import("../context/work/agent-work.ts");
       if (typeof code !== "string") {
         withinTx(app.db, () => {
           if (run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id).changes)

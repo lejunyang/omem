@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { notify } from "../../../core/notify.ts";
 import { now } from "../../../core/util.ts";
-import { getSource } from "../../../sources/store.ts";
+import { getSource } from "../../../context/sources/store.ts";
 import { learningProgress, studyStats } from "../cards.ts";
 import { getGoal, listGoals, localClock, upsertGoal } from "../goals.ts";
 import { createRun, listRuns, type RunContext } from "../../../agents/runs.ts";

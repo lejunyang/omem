@@ -2,11 +2,11 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { relatedIds } from "../../../core/spaces.ts";
 import { truncate, webBase, webLink } from "../../../core/util.ts";
-import { upsertItem } from "../../../items/store.ts";
+import { upsertItem } from "../../../context/items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../../learn/cards.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { remember } from "../../../context/memory/store.ts";
-import { search } from "../../../search/search.ts";
+import { search } from "../../../context/search/search.ts";
 import { updateThread, type Thread } from "../../../agents/threads.ts";
 import type { Command } from "./types.ts";
 

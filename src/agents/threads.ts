@@ -6,9 +6,9 @@ import { noteReply } from "./reply-outcomes.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, newId, now, truncate, localStamp } from "../core/util.ts";
-import { recordCites } from "../sources/cites.ts";
-import { anchorAnswer } from "../sources/cite-anchors.ts";
-import { appendToSource } from "../sources/store.ts";
+import { recordCites } from "../context/sources/links/cites.ts";
+import { anchorAnswer } from "../context/sources/links/cite-anchors.ts";
+import { appendToSource } from "../context/sources/store.ts";
 import { clearPersonSessions } from "./person-sessions.ts";
 
 /**

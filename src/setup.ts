@@ -9,9 +9,9 @@ import type { App } from "./core/app.ts";
 import { saveConfig, type Config } from "./core/config.ts";
 import { run } from "./core/db.ts";
 import { desktopControl, installArgs, installSpec, installTool, toolCommand, toolStatus } from "./core/tools.ts";
-import { judgeProject } from "./sources/judge.ts";
+import { judgeProject } from "./context/sources/judge.ts";
 import { ensureDefaultSchedules, listSchedules, scheduleLabels } from "./core/scheduler.ts";
-import { doclingScript } from "./sources/import.ts";
+import { doclingScript } from "./context/sources/import.ts";
 import { out, ok } from "./app/setup/output.ts";
 import { setupAgentsSection } from "./app/setup/agents.ts";
 import { setupChannelsSection } from "./app/setup/channels.ts";
@@ -339,7 +339,7 @@ async function setupGuardSection(config: Config) {
   if (r.status !== 0) out("  Python 依赖没装完，第一次检测时会再试。");
   config.guard = { ...g, provider: "startlux", modelDir: dir, url: undefined };
   if (await confirm({ message: "现在试跑一次判官？（启动约半分钟）", default: true })) {
-    const { judgeUrl, stopJudge } = await import("./sources/judge.ts");
+    const { judgeUrl, stopJudge } = await import("./context/sources/judge.ts");
     const fake = { config } as App;
     try {
       const url = await judgeUrl(fake);
@@ -532,7 +532,7 @@ export async function setupInteractive(app: App) {
       if (s === "embeddings") {
         const draft = { ...config };
         if (await setupEmbeddingsSection(draft)) {
-          const { modelChange, replaceIndex } = await import("./search/embedding-index.ts");
+          const { modelChange, replaceIndex } = await import("./context/search/vectors/embedding-index.ts");
           const change = modelChange(app, draft);
           if (change && !await confirm({ message: `将清除 ${change.clear} 个向量、重算 ${change.rebuild} 条，继续？`, default: false })) continue;
           if (change) replaceIndex(app, change.to);
@@ -555,7 +555,7 @@ export async function setupInteractive(app: App) {
   }
   if (JSON.stringify(config.embeddings) !== before && config.embeddings.provider !== "none") {
     if (await confirm({ message: "现在为已有材料生成向量？（否则服务会在后台慢慢补）", default: true })) {
-      const { embedPending, embedPendingMemories, embedPendingAsks } = await import("./search/embeddings.ts");
+      const { embedPending, embedPendingMemories, embedPendingAsks } = await import("./context/search/vectors/embeddings.ts");
       let n = 0;
       for (let k = await embedPending(app, 64); k; k = await embedPending(app, 64)) {
         n += k;

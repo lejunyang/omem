@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { parseAiSpec, type AiSpec } from "./ai-spec.ts";
 import { canWrite, OWNER } from "../core/users.ts";
-import { itemAccess } from "../items/access.ts";
+import { itemAccess } from "../context/items/access.ts";
 import { getRun } from "./runs.ts";
 import { changeLongTask, followAiLabel, longTaskInThread, startLongTask, type LongTask } from "./long-tasks.ts";
 import type { Thread } from "./threads.ts";

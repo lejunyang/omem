@@ -4,7 +4,7 @@ import { all } from "../src/core/db.ts";
 import { addPoints, applyVerdicts, BAD_HOURS, GOOD_HOURS, healthLines, healthReport, healthSeries, judgeHours, sourceLabel, startHealth } from "../src/core/health.ts";
 import { resetLoopStats, startLoopMonitor, stopLoopMonitor, timed } from "../src/core/loop-monitor.ts";
 import { diag } from "../src/core/peer-exec.ts";
-import { defineMetric } from "../src/data/metrics.ts";
+import { defineMetric } from "../src/context/metrics/metrics.ts";
 
 let app: ReturnType<typeof testApp>;
 beforeEach(() => { app = testApp(); });

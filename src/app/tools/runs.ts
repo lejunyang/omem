@@ -7,7 +7,7 @@ import { listRuns, runUser, getRun, runEvents } from "../../agents/runs.ts";
 import { localStamp, truncate, HttpError } from "../../core/util.ts";
 import { space } from "../../kernel/tools/scope.ts";
 import { actingMember } from "../../rules/acting.ts";
-import { reportPage } from "../../agents/work-board.ts";
+import { reportPage } from "../../context/work/work-board.ts";
 import { one } from "../../core/db.ts";
 import { studyIdLabel } from "../../context/sources/tools/resolve.ts";
 import { runSteps } from "../../kernel/tools/history.ts";

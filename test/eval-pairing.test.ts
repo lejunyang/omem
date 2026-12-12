@@ -11,8 +11,8 @@ import { compareConfigs, getEval, startEval, parseConfig, resolveConfigs } from 
 import { EvalPair, EvalSlots, latestUsage } from "../src/evals/pairing.ts";
 import { recordTool } from "../src/evals/tape.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { addSourceNote } from "../src/sources/attention.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { addSourceNote } from "../src/context/sources/intake/attention.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import * as runner from "../src/agents/runner.ts";
 import { testApp } from "./helpers.ts";

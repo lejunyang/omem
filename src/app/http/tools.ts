@@ -27,7 +27,7 @@ import { externalCaller, externalToolBackend } from "../../auth/external-tools.t
 import { checkBearer } from "../../auth/authenticators.ts";
 import { toolRelay } from "../../core/peer-acp.ts";
 import { nameForOthers, OWNER } from "../../core/users.ts";
-import { searchRun } from "../../search/trace.ts";
+import { searchRun } from "../../context/search/trace.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerToolRoutes(server: FastifyInstance, app: App) {

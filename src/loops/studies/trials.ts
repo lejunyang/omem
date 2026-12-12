@@ -9,7 +9,7 @@ import { HttpError, now } from "../../core/util.ts";
 import { userBy } from "../../core/run-trigger.ts";
 import { cancelRun, createRun, getRun } from "../../agents/runs.ts";
 import type { Execution } from "../../agents/execution.ts";
-import type { Item } from "../../items/store.ts";
+import type { Item } from "../../context/items/store.ts";
 import type { FlowStage } from "../flows/definitions.ts";
 import { changeStage, getStage, type ItemFlow, type StageControl, type StageRow } from "../flows/store.ts";
 import { stageTiming } from "../flows/timing.ts";

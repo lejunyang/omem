@@ -37,7 +37,7 @@ import { ownerNotice, submitSupervisorReport } from "../src/agents/supervisor-re
 import { reportSchema } from "../src/agents/supervisor-schema.ts";
 import { longTaskCard } from "../src/channels/long-task-card.ts";
 import { run } from "../src/core/db.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import type { Design } from "../src/loops/designs/store.ts";
 
 type Card = Record<string, unknown>;
@@ -244,13 +244,13 @@ async function samples(): Promise<Record<string, Card>> {
 
     // 今天 (src/items/today.ts): the morning card as the real code puts it together from a few lines and items.
     {
-      const { upsertItem } = await import("../src/items/store.ts");
+      const { upsertItem } = await import("../src/context/items/store.ts");
       const { createRun } = await import("../src/agents/runs.ts");
-      const { submitLineState } = await import("../src/items/lines.ts");
-      const { offerStep } = await import("../src/items/auto.ts");
-      const { attachBrief, sendToday } = await import("../src/items/today.ts");
+      const { submitLineState } = await import("../src/context/items/work/lines.ts");
+      const { offerStep } = await import("../src/context/items/work/auto.ts");
+      const { attachBrief, sendToday } = await import("../src/context/items/today.ts");
       const { teachQuestion } = await import("../src/situations/teaching.ts");
-      const { setParent } = await import("../src/items/parent.ts");
+      const { setParent } = await import("../src/context/items/parent.ts");
       const look = (lineState: string) => { const r = createRun(app, { kind: "agent", spaceId: "personal", title: "看线", input: { lineState } }); app.db.prepare("update runs set status = 'running' where id = ?").run(r.id); return r.id; };
       const a = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");
       const b = upsertItem(app, undefined, { kind: "line", title: "项目 A 上线" }, "user");

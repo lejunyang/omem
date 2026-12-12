@@ -8,10 +8,10 @@ import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { recordChange } from "../src/items/changes.ts";
-import { askMemberProgress, PROGRESS_COOLDOWN_MS } from "../src/items/member-progress.ts";
-import { pendingActions } from "../src/items/pending.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { recordChange } from "../src/context/items/changes/changes.ts";
+import { askMemberProgress, PROGRESS_COOLDOWN_MS } from "../src/context/items/members/member-progress.ts";
+import { pendingActions } from "../src/context/items/pending.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 /**

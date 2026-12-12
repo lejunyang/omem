@@ -5,10 +5,10 @@ import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { setKey } from "../../../src/core/ai-keys.ts";
 import { setDecisionFetchForTests, resetDecisionCooldownForTests } from "../../../src/core/decision.ts";
-import { appendToSource, sourceText, upsertSource } from "../../../src/sources/store.ts";
-import { upsertItem, getItem } from "../../../src/items/store.ts";
-import { addMaterials } from "../../../src/items/materials.ts";
-import { recordChange } from "../../../src/items/changes.ts";
+import { appendToSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
+import { upsertItem, getItem } from "../../../src/context/items/store.ts";
+import { addMaterials } from "../../../src/context/items/work/materials.ts";
+import { recordChange } from "../../../src/context/items/changes/changes.ts";
 import { createThread, addMessage } from "../../../src/agents/threads.ts";
 import { createRun, getRun, listRuns, __testHandlers } from "../../../src/agents/runs.ts";
 import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/agents/asks.ts";
@@ -113,7 +113,7 @@ describe("流程上下文跟进", () => {
   it("助手已经从同一条消息记下的变化，跟进时补进那一条，不另记", async () => {
     const t = await setup();
     const { r, ref } = await t.processing();
-    const { addChange } = await import("../../../src/items/changes.ts");
+    const { addChange } = await import("../../../src/context/items/changes/changes.ts");
     const first = addChange(t.app, { itemId: t.item.id, type: "scope", summary: "运费也要退", refs: [ref], origin: "owner" });
     const got = noteItemChange(t.app, r.id, { item: t.item.id, type: "scope", summary: "小王提出部分发货的运费也要退", detail: "群里提的", refs: [ref] });
     expect(got.id).toBe(first);

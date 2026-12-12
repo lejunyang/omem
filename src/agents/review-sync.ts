@@ -6,7 +6,7 @@ import { audit } from "../auth/permissions.ts";
 import { reviewProviders } from "../plugins/process-hooks.ts";
 import { pluginObjectKind } from "../plugins/objects.ts";
 import type { DiffAnchor, ThreadState } from "../plugins/types.ts";
-import { itemAccess } from "../items/access.ts";
+import { itemAccess } from "../context/items/access.ts";
 import { createAsk, cancelAsk, cancelHostAsks, registerAskHandler } from "./asks.ts";
 import { enqueuePluginEvent } from "../plugins/event-store.ts";
 import { addRunEvent, getRun } from "./runs.ts";

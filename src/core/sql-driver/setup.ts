@@ -1,8 +1,8 @@
 import type { App } from "../app.ts";
 import { all, one, exec, sqlDriverDb } from "../db.ts";
-import { postgresTextCapabilities, resolvePostgresTextRanking } from "../../search/postgres-text-ranking.ts";
-import { recordPostgresTextStatus } from "../../search/postgres-text-status.ts";
-import type { PostgresTextState } from "../../search/postgres-text-state.ts";
+import { postgresTextCapabilities, resolvePostgresTextRanking } from "../../context/search/postgres/postgres-text-ranking.ts";
+import { recordPostgresTextStatus } from "../../context/search/postgres/postgres-text-status.ts";
+import type { PostgresTextState } from "../../context/search/postgres/postgres-text-state.ts";
 import { recordIncident } from "../incidents.ts";
 import type { Config } from "../config.ts";
 import { databaseSelection, postgresOptions } from "./config.ts";
@@ -10,7 +10,7 @@ import { driverDirectory, inspectDriver, installDriver, type DriverCheck } from 
 import { PostgresDriver } from "./index.ts";
 import { postgresDriver } from "./open.ts";
 import { initSchema, migrateSchema, readSchemaState, requiredVersion, type SchemaState } from "./schema.ts";
-import { choosePostgresTextRanking } from "../../search/postgres-text-ranking.ts";
+import { choosePostgresTextRanking } from "../../context/search/postgres/postgres-text-ranking.ts";
 import baselineCheck from "../../../drivers/postgres/baseline-check.json" with { type: "json" };
 
 export function driverStatus(config: Pick<Config, "database">, home: string): DriverCheck | undefined {

@@ -3,9 +3,9 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/core/db.ts";
-import { MemoryIndex, pruneVectorLog, vectorIndex, type GraphOptions } from "../src/search/vectors.ts";
-import { buildGraph } from "../src/search/vector-graph-build.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { MemoryIndex, pruneVectorLog, vectorIndex, type GraphOptions } from "../src/context/search/vectors/vectors.ts";
+import { buildGraph } from "../src/context/search/vectors/vector-graph-build.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 import { postgresPlan, queryPlan, sqlitePlan } from "./db-backends.ts";
 import { createSpace } from "../src/core/spaces.ts";
@@ -250,7 +250,7 @@ describe("vector index loading", () => {
 
 describe("vectors stored packed", () => {
   it("packs to exactly what the index quantizes to, and reads both forms", async () => {
-    const { pack, isPacked, dimsOf, toFloats } = await import("../src/search/vector-codec.ts");
+    const { pack, isPacked, dimsOf, toFloats } = await import("../src/context/search/vectors/vector-codec.ts");
     const v = spread(42);
     const p = pack(v);
     expect(isPacked(p)).toBe(true);
@@ -276,8 +276,8 @@ describe("vectors stored packed", () => {
   });
 
   it("converts stored float32 vectors in batches without logging a change, leaving search and snapshots as they were", async () => {
-    const { packStoredVectors } = await import("../src/search/vectors.ts");
-    const { isPacked } = await import("../src/search/vector-codec.ts");
+    const { packStoredVectors } = await import("../src/context/search/vectors/vectors.ts");
+    const { isPacked } = await import("../src/context/search/vectors/vector-codec.ts");
     const app = testApp();
     const dir = mkdtempSync(join(tmpdir(), "omem-vec-pack-"));
     try {
@@ -319,7 +319,7 @@ describe("vectors stored packed", () => {
 
   it("finds the chunks waiting for a vector through their index, not by reading the table", async () => {
     const app = testApp();
-    const { embedPending, setEmbedderForTests } = await import("../src/search/embeddings.ts");
+    const { embedPending, setEmbedderForTests } = await import("../src/context/search/vectors/embeddings.ts");
     fill(app, "personal", 300, spread);
     createSpace(app, { id: "wt-review", name: "评审用的工作区" });
     fill(app, "wt-review", 5, spread);

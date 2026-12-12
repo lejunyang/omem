@@ -5,12 +5,12 @@ import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
 import { createDesign, submitRevision } from "../src/loops/designs/store.ts";
-import { CHAIN_MAX, itemChain } from "../src/items/chain.ts";
-import { addLocalMaterials } from "../src/items/materials.ts";
-import { setParent } from "../src/items/parent.ts";
-import { recordTests } from "../src/items/req-tests.ts";
-import { recordReqStatus, saveReqs } from "../src/items/requirements.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { CHAIN_MAX, itemChain } from "../src/context/items/work/chain.ts";
+import { addLocalMaterials } from "../src/context/items/work/materials.ts";
+import { setParent } from "../src/context/items/parent.ts";
+import { recordTests } from "../src/context/items/work/req-tests.ts";
+import { recordReqStatus, saveReqs } from "../src/context/items/work/requirements.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
-import { canonicalSourceId } from "../sources/duplicates.ts";
+import { canonicalSourceId } from "../context/sources/links/duplicates.ts";
 import { HttpError, json, newId, now } from "./util.ts";
 import { accessibleSpaces, OWNER } from "./users.ts";
-import { readPage } from "../wiki/store.ts";
+import { readPage } from "../context/wiki/store.ts";
 import { keptHere } from "../auth/visibility.ts";
 
 /**

@@ -37,7 +37,7 @@ export function registerPersonalSkillRoutes(server: FastifyInstance, app: App) {
     const byAgent = (await import("../personal-skills.ts")).personalSkillByAgent(app, userId, req.params.name);
     deletePersonalSkill(app, userId, req.params.name, "user");
     if (byAgent) {
-      const { contentVersion, recordChoice } = await import("../../../items/choices.ts");
+      const { contentVersion, recordChoice } = await import("../../items/choices.ts");
       recordChoice(app, { userId, kind: "skill", target: `personal:${req.params.name}`, version: contentVersion(own.body.trim()), choice: "drop", via: "web" });
     }
     return { ok: true };

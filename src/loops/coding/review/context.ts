@@ -79,7 +79,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   const results = out.repos ?? [];
   const multi = results.length > 1;
   const workspace = reviewWorkspace(app, root, worktrees, opts.cwd);
-  const { materialSpaces, materialsBrief } = await import("../../../items/materials.ts");
+  const { materialSpaces, materialsBrief } = await import("../../../context/items/work/materials.ts");
   const owner = runUser(app, run.id);
   const spaces = [...new Set([run.spaceId!, ...results.map((r) => r.space), ...(input.readSpaces ?? []), ...(input.itemId ?? input.contextItemId ? await materialSpaces(app, (input.itemId ?? input.contextItemId)!, owner) : [])])];
   const indexed = out.indexedSpaces ?? [];
@@ -121,7 +121,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   const checked = preCheckOf(app, root);
   const art = await import("../../../agents/artifacts.ts");
   const shots = branchReview ? [] : await art.listArtifacts(app, run.id);
-  const rt = await import("../../../items/req-tests.ts");
+  const rt = await import("../../../context/items/work/req-tests.ts");
   const tests = branchReview ? [] : rt.testsOfWork(app, { workId: (await art.workOf(app, run.id)) ?? run.id });
   const shotPath = new Map(shots.map((a) => [a.id, art.artifactPath(app, a)]));
   // The design the work goes by (designs/work.ts): findings name the decision they are about.

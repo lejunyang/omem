@@ -5,7 +5,7 @@ import { prepareRun, runRole } from "../src/agents/runner.ts";
 import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { createRun, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput } from "../src/agents/runs.ts";
-import { startAgentWork, refreshWork, queueAgentRound, saveWork } from "../src/agents/agent-work.ts";
+import { startAgentWork, refreshWork, queueAgentRound, saveWork } from "../src/context/work/agent-work.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { sameJson } from "../src/core/util.ts";

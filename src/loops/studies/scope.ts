@@ -1,7 +1,7 @@
 import { policyScope } from "../../agents/ai-policy.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { getItem, type Item } from "../../items/store.ts";
+import { getItem, type Item } from "../../context/items/store.ts";
 import { can } from "../../auth/permissions.ts";
 import { canWrite } from "../../core/users.ts";
 import { HttpError, json, now } from "../../core/util.ts";

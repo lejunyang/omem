@@ -6,7 +6,7 @@ import { recordReview } from "../src/agents/review.ts";
 import { recordPrior } from "../src/agents/rereview.ts";
 import { offerReviewPublish, refreshThreads, reviewSyncView } from "../src/agents/review-sync.ts";
 import { run, all } from "../src/core/db.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { registerObject } from "../src/plugins/objects.ts";
 import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
 import { manifestSchema } from "../src/plugins/registry.ts";

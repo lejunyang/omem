@@ -2,11 +2,11 @@ import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
 import { testApp } from "./helpers.ts";
 import { all, run } from "../src/core/db.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { presentHits } from "../src/search/present.ts";
-import type { Hit } from "../src/search/search.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { presentHits } from "../src/context/search/present.ts";
+import type { Hit } from "../src/context/search/search.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { pendingMetrics } from "../src/items/pending.ts";
+import { pendingMetrics } from "../src/context/items/pending.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
 import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
 

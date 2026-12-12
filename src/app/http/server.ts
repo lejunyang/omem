@@ -35,10 +35,10 @@ import { checkBearer } from "../../auth/authenticators.ts";
 import { checkRoute } from "../../auth/routes.ts";
 import { registerFederationRoutes } from "../../core/federation-http.ts";
 import { registerWorkHoursRoutes } from "../../core/work-hours-http.ts";
-import { registerCodeIndexRoutes } from "../../sources/code-index-http.ts";
+import { registerCodeIndexRoutes } from "../../context/sources/code/code-index-http.ts";
 import { closeAcpServing } from "../../core/peer-acp.ts";
 import { findUser, OWNER, wordingForOthers } from "../../core/users.ts";
-import { closeReadProcess } from "../../search/read-process.ts";
+import { closeReadProcess } from "../../context/search/read-process.ts";
 import { stopSpawner } from "../../core/spawner.ts";
 import { MAX_INPUT } from "../../plugins/formats.ts";
 import { mark } from "../../core/loop-monitor.ts";
@@ -264,13 +264,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerAgentAccountRoutes(server, app, who);
   registerFlowRoutes(server, app, who);
   // Work lines (items/work-http.ts): the work page, a line's page, parents, next steps, refresh.
-  (await import("../../items/work-http.ts")).registerWorkRoutes(server, app, who);
+  (await import("../../context/items/work/work-http.ts")).registerWorkRoutes(server, app, who);
   // 「关注」(channels/listen-http.ts): 连接 → 飞书会话.
   (await import("../../channels/listen-http.ts")).registerListenRoutes(server, app, who);
   // 预查库 and 快速通道 (rules/probes-http.ts, docs/v2/first-look.md).
   (await import("../../rules/probes-http.ts")).registerProbeRoutes(server, app, who);
   // Metrics (src/data/): an item's numbers, omem's own use.
-  (await import("../../data/http.ts")).registerMetricRoutes(server, app, who);
+  (await import("../../context/metrics/http.ts")).registerMetricRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);

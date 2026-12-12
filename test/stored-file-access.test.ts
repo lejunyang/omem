@@ -7,7 +7,7 @@ import { setVisibility } from "../src/auth/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, createApiToken, addMember, removeMember } from "../src/core/users.ts";
-import { deleteSource, upsertSource } from "../src/sources/store.ts";
+import { deleteSource, upsertSource } from "../src/context/sources/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

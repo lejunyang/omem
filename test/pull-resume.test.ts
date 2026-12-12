@@ -10,7 +10,7 @@ import { cleanupFetched, fetchPeer } from "../src/core/pull.ts";
 import { byteRange, sweepHeldSnapshotsForTests } from "../src/core/pull-held.ts";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";
-import { importText } from "../src/sources/import.ts";
+import { importText } from "../src/context/sources/import.ts";
 
 const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
 

@@ -12,10 +12,10 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { OWNER } from "../src/core/users.ts";
-import { addLocalMaterials } from "../src/items/materials.ts";
-import { saveReqs } from "../src/items/requirements.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { reqWork, reqWorkMarks } from "../src/items/work.ts";
+import { addLocalMaterials } from "../src/context/items/work/materials.ts";
+import { saveReqs } from "../src/context/items/work/requirements.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { reqWork, reqWorkMarks } from "../src/context/items/work/work.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();
@@ -204,7 +204,7 @@ describe("a delegation in another repository than the item's code", () => {
     const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "订单详情改造", userId: OWNER }, "user");
     addLocalMaterials(app, item.id, [{ kind: "req", ref: tree.keys.page }], OWNER, "user");
     const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
-    const { workItem, materialsBrief, itemsOfRun } = await import("../src/items/materials.ts");
+    const { workItem, materialsBrief, itemsOfRun } = await import("../src/context/items/work/materials.ts");
     const { listCodeWorks } = await import("../src/agents/code-works.ts");
 
     // No code of its own yet: any repository is the item's.
