@@ -1,5 +1,4 @@
-import { captureSpace as chatSpace, ownerCaptureSpaces, sharedCopyFor } from "../core/capture-space.ts";
-import { historyDue, historyScan, resetHistoryScan, historyPage, RATE_LIMITED, retryHistoryNow } from "./lark-history.ts";
+import { captureSpace as chatSpace, sharedCopyFor } from "../core/capture-space.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,16 +8,25 @@ import { all, one, run } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { json, now } from "../core/util.ts";
 import type { CapturePolicy } from "../core/config.ts";
-import { chatSettings, setChatSettings } from "../agents/threads.ts";
+import { chatSettings } from "../agents/threads.ts";
 import { importFile, importUrl } from "../sources/import.ts";
 import { findSourceByUri, upsertSource } from "../sources/store.ts";
-import { larkActing, larkCli } from "./lark-cli.ts";
+import { larkCli } from "./lark-cli.ts";
 import { docSkipper, type DocSkipper } from "./lark-doc-filter.ts";
 import { OWNER } from "../core/users.ts";
-import { flattenReplies, persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./lark-messages.ts";
+import { persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./lark-messages.ts";
 import { routeWatchedMessages, type ChatMessage } from "./lark-watch.ts";
 import { queueMention } from "./lark-mentions.ts";
 import type { RuleEvent } from "../rules/types.ts";
+import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, planBackfill, startBackfill, ownerOpenId } from "../adapters/channels/lark/personal/chats.ts";
+import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "../adapters/channels/lark/personal/messages.ts";
+
+export {
+  type Subscription, getSubscriptions, setSubscriptions, setSubscribed, setChatSpace, type ChatKind, CHAT_KIND_LABELS, POLICY_LABELS, type LarkChat, ownBotChat,
+  chatKind, listLarkChats, capturePolicyFor, setCapturePolicy, capturedChats, requestBackfill, backfillStatus, backfillTick, startBackfill, backfillOverview,
+  ownerOpenId,
+} from "../adapters/channels/lark/personal/chats.ts";
+export { fetchMessages } from "../adapters/channels/lark/personal/messages.ts";
 
 /**
  * Read-only capture of the owner's own Feishu through lark-cli (user identity).
@@ -37,221 +45,8 @@ import type { RuleEvent } from "../rules/types.ts";
  * Everything new goes to the ingest role, which turns it into memories and
  * items.
  */
-/** A chat the owner chose to always read and organize; how far it was read is in `lark_cursors`. */
-export type Subscription = { chatId: string; name: string; spaceId: string };
-
-const KEY = "lark_subscriptions";
-
-export function getSubscriptions(app: App): Subscription[] {
-  return json<Subscription[]>(one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value, []);
-}
-export function setSubscriptions(app: App, subs: Subscription[]) {
-  const next = subs.map(({ chatId, name, spaceId }) => ({ chatId, name, spaceId }));
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(next));
-  return next;
-}
-/** Subscribe to one chat (into `spaceId`, or where it already goes) or stop. */
-export function setSubscribed(app: App, chat: { chatId: string; name: string }, on: boolean, spaceId?: string) {
-  const rest = getSubscriptions(app).filter((s) => s.chatId !== chat.chatId);
-  return setSubscriptions(app, on ? [...rest, { chatId: chat.chatId, name: chat.name, spaceId: spaceId ?? chatSpace(app, chat.chatId) }] : rest);
-}
-/**
- * Where one chat's capture goes from now on: the chat's own binding (the same one `/space` sets,
- * so it wins over watch rules and subscriptions), kept in the subscription too. Sources already
- * captured stay where they are.
- */
-export function setChatSpace(app: App, chatId: string, spaceId: string) {
-  setChatSettings(app, "lark", chatId, { spaceId });
-  const subs = getSubscriptions(app);
-  if (subs.some((s) => s.chatId === chatId)) setSubscriptions(app, subs.map((s) => (s.chatId === chatId ? { ...s, spaceId } : s)));
-}
-
-export type ChatKind = "p2p" | "bot" | "own-bot" | "group" | "topic";
-export const CHAT_KIND_LABELS: Record<ChatKind, string> = { p2p: "单聊", bot: "机器人单聊", "own-bot": "omem 机器人", group: "群聊", topic: "话题群" };
-export const POLICY_LABELS: Record<CapturePolicy, string> = { ingest: "保存并整理", involved: "保存，与本人有关时整理", store: "只保存", skip: "不读取" };
-export type LarkChat = { chatId: string; name: string; mode: string; kind: ChatKind; muted: boolean };
-type RawChat = { chat_id: string; name: string; chat_mode: string; p2p_target_type?: string };
-
-async function rawChats(pages: number, excludeMuted: boolean) {
-  const args = ["im", "+chat-list", "--as", "user", "--types", "p2p,group", "--sort", "active_time", "--page-size", "100", "--page-all", "--page-limit", String(pages), "--format", "json"];
-  if (excludeMuted) args.push("--exclude-muted");
-  const v = await larkCli(args);
-  return (v.data?.chats ?? []) as RawChat[];
-}
-
-/** omem's own bot chat with the owner: its messages are conversations with omem, never material. */
-export function ownBotChat(app: App) {
-  return one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value ?? null;
-}
-
-export function chatKind(app: App, c: { chat_id: string; chat_mode: string; p2p_target_type?: string }): ChatKind {
-  if (c.chat_id === ownBotChat(app)) return "own-bot";
-  if (c.chat_mode === "p2p") {
-    // Learned from messages: a p2p whose other side only ever speaks as an app.
-    const seen = one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", c.chat_id)?.kind;
-    if (seen === "bot" || seen === "own-bot") return seen;
-    return !c.p2p_target_type || c.p2p_target_type === "user" ? "p2p" : "bot";
-  }
-  return c.chat_mode === "topic" ? "topic" : "group";
-}
-
-/**
- * The owner's chats, most recently active first, with kind and do-not-disturb state.
- * Mute state costs a second listing, so it is refreshed at most every half hour.
- */
-export async function listLarkChats(app: App, pages = 3): Promise<LarkChat[]> {
-  const all = await rawChats(pages, false);
-  const actor = larkActing();
-  const key = actor ? `lark_unmuted:${actor.userId}` : "lark_unmuted";
-  let cache = json<{ at?: number; pages?: number; ids?: string[] }>(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value, {});
-  if (!cache.at || Date.now() - cache.at > 30 * 60_000 || (cache.pages ?? 0) < pages) {
-    try {
-      cache = { at: Date.now(), pages, ids: (await rawChats(pages, true)).map((c) => c.chat_id) };
-      run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(cache));
-    } catch (e) {
-      console.warn("[omem] 读取飞书免打扰状态失败，暂按未免打扰处理：", (e as Error).message);
-      cache = { ids: all.map((c) => c.chat_id) };
-    }
-  }
-  const unmuted = new Set(cache.ids ?? []);
-  return all.map((c) => ({ chatId: c.chat_id, name: c.name || c.chat_id, mode: c.chat_mode, kind: chatKind(app, c), muted: !unmuted.has(c.chat_id) }));
-}
-
-/** The capture policy for one chat: its own setting, then explicit opt-ins, then do-not-disturb, then its kind. */
-export function capturePolicyFor(app: App, chat: { chatId: string; kind: ChatKind; muted: boolean }): CapturePolicy {
-  return policyOf(app, chat, chatSettings(app, "lark-capture", chat.chatId).policy, getSubscriptions(app).some((s) => s.chatId === chat.chatId));
-}
-function policyOf(app: App, chat: { kind: ChatKind; muted: boolean }, own: CapturePolicy | undefined, subscribed: boolean): CapturePolicy {
-  if (chat.kind === "own-bot") return "skip";
-  if (own) return own;
-  if (subscribed) return "ingest";
-  const policies = app.config.lark.capture.policies;
-  if (chat.muted) return policies.muted;
-  return policies[chat.kind];
-}
-
-export function setCapturePolicy(app: App, chatId: string, policy: CapturePolicy | null) {
-  setChatSettings(app, "lark-capture", chatId, { policy: policy ?? undefined });
-}
-
-/**
- * Chats seen by capture, plus subscribed ones not read yet, with what is done with them and where
- * they go (for the settings page). All of them: lookups are batched, so thousands stay cheap.
- */
-export function capturedChats(app: App) {
-  type Row = { chat_id: string; name: string; chat_mode: string; kind: string; muted: number; involved: number; last_time: number; oldest_ms: number | null; backfill_to_ms: number | null };
-  const rows = all<Row>(
-    app.db,
-    "select chat_id, name, chat_mode, kind, muted, involved, last_time, oldest_ms, backfill_to_ms from lark_cursors where chat_id not like 'thread:%' order by last_time desc",
-  );
-  const subs = new Map(getSubscriptions(app).map((s) => [s.chatId, s]));
-  const seen = new Set(rows.map((r) => r.chat_id));
-  for (const s of subs.values())
-    if (!seen.has(s.chatId)) rows.push({ chat_id: s.chatId, name: s.name, chat_mode: "", kind: "", muted: 0, involved: 0, last_time: 0, oldest_ms: null, backfill_to_ms: null });
-  const owns = new Map(all<{ chat_id: string; settings: string }>(app.db, "select chat_id, settings from chat_settings where channel = 'lark-capture'").map((r) => [r.chat_id, json<{ policy?: CapturePolicy }>(r.settings, {}).policy]));
-  const spaces = ownerCaptureSpaces(app, rows.map((r) => r.chat_id));
-  return rows.map((r) => {
-    const kind = (r.kind || (r.chat_mode === "p2p" ? "p2p" : r.chat_mode === "topic" ? "topic" : "group")) as ChatKind;
-    const own = owns.get(r.chat_id) ?? null;
-    const subscribed = subs.has(r.chat_id);
-    return {
-      chatId: r.chat_id,
-      name: r.name,
-      kind,
-      muted: !!r.muted,
-      involved: !!r.involved,
-      /** Subscribed but never read yet: no cursor. */
-      captured: seen.has(r.chat_id),
-      lastMessageAt: r.last_time ? new Date(r.last_time).toISOString() : null,
-      policy: policyOf(app, { kind, muted: !!r.muted }, own ?? undefined, subscribed),
-      own,
-      subscribed,
-      spaceId: spaces.get(r.chat_id)!,
-      /** Capture covers messages from here on (live first read or backfilled history). */
-      from: r.oldest_ms ? new Date(r.oldest_ms).toISOString() : null,
-      // Only chats with history requested can be backfilling; the full status costs a count per chat.
-      backfilling: r.backfill_to_ms != null && backfillStatus(app, r.chat_id).pending,
-    };
-  });
-}
 
 export { messageText, timeMs };
-const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00:00");
-
-/**
- * Messages in a time window, oldest pages first or newest first. lark-cli expands thread
- * replies under their host (`thread_replies`); they are flattened into messages of their own.
- * With `download`, resources are saved under `cwd` and listed on each message.
- */
-export async function fetchMessages(args: string[], startMs: number, endMs: number, opts: { pages?: number; timed?: boolean; cwd?: string; download?: boolean; complete?: boolean; onPage?: (messages: LarkMessage[]) => void } = {}) {
-  const { pages = 20, timed = true } = opts;
-  const out: LarkMessage[] = [];
-  let token: string | undefined;
-  for (let page = 0; (opts.complete || page < pages); page++) {
-    const range = timed ? ["--start", iso(startMs), "--end", iso(endMs)] : [];
-    const v = await larkCli(
-      ["im", ...args, ...range, "--page-size", "50", "--no-reactions", ...(opts.download ? ["--download-resources"] : []), ...(token ? ["--page-token", token] : []), "--as", "user", "--format", "json"],
-      opts.download ? 300_000 : 90_000,
-      opts.cwd,
-    );
-    if (!Array.isArray(v.data?.messages)) throw new Error("飞书消息分页缺少 messages，未推进游标");
-    opts.onPage?.(flattenReplies(v.data.messages).filter(m => !m.deleted));
-    out.push(...v.data.messages);
-    if (!v.data.has_more) break;
-    if (!v.data.page_token || v.data.page_token === token) throw new Error("飞书消息分页令牌缺失或重复，未推进游标");
-    token = v.data.page_token;
-  }
-  // Thread listing has no time filter: apply the window here.
-  return flattenReplies(out).filter((m) => !m.deleted && (timed || (timeMs(m.create_time) >= startMs && timeMs(m.create_time) <= endMs)));
-}
-
-// ---- cursors -------------------------------------------------------------------
-
-type Cursor = { key: string; lastTime: number; lastIds: string[] };
-function cursor(app: App, key: string): Cursor | null {
-  const r = one<{ last_time: number; last_ids: string }>(app.db, "select last_time, last_ids from lark_cursors where chat_id = ?", key);
-  return r ? { key, lastTime: r.last_time, lastIds: json(r.last_ids, []) } : null;
-}
-function saveCursor(app: App, key: string, name: string, mode: string, messages: LarkMessage[], prev: Cursor | null, extra: { kind?: string; muted?: boolean; involved?: boolean; oldestMs?: number } = {}) {
-  const last = messages.length ? Math.max(...messages.map((m) => timeMs(m.create_time))) : (prev?.lastTime ?? Date.now());
-  const ids = messages.filter((m) => timeMs(m.create_time) === last).map((m) => m.message_id);
-  run(
-    app.db,
-    `insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,kind,muted,involved,oldest_ms) values(?,?,?,?,?,?,?,?,?,?)
-     on conflict(chat_id) do update set name = excluded.name, chat_mode = case when excluded.chat_mode != '' then excluded.chat_mode else lark_cursors.chat_mode end,
-       last_time = excluded.last_time, last_ids = excluded.last_ids, updated_at = excluded.updated_at,
-       kind = case when excluded.kind != '' then excluded.kind else lark_cursors.kind end, muted = excluded.muted, involved = max(lark_cursors.involved, excluded.involved),
-       oldest_ms = coalesce(lark_cursors.oldest_ms, excluded.oldest_ms)`,
-    key,
-    name,
-    mode,
-    last,
-    JSON.stringify(ids.length ? ids : (prev?.lastIds ?? [])),
-    now(),
-    extra.kind ?? "",
-    extra.muted ? 1 : 0,
-    extra.involved ? 1 : 0,
-    extra.oldestMs ?? null,
-  );
-}
-
-/** Earliest time live capture covers for a chat (captured before oldest_ms was kept: first capture minus the lookback). */
-function liveOldest(app: App, chatId: string): number {
-  const c = one<{ oldest_ms: number | null; last_time: number }>(app.db, "select oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
-  if (c?.oldest_ms) return c.oldest_ms;
-  const src = one<{ captured_at: string }>(app.db, "select captured_at from sources where uri = ? order by captured_at limit 1", `lark:${chatId}`);
-  const lookback = app.config.lark.capture.lookbackHours * 3600_000;
-  return src ? Date.parse(src.captured_at) - lookback : (c?.last_time ?? Date.now() - lookback);
-}
-/** Messages after the cursor (the boundary millisecond is shared, so ids seen there are skipped). */
-function newer(messages: LarkMessage[], c: Cursor | null) {
-  if (!c) return messages;
-  return messages.filter((m) => timeMs(m.create_time) > c.lastTime || (timeMs(m.create_time) === c.lastTime && !c.lastIds.includes(m.message_id)));
-}
-
-// ---- per-message extras ----------------------------------------------------------
-
-const DOC_LINK = /https?:\/\/[\w.-]*(?:feishu\.cn|larksuite\.com|larkoffice\.com)\/(?:docx|docs|wiki)\/[A-Za-z0-9]+/g;
 
 async function importLinkedDocs(app: App, spaceId: string, text: string): Promise<string[]> {
   const ids: string[] = [];
@@ -277,7 +72,6 @@ async function importLinkedDocs(app: App, spaceId: string, text: string): Promis
 
 /** Which space a chat's messages go to: watch rule, subscription, group mapping, then the capture default. */
 export { captureSpace as chatSpace } from "../core/capture-space.ts";
-
 
 type CaptureCtx = { endMs: number; touched: Map<string, Set<string>>; owner?: string };
 
@@ -426,153 +220,6 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
   }
 }
 
-// ---- history backfill ---------------------------------------------------------------
-
-/** Queue history for a chat captured for the first time, per lark.capture.backfill. */
-function planBackfill(app: App, chatId: string, policy: CapturePolicy, oldestMs: number) {
-  const b = app.config.lark.capture.backfill;
-  if (!b.days || !b.policies.includes(policy)) return;
-  run(app.db, "update lark_cursors set backfill_to_ms = ?, oldest_ms = coalesce(oldest_ms, ?) where chat_id = ? and backfill_to_ms is null", oldestMs - b.days * 86400_000, oldestMs, chatId);
-}
-
-/** Ask for a chat's history back to `days` ago (or everything, days = 0). The backfill loop pulls it. */
-export function requestBackfill(app: App, chatId: string, days: number, ingest = false) {
-  const c = one<{ chat_id: string; oldest_ms: number | null; last_time: number }>(app.db, "select chat_id, oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
-  const target = days > 0 ? Date.now() - days * 86400_000 : Date.parse("2010-01-01");
-  if (!c)
-    run(
-      app.db,
-      "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,oldest_ms,backfill_to_ms,backfill_ingest) values(?,?,?,?,?,?,?,?,?)",
-      chatId,
-      chatId,
-      "",
-      Date.now() - app.config.lark.capture.lookbackHours * 3600_000,
-      "[]",
-      now(),
-      Date.now() - app.config.lark.capture.lookbackHours * 3600_000,
-      target,
-      ingest ? 1 : 0,
-    );
-  else {
-    retryHistoryNow(app, chatId);
-    const active = historyScan(app, chatId);
-    if (active && active.phase !== "done" && active.target <= target) {
-      if (ingest) run(app.db, "update lark_cursors set backfill_ingest=1 where chat_id=?", chatId);
-      return backfillStatus(app, chatId);
-    }
-    run(app.db, "update lark_cursors set backfill_to_ms = ?, backfill_ingest = ? where chat_id = ?", target, ingest ? 1 : 0, chatId);
-  }
-  resetHistoryScan(app, chatId);
-  return backfillStatus(app, chatId);
-}
-
-export function backfillStatus(app: App, chatId: string) {
-  const c = one<{ oldest_ms: number | null; backfill_to_ms: number | null }>(app.db, "select oldest_ms, backfill_to_ms from lark_cursors where chat_id = ?", chatId);
-  const archived = one<{ n: number; first: number | null }>(app.db, "select count(*) n, min(create_ms) first from lark_messages where chat_id = ? and archive is not null", chatId);
-  const scan = historyScan(app, chatId);
-  return {
-    pending: c?.backfill_to_ms != null && !(scan?.phase === "done" && scan.evidence === "remote-exhausted" && scan.target === c.backfill_to_ms),
-    evidence: scan?.evidence ?? null,
-    progress: scan ?? null,
-    reachedAt: (scan?.earliest ?? archived?.first) ? new Date((scan?.earliest ?? archived?.first)!).toISOString() : null,
-    target: c?.backfill_to_ms ? new Date(c.backfill_to_ms).toISOString() : null,
-    archived: archived?.n ?? 0,
-    earliest: archived?.first ? new Date(archived.first).toISOString() : null,
-  };
-}
-
-/**
- * Chats whose requested history is not yet exhausted, least recently attempted first (failures
- * included, so one bad chat cannot starve the rest), then in the order they were added. `due` leaves out chats waiting out a backoff
- * and those given up on (no longer a member, no permission).
- */
-function pendingBackfill(app: App, due = false) {
-  const rows = all<{ chat_id: string; name: string; backfill_to_ms: number; backfill_ingest: number }>(app.db,
-    "select chat_id,name,backfill_to_ms,backfill_ingest from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null order by rowid");
-  return rows
-    .map((c) => ({ ...c, scan: historyScan(app, c.chat_id) }))
-    .filter((c) => !(c.scan?.phase === "done" && c.scan.evidence === "remote-exhausted" && c.scan.target === c.backfill_to_ms))
-    .filter((c) => !due || historyDue(c.scan?.target === c.backfill_to_ms ? c.scan : undefined))
-    .sort((a, b) => (a.scan?.attemptedAt ?? 0) - (b.scan?.attemptedAt ?? 0));
-}
-
-
-/**
- * One round of history: the next page of up to `concurrency` chats, in parallel, into monthly
- * archive sources. Chats whose history just finished with ingest asked for are queued for ingest.
- */
-export async function backfillTick(app: App, owner?: string) {
-  const b = app.config.lark.capture.backfill;
-  const batch = pendingBackfill(app, true).slice(0, b.concurrency);
-  let rateLimited = false;
-  const touched = new Map<string, Set<string>>();
-  await Promise.all(batch.map(async (c) => {
-    try {
-      const scan = await historyPage(app, { chatId: c.chat_id, name: c.name, target: c.backfill_to_ms, spaceId: chatSpace(app, c.chat_id), owner, ingest: !!c.backfill_ingest });
-      if (scan.phase === "done" && c.backfill_ingest) {
-        const space = chatSpace(app, c.chat_id);
-        touched.set(space, new Set([...(touched.get(space) ?? []), ...scan.touched]));
-        run(app.db, "update lark_cursors set backfill_ingest=0 where chat_id=?", c.chat_id);
-      }
-    } catch (e) {
-      if (RATE_LIMITED.test((e as Error).message)) rateLimited = true;
-      console.warn(`[omem] 回溯飞书历史失败 ${c.name}：${(e as Error).message}`);
-    }
-  }));
-  for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "飞书历史回溯完成");
-  // Only chats that may be tried now keep the loop going; the 10-minute poll restarts it for the rest.
-  return { pages: batch.length, rateLimited, left: pendingBackfill(app, true).length };
-}
-
-let backfilling: Promise<void> | null = null;
-let backfillBackoff = 0;
-const captureOn = (app: App) => !!one<{ enabled: number }>(app.db, "select enabled from schedules where id = 'lark-poll'")?.enabled;
-
-/**
- * History runs apart from the 10-minute poll, at `pagesPerMinute` with `concurrency` chats at a
- * time, until nothing is pending; settings are read every round, so a change applies at once.
- * Rate limiting backs off (30 s doubling to 10 min). The poll and set_lark_backfill start it.
- */
-export function startBackfill(app: App) {
-  if (backfilling || !captureOn(app)) return;
-  backfilling = (async () => {
-    const owner = await ownerOpenId();
-    while (captureOn(app)) {
-      const started = Date.now();
-      const r = await backfillTick(app, owner);
-      if (!r.left) return;
-      backfillBackoff = r.rateLimited ? Math.min(Math.max(backfillBackoff * 2, 30_000), 600_000) : 0;
-      const pace = (r.pages * 60_000) / app.config.lark.capture.backfill.pagesPerMinute - (Date.now() - started);
-      await new Promise((ok) => setTimeout(ok, Math.max(backfillBackoff, pace, 200)));
-    }
-  })()
-    .catch((e) => console.warn("[omem] 飞书历史回溯停止：", (e as Error).message))
-    .finally(() => (backfilling = null));
-}
-
-/** All requested history at a glance, for the owner and the assistant. */
-export function backfillOverview(app: App) {
-  const b = app.config.lark.capture.backfill;
-  const requested = one<{ n: number }>(app.db, "select count(*) n from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null")!.n;
-  const pending = pendingBackfill(app);
-  const gaveUp = pending.filter((c) => c.scan?.gaveUp);
-  const failing = pending.filter((c) => c.scan?.error && !c.scan.gaveUp).length;
-  const started = pending.filter((c) => c.scan?.attemptedAt).length;
-  return {
-    requested,
-    done: requested - pending.length,
-    inProgress: started - failing - gaveUp.length,
-    notStarted: pending.length - started,
-    failing,
-    waitingRetry: pending.filter((c) => c.scan && !c.scan.gaveUp && !historyDue(c.scan)).length,
-    gaveUp: gaveUp.map((c) => ({ chatId: c.chat_id, name: c.name, reason: c.scan!.gaveUp! })),
-    pagesPerMinute: b.pagesPerMinute,
-    concurrency: b.concurrency,
-    running: !!backfilling,
-    backoffSeconds: Math.round(backfillBackoff / 1000),
-  };
-}
-
 let polling = false;
 export async function pollLark(app: App) {
   // A long first read must not overlap with the next scheduled one.
@@ -646,16 +293,6 @@ async function pollLarkOnce(app: App) {
 
   for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "飞书新消息、日程或妙记");
   return { chats: read, messages, spaces: [...touched.keys()] };
-}
-
-/** The owner as lark-cli sees them (its open_id is its own app's, not the bot's). */
-export async function ownerOpenId(): Promise<string | undefined> {
-  try {
-    const me = await larkCli(["auth", "status", "--json", "--verify"]);
-    return (me.data ?? me).identities?.user?.openId as string | undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 async function captureMentions(app: App, endMs: number, touched: Map<string, Set<string>>, owner: string | undefined) {
