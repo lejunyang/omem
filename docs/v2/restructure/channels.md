@@ -568,7 +568,7 @@ Telegram 和其他渠道拿到的是同一个 `Ask`，用通用画法：标题 +
 | 收到消息（飞书） | 保留 `bot/lark-bot.ts` 自己的流程（规则让开、关注、访客、有人找你、回复认领的先后很细），只把它对环节的直接调用换成事件和扩展点（2.2、2.9 节） |
 | 会话补发 | `deliverToThread` 不变，按 `t.channel` 找登记的发送函数 |
 | 提问 | `asks.ts` 的 `show`：按登记顺序问每个有 `asks` 的实例，第一个返回 true 的算画了（和今天遍历 sink 一样）。`context.deliverTo` 由实例自己认。都没画时：会话属于某个登记了的实例（`channelOf(app, channel)` 不为空），就在会话里发 `askText`；否则发网页通知。删掉约 288 行的 `channel !== "web" && channel !== "cli" && !channel.startsWith("plugin:")`，换成 `channelOf` |
-| 通知 | `notify` 照旧写库，`deliver` 遍历 sink；`registerChannel` 接的 sink 有 `notice` 就交给它，没有就按 `inst.direct(n.userId)` 发文本（2.2 节） |
+| 通知 | `notify` 照旧写库，`deliver` 遍历 sink；`registerChannel` 接的 sink 有 `notice` 就交给它，没写就按 `inst.direct(n.userId)` 发文本，`notice: false` 的实例不登记 sink（2.2 节） |
 | 展示块 | `deliverViews` 照旧遍历 sink；`registerChannel` 接的 sink 调 `inst.view`，都返回 false 就退成 `viewText` |
 | 进度 | `jobs.ts` 的回复轮问会话所在实例有没有 `progress`，有就开，没有就不开 |
 | 关闭 | 模块的停止函数调 `inst.stop` 和撤销函数 |
