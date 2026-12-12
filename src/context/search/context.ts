@@ -4,7 +4,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
   {
     id: "search", label: "检索支撑", switchable: false,
     scopes: ["personal", "space"],
-    storage: { tables: ["chunks_fts", "pages_fts", "memories_fts", "reqs_fts", "page_rowids", "memory_rowids", "ask_vectors", "search_log", "search_seen"] },
+    storage: { tables: ["chunks_fts", "pages_fts", "memories_fts", "reqs_fts", "page_rowids", "memory_rowids", "req_rowids", "ask_vectors", "vector_log", "search_log", "search_seen"] },
     // read.search 表示事实是否参加统一检索；检索服务自身没有可命中的事实正文。
     read: { tools: ["search", "scan", "find_symbol", "recall"], search: false, injections: [] },
     write: { tools: ["add_asks"], check: "cleanAsks" },
