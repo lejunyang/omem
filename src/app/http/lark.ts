@@ -135,12 +135,14 @@ export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/lark/wiki-crawls", async req => {
     const crawls = (await import("../../adapters/channels/lark/docs/lark-wiki.ts")).listCrawls(app);
     const spaces = accessibleSpaces(app, who(req));
-    return { crawls: who(req) === OWNER ? crawls : crawls.filter(c => !spaces || spaces.includes(c.spaceId))
+    const visible = spaces ? crawls.filter(c => spaces.includes(c.spaceId)) : crawls;
+    return { crawls: who(req) === OWNER ? visible : visible
       .map(({ id, spaceId, status, read, failed, queued, docs }) => ({ id, spaceId, status, read, failed, queued, docs })) };
   });
   server.post("/api/lark/wiki-crawls/:id/:op", async (req) => {
     const w = await import("../../adapters/channels/lark/docs/lark-wiki.ts");
     const { id, op } = req.params as { id: string; op: string };
+    if (!can(app, who(req), "space.read", w.getCrawl(app, id).spaceId)) throw new HttpError(404, "没有这个知识库爬取");
     if (op === "stop") return w.stopCrawl(app, id);
     if (op === "continue") return w.continueCrawl(app, id);
     throw new HttpError(400, "未知操作");

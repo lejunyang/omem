@@ -439,7 +439,7 @@ onMounted(() => load().catch(fail));
 
       <MemberCaps v-if="capsFor && catalog && roles" :user="capsFor" :catalog="catalog" :roles="roles.roles" :owner="isOwner" @close="capsFor = null" @saved="(d) => capsSaved(capsFor!, d)" />
 
-      <slot name="after-members" />
+      <slot name="after-members" :refresh="load" />
 
       <CredentialHolds :names="names" />
 

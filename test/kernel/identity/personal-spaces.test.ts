@@ -1,0 +1,213 @@
+import { rmSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { testHome } from "../../helpers.ts";
+import { boot } from "../../../src/main.ts";
+import { loadConfig } from "../../../src/core/config.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { accessibleSpaces, addMember, createApiToken, createUser, personalSpaceId, scopeFor } from "../../../src/core/users.ts";
+import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { sandboxData } from "../../../src/kernel/agent/sandbox/sandbox-data.ts";
+import { queueMigration, migrateState } from "../../../src/context/wiki/migrate.ts";
+import { sweepJudge } from "../../../src/loops/improve/outcome-review.ts";
+import { createRun, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { can, canReadRun, spacesWith } from "../../../src/kernel/identity/permissions.ts";
+import { runSpaceLimit } from "../../../src/kernel/identity/run-subjects.ts";
+import { sourceVisible, visibleHits } from "../../../src/kernel/identity/visibility.ts";
+import { sharesFor } from "../../../src/kernel/peers/federation.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { prepareRun } from "../../../src/kernel/agent/run/prepare.ts";
+import { remember } from "../../../src/context/memory/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+
+describe("personal space visibility", async () => {
+  const home = testHome();
+  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  stopWorker();
+  afterAll(async () => {
+    await server.close();
+    stopWorker();
+    app.db.close();
+    await setImmediate();
+    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
+  const member = createUser(app, { id: "reader", name: "小林" }).id;
+  const admin = createUser(app, { id: "manager", name: "小王", role: "admin" }).id;
+  const personal = personalSpaceId(member);
+  const team = createSpace(app, { id: "shared", name: "项目 A" }).id;
+  addMember(app, team, member, "reader");
+  const tokens = new Map(["owner", member, admin].map(id => [id, createApiToken(app, id)]));
+  const headers = (user: string) => ({ authorization: `Bearer ${tokens.get(user)}` });
+  const get = (url: string, user = "owner") => server.inject({ url, headers: headers(user) });
+  const change = (user: string, enabled: boolean) => server.inject({ method: "PUT", url: "/api/settings", headers: headers(user),
+    payload: { members: { ownerSeesPersonal: enabled } } });
+  const secret = "私人阅读摘录";
+  const src = upsertSource(app, { spaceId: personal, kind: "note", uri: "note:private", title: secret, text: secret });
+  const shared = upsertSource(app, { spaceId: team, kind: "note", uri: "note:shared", title: "共享笔记", text: "共享笔记" });
+  const memory = remember(app, { spaceId: personal, kind: "fact", content: secret });
+  const item = upsertItem(app, undefined, { userId: member, spaceId: personal, title: secret, kind: "decision" });
+  writePage(app, personal, "private", { meta: { title: secret }, body: secret });
+  const initial = app.config.members.ownerSeesPersonal;
+  beforeEach(() => { app.config.members.ownerSeesPersonal = false; });
+
+  it("keeps the installation default and persists only the owner's choice", async () => {
+    expect(initial).toBe(true);
+    expect((await change(admin, true)).statusCode).toBe(403);
+    expect((await change(member, true)).statusCode).toBe(403);
+    expect((await change("owner", true)).statusCode).toBe(200);
+    expect(accessibleSpaces(app, "owner")).toBeNull();
+    expect((await get(`/api/sources/${src.id}`)).statusCode).toBe(200);
+    expect((await get(`/api/sources/${src.id}`, admin)).statusCode).toBe(404);
+    expect((await get("/api/auth/account", member)).json().ownerSeesPersonal).toBe(true);
+    expect((await change("owner", false)).statusCode).toBe(200);
+    expect(loadConfig(home).members.ownerSeesPersonal).toBe(false);
+    expect((await get("/api/auth/account", member)).json().ownerSeesPersonal).toBe(false);
+    expect(loadConfig(home).members.assist).toEqual(app.config.members.assist);
+    expect((await get(`/api/sources/${src.id}`)).statusCode).toBe(404);
+  });
+
+  it("separates instance administration from grants on other personal spaces", async () => {
+    expect(can(app, "owner", "users.manage")).toBe(true);
+    for (const perm of ["space.read", "source.write", "memory.write", "wiki.write", "runs.read", "space.manage"] as const) {
+      expect(can(app, "owner", perm, personal)).toBe(false);
+      expect(spacesWith(app, "owner", perm)).not.toContain(personal);
+      expect(can(app, "owner", perm, "personal")).toBe(true);
+      expect(can(app, "owner", perm, team)).toBe(true);
+    }
+    expect(can(app, member, "space.manage", personal)).toBe(true);
+    expect(accessibleSpaces(app, member)).not.toContain("personal");
+    expect(scopeFor(app, "owner", [personal, team])).toEqual([team]);
+    const me = (await get("/api/me")).json();
+    for (const list of [me.spaces, me.writes, me.manages, me.wiki, me.spaceCaps["sources.view"], me.ownSpaceCaps["items.view"]]) {
+      expect(list).toContain(team);
+      expect(list).not.toContain(personal);
+    }
+    expect(sharesFor(app, "owner").map(s => s.space)).not.toContain(personal);
+    expect(sharesFor(app, "owner").map(s => s.space)).toContain(team);
+  });
+
+  it("denies direct reads and writes, including owner-only endpoints", async () => {
+    for (const path of [`/api/sources/${src.id}`, `/api/items/${item.id}`, `/api/memories/${memory.id}`, `/api/wiki/${personal}/page/private`,
+      `/api/spaces/${personal}`, `/api/wiki/${personal}`, `/api/sources?space=${personal}`]) {
+      const denied = await get(path);
+      expect([403, 404], path).toContain(denied.statusCode);
+      expect(denied.body).not.toContain(secret);
+      expect((await get(path, member)).statusCode, path).toBe(200);
+    }
+    for (const [method, url, payload] of [
+      ["PATCH", `/api/spaces/${personal}`, { name: "改名" }], ["DELETE", `/api/spaces/${personal}`, undefined],
+      ["POST", "/api/ask", { space: personal, text: "读一下" }], ["POST", "/api/memories", { space: personal, kind: "fact", content: "草稿" }],
+    ] as const) {
+      const denied = await server.inject({ method, url, headers: headers("owner"), payload });
+      expect([403, 404], url).toContain(denied.statusCode);
+    }
+    expect((await get(`/api/sources/${shared.id}`)).statusCode).toBe(200);
+  });
+
+  it("filters catalogs before limits and hides personal sources from search and home", async () => {
+    expect(sourceVisible(app, "owner", src.id)).toBe(false);
+    const hit = { sourceId: src.id, snippet: secret };
+    expect(visibleHits(app, "owner", [hit, { spaceId: personal, snippet: secret, type: "memory" }])).toEqual([]);
+    for (const url of ["/api/spaces", "/api/home", "/api/memories", "/api/items", "/api/sources", "/api/search?q=" + encodeURIComponent(secret)]) {
+      const result = await get(url);
+      expect(result.statusCode, url).toBe(200);
+      expect(result.body, url).not.toContain(secret);
+      expect(result.body, url).not.toContain(personal);
+    }
+    const catalog = (await get("/api/sources?limit=1")).json();
+    expect(catalog.total).toBe(1);
+    expect(catalog.sources[0].id).toBe(shared.id);
+  });
+
+  it("hides private messages and membership metadata, preserving the member's own conversation", async () => {
+    const thread = createThread(app, { userId: member, channel: "web", spaceId: personal, title: secret });
+    const msg = addMessage(app, thread.id, "user", secret, null, { command: true });
+    for (const path of [`/api/messages/${msg}`, `/api/conversations/${thread.id}`]) {
+      expect((await get(path)).statusCode).toBe(404);
+      expect((await get(path, member)).body).toContain(secret);
+    }
+    expect((await get("/api/users")).body).not.toContain(personal);
+    expect((await server.inject({ method: "DELETE", url: `/api/conversations/${thread.id}`, headers: headers("owner") })).statusCode).toBe(404);
+    expect((await get(`/api/messages/${msg}`, member)).body).toContain(secret);
+  });
+
+  it("applies coverage to batch edits, sandbox data and old global cursors", async () => {
+    const edit = await server.inject({ method: "POST", url: "/api/sources/attention", headers: headers("owner"),
+      payload: { filter: { ids: [src.id, shared.id] }, level: null, dryRun: true } });
+    expect(edit.statusCode).toBe(200);
+    expect(edit.json().matched).toBe(1);
+    expect(edit.body).not.toContain(secret);
+    const link = await server.inject({ method: "POST", url: `/api/spaces/${team}/related`, headers: headers("owner"), payload: { space: personal } });
+    expect(link.statusCode).toBe(403);
+    expect(sandboxData(app, "owner").spaces).not.toContain(personal);
+    expect(sandboxData(app, "owner").spaces).toContain(team);
+    const before = migrateState(app);
+    expect(queueMigration(app)).toBeNull();
+    expect(migrateState(app)).toEqual(before);
+    expect(sweepJudge(app).blocked).toContain("全库回扫");
+  });
+
+  it("refuses to prepare a queued job in a personal space after losing access", () => {
+    app.config.members.ownerSeesPersonal = true;
+    const job = createRun(app, { userId: "owner", kind: "ask", spaceId: personal, title: "整理摘录" });
+    app.config.members.ownerSeesPersonal = false;
+    expect(() => prepareRun(app, { runId: job.id, actor: { role: "assistant" }, spaceId: personal })).toThrow("空间不存在");
+    expect(() => prepareRun(app, { userId: member, runId: null, actor: { role: "assistant" }, spaceId: "personal" })).toThrow("空间不存在");
+  });
+
+  it("restricts an existing event stream without reconnecting", async () => {
+    app.config.members.ownerSeesPersonal = true;
+    const job = createRun(app, { userId: member, kind: "ask", spaceId: personal, title: secret });
+    const abort = new AbortController();
+    const response = await fetch(app.baseUrl + "/api/events", { signal: abort.signal, headers: headers("owner") });
+    const reader = response.body!.getReader();
+    const until = async (marker: string) => {
+      let data = "";
+      while (!data.includes(marker)) {
+        const part = await reader.read();
+        if (part.done) throw new Error("event stream closed");
+        data += new TextDecoder().decode(part.value);
+      }
+      return data;
+    };
+    try {
+      app.emit({ type: "run", runId: job.id, status: "before" });
+      await until("before");
+      app.config.members.ownerSeesPersonal = false;
+      app.emit({ type: "run", runId: job.id, status: "hidden" });
+      app.emit({ type: "changed", entity: "source", id: src.id });
+      app.emit({ type: "changed", entity: "item", id: item.id });
+      app.emit({ type: "changed", entity: "space", id: personal });
+      app.emit({ type: "changed", entity: "space", id: team });
+      const events = await until(team);
+      for (const key of [job.id, src.id, item.id, personal]) expect(events).not.toContain(key);
+    } finally { abort.abort(); }
+  });
+
+  it("rechecks active tool tokens and mixed run history after a change", async () => {
+    app.config.members.ownerSeesPersonal = true;
+    const token = issueToolToken({ userId: "owner", runId: null, spaceId: team, spaces: null, tools: null, actor: "user" });
+    const previous = createRun(app, { userId: "owner", kind: "ask", spaceId: team, title: "旧的全库任务" });
+    const mixed = createRun(app, { userId: member, kind: "ask", spaceId: team, title: secret, input: { spaces: [personal, team] } });
+    const restricted = createRun(app, { userId: member, kind: "ask", spaceId: team, title: "共享任务", input: { spaces: [team] } });
+    const tool = (name: string, args = {}) => callTool(toolContextForToken(app, token)!, name, args);
+    expect((await tool("read_source", { source: src.id })).text).toContain(secret);
+    expect(canReadRun(app, "owner", mixed.id)).toBe(true);
+    app.config.members.ownerSeesPersonal = false;
+    expect(runSpaceLimit(app, previous.id)).not.toContain(personal);
+    expect(canReadRun(app, "owner", previous.id)).toBe(false);
+    expect(canReadRun(app, "owner", mixed.id)).toBe(false);
+    expect(canReadRun(app, "owner", restricted.id)).toBe(true);
+    expect(canReadRun(app, member, mixed.id)).toBe(true);
+    expect((await get(`/api/runs/${mixed.id}`)).statusCode).toBe(404);
+    expect((await get("/api/runs")).body).not.toContain(secret);
+    expect((await tool("list_spaces")).text).not.toContain(personal);
+    expect((await tool("read_source", { source: src.id })).isError).toBe(true);
+    const next = createRun(app, { userId: "owner", kind: "ask", spaceId: team, title: "新的任务" });
+    expect(canReadRun(app, "owner", next.id)).toBe(true);
+    app.config.members.ownerSeesPersonal = true;
+    expect(runSpaceLimit(app, next.id)).not.toContain(personal);
+  });
+});

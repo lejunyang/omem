@@ -3,31 +3,40 @@ import type { FastifyInstance } from "fastify";
 import { eventStreamWriter } from "./event-stream.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { can, canAccessRun, canReadRun } from "../identity/permissions.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { can, canAccessRun, canReadRun, resourceSpace } from "../identity/permissions.ts";
+import { canReadConversation, OWNER } from "../../core/users.ts";
 import { visibleRunEvent } from "../agent/run/run-writes.ts";
 import { who } from "./request.ts";
 
 export function registerEventRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- events
+  const unrestricted = (userId: string) => userId === OWNER && app.config.members.ownerSeesPersonal;
   /**
-   * What someone other than the owner hears of the live events: runs they may read, their own
+   * Recheck on each event, including streams opened before a privacy change. Runs they may read, their own
    * notifications, asks and plugin sessions, changes in spaces they can read.
    */
   const eventFilter = (userId: string) => {
     const readable = (id: string) => canReadRun(app, userId, id);
     return (e: AppEvent) => {
       if (e.type === "remote-grant-ended") return e.userId === userId;
-      if (e.type === "changed" && e.entity === "browser-watch") return userId === OWNER;
+      if (e.type === "changed" && e.entity === "browser-watch" && userId !== OWNER) return false;
       if (e.type === "ask") return askEventFor(app, e.id, userId);
-      if (userId === OWNER) return true;
+      if (unrestricted(userId)) return true;
+      if (e.type === "network") return userId === OWNER;
       if (e.type === "work") return readable(e.workId);
       if (e.type === "run" || e.type === "run-event") return readable(e.runId);
       if (e.type === "notification") return can(app, userId, "notifications.view") && one<{ user_id: string }>(app.db, "select user_id from notifications where id = ?", e.id)?.user_id === userId;
-      if (e.type === "plugin" || e.type === "conversation") return one<{ user_id: string }>(app.db, "select user_id from conversations where id = ?", e.conversationId)?.user_id === userId;
+      if (e.type === "plugin" || e.type === "conversation" || e.type === "ui") {
+        if (e.type === "ui" && userId !== OWNER) return false;
+        const c = one<{ user_id: string; space_id: string }>(app.db, "select user_id, space_id from conversations where id = ?", e.conversationId);
+        return !!c && canReadConversation(app, userId, c);
+      }
       if (e.type === "changed") {
-        const space = e.spaceId ?? (e.entity === "space" ? e.id : null);
-        return !space || (accessibleSpaces(app, userId) ?? []).includes(space);
+        const kind = e.entity;
+        const space = e.spaceId ?? (kind === "space" ? e.id :
+          kind === "source" || kind === "item" || kind === "memory" || kind === "design" || kind === "requirement"
+            ? resourceSpace(app, kind, e.id) : null);
+        return !space || can(app, userId, "space.read", space);
       }
       return false;
     };
@@ -47,7 +56,7 @@ export function registerEventRoutes(server: FastifyInstance, app: App) {
       if (e.type === "omem") return;
       if (runFilter && !("runId" in e && e.runId === runFilter)) return;
       if (!shown(e)) return;
-      if (e.type === "run-event" && who(req) !== OWNER) {
+      if (e.type === "run-event" && !unrestricted(who(req))) {
         const kind = one<{kind:string}>(app.db,"select kind from runs where id=?",e.runId)?.kind;
         const showReview = kind !== "code" && kind !== "review" || canAccessRun(app, who(req), e.runId, "code.review.view");
         const event = visibleRunEvent(app, who(req), e.event, showReview);

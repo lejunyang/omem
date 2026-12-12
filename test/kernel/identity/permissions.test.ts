@@ -574,7 +574,7 @@ describe("roles and permissions", async () => {
     const r = await (await local("/api/access/roles", { method: "POST", body: JSON.stringify({ id: "proofreader", name: "审稿", scope: "space", permissions: ["space.read", "wiki.write"] }) })).json();
     expect(r.id).toBe("proofreader");
     expect((await local("/api/access/roles", { method: "POST", body: JSON.stringify({ name: "乱写", scope: "space", permissions: ["settings.manage"] }) })).status).toBe(400);
-    addMember(app, "other", "ann", "proofreader");
+    expect((await local("/api/spaces/other/members/ann", { method: "PUT", body: JSON.stringify({ role: "proofreader" }) })).status).toBe(200);
     expect(can(app, "ann", "wiki.write", "other")).toBe(true);
     expect(can(app, "ann", "memory.write", "other")).toBe(false);
     expect((await local("/api/access/roles/proofreader", { method: "DELETE" })).status).toBe(409);
@@ -582,7 +582,11 @@ describe("roles and permissions", async () => {
     expect(can(app, "ann", "agents.manage")).toBe(true);
     setUserRole(app, "ann", "member");
     const audit = (await (await local("/api/access/audit")).json()) as { action: string; target: string }[];
-    expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(["role.save", "user.role", "space.member"]));
+    expect(audit).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "role.save", target: "proofreader" }),
+      expect.objectContaining({ action: "space.member", target: "other" }),
+      expect.objectContaining({ action: "user.role", target: "ann" }),
+    ]));
   });
 
   it("shows a run to those who may read every space it could read", async () => {

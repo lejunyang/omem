@@ -1,8 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
-import { can } from "../../identity/permissions.ts";
-import { accessibleSpaces, OWNER } from "../../../core/users.ts";
+import { can, hasAllSpaces } from "../../identity/permissions.ts";
+import { accessibleSpaces } from "../../../core/users.ts";
 import { findRule } from "../../../loops/rules/store.ts";
 import { ruleSummary, ruleVisible } from "../../../loops/rules/visibility.ts";
 import type { Run } from "./runs.ts";
@@ -104,7 +104,7 @@ function readableRule(app: App, user: string, id: string) {
 }
 
 export function writeVisible(app: App, user: string, w: RunWrite) {
-  if (user === OWNER) return true;
+  if (hasAllSpaces(app, user)) return true;
   const target = w.target;
   if (!target) return false;
   if (target.kind === "rule") return !!readableRule(app, user, target.id);
@@ -115,7 +115,7 @@ export function writeVisible(app: App, user: string, w: RunWrite) {
 
 /** Tool arguments and free-form results may describe several objects. Project from the identified target. */
 export function visibleRunEvent<T extends { type: string; data: unknown }>(app: App, user: string, event: T, showReview: boolean) {
-  if (user === OWNER) return event;
+  if (hasAllSpaces(app, user)) return event;
   if (!showReview) return { ...event, data: {} };
   const data = event.data as { name?: string; id?: string; status?: string; args?: { id?: string }; result?: string } | null;
   if (event.type === "tool") return { ...event, data: { id: data?.id, status: data?.status } };

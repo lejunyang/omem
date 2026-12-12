@@ -87,11 +87,29 @@ describe("the old template's unsettled section", () => {
     // Done: not queued again at the next start.
     expect(queueMigration(app)).toBeNull();
     run(app.db, "delete from kv where key = 'wiki-migrate-unresolved'");
+    app.config.members.ownerSeesPersonal = false;
+    try {
+      expect(queueMigration(app)).toBeNull();
+      expect(migrateState(app)).toBeNull();
+    } finally { app.config.members.ownerSeesPersonal = true; }
     const queued = queueMigration(app)!;
     expect(queued.kind).toBe("wiki-migrate");
     expect(queueMigration(app)).toBeNull();
     run(app.db, "update runs set status = 'cancelled' where id = ?", queued.id);
   });
+});
+
+it("never treats pages written after a private installation as legacy pages", () => {
+  const fresh = testApp();
+  try {
+    fresh.config.members.ownerSeesPersonal = false;
+    expect(queueMigration(fresh)).toBeNull();
+    expect(migrateState(fresh)).toMatchObject({ done: true, looked: 0 });
+    writePage(fresh, "personal", "plan", { meta: { title: "计划" }, body: "## 待确认\n\n下周安排" });
+    fresh.config.members.ownerSeesPersonal = true;
+    expect(queueMigration(fresh)).toBeNull();
+    expect(readPage(fresh, "personal", "plan").body).toContain("待确认");
+  } finally { fresh.db.close(); }
 });
 
 describe("open questions", () => {
