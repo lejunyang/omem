@@ -102,6 +102,7 @@ it("发布范围变更或过期也返回 409，拒绝仅更新新提议，不改
   run(app.db, "update proposals set expires_at=? where id=?", "2020-01-01T00:00:00.000Z", expired.ref.id);
   expect((await publishing.read(app, expired.ref.id, caller("admin"))).actions).toEqual([]);
   await expect(publishing.adopt!(app, expired, caller("admin"))).rejects.toMatchObject({ status: 409 });
+  await expect(publishing.reject!(app, expired, caller("admin"), "过期版本")).rejects.toMatchObject({ status: 409 });
   expect((await publishing.reject!(app, proposal, caller("admin"), "暂不扩大范围")).state).toBe("rejected");
   expect(state(app, shareId)).toBe("applied");
   expect(skillsOutsideScope(app, [], [])).toContain("weekly");
