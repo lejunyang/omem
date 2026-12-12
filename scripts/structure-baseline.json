@@ -63,7 +63,7 @@
     "src/loops/uidesign/protos/index.ts": 1095,
     "src/mentions/mentions.ts": 916,
     "src/plugins/registry.ts": 993,
-    "src/server/http.ts": 4993,
+    "src/server/http.ts": 4992,
     "src/server/ide-web.ts": 857,
     "src/setup.ts": 1043,
     "src/sources/catalog.ts": 1232,
@@ -93,7 +93,7 @@
     "web/src/views/settings/Spaces.vue": 859
   },
   "owner": {
-    "total": 1855,
+    "total": 1853,
     "files": 290
   },
   "channelImports": [

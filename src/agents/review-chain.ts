@@ -1,5 +1,5 @@
 import { createWorkerAsk, longTaskForRun } from "./supervisor-code.ts";
-import { reviewAnswerGuard, requireCodeUser } from "../loops/coding/review-decisions.ts";
+import { reviewAddress, reviewAnswerGuard, requireCodeUser } from "../loops/coding/review-decisions.ts";
 import { groupItems, policyScope, policyReason } from "./ai-policy.ts";
 import { lessonsText, previousLessonMaterial } from "./code-lessons.ts";
 import type { ViewComponent } from "./ui-blocks.ts";
@@ -654,7 +654,7 @@ export function askPlan(app: App, run: Run, chain: CodeChain | null, plan: Revie
     ...(plan.reasons.length ? [{ type: "markdown" as const, text: `**理由**：${plan.reasons.join("；")}` }] : []),
   ];
   return createAsk(app, {
-    runId: run.id, userId: runUser(app, run.id),
+    ...reviewAddress(app, run),
     conversationId: chain ? reportConversation(app, chain) : null,
     question: `「${truncate(run.title, 40)}」${isBranchReview(run) ? "分支已检出" : "第 1 轮编码完成"}，按下面的计划评审。开始评审吗？也可以直接回一句补充要求。\n\n${reviewCardLinks(app, run)}`,
     options,
@@ -683,7 +683,7 @@ function askRetry(app: App, run: Run, chain: CodeChain | null, failed: { name: s
   const partial = o.partial && !all;
   const labels = partial ? [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL, RETRY_NO] : ["重试评审", RETRY_NO];
   return createAsk(app, {
-    runId: run.id, userId: runUser(app, run.id),
+    ...reviewAddress(app, run),
     conversationId: chain ? reportConversation(app, chain) : null,
     question: [
       `「${truncate(run.title, 40)}」的评审${all ? "没有完成" : `有 ${failed.length} 项没有完成，其余已出结论`}，自动重试一次后仍然失败。要重试吗？`,
@@ -859,7 +859,7 @@ export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title:
     : null;
   const digest = view ? d.digest.split("\n").filter((l) => !/^\d+\. \[/.test(l) && !l.startsWith("……另有")).join("\n") : d.digest;
   return createAsk(app, {
-    runId: run.id, userId: runUser(app, run.id),
+    ...reviewAddress(app, run),
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
     question: `**${d.title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${hint}`,
     options: labels.map((label) => ({ label })),
@@ -876,7 +876,7 @@ export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: s
   const branch = ((getRun(app, String(run.input.continueFrom ?? run.id)).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
   const labels = [branch ? CONFIRM : APPLY, DISCARD];
   return createAsk(app, {
-    runId: run.id, userId: runUser(app, run.id),
+    ...reviewAddress(app, run),
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
     question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? "改动已经按修改项提交在工作分支上；确认后推到 origin，归还工作区。还要改就直接说，或在网页上加修改项。" : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
     options: labels.map((label) => ({ label })),
