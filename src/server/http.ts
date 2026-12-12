@@ -36,7 +36,7 @@ import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_L
 import { listMcpServers, saveMcpServer, deleteMcpServer } from "../agents/mcp-servers.ts";
 import { testMcpServer } from "../agents/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../agents/builtin-roles.ts";
-import { profileDetail } from "../context/profiles/profiles.ts";
+import { canReadProfileDetails, profileDetail } from "../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews } from "../agents/probe.ts";
 import { applyProposal, attachSkills, profileExists, rejectProposal } from "../agents/proposals.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -1519,14 +1519,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/agents", async req => {
     const specs = listAgentSpecs(app, { includeDrafts: true });
     const manage = can(app, who(req), "agents.manage");
-    return specs.map(spec => ({ ...(who(req) === OWNER ? spec : memberSpec(spec)), canEdit: manage,
+    return specs.map(spec => ({ ...(canReadProfileDetails(who(req)) ? spec : memberSpec(spec)), canEdit: manage,
       canDelete: manage && existsSync(join(app.libraryDir, "_agents", `${spec.name}.md`)) }));
   });
   // A spec with what it has learned (attached skills, its own memories, proposals, usage).
   server.get("/api/agents/:name", async (req) => {
     const name = (req.params as { name: string }).name;
     const spec = readAgentSpec(app, name);
-    return who(req) === OWNER ? { ...spec, ...profileDetail(app, name) } : memberSpec(spec);
+    return canReadProfileDetails(who(req)) ? { ...spec, ...profileDetail(app, name) } : memberSpec(spec);
   });
   // Built-in roles as profiles: the source version, the owner's copy, and the same learned view.
   const checkMcpNames = (names: string[]) => {
@@ -1557,7 +1557,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // `group`: what the role is for (config.ts roleGroups), in the order the page lists the groups.
     const states = new Map(listRoleStates(app).map((r) => [r.name as string, r]));
     const roles = roleGroups.flatMap((g) => g.roles.flatMap((name) => { const r = states.get(name); return r ? [{ ...r, group: g.title }] : []; }));
-    return who(req) === OWNER ? roles : roles.map(({ name, description, group }) => ({ name, description, group }));
+    return canReadProfileDetails(who(req)) ? roles : roles.map(({ name, description, group }) => ({ name, description, group }));
   });
   // What a profile form offers: backends, omem tools (and which write), the default tool set of a spec.
   server.get("/api/profile-options", async () => {
@@ -1579,7 +1579,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (!isBuiltinRole(name)) throw new HttpError(404, `没有内置角色 ${name}`);
     const r = loadRole(name, app);
     const summary = { name, description: r.description, defaults: { agent: app.config.agents.roles[name] ?? "", byBackend: app.config.agents.roleModels[name] ?? {} } };
-    if (who(req) !== OWNER) return summary;
+    if (!canReadProfileDetails(who(req))) return summary;
     // A role a feature waits on until the owner picks its AI (replay-judge: nightly replay does not run without it).
     const notice = name === "replay-judge" ? (await import("../agents/replay.ts")).replayStatus(app).notice : null;
     return { ...summary, tools: r.tools, writes: r.writes, modes: r.modes, body: r.body, notice, toolSet: roleTools(app, name), ...profileDetail(app, name) };
@@ -1603,7 +1603,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.put("/api/roles/:name", async (req) => saveRoleOverride(app, (req.params as { name: string }).name, q(z.object({ raw: z.string().min(1) }), req.body).raw, "user"));
   server.post("/api/roles/:name/customize", async req => {
     const raw = customizeRole(app, (req.params as { name: string }).name, "user");
-    return who(req) === OWNER ? { raw } : { ok: true };
+    return canReadProfileDetails(who(req)) ? { raw } : { ok: true };
   });
   server.post("/api/roles/:name/reset", async (req) => resetRole(app, (req.params as { name: string }).name, "user"));
   server.post("/api/roles/:name/follow-source", async (req) => followRoleSource(app, (req.params as { name: string }).name, "user"));
@@ -1611,7 +1611,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const name = (req.params as { name: string }).name;
     const r = mergeRole(app, name);
     if (!r.conflicts) return { merged: true, state: r.state };
-    const run = createRun(app, { kind: "role-merge", spaceId: "personal", title: `合并内置角色 ${name} 的源码更新`, lane: `role-merge:${name}`, input: { role: name } });
+    const run = (await import("../context/profiles/profile-jobs.ts")).scheduleRoleMerge(app, name);
     return { merged: false, conflicts: r.conflicts, runId: run.id };
   });
   server.put("/api/profiles/:name/skills", async (req) => {
@@ -3217,7 +3217,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.post("/api/learn/generate", async (req) => {
     const b = q(z.object({ space: z.string(), sourceIds: z.array(z.string()).min(1), focus: z.string().optional() }), req.body);
-    return createRun(app, { kind: "tutor", spaceId: b.space, title: "生成复习卡片", input: { sourceIds: b.sourceIds, focus: b.focus } });
+    return createRun(app, { kind: "tutor", userId: who(req), spaceId: b.space, title: "生成复习卡片", input: { sourceIds: b.sourceIds, focus: b.focus } });
   });
 
   // -------------------------------------------------------------------- asks

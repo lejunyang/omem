@@ -93,8 +93,8 @@
     "web/src/views/settings/Spaces.vue": 859
   },
   "owner": {
-    "total": 1872,
-    "files": 285
+    "total": 1870,
+    "files": 287
   },
   "channelImports": [
     "src/agents/assistants.ts",

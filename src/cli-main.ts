@@ -1576,10 +1576,10 @@ roles
   .description("把源码的更新合并进自定义版本；有冲突时交给模型合并（后台运行）")
   .action(async (name: string) => {
     const { mergeRole } = await import("./agents/builtin-roles.ts");
-    const app = open();
-    const r = mergeRole(app, name);
+    const { scheduleRoleMerge } = await import("./context/profiles/profile-jobs.ts");
+    const r = mergeRole(open(), name);
     if (!r.conflicts) return void console.log(`${name} 已合并，没有冲突`);
-    const run = await runJob((a) => createRun(a, { kind: "role-merge", spaceId: "personal", title: `合并内置角色 ${name} 的源码更新`, lane: `role-merge:${name}`, input: { role: name } }), { stream: false });
+    const run = await runJob((app) => scheduleRoleMerge(app, name), { stream: false });
     console.log(`${r.conflicts} 处冲突，模型合并：${run.status}${run.error ? `（${run.error}）` : ""}`);
   });
 
