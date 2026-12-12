@@ -33,7 +33,7 @@ import { readAgentSpec } from "./specs.ts";
 import { replyOf } from "./types.ts";
 import { reviewWorkspace, workDirOf } from "./workspaces.ts";
 import { git } from "../core/git.ts";
-import { designDigest, designReviewText } from "../designs/work.ts";
+import { designDigest, designReviewText } from "../loops/designs/work.ts";
 import { reviewCardLinks } from "./review-card.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 
@@ -199,7 +199,7 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
   // A branch review held against a design (designs/): its split puts the files under the decisions.
   // With no design it stays the requirement's change points, as does a delegation's (its tasks name
   // their decisions themselves).
-  const design = branchReview ? (await import("../designs/store.ts")).designForWork(app, root) : null;
+  const design = branchReview ? (await import("../loops/designs/store.ts")).designForWork(app, root) : null;
   if (design && design.origin !== "derived" && design.revision) return splitOntoDesign(app, run, rc, { workspace, spaces, indexed, reviewTask, execution: opts.execution ?? namedReviewAI(run.input as CodeInput, "split") }, opts.note);
   // Reworking an earlier split: the points as they stand and what the owner wants changed.
   const before = opts.revise ? currentPoints(app, run) : [];

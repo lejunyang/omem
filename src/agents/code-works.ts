@@ -4,8 +4,8 @@ import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { json, localStamp, now } from "../core/util.ts";
 import { reqStatuses } from "../items/requirements.ts";
-import { designCounts, designForWork, type DesignCounts } from "../designs/store.ts";
-import type { DesignOrigin, DesignStatus } from "../designs/types.ts";
+import { designCounts, designForWork, type DesignCounts } from "../loops/designs/store.ts";
+import type { DesignOrigin, DesignStatus } from "../loops/designs/types.ts";
 
 /**
  * Coding work as the owner follows it (docs/v2/coding-work.md): one entry per delegation or branch

@@ -49,7 +49,7 @@ import { longTaskText } from "./supervisor-command.ts";
 import { changeLongTask, getLongTask, longTaskInThread, startLongTask, startLongTaskSchema } from "./long-tasks.ts";
 import { executionArgs, executionSchema, validateExecution, type Execution } from "./execution.ts";
 import { briefSchema } from "./pre-check.ts";
-import { designBodySchema } from "../designs/types.ts";
+import { designBodySchema } from "../loops/designs/types.ts";
 import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { def, tools, type Tool } from "../kernel/tools/registry.ts";
@@ -3412,7 +3412,7 @@ async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {
       continue;
     }
     if (ref.startsWith("design:")) {
-      const d = (await import("../designs/store.ts")).getDesign(ctx.app, ref.slice(7));
+      const d = (await import("../loops/designs/store.ts")).getDesign(ctx.app, ref.slice(7));
       if (d.userId !== (ctx.userId ?? OWNER) || allowed && !allowed.includes(d.spaceId)) throw new HttpError(403, "不能引用该方案");
     } else {
       const id = ref.replace(/^(?:run:|code-work:)/, "");
@@ -7364,7 +7364,7 @@ def({
       parentId: ctx.runId,
       userId: ctx.userId ?? OWNER,
     });
-    if (baseline) (await import("../designs/store.ts")).setDesignWork(ctx.app, baseline.id, r.id);
+    if (baseline) (await import("../loops/designs/store.ts")).setDesignWork(ctx.app, baseline.id, r.id);
     // Pushed and confirmed before, more to do now: what the earlier delegations there left carries on.
     let carried = "";
     if (r.input.taskMode && onBranch) {
@@ -7468,7 +7468,7 @@ def({
     const ids = [...new Set(repoSpaces.map((r) => space(ctx, r)))];
     const itemId = a.item_id ? itemFor(ctx, a.item_id) : undefined;
     // The design the branch is held against: the one named, else the item's latest that says how it should be done.
-    const ds = await import("../designs/store.ts");
+    const ds = await import("../loops/designs/store.ts");
     let against = a.design_id ? await readableDesign(ctx, a.design_id) : null;
     if (against && against.origin === "derived") throw new HttpError(400, `方案 ${against.id} 是变更说明，不能拿来对照；对照别人的方案或自己的方案`);
     if (against && !against.revision) throw new HttpError(409, `方案 ${against.id} 还没有内容（评估或写方案还没完成）`);
@@ -7753,7 +7753,7 @@ def({
     // Waiting for its design to be confirmed: going on means coding without waiting (designs/work.ts).
     if (last.output.verdict === "awaiting-design") {
       if (ctx.role === "supervisor") throw new HttpError(403, "方案在等本人确认，请在报告中说明");
-      const { skipDesign } = await import("../designs/work.ts");
+      const { skipDesign } = await import("../loops/designs/work.ts");
       skipDesign(ctx.app, last.id, ctx.userId ?? OWNER, task);
       return `交办 ${last.id} 不再等方案确认，现在开始编码（方案保留着，只作参考，不再是这次交办的基线；这段话交给编码 Agent）。要按方案改就别用这个，用 settle_design 转达本人的确认或意见。`;
     }
@@ -8742,7 +8742,7 @@ def({
     const named = [...new Set(findings.map((f) => f.decision).filter((x): x is string => !!x))];
     if (named.length) {
       const { workRootOf } = await import("./code-tasks.ts");
-      const d = (await import("../designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
+      const d = (await import("../loops/designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
       const bad = named.filter((id) => !d?.body.decisions.some((x) => x.id === id));
       if (bad.length) throw new HttpError(400, d ? `方案 ${d.id} 没有决定 ${bad.join("、")}；有的是 ${d.body.decisions.map((x) => x.id).join("、")}` : "这次评审没有方案，decision 不用填");
     }
@@ -8791,7 +8791,7 @@ def({
     const r = ctx.peer ? acceptPeerSubmission(ctx.app, a.run_id!, ctx.peer.caller, undefined, ctx.model) : codeRunOf(ctx.app, ctx.runId);
     if (!r) throw new HttpError(400, "submit_change_points 只能在交办编码或分支评审的评审里使用");
     if (a.decisions) {
-      const { attributeBranch } = await import("../designs/changes.ts");
+      const { attributeBranch } = await import("../loops/designs/changes.ts");
       return attributeBranch(ctx.app, r, a.decisions);
     }
     if (!a.change_points?.length) throw new HttpError(400, "传 change_points（需求拆分），或对照方案时传 decisions");
@@ -8845,10 +8845,10 @@ def({
     const plan = (r?.output as { reviewPlan?: import("./review.ts").ReviewPlan } | undefined)?.reviewPlan;
     if (!r || ctx.role !== "review-lead" || !plan) throw new HttpError(400, "rule_review 只能在交办编码的评审负责人运行里使用");
     // Checked before anything is recorded: the decisions and concerns it names are the design's.
-    let design: import("../designs/store.ts").Design | null = null;
+    let design: import("../loops/designs/store.ts").Design | null = null;
     if (a.decisions?.length) {
       const { workRootOf } = await import("./code-tasks.ts");
-      design = (await import("../designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
+      design = (await import("../loops/designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
       if (!design || design.origin === "derived") throw new HttpError(400, "这次评审没有对照方案，decisions 不用填");
       const ids = new Set(design.body.decisions.map((x) => x.id));
       const concerns = new Set([...(design.body.concerns ?? []), ...design.body.decisions.flatMap((x) => x.concerns ?? [])].map((c) => c.id));
@@ -8900,7 +8900,7 @@ def({
     const owner = Object.fromEntries(a.rulings.filter((x) => x.owner).map((x) => [String(x.id), x.owner!]));
     setRunOutput(ctx.app, r.id, { reviewLeadDraft: { round, verdict: a.verdict, summary: a.summary, changeRequest: a.change_request ?? "", rerun: a.rerun ?? [], escalation: a.escalation, ...(Object.keys(owner).length ? { owner } : {}), ...(Object.keys(follows).length ? { follows } : {}), ...(Object.keys(goals).length ? { goals } : {}) } });
     if (design && a.decisions?.length) {
-      const ds = await import("../designs/store.ts");
+      const ds = await import("../loops/designs/store.ts");
       for (const x of a.decisions) {
         ds.setDecisionAfter(ctx.app, design.id, x.id, { done: x.done, deviation: x.deviation, by: "review-lead" });
         for (const c of x.concerns ?? []) ds.setConcernState(ctx.app, design.id, c.id, { state: c.state, note: c.note, by: "review-lead" });
@@ -8946,7 +8946,7 @@ def({
     const t = await import("./code-tasks.ts");
     const named = a.tasks.filter((x) => x.decision);
     if (named.length) {
-      const { goesBy } = await import("../designs/work.ts");
+      const { goesBy } = await import("../loops/designs/work.ts");
       const d = goesBy(ctx.app, rootId);
       if (!d) throw new HttpError(400, "这次交办没有照方案实现，decision 不用填");
       const bad = [...new Set(named.map((x) => x.decision!).filter((id) => !d.body.decisions.some((y) => y.id === id)))];
@@ -9014,10 +9014,10 @@ def({
     // What departed from the design, or could be simpler, goes onto the decision the task is under.
     let after = "";
     if (a.deviation?.trim() || a.simpler?.trim()) {
-      const { goesBy } = await import("../designs/work.ts");
+      const { goesBy } = await import("../loops/designs/work.ts");
       const d = goesBy(ctx.app, rootId);
       if (d && task.origin.decision && d.body.decisions.some((x) => x.id === task.origin.decision)) {
-        (await import("../designs/store.ts")).setDecisionAfter(ctx.app, d.id, task.origin.decision, { deviation: a.deviation, simpler: a.simpler, by: "coder", label: t.taskLabel(seq), append: true });
+        (await import("../loops/designs/store.ts")).setDecisionAfter(ctx.app, d.id, task.origin.decision, { deviation: a.deviation, simpler: a.simpler, by: "coder", label: t.taskLabel(seq), append: true });
         after = `；${a.deviation?.trim() ? "偏差" : ""}${a.deviation?.trim() && a.simpler?.trim() ? "和" : ""}${a.simpler?.trim() ? "更简单的做法" : ""}记在 ${task.origin.decision} 上`;
       } else after = "；这一项没有挂在方案的决定上，偏差只留在这一项的说明里";
       t.updateTask(ctx.app, rootId, seq, {}, { by: "coder", kind: "coder", text: [a.deviation?.trim() ? `偏差：${a.deviation.trim()}` : "", a.simpler?.trim() ? `更简单的做法：${a.simpler.trim()}` : ""].filter(Boolean).join("\n") });
@@ -9169,14 +9169,14 @@ def({
 
 /** A design this run may read (its space in the read scope). */
 async function readableDesign(ctx: ToolContext, id: string) {
-  const { getDesign } = await import("../designs/store.ts");
+  const { getDesign } = await import("../loops/designs/store.ts");
   const d = getDesign(ctx.app, id);
   if (!canRead(ctx, d.spaceId)) throw new HttpError(403, `本次任务不能访问方案 ${id} 所在的空间 ${d.spaceId}`);
   return d;
 }
 /** The design a run is about: one bound to it, else the one its delegation or branch review is based on. */
 async function designOfRunId(ctx: ToolContext, runId: string) {
-  const s = await import("../designs/store.ts");
+  const s = await import("../loops/designs/store.ts");
   if (!canReadRun(ctx.app, ctx.userId ?? OWNER, runId)) throw new HttpError(404, "找不到运行");
   const r = getRun(ctx.app, runId);
   const bound = (r.input as { designId?: string }).designId;
@@ -9196,7 +9196,7 @@ def({
   schema: designBodySchema.extend({ note: z.string().max(1000).optional().describe("这一版改了什么（第一版不用写）") }),
   handler: async (ctx, a) => {
     const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
-    const s = await import("../designs/store.ts");
+    const s = await import("../loops/designs/store.ts");
     // Bound by the run (an assessment), else the design of the delegation or branch review it works for.
     let designId = me ? (me.input as { designId?: string }).designId : undefined;
     const { codeRunOf } = await import("./review-chain.ts");
@@ -9213,7 +9213,7 @@ def({
       throw new HttpError(400, `这次${code && !(code.input as { branches?: unknown }).branches ? "交办照方案" : "评审对照方案"} ${target.id} 做，不交变更说明：${code && (code.input as { branches?: unknown }).branches ? "拆分用 submit_change_points 的 decisions 把文件归到决定上" : "偏差和更简单的做法写在 finish_task 里"}`);
     const { note, ...body } = a;
     const { submitRevision } = s;
-    const { designLine } = await import("../designs/render.ts");
+    const { designLine } = await import("../loops/designs/render.ts");
     const d = submitRevision(ctx.app, designId, body, { runId: me.id, note });
     return `已收下方案 ${d.id} 第 ${d.revision} 版：${designLine(d)}。决定 ${d.body.decisions.map((x) => x.id).join("、")}${(d.body.concerns?.length || d.body.decisions.some((x) => x.concerns?.length)) ? "；意见编号见 read_design" : ""}。`;
   },
@@ -9230,8 +9230,8 @@ def({
     brief: z.boolean().optional().describe("true：每栏只要一句话"),
   }),
   handler: async (ctx, a) => {
-    const s = await import("../designs/store.ts");
-    const { designMarkdown } = await import("../designs/render.ts");
+    const s = await import("../loops/designs/store.ts");
+    const { designMarkdown } = await import("../loops/designs/render.ts");
     let d;
     if (a.design_id) d = await readableDesign(ctx, a.design_id);
     else if (a.run_id) d = await readableDesign(ctx, (await designOfRunId(ctx, a.run_id)).id);
@@ -9267,7 +9267,7 @@ def({
     const item = a.item_id ? getItem(ctx.app, itemFor(ctx, a.item_id)) : null;
     const target = writeSpace(ctx, a.space ?? item?.spaceId);
     const repos = [...new Set((a.repo_spaces ?? []).map((id) => space(ctx, id)))];
-    const as = await import("../designs/assess.ts");
+    const as = await import("../loops/designs/assess.ts");
     const sources = await as.resolveDesignSources(ctx.app, a.sources, { userId: ctx.userId ?? OWNER, spaces: ctx.spaces });
     if (a.design_id) await readableDesign(ctx, a.design_id);
     const { design, run: r } = await as.startAssessment(ctx.app, {
@@ -9293,7 +9293,7 @@ def({
     note: z.string().max(1000).optional().describe("concern：为什么（怎么解决的、为什么不再成立）"),
   }),
   handler: async (ctx, a) => {
-    const s = await import("../designs/store.ts");
+    const s = await import("../loops/designs/store.ts");
     const d = await readableDesign(ctx, a.design_id);
     inScope(ctx, d.spaceId, "方案");
     if (d.userId && d.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能处理本人的方案");
@@ -9303,7 +9303,7 @@ def({
     if (a.action === "concern") {
       if (!a.concern || !a.state) throw new HttpError(400, "concern 要写 concern（意见 id）和 state");
       const after = s.setConcernState(ctx.app, d.id, a.concern, { state: a.state, note: a.note, by: byOwner ? "owner" : "assistant" });
-      const { designLine } = await import("../designs/render.ts");
+      const { designLine } = await import("../loops/designs/render.ts");
       return `已把 ${a.concern} 标为 ${a.state}。现在：${designLine(after)}`;
     }
     if (a.action === "answer") {

@@ -1,16 +1,16 @@
-import { canAccessRun, runAudience } from "../auth/permissions.ts";
-import { spacesWithCapability } from "../auth/capabilities.ts";
+import { canAccessRun, runAudience } from "../../auth/permissions.ts";
+import { spacesWithCapability } from "../../auth/capabilities.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
-import { findSpace } from "../core/spaces.ts";
-import { accessibleSpaces, canWrite, OWNER } from "../core/users.ts";
-import { HttpError } from "../core/util.ts";
-import { getItem } from "../items/store.ts";
-import { designChanges, designDiff } from "../designs/changes.ts";
-import { decideDesign, designRevisions, designSummary, getDesign, listDesigns, setConcernState, type Design } from "../designs/store.ts";
-import { CONCERN_STATES } from "../designs/types.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { findSpace } from "../../core/spaces.ts";
+import { accessibleSpaces, canWrite, OWNER } from "../../core/users.ts";
+import { HttpError } from "../../core/util.ts";
+import { getItem } from "../../items/store.ts";
+import { designChanges, designDiff } from "./changes.ts";
+import { decideDesign, designRevisions, designSummary, getDesign, listDesigns, setConcernState, type Design } from "./store.ts";
+import { CONCERN_STATES } from "./types.ts";
 
 /**
  * Designs over HTTP (docs/v2/coding-plan.md §6.4): list and read them in the spaces the person may
@@ -42,7 +42,7 @@ export function registerDesignRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/designs/:id", async (req) => {
     const o = parse(z.object({ revision: z.coerce.number().int().min(1).optional() }), req.query);
     const d = visible(req, (req.params as { id: string }).id);
-    const { designBodyAt } = await import("../designs/store.ts");
+    const { designBodyAt } = await import("./store.ts");
     const body = designBodyAt(app, d, o.revision);
     const shown = { ...d, body };
     const item = d.itemId ? one<{ id: string; title: string }>(app.db, "select id, title from items where id = ?", d.itemId) ?? null : null;
@@ -99,7 +99,7 @@ export function registerDesignRoutes(server: FastifyInstance, app: App, who: (re
     const target = readable(again?.spaceId ?? b.space ?? item?.spaceId ?? "personal");
     if (!canWrite(app, user, target) || findSpace(app, target)!.kind === "worktree") throw new HttpError(403, `无权修改空间 ${target}`);
     const repos = [...new Set(b.repos.map(readable))];
-    const { resolveDesignSources, startAssessment } = await import("../designs/assess.ts");
+    const { resolveDesignSources, startAssessment } = await import("./assess.ts");
     const sources = await resolveDesignSources(app, b.sources, { userId: user, spaces: allowed });
     const { design, run } = await startAssessment(app, { title: b.title, sources, repos, spaceId: target, userId: user, itemId: item?.id ?? again?.itemId, author: b.author, note: b.note, designId: again?.id, readable: allowed });
     return { id: design.id, runId: run.id };

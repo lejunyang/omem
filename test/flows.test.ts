@@ -16,7 +16,7 @@ import * as runner from "../src/agents/runner.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { addLocalMaterials } from "../src/items/materials.ts";
 import { itemEvents, upsertItem } from "../src/items/store.ts";
-import { createDesign, decideDesign, setDesignStatus } from "../src/designs/store.ts";
+import { createDesign, decideDesign, setDesignStatus } from "../src/loops/designs/store.ts";
 import { flowSchema, flowsFor, listFlows, parseFlow, readFlow, removeFlow, saveFlow, seedBuiltinFlows } from "../src/flows/definitions.ts";
 import { advance, flowReminders, flowStageCards, flowView, ownerAction, proposeFlow, reopenStage, reportStage, startFlow, stopFlow } from "../src/flows/engine.ts";
 import { changeStage, getStage, itemFlow, progress, stageLog } from "../src/flows/store.ts";

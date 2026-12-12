@@ -14,7 +14,7 @@ import { createSpace, ensurePersonalSpace } from "../../src/core/spaces.ts";
 import { createRun, setRunOutput } from "../../src/agents/runs.ts";
 import { recordReview } from "../../src/agents/review.ts";
 import { addTask, recordCheckpoint, setWorkState, updateTask } from "../../src/agents/code-tasks.ts";
-import { createDesign, submitRevision } from "../../src/designs/store.ts";
+import { createDesign, submitRevision } from "../../src/loops/designs/store.ts";
 import { run as sql } from "../../src/core/db.ts";
 import { boot } from "../../src/main.ts";
 import { addPeer } from "../../src/core/peers.ts";

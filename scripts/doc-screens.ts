@@ -57,7 +57,7 @@ import { proposeFlow, startFlow } from "../src/flows/engine.ts";
 import { saveGateChecks } from "../src/flows/plugin-gates.ts";
 import { answerAsk } from "../src/agents/asks.ts";
 import { changeStage } from "../src/flows/store.ts";
-import { createDesign, getDesign, setConcernState, submitRevision } from "../src/designs/store.ts";
+import { createDesign, getDesign, setConcernState, submitRevision } from "../src/loops/designs/store.ts";
 import { recordReqStatus, saveReqs } from "../src/items/requirements.ts";
 import { recordTests } from "../src/items/req-tests.ts";
 import { remember } from "../src/context/memory/store.ts";

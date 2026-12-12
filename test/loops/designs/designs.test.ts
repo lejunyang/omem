@@ -1,20 +1,20 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createRun, getRun, listRuns } from "../src/agents/runs.ts";
-import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createThread } from "../src/agents/threads.ts";
-import { codeWork } from "../src/agents/code-works.ts";
-import { run } from "../src/core/db.ts";
-import { createSpace } from "../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, OWNER } from "../src/core/users.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { startServer } from "../src/server/http.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { designChanges } from "../src/designs/changes.ts";
-import { designLine, designMarkdown } from "../src/designs/render.ts";
+import { createRun, getRun, listRuns } from "../../../src/agents/runs.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { createThread } from "../../../src/agents/threads.ts";
+import { codeWork } from "../../../src/agents/code-works.ts";
+import { run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser, OWNER } from "../../../src/core/users.ts";
+import { upsertItem } from "../../../src/items/store.ts";
+import { startServer } from "../../../src/server/http.ts";
+import { upsertSource } from "../../../src/sources/store.ts";
+import { designChanges } from "../../../src/loops/designs/changes.ts";
+import { designLine, designMarkdown } from "../../../src/loops/designs/render.ts";
 import {
   answerQuestion, createDesign, decideDesign, designFeedback, designOfWork, designRevisions, designsOfItem, getDesign, listDesigns, onDesignDecided, setConcernState, setDesignWork, submitRevision,
-} from "../src/designs/store.ts";
-import { testApp } from "./helpers.ts";
+} from "../../../src/loops/designs/store.ts";
+import { testApp } from "../../helpers.ts";
 
 const app = testApp();
 createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
