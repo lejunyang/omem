@@ -6,7 +6,7 @@ import { memoryTags, memorySubjects } from "../src/context/memory/store.ts";
 import { unreviewedMemories } from "../src/context/memory/quality.ts";
 import { ownFolderNote } from "../src/context/memory/folders.ts";
 import { pendingAsks } from "../src/search/asks-backfill.ts";
-import { createCard, listCards, studyStats } from "../src/learn/cards.ts";
+import { createCard, listCards, studyStats } from "../src/loops/learn/cards.ts";
 import { holidayYear, sourceKey } from "../src/core/holidays.ts";
 import { listIncidents } from "../src/core/incidents.ts";
 import { createRun, runAis, reviewRounds, queueReason } from "../src/agents/runs.ts";
