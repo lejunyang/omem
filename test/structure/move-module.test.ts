@@ -44,6 +44,23 @@ describe("按模块搬迁", () => {
     expect(pending, "运行 node scripts/restructure/move-module.ts --all --dry 查看待搬迁文件").toEqual([]);
   });
 
+  it("随驱动更新兼容脚本路径和原生 ESM 测试，重跑时也能识别搬过的测试", () => {
+    const { root, git, put, get } = fixture();
+    try {
+      const old = "src/core/sql-dialect/compat.sql", next = "src/kernel/db/sql-dialect/compat.sql";
+      const test = "test/kernel/db/dialect/sql-driver.test.ts";
+      put(old, "select 1;");
+      put("scripts/sql-pg-schema.ts", 'readFileSync("src/core/sql-dialect/compat.sql")');
+      put(test, `run("import('./src/demo/api.ts')")`);
+      git("add", ".");
+      const changes: [string, string][] = [...rules, [old, next]];
+      moveModule(root, changes, false);
+      expect(get("scripts/sql-pg-schema.ts")).toBe(`readFileSync("${next}")`);
+      expect(get(test)).toBe(`run("import('./src/loops/demo/api.ts')")`);
+      expect(moveModule(root, changes, true)).toEqual({ moves: [], edits: [] });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("预览不写文件，执行用 git mv，并同步夹具、运行入口与清单，重跑只修新增引用", () => {
     const { root, git, put, get } = fixture();
     try {

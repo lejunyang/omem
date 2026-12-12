@@ -48,6 +48,9 @@ export function expandMoves(files: Set<string>, rules: Rule[]) {
 const inventories = new Set([
   "scripts/owner-inventory.ts", "scripts/sql-pg-diff-batches.ts", "scripts/sql-baseline.json",
   "scripts/sql-inventory.ts", "scripts/sql-pg-check.ts", "scripts/sql-pg-known.json",
+  "scripts/sql-write-contracts.ts", "scripts/sql-pg-schema.ts", "src/core/sql-record.ts",
+  "test/sql-driver.test.ts", "test/sql-shape.test.ts", "test/sql-pg-check.test.ts",
+  "test/sql-pg-diff-write.test.ts", "test/sql-pg-diff.test.ts", "test/sql-pg-round5.test.ts",
   "scripts/structure-baseline.json", "schema/postgres/deferred.json",
   "test/kernel/module-routes.test.ts", "test/omem-cli.test.ts", "test/agent-host.test.ts",
   "test/acp-cleanup.test.ts", "test/incidents.test.ts", "test/plugin-fresh-import.test.ts",
@@ -70,7 +73,7 @@ function rewriteLinks(file: string, source: string, moved: Map<string, string>, 
 
 function updateFile(file: string, source: string, moved: Map<string, string>) {
   if (inventories.has(file)) {
-    source = source.replace(/(["'])(\.\/)?((?:src|test)\/[^"'\r\n]+\.ts)((?::\d+){0,2})\1/g,
+    source = source.replace(/(["'])(\.\/)?((?:src|test)\/[^"'\r\n]+\.(?:ts|sql))((?::\d+){0,2})\1/g,
       (text, quote, dot, path, at) => moved.has(path) ? quote + (dot ?? "") + moved.get(path) + at + quote : text);
   }
   if (file.endsWith(".json")) return source;
