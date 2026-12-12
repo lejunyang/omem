@@ -67,9 +67,9 @@
 | **谁提与内容** | 能读本人所属事项、当前空间可写的运行经 `propose_item_update`，或 `record_findings` 的进展路由。表记 item/user/from_space/run/note/source_refs/created_at；相同事项、正文、引用去重。 |
 | **校验与状态** | 提交校验事项归属、可发现空间、引用。固定安装者的未关闭事项立即并入 timeline，关闭或消失则 reject；成员保持 pending。状态用 `pending/apply/reject`，没有内容旧值 guard。 |
 | **决定与落点** | `resolve_item_proposal` 要提议 user 与当前 user 相同，目标事项可写、两边在范围内，采纳再验引用；写 `item_events`、合并事项 source_refs。没有 `decisionMakers`，空间管理者不能凭管理权替另一位成员决定。 |
-| **通知、界面、撤销** | 发 changed 事件，没有单独的提议通知与专用 HTTP 列表；用 `list_item_proposals/resolve_item_proposal`。错误关联经 `repair_item_association` 修复并留审计，它不等于通用 undo。 |
+| **通知、界面、撤销** | 发 changed 事件，没有单独的提议通知。`GET /api/pending` 按当前用户（self）把其 pending 的事项更新提议列进工作页“等待处理”的“在别处处理”组；工具用 `list_item_proposals/resolve_item_proposal`。错误关联经 `repair_item_association` 修复并留审计，它不等于通用 undo。 |
 
-依据：`src/context/items/changes/update-proposals.ts` · `settleItemUpdate/submitItemUpdate` · 26–72；`src/context/items/tools/proposals.ts` · `routeItemProgress/registerItemProposalTools` · 23–113、116 起。这里是追加进展，统一接入时保留自动并入规则。
+依据：`src/context/items/changes/update-proposals.ts` · `settleItemUpdate/submitItemUpdate` · 26–72；`src/context/items/tools/proposals.ts` · `routeItemProgress/registerItemProposalTools` · 23–113、116 起；`src/context/items/pending.ts` · `pendingView` · 157–160；`src/kernel/identity/routes/work.ts` · `/api/pending` 的 self 规则 · 63；`web/src/modules/work/components/WorkWaiting.vue` · `elsewhere` · 23。这里是追加进展，统一接入时保留自动并入规则。
 
 ### 1.6 人物画像与 profile_proposals 的区别
 
@@ -492,11 +492,11 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 #### P7 事项与沉淀适配（约 500–700 行）
 
-- **目标**：items provider 保留追加进展和个人归属；distill provider 区分待人决定与写作中。通用采纳 owner 提名只是授权排写作，成果由 settle_nominations 更新。
-- **只动**：新增 `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts`；`items/changes/update-proposals.ts`、`items/tools/proposals.ts`；`wiki/distill/nominations.ts` 的领域执行器；`src/context/metrics/http.ts` 的提名边界。
+- **目标**：items provider 保留追加进展和个人归属；distill provider 区分待人决定与写作中。通用采纳 owner 提名只是授权排写作，成果由 settle_nominations 更新。保留 `/api/pending` 的工作页快捷入口，与统一列表去重合并；两路都映射到同一 `ProposalRef(kind,id)`，不新建记录或迁走 pending 接口。
+- **只动**：新增 `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts`；`items/changes/update-proposals.ts`、`items/tools/proposals.ts`、`src/context/items/pending.ts` 的事项提议标识和详情链接；`wiki/distill/nominations.ts` 的领域执行器；`src/context/metrics/http.ts` 的提名边界。
 - **不要动**：画像事实、身份缺省清理、定时写作策略、已有工具 schema、表名和源数据、网页。
-- **验收**：`test/context/items/item-evidence.test.ts`、`test/context/sources/source-findings.test.ts`、`test/context/wiki/{distill,distill-limits}.test.ts` 不改就过。新测自动 apply 不弹待决定、管理者不能替资源主人改私有事项、processing 无采纳按钮、扩大读者必须经源主人确认、放行到写成全流程仍归原批次。
-- **依赖**：P3/P4；若与第 3 期这些入口仍重叠，后置，仅新增 provider 先做。
+- **验收**：`test/context/items/item-evidence.test.ts`、`test/context/sources/source-findings.test.ts`、`test/context/wiki/{distill,distill-limits}.test.ts` 不改就过。新测两路返回同一事项提议标识、采纳后两路同时消失、self 不读其他人的 pending；自动 apply 不弹待决定、管理者不能替资源主人改私有事项、processing 无采纳按钮、扩大读者必须经源主人确认、放行到写成全流程仍归原批次。
+- **依赖**：P3/P4；`pending.ts` 等 P5 搬迁完成再改；若与第 3 期这些入口仍重叠，后置，仅新增 provider 先做。
 
 #### P8 AI 规则与历史来源适配（约 300–500 行）
 
@@ -572,11 +572,11 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 #### P15 网页独立交办（约 600–800 行）
 
-- **目标**：由本人或 Opus 子代理实现统一进化页的成员提议列表、diff、来源、权限动作、期限/冲突提示；材料/记忆晋升的公开来源能打开。保留既有行为变化历史。
-- **只动**：`web/src/modules/improve/{views/Evolution.vue,components/EvolutionFeed.vue,components/EvolutionCompare.vue}`；新增统一 proposals lib/详情组件；技能页的晋升入口、`web/src/ui/citations/CitationDrawer.vue` 的公开 originView 入口；本模块路由/导航权限；相关前端测试。
+- **目标**：由本人或 Opus 子代理实现统一进化页的成员提议列表、diff、来源、权限动作、期限/冲突提示；材料/记忆晋升的公开来源能打开。保留既有行为变化历史。工作页继续展示 `/api/pending` 快捷入口；与统一提议数据按 `ProposalRef(kind,id)` 去重合并，同一页只展示和计数一次，打开同一统一详情。
+- **只动**：`web/src/modules/improve/{views/Evolution.vue,components/EvolutionFeed.vue,components/EvolutionCompare.vue}`；新增统一 proposals lib/详情组件；`web/src/modules/work/components/WorkWaiting.vue` 与工作页待处理数据装配；技能页的晋升入口、`web/src/ui/citations/CitationDrawer.vue` 的公开 originView 入口；本模块路由/导航权限；相关前端测试。
 - **不要动**：后端 provider、identity/API 权限、原工具、数据模型和任务调度；不交给 traex/codex 实现。
-- **要的接口**：§2.7 全部接口与 `/api/me`、`/api/source-entries/:id`；各类详情可选的结构化 diff；成果响应中的 promotion 来源；旧 `/api/evolution` 作为当前用户获授权的历史来源。服务器统一计算 actions，前端不能按角色名猜权限。
-- **验收**：先读 omem-design，跑 uidesign_lint、网页类型检查和既有相关测试；用演示数据跑 `node scripts/screens.ts <url> <dir>` 的 1440/390 宽度，留有权/只读/私有 draft/409/过期/撤销截图。卡片如改版则用 `scripts/card-preview.ts`。原测试与截图数据不带真实信息。
+- **要的接口**：§2.7 全部接口与 `/api/me`、`/api/source-entries/:id`；P7 的 `/api/pending` 同一提议标识和详情链接；各类详情可选的结构化 diff；成果响应中的 promotion 来源；旧 `/api/evolution` 作为当前用户获授权的历史来源。服务器统一计算 actions，前端不能按角色名猜权限。
+- **验收**：先读 omem-design，跑 uidesign_lint、网页类型检查和既有相关测试；新测同一事项提议同时从 pending/统一列表返回时，工作页只展示和计数一次，采纳后刷新移除。用演示数据跑 `node scripts/screens.ts <url> <dir>` 的 1440/390 宽度，留有权/只读/私有 draft/409/过期/撤销截图。卡片如改版则用 `scripts/card-preview.ts`。原测试与截图数据不带真实信息。
 - **依赖**：P3/P4 冻结接口，最终等 P6–P14；P5 改后端热点不与此争文件。
 
 ### 3.3 热点文件归属表
@@ -591,7 +591,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | `context/skills/share/*/tools/library.ts` | 第一波 P2，第二波 P4 | 主体与个人技能能力先复用现结果；不改创建运行 |
 | `loops/mocks/*proposal*/tools/index.ts/http.ts` | P6 的 Mock 子单 | 无身份入口共享改动 |
 | `loops/uidesign/*proposal*/tools/index.ts/http/spec.ts` | P6 的规范子单 | 同步能力绑定只在模块实现，不改 manifest 热点 |
-| `context/items/changes/*/tools/proposals.ts`、wiki/distill/nominations | P7 | 第 3 期整理/事项身份若仍改同文件，则延后 |
+| `context/items/changes/*/tools/proposals.ts`、wiki/distill/nominations；`context/items/pending.ts` | P7；pending 先归 P5 搬迁，之后归 P7 | 不同波串行；第 3 期整理/事项身份若仍改同文件，则延后 |
 | `kernel/agent/prompt/ai-policy-proposal.ts`、command-learning 读取 | P8 | AI 起草受益人和权限有重叠，后置 |
 | `context/memory/store.ts/quality.ts/proposals/*` | P9 | memory maintenance 的主体在第 3 期；本期只新增显式调用，不改后台创建者 |
 | `context/wiki/pages/storage.ts/store.ts/verify.ts/proposals/*` | P10 | 第 3 期写作复核入口重叠，先完成后接复制 |
@@ -599,7 +599,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | `context/sources/shared/*/http/shared-entries.ts/tools/resolve.ts` | P12 | `store.ts` 的 captureUserId/来源归属不动，复用原件 getter，在新目录实现条目读取 |
 | skill-promote.ts；`core/config.ts/users.ts`、设置 HTTP | P13a；P13b | 配置入口等设置与个人空间权限收尾，两单不争文件 |
 | search、`app/tools/search.ts`；citation、Wiki/记忆/事项引用校验、`peers/pull-data.ts` | P14a；P14b | 保持第 3 期传入用户，原 visibility 不改；P3b 先完成新提议 pull 声明，P14b 后接条目 |
-| improve 网页、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
+| improve 网页、工作页 WorkWaiting/待处理装配、技能入口、CitationDrawer | P15 | 仅网页交办拥有，其他编码单不得改 |
 | 场景 B 新端到端测试 | P16 | 最后落地，仅测试和演示 fixtures，不补实现 |
 
 **第一波只有 P1/P2**。P2 不创建新记录，也不依赖 P1 类型。它先移领域实现、保留已有一处 kernel→skills 接缝，P5 消除；这是分批搬迁的临时例外。要求每单都完全符合分层时，两单串行交付，第一波仅 P1。
