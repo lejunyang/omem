@@ -432,8 +432,12 @@ export type ChannelInstance = {
   // bot/notifications.ts 里，宿主不替它挑地址。
   /** 画一个提问。返回 false 表示这次不画，宿主再问下一个实例，都不画就退到文本或通知。 */
   asks?: { show(ask: Ask): Promise<boolean>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void> };
-  /** 推一条通知；n.replaces 指向的旧通知，渠道有 edit 就改那条。不提供时注册表用 direct + send 发“标题\n正文”（见下）。 */
-  notice?(n: Notification, originalUrgency: NotifyUrgency): Promise<void>;
+  /**
+   * 推一条通知；n.replaces 指向的旧通知，渠道有 edit 就改那条。
+   * 不写：注册表用 direct + send 发“标题\n正文”（见下）。false：这个实例不接通知，注册表不替它登记 sink
+   * （飞书的额外机器人，和 F1 到 F2 之间仍由旧出口发通知的飞书主实例）。
+   */
+  notice?: false | ((n: Notification, originalUrgency: NotifyUrgency) => Promise<void>);
   /** 画展示块（show）；返回 false 就退成 viewText。 */
   view?(view: ShownView): Promise<boolean>;
   /** 进度消息：改同一条。没有就只发开始和结果。 */
@@ -484,9 +488,9 @@ export function receiveMessage(app: App, inst: ChannelInstance, m: InboundMessag
 
 `registerChannel` 里做的事和今天各渠道自己做的一样，五处登记各自返回撤销函数（`addAskSink`、`addViewSink` 今天没有，C1 补上），注册表把它们合成一个返回：`registerThreadSender(inst.id, …)`、`addNotificationSink`、有 `asks` 就 `addAskSink`、有 `view` 就 `addViewSink`、有 `owner` 就 `registerChannelOwner`。
 
-- **通知的收件地址**：有 `notice` 的实例自己定地址。没有的，注册表只发到这个实例里的 `inst.direct(n.userId)`，找不到就不发。不跨实例挑一个，和今天一样：飞书、Telegram、插件渠道都开着时，各自给认得的人发一份。
-- **多机器人**：飞书的 `asks`、`notice`、`view` 今天只登记一次（`bot/lark-bot.ts` 约 146–161 行的 `if (!extra)`），按会话所属的机器人发卡。所以只有主机器人的实例 `lark` 提供这三项，`lark:<bot>` 实例不提供，它们会话里的提问照旧由 `lark` 的 `targetFor` 经 `botOfChannel` 发出。
-- **实例没有 `notice` 时**：注册表用这个实例的 `direct` 和 `send` 发 `标题\n正文`，`n.urgency === "silent"` 的不发（静默通知只会作为替换旧卡的新状态到 sink，文本渠道没有卡可改），不静默的替换通知照常发成新的一条。这就是今天插件渠道、Telegram、OneBot 各写了一遍的同一段（`catalog/channels.ts` 约 30–35 行、`telegram.ts` 约 27–33 行、`onebot.ts` 约 57–62 行），收进注册表后只剩一份。
+- **通知的收件地址**：有 `notice` 的实例自己定地址。没写 `notice` 的，注册表只发到这个实例里的 `inst.direct(n.userId)`，找不到就不发。`notice: false` 的实例不接通知。不跨实例挑一个，和今天一样：飞书、Telegram、插件渠道都开着时，各自给认得的人发一份。
+- **多机器人**：飞书的 `asks`、`notice`、`view` 今天只登记一次（`bot/lark-bot.ts` 约 146–161 行的 `if (!extra)`），按会话所属的机器人发卡。所以只有主机器人的实例 `lark` 提供这三项，`lark:<bot>` 实例不提供，它们会话里的提问照旧由 `lark` 的 `targetFor` 经 `botOfChannel` 发出。`lark:<bot>` 实例写 `notice: false`：额外机器人配了 `ownerOpenId` 时它的 `direct` 找得到本人（`lark-send.ts` 约 53–54 行的 `larkOwnerOpenId`），不写就会被注册表的文本缺省多发一份，今天额外机器人不发通知。
+- **实例没写 `notice` 时**：注册表用这个实例的 `direct` 和 `send` 发 `标题\n正文`，`n.urgency === "silent"` 的不发（静默通知只会作为替换旧卡的新状态到 sink，文本渠道没有卡可改），不静默的替换通知照常发成新的一条。这就是今天插件渠道、Telegram、OneBot 各写了一遍的同一段（`catalog/channels.ts` 约 30–35 行、`telegram.ts` 约 27–33 行、`onebot.ts` 约 57–62 行），收进注册表后只剩一份。
 - **只收自己 App 的**：`addNotificationSink`、`addAskSink`、`addViewSink` 的处理者今天是进程全局的，注册表包一层，只处理登记时那个 App 的通知、提问和展示。
 - **`setPushChannel` 不由注册表调**：今天只有飞书机器人连上后调它（`bot/lark-bot.ts` 约 160 行）。注册表替每个实例都调，会让只开 Telegram 或插件渠道的设备也被当成“能推到本人手机”，`peer-backup.ts` 就不再转给别的设备。飞书实例照旧自己调。
 
@@ -726,7 +730,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | --- | --- | --- |
 | 渠道实例 | 插件渠道的 `send(to, text)`、`maxLength`、`owner`、宿主替它接四处（`catalog/channels.ts`） | `PluginChannel` 只有文本，按插件 id 前缀命名；契约要能力声明、提问、改消息。插件 SDK 的类型不动，宿主内部把它转成实例 |
 | 提问卡 | `Ask`、`AskUi`、`addAskSink`、`answerAsk`、`askText`、`uiLink` | 只加 `context.deliverTo`。没有复用 `Notifier.ask` 的 `OutAsk`：它是给进程外插件的扁平投递格式（没有 `ui.head`、`actions`），宿主侧用 `Ask` 更全 |
-| 通知 | `Notification`、`addNotificationSink` | 不变；`registerChannel` 替实例接。实例没有 `notice` 时由注册表发文本，收的是三个文本渠道今天重复的那段；`setPushChannel` 留给飞书自己调 |
+| 通知 | `Notification`、`addNotificationSink` | 不变；`registerChannel` 替实例接。实例没写 `notice` 时由注册表发文本，收的是三个文本渠道今天重复的那段；`notice: false` 的实例不接（`notify.ts` 约 306–312 行遍历所有 sink、不去重，所以同一个人的通知只能有一个飞书出口）；`setPushChannel` 留给飞书自己调 |
 | 进程插件出口 `Notifier` | 不动 | 它是“发到外部系统、答案回来”的单向出口，有可靠投递队列；渠道实例要会话和收消息。两者并存：一个用户可以同时有飞书私聊和一个出口 |
 | 认人 | `resolveIdentity`、`identities` 表、`registerChannelOwner` | `configuredOwner` 改成只看登记的 `owner()`，删掉按渠道名的三行 |
 | 回复认领 | `replyClaims` 扩展点 | 不变，`receiveMessage` 也调它 |
@@ -761,7 +765,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **目标**：2.2 节的 `contract.ts`、`registry.ts`。`registerChannel` 替实例接 `registerThreadSender`、`addNotificationSink`、`addAskSink`、`addViewSink`、`registerChannelOwner`，返回的撤销函数把五处都撤掉；`asks.ts` 的 `addAskSink`（约 167 行）、`addViewSink`（约 355 行）今天只往全局数组里推、没有撤销，改成照 `addNotificationSink` 返回幂等的撤销函数（从数组里删掉这一个，调两次不出错），调用方不用改；`sendTo` 切分和改写引用；`reach`；`receiveMessage`（从 `catalog/channels.ts` 的 `receive` 抽出来，行为一样）。
 - **只动**：新建 `src/kernel/channels/contract.ts`、`src/kernel/channels/registry.ts`、`test/kernel/channels/registry.test.ts`；`src/kernel/asks/asks.ts` 只改 `addAskSink`、`addViewSink` 两个函数的返回值。
 - **不动**：`asks.ts` 的其余部分、`notify.ts`、`inbox.ts`、`core/users.ts`、任何渠道实现。
-- **验收**：新测试用假实例验证五处都接上；只有 `send`、`direct`、`owner` 的假实例：非静默通知发到本人（`owner()`）和在 `identities` 里绑了这个渠道的成员的私聊，静默的不发，不静默的替换通知发成新的一条，另一个 App 的通知不进来；带 `notice` 的假实例走它自己的 `notice`；撤销后再建提问、再展示，假实例的 `asks.show`、`view` 都不再被调用，撤销函数调两次不出错；两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示、把 `spaceId` 和 `context` 原样交给 `answerFromChannel`（假实例传一个项目空间和两行前文，新会话的空间和这一轮的上下文对得上）。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
+- **验收**：新测试用假实例验证五处都接上；只有 `send`、`direct`、`owner` 的假实例：非静默通知发到本人（`owner()`）和在 `identities` 里绑了这个渠道的成员的私聊，静默的不发，不静默的替换通知发成新的一条，另一个 App 的通知不进来；带 `notice` 的假实例走它自己的 `notice`；`notice: false` 的假实例即使 `direct` 找得到收件人也收不到任何通知；撤销后再建提问、再展示，假实例的 `asks.show`、`view` 都不再被调用，撤销函数调两次不出错；两个 App 互不串、`sendTo` 按 `maxLength` 切分、`reach` 的顺序、`receiveMessage` 对未绑主人的私聊回提示、把 `spaceId` 和 `context` 原样交给 `answerFromChannel`（假实例传一个项目空间和两行前文，新会话的空间和这一轮的上下文对得上）。`test/kernel/channels/channels.test.ts`、`test/threads.test.ts` 不改就过。
 - **依赖**：无。`asks.ts` 和第 3 期重叠，但 C1 只改两个登记函数的返回值，不碰第 3 期在改的建提问、回答和缺省用户那几段，可以现在开工；合并冲突时以第 3 期的版本为准再加回这两处返回值。
 
 **D1 渠道相关的结构守卫**（约 300 行）
@@ -853,17 +857,17 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：C1。和 B1 都碰 `engine.ts`，E1 在第二波、B1 在第三波，不冲突。
 
 **F1 飞书实现渠道实例**（约 500 行）
-- **目标**：`channel/instance.ts`：每个机器人一个实例（`lark`、`lark:<bot>`），提供 `send`、`direct`、`edit`、`openTopic`、`upload`、`react`、`readState`、`reactionsBy`、`chat`、`progress`、`thread`，内部调现有的 `sendLark`、`larkOwnerOpenId`、`lark-read.ts`、`lark-feedback.ts`、`lark-progress.ts`、`session.ts`。`asks`、`notice`、`view` 由 F2 在第二波后段接上；F1 合进到 F2 合进之间，提问卡、展示块和通知仍由 `registerLarkAsks`、`larkNotificationOutlet` 直接接，和今天一样。`startLarkBot` 里 `registerChannel`。
+- **目标**：`channel/instance.ts`：每个机器人一个实例（`lark`、`lark:<bot>`），提供 `send`、`direct`、`edit`、`openTopic`、`upload`、`react`、`readState`、`reactionsBy`、`chat`、`progress`、`thread`，内部调现有的 `sendLark`、`larkOwnerOpenId`、`lark-read.ts`、`lark-feedback.ts`、`lark-progress.ts`、`session.ts`。`asks`、`view` 由 F2 在第二波后段接上；F1 合进到 F2 合进之间，提问卡、展示块和通知仍由 `registerLarkAsks`、`larkNotificationOutlet` 直接接，和今天一样。所有飞书实例（`lark` 和 `lark:<bot>`）在 F1 里都写 `notice: false`，否则注册表会按 `direct` 再发一份文本，和旧出口的卡重复。`startLarkBot` 里 `registerChannel`。
 - **只动**：新建 `adapters/channels/lark/channel/instance.ts`；`bot/lark-bot.ts`（登记一行和撤销）、`bot/lark-bots.ts`（多机器人的登记）。
 - **不动**：`lark-asks.ts`、`lark-send.ts`、`bot/notifications.ts`。
-- **验收**：`test/adapters/channels/lark/lark-bots.test.ts`、`lark-bot-content.test.ts`、`topic-root.test.ts`、`cards/lark-progress.test.ts`、`cards/lark-feedback.test.ts` 不改就过；新测试：假客户端下 `sendTo({channel:"lark",…})` 发出的请求和 `sendLark` 一样、`reach` 找到本人私聊。
+- **验收**：`test/adapters/channels/lark/lark-bots.test.ts`、`lark-bot-content.test.ts`、`topic-root.test.ts`、`cards/lark-progress.test.ts`、`cards/lark-feedback.test.ts` 不改就过；新测试：假客户端下 `sendTo({channel:"lark",…})` 发出的请求和 `sendLark` 一样、`reach` 找到本人私聊；配了本人的 `ownerOpenId`、再配一个也写了 `ownerOpenId` 的额外机器人，发一条 `urgent` 的普通通知，假客户端只收到旧出口的一张卡，没有多出的文本消息。
 - **依赖**：C1。
 
 **F2 飞书实例接上提问、展示和通知**（约 300 行，第二波后段）
-- **目标**：飞书主机器人的实例 `lark` 提供 `asks`、`view`、`notice`，删掉同功能的独立登记，让宿主走通用流程时飞书仍画今天的卡。`lark-asks.ts` 新加 `larkAskParts(app, ownerOpenId)`：设置模块内的 `registered`（`releaseDeferredAsks` 补发延后的卡要用它），返回 `{ asks, view }`，就是今天传给 `addAskSink`、`addViewSink` 的两段，`targetFor`、`deliveryPlan` 延后、`command-gate` 特判原样保留。`registerLarkAsks(app, ownerOpenId)` 保留，签名不变，改成只给测试用的包装：调 `larkAskParts`，再把两段登记到 `addAskSink`、`addViewSink`。今天有 9 个测试文件直接引入它、靠它登记 sink 和设置 `registered`，这样不用改。生产路径 `setupLarkBot` 只调 `larkAskParts`，交给实例；`notice` 包今天的 `larkNotificationOutlet(app).push`；`bot/lark-bot.ts` 的 `setupLarkBot`（约 146–161 行）删掉 `registerLarkAsks(…)` 和 `addNotificationSink(n => outlet.push(n))` 两处，`setPushChannel` 和每 5 分钟的 `outlet.sendDeferred()` 留着。`lark:<bot>` 实例不提供这三项（2.2 节）。登记顺序不变：仍在 `startLarkBot` 的同一位置，所以和别的渠道的先后和今天一样。
+- **目标**：飞书主机器人的实例 `lark` 提供 `asks`、`view`、`notice`，删掉同功能的独立登记，让宿主走通用流程时飞书仍画今天的卡。`lark-asks.ts` 新加 `larkAskParts(app, ownerOpenId)`：设置模块内的 `registered`（`releaseDeferredAsks` 补发延后的卡要用它），返回 `{ asks, view }`，就是今天传给 `addAskSink`、`addViewSink` 的两段，`targetFor`、`deliveryPlan` 延后、`command-gate` 特判原样保留。`registerLarkAsks(app, ownerOpenId)` 保留，签名不变，改成只给测试用的包装：调 `larkAskParts`，再把两段登记到 `addAskSink`、`addViewSink`。今天有 9 个测试文件直接引入它、靠它登记 sink 和设置 `registered`，这样不用改。生产路径 `setupLarkBot` 只调 `larkAskParts`，交给实例；主实例的 `notice` 从 F1 的 `false` 换成包今天的 `larkNotificationOutlet(app).push`，延后、替换、只给本人看的群提醒都还在出口里；`bot/lark-bot.ts` 的 `setupLarkBot`（约 146–161 行）删掉 `registerLarkAsks(…)` 和 `addNotificationSink(n => outlet.push(n))` 两处，`setPushChannel` 和每 5 分钟的 `outlet.sendDeferred()` 留着。`lark:<bot>` 实例不提供这三项，`notice` 仍是 `false`（2.2 节）。登记顺序不变：仍在 `startLarkBot` 的同一位置，所以和别的渠道的先后和今天一样。
 - **只动**：`adapters/channels/lark/channel/instance.ts`、`cards/lark-asks.ts`（只加 `larkAskParts`、把 `registerLarkAsks` 改成调它的包装）、`bot/lark-bot.ts`（只删两处登记、把三项交给实例）、新建 `test/adapters/channels/lark/lark-instance-asks.test.ts`。
 - **不动**：`bot/notifications.ts`（B12 再改）、`asks.ts`、`notify.ts`、`lark-send.ts`、业务层、所有引入 `registerLarkAsks` 的测试。
-- **验收**：`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`、`lark-cards.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts`、`test/kernel/asks/ui-blocks.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`、`notify-later.test.ts`、`test/context/items/item-notice.test.ts`、`test/loops/supervise/supervisor-notice.test.ts`、`test/adapters/channels/lark/lark-bots.test.ts` 不改就过；直接引入 `registerLarkAsks` 的 `test/adapters/channels/lark/cards/lark-credential-confirm.test.ts`、`test/kernel/agent/commands/command-gate-card.test.ts`、`test/loops/rules/rule-confirmation.test.ts`、`rule-run-as-lark.test.ts`、`test/loops/improve/behavior-changes.test.ts`、`test/loops/supervise/today.test.ts`、`test/loops/uidesign/uidesign-briefs.test.ts`（连同上面的 `lark-asks-delivery`、`lark-cards` 共 9 个）也不改就过。新测试用假客户端走真实的 `setupLarkBot`（写法照 `test/loops/chat/front-desk.test.ts`）：夜间延后的提问到点后由 `releaseDeferredAsks` 补发（证明生产路径也设置了 `registered`）；普通提问发出带按钮的卡；带 `fields` 的提问发出表单卡；修订后卡被改、回答或失效后卡被关；`show` 的展示块发成卡；一条通知发出卡，再发一条 `replaces` 它的通知时改原卡、不发新卡；调 F1 留下的撤销函数（M2 之后由模块停止时调）后，再建提问、再展示、再通知，假客户端收不到任何请求，三项处理者都已撤销。
+- **验收**：`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`、`lark-cards.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts`、`test/kernel/asks/ui-blocks.test.ts`、`test/kernel/asks/notify/notification-card.test.ts`、`notify-later.test.ts`、`test/context/items/item-notice.test.ts`、`test/loops/supervise/supervisor-notice.test.ts`、`test/adapters/channels/lark/lark-bots.test.ts` 不改就过；直接引入 `registerLarkAsks` 的 `test/adapters/channels/lark/cards/lark-credential-confirm.test.ts`、`test/kernel/agent/commands/command-gate-card.test.ts`、`test/loops/rules/rule-confirmation.test.ts`、`rule-run-as-lark.test.ts`、`test/loops/improve/behavior-changes.test.ts`、`test/loops/supervise/today.test.ts`、`test/loops/uidesign/uidesign-briefs.test.ts`（连同上面的 `lark-asks-delivery`、`lark-cards` 共 9 个）也不改就过。新测试用假客户端走真实的 `setupLarkBot`（写法照 `test/loops/chat/front-desk.test.ts`）：夜间延后的提问到点后由 `releaseDeferredAsks` 补发（证明生产路径也设置了 `registered`）；普通提问发出带按钮的卡；带 `fields` 的提问发出表单卡；修订后卡被改、回答或失效后卡被关；`show` 的展示块发成卡；一条通知发出卡，再发一条 `replaces` 它的通知时改原卡、不发新卡；配了额外机器人（带 `ownerOpenId`）时，一条通知仍只有主机器人的一张卡；夜间发的 `later` 通知照旧延后、到点由 `sendDeferred` 发出；调 F1 留下的撤销函数（M2 之后由模块停止时调）后，再建提问、再展示、再通知，假客户端收不到任何请求，三项处理者都已撤销。
 - **依赖**：F1、K1（两者都改 `instance.ts` 或 `lark-asks.ts`，F2 等它们合进再开）。
 
 #### 第三波（业务层，按引入方模块分批）
