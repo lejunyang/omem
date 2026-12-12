@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 281,
+  "sqliteVersion": 282,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1832,6 +1832,11 @@
     },
     {
       "table": "profile_proposals",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "proposals",
       "column": "rowid",
       "references": []
     },
