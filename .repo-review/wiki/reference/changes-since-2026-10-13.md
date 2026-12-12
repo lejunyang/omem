@@ -173,7 +173,7 @@ Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHom
 - **成员的标注和记忆谁来维护？** 定时任务按空间主人排队，手动整理目录用发起人的权限。标注送审后收回材料权限，原结论不能再写入。见 `test/kernel/maintenance-identities.test.ts`。
 - **另一台设备拉到多人提问后还能答吗？** 只带回提问历史和收件人索引。待处理的副本仍会取消，原设备答完后再拉能看到结果，撤权后不再列出。见 `test/kernel/peers/pull-complete.test.ts`。
 - **本机命令和另一台设备派来的试验归谁？** 本机直接操作数据目录的命令明确记录本人。试验只接受本人的认证，启动、取结果、取消都要核对归属。令牌客户端仍按登录者处理。
-- **管理员离线，谁能采纳成员的技能？** 空间管理者从通知或待办打开提议，按成员确认的团队版决定。全库交给有 Agent 管理权的人。采纳时复查权限、引用和个人副本的版本。见 `test/kernel/skill-share-review.test.ts`。
+- **管理员离线，谁能采纳成员的技能？** 空间管理者从通知或待办打开提议，按成员确认的团队版决定。全库交给有 Agent 管理权的人。采纳时复查权限、引用和个人副本的版本。空间管理权不能用来代答成员自己的交办审批。见 `test/kernel/skill-share-review.test.ts` 和 `test/kernel/identity/team-handoff.test.ts`。
 - **本机安装的技能由谁整理？** 手动发起、定时整理和续轮都核对本机账号。团队技能的管理员不能代管本机目录。见 `test/context/skills/organizer-user.test.ts`。
 - **谁能点选复盘题？** 有 Agent 管理权的人可以启动常规批次，点选问题和处理建议只给本人。收题、重答和采纳都检查归属，混合会话遇到成员的轮次就停。见 `test/kernel/study-identities.test.ts`。
 - **成员的 Wiki 谁来维护？** 个人空间的巡检、目录整理和夜间查证用成员的账号。写作和核对都受排队时的范围和当前授权限制，巡检也会过滤受限材料。核对结束前撤权就不发布。见 `test/kernel/wiki-identities.test.ts`。
