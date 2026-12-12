@@ -99,7 +99,9 @@ PostgreSQL 接入原估约六到九周，包含触发器 A、B 期。两期已�
 
 ### 第 3 步：PostgreSQL 正式基线（2026-12-06）
 
-`node scripts/sql-pg-schema.ts` 创建全新 SQLite 文件，跑完全部迁移和初始化，再读取最终元数据。产物在 `schema/postgres/`：依次安装 `compat.sql`、`baseline.sql`、`triggers.sql`。生成过程不解析历史迁移文本。测试在没有 PostgreSQL 时也逐字节核对包括 `columns.json`、`deferred.json` 在内的五份产物，迁移或兼容函数变化后必须重新生成。
+`node scripts/sql-pg-schema.ts` 创建全新 SQLite 文件，跑完全部迁移和初始化，再读取最终元数据。生成过程不解析历史迁移文本。新库依次安装 `schema/postgres/` 下的 `compat.sql`、`baseline.sql` 和 `triggers.sql`。
+
+迁移或兼容函数变化后重新运行这个脚本。它还会更新安装程序使用的 `drivers/postgres/baseline-check.json`。即使没有 PostgreSQL，测试也会核对表名和函数名，并逐字节比对 `schema/postgres/` 里的三份 SQL、`columns.json` 和 `deferred.json`。
 
 这份基线交付普通表、约束、索引和视图。第 5 步触发器由单独的 `triggers.sql` 安装；FTS5 留待第 4 步，检查库不建占位 FTS 表。`deferred.json` 列出全部最终定义、模块、职责和 rowid 候选引用位置，供下一步逐项迁移。rowid 引用按查询层级及表别名定位，无法展开或有歧义的原语句另列。
 

@@ -231,7 +231,13 @@ function deferredPurpose(name: string, table: string): { module: string; purpose
 export function writeBaseline(root: string): void {
   const files = generateBaseline(root), dir = join(root, "schema/postgres"); mkdirSync(dir, { recursive: true });
   for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content);
+  // The setup program ships a small list of required objects, independent of the schema files.
+  const tables = [...files["baseline.sql"].matchAll(/^create table "([^"]+)"/gm)].map(m => m[1]);
+  const functions = [...new Set([...files["compat.sql"].matchAll(/^create function omem_compat\.([a-z_]+)/gm)].map(m => m[1]))];
+  const driver = join(root, "drivers/postgres");
+  mkdirSync(driver, { recursive: true });
+  writeFileSync(join(driver, "baseline-check.json"), JSON.stringify({ tables, functions }, null, 2) + "\n");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  writeBaseline(resolve(dirname(fileURLToPath(import.meta.url)), "..")); console.log("已生成 schema/postgres/{baseline.sql,compat.sql,deferred.json}");
+  writeBaseline(resolve(dirname(fileURLToPath(import.meta.url)), "..")); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json");
 }
