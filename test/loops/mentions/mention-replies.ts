@@ -46,7 +46,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     // The reply is kept in the new group's conversation: someone carrying on there (a fresh session) sees it.
     await vi.waitFor(() => expect(one(app.db, "select 1 from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.role = 'assistant' and m.text like '%看完了%'")).toBeTruthy());
     const conv = one<{ id: string }>(app.db, "select m.conversation_id id from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.text like '%看完了%'")!.id;
-    expect(coldContext(app, getThread(app, conv), undefined, [], false)).toContain("看完了");
+    expect(coldContext(app, getThread(app, conv), undefined, [], false, "owner")).toContain("看完了");
     app.config.mentions.reply.lark.p2pVia = "signed";
     const id = handling(p2p);
     await replyToAsker(app, id, "下午给你结论");

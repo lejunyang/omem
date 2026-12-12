@@ -14,7 +14,8 @@ import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
 import type { App } from "../../core/app.ts";
 import { allProfiles, saveConfig, type Config } from "../../core/config.ts";
 import { HttpError, truncate, webLink } from "../../core/util.ts";
-import { accessibleSpaces, nameForOthers, OWNER, userName } from "../../core/users.ts";
+import { accessibleSpaces, nameForOthers, OWNER, turnSpaceFor, userName } from "../../core/users.ts";
+import { can, runAudience } from "../../kernel/identity/permissions.ts";
 import type { Inbound } from "../../kernel/agent/session/inbox.ts";
 import { createRun, listRuns } from "../../kernel/agent/run/runs.ts";
 import { releaseThreadSession } from "../../kernel/agent/session/sessions.ts";
@@ -39,7 +40,7 @@ const commands: Record<string, Command> = {
   help: {
     usage: "/help [all]",
     help: "列出命令",
-    run: ({ app, args }) => args.toLowerCase() !== "all" ? [
+    run: ({ app, args, inb }) => args.toLowerCase() !== "all" || inb.asker || inb.speaker ? [
       line("topic"), "/<后端> [模型] [强度] [任务] — 换 AI，带任务时立刻开做，之后的对话也接着用（/ai off 恢复）；也可用组名",
       "/跟进 [AI] 任务 — 让指定的 AI 持续跟进", line("stop"), line("new"), "后端名、启动命令名、你加的别名都能当命令。完整清单见 /help all，或网页 设置 → 系统 → 命令。",
     ].join("\n") : [
@@ -224,9 +225,10 @@ const commands: Record<string, Command> = {
       const spec = findAgentSpec(app, name);
       if (!spec) return refuse(`没有档案 ${name}。可用：${listAgentSpecs(app).map((a) => a.name).join(", ") || "（还没有，可以让助理帮你建）"}`);
       if (spec.status !== "active") return refuse(`档案 ${name} 还是草稿，先 /approve agent ${name}。`);
+      if (spec.space && !can(app, inb.userId, "space.read", spec.space)) return refuse("你不能访问这个档案使用的空间。");
       const task = rest.join(" ");
       if (task) {
-        const r = createRun(app, { kind: "agent", spaceId: spec.space ?? thread.spaceId, userId: inb.userId, title: `${spec.name}：${truncate(task, 50)}`, input: { spec: spec.name, task, threadId: thread.id } });
+        const r = createRun(app, { kind: "agent", spaceId: spec.space ?? turnSpaceFor(app, inb.userId, thread.spaceId), userId: inb.userId, title: `${spec.name}：${truncate(task, 50)}`, input: { spec: spec.name, task, threadId: thread.id } });
         return `已交给 ${spec.name}（${r.id}），完成后结果会发回这里。`;
       }
       updateThread(app, thread.id, { settings: { spec: spec.name } });
@@ -237,23 +239,24 @@ const commands: Record<string, Command> = {
   agents: {
     usage: "/agents",
     help: "Agent 档案列表（含草稿）",
-    run: ({ app }) => {
-      const list = listAgentSpecs(app, { includeDrafts: true });
+    run: ({ app, inb }) => {
+      const list = listAgentSpecs(app, { includeDrafts: can(app, inb.userId, "agents.manage") });
       return list.length ? list.map((a) => `- ${a.name}${a.status === "draft" ? "（草稿）" : ""}：${a.description}`).join("\n") : "还没有 Agent 档案。可以对助理说“建一个负责 xx 的 Agent”。";
     },
   },
   skills: {
     usage: "/skills",
     help: "技能列表（含停用的）",
-    run: ({ app }) => {
-      const list = listSkills(app, { includeDrafts: true });
+    run: ({ app, inb }) => {
+      const list = listSkills(app, { includeDrafts: can(app, inb.userId, "agents.manage") });
       return list.length ? list.map((s) => `- ${s.name}${s.status === "draft" ? "（停用）" : ""}：${s.description}`).join("\n") : "还没有技能。可以对助理说“把刚才的做法记成技能”。";
     },
   },
   approve: {
     usage: "/approve <agent|skill> <名称>",
     help: "启用助理起草的档案，或停用了的技能",
-    run: ({ app, args }) => {
+    run: ({ app, args, inb }) => {
+      if (!can(app, inb.userId, "agents.manage")) return "没有管理权限，不能启用档案或技能。";
       const [kind, name] = args.trim().split(/\s+/);
       if (kind === "skill" && name && findSkill(app, name)) return (setSkillStatus(app, name, "active", "user"), `技能 ${name} 已启用。`);
       if (kind === "agent" && name && findAgentSpec(app, name)) return (saveAgentSpec(app, { name, status: "active" }, "user"), `Agent 档案 ${name} 已启用。`);
@@ -436,8 +439,8 @@ const commands: Record<string, Command> = {
   runs: {
     usage: "/runs",
     help: "最近的后台任务",
-    run: ({ app }) =>
-      listRuns(app, { limit: 10 })
+    run: ({ app, inb }) =>
+      listRuns(app, { limit: 10, visibleTo: runAudience(app, inb.userId), reviewAudience: runAudience(app, inb.userId, "code.review.view") })
         .map((r) => `- ${r.id} [${r.kind}/${r.status}] ${truncate(r.title, 40)}`)
         .join("\n") || "没有任务。",
   },
@@ -482,8 +485,8 @@ type ChainStep =
   | { kind: "command"; name: string; args: string; text: string }
   | { kind: "ai"; spec: AiSpec; save: boolean; text: string };
 
-/** Commands people other than the user (guests, someone else's addition) may not use. */
-const othersMayNot = ["ai", "agent", "model", "topic"];
+/** Help, stopping one's own turn, and commands that give guests a specific refusal. */
+const guestCommands = new Set(["help", "stop", "复盘", "跟进", "调研", PAIR_COMMAND_ALIASES.name]);
 
 /**
  * The commands written together at the start of a message (`/opus5.5 /topic 问题`), with the words
@@ -608,16 +611,14 @@ export async function runCommand(app: App, thread: Thread, text: string, inb: In
   if (!inb.userId?.trim()) throw new HttpError(400, "执行会话命令需要明确发送人");
   const p = parseCommand(text);
   const cmd = p && Object.hasOwn(commands, p.name) ? commands[p.name] : undefined;
-  const others = !!(inb.asker || inb.speaker || inb.fromAsk || inb.meta);
+  // Quoted material and answers to host questions must not act as the receiving account.
+  if (inb.fromAsk || inb.meta) return null;
+  const guest = !!(inb.asker || inb.speaker);
+  if (guest && (!cmd || !p || !guestCommands.has(p.name))) return null;
   try {
-    const chain = parseCommandChain(app, text, inb.userId);
-    if (chain && chain.steps.length > 1) {
-      // Someone else's words: any command they may not use makes the whole message plain text.
-      if (others && chain.steps.some(s => s.kind === "ai" || othersMayNot.includes(s.name))) return null;
-      return await runChain(app, thread, chain.steps, chain.task, inb);
-    }
-    if (others) {
-      if (!cmd || othersMayNot.includes(p!.name)) return null;
+    if (!guest) {
+      const chain = parseCommandChain(app, text, inb.userId);
+      if (chain && chain.steps.length > 1) return await runChain(app, thread, chain.steps, chain.task, inb);
     }
     if (cmd && p) {
       const r = await cmd.run({ app, thread, args: p.args, inb });

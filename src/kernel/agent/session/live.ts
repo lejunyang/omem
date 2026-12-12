@@ -6,7 +6,7 @@ import { userName } from "../../../core/users.ts";
 import type { AcpHandle } from "../acp/acp.ts";
 import type { PreparedRun } from "../run/runner.ts";
 import { createRun, runsInLane } from "../run/runs.ts";
-import { findThread, type guestSender, threadMessages, type Thread } from "./threads.ts";
+import { backgroundThreads, findThread, type guestSender, threadMessages, type Thread } from "./threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
 import { injectSayNudge, sayAllowed } from "../../../loops/chat/say.ts";
 import { personSessions, type PersonSession } from "./person-sessions.ts";
@@ -110,11 +110,17 @@ export function sessionForTurn(app: App, t: Thread, guestSenderId: ReturnType<ty
   // is told apart by their Feishu id; several unidentified askers get no session to come back to.
   const person = guestTurn ? (guestSenderId ? `guest:${guestSenderId}` : null) : userId;
   const stored = person ? personSessions(app, t).find((e) => e.person === person) : undefined;
-  // A session made while the person's turns ran in another space (access changed) is not continued.
-  const mine = stored && (!stored.state.space || stored.state.space === space) ? stored : undefined;
+  // A running backend remembers the previous prompt. Rotate it if access to linked history changed.
+  let historyScope: string | undefined;
+  if (t.parentId || t.settings.links?.length) {
+    const { parent, links } = backgroundThreads(app, t, guestTurn ? null : userId);
+    historyScope = JSON.stringify([parent?.id, ...links.map(link => link.id)]);
+  }
+  const mine = stored && (!stored.state.space || stored.state.space === space)
+    && stored.state.historyScope === historyScope ? stored : undefined;
   const maxTurns = app.config.sessions.maxTurns;
   const who = guestTurn ? "提问的同事" : userId === "owner" ? "本人" : userName(app, userId);
-  return { guestTurn, person, stored, mine, maxTurns, who };
+  return { guestTurn, person, stored, mine, historyScope, maxTurns, who };
 }
 
 export function sessionKeys(mine: PersonSession | undefined, label: string, userId: string, specified: boolean, approvedStep: boolean) {

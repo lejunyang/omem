@@ -1,7 +1,7 @@
 import { emitTelemetry } from "../../modules/plugins/telemetry/telemetry.ts";
 import { telemetryMessageScope } from "../../modules/plugins/telemetry/telemetry-context.ts";
 import { captureSpace } from "../../identity/capture-space.ts";
-import { personalSpaceId } from "../../../core/users.ts";
+import { canReadConversation, personalSpaceId } from "../../../core/users.ts";
 import { plainAgentMarkup } from "../../base/agent-markup.ts";
 import { noteReply } from "../../../loops/chat/reply-outcomes.ts";
 import type { App } from "../../../core/app.ts";
@@ -138,6 +138,22 @@ export function getThread(app: App, id: string): Thread {
 export function findThread(app: App, id: string): Thread | null {
   const r = one<Row>(app.db, "select * from conversations where id = ? or id = ?", id, `c${id}`);
   return r ? toThread(r) : null;
+}
+
+/** Reading an earlier thread is a separate permission from taking part in this one. */
+export function canReadThread(app: App, userId: string | null, t: Thread | null): t is Thread {
+  return !!userId && !!t && canReadConversation(app, userId, { user_id: t.userId, space_id: t.spaceId });
+}
+
+export function backgroundThreads(app: App, t: Thread, userId: string | null) {
+  const read = (id: string) => {
+    const target = userId ? findThread(app, id) : null;
+    return canReadThread(app, userId, target) && !target.settings.conversationReview ? target : null;
+  };
+  const parent = t.parentId ? read(t.parentId) : null;
+  const links = (t.settings.links ?? []).filter(id => id !== t.settings.separatedFrom)
+    .map(read).filter((target): target is Thread => !!target);
+  return { parent, links };
 }
 
 export type ChatSettings = {

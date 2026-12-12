@@ -5,7 +5,7 @@ import { truncate } from "../../../core/util.ts";
 import { userName } from "../../../core/users.ts";
 import type { Actor } from "../run/runner.ts";
 import { findAgentSpec } from "../prompt/specs.ts";
-import { describeThread, findThread, handedReportAgent, threadMessages, type Thread, type ThreadMessage } from "./threads.ts";
+import { backgroundThreads, describeThread, handedReportAgent, threadMessages, type Thread, type ThreadMessage } from "./threads.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, progressMessages, refreshWork } from "../../../context/work/agent-work.ts";
 import { personOfMessage, type PersonSession } from "./person-sessions.ts";
 import { attachmentText } from "../run/attachments.ts";
@@ -59,22 +59,18 @@ export function renderMessages(msgs: ThreadMessage[], app?: App) {
 }
 
 /** Background for a session that does not remember this thread yet. */
-export function coldContext(app: App, t: Thread, first: ThreadMessage | undefined, owner: string[], withTools: boolean) {
+export function coldContext(app: App, t: Thread, first: ThreadMessage | undefined, owner: string[], withTools: boolean, userId: string | null) {
   const parts: string[] = [];
   parts.push(`这是会话 ${t.id}（${t.channel}${t.key ? ` ${t.key}` : ""}）。${withTools ? "之前的完整记录可用 read_conversation 读取；其他会话用 list_conversations 查找。" : ""}`);
   parts.push(...owner);
   if (t.summary) parts.push(`## 本会话到目前为止的摘要\n\n${t.summary}`);
-  if (t.parentId) {
-    const p = findThread(app, t.parentId);
-    if (p) parts.push(`## 上一段会话（${p.id}）\n\n${p.summary || renderMessages(threadMessages(app, p.id, { limit: 6 }), app)}`);
+  const { parent: p, links } = backgroundThreads(app, t, userId);
+  if (p) parts.push(`## 上一段会话（${p.id}）\n\n${p.summary || renderMessages(threadMessages(app, p.id, { limit: 6 }), app)}`);
+  for (const l of links) {
+    parts.push(`## 关联会话 ${describeThread(l, app.config.timezone).split("\n")[0]}\n\n${l.summary || renderMessages(threadMessages(app, l.id, { limit: 6 }), app)}`);
   }
-  for (const id of t.settings.links ?? []) {
-    const l = findThread(app, id);
-    if (id === t.settings.separatedFrom) continue;
-    if (l) parts.push(`## 关联会话 ${describeThread(l, app.config.timezone).split("\n")[0]}\n\n${l.summary || renderMessages(threadMessages(app, l.id, { limit: 6 }), app)}`);
-  }
-  if (t.channel === "listen" && first && (t.summary || t.parentId || t.settings.links?.length)) {
-    recordWatchMaterial(app, first.id, t.parentId || t.settings.links?.length ? null : summaryOrigins(t));
+  if (t.channel === "listen" && first && (t.summary || p || links.length)) {
+    recordWatchMaterial(app, first.id, p || links.length ? null : summaryOrigins(t));
   }
   const recent = threadMessages(app, t.id, { before: first?.createdAt ?? new Date().toISOString(), limit: 12 }).filter((m) => !m.meta.command);
   if (recent.length) parts.push(`## 最近的对话\n\n${recent.map((m) => ({ ...m, text: truncate(m.text, 1500) }))
