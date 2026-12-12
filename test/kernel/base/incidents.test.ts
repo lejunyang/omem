@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run, tx } from "../../../src/core/db.ts";
 import { cleanupIncidents, INCIDENT_LIMIT, incidentQuery, installIncidentHandlers, listIncidents, recordIncident } from "../../../src/kernel/base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../../src/kernel/base/diagnostics/incident-text.ts";
@@ -18,9 +20,25 @@ it("merges cleaned fingerprints within ten minutes and separates areas, codes an
   recordIncident(app, { ...failure, code: "other" });
   vi.advanceTimersByTime(11 * 60_000);
   expect(recordIncident(app, failure)?.id).not.toBe(first.id);
-  expect(listIncidents(app, incidentQuery.parse({ area: "tool", limit: 2 }))).toHaveLength(2);
-  expect(listIncidents(app, incidentQuery.parse({ since: new Date().toISOString() }))).toHaveLength(1);
+  expect(listIncidents(app, incidentQuery.parse({ area: "tool", limit: 2 }), "owner")).toHaveLength(2);
+  expect(listIncidents(app, incidentQuery.parse({ since: new Date().toISOString() }), "owner")).toHaveLength(1);
 });
+it("同类故障按原运行分别统计，筛选权限后再取最近一条", () => {
+  const userId = createUser(app, { id: "reader", name: "小林" }).id;
+  const spaceId = personalSpaceId(userId);
+  const own = createRun(app, { userId: "owner", kind: "ask", title: "自用任务", spaceId: "personal", input: { spaces: ["personal"] } });
+  const other = createRun(app, { userId, kind: "ask", title: "个人任务", spaceId });
+  const visible = recordIncident(app, { ...failure, message: "自用报错", fingerprint: "same", runId: own.id })!;
+  recordIncident(app, { ...failure, message: "成员报错", fingerprint: "same", runId: other.id });
+  recordIncident(app, { ...failure, message: "空间报错", spaceId });
+  run(app.db, "update incidents set last_at=? where id=?", new Date(Date.now() - 10_000).toISOString(), visible.id);
+  app.config.members.ownerSeesPersonal = false;
+  expect(listIncidents(app, { area: "tool", limit: 1 }, "owner")).toMatchObject([{ message: "自用报错", count: 1 }]);
+  expect(listIncidents(app, { area: "tool", limit: 10 }, "reader").map(r => r.message).sort()).toEqual(["成员报错", "空间报错"].sort());
+  app.config.members.ownerSeesPersonal = true;
+  expect(listIncidents(app, { area: "tool", limit: 10 }, "owner")).toHaveLength(3);
+});
+
 it("keeps at most twenty thousand rows and expires rows after thirty days", () => {
   const past = new Date(Date.now() - 31 * 86400_000).toISOString();
   tx(app.db, () => {

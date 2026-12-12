@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { recordIncident } from "../base/diagnostics/incidents.ts";
+import { incidentVisibility, recordIncident } from "../base/diagnostics/incidents.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
 
 /**
  * Runs that failed before their agent started, for a reason in omem's own setup: a role that must hold a
@@ -40,10 +41,11 @@ export type SetupFaultGroup = { fault: SetupFault; role: string; kind: string; m
 
 /** The last day's faults, the same ones together, the latest first. */
 export function recentSetupFaults(app: App, now = Date.now()): SetupFaultGroup[] {
+  const scope = incidentVisibility(app, hostAccount(app).userId);
   const rows = all<{ code: string; fingerprint: string; message: string; detail: string | null; n: number; last: string; run_id: string | null }>(app.db,
     `select code, fingerprint, max(message) message, max(detail) detail, sum(count) n, max(last_at) last, max(run_id) run_id
-     from incidents where area = 'run' and code in ('setup-missing-tools', 'setup-no-backend') and last_at >= ?
-     group by code, fingerprint order by max(last_at) desc`, new Date(now - DAY).toISOString());
+     from incidents where area = 'run' and code in ('setup-missing-tools', 'setup-no-backend') and last_at >= ? and ${scope.sql}
+     group by code, fingerprint order by max(last_at) desc`, new Date(now - DAY).toISOString(), ...scope.params);
   return rows.map((r) => {
     const detail = JSON.parse(r.detail ?? "{}") as { role?: string; kind?: string };
     return {

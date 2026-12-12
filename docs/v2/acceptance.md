@@ -1280,9 +1280,9 @@ npx vitest run test/context/items/item-providers.test.ts test/kernel/identity/co
 | OTLP 转换 | 只有 started 时无 span；finished 独立转换，运行父子及工具子 span 的稳定 id 为 32/16 位十六进制；失败状态 ERROR，日志 severity 与内容 body 正确；未知类型成 log。上下文占用为 gauge，采样计数和合计为 delta sum，最大值和内存为 gauge；输出通过独立的最小 OTLP JSON 形状校验。 | `test/kernel/modules/telemetry/plugin-otlp.test.ts` |
 | SDK 发布内容 | 构建 SDK 后在 packages/plugin-sdk 执行 npm pack --dry-run，包中含转换函数的 JS、声明与源文件；主入口与 /server 都能导入。 | SDK build、npm pack --dry-run |
 | 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/kernel/modules/telemetry/plugin-telemetry.test.ts`、`test/kernel/modules/plugin-sandbox.test.ts` |
-| 错误留存与退出 | 10 分钟合并、跨域和窗口分开、20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/kernel/base/incidents.test.ts` |
+| 错误留存与退出 | 同一运行、空间和用户的同类错误在 10 分钟内合并，跨域和窗口分开。20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/kernel/base/incidents.test.ts` |
 | 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/kernel/modules/telemetry/plugin-telemetry-producers.test.ts`、`test/kernel/modules/telemetry/plugin-telemetry-channel.test.ts`、`test/kernel/peers/peer-backup.test.ts`、`test/kernel/peers/federation.test.ts` |
-| 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view，授权修改仅本人。 | `test/kernel/peers/pull-complete.test.ts`、`test/kernel/peers/pull.test.ts`、`test/kernel/identity/permissions.test.ts` |
+| 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view。关闭个人空间查看权限后，分页、计数和服务告警不再包含受限任务。授权修改仅本人。 | `test/kernel/peers/pull-complete.test.ts`、`test/kernel/peers/pull.test.ts`、`test/kernel/identity/permissions.test.ts` |
 
 完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js` 和内置导出使用的 `otlp.js`。
 

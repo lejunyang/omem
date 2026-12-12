@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { testApp } from "../../helpers.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { listIncidents } from "../../../src/kernel/base/diagnostics/incidents.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { runRole } from "../../../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
@@ -29,6 +31,19 @@ it("a run that lacks a tool it must hold is told to the owner the first time, wi
   expect(notes()).toHaveLength(1);
   expect(notes()[0]).toMatchObject({ title: "任务还没开始就失败（omem 的配置问题）", user_id: "owner" });
   expect(healthReport(app).alerts).toContainEqual(expect.objectContaining({ kind: "run-setup" }));
+});
+
+it("收回个人空间查看权限后，旧的服务告警和故障汇总也不再带出任务标题", () => {
+  const userId = createUser(app, { id: "reader", name: "小林" }).id;
+  const r = createRun(app, { userId, kind: "distill", spaceId: personalSpaceId(userId), title: "成员整理任务" });
+  runSetupFault(app, "missing-tools", "成员任务缺工具", { role: "wiki-writer", runId: r.id, kind: r.kind });
+  applyVerdicts(app, [judgeRunSetup(app)], 30, { repeatDaily: true });
+  expect(JSON.stringify(healthReport(app).alerts)).toContain(r.title);
+  app.config.members.ownerSeesPersonal = false;
+  expect(recentSetupFaults(app)).toEqual([]);
+  expect(judgeRunSetup(app).bad).toBe(false);
+  expect(JSON.stringify(healthReport(app).alerts)).not.toContain(r.title);
+  expect(JSON.stringify(listIncidents(app, { limit: 10 }, "owner"))).not.toContain(r.title);
 });
 
 it("the same fault of the same role and kind is one group; a day without it and the verdict is fine", () => {
