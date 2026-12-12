@@ -309,6 +309,7 @@
 
 `src/kernel` 和 `src/core` 的用户参数不再缺省为本人。结构测试同时检查参数、解构别名和参数里的对象字段。旧运行可以用 `runUser` 查发起人，安装和本机账号探测用 `hostAccount`。
 
+- **聊天和命令**沿用入口传入的账号。`receive` 和 `runCommand` 缺少发送人时拒绝请求。共享会话里，成员切换 AI 或发起 `/as` 时保留自己的身份。
 - **选型和交办**用运行账号查授权。事项流程用事项归属人，改已有运行的 AI 时分别检查操作者的权限和目标运行的模型。
 - **成员的模型列表**只读自己的云端检测结果。本机后端仍可共用安装信息。命令、短任务和搭档都要验证仅成员有授权、撤销后只剩本人有授权这两种情况。
 - **验收**见 `test/structure/identity-inventory.test.ts`、`test/adapters/backends/doubao/doubao-auth.test.ts` 和 `test/loops/chat/pair/pair-double.test.ts`。

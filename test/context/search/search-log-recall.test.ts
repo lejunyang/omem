@@ -128,7 +128,7 @@ describe("recall search accounting", () => {
       const m = memory(app, "报销制度要留凭据");
       run(app.db, "update memories set created_at = '2026-10-01T00:00:00.000Z' where id = ?", m.id);
       app.config.agents.profiles[0].env!.FAKE_SEARCH_ANSWER = `按 [记忆](mem:${m.id}) 留凭据。`;
-      const r = await receive(app, { channel: "web", chatId: "recall", text: "查报销制度", mergeMs: 0 });
+      const r = await receive(app, { userId: "owner", channel: "web", chatId: "recall", text: "查报销制度", mergeMs: 0 });
       expect((await waitForRun(app, r.runId!)).error).toBeNull();
       await vi.waitFor(() => expect(JSON.parse(rows(app)[0].cited)).toEqual([`mem:${m.id}`]));
       expect(rows(app)).toHaveLength(1);

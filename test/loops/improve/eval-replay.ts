@@ -68,7 +68,7 @@ export function registerEvalReplay() {
     it("records the original answer's calls and collects it from the run", async () => {
       sourceId = oldSource(app, "plan.md", "同步约定", "每周四下午三点和小王同步项目 A 进度。");
       writeFileSync(planFile, plan([["oncall", "--team", "a"]], sourceId));
-      const { runId } = await ask(app, { text: "和小王什么时候同步" });
+      const { runId } = await ask(app, { userId: "owner", text: "和小王什么时候同步" });
       askRun = runId!;
       const original = await waitForRun(app, askRun);
       expect(original.status).toBe("done");

@@ -15,9 +15,9 @@ it("resumes channel turns without a live adapter waiter and retries their saved 
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
     sessions: { mergeMs: 0 },
   });
-  const pending = await receive(previous, { channel: "recovery-test", chatId: "room", text: "请核对项目 A", mergeMs: 0 });
+  const pending = await receive(previous, { userId: "owner", channel: "recovery-test", chatId: "room", text: "请核对项目 A", mergeMs: 0 });
   run(previous.db, "update runs set status = 'running' where id = ?", pending.runId);
-  const web = await receive(previous, { channel: "web", chatId: "web-room", text: "网页提问", mergeMs: 0 });
+  const web = await receive(previous, { userId: "owner", channel: "web", chatId: "web-room", text: "网页提问", mergeMs: 0 });
   const home = previous.home;
   previous.db.close();
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });

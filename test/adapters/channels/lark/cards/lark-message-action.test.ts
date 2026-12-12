@@ -261,7 +261,7 @@ it("a turn handed over with postAnswer posts its own answer into the thread", as
   const posted: { text: string; meta: Record<string, unknown> }[] = [];
   const off = registerThreadSender("action-test", async (_t, text, meta) => { posted.push({ text, meta }); });
   try {
-    const r = await receive(app, { channel: "action-test", chatId: "room", text: "整理一下", externalMessageId: "om_open", postAnswer: true, mergeMs: 0, meta: { messageAction: { count: 1 } } });
+    const r = await receive(app, { userId: "owner", channel: "action-test", chatId: "room", text: "整理一下", externalMessageId: "om_open", postAnswer: true, mergeMs: 0, meta: { messageAction: { count: 1 } } });
     expect((await waitForRun(app, r.runId!)).status).toBe("done");
     expect(posted).toHaveLength(1);
     expect(JSON.parse(posted[0].text).msgs).toEqual(["整理一下"]);

@@ -222,7 +222,7 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
     if (!ts.isPropertyAccessExpression(value) || value.name.text !== "userId") return false;
     const base = unwrap(value.expression);
     const name = ts.isPropertyAccessExpression(base) ? base.name : base;
-    if (ts.isIdentifier(name) && name.text === "ctx") return true;
+    if (ts.isIdentifier(name) && (name.text === "ctx" || name.text === "inb")) return true;
     return !!checker?.getSymbolAtLocation(value.name)?.declarations?.some(d =>
       ts.isPropertySignature(d) && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "ToolContext");
   }

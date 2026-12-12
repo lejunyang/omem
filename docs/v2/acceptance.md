@@ -3096,6 +3096,7 @@ TraeX 与其他 ACP 的清理补验：
 ## 角色与权限（2026-11-05，docs/v2/kernel/multi-user.md 第 2 期）
 
 用 `pnpm exec vitest run test/kernel/run-identities.test.ts test/kernel/wake-identities.test.ts test/kernel/retry-identities.test.ts` 核对运行归属、成员能看到的范围、整理续轮和共享会话中的唤醒。
+用 `pnpm exec vitest run test/kernel/agent/commands/command-chain.test.ts` 验证聊天命令缺发送人时会拒绝，成员保存模型选择时只改自己的账号。
 用 `pnpm exec vitest run test/kernel/run-subjects.test.ts test/kernel/delegated-identities.test.ts test/loops/rules/rule-run-as-member.test.ts test/kernel/identity/space-payer.test.ts` 核对授权、委派和模型账号。
 用 `pnpm exec vitest run test/kernel/code-identities.test.ts test/kernel/decisions.test.ts` 核对决定权和编码会话。
 

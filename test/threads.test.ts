@@ -43,7 +43,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   it("posts a card answer's next turn back to its channel, including suggestions and merged chat messages", async () => {
     const sent: string[] = [];
     registerThreadSender("card-test", async (_t, text, meta) => { if (!meta.ask) sent.push(text); });
-    const original = await receive(app, { channel: "card-test", chatId: "room", text: "给我一个确认项", mergeMs: 0 });
+    const original = await receive(app, { userId: "owner", channel: "card-test", chatId: "room", text: "给我一个确认项", mergeMs: 0 });
     await answer(original.runId);
     expect(sent).toEqual([]); // The ordinary channel adapter owns the initial reply.
     const card = createAsk(app, { runId: original.runId!, conversationId: original.thread.id, userId: "owner", question: "批量列出？", options: [{ label: "是" }] });
@@ -55,7 +55,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(threadMessages(app, original.thread.id).filter((m) => m.role === "assistant" && !m.meta.ask)).toHaveLength(2);
 
     // A card callback joins a queued chat turn: the adapter must not send its answer a second time.
-    const chatReply = answerFromChannel(app, { channel: "card-test", chatId: "room", text: "另外补充说明", mergeMs: 1000 });
+    const chatReply = answerFromChannel(app, { userId: "owner", channel: "card-test", chatId: "room", text: "另外补充说明", mergeMs: 1000 });
     await new Promise((r) => setTimeout(r, 100));
     const suggestion = createAsk(app, { runId: original.runId!, conversationId: original.thread.id, userId: "owner", kind: "suggestion", question: "", options: [{ label: "继续", message: "按原要求继续" }] });
     await answerAsk(app, suggestion.id, { choice: 0, by: "owner" });
@@ -65,40 +65,40 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   }, 60000);
 
   it("keeps the agent session across turns, resumes it after release, cold-starts with the summary", async () => {
-    const a = await receive(app, { channel: "lark", chatId: "oc_dm", text: "第一句" });
+    const a = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第一句" });
     const first = await answer(a.runId);
     expect(first).toMatchObject({ turn: 1, cold: true, msgs: ["第一句"], resumed: false });
-    const b = await receive(app, { channel: "lark", chatId: "oc_dm", text: "第二句" });
+    const b = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第二句" });
     expect(b.thread.id).toBe(a.thread.id);
     const second = await answer(b.runId);
     expect(second).toMatchObject({ session: first.session, turn: 2, cold: false, msgs: ["第二句"] });
 
     // Process released (idle / restart): the agent's own session is resumed.
     releaseThreadSession(a.thread.id);
-    const third = await answer((await receive(app, { channel: "lark", chatId: "oc_dm", text: "第三句" })).runId);
+    const third = await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第三句" })).runId);
     expect(third).toMatchObject({ session: first.session, resumed: true, cold: false });
 
     // Session gone (other agent / too many turns): a fresh session gets the summary and recent messages.
     releaseThreadSession(a.thread.id);
     updateThread(app, a.thread.id, { agentSession: null, summary: "在讨论第一、二、三句", summaryAt: new Date().toISOString() });
-    const fourth = await answer((await receive(app, { channel: "lark", chatId: "oc_dm", text: "第四句" })).runId);
+    const fourth = await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第四句" })).runId);
     expect(fourth).toMatchObject({ cold: true, resumed: false, summary: "在讨论第一、二、三句" });
     expect(fourth.session).not.toBe(first.session);
   }, 60000);
 
   it("merges a burst of messages into one turn and runs one turn per thread at a time", async () => {
-    const x = await receive(app, { channel: "lark", chatId: "oc_burst", text: "第一条" });
-    const y = await receive(app, { channel: "lark", chatId: "oc_burst", text: "第二条" });
+    const x = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_burst", text: "第一条" });
+    const y = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_burst", text: "第二条" });
     expect(y.merged).toBe(true);
     expect(y.runId).toBe(x.runId);
     const merged = await answer(x.runId);
     expect(merged.msgs).toEqual(["第一条", "第二条"]);
 
     // While a turn runs, the next message waits in the lane; another thread runs in parallel.
-    const p1 = await receive(app, { channel: "web", conversationId: "c_lane", text: "A1" });
+    const p1 = await receive(app, { userId: "owner", channel: "web", conversationId: "c_lane", text: "A1" });
     await new Promise((r) => setTimeout(r, 100));
-    const p2 = await receive(app, { channel: "web", conversationId: "c_lane", text: "A2" });
-    const q1 = await receive(app, { channel: "web", conversationId: "c_other", text: "B1" });
+    const p2 = await receive(app, { userId: "owner", channel: "web", conversationId: "c_lane", text: "A2" });
+    const q1 = await receive(app, { userId: "owner", channel: "web", conversationId: "c_other", text: "B1" });
     expect(p2.runId).not.toBe(p1.runId);
     const [r1, r2, s1] = await Promise.all([answer(p1.runId), answer(p2.runId), answer(q1.runId)]);
     expect(r2.turn).toBe(r1.turn + 1);
@@ -113,7 +113,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const group = { channel, chatId: "oc_group_reply", isGroup: true, context: "群里正在讨论退款规则。", mergeMs: 0 };
     for (const asker of [undefined, "小王"]) {
       const text = asker ? "请更新我的文档。" : "退款规则是什么？";
-      const turn = await receive(app, { ...group, asker, text, externalMessageId: asker ? "om_colleague" : "om_owner" });
+      const turn = await receive(app, { userId: "owner", ...group, asker, text, externalMessageId: asker ? "om_colleague" : "om_owner" });
       await answer(turn.runId);
       const prompt = readFileSync(prompts, "utf8").trimEnd().split("\n")
         .map((line): string => JSON.parse(line))
@@ -127,23 +127,23 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   }, 60000);
 
   it("separates topics, honours /mode, renews idle chats and passes group context", async () => {
-    const t1 = await receive(app, { channel: "lark", chatId: "oc_g", topicId: "omt_1", isGroup: true, text: "话题一", context: "[10:00 · 话题 omt_1] 小王: 接口改了" });
-    const t2 = await receive(app, { channel: "lark", chatId: "oc_g", topicId: "omt_2", isGroup: true, text: "话题二" });
+    const t1 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_1", isGroup: true, text: "话题一", context: "[10:00 · 话题 omt_1] 小王: 接口改了" });
+    const t2 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_2", isGroup: true, text: "话题二" });
     expect(t1.thread.id).not.toBe(t2.thread.id);
     expect((await answer(t1.runId)).context).toBe(true);
     await answer(t2.runId);
 
-    const set = await receive(app, { channel: "lark", chatId: "oc_g", topicId: "omt_1", isGroup: true, text: "/mode chat" });
+    const set = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_1", isGroup: true, text: "/mode chat" });
     expect(set.reply).toMatch(/共用一个会话/);
-    const t3 = await receive(app, { channel: "lark", chatId: "oc_g", topicId: "omt_3", isGroup: true, text: "合并后" });
-    const t4 = await receive(app, { channel: "lark", chatId: "oc_g", text: "群里直接说" });
+    const t3 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_3", isGroup: true, text: "合并后" });
+    const t4 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", text: "群里直接说" });
     expect(t3.thread.id).toBe(t4.thread.id);
     expect(t3.thread.key).toBe("oc_g");
     await answer(t3.runId);
 
     // Idle past the limit: a new thread that points back to the old one.
     run(app.db, "update conversations set updated_at = ? where id = ?", new Date(Date.now() - 13 * 3600_000).toISOString(), t4.thread.id);
-    const later = await receive(app, { channel: "lark", chatId: "oc_g", text: "第二天" });
+    const later = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", text: "第二天" });
     expect(later.started).toBe("renewed");
     expect(later.thread.parentId).toBe(t4.thread.id);
     expect(getThread(app, t4.thread.id).status).toBe("archived");
@@ -158,11 +158,11 @@ describe("threads: continuity, merging, lanes, commands", async () => {
       const m = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" });
       await embedPending(app);
       while (await embedPendingMemories(app)) {}
-      const first = await answer((await receive(app, { channel: "lark", chatId: "oc_mem", text: "项目 A 周二发布前要做什么？" })).runId);
+      const first = await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_mem", text: "项目 A 周二发布前要做什么？" })).runId);
       expect(first.memories).toEqual([m.id]);
       // Already in this agent session: not repeated; unrelated messages get nothing.
-      expect((await answer((await receive(app, { channel: "lark", chatId: "oc_mem", text: "项目 A 周二发布前还要做什么？" })).runId)).memories).toEqual([]);
-      expect((await answer((await receive(app, { channel: "lark", chatId: "oc_mem2", text: "今天天气怎么样" })).runId)).memories).toEqual([]);
+      expect((await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_mem", text: "项目 A 周二发布前还要做什么？" })).runId)).memories).toEqual([]);
+      expect((await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_mem2", text: "今天天气怎么样" })).runId)).memories).toEqual([]);
       expect(one<{ n: number }>(app.db, "select count(*) n from memory_recalls where via = 'passive' and memory_id = ?", m.id)?.n).toBe(1);
     } finally {
       app.config.embeddings.provider = "none";
@@ -173,7 +173,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const { fireWake } = await import("../src/loops/supervise/wakes.ts");
     const sent: string[] = [];
     registerThreadSender("wake-test", async (_t, md) => void sent.push(md));
-    const a = await receive(app, { channel: "wake-test", chatId: "room-w", text: "盯一下 CI" });
+    const a = await receive(app, { userId: "owner", channel: "wake-test", chatId: "room-w", text: "盯一下 CI" });
     const first = await answer(a.runId);
     const fired = fireWake(app, { note: "看 CI 结果", target: { conversationId: a.thread.id }, setBy: { runId: a.runId, agent: "助理" }, setAt: new Date().toISOString() });
     const woke = await answer(fired.runId!);
@@ -184,21 +184,21 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   }, 60000);
 
   it("handles commands without a model", async () => {
-    const st = await receive(app, { channel: "lark", chatId: "oc_cmd", text: "/status" });
+    const st = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: "/status" });
     expect(st.runId).toBeNull();
     expect(st.reply).toMatch(/空间：personal/);
-    expect((await receive(app, { channel: "lark", chatId: "oc_cmd", text: "/space nope" })).reply).toMatch(/没有空间/);
-    expect((await receive(app, { channel: "lark", chatId: "oc_cmd", text: "/todo 交报销单" })).reply).toMatch(/已加待办/);
-    const n = await receive(app, { channel: "lark", chatId: "oc_cmd", text: "/new" });
+    expect((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: "/space nope" })).reply).toMatch(/没有空间/);
+    expect((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: "/todo 交报销单" })).reply).toMatch(/已加待办/);
+    const n = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: "/new" });
     expect(n.reply).toMatch(/已开始新会话/);
-    const after = await receive(app, { channel: "lark", chatId: "oc_cmd", text: "/status" });
+    const after = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: "/status" });
     expect(after.thread.id).not.toBe(st.thread.id);
     expect(n.thread.id).toBe(after.thread.id);
-    const back = await receive(app, { channel: "lark", chatId: "oc_cmd", text: `/resume ${st.thread.id}` });
+    const back = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: `/resume ${st.thread.id}` });
     expect(back.reply).toMatch(/已切换/);
-    expect((await receive(app, { channel: "lark", chatId: "oc_cmd", text: "/status" })).thread.id).toBe(st.thread.id);
+    expect((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: "/status" })).thread.id).toBe(st.thread.id);
     // Unknown commands go to the assistant as text.
-    const unknown = await receive(app, { channel: "lark", chatId: "oc_cmd", text: "/whatever 这是什么" });
+    const unknown = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_cmd", text: "/whatever 这是什么" });
     expect(unknown.runId).toBeTruthy();
     await answer(unknown.runId);
     // Commands are kept in the thread but not indexed as conversation content.
@@ -247,7 +247,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(getRun(app, asked.runId!).spaceId).toBe("personal-group-member");
     expect((await answer(asked.runId)).turn).toBe(1);
     // The owner in the same group keeps the conversation's own space.
-    const owner = await receive(app, { channel: "lark", chatId: "oc_member_group", isGroup: true, spaceId: "personal", externalMessageId: "om_m2", text: "处理一下" });
+    const owner = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_member_group", isGroup: true, spaceId: "personal", externalMessageId: "om_m2", text: "处理一下" });
     expect(owner.thread.id).toBe(asked.thread.id);
     expect(getRun(app, owner.runId!).spaceId).toBe("personal");
     await answer(owner.runId);
@@ -256,19 +256,19 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   it("keeps the last delivery topic even when the group shares one conversation", async () => {
     const address = { channel: "lark", chatId: "oc_shared", isGroup: true };
     setChatSettings(app, "lark", address.chatId, { mode: "chat" });
-    const outside = await receive(app, { ...address, externalMessageId: "om_out", text: "/status" });
-    const inside = await receive(app, { ...address, topicId: "omt_follow", externalMessageId: "om_in", text: "/status" });
+    const outside = await receive(app, { userId: "owner", ...address, externalMessageId: "om_out", text: "/status" });
+    const inside = await receive(app, { userId: "owner", ...address, topicId: "omt_follow", externalMessageId: "om_in", text: "/status" });
     expect(inside.thread.id).toBe(outside.thread.id);
     expect(getThread(app, inside.thread.id).settings).toMatchObject({ lastMessageId: "om_in", lastTopicId: "omt_follow" });
-    await receive(app, { conversationId: inside.thread.id, externalMessageId: "om_card", text: "/status" });
+    await receive(app, { userId: "owner", conversationId: inside.thread.id, externalMessageId: "om_card", text: "/status" });
     expect(getThread(app, inside.thread.id).settings.lastTopicId).toBe("omt_follow");
-    await receive(app, { ...address, externalMessageId: "om_back", text: "/status" });
+    await receive(app, { userId: "owner", ...address, externalMessageId: "om_back", text: "/status" });
     expect(getThread(app, inside.thread.id).settings.lastTopicId).toBeNull();
   });
 
   it.each([true, false])("opens /topic through the bot (isGroup=%s), isolates follow-ups, and rejects nested topics", async (isGroup) => {
     const chatId = isGroup ? "oc_topic_command" : "oc_private_topic_command";
-    const old = await receive(app, { channel: "lark", chatId, isGroup, text: "原来的任务" });
+    const old = await receive(app, { userId: "owner", channel: "lark", chatId, isGroup, text: "原来的任务" });
     const before = await answer(old.runId);
     updateThread(app, old.thread.id, { settings: { lark: { chats: [chatId], draft: true } } });
     setChatSettings(app, "lark", chatId, { mode: "chat" });
@@ -278,7 +278,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
       return { code: 0, data: { message_id: "om_topic_anchor", thread_id: "omt_command" } };
     } } } });
     try {
-      const topic = await receive(app, { channel: "lark", chatId, isGroup, text: "/topic 分析项目 A 的方案", externalMessageId: "om_request", context: "原聊天历史", openTopic: () => openLarkTopic("om_request") });
+      const topic = await receive(app, { userId: "owner", channel: "lark", chatId, isGroup, text: "/topic 分析项目 A 的方案", externalMessageId: "om_request", context: "原聊天历史", openTopic: () => openLarkTopic("om_request") });
       expect(replies).toHaveLength(1);
       expect(replies[0]).toMatchObject({ path: { message_id: "om_request" }, data: { reply_in_thread: true } });
       expect(topic.thread).toMatchObject({ key: `${chatId}#omt_command`, parentId: null, settings: { isolatedTopic: true, lastMessageId: "om_topic_anchor" } });
@@ -288,26 +288,26 @@ describe("threads: continuity, merging, lanes, commands", async () => {
       expect(first).toMatchObject({ msgs: ["分析项目 A 的方案"], cold: true });
       expect(threadMessages(app, topic.thread.id).find((m) => m.role === "user")!.meta.context).toBeUndefined();
       expect(first.session).not.toBe(before.session);
-      const follow = await receive(app, { channel: "lark", chatId, topicId: "omt_command", text: "展开第二点" });
+      const follow = await receive(app, { userId: "owner", channel: "lark", chatId, topicId: "omt_command", text: "展开第二点" });
       expect(follow.thread.id).toBe(topic.thread.id);
       expect(await answer(follow.runId)).toMatchObject({ session: first.session, turn: 2 });
       // Persisted routing still wins after the live Agent session has been released.
       releaseThreadSession(topic.thread.id);
       expect(resolveThread(app, { userId: "owner", channel: "lark", chatId, topicId: "omt_command" }).thread.id).toBe(topic.thread.id);
       expect(resolveThread(app, { userId: "owner", channel: "lark", chatId }).thread.id).toBe(old.thread.id);
-      const reset = await receive(app, { channel: "lark", chatId, topicId: "omt_command", text: "/new /status 是什么意思？" });
+      const reset = await receive(app, { userId: "owner", channel: "lark", chatId, topicId: "omt_command", text: "/new /status 是什么意思？" });
       expect(reset.thread.settings.isolatedTopic).toBe(true);
       expect(reset.thread.parentId).toBeNull();
       expect(await answer(reset.runId)).toMatchObject({ msgs: ["/status 是什么意思？"], cold: true });
       expect(resolveThread(app, { userId: "owner", channel: "lark", chatId, topicId: "omt_command" }).thread.id).toBe(reset.thread.id);
-      const rejected = await receive(app, { channel: "lark", chatId, isGroup, topicId: "omt_command", text: "/topic 换一个任务", openTopic: () => openLarkTopic("om_inside_topic") });
+      const rejected = await receive(app, { userId: "owner", channel: "lark", chatId, isGroup, topicId: "omt_command", text: "/topic 换一个任务", openTopic: () => openLarkTopic("om_inside_topic") });
       expect(rejected.reply).toContain("已经在话题中");
       expect(rejected.runId).toBeNull();
       expect(rejected.thread.id).toBe(reset.thread.id);
       expect(getThread(app, reset.thread.id).status).toBe("active");
       expect(getThread(app, old.thread.id).status).toBe("active");
       expect(replies).toHaveLength(1);
-      const afterRejection = await receive(app, { channel: "lark", chatId, topicId: "omt_command", text: "继续刚才的任务" });
+      const afterRejection = await receive(app, { userId: "owner", channel: "lark", chatId, topicId: "omt_command", text: "继续刚才的任务" });
       expect(afterRejection.thread.id).toBe(reset.thread.id);
       expect((await answer(afterRejection.runId)).turn).toBe(2);
     } finally {
@@ -317,21 +317,21 @@ describe("threads: continuity, merging, lanes, commands", async () => {
 
   it("does not start a task or replace the conversation when /topic cannot open a real topic", async () => {
     const base = { channel: "lark", chatId: "oc_topic_error", isGroup: true };
-    const old = await receive(app, { ...base, text: "/status" });
-    const empty = await receive(app, { ...base, text: "/topic", openTopic: async () => { throw new Error("不应调用"); } });
+    const old = await receive(app, { userId: "owner", ...base, text: "/status" });
+    const empty = await receive(app, { userId: "owner", ...base, text: "/topic", openTopic: async () => { throw new Error("不应调用"); } });
     expect(empty.reply).toContain("用法");
-    const web = await receive(app, { channel: "web", text: "/topic 测试" });
+    const web = await receive(app, { userId: "owner", channel: "web", text: "/topic 测试" });
     expect(web.reply).toContain("飞书");
     expect(web.runId).toBeNull();
     // Even an ordinary topic merged into the main conversation by /mode chat must reject /topic.
     setChatSettings(app, "lark", base.chatId, { mode: "chat" });
-    const existingTopic = await receive(app, { ...base, topicId: "omt_existing", text: "/topic", openTopic: async () => { throw new Error("不应调用"); } });
+    const existingTopic = await receive(app, { userId: "owner", ...base, topicId: "omt_existing", text: "/topic", openTopic: async () => { throw new Error("不应调用"); } });
     expect(existingTopic.reply).toContain("已经在话题中");
     expect(existingTopic.runId).toBeNull();
     expect(existingTopic.thread.id).toBe(old.thread.id);
     setLarkClient({ im: { message: { reply: async () => ({ code: 0, data: { message_id: "om_no_topic" } }) } } });
     try {
-      const failed = await receive(app, { ...base, text: "/topic 新任务", openTopic: () => openLarkTopic("om_request") });
+      const failed = await receive(app, { userId: "owner", ...base, text: "/topic 新任务", openTopic: () => openLarkTopic("om_request") });
       expect(failed.reply).toContain("未返回话题 ID");
       expect(failed.runId).toBeNull();
       expect(failed.thread.id).toBe(old.thread.id);
@@ -345,7 +345,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const profiles = app.config.agents.profiles, deny = app.config.agents.policy.deny;
     app.config.agents.profiles = [...profiles, { ...profiles.find(p => p.id === "fake")!, id: "second" }];
     app.config.agents.policy.deny = [...deny, "backend:second"];
-    const send = (text: string) => receive(app, { conversationId: "ai-command-turn", text });
+    const send = (text: string) => receive(app, { userId: "owner", conversationId: "ai-command-turn", text });
     try {
       await send("/fake");
       const first = await waitForRun(app, (await send("/second 帮我整理")).runId!);
@@ -370,11 +370,11 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(skillIndex(app, ["weekly-report"])).toMatch(/weekly-report：写周报时用/);
     const sent: string[] = [];
     registerThreadSender("test", async (_t, md) => void sent.push(md));
-    const as = await receive(app, { channel: "test", chatId: "room", text: "/as reporter" });
+    const as = await receive(app, { userId: "owner", channel: "test", chatId: "room", text: "/as reporter" });
     expect(as.reply).toMatch(/改由 reporter 回答/);
-    const r = await answer((await receive(app, { channel: "test", chatId: "room", text: "写本周周报" })).runId);
+    const r = await answer((await receive(app, { userId: "owner", channel: "test", chatId: "room", text: "写本周周报" })).runId);
     expect(r.role).toBe("写周报的 Agent");
-    const once = await receive(app, { channel: "test", chatId: "room", text: "/as reporter 只写标题" });
+    const once = await receive(app, { userId: "owner", channel: "test", chatId: "room", text: "/as reporter 只写标题" });
     expect(once.reply).toMatch(/已交给 reporter/);
     const runId = /（(r[0-9a-z]+)）/.exec(once.reply!)![1];
     await waitForRun(app, runId);

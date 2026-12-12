@@ -408,8 +408,8 @@ describe("researcher role and command", () => {
   });
   it("rejects missing questions and requests from someone speaking for another person", async () => {
     const app = setup(); const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    expect(await runCommand(app, thread, "/调研", { channel: "web", text: "/调研" })).toContain("用法");
-    expect(await runCommand(app, thread, "/调研 question", { channel: "web", text: "/调研 question", asker: "colleague" })).toContain("自己的会话");
+    expect(await runCommand(app, thread, "/调研", { userId: "owner", channel: "web", text: "/调研" })).toContain("用法");
+    expect(await runCommand(app, thread, "/调研 question", { userId: "owner", channel: "web", text: "/调研 question", asker: "colleague" })).toContain("自己的会话");
     expect(all(app.db, "select id from long_tasks")).toHaveLength(0);
   });
 });

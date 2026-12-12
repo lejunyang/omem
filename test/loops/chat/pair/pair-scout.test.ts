@@ -72,7 +72,7 @@ describe("paired conversation through ACP and MCP", async () => {
   const ready = (key: string, part = "scout") => vi.waitFor(() => expect(existsSync(join(home, `${key}.${part}.ready`))).toBe(true), { timeout: 15_000 });
   const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "pair-refund", title: "退款规则", text: "项目 A 退款需要七天。" });
   const begin = async (key: string, suffix = "", withNote = true) => {
-    const r = await ask(app, { text: `项目 A 退款要多久？ @pair ${key} ${withNote ? `@ref src:${source.id}` : ""} ${suffix}` });
+    const r = await ask(app, { userId: "owner", text: `项目 A 退款要多久？ @pair ${key} ${withNote ? `@ref src:${source.id}` : ""} ${suffix}` });
     threads.push(r.conversationId);
     return r;
   };
@@ -111,7 +111,7 @@ describe("paired conversation through ACP and MCP", async () => {
     expect((messages(r.conversationId)[0].meta as { pairing?: unknown }).pairing).toMatchObject({ notes: 1, beforeAnswer: 0 });
   });
   it("waits for the original Feishu send receipt before queuing a supplement", async () => {
-    const r = await ask(app, { channel: "lark", text: `核对项目 A 的退款 @pair sent @ref src:${source.id}` });
+    const r = await ask(app, { userId: "owner", channel: "lark", text: `核对项目 A 的退款 @pair sent @ref src:${source.id}` });
     threads.push(r.conversationId);
     await waitForRun(app, r.runId!); await ready("sent"); go("sent");
     await waitForRun(app, children(r.runId!)[0].id);
@@ -185,17 +185,17 @@ describe("paired conversation through ACP and MCP", async () => {
   it("stop cancels both a live worker and its scout", async () => {
     const r = await begin("stop-both", "@work-gate");
     await ready("stop-both", "work"); await ready("stop-both");
-    await receive(app, { conversationId: r.conversationId, text: "/stop", channel: "web" });
+    await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
     expect((await waitForRun(app, r.runId!)).status).toBe("cancelled");
     expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled");
     expect(children(r.runId!, "pair-followup")).toHaveLength(0);
   });
   it("stops an old scout at a new turn and stops a scout after the worker answered", async () => {
     const r = await begin("old"); await waitForRun(app, r.runId!); await ready("old");
-    const next = await ask(app, { conversationId: r.conversationId, text: "继续核对账单 @pair newer" });
+    const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续核对账单 @pair newer" });
     await waitForRun(app, next.runId!); await ready("newer");
     expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled");
-    const stopped = await receive(app, { conversationId: r.conversationId, text: "/stop", channel: "web" });
+    const stopped = await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
     expect(stopped.reply).toContain("已停止");
     expect((await waitForRun(app, children(next.runId!)[0].id)).status).toBe("cancelled");
     expect(children(next.runId!, "pair-followup")).toHaveLength(0);

@@ -127,8 +127,8 @@ export function parseAiCommand(app: App, text: string, userId: string) {
 }
 
 export function aiCommand(app: App, thread: Thread, text: string, inb: Inbound) {
-  const parsed = parseAiCommand(app, text, inb.userId ?? thread.userId);
+  const parsed = parseAiCommand(app, text, inb.userId);
   if (!parsed || typeof parsed === "string") return parsed;
   const { spec, save } = parsed;
-  return applyAiSpec(app, thread, inb.userId ?? thread.userId, spec, save ? "save" : "chat");
+  return applyAiSpec(app, thread, inb.userId, spec, save ? "save" : "chat");
 }

@@ -57,11 +57,11 @@ it("同名同事按发送者 ID 隔离，访客、本人、不同会话和运行
 
 it("同事的消息只并入自己正在使用临时目录的会话轮次", async () => {
   const chat = { channel: "lark", chatId: "group", isGroup: true, mergeMs: 0, text: "示例", asker: "同名" };
-  const a = await receive(app, { ...chat, askerId: "guest-a" });
-  const same = await receive(app, { ...chat, askerId: "guest-a" });
+  const a = await receive(app, { userId: "owner", ...chat, askerId: "guest-a" });
+  const same = await receive(app, { userId: "owner", ...chat, askerId: "guest-a" });
   expect(same.runId).toBe(a.runId);
   app.db.prepare("update runs set status='running' where id=?").run(a.runId);
-  const b = await receive(app, { ...chat, askerId: "guest-b" });
+  const b = await receive(app, { userId: "owner", ...chat, askerId: "guest-b" });
   expect(b.runId).not.toBe(a.runId);
   expect(takeSteering(app, a.runId!)).toBeNull();
 });

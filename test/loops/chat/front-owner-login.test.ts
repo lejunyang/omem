@@ -73,8 +73,8 @@ it("成员的一轮进行中本人插话：先到前台（不干等那一轮结�
     const working = createRun(app, { kind: "ask", title: "成员提问", userId: "member", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked], userId: "member", answer: true } });
     app.db.prepare("update runs set status='running', started_at=? where id=?").run(new Date().toISOString(), working.id);
     // Just started, and the owner speaks: the front desk takes it. The member's own follow-up still steers in.
-    expect(frontWork(app, thread, { text: "用我的权限吧", channel: "lark" }, "owner").map(r => r.id)).toEqual([working.id]);
-    expect(frontWork(app, thread, { text: "补充一下", channel: "lark" }, "member")).toEqual([]);
+    expect(frontWork(app, thread, { userId: "owner", text: "用我的权限吧", channel: "lark" }, "owner").map(r => r.id)).toEqual([working.id]);
+    expect(frontWork(app, thread, { userId: "member", text: "补充一下", channel: "lark" }, "member")).toEqual([]);
     const message = addMessage(app, thread.id, "user", "用我的权限吧", null, {});
     const front = createRun(app, { userId: "owner", kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
     app.db.prepare("update runs set status='running' where id=?").run(front.id);

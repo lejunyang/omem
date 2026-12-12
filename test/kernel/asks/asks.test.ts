@@ -44,7 +44,7 @@ describe("asking the owner", () => {
     await new Promise((r) => setTimeout(r, 100));
     const ask = listAsks(app, { conversationId: thread.id })[0];
     expect(ask).toMatchObject({ kind: "question", status: "pending", options: [{ label: "周四" }, { label: "周五" }] });
-    const r = await receive(app, { conversationId: thread.id, text: "周五吧，周四有评审" });
+    const r = await receive(app, { userId: "owner", conversationId: thread.id, text: "周五吧，周四有评审" });
     expect(r.runId).toBeNull();
     expect((await call).text).toContain("周五吧，周四有评审");
     expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", consumed: true });
@@ -64,7 +64,7 @@ describe("asking the owner", () => {
     // Not consumed this time: settled when the run ends, it comes to the conversation.
     const again = createAsk(app, { runId, question: "要通知发布群吗？", options: [{ label: "要" }, { label: "不要" }] });
     run(app.db, "update runs set status = 'done' where id = ?", runId);
-    expect((await receive(app, { conversationId: thread.id, text: "2" })).runId).toBeNull();
+    expect((await receive(app, { userId: "owner", conversationId: thread.id, text: "2" })).runId).toBeNull();
     expect(getAsk(app, again.id)).toMatchObject({ status: "answered", answer: "不要" });
     expect(turns(app, thread.id).map((r) => JSON.parse(r.input).messageIds?.length ?? 1)).toHaveLength(1);
     expect(threadMessages(app, thread.id).some((m) => m.text.startsWith("[回答]") && m.text.includes("不要"))).toBe(true);
@@ -78,11 +78,11 @@ describe("asking the owner", () => {
     registerAskHandler("test-hosted", async (_app, a) => void handled.push(a.answer ?? ""));
     const ask = createAsk(app, { runId, conversationId: thread.id, question: "评审结束，怎么办？", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "test-hosted" } });
     // Meant for the assistant: a turn of its own, the card stays open.
-    expect((await receive(app, { conversationId: thread.id, text: "现在有权限了吗，刚刚绑定了机器人" })).runId).toBeTruthy();
+    expect((await receive(app, { userId: "owner", conversationId: thread.id, text: "现在有权限了吗，刚刚绑定了机器人" })).runId).toBeTruthy();
     expect(getAsk(app, ask.id).status).toBe("pending");
     expect(handled).toEqual([]);
     // Starting with an option (and what to add) is the answer.
-    expect((await receive(app, { conversationId: thread.id, text: "按评审修改，另外把空态也改了" })).runId).toBeNull();
+    expect((await receive(app, { userId: "owner", conversationId: thread.id, text: "按评审修改，另外把空态也改了" })).runId).toBeNull();
     expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", choice: 0 });
     expect(handled).toEqual(["按评审修改：另外把空态也改了"]);
   });
@@ -102,7 +102,7 @@ describe("asking the owner", () => {
     // Newer suggestions replace older ones; typing something else lets them lapse.
     const next = createAsk(app, { runId, kind: "suggestion", question: "", options: [{ label: "继续" }] });
     await showSuggestions(app, runId);
-    await receive(app, { conversationId: thread.id, text: "换个话题：周报写了吗" });
+    await receive(app, { userId: "owner", conversationId: thread.id, text: "换个话题：周报写了吗" });
     expect(getAsk(app, next.id).status).toBe("cancelled");
   });
 

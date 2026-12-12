@@ -160,7 +160,7 @@ describe("运行归属只减不增", () => {
     expect(defaults("src/loops/chat/session.ts")).toEqual([]);
   });
 
-  it("工具调用不能回退到本人，比较账号和旧记录兼容不受影响", () => {
+  it("工具调用和消息发送人不能回退到本人，比较账号和旧记录兼容不受影响", () => {
     const source = parse(`
       import { OWNER as host } from "./users.ts";
       const caller = ctx.userId ?? host;
@@ -169,9 +169,10 @@ describe("运行归属只减不增", () => {
       const ok = ctx.userId !== OWNER;
       const old = record.userId ?? OWNER;
       const home = ctx.commandHomeUser ?? OWNER;
+      const sender = inb.userId ?? host;
     `);
     const defaults = scanImplicit(source, file).findings.filter(f => f.type === "caller-default");
-    expect(defaults.map(f => f.line)).toEqual([3, 4, 5]);
+    expect(defaults.map(f => f.line)).toEqual([3, 4, 5, 9]);
   });
 
   it("src 下创建运行和工具调用要给用户，内核函数不能缺省为本人", () => {

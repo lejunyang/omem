@@ -64,13 +64,13 @@ describe("learning goals", () => {
     const app = testApp();
     createCard(app, { spaceId: "personal", front: "touch base", back: "简单沟通一下" });
     run(app.db, "update cards set due_at = ?", new Date(Date.now() - 1000).toISOString());
-    const start = await receive(app, { channel: "lark", chatId: "oc_me", text: "/review" });
+    const start = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_me", text: "/review" });
     expect(start.reply).toMatch(/touch base/);
-    const back = await receive(app, { channel: "lark", chatId: "oc_me", text: "不记得了" });
+    const back = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_me", text: "不记得了" });
     expect(back.runId).toBeNull();
     expect(back.reply).toMatch(/简单沟通一下/);
-    expect((await receive(app, { channel: "lark", chatId: "oc_me", text: "好" })).reply).toMatch(/回复 1～4/);
-    const done = await receive(app, { channel: "lark", chatId: "oc_me", text: "3" });
+    expect((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_me", text: "好" })).reply).toMatch(/回复 1～4/);
+    const done = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_me", text: "3" });
     expect(done.reply).toMatch(/复习完了，本次 1 张/);
     expect(studyStats(app).reviewedToday).toBe(1);
   });

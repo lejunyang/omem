@@ -21,7 +21,7 @@ const REMINDER = "【宿主提醒，不是本人说的】";
 
 async function waiting() {
   const app = testApp();
-  const turn = await receive(app, { channel: "say-test", chatId: "room", text: "核对项目 A", mergeMs: 0 });
+  const turn = await receive(app, { userId: "owner", channel: "say-test", chatId: "room", text: "核对项目 A", mergeMs: 0 });
   const runId = turn.runId!;
   run(app.db, "update runs set status = 'running', started_at = ? where id = ?", stamp(Date.now()), runId);
   setRunOutput(app, runId, { personalTurn: true });
@@ -154,7 +154,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
         patch: async (payload: typeof patches[number]) => { patches.push(payload); return { code: 0 }; },
       } },
     });
-    const turn = await receive(app, { channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
+    const turn = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
     const runId = turn.runId!;
     await expect.poll(() => replies.length, { timeout: 12_000 }).toBe(1);
     const messages = () => conversationMessages(app, turn.thread.id);
@@ -242,11 +242,11 @@ it("a turn started from a card option speaks inside the conversation's topic, no
         patch: async (payload: typeof patches[number]) => { patches.push(payload); return { code: 0 }; },
       } },
     });
-    const first = await receive(app, { channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
+    const first = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
     expect((await waitForRun(app, first.runId!)).status).toBe("done");
     const before = replies.length;
     app.config.agents.profiles[0].env.FAKE_THREAD_SAY = "正在核对记录。";
-    const picked = await receive(app, { conversationId: first.thread.id, text: "按第一个建议做", fromAsk: true });
+    const picked = await receive(app, { userId: "owner", conversationId: first.thread.id, text: "按第一个建议做", fromAsk: true });
     await expect.poll(() => replies.length, { timeout: 12_000 }).toBe(before + 1);
     const card = replies[before];
     expect(card.data.reply_in_thread).toBe(true);
