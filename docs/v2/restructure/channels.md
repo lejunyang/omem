@@ -9,8 +9,8 @@
 **结论先说**
 
 - 宿主对渠道的要求大半已经有了接口，只是散在五处：`registerThreadSender`（发回会话）、`addNotificationSink`（通知）、`addAskSink` / `addViewSink`（提问卡和展示块）、`registerChannelOwner` + `resolveIdentity`（认人）、`answerFromChannel`（收消息进会话）。插件渠道、Telegram、OneBot 各自把这几处重新接一遍。契约要做的是把这五处收成一个“渠道实例”，并补上能力声明。
-- 飞书渗进业务层的主体是**飞书自己的卡片交互**：`card_interactions` 表加 18 种 `purpose`，业务代码自己拼飞书卡片、自己记交互，回调再由 `lark-actions.ts` 反向引入十来个环节去处理。这一块占了“发卡片”“收回答”两类的全部，替换办法是改成内核的提问（`asks`）加飞书的渲染扩展，不能机械替换。
-- 渠道清单只数到 64 个文件，另有 82 个渠道外文件直接写 SQL 读 `lark_*` 表、43 个文件读 `app.config.lark`、21 处调 `larkOpenIdOf`。这些不算“引入”，但同样是场景 A 要清的。
+- 飞书渗进业务层的主体是**飞书自己的卡片交互**：`card_interactions` 表加 18 种 `purpose`，业务代码自己拼飞书卡片、自己记交互，回调再由 `lark-actions.ts` 反向引入十来个环节去处理。“发或改卡片”“收卡片回答”两类的大半是它。替换办法是改成内核的提问（`asks`）加飞书的渲染扩展，不能机械替换。
+- 渠道清单只数到 64 个文件。另有 43 个渠道外文件读 `app.config.lark`、21 处调 `larkOpenIdOf`，场景 A 同样要清；82 个渠道外文件直接写 SQL 读 `lark_*` 表，飞书关着时这些表是空的，第 5 期不处理（第四部分）。
 
 ## 第一部分：现状
 
@@ -598,7 +598,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 回复认领 | `replyClaims` 扩展点 | 不变，`receiveMessage` 也调它 |
 | 有人找你 | `MentionChannel` | 不变；回复实现搬进飞书 |
 | 模块清单 | `runKinds`、`schedules`、`routes`、`config`、`roles`、`toolGroups`、`pull`、`start`、`cli`、`extends` | 不加清单字段。多设备命令、沙箱挂载、来源导入、规则动作都做成扩展点，不进清单 |
-| 平台包 | 不用 | 飞书文档、知识库的读取量大（`docs/` + `knowledge/` 约 4,000 行），搬到 `registerPlatform` 的读取器不是第 5 期的目标；只加 `sourceImporters` 让材料导入不再直接引入飞书 |
+| 平台包 | 不用 | 飞书文档、知识库的读取量大（`docs/` + `knowledge/` 约 4,700 行），搬到 `registerPlatform` 的读取器不是第 5 期的目标；只加 `sourceImporters` 让材料导入不再直接引入飞书 |
 | 连接 | `registerLoginProvider`、`connections.ts`、`overrideFeatures` | 飞书登录改由模块登记；本人的 lark-cli 仍在连接之外 |
 
 ## 第三部分：拆分计划
@@ -731,11 +731,11 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | **B7 关注·会议和试运行卡片**（约 700） | `loops/intake/listen-meetings.ts`、`meeting-answers.ts`、`watch-trial.ts` | `listen-meeting`、`meeting-answer`、`watch-brief`、`watch-draft`、`watch-promote` 改成提问 + 渲染器；会议数据经飞书扩展取 | 3 | `listen-meetings`、`listen-meetings-run`、`watch-trial`、`meeting-answers`、`meeting-rules` | K1、K2、X2 | — |
 | **B8 对话**（约 400） | `loops/chat/assistants.ts`、`commands.ts`、`front-desk.ts`、`front-separate.ts` | 成员助手的机器人走 `assistantChannels`；`/watch` 走 `watchChannels`；模型卡改成提问 + 渲染器；访客空间走 `guestPolicy`；另开话题走 `inst.openTopic` | 4 | `assistants`、`front-desk`、`front-owner-login`、`one-message`、`test/threads.test.ts` | X1、X2、F1、K1 | — |
 | **B9 持续跟进**（约 400） | `loops/situations/chat.ts`、`escalations.ts`、`instances.ts`、`tools.ts` | 升级消息走 `sendTo` + `@名字`；访客额度和“群里真人提问”走 `guestPolicy`；读群走 `inst.chat` | 4 | `situation-escalations`、`situations-chat`、`situation-instances`、`situation-claim` | X1、F1 | — |
-| **B10 有人找你**（约 600） | `loops/mentions/mention-reply.ts`、`mention-card.ts` | 回复的实现（三人群、带署名、经豆包、草稿卡）搬进飞书 `messages/mention-reply.ts`，作为 `MentionChannel.reply` 的实现；环节只留和渠道无关的部分；草稿卡改成提问 + 渲染器。飞书侧还改 `messages/lark-mentions.ts`（归本批） | 2 | `lark-mentions`、`mention-at`、`mention-replies`、`reply-ladder`、`reply-learn`、`test/kernel/identity/mention-jobs.test.ts` | K1、K2 | — |
-| **B11 长任务、编码、流程**（约 500） | `loops/supervise/long-task-card.ts`、`supervisor-report.ts`、`loops/coding/code.ts`、`loops/flows/reconcile.ts` | 长任务卡改成提问 + 渲染器（暂停等走 `ui.actions`）；编码进度改成发 `app.events` 事件，飞书 `registerCodeProgress` 订阅；对账的“发草稿到群”走 `sendTo`，“机器人在不在群”走 `inst.chat` | 4 | `long-tasks`、`supervisor`、`supervisor-notice`、`cards/lark-code-progress`、`code-chain`、`test/loops/flows/*` 里对账相关 | K1、K2、F1 | — |
-| **B12 context**（约 600） | `context/items/item-notification.ts`（搬走）、`context/memory/gaps.ts`、`context/profiles/profiles.ts`、`profile-jobs.ts`、`context/sources/import.ts`、`context/work/work-state-job.ts` | 通知卡四个函数搬进飞书 `cards/notification-cards.ts`，飞书侧改 `bot/notifications.ts`（归本批）；运行反馈走 `runFeedback`；导入走 `sourceImporters`；`messageText` 换成读材料行 | 6 | `item-notice`、`item-push`、`test/kernel/asks/notify/notification-card.test.ts`、`test/context/profiles/private-jobs.test.ts`、`test/context/sources/import/*` | X1、K2 | — |
-| **B13 内核其它**（约 500） | `kernel/asks/notify-gate.ts`、`notify-read.ts`、`kernel/channels/citations.ts`、`kernel/identity/http.ts`、`kernel/identity/visibility.ts`、`kernel/modules/plugins/services/notifier.ts` | 已读和表情走 `readState` / `reactionsBy`；消息位置走 `citationPositions`；`docCaptureOf` 的接口搬进飞书模块路由；`feishuBase` 和文档权限判断搬进飞书 `platform/`；`larkReachable` 换成 `reach` | 6 | `notify-gate`、`notify-read`、`notify-reactions`、`test/context/sources/citations/*`、`visibility`、`test/kernel/modules/plugin-services.test.ts` | X1、F1、M3 | — |
-| **B14 豆包和远程**（约 300） | `adapters/backends/doubao/doubao-send.ts`、`doubao.ts`、`adapters/remote/demos.ts` | 经豆包发飞书私聊搬进飞书模块，豆包能力经豆包模块的 `api.ts`（第四部分要定）；`doubao.ts` 查 lark-cli 权限的诊断搬进飞书；`demos.ts` 的群名走 `inst.chat` | 3 | `test/adapters/backends/doubao/*`、`test/loops/intake/demos.test.ts` | F1、B10（三人群和带署名回复已在飞书） | — |
+| **B10 有人找你**（约 600） | `loops/mentions/mention-reply.ts`、`mention-card.ts` | 回复的实现（三人群、带署名、经豆包、草稿卡）搬进飞书 `messages/mention-reply.ts`，作为 `MentionChannel.reply` 的实现；环节只留和渠道无关的部分；草稿卡改成提问 + 渲染器。飞书侧还改 `messages/lark-mentions.ts`（归本批） | 2 | `lark-mentions`、`mention-at`、`mention-triage-many`、`mention-wording`、`reply-ladder`、`reply-learn`、`test/kernel/identity/mention-jobs.test.ts` | K1、K2 | — |
+| **B11 长任务、编码、流程**（约 500） | `loops/supervise/long-task-card.ts`、`supervisor-report.ts`、`loops/coding/code.ts`、`loops/flows/reconcile.ts` | 长任务卡改成提问 + 渲染器（暂停等走 `ui.actions`）；编码进度改成发 `app.events` 事件，飞书 `registerCodeProgress` 订阅；对账的“发草稿到群”走 `sendTo`，“机器人在不在群”走 `inst.chat` | 4 | `long-tasks`、`supervisor`、`supervisor-notice`、`cards/lark-code-progress`、`code-chain`、`test/loops/flows/flow-reconcile.test.ts` | K1、K2、F1 | — |
+| **B12 context**（约 600） | `context/items/item-notification.ts`（搬走）、`context/memory/gaps.ts`、`context/profiles/profiles.ts`、`profile-jobs.ts`、`context/sources/import.ts`、`context/work/work-state-job.ts` | 通知卡四个函数搬进飞书 `cards/notification-cards.ts`，飞书侧改 `bot/notifications.ts`（归本批）；运行反馈走 `runFeedback`；导入走 `sourceImporters`；`messageText` 换成读材料行 | 6 | `item-notice`、`item-push`、`test/kernel/asks/notify/notification-card.test.ts`、`test/context/profiles/private-jobs.test.ts`、`cards/lark-feedback`、`test/context/sources/import/import-process.test.ts` | X1、K2 | — |
+| **B13 内核其它**（约 500） | `kernel/asks/notify-gate.ts`、`notify-read.ts`、`kernel/channels/citations.ts`、`kernel/identity/http.ts`、`kernel/identity/visibility.ts`、`kernel/modules/plugins/services/notifier.ts` | 已读和表情走 `readState` / `reactionsBy`；消息位置走 `citationPositions`；`docCaptureOf` 的接口搬进飞书模块路由；`feishuBase` 和文档权限判断搬进飞书 `platform/`；`larkReachable` 换成 `reach` | 6 | `notify-gate`、`notify-read`、`notify-reactions`、`test/context/sources/citations/cite-answers.test.ts`、`visibility`、`test/kernel/modules/plugin-services.test.ts` | X1、F1、M3 | — |
+| **B14 豆包和远程**（约 300） | `adapters/backends/doubao/doubao-send.ts`、`doubao.ts`、`adapters/remote/demos.ts` | 经豆包发飞书私聊搬进飞书模块，豆包能力经豆包模块的 `api.ts`（第四部分要定）；`doubao.ts` 查 lark-cli 权限的诊断搬进飞书；`demos.ts` 的群名走 `inst.chat` | 3 | `test/adapters/backends/doubao/*`、`test/loops/intake/demos.test.ts`、`test/loops/mentions/lark-mentions.test.ts` | F1、B10（三人群和带署名回复已在飞书） | — |
 
 #### 第四波
 
@@ -844,10 +844,10 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 位置 | 现在写的 | 建议 |
 | --- | --- | --- |
 | 第 1.3 节 | 插件渠道接口在 `src/plugins/channels.ts`，58 行 | 现在在 `src/kernel/modules/plugins/catalog/channels.ts`；渠道外直接引入数以第 14 节的 64 为准 |
-| 第 8 节“平台”一行 | 飞书的文档、群聊、妙记走已有的平台接口 | 飞书没走平台接口（第一部分第 4 节）。把飞书文档、知识库迁成平台包的读取器约 4,000 行，不是第 5 期的目标；第 5 期只加 `sourceImporters`，让材料导入不再直接引入飞书 |
+| 第 8 节“平台”一行 | 飞书的文档、群聊、妙记走已有的平台接口 | 飞书没走平台接口（第一部分第 4 节）。把飞书文档、知识库（约 4,700 行）迁成平台包的读取器，不是第 5 期的目标；第 5 期只加 `sourceImporters`，让材料导入不再直接引入飞书 |
 | 第 8 节“身份”一行 | 登录、本人和成员的连接走已有的连接接口 | 成员的飞书走连接；本人的飞书走 lark-cli，不在连接里。第 5 期保持 |
 | 第 8 节能力表 | 七行 | 补“找某人的私聊（必需）”“读表情和已读（通知闸门）”“会话发送范围和群聊提示”；“提问卡”分成按钮和表单两档（2.3 节） |
-| 第 8 节 | 没提到已有的出口 | 提问和通知已经有内核的 sink（`addAskSink`、`addNotificationSink`），进程插件已有 `Notifier` 出口，“有人找你”已有 `MentionChannel`，回复认领已有 `replyClaims`。契约是把它们收拢，不是从零开始 |
+| 第 8 节 | 没提到已有的出口 | 提问和通知已经有内核的 sink（`addAskSink`、`addNotificationSink`），进程插件已有 `Notifier` 出口，“有人找你”已有 `MentionChannel`，回复认领已有 `replyClaims`。契约在这些已有接口上收拢 |
 | 第 8 节、第 11 节 | 飞书拆三份 | 一个模块、三个目录（2.7 节） |
 | 第 3 节分层 | L3 只能依赖 L0 和它实现的接口 | 两处做不到：平台采集要写材料（今天平台包的宿主代码 `platforms.ts` 就引入了 `context/sources/store.ts`），飞书要实现环节声明的扩展点。建议改成“L3 可以引入 L1，可以引入环节的扩展点类型文件（`channel-points.ts`）”，并在 `structure-layers.ts` 的 `allowed` 里体现 |
 | 第 11 节场景 A | 启动不读飞书配置 | 到 L1（配置段移出核心）才做到；在那之前关着模块时核心解析仍会填 `lark` 缺省值，只是没有代码读 |
