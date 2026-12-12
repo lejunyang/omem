@@ -8,6 +8,8 @@ import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { deliverToThread } from "../../../../src/kernel/agent/session/inbox.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { cancelAsk, createAsk, getAsk, reviseAsk } from "../../../../src/kernel/asks/asks.ts";
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { channelOf } from "../../../../src/kernel/channels/registry.ts";
 import { setTelegramFetch, type TgUpdate } from "../../../../src/adapters/channels/telegram/api.ts";
@@ -38,7 +40,7 @@ const push = (u: Omit<TgUpdate, "update_id">) => queue.push({ update_id: nextUpd
 const message = (from: number, text: string, chat: { id: number; type: string } = { id: from, type: "private" }, extra: Record<string, unknown> = {}) =>
   push({ message: { message_id: nextMessage++, chat, from: { id: from, first_name: "小王" }, text, ...extra } });
 const sent = (chatId: string | number) => calls.filter((c) => c.method === "sendMessage" && String(c.body.chat_id) === String(chatId));
-async function until<T>(get: () => T | undefined | false, ms = 20_000): Promise<T> {
+async function until<T>(get: () => T | undefined | false, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = get();
@@ -133,5 +135,89 @@ describe("Telegram 渠道", async () => {
     notify(app, { title: "只在网页上", urgency: "silent" });
     await settle();
     expect(sent(1001)).toHaveLength(1);
+  });
+
+  describe("提问卡", () => {
+    const conversation = () => one<{ id: string }>(app.db, "select id from conversations where channel='telegram' and external_id='1001'")?.id
+      ?? createThread(app, { spaceId: "personal", channel: "telegram", key: "1001", userId: "owner", settings: {} }).id;
+    const press = (from: number, data: string) => push({ callback_query: { id: `cb-${nextUpdate}`, from: { id: from }, data } });
+    const acks = () => calls.filter((c) => c.method === "answerCallbackQuery");
+    const edits = () => calls.filter((c) => c.method === "editMessageText");
+    /** The card's sendMessage, once the message it became is kept on the ask (so later edits find it). */
+    const card = async (askId: string) => {
+      const msg = await until(() => sent(1001).find((c) => JSON.stringify(c.body.reply_markup ?? {}).includes(askId)));
+      await until(() => JSON.parse(one<{ context: string | null }>(app.db, "select context from asks where id=?", askId)?.context ?? "{}").telegramMessage);
+      return msg;
+    };
+
+    it("会话在 Telegram 上的提问画成按钮卡；点按钮经 answerAsk 回答，卡改成“已回答”并去掉按钮，回调都应答", async () => {
+      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "选哪个方案？", options: [{ label: "方案 A" }, { label: "方案 B" }] });
+      const msg = await card(ask.id);
+      expect(msg.body.reply_markup.inline_keyboard).toEqual([[{ text: "1. 方案 A", callback_data: `a:${ask.id}:0` }], [{ text: "2. 方案 B", callback_data: `a:${ask.id}:1` }]]);
+      expect(msg.body.text).toContain("选哪个方案？");
+      press(1001, `a:${ask.id}:1`);
+      await until(() => getAsk(app, ask.id).status === "answered");
+      expect(getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "方案 B", answeredBy: "owner" });
+      const edit = await until(() => edits()[0]);
+      expect(edit.body).toMatchObject({ chat_id: "1001", text: "需要你回答：选哪个方案？\n\n已回答：方案 B", reply_markup: { inline_keyboard: [] } });
+      expect(acks().map((c) => c.body)).toEqual([{ callback_query_id: expect.any(String), text: "已回答" }]);
+      // Pressed again on the old card: acknowledged, nothing answered twice.
+      press(1001, `a:${ask.id}:0`);
+      await until(() => acks().length === 2);
+      expect(acks()[1].body.text).toBe("已经处理过了");
+      expect(getAsk(app, ask.id).choice).toBe(1);
+    }, 60_000);
+
+    it("回编号作答的旧办法仍然有效，回答后卡同样改掉", async () => {
+      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "什么时候上线？", options: [{ label: "本周" }, { label: "下周" }] });
+      await card(ask.id);
+      message(1001, "2");
+      await until(() => getAsk(app, ask.id).status === "answered");
+      expect(getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "下周" });
+      expect((await until(() => edits().find((c) => String(c.body.text).includes("什么时候上线")))).body.text).toContain("已回答：下周");
+    }, 60_000);
+
+    it("失效后卡改成“已失效”；改了问题的提问改卡并保留按钮", async () => {
+      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "要不要发周报？", options: [{ label: "发" }] });
+      await card(ask.id);
+      await reviseAsk(app, ask.id, "要不要今天发周报？", { label: "不发" });
+      const revised = await until(() => edits()[0]);
+      expect(revised.body.text).toContain("要不要今天发周报？");
+      expect(revised.body.reply_markup.inline_keyboard).toHaveLength(2);
+      cancelAsk(app, ask.id, "本人在网页上处理了");
+      const closed = await until(() => edits()[1]);
+      expect(closed.body).toMatchObject({ text: "需要你回答：要不要今天发周报？\n\n已失效\n本人在网页上处理了", reply_markup: { inline_keyboard: [] } });
+    });
+
+    it("审批卡两个按钮；不认识的人、不是问他的、坏掉的按钮都应答并说明，提问不动", async () => {
+      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", kind: "approval", question: "允许删除临时分支？", tool: "example_tool", args: {} });
+      const msg = await card(ask.id);
+      expect(msg.body.reply_markup.inline_keyboard).toEqual([[{ text: "批准", callback_data: `a:${ask.id}:y` }, { text: "拒绝", callback_data: `a:${ask.id}:n` }]]);
+      const member = createUser(app, { name: "小林" });
+      linkIdentity(app, member.id, "telegram", "5005");
+      press(6006, `a:${ask.id}:y`);
+      press(5005, `a:${ask.id}:y`);
+      press(1001, "unknown");
+      await until(() => acks().length === 3);
+      expect(acks().map((c) => c.body.text)).toEqual(["你不能回答这个提问", "没有这个提问", "这个按钮已经失效了"]);
+      expect(getAsk(app, ask.id).status).toBe("pending");
+      press(1001, `a:${ask.id}:n`);
+      await until(() => getAsk(app, ask.id).status === "answered");
+      expect(getAsk(app, ask.id).approved).toBe(false);
+      expect((await until(() => edits()[0])).body.text).toBe("需要你批准：允许删除临时分支？\n\n已拒绝");
+      expect(acks()).toHaveLength(4);
+    });
+
+    it("带 handler 的宿主提问、带表单的提问不画按钮卡，退成文本（表单带网页链接）", async () => {
+      const host = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "按评审计划改？", options: [{ label: "改" }, { label: "不改" }], context: { handler: "example-plan" } });
+      const text = await until(() => sent(1001).find((c) => String(c.body.text).includes("按评审计划改？")));
+      expect(text.body.reply_markup).toBeUndefined();
+      expect(text.body.text).toContain("1. 改");
+      const form = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "填一下上线信息", ui: { fields: [{ id: "date", label: "上线日期", type: "date", required: true }] } });
+      const formText = await until(() => sent(1001).find((c) => String(c.body.text).includes("填一下上线信息")));
+      expect(formText.body.reply_markup).toBeUndefined();
+      expect(formText.body.text).toContain(`#/ui/${form.id}`);
+      expect(getAsk(app, host.id).status).toBe("pending");
+    });
   });
 });
