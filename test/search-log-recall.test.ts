@@ -13,7 +13,7 @@ import { searchRun } from "../src/search/trace.ts";
 import { beginSearchLog, type SearchResult } from "../src/search/search-log.ts";
 import { searchFunnel } from "../src/loops/insights/search-funnel.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { createRun, waitForRun } from "../src/agents/runs.ts";
+import { createRun, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { boot } from "../src/main.ts";
@@ -137,6 +137,6 @@ describe("recall search accounting", () => {
       expect(funnel.byKind.memory).toEqual({ total: 1, found: 1, opened: 1, cited: 1, neverFound: 0 });
       expect(funnel.neverFound).toEqual([]);
       expect(all(app.db, "select ref from search_seen")).toEqual([{ ref: `mem:${m.id}` }]);
-    } finally { releaseAll(); await server.close(); app.db.close(); }
+    } finally { stopWorker(); releaseAll(); await server.close(); app.db.close(); }
   }, 60000);
 });
