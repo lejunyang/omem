@@ -15,7 +15,7 @@
 
 - 一个来源体系：文档、代码、聊天、笔记、网页、日程、妙记都是材料（sources），按空间（spaces）隔离领域。代码有符号级切分、调用图和导航，但不形成第二个知识产品。
 - 宿主只做数据、索引、调度和权限；理解、调查和写作交给 Agent。不要在宿主里为模型拼几十条规则的长 prompt、强制 JSON 输出或替模型做多轮检索规划——给它工具（src/agents/tools.ts）和清楚的角色说明（roles/*.md，共同部分在 `_common.md`）。
-- 记忆写入前由 `src/memory/quality.ts` 做确定性检查，之后由 memory-reviewer 复核；改记忆写法优先改 `roles/_common.md` 的“怎么写记忆”（`skills/omem/references/memory.md` 里有同一段，给外部 Agent 和按需读的角色，两边一起改），检查规则只拦明显不是记忆的形态，不按项目或群名特判。
+- 记忆写入前由 `src/context/memory/quality.ts` 做确定性检查，之后由 memory-reviewer 复核；改记忆写法优先改 `roles/_common.md` 的“怎么写记忆”（`skills/omem/references/memory.md` 里有同一段，给外部 Agent 和按需读的角色，两边一起改），检查规则只拦明显不是记忆的形态，不按项目或群名特判。
 - 模型没有直接写库权限：所有写入走工具，工具层校验空间范围、用户可访问空间（`scopeFor` / `accessibleSpaces`）和角色允许的工具清单，并记录在运行（runs）里。新增工具或接口时同样要按用户限定空间。
 - 派生知识（Wiki、记忆、事项）必须能回到材料。Wiki 正文引用格式 `[文字](src:<材料id>#L起-L止)`，页面链接 `[[slug]]`，记忆引用 `mem:<id>`。
 - 记忆更正用 supersede 保留版本链，不覆盖；事项变化写时间线。材料只保留最新版，聊天按追加，删除留墓碑。

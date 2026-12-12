@@ -1,5 +1,5 @@
 /**
- * Calibrate the passive-recall gate (src/memory/passive.ts).
+ * Calibrate the passive-recall gate (src/context/memory/passive.ts).
  *
  *   node scripts/eval-recall-gate.ts <corpus.jsonl> <queries.jsonl> <neg_queries.jsonl> [--chars N] [--home DIR] [--limit 5] [--embed MODEL [--family bge-m3]] [--rerank [MODEL]]
  *

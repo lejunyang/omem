@@ -2,7 +2,7 @@ import { put } from "../api";
 import { promptDialog } from "./dialog";
 
 /**
- * Move a skill to another group or purpose (src/agents/agent-skills.ts organizeSkills): what the owner
+ * Move a skill to another group or purpose (src/context/skills/agent-skills.ts organizeSkills): what the owner
  * sets here the skill organizer leaves alone. Resolves to the new place, or null when cancelled.
  */
 export async function moveSkill(name: string, now: { group?: string | null; purpose?: string }, hint: { groups: { id: string; title: string }[]; purposes?: string[] }) {

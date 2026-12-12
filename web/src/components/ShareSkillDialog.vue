@@ -7,7 +7,7 @@ import Icon from "./Icon.vue";
 import UiSelect from "./UiSelect.vue";
 
 /**
- * 提给团队 (POST /api/my/skills/:name/share, src/agents/skill-share.ts): where it goes, the name and text the
+ * 提给团队 (POST /api/my/skills/:name/share, src/context/skills/skill-share.ts): where it goes, the name and text the
  * team gets (the person's own by default, changed here into the team's version), and a line why. Someone
  * who manages skills sees it become a team skill at once (`applied`); anyone else's waits on 进化.
  */

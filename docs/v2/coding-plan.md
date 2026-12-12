@@ -209,7 +209,7 @@ create table design_revisions (
 
 状态：`drafting`（在写）→ `own`：`review`（等确认）→ `approved`；`external`：`assessed`；`derived`：`recorded`。
 
-### 6.2 类型（`src/designs/types.ts`）
+### 6.2 类型（`src/loops/designs/types.ts`）
 
 ```ts
 type DecisionKind = "add" | "change" | "remove" | "refactor";

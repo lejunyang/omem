@@ -7,7 +7,7 @@ import UiCheckbox from "./UiCheckbox.vue";
 import Skeleton from "./Skeleton.vue";
 
 /**
- * Agent 自带的技能（src/agents/agent-skills.ts）：Codex、Claude Code 等 Agent 的技能目录里别的工具装进去的
+ * Agent 自带的技能（src/context/skills/agent-skills.ts）：Codex、Claude Code 等 Agent 的技能目录里别的工具装进去的
  * 技能由 omem 接管，目录里只留 omem 说明和每个分组的总入口。
  */
 type Dir = { path: string; agents: string[]; write: boolean; exists: boolean; skills: number };
