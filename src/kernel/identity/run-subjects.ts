@@ -15,13 +15,18 @@ export function runUser(app: Pick<App, "db">, id: string | null) {
   ) select r.user_id from lineage l join runs r on r.id=l.id where r.user_id is not null limit 1`, id)?.user_id ?? OWNER;
 }
 
-/** Intersect what a queued job could read with what its original user can still read today. */
-export function runReadScope(app: App, id: string, requested: string[]): string[] {
+/** Intersect the snapshot taken at queue time with today's grants. Null is an unrestricted run. */
+export function runSpaceLimit(app: App, id: string): string[] | null {
   const row = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id);
   if (!row) throw new HttpError(404, "找不到这次运行");
-  const initial = row.scope === null ? null : json<string[]>(row.scope, []);
-  const scoped = initial ? requested.filter(space => initial.includes(space)) : requested;
-  return scopeFor(app, runUser(app, id), scoped) ?? scoped;
+  const initial = row.scope === null ? null : json<unknown>(row.scope, []);
+  const allowed = row.scope === null ? null : Array.isArray(initial) ? initial.filter((s): s is string => typeof s === "string") : [];
+  return scopeFor(app, runUser(app, id), allowed);
+}
+
+export function runReadScope(app: App, id: string, requested: string[]): string[] {
+  const allowed = runSpaceLimit(app, id);
+  return allowed === null ? requested : requested.filter(space => allowed.includes(space));
 }
 
 type Assignment = { beneficiaryId: string; identityId: string };
