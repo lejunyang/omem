@@ -80,7 +80,7 @@ function setup() {
 function turn(app: App, opts: { ownerAsked: boolean }): ToolContext {
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
   const messageIds = opts.ownerAsked ? [addMessage(app, thread.id, "user", "把机器人拉进项目 A 讨论群", null, {})] : [];
-  const r = createRun(app, { kind: "ask", spaceId: "personal", title: "拉人", input: { conversationId: thread.id, messageIds }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "拉人", input: { conversationId: thread.id, messageIds }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
   return { ...toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!, runId: r.id };
 }
 

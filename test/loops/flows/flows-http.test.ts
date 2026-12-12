@@ -222,7 +222,7 @@ describe("流程 HTTP", () => {
     saveFlow(app, raw, "owner");
     const item = upsertItem(app, undefined, { title: "示例核验", spaceId: "personal" }, "user");
     await startFlow(app, item.id, "demo", { actor: "owner" });
-    const evidence = createRun(app, { kind: "agent", spaceId: "personal", title: "已有核验记录" }).id;
+    const evidence = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "已有核验记录" }).id;
     const url = `/api/items/${item.id}/flow/stages/check/record`;
     expect((await server.inject({ method: "POST", url, payload: { note: "已经核验", refs: [evidence] } })).statusCode).toBe(400);
     const result = (await server.inject({ method: "POST", url, payload: { note: "已经核验", refs: [`run:${evidence}`] } })).json();

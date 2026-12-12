@@ -37,7 +37,7 @@ afterAll(async () => {
 });
 
 function seed(space: string, slug: string, body = "正确的示例正文", kind: "ingest" | "wiki-lint" = "ingest") {
-  const writer = createRun(app, { kind, spaceId: space, title: "整理示例材料" });
+  const writer = createRun(app, { userId: "owner", kind, spaceId: space, title: "整理示例材料" });
   run(app.db, "update runs set status = 'done' where id = ?", writer.id);
   writePage(app, space, slug, { meta: { title: slug, kind: "guide" }, body }, { actor: "agent", runId: writer.id, commit: false });
   return writer.id;

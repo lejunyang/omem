@@ -194,7 +194,7 @@ describe("a command that starts several dev servers", () => {
     const sub = await freeRange(2), main = sub + 1;
     const repo = createSpace(box, { name: named ? "示例商城前端" : "示例商城管理台", kind: "repo" });
     updateSpace(box, repo.id, { settings: { setupCommand: "none", previewCommands: `主站${named ? `@${main}` : ""}: "${process.execPath}" two.mjs ${main} ${sub}` } });
-    const r = createRun(box, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
     setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     const auth = { authorization: "Bearer owner-secret", "content-type": "application/json" };
     const p = (await (await fetch(`${base}/api/previews`, { method: "POST", headers: auth, body: JSON.stringify({ run: r.id, space: repo.id }) })).json()) as { id: string; name: string; mainPort: number | null };
@@ -272,7 +272,7 @@ describe("a preview on its own port", () => {
     box.config.preview = { ...box.config.preview, ports: `${from}-${from + 1}` };
     const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
     updateSpace(box, repo.id, { settings: { previewCommands: `商城: ${command}` } });
-    const r = createRun(box, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
     setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     createUser(box, { id: "xiaowang", name: "小王" });
     addMember(box, repo.id, "xiaowang", "reader");
@@ -455,7 +455,7 @@ describe("a preview on its own port", () => {
     box.config.token = "owner-secret";
     const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
     updateSpace(box, repo.id, { settings: { previewCommands: `"${process.execPath}" server.mjs` } });
-    const r = createRun(box, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
     setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     const server = await startServer(box, { port: 0, host: "127.0.0.1", quiet: true });
     closers.push(() => server.close());

@@ -46,7 +46,7 @@ function seed(app: App, n: number, profile: string | null = "investigator", fold
 const nextNight = (app: App) => run(app.db, "delete from kv where key = 'dream_consolidate_night'");
 const marked = (app: App) => one<{ value: string }>(app.db, "select value from kv where key = 'dream_consolidated:investigator:工作/排查'");
 const dreamContext = (app: App) => {
-  const queued = createRun(app, { kind: "dream", spaceId: "personal", title: "做梦" });
+  const queued = createRun(app, { userId: "owner", kind: "dream", spaceId: "personal", title: "做梦" });
   return { app, run: queued, signal: new AbortController().signal, event: vi.fn(), output: vi.fn() };
 };
 afterEach(async () => {
@@ -223,7 +223,7 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
     apps.push(app); servers.push(server);
     saveAgentSpec(app, { name: "investigator", description: "调查项目 A", prompt: "按材料调查" }, "user");
     seed(app, 30);
-    const queued = createRun(app, { kind: "dream", spaceId: "personal", title: "做梦" });
+    const queued = createRun(app, { userId: "owner", kind: "dream", spaceId: "personal", title: "做梦" });
     const done = await waitForRun(app, queued.id);
     expect(done.error).toBeNull(); expect(done.status).toBe("done");
     expect(findSkill(app, "folder-troubleshooting")?.status).toBe("active");

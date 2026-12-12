@@ -227,7 +227,7 @@ it("a reminder of someone @-ing the owner in a group goes into that group, only 
   setLarkClient({ im: { message: { create } }, request });
   const outlet = larkNotificationOutlet(app);
   const mention = { from: "r_x", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: ["om_1"], lastMessageId: "om_1", senderId: "ou_wang", senderName: "小王", refs: [], reply: "off", urgency: "normal", what: "问上线时间" };
-  const reminder = (title: string) => notify(app, { title, body: "问上线时间", runId: createRun(app, { kind: "agent", title: "处理", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id }, { push: false });
+  const reminder = (title: string) => notify(app, { title, body: "问上线时间", runId: createRun(app, { userId: "owner", kind: "agent", title: "处理", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id }, { push: false });
   await outlet.push(reminder("小王 在「项目 A 讨论群」找你"));
   expect(sent).toEqual(["/open-apis/ephemeral/v1/send:oc_team:ou_owner"]);
   // Feishu refused it there (the bot is not in that group): the private chat, as before.

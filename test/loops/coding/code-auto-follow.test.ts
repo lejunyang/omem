@@ -17,7 +17,7 @@ import { createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { followStudy } from "../../../src/loops/studies/auto-follow.ts";
 import { createAgentWork, onWorkRunSettled, queueAgentRound } from "../../../src/context/work/agent-work.ts";
 import { changeLongTask } from "../../../src/loops/supervise/long-tasks.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, queuedInLane, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, queuedInLane, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { retryRun } from "../../../src/kernel/agent/run/retry.ts";
 import { workNote } from "../../../src/loops/coding/code-loop.ts";
 import { supervisorFacts, supervisorUsage } from "../../../src/loops/supervise/supervisor.ts";
@@ -35,7 +35,7 @@ function setup() {
   app.config.agents.profiles.push({ id: "demo", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
   app.config.longTasks.supervisor = { profile: "demo" };
   const thread = createThread(app, { spaceId: "personal", channel: "web" });
-  const ask = createRun(app, { spaceId: "personal", kind: "ask", title: "核对", input: { conversationId: thread.id } });
+  const ask = createRun(app, { userId: "owner", spaceId: "personal", kind: "ask", title: "核对", input: { conversationId: thread.id } });
   const ctx: ToolContext = { app, userId: "owner", spaceId: "personal", spaces: ["personal"], actor: "agent", runId: ask.id, tools: null };
   const delegate = (maxRounds?: number) => queueCodeWork(app, { userId: "owner", spaceId: "personal", parentId: ask.id,
     title: "校对", input: { task: "校对说明并核实示例", maxRounds } });
@@ -60,7 +60,7 @@ it("编码按累计拆分项数或明确的轮数接管，保留同一会话里�
   const task = autoFollowFor(app, "code", split.id)!;
   expect(task.goal).toBe("校对说明并核实示例");
   expect(longTaskForRun(app, small.id)).toBeNull();
-  const helper = createRun(app, { kind: "agent", title: "校对助手", parentId: split.id });
+  const helper = createRun(app, { userId: runUser(app, split.id), kind: "agent", title: "校对助手", parentId: split.id });
   expect(longTaskForRun(app, helper.id)?.id).toBe(task.id);
   expect(createWorkerAsk(app, { runId: helper.id, question: "保留旧说明吗？" }).toName).toBe("助手");
   for (const worker of [small, split, helper]) addRunEvent(app, worker.id, "usage", { input: 80, output: 20 });
@@ -74,7 +74,7 @@ it("来自流程阶段或已挂需求点的交办在创建时接管，普通事�
   const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "核对需求" });
   const queue = (parentId?: string) => queueCodeWork(app, { userId: "owner", spaceId: item.spaceId, title: "核对", parentId, input: { itemId: item.id, task: "核对说明" } });
   expect(longTaskForRun(app, queue().id)).toBeNull();
-  const stage = createRun(app, { kind: "flow-stage", title: "编码", spaceId: item.spaceId });
+  const stage = createRun(app, { userId: "owner", kind: "flow-stage", title: "编码", spaceId: item.spaceId });
   expect(longTaskForRun(app, queue(stage.id).id)?.sourceKind).toBe("code");
   run(app.db, "insert into item_materials(item_id,kind,ref,created_at) values(?,'req','demo',?)", item.id, item.createdAt);
   expect(longTaskForRun(app, queue().id)?.sourceKind).toBe("code");

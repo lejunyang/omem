@@ -13,7 +13,7 @@ import { retryRun } from "../../../src/kernel/agent/run/retry.ts";
 import { identity } from "../../../src/loops/coding/branch/code-branch.ts";
 import { snapshot } from "../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import type { CodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
-import { addRunEvent, createRun, getRun, ResumeRunAt, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser, getRun, ResumeRunAt, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { all, run } from "../../../src/core/db.ts";
@@ -38,8 +38,8 @@ describe("a delegation driven by tasks", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
       codeChainFor(app, r1);
 
       // Round 1: the coder splits into two tasks and commits each; review-lead picks the checks; the
@@ -312,7 +312,7 @@ describe("a delegation driven by tasks", () => {
       git("commit", "-qm", "Omem-Task: T1");
       const tip = git("rev-parse", "HEAD");
       createSpace(app, { id: "sample", name: "示例", kind: "repo", rootPath: dir });
-      const work = createRun(app, { kind: "code", spaceId: "sample", title: "改示例", input: { repos: ["sample"], taskMode: true } });
+      const work = createRun(app, { userId: "owner", kind: "code", spaceId: "sample", title: "改示例", input: { repos: ["sample"], taskMode: true } });
       const trees = [{ space: "sample", path: dir, branch: "main", base, start: base }];
       const task = addTask(app, work.id, { title: "改示例", kind: "fix" }, "coder");
       updateTask(app, work.id, task.seq, { commits: { sample: [superseded, tip] } });
@@ -338,7 +338,7 @@ describe("a delegation driven by tasks", () => {
     git("commit", "-q", "-m", "init");
     const base = git("rev-parse", "HEAD").trim();
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
     const worktrees = [{ space: "shop-api", path: dir, branch: "main", base, start: base }];
     // Two tasks: one changes the first and last lines, one the rate.
     writeFileSync(join(dir, "refund.ts"), text("L1", "L20"));
@@ -383,7 +383,7 @@ describe("a delegation driven by tasks", () => {
     git("commit", "-q", "-m", "init");
     const base = git("rev-parse", "HEAD").trim();
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
     const worktrees = [{ space: "shop-api", path: dir, branch: "main", base, start: base }];
     recordCheckpoint(app, r.id, worktrees, r.id, [], "第 1 轮");
     // Nothing happened since: no checkpoint.

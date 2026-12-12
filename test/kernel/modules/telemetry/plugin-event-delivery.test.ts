@@ -81,14 +81,14 @@ it("publishes review transitions and the resolution actually written", async () 
   const seen: PluginEventV1[] = [];
   const { app, close } = setup(["review.finished", "finding.decision", "finding.resolution"], async (_, e) => { seen.push(e); });
   try {
-    const base = createRun(app, { kind: "code", spaceId: "personal", title: "评审" });
+    const base = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "评审" });
     run(app.db, "insert into reviews(id,code_run_id,check_name,verdict,created_at) values('r',?,'a','revise','2026-01-01')", base.id);
     for (const id of [1, 2]) run(app.db, "insert into review_findings(id,review_id,title,severity) values(?,'r','建议','minor')", id);
     setFindingDecision(app, base.id, 1, "fix");
     const output = { reviewStage: "done", reviewLead: { round: 1, verdict: "revise" } };
     setRunOutput(app, base.id, output);
     setRunOutput(app, base.id, output);
-    const next = createRun(app, { kind: "code", spaceId: "personal", title: "复审", input: { rereviewOf: base.id } });
+    const next = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "复审", input: { rereviewOf: base.id } });
     recordPrior(app, next.id, [{ id: 1, status: "fixed" }]);
     settleRereview(app, next.id);
     await deliverPluginEvents(app);

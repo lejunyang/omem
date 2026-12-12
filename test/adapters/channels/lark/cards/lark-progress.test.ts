@@ -14,7 +14,7 @@ let reply: () => Promise<any>;
 let reaction: () => Promise<any>;
 const at = { chatId: "oc_test", messageId: "om_question", inThread: true };
 function task(status = "running") {
-  const r = createRun(app, { kind: "ask", title: "问题", input: {} });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "问题", input: {} });
   app.db.prepare("update runs set status=? where id=?").run(status, r.id);
   return r.id;
 }

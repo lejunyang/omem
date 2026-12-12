@@ -59,7 +59,7 @@ describe("usage quota", () => {
     expect(perDayOf(app, big)).toBe(2);
     const now = Date.now();
     for (let i = 0; i < 2; i++) {
-      const r = createRun(app, { kind: "ingest", spaceId: "personal", title: `第 ${i} 次`, input: {} });
+      const r = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: `第 ${i} 次`, input: {} });
       run(app.db, "update runs set ai = ?, started_at = ? where id = ?", JSON.stringify({ profile: "acct", model: "big-model" }), new Date(now - 1000).toISOString(), r.id);
     }
     expect(usedToday(app, big, now)).toBe(2);

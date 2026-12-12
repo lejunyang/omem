@@ -32,7 +32,7 @@ describe("当轮事项", async () => {
 
   it("只把打分结果当线索，已关联事项按最近活动选", () => {
     const thread = createThread(app, { channel: "web", spaceId: "personal" });
-    const r = createRun(app, { kind: "ask", title: "讨论", input: { conversationId: thread.id }, notBefore: new Date(Date.now() + 60_000).toISOString() });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "讨论", input: { conversationId: thread.id }, notBefore: new Date(Date.now() + 60_000).toISOString() });
     const first = upsertItem(app, undefined, { title: "核对退款运费 PAY-1234" });
     const second = upsertItem(app, undefined, { title: "核对退款规则" });
     addMessage(app, thread.id, "user", "PAY-1234 核对退款运费");
@@ -100,7 +100,7 @@ describe("当轮事项", async () => {
     const g = await waitForRun(app, guessed.runId);
     expect(g.output.turnContext).not.toHaveProperty("item");
     expect(await create(g.id, { title: "候选线索旁的新事项" })).toBeNull();
-    const background = createRun(app, { kind: "agent", title: "后台", input: {}, notBefore: new Date(Date.now() + 60_000).toISOString() });
+    const background = createRun(app, { userId: "owner", kind: "agent", title: "后台", input: {}, notBefore: new Date(Date.now() + 60_000).toISOString() });
     run(app.db, "update runs set output=? where id=?", JSON.stringify(r.output), background.id);
     const bg = await callTool({ ...ctx, runId: background.id, approved: true }, "upsert_item", { title: "后台事项" });
     expect(bg.isError, bg.text).toBe(false);

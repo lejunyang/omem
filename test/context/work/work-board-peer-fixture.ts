@@ -37,7 +37,7 @@ export async function setupBoardPeers() {
   }
   await addPeer(here,invite(there,{url:there.baseUrl!,label:"desk"}).code);
   const thread = createThread(here,{spaceId:"personal",channel:"web"});
-  const origin = createRun(here,{kind:"ask",spaceId:"personal",title:"核对材料",input:{conversationId:thread.id}});
+  const origin = createRun(here,{userId:"owner",kind:"ask",spaceId:"personal",title:"核对材料",input:{conversationId:thread.id}});
   const ctx: ToolContext = {app:here,runId:origin.id,userId:"owner",actor:"agent",spaceId:"personal",spaces:null,tools:null};
   const dispatch = async (mode = "remote", extra = {}) => {
     const result = await callTool(ctx,"dispatch_work",{title:"设备材料核对",tasks:[

@@ -251,7 +251,7 @@ describe("item evidence and notification scope", () => {
     const to = upsertItem(app, undefined, { title: "独立交付", spaceId: "project-a" });
     upsertItem(app, from.id, { note: "待迁移进展", sourceRefs: [refs[0], fresh] });
     const movedEvent = itemEvents(app, from.id).at(-1)!;
-    const origin = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", notBefore: "2999-01-01T00:00:00Z" });
+    const origin = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", notBefore: "2999-01-01T00:00:00Z" });
     const n = notify(app, { title: "进展", entityId: from.id, eventId: movedEvent.id, runId: origin.id });
     const args = { from_item_id: from.id, to_item_id: to.id, event_ids: [movedEvent.id], source_refs: [refs[0], fresh], expected_source_refs: [refs[0], fresh], run_id: origin.id, notification_id: n.id, title: "独立交付进展", body: "交付更新", reason: "纠正错误关联" };
     const preview = await callTool(ctx, "repair_item_association", args);
@@ -277,7 +277,7 @@ describe("item evidence and notification scope", () => {
     const to = upsertItem(app, undefined, { spaceId: "project-a", title: "接口 Schema 交付" });
     upsertItem(app, from.id, { note: "接口进展挂错", sourceRefs: [fresh] });
     const event = itemEvents(app, from.id).at(-1)!;
-    const origin = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", notBefore: "2999-01-01T00:00:00Z" });
+    const origin = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", notBefore: "2999-01-01T00:00:00Z" });
     const n = notify(app, { title: "进展", body: "待复核", entityId: from.id, sourceRefs: [fresh], runId: origin.id });
     const interaction = recordInteraction(app, { messageId: "om_old", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: from.id, notificationId: n.id } });
     const repeated = notify(app, { title: "重复通知", body: "待复核", entityId: from.id, sourceRefs: [fresh], runId: origin.id });

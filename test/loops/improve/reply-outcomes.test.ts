@@ -43,7 +43,7 @@ function fake(choice: string, probability = 0.9) {
 function answered(app: App, hours = 8, kind: "ask" | "guest" | "heartbeat" = "ask", input: Record<string, unknown> = {}) {
   const conversationId = createThread(app, { spaceId: "personal", channel: "web", title: "虚构会话" }).id;
   const question = addMessage(app, conversationId, "user", "退款改造什么时候上线？");
-  const r = createRun(app, { kind, title: "虚构问答", input: { conversationId, ...input } });
+  const r = createRun(app, { userId: "owner", kind, title: "虚构问答", input: { conversationId, ...input } });
   const answer = addMessage(app, conversationId, "assistant", "周四上线，依据是排期表。", r.id);
   run(app.db, "update messages set created_at = ? where id = ?", ago(hours + 0.1), question);
   run(app.db, "update messages set created_at = ? where id = ?", ago(hours), answer);
@@ -112,7 +112,7 @@ describe("回复发出后有没有用", () => {
   it("群里的回答：只看它的话题或引用它的；没有就看两小时内的；机器人和系统消息不算", async () => {
     const app = setup();
     const chat = (app2: App, hours: number) => {
-      const r = createRun(app2, { kind: "guest", title: "群里的提问", input: {} });
+      const r = createRun(app2, { userId: "owner", kind: "guest", title: "群里的提问", input: {} });
       recordLarkSent(app2, { messageId: `om_${r.id}`, chatId: "oc_demo", runId: r.id, purpose: "answer", bot: "main" });
       run(app2.db, "update reply_outcomes set at = ?, due_at = ? where run_id = ?", ago(hours), ago(hours - 6), r.id);
       return r.id;

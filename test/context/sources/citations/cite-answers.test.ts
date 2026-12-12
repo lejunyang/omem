@@ -159,7 +159,7 @@ describe("citations in answers and item timelines", () => {
     createSpace(app, { id: "shop-api", name: "示例订单服务", kind: "repo", rootPath: root });
 
     // The run behind the answer read a branch index's copy, long expired, and printed the index's commit.
-    const asker = createRun(app, { kind: "agent", spaceId: "shop", title: "回答退款备注", input: {} });
+    const asker = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "回答退款备注", input: {} });
     addRunEvent(app, asker.id, "tool", { type: "tool", id: "t1", title: "Tool: omem/read_source", status: "completed",
       output: `材料 s0ansbranch00000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api\n\n    1│// 退款备注` });
     const msg = addMessage(app, conversation, "assistant", "备注取订单上的字段，见 [备注](src:s0ansbranch00000#L2-L2)", asker.id);

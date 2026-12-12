@@ -61,7 +61,7 @@ function toolContext(runId: string) {
 const asOwner = async () => {
   const t = createThread(app, { spaceId: "personal", channel: "web" });
   const messageId = addMessage(app, t.id, "user", "请保存这条持续跟进的规则");
-  const r = createRun(app, { kind: "ask", lane: t.id, spaceId: "personal", input: { conversationId: t.id, messageIds: [messageId] }, title: "本人测试", notBefore: new Date(Date.now() + 600_000).toISOString() });
+  const r = createRun(app, { userId: "owner", kind: "ask", lane: t.id, spaceId: "personal", input: { conversationId: t.id, messageIds: [messageId] }, title: "本人测试", notBefore: new Date(Date.now() + 600_000).toISOString() });
   return toolContext(r.id);
 };
 

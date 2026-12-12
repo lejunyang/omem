@@ -29,7 +29,7 @@ function setup() {
   return { app, page: tree.keys.page, amount: tree.keys.amount, other: tree.keys.other };
 }
 const code = (app: App, itemId: string, title: string, spaceId = "shop") => {
-  const r = createRun(app, { kind: "code", spaceId, title, input: { itemId, task: title, repos: [] } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId, title, input: { itemId, task: title, repos: [] } });
   run(app.db, "update runs set status = 'done' where id = ?", r.id);
   return r;
 };

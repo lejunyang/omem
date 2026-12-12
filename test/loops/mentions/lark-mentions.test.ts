@@ -79,7 +79,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     store([n]);
     run(app.db, "insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,chat_id) values('sit_demo','ctx_follow','owner','i_follow','c_follow','personal','值班','active',?,?,'','oc_team')", new Date().toISOString(), new Date(Date.now() + 86400_000).toISOString());
     run(app.db, "insert into rule_handled(rule_id,key,at) values('situation:ctx_follow',?,?)", `lark:${n.message_id}`, new Date().toISOString());
-    const look = createRun(app, { kind: "first-look", title: "先看", lane: "c_follow", input: {}, notBefore: new Date(Date.now() + 86400_000).toISOString() });
+    const look = createRun(app, { userId: "owner", kind: "first-look", title: "先看", lane: "c_follow", input: {}, notBefore: new Date(Date.now() + 86400_000).toISOString() });
     const waiting = queueMention(app, group, [n], "ou_owner")!.id;
     await vi.waitFor(() => expect(getRun(app, waiting).input.wait).toMatchObject({ kind: "follow", keys: [n.message_id] }), { timeout: 10000 });
     cancelRun(app, look.id);

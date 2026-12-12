@@ -179,8 +179,8 @@ describe("recall scope over ACP", () => {
       const lesson = memory(app, "项目 A 周二发布前跑回归测试", { agent: "assistant" });
       const fact = memory(app, "项目 A 周二发布前跑回归测试，先确认回滚版本。", { kind: "fact" });
       await vectors(app); app.config.memory.passive.threshold = 0.5;
-      const answerRun = createRun(app, { kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
-      const upkeepRun = createRun(app, { kind: "agent", spaceId: "personal", title: "整理材料", input: { inline: true } });
+      const answerRun = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
+      const upkeepRun = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "整理材料", input: { inline: true } });
       run(app.db, "update runs set status = 'done' where id in (?,?)", answerRun.id, upkeepRun.id);
       const result = await runRole(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试", runId: answerRun.id, profileId: "fake" });
       const echo = JSON.parse(result.text);
@@ -206,7 +206,7 @@ describe("recall scope over ACP", () => {
       // Shared experience: which of it a task is told is decided by vectors, the questions' among them.
       const shared = memory(app, "项目 A 周二发布前跑回归测试");
       await vectors(app);
-      const r = createRun(app, { kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
+      const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
       const result = await runRole(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试", runId: r.id, profileId: "fake" });
       expect(lane.mock.calls.map(([job]) => job.op)).toContain("ask-vectors");

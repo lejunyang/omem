@@ -81,7 +81,7 @@ describe("处理归属：谁接手了，后来的让开", () => {
 
     const thread = createThread(app, { channel: "web", spaceId: "personal" });
     const id = addMessage(app, thread.id, "user", "运费的事定了吗", null, { externalId: "om_r" });
-    const r = createRun(app, { kind: "ask", title: "问", input: { conversationId: thread.id }, notBefore: new Date(Date.now() + 60_000).toISOString() });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "问", input: { conversationId: thread.id }, notBefore: new Date(Date.now() + 60_000).toISOString() });
     const turn = resolveTurn(app, r.id, thread, threadMessages(app, thread.id).filter((m) => m.id === id), "owner");
     expect(turn.context.handled).toContain("记成了变化");
     expect(awarenessNote(app, r.id, true, turn)).toContain("这条消息别处已经处理过");

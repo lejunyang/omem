@@ -59,7 +59,7 @@ it("本人的凭据可以在 omem 里登录：卡片直接打开官方页面，�
 
 it("登录进行中有命令报过期：登录完成后不再把新登录标成过期、也不发“登录过期了”", async () => {
   await startCredentialLogin(app, "owner", kind);
-  const r = createRun(app, { kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
   const reported = credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
   finish!();
   await reported;
@@ -70,7 +70,7 @@ it("登录进行中有命令报过期：登录完成后不再把新登录标成�
 it("登录没完成：同一张卡片改成失败，旧链接去掉、打开它会重新登录；登录进行中不另发“过期”提醒", async () => {
   await startCredentialLogin(app, "owner", kind);
   // A command reports the login expired while this login is still waiting.
-  const r = createRun(app, { kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
   const reported = credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
   fail!(new Error("设备码过期"));
   await reported;
@@ -84,7 +84,7 @@ it("登录没完成：同一张卡片改成失败，旧链接去掉、打开它�
 
 it("对话里的命令报没登录：宿主发起登录、告诉助手别自己轮询，授权完成后这段对话接着做", async () => {
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-  const r = createRun(app, { kind: "ask", spaceId: "personal", title: "查审核记录", input: { conversationId: thread.id } });
+  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查审核记录", input: { conversationId: thread.id } });
   const out = await credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ status: "error", error: { code: "AUTH_REQUIRED" } }) });
   expect(out).toMatchObject({ reason: "unauthenticated" });
   expect((out as { notice?: string }).notice).toContain("授权完成后这段对话会自动接着做");
@@ -113,7 +113,7 @@ it("对话里的命令报没登录：宿主发起登录、告诉助手别自己�
 it("撤销一项等待不影响同凭据的其他会话，已取消运行遇到授权回调也不续跑", async () => {
   const runs = [1, 2].map(n => {
     const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: `查记录${n}`, input: { conversationId: thread.id } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: `查记录${n}`, input: { conversationId: thread.id } });
     expect(waitForCredential(app, "owner", kind, r.id, "owner")).toBe(true);
     run(app.db, "update runs set status='cancelled' where id=?", r.id);
     return r;
@@ -132,7 +132,7 @@ it("命令报过期后，只读本机文件的检查看到的还是同一份登�
   await checkCredential(app, "owner", kind);
   expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
   // A rule's run: no conversation to go on with, so only the reminder (whose link starts the login on the account page).
-  const r = createRun(app, { kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
   await credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
   expect(cards().at(-1)).toMatchObject({ title: "示例授权 登录过期了", link: "#/account?login=sample%3Asso" });
   expect(credentialWaits(app, "owner", kind)).toHaveLength(0);

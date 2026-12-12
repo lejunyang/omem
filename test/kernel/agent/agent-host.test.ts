@@ -50,7 +50,7 @@ it("takes back an in-progress conversation turn without a second prompt", async 
   const port = Number(new URL(app.baseUrl).port);
   const t = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
   addMessage(app, t.id, "user", "查示例材料");
-  const r = createRun(app, { kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id } });
+  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id } });
   run(app.db, "update runs set status = 'running' where id = ?", r.id);
   const ctx = { app, run: r, signal: new AbortController().signal, event: (type: string, data: unknown) => { addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) };
   void threadTurn(ctx, t.id, threadMessages(app, t.id)).catch(() => {});
@@ -80,7 +80,7 @@ it("posts a restarted conversation's answer once, and keeps the delivered turn",
   const port = Number(new URL(first.baseUrl).port);
   const t = createThread(first, { channel: "web", spaceId: "personal", userId: "owner" });
   const messageId = addMessage(first, t.id, "user", "查示例材料");
-  const r = createRun(first, { kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id, messageIds: [messageId] } });
+  const r = createRun(first, { userId: "owner", kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id, messageIds: [messageId] } });
   run(first.db, "update runs set status = 'running' where id = ?", r.id);
   const context = (app: App) => ({ app, run: getRun(app, r.id), signal: new AbortController().signal,
     event: (type: string, data: unknown) => { addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) });
@@ -144,7 +144,7 @@ async function startTurn(env: Record<string, string>, opts: { persist?: boolean;
   const server = await startServer(app, { port: 0, quiet: true });
   const port = Number(new URL(app.baseUrl).port);
   opts.configure?.(app);
-  const r = createRun(app, { kind: "code", spaceId: "personal", title: "跨过重启的一轮" });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "跨过重启的一轮" });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
   const seen: AgentEvent[] = [];
   void runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id, onEvent: (e) => { seen.push(e); if (opts.persist) addRunEvent(app, r.id, e.type, e); } }).catch(() => {});
@@ -231,7 +231,7 @@ it("tells omem why an agent quit before omem connected: its stderr and exit come
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "quits", transport: "acp", command: process.execPath, args: ["-e", "console.error('启动失败：示例的挂载错误'); process.exit(3)"], idleTimeoutMs: 20_000 })];
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(async () => { detachHostsForShutdown(); await server.close(); forgetToolTokensForTests(); app.db.close(); });
-  const r = createRun(app, { kind: "code", spaceId: "personal", title: "一启动就退出" });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "一启动就退出" });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
   const started = Date.now();
   await expect(runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id })).rejects.toThrow(/启动失败：示例的挂载错误/);
@@ -328,7 +328,7 @@ it("runs an ordinary turn under a host and stops it afterwards", async () => {
   const app: App = omem(home, { FAKE_MODE: "thread", FAKE_DELAY: "400" });
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(async () => { await server.close(); app.db.close(); });
-  const r = createRun(app, { kind: "code", spaceId: "personal", title: "一轮" });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "一轮" });
   let hostPid: number | null = null;
   const watch = setInterval(() => { hostPid ??= one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id)?.host_pid ?? null; }, 10);
   const result = await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id });

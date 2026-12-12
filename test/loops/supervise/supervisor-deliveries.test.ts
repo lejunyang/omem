@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler } from "../../../src/kernel/asks/asks.ts";
 import { getLongTask, startLongTask } from "../../../src/loops/supervise/long-tasks.ts";
 import { checkSupervisorTimer, patchSupervisorState, wakeSupervisor } from "../../../src/loops/supervise/supervisor.ts";
@@ -77,7 +77,7 @@ describe("跟进和等本人推送的交付", () => {
 describe("跟进的定时检查", () => {
   it("工作停下来以后有新进展也叫醒；跟进交报告之前的变化它已经看过", async () => {
     const { app, task, round } = await setup();
-    const worker = createRun(app, { kind: "code", title: "编辑说明", parentId: round });
+    const worker = createRun(app, { userId: runUser(app, round), kind: "code", title: "编辑说明", parentId: round });
     run(app.db, "update runs set status='done' where id in (?,?)", round, worker.id);
     setRunOutput(app, round, { supervisorReport: report });
     run(app.db, "delete from run_events where run_id=?", worker.id);

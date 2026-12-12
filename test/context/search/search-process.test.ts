@@ -67,7 +67,7 @@ it("records bounded query context and per-stage timings on the calling run", asy
   const app = testApp();
   try {
     upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
-    const r = createRun(app, { kind: "ask", title: "示例检索" });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "示例检索" });
     const hits = await searchRun.run(r.id, () => search(app, "退款", { spaces: ["personal"], types: ["chunk"] }));
     expect(hits.length).toBeGreaterThan(0);
     const row = app.db.prepare("select data from run_events where run_id=? and type='search'").get(r.id) as { data: string };

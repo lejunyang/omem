@@ -14,9 +14,9 @@ it("gives the bulk digest one slot of its own, so new material and the heartbeat
   registerHandler("triage", async () => { await gate; });
   registerHandler("ingest", async () => {});
   registerHandler("heartbeat", async () => {});
-  const digests = [createRun(app, { kind: "digest", title: "整理第 1 批" }), createRun(app, { kind: "digest", title: "整理第 2 批" }), createRun(app, { kind: "triage", title: "分级" })];
-  const ingest = createRun(app, { kind: "ingest", title: "新材料" });
-  const heartbeat = createRun(app, { kind: "heartbeat", title: "巡检" });
+  const digests = [createRun(app, { userId: "owner", kind: "digest", title: "整理第 1 批" }), createRun(app, { userId: "owner", kind: "digest", title: "整理第 2 批" }), createRun(app, { userId: "owner", kind: "triage", title: "分级" })];
+  const ingest = createRun(app, { userId: "owner", kind: "ingest", title: "新材料" });
+  const heartbeat = createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检" });
   startWorker(app);
   try {
     expect(getRun(app, digests[0].id).status).toBe("running");
@@ -42,7 +42,7 @@ it("rotates a reused background session past the ratio or the absolute token lim
 
 it("reports tool-call p90 with a warning above 30 seconds", () => {
   const app = testApp();
-  const r = createRun(app, { kind: "ingest", title: "整理" });
+  const r = createRun(app, { userId: "owner", kind: "ingest", title: "整理" });
   for (let i = 0; i < 10; i++) addRunEvent(app, r.id, "tool", { id: `t${i}`, title: "mcp__omem__search", status: "completed", ms: i < 8 ? 1000 : 45_000 });
   for (let i = 0; i < 5; i++) addRunEvent(app, r.id, "tool", { id: `s${i}`, title: "Read file", status: "completed", ms: 200 });
   addRunEvent(app, r.id, "tool", { id: "p", title: "pending", status: "pending" });

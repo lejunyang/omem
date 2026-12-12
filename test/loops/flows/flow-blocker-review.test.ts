@@ -340,7 +340,7 @@ it("决策出错仍按旧的交付条件排对账", async () => {
   const { app, item } = await setup();
   setDecisionFetchForTests(async () => { throw new Error("假模型不可用"); });
   moveTo(400);
-  const delivery = createRun(app, { kind: "agent", title: "交付" });
+  const delivery = createRun(app, { userId: "owner", kind: "agent", title: "交付" });
   run(app.db, "update runs set status='done' where id=?", delivery.id);
   await reportStage(app, item.id, "deliver", { state: "done", note: "交付已完成", evidence: [delivery.id] }, { actor: "agent" });
   await review(app, 403);

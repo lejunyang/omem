@@ -8,7 +8,7 @@ import "../../../../src/kernel/agent/jobs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { codeChainFor, trySettleCodeChain, type CodeChain } from "../../../../src/loops/coding/tasks/code-chain.ts";
 import { recordReview, roundFindings, stopReason, applyRulings, type LeadResult } from "../../../../src/loops/coding/review/review.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, listRuns, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -35,7 +35,7 @@ describe("review-lead", () => {
   it("stops on a stalemate: the same blocking problem reported in three rounds in a row", () => {
     const app = testApp();
     const ids = [1, 2, 3].map((round) => {
-      const r = createRun(app, { kind: "code", spaceId: "personal", title: "改", input: { task: "改", round } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "改", input: { task: "改", round } });
       recordReview(app, { codeRunId: r.id, round, check: "reviewer", verdict: "changes_requested", summary: "要改", findings: [
         { severity: "major", file: "a.ts", line: round, title: "金额 没有 四舍五入。", detail: "", suggestion: "", evidence: [], confidence: "high" },
         ...(round === 1 ? [{ severity: "major" as const, file: "b.ts", title: "另一个问题", detail: "", suggestion: "", evidence: [], confidence: "high" as const }] : []),
@@ -72,8 +72,8 @@ describe("review-lead", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
       codeChainFor(app, r1);
 
       // Round 1 codes, plans the review and waits for the owner.

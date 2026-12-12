@@ -47,7 +47,7 @@ async function record(app: App, scene: DecisionScene, choice: string, probabilit
 }
 const row = (app: App, id: string) => one<DecisionRow & { label_why: string; labelled_at: string }>(app.db, "select * from decisions where id=?", id)!;
 function ended(app: App, input: Record<string, unknown> = {}, output: Record<string, unknown> = {}) {
-  const r = createRun(app, { kind: "mention", title: "虚构运行", input });
+  const r = createRun(app, { userId: "owner", kind: "mention", title: "虚构运行", input });
   run(app.db, "update runs set status='done', finished_at=?, output=? where id=?", ago(0), JSON.stringify(output), r.id);
   return r.id;
 }

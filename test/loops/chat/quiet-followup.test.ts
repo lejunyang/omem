@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkQuietFollowup } from "../../../src/loops/chat/quiet-followup.ts";
 import { createAsk } from "../../../src/kernel/asks/asks.ts";
 import { addMessage } from "../../../src/kernel/agent/session/threads.ts";
-import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { recordRunStart } from "../../../src/kernel/agent/run/run-scope.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { scheduleWake, cancelWake } from "../../../src/loops/supervise/wakes.ts";
@@ -18,7 +18,7 @@ describe("unresolved quiet runs", () => {
   let app: ReturnType<typeof testApp>;
   beforeEach(() => { app = testApp(); }, 45_000);
   afterEach(() => app.db.close());
-  const make = (messageId = "om_test", input = {}, parentId?: string) => createRun(app, { kind: "agent", title: "复查项目 A", input: { rule: { name: "定时检查" }, triggers: [{ messageId, summary: "页面仍然打不开" }], ...input }, parentId }).id;
+  const make = (messageId = "om_test", input = {}, parentId?: string) => createRun(app, { userId: parentId ? runUser(app, parentId) : "owner", kind: "agent", title: "复查项目 A", input: { rule: { name: "定时检查" }, triggers: [{ messageId, summary: "页面仍然打不开" }], ...input }, parentId }).id;
   const quiet = async (id: string, state?: "nothing-new" | "resolved" | "unresolved") => {
     run(app.db, "update runs set status='done' where id=?", id);
     const result = await callTool({ app, runId: id, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "stay_quiet", { reason: "查过仍未恢复", ...(state ? { state } : {}) });
@@ -35,7 +35,7 @@ describe("unresolved quiet runs", () => {
   });
   it("notifies once across wake rounds and independent runs for the same triggering message", async () => {
     const first = make();
-    const second = createRun(app, { kind: "agent", title: "唤醒复查", input: { wake: true }, parentId: first }).id;
+    const second = createRun(app, { userId: runUser(app, first), kind: "agent", title: "唤醒复查", input: { wake: true }, parentId: first }).id;
     run(app.db, "insert into lark_messages(message_id,chat_id,position,create_ms) values('om_test','oc_fixture',23,?)", Date.now());
     for (const r of [second, first, make()]) {
       await quiet(r, "unresolved");
@@ -48,7 +48,7 @@ describe("unresolved quiet runs", () => {
   });
   it.each(["heartbeat", "digest", "agent", "item-follow", "flow-reconcile", "wiki-write", "memory-organize"] as const)(
     "never notifies for %s without a rule or watched context", async kind => {
-      const id = createRun(app, { kind, title: "后台整理", input: {} }).id;
+      const id = createRun(app, { userId: "owner", kind, title: "后台整理", input: {} }).id;
       run(app.db, "update runs set status='done', output=? where id=?", JSON.stringify({ stayQuiet: "查过仍未恢复", stayQuietState: "unresolved" }), id);
       checkQuietFollowup(app, id);
       expect(listNotifications(app)).toHaveLength(0);
@@ -57,7 +57,7 @@ describe("unresolved quiet runs", () => {
   it("also notifies for a watched conversation without a rule", async () => {
     const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A" });
     const messageId = addMessage(app, watch.conversationId!, "user", "页面仍然打不开", null, { speaker: "小王", chatId: "oc_watch", externalId: "om_watch", larkPosition: 7 });
-    const id = createRun(app, { kind: "ask", title: "看这批消息", input: { conversationId: watch.conversationId, messageIds: [messageId] } }).id;
+    const id = createRun(app, { userId: "owner", kind: "ask", title: "看这批消息", input: { conversationId: watch.conversationId, messageIds: [messageId] } }).id;
     await quiet(id, "unresolved");
     checkQuietFollowup(app, id);
     expect(listNotifications(app)).toMatchObject([{ title: "关注「项目 A」：问题还在，这次没有告诉任何人", body: expect.stringContaining("&position=7") }]);
@@ -73,8 +73,8 @@ describe("unresolved quiet runs", () => {
     const root = make();
     recorded(root);
     const before = listNotifications(app).map(n => n.id);
-    const middle = createRun(app, { kind: "agent", title: "第一次复查", input: { wake: true }, parentId: root }).id;
-    const id = createRun(app, { kind: "agent", title: "第二次复查", input: { wake: true }, parentId: middle }).id;
+    const middle = createRun(app, { userId: runUser(app, root), kind: "agent", title: "第一次复查", input: { wake: true }, parentId: root }).id;
+    const id = createRun(app, { userId: runUser(app, middle), kind: "agent", title: "第二次复查", input: { wake: true }, parentId: middle }).id;
     await quiet(id, "unresolved");
     checkQuietFollowup(app, id);
     expect(listNotifications(app).map(n => n.id)).toEqual(before);

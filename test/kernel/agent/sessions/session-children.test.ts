@@ -32,7 +32,7 @@ function setup() {
 
 it("archives only omem's guardian children after a retained turn, preserving workers and other chats", async () => {
   const { app, profile, home, meta, file, write, deleted } = setup();
-  const r = createRun(app, { kind: "code", title: "示例编码任务" });
+  const r = createRun(app, { userId: "owner", kind: "code", title: "示例编码任务" });
   const result = await runBackend(app, profile, { cwd: app.home, runId: r.id, prompt: "继续编码", persistSession: true }, e => {
     if (e.type !== "session") return;
     write("own-guardian", e.sessionId);
@@ -52,7 +52,7 @@ it("archives only omem's guardian children after a retained turn, preserving wor
 
 it("recovers helpers after a retained host exits, waiting until its run stops", async () => {
   const { app, profile, write, deleted } = setup();
-  const r = createRun(app, { kind: "code", title: "中断后的编码任务" });
+  const r = createRun(app, { userId: "owner", kind: "code", title: "中断后的编码任务" });
   const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
   cleanup.created("kept-parent");
   write("guardian", "kept-parent");
@@ -73,7 +73,7 @@ it("recovers helpers after a retained host exits, waiting until its run stops", 
 
 it("persists a helper's failed archive and retries after reopening without deleting its parent", async () => {
   const { app, profile, fail, write, deleted } = setup();
-  const r = createRun(app, { kind: "code", title: "保留上下文" });
+  const r = createRun(app, { userId: "owner", kind: "code", title: "保留上下文" });
   const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
   cleanup.created("parent"); write("guardian", "parent");
   writeFileSync(fail, "busy");
@@ -90,7 +90,7 @@ it("persists a helper's failed archive and retries after reopening without delet
 
 it("tells the run about a kept session's helpers failing to clean up once, again when an hour passed, and when it clears", async () => {
   const { app, profile } = setup();
-  const r = createRun(app, { kind: "code", title: "保留上下文" });
+  const r = createRun(app, { userId: "owner", kind: "code", title: "保留上下文" });
   const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
   cleanup.created("kept");
   run(app.db, "update runs set status='done' where id=?", r.id);

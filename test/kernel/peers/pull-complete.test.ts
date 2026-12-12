@@ -278,7 +278,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const remote = testApp();
     for (const app of [local, remote]) createSpace(app, { id: "lesson-demo", name: "示例仓库", kind: "repo" });
     const sources = [local, remote].map((app) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: "plan.md", title: "计划", text: "正文" }));
-    const runs = [local, remote].map((app) => createRun(app, { kind: "code", spaceId: "lesson-demo", title: "评审", input: { repos: ["lesson-demo"] } }));
+    const runs = [local, remote].map((app) => createRun(app, { userId: "owner", kind: "code", spaceId: "lesson-demo", title: "评审", input: { repos: ["lesson-demo"] } }));
     for (const [i, app] of [local, remote].entries()) {
       run(app.db, "insert into reviews(id,code_run_id,check_name,verdict,created_at) values(?,?,'functional','changes',strftime('%Y-%m-%dT%H:%M:%fZ','now'))", `review_${i}`, runs[i].id);
       run(app.db, "insert into review_findings(review_id,severity,title) values(?,'P2',?)", `review_${i}`, `问题 ${i}`);
@@ -313,8 +313,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
   it("does not cancel a local job when the peer has a copy of its ID", async () => {
     const local = testApp();
     const remote = testApp();
-    const active = createRun(local, { kind: "heartbeat", title: "本地任务" });
-    const copied = createRun(remote, { kind: "heartbeat", title: "远端副本" });
+    const active = createRun(local, { userId: "owner", kind: "heartbeat", title: "本地任务" });
+    const copied = createRun(remote, { userId: "owner", kind: "heartbeat", title: "远端副本" });
     run(remote.db, "update runs set id = ? where id = ?", active.id, copied.id);
     const f = await snapshot(remote);
     try {
@@ -334,7 +334,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const shared = createAsk(remote, { runId: null, userId: "first", decision: { action: "space.manage", spaceId: "project" },
       question: "是否采纳这份团队技能", context: { noCard: true } });
     const history = () => listAsks(local, { userId: "second" }).find(a => a.id === shared.id);
-    const job = createRun(remote, { kind: "heartbeat", title: "巡检" });
+    const job = createRun(remote, { userId: "owner", kind: "heartbeat", title: "巡检" });
     run(remote.db, "update runs set created_at='2026-01-01' where id=?", job.id);
     run(remote.db, "insert into asks(id,run_id,kind,created_at) values('question_demo',?,'question','2026-01-01')", job.id);
     run(remote.db, "update asks set sync_updated_at='2026-01-01' where id='question_demo'");
@@ -422,7 +422,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     mkdirSync(join(root, "ignored"));
     writeFileSync(join(root, "ignored/secret.txt"), "local-only");
     writeFileSync(join(root, ".git/hooks/post-checkout"), "private hook");
-    const job = createRun(remote, { kind: "code", spaceId: "demo", title: "改动" });
+    const job = createRun(remote, { userId: "owner", kind: "code", spaceId: "demo", title: "改动" });
     const work = join(remote.runsDir, job.id, "work/demo");
     mkdirSync(join(remote.runsDir, job.id, "patches"), { recursive: true });
     git(root, ["worktree", "add", "-qb", "work/demo", work]);
@@ -617,7 +617,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     run(remote.db, "insert or replace into kv(key,value) values('capture_demo','remote cursor')");
     for (const [app, id] of [[local, "local-session"], [remote, "remote-session"]] as const)
       run(app.db, "insert into session_cleanup(backend_key,session_id,transport,owner_pid,retry_at) values('doubao:app',?,'doubao-cli',1,'')", id);
-    const cloudRun = createRun(remote, { kind: "ask", title: "远端读取" });
+    const cloudRun = createRun(remote, { userId: "owner", kind: "ask", title: "远端读取" });
     run(remote.db, "insert into cloud_tool_usage(run_id,calls,at) values(?,2,?)", cloudRun.id, cloudRun.createdAt);
     const bin = mkdtempSync(join(tmpdir(), "omem-ssh-test-"));
     writeFileSync(join(bin, "ssh"), '#!/bin/sh\nexec /bin/sh -c "$4"\n');

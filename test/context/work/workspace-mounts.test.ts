@@ -17,7 +17,7 @@ import { finishSync } from "../../../src/loops/coding/branch/code-sync.ts";
 import { inspectUnreceivedMemberGit, receiveMemberGit } from "../../../src/kernel/agent/git/member-git.ts";
 import { addTask, commitTask, getTask, settleCodingRound, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { leaseWorkspace, workspaceMounts } from "../../../src/loops/coding/branch/workspaces.ts";
 import { saveRole } from "../../../src/kernel/identity/permissions.ts";
 import { createUser, addMember } from "../../../src/core/users.ts";
@@ -185,7 +185,7 @@ describe("delegation sandbox mounts", () => {
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(profile);
     const turn = async (trees: (typeof lead)[], resumeSessionId?: string) => {
-      const r = createRun(app, { kind: "code", title: "多仓续聊", spaceId: a.id });
+      const r = createRun(app, { userId: "owner", kind: "code", title: "多仓续聊", spaceId: a.id });
       const result = await runner.runRole(app, { role: "coder", profileId: profile.id, spaceId: a.id,
         cwd: trees.length === 1 ? trees[0].slot : dirname(trees[0].path), runId: r.id, task: "核对当前目录", artifacts: true, persistSession: true, resumeSessionId,
         worktrees: trees.map(t => ({ ...t, branch: "fixture", base: "HEAD" })) });
@@ -310,7 +310,7 @@ describe("delegation sandbox mounts", () => {
     expect(git("rev-parse", "HEAD")).toBe(base);
     const privateDir = readFileSync(plan.pointers![0].source, "utf8").trim().slice(8);
     writeFileSync(join(privateDir, "config"), "[invalid");
-    const round = createRun(app, { kind: "code", spaceId: repo.id, title: "交付" });
+    const round = createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "交付" });
     const task = addTask(app, round.id, { title: "task fallback", kind: "build" }, "host");
     const accept = () => commitTask(app, actor, round.id, task.seq, [{ ...wt, branch: "topic", base }], () => []);
     writeFileSync(join(wt.slot, "staged"), "host edit");
@@ -370,9 +370,9 @@ describe("delegation sandbox mounts", () => {
 
   it.skipIf(!sandboxSupport().ok).each(["lead", "helper"])("finish_task receives a partial commit and the %s's remaining files", async (role) => {
     const repo = repository("partial-" + role);
-    const round = createRun(app, { kind: "code", spaceId: repo.id, title: "交付", input: { taskMode: true } });
+    const round = createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "交付", input: { taskMode: true } });
     app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
-    const actor = role === "lead" ? round : createRun(app, { kind: "agent", spaceId: repo.id, title: "助手", parentId: round.id, input: { helperOf: round.id } });
+    const actor = role === "lead" ? round : createRun(app, { userId: runUser(app, round.id), kind: "agent", spaceId: repo.id, title: "助手", parentId: round.id, input: { helperOf: round.id } });
     const wt = leased(actor.id, repo);
     const base = repo.git("rev-parse", "HEAD").toString().trim();
     setRunOutput(app, actor.id, { worktrees: [{ ...wt, base }] });
@@ -444,7 +444,7 @@ describe("delegation sandbox mounts", () => {
     const commitBeforeSwitch = failure === "commit-before-switch";
     const acceptedInB = failure === "refused" || failure === "crashed";
     const repos = [repository(failure + "-a"), repository(failure + "-b")];
-    const round = createRun(app, { kind: "code", spaceId: repos[0].id, title: "多仓交付", input: { taskMode: true } });
+    const round = createRun(app, { userId: "owner", kind: "code", spaceId: repos[0].id, title: "多仓交付", input: { taskMode: true } });
     app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
     const trees = repos.map(repo => ({ ...leased(round.id, repo), branch: "", base: repo.git("rev-parse", "HEAD").toString().trim() }));
     const tasks = repos.map(repo => addTask(app, round.id, { title: repo.id, kind: "build" }, "host").seq);

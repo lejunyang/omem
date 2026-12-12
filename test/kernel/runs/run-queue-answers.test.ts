@@ -12,9 +12,9 @@ it("classes runs by whether someone waits on them: a wake-up and a 持续跟进 
   registerHandler("ask", async ctx => { if (ctx.run.input.block) await new Promise<void>(resolve => gates.set(ctx.run.id, resolve)); });
   registerHandler("ingest", async () => {});
   // Nobody waits on these: a wake-up in one conversation, a 持续跟进 signal in another.
-  const wake = createRun(app, { kind: "ask", title: "唤醒", lane: "c-wake", input: { wake: true, block: true } });
-  const signal = createRun(app, { kind: "ask", title: "持续跟进信号", lane: "c-situation", input: { block: true } });
-  const ingest = createRun(app, { kind: "ingest", title: "新材料" });
+  const wake = createRun(app, { userId: "owner", kind: "ask", title: "唤醒", lane: "c-wake", input: { wake: true, block: true } });
+  const signal = createRun(app, { userId: "owner", kind: "ask", title: "持续跟进信号", lane: "c-situation", input: { block: true } });
+  const ingest = createRun(app, { userId: "owner", kind: "ingest", title: "新材料" });
   startWorker(app);
   try {
     // They share the one background slot; the ingest waits behind both.
@@ -23,11 +23,11 @@ it("classes runs by whether someone waits on them: a wake-up and a 持续跟进 
     expect(queueReason(app, getRun(app, signal.id))).toMatch(/^等后台任务空位：同时最多 1 个，正在运行 1 个$/);
     expect(queueReason(app, getRun(app, ingest.id))).toMatch(/前面还排着 1 个/);
     // The owner's message takes the conversation slot at once.
-    const owner = createRun(app, { kind: "ask", title: "本人的问题", lane: "c-owner", input: { answer: true, block: true } });
+    const owner = createRun(app, { userId: "owner", kind: "ask", title: "本人的问题", lane: "c-owner", input: { answer: true, block: true } });
     await settle();
     expect(getRun(app, owner.id).status).toBe("running");
     // The per-person slots count answers only: a second answer of the owner's waits for the first.
-    const second = createRun(app, { kind: "ask", title: "本人的第二个问题", lane: "c-owner-2", input: { answer: true } });
+    const second = createRun(app, { userId: "owner", kind: "ask", title: "本人的第二个问题", lane: "c-owner-2", input: { answer: true } });
     await settle();
     expect(getRun(app, second.id).status).toBe("queued");
     expect(queueReason(app, getRun(app, second.id))).toMatch(/每人同时最多 1 个，正在运行 1 个/);

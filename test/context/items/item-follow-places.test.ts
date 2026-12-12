@@ -95,7 +95,7 @@ const state = (app: App, item: string, chat: string) =>
 
 /** An ingest run that hands in findings (it never starts: due tomorrow). */
 function ingest(app: App) {
-  const r = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", notBefore: new Date(Date.now() + DAY).toISOString() });
+  const r = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", notBefore: new Date(Date.now() + DAY).toISOString() });
   const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner", role: "ingest" };
   const record = async (findings: Record<string, unknown>[]) => {
     const out = await callTool(ctx, "record_findings", { findings });

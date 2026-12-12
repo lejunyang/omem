@@ -126,7 +126,7 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
   const ownerToken = "fake-owner-token";
   doubao.saveDoubaoToken(app.home, { appId: "fake", accessToken: ownerToken, expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
   const deleted = vi.spyOn(doubao, "deleteDoubaoSession").mockResolvedValue(undefined);
-  const id = createRun(app, { kind: "ask", title: "读资料" }).id;
+  const id = createRun(app, { userId: "owner", kind: "ask", title: "读资料" }).id;
   run(app.db, "update runs set status='running' where id=?", id);
   if (credentialIn === "channel") {
     const base = capabilities.backendCapabilities;

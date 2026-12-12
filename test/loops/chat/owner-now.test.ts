@@ -103,7 +103,7 @@ describe("what the owner is doing right now", () => {
     it("the send-time gate keeps such a patrol notification on the web only; an urgent one still goes out", async () => {
       say(work.id, 0);
       run(app.db, "update messages set created_at = ? where conversation_id = ? and created_at = ?", new Date().toISOString(), work.id, iso(0));
-      const r = createRun(app, { kind: "heartbeat", spaceId: "personal", title: "巡检" });
+      const r = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" });
       upsertItem(app, item.id, { sourceRefs: [`src:${receipts.id}#L1`] }, "agent");
       const make = (extra: Record<string, unknown> = {}) => notify(app, { title: "退款入口改造：测试环境部署失败", body: "部署失败。", entity: "item", entityId: item.id, sourceRefs: [`src:${receipts.id}#L1`], runId: r.id, agentInitiated: true, graceDone: true, tone: "warning", ...extra }, { push: false });
       const n = make();

@@ -27,7 +27,7 @@ describe("a review's conclusion on the owner's card", () => {
   });
 
   it("names what failed and what is missing, and says nothing of what went fine", () => {
-    const r = createRun(app, { kind: "code", spaceId: "personal", title: "部分退款", input: { task: "部分退款", repos: ["personal"] } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "部分退款", input: { task: "部分退款", repos: ["personal"] } });
     recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "", findings: [
       { severity: "major", title: "部分退款没有写操作日志", file: "src/services/refund/audit.ts", line: 31, detail: "", suggestion: "", evidence: [], confidence: "high" },
       { severity: "blocker", title: "已发货的行被算进退款金额", file: "src/services/refund/calculator.ts", line: 88, detail: "", suggestion: "", evidence: [], confidence: "high" },

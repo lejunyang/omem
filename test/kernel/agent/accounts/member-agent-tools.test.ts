@@ -97,7 +97,7 @@ it("checks the work owner before moving a topic and queues specialists with the 
   };
   const original = start("owner");
   const mine = start(userId);
-  const queued = createRun(app, { kind: "ask", spaceId, title: "待协调", lane: original.work.workConversationId });
+  const queued = createRun(app, { userId: "owner", kind: "ask", spaceId, title: "待协调", lane: original.work.workConversationId });
   const root = createThread(app, { spaceId, channel: "web", userId });
   const runId = createRun(app, { kind: "ask", title: "续办", userId, spaceId, input: { conversationId: root.id } }).id;
   const before = refreshWork(app, original.work.askRunId);

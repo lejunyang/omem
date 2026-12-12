@@ -30,7 +30,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
   const promptLog = () => existsSync(prompts) ? readFileSync(prompts, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as string) : [];
   const skipped = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'heartbeat_skipped'")?.value ?? "[]");
   const tick = async () => {
-    const queued = createRun(app, { kind: "heartbeat", spaceId: "personal", title: "巡检" });
+    const queued = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" });
     const done = await waitForRun(app, queued.id);
     expect(done.error).toBeNull();
     expect(done.status).toBe("done");
@@ -107,7 +107,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_context", title: "项目 A 会话", text: "需要核对退款口径。" });
     const at = new Date(Date.now() - 72 * 3600_000).toISOString();
     for (let i = 0; i < 5; i++) run(app.db, "insert into notifications(id,at,title,body,context,outcome,outcome_at) values(?,?,?,'',?,'unread',?)", `context${i}`, at, "以前的提醒", JSON.stringify({ sourceRefs: [`src:${chat.id}#L1`] }), at);
-    const queued = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理会话", input: { sourceIds: [chat.id] } });
+    const queued = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理会话", input: { sourceIds: [chat.id] } });
     const done = await waitForRun(app, queued.id);
     expect(done.error).toBeNull();
     expect(promptLog()[0]).toContain("本人对这个会话里以往提醒的反应：近 30 天发了 5 条");

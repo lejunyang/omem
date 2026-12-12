@@ -95,7 +95,7 @@ it("授权后轮到就直接开始，不因为连着自己开始了几段再问�
   const second = await next(); expect(getStage(app, second, "check").state).toBe("doing");
   const { reportStage } = await import("../../../src/loops/flows/engine.ts");
   const { createRun } = await import("../../../src/kernel/agent/run/runs.ts");
-  const evidence = createRun(app, { kind: "agent", title: "依据", spaceId: "personal" }).id;
+  const evidence = createRun(app, { userId: "owner", kind: "agent", title: "依据", spaceId: "personal" }).id;
   await reportStage(app, second, "check", { state: "done", note: "核验完成", evidence: [evidence] }, { actor: "assistant" });
   // A stage that starts by itself starts, however many did before it.
   expect(getStage(app, second, "plain")).toMatchObject({ state: "doing", askId: null });

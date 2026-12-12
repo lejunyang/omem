@@ -93,7 +93,7 @@ it.each([[true, 8000], [false, 20000]] as const)("对话=%s 的整次判断限�
 it("按运行追踪五种结局和延迟反馈；按类别和实际采用方式比较已知结果", async () => {
   const runs: string[] = [];
   for (const [i, status] of ["done", "failed", "done", "cancelled", "done", "running"].entries()) {
-    const ref = createRun(app, { kind: "ask", title: "示例任务" }).id;
+    const ref = createRun(app, { userId: "owner", kind: "ask", title: "示例任务" }).id;
     runs.push(ref);
     answer("standard", i < 3 ? { standard: 0.65, cheap: 0.20, strong: 0.15 } : { standard: 0.41, cheap: 0.35, strong: 0.24 });
     await routeGroups(app, { ...options, runId: ref, classId: i === 5 ? "chat" : "writing" });

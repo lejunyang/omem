@@ -59,7 +59,7 @@ it("认出夹在一行文字里的 JSON，present 只要字段有值就命中", 
 it("通过运行令牌上报本机命令，保留输出和退出码，离线只放行未受规则保护的凭据调用", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  const runId = createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
   const token = issueToolToken({ actor: "agent", runId, spaceId: "personal", spaces: [], tools: new Set() });
   const drop = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [command] }, async login() { return { user: "sample" }; } }, () => ({}), app);
   const dir = join(app.home, "commands");

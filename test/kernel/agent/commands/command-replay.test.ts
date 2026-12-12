@@ -35,7 +35,7 @@ describe.skipIf(process.platform === "win32")("command replay", () => {
   let removeCredential: () => void;
   const tokens: string[] = [];
   const newRun = (kind: "ask" | "eval-arm" = "ask") => {
-    const r = createRun(app, { kind, spaceId: "personal", title: "示例查询", input: {} });
+    const r = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "示例查询", input: {} });
     run(app.db, "update runs set status='done' where id=?", r.id);
     return r;
   };
@@ -247,7 +247,7 @@ printf 'REAL %s\\n' "$*"
     app.config.agents.roles["eval-judge"] = "test-judge";
     const conversationId = ensureConversation(app, { spaceId: "personal" });
     const messageId = addMessage(app, conversationId, "user", "项目 A 的值班是谁？");
-    const original = createRun(app, { kind: "ask", spaceId: "personal", title: "示例问题", input: { conversationId, messageIds: [messageId] } });
+    const original = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例问题", input: { conversationId, messageIds: [messageId] } });
     addMessage(app, conversationId, "assistant", "小王。", original.id);
     run(app.db, "update messages set created_at = ? where id = ?", timestamp(1), messageId);
     run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ? where id = ?", timestamp(1), timestamp(1), timestamp(1), '{"answer":"小王。"}', original.id);
@@ -274,7 +274,7 @@ describe("command gate bypass watch", () => {
       const dir = join(app.home, "guarded");
       mkdirSync(dir);
       writeFileSync(join(dir, "git"), "");
-      const r = createRun(app, { kind: "ask", spaceId: "personal", title: "示例查询", input: {} });
+      const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例查询", input: {} });
       run(app.db, "update runs set status='done' where id=?", r.id);
       const stop = watchCommandGate(app, r.id, dir);
       const execute = (command: unknown, callId: string) => {

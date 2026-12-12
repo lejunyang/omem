@@ -149,7 +149,7 @@ describe("by: person", () => {
   });
   it("别人替他说做完了先问他；要本人点头的，他说了再问本人", async () => {
     const { app, item, s } = await started([{ id: "a", name: "联调", by: { person: "小王" }, done: "confirm" }]);
-    const r = createRun(app, { kind: "agent", spaceId: "proj", title: "核对" });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "核对" });
     await reportStage(app, item.id, "a", { state: "done", note: "接口已联调", evidence: [r.id] }, { actor: "assistant", userId: "owner", runId: r.id });
     const check = getAsk(app, s("a").askId!);
     expect(check).toMatchObject({ userId: "xw" });

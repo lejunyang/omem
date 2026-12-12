@@ -74,7 +74,7 @@ describe("the recording: what is kept and how a call is matched", () => {
   it("records an ask run's tool calls in its own folder: library reads by their head, outside reads whole; other runs are not recorded", async () => {
     const app = testApp();
     const id = oldSource(app, "plan.md", "约定", `每周四下午三点和小王同步项目 A 进度。\n${"补充说明。".repeat(1000)}`);
-    const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "问", input: {} });
+    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: {} });
     const ctx = { app, runId: asked.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner" };
     const read = await callTool(ctx, "read_source", { source: id });
     expect(read.text.length).toBeGreaterThan(HEAD_KEEP);
@@ -89,7 +89,7 @@ describe("the recording: what is kept and how a call is matched", () => {
     expect(tape[3]).toMatchObject({ args: ["status", "--env", "prod"], text: "healthy\n", code: 0 });
     if (!win) expect(statMode(tapePath(app, asked.id))).toBe(0o600);
 
-    const other = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", input: {} });
+    const other = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", input: {} });
     await callTool({ ...ctx, runId: other.id }, "list_rules", {});
     expect(readTape(app, other.id)).toBeNull();
     // The owner's own calls (the web page, the CLI) are not an agent's.
@@ -104,7 +104,7 @@ describe("the recording: what is kept and how a call is matched", () => {
 
   it("keeps JWTs out of command tapes and event previews, without making redacted commands replayable", () => {
     const app = testApp();
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "凭据", input: {} });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "凭据", input: {} });
     const jwt = [Buffer.from('{"alg":"example"}').toString("base64url"), "a".repeat(300), "signature"].join(".");
     const args = ["whoami"];
     for (const patch of [{ stdout: jwt }, { stderr: jwt }, { args: [jwt] },
@@ -125,7 +125,7 @@ describe("the recording: what is kept and how a call is matched", () => {
 
   it("rebuilds what it can from a run's events when there was no recording, and marks cut results as not replayable", () => {
     const app = testApp();
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "问", input: {} });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: {} });
     const ev = (data: Record<string, unknown>) => addRunEvent(app, r.id, "tool", data);
     ev({ id: "t1", title: "mcp__omem__lark_read", status: "in_progress", input: { command: ["docs", "+fetch", "--doc", "d1"] } });
     ev({ id: "t1", title: "mcp__omem__lark_read", status: "completed", output: "文档正文" });
@@ -189,7 +189,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
 
     // The same answer is one case; other kinds of runs are refused in plain words.
     await expect(collectCase(app, base.runId, { by: "owner" })).rejects.toThrow(/已经在评测集里/);
-    const other = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", input: {} });
+    const other = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", input: {} });
     await expect(collectCase(app, other.id, { by: "owner" })).rejects.toThrow(/只能把助手回答过的问答/);
   });
 
@@ -305,7 +305,7 @@ describe("collecting a session", () => {
     run(app.db, "insert into feedback(id, channel, message_id, run_id, actor_id, actor_kind, emoji, polarity, at) values('fb-session', 'lark', 'om_demo', ?, 'owner', 'owner', 'ThumbsDown', 'negative', ?)", first.runId, at(-90));
     const lastAnswer = `原回答全文：${"乙".repeat(2000)}末尾`;
     const last = pastAsk(app, "再看一下凭据", lastAnswer, { conv: earlier.conv, minutesAgo: 60 });
-    const wake = createRun(app, { kind: "ask", title: "唤醒", input: { conversationId: earlier.conv, wake: true } });
+    const wake = createRun(app, { userId: "owner", kind: "ask", title: "唤醒", input: { conversationId: earlier.conv, wake: true } });
     run(app.db, "update runs set status = 'done', created_at = ? where id = ?", at(-50), wake.id);
     const next = pastAsk(app, "另一个问题", "另一个答案", { conv: earlier.conv, minutesAgo: 40 });
 
@@ -484,7 +484,7 @@ describe.skipIf(win)("guarded commands: recorded when run, replayed without runn
   afterAll(async () => { await server?.close(); });
 
   it("keeps the output and exit code of a command an ask run ran, and gives them back to a re-run that asks the same", async () => {
-    const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "问", input: {} });
+    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: {} });
     const token = issueToolToken({ runId: asked.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
     const live = await exec(["status", "--env", "prod"], token);
     // The agent may see one [omem] line after a failure (command-trouble.ts); the recording keeps the command's own output.
@@ -498,7 +498,7 @@ describe.skipIf(win)("guarded commands: recorded when run, replayed without runn
     expect(tape).toHaveLength(1);
     expect(tape[0]).toMatchObject({ t: "command", name: "acmectl", args: ["status", "--env", "prod"], text: "REAL status --env prod\n", stderr: "warn\n", code: 3 });
 
-    const arm = createRun(app, { kind: "eval-arm", spaceId: "personal", title: "重答", input: {} });
+    const arm = createRun(app, { userId: "owner", kind: "eval-arm", spaceId: "personal", title: "重答", input: {} });
     const replay = new TapeReplay(tape);
     const armToken = issueToolToken({ runId: arm.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", view: { asOf: at(-1), tape: replay } });
     expect(await exec(["status", "--env=prod"], armToken)).toEqual({ code: 3, out: "REAL status --env prod\n", err: "warn\n" });

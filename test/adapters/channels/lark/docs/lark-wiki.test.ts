@@ -258,7 +258,7 @@ describe("feishu docs written as the owner", () => {
     const app = testApp();
     app.config.approvals.waitSeconds = 0;
     const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "补齐两篇文档", input: { conversationId: thread.id } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "补齐两篇文档", input: { conversationId: thread.id } });
     return { app, thread, runId: r.id, ctx: { ...agent(app), runId: r.id } };
   }
 
@@ -296,7 +296,7 @@ describe("feishu docs written as the owner", () => {
     expect(listAsks(app)).toHaveLength(1);
     expect(calls.some(c => ["+create", "+update", "+node-copy", "+move"].includes(c[1]))).toBe(false);
     await answerAsk(app, ask.id, { approved: true, by: "owner" });
-    const next = createRun(app, { kind: "agent", spaceId: "personal", title: "下一次定时任务", input: {} });
+    const next = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "下一次定时任务", input: {} });
     const later = { ...ctx, runId: next.id };
     expect((await callTool(later, "lark_doc_copy", { doc: `${ORIGIN}/wiki/Report`, target: `${ORIGIN}/wiki/Quarter`, summary: "复制本周周报" })).text).toContain("已完整复制");
     expect((await callTool(later, "lark_doc_create", { title: "新季度", content: "目录", parent: request.under })).text).toContain("已在");
@@ -361,7 +361,7 @@ describe("feishu docs written as the owner", () => {
     process.env.OMEM_LARK_APP_SECRET = "test-secret";
     const thread = createThread(app, { spaceId: "personal", channel: "lark", userId: "owner" });
     const asked = addMessage(app, thread.id, "user", "帮我把表格补完", null, { asker: "小李", askerId: "ou_li" });
-    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "补表格", input: { conversationId: thread.id, messageIds: [asked] } });
+    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "补表格", input: { conversationId: thread.id, messageIds: [asked] } });
     const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const seen: { args: string[]; as?: string }[] = [];
     let botAdded = false;
@@ -541,7 +541,7 @@ describe("feishu docs written as the owner", () => {
     await receive(app, { conversationId: thread.id, userId: "owner", text: "另外，改成新的方案" });
     expect((await callTool({ ...ctx, runId: next.id }, "lark_doc_update", edit)).text).toContain("已编辑");
     const other = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const otherRun = createRun(app, { kind: "ask", spaceId: "personal", title: "接着编辑", input: { conversationId: other.id } });
+    const otherRun = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "接着编辑", input: { conversationId: other.id } });
     expect((await callTool({ ...ctx, runId: otherRun.id }, "lark_doc_update", edit)).text).toContain("已编辑");
     // Old records did not carry a host-resolved docEditScope. Resolve their wiki alias on read.
     run(app.db, "update asks set context = json_remove(context, '$.docEditScope') where id = ?", ask.id);

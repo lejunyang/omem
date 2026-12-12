@@ -11,14 +11,14 @@ describe("stopping the service", () => {
       const running = new Promise<void>((ok) => (started = ok));
       registerHandler("brief", () => { started(); return new Promise((_, no) => (fail = no)); });
       startWorker(app);
-      const r = createRun(app, { kind: "brief", spaceId: "personal", title: "简报", input: {} });
+      const r = createRun(app, { userId: "owner", kind: "brief", spaceId: "personal", title: "简报", input: {} });
       await running;
       stopWorker();
       fail(new Error("ACP connection closed"));
       await new Promise((ok) => setTimeout(ok, 50));
       expect(getRun(app, r.id)).toMatchObject({ status: "running", error: null });
       // Nothing new starts meanwhile.
-      const later = createRun(app, { kind: "brief", spaceId: "personal", title: "又一份", input: {} });
+      const later = createRun(app, { userId: "owner", kind: "brief", spaceId: "personal", title: "又一份", input: {} });
       await new Promise((ok) => setTimeout(ok, 2500));
       expect(getRun(app, later.id).status).toBe("queued");
     } finally {

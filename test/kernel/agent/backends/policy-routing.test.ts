@@ -53,7 +53,7 @@ it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖�
     }
     const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) => ({ agent: profile.id, text: "完成", stopReason: "end_turn" }));
     if (route === "quota") backend.mockRejectedValueOnce(agentRunError("达到额度上限", "quota"));
-    const trial = createRun(app, { kind: "study-trial", title: "示例试验" });
+    const trial = createRun(app, { userId: "owner", kind: "study-trial", title: "示例试验" });
     const task = runRole(app, { role: "assistant", spaceId: "personal", task: "运行示例项目的测试", runId: trial.id, choose: "tasks",
       addTools: ["trial_report"], requiredTools: ["trial_report"],
       ...(route === "pinned" ? { execution: { profile: cloud.id, source: "flow", reason: "试验阶段指定" } } : {}),
@@ -97,7 +97,7 @@ it.each([
     setDecisionFetchForTests(judge);
     const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) => ({ agent: profile.id, text: "已整理", stopReason: "end_turn" }));
     if (failFirst) backend.mockRejectedValueOnce(new Error("Agent 进程退出（1）"));
-    const run = createRun(app, { kind: "ingest", title: "整理示例" });
+    const run = createRun(app, { userId: "owner", kind: "ingest", title: "整理示例" });
     await runRole(app, { role: "ingest", spaceId: "personal", task: "文".repeat(1501), runId: run.id,
       onEvent: e => addRunEvent(app, run.id, e.type, e) });
     expect(backend.mock.calls.map(call => call[1].id)).toEqual(order.slice(0, failFirst ? 2 : 1));

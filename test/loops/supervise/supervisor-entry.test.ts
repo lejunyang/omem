@@ -98,7 +98,7 @@ it("creates through the tool, forwards verbatim from another conversation and ch
   const { app, ctx, created, thread } = entries();
   const ai = { profile: "codex", model: "sample", effort: "high" };
   const initial = addMessage(app, thread.id, "user", "让助手盯着原目标");
-  const ask = createRun(app, { kind: "ask", title: "开始长任务", input: { conversationId: thread.id, messageIds: [initial] } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", title: "开始长任务", input: { conversationId: thread.id, messageIds: [initial] } });
   const result = await callTool({ ...ctx, runId: ask.id }, "start_long_task", { goal: "原目标", ai, budget: { hours: 5 } });
   expect(result.isError, result.text).toBe(false);
   const task = created();
@@ -108,13 +108,13 @@ it("creates through the tool, forwards verbatim from another conversation and ch
   const text = "  第一行\n  第二行";
   const args = { task_id: task.id, text };
   const message = addMessage(app, thread.id, "user", text);
-  const outside = createRun(app, { kind: "ask", title: "转达本人的要求", input: { conversationId: thread.id, messageIds: [message] } });
+  const outside = createRun(app, { userId: "owner", kind: "ask", title: "转达本人的要求", input: { conversationId: thread.id, messageIds: [message] } });
   const sent = await callTool({ ...ctx, runId: outside.id }, "message_supervisor", args);
   expect(sent.isError, sent.text).toBe(false);
   expect((await callTool({ ...ctx, writable: [] }, "message_supervisor", args)).isError).toBe(true);
   createSpace(app, { id: "other", name: "项目 B" });
   expect((await callTool({ ...ctx, spaceId: "other", spaces: ["other"] }, "long_task_status", { task_id: task.id })).isError).toBe(true);
-  const runId = createRun(app, { kind: "ask", title: "看进展", input: { conversationId: task.threadId } });
+  const runId = createRun(app, { userId: "owner", kind: "ask", title: "看进展", input: { conversationId: task.threadId } });
   expect((await callTool({ ...ctx, runId: runId.id }, "long_task_status", {})).text).toContain(task.id);
   const foreign = { ...ctx, userId: "another" };
   expect((await callTool(foreign, "long_task_status", { task_id: task.id })).isError).toBe(true);

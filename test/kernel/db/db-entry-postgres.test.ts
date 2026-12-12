@@ -118,7 +118,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     expect(Number(one<{ n: number }>(main.db, "select count(*) n from chunks where source_id=?", source.id)!.n)).toBeGreaterThan(0);
     const memory = remember(main, { spaceId: "personal", kind: "experience", content: "退款超过五千元找主管签字", createdBy: "user" });
     expect(getMemory(main, memory.id).content).toBe("退款超过五千元找主管签字");
-    const runRow = createRun(main, { kind: "ask", spaceId: "personal", title: "退款怎么审批" });
+    const runRow = createRun(main, { userId: "owner", kind: "ask", spaceId: "personal", title: "退款怎么审批" });
     expect(one(main.db, "select title, status from runs where id=?", runRow.id)).toMatchObject({ title: "退款怎么审批" });
     // The full-text query goes through the search process, which opens its own PostgreSQL connection.
     const chunks = await queryText(main, "pg-entry", "chunk", { terms: queryTerms("退款审批"), spaces: ["personal"], limit: 5 });

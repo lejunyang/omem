@@ -24,7 +24,7 @@ afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db
 const hit = (type: Hit["type"], id: string, extra: Partial<Hit> = {}): Hit => ({ type, id, spaceId: "personal", title: id, path: id, snippet: "线索", score: 1, via: ["全文"], ...extra });
 function begin(app: ReturnType<typeof setup>, id = "turn", kind = "ask", input = {}) {
   if (!one(app.db, "select id from runs where id = ?", id)) {
-    const r = createRun(app, { kind: "ask", title: "测试", spaceId: "personal" });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "测试", spaceId: "personal" });
     run(app.db, "update runs set id = ? where id = ?", id, r.id);
   }
   beginSearchLog(app, { id, kind, input, userId: "owner", spaceId: "personal" });
@@ -91,7 +91,7 @@ describe("search log", () => {
     const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "policy", title: "制度", text: "差旅报销制度" });
     const mem = remember(app, { spaceId: "personal", kind: "fact", content: "报销要留凭据", createdBy: "user" });
     await writePage(app, "personal", "guide", { meta: { title: "报销", kind: "page" }, body: `[制度](src:${source.id}#L1-L1)` });
-    const r = createRun(app, { kind: "ask", title: "查报销", spaceId: "personal" }); begin(app, r.id);
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "查报销", spaceId: "personal" }); begin(app, r.id);
     searchRun.run(r.id, () => recordSearch(app, "报销", ["personal"], [hit("page", "personal/guide", { path: "guide" }), hit("memory", mem.id), hit("chunk", "c", { sourceId: source.id })]));
     const ctx = { app, runId: r.id, spaceId: "personal", userId: "owner", actor: "agent" as const, spaces: null, tools: null };
     await callTool(ctx, "read_page", { page: "guide" });

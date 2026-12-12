@@ -6,7 +6,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { getMockSet, listMockSets } from "../../../src/loops/mocks/store.ts";
 import type { AppEvent } from "../../../src/core/app.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, runUser } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 
 describe("Mock 提议", () => {
@@ -101,8 +101,8 @@ describe("Mock 提议", () => {
     const original = createThread(app, { spaceId: "personal", channel: "mock-assist" });
     const work = createThread(app, { spaceId: "demo", channel: "web", parentId: original.id });
     const child = createThread(app, { spaceId: "demo", channel: "web", parentId: work.id });
-    const assistRun = createRun(app, { kind: "ask", title: "Mock 提问", input: { conversationId: original.id } });
-    const delegated = createRun(app, { kind: "agent", title: "Mock 草拟", parentId: assistRun.id, input: { threadId: child.id } });
+    const assistRun = createRun(app, { userId: "owner", kind: "ask", title: "Mock 提问", input: { conversationId: original.id } });
+    const delegated = createRun(app, { userId: runUser(app, assistRun.id), kind: "agent", title: "Mock 草拟", parentId: assistRun.id, input: { threadId: child.id } });
     const proposed = await callTool({ ...ctx, runId: delegated.id }, "propose_mock_change", {
       changes: [{ ...evidence, kind: "create", name: "对话关联", sites: [] }, scene("new")],
     });
@@ -115,7 +115,7 @@ describe("Mock 提议", () => {
     expect((await server.inject(`/api/mocks/${p.setId}/proposals?proposal=${p.id}`)).json()).toMatchObject(meta);
     expect(events).toContainEqual(expect.objectContaining({ entity: "mock-proposal", proposalId: p.id, ...meta }));
     expect((await accept(p)).json()).toMatchObject({ status: "accepted", ...meta });
-    const later = createRun(app, { kind: "ask", title: "Mock 续改", input: { conversationId: original.id } });
+    const later = createRun(app, { userId: "owner", kind: "ask", title: "Mock 续改", input: { conversationId: original.id } });
     const proposal = await callTool({ ...ctx, runId: later.id }, "propose_mock_change", { setId: p.setId, changes: [scene("later")] });
     const next = JSON.parse(proposal.text);
     expect(next.conversationId).toBe(original.id);

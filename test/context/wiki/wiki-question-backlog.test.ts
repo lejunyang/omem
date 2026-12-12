@@ -46,10 +46,10 @@ describe("Wiki question backlog selection and lapse", () => {
     for (const id of ["personal", "a", "b", "c"]) for (let i = 0; i < 3; i++) question(app, `${id}/${i}`, id);
     app.config.wiki.questions.nightly = 4;
     expect(nightlyQuestionCandidates(app)).toHaveLength(4);
-    createRun(app, { kind: "wiki-resolve", spaceId: "a", title: "排队" });
-    const busy = createRun(app, { kind: "wiki-resolve", spaceId: "b", title: "进行中" });
+    createRun(app, { userId: "owner", kind: "wiki-resolve", spaceId: "a", title: "排队" });
+    const busy = createRun(app, { userId: "owner", kind: "wiki-resolve", spaceId: "b", title: "进行中" });
     run(app.db, "update runs set status = 'running' where id = ?", busy.id);
-    const today = createRun(app, { kind: "wiki-resolve", spaceId: "c", title: "今夜已查过", input: { nightly: new Date().toISOString().slice(0, 10) } });
+    const today = createRun(app, { userId: "owner", kind: "wiki-resolve", spaceId: "c", title: "今夜已查过", input: { nightly: new Date().toISOString().slice(0, 10) } });
     run(app.db, "update runs set status = 'done' where id = ?", today.id);
     expect(nightlyQuestionCandidates(app).map((q) => q.spaceId)).toEqual(["personal", "personal", "personal"]);
     app.config.wiki.questions.nightly = 0;

@@ -232,7 +232,7 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
   const root = join(app.home, "workspaces", "fixture");
   const first = join(root, "first"), second = join(root, "second"), hidden = join(root, "hidden"), ro = join(home, "readonly");
   // When the read-only view is unavailable, launch records the fallback on this run.
-  const runId = createRun(app, { kind: "code", spaceId: "personal", title: "多工作树挂载" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "多工作树挂载" }).id;
   const inbox = join(app.home, "artifacts", "inbox", runId);
   const program = join(home, "program");
   for (const dir of [first, second, hidden, ro, inbox, program]) mkdirSync(dir, { recursive: true });

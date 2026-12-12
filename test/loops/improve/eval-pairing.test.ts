@@ -106,7 +106,7 @@ describe("evaluation scouts over fake ACP", () => {
     const conv = ensureConversation(app, { spaceId: "personal" });
     const msg = addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
     run(app.db, "update messages set created_at=? where id=?", old, msg);
-    const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
+    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
     run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
     caseId = (await collectCase(app, asked.id, { by: "owner", rubric: ["按新做法处理"] })).id;
   });
@@ -160,7 +160,7 @@ describe("evaluation scouts over fake ACP", () => {
     const conv = ensureConversation(app, { spaceId: "personal" });
     const msg = addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
     run(app.db, "update messages set created_at=? where id=?", old, msg);
-    const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
+    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
     run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
     recordTool(app, asked.id, "read_source", { source: frozen }, { text: "按新做法处理。", isError: false }, 1, false);
     const profile = { tool: "read_profile", args: { subject: "person:people/小王" } };
@@ -225,7 +225,7 @@ describe("evaluation scouts over fake ACP", () => {
     for (const [i, question] of ["项目 A 应该怎么处理", "再核对一次项目 A 的处理方式"].entries()) {
       const at = new Date(Date.now() - (60 - i * 2) * 60_000).toISOString();
       const msg = addMessage(app, conv, "user", question, null);
-      const r = createRun(app, { kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [msg] } });
+      const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [msg] } });
       run(app.db, "update messages set created_at=? where id=?", at, msg);
       run(app.db, "update runs set status='done',created_at=?,output=? where id=?", at, JSON.stringify({ answer: "旧做法" }), r.id);
       ids.push(r.id);
@@ -240,7 +240,7 @@ describe("evaluation scouts over fake ACP", () => {
     expect(e.summary?.configs[0].pairing?.runs).toBe(1);
   }, 60_000);
   it("counts missing complete usage separately from zero consumption", () => {
-    const r = createRun(app, { kind: "eval-arm", title: "缺报" });
+    const r = createRun(app, { userId: "owner", kind: "eval-arm", title: "缺报" });
     addRunEvent(app, r.id, "usage", { used: 51, size: 1000 });
     expect(latestUsage(app, r.id).usage).toEqual({ input: 0, output: 0, cached: null, reported: 0, missing: 1 });
     addRunEvent(app, r.id, "usage", { input: 0, output: 0, cached: 0 });

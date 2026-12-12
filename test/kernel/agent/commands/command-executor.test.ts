@@ -76,7 +76,7 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   app.config.agents.ownSandbox.mode = "require";
   if (proxy) app.config.security.egress.mode = "all-sandboxed";
-  const runId = createRun(app, { kind: "code", title: "示例" }).id;
+  const runId = createRun(app, { userId: "owner", kind: "code", title: "示例" }).id;
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId, profile, cwd });
   function invoke(command: string) {
     return launchRun(profile, { app, mcp: prep.mcp, ownSandbox: prep.isolation.box, runId }, (_account, ownSandbox) =>
@@ -390,7 +390,7 @@ read line; printf "%s" "$line"
 `, { mode: 0o755 });
   app.config.agents.ownSandbox.mode = "require";
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const runId = createRun(app, { kind: "ask", spaceId: personalSpaceId("member"), title: "示例", input: {} }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId("member"), title: "示例", input: {} }).id;
   // The member's run on the owner's AI login: no account of his on the profile, so the owner's sandbox.
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId("member"), userId: "member", runId, profile, cwd });
   expect(prep.isolation.box).toBeTruthy();
@@ -443,7 +443,7 @@ it.skipIf(!support.ok).each(["本人沙箱", "成员自有账号"])("%s：受保
   const account = member ? localAccount(app, user, base.id) : undefined;
   const profile = { ...base, ownAccount: account };
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const runId = createRun(app, { kind: "ask", spaceId: personalSpaceId(user), title: "示例", input: {} }).id;
+  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId(user), title: "示例", input: {} }).id;
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId(user), userId: user, runId, profile, cwd });
   try {
     const child = launch("/bin/sh", ["-ec", [

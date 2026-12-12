@@ -3,7 +3,7 @@ import { git } from "../../../src/core/git.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import * as runs from "../../../src/kernel/agent/run/runs.ts";
-import { addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { createWorkerAsk } from "../../../src/loops/supervise/supervisor-code.ts";
 import { addTask, taskForFinding, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
@@ -94,7 +94,7 @@ describe("长任务跟进", () => {
     expect(commit("起点").ok).toBe(true);
     const base = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
     run(app.db, "update spaces set root_path=? where id=?", dir, task.spaceId);
-    const code = createRun(app, { kind: "code", spaceId: task.spaceId, title: "校对说明", input: { longTaskId: task.id } });
+    const code = createRun(app, { userId: "owner", kind: "code", spaceId: task.spaceId, title: "校对说明", input: { longTaskId: task.id } });
     setRunOutput(app, code.id, { worktrees: [{ space: task.spaceId, path: dir, branch: "work", base, commits: true }] });
     const stub = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
       setRunOutput(app, input.runId!, { supervisorReport: { stage: "核对" } });
@@ -458,7 +458,7 @@ describe("长任务跟进", () => {
   it("定时检查只把最近有事实的在跑工作交给助手跟进", async () => {
     const { app, task } = await setup();
     const ctx = turn(app, task);
-    const child = createRun(app, { kind: "code", title: "编辑说明", parentId: ctx.run.id });
+    const child = createRun(app, { userId: runUser(app, ctx.run.id), kind: "code", title: "编辑说明", parentId: ctx.run.id });
     patchSupervisorState(app, task.id, { lastWake: new Date(Date.now() - 45 * 60000).toISOString() });
     run(app.db, "update runs set status='done' where id=?", ctx.run.id);
     run(app.db, "delete from run_events where run_id=?", child.id);
@@ -472,7 +472,7 @@ describe("长任务跟进", () => {
   it("工作早已结束时，后端会话清理写到旧运行上的状态行不算进展，不叫醒跟进", async () => {
     const { app, task } = await setup();
     const ctx = turn(app, task);
-    const child = createRun(app, { kind: "code", title: "编辑说明", parentId: ctx.run.id });
+    const child = createRun(app, { userId: runUser(app, ctx.run.id), kind: "code", title: "编辑说明", parentId: ctx.run.id });
     const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
     run(app.db, "update runs set status='done', finished_at=? where id=?", ago(120), child.id);
     run(app.db, "update runs set status='done' where id=?", ctx.run.id);
@@ -496,7 +496,7 @@ describe("长任务跟进", () => {
     const { app, task } = await setup();
     run(app.db, "update long_tasks set status='active' where id=?", task.id);
     const ctx = turn(app, task);
-    const worker = createRun(app, { kind: "code", title: "编码", parentId: ctx.run.id });
+    const worker = createRun(app, { userId: runUser(app, ctx.run.id), kind: "code", title: "编码", parentId: ctx.run.id });
     const questions = ["是否扩大目录？", "是否改业务约束？"].map(question => {
       const ask = createWorkerAsk(app, { runId: worker.id, question });
       return { questionId: ask.id, question, options: ["维持", "变更"], prefer: "维持", why: "沿用任务书" };
@@ -538,7 +538,7 @@ describe("长任务跟进", () => {
     const { app, task } = await setup();
     run(app.db, "update long_tasks set status='active' where id=?", task.id);
     const supervisor = turn(app, task);
-    const worker = createRun(app, { kind: "code", title: "校对说明", parentId: supervisor.run.id });
+    const worker = createRun(app, { userId: runUser(app, supervisor.run.id), kind: "code", title: "校对说明", parentId: supervisor.run.id });
     const newFinding = taskForFinding(app, worker.id, { id: 1, title: "额外修改", suggestion: "", file_path: null, check_name: "评审" }, "review-lead");
     let parent = newFinding;
     for (let i = 0; i < 3; i++) {

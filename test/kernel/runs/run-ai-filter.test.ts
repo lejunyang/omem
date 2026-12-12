@@ -6,11 +6,11 @@ import { testApp } from "../../helpers.ts";
 describe("runs by backend and model", () => {
   it("lists the backends and models of recent runs and filters by them", () => {
     const app = testApp();
-    const a = createRun(app, { kind: "ingest", title: "整理 A" });
-    const b = createRun(app, { kind: "ingest", title: "整理 B" });
-    const c = createRun(app, { kind: "ingest", title: "整理 C" });
-    const old = createRun(app, { kind: "ingest", title: "更早的" });
-    const d = createRun(app, { kind: "ingest", title: "整理 D" });
+    const a = createRun(app, { userId: "owner", kind: "ingest", title: "整理 A" });
+    const b = createRun(app, { userId: "owner", kind: "ingest", title: "整理 B" });
+    const c = createRun(app, { userId: "owner", kind: "ingest", title: "整理 C" });
+    const old = createRun(app, { userId: "owner", kind: "ingest", title: "更早的" });
+    const d = createRun(app, { userId: "owner", kind: "ingest", title: "整理 D" });
     run(app.db, "update runs set ai = ? where id = ?", JSON.stringify({ profile: "codex", model: "model-a", effort: "high" }), a.id);
     run(app.db, "update runs set ai = ? where id = ?", JSON.stringify({ profile: "codex", model: "model-b" }), b.id);
     run(app.db, "update runs set ai = ? where id = ?", JSON.stringify({ profile: "codex", model: "model-a" }), d.id);

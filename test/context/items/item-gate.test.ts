@@ -39,7 +39,7 @@ function fixture() {
   return app;
 }
 const ctxFor = (app: App, runId: string) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
-const ingestRun = (app: App) => createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料", input: { sourceIds: [] } });
+const ingestRun = (app: App) => createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料", input: { sourceIds: [] } });
 
 /** The decision model answers `choice` with this probability (scene item: keep / candidate). */
 function decision(app: App, choice: "keep" | "candidate" | "skip", p: number, seen?: (body: string) => void) {
@@ -60,7 +60,7 @@ describe("items the assistant makes on its own", () => {
     const app = fixture();
     const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     const said = addMessage(app, thread.id, "user", "周五下午提醒我交报销单");
-    const turn = createRun(app, { kind: "ask", spaceId: "personal", title: "提醒", input: { conversationId: thread.id, messageIds: [said] } });
+    const turn = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "提醒", input: { conversationId: thread.id, messageIds: [said] } });
     const r = await callTool(ctxFor(app, turn.id), "upsert_item", { title: "交报销单", kind: "reminder", remind_at: new Date(Date.now() + 86400_000).toISOString() });
     expect(r.isError, r.text).toBe(false);
     const item = listItems(app, { status: "all" })[0];
@@ -245,7 +245,7 @@ describe("items the assistant makes on its own", () => {
       return { text: "没有要改的", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
     });
     try {
-      const r = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料", input: { sourceIds: [src.id] } });
+      const r = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料", input: { sourceIds: [src.id] } });
       await __testHandlers.get("ingest")!({ app, run: r, signal: new AbortController().signal, event() {}, output() {} } as never);
     } finally { fake.mockRestore(); }
     expect(tasks[0]).toContain("本人最近对你自动建的事项的取舍");

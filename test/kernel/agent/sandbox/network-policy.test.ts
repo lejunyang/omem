@@ -276,7 +276,7 @@ it("restrict-new leaves current work alone; user cancellation stays cancellation
 
 it.each([false, true])("stops an ACP role attempt (pooled=%s) and hands completed writes to the next backend", async (reuseSession) => {
   const { app, spare } = await fixture();
-  const run = createRun(app, { kind: "ingest", spaceId: "personal", title: "网络中断接手" });
+  const run = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "网络中断接手" });
   let connected!: () => void;
   const ready = new Promise<void>((r) => { connected = r; });
   const task = runRole(app, { role: "summarizer", spaceId: "personal", runId: run.id, reuseSession, task: "总结材料", onEvent: (e) => {
@@ -295,7 +295,7 @@ it("switches a live conversation turn after TUN loss and keeps the replacement f
   const { app } = await fixture();
   const t = createThread(app, { channel: "web", spaceId: "personal" });
   addMessage(app, t.id, "user", "继续处理材料");
-  const run = createRun(app, { kind: "ask", spaceId: "personal", title: "网络中断对话", input: { conversationId: t.id } });
+  const run = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "网络中断对话", input: { conversationId: t.id } });
   let connected!: () => void;
   const ready = new Promise<void>((r) => { connected = r; });
   const ctx: RunContext = { app, run, signal: new AbortController().signal, event: (type, data) => { addRunEvent(app, run.id, type, data); if (type === "status" && (data as { text: string }).text?.includes("已连接")) connected(); }, output: () => {} };

@@ -8,7 +8,7 @@ import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { listTasks } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { codeWork } from "../../../src/loops/coding/tasks/code-works.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { App } from "../../../src/core/app.ts";
@@ -69,8 +69,8 @@ describe("a delegation that writes a design first", () => {
     let again: App | undefined;
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
       codeChainFor(app, r1);
 
       // The check before coding says a design is worth it: the designer writes one and the round ends waiting.
@@ -165,8 +165,8 @@ describe("a delegation that writes a design first", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true, design: "never" }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true, design: "never" }, parentId: ask.id });
       codeChainFor(app, r1);
       expect((await work(app, r1.id)).verdict).not.toBe("awaiting-design");
       expect(listAsks(app, { status: "pending" }).some((a) => a.handler === "design-confirm")).toBe(false);
@@ -186,7 +186,7 @@ describe("designs and delegations without an agent", () => {
   const { dir } = repo();
   createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
   const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-  const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
   const ctx = (extra: Partial<ToolContext> = {}): ToolContext => ({ app, runId: ask.id, spaceId: "shop-api", spaces: ["shop-api", "personal"], tools: null, actor: "agent", userId: OWNER, ...extra });
   const external = () => {
     const d = createDesign(app, { spaceId: "shop-api", title: "小王的退款方案", origin: "external", author: "小王", repos: ["shop-api"], userId: OWNER });
@@ -209,7 +209,7 @@ describe("designs and delegations without an agent", () => {
 
   it("checks plan_tasks' decision and puts finish_task's deviation onto it", async () => {
     const own = createDesign(app, { spaceId: "shop-api", title: "退款", origin: "own", userId: OWNER });
-    const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "改退款", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+    const r = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款", input: { task: "改退款", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
     submitRevision(app, own.id, { decisions: [{ kind: "remove", title: "删掉页面里的合计", fields: { removes: { brief: "两处合计" }, users: { brief: "只有退款页" }, fallback: { brief: "不涉及：页面改调接口" }, cleanup: { brief: "不涉及" } } }] });
     decideDesign(app, own.id, { action: "approve", by: "owner" });
     setDesignWork(app, own.id, r.id);
@@ -231,7 +231,7 @@ describe("designs and delegations without an agent", () => {
   it("leaves the confirmation to the assistant that delegated when the setting says so and nothing waits on the owner", async () => {
     app.config.agents.design = { mode: "auto", confirm: "assistant" };
     try {
-      const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "改退款", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+      const r = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款", input: { task: "改退款", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
       codeChainFor(app, r);
       const d = createDesign(app, { spaceId: "shop-api", title: "退款", origin: "own", workId: r.id, userId: OWNER });
       submitRevision(app, d.id, { decisions: [{ kind: "remove", title: "删掉页面里的合计", fields: { removes: { brief: "两处合计" }, users: { brief: "只有退款页" }, fallback: { brief: "不涉及" }, cleanup: { brief: "不涉及" } } }] });
@@ -256,7 +256,7 @@ describe("designs and delegations without an agent", () => {
   });
 
   it("goes on to code without the design when the owner says so while it waits", async () => {
-    const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "改退款", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+    const r = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款", input: { task: "改退款", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
     codeChainFor(app, r);
     const d = createDesign(app, { spaceId: "shop-api", title: "退款", origin: "own", workId: r.id, userId: OWNER });
     submitRevision(app, d.id, { decisions: [{ kind: "remove", title: "删掉页面里的合计", fields: { removes: { brief: "两处合计" }, users: { brief: "只有退款页" }, fallback: { brief: "不涉及" }, cleanup: { brief: "不涉及" } } }] });
@@ -298,7 +298,7 @@ describe("a branch review against a design", () => {
     checks: {},
   };
   const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-  const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "评审", input: { conversationId: t.id } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "评审", input: { conversationId: t.id } });
   const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop-api", spaces: ["shop-api", "personal"], tools: null, actor: "agent", userId: OWNER };
   const exec = (id: string) => {
     run(app.db, "update runs set status = 'running' where id = ?", id);

@@ -63,7 +63,7 @@ describe("delegation workspaces from the assistant", () => {
 
   it("lists what delegations left behind, cleans only what the owner agreed to, then lets the space move", async () => {
     // A finished, unapplied delegation with a change in its worktree.
-    const r = createRun(app, { kind: "code", spaceId: "shop", title: "改按钮", input: { task: "改按钮", repos: ["shop"] } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "改按钮", input: { task: "改按钮", repos: ["shop"] } });
     const work = join(app.runsDir, r.id, "work", "shop");
     git(first, "worktree", "add", "-q", "-b", `omem/${r.id}`, work, "HEAD");
     writeFileSync(join(work, "app.ts"), "export const a = 2;\n");
@@ -98,7 +98,7 @@ describe("delegation workspaces from the assistant", () => {
   });
 
   it("moves the space to another clone once unapplied work is let go, and only to the same repository", async () => {
-    const r = createRun(app, { kind: "code", spaceId: "shop", title: "改标题", input: { task: "改标题", repos: ["shop"] } });
+    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "改标题", input: { task: "改标题", repos: ["shop"] } });
     const work = join(app.runsDir, r.id, "work", "shop");
     git(second, "worktree", "add", "-q", "-b", `omem/${r.id}`, work, "HEAD");
     setRunOutput(app, r.id, { worktrees: [{ space: "shop", path: work, branch: `omem/${r.id}`, base: git(second, "rev-parse", "HEAD").trim() }] });

@@ -185,7 +185,7 @@ describe("doubao backend", () => {
 
   it.each([false, true])("waits for this run's own reply before retrying a 409 (interrupt=%s)", async needsInterrupt => {
     const app = authorizedApp();
-    const r = createRun(app, { kind: "ask", title: "任务" });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "任务" });
     app.db.prepare("insert into session_cleanup(backend_key,session_id,transport,app_id,cwd,run_id,owner_pid,ready,retry_at,user_id,reply_id,reply_run_id) values('doubao:cli_bot','S1','doubao','cli_bot','',?,0,-1,'','owner','A0',?)").run(r.id, r.id);
     let posts = 0, polls = 0, interrupts = 0;
     const uuids: string[] = [];
@@ -211,7 +211,7 @@ describe("doubao backend", () => {
 
   it("records each artifact once in audit metadata and keeps its link in the answer", async () => {
     const app = authorizedApp();
-    const r = createRun(app, { kind: "ask", title: "任务" });
+    const r = createRun(app, { userId: "owner", kind: "ask", title: "任务" });
     const artifact = { id: "a1", type: "artifact", artifact_type: "document", name: "项目 A", document: { url: "https://tenant.larkoffice.com/docx/demo" } };
     setDoubaoFetchForTests(async (_url, init) => init?.method === "POST" ? ok({ id: "S1", messages: [{ id: "Q1" }] }) : stream([["artifact", artifact], ["artifact", artifact], ["text", { id: "t1", text: "保密正文" }], ["message.completed", {}]]));
     const result = await runDoubao(profile, { app, runId: r.id, cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp });
@@ -473,7 +473,7 @@ describe("doubao backend", () => {
     });
     const turn = (text: string) => {
       addMessage(app, thread.id, "user", text);
-      const run = createRun(app, { kind: "ask", title: text, input: { conversationId: thread.id } });
+      const run = createRun(app, { userId: "owner", kind: "ask", title: text, input: { conversationId: thread.id } });
       return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id).slice(-1));
     };
     await turn("样品选蓝色");

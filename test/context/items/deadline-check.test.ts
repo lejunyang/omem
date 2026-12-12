@@ -54,11 +54,11 @@ describe("临期预查", () => {
     const withEvent = make();
     addItemEvent(app, withEvent.id, "note", "已核对", "agent");
     const withRun = make();
-    const job = createRun(app, { kind: "ask", title: "核对过" });
+    const job = createRun(app, { userId: "owner", kind: "ask", title: "核对过" });
     addScope(app, job.id, "item", withRun.id);
     run(app.db, "update runs set status='done',finished_at=? where id=?", at(-2), job.id);
     const withQueuedRun = make();
-    createRun(app, { kind: "code", title: "排队", input: { itemId: withQueuedRun.id } });
+    createRun(app, { userId: "owner", kind: "code", title: "排队", input: { itemId: withQueuedRun.id } });
     const withFlow = make();
     run(app.db, "insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at) values(?,'sample','{}',?,'owner',?)", withFlow.id, at(-40), at(-40));
     expect(queueDeadlineCheck(app, now)).toBeNull();

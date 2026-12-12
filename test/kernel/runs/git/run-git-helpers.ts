@@ -27,7 +27,7 @@ export function gitFixture() {
   git(workspace, ["update-ref", "refs/remotes/origin/private", base]);
   git(workspace, ["tag", "private-tag"]);
   createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: workspace });
-  const id = createRun(app, { kind: "code", title: "编码", spaceId: "repo" }).id;
+  const id = createRun(app, { userId: "owner", kind: "code", title: "编码", spaceId: "repo" }).id;
   run(app.db, "update runs set status='running' where id=?", id);
   setRunOutput(app, id, { worktrees: [{ space: "repo", path: workspace, branch: "feat/task", base, commits: true }] });
   app.config.agents.cloudTools.git = true;

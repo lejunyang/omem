@@ -94,7 +94,7 @@ it("runs a temporary Doubao session through the fake OpenAPI rather than the mod
   const result = await probeCloud(app, profile.id);
   expect(created).toBe(true);
   expect(result.level).toBe(2);
-  const id = createRun(app, { kind: "ask", title: "云端回答" }).id;
+  const id = createRun(app, { userId: "owner", kind: "ask", title: "云端回答" }).id;
   run(app.db, "update runs set status='running' where id=?", id);
   await runBackend(app, profile, { cwd: app.home, prompt: "按已有材料回答", runId: id, capabilities: backendCapabilities(profile) }, () => {});
   expect(getRun(app, id).output.cloudExecution).toMatchObject({ backend: "doubao", commandsApproved: false });

@@ -36,7 +36,7 @@ createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath:
 
 /** What runCodeTask leaves behind once the coder is done, without running an agent. */
 function finishedRun(changes: Record<string, Record<string, string>>) {
-  const r = createRun(app, { kind: "code", spaceId: "shop", title: "订单页显示退款状态", input: { task: "订单页显示退款状态", repos: Object.keys(changes) } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "订单页显示退款状态", input: { task: "订单页显示退款状态", repos: Object.keys(changes) } });
   const worktrees: WorktreeRef[] = [];
   const repos: { space: string; diffStat: string; diffBytes: number; check: null }[] = [];
   mkdirSync(join(app.runsDir, r.id, "patches"), { recursive: true });
@@ -117,7 +117,7 @@ describe("delegated coding across repositories", () => {
     });
     sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-api": "origin/feature/refund" }), id);
     const first = getRun(app, id);
-    const next = createRun(app, { kind: "code", spaceId: "shop", title: "第二轮", input: { continueFrom: id } });
+    const next = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "第二轮", input: { continueFrom: id } });
     setRunOutput(app, next.id, first.output);
     sql(app.db, "update runs set status='done' where id=?", next.id);
     const before = sh(api, "status", "--porcelain");

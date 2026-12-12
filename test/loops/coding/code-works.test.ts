@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { codeWork, listCodeWorks } from "../../../src/loops/coding/tasks/code-works.ts";
 import { addTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
-import { addRunEvent, createRun, listRuns, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser, listRuns, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { recordReview } from "../../../src/loops/coding/review/review.ts";
 import { run } from "../../../src/core/db.ts";
 import { OWNER } from "../../../src/core/users.ts";
@@ -18,29 +18,29 @@ describe("coding work for the run page", () => {
     const app = testApp();
     try {
       // Coding now.
-      const coding = createRun(app, { kind: "code", spaceId: "personal", title: "退款只按已发货的行计算", input: { task: "退款按行算", taskMode: true, repos: ["personal"] } });
+      const coding = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款只按已发货的行计算", input: { task: "退款按行算", taskMode: true, repos: ["personal"] } });
       setRunOutput(app, coding.id, { worktrees: [wt("personal", "feat/refund-shipped")] });
       run(app.db, "update runs set status = 'running' where id = ?", coding.id);
       addTask(app, coding.id, { title: "可退金额只算未发货的行", kind: "build", state: "done" }, "coder");
       addTask(app, coding.id, { title: "优惠券按行均摊", kind: "build", state: "coding" }, "coder");
       addTask(app, coding.id, { title: "重复提交只退一次", kind: "fix", state: "todo" }, "review-lead");
       // Done, waiting to be confirmed (two rounds).
-      const ready = createRun(app, { kind: "code", spaceId: "personal", title: "取消后恢复重新申请入口", input: { task: "恢复入口", taskMode: true } });
+      const ready = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "取消后恢复重新申请入口", input: { task: "恢复入口", taskMode: true } });
       setRunOutput(app, ready.id, { worktrees: [wt("personal", "feat/refund-reapply")] });
-      const round2 = createRun(app, { kind: "code", spaceId: "personal", title: "交办第 2 轮：修改项 T2", input: { continueFrom: ready.id, round: 2, taskMode: true } });
+      const round2 = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "交办第 2 轮：修改项 T2", input: { continueFrom: ready.id, round: 2, taskMode: true } });
       setRunOutput(app, round2.id, { verdict: "approved" });
       done(app, ready.id, round2.id);
       // Stopped by the owner on the web.
-      const stopped = createRun(app, { kind: "code", spaceId: "personal", title: "清理旧的退款接口", input: { task: "清理" } });
+      const stopped = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "清理旧的退款接口", input: { task: "清理" } });
       setRunOutput(app, stopped.id, { stoppedByOwner: "本人在网页上停下", worktrees: [wt("personal", "chore/drop-old-api")] });
       run(app.db, "update runs set status = 'cancelled' where id = ?", stopped.id);
       // A question for the owner, but nothing has happened for a week.
-      const asked = createRun(app, { kind: "code", spaceId: "personal", title: "订单导出加上售后状态", input: { task: "导出", taskMode: true } });
+      const asked = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "订单导出加上售后状态", input: { task: "导出", taskMode: true } });
       addTask(app, asked.id, { title: "部分退款的导出状态", kind: "build", state: "owner", question: "写什么？", options: ["部分退款", "按最后一笔"] }, "coder");
       done(app, asked.id);
       run(app.db, "update runs set created_at = '2026-01-01T00:00:00Z', finished_at = '2026-01-01T00:00:00Z' where id = ?", asked.id);
       // Pushed long ago.
-      const pushed = createRun(app, { kind: "code", spaceId: "personal", title: "售后单列表加筛选", input: { task: "筛选" } });
+      const pushed = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "售后单列表加筛选", input: { task: "筛选" } });
       setRunOutput(app, pushed.id, { verdict: "approved", appliedAt: "2026-10-01T00:00:00Z", worktrees: [wt("personal", "feat/filter")], pushed: [{ space: "personal", branch: "feat/filter", at: "2026-10-01T00:00:00Z" }] });
       done(app, pushed.id);
 
@@ -67,8 +67,8 @@ describe("coding work for the run page", () => {
       const { keys } = saveReqs(app, [{ op: "add", key: "m", kind: "module", title: "售后" }, { op: "add", key: "f", parent: "$m", kind: "feature", title: "可退金额只算未发货的行" }], { by: "user", label: "本人" }, { canWrite: () => {}, canRead: () => {}, defaultSpace: "personal" });
       const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造", userId: OWNER }, "user");
       addLocalMaterials(app, item.id, [{ kind: "req", ref: keys.m }], OWNER, "user");
-      const root = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款按行算", itemId: item.id, repos: ["mall-web"] } });
-      const round = createRun(app, { kind: "code", spaceId: "personal", title: "交办第 2 轮", input: { continueFrom: root.id, round: 2 } });
+      const root = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: { task: "退款按行算", itemId: item.id, repos: ["mall-web"] } });
+      const round = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "交办第 2 轮", input: { continueFrom: root.id, round: 2 } });
       done(app, root.id, round.id);
       expect(listCodeWorks(app, { spaces: ["mall-web"] }).map((w) => w.rootId)).toEqual([root.id]);
       expect(listCodeWorks(app, { spaces: ["english"] })).toEqual([]);
@@ -84,7 +84,7 @@ describe("coding work for the run page", () => {
   it("says the same phase in the badge and the next step: the host's check, the stage review with its checks", () => {
     const app = testApp();
     try {
-      const w = createRun(app, { kind: "code", spaceId: "personal", title: "退款按行算", input: { task: "退款按行算", taskMode: true } });
+      const w = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款按行算", input: { task: "退款按行算", taskMode: true } });
       run(app.db, "update runs set status = 'running' where id = ?", w.id);
       expect(codeWork(app, w.id)).toMatchObject({ phase: "coding", stage: { text: "编码中" } });
       // The coder is done; the host runs the check command.
@@ -111,9 +111,9 @@ describe("coding work for the run page", () => {
   it("leaves coding and review runs out of the plain run list when asked", () => {
     const app = testApp();
     try {
-      const code = createRun(app, { kind: "code", spaceId: "personal", title: "交办", input: {} });
-      createRun(app, { kind: "review", spaceId: "personal", title: "评审", input: {}, parentId: code.id });
-      createRun(app, { kind: "ask", spaceId: "personal", title: "问答", input: {} });
+      const code = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "交办", input: {} });
+      createRun(app, { userId: runUser(app, code.id), kind: "review", spaceId: "personal", title: "评审", input: {}, parentId: code.id });
+      createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问答", input: {} });
       expect(listRuns(app, { exclude: "code,review" }).map((r) => r.kind)).toEqual(["ask"]);
       expect(listRuns(app, { exclude: "code,review", id: code.id })).toEqual([]);
     } finally { app.db.close(); }

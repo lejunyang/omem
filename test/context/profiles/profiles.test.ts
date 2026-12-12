@@ -195,7 +195,7 @@ describe("built-in roles as profiles", () => {
     const app = testApp();
     saveAgentSpec(app, { name: "code-review", description: "评审代码", prompt: "按约定评审。" }, "user");
     const t = createThread(app, { spaceId: "personal", channel: "web" });
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "code-review：评审改动", input: { spec: "code-review", task: "评审", threadId: t.id } });
+    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "code-review：评审改动", input: { spec: "code-review", task: "评审", threadId: t.id } });
     const done = new Date().toISOString();
     run(app.db, "update runs set status = 'done', finished_at = ?, output = ? where id = ?", done, JSON.stringify({ answer: "没有问题。" }), r.id);
     // The owner corrects it right after.

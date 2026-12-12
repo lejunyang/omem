@@ -28,7 +28,7 @@ function fixture() {
   const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/plan", title: "上线计划", text: "周三上线\n回滚预案已备好" });
   const item = upsertItem(app, undefined, { title: "项目 A 周三上线", sourceRefs: [ref("om_a"), ref("om_b"), `src:${doc.id}#L2-L2`] });
   const as = (kind: Parameters<typeof createRun>[1]["kind"]) => {
-    const r = createRun(app, { kind, spaceId: "personal", title: kind, notBefore: "2999-01-01T00:00:00Z" });
+    const r = createRun(app, { userId: "owner", kind, spaceId: "personal", title: kind, notBefore: "2999-01-01T00:00:00Z" });
     return { app, runId: r.id, spaceId: "personal", spaces: null, writable: undefined, tools: null, actor: "agent", userId: "owner", role: kind, larkChats: null } as ToolContext;
   };
   return { app, chat, ref, doc, item, as };
@@ -87,7 +87,7 @@ describe("事项通知：宿主按 need 决定推不推", () => {
 
   it("另一条路在处理这件事时，后台角色不再提醒，改记到事项上", async () => {
     const { app, item, ref, as } = fixture();
-    createRun(app, { kind: "mention", spaceId: "personal", title: "小王在「项目 A 讨论群」找你", notBefore: "2999-01-01T00:00:00Z", input: { channel: "lark", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: ["om_a"] } });
+    createRun(app, { userId: "owner", kind: "mention", spaceId: "personal", title: "小王在「项目 A 讨论群」找你", notBefore: "2999-01-01T00:00:00Z", input: { channel: "lark", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: ["om_a"] } });
     const r = await callTool(as("heartbeat"), "notify", { entity: "item", entity_id: item.id, need: "act", ask: "回复小王", did: "看了群消息", title: "小王在等你", body: "小王在等你回复", source_refs: [ref("om_a")] });
     expect(r.isError).toBe(true);
     expect(r.text).toContain("upsert_item");

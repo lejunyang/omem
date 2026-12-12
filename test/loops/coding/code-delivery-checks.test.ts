@@ -45,7 +45,7 @@ describe("逐项交付和阶段检查", () => {
     base = commit("README.md", "初始文档");
     sh("remote", "add", "origin", join(app.home, "remote.git"));
     createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: repo });
-    root = createRun(app, { kind: "code", spaceId: "project-a", title: "退款改造", input: { taskMode: true, task: "调整退款", repos: ["project-a"], checkCommand } });
+    root = createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title: "退款改造", input: { taskMode: true, task: "调整退款", repos: ["project-a"], checkCommand } });
     sql(app.db, "update runs set status='running' where id=?", root.id);
     setRunOutput(app, root.id, { worktrees: [{ path: repo, space: "project-a", base, start: base, branch: "work", commits: true }], deliveryBases: { "project-a": base }, repos: [{ space: "project-a", check: null }] });
   });
@@ -148,7 +148,7 @@ describe("逐项交付和阶段检查", () => {
     // What main brought in: a commit of someone else's, now on the work branch.
     const merged = commit("other.ts", "别人合进 main 的改动");
     const round = () => {
-      const r = createRun(app, { kind: "code", spaceId: "project-a", title: "交办第 2 轮：同步工作分支到 main（只处理冲突）", input: { continueFrom: root.id, syncOnly: true, task: "同步", repos: ["project-a"], checkCommand, round: 2 } });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title: "交办第 2 轮：同步工作分支到 main（只处理冲突）", input: { continueFrom: root.id, syncOnly: true, task: "同步", repos: ["project-a"], checkCommand, round: 2 } });
       sql(app.db, "update runs set status='running' where id=?", r.id);
       setRunOutput(app, r.id, { repos: [{ space: "project-a", check: null }] });
       return r;
@@ -203,7 +203,7 @@ describe("恢复编码后端", () => {
       app.config.agents.profiles.push(...["original", "cheap", "backup"].map(id => agentProfileSchema.parse({ id, transport: "acp", command: process.execPath, model: id })));
       app.config.agents.tiers = { cheap: { profile: "cheap", effort: "low" }, ...(hasAlternative ? { standard: { profile: "original", effort: "high" } } : {}), strong: { profile: hasAlternative ? "backup" : "original", effort: "high" } };
       app.config.agents.fallback = [{ profile: "cheap", effort: "low" }, { profile: "backup", effort: "high" }];
-      const root = createRun(app, { kind: "code", spaceId: "personal", title: "示例编码" });
+      const root = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "示例编码" });
       const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) => {
         if (profile.id === "original") throw new Error("600 秒没有任何活动");
         return { text: "继续完成", agent: profile.id, stopReason: "end_turn" };

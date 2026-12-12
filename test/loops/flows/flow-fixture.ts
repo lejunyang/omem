@@ -27,7 +27,7 @@ export async function setup(stages: object[], opts: { autoAdvance?: number } = {
 }
 export async function done(app: App, itemId: string, id: string) {
   const s = getStage(app, itemId, id);
-  const r = (s.by === s.control.runId && !!s.by) ? s.by : createRun(app, { kind: "agent", spaceId: "personal", title: "验证依据" }).id;
+  const r = (s.by === s.control.runId && !!s.by) ? s.by : createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "验证依据" }).id;
   return reportStage(app, itemId, id, { state: "done", note: "已验证", evidence: [r] }, { actor: "assistant", ...((s.by === s.control.runId && !!s.by) ? { runId: r } : {}) });
 }
 export function oldOwnerAsk(app: App, itemId: string, stageId: string) {

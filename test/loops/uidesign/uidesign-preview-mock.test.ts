@@ -75,7 +75,7 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
     const command = process.platform === "win32" ? `"${process.execPath}" preview.mjs %OMEM_PREVIEW_BASE%` : `"${process.execPath}" preview.mjs "$OMEM_PREVIEW_BASE"`;
     const settings = { previewCommands: `商城: ${command}` };
     updateSpace(app, repo.id, { settings });
-    const run = createRun(app, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    const run = createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
     setRunOutput(app, run.id, { appliedTo: [{ space: repo.id, path: app.home, branch: "feat/refunds" }] });
     createUser(app, { id: "xiaolin", name: "小林" });
     addMember(app, repo.id, "xiaolin", "reader");

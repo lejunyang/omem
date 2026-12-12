@@ -20,7 +20,7 @@ beforeEach(() => { app = testApp(); });
 afterEach(() => { app.db.close(); rmSync(app.home, { force: true, recursive: true }); });
 
 function job(kind: Parameters<typeof createRun>[1]["kind"], input: Record<string, unknown> = {}) {
-  return createRun(app, { title: "示例", kind, input }).id;
+  return createRun(app, { userId: "owner", title: "示例", kind, input }).id;
 }
 function retained(run: string, user = "owner", guest = false, sender?: string) {
   const tmp = acquireSandboxTmp(app, run, user, guest, sender);

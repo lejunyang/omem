@@ -65,7 +65,7 @@ describe("the nightly dream reads what the 关注, the assistant's items, the ru
       tasks.push(input.task);
       return fakeResult("整理完了");
     });
-    const r = createRun(app, { kind: "dream", spaceId: "personal", title: "整理记忆与页面" });
+    const r = createRun(app, { userId: "owner", kind: "dream", spaceId: "personal", title: "整理记忆与页面" });
     await __testHandlers.get("dream")!({ app, run: r, signal: new AbortController().signal, event: vi.fn(), output: vi.fn() });
     expect(tasks).toHaveLength(1);
     const task = tasks[0];
@@ -89,7 +89,7 @@ describe("the nightly dream reads what the 关注, the assistant's items, the ru
     const app = testApp();
     run(app.db, "insert into kv(key,value) values('dream_at', ?)", ago(3600_000));
     const role = vi.spyOn(runner, "runRole").mockResolvedValue(fakeResult("没什么要改的"));
-    const dream = () => __testHandlers.get("dream")!({ app, run: createRun(app, { kind: "dream", spaceId: "personal", title: "整理" }), signal: new AbortController().signal, event: vi.fn(), output: vi.fn() });
+    const dream = () => __testHandlers.get("dream")!({ app, run: createRun(app, { userId: "owner", kind: "dream", spaceId: "personal", title: "整理" }), signal: new AbortController().signal, event: vi.fn(), output: vi.fn() });
     expect(await dream()).toMatchObject({ quiet: true });
     expect(role).not.toHaveBeenCalled();
     addCase(app, { id: "rs_new", context: defaultContext(app).id, ask: "能帮忙看下这个报错吗", draft: "看了，是配置问题", decision: "dropped", reason: "owner-decides" });
@@ -110,22 +110,22 @@ describe("the coach reviews the assistant's handling of other people's messages"
     const ops = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], brief: { handle: ["线上报错"], skip: ["闲聊"], valid: "有日志依据", at: new Date().toISOString() } });
     writeWorkFile(app, { spaceId: "personal", path: "关注/值班群/经验.md", text: "## 报错\n先查日志再回，没有依据不下结论。" });
     // The owner's own ask.
-    const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "帮我查下发布时间", input: { conversationId: "c_owner" }, lane: "c_owner" });
+    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "帮我查下发布时间", input: { conversationId: "c_owner" }, lane: "c_owner" });
     finish(app, ask.id, { answer: "下周二发布" });
     // A turn of the 关注's handling conversation, whose draft the owner rewrote.
-    const handled = createRun(app, { kind: "ask", spaceId: "personal", title: "值班群：支付报错", input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
+    const handled = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "值班群：支付报错", input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
     finish(app, handled.id, { answer: "（拟了一条回复）" });
     addCase(app, { id: "rs_l1", context: ops.id, ask: "支付报错是不是网关的问题？", draft: "是网关的问题", decision: "edited", final: "日志里是下游超时，不是网关", handleRun: handled.id });
     // A quiet one that counts because the owner answered where it stayed quiet.
-    const quiet = createRun(app, { kind: "ask", spaceId: "personal", title: "值班群：谁在看", input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
+    const quiet = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "值班群：谁在看", input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
     finish(app, quiet.id, { answer: "" }, true);
     addCase(app, { id: "rs_l2", context: ops.id, ask: "这个告警谁在看？", decision: "quiet", reason: "不是问本人的", ownerReply: "我在看", handleRun: quiet.id });
     // Someone looking for the owner.
-    const mention = createRun(app, { kind: "agent", spaceId: "personal", title: "有人找你：小李（私聊）", input: { spec: "assistant", task: "…", mention: { chatId: "oc_p2p" }, conversationId: "c_owner" } });
+    const mention = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "有人找你：小李（私聊）", input: { spec: "assistant", task: "…", mention: { chatId: "oc_p2p" }, conversationId: "c_owner" } });
     finish(app, mention.id, { answer: "小李要接口文档：已经找到，附了链接" });
     addCase(app, { id: "rs_m1", context: DEFAULT_CONTEXT_ID, ask: "接口文档在哪", draft: "在 Wiki 的接口页", decision: "dropped", reason: "verbose", handleRun: mention.id });
     // A quiet 关注 turn nobody corrected stays out.
-    const idle = createRun(app, { kind: "ask", spaceId: "personal", title: "值班群：闲聊", input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
+    const idle = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "值班群：闲聊", input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
     finish(app, idle.id, { answer: "" }, true);
 
     const { runs, task } = reviewTask(app, "assistant", since);
@@ -149,7 +149,7 @@ describe("the coach reviews the assistant's handling of other people's messages"
     const app = testApp();
     const ops = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"] });
     for (let i = 0; i < 3; i++) {
-      const r = createRun(app, { kind: "ask", spaceId: "personal", title: `值班群 ${i}`, input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
+      const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: `值班群 ${i}`, input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
       finish(app, r.id, { answer: `草稿 ${i}` });
       addCase(app, { id: `rs_n${i}`, context: ops.id, ask: `问题 ${i}`, draft: `草稿 ${i}`, decision: i ? "sent" : "dropped", reason: i ? undefined : "wrong", handleRun: r.id });
     }

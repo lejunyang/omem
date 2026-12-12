@@ -14,12 +14,12 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
   createUser(app, { id: "member", name: "小林" });
   const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_group" });
   const asked = addMessage(app, thread.id, "user", "帮忙查一下项目 A 的配置", null, { asker: "小王", askerId: "ou_x", larkSenderId: "ou_x" });
-  const working = createRun(app, { kind: "ask", title: "同事提问", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked] },
+  const working = createRun(app, { userId: "owner", kind: "ask", title: "同事提问", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked] },
     trigger: { via: "chat", by: { key: "lark:ou_x", name: "小王" } } });
   app.db.prepare("update runs set status='running', started_at=? where id=?").run(new Date().toISOString(), working.id);
   const front = (meta: Record<string, unknown>, userId?: string) => {
     const message = addMessage(app, thread.id, "user", "换我的权限，别一条条申请了", null, meta);
-    const run = createRun(app, { kind: "front", title: "前台", userId, input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
+    const run = createRun(app, { kind: "front", title: "前台", userId: userId ?? "owner", input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
     app.db.prepare("update runs set status='running' where id=?").run(run.id);
     return getRun(app, run.id);
   };
@@ -54,10 +54,10 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
     await answerAsk(app, pending()[0]!.id, { by: "owner", approved: false });
     expect((await held).decision).toBe("deny");
     // The owner's own turn has nothing to lend.
-    const own = createRun(app, { kind: "ask", title: "本人提问", lane: thread.id, input: { conversationId: thread.id, messageIds: [addMessage(app, thread.id, "user", "查一下", null, {})] } });
+    const own = createRun(app, { userId: "owner", kind: "ask", title: "本人提问", lane: thread.id, input: { conversationId: thread.id, messageIds: [addMessage(app, thread.id, "user", "查一下", null, {})] } });
     app.db.prepare("update runs set status='running' where id=?").run(own.id);
     const message = addMessage(app, thread.id, "user", "用我的权限", null, {});
-    const ownFront = createRun(app, { kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: own.id } });
+    const ownFront = createRun(app, { userId: "owner", kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: own.id } });
     app.db.prepare("update runs set status='running' where id=?").run(ownFront.id);
     expect(await useOwnerLogin(app, getRun(app, ownFront.id))).toContain("没有替同事或成员干活的工作轮");
   } finally { drop(); app.db.close(); }
@@ -76,7 +76,7 @@ it("成员的一轮进行中本人插话：先到前台（不干等那一轮结�
     expect(frontWork(app, thread, { text: "用我的权限吧", channel: "lark" }, "owner").map(r => r.id)).toEqual([working.id]);
     expect(frontWork(app, thread, { text: "补充一下", channel: "lark" }, "member")).toEqual([]);
     const message = addMessage(app, thread.id, "user", "用我的权限吧", null, {});
-    const front = createRun(app, { kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
+    const front = createRun(app, { userId: "owner", kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
     app.db.prepare("update runs set status='running' where id=?").run(front.id);
     expect(await useOwnerLogin(app, getRun(app, front.id))).toContain("之后的只读命令直接用");
     expect(getRun(app, working.id).output.ownerLogin).toMatchObject({ frontRunId: front.id });

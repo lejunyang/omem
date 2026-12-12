@@ -12,7 +12,7 @@ import { claimHost, recordHost, startHosted, type HostedChild } from "../../../.
 it("keeps the egress stream in the host while omem is away, and asks the new omem about later requests", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-network-host-"));
   const first = testApp(home);
-  const r = createRun(first, { kind: "agent", title: "读网络材料", spaceId: "personal" });
+  const r = createRun(first, { userId: "owner", kind: "agent", title: "读网络材料", spaceId: "personal" });
   let finishStream: (() => void) | undefined;
   const external = createServer((req, res) => {
     if (req.url === "/stream") { res.write("before"); finishStream = () => res.end("after"); }

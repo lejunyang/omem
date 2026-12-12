@@ -26,7 +26,7 @@ afterAll(() => server.close());
 
 it("assesses someone else's design through ACP/MCP, notifies, reports back, and reassesses with every concern accounted for", async () => {
   const t = createThread(app, { spaceId: "shop", channel: "web" });
-  const ask = createRun(app, { kind: "ask", spaceId: "shop", title: "跟进方案", input: { conversationId: t.id, messageIds: [] } });
+  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "跟进方案", input: { conversationId: t.id, messageIds: [] } });
   run(app.db, "update runs set status = 'done' where id = ?", ask.id);
   const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent", userId: OWNER };
   const started = await callTool(ctx, "assess_design", { title: "退款改造技术方案", sources: [`src:${doc.id}`], repo_spaces: ["shop-api"], author: "小王", note: "重点看对账" });
@@ -71,7 +71,7 @@ it("assesses someone else's design through ACP/MCP, notifies, reports back, and 
 
 it("runs the designer for an own design bound to a run", async () => {
   const d = createDesign(app, { spaceId: "shop", title: "退款改造", origin: "own" });
-  const r = createRun(app, { kind: "code", spaceId: "shop", title: "交办：退款", input: { designId: d.id, task: "退款只算已发货行" } });
+  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办：退款", input: { designId: d.id, task: "退款只算已发货行" } });
   const events: string[] = [];
   const res = await runDesigner(app, { design: d, run: r, task: "退款只算已发货行", spaces: ["shop"], signal: new AbortController().signal, event: (type, data) => { if (type === "status") events.push((data as { text: string }).text); } });
   expect(res.design, res.text).not.toBeNull();

@@ -323,7 +323,7 @@ describe("规则交给关注", () => {
 
     const off = saveRule(app, { ...base, enabled: false, actions: [{ type: "context", context: c.id }] });
     const t = createThread(app, { spaceId: "personal", channel: "web" });
-    const runRow = createRun(app, { kind: "ask", spaceId: "personal", title: "x", input: {} });
+    const runRow = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "x", input: {} });
     expect(confirmRule(app, off, runRow.id, t.id)!.question).toContain("交给关注「值班群」");
   });
 

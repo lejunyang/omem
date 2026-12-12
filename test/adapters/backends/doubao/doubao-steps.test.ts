@@ -18,14 +18,14 @@ it("on the Doubao CLI, the omem tools it calls through its shell show as the run
       // Read the answer: an unread body keeps the connection open and server.close() waits on it.
       await (await fetch(`${base}/api/tools/omem_help`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" })).text();
     };
-    const doubao = createRun(app, { kind: "ask", spaceId: "personal", title: "豆包", input: {} });
+    const doubao = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "豆包", input: {} });
     shellToolRuns.add(doubao.id);
     await call(doubao.id);
     const steps = runEvents(app, doubao.id).filter((e) => e.type === "tool");
     expect(steps.map((e) => (e.data as { status: string }).status)).toEqual(["in_progress", "completed"]);
     expect((steps[0].data as { title: string }).title).toBe("omem_help");
     // Other backends report their own tool steps: only the trace is added.
-    const acp = createRun(app, { kind: "ask", spaceId: "personal", title: "acp", input: {} });
+    const acp = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "acp", input: {} });
     await call(acp.id);
     expect(runEvents(app, acp.id).map((e) => e.type)).toEqual(["tool-call", "tool-call"]);
   } finally { await server.close(); }

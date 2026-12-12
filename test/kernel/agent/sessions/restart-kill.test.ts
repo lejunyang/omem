@@ -25,7 +25,7 @@ describe("an agent process killed by a signal", async () => {
   const turn = () => {
     const t = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     const said = addMessage(app, t.id, "user", "核对退款规则", null, {});
-    return createRun(app, { kind: "ask", spaceId: "personal", title: "核对退款规则", input: { conversationId: t.id, messageIds: [said] }, lane: t.id });
+    return createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对退款规则", input: { conversationId: t.id, messageIds: [said] }, lane: t.id });
   };
   const statuses = (id: string) => runEvents(app, id).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text));
   const died = (id: string) => vi.waitFor(() => expect(app.db.prepare("select 1 from run_events where run_id = ? and data like '%我先看一下%'").get(id)).toBeTruthy(), { timeout: 30_000 });

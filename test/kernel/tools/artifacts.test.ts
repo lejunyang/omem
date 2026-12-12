@@ -9,7 +9,7 @@ import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/task
 import { addTask, listTasks } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { codeHistory } from "../../../src/loops/coding/code-history.ts";
 import { briefSchema, savePreCheck, preCheckLine, preCheckOf, preCheckText } from "../../../src/loops/coding/checks/pre-check.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { run } from "../../../src/core/db.ts";
@@ -49,7 +49,7 @@ describe("run artifacts", () => {
     const app = testApp();
     const { dir } = repo();
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const root = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
+    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
     addTask(app, root.id, { title: "退款只算未发货的行", kind: "build" }, "coder");
     addTask(app, root.id, { title: "补测试", kind: "build" }, "coder");
     const inbox = artifactInbox(app, root.id);
@@ -87,7 +87,7 @@ describe("run artifacts", () => {
     const app = testApp();
     const { dir } = repo();
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const root = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"] } });
+    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"] } });
     mkdirSync(join(dir, "shots"), { recursive: true });
     writeFileSync(join(dir, "shots", "a.png"), PNG);
     const outside = mkdtempSync(join(tmpdir(), "omem-out-"));
@@ -104,7 +104,7 @@ describe("run artifacts", () => {
   it("serves files by key without a login (ranges, a sandbox for pages) and lists them behind the run's permission", async () => {
     const app = testApp();
     app.config.token = "secret-token";
-    const root = createRun(app, { kind: "agent", spaceId: "personal", title: "截图", input: {} });
+    const root = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "截图", input: {} });
     const inbox = artifactInbox(app, root.id);
     writeFileSync(join(inbox, "page.html"), "<h1>hi</h1>");
     writeFileSync(join(inbox, "clip.mp4"), Buffer.alloc(1000, 7));
@@ -144,8 +144,8 @@ describe("run artifacts", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-      const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
       codeChainFor(app, r1);
       await work(app, r1.id);
 
@@ -184,7 +184,7 @@ describe("run artifacts", () => {
     writeFileSync(join(dir, "refund.ts"), "export const refund = 1;\n");
     git("commit", "-qam", "退款按行计算");
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const root = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款按行计算", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
+    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款按行计算", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
     addTask(app, root.id, { title: "改退款", kind: "build", origin: { files: ["refund.ts"] } }, "coder");
     run(app.db, "insert into reviews(id, code_run_id, round, check_name, verdict, created_at) values('rv1', ?, 1, 'review-business', 'changes_requested', '2026-11-01T00:00:00Z')", root.id);
     run(app.db, "insert into review_findings(review_id, severity, file_path, line, title) values('rv1', 'major', 'refund.ts', 1, '已发货的行不能退')");
@@ -205,7 +205,7 @@ describe("pre-check reuse", () => {
   it("round-trips optional reuse and renders it for the coder, reviewers and designer", () => {
     const app = testApp();
     try {
-      const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: {} });
+      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: {} });
       const brief = briefSchema.parse({ summary: "沿用退款计算", reuse: [{ what: "金额计算", where: "refund.ts:1", how: "调用 computeRefund", gap: "增加过滤参数" }] });
       savePreCheck(app, r.id, brief);
       const pc = preCheckOf(app, r.id)!;

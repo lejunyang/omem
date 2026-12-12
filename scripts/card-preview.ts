@@ -133,7 +133,7 @@ async function samples(): Promise<Record<string, Card>> {
     cards["question"] = askCard(app, createAsk(app, { runId: null, question: "今天的退款对账要不要先按旧口径出？\n\n新口径按商品行算，对账脚本还没改完；旧口径会把部分退款记成金额不一致，需要人工核对约 30 单。", options: [{ label: "先按旧口径出" }, { label: "等新口径" }], allowText: true }));
 
     // The end of a review (review-chain.ts): the ruling in a sentence and a few points, the most serious problems a line each.
-    const reviewed = createRun(app, { kind: "code", spaceId: "personal", title: "评审：部分退款支持按商品行退", input: { task: "评审退款分支", repos: ["personal"], branches: { personal: { branch: "feat/line-refund" } }, othersWork: false } });
+    const reviewed = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "评审：部分退款支持按商品行退", input: { task: "评审退款分支", repos: ["personal"], branches: { personal: { branch: "feat/line-refund" } }, othersWork: false } });
     recordReview(app, { codeRunId: reviewed.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "", findings: [
       { severity: "blocker", title: "整单退款走新接口后，已发货的商品行也被算进退款金额", file: "src/services/refund/line-refund-calculator.ts", line: 88, detail: "", suggestion: "", evidence: [], confidence: "high" },
       { severity: "major", title: "部分退款没有写操作日志，客服查不到是谁退的", file: "src/services/refund/audit.ts", line: 31, detail: "", suggestion: "", evidence: [], confidence: "high" },
@@ -147,7 +147,7 @@ async function samples(): Promise<Record<string, Card>> {
     const ruled = getRun(app, reviewed.id);
     cards["review-done"] = askCard(app, askDone(app, ruled, null, { title: "分支评审要求修改：评审：部分退款支持按商品行退", digest: reviewDigest(app, ruled, 1, lead), approved: false, branchReview: true })!);
     // A confirm that went through: what came of the click is written on the card that was clicked.
-    const worked = createRun(app, { kind: "code", spaceId: "personal", title: "部分退款支持按商品行退", input: { task: "部分退款", repos: ["personal"], taskMode: true } });
+    const worked = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "部分退款支持按商品行退", input: { task: "部分退款", repos: ["personal"], taskMode: true } });
     setRunOutput(app, worked.id, { worktrees: [{ space: "personal", path: "", branch: "feat/line-refund", base: "", commits: true }] });
     const confirm = askConfirm(app, getRun(app, worked.id), null, "交办完成：部分退款支持按商品行退", "**修改项**：完成 4 项（其中评审问题 1 个）\n- T1 退款单增加商品行明细\n- T2 退款金额按行校验\n- T3 旧入口改走新接口\n- T4 补三种退款组合的回归");
     app.db.prepare("update asks set status = 'answered', choice = 0, answer = ?, answered_by = 'owner', answered_at = ?, result = ? where id = ?").run(confirm.options[0].label, new Date().toISOString(), "已推送到 feat/line-refund，工作区已归还。", confirm.id);
@@ -185,7 +185,7 @@ async function samples(): Promise<Record<string, Card>> {
       run(app.db, "update lark_messages set position = 57 where message_id = 'om_demo2'");
       const ref = (id: string) => { const l = one<{ source_id: string; line: number }>(app.db, "select source_id, line from lark_message_lines where message_id = ?", id)!; return `src:${l.source_id}#L${l.line}`; };
       const mention = { from: "r_demo", channel: "lark", chatId: "oc_demo", chatName: "项目 A 讨论群", chatKind: "group" as const, topicId: null, messageIds: ["om_demo2"], lastMessageId: "om_demo2", senderId: "ou_wang", senderName: "小王", refs: [ref("om_demo2")], reply: "draft" as const, urgency: "normal" as const, what: "请你把测试账号加回白名单" };
-      const handling = () => createRun(app, { kind: "agent", title: "有人找你：小王", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
+      const handling = () => createRun(app, { userId: "owner", kind: "agent", title: "有人找你：小王", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
       const story = `上周小王发现修复前会漏消息，先把这批账号退出了白名单（[当时的决定](${ref("om_demo1")})）。修复周一已经上线，他说两端都复测过，所以来请你加回去。名单和上次一样。`;
 
       const told = handling();
@@ -213,7 +213,7 @@ async function samples(): Promise<Record<string, Card>> {
       // 事项通知 (docs/v2/context/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
       const { itemNotificationCard } = await import("../src/context/items/item-notification.ts");
       const item = upsertItem(app, undefined, { title: "退款改造：测试账号加回白名单", sourceRefs: [ref("om_demo1"), ref("om_demo2")] });
-      const looked = createRun(app, { kind: "heartbeat", title: "巡检", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() }).id;
+      const looked = createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() }).id;
       const said = `小王说修复周一已经上线、两端都复测过，请你把测试账号加回白名单 [小王在项目 A 讨论群说的](${ref("om_demo2")})。`;
       const did = `核对了上周退出白名单的那批账号 [当时的决定](${ref("om_demo1")})，名单没变；查了上线记录，修复周一已全量。`;
       // Drawn from the notification as stored, not sent (the samples cite the same messages, which a real notify would refuse as a repeat).
@@ -251,7 +251,7 @@ async function samples(): Promise<Record<string, Card>> {
       const { attachBrief, sendToday } = await import("../src/context/items/today.ts");
       const { teachQuestion } = await import("../src/loops/situations/teaching.ts");
       const { setParent } = await import("../src/context/items/parent.ts");
-      const look = (lineState: string) => { const r = createRun(app, { kind: "agent", spaceId: "personal", title: "看线", input: { lineState } }); app.db.prepare("update runs set status = 'running' where id = ?").run(r.id); return r.id; };
+      const look = (lineState: string) => { const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "看线", input: { lineState } }); app.db.prepare("update runs set status = 'running' where id = ?").run(r.id); return r.id; };
       const a = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");
       const b = upsertItem(app, undefined, { kind: "line", title: "项目 A 上线" }, "user");
       const due = upsertItem(app, undefined, { title: "和财务对导出字段", dueAt: new Date(Date.now() + 2 * 86400_000).toISOString() }, "user");

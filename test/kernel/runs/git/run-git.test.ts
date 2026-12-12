@@ -78,7 +78,7 @@ it.skipIf(!hasGit)("applies the configured limit and cleans only exchanges older
 
 it.skipIf(!hasGit)("removes an interrupted probe exchange on startup without resuming it", async () => {
   const { app } = gitFixture();
-  const probe = createRun(app, { kind: "probe", title: "Git 往返探测" });
+  const probe = createRun(app, { userId: "owner", kind: "probe", title: "Git 往返探测" });
   run(app.db, "update runs set status='running' where id=?", probe.id);
   const exchange = await openRunGit(app, probe.id, { probe: true });
   const restarted = App.open(app.home);

@@ -190,7 +190,7 @@ describe("挂载计划和沙箱视图", () => {
 });
 
 describe("发卡：offerSandboxGrant", () => {
-  const runId = () => createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  const runId = () => createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
   posixIt("同一（用户、路径）待回答时不重复问；选不行后七天内不再问", async () => {
     const dir = join(outside, "asked");
     mkdirSync(dir);

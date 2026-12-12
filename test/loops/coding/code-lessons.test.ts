@@ -8,7 +8,7 @@ import { checkLessons, lessonHits, lessonsText, listLessons, previousLessonMater
 import { reviewContext, leadTask } from "../../../src/loops/coding/review/review-chain.ts";
 import { recordReview, roundFindings } from "../../../src/loops/coding/review/review.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseBackgroundSessions } from "../../../src/kernel/agent/session/background-sessions.ts";
 import { peerWorkspace } from "../../../src/loops/coding/peer-code.ts";
 import { peerReviewTask } from "../../../src/loops/coding/review/review-chain.ts";
@@ -35,7 +35,7 @@ afterEach(async () => {
   }
 });
 const convention = "查询材料时必须同时限定仓库空间";
-const code = (app: ReturnType<typeof testApp>, space = "demo", extra = {}) => createRun(app, { kind: "code", spaceId: space, title: "示例退款改造", input: { task: "修复退款", repos: [space], ...extra } });
+const code = (app: ReturnType<typeof testApp>, space = "demo", extra = {}) => createRun(app, { userId: "owner", kind: "code", spaceId: space, title: "示例退款改造", input: { task: "修复退款", repos: [space], ...extra } });
 function finding(app: ReturnType<typeof testApp>, id: string, title = "查询材料时没有限定空间", state = "accepted", file = "src/store.ts") {
   recordReview(app, { codeRunId: id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "发现问题", findings: [{ severity: "major", title, file, detail: "需要限定空间", suggestion: "加空间条件", evidence: [], confidence: "high" }] });
   const f = roundFindings(app, id, 1)[0];
@@ -90,7 +90,7 @@ describe("repository lessons", () => {
   });
   it("resolves finding evidence to roots and refuses foreign-space findings and write scopes", async () => {
     const app = appFor(), a = code(app), b = code(app, "other"), f = finding(app, a.id), foreign = finding(app, b.id);
-    const review = createRun(app, { kind: "review", spaceId: "demo", title: "评审", input: { codeRunId: a.id }, parentId: a.id });
+    const review = createRun(app, { userId: runUser(app, a.id), kind: "review", spaceId: "demo", title: "评审", input: { codeRunId: a.id }, parentId: a.id });
     expect(proposeLesson(app, "review-lead", { space: "demo", text: convention, findings: [f], runId: review.id }).evidence).toEqual([{ run: a.id, finding: f }]);
     expect(() => proposeLesson(app, "coach", { space: "demo", text: convention, findings: [foreign] })).toThrow("不属于");
     const multi = code(app, "demo", { repos: ["demo", "other"] });
@@ -249,8 +249,8 @@ describe("repository lessons", () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "demo", userId: "owner" });
-      const ask = createRun(app, { kind: "ask", spaceId: "demo", title: "交办", input: { conversationId: t.id } });
-      const root = createRun(app, { kind: "code", spaceId: "demo", title: "示例退款", input: { task: "修复退款", repos: ["demo"] }, parentId: ask.id });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "demo", title: "交办", input: { conversationId: t.id } });
+      const root = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "demo", title: "示例退款", input: { task: "修复退款", repos: ["demo"] }, parentId: ask.id });
       codeChainFor(app, root);
       run(app.db, "update runs set status='running' where id=?", root.id);
       await __testHandlers.get("code")!({ app, run: getRun(app, root.id), signal: new AbortController().signal, event: (type,data) => addRunEvent(app, root.id, type, data), output: data => setRunOutput(app, root.id, data) });

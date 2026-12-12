@@ -46,8 +46,8 @@ describe("backup-only instance", () => {
     app.config.node.mode = "backup";
     handlers.set("ask", async () => {});
     handlers.set("skill-organize", async () => {});
-    const background = createRun(app, { kind: "skill-organize", spaceId: "personal", title: "整理技能分组" });
-    const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "问一句", input: { answer: true } });
+    const background = createRun(app, { userId: "owner", kind: "skill-organize", spaceId: "personal", title: "整理技能分组" });
+    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问一句", input: { answer: true } });
     startWorker(app);
     await vi.waitFor(() => expect(getRun(app, asked.id)?.status).toBe("done"), { timeout: 10_000 });
     expect(getRun(app, background.id)?.status).toBe("queued");

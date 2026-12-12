@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
-import { __testHandlers, createRun, getRun, queueReason, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, createRun, runUser, getRun, queueReason, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { expireTemporaryRules, fireWake, pendingWakes, returnChildReport, wakeTime, type WakeInput } from "../../../src/loops/supervise/wakes.ts";
@@ -37,7 +37,7 @@ describe("wake-ups", () => {
     const { app, thread, runId } = working();
     const wakeHandler = __testHandlers.get("wake")!;
     const fire = (id: string) => wakeHandler({ app, run: getRun(app, id) } as never) as Promise<Record<string, unknown>>;
-    const child = createRun(app, { kind: "agent", title: "调查", spaceId: "personal", parentId: runId, input: { spec: "investigator", task: "查导出", threadId: thread.id } });
+    const child = createRun(app, { userId: runUser(app, runId), kind: "agent", title: "调查", spaceId: "personal", parentId: runId, input: { spec: "investigator", task: "查导出", threadId: thread.id } });
     const back = returnChildReport(app, { id: child.id, parentId: runId }, thread.id, "investigator", "查导出", "导出用了旧模板。");
     expect(inputOf(app, back.id)).toMatchObject({ childReport: { runId: child.id, parentId: runId }, onRunEnd: { runId } });
     // Nothing goes to the conversation by itself; it waits for the handing turn.
@@ -62,7 +62,7 @@ describe("wake-ups", () => {
     expect(renderMessages([old], app)).toContain("旧说明 stay_quiet。\n\n旧报告");
 
     // The handing turn read the finished report itself: no extra turn.
-    const second = createRun(app, { kind: "agent", title: "调查二", spaceId: "personal", parentId: runId, input: { spec: "investigator", task: "再查", threadId: thread.id } });
+    const second = createRun(app, { userId: runUser(app, runId), kind: "agent", title: "调查二", spaceId: "personal", parentId: runId, input: { spec: "investigator", task: "再查", threadId: thread.id } });
     run(app.db, "update runs set status='done', finished_at=? where id=?", new Date(Date.now() - 1000).toISOString(), second.id);
     run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)", runId, 99, new Date().toISOString(), "tool", JSON.stringify({ type: "tool", title: "mcp.omem.read_run", status: "completed", input: { arguments: { run_id: second.id } } }));
     const skipped = await fire(returnChildReport(app, { id: second.id, parentId: runId }, thread.id, "investigator", "再查", "没有新东西。").id);
@@ -72,8 +72,8 @@ describe("wake-ups", () => {
 
   it("waits for the exact coding round, deduplicates by purpose, and wakes on failure", async () => {
     const { app, thread, runId, ctx } = working();
-    const code = createRun(app, { kind: "code", title: "项目 A", spaceId: "personal" });
-    const other = createRun(app, { kind: "code", title: "项目 B", spaceId: "personal" });
+    const code = createRun(app, { userId: "owner", kind: "code", title: "项目 A", spaceId: "personal" });
+    const other = createRun(app, { userId: "owner", kind: "code", title: "项目 B", spaceId: "personal" });
     const notify = { run_id: code.id, purpose: "核对检查结果" };
     const first = await callTool(ctx, "wake", { note: "看检查结果", on_run_end: notify });
     const id = /已设唤醒 (\S+)：/.exec(first.text)![1];

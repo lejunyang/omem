@@ -91,7 +91,7 @@ it("leaves the setting alone on a no, when asking is turned off, and when replie
 
 /** A handling that answered its asker (by itself or from the owner's click), and the reminder that told the owner. */
 function reminded(by: "auto" | "owner") {
-  const r = createRun(app, { kind: "agent", title: "小王在私聊里找你", input: { mention: { channel: "lark", from: "m0", chatId: "oc_wang", chatName: "小王", chatKind: "p2p", topicId: null, messageIds: ["om_1"], lastMessageId: "om_1", senderId: "ou_wang", senderName: "小王", refs: [], reply: by === "auto" ? "auto" : "draft", what: "问灰度时间", urgency: "normal" } } });
+  const r = createRun(app, { userId: "owner", kind: "agent", title: "小王在私聊里找你", input: { mention: { channel: "lark", from: "m0", chatId: "oc_wang", chatName: "小王", chatKind: "p2p", topicId: null, messageIds: ["om_1"], lastMessageId: "om_1", senderId: "ou_wang", senderName: "小王", refs: [], reply: by === "auto" ? "auto" : "draft", what: "问灰度时间", urgency: "normal" } } });
   setRunOutput(app, r.id, { mentionReply: { via: "group", by, at: new Date().toISOString(), messageId: "om_reply", chatId: "oc_three", where: "你、小王和机器人的群" } });
   const n = notify(app, { title: "小王问灰度时间", body: "12-08 开始。\n（已替你回复对方：你、小王和机器人的群）", runId: r.id });
   setNotificationCard(app, n.id, `${n.id}_card`);

@@ -39,7 +39,7 @@ const askFor = async (text: string) => {
 
 beforeAll(() => {
   for (const [kind, profile] of [["ingest", "first"], ["archive", "second"], ["ask", "first"]] as const) {
-    const r = createRun(app, { kind, title: "先前的选择" });
+    const r = createRun(app, { userId: "owner", kind, title: "先前的选择" });
     sql(app.db, "update runs set status='done' where id=?", r.id);
     addRunEvent(app, r.id, "status", { choice: { picked: profile + " · gemini-neon" } });
   }

@@ -24,7 +24,7 @@ function fixture() {
   app.config.lark.ownerOpenId = "ou_owner";
   if (!registered) { registerLarkAsks(app, () => "ou_owner"); registered = true; }
   const thread = createThread(app, { channel: "lark", key: "oc_test", spaceId: "personal", userId: "owner" });
-  const task = createRun(app, { kind: "ask", spaceId: "personal", title: "创建规则", input: { conversationId: thread.id } });
+  const task = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "创建规则", input: { conversationId: thread.id } });
   const ctx = { app, runId: task.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner", role: "assistant" };
   return { app, thread, task, ctx };
 }

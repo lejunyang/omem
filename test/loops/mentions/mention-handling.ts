@@ -195,7 +195,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
     const fires = saveRule(app, { name: "被 @ 就查", description: "有人 @ 我就交给助手查", enabled: true, conditions: { field: "message.type", op: "equals", value: "never" }, judge: "code", actions: [{ type: "notify" }] });
     const k = msg("@本人 周二下午评审，记得来", { thread_id: "omt_back3" });
     store([k]);
-    const agentRun = createRun(app, { kind: "agent", title: "规则「被 @ 就查」", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", rule: { id: fires.id, name: fires.name } } });
+    const agentRun = createRun(app, { userId: "owner", kind: "agent", title: "规则「被 @ 就查」", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", rule: { id: fires.id, name: fires.name } } });
     recordFiring(app, { ruleId: fires.id, eventKey: `lark:${k.message_id}`, summary: "小王 @ 本人", judgedBy: "code", reason: "", results: [{ action: "agent", ok: true, detail: "交给主助手", runId: agentRun.id }] });
     const aside3 = await waitForRun(app, queueMention(app, group, [k], "ou_owner")!.id);
     expect(aside3.output.summary).toContain("规则「被 @ 就查」处理了");
@@ -364,7 +364,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
     const line = one<{ source_id: string; line: number }>(app.db, "select source_id, line from lark_message_lines where message_id = ?", m.message_id)!;
     const ref = `src:${line.source_id}#L${line.line}`;
     const mention: MentionInfo = { from: "r_x", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: [m.message_id], lastMessageId: m.message_id, senderId: "ou_wang", senderName: "小王", refs: [ref], reply: "draft", urgency: "normal", what: "问上线时间" };
-    const id = createRun(app, { kind: "agent", title: "试卡片", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
+    const id = createRun(app, { userId: "owner", kind: "agent", title: "试卡片", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
     const links = mentionLinks(app, id)!;
     expect(links.origin).toBe("https://applink.feishu.cn/client/chat/open?openChatId=oc_team&position=42");
     const n = notify(app, { title: "小王 在「项目 A 讨论群」找你：问上线时间", body: "周四下午能上。", runId: id, link: `#/runs/${id}` }, { push: false });
@@ -373,7 +373,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
     expect(card).toContain("openChatId=oc_team&position=42");
     expect(card).not.toContain("打开链接");
     // A notification of any other run keeps the usual card.
-    const other = createRun(app, { kind: "agent", title: "别的", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "" } }).id;
+    const other = createRun(app, { userId: "owner", kind: "agent", title: "别的", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "" } }).id;
     expect(JSON.stringify(notificationCard(app, notify(app, { title: "别的事", body: "…", runId: other }, { push: false })))).not.toContain("打开原消息");
     // The draft card: the same link, apart from its buttons.
     app.config.lark.enabled = true;
