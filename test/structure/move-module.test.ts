@@ -83,4 +83,22 @@ describe("按模块搬迁", () => {
     expect(() => expandMoves(new Set(["src/demo/http.ts", "src/server/entry.ts"]), rules)).toThrow("重复");
     expect(() => expandMoves(new Set(), [["src/demo/", "src/../../outside/"]])).toThrow("无效路径");
   });
+
+  it("整目录搬迁时，单独列出的文件进子目录，重跑和后来加入的文件也按同一规则", () => {
+    const split: [string, string][] = [
+      ["src/demo/", "src/loops/demo/"],
+      ["src/demo/api.ts", "src/loops/demo/http/api.ts"],
+    ];
+    const before = new Set(["src/demo/api.ts", "src/demo/types.ts"]);
+    const expected = new Map([
+      ["src/demo/api.ts", "src/loops/demo/http/api.ts"],
+      ["src/demo/types.ts", "src/loops/demo/types.ts"],
+    ]);
+    expect(expandMoves(before, split)).toEqual(expected);
+    expect(expandMoves(before, [...split].reverse())).toEqual(expected);
+    expect(expandMoves(new Set(expected.values()), split)).toEqual(expected);
+    expect(expandMoves(new Set(["src/loops/demo/http/api.ts", "src/demo/types.ts"]), split)).toEqual(expected);
+    expect(() => expandMoves(new Set([...before, "src/demo/http/api.ts"]), split)).toThrow("重复");
+    expect(() => expandMoves(new Set([...before, "src/loops/demo/http/api.ts"]), split)).toThrow("目标已存在");
+  });
 });
