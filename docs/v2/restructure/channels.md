@@ -16,35 +16,132 @@
 
 ### 1. 渠道之外的 64 个直接引入
 
-#### 1.1 类别 × 引入方模块
+#### 1.1 逐文件：引入了什么、做哪类事、归哪一批
 
-按每个文件实际引入的函数名归类。一个文件可以落在几类里，所以列加起来大于文件数。“组装”是 `src/app/` 四个文件和 `src/main.ts`；“内核其它”是 `kernel/asks`（2）、`kernel/channels`（1）、`kernel/identity`（3）、`kernel/modules`（1）、`kernel/peers`（1）；“其它环节”是 `loops/mentions`（2）、`loops/supervise`（2）、`loops/coding`（1）、`loops/flows`（1）；“适配”是 `adapters/backends/doubao`（2）、`adapters/remote`（1）。
+一个文件一行，按引入方模块分组。
+
+- **符号**：按被引入的文件分组，路径相对 `src/adapters/channels/lark/`（`../telegram/`、`../onebot/` 相对 `src/adapters/channels/`）。“（动态）”是 `import()`，“（含动态）”是静态和动态都有。动态引入的符号按三种写法解析：解构（`const { a } = await import(…)`）、同一个块里对模块对象取属性（`const m = await import(…); m.a`）、`.then((m) => m.a)`。三处是把 `() => import(…)` 当参数传出去的，按接收方实际取的符号手工补：`kernel/agent/jobs.ts` 的 `lark-guest.ts`（`ingest` 里取 `ownerInChatKnown`）和 `lark-asks.ts`（`heartbeat` 里取 `releaseDeferredAsks`），`loops/intake/meeting-answers.ts` 的 `meetings()`。
+- **类别**：由符号机械归类，规则写在表后。一个文件可以有几类。
+- **批次**：第三部分的交办。`jobs.ts` 先由 M2 搬走运行登记和两处静态引入，剩下的归 B5。
+
+| # | 文件 | 直接引入的飞书符号（按被引入的文件） | 类别 | 批次 |
+| ---: | --- | --- | --- | --- |
+| 1 | `loops/rules/actions.ts` | `messages/lark-watch.ts`（动态）：inviteOwnBot、watchChat；`lark-personal.ts`（动态）：captureChatNow；`lark-meetings.ts`（动态）：meetingAction | 建群、平台、关注 | B1 |
+| 2 | `loops/rules/context.ts` | `lark-cli.ts`（动态）：larkCli；`messages/lark-messages.ts`（动态）：flattenReplies、isApp、messageText、parentOf、timeMs；`lark-personal.ts`（动态）：ownerOpenId | 认人、历史 | B3 |
+| 3 | `loops/rules/engine.ts` | `docs/lark-doc-events.ts`：linkIsDoc；`lark-cli.ts`（动态）：larkCli；`identity/lark-invite.ts`（动态）：rememberBots；`lark-personal.ts`（动态）：ownerOpenId；`lark-meetings.ts`（动态）：recentMeetingEvents | 认人、群信息、平台、机器人 | B1 |
+| 4 | `loops/rules/failure.ts` | `messages/lark-send.ts`：sendLark | 文本 | B3 |
+| 5 | `loops/rules/fast.ts` | `messages/lark-messages.ts`：mentionIds、messageText、timeMs、type LarkMessage；`lark-personal.ts`（动态）：fetchMessages、ownerOpenId、capturedRuleMessage | 认人、历史 | B3 |
+| 6 | `loops/rules/forward.ts` | `messages/lark-watch.ts`（动态）：inviteOwnBot；`lark-cli.ts`（动态）：larkCli；`messages/lark-send.ts`（动态）：sendLark | 文本、建群 | B1 |
+| 7 | `loops/rules/listen/first-look.ts` | `messages/lark-send.ts`（动态）：larkOwnerOpenId、cardText、sendLark、buildCard、recordInteraction、sendEphemeral、getInteraction、closeInteraction、updateLarkCard；`bot/lark-guest.ts`（动态）：ownerInChatKnown | 文本、卡片、卡片回答、认人、群信息 | B2 |
+| 8 | `loops/rules/listen/to-listen.ts` | `messages/lark-watch.ts`（动态）：groupName、seedContext | 群信息、关注 | B3 |
+| 9 | `loops/rules/permissions.ts` | `lark-cli.ts`（动态）：larkCli；`lark-setup.ts`（动态）：larkCliState、larkScopeLink、larkEventLink、larkAppSecret、larkAppScopes；`identity/lark-auth.ts`（动态）：userScopes、requestUserScopes；`lark-meetings.ts`（动态）：meetingWatchStatus；`bot/lark-bot-check.ts`（动态）：checkLarkBots；`messages/lark-send.ts`（动态）：larkBotInfo；`docs/lark-doc-events.ts`（动态）：subscribeRuleDocs | 平台、身份、机器人、配置 | B1 |
+| 10 | `loops/rules/probes/probes.ts` | `messages/lark-send.ts`（动态）：buildCard | 卡片 | B2 |
+| 11 | `loops/rules/script.ts` | `messages/lark-send.ts`（含动态）：decidedBlocks、larkOwnerOpenId、buildCard、recordInteraction、sendLark；`identity/lark-people.ts`（动态）：resolveMention | 文本、卡片、卡片回答、认人 | B2 |
+| 12 | `kernel/agent/accounts/member-run-ai.ts` | `identity/lark-ai-login.ts`：loginDestination、sendAiLoginCard、sendAiLoginStatus | 卡片、认人 | B4 |
+| 13 | `kernel/agent/commands/command-executor.ts` | `lark-cli-path.ts`：larkCliInstallation | 身份 | B4 |
+| 14 | `kernel/agent/commands/command-gate.ts` | `messages/lark-send.ts`（含动态）：buildCard、cardText、closeInteraction、larkOwnerOpenId、recordInteraction、sendLark、updateLarkCard、larkPrivateChat；`identity/lark-people.ts`（动态）：resolveMention、applyCardMentions | 文本、卡片、卡片回答、认人 | B4 |
+| 15 | `kernel/agent/commands/command-mounts.ts` | `lark-cli-path.ts`：larkCliInstallation | 身份 | B4 |
+| 16 | `kernel/agent/commands/command-trouble.ts` | `lark-cli.ts`（动态）：ownerLoginGone | 身份 | B4 |
+| 17 | `kernel/agent/credentials/credential-confirm.ts` | `messages/lark-send.ts`：cardText；`identity/lark-credential-confirm.ts`（动态）：credentialChatOf、remindHolderInGroup | 卡片、身份 | B4 |
+| 18 | `kernel/agent/jobs.ts` | `docs/lark-knowledge.ts`：readsSince；`messages/lark-mentions.ts`：副作用引入；`docs/lark-resource-parse.ts`（动态）：parseLarkResource；`cards/lark-progress.ts`（动态）：startReplyProgress；`bot-context.ts`（动态）：botOfChannel、withBot；`cards/lark-cot.ts`（动态）：finishCot、endCot；`cards/lark-agent-cot.ts`（动态）：showThinking；`messages/lark-watch.ts`（动态）：prefilterBatch；`messages/lark-send.ts`（动态）：sendLark；`bot/lark-guest.ts`（动态）：ownerInChatKnown、guestRun；`cards/lark-asks.ts`（动态）：releaseDeferredAsks；`lark-personal.ts`（动态）：previewUnsubscribed；`bot/lark-commands.ts`（动态）：commandRun | 文本、卡片、文件、群信息、平台、机器人、进度、访客、关注、其它 | M2 + B5 |
+| 19 | `kernel/agent/run/runs.ts` | `bot-context.ts`：withBot | 机器人 | B5 |
+| 20 | `kernel/agent/session/sessions.ts` | `session.ts`：larkScope、lookedAbout、groupReplyNote、loadLarkWatch | 关注、其它 | B5 |
+| 21 | `kernel/agent/session/turn-others.ts` | `bot/lark-guest.ts`：guestSpaces | 访客 | B5 |
+| 22 | `loops/intake/listen-first-look.ts` | `messages/lark-watch.ts`（动态）：prefilterBatch、watchBatchLimit | 关注 | B6 |
+| 23 | `loops/intake/listen-http.ts` | `messages/lark-watch.ts`（动态）：groupName、seedContext | 群信息、关注 | B6 |
+| 24 | `loops/intake/listen-meetings.ts` | `lark-meetings.ts`（含动态）：type MeetingPlan、meetingRow、findMeetingRow、startListenPlan；`messages/lark-send.ts`（含动态）：type CardBlock、type CardSpec、buildCard、decidedBlocks | 卡片、平台 | B7 |
+| 25 | `loops/intake/listen-member.ts` | `messages/lark-send.ts`（动态）：larkClientFor；`messages/lark-watch.ts`（动态）：groupName | 群信息、机器人 | B6 |
+| 26 | `loops/intake/listen-triage.ts` | `messages/lark-watch.ts`（动态）：watchBatchLimit | 关注 | B6 |
+| 27 | `loops/intake/meeting-answers.ts` | `messages/lark-send.ts`（含动态）：decidedBlocks、type CardBlock、larkOwnerOpenId、sendLark、buildCard、recordInteraction；`lark-meetings.ts`（动态）：meetingLine、meetingLinesText、meetingRow、sendMeetingMessage、sendMeetingReaction、setMeetingAnswers；`bot/lark-guest.ts`（动态）：askAsGuest、waitGuest | 文本、卡片、卡片回答、认人、平台、访客 | B7 |
+| 28 | `loops/intake/watch-trial.ts` | `messages/lark-send.ts`（含动态）：type Content、type Delivery、type Interaction、type Target、larkOwnerOpenId、sendEphemeral、sendLark、recordInteraction、buildCard、decidedBlocks、deliverLark；`bot/lark-guest.ts`（动态）：ownerInChat | 文本、卡片、卡片回答、认人、群信息 | B7 |
+| 29 | `app/cli/lark.ts` | `docs/lark-docs.ts`（动态）：refreshLarkDocs、ignoreMissingDocs、retryMissingDocs、missingDocs、checkLarkDocs；`lark-personal.ts`（动态）：capturedChats、requestBackfill；`messages/lark-messages.ts`（动态）：fillResources；`lark-setup.ts`（动态）：checkLarkApp、larkAppSecret、larkScopeLink、LARK_BOT_ADDONS、registerLarkBot、saveLarkSecret；`lark-cli.ts`（动态）：larkCliText；`identity/lark-auth.ts`（动态）：cliUser、missingUserScopes、requestUserScopes；`docs/lark-wiki.ts`（动态）：stopCrawl、continueCrawl、startCrawl、listCrawls、crawlLoop、crawlSummary；`docs/lark-knowledge.ts`（动态）：listKnowledgeBases、PRIORITY_LABELS、discoverKnowledgeBases、readKnowledgeDaily、digestPending、retryFailures、listFailures、FAILURE_LABELS、kbAction、STATUS_LABELS | 文件、平台、身份、配置、关注 | M3 |
+| 30 | `app/http/lark.ts` | `http/capture.ts`：registerLarkCaptureRoutes；`messages/lark-messages.ts`（动态）：sourceMessages、messageResourceFile；`docs/lark-docs.ts`（动态）：refreshProgress、refreshInBackground；`messages/lark-watch.ts`（动态）：listWatches、unwatchChat；`messages/lark-send.ts`（动态）：larkBotInfo；`cards/lark-feedback.ts`（动态）：feedbackStats；`docs/lark-wiki.ts`（动态）：listCrawls、stopCrawl、continueCrawl、FAILURE_KINDS；`docs/lark-knowledge.ts`（动态）：knowledgeOverview、listKnowledgeBases、knowledgeOrigin、startDiscovery、startReading、directionChanged、digestPending、listFailures、retryFailures、kbAction | 文件、表情、历史、平台、机器人、关注 | M3 |
+| 31 | `app/setup/channels.ts` | `lark-cli.ts`：larkCliInteractive、larkCliText、larkCliWithInput、OWNER_LOGIN_DOMAINS；`lark-setup.ts`：checkLarkApp、knownLarkApps、larkAppSecret、larkCliState、registerLarkBot、saveLarkSecret、type LarkAppCredentials、type LarkCliState | 配置 | L1 |
+| 32 | `app/tools/lark.ts` | `tools/delivery.ts`：type LarkTargetArgs、larkGuard、larkDelivery、deliveryNote、larkTarget、cardBlock、再导出 registerLarkReactTool、registerRequestCommandApprovalTool；`tools/invites.ts`：INVITE_MAX_CHATS、INVITE_MAX_MEMBERS、memberInvite、inviteHere、normalizedInvites、再导出 registerLarkChatCreateTool；`tools/documents.ts`：ownerOnly、featureGate、larkCommand、commandFeature、ownerDocGate、再导出 registerLarkDocumentTools；`board-lark-read.ts`：requireBoardLarkMessages、boardLarkCommand；`bot-context.ts`：withBot；`auth/lark-user.ts`：asRuleLarkUser、asLarkUser；`lark-cli-tools.ts`（含动态）：commandPath、larkRead、checkWrite、writeTarget、checkTouches、larkWrite；`lark-cli.ts`：larkActor；`tools/knowledge.ts`：再导出 registerLarkKnowledgeTools；`tools/history.ts`：再导出 registerLarkChatHistoryTool；`tools/administration.ts`：再导出 registerLarkAdministrationTools；`bot/lark-guest.ts`（动态）：ownerInChatKnown；`messages/lark-send.ts`（动态）：getInteraction、updateLarkCard、larkPrivateChat、buildCard、sendLark、recordInteraction、deliverLark、uploadLark；`identity/lark-people.ts`（动态）：applyMentions、applyCardMentions、resolveMention、ChatMemberAbsentError；`messages/lark-watch.ts`（动态）：groupName、seedContext；`identity/lark-invite.ts`（动态）：resolveInvites、inviteQuestion、runInvites、describeOutcomes；`messages/lark-message-files.ts`（动态）：messageFile、resourceDownload；`cards/lark-code-progress.ts`（动态）：retryCodeProgress | 文本、卡片、卡片回答、文件、认人、群信息、建群、历史、平台、身份、机器人、进度、关注、其它 | M1 |
+| 33 | `main.ts` | `auth/lark-readers-sync.ts`（动态）：syncLarkReaders；`lark-personal.ts`（动态）：pollLark；`lark-member-capture.ts`（动态）：pollMembers；`messages/lark-send.ts`（动态）：larkBotInfo；`docs/lark-doc-events.ts`（动态）：subscribeCapturedDocs、pollRuleDocs；`docs/lark-docs.ts`（动态）：checkInBackground、migrateMissingDocReaders、resumeRefresh；`docs/lark-knowledge.ts`（动态）：discoverKnowledgeBases、knowledgeNightly、backfillFailures、tickKnowledgePace；`bot/lark-commands.ts`（动态）：pollOwnerCommands；`lark-meetings.ts`（动态）：tickMeetings；`messages/lark-messages.ts`（动态）：cleanUpLarkIds；`messages/lark-chat-roll.ts`（动态）：startChatRollMigration；`docs/lark-wiki.ts`（动态）：resumeCrawls；`../telegram/telegram.ts`（动态）：startTelegram；`../onebot/onebot.ts`（动态）：startOneBot；`identity/lark-auth.ts`（动态）：watchOwnerLogin、cliUser；`bot/lark-bot.ts`（动态）：startLarkBot；`bot/lark-bots.ts`（动态）：startLarkBots | 平台、身份、机器人、关注、其它 | M2 |
+| 34 | `loops/chat/assistants.ts` | `messages/lark-send.ts`（动态）：larkBotInfo；`lark-setup.ts`（动态）：checkLarkApp、saveLarkSecret、registerLarkBot；`bot/lark-bot.ts`（动态）：startLarkBot | 机器人、配置 | B8 |
+| 35 | `loops/chat/commands.ts` | `messages/lark-watch.ts`（动态）：watchChat、unwatchChat；`bot/lark-model-card.ts`（动态）：modelCard | 卡片、关注 | B8 |
+| 36 | `loops/chat/front-desk.ts` | `bot/lark-guest.ts`：guestSpaces、emptyGuestSpace | 访客 | B8 |
+| 37 | `loops/chat/front-separate.ts` | `bot-context.ts`：botOfChannel、withBot；`bot/lark-bots.ts`：chatContext；`messages/lark-send.ts`：openLarkTopic、sendLark | 文本、话题、群信息、机器人 | B8 |
+| 38 | `loops/situations/chat.ts` | `bot/lark-guest.ts`（动态）：takeSituationGuestAsk | 访客 | B9 |
+| 39 | `loops/situations/escalations.ts` | `bot-context.ts`：withBot；`messages/lark-send.ts`：botAddFailure、larkClientFor、sendLark；`identity/lark-people.ts`：resolveMention | 文本、认人、建群、机器人 | B9 |
+| 40 | `loops/situations/instances.ts` | `bot/lark-guest.ts`（动态）：answersHumanGroupAsk；`bot/lark-bots.ts`（动态）：larkUser | 认人、访客 | B9 |
+| 41 | `loops/situations/tools.ts` | `identity/lark-invite.ts`（动态）：readChat | 群信息 | B9 |
+| 42 | `context/items/item-notification.ts` | `messages/lark-send.ts`：buildCard、cardText、uploadLark、type CardBlock、type CardButton；`bot-context.ts`：currentBot | 卡片、文件、机器人 | B12 |
+| 43 | `context/memory/gaps.ts` | `cards/lark-feedback.ts`：negativeReactions、positiveReactionCount | 表情 | B12 |
+| 44 | `context/profiles/profile-jobs.ts` | `cards/lark-feedback.ts`：runReactions、runReactionsText | 表情 | B12 |
+| 45 | `context/profiles/profiles.ts` | `cards/lark-feedback.ts`：feedbackStats | 表情 | B12 |
+| 46 | `context/sources/import.ts` | `docs/lark-docs.ts`（动态）：importLarkDocument | 平台 | B12 |
+| 47 | `context/work/work-state-job.ts` | `messages/lark-messages.ts`：messageText | 历史 | B12 |
+| 48 | `kernel/asks/notify-gate.ts` | `lark-read.ts`：readMessageIds；`lark-cli.ts`：larkCli；`cards/lark-feedback.ts`：ownerReactionsSeen；`lark-personal.ts`（动态）：ownerOpenId | 表情、认人、历史 | B13 |
+| 49 | `kernel/asks/notify-read.ts` | `lark-read.ts`：readMessageIds；`cards/lark-feedback.ts`：ownerReactionsSeen | 表情、历史 | B13 |
+| 50 | `kernel/channels/citations.ts` | `lark-cli.ts`（含动态）：larkActing、larkCli；`messages/lark-messages.ts`（动态）：positionOf | 历史、身份 | B13 |
+| 51 | `kernel/identity/http.ts` | `docs/lark-doc-filter.ts`：docCaptureOf、setDocCapture | 平台 | B13 |
+| 52 | `kernel/identity/login/login.ts` | `auth/lark.ts`：副作用引入 | 身份 | M3 |
+| 53 | `kernel/identity/visibility.ts` | `lark-setup.ts`：readLarkSecrets | 配置 | B13 |
+| 54 | `kernel/modules/plugins/services/notifier.ts` | `messages/lark-send.ts`：larkBotInfo | 机器人 | B13 |
+| 55 | `kernel/peers/peer-exec.ts` | `docs/lark-docs.ts`（动态）：mediaDownloadState、normalizeDocUrl、refreshInBackground、importLarkDocument、larkDocsStatus、ignoreMissingDocs、retryMissingDocs、missingDocs、checkInBackground；`docs/lark-knowledge.ts`（动态）：readingNow、listKnowledgeBases、knowledgeOverview、startDiscovery、getKb、startReading、digestPending、retryFailures、listFailures、kbActionSchema、kbAction；`cards/lark-feedback.ts`（动态）：reactionEventsQuiet；`lark-cli.ts`（动态）：larkCli；`lark-personal.ts`（动态）：listLarkChats、capturePolicyFor、capturedChats、pollLark、requestBackfill、startBackfill、backfillOverview；`docs/lark-wiki.ts`（动态）：wikiLocation、wikiNode；`messages/lark-send.ts`（动态）：larkClient；`bot/lark-bot-check.ts`（动态）：checkLarkBots、updateLarkBotByScan、rawAppInfo；`docs/lark-doc-events.ts`（动态）：docRef、docSubscriptions、retryFailedSubscriptions、subscribeDoc；`messages/lark-messages.ts`（动态）：fillResourcesStatus、fillResourcesInBackground | 文件、表情、平台、身份、机器人、关注 | M3 |
+| 56 | `loops/coding/code.ts` | `cards/lark-code-progress.ts`（动态）：startCodeProgress | 进度 | B11 |
+| 57 | `loops/flows/reconcile.ts` | `messages/lark-send.ts`（动态）：larkClientFor、deliverLark | 文本、机器人 | B11 |
+| 58 | `loops/mentions/mention-card.ts` | `messages/lark-send.ts`：buildCard、type CardBlock、type CardButton | 卡片 | B10 |
+| 59 | `loops/mentions/mention-reply.ts` | `messages/lark-send.ts`（含动态）：type CardBlock、type CardSpec、buildCard、recordInteraction、sendLark、larkOwnerOpenId、decidedBlocks、updateLarkCard、cardText；`lark-cli.ts`（动态）：larkCli；`cards/lark-markdown.ts`（动态）：larkMarkdown | 文本、卡片、卡片回答、认人 | B10 |
+| 60 | `loops/supervise/long-task-card.ts` | `messages/lark-send.ts`：buildCard、type CardButton | 卡片 | B11 |
+| 61 | `loops/supervise/supervisor-report.ts` | `bot-context.ts`（动态）：botOfChannel、withBot；`messages/lark-send.ts`（动态）：buildCard、sendLark、updateLarkCard、recordInteraction | 文本、卡片、卡片回答、机器人 | B11 |
+| 62 | `adapters/backends/doubao/doubao-send.ts` | `messages/lark-messages.ts`：isApp、type LarkMessage；`lark-personal.ts`（动态）：fetchMessages、messageText、timeMs、ownerOpenId；`identity/lark-auth.ts`（动态）：cliUser | 认人、历史、身份 | B14 |
+| 63 | `adapters/backends/doubao/doubao.ts` | `lark-setup.ts`（动态）：larkScopeLink、readLarkSecrets、larkAppSecret；`lark-cli.ts`（动态）：larkCli | 配置 | B14 |
+| 64 | `adapters/remote/demos.ts` | `messages/lark-watch.ts`（动态）：groupName | 群信息 | B14 |
+**符号归类规则**（1.2 节的计数从这里机械算出）
+
+| 类别 | 归进来的符号 |
+| --- | --- |
+| 文本 | `sendLark`、`deliverLark`、`larkMarkdown`、`lark-send.ts` 的 `Content` / `Delivery` / `Target` 类型；`mention-reply.ts` 里的 `larkCli`（`+messages-send --as user`） |
+| 卡片 | `buildCard`、`cardText`、`updateLarkCard`、`decidedBlocks`、`CardBlock` / `CardButton` / `CardSpec`、`cardBlock`、`applyCardMentions`、`sendEphemeral`、`modelCard`、`sendAiLoginCard`、`sendAiLoginStatus`、`remindHolderInGroup`、`releaseDeferredAsks` |
+| 卡片回答 | `recordInteraction`、`getInteraction`、`closeInteraction`、`Interaction` 类型 |
+| 文件 | `uploadLark`、`messageFile`、`resourceDownload`、`parseLarkResource`、`messageResourceFile`、`fillResources*`、`mediaDownloadState` |
+| 表情 | `lark-feedback.ts` 的全部（`negativeReactions`、`runReactions`、`feedbackStats`、`ownerReactionsSeen`、`reactionEventsQuiet` 等） |
+| 话题 | `openLarkTopic` |
+| 认人 | `ownerOpenId`、`larkOwnerOpenId`、`resolveMention`、`applyMentions`、`larkPrivateChat`、`larkUser`、`loginDestination` |
+| 群信息 | `groupName`、`readChat`、`ownerInChat`、`ownerInChatKnown`、`ChatMemberAbsentError`、`chatContext`；`engine.ts` 里的 `larkCli`（`+chat-members-list`） |
+| 建群 | `inviteOwnBot`、`lark-invite.ts` 的 `resolveInvites` / `runInvites` 等、`tools/invites.ts` 的全部、`botAddFailure`；`forward.ts` 里的 `larkCli`（`+chat-create --as user`） |
+| 历史 | `fetchMessages`、`messageText`、`timeMs`、`flattenReplies`、`parentOf`、`mentionIds`、`isApp`、`LarkMessage` 类型、`readMessageIds`、`positionOf`、`sourceMessages`、`capturedRuleMessage`、`board-lark-read.ts`、`registerLarkChatHistoryTool`；`notify-gate.ts`、`citations.ts`、`rules/context.ts` 里的 `larkCli`（读消息） |
+| 平台 | `docs/`、`knowledge/`、`lark-meetings.ts`、`auth/lark-readers-sync.ts` 导出的全部，`docCaptureOf`、`setDocCapture`、`linkIsDoc`；`peer-exec.ts` 里的 `larkCli`（读文档、表格） |
+| 身份 | `larkCliInstallation`、`ownerLoginGone`、`auth/lark.ts` 的副作用引入、`lark-auth.ts` 的全部、`asLarkUser`、`asRuleLarkUser`、`larkActor`、`larkActing`、`credentialChatOf`、`lark-cli-tools.ts` 的全部、`tools/documents.ts` 的全部；`peer-exec.ts` 里的 `larkCli`（`auth status`） |
+| 机器人 | `withBot`、`botOfChannel`、`currentBot`、`larkBotInfo`、`larkClient`、`larkClientFor`、`startLarkBot(s)`、`lark-bot-check.ts` 的全部、`rememberBots` |
+| 配置 | `lark-setup.ts` 的全部、`larkCliInteractive` / `larkCliText` / `larkCliWithInput`、`OWNER_LOGIN_DOMAINS`；`permissions.ts`、`doubao.ts` 里的 `larkCli`（`auth scopes`） |
+| 进度 | `startReplyProgress`、`finishCot`、`endCot`、`showThinking`、`startCodeProgress`、`retryCodeProgress` |
+| 访客 | `guestSpaces`、`emptyGuestSpace`、`guestRun`、`takeSituationGuestAsk`、`answersHumanGroupAsk`、`askAsGuest`、`waitGuest` |
+| 关注 | `lark-watch.ts` 的 `prefilterBatch` / `watchBatchLimit` / `watchChat` / `unwatchChat` / `listWatches` / `seedContext`、`lark-personal.ts` 的采集函数（`pollLark`、`captureChatNow`、`capturedChats`、`requestBackfill`、`previewUnsubscribed` 等）、`pollMembers`、`cleanUpLarkIds`、`startChatRollMigration`、`loadLarkWatch`、`registerLarkCaptureRoutes` |
+| 其它 | `lark-mentions.ts` 的副作用引入（登记“有人找你”的飞书渠道）、`commandRun`、`pollOwnerCommands`（私聊指令）、`larkScope`、`groupReplyNote`、`lookedAbout`（会话发送范围）、`tools/delivery.ts` 的辅助函数和再导出、`startTelegram`、`startOneBot` |
+
+#### 1.2 类别 × 引入方模块
+
+从 1.1 节的表按“类别”一列数文件。一个文件可以落在几类里，所以列加起来大于文件数。“组装”是 `src/app/` 四个文件和 `src/main.ts`；“内核其它”是 `kernel/asks`（2）、`kernel/channels`（1）、`kernel/identity`（3）、`kernel/modules`（1）、`kernel/peers`（1）；“其它环节”是 `loops/mentions`（2）、`loops/supervise`（2）、`loops/coding`（1）、`loops/flows`（1）；“适配”是 `adapters/backends/doubao`（2）、`adapters/remote`（1）。
 
 | 类别 | 规则（11） | 运行时（10） | 采集（7） | 组装（5） | 对话（4） | 跟进（4） | context（6） | 内核其它（8） | 其它环节（6） | 适配（3） | 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 发文本 | 4 | 2 | 2 | 1 | 1 | 1 |  |  | 3 |  | 14 |
-| 发或改卡片 | 3 | 4 | 3 | 1 | 1 |  | 1 |  | 4 |  | 17 |
-| 收卡片回答 | 2 | 1 | 1 | 1 |  |  |  |  | 2 |  | 7 |
-| 文件或图片 |  | 1 |  | 3 |  |  | 1 | 1 |  |  | 6 |
-| 表情 |  |  |  | 1 |  |  | 3 | 3 |  |  | 7 |
-| 话题 |  |  |  |  | 1 |  |  |  |  |  | 1 |
-| 认人 | 5 | 1 | 1 | 1 |  | 2 |  | 1 | 1 | 1 | 13 |
-| 群成员或群信息 | 3 |  | 3 | 1 | 1 | 1 |  |  | 1 | 1 | 11 |
-| 拉人建群 | 3 |  |  | 1 |  | 1 |  |  |  |  | 5 |
-| 读消息历史和已读 | 2 | 1 |  | 3 |  |  | 1 | 4 |  | 1 | 12 |
-| 平台：文档、知识库、妙记、会议 | 3 | 1 | 2 | 3 |  |  | 1 | 2 |  |  | 12 |
-| 身份：登录、连接、lark-cli | 1 | 5 |  | 4 |  |  |  | 2 |  | 2 | 14 |
-| 机器人身份和多机器人 | 1 | 2 |  | 3 | 2 | 1 | 1 | 2 | 1 |  | 13 |
-| 配置和安装向导 | 1 |  |  | 2 | 1 |  |  | 1 |  | 1 | 6 |
-| 进度消息和思考气泡 |  | 1 |  | 1 |  |  |  |  | 1 |  | 3 |
-| 访客 |  | 2 | 1 |  | 1 | 2 |  |  |  |  | 6 |
-| 关注和群聊采集 | 1 | 2 | 2 | 3 | 1 |  |  | 1 |  |  | 10 |
-| 其它（工具登记、私聊指令、会话发送范围） |  | 2 |  | 2 |  |  |  | 1 |  |  | 5 |
+| 发文本（文本） | 4 | 2 | 2 | 1 | 1 | 1 |  |  | 3 |  | 14 |
+| 发或改卡片（卡片） | 3 | 4 | 3 | 1 | 1 |  | 1 |  | 4 |  | 17 |
+| 收卡片回答（卡片回答） | 2 | 1 | 2 | 1 |  |  |  |  | 2 |  | 8 |
+| 文件或图片（文件） |  | 1 |  | 3 |  |  | 1 | 1 |  |  | 6 |
+| 表情（表情） |  |  |  | 1 |  |  | 3 | 3 |  |  | 7 |
+| 话题（话题） |  |  |  |  | 1 |  |  |  |  |  | 1 |
+| 认人（认人） | 5 | 2 | 2 | 1 |  | 2 |  | 1 | 1 | 1 | 15 |
+| 群成员或群信息（群信息） | 3 | 1 | 3 | 1 | 1 | 1 |  |  |  | 1 | 11 |
+| 拉人建群（建群） | 2 |  |  | 1 |  | 1 |  |  |  |  | 4 |
+| 读消息历史和已读（历史） | 2 |  |  | 2 |  |  | 1 | 3 |  | 1 | 9 |
+| 平台：文档、知识库、妙记、会议（平台） | 3 | 1 | 2 | 4 |  |  | 1 | 2 |  |  | 13 |
+| 身份：登录、连接、lark-cli（身份） | 1 | 4 |  | 3 |  |  |  | 3 |  | 1 | 12 |
+| 机器人身份和多机器人（机器人） | 2 | 2 | 1 | 3 | 2 | 1 | 1 | 2 | 2 |  | 16 |
+| 配置和安装向导（配置） | 1 |  |  | 2 | 1 |  |  | 1 |  | 1 | 6 |
+| 进度消息和思考气泡（进度） |  | 1 |  | 1 |  |  |  |  | 1 |  | 3 |
+| 访客（访客） |  | 2 | 1 |  | 1 | 2 |  |  |  |  | 6 |
+| 关注和群聊采集（关注） | 2 | 2 | 3 | 4 | 1 |  |  | 1 |  |  | 13 |
+| 其它（其它） |  | 2 |  | 2 |  |  |  |  |  |  | 4 |
 
-- **最重的三个文件**：`src/app/tools/lark.ts`（760 行，占 12 类，是全部 `lark_*` 工具的登记处）、`src/kernel/agent/jobs.ts`（9 类，登记了 `guest`、`lark-command`、`lark-resource-parse`、`curate` 四种运行，还管回复进度和思考气泡）、`src/kernel/peers/peer-exec.ts`（7 类，多设备固定命令清单里的 `lark-*` 命令）。
+- **类别最多的三个文件**：`src/app/tools/lark.ts`（760 行，14 类，全部 `lark_*` 工具的登记处）、`src/kernel/agent/jobs.ts`（10 类，登记了 `guest`、`lark-command`、`lark-resource-parse`、`curate` 四种运行，还管回复进度和思考气泡）、`src/app/http/lark.ts` 和 `src/loops/intake/meeting-answers.ts`（各 6 类）。`src/kernel/peers/peer-exec.ts` 引入 41 个符号、5 类，是多设备固定命令清单里的 `lark-*` 命令。
 - **按被引入的文件数**：`messages/lark-send.ts` 27 个，`lark-cli.ts` 13 个，`messages/lark-watch.ts` 12 个，`lark-personal.ts` 10 个，`messages/lark-messages.ts`、`bot/lark-guest.ts` 各 9 个，`cards/lark-feedback.ts`、`bot-context.ts` 各 7 个。
 
-#### 1.2 每类的典型调用点
+#### 1.3 每类的典型调用点
 
 | 类别 | 典型调用点（文件:大致行，引入的函数） |
 | --- | --- |
@@ -67,7 +164,7 @@
 | 关注和群聊采集 | `loops/intake/listen-first-look.ts:121` `prefilterBatch`；`loops/intake/listen-triage.ts:168` `watchBatchLimit`；`loops/chat/commands.ts:299` `watchChat`、`unwatchChat`；`loops/rules/actions.ts:247` `captureChatNow` |
 | 其它 | `kernel/agent/session/sessions.ts:49` `larkScope`、`groupReplyNote`；`kernel/agent/jobs.ts:58` 为副作用引入 `lark-mentions.ts`（登记“有人找你”的飞书渠道）；`src/main.ts:344` `pollOwnerCommands` |
 
-#### 1.3 清单之外的耦合
+#### 1.4 清单之外的耦合
 
 这些不经 `import` 进飞书适配，`channelImports` 数不到，但场景 A 同样要处理。
 
@@ -522,28 +619,28 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 
 ### 2.9 业务层怎么去掉直连
 
-按第一部分 1.1 节的类别。“办法”四种：**契约**（换成 `sendTo` / `reach` / 实例能力）、**事件**（`channel-events`）、**扩展点**（环节声明，飞书模块登记）、**搬家**（这段代码本来就该在飞书模块或环节里）。
+按第一部分 1.2 节的类别，文件数取自那张表。“办法”四种：**契约**（换成 `sendTo` / `reach` / 实例能力）、**事件**（`channel-events`）、**扩展点**（环节声明，飞书模块登记）、**搬家**（这段代码本来就该在飞书模块或环节里）。
 
 | 类别 | 文件数 | 办法 | 具体 | 能机械替换 |
 | --- | ---: | --- | --- | --- |
 | 发文本 | 14 | 契约；两处搬家 | `sendLark` / `deliverLark` → `sendTo`；`withBot(botOfChannel(ch), …)` 由地址里的实例 id 代替。`forward.ts` 建群、`mention-reply.ts` 带署名回复搬进飞书 | 高：12 个是一对一替换 |
 | 发或改卡片 | 17 | 改成提问 + 飞书渲染器；通知卡搬家 | 2.4 节的三步；`item-notification.ts` 整份搬；`member-run-ai.ts` 的登录卡、`credential-confirm.ts` 的凭据卡改成提问或通知 | 低：每种卡要重写发卡处 |
-| 收卡片回答 | 7 | 同上 | `recordInteraction` 删掉，回调走 `answerAsk` | 低 |
+| 收卡片回答 | 8 | 同上 | `recordInteraction` 删掉，回调走 `answerAsk` | 低 |
 | 文件或图片 | 6 | 搬家；契约 | 组装层和 `peer-exec` 随模块走；`lark-resource-parse` 进清单 `runKinds`；截图上卡随通知卡搬 | 高 |
 | 表情 | 7 | 契约 + 扩展点 | 通知闸门用 `readState` / `reactionsBy`；运行反馈（`profile-jobs.ts`、`profiles.ts`、`gaps.ts`）用新扩展点 `runFeedback`（`ofRun(app, runId)`、`stats(app, userId, since)`），飞书登记今天 `lark-feedback.ts` 的实现 | 中 |
 | 话题 | 1 | 契约 | `openLarkTopic` → `inst.openTopic` | 高 |
-| 认人 | 13 | 契约 | `larkOwnerOpenId` / `ownerOpenId` 找本人私聊 → `reach(app, userId)`；`resolveMention` 处理 `@名字` → 由 `send` 负责（飞书已经在 `setMentionResolver` 里统一做）；`ownerOpenId` 用来判断“这条是本人发的”的（`rules/context.ts`、`fast.ts`）随读历史搬家 | 中：找私聊的高，判断发送人的跟着读历史走 |
+| 认人 | 15 | 契约 | `larkOwnerOpenId` / `ownerOpenId` 找本人私聊 → `reach(app, userId)`；`resolveMention` 处理 `@名字` → 由 `send` 负责（飞书已经在 `setMentionResolver` 里统一做）；`ownerOpenId` 用来判断“这条是本人发的”的（`rules/context.ts`、`fast.ts`）随读历史搬家 | 中：找私聊的高，判断发送人的跟着读历史走 |
 | 群成员或群信息 | 11 | 契约；扩展点 | `is_in_chat`、`groupName` → `inst.chat(chatId)`；关注用的 `seedContext`、规则的 `chatBots` 是飞书特有，放进环节声明的扩展点（下面） | 中 |
-| 拉人建群 | 5 | 扩展点 | 规则动作 `invite-bot`、`forward` 的“回到触发会话（私聊）”、`capture`、`meeting-bot` 由规则声明 `ruleActions` 扩展点，飞书登记执行函数；跟进的 `botAddFailure` 随发送一起由渠道报错 | 中 |
-| 读消息历史和已读 | 12 | 搬家；契约 | `rules/context.ts` 的 `fromCli`、`rules/fast.ts`（本人搜索的每分钟检查）搬进飞书，规则声明 `ruleContext` 扩展点取“话题里说过什么”；`work-state-job.ts` 的 `messageText` 换成读材料行；`citations.ts` 补消息位置搬进飞书，内核经扩展点 `citationPositions` 调；已读走 `readState` | 中 |
-| 平台 | 12 | 扩展点；搬家 | `context/sources/import.ts` → 新扩展点 `sourceImporters`（`match(url)`、`import(app, url, opts)`）；规则的文档、会议触发走 `channel-events`；`kernel/identity/http.ts` 的 `docCaptureOf` 是个人设置里的飞书文档过滤，接口搬进模块路由；`jobs.ts` 的 `readsSince` 经 `brief` 的参数传入（已经是注入的写法）改由模块登记 | 中 |
-| 身份和 lark-cli | 14 | 扩展点；搬家 | 沙箱挂 lark-cli（`command-executor.ts`、`command-mounts.ts`）→ 扩展点 `commandMounts`；`command-trouble.ts` 的 `ownerLoginGone` → 扩展点 `loginTroubles`；登录方式在 `start()` 登记；组装层随模块 | 高 |
-| 机器人身份 | 13 | 契约 | `withBot` 由实例自己带；`larkBotInfo` 判断“能不能推”（`notifier.ts` 的 `larkReachable`）→ `reach`；成员助手开机器人（`loops/chat/assistants.ts`）是飞书特有，搬进模块，对话环节经扩展点 `assistantChannels` 列出 | 中 |
+| 拉人建群 | 4 | 扩展点 | 规则动作 `invite-bot`、`forward` 的“回到触发会话（私聊）”、`capture`、`meeting-bot` 由规则声明 `ruleActions` 扩展点，飞书登记执行函数；跟进的 `botAddFailure` 随发送一起由渠道报错 | 中 |
+| 读消息历史和已读 | 9 | 搬家；契约 | `rules/context.ts` 的 `fromCli`、`rules/fast.ts`（本人搜索的每分钟检查）搬进飞书，规则声明 `ruleContext` 扩展点取“话题里说过什么”；`work-state-job.ts` 的 `messageText` 换成读材料行；`citations.ts` 补消息位置搬进飞书，内核经扩展点 `citationPositions` 调；已读走 `readState` | 中 |
+| 平台 | 13 | 扩展点；搬家 | `context/sources/import.ts` → 新扩展点 `sourceImporters`（`match(url)`、`import(app, url, opts)`）；规则的文档、会议触发走 `channel-events`；`kernel/identity/http.ts` 的 `docCaptureOf` 是个人设置里的飞书文档过滤，接口搬进模块路由；`jobs.ts` 的 `readsSince` 经 `brief` 的参数传入（已经是注入的写法）改由模块登记 | 中 |
+| 身份和 lark-cli | 12 | 扩展点；搬家 | 沙箱挂 lark-cli（`command-executor.ts`、`command-mounts.ts`）→ 扩展点 `commandMounts`；`command-trouble.ts` 的 `ownerLoginGone` → 扩展点 `loginTroubles`；登录方式在 `start()` 登记；组装层随模块 | 高 |
+| 机器人身份 | 16 | 契约 | `withBot` 由实例自己带；`larkBotInfo` 判断“能不能推”（`notifier.ts` 的 `larkReachable`）→ `reach`；成员助手开机器人（`loops/chat/assistants.ts`）是飞书特有，搬进模块，对话环节经扩展点 `assistantChannels` 列出 | 中 |
 | 配置和安装向导 | 6 | 搬家 | `rules/permissions.ts` 的飞书检查 → 扩展点 `permissionChecks`；`visibility.ts` 的 `feishuBase` 随文档权限搬进模块；向导见 2.7 节 | 高 |
 | 进度和思考气泡 | 3 | 契约；事件 | 回复进度 → `inst.progress`；编码进度卡今天已由飞书 `registerCodeProgress(app)` 监听运行事件，`code.ts:116` 的直接调用改成发 `app.events` 事件 | 高 |
 | 访客 | 6 | 扩展点 | `guestSpaces`、`emptyGuestSpace` 是空间逻辑，搬进 `loops/chat`，读的配置 `lark.guests.spaces` 经扩展点 `guestPolicy` 由飞书给；`guest` 运行进清单；跟进的 `takeSituationGuestAsk`、`answersHumanGroupAsk` 同一个扩展点 | 中 |
-| 关注和群聊采集 | 10 | 搬家（两个方向） | `prefilterBatch`、`watchBatchLimit` 是关注环节的逻辑，从 `lark-watch.ts` 搬回 `loops/intake`；`watchChat`、`captureChatNow` 是飞书采集，环节经扩展点 `watchChannels`（照 `MentionChannel` 的写法，由 `loops/intake` 声明）调 | 中 |
-| 其它 | 5 | 契约；搬家 | `larkScope`、`groupReplyNote` → `inst.thread`；私聊指令、`lark-mentions` 登记进 `start()`；工具登记随模块 | 高 |
+| 关注和群聊采集 | 13 | 搬家（两个方向） | `prefilterBatch`、`watchBatchLimit` 是关注环节的逻辑，从 `lark-watch.ts` 搬回 `loops/intake`；`watchChat`、`captureChatNow` 是飞书采集，环节经扩展点 `watchChannels`（照 `MentionChannel` 的写法，由 `loops/intake` 声明）调 | 中 |
+| 其它 | 4 | 契约；搬家 | `larkScope`、`groupReplyNote` → `inst.thread`；私聊指令、`lark-mentions` 登记进 `start()`；工具登记随模块 | 高 |
 
 **扩展点放在哪**：照第 1 期的做法，类型用 `declare module` 写在走它的路径旁边（规则的在 `src/loops/rules/extension-points.ts`，关注的在 `src/loops/intake/extension-points.ts`，内核的在 `src/kernel/channels/` 下）。飞书模块登记处理者时要引入这些类型：环节声明的扩展点被适配引入，在分层规则里算“适配引入环节”。这一点要本人定（第四部分），建议把“适配可以引入它实现的扩展点的类型文件”写进分层规则。
 
@@ -615,7 +712,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 **每批的共同规矩**
 
 - **清单基线**：交办不改 `scripts/structure-baseline.json`。`compareStructure` 对“已移除渠道引入”只提示不报错（`scripts/structure-inventory.ts` 约 146–148 行），一波合完由合并的人跑一次 `node scripts/structure-inventory.ts --update-baseline`，提交说明写减少了哪些文件。新增渠道引入照样会失败。
-- **验收命令**：`node scripts/structure-inventory.ts` 的“渠道引入”一节里，交办点名的文件不再出现；点名的现有测试不改就过；`pnpm run check` 通过。
+- **验收命令**：`node scripts/structure-inventory.ts` 的“渠道引入”一节里，交办点名的文件不再出现；`--channel-symbols` 里第一部分 1.1 节这一批的行全部消失（只减少一部分的，交办说明里写剩下哪些符号、归哪一批）；点名的现有测试不改就过；`pnpm run check` 通过。
 - **飞书测试**：用假客户端和 `setLarkCliForTests`（`adapters/channels/lark/lark-cli.ts:15`），不连真实账号。Telegram 用拦截 `fetch` 的假 Bot API。
 - **飞书侧独占文件**：第三波每批在飞书适配里只改自己名下的三个文件 `hooks/<名>.ts`、`cards/renderers/<名>.ts`、`bot/actions/<名>.ts`。这三组空文件由 M1、K1、K2 先建好并接进入口，第三波不用改入口。名字见 3.3 节的表。
 
@@ -631,10 +728,10 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **依赖**：无。
 
 **D1 渠道相关的结构守卫**（约 300 行）
-- **目标**：在 `scripts/structure-inventory.ts` 加三项带基线的清单，给后面每批当验收数字：渠道外直接写 SQL 读 `lark_*` 表的文件（只减不增）；渠道外读 `config.lark` 的文件（只减不增）；`lark-cli` 的写命令字面量（`--as user`、`+chat-create`、`+messages-send`）只能在 `src/adapters/channels/lark/` 下（现有 2 处进基线）。报告里渠道引入按文件列出引入的函数名。
+- **目标**：在 `scripts/structure-inventory.ts` 加三项带基线的清单，给后面每批当验收数字：渠道外直接写 SQL 读 `lark_*` 表的文件（只减不增）；渠道外读 `config.lark` 的文件（只减不增）；`lark-cli` 的写命令字面量（`--as user`、`+chat-create`、`+messages-send`）只能在 `src/adapters/channels/lark/` 下（现有 2 处进基线）。报告里渠道引入按文件列出引入的符号，格式和第一部分 1.1 节的表一致：按被引入的文件分组，含副作用引入和再导出，动态引入按 1.1 节说的三种写法解析，解析不出的标“整个模块”（今天只有 1.1 节手工补的三处）。加 `--channel-symbols` 只打印这张清单，第三波每批用它核对自己名下的行。
 - **只动**：`scripts/structure-inventory.ts`、`scripts/structure-baseline.json`、`test/structure/inventory.test.ts`。
 - **不动**：`src/`。
-- **验收**：`test/structure/inventory.test.ts` 加三组用例（新增报错、减少只提示）；当前代码跑出 82、43、2 三个基线数。
+- **验收**：`test/structure/inventory.test.ts` 加三组用例（新增报错、减少只提示）；当前代码跑出 82、43、2 三个基线数。符号清单另加用例：`loops/rules/failure.ts` 得到 `messages/lark-send.ts：sendLark`，`kernel/identity/login/login.ts` 得到 `auth/lark.ts：副作用引入`，`main.ts` 的 `.then((m) => m.pollLark(app))` 解析出 `pollLark`，`jobs.ts` 传参的 `() => import(…lark-guest.ts)` 标“整个模块”；当前代码跑出的文件集合和 1.1 节的 64 行相同。
 - **依赖**：无。
 
 **C2 插件渠道和 OneBot 并进契约**（约 300 行）
