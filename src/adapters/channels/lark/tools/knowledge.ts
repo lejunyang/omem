@@ -3,6 +3,7 @@ import { def } from "../../../../kernel/tools/registry.ts";
 import { HttpError, slugify } from "../../../../core/util.ts";
 import { writeSpace, inScope } from "../../../../kernel/tools/scope.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
+import { beneficiaryFor } from "../../../../kernel/identity/run-subjects.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 
 export function registerLarkKnowledgeTools() {
@@ -62,7 +63,9 @@ export function registerLarkKnowledgeTools() {
     }),
     handler: async (ctx, a) => {
       if (ctx.role !== "kb-scout" || !ctx.runId) throw new HttpError(403, "仅给知识库分类的角色可使用");
-      const ids = (getRun(ctx.app, ctx.runId).input.kbIds as string[] | undefined) ?? [];
+      const job = getRun(ctx.app, ctx.runId);
+      if (job.kind !== "kb-scout") throw new HttpError(403, "只有知识库归属任务可以提交建议");
+      const ids = (job.input.kbIds as string[] | undefined) ?? [];
       if (!ids.includes(a.kb)) throw new HttpError(403, `知识库 ${a.kb} 不在本次任务里`);
       const k = await import("../docs/lark-knowledge.ts");
       let action = a.action;
@@ -88,6 +91,8 @@ export function registerLarkKnowledgeTools() {
           fresh = undefined;
         }
       }
+      if (k.scoutAccount(ctx.app, ctx.runId).userId !== beneficiaryFor(ctx))
+        throw new HttpError(403, "知识库归属任务的账号不一致");
       const r = await k.proposeMapping(ctx.app, a.kb, { action, space: target, newSpace: fresh, priority: a.priority, level: a.level, reason: a.reason }, { by: "kb-scout", runId: ctx.runId });
       const name = r.kb.name || a.kb;
       if (!r.applied) return action === "later" ? `已记下：《${name}》先放着。` : `已记下对《${name}》的建议，等本人确认。`;

@@ -6,6 +6,8 @@ import { createSpace, findSpace, kindLabel, listSpaces, relatedSpaces } from "..
 import { HttpError, json, now, slugify } from "../../../../core/util.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, registerHandler } from "../../../../kernel/agent/run/runs.ts";
+import { hostAccount, isHostJob, requireHostJob } from "../../../../kernel/identity/space-jobs.ts";
+import { runSpaceLimit } from "../../../../kernel/identity/run-subjects.ts";
 import { setNodeLevel } from "../../../../context/sources/intake/attention.ts";
 import { wikiNodesChanged } from "../../../../context/sources/catalog.ts";
 import { asOwner, cliUser } from "../identity/lark-auth.ts";
@@ -204,10 +206,12 @@ function scoutCandidates(app: App, limit = SCOUT_BATCH) {
 
 /** Queue a kb-scout run for the next batch, unless one is waiting or running (other than `except`). */
 export function scheduleScout(app: App, except?: string): string | null {
-  if (one(app.db, "select 1 from runs where kind = 'kb-scout' and status in ('queued','running') and id != ?", except ?? "")) return null;
+  const account = hostAccount(app);
+  const waiting = all<{ id: string }>(app.db, "select id from runs where kind = 'kb-scout' and status in ('queued','running') and id != ?", except ?? "");
+  if (waiting.some(r => isHostJob(app, r, account) && runSpaceLimit(app, r.id) === null)) return null;
   const ids = scoutCandidates(app);
   if (!ids.length) return null;
-  return createRun(app, { kind: "kb-scout", spaceId: "personal", title: `给 ${ids.length} 个飞书知识库提归属建议`, input: { kbIds: ids } }).id;
+  return createRun(app, { kind: "kb-scout", userId: account.userId, spaceId: account.spaceId, title: `给 ${ids.length} 个飞书知识库提归属建议`, input: { kbIds: ids } }).id;
 }
 
 /** The owner changed the direction: what was put aside or passed over is looked at again. */
@@ -247,17 +251,27 @@ function scoutTask(app: App, kbs: KnowledgeBase[]) {
   ].join("\n\n");
 }
 
+/** Suggestions compare all spaces against the installation's knowledge-base catalogue. */
+export function scoutAccount(app: App, runId: string) {
+  const account = requireHostJob(app, { id: runId });
+  if (runSpaceLimit(app, runId) !== null) throw new HttpError(403, "归属建议需要查看全部空间");
+  return account;
+}
+
 registerHandler("kb-scout", async (ctx) => {
+  const { userId, spaceId } = scoutAccount(ctx.app, ctx.run.id);
   const ids = (ctx.run.input.kbIds as string[] | undefined) ?? [];
   const kbs = ids.map((id) => getKb(ctx.app, id)).filter((k): k is KnowledgeBase => !!k && !k.goneAt && (k.status === "new" || k.status === "later"));
   if (!kbs.length) return { quiet: true, summary: "没有待判断的知识库" };
   try {
-    const r = await runRole(ctx.app, { role: "kb-scout", spaceId: "personal", spaces: null, task: scoutTask(ctx.app, kbs), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+    const r = await runRole(ctx.app, { role: "kb-scout", userId, spaceId, spaces: null, task: scoutTask(ctx.app, kbs), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+    scoutAccount(ctx.app, ctx.run.id);
     run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
     const made = ids.map((id) => getKb(ctx.app, id)).filter((k): k is KnowledgeBase => !!k && k.proposal?.runId === ctx.run.id);
     notifyProposals(ctx.app, made, ctx.run.id);
     return { summary: r.text.trim(), proposals: made.length };
   } finally {
+    scoutAccount(ctx.app, ctx.run.id);
     const at = now();
     for (const id of ids) run(ctx.app.db, "update wiki_spaces set scouted_at = ? where id = ?", at, id);
     if (!ctx.signal.aborted) scheduleScout(ctx.app, ctx.run.id);
@@ -280,6 +294,7 @@ export function notifyProposals(app: App, made: KnowledgeBase[], runId: string |
   const waiting = shown.length - appliedCount;
   const applied = waiting === 0;
   notify(app, {
+    userId: hostAccount(app).userId,
     title: applied ? `飞书知识库：按建议处理了 ${shown.length} 个` : appliedCount ? `飞书知识库：已处理 ${appliedCount} 个，${waiting} 个等你确认` : `飞书知识库：${waiting} 个有归属建议等你确认`,
     body: `${lines.join("\n")}\n\n${applied ? "已归入的每天夜里读一些；要改在材料 → 知识库。" : appliedCount ? "已归入的每天夜里读一些；待确认的在材料 → 知识库确认、改目标或忽略，已应用的也能改回。" : "在材料 → 知识库确认、改目标或忽略；确认后每天夜里读一些。"}`,
     link: "#/sources/kb",
