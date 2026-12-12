@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
-import { OWNER } from "../../core/users.ts";
-import { HttpError, newId } from "../../core/util.ts";
+import { OWNER, scopeFor } from "../../core/users.ts";
+import { HttpError, json, newId } from "../../core/util.ts";
 
 /** The original user controls access to the run, even while a rule is using someone else's login. */
 export function runUser(app: Pick<App, "db">, id: string | null) {
@@ -13,6 +13,15 @@ export function runUser(app: Pick<App, "db">, id: string | null) {
     select case when r.kind='code' then coalesce(json_extract(r.input,'$.continueFrom'),r.parent_id) else r.parent_id end
     from lineage l join runs r on r.id=l.id where r.user_id is null
   ) select r.user_id from lineage l join runs r on r.id=l.id where r.user_id is not null limit 1`, id)?.user_id ?? OWNER;
+}
+
+/** Intersect what a queued job could read with what its original user can still read today. */
+export function runReadScope(app: App, id: string, requested: string[]): string[] {
+  const row = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id);
+  if (!row) throw new HttpError(404, "找不到这次运行");
+  const initial = row.scope === null ? null : json<string[]>(row.scope, []);
+  const scoped = initial ? requested.filter(space => initial.includes(space)) : requested;
+  return scopeFor(app, runUser(app, id), scoped) ?? scoped;
 }
 
 type Assignment = { beneficiaryId: string; identityId: string };

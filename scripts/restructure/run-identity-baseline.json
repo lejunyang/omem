@@ -12,7 +12,6 @@
   "missing | problemsDue | problem-follow": 1,
   "missing | queueCoach | listen-coach": 1,
   "missing | queueMentions | mention": 1,
-  "missing | queueMigration | wiki-migrate": 1,
   "missing | queueNextBatch | job.mode === \"triage\" ? \"triage\" : \"digest\"": 1,
   "missing | queueResourceParsing | lark-resource-parse": 1,
   "missing | queueReturned | mention": 1,
@@ -25,8 +24,6 @@
   "missing | registerScheduleKind(lark-curate) | curate": 1,
   "missing | registerScheduleKind(work-state) | work-state": 1,
   "missing | runActions | rule-fire": 2,
-  "missing | runWikiUpkeep | wiki-lint": 1,
-  "missing | runWikiUpkeep | wiki-organize": 1,
   "missing | scheduleAudit | quality-audit": 1,
   "missing | scheduleMemoryOrganize | memory-organize": 1,
   "missing | scheduleMemoryReview | memory-review": 1,
@@ -35,7 +32,5 @@
   "missing | scheduleScout | kb-scout": 1,
   "missing | scheduleWeeklyReport | brief": 1,
   "missing | startEval | eval": 1,
-  "parent | childRun | kind": 1,
-  "parent | registerHandler(sync) | wiki-lint": 1,
-  "parent | registerHandler(wiki-migrate) | wiki-migrate": 1
+  "parent | childRun | kind": 1
 }
