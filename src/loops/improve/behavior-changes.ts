@@ -745,7 +745,7 @@ registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {
     result = "本人撤回了这次改动。";
     run(app.db, "update asks set context=json_set(context,'$.undone','owner') where id=?", ask.id);
     const refs = (ctx.proposals as ReviewRef[] | undefined) ?? [];
-    if (refs.length) (await import("../../kernel/proposals/proposals.ts")).reviewChangeUndone(app, refs, change.target.id);
+    if (refs.length) (await import("./proposals/learning.ts")).reviewChangeUndone(app, refs, change.target.id);
     // The assistant's own idea for a skill, taken back: it does not make the same one again by itself (tools.ts save_skill, proposals.ts applyReviewSkill).
     // Remembered by name for a skill it made, by text for a text it changed; a change of other files only is not remembered.
     const version = change.target.kind === "skill" && !change.explicit ? (created(change) ? null : skillVersion(change)) : undefined;

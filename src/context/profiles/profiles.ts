@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { accessibleSpaces } from "../../core/users.ts";
 import { canAccessRun, spacePredicate } from "../../kernel/identity/permissions.ts";
 import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
@@ -12,10 +12,7 @@ import { loadRole } from "../../kernel/agent/run/runner.ts";
 import { feedbackStats } from "../../adapters/channels/lark/cards/lark-feedback.ts";
 import { agentSpecHistory, listSkills, readAgentSpec, readSkill } from "../../kernel/agent/prompt/specs.ts";
 
-/** The library has one private copy. Managing a profile's summary grants no access to its text or learning history. */
-export function canReadProfileDetails(userId: string) {
-  return userId === OWNER;
-}
+export { canReadProfileDetails } from "./proposals/store.ts";
 
 /** The library owns the profile, but each memory and example keeps its own space.
  * A scheduled review may also have a narrower scope than the current owner. */

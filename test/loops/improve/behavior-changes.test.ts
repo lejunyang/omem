@@ -18,7 +18,9 @@ import { registerLarkAsks } from "../../../src/adapters/channels/lark/cards/lark
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { findRule, saveRule } from "../../../src/loops/rules/store.ts";
 import { behaviorChangeView, ownerPresent, ownerSaid, recentChanges, settleOldChanges, skillMarks } from "../../../src/loops/improve/behavior-changes.ts";
-import { adoptDraftSkills, adoptPendingReviewSkills, applyProposal, createProposal } from "../../../src/kernel/proposals/proposals.ts";
+import { adoptDraftSkills, adoptPendingReviewSkills } from "../../../src/loops/improve/proposals/learning.ts";
+import { applyProposal } from "../../../src/context/profiles/proposals/apply.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { pendingActions, pendingProfileProposals } from "../../../src/context/items/pending.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";

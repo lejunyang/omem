@@ -6,7 +6,7 @@ import { HttpError, truncate, webLink, zonedParts } from "../../core/util.ts";
 import { larkOpenIdOf, listUsers, OWNER } from "../../core/users.ts";
 import { assistOn, todayAtFor } from "../../kernel/identity/member-assist.ts";
 import { answerAsk, cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk, type Ask } from "../../kernel/asks/asks.ts";
-import { applyProposal, rejectProposal } from "../../kernel/proposals/proposals.ts";
+import { applyProposal, rejectProposal } from "../profiles/proposals/apply.ts";
 import { defineMetric, getMetric } from "../metrics/metrics.ts";
 import type { UiField } from "../../kernel/asks/ui-blocks.ts";
 import { decideCandidate } from "./work/auto.ts";

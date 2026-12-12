@@ -1,0 +1,59 @@
+import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts";
+
+// required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
+// 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
+export const consumers: readonly ConsumerDeclaration[] = [
+  // listen/first-look.ts：消息、预查与背景输入；first_look_outcome 交分诊到运行，intake/listen-first-look.ts 写回关注会话。
+  {
+    id: "first-look",
+    roles: ["first-look"],
+    runs: ["first-look"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: true }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
+      { kind: "skills", required: false },
+    ],
+    writes: [{ kind: "chats", required: false }],
+  },
+  // engine.ts / actions.ts：条件与延时动作；动态 Agent 的工具范围由实际档案另行限定，jobs.ts 可写回规则的目标会话。
+  {
+    id: "rule-fire",
+    roles: [],
+    runs: ["rule-fire"],
+    reads: [
+      { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "people", required: false }, { kind: "cases", required: false },
+      { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "skills", required: false },
+      { kind: "agents", required: false }, { kind: "asks", required: false }, { kind: "work", required: false },
+    ],
+    writes: [
+      { kind: "sources", required: false }, { kind: "definitions", required: false }, { kind: "memory", required: false },
+      { kind: "people", required: false }, { kind: "cases", required: false }, { kind: "items", required: false },
+      { kind: "lines", required: false }, { kind: "flows", required: false }, { kind: "requirements", required: false },
+      { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "asks", required: false },
+      { kind: "chats", required: false },
+    ],
+  },
+  // script.ts：执行输入与审批；脚本记录和规则定义不是新增知识种类。
+  {
+    id: "rule-script",
+    roles: [],
+    runs: ["rule-script"],
+    reads: [{ kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "asks", required: false }],
+    writes: [{ kind: "asks", required: false }],
+  },
+  // probes/probes.ts：探查材料，结果存预查运行。
+  {
+    id: "rules.probes",
+    roles: [],
+    runs: ["probe"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "people", required: false }, { kind: "cases", required: false },
+      { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "work", required: false },
+    ],
+    writes: [],
+  },
+];

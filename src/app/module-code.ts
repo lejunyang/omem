@@ -4,3 +4,4 @@
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "../loops/mocks/tools/index.ts";
 import "../loops/uidesign/tools/index.ts";
+import "../context/profiles/proposals/apply.ts";

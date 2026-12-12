@@ -60,7 +60,7 @@ registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) =
 registerScheduleKind("profile-review", (app) => {
   const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
-  void import("./kernel/proposals/proposals.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
+  void import("./loops/improve/proposals/expiry.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
   // People's own skills worth offering to the team (agents/skill-promote.ts): told once each.
   void import("./context/skills/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
   return reviews;
@@ -241,12 +241,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (kept) console.log(`[omem] ${kept} 条助手改动的通知过了撤回期，改动留下`);
     // Once: reviews' skill proposals still waiting take effect the way new ones do, told in one notice (agents/proposals.ts).
     try {
-      const adopted = (await import("./kernel/proposals/proposals.ts")).adoptPendingReviewSkills(app);
+      const adopted = (await import("./loops/improve/proposals/learning.ts")).adoptPendingReviewSkills(app);
       if (adopted && adopted.applied + adopted.left) console.log(`[omem] 复盘提的技能改动：${adopted.applied} 条直接生效，${adopted.left} 条仍等本人定`);
     } catch (e) { console.warn(`[omem] 处理待定的复盘技能改动失败：${(e as Error).message}`); }
     // Once: the drafts agents wrote while skills still waited for a replay or `/approve` are switched on, told in one notice (agents/proposals.ts).
     try {
-      const drafts = (await import("./kernel/proposals/proposals.ts")).adoptDraftSkills(app);
+      const drafts = (await import("./loops/improve/proposals/learning.ts")).adoptDraftSkills(app);
       if (drafts && drafts.applied + drafts.left) console.log(`[omem] 存量的技能草稿：${drafts.applied} 个启用，${drafts.left} 个没有动`);
     } catch (e) { console.warn(`[omem] 启用存量的技能草稿失败：${(e as Error).message}`); }
     const { backfillPushed } = await import("./kernel/asks/notify-read.ts");

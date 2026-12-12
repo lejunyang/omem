@@ -1,5 +1,6 @@
 // The mock module: mock sets for the browser extension and which site belongs to which space.
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { consumers } from "./consumers.ts";
 
 import type { RouteRule } from "../../kernel/identity/routes.ts";
 import type { Capability } from "../../kernel/identity/capabilities.ts";
@@ -9,6 +10,7 @@ const cap = (cap: Capability, at: string): RouteRule => ({ cap, at });
 
 export const mocksModule: ModuleManifest = {
   id: "mocks",
+  consumers,
   label: "浏览器 Mock",
   description: "Mock 集、改动提议和站点归属",
   toolGroups: [

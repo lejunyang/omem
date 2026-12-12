@@ -25,7 +25,7 @@ export type ModuleManifest = {
   context?: readonly ContextDeclaration[];
   /** 消费者的 context 读写关系；这一期还没有读取方。 */
   consumers?: readonly ConsumerDeclaration[];
-  /** 接管既有常驻登记的名字；这一期还没有读取方，不改变原登记。 */
+  /** 从核心移除后由本模块声明的旧角色、运行种类、定时名；每个名字只能由一个模块接管，关闭时保留数据。 */
   adopts?: { roles?: readonly string[]; runKinds?: readonly string[]; schedules?: readonly string[] };
   /** The bundled plugin whose profiles and skills come with this module. */
   plugin?: string;
