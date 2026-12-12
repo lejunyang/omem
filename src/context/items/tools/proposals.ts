@@ -10,6 +10,7 @@ import { all, one, tx, run } from "../../../core/db.ts";
 import { getItem, itemEvents } from "../store.ts";
 import { anchorItemEvent } from "../../sources/links/cite-anchors.ts";
 import { getRun, runEvents } from "../../../kernel/agent/run/runs.ts";
+import { resolveItemUpdate } from "../changes/update-proposals.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
 
 // A cross-space discovery never gets to change the destination item itself: the host puts the note
@@ -65,23 +66,7 @@ export function registerItemProposalTools() {
     write: true,
     schema: z.object({ proposal_id: z.string(), action: z.enum(["apply", "reject"]), reason: z.string().trim().min(1) }),
     handler: (ctx, a) => {
-      const p = one<{ id: string; item_id: string; user_id: string; from_space: string; note: string; source_refs: string; status: string }>(ctx.app.db, "select * from item_update_proposals where id=?", a.proposal_id);
-      if (!p || p.user_id !== (ctx.userId ?? OWNER)) throw new HttpError(404, "提案不存在");
-      const item = requireItem(ctx.app, p.item_id, p.user_id, "write");
-      inScope(ctx, p.from_space, "提案"); inScope(ctx, item.spaceId, "事项", "items.edit");
-      if (p.status !== "pending") throw new HttpError(409, "提案已处理");
-      if (item.userId !== p.user_id) throw new HttpError(403, "提案目标用户不匹配");
-      const sourceRefs = JSON.parse(p.source_refs) as string[];
-      if (a.action === "apply") validateItemRefs(ctx.app, sourceRefs, p.user_id, ctx.spaces);
-      tx(ctx.app.db, () => {
-        if (a.action === "apply") {
-          run(ctx.app.db, "update items set source_refs=?,updated_at=? where id=?", JSON.stringify([...new Set([...item.sourceRefs, ...sourceRefs])]), now(), item.id);
-          anchorItemEvent(ctx.app, run(ctx.app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,?,?,?,?)", item.id, now(), "note", `${p.note}\n复核：${a.reason}（提案 ${p.id}）`, JSON.stringify(sourceRefs), ctx.actor).lastInsertRowid);
-        }
-        run(ctx.app.db, "update item_update_proposals set status=?, applied_at=?, resolution=?, resolved_by=?, resolved_run_id=? where id=?", a.action, now(), a.reason, ctx.userId ?? OWNER, ctx.runId, p.id);
-      });
-      if (a.action === "apply") ctx.app.emit({ type: "changed", entity: "item", id: item.id, spaceId: item.spaceId });
-      return `已${a.action === "apply" ? "应用" : "驳回"}提案 ${p.id}：${a.reason}`;
+      return resolveItemUpdate({ ...ctx, userId: ctx.userId ?? OWNER }, a);
     },
   });
 
