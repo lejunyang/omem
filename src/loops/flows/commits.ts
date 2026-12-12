@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { z } from "zod";
+import type { z } from "zod";
+import { claimSchema } from "./claim-schema.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { gitAsync } from "../../core/git.ts";
@@ -20,12 +21,7 @@ type Commit = { hash: string; title: string; body: string; files: string };
 /** `askId`: a batch from when commits were asked about on a card (withdrawn by `withdrawLegacyAsks`). */
 type Batch = { from: string; to: string; commits: Commit[]; attempts: number; runId?: string; askId?: string };
 type Cursor = { space_id: string; branch: string; commit_id: string; tip: string; tip_at: string; pending: string | null; processed: string };
-const text = (max: number) => z.string().trim().min(1).max(max);
-/** The one unfinished item these commits certainly belong to. Anything less certain is `stay_quiet`. */
-export const claimSchema = z.object({
-  item: text(200).describe("事项 id：本人的、没结束的"),
-  reason: text(1000).describe("一句话：改了什么、对上这件事的哪一点（会原样记在事项时间线上）"),
-}).strict();
+export { claimSchema } from "./claim-schema.ts";
 const readGit = (path: string, args: string[]) => gitAsync(path, args, { timeoutMs: 15_000 });
 const cursorOf = (app: App, space: string, branch: string) => one<Cursor>(app.db, "select * from git_commit_cursors where space_id=? and branch=?", space, branch);
 const batchOf = (c: Cursor) => json<Batch | null>(c.pending ?? "null", null);

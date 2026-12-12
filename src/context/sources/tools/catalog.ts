@@ -1,0 +1,213 @@
+import { z } from "zod";
+import { def } from "../../../kernel/tools/registry.ts";
+import { getSource, sourceOutline } from "../../../sources/store.ts";
+import { requireReadable } from "../../../auth/visibility.ts";
+import { OWNER } from "../../../core/users.ts";
+import { truncate, HttpError } from "../../../core/util.ts";
+import { resolveSource } from "./resolve.ts";
+import {
+  LEVEL_LABELS, type Level, LEVELS, setNodeLevel, selectSources, setAttention, NOTE_KINDS, sourceNotes,
+  removeSourceNote, addSourceNote, NOTE_LABELS, attentionRuleSchema, listAttentionRules, deleteAttentionRule,
+  applyAttentionRulesToExisting, saveAttentionRule,
+} from "../../../sources/attention.ts";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { type TreeFilter, treeChildren, nodePath, catalog } from "../../../sources/catalog.ts";
+import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
+import { addRunEvent } from "../../../agents/runs.ts";
+import { executionSchema, validateExecution } from "../../../agents/execution.ts";
+import { checkProfile } from "../../../kernel/tools/turn.ts";
+
+export function registerSourceOutlineTool() {
+  def({
+    name: "source_outline",
+    description: "查看材料结构：Markdown 章节或代码符号（函数/类/类型）及其行号，用来决定读哪一段。",
+    schema: z.object({ source: z.string(), space: z.string().optional() }),
+    handler: async (ctx, a) => {
+      const id = await resolveSource(ctx, a.source, a.space);
+      const s = getSource(ctx.app, id);
+      await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
+      const o = sourceOutline(ctx.app, id);
+      const lines = [`材料 ${s.id} · ${s.uri}`];
+      if (o.symbols.length) lines.push(...o.symbols.map((y) => `- ${y.kind} ${y.qname}  L${y.line_start}-${y.line_end}${y.exported ? " (export)" : ""}  ${truncate(y.signature, 120)}`));
+      else lines.push(...[...new Map(o.sections.map((c) => [c.path || c.title, c])).values()].map((c) => `- ${c.path || c.title}  L${c.line_start}-${c.line_end}`));
+      return lines.join("\n");
+    },
+  });
+}
+
+const levelText = Object.entries(LEVEL_LABELS).map(([k, v]) => `${k}（${v}）`).join("、");
+
+/** A catalog listing for agents: one line per node, children indented. */
+export function catalogListing(ctx: ToolContext, spaceId: string, under: string, depth: number, f: TreeFilter, limit: number) {
+  const out: string[] = [];
+  let total = 0;
+  const walk = (key: string, level: number) => {
+    const r = treeChildren(ctx.app, spaceId, key, f);
+    if (level === 0 && key && !r.path.length) throw new HttpError(404, `目录里没有节点 ${key}（不带 under 先看顶层）`);
+    for (const n of r.nodes) {
+      if (out.length >= limit) return;
+      total++;
+      const lv = Object.entries(n.levels).filter(([k, v]) => v && k !== "normal").map(([k, v]) => `${LEVEL_LABELS[k as Level]} ${v}`).join("，");
+      const set = n.level ? `〔${LEVEL_LABELS[n.level.level]}${n.level.by === "owner" ? "，本人定" : n.level.inherited ? "，随上级" : ""}${n.level.status === "rejected" ? "，本人否定过" : ""}〕` : "";
+      const what = n.sourceId ? `材料 ${n.sourceId}${n.sourceKind ? ` ${n.sourceKind}` : ""}` : `${n.count} 份${lv ? `（${lv}）` : ""}`;
+      out.push(`${"  ".repeat(level)}- ${n.key}「${n.title}」${what}${n.sourceId && n.hasChildren ? `，下面 ${n.count - 1} 份` : ""}${n.notes ? `，标注 ${n.notes}` : ""}${n.uncaptured ? "（未采集）" : ""}${set}`);
+      if (n.hasChildren && level + 1 < depth) walk(n.key, level + 1);
+    }
+  };
+  walk(under, 0);
+  const head = under ? `${spaceId} / ${nodePath(catalog(ctx.app, spaceId), under)}` : `${spaceId} 顶层目录`;
+  return `${head}${out.length >= limit ? `（只列出前 ${limit} 个节点，用 under 往下看）` : ""}
+${out.join("\n") || "（没有）"}`;
+}
+
+export function registerAttentionTools() {
+  def({
+    name: "set_source_attention",
+    description:
+      `给材料定关注程度：${levelText}。focus：本人工作依据、要重点看的材料，检索排在前面，整理时先读；normal：一般；reference：历史资料、背景，只要能检索到，排序靠后，不整理；ignore：没有信息量的（闲聊、通知刷屏、空模板）或这个空间不收的（和空间的范围、本人关心的事都对不上，如别人的转让帖、接龙、个人记录），不进检索、不整理。先按目录定：under 给目录节点 key（list_sources 看），整个子树连同以后进来的都按这一档，单份材料自己定过的档不变；再对例外的单份用 ids、会话（chat_id，含它所有月份的归档）或条件设。本人定过的、本人否定过的不会被你改。reason 写一句依据。`,
+    write: true,
+    schema: z.object({
+      level: z.enum(LEVELS),
+      reason: z.string().describe("一句话依据，如“空模板”“2024 年的旧方案，已被 v2 取代”"),
+      ids: z.array(z.string()).max(500).optional(),
+      chat_id: z.string().optional(),
+      space: z.string().optional(),
+      title_contains: z.string().optional(),
+      wiki_path_contains: z.string().optional().describe("飞书知识库名或目录路径包含"),
+      under: z.string().optional().describe("目录节点 key：给整个目录定级（含以后进来的），和 space 一起用"),
+    }),
+    handler: async (ctx, a) => {
+      const by = ctx.actor === "user" ? "owner" : "agent";
+      if ((ctx.userId ?? OWNER) !== OWNER) {
+        if (a.ids?.length !== 1 || a.under || a.chat_id || a.title_contains || a.wiki_path_contains) throw new HttpError(403, "成员只能按材料 ID 调整一份材料的关注程度");
+        await requireReadable(ctx.app, ctx.userId!, a.ids[0]);
+        inScope(ctx, getSource(ctx.app, a.ids[0]).spaceId, "材料", "sources.edit");
+      }
+      if (a.under) {
+        const sp = space(ctx, a.space);
+        inScope(ctx, sp, "目录定级", "sources.edit");
+        const r = setNodeLevel(ctx.app, sp, a.under, a.level, by, { reason: a.reason, runId: ctx.runId });
+        const path = nodePath(catalog(ctx.app, sp), a.under);
+        if (ctx.runId && r.changed) addRunEvent(ctx.app, ctx.runId, "status", { text: `目录「${path}」→ ${LEVEL_LABELS[a.level]}（${a.reason}）` });
+        if (r.kept) return `目录「${path}」${"rejected" in r && r.rejected ? "的这一档本人否定过" : "是本人定的档"}，没改。`;
+        return `目录「${path}」→ ${LEVEL_LABELS[a.level]}，下面 ${r.sources} 份材料的档随之更新（自己定过档的单份不变）。`;
+      }
+      const filter = { ids: a.ids, chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, space: a.space ? space(ctx, a.space) : undefined };
+      if (!a.ids?.length && !a.chat_id && !a.title_contains && !a.wiki_path_contains) throw new HttpError(400, "给出 under、ids、chat_id、title_contains 或 wiki_path_contains 之一");
+      const rows = selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null);
+      if (!rows.length) return "没有符合条件的材料（或不在本次能改的空间里）。";
+      const r = setAttention(ctx.app, rows.map((x) => x.id), a.level, by, { reason: a.reason, runId: ctx.runId });
+      if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: `${LEVEL_LABELS[a.level]}：${rows.length} 份（${a.reason}）` });
+      return `${rows.length} 份材料 → ${LEVEL_LABELS[a.level]}：改了 ${r.changed} 份${r.kept ? `，${r.kept} 份是本人定的，没动` : ""}。`;
+    },
+  });
+
+  def({
+    name: "annotate_source",
+    description:
+      "在材料上做标注，让以后读到、检索到它的人知道哪部分还能用：outdated（已过时：方案、数字、流程后来变了）、wrong（有误）、key（关键结论）、note（备注）、exclude（不检索：测试数据、粘贴的日志、与本空间无关的段落）。位置用 quote（照抄被标段落的开头，最稳，文档改版后也能找回）或 from/to 行号，都不填表示整份。过时和有误的写清以什么为准（ref：src:<材料id>#L起-L止、mem:<id> 或 [[页面]]），检索命中时会附上那几行。你的标注先按一半强度影响排序，本人确认后才完全生效；本人否定过的同一条不能再加。同一范围同一类重复标注会替换旧的。",
+    write: true,
+    schema: z.object({
+      source: z.string(),
+      kind: z.enum(NOTE_KINDS),
+      from: z.number().int().min(1).optional(),
+      to: z.number().int().min(1).optional(),
+      quote: z.string().max(400).optional().describe("被标段落的原文（照抄开头即可），代替或校对 from/to"),
+      note: z.string().max(500).describe("一句话：哪里过时、现在是什么，或为什么关键"),
+      ref: z.string().optional().describe("以哪份材料为准"),
+      remove: z.number().int().optional().describe("删除这条标注（标注 id，read_source 里能看到）"),
+    }),
+    handler: async (ctx, a) => {
+      const id = await resolveSource(ctx, a.source);
+      await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
+      const s = getSource(ctx.app, id);
+      inScope(ctx, s.spaceId, "材料标注", "sources.edit");
+      const by = ctx.actor === "user" ? "owner" : "agent";
+      if (a.remove) {
+        if (!sourceNotes(ctx.app, id).some(note => note.id === a.remove)) throw new HttpError(404, "材料上没有这条标注");
+        removeSourceNote(ctx.app, a.remove, by);
+        return `已删除标注 #${a.remove}`;
+      }
+      const r = addSourceNote(ctx.app, { sourceId: id, lineStart: a.from ?? null, lineEnd: a.to ?? a.from ?? null, quote: a.quote ?? null, kind: a.kind, note: a.note, ref: a.ref ?? null, by, runId: ctx.runId });
+      if (r.kept) return "rejected" in r && r.rejected ? `本人否定过这段的同类标注（#${r.id}），不再加。` : `这段本人已经标过同类标注（#${r.id}），没改。`;
+      return `已标注 #${r.id}：${s.title}${r.lineStart ? ` L${r.lineStart}${r.lineEnd && r.lineEnd !== r.lineStart ? `-${r.lineEnd}` : ""}` : "（整份）"} ${NOTE_LABELS[a.kind]}${by === "agent" ? "（待本人确认，先按一半强度生效）" : ""}`;
+    },
+  });
+
+  def({
+    name: "attention_rules",
+    description:
+      "关注程度的规则：新进来的材料按第一条命中的规则定级（本人或 Agent 手动定过的不受影响）。本人说“某个知识库 / 目录 / 群名下的都是历史资料”“周报模板都忽略”这类长期做法时用它，而不是只改这一次。action=list 看现有；save 新建或修改（id 不填为新建），conditions 和归档规则的条件写法相同（字段 title、uri、kind、channel、meta.wikiSpaceName、meta.wikiPath…）；delete 删除；apply 把规则用到已入库的材料上。",
+    write: true,
+    schema: z.object({
+      action: z.enum(["list", "save", "delete", "apply"]),
+      id: z.string().optional(),
+      rule: attentionRuleSchema.partial({ description: true, enabled: true }).optional(),
+      space: z.string().optional().describe("apply 时只处理这个空间"),
+    }),
+    handler: (ctx, a) => {
+      if (a.action === "list") {
+        const rules = listAttentionRules(ctx.app);
+        return rules.length ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（停用）"}${r.name} → ${LEVEL_LABELS[r.level]}：${JSON.stringify(r.conditions)}`).join("\n") : "还没有关注程度规则。";
+      }
+      if (ctx.userId && ctx.userId !== OWNER) throw new HttpError(403, "只有本人能改关注程度规则");
+      if (a.action === "delete") {
+        if (!a.id) throw new HttpError(400, "缺 id");
+        deleteAttentionRule(ctx.app, a.id);
+        return `已删除规则 ${a.id}`;
+      }
+      if (a.action === "apply") {
+        const r = applyAttentionRulesToExisting(ctx.app, a.space ? space(ctx, a.space) : undefined);
+        return `查看了 ${r.checked} 份没人手动定过的材料，改了 ${r.changed} 份。`;
+      }
+      if (!a.rule) throw new HttpError(400, "缺 rule");
+      const saved = saveAttentionRule(ctx.app, a.rule, a.id);
+      return `已保存规则 ${saved.id}「${saved.name}」→ ${LEVEL_LABELS[saved.level]}。要用到已入库的材料上，再调用 action=apply。`;
+    },
+  });
+
+  def({
+    name: "digest_sources",
+    description:
+      "整理已经入库的存量材料（回溯的群、整批导入的知识库）：开一个后台整理任务，一批一批地做，不占这一轮。mode=triage：按标题和开头给材料分级（快，适合先过一遍几百上千份）；mode=digest：精读重点和一般材料，提炼成知识页、案例页，标出过时和关键段落，写必要的记忆（agent 填档案名时经验写成该档案的专属记忆，如值班排查的经验写给值班 Agent）。goal 写本人想得到什么。action=status 看进度，pause / resume / stop 控制，pace 改速度（parallel 同时几批、batch 每批几份、chars 每批附多少字正文）。材料多、本人嫌慢时调大 parallel：各批会分到这个角色配置过的不同模型上，满了的模型自动排队。只在本人要求整理一批材料时开。",
+    write: true,
+    schema: z.object({
+      action: z.enum(["start", "status", "pause", "resume", "stop", "pace"]).default("start"),
+      job_id: z.string().optional(),
+      mode: z.enum(["triage", "digest"]).optional(),
+      space: z.string().optional(),
+      title: z.string().max(80).optional().describe("一句话说清整理什么，显示在进度和通知里"),
+      goal: z.string().optional().describe("本人想从这批材料里得到什么：要哪类知识、关心哪些问题、哪些可以不管"),
+      agent: z.string().optional().describe("经验写给哪个 Agent 档案（必须存在）"),
+      chat_id: z.string().optional(),
+      title_contains: z.string().optional(),
+      wiki_path_contains: z.string().optional(),
+      kind: z.string().optional().describe("doc / chat / …"),
+      level: z.enum(LEVELS).optional(),
+      execution: executionSchema.optional().describe("这批整理用哪个 AI（本人指定，或按任务选型）；不给时按角色设置，满了自动换到角色的其他模型"),
+      parallel: z.number().int().min(1).max(16).optional().describe("同时跑几批（默认 1）"),
+      batch: z.number().int().min(1).max(300).optional().describe("每批最多几份（分级默认 150，整理默认 40）"),
+      chars: z.number().int().min(10_000).max(600_000).optional().describe("整理时每批附上的正文字数（默认 15 万）"),
+      after: z.string().optional().describe("等这个整理任务做完再开始（如先分级、再精读同一批材料）"),
+    }),
+    handler: async (ctx, a) => {
+      const d = await import("../../memory/digest.ts");
+      if (a.action === "status") return d.digestStatusText(ctx.app, a.job_id ? [d.getDigestJob(ctx.app, a.job_id)] : d.listDigestJobs(ctx.app).filter((j) => !ctx.spaces || ctx.spaces.includes(j.spaceId)));
+      if (a.action !== "start") {
+        if (!a.job_id) throw new HttpError(400, "缺 job_id");
+        inScope(ctx, d.getDigestJob(ctx.app, a.job_id).spaceId, "整理任务");
+        if (a.action === "pace") return d.digestStatusText(ctx.app, [d.updateDigestJob(ctx.app, a.job_id, { parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after })]);
+        const j = d.setDigestStatus(ctx.app, a.job_id, a.action === "resume" ? "active" : a.action === "pause" ? "paused" : "stopped");
+        return d.digestStatusText(ctx.app, [j]);
+      }
+      if (!a.mode) throw new HttpError(400, "缺 mode（triage 或 digest）");
+      const sp = writeSpace(ctx, a.space);
+      if (a.agent) checkProfile(ctx, a.agent);
+      const job = d.createDigestJob(ctx.app, {
+        mode: a.mode, space: sp, title: a.title, goal: a.goal ?? "", agent: a.agent, execution: validateExecution(ctx.app, a.execution, ctx.userId), parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after,
+        filter: { chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, kind: a.kind, level: a.level },
+      });
+      return `已开整理任务 ${job.id}：${job.total} 份材料，已做过 ${job.done} 份。${job.status === "done" ? "没有要做的。" : `已排队 ${job.body.parallel ?? 1} 批，进度用 action=status 看。`}`;
+    },
+  });
+}

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
  * handoff). Modules that need it make their own with createRequire.
  */
 describe("ES modules", () => {
-  it.each(["./src/loops/studies/push.ts", "./src/loops/studies/fixes.ts", "./src/loops/studies/remote.ts", "./src/loops/studies/remote-host.ts", "./src/agents/tools.ts", "./src/kernel/modules/host.ts", "./src/app/module-list.ts", "./src/auth/capabilities.ts", "./src/auth/settings-sections.ts", "./src/auth/permissions.ts", "./src/agents/tool-help.ts", "./src/core/pull-data.ts"])("loads %s as a native entry without an initialization cycle", (entry) => {
+  it.each(["./src/loops/studies/push.ts", "./src/loops/studies/fixes.ts", "./src/loops/studies/remote.ts", "./src/loops/studies/remote-host.ts", "./src/agents/tools.ts", "./src/app/agent-tools.ts", "./src/loops/flows/tools/objects.ts", "./src/kernel/modules/host.ts", "./src/app/module-list.ts", "./src/auth/capabilities.ts", "./src/auth/settings-sections.ts", "./src/auth/permissions.ts", "./src/agents/tool-help.ts", "./src/core/pull-data.ts"])("loads %s as a native entry without an initialization cycle", (entry) => {
     expect(execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(entry)}); console.log('loaded')`], { encoding: "utf8", windowsHide: true }).trim()).toBe("loaded");
   });
   it("never call require() without createRequire", () => {
