@@ -23,7 +23,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: [],
     runs: ["rule-fire"],
     reads: [
-      { kind: "chats", required: true }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "pages", required: false },
       { kind: "memory", required: false }, { kind: "people", required: false }, { kind: "cases", required: false },
       { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "skills", required: false },
       { kind: "agents", required: false }, { kind: "asks", required: false }, { kind: "work", required: false },
